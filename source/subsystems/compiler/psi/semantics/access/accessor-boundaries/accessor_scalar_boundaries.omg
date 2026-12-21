@@ -7,7 +7,7 @@ public const ACCESS_SHARED_BORROW: u8 = 0u8;
 public const ACCESS_MUTABLE_BORROW: u8 = 1u8;
 
 public data RegionProjectionResult [copy] {
-    ok: bool;
+    ok: bool8;
     byte_offset: u64;
 }
 
@@ -19,20 +19,20 @@ public data BoundaryOpRow [copy] {
 }
 
 public data UniqueOpResult [copy] {
-    ok: bool;
+    ok: bool8;
     row_idx: u64;
     op_kind: u8;
 }
 
 public data SlotTransferResult [copy] {
-    ok: bool;
+    ok: bool8;
     byte_offset: u64;
     transfer_width_bits: u32;
     observation: u8;
 }
 
 public data AccessorDemandResult [copy] {
-    ok: bool;
+    ok: bool8;
     access: u8;
     byte_offset: u64;
     transfer_width_bits: u32;
@@ -134,11 +134,11 @@ public machine find_unique_boundary_operation(
 
 // Mirrors XOR descriptor-vs-region selection in `accessor_scalar_boundary_demand`.
 public machine select_slot_transfer(
-    has_descriptor: bool,
+    has_descriptor: bool8,
     desc_offset: u64,
     desc_bits: u32,
     desc_obs: u8,
-    has_region: bool,
+    has_region: bool8,
     reg_offset: u64,
     reg_bits: u32,
     reg_obs: u8
@@ -172,17 +172,17 @@ public machine select_slot_transfer(
 // Mirrors value copyability, borrow mode, slot transfer, and extent resolution in `accessor_scalar_boundary_demand`.
 public machine resolve_accessor_boundary_demand(
     op_kind: u8,
-    value_is_scalar: bool,
-    value_is_copyable: bool,
-    has_descriptor: bool,
+    value_is_scalar: bool8,
+    value_is_copyable: bool8,
+    has_descriptor: bool8,
     desc_offset: u64,
     desc_bits: u32,
     desc_obs: u8,
-    has_region: bool,
+    has_region: bool8,
     reg_offset: u64,
     reg_bits: u32,
     reg_obs: u8,
-    has_extent: bool,
+    has_extent: bool8,
     extent: u64
 ) -> AccessorDemandResult {
     let bad: AccessorDemandResult = AccessorDemandResult {

@@ -67,10 +67,10 @@ public data SplitResult [copy] {
 
 public data PartitionResult [copy] {
     status: u8;
-    has_before: bool;
+    has_before: bool8;
     before: Extent;
     selected: Extent;
-    has_after: bool;
+    has_after: bool8;
     after: Extent;
 }
 
@@ -128,7 +128,7 @@ public machine split_path_pop(
 public machine split_path_are_ordered_siblings(
     lower: SplitPath,
     upper: SplitPath
-) -> bool {
+) -> bool8 {
     lower.depth > 0u64 && lower.depth <= 64u64 && lower.depth == upper.depth && (lower.bits % 2u64) == BRANCH_LOWER && (upper.bits % 2u64) == BRANCH_UPPER
         && (lower.bits / 2u64) == (upper.bits / 2u64)
 }
@@ -136,14 +136,14 @@ public machine split_path_are_ordered_siblings(
 public machine validate_range(
     base: u64,
     length: u64
-) -> bool {
+) -> bool8 {
     length > 0u64 && base <= U64_MAX_VALUE - length
 }
 
 public machine rights_contains(
     superset: u64,
     subset: u64
-) -> bool {
+) -> bool8 {
     (superset & subset) == subset
 }
 

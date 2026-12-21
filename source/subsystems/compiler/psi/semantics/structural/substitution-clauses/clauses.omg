@@ -30,7 +30,7 @@ public data FixedSeg [copy] {
 }
 
 public data FixedReadResult [copy] {
-    ok: bool;
+    ok: bool8;
     len: u64;
 }
 
@@ -84,7 +84,7 @@ machine bind_fixed_read_step(
 machine fixed_read_path_valid(
     path: @[ReadProjStep],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= path.length
     terminates by path.length - idx {
     transition idx == path.length {
@@ -116,10 +116,10 @@ public machine bind_fixed_read_path(
 
 // Mirrors Boolean literal equality folding in `substitute_clause_with_computation_names`.
 public machine fold_boolean_equality(
-    left_is_bool_lit: bool,
-    left_val: bool,
-    right_is_bool_lit: bool,
-    right_val: bool
+    left_is_bool_lit: bool8,
+    left_val: bool8,
+    right_is_bool_lit: bool8,
+    right_val: bool8
 ) -> u8 {
     transition left_is_bool_lit && right_is_bool_lit {
         false -> PROP_EQUAL,
@@ -134,7 +134,7 @@ public machine fold_boolean_equality(
 
 // Mirrors post-substitution symmetric operand canonicalization (`IntegerMathEqual`, `ScalarIeeeFloatComparison`).
 public machine canonicalize_symmetric_pair(
-    is_symmetric: bool,
+    is_symmetric: bool8,
     left: u64,
     right: u64
 ) -> OrderedPair {

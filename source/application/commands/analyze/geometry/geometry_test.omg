@@ -17,7 +17,7 @@ public trait AnalysisGeometryTests {
 }
 
 machine require_true(
-    condition: bool
+    condition: bool8
 )
     crashes? Trap {
     transition condition {

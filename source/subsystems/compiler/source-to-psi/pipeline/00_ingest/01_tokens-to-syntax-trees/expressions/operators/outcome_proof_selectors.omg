@@ -50,7 +50,7 @@ machine read(
             transition |input|::take_identifier(stream, cursor, generation) {
                 |input|::IdentifierResult::Refused { .. } -> |expressions|::ExpressionResult::Expected { code: |tokens|::KIND_IDENTIFIER, site: cursor },
                 |input|::IdentifierResult::Taken { member as output_field, rest as after_field } -> {
-                    let renamed: bool = |input|::cursor_code(stream, after_field) == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_COLON;
+                    let renamed: bool8 = |input|::cursor_code(stream, after_field) == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_COLON;
                     let target: |input|::ParserCursor = match renamed {
                         true -> |input|::cursor_advance(stream, after_field),
                         false -> cursor
@@ -113,7 +113,7 @@ machine check_prior(
     prior: @[|flow|::TableOutcomeProofSelector],
     field: |tokens|::TokenSpan,
     name: |tokens|::TokenSpan,
-    repeated_binding: bool
+    repeated_binding: bool8
 ) -> Conflict
     terminates by prior.length {
     transition {
@@ -148,7 +148,7 @@ public machine bind(
     page: @|flow|::DispatchPage,
     pending: @mutable |arms|::Pending,
     frame: @mutable |arms|::Frame
-) -> bool {
+) -> bool8 {
     let selectors: |spans|::PageHandleSpan = frame.decomposition.proof_selectors;
     let first: u64 = selectors.start.arena_index as u64;
     let end: u64 = page.used.outcome_proof_selectors as u64;
@@ -169,7 +169,7 @@ machine bind_names(
     pending: @mutable |arms|::Pending,
     frame: @mutable |arms|::Frame,
     field_end: u64
-) -> bool
+) -> bool8
     terminates by
     selectors.length {
     transition selectors.length == 0 {

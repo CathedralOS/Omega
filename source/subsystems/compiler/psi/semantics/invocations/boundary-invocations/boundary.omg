@@ -19,7 +19,7 @@ public data ProviderChoiceRow [copy] {
 }
 
 public data UniqueChoiceResult [copy] {
-    ok: bool;
+    ok: bool8;
     provider_id: u32;
     provider_decl: u32;
 }
@@ -27,34 +27,34 @@ public data UniqueChoiceResult [copy] {
 public data CompletionArgRow [copy] {
     actual_access: u8;
     param_access: u8;
-    is_owned_shared_byte_desc: bool;
-    is_owned_plain_referent: bool;
-    path_empty_borrowed_bytes: bool;
-    path_empty_plain_elem_view: bool;
-    is_plain_owned: bool;
+    is_owned_shared_byte_desc: bool8;
+    is_owned_plain_referent: bool8;
+    path_empty_borrowed_bytes: bool8;
+    path_empty_plain_elem_view: bool8;
+    is_plain_owned: bool8;
 }
 
 // Mirrors `boundary_call_write_effect_for_row` classification cascade.
 public machine classify_boundary_write_effect(
-    ref_outputs_empty: bool,
-    arity_matches: bool,
-    is_pure_run_custody: bool,
-    service_ceiling_empty: bool,
-    all_owned: bool,
-    is_planned_access_lifecycle: bool,
-    all_owned_or_shared: bool,
-    has_completion_receipts: bool,
-    has_native_write_reach: bool,
-    is_lease_get: bool,
-    is_access_view_exec: bool,
-    access_view_preserves_all: bool,
+    ref_outputs_empty: bool8,
+    arity_matches: bool8,
+    is_pure_run_custody: bool8,
+    service_ceiling_empty: bool8,
+    all_owned: bool8,
+    is_planned_access_lifecycle: bool8,
+    all_owned_or_shared: bool8,
+    has_completion_receipts: bool8,
+    has_native_write_reach: bool8,
+    is_lease_get: bool8,
+    is_access_view_exec: bool8,
+    access_view_preserves_all: bool8,
     accessor_kind: u8,
-    accessor_read_shared_only: bool,
-    accessor_write_plain_ok: bool,
-    plain_read_only_ok: bool,
-    allow_checked_provider: bool,
-    has_checked_provider: bool,
-    closed_provider: bool
+    accessor_read_shared_only: bool8,
+    accessor_write_plain_ok: bool8,
+    plain_read_only_ok: bool8,
+    allow_checked_provider: bool8,
+    has_checked_provider: bool8,
+    closed_provider: bool8
 ) -> u8 {
     transition !ref_outputs_empty || !arity_matches || accessor_kind > ACCESSOR_WRITE_MUT {
         true -> EFFECT_OPAQUE,
@@ -122,10 +122,10 @@ public machine classify_boundary_write_effect(
 machine check_completion_args_step(
     args: @[CompletionArgRow],
     idx: u64,
-    plain_result: bool,
-    has_result_lifetimes: bool,
-    ref_outputs_empty: bool
-) -> bool
+    plain_result: bool8,
+    has_result_lifetimes: bool8,
+    ref_outputs_empty: bool8
+) -> bool8
     requires idx <= args.length
     terminates by args.length - idx {
     transition idx == args.length {
@@ -140,7 +140,7 @@ machine check_completion_args_step(
                         false -> {
                             transition a.actual_access == ACCESS_OWNED {
                                 true -> {
-                                    let owned_ok: bool = (has_result_lifetimes && a.is_owned_shared_byte_desc) || (plain_result && ref_outputs_empty
+                                    let owned_ok: bool8 = (has_result_lifetimes && a.is_owned_shared_byte_desc) || (plain_result && ref_outputs_empty
                                         && a.is_owned_plain_referent);
                                     transition owned_ok {
                                         true -> check_completion_args_step(args, idx + 1u64, plain_result, has_result_lifetimes, ref_outputs_empty),
@@ -151,7 +151,7 @@ machine check_completion_args_step(
                                     transition a.actual_access == ACCESS_MUTABLE_BORROW {
                                         false -> false,
                                         true -> {
-                                            let mut_ok: bool = a.path_empty_borrowed_bytes || a.path_empty_plain_elem_view || a.is_plain_owned;
+                                            let mut_ok: bool8 = a.path_empty_borrowed_bytes || a.path_empty_plain_elem_view || a.is_plain_owned;
                                             transition mut_ok {
                                                 true -> check_completion_args_step(args, idx + 1u64, plain_result, has_result_lifetimes, ref_outputs_empty),
                                                 false -> false
@@ -170,15 +170,15 @@ machine check_completion_args_step(
 
 // Mirrors `boundary_completion_preserves_descriptor_storage` (cheap header gates before shape checks).
 public machine boundary_completion_preserves_storage(
-    has_completion_receipts: bool,
-    arity_matches: bool,
-    has_retained_borrow_guarantee: bool,
-    result_valid: bool,
-    plain_result: bool,
-    has_result_lifetimes: bool,
-    ref_outputs_empty: bool,
+    has_completion_receipts: bool8,
+    arity_matches: bool8,
+    has_retained_borrow_guarantee: bool8,
+    result_valid: bool8,
+    plain_result: bool8,
+    has_result_lifetimes: bool8,
+    ref_outputs_empty: bool8,
     args: @[CompletionArgRow]
-) -> bool {
+) -> bool8 {
     transition has_completion_receipts || !arity_matches || has_retained_borrow_guarantee || !result_valid {
         true -> false,
         false -> check_completion_args_step(args, 0u64, plain_result, has_result_lifetimes, ref_outputs_empty)

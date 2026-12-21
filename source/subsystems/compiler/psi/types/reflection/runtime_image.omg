@@ -19,7 +19,7 @@ public const IMG_ERR_NODE_KIND: u8 = 7u8;
 public const IMG_ERR_ROOT: u8 = 8u8;
 
 public data ImageEncodeResult [copy] {
-    ok: bool;
+    ok: bool8;
     len: u64;
 }
 
@@ -36,7 +36,7 @@ machine put_word(
     buf: @mutable [u8],
     slot: u64,
     value: u64
-) -> bool {
+) -> bool8 {
     match slot <= 1048576u64 {
         true -> {
             let res: |cb|::WriteResult = |cb|::write_u64(buf, slot * 8u64, value);
@@ -59,7 +59,7 @@ machine get_word(
 machine zero_prefix(
     buf: @mutable [u8],
     byte_count: u64
-) -> bool {
+) -> bool8 {
     match byte_count <= buf.length {
         true -> {
             walk(buf, 0u64, byte_count);
@@ -89,7 +89,7 @@ machine append_bytes(
     buf: @mutable [u8],
     len: @mutable u64,
     src: @[u8]
-) -> bool {
+) -> bool8 {
     let cur: u64 = $len;
     match cur <= buf.length && src.length <= buf.length - cur {
         true -> {
@@ -125,7 +125,7 @@ machine write_text_span_slice(
     bytes: @[u8],
     bytes_len: u64,
     sp: |n|::TextSpan
-) -> bool
+) -> bool8
     requires slot < 1048576u64 {
     let start: u64 = $len;
     let st: u64 = sp.start as u64;
@@ -133,7 +133,7 @@ machine write_text_span_slice(
         true -> sp.len as u64,
         _ -> 0u64
     };
-    let ok: bool = match ln == 0u64 {
+    let ok: bool8 = match ln == 0u64 {
         true -> true,
         _ ->
             match bytes_len <= bytes.length && st <= bytes_len && ln <= bytes_len - st && st <= bytes.length && ln <= bytes.length - st {
@@ -151,12 +151,12 @@ machine write_handle_span_slice(
     handles: @[u32],
     handles_len: u64,
     range: |n|::RangeSpan
-) -> bool
+) -> bool8
     requires slot < 1048576u64 {
     let start: u64 = $len;
     let st: u64 = range.start as u64;
     let ln: u64 = range.len as u64;
-    let ok: bool = match handles_len <= handles.length && st <= handles_len && ln <= handles_len - st && st <= handles.length && ln <= handles.length - st {
+    let ok: bool8 = match handles_len <= handles.length && st <= handles_len && ln <= handles_len - st && st <= handles.length && ln <= handles.length - st {
         true -> walk(buf, len, handles, st, ln, 0u64),
         _ -> false
     };
@@ -174,7 +174,7 @@ machine write_handle_span_slice(
         st: u64,
         ln: u64,
         handle_index: u64
-    ) -> bool
+    ) -> bool8
         requires handle_index <= ln && st <= handles.length && ln <= handles.length - st
         terminates by ln - handle_index {
         transition handle_index < ln {
@@ -197,12 +197,12 @@ machine write_u64_span_slice(
     u64s: @[u64],
     u64s_len: u64,
     range: |n|::RangeSpan
-) -> bool
+) -> bool8
     requires slot < 1048576u64 {
     let start: u64 = $len;
     let st: u64 = range.start as u64;
     let ln: u64 = range.len as u64;
-    let ok: bool = match u64s_len <= u64s.length && st <= u64s_len && ln <= u64s_len - st && st <= u64s.length && ln <= u64s.length - st {
+    let ok: bool8 = match u64s_len <= u64s.length && st <= u64s_len && ln <= u64s_len - st && st <= u64s.length && ln <= u64s.length - st {
         true -> walk(buf, len, u64s, st, ln, 0u64),
         _ -> false
     };
@@ -220,7 +220,7 @@ machine write_u64_span_slice(
         st: u64,
         ln: u64,
         value_index: u64
-    ) -> bool
+    ) -> bool8
         requires value_index <= ln && st <= u64s.length && ln <= u64s.length - st
         terminates by ln - value_index {
         transition value_index < ln {
@@ -242,7 +242,7 @@ machine encode_node_record_slice(
     handles: @[u32],
     u64s: @[u64],
     nd: |n|::SchemaNode,
-    allow_invalid_sentinel: bool,
+    allow_invalid_sentinel: bool8,
     scratch: @mutable [u8]
 ) -> ImageEncodeResult {
     let hdr_bytes: u64 = SCHEMA_NODE_WORDS * 8u64;
@@ -250,10 +250,10 @@ machine encode_node_record_slice(
         true -> ImageEncodeResult { ok: false, len: 0u64 },
         _ -> {
             mutable len: u64 = hdr_bytes;
-            let ok: bool = match nd.kind {
+            let ok: bool8 = match nd.kind {
                 0u8 -> allow_invalid_sentinel,
                 1u8 -> {
-                    let p_ok: bool = match nd.shape == |n|::SHAPE_PRIMITIVE {
+                    let p_ok: bool8 = match nd.shape == |n|::SHAPE_PRIMITIVE {
                         true ->
                             put_word(scratch, 1u64, nd.prim_kind as u64) && put_word(scratch, 2u64, nd.prim_width) && put_word(
                                 scratch,
@@ -269,7 +269,7 @@ machine encode_node_record_slice(
                         true -> 1u64,
                         _ -> 0u64
                     };
-                    let pr_ok: bool = match nd.handles_b.len > 0u32 {
+                    let pr_ok: bool8 = match nd.handles_b.len > 0u32 {
                         true -> write_handle_span_slice(scratch, @mutable len, 28u64, handles, hdr.handles_len, nd.handles_b),
                         _ -> true
                     };
@@ -417,7 +417,7 @@ public machine schema_encode_image_slice(
                 true -> ImageEncodeResult { ok: false, len: 0u64 },
                 _ -> {
                     mutable len: u64 = table_bytes;
-                    let hdr_ok: bool = put_word(output, 0u64, SCHEMA_IMAGE_VERSION) && put_word(output, 1u64, node_count) && put_word(
+                    let hdr_ok: bool8 = put_word(output, 0u64, SCHEMA_IMAGE_VERSION) && put_word(output, 1u64, node_count) && put_word(
                         output,
                         2u64,
                         hdr.root as u64
@@ -429,17 +429,17 @@ public machine schema_encode_image_slice(
                         hdr.bytes_len,
                         hdr.requester
                     );
-                    let nodes_ok: bool = hdr_ok && write_nodes(hdr, nodes, bytes, handles, u64s, output, @mutable len, scratch, 0u64, node_count);
+                    let nodes_ok: bool8 = hdr_ok && write_nodes(hdr, nodes, bytes, handles, u64s, output, @mutable len, scratch, 0u64, node_count);
                     let sr_len: u64 = match hdr.source_revision.some {
                         true -> hdr.source_revision.len as u64,
                         _ -> 0u64
                     };
                     let sr_st: u64 = hdr.source_revision.start as u64;
-                    let sr_ok: bool = nodes_ok && put_word(output, 7u64, sr_len) && match sr_len == 0u64 {
+                    let sr_ok: bool8 = nodes_ok && put_word(output, 7u64, sr_len) && match sr_len == 0u64 {
                         true -> true,
                         _ ->
                             match sr_st <= hdr.bytes_len && sr_len <= hdr.bytes_len - sr_st && sr_st <= bytes.length && sr_len <= bytes.length - sr_st {
-                                true -> append_bytes(output, @mutable len, @bytes[sr_st..(sr_st + sr_len)]),
+                                true -> append_bytes(output, @mutable len, @bytes[sr_st..(sr_st + sr_len)]) == true,
                                 _ -> false
                             }
                     };
@@ -466,14 +466,14 @@ public machine schema_encode_image_slice(
         scratch: @mutable [u8],
         node_index: u64,
         node_count: u64
-    ) -> bool
+    ) -> bool8
         requires node_index <= node_count && node_count <= nodes.length && node_count <= 262144u64
         terminates by node_count - node_index {
         transition node_index < node_count {
             true -> {
                 let rec: ImageEncodeResult = encode_node_record_slice(hdr, bytes, handles, u64s, nodes[node_index], node_index == 0u64, scratch);
                 let start: u64 = $len;
-                let ok: bool = rec.ok && rec.len <= scratch.length && append_bytes(output, len, @scratch[0u64..rec.len]) && put_word(
+                let ok: bool8 = rec.ok && rec.len <= scratch.length && append_bytes(output, len, @scratch[0u64..rec.len]) && put_word(
                     output,
                     SCHEMA_HEADER_WORDS + (node_index * 2u64),
                     start
@@ -612,7 +612,7 @@ public machine schema_validate_image(
                     _ -> {
                         let node_slice: @[u8] = @bytes[off_w.value..(off_w.value + len_w.value)];
                         let kind_w: |cb|::OptU64 = get_word(node_slice, 0u64);
-                        let kind_ok: bool = kind_w.some && match node_index == 0u64 {
+                        let kind_ok: bool8 = kind_w.some && match node_index == 0u64 {
                             true -> kind_w.value == 0u64,
                             false -> kind_w.value >= 1u64 && kind_w.value <= 5u64
                         };

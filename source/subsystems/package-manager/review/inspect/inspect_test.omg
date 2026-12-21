@@ -45,7 +45,7 @@ public machine with_review_inspect_bufs<const Test: ReviewInspectTestFn>()
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     match cond {
@@ -872,7 +872,7 @@ machine inspect_copy_pool(
 machine inspect_contains_bytes(
     haystack: @[u8],
     needle: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     transition needle.length <= haystack.length {
         true -> search(haystack, needle, 0u64),
@@ -883,7 +883,7 @@ machine inspect_contains_bytes(
         hay: @[u8],
         ndl: @[u8],
         offset: u64
-    ) -> bool
+    ) -> bool8
         requires offset <= hay.length && ndl.length <= hay.length - offset
         reaches none
         terminates by hay.length - offset {
@@ -2374,7 +2374,7 @@ public machine test_render_policy_baseline_summary_verbose_and_refusals(
     let sp_alias: |ren|::TextSpan = inspect_copy_pool(@mutable pool[..], 24u64, "Alias");
     let sp_u64: |ren|::TextSpan = inspect_copy_pool(@mutable pool[..], 32u64, "u64");
     let sp_axiom: |ren|::TextSpan = inspect_copy_pool(@mutable pool[..], 40u64, "axiom");
-    let sp_bool: |ren|::TextSpan = inspect_copy_pool(@mutable pool[..], 52u64, "bool");
+    let sp_bool: |ren|::TextSpan = inspect_copy_pool(@mutable pool[..], 52u64, "bool8");
     let sp_vault: |ren|::TextSpan = inspect_copy_pool(@mutable pool[..], 60u64, "Vault");
     let sp_limit: |ren|::TextSpan = inspect_copy_pool(@mutable pool[..], 72u64, "LIMIT");
     let sp_io: |ren|::TextSpan = inspect_copy_pool(@mutable pool[..], 84u64, "Io");
@@ -2652,7 +2652,7 @@ public machine test_render_policy_baseline_summary_verbose_and_refusals(
                 "fresh-policy\n  public declarations: data 2 traits 1 conformances 3 domains 1 propositions 4 constants 1 operators 1; full shapes: --details\n"
             ));
             assert_true(inspect_contains_bytes(bs, "  public type aliases 1\n    \"dep\"::\"Alias\" = u64\n"));
-            assert_true(inspect_contains_bytes(bs, "  mathematical definition \"dep\"::\"axiom\" -> bool\n"));
+            assert_true(inspect_contains_bytes(bs, "  mathematical definition \"dep\"::\"axiom\" -> bool8\n"));
             assert_true(inspect_contains_bytes(bs, "    finding: issuance changed from restricted to unrestricted\n"));
             assert_true(inspect_contains_bytes(bs, "  constant \"dep\"::\"LIMIT\"\n"));
             assert_true(inspect_contains_bytes(bs, "  trait \"dep\"::\"Io\" boundary true\n"));
@@ -3432,7 +3432,7 @@ machine verify_sorted_display_entries(
         false -> {},
         true -> {
             assert_true(entries[entry_cursor].key_digest[0u64] == (entry_cursor as u8));
-            let expect_ambiguous: bool = entry_cursor == 116u64 || entry_cursor == 117u64;
+            let expect_ambiguous: bool8 = entry_cursor == 116u64 || entry_cursor == 117u64;
             assert_true(entries[entry_cursor].ambiguous_name == expect_ambiguous);
             verify_sorted_display_entries(entries, entry_cursor + 1u64)
         }
@@ -3488,7 +3488,7 @@ machine all_bytes_equal(
     buf: @[u8],
     expected_byte: u8,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= buf.length
     terminates by buf.length - idx {
     transition idx < buf.length {

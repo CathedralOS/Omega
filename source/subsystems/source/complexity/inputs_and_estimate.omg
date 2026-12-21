@@ -30,12 +30,12 @@ public data RequiresClause [copy] {
     subject_id: u64;
     upper_literal: u64;
     kind: u8;
-    has_literal: bool;
+    has_literal: bool8;
 }
 
 public data MaximumOutcome [copy] {
     status: u8;
-    has_maximum: bool;
+    has_maximum: bool8;
     maximum: u64;
     fuel: |wa|::FuelState;
 }
@@ -45,11 +45,11 @@ public data NumberFact [copy] {
     literal: u64;
     transfer_origin: u64;
     successor_serial: u64;
-    present: bool;
-    has_literal: bool;
-    has_transfer: bool;
+    present: bool8;
+    has_literal: bool8;
+    has_transfer: bool8;
     transfer_step: i8;
-    has_successor: bool;
+    has_successor: bool8;
 }
 
 public data FactSetOutcome [copy] {
@@ -59,7 +59,7 @@ public data FactSetOutcome [copy] {
 
 public data HeaderParam [copy] {
     value_id: u64;
-    is_unsigned: bool;
+    is_unsigned: bool8;
 }
 
 public data BlockOp [copy] {
@@ -71,8 +71,8 @@ public data BlockOp [copy] {
     seq_slot_id: u64;
     seq_capacity: u64;
     kind: u8;
-    has_unsigned_result: bool;
-    seq_path_empty: bool;
+    has_unsigned_result: bool8;
+    seq_path_empty: bool8;
     seq_access: u8;
     seq_shape: u8;
 }
@@ -82,15 +82,15 @@ public data TraversalSpec [copy] {
     counter: u64;
     count: |wa|::WorkBound;
     parent_serial: u64;
-    found: bool;
+    found: bool8;
     step: i8;
-    has_parent: bool;
-    repeat_on_true: bool;
+    has_parent: bool8;
+    repeat_on_true: bool8;
 }
 
 public data NestedEstimateOutcome [copy] {
     status: u8;
-    found: bool;
+    found: bool8;
     limit: u64;
     pairs: u64;
     fuel: |wa|::FuelState;
@@ -163,7 +163,7 @@ machine scan_maximum_clauses(
     idx: u64,
     count: u64,
     target_id: u64,
-    has_max: bool,
+    has_max: bool8,
     cur_max: u64,
     fuel: |wa|::FuelState
 ) -> MaximumOutcome
@@ -179,13 +179,13 @@ machine scan_maximum_clauses(
             },
         false -> {
             let clause: RequiresClause = clauses[idx];
-            let has_limit: bool = clause.subject_id == target_id && clause.has_literal && (clause.kind == CLAUSE_LE || clause.kind == CLAUSE_EQ_LEFT
+            let has_limit: bool8 = clause.subject_id == target_id && clause.has_literal && (clause.kind == CLAUSE_LE || clause.kind == CLAUSE_EQ_LEFT
                 || clause.kind == CLAUSE_EQ_RIGHT || (clause.kind == CLAUSE_LT && clause.upper_literal > 0u64));
             let limit_val: u64 = match clause.kind == CLAUSE_LT && clause.upper_literal > 0u64 {
                 true -> clause.upper_literal - 1u64,
                 _ -> clause.upper_literal
             };
-            let next_has: bool = has_max || has_limit;
+            let next_has: bool8 = has_max || has_limit;
             let next_max: u64 = match !has_limit {
                 true -> cur_max,
                 _ ->
@@ -268,7 +268,7 @@ public machine facts_is_literal(
     facts: @[NumberFact],
     value_id: u64,
     expected: u64
-) -> bool {
+) -> bool8 {
     let f: NumberFact = facts_get(facts, value_id);
     f.present && !f.has_transfer && f.has_literal && f.literal == expected
 }
@@ -308,7 +308,7 @@ public machine facts_observe_op(
                                     transition op.seq_path_empty && op.seq_shape == SEQ_SHAPE_FIXED_ARRAY {
                                         true -> number_new(|wa|::bound_units(op.seq_capacity)),
                                         false -> {
-                                            let has_cap: bool = op.seq_path_empty && op.seq_shape == SEQ_SHAPE_BOUNDED_CAPACITY;
+                                            let has_cap: bool8 = op.seq_path_empty && op.seq_shape == SEQ_SHAPE_BOUNDED_CAPACITY;
                                             let cap: u64 = match has_cap {
                                                 true -> op.seq_capacity,
                                                 _ -> 0u64
@@ -327,13 +327,13 @@ public machine facts_observe_op(
                                     transition !left_fact.present {
                                         true -> fact_absent(),
                                         false -> {
-                                            let is_dec: bool = op.kind == OP_EXACT_SUB;
-                                            let has_transfer: bool = left_fact.has_transfer && left_fact.transfer_step == 0i8;
+                                            let is_dec: bool8 = op.kind == OP_EXACT_SUB;
+                                            let has_transfer: bool8 = left_fact.has_transfer && left_fact.transfer_step == 0i8;
                                             let step: i8 = match is_dec {
                                                 true -> -1i8,
                                                 _ -> 1i8
                                             };
-                                            let is_succ: bool = active.found && active.step == -1i8 && has_transfer && left_fact.transfer_origin == active.counter
+                                            let is_succ: bool8 = active.found && active.step == -1i8 && has_transfer && left_fact.transfer_origin == active.counter
                                                 && step == -1i8;
                                             transition is_dec {
                                                 true ->
@@ -387,7 +387,7 @@ machine is_unsigned_param(
     idx: u64,
     count: u64,
     target_id: u64
-) -> bool
+) -> bool8
     requires count <= params.length
     requires idx <= count
     terminates by count - idx {
@@ -440,25 +440,25 @@ public machine recognize_traversal(
         true -> traversal_none(),
         false -> {
             let guard: BlockOp = ops[guard_idx];
-            let form1: bool = guard.kind == OP_INT_LT && facts_is_literal(facts, guard.left_id, 0u64) && is_unsigned_param(
+            let form1: bool8 = guard.kind == OP_INT_LT && facts_is_literal(facts, guard.left_id, 0u64) && is_unsigned_param(
                 params,
                 0u64,
                 param_count,
                 guard.right_id
             );
-            let form2: bool = guard.kind == OP_INT_EQ && facts_is_literal(facts, guard.right_id, 0u64) && is_unsigned_param(
+            let form2: bool8 = guard.kind == OP_INT_EQ && facts_is_literal(facts, guard.right_id, 0u64) && is_unsigned_param(
                 params,
                 0u64,
                 param_count,
                 guard.left_id
             );
-            let form3: bool = guard.kind == OP_INT_EQ && facts_is_literal(facts, guard.left_id, 0u64) && is_unsigned_param(
+            let form3: bool8 = guard.kind == OP_INT_EQ && facts_is_literal(facts, guard.left_id, 0u64) && is_unsigned_param(
                 params,
                 0u64,
                 param_count,
                 guard.right_id
             );
-            let form4: bool = guard.kind == OP_INT_LT && !form1 && is_unsigned_param(params, 0u64, param_count, guard.left_id) && guard.left_id != guard.right_id;
+            let form4: bool8 = guard.kind == OP_INT_LT && !form1 && is_unsigned_param(params, 0u64, param_count, guard.left_id) && guard.left_id != guard.right_id;
             transition !form1 && !form2 && !form3 && !form4 {
                 true -> traversal_none(),
                 false -> {
@@ -474,7 +474,7 @@ public machine recognize_traversal(
                         true -> 1i8,
                         _ -> -1i8
                     };
-                    let repeat_on_true: bool = form1 || form4;
+                    let repeat_on_true: bool8 = form1 || form4;
                     let limit_fact: NumberFact = facts_get(facts, extent);
                     transition !limit_fact.present {
                         true -> traversal_none(),
@@ -540,7 +540,7 @@ public machine check_traversal_transfer(
 }
 
 data ConstLookup [copy] {
-    found: bool;
+    found: bool8;
     value: u64;
 }
 
@@ -570,7 +570,7 @@ machine slice_contains_u64(
     idx: u64,
     count: u64,
     target: u64
-) -> bool
+) -> bool8
     requires count <= items.length
     requires idx <= count
     terminates by count - idx {
@@ -679,7 +679,7 @@ machine scan_jump_adds(
                             },
                         false -> {
                             let rhs_const: ConstLookup = find_block_const(jump_ops, 0u64, jump_op_count, op.right_id);
-                            let left_passed: bool = slice_contains_u64(jump_args, 0u64, param_count, op.left_id);
+                            let left_passed: bool8 = slice_contains_u64(jump_args, 0u64, param_count, op.left_id);
                             let inner: ConstLookup = find_mapped_param(jump_args, dest_params, 0u64, param_count, op.result_id);
                             transition !(rhs_const.found && rhs_const.value == 1u64 && left_passed && inner.found) {
                                 true ->

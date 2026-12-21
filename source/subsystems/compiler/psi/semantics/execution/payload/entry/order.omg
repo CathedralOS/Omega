@@ -21,11 +21,11 @@ public data LinearOrderProp [copy] {
 public data OrderDerivation [copy] {
     rule: u8;
     addend_offset: i64;
-    substituted_left: bool;
+    substituted_left: bool8;
 }
 
 public data EndpointDecision [copy] {
-    unchanged: bool;
+    unchanged: bool8;
     eq_left: u64;
     eq_right: u64;
 }
@@ -33,14 +33,14 @@ public data EndpointDecision [copy] {
 public machine can_apply_discreteness(
     premise_kind: u8,
     goal_kind: u8
-) -> bool {
+) -> bool8 {
     (premise_kind == REL_LE && goal_kind == REL_LT) || (premise_kind == REL_LT && goal_kind == REL_LE)
 }
 
 machine discreteness_matches(
     premise: LinearOrderProp,
     goal: LinearOrderProp
-) -> bool {
+) -> bool8 {
     transition premise.left_var == goal.left_var && premise.right_var == goal.right_var && premise.left_offset == goal.left_offset {
         false -> false,
         true -> {
@@ -92,7 +92,7 @@ public machine derive_integer_order(
                         substituted_left: false
                     },
                 true -> {
-                    let liftable: bool = premise.kind == REL_MATH_LE || premise.kind == REL_LE;
+                    let liftable: bool8 = premise.kind == REL_MATH_LE || premise.kind == REL_LE;
                     transition liftable && premise.left_var == goal.left_var && premise.right_var == goal.right_var {
                         false -> OrderDerivation {
                                 rule: ORDER_RULE_NONE,
@@ -101,7 +101,7 @@ public machine derive_integer_order(
                             },
                         true -> {
                             // Bound offsets to prevent i64 overflow during subtraction/addition.
-                            let safe_offsets: bool = goal.left_offset >= -1000000000i64 && goal.left_offset <= 1000000000i64 && premise.left_offset >= -1000000000i64
+                            let safe_offsets: bool8 = goal.left_offset >= -1000000000i64 && goal.left_offset <= 1000000000i64 && premise.left_offset >= -1000000000i64
                                 && premise.left_offset <= 1000000000i64 && premise.right_offset >= -1000000000i64 && premise.right_offset <= 1000000000i64
                                 && goal.right_offset >= -1000000000i64 && goal.right_offset <= 1000000000i64;
                             transition safe_offsets {

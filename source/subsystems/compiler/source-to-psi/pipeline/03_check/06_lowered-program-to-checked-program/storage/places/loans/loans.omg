@@ -20,7 +20,7 @@ public machine loans_empty_dfs_frame(
 
 public machine loans_access_is_exclusive(
     ref_access: u64
-) -> bool {
+) -> bool8 {
     |conf|::access_is_exclusive(ref_access)
 }
 

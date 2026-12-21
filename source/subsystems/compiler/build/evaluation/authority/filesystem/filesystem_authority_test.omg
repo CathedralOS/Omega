@@ -15,27 +15,26 @@ public trait FilesystemAuthorityTests {
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> ok(),
         _ -> fail()
     }
+
     machine ok() {
     }
+
     machine fail()
-        crashes? Trap
-    {
+        crashes? Trap {
         crash Trap;
     }
 }
 
 public machine test_operations_codec_and_grants()
     satisfies FilesystemAuthorityTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Spot-check operation table across every length bucket + result kinds
     let n_open: [u8; 4] = "open";
     require_true(|fa|::operation_from_canonical_name(@n_open[..]) == |fa|::OP_OPEN);
@@ -95,8 +94,7 @@ public machine test_operations_codec_and_grants()
 
 public machine test_metadata_index_and_staging()
     satisfies FilesystemAuthorityTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Valid metadata index: "", "kit", "kit/api.omg", "kit/sub", "kit/sub/a.omg", "kit/sub/b.omg"
     let paths: [u8; 47] = "kitkit/api.omgkit/subkit/sub/a.omgkit/sub/b.omg";
     let rows: [|md|::MetadataRowRef; 6] = [
@@ -216,8 +214,7 @@ public machine test_metadata_index_and_staging()
 
 public machine test_staging_protocol_and_path_binding()
     satisfies FilesystemAuthorityTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Path normalization (`staging.rs:normalize_absolute`)
     mutable norm_buf: [u8; 32];
     let rel_p: [u8; 5] = "a/b/c";
@@ -305,8 +302,7 @@ public machine test_staging_protocol_and_path_binding()
 
 public machine test_filesystem_authority_fail_closed_guards()
     satisfies FilesystemAuthorityTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. bind_normalized_path and owns_private_staging_root reject trailing slash and unnormalized `..` traversal.
     let sroot: [u8; 9] = "/tmp/root";
     let trailing_slash: [u8; 10] = "/tmp/root/";
@@ -382,8 +378,7 @@ public machine test_filesystem_authority_fail_closed_guards()
 
 public machine test_wired_all_filesystem_authority_entrypoints()
     satisfies FilesystemAuthorityTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. filesystem_authority.omg (positive canonical name vs fail-closed unknown)
     let op_ok: u16 = |fae|::fs_auth_operation_from_canonical_name("open");
     let op_bad: u16 = |fae|::fs_auth_operation_from_canonical_name("no_such_op");

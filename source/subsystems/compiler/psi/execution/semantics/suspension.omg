@@ -68,7 +68,7 @@ public data SuspensionLoanRow [copy] {
     backing_path_len: u64;
     resource_kind: u8;
     access: u8;
-    active_at_call: bool;
+    active_at_call: bool8;
 }
 
 public data SuspensionCallPlan [copy] {
@@ -175,7 +175,7 @@ machine collect_live_value_ids_step(
 }
 
 machine collect_optional_path_span(
-    enabled: bool,
+    enabled: bool8,
     segments: @[SuspensionPathSegment],
     start: u64,
     len: u64,
@@ -205,7 +205,7 @@ machine collect_loan_occurrence_ids_step(
         true -> out_count,
         false -> {
             let loan: SuspensionLoanRow = loans[loan_index];
-            let has_capture_arg: bool = loan.capture_kind == LOAN_CAPTURE_COMPLETED_OUTPUT || loan.capture_kind == LOAN_CAPTURE_CALL_INPUT;
+            let has_capture_arg: bool8 = loan.capture_kind == LOAN_CAPTURE_COMPLETED_OUTPUT || loan.capture_kind == LOAN_CAPTURE_CALL_INPUT;
             let after_capture_count: u64 = collect_optional_path_span(has_capture_arg, segments, loan.capture_path_start, loan.capture_path_len, out, out_count);
             transition after_capture_count <= out.length {
                 false -> out_count,

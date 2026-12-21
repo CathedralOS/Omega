@@ -21,7 +21,7 @@ public data Selection [copy] {
 public machine custody_tag(
     owner: |publication|::DeclarationCustody
 ) -> u8 {
-    let digest: bool = |publication|::digest_is_nonzero(@owner.package_digest);
+    let digest: bool8 = |publication|::digest_is_nonzero(@owner.package_digest);
     transition {
         owner.kind == |publication|::CUSTODY_PACKAGE && digest -> 1,
         digest -> 0,
@@ -33,7 +33,7 @@ public machine custody_tag(
 
 public machine valid_target(
     target: @[u8]
-) -> bool {
+) -> bool8 {
     target.length != 0 && target.length <= |wire|::MAX_SERVICE_IDENTITY_BYTES && |observation|::valid_utf8(target)
 }
 
@@ -42,7 +42,7 @@ machine unique(
     row: Selection,
     previous: @[Selection],
     index: u64
-) -> bool
+) -> bool8
     requires index <= previous.length
     terminates by previous.length - index {
     transition {

@@ -24,7 +24,7 @@ public trait BuildReceiverTests {
 }
 
 machine check(
-    ok: bool
+    ok: bool8
 )
     crashes? Trap
     ensures ok {
@@ -125,7 +125,7 @@ machine verify_site(
 
 machine verify(
     source: @[u8],
-    installed: bool,
+    installed: bool8,
     expected: u64
 )
     crashes? Trap {
@@ -142,7 +142,7 @@ data Scenario [copy] {
 
 machine exercise(
     source: @[u8],
-    installed: bool,
+    installed: bool8,
     expected: u64,
     scenario: Scenario
 )

@@ -22,7 +22,7 @@ public const ACCEPT_COMPILER_CHANGED: u64 = 7u64;
 public data PathSegment [copy] {
     start: u64;
     len: u64;
-    from_req: bool;
+    from_req: bool8;
 }
 
 public data MemberPathHeader [copy] {
@@ -41,7 +41,7 @@ public data MemberPathResult [copy] {
     // Normalized stack of component hashes / lengths representing joined member segments
     seg_starts: [u64; 8];
     seg_lens: [u64; 8];
-    seg_from_req: [bool; 8];
+    seg_from_req: [bool8; 8];
     seg_count: u64;
     per_component_heap_allocs: u64;
 }
@@ -61,7 +61,7 @@ public data AcceptanceResult [copy] {
 }
 
 public data PinDecodeResult [copy] {
-    ok: bool;
+    ok: bool8;
     bytes: [u8; 32];
     heap_allocs: u64;
 }
@@ -111,13 +111,13 @@ machine empty_path_segment(
 
 machine is_bad_location_byte(
     b: u8
-) -> bool {
+) -> bool8 {
     b == 92u8 || b < 32u8 || b == 127u8
 }
 
 machine is_portable_path_byte(
     b: u8
-) -> bool {
+) -> bool8 {
     (b >= 48u8 && b <= 57u8) || (b >= 65u8 && b <= 90u8) || (b >= 97u8 && b <= 122u8) || b == 46u8 || b == 45u8 || b == 95u8
 }
 
@@ -125,7 +125,7 @@ machine segment_all_portable_slice_loop(
     buf: @[u8],
     pos: u64,
     end: u64
-) -> bool
+) -> bool8
     requires end <= buf.length && pos <= end
     terminates by end - pos {
     transition (pos >= end) {
@@ -146,14 +146,14 @@ machine portable_member(
     location: @[u8],
     segments: @[PathSegment],
     index: u64
-) -> bool
+) -> bool8
     requires index <= segments.length
     terminates by segments.length - index {
     transition index == segments.length {
         true -> true,
         false -> {
             let segment: PathSegment = segments[index];
-            let portable: bool = match segment.from_req {
+            let portable: bool8 = match segment.from_req {
                 true -> portable_segment(requester, segment),
                 false -> portable_segment(location, segment)
             };
@@ -168,7 +168,7 @@ machine portable_member(
 machine portable_segment(
     bytes: @[u8],
     segment: PathSegment
-) -> bool {
+) -> bool8 {
     transition {
         segment.start > bytes.length || segment.len == 0 || segment.len > bytes.length - segment.start -> false,
         _ -> segment_all_portable_slice_loop(bytes, segment.start, segment.start + segment.len)
@@ -178,7 +178,7 @@ machine portable_segment(
 machine has_bad_location_bytes_slice_loop(
     buf: @[u8],
     pos: u64
-) -> bool
+) -> bool8
     requires pos <= buf.length
     terminates by buf.length - pos {
     transition (pos >= buf.length) {
@@ -214,7 +214,7 @@ machine is_dot_segment(
     buf: @[u8],
     pos: u64,
     seg_len: u64
-) -> bool {
+) -> bool8 {
     transition (seg_len == 1u64 && pos < buf.length) {
         true -> buf[pos] == 46u8,
         false -> false
@@ -225,7 +225,7 @@ machine is_dotdot_segment(
     buf: @[u8],
     pos: u64,
     seg_len: u64
-) -> bool {
+) -> bool8 {
     transition (seg_len == 2u64 && pos < buf.length && pos + 1u64 < buf.length) {
         true -> buf[pos] == 46u8 && buf[pos + 1u64] == 46u8,
         false -> false
@@ -249,9 +249,9 @@ machine seed_requester_into_loop(
             transition (seg_len == 0u64) {
                 true -> PathStep { err: PATH_EMPTY_COMPONENT, seg_count: seg_count },
                 false -> {
-                    let is_dot: bool = is_dot_segment(req, pos, seg_len);
-                    let is_dotdot: bool = is_dotdot_segment(req, pos, seg_len);
-                    let portable: bool = segment_all_portable_slice_loop(req, pos, next_slash);
+                    let is_dot: bool8 = is_dot_segment(req, pos, seg_len);
+                    let is_dotdot: bool8 = is_dotdot_segment(req, pos, seg_len);
+                    let portable: bool8 = segment_all_portable_slice_loop(req, pos, next_slash);
                     transition (is_dot || is_dotdot || !portable) {
                         true -> PathStep { err: PATH_NOT_PORTABLE, seg_count: seg_count },
                         false -> {
@@ -281,7 +281,7 @@ machine seed_requester_into_loop(
 }
 
 machine maybe_seed_requester_into(
-    has_requester: bool,
+    has_requester: bool8,
     requester: @[u8],
     segments_out: @mutable [PathSegment]
 ) -> PathStep
@@ -293,7 +293,7 @@ machine maybe_seed_requester_into(
                 true -> PathStep { err: PATH_NOT_PORTABLE, seg_count: 0u64 },
                 false -> {
                     let last_idx: u64 = requester.length - 1u64;
-                    let bad_edge: bool = requester[0u64] == 47u8 || requester[last_idx] == 47u8;
+                    let bad_edge: bool8 = requester[0u64] == 47u8 || requester[last_idx] == 47u8;
                     transition (bad_edge || has_bad_location_bytes_slice_loop(requester, 0u64)) {
                         true -> PathStep { err: PATH_NOT_PORTABLE, seg_count: 0u64 },
                         false -> seed_requester_into_loop(requester, 0u64, segments_out, 0u64)
@@ -321,8 +321,8 @@ machine apply_location_into_loop(
             transition (seg_len == 0u64) {
                 true -> PathStep { err: PATH_EMPTY_COMPONENT, seg_count: seg_count },
                 false -> {
-                    let is_dot: bool = is_dot_segment(loc, pos, seg_len);
-                    let is_dotdot: bool = is_dotdot_segment(loc, pos, seg_len);
+                    let is_dot: bool8 = is_dot_segment(loc, pos, seg_len);
+                    let is_dotdot: bool8 = is_dotdot_segment(loc, pos, seg_len);
                     transition (is_dot) {
                         true -> {
                             transition (next_slash >= loc.length) {
@@ -385,7 +385,7 @@ machine apply_location_into_loop(
 }
 
 public machine normalize_member_path_into(
-    has_requester: bool,
+    has_requester: bool8,
     requester: @[u8],
     location: @[u8],
     segments_out: @mutable [PathSegment]
@@ -406,7 +406,7 @@ public machine normalize_member_path_into(
 }
 
 machine resolve_segments(
-    has_requester: bool,
+    has_requester: bool8,
     requester: @[u8],
     location: @[u8],
     segments: @mutable [PathSegment]
@@ -446,7 +446,7 @@ machine copy_segments_to_legacy_loop(
 }
 
 public machine normalize_member_path(
-    has_requester: bool,
+    has_requester: bool8,
     requester: @[u8; 64],
     requester_len: u64,
     location: @[u8; 64],
@@ -502,7 +502,7 @@ machine is_strictly_ascending_keys_loop(
     packages: @[PackageEntry],
     count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires count <= packages.length && idx <= count
     terminates by count - idx {
     transition (idx >= count) {
@@ -584,7 +584,7 @@ machine has_duplicate_package_key_slice_loop(
     packages: @[PackageEntry],
     count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires count <= packages.length && idx <= count
     terminates by count - idx {
     transition (idx >= count) {
@@ -604,7 +604,7 @@ machine check_packages_slice_loop(
     cur_count: u64,
     accepted: @[PackageEntry],
     acc_count: u64,
-    acc_sorted: bool,
+    acc_sorted: bool8,
     expected_compiler: u64,
     idx: u64,
     aligned_hits: u64,
@@ -621,7 +621,7 @@ machine check_packages_slice_loop(
         false -> {
             let cur: PackageEntry = current[idx];
             // O(1) aligned index fast path before sorted binary search or linear fallback
-            let aligned: bool = idx < acc_count && accepted[idx].key == cur.key;
+            let aligned: bool8 = idx < acc_count && accepted[idx].key == cur.key;
             transition (aligned) {
                 true -> {
                     let prev: PackageEntry = accepted[idx];
@@ -725,9 +725,9 @@ machine check_packages_slice_loop(
 }
 
 public machine require_current_acceptance_in_slice(
-    context_matches: bool,
-    root_matches: bool,
-    deps_match: bool,
+    context_matches: bool8,
+    root_matches: bool8,
+    deps_match: bool8,
     current: @[PackageEntry],
     cur_count: u64,
     accepted: @[PackageEntry],
@@ -755,13 +755,13 @@ public machine require_current_acceptance_in_slice(
                                 linear_fallbacks: 0u64
                             },
                         false -> {
-                            let cur_sorted: bool = is_strictly_ascending_keys_loop(current, cur_count, 0u64);
-                            let acc_sorted: bool = is_strictly_ascending_keys_loop(accepted, acc_count, 0u64);
-                            let cur_has_dup: bool = match (cur_sorted) {
+                            let cur_sorted: bool8 = is_strictly_ascending_keys_loop(current, cur_count, 0u64);
+                            let acc_sorted: bool8 = is_strictly_ascending_keys_loop(accepted, acc_count, 0u64);
+                            let cur_has_dup: bool8 = match (cur_sorted) {
                                 true -> false,
                                 false -> has_duplicate_package_key_slice_loop(current, cur_count, 0u64)
                             };
-                            let acc_has_dup: bool = match (acc_sorted) {
+                            let acc_has_dup: bool8 = match (acc_sorted) {
                                 true -> false,
                                 false -> has_duplicate_package_key_slice_loop(accepted, acc_count, 0u64)
                             };
@@ -808,9 +808,9 @@ public machine require_current_acceptance_in_slice(
 }
 
 public machine require_current_acceptance(
-    context_matches: bool,
-    root_matches: bool,
-    deps_match: bool,
+    context_matches: bool8,
+    root_matches: bool8,
+    deps_match: bool8,
     current: @[PackageEntry; 4],
     cur_count: u64,
     accepted: @[PackageEntry; 4],
@@ -849,7 +849,7 @@ machine decode_hex_pin_slice_loop(
     src: @[u8],
     dst: @mutable [u8; 32],
     pair_idx: u64
-) -> bool
+) -> bool8
     requires src.length == 64u64 && pair_idx <= 32u64
     terminates by 32u64 - pair_idx {
     transition (pair_idx >= 32u64) {
@@ -876,7 +876,7 @@ public machine decode_hex_digest_ignore_case_slice(
     transition (src.length != 64u64) {
         true -> PinDecodeResult { ok: false, bytes: out, heap_allocs: 0u64 },
         false -> {
-            let ok: bool = decode_hex_pin_slice_loop(src, @mutable out, 0u64);
+            let ok: bool8 = decode_hex_pin_slice_loop(src, @mutable out, 0u64);
             PinDecodeResult { ok: ok, bytes: out, heap_allocs: 0u64 }
         }
     }

@@ -32,38 +32,38 @@ public data LoanCompletionRecord [copy] {
 public data TransferClaimRecord [copy] {
     claim_id: u64;
     place_id: u64;
-    has_place: bool;
+    has_place: bool8;
     path: TransferPath;
 }
 
 public data PlacedTransferCustodyPlan [copy] {
-    ok: bool;
+    ok: bool8;
     error_code: u8;
-    is_local_owner: bool;
-    reissued_local_claims: bool;
-    stages_result_subtree: bool;
-    uses_window_move_custody: bool;
-    has_incoming_operand: bool;
-    consumes_incoming_operand: bool;
-    restores_store_frontier: bool;
-    preserves_replaced_residents: bool;
-    prunes_hole_subtree: bool;
+    is_local_owner: bool8;
+    reissued_local_claims: bool8;
+    stages_result_subtree: bool8;
+    uses_window_move_custody: bool8;
+    has_incoming_operand: bool8;
+    consumes_incoming_operand: bool8;
+    restores_store_frontier: bool8;
+    preserves_replaced_residents: bool8;
+    prunes_hole_subtree: bool8;
     remaining_claim_count: u64;
     remaining_claims: [TransferClaimRecord; 8];
 }
 
 public data PlacedTransferCustodyPlanSummary [copy] {
-    ok: bool;
+    ok: bool8;
     error_code: u8;
-    is_local_owner: bool;
-    reissued_local_claims: bool;
-    stages_result_subtree: bool;
-    uses_window_move_custody: bool;
-    has_incoming_operand: bool;
-    consumes_incoming_operand: bool;
-    restores_store_frontier: bool;
-    preserves_replaced_residents: bool;
-    prunes_hole_subtree: bool;
+    is_local_owner: bool8;
+    reissued_local_claims: bool8;
+    stages_result_subtree: bool8;
+    uses_window_move_custody: bool8;
+    has_incoming_operand: bool8;
+    consumes_incoming_operand: bool8;
+    restores_store_frontier: bool8;
+    preserves_replaced_residents: bool8;
+    prunes_hole_subtree: bool8;
     remaining_claim_count: u64;
 }
 
@@ -129,7 +129,7 @@ machine paths_equal_prefix_loop(
     second_path: TransferPath,
     segment_index: u64,
     prefix_limit: u64
-) -> bool
+) -> bool8
     requires prefix_limit <= TRANSFER_MAX_PATH && segment_index <= prefix_limit
     terminates by prefix_limit - segment_index {
     transition (segment_index == prefix_limit) {
@@ -148,7 +148,7 @@ machine paths_equal_prefix_loop(
 public machine transfer_path_starts_with(
     candidate_path: TransferPath,
     prefix_path: TransferPath
-) -> bool {
+) -> bool8 {
     transition (candidate_path.length > TRANSFER_MAX_PATH || prefix_path.length > TRANSFER_MAX_PATH || candidate_path.length < prefix_path.length) {
         true -> false,
         false -> paths_equal_prefix_loop(candidate_path, prefix_path, 0u64, prefix_path.length)
@@ -159,7 +159,7 @@ public machine transfer_path_starts_with(
 public machine structural_paths_may_overlap(
     first_path: TransferPath,
     second_path: TransferPath
-) -> bool {
+) -> bool8 {
     let clamped_first: u64 = transfer_path_min(first_path.length, TRANSFER_MAX_PATH);
     let clamped_second: u64 = transfer_path_min(second_path.length, TRANSFER_MAX_PATH);
     let shared_limit: u64 = transfer_path_min(clamped_first, clamped_second);
@@ -175,12 +175,12 @@ public machine validate_placed_transfer_geometry(
     accessor_kind: u8,
     value_type: u64,
     selected_structural_type: u64,
-    region_is_scalar: bool,
+    region_is_scalar: bool8,
     region_byte_offset: u64,
     region_byte_length: u64,
     layout_size: u64
 ) -> u8 {
-    let is_owned_ram_frame: bool = reference.storage_kind == |placed|::ACCESS_STORAGE_RAM && reference.ram_home_kind == |placed|::RAM_HOME_FRAME;
+    let is_owned_ram_frame: bool8 = reference.storage_kind == |placed|::ACCESS_STORAGE_RAM && reference.ram_home_kind == |placed|::RAM_HOME_FRAME;
     transition (!is_owned_ram_frame) {
         true -> |placed|::PLACED_ERR_UNSUPPORTED_VARIANT,
         false -> {
@@ -188,7 +188,7 @@ public machine validate_placed_transfer_geometry(
                 true -> |placed|::PLACED_ERR_MALFORMED,
                 false -> {
                     let region_end: u64 = region_byte_offset + layout_size;
-                    let region_bad: bool = selected_structural_type != value_type || region_is_scalar || layout_size == 0u64 || region_byte_length != layout_size
+                    let region_bad: bool8 = selected_structural_type != value_type || region_is_scalar || layout_size == 0u64 || region_byte_length != layout_size
                         || region_end > reference.source_byte_length || reference.byte_offset > |placed|::PLACED_U64_MAX - region_end;
                     transition (region_bad) {
                         true -> |placed|::PLACED_ERR_MALFORMED,
@@ -202,7 +202,7 @@ public machine validate_placed_transfer_geometry(
                                         true -> |placed|::PLACED_ERR_MALFORMED,
                                         false -> {
                                             let supplied_end: u64 = slot.region_byte_offset + slot.region_byte_length;
-                                            let supplied_bad: bool = layout_size % unit_bytes != 0u64 || region_byte_offset < slot.region_byte_offset
+                                            let supplied_bad: bool8 = layout_size % unit_bytes != 0u64 || region_byte_offset < slot.region_byte_offset
                                                 || region_end > supplied_end;
                                             transition (supplied_bad) {
                                                 true -> |placed|::PLACED_ERR_MALFORMED,
@@ -232,31 +232,31 @@ public machine validate_placed_transfer_geometry(
 public machine validate_placed_transfer_signature(
     accessor_kind: u8,
     operation_result_kind: u8,
-    copyable: bool,
+    copyable: bool8,
     value_type: u64,
     resident_multiplicity: u8,
     result_structural_type: u64,
     result_multiplicity: u8,
-    result_place_in_use: bool,
-    result_qualifications_contained: bool,
-    result_projected_qualifications_contained: bool,
+    result_place_in_use: bool8,
+    result_qualifications_contained: bool8,
+    result_projected_qualifications_contained: bool8,
     structural_argument_count: u64,
     incoming_argument_access: u8,
-    hole_contains_resident_cells: bool
+    hole_contains_resident_cells: bool8
 ) -> u8 {
-    let result_matches_kind: bool = (operation_result_kind == OP_RESULT_UNIT && accessor_kind == |placed|::ACCESSOR_WRITE) || (operation_result_kind == OP_RESULT_STRUCTURAL
+    let result_matches_kind: bool8 = (operation_result_kind == OP_RESULT_UNIT && accessor_kind == |placed|::ACCESSOR_WRITE) || (operation_result_kind == OP_RESULT_STRUCTURAL
         && (accessor_kind == |placed|::ACCESSOR_READ || accessor_kind == |placed|::ACCESSOR_TAKE || accessor_kind == |placed|::ACCESSOR_SWAP));
-    let read_uncopyable: bool = accessor_kind == |placed|::ACCESSOR_READ && !copyable;
-    let bad_structural_result: bool = operation_result_kind == OP_RESULT_STRUCTURAL && (result_structural_type != value_type || result_multiplicity != resident_multiplicity
+    let read_uncopyable: bool8 = accessor_kind == |placed|::ACCESSOR_READ && !copyable;
+    let bad_structural_result: bool8 = operation_result_kind == OP_RESULT_STRUCTURAL && (result_structural_type != value_type || result_multiplicity != resident_multiplicity
         || result_place_in_use || !result_qualifications_contained || !result_projected_qualifications_contained);
-    let is_write_or_swap: bool = accessor_kind == |placed|::ACCESSOR_WRITE || accessor_kind == |placed|::ACCESSOR_SWAP;
-    let is_take_or_read: bool = accessor_kind == |placed|::ACCESSOR_TAKE || accessor_kind == |placed|::ACCESSOR_READ;
-    let args_ok: bool = (is_write_or_swap && structural_argument_count == 2u64 && incoming_argument_access == |origin_backings|::ACCESS_OWNED)
+    let is_write_or_swap: bool8 = accessor_kind == |placed|::ACCESSOR_WRITE || accessor_kind == |placed|::ACCESSOR_SWAP;
+    let is_take_or_read: bool8 = accessor_kind == |placed|::ACCESSOR_TAKE || accessor_kind == |placed|::ACCESSOR_READ;
+    let args_ok: bool8 = (is_write_or_swap && structural_argument_count == 2u64 && incoming_argument_access == |origin_backings|::ACCESS_OWNED)
         || (is_take_or_read && structural_argument_count == 1u64);
     transition (!result_matches_kind || read_uncopyable || bad_structural_result || !args_ok) {
         true -> |placed|::PLACED_ERR_MALFORMED,
         false -> {
-            let is_take_or_swap: bool = accessor_kind == |placed|::ACCESSOR_TAKE || accessor_kind == |placed|::ACCESSOR_SWAP;
+            let is_take_or_swap: bool8 = accessor_kind == |placed|::ACCESSOR_TAKE || accessor_kind == |placed|::ACCESSOR_SWAP;
             transition (is_take_or_swap && hole_contains_resident_cells) {
                 true -> |placed|::PLACED_ERR_UNSUPPORTED_VARIANT,
                 false -> |placed|::PLACED_ERR_OK
@@ -269,20 +269,20 @@ public machine validate_placed_transfer_signature(
 public machine validate_placed_transfer_incoming_operand(
     value_type: u64,
     child_structural_type: u64,
-    restorable_qualifications_satisfied: bool,
-    restorable_projected_satisfied: bool,
-    child_is_access_value: bool,
+    restorable_qualifications_satisfied: bool8,
+    restorable_projected_satisfied: bool8,
+    child_is_access_value: bool8,
     child_opaque_identity: u64,
     selected_opaque_identity: u64,
     child_path: TransferPath,
     selected_path: TransferPath
 ) -> u8 {
-    let basic_bad: bool = child_structural_type != value_type || !restorable_qualifications_satisfied || !restorable_projected_satisfied || child_path.length > TRANSFER_MAX_PATH
+    let basic_bad: bool8 = child_structural_type != value_type || !restorable_qualifications_satisfied || !restorable_projected_satisfied || child_path.length > TRANSFER_MAX_PATH
         || selected_path.length > TRANSFER_MAX_PATH;
     transition (basic_bad) {
         true -> |placed|::PLACED_ERR_MALFORMED,
         false -> {
-            let overlaps_hole: bool = child_is_access_value && child_opaque_identity == selected_opaque_identity && structural_paths_may_overlap(
+            let overlaps_hole: bool8 = child_is_access_value && child_opaque_identity == selected_opaque_identity && structural_paths_may_overlap(
                 child_path,
                 selected_path
             );
@@ -295,7 +295,7 @@ public machine validate_placed_transfer_incoming_operand(
 }
 
 data RetainClaimsOutcome [copy] {
-    ok: bool;
+    ok: bool8;
     retained_count: u64;
 }
 
@@ -323,7 +323,7 @@ machine any_completion_matches_place_path_slice_loop(
     completion_cursor: u64,
     place_id: u64,
     target_path: TransferPath
-) -> bool
+) -> bool8
     requires completion_count <= completions.length && completion_cursor <= completion_count
     terminates by completion_count - completion_cursor {
     transition (completion_cursor == completion_count) {
@@ -373,7 +373,13 @@ machine retain_non_retired_claims_slice_loop(
         false -> RetainClaimsOutcome { ok: true, retained_count: output_count },
         true -> {
             let claim: TransferClaimRecord = live_claims[claim_cursor];
-            let retired: bool = claim.has_place && any_completion_matches_place_path_slice_loop(completions, completion_count, 0u64, claim.place_id, claim.path);
+            let retired: bool8 = claim.has_place && any_completion_matches_place_path_slice_loop(
+                completions,
+                completion_count,
+                0u64,
+                claim.place_id,
+                claim.path
+            );
             transition (retired) {
                 true ->
                     retain_non_retired_claims_slice_loop(
@@ -421,7 +427,13 @@ machine count_non_retired_claims_slice_loop(
         false -> retained_count,
         true -> {
             let claim: TransferClaimRecord = live_claims[claim_cursor];
-            let retired: bool = claim.has_place && any_completion_matches_place_path_slice_loop(completions, completion_count, 0u64, claim.place_id, claim.path);
+            let retired: bool8 = claim.has_place && any_completion_matches_place_path_slice_loop(
+                completions,
+                completion_count,
+                0u64,
+                claim.place_id,
+                claim.path
+            );
             let next_retained: u64 = match retired {
                 true -> retained_count,
                 false -> retained_count + 1u64
@@ -436,9 +448,9 @@ machine count_non_retired_claims_slice_loop(
 // Lifts the legacy 4-completion and 8-claim caps and pre-checks output capacity before writing.
 public machine plan_placed_transfer_custody_slice(
     accessor_kind: u8,
-    copyable: bool,
-    has_result: bool,
-    has_incoming: bool,
+    copyable: bool8,
+    has_result: bool8,
+    has_incoming: bool8,
     frame_depth: u64,
     current_call_depth: u64,
     frame_place_id: u64,
@@ -452,8 +464,14 @@ public machine plan_placed_transfer_custody_slice(
     transition (accessor_kind > |placed|::ACCESSOR_SWAP || local_path.length > TRANSFER_MAX_PATH || completion_count > completions.length || claim_count > live_claims.length) {
         true -> invalid_custody_plan_summary(),
         false -> {
-            let is_local_owner: bool = frame_depth == current_call_depth;
-            let reissued: bool = is_local_owner && any_completion_matches_place_path_slice_loop(completions, completion_count, 0u64, frame_place_id, local_path);
+            let is_local_owner: bool8 = frame_depth == current_call_depth;
+            let reissued: bool8 = is_local_owner && any_completion_matches_place_path_slice_loop(
+                completions,
+                completion_count,
+                0u64,
+                frame_place_id,
+                local_path
+            );
             let retained: RetainClaimsOutcome = match reissued {
                 true -> {
                     let needed: u64 = count_non_retired_claims_slice_loop(live_claims, claim_count, 0u64, completions, completion_count, 0u64);
@@ -496,9 +514,9 @@ public machine plan_placed_transfer_custody_slice(
 // Fixed-capacity (4 completions, 8 claims) compatibility wrapper over `plan_placed_transfer_custody_slice`.
 public machine plan_placed_transfer_custody(
     accessor_kind: u8,
-    copyable: bool,
-    has_result: bool,
-    has_incoming: bool,
+    copyable: bool8,
+    has_result: bool8,
+    has_incoming: bool8,
     frame_depth: u64,
     current_call_depth: u64,
     frame_place_id: u64,

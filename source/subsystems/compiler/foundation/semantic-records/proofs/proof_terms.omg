@@ -29,16 +29,16 @@ public data ProofTermNode [copy] {
     child_count: u64;
     position: u32;
     kind: u8;
-    has_case_id: bool;
-    any_empty_field_or_arg_type: bool;
-    scalar_valid: bool;
+    has_case_id: bool8;
+    any_empty_field_or_arg_type: bool8;
+    scalar_valid: bool8;
     formal_scope: u8;
 }
 
 // Mirrors `ProofTerm::has_nested_terms`: true iff `Array` or `Construction` with children.
 public machine proof_term_has_nested_terms(
     node: ProofTermNode
-) -> bool {
+) -> bool8 {
     match node.kind == PROOF_TERM_ARRAY || node.kind == PROOF_TERM_CONSTRUCTION {
         true -> node.child_count > 0u64,
         false -> false
@@ -155,7 +155,7 @@ public machine validate_proof_term_nodes(
 // for variants that can directly or transitively contain `ValueId` references.
 public machine proof_term_can_contain_value_ids(
     node: ProofTermNode
-) -> bool {
+) -> bool8 {
     match node.kind == PROOF_TERM_SCALAR {
         true -> true,
         false ->

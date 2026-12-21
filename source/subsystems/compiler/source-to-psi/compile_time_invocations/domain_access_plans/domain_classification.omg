@@ -86,7 +86,7 @@ machine is_scalar_domain_dfs_loop(
     pending_types: @mutable [u32],
     stack_length: u64,
     remaining_steps: u64
-) -> bool
+) -> bool8
     reaches none
     requires stack_length <= pending_types.length
     terminates by remaining_steps {
@@ -176,7 +176,7 @@ machine is_scalar_domain_dfs_loop(
                                             ),
                                         true -> {
                                             let meta_index: u64 = |declaration_lookup|::find_symbol_meta_loop(symbol_metas, node.symbol, 0u64);
-                                            let is_builtin: bool = |reflection|::symbol_key_is_valid(node.symbol) && meta_index < symbol_metas.length
+                                            let is_builtin: bool8 = |reflection|::symbol_key_is_valid(node.symbol) && meta_index < symbol_metas.length
                                                 && symbol_metas[meta_index].is_builtin_type_atom;
                                             match is_builtin {
                                                 true -> true,
@@ -215,9 +215,9 @@ machine is_scalar_domain_dfs_loop(
 machine is_access_borrow_or_vocab_call(
     symbol_metas: @[|demanded|::SymbolMeta],
     target_symbol: |reflection|::SymbolKey
-) -> bool
+) -> bool8
     reaches none {
     let meta_index: u64 = |declaration_lookup|::find_symbol_meta_loop(symbol_metas, target_symbol, 0u64);
-    let is_factory: bool = meta_index < symbol_metas.length && symbol_metas[meta_index].is_access_borrow_factory;
+    let is_factory: bool8 = meta_index < symbol_metas.length && symbol_metas[meta_index].is_access_borrow_factory;
     is_factory || |demanded|::is_access_vocabulary_call_or_template(symbol_metas, target_symbol)
 }

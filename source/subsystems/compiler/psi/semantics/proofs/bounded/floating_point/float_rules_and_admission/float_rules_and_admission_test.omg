@@ -9,7 +9,7 @@ public trait FloatRulesAndAdmissionTests {
 }
 
 machine require_true(
-    ok: bool
+    ok: bool8
 )
     crashes? Trap
     ensures ok {
@@ -51,7 +51,7 @@ public machine test_ieee_order_chain_rules()
             right: 4u64
         }
     ];
-    let ok_lt: bool = match |ioc|::check_ieee_order_chain(goal_lt, @valid_lt_chain[..], 3u64) {
+    let ok_lt: bool8 = match |ioc|::check_ieee_order_chain(goal_lt, @valid_lt_chain[..], 3u64) {
         |ioc|::ChainVerdict::Valid -> true,
         _ -> false
     };
@@ -72,7 +72,7 @@ public machine test_ieee_order_chain_rules()
             right: 4u64
         }
     ];
-    let miss_strict: bool = match |ioc|::check_ieee_order_chain(goal_lt, @non_strict[..], 2u64) {
+    let miss_strict: bool8 = match |ioc|::check_ieee_order_chain(goal_lt, @non_strict[..], 2u64) {
         |ioc|::ChainVerdict::MissingStrictEdge -> true,
         _ -> false
     };
@@ -99,7 +99,7 @@ public machine test_ieee_order_chain_rules()
             right: 1u64
         }
     ];
-    let ok_rev_eq: bool = match |ioc|::check_ieee_order_chain(goal_eq, @rev_eq_chain[..], 2u64) {
+    let ok_rev_eq: bool8 = match |ioc|::check_ieee_order_chain(goal_eq, @rev_eq_chain[..], 2u64) {
         |ioc|::ChainVerdict::Valid -> true,
         _ -> false
     };
@@ -107,7 +107,7 @@ public machine test_ieee_order_chain_rules()
 
     // Equality chain citing LessOrEqual -> EqualityCitesOrder
     let bad_eq: [|ioc|::IeeeOrderEdge; 1] = [|ioc|::IeeeOrderEdge { kind: |ioc|::IeeeOrderKind::LessOrEqual, format: |ioc|::IeeeFormat::Binary32, left: 1u64, right: 3u64 }];
-    let cites_ord: bool = match |ioc|::check_ieee_order_chain(goal_eq, @bad_eq[..], 1u64) {
+    let cites_ord: bool8 = match |ioc|::check_ieee_order_chain(goal_eq, @bad_eq[..], 1u64) {
         |ioc|::ChainVerdict::EqualityCitesOrder -> true,
         _ -> false
     };
@@ -115,14 +115,14 @@ public machine test_ieee_order_chain_rules()
 
     // Format mismatch -> FormatMismatch
     let wrong_fmt: [|ioc|::IeeeOrderEdge; 1] = [|ioc|::IeeeOrderEdge { kind: |ioc|::IeeeOrderKind::Equal, format: |ioc|::IeeeFormat::Binary64, left: 1u64, right: 3u64 }];
-    let fmt_err: bool = match |ioc|::check_ieee_order_chain(goal_eq, @wrong_fmt[..], 1u64) {
+    let fmt_err: bool8 = match |ioc|::check_ieee_order_chain(goal_eq, @wrong_fmt[..], 1u64) {
         |ioc|::ChainVerdict::FormatMismatch -> true,
         _ -> false
     };
     require_true(fmt_err);
 
     // Empty chain refused (no reflexive NaN claim)
-    let empty_err: bool = match |ioc|::check_ieee_order_chain(goal_eq, @rev_eq_chain[..], 0u64) {
+    let empty_err: bool8 = match |ioc|::check_ieee_order_chain(goal_eq, @rev_eq_chain[..], 0u64) {
         |ioc|::ChainVerdict::EmptyChain -> true,
         _ -> false
     };
@@ -136,14 +136,14 @@ public machine test_admission_route_and_meaning_union_find()
     let wrong: |mua|::AdmissionSite = |mua|::AdmissionSite { site_id: 8u64, kind_id: 2u32, authority_id: 99u64 };
 
     // Derivable obligation with Admitted route fails closed immediately
-    let r_deriv: bool = match |mua|::decide_admission_route(|mua|::ObligationClass::Derivable, auth, false, |mua|::EvidenceRouteKind::Admitted, auth) {
+    let r_deriv: bool8 = match |mua|::decide_admission_route(|mua|::ObligationClass::Derivable, auth, false, |mua|::EvidenceRouteKind::Admitted, auth) {
         |mua|::RouteVerdict::AdmissionCannotReplaceDerivation -> true,
         _ -> false
     };
     require_true(r_deriv);
 
     // Authorized but site mismatch -> AdmissionSiteMismatch
-    let r_mismatch: bool = match |mua|::decide_admission_route(
+    let r_mismatch: bool8 = match |mua|::decide_admission_route(
             |mua|::ObligationClass::AdmissionAuthorized,
             auth,
             false,
@@ -156,7 +156,7 @@ public machine test_admission_route_and_meaning_union_find()
     require_true(r_mismatch);
 
     // Authorized, non-primitive, matching site -> AdmissionNotAcceptedByProfile
-    let r_profile: bool = match |mua|::decide_admission_route(
+    let r_profile: bool8 = match |mua|::decide_admission_route(
             |mua|::ObligationClass::AdmissionAuthorized,
             auth,
             false,
@@ -172,15 +172,15 @@ public machine test_admission_route_and_meaning_union_find()
     mutable parents: [u64; 4] = [0u64, 1u64, 2u64, 3u64];
     mutable sizes: [u64; 4] = [1u64, 1u64, 1u64, 1u64];
     let formats: [u8; 4] = [64u8, 64u8, 64u8, 32u8];
-    mutable has_lit: [bool; 4] = [false, true, false, true];
-    mutable repr: [bool; 4] = [false, true, false, true];
+    mutable has_lit: [bool8; 4] = [false, true, false, true];
+    mutable repr: [bool8; 4] = [false, true, false, true];
 
-    let m01: bool = match |mua|::uf_join(@mutable parents[..], @mutable sizes[..], @formats[..], @mutable has_lit[..], @mutable repr[..], 0u64, 1u64) {
+    let m01: bool8 = match |mua|::uf_join(@mutable parents[..], @mutable sizes[..], @formats[..], @mutable has_lit[..], @mutable repr[..], 0u64, 1u64) {
         |mua|::JoinVerdict::Merged -> true,
         _ -> false
     };
     require_true(m01);
-    let m12: bool = match |mua|::uf_join(@mutable parents[..], @mutable sizes[..], @formats[..], @mutable has_lit[..], @mutable repr[..], 2u64, 1u64) {
+    let m12: bool8 = match |mua|::uf_join(@mutable parents[..], @mutable sizes[..], @formats[..], @mutable has_lit[..], @mutable repr[..], 2u64, 1u64) {
         |mua|::JoinVerdict::Merged -> true,
         _ -> false
     };
@@ -190,7 +190,7 @@ public machine test_admission_route_and_meaning_union_find()
     require_true(root0 == root2 && root0 < 4u64 && sizes[root0] == 3u64 && has_lit[root0] && repr[root0]);
 
     // Joining Binary64 class with Binary32 node -> FormatMismatch
-    let m03: bool = match |mua|::uf_join(@mutable parents[..], @mutable sizes[..], @formats[..], @mutable has_lit[..], @mutable repr[..], 0u64, 3u64) {
+    let m03: bool8 = match |mua|::uf_join(@mutable parents[..], @mutable sizes[..], @formats[..], @mutable has_lit[..], @mutable repr[..], 0u64, 3u64) {
         |mua|::JoinVerdict::FormatMismatch -> true,
         _ -> false
     };
@@ -373,7 +373,7 @@ public machine test_wired_all_float_rules_and_admission_entrypoints()
     mutable goal: |ioc|::IeeeOrderEdge;
     let no_prems: [|ioc|::IeeeOrderEdge; 0] = [];
     let cv: |ioc|::ChainVerdict = |entry|::float_rules_check_ieee_order_chain(goal, @no_prems[..], 0u64);
-    let is_empty_chain: bool = match cv {
+    let is_empty_chain: bool8 = match cv {
         |ioc|::ChainVerdict::EmptyChain -> true,
         _ -> false
     };
@@ -387,7 +387,7 @@ public machine test_wired_all_float_rules_and_admission_entrypoints()
         |mua|::EvidenceRouteKind::KernelDerived,
         site
     );
-    let is_kernel: bool = match rv {
+    let is_kernel: bool8 = match rv {
         |mua|::RouteVerdict::AcceptedKernel -> true,
         _ -> false
     };

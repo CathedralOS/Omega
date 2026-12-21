@@ -71,7 +71,7 @@ public machine classify_statement_word(
     machine followed_by(
         kinds: @[u8],
         punctuation_kind: u8
-    ) -> bool {
+    ) -> bool8 {
         let next: u64 = |tokens|::next_semantic(kinds, 0u64);
         next < kinds.length && kinds[next] == |tokens|::compact_encode_punctuation(punctuation_kind)
     }
@@ -80,7 +80,7 @@ public machine classify_statement_word(
 // Consume the same compact kind byte as the cursor, including non-punctuation.
 public machine classify_statement_tail(
     following_kind: u8,
-    starts_nested_machine: bool
+    starts_nested_machine: bool8
 ) -> StatementTail {
     let compound: |operators|::Infix = |operators|::compound_operator(following_kind);
     transition {
@@ -94,7 +94,7 @@ public machine classify_statement_tail(
 // A bare value is a transition in a machine body but a tail in a block.
 public machine classify_block_value_statement(
     statement_kind: BlockStatementKind,
-    followed_by_right_brace: bool
+    followed_by_right_brace: bool8
 ) -> u32 {
     match statement_kind {
         BlockStatementKind::Assignment -> BLOCK_STATEMENT_ALLOWED,

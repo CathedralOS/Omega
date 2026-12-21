@@ -19,28 +19,28 @@ public const LEAF_NONE: u8 = 5u8;
 
 public data BetweenOpRow [copy] {
     kind: u8;
-    envelope_pure_sync: bool;
-    arity_matches: bool;
-    same_opening: bool;
-    has_witness_formal: bool;
-    all_args_safe: bool;
+    envelope_pure_sync: bool8;
+    arity_matches: bool8;
+    same_opening: bool8;
+    has_witness_formal: bool8;
+    all_args_safe: bool8;
 }
 
 public data WitnessPreserveOp [copy] {
-    is_field_store_op: bool;
-    subject_path_static: bool;
-    in_package_sites: bool;
-    site_is_matching_store: bool;
-    is_scalar_field_store: bool;
-    dest_matches_subject: bool;
-    field_is_ordinary_scalar: bool;
-    field_needs_opening: bool;
+    is_field_store_op: bool8;
+    subject_path_static: bool8;
+    in_package_sites: bool8;
+    site_is_matching_store: bool8;
+    is_scalar_field_store: bool8;
+    dest_matches_subject: bool8;
+    field_is_ordinary_scalar: bool8;
+    field_needs_opening: bool8;
 }
 
 machine between_ops_safe_loop(
     ops: @[BetweenOpRow],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= ops.length
     terminates by ops.length - idx {
     transition idx < ops.length {
@@ -63,18 +63,18 @@ machine between_ops_safe_loop(
 
 // 1:1 with `versions::same_storage_version` same-block fast path.
 public machine same_block_between_preserves_version(
-    same_block: bool,
+    same_block: bool8,
     read_ordinal: u32,
     use_ordinal: u32,
     between: @[BetweenOpRow]
-) -> bool {
+) -> bool8 {
     same_block && read_ordinal < use_ordinal && between_ops_safe_loop(between, 0u64)
 }
 
 // 1:1 with `versions::preserves_package_witness`.
 public machine preserves_package_witness_op(
     op: WitnessPreserveOp
-) -> bool {
+) -> bool8 {
     transition op.is_field_store_op && op.subject_path_static {
         false -> false,
         true -> {
@@ -92,7 +92,7 @@ public machine preserves_package_witness_op(
 public machine primitive_output_storage_ok(
     outer_shape: u8,
     leaf_kind: u8
-) -> bool {
+) -> bool8 {
     transition outer_shape == SHAPE_BYTE_SEQ {
         true -> true,
         false -> {

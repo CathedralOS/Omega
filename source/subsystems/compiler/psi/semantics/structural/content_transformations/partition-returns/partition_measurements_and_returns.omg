@@ -2,7 +2,7 @@
 // and `partition/returns/returns.rs` (`opens_parameter` + return custody/restatement).
 
 public data BudgetResult [copy] {
-    ok: bool;
+    ok: bool8;
     remaining: u64;
 }
 
@@ -18,12 +18,12 @@ public machine observe_interval_set_budget(
 }
 
 public data SignedQuantity [copy] {
-    nonnegative: bool;
+    nonnegative: bool8;
     magnitude: u64;
 }
 
 data SumResult [copy] {
-    ok: bool;
+    ok: bool8;
     total: u64;
 }
 
@@ -50,7 +50,7 @@ machine sum_natural_quantities_loop(
 // every occurrence must have a proof-natural magnitude and totals must agree.
 // Codes: 0 = Ok, 1 = NonNaturalMagnitude, 2 = TotalMismatch
 public data ConserveOutcome [copy] {
-    ok: bool;
+    ok: bool8;
     code: u64;
 }
 
@@ -80,15 +80,15 @@ public data DisposalMachineRow [copy] {
     formal_count: u64;
     sole_formal_place: u64;
     entry_decomposes_place: u64;
-    entry_ops_empty: bool;
-    entry_returns_cleanly: bool;
-    has_invoke_owned_cleanup: bool;
+    entry_ops_empty: bool8;
+    entry_returns_cleanly: bool8;
+    has_invoke_owned_cleanup: bool8;
     cleanup_subject_place: u64;
     cleanup_target_machine: u64;
 }
 
 data MachineLookup [copy] {
-    found: bool;
+    found: bool8;
     idx: u64;
 }
 
@@ -113,13 +113,13 @@ machine find_disposal_machine_loop(
 machine disposal_machines_sorted_by_id_loop(
     machines: @[DisposalMachineRow],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= machines.length
     terminates by machines.length - idx {
     transition (idx >= machines.length) {
         true -> true,
         false -> {
-            let ordered: bool = match idx == 0u64 {
+            let ordered: bool8 = match idx == 0u64 {
                 true -> true,
                 false -> machines[idx - 1u64].machine_id < machines[idx].machine_id
             };
@@ -166,7 +166,7 @@ machine bsearch_disposal_machine_loop(
 machine lookup_disposal_machine(
     machines: @[DisposalMachineRow],
     machine_id: u64,
-    machines_sorted: bool
+    machines_sorted: bool8
 ) -> MachineLookup {
     match machines_sorted {
         true -> bsearch_disposal_machine_loop(machines, machine_id, 0u64, machines.length),
@@ -175,7 +175,7 @@ machine lookup_disposal_machine(
 }
 
 machine clear_visited_bool_loop(
-    visited: @mutable [bool],
+    visited: @mutable [bool8],
     limit: u64,
     idx: u64
 )
@@ -192,16 +192,16 @@ machine clear_visited_bool_loop(
 
 // Codes: 0 = Opens(true), 1 = DoesNotOpen(false), 2 = DepthExceededOrMissing
 public data OpensResult [copy] {
-    ok: bool;
-    opens: bool;
+    ok: bool8;
+    opens: bool8;
 }
 
 machine opens_parameter_scratch_loop(
     machines: @[DisposalMachineRow],
-    machines_sorted: bool,
+    machines_sorted: bool8,
     machine_id: u64,
     place: u64,
-    visited: @mutable [bool],
+    visited: @mutable [bool8],
     rem_unvisited: u64
 ) -> OpensResult
     terminates by rem_unvisited {
@@ -268,13 +268,13 @@ public machine opens_parameter_with_scratch(
     machines: @[DisposalMachineRow],
     machine_id: u64,
     place: u64,
-    visited: @mutable [bool]
+    visited: @mutable [bool8]
 ) -> OpensResult {
     transition (visited.length < machines.length) {
         true -> OpensResult { ok: false, opens: false },
         false -> {
             clear_visited_bool_loop(visited, machines.length, 0u64);
-            let machines_sorted: bool = disposal_machines_sorted_by_id_loop(machines, 0u64);
+            let machines_sorted: bool8 = disposal_machines_sorted_by_id_loop(machines, 0u64);
             opens_parameter_scratch_loop(machines, machines_sorted, machine_id, place, visited, machines.length)
         }
     }
@@ -285,12 +285,12 @@ public machine opens_parameter(
     machine_id: u64,
     place: u64
 ) -> OpensResult {
-    mutable local_visited: [bool; 64] = zero_value::<[bool; 64]>();
+    mutable local_visited: [bool8; 64] = zero_value::<[bool8; 64]>();
     let cap: u64 = match machines.length <= 64u64 {
         true -> machines.length,
         false -> 64u64
     };
-    let machines_sorted: bool = disposal_machines_sorted_by_id_loop(machines, 0u64);
+    let machines_sorted: bool8 = disposal_machines_sorted_by_id_loop(machines, 0u64);
     opens_parameter_scratch_loop(machines, machines_sorted, machine_id, place, @mutable local_visited[..], cap)
 }
 
@@ -302,10 +302,10 @@ public data HeldEntry [copy] {
 }
 
 public data ReturnOutputRow [copy] {
-    is_built: bool;
+    is_built: bool8;
     origin_or_key: u64;
     expected_projection: u64;
-    has_unique_returned_claim: bool;
+    has_unique_returned_claim: bool8;
 }
 
 // Codes:
@@ -316,9 +316,9 @@ public data ReturnOutputRow [copy] {
 //   4 = ForwardedProjectionMismatch
 //   5 = UnconsumedHeldInput
 public data ReturnCustodyResult [copy] {
-    ok: bool;
+    ok: bool8;
     code: u64;
-    is_restated: bool;
+    is_restated: bool8;
     built_count: u64;
     forwarded_count: u64;
 }
@@ -345,8 +345,8 @@ machine earlier_same_origin_or_key(
     outputs: @[ReturnOutputRow],
     idx: u64,
     prior: u64,
-    want_built: bool
-) -> bool
+    want_built: bool8
+) -> bool8
     requires idx < outputs.length
     requires prior <= idx
     terminates by idx - prior {
@@ -480,7 +480,7 @@ machine held_key_in_prefix(
     key: u64,
     end_idx: u64,
     scan_idx: u64
-) -> bool
+) -> bool8
     requires end_idx <= held.length
     requires scan_idx <= end_idx
     terminates by end_idx - scan_idx {
@@ -497,7 +497,7 @@ machine held_key_in_prefix(
 machine held_has_duplicate_keys(
     held: @[HeldEntry],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= held.length
     terminates by held.length - idx {
     match idx >= held.length {
@@ -513,8 +513,8 @@ machine held_has_duplicate_keys(
 public machine check_partition_return_custody(
     held: @[HeldEntry],
     outputs: @[ReturnOutputRow],
-    consumed_empty: bool,
-    forwarded_matches_separated: bool
+    consumed_empty: bool8,
+    forwarded_matches_separated: bool8
 ) -> ReturnCustodyResult {
     transition held_has_duplicate_keys(held, 0u64) {
         true -> ReturnCustodyResult {
@@ -553,7 +553,7 @@ machine slices_equal_u64_loop(
     start_index: u64,
     forwarded_keys: @[u64],
     offset_index: u64
-) -> bool
+) -> bool8
     requires offset_index <= forwarded_keys.length
     requires start_index <= separated_keys.length
     requires forwarded_keys.length <= separated_keys.length - start_index
@@ -573,7 +573,7 @@ machine all_separated_spans_valid(
     separated_spans: @[SeparatedKeySpan],
     keys_len: u64,
     span_index: u64
-) -> bool
+) -> bool8
     requires span_index <= separated_spans.length
     terminates by separated_spans.length - span_index {
     match span_index >= separated_spans.length {
@@ -593,14 +593,14 @@ machine scan_separated_spans_loop(
     separated_keys: @[u64],
     forwarded_keys: @[u64],
     span_index: u64
-) -> bool
+) -> bool8
     requires span_index <= separated_spans.length
     terminates by separated_spans.length - span_index {
     match span_index >= separated_spans.length {
         true -> false,
         false -> {
             let span: SeparatedKeySpan = separated_spans[span_index];
-            let valid_span: bool = span.start_index <= span.end_index && span.end_index <= separated_keys.length;
+            let valid_span: bool8 = span.start_index <= span.end_index && span.end_index <= separated_keys.length;
             match valid_span {
                 false -> false,
                 true ->
@@ -621,7 +621,7 @@ public machine has_separated_key_group(
     separated_spans: @[SeparatedKeySpan],
     separated_keys: @[u64],
     forwarded_keys: @[u64]
-) -> bool {
+) -> bool8 {
     match all_separated_spans_valid(separated_spans, separated_keys.length, 0u64) {
         false -> false,
         true -> scan_separated_spans_loop(separated_spans, separated_keys, forwarded_keys, 0u64)
@@ -652,7 +652,7 @@ public machine partition_visited_reset(
 public machine partition_visited_insert(
     visited: @mutable PartitionVisitedBlocks,
     block_id: u64
-) -> bool {
+) -> bool8 {
     let word_index: u64 = block_id >> 6u64;
     let bit_offset: u64 = block_id & 63u64;
     let bit_mask: u64 = 1u64 << bit_offset;
@@ -703,7 +703,7 @@ public machine partition_visited_words_reset(
 public machine partition_visited_words_insert(
     words: @mutable [u64],
     block_id: u64
-) -> bool {
+) -> bool8 {
     let word_index: u64 = block_id >> 6u64;
     let bit_offset: u64 = block_id & 63u64;
     let bit_mask: u64 = 1u64 << bit_offset;

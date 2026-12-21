@@ -36,20 +36,20 @@ public data LocPath [copy] {
 }
 
 public data TransportedLoc [copy] {
-    ok: bool;
+    ok: bool8;
     loc: LocPath;
 }
 
 public data DepItem [copy] {
     kind: u8;
     loc: LocPath;
-    is_private: bool;
+    is_private: bool8;
 }
 
 public data CombinedDeps [copy] {
-    known: bool;
+    known: bool8;
     mask: u64;
-    changed: bool;
+    changed: bool8;
 }
 
 public data FactEntry [copy] {
@@ -57,7 +57,7 @@ public data FactEntry [copy] {
     subj_id: u32;
     domain_kind: u8;
     domain_id: u32;
-    deps_known: bool;
+    deps_known: bool8;
     deps_mask: u64;
 }
 
@@ -69,7 +69,7 @@ public data DomainEdge [copy] {
 
 public data IntersectSummary [copy] {
     kept_count: u64;
-    changed: bool;
+    changed: bool8;
 }
 
 public data LocSpan [copy] {
@@ -79,7 +79,7 @@ public data LocSpan [copy] {
 }
 
 public data TransportedLocSpan [copy] {
-    ok: bool;
+    ok: bool8;
     root: u32;
     len: u64;
 }
@@ -87,12 +87,12 @@ public data TransportedLocSpan [copy] {
 public data DepSpan [copy] {
     kind: u8;
     loc: LocSpan;
-    is_private: bool;
+    is_private: bool8;
 }
 
 public data DomainSupplyResult [copy] {
-    ok: bool;
-    supplies: bool;
+    ok: bool8;
+    supplies: bool8;
 }
 
 /// Unbounded flat-slice variant of `loc_contains` over caller-owned `segments`.
@@ -100,7 +100,7 @@ public machine loc_span_contains(
     segments: @[PathSeg],
     parent: LocSpan,
     child: LocSpan
-) -> bool {
+) -> bool8 {
     match parent.root != child.root || parent.len > child.len || parent.start > segments.length || parent.len > segments.length - parent.start
             || child.start > segments.length || parent.len > segments.length - child.start || child.len > segments.length - child.start {
         true -> false,
@@ -113,7 +113,7 @@ public machine loc_span_contains(
         c_start: u64,
         len: u64,
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires p_start <= segments.length && len <= segments.length - p_start && c_start <= segments.length && len <= segments.length - c_start && idx <= len
         terminates by len - idx {
         transition idx < len {
@@ -132,7 +132,7 @@ public machine loc_span_overlaps(
     segments: @[PathSeg],
     a: LocSpan,
     b: LocSpan
-) -> bool {
+) -> bool8 {
     match a.root != b.root || a.start > segments.length || a.len > segments.length - a.start || b.start > segments.length || b.len > segments.length - b.start {
         true -> false,
         _ -> check_prefix(segments, a.start, a.len, b.start, b.len, 0u64)
@@ -145,7 +145,7 @@ public machine loc_span_overlaps(
         b_start: u64,
         b_len: u64,
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires a_start <= segments.length
             && a_len <= segments.length - a_start
             && b_start <= segments.length
@@ -252,7 +252,7 @@ public machine rewrites_only_own_carrier_span(
     destination: LocSpan,
     referent: LocSpan,
     written: LocSpan
-) -> bool {
+) -> bool8 {
     let crossing: u64 = first_referent_crossing_span(segments, referent);
     match crossing >= referent.len {
         true -> false,
@@ -291,12 +291,12 @@ public machine dep_span_transported_into(
 public machine accept_transfer_survives_slice(
     segments: @[PathSeg],
     destination: LocSpan,
-    deps_known: bool,
+    deps_known: bool8,
     dep_indices: @[u64],
     dep_pool: @[DepSpan],
-    has_known_writes: bool,
+    has_known_writes: bool8,
     writes: @[LocSpan]
-) -> bool {
+) -> bool8 {
     match has_known_writes && writes.length == 0u64 {
         true -> true,
         _ ->
@@ -312,7 +312,7 @@ public machine accept_transfer_survives_slice(
         referent: LocSpan,
         writes: @[LocSpan],
         wi: u64
-    ) -> bool
+    ) -> bool8
         requires wi <= writes.length
         terminates by writes.length - wi {
         transition wi < writes.length {
@@ -334,7 +334,7 @@ public machine accept_transfer_survives_slice(
         dep_pool: @[DepSpan],
         writes: @[LocSpan],
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires idx <= dep_indices.length
         terminates by dep_indices.length - idx {
         transition idx < dep_indices.length {
@@ -366,12 +366,12 @@ public machine accept_transfer_survives_slice(
 public machine fact_survives_invalidation_slice(
     segments: @[PathSeg],
     subj_kind: u8,
-    deps_known: bool,
+    deps_known: bool8,
     dep_indices: @[u64],
     dep_pool: @[DepSpan],
-    unknown_writes: bool,
+    unknown_writes: bool8,
     writes: @[LocSpan]
-) -> bool {
+) -> bool8 {
     match subj_kind != SUBJ_STORAGE_CURRENT {
         true -> true,
         _ ->
@@ -390,7 +390,7 @@ public machine fact_survives_invalidation_slice(
         loc: LocSpan,
         writes: @[LocSpan],
         wi: u64
-    ) -> bool
+    ) -> bool8
         requires wi <= writes.length
         terminates by writes.length - wi {
         transition wi < writes.length {
@@ -407,10 +407,10 @@ public machine fact_survives_invalidation_slice(
         segments: @[PathSeg],
         dep_indices: @[u64],
         dep_pool: @[DepSpan],
-        unknown_writes: bool,
+        unknown_writes: bool8,
         writes: @[LocSpan],
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires idx <= dep_indices.length
         terminates by dep_indices.length - idx {
         transition idx < dep_indices.length {
@@ -421,7 +421,7 @@ public machine fact_survives_invalidation_slice(
                     false -> false,
                     true -> {
                         let d: DepSpan = dep_pool[di];
-                        let ok: bool = match unknown_writes {
+                        let ok: bool8 = match unknown_writes {
                             true -> d.kind == DEP_VALUE_IMAGE && d.is_private,
                             _ -> disjoint_from_writes(segments, d.loc, writes, 0u64)
                         };
@@ -466,7 +466,7 @@ public machine seg_at(
 machine seg_eq(
     a: PathSeg,
     b: PathSeg
-) -> bool {
+) -> bool8 {
     a.kind == b.kind && a.id == b.id
 }
 
@@ -521,7 +521,7 @@ machine set_seg(
 public machine loc_contains(
     parent: LocPath,
     child: LocPath
-) -> bool {
+) -> bool8 {
     match parent.root != child.root || parent.len > child.len || parent.len > MAX_PATH {
         true -> false,
         _ -> prefix_eq(parent, child, 0u64)
@@ -531,7 +531,7 @@ public machine loc_contains(
         parent: LocPath,
         child: LocPath,
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires parent.len <= MAX_PATH
         requires idx <= parent.len
         terminates by parent.len - idx {
@@ -550,7 +550,7 @@ public machine loc_contains(
 public machine loc_overlaps(
     a: LocPath,
     b: LocPath
-) -> bool {
+) -> bool8 {
     match a.root != b.root || a.len > MAX_PATH || b.len > MAX_PATH {
         true -> false,
         _ -> {
@@ -567,7 +567,7 @@ public machine loc_overlaps(
         b: LocPath,
         min_len: u64,
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires min_len <= MAX_PATH
         requires idx <= min_len
         terminates by min_len - idx {
@@ -668,7 +668,7 @@ public machine rewrites_only_own_carrier(
     destination: LocPath,
     referent: LocPath,
     written: LocPath
-) -> bool {
+) -> bool8 {
     let crossing: u64 = first_referent_crossing(referent);
     match crossing >= MAX_PATH {
         true -> false,
@@ -704,9 +704,9 @@ public machine dep_transported(
 
 /// 1:1 port of `state::combine_dependencies`.
 public machine combine_dependencies(
-    left_known: bool,
+    left_known: bool8,
     left_mask: u64,
-    right_known: bool,
+    right_known: bool8,
     right_mask: u64
 ) -> CombinedDeps {
     match left_known && right_known {
@@ -725,12 +725,12 @@ public machine combine_dependencies(
 /// 1:1 port of `Facts::accept_transfers` survival predicate for one transferred fact.
 public machine accept_transfer_survives(
     destination: LocPath,
-    deps_known: bool,
+    deps_known: bool8,
     deps_mask: u64,
     dep_pool: @[DepItem],
-    has_known_writes: bool,
+    has_known_writes: bool8,
     writes: @[LocPath]
-) -> bool {
+) -> bool8 {
     match has_known_writes && writes.length == 0u64 {
         true -> true,
         _ ->
@@ -745,7 +745,7 @@ public machine accept_transfer_survives(
         referent: LocPath,
         writes: @[LocPath],
         wi: u64
-    ) -> bool
+    ) -> bool8
         requires wi <= writes.length
         terminates by writes.length - wi {
         transition wi < writes.length {
@@ -766,7 +766,7 @@ public machine accept_transfer_survives(
         dep_pool: @[DepItem],
         writes: @[LocPath],
         di: u64
-    ) -> bool
+    ) -> bool8
         requires di <= dep_pool.length
         terminates by dep_pool.length - di {
         transition di < dep_pool.length {
@@ -794,9 +794,9 @@ public machine accept_transfer_survives(
 public machine fact_survives_invalidation(
     fact: FactEntry,
     dep_pool: @[DepItem],
-    unknown_writes: bool,
+    unknown_writes: bool8,
     writes: @[LocPath]
-) -> bool {
+) -> bool8 {
     match fact.subj_kind != SUBJ_STORAGE_CURRENT {
         true -> true,
         _ ->
@@ -814,7 +814,7 @@ public machine fact_survives_invalidation(
         loc: LocPath,
         writes: @[LocPath],
         wi: u64
-    ) -> bool
+    ) -> bool8
         requires wi <= writes.length
         terminates by writes.length - wi {
         transition wi < writes.length {
@@ -830,10 +830,10 @@ public machine fact_survives_invalidation(
     machine check_pool(
         deps_mask: u64,
         dep_pool: @[DepItem],
-        unknown_writes: bool,
+        unknown_writes: bool8,
         writes: @[LocPath],
         di: u64
-    ) -> bool
+    ) -> bool8
         requires di <= dep_pool.length
         terminates by dep_pool.length - di {
         transition di < dep_pool.length {
@@ -843,7 +843,7 @@ public machine fact_survives_invalidation(
                     true -> check_pool(deps_mask, dep_pool, unknown_writes, writes, di + 1u64),
                     _ -> {
                         let d: DepItem = dep_pool[di];
-                        let ok: bool = match unknown_writes {
+                        let ok: bool8 = match unknown_writes {
                             true -> d.kind == DEP_VALUE_IMAGE && d.is_private,
                             _ -> disjoint_from_writes(d.loc, writes, 0u64)
                         };
@@ -888,7 +888,7 @@ public machine intersect_fact_sets(
         right: @[FactEntry],
         li: u64,
         kept: u64,
-        changed: bool
+        changed: bool8
     ) -> IntersectSummary
         requires li <= left.length
         requires kept <= li
@@ -912,8 +912,8 @@ public machine intersect_fact_sets(
 }
 
 data DomainEdgeScanRes [copy] {
-    found: bool;
-    overflow: bool;
+    found: bool8;
+    overflow: bool8;
     count: u64;
 }
 
@@ -949,7 +949,7 @@ public machine domain_supplies_into(
         len: u64,
         target: u32,
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires len <= arr.length && idx <= len
         terminates by len - idx {
         transition idx < len {
@@ -1037,7 +1037,7 @@ public machine domain_supplies(
     actual_id: u32,
     required_kind: u8,
     required_id: u32
-) -> bool {
+) -> bool8 {
     mutable visited: [u32; 64] = zero_value::<[u32; 64]>();
     let res: DomainSupplyResult = domain_supplies_into(edges, actual_kind, actual_id, required_kind, required_id, @mutable visited[..]);
     res.ok && res.supplies

@@ -48,7 +48,7 @@ public data AddressDefRow [copy] {
     right_val: u64;
     inc_start: u64;
     inc_len: u64;
-    has_missing_inc: bool;
+    has_missing_inc: bool8;
 }
 
 // Each reached operand owns a list of its dependent results. Edge handles
@@ -70,9 +70,9 @@ const OPAQUE: u8 = 2u8;
 public data TraceResult [copy] {
     source_count: u64;
     param_count: u64;
-    opaque: bool;
-    exact: bool;
-    expired: bool;
+    opaque: bool8;
+    exact: bool8;
+    expired: bool8;
 }
 
 public data HomeRow [copy] {
@@ -81,7 +81,7 @@ public data HomeRow [copy] {
     parent_place: u64;
     parent_path_start: u64;
     parent_path_len: u64;
-    path_is_inline: bool;
+    path_is_inline: bool8;
 }
 
 public data SegmentRow [copy] {
@@ -93,7 +93,7 @@ public data ClassifyStorageResult [copy] {
     kind: u64;
     ordinal: u64;
     portable_len: u64;
-    exact: bool;
+    exact: bool8;
 }
 
 public data CfgEdgeRow [copy] {
@@ -111,8 +111,8 @@ data WalkState [copy] {
     opaque_count: u64;
     source_count: u64;
     param_count: u64;
-    exact: bool;
-    failed: bool;
+    exact: bool8;
+    failed: bool8;
 }
 
 machine clear_trace_slots(
@@ -202,7 +202,7 @@ machine trace_values(
         state.source_count > position || state.param_count > position || state.opaque_count > position -> WalkState { failed: true, .. },
         _ -> {
             let definition: AddressDefRow = definitions[value];
-            let merged: bool = definition.kind == DEF_INCOMING;
+            let merged: bool8 = definition.kind == DEF_INCOMING;
             mutable next: WalkState = state;
             match {
                 definition.kind == DEF_STORAGE -> {
@@ -243,7 +243,7 @@ machine trace_values(
 machine loses_backing(
     definition: AddressDefRow,
     slots: @[TraceSlot]
-) -> bool {
+) -> bool8 {
     match {
         definition.kind != DEF_ADJUST -> true,
         definition.left_val >= slots.length || definition.right_val >= slots.length -> false,
@@ -288,7 +288,7 @@ machine propagate_opaque(
     queue: @mutable [u64],
     position: u64,
     queued: u64
-) -> bool
+) -> bool8
     requires position <= queue.length
     terminates by queue.length - position {
     let operand: u64 = match position < queue.length {
@@ -353,8 +353,8 @@ public machine trace_local_address(
 data Projection [copy] {
     referents: u64;
     portable_len: u64;
-    exact_tail: bool;
-    overflow: bool;
+    exact_tail: bool8;
+    overflow: bool8;
 }
 
 machine prepend_projection(
@@ -418,7 +418,7 @@ machine classify_storage_loop(
         _ -> {
             let home: HomeRow = homes[root];
             let path: Projection = prepend_projection(@segments[start..start + length], length, suffix);
-            let empty: bool = path.referents == 0u64 && path.portable_len == 0u64 && path.exact_tail;
+            let empty: bool8 = path.referents == 0u64 && path.portable_len == 0u64 && path.exact_tail;
             transition {
                 path.overflow -> opaque,
                 home.kind == HOME_FRESH_REF && path.referents > 0u64 -> {
@@ -519,7 +519,7 @@ machine count_successors(
     edges: @[CfgEdgeRow],
     position: u64,
     remaining: @mutable [u64]
-) -> bool
+) -> bool8
     requires position <= edges.length
     terminates by edges.length - position {
     transition position == edges.length {
@@ -539,7 +539,7 @@ machine count_successors(
 }
 
 data WorklistUpdate [copy] {
-    found_entry: bool;
+    found_entry: bool8;
     depth: u64;
 }
 
@@ -602,7 +602,7 @@ machine drain_required_blocks(
     required: @mutable [u64],
     depth: u64,
     steps: u64
-) -> bool
+) -> bool8
     terminates by steps {
     transition {
         steps == 0u64 || depth == 0u64 || depth > required.length -> false,
@@ -629,7 +629,7 @@ public machine necessary_block(
     edges: @[CfgEdgeRow],
     remaining: @mutable [u64],
     required: @mutable [u64]
-) -> bool {
+) -> bool8 {
     transition {
         entry_block >= remaining.length || target_block >= remaining.length -> false,
         entry_block == target_block -> true,
@@ -660,7 +660,7 @@ public machine necessary_block_csr(
     predecessor_slots: @[u64],
     remaining: @mutable [u64],
     required: @mutable [u64]
-) -> bool {
+) -> bool8 {
     transition {
         entry_block >= block_count || target_block >= block_count -> false,
         entry_block == target_block -> true,
@@ -685,7 +685,7 @@ public machine necessary_block_csr(
 
 public machine required_authority_kind(
     op_kind: u64,
-    result_is_ref: bool,
+    result_is_ref: bool8,
     result_access: u64
 ) -> u64 {
     match op_kind {
@@ -721,14 +721,14 @@ public data VisitedCallInputKey [copy] {
 
 public data VisitedCallInputSliceState [copy] {
     entry_count: u64;
-    promoted: bool;
+    promoted: bool8;
 }
 
 public data VisitedCallInputSet [copy] {
     entries: [VisitedCallInputKey; 64];
     entry_count: u64;
     slots: [u16; 128];
-    promoted: bool;
+    promoted: bool8;
 }
 
 public machine visited_call_input_slice_state_new(
@@ -744,7 +744,7 @@ public machine visited_call_input_set_new(
 machine call_input_key_eq(
     left: VisitedCallInputKey,
     right: VisitedCallInputKey
-) -> bool {
+) -> bool8 {
     left.machine_id == right.machine_id && left.value_id == right.value_id
 }
 
@@ -764,7 +764,7 @@ machine visited_call_input_scan_inline(
     entry_count: u64,
     key: VisitedCallInputKey,
     position: u64
-) -> bool
+) -> bool8
     requires position <= entry_count && entry_count <= entries.length
     terminates by entry_count - position {
     transition position == entry_count {
@@ -884,7 +884,7 @@ public machine visited_call_input_set_contains_slice(
     entries: @[VisitedCallInputKey],
     slots: @[u64],
     key: VisitedCallInputKey
-) -> bool {
+) -> bool8 {
     let entry_count: u64 = state.entry_count;
     match entry_count > entries.length || (state.promoted && slots.length == 0u64) {
         true -> false,
@@ -912,7 +912,7 @@ public machine visited_call_input_set_insert_slice(
     entries: @mutable [VisitedCallInputKey],
     slots: @mutable [u64],
     key: VisitedCallInputKey
-) -> bool {
+) -> bool8 {
     let entry_count: u64 = state.entry_count;
     match entry_count > entries.length || (state.promoted && slots.length == 0u64) {
         true -> false,
@@ -926,7 +926,7 @@ public machine visited_call_input_set_insert_slice(
                                 false -> false,
                                 true -> {
                                     let next_count: u64 = entry_count + 1u64;
-                                    let needs_promote: bool = next_count > VISITED_CALL_INPUT_INLINE_LIMIT;
+                                    let needs_promote: bool8 = next_count > VISITED_CALL_INPUT_INLINE_LIMIT;
                                     match needs_promote && slots.length <= next_count {
                                         true -> false,
                                         false -> {
@@ -1044,7 +1044,7 @@ machine visited_call_input_promote_loop(
 public machine visited_call_input_set_contains(
     set: @VisitedCallInputSet,
     key: VisitedCallInputKey
-) -> bool {
+) -> bool8 {
     match set.entry_count > VISITED_CALL_INPUT_MAX_ENTRIES {
         true -> false,
         false ->
@@ -1065,7 +1065,7 @@ public machine visited_call_input_set_contains(
 public machine visited_call_input_set_insert(
     set: @mutable VisitedCallInputSet,
     key: VisitedCallInputKey
-) -> bool {
+) -> bool8 {
     match set.entry_count > VISITED_CALL_INPUT_MAX_ENTRIES {
         true -> false,
         false ->

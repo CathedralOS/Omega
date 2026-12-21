@@ -8,7 +8,7 @@ use module_summaries.omg as ms;
 
 public machine retained_input_debt_flags(
     access: u64,
-    is_view_descriptor: bool
+    is_view_descriptor: bool8
 ) -> |idp|::InputDebtFlags {
     |idp|::retained_input_debt_flags(access, is_view_descriptor)
 }
@@ -16,8 +16,8 @@ public machine retained_input_debt_flags(
 public machine symbolic_array_unknown_check(
     unknown_kind: u64,
     formal_access: u64,
-    ends_with_unknown_contents: bool,
-    is_fixed_array: bool
+    ends_with_unknown_contents: bool8,
+    is_fixed_array: bool8
 ) -> u64 {
     |idp|::symbolic_array_unknown_check(unknown_kind, formal_access, ends_with_unknown_contents, is_fixed_array)
 }
@@ -25,8 +25,8 @@ public machine symbolic_array_unknown_check(
 public machine input_contents_step(
     unknown_kind: u64,
     formal_access: u64,
-    ends_with_unknown_contents: bool,
-    is_fixed_array: bool,
+    ends_with_unknown_contents: bool8,
+    is_fixed_array: bool8,
     formal_type: u64,
     element_prefix: @[u64],
     element_type: u64
@@ -45,7 +45,7 @@ public machine substitute_provider_chain_slices(
 public machine union_dep_words_slices(
     dst: @mutable [u64],
     src: @[u64]
-) -> bool {
+) -> bool8 {
     |idp|::union_dep_words_slices(dst, src)
 }
 
@@ -76,8 +76,8 @@ public machine lookup_machine_rank(
 }
 
 public machine surviving_summaries_after_mutation_csr(
-    published: @[bool],
-    mutated: @[bool],
+    published: @[bool8],
+    mutated: @[bool8],
     callee_offsets: @[u64],
     callee_edges: @[u64],
     rev_counts: @mutable [u64],
@@ -85,8 +85,8 @@ public machine surviving_summaries_after_mutation_csr(
     rev_cursor: @mutable [u64],
     rev_callers: @mutable [u64],
     worklist: @mutable [u64],
-    invalidated: @mutable [bool],
-    surviving_out: @mutable [bool]
+    invalidated: @mutable [bool8],
+    surviving_out: @mutable [bool8]
 ) -> |ms|::SurvivingSummariesResult {
     |ms|::surviving_summaries_after_mutation_csr(
         published,
@@ -113,7 +113,7 @@ public machine surviving_summaries_after_mutation(
 
 public machine summaries_serves_check(
     input: |ms|::ServesCheckInput
-) -> bool {
+) -> bool8 {
     |ms|::summaries_serves_check(input)
 }
 
@@ -134,6 +134,6 @@ public machine written_effect_index_merge(
     parameter: u64,
     path_tag: u64,
     origins_mask: u64
-) -> bool {
+) -> bool8 {
     |ms|::written_effect_index_merge(written, order, len, parameter, path_tag, origins_mask)
 }

@@ -8,7 +8,7 @@ public data FiniteFamilyRoster {
 public machine contains(
     roster: @FiniteFamilyRoster,
     wanted: u64
-) -> bool {
+) -> bool8 {
     contains_from(roster, wanted, 0u64)
 }
 
@@ -16,7 +16,7 @@ machine contains_from(
     roster: @FiniteFamilyRoster,
     wanted: u64,
     row_index: u64
-) -> bool
+) -> bool8
     requires row_index <= 31u64
     terminates by 31u64 - row_index {
     transition {

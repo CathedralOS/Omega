@@ -4,7 +4,7 @@
 // Signed integer representation mirroring `Inductive Int := NonNeg Nat | NegSucc Nat`
 // (NonNeg(n) represents +n; NegSucc(n) represents -(n + 1)).
 public data KernelInt [copy] {
-    is_neg_succ: bool;
+    is_neg_succ: bool8;
     mag: u64;
 }
 

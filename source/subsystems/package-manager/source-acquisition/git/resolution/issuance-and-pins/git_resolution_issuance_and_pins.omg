@@ -27,13 +27,13 @@ public data PendingCustodyCheck [copy] {
 }
 
 public data PinMatchResult [copy] {
-    matched: bool;
+    matched: bool8;
     string_compares: u64;
 }
 
 machine is_ascii_ws(
     b: u8
-) -> bool {
+) -> bool8 {
     b == 32u8 || b == 9u8 || b == 10u8 || b == 13u8
 }
 
@@ -95,8 +95,8 @@ public machine trim_rev_parse_in_place(
 }
 
 public machine select_rev_parse_target(
-    has_expected_commit: bool,
-    fetched_remote: bool
+    has_expected_commit: bool8,
+    fetched_remote: bool8
 ) -> u64 {
     transition (has_expected_commit) {
         true -> TARGET_EXPECTED_COMMIT,
@@ -111,26 +111,26 @@ public machine select_rev_parse_target(
 
 machine is_valid_alg(
     alg: u64
-) -> bool {
+) -> bool8 {
     alg == ALG_SHA1 || alg == ALG_SHA256
 }
 
 machine is_valid_transport(
     transport: u64
-) -> bool {
+) -> bool8 {
     transport >= 1u64 && transport <= 3u64
 }
 
 public machine validate_pending_git_source_custody(
     commit_alg: u64,
     tree_alg: u64,
-    mat_equals_tree: bool,
+    mat_equals_tree: bool8,
     mat_alg: u64,
-    has_workspace_projection: bool,
-    projection_matches_mat: bool,
+    has_workspace_projection: bool8,
+    projection_matches_mat: bool8,
     expected_object_format: u64,
-    limits_match: bool,
-    root_matches: bool,
+    limits_match: bool8,
+    root_matches: bool8,
     file_count: u64,
     max_entries: u64,
     byte_count: u64,
@@ -144,8 +144,8 @@ public machine validate_pending_git_source_custody(
                 false -> {
                     transition (mat_equals_tree) {
                         true -> {
-                            let proj_ok: bool = !has_workspace_projection || projection_matches_mat;
-                            let consistent: bool = limits_match && expected_object_format == commit_alg && tree_alg == commit_alg && root_matches
+                            let proj_ok: bool8 = !has_workspace_projection || projection_matches_mat;
+                            let consistent: bool8 = limits_match && expected_object_format == commit_alg && tree_alg == commit_alg && root_matches
                                 && file_count <= max_entries && byte_count <= max_bytes && proj_ok;
                             transition (consistent) {
                                 true -> PendingCustodyCheck { err: CUSTODY_OK, oid_scans: 2u64 },
@@ -157,8 +157,8 @@ public machine validate_pending_git_source_custody(
                                 true -> PendingCustodyCheck { err: CUSTODY_INVALID_OID, oid_scans: 3u64 },
                                 false -> {
                                     // When there is no workspace projection, materialized_tree MUST equal tree
-                                    let proj_ok: bool = has_workspace_projection && projection_matches_mat;
-                                    let consistent: bool = limits_match && expected_object_format == commit_alg && tree_alg == commit_alg && mat_alg == commit_alg
+                                    let proj_ok: bool8 = has_workspace_projection && projection_matches_mat;
+                                    let consistent: bool8 = limits_match && expected_object_format == commit_alg && tree_alg == commit_alg && mat_alg == commit_alg
                                         && root_matches && file_count <= max_entries && byte_count <= max_bytes && proj_ok;
                                     transition (consistent) {
                                         true -> PendingCustodyCheck { err: CUSTODY_OK, oid_scans: 3u64 },
@@ -177,16 +177,16 @@ public machine validate_pending_git_source_custody(
 public machine acquisition_pin_matches_request(
     pin_transport: u64,
     req_transport: u64,
-    locator_matches: bool,
-    lineage_matches: bool,
-    identity_matches: bool,
-    rev_matches: bool
+    locator_matches: bool8,
+    lineage_matches: bool8,
+    identity_matches: bool8,
+    rev_matches: bool8
 ) -> PinMatchResult {
     // Reject unknown transport profiles and transport mismatches before string/lineage comparisons.
     transition (!is_valid_transport(pin_transport) || !is_valid_transport(req_transport) || pin_transport != req_transport) {
         true -> PinMatchResult { matched: false, string_compares: 0u64 },
         false -> {
-            let all_ok: bool = locator_matches && lineage_matches && identity_matches && rev_matches;
+            let all_ok: bool8 = locator_matches && lineage_matches && identity_matches && rev_matches;
             PinMatchResult { matched: all_ok, string_compares: 4u64 }
         }
     }

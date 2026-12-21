@@ -34,36 +34,36 @@ public data ChoiceSymbolKey [copy] {
 
 public data SlotKey [copy] {
     symbol: ChoiceSymbolKey;
-    has_application: bool;
+    has_application: bool8;
     application_id: u64;
 }
 
 public data ProviderKey [copy] {
     symbol: ChoiceSymbolKey;
-    has_application: bool;
+    has_application: bool8;
     application_id: u64;
 }
 
 public data OperandApplicationCheck [copy] {
-    is_applied: bool;
-    has_valid_application_handle: bool;
-    has_application_identity: bool;
+    is_applied: bool8;
+    has_valid_application_handle: bool8;
+    has_application_identity: bool8;
     expected_role_id: u64;
     retained_role_id: u64;
     identity_symbol: ChoiceSymbolKey;
     retained_declaration: ChoiceSymbolKey;
     retained_argument_symbol: ChoiceSymbolKey;
-    has_actual_identity: bool;
+    has_actual_identity: bool8;
     actual_identity_id: u64;
     expected_identity_id: u64;
-    retained_scope_valid: bool;
+    retained_scope_valid: bool8;
 }
 
 public data ExportChoiceCheck [copy] {
-    subject_is_boundary_trait: bool;
-    provider_has_closed_satisfaction: bool;
-    declaring_scope_present: bool;
-    slot_has_expected_application: bool;
+    subject_is_boundary_trait: bool8;
+    provider_has_closed_satisfaction: bool8;
+    declaring_scope_present: bool8;
+    slot_has_expected_application: bool8;
     slot_expected_application_id: u64;
     scope_application_id: u64;
 }
@@ -72,8 +72,8 @@ public data SourceCandidateRow [copy] {
     slot: SlotKey;
     provider_key: ProviderKey;
     target_id: u64;
-    is_complete: bool;
-    has_calling_policy: bool;
+    is_complete: bool8;
+    has_calling_policy: bool8;
     receiver_count: u64;
     boundary_receivers: [u64; 4];
 }
@@ -84,8 +84,8 @@ public data SourceCandidateHeader [copy] {
     slot: SlotKey;
     provider_key: ProviderKey;
     target_id: u64;
-    is_complete: bool;
-    has_calling_policy: bool;
+    is_complete: bool8;
+    has_calling_policy: bool8;
     receiver_start: u64;
     receiver_count: u64;
 }
@@ -98,7 +98,7 @@ public data CandidateSelectionResult [copy] {
 public machine symbol_key_equals(
     left: ChoiceSymbolKey,
     right: ChoiceSymbolKey
-) -> bool
+) -> bool8
     reaches none {
     left.arena_index == right.arena_index && left.generation == right.generation
 }
@@ -106,7 +106,7 @@ public machine symbol_key_equals(
 machine symbol_key_less_than(
     left: ChoiceSymbolKey,
     right: ChoiceSymbolKey
-) -> bool
+) -> bool8
     reaches none {
     left.arena_index < right.arena_index || (left.arena_index == right.arena_index && left.generation < right.generation)
 }
@@ -114,7 +114,7 @@ machine symbol_key_less_than(
 public machine slot_key_equals(
     left: SlotKey,
     right: SlotKey
-) -> bool
+) -> bool8
     reaches none {
     symbol_key_equals(left.symbol, right.symbol) && left.has_application == right.has_application && (!left.has_application || left.application_id == right.application_id)
 }
@@ -122,7 +122,7 @@ public machine slot_key_equals(
 public machine slot_key_less_than(
     left: SlotKey,
     right: SlotKey
-) -> bool
+) -> bool8
     reaches none {
     match !symbol_key_equals(left.symbol, right.symbol) {
         true -> symbol_key_less_than(left.symbol, right.symbol),
@@ -137,7 +137,7 @@ public machine slot_key_less_than(
 public machine provider_key_equals(
     left: ProviderKey,
     right: ProviderKey
-) -> bool
+) -> bool8
     reaches none {
     symbol_key_equals(left.symbol, right.symbol) && left.has_application == right.has_application && (!left.has_application || left.application_id == right.application_id)
 }
@@ -157,7 +157,7 @@ public machine validate_operand_application(
             match !check.has_valid_application_handle {
                 true -> CHOICE_LOST_APPLICATION,
                 false -> {
-                    let matches_retained: bool = check.retained_role_id == check.expected_role_id && symbol_key_equals(
+                    let matches_retained: bool8 = check.retained_role_id == check.expected_role_id && symbol_key_equals(
                         check.retained_declaration,
                         check.identity_symbol
                     ) && symbol_key_equals(check.retained_argument_symbol, check.identity_symbol) && check.has_actual_identity && check.has_application_identity
@@ -198,7 +198,7 @@ public machine validate_export_choice(
 public machine available_contains_slot(
     available: @[SlotKey],
     target_slot: SlotKey
-) -> bool
+) -> bool8
     reaches none {
     walk(available, 0u64, available.length, target_slot)
 
@@ -207,7 +207,7 @@ public machine available_contains_slot(
         low_index: u64,
         high_index: u64,
         target_slot: SlotKey
-    ) -> bool
+    ) -> bool8
         reaches none
         requires low_index <= high_index && high_index <= available.length
         terminates by high_index - low_index {
@@ -242,7 +242,7 @@ public machine available_contains_slot(
 machine available_has_symbol(
     available: @[SlotKey],
     symbol: ChoiceSymbolKey
-) -> bool
+) -> bool8
     reaches none {
     walk(available, 0u64, available.length, symbol)
 
@@ -251,7 +251,7 @@ machine available_has_symbol(
         low_index: u64,
         high_index: u64,
         symbol: ChoiceSymbolKey
-    ) -> bool
+    ) -> bool8
         reaches none
         requires low_index <= high_index && high_index <= available.length
         terminates by high_index - low_index {
@@ -288,7 +288,7 @@ public machine declaration_matches_slot(
     declaration_slot: SlotKey,
     available: @[SlotKey],
     target_slot: SlotKey
-) -> bool
+) -> bool8
     reaches none {
     match !symbol_key_equals(declaration_slot.symbol, target_slot.symbol) {
         true -> false,
@@ -307,7 +307,7 @@ public machine declaration_matches_slot(
 public machine shares_source_receiver_slices(
     left_receivers: @[u64],
     right_receivers: @[u64]
-) -> bool
+) -> bool8
     reaches none {
     scan_left(left_receivers, right_receivers, left_receivers.length)
 
@@ -315,7 +315,7 @@ public machine shares_source_receiver_slices(
         right_receivers: @[u64],
         remaining: u64,
         receiver_id: u64
-    ) -> bool
+    ) -> bool8
         reaches none
         requires remaining <= right_receivers.length
         terminates by remaining {
@@ -335,7 +335,7 @@ public machine shares_source_receiver_slices(
         left_receivers: @[u64],
         right_receivers: @[u64],
         remaining: u64
-    ) -> bool
+    ) -> bool8
         reaches none
         requires remaining <= left_receivers.length
         terminates by remaining {
@@ -355,7 +355,7 @@ public machine shares_source_receiver_slices(
 public machine shares_source_receiver(
     left: SourceCandidateRow,
     right: SourceCandidateRow
-) -> bool
+) -> bool8
     reaches none
     requires left.receiver_count <= MAX_RECEIVERS && right.receiver_count <= MAX_RECEIVERS {
     shares_source_receiver_slices(left.boundary_receivers[0u64..left.receiver_count], right.boundary_receivers[0u64..right.receiver_count])
@@ -419,7 +419,7 @@ public machine select_unique_candidate_for_target_csr(
         slot: SlotKey,
         provider_key: ProviderKey,
         target_id: u64,
-        has_found: bool,
+        has_found: bool8,
         found_index: u64
     ) -> CandidateSelectionResult
         reaches none
@@ -433,7 +433,7 @@ public machine select_unique_candidate_for_target_csr(
                 },
             false -> {
                 let candidate: SourceCandidateHeader = candidates[candidate_index];
-                let matches_row: bool = slot_key_equals(candidate.slot, slot) && provider_key_equals(candidate.provider_key, provider_key) && (candidate.target_id == 0u64
+                let matches_row: bool8 = slot_key_equals(candidate.slot, slot) && provider_key_equals(candidate.provider_key, provider_key) && (candidate.target_id == 0u64
                     || candidate.target_id == target_id);
                 match matches_row {
                     false -> find_unique_csr(candidates, candidate_index + 1u64, slot, provider_key, target_id, has_found, found_index),
@@ -470,7 +470,7 @@ public machine select_unique_candidate_for_target_csr(
                             false -> CHOICE_INVALID_RECEIVER_SPAN,
                             true -> {
                                 let previous_end: u64 = previous.receiver_start + previous.receiver_count;
-                                let conflicts: bool = !slot_key_equals(previous.slot, chosen.slot) && !previous.has_calling_policy && !chosen.has_calling_policy
+                                let conflicts: bool8 = !slot_key_equals(previous.slot, chosen.slot) && !previous.has_calling_policy && !chosen.has_calling_policy
                                     && shares_source_receiver_slices(boundary_receivers[previous.receiver_start..previous_end], chosen_receivers);
                                 match conflicts {
                                     true -> CHOICE_CONFLICTING_RECEIVER,
@@ -535,7 +535,7 @@ public machine select_unique_candidate_for_target(
         slot: SlotKey,
         provider_key: ProviderKey,
         target_id: u64,
-        has_found: bool,
+        has_found: bool8,
         found_index: u64
     ) -> CandidateSelectionResult
         reaches none
@@ -549,7 +549,7 @@ public machine select_unique_candidate_for_target(
                 },
             false -> {
                 let candidate: SourceCandidateRow = candidates[candidate_index];
-                let matches_row: bool = slot_key_equals(candidate.slot, slot) && provider_key_equals(candidate.provider_key, provider_key) && (candidate.target_id == 0u64
+                let matches_row: bool8 = slot_key_equals(candidate.slot, slot) && provider_key_equals(candidate.provider_key, provider_key) && (candidate.target_id == 0u64
                     || candidate.target_id == target_id);
                 match matches_row {
                     false -> find_unique(candidates, candidate_index + 1u64, slot, provider_key, target_id, has_found, found_index),
@@ -568,7 +568,7 @@ public machine select_unique_candidate_for_target(
         selected_indices: @[u64],
         selected_pos: u64,
         chosen: SourceCandidateRow
-    ) -> bool
+    ) -> bool8
         reaches none
         requires selected_pos <= selected_indices.length
         requires chosen.receiver_count <= MAX_RECEIVERS
@@ -577,7 +577,7 @@ public machine select_unique_candidate_for_target(
             true -> false,
             false -> {
                 let previous_index: u64 = selected_indices[selected_pos];
-                let conflicts: bool = match previous_index < candidates.length {
+                let conflicts: bool8 = match previous_index < candidates.length {
                     false -> false,
                     true -> {
                         let previous: SourceCandidateRow = candidates[previous_index];
@@ -608,12 +608,12 @@ public const SEEN_TARGET_INVALID_TABLE: u8 = 3u8;
 public data SeenTargetInsertOutcome [copy] {
     status: u8;
     entry_count: u64;
-    use_slots: bool;
+    use_slots: bool8;
 }
 
 public data SeenTargetSet [copy] {
     entry_count: u64;
-    use_slots: bool;
+    use_slots: bool8;
     entries: [u64; 64];
     slots: [u16; 128];
 }
@@ -659,7 +659,7 @@ machine seen_target_linear_contains_slice(
     entries: @[u64],
     target_id: u64,
     entry_index: u64
-) -> bool
+) -> bool8
     requires entry_index <= entries.length
     reaches none
     terminates by entries.length - entry_index {
@@ -679,7 +679,7 @@ machine seen_target_probe_contains_slice(
     target_id: u64,
     slot_position: u64,
     probe_step: u64
-) -> bool
+) -> bool8
     requires slots.length > 0u64
     requires slot_position < slots.length
     requires probe_step <= slots.length
@@ -725,7 +725,7 @@ machine seen_target_place_slot_slice(
     entry_index: u64,
     slot_position: u64,
     probe_step: u64
-) -> bool
+) -> bool8
     requires entry_index < 4294967295u64
     requires slots.length > 0u64
     requires slot_position < slots.length
@@ -754,7 +754,7 @@ machine seen_target_rebuild_slots_slice(
     entries: @[u64],
     slots: @mutable [u32],
     entry_index: u64
-) -> bool
+) -> bool8
     requires slots.length > 0u64
     requires entry_index <= entries.length
     requires entries.length <= 4294967295u64
@@ -778,14 +778,14 @@ machine seen_target_rebuild_slots_slice(
 public machine seen_target_set_insert_with_scratch(
     entries: @mutable [u64],
     entry_count: u64,
-    use_slots: bool,
+    use_slots: bool8,
     slots: @mutable [u32],
     target_id: u64
 ) -> SeenTargetInsertOutcome
     requires entry_count <= entries.length
     ensures result.entry_count <= entries.length
     reaches none {
-    let table_is_power_of_two: bool = slots.length > 0u64 && (slots.length & (slots.length - 1u64)) == 0u64;
+    let table_is_power_of_two: bool8 = slots.length > 0u64 && (slots.length & (slots.length - 1u64)) == 0u64;
     match use_slots && !table_is_power_of_two {
         true -> SeenTargetInsertOutcome {
                 status: SEEN_TARGET_INVALID_TABLE,
@@ -793,7 +793,7 @@ public machine seen_target_set_insert_with_scratch(
                 use_slots: use_slots
             },
         false -> {
-            let present: bool = match use_slots {
+            let present: bool8 = match use_slots {
                 false -> seen_target_linear_contains_slice(entries[0u64..entry_count], target_id, 0u64),
                 true ->
                     seen_target_probe_contains_slice(
@@ -819,7 +819,7 @@ public machine seen_target_set_insert_with_scratch(
                             },
                         false -> {
                             let new_count: u64 = entry_count + 1u64;
-                            let needs_slots: bool = use_slots || new_count > SEEN_TARGET_INLINE_LIMIT;
+                            let needs_slots: bool8 = use_slots || new_count > SEEN_TARGET_INLINE_LIMIT;
                             match needs_slots && !table_is_power_of_two {
                                 true -> SeenTargetInsertOutcome {
                                         status: SEEN_TARGET_INVALID_TABLE,
@@ -903,7 +903,7 @@ machine seen_target_probe_contains(
     target_id: u64,
     slot_position: u64,
     probe_step: u64
-) -> bool
+) -> bool8
     requires slot_position < SEEN_TARGET_SLOT_COUNT
     requires probe_step <= SEEN_TARGET_SLOT_COUNT
     reaches none
@@ -971,9 +971,9 @@ machine seen_target_rebuild_slots(
 public machine seen_target_set_insert(
     set: @mutable SeenTargetSet,
     target_id: u64
-) -> bool
+) -> bool8
     reaches none {
-    let present: bool = match set.use_slots {
+    let present: bool8 = match set.use_slots {
         false -> {
             let active_count: u64 = match set.entry_count <= SEEN_TARGET_MAX_ENTRIES {
                 true -> set.entry_count,
@@ -1031,8 +1031,8 @@ public const CHOICE_INT_UNSPECIFIED: u8 = 255u8;
 public machine validate_applied_choice_const_integer_type(
     declared_param_int_type: u8,
     literal_suffix_int_type: u8,
-    literal_fits_declared_range: bool
-) -> bool
+    literal_fits_declared_range: bool8
+) -> bool8
     reaches none {
     match declared_param_int_type > CHOICE_INT_ISIZE {
         true -> false,
@@ -1053,7 +1053,7 @@ machine constrained_choice_domains_loop(
     domain_carriers: @[u64],
     domain_count: u64,
     domain_index: u64
-) -> bool
+) -> bool8
     reaches none
     requires domain_count <= domain_carriers.length
     requires domain_index <= domain_count
@@ -1074,7 +1074,7 @@ public machine validate_constrained_choice_operand_domains(
     carrier_type_id: u64,
     domain_carriers: @[u64],
     domain_count: u64
-) -> bool
+) -> bool8
     reaches none
     requires domain_count <= domain_carriers.length {
     constrained_choice_domains_loop(carrier_type_id, domain_carriers, domain_count, 0u64)
@@ -1082,11 +1082,11 @@ public machine validate_constrained_choice_operand_domains(
 
 // Mirrors `#24143` unselected const-tag verification planning for generic conformances.
 public machine plan_symbolic_const_tag_verification(
-    is_generic_conformance: bool,
-    has_integer_const_type_params: bool,
-    specialized_at_concrete_value: bool,
-    has_ensures_obligations: bool
-) -> bool
+    is_generic_conformance: bool8,
+    has_integer_const_type_params: bool8,
+    specialized_at_concrete_value: bool8,
+    has_ensures_obligations: bool8
+) -> bool8
     reaches none {
     is_generic_conformance && has_integer_const_type_params && specialized_at_concrete_value && has_ensures_obligations
 }
@@ -1096,7 +1096,7 @@ machine sorted_slot_domains_equal_loop(
     right_domains: @[u64],
     count: u64,
     domain_index: u64
-) -> bool
+) -> bool8
     reaches none
     requires count <= left_domains.length
     requires count <= right_domains.length
@@ -1121,7 +1121,7 @@ public machine qualified_provider_slot_domains_match(
     carrier_id_b: u64,
     sorted_domains_b: @[u64],
     count_b: u64
-) -> bool
+) -> bool8
     reaches none
     requires count_a <= sorted_domains_a.length
     requires count_b <= sorted_domains_b.length {
@@ -1156,24 +1156,24 @@ public const PARTIAL_SELECTION_OMITTED_SIBLINGS: u8 = 1u8;
 
 public data ProviderConstantCheck [copy] {
     provider_item_kind: u8;
-    has_static_arguments: bool;
+    has_static_arguments: bool8;
     expected_trait_schema_id: u64;
     const_schema_id: u64;
-    forwards_to_conformance: bool;
+    forwards_to_conformance: bool8;
     forwarded_schema_id: u64;
-    all_fields_resolve_to_machines: bool;
+    all_fields_resolve_to_machines: bool8;
 }
 
 public data NativeAccessArgumentCheck [copy] {
-    storage_is_layout_or_clayout: bool;
+    storage_is_layout_or_clayout: bool8;
     storage_semantic_type_id: u64;
     expected_semantic_type_id: u64;
-    placement_has_access_policy: bool;
+    placement_has_access_policy: bool8;
     placement_carrier_type_id: u64;
 }
 
 public data InheritedReceiverPair [copy] {
-    both_selected: bool;
+    both_selected: bool8;
     first_target_id: u64;
     second_target_id: u64;
     first_conformance_id: u64;
@@ -1181,13 +1181,13 @@ public data InheritedReceiverPair [copy] {
     first_trait_id: u64;
     second_trait_id: u64;
     receiver_owner_trait_id: u64;
-    shares_receiver_member: bool;
+    shares_receiver_member: bool8;
 }
 
 public data BoundaryOperatorCandidate [copy] {
-    member_name_matches: bool;
-    has_operator_spelling: bool;
-    signature_matches_modulo_generics: bool;
+    member_name_matches: bool8;
+    has_operator_spelling: bool8;
+    signature_matches_modulo_generics: bool8;
 }
 
 // Mirrors `#24199` `provider_declarations.rs` and `compile_product.rs`:
@@ -1216,8 +1216,8 @@ public machine validate_provider_constant_selection(
 // boundary-trait provider constants evaluate to operation records during
 // provider selection rather than scalar/data `PreparedConstValue`s.
 public machine should_skip_scalar_const_settlement(
-    const_type_is_boundary_trait: bool
-) -> bool
+    const_type_is_boundary_trait: bool8
+) -> bool8
     reaches none {
     const_type_is_boundary_trait
 }
@@ -1245,11 +1245,11 @@ public machine validate_native_access_provider_arguments(
 // two selected traits).
 public machine has_competing_inherited_boundary_receiver(
     pair: InheritedReceiverPair
-) -> bool
+) -> bool8
     reaches none {
-    let distinct_providers: bool = pair.both_selected && pair.first_target_id == pair.second_target_id && pair.first_conformance_id != pair.second_conformance_id
+    let distinct_providers: bool8 = pair.both_selected && pair.first_target_id == pair.second_target_id && pair.first_conformance_id != pair.second_conformance_id
         && pair.first_trait_id != pair.second_trait_id;
-    let is_inherited: bool = pair.receiver_owner_trait_id != pair.first_trait_id || pair.receiver_owner_trait_id != pair.second_trait_id;
+    let is_inherited: bool8 = pair.receiver_owner_trait_id != pair.first_trait_id || pair.receiver_owner_trait_id != pair.second_trait_id;
     distinct_providers && is_inherited && pair.shares_receiver_member
 }
 
@@ -1257,7 +1257,7 @@ public machine has_competing_inherited_boundary_receiver(
 // overloaded boundary trait requirements disambiguate identity by parameter types.
 public machine boundary_requirement_uses_parameter_identity(
     overload_count: u64
-) -> bool
+) -> bool8
     reaches none {
     overload_count > 1u64
 }
@@ -1266,7 +1266,7 @@ machine count_matching_operator_overloads_loop(
     candidates: @[BoundaryOperatorCandidate],
     candidate_index: u64,
     match_count: u64,
-    saw_name_without_spelling: bool
+    saw_name_without_spelling: bool8
 ) -> u8
     reaches none
     requires candidate_index <= candidates.length
@@ -1281,8 +1281,8 @@ machine count_matching_operator_overloads_loop(
             },
         false -> {
             let candidate: BoundaryOperatorCandidate = candidates[candidate_index];
-            let next_saw_unspelled: bool = saw_name_without_spelling || (candidate.member_name_matches && !candidate.has_operator_spelling);
-            let is_match: bool = candidate.member_name_matches && candidate.has_operator_spelling && candidate.signature_matches_modulo_generics;
+            let next_saw_unspelled: bool8 = saw_name_without_spelling || (candidate.member_name_matches && !candidate.has_operator_spelling);
+            let is_match: bool8 = candidate.member_name_matches && candidate.has_operator_spelling && candidate.signature_matches_modulo_generics;
             let next_count: u64 = match is_match {
                 true ->
                     match match_count < 2u64 {
@@ -1349,9 +1349,9 @@ public machine resolve_calling_policy_schema_application(
 // target inputs; concrete targets resolve when facts exist and fail closed when
 // a demanding target lacks layout facts.
 public machine classify_target_layout_demand(
-    is_declaration_product: bool,
-    target_demands_layout: bool,
-    target_has_layout_facts: bool
+    is_declaration_product: bool8,
+    target_demands_layout: bool8,
+    target_has_layout_facts: bool8
 ) -> u8
     reaches none {
     match {
@@ -1363,9 +1363,9 @@ public machine classify_target_layout_demand(
 
 // Mirrors `#24255` unreached library initializer retention.
 public machine should_keep_unreached_library_initializer(
-    is_library_initializer: bool,
-    is_reached_by_target: bool
-) -> bool
+    is_library_initializer: bool8,
+    is_reached_by_target: bool8
+) -> bool8
     reaches none {
     is_library_initializer && !is_reached_by_target
 }
@@ -1375,12 +1375,12 @@ public machine should_keep_unreached_library_initializer(
 // when selected locally as `Fused && !exported`), unless a custom calling policy
 // is already attached. Unowned local fused selections do not publish a default ABI.
 public machine should_publish_default_calling_abi(
-    has_custom_calling_policy: bool,
-    is_selected: bool,
-    is_exported: bool,
-    is_independent: bool,
-    has_package_owner: bool
-) -> bool
+    has_custom_calling_policy: bool8,
+    is_selected: bool8,
+    is_exported: bool8,
+    is_independent: bool8,
+    has_package_owner: bool8
+) -> bool8
     reaches none {
     match has_custom_calling_policy {
         true -> false,
@@ -1393,9 +1393,9 @@ public machine should_publish_default_calling_abi(
 // machines use a source-anchored canonical path (`side_table::<state>#<span_start>`)
 // across packages and consumers, even when the issuer body is absent in a consumer.
 public machine classify_exact_issuer_identity(
-    is_monomorphic: bool,
-    is_exact_route_or_top_level_item: bool,
-    has_source_span: bool
+    is_monomorphic: bool8,
+    is_exact_route_or_top_level_item: bool8,
+    has_source_span: bool8
 ) -> u8
     reaches none {
     match is_monomorphic && is_exact_route_or_top_level_item && has_source_span {
@@ -1417,12 +1417,12 @@ public const HANDOFF_CACHE_VERSION: u32 = 5u32;
 // per-target layout scopes include `Build::export_native` machines, exported
 // constants, and bound callback implementations in addition to entry roots.
 public machine target_layout_scope_includes_root(
-    is_program_entry: bool,
-    is_claimed_native_supply: bool,
-    is_native_export_machine: bool,
-    is_native_export_constant: bool,
-    is_bound_callback_implementation: bool
-) -> bool
+    is_program_entry: bool8,
+    is_claimed_native_supply: bool8,
+    is_native_export_machine: bool8,
+    is_native_export_constant: bool8,
+    is_bound_callback_implementation: bool8
+) -> bool8
     reaches none {
     is_program_entry || is_claimed_native_supply || is_native_export_machine || is_native_export_constant || is_bound_callback_implementation
 }
@@ -1432,13 +1432,13 @@ public machine target_layout_scope_includes_root(
 // on unknown intrinsic family tags.
 public machine external_provider_applies_to_target(
     intrinsic_family: u8,
-    has_pinned_target: bool,
-    pinned_target_matches: bool,
-    target_is_wasm: bool,
-    target_is_fixed_image: bool
-) -> bool
+    has_pinned_target: bool8,
+    pinned_target_matches: bool8,
+    target_is_wasm: bool8,
+    target_is_fixed_image: bool8
+) -> bool8
     reaches none {
-    let target_ok: bool = !has_pinned_target || pinned_target_matches;
+    let target_ok: bool8 = !has_pinned_target || pinned_target_matches;
     match intrinsic_family {
         0u8 -> target_ok,
         1u8 -> target_ok,
@@ -1453,15 +1453,15 @@ public machine external_provider_applies_to_target(
 // leaves `resolved.type_symbol` or `resolved.constraint_domain` unpopulated,
 // while preserving fail-closed `NativeAccess` validation.
 public machine validate_native_access_with_alias_fallback(
-    resolved_storage_valid: bool,
-    alias_fallback_storage_valid: bool,
-    resolved_policy_valid: bool,
-    alias_fallback_policy_valid: bool,
-    carrier_matches_semantic_type: bool
-) -> bool
+    resolved_storage_valid: bool8,
+    alias_fallback_storage_valid: bool8,
+    resolved_policy_valid: bool8,
+    alias_fallback_policy_valid: bool8,
+    carrier_matches_semantic_type: bool8
+) -> bool8
     reaches none {
-    let storage_ok: bool = resolved_storage_valid || alias_fallback_storage_valid;
-    let policy_ok: bool = resolved_policy_valid || alias_fallback_policy_valid;
+    let storage_ok: bool8 = resolved_storage_valid || alias_fallback_storage_valid;
+    let policy_ok: bool8 = resolved_policy_valid || alias_fallback_policy_valid;
     storage_ok && policy_ok && carrier_matches_semantic_type
 }
 
@@ -1469,7 +1469,7 @@ public machine validate_native_access_with_alias_fallback(
 // non-generic package-owned boundary traits retain their declaring source file's
 // package identity; toolchain traits remain unowned (`0`).
 public machine native_service_package_owner_id(
-    is_toolchain_trait: bool,
+    is_toolchain_trait: bool8,
     declaring_package_id: u64
 ) -> u64
     reaches none {
@@ -1483,9 +1483,9 @@ public machine native_service_package_owner_id(
 // record `installed.descriptors` when binding a filesystem-delegated `NativeImport`
 // whose filesystem reports `descriptor_io() == true`.
 public machine should_record_filesystem_native_import_descriptor(
-    is_filesystem_delegated_native_import: bool,
-    filesystem_supports_descriptor_io: bool
-) -> bool
+    is_filesystem_delegated_native_import: bool8,
+    filesystem_supports_descriptor_io: bool8
+) -> bool8
     reaches none {
     is_filesystem_delegated_native_import && filesystem_supports_descriptor_io
 }
@@ -1498,7 +1498,7 @@ public machine handoff_cache_entry_matches(
     current_source_key: u64,
     entry_compiler_binary_id: u64,
     current_compiler_binary_id: u64
-) -> bool
+) -> bool8
     reaches none {
     entry_version == HANDOFF_CACHE_VERSION && entry_source_key == current_source_key && entry_compiler_binary_id != 0u64 && entry_compiler_binary_id == current_compiler_binary_id
 }
@@ -1514,9 +1514,9 @@ public const AUDIT_EXCLUDE: u8 = 2u8;
 // internal effects audit while staying excluded from the current target's
 // executable callable list.
 public machine classify_inactive_target_provider_audit(
-    selected_for_current_target: bool,
-    selected_for_other_target: bool,
-    is_private_provider: bool
+    selected_for_current_target: bool8,
+    selected_for_other_target: bool8,
+    is_private_provider: bool8
 ) -> u8
     reaches none {
     match {
@@ -1530,11 +1530,11 @@ public machine classify_inactive_target_provider_audit(
 // honors an explicit empty version for global ELF lookup while enforcing
 // target compatibility, non-empty symbol names, and absence of NUL bytes.
 public machine validate_elf_review_lookup(
-    target_is_elf: bool,
-    symbol_name_nonempty: bool,
-    symbol_has_nul: bool,
-    version_has_nul: bool
-) -> bool
+    target_is_elf: bool8,
+    symbol_name_nonempty: bool8,
+    symbol_has_nul: bool8,
+    version_has_nul: bool8
+) -> bool8
     reaches none {
     target_is_elf && symbol_name_nonempty && !symbol_has_nul && !version_has_nul
 }
@@ -1543,19 +1543,19 @@ public machine validate_elf_review_lookup(
 // rejects colliding qualified method applications and ensures entryless fence
 // inventories match the callable envelope.
 public machine service_selection_identity_admitted(
-    preserves_original_service_reach: bool,
-    collides_with_distinct_application: bool,
-    opaque_layouts_sorted_by_record: bool
-) -> bool
+    preserves_original_service_reach: bool8,
+    collides_with_distinct_application: bool8,
+    opaque_layouts_sorted_by_record: bool8
+) -> bool8
     reaches none {
     preserves_original_service_reach && !collides_with_distinct_application && opaque_layouts_sorted_by_record
 }
 
 public machine fence_inventory_matches_callable_envelope(
-    entryless_fence_inventory_present: bool,
-    envelope_permits_fence: bool,
-    suspension_crossing_verified: bool
-) -> bool
+    entryless_fence_inventory_present: bool8,
+    envelope_permits_fence: bool8,
+    suspension_crossing_verified: bool8
+) -> bool8
     reaches none {
     match entryless_fence_inventory_present {
         true -> envelope_permits_fence && suspension_crossing_verified,
@@ -1569,11 +1569,11 @@ public machine fence_inventory_matches_callable_envelope(
 // compile-time-folded private generic helpers with no runtime instances and no
 // live callers/initializer callbacks to skip body retention.
 public machine should_retain_private_generic_helper_in_review(
-    is_private_generic_machine: bool,
-    has_runtime_instances: bool,
-    called_by_lowered_machine: bool,
-    referenced_as_initializer_callback: bool
-) -> bool
+    is_private_generic_machine: bool8,
+    has_runtime_instances: bool8,
+    called_by_lowered_machine: bool8,
+    referenced_as_initializer_callback: bool8
+) -> bool8
     reaches none {
     match !is_private_generic_machine {
         true -> true,
@@ -1586,12 +1586,12 @@ public machine should_retain_private_generic_helper_in_review(
 // are already filtered to applicable rows, so any explicit selection for the
 // same slot shadows the default regardless of its own target qualifier.
 public machine explicit_shadows_default_for_target(
-    has_concrete_target: bool,
-    same_slot: bool,
-    existing_has_target: bool,
+    has_concrete_target: bool8,
+    same_slot: bool8,
+    existing_has_target: bool8,
     existing_target_id: u64,
     default_target_id: u64
-) -> bool
+) -> bool8
     reaches none {
     same_slot && (has_concrete_target || !existing_has_target || existing_target_id == default_target_id)
 }

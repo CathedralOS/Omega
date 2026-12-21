@@ -8,7 +8,7 @@ public trait DescriptorDataflowLocationMapTests {
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition (cond) {
@@ -65,7 +65,7 @@ public machine test_page_addressing_and_chunk_splitting()
 machine wrote_rows(
     write: |smr|::PageWrite,
     expected: u64
-) -> bool {
+) -> bool8 {
     match write {
         |smr|::PageWrite::Written { count as written } -> written == expected,
         |smr|::PageWrite::InsufficientSpace -> false
@@ -74,7 +74,7 @@ machine wrote_rows(
 
 machine insufficient_space(
     write: |smr|::PageWrite
-) -> bool {
+) -> bool8 {
     match write {
         |smr|::PageWrite::InsufficientSpace -> true,
         _ -> false
@@ -511,21 +511,21 @@ public machine test_wired_all_location_map_entrypoints()
     let left: [|smr|::RowEntry; 2] = [|ep|::row_entry(1u64, 10u64), |ep|::row_entry(4u64, 40u64)];
     let right: [|smr|::RowEntry; 2] = [|ep|::row_entry(2u64, 20u64), |ep|::row_entry(4u64, 40u64)];
     mutable merged: [|smr|::RowEntry; 4];
-    let mw_ok: bool = match |ep|::merge_sorted_pages(@left[..], @right[..], @mutable merged[..]) {
+    let mw_ok: bool8 = match |ep|::merge_sorted_pages(@left[..], @right[..], @mutable merged[..]) {
         |smr|::PageWrite::Written { count } -> count == 3u64,
         |smr|::PageWrite::InsufficientSpace -> false
     };
     assert_true(mw_ok);
 
     mutable tiny: [|smr|::RowEntry; 1];
-    let mw_small: bool = match |ep|::merge_sorted_pages(@left[..], @right[..], @mutable tiny[..]) {
+    let mw_small: bool8 = match |ep|::merge_sorted_pages(@left[..], @right[..], @mutable tiny[..]) {
         |smr|::PageWrite::InsufficientSpace -> true,
         |smr|::PageWrite::Written { .. } -> false
     };
     assert_true(mw_small);
 
     mutable inter: [|smr|::RowEntry; 4];
-    let iw_ok: bool = match |ep|::intersect_sorted_pages(@left[..], @right[..], @mutable inter[..]) {
+    let iw_ok: bool8 = match |ep|::intersect_sorted_pages(@left[..], @right[..], @mutable inter[..]) {
         |smr|::PageWrite::Written { count } -> count == 1u64 && inter[0u64].key == 4u64,
         |smr|::PageWrite::InsufficientSpace -> false
     };

@@ -26,7 +26,7 @@ machine check_pattern(
     work: |work|::ExprWorkItem,
     typed: @mutable |tside|::TypedSyntaxSideTable
 ) {
-    let terminal: bool = work.kind == |work|::WORK_CHECK_DISPATCH_PATTERN;
+    let terminal: bool8 = work.kind == |work|::WORK_CHECK_DISPATCH_PATTERN;
     let entry: |trees|::PatternEntry = |trees|::pattern_at(tables, terminal, work.index as u64);
     let original: |rel|::PageHandle = work.handle;
     let at: u64 = |saved_subjects|::slot(original, 0);
@@ -170,7 +170,7 @@ machine unify_match_arms(
 ) -> u32 {
     let first: u64 = expression.arms.start.arena_index as u64;
     let count: u64 = expression.arms.count as u64;
-    let generic_expected: bool = |tside|::type_kind(@typed.pool, expected_type) == |tside|::TY_KIND_GENERIC_PARAM;
+    let generic_expected: bool8 = |tside|::type_kind(@typed.pool, expected_type) == |tside|::TY_KIND_GENERIC_PARAM;
     transition {
         count == 0 -> |tside|::TYPE_UNIT,
         first > 0 && first <= tables.expressions.arms.length && count <= tables.expressions.arms.length - (first - 1) ->
@@ -188,7 +188,7 @@ machine unify_match_arms(
         offset: u64,
         count: u64,
         joined_type: u32,
-        generic_expected: bool,
+        generic_expected: bool8,
         expected_type: u32,
         typed: @mutable |tside|::TypedSyntaxSideTable
     ) -> u32

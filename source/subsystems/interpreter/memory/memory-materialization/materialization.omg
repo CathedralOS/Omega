@@ -19,7 +19,7 @@ public const MAT_ERR_INCOMPLETE_COVERAGE: u8 = 10u8;
 public data AggregateFieldSchema [copy] {
     field_key: u64;
     byte_size: u64;
-    is_repeated: bool;
+    is_repeated: bool8;
     element_byte_size: u64;
     element_align: u64;
     element_count: u64;
@@ -91,7 +91,7 @@ machine is_sorted_offsets(
     offsets: @[u64],
     limit: u64,
     offset_index: u64
-) -> bool
+) -> bool8
     requires limit <= offsets.length
     requires offset_index >= 1u64 && offset_index <= limit
     terminates by limit - offset_index {
@@ -210,7 +210,7 @@ public machine verify_repeated_offsets_loop(
     stride: u64,
     element_align: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= offsets.length
     terminates by offsets.length - idx {
     transition (idx >= count || idx >= offsets.length) {
@@ -242,7 +242,7 @@ public machine verify_repeated_geometry(
     element_byte_size: u64,
     element_align: u64,
     element_count: u64
-) -> bool {
+) -> bool8 {
     transition (count != element_count || count < 2u64 || count > offsets.length || element_align == 0u64) {
         true -> false,
         false -> {
@@ -268,7 +268,7 @@ machine any_occupied_loop(
     start: u64,
     len: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= len
     terminates by len - idx {
     transition (idx >= len) {
@@ -465,7 +465,7 @@ machine offset_overlaps_earlier_loop(
     chunk_size: u64,
     target_start: u64,
     target_end: u64
-) -> bool
+) -> bool8
     requires start_idx <= limit
     requires limit <= offsets.length
     terminates by limit - start_idx {
@@ -659,7 +659,7 @@ machine decode_single_scalar_loop(
     idx: u64,
     acc_val: u64,
     covered: u64,
-    found_any: bool
+    found_any: bool8
 ) -> ScalarDecodeResult
     requires idx <= entries.length
     terminates by entries.length - idx {

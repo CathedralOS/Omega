@@ -53,8 +53,7 @@ machine digest_cmp_at(
     byte_index: u64
 ) -> i8
     requires byte_index <= 32u64
-    terminates by 32u64 - byte_index
-{
+    terminates by 32u64 - byte_index {
     transition byte_index < 32u64 {
         false -> 0i8,
         true -> {
@@ -76,7 +75,7 @@ machine digest_cmp_at(
 public machine digest_eq(
     a: @PackageKeyDigest,
     b: @PackageKeyDigest
-) -> bool {
+) -> bool8 {
     digest_cmp(a, b) == 0i8
 }
 
@@ -106,8 +105,7 @@ machine bytes_cmp_at(
     byte_index: u64
 ) -> i8
     requires byte_index <= a.length && byte_index <= b.length
-    terminates by a.length - byte_index
-{
+    terminates by a.length - byte_index {
     transition byte_index < a.length && byte_index < b.length {
         false -> {
             transition a.length < b.length {
@@ -159,8 +157,7 @@ public machine product_edge(
         end: u64
     ) -> u64
         requires start <= end && end <= rows.length
-        terminates by end - start
-    {
+        terminates by end - start {
         let mid: u64 = start + (end - start) / 2u64;
         transition {
             mid < start || mid >= end || mid >= rows.length -> rows.length,
@@ -192,13 +189,13 @@ public machine product_edge(
 
 machine is_ascii_lower(
     b: u8
-) -> bool {
+) -> bool8 {
     b >= 97u8 && b <= 122u8
 }
 
 machine is_ascii_digit(
     b: u8
-) -> bool {
+) -> bool8 {
     b >= 48u8 && b <= 57u8
 }
 
@@ -207,9 +204,8 @@ machine is_ascii_digit(
 // and every byte is lowercase ASCII, ASCII digit, or `_`.
 public machine is_snake_case(
     bytes: @[u8]
-) -> bool
-    reaches none
-{
+) -> bool8
+    reaches none {
     transition bytes.length == 0u64 {
         true -> false,
         false -> {
@@ -226,12 +222,11 @@ public machine is_snake_case(
 machine scan_snake_case(
     bytes: @[u8],
     byte_index: u64,
-    previous_underscore: bool
-) -> bool
+    previous_underscore: bool8
+) -> bool8
     requires byte_index <= bytes.length
     reaches none
-    terminates by bytes.length - byte_index
-{
+    terminates by bytes.length - byte_index {
     transition byte_index < bytes.length {
         false -> true,
         true -> {
@@ -311,8 +306,7 @@ machine bsearch_range(
     hi: u64
 ) -> u64
     requires lo <= hi && hi <= packages.length
-    terminates by hi - lo
-{
+    terminates by hi - lo {
     transition lo < hi {
         false -> packages.length,
         true -> {
@@ -345,10 +339,9 @@ machine bsearch_range(
 machine check_packages_strictly_sorted(
     packages: @[PackageKeyDigest],
     package_index: u64
-) -> bool
+) -> bool8
     requires package_index <= packages.length
-    terminates by packages.length - package_index
-{
+    terminates by packages.length - package_index {
     transition packages.length > 1u64 && package_index < packages.length - 1u64 {
         false -> true,
         true -> {
@@ -367,8 +360,7 @@ machine zero_u64_slice(
     element_index: u64
 )
     requires element_index <= count
-    terminates by count - element_index
-{
+    terminates by count - element_index {
     transition element_index < count && element_index < buf.length {
         false -> {},
         true -> {
@@ -379,13 +371,12 @@ machine zero_u64_slice(
 }
 
 machine zero_bool_slice(
-    buf: @mutable [bool],
+    buf: @mutable [bool8],
     count: u64,
     element_index: u64
 )
     requires element_index <= count
-    terminates by count - element_index
-{
+    terminates by count - element_index {
     transition element_index < count && element_index < buf.length {
         false -> {},
         true -> {
@@ -408,8 +399,7 @@ machine validate_and_index_edges(
     edge_index: u64
 ) -> u8
     requires edge_index <= edges.length
-    terminates by edges.length - edge_index
-{
+    terminates by edges.length - edge_index {
     transition edge_index < edges.length {
         false -> CLOSURE_OK,
         true -> {
@@ -417,7 +407,7 @@ machine validate_and_index_edges(
             transition e.purpose != PURPOSE_PRODUCT {
                 true -> CLOSURE_ERR_NON_PRODUCT_EDGE,
                 false -> {
-                    let order_ok: bool = match edge_index == 0u64 {
+                    let order_ok: bool8 = match edge_index == 0u64 {
                         true -> true,
                         false -> {
                             let prev: PackageDependencyEdge = edges[edge_index - 1u64];
@@ -435,7 +425,7 @@ machine validate_and_index_edges(
                     transition order_ok {
                         false -> CLOSURE_ERR_UNSORTED_EDGES,
                         true -> {
-                            let alias_ok: bool = match e.alias_len <= alias_pool.length && e.alias_offset <= alias_pool.length - e.alias_len {
+                            let alias_ok: bool8 = match e.alias_len <= alias_pool.length && e.alias_offset <= alias_pool.length - e.alias_len {
                                 false -> false,
                                 true -> is_snake_case(@alias_pool[e.alias_offset..e.alias_offset + e.alias_len])
                             };
@@ -482,8 +472,7 @@ machine prefix_sum_offsets(
     vertex_index: u64
 )
     requires vertex_index <= vertex_count
-    terminates by vertex_count - vertex_index
-{
+    terminates by vertex_count - vertex_index {
     transition vertex_index < vertex_count && vertex_index < 1048576u64 && vertex_index + 1u64 < offsets.length {
         false -> {},
         true -> {
@@ -507,7 +496,7 @@ data ReachStep [copy] {
 
 machine push_unvisited_neighbors(
     targets: @[u64],
-    visited: @mutable [bool],
+    visited: @mutable [bool8],
     stack: @mutable [u64],
     edge_index: u64,
     edge_end: u64,
@@ -515,8 +504,7 @@ machine push_unvisited_neighbors(
     reached: u64
 ) -> ReachStep
     requires edge_index <= targets.length
-    terminates by targets.length - edge_index
-{
+    terminates by targets.length - edge_index {
     transition edge_index < edge_end && edge_index < targets.length {
         false -> ReachStep { sp: sp, reached: reached },
         true -> {
@@ -544,14 +532,13 @@ machine push_unvisited_neighbors(
 machine reachability_dfs(
     offsets: @[u64],
     targets: @[u64],
-    visited: @mutable [bool],
+    visited: @mutable [bool8],
     stack: @mutable [u64],
     sp: u64,
     reached: u64,
     steps_remaining: u64
 ) -> u64
-    terminates by steps_remaining
-{
+    terminates by steps_remaining {
     transition sp == 0u64 || steps_remaining == 0u64 {
         true -> reached,
         false -> {
@@ -586,8 +573,7 @@ machine seed_zero_inbound(
     sp: u64
 ) -> u64
     requires vertex_index <= vertex_count
-    terminates by vertex_count - vertex_index
-{
+    terminates by vertex_count - vertex_index {
     transition vertex_index < vertex_count && vertex_index < inbound.length {
         false -> sp,
         true -> {
@@ -613,8 +599,7 @@ machine decrement_neighbors(
     sp: u64
 ) -> u64
     requires edge_index <= targets.length
-    terminates by targets.length - edge_index
-{
+    terminates by targets.length - edge_index {
     transition edge_index < edge_end && edge_index < targets.length {
         false -> sp,
         true -> {
@@ -652,8 +637,7 @@ machine kahn_toposort(
     ordered: u64
 ) -> u64
     requires ordered <= 1048576u64
-    terminates by 1048576u64 - ordered
-{
+    terminates by 1048576u64 - ordered {
     transition sp == 0u64 || ordered >= 1048576u64 {
         true -> ordered,
         false -> {
@@ -698,7 +682,7 @@ public machine validate_canonical_closure(
     offsets: @mutable [u64],
     targets: @mutable [u64],
     inbound: @mutable [u64],
-    visited: @mutable [bool],
+    visited: @mutable [bool8],
     stack: @mutable [u64]
 ) -> u8 {
     transition root_role == DECL_WORKSPACE || root_role > DECL_SHARED_LIBRARY {

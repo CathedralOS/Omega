@@ -36,7 +36,7 @@ public data ClosedIntegerEvaluator [copy] {
 }
 
 public data SizeWorkItem [copy] {
-    is_scalar: bool;
+    is_scalar: bool8;
     id: u32;
     depth: u64;
 }
@@ -64,7 +64,7 @@ public machine evaluator_new(
 public machine big_integer_literal(
     mag_hi: u64,
     mag_lo: u64,
-    neg: bool
+    neg: bool8
 ) -> |bn|::BigInt {
     let mag: |bn|::BigInt = |bn|::bi_from_u128_parts(mag_hi, mag_lo);
     match neg {
@@ -96,7 +96,7 @@ public machine evaluator_charge(
     eval: @mutable ClosedIntegerEvaluator,
     alloc_limbs: u64,
     work: u64
-) -> bool {
+) -> bool8 {
     transition eval.allocation_limbs <= MAXIMUM_ALLOCATION_LIMBS && alloc_limbs <= MAXIMUM_ALLOCATION_LIMBS - eval.allocation_limbs && eval.limb_work <= MAXIMUM_LIMB_WORK
             && work <= MAXIMUM_LIMB_WORK - eval.limb_work {
         true -> {
@@ -110,7 +110,7 @@ public machine evaluator_charge(
 
 machine charge_node(
     eval: @mutable ClosedIntegerEvaluator
-) -> bool {
+) -> bool8 {
     transition eval.term_nodes < MAXIMUM_TERM_NODES {
         true -> {
             eval.term_nodes = eval.term_nodes + 1u64;
@@ -123,7 +123,7 @@ machine charge_node(
 // Wrap a BigInt into an unsigned or two's-complement signed `bits`-wide integer carrier.
 public machine wrap_bigint_to_width(
     value: |bn|::BigInt,
-    is_signed: bool,
+    is_signed: bool8,
     bits: u16
 ) -> |bn|::BigInt {
     transition bits == 0u16 || bits > 1024u16 || value.overflow != 0u8 {
@@ -155,7 +155,7 @@ public machine wrap_bigint_to_width(
 }
 
 data SizeStepRes [copy] {
-    ok: bool;
+    ok: bool8;
     sp: u64;
 }
 
@@ -165,7 +165,7 @@ public machine evaluator_check_term_size(
     maths: @[|bud|::MathNode],
     scalars: @[|bud|::ScalarNode],
     id: u32
-) -> bool {
+) -> bool8 {
     transition eval.term_nodes <= MAXIMUM_TERM_NODES {
         false -> false,
         true -> {
@@ -184,7 +184,7 @@ public machine evaluator_check_term_size(
         stack: @mutable [SizeWorkItem],
         sp: u64,
         remaining_steps: u64
-    ) -> bool
+    ) -> bool8
         requires sp <= stack.length
         terminates by remaining_steps {
         transition sp == 0u64 {
@@ -307,7 +307,7 @@ public machine check_integer_math_term_size(
     scalars: @[|bud|::ScalarNode],
     left: u32,
     right: u32
-) -> bool {
+) -> bool8 {
     mutable eval: ClosedIntegerEvaluator = evaluator_new();
     transition evaluator_check_term_size(@mutable eval, maths, scalars, left) {
         true -> evaluator_check_term_size(@mutable eval, maths, scalars, right),
@@ -342,7 +342,7 @@ machine apply_math_binary(
             true -> EvalValueResult { status: EVAL_UNKNOWN, value: |bn|::bi_zero() },
             _ -> {
                 mutable count: u64 = 0u64;
-                let fits_u64: bool = |bn|::bi_to_u64(right, @mutable count);
+                let fits_u64: bool8 = |bn|::bi_to_u64(right, @mutable count);
                 transition fits_u64 && left_bits <= MAXIMUM_RESULT_BITS && count <= MAXIMUM_RESULT_BITS - left_bits {
                     true -> {
                         let result_bits: u64 = left_bits + count;

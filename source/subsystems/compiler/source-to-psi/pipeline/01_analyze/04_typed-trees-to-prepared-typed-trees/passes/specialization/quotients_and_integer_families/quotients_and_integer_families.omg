@@ -36,10 +36,10 @@ public data IntegerFamilySite [copy] {
 }
 
 public data QuotientCandidateRow [copy] {
-    has_quotient: bool;
+    has_quotient: bool8;
     type_parameter_count: u64;
     relation_argument_count: u64;
-    has_equivalence: bool;
+    has_equivalence: bool8;
     conformance_argument_count: u64;
 }
 
@@ -50,7 +50,7 @@ public data QuotientConformanceValidation [copy] {
 
 public machine is_integer_family_sign(
     sign: u8
-) -> bool {
+) -> bool8 {
     sign == INTEGER_SIGN_SIGNED || sign == INTEGER_SIGN_UNSIGNED
 }
 
@@ -59,7 +59,7 @@ public machine is_integer_family_sign(
 // inspecting the symbol's integer-family sign.
 public machine is_integer_family_site(
     row: TypeReferenceRow
-) -> bool {
+) -> bool8 {
     match {
         row.kind != TYPE_REF_GENERIC -> false,
         row.lifetime_count != 0u64 -> false,
@@ -119,7 +119,7 @@ public machine collect_integer_family_sites_from(
 // declarations carrying at least one relation or equivalence conformance argument.
 public machine needs_quotient_closure(
     row: QuotientCandidateRow
-) -> bool {
+) -> bool8 {
     match {
         !row.has_quotient -> false,
         row.type_parameter_count != 0u64 -> false,
@@ -178,7 +178,7 @@ machine validate_quotient_conformance_pairs_loop(
         false -> QuotientConformanceValidation { status: QUOTIENT_CONFORMANCE_OK, failing_index: 0u64 },
         true -> {
             let actual_index: u64 = actual_type_ref_indices[pair_index];
-            let is_named_argument: bool = match actual_index < type_refs.length {
+            let is_named_argument: bool8 = match actual_index < type_refs.length {
                 false -> false,
                 true -> type_refs[actual_index].kind == TYPE_REF_NAMED
             };

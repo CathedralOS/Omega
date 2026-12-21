@@ -26,7 +26,7 @@ public data ShortText [copy] {
 }
 
 public data OptionalDigest32 [copy] {
-    present: bool;
+    present: bool8;
     digest: [u8; 32];
 }
 
@@ -51,7 +51,7 @@ public data ProviderPlanRowRecord [copy] {
     method: ShortText;
     requirement_identity: ShortText;
     declared_requirement_identity: ShortText;
-    has_calling_signature: bool;
+    has_calling_signature: bool8;
     calling_signature: u64;
     lifetime_partition: [u32; 8];
     lifetime_partition_len: u64;
@@ -65,7 +65,7 @@ public data ProviderPlanHeader [copy] {
     provider_type: ShortText;
     provider_application: ShortText;
     provider_type_package_identity: OptionalDigest32;
-    has_provider_declaration: bool;
+    has_provider_declaration: bool8;
     provider_declaration: ShortText;
     target: ShortText;
     trait_name: ShortText;
@@ -83,7 +83,7 @@ public machine empty_short_text(
 public machine try_make_short_text(
     src: @[u8],
     out: @mutable ShortText
-) -> bool {
+) -> bool8 {
     transition src.length <= MAX_SHORT_TEXT {
         false -> false,
         true -> {
@@ -268,8 +268,8 @@ public machine cmp_plan_row_canonical(
 public machine same_selected_provider(
     a: @ProviderPlanHeader,
     b: @ProviderPlanHeader
-) -> bool {
-    let decl_eq: bool = a.has_provider_declaration == b.has_provider_declaration && (!a.has_provider_declaration || cmp_short_text(
+) -> bool8 {
+    let decl_eq: bool8 = a.has_provider_declaration == b.has_provider_declaration && (!a.has_provider_declaration || cmp_short_text(
         @a.provider_declaration,
         @b.provider_declaration
     ) == CMP_EQUAL);
@@ -348,7 +348,7 @@ public machine encode_provider_binding(
     enc: @mutable |dde|::DomainDigestEncoder,
     target: @[u8],
     b: @ProviderBindingRecord
-) -> bool {
+) -> bool8 {
     transition provider_binding_record_is_well_formed(b) {
         false -> false,
         true -> {
@@ -457,7 +457,7 @@ machine sort_row_indices(
         rs: @[ProviderPlanRowRecord],
         n: u64,
         i: u64
-    ) -> bool
+    ) -> bool8
         requires n <= rs.length && i <= n
         terminates by n - i {
         transition i < n {
@@ -474,7 +474,7 @@ machine sort_row_indices(
         rs: @[ProviderPlanRowRecord],
         left_row_index: u64,
         right_row_index: u64
-    ) -> bool {
+    ) -> bool8 {
         match left_row_index < rs.length && right_row_index < rs.length {
             false -> left_row_index < right_row_index,
             true -> {
@@ -693,9 +693,9 @@ machine encode_plan(
 // Verify a single provider binding record's lengths and discriminants before encoding.
 machine provider_binding_record_is_well_formed(
     b: @ProviderBindingRecord
-) -> bool {
-    let texts_ok: bool = b.locator_first.len <= MAX_SHORT_TEXT && b.locator_second.len <= MAX_SHORT_TEXT && b.locator_third.len <= MAX_SHORT_TEXT;
-    let kind_ok: bool = match b.kind {
+) -> bool8 {
+    let texts_ok: bool8 = b.locator_first.len <= MAX_SHORT_TEXT && b.locator_second.len <= MAX_SHORT_TEXT && b.locator_third.len <= MAX_SHORT_TEXT;
+    let kind_ok: bool8 = match b.kind {
         0u8 -> b.locator_kind <= LOCATOR_WASM_IMPORT,
         2u8 -> true,
         3u8 -> true,
@@ -710,8 +710,8 @@ machine provider_binding_record_is_well_formed(
 machine provider_plan_header_and_rows_are_well_formed(
     header: @ProviderPlanHeader,
     rows: @[ProviderPlanRowRecord]
-) -> bool {
-    let hdr_ok: bool = header.name.len <= MAX_SHORT_TEXT && header.provider_type.len <= MAX_SHORT_TEXT && header.provider_application.len <= MAX_SHORT_TEXT
+) -> bool8 {
+    let hdr_ok: bool8 = header.name.len <= MAX_SHORT_TEXT && header.provider_type.len <= MAX_SHORT_TEXT && header.provider_application.len <= MAX_SHORT_TEXT
         && (!header.has_provider_declaration || header.provider_declaration.len <= MAX_SHORT_TEXT) && header.target.len <= MAX_SHORT_TEXT && header.trait_name.len <= MAX_SHORT_TEXT;
     transition hdr_ok {
         true -> check_rows(rows, 0u64),
@@ -721,13 +721,13 @@ machine provider_plan_header_and_rows_are_well_formed(
     machine check_rows(
         rows: @[ProviderPlanRowRecord],
         i: u64
-    ) -> bool
+    ) -> bool8
         requires i <= rows.length
         terminates by rows.length - i {
         transition i < rows.length {
             true -> {
                 let r: ProviderPlanRowRecord = rows[i];
-                let row_ok: bool = r.method.len <= MAX_SHORT_TEXT && r.requirement_identity.len <= MAX_SHORT_TEXT && r.declared_requirement_identity.len <= MAX_SHORT_TEXT
+                let row_ok: bool8 = r.method.len <= MAX_SHORT_TEXT && r.requirement_identity.len <= MAX_SHORT_TEXT && r.declared_requirement_identity.len <= MAX_SHORT_TEXT
                     && r.lifetime_partition_len <= MAX_LIFETIME_PARTS && r.binding_target.len <= MAX_SHORT_TEXT && provider_binding_record_is_well_formed(@r.binding);
                 transition row_ok {
                     true -> check_rows(rows, i + 1u64),
@@ -748,7 +748,7 @@ public machine provider_plan_identity(
     order: @mutable [u64],
     enc: @mutable |dde|::DomainDigestEncoder,
     out: @mutable [u8; 32]
-) -> bool {
+) -> bool8 {
     mutable zero: [u8; 32];
     $out = zero;
     transition {

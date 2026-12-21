@@ -30,7 +30,7 @@ use codecs/machines/scalar_block_rows.omg as block_rows;
 
 machine unit_operation(
     kind: u8
-) -> bool {
+) -> bool8 {
     kind == |structural|::OP_RELEASE_REFERENCE || kind == |storage_ops|::OP_STORE_STRUCTURAL_FIELD_VACANT || kind == |storage_ops|::OP_STORE_STRUCTURAL_FIELD_REPLACE
         || kind == |scalar|::UNIT_CALL || kind == |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE || kind == |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE
         || kind == |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED || kind == |structural|::OP_ELEMENT_VIEW_WRITE || kind == |structural|::OP_ESTABLISH_BYTE_SEQUENCE_LITERAL
@@ -38,7 +38,7 @@ machine unit_operation(
 
 machine storage_operation(
     kind: u8
-) -> bool {
+) -> bool8 {
     kind == |storage_ops|::OP_ESTABLISH_REFERENCE || kind == |structural|::OP_ESTABLISH_ELEMENT_VIEW || kind == |structural|::OP_ESTABLISH_MUTABLE_ELEMENT_VIEW
         || kind == |structural|::OP_BYTE_SEQUENCE_SUBSLICE || kind == |structural|::OP_ELEMENT_VIEW_SUBSLICE || |call_operands|::returns_record(kind)
         || kind == |structural|::OP_ESTABLISH_STRUCTURAL_ARRAY || kind == |structural|::OP_STRUCTURAL_LEAF_COPY || kind == |structural|::OP_ESTABLISH_STRUCTURAL_LOCAL
@@ -58,7 +58,7 @@ public machine read_operations(
     arguments: @mutable [u64],
     count: u64,
     op_index: u64
-) -> bool
+) -> bool8
     requires op_index <= count
     terminates by count - op_index {
     transition {
@@ -71,8 +71,8 @@ public machine read_operations(
                     false,
                 _ -> {
                     pos.offset = prefix.offset;
-                    let unit: bool = prefix.value.result_tag == |blocks|::TAG_OP_RESULT_UNIT;
-                    let storage: bool = prefix.value.result_tag == |blocks|::TAG_OP_RESULT_STRUCTURAL;
+                    let unit: bool8 = prefix.value.result_tag == |blocks|::TAG_OP_RESULT_UNIT;
+                    let storage: bool8 = prefix.value.result_tag == |blocks|::TAG_OP_RESULT_STRUCTURAL;
                     mutable produced: |result_wire|::DecodeOperationResult;
                     match storage {
                         true -> {
@@ -95,7 +95,7 @@ public machine read_operations(
                     // A boundary has one wire opcode for all three result
                     // shapes. Reuse the same place and value handling as a
                     // direct call, keeping the wire target on the proof site.
-                    let boundary: bool = kind.value == |structural|::OP_BOUNDARY_CALL;
+                    let boundary: bool8 = kind.value == |structural|::OP_BOUNDARY_CALL;
                     mutable op: |scalar|::ScalarOperation = |scalar|::ScalarOperation {
                         id: prefix.value.operation_id,
                         has_binding: prefix.value.has_static_reach_binding,
@@ -117,7 +117,7 @@ public machine read_operations(
                         right: 0,
                         ..
                     };
-                    let call: bool = |scalar|::direct_call(op.kind) || op.kind == |structural|::OP_CALL_STRUCTURAL_SCALAR || |call_operands|::returns_record(op.kind);
+                    let call: bool8 = |scalar|::direct_call(op.kind) || op.kind == |structural|::OP_CALL_STRUCTURAL_SCALAR || |call_operands|::returns_record(op.kind);
                     transition {
                         op.has_binding && (boundary || !|scalar|::direct_call(op.kind)) -> false,
                         (result.scalar_type.tag == |places|::SCALAR_CALLABLE) != (op.kind == |scalar|::SELECT_MACHINE) -> false,
@@ -146,8 +146,8 @@ public machine admit_operation(
     body: @mutable |scalar|::ScalarBodyResult,
     op: |scalar|::ScalarOperation,
     capacity: u64,
-    boundary: bool
-) -> bool {
+    boundary: bool8
+) -> bool8 {
     transition {
         op.argument_start > capacity || op.argument_count > capacity - op.argument_start -> false,
         op.requirements.count != 0 && body.last_call_obligation != 0 && op.requirements.first <= body.last_call_obligation -> false,
@@ -210,8 +210,8 @@ public machine read_operands(
     locals: @mutable |local_records|::Locals,
     produced: @|result_wire|::DecodeOperationResult,
     layout: @mutable |scalar|::FieldLayout,
-    entry: bool
-) -> bool {
+    entry: bool8
+) -> bool8 {
     locals.retire = |sets|::PlaceSet { .. };
     transition {
         locals.vacant != 0 && op.kind != |storage_ops|::OP_STORE_STRUCTURAL_FIELD_VACANT -> false,
@@ -248,8 +248,8 @@ public machine read_operands(
                                 false -> true,
                                 true -> {
                                     let target: |local_records|::Place = locals.slots[store.destination - 1];
-                                    let fixed_indexed: bool = store.path.len == 1 && store.path.segments[0].tag == |places|::SEG_FIXED_INDEX;
-                                    let runtime_indexed: bool = store.path.len == 1 && store.path.segments[0].tag == |places|::SEG_RUNTIME_INDEX;
+                                    let fixed_indexed: bool8 = store.path.len == 1 && store.path.segments[0].tag == |places|::SEG_FIXED_INDEX;
+                                    let runtime_indexed: bool8 = store.path.len == 1 && store.path.segments[0].tag == |places|::SEG_RUNTIME_INDEX;
                                     transition runtime_indexed {
                                         true -> {
                                             locals.ordered = locals.ordered || !entry;
@@ -302,7 +302,7 @@ public machine read_operands(
             source.ok && |local_records|::finish_reference(locals, op.left, false)
         },
         op.kind == |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED -> {
-            let ok: bool = |projections|::read_scalar_projection(bytes, pos, op, locals, layout, entry);
+            let ok: bool8 = |projections|::read_scalar_projection(bytes, pos, op, locals, layout, entry);
             locals.ordered = locals.ordered || (ok && op.kind == |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE && !entry && !locals.closed);
             ok
         },
@@ -449,8 +449,8 @@ public machine read_operands(
             let source_id: u64 = |local_records|::local_id(locals, source.value);
             mutable path: |places|::StructuralPathList;
             let status: u8 = |places|::decode_structural_path(@mutable reader, bytes, @mutable path);
-            let field: bool = path.len != 0 && path.segments[0].tag == |places|::SEG_FIELD;
-            let runtime_view_copy: bool = path.len == 1 && path.segments[0].tag == |places|::SEG_RUNTIME_INDEX && source_id > 0 && source_id <= locals.slots.length
+            let field: bool8 = path.len != 0 && path.segments[0].tag == |places|::SEG_FIELD;
+            let runtime_view_copy: bool8 = path.len == 1 && path.segments[0].tag == |places|::SEG_RUNTIME_INDEX && source_id > 0 && source_id <= locals.slots.length
                 && locals.slots[source_id - 1].live && locals.slots[source_id - 1].byte_view && locals.slots[source_id - 1].view_field_count > 0;
             transition {
                 source.status != |err|::CODEC_OK || status != |err|::CODEC_OK || source_id == produced.prefix.slot_id -> false,
@@ -468,7 +468,7 @@ public machine read_operands(
                             let src_home: |local_records|::Place = locals.slots[source_id - 1];
                             let idx_val: u64 = path.segments[0].u64_a;
                             let obl_id: u64 = path.segments[0].u64_b;
-                            let readable_view: bool = !|local_records|::is_write_only(locals, source_id) && (!|local_records|::has_open_views(locals)
+                            let readable_view: bool8 = !|local_records|::is_write_only(locals, source_id) && (!|local_records|::has_open_views(locals)
                                 || (|local_records|::is_open_view(locals, source_id) && !|local_records|::has_child_view(locals, source_id, true))
                                 || !|local_records|::open_view_aliases(locals, source_id, true));
                             op.constant = src_home.view_stride;
@@ -509,7 +509,7 @@ public machine read_operands(
             locals.ordered = locals.ordered || (!entry && home.count != 0);
             // The decoded element type identifies an array even when its
             // literal extent and operand count are both zero.
-            let zeroed_record_array: bool = op.kind == |structural|::OP_ESTABLISH_ZEROED_STRUCTURAL && home.record_element != 0 && home.rank <= 1;
+            let zeroed_record_array: bool8 = op.kind == |structural|::OP_ESTABLISH_ZEROED_STRUCTURAL && home.record_element != 0 && home.rank <= 1;
             op.constant = match zeroed_record_array {
                 true -> home.extent *| home.fields_per_element,
                 false -> home.count
@@ -568,7 +568,7 @@ public machine read_operands(
             }
         },
         op.kind == |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED || |scalar|::storage_observation(op.kind) -> {
-            let ok: bool = |projections|::read_scalar_projection(bytes, pos, op, locals, layout, entry);
+            let ok: bool8 = |projections|::read_scalar_projection(bytes, pos, op, locals, layout, entry);
             transition {
                 !ok || op.kind != |structural|::OP_STORAGE_ADDRESS -> ok,
                 _ -> |byte_views|::mark_address(locals, layout, records, op.left, entry)
@@ -577,8 +577,8 @@ public machine read_operands(
         op.kind == |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE || op.kind == |structural|::OP_PRIMITIVE_SCALAR_READ || op.kind == |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE || op.kind == |structural|::OP_SCALAR_STRUCTURAL_FIELD || op.kind == |structural|::OP_BOOLEAN_STRUCTURAL_FIELD -> {
             let place: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, pos);
             let place_id: u64 = |local_records|::local_id(locals, place.value);
-            let primitive: bool = op.kind == |structural|::OP_PRIMITIVE_SCALAR_READ || op.kind == |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE;
-            let store: bool = op.kind == |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE || op.kind == |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE;
+            let primitive: bool8 = op.kind == |structural|::OP_PRIMITIVE_SCALAR_READ || op.kind == |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE;
+            let store: bool8 = op.kind == |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE || op.kind == |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE;
             mutable path: |local_records|::FieldPath;
             let index: u64 = match primitive {
                 true -> 0u64,
@@ -606,7 +606,7 @@ public machine read_operands(
                 |local_records|::is_write_only(locals, place_id) -> store && |initializers|::store_field_value(bytes, pos, op, locals, place_id, index),
                 !|projections|::readable_field(locals, place_id, @path, entry) -> false,
                 !store -> {
-                    let boolean_read: bool = op.kind == |structural|::OP_BOOLEAN_STRUCTURAL_FIELD;
+                    let boolean_read: bool8 = op.kind == |structural|::OP_BOOLEAN_STRUCTURAL_FIELD;
                     op.kind = |structural|::OP_SCALAR_STRUCTURAL_FIELD;
                     (primitive || boolean_read == |scalar|::is_boolean(op.result.scalar_type)) && |scalar|::same_type(
                         op.result.scalar_type,
@@ -624,8 +624,8 @@ machine read_scalar_inputs(
     bytes: @[u8],
     pos: @mutable |cursor|::Cursor,
     op: @mutable |scalar|::ScalarOperation,
-    unary: bool
-) -> bool {
+    unary: bool8
+) -> bool8 {
     let left: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, pos);
     op.left = left.value;
     transition {
@@ -643,14 +643,14 @@ machine operands(
     bytes: @[u8],
     pos: @mutable |cursor|::Cursor,
     op: @mutable |scalar|::ScalarOperation
-) -> bool {
+) -> bool8 {
     transition {
         op.kind == |scalar|::INTEGER_CONSTANT -> {
             let literal: |cursor|::ReadU8Result = |cursor|::cursor_byte(bytes, pos);
             let low: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, pos);
             let high: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, pos);
             op.constant = low.value;
-            let signed: bool = op.result.scalar_type.signed;
+            let signed: bool8 = op.result.scalar_type.signed;
             let expected_high: u64 = match signed && low.value > 9223372036854775807u64 {
                 true -> 18446744073709551615u64,
                 _ -> 0
@@ -665,12 +665,12 @@ machine operands(
         op.kind == |structural|::OP_TRAPPING_INTEGER -> {
             let primitive: |cursor|::ReadU8Result = |cursor|::cursor_byte(bytes, pos);
             op.constant = primitive.value as u64;
-            let unary: bool = |leaf_checks|::is_trapping_conversion(op);
+            let unary: bool8 = |leaf_checks|::is_trapping_conversion(op);
             primitive.ok && |leaf_checks|::is_trapping_integer(op) && read_scalar_inputs(bytes, pos, op, unary)
         },
         |scalar|::leaf_arity(op.kind) > 0 || |leaf_checks|::native_checked_integer(op.kind) -> {
-            let unary: bool = |scalar|::leaf_arity(op.kind) == 1 || op.kind == |structural|::OP_INTEGER_EXACT_CAST;
-            let operands_ok: bool = read_scalar_inputs(bytes, pos, op, unary);
+            let unary: bool8 = |scalar|::leaf_arity(op.kind) == 1 || op.kind == |structural|::OP_INTEGER_EXACT_CAST;
+            let operands_ok: bool8 = read_scalar_inputs(bytes, pos, op, unary);
             transition operands_ok && |leaf_checks|::native_checked_integer(op.kind) {
                 false -> operands_ok,
                 true -> {

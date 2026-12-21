@@ -7,7 +7,7 @@ public trait PrimitiveStoreMembershipsTests {
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition cond {
@@ -276,7 +276,7 @@ public machine test_required_domains_closure()
         0u64,
         0u64
     ];
-    mutable pending_done: [bool; 16] = [
+    mutable pending_done: [bool8; 16] = [
         false,
         false,
         false,
@@ -378,7 +378,7 @@ data LargeClosureScratch {
     prereqs: [u64; 4200];
     slot_state: [u64; 4200];
     pending_sem: [u64; 4204];
-    pending_done: [bool; 4204];
+    pending_done: [bool8; 4204];
     out_slots: [u64; 4200];
     plan_out: [|psm|::IntrinsicPlanRow; 4200];
     entail_out: [u64; 4200];
@@ -531,7 +531,7 @@ public machine test_unbounded_4200_domains_and_sorted_fast_paths()
         transition idx < 4200u64 {
             false -> {},
             true -> {
-                let has_next: bool = idx + 1u64 < 4200u64;
+                let has_next: bool8 = idx + 1u64 < 4200u64;
                 let plen: u64 = match has_next {
                     true -> 1u64,
                     false -> 0u64

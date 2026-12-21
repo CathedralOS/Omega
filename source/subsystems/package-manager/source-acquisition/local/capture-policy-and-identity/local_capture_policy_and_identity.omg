@@ -18,7 +18,7 @@ public const ID_UNSORTED: u64 = 2u64;
 public const ID_INVALID_NODE_KIND: u64 = 3u64;
 
 public data CanonicalPathResult [copy] {
-    ok: bool;
+    ok: bool8;
     bytes: [u8; 64];
     len: u64;
     component_heap_allocs: u64;
@@ -27,7 +27,7 @@ public data CanonicalPathResult [copy] {
 public data FrozenEntry [copy] {
     path_key: u64;
     node_kind: u64;
-    executable: bool;
+    executable: bool8;
     byte_len: u64;
 }
 
@@ -35,9 +35,9 @@ public data FrozenPackageSummary [copy] {
     err: u64;
     file_count: u64;
     byte_count: u64;
-    was_already_sorted: bool;
-    skipped_symlink_pass: bool;
-    cached_selection_identity: bool;
+    was_already_sorted: bool8;
+    skipped_symlink_pass: bool8;
+    cached_selection_identity: bool8;
     commitment: u64;
 }
 
@@ -125,9 +125,9 @@ machine ascii_lower(
 machine name_matches(
     name: @[u8],
     expected: @[u8],
-    fold_ascii: bool,
+    fold_ascii: bool8,
     at: u64
-) -> bool
+) -> bool8
     requires at <= name.length
     terminates by name.length - at {
     transition {
@@ -148,7 +148,7 @@ machine name_matches(
 
 public machine is_root_control_file(
     name: @[u8]
-) -> bool {
+) -> bool8 {
     name_matches(name, "omega.lock", true, 0)
 }
 
@@ -156,13 +156,13 @@ public machine excluded_from_capture(
     policy: u64,
     logical_dir_len: u64,
     name: @[u8]
-) -> bool {
+) -> bool8 {
     policy == POLICY_LOCAL_PACKAGE && (name_matches(name, ".git", false, 0) || (logical_dir_len == 0 && (name_matches(name, "build", false, 0)
         || is_root_control_file(name))))
 }
 
 public data CanonicalPathSliceResult [copy] {
-    ok: bool;
+    ok: bool8;
     len: u64;
     component_heap_allocs: u64;
 }
@@ -172,8 +172,8 @@ machine canonical_path_slice_loop(
     pos: u64,
     dst: @mutable [u8],
     out_pos: u64,
-    pending_sep: bool,
-    write_output: bool
+    pending_sep: bool8,
+    write_output: bool8
 ) -> CanonicalPathSliceResult
     requires pos <= src.length
     requires out_pos <= dst.length
@@ -183,7 +183,7 @@ machine canonical_path_slice_loop(
         false -> {
             let b: u8 = src[pos];
             // Normalize both '/' (47) and '\' (92), collapsing redundant and leading/trailing separators.
-            let is_sep: bool = b == 47u8 || b == 92u8;
+            let is_sep: bool8 = b == 47u8 || b == 92u8;
             transition (is_sep) {
                 true -> canonical_path_slice_loop(src, pos + 1u64, dst, out_pos, out_pos > 0u64, write_output),
                 false -> {
@@ -268,7 +268,7 @@ public machine canonical_relative_path_bytes(
 machine entries_is_sorted_slice_loop(
     entries: @[FrozenEntry],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= entries.length
     terminates by entries.length - idx {
     transition (idx < entries.length) {
@@ -303,9 +303,9 @@ machine fold_frozen_entries_slice_loop(
     max_bytes: u64,
     file_count: u64,
     byte_count: u64,
-    has_symlink: bool,
+    has_symlink: bool8,
     commitment: u64,
-    already_sorted: bool
+    already_sorted: bool8
 ) -> FrozenPackageSummary
     requires idx <= entries.length
     requires file_count <= idx
@@ -385,7 +385,7 @@ machine fold_frozen_entries_slice_loop(
 }
 
 machine transition_bool_u64(
-    flag: bool
+    flag: bool8
 ) -> u64 {
     transition (flag) {
         true -> 1u64,
@@ -397,7 +397,7 @@ public machine summarize_frozen_entries_slice(
     entries: @[FrozenEntry],
     max_bytes: u64
 ) -> FrozenPackageSummary {
-    let sorted: bool = entries_is_sorted_slice_loop(entries, 0u64);
+    let sorted: bool8 = entries_is_sorted_slice_loop(entries, 0u64);
     let seed: u64 = mix_commitment(4u64, entries.length);
     fold_frozen_entries_slice_loop(entries, 0u64, max_bytes, 0u64, 0u64, false, seed, sorted)
 }

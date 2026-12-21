@@ -17,7 +17,7 @@ public machine admitted(
     names: @[|prefix|::IdentitySlot],
     declaration: u32,
     application: u32
-) -> bool {
+) -> bool8 {
     let requests: u64 = counts.calling_policy_request_count;
     let signatures: u64 = counts.calling_abi_signature_count;
     let machines: u64 = counts.machine_count;
@@ -35,7 +35,7 @@ public machine admitted(
             let machine_slot: u64 = |catalog|::retained_machine_index(@tables.machines[..machines], selected.callable);
             mutable ids: |wire|::WireReader = |wire|::WireReader { offset: selected.signatures_start };
             let requirements: Arrivals = resolve(@tables.service_schemas[..counts.service_schema_count], declaration, application, 0);
-            mutable seen: [bool; 512];
+            mutable seen: [bool8; 512];
             machine_slot < machines && machine_slot < tables.machines.length && tables.machines[machine_slot].contract.has_declaration && signatures_present(
                 semantic,
                 @mutable ids,
@@ -58,7 +58,7 @@ machine select(
     application: u32,
     selected: @mutable |calls|::PolicyInstance,
     i: u64
-) -> bool
+) -> bool8
     requires i <= requests.length
     terminates by requests.length - i {
     transition i == requests.length {
@@ -86,7 +86,7 @@ machine instances(
     application: u32,
     selected: @mutable |calls|::PolicyInstance,
     remaining: u64
-) -> bool
+) -> bool8
     terminates by remaining {
     transition remaining == 0 {
         true -> reader.offset == bytes.length,
@@ -140,7 +140,7 @@ machine matches(
     semantic: @[u8],
     name: |prefix|::IdentitySlot,
     expected: |surface|::ByteSpan
-) -> bool {
+) -> bool8 {
     name.start < name.end && name.end <= semantic.length && name.end - name.start == expected.len && |surface|::spans_equal_loop(
         semantic,
         name.start,
@@ -155,13 +155,13 @@ machine signatures_present(
     semantic: @[u8],
     ids: @mutable |wire|::WireReader,
     signatures: @[|calls|::CallingAbiSignatureRow],
-    seen: @mutable [bool],
+    seen: @mutable [bool8],
     names: @[|prefix|::IdentitySlot],
     requirements: Arrivals,
-    first_found: bool,
-    second_found: bool,
+    first_found: bool8,
+    second_found: bool8,
     remaining: u64
-) -> bool
+) -> bool8
     terminates by remaining {
     transition remaining == 0 {
         true -> first_found && second_found,
@@ -176,8 +176,8 @@ machine signatures_present(
                     transition requirement < names.length {
                         false -> false,
                         true -> {
-                            let first: bool = matches(semantic, names[requirement], requirements.first);
-                            let second: bool = matches(semantic, names[requirement], requirements.second);
+                            let first: bool8 = matches(semantic, names[requirement], requirements.first);
+                            let second: bool8 = matches(semantic, names[requirement], requirements.second);
                             seen[slot] = true;
                             transition (first && first_found) || (second && second_found) {
                                 true -> false,

@@ -34,11 +34,11 @@ public data ProfileActionKind [copy] {
 public data InspectSourceRequest [copy] {
     root_arg_index: u64;
     machine_arg_index: u64;
-    has_target: bool;
+    has_target: bool8;
     target_arg_index: u64;
-    has_output: bool;
+    has_output: bool8;
     output_arg_index: u64;
-    verbose: bool;
+    verbose: bool8;
 }
 
 public data RunOptions [copy] {
@@ -46,17 +46,17 @@ public data RunOptions [copy] {
     // the executable name nor values consumed by the Build belong here.
     guest_first: u64;
     guest_end: u64;
-    has_work_budget: bool;
+    has_work_budget: bool8;
     work_budget: u64;
     target_arg_index: u64;
     outputs_arg_index: u64;
     profile_arg_index: u64;
-    keep: bool;
+    keep: bool8;
     inputs_arg_index: u64;
     input_file_count: u64;
     build_dir_mapping_count: u64;
     run_dir_mapping_count: u64;
-    run_allow_program_launch: bool;
+    run_allow_program_launch: bool8;
     run_program_count: u64;
 }
 
@@ -126,17 +126,17 @@ public data AnalyzeUsageReason [copy] {
 public data AnalyzeRequest [copy] {
     artifact_arg_index: u64;
     root_arg_index: u64;
-    verbose: bool;
-    has_max_bytes: bool;
+    verbose: bool8;
+    has_max_bytes: bool8;
     max_bytes: u64;
-    has_wire: bool;
+    has_wire: bool8;
     wire_arg_index: u64;
-    has_target: bool;
+    has_target: bool8;
     target_arg_index: u64;
-    timings: bool;
-    padding: bool;
-    sparse: bool;
-    allocations: bool;
+    timings: bool8;
+    padding: bool8;
+    sparse: bool8;
+    allocations: bool8;
     min_padding: u32;
     min_padding_percent: u32;
     min_element_size: u32;
@@ -157,34 +157,34 @@ public data ComplexityUsageReason [copy] {
 
 public data ComplexityRequest [copy] {
     root_arg_index: u64;
-    has_compare: bool;
+    has_compare: bool8;
     compare_arg_index: u64;
-    has_target: bool;
+    has_target: bool8;
     target_arg_index: u64;
-    has_budget: bool;
+    has_budget: bool8;
     budget: u64;
-    has_analysis_limit: bool;
+    has_analysis_limit: bool8;
     analysis_limit: u64;
-    has_machine: bool;
+    has_machine: bool8;
     machine_arg_index: u64;
-    has_helper: bool;
+    has_helper: bool8;
     helper_arg_index: u64;
-    has_measurements: bool;
+    has_measurements: bool8;
     measurements_arg_index: u64;
-    has_baseline_binary: bool;
+    has_baseline_binary: bool8;
     baseline_binary_arg_index: u64;
-    has_candidate_binary: bool;
+    has_candidate_binary: bool8;
     candidate_binary_arg_index: u64;
-    verbose: bool;
+    verbose: bool8;
 }
 
 public data RewriteRequest [copy] {
     rule_mask: u8;
-    check: bool;
+    check: bool8;
     root_arg_index: u64;
-    has_target: bool;
+    has_target: bool8;
     target_arg_index: u64;
-    verbose: bool;
+    verbose: bool8;
 }
 
 public data PackagesUsageReason [copy] {
@@ -221,18 +221,18 @@ public data Invocation [copy] {
     case Build(request: |compile|::ProjectBuildRequest);
     case ListProfiles(root_arg_index: u64);
     case ListProfilesUsage;
-    case InputUsage(issue: |capture|::Issue, run: bool);
+    case InputUsage(issue: |capture|::Issue, run: bool8);
     case DiscoveryFailed;
     case BuildUsage(reason: |compile|::BuildRefusal);
     case UnknownOption(command: OptionCommand, length: u64);
-    case SectionUsage(issue: |section|::Issue, run: bool);
+    case SectionUsage(issue: |section|::Issue, run: bool8);
     case SourceHelp;
     case ParseHelp;
     case ParseSource(length: u64);
     case ParseUsage;
     case FormatHelp;
     case FormatUsage;
-    case FormatSource(input: |format|::Input, check: bool);
+    case FormatSource(input: |format|::Input, check: bool8);
     case AnalyzeHelp;
     case AnalyzeUsage(reason: AnalyzeUsageReason, length: u64);
     case AnalyzeArtifact(request: AnalyzeRequest);
@@ -252,12 +252,12 @@ public data Invocation [copy] {
     case UnknownPsi(length: u64);
     case InspectHelp;
     case InspectUsage(reason: InspectUsageReason);
-    case InspectArtifact(length: u64, has_max_bytes: bool, max_bytes: u64, profile_kind: ProfileActionKind, profile_arg_index: u64);
+    case InspectArtifact(length: u64, has_max_bytes: bool8, max_bytes: u64, profile_kind: ProfileActionKind, profile_arg_index: u64);
     case InspectSource(request: InspectSourceRequest);
     case RunHelp;
     case RunUsage(reason: RunUsageReason);
-    case RunSource(length: u64, options: RunOptions, tests: bool);
-    case RunArtifact(length: u64, has_max_bytes: bool, max_bytes: u64, has_trusted_artifact: bool, trusted_arg_index: u64, options: RunOptions);
+    case RunSource(length: u64, options: RunOptions, tests: bool8);
+    case RunArtifact(length: u64, has_max_bytes: bool8, max_bytes: u64, has_trusted_artifact: bool8, trusted_arg_index: u64, options: RunOptions);
     case PackagesGuide;
     case PackagesHelp;
     case PackagesHelpAdd;
@@ -270,9 +270,9 @@ public data Invocation [copy] {
     case PackagesInstallUsage(reason: PackagesUsageReason);
     case PackagesUpdateUsage(reason: PackagesUsageReason);
     case PackagesAuditUsage(reason: PackagesUsageReason);
-    case PackagesAuditProject(has_project: bool, project_length: u64, details: bool, offline: bool);
-    case PackagesAuditSource(is_git: bool, locator_length: u64, has_rev: bool);
-    case PackagesCommandRun(selection: |planning|::Selection, resume: bool, discard_review: bool, has_project: bool, project_length: u64);
+    case PackagesAuditProject(has_project: bool8, project_length: u64, details: bool8, offline: bool8);
+    case PackagesAuditSource(is_git: bool8, locator_length: u64, has_rev: bool8);
+    case PackagesCommandRun(selection: |planning|::Selection, resume: bool8, discard_review: bool8, has_project: bool8, project_length: u64);
     case ReadError;
     case Unavailable;
 }

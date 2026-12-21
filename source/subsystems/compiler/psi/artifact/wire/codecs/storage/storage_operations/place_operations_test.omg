@@ -9,7 +9,7 @@ public trait PlaceOperationTests {
 }
 
 machine assert_true(
-    condition: bool
+    condition: bool8
 )
     crashes? Trap {
     match condition {
@@ -147,7 +147,7 @@ public machine test_place_operation_refusals()
     machine reject(
         input: @[u8],
         expected: u8
-    ) -> bool {
+    ) -> bool8 {
         mutable reader: |wire|::WireReader = |wire|::reader_new();
         mutable row: |operations|::PlaceOperation;
         row.place = 5;
@@ -158,7 +158,7 @@ public machine test_place_operation_refusals()
     machine reject_prefixes(
         input: @[u8],
         length: u64
-    ) -> bool
+    ) -> bool8
         requires length <= input.length
         terminates by length {
         transition {

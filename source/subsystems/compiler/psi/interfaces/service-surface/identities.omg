@@ -37,7 +37,7 @@ public machine provider_id_invalid(
 
 public machine provider_id_is_valid(
     id: ProviderIdentityId
-) -> bool {
+) -> bool8 {
     id.raw != 0u32
 }
 
@@ -59,7 +59,7 @@ machine pool_eq(
     start: u64,
     len: u64,
     text: @[u8]
-) -> bool
+) -> bool8
     requires start <= pool.length && len <= pool.length - start {
     match text.length == len {
         true -> cmp_loop(pool, start, text, 0u64),
@@ -71,7 +71,7 @@ machine pool_eq(
         start: u64,
         text: @[u8],
         byte_index: u64
-    ) -> bool
+    ) -> bool8
         requires start <= pool.length && text.length <= pool.length - start && byte_index <= text.length
         terminates by text.length - byte_index {
         transition byte_index < text.length {

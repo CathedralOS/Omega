@@ -8,8 +8,8 @@ use {compiler_build_settings}/normalized_settings.omg as settings;
 public machine supports(
     host: @|requests|::Host,
     proof: |receiver|::ProofLimit,
-    tests_disabled: bool
-) -> bool {
+    tests_disabled: bool8
+) -> bool8 {
     transition {
         host.roots.committed != 0 || host.roots.native_count != 0 || host.roots.group_count != 0 || tests_disabled -> false,
         _ ->

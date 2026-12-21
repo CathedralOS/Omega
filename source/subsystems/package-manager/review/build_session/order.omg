@@ -39,7 +39,7 @@ machine is_edge_slice_sorted(
     nodes: @[PackageGraphNode],
     node_count: u64,
     edges: @[u64]
-) -> bool
+) -> bool8
     requires node_count <= nodes.length {
     match edges.length <= 1u64 {
         true -> true,
@@ -51,14 +51,14 @@ machine is_edge_slice_sorted(
         node_count: u64,
         edges: @[u64],
         i: u64
-    ) -> bool
+    ) -> bool8
         requires node_count <= nodes.length && i <= edges.length && i >= 1u64
         terminates by edges.length - i {
         transition i < edges.length {
             true -> {
                 let prev_pos: u64 = edges[i - 1u64];
                 let curr_pos: u64 = edges[i];
-                let in_order: bool = !(curr_pos < node_count && prev_pos < node_count && curr_pos < nodes.length && prev_pos < nodes.length && nodes[curr_pos].package_key < nodes[prev_pos].package_key);
+                let in_order: bool8 = !(curr_pos < node_count && prev_pos < node_count && curr_pos < nodes.length && prev_pos < nodes.length && nodes[curr_pos].package_key < nodes[prev_pos].package_key);
                 match in_order {
                     true -> check(nodes, node_count, edges, i + 1u64),
                     _ -> false
@@ -73,7 +73,7 @@ machine sort_edge_slice_if_needed(
     nodes: @[PackageGraphNode],
     node_count: u64,
     edges: @mutable [u64]
-) -> bool
+) -> bool8
     requires node_count <= nodes.length {
     match edges.length <= 1u64 || is_edge_slice_sorted(nodes, node_count, @edges[..]) {
         true -> false,
@@ -91,7 +91,7 @@ machine sort_edge_slice_if_needed(
         node_count: u64,
         left_pos: u64,
         right_pos: u64
-    ) -> bool
+    ) -> bool8
         requires node_count <= nodes.length {
         match left_pos < node_count {
             false -> false,
@@ -197,7 +197,7 @@ machine copy_edges(
 }
 
 machine zero_visited(
-    visited: @mutable [bool],
+    visited: @mutable [bool8],
     i: u64
 )
     requires i <= visited.length
@@ -215,7 +215,7 @@ machine sort_node_edges_if_needed(
     nodes: @[PackageGraphNode],
     sorted_edges: @mutable [u64],
     node_pos: u64
-) -> bool
+) -> bool8
     requires sorted_edges.length <= 2147483648u64 && node_pos < nodes.length {
     let n: PackageGraphNode = nodes[node_pos];
     match n.edge_count > 1u64 && n.edge_start <= sorted_edges.length && n.edge_count <= sorted_edges.length - n.edge_start {
@@ -244,7 +244,7 @@ public machine dependency_first_package_order_with_scratch(
     edge_targets: @[u64],
     root_pos: u64,
     sorted_edges: @mutable [u64],
-    visited: @mutable [bool],
+    visited: @mutable [bool8],
     stack_node: @mutable [u64],
     stack_child: @mutable [u64],
     out_keys: @mutable [u64]
@@ -265,12 +265,12 @@ public machine dependency_first_package_order_with_scratch(
                     },
                 _ -> {
                     let active_edges: @mutable [u64] = @mutable sorted_edges[0u64..edge_targets.length];
-                    let active_visited: @mutable [bool] = @mutable visited[0u64..nodes.length];
+                    let active_visited: @mutable [bool8] = @mutable visited[0u64..nodes.length];
                     let active_stack_node: @mutable [u64] = @mutable stack_node[0u64..nodes.length];
                     let active_stack_child: @mutable [u64] = @mutable stack_child[0u64..nodes.length];
                     zero_visited(active_visited, 0u64);
                     copy_edges(edge_targets, active_edges, edge_targets.length, 0u64);
-                    let root_sorted: bool = sort_node_edges_if_needed(nodes, active_edges, root_pos);
+                    let root_sorted: bool8 = sort_node_edges_if_needed(nodes, active_edges, root_pos);
                     let init_sorts: u64 = match root_sorted {
                         true -> 1u64,
                         _ -> 0u64
@@ -335,7 +335,7 @@ public machine dependency_first_package_order_with_scratch(
     machine dfs_loop(
         nodes: @[PackageGraphNode],
         sorted_edges: @mutable [u64],
-        visited: @mutable [bool],
+        visited: @mutable [bool8],
         stack_node: @mutable [u64],
         stack_child: @mutable [u64],
         top: u64,
@@ -344,7 +344,7 @@ public machine dependency_first_package_order_with_scratch(
         steps: u64,
         max_steps: u64,
         sorts_performed: u64,
-        emit_out: bool
+        emit_out: bool8
     ) -> PackageOrderStats
         requires sorted_edges.length <= 2147483648u64
             && visited.length == nodes.length
@@ -417,7 +417,7 @@ public machine dependency_first_package_order_with_scratch(
                                                                             sorts_performed: sorts_performed
                                                                         },
                                                                     _ -> {
-                                                                        let did_sort: bool = sort_node_edges_if_needed(nodes, sorted_edges, target_pos);
+                                                                        let did_sort: bool8 = sort_node_edges_if_needed(nodes, sorted_edges, target_pos);
                                                                         let next_sorts: u64 = match did_sort {
                                                                             true -> inc_u64_sat(sorts_performed),
                                                                             _ -> sorts_performed
@@ -504,7 +504,7 @@ public machine dependency_first_package_order_with_stats(
             },
         _ -> {
             mutable sorted_edges: [u64; 256];
-            mutable visited: [bool; 64];
+            mutable visited: [bool8; 64];
             mutable stack_node: [u64; 64];
             mutable stack_child: [u64; 64];
             dependency_first_package_order_with_scratch(

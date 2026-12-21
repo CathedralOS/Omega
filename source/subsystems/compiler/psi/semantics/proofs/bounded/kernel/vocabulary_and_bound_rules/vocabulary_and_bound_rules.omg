@@ -27,15 +27,15 @@ public const LEDGER_ERR_REQ_BOUNDARY: u64 = 3u64;
 public const LEDGER_ERR_UNKNOWN_ASSUMPTION: u64 = 4u64;
 
 public data FixedMagnitudeResult [copy] {
-    fits: bool;
-    negative: bool;
+    fits: bool8;
+    negative: bool8;
     lo: u64;
     hi: u64;
 }
 
 // 1:1 with zero-allocation `vocabulary.rs::fixed_magnitude` direct limb read.
 public machine decode_fixed_magnitude_limbs(
-    negative: bool,
+    negative: bool8,
     bit_length: u64,
     word_count: u64,
     w0: u64,
@@ -52,7 +52,7 @@ public machine decode_fixed_magnitude_limbs(
 }
 
 machine select_u64(
-    cond: bool,
+    cond: bool8,
     when_true: u64,
     when_false: u64
 ) -> u64 {
@@ -74,10 +74,10 @@ public machine integer_operation_arity(
 
 // 1:1 with `integer_bound_rules.rs::affine_bound_relation` accepted rule precedence.
 public machine classify_affine_accepted_rule(
-    is_remainder_within_dividend: bool,
-    is_quotient_at_most_dividend: bool,
-    is_bitwise_within_prefix: bool,
-    is_multiple_remainder: bool
+    is_remainder_within_dividend: bool8,
+    is_quotient_at_most_dividend: bool8,
+    is_bitwise_within_prefix: bool8,
+    is_multiple_remainder: bool8
 ) -> u64 {
     transition is_remainder_within_dividend {
         true -> RULE_REMAINDER_WITHIN_DIVIDEND,
@@ -102,10 +102,10 @@ public machine classify_affine_accepted_rule(
 
 // 1:1 with `integer_bound_rules.rs::exact_definition_bound_relation` single-pass orientation check.
 public machine check_exact_definition_orientation(
-    first_is_value: bool,
-    second_matches_op: bool,
-    second_is_value: bool,
-    first_matches_op: bool
+    first_is_value: bool8,
+    second_matches_op: bool8,
+    second_is_value: bool8,
+    first_matches_op: bool8
 ) -> u64 {
     transition first_is_value && second_matches_op {
         true -> DEF_ORIENT_LEFT_VALUE,
@@ -124,7 +124,7 @@ public machine check_correlated_ledger_boundaries(
     semantic_len: u64,
     assumption_len: u64,
     max_cited_semantic: u64,
-    has_semantic_citations: bool,
+    has_semantic_citations: bool8,
     lower_bound_ledger: u64,
     upper_bound_ledger: u64
 ) -> u64 {

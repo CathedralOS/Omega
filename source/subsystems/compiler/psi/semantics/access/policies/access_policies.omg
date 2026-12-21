@@ -33,10 +33,10 @@ public data SchemaMemberRow [copy] {
 }
 
 public data RegionCoordinate [copy] {
-    is_root: bool;
-    in_governed_fields: bool;
-    is_erased: bool;
-    has_owner_case: bool;
+    is_root: bool8;
+    in_governed_fields: bool8;
+    is_erased: bool8;
+    has_owner_case: bool8;
     owner_case_id: u64;
     field_identity: u64;
     path_kind: u8;
@@ -45,20 +45,20 @@ public data RegionCoordinate [copy] {
 }
 
 public data CallerRouteRow [copy] {
-    is_exact_machine: bool;
-    description_is_requirement: bool;
-    route_identity_non_empty: bool;
-    decl_identity_non_empty: bool;
-    exact_machine_decl_valid: bool;
-    is_invocation_local: bool;
+    is_exact_machine: bool8;
+    description_is_requirement: bool8;
+    route_identity_non_empty: bool8;
+    decl_identity_non_empty: bool8;
+    exact_machine_decl_valid: bool8;
+    is_invocation_local: bool8;
 }
 
 // 1:1 with `access_policies::scalar_type_atom`.
 public machine scalar_type_atom(
     scalar_kind: u8,
-    is_address: bool,
-    is_signed: bool,
-    has_bit_width: bool,
+    is_address: bool8,
+    is_signed: bool8,
+    has_bit_width: bool8,
     bit_width: u16
 ) -> u8 {
     transition scalar_kind {
@@ -201,7 +201,7 @@ machine is_sorted_u64_loop(
     values: @[u64],
     count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires count <= values.length
     requires idx <= count
     terminates by count - idx {
@@ -225,7 +225,7 @@ machine has_adjacent_duplicate_loop(
     values: @[u64],
     count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires count <= values.length
     requires idx <= count
     terminates by count - idx {
@@ -251,7 +251,7 @@ machine binary_search_u64_loop(
     target: u64,
     lo: u64,
     span: u64
-) -> bool
+) -> bool8
     requires count <= values.length
     terminates by span {
     transition span > 0u64 {
@@ -312,7 +312,7 @@ machine member_case_seen_before_loop(
     idx: u64,
     limit: u64,
     target: u64
-) -> bool
+) -> bool8
     requires idx <= limit
     requires limit <= members.length
     terminates by limit - idx {
@@ -334,7 +334,7 @@ machine verify_schema_case_members_loop(
     sorted_cases: @[u64],
     case_count: u64,
     matched_count: u64
-) -> bool
+) -> bool8
     requires idx <= members.length
     requires case_count <= sorted_cases.length
     requires matched_count <= idx
@@ -368,7 +368,7 @@ machine verify_schema_case_members_loop(
 // Zero-allocation schema-case validation (1:1 with `validate_access_policy`
 // case roster check, including opaque-subject zero-case forcing).
 public machine validate_cases_against_schema(
-    opaque_subject: bool,
+    opaque_subject: bool8,
     source_cases: @[u64],
     members: @[SchemaMemberRow],
     scratch: @mutable [u64]
@@ -389,7 +389,7 @@ public machine validate_cases_against_schema(
 }
 
 machine transition_effective_case_count(
-    opaque_subject: bool,
+    opaque_subject: bool8,
     raw_len: u64
 ) -> u64
     ensures result <= raw_len {
@@ -402,7 +402,7 @@ machine transition_effective_case_count(
 // 1:1 with `region` coordinate check in `validate_access_policy`.
 public machine validate_region_coordinate(
     coord: RegionCoordinate
-) -> bool {
+) -> bool8 {
     transition coord.is_root {
         true -> {
             coord.path_kind == PATH_EMPTY && !coord.in_governed_fields && !coord.is_erased && !coord.has_owner_case
@@ -435,8 +435,8 @@ public machine validate_region_coordinate(
 // 1:1 with `validate_access_callers` single-entry check.
 public machine validate_caller_route_entry(
     row: CallerRouteRow
-) -> bool {
-    let exact_ok: bool = !row.is_exact_machine || row.exact_machine_decl_valid;
+) -> bool8 {
+    let exact_ok: bool8 = !row.is_exact_machine || row.exact_machine_decl_valid;
     exact_ok && (row.description_is_requirement == !row.is_exact_machine) && row.route_identity_non_empty && row.decl_identity_non_empty
 }
 
@@ -445,7 +445,7 @@ public machine validate_scalar_policy_coordinates(
     governed_count: u64,
     member_count: u64,
     coords: @[RegionCoordinate]
-) -> bool {
+) -> bool8 {
     transition governed_count == 0u64 && member_count == 0u64 {
         true -> all_whole_root_loop(coords, 0u64),
         false -> false
@@ -455,7 +455,7 @@ public machine validate_scalar_policy_coordinates(
 machine all_whole_root_loop(
     coords: @[RegionCoordinate],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= coords.length
     terminates by coords.length - idx {
     transition idx < coords.length {
@@ -472,23 +472,23 @@ machine all_whole_root_loop(
 
 // 1:1 with `validate_access_policies` unimplemented memory-check gate.
 public machine policy_requires_unimplemented_memory_checks(
-    has_policy: bool,
-    requires_observation_backing: bool,
+    has_policy: bool8,
+    requires_observation_backing: bool8,
     reach_service_count: u64
-) -> bool {
+) -> bool8 {
     has_policy && (requires_observation_backing || reach_service_count != 0u64)
 }
 
 // 1:1 with `same_access_policy` invocation-local rejection and resolved-identity comparison.
 public machine same_access_policy_caller(
-    left_local: bool,
-    right_local: bool,
+    left_local: bool8,
+    right_local: bool8,
     left_kind: u8,
     right_kind: u8,
     left_owner: u64,
     right_owner: u64,
     left_callable: u64,
     right_callable: u64
-) -> bool {
+) -> bool8 {
     !left_local && !right_local && left_owner != 0u64 && left_callable != 0u64 && left_kind == right_kind && left_owner == right_owner && left_callable == right_callable
 }

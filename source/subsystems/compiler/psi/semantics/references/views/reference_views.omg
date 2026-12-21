@@ -45,7 +45,7 @@ public machine stored_reference_access(
 public machine descriptor_geometry_matches(
     source: ViewShapeSpec,
     dest: ViewShapeSpec
-) -> bool {
+) -> bool8 {
     transition source.kind != dest.kind {
         true -> false,
         false -> {
@@ -83,7 +83,7 @@ public machine descriptor_reborrow_shapes_match(
     source_occurrence_access: u8,
     destination: ViewShapeSpec,
     requested_access: u8
-) -> bool {
+) -> bool8 {
     let source_ceiling: u8 = descriptor_declared_access(source);
     transition {
         !descriptor_geometry_matches(source, destination) -> false,
@@ -97,7 +97,7 @@ public machine descriptor_reborrow_shapes_match(
     machine allows(
         ceiling: u8,
         requested: u8
-    ) -> bool {
+    ) -> bool8 {
         ceiling == RV_ACCESS_NONE || |caps|::access_tag_admits_referent(requested, ceiling)
     }
 }
@@ -107,7 +107,7 @@ public machine mutability_upgrade_shapes_match(
     source: ViewShapeSpec,
     source_occurrence_access: u8,
     dest: ViewShapeSpec
-) -> bool {
+) -> bool8 {
     transition source.kind == RV_SHAPE_REFERENCE && dest.kind == RV_SHAPE_REFERENCE {
         true -> {
             source.access == RV_ACCESS_SHARED && dest.access == RV_ACCESS_MUTABLE && source.payload_type_id == dest.payload_type_id

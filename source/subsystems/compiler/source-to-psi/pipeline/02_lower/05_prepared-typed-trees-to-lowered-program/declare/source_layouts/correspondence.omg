@@ -41,7 +41,7 @@ public data PublishDeclResult [copy] {
     status: u64;
     published_records: u64;
     dense_hits: u64;
-    skipped_empty: bool;
+    skipped_empty: bool8;
 }
 
 machine bsearch_plan_loop(
@@ -120,7 +120,7 @@ machine bsearch_structural_loop(
 
 public data StructuralLookup [copy] {
     position: u64;
-    dense_hit: bool;
+    dense_hit: bool8;
 }
 
 // O(1) dense 1-based probe with O(log N) binary-search fallback on sparse tables.
@@ -148,7 +148,7 @@ machine has_dup_field_spec_loop(
     specs: @[SourceFieldSpec],
     cur: u64,
     end: u64
-) -> bool
+) -> bool8
     requires cur <= end
     requires end <= specs.length
     terminates by end - cur {

@@ -6,12 +6,12 @@ public const SHAPE_OTHER: u8 = 1u8;
 
 public data ZeroValidScalarDecl [copy] {
     shape_kind: u8;
-    has_scalar_restriction: bool;
-    restriction_accepts_zero: bool;
+    has_scalar_restriction: bool8;
+    restriction_accepts_zero: bool8;
 }
 
 public machine scalar_declaration_accepts_zero(
     decl: ZeroValidScalarDecl
-) -> bool {
+) -> bool8 {
     decl.shape_kind == SHAPE_PRIMITIVE_SCALAR && (!decl.has_scalar_restriction || decl.restriction_accepts_zero)
 }

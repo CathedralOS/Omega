@@ -40,7 +40,7 @@ machine opcode(
 
 machine omits_path(
     tag: u8
-) -> bool {
+) -> bool8 {
     tag == READ_ROOT || tag == RELEASE_ROOT || tag == |storage|::OP_WRITE_ONLY_PRIMITIVE_STORE
 }
 
@@ -95,7 +95,7 @@ machine write_tail(
 
 machine needs_projection(
     tag: u8
-) -> bool {
+) -> bool8 {
     tag == READ_PROJECTED || tag == RELEASE_PROJECTED || tag == |storage|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED
 }
 

@@ -8,7 +8,7 @@ public trait Stage05SignatureFuelAndLiftedTests {
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap
     ensures cond {
@@ -25,7 +25,7 @@ machine make_nat_shape(
     mutable arities: [u64; 4];
     arities[0] = 0u64;
     arities[1] = 1u64;
-    mutable recs: [bool; 4];
+    mutable recs: [bool8; 4];
     recs[1] = true;
     |rf|::FuelDataShape {
         is_data: true,
@@ -260,8 +260,8 @@ machine fill_12_lift_formals_and_args(
     formals: @mutable [|lo|::LiftFormalSpec],
     param_entries: @mutable [u64],
     args: @mutable [|lo|::LiftArgSpec],
-    received: @mutable [bool],
-    class_seen: @mutable [bool],
+    received: @mutable [bool8],
+    class_seen: @mutable [bool8],
     i: u64
 )
     requires formals.length == 12u64 && param_entries.length == 12u64 && args.length == 12u64
@@ -271,7 +271,7 @@ machine fill_12_lift_formals_and_args(
         false -> {},
         true -> {
             // Slots 3 and 9 are quotient formals; all other 10 formals are plain values.
-            let is_q: bool = i == 3u64 || i == 9u64;
+            let is_q: bool8 = i == 3u64 || i == 9u64;
             formals[i] = |lo|::LiftFormalSpec {
                 entry: match is_q {
                     true -> 500u64 + i,
@@ -328,8 +328,8 @@ public machine test_unbounded_lifted_slices_and_fuel_case_arms()
     mutable formals: [|lo|::LiftFormalSpec; 12];
     mutable param_entries: [u64; 12];
     mutable args: [|lo|::LiftArgSpec; 12];
-    mutable received: [bool; 12];
-    mutable class_seen: [bool; 12];
+    mutable received: [bool8; 12];
+    mutable class_seen: [bool8; 12];
     fill_12_lift_formals_and_args(@mutable formals[..], @mutable param_entries[..], @mutable args[..], @mutable received[..], @mutable class_seen[..], 0u64);
 
     let meta: |lo|::LiftShapeMeta = |lo|::LiftShapeMeta {
@@ -368,7 +368,7 @@ public machine test_unbounded_lifted_slices_and_fuel_case_arms()
     assert_true(ob_res.status == |lo|::lift_ok() && ob_res.sealed_laws == 2401u64);
 
     // Negative twin: undersized scratch fails closed with lift_err_capacity().
-    mutable small_scratch: [bool; 4];
+    mutable small_scratch: [bool8; 4];
     let bad_cap: |lo|::LiftShapeResult = |entry|::analyze_lift_shape_with_slices(
         @meta,
         @formals[..],

@@ -12,7 +12,7 @@ public trait BuildPlanningTests {
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition cond {
@@ -510,12 +510,12 @@ public machine test_wired_planning_entrypoints()
     let exited_zero: |obs|::ProcessExitObservation = |entrypoints|::exit_obs_exited(0i32);
 
     mutable q: |pjq|::InlinePackageJobQueue;
-    let init_ok: bool = |entrypoints|::inline_queue_init(@mutable q, 2u64);
-    let init_bad: bool = |entrypoints|::inline_queue_init(@mutable q, 1000u64);
+    let init_ok: bool8 = |entrypoints|::inline_queue_init(@mutable q, 2u64);
+    let init_bad: bool8 = |entrypoints|::inline_queue_init(@mutable q, 1000u64);
 
     let eq_diff: |rt|::ByteDiff = |entrypoints|::first_byte_difference("abc", "abc");
     let ne_diff: |rt|::ByteDiff = |entrypoints|::first_byte_difference("abc", "axc");
-    let ok: bool = exited.value == 7i32 && exited_zero.value == 0i32 && init_ok && !init_bad && !eq_diff.differs && ne_diff.differs && ne_diff.offset == 1u64;
+    let ok: bool8 = exited.value == 7i32 && exited_zero.value == 0i32 && init_ok && !init_bad && !eq_diff.differs && ne_diff.differs && ne_diff.offset == 1u64;
     match ok {
         true -> {},
         false -> {

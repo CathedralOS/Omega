@@ -16,7 +16,7 @@ use {system}/virtual_memory/virtual_memory.omg as vm;
 public data Subject {
     path: [u8; 12288];
     path_len: u64;
-    absent: bool;
+    absent: bool8;
     prefix_len: u64;
     bytes: [u8; 1048576];
     source: |local|::Captured;
@@ -32,7 +32,7 @@ public machine absent_main(
     inventory: @|capture|::Inventory,
     prefix: @[u8],
     path: @mutable [u8]
-) -> bool
+) -> bool8
     reaches |auth|::FilesystemMetadataQuery
     blocks?
     terminates? {
@@ -88,7 +88,7 @@ public machine select(
     path: @[u8],
     request: |planner|::BuildPlanRequest,
     target: u8
-) -> bool {
+) -> bool8 {
     |planner|::manifest_init(@mutable subject.manifest);
     subject.manifest.free_build_machine_count = entries.free_build_machine_count;
     subject.manifest.free_main_machine_count = entries.free_main_machine_count;

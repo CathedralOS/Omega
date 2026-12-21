@@ -12,8 +12,8 @@ public data FlatAccessOrigin [copy] {
 }
 
 public data CanonicalOriginsResult [copy] {
-    valid: bool;
-    needs_plan_correspondence: bool;
+    valid: bool8;
+    needs_plan_correspondence: bool8;
     unique_count: u64;
 }
 
@@ -68,10 +68,10 @@ public machine canonicalize_access_origins(
         rows: @mutable [FlatAccessOrigin],
         carrier: u64,
         index: u64,
-        ordered: bool,
-        repeated: bool,
-        valid: bool,
-        needs_plan: bool
+        ordered: bool8,
+        repeated: bool8,
+        valid: bool8,
+        needs_plan: bool8
     ) -> CanonicalOriginsResult
         requires index <= rows.length, rows.length > 0
         ensures result.unique_count <= rows.length
@@ -83,9 +83,9 @@ public machine canonicalize_access_origins(
                     false -> -1i8
                 };
                 let kind: u8 = rows[index].kind;
-                let formation: bool = kind == |aro|::ORIGIN_FORMATION || kind == |aro|::ORIGIN_PROVIDER_FORMATION;
-                let identified: bool = kind == |aro|::ORIGIN_PRIVATE_ENTRY || (formation && rows[index].operation_id != 0 && rows[index].place_id != 0);
-                let matches: bool = identified && rows[index].machine_id != 0 && carrier != 0 && rows[index].carrier == carrier;
+                let formation: bool8 = kind == |aro|::ORIGIN_FORMATION || kind == |aro|::ORIGIN_PROVIDER_FORMATION;
+                let identified: bool8 = kind == |aro|::ORIGIN_PRIVATE_ENTRY || (formation && rows[index].operation_id != 0 && rows[index].place_id != 0);
+                let matches: bool8 = identified && rows[index].machine_id != 0 && carrier != 0 && rows[index].carrier == carrier;
                 scan(
                     rows,
                     carrier,
@@ -250,7 +250,7 @@ public machine lookup_callee_caller_range(
         target: u64,
         first: u64,
         end: u64,
-        include_equal: bool
+        include_equal: bool8
     ) -> u64
         requires first <= end && end <= edges.length
         ensures result >= first && result <= end

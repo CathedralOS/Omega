@@ -40,22 +40,22 @@ public data CeilingPair [copy] {
 }
 
 public data AxisFlags [copy] {
-    suspension: bool;
-    blocking: bool;
-    trap: bool;
-    abort: bool;
-    termination: bool;
+    suspension: bool8;
+    blocking: bool8;
+    trap: bool8;
+    abort: bool8;
+    termination: bool8;
 }
 
 public data ContractDepSlice [copy] {
-    concrete: bool;
+    concrete: bool8;
     start: u64;
     len: u64;
 }
 
 public data BinderRow [copy] {
     position: u64;
-    is_machine: bool;
+    is_machine: bool8;
     upper: AxisFlags;
     selected: AxisFlags;
 }
@@ -84,34 +84,34 @@ public data DirectCallRow [copy] {
     site_kind: u64;
     site_id: u64;
     callee: u64;
-    has_static_binding: bool;
+    has_static_binding: bool8;
     static_binder: u64;
-    has_required_contract: bool;
-    is_tail: bool;
-    is_self_tail: bool;
+    has_required_contract: bool8;
+    is_tail: bool8;
+    is_self_tail: bool8;
     fixed: AxisFlags;
 }
 
 public data BoundaryCallRow [copy] {
-    has_envelope: bool;
-    is_generated_accessor: bool;
+    has_envelope: bool8;
+    is_generated_accessor: bool8;
     flags: AxisFlags;
 }
 
 public data PublishedMachineEffects [copy] {
-    has_declared_crashes: bool;
-    declared_trap: bool;
-    declared_abort: bool;
-    own_trap: bool;
-    own_abort: bool;
-    published_suspend: bool;
-    published_block: bool;
-    published_trap: bool;
-    published_abort: bool;
+    has_declared_crashes: bool8;
+    declared_trap: bool8;
+    declared_abort: bool8;
+    own_trap: bool8;
+    own_abort: bool8;
+    published_suspend: bool8;
+    published_block: bool8;
+    published_trap: bool8;
+    published_abort: bool8;
 }
 
 public data LookupU64 [copy] {
-    found: bool;
+    found: bool8;
     value: u64;
 }
 
@@ -119,9 +119,9 @@ public data LookupU64 [copy] {
 public machine fixed_ceilings(
     declared_suspension: u64,
     declared_blocking: u64,
-    has_application: bool,
-    suspension_has_params: bool,
-    blocking_has_params: bool
+    has_application: bool8,
+    suspension_has_params: bool8,
+    blocking_has_params: bool8
 ) -> CeilingPair {
     let susp: u64 = match has_application && declared_suspension == CEILING_TRUE && suspension_has_params {
         true -> CEILING_NONE,
@@ -136,32 +136,32 @@ public machine fixed_ceilings(
 
 // 1:1 port of `declared_crash_routes_match`.
 public machine declared_crash_routes_match(
-    has_declared: bool,
-    declared_trap_present: bool,
+    has_declared: bool8,
+    declared_trap_present: bool8,
     declared_trap_hash: u64,
-    declared_abort_present: bool,
+    declared_abort_present: bool8,
     declared_abort_hash: u64,
-    published_trap_present: bool,
+    published_trap_present: bool8,
     published_trap_hash: u64,
-    published_abort_present: bool,
+    published_abort_present: bool8,
     published_abort_hash: u64,
-    has_application: bool,
-    trap_dep_has_params: bool,
-    abort_dep_has_params: bool
-) -> bool {
+    has_application: bool8,
+    trap_dep_has_params: bool8,
+    abort_dep_has_params: bool8
+) -> bool8 {
     match has_declared {
         false -> true,
         true -> {
-            let trap_exact: bool = (declared_trap_present == published_trap_present) && (!declared_trap_present || declared_trap_hash == published_trap_hash);
-            let abort_exact: bool = (declared_abort_present == published_abort_present) && (!declared_abort_present || declared_abort_hash == published_abort_hash);
+            let trap_exact: bool8 = (declared_trap_present == published_trap_present) && (!declared_trap_present || declared_trap_hash == published_trap_hash);
+            let abort_exact: bool8 = (declared_abort_present == published_abort_present) && (!declared_abort_present || declared_abort_hash == published_abort_hash);
             match has_application {
                 false -> trap_exact && abort_exact,
                 true -> {
-                    let trap_ok: bool = match declared_trap_present && !published_trap_present {
+                    let trap_ok: bool8 = match declared_trap_present && !published_trap_present {
                         true -> trap_dep_has_params,
                         false -> trap_exact
                     };
-                    let abort_ok: bool = match declared_abort_present && !published_abort_present {
+                    let abort_ok: bool8 = match declared_abort_present && !published_abort_present {
                         true -> abort_dep_has_params,
                         false -> abort_exact
                     };
@@ -175,7 +175,7 @@ public machine declared_crash_routes_match(
 public machine axis_flag(
     flags: AxisFlags,
     axis: u64
-) -> bool {
+) -> bool8 {
     match axis == AXIS_SUSPENSION {
         true -> flags.suspension,
         false ->
@@ -250,9 +250,9 @@ machine find_forwarded_binding(
 // Keep the active prefix sorted and unique. An unconditional effect or
 // suppressed crash can still absorb a row that ran out of output slots.
 data AxisDependency [copy] {
-    concrete: bool;
+    concrete: bool8;
     count: u64;
-    overflow: bool;
+    overflow: bool8;
 }
 
 machine binder_slot(
@@ -349,7 +349,7 @@ machine normalize_binders(
 }
 
 public machine normalize_dep(
-    concrete: bool,
+    concrete: bool8,
     buf: @mutable [u64],
     len: u64
 ) -> u64 {
@@ -422,7 +422,7 @@ machine covers_required_binders(
     published: @[u64],
     required_index: u64,
     published_index: u64
-) -> bool
+) -> bool8
     requires required_index <= required.length && published_index <= published.length
     terminates by published.length - published_index {
     transition {
@@ -441,7 +441,7 @@ public machine is_sorted_subset(
     published: @[u64],
     published_start: u64,
     published_count: u64
-) -> bool {
+) -> bool8 {
     transition required_count > required.length || published_start > published.length {
         true -> false,
         false -> {
@@ -567,7 +567,7 @@ machine direct_calls_axis_loop(
                                 output
                             ),
                         false -> {
-                            let self_tail: bool = call.is_tail && call.is_self_tail && axis == AXIS_TERMINATION;
+                            let self_tail: bool8 = call.is_tail && call.is_self_tail && axis == AXIS_TERMINATION;
                             dependency.concrete = dependency.concrete || (!self_tail && axis_flag(call.fixed, axis));
                             STATUS_OK
                         }
@@ -611,7 +611,7 @@ machine boundary_calls_axis_loop(
             transition !boundary.has_envelope && !boundary.is_generated_accessor {
                 true -> STATUS_ERR_MISSING_BOUNDARY_CONTRACT,
                 false -> {
-                    let applies: bool = boundary.has_envelope || (axis != AXIS_SUSPENSION && axis != AXIS_BLOCKING);
+                    let applies: bool8 = boundary.has_envelope || (axis != AXIS_SUSPENSION && axis != AXIS_BLOCKING);
                     dependency.concrete = dependency.concrete || (applies && axis_flag(boundary.flags, axis));
                     boundary_calls_axis_loop(boundaries, axis, position + 1u64, dependency)
                 }
@@ -624,7 +624,7 @@ machine callable_contributes(
     callables: @[AxisFlags],
     axis: u64,
     position: u64
-) -> bool
+) -> bool8
     requires position <= callables.length
     terminates by callables.length - position {
     transition {
@@ -637,7 +637,7 @@ machine callable_contributes(
 machine published_effect(
     effects: PublishedMachineEffects,
     axis: u64
-) -> bool {
+) -> bool8 {
     transition {
         axis == AXIS_SUSPENSION -> effects.published_suspend,
         axis == AXIS_BLOCKING -> effects.published_block,
@@ -660,7 +660,7 @@ public machine compute_axis_dependency(
     callee_binders: @[BinderRow],
     effects: PublishedMachineEffects,
     axis: u64,
-    out_concrete: @mutable [bool],
+    out_concrete: @mutable [bool8],
     out_params: @mutable [u64],
     out_len: @mutable [u64]
 ) -> u64 {
@@ -689,7 +689,7 @@ public machine compute_axis_dependency(
                 false -> direct_status,
                 true -> {
                     let boundary_status: u64 = boundary_calls_axis_loop(boundaries, axis, 0u64, @mutable dependency);
-                    let suppressed: bool = effects.has_declared_crashes && ((axis == AXIS_TRAP && !effects.declared_trap) || (axis == AXIS_ABORT
+                    let suppressed: bool8 = effects.has_declared_crashes && ((axis == AXIS_TRAP && !effects.declared_trap) || (axis == AXIS_ABORT
                         && !effects.declared_abort));
                     transition {
                         boundary_status != STATUS_OK -> boundary_status,
@@ -712,7 +712,7 @@ public machine compute_axis_dependency(
 }
 
 public machine validate_axis_against_published(
-    required_concrete: bool,
+    required_concrete: bool8,
     required_parameters: @[u64],
     required_count: u64,
     published: ContractDepSlice,
@@ -731,23 +731,23 @@ public machine validate_axis_against_published(
 // =========================================================================
 
 public data ProofFormalRow [copy] {
-    is_value_parameter: bool;
+    is_value_parameter: bool8;
     type_identity: u64;
 }
 
 public data AggregateTypeRow [copy] {
     id: u64;
     identity: u64;
-    has_requires: bool;
-    has_scalar_restriction: bool;
-    owns_linear_claim: bool;
-    has_nominal_cleanup: bool;
-    has_quotient_carrier: bool;
+    has_requires: bool8;
+    has_scalar_restriction: bool8;
+    owns_linear_claim: bool8;
+    has_nominal_cleanup: bool8;
+    has_quotient_carrier: bool8;
     primitive_quals: u64;
     shape: u64;
     scalar_type: u64;
     element_type: u64;
-    has_literal_length: bool;
+    has_literal_length: bool8;
     array_length: u64;
     field_start: u64;
     field_len: u64;
@@ -764,11 +764,11 @@ public data ProofTermNode [copy] {
     kind: u64;
     formal_position: u64;
     type_identity: u64;
-    has_case_identity: bool;
+    has_case_identity: bool8;
     child_start: u64;
     child_len: u64;
     scalar_type: u64;
-    scalar_valid: bool;
+    scalar_valid: bool8;
 }
 
 public data ProofFieldTerm [copy] {
@@ -785,7 +785,7 @@ machine find_unique_type_by_identity_loop(
     types: @[AggregateTypeRow],
     identity: u64,
     idx: u64,
-    found: bool,
+    found: bool8,
     found_idx: u64
 ) -> LookupU64
     requires idx <= types.length
@@ -833,7 +833,7 @@ machine push_array_elements_loop(
     stack: @mutable [AggregateWorkItem],
     finish_flags: @mutable [u8],
     stack_len: @mutable [u64]
-) -> bool
+) -> bool8
     requires off <= len
     requires stack.length <= finish_flags.length
     terminates by len - off {
@@ -869,7 +869,7 @@ machine check_record_fields_loop(
     stack: @mutable [AggregateWorkItem],
     finish_flags: @mutable [u8],
     stack_len: @mutable [u64]
-) -> bool
+) -> bool8
     requires offset <= field_len
     requires stack.length <= finish_flags.length
     terminates by field_len - offset {
@@ -952,7 +952,7 @@ machine work_pair_contains_loop(
     item_count: u64,
     target_item: AggregateWorkItem,
     item_cursor: u64
-) -> bool
+) -> bool8
     requires item_count <= items.length
     requires item_cursor <= item_count
     terminates by item_count - item_cursor {
@@ -985,7 +985,7 @@ machine aggregate_proof_dfs(
     remaining_pairs: u64,
     steps: u64,
     max_steps: u64
-) -> bool
+) -> bool8
     requires stack.length <= MAX_UNBOUNDED_AGGREGATE_STACK
     requires stack.length <= finish_flags.length
     requires stack_stride == stack.length + 1u64
@@ -1006,7 +1006,7 @@ machine aggregate_proof_dfs(
                             let top_slot: u64 = queue_length - 1u64;
                             stack_len[0u64] = top_slot;
                             let item: AggregateWorkItem = stack[top_slot];
-                            let is_finish: bool = finish_flags[top_slot] != 0u8;
+                            let is_finish: bool8 = finish_flags[top_slot] != 0u8;
                             finish_flags[top_slot] = 0u8;
                             match is_finish {
                                 true ->
@@ -1101,7 +1101,7 @@ machine aggregate_proof_dfs(
                                                                         }
                                                                     },
                                                                 false -> {
-                                                                    let ineligible: bool = ty.has_requires || ty.has_scalar_restriction || ty.owns_linear_claim
+                                                                    let ineligible: bool8 = ty.has_requires || ty.has_scalar_restriction || ty.owns_linear_claim
                                                                         || ty.has_nominal_cleanup || ty.has_quotient_carrier || ty.primitive_quals != 0u64;
                                                                     match ineligible {
                                                                         true -> false,
@@ -1125,7 +1125,7 @@ machine aggregate_proof_dfs(
                                                                                                     stack[top_slot] = item;
                                                                                                     finish_flags[top_slot] = 1u8;
                                                                                                     stack_len[0u64] = top_slot + 1u64;
-                                                                                                    let pushed_ok: bool = push_array_elements_loop(
+                                                                                                    let pushed_ok: bool8 = push_array_elements_loop(
                                                                                                         array_elem_terms,
                                                                                                         term.child_start,
                                                                                                         term.child_len,
@@ -1177,7 +1177,7 @@ machine aggregate_proof_dfs(
                                                                                                     stack[top_slot] = item;
                                                                                                     finish_flags[top_slot] = 1u8;
                                                                                                     stack_len[0u64] = top_slot + 1u64;
-                                                                                                    let pushed_ok: bool = check_record_fields_loop(
+                                                                                                    let pushed_ok: bool8 = check_record_fields_loop(
                                                                                                         types,
                                                                                                         fields,
                                                                                                         ty.field_start,
@@ -1274,7 +1274,7 @@ public machine aggregate_proof_matches_with_scratch(
     active_pairs: @mutable [AggregateWorkItem],
     done_pairs: @mutable [AggregateWorkItem],
     fuel: u64
-) -> bool {
+) -> bool8 {
     let root: LookupU64 = find_unique_type_by_identity_loop(types, formal_type_identity, 0u64, false, 0u64);
     match root.found && stack.length > 0u64 && stack.length <= MAX_UNBOUNDED_AGGREGATE_STACK && stack.length <= finish_flags.length {
         false -> false,
@@ -1321,7 +1321,7 @@ public machine aggregate_proof_matches(
     root_term: u64,
     stack: @mutable [AggregateWorkItem],
     fuel: u64
-) -> bool {
+) -> bool8 {
     mutable finish_flags: [u8; 64];
     mutable active_pairs: [AggregateWorkItem; 64];
     mutable done_pairs: [AggregateWorkItem; 64];

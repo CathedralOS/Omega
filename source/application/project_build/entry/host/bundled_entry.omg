@@ -19,7 +19,7 @@ public data Evidence [copy] {
 machine equal(
     left: @[u8],
     right: @[u8]
-) -> bool {
+) -> bool8 {
     |views|::view_bytes_equal(left, |views|::FieldSpan { offset: 0, length: left.length }, right)
 }
 
@@ -82,7 +82,7 @@ public machine matches(
     requested: @[u8],
     pool: @[u8],
     body: @[u8]
-) -> bool {
+) -> bool8 {
     transition entry {
         Evidence::Entered { row } -> {
             let offset: u64 = row.name_start as u64;

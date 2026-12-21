@@ -26,7 +26,7 @@ public machine mp_contains_sorted_place(
     places: @[u64],
     place_count: u64,
     target_place: u64
-) -> bool {
+) -> bool8 {
     |act|::contains_sorted_place(places, place_count, target_place)
 }
 
@@ -41,7 +41,7 @@ public machine mp_activation_ledger_reserve_claim_slice(
 public machine mp_activation_ledger_is_empty_slice(
     header: @|act|::ActivationLedgerHeader,
     claims: @[|act|::ActivationClaimRecord]
-) -> bool {
+) -> bool8 {
     |act|::activation_ledger_is_empty_slice(header, claims)
 }
 
@@ -49,7 +49,7 @@ public machine mp_activation_ledger_retire_claim_slice(
     header: @mutable |act|::ActivationLedgerHeader,
     claims: @mutable [|act|::ActivationClaimRecord],
     claim_id: u64
-) -> bool {
+) -> bool8 {
     |act|::activation_ledger_retire_claim_slice(header, claims, claim_id)
 }
 
@@ -75,7 +75,7 @@ public machine mp_is_live_activation_descriptor_slice(
     descriptors: @[|act|::ClaimDescriptorRecord],
     descriptor_count: u64,
     descriptor_id: u64
-) -> bool {
+) -> bool8 {
     |act|::is_live_activation_descriptor_slice(descriptors, descriptor_count, descriptor_id)
 }
 
@@ -94,7 +94,7 @@ public machine mp_record_byte_loan_slice(
     frame_depth: u64,
     holder_place: u64,
     source_home_id: u64,
-    structural_field: bool
+    structural_field: bool8
 ) -> |act|::LoanRecordOutcome {
     |act|::record_byte_loan_slice(byte_loans, byte_loan_count, frame_depth, holder_place, source_home_id, structural_field)
 }
@@ -103,7 +103,7 @@ public machine mp_has_live_reference_loan_for_home_slice(
     reference_loans: @[|act|::LiveReferenceLoan],
     reference_loan_count: u64,
     target_home_id: u64
-) -> bool {
+) -> bool8 {
     |act|::has_live_reference_loan_for_home_slice(reference_loans, reference_loan_count, target_home_id)
 }
 
@@ -114,7 +114,7 @@ public machine mp_has_retained_byte_loan_for_home_slice(
     current_frame_depth: u64,
     retired_places: @[u64],
     retired_place_count: u64
-) -> bool {
+) -> bool8 {
     |act|::has_retained_byte_loan_for_home_slice(byte_loans, byte_loan_count, target_home_id, current_frame_depth, retired_places, retired_place_count)
 }
 
@@ -277,7 +277,7 @@ public machine mp_aggregate_projection_storage_into(
     logical_scalar_type: u8,
     byte_offset: u64,
     byte_length: u64,
-    writing: bool,
+    writing: bool8,
     geometry_fragments: @[|aproj|::AggregateGeometryFragment],
     geometry_count: u64,
     out_fragments: @mutable [|pstor|::PrimitiveStorageFragment]
@@ -318,7 +318,7 @@ public machine mp_stage_projection_slices(
     fragment_count: u64,
     value_bits: u64,
     value_scalar_type: u8,
-    guest_mutable: bool,
+    guest_mutable: bool8,
     array_length: u64
 ) -> |aproj|::SliceStageOutcome
     requires write_count <= writes.length && cell_count <= cells.length && fragment_count <= fragments.length {
@@ -480,13 +480,13 @@ public machine mp_scalar_reference_observation_slice(
 }
 
 public machine mp_validate_primitive_loan_access(
-    path_is_empty: bool,
-    structural_value_matches_referent: bool,
-    referent_type_matches_home: bool,
-    param_type_matches_home: bool,
-    param_access_matches_loan: bool,
+    path_is_empty: bool8,
+    structural_value_matches_referent: bool8,
+    referent_type_matches_home: bool8,
+    param_type_matches_home: bool8,
+    param_access_matches_loan: bool8,
     param_multiplicity: u8,
-    writing: bool,
+    writing: bool8,
     loan_access: u8
 ) -> u8 {
     |pacc|::validate_primitive_loan_access(
@@ -517,7 +517,7 @@ public machine mp_projection_paths_equal_slices(
     left_count: u64,
     right_segments: @[|ridx|::PathSegment],
     right_count: u64
-) -> bool
+) -> bool8
     requires left_count <= left_segments.length && right_count <= right_segments.length {
     |ridx|::projection_paths_equal_slices(left_segments, left_count, right_segments, right_count)
 }
@@ -593,7 +593,7 @@ public machine mp_sorted_map_get(
 
 public machine mp_ordering_valid_for_load(
     ord: u8
-) -> bool {
+) -> bool8 {
     |sacc|::ordering_valid_for_load(ord)
 }
 
@@ -602,6 +602,6 @@ public machine mp_byte_ranges_intersect(
     pool_a: @[|saddr|::Coordinate],
     b: |saddr|::ByteAddressRange,
     pool_b: @[|saddr|::Coordinate]
-) -> bool {
+) -> bool8 {
     |saddr|::byte_address_range_overlaps(a, pool_a, b, pool_b)
 }

@@ -25,31 +25,31 @@ public const NO_CASE: u32 = 4294967295u32;
 public data PolicyFieldRow [copy] {
     member_id: u32;
     owner_case: u32;
-    erased: bool;
+    erased: bool8;
     storage_field_id: u32;
 }
 
 public data RegionCoordRow [copy] {
-    is_root: bool;
+    is_root: bool8;
     member_id: u32;
-    has_path: bool;
+    has_path: bool8;
     path_len: u8;
     seg0_case: u32;
     seg_field: u32;
 }
 
 public data CallerRouteRow [copy] {
-    desc_is_boundary: bool;
-    is_exact_machine: bool;
-    has_nonempty_identities: bool;
+    desc_is_boundary: bool8;
+    is_exact_machine: bool8;
+    has_nonempty_identities: bool8;
 }
 
 // Mirrors `scalar_type_atom`.
 public machine classify_scalar_type_atom(
     carrier_kind: u8,
-    is_address: bool,
-    is_signed: bool,
-    has_fixed_bits: bool
+    is_address: bool8,
+    is_signed: bool8,
+    has_fixed_bits: bool8
 ) -> u8 {
     transition carrier_kind {
         0u8 -> ATOM_BOOL,
@@ -190,8 +190,8 @@ machine check_region_coords_step(
                                     }
                                 },
                                 false -> {
-                                    let rec_ok: bool = f.owner_case == NO_CASE && c.has_path && c.path_len == 1u8 && c.seg_field == f.storage_field_id;
-                                    let case_ok: bool = f.owner_case != NO_CASE && c.has_path && c.path_len == 2u8 && c.seg0_case == f.owner_case
+                                    let rec_ok: bool8 = f.owner_case == NO_CASE && c.has_path && c.path_len == 1u8 && c.seg_field == f.storage_field_id;
+                                    let case_ok: bool8 = f.owner_case != NO_CASE && c.has_path && c.path_len == 2u8 && c.seg0_case == f.owner_case
                                         && c.seg_field == f.storage_field_id;
                                     transition rec_ok || case_ok {
                                         false -> POLICY_BAD_REGION_PATH,

@@ -24,7 +24,7 @@ machine clamp_u64_to_u32(
 machine provider_row_equals(
     left: ProviderMethodRow,
     right: ProviderMethodRow
-) -> bool {
+) -> bool8 {
     left.requirement_symbol == right.requirement_symbol && left.provider_symbol == right.provider_symbol && left.member_symbol == right.member_symbol
 }
 
@@ -44,7 +44,7 @@ public machine deduplicate_sorted_provider_rows(
         row_index: u64,
         output_rows: @mutable [ProviderMethodRow],
         output_count: u64,
-        has_previous: bool,
+        has_previous: bool8,
         previous_row: ProviderMethodRow
     ) -> u32
         requires row_index <= sorted_rows.length
@@ -117,7 +117,7 @@ public machine is_member_requirement_prepared(
     sorted_prepared: @[PreparedMemberPair],
     member_symbol: u32,
     closed_requirement_symbol: u32
-) -> bool {
+) -> bool8 {
     search_pair(sorted_prepared, member_symbol, closed_requirement_symbol, 0u64, sorted_prepared.length)
 
     machine search_pair(
@@ -126,7 +126,7 @@ public machine is_member_requirement_prepared(
         closed_requirement_symbol: u32,
         low: u64,
         high: u64
-    ) -> bool
+    ) -> bool8
         requires low <= high
         requires high <= sorted_prepared.length
         terminates by high - low {
@@ -135,8 +135,8 @@ public machine is_member_requirement_prepared(
             false -> {
                 let middle: u64 = low + (high - low) / 2u64;
                 let entry: PreparedMemberPair = sorted_prepared[middle];
-                let is_less: bool = entry.member_symbol < member_symbol || (entry.member_symbol == member_symbol && entry.closed_requirement_symbol < closed_requirement_symbol);
-                let is_equal: bool = entry.member_symbol == member_symbol && entry.closed_requirement_symbol == closed_requirement_symbol;
+                let is_less: bool8 = entry.member_symbol < member_symbol || (entry.member_symbol == member_symbol && entry.closed_requirement_symbol < closed_requirement_symbol);
+                let is_equal: bool8 = entry.member_symbol == member_symbol && entry.closed_requirement_symbol == closed_requirement_symbol;
                 match is_equal {
                     true -> true,
                     false ->

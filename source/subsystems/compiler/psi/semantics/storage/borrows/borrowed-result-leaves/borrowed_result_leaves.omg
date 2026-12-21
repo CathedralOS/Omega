@@ -49,10 +49,10 @@ public data TypeDeclRow [copy] {
     shape_kind: u8;
     declared_access: u8;
     referent_or_elem: u64;
-    has_literal_len: bool;
+    has_literal_len: bool8;
     array_len: u64;
-    has_erased_lifetimes: bool;
-    contains_reference: bool;
+    has_erased_lifetimes: bool8;
+    contains_reference: bool8;
     fields_start: u64;
     fields_len: u64;
     cases_start: u64;
@@ -61,10 +61,10 @@ public data TypeDeclRow [copy] {
 
 public data FieldDeclRow [copy] {
     identity: u64;
-    is_erased: bool;
-    is_structural: bool;
+    is_erased: bool8;
+    is_structural: bool8;
     child_type: u64;
-    is_borrowed_bytes: bool;
+    is_borrowed_bytes: bool8;
     bytes_access: u8;
 }
 
@@ -89,7 +89,7 @@ public data LeavesResult [copy] {
 }
 
 public data InventoryResult [copy] {
-    ok: bool;
+    ok: bool8;
     refs_len: u64;
     unknown_len: u64;
     pool_len: u64;
@@ -115,13 +115,13 @@ public data BorrowedLeafFrame [copy] {
     path_start: u64;
     path_len: u64;
     array_len: u64;
-    has_literal_len: bool;
+    has_literal_len: bool8;
     array_depth: u64;
     leaves_before: u64;
 }
 
 data CopyRes [copy] {
-    ok: bool;
+    ok: bool8;
     pool_len: u64;
     path_len: u64;
 }
@@ -185,7 +185,7 @@ machine lookup_type_unique_loop(
     types: @[TypeDeclRow],
     target: u64,
     idx: u64,
-    found_any: bool,
+    found_any: bool8,
     found_idx: u64
 ) -> TypeLookup
     requires idx <= types.length
@@ -214,7 +214,7 @@ machine copy_segs_loop(
     dst_start: u64,
     len: u64,
     off: u64
-) -> bool
+) -> bool8
     requires off <= len
     terminates by len - off {
     match off < len {
@@ -242,7 +242,7 @@ machine append_one_seg(
     match pool_len < pool.length && src_len < pool.length - pool_len {
         false -> CopyRes { ok: false, pool_len: pool_len, path_len: src_len },
         true -> {
-            let copied: bool = copy_segs_loop(pool, src_start, pool_len, src_len, 0u64);
+            let copied: bool8 = copy_segs_loop(pool, src_start, pool_len, src_len, 0u64);
             let end_idx: u64 = pool_len + src_len;
             match copied {
                 false -> CopyRes { ok: false, pool_len: pool_len, path_len: src_len },
@@ -271,7 +271,7 @@ machine append_two_segs(
             match idx2 < pool.length && idx2 < 4611686018427387903u64 && src_len < pool.length - 1u64 {
                 false -> CopyRes { ok: false, pool_len: pool_len, path_len: src_len },
                 true -> {
-                    let copied: bool = copy_segs_loop(pool, src_start, pool_len, src_len, 0u64);
+                    let copied: bool8 = copy_segs_loop(pool, src_start, pool_len, src_len, 0u64);
                     match copied {
                         false -> CopyRes { ok: false, pool_len: pool_len, path_len: src_len },
                         true -> {
@@ -348,7 +348,7 @@ machine replicate_template_leaves_loop(
                 true -> {
                     let tmpl_idx: u64 = first + off;
                     let tmpl: LeafOut = leaves[tmpl_idx];
-                    let copied: bool = copy_segs_loop(pool, tmpl.path_start, pool_len, tmpl.path_len, 0u64);
+                    let copied: bool8 = copy_segs_loop(pool, tmpl.path_start, pool_len, tmpl.path_len, 0u64);
                     match copied && pool_len <= pool.length && tmpl.path_len <= pool.length - pool_len && depth < tmpl.path_len {
                         false -> LeavesResult {
                                 status: BRL_CAPACITY,
@@ -415,7 +415,7 @@ machine push_fields_rev_loop(
     fields: @[FieldDeclRow],
     f_start: u64,
     f_cur: u64,
-    has_case: bool,
+    has_case: bool8,
     case_id: u64,
     parent_path_start: u64,
     parent_path_len: u64,
@@ -1337,7 +1337,7 @@ public machine collect_borrowed_result_leaves(
 }
 
 data InvPushRes [copy] {
-    ok: bool;
+    ok: bool8;
     stack_len: u64;
     pool_len: u64;
 }
@@ -1347,7 +1347,7 @@ machine inv_push_fields_rev(
     fields: @[FieldDeclRow],
     f_start: u64,
     f_cur: u64,
-    has_case: bool,
+    has_case: bool8,
     case_id: u64,
     parent_path_start: u64,
     parent_path_len: u64,
@@ -1584,7 +1584,7 @@ machine ref_inventory_dfs(
     fields: @[FieldDeclRow],
     cases: @[CaseDeclRow],
     max_leaves: u64,
-    shared_input: bool,
+    shared_input: bool8,
     stack: @mutable [BorrowedLeafFrame],
     stack_stride: u64,
     stack_len: u64,
@@ -1640,7 +1640,7 @@ machine ref_inventory_dfs(
                                 pool_len
                             ),
                         true -> {
-                            let is_unknown: bool = decl.shape_kind == SHAPE_HIDDEN_CONTENTS || (shared_input && decl.shape_kind == SHAPE_FIXED_ARRAY
+                            let is_unknown: bool8 = decl.shape_kind == SHAPE_HIDDEN_CONTENTS || (shared_input && decl.shape_kind == SHAPE_FIXED_ARRAY
                                 && !decl.has_literal_len);
                             match is_unknown {
                                 true ->
@@ -1900,7 +1900,7 @@ public machine collect_reference_inventory_with_scratch(
     cases: @[CaseDeclRow],
     root_type: u64,
     max_leaves: u64,
-    shared_input: bool,
+    shared_input: bool8,
     stack: @mutable [BorrowedLeafFrame],
     refs_out: @mutable [LeafOut],
     unknown_out: @mutable [LeafOut],
@@ -1931,7 +1931,7 @@ public machine collect_reference_inventory(
     cases: @[CaseDeclRow],
     root_type: u64,
     max_leaves: u64,
-    shared_input: bool,
+    shared_input: bool8,
     refs_out: @mutable [LeafOut],
     unknown_out: @mutable [LeafOut],
     pool: @mutable [PathSeg]

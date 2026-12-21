@@ -18,11 +18,11 @@ public const EQ_VERDICT_MIXED_CONFLICT: u8 = 2u8;
 public data TypeOperandNode [copy] {
     kind: u8;
     child: u32;
-    is_type_kind_param: bool;
+    is_type_kind_param: bool8;
 }
 
 public data TypeRoleOutcome [copy] {
-    has_type_role: bool;
+    has_type_role: bool8;
     chain_depth: u32;
 }
 
@@ -67,8 +67,8 @@ public machine classify_type_role_iterative(
 }
 
 public machine classify_equality_operand_roles(
-    left_is_type: bool,
-    right_is_type: bool
+    left_is_type: bool8,
+    right_is_type: bool8
 ) -> u8 {
     match left_is_type {
         true ->
@@ -91,10 +91,10 @@ public const FIELD_ROUTE_DATA_FIELD: u8 = 3u8;
 public const FIELD_ROUTE_UNRESOLVED: u8 = 4u8;
 
 public machine classify_struct_literal_field_route(
-    has_qualifier: bool,
-    has_valid_case_field: bool,
-    type_symbol_valid: bool,
-    type_is_trait: bool
+    has_qualifier: bool8,
+    has_valid_case_field: bool8,
+    type_symbol_valid: bool8,
+    type_is_trait: bool8
 ) -> u8 {
     match has_qualifier {
         true -> FIELD_ROUTE_DEFER_QUALIFIED,
@@ -115,12 +115,12 @@ public machine classify_struct_literal_field_route(
 }
 
 public machine struct_literal_header_needs_write(
-    split_case_from_alias: bool,
+    split_case_from_alias: bool8,
     old_type_symbol: u32,
     new_type_symbol: u32,
     old_case_symbol: u32,
     new_case_symbol: u32
-) -> bool {
+) -> bool8 {
     match split_case_from_alias {
         true -> true,
         false ->
@@ -151,7 +151,7 @@ machine tail_contains_member_step(
     steps: @[StaticAttachmentStep],
     cursor: u64,
     remaining: u64
-) -> bool
+) -> bool8
     terminates by remaining {
     match remaining == 0u64 {
         true -> false,
@@ -179,7 +179,7 @@ public machine plan_static_argument_attachment(
             match first.kind == STATIC_STEP_ARGUMENT {
                 false -> ATTACH_PLAN_REJECT,
                 true -> {
-                    let has_member: bool = tail_contains_member_step(steps, 1u64, steps.length - 1u64);
+                    let has_member: bool8 = tail_contains_member_step(steps, 1u64, steps.length - 1u64);
                     match owner_kind {
                         1u8 ->
                             match first.position < call_argument_count {

@@ -126,7 +126,7 @@ public machine make_job(
 public machine job_comes_before(
     a: BatchJob,
     b: BatchJob
-) -> bool {
+) -> bool8 {
     match a.priority != b.priority {
         true -> a.priority > b.priority,
         false ->
@@ -145,7 +145,7 @@ machine jobs_already_lpt_loop(
     jobs: @[BatchJob],
     limit: u64,
     pos: u64
-) -> bool
+) -> bool8
     requires limit < jobs.length
     requires pos <= limit
     terminates by limit - pos {
@@ -259,7 +259,7 @@ public machine sort_jobs_lpt(
     match count <= 1u64 {
         true -> {},
         false -> {
-            let already: bool = jobs_already_lpt_loop(@jobs[..], count - 1u64, 0u64);
+            let already: bool8 = jobs_already_lpt_loop(@jobs[..], count - 1u64, 0u64);
             match already {
                 true -> {},
                 false -> {
@@ -405,7 +405,7 @@ machine scatter_dense_loop(
     pos: u64,
     seen: @mutable [u8],
     ordered: @mutable [BatchOutcome]
-) -> bool
+) -> bool8
     requires count <=
     outcomes.length
     requires count <= seen.length
@@ -446,7 +446,7 @@ public machine restore_identity_order_dense(
     count: u64,
     seen: @mutable [u8],
     ordered: @mutable [BatchOutcome]
-) -> bool
+) -> bool8
     requires count <=
     outcomes.length
     requires count <= seen.length

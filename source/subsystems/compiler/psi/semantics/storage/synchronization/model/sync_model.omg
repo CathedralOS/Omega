@@ -47,8 +47,8 @@ public data WriteEffectRow [copy] {
 public data MaskedCfgEdgeRow [copy] {
     from_block: u64;
     to_block: u64;
-    must_unmask: bool;
-    consumed_wake_edge: bool;
+    must_unmask: bool8;
+    consumed_wake_edge: bool8;
 }
 
 public data SyncFailure [copy] {
@@ -66,7 +66,7 @@ public data LockOrderEdgeRow [copy] {
 
 public data WaitObligationRow [copy] {
     resource_id: u64;
-    exact_path: bool;
+    exact_path: bool8;
     predicate: ValuePredicateRow;
     machine_id: u64;
     operation_id: u64;
@@ -74,7 +74,7 @@ public data WaitObligationRow [copy] {
 
 public data MustWriteRow [copy] {
     resource_id: u64;
-    exact_path: bool;
+    exact_path: bool8;
     effect: WriteEffectRow;
 }
 
@@ -83,9 +83,9 @@ public data WaitParticipantRow [copy] {
     wait_len: u64;
     write_start: u64;
     write_len: u64;
-    may_diverge: bool;
-    may_crash: bool;
-    has_unknown_call: bool;
+    may_diverge: bool8;
+    may_crash: bool8;
+    has_unknown_call: bool8;
 }
 
 public data ProtocolStepRow [copy] {
@@ -94,7 +94,7 @@ public data ProtocolStepRow [copy] {
     permits: u64;
     alt_signal_start: u64;
     alt_signal_len: u64;
-    has_timeout_pool: bool;
+    has_timeout_pool: bool8;
     timeout_pool_id: u64;
     machine_id: u64;
     operation_id: u64;
@@ -143,7 +143,7 @@ public machine predicate_negate(
 public machine write_effect_implies(
     eff: WriteEffectRow,
     pred: ValuePredicateRow
-) -> bool {
+) -> bool8 {
     match eff.kind {
         0u64 ->
             match pred.kind {
@@ -221,7 +221,7 @@ machine clear_u64_loop(
 }
 
 machine clear_bool_loop(
-    buf: @mutable [bool],
+    buf: @mutable [bool8],
     idx: u64
 )
     requires idx <= buf.length
@@ -237,7 +237,7 @@ machine clear_bool_loop(
 
 machine find_next_masked_edge(
     edges: @[MaskedCfgEdgeRow],
-    reachable: @[bool],
+    reachable: @[bool8],
     block_count: u64,
     from_node: u64,
     edge_idx: u64
@@ -249,7 +249,7 @@ machine find_next_masked_edge(
         false -> edges.length,
         true -> {
             let e: MaskedCfgEdgeRow = edges[edge_idx];
-            let active: bool = e.from_block == from_node && e.from_block < block_count && e.to_block < block_count && e.from_block < reachable.length
+            let active: bool8 = e.from_block == from_node && e.from_block < block_count && e.to_block < block_count && e.from_block < reachable.length
                 && e.to_block < reachable.length && !e.must_unmask && !e.consumed_wake_edge && reachable[e.from_block] && reachable[e.to_block];
             match active {
                 true -> edge_idx,
@@ -261,7 +261,7 @@ machine find_next_masked_edge(
 
 machine masked_dfs_loop(
     block_count: u64,
-    reachable: @[bool],
+    reachable: @[bool8],
     edges: @[MaskedCfgEdgeRow],
     color: @mutable [u64],
     stack_node: @mutable [u64],
@@ -269,7 +269,7 @@ machine masked_dfs_loop(
     stack_len: u64,
     white_count: u64,
     stack_rem: u64
-) -> bool
+) -> bool8
     requires stack_node.length == stack_edge.length
         && stack_len <= stack_node.length
         && edges.length <= 1000000u64
@@ -363,13 +363,13 @@ machine masked_dfs_loop(
 
 machine masked_roots_loop(
     block_count: u64,
-    reachable: @[bool],
+    reachable: @[bool8],
     edges: @[MaskedCfgEdgeRow],
     color: @mutable [u64],
     stack_node: @mutable [u64],
     stack_edge: @mutable [u64],
     start: u64
-) -> bool
+) -> bool8
     requires start <= block_count && stack_node.length == stack_edge.length && block_count <= 1000000u64 && edges.length <= 1000000u64
     terminates by block_count - start {
     match start < block_count {
@@ -396,12 +396,12 @@ machine masked_roots_loop(
 
 public machine masked_subgraph_is_acyclic(
     block_count: u64,
-    reachable: @[bool],
+    reachable: @[bool8],
     edges: @[MaskedCfgEdgeRow],
     color: @mutable [u64],
     stack_node: @mutable [u64],
     stack_edge: @mutable [u64]
-) -> bool
+) -> bool8
     requires stack_node.length == stack_edge.length {
     match block_count == 0u64 || edges.length == 0u64 {
         true -> true,
@@ -425,10 +425,10 @@ machine unproved(
 
 machine nodes_conflict(
     node_count: u64,
-    conflicts_flat: @[bool],
+    conflicts_flat: @[bool8],
     a: u64,
     b: u64
-) -> bool {
+) -> bool8 {
     match a == b {
         true -> true,
         false ->
@@ -452,7 +452,7 @@ machine nodes_conflict(
 
 machine check_self_conflicts_loop(
     node_count: u64,
-    conflicts_flat: @[bool],
+    conflicts_flat: @[bool8],
     edges: @[LockOrderEdgeRow],
     idx: u64
 ) -> SyncFailure
@@ -479,7 +479,7 @@ machine check_self_conflicts_loop(
 }
 
 data LockTargetStep [copy] {
-    found: bool;
+    found: bool8;
     target_node: u64;
     next_edge: u64;
     next_alias: u64;
@@ -489,7 +489,7 @@ data LockTargetStep [copy] {
 
 machine find_lock_target_loop(
     node_count: u64,
-    conflicts_flat: @[bool],
+    conflicts_flat: @[bool8],
     edges: @[LockOrderEdgeRow],
     from_node: u64,
     edge_idx: u64,
@@ -544,7 +544,7 @@ machine find_lock_target_loop(
 
 machine lock_dfs_loop(
     node_count: u64,
-    conflicts_flat: @[bool],
+    conflicts_flat: @[bool8],
     edges: @[LockOrderEdgeRow],
     color: @mutable [u64],
     stack_node: @mutable [u64],
@@ -669,7 +669,7 @@ machine lock_dfs_loop(
 
 machine lock_roots_loop(
     node_count: u64,
-    conflicts_flat: @[bool],
+    conflicts_flat: @[bool8],
     edges: @[LockOrderEdgeRow],
     color: @mutable [u64],
     stack_node: @mutable [u64],
@@ -720,7 +720,7 @@ machine lock_roots_loop(
 
 public machine check_lock_order_acyclic(
     node_count: u64,
-    conflicts_flat: @[bool],
+    conflicts_flat: @[bool8],
     edges: @[LockOrderEdgeRow],
     color: @mutable [u64],
     stack_node: @mutable [u64],
@@ -753,7 +753,7 @@ public machine check_lock_order_acyclic(
 machine write_discharges_wait(
     w: MustWriteRow,
     wait: WaitObligationRow
-) -> bool {
+) -> bool8 {
     wait.exact_path && w.exact_path && wait.resource_id == w.resource_id && write_effect_implies(w.effect, wait.predicate)
 }
 
@@ -762,7 +762,7 @@ machine any_write_discharges_range(
     idx: u64,
     end: u64,
     wait: WaitObligationRow
-) -> bool
+) -> bool8
     requires idx <= end && end <= writes.length
     terminates by end - idx {
     match idx < end {
@@ -779,10 +779,10 @@ machine wait_is_discharged(
     initial_writes: @[MustWriteRow],
     participants: @[WaitParticipantRow],
     participant_writes: @[MustWriteRow],
-    unblocked: @[bool],
+    unblocked: @[bool8],
     p_idx: u64,
     wait: WaitObligationRow
-) -> bool
+) -> bool8
     requires p_idx <= participants.length
     terminates by participants.length - p_idx {
     match p_idx == 0u64 && any_write_discharges_range(initial_writes, 0u64, initial_writes.length, wait) {
@@ -795,7 +795,7 @@ machine wait_is_discharged(
                         false -> wait_is_discharged(initial_writes, participants, participant_writes, unblocked, p_idx + 1u64, wait),
                         true -> {
                             let part: WaitParticipantRow = participants[p_idx];
-                            let hit: bool = match part.write_start <= participant_writes.length && part.write_len <= participant_writes.length - part.write_start {
+                            let hit: bool8 = match part.write_start <= participant_writes.length && part.write_len <= participant_writes.length - part.write_start {
                                 true -> any_write_discharges_range(participant_writes, part.write_start, part.write_start + part.write_len, wait),
                                 false -> false
                             };
@@ -814,10 +814,10 @@ machine all_waits_discharged_loop(
     participants: @[WaitParticipantRow],
     waits: @[WaitObligationRow],
     participant_writes: @[MustWriteRow],
-    unblocked: @[bool],
+    unblocked: @[bool8],
     w_idx: u64,
     w_end: u64
-) -> bool
+) -> bool8
     requires w_idx <= w_end && w_end <= waits.length
     terminates by w_end - w_idx {
     match w_idx < w_end {
@@ -835,10 +835,10 @@ machine wait_discharge_pass_loop(
     participants: @[WaitParticipantRow],
     waits: @[WaitObligationRow],
     participant_writes: @[MustWriteRow],
-    unblocked: @mutable [bool],
+    unblocked: @mutable [bool8],
     idx: u64,
-    progressed: bool
-) -> bool
+    progressed: bool8
+) -> bool8
     requires idx <= participants.length
     terminates by participants.length - idx {
     match idx < participants.length {
@@ -851,7 +851,7 @@ machine wait_discharge_pass_loop(
                     match unblocked[idx] || p.may_diverge || p.may_crash || p.has_unknown_call {
                         true -> wait_discharge_pass_loop(initial_writes, participants, waits, participant_writes, unblocked, idx + 1u64, progressed),
                         false -> {
-                            let ok: bool = match p.wait_start <= waits.length && p.wait_len <= waits.length - p.wait_start {
+                            let ok: bool8 = match p.wait_start <= waits.length && p.wait_len <= waits.length - p.wait_start {
                                 true ->
                                     all_waits_discharged_loop(
                                         initial_writes,
@@ -879,7 +879,7 @@ machine wait_discharge_pass_loop(
 }
 
 machine count_false_bool_loop(
-    buf: @[bool],
+    buf: @[bool8],
     idx: u64,
     acc: u64
 ) -> u64
@@ -902,7 +902,7 @@ machine wait_discharge_fixpoint_loop(
     participants: @[WaitParticipantRow],
     waits: @[WaitObligationRow],
     participant_writes: @[MustWriteRow],
-    unblocked: @mutable [bool],
+    unblocked: @mutable [bool8],
     remaining_blocked: u64
 )
     terminates by remaining_blocked {
@@ -923,7 +923,7 @@ machine find_unsatisfied_wait_range(
     participants: @[WaitParticipantRow],
     waits: @[WaitObligationRow],
     participant_writes: @[MustWriteRow],
-    unblocked: @[bool],
+    unblocked: @[bool8],
     w_idx: u64,
     w_end: u64
 ) -> SyncFailure
@@ -950,7 +950,7 @@ machine verify_all_waits_loop(
     participants: @[WaitParticipantRow],
     waits: @[WaitObligationRow],
     participant_writes: @[MustWriteRow],
-    unblocked: @[bool],
+    unblocked: @[bool8],
     p_idx: u64
 ) -> SyncFailure
     requires p_idx <= participants.length
@@ -989,7 +989,7 @@ public machine check_wait_discharge(
     participants: @[WaitParticipantRow],
     waits: @[WaitObligationRow],
     participant_writes: @[MustWriteRow],
-    unblocked: @mutable [bool]
+    unblocked: @mutable [bool8]
 ) -> SyncFailure {
     clear_bool_loop(unblocked, 0u64);
     let initial_blocked: u64 = count_false_bool_loop(@unblocked[..], 0u64, 0u64);
@@ -1001,7 +1001,7 @@ public machine check_wait_discharge(
 
 machine init_signals_loop(
     initial_signals: @[u64],
-    enabled: @mutable [bool],
+    enabled: @mutable [bool8],
     idx: u64
 )
     requires idx <= initial_signals.length
@@ -1039,10 +1039,10 @@ machine load_pool_capacities(
 
 machine any_alt_signal_enabled(
     alt_signals: @[u64],
-    enabled: @[bool],
+    enabled: @[bool8],
     idx: u64,
     end: u64
-) -> bool
+) -> bool8
     requires idx <= end && end <= alt_signals.length
     terminates by end - idx {
     match idx < end {
@@ -1059,7 +1059,7 @@ machine any_alt_signal_enabled(
 
 machine enable_mask(
     mask: u64,
-    enabled: @mutable [bool],
+    enabled: @mutable [bool8],
     bit: u64
 )
     requires bit <= 64u64
@@ -1080,9 +1080,9 @@ machine enable_mask(
 
 machine mask_ready(
     mask: u64,
-    enabled: @[bool],
+    enabled: @[bool8],
     bit: u64
-) -> bool
+) -> bool8
     requires bit <= 64u64
     terminates by 64u64 - bit {
     match bit < 64u64 && bit < enabled.length && mask != 0u64 {
@@ -1100,7 +1100,7 @@ machine advance_participant_loop(
     alt_signals: @[u64],
     protocol: ParticipantProtocolRow,
     position: u64,
-    enabled: @mutable [bool],
+    enabled: @mutable [bool8],
     available: @mutable [u64]
 ) -> u64
     requires position <= protocol.step_len
@@ -1110,7 +1110,7 @@ machine advance_participant_loop(
         true -> {
             let step: ProtocolStepRow = steps[protocol.step_start + position];
             let target: u64 = step.target_id;
-            let advanced: bool = match {
+            let advanced: bool8 = match {
                 step.kind == STEP_ENABLE_SIGNAL -> {
                     match target < enabled.length {
                         true -> {
@@ -1161,7 +1161,7 @@ machine protocol_pass_loop(
     steps: @[ProtocolStepRow],
     alt_signals: @[u64],
     positions: @mutable [u64],
-    enabled: @mutable [bool],
+    enabled: @mutable [bool8],
     available: @mutable [u64],
     participant: u64,
     remaining: u64
@@ -1206,10 +1206,10 @@ machine protocol_fixpoint_loop(
     steps: @[ProtocolStepRow],
     alt_signals: @[u64],
     positions: @mutable [u64],
-    enabled: @mutable [bool],
+    enabled: @mutable [bool8],
     available: @mutable [u64],
     remaining_steps: u64
-) -> bool
+) -> bool8
     terminates by remaining_steps {
     let remaining: u64 = protocol_pass_loop(participants, steps, alt_signals, positions, enabled, available, 0, 0);
     match remaining > 0 && remaining < remaining_steps {
@@ -1255,7 +1255,7 @@ machine classify_stuck_loop(
             false -> failure,
             true -> {
                 let step: ProtocolStepRow = steps[start + position];
-                let alternative: bool = step.kind == STEP_WAIT_ALTERNATIVE || step.kind == STEP_WAIT_MASK;
+                let alternative: bool8 = step.kind == STEP_WAIT_ALTERNATIVE || step.kind == STEP_WAIT_MASK;
                 let cause: u64 = match {
                     step.kind == STEP_ACQUIRE_CAPACITY || (alternative && step.has_timeout_pool) -> CAUSE_CAPACITY_EXHAUSTED,
                     step.kind == STEP_WAIT_SIGNAL || alternative -> CAUSE_CIRCULAR_COMPLETION,
@@ -1290,9 +1290,9 @@ machine released_balance(
 
 machine signal_ready(
     st: ProtocolStepRow,
-    enabled: @[bool],
+    enabled: @[bool8],
     alt: @[u64]
-) -> bool {
+) -> bool8 {
     match st.kind == STEP_WAIT_SIGNAL {
         true -> st.target_id < enabled.length && enabled[st.target_id],
         false ->
@@ -1341,7 +1341,7 @@ machine may_publish(
     request: Request,
     signal: u64,
     publications: @mutable PossiblePublications
-) -> bool {
+) -> bool8 {
     let page: u64 = (signal >> 6) + 1;
     match publications.page != page {
         true -> {
@@ -1396,7 +1396,7 @@ machine may_publish(
 machine peak_hold(
     parts: @[ParticipantProtocolRow],
     steps: @[ProtocolStepRow],
-    enabled: @[bool],
+    enabled: @[bool8],
     alternatives: @[u64],
     proved: @[u64],
     publications: @mutable PossiblePublications,
@@ -1416,13 +1416,13 @@ machine peak_hold(
         false -> high,
         true -> {
             let step: ProtocolStepRow = steps[protocol.step_start + position];
-            let acquire: bool = step.kind == STEP_ACQUIRE_CAPACITY && step.permits != 0u64;
-            let waits: bool = (step.kind == STEP_WAIT_SIGNAL || step.kind == STEP_WAIT_ALTERNATIVE || step.kind == STEP_WAIT_MASK) && !signal_ready(
+            let acquire: bool8 = step.kind == STEP_ACQUIRE_CAPACITY && step.permits != 0u64;
+            let waits: bool8 = (step.kind == STEP_WAIT_SIGNAL || step.kind == STEP_WAIT_ALTERNATIVE || step.kind == STEP_WAIT_MASK) && !signal_ready(
                 step,
                 enabled,
                 alternatives
             );
-            let parked: bool = (acquire && !(step.target_id < proved.length && proved[step.target_id] != 0u64)) || (waits && !((step.kind == STEP_WAIT_ALTERNATIVE
+            let parked: bool8 = (acquire && !(step.target_id < proved.length && proved[step.target_id] != 0u64)) || (waits && !((step.kind == STEP_WAIT_ALTERNATIVE
                 || step.kind == STEP_WAIT_MASK) && step.has_timeout_pool && step.timeout_pool_id < proved.length && proved[step.timeout_pool_id] != 0u64))
                 || step.kind == STEP_OPAQUE_UNKNOWN;
             let next_peak: u64 = match parked {
@@ -1451,14 +1451,14 @@ machine peak_hold(
 machine fits_peers(
     parts: @[ParticipantProtocolRow],
     steps: @[ProtocolStepRow],
-    enabled: @[bool],
+    enabled: @[bool8],
     alternatives: @[u64],
     proved: @[u64],
     publications: @mutable PossiblePublications,
     request: Request,
     participant: u64,
     spare: u64
-) -> bool
+) -> bool8
     requires participant <= parts.length
     terminates by parts.length - participant {
     match participant < parts.length {
@@ -1479,7 +1479,7 @@ machine fits_peers(
 machine check_requests(
     parts: @[ParticipantProtocolRow],
     steps: @[ProtocolStepRow],
-    enabled: @[bool],
+    enabled: @[bool8],
     alternatives: @[u64],
     proved: @[u64],
     pool: u64,
@@ -1496,8 +1496,8 @@ machine check_requests(
         false -> failure_ok(),
         true -> {
             let step: ProtocolStepRow = steps[protocol.step_start + position];
-            let acquire: bool = step.kind == STEP_ACQUIRE_CAPACITY && step.target_id == pool;
-            let timeout: bool = (step.kind == STEP_WAIT_ALTERNATIVE || step.kind == STEP_WAIT_MASK) && step.has_timeout_pool && step.timeout_pool_id == pool
+            let acquire: bool8 = step.kind == STEP_ACQUIRE_CAPACITY && step.target_id == pool;
+            let timeout: bool8 = (step.kind == STEP_WAIT_ALTERNATIVE || step.kind == STEP_WAIT_MASK) && step.has_timeout_pool && step.timeout_pool_id == pool
                 && !signal_ready(step, enabled, alternatives);
             let need: u64 = match acquire {
                 true -> step.permits,
@@ -1544,7 +1544,7 @@ machine check_requests(
 machine check_pool(
     parts: @[ParticipantProtocolRow],
     steps: @[ProtocolStepRow],
-    enabled: @[bool],
+    enabled: @[bool8],
     alternatives: @[u64],
     proved: @[u64],
     pool: u64,
@@ -1580,14 +1580,14 @@ machine check_pool(
 }
 
 data PoolPass [copy] {
-    changed: bool;
+    changed: bool8;
     failure: SyncFailure;
 }
 
 machine prove_pools(
     participants: @[ParticipantProtocolRow],
     steps: @[ProtocolStepRow],
-    enabled: @[bool],
+    enabled: @[bool8],
     alternatives: @[u64],
     capacities: @[u64],
     proved: @mutable [u64],
@@ -1622,7 +1622,7 @@ machine valid_protocol(
     participants: @[ParticipantProtocolRow],
     steps: @[ProtocolStepRow],
     index: u64
-) -> bool
+) -> bool8
     requires index <= participants.length
     terminates by participants.length - index {
     match index < participants.length {
@@ -1640,7 +1640,7 @@ machine valid_protocol(
 machine check_capacity_interleaving(
     participants: @[ParticipantProtocolRow],
     steps: @[ProtocolStepRow],
-    enabled: @[bool],
+    enabled: @[bool8],
     alternatives: @[u64],
     capacities: @[u64],
     proved: @mutable [u64]
@@ -1653,7 +1653,7 @@ machine check_capacity_interleaving(
     machine rounds(
         participants: @[ParticipantProtocolRow],
         steps: @[ProtocolStepRow],
-        enabled: @[bool],
+        enabled: @[bool8],
         alternatives: @[u64],
         capacities: @[u64],
         proved: @mutable [u64],
@@ -1685,7 +1685,7 @@ public machine check_protocol_composition(
     steps: @[ProtocolStepRow],
     alt_signals: @[u64],
     pc: @mutable [u64],
-    enabled: @mutable [bool],
+    enabled: @mutable [bool8],
     available: @mutable [u64]
 ) -> SyncFailure {
     clear_u64_loop(pc, 0u64);
@@ -1713,7 +1713,7 @@ public machine check_protocol_composition(
         },
         false -> {}
     };
-    let complete: bool = match pool_caps.length <= available.length {
+    let complete: bool8 = match pool_caps.length <= available.length {
         true -> protocol_fixpoint_loop(participants, steps, alt_signals, pc, enabled, @mutable available[0..pool_caps.length], initial_steps),
         false -> false
     };
@@ -1915,7 +1915,7 @@ public machine check_lock_order_acyclic_csr(
     machine ordered(
         offsets: @[u64],
         n: u64
-    ) -> bool
+    ) -> bool8
         requires n < offsets.length
         terminates by n {
         match n > 0u64 {
@@ -1949,7 +1949,7 @@ public data EnabledSignalBitset {
     low_mask: u64;
     extra_words: [u64; 8];
     sparse_slots: [u64; 32];
-    sparse_occupied: [bool; 32];
+    sparse_occupied: [bool8; 32];
     sparse_count: u64;
 }
 
@@ -1977,11 +1977,11 @@ machine enabled_signal_sparse_next_slot(
 
 machine enabled_signal_sparse_contains_slices_loop(
     sparse_slots: @[u64],
-    sparse_occupied: @[bool],
+    sparse_occupied: @[bool8],
     signal_id: u64,
     slot_index: u64,
     steps_remaining: u64
-) -> bool
+) -> bool8
     requires sparse_slots.length > 0u64 && sparse_occupied.length == sparse_slots.length && slot_index < sparse_slots.length
     terminates by steps_remaining {
     match steps_remaining == 0u64 {
@@ -2008,11 +2008,11 @@ machine enabled_signal_sparse_contains_slices_loop(
 machine enabled_signal_sparse_insert_slices_loop(
     meta: @mutable EnabledSignalSliceMeta,
     sparse_slots: @mutable [u64],
-    sparse_occupied: @mutable [bool],
+    sparse_occupied: @mutable [bool8],
     signal_id: u64,
     slot_index: u64,
     steps_remaining: u64
-) -> bool
+) -> bool8
     requires sparse_slots.length > 0u64 && sparse_occupied.length == sparse_slots.length && slot_index < sparse_slots.length
     terminates by steps_remaining {
     match steps_remaining == 0u64 {
@@ -2046,9 +2046,9 @@ public machine enabled_signals_contains_slices(
     meta: @EnabledSignalSliceMeta,
     extra_words: @[u64],
     sparse_slots: @[u64],
-    sparse_occupied: @[bool],
+    sparse_occupied: @[bool8],
     signal_id: u64
-) -> bool {
+) -> bool8 {
     match sparse_slots.length == sparse_occupied.length {
         false -> false,
         true ->
@@ -2079,9 +2079,9 @@ public machine enabled_signals_insert_slices(
     meta: @mutable EnabledSignalSliceMeta,
     extra_words: @mutable [u64],
     sparse_slots: @mutable [u64],
-    sparse_occupied: @mutable [bool],
+    sparse_occupied: @mutable [bool8],
     signal_id: u64
-) -> bool {
+) -> bool8 {
     match sparse_slots.length == sparse_occupied.length {
         false -> false,
         true ->
@@ -2115,7 +2115,7 @@ public machine enabled_signals_insert_slices(
 public machine enabled_signals_contains(
     signals: @EnabledSignalBitset,
     signal_id: u64
-) -> bool {
+) -> bool8 {
     let meta: EnabledSignalSliceMeta = EnabledSignalSliceMeta {
         low_mask: signals.low_mask,
         sparse_count: signals.sparse_count
@@ -2126,12 +2126,12 @@ public machine enabled_signals_contains(
 public machine enabled_signals_insert(
     signals: @mutable EnabledSignalBitset,
     signal_id: u64
-) -> bool {
+) -> bool8 {
     mutable meta: EnabledSignalSliceMeta = EnabledSignalSliceMeta {
         low_mask: signals.low_mask,
         sparse_count: signals.sparse_count
     };
-    let inserted: bool = enabled_signals_insert_slices(
+    let inserted: bool8 = enabled_signals_insert_slices(
         @mutable meta,
         @mutable signals.extra_words[..],
         @mutable signals.sparse_slots[..],

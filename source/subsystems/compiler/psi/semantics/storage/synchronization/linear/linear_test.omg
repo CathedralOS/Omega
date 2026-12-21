@@ -10,7 +10,7 @@ public trait LinearSyncTests {
 }
 
 machine require_true(
-    condition: bool
+    condition: bool8
 )
     crashes? Trap {
     transition condition {
@@ -37,7 +37,7 @@ machine make_token(
     point: u64,
     kind: u64,
     held_root: u64,
-    internal_wait: bool,
+    internal_wait: bool8,
     target_root: u64
 ) -> |tw|::LiveToken {
     |tw|::LiveToken {

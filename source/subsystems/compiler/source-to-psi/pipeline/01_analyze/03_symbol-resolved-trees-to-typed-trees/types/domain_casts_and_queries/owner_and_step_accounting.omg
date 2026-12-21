@@ -46,7 +46,7 @@ public data CastStepSummary [copy] {
 machine is_strictly_sorted_init_map(
     init_map: @[InitializerOwnerMap],
     cursor: u64
-) -> bool
+) -> bool8
     requires cursor >= 1u64
     requires cursor <= init_map.length
     terminates by init_map.length - cursor {
@@ -116,7 +116,7 @@ machine remap_initializer_owner(
 machine remap_initializer_owner_mode(
     init_map: @[InitializerOwnerMap],
     symbol: u32,
-    sorted: bool
+    sorted: bool8
 ) -> u32 {
     match sorted {
         true -> binary_search_init_map(init_map, 0u64, init_map.length, symbol),
@@ -127,9 +127,9 @@ machine remap_initializer_owner_mode(
 machine resolve_owner_loop(
     raw_owners: @[u32],
     init_map: @[InitializerOwnerMap],
-    init_map_sorted: bool,
+    init_map_sorted: bool8,
     cursor: u64,
-    has_owner: bool,
+    has_owner: bool8,
     current_owner: u32
 ) -> CastOwnerResolution
     requires cursor <= raw_owners.length
@@ -171,7 +171,7 @@ public machine resolve_unique_cast_owner(
     raw_owners: @[u32],
     init_map: @[InitializerOwnerMap]
 ) -> CastOwnerResolution {
-    let init_map_sorted: bool = match init_map.length > 16u64 {
+    let init_map_sorted: bool8 = match init_map.length > 16u64 {
         true -> is_strictly_sorted_init_map(init_map, 1u64),
         false -> false
     };
@@ -181,7 +181,7 @@ public machine resolve_unique_cast_owner(
 machine scan_non_exact_constraints(
     constraint_kinds: @[u8],
     cursor: u64
-) -> bool
+) -> bool8
     requires cursor <= constraint_kinds.length
     terminates by constraint_kinds.length - cursor {
     transition cursor == constraint_kinds.length {
@@ -199,7 +199,7 @@ machine scan_non_exact_constraints(
 // formatting error strings.
 public machine has_non_exact_carried_domain(
     constraint_kinds: @[u8]
-) -> bool {
+) -> bool8 {
     scan_non_exact_constraints(constraint_kinds, 0u64)
 }
 
@@ -287,18 +287,18 @@ public machine plan_domain_cast_step_types(
 }
 
 public data CastRunFastPaths [copy] {
-    has_add: bool;
-    has_remove: bool;
-    needs_ancestor_check: bool;
-    needs_initial_atoms: bool;
-    needs_added_domains_scan: bool;
+    has_add: bool8;
+    has_remove: bool8;
+    needs_ancestor_check: bool8;
+    needs_initial_atoms: bool8;
+    needs_added_domains_scan: bool8;
 }
 
 machine scan_run_entry_kinds(
     entry_kinds: @[u8],
     cursor: u64,
-    has_add: bool,
-    has_remove: bool
+    has_add: bool8,
+    has_remove: bool8
 ) -> CastRunFastPaths
     requires cursor <= entry_kinds.length
     terminates by entry_kinds.length - cursor {
@@ -313,8 +313,8 @@ machine scan_run_entry_kinds(
             },
         false -> {
             let kind: u8 = entry_kinds[cursor];
-            let next_add: bool = has_add || kind == STEP_KIND_ADD;
-            let next_remove: bool = has_remove || kind == STEP_KIND_REMOVE;
+            let next_add: bool8 = has_add || kind == STEP_KIND_ADD;
+            let next_remove: bool8 = has_remove || kind == STEP_KIND_REMOVE;
             transition next_add && next_remove {
                 true ->
                     CastRunFastPaths {
@@ -345,14 +345,14 @@ public machine plan_cast_run_fast_paths(
 public machine step_needs_before_view_wrap(
     position: u64,
     entry_kind: u8
-) -> bool {
+) -> bool8 {
     position == 0u64 || entry_kind == STEP_KIND_ADD
 }
 
 // Mirrors `domain_label`: only names containing `::` can strip a carrier prefix.
 public machine domain_label_may_strip_carrier_prefix(
-    has_double_colon: bool
-) -> bool {
+    has_double_colon: bool8
+) -> bool8 {
     has_double_colon
 }
 
@@ -367,10 +367,10 @@ public const SLICE_CAST_GEOMETRY_CHANGED: u8 = 3u8;
 // carrier-generic scalar domains (`domain<T> T::Metres`) apply to any concrete
 // scalar carrier; concrete-target domains require matching scalar type IDs.
 public machine domain_target_matches_scalar(
-    target_is_generic_carrier: bool,
+    target_is_generic_carrier: bool8,
     target_scalar_type_id: u64,
     value_scalar_type_id: u64
-) -> bool
+) -> bool8
     reaches none {
     target_is_generic_carrier || (target_scalar_type_id != 0u64 && target_scalar_type_id == value_scalar_type_id)
 }
@@ -379,9 +379,9 @@ public machine domain_target_matches_scalar(
 // forward explicit plain scalar expected types through `CastForm::Entry` casts
 // so untyped integer literals avoid falling back to `UNTYPED_INT`.
 public machine should_forward_plain_scalar_expected_type(
-    is_entry_cast: bool,
-    expected_is_plain_scalar: bool
-) -> bool
+    is_entry_cast: bool8,
+    expected_is_plain_scalar: bool8
+) -> bool8
     reaches none {
     is_entry_cast && expected_is_plain_scalar
 }
@@ -390,9 +390,9 @@ public machine should_forward_plain_scalar_expected_type(
 // admits slice-element domain casts only when no cleanup domain is removed and
 // element geometry stays unchanged (`borrowed_referent_presentation == Unchanged`).
 public machine validate_slice_element_domain_cast(
-    is_slice_element_cast: bool,
-    removes_cleanup_domain: bool,
-    element_geometry_unchanged: bool
+    is_slice_element_cast: bool8,
+    removes_cleanup_domain: bool8,
+    element_geometry_unchanged: bool8
 ) -> u8
     reaches none {
     match {
@@ -408,9 +408,9 @@ public machine validate_slice_element_domain_cast(
 // result is already a `StorageShape::Reference` descriptor down to a
 // non-reference target type.
 public machine should_preserve_reference_descriptor_in_coercion(
-    expr_is_cast_or_borrow: bool,
-    result_is_reference_descriptor: bool
-) -> bool
+    expr_is_cast_or_borrow: bool8,
+    result_is_reference_descriptor: bool8
+) -> bool8
     reaches none {
     expr_is_cast_or_borrow && result_is_reference_descriptor
 }
@@ -418,10 +418,10 @@ public machine should_preserve_reference_descriptor_in_coercion(
 // --- #24349 Arithmetic policies on scalar element records in arrays and slices ---
 
 public data SplitElementQualification [copy] {
-    keep_policy_on_primitive_scalar: bool;
-    move_domains_to_collection_view: bool;
-    merged_has_policy: bool;
-    merged_has_domains: bool;
+    keep_policy_on_primitive_scalar: bool8;
+    move_domains_to_collection_view: bool8;
+    merged_has_policy: bool8;
+    merged_has_domains: bool8;
 }
 
 // Mirrors `#24349`:
@@ -429,8 +429,8 @@ public data SplitElementQualification [copy] {
 // element record while placing only nominal/predicated domains on `ElementView`
 // / `FixedArray`, and merges both back when reconstructing the element `ValueType`.
 public machine split_and_merge_scalar_element_qualification(
-    has_arithmetic_policy: bool,
-    has_nominal_or_predicated_domains: bool
+    has_arithmetic_policy: bool8,
+    has_nominal_or_predicated_domains: bool8
 ) -> SplitElementQualification
     reaches none {
     SplitElementQualification {

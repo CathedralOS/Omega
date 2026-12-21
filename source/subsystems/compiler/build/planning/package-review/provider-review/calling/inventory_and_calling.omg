@@ -28,8 +28,8 @@ public data ServiceApplicationEntry [copy] {
 
 public data DeclaredServiceInventoryEntry [copy] {
     service_identity: u64;
-    has_application: bool;
-    owner_is_declared_slot: bool;
+    has_application: bool8;
+    owner_is_declared_slot: bool8;
 }
 
 public data KeyValuePair [copy] {
@@ -55,18 +55,17 @@ machine collect_unique_applications_step(
     requires entry_count <= cited_out.length
     requires cited_count <= entry_index
     ensures result <= entry_count
-    terminates by entry_count - entry_index
-{
+    terminates by entry_count - entry_index {
     match entry_index < entry_count {
         true -> {
             let current: ServiceApplicationEntry = sorted_entries[entry_index];
-            let matches_previous: bool = match entry_index > 0u64 {
+            let matches_previous: bool8 = match entry_index > 0u64 {
                 true -> {
                     sorted_entries[entry_index - 1u64].identity_hash == current.identity_hash
                 },
                 false -> false
             };
-            let matches_next: bool = match entry_index + 1u64 < entry_count {
+            let matches_next: bool8 = match entry_index + 1u64 < entry_count {
                 true -> {
                     sorted_entries[entry_index + 1u64].identity_hash == current.identity_hash
                 },
@@ -93,8 +92,7 @@ public machine collect_unique_cited_service_applications(
 ) -> u64
     requires entry_count <= sorted_entries.length
     requires entry_count <= cited_out.length
-    ensures result <= entry_count
-{
+    ensures result <= entry_count {
     collect_unique_applications_step(sorted_entries, entry_count, 0u64, cited_out, 0u64)
 }
 
@@ -103,11 +101,10 @@ machine binary_search_u64(
     low_index: u64,
     high_index: u64,
     target_value: u64
-) -> bool
+) -> bool8
     requires high_index <= sorted_values.length
     requires low_index <= high_index
-    terminates by high_index - low_index
-{
+    terminates by high_index - low_index {
     match low_index == high_index {
         true -> false,
         false -> {
@@ -139,9 +136,8 @@ machine contains_sorted_u64_fast(
     sorted_values: @[u64],
     count: u64,
     target_value: u64
-) -> bool
-    requires count <= sorted_values.length
-{
+) -> bool8
+    requires count <= sorted_values.length {
     match count == 0u64 {
         true -> false,
         false -> {
@@ -182,18 +178,17 @@ machine validate_service_inventory_step(
     provider_service_count: u64,
     sorted_cited_services: @[u64],
     cited_service_count: u64
-) -> bool
+) -> bool8
     requires declared_count <= declared_services.length
     requires declared_index <= declared_count
     requires provider_service_count <= sorted_provider_services.length
     requires cited_service_count <= sorted_cited_services.length
-    terminates by declared_count - declared_index
-{
+    terminates by declared_count - declared_index {
     match declared_index < declared_count {
         true -> {
             let entry: DeclaredServiceInventoryEntry = declared_services[declared_index];
-            let declared_slot: bool = !entry.has_application && entry.owner_is_declared_slot;
-            let accounted: bool = declared_slot || contains_sorted_u64_fast(sorted_provider_services, provider_service_count, entry.service_identity)
+            let declared_slot: bool8 = !entry.has_application && entry.owner_is_declared_slot;
+            let accounted: bool8 = declared_slot || contains_sorted_u64_fast(sorted_provider_services, provider_service_count, entry.service_identity)
                 || contains_sorted_u64_fast(sorted_cited_services, cited_service_count, entry.service_identity);
             match accounted {
                 true ->
@@ -220,11 +215,10 @@ public machine validate_service_inventory(
     provider_service_count: u64,
     sorted_cited_services: @[u64],
     cited_service_count: u64
-) -> bool
+) -> bool8
     requires declared_count <= declared_services.length
     requires provider_service_count <= sorted_provider_services.length
-    requires cited_service_count <= sorted_cited_services.length
-{
+    requires cited_service_count <= sorted_cited_services.length {
     validate_service_inventory_step(
         declared_services,
         declared_count,
@@ -246,12 +240,11 @@ machine keep_last_sorted_pairs_step(
     requires read_index <= pair_count
     requires write_index <= read_index
     ensures result <= pair_count
-    terminates by pair_count - read_index
-{
+    terminates by pair_count - read_index {
     match read_index < pair_count {
         true -> {
             let current: KeyValuePair = pairs[read_index];
-            let is_last_of_key: bool = match read_index + 1u64 < pair_count {
+            let is_last_of_key: bool8 = match read_index + 1u64 < pair_count {
                 true -> {
                     current.key != pairs[read_index + 1u64].key
                 },
@@ -275,8 +268,7 @@ public machine compact_sorted_pairs_keep_last(
     pair_count: u64
 ) -> u64
     requires pair_count <= pairs.length
-    ensures result <= pair_count
-{
+    ensures result <= pair_count {
     keep_last_sorted_pairs_step(pairs, pair_count, 0u64, 0u64)
 }
 
@@ -295,8 +287,7 @@ machine push_record_fields_to_stack(
     requires field_offset <= field_limit
     requires stack_depth <= work_stack.length
     ensures result <= work_stack.length
-    terminates by field_limit - field_offset
-{
+    terminates by field_limit - field_offset {
     match field_offset < field_limit && stack_depth < work_stack.length {
         true -> {
             work_stack[stack_depth] = record_field_shapes[first_field + field_offset];
@@ -307,7 +298,7 @@ machine push_record_fields_to_stack(
 }
 
 public data OpaqueOccurrenceCountResult [copy] {
-    ok: bool;
+    ok: bool8;
     count: u64;
 }
 
@@ -326,8 +317,7 @@ machine count_opaque_occurrences_step(
     requires record_field_count <= record_field_shapes.length
     requires stack_depth <= work_stack.length
     requires occurrence_count <= 1048576u64
-    terminates by remaining_steps
-{
+    terminates by remaining_steps {
     match stack_depth == 0u64 {
         true -> OpaqueOccurrenceCountResult { ok: true, count: occurrence_count },
         false ->
@@ -436,8 +426,7 @@ public machine count_opaque_shape_occurrences(
 ) -> OpaqueOccurrenceCountResult
     requires shape_count <= shapes.length
     requires record_field_count <= record_field_shapes.length
-    requires work_stack.length > 0u64
-{
+    requires work_stack.length > 0u64 {
     work_stack[0u64] = root_shape;
     count_opaque_occurrences_step(shapes, shape_count, record_field_shapes, record_field_count, target_shape, work_stack, 1u64, maximum_steps, 0u64)
 }
@@ -448,18 +437,18 @@ public machine count_opaque_shape_occurrences(
 // unapplied public generic services, or unselected sources.
 public machine validate_reviewed_service_declaration(
     parent_count: u32,
-    has_owner_symbol: bool,
-    unique_trait_match: bool,
-    is_boundary: bool,
+    has_owner_symbol: bool8,
+    unique_trait_match: bool8,
+    is_boundary: bool8,
     lifetime_param_count: u32,
-    is_public: bool,
+    is_public: bool8,
     type_param_count: u32,
-    source_is_selected: bool
+    source_is_selected: bool8
 ) -> u8 {
     match parent_count != 0u32 {
         true -> PROVIDER_PLAN_ERR_SERVICE_INHERITANCE,
         false -> {
-            let invalid_service: bool = !has_owner_symbol || !unique_trait_match || !is_boundary || lifetime_param_count != 0u32 || (is_public
+            let invalid_service: bool8 = !has_owner_symbol || !unique_trait_match || !is_boundary || lifetime_param_count != 0u32 || (is_public
                 && type_param_count != 0u32) || !source_is_selected;
             match invalid_service {
                 true -> PROVIDER_PLAN_ERR_INVALID_SERVICE,
@@ -474,23 +463,23 @@ public machine validate_reviewed_service_declaration(
 // trait & conformance items, no lifetimes/parents/generic conformances, matching
 // static conformance target, and selected sources.
 public machine validate_checked_adapter_provider_plan_header(
-    target_matches: bool,
+    target_matches: bool8,
     row_count: u64,
-    unique_active_selection: bool,
-    unique_trait_match: bool,
-    unique_conformance_match: bool,
-    trait_is_boundary: bool,
+    unique_active_selection: bool8,
+    unique_trait_match: bool8,
+    unique_conformance_match: bool8,
+    trait_is_boundary: bool8,
     trait_lifetime_param_count: u32,
     trait_parent_count: u32,
     conf_lifetime_param_count: u32,
     conf_type_param_count: u32,
     conf_trait_lifetime_arg_count: u32,
-    static_conformance_matches_selection: bool,
-    trait_source_selected: bool,
-    conf_has_alias: bool,
-    conf_source_selected: bool
+    static_conformance_matches_selection: bool8,
+    trait_source_selected: bool8,
+    conf_has_alias: bool8,
+    conf_source_selected: bool8
 ) -> u8 {
-    let invalid_header: bool = !target_matches || row_count == 0u64 || !unique_active_selection || !unique_trait_match || !unique_conformance_match
+    let invalid_header: bool8 = !target_matches || row_count == 0u64 || !unique_active_selection || !unique_trait_match || !unique_conformance_match
         || !trait_is_boundary || trait_lifetime_param_count != 0u32 || trait_parent_count != 0u32 || conf_lifetime_param_count != 0u32 || conf_type_param_count != 0u32
         || conf_trait_lifetime_arg_count != 0u32 || !static_conformance_matches_selection || !trait_source_selected || !conf_has_alias || !conf_source_selected;
     match invalid_header {
@@ -506,30 +495,30 @@ public machine validate_checked_adapter_provider_plan_header(
 // type, and fully reviewed authority service reaches.
 public machine validate_checked_adapter_provider_row(
     binding_kind: u8,
-    has_nonempty_machine_identity: bool,
-    has_surface_method: bool,
+    has_nonempty_machine_identity: bool8,
+    has_surface_method: bool8,
     sync_invocation_count: u32,
     termination_premise_count: u32,
     entry_claim_count: u32,
     result_claim_count: u32,
     domain_membership_count: u32,
-    unique_trait_signature: bool,
-    all_static_params_type_or_const: bool,
+    unique_trait_signature: bool8,
+    all_static_params_type_or_const: bool8,
     source_param_count: u64,
     surface_param_count: u64,
-    has_result: bool,
-    result_type_valid: bool,
-    all_reach_services_reviewed: bool
+    has_result: bool8,
+    result_type_valid: bool8,
+    all_reach_services_reviewed: bool8
 ) -> u8 {
     match binding_kind != PROVIDER_BINDING_CHECKED_ADAPTER {
         true -> PROVIDER_PLAN_ERR_NON_ADAPTER_BINDING,
         false -> {
-            let has_claims: bool = sync_invocation_count != 0u32 || termination_premise_count != 0u32 || entry_claim_count != 0u32 || result_claim_count != 0u32
+            let has_claims: bool8 = sync_invocation_count != 0u32 || termination_premise_count != 0u32 || entry_claim_count != 0u32 || result_claim_count != 0u32
                 || domain_membership_count != 0u32;
             match has_claims {
                 true -> PROVIDER_PLAN_ERR_METHOD_CLAIMS,
                 false -> {
-                    let invalid_row: bool = !has_nonempty_machine_identity || !has_surface_method || !unique_trait_signature || !all_static_params_type_or_const
+                    let invalid_row: bool8 = !has_nonempty_machine_identity || !has_surface_method || !unique_trait_signature || !all_static_params_type_or_const
                         || source_param_count != surface_param_count || (has_result && !result_type_valid) || !all_reach_services_reviewed;
                     match invalid_row {
                         true -> PROVIDER_PLAN_ERR_INVALID_ROW,

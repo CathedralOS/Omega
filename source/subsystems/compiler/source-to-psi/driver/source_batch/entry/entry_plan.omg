@@ -134,7 +134,7 @@ machine bind(
             let scope: u32 = |symbols|::insert_symbol_raw(table, |symbols|::KIND_MODULE, |symbols|::SYMBOL_NONE, 0, false, 0, 0, 0);
             let owner: u32 = table.active_module;
             table.active_module = scope;
-            let indexed: bool = index_imports(imported, page, policy_index, table, 0);
+            let indexed: bool8 = index_imports(imported, page, policy_index, table, 0);
             table.active_module = owner;
             transition {
                 name == 0 || scope <= |symbols|::ROOT_SYMBOL || !indexed -> missing,
@@ -149,7 +149,7 @@ machine bind(
                     table.file_alias_count = 1;
                     table.has_file_selection = true;
                     |types|::extend_typed_side_table(table, typed, first);
-                    let ready: bool = type_fields(records_page, vocabulary_id, row.generation, imported, page, scope, table, typed);
+                    let ready: bool8 = type_fields(records_page, vocabulary_id, row.generation, imported, page, scope, table, typed);
                     let next: u64 = table.symbol_count as u64;
                     let item: |parser|::Root = roots.items[conformance_index];
                     match item {
@@ -187,7 +187,7 @@ machine index_imports(
     policy: u64,
     table: @mutable |symbols|::ResolvedSyntaxSideTable,
     index: u64
-) -> bool
+) -> bool8
     requires index <= roots.count
     terminates by roots.count - index {
     transition {
@@ -240,7 +240,7 @@ machine type_fields(
     scope: u32,
     table: @mutable |symbols|::ResolvedSyntaxSideTable,
     typed: @mutable |typed|::TypedSyntaxSideTable
-) -> bool {
+) -> bool8 {
     let provider: |pages|::ActiveBinding = |pages|::current_binding(table);
     let imported: |bindings|::ResolvedPage = |bindings|::ResolvedPage { module_scope: scope, .. };
     mutable saved: |pages|::TypedPage;
@@ -249,7 +249,7 @@ machine type_fields(
     |pages|::load_binding(@imported, table);
     |pages|::load_page(@blank, typed);
     mutable record_symbols: [u32; |parser|::ROOT_ITEM_CAPACITY] = zero_value::<[u32; |parser|::ROOT_ITEM_CAPACITY]>();
-    let ready: bool = fields(source, roots, scope, table, typed, 0) && predicates(source, roots, table, typed, @mutable record_symbols[..], source_id, 0);
+    let ready: bool8 = fields(source, roots, scope, table, typed, 0) && predicates(source, roots, table, typed, @mutable record_symbols[..], source_id, 0);
     records_page.binding = |bindings|::ResolvedPage { module_scope: table.active_module, .. };
     |bindings|::save_binding(table, @mutable records_page.binding, roots.tables.expressions.count);
     records_page.binding.root_syms = record_symbols;
@@ -270,7 +270,7 @@ machine type_fields(
         table: @mutable |symbols|::ResolvedSyntaxSideTable,
         typed: @mutable |typed|::TypedSyntaxSideTable,
         index: u64
-    ) -> bool
+    ) -> bool8
         requires index <= roots.count
         terminates by roots.count - index {
         transition {
@@ -342,7 +342,7 @@ machine index_helpers(
     root_syms: @mutable [u32],
     table: @mutable |symbols|::ResolvedSyntaxSideTable,
     index: u64
-) -> bool
+) -> bool8
     requires index <= roots.count
     terminates by roots.count - index {
     transition {
@@ -595,7 +595,7 @@ public machine bind_shapes(
     typed: @mutable |typed|::TypedSyntaxSideTable,
     workspace: @mutable |candidates|::Workspace,
     page: @mutable Shapes
-) -> bool
+) -> bool8
     crashes? Trap {
     let shape_path: u64 = shapes.relative_source.offset;
     let shape_len: u64 = shapes.relative_source.length;
@@ -637,7 +637,7 @@ public machine bind_shapes(
                     transition shape_name.length > 0 && calling_name.length > 0 {
                         false -> false,
                         true -> {
-                            let indexed: bool = bind_imports(
+                            let indexed: bool8 = bind_imports(
                                 entry.source_id,
                                 source,
                                 shape_name,
@@ -652,7 +652,7 @@ public machine bind_shapes(
                                 false -> false,
                                 true -> {
                                     |types|::extend_typed_side_table(@workspace.symbols, typed, first);
-                                    let ready: bool = type_shapes(source, page, @mutable workspace.symbols, typed);
+                                    let ready: bool8 = type_shapes(source, page, @mutable workspace.symbols, typed);
                                     ready && resolve_provider_helper(entry_source, @workspace.page.roots, plan, @mutable workspace.symbols, typed)
                                         && prepare_policy(
                                         records_page,
@@ -684,14 +684,14 @@ machine type_shapes(
     page: @mutable Shapes,
     table: @mutable |symbols|::ResolvedSyntaxSideTable,
     typed: @mutable |typed|::TypedSyntaxSideTable
-) -> bool {
+) -> bool8 {
     let provider: |pages|::ActiveBinding = |pages|::current_binding(table);
     mutable saved: |pages|::TypedPage;
     |pages|::save_page(typed, @mutable saved);
     |pages|::load_binding(@page.binding, table);
     |pages|::load_page(@page.types, typed);
     let count: u64 = page.parsed.roots.count;
-    let ready: bool = visit_helpers(source, @page.parsed.roots, count, HelperPass::Headers, table, typed, 0) && visit_helpers(
+    let ready: bool8 = visit_helpers(source, @page.parsed.roots, count, HelperPass::Headers, table, typed, 0) && visit_helpers(
         source,
         @page.parsed.roots,
         count,
@@ -725,7 +725,7 @@ machine bind_imports(
     calling_scope: u32,
     table: @mutable |symbols|::ResolvedSyntaxSideTable,
     page: @mutable Shapes
-) -> bool {
+) -> bool8 {
     let name: u32 = |symbols|::intern_name(@mutable table.names, shapes_alias);
     let abi: u32 = |symbols|::intern_name(@mutable table.names, calling_alias);
     transition {
@@ -735,7 +735,7 @@ machine bind_imports(
             let owner: u32 = table.active_module;
             table.active_module = scope;
             table.deferred_bodies = |selection|::DeferredBodies::Installed;
-            let indexed: bool = index_helpers(source, @page.parsed.roots, page.parsed.roots.count, @mutable page.binding.root_syms[..], table, 0);
+            let indexed: bool8 = index_helpers(source, @page.parsed.roots, page.parsed.roots.count, @mutable page.binding.root_syms[..], table, 0);
             table.active_module = owner;
             transition scope > |symbols|::ROOT_SYMBOL && indexed {
                 false -> false,
@@ -798,7 +798,7 @@ machine visit_helpers(
     table: @mutable |symbols|::ResolvedSyntaxSideTable,
     typed: @mutable |typed|::TypedSyntaxSideTable,
     index: u64
-) -> bool
+) -> bool8
     requires index <= roots.count
     terminates by roots.count - index {
     transition {
@@ -871,7 +871,7 @@ machine resolve_provider_helper(
     plan: Plan,
     table: @mutable |symbols|::ResolvedSyntaxSideTable,
     typed: @mutable |typed|::TypedSyntaxSideTable
-) -> bool {
+) -> bool8 {
     let id: u64 = plan.helper as u64;
     transition {
         id == 0 || id > table.symbol_count as u64 || id > table.symbol_decl_index.length -> false,
@@ -903,7 +903,7 @@ public machine prepare_policy(
     typed: @mutable |typed|::TypedSyntaxSideTable,
     workspace: @mutable |candidates|::Workspace,
     helpers: @mutable Shapes
-) -> bool {
+) -> bool8 {
     clear_policy(@mutable helpers.policy);
     let root: u64 = plan.realization_index;
     let declaration: |machines|::Machine = machine_at(@workspace.page.roots, root);
@@ -926,7 +926,7 @@ public machine prepare_policy(
             provider.generation = generation;
             provider.module_scope = entry.module_scope;
             |pages|::save_page(typed, @mutable provider);
-            let ready: bool = |preparation|::prepare_forwarding_call(
+            let ready: bool8 = |preparation|::prepare_forwarding_call(
                 @workspace.page.roots,
                 @entry,
                 @provider,
@@ -985,7 +985,7 @@ public machine forwards_to(
     owner: |realized|::Realization,
     helper: u32,
     source_id: u64
-) -> bool {
+) -> bool8 {
     body.source_id == source_id && body.generation != 0 && body.generation == owner.generation && |lowering|::returns_call_to(
         @body.lowered,
         owner.machine,
@@ -1003,7 +1003,7 @@ machine predicates(
     symbols: @mutable [u32],
     source_id: u64,
     index: u64
-) -> bool
+) -> bool8
     requires index <= roots.count
     terminates by roots.count - index {
     transition {
@@ -1012,7 +1012,7 @@ machine predicates(
         index >= roots.items.length || index >= symbols.length -> false,
         _ -> {
             let root: |parser|::Root = roots.items[index];
-            let ready: bool = match root {
+            let ready: bool8 = match root {
                 |parser|::Root::Data { item } ->
                     match item {
                         |records|::DataItem::Definition { definition } -> {
@@ -1042,7 +1042,7 @@ public machine check_policy(
     helper: u32,
     source_id: u64,
     types: @|typed|::TypedSyntaxSideTable
-) -> bool {
+) -> bool8 {
     body.entry_id = 0;
     let entry: u32 = match source_id != 0 && body.source_id == source_id && body.generation != 0 && body.generation == owner.generation && |typed|::is_ok(types) {
         true -> |lowering|::forwarding_machine(@body.lowered, owner.machine, helper),

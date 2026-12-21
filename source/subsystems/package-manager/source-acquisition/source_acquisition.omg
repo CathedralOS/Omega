@@ -55,22 +55,22 @@ public machine acq_parse_git_oid_status(
 public machine acq_local_capture_worker_count(
     work_items: u64,
     available_cpus: u64,
-    is_windows: bool
+    is_windows: bool8
 ) -> u64 {
     |acq_local|::local_capture_worker_count(work_items, available_cpus, is_windows)
 }
 
 public machine acq_verify_snapshot_directory_mode(
-    is_unix: bool,
+    is_unix: bool8,
     unix_mode: u64
-) -> bool {
+) -> bool8 {
     |acq_snap|::verify_snapshot_directory_mode(is_unix, unix_mode)
 }
 
 public machine acq_git_batch_validate_oid(
     oid: @[u8; 64],
     oid_len: u64
-) -> bool {
+) -> bool8 {
     |git_batch|::validate_requested_oid(oid, oid_len)
 }
 
@@ -85,7 +85,7 @@ public machine acq_git_verify_exact_revision_ok(
     requested_len: u64,
     selected_commit: @[u8; 64],
     selected_len: u64
-) -> bool {
+) -> bool8 {
     |git_auth|::verify_exact_git_revision(requested_rev, requested_len, selected_commit, selected_len) == 0u64
 }
 
@@ -110,14 +110,14 @@ public machine acq_git_format_decimal_len(
 
 public machine acq_git_tree_mode_supported(
     mode_code: u64,
-    is_whole_tree: bool
-) -> bool {
+    is_whole_tree: bool8
+) -> bool8 {
     |git_obj_auth|::classify_git_tree_mode(mode_code, is_whole_tree) != |git_obj_auth|::CLASS_UNSUPPORTED
 }
 
 public machine acq_git_entry_carries_blob(
     kind: u64
-) -> bool {
+) -> bool8 {
     |git_obj_proj|::carries_blob(kind)
 }
 
@@ -125,7 +125,7 @@ public machine acq_git_is_dot_gitmodules(
     src: @[u8; 32],
     start: u64,
     end: u64
-) -> bool {
+) -> bool8 {
     |git_tree_obj|::is_dot_gitmodules(src, start, end)
 }
 
@@ -133,27 +133,27 @@ public machine acq_git_revision_valid(
     buf: @[u8; 64],
     len: u64,
     max_len: u64
-) -> bool {
+) -> bool8 {
     |git_req|::validate_git_revision(buf, len, max_len).err == 0u64
 }
 
 public machine acq_git_permits_new_acquisition(
     selection_kind: u64
-) -> bool {
+) -> bool8 {
     |git_res_acq|::permits_new_acquisition(selection_kind)
 }
 
 public machine acq_git_select_rev_parse_target(
-    has_expected_commit: bool,
-    fetched_remote: bool
+    has_expected_commit: bool8,
+    fetched_remote: bool8
 ) -> u64 {
     |git_res_pin|::select_rev_parse_target(has_expected_commit, fetched_remote)
 }
 
 public machine acq_git_validate_selection_request_ok(
     selection_kind: u64,
-    pin_matches_request: bool
-) -> bool {
+    pin_matches_request: bool8
+) -> bool8 {
     |git_res_sel|::validate_selection_request(selection_kind, pin_matches_request) == 0u64
 }
 
@@ -164,7 +164,7 @@ public machine acq_git_snapshot_metadata_matches(
     right_files: u64,
     right_bytes: u64,
     right_digest: u64
-) -> bool {
+) -> bool8 {
     let expected: |git_snap|::SnapshotIdentity = |git_snap|::SnapshotIdentity {
         file_count: left_files,
         byte_count: left_bytes,
@@ -183,7 +183,7 @@ public machine acq_git_workspace_limits_ok(
     max_bytes: u64,
     max_members: u64,
     max_decl_bytes: u64
-) -> bool {
+) -> bool8 {
     let source_limits: |git_ws|::LocalSourceLimits = |git_ws|::LocalSourceLimits {
         max_entries: max_entries,
         max_bytes: max_bytes,
@@ -212,23 +212,23 @@ public machine acq_storage_snapshot_publication_name_len(
 }
 
 public machine acq_storage_same_file_identity(
-    left_valid: bool,
+    left_valid: bool8,
     left_volume: u64,
     left_inode: u64,
-    right_valid: bool,
+    right_valid: bool8,
     right_volume: u64,
     right_inode: u64
-) -> bool {
+) -> bool8 {
     let left: |sto_lock|::FileIdentity = |sto_lock|::FileIdentity { volume: left_volume, inode: left_inode, valid: left_valid };
     let right: |sto_lock|::FileIdentity = |sto_lock|::FileIdentity { volume: right_volume, inode: right_inode, valid: right_valid };
     |sto_lock|::same_file_identity(left, right)
 }
 
 public machine acq_storage_validate_canonical_origin(
-    is_absolute: bool,
-    has_cur_dir: bool,
-    has_parent_dir: bool
-) -> bool {
+    is_absolute: bool8,
+    has_cur_dir: bool8,
+    has_parent_dir: bool8
+) -> bool8 {
     |sto_rec|::validate_canonical_origin(is_absolute, has_cur_dir, has_parent_dir)
 }
 
@@ -239,7 +239,7 @@ public machine acq_storage_same_source_identity(
     right_files: u64,
     right_bytes: u64,
     right_digest: u64
-) -> bool {
+) -> bool8 {
     let left: |sto_pub|::SourceIdentitySummary = |sto_pub|::SourceIdentitySummary {
         file_count: left_files,
         byte_count: left_bytes,
@@ -255,14 +255,14 @@ public machine acq_storage_same_source_identity(
 
 public machine acq_is_valid_utf8(
     bytes: @[u8]
-) -> bool {
+) -> bool8 {
     |sel|::is_valid_utf8(bytes)
 }
 
 public machine acq_canonical_metadata_path_is_canonical(
     relative: @[u8],
-    allow_empty: bool
-) -> bool {
+    allow_empty: bool8
+) -> bool8 {
     |sel|::canonical_filesystem_metadata_path_is_canonical(relative, allow_empty)
 }
 
@@ -286,27 +286,27 @@ public machine acq_resolve_snapshot_parent_plan_slice(
 
 public machine acq_git_batch_validate_oid_slice(
     oid: @[u8]
-) -> bool {
+) -> bool8 {
     |git_batch|::validate_requested_oid_slice(oid)
 }
 
 public machine acq_git_verify_exact_revision_ok_slice(
     requested_rev: @[u8],
     selected_commit: @[u8]
-) -> bool {
+) -> bool8 {
     |git_auth|::verify_exact_git_revision_slice(requested_rev, selected_commit) == 0u64
 }
 
 public machine acq_git_is_dot_gitmodules_slice(
     src: @[u8]
-) -> bool {
+) -> bool8 {
     |git_tree_obj|::is_dot_gitmodules_slice(src)
 }
 
 public machine acq_git_revision_valid_slice(
     buf: @[u8],
     max_len: u64
-) -> bool {
+) -> bool8 {
     |git_req|::validate_git_revision_slice(buf, max_len).err == 0u64
 }
 

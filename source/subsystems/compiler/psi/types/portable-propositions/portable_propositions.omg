@@ -35,8 +35,8 @@ public const PROP_CASE_MEMBERSHIP: u8 = 11u8;
 public const PROP_UNIVERSAL: u8 = 23u8;
 
 public data IdentityText [copy] {
-    present: bool;
-    non_empty: bool;
+    present: bool8;
+    non_empty: bool8;
     digest: u64;
 }
 
@@ -48,7 +48,7 @@ public data StructuralTypeEntry [copy] {
 public data StructuralFieldEntry [copy] {
     id: u64;
     owner_identity: u64;
-    has_case: bool;
+    has_case: bool8;
     case_identity: u64;
     field_identity: u64;
 }
@@ -82,7 +82,7 @@ public data PortableProposition [copy] {
 }
 
 public data DigestResult [copy] {
-    ok: bool;
+    ok: bool8;
     digest: u64;
 }
 
@@ -105,7 +105,7 @@ machine id_is_nonempty(
     identities: @[IdentityText],
     id_len: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires id_len <= identities.length {
     transition idx < id_len {
         false -> false,
@@ -173,7 +173,7 @@ public machine encode_type_id(
     types_len: u64,
     identities: @[IdentityText],
     id_len: u64,
-    strict: bool,
+    strict: bool8,
     target_id: u64
 ) -> DigestResult
     requires types_len <= types.length
@@ -196,7 +196,7 @@ public machine encode_type_id(
 data FieldMatchAcc [copy] {
     count: u64;
     owner_identity: u64;
-    has_case: bool;
+    has_case: bool8;
     case_identity: u64;
     field_identity: u64;
 }
@@ -244,7 +244,7 @@ public machine encode_field_id(
     fields_len: u64,
     identities: @[IdentityText],
     id_len: u64,
-    strict: bool,
+    strict: bool8,
     target_id: u64
 ) -> DigestResult
     requires fields_len <= fields.length
@@ -339,7 +339,7 @@ public machine encode_case_id(
     cases_len: u64,
     identities: @[IdentityText],
     id_len: u64,
-    strict: bool,
+    strict: bool8,
     target_id: u64
 ) -> DigestResult
     requires cases_len <= cases.length
@@ -372,7 +372,7 @@ machine encode_segment(
     cases_len: u64,
     identities: @[IdentityText],
     id_len: u64,
-    strict: bool,
+    strict: bool8,
     seg: CanonicalPathSegment
 ) -> DigestResult
     requires fields_len <= fields.length
@@ -407,7 +407,7 @@ machine encode_path_step(
     cases_len: u64,
     identities: @[IdentityText],
     id_len: u64,
-    strict: bool,
+    strict: bool8,
     segments: @[CanonicalPathSegment],
     segment_index: u64,
     end: u64
@@ -439,7 +439,7 @@ public machine encode_path(
     cases_len: u64,
     identities: @[IdentityText],
     id_len: u64,
-    strict: bool,
+    strict: bool8,
     segments: @[CanonicalPathSegment],
     start: u64,
     len: u64
@@ -467,7 +467,7 @@ machine encode_scalar_term(
     cases_len: u64,
     identities: @[IdentityText],
     id_len: u64,
-    strict: bool,
+    strict: bool8,
     segments: @[CanonicalPathSegment],
     term: PortableScalarTerm
 ) -> DigestResult
@@ -535,7 +535,7 @@ public machine portable_proposition_digest(
     id_len: u64,
     segments: @[CanonicalPathSegment],
     terms: @[PortableScalarTerm],
-    strict: bool,
+    strict: bool8,
     prop: PortableProposition
 ) -> DigestResult
     requires types_len <= types.length

@@ -578,7 +578,7 @@ public machine test_current_parameter_value_uses_the_last_store_on_each_exit()
         row: @|body|::ScalarBodyResult,
         table: @|body|::ScalarBlocks,
         ops: @[|body|::ScalarOperation]
-    ) -> bool {
+    ) -> bool8 {
         mutable bytes_in: [u8; 0];
         mutable args: [u64; 0];
         mutable params: [|body|::ScalarValue; 0];

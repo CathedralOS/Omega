@@ -15,29 +15,29 @@ public const ACCESS_MUTABLE: u8 = 2u8;
 public const ACCESS_WRITE_ONLY: u8 = 3u8;
 
 public data BoundaryHeaderFlags [copy] {
-    empty_service_ceiling: bool;
-    empty_fixed_reach: bool;
-    empty_sync_entries: bool;
-    no_attachment: bool;
-    empty_ref_outputs: bool;
-    has_decl: bool;
-    may_suspend: bool;
-    may_block: bool;
-    empty_args: bool;
-    empty_struct_args: bool;
-    empty_receipts: bool;
-    empty_param_order: bool;
-    empty_content_guarantees: bool;
-    empty_local_root_intros: bool;
-    empty_result_ref_regions: bool;
-    unit_or_scalar_result: bool;
-    has_mut_or_wo_arg: bool;
-    has_mut_or_wo_param: bool;
+    empty_service_ceiling: bool8;
+    empty_fixed_reach: bool8;
+    empty_sync_entries: bool8;
+    no_attachment: bool8;
+    empty_ref_outputs: bool8;
+    has_decl: bool8;
+    may_suspend: bool8;
+    may_block: bool8;
+    empty_args: bool8;
+    empty_struct_args: bool8;
+    empty_receipts: bool8;
+    empty_param_order: bool8;
+    empty_content_guarantees: bool8;
+    empty_local_root_intros: bool8;
+    empty_result_ref_regions: bool8;
+    unit_or_scalar_result: bool8;
+    has_mut_or_wo_arg: bool8;
+    has_mut_or_wo_param: bool8;
 }
 
 public data CandidateSlot [copy] {
     place: u64;
-    is_private: bool;
+    is_private: bool8;
 }
 
 public data PathSegment [copy] {
@@ -49,25 +49,25 @@ public data TagEntry [copy] {
     root: u64;
     path_start: u64;
     path_len: u64;
-    is_private: bool;
+    is_private: bool8;
 }
 
 public machine is_non_escaping_header(
     f: BoundaryHeaderFlags
-) -> bool {
+) -> bool8 {
     f.empty_service_ceiling && f.empty_fixed_reach && f.empty_sync_entries && f.no_attachment && f.empty_ref_outputs && f.has_decl && !f.may_suspend
         && !f.may_block
 }
 
 public machine is_read_only_boundary_call(
     f: BoundaryHeaderFlags
-) -> bool {
+) -> bool8 {
     is_non_escaping_header(f) && !f.has_mut_or_wo_arg && !f.has_mut_or_wo_param
 }
 
 public machine is_closed_observation_call(
     f: BoundaryHeaderFlags
-) -> bool {
+) -> bool8 {
     is_non_escaping_header(f) && f.empty_args && f.empty_struct_args && f.empty_receipts && f.empty_param_order && f.empty_content_guarantees
         && f.empty_local_root_intros && f.empty_result_ref_regions && f.unit_or_scalar_result
 }
@@ -135,7 +135,7 @@ machine expose_uses_loop(
 machine candidates_strictly_sorted(
     candidates: @[CandidateSlot],
     cand_count: u64
-) -> bool
+) -> bool8
     requires cand_count <= candidates.length {
     match cand_count <= 1u64 {
         true -> true,
@@ -146,7 +146,7 @@ machine candidates_strictly_sorted(
         xs: @[CandidateSlot],
         limit: u64,
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires idx >= 1u64 && idx <= limit && limit <= xs.length
         terminates by limit - idx {
         transition idx < limit {
@@ -225,7 +225,7 @@ public machine expose_private_candidates(
 machine segment_eq(
     a: PathSegment,
     b: PathSegment
-) -> bool {
+) -> bool8 {
     a.kind == b.kind && a.id == b.id
 }
 
@@ -235,7 +235,7 @@ machine common_prefix_matches(
     b_start: u64,
     len: u64,
     offset: u64
-) -> bool
+) -> bool8
     requires offset <= len
     terminates by len - offset {
     match offset == len {
@@ -258,8 +258,8 @@ public machine path_overwrites_tag(
     write_len: u64,
     subj_start: u64,
     subj_len: u64
-) -> bool {
-    let spans_valid: bool = write_start <= pool.length && write_len <= pool.length - write_start && subj_start <= pool.length && subj_len <= pool.length - subj_start;
+) -> bool8 {
+    let spans_valid: bool8 = write_start <= pool.length && write_len <= pool.length - write_start && subj_start <= pool.length && subj_len <= pool.length - subj_start;
     match !spans_valid {
         true -> true,
         false -> {
@@ -335,7 +335,7 @@ machine observe_tags_loop(
     tag_count: u64,
     pool: @[PathSegment],
     root: u64,
-    has_selected: bool,
+    has_selected: bool8,
     sel_start: u64,
     sel_len: u64,
     idx: u64
@@ -349,7 +349,7 @@ machine observe_tags_loop(
             match entry.root != root {
                 true -> 0u64,
                 false -> {
-                    let should_expose: bool = entry.is_private && (!has_selected || path_overwrites_tag(
+                    let should_expose: bool8 = entry.is_private && (!has_selected || path_overwrites_tag(
                         pool,
                         sel_start,
                         sel_len,
@@ -377,7 +377,7 @@ machine observe_tags_loop(
 machine tags_sorted_by_root(
     tags: @[TagEntry],
     tag_count: u64
-) -> bool
+) -> bool8
     requires tag_count <= tags.length {
     match tag_count <= 1u64 {
         true -> true,
@@ -388,7 +388,7 @@ machine tags_sorted_by_root(
         xs: @[TagEntry],
         limit: u64,
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires idx >= 1u64 && idx <= limit && limit <= xs.length
         terminates by limit - idx {
         transition idx < limit {
@@ -428,7 +428,7 @@ machine observe_tags_linear_loop(
     tag_count: u64,
     pool: @[PathSegment],
     root: u64,
-    has_selected: bool,
+    has_selected: bool8,
     sel_start: u64,
     sel_len: u64,
     idx: u64
@@ -439,7 +439,7 @@ machine observe_tags_linear_loop(
         true -> 0u64,
         false -> {
             let entry: TagEntry = tags[idx];
-            let should_expose: bool = entry.root == root && entry.is_private && (!has_selected || path_overwrites_tag(
+            let should_expose: bool8 = entry.root == root && entry.is_private && (!has_selected || path_overwrites_tag(
                 pool,
                 sel_start,
                 sel_len,
@@ -467,7 +467,7 @@ public machine observe_private_locations(
     tag_count: u64,
     pool: @[PathSegment],
     root: u64,
-    has_selected: bool,
+    has_selected: bool8,
     sel_start: u64,
     sel_len: u64
 ) -> u64 {
@@ -549,7 +549,7 @@ machine upper_bound_u64(
 
 machine u64_strictly_sorted(
     items: @[u64]
-) -> bool {
+) -> bool8 {
     match items.length <= 1u64 {
         true -> true,
         false -> scan(items, 1u64)
@@ -558,7 +558,7 @@ machine u64_strictly_sorted(
     machine scan(
         xs: @[u64],
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires idx >= 1u64 && idx <= xs.length
         terminates by xs.length - idx {
         transition idx < xs.length {
@@ -574,14 +574,14 @@ machine u64_strictly_sorted(
 
 machine u64_all_distinct(
     items: @[u64]
-) -> bool {
+) -> bool8 {
     outer(items, 0u64)
 
     machine inner(
         xs: @[u64],
         val: u64,
         j: u64
-    ) -> bool
+    ) -> bool8
         requires j <= xs.length
         terminates by xs.length - j {
         transition j < xs.length {
@@ -597,7 +597,7 @@ machine u64_all_distinct(
     machine outer(
         xs: @[u64],
         i: u64
-    ) -> bool
+    ) -> bool8
         requires i <= xs.length
         terminates by xs.length - i {
         transition i < xs.length {
@@ -615,7 +615,7 @@ machine check_slots_covered_loop(
     slots: @[u64],
     sorted_outputs: @[u64],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= slots.length
     terminates by slots.length - idx {
     match idx == slots.length {
@@ -635,7 +635,7 @@ machine check_slots_covered_loop(
 public machine provider_outputs_cover_slots(
     slots: @[u64],
     sorted_outputs: @[u64]
-) -> bool {
+) -> bool8 {
     match slots.length != sorted_outputs.length || !u64_strictly_sorted(sorted_outputs) || !u64_all_distinct(slots) {
         true -> false,
         false -> check_slots_covered_loop(slots, sorted_outputs, 0u64)
@@ -662,20 +662,20 @@ public data CallRestorationRow [copy] {
 }
 
 public data CallRestorationLookup [copy] {
-    found: bool;
+    found: bool8;
     restored_count: u64;
 }
 
 public data CallRestorationSliceState [copy] {
     entry_count: u64;
-    promoted: bool;
+    promoted: bool8;
 }
 
 public data CallRestorationTable [copy] {
     entries: [CallRestorationRow; 64];
     entry_count: u64;
     slots: [u16; 128];
-    promoted: bool;
+    promoted: bool8;
 }
 
 public machine call_restoration_slice_state_new(
@@ -691,7 +691,7 @@ public machine call_restoration_table_new(
 machine call_restoration_pos_eq(
     left: CallRestorationPosition,
     right: CallRestorationPosition
-) -> bool {
+) -> bool8 {
     left.block_id == right.block_id && left.operation_index == right.operation_index
 }
 
@@ -876,7 +876,7 @@ public machine call_restoration_table_record_slice(
     slots: @mutable [u64],
     position: CallRestorationPosition,
     added_rows: u64
-) -> bool {
+) -> bool8 {
     let entry_count: u64 = state.entry_count;
     match entry_count > entries.length || (state.promoted && slots.length == 0u64) {
         true -> false,
@@ -901,7 +901,7 @@ public machine call_restoration_table_record_slice(
                                 false -> false,
                                 true -> {
                                     let next_count: u64 = entry_count + 1u64;
-                                    let needs_promote: bool = next_count > CALL_RESTORE_INLINE_LIMIT;
+                                    let needs_promote: bool8 = next_count > CALL_RESTORE_INLINE_LIMIT;
                                     match needs_promote && slots.length <= next_count {
                                         true -> false,
                                         false -> {
@@ -1103,7 +1103,7 @@ public machine call_restoration_table_get(
 }
 
 data CheckedU64 [copy] {
-    ok: bool;
+    ok: bool8;
     value: u64;
 }
 
@@ -1121,7 +1121,7 @@ public machine call_restoration_table_record(
     table: @mutable CallRestorationTable,
     position: CallRestorationPosition,
     added_rows: u64
-) -> bool {
+) -> bool8 {
     match table.entry_count > CALL_RESTORE_MAX_ENTRIES {
         true -> false,
         false ->

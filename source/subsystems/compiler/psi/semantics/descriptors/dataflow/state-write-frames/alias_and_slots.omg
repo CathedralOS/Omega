@@ -44,7 +44,7 @@ machine root_lower_bound(
 machine roots_strictly_sorted_step(
     rows: @[RootAlias],
     idx: u64
-) -> bool
+) -> bool8
     requires idx >= 1u64 && idx <= rows.length
     terminates by rows.length - idx {
     transition idx < rows.length {
@@ -59,7 +59,7 @@ machine roots_strictly_sorted_step(
 
 machine roots_strictly_sorted(
     rows: @[RootAlias]
-) -> bool {
+) -> bool8 {
     match rows.length <= 1u64 {
         true -> true,
         false -> roots_strictly_sorted_step(rows, 1u64)
@@ -133,9 +133,9 @@ public machine root_storage(
 public machine may_redirect_for_root(
     storage: RootStorage,
     path_length: u64,
-    contains_referent: bool,
-    ends_with_unknown_contents: bool
-) -> bool {
+    contains_referent: bool8,
+    ends_with_unknown_contents: bool8
+) -> bool8 {
     match storage {
         RootStorage::Dependent -> true,
         RootStorage::DirectRoot -> path_length != 0u64,
@@ -147,8 +147,8 @@ public machine may_redirect_for_root(
 // paths and the redirect facts already collected for each update.
 public data AliasUpdate [copy] {
     path: |paths|::DestPath;
-    contains_referent: bool;
-    ends_with_unknown_contents: bool;
+    contains_referent: bool8;
+    ends_with_unknown_contents: bool8;
 }
 
 public data AliasBatch [copy] {
@@ -172,7 +172,7 @@ data AliasInput [copy] {
 data AliasStep [copy] {
     input: AliasInput;
     outermost: u64;
-    keep: bool;
+    keep: bool8;
 }
 
 // The outermost replacement covers every later descendant until the walk
@@ -194,7 +194,7 @@ machine alias_step(
     };
     transition update < updates.length && order >= 0i8 {
         true -> {
-            let nested: bool = covered(updates, outermost, updates[update].path);
+            let nested: bool8 = covered(updates, outermost, updates[update].path);
             let prefix: u64 = match {
                 operation == SlotWrite::Insert -> 0u64,
                 nested -> outermost,
@@ -204,7 +204,7 @@ machine alias_step(
                 true -> AliasInput::Both,
                 false -> AliasInput::Update
             };
-            let keep: bool = (order == 0i8 && !nested) || may_redirect_for_root(
+            let keep: bool8 = (order == 0i8 && !nested) || may_redirect_for_root(
                 storage,
                 updates[update].path.len,
                 updates[update].contains_referent,
@@ -225,7 +225,7 @@ machine alias_step(
         updates: @[AliasUpdate],
         outermost: u64,
         path: |paths|::DestPath
-    ) -> bool {
+    ) -> bool8 {
         outermost != 0u64 && outermost <= updates.length && |paths|::dest_path_starts_with(path, updates[outermost - 1u64].path)
     }
 }
@@ -251,7 +251,7 @@ public machine replace_alias_subtrees(
 machine existing_paths_valid_and_sorted(
     existing: @[|paths|::DestPath],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= existing.length
     terminates by existing.length - idx {
     transition idx < existing.length {
@@ -261,7 +261,7 @@ machine existing_paths_valid_and_sorted(
             match cur.len > |paths|::RD_MAX_SEGMENTS {
                 true -> false,
                 false -> {
-                    let ordered: bool = match idx == 0u64 {
+                    let ordered: bool8 = match idx == 0u64 {
                         true -> true,
                         false -> |paths|::dest_path_cmp(existing[idx - 1u64], cur) < 0i8
                     };
@@ -278,7 +278,7 @@ machine existing_paths_valid_and_sorted(
 machine updates_valid_and_sorted(
     updates: @[AliasUpdate],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= updates.length
     terminates by updates.length - idx {
     transition idx < updates.length {
@@ -288,7 +288,7 @@ machine updates_valid_and_sorted(
             match cur.len > |paths|::RD_MAX_SEGMENTS {
                 true -> false,
                 false -> {
-                    let ordered: bool = match idx == 0u64 {
+                    let ordered: bool8 = match idx == 0u64 {
                         true -> true,
                         false -> |paths|::dest_path_cmp(updates[idx - 1u64].path, cur) < 0i8
                     };
@@ -332,7 +332,7 @@ machine apply_alias_updates(
         update: u64,
         outermost: u64,
         written: u64,
-        inspect: bool
+        inspect: bool8
     ) -> AliasBatch
         requires prior <= existing.length && update <= updates.length
         requires written <= output.length
@@ -347,7 +347,7 @@ machine apply_alias_updates(
                 },
             _ -> {
                 let step: AliasStep = alias_step(operation, storage, existing, updates, prior, update, outermost);
-                let present: bool = step.input != AliasInput::Update;
+                let present: bool8 = step.input != AliasInput::Update;
                 transition {
                     inspect && present != step.keep -> AliasBatch::NeedsOutput,
                     !inspect && step.keep && written == output.length -> AliasBatch::NeedsOutput,
@@ -464,7 +464,7 @@ public machine slot_coordinate(
 // A logical coordinate may survive even when the address is unavailable.
 public machine resolution_is_unavailable(
     resolution: StorageResolution
-) -> bool
+) -> bool8
     reaches none {
     match resolution {
         StorageResolution::Unique { location as local } -> local == 0u64,
@@ -479,9 +479,9 @@ public machine resolution_is_unavailable(
 // are checked separately, so only path_length - 1 bits can be ancestors.
 public machine has_unknown_ancestor(
     path_length: u64,
-    root_may_have_unknown_projected: bool,
+    root_may_have_unknown_projected: bool8,
     unknown_prefixes: @[u64]
-) -> bool
+) -> bool8
     reaches none
     requires !root_may_have_unknown_projected || path_length < 2u64 || (path_length - 2u64) / 64u64 < unknown_prefixes.length {
     transition path_length < 2u64 || !root_may_have_unknown_projected {
@@ -501,7 +501,7 @@ public machine has_unknown_ancestor(
     machine any_unknown_word(
         words: @[u64],
         count: u64
-    ) -> bool
+    ) -> bool8
         reaches none
         requires count <= words.length
         terminates by count {
@@ -526,15 +526,15 @@ public data SlotValue [copy] {
 }
 
 public data SlotMergeResult [copy] {
-    changed: bool;
+    changed: bool8;
     value: SlotValue;
 }
 
 public machine merge_slot_entry(
     previous: SlotValue,
     arriving: SlotValue,
-    previous_excluded_by_case: bool,
-    arriving_excluded_by_case: bool
+    previous_excluded_by_case: bool8,
+    arriving_excluded_by_case: bool8
 ) -> SlotMergeResult
     reaches none {
     let unchanged: SlotMergeResult = SlotMergeResult { changed: false, value: previous };
@@ -574,14 +574,14 @@ public machine merge_slot_entry(
 public data ContentsEntry [copy] {
     root: u64;
     path_tag: u64;
-    known: bool;
+    known: bool8;
     origin_mask: u64;
 }
 
 public data ContentsHit [copy] {
-    found: bool;
+    found: bool8;
     idx: u64;
-    known: bool;
+    known: bool8;
     origin_mask: u64;
 }
 
@@ -592,8 +592,8 @@ public data ContentsRange [copy] {
 
 public data ContentsUpsertResult [copy] {
     new_len: u64;
-    changed: bool;
-    inserted: bool;
+    changed: bool8;
+    inserted: bool8;
 }
 
 data ContentsBound [copy] {
@@ -622,7 +622,7 @@ machine contents_bound(
                 false -> start,
                 true -> {
                     let middle: u64 = start + half;
-                    let before: bool = match bound {
+                    let before: bool8 = match bound {
                         ContentsBound::BeforeTag { path_tag as tag } -> contents_key_before(entries[middle].root, entries[middle].path_tag, root, tag),
                         ContentsBound::AfterRoot -> entries[middle].root <= root
                     };
@@ -641,14 +641,14 @@ machine contents_key_before(
     left_tag: u64,
     right_root: u64,
     right_tag: u64
-) -> bool {
+) -> bool8 {
     left_root < right_root || (left_root == right_root && left_tag < right_tag)
 }
 
 machine contents_strictly_sorted_step(
     entries: @[ContentsEntry],
     idx: u64
-) -> bool
+) -> bool8
     requires idx >= 1u64 && idx <= entries.length
     terminates by entries.length - idx {
     transition idx < entries.length {
@@ -663,7 +663,7 @@ machine contents_strictly_sorted_step(
 
 machine contents_strictly_sorted(
     entries: @[ContentsEntry]
-) -> bool {
+) -> bool8 {
     match entries.length <= 1u64 {
         true -> true,
         false -> contents_strictly_sorted_step(entries, 1u64)

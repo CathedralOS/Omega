@@ -51,8 +51,8 @@ public machine write(
     parameters: @[|calling|::BoundaryStructuralParamWire],
     domains: @[|calling|::BoundaryDomainReqWire],
     ceiling: @[u64]
-) -> bool {
-    let present: bool = |publication|::digest_is_nonzero(package);
+) -> bool8 {
+    let present: bool8 = |publication|::digest_is_nonzero(package);
     transition {
         keys.requirement == 0 || keys.source_requirement == 0 || keys.application == 0 -> false,
         keys.provider == 0 || keys.declaration == 0 || keys.callable == 0 || keys.source_candidate == 0 -> false,
@@ -82,7 +82,7 @@ machine positions(
     output: @mutable [u8],
     count: u64,
     index: u64
-) -> bool
+) -> bool8
     requires index <= count
     terminates by count - index {
     transition {

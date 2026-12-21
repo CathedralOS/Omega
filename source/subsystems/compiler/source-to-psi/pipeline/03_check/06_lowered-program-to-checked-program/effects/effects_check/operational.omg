@@ -13,7 +13,7 @@ public const REACH_ERR_UNDECLARED: u8 = 2u8;
 public const REACH_ERR_OMITS_PARENT: u8 = 3u8;
 
 public data OpEffectBlock [copy] {
-    is_return: bool;
+    is_return: bool8;
     // Bit 0: block ops/edge guarantee suspend; Bit 1: guarantee block.
     body_must_mask: u8;
     edge_must_mask: u8;
@@ -39,7 +39,7 @@ public data OpMachineContractSpec [copy] {
 machine clear_bools(
     count: u64,
     i: u64,
-    buf: @mutable [bool]
+    buf: @mutable [bool8]
 ) -> u64
     requires count <= buf.length
     requires i <= count
@@ -54,7 +54,7 @@ machine clear_bools(
 }
 
 data WorklistPushResult [copy] {
-    ok: bool;
+    ok: bool8;
     len: u64;
 }
 
@@ -63,7 +63,7 @@ machine push_unvisited_succs(
     s_end: u64,
     block_count: u64,
     succs: @[u32],
-    reachable: @mutable [bool],
+    reachable: @mutable [bool8],
     stack: @mutable [u32],
     s_len: u64
 ) -> WorklistPushResult
@@ -104,9 +104,9 @@ machine dfs_normal_return(
     block_count: u64,
     blocks: @[OpEffectBlock],
     succs: @[u32],
-    reachable: @mutable [bool],
+    reachable: @mutable [bool8],
     stack: @mutable [u32]
-) -> bool
+) -> bool8
     requires block_count <=
     blocks.length
     requires block_count <= reachable.length
@@ -156,9 +156,9 @@ public machine has_reachable_normal_return(
     entry_idx: u64,
     blocks: @[OpEffectBlock],
     succs: @[u32],
-    reachable: @mutable [bool],
+    reachable: @mutable [bool8],
     stack: @mutable [u32]
-) -> bool
+) -> bool8
     requires block_count <=
     blocks.length
     requires block_count <= reachable.length
@@ -186,7 +186,7 @@ machine any_block_has_must_effect(
     block_index: u64,
     block_count: u64,
     blocks: @[OpEffectBlock]
-) -> bool
+) -> bool8
     requires block_index <= block_count
     requires block_count <=
     blocks.length
@@ -206,9 +206,9 @@ machine any_block_has_must_effect(
 machine init_must_arrays(
     count: u64,
     block_index: u64,
-    reachable: @mutable [bool],
+    reachable: @mutable [bool8],
     in_must: @mutable [u8],
-    in_worklist: @mutable [bool]
+    in_worklist: @mutable [bool8]
 ) -> u64
     requires count <= reachable.length
     requires count <= in_must.length
@@ -232,9 +232,9 @@ machine propagate_must_succs_worklist(
     block_count: u64,
     out_mask: u8,
     succs: @[u32],
-    reachable: @mutable [bool],
+    reachable: @mutable [bool8],
     in_must: @mutable [u8],
-    in_worklist: @mutable [bool],
+    in_worklist: @mutable [bool8],
     worklist: @mutable [u32],
     worklist_length: u64
 ) -> WorklistPushResult
@@ -253,7 +253,7 @@ machine propagate_must_succs_worklist(
             match target_block < block_count && target_block < reachable.length && target_block < in_must.length && target_block < in_worklist.length {
                 false -> WorklistPushResult { ok: false, len: worklist_length },
                 true -> {
-                    let updated: bool = match !reachable[target_block] {
+                    let updated: bool8 = match !reachable[target_block] {
                         true -> {
                             reachable[target_block] = true;
                             in_must[target_block] = out_mask;
@@ -317,11 +317,11 @@ machine must_worklist_loop(
     block_count: u64,
     blocks: @[OpEffectBlock],
     succs: @[u32],
-    reachable: @mutable [bool],
+    reachable: @mutable [bool8],
     in_must: @mutable [u8],
-    in_worklist: @mutable [bool],
+    in_worklist: @mutable [bool8],
     worklist: @mutable [u32]
-) -> bool
+) -> bool8
     requires block_count <=
     blocks.length
     requires block_count <= reachable.length
@@ -390,7 +390,7 @@ machine must_worklist_loop(
 }
 
 data ReturnMustAcc [copy] {
-    saw_return: bool;
+    saw_return: bool8;
     ret_must: u8;
 }
 
@@ -398,7 +398,7 @@ machine intersect_returns_step(
     idx: u64,
     block_count: u64,
     blocks: @[OpEffectBlock],
-    reachable: @[bool],
+    reachable: @[bool8],
     in_must: @[u8],
     acc: ReturnMustAcc
 ) -> ReturnMustAcc
@@ -437,9 +437,9 @@ public machine compute_machine_must(
     entry_idx: u64,
     blocks: @[OpEffectBlock],
     succs: @[u32],
-    reachable: @mutable [bool],
+    reachable: @mutable [bool8],
     in_must: @mutable [u8],
-    in_worklist: @mutable [bool],
+    in_worklist: @mutable [bool8],
     worklist: @mutable [u32]
 ) -> u8
     requires block_count <=
@@ -462,7 +462,7 @@ public machine compute_machine_must(
                     in_worklist[entry_idx] = true;
                     worklist[0u64] = entry_idx as u32;
                     let budget: u64 = (block_count * 3u64) + 1u64;
-                    let converged: bool = must_worklist_loop(budget, 1u64, block_count, blocks, succs, reachable, in_must, in_worklist, worklist);
+                    let converged: bool8 = must_worklist_loop(budget, 1u64, block_count, blocks, succs, reachable, in_must, in_worklist, worklist);
                     match converged {
                         false -> 0u8,
                         true -> {
@@ -490,7 +490,7 @@ machine init_inferred_operational_worklist(
     machine_count: u64,
     specs: @[OpMachineContractSpec],
     inferred_masks: @mutable [u8],
-    in_worklist: @mutable [bool],
+    in_worklist: @mutable [bool8],
     worklist: @mutable [u32],
     worklist_length: u64
 ) -> WorklistPushResult
@@ -544,7 +544,7 @@ machine propagate_inferred_callers_step(
     specs: @[OpMachineContractSpec],
     reverse_callers: @[u32],
     inferred_masks: @mutable [u8],
-    in_worklist: @mutable [bool],
+    in_worklist: @mutable [bool8],
     worklist: @mutable [u32],
     worklist_length: u64
 ) -> WorklistPushResult
@@ -634,7 +634,7 @@ machine inferred_operational_worklist_loop(
     reverse_offsets: @[u32],
     reverse_callers: @[u32],
     inferred_masks: @mutable [u8],
-    in_worklist: @mutable [bool],
+    in_worklist: @mutable [bool8],
     worklist: @mutable [u32]
 ) -> u64
     requires machine_count <= specs.length
@@ -702,7 +702,7 @@ public machine propagate_inferred_operational_worklist(
     reverse_offsets: @[u32],
     reverse_callers: @[u32],
     inferred_masks: @mutable [u8],
-    in_worklist: @mutable [bool],
+    in_worklist: @mutable [bool8],
     worklist: @mutable [u32]
 ) -> u64
     requires machine_count <= specs.length
@@ -736,7 +736,7 @@ machine bsearch_u64(
     target: u64,
     lo: u64,
     hi: u64
-) -> bool
+) -> bool8
     requires count <= arr.length
     requires lo <= hi
     requires hi <= count
@@ -790,7 +790,7 @@ machine check_parents_present(
     parent_ids: @[u64],
     row: @[u64],
     row_len: u64
-) -> bool
+) -> bool8
     requires p_end <= parent_ids.length
     requires p_idx <= p_end
     requires row_len <= row.length
@@ -809,7 +809,7 @@ machine check_row_strictly_increasing(
     idx: u64,
     row_len: u64,
     row: @[u64]
-) -> bool
+) -> bool8
     requires row_len <= row.length
     requires row_len < 18446744073709551615u64
     requires idx <= row_len
@@ -831,7 +831,7 @@ machine check_row_services_step(
     decls: @[ServiceDeclRow],
     decl_count: u64,
     parent_ids: @[u64],
-    check_parents: bool
+    check_parents: bool8
 ) -> u8
     requires row_len <= row.length
     requires decl_count <= decls.length
@@ -850,7 +850,7 @@ machine check_row_services_step(
                         true -> {
                             let ps: u64 = decls[pos].parent_start as u64;
                             let pe: u64 = decls[pos].parent_end as u64;
-                            let ok: bool = match ps <= pe && pe <= parent_ids.length {
+                            let ok: bool8 = match ps <= pe && pe <= parent_ids.length {
                                 true -> check_parents_present(ps, pe, parent_ids, row, row_len),
                                 false -> false
                             };
@@ -872,7 +872,7 @@ public machine validate_service_row(
     decls: @[ServiceDeclRow],
     decl_count: u64,
     parent_ids: @[u64],
-    check_parents: bool
+    check_parents: bool8
 ) -> u8
     requires row_len <= row.length
     requires decl_count <= decls.length

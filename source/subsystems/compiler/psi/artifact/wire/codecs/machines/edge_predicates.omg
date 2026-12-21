@@ -12,7 +12,7 @@ use {wire}/cursor.omg;
 public data Witness [copy] {
     source: u64;
     parameter: u64;
-    expected: bool;
+    expected: bool8;
     // A literal on a jump binds the destination parameter. A return
     // instead supplies a constructor and an optional Boolean selector.
     actual: |conditions|::Term;
@@ -25,9 +25,9 @@ public machine proves(
     locals: @|homes|::Locals,
     edge: Witness,
     count: u64
-) -> bool {
+) -> bool8 {
     mutable reader: |wire|::WireReader = |wire|::WireReader { offset: pos.offset };
-    mutable values: [bool; 256];
+    mutable values: [bool8; 256];
     transition {
         edge.source == 0 || edge.source > locals.slots.length || locals.result_place == 0 -> false,
         locals.slots[edge.source - 1].selected_case == 0 || count == 0 -> false,
@@ -43,10 +43,10 @@ public machine proves(
         reader: @mutable |wire|::WireReader,
         locals: @|homes|::Locals,
         edge: Witness,
-        values: @mutable [bool],
+        values: @mutable [bool8],
         total: u64,
         remaining: u64
-    ) -> bool
+    ) -> bool8
         terminates by remaining {
         transition remaining == 0 {
             true -> true,
@@ -71,11 +71,11 @@ public machine predicate(
     locals: @|homes|::Locals,
     pos: @mutable |cursor|::Cursor,
     edge: Witness
-) -> bool {
+) -> bool8 {
     mutable reader: |wire|::WireReader = |wire|::WireReader { offset: pos.offset };
     let begin: |terms|::TermTableBeginResult = |terms|::term_table_begin(@mutable reader, bytes, 1);
     mutable stack: |terms|::TermTableStack = begin.stack;
-    mutable values: [bool; 256];
+    mutable values: [bool8; 256];
     transition {
         begin.status != |err|::CODEC_OK || begin.stack.row_count == 0 -> false,
         !rows(bytes, @mutable reader, locals, edge, @mutable values[..], @mutable stack, begin.stack.row_count) -> false,
@@ -91,10 +91,10 @@ machine rows(
     reader: @mutable |wire|::WireReader,
     locals: @|homes|::Locals,
     edge: Witness,
-    values: @mutable [bool],
+    values: @mutable [bool8],
     stack: @mutable |terms|::TermTableStack,
     remaining: u32
-) -> bool
+) -> bool8
     terminates by remaining {
     let start: u64 = reader.offset;
     let live: u64 = stack.len;
@@ -106,7 +106,7 @@ machine rows(
         _ -> {
             let base: u64 = stack.len;
             let tag: u8 = bytes[start];
-            let valid: bool = reduce(bytes, start, reader.offset, tag, operands, locals, edge, values, base, live);
+            let valid: bool8 = reduce(bytes, start, reader.offset, tag, operands, locals, edge, values, base, live);
             transition valid && |terms|::term_table_push_row(stack) == |err|::CODEC_OK {
                 false -> false,
                 true -> rows(bytes, reader, locals, edge, values, stack, remaining - 1)
@@ -123,10 +123,10 @@ machine reduce(
     operands: |proposition|::Operands,
     locals: @|homes|::Locals,
     edge: Witness,
-    values: @mutable [bool],
+    values: @mutable [bool8],
     base: u64,
     live: u64
-) -> bool
+) -> bool8
     requires start < bytes.length && live <= values.length {
     transition {
         base > live || base >= values.length -> false,
@@ -139,8 +139,8 @@ machine reduce(
             true
         },
         tag == |proposition|::CONJUNCTION || tag == |proposition|::DISJUNCTION -> {
-            let all: bool = tag == |proposition|::CONJUNCTION;
-            let value: bool = combine(@values[base..live], all);
+            let all: bool8 = tag == |proposition|::CONJUNCTION;
+            let value: bool8 = combine(@values[base..live], all);
             values[base] = value;
             true
         },
@@ -154,11 +154,15 @@ machine reduce(
             depth == 0 && |homes|::local_id(locals, root) == locals.result_place && |homes|::case_fields(locals, home, key, home.case_count).bit != 0
         },
         edge.actual in |conditions|::Term::Constant && tag >= |proposition|::EQUAL && tag <= |proposition|::LESS_OR_EQUAL -> {
-            let row: |proposition|::Statement = |
-            proposition|::Statement {
-                status: |err|::CODEC_OK, start: start, end: end, tag: tag, operands: operands, rows: 1,..
-            }
-            ;
+            let row: |proposition|::Statement = |proposition|::Statement {
+                status: |err|::CODEC_OK,
+                start: start,
+                end: end,
+                tag: tag,
+                operands: operands,
+                rows: 1,
+                ..
+            };
             mutable goal: |conditions|::Comparison = |conditions|::comparison(bytes, locals, 0, row);
             // A malformed binding cannot become a false antecedent.
             transition {
@@ -187,9 +191,9 @@ machine reduce(
 }
 
 machine combine(
-    values: @[bool],
-    all: bool
-) -> bool
+    values: @[bool8],
+    all: bool8
+) -> bool8
     terminates by values.length {
     transition {
         values.length == 0 -> all,

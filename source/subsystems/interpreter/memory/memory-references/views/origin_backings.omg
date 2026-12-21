@@ -14,12 +14,12 @@ public const ENDPOINT_OTHER: u8 = 3u8;
 public const U64_MAX_OB: u64 = 18446744073709551615u64;
 
 public data CapturedByteIndexResult [copy] {
-    matched: bool;
+    matched: bool8;
     byte_index: u64;
 }
 
 public data RegionReturnCheck [copy] {
-    matched: bool;
+    matched: bool8;
     effective_offset: u64;
     effective_length: u64;
 }
@@ -28,7 +28,7 @@ public data RegionReturnCheck [copy] {
 public machine access_covers(
     available: u8,
     requested: u8
-) -> bool {
+) -> bool8 {
     transition (available > ACCESS_WRITE_ONLY_BORROW || requested > ACCESS_WRITE_ONLY_BORROW) {
         true -> false,
         false -> {
@@ -52,12 +52,12 @@ public machine access_covers(
 public machine resolve_captured_byte_index(
     binding_access: u8,
     requested_access: u8,
-    has_primitive_loan: bool,
+    has_primitive_loan: bool8,
     endpoint_kind: u8,
     raw_index: u64,
-    binding_is_mutable_array: bool,
+    binding_is_mutable_array: bool8,
     mutable_array_offset: u64,
-    has_expected_index: bool,
+    has_expected_index: bool8,
     expected_index: u64
 ) -> CapturedByteIndexResult {
     transition (!access_covers(binding_access, requested_access) || !has_primitive_loan) {
@@ -93,8 +93,8 @@ public machine check_region_return_window(
     allowed_length: u64,
     selected_offset: u64,
     selected_length: u64,
-    has_actual_view: bool,
-    actual_view_fits: bool,
+    has_actual_view: bool8,
+    actual_view_fits: bool8,
     actual_view_offset: u64,
     actual_view_length: u64
 ) -> RegionReturnCheck {

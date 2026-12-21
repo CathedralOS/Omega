@@ -32,7 +32,7 @@ public machine with_bufs<const Test: TestFn>()
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition cond {
@@ -332,7 +332,7 @@ machine bytes_eq_loop(
     left: @[u8],
     right: @[u8],
     byte_index: u64
-) -> bool
+) -> bool8
     requires left.length == right.length
     requires byte_index <= left.length
     terminates by left.length - byte_index {
@@ -352,7 +352,7 @@ machine bytes_eq_loop(
 machine bytes_eq(
     left: @[u8],
     right: @[u8]
-) -> bool {
+) -> bool8 {
     transition left.length == right.length {
         false -> false,
         true -> bytes_eq_loop(left, right, 0u64)

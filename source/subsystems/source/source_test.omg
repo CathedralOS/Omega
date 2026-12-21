@@ -55,8 +55,8 @@ public data SourceTestWorkspace {
     records_scratch: [|an_layout|::MeasuredRecord; 4];
     placements_scratch: [|an_order|::Placement; 16];
     pending_scratch: [u64; 8];
-    visited_scratch: [bool; 4];
-    constrained_scratch: [bool; 8];
+    visited_scratch: [bool8; 4];
+    constrained_scratch: [bool8; 8];
     order_work: [u32; 8];
     dp_work: [|an_order|::SubsetBest; 64];
     lex_stream: |lex|::TokenStream;
@@ -79,7 +79,7 @@ public machine with_source_workspace<const Test: SourceFacadeTestFn>()
 }
 
 machine require_true(
-    condition: bool
+    condition: bool8
 )
     crashes? Trap {
     transition condition {
@@ -99,7 +99,7 @@ machine require_true(
 machine bytes_equal(
     left: @[u8],
     right: @[u8]
-) -> bool {
+) -> bool8 {
     transition left.length != right.length {
         true -> false,
         false -> compare_at(left, right, 0u64)
@@ -109,7 +109,7 @@ machine bytes_equal(
         first_slice: @[u8],
         second_slice: @[u8],
         byte_index: u64
-    ) -> bool
+    ) -> bool8
         requires first_slice.length == second_slice.length
         requires byte_index <= first_slice.length
         terminates by first_slice.length - byte_index {
@@ -1083,7 +1083,7 @@ public machine test_wired_all_source_entrypoints(
     let other: |req|::RequiresProposition = |entry|::source_requires_prop_other();
     require_true(other.kind == |req|::PROP_OTHER);
     let enc: |src|::SourceEncoding = |entry|::source_validate_encoding("hello");
-    let valid_enc: bool = match enc {
+    let valid_enc: bool8 = match enc {
         |src|::SourceEncoding::Valid -> true,
         _ -> false
     };

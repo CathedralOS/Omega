@@ -7,7 +7,7 @@ use {psi_wire_storage_operations}/storage_operations.omg as operations;
 
 public data StructuralStore [copy] {
     disposition: u8;
-    streaming: bool;
+    streaming: bool8;
     destination: u64;
     path: |places|::StructuralPathList;
     // OptionalField is one u64 with zero for None, without an option tag.

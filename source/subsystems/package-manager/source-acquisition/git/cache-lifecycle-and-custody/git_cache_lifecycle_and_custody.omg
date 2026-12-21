@@ -37,11 +37,11 @@ public const RESOLVE_ERR_TREE_INVALID: u64 = 8u64;
 public const RESOLVE_ERR_CACHE_INVALID: u64 = 9u64;
 
 public data LsRemoteRow [copy] {
-    is_empty: bool;
-    is_symref: bool;
-    has_tab: bool;
+    is_empty: bool8;
+    is_symref: bool8;
+    has_tab: bool8;
     oid_len: u64;
-    all_hex: bool;
+    all_hex: bool8;
 }
 
 public data FormatDiscoveryResult [copy] {
@@ -62,7 +62,7 @@ public data TreeCustodyOutcome [copy] {
 
 machine classify_oid_algorithm(
     oid_len: u64,
-    all_hex: bool
+    all_hex: bool8
 ) -> u64 {
     transition (!all_hex) {
         true -> ALGO_NONE,
@@ -230,7 +230,7 @@ public machine verify_git_repository_tree_policy(
 // Mirrors `custody.rs::reject_retained_git_path` for 1-level (`commondir`) and
 // 2-level (`info/alternates`, `info/http-alternates`) forbidden paths.
 public machine verify_forbidden_indirection_absent(
-    has_parent: bool,
+    has_parent: bool8,
     parent_kind: u64,
     leaf_kind: u64
 ) -> u64 {
@@ -263,7 +263,7 @@ public machine verify_forbidden_indirection_absent(
 // Mirrors `retry.rs::may_preserve_cache`.
 public machine may_preserve_cache(
     error_kind: u64
-) -> bool {
+) -> bool8 {
     error_kind == RESOLVE_ERR_GIT || error_kind == RESOLVE_ERR_GIT_TIMED_OUT || error_kind == RESOLVE_ERR_GIT_OUTPUT_OVERFLOW || error_kind == RESOLVE_ERR_RESOLUTION_TIMED_OUT
         || error_kind == RESOLVE_ERR_COMMAND_LIMIT || error_kind == RESOLVE_ERR_CAPTURED_OUTPUT_LIMIT
 }

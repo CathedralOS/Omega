@@ -25,8 +25,8 @@ public data Declaration [copy] {
     application: |records|::ByteSpan;
     qualified_type: |records|::ByteSpan;
     position: u64;
-    is_erased: bool;
-    has_stable_number: bool;
+    is_erased: bool8;
+    has_stable_number: bool8;
     stable_number: u64;
 }
 
@@ -52,7 +52,7 @@ machine matches(
     symbol: u32,
     path: @[u8],
     depth: u64
-) -> bool
+) -> bool8
     terminates by depth {
     let slot: u64 = (symbol as u64) -| 1;
     transition {
@@ -163,7 +163,7 @@ machine resolve(
                     }
                 },
                 _ -> {
-                    let nested: bool = product.symbol_kind[slot] == |symbols|::KIND_VARIANT;
+                    let nested: bool8 = product.symbol_kind[slot] == |symbols|::KIND_VARIANT;
                     let data: u32 = match nested {
                         true -> product.symbol_parent[slot],
                         false -> parent
@@ -191,7 +191,7 @@ machine resolve(
 
 data Cursor [copy] {
     used: u64;
-    failed: bool;
+    failed: bool8;
 }
 
 machine append(

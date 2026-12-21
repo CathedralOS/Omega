@@ -40,7 +40,7 @@ public data DepRequestRecord [copy] {
     field_b: |fr|::Bytes32;
     selection_kind: u64;
     selection_name: |fr|::Bytes32;
-    has_alias: bool;
+    has_alias: bool8;
     alias_name: |fr|::Bytes32;
 }
 
@@ -1000,14 +1000,14 @@ machine label_selection_named(
 
 machine is_lower_hex_byte(
     b: u8
-) -> bool {
+) -> bool8 {
     (b >= 48u8 && b <= 57u8) || (b >= 97u8 && b <= 102u8)
 }
 
 machine is_valid_hex8_loop(
     bytes: @[u8; 32],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= 8u64
     terminates by 8u64 - idx {
     transition (idx < 8u64) {
@@ -1023,7 +1023,7 @@ machine is_valid_hex8_loop(
 
 machine is_valid_hex8(
     value: |fr|::Bytes32
-) -> bool {
+) -> bool8 {
     transition (value.len == 8u64) {
         true -> is_valid_hex8_loop(@value.bytes, 0u64),
         false -> false
@@ -1034,7 +1034,7 @@ public machine write_resolution(
     w: @mutable |fr|::WriterState,
     res: ResolutionRecord
 ) {
-    let valid_kind: bool = res.kind == RES_BUNDLED || res.kind == RES_WORKSPACE || res.kind == RES_EXTERNAL_LOCAL || res.kind == RES_GIT;
+    let valid_kind: bool8 = res.kind == RES_BUNDLED || res.kind == RES_WORKSPACE || res.kind == RES_EXTERNAL_LOCAL || res.kind == RES_GIT;
     transition (!valid_kind) {
         true -> {
             transition (w.err == |fr|::ERR_OK) {
@@ -1197,15 +1197,15 @@ machine classify_resolution_tag(
 
 machine is_valid_dep_request(
     req: DepRequestRecord
-) -> bool {
-    let alias_ok: bool = !req.has_alias || (req.alias_name.len > 0u64 && req.alias_name.len <= 32u64);
-    let body_ok: bool = match (req.kind == REQ_BUNDLED || req.kind == REQ_PATH) {
+) -> bool8 {
+    let alias_ok: bool8 = !req.has_alias || (req.alias_name.len > 0u64 && req.alias_name.len <= 32u64);
+    let body_ok: bool8 = match (req.kind == REQ_BUNDLED || req.kind == REQ_PATH) {
         true -> req.field_a.len > 0u64 && req.field_a.len <= 32u64,
         false ->
             match (req.kind == REQ_GIT) {
                 true -> {
-                    let fields_ok: bool = req.field_a.len > 0u64 && req.field_a.len <= 32u64 && req.field_b.len > 0u64 && req.field_b.len <= 32u64;
-                    let sel_ok: bool = req.selection_kind == SEL_ROOT || (req.selection_kind == SEL_NAMED && req.selection_name.len > 0u64 && req.selection_name.len <= 32u64);
+                    let fields_ok: bool8 = req.field_a.len > 0u64 && req.field_a.len <= 32u64 && req.field_b.len > 0u64 && req.field_b.len <= 32u64;
+                    let sel_ok: bool8 = req.selection_kind == SEL_ROOT || (req.selection_kind == SEL_NAMED && req.selection_name.len > 0u64 && req.selection_name.len <= 32u64);
                     fields_ok && sel_ok
                 },
                 false -> false

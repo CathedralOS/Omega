@@ -17,7 +17,7 @@ machine same_parameter(
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     left: u32,
     right: u32
-) -> bool {
+) -> bool8 {
     transition left != 0 && left == right {
         false -> false,
         true -> {
@@ -36,7 +36,7 @@ machine same_atom(
     typed: @|types|::TypedSyntaxSideTable,
     left: |rel|::PageHandle,
     right: |rel|::PageHandle
-) -> bool {
+) -> bool8 {
     let a: u64 = |exprs|::expression_slot(table, left, left.generation);
     let b: u64 = |exprs|::expression_slot(table, right, left.generation);
     transition {
@@ -74,7 +74,7 @@ machine same_path(
     left: |rel|::PageHandle,
     right: |rel|::PageHandle,
     fuel: u64
-) -> bool
+) -> bool8
     terminates by fuel {
     let a: u64 = |exprs|::expression_slot(table, left, left.generation);
     let b: u64 = |exprs|::expression_slot(table, right, left.generation);
@@ -119,7 +119,7 @@ public machine same(
     typed: @|types|::TypedSyntaxSideTable,
     first: Test,
     second: Test
-) -> bool {
+) -> bool8 {
     same_path(table, resolved, typed, first.left, second.left, table.count) && ((first.right.arena_index == 0 && second.right.arena_index == 0)
         || same_path(table, resolved, typed, first.right, second.right, table.count))
 }
@@ -139,7 +139,7 @@ public machine classify(
                 |exprs|::ExpressionNode::Binary { expression } -> {
                     let left_handle: |rel|::PageHandle = expression.left;
                     let right_handle: |rel|::PageHandle = expression.right;
-                    let equal: bool = expression.operator in |exprs|::BinaryOperator::Equal;
+                    let equal: bool8 = expression.operator in |exprs|::BinaryOperator::Equal;
                     let a: u64 = |exprs|::expression_slot(table, left_handle, condition.generation);
                     let b: u64 = |exprs|::expression_slot(table, right_handle, condition.generation);
                     transition {
@@ -185,7 +185,7 @@ public machine classify(
 
     machine boolean_test(
         subject: |rel|::PageHandle,
-        value: bool
+        value: bool8
     ) -> Test {
         Test {
             left: subject,
@@ -199,7 +199,7 @@ public machine classify(
 
     machine comparison(
         expression: |exprs|::TableBinaryExpression,
-        equal: bool
+        equal: bool8
     ) -> Test {
         Test {
             left: expression.left,

@@ -47,7 +47,7 @@ public machine retain(
     root: u64,
     receiver: u64,
     output: @mutable Executed
-) -> bool {
+) -> bool8 {
     clear(output);
     let owner: |tickets|::Owner = |tickets|::Owner { invocation: invocation, fingerprint: companion.fingerprint };
     let count: u64 = host.provider_count;
@@ -73,7 +73,7 @@ machine collect(
     executed: @[|tickets|::Provider],
     output: @mutable Executed,
     cursor: u64
-) -> bool
+) -> bool8
     requires cursor <= executed.length
     terminates by executed.length - cursor {
     transition {
@@ -108,7 +108,7 @@ machine append(
     names: @|symbols|::NamePool,
     selected: Selection,
     output: @mutable Executed
-) -> bool {
+) -> bool8 {
     let at: u64 = output.count;
     mutable row: Selection = selected;
     row.request.subject.name = |roots|::keep(names, selected.request.subject.name, @mutable output.names);
@@ -126,9 +126,9 @@ machine append(
 machine valid_event(
     binding: @|providers|::Binding,
     event: |tickets|::Provider
-) -> bool {
+) -> bool8 {
     let request: |types|::ProductOperands = binding.request;
-    let targeted: bool = binding.targeted || binding.option.target;
+    let targeted: bool8 = binding.targeted || binding.option.target;
     transition {
         request.source_span.span.start >= request.source_span.span.end || request.source_span.span.end >= request.subject.written.start -> false,
         request.subject.written.start >= request.subject.written.end || request.subject.written.end >= request.provider.written.start -> false,
@@ -163,7 +163,7 @@ public machine for_target(
     retained: @Executed,
     target: u8,
     output: @mutable Targeted
-) -> bool {
+) -> bool8 {
     output.target = |catalog|::TARGET_NONE;
     output.original = |tickets|::Receiver { .. };
     clear(@mutable output.requests);
@@ -195,7 +195,7 @@ public machine for_target(
 
 machine bounded(
     names: @|symbols|::NamePool
-) -> bool {
+) -> bool8 {
     (names.count as u64) <= names.starts.length && (names.count as u64) <= names.lengths.length && (names.byte_len as u64) <= names.bytes.length
 }
 
@@ -204,7 +204,7 @@ machine same_operand(
     original: @|symbols|::NamePool,
     saved: |types|::ProductOperand,
     retained: @|symbols|::NamePool
-) -> bool {
+) -> bool8 {
     let path: @[u8] = |paths|::path(retained, saved.name);
     issued.written.start == saved.written.start && issued.written.end == saved.written.end && issued.applied == saved.applied && path.length > 0
         && |paths|::path(original, issued.name).length == path.length && |symbols|::name_equals(original, issued.name, path)
@@ -213,7 +213,7 @@ machine same_operand(
 machine same_scope(
     actual: |tickets|::ProviderScope,
     saved: |tickets|::ProviderScope
-) -> bool {
+) -> bool8 {
     transition actual {
         |tickets|::ProviderScope::Product -> saved in |tickets|::ProviderScope::Product,
         |tickets|::ProviderScope::Group { registration } ->
@@ -229,7 +229,7 @@ machine matches(
     events: @[|tickets|::Provider],
     retained: @Executed,
     cursor: u64
-) -> bool
+) -> bool8
     requires cursor <= events.length
     terminates by events.length - cursor {
     transition {
@@ -262,7 +262,7 @@ machine matches(
 public machine applies(
     row: Selection,
     target: u8
-) -> bool {
+) -> bool8 {
     (row.scope in |tickets|::ProviderScope::Product) && target < |catalog|::TARGET_COUNT && (row.target == |catalog|::TARGET_NONE || row.target == target)
 }
 
@@ -270,7 +270,7 @@ machine retain_product(
     input: @Executed,
     output: @mutable Executed,
     cursor: u64
-) -> bool
+) -> bool8
     requires cursor <= input.count
     terminates by input.count - cursor {
     transition {

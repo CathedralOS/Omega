@@ -6,14 +6,14 @@
 // 0 = Ok, 1 = TargetMismatch, 2 = MissingEvaluation, 3 = OutputFull
 public data NativeDeclarationRecord [copy] {
     producer_package: u32;
-    has_decl_path: bool;
-    has_callable_id: bool;
-    has_req_path: bool;
-    has_req_id: bool;
-    has_service_decl: bool;
-    is_state_kind: bool;
-    is_product_scope: bool;
-    has_empty_alias: bool;
+    has_decl_path: bool8;
+    has_callable_id: bool8;
+    has_req_path: bool8;
+    has_req_id: bool8;
+    has_service_decl: bool8;
+    is_state_kind: bool8;
+    is_product_scope: bool8;
+    has_empty_alias: bool8;
 }
 
 public data NativeIntentRecord [copy] {
@@ -37,23 +37,22 @@ public data AppendResult [copy] {
 machine check_declarations(
     package_id: u32,
     decls: @[NativeDeclarationRecord]
-) -> bool {
+) -> bool8 {
     walk(package_id, decls, decls.length)
 
     machine walk(
         package_id: u32,
         decls: @[NativeDeclarationRecord],
         remaining: u64
-    ) -> bool
+    ) -> bool8
         requires remaining <= decls.length
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining > 0u64 {
             false -> true,
             true -> {
                 let idx: u64 = decls.length - remaining;
                 let d: NativeDeclarationRecord = decls[idx];
-                let bad: bool = d.producer_package != package_id || !d.has_decl_path || !d.has_callable_id || !d.has_req_path || !d.has_req_id
+                let bad: bool8 = d.producer_package != package_id || !d.has_decl_path || !d.has_callable_id || !d.has_req_path || !d.has_req_id
                     || !d.has_service_decl || !d.is_state_kind || !d.is_product_scope || d.has_empty_alias;
                 match bad {
                     true -> false,
@@ -67,17 +66,16 @@ machine check_declarations(
 machine check_intent_bounds(
     decls_len: u64,
     intents: @[NativeIntentRecord]
-) -> bool {
+) -> bool8 {
     walk(decls_len, intents, intents.length)
 
     machine walk(
         decls_len: u64,
         intents: @[NativeIntentRecord],
         remaining: u64
-    ) -> bool
+    ) -> bool8
         requires remaining <= intents.length
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining > 0u64 {
             false -> true,
             true -> {
@@ -95,8 +93,8 @@ public machine validate_native_build_outputs(
     package_id: u32,
     decls: @[NativeDeclarationRecord],
     intents: @[NativeIntentRecord],
-    has_evaluation: bool,
-    eval_valid: bool
+    has_evaluation: bool8,
+    eval_valid: bool8
 ) -> u8 {
     match check_declarations(package_id, decls) {
         false -> 1u8,
@@ -118,7 +116,7 @@ public machine append_native_bindings_for_target(
     profile_target: u32,
     decls_len: u64,
     intents: @[NativeIntentRecord],
-    has_evaluation: bool,
+    has_evaluation: bool8,
     out: @mutable [MaterializedBinding],
     out_start: u64
 ) -> AppendResult {
@@ -145,15 +143,14 @@ public machine append_native_bindings_for_target(
         profile_target: u32,
         decls_len: u64,
         intents: @[NativeIntentRecord],
-        has_evaluation: bool,
+        has_evaluation: bool8,
         cap: u64,
         needed: u64,
         remaining: u64
     ) -> u8
         requires remaining <= intents.length
         requires needed <= cap
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining > 0u64 {
             false -> 0u8,
             true -> {
@@ -180,15 +177,14 @@ public machine append_native_bindings_for_target(
         profile_target: u32,
         decls_len: u64,
         intents: @[NativeIntentRecord],
-        has_evaluation: bool,
+        has_evaluation: bool8,
         out: @mutable [MaterializedBinding],
         out_pos: u64,
         remaining: u64,
         appended: u64
     ) -> AppendResult
         requires remaining <= intents.length
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining > 0u64 {
             false -> AppendResult { status: 0u8, appended_count: appended },
             true -> {

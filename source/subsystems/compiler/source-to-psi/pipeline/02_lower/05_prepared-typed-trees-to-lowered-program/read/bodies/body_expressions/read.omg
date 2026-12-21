@@ -1,20 +1,20 @@
 use binary.omg as bin;
 
 public data CoreShiftInput [copy] {
-    target_valid: bool;
+    target_valid: bool8;
     arg_count: u64;
-    is_bundled_core_numeric_policy: bool;
-    template_is_shift_left: bool;
+    is_bundled_core_numeric_policy: bool8;
+    template_is_shift_left: bool8;
     param_count: u64;
-    value_operand_is_qualified: bool;
+    value_operand_is_qualified: bool8;
     value_type: |bin|::ScalarDesc;
     count_type: |bin|::ScalarDesc;
-    count_has_single_core_policy_domain: bool;
+    count_has_single_core_policy_domain: bool8;
 }
 
 public data CoreShiftResult [copy] {
-    matched: bool;
-    emitted_requalify_right: bool;
+    matched: bool8;
+    emitted_requalify_right: bool8;
     result: |bin|::ScalarDesc;
 }
 
@@ -23,16 +23,16 @@ public data BinaryReadInput [copy] {
     suffix: u64;
     expected: |bin|::ScalarDesc;
     type_truth_state: u64;
-    type_truth_value: bool;
-    whole_anonymous: bool;
-    has_named_case: bool;
-    left_is_quoted: bool;
-    right_is_quoted: bool;
-    left_anonymous: bool;
-    right_anonymous: bool;
-    left_is_plain_readable_bytes: bool;
-    right_is_plain_readable_bytes: bool;
-    intrinsic_enum_eq: bool;
+    type_truth_value: bool8;
+    whole_anonymous: bool8;
+    has_named_case: bool8;
+    left_is_quoted: bool8;
+    right_is_quoted: bool8;
+    left_anonymous: bool8;
+    right_anonymous: bool8;
+    left_is_plain_readable_bytes: bool8;
+    right_is_plain_readable_bytes: bool8;
+    intrinsic_enum_eq: bool8;
     left_scalar: |bin|::ScalarDesc;
     right_scalar: |bin|::ScalarDesc;
 }
@@ -40,34 +40,34 @@ public data BinaryReadInput [copy] {
 public data BinaryReadResult [copy] {
     status: u64;
     kind: u64;
-    read_right_first: bool;
-    negated: bool;
+    read_right_first: bool8;
+    negated: bool8;
     effective_policy: u64;
     result: |bin|::ScalarDesc;
 }
 
 public data NameReadInput [copy] {
-    is_deferred_scalar_const: bool;
-    is_bound_callable: bool;
-    slot_erased: bool;
-    slot_borrowed: bool;
-    slot_is_scalar: bool;
-    expected_present: bool;
-    expected_is_reference: bool;
-    is_const_reflection_binder: bool;
+    is_deferred_scalar_const: bool8;
+    is_bound_callable: bool8;
+    slot_erased: bool8;
+    slot_borrowed: bool8;
+    slot_is_scalar: bool8;
+    expected_present: bool8;
+    expected_is_reference: bool8;
+    is_const_reflection_binder: bool8;
 }
 
 public data SavedSubjectInput [copy] {
-    is_fields_component: bool;
-    capture_found: bool;
-    result_is_scalar: bool;
-    carrier_valid: bool;
+    is_fields_component: bool8;
+    capture_found: bool8;
+    result_is_scalar: bool8;
+    carrier_valid: bool8;
     carrier_identity: u64;
     test_count: u64;
-    test_matches_capture: [bool; 4];
-    test_domain_target_matches_carrier: [bool; 4];
+    test_matches_capture: [bool8; 4];
+    test_domain_target_matches_carrier: [bool8; 4];
     test_domain_target_identity: [u64; 4];
-    actual_differs_from_logical: bool;
+    actual_differs_from_logical: bool8;
 }
 
 public machine truth_none(
@@ -223,8 +223,8 @@ public machine core_policy_plain_left_shift(
                         result: |bin|::scalar_none()
                     },
                 false -> {
-                    let plain_fixed_val: bool = |bin|::is_plain_scalar(input.value_type) && input.value_type.kind == |bin|::sk_fixed_int();
-                    let domain_fixed_cnt: bool = input.count_type.present && input.count_type.kind == |bin|::sk_fixed_int() && input.count_type.policy == |bin|::pol_none()
+                    let plain_fixed_val: bool8 = |bin|::is_plain_scalar(input.value_type) && input.value_type.kind == |bin|::sk_fixed_int();
+                    let domain_fixed_cnt: bool8 = input.count_type.present && input.count_type.kind == |bin|::sk_fixed_int() && input.count_type.policy == |bin|::pol_none()
                         && input.count_has_single_core_policy_domain;
                     match plain_fixed_val && domain_fixed_cnt {
                         true -> CoreShiftResult {
@@ -302,10 +302,10 @@ public machine read_binary_dispatch(
                                         result: |bin|::scalar_bool()
                                     },
                                 false -> {
-                                    let shift: bool = |bin|::is_shift_op(input.op);
-                                    let read_right_first: bool = !shift && input.left_anonymous;
-                                    let eq_or_ne: bool = input.op == |bin|::op_eq() || input.op == |bin|::op_ne();
-                                    let intrinsic: bool = input.suffix == |bin|::pol_none() && eq_or_ne && ((input.left_is_plain_readable_bytes
+                                    let shift: bool8 = |bin|::is_shift_op(input.op);
+                                    let read_right_first: bool8 = !shift && input.left_anonymous;
+                                    let eq_or_ne: bool8 = input.op == |bin|::op_eq() || input.op == |bin|::op_ne();
+                                    let intrinsic: bool8 = input.suffix == |bin|::pol_none() && eq_or_ne && ((input.left_is_plain_readable_bytes
                                         && input.right_is_plain_readable_bytes) || input.intrinsic_enum_eq);
                                     match intrinsic {
                                         true ->
@@ -386,7 +386,7 @@ public machine read_name_dispatch(
 public machine read_unary_dispatch(
     op: u64,
     operand: |bin|::ScalarDesc,
-    operand_is_ref: bool
+    operand_is_ref: bool8
 ) -> u64 {
     match op == unary_op_deref() {
         true ->
@@ -430,12 +430,12 @@ machine any_matching_domain_test_loop(
     input: @SavedSubjectInput,
     carrier_id: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= 4u64
     terminates by 4u64 - idx {
     match idx < input.test_count && idx < 4u64 {
         true -> {
-            let hit: bool = input.test_matches_capture[idx] && (input.test_domain_target_matches_carrier[idx] || (carrier_id != 0u64 && carrier_id == input.test_domain_target_identity[idx]));
+            let hit: bool8 = input.test_matches_capture[idx] && (input.test_domain_target_matches_carrier[idx] || (carrier_id != 0u64 && carrier_id == input.test_domain_target_identity[idx]));
             match hit {
                 true -> true,
                 false -> any_matching_domain_test_loop(input, carrier_id, idx + 1u64)
@@ -482,13 +482,13 @@ public data FullCaseEntry [copy] {
 }
 
 public data FullCaseLookup [copy] {
-    found: bool;
+    found: bool8;
     span_start: u64;
 }
 
 public data FullCaseTable [copy] {
     entry_count: u64;
-    using_open_slots: bool;
+    using_open_slots: bool8;
 }
 
 public machine new_full_case_table(
@@ -527,7 +527,7 @@ machine place_full_case_slot_step(
     slot_count: u64,
     entry_index: u64,
     slots: @mutable [u64]
-) -> bool
+) -> bool8
     requires slot_count > 0u64
     requires slot_count <= slots.length
     requires slot_index < slot_count
@@ -705,7 +705,7 @@ public machine record_full_case_span(
     slots: @mutable [u64],
     case_index: u64,
     span_start: u64
-) -> bool
+) -> bool8
     requires slots.length > 0u64 {
     let entry_limit: u64 = match table.entry_count <= entries.length {
         true -> table.entry_count,

@@ -23,33 +23,33 @@ public const BYTE_BINDING_MUTABLE_ARRAY: u8 = 5u8;
 
 public data ElementViewCompanionInput [copy] {
     parameter_access: u8;
-    has_borrowed_storage_ceiling: bool;
+    has_borrowed_storage_ceiling: bool8;
     borrowed_storage_ceiling: u8;
     view_access: u8;
     parameter_multiplicity: u8;
-    owned_multiplicity_matches: bool;
-    is_fixed_array_shape: bool;
-    borrowed_array_memberships_match: bool;
-    qualifications_match: bool;
-    projected_qualifications_valid: bool;
-    matches_descriptor_home: bool;
+    owned_multiplicity_matches: bool8;
+    is_fixed_array_shape: bool8;
+    borrowed_array_memberships_match: bool8;
+    qualifications_match: bool8;
+    projected_qualifications_valid: bool8;
+    matches_descriptor_home: bool8;
 }
 
 public data ByteSequenceCompanionInput [copy] {
     parameter_access: u8;
-    has_borrowed_storage_ceiling: bool;
+    has_borrowed_storage_ceiling: bool8;
     borrowed_storage_ceiling: u8;
     parameter_multiplicity: u8;
-    is_view_descriptor_parameter: bool;
-    projected_qualifications_empty: bool;
+    is_view_descriptor_parameter: bool8;
+    projected_qualifications_empty: bool8;
     binding_kind: u8;
-    matches_descriptor_home: bool;
-    mutable_referent_qualifications_match: bool;
+    matches_descriptor_home: bool8;
+    mutable_referent_qualifications_match: bool8;
 }
 
 public machine effective_parameter_access(
     parameter_access: u8,
-    has_borrowed_storage_ceiling: bool,
+    has_borrowed_storage_ceiling: bool8,
     borrowed_storage_ceiling: u8
 ) -> u8 {
     match has_borrowed_storage_ceiling {
@@ -60,7 +60,7 @@ public machine effective_parameter_access(
 
 public machine admit_element_view_companion(
     companion_input: ElementViewCompanionInput
-) -> bool {
+) -> bool8 {
     match companion_input.parameter_access > BUFFER_ACCESS_WRITE_ONLY_BORROW || companion_input.parameter_multiplicity > BUFFER_MULTIPLICITY_LINEAR {
         true -> false,
         false ->
@@ -72,7 +72,7 @@ public machine admit_element_view_companion(
                         companion_input.has_borrowed_storage_ceiling,
                         companion_input.borrowed_storage_ceiling
                     );
-                    let membership_valid: bool = match companion_input.is_fixed_array_shape {
+                    let membership_valid: bool8 = match companion_input.is_fixed_array_shape {
                         true -> companion_input.borrowed_array_memberships_match,
                         false -> companion_input.qualifications_match && companion_input.projected_qualifications_valid
                     };
@@ -87,7 +87,7 @@ public machine resolve_byte_sequence_binding_access(
     parameter_access: u8,
     effective_access: u8,
     binding_kind: u8,
-    matches_descriptor_home: bool
+    matches_descriptor_home: bool8
 ) -> u8 {
     match parameter_access > BUFFER_ACCESS_WRITE_ONLY_BORROW || effective_access > BUFFER_ACCESS_WRITE_ONLY_BORROW || binding_kind > BYTE_BINDING_MUTABLE_ARRAY {
         true -> BUFFER_ACCESS_INVALID,
@@ -125,7 +125,7 @@ public machine resolve_byte_sequence_binding_access(
 
 public machine admit_byte_sequence_companion(
     companion_input: ByteSequenceCompanionInput
-) -> bool {
+) -> bool8 {
     let effective_access: u8 = effective_parameter_access(
         companion_input.parameter_access,
         companion_input.has_borrowed_storage_ceiling,
@@ -137,20 +137,20 @@ public machine admit_byte_sequence_companion(
         companion_input.binding_kind,
         companion_input.matches_descriptor_home
     );
-    let multiplicity_admitted: bool = companion_input.parameter_multiplicity <= BUFFER_MULTIPLICITY_LINEAR && (companion_input.parameter_multiplicity == BUFFER_MULTIPLICITY_UNRESTRICTED
+    let multiplicity_admitted: bool8 = companion_input.parameter_multiplicity <= BUFFER_MULTIPLICITY_LINEAR && (companion_input.parameter_multiplicity == BUFFER_MULTIPLICITY_UNRESTRICTED
         || companion_input.is_view_descriptor_parameter);
-    let is_mutable_binding: bool = companion_input.binding_kind == BYTE_BINDING_MUTABLE_FIELD || companion_input.binding_kind == BYTE_BINDING_MUTABLE_OWNER
+    let is_mutable_binding: bool8 = companion_input.binding_kind == BYTE_BINDING_MUTABLE_FIELD || companion_input.binding_kind == BYTE_BINDING_MUTABLE_OWNER
         || companion_input.binding_kind == BYTE_BINDING_MUTABLE_ARRAY;
-    let referent_qualifications_valid: bool = !is_mutable_binding || companion_input.mutable_referent_qualifications_match;
+    let referent_qualifications_valid: bool8 = !is_mutable_binding || companion_input.mutable_referent_qualifications_match;
     resolved_access != BUFFER_ACCESS_INVALID && effective_access == resolved_access && multiplicity_admitted && companion_input.projected_qualifications_empty
         && referent_qualifications_valid
 }
 
 public machine should_skip_borrowed_storage_byte_loan(
-    is_borrowed_storage_parameter: bool,
-    has_stored_reference_access: bool,
-    has_borrowed_storage_ceiling: bool
-) -> bool {
+    is_borrowed_storage_parameter: bool8,
+    has_stored_reference_access: bool8,
+    has_borrowed_storage_ceiling: bool8
+) -> bool8 {
     is_borrowed_storage_parameter && has_stored_reference_access && !has_borrowed_storage_ceiling
 }
 
@@ -162,7 +162,7 @@ machine storage_arguments_unique_mask_loop(
     argument_position: u64,
     parameter_count: u64,
     seen_mask: u64
-) -> bool
+) -> bool8
     requires argument_count <= storage_arguments.length
     requires argument_position <= argument_count
     requires parameter_count <= 64u64
@@ -190,7 +190,7 @@ public machine storage_arguments_are_unique_in_bounds(
     storage_arguments: @[u64],
     argument_count: u64,
     parameter_count: u64
-) -> bool
+) -> bool8
     requires argument_count <= storage_arguments.length
     requires parameter_count <= 64u64 {
     storage_arguments_unique_mask_loop(storage_arguments, argument_count, 0u64, parameter_count, 0u64)
@@ -240,7 +240,7 @@ const U64_MAX_VALUE: u64 = 18446744073709551615u64;
 public data WritebackCaptureSpec [copy] {
     binding_kind: u8;
     scope: u8;
-    presented_referent_valid: bool;
+    presented_referent_valid: bool8;
     // MutableArray inputs.
     array_offset: u64;
     array_length: u64;
@@ -266,12 +266,12 @@ public data WritebackValidateSpec [copy] {
     buffer_byte_length: u64;
     // Live backing re-check.
     binding_kind: u8;
-    presented_referent_valid: bool;
+    presented_referent_valid: bool8;
     array_offset: u64;
     array_length: u64;
     owner_byte_length: u64;
     owner_capacity: u64;
-    representation_window_valid: bool;
+    representation_window_valid: bool8;
     representation_view_length: u64;
 }
 
@@ -281,22 +281,22 @@ public data WritebackCommitSpec [copy] {
     // MutableArray offset check.
     array_offset: u64;
     // Representation MutableBorrow window check.
-    has_provider_window: bool;
+    has_provider_window: bool8;
     provider_window_offset: u64;
     provider_window_length: u64;
-    provider_allocation_live: bool;
+    provider_allocation_live: bool8;
     provider_allocation_length: u64;
 }
 
 public data ComponentByteViewsSpec [copy] {
-    identity_cursor_unchanged: bool;
-    has_aggregate_backings: bool;
-    has_bytes: bool;
-    has_buffers: bool;
-    has_bindings: bool;
-    has_storage_inputs: bool;
-    has_primitive_loans: bool;
-    has_element_views: bool;
+    identity_cursor_unchanged: bool8;
+    has_aggregate_backings: bool8;
+    has_bytes: bool8;
+    has_buffers: bool8;
+    has_bindings: bool8;
+    has_storage_inputs: bool8;
+    has_primitive_loans: bool8;
+    has_element_views: bool8;
 }
 
 // Mirrors `writeback.rs::TerminalBoundaryByteBuffer::replace`:
@@ -410,12 +410,12 @@ public machine validate_writeback_buffer(
     spec: WritebackValidateSpec
 ) -> u8
     reaches none {
-    let header_ok: bool = spec.buffer_argument_index == spec.binding_argument_index && spec.buffer_capacity == spec.binding_capacity && spec.buffer_scope == spec.binding_scope
+    let header_ok: bool8 = spec.buffer_argument_index == spec.binding_argument_index && spec.buffer_capacity == spec.binding_capacity && spec.buffer_scope == spec.binding_scope
         && spec.binding_scope <= BYTE_WRITE_SCOPE_OWNER;
     match !header_ok {
         true -> WRITEBACK_VALIDATE_ERR_HEADER_MISMATCH,
         false -> {
-            let length_ok: bool = spec.buffer_byte_length <= spec.binding_capacity && (spec.binding_scope != BYTE_WRITE_SCOPE_VIEW || spec.buffer_byte_length == spec.binding_capacity);
+            let length_ok: bool8 = spec.buffer_byte_length <= spec.binding_capacity && (spec.binding_scope != BYTE_WRITE_SCOPE_VIEW || spec.buffer_byte_length == spec.binding_capacity);
             match !length_ok {
                 true -> WRITEBACK_VALIDATE_ERR_LENGTH_MISMATCH,
                 false -> {
@@ -429,7 +429,7 @@ public machine validate_writeback_buffer(
                         owner_capacity: spec.owner_capacity,
                         representation_view_length: spec.representation_view_length
                     });
-                    let rep_window_ok: bool = spec.binding_kind != BYTE_BINDING_REPRESENTATION_MUTABLE || spec.representation_window_valid;
+                    let rep_window_ok: bool8 = spec.binding_kind != BYTE_BINDING_REPRESENTATION_MUTABLE || spec.representation_window_valid;
                     match cap_check.status != WRITEBACK_CAPTURE_OK || !rep_window_ok {
                         true -> WRITEBACK_VALIDATE_ERR_BACKING_INVALID,
                         false ->
@@ -503,11 +503,11 @@ public machine classify_writeback_commit(
 public machine validate_take_component_byte_views(
     spec: ComponentByteViewsSpec,
     binding_kinds: @[u8],
-    binding_present: @[bool]
+    binding_present: @[bool8]
 ) -> u8
     requires binding_kinds.length == binding_present.length
     reaches none {
-    let companions_clean: bool = spec.identity_cursor_unchanged && !spec.has_aggregate_backings && !spec.has_bytes && !spec.has_buffers && !spec.has_bindings
+    let companions_clean: bool8 = spec.identity_cursor_unchanged && !spec.has_aggregate_backings && !spec.has_bytes && !spec.has_buffers && !spec.has_bindings
         && !spec.has_storage_inputs && !spec.has_primitive_loans && !spec.has_element_views;
     match !companions_clean {
         true -> COMPONENT_VIEWS_ERR_COMPANIONS_PRESENT,
@@ -516,7 +516,7 @@ public machine validate_take_component_byte_views(
 
     machine scan_bindings(
         kinds: @[u8],
-        present: @[bool],
+        present: @[bool8],
         index: u64
     ) -> u8
         requires kinds.length == present.length
@@ -608,21 +608,21 @@ public data ByteExposureResult [copy] {
 }
 
 public data ByteSequenceLoanSpec [copy] {
-    is_borrowed_storage_parameter: bool;
-    has_stored_reference_access: bool;
-    has_borrowed_storage_ceiling: bool;
-    prepared_byte_descriptor: bool;
-    prepared_owner_view: bool;
-    prepared_array_view: bool;
+    is_borrowed_storage_parameter: bool8;
+    has_stored_reference_access: bool8;
+    has_borrowed_storage_ceiling: bool8;
+    prepared_byte_descriptor: bool8;
+    prepared_owner_view: bool8;
+    prepared_array_view: bool8;
     parameter_access: u8;
     argument_access: u8;
     parameter_multiplicity: u8;
-    parameter_qualifications_empty: bool;
-    parameter_projected_qualifications_empty: bool;
-    argument_path_empty: bool;
+    parameter_qualifications_empty: bool8;
+    parameter_projected_qualifications_empty: bool8;
+    argument_path_empty: bool8;
     parameter_byte_carrier: u8;
-    shared_field_qualifications_hold: bool;
-    mutable_binding_is_mutable_field: bool;
+    shared_field_qualifications_hold: bool8;
+    mutable_binding_is_mutable_field: bool8;
     mutable_field_byte_length: u64;
     mutable_field_capacity: u64;
 }
@@ -630,29 +630,29 @@ public data ByteSequenceLoanSpec [copy] {
 public data OwnerViewArgumentSpec [copy] {
     parameter_access: u8;
     argument_access: u8;
-    argument_path_empty: bool;
-    parameter_is_borrowed_byte_view: bool;
-    owner_exists: bool;
-    owner_is_bounded_owned: bool;
+    argument_path_empty: bool8;
+    parameter_is_borrowed_byte_view: bool8;
+    owner_exists: bool8;
+    owner_is_bounded_owned: bool8;
     parameter_multiplicity: u8;
-    parameter_projected_qualifications_empty: bool;
-    place_is_claimed: bool;
-    snapshot_ok: bool;
-    byte_literal_qualifications_hold: bool;
+    parameter_projected_qualifications_empty: bool8;
+    place_is_claimed: bool8;
+    snapshot_ok: bool8;
+    byte_literal_qualifications_hold: bool8;
 }
 
 public data ByteOwnerFrameCandidate [copy] {
     depth: u64;
     machine_id: u64;
     place_id: u64;
-    coordinate_matches: bool;
-    type_matches: bool;
-    has_binding: bool;
+    coordinate_matches: bool8;
+    type_matches: bool8;
+    has_binding: bool8;
     binding_kind: u8;
-    value_path_empty: bool;
-    is_owned_param_matching_type: bool;
-    is_op_result_matching_type: bool;
-    mutable_referent_valid: bool;
+    value_path_empty: bool8;
+    is_owned_param_matching_type: bool8;
+    is_op_result_matching_type: bool8;
+    mutable_referent_valid: bool8;
 }
 
 public data OriginalByteOwnerHomeResult [copy] {
@@ -668,19 +668,19 @@ public data BytePathSegment [copy] {
 }
 
 public data StructuralFieldFrameParse [copy] {
-    ok: bool;
+    ok: bool8;
     prefix_len: u64;
     field_identity: u64;
-    has_case: bool;
+    has_case: bool8;
     case_id: u64;
 }
 
 // Mirrors `resolve_boundary_arguments` / `prepare_boundary_arguments` lane selection.
 public machine classify_boundary_argument_lane(
-    is_primitive_scalar_shape: bool,
+    is_primitive_scalar_shape: bool8,
     parameter_access: u8,
-    has_scalar_array_loan: bool,
-    has_byte_sequence_loan: bool
+    has_scalar_array_loan: bool8,
+    has_byte_sequence_loan: bool8
 ) -> u8
     reaches none {
     match is_primitive_scalar_shape && parameter_access != BUFFER_ACCESS_OWNED {
@@ -699,11 +699,11 @@ public machine classify_boundary_argument_lane(
 
 // Mirrors `resolve_boundary_arguments` storage-argument capture dispatch (`byte_buffers.rs:426-470`).
 public machine classify_storage_argument_capture(
-    original: bool,
+    original: bool8,
     parameter_byte_carrier: u8,
-    has_byte_sequence_binding: bool,
+    has_byte_sequence_binding: bool8,
     parameter_access: u8,
-    is_primitive_scalar_shape: bool
+    is_primitive_scalar_shape: bool8
 ) -> u8
     reaches none {
     match original && parameter_byte_carrier == BYTE_CARRIER_BORROWED_VIEW {
@@ -713,7 +713,7 @@ public machine classify_storage_argument_capture(
                 false -> STORAGE_CAPTURE_ERR_MALFORMED
             },
         false -> {
-            let readable_or_owned: bool = parameter_access == BUFFER_ACCESS_OWNED || parameter_access == BUFFER_ACCESS_SHARED_BORROW || parameter_access == BUFFER_ACCESS_MUTABLE_BORROW;
+            let readable_or_owned: bool8 = parameter_access == BUFFER_ACCESS_OWNED || parameter_access == BUFFER_ACCESS_SHARED_BORROW || parameter_access == BUFFER_ACCESS_MUTABLE_BORROW;
             match readable_or_owned {
                 false -> STORAGE_CAPTURE_ERR_MALFORMED,
                 true ->
@@ -728,8 +728,8 @@ public machine classify_storage_argument_capture(
 
 // Mirrors `resolve_boundary_arguments` byte-sequence exposure and write-scope resolution (`byte_buffers.rs:471-513`).
 public machine classify_byte_sequence_exposure(
-    has_byte_view_storage_buffer: bool,
-    has_binding: bool,
+    has_byte_view_storage_buffer: bool8,
+    has_binding: bool8,
     binding_kind: u8,
     parameter_byte_carrier: u8
 ) -> ByteExposureResult
@@ -798,7 +798,7 @@ public machine classify_byte_sequence_loan_branch(
                             match spec.prepared_array_view {
                                 true -> LOAN_BRANCH_ARRAY_VIEW,
                                 false -> {
-                                    let is_exclusive_borrow: bool = spec.parameter_access == BUFFER_ACCESS_MUTABLE_BORROW || spec.parameter_access == BUFFER_ACCESS_WRITE_ONLY_BORROW;
+                                    let is_exclusive_borrow: bool8 = spec.parameter_access == BUFFER_ACCESS_MUTABLE_BORROW || spec.parameter_access == BUFFER_ACCESS_WRITE_ONLY_BORROW;
                                     match spec.parameter_byte_carrier == BYTE_CARRIER_BOUNDED_OWNED && is_exclusive_borrow {
                                         true ->
                                             match spec.argument_access == spec.parameter_access && spec.parameter_multiplicity == BUFFER_MULTIPLICITY_UNRESTRICTED
@@ -849,7 +849,7 @@ public machine validate_prepare_owner_view_argument(
     spec: OwnerViewArgumentSpec
 ) -> u8
     reaches none {
-    let applicable: bool = spec.parameter_access == BUFFER_ACCESS_SHARED_BORROW && spec.argument_path_empty && spec.parameter_is_borrowed_byte_view
+    let applicable: bool8 = spec.parameter_access == BUFFER_ACCESS_SHARED_BORROW && spec.argument_path_empty && spec.parameter_is_borrowed_byte_view
         && spec.owner_exists && spec.owner_is_bounded_owned;
     match applicable {
         false -> OWNER_VIEW_NOT_APPLICABLE,
@@ -864,10 +864,10 @@ public machine validate_prepare_owner_view_argument(
 
 // Mirrors `lend_declared_owner` (`byte_buffers.rs:833-851`).
 public machine classify_lend_declared_owner(
-    owner_is_bounded_owned: bool,
-    owner_qualifications_match_parameter: bool,
-    has_captured_binding: bool,
-    captured_referent_valid: bool
+    owner_is_bounded_owned: bool8,
+    owner_qualifications_match_parameter: bool8,
+    has_captured_binding: bool8,
+    captured_referent_valid: bool8
 ) -> u8
     reaches none {
     match owner_is_bounded_owned && owner_qualifications_match_parameter {
@@ -889,7 +889,7 @@ machine scan_original_byte_owner_frames(
     candidates: @[ByteOwnerFrameCandidate],
     count: u64,
     index: u64,
-    storage_referent_valid: bool
+    storage_referent_valid: bool8
 ) -> OriginalByteOwnerHomeResult
     requires count <= candidates.length
     requires index <= count
@@ -952,9 +952,9 @@ machine scan_original_byte_owner_frames(
 }
 
 public machine select_original_byte_owner_home(
-    owner_is_bounded_owned: bool,
-    in_structural_byte_storage: bool,
-    storage_referent_valid: bool,
+    owner_is_bounded_owned: bool8,
+    in_structural_byte_storage: bool8,
+    storage_referent_valid: bool8,
     frame_candidates: @[ByteOwnerFrameCandidate],
     candidate_count: u64
 ) -> OriginalByteOwnerHomeResult
@@ -991,10 +991,10 @@ public machine select_original_byte_owner_home(
 
 // Mirrors `resolve_shared_owner_binding` (`byte_buffers.rs:946-967`).
 public machine validate_resolve_shared_owner_binding(
-    value_type_matches_parameter: bool,
-    all_parameter_qualifications_present: bool,
-    snapshot_ok: bool
-) -> bool
+    value_type_matches_parameter: bool8,
+    all_parameter_qualifications_present: bool8,
+    snapshot_ok: bool8
+) -> bool8
     reaches none {
     value_type_matches_parameter && all_parameter_qualifications_present && snapshot_ok
 }
@@ -1002,11 +1002,11 @@ public machine validate_resolve_shared_owner_binding(
 // Mirrors `bounded_owner_snapshot` (`byte_buffers.rs:969-1022`).
 public machine validate_bounded_owner_snapshot(
     argument_access: u8,
-    carrier_is_bounded_owned: bool,
-    reborrow_or_field_is_immutable: bool,
+    carrier_is_bounded_owned: bool8,
+    reborrow_or_field_is_immutable: bool8,
     byte_length: u64,
     capacity: u64
-) -> bool
+) -> bool8
     reaches none {
     argument_access == BUFFER_ACCESS_SHARED_BORROW && carrier_is_bounded_owned && reborrow_or_field_is_immutable && byte_length <= capacity
 }
@@ -1014,7 +1014,7 @@ public machine validate_bounded_owner_snapshot(
 // Mirrors `resolve_shared_boundary_binding` carrier handling (`byte_buffers.rs:1024-1062`).
 public machine classify_shared_boundary_binding_carrier(
     carrier_kind: u8,
-    field_is_immutable: bool
+    field_is_immutable: bool8
 ) -> u8
     reaches none {
     match field_is_immutable {

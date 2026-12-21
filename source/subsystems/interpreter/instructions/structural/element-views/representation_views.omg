@@ -24,7 +24,7 @@ public data RepLeaf [copy] {
     closed_bits: u64;
     offset: u64;
     closed_kind: u8;
-    closed_is_address: bool;
+    closed_is_address: bool8;
 }
 
 public data RepresentationViewMeta [copy] {
@@ -41,22 +41,22 @@ public data RepresentationViewMeta [copy] {
 }
 
 public data ProviderByteWindow [copy] {
-    ok: bool;
-    has_window: bool;
+    ok: bool8;
+    has_window: bool8;
     allocation_id: u64;
     byte_offset: u64;
     byte_len: u64;
 }
 
 public data ScalarPositionResult [copy] {
-    ok: bool;
+    ok: bool8;
     byte_position: u64;
     width: u64;
     leaf_idx: u64;
 }
 
 public data CheckedMulRep [copy] {
-    ok: bool;
+    ok: bool8;
     value: u64;
 }
 
@@ -81,7 +81,7 @@ machine checked_mul_rep_loop(
     transition (b == 0u64) {
         true -> CheckedMulRep { ok: true, value: acc },
         false -> {
-            let odd: bool = b % 2u64 == 1u64;
+            let odd: bool8 = b % 2u64 == 1u64;
             let half: u64 = b / 2u64;
             transition (odd) {
                 true -> {
@@ -116,7 +116,7 @@ machine checked_mul_rep_loop(
 public machine rep_scalar_width(
     closed_kind: u8,
     closed_bits: u64,
-    closed_is_address: bool
+    closed_is_address: bool8
 ) -> u64 {
     transition (closed_kind == CLOSED_SCALAR_INT) {
         true -> {
@@ -271,7 +271,7 @@ public machine rep_scalar_position(
     expected_scalar_tag: u64,
     closed_kind: u8,
     closed_bits: u64,
-    closed_is_address: bool
+    closed_is_address: bool8
 ) -> ScalarPositionResult {
     let pos: ScalarPositionResult = leaf_position(rep, window_start, window_end, index, path_tag, expected_scalar_tag);
     match !pos.ok || pos.leaf_idx >= MAX_REP_LEAVES {
@@ -331,7 +331,7 @@ machine leaf_position(
 // of its bytes. A retired allocation cannot serve a retained view.
 public data ProviderAllocation [copy] {
     allocation_id: u64;
-    live: bool;
+    live: bool8;
 }
 
 machine provider_scalar_position(
@@ -341,9 +341,9 @@ machine provider_scalar_position(
     index: u64,
     path_tag: u64,
     scalar_tag: u64,
-    writing: bool
+    writing: bool8
 ) -> ScalarPositionResult {
-    let allowed: bool = match writing {
+    let allowed: bool8 = match writing {
         true -> view.access == |ev|::ACCESS_MUTABLE_BORROW,
         false -> view.access == |ev|::ACCESS_OWNED || |ev|::access_admits_referent(|ev|::ACCESS_SHARED_BORROW, view.access)
     };
@@ -414,7 +414,7 @@ public machine write_provider_element(
     path_tag: u64,
     scalar_tag: u64,
     bits: u64
-) -> bool {
+) -> bool8 {
     let pos: ScalarPositionResult = provider_scalar_position(view, rep, allocation, index, path_tag, scalar_tag, true);
     let offset: u64 = pos.byte_position;
     match !pos.ok {
@@ -468,7 +468,7 @@ public machine find_leaf_at_offset_loop(
 
 // Mirrors `whole_representation_view` element count scaling.
 public machine whole_rep_view_length(
-    is_shared_borrow: bool,
+    is_shared_borrow: bool8,
     source_len: u64,
     source_size: u64,
     target_size: u64
@@ -641,7 +641,7 @@ public machine rep_scalar_position_slice(
     expected_scalar_tag: u64,
     closed_kind: u8,
     closed_bits: u64,
-    closed_is_address: bool
+    closed_is_address: bool8
 ) -> ScalarPositionResult {
     let position: ScalarPositionResult = leaf_position_slice(rep, leaves, window_start, window_end, element_index, path_tag, expected_scalar_tag);
     match !position.ok || position.leaf_idx >= leaves.length {
@@ -664,9 +664,9 @@ machine provider_scalar_position_slice(
     element_index: u64,
     path_tag: u64,
     scalar_tag: u64,
-    writing: bool
+    writing: bool8
 ) -> ScalarPositionResult {
-    let allowed: bool = match writing {
+    let allowed: bool8 = match writing {
         true -> view.access == |ev|::ACCESS_MUTABLE_BORROW,
         false -> view.access == |ev|::ACCESS_OWNED || |ev|::access_admits_referent(|ev|::ACCESS_SHARED_BORROW, view.access)
     };
@@ -735,7 +735,7 @@ public machine write_provider_element_slice(
     path_tag: u64,
     scalar_tag: u64,
     bits: u64
-) -> bool {
+) -> bool8 {
     let position: ScalarPositionResult = provider_scalar_position_slice(view, rep, leaves, allocation, element_index, path_tag, scalar_tag, true);
     let byte_offset: u64 = position.byte_position;
     match !position.ok {

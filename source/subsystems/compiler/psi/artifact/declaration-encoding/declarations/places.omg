@@ -75,7 +75,7 @@ public data StructuralPathSeg [copy] {
     field_index: u32;
     u64_a: u64;
     u64_b: u64;
-    has_scalar: bool;
+    has_scalar: bool8;
     stored_scalar: ScalarTypeWire;
 }
 
@@ -922,7 +922,7 @@ machine pl_check_operand_loop(
     path: @StructuralPathList,
     idx: u64,
     len: u64
-) -> bool
+) -> bool8
     requires idx <= len && len <= PL_MAX_SEGMENTS
     terminates by len - idx {
     transition idx < len {
@@ -941,13 +941,13 @@ machine pl_check_lifetime_loop(
     path: @StructuralPathList,
     idx: u64,
     len: u64
-) -> bool
+) -> bool8
     requires idx <= len && len <= PL_MAX_SEGMENTS
     terminates by len - idx {
     transition idx < len {
         true -> {
             let tag: u8 = path.segments[idx].tag;
-            let ok: bool = tag == SEG_FIELD || tag == SEG_CASE || tag == SEG_FIXED_INDEX || tag == SEG_REFERENT || tag == SEG_ALL_ELEMENTS;
+            let ok: bool8 = tag == SEG_FIELD || tag == SEG_CASE || tag == SEG_FIXED_INDEX || tag == SEG_REFERENT || tag == SEG_ALL_ELEMENTS;
             transition ok {
                 true -> pl_check_lifetime_loop(path, idx + 1u64, len),
                 _ -> false

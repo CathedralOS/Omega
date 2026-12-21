@@ -19,7 +19,7 @@ public trait CallValidationTests {
 }
 
 machine assert_ok(
-    cond: bool
+    cond: bool8
 )
     ensures cond
     crashes? Trap {
@@ -387,7 +387,7 @@ public machine test_task_activation_unbounded_slices()
         match idx >= frames.length {
             true -> {},
             false -> {
-                let is_root0: bool = idx == 0u64;
+                let is_root0: bool8 = idx == 0u64;
                 frames[idx] = |ta|::ActivationFrameSpec {
                     identity: 2000u64 - idx,
                     machine_callable_identity: (idx + 1u64) as u32,
@@ -426,7 +426,7 @@ public machine test_task_activation_unbounded_slices()
         match idx >= demands.length {
             true -> {},
             false -> {
-                let is_d0: bool = idx == 0u64;
+                let is_d0: bool8 = idx == 0u64;
                 let frame_idx: u64 = match is_d0 {
                     true -> 0u64,
                     false -> 40u64 + idx
@@ -567,7 +567,7 @@ public machine test_installed_interrupts_unbounded_slices()
     init_regs_and_cbs(@mutable regs[..], @mutable cbs[..], 0u64);
 
     mutable calls_buf: [|ii|::InterruptInstallCall; 48] = zero_value::<[|ii|::InterruptInstallCall; 48]>();
-    mutable calls_matched: [bool; 48] = zero_value::<[bool; 48]>();
+    mutable calls_matched: [bool8; 48] = zero_value::<[bool8; 48]>();
     mutable cb_ids_buf: [u32; 58] = zero_value::<[u32; 58]>();
 
     // Positive: 48 calls + 58 callback IDs pass.

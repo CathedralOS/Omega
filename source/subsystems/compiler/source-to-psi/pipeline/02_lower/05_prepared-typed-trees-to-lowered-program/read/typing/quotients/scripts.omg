@@ -10,12 +10,12 @@ public const MODE_FUEL: u64 = 1u64;
 public const MODE_CASES: u64 = 2u64;
 
 public data ScriptDispatchInput [copy] {
-    has_dispatch: bool;
-    subject_is_slot: bool;
+    has_dispatch: bool8;
+    subject_is_slot: bool8;
     resolved_slot: u64;
     formal_count: u64;
-    has_default_arm: bool;
-    has_fuel: bool;
+    has_default_arm: bool8;
+    has_fuel: bool8;
     callable_param_count: u64;
 }
 
@@ -26,8 +26,8 @@ public data ScriptDispatchPlan [copy] {
 
 public data SplitArmRow [copy] {
     case_index: u64;
-    has_condition: bool;
-    is_crash_target: bool;
+    has_condition: bool8;
+    is_crash_target: bool8;
 }
 
 public data SplitPlanOutcome [copy] {
@@ -40,7 +40,7 @@ public data SplitPlanOutcome [copy] {
 public machine classify_law_script_dispatch(
     input: ScriptDispatchInput
 ) -> ScriptDispatchPlan {
-    let on_formal: bool = input.has_dispatch && input.subject_is_slot && input.resolved_slot < input.formal_count && !input.has_default_arm;
+    let on_formal: bool8 = input.has_dispatch && input.subject_is_slot && input.resolved_slot < input.formal_count && !input.has_default_arm;
     match on_formal && !input.has_fuel {
         true -> {
             let formal_idx: u64 = match input.callable_param_count <= 18446744073709551615u64 - input.resolved_slot {
@@ -61,7 +61,7 @@ machine any_arm_out_of_range_loop(
     arms: @[SplitArmRow],
     case_count: u64,
     pos: u64
-) -> bool
+) -> bool8
     requires pos <= arms.length
     terminates by arms.length - pos {
     match pos >= arms.length {
@@ -165,8 +165,8 @@ machine plan_split_cases_loop(
 }
 
 public machine plan_split_case_scopes(
-    has_default_arm: bool,
-    already_has_split: bool,
+    has_default_arm: bool8,
+    already_has_split: bool8,
     case_arities: @[u64],
     arms: @[SplitArmRow],
     outer_slot_count: u64
@@ -216,13 +216,13 @@ public const APPLIED_HEAD_MACHINE: u64 = 4u64;
 // accepted in nested or returning positions, but rejected as standalone statements.
 public machine check_law_script_applied_head(
     head_kind: u64,
-    nested: bool,
-    returns: bool
+    nested: bool8,
+    returns: bool8
 ) -> u64 {
     match head_kind == APPLIED_HEAD_MACHINE {
         true -> STATUS_OK,
         false -> {
-            let is_math_term_head: bool = head_kind == APPLIED_HEAD_DEFINITION || head_kind == APPLIED_HEAD_PROJECT || head_kind == APPLIED_HEAD_TYPE
+            let is_math_term_head: bool8 = head_kind == APPLIED_HEAD_DEFINITION || head_kind == APPLIED_HEAD_PROJECT || head_kind == APPLIED_HEAD_TYPE
                 || head_kind == APPLIED_HEAD_PARAMETER;
             match is_math_term_head {
                 false -> STATUS_FOREIGN_IDENTITY,

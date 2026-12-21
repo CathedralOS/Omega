@@ -8,19 +8,19 @@ public data RepScalarLeaf [copy] {
     offset: u64;
     scalar_kind: u8;
     bits: u8;
-    is_address: bool;
-    has_bounds: bool;
+    is_address: bool8;
+    has_bounds: bool8;
 }
 
 public data CountGoalResult [copy] {
-    valid: bool;
+    valid: bool8;
     max_source_length: u64;
 }
 
 machine leaves_representation_ok_loop(
     leaves: @[RepScalarLeaf],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= leaves.length
     terminates by leaves.length - idx {
     transition (idx == leaves.length) {
@@ -38,7 +38,7 @@ machine leaves_representation_ok_loop(
 public machine is_valid_representation_layout(
     size: u64,
     leaves: @[RepScalarLeaf]
-) -> bool {
+) -> bool8 {
     size > 0u64 && leaves.length > 0u64 && leaves_representation_ok_loop(leaves, 0u64)
 }
 
@@ -47,7 +47,7 @@ machine tightly_tiled_loop(
     idx: u64,
     end_offset: u64,
     total_size: u64
-) -> bool
+) -> bool8
     requires idx <= leaves.length
     terminates by leaves.length - idx {
     transition (idx == leaves.length) {
@@ -73,7 +73,7 @@ machine tightly_tiled_loop(
 public machine is_tightly_tiled(
     total_size: u64,
     leaves: @[RepScalarLeaf]
-) -> bool {
+) -> bool8 {
     tightly_tiled_loop(leaves, 0u64, 0u64, total_size)
 }
 

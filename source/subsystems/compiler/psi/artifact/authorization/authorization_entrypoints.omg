@@ -5,7 +5,7 @@ use selection_questions.omg as sq;
 public machine authorization_artifact_identity_eq(
     left: @|auth|::TerminalArtifactIdentity,
     right: @|auth|::TerminalArtifactIdentity
-) -> bool {
+) -> bool8 {
     |auth|::artifact_identity_eq(left, right)
 }
 
@@ -50,7 +50,7 @@ public machine authorization_product_schema_custody_lookup_slice(
     row_count: u64,
     artifact: @|auth|::TerminalArtifactIdentity,
     schema_identity: u32,
-    want_entry: bool
+    want_entry: bool8
 ) -> |sq|::SchemaCustodyResult {
     |sq|::product_schema_custody_lookup_slice(stored_artifact, rows, row_count, artifact, schema_identity, want_entry)
 }
@@ -75,8 +75,8 @@ public machine authorization_validate_selection_questions_slice(
     join_count: u64,
     packet_pool: @[u8],
     counts: @mutable |sq|::ValidateScratchCounts,
-    covered_calls: @mutable [bool],
-    covered_descs: @mutable [bool],
+    covered_calls: @mutable [bool8],
+    covered_descs: @mutable [bool8],
     joined_questions: @mutable [u64],
     origin_machine: @mutable [u64],
     origin_decl: @mutable [u64],
@@ -120,7 +120,7 @@ public machine authorization_validate_selection_questions_slice(
 }
 
 public machine authorization_admit_selection_questions_with_consent_slice(
-    has_invocation_scope: bool,
+    has_invocation_scope: bool8,
     machines: @[|sq|::EmittedMachineInfo],
     machine_count: u64,
     boundaries: @[|sq|::EmittedBoundaryInfo],
@@ -139,18 +139,18 @@ public machine authorization_admit_selection_questions_with_consent_slice(
     joins: @[|sq|::SelectionJoin],
     join_count: u64,
     packet_pool: @[u8],
-    has_build_scope: bool,
+    has_build_scope: bool8,
     build_scope: @|ds|::PackageDeclarationScope,
-    has_product_scope: bool,
+    has_product_scope: bool8,
     product_scope: @|ds|::PackageDeclarationScope,
-    has_consent: bool,
+    has_consent: bool8,
     allowed_questions: @[u64],
     allowed_question_count: u64,
     allowed_supplied: @[u64],
     allowed_supplied_count: u64,
     counts: @mutable |sq|::ValidateScratchCounts,
-    covered_calls: @mutable [bool],
-    covered_descs: @mutable [bool],
+    covered_calls: @mutable [bool8],
+    covered_descs: @mutable [bool8],
     joined_questions: @mutable [u64],
     origin_machine: @mutable [u64],
     origin_decl: @mutable [u64],

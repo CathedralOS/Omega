@@ -15,7 +15,7 @@ public const DECL_RUNTIME_CALLABLE: u64 = 3u64;
 public data StaticReqCheck [copy] {
     status: u64;
     declarer: u64;
-    needs_source_scope_clone: bool;
+    needs_source_scope_clone: bool8;
 }
 
 public data RetainedView [copy] {
@@ -24,7 +24,7 @@ public data RetainedView [copy] {
 }
 
 public data RetainResult [copy] {
-    inserted: bool;
+    inserted: bool8;
     new_len: u64;
 }
 
@@ -32,17 +32,17 @@ public data ConstScopeEntry [copy] {
     symbol: u64;
     parent: u64;
     name_id: u64;
-    named_by_binder: bool;
+    named_by_binder: bool8;
 }
 
 public data RigidBinder [copy] {
     symbol: u64;
     name_id: u64;
-    same_authored_origin: bool;
+    same_authored_origin: bool8;
 }
 
 public data EnclosingBindersResult [copy] {
-    skipped_conformance_lookup: bool;
+    skipped_conformance_lookup: bool8;
     new_rigid_len: u64;
     enclosing_count: u64;
 }
@@ -55,7 +55,7 @@ public data RemapEntry [copy] {
 machine any_valid_symbol(
     symbols: @[u64],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= symbols.length
     terminates by symbols.length - idx {
     match idx < symbols.length {
@@ -71,18 +71,18 @@ machine any_valid_symbol(
 // Mirrors callable_signatures.rs::static_requirement_signature header checks
 // and source_scope clone gating (only clone Arc<SourceScope> if a valid rigid binder exists).
 public machine admit_static_requirement(
-    has_type_params: bool,
-    has_conformance_bounds: bool,
-    has_closed_app: bool,
-    conformance_bounds_served: bool,
-    is_boundary: bool,
-    is_default: bool,
-    abstract_schema: bool,
+    has_type_params: bool8,
+    has_conformance_bounds: bool8,
+    has_closed_app: bool8,
+    conformance_bounds_served: bool8,
+    is_boundary: bool8,
+    is_default: bool8,
+    abstract_schema: bool8,
     binder_symbols: @[u64]
 ) -> StaticReqCheck {
-    let bad_type_params: bool = !abstract_schema && has_type_params;
-    let bad_bounds: bool = has_conformance_bounds && (!(abstract_schema || has_closed_app) || !conformance_bounds_served);
-    let bad_default: bool = is_boundary && is_default;
+    let bad_type_params: bool8 = !abstract_schema && has_type_params;
+    let bad_bounds: bool8 = has_conformance_bounds && (!(abstract_schema || has_closed_app) || !conformance_bounds_served);
+    let bad_default: bool8 = is_boundary && is_default;
     match bad_type_params || bad_bounds || bad_default {
         true -> StaticReqCheck {
                 status: SIG_UNSERVED,
@@ -98,7 +98,7 @@ public machine admit_static_requirement(
                         false -> DECL_REQUIREMENT
                     }
             };
-            let needs_clone: bool = match abstract_schema {
+            let needs_clone: bool8 = match abstract_schema {
                 false -> false,
                 true -> any_valid_symbol(binder_symbols, 0u64)
             };
@@ -117,7 +117,7 @@ machine contains_retained_view(
     owner: u64,
     sig_id: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires len <= views.length
     requires idx <= len
     terminates by len - idx {
@@ -161,7 +161,7 @@ machine rigid_has_symbol(
     len: u64,
     symbol: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires len <= rigid.length
     requires idx <= len
     terminates by len - idx {
@@ -180,7 +180,7 @@ machine rigid_has_same_origin_name(
     len: u64,
     name_id: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires len <= rigid.length
     requires idx <= len
     terminates by len - idx {
@@ -200,7 +200,7 @@ machine bound_has_symbol(
     bound_symbols: @[u64],
     symbol: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= bound_symbols.length
     terminates by bound_symbols.length - idx {
     match idx < bound_symbols.length {
@@ -216,7 +216,7 @@ machine bound_has_symbol(
 machine enclosing_const_loop(
     const_scope: @[ConstScopeEntry],
     view_owner: u64,
-    has_enclosing_conf: bool,
+    has_enclosing_conf: bool8,
     enclosing_conf: u64,
     bound_symbols: @[u64],
     rigid: @mutable [RigidBinder],
@@ -232,13 +232,13 @@ machine enclosing_const_loop(
         true -> {
             let c: ConstScopeEntry = const_scope[idx];
             // Check cheap parent match first before evaluating named_by_binder or scanning rigid/bound.
-            let parent_match: bool = c.parent == view_owner || (has_enclosing_conf && c.parent == enclosing_conf);
+            let parent_match: bool8 = c.parent == view_owner || (has_enclosing_conf && c.parent == enclosing_conf);
             match parent_match && c.named_by_binder {
                 false -> enclosing_const_loop(const_scope, view_owner, has_enclosing_conf, enclosing_conf, bound_symbols, rigid, rigid_len, idx + 1u64),
                 true -> {
-                    let dup_rigid: bool = rigid_has_symbol(@rigid[..], rigid_len, c.symbol, 0u64);
-                    let dup_origin: bool = c.parent == view_owner && rigid_has_same_origin_name(@rigid[..], rigid_len, c.name_id, 0u64);
-                    let dup_bound: bool = bound_has_symbol(bound_symbols, c.symbol, 0u64);
+                    let dup_rigid: bool8 = rigid_has_symbol(@rigid[..], rigid_len, c.symbol, 0u64);
+                    let dup_origin: bool8 = c.parent == view_owner && rigid_has_same_origin_name(@rigid[..], rigid_len, c.name_id, 0u64);
+                    let dup_bound: bool8 = bound_has_symbol(bound_symbols, c.symbol, 0u64);
                     match !dup_rigid && !dup_origin && !dup_bound && rigid_len < rigid.length {
                         false -> enclosing_const_loop(const_scope, view_owner, has_enclosing_conf, enclosing_conf, bound_symbols, rigid, rigid_len, idx + 1u64),
                         true -> {
@@ -267,9 +267,9 @@ machine enclosing_const_loop(
 
 // Mirrors callable_signatures.rs::read_callable_signature enclosing const_scope collection.
 public machine collect_enclosing_const_binders(
-    has_view_owner: bool,
+    has_view_owner: bool8,
     view_owner: u64,
-    has_enclosing_conf: bool,
+    has_enclosing_conf: bool8,
     enclosing_conf: u64,
     const_scope: @[ConstScopeEntry],
     bound_symbols: @[u64],

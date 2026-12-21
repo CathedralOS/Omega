@@ -28,15 +28,15 @@ public const REG_INPUT: u64 = 2u64;
 public const REG_VAR: u64 = 3u64;
 
 public data TypeShapeDesc [copy] {
-    is_scalar: bool;
+    is_scalar: bool8;
     scalar_carrier: u64;
-    is_reference: bool;
+    is_reference: bool8;
     ref_access: u64;
-    is_borrowed_view: bool;
-    is_fixed_array: bool;
+    is_borrowed_view: bool8;
+    is_fixed_array: bool8;
     array_len: u64;
     array_elem_scalar: u64;
-    is_nominal: bool;
+    is_nominal: bool8;
     nominal_id: u64;
     erased_id: u64;
     qual_mask: u64;
@@ -54,8 +54,8 @@ public data OpenLeaf [copy] {
 }
 
 public data OpenParamResult [copy] {
-    matched: bool;
-    parameter_expected: bool;
+    matched: bool8;
+    parameter_expected: bool8;
     param_id: u64;
 }
 
@@ -80,8 +80,8 @@ machine peel_open_param_loop(
     leaves: @[OpenLeaf],
     exp_idx: u64,
     found_idx: u64,
-    unconstrained: bool,
-    has_rem_excluded: bool,
+    unconstrained: bool8,
+    has_rem_excluded: bool8,
     rem_pos: u64,
     visited: @mutable [u64],
     rem_unvisited: u64
@@ -160,10 +160,10 @@ machine peel_open_param_loop(
 // scratch (at least `(leaves.length - 1) / 64 + 1` words), with fast-path when
 // non-rigid and no alternative.
 public machine peel_open_parameter_mismatch_into(
-    is_rigid: bool,
-    has_alternative: bool,
-    unconstrained: bool,
-    has_rem_excluded: bool,
+    is_rigid: bool8,
+    has_alternative: bool8,
+    unconstrained: bool8,
+    has_rem_excluded: bool8,
     rem_pos: u64,
     leaves: @[OpenLeaf],
     exp_idx: u64,
@@ -187,10 +187,10 @@ public machine peel_open_parameter_mismatch_into(
 
 // Legacy 1024-leaf stack-local wrapper over `peel_open_parameter_mismatch_into`.
 public machine peel_open_parameter_mismatch(
-    is_rigid: bool,
-    has_alternative: bool,
-    unconstrained: bool,
-    has_rem_excluded: bool,
+    is_rigid: bool8,
+    has_alternative: bool8,
+    unconstrained: bool8,
+    has_rem_excluded: bool8,
     rem_pos: u64,
     leaves: @[OpenLeaf],
     exp_idx: u64,
@@ -229,7 +229,7 @@ machine scan_region_rejection(
 public machine classify_mistyped(
     expected: TypeShapeDesc,
     found: TypeShapeDesc,
-    has_open_param_mismatch: bool,
+    has_open_param_mismatch: bool8,
     expected_regs: @[RegionTag],
     found_regs: @[RegionTag]
 ) -> u64 {

@@ -60,7 +60,7 @@ public data ValueRow [copy] {
 }
 
 public data LookupResult [copy] {
-    found: bool;
+    found: bool8;
     index: u64;
 }
 
@@ -68,7 +68,7 @@ machine value_rows_strictly_ascending(
     rows: @[ValueRow],
     len: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires len <= rows.length && idx <= len
     terminates by len - idx {
     match idx >= len {
@@ -138,7 +138,7 @@ public machine check_insert_value(
     len: u64,
     value_id: u64,
     scalar_type_id: u64,
-    entry_parameter: bool
+    entry_parameter: bool8
 ) -> u32
     requires len <= rows.length {
     match value_rows_strictly_ascending(rows, len, 0u64) {
@@ -162,9 +162,9 @@ public machine check_insert_value(
 public data InvocationRow [copy] {
     site_kind: u8;
     position: u64;
-    is_err: bool;
+    is_err: bool8;
     err_code: u32;
-    has_boundary: bool;
+    has_boundary: bool8;
     boundary_id: u64;
     target_kind: u8;
     target_machine: u64;
@@ -187,9 +187,9 @@ machine find_primary_loop(
     rows: @[InvocationRow],
     position: u64,
     idx: u64,
-    has_match: bool,
+    has_match: bool8,
     match_idx: u64,
-    ambiguous: bool
+    ambiguous: bool8
 ) -> PrimaryInvocationResult
     requires idx <= rows.length
     terminates by rows.length - idx {
@@ -228,14 +228,14 @@ public data BoundaryBinding [copy] {
 
 public data BoundMachineResult [copy] {
     status: u32;
-    is_bound: bool;
+    is_bound: bool8;
     machine_id: u64;
 }
 
 machine bindings_strictly_ascending(
     bindings: @[BoundaryBinding],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= bindings.length
     terminates by bindings.length - idx {
     match idx >= bindings.length {
@@ -287,7 +287,7 @@ machine lookup_binding_loop(
 // Mirrors `bound_machine` in `callable_values.rs`.
 public machine resolve_bound_machine(
     bindings: @[BoundaryBinding],
-    has_boundary: bool,
+    has_boundary: bool8,
     boundary_id: u64,
     target_kind: u8
 ) -> BoundMachineResult {
@@ -334,7 +334,7 @@ public machine resolve_bound_machine(
 machine u64_strictly_ascending(
     values: @[u64],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= values.length
     terminates by values.length - idx {
     match idx >= values.length {
@@ -356,7 +356,7 @@ machine lookup_sorted_u64_loop(
     target: u64,
     lo: u64,
     hi: u64
-) -> bool
+) -> bool8
     requires lo <= hi && hi <= values.length
     terminates by hi - lo {
     match lo >= hi {
@@ -404,7 +404,7 @@ machine validate_sorted_bindings_loop(
     match idx >= bindings.length {
         true -> ERR_OK,
         false -> {
-            let bad_order: bool = match idx > 0u64 {
+            let bad_order: bool8 = match idx > 0u64 {
                 true -> bindings[idx - 1u64].boundary_id >= bindings[idx].boundary_id,
                 false -> false
             };
@@ -473,7 +473,7 @@ machine check_structural_actuals_loop(
         false -> {
             let a: StructuralParam = actuals[idx];
             let f: StructuralParam = formals[idx];
-            let ok: bool = (a.type_id == f.type_id && a.access == f.access) || (stored[idx] != 0u64 && stored[idx] == a.type_id && a.access == f.access);
+            let ok: bool8 = (a.type_id == f.type_id && a.access == f.access) || (stored[idx] != 0u64 && stored[idx] == a.type_id && a.access == f.access);
             match ok {
                 true -> check_structural_actuals_loop(actuals, formals, stored, idx + 1u64),
                 false -> ERR_ACTUALS_DISAGREE
@@ -502,7 +502,7 @@ machine check_scalar_actuals_loop(
 
 public data CleanupActionSpec [copy] {
     kind: u8;
-    overlaps_input: bool;
+    overlaps_input: bool8;
 }
 
 public data CleanupInputResult [copy] {
@@ -567,12 +567,12 @@ public data TypeDeclSpec [copy] {
     array_len: u64;
     contract_id: u64;
     field_id: u64;
-    field_is_scalar: bool;
-    field_erased: bool;
+    field_is_scalar: bool8;
+    field_erased: bool8;
 }
 
 public data ContractLookup [copy] {
-    found: bool;
+    found: bool8;
     contract_id: u64;
 }
 
@@ -606,9 +606,9 @@ machine walk_storage_contract_loop(
     types: @[TypeDeclSpec],
     segments: @[StorageSegment],
     idx: u64,
-    has_current: bool,
+    has_current: bool8,
     current_type_id: u64,
-    has_leaf: bool,
+    has_leaf: bool8,
     leaf_contract_id: u64
 ) -> ContractLookup
     requires idx <= segments.length
@@ -700,13 +700,13 @@ public data FormalInputKey [copy] {
 
 public data FormalInputSliceMeta [copy] {
     len: u64;
-    using_open_slots: bool;
+    using_open_slots: bool8;
 }
 
 public data FormalInputTable [copy] {
     entries: [FormalInputKey; 16];
     len: u64;
-    using_open_slots: bool;
+    using_open_slots: bool8;
     slots: [u64; 32];
 }
 
@@ -718,7 +718,7 @@ public machine formal_input_slice_meta_init(
 machine formal_key_eq(
     left: FormalInputKey,
     right: FormalInputKey
-) -> bool {
+) -> bool8 {
     left.machine_id == right.machine_id && left.contract_id == right.contract_id && left.param_kind == right.param_kind && left.param_pos == right.param_pos
 }
 
@@ -751,7 +751,7 @@ machine formal_place_slot_slice(
     slot_index: u64,
     probes_done: u64,
     entry_index: u64
-) -> bool
+) -> bool8
     requires slots.length > 0u64
     requires slot_index < slots.length
     requires probes_done <= slots.length
@@ -780,7 +780,7 @@ machine formal_rebuild_slots_slice(
     slots: @mutable [u64],
     entry_index: u64,
     entry_count: u64
-) -> bool
+) -> bool8
     requires slots.length > 0u64 && entry_count <= entries.length && entry_index <= entry_count
     terminates by entry_count - entry_index {
     transition entry_index < entry_count {

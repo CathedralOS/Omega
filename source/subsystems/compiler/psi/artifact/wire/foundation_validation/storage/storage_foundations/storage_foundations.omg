@@ -62,37 +62,37 @@ public const DESC_RELOAD_SEG: u32 = 2u32;
 public const DESC_ACTIVATE_TASK: u32 = 3u32;
 
 public data StructuralResultSummary [copy] {
-    is_structural: bool;
+    is_structural: bool8;
     multiplicity: u32;
-    has_quals: bool;
-    has_projected_quals: bool;
-    has_additional_quals: bool;
-    has_qual_establishments: bool;
-    has_claims: bool;
+    has_quals: bool8;
+    has_projected_quals: bool8;
+    has_additional_quals: bool8;
+    has_qual_establishments: bool8;
+    has_claims: bool8;
 }
 
 public data HardwareArrayLoanSpec [copy] {
-    has_storage: bool;
-    has_producer: bool;
-    is_parameter: bool;
-    has_quals: bool;
-    has_claims: bool;
-    disjoint_from_write: bool;
-    has_content_claims: bool;
-    content_preserved: bool;
-    projection_accessible: bool;
-    has_byte_predicates: bool;
-    decl_is_plain: bool;
+    has_storage: bool8;
+    has_producer: bool8;
+    is_parameter: bool8;
+    has_quals: bool8;
+    has_claims: bool8;
+    disjoint_from_write: bool8;
+    has_content_claims: bool8;
+    content_preserved: bool8;
+    projection_accessible: bool8;
+    has_byte_predicates: bool8;
+    decl_is_plain: bool8;
     shape_kind: u32;
     capacity_or_len: u64;
-    elem_is_plain: bool;
-    elem_is_non_addr_unsigned: bool;
+    elem_is_plain: bool8;
+    elem_is_non_addr_unsigned: bool8;
     elem_bits: u16;
 }
 
 public machine validate_unsigned_result(
-    has_scalar_result: bool,
-    is_unsigned_int: bool,
+    has_scalar_result: bool8,
+    is_unsigned_int: bool8,
     actual_bits: u16,
     expected_bits: u16
 ) -> u32 {
@@ -104,8 +104,8 @@ public machine validate_unsigned_result(
 
 public machine validate_establish_access_reference(
     res: StructuralResultSummary,
-    has_source_type: bool,
-    correspondence_ok: bool
+    has_source_type: bool8,
+    correspondence_ok: bool8
 ) -> u32 {
     match !res.is_structural {
         true -> ERR_ACCESS_REF_RESULT,
@@ -127,11 +127,11 @@ public machine validate_establish_access_reference(
 
 public machine validate_native_borrow(
     res: StructuralResultSummary,
-    dest_declared: bool,
-    is_borrow_at: bool,
-    dest_is_readable_ref: bool,
-    address_is_addr_int: bool,
-    upgrade_source_ok: bool
+    dest_declared: bool8,
+    is_borrow_at: bool8,
+    dest_is_readable_ref: bool8,
+    address_is_addr_int: bool8,
+    upgrade_source_ok: bool8
 ) -> u32 {
     match !res.is_structural {
         true -> ERR_NATIVE_BORROW_RESULT,
@@ -162,20 +162,20 @@ public machine validate_native_borrow(
 
 public machine validate_establish_reference(
     res: StructuralResultSummary,
-    dest_is_reference: bool,
+    dest_is_reference: bool8,
     dest_access: u32,
     source_access: u32,
-    has_source_type: bool,
-    has_storage: bool,
-    has_window_end: bool,
-    offset_is_zero: bool,
-    has_declared_memberships: bool,
-    source_quals_empty: bool,
-    ancestor_quals_ok: bool,
-    content_claims_empty: bool,
-    content_ok: bool,
-    compatible: bool,
-    carrier_copyable: bool
+    has_source_type: bool8,
+    has_storage: bool8,
+    has_window_end: bool8,
+    offset_is_zero: bool8,
+    has_declared_memberships: bool8,
+    source_quals_empty: bool8,
+    ancestor_quals_ok: bool8,
+    content_claims_empty: bool8,
+    content_ok: bool8,
+    compatible: bool8,
+    carrier_copyable: bool8
 ) -> u32 {
     match !res.is_structural {
         true -> ERR_EST_REF_RESULT,
@@ -189,14 +189,14 @@ public machine validate_establish_reference(
                             match has_storage && !has_window_end && !offset_is_zero {
                                 true -> ERR_EST_REF_ZERO_OFFSET,
                                 false -> {
-                                    let ancestors_preserved: bool = match dest_access == ACCESS_SHARED_BORROW {
+                                    let ancestors_preserved: bool8 = match dest_access == ACCESS_SHARED_BORROW {
                                         true -> true,
                                         false ->
                                             match !has_declared_memberships {
                                                 true -> false,
                                                 false -> {
-                                                    let q_ok: bool = source_quals_empty || ancestor_quals_ok;
-                                                    let c_ok: bool = content_claims_empty || content_ok;
+                                                    let q_ok: bool8 = source_quals_empty || ancestor_quals_ok;
+                                                    let c_ok: bool8 = content_claims_empty || content_ok;
                                                     q_ok && c_ok
                                                 }
                                             }
@@ -207,9 +207,9 @@ public machine validate_establish_reference(
                                             match !compatible {
                                                 true -> ERR_EST_REF_COMPAT,
                                                 false -> {
-                                                    let valid_mult: bool = res.multiplicity == MULT_AFFINE || (res.multiplicity == MULT_UNRESTRICTED
+                                                    let valid_mult: bool8 = res.multiplicity == MULT_AFFINE || (res.multiplicity == MULT_UNRESTRICTED
                                                         && dest_access == ACCESS_SHARED_BORROW && carrier_copyable);
-                                                    let valid_borrow: bool = source_access == ACCESS_SHARED_BORROW || source_access == ACCESS_MUTABLE_BORROW
+                                                    let valid_borrow: bool8 = source_access == ACCESS_SHARED_BORROW || source_access == ACCESS_MUTABLE_BORROW
                                                         || source_access == ACCESS_WRITE_ONLY_BORROW;
                                                     match !valid_mult || res.has_quals || res.has_claims || dest_access != source_access || !valid_borrow {
                                                         true -> ERR_EST_REF_OWNERSHIP,
@@ -226,11 +226,11 @@ public machine validate_establish_reference(
 }
 
 public machine validate_release_reference(
-    has_source_type: bool,
-    is_unit_result: bool,
-    owner_is_owned: bool,
+    has_source_type: bool8,
+    is_unit_result: bool8,
+    owner_is_owned: bool8,
     step_kinds: @[u32],
-    has_inline_descriptor: bool
+    has_inline_descriptor: bool8
 ) -> u32 {
     match !has_source_type {
         true -> ERR_RELEASE_NO_SOURCE,
@@ -248,7 +248,7 @@ public machine validate_release_reference(
     machine all_static_steps(
         kinds: @[u32],
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires idx <= kinds.length
         terminates by kinds.length - idx {
         match idx >= kinds.length {
@@ -266,7 +266,7 @@ public machine validate_release_reference(
 
 public machine validate_hardware_array_loan(
     loan: HardwareArrayLoanSpec,
-    writes: bool,
+    writes: bool8,
     bits: u16,
     extent: u64
 ) -> u32 {
@@ -276,8 +276,8 @@ public machine validate_hardware_array_loan(
             match !loan.is_parameter && !loan.has_producer {
                 true -> ERR_HW_LOAN_NO_STORAGE,
                 false -> {
-                    let quals_preserved: bool = !writes || !loan.has_quals || loan.disjoint_from_write;
-                    let claims_ok: bool = loan.is_parameter || !writes || !loan.has_claims;
+                    let quals_preserved: bool8 = !writes || !loan.has_quals || loan.disjoint_from_write;
+                    let claims_ok: bool8 = loan.is_parameter || !writes || !loan.has_claims;
                     match !quals_preserved || !claims_ok {
                         true -> ERR_HW_LOAN_PREDICATE,
                         false ->
@@ -290,7 +290,7 @@ public machine validate_hardware_array_loan(
                                             match writes && loan.has_byte_predicates {
                                                 true -> ERR_HW_LOAN_BYTE_PRED,
                                                 false -> {
-                                                    let exact_shape: bool = match !loan.decl_is_plain {
+                                                    let exact_shape: bool8 = match !loan.decl_is_plain {
                                                         true -> false,
                                                         false ->
                                                             match loan.shape_kind == SHAPE_BYTE_BOUNDED {
@@ -319,9 +319,9 @@ public machine validate_hardware_array_loan(
 }
 
 public machine access_matches_direction(
-    writes: bool,
+    writes: bool8,
     access: u32
-) -> bool {
+) -> bool8 {
     match writes {
         true -> access == ACCESS_MUTABLE_BORROW || access == ACCESS_WRITE_ONLY_BORROW,
         false -> access == ACCESS_SHARED_BORROW || access == ACCESS_MUTABLE_BORROW
@@ -329,9 +329,9 @@ public machine access_matches_direction(
 }
 
 public machine validate_global_descriptor_table(
-    is_unit_result: bool,
-    has_service: bool,
-    writes: bool,
+    is_unit_result: bool8,
+    has_service: bool8,
+    writes: bool8,
     source_access: u32,
     loan: HardwareArrayLoanSpec
 ) -> u32 {
@@ -342,8 +342,8 @@ public machine validate_global_descriptor_table(
 }
 
 public machine validate_fx_state(
-    is_unit_result: bool,
-    writes: bool,
+    is_unit_result: bool8,
+    writes: bool8,
     source_access: u32,
     loan: HardwareArrayLoanSpec
 ) -> u32 {
@@ -355,14 +355,14 @@ public machine validate_fx_state(
 
 public machine validate_descriptor_operation(
     kind: u32,
-    has_service: bool,
-    result_is_unsigned: bool,
+    has_service: bool8,
+    result_is_unsigned: bool8,
     result_bits: u16,
     entries: u16,
     gdt_access: u32,
     scratch_access: u32,
     task_state_access: u32,
-    selector_is_u16: bool,
+    selector_is_u16: bool8,
     gdt_loan: HardwareArrayLoanSpec,
     task_loan: HardwareArrayLoanSpec,
     scratch_loan: HardwareArrayLoanSpec

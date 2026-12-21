@@ -27,7 +27,7 @@ public machine select_optional_step_opcode(
 }
 
 public machine select_write_only_primitive_store_opcode(
-    has_range_obligation: bool,
+    has_range_obligation: bool8,
     step_count: u32
 ) -> u8 {
     |so|::select_write_only_primitive_store_opcode(has_range_obligation, step_count)
@@ -35,7 +35,7 @@ public machine select_write_only_primitive_store_opcode(
 
 public machine select_store_structural_field_opcode(
     disposition: u8,
-    streaming: bool
+    streaming: bool8
 ) -> |so|::OpcodeSelection {
     |so|::select_store_structural_field_opcode(disposition, streaming)
 }

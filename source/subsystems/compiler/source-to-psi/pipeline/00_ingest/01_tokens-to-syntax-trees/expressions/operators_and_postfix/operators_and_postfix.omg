@@ -32,7 +32,7 @@ public data CallPath [copy] {
 
 machine is_policy_base(
     symbol: @[u8]
-) -> bool {
+) -> bool8 {
     let base: |semantics|::OperatorSpellingResult = |semantics|::operator_from_symbol(symbol);
     base.found && (base.op == |semantics|::OP_ADD || base.op == |semantics|::OP_SUBTRACT || base.op == |semantics|::OP_MULTIPLY || base.op == |semantics|::OP_DIVIDE
         || base.op == |semantics|::OP_MODULO || base.op == |semantics|::OP_SHIFT_LEFT || base.op == |semantics|::OP_SHIFT_RIGHT)
@@ -40,7 +40,7 @@ machine is_policy_base(
 
 machine has_policy_suffix(
     symbol: @[u8]
-) -> bool {
+) -> bool8 {
     match symbol.length > 1u64 {
         false -> false,
         true -> {
@@ -110,7 +110,7 @@ public machine scan_operator_spelling(
     machine continues_operator(
         code: u8,
         symbol: @[u8]
-    ) -> bool {
+    ) -> bool8 {
         match {
             !|tokens|::compact_is_punctuation(code) -> false,
             code == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_SEMICOLON -> false,
@@ -189,7 +189,7 @@ public machine spell_test_group_facet(
         arena: @|identifiers|::IdentifierTextArena,
         name: |identifiers|::Identifier,
         word: @[u8]
-    ) -> bool {
+    ) -> bool8 {
         let span: |relocation|::SyntaxSpan = name.source_span.span;
         transition {
             name.kind == |identifiers|::IDENT_KIND_SOURCE_BACKED && span.start <= span.end && span.end <= source.length ->

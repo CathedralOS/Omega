@@ -15,11 +15,11 @@ public const MATH_CAPACITY: u64 = 2u64;
 
 public data DiagnosticSummary [copy] {
     severity: u64;
-    has_span: bool;
+    has_span: bool8;
     span_id: u64;
     message_id: u64;
     refusal_kind: u64;
-    has_exceeded_provision: bool;
+    has_exceeded_provision: bool8;
 }
 
 public data MathCarrierRow [copy] {
@@ -35,7 +35,7 @@ public data MathPublishResult [copy] {
 machine diag_equal(
     a: DiagnosticSummary,
     b: DiagnosticSummary
-) -> bool {
+) -> bool8 {
     a.severity == b.severity && a.has_span == b.has_span && a.span_id == b.span_id && a.message_id == b.message_id && a.refusal_kind == b.refusal_kind
         && a.has_exceeded_provision == b.has_exceeded_provision
 }
@@ -64,7 +64,7 @@ machine window_matches_group(
     part_start: u64,
     group_len: u64,
     offset: u64
-) -> bool
+) -> bool8
     requires out_start <= out.length && group_len <= out.length - out_start
     requires part_start <= part.length && group_len <= part.length - part_start
     requires offset <= group_len
@@ -86,7 +86,7 @@ machine group_already_listed(
     part_start: u64,
     group_len: u64,
     scan_pos: u64
-) -> bool
+) -> bool8
     requires out_len <= out.length
     requires part_start <= part.length && group_len <= part.length - part_start
     requires scan_pos <= out_len
@@ -159,7 +159,7 @@ machine append_part_advisories_step(
             match group_len >= 1u64 && group_len <= part.length - pos {
                 false -> out_len,
                 true -> {
-                    let dup: bool = group_already_listed(out, out_len, part, pos, group_len, 0u64);
+                    let dup: bool8 = group_already_listed(out, out_len, part, pos, group_len, 0u64);
                     let next_len: u64 = match !dup && group_len <= out.length - out_len {
                         true -> copy_group_into_out(part, pos, group_len, out, out_len, 0u64),
                         false -> out_len
@@ -191,7 +191,7 @@ machine has_span_msg_in_prefix(
     span_id: u64,
     message_id: u64,
     i: u64
-) -> bool
+) -> bool8
     requires out_len <= out.length && i <= out_len
     terminates by out_len - i {
     match i < out_len {
@@ -218,7 +218,7 @@ machine dedup_rejection_step(
         false -> out_len,
         true -> {
             let d: DiagnosticSummary = input[idx];
-            let keep: bool = !d.has_span || !has_span_msg_in_prefix(out, out_len, d.span_id, d.message_id, 0u64);
+            let keep: bool8 = !d.has_span || !has_span_msg_in_prefix(out, out_len, d.span_id, d.message_id, 0u64);
             match keep && out_len < out.length {
                 true -> {
                     out[out_len] = d;
@@ -295,7 +295,7 @@ machine publish_math_step(
         false -> MathPublishResult { status: MATH_OK, total_len: cur_len },
         true -> {
             let row: MathCarrierRow = judged[idx];
-            let append_fast: bool = match cur_len == 0u64 {
+            let append_fast: bool8 = match cur_len == 0u64 {
                 true -> true,
                 false -> table[cur_len - 1u64].type_identity < row.type_identity
             };

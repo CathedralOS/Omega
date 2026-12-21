@@ -69,16 +69,16 @@ public data RangeReq [copy] {
 public data PredNode [copy] {
     kind: u8;
     int_val: i64;
-    bool_val: bool;
+    bool_val: bool8;
     app_id: u64;
     left: u64;
     right: u64;
 }
 
 public data EvalOutcome [copy] {
-    valid: bool;
-    is_bool: bool;
-    bool_val: bool;
+    valid: bool8;
+    is_bool: bool8;
+    bool_val: bool8;
     int_val: i64;
 }
 

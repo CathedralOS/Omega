@@ -25,12 +25,12 @@ public data RetainedProviderEntry [copy] {
     subject_path_id: u64;
     record_path_id: u64;
     application_path_id: u64;
-    has_target: bool;
+    has_target: bool8;
     target_kind: u8;
     subject_stratum: u8;
     record_stratum: u8;
-    has_application_anchor: bool;
-    application_source_present: bool;
+    has_application_anchor: bool8;
+    application_source_present: bool8;
     application_stratum: u8;
 }
 
@@ -51,13 +51,13 @@ public data HandoffCollectionOutcome [copy] {
 }
 
 data InsertPathOutcome [copy] {
-    overflowed: bool;
+    overflowed: bool8;
     count: u64;
 }
 
 public machine provider_applies_to_interpreter(
     entry: RetainedProviderEntry
-) -> bool
+) -> bool8
     reaches none {
     !entry.has_target || entry.target_kind == TARGET_INTERPRETER
 }
@@ -66,7 +66,7 @@ machine defaults_contains_id_in_slice(
     entries: @[RetainedProviderEntry],
     remaining: u64,
     selection_id: u64
-) -> bool
+) -> bool8
     reaches none
     requires remaining <= entries.length
     terminates by remaining {
@@ -140,7 +140,7 @@ public machine extend_interpreter_package_defaults(
 machine sorted_paths_contains(
     sorted_build_paths: @[u64],
     target_path_id: u64
-) -> bool
+) -> bool8
     reaches none {
     search(sorted_build_paths, 0u64, sorted_build_paths.length, target_path_id)
 
@@ -149,7 +149,7 @@ machine sorted_paths_contains(
         low_index: u64,
         high_index: u64,
         target_path_id: u64
-    ) -> bool
+    ) -> bool8
         reaches none
         requires high_index <= sorted_build_paths.length
         requires low_index <= high_index
@@ -411,8 +411,8 @@ public data DeclarationHandoffCacheKey [copy] {
 public machine can_reuse_declaration_handoff_cache(
     cached_key: DeclarationHandoffCacheKey,
     current_key: DeclarationHandoffCacheKey,
-    has_valid_cached_handoff: bool
-) -> bool
+    has_valid_cached_handoff: bool8
+) -> bool8
     reaches none {
     has_valid_cached_handoff && cached_key.source_files_hash == current_key.source_files_hash && cached_key.roots_hash == current_key.roots_hash
         && cached_key.top_level_imports_hash == current_key.top_level_imports_hash && cached_key.build_policy_digest == current_key.build_policy_digest
@@ -423,9 +423,9 @@ public machine can_reuse_declaration_handoff_cache(
 // fails closed on unknown output mode tags.
 public machine admit_driver_output_publication(
     output_mode: u8,
-    psi_preparation_admitted: bool,
-    full_publication_admitted: bool
-) -> bool
+    psi_preparation_admitted: bool8,
+    full_publication_admitted: bool8
+) -> bool8
     reaches none {
     match output_mode == OUTPUT_MODE_EMIT_PSI {
         true -> psi_preparation_admitted,

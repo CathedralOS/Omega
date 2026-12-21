@@ -8,7 +8,7 @@ public trait CompilerDriverOpaqueRepresentationsAndRootGrantsTests {
 }
 
 machine require_true(
-    condition: bool
+    condition: bool8
 )
     crashes? Trap
     ensures condition {
@@ -195,7 +195,7 @@ machine init_carrier_chain_40_loop(
     match idx == 40u64 {
         true -> {},
         false -> {
-            let is_leaf: bool = idx == 39u64;
+            let is_leaf: bool8 = idx == 39u64;
             let next_idx: u64 = match is_leaf {
                 true -> 0u64,
                 false -> idx + 1u64
@@ -247,7 +247,7 @@ public machine test_inert_carrier_and_root_grants_with_scratch_exceed_legacy_cap
     mutable chain40: [|opaque|::CarrierTypeNode; 40];
     init_carrier_chain_40_loop(@mutable chain40[..], 0u64);
     mutable p_nodes: [u64; 48];
-    mutable p_leaving: [bool; 48];
+    mutable p_leaving: [bool8; 48];
     mutable active48: [u64; 48];
     mutable checked48: [u64; 48];
     require_true(|opaque|::validate_inert_carrier_with_scratch(
@@ -305,7 +305,7 @@ public machine test_inert_carrier_and_root_grants_with_scratch_exceed_legacy_cap
         }
     ];
     mutable tiny_p: [u64; 2];
-    mutable tiny_l: [bool; 2];
+    mutable tiny_l: [bool8; 2];
     require_true(|opaque|::validate_inert_carrier_with_scratch(
         @overflow_rec[..],
         0u64,
@@ -501,7 +501,7 @@ public machine test_inert_carrier_csr_3color_and_root_grants_heapsort_scaling()
     init_csr_dag_64_loop(@mutable csr_nodes[..], 0u64);
     let csr_children: [u64; 8] = [1u64, 2u64, 3u64, 4u64, 5u64, 6u64, 7u64, 8u64];
     mutable p_nodes: [u64; 80];
-    mutable p_leaving: [bool; 80];
+    mutable p_leaving: [bool8; 80];
     mutable visit_state: [u8; 64];
     dirty_u8_loop(@mutable visit_state[..], 0u64);
     require_true(|ep|::validate_inert_carrier_csr_with_scratch(

@@ -52,7 +52,7 @@ machine prepare(
     scratch: @mutable |sources|::Workspace,
     scratch_slabs: @mutable |page_slabs|::PageSlabs,
     product: @mutable |frontend|::Stage03Workspace
-) -> bool
+) -> bool8
     reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
     blocks?
     terminates?

@@ -33,7 +33,7 @@ public data ExposedSet [copy] {
 
 public data SubjectVisitRow [copy] {
     subject_id: u64;
-    completed: bool;
+    completed: bool8;
 }
 
 public data SubjectVisitTable [copy] {
@@ -72,7 +72,7 @@ machine u64_lower_bound(
 machine u64_slice_sorted_loop(
     xs: @[u64],
     idx: u64
-) -> bool
+) -> bool8
     requires idx >= 1u64 && idx <= xs.length
     reaches none
     terminates by xs.length - idx {
@@ -88,7 +88,7 @@ machine u64_slice_sorted_loop(
 
 machine u64_slice_sorted(
     xs: @[u64]
-) -> bool
+) -> bool8
     reaches none {
     transition xs.length <= 1u64 {
         true -> true,
@@ -99,7 +99,7 @@ machine u64_slice_sorted(
 machine sorted_u64_contains_validated(
     xs: @[u64],
     target: u64
-) -> bool
+) -> bool8
     reaches none {
     let pos: u64 = u64_lower_bound(xs, 0u64, xs.length, target);
     match pos < xs.length {
@@ -111,7 +111,7 @@ machine sorted_u64_contains_validated(
 public machine sorted_u64_contains(
     xs: @[u64],
     target: u64
-) -> bool
+) -> bool8
     reaches none {
     match u64_slice_sorted(xs) {
         false -> false,
@@ -120,7 +120,7 @@ public machine sorted_u64_contains(
 }
 
 public data ExposedInsertSliceResult [copy] {
-    inserted: bool;
+    inserted: bool8;
     next_len: u64;
 }
 
@@ -158,7 +158,7 @@ public machine exposed_contains_slice(
     positions: @[u64],
     len: u64,
     pos_id: u64
-) -> bool
+) -> bool8
     reaches none {
     transition len > 0u64 && len <= positions.length {
         true -> sorted_u64_contains(@positions[0u64..len], pos_id),
@@ -169,7 +169,7 @@ public machine exposed_contains_slice(
 public machine exposed_contains(
     set: @ExposedSet,
     pos_id: u64
-) -> bool
+) -> bool8
     reaches none {
     let len: u64 = set.len;
     exposed_contains_slice(@set.positions[..], len, pos_id)
@@ -191,7 +191,7 @@ public machine exposed_insert_slice(
                 false -> unchanged,
                 true -> {
                     let pos: u64 = u64_lower_bound(@positions[0u64..len], 0u64, len, pos_id);
-                    let hit: bool = match pos < len {
+                    let hit: bool8 = match pos < len {
                         true -> positions[pos] == pos_id,
                         _ -> false
                     };
@@ -218,7 +218,7 @@ public machine exposed_insert_slice(
 public machine exposed_insert(
     set: @mutable ExposedSet,
     pos_id: u64
-) -> bool
+) -> bool8
     reaches none {
     let len: u64 = set.len;
     let res: ExposedInsertSliceResult = exposed_insert_slice(@mutable set.positions[..], len, pos_id);
@@ -229,7 +229,7 @@ public machine exposed_insert(
 // The prefix before the cursor is also the visited set. Positions can be
 // sparse and zero is a valid position. An incomplete queue proves nothing.
 data ExposureQueue [copy] {
-    complete: bool;
+    complete: bool8;
     count: u64;
 }
 
@@ -237,7 +237,7 @@ machine scheduled_position(
     positions: @[u64],
     position: u64,
     count: u64
-) -> bool
+) -> bool8
     requires count <= positions.length
     reaches none
     terminates by count {
@@ -426,7 +426,7 @@ machine visit_lower_bound(
 machine visit_rows_strictly_sorted_loop(
     rows: @[SubjectVisitRow],
     idx: u64
-) -> bool
+) -> bool8
     requires idx >= 1u64 && idx <= rows.length
     reaches none
     terminates by rows.length - idx {
@@ -442,7 +442,7 @@ machine visit_rows_strictly_sorted_loop(
 
 machine visit_rows_strictly_sorted(
     rows: @[SubjectVisitRow]
-) -> bool
+) -> bool8
     reaches none {
     match rows.length <= 1u64 {
         true -> true,
@@ -475,7 +475,7 @@ public machine visit_enter_slice(
     rows: @mutable [SubjectVisitRow],
     len: u64,
     subject_id: u64,
-    completed_immediately: bool
+    completed_immediately: bool8
 ) -> VisitEnterSliceResult
     reaches none {
     let full: VisitEnterSliceResult = VisitEnterSliceResult { status: VISIT_FULL, next_len: len };
@@ -532,7 +532,7 @@ public machine visit_enter_slice(
 public machine visit_enter(
     tbl: @mutable SubjectVisitTable,
     subject_id: u64,
-    completed_immediately: bool
+    completed_immediately: bool8
 ) -> u8
     reaches none {
     let len: u64 = tbl.len;
@@ -546,7 +546,7 @@ public machine visit_complete_slice(
     rows: @mutable [SubjectVisitRow],
     len: u64,
     subject_id: u64
-) -> bool
+) -> bool8
     reaches none {
     transition len <= rows.length {
         true -> {
@@ -576,7 +576,7 @@ public machine visit_complete_slice(
 public machine visit_complete(
     tbl: @mutable SubjectVisitTable,
     subject_id: u64
-) -> bool
+) -> bool8
     reaches none {
     let len: u64 = tbl.len;
     visit_complete_slice(@mutable tbl.rows[..], len, subject_id)

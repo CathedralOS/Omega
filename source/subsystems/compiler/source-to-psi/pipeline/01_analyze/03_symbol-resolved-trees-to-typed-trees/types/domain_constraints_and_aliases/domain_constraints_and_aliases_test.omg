@@ -9,7 +9,7 @@ public trait DomainConstraintsAndAliasesTests {
 }
 
 machine require_true(
-    ok: bool
+    ok: bool8
 )
     crashes? Trap
     ensures ok {
@@ -365,7 +365,7 @@ public machine test_order_preserving_expanded_member_dedup()
             carrier_generation: 1u32
         }
     ];
-    mutable keep: [bool; 8] = [false, false, false, false, false, false, false, false];
+    mutable keep: [bool8; 8] = [false, false, false, false, false, false, false, false];
     let z: |da|::IndexedMemberKey = |da|::IndexedMemberKey { key: invalid_member, original_index: 0u64 };
     mutable indexed_keys: [|da|::IndexedMemberKey; 8] = [z, z, z, z, z, z, z, z];
 
@@ -492,7 +492,7 @@ public machine test_wired_all_domain_constraints_and_aliases_entrypoints()
     require_true(|entry|::domain_constraints_plan_domain_alias_expansion(false, false) == |cq|::ALIAS_PLAN_NON_ALIAS);
 
     mutable members: [|da|::ExpandedMemberKey; 1];
-    mutable keep: [bool; 1] = [true];
+    mutable keep: [bool8; 1] = [true];
     mutable idx_keys: [|da|::IndexedMemberKey; 1];
     require_true(|entry|::domain_constraints_deduplicate_expanded_members_ordered(@mutable members[..], 1u64, @mutable keep[..], @mutable idx_keys[..]) == 1u64);
 

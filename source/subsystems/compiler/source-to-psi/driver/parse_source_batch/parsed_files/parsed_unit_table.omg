@@ -14,12 +14,12 @@ public data ForkedSourceCatalogue [copy] {
 public data SharedParseLookup [copy] {
     cached_unit_id: u64;
     private_source_id: u64;
-    is_miss: bool;
+    is_miss: bool8;
 }
 
 public data SharedParsePlan [copy] {
     miss_count: u64;
-    valid: bool;
+    valid: bool8;
 }
 
 public machine fork_source_catalogue(
@@ -70,7 +70,7 @@ public data ParsedUnitTable [copy] {
 machine same_key(
     left: @RetainedUnitKey,
     right: @RetainedUnitKey
-) -> bool
+) -> bool8
     reaches none {
     left.hash == right.hash && left.path_id == right.path_id && left.byte_length == right.byte_length && left.origin_tag == right.origin_tag && |source_bytes|::compare_bytes(
         @left.digest[..],
@@ -102,7 +102,7 @@ machine find_slot(
             false -> buckets.length,
             true -> {
                 let handle: u64 = buckets[index] as u64;
-                let available: bool = match handle > 0 {
+                let available: bool8 = match handle > 0 {
                     false -> true,
                     true -> {
                         let entry_index: u64 = handle - 1;
@@ -154,7 +154,7 @@ public machine cached_parse(
 public machine reset_for_batch(
     entry_count: u64,
     misses: u64
-) -> bool
+) -> bool8
     reaches none {
     misses > 0 && (entry_count > MAX_RETAINED_UNITS || misses > MAX_RETAINED_UNITS - entry_count)
 }
@@ -166,9 +166,9 @@ public machine prepare_batch(
     entries: @[RetainedUnitEntry],
     buckets: @mutable [u32],
     misses: u64
-) -> bool
+) -> bool8
     reaches none {
-    let reset: bool = reset_for_batch(table.entry_count, misses);
+    let reset: bool8 = reset_for_batch(table.entry_count, misses);
     let kept: u64 = match reset {
         true -> 0,
         false -> table.entry_count
@@ -237,7 +237,7 @@ public machine insert_retained(
     entries: @mutable [RetainedUnitEntry],
     buckets: @mutable [u32],
     entry: RetainedUnitEntry
-) -> bool
+) -> bool8
     reaches none {
     let count: u64 = table.entry_count;
     let capacity: u64 = table.bucket_count;
@@ -365,7 +365,7 @@ public machine commit_shared_parse_misses(
     plan_slots: @[SharedParseLookup],
     fresh_miss_entries: @[RetainedUnitEntry],
     resolved_unit_ids: @mutable [u64]
-) -> bool
+) -> bool8
     reaches none {
     match plan_slots.length == resolved_unit_ids.length {
         false -> false,
@@ -436,7 +436,7 @@ public machine commit_shared_parse_misses(
         resolved_unit_ids: @mutable [u64],
         index: u64,
         miss_cursor: u64
-    ) -> bool
+    ) -> bool8
         requires index <= plan_slots.length
         requires plan_slots.length == resolved_unit_ids.length
         requires miss_cursor <= fresh_miss_entries.length

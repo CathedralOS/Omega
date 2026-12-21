@@ -14,7 +14,7 @@ use codecs/machines/scalar_intervals.omg as ranges;
 use codecs/structural/structural_operation_encode.omg as structural;
 
 public data Obligation [copy] {
-    nested: bool;
+    nested: bool8;
     preceding_ops: u64;
     // A store addresses the entire place. Predicates see only the
     // selected payload, whose first leaf follows the discriminant.
@@ -27,7 +27,7 @@ public data Obligation [copy] {
 
 public machine pending(
     check: @Obligation
-) -> bool {
+) -> bool8 {
     check.clauses.end != 0 || check.nested
 }
 
@@ -36,7 +36,7 @@ machine overlaps(
     first: u64,
     count: u64,
     remaining: u64
-) -> bool
+) -> bool8
     terminates by remaining {
     transition {
         remaining == 0 || remaining > domains.rows.length -> false,
@@ -53,9 +53,9 @@ machine overlaps(
 public machine retain(
     locals: @|homes|::Locals,
     op: @mutable |scalar|::ScalarOperation
-) -> bool {
-    let store: bool = op.kind == |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE;
-    let tagged: bool = |scalar|::case_constructor(op.kind);
+) -> bool8 {
+    let store: bool8 = op.kind == |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE;
+    let tagged: bool8 = |scalar|::case_constructor(op.kind);
     transition {
         !store && !tagged && op.kind != |structural|::OP_ESTABLISH_RECORD && op.kind != |structural|::OP_ESTABLISH_ZEROED_STRUCTURAL -> true,
         op.left == 0 || op.left > locals.slots.length -> false,
@@ -80,7 +80,7 @@ public machine retain(
             let first: u64 = home.first +| offset;
             // A record constructor takes a complete, typed child operand.
             // Zero initialization and leaf writes lack that evidence.
-            let nested: bool = (store || op.kind == |structural|::OP_ESTABLISH_ZEROED_STRUCTURAL) && overlaps(
+            let nested: bool8 = (store || op.kind == |structural|::OP_ESTABLISH_ZEROED_STRUCTURAL) && overlaps(
                 @locals.domains,
                 first,
                 count,
@@ -165,14 +165,14 @@ public machine proves(
     params: @[|scalar|::ScalarValue],
     prior: @[|scalar|::ScalarOperation],
     op: |scalar|::ScalarOperation
-) -> bool {
+) -> bool8 {
     let check: Obligation = op.data_domain;
     let span: |inputs|::RequirementSpan = check.clauses;
     let selected: u64 = match |scalar|::case_constructor(op.kind) {
         true -> op.right,
         false -> 0
     };
-    let store: bool = op.kind == |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE;
+    let store: bool8 = op.kind == |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE;
     mutable fields: [|predicates|::Field; 64];
     transition {
         !pending(@check) -> true,
@@ -193,7 +193,7 @@ public machine proves(
         last: |scalar|::ScalarOperation,
         fields: @mutable [|predicates|::Field],
         remaining: u64
-    ) -> bool
+    ) -> bool8
         terminates by remaining {
         let at: u64 = prior.length -| remaining;
         let store: |scalar|::ScalarOperation = match at < prior.length {
@@ -220,7 +220,7 @@ public machine proves(
         op: |scalar|::ScalarOperation,
         fields: @mutable [|predicates|::Field],
         index: u64
-    ) -> bool
+    ) -> bool8
         requires index <= fields.length
         terminates by fields.length - index {
         let slot: u64 = op.data_domain.first +| index;
@@ -269,7 +269,7 @@ public machine restores(
     check: Obligation,
     changed: u64,
     value: |ranges|::ScalarInterval
-) -> bool {
+) -> bool8 {
     mutable fields: [|predicates|::Field; 64];
     transition {
         check.clauses.end == 0 && !overlaps(@body.layout.domains, check.first, check.count, body.layout.domains.count) -> true,
@@ -283,7 +283,7 @@ machine replace(
     changed: u64,
     source: u64,
     value: |ranges|::ScalarInterval
-) -> bool {
+) -> bool8 {
     transition {
         changed >= fields.length || value.ty.tag == 0 || !value.valid || value.lo > value.hi -> false,
         _ -> {
@@ -301,7 +301,7 @@ machine preserved(
     body: @|scalar|::ScalarBodyResult,
     check: Obligation,
     writes: @[|predicates|::Field]
-) -> bool {
+) -> bool8 {
     mutable fields: [|predicates|::Field; 64];
     let root: |homes|::Domain = |homes|::Domain {
         first: check.first,
@@ -320,7 +320,7 @@ machine preserved(
         writes: @[|predicates|::Field],
         fields: @mutable [|predicates|::Field],
         remaining: u64
-    ) -> bool
+    ) -> bool8
         terminates by remaining {
         let start: u64 = domain.first -| first;
         let span: |inputs|::RequirementSpan = domain.clauses;
@@ -339,7 +339,7 @@ machine preserved(
         selected: u64,
         writes: @[|predicates|::Field],
         fields: @mutable [|predicates|::Field]
-    ) -> bool {
+    ) -> bool8 {
         let span: |inputs|::RequirementSpan = domain.clauses;
         let n: u64 = domain.count;
         transition {
@@ -359,7 +359,7 @@ machine preserved(
     machine changed(
         writes: @[|predicates|::Field],
         index: u64
-    ) -> bool
+    ) -> bool8
         requires index <= writes.length
         terminates by writes.length - index {
         transition {
@@ -378,7 +378,7 @@ machine standing(
     writes: @[|predicates|::Field],
     fields: @mutable [|predicates|::Field],
     index: u64
-) -> bool
+) -> bool8
     requires index <= fields.length
     terminates by fields.length - index {
     let slot: u64 = domain.first +| index;
@@ -410,7 +410,7 @@ machine standing(
         key: @mutable |homes|::FieldKey,
         prefix: u64,
         index: u64
-    ) -> bool
+    ) -> bool8
         requires index <= key.ids.length
         terminates by key.ids.length - index {
         let source: u64 = prefix +| index;

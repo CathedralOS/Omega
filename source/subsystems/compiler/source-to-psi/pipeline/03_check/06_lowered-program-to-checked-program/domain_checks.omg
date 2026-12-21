@@ -16,7 +16,7 @@ machine establishes_domain(
     inst_id: u32,
     inst: |lpir|::LoweredInst,
     verdict: @|cverdict|::CheckedProgramVerdict
-) -> bool {
+) -> bool8 {
     let domain: u64 = inst.arg_b as u64;
     let source: u64 = inst.arg_a as u64;
     transition {
@@ -24,7 +24,7 @@ machine establishes_domain(
         _ -> {
             let predicate: |lpir|::DomainBounds = |lpir|::domain_bounds(program, domain);
             let actual: |cverdict|::Interval = verdict.ranges[source - 1];
-            let interval_ok: bool = predicate.complete && predicate.carrier == inst.type_id && match predicate.interval {
+            let interval_ok: bool8 = predicate.complete && predicate.carrier == inst.type_id && match predicate.interval {
                 |lpir|::EntryRange::Unrestricted -> true,
                 |lpir|::EntryRange::Bounded { minimum, maximum } ->
                     actual.known && minimum <= actual.minimum && actual.minimum <= actual.maximum && actual.maximum <= maximum
@@ -59,8 +59,8 @@ machine check_integer_cast(
             let target_carrier: u32 = |scalar_facts|::unwrap_integer_carrier(@facts.pool, target_type);
             let from_width: u32 = |lowered_types|::type_data_b(@facts.pool, original);
             let to_width: u32 = |lowered_types|::type_data_b(@facts.pool, target_carrier);
-            let signed: bool = |scalar_facts|::int_type_is_signed(facts, original);
-            let target_signed: bool = |scalar_facts|::int_type_is_signed(facts, target_carrier);
+            let signed: bool8 = |scalar_facts|::int_type_is_signed(facts, original);
+            let target_signed: bool8 = |scalar_facts|::int_type_is_signed(facts, target_carrier);
             transition {
                 |lowered_types|::type_kind(@facts.pool, original) != |lowered_types|::TY_KIND_INT || |lowered_types|::type_kind(@facts.pool, target_carrier) != |lowered_types|::TY_KIND_INT || from_width == 0 || from_width > 64 || to_width == 0 || to_width > 64 -> {},
                 original == target_carrier || (from_width < to_width && (!signed || target_signed)) -> {

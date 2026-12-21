@@ -38,73 +38,73 @@ public const SEL_ERR_MEMBER_MISMATCH: u8 = 8u8;
 public const SEL_ERR_UNKNOWN_INTRINSIC: u8 = 9u8;
 
 public data ObligationFlags [copy] {
-    unconditional_termination: bool;
-    has_numeric_intrinsic: bool;
-    has_attachment: bool;
-    result_lifetimes_empty_some: bool;
-    result_reference_regions_empty: bool;
-    scalar_ensures_empty: bool;
-    normal_qualifications_empty: bool;
-    scalar_domain_requirements_empty: bool;
-    membership_requires_empty: bool;
-    membership_ensures_empty: bool;
-    reference_outputs_empty: bool;
-    content_guarantees_empty: bool;
-    program_local_root_introductions_empty: bool;
-    fixed_service_reach_empty: bool;
-    published_service_ceiling_empty: bool;
-    published_synchronous_entries_empty: bool;
-    service_reach_is_installation_bound: bool;
+    unconditional_termination: bool8;
+    has_numeric_intrinsic: bool8;
+    has_attachment: bool8;
+    result_lifetimes_empty_some: bool8;
+    result_reference_regions_empty: bool8;
+    scalar_ensures_empty: bool8;
+    normal_qualifications_empty: bool8;
+    scalar_domain_requirements_empty: bool8;
+    membership_requires_empty: bool8;
+    membership_ensures_empty: bool8;
+    reference_outputs_empty: bool8;
+    content_guarantees_empty: bool8;
+    program_local_root_introductions_empty: bool8;
+    fixed_service_reach_empty: bool8;
+    published_service_ceiling_empty: bool8;
+    published_synchronous_entries_empty: bool8;
+    service_reach_is_installation_bound: bool8;
 }
 
 public data FixedImageHeaderFlags [copy] {
-    binding_is_compiler_intrinsic: bool;
-    has_numeric_intrinsic: bool;
-    has_requirement_schema: bool;
-    has_owner_package: bool;
-    has_realization_package: bool;
-    has_requirement_package: bool;
-    declared_machine_eq_req: bool;
-    boundary_owner_eq_req: bool;
-    declared_callable_eq_boundary: bool;
-    execution_is_provider: bool;
-    method_arguments_empty: bool;
-    declared_has_specialization: bool;
-    declared_may_suspend: bool;
-    declared_may_block: bool;
-    boundary_is_trait: bool;
-    boundary_is_callable: bool;
-    boundary_is_normal_return: bool;
-    scalar_parameters_empty: bool;
-    leaf_params_eq_declared: bool;
-    leaf_result_eq_declared: bool;
-    leaf_has_specialization: bool;
-    leaf_may_suspend: bool;
-    leaf_may_block: bool;
+    binding_is_compiler_intrinsic: bool8;
+    has_numeric_intrinsic: bool8;
+    has_requirement_schema: bool8;
+    has_owner_package: bool8;
+    has_realization_package: bool8;
+    has_requirement_package: bool8;
+    declared_machine_eq_req: bool8;
+    boundary_owner_eq_req: bool8;
+    declared_callable_eq_boundary: bool8;
+    execution_is_provider: bool8;
+    method_arguments_empty: bool8;
+    declared_has_specialization: bool8;
+    declared_may_suspend: bool8;
+    declared_may_block: bool8;
+    boundary_is_trait: bool8;
+    boundary_is_callable: bool8;
+    boundary_is_normal_return: bool8;
+    scalar_parameters_empty: bool8;
+    leaf_params_eq_declared: bool8;
+    leaf_result_eq_declared: bool8;
+    leaf_has_specialization: bool8;
+    leaf_may_suspend: bool8;
+    leaf_may_block: bool8;
 }
 
 public data FixedImageOpShape [copy] {
     declared_param_count: u64;
     param_order_count: u64;
     structural_param_count: u64;
-    requires_empty: bool;
-    scalar_requires_empty: bool;
+    requires_empty: bool8;
+    scalar_requires_empty: bool8;
     crash_route_count: u64;
-    result_is_addr64_scalar: bool;
-    result_type_is_address: bool;
+    result_is_addr64_scalar: bool8;
+    result_type_is_address: bool8;
     // Storage-transport fields for ProgramStorageEntry:
     image_place: u64;
     storage_place: u64;
-    grant_accepts_image: bool;
-    grant_accepts_storage: bool;
-    declared_params_match_grant: bool;
-    param_order_both_structural: bool;
-    scalar_requires_no_wrap: bool;
-    requires_declared_roots: bool;
-    has_trap_truth_route: bool;
-    has_abort_truth_route: bool;
-    result_is_unit: bool;
-    result_type_is_unit: bool;
+    grant_accepts_image: bool8;
+    grant_accepts_storage: bool8;
+    declared_params_match_grant: bool8;
+    param_order_both_structural: bool8;
+    scalar_requires_no_wrap: bool8;
+    requires_declared_roots: bool8;
+    has_trap_truth_route: bool8;
+    has_abort_truth_route: bool8;
+    result_is_unit: bool8;
+    result_type_is_unit: bool8;
 }
 
 public data WasmSignatureShape [copy] {
@@ -112,36 +112,36 @@ public data WasmSignatureShape [copy] {
     scalar_param_count: u64;
     scalar_param0: u8;
     scalar_param1: u8;
-    result_is_scalar: bool;
+    result_is_scalar: bool8;
     result_scalar: u8;
-    published_may_block: bool;
+    published_may_block: bool8;
 }
 
 public data ProviderChoice [copy] {
     provider_declaration: u64;
     provider_identity: u64;
-    has_provider_package: bool;
+    has_provider_package: bool8;
     provider_package: u64;
     requirement_id: u64;
-    custody_is_toolchain: bool;
-    has_provider_application: bool;
-    composition_is_fused: bool;
+    custody_is_toolchain: bool8;
+    has_provider_application: bool8;
+    composition_is_fused: bool8;
     target_class: u8;
     // Target IDs share the same identity table as pinned supply targets.
     target_id: u64;
 }
 
 public data ExternalSupplyRow [copy] {
-    has_owner: bool;
+    has_owner: bool8;
     owner_declaration: u64;
     owner_identity: u64;
-    has_owner_package: bool;
+    has_owner_package: bool8;
     owner_package: u64;
     requirement_id: u64;
     sealed_kind: u8;
-    has_supply_target: bool;
+    has_supply_target: bool8;
     supply_target_id: u64;
-    member_verified: bool;
+    member_verified: bool8;
 }
 
 public data SelectionResult [copy] {
@@ -152,7 +152,7 @@ public data SelectionResult [copy] {
 // 1:1 with `fixed_image::no_additional_obligations`.
 public machine no_additional_obligations(
     obs: ObligationFlags
-) -> bool {
+) -> bool8 {
     obs.unconditional_termination && !obs.has_numeric_intrinsic && !obs.has_attachment && obs.result_lifetimes_empty_some && obs.result_reference_regions_empty
         && obs.scalar_ensures_empty && obs.normal_qualifications_empty && obs.scalar_domain_requirements_empty && obs.membership_requires_empty
         && obs.membership_ensures_empty && obs.reference_outputs_empty && obs.content_guarantees_empty && obs.program_local_root_introductions_empty
@@ -164,7 +164,7 @@ public machine no_additional_obligations(
 public machine fixed_image_cheap_header_ok(
     hdr: FixedImageHeaderFlags,
     obs: ObligationFlags
-) -> bool {
+) -> bool8 {
     hdr.binding_is_compiler_intrinsic && !hdr.has_numeric_intrinsic && !hdr.has_requirement_schema && !hdr.has_owner_package && !hdr.has_realization_package
         && !hdr.has_requirement_package && hdr.declared_machine_eq_req && hdr.boundary_owner_eq_req && hdr.declared_callable_eq_boundary && hdr.execution_is_provider
         && hdr.method_arguments_empty && !hdr.declared_has_specialization && !hdr.declared_may_suspend && !hdr.declared_may_block && no_additional_obligations(obs)
@@ -176,7 +176,7 @@ public machine fixed_image_cheap_header_ok(
 public machine fixed_image_operation_matches(
     op: u8,
     shape: FixedImageOpShape
-) -> bool {
+) -> bool8 {
     transition op {
         0u8 -> {
             shape.declared_param_count == 0u64 && shape.param_order_count == 0u64 && shape.structural_param_count == 0u64 && shape.requires_empty
@@ -195,7 +195,7 @@ public machine fixed_image_operation_matches(
 public machine wasm_signature_matches(
     op: u8,
     sig: WasmSignatureShape
-) -> bool {
+) -> bool8 {
     transition op {
         0u8 -> {
             sig.structural_param_count == 0u64 && sig.scalar_param_count == 1u64 && sig.scalar_param0 == SCALAR_U64 && sig.result_is_scalar && sig.result_scalar == SCALAR_I64
@@ -226,18 +226,18 @@ public machine wasm_signature_matches(
 }
 
 machine package_matches(
-    a_has: bool,
+    a_has: bool8,
     a_val: u64,
-    b_has: bool,
+    b_has: bool8,
     b_val: u64
-) -> bool {
+) -> bool8 {
     a_has == b_has && (!a_has || a_val == b_val)
 }
 
 machine row_matches_choice(
     choice: ProviderChoice,
     row: ExternalSupplyRow
-) -> bool {
+) -> bool8 {
     // Check sealed_kind first (O(1) tag check) before owner/requirement fields.
     transition row.sealed_kind == SEALED_NONE {
         true -> false,
@@ -256,7 +256,7 @@ machine select_loop(
     choice: ProviderChoice,
     supplies: @[ExternalSupplyRow],
     idx: u64,
-    has_match: bool,
+    has_match: bool8,
     matched_pos: u64
 ) -> SelectionResult
     requires idx <= supplies.length
@@ -267,13 +267,13 @@ machine select_loop(
             transition row_matches_choice(choice, row) {
                 false -> select_loop(choice, supplies, idx + 1u64, has_match, matched_pos),
                 true -> {
-                    let custody_ok: bool = choice.custody_is_toolchain && !choice.has_provider_application && choice.composition_is_fused;
+                    let custody_ok: bool8 = choice.custody_is_toolchain && !choice.has_provider_application && choice.composition_is_fused;
                     transition custody_ok {
                         false -> SelectionResult { status: SEL_ERR_BUNDLED_CUSTODY, matched_position: 0u64 },
                         true -> {
                             transition row.sealed_kind {
                                 1u8 -> {
-                                    let target_ok: bool = choice.target_class == TARGET_CLASS_FIXED_IMAGE && row.has_supply_target && row.supply_target_id == choice.target_id;
+                                    let target_ok: bool8 = choice.target_class == TARGET_CLASS_FIXED_IMAGE && row.has_supply_target && row.supply_target_id == choice.target_id;
                                     transition target_ok {
                                         false -> SelectionResult { status: SEL_ERR_FIXED_IMAGE_TARGET, matched_position: 0u64 },
                                         true -> {
@@ -293,7 +293,7 @@ machine select_loop(
                                     }
                                 },
                                 2u8 -> {
-                                    let wasm_ok: bool = !row.has_supply_target && choice.target_class == TARGET_CLASS_WEB_ASSEMBLY;
+                                    let wasm_ok: bool8 = !row.has_supply_target && choice.target_class == TARGET_CLASS_WEB_ASSEMBLY;
                                     transition wasm_ok {
                                         false -> SelectionResult { status: SEL_ERR_WASM_TARGET, matched_position: 0u64 },
                                         true -> {

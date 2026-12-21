@@ -12,9 +12,9 @@ public machine machine_equations_join_closure(
 }
 
 public machine machine_equations_classify_constructor_application_gate(
-    has_application_lifetimes: bool,
-    is_integer_family: bool,
-    data_has_lifetimes: bool,
+    has_application_lifetimes: bool8,
+    is_integer_family: bool8,
+    data_has_lifetimes: bool8,
     declared_param_count: u64,
     supplied_arg_count: u64
 ) -> u8 {
@@ -28,10 +28,10 @@ public machine machine_equations_classify_constructor_application_gate(
 }
 
 public machine machine_equations_classify_member_projection_route(
-    has_direct_member_declared_type: bool,
-    has_case_variant: bool,
-    receiver_resolved_field: bool,
-    receiver_is_generic_application: bool
+    has_direct_member_declared_type: bool8,
+    has_case_variant: bool8,
+    receiver_resolved_field: bool8,
+    receiver_is_generic_application: bool8
 ) -> u8 {
     |arg_types|::classify_member_projection_route(has_direct_member_declared_type, has_case_variant, receiver_resolved_field, receiver_is_generic_application)
 }

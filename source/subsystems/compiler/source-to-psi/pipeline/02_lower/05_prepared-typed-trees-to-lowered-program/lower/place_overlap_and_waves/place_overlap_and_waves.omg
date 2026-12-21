@@ -20,7 +20,7 @@ public machine places_may_touch(
     places: @[|po|::ExactPlaceNode],
     subject_place: u32,
     written_place: u32
-) -> bool {
+) -> bool8 {
     |po|::places_may_touch(places, subject_place, written_place)
 }
 
@@ -32,7 +32,7 @@ public machine places_may_touch_with_scratch(
     subject_values: @mutable [u32],
     written_kinds: @mutable [u32],
     written_values: @mutable [u32]
-) -> bool {
+) -> bool8 {
     |po|::places_may_touch_with_scratch(places, subject_place, written_place, subject_kinds, subject_values, written_kinds, written_values)
 }
 
@@ -57,7 +57,7 @@ public machine classify_boundary_publish_gate(
 
 public machine should_run_specialization_fixpoint(
     staged_count: u64
-) -> bool {
+) -> bool8 {
     |sw|::should_run_specialization_fixpoint(staged_count)
 }
 

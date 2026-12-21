@@ -51,7 +51,7 @@ public trait ReceiverInputTests {
 }
 
 machine check(
-    condition: bool
+    condition: bool8
 )
     ensures condition
     crashes? Trap {

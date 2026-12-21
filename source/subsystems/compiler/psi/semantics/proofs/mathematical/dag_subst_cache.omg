@@ -18,8 +18,8 @@ public const DAG_PROBE_LIMIT: u64 = 8u64;
 
 public data TermSummary [copy] {
     req_bind: u32;
-    has_lparam: bool;
-    has_constants: bool;
+    has_lparam: bool8;
+    has_constants: bool8;
 }
 
 public data DagCacheEntry [copy] {
@@ -30,14 +30,14 @@ public data DagCacheEntry [copy] {
 }
 
 public data DagCacheLookup [copy] {
-    found: bool;
+    found: bool8;
     result: u32;
-    from_spill: bool;
+    from_spill: bool8;
 }
 
 public data DagSubstCache {
     stamp: u32;
-    dirty: bool;
+    dirty: bool8;
     inline_writes: u64;
     spill_len: u64;
     cache_hits: u64;
@@ -61,26 +61,26 @@ public machine term_summary_empty(
 public machine term_summary_skip_shift(
     summary: TermSummary,
     cutoff: u32
-) -> bool {
+) -> bool8 {
     summary.req_bind <= cutoff
 }
 
 public machine term_summary_skip_subst(
     summary: TermSummary,
     depth: u32
-) -> bool {
+) -> bool8 {
     summary.req_bind <= depth
 }
 
 public machine term_summary_skip_level_inst(
     summary: TermSummary
-) -> bool {
+) -> bool8 {
     !summary.has_lparam
 }
 
 public machine term_summary_skip_relocate(
     summary: TermSummary
-) -> bool {
+) -> bool8 {
     !summary.has_constants
 }
 
@@ -146,8 +146,8 @@ public machine term_summary_compute_node(
         arity: u64,
         slot: u64,
         acc_bind: u32,
-        acc_lparam: bool,
-        acc_constants: bool
+        acc_lparam: bool8,
+        acc_constants: bool8
     ) -> TermSummary
         requires built_len <= summaries.length && arity <= 4u64 && slot <= arity
         terminates by arity - slot {
@@ -713,7 +713,7 @@ public machine term_shift_cached_slice(
                                 match kind {
                                     0u8 -> {
                                         // 1. O(1) `TermSummary` skip if no free variable >= scope.
-                                        let can_skip: bool = handle_idx < summaries.length && term_summary_skip_shift(summaries[handle_idx], scope);
+                                        let can_skip: bool8 = handle_idx < summaries.length && term_summary_skip_shift(summaries[handle_idx], scope);
                                         match can_skip {
                                             true ->
                                                 match vsp >= values.length {
@@ -1149,7 +1149,7 @@ public machine term_relocate_constants_summary_slice(
                     true -> values[base + 3u64],
                     false -> node.c3
                 };
-                let unchanged: bool = r0 == node.c0 && r1 == node.c1 && r2 == node.c2 && r3 == node.c3;
+                let unchanged: bool8 = r0 == node.c0 && r1 == node.c1 && r2 == node.c2 && r3 == node.c3;
                 match unchanged {
                     true -> {
                         _ = dag_cache_put(table, spill, handle, 0u32, handle);
@@ -1230,7 +1230,7 @@ public machine term_relocate_constants_summary_slice(
                                 let node: |tw|::TermNode = nodes[handle_idx];
                                 match kind {
                                     0u8 -> {
-                                        let can_skip: bool = handle_idx < summaries.length && term_summary_skip_relocate(summaries[handle_idx]);
+                                        let can_skip: bool8 = handle_idx < summaries.length && term_summary_skip_relocate(summaries[handle_idx]);
                                         match can_skip {
                                             true ->
                                                 match vsp >= values.length {
@@ -1511,11 +1511,11 @@ public data PrefixTrieNode [copy] {
     first_child: u32;
     next_sibling: u32;
     owner_signature: u32;
-    is_block_end: bool;
+    is_block_end: bool8;
 }
 
 public data PrefixTrieLookup [copy] {
-    found: bool;
+    found: bool8;
     node_index: u32;
     prefix_len: u64;
     owner_signature: u32;
@@ -1540,7 +1540,7 @@ public machine signature_is_block_boundary_with_meta(
     decls: @[|tw|::Declaration],
     ind_meta: @[|spe|::InductiveBlockMeta],
     index: u64
-) -> bool
+) -> bool8
     requires ind_meta.length == decls.length && index <= decls.length {
     match index == 0u64 || index == decls.length {
         true -> true,
@@ -1552,7 +1552,7 @@ public machine signature_is_block_boundary(
     decls: @[|tw|::Declaration],
     bound: u64,
     index: u64
-) -> bool
+) -> bool8
     requires bound <= decls.length && index <= bound {
     match index == 0u64 || index == bound {
         true -> true,
@@ -1716,7 +1716,7 @@ public machine prefix_trie_insert_from(
     ind_meta: @[|spe|::InductiveBlockMeta],
     parent: u32,
     start_index: u64
-) -> bool {
+) -> bool8 {
     match trie.node_len > nodes.length || ind_meta.length != decls.length || start_index > decls.length {
         true -> false,
         false ->
@@ -1738,7 +1738,7 @@ public machine prefix_trie_insert_from(
         parent: u32,
         index: u64,
         sig_index: u32
-    ) -> bool
+    ) -> bool8
         requires trie.node_len <= nodes.length && ind_meta.length == decls.length && index <= decls.length
         terminates by decls.length - index {
         transition index >= decls.length {
@@ -1772,7 +1772,7 @@ public machine prefix_trie_insert_from(
                             true -> false,
                             false -> {
                                 let new_id: u32 = new_idx as u32;
-                                let block_end: bool = signature_is_block_boundary_with_meta(decls, ind_meta, index + 1u64);
+                                let block_end: bool8 = signature_is_block_boundary_with_meta(decls, ind_meta, index + 1u64);
                                 nodes[new_idx] = PrefixTrieNode {
                                     declaration: decls[index],
                                     first_child: NO_TRIE_NODE,
@@ -1818,7 +1818,7 @@ public machine proof_prefix_cache_init(
 public machine declaration_eq(
     left: |tw|::Declaration,
     right: |tw|::Declaration
-) -> bool {
+) -> bool8 {
     left.level_arity == right.level_arity && left.ty == right.ty && left.has_body == right.has_body && left.body == right.body && left.kind == right.kind
 }
 

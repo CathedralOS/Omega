@@ -76,8 +76,8 @@ public machine validate_git_pin_updates_in_slice(
 }
 
 public machine resolve_git_exact_revision_in_slice(
-    has_pins: bool,
-    offline: bool,
+    has_pins: bool8,
+    offline: bool8,
     pin_policy_acq: u64,
     update_lineages: @[u64],
     update_lineage_len: u64,
@@ -86,7 +86,7 @@ public machine resolve_git_exact_revision_in_slice(
     req_lineage: u64,
     req_locator: u64,
     req_revision: u64,
-    req_is_full_hex_commit: bool,
+    req_is_full_hex_commit: bool8,
     req_hex_commit_id: u64
 ) -> |gpp|::GitPinOutcome {
     |gpp|::resolve_git_exact_revision_in_slice(

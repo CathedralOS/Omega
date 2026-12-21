@@ -31,7 +31,7 @@ public data DominanceInterval [copy] {
 }
 
 public data ValueOriginInfo [copy] {
-    is_operation: bool;
+    is_operation: bool8;
     op_id: u64;
 }
 
@@ -40,12 +40,12 @@ public data DefinitionRowMeta [copy] {
     op_id: u64;
     // For CalleeGuarantee: whether proposition is `Equal(Value(lhs_val), rhs_expr)`
     // where `rhs_expr` is non-value and does not mention `lhs_val`.
-    is_pure_eq_def: bool;
+    is_pure_eq_def: bool8;
     lhs_val_id: u64;
 }
 
 public data DefinedResult [copy] {
-    has_def: bool;
+    has_def: bool8;
     val_id: u64;
 }
 
@@ -87,7 +87,7 @@ public data NarrowResult [copy] {
 public machine interval_dominates(
     outer: DominanceInterval,
     inner: DominanceInterval
-) -> bool {
+) -> bool8 {
     match outer.start <= inner.start && inner.end <= outer.end {
         true -> true,
         false -> false
@@ -98,7 +98,7 @@ public machine interval_dominates(
 public machine is_definition_row(
     meta: DefinitionRowMeta,
     value_origins: @[ValueOriginInfo]
-) -> bool {
+) -> bool8 {
     match meta.justification {
         1u8 -> true,
         2u8 -> {
@@ -140,7 +140,7 @@ machine find_unique_op_result(
     idx: u64,
     count: u64,
     op_id: u64,
-    found_any: bool,
+    found_any: bool8,
     found_val: u64,
     row_values: @[u64],
     value_origins: @[ValueOriginInfo]
@@ -152,7 +152,7 @@ machine find_unique_op_result(
         true -> DefinedResult { has_def: found_any, val_id: found_val },
         false -> {
             let val_id: u64 = row_values[idx];
-            let matches_op: bool = match val_id > 0u64 && val_id - 1u64 < value_origins.length {
+            let matches_op: bool8 = match val_id > 0u64 && val_id - 1u64 < value_origins.length {
                 true -> {
                     let info: ValueOriginInfo = value_origins[val_id - 1u64];
                     info.is_operation && info.op_id == op_id
@@ -837,7 +837,7 @@ machine filter_one_val_cone(
         false -> {
             let entry: ValueRowRef = val_rows[idx];
             let r_idx: u64 = entry.row_idx as u64;
-            let keep: bool = match r_idx < row_count && r_idx < row_def_dense.length && r_idx < def_reaches_constraint.length {
+            let keep: bool8 = match r_idx < row_count && r_idx < row_def_dense.length && r_idx < def_reaches_constraint.length {
                 true -> {
                     let def_v: u32 = row_def_dense[r_idx];
                     def_v == NO_DEF || def_v == dense_u32 || def_reaches_constraint[r_idx] != 0u8
@@ -875,7 +875,7 @@ machine partition_val_rows(
             match lo <= mid && mid < hi && next_lo <= hi && hi - next_lo < hi - lo && mid - lo < hi - lo {
                 true -> {
                     let e: ValueRowRef = entries[mid];
-                    let le: bool = e.traversal_start < used_start || (e.traversal_start == used_start && e.pos <= used_pos);
+                    let le: bool8 = e.traversal_start < used_start || (e.traversal_start == used_start && e.pos <= used_pos);
                     match le {
                         true -> partition_val_rows(entries, next_lo, hi, used_start, used_pos),
                         false -> partition_val_rows(entries, lo, mid, used_start, used_pos)
@@ -951,7 +951,7 @@ public machine row_dominates_query(
     used_edge: u64,
     used_cleanup_ord: u64,
     doms: @[DominanceInterval]
-) -> bool
+) -> bool8
     requires used_block < doms.length {
     let used_dom: DominanceInterval = doms[used_block];
     match loc.kind {
@@ -971,7 +971,7 @@ public machine row_dominates_query(
         1u8 -> {
             match loc.block_slot < doms.length {
                 true -> {
-                    let dom_ok: bool = interval_dominates(doms[loc.block_slot], used_dom);
+                    let dom_ok: bool8 = interval_dominates(doms[loc.block_slot], used_dom);
                     match query_kind == QUERY_EDGE_POINT {
                         true -> {
                             dom_ok || loc.edge_id == used_edge
@@ -1009,7 +1009,7 @@ public machine count_dominating_rows(
     used_pos: u64,
     used_edge: u64,
     used_cleanup_ord: u64,
-    has_edge_or_cleanup: bool,
+    has_edge_or_cleanup: bool8,
     doms: @[DominanceInterval],
     row_locations: @[RowLocation],
     strict_dom_block_count: @[u64],
@@ -1257,7 +1257,7 @@ machine count_exact_edge_extra(
                 true -> acc,
                 false -> {
                     let r_idx: u64 = row.row_idx as u64;
-                    let already_counted: bool = match r_idx < row_locations.length {
+                    let already_counted: bool8 = match r_idx < row_locations.length {
                         true -> {
                             let loc: RowLocation = row_locations[r_idx];
                             match loc.kind == LOC_EDGE_DOMINATED && loc.block_slot < doms.length {
@@ -1640,7 +1640,7 @@ machine visit_adj_rows(
                         true -> BfsStepOut { sp: sp, kept_len: kept_len },
                         false -> {
                             visited_row[r_idx] = stamp;
-                            let dom_ok: bool = row_dominates_query(row_locations[r_idx], query_kind, used_block, used_pos, used_edge, used_cleanup_ord, doms);
+                            let dom_ok: bool8 = row_dominates_query(row_locations[r_idx], query_kind, used_block, used_pos, used_edge, used_cleanup_ord, doms);
                             match !dom_ok {
                                 true -> BfsStepOut { sp: sp, kept_len: kept_len },
                                 false -> {
@@ -1803,7 +1803,7 @@ machine u32_is_sorted(
     buf: @[u32],
     count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires count <= buf.length
     requires idx >= 1u64
     requires idx <= count

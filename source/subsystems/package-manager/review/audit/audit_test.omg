@@ -29,7 +29,7 @@ public machine with_review_audit_bufs<const Test: ReviewAuditTestFn>()
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap
     ensures cond {
@@ -549,7 +549,7 @@ public machine test_wired_review_audit_entrypoints(
 machine fill_48_lines(
     buf: @mutable [u8],
     idx: u64,
-    mutate_pair: bool
+    mutate_pair: bool8
 )
     requires buf.length == 192u64 && idx <= 48u64
     terminates by 48u64 - idx {
@@ -976,7 +976,7 @@ machine all_audit_bytes_eq(
     buf: @[u8],
     expected: u8,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= buf.length
     terminates by buf.length - idx {
     transition idx < buf.length {

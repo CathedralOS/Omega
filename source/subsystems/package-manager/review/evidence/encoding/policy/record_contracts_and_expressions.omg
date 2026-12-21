@@ -149,28 +149,28 @@ public data ScopeStaticBinderRecord [copy] {
 
 public data PropositionBinderDescriptor [copy] {
     expected_kind: u8;
-    has_valid_const_carrier: bool;
+    has_valid_const_carrier: bool8;
 }
 
 public data PropositionBinderArgumentDescriptor [copy] {
     argument_kind: u8;
     value_kind: u8;
     generic_binder_ordinal: u32;
-    has_valid_value: bool;
+    has_valid_value: bool8;
 }
 
 // --- `record/package/callable_policy/validation/structural.rs` ---
 
 public machine primitive_is_integer(
     primitive_type: u8
-) -> bool
+) -> bool8
     reaches none {
     primitive_type >= PRIMITIVE_U8 && primitive_type <= PRIMITIVE_WIDE_INT
 }
 
 public machine primitive_is_float(
     primitive_type: u8
-) -> bool
+) -> bool8
     reaches none {
     primitive_type == PRIMITIVE_F32 || primitive_type == PRIMITIVE_F64
 }
@@ -178,7 +178,7 @@ public machine primitive_is_float(
 machine carrier_matches(
     actual: u8,
     expected: u8
-) -> bool
+) -> bool8
     reaches none {
     actual == PRIMITIVE_NONE || actual == expected
 }
@@ -188,14 +188,14 @@ machine binary_pair_matches(
     right_actual: u8,
     left_expected: u8,
     right_expected: u8
-) -> bool
+) -> bool8
     reaches none {
     carrier_matches(left_actual, left_expected) && carrier_matches(right_actual, right_expected)
 }
 
 public machine is_shift_binary_kind(
     binary_kind: u8
-) -> bool
+) -> bool8
     reaches none {
     binary_kind >= INT_BIN_WRAPPING_SHIFT_LEFT && binary_kind <= INT_BIN_EXACT_SHIFT_RIGHT
 }
@@ -205,7 +205,7 @@ public machine validate_integer_binary_types(
     result_type: u8,
     left_type: u8,
     right_type: u8
-) -> bool
+) -> bool8
     reaches none {
     match result_type == PRIMITIVE_ADDR {
         true ->
@@ -917,7 +917,7 @@ public machine validate_structural_boolean(
 machine digest_equals(
     left: [u8; 32],
     right: [u8; 32]
-) -> bool
+) -> bool8
     reaches none {
     compare_loop(left, right, 0u64)
 
@@ -925,7 +925,7 @@ machine digest_equals(
         left_digest: [u8; 32],
         right_digest: [u8; 32],
         byte_index: u64
-    ) -> bool
+    ) -> bool8
         requires byte_index <= 32u64
         terminates by 32u64 - byte_index
         reaches none {
@@ -945,8 +945,8 @@ public machine validate_owned_nominal_pair(
     member_identity: |enc|::NominalIdentityRecord
 ) -> u8
     reaches none {
-    let parent_resolved: bool = parent_identity.owner_kind == |enc|::NOMINAL_OWNER_PACKAGE || parent_identity.owner_kind == |enc|::NOMINAL_OWNER_TOOLCHAIN_SOURCE;
-    let member_resolved: bool = member_identity.owner_kind == |enc|::NOMINAL_OWNER_PACKAGE || member_identity.owner_kind == |enc|::NOMINAL_OWNER_TOOLCHAIN_SOURCE;
+    let parent_resolved: bool8 = parent_identity.owner_kind == |enc|::NOMINAL_OWNER_PACKAGE || parent_identity.owner_kind == |enc|::NOMINAL_OWNER_TOOLCHAIN_SOURCE;
+    let member_resolved: bool8 = member_identity.owner_kind == |enc|::NOMINAL_OWNER_PACKAGE || member_identity.owner_kind == |enc|::NOMINAL_OWNER_TOOLCHAIN_SOURCE;
     match parent_resolved && member_resolved && parent_identity.path_length > 0u64 && member_identity.path_length > 0u64 {
         false -> CONTRACT_ERR_UNRESOLVED_OWNER,
         true ->
@@ -959,7 +959,7 @@ public machine validate_owned_nominal_pair(
 
 public machine validate_callable_contract_header(
     contract: |epv|::CallableContractHeader,
-    scope_has_result: bool
+    scope_has_result: bool8
 ) -> u8
     reaches none {
     match contract.contract_kind == |epv|::CONTRACT_KIND_REQUIRES && contract.has_binding {
@@ -1043,7 +1043,7 @@ public machine validate_proposition_application_binders(
                                             true -> CONTRACT_ERR_GENERIC_BINDER_ESCAPE,
                                             false -> {
                                                 let scope_kind: u8 = inner_scope[scope_ordinal].binder_kind;
-                                                let matches_scope: bool = (expected.expected_kind == |epv|::PROP_BINDER_ARG_TYPE && scope_kind == SCOPE_BINDER_TYPE)
+                                                let matches_scope: bool8 = (expected.expected_kind == |epv|::PROP_BINDER_ARG_TYPE && scope_kind == SCOPE_BINDER_TYPE)
                                                     || (expected.expected_kind == |epv|::PROP_BINDER_ARG_CONST && scope_kind == SCOPE_BINDER_CONST)
                                                     || (expected.expected_kind == |epv|::PROP_BINDER_ARG_MACHINE && scope_kind == SCOPE_BINDER_MACHINE);
                                                 match matches_scope {

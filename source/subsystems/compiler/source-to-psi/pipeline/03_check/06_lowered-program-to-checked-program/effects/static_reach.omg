@@ -19,25 +19,25 @@ public const IMPL_OTHER: u64 = 2u64;
 
 public data MachineMetaRow [copy] {
     id: u64;
-    has_declaration: bool;
-    has_blocks: bool;
-    has_runtime_envelope: bool;
-    published_may_suspend: bool;
-    published_may_block: bool;
+    has_declaration: bool8;
+    has_blocks: bool8;
+    has_runtime_envelope: bool8;
+    published_may_suspend: bool8;
+    published_may_block: bool8;
 }
 
 public data GenericCallableDeclRow [copy] {
     machine: u64;
 
-    has_specialization: bool;
-    published_may_suspend: bool;
-    published_may_block: bool;
+    has_specialization: bool8;
+    published_may_suspend: bool8;
+    published_may_block: bool8;
 }
 
 public data StaticReachParamRow [copy] {
     owner: u64;
     requirement: u64;
-    has_originating_header: bool;
+    has_originating_header: bool8;
 }
 
 public data StaticAppArgRow [copy] {
@@ -50,9 +50,9 @@ public data StaticAppArgRow [copy] {
 }
 
 public data StaticConformanceRow [copy] {
-    header_matches: bool;
-    envelope_matches: bool;
-    declaration_matches: bool;
+    header_matches: bool8;
+    envelope_matches: bool8;
+    declaration_matches: bool8;
     impl_kind: u64;
     impl_owner: u64;
     impl_target: u64;
@@ -63,7 +63,7 @@ machine binary_search_u64_loop(
     lo: u64,
     hi: u64,
     target: u64
-) -> bool
+) -> bool8
     requires lo <= hi
     requires hi <= sorted.length
     terminates by hi - lo {
@@ -93,7 +93,7 @@ machine generic_decls_strictly_ordered_loop(
     decls: @[GenericCallableDeclRow],
     count: u64,
     index: u64
-) -> bool
+) -> bool8
     requires count <= decls.length
     requires index <= count
     terminates by count - index {
@@ -116,7 +116,7 @@ machine binary_search_generic_decl_loop(
     lo: u64,
     hi: u64,
     target_machine: u64
-) -> bool
+) -> bool8
     requires lo <= hi
     requires hi <= decls.length
     terminates by hi - lo {
@@ -183,7 +183,7 @@ machine find_machine_meta(
     target_id: u64
 ) -> u64
     requires machine_count <= machines.length {
-    let dense_hit: bool = match target_id > 0u64 && target_id <= machine_count {
+    let dense_hit: bool8 = match target_id > 0u64 && target_id <= machine_count {
         true -> machines[target_id - 1u64].id == target_id,
         false -> false
     };
@@ -220,7 +220,7 @@ machine check_generic_binder_coverage_loop(
         false -> STATIC_REACH_OK,
         true -> {
             let m: MachineMetaRow = machines[index];
-            let covered: bool = match m.has_declaration {
+            let covered: bool8 = match m.has_declaration {
                 true -> true,
                 false ->
                     binary_search_u64_loop(sorted_requirements, 0u64, req_count, m.id) || binary_search_u64_loop(sorted_undeclared, 0u64, undecl_count, m.id)
@@ -269,7 +269,7 @@ machine find_param_pair_loop(
     owner: u64,
     requirement: u64,
     index: u64
-) -> bool
+) -> bool8
     requires param_count <= params.length
     requires index <= param_count
     terminates by param_count - index {
@@ -286,7 +286,7 @@ machine find_param_pair_loop(
 }
 
 data PushChildrenResult [copy] {
-    ok: bool;
+    ok: bool8;
     sp: u64;
 }
 
@@ -325,7 +325,7 @@ machine check_app_arg_refinement(
     conformance_count: u64,
     params: @[StaticReachParamRow],
     param_count: u64
-) -> bool
+) -> bool8
     requires conformance_count <= conformances.length
     requires param_count <= params.length {
     match arg.conformance_idx < conformance_count {
@@ -534,7 +534,7 @@ machine validate_generic_decls_loop(
     machine_count: u64,
     sorted_requirements: @[u64],
     req_count: u64,
-    has_generic_binders: bool,
+    has_generic_binders: bool8,
     index: u64
 ) -> u64
     requires generic_decl_count <= generic_decls.length
@@ -551,7 +551,7 @@ machine validate_generic_decls_loop(
                 false -> STATIC_REACH_OVERLAPPING_AUTHORITY,
                 true -> {
                     let m: MachineMetaRow = machines[slot];
-                    let overlaps: bool = !m.has_blocks || m.has_declaration || !has_generic_binders || binary_search_u64_loop(
+                    let overlaps: bool8 = !m.has_blocks || m.has_declaration || !has_generic_binders || binary_search_u64_loop(
                         sorted_requirements,
                         0u64,
                         req_count,
@@ -590,7 +590,7 @@ public machine validate_static_reach_module_into(
     req_count: u64,
     sorted_undeclared: @[u64],
     undecl_count: u64,
-    has_generic_binders: bool,
+    has_generic_binders: bool8,
     params: @[StaticReachParamRow],
     param_count: u64,
     app_roots: @[u64],
@@ -690,7 +690,7 @@ public machine validate_static_reach_module(
     req_count: u64,
     sorted_undeclared: @[u64],
     undecl_count: u64,
-    has_generic_binders: bool,
+    has_generic_binders: bool8,
     params: @[StaticReachParamRow],
     param_count: u64,
     app_roots: @[u64],

@@ -72,8 +72,8 @@ public data NativeLayoutRecordRow [copy] {
     realization_count: u64;
     first_layout_fingerprint: u64;
     first_layout_entry_count: u64;
-    first_layout_has_offsets: bool;
-    first_layout_has_size: bool;
+    first_layout_has_offsets: bool8;
+    first_layout_has_size: bool8;
     first_layout_size: u64;
     first_layout_align: u64;
     private_callback_demand_count: u64;
@@ -95,7 +95,7 @@ public data LayoutCatalogsResult [copy] {
 
 data OptionalU64Result [copy] {
     status: u8;
-    present: bool;
+    present: bool8;
     value: u64;
 }
 
@@ -401,7 +401,7 @@ machine decode_target_realization(
     bytes: @[u8],
     row: @mutable TargetLayoutApplicationRow,
     record: RecordFields,
-    is_first: bool
+    is_first: bool8
 ) -> u8 {
     let schema_argument: SchemaArgumentResult = decode_schema_argument(reader, bytes);
     match schema_argument.status == |codec|::CODEC_OK {
@@ -569,7 +569,7 @@ machine skip_schema_field(
 // Each record realization stores its live fields in declaration order.
 // A zero offset denotes a section-only read or the separate tagged sum path.
 data RecordFields [copy] {
-    valid: bool;
+    valid: bool8;
     offset: u64;
     count: u64;
 }
@@ -692,7 +692,7 @@ machine read_field_storages(
         bytes: @[u8],
         field: @|fields|::FieldDeclaration,
         size: u64,
-        paired_field: bool
+        paired_field: bool8
     ) -> u8 {
         let id: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
         transition {
@@ -986,7 +986,7 @@ machine decode_native_realization(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
     row: @mutable NativeLayoutRecordRow,
-    is_first: bool
+    is_first: bool8
 ) -> u8 {
     let target_present: |wire|::ReadBoolResult = |wire|::read_bool(reader, bytes);
     match target_present.status == |codec|::CODEC_OK {
@@ -1026,7 +1026,7 @@ machine decode_native_layout_plan(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
     row: @mutable NativeLayoutRecordRow,
-    is_first: bool
+    is_first: bool8
 ) -> u8 {
     let fingerprint: |wire|::ReadU64Result = |wire|::read_u64(reader, bytes);
     match fingerprint.status == |codec|::CODEC_OK {

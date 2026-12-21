@@ -8,7 +8,7 @@ public trait Stage05ContractReadingTests {
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     match cond {
@@ -407,7 +407,7 @@ machine init_1100_clause_slots(
     transition idx < 1100u64 {
         false -> {},
         true -> {
-            let is_even: bool = (idx % 2u64) == 0u64;
+            let is_even: bool8 = (idx % 2u64) == 0u64;
             slots[idx] = |contracts|::ClauseSlot {
                 symbol: idx + 1u64,
                 erased: idx == 1099u64,

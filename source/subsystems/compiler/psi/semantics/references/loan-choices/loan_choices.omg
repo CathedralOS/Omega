@@ -28,9 +28,9 @@ public data LifetimeFact [copy] {
     pos: u32;
     loc: u32;
     source_id: u32;
-    is_incoming: bool;
-    is_live: bool;
-    is_authorized: bool;
+    is_incoming: bool8;
+    is_live: bool8;
+    is_authorized: bool8;
 }
 
 public data TransportEdge [copy] {
@@ -42,17 +42,17 @@ public data TransportEdge [copy] {
 }
 
 public data JoinedAuthorityResult [copy] {
-    valid: bool;
+    valid: bool8;
     node_count: u64;
     arrival_edge_count: u64;
-    includes_incoming: bool;
+    includes_incoming: bool8;
 }
 
 data ReachSummary [copy] {
     count: u64;
-    first_live: bool;
-    first_auth: bool;
-    first_incoming: bool;
+    first_live: bool8;
+    first_auth: bool8;
+    first_incoming: bool8;
 }
 
 data MatchSummary [copy] {
@@ -61,21 +61,21 @@ data MatchSummary [copy] {
 }
 
 data NodeBuildState [copy] {
-    ok: bool;
+    ok: bool8;
     node_count: u64;
     arrival_count: u64;
-    includes_incoming: bool;
+    includes_incoming: bool8;
 }
 
 data ExpandResult [copy] {
-    ok: bool;
+    ok: bool8;
     handled_count: u64;
     node_count: u64;
     arrival_count: u64;
 }
 
 machine clear_bools(
-    buf: @mutable [bool],
+    buf: @mutable [bool8],
     count: u64,
     idx: u64
 )
@@ -111,8 +111,8 @@ machine clear_u64s(
 /// scratch slice (`seen.length >= alternatives`), lifting the 64-alternative limit.
 public machine returned_family_valid_slice(
     candidates: @[ReturnedCandidate],
-    seen: @mutable [bool]
-) -> bool {
+    seen: @mutable [bool8]
+) -> bool8 {
     match candidates.length == 0u64 {
         true -> false,
         _ -> {
@@ -132,16 +132,16 @@ public machine returned_family_valid_slice(
         candidates: @[ReturnedCandidate],
         first: ReturnedOrigin,
         alts: u64,
-        seen: @mutable [bool],
+        seen: @mutable [bool8],
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires alts == candidates.length && seen.length >= alts && idx <= candidates.length
         terminates by candidates.length - idx {
         transition idx < candidates.length {
             false -> true,
             true -> {
                 let origin: ReturnedOrigin = candidates[idx].origin;
-                let same_family: bool = origin.leaf_pos == first.leaf_pos && origin.leaf_loc == first.leaf_loc && origin.alternatives == first.alternatives;
+                let same_family: bool8 = origin.leaf_pos == first.leaf_pos && origin.leaf_loc == first.leaf_loc && origin.alternatives == first.alternatives;
                 let ord: u64 = origin.source as u64;
                 match !same_family || ord >= alts {
                     true -> false,
@@ -164,8 +164,8 @@ public machine returned_family_valid_slice(
 /// `DescriptorLoanChoice::returned`).
 public machine returned_family_valid(
     candidates: @[ReturnedCandidate]
-) -> bool {
-    mutable seen: [bool; 64];
+) -> bool8 {
+    mutable seen: [bool8; 64];
     returned_family_valid_slice(candidates, @mutable seen[..])
 }
 
@@ -176,13 +176,13 @@ public machine arrivals_grounded_slice(
     node_kinds: @[u8],
     arrival_from: @[u32],
     arrival_to: @[u32],
-    grounded: @mutable [bool],
+    grounded: @mutable [bool8],
     worklist: @mutable [u64],
     rev_counts: @mutable [u64],
     rev_offsets: @mutable [u64],
     write_pos: @mutable [u64],
     rev_dependents: @mutable [u64]
-) -> bool {
+) -> bool8 {
     let node_count: u64 = node_kinds.length;
     let arrival_count: u64 = arrival_from.length;
     match node_count == 0u64 || arrival_to.length != arrival_count || grounded.length < node_count || worklist.length < node_count || rev_counts.length < node_count
@@ -218,7 +218,7 @@ public machine arrivals_grounded_slice(
     machine seed_base_slice(
         node_count: u64,
         node_kinds: @[u8],
-        grounded: @mutable [bool],
+        grounded: @mutable [bool8],
         worklist: @mutable [u64],
         idx: u64,
         count: u64
@@ -352,7 +352,7 @@ public machine arrivals_grounded_slice(
     machine visit_dependents_slice(
         node_count: u64,
         rev_dependents: @[u64],
-        grounded: @mutable [bool],
+        grounded: @mutable [bool8],
         worklist: @mutable [u64],
         cursor: u64,
         end: u64,
@@ -396,7 +396,7 @@ public machine arrivals_grounded_slice(
         arrival_count: u64,
         rev_offsets: @[u64],
         rev_dependents: @[u64],
-        grounded: @mutable [bool],
+        grounded: @mutable [bool8],
         worklist: @mutable [u64],
         head: u64,
         work_len: u64
@@ -442,12 +442,12 @@ public machine arrivals_grounded(
     arrival_from: @[u32],
     arrival_to: @[u32],
     arrival_count: u64
-) -> bool {
+) -> bool8 {
     match node_count == 0u64 || node_count > MAX_NODES || node_kinds.length < node_count || arrival_from.length < arrival_count || arrival_to.length < arrival_count
             || arrival_count > MAX_EDGES {
         true -> false,
         _ -> {
-            mutable grounded: [bool; 16];
+            mutable grounded: [bool8; 16];
             mutable worklist: [u64; 16];
             mutable rev_counts: [u64; 16];
             mutable rev_offsets: [u64; 17];
@@ -483,7 +483,7 @@ public machine joined_loan_authority_check_slice(
     arrival_to: @mutable [u32],
     handled_from: @mutable [u32],
     handled_edge: @mutable [u32],
-    grounded: @mutable [bool],
+    grounded: @mutable [bool8],
     worklist: @mutable [u64],
     rev_counts: @mutable [u64],
     rev_offsets: @mutable [u64],
@@ -596,7 +596,7 @@ public machine joined_loan_authority_check_slice(
         pos: u32,
         loc: u32,
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires idx <= facts.length
         terminates by facts.length - idx {
         transition idx < facts.length {
@@ -618,7 +618,7 @@ public machine joined_loan_authority_check_slice(
         from_pos: u32,
         edge_id: u32,
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires handled_from.length >= count
         requires handled_edge.length >= count
         requires idx <= count
@@ -896,7 +896,7 @@ public machine joined_loan_authority_check_slice(
         cur_idx: u64,
         node_count: u64,
         arrival_count: u64,
-        includes_incoming: bool
+        includes_incoming: bool8
     ) -> NodeBuildState
         requires max_nodes <= 4294967295u64
         requires node_pos.length >= max_nodes
@@ -942,7 +942,7 @@ public machine joined_loan_authority_check_slice(
                     _ ->
                         match reach.count == 1u64 && reach.first_live && reach.first_auth {
                             true -> {
-                                let next_inc: bool = match reach.first_incoming {
+                                let next_inc: bool8 = match reach.first_incoming {
                                     true -> {
                                         node_kinds[cur_idx] = NODE_INCOMING;
                                         true
@@ -1046,7 +1046,7 @@ public machine joined_loan_authority_check(
     mutable arrival_to: [u32; 32];
     mutable handled_from: [u32; 16];
     mutable handled_edge: [u32; 16];
-    mutable grounded: [bool; 16];
+    mutable grounded: [bool8; 16];
     mutable worklist: [u64; 16];
     mutable rev_counts: [u64; 16];
     mutable rev_offsets: [u64; 17];

@@ -134,7 +134,7 @@ machine leaf(
             let root: u64 = |wire|::read_id(reader, bytes).value;
             mutable path: |homes|::FieldPath;
             mutable key: |homes|::FieldKey;
-            let payload: bool = subject.selected != 0;
+            let payload: bool8 = subject.selected != 0;
             transition {
                 root == 0 || root != subject.root -> invalid,
                 |homes|::read_field_path(reader, bytes, false, @mutable path) != |err|::CODEC_OK -> invalid,
@@ -150,7 +150,7 @@ machine leaf(
         path: @|homes|::FieldPath,
         key: @mutable |homes|::FieldKey,
         index: u64
-    ) -> bool
+    ) -> bool8
         requires index <= path.segments.length
         terminates by path.segments.length - index {
         transition {
@@ -194,7 +194,7 @@ machine leaf(
         a: @|homes|::FieldKey,
         b: @|homes|::FieldKey,
         remaining: u64
-    ) -> bool
+    ) -> bool8
         terminates by remaining {
         transition {
             remaining == 0 -> true,

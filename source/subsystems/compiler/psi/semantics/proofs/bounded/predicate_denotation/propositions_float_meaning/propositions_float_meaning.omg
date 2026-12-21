@@ -49,7 +49,7 @@ public data RawFloatValue [copy] {
 }
 
 public data CanonAppKey [copy] {
-    valid: bool;
+    valid: bool8;
     contract: u8;
     format: u8;
     arg_count: u8;
@@ -80,16 +80,16 @@ public data PathStep [copy] {
     from: u32;
     to: u32;
     edge_idx: u32;
-    reversed: bool;
+    reversed: bool8;
 }
 
 public data PathResult [copy] {
-    found: bool;
+    found: bool8;
     step_count: u32;
 }
 
 public data BalancedTreeNode [copy] {
-    is_leaf: bool;
+    is_leaf: bool8;
     step_idx: u32;
     left: u32;
     right: u32;
@@ -100,18 +100,18 @@ public data FloatEGraphNode [copy] {
     value: RawFloatValue;
     parent: u32;
     size: u32;
-    has_literal: bool;
+    has_literal: bool8;
     lit_bits: u64;
     lit_node: u32;
-    represented: bool;
-    queued: bool;
+    represented: bool8;
+    queued: bool8;
     active_key: CanonAppKey;
     user_head: u32;
     adj_head: u32;
 }
 
 public data FloatEGraphHeader [copy] {
-    ok: bool;
+    ok: bool8;
     node_count: u32;
     edge_count: u32;
     adj_count: u32;
@@ -121,8 +121,8 @@ public data FloatEGraphHeader [copy] {
 }
 
 public data SlicePathResult [copy] {
-    ok: bool;
-    found: bool;
+    ok: bool8;
+    found: bool8;
     step_count: u32;
 }
 
@@ -136,11 +136,11 @@ public data FloatEGraphState [copy] {
     values: [RawFloatValue; 32];
     parents: [u32; 32];
     sizes: [u32; 32];
-    has_literal: [bool; 32];
+    has_literal: [bool8; 32];
     lit_bits: [u64; 32];
     lit_node: [u32; 32];
-    represented: [bool; 32];
-    queued: [bool; 32];
+    represented: [bool8; 32];
+    queued: [bool8; 32];
     active_keys: [CanonAppKey; 32];
     user_heads: [u32; 32];
     users: [UserNode; 64];
@@ -153,7 +153,7 @@ public data FloatEGraphState [copy] {
 public machine can_exactly_widen(
     source_format: u8,
     target_format: u8
-) -> bool
+) -> bool8
     reaches none {
     source_format == FMT_F32 && target_format == FMT_F64
 }
@@ -176,7 +176,7 @@ public machine eval_closed_negate_bits(
 machine raw_values_equal(
     left_value: RawFloatValue,
     right_value: RawFloatValue
-) -> bool
+) -> bool8
     reaches none {
     left_value.kind == right_value.kind && left_value.format == right_value.format && left_value.contract == right_value.contract && left_value.arg_count == right_value.arg_count
         && left_value.symbol_or_has_lit == right_value.symbol_or_has_lit && left_value.lit_bits == right_value.lit_bits && left_value.arg0 == right_value.arg0
@@ -186,7 +186,7 @@ machine raw_values_equal(
 machine canonical_keys_equal(
     left_key: CanonAppKey,
     right_key: CanonAppKey
-) -> bool
+) -> bool8
     reaches none {
     left_key.valid && right_key.valid && left_key.contract == right_key.contract && left_key.format == right_key.format && left_key.arg_count == right_key.arg_count
         && left_key.arg0 == right_key.arg0 && left_key.arg1 == right_key.arg1 && left_key.arg2 == right_key.arg2
@@ -432,7 +432,7 @@ public machine egraph_join(
                             add_adjacency_edge(egraph, left_node_id, right_node_id, edge_index);
                             add_adjacency_edge(egraph, right_node_id, left_node_id, edge_index);
 
-                            let swap_roots: bool = egraph.sizes[left_root as u64] < egraph.sizes[right_root as u64];
+                            let swap_roots: bool8 = egraph.sizes[left_root as u64] < egraph.sizes[right_root as u64];
                             let winner_root: u32 = match swap_roots {
                                 true -> right_root,
                                 _ -> left_root
@@ -444,8 +444,8 @@ public machine egraph_join(
                             egraph.parents[absorbed_root as u64] = winner_root;
                             egraph.sizes[winner_root as u64] = egraph.sizes[winner_root as u64] +% egraph.sizes[absorbed_root as u64];
 
-                            let gains_literal: bool = !egraph.has_literal[winner_root as u64] && egraph.has_literal[absorbed_root as u64];
-                            let gains_representation: bool = !egraph.represented[winner_root as u64] && egraph.represented[absorbed_root as u64];
+                            let gains_literal: bool8 = !egraph.has_literal[winner_root as u64] && egraph.has_literal[absorbed_root as u64];
+                            let gains_representation: bool8 = !egraph.represented[winner_root as u64] && egraph.represented[absorbed_root as u64];
                             match gains_literal {
                                 true -> {
                                     egraph.has_literal[winner_root as u64] = true;
@@ -492,7 +492,7 @@ machine find_raw_value_node(
 machine raw_value_valid(
     egraph: @FloatEGraphState,
     raw_value: RawFloatValue
-) -> bool
+) -> bool8
     reaches none {
     match raw_value.kind > VAL_APPLICATION || raw_value.format > FMT_F64 {
         true -> false,
@@ -526,8 +526,8 @@ public machine egraph_intern(
                             egraph.values[node_id as u64] = raw_value;
                             egraph.parents[node_id as u64] = node_id;
                             egraph.sizes[node_id as u64] = 1u32;
-                            let is_literal: bool = raw_value.kind == VAL_LITERAL;
-                            let is_represented: bool = raw_value.kind == VAL_LITERAL || raw_value.kind == VAL_PROJECTION;
+                            let is_literal: bool8 = raw_value.kind == VAL_LITERAL;
+                            let is_represented: bool8 = raw_value.kind == VAL_LITERAL || raw_value.kind == VAL_PROJECTION;
                             egraph.has_literal[node_id as u64] = is_literal;
                             egraph.lit_bits[node_id as u64] = match is_literal {
                                 true -> raw_value.lit_bits,
@@ -841,12 +841,12 @@ machine scan_adjacency_neighbors(
     target_node: u32,
     max_time: u32,
     adj_cursor: u32,
-    visited: @mutable [bool],
+    visited: @mutable [bool8],
     parent_node: @mutable [u32],
     parent_edge: @mutable [u32],
     bfs_queue: @mutable [u32],
     queue_tail_cell: @mutable [u32]
-) -> bool
+) -> bool8
     requires visited.length >= 32u64
         && parent_node.length >= 32u64
         && parent_edge.length >= 32u64
@@ -859,7 +859,7 @@ machine scan_adjacency_neighbors(
         _ -> {
             let adjacency_entry: AdjNode = egraph.adj_nodes[adj_cursor as u64];
             let neighbor_node: u32 = adjacency_entry.to;
-            let can_visit: bool = adjacency_entry.edge_idx < max_time && neighbor_node < 32u32 && !visited[neighbor_node as u64];
+            let can_visit: bool8 = adjacency_entry.edge_idx < max_time && neighbor_node < 32u32 && !visited[neighbor_node as u64];
             match can_visit {
                 true -> {
                     visited[neighbor_node as u64] = true;
@@ -921,13 +921,13 @@ machine search_proof_forest_bfs(
     egraph: @FloatEGraphState,
     target_node: u32,
     max_time: u32,
-    visited: @mutable [bool],
+    visited: @mutable [bool8],
     parent_node: @mutable [u32],
     parent_edge: @mutable [u32],
     bfs_queue: @mutable [u32],
     queue_head: u32,
     queue_tail_cell: @mutable [u32]
-) -> bool
+) -> bool8
     requires queue_head <= 32u32
     requires visited.length >= 32u64
         && parent_node.length >= 32u64
@@ -940,7 +940,7 @@ machine search_proof_forest_bfs(
         true -> false,
         _ -> {
             let source_node: u32 = bfs_queue[queue_head as u64];
-            let found_target: bool = match source_node < 32u32 {
+            let found_target: bool8 = match source_node < 32u32 {
                 true ->
                     scan_adjacency_neighbors(
                         egraph,
@@ -982,7 +982,7 @@ machine collect_reversed_path(
         _ -> {
             let previous_node: u32 = parent_node[current_node as u64];
             let edge_index: u32 = parent_edge[current_node as u64];
-            let is_reversed: bool = match edge_index < 64u32 {
+            let is_reversed: bool8 = match edge_index < 64u32 {
                 true -> !(egraph.proof_edges[edge_index as u64].left == previous_node && egraph.proof_edges[edge_index as u64].right == current_node),
                 _ -> false
             };
@@ -1036,7 +1036,7 @@ public machine egraph_find_path(
             match start_node == target_node {
                 true -> PathResult { found: true, step_count: 0u32 },
                 _ -> {
-                    mutable visited: [bool; 32];
+                    mutable visited: [bool8; 32];
                     mutable parent_node: [u32; 32];
                     mutable parent_edge: [u32; 32];
                     mutable bfs_queue: [u32; 32];
@@ -1045,7 +1045,7 @@ public machine egraph_find_path(
                     parent_node[start_node as u64] = start_node;
                     parent_edge[start_node as u64] = INVALID_U32;
                     bfs_queue[0u64] = start_node;
-                    let found_target: bool = search_proof_forest_bfs(
+                    let found_target: bool8 = search_proof_forest_bfs(
                         egraph,
                         target_node,
                         max_time,
@@ -1388,7 +1388,7 @@ public machine egraph_slice_join(
                             slice_add_adjacency_edge(header, nodes, adj_nodes, left_node_id, right_node_id, edge_index);
                             slice_add_adjacency_edge(header, nodes, adj_nodes, right_node_id, left_node_id, edge_index);
 
-                            let swap_roots: bool = nodes[left_root as u64].size < nodes[right_root as u64].size;
+                            let swap_roots: bool8 = nodes[left_root as u64].size < nodes[right_root as u64].size;
                             let winner_root: u32 = match swap_roots {
                                 true -> right_root,
                                 false -> left_root
@@ -1400,8 +1400,8 @@ public machine egraph_slice_join(
                             nodes[absorbed_root as u64].parent = winner_root;
                             nodes[winner_root as u64].size = nodes[winner_root as u64].size +% nodes[absorbed_root as u64].size;
 
-                            let gains_literal: bool = !nodes[winner_root as u64].has_literal && nodes[absorbed_root as u64].has_literal;
-                            let gains_representation: bool = !nodes[winner_root as u64].represented && nodes[absorbed_root as u64].represented;
+                            let gains_literal: bool8 = !nodes[winner_root as u64].has_literal && nodes[absorbed_root as u64].has_literal;
+                            let gains_representation: bool8 = !nodes[winner_root as u64].represented && nodes[absorbed_root as u64].represented;
                             match gains_literal {
                                 true -> {
                                     nodes[winner_root as u64].has_literal = true;
@@ -1450,7 +1450,7 @@ machine slice_find_raw_value(
 machine slice_raw_value_valid(
     node_count: u32,
     raw_value: RawFloatValue
-) -> bool
+) -> bool8
     reaches none {
     match raw_value.kind > VAL_APPLICATION || raw_value.format > FMT_F64 {
         true -> false,
@@ -1531,8 +1531,8 @@ public machine egraph_slice_intern(
                         false -> {
                             let node_id: u32 = node_count as u32;
                             header.node_count = (node_count + 1u64) as u32;
-                            let is_literal: bool = raw_value.kind == VAL_LITERAL;
-                            let is_represented: bool = raw_value.kind == VAL_LITERAL || raw_value.kind == VAL_PROJECTION;
+                            let is_literal: bool8 = raw_value.kind == VAL_LITERAL;
+                            let is_represented: bool8 = raw_value.kind == VAL_LITERAL || raw_value.kind == VAL_PROJECTION;
                             nodes[node_count].value = raw_value;
                             nodes[node_count].parent = node_id;
                             nodes[node_count].size = 1u32;
@@ -1914,8 +1914,8 @@ public machine egraph_slice_finish(
 }
 
 data SliceBfsStep [copy] {
-    ok: bool;
-    found: bool;
+    ok: bool8;
+    found: bool8;
     tail: u64;
 }
 
@@ -1931,7 +1931,7 @@ public machine egraph_slice_find_path(
     start_node: u32,
     target_node: u32,
     max_time: u32,
-    visited: @mutable [bool],
+    visited: @mutable [bool8],
     parent_node: @mutable [u32],
     parent_edge: @mutable [u32],
     bfs_queue: @mutable [u32],
@@ -2004,7 +2004,7 @@ public machine egraph_slice_find_path(
     }
 
     machine clear_visited_flags(
-        visited: @mutable [bool],
+        visited: @mutable [bool8],
         node_count: u64,
         node_index: u64
     )
@@ -2027,7 +2027,7 @@ public machine egraph_slice_find_path(
         target_node: u32,
         max_time: u32,
         adj_cursor: u32,
-        visited: @mutable [bool],
+        visited: @mutable [bool8],
         parent_node: @mutable [u32],
         parent_edge: @mutable [u32],
         bfs_queue: @mutable [u32],
@@ -2105,7 +2105,7 @@ public machine egraph_slice_find_path(
         node_count: u64,
         target_node: u32,
         max_time: u32,
-        visited: @mutable [bool],
+        visited: @mutable [bool8],
         parent_node: @mutable [u32],
         parent_edge: @mutable [u32],
         bfs_queue: @mutable [u32],
@@ -2185,7 +2185,7 @@ public machine egraph_slice_find_path(
                     false -> {
                         let previous_node: u32 = parent_node[current_node as u64];
                         let edge_index: u32 = parent_edge[current_node as u64];
-                        let is_reversed: bool = match (edge_index as u64) < proof_edges.length {
+                        let is_reversed: bool8 = match (edge_index as u64) < proof_edges.length {
                             true -> !(proof_edges[edge_index as u64].left == previous_node && proof_edges[edge_index as u64].right == current_node),
                             false -> false
                         };

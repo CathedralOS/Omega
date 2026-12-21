@@ -35,31 +35,31 @@ public const SUCCESSOR_ERR_LOST_SELECTION_SOURCE: u8 = 3u8;
 public const SUCCESSOR_ERR_CAPACITY_EXHAUSTED: u8 = 4u8;
 
 public data BuildScopeSourceSummary [copy] {
-    in_build_scope: bool;
-    origin_is_user: bool;
+    in_build_scope: bool8;
+    origin_is_user: bool8;
 }
 
 public data TraitSubjectSummary [copy] {
-    is_boundary: bool;
-    has_source: bool;
+    is_boundary: bool8;
+    has_source: bool8;
     source: BuildScopeSourceSummary;
 }
 
 public data ConformanceSubjectSummary [copy] {
-    has_source: bool;
+    has_source: bool8;
     source: BuildScopeSourceSummary;
 }
 
 public data MachineSubjectSummary [copy] {
-    has_valid_parent: bool;
-    parent_is_machine_or_state: bool;
-    has_source: bool;
+    has_valid_parent: bool8;
+    parent_is_machine_or_state: bool8;
+    has_source: bool8;
     source: BuildScopeSourceSummary;
-    matches_entry_span: bool;
+    matches_entry_span: bool8;
 }
 
 public data ProviderHandoffCandidate [copy] {
-    from_supplied_library: bool;
+    from_supplied_library: bool8;
     purpose: u8;
     owner_identity: u64;
     handoff_digest: u64;
@@ -71,17 +71,17 @@ public data ProviderHandoffSelection [copy] {
 }
 
 public data SuccessorSelectionEvent [copy] {
-    has_target: bool;
+    has_target: bool8;
     target_kind: u8;
-    has_request_rejoin: bool;
+    has_request_rejoin: bool8;
     rejoined_request_source_id: u64;
-    has_selecting_machine: bool;
-    has_selecting_rejoin: bool;
+    has_selecting_machine: bool8;
+    has_selecting_rejoin: bool8;
     rejoined_selecting_source_id: u64;
-    has_static_environment: bool;
-    all_env_spans_rejoin: bool;
+    has_static_environment: bool8;
+    all_env_spans_rejoin: bool8;
     operand_count: u64;
-    all_operands_have_author: bool;
+    all_operands_have_author: bool8;
 }
 
 public data SuccessorResolutionOutcome [copy] {
@@ -93,8 +93,8 @@ public data SuccessorResolutionOutcome [copy] {
 // Mirrors `PlannedProduct::rebind_package_inputs` (`source.rs:136-157`).
 public machine validate_rebind_package_inputs(
     supplier_count: u64,
-    has_existing_inputs: bool,
-    same_source_review_inputs: bool
+    has_existing_inputs: bool8,
+    same_source_review_inputs: bool8
 ) -> u8 {
     match supplier_count > 0u64 {
         true -> REBIND_ERR_HAS_SUPPLIERS,
@@ -114,7 +114,7 @@ public machine validate_rebind_package_inputs(
 // Build-purpose handoffs use pre-seed handoff sources; Product handoffs use all selected sources.
 public machine handoff_uses_pre_seed_sources(
     compilation_purpose: u8
-) -> bool {
+) -> bool8 {
     compilation_purpose == PURPOSE_BUILD
 }
 
@@ -124,14 +124,14 @@ public machine build_handoff_needs_declarations(
     selection_request_count: u64,
     native_formation_count: u64,
     native_binding_request_count: u64
-) -> bool {
+) -> bool8 {
     declared_selection_count > 0u64 || selection_request_count > 0u64 || native_formation_count > 0u64 || native_binding_request_count > 0u64
 }
 
 machine is_user_build_source(
-    has_source: bool,
+    has_source: bool8,
     source: BuildScopeSourceSummary
-) -> bool {
+) -> bool8 {
     has_source && source.in_build_scope && source.origin_is_user
 }
 
@@ -139,10 +139,9 @@ machine any_user_boundary_trait(
     traits: @[TraitSubjectSummary],
     count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires count <= traits.length && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx < count {
         true -> {
             let item: TraitSubjectSummary = traits[idx];
@@ -159,10 +158,9 @@ machine any_user_conformance(
     conformances: @[ConformanceSubjectSummary],
     count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires count <= conformances.length && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx < count {
         true -> {
             let item: ConformanceSubjectSummary = conformances[idx];
@@ -179,14 +177,13 @@ machine any_non_entry_top_level_machine(
     machines: @[MachineSubjectSummary],
     count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires count <= machines.length && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx < count {
         true -> {
             let item: MachineSubjectSummary = machines[idx];
-            let is_top_level: bool = !item.has_valid_parent || !item.parent_is_machine_or_state;
+            let is_top_level: bool8 = !item.has_valid_parent || !item.parent_is_machine_or_state;
             match is_top_level && is_user_build_source(item.has_source, item.source) && !item.matches_entry_span {
                 true -> true,
                 false -> any_non_entry_top_level_machine(machines, count, idx + 1u64)
@@ -198,16 +195,15 @@ machine any_non_entry_top_level_machine(
 
 // Mirrors `requires_provisional_subject_check` (`source.rs:545-591`).
 public machine requires_provisional_subject_check(
-    has_source_map: bool,
+    has_source_map: bool8,
     traits: @[TraitSubjectSummary],
     trait_count: u64,
     conformances: @[ConformanceSubjectSummary],
     conformance_count: u64,
     machines: @[MachineSubjectSummary],
     machine_count: u64
-) -> bool
-    requires trait_count <= traits.length && conformance_count <= conformances.length && machine_count <= machines.length
-{
+) -> bool8
+    requires trait_count <= traits.length && conformance_count <= conformances.length && machine_count <= machines.length {
     match !has_source_map {
         true -> true,
         false ->
@@ -228,8 +224,7 @@ public machine select_provider_handoff_agreement(
     candidates: @[ProviderHandoffCandidate],
     candidate_count: u64
 ) -> ProviderHandoffSelection
-    requires candidate_count <= candidates.length
-{
+    requires candidate_count <= candidates.length {
     scan(owner_identity, candidates, candidate_count, 0u64, false, 0u64)
 
     machine scan(
@@ -237,12 +232,11 @@ public machine select_provider_handoff_agreement(
         rows: @[ProviderHandoffCandidate],
         count: u64,
         idx: u64,
-        found_first: bool,
+        found_first: bool8,
         first_digest: u64
     ) -> ProviderHandoffSelection
         requires count <= rows.length && idx <= count
-        terminates by count - idx
-    {
+        terminates by count - idx {
         match idx < count {
             true -> {
                 let row: ProviderHandoffCandidate = rows[idx];
@@ -252,7 +246,7 @@ public machine select_provider_handoff_agreement(
                             selected_digest: 0u64
                         },
                     false -> {
-                        let matches_owner: bool = row.owner_identity == owner && (row.from_supplied_library || row.purpose == PURPOSE_BUILD);
+                        let matches_owner: bool8 = row.owner_identity == owner && (row.from_supplied_library || row.purpose == PURPOSE_BUILD);
                         match !matches_owner {
                             true -> scan(owner, rows, count, idx + 1u64, found_first, first_digest),
                             false ->
@@ -296,10 +290,10 @@ public machine verify_provider_product_handoff(
 
 // Mirrors `PlanningSource::named_source` (`source.rs:700-734`).
 public machine validate_named_source_declaration(
-    has_acquired_graph: bool,
+    has_acquired_graph: bool8,
     declaration_kind: u8,
     declaration_name_hash: u64,
-    graph_has_root_name: bool,
+    graph_has_root_name: bool8,
     graph_root_name_hash: u64,
     graph_root_role: u8
 ) -> u8 {
@@ -323,10 +317,9 @@ machine contains_u64(
     count: u64,
     value: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires count <= items.length && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx < count {
         true ->
             match items[idx] == value {
@@ -343,8 +336,7 @@ machine push_unique_entry_file(
     source_id: u64
 ) -> u64
     requires count <= entry_files.length
-    ensures result <= entry_files.length
-{
+    ensures result <= entry_files.length {
     match contains_u64(entry_files, count, source_id, 0u64) {
         true -> count,
         false ->
@@ -365,13 +357,12 @@ machine push_unique_entry_file(
 public machine plan_successor_provider_selections(
     events: @[SuccessorSelectionEvent],
     event_count: u64,
-    has_query_authors: bool,
-    has_activation_source: bool,
+    has_query_authors: bool8,
+    has_activation_source: bool8,
     activation_source_id: u64,
     entry_files: @mutable [u64]
 ) -> SuccessorResolutionOutcome
-    requires event_count <= events.length
-{
+    requires event_count <= events.length {
     match !all_target_kinds_valid(events, event_count, 0u64) {
         true -> SuccessorResolutionOutcome {
                 status: SUCCESSOR_ERR_LOST_SELECTION_SOURCE,
@@ -414,7 +405,7 @@ public machine plan_successor_provider_selections(
                                                 entry_file_count: 0u64
                                             },
                                         false -> {
-                                            let fits: bool = check_distinct_capacity(
+                                            let fits: bool8 = check_distinct_capacity(
                                                 events,
                                                 event_count,
                                                 0u64,
@@ -460,10 +451,9 @@ public machine plan_successor_provider_selections(
         rows: @[SuccessorSelectionEvent],
         count: u64,
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires count <= rows.length && idx <= count
-        terminates by count - idx
-    {
+        terminates by count - idx {
         match idx < count {
             false -> true,
             true -> {
@@ -484,12 +474,11 @@ public machine plan_successor_provider_selections(
     ) -> u64
         requires count <= rows.length && idx <= count && acc <= idx
         ensures result <= count
-        terminates by count - idx
-    {
+        terminates by count - idx {
         match idx < count {
             true -> {
                 let ev: SuccessorSelectionEvent = rows[idx];
-                let keep: bool = !ev.has_target || ev.target_kind == TARGET_INTERPRETER;
+                let keep: bool8 = !ev.has_target || ev.target_kind == TARGET_INTERPRETER;
                 let next_acc: u64 = match keep {
                     true -> acc + 1u64,
                     false -> acc
@@ -506,20 +495,19 @@ public machine plan_successor_provider_selections(
         idx: u64
     ) -> u8
         requires count <= rows.length && idx <= count
-        terminates by count - idx
-    {
+        terminates by count - idx {
         match idx < count {
             false -> SUCCESSOR_OK,
             true -> {
                 let ev: SuccessorSelectionEvent = rows[idx];
-                let keep: bool = !ev.has_target || ev.target_kind == TARGET_INTERPRETER;
+                let keep: bool8 = !ev.has_target || ev.target_kind == TARGET_INTERPRETER;
                 match !keep {
                     true -> validate_active_events(rows, count, idx + 1u64),
                     false ->
                         match ev.operand_count > 0u64 && !ev.all_operands_have_author {
                             true -> SUCCESSOR_ERR_LOST_OPERAND_AUTHOR,
                             false -> {
-                                let spans_ok: bool = ev.has_request_rejoin && (!ev.has_selecting_machine || ev.has_selecting_rejoin) && (!ev.has_static_environment
+                                let spans_ok: bool8 = ev.has_request_rejoin && (!ev.has_selecting_machine || ev.has_selecting_rejoin) && (!ev.has_static_environment
                                     || ev.all_env_spans_rejoin);
                                 match !spans_ok {
                                     true -> SUCCESSOR_ERR_LOST_SELECTION_SOURCE,
@@ -537,15 +525,14 @@ public machine plan_successor_provider_selections(
         limit: u64,
         idx: u64,
         source_id: u64
-    ) -> bool
+    ) -> bool8
         requires limit <= rows.length && idx <= limit
-        terminates by limit - idx
-    {
+        terminates by limit - idx {
         match idx < limit {
             false -> false,
             true -> {
                 let ev: SuccessorSelectionEvent = rows[idx];
-                let keep: bool = !ev.has_target || ev.target_kind == TARGET_INTERPRETER;
+                let keep: bool8 = !ev.has_target || ev.target_kind == TARGET_INTERPRETER;
                 match keep && (ev.rejoined_request_source_id == source_id || (ev.has_selecting_machine && ev.rejoined_selecting_source_id == source_id)) {
                     true -> true,
                     false -> seen_in_prior_events(rows, limit, idx + 1u64, source_id)
@@ -558,23 +545,22 @@ public machine plan_successor_provider_selections(
         rows: @[SuccessorSelectionEvent],
         count: u64,
         idx: u64,
-        has_act: bool,
+        has_act: bool8,
         act_id: u64,
         used: u64,
         cap: u64
-    ) -> bool
+    ) -> bool8
         requires count <= rows.length && idx <= count && used <= cap
-        terminates by count - idx
-    {
+        terminates by count - idx {
         match idx < count {
             false -> true,
             true -> {
                 let ev: SuccessorSelectionEvent = rows[idx];
-                let keep: bool = !ev.has_target || ev.target_kind == TARGET_INTERPRETER;
+                let keep: bool8 = !ev.has_target || ev.target_kind == TARGET_INTERPRETER;
                 match !keep {
                     true -> check_distinct_capacity(rows, count, idx + 1u64, has_act, act_id, used, cap),
                     false -> {
-                        let req_seen: bool = (has_act && act_id == ev.rejoined_request_source_id) || seen_in_prior_events(
+                        let req_seen: bool8 = (has_act && act_id == ev.rejoined_request_source_id) || seen_in_prior_events(
                             rows,
                             idx,
                             0u64,
@@ -584,7 +570,7 @@ public machine plan_successor_provider_selections(
                             true -> 0u64,
                             false -> 1u64
                         };
-                        let sel_seen: bool = !ev.has_selecting_machine || ev.rejoined_selecting_source_id == ev.rejoined_request_source_id || (has_act
+                        let sel_seen: bool8 = !ev.has_selecting_machine || ev.rejoined_selecting_source_id == ev.rejoined_request_source_id || (has_act
                             && act_id == ev.rejoined_selecting_source_id) || seen_in_prior_events(rows, idx, 0u64, ev.rejoined_selecting_source_id);
                         let sel_inc: u64 = match sel_seen {
                             true -> 0u64,
@@ -610,13 +596,12 @@ public machine plan_successor_provider_selections(
     ) -> u64
         requires count <= rows.length && idx <= count && entry_count <= out_entries.length
         ensures result <= out_entries.length
-        terminates by count - idx
-    {
+        terminates by count - idx {
         match idx < count {
             false -> entry_count,
             true -> {
                 let ev: SuccessorSelectionEvent = rows[idx];
-                let keep: bool = !ev.has_target || ev.target_kind == TARGET_INTERPRETER;
+                let keep: bool8 = !ev.has_target || ev.target_kind == TARGET_INTERPRETER;
                 match !keep {
                     true -> write_entry_files(rows, count, idx + 1u64, out_entries, entry_count),
                     false -> {
@@ -649,12 +634,12 @@ public data AssembledPlanningStageSummary [copy] {
     root_path_hash: u64;
     catalogue_base_count: u64;
     admitted_source_count: u64;
-    artifact_only: bool;
-    has_build_source: bool;
-    is_default_build_source: bool;
-    has_interpreter_providers: bool;
-    side_table_admission_allowed: bool;
-    has_original_inputs: bool;
+    artifact_only: bool8;
+    has_build_source: bool8;
+    is_default_build_source: bool8;
+    has_interpreter_providers: bool8;
+    side_table_admission_allowed: bool8;
+    has_original_inputs: bool8;
     original_inputs_digest: u64;
 }
 
@@ -665,24 +650,23 @@ public data AssembleStageOutcome [copy] {
 
 public data FinishedStageOutcome [copy] {
     status: u8;
-    used_side_table_fast_path: bool;
+    used_side_table_fast_path: bool8;
     catalogue_base_count: u64;
     admitted_source_count: u64;
-    artifact_only: bool;
+    artifact_only: bool8;
     original_inputs_digest: u64;
 }
 
 public data IsolatedHandoffOpenOutcome [copy] {
     status: u8;
-    handoff_only: bool;
-    isolated_catalogue: bool;
+    handoff_only: bool8;
+    isolated_catalogue: bool8;
     forked_base_count: u64;
 }
 
 machine empty_assembled_planning_stage(
 ) -> AssembledPlanningStageSummary
-    reaches none
-{
+    reaches none {
     AssembledPlanningStageSummary {
         root_path_hash: 0u64,
         catalogue_base_count: 0u64,
@@ -704,17 +688,16 @@ public machine assemble_planning_stage_in_project(
     root_path_hash: u64,
     shared_catalogue_count: u64,
     newly_admitted_sources: u64,
-    assembly_ok: bool,
-    artifact_only: bool,
-    has_build_source: bool,
-    is_default_build_source: bool,
-    has_interpreter_providers: bool,
-    side_table_admission_allowed: bool,
-    has_original_inputs: bool,
+    assembly_ok: bool8,
+    artifact_only: bool8,
+    has_build_source: bool8,
+    is_default_build_source: bool8,
+    has_interpreter_providers: bool8,
+    side_table_admission_allowed: bool8,
+    has_original_inputs: bool8,
     original_inputs_digest: u64
 ) -> AssembleStageOutcome
-    reaches none
-{
+    reaches none {
     match !assembly_ok || newly_admitted_sources > 18446744073709551615u64 - shared_catalogue_count {
         true -> AssembleStageOutcome {
                 status: PREPARE_STAGE_ERR_ASSEMBLY_FAILED,
@@ -748,10 +731,9 @@ public machine assemble_planning_stage_in_project(
 // providers and side-table admission is authorized.
 public machine finish_assembled_planning_stage(
     stage: AssembledPlanningStageSummary,
-    finish_ok: bool
+    finish_ok: bool8
 ) -> FinishedStageOutcome
-    reaches none
-{
+    reaches none {
     match stage.admitted_source_count < stage.catalogue_base_count {
         true ->
             FinishedStageOutcome {
@@ -774,7 +756,7 @@ public machine finish_assembled_planning_stage(
                         original_inputs_digest: 0u64
                     },
                 false -> {
-                    let use_side_table: bool = stage.has_build_source && !stage.has_interpreter_providers && stage.side_table_admission_allowed;
+                    let use_side_table: bool8 = stage.has_build_source && !stage.has_interpreter_providers && stage.side_table_admission_allowed;
                     FinishedStageOutcome {
                         status: PREPARE_STAGE_OK,
                         used_side_table_fast_path: use_side_table,
@@ -794,18 +776,17 @@ public machine prepare_planning_stage_in_project(
     root_path_hash: u64,
     shared_catalogue_count: u64,
     newly_admitted_sources: u64,
-    assembly_ok: bool,
-    finish_ok: bool,
-    artifact_only: bool,
-    has_build_source: bool,
-    is_default_build_source: bool,
-    has_interpreter_providers: bool,
-    side_table_admission_allowed: bool,
-    has_original_inputs: bool,
+    assembly_ok: bool8,
+    finish_ok: bool8,
+    artifact_only: bool8,
+    has_build_source: bool8,
+    is_default_build_source: bool8,
+    has_interpreter_providers: bool8,
+    side_table_admission_allowed: bool8,
+    has_original_inputs: bool8,
     original_inputs_digest: u64
 ) -> FinishedStageOutcome
-    reaches none
-{
+    reaches none {
     let assembled: AssembleStageOutcome = assemble_planning_stage_in_project(
         root_path_hash,
         shared_catalogue_count,
@@ -838,11 +819,10 @@ public machine prepare_planning_stage_in_project(
 // pending product so sibling dependency handoffs open concurrently.
 public machine open_pending_for_handoff_isolated_stage(
     shared_catalogue_count: u64,
-    fork_catalogue_ok: bool,
-    open_scoped_ok: bool
+    fork_catalogue_ok: bool8,
+    open_scoped_ok: bool8
 ) -> IsolatedHandoffOpenOutcome
-    reaches none
-{
+    reaches none {
     match !fork_catalogue_ok {
         true ->
             IsolatedHandoffOpenOutcome {

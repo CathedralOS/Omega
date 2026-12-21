@@ -22,7 +22,7 @@ public trait CompilerFacadeTests {
 }
 
 machine require_true(
-    condition: bool
+    condition: bool8
 )
     crashes? Trap
     ensures condition {
@@ -971,7 +971,7 @@ public machine test_facade_psi_synchronization_and_calling_policy_wiring()
 
     // 2. admit_facade_published_calling_policy: declared clean root admitted, host-trust / blocking callee refused
     let declared_policies: [|psi_sync|::DeclaredPolicyRow; 1] = [|psi_sync|::DeclaredPolicyRow { machine_id: 1u64, policy_declaration_ok: true }];
-    mutable seen_scratch: [bool; 4] = [false, false, false, false];
+    mutable seen_scratch: [bool8; 4] = [false, false, false, false];
     mutable queue_scratch: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
 
     let policy_admitted: |facade|::FacadeSyncAdmissionResult = |facade|::admit_facade_published_calling_policy(
@@ -1326,7 +1326,7 @@ machine build_constant_add_psiart_v4(
 }
 
 machine evaluate_sample_runtime_consent(
-    has_product_package: bool
+    has_product_package: bool8
 ) -> |facade|::RuntimeConsentDecision {
     // Pool: "ProcessExit" (0..11), "exit_process" (11..23)
     let text_pool: [u8; 23] = "ProcessExitexit_process";

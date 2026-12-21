@@ -23,7 +23,7 @@ public machine readable_contents(
     root_access: u64,
     steps: @[|r|::PathStep],
     step_count: u64
-) -> bool {
+) -> bool8 {
     |r|::readable_contents(root_access, steps, step_count)
 }
 

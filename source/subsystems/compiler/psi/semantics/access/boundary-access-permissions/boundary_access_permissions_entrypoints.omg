@@ -8,7 +8,7 @@ use operation_permission_checks.omg as opc;
 
 public machine boundary_access_non_address_scalar(
     scalar_kind: u64
-) -> bool {
+) -> bool8 {
     |bar|::non_address_scalar(scalar_kind)
 }
 
@@ -16,24 +16,24 @@ public machine boundary_access_inline_data_with_scratch(
     declarations: @[|bar|::InlineTypeDecl],
     root: u64,
     scheduled: @mutable [u64]
-) -> bool {
+) -> bool8 {
     |bar|::inline_data_with_scratch(declarations, root, scheduled)
 }
 
 public machine boundary_access_inline_view_elements_admitted_with_scratch(
     declarations: @[|bar|::InlineTypeDecl],
-    is_element_view: bool,
-    view_has_declared_access: bool,
-    descriptor_value_access_known: bool,
+    is_element_view: bool8,
+    view_has_declared_access: bool8,
+    descriptor_value_access_known: bool8,
     descriptor_value_access: u64,
     formal_access: u64,
     formal_multiplicity: u64,
     element_type_id: u64,
-    element_shared_mutation_is_none: bool,
-    has_query: bool,
+    element_shared_mutation_is_none: bool8,
+    has_query: bool8,
     target_access: u64,
     scheduled: @mutable [u64]
-) -> bool {
+) -> bool8 {
     |bar|::inline_view_elements_admitted_with_scratch(
         declarations,
         is_element_view,
@@ -53,7 +53,7 @@ public machine boundary_access_inline_view_elements_admitted_with_scratch(
 public machine boundary_access_sorted_u64_contains(
     xs: @[u64],
     target: u64
-) -> bool
+) -> bool8
     reaches none {
     |iet|::sorted_u64_contains(xs, target)
 }
@@ -62,7 +62,7 @@ public machine boundary_access_exposed_contains_slice(
     positions: @[u64],
     len: u64,
     pos_id: u64
-) -> bool
+) -> bool8
     reaches none {
     |iet|::exposed_contains_slice(positions, len, pos_id)
 }
@@ -80,7 +80,7 @@ public machine boundary_access_visit_enter_slice(
     rows: @mutable [|iet|::SubjectVisitRow],
     len: u64,
     subject_id: u64,
-    completed_immediately: bool
+    completed_immediately: bool8
 ) -> |iet|::VisitEnterSliceResult
     reaches none {
     |iet|::visit_enter_slice(rows, len, subject_id, completed_immediately)
@@ -90,7 +90,7 @@ public machine boundary_access_visit_complete_slice(
     rows: @mutable [|iet|::SubjectVisitRow],
     len: u64,
     subject_id: u64
-) -> bool
+) -> bool8
     reaches none {
     |iet|::visit_complete_slice(rows, len, subject_id)
 }
@@ -120,12 +120,12 @@ public machine boundary_access_filter_private_helpers(
 }
 
 public machine boundary_access_is_entry_machine(
-    module_has_entry: bool,
-    is_module_entry: bool,
-    is_callback_application: bool,
+    module_has_entry: bool8,
+    is_module_entry: bool8,
+    is_callback_application: bool8,
     machine_id: u64,
     sorted_private_helpers: @[u64],
     routed_boundary: u64
-) -> bool {
+) -> bool8 {
     |opc|::is_entry_machine(module_has_entry, is_module_entry, is_callback_application, machine_id, sorted_private_helpers, routed_boundary)
 }

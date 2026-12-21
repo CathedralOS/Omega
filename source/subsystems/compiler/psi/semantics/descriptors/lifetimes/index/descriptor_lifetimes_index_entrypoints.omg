@@ -17,8 +17,8 @@ public machine location_covered(
     rows: @[|sir|::LocationKey],
     segments: @[u64],
     target: |sir|::LocationKey,
-    include_descendants: bool
-) -> bool {
+    include_descendants: bool8
+) -> bool8 {
     |sir|::location_covered(rows, segments, target, include_descendants)
 }
 
@@ -27,36 +27,36 @@ public machine should_build_step_index(
     defs_count: u64,
     derivs_count: u64,
     auth_count: u64
-) -> bool {
+) -> bool8 {
     |sir|::should_build_step_index(obs_count, defs_count, derivs_count, auth_count)
 }
 
 public machine borrowed_successor_valid(
     matching_edge_count: u64,
-    binds_descriptor: bool,
+    binds_descriptor: bool8,
     binding_access: u64
-) -> bool {
+) -> bool8 {
     |sir|::borrowed_successor_valid(matching_edge_count, binds_descriptor, binding_access)
 }
 
 public machine is_fresh_definition(
-    birth_is_live: bool,
-    def_contains_descriptor: bool
-) -> bool {
+    birth_is_live: bool8,
+    def_contains_descriptor: bool8
+) -> bool8 {
     |sir|::is_fresh_definition(birth_is_live, def_contains_descriptor)
 }
 
 public machine final_view_reborrow_eligible(
     derivation_count: u64,
     view_reborrow_access: u64,
-    child_matches_result: bool,
-    source_overlaps_result: bool,
-    defs_contains_result: bool,
-    birth_demanded_only_source: bool,
-    previous_escaped: bool,
-    previous_live_at_birth: bool,
-    previous_live_is_empty: bool
-) -> bool {
+    child_matches_result: bool8,
+    source_overlaps_result: bool8,
+    defs_contains_result: bool8,
+    birth_demanded_only_source: bool8,
+    previous_escaped: bool8,
+    previous_live_at_birth: bool8,
+    previous_live_is_empty: bool8
+) -> bool8 {
     |sir|::final_view_reborrow_eligible(
         derivation_count,
         view_reborrow_access,
@@ -93,20 +93,20 @@ public machine type_slot_handle(
 
 public machine type_slot_has_first(
     slot: |sti|::TypeSlot
-) -> bool {
+) -> bool8 {
     |sti|::type_slot_has_first(slot)
 }
 
 public machine type_slot_is_unique(
     slot: |sti|::TypeSlot
-) -> bool {
+) -> bool8 {
     |sti|::type_slot_is_unique(slot)
 }
 
 public machine use_dense_type_table(
     type_count: u64,
     max_id: u64
-) -> bool
+) -> bool8
     requires type_count <= 1000000u64 {
     |sti|::use_dense_type_table(type_count, max_id)
 }
@@ -115,7 +115,7 @@ public machine use_shifted_dense_type_table(
     type_count: u64,
     min_id: u64,
     max_id: u64
-) -> bool
+) -> bool8
     requires type_count <= 1000000u64 {
     |sti|::use_shifted_dense_type_table(type_count, min_id, max_id)
 }
@@ -153,14 +153,14 @@ public machine slot_inventory_cell_index(
 public machine borrow_flag_is_known(
     bits: u64,
     known_bit: u64
-) -> bool {
+) -> bool8 {
     |sti|::borrow_flag_is_known(bits, known_bit)
 }
 
 public machine borrow_flag_value(
     bits: u64,
     value_bit: u64
-) -> bool {
+) -> bool8 {
     |sti|::borrow_flag_value(bits, value_bit)
 }
 
@@ -168,7 +168,7 @@ public machine borrow_flag_record(
     bits: u64,
     known_bit: u64,
     value_bit: u64,
-    value: bool
+    value: bool8
 ) -> u64 {
     |sti|::borrow_flag_record(bits, known_bit, value_bit, value)
 }
@@ -177,13 +177,13 @@ public machine valid_fixed_element_interval(
     start: u64,
     end: u64,
     length: u64
-) -> bool {
+) -> bool8 {
     |sti|::valid_fixed_element_interval(start, end, length)
 }
 
 public machine view_element_descriptor_prefix(
     path: @[|sti|::ViewPathStep],
-    allow_chained_captures: bool
+    allow_chained_captures: bool8
 ) -> |sti|::ViewPrefixResult {
     |sti|::view_element_descriptor_prefix(path, allow_chained_captures)
 }

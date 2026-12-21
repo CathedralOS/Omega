@@ -76,7 +76,7 @@ machine bsearch_comp_name_step(
 machine comp_names_strictly_sorted(
     rows: @[CompNameRow],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= rows.length
     terminates by rows.length - idx {
     transition rows.length <= 1u64 {
@@ -114,7 +114,7 @@ public machine lookup_computation_name(
 machine parts_tags_valid_step(
     parts: @[u8],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= parts.length
     terminates by parts.length - idx {
     transition idx == parts.length {
@@ -131,13 +131,13 @@ machine parts_tags_valid_step(
 machine connective_step(
     parts: @[u8],
     idx: u64,
-    conjunction: bool,
-    requires_complete: bool,
+    conjunction: bool8,
+    requires_complete: bool8,
     deciding: u8,
     unit: u8,
     kept: u64,
-    has_unbound: bool,
-    decided: bool
+    has_unbound: bool8,
+    decided: bool8
 ) -> ConnectiveResult
     requires idx <= parts.length
     terminates by parts.length - idx {
@@ -227,8 +227,8 @@ machine connective_step(
 // Mirrors `connective` folding with empty-parts fast-path and complete-terms vs short-circuit semantics.
 public machine fold_connective(
     parts: @[u8],
-    conjunction: bool,
-    requires_complete: bool
+    conjunction: bool8,
+    requires_complete: bool8
 ) -> ConnectiveResult {
     transition parts.length == 0u64 {
         true -> {
@@ -266,29 +266,29 @@ public machine negate_disjunct_form(
 // Mirrors `equal_observations`: recognizes `(A && B) || (!A && !B)` in either branch or operand order.
 public machine equal_observations_match(
     b0_0_id: u32,
-    b0_0_neg: bool,
+    b0_0_neg: bool8,
     b0_1_id: u32,
-    b0_1_neg: bool,
+    b0_1_neg: bool8,
     b1_0_id: u32,
-    b1_0_neg: bool,
+    b1_0_neg: bool8,
     b1_1_id: u32,
-    b1_1_neg: bool
-) -> bool {
-    let b0_pos_b1_neg: bool = !b0_0_neg && !b0_1_neg && b1_0_neg && b1_1_neg && ((b0_0_id == b1_0_id && b0_1_id == b1_1_id) || (b0_0_id == b1_1_id
+    b1_1_neg: bool8
+) -> bool8 {
+    let b0_pos_b1_neg: bool8 = !b0_0_neg && !b0_1_neg && b1_0_neg && b1_1_neg && ((b0_0_id == b1_0_id && b0_1_id == b1_1_id) || (b0_0_id == b1_1_id
         && b0_1_id == b1_0_id));
-    let b1_pos_b0_neg: bool = !b1_0_neg && !b1_1_neg && b0_0_neg && b0_1_neg && ((b1_0_id == b0_0_id && b1_1_id == b0_1_id) || (b1_0_id == b0_1_id
+    let b1_pos_b0_neg: bool8 = !b1_0_neg && !b1_1_neg && b0_0_neg && b0_1_neg && ((b1_0_id == b0_0_id && b1_1_id == b0_1_id) || (b1_0_id == b0_1_id
         && b1_1_id == b0_0_id));
     b0_pos_b1_neg || b1_pos_b0_neg
 }
 
 // Mirrors `align_parameter_width`: replaces parameterized integer width when resolved carrier matches sign.
 public machine align_parameter_width(
-    declared_is_param: bool,
-    declared_signed: bool,
+    declared_is_param: bool8,
+    declared_signed: bool8,
     declared_bits: u16,
-    resolved_is_int: bool,
-    resolved_signed: bool,
-    resolved_has_width: bool,
+    resolved_is_int: bool8,
+    resolved_signed: bool8,
+    resolved_has_width: bool8,
     resolved_bits: u16
 ) -> u16 {
     transition declared_is_param && resolved_is_int && resolved_signed == declared_signed && resolved_has_width {

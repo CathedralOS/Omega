@@ -18,7 +18,7 @@ public trait InterpreterMemoryReferencesTests {
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition (cond) {
@@ -463,7 +463,7 @@ machine populate_placed_transfer_fixture(
 
 machine fill_capture_slice_fixtures_loop(
     quals: @mutable [|cap|::PathQualificationRow],
-    matches: @mutable [bool],
+    matches: @mutable [bool8],
     domains: @mutable [|cap|::StructuralDomainRecord],
     frontier: @mutable [|cap|::FrontierEntryRecord],
     claims: @mutable [|cap|::LiveClaimRecord],
@@ -524,7 +524,7 @@ machine fill_capture_slice_fixtures_loop(
 
 machine fill_path_12_loop(
     path: @mutable [|cap|::PathSegmentEntry],
-    elem_flags: @mutable [bool],
+    elem_flags: @mutable [bool8],
     idx: u64
 )
     requires path.length == 12u64 && elem_flags.length == 12u64 && idx <= 12u64
@@ -619,7 +619,7 @@ public machine test_capture_placed_and_projection_unbounded_slices_24()
     crashes? Trap {
     // 1. capture.omg: 24 qualifications/domains/frontier/claims + 12-segment paths (> 4/8 caps)
     mutable quals: [|cap|::PathQualificationRow; 24];
-    mutable matches: [bool; 24];
+    mutable matches: [bool8; 24];
     mutable domains: [|cap|::StructuralDomainRecord; 24];
     mutable frontier: [|cap|::FrontierEntryRecord; 24];
     mutable claims: [|cap|::LiveClaimRecord; 24];
@@ -631,7 +631,7 @@ public machine test_capture_placed_and_projection_unbounded_slices_24()
     assert_true(|mrefe|::mref_domain_is_observable_for_shared_borrow_slice(@domains[..], 24u64, 22u64));
 
     mutable path12: [|cap|::PathSegmentEntry; 12];
-    mutable elem_flags12: [bool; 12];
+    mutable elem_flags12: [bool8; 12];
     fill_path_12_loop(@mutable path12[..], @mutable elem_flags12[..], 0u64);
     let access_ok: |cap|::CarrierAccessResult = |mrefe|::mref_storage_carrier_access_slice(
         221u64,

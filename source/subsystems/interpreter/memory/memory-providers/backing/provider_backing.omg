@@ -4,16 +4,16 @@
 public data BackingHeader [copy] {
     allocation_id: u64;
     byte_length: u64;
-    retired: bool;
+    retired: bool8;
 }
 
 public data BackingSliceReadResult [copy] {
-    ok: bool;
+    ok: bool8;
     count: u64;
 }
 
 public data BackingHeaderResult [copy] {
-    ok: bool;
+    ok: bool8;
     header: BackingHeader;
 }
 
@@ -31,7 +31,7 @@ public machine new_backing_header(
 public machine same_backing_header_allocation(
     left_header: BackingHeader,
     right_header: BackingHeader
-) -> bool {
+) -> bool8 {
     left_header.allocation_id == right_header.allocation_id
 }
 

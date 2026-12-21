@@ -28,7 +28,7 @@ public machine with_custody_bufs<const Test: CustodyTestFn>()
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     ensures cond
     crashes? Trap {
@@ -43,14 +43,14 @@ machine assert_true(
 machine digest_eq(
     a: [u8; 32],
     b: [u8; 32]
-) -> bool {
+) -> bool8 {
     cmp(a, b, 0u64)
 
     machine cmp(
         a: [u8; 32],
         b: [u8; 32],
         i: u64
-    ) -> bool
+    ) -> bool8
         requires i <= 32u64
         terminates by 32u64 - i {
         transition i < 32u64 {
@@ -67,7 +67,7 @@ machine digest_eq(
 machine bytes_eq(
     a: @[u8],
     b: @[u8]
-) -> bool {
+) -> bool8 {
     match a.length == b.length {
         true -> cmp(a, b, 0u64),
         _ -> false
@@ -77,7 +77,7 @@ machine bytes_eq(
         a: @[u8],
         b: @[u8],
         i: u64
-    ) -> bool
+    ) -> bool8
         requires i <= a.length && a.length == b.length
         terminates by a.length - i {
         transition i < a.length {

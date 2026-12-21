@@ -60,16 +60,16 @@ public data StoragePathSegment [copy] {
 
 public data PrimitiveStorePlan [copy] {
     root_place: u64;
-    has_restriction: bool;
+    has_restriction: bool8;
     restriction_type_id: u64;
-    validates_utf8: bool;
+    validates_utf8: bool8;
 }
 
 public data ScalarFieldProjectionSplit [copy] {
-    valid: bool;
+    valid: bool8;
     carrier_prefix_length: u64;
     field_id: u64;
-    has_case_segment: bool;
+    has_case_segment: bool8;
     case_id: u64;
 }
 
@@ -81,7 +81,7 @@ public data PrimitiveStorageEndpointRecord [copy] {
     field_id: u64;
     element_index: u64;
     projection_id: u64;
-    has_original_array: bool;
+    has_original_array: bool8;
     original_array_place: u64;
     original_array_length: u64;
     view_window_offset: u64;
@@ -90,7 +90,7 @@ public data PrimitiveStorageEndpointRecord [copy] {
 }
 
 public data PrimitiveStorageEncoding [copy] {
-    has_encoding: bool;
+    has_encoding: bool8;
     view_scalar_type: u8;
     stored_scalar_type: u8;
 }
@@ -98,14 +98,14 @@ public data PrimitiveStorageEncoding [copy] {
 public data PrimitiveStorageFragment [copy] {
     endpoint: PrimitiveStorageEndpointRecord;
     stored_scalar_type: u8;
-    addressable_cell: bool;
+    addressable_cell: bool8;
     source_bit_offset: u8;
     destination_bit_offset: u8;
     bit_length: u8;
 }
 
 public data ContiguousEndpointOutcome [copy] {
-    valid: bool;
+    valid: bool8;
     endpoint: PrimitiveStorageEndpointRecord;
 }
 
@@ -119,7 +119,7 @@ public data PrimitiveStorage [copy] {
     encoding: PrimitiveStorageEncoding;
     logical_scalar_type: u8;
     stored_scalar_type: u8;
-    guest_mutable: bool;
+    guest_mutable: bool8;
 }
 
 public data ScalarConvertOutcome [copy] {
@@ -131,7 +131,7 @@ public data PrimitiveStorageWriteEntry [copy] {
     endpoint: PrimitiveStorageEndpointRecord;
     stored_scalar_type: u8;
     raw_bits: u64;
-    active: bool;
+    active: bool8;
 }
 
 public data PrimitiveStorageWrites [copy] {
@@ -148,7 +148,7 @@ public data PrimitiveStorageCell [copy] {
     element_index: u64;
     scalar_type: u8;
     raw_bits: u64;
-    active: bool;
+    active: bool8;
 }
 
 public data PrimitiveStorageCells [copy] {
@@ -160,7 +160,7 @@ public data PrimitiveLocalDeclaration [copy] {
     operation_kind: u8;
     place_id: u64;
     scalar_type: u8;
-    is_unrestricted: bool;
+    is_unrestricted: bool8;
     qualification_count: u64;
     claim_count: u64;
 }
@@ -208,7 +208,7 @@ public machine reference_storage_byte_width(
 public machine scalar_raw_bits_valid(
     scalar_type: u8,
     raw_bits: u64
-) -> bool {
+) -> bool8 {
     match scalar_type {
         0u8 -> raw_bits <= 1u64,
         1u8 -> raw_bits <= 255u64,
@@ -227,12 +227,12 @@ public machine scalar_raw_bits_valid(
 // `AsciiOnly` is not already covering it.
 public machine build_primitive_store_plan(
     root_place: u64,
-    has_restriction: bool,
+    has_restriction: bool8,
     restriction_type_id: u64,
     predicate_flags: u64
 ) -> PrimitiveStorePlan {
-    let requires_utf8: bool = (predicate_flags & PREDICATE_FLAG_VALID_UTF8) != 0u64;
-    let requires_ascii: bool = (predicate_flags & PREDICATE_FLAG_ASCII_ONLY) != 0u64;
+    let requires_utf8: bool8 = (predicate_flags & PREDICATE_FLAG_VALID_UTF8) != 0u64;
+    let requires_ascii: bool8 = (predicate_flags & PREDICATE_FLAG_ASCII_ONLY) != 0u64;
     PrimitiveStorePlan {
         root_place: root_place,
         has_restriction: has_restriction,
@@ -335,7 +335,7 @@ public machine empty_storage_encoding(
 public machine endpoints_match(
     left_endpoint: PrimitiveStorageEndpointRecord,
     right_endpoint: PrimitiveStorageEndpointRecord
-) -> bool {
+) -> bool8 {
     left_endpoint.endpoint_kind == right_endpoint.endpoint_kind && left_endpoint.home_kind == right_endpoint.home_kind && left_endpoint.home_id == right_endpoint.home_id
         && left_endpoint.place_id == right_endpoint.place_id && left_endpoint.field_id == right_endpoint.field_id && left_endpoint.element_index == right_endpoint.element_index
 }
@@ -345,7 +345,7 @@ public machine fragment_contiguous_address_endpoint(
     fragment: @PrimitiveStorageFragment
 ) -> ContiguousEndpointOutcome {
     let expected_bits: u8 = scalar_bit_width(fragment.stored_scalar_type);
-    let is_contiguous: bool = fragment.addressable_cell && fragment.source_bit_offset == 0u8 && fragment.destination_bit_offset == 0u8 && expected_bits > 0u8
+    let is_contiguous: bool8 = fragment.addressable_cell && fragment.source_bit_offset == 0u8 && fragment.destination_bit_offset == 0u8 && expected_bits > 0u8
         && fragment.bit_length == expected_bits;
     match is_contiguous {
         true -> ContiguousEndpointOutcome { valid: true, endpoint: fragment.endpoint },
@@ -416,7 +416,7 @@ public machine original_scalar_storage_endpoint(
 public machine primitive_storage_canonical(
     endpoint: PrimitiveStorageEndpointRecord,
     scalar_type: u8,
-    guest_mutable: bool
+    guest_mutable: bool8
 ) -> PrimitiveStorage {
     PrimitiveStorage {
         endpoint: endpoint,
@@ -491,7 +491,7 @@ public machine primitive_storage_encoding_source_value(
 public machine scalar_view_compatible(
     view: u8,
     logical: u8
-) -> bool {
+) -> bool8 {
     let width: u8 = scalar_bit_width(view);
     let logical_width: u8 = scalar_bit_width(logical);
     width != 0u8 && (width == logical_width || (width < logical_width && view != SCALAR_TYPE_BOOL && (view < SCALAR_TYPE_I8 || logical >= SCALAR_TYPE_I8)))
@@ -588,7 +588,7 @@ machine find_cell_slot_slice_loop(
         true -> cell_count,
         false -> {
             let cell: PrimitiveStorageCell = cells[scan_index];
-            let matches_cell: bool = cell.active && cell.endpoint_kind == endpoint.endpoint_kind && cell.home_kind == endpoint.home_kind && cell.home_id == endpoint.home_id
+            let matches_cell: bool8 = cell.active && cell.endpoint_kind == endpoint.endpoint_kind && cell.home_kind == endpoint.home_kind && cell.home_id == endpoint.home_id
                 && cell.place_id == endpoint.place_id && cell.field_id == endpoint.field_id && cell.element_index == endpoint.element_index;
             match matches_cell {
                 true -> scan_index,
@@ -677,7 +677,7 @@ public machine primitive_storage_cells_get(
 
 machine endpoint_is_read_only(
     endpoint_kind: u8
-) -> bool {
+) -> bool8 {
     endpoint_kind == ENDPOINT_REPRESENTATION_BYTE || endpoint_kind == ENDPOINT_VIEW_BYTE || endpoint_kind == ENDPOINT_CASE_TAG_BYTE
 }
 
@@ -704,13 +704,13 @@ public machine primitive_storage_writes_stage_slice(
                     match encoded.status != STORAGE_OK {
                         true -> SliceCountStatus { status: encoded.status, count: write_count },
                         false -> {
-                            let needs_guest_check: bool = storage.endpoint.home_kind == HOME_GUEST_STORAGE && (storage.endpoint.endpoint_kind == ENDPOINT_SCALAR
+                            let needs_guest_check: bool8 = storage.endpoint.home_kind == HOME_GUEST_STORAGE && (storage.endpoint.endpoint_kind == ENDPOINT_SCALAR
                                 || storage.endpoint.endpoint_kind == ENDPOINT_SCALAR_FIELD);
                             match needs_guest_check && !storage.guest_mutable {
                                 true -> SliceCountStatus { status: STORAGE_ERROR_GUEST_IMMUTABLE, count: write_count },
                                 false -> {
-                                    let is_array_element: bool = storage.endpoint.endpoint_kind == ENDPOINT_ARRAY_ELEMENT || storage.endpoint.endpoint_kind == ENDPOINT_OWNED_ARRAY_ELEMENT;
-                                    let array_invalid: bool = is_array_element && (storage.endpoint.element_index >= array_length || (storage.endpoint.endpoint_kind == ENDPOINT_ARRAY_ELEMENT
+                                    let is_array_element: bool8 = storage.endpoint.endpoint_kind == ENDPOINT_ARRAY_ELEMENT || storage.endpoint.endpoint_kind == ENDPOINT_OWNED_ARRAY_ELEMENT;
+                                    let array_invalid: bool8 = is_array_element && (storage.endpoint.element_index >= array_length || (storage.endpoint.endpoint_kind == ENDPOINT_ARRAY_ELEMENT
                                         && encoded.raw_bits > 255u64));
                                     match array_invalid {
                                         true -> SliceCountStatus {
@@ -810,7 +810,7 @@ machine earlier_active_write_matches_endpoint_loop(
     endpoint: PrimitiveStorageEndpointRecord,
     scan_index: u64,
     limit_index: u64
-) -> bool
+) -> bool8
     requires limit_index <= writes.length
     requires scan_index <= limit_index
     terminates by limit_index - scan_index {
@@ -834,7 +834,7 @@ machine staged_writes_fit_in_cells_slice_loop(
     entry_index: u64,
     needed_new_cells: u64,
     free_slots: u64
-) -> bool
+) -> bool8
     requires write_count <= writes.length
     requires cell_count <= cells.length
     requires entry_index <= write_count
@@ -922,7 +922,7 @@ public machine primitive_local_type_matches(
     declaration: PrimitiveLocalDeclaration,
     target_place: u64,
     expected_scalar_type: u8
-) -> bool {
+) -> bool8 {
     declaration.operation_kind == PRIMITIVE_OP_ESTABLISH_LOCAL && declaration.place_id == target_place && declaration.scalar_type == expected_scalar_type
         && declaration.is_unrestricted && declaration.qualification_count == 0u64 && declaration.claim_count == 0u64
 }

@@ -30,7 +30,7 @@ public data SegmentScanOutcome [copy] {
     single_index: u32;
     single_offset: u64;
     touched_small_mask: u64;
-    touched_large_flag: bool;
+    touched_large_flag: bool8;
     singleton_split_mask: u64;
 }
 
@@ -254,7 +254,7 @@ public machine split_singletons(
         transition class_index < existing_count {
             true -> {
                 let class_mask: u64 = classes[class_index];
-                let has_multiple: bool = class_mask != 0u64 && (class_mask & (class_mask - 1u64)) != 0u64;
+                let has_multiple: bool8 = class_mask != 0u64 && (class_mask & (class_mask - 1u64)) != 0u64;
                 let singletons_in_class: u64 = class_mask & singleton_mask;
                 match has_multiple && singletons_in_class != 0u64 {
                     false -> walk_classes(classes, existing_count, current_count, singleton_mask, class_index + 1u64),
@@ -390,8 +390,8 @@ public machine classify_segment_scan(
         single_index: u32,
         single_offset: u64,
         touched_small_mask: u64,
-        touched_large_flag: bool,
-        has_range: bool
+        touched_large_flag: bool8,
+        has_range: bool8
     ) -> SegmentScanOutcome
         requires segment_kinds.length == segment_starts.length && segment_kinds.length == segment_ends.length
         requires segment_index <= segment_kinds.length && index_count <= 2u64

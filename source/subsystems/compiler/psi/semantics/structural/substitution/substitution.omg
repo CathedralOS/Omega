@@ -23,13 +23,13 @@ public data SortedArgBinding [copy] {
 }
 
 public data RebaseResult [copy] {
-    ok: bool;
+    ok: bool8;
     len: u64;
 }
 
 public data BoundFrame [copy] {
     node_idx: u64;
-    bind: bool;
+    bind: bool8;
     depth: u64;
 }
 
@@ -93,7 +93,7 @@ machine check_bound_loop(
     sp: u64,
     remaining: u64,
     max_depth: u64
-) -> bool
+) -> bool8
     requires sp <= stack.length
     terminates by remaining {
     transition sp == 0u64 {
@@ -227,7 +227,7 @@ public machine check_bound_scalar_limits_with_scratch(
     max_depth: u64,
     max_nodes: u64,
     stack: @mutable [BoundFrame]
-) -> bool {
+) -> bool8 {
     transition root_idx < nodes.length {
         false -> false,
         true -> {
@@ -255,7 +255,7 @@ public machine check_bound_scalar_limits(
     args: @[SortedArgBinding],
     max_depth: u64,
     max_nodes: u64
-) -> bool {
+) -> bool8 {
     mutable stack: [BoundFrame; 65];
     check_bound_scalar_limits_with_scratch(nodes, root_idx, args, max_depth, max_nodes, @mutable stack[..])
 }
@@ -320,8 +320,8 @@ public machine rebase_place_path(
 // Mirrors `IntegerMathTerm::MathValue` replacement type check.
 public machine can_embed_math_replacement(
     source_type: u32,
-    replacement_is_int: bool,
+    replacement_is_int: bool8,
     replacement_type: u32
-) -> bool {
+) -> bool8 {
     replacement_is_int && replacement_type == source_type
 }

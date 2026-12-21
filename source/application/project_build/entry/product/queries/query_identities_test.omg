@@ -25,7 +25,7 @@ public trait QueryIdentityTests {
 }
 
 machine check(
-    ok: bool
+    ok: bool8
 )
     ensures ok
     crashes? Trap {
@@ -41,7 +41,7 @@ machine equal(
     buffer: @[u8],
     part: |records|::ByteSpan,
     expected: @[u8]
-) -> bool {
+) -> bool8 {
     part.start <= buffer.length && part.len <= buffer.length - part.start && |bytes|::bytes_equal(@buffer[part.start..part.start + part.len], expected)
 }
 

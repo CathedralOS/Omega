@@ -6,7 +6,7 @@ public trait EqualityTransportTests {
 }
 
 machine require_true(
-    ok: bool
+    ok: bool8
 )
     crashes? Trap
     ensures ok {
@@ -335,7 +335,7 @@ public machine test_closed_equations_csr_worklist_and_transitivity_window()
     let waiting_offsets: [u64; 6] = [0u64, 2u64, 3u64, 4u64, 4u64, 4u64];
     let waiting_equations: [u64; 4] = [1u64, 2u64, 2u64, 3u64];
     mutable remaining_deps: [u64; 5] = [0u64, 1u64, 2u64, 1u64, 1u64];
-    mutable is_closed: [bool; 5];
+    mutable is_closed: [bool8; 5];
     mutable queue_out: [u64; 5];
     let closed_count: u64 = |et|::propagate_closed_equations_csr(
         5u64,
@@ -461,8 +461,8 @@ machine build_left_sigma_chain(
 }
 
 machine dirty_bool_loop(
-    arr: @mutable [bool],
-    val: bool,
+    arr: @mutable [bool8],
+    val: bool8,
     idx: u64
 )
     requires idx <= arr.length
@@ -507,7 +507,7 @@ public machine test_equality_transport_unbounded_slices()
     let deep_case: u32 = build_left_case_two_chain(@mutable h, @mutable terms[..], target_atom, h.two_zero, h.two_one, 40u32);
     let empty_ctx: [|et|::CtxEntry; 1] = [|et|::CtxEntry { ty: 0u32, ev: 0u32 }];
     mutable split_stack: [u32; 128];
-    mutable visited: [bool; 1024];
+    mutable visited: [bool8; 1024];
     dirty_bool_loop(@mutable visited[..], true, 0u64);
 
     let split_ok: |et|::PickSplitResult = |et|::pick_two_split_atom_slice(
@@ -699,7 +699,7 @@ public machine test_equality_transport_unbounded_slices()
 
     mutable sat_ctx: [|et|::CtxEntry; 128];
     mutable sat_queue: [|et|::CtxEntry; 128];
-    mutable sat_unpacked: [bool; 1024];
+    mutable sat_unpacked: [bool8; 1024];
     dirty_bool_loop(@mutable sat_unpacked[..], true, 0u64);
 
     let sat_ok: |et|::SaturateOutcome = |et|::saturate_ctx_slice(

@@ -12,7 +12,7 @@ const INTEGER_TERNARY: u8 = 156;
 
 public machine is_packed_operation(
     tag: u8
-) -> bool {
+) -> bool8 {
     tag == INTEGER_UNARY || tag == INTEGER_BINARY || tag == INTEGER_TERNARY || tag == FLOAT_UNARY || tag == FLOAT_BINARY || tag == FLOAT_TERNARY
 }
 

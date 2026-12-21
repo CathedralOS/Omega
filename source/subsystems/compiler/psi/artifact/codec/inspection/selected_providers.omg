@@ -26,20 +26,20 @@ use {psi_declaration_encoding}/wire.omg as encoding;
 // A synchronous entry and each of its leaf requirements must have one
 // provider across all targets, even when lowering for a single target.
 data SynchronousChoice [copy] {
-    required: bool;
-    covered: bool;
+    required: bool8;
+    covered: bool8;
     provider: u32;
     declaration: u32;
 }
 
 data Surface {
     synchronous: [SynchronousChoice; 512];
-    needs_agreement: bool;
+    needs_agreement: bool8;
     names: [|wire|::ByteSpan; 256];
     methods: [|logical|::CandidateRow; 512];
     package_offset: u64;
     package_key: u32;
-    has_method: bool;
+    has_method: bool8;
 }
 
 // Only fused, checked providers can close calls in this reader. Independent
@@ -52,7 +52,7 @@ public machine install(
     counts: @|catalog|::ModuleSectionCounts,
     tables: @|catalog|::ModuleCatalogTables,
     bodies: @mutable [|scope|::ProviderBody]
-) -> bool {
+) -> bool8 {
     let empty_externals: [u64; 0] = [];
     install_with_externals(bytes, target, names, counts, tables, @empty_externals[..], bodies)
 }
@@ -65,7 +65,7 @@ public machine install_with_externals(
     tables: @|catalog|::ModuleCatalogTables,
     external_boundaries: @[u64],
     bodies: @mutable [|scope|::ProviderBody]
-) -> bool {
+) -> bool8 {
     let candidates: u64 = counts.provider_candidate_count;
     let choices: u64 = counts.provider_selection_count;
     let schemas: u64 = counts.service_schema_count;
@@ -117,7 +117,7 @@ machine checked_bodies(
     rows: @[|providers|::ProviderCandidateRow],
     machines: @[|catalog|::MachineEntryRow],
     i: u64
-) -> bool
+) -> bool8
     requires i <= rows.length
     terminates by rows.length - i {
     transition i == rows.length {
@@ -140,8 +140,8 @@ machine checked_bodies(
 machine stream_contract(
     bytes: @[u8],
     row: |calling|::BoundaryMachineRow
-) -> bool {
-    let read: bool = row.execution.tag == |execution|::ALPHA_CONSOLE_READ_BYTE;
+) -> bool8 {
+    let read: bool8 = row.execution.tag == |execution|::ALPHA_CONSOLE_READ_BYTE;
     transition {
         !row.has_declaration || row.has_attachment || row.has_owning_service || row.has_numeric_intrinsic -> false,
         row.role != |calling|::BOUNDARY_ROLE_CALLABLE || row.requirement_kind != |calling|::BOUNDARY_REQUIREMENT_MACHINE -> false,
@@ -167,7 +167,7 @@ machine stream_contract(
         pos: @mutable |encoding|::WireReader,
         sign: u8,
         width: u16
-    ) -> bool {
+    ) -> bool8 {
         let decoded: |types|::ReadScalarTypeResult = |types|::decode_scalar_type_wire(pos, bytes);
         decoded.status == |errors|::CODEC_OK && decoded.value.tag == |types|::SCALAR_INTEGER && decoded.value.sub_tag == sign && decoded.value.width_bits == width
     }
@@ -175,7 +175,7 @@ machine stream_contract(
 
 machine bind_external_boundaries(
     bytes: @[u8],
-    alpha: bool,
+    alpha: bool8,
     boundaries: @[|calling|::BoundaryMachineRow],
     external_boundaries: @[u64],
     bodies: @mutable [|scope|::ProviderBody],
@@ -247,7 +247,7 @@ machine choices_for_target(
     surface: @mutable Surface,
     bodies: @mutable [|scope|::ProviderBody],
     i: u64
-) -> bool
+) -> bool8
     requires i <= choices.length
     terminates by choices.length - i {
     transition i == choices.length {
@@ -255,7 +255,7 @@ machine choices_for_target(
             transition counts.boundary_machine_count == bodies.length && counts.boundary_machine_count <= tables.boundary_machines.length && counts.provider_candidate_count <= tables.provider_candidates.length {
                 false -> false,
                 true -> {
-                    let alpha: bool = |views|::view_bytes_equal(target, |views|::FieldSpan { offset: 0, length: target.length }, "alpha_bootstrap");
+                    let alpha: bool8 = |views|::view_bytes_equal(target, |views|::FieldSpan { offset: 0, length: target.length }, "alpha_bootstrap");
                     bind_external_boundaries(bytes, alpha, @tables.boundary_machines[..counts.boundary_machine_count], external_boundaries, bodies, 0);
                     covered(@bodies[..], @surface.synchronous[..], @tables.provider_candidates[..counts.provider_candidate_count], 0)
                 }
@@ -264,7 +264,7 @@ machine choices_for_target(
         false -> {
             let choice: |providers|::ProviderSelectionRow = choices[i];
             let label: |views|::FieldSpan = |views|::FieldSpan { offset: choice.target_start, length: choice.target_length };
-            let selected: bool = |views|::view_bytes_equal(bytes, label, target);
+            let selected: bool8 = |views|::view_bytes_equal(bytes, label, target);
             transition {
                 !selected && !surface.needs_agreement ->
                     choices_for_target(bytes, target, names, counts, tables, choices, external_boundaries, surface, bodies, i + 1),
@@ -303,7 +303,7 @@ machine covered(
     selected: @[SynchronousChoice],
     rows: @[|providers|::ProviderCandidateRow],
     i: u64
-) -> bool
+) -> bool8
     requires i <= bodies.length
     terminates by bodies.length - i {
     transition {
@@ -318,7 +318,7 @@ machine covered(
         body: |scope|::ProviderBody,
         selected: SynchronousChoice,
         i: u64
-    ) -> bool
+    ) -> bool8
         requires i <= rows.length
         terminates by rows.length - i {
         transition {
@@ -352,7 +352,7 @@ machine same_name(
     id: u32,
     local: @[|wire|::ByteSpan],
     key: u32
-) -> bool {
+) -> bool8 {
     let index: u64 = id as u64;
     let slot: u64 = (key as u64) -| 1;
     transition id != 0 && index < names.length && key != 0 && slot < local.length {
@@ -376,7 +376,7 @@ machine methods(
     bodies: @mutable [|scope|::ProviderBody],
     cursor: u64,
     left: u64
-) -> bool
+) -> bool8
     terminates by left {
     transition {
         left == 0 -> cursor == schema_row.offset,
@@ -515,7 +515,7 @@ machine install_body(
     boundary: |calling|::BoundaryMachineRow,
     body: |contracts|::MachineContractSummary,
     result: @mutable |scope|::ProviderBody
-) -> bool {
+) -> bool8 {
     transition {
         |execution|::is_alpha_stream(boundary.execution) -> false,
         !local_body(bytes, row, boundary, body) || boundary.has_crash_routes != (body.crash_route_count != 0) -> false,
@@ -563,7 +563,7 @@ machine local_body(
     row: |providers|::ProviderCandidateRow,
     boundary: |calling|::BoundaryMachineRow,
     body: |contracts|::MachineContractSummary
-) -> bool {
+) -> bool8 {
     // The signature verifier compares each lane. Check the interleave here
     // before substituting a native machine for the boundary call.
     boundary.parameter_count == body.parameter_order_count && |wire|::spans_equal_loop(
@@ -589,7 +589,7 @@ machine local_body(
 machine fixed_ceiling(
     bytes: @[u8],
     boundary: |calling|::BoundaryMachineRow
-) -> bool {
+) -> bool8 {
     let count: u64 = boundary.fixed_reach_count;
     count == boundary.ceiling_count && (count == 0 || (!boundary.service_reach_is_installation_bound && count <= bytes.length / 8 && |wire|::spans_equal_loop(
         bytes,
@@ -607,7 +607,7 @@ machine same_reach(
     row: |providers|::ProviderCandidateRow,
     boundary: |calling|::BoundaryMachineRow,
     body: |contracts|::MachineContractSummary
-) -> bool {
+) -> bool8 {
     let count: u64 = boundary.fixed_reach_count;
     transition {
         boundary.synchronous_count != body.published_synchronous_entry_count || boundary.synchronous_count > bytes.length / 8 -> false,
@@ -635,7 +635,7 @@ machine scalar_contract(
     bytes: @[u8],
     boundary: |calling|::BoundaryMachineRow,
     body: |contracts|::MachineContractSummary
-) -> bool {
+) -> bool8 {
     let required: |contracts|::ScalarPredicates = boundary.predicates;
     let actual: |contracts|::ScalarPredicates = body.predicates;
     transition {
@@ -674,7 +674,7 @@ machine guarantees(
     provided: @mutable |encoding|::WireReader,
     provided_end: u64,
     left: u64
-) -> bool
+) -> bool8
     terminates by left {
     transition {
         left == 0 -> expected.offset == expected_end && provided.offset == provided_end,
@@ -703,7 +703,7 @@ machine belongs(
     boundary: |calling|::BoundaryMachineRow,
     schema_row: |schema|::Decoded,
     local: @[|wire|::ByteSpan]
-) -> bool {
+) -> bool8 {
     let receivers: u64 = schema_row.header.value.receiver_count as u64;
     transition {
         receivers == 0 || !boundary.has_owning_service -> true,
@@ -726,7 +726,7 @@ machine matches_receiver(
     local: @[|wire|::ByteSpan],
     cursor: u64,
     left: u64
-) -> bool
+) -> bool8
     terminates by left {
     transition left == 0 || id == 0 {
         true -> false,
@@ -752,7 +752,7 @@ machine synchronous_entries(
     boundaries: @[|calling|::BoundaryMachineRow],
     surface: @mutable Surface,
     boundary_index: u64
-) -> bool
+) -> bool8
     requires boundary_index <= boundaries.length
     terminates by boundaries.length - boundary_index {
     transition {
@@ -780,7 +780,7 @@ machine synchronous_entries(
         boundaries: @[|calling|::BoundaryMachineRow],
         choices: @mutable [SynchronousChoice],
         remaining: u32
-    ) -> bool
+    ) -> bool8
         terminates by remaining {
         transition remaining == 0 {
             true -> true,
@@ -799,7 +799,7 @@ machine synchronous_entries(
         choices: @mutable [SynchronousChoice],
         service: u64,
         row_index: u64
-    ) -> bool
+    ) -> bool8
         requires row_index <= rows.length
         terminates by rows.length - row_index {
         transition {
@@ -819,7 +819,7 @@ public machine verify_synchronous_entries(
     tables: @|catalog|::ModuleCatalogTables,
     service_count: u64,
     boundary_count: u64
-) -> bool {
+) -> bool8 {
     transition {
         service_count > tables.services.length || boundary_count > tables.boundary_machines.length -> false,
         _ -> {
@@ -833,8 +833,8 @@ public machine verify_synchronous_entries(
 machine agree(
     slot: @mutable SynchronousChoice,
     choice: |providers|::ProviderSelectionRow,
-    covered: bool
-) -> bool {
+    covered: bool8
+) -> bool8 {
     transition {
         choice.provider_identity == 0 || choice.provider_declaration == 0 -> false,
         slot.provider != 0 && (slot.provider != choice.provider_identity || slot.declaration != choice.provider_declaration) -> false,
@@ -858,7 +858,7 @@ machine review_service(
     decoded: |schema|::Decoded,
     surface: @mutable Surface,
     n: u64
-) -> bool
+) -> bool8
     terminates by n {
     transition {
         n == 0 -> true,
@@ -867,7 +867,7 @@ machine review_service(
         _ -> {
             let row: |calling|::BoundaryMachineRow = tables.boundary_machines[n - 1];
             let service: u32 = |scope|::service_identity(tables, row.owning_service, services);
-            let covers: bool = choice.schema_application == service || matches_receiver(
+            let covers: bool8 = choice.schema_application == service || matches_receiver(
                 bytes,
                 names,
                 service,

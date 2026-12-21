@@ -3,8 +3,8 @@
 public data CallbackCallEdge [copy] {
     caller: u64;
     callee: u64;
-    is_static_binding: bool;
-    has_forwarded_binders: bool;
+    is_static_binding: bool8;
+    has_forwarded_binders: bool8;
 }
 
 machine fill_u8_loop(
@@ -47,7 +47,7 @@ machine any_nonzero_u8_loop(
     buf: @[u8],
     count: u64,
     pos: u64
-) -> bool
+) -> bool8
     requires count <= buf.length
     requires pos <= count
     terminates by count - pos {
@@ -110,7 +110,7 @@ machine index_callback_edges(
             let next_tail: u64 = match edge.caller < n && binders[edge.caller] != 0u8 {
                 false -> tail,
                 true -> {
-                    let direct: bool = edge.is_static_binding && (edge.callee >= n || authored_terminates[edge.callee] == 0u8);
+                    let direct: bool8 = edge.is_static_binding && (edge.callee >= n || authored_terminates[edge.callee] == 0u8);
                     match direct {
                         true -> enqueue_downgrade(edge.caller, n, downgraded, pending, tail),
                         false -> {
@@ -229,20 +229,20 @@ public data BinderAxisMasks [copy] {
 
 machine binder_masks_nonzero(
     masks: BinderAxisMasks
-) -> bool {
+) -> bool8 {
     masks.suspend_mask != 0u64 || masks.block_mask != 0u64 || masks.trap_mask != 0u64 || masks.abort_mask != 0u64
 }
 
 machine binder_masks_equal(
     left_masks: BinderAxisMasks,
     right_masks: BinderAxisMasks
-) -> bool {
+) -> bool8 {
     left_masks.suspend_mask == right_masks.suspend_mask && left_masks.block_mask == right_masks.block_mask && left_masks.trap_mask == right_masks.trap_mask
         && left_masks.abort_mask == right_masks.abort_mask
 }
 
 data WorklistPushResult [copy] {
-    ok: bool;
+    ok: bool8;
     len: u64;
 }
 
@@ -250,7 +250,7 @@ machine seed_binder_depends_worklist_step(
     machine_index: u64,
     machine_count: u64,
     depends: @[BinderAxisMasks],
-    in_worklist: @mutable [bool],
+    in_worklist: @mutable [bool8],
     worklist: @mutable [u32],
     worklist_length: u64
 ) -> WorklistPushResult
@@ -289,7 +289,7 @@ machine propagate_binder_edges_step(
     reverse_edges: @[ForwardedBinderEdge],
     allowed_masks: @[BinderAxisMasks],
     depends: @mutable [BinderAxisMasks],
-    in_worklist: @mutable [bool],
+    in_worklist: @mutable [bool8],
     worklist: @mutable [u32],
     worklist_length: u64
 ) -> WorklistPushResult
@@ -405,7 +405,7 @@ machine binder_depends_worklist_loop(
     reverse_edges: @[ForwardedBinderEdge],
     allowed_masks: @[BinderAxisMasks],
     depends: @mutable [BinderAxisMasks],
-    in_worklist: @mutable [bool],
+    in_worklist: @mutable [bool8],
     worklist: @mutable [u32]
 ) -> u64
     requires machine_count <= 4294967295u64
@@ -475,7 +475,7 @@ public machine propagate_binder_depends_worklist(
     reverse_edges: @[ForwardedBinderEdge],
     allowed_masks: @[BinderAxisMasks],
     depends: @mutable [BinderAxisMasks],
-    in_worklist: @mutable [bool],
+    in_worklist: @mutable [bool8],
     worklist: @mutable [u32]
 ) -> u64
     requires machine_count <= 4294967295u64
@@ -501,18 +501,18 @@ public data ServiceEnvelopeRow [copy] {
 }
 
 public data EnvelopePolicyRow [copy] {
-    has_reach_ceiling: bool;
+    has_reach_ceiling: bool8;
     reach_ceiling_mask: u64;
     // Bit 0 = suspends policy fixed, Bit 1 = blocks policy fixed.
     ops_fixed_mask: u8;
     ops_fixed_value_mask: u8;
-    is_abstract_requirement: bool;
+    is_abstract_requirement: bool8;
 }
 
 machine envelope_row_equal(
     left_row: ServiceEnvelopeRow,
     right_row: ServiceEnvelopeRow
-) -> bool {
+) -> bool8 {
     left_row.service_reach_mask == right_row.service_reach_mask && left_row.ops_mask == right_row.ops_mask && left_row.known_mask == right_row.known_mask
 }
 
@@ -524,7 +524,7 @@ machine propagate_envelope_callers_step(
     reverse_callers: @[u32],
     policies: @[EnvelopePolicyRow],
     rows: @mutable [ServiceEnvelopeRow],
-    in_worklist: @mutable [bool],
+    in_worklist: @mutable [bool8],
     worklist: @mutable [u32],
     worklist_length: u64
 ) -> WorklistPushResult
@@ -622,7 +622,7 @@ machine propagate_envelope_callers_step(
 machine seed_all_machines_worklist_step(
     machine_index: u64,
     machine_count: u64,
-    in_worklist: @mutable [bool],
+    in_worklist: @mutable [bool8],
     worklist: @mutable [u32],
     worklist_length: u64
 ) -> WorklistPushResult
@@ -653,7 +653,7 @@ machine service_envelopes_worklist_loop(
     reverse_callers: @[u32],
     policies: @[EnvelopePolicyRow],
     rows: @mutable [ServiceEnvelopeRow],
-    in_worklist: @mutable [bool],
+    in_worklist: @mutable [bool8],
     worklist: @mutable [u32]
 ) -> u64
     requires machine_count <= 4294967295u64
@@ -723,7 +723,7 @@ public machine propagate_service_envelopes_worklist(
     reverse_callers: @[u32],
     policies: @[EnvelopePolicyRow],
     rows: @mutable [ServiceEnvelopeRow],
-    in_worklist: @mutable [bool],
+    in_worklist: @mutable [bool8],
     worklist: @mutable [u32]
 ) -> u64
     requires machine_count <= 4294967295u64

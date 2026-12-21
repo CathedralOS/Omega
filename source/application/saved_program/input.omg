@@ -35,7 +35,7 @@ public data Snapshot {
 
 public machine snapshot(
     path: @[u8],
-    limited: bool,
+    limited: bool8,
     limit: u64
 ) -> Snapshot
     reaches |vm|::OsPageMemory + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation
@@ -51,7 +51,7 @@ public machine snapshot(
 
 machine open_snapshot(
     path: @[u8],
-    limited: bool,
+    limited: bool8,
     limit: u64
 ) -> Snapshot
     requires |bytes|::no_nul(path)
@@ -72,7 +72,7 @@ machine open_snapshot(
 
 machine read_snapshot(
     file: |fs|::File,
-    limited: bool,
+    limited: bool8,
     limit: u64
 ) -> Snapshot
     reaches |vm|::OsPageMemory + |auth|::FilesystemContentRead + |auth|::FilesystemMetadataQuery
@@ -124,7 +124,7 @@ machine read_snapshot(
 public machine read_artifact(
     path: @[u8],
     output: @mutable [u8],
-    has_limit: bool,
+    has_limit: bool8,
     limit: u64
 ) -> Result
     reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation
@@ -139,7 +139,7 @@ public machine read_artifact(
 machine open_and_read(
     path: @[u8],
     output: @mutable [u8],
-    has_limit: bool,
+    has_limit: bool8,
     limit: u64
 ) -> Result
     requires |bytes|::no_nul(path)
@@ -159,7 +159,7 @@ machine open_and_read(
 machine read_open(
     file: |fs|::File,
     output: @mutable [u8],
-    has_limit: bool,
+    has_limit: bool8,
     limit: u64
 ) -> Result
     reaches |auth|::FilesystemContentRead + |auth|::FilesystemMetadataQuery

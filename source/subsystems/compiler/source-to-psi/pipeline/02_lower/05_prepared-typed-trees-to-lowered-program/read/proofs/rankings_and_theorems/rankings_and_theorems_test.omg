@@ -8,7 +8,7 @@ public trait Stage05RankingsAndTheoremsTests {
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap
     ensures cond {
@@ -488,7 +488,7 @@ public machine test_stored_theorems_record_flattening_and_evidence_arrows()
     let invs: [u64; 2] = [500u64, 600u64];
     mutable fr_rec: [u64; 8];
     mutable fr_nf: [u64; 8];
-    mutable fr_done: [bool; 8];
+    mutable fr_done: [bool8; 8];
     mutable pref: [u64; 8];
     mutable parena: [u64; 32];
     mutable out_leaves: [|thm|::FlattenedLeaf; 8];
@@ -827,7 +827,7 @@ public machine test_unbounded_theorems_resolve_flatten_and_peel_into()
     };
     mutable visited: [u64; 8];
     mutable member_stack: [u64; 8];
-    mutable seen_exprs: [bool; 140];
+    mutable seen_exprs: [bool8; 140];
 
     let res_ok: |thm|::TheoremSourceResult = |ep|::resolve_stored_theorem_into(
         @bindings[..],
@@ -871,7 +871,7 @@ public machine test_unbounded_theorems_resolve_flatten_and_peel_into()
     let empty_invs: [u64; 0] = [];
     mutable frame_rec: [u64; 80];
     mutable frame_next_field: [u64; 80];
-    mutable frame_inv_done: [bool; 80];
+    mutable frame_inv_done: [bool8; 80];
     mutable prefix: [u64; 80];
     mutable path_arena: [u64; 80];
     mutable out_leaves: [|thm|::FlattenedLeaf; 4];

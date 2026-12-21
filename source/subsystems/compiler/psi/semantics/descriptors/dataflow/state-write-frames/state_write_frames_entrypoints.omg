@@ -31,9 +31,9 @@ public machine state_write_frames_dest_path_make(
 
 public machine state_write_frames_is_extent_access_view_origin(
     origin_kind: u64,
-    provider_is_access_view: bool,
-    projection_is_resident_extent_view: bool
-) -> bool {
+    provider_is_access_view: bool8,
+    projection_is_resident_extent_view: bool8
+) -> bool8 {
     |wf|::is_extent_access_view_origin(origin_kind, provider_is_access_view, projection_is_resident_extent_view)
 }
 
@@ -48,7 +48,7 @@ public machine state_write_frames_dest_path_cmp_slices(
 public machine state_write_frames_dest_path_starts_with_slices(
     full: @[u64],
     prefix: @[u64]
-) -> bool
+) -> bool8
     reaches none {
     |rd|::dest_path_starts_with_slices(full, prefix)
 }
@@ -58,7 +58,7 @@ public machine state_write_frames_root_destinations_insert_spans(
     count: u64,
     segs: @[u64],
     path: |rd|::DestPathSpan,
-    strong: bool,
+    strong: bool8,
     parameter: u64
 ) -> |rd|::DestinationInsert
     requires count <= rows.length
@@ -71,9 +71,9 @@ public machine state_write_frames_root_destinations_accepts_spans(
     rows: @[|rd|::DestinationSpan],
     segs: @[u64],
     path: |rd|::DestPathSpan,
-    strong: bool,
+    strong: bool8,
     parameter: u64
-) -> bool
+) -> bool8
     reaches none {
     |rd|::root_destinations_accepts_spans(rows, segs, path, strong, parameter)
 }

@@ -20,13 +20,13 @@ public const CONFIG_ERR_SUBSYSTEM_UNEXPECTED_PAYLOAD: u8 = 9u8;
 public const BUILD_BASE_FIELD_COUNT: u64 = 6u64; // product, package_root, seal, x86_deployment_features, subsystem, optimizations
 
 public data BuildValueAdmission [copy] {
-    identifier: bool;
-    log: bool;
-    declarations: bool;
-    elf_interpreter: bool;
-    cpu_features: bool;
-    tests: bool;
-    proof: bool;
+    identifier: bool8;
+    log: bool8;
+    declarations: bool8;
+    elf_interpreter: bool8;
+    cpu_features: bool8;
+    tests: bool8;
+    proof: bool8;
 }
 
 public data X86ClaimDecodeResult [copy] {
@@ -47,7 +47,7 @@ public data ProofWorkDecodeResult [copy] {
 
 public data IdentifierDecodeResult [copy] {
     status: u8;
-    has_identifier: bool;
+    has_identifier: bool8;
     len: u64;
 }
 
@@ -66,7 +66,7 @@ public machine initial_build_field_count(
     BUILD_BASE_FIELD_COUNT + target_fields + build_fields
 
     machine field_count(
-        present: bool
+        present: bool8
     ) -> u64
         ensures result <= 1u64 {
         match present {
@@ -79,7 +79,7 @@ public machine initial_build_field_count(
 // Decode the Build-wide claim once. Each target admits it independently.
 public machine decode_x86_deployment_claim(
     variant: @[u8],
-    has_payload: bool
+    has_payload: bool8
 ) -> X86ClaimDecodeResult {
     transition {
         has_payload -> X86ClaimDecodeResult {
@@ -109,7 +109,7 @@ public machine decode_x86_deployment_claim(
 // Only named hosted cases choose presentation intent. A raw PE word never does.
 public machine decode_subsystem(
     variant: @[u8],
-    has_value: bool,
+    has_value: bool8,
     value: i64
 ) -> SubsystemDecodeResult {
     transition {
@@ -127,7 +127,7 @@ public machine decode_subsystem(
     }
 
     machine named(
-        has_value: bool,
+        has_value: bool8,
         intent: u8,
         subsystem: u16
     ) -> SubsystemDecodeResult {
@@ -154,7 +154,7 @@ public machine decode_subsystem(
 
 // Validates optional `Build.identifier` bytes (`configuration.rs:98-110`).
 public machine decode_application_identifier(
-    present: bool,
+    present: bool8,
     bytes: @[u8]
 ) -> IdentifierDecodeResult {
     transition !present || bytes.length == 0u64 {
@@ -175,7 +175,7 @@ public machine decode_application_identifier(
 // Validates `Build.proof.index_expansion_terms` (positive integer, default 64; 0 is rejected)
 // (`configuration.rs:146-173`).
 public machine decode_proof_work_policy(
-    present: bool,
+    present: bool8,
     value: i64
 ) -> ProofWorkDecodeResult {
     let terms: u64 = match value > 0i64 {
@@ -188,7 +188,7 @@ public machine decode_proof_work_policy(
 // The checked receiver has an unsigned cell. Preserve its entire range
 // through normalization, including budgets above the signed maximum.
 public machine decode_proof_work_limit(
-    present: bool,
+    present: bool8,
     value: u64
 ) -> ProofWorkDecodeResult {
     transition !present {
@@ -261,10 +261,10 @@ public const ACTIVATION_ERR_INVALID_SPAN: u8 = 8u8;
 public data BuildActivationFieldSummary [copy] {
     name_start: u64;
     name_len: u64;
-    has_exact_toolchain_type: bool;
+    has_exact_toolchain_type: bool8;
     exact_type_start: u64;
     exact_type_len: u64;
-    matches_storage_lifetime: bool;
+    matches_storage_lifetime: bool8;
 }
 
 public data BuildActivationTextSpan [copy] {
@@ -277,8 +277,8 @@ public data BuildActivationSummary [copy] {
     build_plan_count: u64;
     storage_lifetime_count: u64;
     seal_field_count: u64;
-    seal_is_valid_issued_toolchain_seal: bool;
-    has_identifier_field: bool;
+    seal_is_valid_issued_toolchain_seal: bool8;
+    has_identifier_field: bool8;
 }
 
 public data BuildValueAdmissionResult [copy] {
@@ -303,7 +303,7 @@ machine span_in_bounds(
     start: u64,
     len: u64,
     pool_len: u64
-) -> bool {
+) -> bool8 {
     match start <= pool_len {
         false -> false,
         true -> len <= pool_len - start
@@ -315,7 +315,7 @@ machine span_eq_bytes(
     start: u64,
     len: u64,
     expected: @[u8]
-) -> bool {
+) -> bool8 {
     match start <= pool.length {
         false -> false,
         true -> {
@@ -332,15 +332,15 @@ machine validate_field_spans_loop(
     fields: @[BuildActivationFieldSummary],
     pool_len: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= fields.length
     terminates by fields.length - idx {
     match idx < fields.length {
         false -> true,
         true -> {
             let field: BuildActivationFieldSummary = fields[idx];
-            let name_ok: bool = span_in_bounds(field.name_start, field.name_len, pool_len);
-            let type_ok: bool = !field.has_exact_toolchain_type || span_in_bounds(field.exact_type_start, field.exact_type_len, pool_len);
+            let name_ok: bool8 = span_in_bounds(field.name_start, field.name_len, pool_len);
+            let type_ok: bool8 = !field.has_exact_toolchain_type || span_in_bounds(field.exact_type_start, field.exact_type_len, pool_len);
             match name_ok && type_ok {
                 false -> false,
                 true -> validate_field_spans_loop(fields, pool_len, idx + 1u64)
@@ -353,7 +353,7 @@ machine validate_facet_spans_loop(
     facets: @[BuildActivationTextSpan],
     pool_len: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= facets.length
     terminates by facets.length - idx {
     match idx < facets.length {
@@ -373,7 +373,7 @@ machine require_activation_field(
     name_pool: @[u8],
     field_name: @[u8],
     expected_type: @[u8],
-    needs_storage_lifetime: bool
+    needs_storage_lifetime: bool8
 ) -> u8 {
     scan(fields, name_pool, field_name, expected_type, needs_storage_lifetime, 0u64, 0u64, false)
 
@@ -382,10 +382,10 @@ machine require_activation_field(
         pool: @[u8],
         target_name: @[u8],
         target_type: @[u8],
-        need_lifetime: bool,
+        need_lifetime: bool8,
         idx: u64,
         matches_found: u64,
-        first_exact: bool
+        first_exact: bool8
     ) -> u8
         requires idx <= rows.length
         terminates by rows.length - idx {
@@ -407,7 +407,7 @@ machine require_activation_field(
                         transition matches_found > 0u64 {
                             true -> ACTIVATION_ERR_FIELD_CARDINALITY,
                             false -> {
-                                let exact: bool = row.has_exact_toolchain_type && span_eq_bytes(pool, row.exact_type_start, row.exact_type_len, target_type)
+                                let exact: bool8 = row.has_exact_toolchain_type && span_eq_bytes(pool, row.exact_type_start, row.exact_type_len, target_type)
                                     && (!need_lifetime || row.matches_storage_lifetime);
                                 scan(rows, pool, target_name, target_type, need_lifetime, idx + 1u64, 1u64, exact)
                             }
@@ -424,7 +424,7 @@ machine has_activation_facet_loop(
     name_pool: @[u8],
     target: @[u8],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= facets.length
     terminates by facets.length - idx {
     match idx < facets.length {

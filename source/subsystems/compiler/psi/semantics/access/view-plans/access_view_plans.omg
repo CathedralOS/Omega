@@ -46,13 +46,13 @@ public data LifecyclePlanKey [copy] {
 public data TypeDecl [copy] {
     shape: u32;
     storage: u32;
-    is_copyable: bool;
+    is_copyable: bool8;
     multiplicity: u32;
     scalar_tag: u32;
-    has_literal_len: bool;
+    has_literal_len: bool8;
     array_len: u64;
     array_element: u64;
-    fields_empty: bool;
+    fields_empty: bool8;
     child_start: u64;
     child_len: u64;
 }
@@ -69,8 +69,8 @@ public data FieldLeafResult [copy] {
 }
 
 public data BoundarySigDesc [copy] {
-    is_callable_role: bool;
-    is_normal_return: bool;
+    is_callable_role: bool8;
+    is_normal_return: bool8;
     param_count: u32;
     param0_kind: u32;
     param1_kind: u32;
@@ -84,7 +84,7 @@ public data BoundarySigDesc [copy] {
     result_scalar_tag: u32;
     result_struct_type: u64;
     result_struct_mult: u32;
-    result_quals_empty: bool;
+    result_quals_empty: bool8;
 }
 
 public data AccessViewInputKey [copy] {
@@ -96,13 +96,13 @@ public data AccessViewInputKey [copy] {
 public machine access_view_matches_lifecycle(
     view: LifecyclePlanKey,
     lifecycle: LifecyclePlanKey
-) -> bool {
+) -> bool8 {
     view.schema == lifecycle.schema && view.schema_identity == lifecycle.schema_identity && view.policy_identity == lifecycle.policy_identity
         && view.policy_plan_machine_identity == lifecycle.policy_plan_machine_identity && view.placement_fingerprint == lifecycle.placement_fingerprint
 }
 
 machine clear_bools(
-    flags: @mutable [bool],
+    flags: @mutable [bool8],
     count: u64,
     idx: u64
 )
@@ -123,7 +123,7 @@ public machine access_field_leaf(
     types: @[TypeDecl],
     value: FieldType,
     accessor: u64,
-    visited: @mutable [bool]
+    visited: @mutable [bool8]
 ) -> FieldLeafResult
     requires types.length <= visited.length {
     clear_bools(visited, types.length, 0);
@@ -133,7 +133,7 @@ public machine access_field_leaf(
         types: @[TypeDecl],
         value: FieldType,
         accessor: u64,
-        visited: @mutable [bool],
+        visited: @mutable [bool8],
         remaining: u64
     ) -> FieldLeafResult
         requires types.length <= visited.length
@@ -196,7 +196,7 @@ public machine check_accessor_chain(
     types: @[TypeDecl],
     root: u64,
     query: AccessorQuery
-) -> bool {
+) -> bool8 {
     walk(types, root, query, types.length)
 
     machine walk(
@@ -204,13 +204,13 @@ public machine check_accessor_chain(
         current: u64,
         query: AccessorQuery,
         remaining: u64
-    ) -> bool
+    ) -> bool8
         terminates by remaining {
         match remaining == 0 || current == 0 || current > types.length {
             true -> false,
             false -> {
                 let row: TypeDecl = types[current - 1];
-                let found: bool = match query {
+                let found: bool8 = match query {
                     AccessorQuery::Contains { leaf } -> current == leaf,
                     AccessorQuery::Projection -> row.shape == SHAPE_RECORD && row.storage == STORAGE_ACCESSOR && row.fields_empty
                 };
@@ -228,21 +228,21 @@ public machine accessor_signature_matches(
     boundary: BoundarySigDesc,
     kind: u32,
     leaf: FieldType
-) -> bool {
+) -> bool8 {
     match kind > ACCESSOR_SWAP || !boundary.is_callable_role || !boundary.is_normal_return {
         true -> false,
         _ -> {
-            let consumes: bool = kind == ACCESSOR_WRITE || kind == ACCESSOR_SWAP;
-            let returns: bool = kind != ACCESSOR_WRITE;
+            let consumes: bool8 = kind == ACCESSOR_WRITE || kind == ACCESSOR_SWAP;
+            let returns: bool8 = kind != ACCESSOR_WRITE;
             match leaf {
                 FieldType::Scalar { tag } -> {
-                    let params_ok: bool = match consumes {
+                    let params_ok: bool8 = match consumes {
                         true ->
                             boundary.param_count == 2u32 && boundary.param0_kind == BPARAM_STRUCTURAL && boundary.param1_kind == BPARAM_SCALAR
                                 && boundary.scalar_param_count == 1u32 && boundary.scalar_param0_tag == tag,
                         _ -> boundary.param_count == 1u32 && boundary.param0_kind == BPARAM_STRUCTURAL && boundary.scalar_param_count == 0u32
                     };
-                    let res_ok: bool = match returns {
+                    let res_ok: bool8 = match returns {
                         true -> boundary.result_kind == BRES_SCALAR && boundary.result_scalar_tag == tag,
                         _ -> boundary.result_kind == BRES_UNIT
                     };
@@ -260,7 +260,7 @@ public machine accessor_signature_matches(
                                     match kind == ACCESSOR_READ && !val.is_copyable {
                                         true -> false,
                                         _ -> {
-                                            let params_ok: bool = match consumes {
+                                            let params_ok: bool8 = match consumes {
                                                 true ->
                                                     boundary.param_count == 2u32 && boundary.param0_kind == BPARAM_STRUCTURAL && boundary.param1_kind == BPARAM_STRUCTURAL
                                                         && boundary.structural_param_count == 2u32 && boundary.struct_param1_type == id && boundary.struct_param1_access == ACCESS_OWNED
@@ -268,7 +268,7 @@ public machine accessor_signature_matches(
                                                 _ ->
                                                     boundary.param_count == 1u32 && boundary.param0_kind == BPARAM_STRUCTURAL && boundary.structural_param_count == 1u32
                                             };
-                                            let res_ok: bool = match returns {
+                                            let res_ok: bool8 = match returns {
                                                 true ->
                                                     boundary.result_kind == BRES_STRUCTURAL && boundary.result_struct_type == id && boundary.result_struct_mult == val.multiplicity
                                                         && boundary.result_quals_empty,
@@ -290,7 +290,7 @@ public machine accessor_signature_matches(
 /// in `validate_access_view_plans`.
 public machine validate_input_order(
     inputs: @[AccessViewInputKey]
-) -> bool {
+) -> bool8 {
     match inputs.length <= 1u64 {
         true -> true,
         _ -> check(inputs, 1u64)
@@ -299,14 +299,14 @@ public machine validate_input_order(
     machine check(
         inputs: @[AccessViewInputKey],
         i: u64
-    ) -> bool
+    ) -> bool8
         requires i >= 1u64 && i <= inputs.length
         terminates by inputs.length - i {
         transition i < inputs.length {
             true -> {
                 let prev: AccessViewInputKey = inputs[i - 1u64];
                 let cur: AccessViewInputKey = inputs[i];
-                let strictly_less: bool = (prev.machine < cur.machine) || (prev.machine == cur.machine && prev.runtime_position < cur.runtime_position);
+                let strictly_less: bool8 = (prev.machine < cur.machine) || (prev.machine == cur.machine && prev.runtime_position < cur.runtime_position);
                 match strictly_less {
                     true -> check(inputs, i + 1u64),
                     _ -> false
@@ -328,11 +328,11 @@ data Pending [copy] {
 public machine contains_access_carrier(
     types: @[TypeDecl],
     children: @[u64],
-    plan_carriers: @[bool],
+    plan_carriers: @[bool8],
     root_id: u64,
     stack: @mutable [u64],
-    visited: @mutable [bool]
-) -> bool {
+    visited: @mutable [bool8]
+) -> bool8 {
     match types.length > plan_carriers.length || types.length > visited.length || stack.length == 0 || root_id == 0 || root_id > types.length {
         true -> true,
         false -> {
@@ -346,12 +346,12 @@ public machine contains_access_carrier(
     machine dfs(
         types: @[TypeDecl],
         children: @[u64],
-        plan_carriers: @[bool],
+        plan_carriers: @[bool8],
         stack: @mutable [u64],
         size: u64,
-        visited: @mutable [bool],
+        visited: @mutable [bool8],
         remaining: u64
-    ) -> bool
+    ) -> bool8
         requires types.length <= plan_carriers.length && visited.length == types.length && size <= stack.length
         terminates by remaining {
         match size == 0 {
@@ -385,7 +385,7 @@ public machine contains_access_carrier(
         children: @[u64],
         stack: @mutable [u64],
         size: u64,
-        visited: @mutable [bool]
+        visited: @mutable [bool8]
     ) -> Pending
         requires size <= stack.length {
         match row.shape == SHAPE_RECORD || row.shape == SHAPE_SUM || row.shape == SHAPE_MIXED || row.shape == SHAPE_TARGET_SUM {
@@ -410,7 +410,7 @@ public machine contains_access_carrier(
         i: u64,
         stack: @mutable [u64],
         size: u64,
-        visited: @mutable [bool]
+        visited: @mutable [bool8]
     ) -> Pending
         requires size <= stack.length && i <= edges.length
         terminates by edges.length - i {

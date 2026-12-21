@@ -320,7 +320,7 @@ public machine decode_static_dispatch(
             let i3: |cb|::OptU32 = |cb|::u32_at(bytes, start_offset + 52u64);
             let i4: |cb|::OptU32 = |cb|::u32_at(bytes, start_offset + 56u64);
             let real: |cb|::OptU64 = |cb|::u64_at(bytes, start_offset + 60u64);
-            let ok_all: bool = fp.some && i0.some && i1.some && i2.some && i3.some && i4.some && real.some;
+            let ok_all: bool8 = fp.some && i0.some && i1.some && i2.some && i3.some && i4.some && real.some;
             let st: u8 = match !ok_all {
                 true -> |md|::CALLABLE_ERR_UNEXPECTED_END,
                 _ ->

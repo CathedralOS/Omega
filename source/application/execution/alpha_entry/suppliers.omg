@@ -48,7 +48,7 @@ public machine directory(
 
 public data Acquired [copy] {
     case Unavailable;
-    case Directory(root: u64, limit: u64, key: [u8; 32], bundled: bool);
+    case Directory(root: u64, limit: u64, key: [u8; 32], bundled: bool8);
 }
 
 // Keep the verified directory and key once per completed package. An
@@ -97,7 +97,7 @@ machine same_source(
     supplier: |entry|::BuildRange,
     source: Source,
     locator: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     transition source {
         Source::Bundled ->
@@ -219,7 +219,7 @@ machine candidate(
         _ -> {
             let supplier: |entry|::BuildRange = sources.owners[target as u64];
             let authored: @[u8] = @bytes[first..end];
-            let matches: bool = match alias.length == 0 {
+            let matches: bool8 = match alias.length == 0 {
                 true -> |entry|::matches_supplier(bytes, supplier, authored),
                 false -> |entry|::equal_bytes(authored, alias)
             };

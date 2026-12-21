@@ -18,7 +18,7 @@ public data ActivationClaim [copy] {
     machine_id: u64;
     operation_id: u64;
     bound: u64;
-    has_requested: bool;
+    has_requested: bool8;
     requested: u64;
     // One-based scalar position, or zero for a non-parameter request.
     parameter_position: u64;
@@ -33,18 +33,18 @@ public data AllocationSiteOp [copy] {
     claim_bound: u64;
     committed_value_id: u64;
     established_case_id: u64;
-    has_structural_result: bool;
+    has_structural_result: bool8;
     callee_machine_id: u64;
     declared_path: |model|::TextSlice;
     scalar_arguments: |call_arguments|::ScalarArguments;
     structural_args_count: u64;
     lifetime_op: |lifetime|::LifetimeOp;
-    has_location: bool;
+    has_location: bool8;
     location: |model|::Location;
 }
 
 public data LibraryKindMatch [copy] {
-    matched: bool;
+    matched: bool8;
     allocation_kind: u8;
     element_width: u64;
 }
@@ -79,12 +79,12 @@ machine literal_value(
 // a positive minimum requires evidence of that many requested bytes, not just
 // an upper bound; oversized activation requests necessarily take rejection.
 public machine allocation_eligible(
-    has_requested: bool,
+    has_requested: bool8,
     requested: u64,
-    has_bound: bool,
+    has_bound: bool8,
     bound: u64,
     minimum: u64
-) -> bool {
+) -> bool8 {
     match has_requested {
         true -> requested > 0u64 && requested >= minimum && (!has_bound || requested <= bound),
         _ -> minimum == 0u64 && (!has_bound || bound != 0u64)
@@ -98,8 +98,12 @@ public machine classify_library_kind(
     scalar_count: u64,
     structural_count: u64
 ) -> LibraryKindMatch {
-    let is_bump_alloc: bool = scalar_count == 2u64 && structural_count == 1u64 && |model|::text_slice_equals_bytes(text_pool, path, "bump/bump.omg::allocate");
-    let is_bump_try: bool = scalar_count == 1u64 && structural_count == 1u64 && |model|::text_slice_equals_bytes(text_pool, path, "bump/bump.omg::try_allocate");
+    let is_bump_alloc: bool8 = scalar_count == 2u64 && structural_count == 1u64 && |model|::text_slice_equals_bytes(text_pool, path, "bump/bump.omg::allocate");
+    let is_bump_try: bool8 = scalar_count == 1u64 && structural_count == 1u64 && |model|::text_slice_equals_bytes(
+        text_pool,
+        path,
+        "bump/bump.omg::try_allocate"
+    );
     transition is_bump_alloc || is_bump_try {
         true -> LibraryKindMatch {
                 matched: true,
@@ -107,12 +111,12 @@ public machine classify_library_kind(
                 element_width: 1u64
             },
         false -> {
-            let is_container_try: bool = scalar_count == 1u64 && structural_count == 2u64 && |model|::text_slice_equals_bytes(
+            let is_container_try: bool8 = scalar_count == 1u64 && structural_count == 2u64 && |model|::text_slice_equals_bytes(
                 text_pool,
                 path,
                 "container.omg::try_grow_with_bump"
             );
-            let is_container_grow: bool = scalar_count == 2u64 && structural_count == 2u64 && |model|::text_slice_equals_bytes(
+            let is_container_grow: bool8 = scalar_count == 2u64 && structural_count == 2u64 && |model|::text_slice_equals_bytes(
                 text_pool,
                 path,
                 "container.omg::grow_with_bump"
@@ -124,7 +128,7 @@ public machine classify_library_kind(
                         element_width: 4u64
                     },
                 false -> {
-                    let is_vm_alloc: bool = scalar_count == 1u64 && structural_count == 0u64 && (|model|::text_slice_equals_bytes(
+                    let is_vm_alloc: bool8 = scalar_count == 1u64 && structural_count == 0u64 && (|model|::text_slice_equals_bytes(
                         text_pool,
                         path,
                         "virtual_memory.omg::allocate"
@@ -146,7 +150,7 @@ public machine classify_library_kind(
 machine claim_precedes(
     left: ActivationClaim,
     right: ActivationClaim
-) -> bool {
+) -> bool8 {
     match left.machine_id != right.machine_id {
         true -> left.machine_id < right.machine_id,
         _ -> left.operation_id < right.operation_id
@@ -157,7 +161,7 @@ machine claims_non_decreasing_loop(
     claims: @[ActivationClaim],
     claim_count: u64,
     index: u64
-) -> bool
+) -> bool8
     requires claim_count <= claims.length
     requires index <= claim_count
     terminates by claim_count - index {
@@ -325,7 +329,7 @@ machine claim_partition_point(
 }
 
 data CheckedMulU64 [copy] {
-    ok: bool;
+    ok: bool8;
     value: u64;
 }
 
@@ -408,7 +412,7 @@ public data AllocationCycle [copy] {
     machine_id: u64;
     machine_name: |model|::TextSlice;
     representative: u64;
-    checked_rankings: bool;
+    checked_rankings: bool8;
     max_visits: |visits|::VisitsBoundOutcome;
     minimum: u64;
 }
@@ -698,7 +702,7 @@ public machine collect_allocation_findings(
     machine_id: u64,
     machine_name: |model|::TextSlice,
     cycle_representative_block_id: u64,
-    checked_rankings: bool,
+    checked_rankings: bool8,
     max_visits: |visits|::VisitsBoundOutcome,
     sites: @[AllocationSiteOp],
     site_count: u64,

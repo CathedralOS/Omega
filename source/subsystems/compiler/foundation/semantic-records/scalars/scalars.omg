@@ -37,7 +37,7 @@ public data ClosedIntegerType [copy] {
 }
 
 public data OptClosedIntegerType [copy] {
-    some: bool;
+    some: bool8;
     value: ClosedIntegerType;
 }
 
@@ -48,7 +48,7 @@ public data BoundedSignedInteger [copy] {
 }
 
 public data OptBoundedSignedInteger [copy] {
-    some: bool;
+    some: bool8;
     value: BoundedSignedInteger;
 }
 
@@ -119,7 +119,7 @@ public machine closed_int_address(
 
 public machine closed_int_is_address(
     t: ClosedIntegerType
-) -> bool {
+) -> bool8 {
     t.carrier == INT_CARRIER_ADDRESS
 }
 
@@ -128,7 +128,7 @@ public machine bounded_signed_new(
     minimum: i64,
     maximum: i64
 ) -> OptBoundedSignedInteger {
-    let ok: bool = closed.carrier == INT_CARRIER_FIXED && closed.fixed.sign == |ic|::SIGN_SIGNED && minimum <= maximum && |ic|::fixed_int_admits_i64(
+    let ok: bool8 = closed.carrier == INT_CARRIER_FIXED && closed.fixed.sign == |ic|::SIGN_SIGNED && minimum <= maximum && |ic|::fixed_int_admits_i64(
         closed.fixed,
         minimum
     ) && |ic|::fixed_int_admits_i64(closed.fixed, maximum);
@@ -151,7 +151,7 @@ public machine bounded_signed_new(
 public machine bounded_signed_contains(
     b: BoundedSignedInteger,
     value: i64
-) -> bool {
+) -> bool8 {
     b.closed.carrier == INT_CARRIER_FIXED && b.closed.fixed.sign == |ic|::SIGN_SIGNED && b.minimum <= b.maximum && |ic|::fixed_int_admits_i64(
         b.closed.fixed,
         value
@@ -160,7 +160,7 @@ public machine bounded_signed_contains(
 
 public machine scalar_type_is_valid(
     scalar: ScalarTypeDesc
-) -> bool {
+) -> bool8 {
     match scalar.kind {
         1u8 -> true,
         2u8 ->
@@ -175,7 +175,7 @@ public machine scalar_type_is_valid(
 // Unsigned fixed 128-bit atomic cell carrier (`AtomicU128`, compare-exchange only).
 public machine atomic_cell_scalar_is_compare_exchange_only(
     scalar: ScalarTypeDesc
-) -> bool {
+) -> bool8 {
     scalar.kind == SCALAR_TYPE_INTEGER && scalar.int_carrier == INT_CARRIER_FIXED && scalar.int_sign == |ic|::SIGN_UNSIGNED && scalar.int_bits == 128u16
 }
 
@@ -183,7 +183,7 @@ public machine atomic_cell_scalar_is_compare_exchange_only(
 // or non-address fixed integer of width 8, 16, 32, or 64.
 public machine atomic_cell_scalar_supported(
     scalar: ScalarTypeDesc
-) -> bool {
+) -> bool8 {
     match scalar.kind {
         1u8 -> true, // Boolean
         2u8 ->
@@ -203,7 +203,7 @@ public machine qualified_scalar_from_scalar(
 machine commitment_has_nonzero_byte(
     commitment: @[u8],
     byte_index: u64
-) -> bool
+) -> bool8
     requires byte_index <= commitment.length
     terminates by commitment.length - byte_index {
     transition byte_index < commitment.length {
@@ -218,7 +218,7 @@ machine commitment_has_nonzero_byte(
 
 public machine scalar_address_model_is_mathematical(
     model: @ScalarAddressModel
-) -> bool {
+) -> bool8 {
     closed_int_is_address(model.carrier) && model.semantics_version != 0u32 && commitment_has_nonzero_byte(@model.commitment[..], 0u64)
 }
 
@@ -274,8 +274,8 @@ public machine encode_scalar_type_identity(
         pos: u64
     ) -> |cb|::WriteResult
         requires pos <= out.length {
-        let valid_carrier: bool = scalar.int_carrier == INT_CARRIER_FIXED || scalar.int_carrier == INT_CARRIER_ADDRESS || scalar.int_carrier == INT_CARRIER_UNBOUNDED;
-        let valid_sign: bool = scalar.int_sign == |ic|::SIGN_SIGNED || scalar.int_sign == |ic|::SIGN_UNSIGNED;
+        let valid_carrier: bool8 = scalar.int_carrier == INT_CARRIER_FIXED || scalar.int_carrier == INT_CARRIER_ADDRESS || scalar.int_carrier == INT_CARRIER_UNBOUNDED;
+        let valid_sign: bool8 = scalar.int_sign == |ic|::SIGN_SIGNED || scalar.int_sign == |ic|::SIGN_UNSIGNED;
         match valid_carrier && valid_sign {
             false -> |cb|::WriteResult { ok: false, next_pos: pos },
             true -> {

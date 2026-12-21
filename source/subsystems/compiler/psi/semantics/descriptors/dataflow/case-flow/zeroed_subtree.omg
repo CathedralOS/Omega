@@ -6,14 +6,14 @@ use copies_and_result.omg as cr;
 public const MAX_EXCLUDED_PATHS: u64 = 4u64;
 
 public data ZeroedSubtree [copy] {
-    valid: bool;
+    valid: bool8;
     structural_type: u64;
     len: u64;
     excluded: [|cr|::CompactPath; 4];
 }
 
 data CompactResult [copy] {
-    valid: bool;
+    valid: bool8;
     len: u64;
 }
 
@@ -110,7 +110,7 @@ public machine path_cmp_lex(
 public machine path_eq(
     left: |cr|::CompactPath,
     right: |cr|::CompactPath
-) -> bool {
+) -> bool8 {
     transition (left.len <= 4u64 && right.len <= 4u64) {
         true -> {
             path_cmp_lex(left, right) == 0i64
@@ -184,7 +184,7 @@ machine path_starts_with_loop(
     path: |cr|::CompactPath,
     prefix: |cr|::CompactPath,
     segment_index: u64
-) -> bool
+) -> bool8
     requires path.len <= 4u64
     requires prefix.len <= 4u64
     requires prefix.len <= path.len
@@ -204,7 +204,7 @@ machine path_starts_with_loop(
 machine path_starts_with(
     path: |cr|::CompactPath,
     prefix: |cr|::CompactPath
-) -> bool
+) -> bool8
     requires path.len <= 4u64
     requires prefix.len <= 4u64 {
     transition (prefix.len > path.len) {
@@ -241,7 +241,7 @@ machine widen_path(
 machine seg_covers(
     broad: |cr|::PathSeg,
     narrow: |cr|::PathSeg
-) -> bool {
+) -> bool8 {
     transition (|cr|::seg_eq(broad, narrow)) {
         true -> true,
         false -> {
@@ -259,7 +259,7 @@ machine path_covers_loop(
     broad: |cr|::CompactPath,
     narrow: |cr|::CompactPath,
     segment_index: u64
-) -> bool
+) -> bool8
     requires broad.len <= 4u64
     requires narrow.len <= 4u64
     requires broad.len <= narrow.len
@@ -280,7 +280,7 @@ machine path_covers_loop(
 public machine path_covers(
     broad: |cr|::CompactPath,
     narrow: |cr|::CompactPath
-) -> bool
+) -> bool8
     requires broad.len <= 4u64
     requires narrow.len <= 4u64 {
     transition (broad.len > narrow.len) {
@@ -291,7 +291,7 @@ public machine path_covers(
 
 machine is_whole_array_write(
     path: |cr|::CompactPath
-) -> bool {
+) -> bool8 {
     transition (path.len == 0u64) {
         true -> true,
         false -> {
@@ -309,7 +309,7 @@ machine any_covers_loop(
     tree: ZeroedSubtree,
     target: |cr|::CompactPath,
     exclusion_index: u64
-) -> bool
+) -> bool8
     requires tree.len <= 4u64
     requires target.len <= 4u64
     requires exclusion_index <= tree.len
@@ -335,7 +335,7 @@ machine all_covered_by_loop(
     covered_tree: ZeroedSubtree,
     covering_tree: ZeroedSubtree,
     exclusion_index: u64
-) -> bool
+) -> bool8
     requires covered_tree.len <= 4u64
     requires covering_tree.len <= 4u64
     requires exclusion_index <= covered_tree.len
@@ -355,7 +355,7 @@ machine all_covered_by_loop(
 public machine zeroed_write_is_noop(
     tree: ZeroedSubtree,
     rel_write: |cr|::CompactPath
-) -> bool
+) -> bool8
     requires tree.len <= 4u64
     requires rel_write.len <= 4u64 {
     transition (!tree.valid || tree.len == 0u64 || is_whole_array_write(rel_write)) {
@@ -368,7 +368,7 @@ machine excludes_tag_loop(
     tree: ZeroedSubtree,
     rel_path: |cr|::CompactPath,
     exclusion_index: u64
-) -> bool
+) -> bool8
     requires tree.len <= 4u64
     requires rel_path.len <= 4u64
     requires exclusion_index <= tree.len
@@ -393,7 +393,7 @@ machine excludes_tag_loop(
 public machine zeroed_excludes_tag(
     tree: ZeroedSubtree,
     rel_path: |cr|::CompactPath
-) -> bool
+) -> bool8
     requires tree.len <= 4u64
     requires rel_path.len <= 4u64 {
     transition (!tree.valid || tree.len == 0u64) {
@@ -406,7 +406,7 @@ machine zeroed_equal_loop(
     left: ZeroedSubtree,
     right: ZeroedSubtree,
     exclusion_index: u64
-) -> bool
+) -> bool8
     requires left.len <= 4u64
     requires right.len <= 4u64
     requires left.len == right.len
@@ -428,7 +428,7 @@ machine zeroed_equal_loop(
 public machine zeroed_equal(
     left: ZeroedSubtree,
     right: ZeroedSubtree
-) -> bool
+) -> bool8
     requires left.len <= 4u64
     requires right.len <= 4u64 {
     transition (left.valid != right.valid) {
@@ -451,7 +451,7 @@ machine paths_valid_loop(
     paths: @[|cr|::CompactPath],
     len: u64,
     path_index: u64
-) -> bool
+) -> bool8
     requires len <= paths.length
     requires path_index <= len
     terminates by len - path_index {
@@ -469,8 +469,8 @@ machine paths_valid_loop(
 machine compact_path_less(
     left: |cr|::CompactPath,
     right: |cr|::CompactPath,
-    broad_first: bool
-) -> bool {
+    broad_first: bool8
+) -> bool8 {
     transition (left.len <= 4u64 && right.len <= 4u64) {
         false -> false,
         true -> {
@@ -487,7 +487,7 @@ machine sift_down_paths(
     paths: @mutable [|cr|::CompactPath],
     heap_len: u64,
     root_index: u64,
-    broad_first: bool
+    broad_first: bool8
 )
     requires heap_len <= paths.length && root_index < heap_len
     terminates by heap_len - root_index {
@@ -527,7 +527,7 @@ machine sift_down_paths(
 machine build_paths_heap(
     paths: @mutable [|cr|::CompactPath],
     len: u64,
-    broad_first: bool,
+    broad_first: bool8,
     remaining: u64
 )
     requires len <= paths.length && remaining <= len
@@ -545,7 +545,7 @@ machine build_paths_heap(
 machine extract_paths_heap(
     paths: @mutable [|cr|::CompactPath],
     heap_len: u64,
-    broad_first: bool
+    broad_first: bool8
 )
     requires heap_len <= paths.length
     terminates by heap_len {
@@ -602,7 +602,7 @@ machine any_slice_covers_loop(
     prefix_len: u64,
     candidate: |cr|::CompactPath,
     scan_index: u64
-) -> bool
+) -> bool8
     requires prefix_len <= paths.length
     requires scan_index <= prefix_len
     requires candidate.len <= 4u64
@@ -712,7 +712,7 @@ machine any_empty_path_loop(
     paths: @[|cr|::CompactPath],
     len: u64,
     path_index: u64
-) -> bool
+) -> bool8
     requires len <= paths.length
     requires path_index <= len
     terminates by len - path_index {
@@ -730,7 +730,7 @@ machine any_empty_path_loop(
 machine sort_paths(
     paths: @mutable [|cr|::CompactPath],
     len: u64,
-    broad_first: bool
+    broad_first: bool8
 )
     requires len <= paths.length {
     transition (len > 1u64) {
@@ -946,7 +946,7 @@ public machine zeroed_intersect(
 public const CSR_MAX_EXCLUDED_PATHS: u64 = 64u64;
 
 public data ZeroedCsrResult [copy] {
-    valid: bool;
+    valid: bool8;
     path_count: u64;
     segment_count: u64;
 }
@@ -960,7 +960,7 @@ public machine zeroed_csr_invalid(
 machine csr_seg_covers(
     broad: |cr|::PathSeg,
     narrow: |cr|::PathSeg
-) -> bool {
+) -> bool8 {
     transition (|cr|::seg_eq(broad, narrow)) {
         true -> true,
         false -> {
@@ -976,7 +976,7 @@ machine csr_slice_covers_loop(
     narrow: @[|cr|::PathSeg],
     n_start: u64,
     offset: u64
-) -> bool
+) -> bool8
     requires b_start <= broad.length
     requires b_len <= broad.length - b_start
     requires n_start <= narrow.length
@@ -1001,7 +1001,7 @@ public machine csr_slice_covers(
     narrow: @[|cr|::PathSeg],
     n_start: u64,
     n_end: u64
-) -> bool
+) -> bool8
     requires b_start <= b_end
     requires b_end <= broad.length
     requires n_start <= n_end
@@ -1083,7 +1083,7 @@ machine csr_slice_starts_with_loop(
     x_start: u64,
     x_len: u64,
     offset: u64
-) -> bool
+) -> bool8
     requires p_start <= path.length
     requires x_len <= path.length - p_start
     requires x_start <= prefix.length
@@ -1108,7 +1108,7 @@ machine csr_slice_starts_with(
     prefix: @[|cr|::PathSeg],
     x_start: u64,
     x_end: u64
-) -> bool
+) -> bool8
     requires p_start <= p_end
     requires p_end <= path.length
     requires x_start <= x_end
@@ -1184,7 +1184,7 @@ machine csr_slice_cmp_broad_first(
 
 machine csr_path_is_whole_array_write(
     segs: @[|cr|::PathSeg]
-) -> bool {
+) -> bool8 {
     transition (segs.length == 0u64) {
         true -> true,
         false -> segs.length == 1u64 && segs[0u64].kind == 5u64
@@ -1196,7 +1196,7 @@ machine csr_offsets_valid_loop(
     path_count: u64,
     segment_limit: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires path_count < offsets.length
     requires idx <= path_count
     terminates by path_count - idx {
@@ -1217,7 +1217,7 @@ public machine csr_offsets_valid(
     offsets: @[u64],
     path_count: u64,
     segment_limit: u64
-) -> bool
+) -> bool8
     ensures !result || path_count < offsets.length {
     transition (path_count >= offsets.length) {
         true -> false,
@@ -1236,7 +1236,7 @@ machine csr_any_covers_loop(
     path_count: u64,
     rel_write: @[|cr|::PathSeg],
     idx: u64
-) -> bool
+) -> bool8
     requires path_count < offsets.length
     requires idx <= path_count
     terminates by path_count - idx {
@@ -1263,7 +1263,7 @@ public machine csr_write_is_noop(
     segments: @[|cr|::PathSeg],
     path_count: u64,
     rel_write: @[|cr|::PathSeg]
-) -> bool {
+) -> bool8 {
     transition (path_count == 0u64 || path_count >= offsets.length || csr_path_is_whole_array_write(rel_write)) {
         true -> false,
         false -> {
@@ -1283,7 +1283,7 @@ machine csr_all_covered_by_loop(
     covering_segments: @[|cr|::PathSeg],
     covering_count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires covered_count < covered_offsets.length
     requires covering_count < covering_offsets.length
     requires idx <= covered_count
@@ -1389,7 +1389,7 @@ machine csr_order_cmp(
     path_count: u64,
     left_idx: u64,
     right_idx: u64,
-    broad_first: bool
+    broad_first: bool8
 ) -> i64
     requires path_count < offsets.length {
     transition (left_idx >= path_count || right_idx >= path_count) {
@@ -1418,8 +1418,8 @@ machine csr_order_less(
     path_count: u64,
     left_idx: u64,
     right_idx: u64,
-    broad_first: bool
-) -> bool
+    broad_first: bool8
+) -> bool8
     requires path_count < offsets.length {
     let cmp: i64 = csr_order_cmp(offsets, segments, path_count, left_idx, right_idx, broad_first);
     match cmp != 0i64 {
@@ -1435,8 +1435,8 @@ machine csr_order_is_sorted_loop(
     order: @[u64],
     order_len: u64,
     idx: u64,
-    broad_first: bool
-) -> bool
+    broad_first: bool8
+) -> bool8
     requires path_count < offsets.length
     requires order_len <= order.length
     requires idx <= order_len
@@ -1458,7 +1458,7 @@ machine csr_order_sift_down(
     order: @mutable [u64],
     root: u64,
     heap_len: u64,
-    broad_first: bool
+    broad_first: bool8
 )
     requires path_count < offsets.length
     requires heap_len <= order.length && root < heap_len
@@ -1499,7 +1499,7 @@ machine csr_order_heapify_loop(
     order: @mutable [u64],
     idx: u64,
     order_len: u64,
-    broad_first: bool
+    broad_first: bool8
 )
     requires path_count < offsets.length
     requires order_len <= order.length && idx <= order_len
@@ -1520,7 +1520,7 @@ machine csr_order_extract_loop(
     path_count: u64,
     order: @mutable [u64],
     end: u64,
-    broad_first: bool
+    broad_first: bool8
 )
     requires path_count < offsets.length
     requires end <= order.length
@@ -1545,7 +1545,7 @@ machine csr_sort_order_loop(
     order: @mutable [u64],
     order_len: u64,
     _idx: u64,
-    broad_first: bool
+    broad_first: bool8
 )
     requires path_count < offsets.length
     requires order_len <= order.length
@@ -1650,7 +1650,7 @@ machine csr_prefix_subsume_order_loop(
                             let c_end: u64 = offsets[candidate + 1u64];
                             let p_start: u64 = offsets[prev];
                             let p_end: u64 = offsets[prev + 1u64];
-                            let covered: bool = match c_start <= c_end && c_end <= segments.length && p_start <= p_end && p_end <= segments.length {
+                            let covered: bool8 = match c_start <= c_end && c_end <= segments.length && p_start <= p_end && p_end <= segments.length {
                                 true -> csr_slice_starts_with(segments, c_start, c_end, segments, p_start, p_end),
                                 false -> false
                             };
@@ -1678,7 +1678,7 @@ machine csr_any_order_covers_loop(
     cand_start: u64,
     cand_end: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires path_count < offsets.length
     requires kept_len <= order.length
     requires cand_start <= cand_end
@@ -1694,7 +1694,7 @@ machine csr_any_order_covers_loop(
                 true -> {
                     let p_start: u64 = offsets[prev];
                     let p_end: u64 = offsets[prev + 1u64];
-                    let covers: bool = match p_start <= p_end && p_end <= segments.length {
+                    let covers: bool8 = match p_start <= p_end && p_end <= segments.length {
                         true -> csr_slice_covers(segments, p_start, p_end, segments, cand_start, cand_end),
                         false -> false
                     };

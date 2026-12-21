@@ -20,7 +20,7 @@ use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
 
 // Both offsets are zero-based. The names are relative to the Product file.
 public data Anchor [copy] {
-    valid: bool;
+    valid: bool8;
     owner: |syntax|::SyntaxSourceSpan;
     member: |syntax|::SyntaxSourceSpan;
     root: u64;
@@ -93,7 +93,7 @@ machine resolve_with_typed_pages(
                             locate(
                                 @local[..split],
                                 @local[suffix..],
-                                row.declaration.operand.subject.applied,
+                                row.declaration.operand.subject.applied == true,
                                 @file,
                                 @scratch.inputs.pool[..used],
                                 binding,
@@ -131,11 +131,11 @@ machine requirement<'pool>(
     let edge: |authored|::Occurrence = selected.edges[0];
     let importer: |authored|::Importer = edge.importer;
     let destination: |authored|::Target = edge.target;
-    let issuer: bool = match importer {
+    let issuer: bool8 = match importer {
         |authored|::Importer::Authored { source_id } -> source_id == author.source_id,
         _ -> false
     };
-    let target: bool = match destination {
+    let target: bool8 = match destination {
         |authored|::Target::Local { slot } -> slot == 0,
         _ -> false
     };
@@ -180,7 +180,7 @@ machine delimiter(
 machine locate(
     service: @[u8],
     name: @[u8],
-    applied: bool,
+    applied: bool8,
     file: @|custody|::SourceFile,
     source: @[u8],
     binding: @|resolution|::ResolvedPage,

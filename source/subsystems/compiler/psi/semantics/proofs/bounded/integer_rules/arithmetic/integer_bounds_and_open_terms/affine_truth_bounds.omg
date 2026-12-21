@@ -48,7 +48,7 @@ machine clamp_i64(
 }
 
 data CheckedI64 [copy] {
-    ok: bool;
+    ok: bool8;
     value: i64;
 }
 
@@ -101,7 +101,7 @@ machine checked_div_i64(
 }
 
 machine eval_truth_bounds_step(
-    is_signed: bool,
+    is_signed: bool8,
     carrier_min: i64,
     carrier_max: i64,
     steps: @[AffineStep],
@@ -109,7 +109,7 @@ machine eval_truth_bounds_step(
     index: u64,
     cur_min: i64,
     cur_max: i64,
-    saw_total_image: bool
+    saw_total_image: bool8
 ) -> TruthBoundsResult
     requires index <= bound
     terminates by bound - index {
@@ -287,7 +287,7 @@ machine eval_truth_bounds_step(
 }
 
 public machine evaluate_truth_bounds(
-    is_signed: bool,
+    is_signed: bool8,
     carrier_min: i64,
     carrier_max: i64,
     steps: @[AffineStep],

@@ -37,9 +37,9 @@ public machine render_argument(
 }
 
 public data Selection [copy] {
-    update: bool;
-    offline: bool;
-    accept_all: bool;
+    update: bool8;
+    offline: bool8;
+    accept_all: bool8;
     count: u64;
     used: u64;
     revision: |views|::FieldSpan;
@@ -52,7 +52,7 @@ public machine contains(
     positions: @[|views|::FieldSpan],
     bytes: @[u8],
     value: @[u8]
-) -> bool {
+) -> bool8 {
     scan(selection.count, positions, bytes, value, 0)
 
     machine scan(
@@ -61,7 +61,7 @@ public machine contains(
         bytes: @[u8],
         value: @[u8],
         index: u64
-    ) -> bool
+    ) -> bool8
         requires index <= positions.length
         terminates by positions.length - index {
         transition {
@@ -78,7 +78,7 @@ public machine retain(
     bytes: @mutable [u8],
     field: Field,
     value: @[u8]
-) -> bool {
+) -> bool8 {
     let index: u64 = selection.count;
     transition {
         value.length == 0 || (field in Field::Positional && index >= positions.length) -> false,
@@ -144,13 +144,13 @@ public data Plan [copy] {
 
 machine is_ascii_whitespace(
     byte_value: u8
-) -> bool {
+) -> bool8 {
     byte_value == 32u8 || byte_value == 9u8 || byte_value == 10u8 || byte_value == 13u8 || byte_value == 11u8 || byte_value == 12u8
 }
 
 machine has_surrounding_whitespace(
     locator_bytes: @[u8]
-) -> bool {
+) -> bool8 {
     transition locator_bytes.length == 0u64 {
         true -> false,
         false -> is_ascii_whitespace(locator_bytes[0u64]) || is_ascii_whitespace(locator_bytes[locator_bytes.length - 1u64])
@@ -159,7 +159,7 @@ machine has_surrounding_whitespace(
 
 machine is_valid_git_revision_byte(
     byte_value: u8
-) -> bool {
+) -> bool8 {
     (byte_value >= 48u8 && byte_value <= 57u8) || (byte_value >= 65u8 && byte_value <= 90u8) || (byte_value >= 97u8 && byte_value <= 122u8) || byte_value == 47u8
         || byte_value == 46u8 || byte_value == 95u8 || byte_value == 45u8
 }
@@ -167,7 +167,7 @@ machine is_valid_git_revision_byte(
 machine ends_with_dot_lock(
     revision_bytes: @[u8],
     prefix_end: u64
-) -> bool
+) -> bool8
     requires prefix_end <= revision_bytes.length {
     transition prefix_end < 5u64 {
         true -> false,
@@ -181,7 +181,7 @@ machine scan_git_revision_loop(
     revision_bytes: @[u8],
     byte_index: u64,
     previous_byte: u8
-) -> bool
+) -> bool8
     requires byte_index <= revision_bytes.length
     terminates by revision_bytes.length - byte_index {
     transition byte_index < revision_bytes.length {
@@ -204,7 +204,7 @@ machine scan_git_revision_loop(
 
 public machine is_valid_git_revision(
     revision_bytes: @[u8]
-) -> bool {
+) -> bool8 {
     transition revision_bytes.length == 0u64 || revision_bytes.length > GIT_REVISION_BYTE_LIMIT {
         true -> false,
         false -> {
@@ -225,7 +225,7 @@ public machine plan(
     selection: @Selection,
     positions: @[|views|::FieldSpan],
     bytes: @[u8],
-    has_lock: bool,
+    has_lock: bool8,
     lock_bytes: @[u8]
 ) -> Plan {
     let alias: |views|::FieldSpan = selection.alias;
@@ -254,7 +254,7 @@ machine plan_selected_updates(
     bytes: @[u8],
     lock_bytes: @[u8]
 ) -> Plan {
-    let has_revision: bool = selection.revision.length > 0u64;
+    let has_revision: bool8 = selection.revision.length > 0u64;
     let outcome: |accepted_graph|::UpdateSelectionOutcome = |accepted_graph|::select_update_packages(
         lock_bytes,
         positions,

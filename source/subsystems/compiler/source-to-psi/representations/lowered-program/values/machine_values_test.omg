@@ -23,7 +23,7 @@ public machine with_machine_values_bufs<const Test: MachineValuesTestFn>()
 }
 
 machine require_true(
-    ok: bool
+    ok: bool8
 )
     crashes? Trap {
     transition ok {

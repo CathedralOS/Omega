@@ -73,7 +73,7 @@ public data SchemaKeys {
 machine valid_span(
     span: |wire|::ByteSpan,
     size: u64
-) -> bool {
+) -> bool8 {
     span.len != 0 && span.start <= size && span.len <= size - span.start
 }
 
@@ -83,7 +83,7 @@ machine valid_span(
 machine callable_suffix(
     proof: |wire|::ByteSpan,
     callable: |wire|::ByteSpan
-) -> bool {
+) -> bool8 {
     transition {
         callable.start <= proof.start || callable.len >= proof.len -> false,
         proof.len - callable.len <= 1 -> false,
@@ -97,7 +97,7 @@ public machine valid_policy_slice(
     signatures: @[u64],
     pool_size: u64,
     index: u64
-) -> bool {
+) -> bool8 {
     let count: u64 = entries.length;
     transition {
         count > 9223372036854775807u64 || index >= count -> false,
@@ -127,7 +127,7 @@ public machine valid_policy(
     interfaces: @ProgramInterfaces,
     pool_size: u64,
     index: u64
-) -> bool {
+) -> bool8 {
     transition {
         interfaces.entry_count > interfaces.entries.length || interfaces.schema_count > interfaces.schemas.length -> false,
         interfaces.calling.signature_count > interfaces.calling.signatures.length -> false,
@@ -150,7 +150,7 @@ machine valid_program_slice(
     index: u64,
     program: PolicyProgram,
     limit: u64
-) -> bool {
+) -> bool8 {
     transition {
         program.selected == 0 -> program.base == 0 && program.end == 0,
         program.base >= program.selected || program.selected > program.end || program.end > limit -> false,
@@ -164,7 +164,7 @@ machine valid_program_slice(
 public machine validate_programs_slice(
     entries: @[EntryContract],
     limit: u64
-) -> bool {
+) -> bool8 {
     check(entries, entries.length, limit, entries.length)
 
     machine check(
@@ -172,7 +172,7 @@ public machine validate_programs_slice(
         entry_count: u64,
         limit: u64,
         count: u64
-    ) -> bool
+    ) -> bool8
         requires count <= entries.length
         terminates by count {
         transition {
@@ -187,7 +187,7 @@ public machine validate_programs(
     interfaces: @ProgramInterfaces,
     limit: u64,
     count: u64
-) -> bool
+) -> bool8
     terminates by count {
     transition {
         count == 0 -> true,
@@ -206,7 +206,7 @@ public machine bind_policy(
     index: u64,
     entry: u64,
     program: PolicyProgram
-) -> bool {
+) -> bool8 {
     let machine_id: u64 = program.selected;
     transition {
         machine_id == 0 || machine_id > 256 || !valid_program_slice(@interfaces.entries[..], interfaces.entry_count, index, program, 256) -> false,
@@ -285,14 +285,14 @@ public machine policy_entry(
 public machine policy_member_slice(
     entries: @[EntryContract],
     id: u64
-) -> bool {
+) -> bool8 {
     scan(entries, id, entries.length)
 
     machine scan(
         entries: @[EntryContract],
         id: u64,
         count: u64
-    ) -> bool
+    ) -> bool8
         requires count <= entries.length
         terminates by count {
         transition count == 0 {
@@ -312,7 +312,7 @@ public machine policy_member(
     interfaces: @ProgramInterfaces,
     id: u64,
     count: u64
-) -> bool {
+) -> bool8 {
     transition count > interfaces.entries.length {
         true -> false,
         false -> policy_member_slice(@interfaces.entries[..count], id)
@@ -323,7 +323,7 @@ public machine insert_schema_key_slice(
     rows: @mutable [SchemaKey],
     index: u64,
     key: SchemaKey
-) -> bool {
+) -> bool8 {
     transition {
         index >= rows.length || key.declaration == 0 || key.application == 0 -> false,
         !unique(@rows[..index], key, 0) -> false,
@@ -337,7 +337,7 @@ public machine insert_schema_key_slice(
         previous: @[SchemaKey],
         key: SchemaKey,
         i: u64
-    ) -> bool
+    ) -> bool8
         requires i <= previous.length
         terminates by previous.length - i {
         transition {
@@ -352,7 +352,7 @@ public machine insert(
     keys: @mutable SchemaKeys,
     index: u64,
     key: SchemaKey
-) -> bool {
+) -> bool8 {
     insert_schema_key_slice(@mutable keys.rows[..], index, key)
 }
 
@@ -513,7 +513,7 @@ machine write_entries(
         target: |wire|::ByteSpan,
         previous: @[EntryContract],
         j: u64
-    ) -> bool
+    ) -> bool8
         requires j <= previous.length
         terminates by previous.length - j {
         transition {
@@ -531,7 +531,7 @@ public machine write_owners(
     keys: @SchemaKeys,
     calling: @|policies|::IdentityKeys,
     metadata: @mutable |publication|::PublishedEntryMetadata
-) -> bool {
+) -> bool8 {
     transition {
         interfaces.entry_count > interfaces.entries.length || interfaces.schema_count > interfaces.schemas.length -> false,
         interfaces.calling.request_count > interfaces.calling.requests.length -> false,
@@ -548,7 +548,7 @@ public machine write_owners(
         keys: @SchemaKeys,
         metadata: @mutable |publication|::PublishedEntryMetadata,
         remaining: u64
-    ) -> bool
+    ) -> bool8
         requires remaining <= interfaces.entries.length
         terminates by remaining {
         transition remaining == 0 {
@@ -569,7 +569,7 @@ public machine write_owners(
         keys: @|policies|::IdentityKeys,
         metadata: @mutable |publication|::PublishedEntryMetadata,
         remaining: u64
-    ) -> bool
+    ) -> bool8
         requires remaining <= rows.requests.length
         terminates by remaining {
         transition {
@@ -588,9 +588,9 @@ public machine write_owners(
         metadata: @mutable |publication|::PublishedEntryMetadata,
         declaration: u32,
         owner: |publication|::DeclarationCustody,
-        calling: bool
-    ) -> bool {
-        let package: bool = owner.kind == |publication|::CUSTODY_PACKAGE;
+        calling: bool8
+    ) -> bool8 {
+        let package: bool8 = owner.kind == |publication|::CUSTODY_PACKAGE;
         let count: u64 = match calling {
             true -> metadata.calling_custody_count,
             false -> metadata.entry_custody_count
@@ -646,7 +646,7 @@ public machine write_owners(
         a: @[u8; 32],
         b: @[u8; 32],
         i: u64
-    ) -> bool
+    ) -> bool8
         requires i <= 32
         terminates by 32 - i {
         transition {

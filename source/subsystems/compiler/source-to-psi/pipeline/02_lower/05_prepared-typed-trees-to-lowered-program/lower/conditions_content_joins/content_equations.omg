@@ -19,17 +19,17 @@ public data ContentOperand [copy] {
 
 public data ContentEquationSpec [copy] {
     algebra_id: u64;
-    left_is_separate: bool;
+    left_is_separate: bool8;
     left_a: ContentOperand;
     left_b: ContentOperand;
-    right_is_separate: bool;
+    right_is_separate: bool8;
     right_a: ContentOperand;
     right_b: ContentOperand;
 }
 
 public data QualifiedEnsureClause [copy] {
     obligation_id: u64;
-    is_content_conservation: bool;
+    is_content_conservation: bool8;
     algebra_id: u64;
     left_sig: u64;
     right_sig: u64;
@@ -40,8 +40,8 @@ public data QualifiedEnsureClause [copy] {
 public data QualifyContentResult [copy] {
     error_code: u64;
     ensures_count: u64;
-    scanned_existing_ensures: bool;
-    computed_max_obligation: bool;
+    scanned_existing_ensures: bool8;
+    computed_max_obligation: bool8;
 }
 
 machine find_projection_loop(
@@ -69,7 +69,7 @@ machine resolve_side(
     rows: @[StructuralProjectionRow],
     row_count: u64,
     algebra_id: u64,
-    is_separate: bool,
+    is_separate: bool8,
     a: ContentOperand,
     b: ContentOperand,
     out_sig: @mutable u64
@@ -119,7 +119,7 @@ machine has_existing_conservation(
     ensures: @[QualifiedEnsureClause],
     count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <=
     ensures.length
     terminates by
@@ -164,7 +164,7 @@ machine has_duplicate_guarantee(
     left_sig: u64,
     right_sig: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <=
     ensures.length
     terminates by
@@ -305,7 +305,7 @@ public machine qualify_content_equations(
                         computed_max_obligation: false
                     },
                 false -> {
-                    let need_max: bool = published_count == 0u64;
+                    let need_max: bool8 = published_count == 0u64;
                     mutable last_ob: u64 = match need_max {
                         true -> max_obligation_loop(@ensures [..], $ensures_count, 0u64, 0u64),
                         false -> 0u64
@@ -334,7 +334,7 @@ public machine qualify_content_equations(
 }
 
 public data CanonicalSidesResult [copy] {
-    swapped: bool;
+    swapped: bool8;
     first_digest: u64;
     second_digest: u64;
 }
@@ -345,7 +345,7 @@ machine slices_lex_greater_loop(
     right: @[u64],
     right_len: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires left_len <= left.length
     requires right_len <= right.length
     requires idx <= left_len
@@ -388,7 +388,7 @@ public machine canonicalize_content_contract_sides(
 ) -> CanonicalSidesResult
     requires left_len <= left_parts.length
     requires right_len <= right_parts.length {
-    let swapped: bool = slices_lex_greater_loop(left_parts, left_len, right_parts, right_len, 0u64);
+    let swapped: bool8 = slices_lex_greater_loop(left_parts, left_len, right_parts, right_len, 0u64);
     let left_hash: u64 = hash_part_slice(left_parts, left_len, 0u64, left_len);
     let right_hash: u64 = hash_part_slice(right_parts, right_len, 0u64, right_len);
     match swapped {
@@ -411,7 +411,7 @@ public machine is_machine_covered_sorted(
     covered: @[u64],
     count: u64,
     machine_id: u64
-) -> bool
+) -> bool8
     requires count <= covered.length {
     probe(covered, 0u64, count, machine_id)
 
@@ -420,7 +420,7 @@ public machine is_machine_covered_sorted(
         low: u64,
         high: u64,
         machine_id: u64
-    ) -> bool
+    ) -> bool8
         requires low <= high
         requires high <= covered.length
         terminates by high - low {

@@ -58,7 +58,7 @@ public data NativeWordEnvelopeResult [copy] {
     status: u8;
     byte_size: u16;
     alignment: u16;
-    contains_record: bool;
+    contains_record: bool8;
 }
 
 machine unwrap_native_word_envelope_loop(
@@ -68,7 +68,7 @@ machine unwrap_native_word_envelope_loop(
     remaining_steps: u64,
     expected_byte_size: u16,
     expected_alignment: u16,
-    contains_record: bool
+    contains_record: bool8
 ) -> NativeWordEnvelopeResult
     terminates by remaining_steps {
     match remaining_steps == 0u64 {
@@ -177,12 +177,12 @@ public machine validate_native_word_envelope(
 
 public data ScalarDescriptor [copy] {
     scalar_kind: u8;
-    is_address: bool;
+    is_address: bool8;
     bit_width: u16;
 }
 
 public data ScalarExtentResult [copy] {
-    is_valid: bool;
+    is_valid: bool8;
     byte_extent: u64;
 }
 
@@ -232,7 +232,7 @@ public machine boundary_scalar_byte_extent(
 
 public data SortedByteCell [copy] {
     element_index: u64;
-    is_unsigned_byte: bool;
+    is_unsigned_byte: bool8;
     byte_value: u8;
 }
 
@@ -292,7 +292,7 @@ public machine measure_terminated_c_string_length(
 
 public machine is_valid_descriptor_mode(
     mode: i64
-) -> bool {
+) -> bool8 {
     mode == MODE_O_TEXT || mode == MODE_O_BINARY || mode == MODE_O_WTEXT || mode == MODE_O_U16TEXT || mode == MODE_O_U8TEXT
 }
 
@@ -323,7 +323,7 @@ public machine check_buffered_stream_write(
     current_stdout_bytes: u64,
     current_stderr_bytes: u64,
     write_byte_count: u64,
-    has_limits: bool,
+    has_limits: bool8,
     stdout_limit_bytes: u64,
     stderr_limit_bytes: u64,
     combined_limit_bytes: u64

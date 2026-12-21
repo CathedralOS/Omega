@@ -173,14 +173,14 @@ public data PublishedBoundaryDomainReq [copy] {
 // A checked method retains its declaration types independently of its
 // lowered parameter lanes. Accessors and compiler primitives omit it.
 public data PublishedBoundarySource [copy] {
-    present: bool;
+    present: bool8;
     execution: |execution|::Execution;
     package_key: [u8; 32];
     path: |entry_wire|::ByteSpan;
     requirement: |entry_wire|::ByteSpan;
     result: |entry_wire|::ByteSpan;
-    may_suspend: bool;
-    may_block: bool;
+    may_suspend: bool8;
+    may_block: bool8;
 }
 
 public data PublishedBoundaryMachineSpec [copy] {
@@ -193,8 +193,8 @@ public data PublishedBoundaryMachineSpec [copy] {
     role: u8;
     kind: u8;
     completion: u8;
-    unconditional_termination: bool;
-    has_attachment: bool;
+    unconditional_termination: bool8;
+    has_attachment: bool8;
     attachment: u64;
     first_param_order: u64;
     param_order_count: u64;
@@ -209,8 +209,8 @@ public data PublishedBoundaryMachineSpec [copy] {
     scalar_require_count: u32;
     first_fixed_reach: u64;
     fixed_reach_count: u64;
-    service_reach_is_installation_bound: bool;
-    has_owning_service: bool;
+    service_reach_is_installation_bound: bool8;
+    has_owning_service: bool8;
     owning_service: u64;
     first_service_ceiling: u64;
     service_ceiling_count: u64;
@@ -239,14 +239,14 @@ public data PublishedStructuralDomainSpec [copy] {
     name_start: u64;
     name_len: u64;
     carrier: u64;
-    has_subject_identity: bool;
+    has_subject_identity: bool8;
     subject_name_start: u64;
     subject_name_len: u64;
-    has_required_memberships: bool;
+    has_required_memberships: bool8;
     first_prereq: u64;
     prereq_count: u64;
     byte_predicate_mask: u8;
-    has_establishment_routes: bool;
+    has_establishment_routes: bool8;
     first_route: u64;
     route_count: u64;
 }
@@ -269,8 +269,8 @@ public data PublishedStructuralReferentSpec [copy] {
     id: u64;
     name_start: u64;
     name_len: u64;
-    foreign_descriptor: bool;
-    abstract_opaque: bool;
+    foreign_descriptor: bool8;
+    abstract_opaque: bool8;
 }
 
 public data PublishedStructuralField [copy] {
@@ -296,12 +296,12 @@ public data PublishedStructuralTypeSpec [copy] {
     name_start: u64;
     name_len: u64;
     // A complete application coordinate must not be wrapped in named(name(...)).
-    has_type_coordinate: bool;
+    has_type_coordinate: bool8;
     multiplicity: u8;
-    owns_linear_claim: bool;
-    no_code_affine_cleanup: bool;
-    descriptor_cleanup: bool;
-    has_erased_lifetimes: bool;
+    owns_linear_claim: bool8;
+    no_code_affine_cleanup: bool8;
+    descriptor_cleanup: bool8;
+    has_erased_lifetimes: bool8;
     shape_tag: u8;
     first_field: u64;
     field_count: u64;
@@ -309,7 +309,7 @@ public data PublishedStructuralTypeSpec [copy] {
     case_count: u64;
     target_type: u64;
     target_access: u8;
-    has_target_access: bool;
+    has_target_access: bool8;
     array_length: u64;
     primitive_scalar: |places|::ScalarTypeWire;
 }
@@ -372,7 +372,7 @@ public machine is_operation_result(
     place: PublishedStructuralPlace,
     producer: u64,
     storage: u64
-) -> bool {
+) -> bool8 {
     place.kind.tag == |places|::PLACE_OPERATION_RESULT && place.kind.id_a == producer && place.kind.id_b == storage
 }
 
@@ -380,7 +380,7 @@ public machine is_byte_literal(
     place: PublishedStructuralPlace,
     ordinal: u32,
     storage: u64
-) -> bool {
+) -> bool8 {
     place.kind.tag == |places|::PLACE_BYTE_SEQUENCE_LITERAL && place.kind.ordinal_or_pos == ordinal && place.kind.id_a == storage
 }
 
@@ -390,7 +390,7 @@ public data PublishedStructuralParam [copy] {
     position: u32;
     multiplicity: u8;
     access: u8;
-    is_mutable: bool;
+    is_mutable: bool8;
     first_qual: u32;
     qual_count: u32;
     first_proj_qual: u32;
@@ -420,7 +420,7 @@ public data PublishedStructArg [copy] {
 public data PublishedRecordFieldInit [copy] {
     field_id: u64;
     value_tag: u8;
-    has_range_obligation: bool;
+    has_range_obligation: bool8;
     struct_arg_idx: u32;
     scalar_value: u64;
     range_obligation: u64;
@@ -452,7 +452,7 @@ public data PublishedStructOp [copy] {
     op_tag: u8;
     result_kind: u8;
     sub_tag: u8;
-    flag: bool;
+    flag: bool8;
     result_idx: u32;
     id_a: u64;
     id_b: u64;
@@ -479,7 +479,7 @@ public data PublishedCaseSucc [copy] {
 public data PublishedBlockExt [copy] {
     block_slot: u32;
     term_kind: u8;
-    has_cleanup_override: bool;
+    has_cleanup_override: bool8;
     first_struct_param: u32;
     struct_param_count: u32;
     term_edge_id: u64;
@@ -500,22 +500,22 @@ public data PublishedBlockExt [copy] {
 
 public data PublishedParameter [copy] {
     value: |scalar|::ScalarValue;
-    is_mutable: bool;
+    is_mutable: bool8;
 }
 
 public data ScalarPromises [copy] {
-    termination: bool;
-    authored_reaches: bool;
-    authored_invokes: bool;
+    termination: bool8;
+    authored_reaches: bool8;
+    authored_invokes: bool8;
     crash_mask: u8;
 }
 
 public data PublishedMachineSpec [copy] {
     // Private progress can strengthen the callable envelope without
     // changing the declaration or its contract digest.
-    derived_termination: bool;
-    declared_must_crash: bool;
-    nested: bool;
+    derived_termination: bool8;
+    declared_must_crash: bool8;
+    nested: bool8;
     // For members of an installed policy the wire carries no package
     // key. The declaration owner is the consumed toolchain file revision.
     package_key: [u8; 32];
@@ -534,12 +534,12 @@ public data PublishedMachineSpec [copy] {
     // Both rows index machine_service_ids. Only reach closes over parents.
     first_synchronous_entry: u64;
     synchronous_entry_count: u64;
-    may_suspend: bool;
-    may_block: bool;
+    may_suspend: bool8;
+    may_block: bool8;
     first_ranked_component: u64;
     ranked_component_count: u64;
     // Slice D1 structural machine fields (all default-zero for scalar-only machines).
-    has_attachment: bool;
+    has_attachment: bool8;
     result_kind: u8;
     result_multiplicity: u8;
     attachment_type: u64;
@@ -567,7 +567,7 @@ const BLOCK_SECTION_BODY: u8 = 3u8;
 public machine push_contract_require(
     input: @mutable CanonicalPublishInput,
     prop: |evidence|::ScalarContractProp
-) -> bool {
+) -> bool8 {
     let idx: u64 = input.contract_require_count;
     transition idx < CANONICAL_MAX_CONTRACT_REQUIRES {
         false -> false,
@@ -582,7 +582,7 @@ public machine push_contract_require(
 public machine push_contract_ensure(
     input: @mutable CanonicalPublishInput,
     prop: |evidence|::ScalarContractProp
-) -> bool {
+) -> bool8 {
     let idx: u64 = input.contract_ensure_count;
     transition idx < CANONICAL_MAX_CONTRACT_ENSURES {
         false -> false,
@@ -606,7 +606,7 @@ public data StructuralRequirementList [copy] {
 // framing, using the same path capacity as the module catalog.
 machine framed_requirements(
     bytes: @[u8]
-) -> bool {
+) -> bool8 {
     mutable reader: |decl_wire|::WireReader = |decl_wire|::reader_new();
     mutable scratch: [|paths|::CanonicalStructuralSegment; 256];
     let list: |requirements|::ReadRequirements = |requirements|::decode_structural_requirements(@mutable reader, bytes, @mutable scratch[..]);
@@ -617,7 +617,7 @@ public machine push_structural_requirements(
     input: @mutable CanonicalPublishInput,
     owner: u64,
     bytes: @[u8]
-) -> bool {
+) -> bool8 {
     let count: u64 = input.requirement_list_count;
     transition {
         owner == 0 || count >= input.requirement_lists.length -> false,
@@ -763,7 +763,7 @@ public data PublishedObligationSeal [copy] {
 public machine callee_has_wire_ensures(
     input: @CanonicalPublishInput,
     callee_id: u64
-) -> bool {
+) -> bool8 {
     let slot: u64 = |contract_checks|::find_machine_index_by_id(input, callee_id, 0);
     transition slot < input.machine_count && slot < input.machines.length {
         false -> false,
@@ -778,7 +778,7 @@ public machine operand_fact_unknown(
 
 public data IdentityLink [copy] {
     previous: u32;
-    declared_type: bool;
+    declared_type: bool8;
 }
 
 // Proof summaries retain every call to a declared owner. Behavior and
@@ -797,7 +797,7 @@ public data PublishedCalls {
 machine record_call(
     calls: @mutable PublishedCalls,
     target: u64
-) -> bool {
+) -> bool8 {
     let slot: u64 = calls.count;
     transition {
         target == 0 || target > calls.seen.length -> false,
@@ -858,7 +858,7 @@ public data CanonicalPublishScratch {
     decl_start: [u64; CANONICAL_MAX_MACHINES];
     decl_end: [u64; CANONICAL_MAX_MACHINES];
     ref_origin_cache: [ReferenceOriginList; CANONICAL_MAX_MACHINES];
-    bfs_visited: [bool; CANONICAL_MAX_MACHINES];
+    bfs_visited: [bool8; CANONICAL_MAX_MACHINES];
     bfs_queue: [u64; CANONICAL_MAX_MACHINES];
     semantic_bytes: [u8; CANONICAL_MAX_SEMANTIC_BYTES];
     meta_bytes: [u8; CANONICAL_MAX_META_BYTES];
@@ -868,7 +868,7 @@ public data CanonicalPublishScratch {
 }
 
 public data CanonicalPublishResult [copy] {
-    ok: bool;
+    ok: bool8;
     written: u64;
     fingerprint: [u8; 32];
 }
@@ -879,14 +879,14 @@ public machine guarded_crash_sites(
     input: @CanonicalPublishInput,
     body: |scalar|::ScalarBodyResult,
     remaining: u64
-) -> bool
+) -> bool8
     terminates by remaining {
     transition {
         remaining == 0 -> true,
         body.first_block >= |scalar|::MAX_BLOCKS || remaining > |scalar|::MAX_BLOCKS - body.first_block || input.op_count > input.ops.length -> false,
         _ -> {
             let block: |scalar|::ScalarBlock = input.blocks.rows[body.first_block + remaining - 1];
-            let covered: bool = match block.exit {
+            let covered: bool8 = match block.exit {
                 |scalar|::ScalarExit::Crash { cause,.. } ->
                     |scalar|::declared_crash(body.crash_mask, cause) || |scalar|::impossible_crash_guard(
                         @input.blocks,
@@ -1016,7 +1016,7 @@ machine matches_text(
     pool: @[u8],
     span: |entry_wire|::ByteSpan,
     value: @[u8]
-) -> bool {
+) -> bool8 {
     let start: u64 = span.start;
     let size: u64 = span.len;
     transition {
@@ -1063,7 +1063,7 @@ public machine append_fused_provider(
     surface: @[u8],
     provider: @[u8],
     owner: |pub_entry|::DeclarationCustody
-) -> bool {
+) -> bool8 {
     let n: u64 = input.interfaces.schema_count;
     let count: u64 = input.interfaces.provider_count;
     let used: u64 = input.name_len;
@@ -1144,7 +1144,7 @@ public machine append_toolchain_entry(
     callable_length: u64,
     physical: |entry_signatures|::Formals,
     storage: |entry_signatures|::Formals
-) -> bool {
+) -> bool8 {
     let index: u64 = input.interfaces.schema_count;
     let owner_start: u64 = reserved_end(input.name_len, target.length);
     let applied_start: u64 = reserved_end(owner_start, declaration.length);
@@ -1208,7 +1208,7 @@ public machine bind_installed_policy(
     base: u64,
     selected: u32,
     retained: u64
-) -> bool {
+) -> bool8 {
     let entry: u64 = match input.entry {
         |prefix|::CallableEntry::Machine { id } -> id,
         _ -> 0
@@ -1241,7 +1241,7 @@ public machine append_program_entry(
     target: @[u8],
     schema_index: u64,
     physical_source_digest: [u8; 32]
-) -> bool {
+) -> bool8 {
     let machine_id: u64 = match input.entry {
         |prefix|::CallableEntry::Machine { id } -> id,
         _ -> 0
@@ -1279,7 +1279,7 @@ public machine append_program_entry(
 public machine program_target_available(
     input: @CanonicalPublishInput,
     target: @[u8]
-) -> bool {
+) -> bool8 {
     let count: u64 = input.interfaces.entry_count;
     let used: u64 = input.name_len;
     count < input.interfaces.entries.length && target.length > 0 && used <= input.name_pool.length && target.length <= input.name_pool.length - used
@@ -1290,7 +1290,7 @@ public machine program_target_available(
         pool: @[u8],
         name: @[u8],
         index: u64
-    ) -> bool
+    ) -> bool8
         requires index <= entries.length
         terminates by entries.length - index {
         transition index < entries.length {
@@ -1389,7 +1389,7 @@ public machine make_primitive_scalar_type_spec(
 
 machine is_valid_scalar_wire(
     scalar: |places|::ScalarTypeWire
-) -> bool {
+) -> bool8 {
     transition scalar.tag == |places|::SCALAR_CALLABLE {
         true -> false,
         _ -> {
@@ -1404,7 +1404,7 @@ machine is_valid_scalar_wire(
 // structural type, which can itself be a borrowed byte view.
 machine valid_borrowed_byte_view(
     spec: PublishedStructuralTypeSpec
-) -> bool {
+) -> bool8 {
     spec.has_target_access && spec.target_type == 0u64 && spec.array_length == 0u64 && spec.field_count == 0u64 && spec.case_count == 0u64 && ((spec.target_access == |sfield|::TAG_ACCESS_SHARED_BORROW
         && spec.multiplicity == |decl_tags|::MULTIPLICITY_UNRESTRICTED) || (spec.target_access == |sfield|::TAG_ACCESS_MUTABLE_BORROW && spec.multiplicity == |decl_tags|::MULTIPLICITY_AFFINE))
 }
@@ -1445,7 +1445,7 @@ machine write_borrowed_byte_view(
 public machine structural_type_is_primitive_scalar(
     row: @PublishedStructuralTypeSpec,
     want: PublishedScalarSpec
-) -> bool {
+) -> bool8 {
     let w: |places|::ScalarTypeWire = scalar_spec_to_wire(want);
     row.shape_tag == |stype|::TAG_PRIMITIVE_SCALAR && is_valid_scalar_wire(w) && row.primitive_scalar.tag == w.tag && row.primitive_scalar.sub_tag == w.sub_tag
         && row.primitive_scalar.width_bits == w.width_bits && row.primitive_scalar.contract_id == w.contract_id
@@ -1454,7 +1454,7 @@ public machine structural_type_is_primitive_scalar(
 public machine push_boundary_scalar_param(
     input: @mutable CanonicalPublishInput,
     st: |scalar|::ScalarType
-) -> bool {
+) -> bool8 {
     let sidx: u64 = input.boundary_scalar_param_count;
     transition sidx < CANONICAL_MAX_BOUNDARY_SCALAR_PARAMS {
         true -> {
@@ -1469,7 +1469,7 @@ public machine push_boundary_scalar_param(
 public machine push_boundary_scalar_spec_param(
     input: @mutable CanonicalPublishInput,
     spec: PublishedScalarSpec
-) -> bool {
+) -> bool8 {
     let w: |places|::ScalarTypeWire = scalar_spec_to_wire(spec);
     let sidx: u64 = input.boundary_scalar_param_count;
     transition sidx < CANONICAL_MAX_BOUNDARY_SCALAR_PARAMS && is_valid_scalar_wire(w) {
@@ -1502,7 +1502,7 @@ public machine boundary_call_result_scalar_spec(
 
 public machine is_valid_rank_scalar_spec(
     spec: PublishedScalarSpec
-) -> bool {
+) -> bool8 {
     match spec.kind == SCALAR_KIND_SIGNED || spec.kind == SCALAR_KIND_UNSIGNED || spec.kind == SCALAR_KIND_ADDRESS {
         false -> false,
         true -> {
@@ -1538,7 +1538,7 @@ public machine record_progress(
     caller: u64,
     ordinal: u64,
     callee: u64
-) -> bool {
+) -> bool8 {
     let end: u64 = input.op_count;
     transition end == 0 || end > input.ops.length || direct_call_callee(input, input.ops[end - 1]) != callee {
         true -> false,
@@ -1549,7 +1549,7 @@ public machine record_progress(
 public machine push_root_reach_dep_sorted(
     input: @mutable CanonicalPublishInput,
     bm_slot: u64
-) -> bool {
+) -> bool8 {
     transition bm_slot < input.boundary_machine_count && input.boundary_machine_count <= CANONICAL_MAX_BOUNDARY_MACHINES && input.name_len <= CANONICAL_MAX_NAMES
             && input.boundary_service_id_count <= CANONICAL_MAX_BOUNDARY_SERVICE_IDS && input.root_reach_dep_count <= CANONICAL_MAX_ROOT_REACH_DEPS
             && input.root_reach_dep_bound_count <= CANONICAL_MAX_ROOT_REACH_DEP_BOUNDS {
@@ -1605,7 +1605,7 @@ public machine push_root_reach_dep_sorted(
         idx: u64,
         ns: u64,
         nl: u64
-    ) -> bool
+    ) -> bool8
         requires idx < input.root_reach_dep_count, input.root_reach_dep_count <= CANONICAL_MAX_ROOT_REACH_DEPS
         requires input.name_len <= CANONICAL_MAX_NAMES, ns <= input.name_len, nl <= input.name_len - ns {
         let cur: PublishedRootReachDependencySpec = input.root_reach_deps[idx];
@@ -1734,7 +1734,7 @@ machine floating_parameters(
     input: @CanonicalPublishInput,
     first: u64,
     count: u64
-) -> bool
+) -> bool8
     terminates by count {
     let slot: u64 = first +| (count -| 1);
     transition {
@@ -1747,7 +1747,7 @@ machine floating_parameters(
 public machine push_scalar_spelling(
     input: @mutable CanonicalPublishInput,
     scalar_type: |scalar|::ScalarType
-) -> bool {
+) -> bool8 {
     mutable text: [u8; 16];
     mutable writer: |identity|::Writer = |identity|::start();
     scalar_spelling(@mutable text[..], @mutable writer, scalar_type);
@@ -1796,10 +1796,10 @@ public machine nominal_sequence_type(
     element: u64,
     sequence: NominalSequence
 ) -> u64 {
-    let shared: bool = sequence in NominalSequence::SharedView;
-    let mutable_view: bool = sequence in NominalSequence::MutableView;
-    let borrowed_view: bool = shared || mutable_view;
-    let slice: bool = borrowed_view || sequence in NominalSequence::Slice;
+    let shared: bool8 = sequence in NominalSequence::SharedView;
+    let mutable_view: bool8 = sequence in NominalSequence::MutableView;
+    let borrowed_view: bool8 = shared || mutable_view;
+    let slice: bool8 = borrowed_view || sequence in NominalSequence::Slice;
     let length: u64 = match sequence {
         NominalSequence::Slice -> 0,
         NominalSequence::SharedView -> 0,
@@ -1813,7 +1813,7 @@ public machine nominal_sequence_type(
             let row: PublishedStructuralTypeSpec = input.structural_types[element - 1];
             // Scalar storage already holds the complete named coordinate.
             // Only slices use this path. Fixed scalar arrays are interned by extent.
-            let primitive: bool = slice && row.shape_tag == |stype|::TAG_PRIMITIVE_SCALAR && is_valid_scalar_wire(row.primitive_scalar) && row.multiplicity == |decl_tags|::MULTIPLICITY_UNRESTRICTED
+            let primitive: bool8 = slice && row.shape_tag == |stype|::TAG_PRIMITIVE_SCALAR && is_valid_scalar_wire(row.primitive_scalar) && row.multiplicity == |decl_tags|::MULTIPLICITY_UNRESTRICTED
                 && !row.has_target_access;
             let start: u64 = row.name_start;
             let size: u64 = row.name_len;
@@ -1824,7 +1824,7 @@ public machine nominal_sequence_type(
                 _ -> {
                     mutable text: [u8; CANONICAL_MAX_TYPE_NAME_BYTES];
                     mutable writer: |identity|::Writer = |identity|::start();
-                    let wrap_named: bool = !primitive && !row.has_type_coordinate && row.shape_tag != |stype|::TAG_FIXED_ARRAY;
+                    let wrap_named: bool8 = !primitive && !row.has_type_coordinate && row.shape_tag != |stype|::TAG_FIXED_ARRAY;
                     match {
                         shared -> |identity|::append(@mutable text[..], @mutable writer, "ref("),
                         mutable_view -> |identity|::append(@mutable text[..], @mutable writer, "ref-mut("),
@@ -1950,11 +1950,11 @@ machine intern_storage_type(
         slot == input.structural_type_count -> {
             // A scalar and a zero-length array have no owned children.
             // A populated array inherits each cleanup fact independently.
-            let no_code: bool = match element > 0 && length != 0 {
+            let no_code: bool8 = match element > 0 && length != 0 {
                 true -> input.structural_types[element - 1].no_code_affine_cleanup,
                 false -> true
             };
-            let descriptors: bool = match element > 0 && length != 0 {
+            let descriptors: bool8 = match element > 0 && length != 0 {
                 true -> input.structural_types[element - 1].descriptor_cleanup,
                 false -> true
             };
@@ -1991,7 +1991,7 @@ machine intern_storage_type(
             transition {
                 start > input.name_pool.length || size > input.name_pool.length - start -> 0,
                 |publication_lists|::bytes_equal(@input.name_pool[start..start + size], description, 0) -> {
-                    let kind: bool = match element == 0 {
+                    let kind: bool8 = match element == 0 {
                         true -> row.shape_tag == |stype|::TAG_PRIMITIVE_SCALAR && same_scalar_wire(row.primitive_scalar, scalar),
                         false -> row.shape_tag == |stype|::TAG_FIXED_ARRAY && row.target_type == element && row.array_length == length
                     };
@@ -2117,7 +2117,7 @@ machine valid_scalar_carrier(
     owner: u64,
     carrier: u64,
     value: |places|::ScalarTypeWire
-) -> bool
+) -> bool8
     requires input.structural_type_count <= CANONICAL_MAX_STRUCTURAL_TYPES {
     transition {
         carrier == 0 -> true,
@@ -2141,7 +2141,7 @@ machine valid_scalar_carrier(
 machine same_scalar_wire(
     left: |places|::ScalarTypeWire,
     right: |places|::ScalarTypeWire
-) -> bool {
+) -> bool8 {
     left.tag == right.tag && left.sub_tag == right.sub_tag && left.width_bits == right.width_bits && left.contract_id == right.contract_id
 }
 
@@ -2150,7 +2150,7 @@ machine same_scalar_wire(
 public machine publish_entry_abis(
     input: @mutable CanonicalPublishInput,
     address_bits: u16
-) -> bool {
+) -> bool8 {
     let names: u64 = input.name_len;
     let fields: u64 = input.structural_field_count;
     let types: u64 = input.structural_type_count;
@@ -2180,7 +2180,7 @@ public machine publish_entry_abis(
         catalog: @mutable |entry_signatures|::Catalog,
         index: u64,
         first: u64
-    ) -> bool
+    ) -> bool8
         requires index <= 128
         terminates by 128 - index {
         transition {
@@ -2207,7 +2207,7 @@ public machine publish_entry_abis(
         catalog: @|entry_signatures|::Catalog,
         address_bits: u16,
         index: u64
-    ) -> bool
+    ) -> bool8
         requires index <= 256
         terminates by 256 - index {
         transition {
@@ -2225,7 +2225,7 @@ public machine append_entry_abi(
     input: @mutable CanonicalPublishInput,
     key: |entry_signatures|::Signature,
     address_bits: u16
-) -> bool {
+) -> bool8 {
     let slot: u64 = input.interfaces.calling.abi_count;
     let first: u64 = input.interfaces.calling.parameter_count;
     let names: u64 = input.name_len;
@@ -2250,7 +2250,7 @@ public machine append_entry_abi(
                 false -> 0
             };
             // A physical arrival may return unit. A named result must resolve.
-            let resolved: bool = match key.physical {
+            let resolved: bool8 = match key.physical {
                 true -> key.result_type.len == 0 || result_type != 0,
                 false -> record != 0
             };
@@ -2286,7 +2286,7 @@ public machine append_entry_abi(
         record: u64,
         position: u64,
         ordinal: u64
-    ) -> bool
+    ) -> bool8
         requires ordinal <= 4
         terminates by 4 - ordinal {
         transition {
@@ -2318,7 +2318,7 @@ public machine append_entry_abi(
 public machine scalar_storage_type(
     input: @mutable CanonicalPublishInput,
     scalar: |scalar|::ScalarType,
-    array: bool,
+    array: bool8,
     length: u64
 ) -> u64 {
     let element: u64 = fixed_array_type(input, scalar, 0, 0);
@@ -2332,8 +2332,8 @@ public machine scalar_storage_type(
 // Parameter order is present only for machines with structural inputs.
 public machine push_parameter_order(
     input: @mutable CanonicalPublishInput,
-    structural: bool
-) -> bool {
+    structural: bool8
+) -> bool8 {
     let at: u64 = input.machine_param_order_count;
     transition at < input.machine_param_order.length {
         false -> false,
@@ -2353,7 +2353,7 @@ public machine push_parameter_place(
     first: u64,
     storage: u64,
     access: u8,
-    is_mutable: bool
+    is_mutable: bool8
 ) -> u64 {
     let place: u64 = input.structural_place_count;
     let at: u64 = input.structural_param_count;
@@ -2439,7 +2439,7 @@ public machine push_structural_return(
     block_slot_index: u64,
     edge: u64,
     place: u64
-) -> bool {
+) -> bool8 {
     let at: u64 = input.block_ext_count;
     transition {
         block_slot_index >= |scalar|::MAX_BLOCKS || place == 0 || edge == 0 || at >= input.block_exts.length -> false,
@@ -2462,7 +2462,7 @@ public machine push_residual(
     moved: PublishedStructArg,
     field_id: u64,
     storage: u64
-) -> bool {
+) -> bool8 {
     let at: u64 = input.cleanup_action_count;
     let first: u64 = input.path_seg_count;
     let prefix: u64 = moved.first_seg as u64;
@@ -2545,7 +2545,7 @@ public machine reference_type(
             let row: PublishedStructuralTypeSpec = input.structural_types[target -1];
             let start: u64 = row.name_start;
             let size: u64 = row.name_len;
-            let valid_target: bool = row.shape_tag == |stype|::TAG_PRIMITIVE_SCALAR || row.shape_tag == |stype|::TAG_RECORD_PACKED || row.shape_tag == |stype|::TAG_SUM
+            let valid_target: bool8 = row.shape_tag == |stype|::TAG_PRIMITIVE_SCALAR || row.shape_tag == |stype|::TAG_RECORD_PACKED || row.shape_tag == |stype|::TAG_SUM
                 || row.shape_tag == |stype|::TAG_FIXED_ARRAY;
             transition {
                 row.id != target || !valid_target -> 0,
@@ -2554,7 +2554,7 @@ public machine reference_type(
                 _ -> {
                     mutable text: [u8; CANONICAL_MAX_TYPE_NAME_BYTES];
                     mutable writer: |identity|::Writer = |identity|::start();
-                    let wrap_named: bool = !row.has_type_coordinate && row.shape_tag != |stype|::TAG_FIXED_ARRAY && row.shape_tag != |stype|::TAG_PRIMITIVE_SCALAR;
+                    let wrap_named: bool8 = !row.has_type_coordinate && row.shape_tag != |stype|::TAG_FIXED_ARRAY && row.shape_tag != |stype|::TAG_PRIMITIVE_SCALAR;
                     let prefix: @[u8] = match {
                         access == |decl_tags|::ACCESS_MUTABLE_BORROW -> "ref-mut(",
                         access == |decl_tags|::ACCESS_WRITE_ONLY_BORROW -> "ref-write(",
@@ -2610,7 +2610,7 @@ public data ReferenceOriginList [copy] {
     count: u64;
     cursor: u64;
     parent: u64;
-    active: bool;
+    active: bool8;
 }
 
 // A shared scalar view names the original cell type separately from the
@@ -2667,7 +2667,7 @@ machine scalar_view_storage(
     input: @CanonicalPublishInput,
     reference: u64,
     original: u64
-) -> bool {
+) -> bool8 {
     transition {
         reference == 0 || reference > input.structural_type_count || reference > input.structural_types.length -> false,
         _ -> {
@@ -2844,7 +2844,7 @@ public machine push_structural_call(
     callee: u64,
     first_scalar: u64,
     first_struct: u64,
-    boundary: bool
+    boundary: bool8
 ) -> u64 {
     let slot: u64 = storage -| 1;
     let item: u64 = input.op_count;
@@ -2881,7 +2881,7 @@ public machine push_structural_call(
 machine affine_record_array(
     array: PublishedStructuralTypeSpec,
     element: PublishedStructuralTypeSpec
-) -> bool {
+) -> bool8 {
     array.multiplicity == |decl_tags|::MULTIPLICITY_AFFINE && element.multiplicity == array.multiplicity && element.shape_tag == |stype|::TAG_RECORD_PACKED
         && !array.owns_linear_claim && !element.owns_linear_claim && array.descriptor_cleanup && array.no_code_affine_cleanup && element.descriptor_cleanup
         && element.no_code_affine_cleanup
@@ -2931,8 +2931,8 @@ public machine push_zeroed_storage(
         false -> 0,
         true -> {
             let row: PublishedStructuralTypeSpec = input.structural_types[index];
-            let nonlinear: bool = row.multiplicity == |decl_tags|::MULTIPLICITY_UNRESTRICTED || row.multiplicity == |decl_tags|::MULTIPLICITY_AFFINE;
-            let plain: bool = match row.shape_tag {
+            let nonlinear: bool8 = row.multiplicity == |decl_tags|::MULTIPLICITY_UNRESTRICTED || row.multiplicity == |decl_tags|::MULTIPLICITY_AFFINE;
+            let plain: bool8 = match row.shape_tag {
                 |stype|::TAG_RECORD_PACKED -> row.field_count > 0,
                 |stype|::TAG_SUM -> {
                     let first: u64 = row.first_case;
@@ -2962,7 +2962,7 @@ public machine push_zeroed_storage(
         parent: u64,
         parent_extent: u64,
         depth: u64
-    ) -> bool
+    ) -> bool8
         terminates by depth {
         transition target > 0 && target < parent && target <= input.structural_types.length {
             false -> false,
@@ -3088,7 +3088,7 @@ public machine push_field_copy(
         first > input.path_seg_count || count > input.path_seg_count - first -> 0,
         _ -> {
             let row: PublishedStructuralTypeSpec = input.structural_types[slot];
-            let valid: bool = match access {
+            let valid: bool8 = match access {
                 |decl_tags|::ACCESS_SHARED_BORROW -> count != 0 && (shared_byte_view(row) || shared_byte_list(input, row)),
                 |decl_tags|::ACCESS_OWNED ->
                     (row.shape_tag == |stype|::TAG_RECORD_PACKED || row.shape_tag == |stype|::TAG_SUM || row.shape_tag == |stype|::TAG_FIXED_ARRAY)
@@ -3109,7 +3109,7 @@ machine matches_view_element(
     input: @CanonicalPublishInput,
     view: PublishedStructuralTypeSpec,
     element: u64
-) -> bool {
+) -> bool8 {
     transition {
         element == 0 || element > input.structural_type_count || element > input.structural_types.length || input.structural_types[element - 1].id != element ->
             false,
@@ -3151,8 +3151,8 @@ public machine push_collection_view_projected(
         _ -> {
             let base: PublishedStructuralTypeSpec = input.structural_types[array - 1];
             let view: PublishedStructuralTypeSpec = input.structural_types[storage - 1];
-            let shared_view: bool = view.has_target_access && view.target_access == |sfield|::TAG_ACCESS_SHARED_BORROW && view.multiplicity == |decl_tags|::MULTIPLICITY_UNRESTRICTED;
-            let mutable_view: bool = view.has_target_access && view.target_access == |sfield|::TAG_ACCESS_MUTABLE_BORROW && view.multiplicity == |decl_tags|::MULTIPLICITY_AFFINE;
+            let shared_view: bool8 = view.has_target_access && view.target_access == |sfield|::TAG_ACCESS_SHARED_BORROW && view.multiplicity == |decl_tags|::MULTIPLICITY_UNRESTRICTED;
+            let mutable_view: bool8 = view.has_target_access && view.target_access == |sfield|::TAG_ACCESS_MUTABLE_BORROW && view.multiplicity == |decl_tags|::MULTIPLICITY_AFFINE;
             transition {
                 base.id != array || base.shape_tag != |stype|::TAG_FIXED_ARRAY || base.target_type == 0 -> 0,
                 view.id != storage || !matches_view_element(input, view, base.target_type) -> 0,
@@ -3197,7 +3197,7 @@ machine push_structural_unit(
     place: u64,
     first: u32,
     count: u32
-) -> bool {
+) -> bool8 {
     let op: u64 = input.op_count;
     let item: u64 = input.struct_op_count;
     transition {
@@ -3229,7 +3229,7 @@ public machine release_reference(
     input: @mutable CanonicalPublishInput,
     producer: u64,
     source: u64
-) -> bool {
+) -> bool8 {
     push_structural_unit(input, producer, |sop_enc|::OP_RELEASE_REFERENCE, source, 0, 0)
 }
 
@@ -3274,14 +3274,14 @@ public machine push_byte_literal(
 
 machine shared_byte_view(
     spec: PublishedStructuralTypeSpec
-) -> bool {
+) -> bool8 {
     spec.shape_tag == |stype|::TAG_BYTE_SEQUENCE && spec.has_target_access && spec.target_access == |sfield|::TAG_ACCESS_SHARED_BORROW
 }
 
 machine shared_byte_list(
     input: @CanonicalPublishInput,
     spec: PublishedStructuralTypeSpec
-) -> bool {
+) -> bool8 {
     let element: u64 = spec.target_type;
     spec.shape_tag == |stype|::TAG_ELEMENT_VIEW && spec.has_target_access && spec.target_access == |decl_tags|::ACCESS_SHARED_BORROW && element > 0
         && element <= input.structural_type_count && element <= input.structural_types.length && input.structural_types[element - 1].id == element
@@ -3320,7 +3320,7 @@ public machine primitive_carrier(
     input: @CanonicalPublishInput,
     storage: u64,
     carrier: |scalar|::ScalarType
-) -> bool {
+) -> bool8 {
     transition {
         storage == 0 || storage > input.structural_type_count || storage > input.structural_types.length -> false,
         _ -> {
@@ -3339,7 +3339,7 @@ public machine push_primitive_read(
     source: u64,
     storage: u64,
     result: |scalar|::ScalarValue
-) -> bool {
+) -> bool8 {
     let index: u64 = input.struct_op_count;
     let target: u64 = input.op_count;
     transition {
@@ -3372,7 +3372,7 @@ public machine push_indexed_scalar_read(
     source: u64,
     first: u64,
     result: |scalar|::ScalarValue
-) -> bool {
+) -> bool8 {
     push_projected_read(input, producer, source, first, result, false, false)
 }
 
@@ -3382,7 +3382,7 @@ public machine push_indexed_field_read(
     source: u64,
     first: u64,
     result: |scalar|::ScalarValue
-) -> bool {
+) -> bool8 {
     push_projected_read(input, producer, source, first, result, false, true)
 }
 
@@ -3391,7 +3391,7 @@ public machine push_referent_read(
     producer: u64,
     source: u64,
     result: |scalar|::ScalarValue
-) -> bool {
+) -> bool8 {
     let slot: u64 = input.path_seg_count;
     transition {
         slot >= input.path_segs.length || source == 0 || input.struct_op_count >= input.struct_ops.length || input.op_count >= input.ops.length -> false,
@@ -3409,9 +3409,9 @@ machine push_projected_read(
     source: u64,
     first: u64,
     result: |scalar|::ScalarValue,
-    referent: bool,
-    indexed_field: bool
-) -> bool {
+    referent: bool8,
+    indexed_field: bool8
+) -> bool8 {
     let end: u64 = input.path_seg_count;
     let item: u64 = input.struct_op_count;
     let op: u64 = input.op_count;
@@ -3446,7 +3446,7 @@ machine push_projected_read(
 
     machine valid_index(
         selector: PublishedPathSeg
-    ) -> bool {
+    ) -> bool8 {
         selector.tag == |places|::SEG_FIXED_INDEX || (selector.tag == |places|::SEG_RUNTIME_INDEX && selector.u64_a != 0 && selector.u64_b != 0)
     }
 
@@ -3454,7 +3454,7 @@ machine push_projected_read(
         segments: @[PublishedPathSeg],
         cursor: u64,
         limit: u64
-    ) -> bool
+    ) -> bool8
         requires cursor <= limit, limit <= segments.length
         terminates by limit - cursor {
         transition {
@@ -3556,7 +3556,7 @@ public machine canonical_push_evidence_seal(
     machine_id: u64,
     obligation_id: u64,
     payload: @[u8]
-) -> bool {
+) -> bool8 {
     let seal_idx: u64 = input.evidence_seal_count;
     let payload_off: u64 = input.evidence_payload_len;
     transition machine_id == 0u64 || obligation_id == 0u64 || payload.length == 0u64 || seal_idx >= CANONICAL_MAX_EVIDENCE_SEALS || payload_off > CANONICAL_MAX_EVIDENCE_PAYLOAD_BYTES
@@ -3593,14 +3593,14 @@ public machine canonical_push_safety_int_seal_with_facts(
     right_type: |scalar|::ScalarType,
     left_fact: |evidence|::OperandFact,
     right_fact: |evidence|::OperandFact
-) -> bool {
-    let is_shift: bool = op_tag == |sop_enc|::OP_EXACT_INTEGER_SHIFT_LEFT || op_tag == |sop_enc|::OP_EXACT_INTEGER_SHIFT_RIGHT;
+) -> bool8 {
+    let is_shift: bool8 = op_tag == |sop_enc|::OP_EXACT_INTEGER_SHIFT_LEFT || op_tag == |sop_enc|::OP_EXACT_INTEGER_SHIFT_RIGHT;
     transition {
         (!is_shift && !|scalar|::same_type(left_type, right_type)) || input.evidence_seal_count >= CANONICAL_MAX_EVIDENCE_SEALS -> false,
         _ -> {
             mutable payload: |evidence|::Payload;
             let id: u64 = input.evidence_seal_count + 1;
-            let ok: bool = match is_shift {
+            let ok: bool8 = match is_shift {
                 true -> |evidence|::encode_shift(@mutable payload, id, op_tag, left_type, right_type, left_id, right_id, left_fact, right_fact),
                 false -> |evidence|::encode(@mutable payload, id, op_tag, left_type, left_id, right_id, left_fact, right_fact)
             };
@@ -3622,7 +3622,7 @@ public machine canonical_push_safety_int_seal(
     right_id: u64,
     left_type: |scalar|::ScalarType,
     right_type: |scalar|::ScalarType
-) -> bool {
+) -> bool8 {
     let unknown: |evidence|::OperandFact = operand_fact_unknown();
     canonical_push_safety_int_seal_with_facts(input, machine_id, obligation_id, op_tag, left_id, right_id, left_type, right_type, unknown, unknown)
 }
@@ -3635,12 +3635,12 @@ public machine canonical_push_exact_cast_seal(
     source_type: |scalar|::ScalarType,
     target_type: |scalar|::ScalarType,
     source_fact: |evidence|::OperandFact
-) -> bool {
+) -> bool8 {
     transition input.evidence_seal_count < CANONICAL_MAX_EVIDENCE_SEALS {
         false -> false,
         true -> {
             mutable payload: |evidence|::Payload;
-            let ok: bool = |evidence|::encode_cast(@mutable payload, input.evidence_seal_count + 1, source_type, target_type, source_id, source_fact);
+            let ok: bool8 = |evidence|::encode_cast(@mutable payload, input.evidence_seal_count + 1, source_type, target_type, source_id, source_fact);
             let size: u64 = payload.cursor.next_pos;
             transition ok && size <= payload.bytes.length {
                 true -> canonical_push_evidence_seal(input, machine_id, obligation_id, @payload.bytes[..size]),
@@ -3658,12 +3658,12 @@ public machine canonical_push_runtime_index_seal_with_facts(
     index_type: |scalar|::ScalarType,
     array_length: u64,
     index_fact: |evidence|::OperandFact
-) -> bool {
+) -> bool8 {
     transition input.evidence_seal_count < CANONICAL_MAX_EVIDENCE_SEALS {
         false -> false,
         true -> {
             mutable payload: |evidence|::Payload;
-            let ok: bool = |evidence|::encode_index(@mutable payload, input.evidence_seal_count + 1, index_type, index_id, array_length, index_fact);
+            let ok: bool8 = |evidence|::encode_index(@mutable payload, input.evidence_seal_count + 1, index_type, index_id, array_length, index_fact);
             let size: u64 = payload.cursor.next_pos;
             transition ok && size <= payload.bytes.length {
                 true -> canonical_push_evidence_seal(input, machine_id, obligation_id, @payload.bytes[..size]),
@@ -3680,7 +3680,7 @@ public machine canonical_push_runtime_index_seal(
     index_id: u64,
     index_type: |scalar|::ScalarType,
     array_length: u64
-) -> bool {
+) -> bool8 {
     canonical_push_runtime_index_seal_with_facts(input, machine_id, obligation_id, index_id, index_type, array_length, operand_fact_unknown())
 }
 
@@ -3693,7 +3693,7 @@ public machine publish_source_psiart_v4(
     scratch: @mutable CanonicalPublishScratch,
     out: @mutable [u8]
 ) -> CanonicalPublishResult {
-    let prepared: bool = |input_identities|::build_identities(input, scratch) && bind_fields(
+    let prepared: bool8 = |input_identities|::build_identities(input, scratch) && bind_fields(
         @mutable input.path_segs[..],
         input.path_seg_count,
         @input.structural_fields[..],
@@ -3712,7 +3712,7 @@ public machine publish_source_psiart_v4(
         names: @[u32],
         name_count: u64,
         index: u64
-    ) -> bool
+    ) -> bool8
         requires index <= count
         terminates by count - index {
         transition {
@@ -3720,7 +3720,7 @@ public machine publish_source_psiart_v4(
             index == count -> true,
             _ -> {
                 let field: u64 = segments[index].u64_a;
-                let ok: bool = match {
+                let ok: bool8 = match {
                     segments[index].tag != |places|::SEG_FIELD -> true,
                     field == 0 || field > field_count || fields[field - 1].id != field -> false,
                     names[field - 1] == 0 || (names[field - 1] as u64) > name_count -> false,
@@ -3744,7 +3744,7 @@ public machine publish_canonical_psiart_v4(
     scratch: @mutable CanonicalPublishScratch,
     out: @mutable [u8]
 ) -> CanonicalPublishResult {
-    let prepared: bool = |input_identities|::build_identities(input, scratch);
+    let prepared: bool8 = |input_identities|::build_identities(input, scratch);
     encode_publication(input, scratch, out, prepared)
 }
 
@@ -3752,7 +3752,7 @@ machine encode_publication(
     input: @CanonicalPublishInput,
     scratch: @mutable CanonicalPublishScratch,
     out: @mutable [u8],
-    prepared: bool
+    prepared: bool8
 ) -> CanonicalPublishResult {
     mutable zero_fp: [u8; 32];
     let fail: CanonicalPublishResult = CanonicalPublishResult { ok: false, written: 0u64, fingerprint: zero_fp };
@@ -3846,7 +3846,7 @@ machine encode_publication(
 
 public machine retain_direct_boundary_sources(
     input: @mutable CanonicalPublishInput
-) -> bool {
+) -> bool8 {
     let count: u64 = input.boundary_machine_count;
     transition count <= input.boundary_machines.length {
         false -> false,
@@ -3869,7 +3869,7 @@ public machine retain_direct_boundary_sources(
         first: u64,
         count: u64,
         index: u64
-    ) -> bool
+    ) -> bool8
         requires index <= count
         terminates by count - index {
         transition index == count {
@@ -3896,7 +3896,7 @@ public machine retain_direct_boundary_sources(
         input: @mutable CanonicalPublishInput,
         count: u64,
         index: u64
-    ) -> bool
+    ) -> bool8
         requires index <= count && count <= input.boundary_machines.length
         terminates by count - index {
         transition index == count {

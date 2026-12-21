@@ -9,7 +9,7 @@ use operand_frontier.omg as ofr;
 
 public machine bind_constructor_claims(
     origin: u64,
-    has_nominal_root: bool,
+    has_nominal_root: bool8,
     nominal_root_id: u64,
     bindings: [|cc|::ClaimBindingSpec; 8],
     binding_count: u64,
@@ -23,16 +23,16 @@ public machine stage_constructor_operand_check(
     frontier: [|ofr|::OperandFrontierRow; 8],
     frontier_len: u64,
     arg_place: u64,
-    arg_path_empty: bool,
-    is_claimed: bool,
-    overlaps_prior_consumed: bool
+    arg_path_empty: bool8,
+    is_claimed: bool8,
+    overlaps_prior_consumed: bool8
 ) -> |ofr|::OperandStageResult {
     |ofr|::stage_constructor_operand_check(frontier, frontier_len, arg_place, arg_path_empty, is_claimed, overlaps_prior_consumed)
 }
 
 public machine bind_constructor_claims_slices(
     origin: u64,
-    has_nominal_root: bool,
+    has_nominal_root: bool8,
     nominal_root_id: u64,
     bindings: @[|cc|::ClaimBindingSpec],
     binding_count: u64,
@@ -47,9 +47,9 @@ public machine stage_constructor_operand_check_slice(
     frontier: @[|ofr|::OperandFrontierRow],
     frontier_len: u64,
     arg_place: u64,
-    arg_path_empty: bool,
-    is_claimed: bool,
-    overlaps_prior_consumed: bool
+    arg_path_empty: bool8,
+    is_claimed: bool8,
+    overlaps_prior_consumed: bool8
 ) -> |ofr|::OperandStageResult {
     |ofr|::stage_constructor_operand_check_slice(frontier, frontier_len, arg_place, arg_path_empty, is_claimed, overlaps_prior_consumed)
 }

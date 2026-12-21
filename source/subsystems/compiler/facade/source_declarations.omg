@@ -63,8 +63,8 @@ public machine page_import(
     source_id: u64,
     generation: u32,
     index: u64,
-    product: bool,
-    capture_only: bool
+    product: bool8,
+    capture_only: bool8
 ) -> Import {
     transition |driver|::page_import(page, source_id, generation, index) {
         |driver|::Import::Invalid -> Import::Invalid,
@@ -80,12 +80,12 @@ public machine page_import(
 
 public machine record_page(
     page: @Page
-) -> bool {
+) -> bool8 {
     |driver|::record_page(page)
 }
 
 public machine single_machine(
     page: @Page
-) -> bool {
+) -> bool8 {
     |driver|::single_machine(page)
 }

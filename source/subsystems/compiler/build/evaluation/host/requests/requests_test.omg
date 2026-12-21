@@ -10,16 +10,14 @@ public trait BuildHostRequestsTests {
 }
 
 machine fail()
-    crashes? Trap
-{
+    crashes? Trap {
     crash Trap;
 }
 
 machine require_true(
-    condition: bool
+    condition: bool8
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match condition {
         true -> {},
         false -> fail()
@@ -28,8 +26,7 @@ machine require_true(
 
 public machine test_registration_markers_follow_the_issued_dependency()
     satisfies BuildHostRequestsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let owner: |ah|::ActivationHandles = |ah|::ActivationHandles { activation_id: 7 };
     mutable state: |registrations|::Registrations = |registrations|::Registrations { owner: owner, .. };
     mutable issued: [|registrations|::Registration; 3];
@@ -64,8 +61,7 @@ public machine test_registration_markers_follow_the_issued_dependency()
 
 public machine test_registration_requires_this_activation_and_exact_marker()
     satisfies BuildHostRequestsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let owner: |ah|::ActivationHandles = |ah|::ActivationHandles { activation_id: 8 };
     let prior: |ah|::ActivationHandles = |ah|::ActivationHandles { activation_id: 7 };
     mutable state: |registrations|::Registrations = |registrations|::Registrations { owner: owner, .. };
@@ -86,8 +82,7 @@ public machine test_registration_requires_this_activation_and_exact_marker()
 
 public machine test_activation_handles_and_log()
     satisfies BuildHostRequestsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let act1: |ah|::ActivationHandles = |ah|::ActivationHandles { activation_id: 1u64 };
     let act2: |ah|::ActivationHandles = |ah|::ActivationHandles { activation_id: 2u64 };
 
@@ -180,8 +175,7 @@ public machine test_activation_handles_and_log()
 
 public machine test_workspace_catalogs_and_dependency_options()
     satisfies BuildHostRequestsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let pool: [u8; 12] = [
         97u8,
         112u8,
@@ -822,8 +816,7 @@ public machine test_workspace_catalogs_and_dependency_options()
 
 public machine test_wired_all_host_requests_entrypoints()
     satisfies BuildHostRequestsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. activation_handles.omg
     mutable handles: |ah|::ActivationHandles;
     let p0: u64 = |hre|::host_req_activation_prefix(handles, 0u8);

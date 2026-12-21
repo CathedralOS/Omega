@@ -174,7 +174,7 @@ public data ShapeGraphWorkspace {
 
 public machine is_power_of_two_u64(
     x: u64
-) -> bool
+) -> bool8
     reaches none {
     x > 0u64 && (x & (x - 1u64)) == 0u64
 }
@@ -185,7 +185,7 @@ public machine contained(
     extent: u64,
     alignment: u64,
     parent: u64
-) -> bool
+) -> bool8
     reaches none {
     match alignment > 0u64 && (alignment & (alignment - 1u64)) == 0u64 {
         false -> false,
@@ -202,7 +202,7 @@ public machine validate_representation_target(
     t: RepresentationTarget
 ) -> u8
     reaches none {
-    let is_host: bool = t.profile == REPR_PROFILE_CROSS_PLATFORM_CLI || t.profile == REPR_PROFILE_LOCAL_UNCHECKED;
+    let is_host: bool8 = t.profile == REPR_PROFILE_CROSS_PLATFORM_CLI || t.profile == REPR_PROFILE_LOCAL_UNCHECKED;
     match is_host {
         true -> {
             let align: u64 = t.pointer_alignment as u64;
@@ -213,7 +213,7 @@ public machine validate_representation_target(
             }
         },
         false -> {
-            let ok: bool = match t.profile {
+            let ok: bool8 = match t.profile {
                 2u8 -> t.architecture == REPR_ARCH_X86_64 && t.object_format == REPR_FMT_ELF && t.pointer_size == 8u16 && t.pointer_alignment == 8u16,
                 3u8 -> t.architecture == REPR_ARCH_AARCH64 && t.object_format == REPR_FMT_ELF && t.pointer_size == 8u16 && t.pointer_alignment == 8u16,
                 4u8 -> t.architecture == REPR_ARCH_X86_64 && t.object_format == REPR_FMT_MACHO && t.pointer_size == 8u16 && t.pointer_alignment == 8u16,
@@ -245,7 +245,7 @@ data CollectSpansResult [copy] {
 machine span_gt(
     a: ByteSpan,
     b: ByteSpan
-) -> bool
+) -> bool8
     reaches none {
     a.start > b.start || (a.start == b.start && a.end > b.end)
 }
@@ -254,7 +254,7 @@ machine spans_already_sorted(
     occupied: @[ByteSpan],
     n: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires n <= occupied.length && idx >= 1u64 && idx <= n
     terminates by n - idx {
     transition idx < n {
@@ -366,7 +366,7 @@ public machine validate_shape_graph_into(
     shapes: @[BoundaryShape],
     fields: @[BoundaryShapeField],
     param_roots: @[u16],
-    has_result: bool,
+    has_result: bool8,
     result_root: u16,
     colors: @mutable [u8],
     occupied: @mutable [ByteSpan],
@@ -433,7 +433,7 @@ public machine validate_shape_graph_into(
         occupied: @[ByteSpan],
         n: u64,
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires n <= occupied.length && idx >= 1u64 && idx <= n
         terminates by n - idx {
         transition idx < n {
@@ -595,7 +595,7 @@ public machine validate_shape_graph_into(
                     true -> CALL_ERR_SHAPE_OOB,
                     false -> {
                         let s: BoundaryShape = shapes[node];
-                        let has_child: bool = match s.class {
+                        let has_child: bool8 = match s.class {
                             3u8 -> ci == 0u64,
                             4u8 -> ci < (s.length_or_field_count as u64),
                             _ -> false
@@ -729,7 +729,7 @@ public machine validate_shape_graph(
     shapes: @[BoundaryShape],
     fields: @[BoundaryShapeField],
     param_roots: @[u16],
-    has_result: bool,
+    has_result: bool8,
     result_root: u16,
     ws: @mutable ShapeGraphWorkspace
 ) -> u8
@@ -814,7 +814,7 @@ public machine validate_calling_native_formal_correspondence_into(
     semantic_formals: @[SemanticFormalSummary],
     native_params: @[NativeParamSummary],
     callback_binder_count: u64,
-    has_dispatch_only: bool,
+    has_dispatch_only: bool8,
     dispatch_only_formal: u32,
     formal_counts: @mutable [u16]
 ) -> u8
@@ -897,7 +897,7 @@ public machine validate_calling_native_formal_correspondence_into(
                     },
                     false -> {
                         let bi: u64 = np.formal_or_binder_index as u64;
-                        let ok: bool = bi < callback_binder_count && np.byte_size == target.pointer_size && np.alignment == target.pointer_alignment
+                        let ok: bool8 = bi < callback_binder_count && np.byte_size == target.pointer_size && np.alignment == target.pointer_alignment
                             && np.physical_byte_size == (np.byte_size as u32) && np.physical_alignment == np.alignment;
                         match !ok {
                             true -> CALL_ERR_NATIVE_PLACEMENT,
@@ -911,7 +911,7 @@ public machine validate_calling_native_formal_correspondence_into(
 
     machine check_counts(
         n: u64,
-        has_dispatch_only: bool,
+        has_dispatch_only: bool8,
         dispatch_only_formal: u32,
         counts: @[u16],
         idx: u64
@@ -942,7 +942,7 @@ public machine validate_calling_native_formal_correspondence(
     semantic_formals: @[SemanticFormalSummary],
     native_params: @[NativeParamSummary],
     callback_binder_count: u64,
-    has_dispatch_only: bool,
+    has_dispatch_only: bool8,
     dispatch_only_formal: u32
 ) -> u8
     reaches none {
@@ -967,7 +967,7 @@ public machine validate_calling_native_formal_correspondence(
 machine range_gt(
     a: CallbackRange,
     b: CallbackRange
-) -> bool
+) -> bool8
     reaches none {
     a.native_ordinal > b.native_ordinal || (a.native_ordinal == b.native_ordinal && a.start > b.start) || (a.native_ordinal == b.native_ordinal
         && a.start == b.start && a.end > b.end)
@@ -977,7 +977,7 @@ machine ranges_already_sorted(
     ranges: @[CallbackRange],
     count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires count <= ranges.length && idx >= 1u64 && idx <= count
     terminates by count - idx {
     transition idx < count {
@@ -1121,7 +1121,7 @@ public machine validate_representation_policy(
     match t_err != CALL_OK {
         true -> t_err,
         false -> {
-            let d_ord: bool = match declarations.length <= 1u64 {
+            let d_ord: bool8 = match declarations.length <= 1u64 {
                 true -> true,
                 false -> decls_ordered(declarations, 1u64)
             };
@@ -1147,7 +1147,7 @@ public machine validate_representation_policy(
     machine decls_ordered(
         decls: @[u64],
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires idx >= 1u64 && idx <= decls.length
         terminates by decls.length - idx {
         transition idx < decls.length {
@@ -1280,7 +1280,7 @@ public machine validate_representation_policy(
         producers: @[ReprProducerSummary]
     ) -> u8
         reaches none {
-        let p_ord: bool = match producers.length <= 1u64 {
+        let p_ord: bool8 = match producers.length <= 1u64 {
             true -> true,
             false -> ordered_p(producers, 1u64)
         };
@@ -1292,7 +1292,7 @@ public machine validate_representation_policy(
         machine ordered_p(
             producers: @[ReprProducerSummary],
             idx: u64
-        ) -> bool
+        ) -> bool8
             requires idx >= 1u64 && idx <= producers.length
             terminates by producers.length - idx {
             transition idx < producers.length {
@@ -1339,7 +1339,7 @@ public machine validate_representation_policy(
         selections: @[ReprSelectionSummary]
     ) -> u8
         reaches none {
-        let s_ord: bool = match selections.length <= 1u64 {
+        let s_ord: bool8 = match selections.length <= 1u64 {
             true -> true,
             false -> ordered_s(selections, 1u64)
         };
@@ -1351,7 +1351,7 @@ public machine validate_representation_policy(
         machine ordered_s(
             selections: @[ReprSelectionSummary],
             idx: u64
-        ) -> bool
+        ) -> bool8
             requires idx >= 1u64 && idx <= selections.length
             terminates by selections.length - idx {
             transition idx < selections.length {
@@ -1386,7 +1386,7 @@ public machine validate_representation_policy(
                                 true -> CALL_ERR_REPR_OWNER,
                                 false -> {
                                     let pi: u64 = find_producer(producers, s.decl_id);
-                                    let mismatch: bool = pi < producers.length && (producers[pi].opaque_id != s.opaque_id || producers[pi].carrier_id != s.carrier_id
+                                    let mismatch: bool8 = pi < producers.length && (producers[pi].opaque_id != s.opaque_id || producers[pi].carrier_id != s.carrier_id
                                         || producers[pi].trait_id != s.trait_id || producers[pi].args_hash != s.args_hash);
                                     match mismatch {
                                         true -> CALL_ERR_REPR_SELECTION_MISMATCH,

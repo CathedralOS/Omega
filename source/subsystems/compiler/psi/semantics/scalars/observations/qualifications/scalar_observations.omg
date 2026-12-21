@@ -27,14 +27,14 @@ public const ACCESS_WRITE_ONLY: u8 = 3u8;
 
 public data AlignmentBounds [copy] {
     minimum: u64;
-    has_maximum: bool;
+    has_maximum: bool8;
     maximum: u64;
 }
 
 public data ReadStepRow [copy] {
     kind: u8;
     id_or_index: u64;
-    is_address_index: bool;
+    is_address_index: bool8;
 }
 
 public data ObservationTypeRow [copy] {
@@ -42,24 +42,24 @@ public data ObservationTypeRow [copy] {
     shape: u8;
     access: u8;
     child_type: u64;
-    has_literal_cap: bool;
+    has_literal_cap: bool8;
     literal_cap: u64;
     scalar_kind: u8;
     scalar_bits: u8;
 }
 
 public data ReadEndpointResult [copy] {
-    ok: bool;
+    ok: bool8;
     scalar_kind: u8;
     scalar_bits: u8;
     primitive_type_id: u64;
 }
 
 public machine storage_alignment_bounds(
-    has_fresh_inline: bool,
+    has_fresh_inline: bool8,
     fresh_min: u64,
     fresh_max: u64,
-    has_cap: bool,
+    has_cap: bool8,
     cap: u64
 ) -> AlignmentBounds {
     transition (has_fresh_inline) {
@@ -69,7 +69,7 @@ public machine storage_alignment_bounds(
 }
 
 public machine known_storage_alignment(
-    has_fresh_inline: bool,
+    has_fresh_inline: bool8,
     fresh_min: u64,
     fresh_max: u64
 ) -> u64 {
@@ -100,7 +100,7 @@ public machine find_obs_type_loop(
 
 public machine is_reading_borrow(
     access: u8
-) -> bool {
+) -> bool8 {
     access == ACCESS_SHARED || access == ACCESS_MUTABLE
 }
 
@@ -112,7 +112,7 @@ public machine scalar_read_endpoint_loop(
     steps: @[ReadStepRow],
     step_count: u64,
     idx: u64,
-    is_scalar: bool,
+    is_scalar: bool8,
     scalar_kind: u8,
     scalar_bits: u8,
     current_type: u64
@@ -150,7 +150,7 @@ public machine scalar_read_endpoint_loop(
         },
         false -> {
             let step: ReadStepRow = steps[idx];
-            let is_last: bool = idx == step_count - 1u64;
+            let is_last: bool8 = idx == step_count - 1u64;
             transition (step.kind == PROJ_ALIGNMENT) {
                 true -> {
                     transition (!is_last) {
@@ -253,7 +253,7 @@ public machine scalar_read_endpoint_loop(
                                                 false -> {
                                                     transition (step.kind == PROJ_FIXED_INDEX || step.kind == PROJ_DYNAMIC_INDEX) {
                                                         true -> {
-                                                            let is_fixed: bool = step.kind == PROJ_FIXED_INDEX;
+                                                            let is_fixed: bool8 = step.kind == PROJ_FIXED_INDEX;
                                                             transition (!is_fixed && step.is_address_index) {
                                                                 true ->
                                                                     ReadEndpointResult {

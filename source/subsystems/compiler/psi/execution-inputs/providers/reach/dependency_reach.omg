@@ -10,7 +10,7 @@ public const DEP_ERR_REACH_CEILING: u8 = 3u8;
 
 public data CallablePackageOwner [copy] {
     node: |cp|::CallableId;
-    has_package: bool;
+    has_package: bool8;
     package_id: u64;
     published_services_mask: u64;
     body_services_mask: u64;
@@ -18,12 +18,12 @@ public data CallablePackageOwner [copy] {
 }
 
 public data UnmetServiceCandidate [copy] {
-    valid: bool;
+    valid: bool8;
     callable: |cp|::CallableId;
     service_bit: u64;
-    is_unsafe: bool;
-    is_intrinsic: bool;
-    edge_withheld: bool;
+    is_unsafe: bool8;
+    is_intrinsic: bool8;
+    edge_withheld: bool8;
 }
 
 public data EdgeCheckResult [copy] {
@@ -37,7 +37,7 @@ public data EdgeCheckResult [copy] {
 public machine is_generated_accessor_boundary_sorted(
     sorted_accessors: @[u32],
     boundary_id: u32
-) -> bool {
+) -> bool8 {
     match sorted_accessors.length == 0u64 {
         true -> false,
         _ ->
@@ -56,7 +56,7 @@ public machine is_generated_accessor_boundary_sorted(
     machine bsearch_bounded(
         xs: @[u32],
         target: u32
-    ) -> bool
+    ) -> bool8
         requires xs.length > 0u64 {
         let first: u32 = xs[0u64];
         match target <= first {
@@ -81,7 +81,7 @@ public machine is_generated_accessor_boundary_sorted(
         target: u32,
         lo: u64,
         span: u64
-    ) -> bool
+    ) -> bool8
         terminates by span {
         transition span > 0u64 {
             false -> false,
@@ -149,9 +149,9 @@ public machine toolchain_boundary_invoked_by_requester_slice(
     edge_count: u64,
     owners: @[CallablePackageOwner],
     boundary: |cp|::CallableId,
-    has_edge_requester: bool,
+    has_edge_requester: bool8,
     edge_requester_pkg: u64
-) -> bool
+) -> bool8
     requires edge_count <= edges.length {
     scan_edges(edges, edge_count, owners, boundary, has_edge_requester, edge_requester_pkg, 0u64, false)
 
@@ -160,11 +160,11 @@ public machine toolchain_boundary_invoked_by_requester_slice(
         n: u64,
         os: @[CallablePackageOwner],
         bnd: |cp|::CallableId,
-        has_req: bool,
+        has_req: bool8,
         req_pkg: u64,
         i: u64,
-        has_caller: bool
-    ) -> bool
+        has_caller: bool8
+    ) -> bool8
         requires n <= edges.length && i <= n
         terminates by n - i {
         transition i < n {
@@ -173,8 +173,8 @@ public machine toolchain_boundary_invoked_by_requester_slice(
                 match |cp|::callable_eq(e.callee, bnd) {
                     true -> {
                         let o_idx: u64 = find_owner_index(os, e.caller);
-                        let caller_unowned: bool = o_idx >= os.length || !os[o_idx].has_package;
-                        let caller_matches_req: bool = o_idx < os.length && os[o_idx].has_package && has_req && os[o_idx].package_id == req_pkg;
+                        let caller_unowned: bool8 = o_idx >= os.length || !os[o_idx].has_package;
+                        let caller_matches_req: bool8 = o_idx < os.length && os[o_idx].has_package && has_req && os[o_idx].package_id == req_pkg;
                         match caller_unowned || caller_matches_req {
                             true -> true,
                             _ -> scan_edges(edges, n, os, bnd, has_req, req_pkg, i + 1u64, true)
@@ -192,9 +192,9 @@ public machine toolchain_boundary_invoked_by_requester(
     graph: @|cp|::FlatCallGraph,
     owners: @[CallablePackageOwner],
     boundary: |cp|::CallableId,
-    has_edge_requester: bool,
+    has_edge_requester: bool8,
     edge_requester_pkg: u64
-) -> bool {
+) -> bool8 {
     let edge_count: u64 = match graph.edge_count <= |cp|::MAX_EDGES {
         true -> graph.edge_count,
         _ -> |cp|::MAX_EDGES
@@ -205,7 +205,7 @@ public machine toolchain_boundary_invoked_by_requester(
 // Mirrors `UnmetService::names_unsafe_operation`.
 public machine names_unsafe_operation(
     cand: UnmetServiceCandidate
-) -> bool {
+) -> bool8 {
     cand.valid && cand.is_unsafe && (cand.is_intrinsic || cand.callable.is_boundary)
 }
 
@@ -229,8 +229,8 @@ public machine check_dependency_gate_slice(
     edge_count: u64,
     owners: @[CallablePackageOwner],
     entry: |cp|::CallableId,
-    has_edge: bool,
-    has_edge_requester: bool,
+    has_edge: bool8,
+    has_edge_requester: bool8,
     edge_requester_pkg: u64,
     edge_target_pkg: u64,
     edge_max_reach_mask: u64,
@@ -328,7 +328,7 @@ public machine check_dependency_gate_slice(
         edges: @[|cp|::CallEdge],
         n: u64,
         os: @[CallablePackageOwner],
-        has_req: bool,
+        has_req: bool8,
         req_pkg: u64,
         tgt_pkg: u64,
         path_entries: @mutable [|cp|::PathEntry],
@@ -344,10 +344,10 @@ public machine check_dependency_gate_slice(
                 let e: |cp|::CallEdge = edges[i];
                 let req_idx: u64 = find_owner_index(os, e.caller);
                 let cal_idx: u64 = find_owner_index(os, e.callee);
-                let caller_in_target: bool = req_idx < os.length && os[req_idx].has_package && os[req_idx].package_id == tgt_pkg;
-                let callee_in_target: bool = cal_idx < os.length && os[cal_idx].has_package && os[cal_idx].package_id == tgt_pkg;
-                let caller_unowned: bool = req_idx >= os.length || !os[req_idx].has_package;
-                let skip_toolchain: bool = caller_unowned && e.caller.is_boundary && has_req && !toolchain_boundary_invoked_by_requester_slice(
+                let caller_in_target: bool8 = req_idx < os.length && os[req_idx].has_package && os[req_idx].package_id == tgt_pkg;
+                let callee_in_target: bool8 = cal_idx < os.length && os[cal_idx].has_package && os[cal_idx].package_id == tgt_pkg;
+                let caller_unowned: bool8 = req_idx >= os.length || !os[req_idx].has_package;
+                let skip_toolchain: bool8 = caller_unowned && e.caller.is_boundary && has_req && !toolchain_boundary_invoked_by_requester_slice(
                     edges,
                     n,
                     os,
@@ -375,7 +375,7 @@ public machine check_dependency_gate_slice(
         node: |cp|::CallableId,
         intrinsic_mask: u64,
         total_mask: u64,
-        has_e: bool,
+        has_e: bool8,
         max_reach: u64,
         enabled_unsafe: u64,
         unsafe_mask: u64,
@@ -390,10 +390,10 @@ public machine check_dependency_gate_slice(
                 match (total_mask & m) == 0u64 {
                     true -> check_node_services(node, intrinsic_mask, total_mask, has_e, max_reach, enabled_unsafe, unsafe_mask, prior, bit + 1u64),
                     _ -> {
-                        let is_u: bool = (unsafe_mask & m) != 0u64;
-                        let is_i: bool = (intrinsic_mask & m) != 0u64;
-                        let prod_withheld: bool = is_u && (enabled_unsafe & m) == 0u64;
-                        let edge_withheld: bool = has_e && (max_reach & m) == 0u64;
+                        let is_u: bool8 = (unsafe_mask & m) != 0u64;
+                        let is_i: bool8 = (intrinsic_mask & m) != 0u64;
+                        let prod_withheld: bool8 = is_u && (enabled_unsafe & m) == 0u64;
+                        let edge_withheld: bool8 = has_e && (max_reach & m) == 0u64;
                         match !prod_withheld && !edge_withheld {
                             true -> check_node_services(node, intrinsic_mask, total_mask, has_e, max_reach, enabled_unsafe, unsafe_mask, prior, bit + 1u64),
                             _ -> {
@@ -433,7 +433,7 @@ public machine check_dependency_gate_slice(
         os: @[CallablePackageOwner],
         rs: @[|cp|::CallableId],
         remaining: u64,
-        has_e: bool,
+        has_e: bool8,
         max_reach: u64,
         enabled_unsafe: u64,
         unsafe_mask: u64,
@@ -478,8 +478,8 @@ public machine check_dependency_gate(
     graph: @|cp|::FlatCallGraph,
     owners: @[CallablePackageOwner],
     entry: |cp|::CallableId,
-    has_edge: bool,
-    has_edge_requester: bool,
+    has_edge: bool8,
+    has_edge_requester: bool8,
     edge_requester_pkg: u64,
     edge_target_pkg: u64,
     edge_max_reach_mask: u64,
@@ -532,21 +532,21 @@ public data DeclarationHeaderEntry [copy] {
 
 public data CallTargetOriginEdge [copy] {
     callee: |cp|::CallableId;
-    has_origin: bool;
+    has_origin: bool8;
     origin_id: u32;
 }
 
 machine call_target_origin_eq(
     left: CallTargetOriginEdge,
     right: CallTargetOriginEdge
-) -> bool {
+) -> bool8 {
     |cp|::callable_eq(left.callee, right.callee) && left.has_origin == right.has_origin && left.origin_id == right.origin_id
 }
 
 machine call_target_origin_gt(
     left: CallTargetOriginEdge,
     right: CallTargetOriginEdge
-) -> bool {
+) -> bool8 {
     match left.callee.is_boundary != right.callee.is_boundary {
         true -> left.callee.is_boundary,
         _ ->
@@ -589,7 +589,7 @@ public machine finalize_caller_edges(
         rows: @[CallTargetOriginEdge],
         limit: u64,
         edge_index: u64
-    ) -> bool
+    ) -> bool8
         requires edge_index >= 1u64 && edge_index <= limit && limit <= rows.length
         terminates by limit - edge_index {
         transition edge_index < limit {
@@ -741,7 +741,7 @@ public machine normalize_accessor_boundaries(
         xs: @[u32],
         n: u64,
         i: u64
-    ) -> bool
+    ) -> bool8
         requires i >= 1u64 && i <= n && n <= xs.length
         terminates by n - i {
         transition i < n {
@@ -870,7 +870,7 @@ public machine normalize_accessor_boundaries(
 // lookup in `dependency_reach.rs` and `logical_reach.rs`.
 public machine lookup_implementation_boundary(
     implementations: @[ImplementationBinding],
-    implementations_sorted: bool,
+    implementations_sorted: bool8,
     boundary_id: u32
 ) -> u64 {
     match implementations.length == 0u64 {
@@ -890,7 +890,7 @@ public machine lookup_implementation_boundary(
 
     machine lookup_fallback(
         rows: @[ImplementationBinding],
-        sorted: bool,
+        sorted: bool8,
         target: u32
     ) -> u64
         requires rows.length > 0u64 {

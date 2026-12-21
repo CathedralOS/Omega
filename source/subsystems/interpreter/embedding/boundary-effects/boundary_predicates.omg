@@ -80,7 +80,7 @@ public data StructuralParameterDescriptor [copy] {
 
 public data ObservedArgumentLookup [copy] {
     status: u8;
-    has_position: bool;
+    has_position: bool8;
     position: u64;
 }
 
@@ -88,11 +88,11 @@ public data ScalarArgumentSummary [copy] {
     value_kind: u8;
     type_tag: u64;
     raw_bits: u64;
-    literal_valid: bool;
+    literal_valid: bool8;
 }
 
 public data BoundScalarEntry [copy] {
-    is_undetermined_nan: bool;
+    is_undetermined_nan: bool8;
     nan_format: u8;
     type_tag: u64;
     raw_bits: u64;
@@ -105,13 +105,13 @@ public data ScalarBindingsOutcome [copy] {
 
 public data PropositionNode [copy] {
     kind: u8;
-    valid_in_context: bool;
+    valid_in_context: bool8;
     first_child: u64;
     second_child: u64;
     left_value_id: u64;
     right_value_id: u64;
-    left_is_literal: bool;
-    right_is_literal: bool;
+    left_is_literal: bool8;
+    right_is_literal: bool8;
     left_literal_format: u8;
     right_literal_format: u8;
     left_literal_bits: u64;
@@ -120,15 +120,15 @@ public data PropositionNode [copy] {
     float_format: u8;
     subject_root_place: u64;
     expected_case_id: u64;
-    byte_predicate_holds: bool;
+    byte_predicate_holds: bool8;
 }
 
 public data ReturnedAggregateObservation [copy] {
-    has_result_place: bool;
+    has_result_place: bool8;
     result_place_id: u64;
     expected_structural_type_id: u64;
     actual_structural_type_id: u64;
-    has_selected_case: bool;
+    has_selected_case: bool8;
     selected_case_id: u64;
 }
 
@@ -417,7 +417,7 @@ public machine validate_byte_predicate_access(
 }
 
 public machine validate_read_alignment_access(
-    alignment_result_admitted: bool,
+    alignment_result_admitted: bool8,
     parameter_access: u8
 ) -> u8 {
     match !alignment_result_admitted || parameter_access >= ACCESS_WRITE_ONLY_BORROW {
@@ -428,7 +428,7 @@ public machine validate_read_alignment_access(
 
 public machine validate_read_extent_access(
     parameter_access: u8,
-    path_crosses_referent: bool,
+    path_crosses_referent: bool8,
     selected_shape_kind: u8
 ) -> u8 {
     match parameter_access > ACCESS_WRITE_ONLY_BORROW {
@@ -465,7 +465,7 @@ public machine validate_read_primitive_access(
 machine float_bits_is_nan(
     format: u8,
     bits: u64
-) -> bool {
+) -> bool8 {
     match format == FLOAT_FORMAT_BINARY32 {
         true -> {
             let exponent: u64 = (bits >> 23u64) & 255u64;
@@ -485,7 +485,7 @@ machine compare_ieee_bits(
     comparison_kind: u8,
     left_bits: u64,
     right_bits: u64
-) -> bool {
+) -> bool8 {
     match float_bits_is_nan(format, left_bits) || float_bits_is_nan(format, right_bits) {
         true -> comparison_kind == FCMP_NEQ,
         false -> {
@@ -499,10 +499,10 @@ machine compare_ieee_bits(
             };
             let left_mag: u64 = left_bits & mag_mask;
             let right_mag: u64 = right_bits & mag_mask;
-            let left_neg: bool = (left_bits & sign_mask) != 0u64 && left_mag != 0u64;
-            let right_neg: bool = (right_bits & sign_mask) != 0u64 && right_mag != 0u64;
-            let equal: bool = left_neg == right_neg && left_mag == right_mag;
-            let less: bool = match left_neg != right_neg {
+            let left_neg: bool8 = (left_bits & sign_mask) != 0u64 && left_mag != 0u64;
+            let right_neg: bool8 = (right_bits & sign_mask) != 0u64 && right_mag != 0u64;
+            let equal: bool8 = left_neg == right_neg && left_mag == right_mag;
+            let less: bool8 = match left_neg != right_neg {
                 true -> left_neg,
                 false ->
                     match left_neg {
@@ -626,22 +626,22 @@ machine evaluate_single_proposition_node(
                                                         false ->
                                                             match node.kind == PROP_SCALAR_EQUAL {
                                                                 true -> {
-                                                                    let left_valid: bool = node.left_is_literal || (node.left_value_id > 0u64
+                                                                    let left_valid: bool8 = node.left_is_literal || (node.left_value_id > 0u64
                                                                         && node.left_value_id <= bound_count);
-                                                                    let right_valid: bool = node.right_is_literal || (node.right_value_id > 0u64
+                                                                    let right_valid: bool8 = node.right_is_literal || (node.right_value_id > 0u64
                                                                         && node.right_value_id <= bound_count);
                                                                     match !left_valid || !right_valid {
                                                                         true -> TRUTH_UNKNOWN,
                                                                         false -> {
-                                                                            let left_nan: bool = match node.left_is_literal {
+                                                                            let left_nan: bool8 = match node.left_is_literal {
                                                                                 true -> false,
                                                                                 false -> bound_entries[node.left_value_id - 1u64].is_undetermined_nan
                                                                             };
-                                                                            let right_nan: bool = match node.right_is_literal {
+                                                                            let right_nan: bool8 = match node.right_is_literal {
                                                                                 true -> false,
                                                                                 false -> bound_entries[node.right_value_id - 1u64].is_undetermined_nan
                                                                             };
-                                                                            let type_mismatch: bool = match !node.left_is_literal && !node.right_is_literal {
+                                                                            let type_mismatch: bool8 = match !node.left_is_literal && !node.right_is_literal {
                                                                                 true ->
                                                                                     bound_entries[node.left_value_id - 1u64].type_tag != bound_entries[node.right_value_id - 1u64].type_tag,
                                                                                 false -> false
@@ -673,14 +673,14 @@ machine evaluate_single_proposition_node(
                                                                                     || node.float_comparison_kind > FCMP_GE {
                                                                                 true -> TRUTH_UNKNOWN,
                                                                                 false -> {
-                                                                                    let left_valid: bool = match node.left_is_literal {
+                                                                                    let left_valid: bool8 = match node.left_is_literal {
                                                                                         true -> node.left_literal_format == node.float_format,
                                                                                         false ->
                                                                                             node.left_value_id > 0u64 && node.left_value_id <= bound_count
                                                                                                 && (!bound_entries[node.left_value_id - 1u64].is_undetermined_nan
                                                                                                 || bound_entries[node.left_value_id - 1u64].nan_format == node.float_format)
                                                                                     };
-                                                                                    let right_valid: bool = match node.right_is_literal {
+                                                                                    let right_valid: bool8 = match node.right_is_literal {
                                                                                         true -> node.right_literal_format == node.float_format,
                                                                                         false ->
                                                                                             node.right_value_id > 0u64 && node.right_value_id <= bound_count
@@ -690,13 +690,13 @@ machine evaluate_single_proposition_node(
                                                                                     match !left_valid || !right_valid {
                                                                                         true -> TRUTH_UNKNOWN,
                                                                                         false -> {
-                                                                                            let left_nan: bool = !node.left_is_literal && bound_float_meaning(
+                                                                                            let left_nan: bool8 = !node.left_is_literal && bound_float_meaning(
                                                                                                 node.left_value_id,
                                                                                                 node.float_format,
                                                                                                 bound_entries,
                                                                                                 bound_count
                                                                                             ) == FLOAT_MEANING_NAN;
-                                                                                            let right_nan: bool = !node.right_is_literal && bound_float_meaning(
+                                                                                            let right_nan: bool8 = !node.right_is_literal && bound_float_meaning(
                                                                                                 node.right_value_id,
                                                                                                 node.float_format,
                                                                                                 bound_entries,
@@ -902,8 +902,8 @@ public machine evaluate_closed_proposition(
 }
 
 data SubgraphSweepOutcome [copy] {
-    valid: bool;
-    marked_new: bool;
+    valid: bool8;
+    marked_new: bool8;
 }
 
 machine sweep_proposition_subgraph_loop(
@@ -911,7 +911,7 @@ machine sweep_proposition_subgraph_loop(
     node_count: u64,
     marks: @mutable [u8],
     scan_index: u64,
-    marked_new: bool
+    marked_new: bool8
 ) -> SubgraphSweepOutcome
     requires node_count <= nodes.length
     requires node_count <= marks.length
@@ -933,7 +933,7 @@ machine sweep_proposition_subgraph_loop(
                                     match node.first_child >= node_count {
                                         true -> SubgraphSweepOutcome { valid: false, marked_new: false },
                                         false -> {
-                                            let child_new: bool = marks[node.first_child] == 0u8;
+                                            let child_new: bool8 = marks[node.first_child] == 0u8;
                                             match child_new {
                                                 true -> {
                                                     marks[node.first_child] = 1u8;
@@ -949,14 +949,14 @@ machine sweep_proposition_subgraph_loop(
                                             match node.first_child >= node_count || node.second_child >= node_count {
                                                 true -> SubgraphSweepOutcome { valid: false, marked_new: false },
                                                 false -> {
-                                                    let first_new: bool = marks[node.first_child] == 0u8;
+                                                    let first_new: bool8 = marks[node.first_child] == 0u8;
                                                     match first_new {
                                                         true -> {
                                                             marks[node.first_child] = 1u8;
                                                         },
                                                         false -> {}
                                                     };
-                                                    let second_new: bool = marks[node.second_child] == 0u8;
+                                                    let second_new: bool8 = marks[node.second_child] == 0u8;
                                                     match second_new {
                                                         true -> {
                                                             marks[node.second_child] = 1u8;
@@ -987,7 +987,7 @@ machine validate_proposition_subgraph_passes(
     node_count: u64,
     marks: @mutable [u8],
     passes_left: u64
-) -> bool
+) -> bool8
     requires node_count <= nodes.length
     requires node_count <= marks.length
     terminates by passes_left {
@@ -1011,7 +1011,7 @@ machine validate_proposition_subgraph_with_scratch(
     nodes: @[PropositionNode],
     root_index: u64,
     marks: @mutable [u8]
-) -> bool {
+) -> bool8 {
     match root_index >= nodes.length || nodes.length > marks.length {
         true -> false,
         false -> {
@@ -1025,7 +1025,7 @@ machine validate_proposition_subgraph_with_scratch(
 machine validate_proposition_subgraph_fixed(
     nodes: @[PropositionNode],
     root_index: u64
-) -> bool {
+) -> bool8 {
     match root_index >= nodes.length || nodes.length > 64u64 {
         true -> false,
         false -> {
@@ -1039,7 +1039,7 @@ machine validate_proposition_subgraph_fixed(
 public machine validate_input_requirements_with_scratch(
     requirement_roots: @[u64],
     requirement_count: u64,
-    within_resource_limit: bool,
+    within_resource_limit: bool8,
     parameter_type_tags: @[u64],
     parameter_count: u64,
     arguments: @[ScalarArgumentSummary],
@@ -1155,7 +1155,7 @@ public machine validate_input_requirements_with_scratch(
 public machine validate_input_requirements(
     requirement_roots: @[u64],
     requirement_count: u64,
-    within_resource_limit: bool,
+    within_resource_limit: bool8,
     parameter_type_tags: @[u64],
     parameter_count: u64,
     arguments: @[ScalarArgumentSummary],
@@ -1253,12 +1253,12 @@ public machine validate_input_requirements(
 public machine validate_output_guarantees_with_scratch(
     guarantee_roots: @[u64],
     guarantee_count: u64,
-    within_resource_limit: bool,
+    within_resource_limit: bool8,
     parameter_type_tags: @[u64],
     parameter_count: u64,
     arguments: @[ScalarArgumentSummary],
     argument_count: u64,
-    has_scalar_result_contract: bool,
+    has_scalar_result_contract: bool8,
     scalar_result_type_tag: u64,
     returned_kind: u8,
     returned_scalar: ScalarArgumentSummary,
@@ -1288,7 +1288,7 @@ public machine validate_output_guarantees_with_scratch(
                     match result_preflight_status != PRED_STATUS_OK {
                         true -> result_preflight_status,
                         false -> {
-                            let aggregate_type_bad: bool = returned_kind > EFFECT_RESULT_BYTE_SEQUENCE || (returned_aggregate.has_result_place
+                            let aggregate_type_bad: bool8 = returned_kind > EFFECT_RESULT_BYTE_SEQUENCE || (returned_aggregate.has_result_place
                                 && returned_kind == EFFECT_RESULT_AGGREGATE && returned_aggregate.actual_structural_type_id != returned_aggregate.expected_structural_type_id);
                             match aggregate_type_bad {
                                 true -> PRED_ERR_MALFORMED,
@@ -1416,12 +1416,12 @@ public machine validate_output_guarantees_with_scratch(
 public machine validate_output_guarantees(
     guarantee_roots: @[u64],
     guarantee_count: u64,
-    within_resource_limit: bool,
+    within_resource_limit: bool8,
     parameter_type_tags: @[u64],
     parameter_count: u64,
     arguments: @[ScalarArgumentSummary],
     argument_count: u64,
-    has_scalar_result_contract: bool,
+    has_scalar_result_contract: bool8,
     scalar_result_type_tag: u64,
     returned_kind: u8,
     returned_scalar: ScalarArgumentSummary,
@@ -1450,7 +1450,7 @@ public machine validate_output_guarantees(
                     match result_preflight_status != PRED_STATUS_OK {
                         true -> result_preflight_status,
                         false -> {
-                            let aggregate_type_bad: bool = returned_kind > EFFECT_RESULT_BYTE_SEQUENCE || (returned_aggregate.has_result_place
+                            let aggregate_type_bad: bool8 = returned_kind > EFFECT_RESULT_BYTE_SEQUENCE || (returned_aggregate.has_result_place
                                 && returned_kind == EFFECT_RESULT_AGGREGATE && returned_aggregate.actual_structural_type_id != returned_aggregate.expected_structural_type_id);
                             match aggregate_type_bad {
                                 true -> PRED_ERR_MALFORMED,

@@ -99,7 +99,7 @@ machine matches_digest(
     bytes: @[u8],
     start: u64,
     expected: @[u8]
-) -> bool {
+) -> bool8 {
     |views|::view_bytes_equal(bytes, |views|::FieldSpan { offset: start, length: 32 }, expected)
 }
 
@@ -183,7 +183,7 @@ machine read_parts(
 // Neither path grants an execution trust witness.
 public machine check_publication_payload(
     bytes: @[u8]
-) -> bool {
+) -> bool8 {
     mutable reader: |wire|::WireReader;
     let status: u8 = read_payload(@mutable reader, bytes, true);
     status == |codec|::CODEC_OK && reader.offset == bytes.length
@@ -192,7 +192,7 @@ public machine check_publication_payload(
 machine read_payload(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
-    check_steps: bool
+    check_steps: bool8
 ) -> u8 {
     let start: u64 = reader.offset;
     let goal: u8 = |contracts|::decode_proposition_stream(reader, bytes);
@@ -265,7 +265,7 @@ machine remember(
 
 data ProbeResult [copy] {
     index: u64;
-    exhausted: bool;
+    exhausted: bool8;
 }
 
 machine identity_hash(
@@ -284,7 +284,7 @@ machine bucket(
     slots: @[|prefix|::IdentitySlot],
     owner: u64,
     identity: u64,
-    machine_local: bool,
+    machine_local: bool8,
     work: @mutable |loading|::LoadAccount
 ) -> ProbeResult {
     let capacity: u64 = slots.length;
@@ -297,7 +297,7 @@ machine bucket(
         slots: @[|prefix|::IdentitySlot],
         owner: u64,
         identity: u64,
-        machine_local: bool,
+        machine_local: bool8,
         index: u64,
         remaining: u64,
         work: @mutable |loading|::LoadAccount
@@ -363,16 +363,16 @@ public data SiteMatches {
     owner: u64;
     matched: u64;
     goal_head: u64;
-    duplicate_value: bool;
-    uses_call_operands: bool;
+    duplicate_value: bool8;
+    uses_call_operands: bool8;
     pending_operands: u64;
     seen: [u64; 128];
     dense_operations: [OperationWord; 128];
     sparse_operations: [|prefix|::IdentitySlot; 4096];
     sparse_sealed: [u64; 64];
-    ambiguous: bool;
+    ambiguous: bool8;
     work: |loading|::LoadAccount;
-    exhausted: bool;
+    exhausted: bool8;
 }
 
 // The Rust receiver builds SortedValueTypes from machine parameters,
@@ -383,7 +383,7 @@ public data ValueSlot [copy] {
     owner: u64;
     identity: u64;
     scalar_type: |places|::ScalarTypeWire;
-    pending: bool;
+    pending: bool8;
 }
 
 machine value_slot(
@@ -467,7 +467,7 @@ public machine declare_value(
 machine same_type(
     actual: |places|::ScalarTypeWire,
     expected: |places|::ScalarTypeWire
-) -> bool {
+) -> bool8 {
     actual.tag == expected.tag && actual.sub_tag == expected.sub_tag && actual.width_bits == expected.width_bits && actual.contract_id == expected.contract_id
 }
 
@@ -525,7 +525,7 @@ public machine bind_operands(
         },
         _ -> {
             let link: GoalLink = goals[head - 1];
-            let cast: bool = link.site.operation == |scalar|::TAG_INTEGER_EXACT_CAST;
+            let cast: bool8 = link.site.operation == |scalar|::TAG_INTEGER_EXACT_CAST;
             let left: u64 = value_slot(values, sites, link.site.left);
             let last: u64 = match cast {
                 true -> left,
@@ -570,7 +570,7 @@ public machine bind_operands(
 // widths alone cannot establish whether an operand is a count or address.
 public machine admits_operands(
     site: IntegerSite
-) -> bool {
+) -> bool8 {
     let row: |scalar|::ProofBearingRow = |scalar|::row_for_tag(site.operation);
     let result: IntegerCarrier = IntegerCarrier { sign: site.sign, width: site.width };
     transition {
@@ -608,7 +608,7 @@ public machine observe_operation(
     matched_before: u64
 ) {
     let word: u64 = operation / 64;
-    let sealed: bool = sites.matched > matched_before;
+    let sealed: bool8 = sites.matched > matched_before;
     transition {
         sites.owner == 0 || sites.exhausted || sites.ambiguous -> {},
         word >= sites.dense_operations.length -> observe_sparse_operation(sites, operation, sealed),
@@ -640,7 +640,7 @@ public machine observe_operation(
     machine observe_sparse_operation(
         sites: @mutable SiteMatches,
         operation: u64,
-        sealed: bool
+        sealed: bool8
     ) {
         let owner: u64 = sites.owner;
         let position: ProbeResult = bucket(@sites.sparse_operations[..], owner, operation, true, @mutable sites.work);
@@ -803,7 +803,7 @@ public machine match_index(
 machine charge(
     work: @mutable |loading|::LoadAccount,
     units: u64
-) -> bool {
+) -> bool8 {
     let charged: |loading|::LoadChargeResult = |loading|::load_account_charge($work, units);
     $work = charged.account;
     charged.status == |loading|::LOAD_OK
@@ -817,7 +817,7 @@ public data SealAttachmentOutcome [copy] {
     status: u8;
     unowned_machine: u64;
     unowned_obligation: u64;
-    ambiguous: bool;
+    ambiguous: bool8;
 }
 
 public machine finish_site_matches(

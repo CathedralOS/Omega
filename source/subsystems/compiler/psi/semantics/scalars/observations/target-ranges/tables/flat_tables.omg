@@ -106,7 +106,7 @@ machine visit_shift_right_slice(
 machine is_strictly_sorted_visits(
     xs: @[VisitKey],
     idx: u64
-) -> bool
+) -> bool8
     requires idx >= 1u64 && idx <= xs.length
     reaches none
     terminates by xs.length - idx {
@@ -122,7 +122,7 @@ machine is_strictly_sorted_visits(
 
 machine visits_sorted(
     xs: @[VisitKey]
-) -> bool
+) -> bool8
     reaches none {
     match xs.length <= 1u64 {
         true -> true,
@@ -145,7 +145,7 @@ public machine visit_table_enter_slices(
                 false -> VisitEnterSliceResult { status: 2u8, next_len: len },
                 true -> {
                     let pos: u64 = visit_lower_bound(@entries[0u64..len], 0u64, len, key);
-                    let hit: bool = match pos < len {
+                    let hit: bool8 = match pos < len {
                         true -> visit_key_cmp(entries[pos], key) == 0i8,
                         _ -> false
                     };
@@ -189,12 +189,12 @@ public data BoundarySubstTable [copy] {
 }
 
 public data SubstLookup [copy] {
-    found: bool;
+    found: bool8;
     target_id: u64;
 }
 
 public data SubstUpdateSliceResult [copy] {
-    ok: bool;
+    ok: bool8;
     next_len: u64;
 }
 
@@ -229,7 +229,7 @@ machine subst_lower_bound(
 machine is_strictly_sorted_substs_step(
     rows: @[PlaceSubstEntry],
     idx: u64
-) -> bool
+) -> bool8
     requires idx >= 1u64 && idx <= rows.length
     reaches none
     terminates by rows.length - idx {
@@ -245,7 +245,7 @@ machine is_strictly_sorted_substs_step(
 
 machine substs_sorted(
     rows: @[PlaceSubstEntry]
-) -> bool
+) -> bool8
     reaches none {
     match rows.length <= 1u64 {
         true -> true,
@@ -310,7 +310,7 @@ public machine boundary_subst_insert(
     tbl: @mutable BoundarySubstTable,
     source_id: u64,
     target_id: u64
-) -> bool
+) -> bool8
     reaches none {
     let res: SubstUpdateSliceResult = boundary_subst_insert_slices(@mutable tbl.entries[..], tbl.len, source_id, target_id);
     tbl.len = res.next_len;
@@ -340,7 +340,7 @@ public machine boundary_subst_append(
     tbl: @mutable BoundarySubstTable,
     source_id: u64,
     target_id: u64
-) -> bool
+) -> bool8
     reaches none {
     let res: SubstUpdateSliceResult = boundary_subst_append_slices(@mutable tbl.entries[..], tbl.len, source_id, target_id);
     tbl.len = res.next_len;
@@ -490,14 +490,14 @@ public data OwnedFrontierMatcher [copy] {
 }
 
 public data FrontierRegisterSliceResult [copy] {
-    ok: bool;
+    ok: bool8;
     next_len: u64;
 }
 
 machine is_strictly_sorted_claims_step(
     xs: @[u64],
     idx: u64
-) -> bool
+) -> bool8
     requires idx >= 1u64 && idx <= xs.length
     reaches none
     terminates by xs.length - idx {
@@ -513,7 +513,7 @@ machine is_strictly_sorted_claims_step(
 
 machine claims_sorted(
     xs: @[u64]
-) -> bool
+) -> bool8
     reaches none {
     match xs.length <= 1u64 {
         true -> true,
@@ -524,7 +524,7 @@ machine claims_sorted(
 machine frontier_mask_valid(
     matched: u64,
     count: u64
-) -> bool
+) -> bool8
     requires count <= FT_MAX_ROWS
     reaches none {
     (matched & ~((1u64 << count) - 1u64)) == 0u64
@@ -560,7 +560,7 @@ machine u64_claim_lower_bound(
 
 machine frontier_shift_right_slices(
     claims: @mutable [u64],
-    matched: @mutable [bool],
+    matched: @mutable [bool8],
     insertion: u64,
     cursor: u64
 )
@@ -579,7 +579,7 @@ machine frontier_shift_right_slices(
 
 machine unpack_matched_mask_16(
     mask: u64,
-    out: @mutable [bool],
+    out: @mutable [bool8],
     idx: u64,
     limit: u64
 )
@@ -596,7 +596,7 @@ machine unpack_matched_mask_16(
 }
 
 machine pack_matched_mask_16(
-    flags: @[bool],
+    flags: @[bool8],
     idx: u64,
     limit: u64,
     acc: u64
@@ -617,10 +617,10 @@ machine pack_matched_mask_16(
 }
 
 machine all_matched_flags_loop(
-    matched: @[bool],
+    matched: @[bool8],
     idx: u64,
     len: u64
-) -> bool
+) -> bool8
     requires idx <= len && len <= matched.length
     reaches none
     terminates by len - idx {
@@ -638,7 +638,7 @@ machine all_matched_flags_loop(
 // `claims[slot]` when inserting into a partially consumed frontier.
 public machine frontier_register_claim_slices(
     claims: @mutable [u64],
-    matched: @mutable [bool],
+    matched: @mutable [bool8],
     len: u64,
     claim_id: u64
 ) -> FrontierRegisterSliceResult
@@ -667,10 +667,10 @@ public machine frontier_register_claim_slices(
 
 public machine frontier_consume_claim_slices(
     claims: @[u64],
-    matched: @mutable [bool],
+    matched: @mutable [bool8],
     len: u64,
     claim_id: u64
-) -> bool
+) -> bool8
     reaches none {
     match len <= claims.length && len <= matched.length {
         false -> false,
@@ -683,7 +683,7 @@ public machine frontier_consume_claim_slices(
                         slot >= len -> false,
                         claims[slot] != claim_id -> false,
                         _ -> {
-                            let fresh: bool = !matched[slot];
+                            let fresh: bool8 = !matched[slot];
                             matched[slot] = true;
                             fresh
                         }
@@ -695,9 +695,9 @@ public machine frontier_consume_claim_slices(
 
 public machine frontier_all_matched_slices(
     claims: @[u64],
-    matched: @[bool],
+    matched: @[bool8],
     len: u64
-) -> bool
+) -> bool8
     reaches none {
     match len <= claims.length && len <= matched.length {
         false -> false,
@@ -709,7 +709,7 @@ public machine frontier_all_matched_slices(
 public machine frontier_register_claim(
     frontier: @mutable OwnedFrontierMatcher,
     claim_id: u64
-) -> bool
+) -> bool8
     reaches none {
     let count: u64 = frontier.len;
     match count < FT_MAX_ROWS {
@@ -718,7 +718,7 @@ public machine frontier_register_claim(
             match frontier_mask_valid(frontier.matched, count) {
                 false -> false,
                 true -> {
-                    mutable flags: [bool; 16];
+                    mutable flags: [bool8; 16];
                     unpack_matched_mask_16(frontier.matched, @mutable flags[..], 0u64, count);
                     let res: FrontierRegisterSliceResult = frontier_register_claim_slices(@mutable frontier.claims[..], @mutable flags[..], count, claim_id);
                     match res.ok && res.next_len <= FT_MAX_ROWS {
@@ -737,7 +737,7 @@ public machine frontier_register_claim(
 public machine frontier_consume_claim(
     frontier: @mutable OwnedFrontierMatcher,
     claim_id: u64
-) -> bool
+) -> bool8
     reaches none {
     let count: u64 = frontier.len;
     match count <= FT_MAX_ROWS {
@@ -746,9 +746,9 @@ public machine frontier_consume_claim(
             match frontier_mask_valid(frontier.matched, count) {
                 false -> false,
                 true -> {
-                    mutable flags: [bool; 16];
+                    mutable flags: [bool8; 16];
                     unpack_matched_mask_16(frontier.matched, @mutable flags[..], 0u64, count);
-                    let fresh: bool = frontier_consume_claim_slices(@frontier.claims[..], @mutable flags[..], count, claim_id);
+                    let fresh: bool8 = frontier_consume_claim_slices(@frontier.claims[..], @mutable flags[..], count, claim_id);
                     frontier.matched = pack_matched_mask_16(@flags[..], 0u64, count, 0u64);
                     fresh
                 }
@@ -758,7 +758,7 @@ public machine frontier_consume_claim(
 
 public machine frontier_all_matched(
     frontier: @OwnedFrontierMatcher
-) -> bool
+) -> bool8
     reaches none {
     let count: u64 = frontier.len;
     match count <= FT_MAX_ROWS {
@@ -767,7 +767,7 @@ public machine frontier_all_matched(
             match frontier_mask_valid(frontier.matched, count) {
                 false -> false,
                 true -> {
-                    mutable flags: [bool; 16];
+                    mutable flags: [bool8; 16];
                     unpack_matched_mask_16(frontier.matched, @mutable flags[..], 0u64, count);
                     frontier_all_matched_slices(@frontier.claims[..], @flags[..], count)
                 }

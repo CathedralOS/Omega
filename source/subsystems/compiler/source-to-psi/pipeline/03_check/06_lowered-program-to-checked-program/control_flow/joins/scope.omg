@@ -54,7 +54,7 @@ public data TerminatorInfo [copy] {
 }
 
 public data ArrivalMatch [copy] {
-    found: bool;
+    found: bool8;
     target: u64;
     arg_start: u64;
     arg_end: u64;
@@ -64,7 +64,7 @@ public data PlaceRootInfo [copy] {
     kind: u8;
     owner_block: u64;
     position: u64;
-    matches_formal: bool;
+    matches_formal: bool8;
 }
 
 public data ValueRowInfo [copy] {
@@ -72,7 +72,7 @@ public data ValueRowInfo [copy] {
     scalar_kind: u8;
     owner_block: u64;
     root_place: u64;
-    op_allowed_bool: bool;
+    op_allowed_bool: bool8;
     op_block: u64;
 }
 
@@ -81,7 +81,7 @@ public data PropNode [copy] {
     tag: u64;
     val0: u64;
     val1: u64;
-    has_place: bool;
+    has_place: bool8;
     place_root: u64;
     child_start: u64;
     child_end: u64;
@@ -109,7 +109,7 @@ public data JoinedPredicateResult [copy] {
 public machine dom_dominates(
     a: DomInterval,
     b: DomInterval
-) -> bool {
+) -> bool8 {
     a.enter <= b.enter && b.exit <= a.exit
 }
 
@@ -182,10 +182,10 @@ public machine predicate_row(
 
 machine block_dominates(
     doms: @[DomInterval],
-    has_doms: bool,
+    has_doms: bool8,
     owner: u64,
     destination: u64
-) -> bool {
+) -> bool8 {
     match has_doms && owner < doms.length && destination < doms.length {
         false -> false,
         true -> dom_dominates(doms[owner], doms[destination])
@@ -196,10 +196,10 @@ machine block_dominates(
 public machine available_place(
     places: @[PlaceRootInfo],
     doms: @[DomInterval],
-    has_doms: bool,
+    has_doms: bool8,
     destination: u64,
     place: u64
-) -> bool {
+) -> bool8 {
     match place < places.length {
         false -> false,
         true -> {
@@ -225,10 +225,10 @@ public machine available_value(
     places: @[PlaceRootInfo],
     values: @[ValueRowInfo],
     doms: @[DomInterval],
-    has_doms: bool,
+    has_doms: bool8,
     block: u64,
     value: u64
-) -> bool {
+) -> bool8 {
     match value < values.length {
         false -> false,
         true -> {
@@ -276,7 +276,7 @@ machine contains_u64(
     arr: @[u64],
     target: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= arr.length
     terminates by arr.length - idx {
     match idx < arr.length {
@@ -293,11 +293,11 @@ machine value_in_scope(
     places: @[PlaceRootInfo],
     values: @[ValueRowInfo],
     doms: @[DomInterval],
-    has_doms: bool,
+    has_doms: bool8,
     block: u64,
     entry_reads: @[u64],
     val_id: u64
-) -> bool {
+) -> bool8 {
     match val_id == INVALID_ID {
         true -> true,
         false ->
@@ -312,13 +312,13 @@ machine scalar_leaf_in_scope(
     places: @[PlaceRootInfo],
     values: @[ValueRowInfo],
     doms: @[DomInterval],
-    has_doms: bool,
+    has_doms: bool8,
     block: u64,
     entry_reads: @[u64],
     node: PropNode
-) -> bool {
-    let v0_ok: bool = value_in_scope(places, values, doms, has_doms, block, entry_reads, node.val0);
-    let v1_ok: bool = match v0_ok {
+) -> bool8 {
+    let v0_ok: bool8 = value_in_scope(places, values, doms, has_doms, block, entry_reads, node.val0);
+    let v1_ok: bool8 = match v0_ok {
         false -> false,
         true -> value_in_scope(places, values, doms, has_doms, block, entry_reads, node.val1)
     };
@@ -356,7 +356,7 @@ machine in_scope_stack_step(
     places: @[PlaceRootInfo],
     values: @[ValueRowInfo],
     doms: @[DomInterval],
-    has_doms: bool,
+    has_doms: bool8,
     block: u64,
     entry_reads: @[u64],
     nodes: @[PropNode],
@@ -364,7 +364,7 @@ machine in_scope_stack_step(
     stack: @mutable [u64],
     sp: u64,
     steps_remaining: u64
-) -> bool
+) -> bool8
     requires sp <= stack.length
     terminates by steps_remaining {
     match sp == 0u64 {
@@ -454,14 +454,14 @@ public machine in_scope_into(
     places: @[PlaceRootInfo],
     values: @[ValueRowInfo],
     doms: @[DomInterval],
-    has_doms: bool,
+    has_doms: bool8,
     block: u64,
     entry_reads: @[u64],
     nodes: @[PropNode],
     children: @[u64],
     root_node: u64,
     stack: @mutable [u64]
-) -> bool {
+) -> bool8 {
     match root_node < nodes.length {
         false -> false,
         true -> {
@@ -510,13 +510,13 @@ public machine in_scope(
     places: @[PlaceRootInfo],
     values: @[ValueRowInfo],
     doms: @[DomInterval],
-    has_doms: bool,
+    has_doms: bool8,
     block: u64,
     entry_reads: @[u64],
     nodes: @[PropNode],
     children: @[u64],
     root_node: u64
-) -> bool {
+) -> bool8 {
     mutable stack: [u64; 64];
     in_scope_into(places, values, doms, has_doms, block, entry_reads, nodes, children, root_node, @mutable stack[..])
 }
@@ -525,7 +525,7 @@ machine u64_asc_is_sorted(
     arr: @[u64],
     count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires count <= arr.length
     requires idx >= 1u64
     requires idx <= count
@@ -645,7 +645,7 @@ machine dedup_u64_sorted(
         false -> write_at,
         true -> {
             let val: u64 = arr[read_at];
-            let dup: bool = match write_at > 0u64 {
+            let dup: bool8 = match write_at > 0u64 {
                 true -> arr[write_at - 1u64] == val,
                 false -> false
             };
@@ -669,7 +669,7 @@ machine truth_connective_result(
 machine flatten_connective_step(
     nodes: @[PropNode],
     children: @[u64],
-    conjunction: bool,
+    conjunction: bool8,
     unit_kind: u8,
     zero_kind: u8,
     same_kind: u8,
@@ -795,7 +795,7 @@ public machine normalize_connective_into(
     nodes: @[PropNode],
     children: @[u64],
     parts: @[u64],
-    conjunction: bool,
+    conjunction: bool8,
     flat_out: @mutable [u64],
     stack: @mutable [u64]
 ) -> ConnectiveResult
@@ -890,7 +890,7 @@ public machine normalize_connective(
     nodes: @[PropNode],
     children: @[u64],
     parts: @[u64],
-    conjunction: bool,
+    conjunction: bool8,
     flat_out: @mutable [u64]
 ) -> ConnectiveResult
     ensures result.child_count <= flat_out.length {
@@ -1109,7 +1109,7 @@ machine find_rename_target(
 // 1:1 port of `scope::rename_if_changed` on a scalar-fact node:
 // Returns `changed = true` only when at least one value ID maps to a different ID.
 public data RenameLeafResult [copy] {
-    changed: bool;
+    changed: bool8;
     node: PropNode;
 }
 

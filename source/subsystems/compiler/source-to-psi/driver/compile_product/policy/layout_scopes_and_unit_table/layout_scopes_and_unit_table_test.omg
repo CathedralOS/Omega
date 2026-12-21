@@ -6,7 +6,7 @@ public trait CompilerDriverLayoutScopesAndUnitTableTests {
 }
 
 machine require_true(
-    condition: bool
+    condition: bool8
 )
     crashes? Trap {
     match condition {
@@ -38,7 +38,7 @@ public machine test_layout_target_profile_collection_and_entry_dedup()
     ];
     let providers: [|layout|::LayoutProvider; 1] = [provider(2, 51)];
     let defaults: [|layout|::LayoutProvider; 1] = [provider(3, 52)];
-    let facts: [bool; 5] = [true, false, false, true, true];
+    let facts: [bool8; 5] = [true, false, false, true, true];
     let checked: [u64; 2] = [3, 4];
     mutable profiles: [u64; 4];
     let collected: |layout|::LayoutList = |layout|::layout_target_scopes(
@@ -80,7 +80,7 @@ public machine test_untargeted_providers_preserve_fallback_and_chosen_default_or
     let claimed: [|layout|::NativeBindingSelection; 0] = [];
     let providers: [|layout|::LayoutProvider; 3] = [provider(0, 41), provider(2, 42), provider(0, 41)];
     let defaults: [|layout|::LayoutProvider; 3] = [provider(1, 41), provider(1, 43), provider(1, 43)];
-    let facts: [bool; 2] = [true, false];
+    let facts: [bool8; 2] = [true, false];
     let checked: [u64; 1] = [2];
     mutable profiles: [u64; 2];
     let fallback: |layout|::LayoutList = |layout|::layout_target_scopes(

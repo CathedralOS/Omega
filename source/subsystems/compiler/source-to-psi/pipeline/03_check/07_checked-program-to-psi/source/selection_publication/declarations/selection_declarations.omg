@@ -10,7 +10,7 @@ public data SymbolHandle [copy] {
 public data DeclarationIdentityRow [copy] {
     symbol: SymbolHandle;
     identity_digest: u64;
-    emitted: bool;
+    emitted: bool8;
 }
 
 public data DeclarationIdentityOutcome [copy] {
@@ -22,13 +22,13 @@ public data PackageOpeningRecord [copy] {
     owner: SymbolHandle;
     state: SymbolHandle;
     step_count: u64;
-    is_binding_root: bool;
+    is_binding_root: bool8;
     witness_start: u64;
     witness_count: u64;
 }
 
 public data WitnessTypeRecord [copy] {
-    is_named: bool;
+    is_named: bool8;
     named_symbol: SymbolHandle;
 }
 
@@ -39,7 +39,7 @@ public data WitnessScopeKey [copy] {
 }
 
 public data SymbolLineageRow [copy] {
-    valid: bool;
+    valid: bool8;
     symbol_kind: u64;
     generated_from: SymbolHandle;
 }
@@ -56,7 +56,7 @@ public data SourceSpanEntry [copy] {
 }
 
 public data SourceSpanLookup [copy] {
-    found: bool;
+    found: bool8;
     span_start: u64;
     span_end: u64;
 }
@@ -67,27 +67,27 @@ public data RecordFieldIdentity [copy] {
 }
 
 public data RecordFieldLookup [copy] {
-    found: bool;
+    found: bool8;
     identity_digest: u64;
 }
 
 public machine symbol_is_valid(
     symbol: SymbolHandle
-) -> bool {
+) -> bool8 {
     symbol.arena_index > 0u64 && symbol.generation > 0u64
 }
 
 public machine symbol_equals(
     left: SymbolHandle,
     right: SymbolHandle
-) -> bool {
+) -> bool8 {
     left.arena_index == right.arena_index && left.generation == right.generation
 }
 
 public machine symbol_less_than(
     left: SymbolHandle,
     right: SymbolHandle
-) -> bool {
+) -> bool8 {
     match left.arena_index < right.arena_index {
         true -> true,
         false ->
@@ -101,14 +101,14 @@ public machine symbol_less_than(
 public machine witness_scope_equals(
     left: WitnessScopeKey,
     right: WitnessScopeKey
-) -> bool {
+) -> bool8 {
     symbol_equals(left.owner, right.owner) && symbol_equals(left.witness, right.witness) && symbol_equals(left.state, right.state)
 }
 
 public machine witness_scope_less_than(
     left: WitnessScopeKey,
     right: WitnessScopeKey
-) -> bool {
+) -> bool8 {
     match symbol_less_than(left.owner, right.owner) {
         true -> true,
         false ->
@@ -134,7 +134,7 @@ public machine retain_declaration_identity(
     arena_limit: u64,
     symbol: SymbolHandle,
     identity_digest: u64,
-    emitted: bool
+    emitted: bool8
 ) -> DeclarationIdentityOutcome
     requires arena_limit < positions.length
     requires row_count <= rows.length
@@ -193,7 +193,7 @@ public machine declaration_identity_is_emitted(
     row_count: u64,
     arena_limit: u64,
     symbol: SymbolHandle
-) -> bool
+) -> bool8
     requires arena_limit < positions.length
     requires row_count <= rows.length {
     match !symbol_is_valid(symbol) || symbol.arena_index > arena_limit {
@@ -368,7 +368,7 @@ machine witness_scopes_are_sorted_loop(
     scopes: @[WitnessScopeKey],
     scope_count: u64,
     current_index: u64
-) -> bool
+) -> bool8
     requires scope_count <= scopes.length
     requires current_index > 0u64
     requires current_index <= scope_count
@@ -536,7 +536,7 @@ machine witness_scope_binary_search_loop(
     low_index: u64,
     remaining_span: u64,
     target: WitnessScopeKey
-) -> bool
+) -> bool8
     requires low_index <= scopes.length
     requires remaining_span <= scopes.length - low_index
     terminates by remaining_span {
@@ -575,7 +575,7 @@ public machine has_package_witness_scope(
     scopes: @[WitnessScopeKey],
     scope_count: u64,
     target: WitnessScopeKey
-) -> bool
+) -> bool8
     requires scope_count <= scopes.length {
     witness_scope_binary_search_loop(scopes, 0u64, scope_count, target)
 }
@@ -692,7 +692,7 @@ machine record_fields_are_sorted_loop(
     fields: @[RecordFieldIdentity],
     field_count: u64,
     current_index: u64
-) -> bool
+) -> bool8
     requires field_count <= fields.length
     requires current_index > 0u64
     requires current_index <= field_count
@@ -802,7 +802,7 @@ machine sort_record_fields_heapsort(
 public machine sort_record_fields_guarded(
     fields: @mutable [RecordFieldIdentity],
     field_count: u64
-) -> bool
+) -> bool8
     requires field_count <= fields.length {
     match field_count <= 1u64 {
         true -> false,
@@ -881,7 +881,7 @@ public data CallableDeclarationEntry [copy] {
 
 public data CallableDeclarationTable [copy] {
     entry_count: u64;
-    use_slots: bool;
+    use_slots: bool8;
     entries: [CallableDeclarationEntry; 64];
     slots: [u16; 128];
 }
@@ -893,13 +893,13 @@ public data CoreOperatorEntry [copy] {
 
 public data CoreOperatorTable [copy] {
     entry_count: u64;
-    use_slots: bool;
+    use_slots: bool8;
     entries: [CoreOperatorEntry; 64];
     slots: [u16; 128];
 }
 
 public data DeclarationIdLookup [copy] {
-    found: bool;
+    found: bool8;
     declaration_id: u64;
 }
 
@@ -1058,7 +1058,7 @@ public machine callable_declaration_table_insert(
     purpose_tag: u64,
     identity_digest: u64,
     declaration_id: u64
-) -> bool {
+) -> bool8 {
     let entry_hash: u64 = callable_key_hash(purpose_tag, identity_digest);
     let existing: u64 = match table.use_slots {
         false -> callable_linear_find(table, purpose_tag, identity_digest, entry_hash, 0u64),
@@ -1208,7 +1208,7 @@ public machine core_operator_table_insert(
     table: @mutable CoreOperatorTable,
     operator_key: u64,
     declaration_id: u64
-) -> bool {
+) -> bool8 {
     let existing: u64 = match table.use_slots {
         false -> operator_linear_find(table, operator_key, 0u64),
         true -> operator_probe_find(table, operator_key, operator_key_hash_slot(operator_key), 0u64)

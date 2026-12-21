@@ -20,7 +20,7 @@ public trait InterpreterMemoryStorageTests {
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition (cond) {
@@ -2206,7 +2206,7 @@ public machine test_memory_storage_entrypoints_facade_wiring()
 machine fill_unbounded_claim_fixture(
     transported: @mutable [|rcon|::TransportedClaim],
     result_claims: @mutable [|rcon|::ResultClaimSpec],
-    dirty_consumed: @mutable [bool],
+    dirty_consumed: @mutable [bool8],
     claim_cursor: u64,
     claim_count: u64
 )
@@ -2240,7 +2240,7 @@ public machine test_record_construction_unbounded_claims_with_scratch()
     crashes? Trap {
     mutable transported: [|rcon|::TransportedClaim; 24];
     mutable result_claims: [|rcon|::ResultClaimSpec; 24];
-    mutable consumed_scratch: [bool; 24];
+    mutable consumed_scratch: [bool8; 24];
     mutable bound_rows: [|rcon|::BoundClaimRow; 24];
     fill_unbounded_claim_fixture(@mutable transported[..], @mutable result_claims[..], @mutable consumed_scratch[..], 0u64, 24u64);
 
@@ -2302,13 +2302,13 @@ machine insert_140_whole_identities(
     whole_slots: @mutable [u64],
     id_cursor: u64,
     id_count: u64
-) -> bool
+) -> bool8
     requires id_count == 140u64 && id_cursor <= id_count
     terminates by id_count - id_cursor {
     transition id_cursor < id_count {
         false -> true,
         true -> {
-            let ok: bool = |mse|::retained_insert_whole_in_slices(header, whole_slots, 1000u64 + id_cursor);
+            let ok: bool8 = |mse|::retained_insert_whole_in_slices(header, whole_slots, 1000u64 + id_cursor);
             match ok {
                 false -> false,
                 true -> insert_140_whole_identities(header, whole_slots, id_cursor + 1u64, id_count)
@@ -2323,7 +2323,7 @@ machine insert_70_partial_regions(
     regions: @mutable [|sstor|::RetainedRegion],
     region_cursor: u64,
     region_count: u64
-) -> bool
+) -> bool8
     requires region_count == 70u64 && region_cursor <= region_count
     terminates by region_count - region_cursor {
     transition region_cursor < region_count {
@@ -2341,7 +2341,7 @@ machine insert_70_partial_regions(
                 step0: zero_step,
                 step1: zero_step
             };
-            let ok: bool = |mse|::retained_insert_region_in_slices(header, whole_slots, regions, region);
+            let ok: bool8 = |mse|::retained_insert_region_in_slices(header, whole_slots, regions, region);
             match ok {
                 false -> false,
                 true -> insert_70_partial_regions(header, whole_slots, regions, region_cursor + 1u64, region_count)
@@ -2355,13 +2355,13 @@ machine insert_40_frame_arrays(
     frame_arrays: @mutable [|sstor|::FrameArrayEntry],
     entry_cursor: u64,
     entry_count: u64
-) -> bool
+) -> bool8
     requires entry_count == 40u64 && entry_cursor <= entry_count
     terminates by entry_count - entry_cursor {
     transition entry_cursor < entry_count {
         false -> true,
         true -> {
-            let ok: bool = |mse|::retained_insert_frame_array_in_slices(header, frame_arrays, entry_cursor + 1u64, 900u64 + entry_cursor);
+            let ok: bool8 = |mse|::retained_insert_frame_array_in_slices(header, frame_arrays, entry_cursor + 1u64, 900u64 + entry_cursor);
             match ok {
                 false -> false,
                 true -> insert_40_frame_arrays(header, frame_arrays, entry_cursor + 1u64, entry_count)
@@ -2645,7 +2645,7 @@ public machine test_storage_atomicity_bounds_and_validation_hardening()
         seg: empty_seg,
         multiplicity: |bsb|::BSB_MULT_LINEAR
     };
-    mutable scratch: [bool; 2];
+    mutable scratch: [bool8; 2];
     let bind_fail: |rcon|::BindClaimsOutcome = |rcon|::bind_constructor_claims_with_scratch(
         |rcon|::RC_CLAIM_ORIGIN_CONSTRUCTION,
         5u64,

@@ -25,8 +25,8 @@ public const COMP_MALFORMED: u64 = 4u64;
 public data ReturnInstallResult [copy] {
     status: u64;
     installed_type: u64;
-    recorded_package_owner: bool;
-    skipped_empty_retire_vec: bool;
+    recorded_package_owner: bool8;
+    skipped_empty_retire_vec: bool8;
 }
 
 public machine check_normal_return_allowed(
@@ -38,7 +38,7 @@ public machine check_normal_return_allowed(
             transition (caller_kind == CALLER_EXTERNAL_COMPLETION) {
                 true -> COMP_EXTERNAL_PROVIDER_RETURNED,
                 false -> {
-                    let valid_normal_caller: bool = caller_kind == CALLER_UNIT || caller_kind == CALLER_SCALAR || caller_kind == CALLER_STRUCTURAL
+                    let valid_normal_caller: bool8 = caller_kind == CALLER_UNIT || caller_kind == CALLER_SCALAR || caller_kind == CALLER_STRUCTURAL
                         || caller_kind == CALLER_OWNED_CLEANUPS;
                     transition (valid_normal_caller) {
                         true -> COMP_OK,
@@ -55,12 +55,12 @@ public machine settle_and_install_return(
     returned_kind: u64,
     live_affine_count: u64,
     live_claims_count: u64,
-    has_local_structural_homes: bool,
-    has_opened_owner: bool,
+    has_local_structural_homes: bool8,
+    has_opened_owner: bool8,
     concrete_type: u64,
     public_owner_type: u64,
-    has_byte_or_view_binding: bool,
-    dest_already_occupied: bool
+    has_byte_or_view_binding: bool8,
+    dest_already_occupied: bool8
 ) -> ReturnInstallResult {
     let allow: u64 = check_normal_return_allowed(caller_kind);
     transition (allow != COMP_OK) {
@@ -99,12 +99,12 @@ public machine settle_and_install_return(
 machine install_by_caller_kind(
     caller_kind: u64,
     returned_kind: u64,
-    skipped_retire: bool,
-    has_opened_owner: bool,
+    skipped_retire: bool8,
+    has_opened_owner: bool8,
     concrete_type: u64,
     public_owner_type: u64,
-    has_byte_or_view_binding: bool,
-    dest_already_occupied: bool
+    has_byte_or_view_binding: bool8,
+    dest_already_occupied: bool8
 ) -> ReturnInstallResult {
     transition (caller_kind == CALLER_UNIT || caller_kind == CALLER_OWNED_CLEANUPS) {
         true -> {
@@ -172,12 +172,12 @@ machine install_by_caller_kind(
 
 machine install_structural_return(
     returned_kind: u64,
-    skipped_retire: bool,
-    has_opened_owner: bool,
+    skipped_retire: bool8,
+    has_opened_owner: bool8,
     concrete_type: u64,
     public_owner_type: u64,
-    has_byte_or_view_binding: bool,
-    dest_already_occupied: bool
+    has_byte_or_view_binding: bool8,
+    dest_already_occupied: bool8
 ) -> ReturnInstallResult {
     transition (dest_already_occupied) {
         true -> ReturnInstallResult {

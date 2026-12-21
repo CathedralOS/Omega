@@ -16,27 +16,26 @@ public trait BuildTimeEvaluationTests {
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> ok(),
         _ -> fail()
     }
+
     machine ok() {
     }
+
     machine fail()
-        crashes? Trap
-    {
+        crashes? Trap {
         crash Trap;
     }
 }
 
 public machine test_demand_execution_order_and_cycles()
     satisfies BuildTimeEvaluationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable job_handles: [u32; 40];
     mutable state: [u8; 8];
     mutable stack_pos: [u64; 8];
@@ -150,8 +149,7 @@ public machine test_demand_execution_order_and_cycles()
 
 public machine test_shared_dependency_span_counts_every_edge()
     satisfies BuildTimeEvaluationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Eight roots share a packed list of eight leaves. DFS consumes 64 edges.
     let jobs: [|dm|::Job; 16] = [
         |dm|::Job { application_id: 1, deps_len: 8, .. },
@@ -192,8 +190,7 @@ public machine test_shared_dependency_span_counts_every_edge()
 
 public machine test_receipts_and_invocations()
     satisfies BuildTimeEvaluationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let attrs: [u64; 3] = [100, 250, 50];
     require_true(|rc|::validate_scalar_charge(true, 400, @attrs[..], true) == |rc|::CHARGE_OK);
     require_true(|rc|::validate_scalar_charge(false, 400, @attrs[..], true) == |rc|::CHARGE_POLICY_CHANGED);
@@ -222,8 +219,7 @@ machine layout_facts(
 
 public machine test_layout_arguments_retain_structural_positions()
     satisfies BuildTimeEvaluationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let profiles: [u8; 24] = "linux_x86_64linux_x86_64";
     let facts: [|layouts|::LayoutTargetFacts; 2] = [layout_facts(0), layout_facts(12)];
     let handles: [u64; 4] = [0, 2, 0, 1];
@@ -250,8 +246,7 @@ public machine test_layout_arguments_retain_structural_positions()
 
 public machine test_issued_layout_checks_the_profile_and_all_geometry()
     satisfies BuildTimeEvaluationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let profiles: [u8; 24] = "linux_x86_64linux_x86_32";
     mutable facts: [|layouts|::LayoutTargetFacts; 2] = [layout_facts(0), layout_facts(0)];
     let handles: [u64; 2] = [1, 2];
@@ -308,8 +303,7 @@ public machine test_issued_layout_checks_the_profile_and_all_geometry()
         facts: @[|layouts|::LayoutTargetFacts],
         handles: @[u64]
     )
-        crashes? Trap
-    {
+        crashes? Trap {
         mutable positions: [u64; 2] = [777u64, 888u64];
         let result: |inv|::InvocationBinding = |inv|::validate_invocation_bind(spec, profiles, facts, handles, @mutable positions[..]);
         require_true(result.status == |inv|::INV_LAYOUT_TARGET_MISMATCH && result.layout_count == 0 && positions[0u64] == 777u64 && positions[1u64] == 888u64);
@@ -318,8 +312,7 @@ public machine test_issued_layout_checks_the_profile_and_all_geometry()
 
 public machine test_projection_widths_finite_family_and_fields()
     satisfies BuildTimeEvaluationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Mirrors `projection.rs::projected_integer_inputs_respect_the_published_width`.
     require_true(|prj|::admit_projected_integer(|prj|::SIGN_SIGNED, 8u16, -128i64) == |prj|::PROJ_OK);
     require_true(|prj|::admit_projected_integer(|prj|::SIGN_SIGNED, 8u16, 127i64) == |prj|::PROJ_OK);
@@ -463,8 +456,7 @@ public machine test_projection_widths_finite_family_and_fields()
 
 public machine test_invocation_inputs_use_one_based_identity_and_exact_custody()
     satisfies BuildTimeEvaluationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let first: |prj|::OpaqueValue = |prj|::OpaqueValue { opaque_identity: 1, structural_type: 2, .. };
     let last: |prj|::OpaqueValue = |prj|::OpaqueValue {
         opaque_identity: 2,
@@ -498,8 +490,7 @@ public machine test_invocation_inputs_use_one_based_identity_and_exact_custody()
 
 public machine test_ordered_opaque_bindings_keep_the_full_structural_type()
     satisfies BuildTimeEvaluationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let first: |prj|::OpaqueValue = |prj|::OpaqueValue { opaque_identity: 10, structural_type: 1, .. };
     let low: |prj|::OpaqueValue = |prj|::OpaqueValue { opaque_identity: 20, structural_type: 2, custody_end: 1, .. };
     let high: |prj|::OpaqueValue = |prj|::OpaqueValue {
@@ -547,8 +538,7 @@ public machine test_ordered_opaque_bindings_keep_the_full_structural_type()
 
 public machine test_scalar_scope_preconditions_scheduling_and_budgets()
     satisfies BuildTimeEvaluationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Address model & import-realization deployment checks.
     let no_addr: |sc|::AddressModelSpec = |sc|::AddressModelSpec {
         present: false,
@@ -659,8 +649,7 @@ public machine test_scalar_scope_preconditions_scheduling_and_budgets()
 
 public machine test_multi_scope_retention_and_extension_routing()
     satisfies BuildTimeEvaluationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let k_none: |scp|::ScopeTargetKey = |scp|::unscoped_key();
     let k_x64: |scp|::ScopeTargetKey = |scp|::target_scope_key(1001u64);
     let k_arm: |scp|::ScopeTargetKey = |scp|::target_scope_key(2002u64);
@@ -714,8 +703,7 @@ public machine test_multi_scope_retention_and_extension_routing()
 
 public machine test_job_handles_preserve_first_demand_across_batches()
     satisfies BuildTimeEvaluationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable items: [u64; 4];
     mutable handles: [u32; 99];
     require_true(|dm|::push_unique_application(@mutable items[..], 0, @mutable handles[..], 25).inserted);
@@ -735,8 +723,7 @@ public machine test_job_handles_preserve_first_demand_across_batches()
 
 public machine test_execution_order_reuses_job_handles()
     satisfies BuildTimeEvaluationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Dense O(1) deduplication rejects 0 and out-of-range ids, deduplicates repeats.
     mutable demanded_items: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
     mutable job_handles: [u32; 8];
@@ -878,8 +865,7 @@ public machine test_execution_order_reuses_job_handles()
 
 public machine test_wired_all_build_time_entrypoints()
     satisfies BuildTimeEvaluationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. demand + invocations + projection
     let handles: [u32; 2] = [10u32, 20u32];
     require_true(|bt_ep|::bt_job_handle(@handles[..], 1u64) == 10u32);

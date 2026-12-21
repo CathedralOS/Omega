@@ -55,46 +55,46 @@ public const DISP_INIT_UNINIT: u32 = 0u32;
 public const DISP_REPLACE_DISCARDABLE: u32 = 1u32;
 
 public data WriteOnlyPrimitiveSpec [copy] {
-    is_unit_result: bool;
-    projected: bool;
-    is_param: bool;
+    is_unit_result: bool8;
+    projected: bool8;
+    is_param: bool8;
     param_access: u32;
     param_multiplicity: u32;
-    param_decl_matches: bool;
-    has_entry_claims: bool;
-    has_valid_local: bool;
-    has_primitive_root: bool;
+    param_decl_matches: bool8;
+    has_entry_claims: bool8;
+    has_valid_local: bool8;
+    has_primitive_root: bool8;
     expected_scalar_type: u64;
-    restriction_ok: bool;
-    has_restriction: bool;
-    has_range_obligation: bool;
-    has_source_ssa: bool;
+    restriction_ok: bool8;
+    has_restriction: bool8;
+    has_range_obligation: bool8;
+    has_source_ssa: bool8;
     source_scalar_type: u64;
-    preserves_memberships: bool;
+    preserves_memberships: bool8;
 }
 
 public data StoreStructuralFieldSpec [copy] {
-    is_unit_result: bool;
+    is_unit_result: bool8;
     disposition: u32;
-    value_is_whole_owned_admitted: bool;
-    has_owned_root: bool;
-    owned_root_discardable: bool;
-    has_window_root: bool;
+    value_is_whole_owned_admitted: bool8;
+    has_owned_root: bool8;
+    owned_root_discardable: bool8;
+    has_window_root: bool8;
     declared_field_type: u64;
-    has_override_type: bool;
+    has_override_type: bool8;
     override_field_type: u64;
     value_type: u64;
-    dest_has_memberships_decl: bool;
-    dest_memberships_empty: bool;
-    dest_restorable_ok: bool;
-    value_has_memberships_decl: bool;
-    value_restores_all: bool;
+    dest_has_memberships_decl: bool8;
+    dest_memberships_empty: bool8;
+    dest_restorable_ok: bool8;
+    value_has_memberships_decl: bool8;
+    value_restores_all: bool8;
 }
 
 public machine validate_structural_case_membership(
-    has_scalar_result: bool,
-    is_boolean: bool,
-    quals_empty: bool
+    has_scalar_result: bool8,
+    is_boolean: bool8,
+    quals_empty: bool8
 ) -> u32 {
     match has_scalar_result && is_boolean && quals_empty {
         true -> ERR_OK,
@@ -110,9 +110,9 @@ public machine validate_write_only_primitive_store(
         false -> {
             let custody_res: u32 = match spec.is_param {
                 true -> {
-                    let writable: bool = spec.param_access == ACCESS_MUTABLE_BORROW || spec.param_access == ACCESS_WRITE_ONLY_BORROW || (spec.projected
+                    let writable: bool8 = spec.param_access == ACCESS_MUTABLE_BORROW || spec.param_access == ACCESS_WRITE_ONLY_BORROW || (spec.projected
                         && spec.param_access == ACCESS_OWNED);
-                    let mult_ok: bool = spec.param_multiplicity == MULT_UNRESTRICTED || (spec.projected && spec.param_multiplicity == MULT_AFFINE);
+                    let mult_ok: bool8 = spec.param_multiplicity == MULT_UNRESTRICTED || (spec.projected && spec.param_multiplicity == MULT_AFFINE);
                     match !writable || !mult_ok || !spec.param_decl_matches || spec.has_entry_claims {
                         true -> ERR_WO_STORE_PARAM_CUSTODY,
                         false -> ERR_OK
@@ -161,14 +161,14 @@ public machine validate_write_only_primitive_store(
 }
 
 public machine validate_structural_scalar_field_store(
-    is_unit_result: bool,
-    has_field_decl: bool,
+    is_unit_result: bool8,
+    has_field_decl: bool8,
     field_kind: u32,
-    has_range_obligation: bool,
+    has_range_obligation: bool8,
     field_scalar_type: u64,
-    has_override_type: bool,
+    has_override_type: bool8,
     override_scalar_type: u64,
-    has_value_type: bool,
+    has_value_type: bool8,
     value_scalar_type: u64
 ) -> u32 {
     match !is_unit_result {
@@ -177,7 +177,7 @@ public machine validate_structural_scalar_field_store(
             match !has_field_decl {
                 true -> ERR_SCALAR_STORE_FIELD,
                 false -> {
-                    let kind_ok: bool = (field_kind == FIELD_SCALAR && !has_range_obligation) || (field_kind == FIELD_EVIDENCE_SCALAR && has_range_obligation)
+                    let kind_ok: bool8 = (field_kind == FIELD_SCALAR && !has_range_obligation) || (field_kind == FIELD_EVIDENCE_SCALAR && has_range_obligation)
                         || (field_kind == FIELD_IEEE_FLOAT && !has_range_obligation);
                     match !kind_ok {
                         true -> ERR_SCALAR_STORE_FIELD,
@@ -198,11 +198,11 @@ public machine validate_structural_scalar_field_store(
 }
 
 public machine validate_move_structural_field(
-    has_structural_result: bool,
-    has_window_root: bool,
+    has_structural_result: bool8,
+    has_window_root: bool8,
     result_type: u64,
     field_type: u64,
-    has_projected_override: bool,
+    has_projected_override: bool8,
     projected_override_type: u64
 ) -> u32 {
     match !has_structural_result {
@@ -270,11 +270,11 @@ public machine validate_store_structural_field(
 }
 
 public machine scalar_observation_authorized(
-    has_backing_access: bool,
+    has_backing_access: bool8,
     backing_access: u32,
-    is_atomic_field: bool
-) -> bool {
-    let readable: bool = backing_access == ACCESS_OWNED || backing_access == ACCESS_SHARED_BORROW || backing_access == ACCESS_MUTABLE_BORROW;
+    is_atomic_field: bool8
+) -> bool8 {
+    let readable: bool8 = backing_access == ACCESS_OWNED || backing_access == ACCESS_SHARED_BORROW || backing_access == ACCESS_MUTABLE_BORROW;
     match !has_backing_access || !readable {
         true -> false,
         false ->
@@ -286,19 +286,19 @@ public machine scalar_observation_authorized(
 }
 
 public machine validate_scalar_structural_field(
-    has_scalar_result: bool,
-    result_type_matches_op_kind: bool,
-    is_local: bool,
-    is_param: bool,
-    owns_composite_storage: bool,
+    has_scalar_result: bool8,
+    result_type_matches_op_kind: bool8,
+    is_local: bool8,
+    is_param: bool8,
+    owns_composite_storage: bool8,
     multiplicity: u32,
-    claims_empty: bool,
+    claims_empty: bool8,
     access: u32,
-    has_entry_claims: bool,
-    field_scalar_matches: bool,
-    has_backing_access: bool,
+    has_entry_claims: bool8,
+    field_scalar_matches: bool8,
+    has_backing_access: bool8,
     backing_access: u32,
-    is_atomic_field: bool
+    is_atomic_field: bool8
 ) -> u32 {
     match !has_scalar_result {
         true -> ERR_OBS_NO_SCALAR,
@@ -306,12 +306,12 @@ public machine validate_scalar_structural_field(
             match !result_type_matches_op_kind {
                 true -> ERR_OBS_INVALID_TYPE,
                 false -> {
-                    let mult_valid: bool = multiplicity == MULT_UNRESTRICTED || multiplicity == MULT_AFFINE || multiplicity == MULT_LINEAR;
-                    let non_linear: bool = multiplicity == MULT_UNRESTRICTED || multiplicity == MULT_AFFINE;
-                    let authorized: bool = field_scalar_matches && scalar_observation_authorized(has_backing_access, backing_access, is_atomic_field);
+                    let mult_valid: bool8 = multiplicity == MULT_UNRESTRICTED || multiplicity == MULT_AFFINE || multiplicity == MULT_LINEAR;
+                    let non_linear: bool8 = multiplicity == MULT_UNRESTRICTED || multiplicity == MULT_AFFINE;
+                    let authorized: bool8 = field_scalar_matches && scalar_observation_authorized(has_backing_access, backing_access, is_atomic_field);
                     match is_local {
                         true -> {
-                            let custody_ok: bool = mult_valid && (owns_composite_storage || (non_linear && claims_empty));
+                            let custody_ok: bool8 = mult_valid && (owns_composite_storage || (non_linear && claims_empty));
                             match custody_ok && authorized {
                                 true -> ERR_OK,
                                 false -> ERR_OBS_LOCAL_CUSTODY
@@ -320,8 +320,8 @@ public machine validate_scalar_structural_field(
                         false ->
                             match is_param {
                                 true -> {
-                                    let readable: bool = access == ACCESS_OWNED || access == ACCESS_SHARED_BORROW || access == ACCESS_MUTABLE_BORROW;
-                                    let custody_ok: bool = mult_valid && (owns_composite_storage || non_linear) && readable && (owns_composite_storage
+                                    let readable: bool8 = access == ACCESS_OWNED || access == ACCESS_SHARED_BORROW || access == ACCESS_MUTABLE_BORROW;
+                                    let custody_ok: bool8 = mult_valid && (owns_composite_storage || non_linear) && readable && (owns_composite_storage
                                         || !has_entry_claims);
                                     match custody_ok && authorized {
                                         true -> ERR_OK,

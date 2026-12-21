@@ -9,14 +9,14 @@ public const SCALAR_TYPE_UNSIGNED_INT: u8 = 2u8;
 public const SCALAR_TYPE_FLOAT: u8 = 3u8;
 
 public data EntryResult [copy] {
-    observed: bool;
+    observed: bool8;
     result_value_id: u64;
     scalar_type_tag: u8;
     int_value: i64;
 }
 
 public data ApplicationObservations [copy] {
-    has_value: bool;
+    has_value: bool8;
     scalar_type_tag: u8;
     int_value: i64;
     result_start: u64;
@@ -40,7 +40,7 @@ public machine build_completed_scalar_conditions(
     out_predicates: @mutable [u64],
     out_completions: @mutable [u64],
     out_header: @mutable CompletedScalarConditions
-) -> bool {
+) -> bool8 {
     match ranges.length > out_ranges.length || predicates.length > out_predicates.length || completions.length > out_completions.length {
         true -> false,
         _ -> {

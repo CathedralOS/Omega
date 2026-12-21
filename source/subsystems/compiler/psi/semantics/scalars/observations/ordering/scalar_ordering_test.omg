@@ -6,7 +6,7 @@ public trait ScalarOrderingTests {
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition cond {
@@ -220,7 +220,7 @@ machine insert_visited_term_range(
     open_slots: @mutable [|so|::VisitedTermSlot],
     current_value: u64,
     end_value: u64
-) -> bool
+) -> bool8
     requires current_value <= end_value
     terminates by end_value - current_value {
     match current_value == end_value {
@@ -368,7 +368,7 @@ public machine test_unbounded_proves_and_known_unsigned_slices()
     mutable open_le: [|so|::VisitedTermSlot; 256];
     mutable open_lt: [|so|::VisitedTermSlot; 256];
     mutable pending_terms: [|so|::Term; 300];
-    mutable pending_strict: [bool; 300];
+    mutable pending_strict: [bool8; 300];
 
     // 1. 80-node transitive chain proof past MAX_NODES=64 and 32-rel cap.
     require_true(|so|::proves_slice(

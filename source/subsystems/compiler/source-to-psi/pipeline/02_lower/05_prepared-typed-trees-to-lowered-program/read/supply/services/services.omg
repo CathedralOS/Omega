@@ -36,7 +36,7 @@ public machine propagate_binder_depends_worklist(
     reverse_edges: @[|env|::ForwardedBinderEdge],
     allowed_masks: @[|env|::BinderAxisMasks],
     depends: @mutable [|env|::BinderAxisMasks],
-    in_worklist: @mutable [bool],
+    in_worklist: @mutable [bool8],
     worklist: @mutable [u32]
 ) -> u64
     requires machine_count <= 4294967295u64
@@ -54,7 +54,7 @@ public machine propagate_service_envelopes_worklist(
     reverse_callers: @[u32],
     policies: @[|env|::EnvelopePolicyRow],
     rows: @mutable [|env|::ServiceEnvelopeRow],
-    in_worklist: @mutable [bool],
+    in_worklist: @mutable [bool8],
     worklist: @mutable [u32]
 ) -> u64
     requires machine_count <= 4294967295u64
@@ -95,17 +95,17 @@ public machine axes_with_policy(
 
 public machine axes_is_complete(
     a: |pol|::KnownAxes
-) -> bool {
+) -> bool8 {
     |pol|::axes_is_complete(a)
 }
 
 public machine declared_operational_ceilings(
-    has_suspension: bool,
-    suspension: bool,
-    has_blocking: bool,
-    blocking: bool,
-    relax_suspension: bool,
-    relax_blocking: bool
+    has_suspension: bool8,
+    suspension: bool8,
+    has_blocking: bool8,
+    blocking: bool8,
+    relax_suspension: bool8,
+    relax_blocking: bool8
 ) -> |pol|::OperationalCeilingOut {
     |pol|::declared_operational_ceilings(has_suspension, suspension, has_blocking, blocking, relax_suspension, relax_blocking)
 }

@@ -79,7 +79,7 @@ public data DecodedSynchronousInvocation [copy] {
     status: u8;
     invocation_kind: u8;
     parameter_position: u32;
-    service_is_applied: bool;
+    service_is_applied: bool8;
     service_declaration: |enc|::NominalIdentityRecord;
     service_application_start: u64;
     service_application_length: u64;
@@ -932,7 +932,7 @@ public machine recover_callable_contract_header(
         inner_reader: @mutable |reader|::PolicyRecoveryReader,
         inner_input: @[u8],
         contract_kind: u8,
-        has_result_case: bool,
+        has_result_case: bool8,
         result_data: |enc|::NominalIdentityRecord,
         result_case: |enc|::NominalIdentityRecord
     ) -> DecodedCallableContractHeader
@@ -1005,7 +1005,7 @@ public machine recover_callable_contract_header(
 machine slice_equals(
     left: @[u8],
     right: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     match left.length != right.length {
         true -> false,
@@ -1016,7 +1016,7 @@ machine slice_equals(
         left_bytes: @[u8],
         right_bytes: @[u8],
         byte_index: u64
-    ) -> bool
+    ) -> bool8
         requires left_bytes.length == right_bytes.length && byte_index <= left_bytes.length
         terminates by left_bytes.length - byte_index
         reaches none {

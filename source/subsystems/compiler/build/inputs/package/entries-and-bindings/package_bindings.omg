@@ -25,12 +25,12 @@ public data PackageSourceBindingRow [copy] {
     preparing_source_hash: u64;
     build_entries_hash: u64;
     captured_source_hash: u64;
-    has_resolution: bool;
-    has_local_lineage: bool;
-    has_preparing_source: bool;
-    has_captured_source: bool;
-    has_canonical_source_metadata: bool;
-    has_captured_build_source: bool;
+    has_resolution: bool8;
+    has_local_lineage: bool8;
+    has_preparing_source: bool8;
+    has_captured_source: bool8;
+    has_canonical_source_metadata: bool8;
+    has_captured_build_source: bool8;
 }
 
 public data SupplierListOutcome [copy] {
@@ -43,13 +43,13 @@ public machine can_reuse_package_source_binding(
     existing: PackageSourceBindingRow,
     requested: PackageSourceBindingRow,
     requested_build_entries_hash: u64,
-    has_selected_captured_source: bool,
+    has_selected_captured_source: bool8,
     selected_captured_source_hash: u64
-) -> bool {
-    let resolution_matches: bool = existing.has_resolution == requested.has_resolution && (!existing.has_resolution || existing.resolution_hash == requested.resolution_hash);
-    let lineage_matches: bool = existing.has_local_lineage == requested.has_local_lineage && (!existing.has_local_lineage || existing.local_lineage_hash == requested.local_lineage_hash);
-    let preparing_matches: bool = existing.has_preparing_source == requested.has_preparing_source && (!existing.has_preparing_source || existing.preparing_source_hash == requested.preparing_source_hash);
-    let captured_matches: bool = existing.has_captured_source == has_selected_captured_source && (!existing.has_captured_source || existing.captured_source_hash == selected_captured_source_hash);
+) -> bool8 {
+    let resolution_matches: bool8 = existing.has_resolution == requested.has_resolution && (!existing.has_resolution || existing.resolution_hash == requested.resolution_hash);
+    let lineage_matches: bool8 = existing.has_local_lineage == requested.has_local_lineage && (!existing.has_local_lineage || existing.local_lineage_hash == requested.local_lineage_hash);
+    let preparing_matches: bool8 = existing.has_preparing_source == requested.has_preparing_source && (!existing.has_preparing_source || existing.preparing_source_hash == requested.preparing_source_hash);
+    let captured_matches: bool8 = existing.has_captured_source == has_selected_captured_source && (!existing.has_captured_source || existing.captured_source_hash == selected_captured_source_hash);
     existing.package_identity_hash == requested.package_identity_hash && existing.canonical_name_hash == requested.canonical_name_hash && resolution_matches
         && existing.source_root_hash == requested.source_root_hash && lineage_matches && preparing_matches && existing.build_entries_hash == requested_build_entries_hash
         && captured_matches
@@ -58,7 +58,7 @@ public machine can_reuse_package_source_binding(
 // Mirrors `PackageSourceBinding::with_build_entries`.
 public machine validate_bind_build_entries(
     binding: PackageSourceBindingRow,
-    capture_verification_ok: bool
+    capture_verification_ok: bool8
 ) -> u8 {
     match !binding.has_captured_source {
         true -> BINDING_ERR_REQUIRES_CAPTURED_PACKAGE,
@@ -103,8 +103,7 @@ machine heapsort_suppliers(
     buffer: @mutable [u64],
     limit: u64
 )
-    requires limit <= buffer.length
-{
+    requires limit <= buffer.length {
     transition limit > 1u64 {
         true -> {
             let last_parent: u64 = (limit - 2u64) / 2u64;
@@ -121,8 +120,7 @@ machine heapsort_suppliers(
     )
         requires heap_size <= heap.length
         requires parent_index < heap_size
-        terminates by parent_index
-    {
+        terminates by parent_index {
         sift_suppliers_heap_down(heap, heap_size, parent_index);
         transition parent_index == 0u64 {
             true -> {},
@@ -135,8 +133,7 @@ machine heapsort_suppliers(
         remaining_size: u64
     )
         requires remaining_size <= heap.length
-        terminates by remaining_size
-    {
+        terminates by remaining_size {
         transition remaining_size <= 1u64 {
             true -> {},
             false -> {
@@ -157,8 +154,7 @@ machine heapsort_suppliers(
     )
         requires heap_size <= heap.length
         requires root_index < heap_size
-        terminates by heap_size - root_index
-    {
+        terminates by heap_size - root_index {
         let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
         transition root_index < remaining_after_root {
             false -> {},
@@ -194,8 +190,7 @@ public machine normalize_independent_suppliers(
     supplier_count: u64
 ) -> u64
     requires supplier_count <= suppliers.length
-    ensures result <= supplier_count
-{
+    ensures result <= supplier_count {
     transition supplier_count <= 1u64 {
         true -> supplier_count,
         false -> {
@@ -213,10 +208,9 @@ public machine normalize_independent_suppliers(
         buffer: @[u64],
         limit: u64,
         index: u64
-    ) -> bool
+    ) -> bool8
         requires limit <= buffer.length && index >= 1u64 && index <= limit
-        terminates by limit - index
-    {
+        terminates by limit - index {
         transition index < limit {
             false -> true,
             true -> {
@@ -236,8 +230,7 @@ public machine normalize_independent_suppliers(
     ) -> u64
         requires limit <= buffer.length && read_index <= limit && write_index >= 1u64 && write_index <= read_index
         ensures result <= limit
-        terminates by limit - read_index
-    {
+        terminates by limit - read_index {
         transition read_index >= limit {
             true -> write_index,
             false -> {
@@ -265,7 +258,7 @@ public machine read_sorted_unique_suppliers(
         true -> incoming_suppliers.length,
         false -> sorted_out.length
     };
-    let is_ascending: bool = copy_and_check_ascending(incoming_suppliers, sorted_out, copy_limit, 0u64, true);
+    let is_ascending: bool8 = copy_and_check_ascending(incoming_suppliers, sorted_out, copy_limit, 0u64, true);
     transition is_ascending {
         true ->
             match incoming_suppliers.length > sorted_out.length {
@@ -277,7 +270,7 @@ public machine read_sorted_unique_suppliers(
             },
         false -> {
             heapsort_suppliers(sorted_out, copy_limit);
-            let has_dup: bool = match copy_limit > 1u64 {
+            let has_dup: bool8 = match copy_limit > 1u64 {
                 true -> has_adjacent_duplicate(sorted_out, copy_limit, 1u64),
                 false -> false
             };
@@ -303,19 +296,18 @@ public machine read_sorted_unique_suppliers(
         output: @mutable [u64],
         limit: u64,
         index: u64,
-        ascending_so_far: bool
-    ) -> bool
+        ascending_so_far: bool8
+    ) -> bool8
         requires limit <= incoming.length
         requires limit <= output.length
         requires index <= limit
-        terminates by limit - index
-    {
+        terminates by limit - index {
         transition index == limit {
             true -> ascending_so_far,
             false -> {
                 let current_supplier: u64 = incoming[index];
                 output[index] = current_supplier;
-                let next_ascending: bool = match index == 0u64 || !ascending_so_far {
+                let next_ascending: bool8 = match index == 0u64 || !ascending_so_far {
                     true -> ascending_so_far,
                     false -> output[index - 1u64] < current_supplier
                 };
@@ -328,11 +320,10 @@ public machine read_sorted_unique_suppliers(
         buffer: @[u64],
         limit: u64,
         index: u64
-    ) -> bool
+    ) -> bool8
         requires limit <= buffer.length
         requires index <= limit
-        terminates by limit - index
-    {
+        terminates by limit - index {
         transition index >= limit || index == 0u64 {
             true -> false,
             false -> {

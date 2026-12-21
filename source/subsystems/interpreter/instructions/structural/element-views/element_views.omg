@@ -45,18 +45,18 @@ public data ElementViewMeta [copy] {
     descriptor_type: u64;
     descriptor_path_tag: u64;
     backing_kind: u8;
-    has_home: bool;
-    has_descriptor_home: bool;
+    has_home: bool8;
+    has_descriptor_home: bool8;
     access: u8;
 }
 
 public data SubsliceResult [copy] {
-    ok: bool;
+    ok: bool8;
     view: ElementViewMeta;
 }
 
 public data IndexedResult [copy] {
-    ok: bool;
+    ok: bool8;
     position: u64;
 }
 
@@ -64,7 +64,7 @@ public data IndexedResult [copy] {
 public machine access_admits_referent(
     requested: u8,
     source: u8
-) -> bool {
+) -> bool8 {
     // The original binding supplies the permission ceiling. Write-only
     // access is an interpreter mode outside the shared/mutable Psi pair.
     transition requested == ACCESS_WRITE_ONLY_BORROW {
@@ -87,7 +87,7 @@ public machine element_view_len(
 // Mirrors `ElementView::indexed_path`: bounds-checks `index < len()` and computes `window.start + index`.
 public machine element_view_indexed_position(
     view: ElementViewMeta,
-    has_leading_fixed_index: bool,
+    has_leading_fixed_index: bool8,
     index: u64
 ) -> IndexedResult {
     let len: u64 = element_view_len(view);
@@ -138,7 +138,7 @@ public machine element_view_subslice(
 public machine lends_same_array_storage(
     expected: ElementViewMeta,
     actual: ElementViewMeta
-) -> bool {
+) -> bool8 {
     transition (expected.backing_kind != BACKING_STRUCTURAL || actual.backing_kind != BACKING_STRUCTURAL || expected.window_end < expected.window_start
             || expected.collection_identity != actual.collection_identity || expected.collection_type != actual.collection_type || expected.window_start != actual.window_start
             || expected.window_end != actual.window_end || !access_admits_referent(actual.access, expected.access) || expected.collection_path_tag != actual.collection_path_tag) {
@@ -163,10 +163,10 @@ public machine lends_same_array_storage(
 public machine lends_structural_storage(
     view: ElementViewMeta,
     selected_identity: u64,
-    matches_collection_prefix: bool,
-    has_leading_fixed_index: bool,
+    matches_collection_prefix: bool8,
+    has_leading_fixed_index: bool8,
     leading_index: u64
-) -> bool {
+) -> bool8 {
     transition (view.backing_kind != BACKING_STRUCTURAL || view.access != ACCESS_MUTABLE_BORROW || selected_identity != view.collection_identity
             || !matches_collection_prefix || !has_leading_fixed_index) {
         true -> false,
@@ -180,8 +180,8 @@ public machine lends_structural_storage(
 public machine captured_structural_index(
     view: ElementViewMeta,
     selected_identity: u64,
-    matches_collection_prefix: bool,
-    has_leading_fixed_index: bool,
+    matches_collection_prefix: bool8,
+    has_leading_fixed_index: bool8,
     leading_index: u64
 ) -> IndexedResult {
     let ws: u64 = view.window_start;
@@ -259,7 +259,7 @@ public machine exclusive_reborrow(
 // Mirrors `ElementView::owned_multiplicity`.
 public machine owned_multiplicity(
     view: ElementViewMeta,
-    is_owned_element_view_decl: bool,
+    is_owned_element_view_decl: bool8,
     declared_owned_mult: u8
 ) -> u8 {
     transition (view.access == ACCESS_SHARED_BORROW && view.backing_kind == BACKING_IMMUTABLE_SEQUENCE && is_owned_element_view_decl) {
@@ -302,7 +302,7 @@ public machine build_immutable_sequence(
 public machine rep_scalar_width(
     closed_kind: u8,
     closed_bits: u64,
-    closed_is_address: bool
+    closed_is_address: bool8
 ) -> u64 {
     |rv|::rep_scalar_width(closed_kind, closed_bits, closed_is_address)
 }
@@ -323,9 +323,9 @@ public machine empty_typed_leaf(
 public machine checked_typed_value(
     value_scalar_tag: u64,
     value_num: u64,
-    belongs_to_type: bool,
+    belongs_to_type: bool8,
     leaf: |tv|::TypedLeaf
-) -> bool {
+) -> bool8 {
     |tv|::checked_typed_value(value_scalar_tag, value_num, belongs_to_type, leaf)
 }
 
@@ -376,7 +376,7 @@ public machine write_provider_element_slice(
     path_tag: u64,
     scalar_tag: u64,
     bits: u64
-) -> bool {
+) -> bool8 {
     |rv|::write_provider_element_slice(view, rep, leaves, allocation, bytes, element_index, path_tag, scalar_tag, bits)
 }
 

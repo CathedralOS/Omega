@@ -11,14 +11,14 @@ public const ASM_TARGET_ANY: u8 = 2u8;
 
 public data ScratchRegisterResult [copy] {
     slot: u64;
-    found: bool;
+    found: bool8;
     target: u8;
 }
 
 machine bytes_eq(
     a: @[u8],
     b: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     transition a.length != b.length {
         true -> false,
@@ -29,7 +29,7 @@ machine bytes_eq(
         a: @[u8],
         b: @[u8],
         byte_index: u64
-    ) -> bool
+    ) -> bool8
         requires a.length == b.length, byte_index <= a.length
         reaches none
         terminates by a.length - byte_index {
@@ -281,7 +281,7 @@ public machine scratch_register(
                     // 'w': exact canonical `w0`..`w28` (no leading zero like `w00`).
                     transition name.length <= 3u64 {
                         true -> {
-                            let has_leading_zero: bool = name.length == 3u64 && name[1] == 48u8;
+                            let has_leading_zero: bool8 = name.length == 3u64 && name[1] == 48u8;
                             let reg_num: u64 = parse_small_reg_num(name, 1u64, 28u64);
                             transition !has_leading_zero && reg_num <= 28u64 {
                                 true -> ScratchRegisterResult {
@@ -302,7 +302,7 @@ public machine scratch_register(
 
 public machine is_unmodeled_x86_scratch_view(
     name: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     match name.length {
         2u64 -> {
@@ -353,7 +353,7 @@ public machine is_unmodeled_x86_scratch_view(
 
 public machine is_unmodeled_aarch64_scratch_view(
     name: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     transition {
         bytes_eq(name, "wsp") || bytes_eq(name, "xzr") || bytes_eq(name, "wzr") || bytes_eq(name, "x31") || bytes_eq(name, "w31") || bytes_eq(name, "w29") || bytes_eq(name, "w30") ->

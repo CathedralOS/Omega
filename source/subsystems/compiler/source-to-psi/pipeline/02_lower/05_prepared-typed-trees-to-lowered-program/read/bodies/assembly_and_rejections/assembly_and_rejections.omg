@@ -14,45 +14,45 @@ use rejections.omg as rej;
 public machine resolve_service_authority(
     authority: u64,
     traits: @[|asm|::TraitServiceEntry],
-    has_machine_scope: bool,
+    has_machine_scope: bool8,
     machine_scope: u64,
-    has_written_ceiling: bool,
+    has_written_ceiling: bool8,
     written_ceiling: @[u64]
 ) -> |asm|::ServiceResolveResult {
     |asm|::resolve_service_authority(authority, traits, has_machine_scope, machine_scope, has_written_ceiling, written_ceiling)
 }
 
 public machine validate_register_operation(
-    admitted_by_catalog: bool,
-    has_contract: bool,
+    admitted_by_catalog: bool8,
+    has_contract: bool8,
     actual_bits: @[u64],
     expected_bits: @[u64],
-    resolved_has_service: bool,
-    op_requires_service: bool
+    resolved_has_service: bool8,
+    op_requires_service: bool8
 ) -> u64 {
     |asm|::validate_register_operation(admitted_by_catalog, has_contract, actual_bits, expected_bits, resolved_has_service, op_requires_service)
 }
 
 public machine classify_msr_entry_stub(
-    is_name_node: bool,
-    symbol_valid: bool,
+    is_name_node: bool8,
+    symbol_valid: bool8,
     symbol_class: u64,
-    has_static_app: bool,
-    has_machine_decl: bool
+    has_static_app: bool8,
+    has_machine_decl: bool8
 ) -> u64 {
     |asm|::classify_msr_entry_stub(is_name_node, symbol_valid, symbol_class, has_static_app, has_machine_decl)
 }
 
 public machine find_first_unranked_cyclic_block_scc_into(
     block_count: u64,
-    reachable: @[bool],
-    has_ranking: @[bool],
+    reachable: @[bool8],
+    has_ranking: @[bool8],
     succ_offsets: @[u32],
     succ_targets: @[u32],
     disc: @mutable [u64],
     low: @mutable [u64],
-    on_stack: @mutable [bool],
-    on_cycle: @mutable [bool],
+    on_stack: @mutable [bool8],
+    on_cycle: @mutable [bool8],
     tarjan_stack: @mutable [u64],
     dfs_nodes: @mutable [u64],
     dfs_edges: @mutable [u64],
@@ -91,8 +91,8 @@ public machine find_first_unranked_cyclic_block_scc_into(
 
 public machine find_first_unranked_cyclic_block_scc(
     block_count: u64,
-    reachable: @[bool],
-    has_ranking: @[bool],
+    reachable: @[bool8],
+    has_ranking: @[bool8],
     succ_offsets: @[u32],
     succ_targets: @[u32]
 ) -> u64
@@ -108,7 +108,7 @@ public machine find_first_unranked_cyclic_block_scc(
 public machine solve_assembly_must_init_worklist(
     block_count: u64,
     all_scratch_mask: u64,
-    reachable: @[bool],
+    reachable: @[bool8],
     block_gen: @[u64],
     block_kill: @[u64],
     succ_offsets: @[u32],
@@ -117,7 +117,7 @@ public machine solve_assembly_must_init_worklist(
     pred_sources: @[u32],
     in_init: @mutable [u64],
     out_init: @mutable [u64],
-    in_worklist: @mutable [bool],
+    in_worklist: @mutable [bool8],
     worklist: @mutable [u32]
 ) -> u64
     requires block_count <= |asm|::MAX_ASSEMBLY_BLOCKS
@@ -150,10 +150,10 @@ public machine solve_assembly_must_init_worklist(
 // rejections.omg
 
 public machine peel_open_parameter_mismatch_into(
-    is_rigid: bool,
-    has_alternative: bool,
-    unconstrained: bool,
-    has_rem_excluded: bool,
+    is_rigid: bool8,
+    has_alternative: bool8,
+    unconstrained: bool8,
+    has_rem_excluded: bool8,
     rem_pos: u64,
     leaves: @[|rej|::OpenLeaf],
     exp_idx: u64,
@@ -164,10 +164,10 @@ public machine peel_open_parameter_mismatch_into(
 }
 
 public machine peel_open_parameter_mismatch(
-    is_rigid: bool,
-    has_alternative: bool,
-    unconstrained: bool,
-    has_rem_excluded: bool,
+    is_rigid: bool8,
+    has_alternative: bool8,
+    unconstrained: bool8,
+    has_rem_excluded: bool8,
     rem_pos: u64,
     leaves: @[|rej|::OpenLeaf],
     exp_idx: u64,
@@ -179,7 +179,7 @@ public machine peel_open_parameter_mismatch(
 public machine classify_mistyped(
     expected: |rej|::TypeShapeDesc,
     found: |rej|::TypeShapeDesc,
-    has_open_param_mismatch: bool,
+    has_open_param_mismatch: bool8,
     expected_regs: @[|rej|::RegionTag],
     found_regs: @[|rej|::RegionTag]
 ) -> u64 {

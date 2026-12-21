@@ -103,14 +103,14 @@ public data ReadU64 [copy] {
 }
 
 public data CatalogInfo [copy] {
-    known: bool;
-    requires_service: bool;
-    descriptor_table: bool;
+    known: bool8;
+    requires_service: bool8;
+    descriptor_table: bool8;
     operand_shape: u8;
 }
 
 public data RegisterAccessRow [copy] {
-    has_service: bool;
+    has_service: bool8;
     service_id: u64;
     catalog_tag: u16;
     operand_shape: u8;
@@ -125,7 +125,7 @@ public data DecodedRegisterAccess [copy] {
 }
 
 public machine make_row(
-    has_service: bool,
+    has_service: bool8,
     service_id: u64,
     catalog_tag: u16,
     operand_shape: u8,
@@ -167,7 +167,7 @@ public machine software_interrupt_tag(
 
 public machine sysreg_is_writable(
     reg_id: u8
-) -> bool {
+) -> bool8 {
     match reg_id <= SYSREG_CR4 {
         false -> false,
         true ->
@@ -573,7 +573,7 @@ public machine decode_register_access_with_opcode(
 public machine decode_register_access(
     buf: @[u8],
     offset: u64,
-    requires_service: bool
+    requires_service: bool8
 ) -> DecodedRegisterAccess {
     match requires_service {
         true -> {
@@ -590,7 +590,7 @@ public machine decode_register_access(
 machine decode_after_service(
     buf: @[u8],
     offset: u64,
-    has_service: bool,
+    has_service: bool8,
     service_id: u64
 ) -> DecodedRegisterAccess {
     let r_tag: ReadU16 = read_u16_le(buf, offset);
@@ -629,7 +629,7 @@ machine decode_after_service(
 machine decode_operands(
     buf: @[u8],
     offset: u64,
-    has_service: bool,
+    has_service: bool8,
     service_id: u64,
     catalog_tag: u16,
     shape: u8

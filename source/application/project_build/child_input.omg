@@ -70,7 +70,7 @@ public data Cursor {
 machine live(
     host: @|requests|::Host,
     slot: u64
-) -> bool {
+) -> bool8 {
     let count: u64 = host.registrations.count;
     transition {
         host.registrations.awaiting.found || count != host.registrations.product_count || slot >= count -> false,
@@ -123,7 +123,7 @@ machine capture_path(
     crashes? Trap
     crashes? Abort {
     let marker: |handles|::MintedMarker = cursor.marker;
-    let external: bool = requester in Requester::ExternalLocal;
+    let external: bool8 = requester in Requester::ExternalLocal;
     transition {
         requester in Requester::Bundled -> Result::NeedsCatalogRelative,
         !external && !(requester in Requester::Workspace) -> Result::InvalidRequest,
@@ -253,7 +253,7 @@ public machine capture(
                                             Result::InvalidRequest,
                                         _ -> {
                                             let parent: @[u8] = @scopes.text[start..start + size];
-                                            let external: bool = requester in Requester::ExternalLocal;
+                                            let external: bool8 = requester in Requester::ExternalLocal;
                                             let selected: @[u8] = match external {
                                                 true -> parent,
                                                 false -> root
@@ -434,7 +434,7 @@ machine unchanged(
     host: @|requests|::Host,
     cursor: @Cursor,
     slot: u64
-) -> bool {
+) -> bool8 {
     transition {
         cursor.owner != host.registrations.owner.activation_id || cursor.count != host.registrations.count -> false,
         !live(host, slot) || slot >= host.issued.length || slot >= host.dependencies.length -> false,

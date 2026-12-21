@@ -20,14 +20,14 @@ public data ByteRecordLeaf [copy] {
     offset: u64;
     byte_width: u64;
     max_value: u128;
-    has_field_qualifications: bool;
+    has_field_qualifications: bool8;
 }
 
 public data ByteRecordLayout [copy] {
     total_size: u64;
     field_count: u64;
     fields: [ByteRecordLeaf; 4];
-    require_ordered_pair: bool;
+    require_ordered_pair: bool8;
 }
 
 public data DecodedByteRecord [copy] {
@@ -45,7 +45,7 @@ public machine layout_fits_at(
     layout_size: u64,
     start_index: u64,
     byte_len: u64
-) -> bool
+) -> bool8
     ensures !result || (start_index <= byte_len && layout_size <= byte_len - start_index) {
     transition {
         start_index <= byte_len && layout_size <= byte_len - start_index -> true,
@@ -58,7 +58,7 @@ public machine decode_byte_carrier_record(
     bytes: [u64; 16],
     byte_length: u64,
     start_index: u64,
-    is_plain_unrestricted: bool,
+    is_plain_unrestricted: bool8,
     layout: ByteRecordLayout
 ) -> DecodedByteRecord {
     mutable result: DecodedByteRecord;
@@ -81,7 +81,7 @@ public machine decode_byte_carrier_record(
 public machine decode_zeroed_byte_carrier_record(
     byte_length: u64,
     start_index: u64,
-    is_plain_unrestricted: bool,
+    is_plain_unrestricted: bool8,
     layout: ByteRecordLayout
 ) -> DecodedByteRecord {
     mutable result: DecodedByteRecord;
@@ -155,7 +155,7 @@ machine check_fields(
     record: @[u64],
     fields: @[ByteRecordLeaf],
     field_index: u64,
-    require_ordered_pair: bool,
+    require_ordered_pair: bool8,
     first_value: u128,
     second_value: u128
 ) -> u64
@@ -212,11 +212,11 @@ public machine decode_byte_carrier_record_slices(
     bytes: @[u64],
     byte_length: u64,
     start_index: u64,
-    is_plain_unrestricted: bool,
+    is_plain_unrestricted: bool8,
     total_size: u64,
     fields: @[ByteRecordLeaf],
     field_count: u64,
-    require_ordered_pair: bool,
+    require_ordered_pair: bool8,
     out_values: @mutable [u128]
 ) -> DecodedByteRecordSliceOutcome {
     transition {
@@ -243,7 +243,7 @@ public machine decode_byte_carrier_record_slices(
 public machine decode_zeroed_byte_carrier_record_slices(
     byte_length: u64,
     start_index: u64,
-    is_plain_unrestricted: bool,
+    is_plain_unrestricted: bool8,
     total_size: u64,
     fields: @[ByteRecordLeaf],
     field_count: u64,

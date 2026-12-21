@@ -22,7 +22,7 @@ public const ENTRY_MEMBERSHIP_NONE: u8 = 2u8;
 public data ScalarConditionRowView [copy] {
     subject_kind: u8;
     subject_id: u64;
-    address_model: bool;
+    address_model: bool8;
     row_kind: u8;
     position: u64;
 }
@@ -37,7 +37,7 @@ const LINEAR_LOOKUP_LIMIT: u64 = 16u64;
 
 public machine is_sorted_u64(
     items: @[u64]
-) -> bool {
+) -> bool8 {
     transition items.length > 1u64 {
         true -> check_order(items, 1u64),
         _ -> true
@@ -46,7 +46,7 @@ public machine is_sorted_u64(
     machine check_order(
         items: @[u64],
         element_index: u64
-    ) -> bool
+    ) -> bool8
         requires element_index >= 1u64
         requires element_index <= items.length
         terminates by items.length - element_index {
@@ -64,14 +64,14 @@ public machine is_sorted_u64(
 public machine contains_u64(
     items: @[u64],
     needle: u64
-) -> bool {
+) -> bool8 {
     scan(items, needle, 0u64)
 
     machine scan(
         items: @[u64],
         needle: u64,
         element_index: u64
-    ) -> bool
+    ) -> bool8
         requires element_index <= items.length
         terminates by items.length - element_index {
         transition element_index < items.length {
@@ -88,7 +88,7 @@ public machine contains_u64(
 machine dense_hit_u64(
     items: @[u64],
     needle: u64
-) -> bool {
+) -> bool8 {
     transition needle < items.length {
         true ->
             match items[needle] == needle {
@@ -118,7 +118,7 @@ machine dense_hit_u64(
 public machine contains_sorted_u64(
     items: @[u64],
     needle: u64
-) -> bool {
+) -> bool8 {
     match items.length == 0u64 {
         true -> false,
         _ ->
@@ -150,7 +150,7 @@ public machine contains_sorted_u64(
         needle: u64,
         low_index: u64,
         remaining_span: u64
-    ) -> bool
+    ) -> bool8
         requires low_index <= items.length
         requires remaining_span <= items.length - low_index
         terminates by remaining_span {
@@ -187,7 +187,7 @@ public machine contains_sorted_u64(
 public machine contains_u64_adaptive(
     items: @[u64],
     needle: u64
-) -> bool {
+) -> bool8 {
     match dense_hit_u64(items, needle) {
         true -> true,
         _ ->
@@ -200,9 +200,9 @@ public machine contains_u64_adaptive(
 
 machine contains_u64_with_sorted(
     items: @[u64],
-    is_sorted: bool,
+    is_sorted: bool8,
     needle: u64
-) -> bool {
+) -> bool8 {
     match is_sorted {
         true -> contains_sorted_u64(items, needle),
         _ ->
@@ -216,17 +216,17 @@ machine contains_u64_with_sorted(
 machine condition_row_applies_prechecked(
     row: ScalarConditionRowView,
     scope_kind: u8,
-    primary: bool,
+    primary: bool8,
     machines: @[u64],
-    machines_sorted: bool,
+    machines_sorted: bool8,
     declarations: @[u64],
-    declarations_sorted: bool,
+    declarations_sorted: bool8,
     all_declarations: @[u64],
-    all_declarations_sorted: bool,
+    all_declarations_sorted: bool8,
     demanded: @[u64],
-    demanded_sorted: bool
-) -> bool {
-    let source_formation: bool = scope_kind != SCOPE_INVOCATION && scope_kind != SCOPE_ABI_STORAGE;
+    demanded_sorted: bool8
+) -> bool8 {
+    let source_formation: bool8 = scope_kind != SCOPE_INVOCATION && scope_kind != SCOPE_ABI_STORAGE;
     match row.subject_kind == SUBJECT_MODULE {
         true -> true,
         _ ->
@@ -249,13 +249,13 @@ machine condition_row_applies_prechecked(
 public machine condition_row_applies(
     row: ScalarConditionRowView,
     scope_kind: u8,
-    primary: bool,
+    primary: bool8,
     machines: @[u64],
     declarations: @[u64],
     all_declarations: @[u64],
     demanded: @[u64]
-) -> bool {
-    let source_formation: bool = scope_kind != SCOPE_INVOCATION && scope_kind != SCOPE_ABI_STORAGE;
+) -> bool8 {
+    let source_formation: bool8 = scope_kind != SCOPE_INVOCATION && scope_kind != SCOPE_ABI_STORAGE;
     match row.subject_kind == SUBJECT_MODULE {
         true -> true,
         _ ->
@@ -275,7 +275,7 @@ public machine condition_row_applies(
 public machine select_condition_rows(
     rows: @[ScalarConditionRowView],
     scope_kind: u8,
-    primary: bool,
+    primary: bool8,
     machines: @[u64],
     declarations: @[u64],
     all_declarations: @[u64],
@@ -287,10 +287,10 @@ public machine select_condition_rows(
     requires rows.length <= out_ranges.length
     requires rows.length <= out_predicates.length
     requires rows.length <= out_completions.length {
-    let machines_sorted: bool = machines.length > LINEAR_LOOKUP_LIMIT && is_sorted_u64(machines);
-    let declarations_sorted: bool = declarations.length > LINEAR_LOOKUP_LIMIT && is_sorted_u64(declarations);
-    let all_declarations_sorted: bool = all_declarations.length > LINEAR_LOOKUP_LIMIT && is_sorted_u64(all_declarations);
-    let demanded_sorted: bool = demanded.length > LINEAR_LOOKUP_LIMIT && is_sorted_u64(demanded);
+    let machines_sorted: bool8 = machines.length > LINEAR_LOOKUP_LIMIT && is_sorted_u64(machines);
+    let declarations_sorted: bool8 = declarations.length > LINEAR_LOOKUP_LIMIT && is_sorted_u64(declarations);
+    let all_declarations_sorted: bool8 = all_declarations.length > LINEAR_LOOKUP_LIMIT && is_sorted_u64(all_declarations);
+    let demanded_sorted: bool8 = demanded.length > LINEAR_LOOKUP_LIMIT && is_sorted_u64(demanded);
     loop_rows(
         rows,
         scope_kind,
@@ -315,15 +315,15 @@ public machine select_condition_rows(
     machine loop_rows(
         rows: @[ScalarConditionRowView],
         scope_kind: u8,
-        primary: bool,
+        primary: bool8,
         machines: @[u64],
-        machines_sorted: bool,
+        machines_sorted: bool8,
         declarations: @[u64],
-        declarations_sorted: bool,
+        declarations_sorted: bool8,
         all_declarations: @[u64],
-        all_declarations_sorted: bool,
+        all_declarations_sorted: bool8,
         demanded: @[u64],
-        demanded_sorted: bool,
+        demanded_sorted: bool8,
         out_ranges: @mutable [u64],
         out_predicates: @mutable [u64],
         out_completions: @mutable [u64],
@@ -601,13 +601,13 @@ public machine extend_unique_u64(
 ) -> u64
     requires initial_count <= selected.length
     ensures result <= selected.length {
-    let initial_sorted: bool = initial_count > LINEAR_LOOKUP_LIMIT && is_sorted_u64(@selected[0u64..initial_count]);
+    let initial_sorted: bool8 = initial_count > LINEAR_LOOKUP_LIMIT && is_sorted_u64(@selected[0u64..initial_count]);
     append_extra(selected, initial_count, initial_sorted, extra, 0u64, initial_count)
 
     machine append_extra(
         selected: @mutable [u64],
         initial_count: u64,
-        initial_sorted: bool,
+        initial_sorted: bool8,
         extra: @[u64],
         extra_index: u64,
         written_count: u64
@@ -621,7 +621,7 @@ public machine extend_unique_u64(
         transition extra_index < extra.length {
             true -> {
                 let candidate: u64 = extra[extra_index];
-                let already_present: bool = match initial_sorted {
+                let already_present: bool8 = match initial_sorted {
                     true -> contains_sorted_u64(@selected[0u64..initial_count], candidate) || contains_u64(@selected[initial_count..written_count], candidate),
                     _ -> contains_u64(@selected[0u64..written_count], candidate)
                 };
@@ -645,11 +645,11 @@ public machine extend_unique_u64(
 
 public machine admits_machine(
     entry_membership_kind: u8,
-    conditions_empty: bool,
-    has_owner: bool,
+    conditions_empty: bool8,
+    has_owner: bool8,
     owner_id: u64,
     members: @[u64]
-) -> bool {
+) -> bool8 {
     match entry_membership_kind == ENTRY_MEMBERSHIP_SOURCE {
         true -> true,
         _ ->
@@ -670,9 +670,9 @@ public const UNIQUE_ID_INLINE_LIMIT: u64 = 16u64;
 
 public data UniqueIdListState [copy] {
     written_count: u64;
-    using_seen_table: bool;
+    using_seen_table: bool8;
     dense_words: [u64; 4];
-    has_overflow: bool;
+    has_overflow: bool8;
 }
 
 public machine unique_id_list_new(
@@ -697,7 +697,7 @@ machine linear_contains_u64(
     count: u64,
     needle: u64,
     cursor_index: u64
-) -> bool
+) -> bool8
     requires count <= items.length
     requires cursor_index <= count
     terminates by count - cursor_index {
@@ -731,7 +731,7 @@ machine probe_overflow_u64_insert(
     value: u64,
     start_slot: u64,
     probe_step: u64
-) -> bool
+) -> bool8
     requires value >= 256u64
     requires overflow_slots.length > 0u64
     requires start_slot < overflow_slots.length
@@ -766,7 +766,7 @@ machine mark_seen_u64_table(
     state: @mutable UniqueIdListState,
     overflow_slots: @mutable [u64],
     value: u64
-) -> bool {
+) -> bool8 {
     match value < 256u64 {
         true -> {
             let word_index: u64 = value >> 6u64;
@@ -822,12 +822,12 @@ public machine unique_id_list_push(
     items: @mutable [u64],
     overflow_slots: @mutable [u64],
     candidate: u64
-) -> bool {
+) -> bool8 {
     let count: u64 = state.written_count;
     match count <= items.length {
         false -> false,
         true -> {
-            let is_new: bool = match !
+            let is_new: bool8 = match !
             state.using_seen_table && count < UNIQUE_ID_INLINE_LIMIT {
                 true -> !linear_contains_u64(@items[..], count, candidate, 0u64), false -> {
                     match !state.using_seen_table {

@@ -8,7 +8,7 @@ public const DEFAULT_MAX_WORKERS: u64 = 16u64;
 public const WORK_DEQUE_CAP: u64 = 64u64;
 
 public data PopTaskResult [copy] {
-    found: bool;
+    found: bool8;
     task_id: u64;
 }
 
@@ -20,7 +20,7 @@ public data WorkDeque [copy] {
 
 public data BudgetPoolState [copy] {
     workers: u64;
-    shutdown: bool;
+    shutdown: bool8;
     active_workers: u64;
     peak_workers: u64;
     deque: WorkDeque;
@@ -31,11 +31,11 @@ public data BatchPlan [copy] {
     step: u64;
     total_chunks: u64;
     helpers: u64;
-    runs_inline: bool;
+    runs_inline: bool8;
 }
 
 public data ChunkClaim [copy] {
-    has_work: bool;
+    has_work: bool8;
     start: u64;
     end: u64;
 }
@@ -43,8 +43,8 @@ public data ChunkClaim [copy] {
 public data ScopeTracker [copy] {
     pending: u64;
     first_panic_code: u32;
-    has_panic: bool;
-    done: bool;
+    has_panic: bool8;
+    done: bool8;
 }
 
 public machine default_host_workers(
@@ -61,7 +61,7 @@ public machine default_host_workers(
 }
 
 public machine configured_host_workers(
-    has_override: bool,
+    has_override: bool8,
     parsed_override: u64,
     available: u64
 ) -> u64 {
@@ -90,7 +90,7 @@ public machine deque_init(
 public machine deque_push_back(
     d: @mutable WorkDeque,
     task_id: u64
-) -> bool {
+) -> bool8 {
     match d.len < WORK_DEQUE_CAP && d.head < WORK_DEQUE_CAP {
         true -> {
             let raw: u64 = d.head + d.len;
@@ -163,7 +163,7 @@ public machine pool_shutdown(
 
 public machine pool_worker_enter(
     pool: @mutable BudgetPoolState
-) -> bool {
+) -> bool8 {
     match pool.active_workers < pool.workers {
         true -> {
             let next_active: u64 = pool.active_workers + 1u64;
@@ -182,7 +182,7 @@ public machine pool_worker_enter(
 
 public machine pool_worker_leave(
     pool: @mutable BudgetPoolState
-) -> bool {
+) -> bool8 {
     match pool.active_workers > 0u64 {
         true -> {
             pool.active_workers = pool.active_workers - 1u64;
@@ -305,7 +305,7 @@ public machine scope_init(
 
 public machine scope_spawn_one(
     scope: @mutable ScopeTracker
-) -> bool {
+) -> bool8 {
     match !scope.done && scope.pending < 18446744073709551615u64 {
         true -> {
             scope.pending = scope.pending + 1u64;
@@ -330,7 +330,7 @@ public machine scope_record_panic(
 
 public machine scope_finish_one(
     scope: @mutable ScopeTracker
-) -> bool {
+) -> bool8 {
     match scope.pending > 0u64 {
         true -> {
             let next_p: u64 = scope.pending - 1u64;
@@ -348,18 +348,18 @@ public machine scope_finish_one(
 }
 
 public data WorkerContextState [copy] {
-    on_budget_worker: bool;
+    on_budget_worker: bool8;
     pool_workers: u64;
 }
 
 public data JoinDispatchPlan [copy] {
-    runs_inline: bool;
-    spawns_right_helper: bool;
+    runs_inline: bool8;
+    spawns_right_helper: bool8;
 }
 
 public data JoinPanicOutcome [copy] {
-    panicked: bool;
-    from_left: bool;
+    panicked: bool8;
+    from_left: bool8;
     panic_code: u32;
 }
 
@@ -370,14 +370,14 @@ public data BatchExecutionState [copy] {
     remaining_helpers: u64;
     caller_panic_code: u32;
     helper_panic_code: u32;
-    has_caller_panic: bool;
-    has_helper_panic: bool;
-    done: bool;
+    has_caller_panic: bool8;
+    has_helper_panic: bool8;
+    done: bool8;
 }
 
 public data BatchPanicOutcome [copy] {
-    panicked: bool;
-    from_caller: bool;
+    panicked: bool8;
+    from_caller: bool8;
     panic_code: u32;
 }
 
@@ -392,7 +392,7 @@ public machine context_current_workers(
 
 public machine context_needs_worker_entry(
     context: @WorkerContextState
-) -> bool {
+) -> bool8 {
     !context.on_budget_worker
 }
 
@@ -406,9 +406,9 @@ public machine plan_join_dispatch(
 }
 
 public machine resolve_join_panic(
-    left_panicked: bool,
+    left_panicked: bool8,
     left_panic_code: u32,
-    right_panicked: bool,
+    right_panicked: bool8,
     right_panic_code: u32
 ) -> JoinPanicOutcome {
     match left_panicked {
@@ -496,7 +496,7 @@ public machine batch_record_caller_panic(
 
 public machine batch_finish_helper(
     state: @mutable BatchExecutionState
-) -> bool {
+) -> bool8 {
     match state.remaining_helpers > 0u64 {
         true -> {
             let next_remaining: u64 = state.remaining_helpers - 1u64;
@@ -548,23 +548,23 @@ public data EventCountTable [copy] {
 }
 
 public data EventLookup [copy] {
-    found: bool;
+    found: bool8;
     index: u64;
 }
 
 public data ExperimentSlotState [copy] {
-    active: bool;
-    probing: bool;
+    active: bool8;
+    probing: bool8;
     primary_kind: u32;
     primary_value: u64;
-    has_companion: bool;
+    has_companion: bool8;
     companion_kind: u32;
     companion_value: u64;
 }
 
 public data EventReportState [copy] {
-    reporting: bool;
-    has_trial_capture: bool;
+    reporting: bool8;
+    has_trial_capture: bool8;
     events: EventCountTable;
     trial_events: EventCountTable;
     experiment: ExperimentSlotState;
@@ -581,7 +581,7 @@ machine event_key_lt(
     a_tag: u64,
     b_machine: u64,
     b_tag: u64
-) -> bool {
+) -> bool8 {
     a_machine < b_machine || (a_machine == b_machine && a_tag < b_tag)
 }
 
@@ -674,7 +674,7 @@ public machine event_table_add_slice(
     machine_id: u64,
     event_tag: u64,
     delta: u64
-) -> bool {
+) -> bool8 {
     match delta == 0u64 {
         true -> true,
         false -> {
@@ -761,7 +761,7 @@ machine event_table_merge_two_pointer(
     out: @mutable [EventCountRow],
     out_len: @mutable u64,
     steps: u64
-) -> bool
+) -> bool8
     requires left_len <= left.length && right_len <= right.length
     requires li <= left_len && ri <= right_len
     terminates by steps {
@@ -871,7 +871,7 @@ public machine event_table_merge_slices(
     right_len: u64,
     out: @mutable [EventCountRow],
     out_len: @mutable u64
-) -> bool
+) -> bool8
     requires left_len <= left.length && right_len <= right.length {
     $out_len = 0u64;
     let total_cap: CheckedAddU64 = checked_add_u64(left_len, right_len);
@@ -905,7 +905,7 @@ public machine event_table_get_count(
 }
 
 data CheckedAddU64 [copy] {
-    ok: bool;
+    ok: bool8;
     value: u64;
 }
 
@@ -925,9 +925,9 @@ public machine event_table_add(
     machine_id: u64,
     event_tag: u64,
     delta: u64
-) -> bool {
+) -> bool8 {
     mutable cur_len: u64 = table.len;
-    let ok: bool = event_table_add_slice(@mutable table.rows[..], @mutable cur_len, machine_id, event_tag, delta);
+    let ok: bool8 = event_table_add_slice(@mutable table.rows[..], @mutable cur_len, machine_id, event_tag, delta);
     match ok {
         true -> {
             table.len = cur_len;
@@ -940,13 +940,13 @@ public machine event_table_add(
 public machine event_table_merge(
     dst: @mutable EventCountTable,
     src: @EventCountTable
-) -> bool {
+) -> bool8 {
     match dst.len <= EVENT_TABLE_CAP && src.len <= EVENT_TABLE_CAP {
         false -> false,
         true -> {
             mutable merged: EventCountTable;
             mutable merged_len: u64 = 0u64;
-            let ok: bool = event_table_merge_slices(@dst.rows[..], dst.len, @src.rows[..], src.len, @mutable merged.rows[..], @mutable merged_len);
+            let ok: bool8 = event_table_merge_slices(@dst.rows[..], dst.len, @src.rows[..], src.len, @mutable merged.rows[..], @mutable merged_len);
             match ok && merged_len <= EVENT_TABLE_CAP {
                 false -> false,
                 true -> {
@@ -1008,13 +1008,13 @@ public machine event_report_init(
 
 public machine event_report_enabled(
     state: @EventReportState
-) -> bool {
+) -> bool8 {
     state.reporting
 }
 
 public machine begin_event_report(
     state: @mutable EventReportState
-) -> bool {
+) -> bool8 {
     match state.reporting {
         true -> false,
         false -> {
@@ -1043,7 +1043,7 @@ public machine begin_experiment(
     state: @mutable EventReportState,
     primary_kind: u32,
     primary_value: u64
-) -> bool {
+) -> bool8 {
     match state.experiment.active {
         true -> false,
         false -> {
@@ -1063,7 +1063,7 @@ public machine attach_experiment_companion(
     state: @mutable EventReportState,
     companion_kind: u32,
     companion_value: u64
-) -> bool {
+) -> bool8 {
     match !state.experiment.active || state.experiment.primary_kind == companion_kind || state.experiment.has_companion {
         true -> false,
         false -> {
@@ -1095,7 +1095,7 @@ public machine lookup_experiment_value(
 
 public machine capture_events_begin(
     state: @mutable EventReportState
-) -> bool {
+) -> bool8 {
     match state.reporting {
         false -> false,
         true -> {
@@ -1126,7 +1126,7 @@ public machine record_event(
     state: @mutable EventReportState,
     machine_id: u64,
     event_tag: u64
-) -> bool {
+) -> bool8 {
     match !state.reporting {
         true -> true,
         false ->
@@ -1150,7 +1150,7 @@ public machine publish_experiment(
 public machine publish_events(
     state: @mutable EventReportState,
     captured: @EventCountTable
-) -> bool {
+) -> bool8 {
     event_table_merge(@mutable state.events, captured)
 }
 
@@ -1176,7 +1176,7 @@ public const LINEAGE_QUEUE_CAP: u64 = 64u64;
 public data LineageNode [copy] {
     id: u64;
     parent_index: u64;
-    has_parent: bool;
+    has_parent: bool8;
 }
 
 public data LineageArena [copy] {
@@ -1186,14 +1186,14 @@ public data LineageArena [copy] {
 }
 
 public data LineageSpawnResult [copy] {
-    ok: bool;
+    ok: bool8;
     node_index: u64;
     lineage_id: u64;
 }
 
 public data LineageTaskEntry [copy] {
     task_id: u64;
-    has_lineage: bool;
+    has_lineage: bool8;
     lineage_node_index: u64;
 }
 
@@ -1205,28 +1205,28 @@ public data LineageWorkQueue [copy] {
 
 public data PushManyResult [copy] {
     pushed: u64;
-    notify_all: bool;
+    notify_all: bool8;
 }
 
 public data PopLineageTaskResult [copy] {
-    found: bool;
+    found: bool8;
     task_id: u64;
-    has_lineage: bool;
+    has_lineage: bool8;
     lineage_node_index: u64;
 }
 
 public data DescendantPopResult [copy] {
-    found: bool;
+    found: bool8;
     task_id: u64;
     lineage_node_index: u64;
     next_missed_epoch: u64;
-    skipped_by_epoch: bool;
+    skipped_by_epoch: bool8;
 }
 
 public data JoinSlotState [copy] {
-    claimed_by_worker: bool;
-    reclaimed_by_caller: bool;
-    done: bool;
+    claimed_by_worker: bool8;
+    reclaimed_by_caller: bool8;
+    done: bool8;
 }
 
 public machine lineage_arena_init(
@@ -1239,10 +1239,10 @@ public machine lineage_arena_init(
 // Mirrors `next_child_lineage`: assigns monotonic non-zero lineage ID linked to parent.
 public machine lineage_spawn_child(
     arena: @mutable LineageArena,
-    has_parent: bool,
+    has_parent: bool8,
     parent_index: u64
 ) -> LineageSpawnResult {
-    let parent_valid: bool = !has_parent || parent_index < arena.len;
+    let parent_valid: bool8 = !has_parent || parent_index < arena.len;
     match arena.len < LINEAGE_NODE_CAP && arena.next_id < 18446744073709551615u64 && parent_valid {
         false -> LineageSpawnResult { ok: false, node_index: 0u64, lineage_id: 0u64 },
         true -> {
@@ -1268,7 +1268,7 @@ machine lineage_ancestor_walk(
     cursor_index: u64,
     ancestor_id: u64,
     remaining_steps: u64
-) -> bool
+) -> bool8
     requires arena.len <= LINEAGE_NODE_CAP
     terminates by remaining_steps {
     match remaining_steps == 0u64 || cursor_index >= arena.len {
@@ -1292,7 +1292,7 @@ public machine lineage_is_descendant_of(
     arena: @LineageArena,
     node_index: u64,
     ancestor_id: u64
-) -> bool {
+) -> bool8 {
     match arena.len <= LINEAGE_NODE_CAP && node_index < arena.len {
         true -> lineage_ancestor_walk(arena, node_index, ancestor_id, arena.len),
         false -> false
@@ -1310,9 +1310,9 @@ public machine lineage_queue_init(
 public machine lineage_queue_push_one(
     queue: @mutable LineageWorkQueue,
     task_id: u64,
-    has_lineage: bool,
+    has_lineage: bool8,
     lineage_node_index: u64
-) -> bool {
+) -> bool8 {
     match queue.len < LINEAGE_QUEUE_CAP && queue.push_epoch < 18446744073709551615u64 {
         false -> false,
         true -> {
@@ -1331,7 +1331,7 @@ public machine lineage_queue_push_one(
 machine push_many_entries_loop(
     queue: @mutable LineageWorkQueue,
     current_task_id: u64,
-    has_lineage: bool,
+    has_lineage: bool8,
     lineage_node_index: u64,
     remaining: u64
 )
@@ -1366,7 +1366,7 @@ public machine lineage_queue_push_many(
     queue: @mutable LineageWorkQueue,
     first_task_id: u64,
     count: u64,
-    has_lineage: bool,
+    has_lineage: bool8,
     lineage_node_index: u64
 ) -> PushManyResult {
     match count == 0u64 {
@@ -1517,7 +1517,7 @@ public machine join_slot_init(
 
 public machine join_slot_worker_claim(
     slot: @mutable JoinSlotState
-) -> bool {
+) -> bool8 {
     match !slot.claimed_by_worker && !slot.reclaimed_by_caller {
         true -> {
             slot.claimed_by_worker = true;
@@ -1529,7 +1529,7 @@ public machine join_slot_worker_claim(
 
 public machine join_slot_caller_reclaim(
     slot: @mutable JoinSlotState
-) -> bool {
+) -> bool8 {
     match !slot.claimed_by_worker && !slot.reclaimed_by_caller {
         true -> {
             slot.reclaimed_by_caller = true;
@@ -1565,10 +1565,10 @@ public machine lineage_arena_state_new(
 public machine lineage_spawn_child_slice(
     state: @mutable LineageArenaState,
     nodes: @mutable [LineageNode],
-    has_parent: bool,
+    has_parent: bool8,
     parent_index: u64
 ) -> LineageSpawnResult {
-    let parent_valid: bool = !has_parent || parent_index < state.len;
+    let parent_valid: bool8 = !has_parent || parent_index < state.len;
     match state.len < nodes.length && state.next_id < 18446744073709551615u64 && parent_valid {
         false -> LineageSpawnResult { ok: false, node_index: 0u64, lineage_id: 0u64 },
         true -> {
@@ -1595,7 +1595,7 @@ machine lineage_ancestor_walk_slice(
     cursor_index: u64,
     ancestor_id: u64,
     remaining_steps: u64
-) -> bool
+) -> bool8
     requires node_len <= nodes.length
     terminates by remaining_steps {
     match remaining_steps == 0u64 || cursor_index >= node_len {
@@ -1619,7 +1619,7 @@ public machine lineage_is_descendant_of_slice(
     node_len: u64,
     node_index: u64,
     ancestor_id: u64
-) -> bool {
+) -> bool8 {
     match node_len <= nodes.length && node_index < node_len {
         true -> lineage_ancestor_walk_slice(nodes, node_len, node_index, ancestor_id, node_len),
         false -> false
@@ -1635,9 +1635,9 @@ public machine lineage_queue_push_one_slice(
     state: @mutable LineageQueueState,
     entries: @mutable [LineageTaskEntry],
     task_id: u64,
-    has_lineage: bool,
+    has_lineage: bool8,
     lineage_node_index: u64
-) -> bool {
+) -> bool8 {
     match state.len < entries.length && state.push_epoch < 18446744073709551615u64 {
         false -> false,
         true -> {
@@ -1657,7 +1657,7 @@ machine push_many_entries_slice_loop(
     state: @mutable LineageQueueState,
     entries: @mutable [LineageTaskEntry],
     current_task_id: u64,
-    has_lineage: bool,
+    has_lineage: bool8,
     lineage_node_index: u64,
     remaining: u64
 )
@@ -1691,7 +1691,7 @@ public machine lineage_queue_push_many_slice(
     entries: @mutable [LineageTaskEntry],
     first_task_id: u64,
     count: u64,
-    has_lineage: bool,
+    has_lineage: bool8,
     lineage_node_index: u64
 ) -> PushManyResult {
     match count == 0u64 {

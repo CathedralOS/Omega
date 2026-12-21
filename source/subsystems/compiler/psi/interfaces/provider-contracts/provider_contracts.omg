@@ -37,7 +37,7 @@ public machine provider_contracts_build_scoped_demands_into(
 
 public machine provider_contracts_operator_requirement_valid(
     req: |pc_apps|::BoundaryOperatorRequirement
-) -> bool {
+) -> bool8 {
     |pc_apps|::operator_requirement_valid(req)
 }
 
@@ -53,7 +53,7 @@ public machine provider_contracts_conformance_fingerprint(
 
 public machine provider_contracts_validate_external_provider(
     summary: |pc_ext|::ExternalProviderSummary
-) -> bool {
+) -> bool8 {
     |pc_ext|::validate_external_provider(summary)
 }
 
@@ -68,6 +68,6 @@ public machine provider_contracts_validate_numeric_signature(
 
 public machine provider_contracts_signature_is_empty(
     sig: |pc_prov|::ProviderSignature
-) -> bool {
+) -> bool8 {
     |pc_prov|::provider_signature_is_empty(sig)
 }

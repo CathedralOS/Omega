@@ -15,7 +15,7 @@ public trait OperationEvidenceTests {
 }
 
 machine require_true(
-    ok: bool
+    ok: bool8
 )
     crashes? Trap {
     match ok {
@@ -49,7 +49,7 @@ machine limited(
 
 machine invalid(
     data: @[u8]
-) -> bool {
+) -> bool8 {
     match read(data) {
         |evidence|::Receipt::Invalid -> true,
         _ -> false
@@ -59,7 +59,7 @@ machine invalid(
 machine intact(
     data: @[u8],
     count: u64
-) -> bool {
+) -> bool8 {
     match read(data) {
         |evidence|::Receipt::Intact { seal_count } -> {
             seal_count == count
@@ -315,7 +315,7 @@ public machine test_every_seal_binds_parts_and_all_digest_bytes()
 // These check framing, independently of the semantic validity of the rules.
 machine envelope_consumed(
     data: @[u8]
-) -> bool {
+) -> bool8 {
     mutable reader: |wire|::WireReader = |wire|::WireReader { offset: 0 };
     let proof: |contracts|::ProofEnvelope = |contracts|::decode_proof_evidence_envelope(@mutable reader, data, false);
     proof.status == |codec|::CODEC_OK && reader.offset == data.length
@@ -451,7 +451,7 @@ machine write_relation(
 
 machine rules_match(
     data: @[u8]
-) -> bool
+) -> bool8
     crashes? Trap {
     mutable reader: |wire|::WireReader = |wire|::WireReader { offset: 0 };
     let proof: |contracts|::ProofEnvelope = |contracts|::decode_proof_evidence_envelope(@mutable reader, data, false);
@@ -731,7 +731,7 @@ machine reseal_first(
 machine wide_assumption(
     data: @mutable [u8],
     width: u64,
-    duplicate: bool
+    duplicate: bool8
 )
     requires width > 0 && width <= 257 && data.length == 144 + width * 5
     crashes? Trap {

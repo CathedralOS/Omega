@@ -31,7 +31,7 @@ public trait ProviderSelectionTests {
 }
 
 machine check(
-    ok: bool
+    ok: bool8
 )
     crashes? Trap
     ensures ok {
@@ -183,13 +183,13 @@ public machine test_fused_provider_selection_is_atomic_per_schema_and_target(
 
 machine publish(
     bufs: @mutable |fixture|::PublishTestBufs
-) -> bool {
+) -> bool8 {
     |canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok
 }
 
 machine verify(
     artifact: @[u8],
-    fused: bool
+    fused: bool8
 )
     crashes? Trap {
     let decoded: |env|::EnvelopeDecodeResult = |env|::envelope_decode_within(artifact, |cm|::default_load_limits());
@@ -243,7 +243,7 @@ machine target_matches(
     start: u64,
     size: u64,
     expected: @[u8]
-) -> bool {
+) -> bool8 {
     transition {
         start > bytes.length || size > bytes.length - start -> false,
         _ -> |lists|::bytes_equal(@bytes[start..start + size], expected, 0)

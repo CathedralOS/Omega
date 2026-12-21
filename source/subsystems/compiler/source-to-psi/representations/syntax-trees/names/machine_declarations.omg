@@ -106,9 +106,9 @@ public machine precondition_at(
 public data StateParameterNode [copy] {
     name: |ids|::Identifier;
     type_reference: |spans|::PageHandle;
-    is_const: bool;
-    is_mutable: bool;
-    is_erased: bool;
+    is_const: bool8;
+    is_mutable: bool8;
+    is_erased: bool8;
 }
 
 // A native destination occupies an ABI position but has no runtime argument.
@@ -130,7 +130,7 @@ public data ParameterPage {
 public data Machine [copy] {
     generics: |decl|::GenericParameters;
     spelling: |semantics|::OperatorSpellingResult;
-    boundary: bool;
+    boundary: bool8;
     file_qualifier: |ids|::Identifier;
     qualifier_offset: u64;
     path: |spans|::PageHandleSpan;
@@ -138,25 +138,25 @@ public data Machine [copy] {
     native_callback_parameters: |spans|::PageHandleSpan;
     return_type: |spans|::PageHandle;
     satisfies_clause: |spans|::PageHandle;
-    is_public: bool;
-    bodyless: bool;
+    is_public: bool8;
+    bodyless: bool8;
     admitted_same_stack_bytes: u64;
     statements: |spans|::PageHandleSpan;
     nested_machines: |spans|::PageHandleSpan;
-    terminates_guarantee: bool;
+    terminates_guarantee: bool8;
     ranking_subjects: |spans|::PageHandleSpan;
     ranking_view: |spans|::PageHandleSpan;
     ranking_view_arguments: |spans|::PageHandleSpan;
     ranking_range: |spans|::PageHandle;
     suspend_modality: u8;
     block_modality: u8;
-    declares_no_crash_route: bool;
+    declares_no_crash_route: bool8;
     clauses: |spans|::PageHandleSpan;
     // An empty service list can mean either an open callable or an
     // explicitly empty ceiling. Keep the written clause on the signature.
-    service_reach_is_explicit: bool;
+    service_reach_is_explicit: bool8;
     service_reaches: |spans|::PageHandleSpan;
-    service_reach_is_installation_bound: bool;
+    service_reach_is_installation_bound: bool8;
     invokes: |spans|::PageHandleSpan;
     span: |spans|::SyntaxSourceSpan;
 }
@@ -172,8 +172,8 @@ public data TraitDefinition [copy] {
     parents: |spans|::PageHandleSpan;
     generics: |decl|::GenericParameters;
     name: |ids|::Identifier;
-    is_public: bool;
-    is_boundary: bool;
+    is_public: bool8;
+    is_boundary: bool8;
     machines: |spans|::PageHandleSpan;
     span: |spans|::SyntaxSourceSpan;
 }
@@ -210,7 +210,7 @@ public machine entry_name(
 // ordered map. Only inline machines have an entry state to normalize.
 public data ConformanceItem [copy] {
     alias: |ids|::Identifier;
-    is_public: bool;
+    is_public: bool8;
     generics: |decl|::GenericParameters;
     trait_reference: |spans|::PageHandle;
     members: |spans|::PageHandleSpan;

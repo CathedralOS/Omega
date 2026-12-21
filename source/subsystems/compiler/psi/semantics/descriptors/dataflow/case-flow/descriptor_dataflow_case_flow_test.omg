@@ -9,7 +9,7 @@ public trait DescriptorDataflowCaseFlowTests {
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition (cond) {
@@ -861,7 +861,7 @@ public machine test_unbounded_copies_normalize_equal_and_meet_beyond_64_members(
     right_labels[71u64] = 35u64; // right_labels[70] was 0, so (35, 0) and (35, 35) are singletons in meet!
     mutable key_l: [u64; 72];
     mutable key_r: [u64; 72];
-    mutable present: [bool; 72];
+    mutable present: [bool8; 72];
     mutable out_lbl_scratch: [u64; 72];
     mutable out_locs: [u64; 72];
     mutable out_labels: [u64; 72];

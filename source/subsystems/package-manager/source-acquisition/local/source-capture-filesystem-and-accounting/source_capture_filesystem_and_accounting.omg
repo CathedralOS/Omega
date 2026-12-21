@@ -22,18 +22,18 @@ public const COMP_CUR_DIR: u64 = 1u64;
 public const COMP_PARENT_DIR: u64 = 2u64;
 
 public data CaptureRootDescriptor [copy] {
-    is_absolute: bool;
-    has_cur_or_parent: bool;
-    is_canonical_spelling: bool;
-    has_nul: bool;
+    is_absolute: bool8;
+    has_cur_or_parent: bool8;
+    is_canonical_spelling: bool8;
+    has_nul: bool8;
 }
 
 public data MountedCapture [copy] {
     root_id: u64;
     root_depth: u64;
     tree_hash: u64;
-    is_prefix_of_target: bool;
-    target_is_prefix_of_mount: bool;
+    is_prefix_of_target: bool8;
+    target_is_prefix_of_mount: bool8;
 }
 
 public data PathStep [copy] {
@@ -69,7 +69,7 @@ machine dec_u64(
 public machine validate_capture_root(
     desc: CaptureRootDescriptor
 ) -> u64 {
-    let invalid: bool = !desc.is_absolute || desc.has_nul || desc.has_cur_or_parent || !desc.is_canonical_spelling;
+    let invalid: bool8 = !desc.is_absolute || desc.has_nul || desc.has_cur_or_parent || !desc.is_canonical_spelling;
     transition (invalid) {
         true -> ERR_INVALID_ROOT,
         false -> STATUS_OK
@@ -106,7 +106,7 @@ machine check_mount_exact_slice_loop(
 machine all_mounts_nonzero_root_slice(
     mounts: @[MountedCapture],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= mounts.length
     terminates by mounts.length - idx {
     transition (idx >= mounts.length) {
@@ -362,8 +362,8 @@ machine check_sorted_capture_conflicts_and_count_slice_loop(
     requires existing_index <= existing.length && supplied_index <= supplied.length
     requires union_count <= existing_index + supplied_index
     terminates by existing.length - existing_index + (supplied.length - supplied_index) {
-    let has_left: bool = existing_index < existing.length;
-    let has_right: bool = supplied_index < supplied.length;
+    let has_left: bool8 = existing_index < existing.length;
+    let has_right: bool8 = supplied_index < supplied.length;
     transition (!has_left && !has_right) {
         true -> ConflictCountOutcome { status: STATUS_OK, union_count: union_count },
         false -> {
@@ -429,8 +429,8 @@ machine merge_sorted_captures_slice_loop(
     transition (write_index >= merged.length) {
         true -> write_index,
         false -> {
-            let has_left: bool = existing_index < existing.length;
-            let has_right: bool = supplied_index < supplied.length;
+            let has_left: bool8 = existing_index < existing.length;
+            let has_right: bool8 = supplied_index < supplied.length;
             transition (has_left && has_right) {
                 true -> {
                     let left: SortedCaptureEntry = existing[existing_index];
@@ -486,7 +486,7 @@ machine merge_sorted_captures_slice_loop(
 machine captures_strictly_sorted_nonzero_slice(
     entries: @[SortedCaptureEntry],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= entries.length
     terminates by entries.length - idx {
     transition (idx >= entries.length) {
@@ -555,7 +555,7 @@ public machine join_sorted_captures(
 
 machine segment_is_dot_or_dotdot(
     segment: @[u8]
-) -> bool {
+) -> bool8 {
     transition segment.length == 1u64 {
         true -> {
             segment[0u64] == 46u8
@@ -575,7 +575,7 @@ machine scan_canonical_unix_absolute_loop(
     path_bytes: @[u8],
     byte_index: u64,
     segment_start: u64
-) -> bool
+) -> bool8
     requires byte_index <= path_bytes.length
     requires segment_start <= byte_index
     terminates by path_bytes.length - byte_index {
@@ -612,7 +612,7 @@ machine scan_canonical_unix_absolute_loop(
 // mirroring `filesystem.rs::is_canonical_absolute_capture_root`.
 public machine is_canonical_unix_absolute_path(
     path_bytes: @[u8]
-) -> bool {
+) -> bool8 {
     transition path_bytes.length == 0u64 {
         true -> false,
         false -> {
@@ -643,7 +643,7 @@ const PATH_CMP_EQUAL: i8 = 0i8;
 const PATH_CMP_GREATER: i8 = 1i8;
 
 public data ObservedFileMetadata [copy] {
-    is_regular_file: bool;
+    is_regular_file: bool8;
     device_id: u64;
     inode_id: u64;
     byte_len: u64;
@@ -669,19 +669,19 @@ public data SourceReadsInventoryState [copy] {
 }
 
 public data ObservedLookupResult [copy] {
-    found: bool;
+    found: bool8;
     file_index: u64;
     text_start: u64;
     text_len: u64;
 }
 
 public data ObservedRetainResult [copy] {
-    retained: bool;
+    retained: bool8;
     file_index: u64;
 }
 
 data PathSearchResult [copy] {
-    found: bool;
+    found: bool8;
     pos: u64;
 }
 
@@ -690,7 +690,7 @@ data PathSearchResult [copy] {
 public machine observed_metadata_unchanged(
     before: ObservedFileMetadata,
     after: ObservedFileMetadata
-) -> bool
+) -> bool8
     reaches none {
     before.is_regular_file && after.is_regular_file && before.device_id == after.device_id && before.inode_id == after.inode_id && before.byte_len == after.byte_len
         && before.mtime_secs == after.mtime_secs && before.mtime_nanos == after.mtime_nanos && before.ctime_secs == after.ctime_secs && before.ctime_nanos == after.ctime_nanos
@@ -918,7 +918,7 @@ public machine source_reads_retain(
     text: @[u8]
 ) -> ObservedRetainResult
     reaches none {
-    let stable: bool = before_meta.is_regular_file && before_meta.byte_len == text.length && observed_metadata_unchanged(before_meta, after_meta);
+    let stable: bool8 = before_meta.is_regular_file && before_meta.byte_len == text.length && observed_metadata_unchanged(before_meta, after_meta);
     transition !stable {
         true -> ObservedRetainResult { retained: false, file_index: 0u64 },
         false -> {
@@ -939,9 +939,9 @@ public machine source_reads_retain(
                             ObservedRetainResult { retained: false, file_index: existing }
                         },
                         false -> {
-                            let fits_limits: bool = count < SOURCE_ENTRY_ABSOLUTE_LIMIT && count < files.length && count < by_path.length && count <= 4294967295u64
+                            let fits_limits: bool8 = count < SOURCE_ENTRY_ABSOLUTE_LIMIT && count < files.length && count < by_path.length && count <= 4294967295u64
                                 && before_meta.byte_len <= SOURCE_BYTE_ABSOLUTE_LIMIT - ret_bytes;
-                            let fits_pools: bool = p_used <= path_pool.length && path.length <= path_pool.length - p_used && t_used <= text_pool.length
+                            let fits_pools: bool8 = p_used <= path_pool.length && path.length <= path_pool.length - p_used && t_used <= text_pool.length
                                 && text.length <= text_pool.length - t_used;
                             transition fits_limits && fits_pools && search.pos <= count {
                                 false -> ObservedRetainResult { retained: false, file_index: 0u64 },

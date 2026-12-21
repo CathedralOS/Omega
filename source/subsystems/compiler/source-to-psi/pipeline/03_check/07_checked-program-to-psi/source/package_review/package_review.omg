@@ -39,7 +39,7 @@ machine is_strictly_increasing_u64_loop(
     values: @[u64],
     value_count: u64,
     current_index: u64
-) -> bool
+) -> bool8
     requires value_count <= values.length
     requires current_index > 0u64
     requires current_index <= value_count
@@ -58,7 +58,7 @@ machine is_sorted_u64_loop(
     values: @[u64],
     value_count: u64,
     current_index: u64
-) -> bool
+) -> bool8
     requires value_count <= values.length
     requires current_index > 0u64
     requires current_index <= value_count
@@ -232,7 +232,7 @@ machine copy_u64_loop(
 }
 
 public machine canonicalize_review_roots(
-    has_entry: bool,
+    has_entry: bool8,
     entry_machine_id: u64,
     provider_bodies: @[u64],
     provider_body_count: u64,
@@ -330,7 +330,7 @@ machine collect_numeric_boundaries_loop(
 }
 
 machine clear_seen_loop(
-    seen_flags: @mutable [bool],
+    seen_flags: @mutable [bool8],
     flag_count: u64,
     flag_index: u64
 )
@@ -350,7 +350,7 @@ machine machine_spans_nondecreasing_loop(
     machine_spans: @[MachineInvocationSpan],
     span_count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires span_count <= machine_spans.length
     requires idx >= 1u64
     requires idx <= span_count
@@ -424,7 +424,7 @@ machine find_machine_span_loop(
 machine lookup_machine_span(
     machine_spans: @[MachineInvocationSpan],
     span_count: u64,
-    spans_sorted: bool,
+    spans_sorted: bool8,
     target_machine_id: u64
 ) -> u64
     requires span_count <= machine_spans.length
@@ -432,7 +432,7 @@ machine lookup_machine_span(
     match spans_sorted {
         false -> find_machine_span_loop(machine_spans, span_count, 0u64, target_machine_id),
         true -> {
-            let dense_hit: bool = match target_machine_id >= 1u64 && target_machine_id - 1u64 < span_count {
+            let dense_hit: bool8 = match target_machine_id >= 1u64 && target_machine_id - 1u64 < span_count {
                 false -> false,
                 true -> {
                     let d: u64 = target_machine_id - 1u64;
@@ -459,7 +459,7 @@ machine scan_machine_invocations_loop(
     invocation_index: u64,
     sorted_numeric: @[u64],
     numeric_count: u64,
-    seen_numeric: @mutable [bool],
+    seen_numeric: @mutable [bool8],
     out_demanded: @mutable [u64],
     demanded_count: u64
 ) -> u64
@@ -541,11 +541,11 @@ machine walk_reached_machines_loop(
     reached_index: u64,
     machine_spans: @[MachineInvocationSpan],
     span_count: u64,
-    spans_sorted: bool,
+    spans_sorted: bool8,
     invocations: @[InvocationCalleeRow],
     sorted_numeric: @[u64],
     numeric_count: u64,
-    seen_numeric: @mutable [bool],
+    seen_numeric: @mutable [bool8],
     out_demanded: @mutable [u64],
     demanded_count: u64
 ) -> NumericRequirementsResult
@@ -611,14 +611,14 @@ public machine compute_numeric_requirements(
     root_count: u64,
     boundaries: @[BoundaryExecutionRow],
     boundary_count: u64,
-    has_closure: bool,
+    has_closure: bool8,
     reached_machines: @[u64],
     reached_count: u64,
     machine_spans: @[MachineInvocationSpan],
     span_count: u64,
     invocations: @[InvocationCalleeRow],
     numeric_scratch: @mutable [u64],
-    seen_numeric: @mutable [bool],
+    seen_numeric: @mutable [bool8],
     out_demanded: @mutable [u64]
 ) -> NumericRequirementsResult
     requires boundary_count <= boundaries.length
@@ -641,7 +641,7 @@ public machine compute_numeric_requirements(
                         },
                         true -> {
                             clear_seen_loop(seen_numeric, numeric_count, 0u64);
-                            let spans_sorted: bool = match span_count <= 1u64 {
+                            let spans_sorted: bool8 = match span_count <= 1u64 {
                                 true -> true,
                                 false -> machine_spans_nondecreasing_loop(machine_spans, span_count, 1u64)
                             };
@@ -696,13 +696,13 @@ public data ReviewInventoryEntry [copy] {
 
 public data ReviewInventoryTable [copy] {
     entry_count: u64;
-    use_slots: bool;
+    use_slots: bool8;
     entries: [ReviewInventoryEntry; 64];
     slots: [u16; 128];
 }
 
 public data ReviewInventoryLookup [copy] {
-    found: bool;
+    found: bool8;
     demanded_count: u64;
     first_boundary_id: u64;
 }
@@ -715,7 +715,7 @@ public machine review_inventory_empty(
 machine review_root_key_same(
     left: ReviewRootKey,
     right: ReviewRootKey
-) -> bool {
+) -> bool8 {
     left.root_count == right.root_count && left.first_root == right.first_root && left.last_root == right.last_root && left.roots_digest == right.roots_digest
 }
 
@@ -856,7 +856,7 @@ public machine review_inventory_insert(
     roots_key: ReviewRootKey,
     demanded_count: u64,
     first_boundary_id: u64
-) -> bool {
+) -> bool8 {
     let key_hash: u64 = review_root_key_hash(roots_key);
     let existing: u64 = review_find_entry(table, roots_key, key_hash);
     match existing < REVIEW_TABLE_MAX_ENTRIES {
@@ -903,7 +903,7 @@ public machine review_inventory_insert(
 // open-addressed `slots: @mutable [u32]` (cleared on rehash for safe reuse).
 public data ReviewInventorySliceHeader [copy] {
     entry_count: u64;
-    use_slots: bool;
+    use_slots: bool8;
 }
 
 public machine review_inventory_slice_header_empty(
@@ -913,7 +913,7 @@ public machine review_inventory_slice_header_empty(
 
 machine is_power_of_two_u64(
     n: u64
-) -> bool {
+) -> bool8 {
     n > 0u64 && (n & (n - 1u64)) == 0u64
 }
 
@@ -1003,7 +1003,7 @@ machine review_slice_place_slot(
     entry_index: u64,
     slot_position: u64,
     probe_step: u64
-) -> bool
+) -> bool8
     requires slots.length > 0u64
     requires mask == slots.length - 1u64
     requires entry_index < 4294967295u64
@@ -1035,7 +1035,7 @@ machine review_slice_rebuild_slots(
     slots: @mutable [u32],
     mask: u64,
     entry_index: u64
-) -> bool
+) -> bool8
     requires entry_count <= entries.length
     requires entry_index <= entry_count
     requires slots.length > 0u64
@@ -1106,7 +1106,7 @@ public machine review_inventory_slice_insert(
     roots_key: ReviewRootKey,
     demanded_count: u64,
     first_boundary_id: u64
-) -> bool {
+) -> bool8 {
     match header.entry_count <= entries.length {
         false -> false,
         true -> {

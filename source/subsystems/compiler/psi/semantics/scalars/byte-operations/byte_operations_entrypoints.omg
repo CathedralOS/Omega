@@ -10,7 +10,7 @@ public machine bo_layout_fits_at(
     size: u64,
     offset: u64,
     byte_extent: u64
-) -> bool {
+) -> bool8 {
     |bc|::layout_fits_at(size, offset, byte_extent)
 }
 
@@ -18,17 +18,17 @@ public machine bo_layout_fits_at(
 public machine bo_enclosing_suffix_is_pure_fields(
     steps: @[|fa|::EnclosingFieldStep],
     start: u64
-) -> bool {
+) -> bool8 {
     |fa|::enclosing_suffix_is_pure_fields(steps, start)
 }
 
 // 3. operation_bounds.omg
 public machine bo_byte_sequence_access_width(
     op_kind: u8,
-    result_has_qualifications: bool,
-    is_integer: bool,
-    is_unsigned: bool,
-    is_address: bool,
+    result_has_qualifications: bool8,
+    is_integer: bool8,
+    is_unsigned: bool8,
+    is_address: bool8,
     bits: u16
 ) -> u64 {
     |ob|::byte_sequence_access_width(op_kind, result_has_qualifications, is_integer, is_unsigned, is_address, bits)

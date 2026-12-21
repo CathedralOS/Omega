@@ -68,12 +68,12 @@ public data StorageKeyRow [copy] {
     parent: RefHome;
     namespace_kind: u32;
     field_id: u64;
-    alive: bool;
+    alive: bool8;
     value_tag: u64;
 }
 
 public data IdentitySpan [copy] {
-    has_span: bool;
+    has_span: bool8;
     min_identity: u64;
     max_identity: u64;
 }
@@ -86,14 +86,14 @@ public data HostAtomEntry [copy] {
 
 public data HostExportOutcome [copy] {
     status: u32;
-    rewritten: bool;
+    rewritten: bool8;
     exported_identity: u64;
 }
 
 public data ReclaimDecision [copy] {
-    run_collection: bool;
-    collect_scalars: bool;
-    collect_atoms: bool;
+    run_collection: bool8;
+    collect_scalars: bool8;
+    collect_atoms: bool8;
     next_scalar_identity: u64;
 }
 
@@ -103,20 +103,20 @@ public data AllocationCandidate [copy] {
     slot_id: u64;
     home: RefHome;
     structural_type: u64;
-    is_owned_param: bool;
-    is_op_result: bool;
+    is_owned_param: bool8;
+    is_op_result: bool8;
 }
 
 public data OriginalAllocOutcome [copy] {
     status: u32;
-    found: bool;
+    found: bool8;
     candidate_index: u64;
     depth: u64;
     slot_id: u64;
 }
 
 public data KeyLookupOutcome [copy] {
-    found: bool;
+    found: bool8;
     index: u64;
 }
 
@@ -136,9 +136,9 @@ public data RetainedRegion [copy] {
 }
 
 public data SuffixMatchOutcome [copy] {
-    matched: bool;
-    suffix_empty: bool;
-    suffix_starts_with_element_or_index: bool;
+    matched: bool8;
+    suffix_empty: bool8;
+    suffix_starts_with_element_or_index: bool8;
 }
 
 public data FrameArrayEntry [copy] {
@@ -147,7 +147,7 @@ public data FrameArrayEntry [copy] {
 }
 
 public data RetainedTracker [copy] {
-    whole_has_zero: bool;
+    whole_has_zero: bool8;
     whole_count: u64;
     whole_slots: [u64; 128];
     region_count: u64;
@@ -157,7 +157,7 @@ public data RetainedTracker [copy] {
 }
 
 public data RetainedTrackerHeader [copy] {
-    whole_has_zero: bool;
+    whole_has_zero: bool8;
     whole_count: u64;
     region_count: u64;
     frame_array_count: u64;
@@ -170,7 +170,7 @@ public data RetainedTrackerHeader [copy] {
 public machine seg_atom_eq(
     a: SegAtom,
     b: SegAtom
-) -> bool {
+) -> bool8 {
     a.tag == b.tag && a.val == b.val
 }
 
@@ -188,7 +188,7 @@ public machine seg_atom_at(
 public machine seg_chain_eq(
     a: SegChain3,
     b: SegChain3
-) -> bool {
+) -> bool8 {
     match a.len == b.len && a.len <= 3u32 {
         false -> false,
         true -> (a.len < 1u32 || seg_atom_eq(a.s0, b.s0)) && (a.len < 2u32 || seg_atom_eq(a.s1, b.s1)) && (a.len < 3u32 || seg_atom_eq(a.s2, b.s2))
@@ -198,7 +198,7 @@ public machine seg_chain_eq(
 public machine seg_chain_starts_with(
     full: SegChain3,
     prefix: SegChain3
-) -> bool {
+) -> bool8 {
     match prefix.len <= full.len && full.len <= 3u32 {
         false -> false,
         true ->
@@ -211,7 +211,7 @@ public machine seg_chain_starts_with(
 public machine subtree_contains_home(
     root: RefHome,
     candidate: RefHome
-) -> bool {
+) -> bool8 {
     root.opaque_identity == candidate.opaque_identity && seg_chain_starts_with(candidate.seg, root.seg)
 }
 
@@ -336,7 +336,7 @@ machine guest_mutation_check_step(
         true -> SS_OK,
         false -> {
             let lender: RefHome = lent_atoms[idx];
-            let conflicts: bool = lender.opaque_identity == changed.opaque_identity && (seg_chain_starts_with(changed.seg, lender.seg) || seg_chain_starts_with(
+            let conflicts: bool8 = lender.opaque_identity == changed.opaque_identity && (seg_chain_starts_with(changed.seg, lender.seg) || seg_chain_starts_with(
                 lender.seg,
                 changed.seg
             ));
@@ -367,7 +367,7 @@ machine invalidate_host_atoms_step(
         true -> {},
         false -> {
             let entry: HostAtomEntry = atoms[idx];
-            let ancestor: bool = entry.home.opaque_identity == changed.opaque_identity && seg_chain_starts_with(changed.seg, entry.home.seg);
+            let ancestor: bool8 = entry.home.opaque_identity == changed.opaque_identity && seg_chain_starts_with(changed.seg, entry.home.seg);
             match ancestor && entry.payload_kind != SS_HOST_ATOM_MODIFIED {
                 true -> {
                     atoms[idx] = HostAtomEntry {
@@ -401,8 +401,8 @@ machine export_host_atom_exact_step(
         true -> HostExportOutcome { status: SS_OK, rewritten: false, exported_identity: 0u64 },
         false -> {
             let entry: HostAtomEntry = atoms[idx];
-            let exact: bool = entry.home.opaque_identity == query.opaque_identity && seg_chain_eq(entry.home.seg, query.seg);
-            let exportable: bool = entry.payload_kind == SS_HOST_ATOM_OPAQUE || entry.payload_kind == SS_HOST_ATOM_MATERIALIZED;
+            let exact: bool8 = entry.home.opaque_identity == query.opaque_identity && seg_chain_eq(entry.home.seg, query.seg);
+            let exportable: bool8 = entry.payload_kind == SS_HOST_ATOM_OPAQUE || entry.payload_kind == SS_HOST_ATOM_MATERIALIZED;
             match exact && exportable {
                 true -> HostExportOutcome {
                         status: SS_OK,
@@ -419,14 +419,14 @@ machine has_modified_ancestor_step(
     atoms: @[HostAtomEntry],
     query: RefHome,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= atoms.length
     terminates by atoms.length - idx {
     match idx == atoms.length {
         true -> false,
         false -> {
             let entry: HostAtomEntry = atoms[idx];
-            let mod_anc: bool = entry.home.opaque_identity == query.opaque_identity && seg_chain_starts_with(query.seg, entry.home.seg) && entry.payload_kind == SS_HOST_ATOM_MODIFIED;
+            let mod_anc: bool8 = entry.home.opaque_identity == query.opaque_identity && seg_chain_starts_with(query.seg, entry.home.seg) && entry.payload_kind == SS_HOST_ATOM_MODIFIED;
             match mod_anc {
                 true -> true,
                 false -> has_modified_ancestor_step(atoms, query, idx + 1u64)
@@ -461,11 +461,11 @@ public machine plan_orphan_reclamation(
     next_scalar_identity: u64,
     host_atom_and_profile_count: u64,
     next_atom_collection_size: u64,
-    awaiting_effect: bool,
+    awaiting_effect: bool8,
     total_rows: u64
 ) -> ReclaimDecision {
-    let collect_scalars: bool = cursor >= next_scalar_identity;
-    let collect_atoms: bool = host_atom_and_profile_count >= next_atom_collection_size;
+    let collect_scalars: bool8 = cursor >= next_scalar_identity;
+    let collect_atoms: bool8 = host_atom_and_profile_count >= next_atom_collection_size;
     let bumped_scalar: u64 = match collect_scalars {
         false -> next_scalar_identity,
         true ->
@@ -474,7 +474,7 @@ public machine plan_orphan_reclamation(
                 false -> |bsb|::BSB_U64_MAX
             }
     };
-    let defer_scalars: bool = !collect_scalars || total_rows < 4096u64;
+    let defer_scalars: bool8 = !collect_scalars || total_rows < 4096u64;
     match (!collect_scalars && !collect_atoms) || awaiting_effect || (defer_scalars && !collect_atoms) {
         true -> ReclaimDecision {
                 run_collection: false,
@@ -499,10 +499,10 @@ machine scan_owned_allocs_step(
     candidates: @[AllocationCandidate],
     query: RefHome,
     idx: u64,
-    has_best: bool,
+    has_best: bool8,
     best_idx: u64,
     best_len: u32,
-    competing: bool
+    competing: bool8
 ) -> OriginalAllocOutcome
     requires idx <= candidates.length && (!has_best || best_idx < candidates.length)
     terminates by candidates.length - idx {
@@ -537,7 +537,7 @@ machine scan_owned_allocs_step(
         },
         false -> {
             let cand: AllocationCandidate = candidates[idx];
-            let eligible: bool = cand.home.opaque_identity == query.opaque_identity && seg_chain_starts_with(query.seg, cand.home.seg) && (cand.is_owned_param
+            let eligible: bool8 = cand.home.opaque_identity == query.opaque_identity && seg_chain_starts_with(query.seg, cand.home.seg) && (cand.is_owned_param
                 || cand.is_op_result);
             match eligible {
                 false -> scan_owned_allocs_step(candidates, query, idx + 1u64, has_best, best_idx, best_len, competing),
@@ -626,14 +626,14 @@ public machine lookup_replacement_key(
 
 // Mirrors `validate_scalar_contents_ref`.
 public machine validate_scalar_contents_admit(
-    logical_matches: bool,
-    belongs_to_type: bool,
-    stored_matches: bool,
-    fits_storage: bool,
-    has_restriction: bool,
-    satisfies_restriction: bool
+    logical_matches: bool8,
+    belongs_to_type: bool8,
+    stored_matches: bool8,
+    fits_storage: bool8,
+    has_restriction: bool8,
+    satisfies_restriction: bool8
 ) -> u32 {
-    let ok: bool = logical_matches && belongs_to_type && stored_matches && fits_storage && (!has_restriction || satisfies_restriction);
+    let ok: bool8 = logical_matches && belongs_to_type && stored_matches && fits_storage && (!has_restriction || satisfies_restriction);
     match ok {
         true -> SS_OK,
         false -> SS_ERR_MALFORMED
@@ -642,10 +642,10 @@ public machine validate_scalar_contents_admit(
 
 // Mirrors `StorageLeaf::validate_value`.
 public machine validate_storage_leaf_value(
-    segments_equal: bool,
+    segments_equal: bool8,
     leaf_kind: u32,
     content_kind: u32,
-    scalar_contents_ok: bool,
+    scalar_contents_ok: bool8,
     leaf_case_id: u64,
     actual_case_id: u64
 ) -> u32 {
@@ -663,23 +663,23 @@ public machine validate_storage_leaf_value(
 
 // Mirrors `contents.rs:322,593` atomic cell inclusion for loans vs snapshots/replacements.
 public machine include_atomic_storage_leaf(
-    is_atomic: bool,
-    lend_atomic_cells: bool,
+    is_atomic: bool8,
+    lend_atomic_cells: bool8,
     access: u32
-) -> bool {
+) -> bool8 {
     !is_atomic || lend_atomic_cells || access == |bsb|::BSB_ACCESS_MUTABLE_BORROW
 }
 
 // Mirrors `contents.rs::capture` leaf-level admission rules.
 public machine admit_capture_leaf(
-    has_aggregate: bool,
+    has_aggregate: bool8,
     leaf_kind: u32,
-    logical_matches_scalar: bool,
-    restriction_ok: bool,
-    original_restriction_ok: bool,
-    empty_array_initialized: bool
+    logical_matches_scalar: bool8,
+    restriction_ok: bool8,
+    original_restriction_ok: bool8,
+    empty_array_initialized: bool8
 ) -> u32 {
-    let agg_leaf_ok: bool = !has_aggregate || leaf_kind == SS_LEAF_SCALAR || leaf_kind == SS_LEAF_BYTE_ARRAY;
+    let agg_leaf_ok: bool8 = !has_aggregate || leaf_kind == SS_LEAF_SCALAR || leaf_kind == SS_LEAF_BYTE_ARRAY;
     match agg_leaf_ok {
         false -> SS_ERR_UNSUPPORTED_VARIANT,
         true -> {
@@ -708,7 +708,7 @@ public machine admit_capture_leaf(
 public machine origin_step_matches(
     step: OriginStep,
     actual: SegAtom
-) -> bool {
+) -> bool8 {
     transition {
         step.kind == SS_ORIGIN_STEP_EXACT -> seg_atom_eq(step.exact, actual),
         step.kind == SS_ORIGIN_STEP_ELEMENT -> actual.tag == SS_SEG_TAG_FIXED_INDEX,
@@ -742,7 +742,7 @@ machine match_steps_loop(
             },
         seg_idx == query.len -> {
             let first_rem: OriginStep = step_at(region, step_idx);
-            let elem_or_idx: bool = first_rem.kind == SS_ORIGIN_STEP_ELEMENT || (first_rem.kind == SS_ORIGIN_STEP_EXACT && first_rem.exact.tag == SS_SEG_TAG_FIXED_INDEX);
+            let elem_or_idx: bool8 = first_rem.kind == SS_ORIGIN_STEP_ELEMENT || (first_rem.kind == SS_ORIGIN_STEP_EXACT && first_rem.exact.tag == SS_SEG_TAG_FIXED_INDEX);
             SuffixMatchOutcome {
                 matched: true,
                 suffix_empty: false,
@@ -809,7 +809,7 @@ public machine region_selected_suffix(
 public machine region_may_retain_field_parent(
     region: RetainedRegion,
     parent: RefHome
-) -> bool {
+) -> bool8 {
     transition {
         region.kind == SS_REGION_WHOLE -> region.root.opaque_identity == parent.opaque_identity,
         region.root.opaque_identity != parent.opaque_identity -> false,
@@ -874,7 +874,7 @@ machine whole_contains_probe(
     identity: u64,
     bucket: u64,
     steps: u64
-) -> bool
+) -> bool8
     requires slots.length > 0u64 && bucket < slots.length && steps <= slots.length
     terminates by steps {
     match steps == 0u64 {
@@ -898,7 +898,7 @@ public machine retained_whole_contains_in_slices(
     header: @RetainedTrackerHeader,
     whole_slots: @[u64],
     identity: u64
-) -> bool {
+) -> bool8 {
     match identity == 0u64 {
         true -> header.whole_has_zero,
         false ->
@@ -912,7 +912,7 @@ public machine retained_whole_contains_in_slices(
 public machine retained_whole_contains(
     tracker: @RetainedTracker,
     identity: u64
-) -> bool {
+) -> bool8 {
     match identity == 0u64 {
         true -> tracker.whole_has_zero,
         false -> whole_contains_probe(@tracker.whole_slots[..], identity, whole_hash_bucket(identity, SS_WHOLE_CAP), SS_WHOLE_CAP)
@@ -924,7 +924,7 @@ machine whole_insert_probe(
     identity: u64,
     bucket: u64,
     steps: u64
-) -> bool
+) -> bool8
     requires slots.length > 0u64 && bucket < slots.length && steps <= slots.length
     terminates by steps {
     match steps == 0u64 {
@@ -951,7 +951,7 @@ public machine retained_insert_whole_in_slices(
     header: @mutable RetainedTrackerHeader,
     whole_slots: @mutable [u64],
     identity: u64
-) -> bool {
+) -> bool8 {
     match identity == 0u64 {
         true ->
             match header.whole_has_zero {
@@ -966,7 +966,7 @@ public machine retained_insert_whole_in_slices(
                 true -> false,
                 false -> {
                     let slot_cap: u64 = whole_slots.length;
-                    let inserted: bool = whole_insert_probe(whole_slots, identity, whole_hash_bucket(identity, slot_cap), slot_cap);
+                    let inserted: bool8 = whole_insert_probe(whole_slots, identity, whole_hash_bucket(identity, slot_cap), slot_cap);
                     match inserted && header.whole_count < slot_cap {
                         true -> {
                             header.whole_count = header.whole_count + 1u64;
@@ -982,7 +982,7 @@ public machine retained_insert_whole_in_slices(
 public machine retained_insert_whole(
     tracker: @mutable RetainedTracker,
     identity: u64
-) -> bool {
+) -> bool8 {
     match identity == 0u64 {
         true ->
             match tracker.whole_has_zero {
@@ -993,7 +993,7 @@ public machine retained_insert_whole(
                 }
             },
         false -> {
-            let inserted: bool = whole_insert_probe(@mutable tracker.whole_slots[..], identity, whole_hash_bucket(identity, SS_WHOLE_CAP), SS_WHOLE_CAP);
+            let inserted: bool8 = whole_insert_probe(@mutable tracker.whole_slots[..], identity, whole_hash_bucket(identity, SS_WHOLE_CAP), SS_WHOLE_CAP);
             match inserted && tracker.whole_count < SS_WHOLE_CAP {
                 true -> {
                     tracker.whole_count = tracker.whole_count + 1u64;
@@ -1008,7 +1008,7 @@ public machine retained_insert_whole(
 machine region_eq(
     a: RetainedRegion,
     b: RetainedRegion
-) -> bool {
+) -> bool8 {
     a.kind == b.kind && a.root.opaque_identity == b.root.opaque_identity && seg_chain_eq(a.root.seg, b.root.seg) && a.window_start == b.window_start
         && a.window_end == b.window_end && a.step_len == b.step_len && a.step_len <= 2u32 && (a.step_len < 1u32 || (a.step0.kind == b.step0.kind
         && seg_atom_eq(a.step0.exact, b.step0.exact))) && (a.step_len < 2u32 || (a.step1.kind == b.step1.kind && seg_atom_eq(a.step1.exact, b.step1.exact)))
@@ -1019,7 +1019,7 @@ machine region_exists_step(
     count: u64,
     target: RetainedRegion,
     region_cursor: u64
-) -> bool
+) -> bool8
     requires count <= regions.length && region_cursor <= count
     terminates by count - region_cursor {
     match region_cursor == count {
@@ -1038,9 +1038,9 @@ public machine retained_insert_region_in_slices(
     whole_slots: @mutable [u64],
     regions: @mutable [RetainedRegion],
     region: RetainedRegion
-) -> bool {
+) -> bool8 {
     let id: u64 = region.root.opaque_identity;
-    let is_whole: bool = region.kind == SS_REGION_WHOLE || (region.kind == SS_REGION_SUBTREE && region.root.seg.len == 0u32);
+    let is_whole: bool8 = region.kind == SS_REGION_WHOLE || (region.kind == SS_REGION_SUBTREE && region.root.seg.len == 0u32);
     transition {
         retained_whole_contains_in_slices($header, $whole_slots, id) -> false,
         is_whole -> retained_insert_whole_in_slices(header, whole_slots, id),
@@ -1060,9 +1060,9 @@ public machine retained_insert_region_in_slices(
 public machine retained_insert_region(
     tracker: @mutable RetainedTracker,
     region: RetainedRegion
-) -> bool {
+) -> bool8 {
     let id: u64 = region.root.opaque_identity;
-    let is_whole: bool = region.kind == SS_REGION_WHOLE || (region.kind == SS_REGION_SUBTREE && region.root.seg.len == 0u32);
+    let is_whole: bool8 = region.kind == SS_REGION_WHOLE || (region.kind == SS_REGION_SUBTREE && region.root.seg.len == 0u32);
     transition {
         retained_whole_contains(tracker, id) -> false,
         is_whole -> retained_insert_whole(tracker, id),
@@ -1082,7 +1082,7 @@ machine any_region_matches_id_step(
     count: u64,
     identity: u64,
     region_cursor: u64
-) -> bool
+) -> bool8
     requires count <= regions.length && region_cursor <= count
     terminates by count - region_cursor {
     match region_cursor == count {
@@ -1100,7 +1100,7 @@ public machine retained_retains_identity_in_slices(
     whole_slots: @[u64],
     regions: @[RetainedRegion],
     identity: u64
-) -> bool {
+) -> bool8 {
     retained_whole_contains_in_slices(header, whole_slots, identity) || (header.region_count <= regions.length && any_region_matches_id_step(
         regions,
         header.region_count,
@@ -1112,7 +1112,7 @@ public machine retained_retains_identity_in_slices(
 public machine retained_retains_identity(
     tracker: @RetainedTracker,
     identity: u64
-) -> bool {
+) -> bool8 {
     retained_whole_contains(tracker, identity) || (tracker.region_count <= SS_REGION_CAP && any_region_matches_id_step(
         @tracker.regions[..],
         tracker.region_count,
@@ -1126,7 +1126,7 @@ machine ref_retained_step(
     count: u64,
     query: RefHome,
     region_cursor: u64
-) -> bool
+) -> bool8
     requires count <= regions.length && region_cursor <= count
     terminates by count - region_cursor {
     match region_cursor == count {
@@ -1146,7 +1146,7 @@ public machine retained_reference_is_retained_in_slices(
     whole_slots: @[u64],
     regions: @[RetainedRegion],
     query: RefHome
-) -> bool {
+) -> bool8 {
     retained_whole_contains_in_slices(header, whole_slots, query.opaque_identity) || (header.region_count <= regions.length && ref_retained_step(
         regions,
         header.region_count,
@@ -1159,7 +1159,7 @@ public machine retained_reference_is_retained_in_slices(
 public machine retained_reference_is_retained(
     tracker: @RetainedTracker,
     query: RefHome
-) -> bool {
+) -> bool8 {
     retained_whole_contains(tracker, query.opaque_identity) || (tracker.region_count <= SS_REGION_CAP && ref_retained_step(
         @tracker.regions[..],
         tracker.region_count,
@@ -1173,7 +1173,7 @@ machine view_retained_step(
     count: u64,
     query: RefHome,
     region_cursor: u64
-) -> bool
+) -> bool8
     requires count <= regions.length && region_cursor <= count
     terminates by count - region_cursor {
     match region_cursor == count {
@@ -1193,7 +1193,7 @@ public machine retained_view_is_retained_in_slices(
     whole_slots: @[u64],
     regions: @[RetainedRegion],
     query: RefHome
-) -> bool {
+) -> bool8 {
     retained_whole_contains_in_slices(header, whole_slots, query.opaque_identity) || (header.region_count <= regions.length && view_retained_step(
         regions,
         header.region_count,
@@ -1206,7 +1206,7 @@ public machine retained_view_is_retained_in_slices(
 public machine retained_view_is_retained(
     tracker: @RetainedTracker,
     query: RefHome
-) -> bool {
+) -> bool8 {
     retained_whole_contains(tracker, query.opaque_identity) || (tracker.region_count <= SS_REGION_CAP && view_retained_step(
         @tracker.regions[..],
         tracker.region_count,
@@ -1221,7 +1221,7 @@ machine frame_array_contains_step(
     depth: u64,
     slot_id: u64,
     entry_cursor: u64
-) -> bool
+) -> bool8
     requires count <= entries.length && entry_cursor <= count
     terminates by count - entry_cursor {
     match entry_cursor == count {
@@ -1239,7 +1239,7 @@ public machine retained_contains_frame_array_in_slices(
     frame_arrays: @[FrameArrayEntry],
     depth: u64,
     slot_id: u64
-) -> bool {
+) -> bool8 {
     header.frame_array_count <= frame_arrays.length && frame_array_contains_step(frame_arrays, header.frame_array_count, depth, slot_id, 0u64)
 }
 
@@ -1247,7 +1247,7 @@ public machine retained_contains_frame_array(
     tracker: @RetainedTracker,
     depth: u64,
     slot_id: u64
-) -> bool {
+) -> bool8 {
     tracker.frame_array_count <= SS_FRAME_ARR_CAP && frame_array_contains_step(@tracker.frame_arrays[..], tracker.frame_array_count, depth, slot_id, 0u64)
 }
 
@@ -1256,7 +1256,7 @@ public machine retained_insert_frame_array_in_slices(
     frame_arrays: @mutable [FrameArrayEntry],
     depth: u64,
     slot_id: u64
-) -> bool {
+) -> bool8 {
     transition {
         retained_contains_frame_array_in_slices($header, $frame_arrays, depth, slot_id) -> false,
         header.frame_array_count >= frame_arrays.length -> false,
@@ -1273,7 +1273,7 @@ public machine retained_insert_frame_array(
     tracker: @mutable RetainedTracker,
     depth: u64,
     slot_id: u64
-) -> bool {
+) -> bool8 {
     transition {
         retained_contains_frame_array(tracker, depth, slot_id) -> false,
         tracker.frame_array_count >= SS_FRAME_ARR_CAP -> false,

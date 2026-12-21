@@ -25,13 +25,13 @@ public data GraphPackageNode [copy] {
     key_digest: [u8; 32];
     lineage: |ren|::SourceLineageView;
     resolution: |ren|::ResolutionView;
-    has_dependency_path: bool;
+    has_dependency_path: bool8;
     path_root_digest: [u8; 32];
     path_step_offset: u64;
     path_step_count: u64;
-    unchanged: bool;
-    source_changed: bool;
-    audit_recommended: bool;
+    unchanged: bool8;
+    source_changed: bool8;
+    audit_recommended: bool8;
     occurrence_offset: u64;
     occurrence_count: u64;
 }
@@ -72,7 +72,7 @@ public data AcceptedHistoricalRow [copy] {
 public data AcceptedOccurrenceRow [copy] {
     purpose: u8;
     target: |ren|::TextSpan;
-    has_execution: bool;
+    has_execution: bool8;
     execution: |ren|::TextSpan;
     row_offset: u64;
     row_count: u64;
@@ -84,13 +84,13 @@ public data PreparationReachEntry [copy] {
 }
 
 public data BuildSnapshotRecord [copy] {
-    has_observation: bool;
-    has_captured_inventory: bool;
+    has_observation: bool8;
+    has_captured_inventory: bool8;
     captured_entries: u64;
     captured_file_bytes: u64;
     settled_offset: u64;
     settled_count: u64;
-    has_staged_tree: bool;
+    has_staged_tree: bool8;
     sealed_offset: u64;
     sealed_count: u64;
 }
@@ -108,7 +108,7 @@ public data PreparationStageRow [copy] {
 public data FreshReviewOccurrenceRow [copy] {
     purpose: u8;
     target: |ren|::TextSpan;
-    has_execution: bool;
+    has_execution: bool8;
     execution: |ren|::TextSpan;
     rendered_policy_block: |ren|::TextSpan;
     preparation_offset: u64;
@@ -119,15 +119,15 @@ public data FreshReviewOccurrenceRow [copy] {
 
 public data PackageInspectionReportInput [copy] {
     target_identity: |ren|::TextSpan;
-    has_accepted: bool;
-    accepted_target_matches: bool;
+    has_accepted: bool8;
+    accepted_target_matches: bool8;
     accepted_graph: GraphSummary;
-    has_fresh: bool;
-    requires_review: bool;
+    has_fresh: bool8;
+    requires_review: bool8;
     fresh_graph: GraphSummary;
-    has_unavailable: bool;
+    has_unavailable: bool8;
     unavailable_reason: |ren|::TextSpan;
-    verbose: bool;
+    verbose: bool8;
 }
 
 public data PackageInspectionReportResult [copy] {
@@ -204,7 +204,7 @@ machine push_span_quoted(
 machine push_bool(
     out: @mutable |prep|::BoundedOutput,
     buf: @mutable [u8],
-    value: bool
+    value: bool8
 )
     reaches none {
     match value {
@@ -352,15 +352,15 @@ machine render_checked_context_bounded(
     prefix: @[u8],
     purpose: u8,
     target_span: |ren|::TextSpan,
-    has_exec: bool,
+    has_exec: bool8,
     exec_span: |ren|::TextSpan,
     pool: @[u8]
 )
     reaches none {
     match !out.failed {
         true -> {
-            let target_ok: bool = target_span.start <= pool.length && target_span.len <= pool.length - target_span.start;
-            let exec_ok: bool = !has_exec || (exec_span.start <= pool.length && exec_span.len <= pool.length - exec_span.start);
+            let target_ok: bool8 = target_span.start <= pool.length && target_span.len <= pool.length - target_span.start;
+            let exec_ok: bool8 = !has_exec || (exec_span.start <= pool.length && exec_span.len <= pool.length - exec_span.start);
             transition target_ok && exec_ok {
                 true ->
                     match out.measure_only {
@@ -421,7 +421,7 @@ public machine render_package_dependency_path(
     out: @mutable |prep|::BoundedOutput,
     buf: @mutable [u8],
     prefix: @[u8],
-    present: bool,
+    present: bool8,
     root_digest: [u8; 32],
     steps: @[InspectionPathStep],
     pool: @[u8]
@@ -447,7 +447,7 @@ public machine render_package_dependency_path(
         inner_out: @mutable |prep|::BoundedOutput,
         inner_buf: @mutable [u8],
         inner_prefix: @[u8],
-        inner_present: bool,
+        inner_present: bool8,
         inner_root: [u8; 32],
         all_steps: @[InspectionPathStep],
         inner_pool: @[u8]
@@ -528,8 +528,8 @@ public machine render_package_inspection_graph(
         inner_pool: @[u8]
     )
         reaches none {
-        let pkgs_ok: bool = inner_summary.package_offset <= inner_packages.length && inner_summary.package_count <= inner_packages.length - inner_summary.package_offset;
-        let edges_ok: bool = inner_summary.edge_offset <= inner_edges.length && inner_summary.edge_count <= inner_edges.length - inner_summary.edge_offset;
+        let pkgs_ok: bool8 = inner_summary.package_offset <= inner_packages.length && inner_summary.package_count <= inner_packages.length - inner_summary.package_offset;
+        let edges_ok: bool8 = inner_summary.edge_offset <= inner_edges.length && inner_summary.edge_count <= inner_edges.length - inner_summary.edge_offset;
         transition pkgs_ok && edges_ok {
             false -> fail_output(inner_out, |prep|::REPORT_ERR_BYTE_LIMIT),
             true -> {
@@ -711,7 +711,7 @@ machine emit_accepted_occurrences_loop(
     occurrences: @[AcceptedOccurrenceRow],
     historical_rows: @[AcceptedHistoricalRow],
     pool: @[u8],
-    unchanged: bool,
+    unchanged: bool8,
     occ_index: u64
 )
     requires occ_index <= occurrences.length
@@ -749,7 +749,7 @@ machine emit_accepted_packages_loop(
     accepted_occurrences: @[AcceptedOccurrenceRow],
     historical_rows: @[AcceptedHistoricalRow],
     pool: @[u8],
-    has_fresh: bool,
+    has_fresh: bool8,
     package_index: u64
 )
     requires package_index <= packages.length
@@ -803,13 +803,13 @@ machine emit_snapshot_record(
     settled_paths: @[|ren|::TextSpan],
     sealed_entries: @[|prep|::SealedOutputEntry],
     pool: @[u8],
-    verbose: bool
+    verbose: bool8
 )
     reaches none {
     match !out.failed {
         true -> {
-            let settled_ok: bool = snap.settled_offset <= settled_paths.length && snap.settled_count <= settled_paths.length - snap.settled_offset;
-            let sealed_ok: bool = snap.sealed_offset <= sealed_entries.length && snap.sealed_count <= sealed_entries.length - snap.sealed_offset;
+            let settled_ok: bool8 = snap.settled_offset <= settled_paths.length && snap.settled_count <= settled_paths.length - snap.settled_offset;
+            let sealed_ok: bool8 = snap.sealed_offset <= sealed_entries.length && snap.sealed_count <= sealed_entries.length - snap.sealed_offset;
             transition settled_ok && sealed_ok {
                 true -> {
                     _ = |prep|::render_build_snapshot_summary(
@@ -865,7 +865,7 @@ machine emit_preparations_loop(
     settled_paths: @[|ren|::TextSpan],
     sealed_entries: @[|prep|::SealedOutputEntry],
     pool: @[u8],
-    verbose: bool,
+    verbose: bool8,
     stage_index: u64
 )
     requires stage_index <= stages.length
@@ -903,7 +903,7 @@ machine emit_fresh_occurrences_loop(
     settled_paths: @[|ren|::TextSpan],
     sealed_entries: @[|prep|::SealedOutputEntry],
     pool: @[u8],
-    verbose: bool,
+    verbose: bool8,
     review_index: u64
 )
     requires review_index <= reviews.length
@@ -967,8 +967,8 @@ machine emit_fresh_packages_loop(
     settled_paths: @[|ren|::TextSpan],
     sealed_entries: @[|prep|::SealedOutputEntry],
     pool: @[u8],
-    has_accepted: bool,
-    verbose: bool,
+    has_accepted: bool8,
+    verbose: bool8,
     package_index: u64
 )
     requires package_index <= packages.length

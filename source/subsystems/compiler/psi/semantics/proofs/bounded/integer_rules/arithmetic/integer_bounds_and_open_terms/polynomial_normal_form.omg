@@ -43,13 +43,13 @@ public data PolyResult [copy] {
 }
 
 public data SubjectOffsetResult [copy] {
-    found: bool;
+    found: bool8;
     var_id: u32;
     offset: i64;
 }
 
 public data ConstDiffResult [copy] {
-    is_constant: bool;
+    is_constant: bool8;
     diff: i64;
 }
 
@@ -313,7 +313,7 @@ machine append_term_csr(
     monomial: MonomialSpan,
     left: i64,
     right: i64,
-    subtract: bool,
+    subtract: bool8,
     modulus: i64,
     out_factors: @mutable [Factor],
     out_terms: @mutable [PolyTermSpan],
@@ -326,7 +326,7 @@ machine append_term_csr(
         true -> left -% right,
         false -> left +% right
     };
-    let overflow: bool = match subtract {
+    let overflow: bool8 = match subtract {
         true -> (right > 0i64 && value > left) || (right < 0i64 && value < left),
         false -> (right > 0i64 && value < left) || (right < 0i64 && value > left)
     };
@@ -365,7 +365,7 @@ machine poly_merge_csr_loop(
     right_terms: @[PolyTermSpan],
     first: u64,
     second: u64,
-    subtract: bool,
+    subtract: bool8,
     modulus: i64,
     out_factors: @mutable [Factor],
     out_terms: @mutable [PolyTermSpan],
@@ -564,7 +564,7 @@ public machine poly_merge_csr(
     left_terms: @[PolyTermSpan],
     right_factors: @[Factor],
     right_terms: @[PolyTermSpan],
-    negate: bool,
+    negate: bool8,
     modulus: i64,
     out_factors: @mutable [Factor],
     out_terms: @mutable [PolyTermSpan]
@@ -640,14 +640,14 @@ machine append_term(
     monomial: Monomial,
     left: i64,
     right: i64,
-    subtract: bool,
+    subtract: bool8,
     modulus: i64
-) -> bool {
+) -> bool8 {
     let value: i64 = match subtract {
         true -> left -% right,
         false -> left +% right
     };
-    let overflow: bool = match subtract {
+    let overflow: bool8 = match subtract {
         true -> (right > 0i64 && value > left) || (right < 0i64 && value < left),
         false -> (right > 0i64 && value < left) || (right < 0i64 && value > left)
     };
@@ -669,11 +669,11 @@ machine append_term(
 public machine poly_merge(
     left: PolyNormalForm,
     right: PolyNormalForm,
-    negate: bool,
+    negate: bool8,
     modulus: i64
 ) -> PolyResult {
     mutable out: PolyNormalForm = poly_empty();
-    let ok: bool = left.len <= POLY_MAX_TERMS && right.len <= POLY_MAX_TERMS && merge(@left, @right, left.len, right.len, 0, 0, negate, modulus, @mutable out);
+    let ok: bool8 = left.len <= POLY_MAX_TERMS && right.len <= POLY_MAX_TERMS && merge(@left, @right, left.len, right.len, 0, 0, negate, modulus, @mutable out);
     match ok {
         true -> PolyResult { status: POLY_OK, form: out },
         false -> PolyResult { status: POLY_ERR_LIMIT, .. }
@@ -686,10 +686,10 @@ public machine poly_merge(
         right_count: u64,
         first: u64,
         second: u64,
-        subtract: bool,
+        subtract: bool8,
         modulus: i64,
         out: @mutable PolyNormalForm
-    ) -> bool
+    ) -> bool8
         requires first <= left_count, second <= right_count, left_count <= POLY_MAX_TERMS, right_count <= POLY_MAX_TERMS
         terminates by ((left_count - first) + (right_count - second)) {
         let left_term: PolyTerm = match first < left_count {
@@ -726,7 +726,7 @@ machine product_fits(
     left: i64,
     right: i64,
     product: i64
-) -> bool {
+) -> bool8 {
     match {
         right == 0i64 -> true,
         right == -1i64 -> left != -9223372036854775808i64,

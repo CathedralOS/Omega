@@ -132,7 +132,7 @@ public machine select_compare_clobber_kind(
 public machine admits_arithmetic_immediate(
     value: u64,
     register_target: u8
-) -> bool {
+) -> bool8 {
     match value <= U32_MAX_U64 {
         false -> false,
         true ->
@@ -146,7 +146,7 @@ public machine admits_arithmetic_immediate(
 public machine validate_privilege_exit_arity(
     exit_kind: u8,
     operand_count: u32
-) -> bool {
+) -> bool8 {
     match exit_kind == EXIT_INTERRUPT_RETURN {
         true -> operand_count == 1u32 || operand_count == 2u32 || operand_count == 5u32 || operand_count == 6u32,
         false -> operand_count == 2u32 || operand_count == 4u32
@@ -155,22 +155,22 @@ public machine validate_privilege_exit_arity(
 
 public machine is_admitted_flags_restore_place(
     expr_kind: u8,
-    has_application: bool,
-    is_deref_unary: bool
-) -> bool {
+    has_application: bool8,
+    is_deref_unary: bool8
+) -> bool8 {
     (expr_kind == EXPR_KIND_NAME && !has_application) || expr_kind == EXPR_KIND_MEMBER || expr_kind == EXPR_KIND_INDEXED || (expr_kind == EXPR_KIND_UNARY
         && is_deref_unary)
 }
 
 public machine memory_transfer_destination_is_first(
     transfer_kind: u8
-) -> bool {
+) -> bool8 {
     transfer_kind == TRANSFER_LOAD
 }
 
 public machine validate_packed_integer_operand(
-    is_bracketed: bool,
-    is_scratch_register: bool
+    is_bracketed: bool8,
+    is_scratch_register: bool8
 ) -> u8 {
     match is_bracketed {
         true -> PACKED_OP_ERR_BRACKETED,

@@ -6,7 +6,7 @@ public trait ScalarEvaluationRootsTests {
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     match cond {
@@ -42,10 +42,10 @@ public machine test_fixed_point_closure_and_sorting()
     let type_edges: [|ser|::TypeEdge; 1] = [|ser|::TypeEdge { from_type: 0u64, to_type: 1u64 }];
     let extents: [|ser|::TypeArrayExtentApp; 1] = [|ser|::TypeArrayExtentApp { type_idx: 1u64, app_idx: 1u64 }];
 
-    mutable visited_m: [bool; 4] = [false, false, false, false];
-    mutable visited_t: [bool; 4] = [false, false, false, false];
+    mutable visited_m: [bool8; 4] = [false, false, false, false];
+    mutable visited_t: [bool8; 4] = [false, false, false, false];
     mutable type_wl: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
-    mutable discovered: [bool; 4] = [false, false, false, false];
+    mutable discovered: [bool8; 4] = [false, false, false, false];
     mutable pending: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
     mutable current: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
     mutable callables: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
@@ -99,10 +99,10 @@ public machine test_unretained_app_and_lazy_proof_walk()
     let type_edges: [|ser|::TypeEdge; 1] = [|ser|::TypeEdge { from_type: 9u64, to_type: 9u64 }];
     let extents: [|ser|::TypeArrayExtentApp; 1] = [|ser|::TypeArrayExtentApp { type_idx: 9u64, app_idx: 0u64 }];
 
-    mutable visited_m: [bool; 2] = [false, false];
-    mutable visited_t: [bool; 2] = [false, false];
+    mutable visited_m: [bool8; 2] = [false, false];
+    mutable visited_t: [bool8; 2] = [false, false];
     mutable type_wl: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
-    mutable discovered: [bool; 2] = [false, false];
+    mutable discovered: [bool8; 2] = [false, false];
     mutable pending: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
     mutable current: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
     mutable callables: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
@@ -152,10 +152,10 @@ public machine test_capacity_and_budget_exhaustion_fail_closed()
     let empty_mr: [|ser|::MachineAppRead; 0] = [];
     let empty_te: [|ser|::TypeEdge; 0] = [];
     let empty_ext: [|ser|::TypeArrayExtentApp; 0] = [];
-    mutable vm2: [bool; 2] = [false, false];
-    mutable vt2: [bool; 2] = [false, false];
+    mutable vm2: [bool8; 2] = [false, false];
+    mutable vt2: [bool8; 2] = [false, false];
     mutable twl2: [u64; 2] = [0u64, 0u64];
-    mutable disc2: [bool; 2] = [false, false];
+    mutable disc2: [bool8; 2] = [false, false];
     mutable pend1: [u64; 1] = [0u64];
     mutable cur1: [u64; 1] = [0u64];
     mutable call2: [u64; 2] = [0u64, 0u64];
@@ -188,10 +188,10 @@ public machine test_capacity_and_budget_exhaustion_fail_closed()
     mutable chain_deps: [|ser|::AppDependency; 17];
     init_chain(@mutable chain_decls[..], @mutable chain_deps[..], 0u64);
     let seed0: [u64; 1] = [0u64];
-    mutable vm18: [bool; 18];
-    mutable vt18: [bool; 18];
+    mutable vm18: [bool8; 18];
+    mutable vt18: [bool8; 18];
     mutable twl18: [u64; 18];
-    mutable disc18: [bool; 18];
+    mutable disc18: [bool8; 18];
     mutable pend18: [u64; 18];
     mutable cur18: [u64; 18];
     mutable call18: [u64; 18];
@@ -257,10 +257,10 @@ public machine test_heapsort_eval_entries_compaction_and_capacity()
     let empty_te: [|ser|::TypeEdge; 0] = [];
     let empty_ext: [|ser|::TypeArrayExtentApp; 0] = [];
 
-    mutable vm: [bool; 41];
-    mutable vt: [bool; 2];
+    mutable vm: [bool8; 41];
+    mutable vt: [bool8; 2];
     mutable twl: [u64; 2];
-    mutable disc: [bool; 161];
+    mutable disc: [bool8; 161];
     mutable pend: [u64; 161];
     mutable cur: [u64; 161];
     mutable callables: [u64; 80];
@@ -293,8 +293,8 @@ public machine test_heapsort_eval_entries_compaction_and_capacity()
     // Fail-closed negative twin: an 81st distinct entry overflows the 80-slot `evaluated` slice cleanly.
     decls[160u64] = |ser|::ScalarAppDecl { kind: |ser|::APP_EVALUATE_MACHINE, target: 40u64 };
     apps[160u64] = 160u64;
-    mutable vm2: [bool; 41];
-    mutable disc2: [bool; 161];
+    mutable vm2: [bool8; 41];
+    mutable disc2: [bool8; 161];
     let res_oom: |ser|::ClosureResult = |ser|::collect_scalar_evaluation_roots(
         @decls[..],
         @apps[..],

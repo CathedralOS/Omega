@@ -60,7 +60,7 @@ machine report_check_refusal(
     check: |project|::SourceCheck,
     display_path: @[u8],
     workspace: @|frontend|::Stage06Workspace,
-    verbose: bool
+    verbose: bool8
 )
     reaches |process|::StandardError {
     match check {
@@ -669,7 +669,7 @@ machine prepare_product(
     ws: @mutable RewriteWorkspace,
     frontend_workspace: @|frontend|::Stage06Workspace,
     slabs: @mutable |page_slabs|::ProjectSlabs
-) -> bool
+) -> bool8
     reaches |vmem|::OsPageMemory + |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
     blocks?
     terminates?
@@ -852,7 +852,7 @@ machine build_and_rewrite_inner(
                     transition staged {
                         StagedProduct::Finished { exit_code } -> exit_code,
                         StagedProduct::Changed { name_start, end, original_length, written_length, edit_count } -> {
-                            let ready: bool = blocks? prepare_product(
+                            let ready: bool8 = blocks? prepare_product(
                                 command,
                                 display_path,
                                 logical_path,

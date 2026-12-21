@@ -43,14 +43,14 @@ public data PackagePolicyRow [copy] {
     key_bytes: TextRange;
     canonical_text: TextRange;
     kind: u8;
-    initial_requires_decision: bool;
-    audit_recommended_when_present: bool;
+    initial_requires_decision: bool8;
+    audit_recommended_when_present: bool8;
 }
 
 // The runtime decisions retained for a locked root Product occurrence.
 public machine row_kind_requires_runtime_consent(
     kind: u8
-) -> bool
+) -> bool8
     reaches none {
     kind == ROW_KIND_TERMINAL_PERMISSION || kind == ROW_KIND_COMPONENT_ASSUMPTION
 }
@@ -58,15 +58,15 @@ public machine row_kind_requires_runtime_consent(
 // Whether a row is retained in `omega.lock` acceptance rows.
 public machine row_kind_retained_in_acceptance(
     kind: u8,
-    initial: bool
-) -> bool
+    initial: bool8
+) -> bool8
     reaches none {
     initial || kind == ROW_KIND_DOMAIN_ISSUANCE
 }
 
 public machine row_kind_audit_recommended_on_change(
     kind: u8
-) -> bool
+) -> bool8
     reaches none {
     match kind {
         13u8 -> true,

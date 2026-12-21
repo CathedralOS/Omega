@@ -52,7 +52,7 @@ public machine calling_plan_agrees(
     a: @ServiceCallingPlan,
     b: @ServiceCallingPlan,
     agreement: u8
-) -> bool {
+) -> bool8 {
     match agreement == AGREE_PLAN_PROMISE {
         true -> |acc|::digest32_eq(@a.promise[..], @b.promise[..]),
         _ ->
@@ -71,7 +71,7 @@ machine method_list_contains(
     methods: @[u32],
     count: u64,
     req: u32
-) -> bool
+) -> bool8
     requires count <= methods.length {
     scan(methods, count, req, 0u64)
 
@@ -80,7 +80,7 @@ machine method_list_contains(
         count: u64,
         req: u32,
         i: u64
-    ) -> bool
+    ) -> bool8
         requires count <= methods.length && i <= count
         terminates by count - i {
         transition i < count {
@@ -98,7 +98,7 @@ machine prior_calling_has_abi(
     apps: @[ServiceCallingApplication],
     limit: u64,
     abi_key_hash: u64
-) -> bool
+) -> bool8
     requires limit <= apps.length {
     scan(apps, limit, abi_key_hash, 0u64)
 
@@ -107,7 +107,7 @@ machine prior_calling_has_abi(
         limit: u64,
         abi_key_hash: u64,
         i: u64
-    ) -> bool
+    ) -> bool8
         requires limit <= apps.length && i <= limit
         terminates by limit - i {
         transition i < limit {
@@ -137,15 +137,15 @@ public machine schema_validate_calling_applications_slice(
         transition i < apps.length {
             true -> {
                 let app: ServiceCallingApplication = apps[i];
-                let req_known: bool = method_list_contains(methods, methods.length, app.requirement);
-                let dup_abi: bool = prior_calling_has_abi(apps, i, app.abi_key_hash);
+                let req_known: bool8 = method_list_contains(methods, methods.length, app.requirement);
+                let dup_abi: bool8 = prior_calling_has_abi(apps, i, app.abi_key_hash);
                 match !req_known || dup_abi {
                     true -> SCHEMA_ERR_FOREIGN_OR_DUPLICATE_REQ,
                     _ ->
                         match app.abi_requirement != app.requirement {
                             true -> SCHEMA_ERR_ABI_IDENTITY_MISMATCH,
                             _ -> {
-                                let empty_ev: bool = app.plan.report_fingerprint == 0u64 || |acc|::digest32_is_zero(@app.plan.commitment[..])
+                                let empty_ev: bool8 = app.plan.report_fingerprint == 0u64 || |acc|::digest32_is_zero(@app.plan.commitment[..])
                                     || |acc|::digest32_is_zero(@app.plan.promise[..]);
                                 match empty_ev {
                                     true -> SCHEMA_ERR_EMPTY_PLAN_EVIDENCE,
@@ -179,7 +179,7 @@ public machine schema_calling_matches_slice(
     right_apps: @[ServiceCallingApplication],
     right_req: u32,
     agreement: u8
-) -> bool {
+) -> bool8 {
     // Empty fast-path mirrors the Rust optimization for schemas with no calling applications.
     match left_apps.length == 0u64 && right_apps.length == 0u64 {
         true -> true,
@@ -217,7 +217,7 @@ public machine schema_calling_matches_slice(
         target: @ServiceCallingApplication,
         agreement: u8,
         j: u64
-    ) -> bool
+    ) -> bool8
         requires j <= right.length
         terminates by right.length - j {
         transition j < right.length {
@@ -239,7 +239,7 @@ public machine schema_calling_matches_slice(
         right_req: u32,
         agreement: u8,
         i: u64
-    ) -> bool
+    ) -> bool8
         requires i <= left.length
         terminates by left.length - i {
         transition i < left.length {
@@ -265,7 +265,7 @@ public machine schema_calling_matches(
     right: @ServiceSchemaCallingTable,
     right_req: u32,
     agreement: u8
-) -> bool {
+) -> bool8 {
     match left.calling_count <= MAX_CALLING_APPS && right.calling_count <= MAX_CALLING_APPS {
         false -> false,
         _ ->
@@ -307,7 +307,7 @@ machine insert_method_slot_ss(
     methods: @[u32],
     slots: @mutable [u64],
     method_idx: u64
-) -> bool
+) -> bool8
     requires method_idx < methods.length {
     transition slots.length == 0u64 {
         true -> false,
@@ -325,7 +325,7 @@ machine insert_method_slot_ss(
         req: u32,
         slot: u64,
         steps: u64
-    ) -> bool
+    ) -> bool8
         requires method_idx < methods.length && slots.length > 0u64 && slot < slots.length && steps <= slots.length
         terminates by slots.length - steps {
         transition steps == slots.length {
@@ -358,7 +358,7 @@ machine build_method_index_ss(
     methods: @[u32],
     slots: @mutable [u64],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= methods.length && methods.length <= slots.length
     terminates by methods.length - idx {
     transition idx == methods.length {
@@ -375,7 +375,7 @@ machine method_index_contains_ss(
     methods: @[u32],
     slots: @[u64],
     req: u32
-) -> bool {
+) -> bool8 {
     transition methods.length == 0u64 || slots.length == 0u64 {
         true -> false,
         false -> {
@@ -390,7 +390,7 @@ machine method_index_contains_ss(
         req: u32,
         slot: u64,
         steps: u64
-    ) -> bool
+    ) -> bool8
         requires slots.length > 0u64 && slot < slots.length && steps <= slots.length
         terminates by slots.length - steps {
         transition steps == slots.length {
@@ -510,19 +510,19 @@ public machine schema_validate_calling_applications_indexed(
             false -> SCHEMA_OK,
             true -> {
                 let app: ServiceCallingApplication = apps[i];
-                let req_known: bool = method_index_contains_ss(methods, m_slots, app.requirement);
+                let req_known: bool8 = method_index_contains_ss(methods, m_slots, app.requirement);
                 let ins_st: u8 = insert_abi_unique_ss(apps, a_slots, i);
                 transition ins_st == 2u8 {
                     true -> SCHEMA_ERR_CAPACITY,
                     false -> {
-                        let dup_abi: bool = ins_st == 1u8;
+                        let dup_abi: bool8 = ins_st == 1u8;
                         match !req_known || dup_abi {
                             true -> SCHEMA_ERR_FOREIGN_OR_DUPLICATE_REQ,
                             false ->
                                 match app.abi_requirement != app.requirement {
                                     true -> SCHEMA_ERR_ABI_IDENTITY_MISMATCH,
                                     false -> {
-                                        let empty_ev: bool = app.plan.report_fingerprint == 0u64 || |acc|::digest32_is_zero(@app.plan.commitment[..])
+                                        let empty_ev: bool8 = app.plan.report_fingerprint == 0u64 || |acc|::digest32_is_zero(@app.plan.commitment[..])
                                             || |acc|::digest32_is_zero(@app.plan.promise[..]);
                                         match empty_ev {
                                             true -> SCHEMA_ERR_EMPTY_PLAN_EVIDENCE,
@@ -549,7 +549,7 @@ public machine schema_calling_matches_indexed(
     right_req: u32,
     agreement: u8,
     right_slots: @mutable [u64]
-) -> bool {
+) -> bool8 {
     transition left_apps.length == 0u64 && right_apps.length == 0u64 {
         true -> true,
         false -> {
@@ -568,7 +568,7 @@ public machine schema_calling_matches_indexed(
                                     transition !index_right(right_apps, right_req, right_slots, 0u64) {
                                         true -> false,
                                         false -> {
-                                            let ok: bool = all_left_match(left_apps, left_req, right_apps, @right_slots[..], agreement, 0u64);
+                                            let ok: bool8 = all_left_match(left_apps, left_req, right_apps, @right_slots[..], agreement, 0u64);
                                             ok
                                         }
                                     }
@@ -603,7 +603,7 @@ public machine schema_calling_matches_indexed(
         right: @[ServiceCallingApplication],
         slots: @mutable [u64],
         j: u64
-    ) -> bool
+    ) -> bool8
         requires j < right.length {
         transition slots.length == 0u64 {
             true -> false,
@@ -618,7 +618,7 @@ public machine schema_calling_matches_indexed(
             j: u64,
             slot: u64,
             steps: u64
-        ) -> bool
+        ) -> bool8
             requires slots.length > 0u64 && slot < slots.length && steps <= slots.length
             terminates by slots.length - steps {
             transition steps == slots.length {
@@ -646,7 +646,7 @@ public machine schema_calling_matches_indexed(
         right_req: u32,
         slots: @mutable [u64],
         j: u64
-    ) -> bool
+    ) -> bool8
         requires j <= right.length
         terminates by right.length - j {
         transition j == right.length {
@@ -668,7 +668,7 @@ public machine schema_calling_matches_indexed(
         slots: @[u64],
         target: ServiceCallingApplication,
         agreement: u8
-    ) -> bool {
+    ) -> bool8 {
         transition slots.length == 0u64 {
             true -> false,
             false -> {
@@ -684,7 +684,7 @@ public machine schema_calling_matches_indexed(
             agreement: u8,
             slot: u64,
             steps: u64
-        ) -> bool
+        ) -> bool8
             requires slots.length > 0u64 && slot < slots.length && steps <= slots.length
             terminates by slots.length - steps {
             transition steps == slots.length {
@@ -723,7 +723,7 @@ public machine schema_calling_matches_indexed(
         r_slots: @[u64],
         agreement: u8,
         i: u64
-    ) -> bool
+    ) -> bool8
         requires i <= left.length
         terminates by left.length - i {
         transition i < left.length {
@@ -794,7 +794,7 @@ public machine native_requirement_base_length(
 public machine native_requirement_matches_method(
     abi_identity: @[u8],
     method_identity: @[u8]
-) -> bool {
+) -> bool8 {
     match method_identity.length > 0u64 && (method_identity.length == abi_identity.length || method_identity.length == native_requirement_base_length(abi_identity)) {
         false -> false,
         true -> prefix_equal(abi_identity, method_identity, 0u64)
@@ -804,7 +804,7 @@ public machine native_requirement_matches_method(
         abi: @[u8],
         method: @[u8],
         index: u64
-    ) -> bool
+    ) -> bool8
         requires index <= method.length
         terminates by method.length - index {
         transition index < method.length {

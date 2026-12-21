@@ -69,10 +69,10 @@ public data OperationProjectionSet [copy] {
 
 public data RuntimeScalarBinding [copy] {
     place_id: u64;
-    is_signed: bool;
+    is_signed: bool8;
     signed_value: i64;
     unsigned_value: u64;
-    active: bool;
+    active: bool8;
 }
 
 public data RuntimeShapeRow [copy] {
@@ -80,14 +80,14 @@ public data RuntimeShapeRow [copy] {
     prefix: ProjectionPath;
     shape_kind: u8;
     element_length: u64;
-    active: bool;
+    active: bool8;
 }
 
 public data RuntimeActiveCaseRow [copy] {
     root_place: u64;
     prefix: ProjectionPath;
     active_case_id: u64;
-    active: bool;
+    active: bool8;
 }
 
 public data RuntimeProjectionContext [copy] {
@@ -106,14 +106,14 @@ public data IndexSelectionOutcome [copy] {
 
 public data OperandProjectionOutcome [copy] {
     status: u8;
-    was_owned: bool;
+    was_owned: bool8;
     operand: OperationOperand;
-    has_deferred_case_error: bool;
+    has_deferred_case_error: bool8;
 }
 
 public data OperationProjectionOutcome [copy] {
     status: u8;
-    was_owned: bool;
+    was_owned: bool8;
     operation: OperationProjectionSet;
 }
 
@@ -133,7 +133,7 @@ public machine context_bind_unsigned_scalar(
     context: @mutable RuntimeProjectionContext,
     place_id: u64,
     value: u64
-) -> bool {
+) -> bool8 {
     match context.scalar_count >= MAX_SCALAR_BINDINGS {
         true -> false,
         false -> {
@@ -155,7 +155,7 @@ public machine context_bind_signed_scalar(
     context: @mutable RuntimeProjectionContext,
     place_id: u64,
     value: i64
-) -> bool {
+) -> bool8 {
     match context.scalar_count >= MAX_SCALAR_BINDINGS {
         true -> false,
         false -> {
@@ -179,7 +179,7 @@ public machine context_bind_shape(
     prefix: ProjectionPath,
     shape_kind: u8,
     element_length: u64
-) -> bool {
+) -> bool8 {
     match context.shape_count >= MAX_RUNTIME_SHAPES {
         true -> false,
         false -> {
@@ -202,7 +202,7 @@ public machine context_bind_active_case(
     root_place: u64,
     prefix: ProjectionPath,
     active_case_id: u64
-) -> bool {
+) -> bool8 {
     match context.active_case_count >= MAX_ACTIVE_CASES {
         true -> false,
         false -> {
@@ -223,7 +223,7 @@ public machine context_bind_active_case(
 // and activation lifecycle operations have no structural projections to rewrite.
 public machine operation_has_no_structural_projections(
     operation_kind: u8
-) -> bool {
+) -> bool8 {
     operation_kind == OP_KIND_ESTABLISH_PRIMITIVE_LOCAL || operation_kind == OP_KIND_BIND_CONSTANT || operation_kind == OP_KIND_COPY_SCALAR || operation_kind == OP_KIND_UNARY_SCALAR
         || operation_kind == OP_KIND_BINARY_SCALAR || operation_kind == OP_KIND_COMPARE_SCALAR || operation_kind == OP_KIND_CAST_SCALAR || operation_kind == OP_KIND_CALL_MACHINE
         || operation_kind == OP_KIND_MEMORY_FENCE || operation_kind == OP_KIND_RELEASE_ACTIVATION || operation_kind == OP_KIND_ESTABLISH_ACTIVATION
@@ -232,14 +232,14 @@ public machine operation_has_no_structural_projections(
 
 public machine shape_kind_supports_runtime_index(
     shape_kind: u8
-) -> bool {
+) -> bool8 {
     shape_kind == SHAPE_FIXED_ARRAY_LITERAL || shape_kind == SHAPE_BYTE_SEQUENCE_BOUNDED_VIEW || shape_kind == SHAPE_ELEMENT_VIEW || shape_kind == SHAPE_BYTE_SEQUENCE_BORROWED_VIEW
         || shape_kind == SHAPE_BYTE_SEQUENCE_BOUNDED_OWNED
 }
 
 public data SliceOperationProjectionOutcome [copy] {
     status: u8;
-    was_owned: bool;
+    was_owned: bool8;
     operand_count: u64;
 }
 
@@ -248,7 +248,7 @@ machine projection_paths_equal_slice_loop(
     right_segments: @[PathSegment],
     segment_count: u64,
     segment_index: u64
-) -> bool
+) -> bool8
     requires segment_count <= left_segments.length
     requires segment_count <= right_segments.length
     requires segment_index <= segment_count
@@ -271,7 +271,7 @@ public machine projection_paths_equal_slices(
     left_count: u64,
     right_segments: @[PathSegment],
     right_count: u64
-) -> bool
+) -> bool8
     requires left_count <= left_segments.length
     requires right_count <= right_segments.length {
     left_count == right_count && projection_paths_equal_slice_loop(left_segments, right_segments, left_count, 0u64)
@@ -280,7 +280,7 @@ public machine projection_paths_equal_slices(
 public machine projection_paths_equal(
     left_path: @ProjectionPath,
     right_path: @ProjectionPath
-) -> bool {
+) -> bool8 {
     let clamped_left: u64 = match left_path.segment_count <= MAX_PROJECTION_SEGMENTS {
         true -> left_path.segment_count,
         false -> MAX_PROJECTION_SEGMENTS
@@ -477,7 +477,7 @@ machine active_case_matches_slices(
     root_place: u64,
     prefix: @ProjectionPath,
     expected_case_id: u64
-) -> bool
+) -> bool8
     requires active_case_count <= active_cases.length {
     let row_slot: u64 = find_active_case_row_slice_loop(active_cases, active_case_count, root_place, prefix, 0u64);
     match row_slot == active_case_count {
@@ -497,8 +497,8 @@ machine select_operand_segments_slice_loop(
     declared_prefix: ProjectionPath,
     selected_prefix: ProjectionPath,
     segment_index: u64,
-    indexed_root: bool,
-    deferred_case_error: bool
+    indexed_root: bool8,
+    deferred_case_error: bool8
 ) -> OperandProjectionOutcome
     requires scalar_count <= scalars.length
     requires shape_count <= shapes.length
@@ -562,7 +562,7 @@ machine select_operand_segments_slice_loop(
                     }
                 },
                 false -> {
-                    let next_deferred_case_error: bool = match segment.kind == SEGMENT_CASE {
+                    let next_deferred_case_error: bool8 = match segment.kind == SEGMENT_CASE {
                         false -> deferred_case_error,
                         true ->
                             match indexed_root {
@@ -695,8 +695,8 @@ machine select_operation_operands_slice_loop(
     out_operands: @mutable [OperationOperand],
     operand_count: u64,
     operand_index: u64,
-    any_owned: bool,
-    any_case_error: bool
+    any_owned: bool8,
+    any_case_error: bool8
 ) -> SliceOperationProjectionOutcome
     requires scalar_count <= scalars.length
     requires shape_count <= shapes.length

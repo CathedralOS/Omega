@@ -15,7 +15,7 @@ public trait PsiProofAdmissionTests {
 }
 
 machine require_true(
-    ok: bool
+    ok: bool8
 )
     crashes? Trap
     ensures ok {
@@ -538,7 +538,7 @@ data ProofScratch {
     local: [u32; 32];
     scopes: [u32; 33];
     memo: [|pt|::ProofMemo; 40];
-    uses_local: [bool; 129];
+    uses_local: [bool8; 129];
     pending: [|pt|::PendingAction; 128];
     pairs: [|pt|::PropositionPair; 64];
 }
@@ -2075,7 +2075,7 @@ public machine test_unbounded_into_deciders_beyond_64_nodes()
         literal_val: 0u64
     };
     let add_cmps: [|kdr|::AdditiveCmp; 1] = [|kdr|::AdditiveCmp { rel: |kdr|::REL_EQ, left: 71u8, right: 0u8, state_bit: 4u16 }];
-    mutable add_vals: [bool; 72];
+    mutable add_vals: [bool8; 72];
 
     require_true(|kdr|::decide_additive_dfa(8u16, false, 1u8, 3u8, @add_terms[..], @add_cmps[..], 0u16, 4u16) == |kdr|::KERNEL_DECIDE_LIMIT);
     require_true(|kdr|::decide_additive_dfa_into(8u16, false, 1u8, 3u8, @add_terms[..], @add_cmps[..], 0u16, 4u16, @mutable add_vals[0u64..71u64]) == |kdr|::KERNEL_DECIDE_LIMIT);
@@ -2337,7 +2337,7 @@ public machine test_proposition_depth_and_scoped_traversal()
     mutable local_assumptions: [u32; 48];
     mutable scope_stack: [u32; 48];
     mutable memo: [|pt|::ProofMemo; 96];
-    mutable uses_local_stack: [bool; 192];
+    mutable uses_local_stack: [bool8; 192];
     mutable pending: [|pt|::PendingAction; 256];
     dirty_memo(@mutable memo[..], 0u64);
     dirty_u32s(@mutable scope_stack[..], 777u32, 0u64);
@@ -2607,7 +2607,7 @@ public machine test_proposition_depth_and_scoped_traversal()
     }
 
     machine dirty_bools(
-        buf: @mutable [bool],
+        buf: @mutable [bool8],
         i: u64
     )
         requires i <= buf.length

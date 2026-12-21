@@ -30,7 +30,7 @@ public machine with_reconcile_bufs<const Test: TestFn>()
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition cond {
@@ -414,7 +414,7 @@ public machine test_bfs_shortest_explanation_paths(
     );
     require_true(res.status == |rec|::RECONCILE_OK && res.package_count == 6u64 && res.edge_count == 6u64);
 
-    let ok_tree: bool = |rec|::build_dependency_request_paths(@bufs.nodes[..], 6u64, @bufs.out_edges[0u64..6u64], 1u32, false, 0u32, @mutable bufs.preds);
+    let ok_tree: bool8 = |rec|::build_dependency_request_paths(@bufs.nodes[..], 6u64, @bufs.out_edges[0u64..6u64], 1u32, false, 0u32, @mutable bufs.preds);
     require_true(ok_tree);
 
     // Root to root -> 0 steps
@@ -469,7 +469,7 @@ public machine test_bfs_shortest_explanation_paths(
     require_true(!p_miss.found);
 
     // Early stop at target(4): target(4) is found, deep(6) is not yet expanded!
-    let ok_stop: bool = |rec|::build_dependency_request_paths(@bufs.nodes[..], 6u64, @bufs.out_edges[0u64..6u64], 1u32, true, 4u32, @mutable bufs.preds);
+    let ok_stop: bool8 = |rec|::build_dependency_request_paths(@bufs.nodes[..], 6u64, @bufs.out_edges[0u64..6u64], 1u32, true, 4u32, @mutable bufs.preds);
     require_true(ok_stop);
     let p_stop4: |rec|::PathExtractResult = |rec|::extract_dependency_path(
         @bufs.nodes[..],
@@ -745,7 +745,7 @@ machine fill_large_dag_loop(
     transition idx >= pkg_count {
         true -> {},
         false -> {
-            let has_out: bool = idx < pkg_count - 1u64;
+            let has_out: bool8 = idx < pkg_count - 1u64;
             let e_len: u64 = match has_out {
                 true -> 1u64,
                 false -> 0u64
@@ -1261,7 +1261,7 @@ public machine test_reconcile_unbounded_slices(
             false -> {},
             true -> {
                 let key: u32 = (package_index + 1u64) as u32;
-                let has_next: bool = package_index < 2099u64;
+                let has_next: bool8 = package_index < 2099u64;
                 custodies[package_index] = |rec|::PackageCustodyInput {
                     key_id: key,
                     package_name_id: key,

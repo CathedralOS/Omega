@@ -3,25 +3,25 @@
 // Mirrors: `source-rust/subsystems/compiler/psi/artifact/callable-encoding/src/reach.rs`
 
 public data ReadU32Result [copy] {
-    ok: bool;
+    ok: bool8;
     value: u32;
     next_offset: u64;
 }
 
 public data ReadU64Result [copy] {
-    ok: bool;
+    ok: bool8;
     value: u64;
     next_offset: u64;
 }
 
 public data KindsDecodeResult [copy] {
-    ok: bool;
+    ok: bool8;
     count: u64;
     next_offset: u64;
 }
 
 public data CallSite [copy] {
-    ok: bool;
+    ok: bool8;
     // 0 = Operation, 1 = Edge
     tag: u8;
     id: u64;
@@ -29,7 +29,7 @@ public data CallSite [copy] {
 }
 
 public data ReachArgument [copy] {
-    ok: bool;
+    ok: bool8;
     // 0=Type, 1=Const, 2=Proposition, 3=Machine, 4=Conformance
     tag: u8;
     identity: u32;
@@ -38,14 +38,14 @@ public data ReachArgument [copy] {
 }
 
 public data DependencyDecodeResult [copy] {
-    ok: bool;
-    concrete: bool;
+    ok: bool8;
+    concrete: bool8;
     param_count: u64;
     next_offset: u64;
 }
 
 public data WriteFrameMapping [copy] {
-    ok: bool;
+    ok: bool8;
     // 0 = Invoked, 1 = Formal
     kind: u8;
     binder: u32;
@@ -106,7 +106,7 @@ machine validate_kinds_step(
     src_start: u64,
     count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires src_start <= bytes.length
     requires count <= bytes.length - src_start
     requires idx <= count
@@ -127,7 +127,7 @@ machine copy_kinds_step(
     count: u64,
     idx: u64,
     out: @mutable [u8]
-) -> bool
+) -> bool8
     requires src_start <= bytes.length
     requires count <= bytes.length - src_start
     requires count <= out.length
@@ -358,7 +358,7 @@ public machine decode_contract_dependency(
                         next_offset: offset
                     },
                 false -> {
-                    let concrete: bool = flag_byte == 1u8;
+                    let concrete: bool8 = flag_byte == 1u8;
                     let cnt: ReadU32Result = read_u32_le(bytes, offset + 1u64);
                     match cnt.ok {
                         false -> DependencyDecodeResult {

@@ -23,8 +23,8 @@ public data PathStepSpec [copy] {
     element_index: u64;
     source_array_len: u64;
     dest_array_len: u64;
-    identity_absent: bool;
-    is_erased: bool;
+    identity_absent: bool8;
+    is_erased: bool8;
 }
 
 public data RehomeResult [copy] {
@@ -34,7 +34,7 @@ public data RehomeResult [copy] {
 }
 
 machine pick_u64(
-    cond: bool,
+    cond: bool8,
     a: u64,
     b: u64
 ) -> u64 {
@@ -64,7 +64,7 @@ machine set_u64_8(
 public machine check_nominal_owner(
     source_owner: u64,
     dest_owner: u64
-) -> bool {
+) -> bool8 {
     source_owner == dest_owner
 }
 
@@ -83,7 +83,7 @@ machine rehome_loop(
     steps: [PathStepSpec; 8],
     idx: u64,
     count: u64,
-    in_case: bool,
+    in_case: bool8,
     mapped: [u64; 8]
 ) -> RehomeResult
     requires idx <= MAX_PATH_SEGS
@@ -120,7 +120,7 @@ machine step_segment(
     steps: [PathStepSpec; 8],
     idx: u64,
     count: u64,
-    in_case: bool,
+    in_case: bool8,
     mapped: [u64; 8],
     s: PathStepSpec
 ) -> RehomeResult
@@ -175,7 +175,7 @@ machine rehome_slice_loop(
     steps: @[PathStepSpec],
     step_index: u64,
     step_count: u64,
-    in_case: bool,
+    in_case: bool8,
     out_mapped_ids: @mutable [u64]
 ) -> RehomeSliceOutcome
     requires step_count <= steps.length
@@ -243,7 +243,7 @@ machine preflight_rehome_slice_loop(
     steps: @[PathStepSpec],
     step_index: u64,
     step_count: u64,
-    in_case: bool
+    in_case: bool8
 ) -> u64
     requires step_count <= steps.length
     requires step_index <= step_count

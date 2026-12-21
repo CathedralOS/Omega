@@ -22,30 +22,30 @@ public const CAS_UNKNOWN: u64 = 3u64;
 public data StoredFillSpec [copy] {
     kind: u64;
     fill: u64;
-    pending_provider: bool;
+    pending_provider: bool8;
     alt_count: u64;
-    first_is_zero: bool;
+    first_is_zero: bool8;
 }
 
 public data AltRow [copy] {
-    is_zero: bool;
+    is_zero: bool8;
     val: u64;
-    compatible_with_path: bool;
+    compatible_with_path: bool8;
 }
 
 public data ScalarReadRes [copy] {
-    has_scalar: bool;
+    has_scalar: bool8;
     val: u64;
 }
 
 public data UnderRes [copy] {
-    became_unknown: bool;
+    became_unknown: bool8;
     kept_count: u64;
 }
 
 machine is_zero_or_pending_fill(
     f: u64
-) -> bool {
+) -> bool8 {
     f == FILL_ZERO || f == FILL_PENDING_PROVIDER || f == FILL_PENDING_OR_ZERO
 }
 
@@ -83,17 +83,17 @@ public machine stored_fill(
 /// 1:1 port of `Stored::includes_pending_provider`.
 public machine stored_includes_pending_provider(
     spec: StoredFillSpec
-) -> bool {
+) -> bool8 {
     (spec.kind == STORED_UNIFORM && (spec.fill == FILL_PENDING_PROVIDER || spec.fill == FILL_PENDING_OR_ZERO)) || (spec.kind == STORED_ALTERNATIVES
         && spec.pending_provider)
 }
 
 /// 1:1 port of case admission check in `Stored::join_with`.
 public machine case_key_admitted(
-    is_case_key: bool,
+    is_case_key: bool8,
     key_case_tag: u64,
     tags: @[u64]
-) -> bool {
+) -> bool8 {
     transition (!is_case_key || tags.length == 0u64) {
         true -> true,
         false -> contains_tag_loop(tags, 0u64, key_case_tag)
@@ -104,7 +104,7 @@ machine contains_tag_loop(
     tags: @[u64],
     idx: u64,
     target: u64
-) -> bool
+) -> bool8
     requires idx <= tags.length
     terminates by tags.length - idx {
     transition (idx < tags.length) {
@@ -131,7 +131,7 @@ machine all_alts_equal_loop(
     alts: @[AltRow],
     idx: u64,
     expected: u64
-) -> bool
+) -> bool8
     requires idx <= alts.length
     terminates by alts.length - idx {
     transition (idx < alts.length) {
@@ -151,7 +151,7 @@ public machine stored_scalar_uniform(
     kind: u64,
     fill: u64,
     scalar_val: u64,
-    pending_provider: bool,
+    pending_provider: bool8,
     alts: @[AltRow]
 ) -> ScalarReadRes {
     transition (kind == STORED_UNIFORM && fill == FILL_ZERO) {
@@ -198,8 +198,8 @@ machine count_compatible_alts(
 
 /// 1:1 port of `Stored::under` alternative filtering.
 public machine stored_under_filter(
-    path_unrestricted: bool,
-    pending_provider: bool,
+    path_unrestricted: bool8,
+    pending_provider: bool8,
     alts: @[AltRow]
 ) -> UnderRes {
     transition (path_unrestricted) {
@@ -216,13 +216,13 @@ public machine stored_under_filter(
 
 /// 1:1 port of `Stored::after_observation` for `CellUpdate::CompareExchange`.
 public machine cas_observation_effect(
-    has_observed: bool,
-    observed_is_lit: bool,
+    has_observed: bool8,
+    observed_is_lit: bool8,
     observed_val: u64,
-    has_expected: bool,
-    expected_is_lit: bool,
+    has_expected: bool8,
+    expected_is_lit: bool8,
     expected_val: u64,
-    has_replacement: bool,
+    has_replacement: bool8,
     replacement_val: u64
 ) -> u64 {
     transition (!has_expected) {

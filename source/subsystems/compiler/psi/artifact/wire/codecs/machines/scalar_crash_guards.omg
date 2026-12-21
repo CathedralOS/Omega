@@ -74,7 +74,7 @@ public machine predecessor(
         _ -> {
             let index: u64 = body.first_block + count - 1;
             let row: |scalar|::ScalarBlock = table.rows[index];
-            let incoming: bool = match row.exit {
+            let incoming: bool8 = match row.exit {
                 |scalar|::ScalarExit::StructuralCase { dispatch } -> |cases|::has_target(@table.cases, dispatch, target),
                 |scalar|::ScalarExit::Jump { successor } -> successor.target == target,
                 |scalar|::ScalarExit::Conditional { when_true, when_false,.. } -> when_true.target == target || when_false.target == target,
@@ -196,7 +196,7 @@ public machine route_permits(
     ops: @[|scalar|::ScalarOperation],
     target: u64,
     cause: u8
-) -> bool {
+) -> bool8 {
     let route: |crash_routes|::RoutePredicate = match cause == 1 {
         true -> body.routes.trap,
         false -> body.routes.abort
@@ -216,7 +216,7 @@ public machine route_permits(
                 fact.value == 0 || index >= ops.length -> false,
                 _ -> {
                     let test: |scalar|::ScalarOperation = ops[index];
-                    let left: bool = observes(ops, index, test.left, route.subject);
+                    let left: bool8 = observes(ops, index, test.left, route.subject);
                     let other: u64 = match left {
                         true -> test.right,
                         false -> test.left
@@ -236,7 +236,7 @@ public machine route_permits(
         end: u64,
         value: u64,
         term: |conditions|::Term
-    ) -> bool {
+    ) -> bool8 {
         transition term {
             |conditions|::Term::Value { id } -> id == value,
             |conditions|::Term::Indexed { place, first, count, id, width } -> {
@@ -259,7 +259,7 @@ public machine route_permits(
 public machine declared_crash(
     mask: u8,
     cause: u8
-) -> bool {
+) -> bool8 {
     (cause == 1 && (mask & |scalar|::CRASH_MASK_TRAP) != 0) || (cause == 2 && (mask & |scalar|::CRASH_MASK_ABORT) != 0)
 }
 
@@ -274,7 +274,7 @@ public machine proves_dispatch_arrival(
     body: @|scalar|::ScalarBodyResult,
     ops: @[|scalar|::ScalarOperation],
     arguments: @[u64]
-) -> bool {
+) -> bool8 {
     transition {
         owner == 0 || owner > spans.length || !body.ok || body.cyclic || body.tail_count != 0 || body.operation_count > ops.length -> false,
         !simple_frame(body) -> false,
@@ -336,7 +336,7 @@ public machine proves_dispatch_arrival(
         offset: u64,
         previous: u64,
         left: u64
-    ) -> bool
+    ) -> bool8
         terminates by left {
         mutable pos: |cursor|::Cursor = |cursor|::Cursor { offset: offset };
         let machine_id: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, @mutable pos);
@@ -359,7 +359,7 @@ public machine proves_dispatch_arrival(
         arguments: @[u64],
         prior: u64,
         header: u64
-    ) -> bool {
+    ) -> bool8 {
         let source: u64 = unique_predecessor(table, body, header);
         let slot: u64 = |scalar|::block_index(table, body, header, body.block_count);
         transition {
@@ -401,7 +401,7 @@ public machine proves_dispatch_arrival(
         source: u64,
         edge: u64,
         prior: u64
-    ) -> bool {
+    ) -> bool8 {
         let id: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, pos);
         let obligation: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, pos);
         // Joins without predicates still consume arrival IDs.
@@ -491,7 +491,7 @@ public machine proves_dispatch_arrival(
         count: u64,
         first: u64,
         second: u64
-    ) -> bool {
+    ) -> bool8 {
         let a: u64 = producer(ops, count, first);
         let b: u64 = producer(ops, count, second);
         a < ops.length && b < ops.length && ops[a].kind == |scalar|::BOOLEAN_CONSTANT && ops[b].kind == |scalar|::BOOLEAN_CONSTANT && |scalar|::is_boolean(ops[a].result.scalar_type)
@@ -508,7 +508,7 @@ machine guard_from_transfers(
     arguments: @[u64],
     row: |scalar|::ScalarBlock,
     guard: |scalar|::BooleanGuard
-) -> bool {
+) -> bool8 {
     let slot: u64 = row.first_param;
     row.id != body.entry_block && row.param_count == 1 && slot < table.param_count && slot < table.params.length && table.params[slot].id == guard.value
         && |scalar|::is_boolean(table.params[slot].scalar_type) && incoming(table, body, arguments, row.id, guard.expected, body.block_count, false)
@@ -518,10 +518,10 @@ machine guard_from_transfers(
         body: @|scalar|::ScalarBodyResult,
         args: @[u64],
         target: u64,
-        expected: bool,
+        expected: bool8,
         remaining: u64,
-        found: bool
-    ) -> bool
+        found: bool8
+    ) -> bool8
         terminates by remaining {
         transition {
             remaining == 0 -> found,
@@ -568,7 +568,7 @@ public machine valid_guards(
     at: u64,
     arguments: @[u64],
     guards: |scalar|::CrashGuards
-) -> bool
+) -> bool8
     requires block_slot < |scalar|::MAX_BLOCKS {
     let row: |scalar|::ScalarBlock = table.rows[block_slot];
     mutable pos: |cursor|::Cursor = |cursor|::Cursor { offset: guards.offset };
@@ -594,7 +594,7 @@ public machine valid_guards(
         ops: @[|scalar|::ScalarOperation],
         at: u64,
         remaining: u64
-    ) -> bool
+    ) -> bool8
         requires block_slot < |scalar|::MAX_BLOCKS
         terminates by remaining {
         transition remaining == 0 {
@@ -619,6 +619,6 @@ public machine valid_guards(
 
 public machine simple_frame(
     body: @|scalar|::ScalarBodyResult
-) -> bool {
+) -> bool8 {
     !body.has_guarded_call && |crash_routes|::unconditional(body.routes) && body.has_empty_write_frame && !body.has_trapping_integer
 }

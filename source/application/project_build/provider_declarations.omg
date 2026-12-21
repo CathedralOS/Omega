@@ -21,7 +21,7 @@ public machine bind(
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     typed: @|types|::TypedSyntaxSideTable,
     program: @mutable |ir|::LoweredProgram
-) -> bool {
+) -> bool8 {
     let policy: @|providers|::Targeted = @planning.providers;
     let count: u64 = policy.requests.count;
     transition {
@@ -55,7 +55,7 @@ machine collect(
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     choices: @mutable |declarations|::Choices,
     index: u64
-) -> bool
+) -> bool8
     requires index <= policy.requests.count
     terminates by policy.requests.count - index {
     transition {
@@ -78,7 +78,7 @@ machine bind_choices(
     typed: @|types|::TypedSyntaxSideTable,
     program: @mutable |ir|::LoweredProgram,
     index: u64
-) -> bool
+) -> bool8
     requires index <= rows.length
     terminates by rows.length - index {
     transition {

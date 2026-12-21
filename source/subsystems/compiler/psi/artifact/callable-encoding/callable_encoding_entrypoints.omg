@@ -14,14 +14,14 @@ use result_and_proof_evidence.omg as rpe;
 public machine catalog_bounded_count_valid(
     bytes: @[u8],
     min_elem_bytes: u64
-) -> bool {
+) -> bool8 {
     let result: |cat|::ReadU32 = |cat|::read_bounded_count(bytes, 0u64, min_elem_bytes);
     result.code == |cat|::OK
 }
 
 public machine evidence_lane_kind_roundtrip_ok(
     lane_kind: u8
-) -> bool {
+) -> bool8 {
     mutable buffer: [u8; 4];
     let write_cursor: |sig|::WireCursor = |ev|::encode_lane_kind(@mutable buffer[..], 0u64, lane_kind);
     match write_cursor.code == |sig|::OK {
@@ -35,7 +35,7 @@ public machine evidence_lane_kind_roundtrip_ok(
 
 public machine reach_call_site_decode_ok(
     bytes: @[u8]
-) -> bool {
+) -> bool8 {
     let decoded: |reach|::CallSite = |reach|::decode_call_site(bytes, 0u64);
     decoded.ok
 }
@@ -52,14 +52,14 @@ public machine callable_encode_static_dispatch(
 // Wires direct module `machine_declarations`.
 public machine callable_is_zero_digest(
     d: @[u8; 32]
-) -> bool {
+) -> bool8 {
     |md|::is_zero_digest(d)
 }
 
 // Wires direct module `result_and_proof_evidence`.
 public machine callable_is_valid_primitive_judgment_tag(
     tag: u8
-) -> bool {
+) -> bool8 {
     |rpe|::is_valid_primitive_judgment_tag(tag)
 }
 

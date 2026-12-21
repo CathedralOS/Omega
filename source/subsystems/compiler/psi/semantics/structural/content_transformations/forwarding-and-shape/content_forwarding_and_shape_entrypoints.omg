@@ -6,7 +6,7 @@ use content_shape_and_memberships.omg as shape;
 
 public machine content_forwarding_operation_allowed(
     op: |forwarding|::ForwardingOp
-) -> bool {
+) -> bool8 {
     |forwarding|::operation_allowed_in_forwarding(op)
 }
 
@@ -18,12 +18,12 @@ public machine content_forwarding_projection_subjects(
 
 public machine content_shape_roster_is_strictly_canonical(
     keys: @[u64]
-) -> bool {
+) -> bool8 {
     |shape|::roster_is_strictly_canonical(keys)
 }
 
 public machine content_shape_claim_term_is_valid(
     bindings: @[|shape|::ClaimBindingRow]
-) -> bool {
+) -> bool8 {
     |shape|::claim_term_is_valid(bindings)
 }

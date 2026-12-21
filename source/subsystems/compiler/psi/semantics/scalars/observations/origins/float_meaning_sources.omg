@@ -49,7 +49,7 @@ public data BlockHeaderDecl [copy] {
 
 public data OperationDecl [copy] {
     op_id: u64;
-    has_scalar_result: bool;
+    has_scalar_result: bool8;
     result_id: u64;
     float_format: u8;
     custody: u8;
@@ -68,7 +68,7 @@ public data FloatSourceEntry [copy] {
 public data BuildSourcesResult [copy] {
     error: u8;
     count: u64;
-    sorted_fast_path: bool;
+    sorted_fast_path: bool8;
 }
 
 public data ScalarTermSpec [copy] {
@@ -99,7 +99,7 @@ public machine empty_source(
 public machine sources_equal(
     left: FloatSourceEntry,
     right: FloatSourceEntry
-) -> bool {
+) -> bool8 {
     left.kind == right.kind && left.owner_id == right.owner_id && left.block_or_op_id == right.block_or_op_id && left.target_id == right.target_id
         && left.format == right.format && left.literal_bits == right.literal_bits
 }
@@ -109,7 +109,7 @@ machine params_equal_loop(
     block_params: @[ValueParamDecl],
     start: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= machine_params.length
     requires start <= block_params.length
     requires machine_params.length <= block_params.length - start
@@ -132,7 +132,7 @@ machine is_entry_header(
     block: BlockHeaderDecl,
     machine_params: @[ValueParamDecl],
     block_params: @[ValueParamDecl]
-) -> bool {
+) -> bool8 {
     transition (block.block_id != entry_block_id || block.param_len != machine_params.length) {
         true -> false,
         false -> {
@@ -286,7 +286,7 @@ machine collect_block_ops(
 
 machine collect_block_params_if_needed(
     owner_id: u64,
-    entry_hdr: bool,
+    entry_hdr: bool8,
     blk: BlockHeaderDecl,
     block_params: @[ValueParamDecl],
     out: @mutable [FloatSourceEntry],
@@ -326,7 +326,7 @@ machine collect_blocks_loop(
         true -> BuildSourcesResult { error: ERR_OK, count: count, sorted_fast_path: false },
         false -> {
             let blk: BlockHeaderDecl = blocks[idx];
-            let entry_hdr: bool = is_entry_header(entry_block_id, blk, machine_params, block_params);
+            let entry_hdr: bool8 = is_entry_header(entry_block_id, blk, machine_params, block_params);
             let after_params: BuildSourcesResult = collect_block_params_if_needed(owner_id, entry_hdr, blk, block_params, out, count);
             transition (after_params.error != ERR_OK) {
                 true -> after_params,
@@ -363,7 +363,7 @@ machine is_strictly_sorted_loop(
     entries: @[FloatSourceEntry],
     count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires count <= entries.length
     requires idx <= count
     terminates by count - idx {
@@ -468,7 +468,7 @@ machine has_duplicate_loop(
     entries: @[FloatSourceEntry],
     count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires count <= entries.length
     requires idx <= count
     terminates by count - idx {

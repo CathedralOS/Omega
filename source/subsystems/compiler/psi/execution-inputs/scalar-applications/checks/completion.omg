@@ -32,26 +32,26 @@ public const COMP_ERR_CAPACITY: u8 = 17u8;
 public data CatalogConditionRef [copy] {
     subject_kind: u8;
     application_idx: u64;
-    present: bool;
+    present: bool8;
 }
 
 public data ScalarClosure [copy] {
     artifact_hash: u64;
     custody_hash: u64;
     kind: u8;
-    primary_has_target: bool;
+    primary_has_target: bool8;
     primary_target_hash: u64;
     scope_count: u64;
     range_count: u64;
     predicate_count: u64;
     completion_count: u64;
-    has_primary_result: bool;
+    has_primary_result: bool8;
     supplemental_count: u64;
 }
 
 public data FinishClosureResult [copy] {
     status: u8;
-    product_formation: bool;
+    product_formation: bool8;
     supplemental_count: u64;
 }
 
@@ -76,18 +76,18 @@ public machine init_closure(
     artifact_hash: u64,
     custody_hash: u64,
     kind: u8,
-    primary_has_target: bool,
+    primary_has_target: bool8,
     primary_target_hash: u64,
     range_count: u64,
     predicate_count: u64,
     completion_count: u64,
     out_header: @mutable ScalarClosure,
-    scope_has_target: @mutable [bool],
+    scope_has_target: @mutable [bool8],
     scope_target_hash: @mutable [u64],
-    scope_done: @mutable [bool],
-    ranges_done: @mutable [bool],
-    predicates_done: @mutable [bool],
-    completions_done: @mutable [bool]
+    scope_done: @mutable [bool8],
+    ranges_done: @mutable [bool8],
+    predicates_done: @mutable [bool8],
+    completions_done: @mutable [bool8]
 ) -> u8 {
     match scope_has_target.length == 0u64 || scope_target_hash.length == 0u64 || scope_done.length == 0u64 || range_count > ranges_done.length
             || predicate_count > predicates_done.length || completion_count > completions_done.length {
@@ -115,7 +115,7 @@ public machine init_closure(
     }
 
     machine clear_flags(
-        flags: @mutable [bool],
+        flags: @mutable [bool8],
         flag_count: u64,
         flag_index: u64
     )
@@ -134,9 +134,9 @@ public machine init_closure(
 // Mirrors `ScalarApplicationClosure::with_deployment_scopes` over caller-owned scope slices.
 public machine add_deployment_scopes(
     header: @mutable ScalarClosure,
-    scope_has_target: @mutable [bool],
+    scope_has_target: @mutable [bool8],
     scope_target_hash: @mutable [u64],
-    scope_done: @mutable [bool],
+    scope_done: @mutable [bool8],
     extra_target_hashes: @[u64]
 ) -> u8 {
     let scope_cap: u64 = min_scope_cap(scope_has_target.length, scope_target_hash.length, scope_done.length);
@@ -160,12 +160,12 @@ public machine add_deployment_scopes(
     }
 
     machine has_scope(
-        scope_has_target: @[bool],
+        scope_has_target: @[bool8],
         scope_target_hash: @[u64],
         scope_count: u64,
         target_hash: u64,
         scope_index: u64
-    ) -> bool
+    ) -> bool8
         requires scope_count <= scope_has_target.length && scope_count <= scope_target_hash.length && scope_index <= scope_count
         terminates by scope_count - scope_index {
         transition scope_index < scope_count {
@@ -180,9 +180,9 @@ public machine add_deployment_scopes(
 
     machine append_scopes(
         header: @mutable ScalarClosure,
-        scope_has_target: @mutable [bool],
+        scope_has_target: @mutable [bool8],
         scope_target_hash: @mutable [u64],
-        scope_done: @mutable [bool],
+        scope_done: @mutable [bool8],
         extras: @[u64],
         extra_index: u64
     ) -> u8
@@ -219,7 +219,7 @@ public machine add_deployment_scopes(
 public machine closure_kind_matches_scope(
     closure_kind: u8,
     condition_scope: u8
-) -> bool {
+) -> bool8 {
     (closure_kind == CLOSURE_KIND_SOURCE && condition_scope == |cond|::SCOPE_SOURCE) || (closure_kind == CLOSURE_KIND_DEPLOYMENT && condition_scope == |cond|::SCOPE_SOURCE_ROOTS)
         || (closure_kind == CLOSURE_KIND_INVOCATION && condition_scope == |cond|::SCOPE_INVOCATION) || (closure_kind == CLOSURE_KIND_ABI_STORAGE
         && condition_scope == |cond|::SCOPE_ABI_STORAGE)
@@ -231,12 +231,12 @@ public machine closure_kind_matches_scope(
 // and records discharged condition flags.
 public machine close_closure_scope(
     header: @mutable ScalarClosure,
-    scope_has_target: @[bool],
+    scope_has_target: @[bool8],
     scope_target_hash: @[u64],
-    scope_done: @mutable [bool],
-    ranges_done: @mutable [bool],
-    predicates_done: @mutable [bool],
-    completions_done: @mutable [bool],
+    scope_done: @mutable [bool8],
+    ranges_done: @mutable [bool8],
+    predicates_done: @mutable [bool8],
+    completions_done: @mutable [bool8],
     obs_header: @|obs|::ScalarObservations,
     obs_apps: @[|sa|::ApplicationObservations],
     catalog_completions: @[CatalogConditionRef],
@@ -317,7 +317,7 @@ public machine close_closure_scope(
                                                                             mark_flags(completions_done, selected_completions_sorted, 0u64);
                                                                             mark_flags(ranges_done, selected_ranges_sorted, 0u64);
                                                                             mark_flags(predicates_done, selected_predicates_sorted, 0u64);
-                                                                            let is_primary: bool = obs_header.has_target == header.primary_has_target
+                                                                            let is_primary: bool8 = obs_header.has_target == header.primary_has_target
                                                                                 && (!obs_header.has_target || obs_header.target_hash == header.primary_target_hash);
                                                                             match is_primary {
                                                                                 true -> {
@@ -352,10 +352,10 @@ public machine close_closure_scope(
     }
 
     machine find_scope(
-        scope_has_target: @[bool],
+        scope_has_target: @[bool8],
         scope_target_hash: @[u64],
         scope_count: u64,
-        has_target: bool,
+        has_target: bool8,
         target_hash: u64,
         scope_index: u64
     ) -> u64
@@ -375,7 +375,7 @@ public machine close_closure_scope(
         obs_header: @|obs|::ScalarObservations,
         obs_apps: @[|sa|::ApplicationObservations],
         app_idx: u64
-    ) -> bool {
+    ) -> bool8 {
         app_idx < obs_header.app_count && app_idx < obs_apps.length && obs_apps[app_idx].has_value
     }
 
@@ -424,7 +424,7 @@ public machine close_closure_scope(
     }
 
     machine mark_flags(
-        flags: @mutable [bool],
+        flags: @mutable [bool8],
         selected: @[u64],
         selection_index: u64
     )
@@ -449,10 +449,10 @@ public machine close_closure_scope(
 // Mirrors `ScalarApplicationClosure::finish` over caller-owned slices.
 public machine finish_closure(
     header: @ScalarClosure,
-    scope_done: @[bool],
-    ranges_done: @[bool],
-    predicates_done: @[bool],
-    completions_done: @[bool],
+    scope_done: @[bool8],
+    ranges_done: @[bool8],
+    predicates_done: @[bool8],
+    completions_done: @[bool8],
     catalog_completions: @[CatalogConditionRef],
     catalog_ranges: @[CatalogConditionRef],
     catalog_predicates: @[CatalogConditionRef]
@@ -471,10 +471,10 @@ public machine finish_closure(
                         supplemental_count: 0u64
                     },
                 _ -> {
-                    let is_source: bool = header.kind == CLOSURE_KIND_SOURCE;
-                    let ok_c: bool = check_retained(catalog_completions, completions_done, is_source, 0u64);
-                    let ok_r: bool = check_retained(catalog_ranges, ranges_done, is_source, 0u64);
-                    let ok_p: bool = match is_source {
+                    let is_source: bool8 = header.kind == CLOSURE_KIND_SOURCE;
+                    let ok_c: bool8 = check_retained(catalog_completions, completions_done, is_source, 0u64);
+                    let ok_r: bool8 = check_retained(catalog_ranges, ranges_done, is_source, 0u64);
+                    let ok_p: bool8 = match is_source {
                         true -> check_retained(catalog_predicates, predicates_done, true, 0u64),
                         _ -> true
                     };
@@ -504,10 +504,10 @@ public machine finish_closure(
     }
 
     machine all_scopes_done(
-        scope_done: @[bool],
+        scope_done: @[bool8],
         scope_count: u64,
         scope_index: u64
-    ) -> bool
+    ) -> bool8
         requires scope_count <= scope_done.length && scope_index <= scope_count
         terminates by scope_count - scope_index {
         transition scope_index < scope_count {
@@ -522,10 +522,10 @@ public machine finish_closure(
 
     machine check_retained(
         catalog: @[CatalogConditionRef],
-        done_flags: @[bool],
-        is_source: bool,
+        done_flags: @[bool8],
+        is_source: bool8,
         catalog_index: u64
-    ) -> bool
+    ) -> bool8
         requires catalog_index <= catalog.length
         terminates by catalog.length - catalog_index {
         transition catalog_index < catalog.length {
@@ -547,13 +547,13 @@ public machine finish_closure(
 
 // Mirrors `AdmittedScalarApplications::restore_scope` admission preconditions over caller-owned slices.
 public machine can_restore_completed_scope(
-    product_formation: bool,
+    product_formation: bool8,
     admitted_custody_hash: u64,
     admitted_inputs_hash: u64,
     obs_header: @|obs|::ScalarObservations,
     obs_apps: @[|sa|::ApplicationObservations],
     obs_inputs_hash: u64,
-    has_matching_target: bool
+    has_matching_target: bool8
 ) -> u8 {
     match !product_formation {
         true -> COMP_ERR_NOT_PRODUCT_FORMATION,
@@ -561,7 +561,7 @@ public machine can_restore_completed_scope(
             match obs_header.app_count > obs_apps.length {
                 true -> COMP_ERR_CAPACITY,
                 _ -> {
-                    let is_subscope: bool = obs_header.condition_scope == |cond|::SCOPE_INVOCATION || obs_header.condition_scope == |cond|::SCOPE_ABI_STORAGE;
+                    let is_subscope: bool8 = obs_header.condition_scope == |cond|::SCOPE_INVOCATION || obs_header.condition_scope == |cond|::SCOPE_ABI_STORAGE;
                     match obs_header.has_inherited || is_subscope || any_observed(obs_apps, obs_header.app_count, 0u64) {
                         true -> COMP_ERR_NOT_FRESH,
                         _ ->
@@ -586,7 +586,7 @@ public machine can_restore_completed_scope(
         obs_apps: @[|sa|::ApplicationObservations],
         app_count: u64,
         app_index: u64
-    ) -> bool
+    ) -> bool8
         requires app_count <= obs_apps.length && app_index <= app_count
         terminates by app_count - app_index {
         transition app_index < app_count {

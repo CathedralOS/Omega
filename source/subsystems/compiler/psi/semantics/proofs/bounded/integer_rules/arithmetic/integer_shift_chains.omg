@@ -26,7 +26,7 @@ machine repeats_operand(
     steps: @[ShiftChainStep],
     next: u32,
     end: u64
-) -> bool
+) -> bool8
     requires end <= steps.length
     reaches none
     terminates by end {
@@ -63,7 +63,7 @@ public machine check_shift_chain_steps(
         width: u16,
         steps: @[ShiftChainStep],
         i: u64,
-        has_prev: bool,
+        has_prev: bool8,
         prev_ax: u32
     ) -> u8
         requires i <= steps.length

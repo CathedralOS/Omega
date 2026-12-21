@@ -37,7 +37,7 @@ public data InlinePackageJobQueue {
 public machine inline_queue_init(
     queue: @mutable InlinePackageJobQueue,
     package_count: u64
-) -> bool {
+) -> bool8 {
     match package_count <= INLINE_PACKAGE_LIMIT {
         false -> false,
         true -> {
@@ -55,8 +55,7 @@ public machine inline_queue_init(
         limit: u64
     )
         requires slot <= limit && limit <= INLINE_PACKAGE_LIMIT
-        terminates by limit - slot
-    {
+        terminates by limit - slot {
         transition slot < limit {
             true -> {
                 queue.dep_masks[slot] = 0u64;
@@ -71,7 +70,7 @@ public machine inline_queue_add_dep(
     queue: @mutable InlinePackageJobQueue,
     pkg_id: u64,
     dep_id: u64
-) -> bool {
+) -> bool8 {
     match pkg_id < queue.package_count && dep_id < queue.package_count && pkg_id < INLINE_PACKAGE_LIMIT && dep_id < INLINE_PACKAGE_LIMIT {
         false -> false,
         true -> {
@@ -112,14 +111,13 @@ public machine inline_queue_next_wave(
         written: u64
     ) -> WaveResult
         requires pkg_id <= total && total <= INLINE_PACKAGE_LIMIT
-        terminates by total - pkg_id
-    {
+        terminates by total - pkg_id {
         transition pkg_id >= total {
             true -> WaveResult { status: WAVE_STATUS_OK, count: written },
             false -> {
                 let bit: u64 = 1u64 << pkg_id;
-                let not_done: bool = (queue.completed_mask & bit) == 0u64;
-                let deps_satisfied: bool = (queue.dep_masks[pkg_id] & uncompleted) == 0u64;
+                let not_done: bool8 = (queue.completed_mask & bit) == 0u64;
+                let deps_satisfied: bool8 = (queue.dep_masks[pkg_id] & uncompleted) == 0u64;
                 match not_done && deps_satisfied {
                     true ->
                         match written < out_wave.length {
@@ -141,8 +139,7 @@ public machine inline_queue_complete_wave(
     wave: @[u64],
     wave_count: u64
 )
-    requires wave_count <= wave.length
-{
+    requires wave_count <= wave.length {
     mark_step(queue, wave, 0u64, wave_count);
 
     machine mark_step(
@@ -152,8 +149,7 @@ public machine inline_queue_complete_wave(
         limit: u64
     )
         requires idx <= limit && limit <= wave.length
-        terminates by limit - idx
-    {
+        terminates by limit - idx {
         transition idx < limit {
             true -> {
                 let pkg_id: u64 = wave[idx];
@@ -226,8 +222,7 @@ public machine spill_queue_init(
         limit: u64
     )
         requires slot <= limit && limit <= words.length
-        terminates by limit - slot
-    {
+        terminates by limit - slot {
         transition slot < limit {
             true -> {
                 words[slot] = 0u64;
@@ -243,7 +238,7 @@ public machine spill_queue_add_dep(
     dep_words: @mutable [u64],
     pkg_id: u64,
     dep_id: u64
-) -> bool {
+) -> bool8 {
     match pkg_id < queue.package_count && dep_id < queue.package_count {
         false -> false,
         true -> {
@@ -286,10 +281,9 @@ public machine spill_queue_next_wave(
         row_base: u64,
         word_index: u64,
         word_count: u64
-    ) -> bool
+    ) -> bool8
         requires word_index <= word_count && word_count <= completed_words.length
-        terminates by word_count - word_index
-    {
+        terminates by word_count - word_index {
         transition word_index >= word_count {
             true -> true,
             false -> {
@@ -317,15 +311,14 @@ public machine spill_queue_next_wave(
         written: u64
     ) -> WaveResult
         requires pkg_id <= queue.package_count
-        terminates by queue.package_count - pkg_id
-    {
+        terminates by queue.package_count - pkg_id {
         transition pkg_id >= queue.package_count {
             true -> WaveResult { status: WAVE_STATUS_OK, count: written },
             false -> {
                 let word_offset: u64 = pkg_id >> 6u64;
                 let bit_index: u64 = pkg_id & 63u64;
-                let not_done: bool = word_offset < completed_words.length && (completed_words[word_offset] & (1u64 << bit_index)) == 0u64;
-                let deps_ok: bool = not_done && queue.words_per_pkg <= completed_words.length && pkg_deps_satisfied(
+                let not_done: bool8 = word_offset < completed_words.length && (completed_words[word_offset] & (1u64 << bit_index)) == 0u64;
+                let deps_ok: bool8 = not_done && queue.words_per_pkg <= completed_words.length && pkg_deps_satisfied(
                     dep_words,
                     completed_words,
                     pkg_id *| queue.words_per_pkg,
@@ -354,8 +347,7 @@ public machine spill_queue_complete_wave(
     wave: @[u64],
     wave_count: u64
 )
-    requires wave_count <= wave.length
-{
+    requires wave_count <= wave.length {
     mark_spill_step(queue, completed_words, wave, 0u64, wave_count);
 
     machine mark_spill_step(
@@ -366,8 +358,7 @@ public machine spill_queue_complete_wave(
         limit: u64
     )
         requires idx <= limit && limit <= wave.length
-        terminates by limit - idx
-    {
+        terminates by limit - idx {
         transition idx < limit {
             true -> {
                 let pkg_id: u64 = wave[idx];
@@ -449,8 +440,7 @@ public machine intrusive_spill_queue_init(
         limit: u64
     )
         requires slot <= limit && limit <= words.length
-        terminates by limit - slot
-    {
+        terminates by limit - slot {
         transition slot < limit {
             true -> {
                 words[slot] = 0u64;
@@ -467,8 +457,7 @@ public machine intrusive_spill_queue_init(
         value: u32
     )
         requires slot <= limit && limit <= items.length
-        terminates by limit - slot
-    {
+        terminates by limit - slot {
         transition slot < limit {
             true -> {
                 items[slot] = value;
@@ -488,7 +477,7 @@ public machine intrusive_spill_queue_add_dep(
     dependent_nodes: @mutable [DependentEdgeNode],
     pkg_id: u64,
     dep_id: u64
-) -> bool {
+) -> bool8 {
     transition pkg_id < queue.package_count && dep_id < queue.package_count && pkg_id != dep_id && queue.package_count < 4294967295u64 && pkg_id < remaining_indegree.length
             && dep_id < dependent_head.length {
         false -> false,
@@ -563,14 +552,13 @@ public machine intrusive_spill_queue_next_wave(
         written: u64
     ) -> WaveResult
         requires pkg_id <= queue.package_count && queue.package_count <= remaining_indegree.length
-        terminates by queue.package_count - pkg_id
-    {
+        terminates by queue.package_count - pkg_id {
         transition pkg_id >= queue.package_count {
             true -> WaveResult { status: WAVE_STATUS_OK, count: written },
             false -> {
                 let word_offset: u64 = pkg_id >> 6u64;
                 let bit_index: u64 = pkg_id & 63u64;
-                let not_done: bool = word_offset < completed_words.length && (completed_words[word_offset] & (1u64 << bit_index)) == 0u64;
+                let not_done: bool8 = word_offset < completed_words.length && (completed_words[word_offset] & (1u64 << bit_index)) == 0u64;
                 transition not_done && remaining_indegree[pkg_id] == 0u32 {
                     true -> {
                         transition written < out_wave.length {
@@ -596,9 +584,8 @@ public machine intrusive_spill_queue_complete_wave(
     dependent_nodes: @[DependentEdgeNode],
     wave: @[u64],
     wave_count: u64
-) -> bool
-    requires wave_count <= wave.length
-{
+) -> bool8
+    requires wave_count <= wave.length {
     mark_intrusive_step(queue, completed_words, remaining_indegree, dependent_head, dependent_nodes, wave, 0u64, wave_count)
 
     machine unlock_dependents(
@@ -608,10 +595,9 @@ public machine intrusive_spill_queue_complete_wave(
         dependent_nodes: @[DependentEdgeNode],
         node_cursor: u32,
         budget: u64
-    ) -> bool
+    ) -> bool8
         requires node_limit <= dependent_nodes.length
-        terminates by budget
-    {
+        terminates by budget {
         transition node_cursor == EMPTY_DEPENDENT_U32 {
             true -> true,
             false -> {
@@ -654,10 +640,9 @@ public machine intrusive_spill_queue_complete_wave(
         wave: @[u64],
         idx: u64,
         limit: u64
-    ) -> bool
+    ) -> bool8
         requires idx <= limit && limit <= wave.length
-        terminates by limit - idx
-    {
+        terminates by limit - idx {
         transition idx >= limit {
             true -> true,
             false -> {
@@ -708,7 +693,7 @@ public machine intrusive_spill_queue_has_dep(
     dep_words: @[u64],
     pkg_id: u64,
     dep_id: u64
-) -> bool {
+) -> bool8 {
     transition pkg_id < queue.package_count && dep_id < queue.package_count {
         false -> false,
         true -> {
@@ -730,12 +715,11 @@ machine popcount_u64_bits(
 ) -> u32
     requires bit <= 64u64 && acc <= 64u32
     ensures result <= 64u32
-    terminates by 64u64 - bit
-{
+    terminates by 64u64 - bit {
     transition bit < 64u64 {
         false -> acc,
         true -> {
-            let set: bool = (word & (1u64 << bit)) != 0u64;
+            let set: bool8 = (word & (1u64 << bit)) != 0u64;
             match set && acc < 64u32 {
                 true -> popcount_u64_bits(word, bit + 1u64, acc + 1u32),
                 false -> popcount_u64_bits(word, bit + 1u64, acc)
@@ -749,7 +733,7 @@ public machine intrusive_spill_queue_reset_progress(
     dep_words: @[u64],
     completed_words: @mutable [u64],
     remaining_indegree: @mutable [u32]
-) -> bool {
+) -> bool8 {
     let total_dep_words: u64 = queue.package_count *| queue.words_per_pkg;
     transition queue.package_count < 4294967295u64 && queue.words_per_pkg <= completed_words.length && total_dep_words <= dep_words.length && queue.package_count <= remaining_indegree.length {
         false -> false,
@@ -767,8 +751,7 @@ public machine intrusive_spill_queue_reset_progress(
         limit: u64
     )
         requires slot <= limit && limit <= words.length
-        terminates by limit - slot
-    {
+        terminates by limit - slot {
         transition slot < limit {
             true -> {
                 words[slot] = 0u64;
@@ -786,8 +769,7 @@ public machine intrusive_spill_queue_reset_progress(
         acc: u32
     ) -> u32
         requires w <= word_count
-        terminates by word_count - w
-    {
+        terminates by word_count - w {
         transition w < word_count {
             false -> acc,
             true -> {
@@ -809,8 +791,7 @@ public machine intrusive_spill_queue_reset_progress(
         pkg_id: u64
     )
         requires pkg_id <= pkg_count && pkg_count <= remaining_indegree.length
-        terminates by pkg_count - pkg_id
-    {
+        terminates by pkg_count - pkg_id {
         transition pkg_id < pkg_count {
             false -> {},
             true -> {
@@ -887,10 +868,9 @@ public machine migrate_inline_to_intrusive_spill(
         remaining_indegree: @mutable [u32],
         dependent_head: @mutable [u32],
         dependent_nodes: @mutable [DependentEdgeNode]
-    ) -> bool
+    ) -> bool8
         requires old_count <= INLINE_PACKAGE_LIMIT && dep_id <= old_count
-        terminates by old_count - dep_id
-    {
+        terminates by old_count - dep_id {
         transition dep_id < old_count {
             false -> true,
             true -> {
@@ -950,10 +930,9 @@ public machine migrate_inline_to_intrusive_spill(
         remaining_indegree: @mutable [u32],
         dependent_head: @mutable [u32],
         dependent_nodes: @mutable [DependentEdgeNode]
-    ) -> bool
+    ) -> bool8
         requires old_count <= INLINE_PACKAGE_LIMIT && pkg_id <= old_count
-        terminates by old_count - pkg_id
-    {
+        terminates by old_count - pkg_id {
         transition pkg_id < old_count {
             false -> true,
             true ->
@@ -989,13 +968,13 @@ public machine migrate_inline_to_intrusive_spill(
 
 // Wired facade over `build_package_review::validate_module_authority_inventory`.
 public machine review_package_module_authority(
-    has_provider_instance_requirements: bool,
-    has_boundary_application_candidates: bool,
-    has_boundary_application_demands: bool,
-    has_interrupt_registrations: bool,
-    has_unretained_external_providers: bool,
-    has_unretained_callback_applications: bool,
-    has_service_register_access: bool
+    has_provider_instance_requirements: bool8,
+    has_boundary_application_candidates: bool8,
+    has_boundary_application_demands: bool8,
+    has_interrupt_registrations: bool8,
+    has_unretained_external_providers: bool8,
+    has_unretained_callback_applications: bool8,
+    has_service_register_access: bool8
 ) -> u8 {
     |pr|::validate_module_authority_inventory(
         has_provider_instance_requirements,
@@ -1010,11 +989,11 @@ public machine review_package_module_authority(
 
 // Wired facade over `build_package_review::validate_build_config_inventory`.
 public machine review_build_config_inventory(
-    has_default_provider_selections: bool,
-    has_wire_compatibility_demands: bool,
-    has_grants: bool,
-    has_behavior_exclusions: bool
-) -> bool {
+    has_default_provider_selections: bool8,
+    has_wire_compatibility_demands: bool8,
+    has_grants: bool8,
+    has_behavior_exclusions: bool8
+) -> bool8 {
     |pr|::validate_build_config_inventory(has_default_provider_selections, has_wire_compatibility_demands, has_grants, has_behavior_exclusions)
 }
 
@@ -1023,7 +1002,7 @@ public machine plan_product_checked_targets(
     stage_deployments_mask: u16,
     requested_mask: u16,
     bound_entries_mask: u16,
-    is_application_or_shared_lib: bool
+    is_application_or_shared_lib: bool8
 ) -> |cp|::TargetCheckPlan {
     |cp|::plan_checked_targets(stage_deployments_mask, requested_mask, bound_entries_mask, is_application_or_shared_lib)
 }

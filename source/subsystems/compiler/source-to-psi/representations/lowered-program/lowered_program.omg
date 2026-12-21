@@ -23,7 +23,7 @@ use values/values.omg as lp_val;
 
 public machine needs_exact_arithmetic_proof(
     instruction: |ir|::LoweredInst
-) -> bool {
+) -> bool8 {
     |ir|::needs_exact_arithmetic_proof(instruction)
 }
 
@@ -31,13 +31,13 @@ public machine field_range_holds(
     bound: |ir|::FieldBound,
     low: i128,
     high: i128
-) -> bool {
+) -> bool8 {
     |ir|::field_range_holds(bound, low, high)
 }
 
 public machine is_ok(
     program: @|ir|::LoweredProgram
-) -> bool {
+) -> bool8 {
     |ir|::is_ok(program)
 }
 
@@ -49,60 +49,60 @@ public machine init_lowered_program(
 
 public machine comparison_index_ready(
     program: @|ir|::LoweredProgram
-) -> bool {
+) -> bool8 {
     |ir|::comparison_index_ready(program)
 }
 
 public machine field_bound_index_ready(
     program: @|ir|::LoweredProgram
-) -> bool {
+) -> bool8 {
     |ir|::field_bound_index_ready(program)
 }
 
 public machine param_field_bound_index_ready(
     program: @|ir|::LoweredProgram
-) -> bool {
+) -> bool8 {
     |ir|::param_field_bound_index_ready(program)
 }
 
 public machine crash_route_index_ready(
     program: @|ir|::LoweredProgram,
-    require_unconditional: bool
-) -> bool {
+    require_unconditional: bool8
+) -> bool8 {
     |ir|::crash_route_index_ready(program, require_unconditional)
 }
 
 public machine guard_index_ready(
     program: @|ir|::LoweredProgram
-) -> bool {
+) -> bool8 {
     |ir|::guard_index_ready(program)
 }
 
 public machine boundary_requires_index_ready(
     program: @|ir|::LoweredProgram
-) -> bool {
+) -> bool8 {
     |ir|::boundary_requires_index_ready(program)
 }
 
 public machine boundary_crash_index_ready(
     program: @|ir|::LoweredProgram
-) -> bool {
+) -> bool8 {
     |ir|::boundary_crash_index_ready(program)
 }
 
 public machine boundary_result_range_index_ready(
     program: @|ir|::LoweredProgram
-) -> bool {
+) -> bool8 {
     |ir|::boundary_result_range_index_ready(program)
 }
 
 // lowered_program_subpackages.omg
 
 public machine lp_call_closure_is_analyzable(
-    has_callbacks: bool,
-    has_interrupts: bool,
-    has_task_activations: bool
-) -> bool {
+    has_callbacks: bool8,
+    has_interrupts: bool8,
+    has_task_activations: bool8
+) -> bool8 {
     |sub|::lp_call_closure_is_analyzable(has_callbacks, has_interrupts, has_task_activations)
 }
 
@@ -115,9 +115,9 @@ public machine lp_lookup_width_type(
 }
 
 public machine lp_classify_formal_scalar(
-    scalar: bool,
-    erased: bool,
-    has_borrow: bool,
+    scalar: bool8,
+    erased: bool8,
+    has_borrow: bool8,
     borrowed_width: u64
 ) -> |lp_cm|::FormalShape {
     |sub|::lp_classify_formal_scalar(scalar, erased, has_borrow, borrowed_width)
@@ -145,7 +145,7 @@ public machine lp_edge_contains_obligation_slice(
     dispositions: @[|lp_edges|::Disposition],
     disposition_len: u64,
     obligation: u64
-) -> bool {
+) -> bool8 {
     |sub|::lp_edge_contains_obligation_slice(dispositions, disposition_len, obligation)
 }
 
@@ -161,7 +161,7 @@ public machine lp_edge_dispositions_match_destination_slice(
     destination: |lp_edges|::Destination,
     dispositions: @[|lp_edges|::Disposition],
     disposition_len: u64
-) -> bool {
+) -> bool8 {
     |sub|::lp_edge_dispositions_match_destination_slice(destination, dispositions, disposition_len)
 }
 
@@ -185,7 +185,7 @@ public machine lp_invocation_push_requirement_slice(
 
 public machine lp_unproved_cause_is_incomplete(
     cause: u8
-) -> bool {
+) -> bool8 {
     |sub|::lp_unproved_cause_is_incomplete(cause)
 }
 
@@ -261,13 +261,13 @@ public machine lp_knowledge_slice_set(
     phase: @mutable [|lp_know|::KnowledgeRow],
     knowledge_id: u64,
     row: |lp_know|::KnowledgeRow
-) -> bool {
+) -> bool8 {
     |sub|::lp_knowledge_slice_set(state, body, phase, knowledge_id, row)
 }
 
 public machine lp_obligation_kind_is_conserved(
     kind: u8
-) -> bool {
+) -> bool8 {
     |sub|::lp_obligation_kind_is_conserved(kind)
 }
 
@@ -285,7 +285,7 @@ public machine lp_obligation_slice_get(
     len: u64,
     obligation_id: u64,
     out: @mutable |lp_obl|::ObligationRow
-) -> bool {
+) -> bool8 {
     |sub|::lp_obligation_slice_get(rows, len, obligation_id, out)
 }
 
@@ -325,11 +325,11 @@ public machine lp_entry_snapshot_segment(
     segment_kind: u8,
     owner_kind: u8,
     owner_block: u64,
-    selector_is_integer: bool,
-    selector_is_machine_param: bool,
-    selector_is_block_param: bool,
+    selector_is_integer: bool8,
+    selector_is_machine_param: bool8,
+    selector_is_block_param: bool8,
     selector_block: u64
-) -> bool {
+) -> bool8 {
     |sub|::lp_entry_snapshot_segment(
         segment_kind,
         owner_kind,
@@ -392,7 +392,7 @@ public machine lp_place_collect_sorted_children_slices(
 
 public machine lp_machine_value_is_storage_observation(
     row: |lp_mv|::ValueRow
-) -> bool {
+) -> bool8 {
     |sub|::lp_machine_value_is_storage_observation(row)
 }
 
@@ -405,7 +405,7 @@ public machine lp_mv_pool_slices_init(
     meta: @mutable |lp_mv|::ValuePoolSliceMeta,
     sections: @mutable [|lp_mv|::ValueSectionHeader],
     intern_slots: @mutable [u64]
-) -> bool {
+) -> bool8 {
     |sub|::lp_mv_pool_slices_init(meta, sections, intern_slots)
 }
 
@@ -421,7 +421,7 @@ public machine lp_mv_is_empty_slices(
     meta: @|lp_mv|::ValuePoolSliceMeta,
     sections: @[|lp_mv|::ValueSectionHeader],
     mv: |lp_mv|::MachineValues
-) -> bool {
+) -> bool8 {
     |sub|::lp_mv_is_empty_slices(meta, sections, mv)
 }
 
@@ -461,7 +461,7 @@ public machine lp_mv_set_slices(
     mv: @mutable |lp_mv|::MachineValues,
     value_id: u64,
     row: |lp_mv|::ValueRow
-) -> bool {
+) -> bool8 {
     |sub|::lp_mv_set_slices(meta, sections, rows, mv, value_id, row)
 }
 
@@ -477,7 +477,7 @@ public machine lp_mv_share_slices(
 
 public machine lp_value_origin_is_storage_observation(
     origin: |lp_val|::ValueOrigin
-) -> bool {
+) -> bool8 {
     |sub|::lp_value_origin_is_storage_observation(origin)
 }
 
@@ -580,7 +580,7 @@ public machine lp_mp_is_declaration_identity_slice(
     nodes: @[|lp_prop|::PropNode],
     node_len: u64,
     fact_id: u64
-) -> bool {
+) -> bool8 {
     |lp_prop|::mp_is_declaration_identity_slice(nodes, node_len, fact_id)
 }
 
@@ -593,7 +593,7 @@ public machine lp_mp_conjuncts_slice(
     out_len: @mutable u64,
     stack: @mutable [u64],
     visited: @mutable [u8]
-) -> bool {
+) -> bool8 {
     |lp_prop|::mp_conjuncts_slice(nodes, node_len, members, root, out, out_len, stack, visited)
 }
 

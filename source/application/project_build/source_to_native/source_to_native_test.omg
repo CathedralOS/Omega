@@ -51,7 +51,7 @@ public trait SourceToNativeTests {
 }
 
 machine require_ok(
-    condition: bool
+    condition: bool8
 )
     ensures condition
     crashes? Trap {
@@ -443,7 +443,7 @@ machine matches_type(
     pool: @[u8],
     span: |service_wire|::ByteSpan,
     expected: @[u8]
-) -> bool {
+) -> bool8 {
     transition span.start <= pool.length && span.len <= pool.length - span.start {
         true -> |target_profile_mod|::bytes_eq(@pool[span.start..span.start + span.len], expected),
         false -> false
@@ -462,7 +462,7 @@ machine publish_saved_targets(
     );
     require_ok(published.ok && published.written > 0 && published.written <= buffers.application_workspace.artifact.length);
     |frontend|::ApplicationPublication {
-        ok: published.ok,
+        ok: published.ok == true,
         written: published.written,
         entry_machine_id: entry_machine_id,
         fingerprint: published.fingerprint
@@ -1008,7 +1008,7 @@ public machine test_checked_mixed_order_reaches_both_native_architectures(
     satisfies SourceToNativeTests::run
     crashes? Trap {
     mutable installed_policy: |installed|::InstalledProjection;
-    let source: @[u8] = "machine below(value: i8, limit: u64) -> bool { value < limit }\nmachine main() crashes? Trap { mutable value: i8 = 0i8; value = value -% 1i8; transition below(value, 18446744073709551615u64) { true -> {}, false -> { crash Trap; } } }";
+    let source: @[u8] = "machine below(value: i8, limit: u64) -> bool8 { value < limit }\nmachine main() crashes? Trap { mutable value: i8 = 0i8; value = value -% 1i8; transition below(value, 18446744073709551615u64) { true -> {}, false -> { crash Trap; } } }";
     require_ok(|frontend|::parse_through_check_text(source, @mutable buffers.frontend) in |frontend|::ParseThroughCheckResult::Complete);
     let x86: |target_profile_mod|::EntrySlotInfo = |target_profile_mod|::profile_program_entry_slot(|target_profile_mod|::PROFILE_LINUX_X64);
     let arm: |target_profile_mod|::EntrySlotInfo = |target_profile_mod|::profile_program_entry_slot(|target_profile_mod|::PROFILE_LINUX_ARM64);
@@ -1037,7 +1037,7 @@ public machine test_checked_signed_order_after_wrapping_update(
     crashes? Trap {
     mutable installed_policy: |installed|::InstalledProjection;
     let linux: |target_profile_mod|::EntrySlotInfo = |target_profile_mod|::profile_program_entry_slot(|target_profile_mod|::PROFILE_LINUX_X64);
-    let source: @[u8] = "machine below(value: i8, limit: i16) -> bool { value < limit }\nmachine main() crashes? Trap { mutable value: i8 = 127i8; value = value +% 1i8; transition below(value, 0i16) { true -> {}, false -> { crash Trap; } } }";
+    let source: @[u8] = "machine below(value: i8, limit: i16) -> bool8 { value < limit }\nmachine main() crashes? Trap { mutable value: i8 = 127i8; value = value +% 1i8; transition below(value, 0i16) { true -> {}, false -> { crash Trap; } } }";
     require_ok(|frontend|::parse_through_check_text(source, @mutable buffers.frontend) in |frontend|::ParseThroughCheckResult::Complete);
     require_ok(|application|::emit_default_application(
         @buffers.frontend,
@@ -1047,7 +1047,7 @@ public machine test_checked_signed_order_after_wrapping_update(
         @mutable buffers.application_workspace,
         @mutable buffers.image_output[..]
     ) in |application|::Outcome::Ready);
-    let invalid: @[u8] = "machine below(value: i8, limit: bool) -> bool { value < limit }\nmachine main() crashes? Trap { mutable value: i8 = 127i8; value = value +% 1i8; transition below(value, false) { true -> {}, false -> { crash Trap; } } }";
+    let invalid: @[u8] = "machine below(value: i8, limit: bool8) -> bool8 { value < limit }\nmachine main() crashes? Trap { mutable value: i8 = 127i8; value = value +% 1i8; transition below(value, false) { true -> {}, false -> { crash Trap; } } }";
     require_ok(|frontend|::parse_through_check_text(invalid, @mutable buffers.frontend) in |frontend|::ParseThroughCheckResult::TypeRefused);
 }
 
@@ -1206,7 +1206,7 @@ public machine test_checked_alpha_application(
         },
         _ -> require_ok(false)
     };
-    let source: @[u8] = "machine below(value: i8, limit: i16) -> bool { value < limit }\nmachine main() crashes? Trap { mutable value: i8 = 127i8; value = value +% 1i8; transition below(value, 0i16) { true -> {}, false -> { crash Trap; } } }";
+    let source: @[u8] = "machine below(value: i8, limit: i16) -> bool8 { value < limit }\nmachine main() crashes? Trap { mutable value: i8 = 127i8; value = value +% 1i8; transition below(value, 0i16) { true -> {}, false -> { crash Trap; } } }";
     require_ok(|frontend|::parse_through_check_text(source, @mutable buffers.frontend) in |frontend|::ParseThroughCheckResult::Complete);
     require_ok(|application|::emit_default_application(
         @buffers.frontend,

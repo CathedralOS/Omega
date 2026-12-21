@@ -43,7 +43,7 @@ public machine with_publication_bufs<const Test: PublicationTestFn>()
 }
 
 machine require_true(
-    ok: bool
+    ok: bool8
 )
     crashes? Trap {
     transition ok {
@@ -63,7 +63,7 @@ machine require_true(
 machine bytes_eq_slice(
     a: @[u8],
     b: @[u8]
-) -> bool {
+) -> bool8 {
     match a.length == b.length {
         true -> scan(a, b, 0u64),
         _ -> false
@@ -73,7 +73,7 @@ machine bytes_eq_slice(
         left_bytes: @[u8],
         right_bytes: @[u8],
         byte_index: u64
-    ) -> bool
+    ) -> bool8
         requires byte_index <= left_bytes.length && left_bytes.length == right_bytes.length
         terminates by left_bytes.length - byte_index {
         transition byte_index < left_bytes.length {
@@ -111,8 +111,8 @@ public machine test_provenance_replay(
         writer: @mutable |rw|::RecordWriter,
         bytes: @mutable [u8],
         remaining: u64,
-        callers: bool
-    ) -> bool
+        callers: bool8
+    ) -> bool8
         terminates by remaining {
         transition {
             remaining == 0 -> true,
@@ -128,7 +128,7 @@ public machine test_provenance_replay(
         left: @[u8],
         right: @[u8],
         count: u64
-    ) -> bool {
+    ) -> bool8 {
         match count <= left.length && count <= right.length {
             true -> bytes_eq_slice(@left[..count], @right[..count]),
             false -> false
@@ -729,7 +729,7 @@ public machine test_hosted_scale_provenance_and_published_entry_roundtrip(
         span: |st|::SourceSpan,
         machine_index: u64,
         machine_count: u64
-    ) -> bool
+    ) -> bool8
         requires machine_index <= machine_count && machine_count <= 256u64
         terminates by machine_count - machine_index {
         transition machine_index < machine_count {
@@ -746,7 +746,7 @@ public machine test_hosted_scale_provenance_and_published_entry_roundtrip(
         provenance: @mutable |mp|::TerminalMachineProvenance,
         caller_index: u64,
         caller_count: u64
-    ) -> bool
+    ) -> bool8
         requires caller_index <= caller_count && caller_count <= 256u64
         terminates by caller_count - caller_index {
         transition caller_index < caller_count {
@@ -764,13 +764,13 @@ public machine test_hosted_scale_provenance_and_published_entry_roundtrip(
         path_span: |mp|::TextSpan,
         row_index: u64,
         row_count: u64
-    ) -> bool
+    ) -> bool8
         requires row_index <= row_count && row_count <= 256u64
         terminates by row_count - row_index {
         transition row_index < row_count {
             true -> {
                 let declaration: u32 = (row_index + 1u64) as u32;
-                let owner_ok: bool = |pe|::pub_push_entry_custody(
+                let owner_ok: bool8 = |pe|::pub_push_entry_custody(
                     metadata,
                     |pe|::DeclarationOwnerRow {
                         declaration: declaration,
@@ -779,7 +779,7 @@ public machine test_hosted_scale_provenance_and_published_entry_roundtrip(
                         err_msg: |mp|::text_span_empty()
                     }
                 );
-                let location_ok: bool = |pe|::pub_push_calling_location(
+                let location_ok: bool8 = |pe|::pub_push_calling_location(
                     metadata,
                     |pe|::CallingLocationRow {
                         declaration: declaration,
@@ -869,14 +869,14 @@ public machine test_pub_canonicalize_large_reverse_heapsorts(
         path_sp: |mp|::TextSpan,
         row_index: u64,
         row_count: u64
-    ) -> bool
+    ) -> bool8
         requires row_index <= row_count && row_count <= 96u64
         terminates by row_count - row_index {
         transition row_index < row_count {
             false -> true,
             true -> {
                 let decl: u32 = (row_count - row_index) as u32;
-                let entry_ok: bool = |pe|::pub_push_entry_custody(
+                let entry_ok: bool8 = |pe|::pub_push_entry_custody(
                     metadata,
                     |pe|::DeclarationOwnerRow {
                         declaration: decl,
@@ -885,7 +885,7 @@ public machine test_pub_canonicalize_large_reverse_heapsorts(
                         err_msg: |mp|::text_span_empty()
                     }
                 );
-                let calling_ok: bool = |pe|::pub_push_calling_custody(
+                let calling_ok: bool8 = |pe|::pub_push_calling_custody(
                     metadata,
                     |pe|::DeclarationOwnerRow {
                         declaration: decl,
@@ -894,7 +894,7 @@ public machine test_pub_canonicalize_large_reverse_heapsorts(
                         err_msg: |mp|::text_span_empty()
                     }
                 );
-                let loc_ok: bool = |pe|::pub_push_calling_location(
+                let loc_ok: bool8 = |pe|::pub_push_calling_location(
                     metadata,
                     |pe|::CallingLocationRow {
                         declaration: decl,
@@ -913,7 +913,7 @@ public machine test_pub_canonicalize_large_reverse_heapsorts(
         metadata: @mutable |pe|::PublishedEntryMetadata,
         index: u64,
         count: u64
-    ) -> bool
+    ) -> bool8
         requires index <= count && count <= 64u64
         terminates by count - index {
         transition index < count {
@@ -940,7 +940,7 @@ public machine test_pub_canonicalize_large_reverse_heapsorts(
         reloc_base_u32: u32,
         index: u64,
         count: u64
-    ) -> bool
+    ) -> bool8
         requires index <= count && count <= 32u64
         terminates by count - index {
         transition index < count {

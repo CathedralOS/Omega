@@ -74,7 +74,7 @@ const STEP_ERR: u8 = 2u8;
 public data JudgmentResult [copy] {
     status: u8;
     term: u32;
-    converted: bool;
+    converted: bool8;
     next_term_len: u32;
     next_level_len: u32;
     budget: |terms_mod|::Budget;
@@ -108,7 +108,7 @@ data OperationState [copy] {
 data ValueState [copy] {
     kind: u8;
     term: u32;
-    flag: bool;
+    flag: bool8;
 }
 
 data DriverStep [copy] {
@@ -124,7 +124,7 @@ data DriverStep [copy] {
 }
 
 data PushTermOutcome [copy] {
-    ok: bool;
+    ok: bool8;
     handle: u32;
     next_len: u32;
 }
@@ -286,7 +286,7 @@ machine is_pair_seen(
     left: u32,
     right: u32,
     pair_index: u64
-) -> bool
+) -> bool8
     requires seen_len <= seen_left.length && seen_len <= seen_right.length && pair_index <= seen_len
     terminates by seen_len - pair_index {
     match pair_index >= seen_len {
@@ -313,7 +313,7 @@ public machine terms_structurally_equal_slice(
     stack_right: @mutable [u32],
     seen_left: @mutable [u32],
     seen_right: @mutable [u32]
-) -> bool {
+) -> bool8 {
     let effective_len: u64 = match (term_len as u64) <= terms.length {
         true -> term_len as u64,
         _ -> terms.length
@@ -415,7 +415,7 @@ public machine terms_structurally_equal_slice(
         seen_cap: u64,
         seen_len: u64,
         remaining_seen: u64
-    ) -> bool
+    ) -> bool8
         requires effective_len <= terms.length
             && stack_cap <= stack_left.length
             && stack_cap <= stack_right.length
@@ -434,7 +434,7 @@ public machine terms_structurally_equal_slice(
         match left_index >= effective_len || right_index >= effective_len {
             true -> false,
             _ -> {
-                let same_valid: bool = match current_left == current_right {
+                let same_valid: bool8 = match current_left == current_right {
                     true -> {
                         let node: |terms_mod|::TermNode = terms[left_index];
                         node.tag != |terms_mod|::TERM_DUMMY && node.tag <= |terms_mod|::TERM_CONSTANT && (node.tag != |terms_mod|::TERM_SORT || node.payload <= 1u32)
@@ -521,7 +521,7 @@ public machine terms_structurally_equal_slice(
                                             }
                                         },
                                     _ -> {
-                                        let payload_ok: bool = match left_node.tag == |terms_mod|::TERM_CONSTANT {
+                                        let payload_ok: bool8 = match left_node.tag == |terms_mod|::TERM_CONSTANT {
                                             true -> left_node.payload == right_node.payload && left_node.c0 == right_node.c0 && left_node.c1 == right_node.c1,
                                             _ -> left_node.payload == right_node.payload
                                         };
@@ -616,7 +616,7 @@ public machine terms_structurally_equal(
     level_len: u32,
     left: u32,
     right: u32
-) -> bool {
+) -> bool8 {
     mutable stack_left: [u32; 64];
     mutable stack_right: [u32; 64];
     mutable seen_left: [u32; 256];
@@ -700,7 +700,7 @@ public machine try_delta_congruent_slice(
         terms: @[|terms_mod|::TermNode],
         effective_len: u64,
         handle: u32
-    ) -> bool
+    ) -> bool8
         requires effective_len <= terms.length {
         let term_index: u64 = handle as u64;
         match term_index < effective_len {
@@ -721,7 +721,7 @@ public machine try_delta_congruent_slice(
         eq_stack_right: @mutable [u32],
         eq_seen_left: @mutable [u32],
         eq_seen_right: @mutable [u32]
-    ) -> bool
+    ) -> bool8
         requires effective_len <= terms.length {
         match terms_structurally_equal_slice(terms, term_len, levels, level_len, unfolded, other, eq_stack_left, eq_stack_right, eq_seen_left, eq_seen_right) {
             true -> true,
@@ -895,9 +895,9 @@ public machine try_delta_congruent_slice(
                                     true -> decls[right_decl_index].body,
                                     _ -> 0u32
                                 };
-                                let left_has_value_body: bool = left_node.tag == |terms_mod|::TERM_CONSTANT && left_decl_index < decls.length
+                                let left_has_value_body: bool8 = left_node.tag == |terms_mod|::TERM_CONSTANT && left_decl_index < decls.length
                                     && decls[left_decl_index].has_body && is_value_body(terms, effective_len, left_body);
-                                let right_has_value_body: bool = right_node.tag == |terms_mod|::TERM_CONSTANT && right_decl_index < decls.length
+                                let right_has_value_body: bool8 = right_node.tag == |terms_mod|::TERM_CONSTANT && right_decl_index < decls.length
                                     && decls[right_decl_index].has_body && is_value_body(terms, effective_len, right_body);
                                 match left_has_value_body && right_has_value_body {
                                     true ->
@@ -3730,7 +3730,7 @@ public machine drive_judgment_slice(
         level_arity: u32,
         frames: @mutable [JudgmentFrame],
         frame_top: u64,
-        is_step: bool,
+        is_step: bool8,
         operation: OperationState,
         value_state: ValueState,
         remaining_steps: u32

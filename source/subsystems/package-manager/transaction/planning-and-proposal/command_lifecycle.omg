@@ -46,15 +46,15 @@ public const COMPLETE_REVIEWS_ERR_WRONG_TARGET: u8 = 3u8;
 
 public data CommandAdmissionInput [copy] {
     command: u8;
-    has_build_inputs: bool;
+    has_build_inputs: bool8;
     requested_target_count: u64;
-    has_recovered_publication: bool;
+    has_recovered_publication: bool8;
     recovered_kind: u8;
-    has_pending_proposal: bool;
+    has_pending_proposal: bool8;
     pending_proposal_kind: u8;
-    before_build_changed: bool;
-    before_lock_changed: bool;
-    original_content_changed: bool;
+    before_build_changed: bool8;
+    before_lock_changed: bool8;
+    original_content_changed: bool8;
 }
 
 public data TargetResolveOutcome [copy] {
@@ -68,12 +68,12 @@ public data CompletionReviewReceipt [copy] {
 }
 
 public data FooterWriteOutcome [copy] {
-    ok: bool;
+    ok: bool8;
     written: u64;
 }
 
 data WriteStep [copy] {
-    ok: bool;
+    ok: bool8;
     written: u64;
 }
 
@@ -84,7 +84,7 @@ data DecimalDigits [copy] {
 
 machine command_is_resume(
     command: u8
-) -> bool {
+) -> bool8 {
     command == CMD_RESUME_INSTALL || command == CMD_RESUME_UPDATE
 }
 
@@ -105,8 +105,8 @@ public machine admit_package_command(
     transition cmd > CMD_DISCARD_REVIEW {
         true -> ADMIT_ERR_INVALID_COMMAND,
         false -> {
-            let is_resume: bool = command_is_resume(cmd);
-            let is_discard: bool = cmd == CMD_DISCARD_REVIEW;
+            let is_resume: bool8 = command_is_resume(cmd);
+            let is_discard: bool8 = cmd == CMD_DISCARD_REVIEW;
             transition {
                 input.has_build_inputs && (is_resume || is_discard) -> ADMIT_ERR_BUILD_INPUTS_DISALLOWED,
                 is_resume && input.requested_target_count > 0u64 -> ADMIT_ERR_RESUME_TARGETS_DISALLOWED,
@@ -146,7 +146,7 @@ public machine admission_message(
 machine strictly_ascending_targets_loop(
     targets: @[u64],
     index: u64
-) -> bool
+) -> bool8
     requires index <= targets.length
     terminates by targets.length - index {
     transition targets.length > 1u64 && index < targets.length - 1u64 {
@@ -183,7 +183,7 @@ machine u64_prefix_is_nondecreasing(
     values: @[u64],
     count: u64,
     value_cursor: u64
-) -> bool
+) -> bool8
     requires count <= values.length
     requires value_cursor >= 1u64 && value_cursor <= count
     terminates by count - value_cursor {
@@ -294,7 +294,7 @@ machine has_duplicate_sorted_loop(
     buf: @[u64],
     count: u64,
     index: u64
-) -> bool
+) -> bool8
     requires count <= buf.length
     requires index <= count
     terminates by count - index {
@@ -388,7 +388,7 @@ machine fits_merged_targets_loop(
     accepted: @[u64],
     acc_index: u64,
     remaining: u64
-) -> bool
+) -> bool8
     requires req_count <= requested.length && req_count <= MAX_UNBOUNDED_TARGETS && req_index <= req_count
     requires accepted.length <= MAX_UNBOUNDED_TARGETS && acc_index <= accepted.length
     terminates by req_count - req_index + accepted.length - acc_index {
@@ -423,7 +423,7 @@ machine fits_merged_targets_loop(
 public machine resolve_command_targets_into(
     requested: @[u64],
     accepted: @[u64],
-    has_host_target: bool,
+    has_host_target: bool8,
     host_target: u64,
     scratch_req: @mutable [u64],
     output: @mutable [u64]
@@ -480,7 +480,7 @@ public machine resolve_command_targets_into(
 public machine resolve_command_targets(
     requested: @[u64],
     accepted: @[u64],
-    has_host_target: bool,
+    has_host_target: bool8,
     host_target: u64,
     output: @mutable [u64]
 ) -> TargetResolveOutcome

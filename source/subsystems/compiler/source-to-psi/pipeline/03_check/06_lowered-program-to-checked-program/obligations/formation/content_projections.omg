@@ -33,8 +33,8 @@ public data ProjectionHeaderRow [copy] {
 }
 
 public data DecimalParseOut [copy] {
-    valid: bool;
-    overflowed_u64: bool;
+    valid: bool8;
+    overflowed_u64: bool8;
     value_u64: u64;
 }
 
@@ -46,11 +46,11 @@ public data IntervalPair [copy] {
 public machine validate_projection_header(
     row: ProjectionHeaderRow
 ) -> u64 {
-    let domain_ok: bool = row.proj_domain_id == row.decl_domain_id;
-    let param_ok: bool = row.parameter_len > 0u64;
-    let kind_ok: bool = (row.expr_kind == EXPR_COUNTED_QUANTITY && row.algebra_kind == ALGEBRA_COUNTED_QUANTITY) || (row.expr_kind == EXPR_INTERVAL_SET
+    let domain_ok: bool8 = row.proj_domain_id == row.decl_domain_id;
+    let param_ok: bool8 = row.parameter_len > 0u64;
+    let kind_ok: bool8 = (row.expr_kind == EXPR_COUNTED_QUANTITY && row.algebra_kind == ALGEBRA_COUNTED_QUANTITY) || (row.expr_kind == EXPR_INTERVAL_SET
         && row.algebra_kind == ALGEBRA_INTERVAL_SET);
-    let fp_ok: bool = row.stored_fingerprint == row.expected_fingerprint;
+    let fp_ok: bool8 = row.stored_fingerprint == row.expected_fingerprint;
     match domain_ok && param_ok && kind_ok && fp_ok {
         true -> PROJ_OK,
         false -> PROJ_FOREIGN_IDENTITY
@@ -67,10 +67,10 @@ public machine check_expression_depth(
 }
 
 public machine is_valid_embedded_scalar(
-    is_address: bool,
-    is_unsigned: bool,
+    is_address: bool8,
+    is_unsigned: bool8,
     bit_width: u64
-) -> bool {
+) -> bool8 {
     match is_address {
         true -> true,
         false -> is_unsigned && (bit_width == 8u64 || bit_width == 16u64 || bit_width == 32u64 || bit_width == 64u64)
@@ -78,8 +78,8 @@ public machine is_valid_embedded_scalar(
 }
 
 public machine validate_embedded_scalar(
-    is_address: bool,
-    is_unsigned: bool,
+    is_address: bool8,
+    is_unsigned: bool8,
     bit_width: u64
 ) -> u64 {
     match is_valid_embedded_scalar(is_address, is_unsigned, bit_width) {
@@ -94,7 +94,7 @@ machine parse_digits_loop(
     len: u64,
     offset: u64,
     acc: u64,
-    overflowed: bool
+    overflowed: bool8
 ) -> DecimalParseOut
     requires start <= bytes.length
     requires len <= bytes.length - start
@@ -113,7 +113,7 @@ machine parse_digits_loop(
                         false -> {
                             let max_div10: u64 = 1844674407370955161u64;
                             let max_mod10: u64 = 5u64;
-                            let will_overflow: bool = overflowed || acc > max_div10 || (acc == max_div10 && digit > max_mod10);
+                            let will_overflow: bool8 = overflowed || acc > max_div10 || (acc == max_div10 && digit > max_mod10);
                             let next_acc: u64 = match will_overflow {
                                 true -> 0u64,
                                 false -> (acc * 10u64) + digit
@@ -148,7 +148,7 @@ machine validate_intervals_loop(
     intervals: @[IntervalPair],
     count: u64,
     pos: u64,
-    has_prev: bool,
+    has_prev: bool8,
     prev_end: u64
 ) -> u64
     requires count <= intervals.length
@@ -158,7 +158,7 @@ machine validate_intervals_loop(
         true -> PROJ_OK,
         false -> {
             let pair: IntervalPair = intervals[pos];
-            let order_ok: bool = match has_prev {
+            let order_ok: bool8 = match has_prev {
                 false -> true,
                 true -> prev_end <= pair.start
             };

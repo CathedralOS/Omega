@@ -39,7 +39,7 @@ public const LATE_BINDING_CHECKED_STATIC_ARGUMENT: u32 = 3u32;
 
 public data SymbolCustodyRow [copy] {
     symbol_kind: u32;
-    has_declaration_source: bool;
+    has_declaration_source: bool8;
     declaration_source_id: u32;
 }
 
@@ -97,7 +97,7 @@ public data TraitClosureMemberRow [copy] {
 
 public data OperationRecordFieldRow [copy] {
     existing_field_symbol: u32;
-    has_qualifier: bool;
+    has_qualifier: bool8;
     qualifier_trait_symbol: u32;
     field_name_hash: u64;
     resolved_field_symbol: u32;
@@ -120,7 +120,7 @@ public data RecordedSelectionOccurrence [copy] {
 public data NormalizedStaticOperandRow [copy] {
     source_span_key: u64;
     exposure: u32;
-    has_exposure: bool;
+    has_exposure: bool8;
     compiler_partition: u32;
     resolved_entry_symbol: u32;
 }
@@ -143,12 +143,12 @@ data FieldMatchSummary [copy] {
 }
 
 data ClosureCountOutcome [copy] {
-    ok: bool;
+    ok: bool8;
     count: u64;
 }
 
 data StackPushOutcome [copy] {
-    ok: bool;
+    ok: bool8;
     depth: u64;
 }
 
@@ -183,7 +183,7 @@ public machine reconcile_copy_targets(
                 false -> {
                     let left_slot: u64 = retained.symbol_or_late_binding as u64;
                     let right_slot: u64 = candidate.symbol_or_late_binding as u64;
-                    let share_declaration: bool = left_slot < custody_table.length && right_slot < custody_table.length && custody_table[left_slot].symbol_kind == custody_table[right_slot].symbol_kind
+                    let share_declaration: bool8 = left_slot < custody_table.length && right_slot < custody_table.length && custody_table[left_slot].symbol_kind == custody_table[right_slot].symbol_kind
                         && custody_table[left_slot].has_declaration_source && custody_table[right_slot].has_declaration_source && custody_table[left_slot].declaration_source_id == custody_table[right_slot].declaration_source_id;
                     match share_declaration {
                         true -> {
@@ -260,7 +260,7 @@ public machine group_expression_candidates(
             false -> group_count,
             true -> {
                 let row: GroupedOccurrenceRow = groups[group_index];
-                let matches_key: bool = row.source_span_key == candidate.source_span_key && row.exposure == candidate.exposure && row.selection_kind == candidate.selection_kind
+                let matches_key: bool8 = row.source_span_key == candidate.source_span_key && row.exposure == candidate.exposure && row.selection_kind == candidate.selection_kind
                     && row.compiler_partition == candidate.compiler_partition && row.operator_question == candidate.operator_question;
                 transition matches_key {
                     true -> group_index,
@@ -448,7 +448,7 @@ public machine group_expression_candidates_indexed(
                     true -> GroupSlotProbe { kind: GROUP_PROBE_EMPTY, group_index: 0u64, table_slot: slot },
                     false -> {
                         let g_idx: u64 = entry as u64;
-                        let matched: bool = match g_idx < group_count && g_idx < groups.length {
+                        let matched: bool8 = match g_idx < group_count && g_idx < groups.length {
                             true -> {
                                 let row: GroupedOccurrenceRow = groups[g_idx];
                                 row.source_span_key == candidate.source_span_key && row.exposure == candidate.exposure && row.selection_kind == candidate.selection_kind
@@ -575,7 +575,7 @@ public machine resolve_trait_operation_record_fields(
     closure_scratch: @mutable [ClosureMemberEntry],
     fields: @mutable [OperationRecordFieldRow]
 ) -> FieldResolutionSummary {
-    let needs_resolution: bool = has_unresolved_field(fields, 0u64);
+    let needs_resolution: bool8 = has_unresolved_field(fields, 0u64);
     transition !needs_resolution {
         true -> FieldResolutionSummary {
                 status: FIELD_RESOLVE_OK,
@@ -622,7 +622,7 @@ public machine resolve_trait_operation_record_fields(
     machine has_unresolved_field(
         field_table: @[OperationRecordFieldRow],
         field_index: u64
-    ) -> bool
+    ) -> bool8
         requires field_index <= field_table.length
         terminates by field_table.length - field_index {
         transition field_index < field_table.length {
@@ -869,7 +869,7 @@ public machine resolve_trait_operation_record_fields(
         closure: @[ClosureMemberEntry],
         closure_count: u64,
         entry_index: u64,
-        require_qualifier: bool,
+        require_qualifier: bool8,
         qualifier_trait: u32,
         target_name_hash: u64,
         accumulated: FieldMatchSummary
@@ -880,7 +880,7 @@ public machine resolve_trait_operation_record_fields(
             false -> accumulated,
             true -> {
                 let entry: ClosureMemberEntry = closure[entry_index];
-                let matches: bool = entry.member_name_hash == target_name_hash && (!require_qualifier || entry.declaring_trait_symbol == qualifier_trait);
+                let matches: bool8 = entry.member_name_hash == target_name_hash && (!require_qualifier || entry.declaring_trait_symbol == qualifier_trait);
                 let updated: FieldMatchSummary = match matches {
                     false -> accumulated,
                     true ->
@@ -1014,7 +1014,7 @@ public machine finalize_normalized_static_operands(
             false -> FieldMatchSummary { match_count: match_count, first_member_symbol: first_slot },
             true -> {
                 let row: RecordedSelectionOccurrence = occurrence_table[occurrence_index];
-                let matches: bool = row.source_span_key == operand.source_span_key && row.selection_kind == SELECTION_KIND_STATIC_ARGUMENT && row.exposure == operand.exposure
+                let matches: bool8 = row.source_span_key == operand.source_span_key && row.selection_kind == SELECTION_KIND_STATIC_ARGUMENT && row.exposure == operand.exposure
                     && (!operand.has_exposure || row.compiler_partition == operand.compiler_partition);
                 let next_count: u32 = match matches {
                     true -> saturating_inc_u32(match_count),
@@ -1074,7 +1074,7 @@ public machine finalize_normalized_static_operands(
                                         },
                                     false -> {
                                         let row: RecordedSelectionOccurrence = occurrence_table[occurrence_slot];
-                                        let is_late_static: bool = row.target.target_kind == TARGET_KIND_LATE_BOUND && row.target.symbol_or_late_binding == LATE_BINDING_CHECKED_STATIC_ARGUMENT;
+                                        let is_late_static: bool8 = row.target.target_kind == TARGET_KIND_LATE_BOUND && row.target.symbol_or_late_binding == LATE_BINDING_CHECKED_STATIC_ARGUMENT;
                                         transition is_late_static {
                                             true -> {
                                                 occurrence_table[occurrence_slot] = RecordedSelectionOccurrence {
@@ -1090,7 +1090,7 @@ public machine finalize_normalized_static_operands(
                                                 finalize_loop(occurrence_table, operand_table, operand_index + 1u64, finalized_count + 1u64)
                                             },
                                             false -> {
-                                                let already_matches: bool = row.target.target_kind == TARGET_KIND_RESOLVED && row.target.symbol_or_late_binding == operand.resolved_entry_symbol;
+                                                let already_matches: bool8 = row.target.target_kind == TARGET_KIND_RESOLVED && row.target.symbol_or_late_binding == operand.resolved_entry_symbol;
                                                 transition already_matches {
                                                     true -> finalize_loop(occurrence_table, operand_table, operand_index + 1u64, finalized_count),
                                                     false ->
@@ -1201,7 +1201,7 @@ public machine finalize_normalized_static_operands_indexed(
                     true -> FieldMatchSummary { match_count: match_count, first_member_symbol: first_slot },
                     false -> {
                         let row: RecordedSelectionOccurrence = occurrence_table[cur_slot];
-                        let matches: bool = row.source_span_key == operand.source_span_key && row.selection_kind == SELECTION_KIND_STATIC_ARGUMENT
+                        let matches: bool8 = row.source_span_key == operand.source_span_key && row.selection_kind == SELECTION_KIND_STATIC_ARGUMENT
                             && row.exposure == operand.exposure && (!operand.has_exposure || row.compiler_partition == operand.compiler_partition);
                         let next_count: u32 = match matches {
                             true -> saturating_inc_u32(match_count),
@@ -1271,7 +1271,7 @@ public machine finalize_normalized_static_operands_indexed(
                                         },
                                     false -> {
                                         let row: RecordedSelectionOccurrence = occurrence_table[occurrence_slot];
-                                        let is_late_static: bool = row.target.target_kind == TARGET_KIND_LATE_BOUND && row.target.symbol_or_late_binding == LATE_BINDING_CHECKED_STATIC_ARGUMENT;
+                                        let is_late_static: bool8 = row.target.target_kind == TARGET_KIND_LATE_BOUND && row.target.symbol_or_late_binding == LATE_BINDING_CHECKED_STATIC_ARGUMENT;
                                         transition is_late_static {
                                             true -> {
                                                 occurrence_table[occurrence_slot] = RecordedSelectionOccurrence {
@@ -1294,7 +1294,7 @@ public machine finalize_normalized_static_operands_indexed(
                                                 )
                                             },
                                             false -> {
-                                                let already_matches: bool = row.target.target_kind == TARGET_KIND_RESOLVED && row.target.symbol_or_late_binding == operand.resolved_entry_symbol;
+                                                let already_matches: bool8 = row.target.target_kind == TARGET_KIND_RESOLVED && row.target.symbol_or_late_binding == operand.resolved_entry_symbol;
                                                 transition already_matches {
                                                     true ->
                                                         finalize_indexed_loop(
@@ -1330,30 +1330,30 @@ public machine finalize_normalized_static_operands_indexed(
 // and `authored_selections/groups.rs` (Binary pre-filter before type predicates).
 
 public data CallCandidateFilterInput [copy] {
-    is_source_origin: bool;
-    has_callback_result_relation: bool;
-    is_data_layout_query: bool;
-    is_builtin_special_form: bool;
-    target_symbol_valid: bool;
-    receiver_valid: bool;
-    in_contract_clause: bool;
-    top_level_lookup_not_found: bool;
+    is_source_origin: bool8;
+    has_callback_result_relation: bool8;
+    is_data_layout_query: bool8;
+    is_builtin_special_form: bool8;
+    target_symbol_valid: bool8;
+    receiver_valid: bool8;
+    in_contract_clause: bool8;
+    top_level_lookup_not_found: bool8;
 }
 
 public data StaticArgScanDecision [copy] {
-    should_scan_static_arguments: bool;
-    defer_call_arguments: bool;
+    should_scan_static_arguments: bool8;
+    defer_call_arguments: bool8;
 }
 
 // Mirrors `expression_candidates`'s short-circuit order for `ExpressionNode::Call`,
 // checking cheap local flags before layout/builtin/contract-clause queries.
 public machine should_record_authored_call_candidate(
     input: CallCandidateFilterInput
-) -> bool {
+) -> bool8 {
     match !input.is_source_origin || input.has_callback_result_relation || input.is_data_layout_query || input.is_builtin_special_form {
         true -> false,
         false -> {
-            let unbound_contract_call: bool = !input.target_symbol_valid && !input.receiver_valid && input.in_contract_clause && input.top_level_lookup_not_found;
+            let unbound_contract_call: bool8 = !input.target_symbol_valid && !input.receiver_valid && input.in_contract_clause && input.top_level_lookup_not_found;
             !unbound_contract_call
         }
     }
@@ -1363,8 +1363,8 @@ public machine should_record_authored_call_candidate(
 // is empty or the call target is already resolved.
 public machine plan_static_argument_candidate_scan(
     machine_argument_count: u64,
-    target_symbol_valid: bool,
-    target_selects_product_declarations: bool
+    target_symbol_valid: bool8,
+    target_selects_product_declarations: bool8
 ) -> StaticArgScanDecision {
     match machine_argument_count == 0u64 {
         true -> StaticArgScanDecision {

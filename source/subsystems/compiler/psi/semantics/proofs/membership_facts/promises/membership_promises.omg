@@ -32,12 +32,12 @@ public const MAX_PATH: u64 = 8u64;
 public data DomainDecl [copy] {
     kind: u8;
     id: u64;
-    has_establishment_routes: bool;
-    has_required_memberships: bool;
-    complete_predicate_theory: bool;
-    predicate_is_truth: bool;
-    has_byte_predicate: bool;
-    has_content_projection: bool;
+    has_establishment_routes: bool8;
+    has_required_memberships: bool8;
+    complete_predicate_theory: bool8;
+    predicate_is_truth: bool8;
+    has_byte_predicate: bool8;
+    has_content_projection: bool8;
     content_projection_id: u64;
     exact_issuer_machine_id: u64;
     authorizes_boundary_id: u64;
@@ -58,7 +58,7 @@ public data ConservationSideTerm [copy] {
     projection_id: u64;
     version: u8;
     root_place: u64;
-    has_segments: bool;
+    has_segments: bool8;
 }
 
 public data ConservationLaw [copy] {
@@ -70,12 +70,12 @@ public data ConservationLaw [copy] {
 
 public data CandidatePromiseRow [copy] {
     machine_id: u64;
-    is_result: bool;
+    is_result: bool8;
     subject_kind: u8;
     subject_id: u64;
     version: u8;
-    is_whole_location: bool;
-    needs_projection_evidence: bool;
+    is_whole_location: bool8;
+    needs_projection_evidence: bool8;
     domain_kind: u8;
     domain_id: u64;
     from_boundary_id: u64;
@@ -97,7 +97,7 @@ public data ReturnBinding [copy] {
 }
 
 public data TransportResult [copy] {
-    ok: bool;
+    ok: bool8;
     subject_kind: u8;
     subject_id: u64;
     path_len: u64;
@@ -106,12 +106,12 @@ public data TransportResult [copy] {
 }
 
 public data RefinementFact [copy] {
-    is_result: bool;
+    is_result: bool8;
     subject_kind: u8;
     subject_id: u64;
     domain_kind: u8;
     domain_id: u64;
-    has_case_projection: bool;
+    has_case_projection: bool8;
 }
 
 public data DomainEdge [copy] {
@@ -121,18 +121,18 @@ public data DomainEdge [copy] {
 }
 
 public data PromiseCollectResult [copy] {
-    ok: bool;
+    ok: bool8;
     count: u64;
 }
 
 public data DomainSupplyResult [copy] {
-    ok: bool;
-    supplies: bool;
+    ok: bool8;
+    supplies: bool8;
 }
 
 public data RefinementCheckResult [copy] {
-    ok: bool;
-    holds: bool;
+    ok: bool8;
+    holds: bool8;
 }
 
 /// Pure predicate domains do not invent an additional issuer obligation
@@ -141,7 +141,7 @@ public machine is_pure_predicate(
     domains: @[DomainDecl],
     kind: u8,
     id: u64
-) -> bool {
+) -> bool8 {
     let idx: u64 = find_domain(domains, kind, id, 0u64);
     match idx < domains.length {
         true -> {
@@ -165,7 +165,7 @@ public machine exact_issuer_establishes_result(
     machine_id: u64,
     result_spec: MachineResultSpec,
     row: CandidatePromiseRow
-) -> bool {
+) -> bool8 {
     match row.is_result && row.is_whole_location {
         false -> false,
         _ -> {
@@ -174,7 +174,7 @@ public machine exact_issuer_establishes_result(
                 false -> false,
                 _ -> {
                     let d: DomainDecl = domains[idx];
-                    let route_ok: bool = d.has_establishment_routes && d.exact_issuer_machine_id == machine_id;
+                    let route_ok: bool8 = d.has_establishment_routes && d.exact_issuer_machine_id == machine_id;
                     match row.domain_kind == DOM_SCALAR {
                         true ->
                             result_spec.kind == RESULT_SCALAR && row.subject_kind == SUBJ_VALUE && result_spec.id == row.subject_id && d.predicate_is_truth
@@ -200,7 +200,7 @@ public machine conserved_into_result(
     laws: @[ConservationLaw],
     terms: @[ConservationSideTerm],
     row: CandidatePromiseRow
-) -> bool {
+) -> bool8 {
     match row.is_result && result_spec.kind == RESULT_STRUCTURAL && row.domain_kind == DOM_STRUCTURAL && row.subject_kind == SUBJ_STORAGE && row.is_whole_location
             && row.subject_id == result_spec.id {
         false -> false,
@@ -224,7 +224,7 @@ public machine conserved_into_result(
 public machine boundary_establishes_row(
     domains: @[DomainDecl],
     row: CandidatePromiseRow
-) -> bool {
+) -> bool8 {
     match row.from_boundary_id == 0u64 || !row.is_result || row.domain_kind != DOM_STRUCTURAL || row.version != VER_CURRENT {
         true -> false,
         _ -> {
@@ -365,15 +365,15 @@ public machine check_normal_membership_refinement(
     selected_explicit: @[RefinementFact],
     selected_declared_result: @[RefinementFact],
     edges: @[DomainEdge]
-) -> bool {
+) -> bool8 {
     mutable visited: [u64; 16] = zero_value::<[u64; 16]>();
     let res: RefinementCheckResult = check_normal_membership_refinement_into(required, selected_explicit, selected_declared_result, edges, @mutable visited[..]);
     res.ok && res.holds
 }
 
 public data EdgeScanRes [copy] {
-    found: bool;
-    overflow: bool;
+    found: bool8;
+    overflow: bool8;
     count: u64;
 }
 
@@ -406,7 +406,7 @@ public machine domain_supplies(
     kind: u8,
     actual: u64,
     required: u64
-) -> bool {
+) -> bool8 {
     mutable visited: [u64; 16] = zero_value::<[u64; 16]>();
     let res: DomainSupplyResult = domain_supplies_into(edges, kind, actual, required, @mutable visited[..]);
     res.ok && res.supplies
@@ -483,7 +483,7 @@ machine contains_u64_prefix(
     len: u64,
     target: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires len <= arr.length && idx <= len
     terminates by len - idx {
     match idx >= len {
@@ -541,7 +541,7 @@ machine any_fact_proves_into(
     facts: @[RefinementFact],
     edges: @[DomainEdge],
     query: RefinementFact,
-    skip_case_projected: bool,
+    skip_case_projected: bool8,
     visited: @mutable [u64],
     idx: u64
 ) -> RefinementCheckResult
@@ -551,11 +551,11 @@ machine any_fact_proves_into(
         true -> RefinementCheckResult { ok: true, holds: false },
         _ -> {
             let f: RefinementFact = facts[idx];
-            let eligible: bool = match skip_case_projected {
+            let eligible: bool8 = match skip_case_projected {
                 true -> !f.has_case_projection,
                 _ -> true
             };
-            let key_matches: bool = eligible && f.is_result == query.is_result && f.subject_kind == query.subject_kind && f.subject_id == query.subject_id
+            let key_matches: bool8 = eligible && f.is_result == query.is_result && f.subject_kind == query.subject_kind && f.subject_id == query.subject_id
                 && f.domain_kind == query.domain_kind;
             match key_matches {
                 false -> any_fact_proves_into(facts, edges, query, skip_case_projected, visited, idx + 1u64),
@@ -603,17 +603,17 @@ machine any_law_conserves(
     result_place: u64,
     domain_id: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= laws.length
     terminates by laws.length - idx {
     match idx >= laws.length {
         true -> false,
         _ -> {
             let law: ConservationLaw = laws[idx];
-            let left_is_res: bool = side_is_result(terms, law.left_start, law.left_len, owner_proj, result_place);
-            let right_is_in: bool = side_is_consumed_inputs(terms, params, law.right_start, law.right_len, owner_proj, domain_id);
-            let right_is_res: bool = side_is_result(terms, law.right_start, law.right_len, owner_proj, result_place);
-            let left_is_in: bool = side_is_consumed_inputs(terms, params, law.left_start, law.left_len, owner_proj, domain_id);
+            let left_is_res: bool8 = side_is_result(terms, law.left_start, law.left_len, owner_proj, result_place);
+            let right_is_in: bool8 = side_is_consumed_inputs(terms, params, law.right_start, law.right_len, owner_proj, domain_id);
+            let right_is_res: bool8 = side_is_result(terms, law.right_start, law.right_len, owner_proj, result_place);
+            let left_is_in: bool8 = side_is_consumed_inputs(terms, params, law.left_start, law.left_len, owner_proj, domain_id);
             match (left_is_res && right_is_in) || (right_is_res && left_is_in) {
                 true -> true,
                 _ -> any_law_conserves(laws, terms, params, owner_proj, result_place, domain_id, idx + 1u64)
@@ -628,7 +628,7 @@ machine side_is_result(
     len: u64,
     owner_proj: u64,
     result_place: u64
-) -> bool {
+) -> bool8 {
     match len == 1u64 {
         false -> false,
         _ ->
@@ -649,7 +649,7 @@ machine side_is_consumed_inputs(
     len: u64,
     owner_proj: u64,
     domain_id: u64
-) -> bool {
+) -> bool8 {
     match len == 0u64 {
         true -> false,
         _ ->
@@ -667,14 +667,14 @@ machine all_terms_consumed(
     end: u64,
     owner_proj: u64,
     domain_id: u64
-) -> bool
+) -> bool8
     requires cur <= end && end <= terms.length
     terminates by end - cur {
     match cur >= end {
         true -> true,
         _ -> {
             let t: ConservationSideTerm = terms[cur];
-            let ok: bool = t.projection_id == owner_proj && !t.has_segments && t.version == VER_ENTRY && has_owned_qualified_param(
+            let ok: bool8 = t.projection_id == owner_proj && !t.has_segments && t.version == VER_ENTRY && has_owned_qualified_param(
                 params,
                 t.root_place,
                 domain_id,
@@ -693,7 +693,7 @@ machine has_owned_qualified_param(
     place_id: u64,
     domain_id: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= params.length
     terminates by params.length - idx {
     match idx >= params.length {
@@ -726,15 +726,15 @@ machine collect_loop_checked(
         true -> PromiseCollectResult { ok: true, count: count },
         _ -> {
             let row: CandidatePromiseRow = candidates[idx];
-            let skip_boundary: bool = boundary_establishes_row(domains, row);
-            let skip_result: bool = row.is_result && (conserved_into_result(domains, result_spec, params, laws, terms, row) || exact_issuer_establishes_result(
+            let skip_boundary: bool8 = boundary_establishes_row(domains, row);
+            let skip_result: bool8 = row.is_result && (conserved_into_result(domains, result_spec, params, laws, terms, row) || exact_issuer_establishes_result(
                 domains,
                 row.machine_id,
                 result_spec,
                 row
             ));
-            let skip_pure: bool = !row.needs_projection_evidence && is_pure_predicate(domains, row.domain_kind, row.domain_id);
-            let keep: bool = !skip_boundary && !skip_result && !skip_pure;
+            let skip_pure: bool8 = !row.needs_projection_evidence && is_pure_predicate(domains, row.domain_kind, row.domain_id);
+            let keep: bool8 = !skip_boundary && !skip_result && !skip_pure;
             match keep {
                 false -> collect_loop_checked(domains, result_spec, params, laws, terms, candidates, out, idx + 1u64, count),
                 true ->
@@ -778,15 +778,15 @@ machine collect_loop(
         true -> count,
         _ -> {
             let row: CandidatePromiseRow = candidates[idx];
-            let skip_boundary: bool = boundary_establishes_row(domains, row);
-            let skip_result: bool = row.is_result && (conserved_into_result(domains, result_spec, params, laws, terms, row) || exact_issuer_establishes_result(
+            let skip_boundary: bool8 = boundary_establishes_row(domains, row);
+            let skip_result: bool8 = row.is_result && (conserved_into_result(domains, result_spec, params, laws, terms, row) || exact_issuer_establishes_result(
                 domains,
                 row.machine_id,
                 result_spec,
                 row
             ));
-            let skip_pure: bool = !row.needs_projection_evidence && is_pure_predicate(domains, row.domain_kind, row.domain_id);
-            let keep: bool = !skip_boundary && !skip_result && !skip_pure;
+            let skip_pure: bool8 = !row.needs_projection_evidence && is_pure_predicate(domains, row.domain_kind, row.domain_id);
+            let keep: bool8 = !skip_boundary && !skip_result && !skip_pure;
             match keep && count < out.length {
                 true -> {
                     let pkind: u8 = match row.is_result {
@@ -812,7 +812,7 @@ machine collect_loop(
 machine promise_lt(
     a: ReturnPromise,
     b: ReturnPromise
-) -> bool {
+) -> bool8 {
     match a.machine_id != b.machine_id {
         true -> a.machine_id < b.machine_id,
         _ ->
@@ -838,7 +838,7 @@ machine promise_lt(
 machine promise_eq(
     a: ReturnPromise,
     b: ReturnPromise
-) -> bool {
+) -> bool8 {
     a.machine_id == b.machine_id && a.promise_kind == b.promise_kind && a.subject_kind == b.subject_kind && a.subject_id == b.subject_id && a.domain_kind == b.domain_kind
         && a.domain_id == b.domain_id
 }

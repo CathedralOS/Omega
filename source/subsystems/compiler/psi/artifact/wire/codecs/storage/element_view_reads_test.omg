@@ -10,7 +10,7 @@ public trait ElementViewReadTests {
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     match cond {
@@ -25,7 +25,7 @@ machine same_bytes(
     left: @[u8],
     right: @[u8],
     remaining: u64
-) -> bool
+) -> bool8
     requires remaining <= left.length && remaining <= right.length
     terminates by remaining {
     transition {
@@ -148,7 +148,7 @@ public machine test_element_view_read_rejections()
     machine reject(
         input: @[u8],
         expected: u8
-    ) -> bool {
+    ) -> bool8 {
         mutable cursor: |wire|::WireReader = |wire|::WireReader { offset: 1 };
         mutable output: |views|::ElementViewRead;
         output.source.place = 77;
@@ -160,7 +160,7 @@ public machine test_element_view_read_rejections()
     machine reject_prefixes(
         input: @[u8],
         length: u64
-    ) -> bool
+    ) -> bool8
         requires length <= input.length
         terminates by length {
         transition {

@@ -66,7 +66,7 @@ public data PsiExecutionClassification [copy] {
 // Each registered test starts with its own meter. Build, comparison and
 // source runs use the same allowance after CLI validation.
 public machine resolve_test_work_budget(
-    has_explicit_budget: bool,
+    has_explicit_budget: bool8,
     explicit_budget: u64
 ) -> u64 {
     match has_explicit_budget {
@@ -78,7 +78,7 @@ public machine resolve_test_work_budget(
 // Mirrors `cohort_worker_count` (`registered_tests.rs:338-347`).
 public machine cohort_worker_count(
     bucket_len: u64,
-    on_budget_worker: bool,
+    on_budget_worker: bool8,
     budget_workers: u64,
     available_parallelism: u64
 ) -> u64 {
@@ -108,12 +108,11 @@ public machine cohort_worker_count(
 // non-Wasm and promotes groups of size >= 2 to shared cohorts while leaving size-1 groups as singles.
 public machine partition_tests_into_cohorts(
     cohort_keys: @[u64],
-    is_wasm: bool,
+    is_wasm: bool8,
     out_cohort_ids: @mutable [u64],
-    out_is_cohort: @mutable [bool]
+    out_is_cohort: @mutable [bool8]
 ) -> CohortPlanSummary
-    requires cohort_keys.length == out_cohort_ids.length && cohort_keys.length == out_is_cohort.length
-{
+    requires cohort_keys.length == out_cohort_ids.length && cohort_keys.length == out_is_cohort.length {
     match is_wasm {
         true -> {
             mark_all_singles(out_cohort_ids, out_is_cohort, 0u64);
@@ -128,12 +127,11 @@ public machine partition_tests_into_cohorts(
 
     machine mark_all_singles(
         ids: @mutable [u64],
-        flags: @mutable [bool],
+        flags: @mutable [bool8],
         idx: u64
     )
         requires ids.length == flags.length && idx <= ids.length
-        terminates by ids.length - idx
-    {
+        terminates by ids.length - idx {
         match idx < ids.length {
             true -> {
                 ids[idx] = 0u64;
@@ -152,8 +150,7 @@ public machine partition_tests_into_cohorts(
     ) -> u64
         requires idx <= keys.length && acc <= idx
         ensures result <= keys.length
-        terminates by keys.length - idx
-    {
+        terminates by keys.length - idx {
         match idx < keys.length {
             true -> {
                 let next_acc: u64 = match keys[idx] == target_key {
@@ -174,8 +171,7 @@ public machine partition_tests_into_cohorts(
     ) -> u64
         requires limit <= keys.length && idx <= limit
         ensures result <= limit
-        terminates by limit - idx
-    {
+        terminates by limit - idx {
         match idx < limit {
             true ->
                 match keys[idx] == target_key {
@@ -189,7 +185,7 @@ public machine partition_tests_into_cohorts(
     machine assign_groups(
         keys: @[u64],
         ids: @mutable [u64],
-        flags: @mutable [bool],
+        flags: @mutable [bool8],
         idx: u64,
         next_cohort_id: u64,
         cohort_tests: u64,
@@ -197,8 +193,7 @@ public machine partition_tests_into_cohorts(
     ) -> CohortPlanSummary
         requires keys.length == ids.length && keys.length == flags.length && idx <= keys.length
         requires next_cohort_id <= idx && cohort_tests <= idx && single_tests <= idx
-        terminates by keys.length - idx
-    {
+        terminates by keys.length - idx {
         match idx < keys.length {
             true -> {
                 let key: u64 = keys[idx];
@@ -206,7 +201,7 @@ public machine partition_tests_into_cohorts(
                 match earlier < idx {
                     true -> {
                         let cid: u64 = ids[earlier];
-                        let is_c: bool = flags[earlier];
+                        let is_c: bool8 = flags[earlier];
                         ids[idx] = cid;
                         flags[idx] = is_c;
                         let next_ct: u64 = match is_c {
@@ -248,7 +243,7 @@ public machine partition_tests_into_cohorts(
 // Mirrors `standard_input` (`registered_tests.rs:385-401`):
 // hosted targets (Linux, macOS, Windows, WASI) receive an empty EOF pipe when stdin is omitted.
 public machine resolve_standard_input_mode(
-    has_explicit_stdin: bool,
+    has_explicit_stdin: bool8,
     target_profile: u8
 ) -> u8 {
     match has_explicit_stdin {
@@ -266,7 +261,7 @@ public machine resolve_standard_input_mode(
 // Mirrors `native.rs:192-219`: maps bounded-process capture errors and limits_reached to EngineError.
 public machine classify_native_capture_error(
     capture_err_kind: u8,
-    has_limit_reached: bool
+    has_limit_reached: bool8
 ) -> u8 {
     match capture_err_kind == CAPTURE_ERR_SPAWN {
         true -> |ra|::ENGINE_UNAVAILABLE,
@@ -284,9 +279,9 @@ public machine classify_native_capture_error(
 
 // Mirrors `psi.rs:189-199` (`map_runtime_error`).
 public machine map_psi_runtime_error(
-    has_sponsor_exhaustion: bool,
-    is_file_observation_error: bool,
-    unavailable_before_guest_effects: bool
+    has_sponsor_exhaustion: bool8,
+    is_file_observation_error: bool8,
+    unavailable_before_guest_effects: bool8
 ) -> u8 {
     match has_sponsor_exhaustion || is_file_observation_error {
         true -> |ra|::ENGINE_INCOMPLETE,
@@ -353,10 +348,10 @@ public machine classify_psi_execution_status(
 
 // Mirrors `psi.rs:351-395` (`prepare_filesystem`).
 public machine select_psi_filesystem_mode(
-    private_filesystem: bool,
+    private_filesystem: bool8,
     target_profile: u8,
     host_profile: u8,
-    host_is_windows: bool
+    host_is_windows: bool8
 ) -> u8 {
     match !private_filesystem {
         true -> FS_MODE_STANDARD_STREAMS_ONLY,
@@ -400,9 +395,8 @@ public machine validate_windows_private_path(
         bytes: @[u8],
         seg_start: u64,
         seg_end: u64
-    ) -> bool
-        requires seg_start <= seg_end && seg_end <= bytes.length
-    {
+    ) -> bool8
+        requires seg_start <= seg_end && seg_end <= bytes.length {
         match seg_start >= seg_end {
             true -> false,
             false -> {
@@ -423,10 +417,9 @@ public machine validate_windows_private_path(
         bytes: @[u8],
         pos: u64,
         seg_start: u64
-    ) -> bool
+    ) -> bool8
         requires seg_start <= pos && pos <= bytes.length
-        terminates by bytes.length - pos
-    {
+        terminates by bytes.length - pos {
         match pos >= bytes.length {
             true -> segment_is_valid(bytes, seg_start, pos),
             false -> {
@@ -449,17 +442,16 @@ public machine validate_windows_private_path(
 
     machine is_cont(
         b: u8
-    ) -> bool {
+    ) -> bool8 {
         (b & 192u8) == 128u8
     }
 
     machine is_valid_utf8(
         bytes: @[u8],
         pos: u64
-    ) -> bool
+    ) -> bool8
         requires bytes.length < WIN_PRIVATE_PATH_MAX_LEN && pos <= bytes.length
-        terminates by bytes.length - pos
-    {
+        terminates by bytes.length - pos {
         match pos >= bytes.length {
             true -> true,
             false -> {
@@ -481,7 +473,7 @@ public machine validate_windows_private_path(
                                             true -> {
                                                 let b1: u8 = bytes[pos + 1u64];
                                                 let b2: u8 = bytes[pos + 2u64];
-                                                let ok3: bool = is_cont(b1) && is_cont(b2) && !(b0 == 224u8 && b1 < 160u8) && !(b0 == 237u8 && b1 >= 160u8);
+                                                let ok3: bool8 = is_cont(b1) && is_cont(b2) && !(b0 == 224u8 && b1 < 160u8) && !(b0 == 237u8 && b1 >= 160u8);
                                                 match ok3 {
                                                     true -> is_valid_utf8(bytes, pos + 3u64),
                                                     false -> false
@@ -497,7 +489,7 @@ public machine validate_windows_private_path(
                                                         let b1: u8 = bytes[pos + 1u64];
                                                         let b2: u8 = bytes[pos + 2u64];
                                                         let b3: u8 = bytes[pos + 3u64];
-                                                        let ok4: bool = is_cont(b1) && is_cont(b2) && is_cont(b3) && !(b0 == 240u8 && b1 < 144u8)
+                                                        let ok4: bool8 = is_cont(b1) && is_cont(b2) && is_cont(b3) && !(b0 == 240u8 && b1 < 144u8)
                                                             && !(b0 == 244u8 && b1 >= 144u8);
                                                         match ok4 {
                                                             true -> is_valid_utf8(bytes, pos + 4u64),
@@ -517,10 +509,9 @@ public machine validate_windows_private_path(
     machine has_backslash_or_colon(
         bytes: @[u8],
         pos: u64
-    ) -> bool
+    ) -> bool8
         requires pos <= bytes.length
-        terminates by bytes.length - pos
-    {
+        terminates by bytes.length - pos {
         match pos < bytes.length {
             true ->
                 match bytes[pos] == 92u8 || bytes[pos] == 58u8 {
@@ -534,11 +525,11 @@ public machine validate_windows_private_path(
 
 // Mirrors `psi.rs:531-547`: rejects symlinks, reparse points, and non-regular output leaves.
 public machine classify_windows_private_walk_step(
-    is_symlink: bool,
+    is_symlink: bool8,
     file_attributes: u32,
-    is_dir: bool,
-    is_file: bool,
-    is_last: bool
+    is_dir: bool8,
+    is_file: bool8,
+    is_last: bool8
 ) -> u8 {
     match is_symlink || (file_attributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0u32 {
         true -> WIN_WALK_ERR_NOT_REGULAR_FILE,

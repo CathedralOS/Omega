@@ -17,15 +17,15 @@ public const CAPTURE_MATCH_AMBIGUOUS: u8 = 2u8;
 
 public data ParameterSlot [copy] {
     kind: u8;
-    has_static_record_schema: bool;
+    has_static_record_schema: bool8;
 }
 
 public data TypeRefDescriptor [copy] {
     kind: u8;
     base_symbol: u64;
     lifetime_count: u64;
-    is_conformance_symbol: bool;
-    is_closed_argument: bool;
+    is_conformance_symbol: bool8;
+    is_closed_argument: bool8;
 }
 
 public data ApplicationHeader [copy] {
@@ -54,8 +54,8 @@ public data CaptureMatchResult [copy] {
 }
 
 public data ProviderRowEntry [copy] {
-    owns_realization: bool;
-    already_captured: bool;
+    owns_realization: bool8;
+    already_captured: bool8;
     realization_symbol: u64;
 }
 
@@ -68,7 +68,7 @@ public data ProviderRowEntry [copy] {
 public machine is_applied_implementation_target(
     parameter: ParameterSlot,
     argument_ref: TypeRefDescriptor
-) -> bool {
+) -> bool8 {
     match {
         argument_ref.kind != TYPE_REF_GENERIC -> false,
         argument_ref.lifetime_count != 0u64 -> false,
@@ -215,7 +215,7 @@ machine find_existing_capture_loop(
     declaration_symbol: u64,
     identity_hash: u64,
     lexical_owner: u64,
-    found_any: bool,
+    found_any: bool8,
     first_match_index: u64
 ) -> CaptureMatchResult
     requires capture_index <= captures.length
@@ -231,7 +231,7 @@ machine find_existing_capture_loop(
             },
         true -> {
             let entry: CaptureSummary = captures[capture_index];
-            let matches_entry: bool = entry.declaration_symbol == declaration_symbol && entry.identity_hash == identity_hash && entry.lexical_owner == lexical_owner;
+            let matches_entry: bool8 = entry.declaration_symbol == declaration_symbol && entry.identity_hash == identity_hash && entry.lexical_owner == lexical_owner;
             match {
                 matches_entry && found_any -> CaptureMatchResult {
                         status: CAPTURE_MATCH_AMBIGUOUS,
@@ -289,7 +289,7 @@ machine is_strictly_sorted_loop(
     values: @[u64],
     check_index: u64,
     last_index: u64
-) -> bool
+) -> bool8
     requires check_index <= last_index, last_index < values.length
     terminates by last_index - check_index {
     transition check_index < last_index {
@@ -435,7 +435,7 @@ public machine collect_unique_missing_owned_rows(
             let unique: u64 = match raw_count <= 1u64 {
                 true -> raw_count,
                 false -> {
-                    let already_strictly_sorted: bool = is_strictly_sorted_loop(output_symbols, 0u64, raw_count - 1u64);
+                    let already_strictly_sorted: bool8 = is_strictly_sorted_loop(output_symbols, 0u64, raw_count - 1u64);
                     match already_strictly_sorted {
                         true -> raw_count,
                         false -> {
@@ -458,7 +458,7 @@ public data ConformanceAritySummary [copy] {
 machine has_lifetime_free_generic_conformance_loop(
     conformances: @[ConformanceAritySummary],
     conformance_index: u64
-) -> bool
+) -> bool8
     requires conformance_index <= conformances.length
     terminates by conformances.length - conformance_index {
     transition conformance_index < conformances.length {
@@ -476,7 +476,7 @@ machine has_lifetime_free_generic_conformance_loop(
 // Mirrors the early-exit gate in `named_conformances::prepare_applied_implementation_arguments`.
 public machine has_lifetime_free_generic_conformance(
     conformances: @[ConformanceAritySummary]
-) -> bool {
+) -> bool8 {
     has_lifetime_free_generic_conformance_loop(conformances, 0u64)
 }
 
@@ -498,10 +498,10 @@ public machine collect_all_applied_implementation_targets_gated(
 // Mirrors the fast-path row skip in `conformance_headers.rs` when `root.keeps_declared_signatures`
 // holds for either an entire leaf trait conformance or an own-trait row.
 public machine should_skip_conformance_header_row(
-    root_keeps_declared: bool,
-    root_has_parents: bool,
+    root_keeps_declared: bool8,
+    root_has_parents: bool8,
     root_trait_symbol: u64,
     row_declaring_trait_symbol: u64
-) -> bool {
+) -> bool8 {
     root_keeps_declared && (!root_has_parents || row_declaring_trait_symbol == root_trait_symbol)
 }

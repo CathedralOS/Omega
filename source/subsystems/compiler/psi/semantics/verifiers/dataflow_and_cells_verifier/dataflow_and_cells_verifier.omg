@@ -28,7 +28,7 @@ public data DataflowVerificationRequest [copy] {
 }
 
 public data DataflowVerificationVerdict [copy] {
-    admitted: bool;
+    admitted: bool8;
     failing_stage: u8;
     refusal_code: u32;
     dataflow: |dataflow_verifier|::DescriptorDataflowVerdict;
@@ -125,9 +125,9 @@ public machine dataflow_and_cells_verify_dataflow_transport_live_loans_and_exit_
     touched_live_scratch: @mutable [u32],
     loan_nodes: @[|loan_choices|::LoanChoiceNode],
     loan_arrivals: @[u64],
-    loan_grounded_scratch: @mutable [bool],
+    loan_grounded_scratch: @mutable [bool8],
     predecessor_source_ids: @[u64],
-    predecessor_reaches_flags: @[bool],
+    predecessor_reaches_flags: @[bool8],
     flat_nodes_scratch: @mutable [|flat_loans|::FlatLoanChoiceEntry],
     boundary_rows: @[|terminal_calls|::BoundarySelectionRow],
     consume_specs: @[|terminal_writes|::CallArgumentConsumeSpec],

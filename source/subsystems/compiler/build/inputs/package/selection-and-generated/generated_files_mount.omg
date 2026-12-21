@@ -20,8 +20,8 @@ public data TextSpan [copy] {
 
 public data GeneratedSourceInput [copy] {
     logical_name: TextSpan;
-    is_valid_utf8: bool;
-    collides_with_captured_or_fs: bool;
+    is_valid_utf8: bool8;
+    collides_with_captured_or_fs: bool8;
     source_handle: u64;
 }
 
@@ -35,7 +35,7 @@ public data GeneratedFileRecord [copy] {
 
 public data DependencyHandoffBatch [copy] {
     package_id: u64;
-    has_package_root: bool;
+    has_package_root: bool8;
     purpose: u8;
     source_offset: u64;
     source_len: u64;
@@ -89,8 +89,7 @@ machine compare_spans_loop(
     requires b_off <= pool.length
     requires min_len <= pool.length - b_off
     requires idx <= min_len
-    terminates by min_len - idx
-{
+    terminates by min_len - idx {
     transition idx == min_len {
         true -> {
             transition a_len < b_len {
@@ -159,8 +158,7 @@ machine lower_bound_occupied(
     requires lo <= hi
     requires hi <= occupied.length
     ensures result <= hi
-    terminates by hi - lo
-{
+    terminates by hi - lo {
     transition lo < hi {
         false -> lo,
         true -> {
@@ -203,8 +201,7 @@ machine shift_u64_right(
 )
     requires insert_at <= cursor
     requires cursor < items.length
-    terminates by cursor - insert_at
-{
+    terminates by cursor - insert_at {
     transition cursor == insert_at {
         true -> {},
         false -> {
@@ -216,26 +213,26 @@ machine shift_u64_right(
 
 machine is_valid_scope(
     scope: u8
-) -> bool {
+) -> bool8 {
     scope == |sel|::SCOPE_PRODUCT || scope == |sel|::SCOPE_BUILD
 }
 
 machine is_valid_purpose(
     purpose: u8
-) -> bool {
+) -> bool8 {
     purpose == |sel|::PURPOSE_PRODUCT || purpose == |sel|::PURPOSE_BUILD
 }
 
 machine is_valid_stratum(
     stratum: u8
-) -> bool {
+) -> bool8 {
     stratum == STRATUM_CURRENT_ACTIVATION || stratum == STRATUM_DEPENDENCY_ACTIVATION
 }
 
 machine span_in_pool(
     span: TextSpan,
     pool_len: u64
-) -> bool {
+) -> bool8 {
     match span.offset <= pool_len {
         true -> span.len <= pool_len - span.offset,
         false -> false
@@ -248,12 +245,11 @@ machine occupied_table_valid_loop(
     entry_count: u64,
     occupied: @[u64],
     idx: u64
-) -> bool
+) -> bool8
     requires entry_count <= entries.length
     requires entry_count <= occupied.length
     requires idx <= entry_count
-    terminates by entry_count - idx
-{
+    terminates by entry_count - idx {
     transition idx == entry_count {
         true -> true,
         false -> {
@@ -293,10 +289,9 @@ machine batch_has_duplicate_name_before(
     prefix: @[GeneratedSourceInput],
     target_name: TextSpan,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= prefix.length
-    terminates by prefix.length - idx
-{
+    terminates by prefix.length - idx {
     transition idx == prefix.length {
         true -> false,
         false -> {
@@ -325,8 +320,7 @@ machine precheck_mount_batch(
     requires idx <= source_len
     requires entry_count <= entries.length
     requires entry_count <= occupied.length
-    terminates by source_len - idx
-{
+    terminates by source_len - idx {
     transition idx == source_len {
         true -> GEN_OK,
         false -> {
@@ -335,8 +329,8 @@ machine precheck_mount_batch(
                 true -> GEN_ERR_INVALID_UTF8,
                 false -> {
                     let pos: u64 = lower_bound_occupied(pool, entries, entry_count, occupied, 0u64, entry_count, src.logical_name, scope);
-                    let already_occupied: bool = is_occupied_match(pool, entries, entry_count, occupied, pos, src.logical_name, scope);
-                    let dup_in_batch: bool = batch_has_duplicate_name_before(pool, @sources[source_offset..source_offset + idx], src.logical_name, 0u64);
+                    let already_occupied: bool8 = is_occupied_match(pool, entries, entry_count, occupied, pos, src.logical_name, scope);
+                    let dup_in_batch: bool8 = batch_has_duplicate_name_before(pool, @sources[source_offset..source_offset + idx], src.logical_name, 0u64);
                     transition src.collides_with_captured_or_fs || already_occupied || dup_in_batch {
                         true -> GEN_ERR_COLLISION,
                         false -> {
@@ -368,7 +362,7 @@ machine precheck_mount_batch(
 // Pre-validates tags, sorted occupied index, and the entire batch before mutating `entries` or `occupied`.
 public machine mount_generated_sources(
     pool: @[u8],
-    has_package_root: bool,
+    has_package_root: bool8,
     package_id: u64,
     scope: u8,
     stratum: u8,
@@ -384,8 +378,7 @@ public machine mount_generated_sources(
     requires entry_count <= entries.length
     requires entry_count <= occupied.length
     ensures result.entry_count <= entries.length
-    ensures result.entry_count <= occupied.length
-{
+    ensures result.entry_count <= occupied.length {
     transition !is_valid_scope(scope) || !is_valid_stratum(stratum) {
         true -> MountOutcome {
                 status: GEN_ERR_INVALID_INPUT,
@@ -461,8 +454,7 @@ machine mount_loop(
     requires entry_count <= occupied.length
     ensures result.entry_count <= entries.length
     ensures result.entry_count <= occupied.length
-    terminates by source_len - idx
-{
+    terminates by source_len - idx {
     transition idx == source_len {
         true -> MountOutcome {
                 status: GEN_OK,
@@ -479,7 +471,7 @@ machine mount_loop(
                     },
                 false -> {
                     let pos: u64 = lower_bound_occupied(pool, entries, entry_count, occupied, 0u64, entry_count, src.logical_name, scope);
-                    let already_occupied: bool = is_occupied_match(pool, entries, entry_count, occupied, pos, src.logical_name, scope);
+                    let already_occupied: bool8 = is_occupied_match(pool, entries, entry_count, occupied, pos, src.logical_name, scope);
                     transition src.collides_with_captured_or_fs || already_occupied {
                         true -> MountOutcome {
                                 status: GEN_ERR_COLLISION,
@@ -534,11 +526,10 @@ machine is_occupied_match(
     pos: u64,
     target_name: TextSpan,
     target_scope: u8
-) -> bool
+) -> bool8
     requires entry_count <= entries.length
     requires entry_count <= occupied.length
-    requires pos <= entry_count
-{
+    requires pos <= entry_count {
     transition pos < entry_count {
         false -> false,
         true -> {
@@ -557,7 +548,7 @@ machine is_occupied_match(
 public machine mount_for_package(
     pool: @[u8],
     root_package_id: u64,
-    root_has_package_root: bool,
+    root_has_package_root: bool8,
     own_sources: @[GeneratedSourceInput],
     own_len: u64,
     requested_scope: u8,
@@ -570,8 +561,7 @@ public machine mount_for_package(
     requires own_len <= own_sources.length
     requires handoff_len <= handoffs.length
     ensures result.entry_count <= entries.length
-    ensures result.entry_count <= occupied.length
-{
+    ensures result.entry_count <= occupied.length {
     transition !is_valid_scope(requested_scope) {
         true -> MountOutcome {
                 status: GEN_ERR_INVALID_INPUT,
@@ -618,8 +608,7 @@ machine mount_package_handoffs_loop(
     requires entry_count <= occupied.length
     ensures result.entry_count <= entries.length
     ensures result.entry_count <= occupied.length
-    terminates by handoff_len - idx
-{
+    terminates by handoff_len - idx {
     transition idx == handoff_len {
         true -> MountOutcome {
                 status: GEN_OK,
@@ -716,8 +705,7 @@ machine lower_bound_u64(
     requires lo <= hi
     requires hi <= items.length
     ensures result <= hi
-    terminates by hi - lo
-{
+    terminates by hi - lo {
     transition lo < hi {
         false -> lo,
         true -> {
@@ -754,8 +742,7 @@ public machine mount_for_build_libraries(
     requires handoff_len <= handoffs.length
     ensures result.entry_count <= entries.length
     ensures result.entry_count <= occupied.length
-    ensures result.mounted_pkg_count <= mounted_pkgs.length
-{
+    ensures result.mounted_pkg_count <= mounted_pkgs.length {
     mount_build_libs_loop(pool, handoffs, handoff_len, 0u64, handoff_sources, entries, occupied, 0u64, mounted_pkgs, 0u64)
 }
 
@@ -779,8 +766,7 @@ machine mount_build_libs_loop(
     ensures result.entry_count <= entries.length
     ensures result.entry_count <= occupied.length
     ensures result.mounted_pkg_count <= mounted_pkgs.length
-    terminates by handoff_len - idx
-{
+    terminates by handoff_len - idx {
     transition idx == handoff_len {
         true -> MountOutcome {
                 status: GEN_OK,
@@ -812,7 +798,7 @@ machine mount_build_libs_loop(
                             ),
                         false -> {
                             let pos: u64 = lower_bound_u64(mounted_pkgs, 0u64, mounted_count, h.package_id);
-                            let already_mounted: bool = match pos < mounted_count {
+                            let already_mounted: bool8 = match pos < mounted_count {
                                 true -> mounted_pkgs[pos] == h.package_id,
                                 _ -> false
                             };

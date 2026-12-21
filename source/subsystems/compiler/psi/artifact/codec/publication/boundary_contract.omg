@@ -7,7 +7,7 @@ public machine begin(
     enc: @mutable |digest|::DomainDigestEncoder,
     requirement: @[u8],
     result: @[u8],
-    terminates_guarantee: bool
+    terminates_guarantee: bool8
 ) {
     |digest|::dde_init(enc, "omega.lowered-machine-public-contract.v2\0");
     |digest|::dde_raw(enc, requirement);
@@ -32,9 +32,9 @@ public machine begin(
 
 public machine finish(
     enc: @mutable |digest|::DomainDigestEncoder,
-    suspends: bool,
-    blocks: bool,
-    terminates_guarantee: bool
+    suspends: bool8,
+    blocks: bool8,
+    terminates_guarantee: bool8
 ) -> [u8; 32] {
     |digest|::dde_bool(enc, suspends);
     |digest|::dde_bool(enc, blocks);

@@ -12,13 +12,12 @@ public machine decode_option_tag(
     buf: @[u8],
     pos: u64
 ) -> |bundled_record_codec|::TagDecodeOutcome
-    requires pos <= buf.length
-{
+    requires pos <= buf.length {
     |bundled_record_codec|::decode_option_tag(buf, pos)
 }
 
 public machine error_code_is_valid(
     code: u8
-) -> bool {
+) -> bool8 {
     |package_input_errors|::error_code_is_valid(code)
 }

@@ -32,13 +32,13 @@ public data EntryBinding [copy] {
 }
 
 public data OptSymbolKey [copy] {
-    found: bool;
+    found: bool8;
     symbol: |val|::SymbolKey;
 }
 
 public data DomainSchema [copy] {
     declaration: |val|::SymbolKey;
-    ok: bool;
+    ok: bool8;
     semantic_domain_id: u32;
 }
 
@@ -83,7 +83,7 @@ public machine entry_application_in_source(
 public machine entry_application_eq(
     a: EntryApplication,
     b: EntryApplication
-) -> bool {
+) -> bool8 {
     a.source_identity == b.source_identity && a.application_handle == b.application_handle
 }
 
@@ -95,7 +95,7 @@ public machine prepared_new_into(
     entries: @[EntryBinding],
     domain_schemas: @[DomainSchema],
     wanted_scratch: @mutable [|val|::SymbolKey],
-    found_scratch: @mutable [bool],
+    found_scratch: @mutable [bool8],
     out_constants: @mutable [u32],
     out_entries: @mutable [EntryBinding],
     out_domain_schemas: @mutable [DomainSchema],
@@ -173,7 +173,7 @@ public machine prepared_new(
     out: @mutable PreparedTypedTrees
 ) -> u8 {
     mutable wanted_scratch: [|val|::SymbolKey; 64];
-    mutable found_scratch: [bool; 64];
+    mutable found_scratch: [bool8; 64];
     mutable summary: PreparedTypedTreesSummary;
     let status: u8 = prepared_new_into(
         issuer,
@@ -251,13 +251,13 @@ public machine prepared_entry_for_application(
 
 public machine prepared_finite_family_is_valid(
     roster: @|ff|::FiniteFamilyRoster
-) -> bool {
+) -> bool8 {
     roster.count > 0u64 && roster.count <= 31u64
 }
 
 public machine prepared_finite_family_contains(
     roster: @|ff|::FiniteFamilyRoster,
     wanted: u64
-) -> bool {
+) -> bool8 {
     prepared_finite_family_is_valid(roster) && |ff|::contains (roster, wanted)
 }

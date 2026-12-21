@@ -25,7 +25,7 @@ public trait Stage01TypesAndCastEntriesTests {
 }
 
 machine assert_true(
-    condition: bool
+    condition: bool8
 )
     crashes? Trap {
     transition condition {
@@ -345,7 +345,7 @@ public machine test_scoped_type_keeps_boolean_values_on_their_respective_owners(
     machine check_owner(
         tables: @|trees|::SyntaxTreeTables,
         owner: |spans|::PageHandle,
-        expected: bool
+        expected: bool8
     ) -> |spans|::PageHandle
         crashes? Trap {
         let index: u64 = owner.arena_index as u64;
@@ -374,7 +374,7 @@ public machine test_scoped_type_keeps_boolean_values_on_their_respective_owners(
 machine check_boolean(
     tables: @|trees|::SyntaxTreeTables,
     argument: |values|::StaticMachineArgument,
-    expected: bool
+    expected: bool8
 )
     crashes? Trap {
     match argument {
@@ -397,7 +397,7 @@ machine check_boolean(
 machine check_value(
     tables: @|trees|::SyntaxTreeTables,
     expression: |spans|::PageHandle,
-    expected: bool
+    expected: bool8
 )
     crashes? Trap {
     let expression_index: u64 = expression.arena_index as u64;

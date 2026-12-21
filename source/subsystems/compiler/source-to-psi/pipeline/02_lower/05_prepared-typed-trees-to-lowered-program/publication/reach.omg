@@ -40,7 +40,7 @@ public data ServiceBinding [copy] {
 }
 
 public data ServiceLookupOut [copy] {
-    found: bool;
+    found: bool8;
     service_id: u64;
 }
 
@@ -56,7 +56,7 @@ public data ClosureOut [copy] {
 }
 
 public data MachineReachInput [copy] {
-    has_authored_ceiling: bool;
+    has_authored_ceiling: bool8;
     boundary_start: u64;
     boundary_count: u64;
 }
@@ -65,7 +65,7 @@ public data BoundaryReachInput [copy] {
     boundary_id: u64;
     ceiling_start: u64;
     ceiling_count: u64;
-    has_install_work: bool;
+    has_install_work: bool8;
     install_work_machine: u64;
 }
 
@@ -271,7 +271,7 @@ machine reach_sorted_contains_u64(
     sorted: @[u64],
     len: u64,
     target: u64
-) -> bool
+) -> bool8
     requires len <= sorted.length {
     let pos: u64 = lower_bound_u64_loop(sorted, 0u64, len, target);
     pos < len && sorted[pos] == target
@@ -333,7 +333,7 @@ public machine sorted_insert_one_u64(
                                 true -> raw_pos,
                                 false -> to_count
                             };
-                            let exists: bool = match pos < to_count {
+                            let exists: bool8 = match pos < to_count {
                                 true -> to[pos] == value,
                                 false -> false
                             };
@@ -610,7 +610,7 @@ machine publish_closure_loop(
     index: u64,
     output: @mutable [u64],
     written: u64,
-    ordered: bool
+    ordered: bool8
 ) -> u64
     requires defs.length <= slots.length && index <= defs.length
     requires written <= output.length
@@ -629,7 +629,7 @@ machine publish_closure_loop(
                 true -> {
                     transition written < output.length {
                         true -> {
-                            let still_ordered: bool = ordered && (written == 0u64 || output[written - 1u64] < service);
+                            let still_ordered: bool8 = ordered && (written == 0u64 || output[written - 1u64] < service);
                             output[written] = service;
                             publish_closure_loop(defs, slots, index + 1u64, output, written + 1u64, still_ordered)
                         },
@@ -640,7 +640,7 @@ machine publish_closure_loop(
                             };
                             transition compacted < output.length {
                                 true -> {
-                                    let still_ordered: bool = compacted == 0u64 || output[compacted - 1u64] < service;
+                                    let still_ordered: bool8 = compacted == 0u64 || output[compacted - 1u64] < service;
                                     output[compacted] = service;
                                     publish_closure_loop(defs, slots, index + 1u64, output, compacted + 1u64, still_ordered)
                                 },
@@ -1147,8 +1147,8 @@ public const SERVICE_LOOKUP_EMPTY_SLOT: u64 = 18446744073709551615u64;
 public data ServiceLookupIndex [copy] {
     applied_count: u64;
     binding_count: u64;
-    using_open_applied: bool;
-    using_open_bindings: bool;
+    using_open_applied: bool8;
+    using_open_bindings: bool8;
 }
 
 machine mix_service_u64(
@@ -1190,7 +1190,7 @@ machine place_binding_slot_step(
     binding_index: u64,
     bindings: @[ServiceBinding],
     slots: @mutable [u64]
-) -> bool
+) -> bool8
     requires slot_count > 0u64
     requires slot_count <= slots.length
     requires slot_index < slot_count
@@ -1261,7 +1261,7 @@ machine place_applied_slot_step(
     applied_index: u64,
     applied: @[AppliedServiceBinding],
     slots: @mutable [u64]
-) -> bool
+) -> bool8
     requires slot_count > 0u64
     requires slot_count <= slots.length
     requires slot_index < slot_count
@@ -1340,8 +1340,8 @@ public machine build_service_lookup_index(
     requires binding_slots.length > 0u64 {
     let applied_slot_count: u64 = applied_slots.length;
     let binding_slot_count: u64 = binding_slots.length;
-    let use_open_applied: bool = applied_count > SERVICE_LOOKUP_INLINE_LIMIT;
-    let use_open_bindings: bool = binding_count > SERVICE_LOOKUP_INLINE_LIMIT;
+    let use_open_applied: bool8 = applied_count > SERVICE_LOOKUP_INLINE_LIMIT;
+    let use_open_bindings: bool8 = binding_count > SERVICE_LOOKUP_INLINE_LIMIT;
     match use_open_applied {
         true -> {
             _ = clear_service_slots_step(0u64, applied_slot_count, applied_slots);
@@ -1519,7 +1519,7 @@ public data ClosedCallEdgePair [copy] {
 }
 
 public data ClosedCallCsrOutcome [copy] {
-    ok: bool;
+    ok: bool8;
     total_edges: u64;
 }
 
@@ -1530,7 +1530,7 @@ public machine build_closed_call_csr(
     offsets_out: @mutable [u32],
     targets_out: @mutable [u32],
     write_scratch: @mutable [u32],
-    inactive_out: @mutable [bool]
+    inactive_out: @mutable [bool8]
 ) -> ClosedCallCsrOutcome
     requires pair_count <= pairs.length
     requires spec_count < offsets_out.length
@@ -1541,7 +1541,7 @@ public machine build_closed_call_csr(
         false -> {
             zero_u32(offsets_out, 0u64, spec_count + 1u64);
             zero_bool(inactive_out, 0u64, spec_count);
-            let counted_ok: bool = count_pass(spec_count, pairs, pair_count, offsets_out, inactive_out, 0u64);
+            let counted_ok: bool8 = count_pass(spec_count, pairs, pair_count, offsets_out, inactive_out, 0u64);
             transition !counted_ok {
                 true -> ClosedCallCsrOutcome { ok: false, total_edges: 0u64 },
                 false -> {
@@ -1570,7 +1570,7 @@ public machine build_closed_call_csr(
     }
 
     machine zero_bool(
-        buf: @mutable [bool],
+        buf: @mutable [bool8],
         i: u64,
         n: u64
     )
@@ -1590,9 +1590,9 @@ public machine build_closed_call_csr(
         pairs: @[ClosedCallEdgePair],
         pair_count: u64,
         offsets: @mutable [u32],
-        inactive: @mutable [bool],
+        inactive: @mutable [bool8],
         i: u64
-    ) -> bool
+    ) -> bool8
         requires pair_count <= pairs.length && pair_count <= 4294967295u64
         requires spec_count < offsets.length && inactive.length >= spec_count
         requires i <= pair_count
@@ -1692,7 +1692,7 @@ public data PolicySigNode [copy] {
 }
 
 public data PolicySigPushOut [copy] {
-    ok: bool;
+    ok: bool8;
     next_len: u64;
 }
 
@@ -1777,11 +1777,11 @@ public const INVOKES_ENTRY_CALLABLE_PARAM: u64 = 2u64;
 // an in-scope machine parameter is allowed only on machine-level `invokes` (never on a
 // boundary trait requirement), and undeclared or non-boundary symbols fail closed.
 public machine validate_boundary_invokes_entry(
-    symbol_found: bool,
-    is_trait_kind: bool,
-    is_boundary_trait: bool,
-    is_local_machine_param: bool,
-    allow_machine_param: bool
+    symbol_found: bool8,
+    is_trait_kind: bool8,
+    is_boundary_trait: bool8,
+    is_local_machine_param: bool8,
+    allow_machine_param: bool8
 ) -> u64 {
     match !symbol_found {
         true -> INVOKES_ENTRY_INVALID,

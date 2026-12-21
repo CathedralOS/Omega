@@ -9,7 +9,7 @@ public trait PsiEntryMemoryTests {
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap
     reaches none {
@@ -111,7 +111,7 @@ machine make_bool_field(
 machine make_signed_i8_field(
     id: u64,
     offset: u64,
-    requires_evidence: bool,
+    requires_evidence: bool8,
     min_val: i64,
     max_val: i64
 ) -> |em|::EntryFieldSpec
@@ -220,8 +220,8 @@ public machine test_observation_framing()
 
     mutable hdr0: [u8; 84];
     mutable hdr1: [u8; 84];
-    let w0: bool = |em|::write_observation_header(spec0, @mutable hdr0[..]);
-    let w1: bool = |em|::write_observation_header(spec1, @mutable hdr1[..]);
+    let w0: bool8 = |em|::write_observation_header(spec0, @mutable hdr0[..]);
+    let w1: bool8 = |em|::write_observation_header(spec1, @mutable hdr1[..]);
 
     mutable stream: [u8; 173];
     zero_bytes(@mutable stream[..], 0u64);
@@ -289,8 +289,8 @@ public machine test_record_fields_and_obligations()
         @mutable occupied[..],
         @mutable decoded[..]
     );
-    let val0_ok: bool = |em|::bits_to_i64(decoded[0].lo) == -2i64;
-    let val1_ok: bool = |em|::bits_to_i64(decoded[1].lo) == -3i64;
+    let val0_ok: bool8 = |em|::bits_to_i64(decoded[0].lo) == -2i64;
+    let val1_ok: bool8 = |em|::bits_to_i64(decoded[1].lo) == -3i64;
 
     // Out of bounds (-3 = 253 in field 0, outside [-2, 9]) rejected.
     mutable bytes_oob: [u8; 2];
@@ -519,7 +519,7 @@ public machine test_padding_and_overlap_across_bitset_words()
         @mutable occupied[..],
         @mutable decoded[..]
     );
-    let pad_vals_ok: bool = decoded[0].bool_value && decoded[1].bool_value;
+    let pad_vals_ok: bool8 = decoded[0].bool_value && decoded[1].bool_value;
 
     // Nonzero padding byte in second bitset word (offset 70) -> rejected.
     contents[70] = 1u8;

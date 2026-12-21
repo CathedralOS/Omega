@@ -79,79 +79,79 @@ public const COLLECTION_ELEMENT_VIEW_MUT: u8 = 2u8;
 public const COLLECTION_OTHER: u8 = 3u8;
 
 public data PackedOperandSpec [copy] {
-    root_known: bool;
-    has_authority: bool;
+    root_known: bool8;
+    has_authority: bool8;
     access: u8;
-    lane_type_valid: bool;
-    projection_accessible: bool;
+    lane_type_valid: bool8;
+    projection_accessible: bool8;
 }
 
 public data PackedOpResultSpec [copy] {
-    has_structural_result: bool;
-    unrestricted_plain: bool;
-    estab_empty: bool;
-    add_input_empty: bool;
-    result_lane_valid: bool;
-    is_op_result_home: bool;
+    has_structural_result: bool8;
+    unrestricted_plain: bool8;
+    estab_empty: bool8;
+    add_input_empty: bool8;
+    result_lane_valid: bool8;
+    is_op_result_home: bool8;
 }
 
 public data ConstructorClaimItem [copy] {
     claim_id: u64;
-    static_owned_valid: bool;
+    static_owned_valid: bool8;
     storage_key: u64;
 }
 
 public data FieldDeclItem [copy] {
     field_id: u64;
-    is_erased_relevance: bool;
-    is_relevant: bool;
+    is_erased_relevance: bool8;
+    is_relevant: bool8;
     field_type_kind: u8;
-    requires_init_evidence: bool;
+    requires_init_evidence: bool8;
     expected_structural_type: u64;
 }
 
 public data FieldInitItem [copy] {
     field_id: u64;
     value_kind: u8;
-    has_range_obligation: bool;
+    has_range_obligation: bool8;
     arg_access: u8;
-    arg_has_sub_segment: bool;
-    arg_projected_type_valid: bool;
+    arg_has_sub_segment: bool8;
+    arg_projected_type_valid: bool8;
     arg_projected_type: u64;
 }
 
 public data ScalarCaseProjItem [copy] {
-    starts_with_case: bool;
+    starts_with_case: bool8;
     case_id: u64;
 }
 
 public data ArrayElementItem [copy] {
     access: u8;
     home_id: u64;
-    source_known: bool;
+    source_known: bool8;
     resolved_type: u64;
-    projection_valid: bool;
+    projection_valid: bool8;
 }
 
 public data NativeCodeLayoutSpec [copy] {
-    has_structural_result: bool;
-    machine_known: bool;
+    has_structural_result: bool8;
+    machine_known: bool8;
     multiplicity: u8;
-    custody_empty: bool;
-    is_op_result_home: bool;
-    result_type_known: bool;
-    is_record: bool;
+    custody_empty: bool8;
+    is_op_result_home: bool8;
+    result_type_known: bool8;
+    is_record: bool8;
     field_count: u64;
-    any_field_erased: bool;
-    field0_is_addr: bool;
-    field1_is_structural: bool;
-    view_is_element_view: bool;
-    view_is_mutable: bool;
-    region_is_record: bool;
+    any_field_erased: bool8;
+    field0_is_addr: bool8;
+    field1_is_structural: bool8;
+    view_is_element_view: bool8;
+    view_is_mutable: bool8;
+    region_is_record: bool8;
     region_field_count: u64;
-    any_region_field_erased: bool;
-    region_field0_is_addr: bool;
-    region_field1_is_u64: bool;
+    any_region_field_erased: bool8;
+    region_field0_is_addr: bool8;
+    region_field1_is_u64: bool8;
 }
 
 // --- Packed integer & packed float ---
@@ -172,7 +172,7 @@ machine validate_packed_operands_loop(
                     match op.has_authority {
                         false -> ERR_PACKED_OPERAND_AUTHORITY,
                         true -> {
-                            let ok: bool = op.access == ACCESS_SHARED_BORROW && op.lane_type_valid && op.projection_accessible;
+                            let ok: bool8 = op.access == ACCESS_SHARED_BORROW && op.lane_type_valid && op.projection_accessible;
                             match ok {
                                 false -> ERR_PACKED_OPERAND_SHAPE,
                                 true -> validate_packed_operands_loop(operands, idx + 1u64)
@@ -191,7 +191,7 @@ public machine validate_packed_op(
     match res.has_structural_result {
         false -> ERR_NO_STRUCTURAL_RESULT,
         true -> {
-            let res_ok: bool = res.unrestricted_plain && res.estab_empty && res.add_input_empty && res.result_lane_valid && res.is_op_result_home;
+            let res_ok: bool8 = res.unrestricted_plain && res.estab_empty && res.add_input_empty && res.result_lane_valid && res.is_op_result_home;
             match res_ok {
                 false -> ERR_PACKED_RESULT_SHAPE,
                 true -> validate_packed_operands_loop(operands, 0u64)
@@ -203,39 +203,40 @@ public machine validate_packed_op(
 // --- Scalar array establishment ---
 
 public machine validate_establish_scalar_array(
-    has_structural_result: bool,
-    proj_quals_empty: bool,
+    has_structural_result: bool8,
+    proj_quals_empty: bool8,
     element_count: u64,
-    proj_matches_leaf: bool,
+    proj_matches_leaf: bool8,
     multiplicity: u8,
-    claims_empty: bool,
-    estab_empty: bool,
-    quals_hold: bool,
-    is_op_result_home: bool,
-    has_fixed_leaf: bool,
+    claims_empty: bool8,
+    estab_empty: bool8,
+    quals_hold: bool8,
+    is_op_result_home: bool8,
+    has_fixed_leaf: bool8,
     fixed_leaf_count: u64,
-    has_app_leaf: bool,
-    leaf_has_restriction: bool
+    has_app_leaf: bool8,
+    leaf_has_restriction: bool8
 ) -> u32 {
     match has_structural_result {
         false -> ERR_NO_STRUCTURAL_RESULT,
         true -> {
-            let proj_ok: bool = match proj_quals_empty {
+            let proj_ok: bool8 = match proj_quals_empty {
                 true -> true,
                 false -> element_count > 0u64 && proj_matches_leaf
             };
             match proj_ok {
                 false -> ERR_SCALAR_ARRAY_PROJ_LEAF,
                 true -> {
-                    let count_ok: bool = match has_fixed_leaf {
+                    let count_ok: bool8 = match has_fixed_leaf {
                         true -> element_count == fixed_leaf_count,
                         false -> has_app_leaf
                     };
-                    let shape_ok: bool = multiplicity == MULT_UNRESTRICTED && claims_empty && estab_empty && quals_hold && is_op_result_home && count_ok;
+                    let shape_ok: bool8 = multiplicity == MULT_UNRESTRICTED && claims_empty && estab_empty && quals_hold && is_op_result_home
+                        && count_ok;
                     match shape_ok {
                         false -> ERR_SCALAR_ARRAY_SHAPE,
                         true -> {
-                            let restricted_bad: bool = match has_fixed_leaf {
+                            let restricted_bad: bool8 = match has_fixed_leaf {
                                 true -> fixed_leaf_count != 0u64 && leaf_has_restriction,
                                 false -> has_app_leaf && element_count > 0u64 && leaf_has_restriction
                             };
@@ -257,7 +258,7 @@ machine all_proj_inactive_sibling(
     projs: @[ScalarCaseProjItem],
     active_case: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= projs.length
     terminates by projs.length - idx {
     match idx >= projs.length {
@@ -289,7 +290,7 @@ machine check_scalar_case_fields(
         false -> {
             let d: FieldDeclItem = decls[idx];
             let f: FieldInitItem = inits[idx];
-            let ok: bool = d.field_id == f.field_id && !d.is_erased_relevance && d.field_type_kind == FIELD_TYPE_SCALAR && d.requires_init_evidence == f.has_range_obligation;
+            let ok: bool8 = d.field_id == f.field_id && !d.is_erased_relevance && d.field_type_kind == FIELD_TYPE_SCALAR && d.requires_init_evidence == f.has_range_obligation;
             match ok {
                 false -> ERR_FIELD_BINDING_INVALID,
                 true -> check_scalar_case_fields(decls, inits, idx + 1u64)
@@ -299,22 +300,22 @@ machine check_scalar_case_fields(
 }
 
 public machine validate_establish_scalar_case(
-    has_structural_result: bool,
+    has_structural_result: bool8,
     active_case: u64,
     multiplicity: u8,
-    claims_empty: bool,
+    claims_empty: bool8,
     projs: @[ScalarCaseProjItem],
-    is_op_result_home: bool,
-    type_known: bool,
-    is_sum: bool,
-    case_found: bool,
+    is_op_result_home: bool8,
+    type_known: bool8,
+    is_sum: bool8,
+    case_found: bool8,
     decls: @[FieldDeclItem],
     inits: @[FieldInitItem]
 ) -> u32 {
     match has_structural_result {
         false -> ERR_NO_STRUCTURAL_RESULT,
         true -> {
-            let surface_ok: bool = multiplicity <= MULT_AFFINE && claims_empty && all_proj_inactive_sibling(projs, active_case, 0u64);
+            let surface_ok: bool8 = multiplicity <= MULT_AFFINE && claims_empty && all_proj_inactive_sibling(projs, active_case, 0u64);
             match surface_ok {
                 false -> ERR_SCALAR_CASE_SURFACE,
                 true ->
@@ -349,7 +350,7 @@ machine claims_strictly_increasing(
     claims: @[ConstructorClaimItem],
     idx: u64,
     prev: u64
-) -> bool
+) -> bool8
     requires idx <= claims.length
     terminates by claims.length - idx {
     match idx >= claims.length {
@@ -365,7 +366,7 @@ machine claims_strictly_increasing(
 machine claims_all_static(
     claims: @[ConstructorClaimItem],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= claims.length
     terminates by claims.length - idx {
     match idx >= claims.length {
@@ -382,7 +383,7 @@ machine claim_disjoint_from_tail(
     claims: @[ConstructorClaimItem],
     key: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= claims.length
     terminates by claims.length - idx {
     match idx >= claims.length {
@@ -398,7 +399,7 @@ machine claim_disjoint_from_tail(
 machine claims_all_disjoint(
     claims: @[ConstructorClaimItem],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= claims.length
     terminates by claims.length - idx {
     match idx >= claims.length {
@@ -467,7 +468,7 @@ public machine validate_constructor_field(
                             match init.value_kind == FIELD_VAL_STRUCTURAL {
                                 false -> ERR_FIELD_OPERAND_MISMATCH,
                                 true -> {
-                                    let carrier_ok: bool = decl.field_type_kind == FIELD_TYPE_STRUCTURAL || decl.field_type_kind == FIELD_TYPE_BYTE_OWNED
+                                    let carrier_ok: bool8 = decl.field_type_kind == FIELD_TYPE_STRUCTURAL || decl.field_type_kind == FIELD_TYPE_BYTE_OWNED
                                         || decl.field_type_kind == FIELD_TYPE_BYTE_VIEW;
                                     match carrier_ok && init.arg_access == ACCESS_OWNED {
                                         false -> ERR_FIELD_OPERAND_MISMATCH,
@@ -495,8 +496,8 @@ machine validate_streaming_fields(
     d_idx: u64,
     inits: @[FieldInitItem],
     i_idx: u64,
-    require_relevant: bool,
-    filter_erased_type: bool
+    require_relevant: bool8,
+    filter_erased_type: bool8
 ) -> u32
     requires d_idx <= decls.length
     requires i_idx <= inits.length
@@ -509,7 +510,7 @@ machine validate_streaming_fields(
             },
         false -> {
             let d: FieldDeclItem = decls[d_idx];
-            let skip: bool = match filter_erased_type {
+            let skip: bool8 = match filter_erased_type {
                 true -> d.field_type_kind == FIELD_TYPE_ERASED,
                 false -> d.is_erased_relevance
             };
@@ -520,7 +521,7 @@ machine validate_streaming_fields(
                         true -> ERR_FIELD_COUNT_MISMATCH,
                         false -> {
                             let f: FieldInitItem = inits[i_idx];
-                            let id_ok: bool = match require_relevant {
+                            let id_ok: bool8 = match require_relevant {
                                 true -> f.field_id == d.field_id && d.is_relevant,
                                 false -> f.field_id == d.field_id && !d.is_erased_relevance
                             };
@@ -542,12 +543,12 @@ machine validate_streaming_fields(
 }
 
 public machine validate_establish_structural_case(
-    has_structural_result: bool,
+    has_structural_result: bool8,
     claims: @[ConstructorClaimItem],
-    is_op_result_home: bool,
-    type_known: bool,
-    is_sum_shape: bool,
-    case_found: bool,
+    is_op_result_home: bool8,
+    type_known: bool8,
+    is_sum_shape: bool8,
+    case_found: bool8,
     combined_decls: @[FieldDeclItem],
     inits: @[FieldInitItem]
 ) -> u32 {
@@ -580,11 +581,11 @@ public machine validate_establish_structural_case(
 }
 
 public machine validate_establish_record(
-    has_structural_result: bool,
+    has_structural_result: bool8,
     claims: @[ConstructorClaimItem],
-    is_op_result_home: bool,
-    type_known: bool,
-    is_record: bool,
+    is_op_result_home: bool8,
+    type_known: bool8,
+    is_record: bool8,
     decls: @[FieldDeclItem],
     inits: @[FieldInitItem]
 ) -> u32 {
@@ -615,10 +616,10 @@ public machine validate_establish_record(
 // --- Byte-sequence literal, zeroed, vacant, trivial-affine, primitive, concat ---
 
 public machine validate_establish_byte_sequence_literal(
-    result_is_unit: bool,
-    literal_decl_found: bool,
-    type_known: bool,
-    is_borrowed_byte_view: bool
+    result_is_unit: bool8,
+    literal_decl_found: bool8,
+    type_known: bool8,
+    is_borrowed_byte_view: bool8
 ) -> u32 {
     match result_is_unit {
         false -> ERR_BYTE_LITERAL_RESULT,
@@ -639,19 +640,19 @@ public machine validate_establish_byte_sequence_literal(
 }
 
 public machine validate_establish_zeroed_structural(
-    has_structural_result: bool,
+    has_structural_result: bool8,
     multiplicity: u8,
-    claims_empty: bool,
-    estab_empty: bool,
-    is_op_result_home: bool,
-    zeroed_proj_hold: bool,
-    zeroed_shape_ok: bool
+    claims_empty: bool8,
+    estab_empty: bool8,
+    is_op_result_home: bool8,
+    zeroed_proj_hold: bool8,
+    zeroed_shape_ok: bool8
 ) -> u32 {
     match has_structural_result {
         false -> ERR_NO_STRUCTURAL_RESULT,
         true -> {
             // Cheap-first custody & multiplicity checks before projected qualification check.
-            let ok: bool = multiplicity <= MULT_AFFINE && claims_empty && estab_empty && is_op_result_home && zeroed_proj_hold && zeroed_shape_ok;
+            let ok: bool8 = multiplicity <= MULT_AFFINE && claims_empty && estab_empty && is_op_result_home && zeroed_proj_hold && zeroed_shape_ok;
             match ok {
                 false -> ERR_ZEROED_SHAPE,
                 true -> OK
@@ -661,9 +662,9 @@ public machine validate_establish_zeroed_structural(
 }
 
 public machine validate_establish_structural_local(
-    has_structural_result: bool,
-    vacant_local_valid: bool,
-    is_op_result_home: bool
+    has_structural_result: bool8,
+    vacant_local_valid: bool8,
+    is_op_result_home: bool8
 ) -> u32 {
     match has_structural_result {
         false -> ERR_NO_STRUCTURAL_RESULT,
@@ -680,11 +681,11 @@ public machine validate_establish_structural_local(
 }
 
 public machine validate_establish_trivial_affine_local(
-    result_is_unit: bool,
-    local_decl_found: bool,
-    contains_access: bool,
-    type_known: bool,
-    is_empty_record: bool
+    result_is_unit: bool8,
+    local_decl_found: bool8,
+    contains_access: bool8,
+    type_known: bool8,
+    is_empty_record: bool8
 ) -> u32 {
     match result_is_unit {
         false -> ERR_TRIVIAL_AFFINE_RESULT,
@@ -709,20 +710,20 @@ public machine validate_establish_trivial_affine_local(
 }
 
 public machine validate_establish_primitive_local(
-    has_structural_result: bool,
-    source_found: bool,
+    has_structural_result: bool8,
+    source_found: bool8,
     source_scalar_type: u64,
-    memberships_computed: bool,
-    memberships_match: bool,
+    memberships_computed: bool8,
+    memberships_match: bool8,
     multiplicity: u8,
-    claims_empty: bool,
-    proj_empty: bool,
-    estab_empty: bool,
-    is_op_result_home: bool,
-    type_known: bool,
-    type_has_restriction: bool,
-    has_range_obligation: bool,
-    is_primitive_scalar: bool,
+    claims_empty: bool8,
+    proj_empty: bool8,
+    estab_empty: bool8,
+    is_op_result_home: bool8,
+    type_known: bool8,
+    type_has_restriction: bool8,
+    has_range_obligation: bool8,
+    is_primitive_scalar: bool8,
     carrier_scalar_type: u64
 ) -> u32 {
     match has_structural_result {
@@ -735,7 +736,7 @@ public machine validate_establish_primitive_local(
                         false -> ERR_PRIMITIVE_MEMBERSHIP,
                         true -> {
                             // Reuse source_scalar_type directly without rescanning machine declarations.
-                            let ok: bool = multiplicity == MULT_UNRESTRICTED && claims_empty && proj_empty && estab_empty && memberships_match
+                            let ok: bool8 = multiplicity == MULT_UNRESTRICTED && claims_empty && proj_empty && estab_empty && memberships_match
                                 && is_op_result_home && type_known && type_has_restriction == has_range_obligation && is_primitive_scalar && source_scalar_type == carrier_scalar_type;
                             match ok {
                                 false -> ERR_PRIMITIVE_CUSTODY,
@@ -748,9 +749,9 @@ public machine validate_establish_primitive_local(
 }
 
 public machine validate_establish_byte_sequence_concatenation(
-    has_structural_result: bool,
-    is_op_result_home: bool,
-    is_bounded_owned: bool
+    has_structural_result: bool8,
+    is_op_result_home: bool8,
+    is_bounded_owned: bool8
 ) -> u32 {
     match has_structural_result {
         false -> ERR_NO_STRUCTURAL_RESULT,
@@ -776,7 +777,7 @@ machine check_array_elements_loop(
         true -> OK,
         false -> {
             let e: ArrayElementItem = elements[idx];
-            let ok: bool = e.access == ACCESS_OWNED && e.home_id != result_home_id && e.source_known && e.resolved_type == expected_element_type
+            let ok: bool8 = e.access == ACCESS_OWNED && e.home_id != result_home_id && e.source_known && e.resolved_type == expected_element_type
                 && e.projection_valid;
             match ok {
                 false -> ERR_STRUCT_ARRAY_ELEMENT,
@@ -787,22 +788,22 @@ machine check_array_elements_loop(
 }
 
 public machine validate_establish_structural_array(
-    has_structural_result: bool,
+    has_structural_result: bool8,
     claims: @[ConstructorClaimItem],
-    quals_empty: bool,
-    is_op_result_home: bool,
+    quals_empty: bool8,
+    is_op_result_home: bool8,
     result_home_id: u64,
-    type_known: bool,
+    type_known: bool8,
     collection_kind: u8,
     extent_kind: u8,
     literal_extent: u64,
     expected_element_type: u64,
-    proj_empty: bool,
-    estab_empty: bool,
-    elem_type_known: bool,
-    elem_owns_linear: bool,
-    elem_no_code_affine: bool,
-    elem_descriptor_cleanup: bool,
+    proj_empty: bool8,
+    estab_empty: bool8,
+    elem_type_known: bool8,
+    elem_owns_linear: bool8,
+    elem_no_code_affine: bool8,
+    elem_descriptor_cleanup: bool8,
     elements: @[ArrayElementItem]
 ) -> u32 {
     match has_structural_result {
@@ -820,7 +821,7 @@ public machine validate_establish_structural_array(
                                 true ->
                                     match collection_kind == COLLECTION_FIXED_ARRAY {
                                         true -> {
-                                            let extent_ok: bool = match extent_kind == EXTENT_LITERAL {
+                                            let extent_ok: bool8 = match extent_kind == EXTENT_LITERAL {
                                                 true -> elements.length == literal_extent,
                                                 false -> extent_kind == EXTENT_APPLICATION
                                             };
@@ -836,7 +837,7 @@ public machine validate_establish_structural_array(
                                                     match elem_type_known {
                                                         false -> ERR_UNKNOWN_TYPE,
                                                         true -> {
-                                                            let view_ok: bool = proj_empty && estab_empty && claims.length == 0u64 && !elem_owns_linear
+                                                            let view_ok: bool8 = proj_empty && estab_empty && claims.length == 0u64 && !elem_owns_linear
                                                                 && elem_no_code_affine && elem_descriptor_cleanup;
                                                             match view_ok {
                                                                 false -> ERR_STRUCT_ARRAY_VIEW_CUSTODY,
@@ -856,10 +857,10 @@ public machine validate_establish_structural_array(
 // --- Machine address & native code layout ---
 
 public machine validate_machine_address(
-    has_scalar_result: bool,
-    machine_known: bool,
-    is_address_int: bool,
-    quals_empty: bool
+    has_scalar_result: bool8,
+    machine_known: bool8,
+    is_address_int: bool8,
+    quals_empty: bool8
 ) -> u32 {
     match has_scalar_result && machine_known && is_address_int && quals_empty {
         false -> ERR_MACHINE_ADDRESS_INVALID,
@@ -873,7 +874,7 @@ public machine validate_native_code_layout(
     match spec.has_structural_result {
         false -> ERR_NO_STRUCTURAL_RESULT,
         true -> {
-            let custody_ok: bool = spec.machine_known && spec.multiplicity <= MULT_AFFINE && spec.custody_empty;
+            let custody_ok: bool8 = spec.machine_known && spec.multiplicity <= MULT_AFFINE && spec.custody_empty;
             match custody_ok {
                 false -> ERR_NATIVE_CODE_CUSTODY,
                 true ->
@@ -883,7 +884,7 @@ public machine validate_native_code_layout(
                             match spec.result_type_known {
                                 false -> ERR_UNKNOWN_TYPE,
                                 true -> {
-                                    let rec_ok: bool = spec.is_record && spec.field_count == 2u64 && !spec.any_field_erased && spec.field0_is_addr
+                                    let rec_ok: bool8 = spec.is_record && spec.field_count == 2u64 && !spec.any_field_erased && spec.field0_is_addr
                                         && spec.field1_is_structural;
                                     match rec_ok {
                                         false -> ERR_NATIVE_CODE_RECORD,
@@ -891,7 +892,7 @@ public machine validate_native_code_layout(
                                             match spec.view_is_element_view && !spec.view_is_mutable {
                                                 false -> ERR_NATIVE_CODE_VIEW,
                                                 true -> {
-                                                    let reg_ok: bool = spec.region_is_record && spec.region_field_count == 2u64 && !spec.any_region_field_erased
+                                                    let reg_ok: bool8 = spec.region_is_record && spec.region_field_count == 2u64 && !spec.any_region_field_erased
                                                         && spec.region_field0_is_addr && spec.region_field1_is_u64;
                                                     match reg_ok {
                                                         false -> ERR_NATIVE_CODE_REGION,

@@ -60,11 +60,11 @@ machine emit_element_view(
     let inst: |lowered_ir|::LoweredInst = program.insts[slot];
     let a: u64 = inst.arg_a as u64;
     let b: u64 = inst.arg_b as u64;
-    let length: bool = inst.op == |lowered_ir|::OP_COLLECTION_LENGTH;
-    let read: bool = inst.op == |lowered_ir|::OP_INDEX_READ;
-    let subslice: bool = inst.op == |lowered_ir|::OP_COLLECTION_WINDOW;
-    let bounded: bool = subslice && inst.imm_u64 != 0;
-    let mutable_subslice: bool = subslice && |typed_table|::type_kind(@typed.pool, inst.type_id) == |typed_table|::TY_KIND_REFERENCE && |typed_table|::type_data_b(
+    let length: bool8 = inst.op == |lowered_ir|::OP_COLLECTION_LENGTH;
+    let read: bool8 = inst.op == |lowered_ir|::OP_INDEX_READ;
+    let subslice: bool8 = inst.op == |lowered_ir|::OP_COLLECTION_WINDOW;
+    let bounded: bool8 = subslice && inst.imm_u64 != 0;
+    let mutable_subslice: bool8 = subslice && |typed_table|::type_kind(@typed.pool, inst.type_id) == |typed_table|::TY_KIND_REFERENCE && |typed_table|::type_data_b(
         @typed.pool,
         inst.type_id
     ) == |typed_table|::REF_ACCESS_MUTABLE;
@@ -75,12 +75,12 @@ machine emit_element_view(
         bounded && (inst.imm_u64 > slot || slot >= verdict.window_end.length || verdict.window_end[slot] as u64 != inst.imm_u64) -> invalid,
         _ -> {
             let src_ty: u32 = program.insts[a - 1].type_id;
-            let array_subslice: bool = subslice && |typed_table|::type_kind(@typed.pool, |typed_table|::reference_carrier(@typed.pool, src_ty)) == |typed_table|::TY_KIND_ARRAY;
-            let prefix_start: bool = subslice && b == 0 && bounded;
+            let array_subslice: bool8 = subslice && |typed_table|::type_kind(@typed.pool, |typed_table|::reference_carrier(@typed.pool, src_ty)) == |typed_table|::TY_KIND_ARRAY;
+            let prefix_start: bool8 = subslice && b == 0 && bounded;
             transition subslice && !array_subslice && src_ty != inst.type_id {
                 true -> invalid,
                 false -> {
-                    let established_ok: bool = match array_subslice {
+                    let established_ok: bool8 = match array_subslice {
                         false -> true,
                         true ->
                             |collection_views|::establish_for_subslice(
@@ -175,8 +175,8 @@ machine emit_element_view(
                                         false -> |collection_views|::length_tag(@typed.pool, ty, source, @workspace.input)
                                     };
                                     let storage: u64 = source.storage;
-                                    let byte: bool = (read || (subslice && !mutable_subslice)) && tag == |structural|::OP_BYTE_SEQUENCE_LENGTH;
-                                    let projected: bool = output != slot;
+                                    let byte: bool8 = (read || (subslice && !mutable_subslice)) && tag == |structural|::OP_BYTE_SEQUENCE_LENGTH;
+                                    let projected: bool8 = output != slot;
                                     let argument: u64 = workspace.input.struct_arg_count;
                                     let element: u64 = match (read || subslice) && record == 0 && tag == |structural|::OP_ELEMENT_VIEW_LENGTH
                                             && storage > 0 && storage <= workspace.input.structural_types.length {
@@ -339,7 +339,7 @@ machine emit_element_view(
                                                         true -> inst.imm_u64 as u32,
                                                         false -> inst.arg_b
                                                     };
-                                                    let guarded_subslice: bool = guard.collection == inst.arg_a && guard.index == subslice_guard_index
+                                                    let guarded_subslice: bool8 = guard.collection == inst.arg_a && guard.index == subslice_guard_index
                                                         && subslice_guard_index != 0u32;
                                                     |suffix|::view_subslice_guarded(
                                                         @mutable workspace.input,

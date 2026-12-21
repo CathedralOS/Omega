@@ -35,14 +35,14 @@ public const LEAF_KIND_EMPTY_SCALAR_ARRAY: u8 = 5u8;
 
 public machine access_is_exclusive_borrow(
     access: u8
-) -> bool {
+) -> bool8 {
     access == STRUCTURAL_ACCESS_MUTABLE_BORROW || access == STRUCTURAL_ACCESS_WRITE_ONLY_BORROW
 }
 
 public machine access_view_source_covers_target(
     source_access: u8,
     target_access: u8
-) -> bool {
+) -> bool8 {
     match source_access <= STRUCTURAL_ACCESS_WRITE_ONLY_BORROW && target_access <= STRUCTURAL_ACCESS_WRITE_ONLY_BORROW {
         false -> false,
         true ->
@@ -66,7 +66,7 @@ machine segments_equal_prefix_loop(
     left_end_index: u64,
     right_index: u64,
     right_end_index: u64
-) -> bool
+) -> bool8
     requires left_end_index <= segments.length
     requires left_index <= left_end_index
     requires right_end_index <= segments.length
@@ -86,7 +86,7 @@ public machine places_overlap_without_cloning(
     segments: @[u32],
     left_place: PathSliceRange,
     right_place: PathSliceRange
-) -> bool {
+) -> bool8 {
     match left_place.opaque_identity != right_place.opaque_identity {
         true -> false,
         false ->
@@ -115,7 +115,7 @@ public machine places_are_identical(
     segments: @[u32],
     left_place: PathSliceRange,
     right_place: PathSliceRange
-) -> bool {
+) -> bool8 {
     match left_place.opaque_identity != right_place.opaque_identity || left_place.segment_length != right_place.segment_length {
         true -> false,
         false ->
@@ -326,12 +326,12 @@ machine check_establishment_aliasing_inner_loop(
         true -> {
             let current: AccessViewEstablishmentRow = establishments[outer_index];
             let previous: AccessViewEstablishmentRow = establishments[inner_index];
-            let exclusive_conflict: bool = (access_is_exclusive_borrow(current.access) || access_is_exclusive_borrow(previous.access)) && places_overlap_without_cloning(
+            let exclusive_conflict: bool8 = (access_is_exclusive_borrow(current.access) || access_is_exclusive_borrow(previous.access)) && places_overlap_without_cloning(
                 segments,
                 current.referent_place,
                 previous.referent_place
             );
-            let same_view_conflict: bool = places_are_identical(segments, current.view_place, previous.view_place) && (!places_are_identical(
+            let same_view_conflict: bool8 = places_are_identical(segments, current.view_place, previous.view_place) && (!places_are_identical(
                 segments,
                 current.referent_place,
                 previous.referent_place
@@ -408,7 +408,7 @@ public machine validate_access_view_establishments(
 
 public data InitializerEntry [copy] {
     argument_index: u64;
-    is_zero_initialized: bool;
+    is_zero_initialized: bool8;
 }
 
 public data ErasedFieldEntry [copy] {
@@ -520,7 +520,7 @@ machine u64_slice_contains_loop(
     value_count: u64,
     value_index: u64,
     target_value: u64
-) -> bool
+) -> bool8
     requires value_count <= values.length
     requires value_index <= value_count
     terminates by value_count - value_index {
@@ -568,7 +568,7 @@ machine root_overlaps_any_place_loop(
     other_places: @[PathSliceRange],
     other_count: u64,
     other_index: u64
-) -> bool
+) -> bool8
     requires other_count <= other_places.length
     requires other_index <= other_count
     terminates by other_count - other_index {
@@ -590,7 +590,7 @@ machine root_overlaps_prior_initializer_loop(
     stop_index: u64,
     prior_index: u64,
     root_place: PathSliceRange
-) -> bool
+) -> bool8
     requires argument_count <= argument_places.length
     requires stop_index <= initializers.length
     requires prior_index <= stop_index
@@ -753,12 +753,12 @@ public data LeafPartitionSummary [copy] {
     visible_leaf_count: u64;
     byte_array_count: u64;
     deferred_array_count: u64;
-    has_opaque_or_byte_field: bool;
+    has_opaque_or_byte_field: bool8;
 }
 
 machine is_visible_contents_leaf(
     kind: u8
-) -> bool {
+) -> bool8 {
     kind == LEAF_KIND_SCALAR || kind == LEAF_KIND_CASE || kind == LEAF_KIND_BYTE_FIELD || kind == LEAF_KIND_OPAQUE
 }
 
@@ -767,7 +767,7 @@ machine is_visible_contents_leaf(
 public machine visible_contents_paths_ordered(
     leaf_kinds: @[u8],
     path_keys: @[u64]
-) -> bool
+) -> bool8
     requires leaf_kinds.length == path_keys.length {
     // Zero is the lower bound for every path key, including the root.
     visible_contents_paths_ordered_loop(leaf_kinds, path_keys, 0u64, 0u64)
@@ -778,7 +778,7 @@ machine visible_contents_paths_ordered_loop(
     path_keys: @[u64],
     index: u64,
     previous_key: u64
-) -> bool
+) -> bool8
     requires leaf_kinds.length == path_keys.length
     requires index <= leaf_kinds.length
     terminates by leaf_kinds.length - index {
@@ -861,7 +861,7 @@ public data ByteArrayPathRange [copy] {
 
 public data ByteArrayPrefixMatch [copy] {
     cursor: u64;
-    contained: bool;
+    contained: bool8;
 }
 
 public machine lookup_byte_array_prefix(
@@ -892,7 +892,7 @@ machine partition_contents_leaves_single_pass_loop(
     visible_leaf_count: u64,
     byte_array_count: u64,
     deferred_array_count: u64,
-    has_opaque_or_byte_field: bool
+    has_opaque_or_byte_field: bool8
 ) -> LeafPartitionSummary
     requires leaf_count <= leaf_kinds.length
     requires leaf_index <= leaf_count
@@ -910,10 +910,10 @@ machine partition_contents_leaves_single_pass_loop(
             },
         true -> {
             let kind: u8 = leaf_kinds[leaf_index];
-            let is_visible: bool = is_visible_contents_leaf(kind);
-            let is_byte_array: bool = kind == LEAF_KIND_BYTE_ARRAY;
-            let is_deferred: bool = is_byte_array || kind == LEAF_KIND_EMPTY_SCALAR_ARRAY;
-            let is_opaque_or_byte: bool = kind == LEAF_KIND_BYTE_FIELD || kind == LEAF_KIND_OPAQUE;
+            let is_visible: bool8 = is_visible_contents_leaf(kind);
+            let is_byte_array: bool8 = kind == LEAF_KIND_BYTE_ARRAY;
+            let is_deferred: bool8 = is_byte_array || kind == LEAF_KIND_EMPTY_SCALAR_ARRAY;
+            let is_opaque_or_byte: bool8 = kind == LEAF_KIND_BYTE_FIELD || kind == LEAF_KIND_OPAQUE;
             let next_visible: u64 = match is_visible {
                 true -> visible_leaf_count + 1u64,
                 false -> visible_leaf_count

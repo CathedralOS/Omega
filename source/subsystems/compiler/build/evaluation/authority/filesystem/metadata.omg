@@ -31,12 +31,12 @@ public data MetadataRowRef [copy] {
     path_start: u64;
     path_len: u64;
     kind: u8;
-    executable: bool;
+    executable: bool8;
     logical_byte_length: u64;
 }
 
 public data RowLookupResult [copy] {
-    found: bool;
+    found: bool8;
     index: u64;
 }
 
@@ -51,16 +51,15 @@ public machine row_logical_byte_length(
 
 machine has_nul_or_backslash(
     s: @[u8]
-) -> bool {
+) -> bool8 {
     scan(s, 0)
 
     machine scan(
         bytes: @[u8],
         byte_index: u64
-    ) -> bool
+    ) -> bool8
         requires byte_index <= bytes.length
-        terminates by bytes.length - byte_index
-    {
+        terminates by bytes.length - byte_index {
         transition byte_index < bytes.length {
             true ->
                 match bytes[byte_index] == 0u8 || bytes[byte_index] == 92u8 {
@@ -74,8 +73,8 @@ machine has_nul_or_backslash(
 
 public machine canonical_filesystem_metadata_path_is_canonical(
     relative: @[u8],
-    allow_empty: bool
-) -> bool {
+    allow_empty: bool8
+) -> bool8 {
     match relative.length > |gr|::FILESYSTEM_ROOT_RELATIVE_PATH_BYTE_LIMIT {
         true -> false,
         _ ->
@@ -107,8 +106,7 @@ machine cmp_bytes(
     ) -> i8
         requires byte_index <= x.length
         requires byte_index <= y.length
-        terminates by x.length - byte_index
-    {
+        terminates by x.length - byte_index {
         transition byte_index < x.length && byte_index < y.length {
             true ->
                 match x[byte_index] < y[byte_index] {
@@ -142,8 +140,7 @@ machine rfind_slash(
         rem: u64
     ) -> u64
         requires rem <= bytes.length
-        terminates by rem
-    {
+        terminates by rem {
         transition rem > 0 {
             true -> {
                 let byte_index: u64 = rem - 1;
@@ -161,10 +158,9 @@ machine metadata_rows_strictly_sorted(
     rows: @[MetadataRowRef],
     paths: @[u8],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= rows.length
-    terminates by rows.length - idx
-{
+    terminates by rows.length - idx {
     match idx < rows.length {
         false -> true,
         _ -> {
@@ -255,8 +251,7 @@ public machine lookup_metadata_row(
     ) -> RowLookupResult
         requires lo <= hi
         requires hi <= rs.length
-        terminates by hi - lo
-    {
+        terminates by hi - lo {
         transition lo < hi {
             true -> {
                 let mid: u64 = lo + (hi - lo) / 2;
@@ -294,7 +289,7 @@ public machine lookup_metadata_row(
 
 data ParentCheckResult [copy] {
     code: u8;
-    has_parent: bool;
+    has_parent: bool8;
     parent_idx: u64;
 }
 
@@ -321,12 +316,11 @@ public machine validate_metadata_index(
         rs: @[MetadataRowRef],
         ps: @[u8],
         row_index: u64,
-        has_cached: bool,
+        has_cached: bool8,
         cached_idx: u64,
         parent: @[u8]
-    ) -> bool
-        requires row_index <= rs.length
-    {
+    ) -> bool8
+        requires row_index <= rs.length {
         match has_cached && cached_idx < row_index {
             true -> {
                 let c: MetadataRowRef = rs[cached_idx];
@@ -344,11 +338,10 @@ public machine validate_metadata_index(
         ps: @[u8],
         row_index: u64,
         p: @[u8],
-        has_cached: bool,
+        has_cached: bool8,
         cached_idx: u64
     ) -> ParentCheckResult
-        requires row_index <= rs.length
-    {
+        requires row_index <= rs.length {
         let sep: u64 = rfind_slash(p);
         match sep < p.length {
             true -> {
@@ -389,13 +382,12 @@ public machine validate_metadata_index(
         ps: @[u8],
         row_index: u64,
         total_path_bytes: u64,
-        has_cached_parent: bool,
+        has_cached_parent: bool8,
         cached_parent_idx: u64
     ) -> u8
         requires rs.length > 0
         requires row_index <= rs.length
-        terminates by rs.length - row_index
-    {
+        terminates by rs.length - row_index {
         transition row_index < rs.length {
             true -> {
                 let r: MetadataRowRef = rs[row_index];

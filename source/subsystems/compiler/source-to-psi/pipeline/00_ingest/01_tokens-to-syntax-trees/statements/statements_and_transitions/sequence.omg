@@ -114,7 +114,7 @@ public machine parse_statements(
     stream: @|tokens|::CompactTokenStream,
     cursor: |input|::ParserCursor,
     generation: u32,
-    requires_result: bool,
+    requires_result: bool8,
     table: @mutable |trees|::SyntaxTreeTables
 ) -> Result
     crashes? Trap {
@@ -128,7 +128,7 @@ public machine parse_statements_with_stack(
     stream: @|tokens|::CompactTokenStream,
     cursor: |input|::ParserCursor,
     generation: u32,
-    requires_result: bool,
+    requires_result: bool8,
     table: @mutable |trees|::SyntaxTreeTables,
     stack: @mutable SequenceStack,
     ref_stack: @mutable |refs|::Stack
@@ -198,7 +198,7 @@ public data Block [copy] {
 }
 
 public data SequenceStack {
-    requires_result: bool;
+    requires_result: bool8;
     pending: |blocks|::Pending;
     published: u32;
     site: |input|::ParserCursor;
@@ -260,7 +260,7 @@ machine starts_machine(
     source: @[u8],
     stream: @|tokens|::CompactTokenStream,
     cursor: |input|::ParserCursor
-) -> bool {
+) -> bool8 {
     transition cursor.pos < cursor.end && cursor.end <= stream.token_len && stream.token_len <= |tokens|::COMPACT_MAX_TOKENS {
         false -> false,
         true -> |bodies|::starts_machine_declaration(source, stream, @stream.kinds[0..cursor.end], cursor.pos)
@@ -276,7 +276,7 @@ machine at_member(
     stack: @SequenceStack,
     first: u32,
     statements: @|flow|::StatementTable
-) -> bool {
+) -> bool8 {
     transition stream.finished && cursor.pos < cursor.end && cursor.end <= stream.token_len && stream.token_len <= |tokens|::COMPACT_MAX_TOKENS {
         false -> false,
         true -> {
@@ -451,7 +451,7 @@ machine append_handle(
     table: @mutable |flow|::StatementTable,
     row: u32,
     generation: u32
-) -> bool {
+) -> bool8 {
     let index: u32 = table.handle_count;
     transition row < table.count && row < 4294967295u32 && (row as u64) < table.statements.length && (index as u64) < table.handles.length && index < 4294967295u32 {
         false -> false,
@@ -678,7 +678,7 @@ machine statement(
     pending: @mutable |blocks|::Pending,
     parser: @mutable |refs|::Stack,
     ref_stack: @mutable |refs|::Stack,
-    in_block: bool
+    in_block: bool8
 ) -> ExpressionStep
     crashes? Trap {
     let code: u8 = |input|::cursor_code(stream, cursor);
@@ -889,7 +889,7 @@ machine parse_local_data(
     generation: u32,
     table: @mutable |trees|::SyntaxTreeTables,
     ref_stack: @mutable |refs|::Stack,
-    writable: bool
+    writable: bool8
 ) -> ExpressionStep {
     transition |input|::take_identifier(stream, name, generation) {
         |input|::IdentifierResult::Refused { .. } -> refused(Issue::Expected { code: |tokens|::KIND_IDENTIFIER }, name),
@@ -1074,7 +1074,7 @@ machine append_transition(
     span: |spans|::SyntaxSourceSpan,
     node: |flow|::TransitionTargetNode,
     exit: |flow|::TransitionExit
-) -> bool {
+) -> bool8 {
     let index: u32 = table.count;
     let target: u32 = table.target_count;
     transition (index as u64) < table.statements.length && (target as u64) < table.targets.length && index < 4294967295u32 && target < 4294967295u32 {
@@ -1156,7 +1156,7 @@ machine expression_or_call(
     table: @mutable |trees|::SyntaxTreeTables,
     handle: |spans|::PageHandle,
     start: |input|::ParserCursor,
-    discard: bool
+    discard: bool8
 ) -> ExpressionStep {
     let id: u64 = handle.arena_index as u64;
     transition {

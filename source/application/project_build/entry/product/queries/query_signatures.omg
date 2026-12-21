@@ -39,7 +39,7 @@ machine encode(
     child: @mutable |answers|::Declaration,
     output: @mutable [u8],
     writer: @mutable |encoding|::Writer
-) -> bool {
+) -> bool8 {
     mutable path: [u8; 4096];
     mutable starts: [u64; |custody|::MAX_LOGICAL_PATH_SEGMENTS];
     mutable lengths: [u64; |custody|::MAX_LOGICAL_PATH_SEGMENTS];
@@ -96,7 +96,7 @@ machine parameter_type(
     source: @[u8],
     parameter: |machines|::StateParameterNode,
     generation: u32,
-    qualified: bool,
+    qualified: bool8,
     tables: @|trees|::SyntaxTreeTables,
     product: @|symbols|::ResolvedSyntaxSideTable,
     typed: @|typing|::TypedSyntaxSideTable,
@@ -168,7 +168,7 @@ machine signature_parameters(
     remaining: u32,
     output: @mutable [u8],
     writer: @mutable |encoding|::Writer
-) -> bool
+) -> bool8
     terminates by remaining {
     let offset: u32 = span.count -| remaining;
     let at: u64 = ((span.start.arena_index as u64) -| 1) + (offset as u64);
@@ -233,7 +233,7 @@ machine plain_return(
     reference: |syntax|::PageHandle,
     generation: u32,
     result: u32
-) -> bool {
+) -> bool8 {
     mutable bytes: [u8; 128];
     mutable writer: |encoding|::Writer = |encoding|::start();
     transition reference.arena_index == 0 {
@@ -270,7 +270,7 @@ public machine prepare(
     selected: u32,
     rows: @mutable [|answers|::Declaration],
     output: @mutable [u8]
-) -> bool
+) -> bool8
     requires 3 <= rows.length {
     rows[0] = |answers|::Declaration { .. };
     rows[1] = |answers|::Declaration { .. };

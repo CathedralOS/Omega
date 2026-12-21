@@ -13,6 +13,6 @@ public machine structure_lookup_declaration(
 
 public machine structure_access_covers_shared(
     access: u64
-) -> bool {
+) -> bool8 {
     |ct|::access_covers_shared(access)
 }

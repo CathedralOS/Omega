@@ -129,7 +129,7 @@ machine names_plan(
     table: @|types|::TypeReferenceTable,
     parameter: |machines|::StateParameterNode,
     generation: u32
-) -> bool {
+) -> bool8 {
     let handle: |rel|::PageHandle = parameter.type_reference;
     let index: u64 = (handle.arena_index as u64) -| 1;
     transition {
@@ -154,12 +154,12 @@ machine validate_parameter(
     pool: @|typed|::TypePool,
     ty: u32,
     plan: u32,
-    named: bool
+    named: bool8
 ) -> |receiver|::SourceReceiverOutcome {
-    let mutable_borrow: bool = |typed|::type_kind(pool, ty) == |typed|::TY_KIND_REFERENCE && |typed|::type_data_b(pool, ty) == |typed|::REF_ACCESS_MUTABLE;
+    let mutable_borrow: bool8 = |typed|::type_kind(pool, ty) == |typed|::TY_KIND_REFERENCE && |typed|::type_data_b(pool, ty) == |typed|::REF_ACCESS_MUTABLE;
     let referee: u32 = |typed|::type_data_a(pool, ty);
     let kind: u8 = |typed|::type_kind(pool, referee);
-    let nominal: bool = kind == |typed|::TY_KIND_DATA || kind == |typed|::TY_KIND_GENERIC_INSTANCE;
+    let nominal: bool8 = kind == |typed|::TY_KIND_DATA || kind == |typed|::TY_KIND_GENERIC_INSTANCE;
     let symbol: u32 = |typed|::type_data_a(pool, referee);
     let refs: [|receiver|::TypeRefEntry; 2] = [
         |receiver|::TypeRefEntry {

@@ -7,8 +7,8 @@ use {backend_target}/target_profile.omg as targets;
 public machine admits_host_observations(
     host: u8,
     target: u8,
-    contained: bool
-) -> bool
+    contained: bool8
+) -> bool8
     reaches none {
     !contained && target == host && |targets|::profile_supports_host_cpu_observations(host)
 }

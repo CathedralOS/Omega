@@ -97,7 +97,7 @@ machine domain_set_set(
 }
 
 public data DomainSearch [copy] {
-    found: bool;
+    found: bool8;
     position: u64;
 }
 
@@ -127,7 +127,7 @@ machine domain_set_search_loop(
 public machine domain_set_contains(
     set: DomainSet,
     key: DomainKey
-) -> bool {
+) -> bool8 {
     match set.len == 0u64 {
         true -> false,
         false -> domain_set_search_loop(set, key, 0u64).found
@@ -138,7 +138,7 @@ machine domain_set_subset_loop(
     left: DomainSet,
     right: DomainSet,
     pos: u64
-) -> bool
+) -> bool8
     requires pos <= 4u64
     terminates by 4u64 - pos {
     match (pos < left.len) && (pos < 4u64) {
@@ -154,7 +154,7 @@ machine domain_set_subset_loop(
 public machine domain_set_is_subset_of(
     left: DomainSet,
     right: DomainSet
-) -> bool {
+) -> bool8 {
     match left.len > right.len {
         true -> false,
         false ->
@@ -168,12 +168,12 @@ public machine domain_set_is_subset_of(
 public machine domain_set_eq(
     left: DomainSet,
     right: DomainSet
-) -> bool {
+) -> bool8 {
     (left.len == right.len) && domain_set_is_subset_of(left, right)
 }
 
 public data DomainSetUpdate [copy] {
-    ok: bool;
+    ok: bool8;
     set: DomainSet;
 }
 
@@ -274,7 +274,7 @@ public machine domain_set_without(
 }
 
 public data DomainSetSliceUpdate [copy] {
-    ok: bool;
+    ok: bool8;
     next_len: u64;
 }
 
@@ -314,7 +314,7 @@ public machine domain_set_slice_contains(
     keys: @[DomainKey],
     len: u64,
     target: DomainKey
-) -> bool {
+) -> bool8 {
     match len == 0u64 || len > keys.length {
         true -> false,
         false -> domain_set_slice_bsearch(keys, 0u64, len, target).found
@@ -327,7 +327,7 @@ public machine domain_set_slice_is_subset_of(
     left_len: u64,
     right: @[DomainKey],
     right_len: u64
-) -> bool {
+) -> bool8 {
     match left_len > left.length || right_len > right.length || left_len > right_len {
         true -> false,
         false -> merge_subset(left, left_len, 0u64, right, right_len, 0u64)
@@ -340,7 +340,7 @@ public machine domain_set_slice_is_subset_of(
         r: @[DomainKey],
         rlen: u64,
         ri: u64
-    ) -> bool
+    ) -> bool8
         requires llen <= l.length && rlen <= r.length && li <= llen && ri <= rlen
         terminates by rlen - ri {
         transition li == llen {
@@ -406,7 +406,7 @@ public machine domain_set_slice_with(
     transition len >= keys.length {
         true -> DomainSetSliceUpdate { ok: false, next_len: len },
         false -> {
-            let at_tail: bool = match len == 0u64 {
+            let at_tail: bool8 = match len == 0u64 {
                 true -> true,
                 false -> domain_key_cmp(keys[len - 1u64], key) == cmp_lt()
             };
@@ -492,7 +492,7 @@ public machine qualification_of_policy(
 
 public machine qualification_is_none(
     q: Qualification
-) -> bool {
+) -> bool8 {
     (q.policy == policy_none()) && (q.domains.len == 0u64)
 }
 
@@ -567,7 +567,7 @@ public machine value_type_erased(
 }
 
 public data QualifiedResult [copy] {
-    ok: bool;
+    ok: bool8;
     vt: ValueType;
 }
 

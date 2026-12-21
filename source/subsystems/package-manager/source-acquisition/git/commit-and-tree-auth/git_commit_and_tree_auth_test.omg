@@ -110,10 +110,10 @@ machine fill_hex64_loop(
 }
 
 machine make_commit_payload(
-    prefix_tree: bool,
+    prefix_tree: bool8,
     oid_ch: u8,
     oid_len: u64,
-    with_newline: bool
+    with_newline: bool8
 ) -> [u8; 80] {
     mutable buf: [u8; 80] = [
         0u8,
@@ -458,7 +458,7 @@ machine insert_ascending_even_32_loop(
         false -> hdr,
         true -> {
             let key: u64 = (idx + 1u64) * 10u64;
-            let is_tree: bool = (idx % 2u64) == 0u64;
+            let is_tree: bool8 = (idx % 2u64) == 0u64;
             let res: |auth|::SliceInsertOutcome = |auth|::insert_directory_entry_in_slice(slots, hdr, key, is_tree);
             assert_eq(res.err, |auth|::AUTH_OK);
             assert_eq(res.found_index, idx);

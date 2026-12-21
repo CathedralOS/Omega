@@ -15,7 +15,7 @@ public trait ResolveSourceBatchTests {
 }
 
 machine check(
-    ok: bool
+    ok: bool8
 )
     crashes? Trap
     ensures ok {

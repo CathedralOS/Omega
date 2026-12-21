@@ -19,7 +19,7 @@ machine assert_eq_u64(
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition (cond) {
@@ -355,7 +355,7 @@ machine init_leaves_64_loop(
     terminates by 64u64 - idx {
     transition (idx < 64u64) {
         true -> {
-            let is_sym: bool = (idx % 8u64) == 7u64;
+            let is_sym: bool8 = (idx % 8u64) == 7u64;
             leaves[idx] = |gsmm|::ExpectedLeaf {
                 path_id: 1000u64 + ((idx + 1u64) * 3u64),
                 kind: match is_sym {
@@ -435,8 +435,8 @@ public machine test_unbounded_slice_shape_96_nodes_and_bsearch()
     mutable leaves: [|gsmm|::ExpectedLeaf; 64];
     mutable cap_sorted: [|gsmm|::CapturedNode; 96];
     mutable cap_rev: [|gsmm|::CapturedNode; 96];
-    mutable seen_dirs: [bool; 32];
-    mutable seen_leaves: [bool; 64];
+    mutable seen_dirs: [bool8; 32];
+    mutable seen_leaves: [bool8; 64];
     init_dirs_32_loop(@mutable dirs[..], 0u64);
     init_leaves_64_loop(@mutable leaves[..], 0u64);
     init_captured_96_sorted_loop(@dirs[..], @leaves[..], @mutable cap_sorted[..], 0u64);
@@ -493,7 +493,7 @@ public machine test_unbounded_slice_shape_96_nodes_and_bsearch()
     assert_eq_u64(dup_err.status, |gsmm|::SHAPE_ERR_UNDECLARED_DIR);
 
     // Undersized seen_leaves scratch fails closed.
-    mutable short_seen: [bool; 16];
+    mutable short_seen: [bool8; 16];
     let short_err: |gsmm|::CursorShapeOutcome = |gsmm|::verify_captured_snapshot_shape_with_cursor_in_slice(
         @dirs[..],
         @leaves[..],
@@ -513,8 +513,8 @@ public machine test_unbounded_slice_shape_96_nodes_and_bsearch()
         |gsmm|::CapturedNode { path_id: 10u64, kind: |gsmm|::KIND_DIR, executable: false },
         |gsmm|::CapturedNode { path_id: 10u64, kind: |gsmm|::KIND_FILE, executable: false }
     ];
-    mutable overlap_seen_dirs: [bool; 1];
-    mutable overlap_seen_leaves: [bool; 1];
+    mutable overlap_seen_dirs: [bool8; 1];
+    mutable overlap_seen_leaves: [bool8; 1];
     let overlap_err: |gsmm|::CursorShapeOutcome = |gsmm|::verify_captured_snapshot_shape_with_cursor_in_slice(
         @overlap_dirs[..],
         @overlap_leaves[..],

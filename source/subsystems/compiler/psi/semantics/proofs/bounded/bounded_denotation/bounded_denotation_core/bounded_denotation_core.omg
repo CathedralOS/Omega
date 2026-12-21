@@ -24,7 +24,7 @@ use subjects/vocabulary_and_data_subjects.omg as bdc_vds;
 public machine bdc_integer_values_equal(
     lhs: |bdc_bmr|::SignedOrUnsigned,
     rhs: |bdc_bmr|::SignedOrUnsigned
-) -> bool {
+) -> bool8 {
     |bdc_bmr|::integer_values_equal(lhs, rhs)
 }
 
@@ -45,7 +45,7 @@ public machine bdc_flat_u64_set_contains_slices(
     buckets: @[u64],
     hdr: |bdc_fsts|::FlatU64SetHeader,
     key: u64
-) -> bool {
+) -> bool8 {
     |bdc_fsts|::flat_u64_set_contains_slices(keys, buckets, hdr, key)
 }
 
@@ -113,7 +113,7 @@ public machine bdc_hash_logical(
 public machine bdc_logical_table_intern_atom_into(
     atom_ids: @mutable [u32],
     atom_keys: @mutable [u32],
-    term_present: @mutable [bool],
+    term_present: @mutable [bool8],
     term_handles: @mutable [u32],
     counts: @mutable |bdc_lbd|::LogicalTableCounts,
     atom_id: u32
@@ -125,7 +125,7 @@ public machine bdc_logical_table_intern_logical_into(
     key_pool: @mutable [u32],
     logical_entries: @mutable [|bdc_lbd|::LogicalEntry],
     logical_buckets: @mutable [u32],
-    term_present: @mutable [bool],
+    term_present: @mutable [bool8],
     term_handles: @mutable [u32],
     counts: @mutable |bdc_lbd|::LogicalTableCounts,
     kind: |bdc_lbd|::LogicalKind,
@@ -135,7 +135,7 @@ public machine bdc_logical_table_intern_logical_into(
 }
 
 public machine bdc_logical_table_get_term_slice(
-    term_present: @[bool],
+    term_present: @[bool8],
     term_handles: @[u32],
     syntax_key: u32
 ) -> |bdc_lbd|::LogicalTermLookup {
@@ -143,11 +143,11 @@ public machine bdc_logical_table_get_term_slice(
 }
 
 public machine bdc_logical_table_publish_term_into(
-    term_present: @mutable [bool],
+    term_present: @mutable [bool8],
     term_handles: @mutable [u32],
     syntax_key: u32,
     term_handle: u32
-) -> bool {
+) -> bool8 {
     |bdc_lbd|::logical_table_publish_term_into(term_present, term_handles, syntax_key, term_handle)
 }
 
@@ -157,7 +157,7 @@ public machine bdc_denote_logical_dag_into(
     key_pool: @mutable [u32],
     logical_entries: @mutable [|bdc_lbd|::LogicalEntry],
     logical_buckets: @mutable [u32],
-    term_present: @mutable [bool],
+    term_present: @mutable [bool8],
     term_handles: @mutable [u32],
     counts: @mutable |bdc_lbd|::LogicalTableCounts,
     nodes: @[|bdc_lbd|::LogicalPropNode],
@@ -165,7 +165,7 @@ public machine bdc_denote_logical_dag_into(
     root_node: u32,
     next_term_id: u32,
     budget: u64,
-    work_is_close: @mutable [bool],
+    work_is_close: @mutable [bool8],
     work_arg0: @mutable [u32],
     work_arg1: @mutable [u32],
     val_keys: @mutable [u32],
@@ -223,7 +223,7 @@ public machine bdc_first_boolean_atom_into(
 public machine bdc_pick_two_split_atom(
     ctx: @[|bdc_tr|::CtxBoolEq],
     goal_atom: u64,
-    has_goal_atom: bool
+    has_goal_atom: bool8
 ) -> |bdc_tr|::SplitAtomResult {
     |bdc_tr|::pick_two_split_atom(ctx, goal_atom, has_goal_atom)
 }

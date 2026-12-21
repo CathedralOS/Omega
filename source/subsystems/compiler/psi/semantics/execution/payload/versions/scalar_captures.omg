@@ -120,9 +120,9 @@ public machine bind_direct_scalar_arrivals(
 }
 
 public machine classify_resident_value_transfer(
-    is_transfer_op: bool,
-    step_may_escape: bool,
-    has_storage_derivation_hit: bool
+    is_transfer_op: bool8,
+    step_may_escape: bool8,
+    has_storage_derivation_hit: bool8
 ) -> u8 {
     transition (!is_transfer_op) {
         true -> TRANSFER_NONE,

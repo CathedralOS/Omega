@@ -29,7 +29,7 @@ use {build_inputs_source_imports}/import_queue_and_admitted.omg as bi_simp;
 use {build_inputs_source_snapshot}/source_snapshot_core.omg as bi_snap;
 
 public machine inputs_snapshot_capture_mode(
-    dependency_activation: bool
+    dependency_activation: bool8
 ) -> u8 {
     |bi_obs|::snapshot_capture_for_activation(dependency_activation)
 }
@@ -60,16 +60,16 @@ public machine inputs_directory_provider_kind(
 public machine inputs_paths_collide(
     a: @[u8],
     b: @[u8]
-) -> bool {
+) -> bool8 {
     |bi_cust|::paths_collide(a, b)
 }
 
 public machine inputs_validate_frontier_entry(
-    is_under_default_root: bool,
-    is_in_query_graph: bool,
-    is_under_core_root: bool,
-    is_installed_source: bool,
-    is_foreign_dep_build_file: bool
+    is_under_default_root: bool8,
+    is_in_query_graph: bool8,
+    is_under_core_root: bool8,
+    is_installed_source: bool8,
+    is_foreign_dep_build_file: bool8
 ) -> u8 {
     |bi_pq|::validate_query_frontier_entry(|bi_pq|::FrontierEntryCheck {
         is_under_default_root: is_under_default_root,
@@ -82,7 +82,7 @@ public machine inputs_validate_frontier_entry(
 
 public machine inputs_validate_logical_dir(
     path: @[u8]
-) -> bool {
+) -> bool8 {
     |bi_launch|::validate_logical_directory_path(path)
 }
 
@@ -104,13 +104,13 @@ public machine inputs_package_name_spans_equal(
     a_len: u64,
     b_off: u64,
     b_len: u64
-) -> bool {
+) -> bool8 {
     |bi_cin|::name_spans_equal(pool, |bi_cin|::NameSpan { offset: a_off, len: a_len }, |bi_cin|::NameSpan { offset: b_off, len: b_len })
 }
 
 public machine inputs_resolve_binding_metadata_source(
-    has_canonical: bool,
-    has_captured: bool
+    has_canonical: bool8,
+    has_captured: bool8
 ) -> u8 {
     let row: |bi_ebind|::PackageSourceBindingRow = |bi_ebind|::PackageSourceBindingRow {
         package_identity_hash: 1u64,
@@ -134,8 +134,8 @@ public machine inputs_resolve_binding_metadata_source(
 public machine inputs_collect_single_provider_seed(
     subject_path_id: u32,
     provider_path_id: u32,
-    subject_is_base: bool,
-    provider_is_base: bool
+    subject_is_base: bool8,
+    provider_is_base: bool8
 ) -> u64 {
     let entries: [|bi_pnb|::ProviderSeedEntry; 1] = [|bi_pnb|::ProviderSeedEntry { subject_path_id: subject_path_id, provider_path_id: provider_path_id, subject_is_base: subject_is_base, provider_is_base: provider_is_base, has_dep_alias: false }];
     let selected: [u32; 1] = [subject_path_id];
@@ -158,7 +158,7 @@ public machine inputs_contract_closure_len(
 public machine inputs_anon_metadata_row_ceiling_ok(
     rows: u64,
     depth: u64
-) -> bool {
+) -> bool8 {
     |bi_anon|::check_metadata_row_ceiling(rows, depth)
 }
 
@@ -179,13 +179,13 @@ public machine inputs_has_omg_extension(
     pool: @[u8],
     offset: u64,
     len: u64
-) -> bool {
+) -> bool8 {
     |bi_inv|::has_omg_extension(pool, |bi_inv|::TextSpan { offset: offset, len: len })
 }
 
 public machine inputs_is_valid_source_unit_kind(
     kind: u8
-) -> bool {
+) -> bool8 {
     |bi_cons|::is_valid_unit_kind(kind)
 }
 
@@ -199,7 +199,7 @@ public machine inputs_entry_metadata_row_ceiling(
 public machine inputs_registered_root_has_build_file(
     build_files_sorted: @[u64],
     file_id: u64
-) -> bool {
+) -> bool8 {
     |bi_front|::registered_root_contains_build_file(build_files_sorted, build_files_sorted.length, file_id)
 }
 
@@ -209,7 +209,7 @@ public machine inputs_contains_sorted_build_file(
     entry_len: u64,
     target_start: u64,
     target_len: u64
-) -> bool {
+) -> bool8 {
     match target_start <= pool.length && target_len <= pool.length - target_start {
         false -> false,
         true -> {

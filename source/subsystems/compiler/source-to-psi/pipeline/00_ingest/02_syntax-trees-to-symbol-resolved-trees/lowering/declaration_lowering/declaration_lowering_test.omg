@@ -36,8 +36,8 @@ machine assert_equal_u32(
 }
 
 machine assert_equal_bool(
-    actual: bool,
-    expected: bool
+    actual: bool8,
+    expected: bool8
 )
     crashes? Trap {
     transition actual == expected {

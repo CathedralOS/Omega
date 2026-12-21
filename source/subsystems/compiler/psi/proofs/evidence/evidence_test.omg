@@ -10,7 +10,7 @@ public trait PsiProofsEvidenceTests {
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap
     reaches none {

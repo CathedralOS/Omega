@@ -36,7 +36,7 @@ public data CallOperationSummary [copy] {
     required_contract: u64;
     static_reach_binding: u32;
     kind: u8;
-    has_static_reach_binding: bool;
+    has_static_reach_binding: bool8;
 }
 
 public data DirectCallParts [copy] {
@@ -61,7 +61,7 @@ public data NominalCallType [copy] {
     position: CallTypePosition;
     actual_type: u64;
     expected_type: u64;
-    same_family_transport: bool;
+    same_family_transport: bool8;
 }
 
 public data NominalCallTypeKey [copy] {
@@ -72,7 +72,7 @@ public data NominalCallTypeKey [copy] {
 
 public machine is_module_call(
     kind: u8
-) -> bool {
+) -> bool8 {
     kind == OP_CALL || kind == OP_CALL_UNIT || kind == OP_CALL_STRUCTURAL_SCALAR || kind == OP_CALL_STRUCTURAL || kind == OP_CALL_STRUCTURAL_WITH_SCALAR
 }
 
@@ -130,7 +130,7 @@ public machine nominal_call_type_key(
 public machine nominal_call_type_key_lt(
     left: NominalCallTypeKey,
     right: NominalCallTypeKey
-) -> bool {
+) -> bool8 {
     transition {
         left.caller != right.caller -> left.caller < right.caller,
         left.site.kind != right.site.kind -> left.site.kind < right.site.kind,

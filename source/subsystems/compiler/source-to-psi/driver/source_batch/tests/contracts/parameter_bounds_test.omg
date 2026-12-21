@@ -28,7 +28,7 @@ machine expect(
 )
     crashes? Trap {
     let result: |pipeline|::ParseThroughCheckResult = |pipeline|::parse_through_check_text(source, workspace);
-    let matches: bool = match result {
+    let matches: bool8 = match result {
         |pipeline|::ParseThroughCheckResult::Complete -> refusal == |verdict|::CHECK_REFUSAL_NONE,
         |pipeline|::ParseThroughCheckResult::CheckRefused { .. } -> refusal != |verdict|::CHECK_REFUSAL_NONE && workspace.verdict.refusal.kind == refusal,
         _ -> false
@@ -96,7 +96,7 @@ public machine test_integer_predicates_require_the_installed_target_and_the_writ
 
     machine verify(
         source: @[u8],
-        fixed: bool,
+        fixed: bool8,
         workspace: @mutable |pipeline|::Stage06Workspace
     )
         crashes? Trap {
@@ -513,7 +513,7 @@ public machine test_discharge_parameter_intervals_at_calls()
 machine identity(
     workspace: @mutable |pipeline|::Stage06Workspace,
     fact: u64,
-    authenticated: bool
+    authenticated: bool8
 )
     crashes? Trap {
     let term: |rel|::PageHandle = match fact == 0 {
@@ -717,7 +717,7 @@ public machine test_enclosing_record_predicates_at_handback()
 }
 
 machine check(
-    ok: bool
+    ok: bool8
 )
     crashes? Trap
     ensures ok {
@@ -732,8 +732,8 @@ machine check(
 machine identity_case(
     source: @[u8],
     count: u64,
-    residual: bool,
-    admit: bool,
+    residual: bool8,
+    admit: bool8,
     workspace: @mutable |pipeline|::Stage06Workspace
 )
     crashes? Trap {

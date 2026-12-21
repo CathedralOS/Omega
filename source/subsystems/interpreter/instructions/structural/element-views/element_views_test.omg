@@ -14,7 +14,7 @@ public trait InterpreterElementViewsTests {
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition (cond) {
@@ -292,10 +292,10 @@ public machine test_packed_provider_read_and_write()
     let read: |codec|::OptU64 = |rv|::read_provider_element(shared.view, rep, allocation, @bytes[..], 0u64, 7u64, 42u64);
     assert_true(read.some && read.value == 0x1234u64);
     assert_true(!|rv|::read_provider_element(shared.view, rep, allocation, @bytes[..], 1u64, 7u64, 42u64).some);
-    let write: bool = |rv|::write_provider_element(view, rep, allocation, @mutable bytes[..], 0u64, 7u64, 42u64, 0xFEDCu64);
+    let write: bool8 = |rv|::write_provider_element(view, rep, allocation, @mutable bytes[..], 0u64, 7u64, 42u64, 0xFEDCu64);
     assert_true(write && bytes[7u64] == 220u8 && bytes[8u64] == 254u8);
     assert_true(bytes[6u64] == 11u8 && bytes[9u64] == 22u8);
-    let next: bool = |rv|::write_provider_element(view, rep, allocation, @mutable bytes[..], 1u64, 7u64, 42u64, 0x8000u64);
+    let next: bool8 = |rv|::write_provider_element(view, rep, allocation, @mutable bytes[..], 1u64, 7u64, 42u64, 0x8000u64);
     assert_true(next && bytes[12u64] == 128u8 && bytes[8u64] == 254u8);
     assert_true(|rv|::read_provider_element(view, rep, allocation, @bytes[..], 1u64, 7u64, 42u64).value == 0x8000u64);
 }
@@ -317,7 +317,7 @@ public machine test_provider_element_preserves_float_bits()
     let allocation: |rv|::ProviderAllocation = |rv|::ProviderAllocation { allocation_id: 3u64, live: true };
     mutable bytes: [u8; 32];
     let payload: u64 = 0xFFF0000000000001u64;
-    let write: bool = |rv|::write_provider_element(view, rep, allocation, @mutable bytes[..], 0u64, 7u64, 42u64, payload);
+    let write: bool8 = |rv|::write_provider_element(view, rep, allocation, @mutable bytes[..], 0u64, 7u64, 42u64, payload);
     assert_true(write && bytes[24u64] == 1u8 && bytes[30u64] == 240u8 && bytes[31u64] == 255u8);
     let read: |codec|::OptU64 = |rv|::read_provider_element(view, rep, allocation, @bytes[..], 0u64, 7u64, 42u64);
     assert_true(read.some && read.value == payload);
@@ -334,15 +334,15 @@ public machine test_provider_element_rejects_invalid_access()
     mutable allocation: |rv|::ProviderAllocation = |rv|::ProviderAllocation { allocation_id: 3u64, live: true };
     mutable bytes: [u8; 16];
     bytes[7u64] = 63u8;
-    assert_true(|rv|::read_provider_element(owned, rep, allocation, @bytes[..], 0u64, 7u64, 42u64).some);
+    assert_true(|rv|::read_provider_element(owned, rep, allocation, @bytes[..], 0u64, 7u64, 42u64).some == true);
     assert_true(!|rv|::read_provider_element(write_only, rep, allocation, @bytes[..], 0u64, 7u64, 42u64).some);
-    let denied: bool = |rv|::write_provider_element(shared, rep, allocation, @mutable bytes[..], 0u64, 7u64, 42u64, 1u64);
+    let denied: bool8 = |rv|::write_provider_element(shared, rep, allocation, @mutable bytes[..], 0u64, 7u64, 42u64, 1u64);
     assert_true(!denied && bytes[7u64] == 63u8);
     assert_true(!|rv|::write_provider_element(owned, rep, allocation, @mutable bytes[..], 0u64, 7u64, 42u64, 1u64));
     assert_true(!|rv|::write_provider_element(write_only, rep, allocation, @mutable bytes[..], 0u64, 7u64, 42u64, 1u64));
     assert_true(!|rv|::read_provider_element(view, rep, allocation, @bytes[..], 0u64, 8u64, 42u64).some);
     assert_true(!|rv|::write_provider_element(view, rep, allocation, @mutable bytes[..], 0u64, 7u64, 41u64, 1u64));
-    let wide: bool = |rv|::write_provider_element(view, rep, allocation, @mutable bytes[..], 0u64, 7u64, 42u64, 65536u64);
+    let wide: bool8 = |rv|::write_provider_element(view, rep, allocation, @mutable bytes[..], 0u64, 7u64, 42u64, 65536u64);
     assert_true(!wide && bytes[7u64] == 63u8 && bytes[8u64] == 0u8);
     allocation.allocation_id = 4u64;
     assert_true(!|rv|::read_provider_element(view, rep, allocation, @bytes[..], 0u64, 7u64, 42u64).some);
@@ -361,7 +361,7 @@ public machine test_provider_element_checks_both_storage_extents()
     let allocation: |rv|::ProviderAllocation = |rv|::ProviderAllocation { allocation_id: 3u64, live: true };
     mutable bytes: [u8; 16];
     bytes[7u64] = 99u8;
-    let short: bool = |rv|::write_provider_element(view, rep, allocation, @mutable bytes[..8u64], 0u64, 7u64, 42u64, 1u64);
+    let short: bool8 = |rv|::write_provider_element(view, rep, allocation, @mutable bytes[..8u64], 0u64, 7u64, 42u64, 1u64);
     assert_true(!short && bytes[7u64] == 99u8);
     assert_true(!|rv|::read_provider_element(view, rep, allocation, @bytes[..8u64], 0u64, 7u64, 42u64).some);
     rep.storage_byte_len = 6u64;
@@ -383,7 +383,7 @@ public machine test_provider_element_width_and_backing_checks()
     let allocation: |rv|::ProviderAllocation = |rv|::ProviderAllocation { allocation_id: 3u64, live: true };
     mutable bytes: [u8; 16];
     rep.leaves[0u64].closed_bits = 8u64;
-    let byte: bool = |rv|::write_provider_element(view, rep, allocation, @mutable bytes[..], 0u64, 7u64, 42u64, 255u64);
+    let byte: bool8 = |rv|::write_provider_element(view, rep, allocation, @mutable bytes[..], 0u64, 7u64, 42u64, 255u64);
     assert_true(byte && bytes[7u64] == 255u8 && bytes[8u64] == 0u8);
     assert_true(!|rv|::write_provider_element(view, rep, allocation, @mutable bytes[..], 0u64, 7u64, 42u64, 256u64));
     rep.leaves[0u64].closed_kind = |rv|::CLOSED_SCALAR_FLOAT32;
@@ -391,7 +391,7 @@ public machine test_provider_element_width_and_backing_checks()
     // Offset one leaves only three bytes in this element.
     assert_true(!|rv|::write_provider_element(view, rep, allocation, @mutable bytes[..], 0u64, 7u64, 42u64, 1u64));
     rep.leaves[0u64].offset = 0u64;
-    let zero: bool = |rv|::write_provider_element(view, rep, allocation, @mutable bytes[..], 0u64, 7u64, 42u64, 0x80000000u64);
+    let zero: bool8 = |rv|::write_provider_element(view, rep, allocation, @mutable bytes[..], 0u64, 7u64, 42u64, 0x80000000u64);
     assert_true(zero && bytes[9u64] == 128u8);
     assert_true(|rv|::read_provider_element(view, rep, allocation, @bytes[..], 0u64, 7u64, 42u64).value == 0x80000000u64);
     assert_true(!|rv|::write_provider_element(view, rep, allocation, @mutable bytes[..], 0u64, 7u64, 42u64, 4294967296u64));
@@ -584,7 +584,7 @@ public machine test_element_views_unbounded_slices()
     view.window_end = 2u64;
     let allocation: |rv|::ProviderAllocation = |rv|::ProviderAllocation { allocation_id: 9u64, live: true };
     mutable bytes_128: [u8; 128];
-    let wrote: bool = |entry|::write_provider_element_slice(
+    let wrote: bool8 = |entry|::write_provider_element_slice(
         view,
         rep_header,
         @rep_leaves_12[..],

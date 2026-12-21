@@ -8,7 +8,7 @@ public trait ShapesAndPolicyValidationTests {
 }
 
 machine require_true(
-    ok: bool
+    ok: bool8
 )
     crashes? Trap
     ensures ok {

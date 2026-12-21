@@ -58,7 +58,7 @@ public data Fixture [copy] {
     state_dep_pool_count: u64;
     state_writes: [|membership_state|::LocPath; 2];
     state_write_count: u64;
-    state_unknown_writes: bool;
+    state_unknown_writes: bool8;
 
     // 4. membership-validation inputs.
     validation_roster: [|membership_validation|::RosterRow; 4];
@@ -73,9 +73,9 @@ public data Fixture [copy] {
     interval_outputs: [|content_intervals|::HalfOpenInterval; 4];
     interval_output_count: u64;
     quotient_rep_check: |quotient_reps|::QuotientRepCheck;
-    quotient_carrier_owns_linear: bool;
+    quotient_carrier_owns_linear: bool8;
     quotient_carrier_kind: u64;
-    quotient_carrier_has_custody_field: bool;
+    quotient_carrier_has_custody_field: bool8;
 
     // 6. content-quotient-opacity inputs.
     opacity_nodes: [|quotient_opacity|::QuotientTypeNode; 4];
@@ -87,13 +87,13 @@ public data Fixture [copy] {
     opacity_view_target_id: u64;
     opacity_window_tip_id: u64;
     opacity_op_spec: |quotient_opacity|::OpOpacityCheckSpec;
-    opacity_case_has_tip: bool;
-    opacity_case_tip_is_opaque: bool;
+    opacity_case_has_tip: bool8;
+    opacity_case_tip_is_opaque: bool8;
 
     // 7. content-forwarding-and-shape inputs.
     forwarding_law: |content_forwarding|::ContentLaw;
     forwarding_result_place: u64;
-    forwarding_formal_is_owned: bool;
+    forwarding_formal_is_owned: bool8;
     forwarding_entry_claims: [|content_forwarding|::EntryClaimRow; 2];
     forwarding_entry_claim_count: u64;
     forwarding_ops: [|content_forwarding|::ForwardingOp; 2];
@@ -592,7 +592,7 @@ public machine check_membership_cluster(
     scratch: @mutable |workspace|::VerifierScratch
 ) -> |refusals|::Verification
     crashes? Trap {
-    let bounds_ok: bool = bundle.contract_domain_count <= bundle.contract_domains.length && bundle.contract_mutable_pair_count <= bundle.contract_mutable_pairs.length
+    let bounds_ok: bool8 = bundle.contract_domain_count <= bundle.contract_domains.length && bundle.contract_mutable_pair_count <= bundle.contract_mutable_pairs.length
         && bundle.contract_whole_pool_count <= bundle.contract_whole_pool.length && bundle.promise_domain_count <= bundle.promise_domains.length
         && bundle.promise_required_fact_count <= bundle.promise_required_facts.length && bundle.promise_selected_explicit_count <= bundle.promise_selected_explicit.length
         && bundle.promise_selected_declared_count <= bundle.promise_selected_declared.length && bundle.promise_domain_edge_count <= bundle.promise_domain_edges.length
@@ -657,7 +657,7 @@ public machine check_content_quotients_and_forwarding(
     scratch: @mutable |workspace|::VerifierScratch
 ) -> |refusals|::Verification
     crashes? Trap {
-    let bounds_ok: bool = bundle.interval_input_count <= bundle.interval_inputs.length && bundle.interval_output_count <= bundle.interval_outputs.length
+    let bounds_ok: bool8 = bundle.interval_input_count <= bundle.interval_inputs.length && bundle.interval_output_count <= bundle.interval_outputs.length
         && bundle.opacity_node_count <= bundle.opacity_nodes.length && bundle.opacity_node_count <= bundle.opacity_nodes.length && bundle.opacity_edge_count <= bundle.opacity_edges.length
         && bundle.forwarding_entry_claim_count <= bundle.forwarding_entry_claims.length && bundle.forwarding_op_count <= bundle.forwarding_ops.length
         && bundle.forwarding_block_count <= bundle.forwarding_blocks.length && bundle.shape_parent_operand_count <= bundle.shape_parent_operands.length
@@ -711,7 +711,7 @@ public machine check_closed_conformances_predicates_and_reach(
     scratch: @mutable |workspace|::VerifierScratch
 ) -> |refusals|::Verification
     crashes? Trap {
-    let bounds_ok: bool = bundle.conformance_param_kind_count <= bundle.conformance_param_kinds.length && bundle.conformance_row_count <= bundle.conformance_rows.length
+    let bounds_ok: bool8 = bundle.conformance_param_kind_count <= bundle.conformance_param_kinds.length && bundle.conformance_row_count <= bundle.conformance_rows.length
         && bundle.predicate_prop_count <= bundle.predicate_props.length && bundle.predicate_prop_child_count <= bundle.predicate_prop_children.length
         && bundle.predicate_scalar_count <= bundle.predicate_scalars.length && (bundle.predicate_root_id as u64) < bundle.predicate_prop_count
         && bundle.reach_telescope_count <= bundle.reach_telescope_kinds.length && bundle.reach_telescope_count <= bundle.reach_telescope_params.length

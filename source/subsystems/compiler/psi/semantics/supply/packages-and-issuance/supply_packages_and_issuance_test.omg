@@ -8,7 +8,7 @@ public trait SupplyPackagesAndIssuanceTests {
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition (cond) {
@@ -232,8 +232,8 @@ public machine test_unbounded_requirements_owned_and_lender_interner_past_16()
     mutable sup_f: [u64; 24];
     mutable pub_c: [|pro|::FieldClause; 24];
     mutable act_c: [|pro|::FieldClause; 24];
-    mutable used_scratch: [bool; 24];
-    mutable tiny_used: [bool; 10];
+    mutable used_scratch: [bool8; 24];
+    mutable tiny_used: [bool8; 10];
     fill_clauses_24(@mutable pub_f[..], @mutable sup_f[..], @mutable pub_c[..], @mutable act_c[..], 0u64);
 
     assert_true(|entrypoints|::supply_packages_requirements_same_with_scratch(
@@ -275,8 +275,8 @@ public machine test_unbounded_requirements_owned_and_lender_interner_past_16()
 
     // 2. follow_owned_origin_with_scratch past 16 places (40-node move chain + cycle + undersized scratch).
     mutable nodes: [|pro|::OwnedOriginNode; 40];
-    mutable seen_scratch: [bool; 40];
-    mutable tiny_seen: [bool; 16];
+    mutable seen_scratch: [bool8; 40];
+    mutable tiny_seen: [bool8; 16];
     nodes[0u64] = |pro|::OwnedOriginNode { kind: 1u64, opening_or_prev_place: 4242u64 };
     fill_origin_chain(@mutable nodes[..], 1u64, 40u64);
 
@@ -397,7 +397,7 @@ public machine test_unbounded_requirements_owned_and_lender_interner_past_16()
         entries: @mutable [|pro|::LenderKey],
         slots: @mutable [u64],
         len: u64,
-        using_open: bool,
+        using_open: bool8,
         step: u64,
         limit: u64
     ) -> |pro|::LenderInternSliceOutcome

@@ -97,7 +97,7 @@ machine translate_machine_blocks(
                     let output_block_slot: u64 = workspace.input.blocks.count;
                     match inst_count != 0 && inst_base < program.insts.length && inst_base < workspace.value_places.length && program.insts[inst_base].op == |lowered_ir|::OP_BLOCK_PARAM {
                         true -> {
-                            workspace.join_moved = zero_value::<[bool; |canonical_publish|::CANONICAL_MAX_STRUCTURAL_PLACES]>();
+                            workspace.join_moved = zero_value::<[bool8; |canonical_publish|::CANONICAL_MAX_STRUCTURAL_PLACES]>();
                         },
                         false -> {}
                     };
@@ -168,11 +168,11 @@ machine translate_machine_blocks(
                                 term_kind == |lowered_ir|::TERM_RETURN -> {
                                     let edge_id: u64 = ops_state.next_edge_id;
                                     let source: u32 = lowered_block.term_val_a;
-                                    let unit: bool = |value_bindings|::is_unit_scalar(shape.carrier);
+                                    let unit: bool8 = |value_bindings|::is_unit_scalar(shape.carrier);
                                     let value: u64 = |value_bindings|::lookup_remapped_value(@workspace.val_remap[..], source);
                                     let ty: |scalar_body|::ScalarType = |value_bindings|::lookup_remapped_type(@workspace.val_types[..], source);
                                     let ops_before_return: u64 = workspace.input.op_count;
-                                    let valid: bool = match {
+                                    let valid: bool8 = match {
                                         shape.storage != 0 ->
                                             |machine_results|::return_place(
                                                 shape,
@@ -245,8 +245,8 @@ machine translate_machine_blocks(
                                     transition target_block == 0u64 {
                                         true -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_INVALID_CFG),
                                         false -> {
-                                            let supplied: bool = lowered_block.term_val_a != |lowered_ir|::VALUE_NONE;
-                                            let structural: bool = supplied && |joins|::argument(
+                                            let supplied: bool8 = lowered_block.term_val_a != |lowered_ir|::VALUE_NONE;
+                                            let structural: bool8 = supplied && |joins|::argument(
                                                 typed,
                                                 program,
                                                 lowered_block,
@@ -255,7 +255,7 @@ machine translate_machine_blocks(
                                                 @mutable workspace.input
                                             );
                                             roots.structural_jump = structural;
-                                            let has_jump_arg: bool = supplied && !structural;
+                                            let has_jump_arg: bool8 = supplied && !structural;
                                             let jump_value: u64 = match has_jump_arg {
                                                 true -> |value_bindings|::lookup_remapped_value(@workspace.val_remap[..], lowered_block.term_val_a),
                                                 false -> 0u64

@@ -10,14 +10,14 @@
 //   5 = ElementViewError
 
 public data SourceViewInput [copy] {
-    reference_valid: bool;
-    is_slice: bool;
-    slice_error: bool;
-    byte_view_error: bool;
-    is_byte_view: bool;
+    reference_valid: bool8;
+    is_slice: bool8;
+    slice_error: bool8;
+    byte_view_error: bool8;
+    is_byte_view: bool8;
     byte_view_id: u64;
-    elem_view_error: bool;
-    is_elem_view: bool;
+    elem_view_error: bool8;
+    is_elem_view: bool8;
     elem_view_id: u64;
 }
 
@@ -87,10 +87,10 @@ public machine element_view_multiplicity(
 // matching an existing view record requires both shape and multiplicity equality
 // so `@mutable [u8]` (affine) never aliases a `Linear` claim with the same shape.
 public machine element_view_record_matches(
-    existing_shape_matches: bool,
+    existing_shape_matches: bool8,
     existing_multiplicity: u8,
     requested_access: u8
-) -> bool
+) -> bool8
     reaches none {
     let requested_multiplicity: u8 = element_view_multiplicity(requested_access);
     requested_multiplicity != VIEW_MULT_INVALID && existing_shape_matches && existing_multiplicity == requested_multiplicity
@@ -104,8 +104,8 @@ public const GENERIC_RECORD_ARG_RAW_FALLBACK: u8 = 2u8;
 // accepts both `"generic("` and `"named("` cached record identities; otherwise
 // formats canonical generic arguments before falling back to raw `#{id}`.
 public machine classify_generic_record_arg_identity(
-    cached_identity_is_generic_or_named: bool,
-    canonical_substituted_or_structured: bool
+    cached_identity_is_generic_or_named: bool8,
+    canonical_substituted_or_structured: bool8
 ) -> u8
     reaches none {
     match cached_identity_is_generic_or_named {

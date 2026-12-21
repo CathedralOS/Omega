@@ -25,30 +25,30 @@ const BYTE_LOWER_Z: u8 = 122u8;
 
 public data TypeRefNode [copy] {
     kind: u8;
-    symbol_valid: bool;
+    symbol_valid: bool8;
     name_id: u64;
     child_index: u64;
 }
 
 public data UnresolvedTypeResult [copy] {
-    found: bool;
+    found: bool8;
     name_id: u64;
 }
 
 public data SymbolParentRow [copy] {
     kind: u8;
-    has_parent: bool;
+    has_parent: bool8;
     parent_index: u64;
 }
 
 public data EnclosingDeclarationResult [copy] {
-    found: bool;
+    found: bool8;
     declaration_index: u64;
 }
 
 machine is_ascii_ident_byte(
     byte_value: u8
-) -> bool {
+) -> bool8 {
     byte_value == BYTE_UNDERSCORE || (byte_value >= BYTE_ZERO && byte_value <= BYTE_NINE) || (byte_value >= BYTE_UPPER_A && byte_value <= BYTE_UPPER_Z)
         || (byte_value >= BYTE_LOWER_A && byte_value <= BYTE_LOWER_Z)
 }
@@ -57,7 +57,7 @@ machine scan_plain_path_loop(
     spelled: @[u8],
     byte_index: u64,
     segment_length: u64
-) -> bool
+) -> bool8
     requires byte_index <= spelled.length
     terminates by spelled.length - byte_index {
     transition byte_index < spelled.length {
@@ -81,7 +81,7 @@ machine scan_plain_path_loop(
 // Mirrors `is_plain_type_path`: non-empty `::`-separated identifier segments.
 public machine is_plain_type_path(
     spelled: @[u8]
-) -> bool {
+) -> bool8 {
     match spelled.length == 0u64 {
         true -> false,
         false -> scan_plain_path_loop(spelled, 0u64, 0u64)
@@ -162,8 +162,8 @@ public machine should_record_undeclared_type_refusal(
     span_start: u64,
     span_end: u64,
     spelled: @[u8],
-    lookup_not_found: bool
-) -> bool {
+    lookup_not_found: bool8
+) -> bool8 {
     match {
         span_start == span_end -> false,
         !is_plain_type_path(spelled) -> false,

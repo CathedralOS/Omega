@@ -12,12 +12,12 @@ public data IdRow [copy] {
 
 public data StructuralReferentRow [copy] {
     id: u64;
-    foreign_descriptor: bool;
+    foreign_descriptor: bool8;
 }
 
 public data BoolLookup [copy] {
-    found: bool;
-    value: bool;
+    found: bool8;
+    value: bool8;
 }
 
 machine partition_point_step(

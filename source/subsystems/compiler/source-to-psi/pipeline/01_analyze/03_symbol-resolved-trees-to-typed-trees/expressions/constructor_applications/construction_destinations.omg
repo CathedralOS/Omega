@@ -28,25 +28,25 @@ public const CTOR_LAND_SKIP_UNRESOLVED_GENERIC: u32 = 1u32;
 public const CTOR_LAND_FIELDS: u32 = 2u32;
 
 public data DestTypeNode [copy] {
-    valid: bool;
+    valid: bool8;
     node_kind: u32;
     inner_type_index: u32;
 }
 
 public data DestExprNode [copy] {
-    valid: bool;
+    valid: bool8;
     node_kind: u32;
     tail_expr_index: u32;
 }
 
 public data ArrayDestinationResult [copy] {
-    found: bool;
+    found: bool8;
     carrier_index: u32;
     element_type_index: u32;
 }
 
 public data BinderElisionResult [copy] {
-    valid: bool;
+    valid: bool8;
     elided_count: u64;
 }
 
@@ -79,7 +79,7 @@ machine peel_constrained_type(
 public machine classify_assigned_place_receiving_type(
     types: @[DestTypeNode],
     declared_type_index: u32,
-    is_single_segment_binding: bool
+    is_single_segment_binding: bool8
 ) -> u32 {
     let carrier: u32 = peel_constrained_type(types, declared_type_index, 0u64);
     transition carrier == DEST_ABSENT || (carrier as u64) >= types.length {
@@ -120,7 +120,7 @@ public machine resolve_array_literal_destination(
         false -> {
             let node: DestTypeNode = types[carrier as u64];
             let element_type: u32 = node.inner_type_index;
-            let is_array_or_slice: bool = node.node_kind == DEST_TYPE_FIXED_ARRAY || node.node_kind == DEST_TYPE_SLICE;
+            let is_array_or_slice: bool8 = node.node_kind == DEST_TYPE_FIXED_ARRAY || node.node_kind == DEST_TYPE_SLICE;
             transition !is_array_or_slice || element_type == DEST_ABSENT || (element_type as u64) >= types.length {
                 true -> absent,
                 false ->
@@ -175,14 +175,14 @@ public machine check_mathematical_binder_elision(
 public machine classify_expression_needs_destination(
     expressions: @[DestExprNode],
     start_index: u32
-) -> bool {
+) -> bool8 {
     walk_block_tail(expressions, start_index, 0u64)
 
     machine walk_block_tail(
         expressions: @[DestExprNode],
         current: u32,
         steps: u64
-    ) -> bool
+    ) -> bool8
         requires steps <= expressions.length
         terminates by expressions.length - steps {
         transition steps >= expressions.length || current == DEST_ABSENT || (current as u64) >= expressions.length {
@@ -205,9 +205,9 @@ public machine classify_expression_needs_destination(
 
 // Mirrors the unreceived constructor landing guard in `prepare_inner`.
 public machine classify_unreceived_constructor_landing(
-    has_known_context: bool,
-    has_known_application: bool,
-    is_monomorphic: bool
+    has_known_context: bool8,
+    has_known_application: bool8,
+    is_monomorphic: bool8
 ) -> u32 {
     match has_known_context {
         true -> CTOR_LAND_SKIP_KNOWN_CONTEXT,

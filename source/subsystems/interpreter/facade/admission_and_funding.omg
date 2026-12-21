@@ -60,7 +60,7 @@ public data InstanceAdmissionRequest [copy] {
     import_binding: |decl_inst|::InstanceImportBindingCheck;
     active_invocations: u64;
     instance_error_kind: u8;
-    has_exhaustion_chain: bool;
+    has_exhaustion_chain: bool8;
     exhaustion_chain_node: |inst_err|::ExecutionErrorChainNode;
 }
 
@@ -77,7 +77,7 @@ public data ActivationFundingRequest [copy] {
     backing_bytes: u64;
     backing_alignment: u64;
     entry_scalar_bits: u64;
-    frame_may_suspend: bool;
+    frame_may_suspend: bool8;
     frame_resident_size: u64;
     step_activation: |funding_driver|::StepActivationInput;
     suspension_identity: u64;
@@ -92,7 +92,7 @@ public data ActivationFundingOutcome [copy] {
     status: u8;
     required_entry_bytes: u64;
     required_frame_bytes: u64;
-    retained_admitted: bool;
+    retained_admitted: bool8;
     step_route: u8;
     parked_state_kind: u8;
     spill_roundtrip_bits: u64;
@@ -101,21 +101,21 @@ public data ActivationFundingOutcome [copy] {
 public data ExecutionCapabilityRequest [copy] {
     operation_kind: u32;
     installed_capabilities: |caps|::InstalledCapabilityFlags;
-    interpreter_owns_execution: bool;
-    completion_is_external: bool;
+    interpreter_owns_execution: bool8;
+    completion_is_external: bool8;
     supply_kind: u32;
-    service_reach_installation_bound: bool;
-    program_has_provider: bool;
+    service_reach_installation_bound: bool8;
+    program_has_provider: bool8;
     step_precheck: |exec_loop|::OperationStepPrecheck;
-    has_sticky_failure: bool;
-    has_external_completion: bool;
-    has_result: bool;
-    has_crash: bool;
+    has_sticky_failure: bool8;
+    has_external_completion: bool8;
+    has_result: bool8;
+    has_crash: bool8;
     unbound_external_demands: u64;
     rflags_image: u64;
     environment_target: u8;
     register_target: u8;
-    is_rflags_register: bool;
+    is_rflags_register: bool8;
 }
 
 public data ExecutionCapabilityOutcome [copy] {
@@ -150,7 +150,7 @@ public data BoundaryMarshalingOutcome [copy] {
     status: u8;
     detail_code: u32;
     custody_payload_bytes: u64;
-    entry_result_observed: bool;
+    entry_result_observed: bool8;
     observed_word: u64;
 }
 
@@ -303,8 +303,8 @@ public machine fund_and_admit_activation(
                     mutable visit_states: [u64; 1] = [0u64];
                     mutable bounds: [u64; 1] = [0u64];
                     mutable pending_slot: [u64; 1] = [0u64];
-                    mutable pending_leaving: [bool; 1] = [false];
-                    let retained_ok: bool = |funding|::supports_retained(
+                    mutable pending_leaving: [bool8; 1] = [false];
+                    let retained_ok: bool8 = |funding|::supports_retained(
                         request.storage_mode,
                         request.root_machine_id,
                         entry_prepare,
@@ -525,7 +525,7 @@ public machine admit_boundary_marshaling_and_effect(
     let adapter_status: u8 = |bvalues_adapt|::validate_scalar_import_contract(request.adapter);
     let expected_carriers: [u32; 1] = [request.expected_scalar_carrier];
     let actual_carriers: [u32; 1] = [request.actual_scalar_carrier];
-    let carriers_match: bool = |bvalues_adapt|::check_scalar_arguments_match_signature(@expected_carriers[..], 1u64, @actual_carriers[..], 1u64);
+    let carriers_match: bool8 = |bvalues_adapt|::check_scalar_arguments_match_signature(@expected_carriers[..], 1u64, @actual_carriers[..], 1u64);
     match adapter_status != |bvalues_adapt|::ADAPTER_CONTRACT_OK || !carriers_match {
         true ->
             BoundaryMarshalingOutcome {
@@ -679,7 +679,7 @@ public machine verify_embedding_boundary_subsystems(
     target_arch: u8,
     payload_bytes: u64
 ) -> EmbeddingBoundarySubsystemSummary {
-    let covers: bool = |binputs_ep|::bi_access_view_source_covers_target(source_access, target_access);
+    let covers: bool8 = |binputs_ep|::bi_access_view_source_covers_target(source_access, target_access);
     let ref_sel: u8 = |binputs_ep|::bi_validate_storage_buffer_reference_selection(buffer_kind, source_access, target_access);
     let eff_acc: u8 = |beffects_ep|::be_effective_parameter_access(source_access, true, target_access);
     let rep_status: u8 = |beffects_ep|::be_validate_byte_buffer_replace_request(write_scope, replace_capacity, replace_length);
@@ -688,7 +688,7 @@ public machine verify_embedding_boundary_subsystems(
     let arr_sum: |bvalues_ap|::AggregateSummaryResult = |bvalues_ep|::bv_summarize_fixed_array_aggregate(array_element, array_length);
     let ord_opt: |bvalues_mol|::MemoryOrderingOption = |bvalues_ep|::bv_private_sequential_memory_ordering(target_arch);
     let totals: |bvalues_custody|::CustodyTotals = |bvalues_ep|::bv_add_custody_payload_bytes(|bvalues_custody|::new_custody_totals(), payload_bytes);
-    let all_ok: bool = covers && ref_sel == 0u8 && rep_status == 0u8 && flags_res.status == |beffects_proc|::STATE_OK && arr_sum.has_count && ord_opt.has_environment
+    let all_ok: bool8 = covers && ref_sel == 0u8 && rep_status == 0u8 && flags_res.status == |beffects_proc|::STATE_OK && arr_sum.has_count && ord_opt.has_environment
         && totals.status == |bvalues_custody|::CUSTODY_STATUS_OK;
     match all_ok {
         true ->

@@ -31,7 +31,7 @@ public data ProjStep [copy] {
 public data FieldRow [copy] {
     field_id: u32;
     decl_identity: u32;
-    erased: bool;
+    erased: bool8;
     relevance: u8;
     next_type: u32;
 }
@@ -55,21 +55,21 @@ public data TypeRow [copy] {
 }
 
 public data TranslateResult [copy] {
-    ok: bool;
+    ok: bool8;
     written: u64;
 }
 
 public machine access_compatible(
     formal: u8,
     actual: u8
-) -> bool {
+) -> bool8 {
     (formal == ACCESS_SHARED && (actual == ACCESS_SHARED || actual == ACCESS_MUTABLE)) || (formal == ACCESS_MUTABLE && actual == ACCESS_MUTABLE)
 }
 
 public machine view_access_compatible(
     left_access: u8,
     right_access: u8
-) -> bool {
+) -> bool8 {
     transition left_access == ACCESS_NONE {
         true -> {
             right_access <= ACCESS_MUTABLE
@@ -210,7 +210,7 @@ machine find_unique_case_step(
 }
 
 machine select_u64(
-    cond: bool,
+    cond: bool8,
     when_true: u64,
     when_false: u64
 ) -> u64 {
@@ -245,7 +245,7 @@ machine walk_step(
     cases: @[CaseRow],
     source: u32,
     destination: u32,
-    has_payload: bool,
+    has_payload: bool8,
     left_pf_start: u64,
     left_pf_len: u64,
     right_pf_start: u64,
@@ -275,9 +275,9 @@ machine walk_step(
                                 true -> {
                                     let left: TypeRow = types[l_idx];
                                     let right: TypeRow = types[r_idx];
-                                    let same_decl: bool = left.decl_identity != 0u32 && left.decl_identity == right.decl_identity;
+                                    let same_decl: bool8 = left.decl_identity != 0u32 && left.decl_identity == right.decl_identity;
                                     let item: ProjStep = path[pos];
-                                    let is_last: bool = pos + 1u64 == len;
+                                    let is_last: bool8 = pos + 1u64 == len;
                                     transition item.kind == PROJ_TERMINAL {
                                         true -> {
                                             transition !has_payload && is_last {
@@ -294,7 +294,7 @@ machine walk_step(
                                                     transition has_payload {
                                                         true -> TranslateResult { ok: false, written: 0u64 },
                                                         false -> {
-                                                            let elem_ok: bool = (left.shape == SHAPE_FIXED_ARRAY && right.shape == SHAPE_FIXED_ARRAY)
+                                                            let elem_ok: bool8 = (left.shape == SHAPE_FIXED_ARRAY && right.shape == SHAPE_FIXED_ARRAY)
                                                                 || (left.shape == SHAPE_ELEMENT_VIEW && right.shape == SHAPE_ELEMENT_VIEW && view_access_compatible(
                                                                 left.access,
                                                                 right.access
@@ -334,7 +334,7 @@ machine walk_step(
                                                                     let lf_len: u64 = select_u64(has_payload, left_pf_len, left.items_len);
                                                                     let rf_start: u64 = select_u64(has_payload, right_pf_start, right.items_start);
                                                                     let rf_len: u64 = select_u64(has_payload, right_pf_len, right.items_len);
-                                                                    let shape_ok: bool = has_payload || (left.shape == SHAPE_RECORD && right.shape == SHAPE_RECORD);
+                                                                    let shape_ok: bool8 = has_payload || (left.shape == SHAPE_RECORD && right.shape == SHAPE_RECORD);
                                                                     transition !shape_ok {
                                                                         true -> TranslateResult { ok: false, written: 0u64 },
                                                                         false -> {
@@ -538,13 +538,13 @@ machine walk_step(
                                                                             transition has_payload {
                                                                                 true -> TranslateResult { ok: false, written: 0u64 },
                                                                                 false -> {
-                                                                                    let byte_borrowed: bool = left.shape == SHAPE_BYTE_BORROWED_VIEW
+                                                                                    let byte_borrowed: bool8 = left.shape == SHAPE_BYTE_BORROWED_VIEW
                                                                                         && right.shape == SHAPE_BYTE_BORROWED_VIEW;
-                                                                                    let byte_bounded: bool = left.shape == SHAPE_BYTE_BOUNDED_VIEW
+                                                                                    let byte_bounded: bool8 = left.shape == SHAPE_BYTE_BOUNDED_VIEW
                                                                                         && right.shape == SHAPE_BYTE_BOUNDED_VIEW;
                                                                                     transition byte_borrowed || byte_bounded {
                                                                                         true -> {
-                                                                                            let bv_ok: bool = is_last && view_access_compatible(
+                                                                                            let bv_ok: bool8 = is_last && view_access_compatible(
                                                                                                 left.access,
                                                                                                 right.access
                                                                                             ) && (byte_borrowed || (item.id_or_index < left.length_or_cap
@@ -558,10 +558,10 @@ machine walk_step(
                                                                                             }
                                                                                         },
                                                                                         false -> {
-                                                                                            let arr_ok: bool = left.shape == SHAPE_FIXED_ARRAY
+                                                                                            let arr_ok: bool8 = left.shape == SHAPE_FIXED_ARRAY
                                                                                                 && right.shape == SHAPE_FIXED_ARRAY && item.id_or_index < left.length_or_cap
                                                                                                 && item.id_or_index < right.length_or_cap;
-                                                                                            let ev_ok: bool = left.shape == SHAPE_ELEMENT_VIEW
+                                                                                            let ev_ok: bool8 = left.shape == SHAPE_ELEMENT_VIEW
                                                                                                 && right.shape == SHAPE_ELEMENT_VIEW && view_access_compatible(
                                                                                                 left.access,
                                                                                                 right.access

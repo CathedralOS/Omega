@@ -29,7 +29,7 @@ public const EXTENT_ERR_DEPTH_LIMIT: u8 = 5u8;
 // [0..16 KiB) from `inline_slab` and transparently spill addresses >= 16 KiB into a
 // caller-owned growable slice, resetting only [0..dirty_bytes) on machine exit.
 public data PsiMemArena {
-    activated: bool;
+    activated: bool8;
     used_bytes: u64;
     dirty_bytes: u64;
     inline_dirty: u64;
@@ -59,7 +59,7 @@ public data PsiExtent [copy] {
     lineage_bits: u64;
     lineage_depth: u8;
     generation: u32;
-    alive: bool;
+    alive: bool8;
 }
 
 public data ExtentSplitResult [copy] {
@@ -89,7 +89,7 @@ public machine psi_mem_arena_init(
 
 public machine psi_mem_is_active(
     arena: @PsiMemArena
-) -> bool {
+) -> bool8 {
     arena.activated
 }
 
@@ -128,7 +128,7 @@ machine mark_dirty_end(
 }
 
 data CheckedArenaU64 [copy] {
-    ok: bool;
+    ok: bool8;
     value: u64;
 }
 
@@ -672,9 +672,9 @@ public machine psi_extent_merge(
     right: PsiExtent
 ) -> ExtentOpResult {
     let empty: PsiExtent = PsiExtent { .. };
-    let contiguous: bool = left.len <= U64_MAXIMUM - left.base && right.len <= U64_MAXIMUM - right.base && right.len <= U64_MAXIMUM - left.len
+    let contiguous: bool8 = left.len <= U64_MAXIMUM - left.base && right.len <= U64_MAXIMUM - right.base && right.len <= U64_MAXIMUM - left.len
         && (left.base + left.len) == right.base;
-    let same_lineage_parent: bool = left.lineage_depth > 0u8 && left.lineage_depth == right.lineage_depth && (left.lineage_bits & 1u64) == 0u64
+    let same_lineage_parent: bool8 = left.lineage_depth > 0u8 && left.lineage_depth == right.lineage_depth && (left.lineage_bits & 1u64) == 0u64
         && (right.lineage_bits & 1u64) == 1u64 && (left.lineage_bits >> 1u64) == (right.lineage_bits >> 1u64);
     transition {
         !left.alive || !right.alive -> ExtentOpResult { status: EXTENT_ERR_DEAD, extent: empty },
@@ -729,18 +729,18 @@ public data ArenaRefSlot [copy] {
     offset: u64;
     len: u64;
     frame_depth: u64;
-    is_mutable: bool;
-    active: bool;
+    is_mutable: bool8;
+    active: bool8;
 }
 
 public data ArenaLoanScope [copy] {
     extent_handle: u32;
     offset: u64;
     len: u64;
-    is_scalar: bool;
+    is_scalar: bool8;
     min_value: u64;
     max_value: u64;
-    active: bool;
+    active: bool8;
 }
 
 public data ArenaHandleResult [copy] {
@@ -812,7 +812,7 @@ public machine psi_mem_is_range_initialized(
     init_bits: @[u64],
     start_byte: u64,
     byte_len: u64
-) -> bool
+) -> bool8
     reaches none {
     match byte_len > U64_MAXIMUM - start_byte {
         true -> false,
@@ -823,7 +823,7 @@ public machine psi_mem_is_range_initialized(
         bits: @[u64],
         cursor: u64,
         end_byte: u64
-    ) -> bool
+    ) -> bool8
         requires cursor <= end_byte
         terminates by end_byte - cursor {
         transition cursor < end_byte {
@@ -881,8 +881,8 @@ public machine psi_mem_check_extent_access(
                                                     match size > U64_MAXIMUM - abs_addr {
                                                         true -> ArenaAccessCheck { status: MEM_ERR_OUT_OF_BOUNDS, abs_address: 0u64 },
                                                         false -> {
-                                                            let invalid_align: bool = align == 0u64 || (align & (align - 1u64)) != 0u64;
-                                                            let misaligned: bool = invalid_align || (align > 1u64 && (abs_addr % align) != 0u64);
+                                                            let invalid_align: bool8 = align == 0u64 || (align & (align - 1u64)) != 0u64;
+                                                            let misaligned: bool8 = invalid_align || (align > 1u64 && (abs_addr % align) != 0u64);
                                                             match misaligned {
                                                                 true -> ArenaAccessCheck { status: MEM_ERR_ALIGNMENT, abs_address: 0u64 },
                                                                 false -> ArenaAccessCheck { status: MEM_OK, abs_address: abs_addr }
@@ -907,7 +907,7 @@ public machine psi_mem_has_active_borrows_or_loans(
     loans: @[ArenaLoanScope],
     loan_count: u64,
     extent_handle: u32
-) -> bool
+) -> bool8
     requires ref_count <= refs.length
     requires loan_count <= loans.length
     reaches none {
@@ -921,7 +921,7 @@ public machine psi_mem_has_active_borrows_or_loans(
         n: u64,
         idx: u64,
         target: u32
-    ) -> bool
+    ) -> bool8
         requires n <= r.length && idx <= n
         terminates by n - idx {
         transition idx < n {
@@ -941,7 +941,7 @@ public machine psi_mem_has_active_borrows_or_loans(
         n: u64,
         idx: u64,
         target: u32
-    ) -> bool
+    ) -> bool8
         requires n <= l.length && idx <= n
         terminates by n - idx {
         transition idx < n {
@@ -1021,7 +1021,7 @@ public machine psi_mem_create_ref(
     offset: u64,
     len: u64,
     frame_depth: u64,
-    is_mutable: bool
+    is_mutable: bool8
 ) -> ArenaHandleResult
     requires extent_count <= extents.length
     requires ref_count <= refs.length
@@ -1085,8 +1085,8 @@ public machine psi_mem_create_ref(
         target_extent: u32,
         new_start: u64,
         new_end: u64,
-        new_mut: bool
-    ) -> bool
+        new_mut: bool8
+    ) -> bool8
         requires n <= r.length && idx <= n
         terminates by n - idx {
         transition idx < n {
@@ -1100,7 +1100,7 @@ public machine psi_mem_create_ref(
                             true -> U64_MAXIMUM,
                             false -> existing.offset + existing.len
                         };
-                        let overlaps: bool = new_start < existing_end && existing.offset < new_end;
+                        let overlaps: bool8 = new_start < existing_end && existing.offset < new_end;
                         match overlaps && (new_mut || existing.is_mutable) {
                             true -> true,
                             false -> has_aliasing_conflict(r, n, idx + 1u64, target_extent, new_start, new_end, new_mut)
@@ -1189,7 +1189,7 @@ public machine psi_mem_begin_loan(
     extent_handle: u32,
     offset: u64,
     len: u64,
-    is_scalar: bool,
+    is_scalar: bool8,
     min_value: u64,
     max_value: u64
 ) -> ArenaHandleResult
@@ -1287,7 +1287,7 @@ public machine psi_mem_validate_scalar_loan_write(
                                         byte_width: 0u64
                                     },
                                 false -> {
-                                    let valid_width: bool = loan.len == 1u64 || loan.len == 2u64 || loan.len == 4u64 || loan.len == 8u64;
+                                    let valid_width: bool8 = loan.len == 1u64 || loan.len == 2u64 || loan.len == 4u64 || loan.len == 8u64;
                                     match !valid_width {
                                         true -> LoanWritePlan {
                                                 status: MEM_ERR_ALIGNMENT,
@@ -1295,7 +1295,7 @@ public machine psi_mem_validate_scalar_loan_write(
                                                 byte_width: 0u64
                                             },
                                         false -> {
-                                            let fits_width: bool = match loan.len == 1u64 {
+                                            let fits_width: bool8 = match loan.len == 1u64 {
                                                 true -> value <= 255u64,
                                                 false ->
                                                     match loan.len == 2u64 {

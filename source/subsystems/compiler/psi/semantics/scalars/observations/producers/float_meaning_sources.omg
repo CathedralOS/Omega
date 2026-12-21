@@ -41,11 +41,11 @@ public data BlockParamRangeRow [copy] {
 
 public data FloatOpRow [copy] {
     op_id: u32;
-    has_scalar_result: bool;
+    has_scalar_result: bool8;
     result_value_id: u32;
     float_format: u8;
-    has_semantic_row: bool;
-    is_call_composition: bool;
+    has_semantic_row: bool8;
+    is_call_composition: bool8;
 }
 
 public data FloatMeaningSourceRow [copy] {
@@ -89,7 +89,7 @@ public machine empty_float_source(
 public machine float_source_eq(
     a: FloatMeaningSourceRow,
     b: FloatMeaningSourceRow
-) -> bool {
+) -> bool8 {
     a.kind == b.kind && a.owner_id == b.owner_id && a.block_or_op_id == b.block_or_op_id && a.value_id == b.value_id && a.float_format == b.float_format
         && a.literal_bits == b.literal_bits
 }
@@ -100,7 +100,7 @@ machine params_match_step(
     block_start: u64,
     idx: u64,
     len: u64
-) -> bool
+) -> bool8
     requires idx <= len
     requires len <= machine_params.length
     requires block_start <= block_params.length
@@ -125,7 +125,7 @@ machine is_entry_header_repeat(
     machine_params: @[ScalarParamRow],
     machine_params_len: u64,
     block_params: @[ScalarParamRow]
-) -> bool
+) -> bool8
     requires machine_params_len <= machine_params.length {
     transition block.block_id == entry_block_id && block.params_len == machine_params_len {
         false -> false,
@@ -260,7 +260,7 @@ machine collect_blocks_step(
                     transition b.params_len <= block_params.length - b.params_start {
                         false -> FloatSourceBuildResult { status: FMS_ERR_CAPACITY, count: 0u64 },
                         true -> {
-                            let skip: bool = is_entry_header_repeat(entry_block_id, b, machine_params, machine_params_len, block_params);
+                            let skip: bool8 = is_entry_header_repeat(entry_block_id, b, machine_params, machine_params_len, block_params);
                             transition skip {
                                 true ->
                                     collect_blocks_step(
@@ -447,7 +447,7 @@ machine check_unique_sorted_float_sources(
     rows: @[FloatMeaningSourceRow],
     row_index: u64,
     row_count: u64
-) -> bool
+) -> bool8
     requires row_count <= rows.length
     requires row_index >= 1u64 && row_index <= row_count
     terminates by row_count - row_index {
@@ -464,7 +464,7 @@ machine check_unique_sorted_float_sources(
 machine sources_strictly_sorted(
     rows: @[FloatMeaningSourceRow],
     row_count: u64
-) -> bool
+) -> bool8
     requires row_count <= rows.length {
     match row_count <= 1u64 {
         true -> true,
@@ -475,7 +475,7 @@ machine sources_strictly_sorted(
 machine sort_and_check_unique_step(
     out: @mutable [FloatMeaningSourceRow],
     len: u64
-) -> bool
+) -> bool8
     requires len <= out.length {
     match len <= 1u64 {
         true -> true,

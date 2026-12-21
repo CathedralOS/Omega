@@ -43,13 +43,13 @@ public data ParserCursor [copy] {
     source_owner: |owner|::RetainedSourceHandle;
     source_id: u32;
     depth: u16;
-    constant_position: bool;
+    constant_position: bool8;
     pos: u64;
     end: u64;
 }
 
 public data OptionalTokenOffset [copy] {
-    found: bool;
+    found: bool8;
     offset: u64;
 }
 
@@ -63,7 +63,7 @@ public data ParseRefusal [copy] {
     kind: u8;
     source_span: SourceSpan;
     expected_count: u8;
-    found_eof: bool;
+    found_eof: bool8;
     found_kind: u8;
 }
 
@@ -296,7 +296,7 @@ public machine after_static_argument_list(
 public machine leading_paren_group_has_top_level_comma(
     stream: @|cm|::CompactTokenStream,
     cursor: ParserCursor
-) -> bool {
+) -> bool8 {
     let kinds: @[u8] = compact_kinds(stream, cursor);
     match kinds.length > 0 && kinds[0] == PUNCT_LEFT_PAREN {
         true -> {
@@ -382,7 +382,7 @@ public machine at_contextual(
     stream: @|cm|::CompactTokenStream,
     cursor: ParserCursor,
     word: @[u8]
-) -> bool {
+) -> bool8 {
     word.length != 0 && |keywords|::lexeme_equals(|text|::spelling(source, current_word_span(stream, cursor)), word)
 }
 
@@ -390,7 +390,7 @@ public machine at_contextual(
 public machine at_path_member(
     stream: @|cm|::CompactTokenStream,
     cursor: ParserCursor
-) -> bool {
+) -> bool8 {
     cursor_code(stream, cursor) == PUNCT_COLON_COLON && cursor_code(stream, cursor_advance(stream, cursor)) != |cm|::PUNCT_BASE + |punctuation|::PUNCT_LESS
 }
 
@@ -510,7 +510,7 @@ public machine take_string(
 machine take_literal(
     stream: @|cm|::CompactTokenStream,
     cursor: ParserCursor,
-    require_utf8: bool
+    require_utf8: bool8
 ) -> StringResult {
     transition cursor.pos < cursor.end {
         false -> StringResult::Refused { refusal: expected_one_of_here(stream, cursor, 1u8) },

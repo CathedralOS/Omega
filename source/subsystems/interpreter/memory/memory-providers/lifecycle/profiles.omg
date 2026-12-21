@@ -38,18 +38,18 @@ public data TransferRule [copy] {
 }
 
 public data AtomicPermissions [copy] {
-    load: bool;
-    store: bool;
-    fetch_add: bool;
-    fetch_sub: bool;
-    fetch_xor: bool;
-    fetch_or: bool;
-    fetch_and: bool;
-    swap: bool;
-    compare_exchange: bool;
-    compare_exchange_once: bool;
-    try_exchange: bool;
-    try_exchange_once: bool;
+    load: bool8;
+    store: bool8;
+    fetch_add: bool8;
+    fetch_sub: bool8;
+    fetch_xor: bool8;
+    fetch_or: bool8;
+    fetch_and: bool8;
+    swap: bool8;
+    compare_exchange: bool8;
+    compare_exchange_once: bool8;
+    try_exchange: bool8;
+    try_exchange_once: bool8;
 }
 
 public data AtomicTransferRule [copy] {
@@ -58,15 +58,15 @@ public data AtomicTransferRule [copy] {
 }
 
 public data ExternalCapability [copy] {
-    enabled: bool;
+    enabled: bool8;
     read_behavior: u8;
-    write: bool;
+    write: bool8;
     transfer_count: u64;
     transfers: [TransferRule; 16];
 }
 
 public data AtomicCapability [copy] {
-    enabled: bool;
+    enabled: bool8;
     transfer_count: u64;
     transfers: [AtomicTransferRule; 16];
 }
@@ -88,7 +88,7 @@ public data ResourceRegion [copy] {
 
 public data RawTransferInput [copy] {
     field_count: u64;
-    has_erased_field: bool;
+    has_erased_field: bool8;
     width_bits: u64;
     alignment_bytes: u64;
 }
@@ -96,7 +96,7 @@ public data RawTransferInput [copy] {
 public data RawAtomicEntryInput [copy] {
     entry_field_count: u64;
     ops_field_count: u64;
-    has_erased_field: bool;
+    has_erased_field: bool8;
     transfer: RawTransferInput;
     operations: AtomicPermissions;
 }
@@ -105,10 +105,10 @@ public data RawExternalInput [copy] {
     case_count: u64;
     selected_case: u64;
     payload_field_count: u64;
-    has_erased_field: bool;
+    has_erased_field: bool8;
     read_tag_count: u64;
     read_tag: u64;
-    write: bool;
+    write: bool8;
     array_capacity: u64;
     transfer_count: u64;
     transfers: [RawTransferInput; 16];
@@ -118,7 +118,7 @@ public data RawAtomicInput [copy] {
     case_count: u64;
     selected_case: u64;
     payload_field_count: u64;
-    has_erased_field: bool;
+    has_erased_field: bool8;
     array_capacity: u64;
     transfer_count: u64;
     entries: [RawAtomicEntryInput; 16];
@@ -127,7 +127,7 @@ public data RawAtomicInput [copy] {
 public data RawRegionInput [copy] {
     region_field_count: u64;
     range_field_count: u64;
-    has_erased_field: bool;
+    has_erased_field: bool8;
     offset: u64;
     length: u64;
     peer_tag_count: u64;
@@ -167,9 +167,9 @@ public data DecodeRegionOutcome [copy] {
 }
 
 public data ExternalCapabilityHeader [copy] {
-    enabled: bool;
+    enabled: bool8;
     read_behavior: u8;
-    write: bool;
+    write: bool8;
     transfer_count: u64;
 }
 
@@ -179,7 +179,7 @@ public data DecodeExternalHeaderOutcome [copy] {
 }
 
 public data AtomicCapabilityHeader [copy] {
-    enabled: bool;
+    enabled: bool8;
     transfer_count: u64;
 }
 
@@ -196,19 +196,19 @@ public data DecodeReachHeaderOutcome [copy] {
 public data PendingResourceProfile [copy] {
     boundary_id: u64;
     provider_machine_id: u64;
-    has_backing: bool;
+    has_backing: bool8;
     backing: |storage|::ProviderStorageBinding;
     result_type_id: u64;
 }
 
 public data CompletedResourceProfile [copy] {
-    live: bool;
+    live: bool8;
     home_place_id: u64;
     profile: PendingResourceProfile;
 }
 
 public data ProfileCaptureRequest [copy] {
-    plan_matched: bool;
+    plan_matched: bool8;
     boundary_id: u64;
     provider_machine_id: u64;
     result_type_id: u64;
@@ -217,38 +217,38 @@ public data ProfileCaptureRequest [copy] {
     actual_carrier_type_id: u64;
     expected_carrier_type_id: u64;
     granted_domain: u64;
-    has_existing_backing: bool;
+    has_existing_backing: bool8;
     existing_backing: |storage|::ProviderStorageBinding;
-    is_live_owner: bool;
-    has_resolved_backing: bool;
+    is_live_owner: bool8;
+    has_resolved_backing: bool8;
     resolved_backing: |storage|::ProviderStorageBinding;
 }
 
 public data CaptureProfileOutcome [copy] {
     status: u8;
-    matched: bool;
+    matched: bool8;
     pending: PendingResourceProfile;
 }
 
 public data LifecycleProfileRequest [copy] {
     operation_kind: u8;
     owner_kind: u8;
-    operand_occupied: bool;
+    operand_occupied: bool8;
     expected_profile_type_id: u64;
     actual_profile_type_id: u64;
     required_boundary_id: u64;
     admitted_provider_machine_id: u64;
-    has_admitted_provider: bool;
+    has_admitted_provider: bool8;
     expected_carrier_type_id: u64;
     actual_carrier_type_id: u64;
     granted_domain: u64;
     vacant_domain: u64;
     resident_domain: u64;
     profile_home_place_id: u64;
-    has_storage_binding: bool;
+    has_storage_binding: bool8;
     storage_binding: |storage|::ProviderStorageBinding;
-    descriptor_is_live: bool;
-    geometry_matches: bool;
+    descriptor_is_live: bool8;
+    geometry_matches: bool8;
 }
 
 public data LifecycleProfileOutcome [copy] {
@@ -459,10 +459,10 @@ public machine decode_external_capability_into(
     case_count: u64,
     selected_case: u64,
     payload_field_count: u64,
-    has_erased_field: bool,
+    has_erased_field: bool8,
     read_tag_count: u64,
     read_tag: u64,
-    write: bool,
+    write: bool8,
     array_capacity: u64,
     raw_transfers: @[RawTransferInput],
     transfer_count: u64,
@@ -564,7 +564,7 @@ public machine decode_external_capability_into(
 public machine decode_external_capability(
     raw: RawExternalInput
 ) -> DecodeExternalOutcome {
-    let layout_mismatch: bool = raw.case_count == 2u64 && raw.selected_case == 1u64 && raw.payload_field_count == 3u64 && !raw.has_erased_field
+    let layout_mismatch: bool8 = raw.case_count == 2u64 && raw.selected_case == 1u64 && raw.payload_field_count == 3u64 && !raw.has_erased_field
         && raw.read_tag_count == 3u64 && raw.read_tag < 3u64 && (raw.array_capacity != MAX_PROFILE_TRANSFERS || raw.transfer_count > MAX_PROFILE_TRANSFERS);
     transition layout_mismatch {
         true -> DecodeExternalOutcome {
@@ -642,7 +642,7 @@ public machine decode_atomic_capability_into(
     case_count: u64,
     selected_case: u64,
     payload_field_count: u64,
-    has_erased_field: bool,
+    has_erased_field: bool8,
     array_capacity: u64,
     raw_entries: @[RawAtomicEntryInput],
     transfer_count: u64,
@@ -720,7 +720,7 @@ public machine decode_atomic_capability_into(
 public machine decode_atomic_capability(
     raw: RawAtomicInput
 ) -> DecodeAtomicOutcome {
-    let layout_mismatch: bool = raw.case_count == 2u64 && raw.selected_case == 1u64 && raw.payload_field_count == 1u64 && !raw.has_erased_field
+    let layout_mismatch: bool8 = raw.case_count == 2u64 && raw.selected_case == 1u64 && raw.payload_field_count == 1u64 && !raw.has_erased_field
         && (raw.array_capacity != MAX_PROFILE_TRANSFERS || raw.transfer_count > MAX_PROFILE_TRANSFERS);
     transition layout_mismatch {
         true -> DecodeAtomicOutcome {
@@ -868,7 +868,7 @@ machine dedup_sorted_services_loop(
         true -> write_idx,
         false -> {
             let value: u64 = services[read_idx];
-            let keep: bool = match write_idx == 0u64 {
+            let keep: bool8 = match write_idx == 0u64 {
                 true -> true,
                 false -> services[write_idx - 1u64] != value
             };
@@ -1046,7 +1046,7 @@ public machine validate_resource_profile_window(
 public machine bindings_equal(
     left: |storage|::ProviderStorageBinding,
     right: |storage|::ProviderStorageBinding
-) -> bool {
+) -> bool8 {
     left.allocation_slot == right.allocation_slot && left.offset == right.offset && left.length == right.length && left.has_resident == right.has_resident
         && left.resident_slot == right.resident_slot
 }
@@ -1097,9 +1097,9 @@ public machine capture_resource_profile_call(
 }
 
 data LookupProfileOutcome [copy] {
-    found: bool;
+    found: bool8;
     slot_index: u64;
-    has_vacant: bool;
+    has_vacant: bool8;
     vacant_slot: u64;
 }
 
@@ -1108,7 +1108,7 @@ machine scan_completed_profiles(
     cursor: u64,
     limit: u64,
     home_place_id: u64,
-    has_vacant: bool,
+    has_vacant: bool8,
     vacant_slot: u64
 ) -> LookupProfileOutcome
     requires limit <= table.length
@@ -1186,7 +1186,7 @@ public machine complete_resource_profile_call(
 machine required_content_domain_slice_ok(
     request: LifecycleProfileRequest,
     storage_domains: @[u64]
-) -> bool {
+) -> bool8 {
     transition request.operation_kind == LIFECYCLE_OP_INITIALIZE {
         true -> |life|::domain_slice_contains(storage_domains, storage_domains.length, request.vacant_domain),
         false -> {
@@ -1220,9 +1220,9 @@ machine required_content_domain_slice_ok(
 
 machine resident_presence_matches_operation(
     operation_kind: u8,
-    operand_occupied: bool,
-    has_resident: bool
-) -> bool {
+    operand_occupied: bool8,
+    has_resident: bool8
+) -> bool8 {
     transition operation_kind == LIFECYCLE_OP_INITIALIZE {
         true -> {
             !has_resident
@@ -1270,8 +1270,8 @@ public machine validate_lifecycle_profile(
                 false -> LifecycleProfileOutcome { status: PROFILE_ERR_MALFORMED, binding: empty_binding },
                 true -> {
                     let completion: PendingResourceProfile = completed_table[lookup.slot_index].profile;
-                    let provider_ok: bool = request.has_admitted_provider && request.admitted_provider_machine_id == completion.provider_machine_id;
-                    let carrier_ok: bool = request.actual_profile_type_id == request.expected_profile_type_id && completion.result_type_id == request.expected_profile_type_id
+                    let provider_ok: bool8 = request.has_admitted_provider && request.admitted_provider_machine_id == completion.provider_machine_id;
+                    let carrier_ok: bool8 = request.actual_profile_type_id == request.expected_profile_type_id && completion.result_type_id == request.expected_profile_type_id
                         && completion.boundary_id == request.required_boundary_id && provider_ok && request.actual_carrier_type_id == request.expected_carrier_type_id
                         && |life|::domain_slice_contains(storage_domains, storage_domains.length, request.granted_domain) && required_content_domain_slice_ok(
                         request,

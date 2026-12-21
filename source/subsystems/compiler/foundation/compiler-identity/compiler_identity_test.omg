@@ -25,7 +25,7 @@ public machine with_compiler_identity_bufs<const Test: CompilerIdentityTestFn>()
 }
 
 machine require_true(
-    ok: bool
+    ok: bool8
 )
     crashes? Trap {
     transition ok {

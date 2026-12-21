@@ -57,11 +57,11 @@ public data ReflectedTypeRow [copy] {
     value_bits: u64;
     planned_size: u64;
     planned_alignment: u64;
-    referee_checked_shape_data: bool;
+    referee_checked_shape_data: bool8;
     array_elem_type: u64;
     array_len: u64;
-    has_array_len: bool;
-    data_has_quotient: bool;
+    has_array_len: bool8;
+    data_has_quotient: bool8;
     common_fields_start: u64;
     common_fields_len: u64;
     cases_start: u64;
@@ -69,7 +69,7 @@ public data ReflectedTypeRow [copy] {
 }
 
 public data NestedFieldRef [copy] {
-    is_erased: bool;
+    is_erased: bool8;
     type_index: u64;
 }
 
@@ -81,7 +81,7 @@ public data NestedCaseRef [copy] {
 public data ReflectedMember [copy] {
     key: u64;
     declaration_position: u32;
-    has_identity: bool;
+    has_identity: bool8;
     identity: u64;
     byte_size: u64;
     byte_alignment: u64;
@@ -137,7 +137,7 @@ machine fixed_width_field(
 machine is_strictly_ascending_u64_loop(
     arr: @[u64],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= arr.length
     terminates by arr.length - idx {
     match arr.length == 0u64 {
@@ -263,7 +263,7 @@ machine has_dup_sorted_u64_loop(
     arr: @[u64],
     len: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires len <= arr.length
     requires idx <= len
     terminates by len - idx {
@@ -307,19 +307,19 @@ public machine normalize_retirements(
 // --- Canonical member ordering & retirement conflict check (`reflection::canonical_order`) ---
 
 data NumberingScan [copy] {
-    any_numbered: bool;
-    any_unnumbered: bool;
-    already_sorted: bool;
+    any_numbered: bool8;
+    any_unnumbered: bool8;
+    already_sorted: bool8;
 }
 
 machine scan_numbering_loop(
     members: @[ReflectedMember],
     len: u64,
     idx: u64,
-    any_numbered: bool,
-    any_unnumbered: bool,
-    already_sorted: bool,
-    has_prev: bool,
+    any_numbered: bool8,
+    any_unnumbered: bool8,
+    already_sorted: bool8,
+    has_prev: bool8,
     prev_id: u64
 ) -> NumberingScan
     requires len <= members.length
@@ -333,9 +333,9 @@ machine scan_numbering_loop(
             },
         true -> {
             let m: ReflectedMember = members[idx];
-            let next_num: bool = any_numbered || m.has_identity;
-            let next_unnum: bool = any_unnumbered || !m.has_identity;
-            let next_sorted: bool = already_sorted && (!has_prev || !m.has_identity || prev_id <= m.identity);
+            let next_num: bool8 = any_numbered || m.has_identity;
+            let next_unnum: bool8 = any_unnumbered || !m.has_identity;
+            let next_sorted: bool8 = already_sorted && (!has_prev || !m.has_identity || prev_id <= m.identity);
             scan_numbering_loop(
                 members,
                 len,
@@ -356,7 +356,7 @@ machine scan_numbering_loop(
 machine reflected_member_lt(
     left_member: ReflectedMember,
     right_member: ReflectedMember
-) -> bool {
+) -> bool8 {
     left_member.identity < right_member.identity || (left_member.identity == right_member.identity && left_member.declaration_position < right_member.declaration_position)
 }
 
@@ -468,7 +468,7 @@ machine verify_unique_and_unretired_loop(
         false -> REFL_OK,
         true -> {
             let cur_id: u64 = members[mi].identity;
-            let dup: bool = match mi > 0u64 {
+            let dup: bool8 = match mi > 0u64 {
                 true -> members[mi - 1u64].identity == cur_id,
                 false -> false
             };

@@ -21,7 +21,7 @@ public const READ_OP_ESTABLISH_ZEROED: u8 = 6u8;
 public data DefaultOpSpec [copy] {
     op_id: u64;
     kind: u8;
-    has_scalar_result: bool;
+    has_scalar_result: bool8;
     scalar_type_id: u64;
     source_place: u64;
     path_start: u64;
@@ -48,7 +48,7 @@ public data ResolvedBackingSpec [copy] {
 }
 
 public data ValueOriginEntry [copy] {
-    is_storage_content: bool;
+    is_storage_content: bool8;
     place_idx: u64;
 }
 
@@ -73,17 +73,17 @@ public data ExtraReadDemand [copy] {
 }
 
 public data ReferentReadOut [copy] {
-    matched: bool;
+    matched: bool8;
     source_place: u64;
     path_count: u64;
 }
 
 public data InstallDefaultsResult [copy] {
-    ok: bool;
+    ok: bool8;
     obligation_count: u64;
     extra_clause_count: u64;
     extra_read_count: u64;
-    built_contents_mask: bool;
+    built_contents_mask: bool8;
 }
 
 machine path_contains_referent_step(
@@ -91,7 +91,7 @@ machine path_contains_referent_step(
     start: u64,
     count: u64,
     offset: u64
-) -> bool
+) -> bool8
     requires offset <= count
     terminates by count - offset {
     match offset == count {
@@ -136,8 +136,8 @@ public machine referent_read_path(
     segments: @[|re|::PathSegment],
     out_segments: @mutable [|re|::PathSegment]
 ) -> ReferentReadOut {
-    let is_direct_read: bool = op.kind == READ_OP_PRIMITIVE_SCALAR_READ || op.kind == READ_OP_STRUCTURAL_LEAF_COPY || op.kind == READ_OP_STRUCTURAL_CASE_LEAF_COPY;
-    let is_field_read: bool = op.kind == READ_OP_SCALAR_STRUCTURAL_FIELD || op.kind == READ_OP_BOOLEAN_STRUCTURAL_FIELD;
+    let is_direct_read: bool8 = op.kind == READ_OP_PRIMITIVE_SCALAR_READ || op.kind == READ_OP_STRUCTURAL_LEAF_COPY || op.kind == READ_OP_STRUCTURAL_CASE_LEAF_COPY;
+    let is_field_read: bool8 = op.kind == READ_OP_SCALAR_STRUCTURAL_FIELD || op.kind == READ_OP_BOOLEAN_STRUCTURAL_FIELD;
     match (is_direct_read || is_field_read) && path_contains_referent_step(segments, op.path_start, op.path_count, 0u64) {
         false -> ReferentReadOut { matched: false, source_place: 0u64, path_count: 0u64 },
         true ->
@@ -220,7 +220,7 @@ machine resolve_interned_place_step(
 }
 
 machine clear_bool_slice_step(
-    dst: @mutable [bool],
+    dst: @mutable [bool8],
     limit: u64,
     idx: u64
 )
@@ -240,7 +240,7 @@ machine mark_existing_contents_step(
     values: @[ValueOriginEntry],
     idx: u64,
     place_limit: u64,
-    contents_present: @mutable [bool]
+    contents_present: @mutable [bool8]
 )
     requires idx <= values.length
     requires place_limit <= contents_present.length
@@ -261,8 +261,8 @@ machine mark_existing_contents_step(
 }
 
 data CheckedReferentReadOut [copy] {
-    ok: bool;
-    matched: bool;
+    ok: bool8;
+    matched: bool8;
     source_place: u64;
     path_count: u64;
 }
@@ -272,8 +272,8 @@ machine referent_read_path_checked(
     segments: @[|re|::PathSegment],
     out_segments: @mutable [|re|::PathSegment]
 ) -> CheckedReferentReadOut {
-    let is_direct_read: bool = op.kind == READ_OP_PRIMITIVE_SCALAR_READ || op.kind == READ_OP_STRUCTURAL_LEAF_COPY || op.kind == READ_OP_STRUCTURAL_CASE_LEAF_COPY;
-    let is_field_read: bool = op.kind == READ_OP_SCALAR_STRUCTURAL_FIELD || op.kind == READ_OP_BOOLEAN_STRUCTURAL_FIELD;
+    let is_direct_read: bool8 = op.kind == READ_OP_PRIMITIVE_SCALAR_READ || op.kind == READ_OP_STRUCTURAL_LEAF_COPY || op.kind == READ_OP_STRUCTURAL_CASE_LEAF_COPY;
+    let is_field_read: bool8 = op.kind == READ_OP_SCALAR_STRUCTURAL_FIELD || op.kind == READ_OP_BOOLEAN_STRUCTURAL_FIELD;
     match (is_direct_read || is_field_read) && path_contains_referent_step(segments, op.path_start, op.path_count, 0u64) {
         false -> CheckedReferentReadOut {
                 ok: true,
@@ -364,9 +364,9 @@ machine collect_extra_clauses_step(
 }
 
 data ReadBackingsOut [copy] {
-    ok: bool;
+    ok: bool8;
     extra_read_count: u64;
-    contents_mask_built: bool;
+    contents_mask_built: bool8;
 }
 
 machine collect_extra_reads_step(
@@ -378,8 +378,8 @@ machine collect_extra_reads_step(
     places: @[|re|::PlaceNode],
     segments: @[|re|::PathSegment],
     values: @[ValueOriginEntry],
-    contents_mask_built: bool,
-    contents_present: @mutable [bool],
+    contents_mask_built: bool8,
+    contents_present: @mutable [bool8],
     out_extra_reads: @mutable [ExtraReadDemand],
     extra_read_count: u64
 ) -> ReadBackingsOut
@@ -412,7 +412,7 @@ machine collect_extra_reads_step(
                                         },
                                         false -> {}
                                     };
-                                    let named: bool = contents_present[leaf];
+                                    let named: bool8 = contents_present[leaf];
                                     let next_er: u64 = match !named && extra_read_count < out_extra_reads.length {
                                         true -> {
                                             out_extra_reads[extra_read_count] = ExtraReadDemand {
@@ -481,7 +481,7 @@ machine collect_extra_reads_step(
 }
 
 data PushObsOut [copy] {
-    ok: bool;
+    ok: bool8;
     ob_count: u64;
 }
 
@@ -512,11 +512,11 @@ machine push_data_domain_obligations_step(
 }
 
 data DefaultsLoopOut [copy] {
-    ok: bool;
+    ok: bool8;
     ob_count: u64;
     extra_clause_count: u64;
     extra_read_count: u64;
-    contents_mask_built: bool;
+    contents_mask_built: bool8;
 }
 
 machine install_block_ops_defaults_step(
@@ -525,7 +525,7 @@ machine install_block_ops_defaults_step(
     op_count: u64,
     pos: u64,
     at: |re|::ProgramPoint,
-    resolve_reads: bool,
+    resolve_reads: bool8,
     clauses: @[RequiredClauseSpec],
     backings: @[ResolvedBackingSpec],
     places: @[|re|::PlaceNode],
@@ -538,9 +538,9 @@ machine install_block_ops_defaults_step(
     extra_clause_count: u64,
     out_extra_reads: @mutable [ExtraReadDemand],
     extra_read_count: u64,
-    contents_mask_built: bool,
+    contents_mask_built: bool8,
     read_path_buf: @mutable [|re|::PathSegment],
-    contents_present: @mutable [bool]
+    contents_present: @mutable [bool8]
 ) -> DefaultsLoopOut
     requires pos <= op_count
     terminates by op_count - pos {
@@ -678,7 +678,7 @@ machine install_blocks_defaults_step(
     blocks: @[|re|::BlockSpan],
     block_idx: u64,
     ops: @[DefaultOpSpec],
-    resolve_reads: bool,
+    resolve_reads: bool8,
     clauses: @[RequiredClauseSpec],
     backings: @[ResolvedBackingSpec],
     places: @[|re|::PlaceNode],
@@ -691,9 +691,9 @@ machine install_blocks_defaults_step(
     extra_clause_count: u64,
     out_extra_reads: @mutable [ExtraReadDemand],
     extra_read_count: u64,
-    contents_mask_built: bool,
+    contents_mask_built: bool8,
     read_path_buf: @mutable [|re|::PathSegment],
-    contents_present: @mutable [bool]
+    contents_present: @mutable [bool8]
 ) -> DefaultsLoopOut
     requires block_idx <=
     blocks.length
@@ -765,7 +765,7 @@ machine install_blocks_defaults_step(
 public machine install_machine_default_obligations_into(
     blocks: @[|re|::BlockSpan],
     ops: @[DefaultOpSpec],
-    resolve_reads: bool,
+    resolve_reads: bool8,
     clauses: @[RequiredClauseSpec],
     backings: @[ResolvedBackingSpec],
     places: @[|re|::PlaceNode],
@@ -776,7 +776,7 @@ public machine install_machine_default_obligations_into(
     out_extra_clauses: @mutable [ExtraClauseDemand],
     out_extra_reads: @mutable [ExtraReadDemand],
     read_path_buf: @mutable [|re|::PathSegment],
-    contents_present: @mutable [bool]
+    contents_present: @mutable [bool8]
 ) -> InstallDefaultsResult {
     let res: DefaultsLoopOut = install_blocks_defaults_step(
         blocks,
@@ -811,7 +811,7 @@ public machine install_machine_default_obligations_into(
 public machine install_machine_default_obligations(
     blocks: @[|re|::BlockSpan],
     ops: @[DefaultOpSpec],
-    resolve_reads: bool,
+    resolve_reads: bool8,
     clauses: @[RequiredClauseSpec],
     backings: @[ResolvedBackingSpec],
     places: @[|re|::PlaceNode],
@@ -823,7 +823,7 @@ public machine install_machine_default_obligations(
     out_extra_reads: @mutable [ExtraReadDemand]
 ) -> InstallDefaultsResult {
     mutable read_path_buf: [|re|::PathSegment; 16];
-    mutable contents_present: [bool; 64];
+    mutable contents_present: [bool8; 64];
     install_machine_default_obligations_into(
         blocks,
         ops,

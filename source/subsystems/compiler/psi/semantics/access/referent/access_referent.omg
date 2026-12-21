@@ -55,7 +55,7 @@ public data StructuralTypeRow [copy] {
 
 public data StructuralFieldRow [copy] {
     identity: u64;
-    is_erased: bool;
+    is_erased: bool8;
     target_type: u64;
 }
 
@@ -75,8 +75,8 @@ public data ParameterRow [copy] {
 }
 
 public data AccessViewInputRow [copy] {
-    has_machine: bool;
-    has_declaration: bool;
+    has_machine: bool8;
+    has_declaration: bool8;
     decl_machine_identity: u64;
     decl_state_identity: u64;
     row_machine_identity: u64;
@@ -93,7 +93,7 @@ public data ResidentResolution [copy] {
 }
 
 data LookupResult [copy] {
-    found: bool;
+    found: bool8;
     index: u64;
 }
 
@@ -103,7 +103,7 @@ data FieldMatch [copy] {
 }
 
 data CarrierScan [copy] {
-    has_identity: bool;
+    has_identity: bool8;
     param_hits: u64;
     param_carrier_identity: u64;
 }
@@ -111,13 +111,13 @@ data CarrierScan [copy] {
 /// Returns true iff `declarations` are densely 1-based (`declarations[i].id == i + 1`).
 public machine structural_types_are_dense(
     declarations: @[StructuralTypeRow]
-) -> bool {
+) -> bool8 {
     check(declarations, 0u64)
 
     machine check(
         declarations: @[StructuralTypeRow],
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires idx <= declarations.length
         terminates by declarations.length - idx {
         transition idx < declarations.length {
@@ -134,7 +134,7 @@ public machine structural_types_are_dense(
 /// Unique structural type lookup: O(1) when dense, exact uniqueness scan when sparse.
 machine lookup_unique_type(
     declarations: @[StructuralTypeRow],
-    dense: bool,
+    dense: bool8,
     type_id: u64
 ) -> LookupResult {
     match dense {
@@ -182,7 +182,7 @@ public machine validate_access_view_referent(
     match !strictly_ascending(qualifications) {
         true -> ERR_QUALIFICATIONS_NON_CANONICAL,
         _ -> {
-            let dense: bool = structural_types_are_dense(declarations);
+            let dense: bool8 = structural_types_are_dense(declarations);
             let root: LookupResult = lookup_unique_type(declarations, dense, structural_type);
             match !root.found || root.index >= declarations.length {
                 true -> ERR_BACKING_UNDECLARED,
@@ -197,7 +197,7 @@ public machine validate_access_view_referent(
 
     machine strictly_ascending(
         quals: @[u64]
-    ) -> bool {
+    ) -> bool8 {
         match quals.length <= 1u64 {
             true -> true,
             _ -> check_asc(quals, quals[0u64], 1u64)
@@ -207,7 +207,7 @@ public machine validate_access_view_referent(
             quals: @[u64],
             prev: u64,
             idx: u64
-        ) -> bool
+        ) -> bool8
             requires idx <= quals.length
             terminates by quals.length - idx {
             transition idx < quals.length {
@@ -257,11 +257,11 @@ public machine validate_access_view_referent(
     machine resolve_path(
         declarations: @[StructuralTypeRow],
         fields: @[StructuralFieldRow],
-        dense: bool,
+        dense: bool8,
         cur_decl_idx: u64,
         path: @[PathSegment],
         seg_idx: u64
-    ) -> bool
+    ) -> bool8
         requires cur_decl_idx < declarations.length
         requires seg_idx <= path.length
         terminates by path.length - seg_idx {
@@ -377,7 +377,7 @@ public machine validate_access_view_input_parameter(
                     match row.decl_machine_identity != row.row_machine_identity {
                         true -> INPUT_MACHINE_IDENTITY_MISMATCH,
                         _ -> {
-                            let has_param: bool = row.runtime_position < parameters.length;
+                            let has_param: bool8 = row.runtime_position < parameters.length;
                             let target_type: u64 = match has_param {
                                 true -> parameters[row.runtime_position].structural_type,
                                 _ -> 0u64
@@ -410,7 +410,7 @@ public machine validate_access_view_input_parameter(
                                                                 true -> INPUT_CARRIER_MISMATCH,
                                                                 _ -> {
                                                                     let p: ParameterRow = parameters[row.runtime_position];
-                                                                    let valid_row_access: bool = row.row_access == ACCESS_SHARED_BORROW || row.row_access == ACCESS_MUTABLE_BORROW;
+                                                                    let valid_row_access: bool8 = row.row_access == ACCESS_SHARED_BORROW || row.row_access == ACCESS_MUTABLE_BORROW;
                                                                     match !valid_row_access || p.access != row.row_access {
                                                                         true -> INPUT_ACCESS_MISMATCH,
                                                                         _ -> INPUT_OK
@@ -429,7 +429,7 @@ public machine validate_access_view_input_parameter(
     machine scan_carriers(
         declarations: @[StructuralTypeRow],
         carrier_identity: u64,
-        need_param: bool,
+        need_param: bool8,
         target_type: u64,
         idx: u64,
         acc: CarrierScan
@@ -440,8 +440,8 @@ public machine validate_access_view_input_parameter(
             false -> acc,
             true -> {
                 let c: StructuralTypeRow = declarations[idx];
-                let next_has_id: bool = acc.has_identity || c.identity == carrier_identity;
-                let match_param: bool = need_param && c.id == target_type;
+                let next_has_id: bool8 = acc.has_identity || c.identity == carrier_identity;
+                let match_param: bool8 = need_param && c.id == target_type;
                 let next_param_hits: u64 = match match_param {
                     true ->
                         match acc.param_hits == 0u64 {
@@ -469,9 +469,9 @@ public machine validate_access_view_input_parameter(
 public machine access_reference_admits(
     result_access: u8,
     source_access: u8
-) -> bool {
-    let valid_source: bool = source_access == ACCESS_SHARED_BORROW || source_access == ACCESS_MUTABLE_BORROW;
-    let valid_result: bool = result_access == ACCESS_SHARED_BORROW || result_access == ACCESS_MUTABLE_BORROW;
+) -> bool8 {
+    let valid_source: bool8 = source_access == ACCESS_SHARED_BORROW || source_access == ACCESS_MUTABLE_BORROW;
+    let valid_result: bool8 = result_access == ACCESS_SHARED_BORROW || result_access == ACCESS_MUTABLE_BORROW;
     valid_source && valid_result && (result_access == ACCESS_MUTABLE_BORROW || source_access == ACCESS_SHARED_BORROW)
 }
 
@@ -486,7 +486,7 @@ public machine validate_ram_scalar_descriptor(
     layout_bit_offset: u64,
     source_bit_offset: u64,
     fragment_width_bits: u64
-) -> bool {
+) -> bool8 {
     match fragment_count != 1u64 || source_byte_width == 0u64 || source_byte_width > 256u64 || source_byte_offset > 0x0FFF_FFFF_FFFF_FFFFu64 {
         true -> false,
         _ -> {
@@ -504,20 +504,20 @@ public machine validate_ram_scalar_descriptor(
 public machine resolve_ram_region_resident_with_scratch(
     declarations: @[StructuralTypeRow],
     start_type: u64,
-    is_stable_observation: bool,
-    visited: @mutable [bool]
+    is_stable_observation: bool8,
+    visited: @mutable [bool8]
 ) -> ResidentResolution {
     match visited.length < declarations.length {
         true -> ResidentResolution { kind: RESIDENT_INVALID, leaf_type: 0u64, depth: 0u64 },
         _ -> {
             clear_visited(visited, declarations.length, 0u64);
-            let dense: bool = structural_types_are_dense(declarations);
+            let dense: bool8 = structural_types_are_dense(declarations);
             walk(declarations, dense, start_type, is_stable_observation, visited, 0u64)
         }
     }
 
     machine clear_visited(
-        visited: @mutable [bool],
+        visited: @mutable [bool8],
         count: u64,
         idx: u64
     )
@@ -534,10 +534,10 @@ public machine resolve_ram_region_resident_with_scratch(
 
     machine walk(
         declarations: @[StructuralTypeRow],
-        dense: bool,
+        dense: bool8,
         cur_type: u64,
-        is_stable: bool,
-        visited: @mutable [bool],
+        is_stable: bool8,
+        visited: @mutable [bool8],
         depth: u64
     ) -> ResidentResolution
         requires declarations.length <= visited.length && depth <= declarations.length
@@ -581,16 +581,16 @@ public machine resolve_ram_region_resident_with_scratch(
 public machine resolve_ram_region_resident(
     declarations: @[StructuralTypeRow],
     start_type: u64,
-    is_stable_observation: bool
+    is_stable_observation: bool8
 ) -> ResidentResolution {
-    let dense: bool = structural_types_are_dense(declarations);
+    let dense: bool8 = structural_types_are_dense(declarations);
     walk(declarations, dense, start_type, is_stable_observation, 0u64)
 
     machine walk(
         declarations: @[StructuralTypeRow],
-        dense: bool,
+        dense: bool8,
         cur_type: u64,
-        is_stable: bool,
+        is_stable: bool8,
         depth: u64
     ) -> ResidentResolution
         requires depth <= declarations.length

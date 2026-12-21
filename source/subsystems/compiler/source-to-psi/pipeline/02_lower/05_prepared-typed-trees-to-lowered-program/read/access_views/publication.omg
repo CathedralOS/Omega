@@ -21,7 +21,7 @@ public const CONTENT_RUN: u64 = 1u64;
 
 public data StructuralDeclRow [copy] {
     id: u64;
-    is_record: bool;
+    is_record: bool8;
     storage_kind: u64;
     byte_size: u64;
     byte_alignment: u64;
@@ -36,7 +36,7 @@ public data ViewFieldSpec [copy] {
 
 public data ViewStorageSpec [copy] {
     carrier_id: u64;
-    has_size: bool;
+    has_size: bool8;
     layout_size: u64;
     layout_align: u64;
     field_start: u64;
@@ -187,7 +187,7 @@ public machine plan_carriers_contains_loop(
     plan_carriers: @[u64],
     carrier: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= plan_carriers.length
     terminates by plan_carriers.length - idx {
     match idx >= plan_carriers.length {
@@ -205,7 +205,7 @@ public machine machine_has_borrowed_access_view_loop(
     params: @[MachineStructParam],
     plan_carriers: @[u64],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= params.length
     terminates by params.length - idx {
     match idx >= params.length {
@@ -223,7 +223,7 @@ public machine machine_has_borrowed_access_view_loop(
 public machine machine_has_borrowed_access_view(
     params: @[MachineStructParam],
     plan_carriers: @[u64]
-) -> bool {
+) -> bool8 {
     match params.length == 0u64 || plan_carriers.length == 0u64 {
         true -> false,
         false -> machine_has_borrowed_access_view_loop(params, plan_carriers, 0u64)

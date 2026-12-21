@@ -7,25 +7,25 @@ use incoming_memberships.omg as im;
 public machine step_may_match_segment(
     step: |ct|::ContentsStep,
     segment: |ct|::PathSegment
-) -> bool {
+) -> bool8 {
     |ct|::step_may_match_segment(step, segment)
 }
 
 public machine is_exact_location(
     steps: @[|ct|::ContentsStep]
-) -> bool {
+) -> bool8 {
     |ct|::is_exact_location(steps)
 }
 
 public machine is_symbolic_location(
     steps: @[|ct|::ContentsStep]
-) -> bool {
+) -> bool8 {
     |ct|::is_symbolic_location(steps)
 }
 
 public machine can_identify_packet_storage(
     steps: @[|ct|::ContentsStep]
-) -> bool {
+) -> bool8 {
     |ct|::can_identify_packet_storage(steps)
 }
 

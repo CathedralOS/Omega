@@ -22,7 +22,7 @@ public machine so_empty_source(
 public machine so_sources_equal(
     left: |floats|::FloatSourceEntry,
     right: |floats|::FloatSourceEntry
-) -> bool {
+) -> bool8 {
     |floats|::sources_equal(left, right)
 }
 

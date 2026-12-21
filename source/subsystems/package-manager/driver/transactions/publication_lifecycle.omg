@@ -36,21 +36,21 @@ public data PublicationApplySummary [copy] {
     lock_replace_action: |publication_txn|::ReplaceAction;
     next_step: |publication_txn|::PublicationStep;
     read_only_verify: |publication_txn|::ReadOnlyVerifyStatus;
-    admitted: bool;
+    admitted: bool8;
 }
 
 public data PublicationJournalVerificationSummary [copy] {
-    valid: bool;
+    valid: bool8;
     journal_status: u64;
     command_kind: u8;
-    has_before_lock: bool;
+    has_before_lock: bool8;
     before_build_length: u64;
     after_build_length: u64;
     after_lock_length: u64;
 }
 
 public machine select_project_inspection_mode(
-    state_directory_exists: bool
+    state_directory_exists: bool8
 ) -> |publication_txn|::ProjectInspectionMode {
     |publication_txn|::select_inspection_mode(state_directory_exists)
 }
@@ -60,26 +60,26 @@ public machine select_project_inspection_mode(
 public machine plan_publication_transaction_with_scratch(
     targets: @[u64],
     source_target: u64,
-    has_refresh_selection: bool,
+    has_refresh_selection: bool8,
     requested_update_keys: @[u64],
-    has_accepted_graph: bool,
+    has_accepted_graph: bool8,
     accepted_package_keys: @[u64],
     review_rows: @[|txn_state|::TargetReviewRow],
     review_row_count: u64,
-    is_resume: bool,
+    is_resume: bool8,
     review_byte_limit: u64,
     old_source_input: |txn_state|::OldSourceRecoveryInput,
-    state_directory_exists: bool,
-    has_pending_journal: bool,
-    build_matches_before: bool,
-    lock_matches_before: bool,
-    proposal_present: bool,
-    proposal_digest_matches: bool,
+    state_directory_exists: bool8,
+    has_pending_journal: bool8,
+    build_matches_before: bool8,
+    lock_matches_before: bool8,
+    proposal_present: bool8,
+    proposal_digest_matches: bool8,
     matched_keys_scratch: @mutable [u64]
 ) -> PublicationPlanSummary {
     let inspection_mode: |publication_txn|::ProjectInspectionMode = |publication_txn|::select_inspection_mode(state_directory_exists);
     let target_status: |txn_proposal|::TargetValidationStatus = |txn_proposal|::validate_targets(targets, targets.length, source_target);
-    let targets_ok: bool = match target_status {
+    let targets_ok: bool8 = match target_status {
         |txn_proposal|::TargetValidationStatus::Valid -> true,
         _ -> false
     };
@@ -112,7 +112,7 @@ public machine plan_publication_transaction_with_scratch(
                 accepted_package_keys.length,
                 matched_keys_scratch
             );
-            let resume_ok: bool = match resume_outcome.status {
+            let resume_ok: bool8 = match resume_outcome.status {
                 |txn_proposal|::ResumeMatchStatus::RefreshAll -> true,
                 |txn_proposal|::ResumeMatchStatus::SelectedMatched -> true,
                 _ -> false
@@ -188,21 +188,21 @@ public machine plan_publication_transaction_with_scratch(
 public machine plan_publication_transaction(
     targets: @[u64],
     source_target: u64,
-    has_refresh_selection: bool,
+    has_refresh_selection: bool8,
     requested_update_keys: @[u64],
-    has_accepted_graph: bool,
+    has_accepted_graph: bool8,
     accepted_package_keys: @[u64],
     review_rows: @[|txn_state|::TargetReviewRow; 8],
     review_row_count: u64,
-    is_resume: bool,
+    is_resume: bool8,
     review_byte_limit: u64,
     old_source_input: |txn_state|::OldSourceRecoveryInput,
-    state_directory_exists: bool,
-    has_pending_journal: bool,
-    build_matches_before: bool,
-    lock_matches_before: bool,
-    proposal_present: bool,
-    proposal_digest_matches: bool
+    state_directory_exists: bool8,
+    has_pending_journal: bool8,
+    build_matches_before: bool8,
+    lock_matches_before: bool8,
+    proposal_present: bool8,
+    proposal_digest_matches: bool8
 ) -> PublicationPlanSummary {
     mutable matched_keys_scratch: [u64; 16];
     plan_publication_transaction_with_scratch(
@@ -232,7 +232,7 @@ public machine encode_publication_commit_journal(
     proposal_digest_hex: @[u8],
     before_build: @[u8],
     after_build: @[u8],
-    has_before_lock: bool,
+    has_before_lock: bool8,
     before_lock: @[u8],
     after_lock: @[u8],
     maximum_file_bytes: u64,
@@ -271,37 +271,37 @@ public machine verify_publication_journal_bytes(
 }
 
 public machine verify_publication_apply_and_replace(
-    proposal_present: bool,
-    build_present: bool,
+    proposal_present: bool8,
+    build_present: bool8,
     build_match: |publication_txn|::FileContentMatch,
-    lock_present: bool,
+    lock_present: bool8,
     lock_match: |publication_txn|::FileContentMatch,
     current_step: |publication_txn|::PublicationStep,
-    same_directory: bool,
-    state_directory_appeared: bool
+    same_directory: bool8,
+    state_directory_appeared: bool8
 ) -> PublicationApplySummary {
     let apply_status: |publication_txn|::ApplyPreconditionStatus = |publication_txn|::evaluate_apply_preconditions(proposal_present, build_match, lock_match);
     let build_replace_action: |publication_txn|::ReplaceAction = |publication_txn|::evaluate_file_replace(build_present, build_match);
     let lock_replace_action: |publication_txn|::ReplaceAction = |publication_txn|::evaluate_file_replace(lock_present, lock_match);
     let next_step: |publication_txn|::PublicationStep = |publication_txn|::next_publication_step(current_step);
     let read_only_verify: |publication_txn|::ReadOnlyVerifyStatus = |publication_txn|::evaluate_read_only_verify(same_directory, state_directory_appeared);
-    let apply_ok: bool = match apply_status {
+    let apply_ok: bool8 = match apply_status {
         |publication_txn|::ApplyPreconditionStatus::Admitted -> true,
         _ -> false
     };
-    let build_ok: bool = match build_replace_action {
+    let build_ok: bool8 = match build_replace_action {
         |publication_txn|::ReplaceAction::AlreadyUpdated -> true,
         |publication_txn|::ReplaceAction::ReplaceExisting -> true,
         |publication_txn|::ReplaceAction::WriteNew -> true,
         |publication_txn|::ReplaceAction::ConcurrentEdit -> false
     };
-    let lock_ok: bool = match lock_replace_action {
+    let lock_ok: bool8 = match lock_replace_action {
         |publication_txn|::ReplaceAction::AlreadyUpdated -> true,
         |publication_txn|::ReplaceAction::ReplaceExisting -> true,
         |publication_txn|::ReplaceAction::WriteNew -> true,
         |publication_txn|::ReplaceAction::ConcurrentEdit -> false
     };
-    let verify_ok: bool = match read_only_verify {
+    let verify_ok: bool8 = match read_only_verify {
         |publication_txn|::ReadOnlyVerifyStatus::Valid -> true,
         _ -> false
     };

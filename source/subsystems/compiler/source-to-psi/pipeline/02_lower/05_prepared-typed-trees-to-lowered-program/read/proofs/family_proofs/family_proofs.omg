@@ -36,13 +36,13 @@ public machine classify_evidence_statement(
 // theorems.omg
 
 public machine validate_family_theorem_signature(
-    has_parameters_span: bool,
-    has_evidence_formal: bool,
-    evidence_is_family: bool,
+    has_parameters_span: bool8,
+    has_evidence_formal: bool8,
+    evidence_is_family: bool8,
     family_arity: u64,
     specs: @[|th|::FamilyParamSpec],
     ensures_count: u64,
-    has_non_ensures_contract: bool
+    has_non_ensures_contract: bool8
 ) -> u64 {
     |th|::validate_family_theorem_signature(
         has_parameters_span,
@@ -56,11 +56,11 @@ public machine validate_family_theorem_signature(
 }
 
 public machine validate_family_theorem_dispatch(
-    subject_names_evidence: bool,
+    subject_names_evidence: bool8,
     arms: @[|th|::TheoremArmRow],
-    seen_cases: @mutable [bool],
+    seen_cases: @mutable [bool8],
     rank_kind: u64,
-    ranked_index_is_unsigned: bool
+    ranked_index_is_unsigned: bool8
 ) -> |th|::TheoremDispatchOutcome {
     |th|::validate_family_theorem_dispatch(subject_names_evidence, arms, seen_cases, rank_kind, ranked_index_is_unsigned)
 }
@@ -76,7 +76,7 @@ public machine forward_visit_enter_active(
     slots: @[u64],
     symbol_key: |th|::ForwardSymbolKey,
     instance: u64
-) -> bool
+) -> bool8
     requires slots.length > 0u64 {
     |th|::forward_visit_enter_active(table, rows, slots, symbol_key, instance)
 }
@@ -86,7 +86,7 @@ public machine forward_visit_leave_active(
     rows: @mutable [|th|::ForwardVisitRow],
     slots: @[u64],
     symbol_key: |th|::ForwardSymbolKey
-) -> bool
+) -> bool8
     requires slots.length > 0u64 {
     |th|::forward_visit_leave_active(table, rows, slots, symbol_key)
 }

@@ -63,8 +63,8 @@ public data ConstructorSelectionResult [copy] {
 public data DomainCandidateRow [copy] {
     domain_symbol: u32;
     leaf_name_hash: u64;
-    is_visible: bool;
-    domain_reaches_source: bool;
+    is_visible: bool8;
+    domain_reaches_source: bool8;
 }
 
 public data DomainMembershipResult [copy] {
@@ -374,7 +374,7 @@ machine scan_domain_candidates(
             },
         false -> {
             let candidate: DomainCandidateRow = candidates[candidate_index];
-            let eligible: bool = candidate.leaf_name_hash == target_leaf_hash && candidate.is_visible && candidate.domain_reaches_source && candidate.domain_symbol != first_domain;
+            let eligible: bool8 = candidate.leaf_name_hash == target_leaf_hash && candidate.is_visible && candidate.domain_reaches_source && candidate.domain_symbol != first_domain;
             match eligible {
                 false -> scan_domain_candidates(candidates, target_leaf_hash, candidate_index + 1u64, first_domain),
                 true ->
@@ -395,7 +395,7 @@ public machine lookup_membership_domain(
     direct_status: u32,
     direct_first: u32,
     direct_second: u32,
-    is_file_alias_qualified: bool,
+    is_file_alias_qualified: bool8,
     leaf_candidates: @[DomainCandidateRow],
     target_leaf_hash: u64
 ) -> DomainMembershipResult {

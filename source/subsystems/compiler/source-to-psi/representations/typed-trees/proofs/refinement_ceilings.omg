@@ -15,7 +15,7 @@ public const RC_INVALID_ID: u32 = 4294967295u32;
 public const RC_MAX_KEYS: u64 = 64u64;
 
 public data ServiceKeyEvent [copy] {
-    is_boundary: bool;
+    is_boundary: bool8;
     identity_id: u32;
 }
 
@@ -145,7 +145,7 @@ machine rc_is_strictly_sorted_u32(
     keys: @[u32],
     count: u64,
     index: u64
-) -> bool
+) -> bool8
     requires count <= keys.length && 1u64 <= index && index <= count
     reaches none
     terminates by count - index {
@@ -363,7 +363,7 @@ machine rc_subset_merge_slices(
     nlen: u64,
     wi: u64,
     wlen: u64
-) -> bool
+) -> bool8
     requires nlen <= narrowed.length && wlen <= wider.length && ni <= nlen && wi <= wlen
     reaches none
     terminates by wlen - wi {

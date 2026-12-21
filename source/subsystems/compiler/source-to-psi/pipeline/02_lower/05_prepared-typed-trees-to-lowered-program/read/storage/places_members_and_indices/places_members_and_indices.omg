@@ -19,7 +19,7 @@ public machine validate_declared_erased(
 
 public machine lookup_erased_member(
     source: @|mem|::RecordSourceSpec,
-    symbol_valid: bool,
+    symbol_valid: bool8,
     symbol: u64
 ) -> u64 {
     |mem|::lookup_erased_member(source, symbol_valid, symbol)
@@ -27,7 +27,7 @@ public machine lookup_erased_member(
 
 public machine resolve_member_of(
     source: @|mem|::RecordSourceSpec,
-    symbol_valid: bool,
+    symbol_valid: bool8,
     symbol: u64
 ) -> |mem|::MemberLookupResult {
     |mem|::resolve_member_of(source, symbol_valid, symbol)
@@ -60,7 +60,7 @@ public machine resolve_substituted_field_type(
 
 public machine has_any_value_index(
     info: @|vi|::RecordShapeInfo
-) -> bool {
+) -> bool8 {
     |vi|::has_any_value_index(info)
 }
 
@@ -72,9 +72,9 @@ public machine collect_record_value_indices(
 
 public machine is_nullary_constructor(
     info: @|vi|::RecordShapeInfo,
-    want_case: bool,
+    want_case: bool8,
     case_id: u64
-) -> bool {
+) -> bool8 {
     |vi|::is_nullary_constructor(info, want_case, case_id)
 }
 
@@ -87,7 +87,7 @@ public machine count_nullary_constructors(
 public machine is_erased_field_determined(
     field: @|vi|::ErasedFieldRow,
     target_data: @|vi|::RecordShapeInfo
-) -> bool {
+) -> bool8 {
     |vi|::is_erased_field_determined(field, target_data)
 }
 
@@ -106,7 +106,7 @@ public machine mark_value_record_id(
     set: @mutable |vi|::ValueRecordSet,
     words: @mutable [u64],
     record_id: u64
-) -> bool {
+) -> bool8 {
     |vi|::mark_value_record_id(set, words, record_id)
 }
 
@@ -114,7 +114,7 @@ public machine value_record_contains(
     set: |vi|::ValueRecordSet,
     words: @[u64],
     record_id: u64
-) -> bool {
+) -> bool8 {
     |vi|::value_record_contains(set, words, record_id)
 }
 

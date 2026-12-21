@@ -112,7 +112,7 @@ machine decode_descriptor(
 machine decode_element(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
-    projected: bool,
+    projected: bool8,
     operation: @mutable ElementViewRead
 ) -> u8 {
     let index: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);

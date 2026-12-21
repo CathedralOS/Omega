@@ -4,8 +4,8 @@
 // Compact scalar terms retain the original carrier even when two models
 // share numeric bounds. Only fixed integer literals can step by one.
 public data OrderTerm [copy] {
-    is_literal: bool;
-    is_address: bool;
+    is_literal: bool8;
+    is_address: bool8;
     carrier_id: u16;
     carrier_min: i64;
     carrier_max: i64;
@@ -39,22 +39,22 @@ public data OrderRuleVerdict [copy] {
 public machine same_carrier(
     first: OrderTerm,
     second: OrderTerm
-) -> bool {
+) -> bool8 {
     first.carrier_id == second.carrier_id && first.is_address == second.is_address && first.carrier_min == second.carrier_min && first.carrier_max == second.carrier_max
 }
 
 public machine terms_equal(
     first: OrderTerm,
     second: OrderTerm
-) -> bool {
+) -> bool8 {
     same_carrier(first, second) && first.is_literal == second.is_literal && first.literal_value == second.literal_value && first.symbol_id == second.symbol_id
 }
 
 public machine is_adjacent_term(
     literal: OrderTerm,
     candidate: OrderTerm,
-    increasing: bool
-) -> bool {
+    increasing: bool8
+) -> bool8 {
     transition {
         !literal.is_literal || !candidate.is_literal || literal.is_address || !same_carrier(literal, candidate) -> false,
         literal.literal_value < literal.carrier_min || literal.literal_value > literal.carrier_max -> false,
@@ -97,7 +97,7 @@ public machine check_order_discreteness(
     machine step(
         relation: OrderRel,
         conclusion: OrderRel,
-        inward: bool
+        inward: bool8
     ) -> OrderRuleVerdict {
         transition {
             terms_equal(relation.right, conclusion.right) && is_adjacent_term(relation.left, conclusion.left, inward) -> OrderRuleVerdict::Valid,

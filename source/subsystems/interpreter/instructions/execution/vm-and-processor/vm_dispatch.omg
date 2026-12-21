@@ -57,12 +57,12 @@ public const FLOW_MALFORMED: u64 = 3u64; // Slot/operand index out of range or u
 public data MachineIndexState [copy] {
     dense_length: u64;
     overflow_length: u64;
-    overflowed: bool;
+    overflowed: bool8;
 }
 
 public data StructuralRetirementSliceResult [copy] {
     block_count: u64;
-    computed_dominators: bool;
+    computed_dominators: bool8;
 }
 
 public data FastArraySlotDescriptor [copy] {
@@ -74,7 +74,7 @@ public data FastArraySlotDescriptor [copy] {
 public data FastArrayTableState [copy] {
     version: u64;
     opaque_identity: u64;
-    valid: bool;
+    valid: bool8;
     active_count: u64;
     allocated_count: u64;
     element_pool_used: u64;
@@ -90,28 +90,28 @@ public data MachineIndexTable [copy] {
     dense_len: u64; // Active prefix length of `dense` (`<= MAX_DENSE_MACHINES`).
     overflow: [OverflowMachineEntry; 8]; // Fallback table for `machine_id >= dense_len`.
     overflow_len: u64; // Active prefix length of `overflow` (`<= MAX_OVERFLOW_MACHINES`).
-    overflowed: bool; // Set true if an overflow registration exceeded `MAX_OVERFLOW_MACHINES`.
+    overflowed: bool8; // Set true if an overflow registration exceeded `MAX_OVERFLOW_MACHINES`.
 }
 
 public data MachineEligibility [copy] {
-    has_structural_params: bool; // Any parameter carries structural storage (disqualifies scalar fast path).
-    has_entry_claims: bool; // Entry acquires affine claims that must track custody.
-    has_content_claims: bool; // Body manipulates content claims.
-    has_block_claims: bool; // Block edges transfer affine claims.
-    result_is_scalar_or_unit: bool; // Return value fits in a scalar slot or unit.
-    all_params_dense: bool; // Parameter slot indices fit contiguously inside `0..MAX_VM_SLOTS`.
+    has_structural_params: bool8; // Any parameter carries structural storage (disqualifies scalar fast path).
+    has_entry_claims: bool8; // Entry acquires affine claims that must track custody.
+    has_content_claims: bool8; // Body manipulates content claims.
+    has_block_claims: bool8; // Block edges transfer affine claims.
+    result_is_scalar_or_unit: bool8; // Return value fits in a scalar slot or unit.
+    all_params_dense: bool8; // Parameter slot indices fit contiguously inside `0..MAX_VM_SLOTS`.
 }
 
 public data BlockStructuralSummary [copy] {
     block_id: u64;
-    has_structural_params: bool;
-    has_structural_ops: bool;
+    has_structural_params: bool8;
+    has_structural_ops: bool8;
 }
 
 public data StructuralRetirementPlan [copy] {
-    retires: [bool; 8]; // Per-block flag: true if entering/leaving block may retire structural storage.
+    retires: [bool8; 8]; // Per-block flag: true if entering/leaving block may retire structural storage.
     block_count: u64; // Active prefix length of `retires` (`<= MAX_VM_BLOCKS`).
-    computed_dominators: bool; // False when local `all_have_ops` fast path skipped dominator computation.
+    computed_dominators: bool8; // False when local `all_have_ops` fast path skipped dominator computation.
 }
 
 public data FastEdgePlan [copy] {
@@ -119,11 +119,11 @@ public data FastEdgePlan [copy] {
     arg_slots: [u64; 8]; // Source slot indices (`0..arg_count`).
     param_slots: [u64; 8]; // Destination parameter slot indices (`0..arg_count`).
     arg_count: u64; // Number of parallel edge bindings (`<= MAX_EDGE_ARGS`).
-    has_self_rebind: bool; // True if any `param_slots[j]` aliases an `arg_slots[i]` (forces `StagedArgs` copy).
+    has_self_rebind: bool8; // True if any `param_slots[j]` aliases an `arg_slots[i]` (forces `StagedArgs` copy).
 }
 
 public data VmFrameSlots [copy] {
-    present: [bool; 8]; // Initialization bit per slot; reading an unset slot returns `FLOW_MALFORMED`.
+    present: [bool8; 8]; // Initialization bit per slot; reading an unset slot returns `FLOW_MALFORMED`.
     values: [u64; 8]; // Raw 64-bit scalar payload per slot.
 }
 
@@ -133,7 +133,7 @@ public data VmStepResult [copy] {
 }
 
 machine pick_u64(
-    cond: bool,
+    cond: bool8,
     a: u64,
     b: u64
 ) -> u64 {
@@ -144,10 +144,10 @@ machine pick_u64(
 }
 
 machine pick_bool(
-    cond: bool,
-    a: bool,
-    b: bool
-) -> bool {
+    cond: bool8,
+    a: bool8,
+    b: bool8
+) -> bool8 {
     transition (cond) {
         true -> a,
         false -> b
@@ -172,10 +172,10 @@ public machine set_u64_8(
 }
 
 machine set_bool_8(
-    arr: [bool; 8],
+    arr: [bool8; 8],
     idx: u64,
-    val: bool
-) -> [bool; 8] {
+    val: bool8
+) -> [bool8; 8] {
     [
         pick_bool(idx == 0u64, val, arr[0u64]),
         pick_bool(idx == 1u64, val, arr[1u64]),
@@ -432,14 +432,14 @@ public machine lookup_machine_index(
 
 public machine is_pure_scalar_machine(
     info: MachineEligibility
-) -> bool {
+) -> bool8 {
     !info.has_structural_params && !info.has_entry_claims && !info.has_content_claims && !info.has_block_claims && info.result_is_scalar_or_unit
         && info.all_params_dense
 }
 
 data StructuralScanSliceOutcome [copy] {
     struct_count: u64;
-    all_have_ops: bool;
+    all_have_ops: bool8;
 }
 
 machine scan_structural_blocks_slice(
@@ -448,8 +448,8 @@ machine scan_structural_blocks_slice(
     block_count: u64,
     struct_indices: @mutable [u64],
     struct_count: u64,
-    out_retires: @mutable [bool],
-    all_have_ops: bool
+    out_retires: @mutable [bool8],
+    all_have_ops: bool8
 ) -> StructuralScanSliceOutcome
     requires block_index <= block_count
     requires block_count <=
@@ -463,8 +463,8 @@ machine scan_structural_blocks_slice(
         true -> {
             let summary: BlockStructuralSummary = blocks[block_index];
             out_retires[block_index] = summary.has_structural_ops;
-            let next_all_have_ops: bool = all_have_ops && summary.has_structural_ops;
-            let carries_structural: bool = summary.has_structural_ops || summary.has_structural_params;
+            let next_all_have_ops: bool8 = all_have_ops && summary.has_structural_ops;
+            let carries_structural: bool8 = summary.has_structural_ops || summary.has_structural_params;
             match carries_structural {
                 true -> {
                     struct_indices[struct_count] = block_index;
@@ -482,8 +482,8 @@ machine any_nondominating_structural_matrix_slice(
     scan_position: u64,
     struct_indices: @[u64],
     struct_count: u64,
-    dominates_matrix: @[bool]
-) -> bool
+    dominates_matrix: @[bool8]
+) -> bool8
     requires scan_position <= struct_count
     requires struct_count <= struct_indices.length
     terminates by struct_count - scan_position {
@@ -525,10 +525,10 @@ machine any_nondominating_structural_matrix_slice(
 machine resolve_retirement_matrix_loop(
     block_index: u64,
     block_count: u64,
-    out_retires: @mutable [bool],
+    out_retires: @mutable [bool8],
     struct_indices: @[u64],
     struct_count: u64,
-    dominates_matrix: @[bool]
+    dominates_matrix: @[bool8]
 )
     requires block_index <= block_count
     requires block_count <= out_retires.length
@@ -560,9 +560,9 @@ machine resolve_retirement_matrix_loop(
 public machine compute_block_retires_structural_slices(
     blocks: @[BlockStructuralSummary],
     block_count: u64,
-    dominates_matrix: @[bool],
+    dominates_matrix: @[bool8],
     struct_indices_scratch: @mutable [u64],
-    out_retires: @mutable [bool]
+    out_retires: @mutable [bool8]
 ) -> StructuralRetirementSliceResult {
     let bounded_count: u64 = min_u64(min_u64(block_count, blocks.length), min_u64(struct_indices_scratch.length, out_retires.length));
     let scan: StructuralScanSliceOutcome = scan_structural_blocks_slice(blocks, 0u64, bounded_count, struct_indices_scratch, 0u64, out_retires, true);
@@ -581,7 +581,7 @@ machine any_nondominating_structural_mask_slice(
     struct_indices: @[u64],
     struct_count: u64,
     dom_masks: @[u64]
-) -> bool
+) -> bool8
     requires scan_position <= struct_count
     requires struct_count <= struct_indices.length
     terminates by struct_count - scan_position {
@@ -611,7 +611,7 @@ machine any_nondominating_structural_mask_slice(
 machine resolve_retirement_mask_loop(
     block_index: u64,
     block_count: u64,
-    out_retires: @mutable [bool],
+    out_retires: @mutable [bool8],
     struct_indices: @[u64],
     struct_count: u64,
     dom_masks: @[u64]
@@ -639,7 +639,7 @@ public machine compute_block_retires_structural_mask_slices(
     block_count: u64,
     dom_masks: @[u64],
     struct_indices_scratch: @mutable [u64],
-    out_retires: @mutable [bool]
+    out_retires: @mutable [bool8]
 ) -> StructuralRetirementSliceResult {
     let bounded_count: u64 = min_u64(min_u64(block_count, blocks.length), min_u64(struct_indices_scratch.length, out_retires.length));
     let scan: StructuralScanSliceOutcome = scan_structural_blocks_slice(blocks, 0u64, bounded_count, struct_indices_scratch, 0u64, out_retires, true);
@@ -660,7 +660,7 @@ public machine compute_block_retires_structural(
 ) -> StructuralRetirementPlan {
     let clamped: u64 = min_u64(block_count, MAX_VM_BLOCKS);
     mutable struct_indices: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
-    mutable retires: [bool; 8] = [false, false, false, false, false, false, false, false];
+    mutable retires: [bool8; 8] = [false, false, false, false, false, false, false, false];
     let outcome: StructuralRetirementSliceResult = compute_block_retires_structural_mask_slices(
         @blocks[..],
         clamped,
@@ -708,7 +708,7 @@ public machine get_frame_slot(
 }
 
 machine obligation_flow(
-    has_obligation: bool
+    has_obligation: bool8
 ) -> u64 {
     transition (has_obligation) {
         true -> FLOW_OBLIGATION_VIOLATED,
@@ -731,13 +731,13 @@ machine wrap_sub_u64(
 }
 
 public machine execute_fast_u64_binop_slice(
-    present: @mutable [bool],
+    present: @mutable [bool8],
     values: @mutable [u64],
     operation_kind: u64,
     destination_slot: u64,
     left_slot: u64,
     right_slot: u64,
-    has_obligation: bool
+    has_obligation: bool8
 ) -> u64 {
     let slot_capacity: u64 = min_u64(present.length, values.length);
     match destination_slot >= slot_capacity || left_slot >= slot_capacity || right_slot >= slot_capacity {
@@ -823,7 +823,7 @@ public machine execute_fast_u64_binop(
     dst: u64,
     lhs: u64,
     rhs: u64,
-    has_obligation: bool
+    has_obligation: bool8
 ) -> VmStepResult {
     mutable updated_slots: VmFrameSlots = slots;
     let flow: u64 = execute_fast_u64_binop_slice(@mutable updated_slots.present[..], @mutable updated_slots.values[..], op, dst, lhs, rhs, has_obligation);
@@ -834,7 +834,7 @@ machine eval_cmp(
     op: u64,
     a: u64,
     b: u64
-) -> bool {
+) -> bool8 {
     transition (op == CMP_EQ) {
         true -> {
             a == b
@@ -853,7 +853,7 @@ machine eval_cmp(
 }
 
 machine bool_to_u64(
-    cond: bool
+    cond: bool8
 ) -> u64 {
     transition (cond) {
         true -> 1u64,
@@ -862,7 +862,7 @@ machine bool_to_u64(
 }
 
 public machine execute_fast_u64_cmp_slice(
-    present: @mutable [bool],
+    present: @mutable [bool8],
     values: @mutable [u64],
     operation_kind: u64,
     destination_slot: u64,
@@ -877,7 +877,7 @@ public machine execute_fast_u64_cmp_slice(
             match !present[left_slot] || !present[right_slot] {
                 true -> FLOW_FALLBACK,
                 false -> {
-                    let condition: bool = eval_cmp(operation_kind, values[left_slot], values[right_slot]);
+                    let condition: bool8 = eval_cmp(operation_kind, values[left_slot], values[right_slot]);
                     present[destination_slot] = true;
                     values[destination_slot] = bool_to_u64(condition);
                     FLOW_ADVANCE
@@ -903,7 +903,7 @@ machine slot_occurs_in_slice_range(
     scan_position: u64,
     count: u64,
     target_slot: u64
-) -> bool
+) -> bool8
     requires scan_position <= count
     requires count <= slots.length
     terminates by count - scan_position {
@@ -922,7 +922,7 @@ machine check_self_rebind_slice_loop(
     param_slots: @[u64],
     param_position: u64,
     count: u64
-) -> bool
+) -> bool8
     requires param_position <= count
     requires count <= arg_slots.length
     requires count <= param_slots.length
@@ -944,7 +944,7 @@ public machine compute_edge_has_self_rebind_slice(
     arg_slots: @[u64],
     param_slots: @[u64],
     arg_count: u64
-) -> bool {
+) -> bool8 {
     match arg_count > arg_slots.length || arg_count > param_slots.length {
         true -> true,
         false -> check_self_rebind_slice_loop(arg_slots, param_slots, 0u64, arg_count)
@@ -955,7 +955,7 @@ public machine compute_edge_has_self_rebind(
     arg_slots: [u64; 8],
     param_slots: [u64; 8],
     arg_count: u64
-) -> bool {
+) -> bool8 {
     compute_edge_has_self_rebind_slice(@arg_slots[..], @param_slots[..], arg_count)
 }
 
@@ -964,7 +964,7 @@ machine all_edge_params_in_bounds_slice(
     param_position: u64,
     count: u64,
     slot_capacity: u64
-) -> bool
+) -> bool8
     requires param_position <= count
     requires count <= param_slots.length
     terminates by count - param_position {
@@ -979,12 +979,12 @@ machine all_edge_params_in_bounds_slice(
 }
 
 machine all_edge_args_present_slice(
-    present: @[bool],
+    present: @[bool8],
     arg_slots: @[u64],
     arg_position: u64,
     count: u64,
     slot_capacity: u64
-) -> bool
+) -> bool8
     requires arg_position <= count
     requires count <= arg_slots.length
     requires slot_capacity <= present.length
@@ -1006,7 +1006,7 @@ machine all_edge_args_present_slice(
 }
 
 machine write_edge_params_direct_slice(
-    present: @mutable [bool],
+    present: @mutable [bool8],
     values: @mutable [u64],
     arg_slots: @[u64],
     param_slots: @[u64],
@@ -1038,14 +1038,14 @@ machine write_edge_params_direct_slice(
 }
 
 machine stage_edge_args_slice(
-    present: @[bool],
+    present: @[bool8],
     values: @[u64],
     arg_slots: @[u64],
     arg_position: u64,
     count: u64,
     slot_capacity: u64,
     staged_values: @mutable [u64]
-) -> bool
+) -> bool8
     requires arg_position <= count
     requires count <= arg_slots.length
     requires count <= staged_values.length
@@ -1072,7 +1072,7 @@ machine stage_edge_args_slice(
 }
 
 machine write_staged_edge_params_slice(
-    present: @mutable [bool],
+    present: @mutable [bool8],
     values: @mutable [u64],
     param_slots: @[u64],
     staged_values: @[u64],
@@ -1103,13 +1103,13 @@ machine write_staged_edge_params_slice(
 }
 
 public machine execute_fast_edge_binding_slices(
-    present: @mutable [bool],
+    present: @mutable [bool8],
     values: @mutable [u64],
     arg_slots: @[u64],
     param_slots: @[u64],
     arg_count: u64,
-    has_self_rebind: bool,
-    has_live_frontier_or_claims: bool,
+    has_self_rebind: bool8,
+    has_live_frontier_or_claims: bool8,
     staged_values: @mutable [u64]
 ) -> u64 {
     let slot_capacity: u64 = min_u64(present.length, values.length);
@@ -1119,7 +1119,7 @@ public machine execute_fast_edge_binding_slices(
             match !all_edge_params_in_bounds_slice(param_slots, 0u64, arg_count, slot_capacity) {
                 true -> FLOW_FALLBACK,
                 false -> {
-                    let needs_staging: bool = has_self_rebind || compute_edge_has_self_rebind_slice(arg_slots, param_slots, arg_count);
+                    let needs_staging: bool8 = has_self_rebind || compute_edge_has_self_rebind_slice(arg_slots, param_slots, arg_count);
                     match needs_staging {
                         true ->
                             match arg_count > staged_values.length {
@@ -1150,7 +1150,7 @@ public machine execute_fast_edge_binding_slices(
 public machine execute_fast_edge_binding(
     slots: VmFrameSlots,
     edge: FastEdgePlan,
-    has_live_frontier_or_claims: bool
+    has_live_frontier_or_claims: bool8
 ) -> VmStepResult {
     mutable updated_slots: VmFrameSlots = slots;
     mutable staged_values: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
@@ -1172,26 +1172,26 @@ public const MAX_FAST_ARRAY_LEN: u64 = 4u64;
 
 public data FastArraySlot [copy] {
     field_identity: u64;
-    present: [bool; 4];
+    present: [bool8; 4];
     values: [u64; 4];
 }
 
 public data FastArrayTable [copy] {
     version: u64;
     opaque_identity: u64;
-    valid: bool;
+    valid: bool8;
     active_count: u64;
     allocated_count: u64;
     entries: [FastArraySlot; 4];
 }
 
 public data FastArrayLookup [copy] {
-    found: bool;
+    found: bool8;
     value: u64;
 }
 
 machine pick_fast_array_slot(
-    cond: bool,
+    cond: bool8,
     a: FastArraySlot,
     b: FastArraySlot
 ) -> FastArraySlot {
@@ -1202,10 +1202,10 @@ machine pick_fast_array_slot(
 }
 
 machine set_bool_4(
-    arr: [bool; 4],
+    arr: [bool8; 4],
     element_index: u64,
-    val: bool
-) -> [bool; 4] {
+    val: bool8
+) -> [bool8; 4] {
     [
         pick_bool(element_index == 0u64, val, arr[0u64]),
         pick_bool(element_index == 1u64, val, arr[1u64]),
@@ -1281,7 +1281,7 @@ machine find_fast_array_descriptor_slice(
 }
 
 machine clear_present_range_slice(
-    present_pool: @mutable [bool],
+    present_pool: @mutable [bool8],
     start: u64,
     offset: u64,
     length: u64
@@ -1302,7 +1302,7 @@ machine clear_present_range_slice(
 public machine fast_array_table_get_slices(
     state: FastArrayTableState,
     descriptors: @[FastArraySlotDescriptor],
-    present_pool: @[bool],
+    present_pool: @[bool8],
     value_pool: @[u64],
     version: u64,
     opaque_identity: u64,
@@ -1323,7 +1323,7 @@ public machine fast_array_table_get_slices(
                         false -> FastArrayLookup { found: false, value: 0u64 },
                         true -> {
                             let element_offset: u64 = descriptor.element_start + element_index;
-                            let is_present: bool = present_pool[element_offset];
+                            let is_present: bool8 = present_pool[element_offset];
                             FastArrayLookup {
                                 found: is_present,
                                 value: match is_present {
@@ -1342,7 +1342,7 @@ public machine fast_array_table_get_slices(
 public machine fast_array_table_set_slices(
     state: FastArrayTableState,
     descriptors: @mutable [FastArraySlotDescriptor],
-    present_pool: @mutable [bool],
+    present_pool: @mutable [bool8],
     value_pool: @mutable [u64],
     version: u64,
     opaque_identity: u64,
@@ -1354,7 +1354,7 @@ public machine fast_array_table_set_slices(
     match element_index >= array_length || array_length == 0u64 {
         true -> state,
         false -> {
-            let needs_reset: bool = !state.valid || state.version != version || state.opaque_identity != opaque_identity;
+            let needs_reset: bool8 = !state.valid || state.version != version || state.opaque_identity != opaque_identity;
             let active_now: u64 = match needs_reset {
                 true -> 0u64,
                 false -> min_u64(state.active_count, descriptors.length)
@@ -1480,7 +1480,7 @@ machine find_fast_array_element(
             let slot: FastArraySlot = entries[entry_position];
             transition (slot.field_identity == field_identity) {
                 true -> {
-                    let is_present: bool = slot.present[element_index];
+                    let is_present: bool8 = slot.present[element_index];
                     FastArrayLookup {
                         found: is_present,
                         value: pick_u64(is_present, slot.values[element_index], 0u64)
@@ -1524,7 +1524,7 @@ public machine fast_array_table_set(
     transition (array_len > MAX_FAST_ARRAY_LEN || element_index >= array_len) {
         true -> table,
         false -> {
-            let needs_reset: bool = !table.valid || table.version != version || table.opaque_identity != opaque_identity;
+            let needs_reset: bool8 = !table.valid || table.version != version || table.opaque_identity != opaque_identity;
             let active_now: u64 = pick_u64(needs_reset, 0u64, min_u64(table.active_count, MAX_FAST_ARRAYS));
             let clamped_active: u64 = min_u64(active_now, MAX_FAST_ARRAYS);
             let existing_pos: u64 = find_fast_array_slot(table.entries, 0u64, clamped_active, field_identity);
@@ -1633,9 +1633,9 @@ public const PSI_TERM_RETURN_UNIT: u8 = 4u8;
 
 public data VmControlCalleeSummary [copy] {
     machine_id: u64;
-    entry_claims_empty: bool;
-    content_entry_claims_empty: bool;
-    block_entry_claims_empty: bool;
+    entry_claims_empty: bool8;
+    content_entry_claims_empty: bool8;
+    block_entry_claims_empty: bool8;
     struct_params_start: u64;
     struct_params_len: u64;
 }
@@ -1646,7 +1646,7 @@ public data VmControlStructParam [copy] {
 }
 
 public data VmControlStructArg [copy] {
-    path_empty: bool;
+    path_empty: bool8;
     access: u8;
     place: u64;
 }
@@ -1659,12 +1659,12 @@ public data VmControlFastStructPair [copy] {
 public data VmControlSourceOp [copy] {
     op_id: u64;
     kind: u8;
-    has_suspension_crossing: bool;
-    has_loan_completion: bool;
+    has_suspension_crossing: bool8;
+    has_loan_completion: bool8;
     callee_id: u64;
-    crash_continuations_empty: bool;
-    claim_transfers_empty: bool;
-    result_is_scalar: bool;
+    crash_continuations_empty: bool8;
+    claim_transfers_empty: bool8;
+    result_is_scalar: bool8;
     result_value_id: u64;
     args_start: u64;
     args_len: u64;
@@ -1675,7 +1675,7 @@ public data VmControlSourceOp [copy] {
 public data VmControlFastOp [copy] {
     kind: u8;
     callee_idx: u64;
-    has_dst: bool;
+    has_dst: bool8;
     dst_slot: u64;
     dst_value_id: u64;
     arg_slots_start: u64;
@@ -1687,7 +1687,7 @@ public data VmControlFastOp [copy] {
 public data VmControlEdgeRef [copy] {
     edge_id: u64;
     target_block_id: u64;
-    cleanup_actions_empty: bool;
+    cleanup_actions_empty: bool8;
     args_start: u64;
     args_len: u64;
 }
@@ -1702,12 +1702,12 @@ public data VmControlFastEdgeRef [copy] {
 
 public data VmControlSourceBlock [copy] {
     block_id: u64;
-    has_assembly_exit: bool;
+    has_assembly_exit: bool8;
     ops_start: u64;
     ops_len: u64;
     term_kind: u8;
     term_value_id: u64;
-    term_cleanup_empty: bool;
+    term_cleanup_empty: bool8;
     true_edge: VmControlEdgeRef;
     false_edge: VmControlEdgeRef;
 }
@@ -1726,7 +1726,7 @@ public data VmControlMachineHeader [copy] {
     source_entry_block_id: u64;
     code_id: u64;
     code_entry_block_id: u64;
-    block_entry_claims_empty: bool;
+    block_entry_claims_empty: bool8;
 }
 
 // Mirrors `ScalarSlots::dense_index(id)`: dense 1-based value IDs map to `id - 1`
@@ -1735,7 +1735,7 @@ machine dense_value_matches_slot(
     value_id: u64,
     slot: u64,
     dense_slot_limit: u64
-) -> bool {
+) -> bool8 {
     value_id >= 1u64 && (value_id - 1u64) == slot && slot < dense_slot_limit
 }
 
@@ -1747,7 +1747,7 @@ machine control_args_match(
     slots_start: u64,
     slots_len: u64,
     dense_slot_limit: u64
-) -> bool {
+) -> bool8 {
     match ids_len == slots_len && ids_start <= value_ids.length && ids_len <= value_ids.length - ids_start && slots_start <= arg_slots.length
             && slots_len <= arg_slots.length - slots_start {
         false -> false,
@@ -1762,7 +1762,7 @@ machine control_args_match(
         count: u64,
         offset: u64,
         dense_slot_limit: u64
-    ) -> bool
+    ) -> bool8
         requires ids_start <= value_ids.length && count <= value_ids.length - ids_start
         requires slots_start <= arg_slots.length && count <= arg_slots.length - slots_start
         requires offset <= count
@@ -1786,7 +1786,7 @@ machine control_struct_args_match(
     fast_pairs: @[VmControlFastStructPair],
     pairs_start: u64,
     count: u64
-) -> bool {
+) -> bool8 {
     match args_start <= struct_args.length && count <= struct_args.length - args_start && params_start <= struct_params.length && count <= struct_params.length - params_start
             && pairs_start <= fast_pairs.length && count <= fast_pairs.length - pairs_start {
         false -> false,
@@ -1802,7 +1802,7 @@ machine control_struct_args_match(
         pairs_start: u64,
         count: u64,
         offset: u64
-    ) -> bool
+    ) -> bool8
         requires args_start <= struct_args.length && count <= struct_args.length - args_start
         requires params_start <= struct_params.length && count <= struct_params.length - params_start
         requires pairs_start <= fast_pairs.length && count <= fast_pairs.length - pairs_start
@@ -1813,7 +1813,7 @@ machine control_struct_args_match(
                 let arg: VmControlStructArg = struct_args[args_start + offset];
                 let param: VmControlStructParam = struct_params[params_start + offset];
                 let pair: VmControlFastStructPair = fast_pairs[pairs_start + offset];
-                let ok: bool = arg.path_empty && arg.access == param.access && arg.place == pair.place && param.structural_type == pair.structural_type;
+                let ok: bool8 = arg.path_empty && arg.access == param.access && arg.place == pair.place && param.structural_type == pair.structural_type;
                 match ok {
                     false -> false,
                     true -> step(struct_args, args_start, struct_params, params_start, fast_pairs, pairs_start, count, offset + 1u64)
@@ -1828,8 +1828,8 @@ machine callee_is_simple(
     callees: @[VmControlCalleeSummary],
     callee_idx: u64,
     callee_id: u64,
-    has_loan_completion: bool
-) -> bool {
+    has_loan_completion: bool8
+) -> bool8 {
     match !has_loan_completion && callee_idx < callees.length {
         false -> false,
         true -> {
@@ -1850,7 +1850,7 @@ public machine validate_vm_control_operation(
     struct_args: @[VmControlStructArg],
     fast_struct_pairs: @[VmControlFastStructPair],
     dense_slot_limit: u64
-) -> bool {
+) -> bool8 {
     match fast.kind == FAST_OP_GENERIC {
         true -> true,
         false ->
@@ -1859,7 +1859,7 @@ public machine validate_vm_control_operation(
                 false ->
                     match fast.kind == FAST_OP_PURE_SCALAR_CALL {
                         true -> {
-                            let result_ok: bool = match op.result_is_scalar {
+                            let result_ok: bool8 = match op.result_is_scalar {
                                 false -> !fast.has_dst,
                                 true ->
                                     fast.has_dst && op.result_value_id == fast.dst_value_id && dense_value_matches_slot(
@@ -1963,13 +1963,13 @@ public machine validate_vm_control_operation(
 
 machine control_edge_matches(
     source_blocks: @[VmControlSourceBlock],
-    block_entry_claims_empty: bool,
+    block_entry_claims_empty: bool8,
     src_edge: VmControlEdgeRef,
     fast_edge: VmControlFastEdgeRef,
     value_ids: @[u64],
     arg_slots: @[u64],
     dense_slot_limit: u64
-) -> bool {
+) -> bool8 {
     match src_edge.cleanup_actions_empty && block_entry_claims_empty && fast_edge.edge_id == src_edge.edge_id && fast_edge.target_block_id == src_edge.target_block_id
             && fast_edge.target_block_idx < source_blocks.length {
         false -> false,
@@ -1989,13 +1989,13 @@ machine control_edge_matches(
 // Mirrors `vm/control.rs::terminator`.
 public machine validate_vm_control_terminator(
     source_blocks: @[VmControlSourceBlock],
-    block_entry_claims_empty: bool,
+    block_entry_claims_empty: bool8,
     block: VmControlSourceBlock,
     fast: VmControlFastBlock,
     value_ids: @[u64],
     arg_slots: @[u64],
     dense_slot_limit: u64
-) -> bool {
+) -> bool8 {
     match block.has_assembly_exit {
         true -> fast.term_kind == FAST_TERM_GENERIC,
         false ->
@@ -2058,7 +2058,7 @@ machine source_blocks_contain_entry(
     source_blocks: @[VmControlSourceBlock],
     entry_block_id: u64,
     block_index: u64
-) -> bool
+) -> bool8
     requires block_index <= source_blocks.length
     terminates by source_blocks.length - block_index {
     transition block_index < source_blocks.length {
@@ -2085,7 +2085,7 @@ machine validate_block_ops_loop(
     struct_args: @[VmControlStructArg],
     fast_struct_pairs: @[VmControlFastStructPair],
     dense_slot_limit: u64
-) -> bool
+) -> bool8
     requires src_start <= source_ops.length && count <= source_ops.length - src_start
     requires fast_start <= fast_ops.length && count <= fast_ops.length - fast_start
     requires offset <= count
@@ -2129,7 +2129,7 @@ machine validate_machine_blocks_loop(
     source_blocks: @[VmControlSourceBlock],
     fast_blocks: @[VmControlFastBlock],
     block_index: u64,
-    block_entry_claims_empty: bool,
+    block_entry_claims_empty: bool8,
     source_ops: @[VmControlSourceOp],
     fast_ops: @[VmControlFastOp],
     callees: @[VmControlCalleeSummary],
@@ -2139,7 +2139,7 @@ machine validate_machine_blocks_loop(
     struct_args: @[VmControlStructArg],
     fast_struct_pairs: @[VmControlFastStructPair],
     dense_slot_limit: u64
-) -> bool
+) -> bool8
     requires source_blocks.length == fast_blocks.length
     requires block_index <= source_blocks.length
     terminates by source_blocks.length - block_index {
@@ -2147,7 +2147,7 @@ machine validate_machine_blocks_loop(
         true -> {
             let src_b: VmControlSourceBlock = source_blocks[block_index];
             let fast_b: VmControlFastBlock = fast_blocks[block_index];
-            let slices_ok: bool = src_b.ops_len == fast_b.ops_len && src_b.ops_start <= source_ops.length && src_b.ops_len <= source_ops.length - src_b.ops_start
+            let slices_ok: bool8 = src_b.ops_len == fast_b.ops_len && src_b.ops_start <= source_ops.length && src_b.ops_len <= source_ops.length - src_b.ops_start
                 && fast_b.ops_start <= fast_ops.length && fast_b.ops_len <= fast_ops.length - fast_b.ops_start;
             match slices_ok {
                 false -> false,
@@ -2205,7 +2205,7 @@ public machine validate_compiled_machine_control(
     struct_args: @[VmControlStructArg],
     fast_struct_pairs: @[VmControlFastStructPair],
     dense_slot_limit: u64
-) -> bool {
+) -> bool8 {
     match header.source_id == header.code_id && header.source_entry_block_id == header.code_entry_block_id && source_blocks.length == fast_blocks.length
             && source_blocks_contain_entry(source_blocks, header.source_entry_block_id, 0u64) {
         false -> false,

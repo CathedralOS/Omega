@@ -21,14 +21,14 @@ public const SHARED_MUTATION_UNBOUNDED: u8 = 2u8;
 // The operand and write kind travel together. A selected payload can be
 // known even when a runtime index prevents naming an exact descriptor slot.
 public data StorageOperation [copy] {
-    case Decompose(valid_unit: bool);
-    case Move(source_is_root: bool, access: u8);
+    case Decompose(valid_unit: bool8);
+    case Move(source_is_root: bool8, access: u8);
     case TransformContent(access: u8);
-    case Store(destination_is_root: bool, value_is_root: bool, access: u8, plain_owned: bool, exact_slots: bool);
+    case Store(destination_is_root: bool8, value_is_root: bool8, access: u8, plain_owned: bool8, exact_slots: bool8);
     case Constructor(access: u8);
     case PrimitiveScalarRead;
     case StorageAddress;
-    case StructuralLeafCopy(inline_owned_root: bool);
+    case StructuralLeafCopy(inline_owned_root: bool8);
     case ByteSequenceWrite;
     case PayloadWrite;
     case ReadOnly;
@@ -60,7 +60,7 @@ public data CallArgumentConsumeSpec [copy] {
     argument_access: u8;
     parameter_access: u8;
     parameter_multiplicity: u8;
-    parameter_contains_reference: bool;
+    parameter_contains_reference: bool8;
 }
 
 public data CallConsumptionOutcome [copy] {
@@ -70,9 +70,9 @@ public data CallConsumptionOutcome [copy] {
 }
 
 public data StorageUseFlowDecision [copy] {
-    exposes_projection_to_private_tags: bool;
-    observes_local_home: bool;
-    may_escape: bool;
+    exposes_projection_to_private_tags: bool8;
+    observes_local_home: bool8;
+    may_escape: bool8;
 }
 
 public data PayloadQueryDecision [copy] {
@@ -85,7 +85,7 @@ public data PayloadQueryDecision [copy] {
 // at a call (1:1 port of `consume_call`).
 public machine call_argument_consumes_carrier(
     spec: CallArgumentConsumeSpec
-) -> bool
+) -> bool8
     reaches none {
     spec.argument_access == ACCESS_OWNED && spec.parameter_access == ACCESS_OWNED && (spec.parameter_multiplicity != MULTIPLICITY_UNRESTRICTED
         || spec.parameter_contains_reference)
@@ -133,12 +133,12 @@ public machine consume_call_arguments(
 
 public machine classify_owned_consumption(
     operation: StorageOperation,
-    owned_place_retained: bool,
-    has_exact_location: bool,
-    tip_carries_descriptor: bool
+    owned_place_retained: bool8,
+    has_exact_location: bool8,
+    tip_carries_descriptor: bool8
 ) -> OwnedConsumption
     reaches none {
-    let consume: bool = match operation {
+    let consume: bool8 = match operation {
         StorageOperation::Move { source_is_root as _root, access } -> access == ACCESS_OWNED,
         StorageOperation::TransformContent { access } -> access == ACCESS_OWNED,
         StorageOperation::Store { destination_is_root as _dest, value_is_root as _value, access, plain_owned as _plain, exact_slots as _slots } ->
@@ -164,15 +164,15 @@ public machine classify_owned_consumption(
 // evidence. A plain indexed write still invalidates the selected value.
 public machine classify_storage_use_flow(
     operation: StorageOperation,
-    has_selected_location: bool,
-    is_primitive_access: bool
+    has_selected_location: bool8,
+    is_primitive_access: bool8
 ) -> StorageUseFlowDecision
     reaches none {
-    let exposes_projection: bool = match operation {
+    let exposes_projection: bool8 = match operation {
         StorageOperation::StorageAddress -> false,
         _ -> has_selected_location
     };
-    let value_only: bool = match operation {
+    let value_only: bool8 = match operation {
         StorageOperation::Store { destination_is_root, value_is_root, access as _access, plain_owned as _plain, exact_slots as _slots } ->
             destination_is_root && !value_is_root,
         StorageOperation::Move { source_is_root, access } -> source_is_root && access == ACCESS_OWNED,
@@ -180,8 +180,8 @@ public machine classify_storage_use_flow(
         StorageOperation::StructuralLeafCopy { inline_owned_root } -> inline_owned_root,
         _ -> false
     };
-    let unresolved: bool = !has_selected_location && !is_primitive_access;
-    let may_escape: bool = match operation {
+    let unresolved: bool8 = !has_selected_location && !is_primitive_access;
+    let may_escape: bool8 = match operation {
         StorageOperation::StructuralLeafCopy { inline_owned_root as _inline } -> false,
         StorageOperation::Store { destination_is_root as _dest, value_is_root as _value, access, plain_owned, exact_slots } ->
             unresolved || (!exact_slots && (access != ACCESS_OWNED || !plain_owned)),
@@ -215,9 +215,9 @@ public machine classify_op_payload_invalidation(
 }
 
 machine tail_contains_non_inline_loop(
-    inline_steps: @[bool],
+    inline_steps: @[bool8],
     step_index: u64
-) -> bool
+) -> bool8
     requires step_index <= inline_steps.length
     reaches none
     terminates by inline_steps.length - step_index {
@@ -234,19 +234,19 @@ machine tail_contains_non_inline_loop(
 
 // Classify payload query rewriting for writes (1:1 port of `FlowAdapter::payload_query`).
 public machine classify_payload_query_shape(
-    has_runtime_index: bool,
+    has_runtime_index: bool8,
     first_runtime_index: u64,
-    runtime_prefix_is_fixed_array: bool,
-    has_inline_steps: bool,
-    inline_steps: @[bool],
-    has_final_field: bool,
-    selected_is_element_view: bool,
-    selected_is_byte_sequence_descriptor: bool
+    runtime_prefix_is_fixed_array: bool8,
+    has_inline_steps: bool8,
+    inline_steps: @[bool8],
+    has_final_field: bool8,
+    selected_is_element_view: bool8,
+    selected_is_byte_sequence_descriptor: bool8
 ) -> PayloadQueryDecision
     reaches none {
     match has_runtime_index && runtime_prefix_is_fixed_array {
         true -> {
-            let escapes_array: bool = match !has_inline_steps || first_runtime_index > inline_steps.length {
+            let escapes_array: bool8 = match !has_inline_steps || first_runtime_index > inline_steps.length {
                 true -> true,
                 _ -> tail_contains_non_inline_loop(inline_steps, first_runtime_index)
             };

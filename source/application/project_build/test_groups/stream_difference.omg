@@ -6,7 +6,7 @@ use {build_registered_tests_observations}/result_assessment.omg as assess;
 use {omega_source_text}/source_text.omg as text;
 
 public data Byte [copy] {
-    present: bool;
+    present: bool8;
     value: u8;
 }
 
@@ -64,7 +64,7 @@ public machine observe(
 
 public machine failed(
     report: Report
-) -> bool {
+) -> bool8 {
     transition {
         report.termination in End::Absent -> false,
         report.termination in End::Returned || report.termination in End::Unverified ->

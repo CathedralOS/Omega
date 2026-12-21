@@ -19,7 +19,7 @@ data Home [copy] {
 }
 
 data Scalar [copy] {
-    present: bool;
+    present: bool8;
     bits: u64;
 }
 
@@ -53,8 +53,8 @@ machine scalar(
     vm: @|storage|::InterpreterState,
     parent: Home,
     field: |catalog|::NamedField,
-    payload: bool,
-    boolean: bool
+    payload: bool8,
+    boolean: bool8
 ) -> Scalar {
     let absent: Scalar = Scalar { .. };
     transition field {
@@ -100,7 +100,7 @@ machine placement(
     vm: @|storage|::InterpreterState,
     home: Home,
     destination: @mutable |layout|::FieldEntry
-) -> bool {
+) -> bool8 {
     let active: |storage|::CaseLookupResult = |storage|::case_get(vm, home.root, home.path);
     let selected: |catalog|::CaseLookup = |catalog|::find_case(semantic, records, home.type_id, active.case_id);
     transition selected {
@@ -161,7 +161,7 @@ machine entries(
     element: u64,
     output: @mutable [|layout|::FieldEntry],
     index: u64
-) -> bool
+) -> bool8
     requires index <= output.length
     terminates by output.length - index {
     transition index == output.length {
@@ -194,7 +194,7 @@ public machine read(
     contract: @|callable|::MachineContractSummary,
     vm: @|storage|::InterpreterState,
     output: @mutable |layout|::LayoutPlan
-) -> bool {
+) -> bool8 {
     output.entry_count = 0;
     output.align = 0;
     transition vm.entry_result {

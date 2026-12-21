@@ -20,7 +20,7 @@ public data MetadataRowRecord [copy] {
     path: ByteSpan;
     byte_length: u64;
     kind: u8;
-    executable: bool;
+    executable: bool8;
 }
 
 public data ComponentDescriptionRecord [copy] {
@@ -116,7 +116,7 @@ machine encode_span_bytes(
     enc: @mutable |de|::DomainDigestEncoder,
     pool: @[u8],
     span: ByteSpan
-) -> bool {
+) -> bool8 {
     match span.len <= pool.length && span.offset <= pool.length - span.len {
         true -> {
             |de|::dde_bytes(enc, @pool[span.offset..span.offset + span.len]);
@@ -129,7 +129,7 @@ machine encode_span_bytes(
 machine span_is_in_bounds(
     pool_len: u64,
     span: ByteSpan
-) -> bool {
+) -> bool8 {
     span.len <= pool_len && span.offset <= pool_len - span.len
 }
 
@@ -137,10 +137,9 @@ machine spans_all_in_bounds(
     spans: @[ByteSpan],
     pool_len: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= spans.length
-    terminates by spans.length - idx
-{
+    terminates by spans.length - idx {
     match idx < spans.length {
         false -> true,
         true ->
@@ -156,7 +155,7 @@ machine dependency_edge_valid(
     alias_pool_len: u64,
     max_reach_services: @[ByteSpan],
     service_pool_len: u64
-) -> bool {
+) -> bool8 {
     let alias_span: ByteSpan = ByteSpan { offset: edge.alias_offset, len: edge.alias_len };
     (edge.purpose == |dg|::PURPOSE_PRODUCT || edge.purpose == |dg|::PURPOSE_BUILD) && span_is_in_bounds(alias_pool_len, alias_span) && spans_all_in_bounds(
         max_reach_services,
@@ -172,11 +171,10 @@ machine closure_edges_with_reach_valid(
     service_spans: @[ByteSpan],
     service_pool_len: u64,
     edge_index: u64
-) -> bool
+) -> bool8
     requires edge_index <= edges.length
     requires edge_service_ranges.length == edges.length
-    terminates by edges.length - edge_index
-{
+    terminates by edges.length - edge_index {
     match edge_index < edges.length {
         false -> true,
         true -> {
@@ -198,10 +196,9 @@ machine closure_edges_valid(
     alias_pool_len: u64,
     empty_services: @[ByteSpan],
     edge_index: u64
-) -> bool
+) -> bool8
     requires edge_index <= edges.length
-    terminates by edges.length - edge_index
-{
+    terminates by edges.length - edge_index {
     match edge_index < edges.length {
         false -> true,
         true ->
@@ -216,10 +213,9 @@ machine metadata_rows_valid(
     rows: @[MetadataRowRecord],
     path_pool_len: u64,
     row_index: u64
-) -> bool
+) -> bool8
     requires row_index <= rows.length
-    terminates by rows.length - row_index
-{
+    terminates by rows.length - row_index {
     match row_index < rows.length {
         false -> true,
         true -> {
@@ -239,7 +235,7 @@ public machine encode_dependency_edge(
     alias_pool: @[u8],
     max_reach_services: @[ByteSpan],
     service_pool: @[u8]
-) -> bool {
+) -> bool8 {
     match dependency_edge_valid(edge, alias_pool.length, max_reach_services, service_pool.length) {
         false -> false,
         true -> {
@@ -263,10 +259,9 @@ machine encode_service_spans(
     spans: @[ByteSpan],
     pool: @[u8],
     span_index: u64
-) -> bool
+) -> bool8
     requires span_index <= spans.length
-    terminates by spans.length - span_index
-{
+    terminates by spans.length - span_index {
     transition span_index < spans.length {
         false -> true,
         true -> {
@@ -284,8 +279,7 @@ machine encode_package_digests(
     package_index: u64
 )
     requires package_index <= packages.length
-    terminates by packages.length - package_index
-{
+    terminates by packages.length - package_index {
     transition package_index < packages.length {
         false -> {},
         true -> {
@@ -303,11 +297,10 @@ machine encode_closure_edges_with_reach(
     service_spans: @[ByteSpan],
     service_pool: @[u8],
     edge_index: u64
-) -> bool
+) -> bool8
     requires edge_index <= edges.length
     requires edge_service_ranges.length == edges.length
-    terminates by edges.length - edge_index
-{
+    terminates by edges.length - edge_index {
     transition edge_index < edges.length {
         false -> true,
         true -> {
@@ -332,10 +325,9 @@ machine encode_closure_edges(
     empty_services: @[ByteSpan],
     service_pool: @[u8],
     edge_index: u64
-) -> bool
+) -> bool8
     requires edge_index <= edges.length
-    terminates by edges.length - edge_index
-{
+    terminates by edges.length - edge_index {
     transition edge_index < edges.length {
         false -> true,
         true -> {
@@ -358,7 +350,7 @@ public machine encode_dependency_closure_with_reach(
     edge_service_ranges: @[ByteSpan],
     service_spans: @[ByteSpan],
     service_pool: @[u8]
-) -> bool {
+) -> bool8 {
     match root_role <= |dg|::DECL_SHARED_LIBRARY && edge_service_ranges.length == edges.length {
         false -> false,
         true ->
@@ -384,7 +376,7 @@ public machine encode_dependency_closure(
     packages: @[|dg|::PackageKeyDigest],
     edges: @[|dg|::PackageDependencyEdge],
     alias_pool: @[u8]
-) -> bool {
+) -> bool8 {
     let empty_spans: [ByteSpan; 1] = [ByteSpan { offset: 0u64, len: 0u64 }];
     let empty_pool: [u8; 1] = [0u8];
     match root_role <= |dg|::DECL_SHARED_LIBRARY && closure_edges_valid(edges, alias_pool.length, @empty_spans[0..0], 0u64) {
@@ -407,7 +399,7 @@ public machine encode_metadata_index(
     source_content_commitment: @[u8; 32],
     rows: @[MetadataRowRecord],
     path_pool: @[u8]
-) -> bool {
+) -> bool8 {
     match metadata_rows_valid(rows, path_pool.length, 0u64) {
         false -> false,
         true -> {
@@ -424,10 +416,9 @@ machine encode_metadata_rows(
     rows: @[MetadataRowRecord],
     path_pool: @[u8],
     row_index: u64
-) -> bool
+) -> bool8
     requires row_index <= rows.length
-    terminates by rows.length - row_index
-{
+    terminates by rows.length - row_index {
     transition row_index < rows.length {
         false -> true,
         true -> {
@@ -435,7 +426,7 @@ machine encode_metadata_rows(
             match encode_span_bytes(enc, path_pool, row.path) {
                 false -> false,
                 true -> {
-                    let row_ok: bool = match row.kind {
+                    let row_ok: bool8 = match row.kind {
                         0u8 -> {
                             |de|::dde_byte(enc, META_ROW_DIRECTORY);
                             true
@@ -469,7 +460,7 @@ public machine encode_component_description(
     record: @ComponentDescriptionRecord,
     suppliers: @[|dg|::PackageKeyDigest],
     desc_pool: @[u8]
-) -> bool {
+) -> bool8 {
     match span_is_in_bounds(desc_pool.length, record.description) {
         false -> false,
         true -> {

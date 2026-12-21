@@ -16,7 +16,7 @@ use {wire}/record_views.omg as views;
 // require a separate join before the successor may execute.
 public machine requires_providers(
     host: @|requests|::Host
-) -> bool {
+) -> bool8 {
     host.roots.provider_count != 0
 }
 
@@ -27,7 +27,7 @@ public machine matches_closed_bundles(
     library: [u8; 32],
     bytes: @[u8],
     inventory: @[|member|::Entry]
-) -> bool {
+) -> bool8 {
     let count: u64 = plan.dependency_count;
     let used: u64 = plan.normalized_pool_len;
     transition {
@@ -50,7 +50,7 @@ machine compare(
     bytes: @[u8],
     inventory: @[|member|::Entry],
     index: u64
-) -> bool
+) -> bool8
     requires index <= rows.length
     terminates by rows.length - index {
     transition {
@@ -69,7 +69,7 @@ machine matches_registration(
     bytes: @[u8],
     inventory: @[|member|::Entry],
     index: u64
-) -> bool {
+) -> bool8 {
     transition {
         index >= work.markers.length || index >= work.prepared.length || index >= work.bindings.length || index >= host.dependencies.length -> false,
         work.used > work.names.length || host.used > host.text.length -> false,
@@ -84,7 +84,7 @@ machine matches_registration(
                 work.markers[index].opaque_identity,
                 work.markers[index].structural_type
             );
-            let exact: bool = match registered {
+            let exact: bool8 = match registered {
                 |registrations|::Lookup::Registered { slot, dependency, prepared } ->
                     !prepared && slot == index && dependency.request_ordinal == index && dependency.purpose in |registrations|::Purpose::Product,
                 _ -> false
@@ -104,7 +104,7 @@ machine matches_registration(
                     let text: @[u8] = @host.text[..host.used];
                     let declared: |views|::FieldSpan = work.prepared[index].package_name;
                     let names: @[u8] = @work.names[..work.used];
-                    let same_alias: bool = match issued.alias.length == 0 {
+                    let same_alias: bool8 = match issued.alias.length == 0 {
                         true -> |views|::field_span_eq(joined.name, declared) && |views|::view_bytes_equal(names, declared, binding),
                         false -> |views|::field_span_eq(joined.name, issued.alias) && |views|::view_bytes_equal(text, issued.alias, binding)
                     };

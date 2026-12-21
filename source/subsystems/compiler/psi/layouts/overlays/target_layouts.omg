@@ -22,14 +22,14 @@ public data TargetOverlayMember [copy] {
 machine pair_lt(
     x: OverlapPair,
     y: OverlapPair
-) -> bool {
+) -> bool8 {
     x.a < y.a || (x.a == y.a && x.b < y.b)
 }
 
 machine pair_eq(
     x: OverlapPair,
     y: OverlapPair
-) -> bool {
+) -> bool8 {
     x.a == y.a && x.b == y.b
 }
 
@@ -73,7 +73,7 @@ machine shift_right_step(
 }
 
 public data OverlapSweepResult [copy] {
-    ok: bool;
+    ok: bool8;
     count: u64;
 }
 
@@ -127,9 +127,9 @@ machine sweep_inner_step(
                             let ab: OverlapPair = OverlapPair { a: a_field, b: b.field_id };
                             let ba: OverlapPair = OverlapPair { a: b.field_id, b: a_field };
                             let ab_pos: u64 = find_insert_pos_step(out, 0u64, out_len, ab);
-                            let ab_exists: bool = ab_pos < out_len && pair_eq(out[ab_pos], ab);
+                            let ab_exists: bool8 = ab_pos < out_len && pair_eq(out[ab_pos], ab);
                             let ba_pos: u64 = find_insert_pos_step(out, 0u64, out_len, ba);
-                            let ba_exists: bool = ba_pos < out_len && pair_eq(out[ba_pos], ba);
+                            let ba_exists: bool8 = ba_pos < out_len && pair_eq(out[ba_pos], ba);
                             let needed: u64 = (
                                 match ab_exists {
                                     true -> 0u64,
@@ -206,7 +206,7 @@ machine pair_bsearch_step(
     low_index: u64,
     remaining_span: u64,
     target: OverlapPair
-) -> bool
+) -> bool8
     requires low_index <= pairs.length
     requires remaining_span <= pairs.length - low_index
     terminates by remaining_span {
@@ -245,7 +245,7 @@ public machine overlapping_fields_intersects(
     len: u64,
     a: u32,
     b: u32
-) -> bool
+) -> bool8
     requires len <= pairs.length {
     match len == 0u64 {
         true -> false,

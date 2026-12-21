@@ -10,7 +10,7 @@ public trait ServiceReachCatalogTests {
 }
 
 machine require_true(
-    condition: bool
+    condition: bool8
 )
     crashes? Trap
     ensures condition {
@@ -34,8 +34,8 @@ machine write_referent(
     buffer: @mutable [u8],
     referent_id: u64,
     identity: u32,
-    foreign_descriptor: bool,
-    abstract_opaque: bool
+    foreign_descriptor: bool8,
+    abstract_opaque: bool8
 )
     crashes? Trap {
     write_ok(|wire|::write_u64(writer, buffer, referent_id));

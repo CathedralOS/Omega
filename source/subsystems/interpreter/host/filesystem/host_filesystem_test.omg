@@ -12,7 +12,7 @@ public trait InterpreterHostFilesystemTests {
 }
 
 machine require_true(
-    condition: bool
+    condition: bool8
 )
     crashes? Trap
     ensures condition {
@@ -54,9 +54,9 @@ public machine test_filesystem_context_policy_and_services()
     require_true(good_root.supplied && good_root.rooted && |fs_core|::check_process_namespace(good_root) == |fs_core|::NAMESPACE_STATUS_OK);
 
     // Core filesystem service admission: all canonical vs one non-canonical.
-    let all_canonical: [bool; 6] = [true, true, true, true, true, true];
+    let all_canonical: [bool8; 6] = [true, true, true, true, true, true];
     require_true(|fs_core|::admit_core_filesystem_services(@all_canonical[..]) == |fs_core|::NAMESPACE_STATUS_OK);
-    let one_foreign: [bool; 3] = [true, false, true];
+    let one_foreign: [bool8; 3] = [true, false, true];
     require_true(|fs_core|::admit_core_filesystem_services(@one_foreign[..]) == |fs_core|::NAMESPACE_STATUS_UNPROVIDED_SERVICE);
 }
 

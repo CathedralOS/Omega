@@ -8,7 +8,7 @@ public trait BaselineInventoryAndDataValidationTests {
 }
 
 machine require_ok(
-    ok: bool
+    ok: bool8
 )
     crashes? Trap {
     match ok {

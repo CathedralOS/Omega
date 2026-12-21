@@ -14,7 +14,7 @@ public trait InterpreterCallFramesTests {
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition (cond) {
@@ -666,7 +666,7 @@ machine populate_path_steps_12(
     transition step_index < step_count {
         false -> {},
         true -> {
-            let is_case: bool = (step_index % 2u64) == 0u64;
+            let is_case: bool8 = (step_index % 2u64) == 0u64;
             steps[step_index] = |cc|::PathStepSpec {
                 kind: match is_case {
                     true -> |cc|::SEG_CASE,

@@ -1,65 +1,65 @@
 public data BoundaryAppInput [copy] {
-    is_boundary_trait: bool;
-    is_bodyless_boundary_machine: bool;
-    is_boundary_operator: bool;
+    is_boundary_trait: bool8;
+    is_bodyless_boundary_machine: bool8;
+    is_boundary_operator: bool8;
     target_id: u64;
     owner_id: u64;
     declaration_id: u64;
-    application_valid: bool;
-    has_machine_specialization: bool;
-    has_non_empty_static_fields: bool;
-    has_registration_op: bool;
+    application_valid: bool8;
+    has_machine_specialization: bool8;
+    has_non_empty_static_fields: bool8;
+    has_registration_op: bool8;
     registration_op_id: u64;
 }
 
 public data BoundaryAppResult [copy] {
     status: u64;
-    is_empty: bool;
+    is_empty: bool8;
 }
 
 public data SlotBoundaryInput [copy] {
-    slot_valid: bool;
-    target_is_trait_machine: bool;
-    declaring_owner_is_boundary: bool;
-    slot_is_boundary: bool;
-    slot_has_params: bool;
-    cached_row_exists: bool;
-    declaring_owner_has_params: bool;
-    target_is_closed_req: bool;
-    slot_inherits_declaring_owner: bool;
-    req_matches_declaring_scope: bool;
+    slot_valid: bool8;
+    target_is_trait_machine: bool8;
+    declaring_owner_is_boundary: bool8;
+    slot_is_boundary: bool8;
+    slot_has_params: bool8;
+    cached_row_exists: bool8;
+    declaring_owner_has_params: bool8;
+    target_is_closed_req: bool8;
+    slot_inherits_declaring_owner: bool8;
+    req_matches_declaring_scope: bool8;
 }
 
 public data RunCustodyInput [copy] {
     primitive_kind: u64;
-    has_instantiation: bool;
-    has_expected_binders: bool;
-    p_is_rigid: bool;
-    p_has_domains: bool;
-    t_is_rigid: bool;
-    p_erased_matches_t: bool;
-    t_domains_subset_of_p: bool;
-    t_is_record: bool;
-    t_has_domains: bool;
-    t_is_linear_or_disposed: bool;
+    has_instantiation: bool8;
+    has_expected_binders: bool8;
+    p_is_rigid: bool8;
+    p_has_domains: bool8;
+    t_is_rigid: bool8;
+    p_erased_matches_t: bool8;
+    t_domains_subset_of_p: bool8;
+    t_is_record: bool8;
+    t_has_domains: bool8;
+    t_is_linear_or_disposed: bool8;
 }
 
 public data BoundaryReadDispatchInput [copy] {
-    mathematical_mode: bool;
-    is_admission_claim: bool;
-    cached_row_exists: bool;
+    mathematical_mode: bool8;
+    is_admission_claim: bool8;
+    cached_row_exists: bool8;
     sealed_callable_kind: u64;
-    has_borrow_factory: bool;
+    has_borrow_factory: bool8;
     sealed_intrinsic_kind: u64;
-    hosted_unique_req_matches: bool;
-    hosted_sig_matches: bool;
-    is_boundary_operator: bool;
-    is_standalone_req: bool;
-    standalone_single_state: bool;
-    is_trait_machine: bool;
-    trait_owner_is_boundary: bool;
-    trait_owner_has_params: bool;
-    has_closed_application: bool;
+    hosted_unique_req_matches: bool8;
+    hosted_sig_matches: bool8;
+    is_boundary_operator: bool8;
+    is_standalone_req: bool8;
+    standalone_single_state: bool8;
+    is_trait_machine: bool8;
+    trait_owner_is_boundary: bool8;
+    trait_owner_has_params: bool8;
+    has_closed_application: bool8;
 }
 
 public machine bnd_ok(
@@ -285,7 +285,7 @@ public machine disp_err_trait_unclosed(
 public machine boundary_application_is_empty(
     input: @BoundaryAppInput
 ) -> BoundaryAppResult {
-    let is_boundary_decl: bool = input.is_boundary_trait || input.is_bodyless_boundary_machine || input.is_boundary_operator;
+    let is_boundary_decl: bool8 = input.is_boundary_trait || input.is_bodyless_boundary_machine || input.is_boundary_operator;
     match !is_boundary_decl {
         true -> BoundaryAppResult { status: bnd_ok(), is_empty: false },
         false ->
@@ -295,7 +295,7 @@ public machine boundary_application_is_empty(
                     match input.has_machine_specialization {
                         true -> BoundaryAppResult { status: bnd_ok(), is_empty: false },
                         false -> {
-                            let bad_reg: bool = input.has_registration_op && input.registration_op_id != input.target_id && input.registration_op_id != input.owner_id
+                            let bad_reg: bool8 = input.has_registration_op && input.registration_op_id != input.target_id && input.registration_op_id != input.owner_id
                                 && input.registration_op_id != input.declaration_id;
                             match input.has_non_empty_static_fields || bad_reg {
                                 true -> BoundaryAppResult { status: bnd_err_unspent_app(), is_empty: false },
@@ -323,7 +323,7 @@ public machine read_slot_boundary_route(
                                 true -> bnd_route_cached(),
                                 false -> {
                                     // Inspect closed requirement status once for both checks.
-                                    let is_closed: bool = input.target_is_closed_req;
+                                    let is_closed: bool8 = input.target_is_closed_req;
                                     match input.declaring_owner_has_params && !is_closed {
                                         true -> bnd_err_declaring_unclosed(),
                                         false ->
@@ -352,7 +352,7 @@ public machine read_boundary_dispatch(
             match input.cached_row_exists {
                 true -> disp_cached(),
                 false -> {
-                    let is_placement: bool = input.sealed_callable_kind == sc_placement_lifecycle() && !input.has_borrow_factory;
+                    let is_placement: bool8 = input.sealed_callable_kind == sc_placement_lifecycle() && !input.has_borrow_factory;
                     match is_placement || input.sealed_callable_kind == sc_layout_or_bodyless() {
                         true -> disp_compiler_op(),
                         false ->
@@ -405,8 +405,8 @@ public machine read_boundary_dispatch(
 public machine validate_run_custody_placement(
     input: @RunCustodyInput
 ) -> u64 {
-    let is_t_prim: bool = input.primitive_kind == prim_run_slice() || input.primitive_kind == prim_zeroed_run() || input.primitive_kind == prim_retire_plain_run();
-    let is_byte_prim: bool = input.primitive_kind == prim_byte_run_no_t();
+    let is_t_prim: bool8 = input.primitive_kind == prim_run_slice() || input.primitive_kind == prim_zeroed_run() || input.primitive_kind == prim_retire_plain_run();
+    let is_byte_prim: bool8 = input.primitive_kind == prim_byte_run_no_t();
     match !is_t_prim && !is_byte_prim {
         true -> bnd_ok(),
         false ->
@@ -518,26 +518,26 @@ public const ERR_RUN_ELEMENT_ERASED_OR_REQUIRES: u64 = 45u64;
 public const ERR_RUN_BYTE_PLACEMENT_NOT_U8: u64 = 46u64;
 
 public data BoundaryExecutionResult [copy] {
-    present: bool;
+    present: bool8;
     execution_kind: u64;
     zeroed_element_id: u64;
 }
 
 public data SpecializedRunBoundaryInput [copy] {
     intrinsic_kind: u64;
-    all_generic_params_resolved: bool;
-    has_element_type: bool;
-    element_is_structural: bool;
+    all_generic_params_resolved: bool8;
+    has_element_type: bool8;
+    element_is_structural: bool8;
     element_domain_count: u64;
-    element_requires_explicit_disposal: bool;
-    element_has_erased_lifetimes: bool;
+    element_requires_explicit_disposal: bool8;
+    element_has_erased_lifetimes: bool8;
     element_requires_count: u64;
-    placement_is_u8: bool;
+    placement_is_u8: bool8;
 }
 
 public data RecordDisposalNode [copy] {
-    is_linear: bool;
-    has_cleanup: bool;
+    is_linear: bool8;
+    has_cleanup: bool8;
     first_child_edge: u64;
     child_edge_count: u64;
 }
@@ -547,7 +547,7 @@ public data RecordDisposalNode [copy] {
 // or when classifying `NumericPrimitive` / unknown intrinsics.
 public machine classify_sealed_boundary_execution(
     intrinsic_kind: u64,
-    has_zeroed_element: bool,
+    has_zeroed_element: bool8,
     zeroed_element_id: u64
 ) -> BoundaryExecutionResult {
     let absent: BoundaryExecutionResult = BoundaryExecutionResult {
@@ -663,7 +663,7 @@ public machine classify_sealed_boundary_execution(
 // primitives publish empty `reference_outputs` instead of synthetic reference writes.
 public machine boundary_execution_suppresses_reference_outputs(
     execution_kind: u64
-) -> bool {
+) -> bool8 {
     execution_kind == BOUNDARY_EXEC_OWNED_ACTIVATION_LEASE_GET_MUTABLE || execution_kind == BOUNDARY_EXEC_RUN_SLICE_SHARED || execution_kind == BOUNDARY_EXEC_RUN_SLICE_MUTABLE
         || execution_kind == BOUNDARY_EXEC_BYTE_RUN_INIT_ZEROED_BYTES || execution_kind == BOUNDARY_EXEC_BYTE_RUN_RETIRE_BYTE_RUN || execution_kind == BOUNDARY_EXEC_BYTE_RUN_RETIRE_PLAIN_RUN
         || execution_kind == BOUNDARY_EXEC_ZEROED_RUN || execution_kind == BOUNDARY_EXEC_EMPTY_RUN_RELEASE || execution_kind == BOUNDARY_EXEC_RUN_PARTITION_SPLIT
@@ -727,7 +727,7 @@ public machine validate_specialized_run_boundary(
 // is linear, carries cleanup, or transitively contains a child record/sum/array
 // element requiring explicit disposal.
 machine zero_disposal_marks(
-    visiting: @mutable [bool],
+    visiting: @mutable [bool8],
     count: u64,
     idx: u64
 )
@@ -748,9 +748,9 @@ machine mark_disposal_children(
     child_edges: @[u64],
     edge_index: u64,
     edge_end: u64,
-    visiting: @mutable [bool],
-    changed: bool
-) -> bool
+    visiting: @mutable [bool8],
+    changed: bool8
+) -> bool8
     requires records.length <= visiting.length
     requires edge_index <= edge_end && edge_end <= child_edges.length
     terminates by edge_end - edge_index {
@@ -758,7 +758,7 @@ machine mark_disposal_children(
         false -> changed,
         true -> {
             let child_idx: u64 = child_edges[edge_index];
-            let next_changed: bool = match child_idx < records.length {
+            let next_changed: bool8 = match child_idx < records.length {
                 false -> changed,
                 true ->
                     match visiting[child_idx] {
@@ -779,8 +779,8 @@ machine disposal_reach_pass(
     records: @[RecordDisposalNode],
     child_edges: @[u64],
     idx: u64,
-    visiting: @mutable [bool],
-    changed: bool
+    visiting: @mutable [bool8],
+    changed: bool8
 ) -> u8
     requires records.length <= visiting.length
     requires idx <= records.length
@@ -800,7 +800,7 @@ machine disposal_reach_pass(
                         true -> 2u8,
                         false -> {
                             let edge_start: u64 = node.first_child_edge;
-                            let next_changed: bool = match node.child_edge_count > 0u64 && edge_start <= child_edges.length && node.child_edge_count <= child_edges.length - edge_start {
+                            let next_changed: bool8 = match node.child_edge_count > 0u64 && edge_start <= child_edges.length && node.child_edge_count <= child_edges.length - edge_start {
                                 false -> changed,
                                 true -> mark_disposal_children(records, child_edges, edge_start, edge_start + node.child_edge_count, visiting, changed)
                             };
@@ -815,9 +815,9 @@ machine disposal_reach_pass(
 machine disposal_reach_loop(
     records: @[RecordDisposalNode],
     child_edges: @[u64],
-    visiting: @mutable [bool],
+    visiting: @mutable [bool8],
     remaining_passes: u64
-) -> bool
+) -> bool8
     requires records.length <= visiting.length
     terminates by remaining_passes {
     transition remaining_passes == 0u64 {
@@ -840,15 +840,15 @@ public machine record_requires_explicit_disposal(
     records: @[RecordDisposalNode],
     child_edges: @[u64],
     target_record_index: u64,
-    visiting: @mutable [bool]
-) -> bool
+    visiting: @mutable [bool8]
+) -> bool8
     requires records.length <= visiting.length {
     match target_record_index < records.length {
         false -> false,
         true -> {
             zero_disposal_marks(visiting, records.length, 0u64);
             visiting[target_record_index] = true;
-            let result: bool = disposal_reach_loop(records, child_edges, visiting, records.length);
+            let result: bool8 = disposal_reach_loop(records, child_edges, visiting, records.length);
             zero_disposal_marks(visiting, records.length, 0u64);
             result
         }

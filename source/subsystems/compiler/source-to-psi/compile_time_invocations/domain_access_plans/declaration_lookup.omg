@@ -56,7 +56,7 @@ machine find_machine_by_symbol_or_state_loop(
                 true -> machine_index,
                 false -> {
                     let machine_entry: |demanded|::MachineRecord = machines[machine_index];
-                    let holds_state: bool = match machine_entry.states_start <= states.length && machine_entry.states_length <= states.length - machine_entry.states_start {
+                    let holds_state: bool8 = match machine_entry.states_start <= states.length && machine_entry.states_length <= states.length - machine_entry.states_start {
                         false -> false,
                         true -> states_contain_symbol_loop(states, machine_entry.states_start, machine_entry.states_length, 0u64, target_symbol)
                     };
@@ -75,7 +75,7 @@ machine states_contain_symbol_loop(
     states_length: u64,
     state_offset: u64,
     target_symbol: |reflection|::SymbolKey
-) -> bool
+) -> bool8
     reaches none
     requires states_start <= states.length && states_length <= states.length - states_start
     requires state_offset <= states_length

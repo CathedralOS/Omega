@@ -107,7 +107,7 @@ machine path_in_unique_list(
     unique_paths: @[|model|::TextSlice],
     cursor: u64,
     target_path: |model|::TextSlice
-) -> bool
+) -> bool8
     requires cursor <= unique_paths.length
     terminates by unique_paths.length - cursor {
     transition cursor == unique_paths.length {
@@ -139,7 +139,7 @@ machine same_body_after_distinct_jumps(
     semantic: @[u8],
     left: EntryJumpBody,
     right: EntryJumpBody
-) -> bool {
+) -> bool8 {
     let blocks: |views|::FieldSpan = right.blocks;
     transition {
         left.target == 0 || right.target == 0 || left.target == right.target -> false,
@@ -160,7 +160,7 @@ public machine findings_are_duplicate(
     semantic: @[u8],
     first: |model|::Finding,
     later: |model|::Finding
-) -> bool {
+) -> bool8 {
     // Match the observation once, then establish which entity it describes.
     transition {
         first.observation != later.observation || first.advice != later.advice -> false,
@@ -187,7 +187,7 @@ machine findings_non_decreasing_loop(
     findings: @[|model|::Finding],
     finding_count: u64,
     index: u64
-) -> bool
+) -> bool8
     requires finding_count <= findings.length
     requires index <= finding_count
     terminates by finding_count - index {
@@ -361,7 +361,7 @@ public machine dedup_sorted_findings(
         true -> write_count,
         false -> {
             let current: |model|::Finding = findings[read_cursor];
-            let duplicate: bool = write_count > 0u64 && findings_are_duplicate(
+            let duplicate: bool8 = write_count > 0u64 && findings_are_duplicate(
                 text_pool,
                 padding_fields,
                 padding_orders,
@@ -404,9 +404,9 @@ public machine analyze_padding_module(
     target_family: u8,
     target_name: |model|::TextSlice,
     config: |model|::Config,
-    timed: bool,
+    timed: bool8,
     total_machines: u64,
-    has_source_lines: bool,
+    has_source_lines: bool8,
     source_lines: u64,
     declarations: @[|layout|::RecordDeclSpec],
     decl_count: u64,
@@ -421,8 +421,8 @@ public machine analyze_padding_module(
     records_scratch: @mutable [|layout|::MeasuredRecord],
     placements_scratch: @mutable [|ordering|::Placement],
     pending_scratch: @mutable [u64],
-    visited_scratch: @mutable [bool],
-    constrained_scratch: @mutable [bool],
+    visited_scratch: @mutable [bool8],
+    constrained_scratch: @mutable [bool8],
     order_work: @mutable [u32],
     dp_work: @mutable [|ordering|::SubsetBest],
     findings_out: @mutable [|model|::Finding],
@@ -619,18 +619,18 @@ public machine analyze_padding_module(
 
 public machine analysis_operation_is_independent(
     op_kind: u8,
-    uses_storage: bool
-) -> bool {
+    uses_storage: bool8
+) -> bool8 {
     |sa_acc|::operation_is_independent(op_kind, uses_storage)
 }
 
 public machine analysis_allocation_eligible(
-    has_requested: bool,
+    has_requested: bool8,
     requested: u64,
-    has_bound: bool,
+    has_bound: bool8,
     bound: u64,
     minimum: u64
-) -> bool {
+) -> bool8 {
     |sa_alloc|::allocation_eligible(has_requested, requested, has_bound, bound, minimum)
 }
 
@@ -697,7 +697,7 @@ public machine empty_text_slice(
 public machine text_slice_in_bounds(
     pool_length: u64,
     slice: |model|::TextSlice
-) -> bool {
+) -> bool8 {
     |model|::text_slice_in_bounds(pool_length, slice)
 }
 
@@ -715,7 +715,7 @@ public machine text_slices_equal(
     left: |model|::TextSlice,
     right_pool: @[u8],
     right: |model|::TextSlice
-) -> bool {
+) -> bool8 {
     |model|::text_slices_equal(left_pool, left, right_pool, right)
 }
 
@@ -723,7 +723,7 @@ public machine text_slice_equals_bytes(
     pool: @[u8],
     slice: |model|::TextSlice,
     literal_bytes: @[u8]
-) -> bool {
+) -> bool8 {
     |model|::text_slice_equals_bytes(pool, slice, literal_bytes)
 }
 
@@ -731,7 +731,7 @@ public machine text_slice_starts_with(
     pool: @[u8],
     slice: |model|::TextSlice,
     prefix: @[u8]
-) -> bool {
+) -> bool8 {
     |model|::text_slice_starts_with(pool, slice, prefix)
 }
 

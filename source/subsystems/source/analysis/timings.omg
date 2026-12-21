@@ -52,7 +52,7 @@ public machine stage_update_peak(
 
 public machine stage_record_measurement(
     stage: StageTiming,
-    enabled: bool,
+    enabled: bool8,
     elapsed_delta_nanos: u64,
     peak_bytes: u64
 ) -> StageTiming {

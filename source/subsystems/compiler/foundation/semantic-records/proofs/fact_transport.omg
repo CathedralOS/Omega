@@ -262,33 +262,33 @@ public data FactTransportValidationError [copy] {
 public data LedgerValidationResult [copy] {
     report: FactBoundaryAccountingReport;
     error_count: u64;
-    overflowed: bool;
+    overflowed: bool8;
 }
 
 public data ReportMergeResult [copy] {
-    ok: bool;
+    ok: bool8;
     error_kind: u8;
     report: FactBoundaryAccountingReport;
 }
 
 public data ReportRenderResult [copy] {
-    ok: bool;
+    ok: bool8;
     written: u64;
 }
 
 public data ReportParseResult [copy] {
-    ok: bool;
+    ok: bool8;
     error_kind: u8;
     report: FactBoundaryAccountingReport;
 }
 
 public data CheckedU64 [copy] {
-    ok: bool;
+    ok: bool8;
     value: u64;
 }
 
 public data CheckedSpanRange [copy] {
-    ok: bool;
+    ok: bool8;
     start: u64;
     end: u64;
 }
@@ -323,7 +323,7 @@ public machine multi_subject_range_checked(
 
 public machine stage_is_target_independent(
     stage: u8
-) -> bool {
+) -> bool8 {
     stage == STAGE_SOURCE_CHECK_06 || stage == STAGE_PSI_OPTIMIZE || stage == STAGE_PSI_PUBLISH_07 || stage == STAGE_NATIVE_ADMIT_00
 }
 
@@ -337,19 +337,19 @@ public machine stage_boundary_new(
 public machine stage_boundary_eq(
     left: StageBoundary,
     right: StageBoundary
-) -> bool {
+) -> bool8 {
     left.from_stage == right.from_stage && left.to_stage == right.to_stage
 }
 
 public machine stage_boundary_violates_firewall_a(
     boundary: StageBoundary
-) -> bool {
+) -> bool8 {
     boundary.from_stage == STAGE_PSI_OPTIMIZE || boundary.to_stage == STAGE_PSI_OPTIMIZE
 }
 
 public machine stage_boundary_is_backward(
     boundary: StageBoundary
-) -> bool {
+) -> bool8 {
     boundary.to_stage < boundary.from_stage
 }
 
@@ -471,7 +471,7 @@ public machine subject_multi(
 
 public machine subject_is_valid_coordinate(
     subject: FactSubjectIdentity
-) -> bool {
+) -> bool8 {
     match subject.kind {
         0u8 -> subject.primary != UNASSIGNED_SITE_ID,
         1u8 -> subject.primary != UNASSIGNED_SITE_ID && subject.secondary != UNASSIGNED_SITE_ID,
@@ -485,14 +485,14 @@ public machine subject_is_valid_coordinate(
 
 public machine subject_is_multi(
     subject: FactSubjectIdentity
-) -> bool {
+) -> bool8 {
     subject.kind == SUBJECT_MULTI_SUBJECT
 }
 
 public machine subject_eq(
     left: FactSubjectIdentity,
     right: FactSubjectIdentity
-) -> bool {
+) -> bool8 {
     match left.kind == right.kind {
         false -> false,
         true ->
@@ -522,7 +522,7 @@ public machine scope_at(
 
 public machine scope_is_valid_coordinate(
     scope: FactValidityScope
-) -> bool {
+) -> bool8 {
     match scope.kind {
         0u8 -> true,
         1u8 -> scope.site != UNASSIGNED_SITE_ID,
@@ -538,7 +538,7 @@ public machine scope_is_valid_coordinate(
 public machine scope_eq(
     left: FactValidityScope,
     right: FactValidityScope
-) -> bool {
+) -> bool8 {
     match left.kind == right.kind {
         false -> false,
         true ->
@@ -552,7 +552,7 @@ public machine scope_eq(
 public machine scope_widens_to(
     prior: FactValidityScope,
     target: FactValidityScope
-) -> bool {
+) -> bool8 {
     match scope_eq(prior, target) {
         true -> false,
         false ->
@@ -674,25 +674,25 @@ public machine evidence_target_specific(
 
 public machine evidence_is_target_independent(
     evidence: SupportingEvidenceKind
-) -> bool {
+) -> bool8 {
     evidence.kind != EVIDENCE_TARGET_SPECIFIC_DERIVATION
 }
 
 public machine evidence_is_target_specific(
     evidence: SupportingEvidenceKind
-) -> bool {
+) -> bool8 {
     evidence.kind == EVIDENCE_TARGET_SPECIFIC_DERIVATION
 }
 
 machine digest_is_non_zero(
     digest: @[u8]
-) -> bool {
+) -> bool8 {
     scan_loop(digest, 0u64)
 
     machine scan_loop(
         bytes: @[u8],
         byte_index: u64
-    ) -> bool
+    ) -> bool8
         requires byte_index <= bytes.length
         terminates by bytes.length - byte_index {
         transition byte_index < bytes.length {
@@ -709,7 +709,7 @@ machine digest_is_non_zero(
 machine bytes_equal(
     left: @[u8],
     right: @[u8]
-) -> bool {
+) -> bool8 {
     match left.length == right.length {
         true -> cmp_loop(left, right, 0u64),
         _ -> false
@@ -719,7 +719,7 @@ machine bytes_equal(
         lhs: @[u8],
         rhs: @[u8],
         byte_index: u64
-    ) -> bool
+    ) -> bool8
         requires byte_index <= lhs.length && lhs.length == rhs.length
         terminates by lhs.length - byte_index {
         transition byte_index < lhs.length {
@@ -735,7 +735,7 @@ machine bytes_equal(
 
 public machine evidence_has_valid_witness(
     evidence: SupportingEvidenceKind
-) -> bool {
+) -> bool8 {
     match evidence.kind {
         0u8 -> digest_is_non_zero(@evidence.digest[..]),
         1u8 -> evidence.id_u32 != UNASSIGNED_CARRIER_ID,
@@ -749,7 +749,7 @@ public machine evidence_has_valid_witness(
 public machine evidence_eq(
     left: SupportingEvidenceKind,
     right: SupportingEvidenceKind
-) -> bool {
+) -> bool8 {
     match left.kind == right.kind {
         false -> false,
         true ->
@@ -966,7 +966,7 @@ public machine report_checked_disposition_sum(
 
 public machine report_is_accounting_clean(
     report: FactBoundaryAccountingReport
-) -> bool {
+) -> bool8 {
     let sum: CheckedU64 = report_checked_disposition_sum(report);
     report.unexplained_loss == 0u64 && report.invalidated_reused_count == 0u64 && report.silent_substitution_count == 0u64 && sum.ok && report.facts_in == sum.value
 }
@@ -978,14 +978,14 @@ public machine has_consistent_family_accounting(
     inventoried_families_accounted: u64,
     facts_in: u64,
     unexplained_loss: u64
-) -> bool {
-    let inv_mask_ok: bool = (inventoried_families_mask & (~FACT_FAMILY_ALL_MASK)) == 0u16;
-    let acc_mask_ok: bool = (accounted_families_mask & (~FACT_FAMILY_ALL_MASK)) == 0u16;
-    let subset_ok: bool = (accounted_families_mask & (~inventoried_families_mask)) == 0u16;
-    let inv_count_ok: bool = inventoried_families_total == count_ones_u16(inventoried_families_mask);
-    let acc_count_ok: bool = inventoried_families_accounted == count_ones_u16(accounted_families_mask);
-    let cap_ok: bool = inventoried_families_accounted <= saturating_sub_u64(facts_in, unexplained_loss);
-    let unexplained_ok: bool = !(unexplained_loss > 0u64 && accounted_families_mask == FACT_FAMILY_ALL_MASK);
+) -> bool8 {
+    let inv_mask_ok: bool8 = (inventoried_families_mask & (~FACT_FAMILY_ALL_MASK)) == 0u16;
+    let acc_mask_ok: bool8 = (accounted_families_mask & (~FACT_FAMILY_ALL_MASK)) == 0u16;
+    let subset_ok: bool8 = (accounted_families_mask & (~inventoried_families_mask)) == 0u16;
+    let inv_count_ok: bool8 = inventoried_families_total == count_ones_u16(inventoried_families_mask);
+    let acc_count_ok: bool8 = inventoried_families_accounted == count_ones_u16(accounted_families_mask);
+    let cap_ok: bool8 = inventoried_families_accounted <= saturating_sub_u64(facts_in, unexplained_loss);
+    let unexplained_ok: bool8 = !(unexplained_loss > 0u64 && accounted_families_mask == FACT_FAMILY_ALL_MASK);
     inv_mask_ok && acc_mask_ok && subset_ok && inv_count_ok && acc_count_ok && cap_ok && unexplained_ok
 }
 
@@ -1023,7 +1023,7 @@ public machine report_merge_same_boundary(
                     report: lhs
                 },
             _ -> {
-                let lhs_fam_ok: bool = has_consistent_family_accounting(
+                let lhs_fam_ok: bool8 = has_consistent_family_accounting(
                     lhs.inventoried_families_mask,
                     lhs.accounted_families_mask,
                     lhs.inventoried_families_total,
@@ -1031,7 +1031,7 @@ public machine report_merge_same_boundary(
                     lhs.facts_in,
                     lhs.unexplained_loss
                 );
-                let rhs_fam_ok: bool = has_consistent_family_accounting(
+                let rhs_fam_ok: bool8 = has_consistent_family_accounting(
                     rhs.inventoried_families_mask,
                     rhs.accounted_families_mask,
                     rhs.inventoried_families_total,
@@ -1069,7 +1069,7 @@ public machine report_merge_same_boundary(
         let m_unsupported: CheckedU64 = checked_add_u64(lhs.denominators.unsupported_cases, rhs.denominators.unsupported_cases);
         let m_unresolved: CheckedU64 = checked_add_u64(lhs.denominators.unresolved_cases, rhs.denominators.unresolved_cases);
         let m_inapplicable: CheckedU64 = checked_add_u64(lhs.denominators.inapplicable_cases, rhs.denominators.inapplicable_cases);
-        let all_ok: bool = m_facts_in.ok && m_preserved.ok && m_translated.ok && m_invalidated.ok && m_discharged.ok && m_retained.ok && m_unexplained.ok
+        let all_ok: bool8 = m_facts_in.ok && m_preserved.ok && m_translated.ok && m_invalidated.ok && m_discharged.ok && m_retained.ok && m_unexplained.ok
             && m_rediscovery.ok && m_reused.ok && m_silent.ok && m_supported.ok && m_unsupported.ok && m_unresolved.ok && m_inapplicable.ok;
         match all_ok {
             false -> ReportMergeResult {
@@ -1247,7 +1247,7 @@ public machine family_from_canonical_name(
 machine append_bytes(
     out_buf: @mutable [u8],
     cursor: @mutable u64,
-    ok_flag: @mutable bool,
+    ok_flag: @mutable bool8,
     src: @[u8]
 ) {
     match $ok_flag && $cursor <= out_buf.length && src.length <= out_buf.length - $cursor {
@@ -1279,7 +1279,7 @@ machine append_bytes(
 machine append_u64_decimal(
     out_buf: @mutable [u8],
     cursor: @mutable u64,
-    ok_flag: @mutable bool,
+    ok_flag: @mutable bool8,
     value: u64
 ) {
     mutable digits: [u8; 20] = [
@@ -1336,7 +1336,7 @@ machine append_u64_decimal(
     machine emit_reversed(
         dst: @mutable [u8],
         pos: @mutable u64,
-        ok: @mutable bool,
+        ok: @mutable bool8,
         digits_buf: @[u8],
         remaining: u64
     )
@@ -1356,7 +1356,7 @@ machine append_u64_decimal(
 machine append_compiler_name(
     out_buf: @mutable [u8],
     cursor: @mutable u64,
-    ok_flag: @mutable bool,
+    ok_flag: @mutable bool8,
     compiler: u8
 ) {
     match compiler {
@@ -1371,7 +1371,7 @@ machine append_compiler_name(
 machine append_stage_name(
     out_buf: @mutable [u8],
     cursor: @mutable u64,
-    ok_flag: @mutable bool,
+    ok_flag: @mutable bool8,
     stage: u8
 ) {
     match stage {
@@ -1393,7 +1393,7 @@ machine append_stage_name(
 machine append_kv_u64(
     out_buf: @mutable [u8],
     cursor: @mutable u64,
-    ok_flag: @mutable bool,
+    ok_flag: @mutable bool8,
     prefix: @[u8],
     value: u64
 ) {
@@ -1406,7 +1406,7 @@ public machine render_canonical_report_line(
     out_buf: @mutable [u8]
 ) -> ReportRenderResult {
     mutable cursor: u64 = 0u64;
-    mutable ok_flag: bool = true;
+    mutable ok_flag: bool8 = true;
     append_bytes(out_buf, @mutable cursor, @mutable ok_flag, "fact_accounting_v1 compiler=");
     append_compiler_name(out_buf, @mutable cursor, @mutable ok_flag, report.compiler_implementation);
     append_bytes(out_buf, @mutable cursor, @mutable ok_flag, " from_stage=");
@@ -1446,13 +1446,13 @@ public machine render_canonical_report_line(
 
 machine is_ascii_whitespace_not_space(
     byte_value: u8
-) -> bool {
+) -> bool8 {
     byte_value == 9u8 || byte_value == 10u8 || byte_value == 12u8 || byte_value == 13u8
 }
 
 machine line_has_bad_whitespace(
     line: @[u8]
-) -> bool {
+) -> bool8 {
     match line.length == 0u64 {
         true -> false,
         _ ->
@@ -1465,8 +1465,8 @@ machine line_has_bad_whitespace(
     machine scan_ws(
         bytes: @[u8],
         byte_index: u64,
-        prev_space: bool
-    ) -> bool
+        prev_space: bool8
+    ) -> bool8
         requires byte_index <= bytes.length
         terminates by bytes.length - byte_index {
         transition byte_index < bytes.length {
@@ -1888,7 +1888,7 @@ public machine parse_canonical_report_line(
                 parse_u64_field(bytes, tokens[8u64], "inventoried_families_accounted", @mutable report.inventoried_families_accounted, @mutable err_kind);
                 match err_kind == PARSE_OK {
                     true -> {
-                        let mask_bad: bool = (report.inventoried_families_mask & (~FACT_FAMILY_ALL_MASK)) != 0u16 || (report.accounted_families_mask & (~FACT_FAMILY_ALL_MASK)) != 0u16
+                        let mask_bad: bool8 = (report.inventoried_families_mask & (~FACT_FAMILY_ALL_MASK)) != 0u16 || (report.accounted_families_mask & (~FACT_FAMILY_ALL_MASK)) != 0u16
                             || (report.accounted_families_mask & (~report.inventoried_families_mask)) != 0u16 || report.inventoried_families_total != count_ones_u16(report.inventoried_families_mask)
                             || report.inventoried_families_accounted != count_ones_u16(report.accounted_families_mask);
                         match mask_bad {
@@ -1955,14 +1955,14 @@ public machine parse_canonical_report_line(
     machine all_token_bounds_valid(
         tokens: @[TokenBounds],
         line_length: u64
-    ) -> bool {
+    ) -> bool8 {
         check_loop(tokens, line_length, 0u64)
 
         machine check_loop(
             toks: @[TokenBounds],
             limit: u64,
             token_index: u64
-        ) -> bool
+        ) -> bool8
             requires token_index <= toks.length
             terminates by toks.length - token_index {
             transition token_index < toks.length {
@@ -1984,7 +1984,7 @@ public machine parse_canonical_report_line(
 machine push_error(
     errors_out: @mutable [FactTransportValidationError],
     error_count: @mutable u64,
-    overflowed: @mutable bool,
+    overflowed: @mutable bool8,
     error_entry: FactTransportValidationError
 ) {
     match $error_count < errors_out.length {
@@ -2022,7 +2022,7 @@ machine slice_contains_subject(
     start: u64,
     end: u64,
     target: FactSubjectIdentity
-) -> bool
+) -> bool8
     requires start <= end && end <= subject_members.length {
     scan_loop(subject_members, start, end, target)
 
@@ -2031,7 +2031,7 @@ machine slice_contains_subject(
         member_index: u64,
         limit: u64,
         needle: FactSubjectIdentity
-    ) -> bool
+    ) -> bool8
         requires member_index <= limit && limit <= members.length
         terminates by limit - member_index {
         transition member_index < limit {
@@ -2051,7 +2051,7 @@ machine members_subset_of(
     req_end: u64,
     cand_start: u64,
     cand_end: u64
-) -> bool
+) -> bool8
     requires req_start <= req_end && req_end <= subject_members.length && cand_start <= cand_end && cand_end <= subject_members.length {
     check_loop(subject_members, req_start, req_end, cand_start, cand_end)
 
@@ -2061,7 +2061,7 @@ machine members_subset_of(
         req_limit: u64,
         cand_lo: u64,
         cand_hi: u64
-    ) -> bool
+    ) -> bool8
         requires req_index <= req_limit && req_limit <= members.length && cand_lo <= cand_hi && cand_hi <= members.length
         terminates by req_limit - req_index {
         transition req_index < req_limit {
@@ -2079,7 +2079,7 @@ machine subject_covers_multi_set(
     subject_members: @[FactSubjectIdentity],
     candidate_subject: FactSubjectIdentity,
     required_set: MultiSubjectSet
-) -> bool {
+) -> bool8 {
     let req_range: CheckedSpanRange = multi_subject_range_checked(required_set, subject_members.length);
     match req_range.ok && candidate_subject.kind == SUBJECT_MULTI_SUBJECT {
         false -> false,
@@ -2104,7 +2104,7 @@ machine many_to_one_preserves_leaves(
     subject_members: @[FactSubjectIdentity],
     prior_subject: FactSubjectIdentity,
     merged_subject: FactSubjectIdentity
-) -> bool {
+) -> bool8 {
     match merged_subject.kind == SUBJECT_MULTI_SUBJECT {
         false -> false,
         true -> {
@@ -2137,7 +2137,7 @@ machine subject_covers_subject(
     subject_members: @[FactSubjectIdentity],
     container_subject: FactSubjectIdentity,
     required_subject: FactSubjectIdentity
-) -> bool {
+) -> bool8 {
     match subject_eq(container_subject, required_subject) {
         true -> true,
         _ ->
@@ -2176,7 +2176,7 @@ machine consumer_subject_matches(
     subject_members: @[FactSubjectIdentity],
     active_subject: FactSubjectIdentity,
     observed_subject: FactSubjectIdentity
-) -> bool {
+) -> bool8 {
     match subject_eq(active_subject, observed_subject) {
         true -> true,
         _ ->
@@ -2199,7 +2199,7 @@ machine consumer_subject_matches(
 machine rule_name_is_blank(
     rule_name_bytes: @[u8],
     span: SliceSpan
-) -> bool {
+) -> bool8 {
     let range: CheckedSpanRange = slice_span_range_checked(span, rule_name_bytes.length);
     match range.ok && range.start <= range.end && range.end <= rule_name_bytes.length {
         false -> true,
@@ -2210,7 +2210,7 @@ machine rule_name_is_blank(
         bytes: @[u8],
         byte_index: u64,
         limit: u64
-    ) -> bool
+    ) -> bool8
         requires byte_index <= limit && limit <= bytes.length
         terminates by limit - byte_index {
         transition byte_index < limit {
@@ -2233,7 +2233,7 @@ machine validate_subject_entry(
     boundary: StageBoundary,
     errors_out: @mutable [FactTransportValidationError],
     error_count: @mutable u64,
-    overflowed: @mutable bool
+    overflowed: @mutable bool8
 ) {
     match subject.kind == SUBJECT_MULTI_SUBJECT {
         false ->
@@ -2271,7 +2271,7 @@ machine validate_subject_entry(
         limit: u64,
         errs: @mutable [FactTransportValidationError],
         err_cnt: @mutable u64,
-        ovf: @mutable bool
+        ovf: @mutable bool8
     )
         requires base_start <= member_index && member_index <= limit && limit <= members.length
         terminates by limit - member_index {
@@ -2328,7 +2328,7 @@ public machine analyze_boundary_ledger(
     errors_out: @mutable [FactTransportValidationError]
 ) -> LedgerValidationResult {
     mutable error_count: u64 = 0u64;
-    mutable overflowed: bool = false;
+    mutable overflowed: bool8 = false;
     match stage_boundary_violates_firewall_a(boundary) {
         true -> push_error(errors_out, @mutable error_count, @mutable overflowed, make_error(ERR_FIREWALL_A_VIOLATION, 0u32, 0u32, 0u64, 0u64, boundary)),
         _ -> {}
@@ -2453,7 +2453,7 @@ public machine analyze_boundary_ledger(
         unexp_mask: @mutable u16,
         errs: @mutable [FactTransportValidationError],
         err_cnt: @mutable u64,
-        ovf: @mutable bool
+        ovf: @mutable bool8
     )
         requires fact_index <= all_facts.length
         terminates by all_facts.length - fact_index {
@@ -2525,7 +2525,7 @@ public machine analyze_boundary_ledger(
         unexp_mask: @mutable u16,
         errs: @mutable [FactTransportValidationError],
         err_cnt: @mutable u64,
-        ovf: @mutable bool
+        ovf: @mutable bool8
     ) {
         match fact.fact_id != expected_fact_id {
             true -> push_error(errs, err_cnt, ovf, make_error(ERR_MISALIGNED_FACT_ID, fact.fact_id, expected_fact_id, 0u64, 0u64, ledger_boundary)),
@@ -2586,7 +2586,7 @@ public machine analyze_boundary_ledger(
                 ),
             _ -> {}
         };
-        let is_target_legalization: bool = fact.disposition.kind == DISPOSITION_TRANSLATED && fact.disposition.proof_rule == BASIS_TARGET_LOWERING_LEGALIZATION;
+        let is_target_legalization: bool8 = fact.disposition.kind == DISPOSITION_TRANSLATED && fact.disposition.proof_rule == BASIS_TARGET_LOWERING_LEGALIZATION;
         match evidence_is_target_specific(fact.evidence_kind) && (stage_is_target_independent(fact.origin_stage) || stage_is_target_independent(ledger_boundary.to_stage)) {
             true ->
                 push_error(
@@ -2611,9 +2611,9 @@ public machine analyze_boundary_ledger(
             true -> fact.disposition.new_subject,
             _ -> fact.subject
         };
-        let keeps_subject_alive: bool = fact.disposition.kind == DISPOSITION_PRESERVED || fact.disposition.kind == DISPOSITION_TRANSLATED || fact.disposition.kind == DISPOSITION_RETAINED_AS_PROVENANCE;
+        let keeps_subject_alive: bool8 = fact.disposition.kind == DISPOSITION_PRESERVED || fact.disposition.kind == DISPOSITION_TRANSLATED || fact.disposition.kind == DISPOSITION_RETAINED_AS_PROVENANCE;
         let steps_range: CheckedSpanRange = slice_span_range_checked(fact.transform_history, all_steps.length);
-        mutable checked_fact_subject_merge: bool = false;
+        mutable checked_fact_subject_merge: bool8 = false;
         match !steps_range.ok || steps_range.start > steps_range.end || steps_range.end > all_steps.length {
             true ->
                 push_error(
@@ -2677,7 +2677,7 @@ public machine analyze_boundary_ledger(
         all_members: @[FactSubjectIdentity],
         all_steps: @[FactTransformStep],
         steps_range: CheckedSpanRange,
-        checked_fact_subject_merge: bool,
+        checked_fact_subject_merge: bool8,
         cnt_preserved: @mutable u64,
         cnt_translated: @mutable u64,
         cnt_invalidated: @mutable u64,
@@ -2689,7 +2689,7 @@ public machine analyze_boundary_ledger(
         unexp_mask: @mutable u16,
         errs: @mutable [FactTransportValidationError],
         err_cnt: @mutable u64,
-        ovf: @mutable bool
+        ovf: @mutable bool8
     ) {
         let family_bit: u16 = fact_family_bit_mask(fact.fact_family);
         match fact.disposition.kind {
@@ -2701,7 +2701,7 @@ public machine analyze_boundary_ledger(
                 $cnt_translated = saturating_add_u64($cnt_translated, 1u64);
                 $clean_mask = $clean_mask | family_bit;
                 validate_subject_entry(all_members, fact.fact_id, fact.disposition.new_subject, ledger_boundary, errs, err_cnt, ovf);
-                let has_steps: bool = steps_range.ok && steps_range.start < steps_range.end && steps_range.end <= all_steps.length;
+                let has_steps: bool8 = steps_range.ok && steps_range.start < steps_range.end && steps_range.end <= all_steps.length;
                 match fact.disposition.proof_rule == BASIS_TARGET_LOWERING_LEGALIZATION && stage_is_target_independent(ledger_boundary.to_stage)
                         && !has_steps {
                     true ->
@@ -2838,7 +2838,7 @@ public machine analyze_boundary_ledger(
         ledger_boundary: StageBoundary,
         fact: TrackedSemanticFact,
         active_subject: FactSubjectIdentity,
-        keeps_subject_alive: bool,
+        keeps_subject_alive: bool8,
         all_members: @[FactSubjectIdentity],
         all_steps: @[FactTransformStep],
         all_rule_bytes: @[u8],
@@ -2846,11 +2846,11 @@ public machine analyze_boundary_ledger(
         base_start: u64,
         step_cursor: u64,
         limit: u64,
-        checked_merge: @mutable bool,
+        checked_merge: @mutable bool8,
         cnt_silent: @mutable u64,
         errs: @mutable [FactTransportValidationError],
         err_cnt: @mutable u64,
-        ovf: @mutable bool
+        ovf: @mutable bool8
     )
         requires base_start <= step_cursor && step_cursor <= limit && limit <= all_steps.length
         terminates by limit - step_cursor {
@@ -2901,7 +2901,7 @@ public machine analyze_boundary_ledger(
         ledger_boundary: StageBoundary,
         fact: TrackedSemanticFact,
         active_subject: FactSubjectIdentity,
-        keeps_subject_alive: bool,
+        keeps_subject_alive: bool8,
         all_members: @[FactSubjectIdentity],
         all_steps: @[FactTransformStep],
         all_rule_bytes: @[u8],
@@ -2909,15 +2909,15 @@ public machine analyze_boundary_ledger(
         step_cursor: u64,
         step_index: u32,
         limit: u64,
-        checked_merge: @mutable bool,
+        checked_merge: @mutable bool8,
         cnt_silent: @mutable u64,
         errs: @mutable [FactTransportValidationError],
         err_cnt: @mutable u64,
-        ovf: @mutable bool
+        ovf: @mutable bool8
     )
         requires step_cursor < limit && limit <= all_steps.length {
         let step: FactTransformStep = all_steps[step_cursor];
-        let is_final_step: bool = step_cursor + 1u64 == limit;
+        let is_final_step: bool8 = step_cursor + 1u64 == limit;
         match stage_boundary_violates_firewall_a(step.boundary) {
             true -> push_error(errs, err_cnt, ovf, make_error(ERR_FIREWALL_A_VIOLATION, fact.fact_id, step_index, 0u64, 0u64, step.boundary)),
             _ -> {}
@@ -3021,18 +3021,18 @@ public machine analyze_boundary_ledger(
         fact: TrackedSemanticFact,
         step: FactTransformStep,
         active_subject: FactSubjectIdentity,
-        keeps_subject_alive: bool,
-        is_final_step: bool,
+        keeps_subject_alive: bool8,
+        is_final_step: bool8,
         all_members: @[FactSubjectIdentity],
         all_steps: @[FactTransformStep],
         step_cursor: u64,
         step_index: u32,
         limit: u64,
-        checked_merge: @mutable bool,
+        checked_merge: @mutable bool8,
         cnt_silent: @mutable u64,
         errs: @mutable [FactTransportValidationError],
         err_cnt: @mutable u64,
-        ovf: @mutable bool
+        ovf: @mutable bool8
     )
         requires step_cursor < limit && limit <= all_steps.length {
         match step_cursor + 1u64 < limit {
@@ -3070,7 +3070,7 @@ public machine analyze_boundary_ledger(
                 };
                 match !evidence_eq(step.prior_evidence, next_step.prior_evidence) {
                     true -> {
-                        let allowed_step_leg: bool = step.translation_basis == BASIS_TARGET_LOWERING_LEGALIZATION && evidence_is_target_independent(step.prior_evidence)
+                        let allowed_step_leg: bool8 = step.translation_basis == BASIS_TARGET_LOWERING_LEGALIZATION && evidence_is_target_independent(step.prior_evidence)
                             && evidence_is_target_specific(next_step.prior_evidence) && evidence_has_valid_witness(next_step.prior_evidence) && !stage_is_target_independent(step.boundary.to_stage)
                             && !stage_is_target_independent(ledger_boundary.to_stage) && fact.disposition.kind != DISPOSITION_PRESERVED;
                         match !allowed_step_leg {
@@ -3099,7 +3099,7 @@ public machine analyze_boundary_ledger(
             _ ->
                 match !evidence_eq(step.prior_evidence, fact.evidence_kind) {
                     true -> {
-                        let allowed_final_leg: bool = step.translation_basis == BASIS_TARGET_LOWERING_LEGALIZATION && evidence_is_target_independent(step.prior_evidence)
+                        let allowed_final_leg: bool8 = step.translation_basis == BASIS_TARGET_LOWERING_LEGALIZATION && evidence_is_target_independent(step.prior_evidence)
                             && evidence_is_target_specific(fact.evidence_kind) && evidence_has_valid_witness(fact.evidence_kind) && !stage_is_target_independent(step.boundary.to_stage)
                             && !stage_is_target_independent(ledger_boundary.to_stage) && fact.disposition.kind == DISPOSITION_TRANSLATED && fact.disposition.proof_rule == BASIS_TARGET_LOWERING_LEGALIZATION;
                         match !allowed_final_leg {
@@ -3127,7 +3127,7 @@ public machine analyze_boundary_ledger(
         };
         match keeps_subject_alive {
             true -> {
-                let step_loses_subjects: bool = match step.translation_basis == BASIS_MANY_TO_ONE_CARRIER_MERGE {
+                let step_loses_subjects: bool8 = match step.translation_basis == BASIS_MANY_TO_ONE_CARRIER_MERGE {
                     true -> {
                         match is_final_step && subject_eq(step.prior_subject, fact.subject) {
                             true -> {
@@ -3205,7 +3205,7 @@ public machine analyze_boundary_ledger(
         cnt_silent: @mutable u64,
         errs: @mutable [FactTransportValidationError],
         err_cnt: @mutable u64,
-        ovf: @mutable bool
+        ovf: @mutable bool8
     )
         requires use_index <= all_uses.length
         terminates by all_uses.length - use_index {
@@ -3239,7 +3239,7 @@ public machine analyze_boundary_ledger(
         cnt_silent: @mutable u64,
         errs: @mutable [FactTransportValidationError],
         err_cnt: @mutable u64,
-        ovf: @mutable bool
+        ovf: @mutable bool8
     ) {
         let fact_idx: u64 = consumer_use.fact_id as u64;
         match fact_idx >= all_facts.length {

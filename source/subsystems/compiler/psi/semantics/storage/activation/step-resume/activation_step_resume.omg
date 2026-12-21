@@ -40,7 +40,7 @@ public const STATUS_ERR_BAD_OWNER: u64 = 6u64;
 
 public data CrashRouteRow [copy] {
     cause: u64;
-    has_truth_guard: bool;
+    has_truth_guard: bool8;
 }
 
 public data BackingInputRow [copy] {
@@ -61,10 +61,10 @@ public data CaseRow [copy] {
 public data FieldRow [copy] {
     id: u64;
     tag: u64;
-    is_erased: bool;
-    has_storage: bool;
+    is_erased: bool8;
+    has_storage: bool8;
     structural_type: u64;
-    is_structural: bool;
+    is_structural: bool8;
 }
 
 public data StepShapeResult [copy] {
@@ -74,7 +74,7 @@ public data StepShapeResult [copy] {
     retained_field: u64;
     parked_case: u64;
     owner_field: u64;
-    has_rejected: bool;
+    has_rejected: bool8;
     rejected_case: u64;
     rejected_owner_field: u64;
 }
@@ -97,7 +97,7 @@ machine slice_contains_u64_loop(
     haystack: @[u64],
     needle: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= haystack.length
     terminates by haystack.length - idx {
     match idx < haystack.length {
@@ -115,7 +115,7 @@ machine services_covered_loop(
     boundary_fixed: @[u64],
     boundary_ceiling: @[u64],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= worker_ceiling.length
     terminates by worker_ceiling.length - idx {
     match idx < worker_ceiling.length {
@@ -134,7 +134,7 @@ machine sync_entries_covered_loop(
     worker_entries: @[u64],
     boundary_entries: @[u64],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= worker_entries.length
     terminates by worker_entries.length - idx {
     match idx < worker_entries.length {
@@ -151,7 +151,7 @@ machine boundary_covers_cause_loop(
     boundary_routes: @[CrashRouteRow],
     cause: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= boundary_routes.length
     terminates by boundary_routes.length - idx {
     match idx < boundary_routes.length {
@@ -170,7 +170,7 @@ machine crash_routes_covered_loop(
     worker_routes: @[CrashRouteRow],
     boundary_routes: @[CrashRouteRow],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= worker_routes.length
     terminates by worker_routes.length - idx {
     match idx < worker_routes.length {
@@ -191,7 +191,7 @@ public machine effects_covered(
     boundary_sync_entries: @[u64],
     worker_crash_routes: @[CrashRouteRow],
     boundary_crash_routes: @[CrashRouteRow]
-) -> bool {
+) -> bool8 {
     services_covered_loop(worker_service_ceiling, boundary_fixed_reach, boundary_service_ceiling, 0u64) && sync_entries_covered_loop(
         worker_sync_entries,
         boundary_sync_entries,
@@ -201,8 +201,8 @@ public machine effects_covered(
 
 public machine execution_backing_carrier(
     backing: BackingInputRow
-) -> bool {
-    let shape_ok: bool = backing.shape == SHAPE_BORROWED_BYTE_VIEW || backing.shape == SHAPE_ELEMENT_VIEW_U8;
+) -> bool8 {
+    let shape_ok: bool8 = backing.shape == SHAPE_BORROWED_BYTE_VIEW || backing.shape == SHAPE_ELEMENT_VIEW_U8;
     match shape_ok {
         false -> false,
         true ->
@@ -216,11 +216,11 @@ public machine execution_backing_carrier(
 machine scan_step_cases_loop(
     cases: @[CaseRow],
     idx: u64,
-    has_ret: bool,
+    has_ret: bool8,
     ret_idx: u64,
-    has_park: bool,
+    has_park: bool8,
     park_idx: u64,
-    has_rej: bool,
+    has_rej: bool8,
     rej_idx: u64,
     out_indices: @mutable [u64]
 ) -> u64
@@ -285,14 +285,14 @@ machine empty_step_res(
 }
 
 public machine check_step_result_shape(
-    is_split: bool,
-    header_ok: bool,
+    is_split: bool8,
+    header_ok: bool8,
     cases: @[CaseRow],
     fields: @[FieldRow],
     expected_ready_owner: u64,
     expected_retained_type: u64,
-    value_matches: bool,
-    parked_owner_linear_valid: bool
+    value_matches: bool8,
+    parked_owner_linear_valid: bool8
 ) -> StepShapeResult {
     let expected_case_count: u64 = match is_split {
         true -> 3u64,
@@ -312,7 +312,7 @@ public machine check_step_result_shape(
                 true -> {
                     let ret_c: CaseRow = cases[indices[0u64]];
                     let park_c: CaseRow = cases[indices[1u64]];
-                    let rej_ok_len: bool = match is_split {
+                    let rej_ok_len: bool8 = match is_split {
                         false -> true,
                         true -> indices[2u64] < cases.length && cases[indices[2u64]].field_len == 1u64
                     };
@@ -324,8 +324,8 @@ public machine check_step_result_shape(
                                 true -> {
                                     let rf0: FieldRow = fields[ret_c.field_start];
                                     let rf1: FieldRow = fields[ret_c.field_start +% 1u64];
-                                    let val_is_0: bool = rf0.tag == STEP_FIELD_VALUE && !rf0.has_storage && rf1.tag == STEP_FIELD_RETAINED && !rf1.has_storage;
-                                    let val_is_1: bool = rf1.tag == STEP_FIELD_VALUE && !rf1.has_storage && rf0.tag == STEP_FIELD_RETAINED && !rf0.has_storage;
+                                    let val_is_0: bool8 = rf0.tag == STEP_FIELD_VALUE && !rf0.has_storage && rf1.tag == STEP_FIELD_RETAINED && !rf1.has_storage;
+                                    let val_is_1: bool8 = rf1.tag == STEP_FIELD_VALUE && !rf1.has_storage && rf0.tag == STEP_FIELD_RETAINED && !rf0.has_storage;
                                     let pf: FieldRow = fields[park_c.field_start];
                                     match (val_is_0 || val_is_1) && pf.tag == STEP_FIELD_OWNER && !pf.has_storage {
                                         false -> empty_step_res(STATUS_ERR_MISSING_FIELD),
@@ -406,11 +406,11 @@ machine scan_mismatch_fields_loop(
     start: u64,
     len: u64,
     off: u64,
-    has_owner: bool,
+    has_owner: bool8,
     owner_idx: u64,
-    has_permit: bool,
+    has_permit: bool8,
     permit_idx: u64,
-    has_value: bool,
+    has_value: bool8,
     value_idx: u64,
     out_indices: @mutable [u64]
 ) -> u64
@@ -518,21 +518,21 @@ machine empty_resume_res(
 }
 
 public machine check_resume_result_shape(
-    header_ok: bool,
+    header_ok: bool8,
     cases: @[CaseRow],
     fields: @[FieldRow],
     expected_ready_owner: u64,
     expected_suspended_owner: u64,
     expected_publication: u64,
-    reply_input_matches: bool
+    reply_input_matches: bool8
 ) -> ResumeShapeResult {
     match header_ok && cases.length == 2u64 {
         false -> empty_resume_res(STATUS_ERR_FOREIGN_RESULT),
         true -> {
             let c0: CaseRow = cases[0u64];
             let c1: CaseRow = cases[1u64];
-            let ready_is_0: bool = c0.tag == RESUME_CASE_READY && c1.tag == RESUME_CASE_MISMATCH;
-            let ready_is_1: bool = c1.tag == RESUME_CASE_READY && c0.tag == RESUME_CASE_MISMATCH;
+            let ready_is_0: bool8 = c0.tag == RESUME_CASE_READY && c1.tag == RESUME_CASE_MISMATCH;
+            let ready_is_1: bool8 = c1.tag == RESUME_CASE_READY && c0.tag == RESUME_CASE_MISMATCH;
             match ready_is_0 || ready_is_1 {
                 false -> empty_resume_res(STATUS_ERR_MISSING_CASE),
                 true -> {
@@ -572,7 +572,7 @@ public machine check_resume_result_shape(
                                             let mf_owner: FieldRow = fields[midx[0u64]];
                                             let mf_permit: FieldRow = fields[midx[1u64]];
                                             let mf_value: FieldRow = fields[midx[2u64]];
-                                            let carriers_ok: bool = !rf.is_erased && !mf_owner.is_erased && !mf_permit.is_erased && rf.is_structural
+                                            let carriers_ok: bool8 = !rf.is_erased && !mf_owner.is_erased && !mf_permit.is_erased && rf.is_structural
                                                 && rf.structural_type == expected_ready_owner && mf_owner.is_structural && mf_owner.structural_type == expected_suspended_owner
                                                 && mf_permit.is_structural && mf_permit.structural_type == expected_publication && reply_input_matches;
                                             match carriers_ok {

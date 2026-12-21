@@ -40,24 +40,24 @@ public data ViewConversion [copy] {
 }
 
 public data ReferenceCaptureFlowDecision [copy] {
-    captures_storage: bool;
-    records_storage_derivation: bool;
-    sets_view_reborrow: bool;
+    captures_storage: bool8;
+    records_storage_derivation: bool8;
+    sets_view_reborrow: bool8;
     view_reborrow_access: u8;
-    forgets_address: bool;
+    forgets_address: bool8;
     conversion: ViewConversion;
 }
 
 public data StructuralArrayConstructorDecision [copy] {
-    valid: bool;
-    uses_stored_origination: bool;
+    valid: bool8;
+    uses_stored_origination: bool8;
 }
 
 // Borrowing a carrier slot creates a child resource rather than another
 // spelling of the parent's permission (1:1 port of lines 563-573 in `operations.rs`).
 public machine operation_copies_authority_derivations(
     operation_kind: u8
-) -> bool
+) -> bool8
     reaches none {
     operation_kind != FLOW_OPERATION_ESTABLISH_REFERENCE && operation_kind != FLOW_OPERATION_BORROW_AT && operation_kind != FLOW_OPERATION_UPGRADE_MUTABILITY
         && operation_kind != FLOW_OPERATION_ESTABLISH_ACCESS_REFERENCE && operation_kind != FLOW_OPERATION_ESTABLISH_ELEMENT_VIEW && operation_kind != FLOW_OPERATION_ESTABLISH_MUTABLE_ELEMENT_VIEW
@@ -69,11 +69,11 @@ public machine operation_copies_authority_derivations(
 public machine originates_erased_lifetime_retainer(
     operation_kind: u8,
     slot_kind: u32,
-    has_erased_lifetimes: bool,
-    is_borrowed_descriptor: bool
-) -> bool
+    has_erased_lifetimes: bool8,
+    is_borrowed_descriptor: bool8
+) -> bool8
     reaches none {
-    let is_local_constructor: bool = operation_kind == FLOW_OPERATION_ESTABLISH_RECORD || operation_kind == FLOW_OPERATION_ESTABLISH_SCALAR_CASE
+    let is_local_constructor: bool8 = operation_kind == FLOW_OPERATION_ESTABLISH_RECORD || operation_kind == FLOW_OPERATION_ESTABLISH_SCALAR_CASE
         || operation_kind == FLOW_OPERATION_ESTABLISH_STRUCTURAL_CASE;
     is_local_constructor && slot_kind == |flow_core|::SLOT_KIND_BORROWED_STORAGE && has_erased_lifetimes && !is_borrowed_descriptor
 }
@@ -89,8 +89,8 @@ machine no_conversion(
 public machine compose_view_conversion(
     prefix: ViewConversion,
     suffix: ViewConversion,
-    same_descriptor: bool,
-    suffix_preserves_elements: bool
+    same_descriptor: bool8,
+    suffix_preserves_elements: bool8
 ) -> ViewConversion
     reaches none {
     match {
@@ -109,13 +109,13 @@ public machine compose_view_conversion(
 // Classify storage capture, view reborrow, and coordinate preservation for
 // `adapt_reference_capture` (1:1 port of lines 743-805 in `operations.rs`).
 public machine classify_reference_capture_storage(
-    is_element_view: bool,
-    is_mutable_view: bool,
+    is_element_view: bool8,
+    is_mutable_view: bool8,
     collection_storage_kind: u8,
-    is_borrowed_view_source: bool,
-    captured_backing_is_storage_address: bool,
-    preserves_coordinates: bool,
-    whole_representation: bool,
+    is_borrowed_view_source: bool8,
+    captured_backing_is_storage_address: bool8,
+    preserves_coordinates: bool8,
+    whole_representation: bool8,
     source_view_element: u64,
     target_element: u64
 ) -> ReferenceCaptureFlowDecision
@@ -135,8 +135,8 @@ public machine classify_reference_capture_storage(
                 true -> |storage_writes|::ACCESS_MUTABLE_BORROW,
                 _ -> |storage_writes|::ACCESS_SHARED_BORROW
             };
-            let is_reborrow: bool = collection_storage_kind == COLLECTION_STORAGE_BORROWED && is_borrowed_view_source;
-            let captures_storage: bool = collection_storage_kind == COLLECTION_STORAGE_INLINE || (collection_storage_kind == COLLECTION_STORAGE_BORROWED
+            let is_reborrow: bool8 = collection_storage_kind == COLLECTION_STORAGE_BORROWED && is_borrowed_view_source;
+            let captures_storage: bool8 = collection_storage_kind == COLLECTION_STORAGE_INLINE || (collection_storage_kind == COLLECTION_STORAGE_BORROWED
                 && !is_borrowed_view_source);
             ReferenceCaptureFlowDecision {
                 captures_storage: captures_storage,

@@ -12,7 +12,7 @@ use {cli_options}/test_selection.omg as filters;
 
 public data Arguments {
     index: u64;
-    verbose: bool;
+    verbose: bool8;
 }
 
 public machine next_value(
@@ -56,7 +56,7 @@ public machine option_value(
     args: @mutable Arguments,
     scratch: @mutable [u8],
     kind: ValueKind,
-    present: bool
+    present: bool8
 ) -> OptionValue
     reaches |process|::ProcessArguments {
     transition present {
@@ -91,7 +91,7 @@ public machine option_value(
 public machine next_argument(
     args: @mutable Arguments,
     output: @mutable [u8],
-    literal: bool
+    literal: bool8
 ) -> |argv|::ArgumentRead
     reaches |process|::ProcessArguments
     terminates? {
@@ -195,7 +195,7 @@ public machine copy_bytes_loop(
 machine validate_guest_arguments_loop(
     args: @mutable Arguments,
     scratch: @mutable [u8]
-) -> bool
+) -> bool8
     reaches |process|::ProcessArguments
     terminates? {
     transition next_value(args, scratch) {
@@ -236,7 +236,7 @@ public machine take_section(
     args: @mutable Arguments,
     scratch: @mutable [u8],
     retained: @mutable |capture|::BuildArguments,
-    run: bool
+    run: bool8
 ) -> SectionRead
     reaches |process|::ProcessArguments
     terminates? {

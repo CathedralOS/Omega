@@ -36,7 +36,7 @@ public data QueryDependencyRow [copy] {
     alias_len: u64;
     root_package: u64;
     root_role: u8;
-    has_immutable_resolution: bool;
+    has_immutable_resolution: bool8;
 }
 
 // One package source custody record inside a graph (either original, named,
@@ -48,23 +48,23 @@ public data GraphPackageCustodyRow [copy] {
     package_id: u64;
     root_dir_id: u64;
     content_digest: u64;
-    has_resolution: bool;
+    has_resolution: bool8;
     resolution_commit: u64;
     resolution_tree: u64;
 }
 
 public data MountedLookup [copy] {
-    found: bool;
+    found: bool8;
     index: u64;
     root_package: u64;
 }
 
 public data FrontierEntryCheck [copy] {
-    is_under_default_root: bool;
-    is_in_query_graph: bool;
-    is_under_core_root: bool;
-    is_installed_source: bool;
-    is_foreign_dep_build_file: bool;
+    is_under_default_root: bool8;
+    is_in_query_graph: bool8;
+    is_under_core_root: bool8;
+    is_installed_source: bool8;
+    is_foreign_dep_build_file: bool8;
 }
 
 machine bytes_equal(
@@ -73,7 +73,7 @@ machine bytes_equal(
     a_len: u64,
     b_start: u64,
     b_len: u64
-) -> bool {
+) -> bool8 {
     transition a_len != b_len {
         true -> false,
         _ -> {
@@ -83,20 +83,20 @@ machine bytes_equal(
             }
         }
     }
+
     machine walk(
         pool: @[u8],
         a_start: u64,
         b_start: u64,
         len: u64,
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires idx <= len
         requires a_start <= pool.length
         requires len <= pool.length - a_start
         requires b_start <= pool.length
         requires len <= pool.length - b_start
-        terminates by len - idx
-    {
+        terminates by len - idx {
         transition idx == len {
             true -> true,
             _ -> {
@@ -115,10 +115,10 @@ machine has_duplicate_alias_before(
     pos: u64,
     alias_start: u64,
     alias_len: u64
-) -> bool
-    requires pos <= deps.length
-{
+) -> bool8
+    requires pos <= deps.length {
     walk(pool, deps, pos, alias_start, alias_len, 0u64)
+
     machine walk(
         pool: @[u8],
         deps: @[QueryDependencyRow],
@@ -126,11 +126,10 @@ machine has_duplicate_alias_before(
         alias_start: u64,
         alias_len: u64,
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires idx <= pos
         requires pos <= deps.length
-        terminates by pos - idx
-    {
+        terminates by pos - idx {
         transition idx == pos {
             true -> false,
             _ -> {
@@ -151,8 +150,9 @@ machine original_target_matches(
     alias_start: u64,
     alias_len: u64,
     expected_package: u64
-) -> bool {
+) -> bool8 {
     walk(pool, grants, purpose, alias_start, alias_len, expected_package, 0u64, false)
+
     machine walk(
         pool: @[u8],
         grants: @[OriginalAliasGrant],
@@ -161,11 +161,10 @@ machine original_target_matches(
         alias_len: u64,
         expected_package: u64,
         idx: u64,
-        matched: bool
-    ) -> bool
+        matched: bool8
+    ) -> bool8
         requires idx <= grants.length
-        terminates by grants.length - idx
-    {
+        terminates by grants.length - idx {
         transition idx == grants.length {
             true -> matched,
             _ -> {
@@ -188,7 +187,7 @@ machine original_target_matches(
 // and `ProductQueryInputs::with_prepared_build_dependencies`.
 public machine validate_query_dependencies(
     pool: @[u8],
-    has_original: bool,
+    has_original: bool8,
     original_grants: @[OriginalAliasGrant],
     purpose: u8,
     deps: @[QueryDependencyRow]
@@ -197,24 +196,24 @@ public machine validate_query_dependencies(
         true -> QUERY_ERR_ADMITTED_ALIAS_MISMATCH,
         _ -> walk(pool, has_original, original_grants, purpose, deps, 0u64)
     }
+
     machine walk(
         pool: @[u8],
-        has_original: bool,
+        has_original: bool8,
         original_grants: @[OriginalAliasGrant],
         purpose: u8,
         deps: @[QueryDependencyRow],
         idx: u64
     ) -> u8
         requires idx <= deps.length
-        terminates by deps.length - idx
-    {
+        terminates by deps.length - idx {
         transition idx == deps.length {
             true -> QUERY_OK,
             _ -> {
                 let dep: QueryDependencyRow = deps[idx];
                 let a_start: u64 = dep.alias_start;
                 let a_len: u64 = dep.alias_len;
-                let span_ok: bool = a_len > 0u64 && a_start <= pool.length && a_len <= pool.length - a_start;
+                let span_ok: bool8 = a_len > 0u64 && a_start <= pool.length && a_len <= pool.length - a_start;
                 transition !span_ok || has_duplicate_alias_before(pool, deps, idx, a_start, a_len) {
                     true -> QUERY_ERR_ALIAS_EMPTY_OR_DUP,
                     _ -> {
@@ -237,8 +236,8 @@ public machine validate_query_dependencies(
 machine custody_rows_agree(
     a: GraphPackageCustodyRow,
     b: GraphPackageCustodyRow
-) -> bool {
-    let shared: bool = a.package_id == b.package_id || a.root_dir_id == b.root_dir_id;
+) -> bool8 {
+    let shared: bool8 = a.package_id == b.package_id || a.root_dir_id == b.root_dir_id;
     transition !shared {
         true -> true,
         _ -> {
@@ -255,8 +254,7 @@ machine check_row_against_rest(
 ) -> u8
     requires i < rows.length
     requires j <= rows.length
-    terminates by rows.length - j
-{
+    terminates by rows.length - j {
     transition j == rows.length {
         true -> QUERY_OK,
         _ -> {
@@ -277,13 +275,13 @@ public machine check_shared_source_consistency(
     rows: @[GraphPackageCustodyRow]
 ) -> u8 {
     outer(rows, 0u64)
+
     machine outer(
         rows: @[GraphPackageCustodyRow],
         i: u64
     ) -> u8
         requires i <= rows.length
-        terminates by rows.length - i
-    {
+        terminates by rows.length - i {
         transition i == rows.length {
             true -> QUERY_OK,
             _ -> {
@@ -299,14 +297,14 @@ public machine check_shared_source_consistency(
 
 // Mirrors `ProductQueryInputs::with_named_source`.
 public machine validate_named_query_source(
-    has_original: bool,
+    has_original: bool8,
     original_root: u64,
     original_role: u8,
     named_root: u64,
     named_role: u8,
     custody_rows: @[GraphPackageCustodyRow]
 ) -> u8 {
-    let roles_valid: bool = named_role <= ROLE_SHARED_LIBRARY && (!has_original || original_role <= ROLE_SHARED_LIBRARY);
+    let roles_valid: bool8 = named_role <= ROLE_SHARED_LIBRARY && (!has_original || original_role <= ROLE_SHARED_LIBRARY);
     transition !roles_valid || (has_original && (original_root != named_root || original_role != named_role)) {
         true -> QUERY_ERR_NAMED_OWNER_OR_ROLE_MISMATCH,
         _ -> check_shared_source_consistency(custody_rows)
@@ -322,7 +320,7 @@ public machine lookup_mounted_dependency(
     alias_start: u64,
     alias_len: u64
 ) -> MountedLookup {
-    let span_ok: bool = alias_len > 0u64 && alias_start <= pool.length && alias_len <= pool.length - alias_start;
+    let span_ok: bool8 = alias_len > 0u64 && alias_start <= pool.length && alias_len <= pool.length - alias_start;
     transition !span_ok {
         true -> MountedLookup { found: false, index: 0u64, root_package: 0u64 },
         _ -> {
@@ -337,19 +335,19 @@ public machine lookup_mounted_dependency(
             }
         }
     }
+
     machine scan(
         pool: @[u8],
         deps: @[QueryDependencyRow],
         alias_start: u64,
         alias_len: u64,
         idx: u64,
-        matched: bool,
+        matched: bool8,
         matched_index: u64,
         matched_package: u64
     ) -> MountedLookup
         requires idx <= deps.length
-        terminates by deps.length - idx
-    {
+        terminates by deps.length - idx {
         transition idx == deps.length {
             true -> MountedLookup {
                     found: matched,
@@ -386,13 +384,13 @@ public machine validate_resolved_edges(
         },
         _ -> QUERY_ERR_MISSING_IMMUTABLE_RESOLUTION
     }
+
     machine all_resolved(
         deps: @[QueryDependencyRow],
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires idx <= deps.length
-        terminates by deps.length - idx
-    {
+        terminates by deps.length - idx {
         transition idx == deps.length {
             true -> true,
             _ -> {
@@ -409,7 +407,7 @@ public machine validate_resolved_edges(
 public machine validate_query_frontier_entry(
     entry: FrontierEntryCheck
 ) -> u8 {
-    let allowed: bool = entry.is_under_default_root || entry.is_in_query_graph || entry.is_under_core_root || entry.is_installed_source;
+    let allowed: bool8 = entry.is_under_default_root || entry.is_in_query_graph || entry.is_under_core_root || entry.is_installed_source;
     transition !allowed {
         true -> QUERY_ERR_FRONTIER_ESCAPES,
         _ -> {

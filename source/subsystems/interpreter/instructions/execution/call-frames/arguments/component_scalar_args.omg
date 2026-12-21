@@ -14,7 +14,7 @@ public const ADDR_CONFLICT: u64 = 1u64;
 public const ADDR_FULL: u64 = 2u64;
 
 public data BorrowedAddrEntry [copy] {
-    present: bool;
+    present: bool8;
     key_id: u64;
     address: u64;
 }
@@ -27,11 +27,11 @@ public data BorrowedAddrMap [copy] {
 public data AddrInsertOutcome [copy] {
     status: u64;
     map: BorrowedAddrMap;
-    cloned_address: bool;
+    cloned_address: bool8;
 }
 
 machine pick_entry(
-    cond: bool,
+    cond: bool8,
     a: BorrowedAddrEntry,
     b: BorrowedAddrEntry
 ) -> BorrowedAddrEntry {
@@ -68,17 +68,17 @@ public machine empty_addr_map(
 // Shared+Shared or Atomic+Atomic may alias; exclusive mutable/write-only cannot.
 public machine loan_is_writable(
     borrow: u64,
-    is_atomic: bool
-) -> bool {
+    is_atomic: bool8
+) -> bool8 {
     borrow == BORROW_MUTABLE || borrow == BORROW_WRITE_ONLY || is_atomic
 }
 
 public machine loans_may_alias(
     borrow_a: u64,
-    atomic_a: bool,
+    atomic_a: bool8,
     borrow_b: u64,
-    atomic_b: bool
-) -> bool {
+    atomic_b: bool8
+) -> bool8 {
     transition (atomic_a && atomic_b) {
         true -> true,
         false -> {
@@ -165,8 +165,8 @@ machine insert_addr_loop(
 
 public data LeafDestinationLookup [copy] {
     slot: u64;
-    matched: bool;
-    aligned_fast_hit: bool;
+    matched: bool8;
+    aligned_fast_hit: bool8;
 }
 
 machine bsearch_sorted_leaf_key(
@@ -264,14 +264,14 @@ public data ScalarAddressEntry [copy] {
 }
 
 public data ScalarAddressLookup [copy] {
-    found: bool;
+    found: bool8;
     address: u64;
 }
 
 public data ScalarAddressTable [copy] {
     entries: [ScalarAddressEntry; 64];
     entry_count: u64;
-    use_slots: bool;
+    use_slots: bool8;
     slots: [u16; 128];
 }
 
@@ -480,7 +480,7 @@ public machine scalar_address_table_insert(
 public data AddrInsertSliceOutcome [copy] {
     status: u64;
     entry_count: u64;
-    cloned_address: bool;
+    cloned_address: bool8;
 }
 
 machine insert_borrowed_address_slice_loop(
@@ -584,7 +584,7 @@ public machine insert_borrowed_address_slice(
 
 public data ScalarAddressTableState [copy] {
     entry_count: u64;
-    use_slots: bool;
+    use_slots: bool8;
 }
 
 public machine scalar_address_table_state_empty(

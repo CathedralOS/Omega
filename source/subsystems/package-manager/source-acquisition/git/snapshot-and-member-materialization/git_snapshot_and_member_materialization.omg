@@ -38,13 +38,13 @@ public data SnapshotIdentity [copy] {
 public data ExpectedLeaf [copy] {
     path_id: u64;
     kind: u64;
-    executable: bool;
+    executable: bool8;
 }
 
 public data CapturedNode [copy] {
     path_id: u64;
     kind: u64;
-    executable: bool;
+    executable: bool8;
 }
 
 public data ShapeVerifyOutcome [copy] {
@@ -55,7 +55,7 @@ public data ShapeVerifyOutcome [copy] {
 
 public data GitSnapshotPlan [copy] {
     status: u64;
-    released_blobs_before_verify: bool;
+    released_blobs_before_verify: bool8;
 }
 
 // Single-pass borrowed partition + O(1) sorted-cursor fast path + O(log N) binary-search fallback
@@ -72,7 +72,7 @@ public data CursorShapeOutcome [copy] {
 machine expected_dirs_strictly_ascending_slice_loop(
     arr: @[u64],
     idx: u64
-) -> bool
+) -> bool8
     requires idx >= 1u64 && idx <= arr.length
     terminates by arr.length - idx {
     transition (idx == arr.length) {
@@ -88,7 +88,7 @@ machine expected_dirs_strictly_ascending_slice_loop(
 
 machine expected_dirs_strictly_ascending_slice(
     arr: @[u64]
-) -> bool {
+) -> bool8 {
     transition (arr.length <= 1u64) {
         true -> true,
         false -> expected_dirs_strictly_ascending_slice_loop(arr, 1u64)
@@ -97,14 +97,14 @@ machine expected_dirs_strictly_ascending_slice(
 
 machine is_valid_leaf_kind(
     kind: u64
-) -> bool {
+) -> bool8 {
     kind == KIND_FILE || kind == KIND_SYMLINK
 }
 
 machine expected_leaves_valid_and_sorted_slice_loop(
     arr: @[ExpectedLeaf],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= arr.length
     terminates by arr.length - idx {
     transition (idx >= arr.length) {
@@ -152,7 +152,7 @@ machine expected_dirs_and_leaves_disjoint_loop(
     leaves: @[ExpectedLeaf],
     dir_idx: u64,
     leaf_idx: u64
-) -> bool
+) -> bool8
     requires dir_idx <= dirs.length && leaf_idx <= leaves.length
     terminates by dirs.length - dir_idx {
     transition (dir_idx >= dirs.length || leaf_idx >= leaves.length) {
@@ -171,7 +171,7 @@ machine expected_dirs_and_leaves_disjoint_loop(
 machine check_dest_components_slice_loop(
     kinds: @[u64],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= kinds.length
     terminates by kinds.length - idx {
     transition (idx >= kinds.length) {
@@ -187,7 +187,7 @@ machine check_dest_components_slice_loop(
 
 public machine check_git_destination_components_slice(
     kinds: @[u64]
-) -> bool {
+) -> bool8 {
     transition (kinds.length == 0u64) {
         true -> false,
         false -> check_dest_components_slice_loop(kinds, 0u64)
@@ -197,7 +197,7 @@ public machine check_git_destination_components_slice(
 public machine check_git_destination_components(
     kinds: @[u64; 8],
     raw_count: u64
-) -> bool {
+) -> bool8 {
     transition (raw_count > 8u64) {
         true -> false,
         false -> check_git_destination_components_slice(@kinds[0u64..raw_count])
@@ -207,12 +207,12 @@ public machine check_git_destination_components(
 public machine snapshot_metadata_matches(
     expected: SnapshotIdentity,
     actual: SnapshotIdentity
-) -> bool {
+) -> bool8 {
     expected.file_count == actual.file_count && expected.byte_count == actual.byte_count && expected.content_digest == actual.content_digest
 }
 
 machine clear_bool_slice_loop(
-    buf: @mutable [bool],
+    buf: @mutable [bool8],
     count: u64,
     idx: u64
 )
@@ -319,8 +319,8 @@ machine verify_shape_cursor_slice_loop(
     expected_dirs: @[u64],
     expected_leaves: @[ExpectedLeaf],
     captured: @[CapturedNode],
-    seen_dirs: @mutable [bool],
-    seen_leaves: @mutable [bool],
+    seen_dirs: @mutable [bool8],
+    seen_leaves: @mutable [bool8],
     idx: u64,
     dir_cursor: u64,
     leaf_cursor: u64,
@@ -364,7 +364,7 @@ machine verify_shape_cursor_slice_loop(
             let cap: CapturedNode = captured[idx];
             transition (cap.kind == KIND_DIR) {
                 true -> {
-                    let hit_cursor: bool = dir_cursor < expected_dirs.length && expected_dirs[dir_cursor] == cap.path_id;
+                    let hit_cursor: bool8 = dir_cursor < expected_dirs.length && expected_dirs[dir_cursor] == cap.path_id;
                     let pos: u64 = match hit_cursor {
                         true -> dir_cursor,
                         false -> bsearch_u64_slice_loop(expected_dirs, 0u64, expected_dirs.length, cap.path_id)
@@ -431,7 +431,7 @@ machine verify_shape_cursor_slice_loop(
                                 dir_path_clones: 0u64
                             },
                         false -> {
-                            let hit_cursor: bool = leaf_cursor < expected_leaves.length && expected_leaves[leaf_cursor].path_id == cap.path_id;
+                            let hit_cursor: bool8 = leaf_cursor < expected_leaves.length && expected_leaves[leaf_cursor].path_id == cap.path_id;
                             let pos: u64 = match hit_cursor {
                                 true -> leaf_cursor,
                                 false -> bsearch_leaf_slice_loop(expected_leaves, 0u64, expected_leaves.length, cap.path_id)
@@ -471,7 +471,7 @@ machine verify_shape_cursor_slice_loop(
                                             },
                                         false -> {
                                             let exp: ExpectedLeaf = expected_leaves[pos];
-                                            let kind_ok: bool = match cap.kind == KIND_FILE {
+                                            let kind_ok: bool8 = match cap.kind == KIND_FILE {
                                                 true -> exp.kind == KIND_FILE && exp.executable == cap.executable,
                                                 false -> exp.kind == KIND_SYMLINK
                                             };
@@ -523,8 +523,8 @@ public machine verify_captured_snapshot_shape_with_cursor_in_slice(
     expected_dirs: @[u64],
     expected_leaves: @[ExpectedLeaf],
     captured: @[CapturedNode],
-    seen_dirs: @mutable [bool],
-    seen_leaves: @mutable [bool]
+    seen_dirs: @mutable [bool8],
+    seen_leaves: @mutable [bool8]
 ) -> CursorShapeOutcome {
     transition (seen_dirs.length < expected_dirs.length || seen_leaves.length < expected_leaves.length) {
         true ->
@@ -562,8 +562,8 @@ public machine verify_captured_snapshot_shape_in_slice(
     expected_dirs: @[u64],
     expected_leaves: @[ExpectedLeaf],
     captured: @[CapturedNode],
-    seen_dirs: @mutable [bool],
-    seen_leaves: @mutable [bool]
+    seen_dirs: @mutable [bool8],
+    seen_leaves: @mutable [bool8]
 ) -> ShapeVerifyOutcome {
     let out: CursorShapeOutcome = verify_captured_snapshot_shape_with_cursor_in_slice(expected_dirs, expected_leaves, captured, seen_dirs, seen_leaves);
     ShapeVerifyOutcome {
@@ -588,8 +588,8 @@ public machine verify_captured_snapshot_shape(
                 matched_leaves: 0u64
             },
         false -> {
-            mutable seen_dirs: [bool; 8];
-            mutable seen_leaves: [bool; 8];
+            mutable seen_dirs: [bool8; 8];
+            mutable seen_leaves: [bool8; 8];
             verify_captured_snapshot_shape_in_slice(
                 @expected_dirs[0u64..raw_dir_count],
                 @expected_leaves[0u64..raw_leaf_count],
@@ -620,8 +620,8 @@ public machine verify_captured_snapshot_shape_with_cursor(
                 dir_path_clones: 0u64
             },
         false -> {
-            mutable seen_dirs: [bool; 8];
-            mutable seen_leaves: [bool; 8];
+            mutable seen_dirs: [bool8; 8];
+            mutable seen_leaves: [bool8; 8];
             verify_captured_snapshot_shape_with_cursor_in_slice(
                 @expected_dirs[0u64..raw_dir_count],
                 @expected_leaves[0u64..raw_leaf_count],
@@ -634,11 +634,11 @@ public machine verify_captured_snapshot_shape_with_cursor(
 }
 
 public machine plan_git_snapshot_resolution(
-    publication_exists: bool,
-    publication_is_concrete_dir: bool,
-    staged_matches: bool,
-    finalized_matches: bool,
-    verified_matches: bool
+    publication_exists: bool8,
+    publication_is_concrete_dir: bool8,
+    staged_matches: bool8,
+    finalized_matches: bool8,
+    verified_matches: bool8
 ) -> GitSnapshotPlan {
     transition (publication_exists) {
         true -> {
@@ -694,6 +694,6 @@ public machine member_roots_are_disjoint(
     repo_b_namespace_id: u64,
     member_tree_a: u64,
     member_tree_b: u64
-) -> bool {
+) -> bool8 {
     repo_a_namespace_id != repo_b_namespace_id || member_tree_a != member_tree_b
 }

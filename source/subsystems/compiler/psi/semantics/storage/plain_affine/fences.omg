@@ -18,14 +18,14 @@ public data CallableTypeDesc [copy] {
 
 /// 1:1 port of `fences::requirement`.
 public machine requirement_fence(
-    has_checked_and_envelope: bool,
-    has_invocations: bool,
-    has_published_entries: bool,
-    has_service_reach: bool,
-    has_fixed_service: bool,
-    has_published_ceiling: bool,
-    envelope_suspends: bool,
-    published_may_suspend: bool
+    has_checked_and_envelope: bool8,
+    has_invocations: bool8,
+    has_published_entries: bool8,
+    has_service_reach: bool8,
+    has_fixed_service: bool8,
+    has_published_ceiling: bool8,
+    envelope_suspends: bool8,
+    published_may_suspend: bool8
 ) -> u32 {
     match !has_checked_and_envelope {
         true -> FENCE_UNKNOWN_ACCESS,
@@ -47,7 +47,7 @@ public machine requirement_fence(
 
 data Pending [copy] {
     len: u64;
-    ok: bool;
+    ok: bool8;
 }
 
 // Type IDs are one-based. Seed every formal in the same traversal, marking
@@ -57,8 +57,8 @@ public machine any_structural_formal_may_hold_callable(
     children: @[u64],
     formals: @[u64],
     stack: @mutable [u64],
-    visited: @mutable [bool]
-) -> bool {
+    visited: @mutable [bool8]
+) -> bool8 {
     transition formals.length == 0u64 {
         true -> false,
         false ->
@@ -76,7 +76,7 @@ public machine any_structural_formal_may_hold_callable(
     }
 
     machine clear(
-        visited: @mutable [bool],
+        visited: @mutable [bool8],
         index: u64,
         count: u64
     )
@@ -96,7 +96,7 @@ public machine any_structural_formal_may_hold_callable(
         index: u64,
         count: u64,
         stack: @mutable [u64],
-        visited: @mutable [bool],
+        visited: @mutable [bool8],
         len: u64
     ) -> Pending
         requires index <= ids.length && count <= stack.length && count <= visited.length && len <= count
@@ -132,10 +132,10 @@ public machine any_structural_formal_may_hold_callable(
         types: @[CallableTypeDesc],
         children: @[u64],
         stack: @mutable [u64],
-        visited: @mutable [bool],
+        visited: @mutable [bool8],
         len: u64,
         remaining: u64
-    ) -> bool
+    ) -> bool8
         requires types.length <= stack.length && types.length <= visited.length && len <= types.length
         terminates by remaining {
         transition len > 0u64 && remaining > 0u64 {
@@ -176,20 +176,20 @@ public machine any_structural_formal_may_hold_callable(
 }
 
 public machine bodyless_fence(
-    declared_entries_open_or_nonempty: bool,
-    published_entries_nonempty: bool,
-    has_callable_scalar_formal: bool,
+    declared_entries_open_or_nonempty: bool8,
+    published_entries_nonempty: bool8,
+    has_callable_scalar_formal: bool8,
     types: @[CallableTypeDesc],
     children: @[u64],
     structural_param_types: @[u64],
-    declared_service_open_or_nonempty: bool,
-    published_service_nonempty: bool,
-    declared_suspension_not_false: bool,
-    published_may_suspend: bool,
+    declared_service_open_or_nonempty: bool8,
+    published_service_nonempty: bool8,
+    declared_suspension_not_false: bool8,
+    published_may_suspend: bool8,
     stack_scratch: @mutable [u64],
-    visited_scratch: @mutable [bool]
+    visited_scratch: @mutable [bool8]
 ) -> u32 {
-    let param_callable: bool = any_structural_formal_may_hold_callable(types, children, structural_param_types, stack_scratch, visited_scratch);
+    let param_callable: bool8 = any_structural_formal_may_hold_callable(types, children, structural_param_types, stack_scratch, visited_scratch);
     match declared_entries_open_or_nonempty || published_entries_nonempty || has_callable_scalar_formal || param_callable {
         true -> FENCE_CALLBACK,
         _ ->
@@ -212,9 +212,9 @@ public machine propagate_machine_fences(
     callers: @[u64],
     out_fences: @mutable [u32],
     pending: @mutable [u64]
-) -> bool {
+) -> bool8 {
     let count: u64 = local_fences.length;
-    let ok: bool = match count < offsets.length && count <= out_fences.length && count <= pending.length {
+    let ok: bool8 = match count < offsets.length && count <= out_fences.length && count <= pending.length {
         false -> false,
         true ->
             match offsets[0u64] == 0u64 {
@@ -261,7 +261,7 @@ public machine propagate_machine_fences(
         count: u64,
         index: u64,
         limit: u64
-    ) -> bool
+    ) -> bool8
         requires index <= limit && limit <= callers.length
         terminates by limit - index {
         transition index < limit {
@@ -357,7 +357,7 @@ public machine propagate_machine_fences(
         pending: @mutable [u64],
         len: u64,
         remaining: u64
-    ) -> bool
+    ) -> bool8
         requires count < offsets.length && count <= out_fences.length && count <= pending.length && len <= count
         terminates by remaining {
         transition len > 0u64 && remaining > 0u64 {

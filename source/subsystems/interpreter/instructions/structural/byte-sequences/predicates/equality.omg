@@ -7,7 +7,7 @@ public const EQUALITY_LENGTH_OUT_OF_RANGE: u8 = 2u8;
 
 public data ByteSequenceEqualOutcome [copy] {
     status: u8;
-    equal: bool;
+    equal: bool8;
 }
 
 machine byte_slices_equal_loop(
@@ -15,7 +15,7 @@ machine byte_slices_equal_loop(
     right_bytes: @[u8],
     byte_count: u64,
     byte_index: u64
-) -> bool
+) -> bool8
     requires byte_index <= byte_count
     requires byte_count <= left_bytes.length
     requires byte_count <= right_bytes.length
@@ -35,7 +35,7 @@ public machine byte_sequences_are_equal(
     left_length: u64,
     right_bytes: @[u8],
     right_length: u64
-) -> bool {
+) -> bool8 {
     match left_length != right_length || left_length > left_bytes.length || right_length > right_bytes.length {
         true -> false,
         false -> byte_slices_equal_loop(left_bytes, right_bytes, left_length, 0u64)
@@ -44,7 +44,7 @@ public machine byte_sequences_are_equal(
 
 // Mirrors `TerminalExecution::execute_byte_sequence_equal`.
 public machine execute_byte_sequence_equal(
-    result_is_boolean: bool,
+    result_is_boolean: bool8,
     left_bytes: @[u8],
     left_length: u64,
     right_bytes: @[u8],

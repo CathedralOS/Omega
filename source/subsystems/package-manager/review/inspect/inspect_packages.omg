@@ -59,40 +59,40 @@ public data SelectTargetsResult [copy] {
 }
 
 public data RootSourceRequestSummary [copy] {
-    is_external_local: bool;
+    is_external_local: bool8;
     requested_root: |ren|::TextSpan;
     source_context: [u8; 32];
 }
 
 public data PreparedInspectionHeader [copy] {
     inspection_identity_token: u64;
-    details: bool;
-    offline: bool;
-    has_accepted_lock: bool;
+    details: bool8;
+    offline: bool8;
+    has_accepted_lock: bool8;
     before_build_digest: [u8; 32];
-    has_before_lock: bool;
+    has_before_lock: bool8;
     before_lock_digest: [u8; 32];
     target_count: u64;
     completed_targets: u64;
-    complete: bool;
-    requires_decision: bool;
+    complete: bool8;
+    requires_decision: bool8;
     max_report_bytes: u64;
     report_len: u64;
 }
 
 public data PreparedInspectionState [copy] {
     inspection_identity_token: u64;
-    details: bool;
-    offline: bool;
-    has_accepted_lock: bool;
+    details: bool8;
+    offline: bool8;
+    has_accepted_lock: bool8;
     before_build_digest: [u8; 32];
-    has_before_lock: bool;
+    has_before_lock: bool8;
     before_lock_digest: [u8; 32];
     target_count: u64;
     targets: [TargetIdentityEntry; 16];
     completed_targets: u64;
-    complete: bool;
-    requires_decision: bool;
+    complete: bool8;
+    requires_decision: bool8;
     max_report_bytes: u64;
     report_len: u64;
 }
@@ -105,14 +105,14 @@ public data BeginInspectionResult [copy] {
 
 public data TargetSourcesReviewInput [copy] {
     target: TargetIdentityEntry;
-    sources_available: bool;
+    sources_available: bool8;
     sources_identity_token: u64;
-    has_accepted_baseline: bool;
-    local_graph_matches: bool;
-    fresh_review_succeeded: bool;
-    target_requires_decision: bool;
+    has_accepted_baseline: bool8;
+    local_graph_matches: bool8;
+    fresh_review_succeeded: bool8;
+    target_requires_decision: bool8;
     unavailable_reason_span: |ren|::TextSpan;
-    has_explicit_unavailable_reason: bool;
+    has_explicit_unavailable_reason: bool8;
 }
 
 public data ReviewTargetResult [copy] {
@@ -120,13 +120,13 @@ public data ReviewTargetResult [copy] {
     render_status: u8;
     section_bytes: u64;
     total_report_bytes: u64;
-    degraded_by_graph_drift: bool;
+    degraded_by_graph_drift: bool8;
 }
 
 public data PackageInspectionOutcome [copy] {
     status: u8;
-    complete: bool;
-    requires_decision: bool;
+    complete: bool8;
+    requires_decision: bool8;
     completed_targets: u64;
     report_len: u64;
 }
@@ -138,7 +138,7 @@ public data PackageInspectionOutcome [copy] {
 machine span_valid(
     pool: @[u8],
     span: |ren|::TextSpan
-) -> bool
+) -> bool8
     reaches none {
     span.start <= pool.length && span.len <= pool.length - span.start
 }
@@ -210,7 +210,7 @@ machine span_bytes_eq(
     pool: @[u8],
     a: |ren|::TextSpan,
     b: |ren|::TextSpan
-) -> bool
+) -> bool8
     reaches none {
     a.len == b.len && span_valid(pool, a) && span_valid(pool, b) && cmp_span_bytes(pool, a, b) == 0i8
 }
@@ -219,7 +219,7 @@ machine target_entry_eq(
     pool: @[u8],
     a: TargetIdentityEntry,
     b: TargetIdentityEntry
-) -> bool
+) -> bool8
     reaches none {
     a.target_id == b.target_id && span_bytes_eq(pool, a.identity_span, b.identity_span)
 }
@@ -276,7 +276,7 @@ machine target_entry_lt(
     pool: @[u8],
     a: TargetIdentityEntry,
     b: TargetIdentityEntry
-) -> bool
+) -> bool8
     reaches none {
     let ord: i8 = cmp_span_bytes(pool, a.identity_span, b.identity_span);
     ord < 0i8 || (ord == 0i8 && a.target_id < b.target_id)
@@ -380,7 +380,7 @@ machine has_adjacent_duplicate_slice_loop(
     targets: @[TargetIdentityEntry],
     count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires count <= targets.length, idx <= count
     terminates by count - idx
     reaches none {
@@ -399,7 +399,7 @@ machine accepted_contains_target_loop(
     accepted: @[TargetIdentityEntry],
     needle: TargetIdentityEntry,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= accepted.length
     terminates by accepted.length - idx
     reaches none {
@@ -419,7 +419,7 @@ machine accepted_contains_target_bsearch(
     needle: TargetIdentityEntry,
     low_index: u64,
     remaining_span: u64
-) -> bool
+) -> bool8
     requires low_index <= accepted.length && remaining_span <= accepted.length - low_index
     terminates by remaining_span
     reaches none {
@@ -458,7 +458,7 @@ machine verify_targets_in_lock_slice_loop(
     targets: @[TargetIdentityEntry],
     count: u64,
     accepted: @[TargetIdentityEntry],
-    accepted_sorted: bool,
+    accepted_sorted: bool8,
     idx: u64
 ) -> SelectTargetsResult
     requires count <= targets.length, idx <= count
@@ -468,7 +468,7 @@ machine verify_targets_in_lock_slice_loop(
     transition idx < count {
         false -> SelectTargetsResult { status: INSPECT_OK, count: count, offending_target_id: 0u32 },
         true -> {
-            let found: bool = match accepted_sorted {
+            let found: bool8 = match accepted_sorted {
                 true -> accepted_contains_target_bsearch(pool, accepted, targets[idx], 0u64, accepted.length),
                 false -> accepted_contains_target_loop(pool, accepted, targets[idx], 0u64)
             };
@@ -487,9 +487,9 @@ machine verify_targets_in_lock_slice_loop(
 // 1:1 port of `inspect_packages.rs::select_targets` over arbitrary target slices.
 public machine select_inspection_targets_into(
     requested: @[TargetIdentityEntry],
-    has_accepted_lock: bool,
+    has_accepted_lock: bool8,
     accepted_targets: @[TargetIdentityEntry],
-    has_host_target: bool,
+    has_host_target: bool8,
     host_target: TargetIdentityEntry,
     pool: @[u8],
     out_targets: @mutable [TargetIdentityEntry]
@@ -563,7 +563,7 @@ public machine select_inspection_targets_into(
                                 },
                                 false -> {}
                             };
-                            let has_dup: bool = match ord_state == 2u8 {
+                            let has_dup: bool8 = match ord_state == 2u8 {
                                 true -> has_adjacent_duplicate_slice_loop(pool, @out_targets[..], count, 0u64),
                                 false -> false
                             };
@@ -576,7 +576,7 @@ public machine select_inspection_targets_into(
                                 false ->
                                     match has_accepted_lock {
                                         true -> {
-                                            let acc_sorted: bool = accepted_targets.length <= 1u64 || check_target_order_slice_loop(
+                                            let acc_sorted: bool8 = accepted_targets.length <= 1u64 || check_target_order_slice_loop(
                                                 pool,
                                                 accepted_targets,
                                                 accepted_targets.length,
@@ -597,9 +597,9 @@ public machine select_inspection_targets_into(
 // 1:1 port of `inspect_packages.rs::select_targets` (legacy fixed-16 wrapper).
 public machine select_inspection_targets(
     requested: @[TargetIdentityEntry],
-    has_accepted_lock: bool,
+    has_accepted_lock: bool8,
     accepted_targets: @[TargetIdentityEntry],
-    has_host_target: bool,
+    has_host_target: bool8,
     host_target: TargetIdentityEntry,
     pool: @[u8],
     out_targets: @mutable [TargetIdentityEntry; 16]
@@ -629,7 +629,7 @@ public machine select_root_capture_mode(
 
 // 1:1 port of `PreparedPackageInspection::source_acquisitions` offline flag mapping.
 public machine select_git_acquisition_mode(
-    offline: bool
+    offline: bool8
 ) -> u8
     reaches none {
     match offline {
@@ -643,7 +643,7 @@ machine root_request_matches_project(
     req: @RootSourceRequestSummary,
     project_root: |ren|::TextSpan,
     expected_context: @[u8; 32]
-) -> bool
+) -> bool8
     reaches none {
     req.is_external_local && span_bytes_eq(pool, req.requested_root, project_root) && |pchange|::digest32_eq(
         @req.source_context[0u64..32u64],
@@ -654,7 +654,7 @@ machine root_request_matches_project(
 // 1:1 port of `PreparedPackageInspection::source_acquisitions` accepted root pin guard.
 public machine validate_accepted_root_pins(
     pool: @[u8],
-    has_accepted_source: bool,
+    has_accepted_source: bool8,
     accepted_root_req: @RootSourceRequestSummary,
     project_root: |ren|::TextSpan,
     expected_context: @[u8; 32]
@@ -708,19 +708,19 @@ machine copy_digest32_loop(
 // 1:1 port of `PackageInspectionTransaction::prepare` over caller-sized target slices.
 public machine begin_prepared_inspection_with_targets(
     inspection_identity_token: u64,
-    details: bool,
-    offline: bool,
+    details: bool8,
+    offline: bool8,
     before_build_digest: @[u8; 32],
-    has_before_lock: bool,
+    has_before_lock: bool8,
     before_lock_digest: @[u8; 32],
     requested: @[TargetIdentityEntry],
-    has_accepted_lock: bool,
+    has_accepted_lock: bool8,
     accepted_targets: @[TargetIdentityEntry],
-    has_accepted_root_source: bool,
+    has_accepted_root_source: bool8,
     accepted_root_req: @RootSourceRequestSummary,
     project_root: |ren|::TextSpan,
     expected_context: @[u8; 32],
-    has_host_target: bool,
+    has_host_target: bool8,
     host_target: TargetIdentityEntry,
     max_report_bytes: u64,
     pool: @[u8],
@@ -823,19 +823,19 @@ machine write_header_to_state(
 // 1:1 port of `PackageInspectionTransaction::prepare` (legacy fixed-16 wrapper).
 public machine begin_prepared_inspection(
     inspection_identity_token: u64,
-    details: bool,
-    offline: bool,
+    details: bool8,
+    offline: bool8,
     before_build_digest: @[u8; 32],
-    has_before_lock: bool,
+    has_before_lock: bool8,
     before_lock_digest: @[u8; 32],
     requested: @[TargetIdentityEntry],
-    has_accepted_lock: bool,
+    has_accepted_lock: bool8,
     accepted_targets: @[TargetIdentityEntry],
-    has_accepted_root_source: bool,
+    has_accepted_root_source: bool8,
     accepted_root_req: @RootSourceRequestSummary,
     project_root: |ren|::TextSpan,
     expected_context: @[u8; 32],
-    has_host_target: bool,
+    has_host_target: bool8,
     host_target: TargetIdentityEntry,
     max_report_bytes: u64,
     pool: @[u8],
@@ -922,8 +922,8 @@ public machine review_inspection_target_with_targets(
                             },
                         false -> {
                             // `sources.rs::review`: accepted mutable-local-graph mismatch degrades fresh findings.
-                            let graph_drift: bool = review_in.sources_available && review_in.has_accepted_baseline && !review_in.local_graph_matches;
-                            let fresh_ok: bool = review_in.sources_available && !graph_drift && review_in.fresh_review_succeeded;
+                            let graph_drift: bool8 = review_in.sources_available && review_in.has_accepted_baseline && !review_in.local_graph_matches;
+                            let fresh_ok: bool8 = review_in.sources_available && !graph_drift && review_in.fresh_review_succeeded;
                             let mut_report_in: |prr|::PackageInspectionReportInput = |prr|::PackageInspectionReportInput {
                                 target_identity: review_in.target.identity_span,
                                 has_accepted: review_in.has_accepted_baseline,
@@ -1066,7 +1066,7 @@ public machine review_inspection_target(
 public machine finish_package_inspection_header(
     header: @PreparedInspectionHeader,
     after_build_digest: @[u8; 32],
-    has_after_lock: bool,
+    has_after_lock: bool8,
     after_lock_digest: @[u8; 32]
 ) -> PackageInspectionOutcome
     reaches none {
@@ -1080,8 +1080,8 @@ public machine finish_package_inspection_header(
                 report_len: header.report_len
             },
         false -> {
-            let build_same: bool = |pchange|::digest32_eq(@after_build_digest[0u64..32u64], @header.before_build_digest[0u64..32u64]);
-            let lock_same: bool = has_after_lock == header.has_before_lock && (!has_after_lock || |pchange|::digest32_eq(
+            let build_same: bool8 = |pchange|::digest32_eq(@after_build_digest[0u64..32u64], @header.before_build_digest[0u64..32u64]);
+            let lock_same: bool8 = has_after_lock == header.has_before_lock && (!has_after_lock || |pchange|::digest32_eq(
                 @after_lock_digest[0u64..32u64],
                 @header.before_lock_digest[0u64..32u64]
             ));
@@ -1111,7 +1111,7 @@ public machine finish_package_inspection_header(
 public machine finish_package_inspection(
     state: @PreparedInspectionState,
     after_build_digest: @[u8; 32],
-    has_after_lock: bool,
+    has_after_lock: bool8,
     after_lock_digest: @[u8; 32]
 ) -> PackageInspectionOutcome
     reaches none {

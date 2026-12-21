@@ -65,14 +65,14 @@ public data ContainedResult [copy] {
 public machine artifact_identity_eq(
     left: @TerminalArtifactIdentity,
     right: @TerminalArtifactIdentity
-) -> bool {
+) -> bool8 {
     scan(left, right, 0u64)
 
     machine scan(
         left: @[u8; 32],
         right: @[u8; 32],
         byte_index: u64
-    ) -> bool
+    ) -> bool8
         requires byte_index <= 32u64
         terminates by 32u64 - byte_index {
         transition byte_index < 32u64 {
@@ -99,7 +99,7 @@ public machine host_trust_accept(
     issuer: @mutable HostTrustIssuer,
     description: @[u8],
     out: @mutable HostProducerTrust
-) -> bool {
+) -> bool8 {
     let token: u64 = issuer.next_token;
     match token != 0u64 && token < 18446744073709551615u64 && description.length <= TRUST_MAX_DESC {
         true -> {
@@ -132,7 +132,7 @@ public machine host_trust_accept(
 public machine host_trust_eq(
     a: @HostProducerTrust,
     b: @HostProducerTrust
-) -> bool {
+) -> bool8 {
     a.token != 0u64 && a.token == b.token
 }
 
@@ -150,7 +150,7 @@ machine empty_contained(
 
 public machine authorize_terminal_artifact(
     artifact: ReceivedArtifactHandle,
-    has_producer: bool,
+    has_producer: bool8,
     producer: @HostProducerTrust
 ) -> AuthorizeResult {
     match !has_producer || producer.token == 0u64 {
@@ -200,14 +200,14 @@ public machine admit_contained_interpretation(
 public machine authorized_by(
     auth: @AuthorizedTerminalArtifact,
     producer: @HostProducerTrust
-) -> bool {
+) -> bool8 {
     host_trust_eq(@auth.producer, producer)
 }
 
 public machine authorized_eq(
     a: @AuthorizedTerminalArtifact,
     b: @AuthorizedTerminalArtifact
-) -> bool {
+) -> bool8 {
     host_trust_eq(@a.producer, @b.producer) && artifact_identity_eq(@a.identity, @b.identity)
 }
 
@@ -242,7 +242,7 @@ public machine admitted_identity(
 
 public machine admitted_is_contained(
     admitted: AdmittedTerminalArtifact
-) -> bool {
+) -> bool8 {
     match admitted {
         AdmittedTerminalArtifact::Authorized { artifact } -> false,
         AdmittedTerminalArtifact::Contained { artifact } -> true

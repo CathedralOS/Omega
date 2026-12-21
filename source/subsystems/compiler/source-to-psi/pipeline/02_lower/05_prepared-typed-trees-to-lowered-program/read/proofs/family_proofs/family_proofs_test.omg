@@ -23,7 +23,7 @@ machine assert_eq_u64(
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     match cond {
@@ -188,30 +188,30 @@ public machine test_family_theorem_dispatch_and_rank_discipline()
             cites_theorem: true
         }
     ];
-    mutable seen1: [bool; 2] = [false, false];
+    mutable seen1: [bool8; 2] = [false, false];
     let ok_ev: |th|::TheoremDispatchOutcome = |th|::validate_family_theorem_dispatch(true, @arms[..], @mutable seen1[..], |th|::RANK_EVIDENCE, false);
     assert_eq_u64(ok_ev.status, |th|::STATUS_OK);
     assert_eq_u64(ok_ev.covered_cases, 2u64);
     assert_true(ok_ev.any_cited);
 
     // Negative twin 1: self-citation without rank refuses.
-    mutable seen2: [bool; 2] = [false, false];
+    mutable seen2: [bool8; 2] = [false, false];
     let no_rank: |th|::TheoremDispatchOutcome = |th|::validate_family_theorem_dispatch(true, @arms[..], @mutable seen2[..], |th|::RANK_NONE, false);
     assert_eq_u64(no_rank.status, |th|::STATUS_VIOLATION);
 
     // Negative twin 2: signed integer index rank refuses.
-    mutable seen3: [bool; 2] = [false, false];
+    mutable seen3: [bool8; 2] = [false, false];
     let signed_rank: |th|::TheoremDispatchOutcome = |th|::validate_family_theorem_dispatch(true, @arms[..], @mutable seen3[..], |th|::RANK_INDEX, false);
     assert_eq_u64(signed_rank.status, |th|::STATUS_VIOLATION);
 
     // Positive: unsigned integer index rank passes.
-    mutable seen4: [bool; 2] = [false, false];
+    mutable seen4: [bool8; 2] = [false, false];
     let unsigned_rank: |th|::TheoremDispatchOutcome = |th|::validate_family_theorem_dispatch(true, @arms[..], @mutable seen4[..], |th|::RANK_INDEX, true);
     assert_eq_u64(unsigned_rank.status, |th|::STATUS_OK);
 
     // Negative twin 3: duplicate arm for case 0 refuses.
     let dup_arms: [|th|::TheoremArmRow; 2] = [arms[0u64], arms[0u64]];
-    mutable seen5: [bool; 2] = [false, false];
+    mutable seen5: [bool8; 2] = [false, false];
     let dup: |th|::TheoremDispatchOutcome = |th|::validate_family_theorem_dispatch(true, @dup_arms[..], @mutable seen5[..], |th|::RANK_EVIDENCE, false);
     assert_eq_u64(dup.status, |th|::STATUS_VIOLATION);
 }

@@ -6,7 +6,7 @@ public trait SynchronousCallsTests {
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition cond {
@@ -79,8 +79,8 @@ public machine test_closure_and_service_reach()
     let no_stops: [u64; 0] = [];
     let bad_stop_100: [u64; 1] = [100u64];
 
-    mutable visited_m: [bool; 2] = [false, false];
-    mutable visited_b: [bool; 2] = [false, false];
+    mutable visited_m: [bool8; 2] = [false, false];
+    mutable visited_b: [bool8; 2] = [false, false];
     mutable out_m: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
     mutable out_b: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
     mutable pending: [|sc|::CallableRef; 8] = [
@@ -318,7 +318,7 @@ public machine test_installed_bounds_and_condition_demand()
             apps_mask: 512u64
         }
     ];
-    mutable visited: [bool; 4] = [false, false, false, false];
+    mutable visited: [bool8; 4] = [false, false, false, false];
     // Declaration 4 with address_model_only=true visits only condition 1 (app mask 16), not condition 2 (64)
     let a1: u64 = |sc|::include_condition_subject(@rows[..], |sc|::SUBJ_DECLARATION, 4u64, true, @mutable visited[..]);
     require_true(a1 == 16u64);

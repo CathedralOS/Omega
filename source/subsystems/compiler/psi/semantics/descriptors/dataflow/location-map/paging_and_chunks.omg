@@ -65,7 +65,7 @@ public machine chunk_len_at(
 }
 
 public data ChunkLookup [copy] {
-    found_candidate: bool;
+    found_candidate: bool8;
     chunk_idx: u64;
 }
 
@@ -100,7 +100,7 @@ machine partition_point_le_slice(
 machine first_keys_strictly_sorted_slice_step(
     first_keys: @[u64],
     idx: u64
-) -> bool
+) -> bool8
     requires 1u64 <= idx && idx <= first_keys.length
     terminates by first_keys.length - idx {
     transition idx < first_keys.length {
@@ -115,7 +115,7 @@ machine first_keys_strictly_sorted_slice_step(
 
 machine first_keys_strictly_sorted_slice(
     first_keys: @[u64]
-) -> bool {
+) -> bool8 {
     match first_keys.length <= 1u64 {
         true -> true,
         false -> first_keys_strictly_sorted_slice_step(first_keys, 1u64)

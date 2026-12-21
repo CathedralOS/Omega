@@ -63,7 +63,7 @@ public data DestinationWorkItem [copy] {
 }
 
 public data DestinationWalkResult [copy] {
-    carrier_matched: bool;
+    carrier_matched: bool8;
     collected_numeric_leaf_count: u32;
 }
 
@@ -98,7 +98,7 @@ machine compute_step_budget(
 }
 
 data PushDepthResult [copy] {
-    ok: bool;
+    ok: bool8;
     depth: u64;
 }
 
@@ -119,7 +119,7 @@ public machine validate_literal_initializer_tree(
     child_indices: @[u32],
     root_node: u32,
     work_stack: @mutable [u32]
-) -> bool {
+) -> bool8 {
     let stack_capacity: u64 = work_stack.length;
     transition (root_node as u64) >= nodes.length || stack_capacity == 0u64 {
         true -> false,
@@ -157,7 +157,7 @@ public machine validate_literal_initializer_tree(
         work_stack: @mutable [u32],
         stack_depth: u64,
         remaining_steps: u64
-    ) -> bool
+    ) -> bool8
         terminates by remaining_steps {
         transition stack_depth == 0u64 {
             true -> true,
@@ -497,7 +497,7 @@ public machine propagate_initializer_destinations(
                                                                     next_steps
                                                                 ),
                                                             true -> {
-                                                                let nominal_matches: bool = destination.type_symbol != DESTINATION_ABSENT && expression_node.actual_type_symbol != DESTINATION_ABSENT
+                                                                let nominal_matches: bool8 = destination.type_symbol != DESTINATION_ABSENT && expression_node.actual_type_symbol != DESTINATION_ABSENT
                                                                     && destination.type_symbol == expression_node.actual_type_symbol;
                                                                 match nominal_matches {
                                                                     false ->
@@ -593,14 +593,14 @@ public machine propagate_initializer_destinations(
 // Decide whether an authored name path may select a constant declaration rather
 // than naming a local/parameter/field binder or a bare trait/conformance/domain.
 public machine is_selected_constant_name_path(
-    has_static_application: bool,
+    has_static_application: bool8,
     head_symbol_kind: u32,
     member_count: u32,
-    path_symbol_valid: bool,
+    path_symbol_valid: bool8,
     path_symbol_kind: u32
-) -> bool {
-    let blocked_by_application: bool = has_static_application;
-    let blocked_by_binder: bool = head_symbol_kind == SYMBOL_KIND_VALUE_BINDER;
-    let blocked_by_bare_namespace: bool = member_count == 1u32 && path_symbol_valid && path_symbol_kind == SYMBOL_KIND_TYPE_NAMESPACE;
+) -> bool8 {
+    let blocked_by_application: bool8 = has_static_application;
+    let blocked_by_binder: bool8 = head_symbol_kind == SYMBOL_KIND_VALUE_BINDER;
+    let blocked_by_bare_namespace: bool8 = member_count == 1u32 && path_symbol_valid && path_symbol_kind == SYMBOL_KIND_TYPE_NAMESPACE;
     (blocked_by_application == false) && (blocked_by_binder == false) && (blocked_by_bare_namespace == false)
 }

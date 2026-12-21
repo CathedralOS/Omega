@@ -40,26 +40,26 @@ public const SHAPE_BORROWED_BYTE_VIEW: u32 = 2u32;
 public const SHAPE_BORROWED_BYTE_CARRIER: u32 = 3u32;
 
 public data ViewResultSpec [copy] {
-    is_structural: bool;
+    is_structural: bool8;
     multiplicity: u32;
-    quals_empty: bool;
-    projected_all_elements_only: bool;
-    projected_empty: bool;
-    establishments_empty: bool;
-    claims_empty: bool;
+    quals_empty: bool8;
+    projected_all_elements_only: bool8;
+    projected_empty: bool8;
+    establishments_empty: bool8;
+    claims_empty: bool8;
     shape_kind: u32;
-    has_view_access: bool;
+    has_view_access: bool8;
     view_access: u32;
-    fixed_descriptor_ok: bool;
-    is_fresh_op_result: bool;
+    fixed_descriptor_ok: bool8;
+    is_fresh_op_result: bool8;
     element_type: u64;
 }
 
 public machine element_view_result_slot(
     res: ViewResultSpec,
     expected_multiplicity: u32
-) -> bool {
-    let access_ok: bool = match !res.has_view_access {
+) -> bool8 {
+    let access_ok: bool8 = match !res.has_view_access {
         true -> true,
         false ->
             match expected_multiplicity == MULT_UNRESTRICTED {
@@ -71,7 +71,7 @@ public machine element_view_result_slot(
                     }
             }
     };
-    let shape_ok: bool = (res.shape_kind == SHAPE_ELEMENT_VIEW && access_ok) || res.shape_kind == SHAPE_BORROWED_BYTE_VIEW || (res.shape_kind == SHAPE_BORROWED_BYTE_CARRIER
+    let shape_ok: bool8 = (res.shape_kind == SHAPE_ELEMENT_VIEW && access_ok) || res.shape_kind == SHAPE_BORROWED_BYTE_VIEW || (res.shape_kind == SHAPE_BORROWED_BYTE_CARRIER
         && res.fixed_descriptor_ok);
     res.is_structural && res.multiplicity == expected_multiplicity && res.quals_empty && res.projected_all_elements_only && res.establishments_empty
         && res.claims_empty && shape_ok && res.is_fresh_op_result
@@ -81,7 +81,7 @@ public machine validate_element_memberships(
     res: ViewResultSpec,
     required_domains: @[u64],
     contract_domains: @[u64],
-    source_is_empty: bool
+    source_is_empty: bool8
 ) -> u32 {
     match res.projected_empty {
         true -> ERR_OK,
@@ -104,7 +104,7 @@ public machine validate_element_memberships(
         haystack: @[u64],
         needle: u64,
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires idx <= haystack.length
         terminates by haystack.length - idx {
         match idx >= haystack.length {
@@ -121,7 +121,7 @@ public machine validate_element_memberships(
         needles: @[u64],
         haystack: @[u64],
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires idx <= needles.length
         terminates by needles.length - idx {
         match idx >= needles.length {
@@ -137,10 +137,10 @@ public machine validate_element_memberships(
 
 public machine validate_establish_element_view(
     res: ViewResultSpec,
-    is_mutable: bool,
+    is_mutable: bool8,
     required_domains: @[u64],
     contract_domains: @[u64],
-    source_is_empty: bool
+    source_is_empty: bool8
 ) -> u32 {
     match !res.is_structural {
         true -> ERR_NO_STRUCTURAL_RESULT,
@@ -160,13 +160,13 @@ public machine validate_establish_element_view(
 public machine validate_element_view_subslice(
     res: ViewResultSpec,
     source_access: u32,
-    has_source_root: bool,
+    has_source_root: bool8,
     source_shape_kind: u32,
     source_element_type: u64,
-    measurement_ok: bool,
+    measurement_ok: bool8,
     required_domains: @[u64],
     contract_domains: @[u64],
-    source_is_empty: bool
+    source_is_empty: bool8
 ) -> u32 {
     match !res.is_structural {
         true -> ERR_NO_STRUCTURAL_RESULT,
@@ -180,8 +180,9 @@ public machine validate_element_view_subslice(
                             match !has_source_root {
                                 true -> ERR_SOURCE_UNDECLARED,
                                 false -> {
-                                    let affine_access_ok: bool = res.multiplicity != MULT_AFFINE || source_access == ACCESS_OWNED || source_access == ACCESS_MUTABLE_BORROW;
-                                    let same_element: bool = source_shape_kind == SHAPE_ELEMENT_VIEW && res.shape_kind == SHAPE_ELEMENT_VIEW && source_element_type == res.element_type;
+                                    let affine_access_ok: bool8 = res.multiplicity != MULT_AFFINE || source_access == ACCESS_OWNED || source_access == ACCESS_MUTABLE_BORROW;
+                                    let same_element: bool8 = source_shape_kind == SHAPE_ELEMENT_VIEW && res.shape_kind == SHAPE_ELEMENT_VIEW
+                                        && source_element_type == res.element_type;
                                     match !affine_access_ok || !same_element {
                                         true -> ERR_SUBSLICE_MISMATCH,
                                         false ->
@@ -200,16 +201,16 @@ public machine validate_element_view_subslice(
 public machine validate_element_view_fixed_array(
     res: ViewResultSpec,
     source_access: u32,
-    has_source_root: bool,
+    has_source_root: bool8,
     source_shape_kind: u32,
     source_element_type: u64,
-    result_is_shared_ref: bool,
-    referent_is_fixed_array: bool,
+    result_is_shared_ref: bool8,
+    referent_is_fixed_array: bool8,
     array_extent: u64,
     expected_extent: u64,
     array_element_type: u64,
-    array_element_is_u8: bool,
-    measured: bool
+    array_element_is_u8: bool8,
+    measured: bool8
 ) -> u32 {
     match !res.is_structural {
         true -> ERR_NO_STRUCTURAL_RESULT,
@@ -229,7 +230,7 @@ public machine validate_element_view_fixed_array(
                                             match !result_is_shared_ref {
                                                 true -> ERR_FIXED_ARRAY_REF_RESULT,
                                                 false -> {
-                                                    let elem_ok: bool = match source_shape_kind == SHAPE_ELEMENT_VIEW {
+                                                    let elem_ok: bool8 = match source_shape_kind == SHAPE_ELEMENT_VIEW {
                                                         true -> array_element_type == source_element_type,
                                                         false -> array_element_is_u8
                                                     };
@@ -252,9 +253,9 @@ public machine validate_element_view_fixed_array(
 
 public machine validate_element_view_length(
     source_access: u32,
-    has_source_root: bool,
+    has_source_root: bool8,
     source_shape_kind: u32,
-    result_is_u64: bool
+    result_is_u64: bool8
 ) -> u32 {
     match source_access == ACCESS_WRITE_ONLY_BORROW {
         true -> ERR_SOURCE_NOT_READABLE,
@@ -276,12 +277,12 @@ public machine validate_element_view_length(
 
 public machine validate_element_view_read(
     source_access: u32,
-    has_source_root: bool,
-    measured: bool,
+    has_source_root: bool8,
+    measured: bool8,
     source_shape_kind: u32,
-    has_leaf_scalar: bool,
+    has_leaf_scalar: bool8,
     expected_scalar: u64,
-    has_scalar_result: bool,
+    has_scalar_result: bool8,
     actual_scalar: u64
 ) -> u32 {
     match source_access != ACCESS_SHARED_BORROW {

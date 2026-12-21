@@ -85,7 +85,7 @@ machine label_clear(
 data Component [copy] {
     size: u64;
     minimum: u64;
-    self_loop: bool;
+    self_loop: bool8;
 }
 
 machine enqueue(
@@ -189,7 +189,7 @@ machine label_members(
     size: u64,
     minimum: u64,
     i: u64
-) -> bool
+) -> bool8
     requires size <= queue.length && i <= size
     terminates by size - i {
     transition i < size {
@@ -232,7 +232,7 @@ machine classify(
                     marks[root] = 3;
                     queue[0] = root;
                     let group: Component = collect(offsets, incoming, count, marks, queue, 0, Component { size: 1, minimum: root, self_loop: false });
-                    let cyclic: bool = group.size > 1 || group.self_loop;
+                    let cyclic: bool8 = group.size > 1 || group.self_loop;
                     let leader: u64 = match cyclic {
                         true -> group.minimum,
                         false -> ACYCLIC

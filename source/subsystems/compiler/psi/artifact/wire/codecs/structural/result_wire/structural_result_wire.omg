@@ -94,7 +94,7 @@ public data DecodeOperationResultPrefix [copy] {
 
 public data ReferenceSourceOutcome [copy] {
     code: u32;
-    needs_package_replay: bool;
+    needs_package_replay: bool8;
 }
 
 public machine write_u8(
@@ -662,14 +662,14 @@ public machine decode_qualification_change_header(
 // fast-paths empty reference sources, checks leaf & access match before
 // referent/hidden-package replay classification.
 public machine evaluate_reference_source_entry(
-    is_reference_leaf: bool,
-    has_formal_ingress: bool,
+    is_reference_leaf: bool8,
+    has_formal_ingress: bool8,
     leaf_access: u8,
     source_access: u8,
     source_extent: u8,
     leaf_referent: u64,
     endpoint_type: u64,
-    has_hidden_referent: bool,
+    has_hidden_referent: bool8,
     hidden_referent: u64
 ) -> ReferenceSourceOutcome {
     match is_reference_leaf {

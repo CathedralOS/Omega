@@ -287,9 +287,9 @@ machine read_ref_origin_win(
     let id: u64 = read_u64_win(@win[1u64..9u64]);
     let acc: u8 = win[9u64];
     let ext: u8 = win[10u64];
-    let kind_ok: bool = k >= REF_ORIGIN_PARAMETER && k <= REF_ORIGIN_UPGRADED_PARAMETER;
-    let access_ok: bool = acc >= ACCESS_OWNED && acc <= ACCESS_WRITE_ONLY_BORROW;
-    let extent_ok: bool = ext == REF_EXTENT_PROJECTED || ext == REF_EXTENT_WITHIN_REGION;
+    let kind_ok: bool8 = k >= REF_ORIGIN_PARAMETER && k <= REF_ORIGIN_UPGRADED_PARAMETER;
+    let access_ok: bool8 = acc >= ACCESS_OWNED && acc <= ACCESS_WRITE_ONLY_BORROW;
+    let extent_ok: bool8 = ext == REF_EXTENT_PROJECTED || ext == REF_EXTENT_WITHIN_REGION;
     match !kind_ok || !access_ok || !extent_ok {
         true -> DecodeRefOriginResult {
                 status: |md|::CALLABLE_ERR_INVALID_TAG,
@@ -329,9 +329,9 @@ public machine encode_reference_origin_header(
     hdr: ReferenceOriginHeader
 ) -> |md|::EncodeResult
     reaches none {
-    let kind_ok: bool = hdr.kind >= REF_ORIGIN_PARAMETER && hdr.kind <= REF_ORIGIN_UPGRADED_PARAMETER;
-    let access_ok: bool = hdr.access >= ACCESS_OWNED && hdr.access <= ACCESS_WRITE_ONLY_BORROW;
-    let extent_ok: bool = hdr.extent == REF_EXTENT_PROJECTED || hdr.extent == REF_EXTENT_WITHIN_REGION;
+    let kind_ok: bool8 = hdr.kind >= REF_ORIGIN_PARAMETER && hdr.kind <= REF_ORIGIN_UPGRADED_PARAMETER;
+    let access_ok: bool8 = hdr.access >= ACCESS_OWNED && hdr.access <= ACCESS_WRITE_ONLY_BORROW;
+    let extent_ok: bool8 = hdr.extent == REF_EXTENT_PROJECTED || hdr.extent == REF_EXTENT_WITHIN_REGION;
     match !kind_ok || !access_ok || !extent_ok {
         true -> |md|::EncodeResult { status: |md|::CALLABLE_ERR_INVALID_TAG, next_offset: offset },
         false ->
@@ -411,8 +411,8 @@ machine read_lifetime_dep_win(
     let k: u8 = win[0u64];
     let arg_idx: u32 = read_u32_win(@win[1u64..5u64]);
     let acc: u8 = win[5u64];
-    let kind_ok: bool = k == LIFETIME_DEP_REFERENT || k == LIFETIME_DEP_STORED;
-    let access_ok: bool = acc >= ACCESS_OWNED && acc <= ACCESS_WRITE_ONLY_BORROW;
+    let kind_ok: bool8 = k == LIFETIME_DEP_REFERENT || k == LIFETIME_DEP_STORED;
+    let access_ok: bool8 = acc >= ACCESS_OWNED && acc <= ACCESS_WRITE_ONLY_BORROW;
     match !kind_ok || !access_ok {
         true -> DecodeLifetimeDepResult {
                 status: |md|::CALLABLE_ERR_INVALID_TAG,
@@ -434,8 +434,8 @@ public machine encode_lifetime_dependency_header(
     dep: LifetimeDependencyHeader
 ) -> |md|::EncodeResult
     reaches none {
-    let kind_ok: bool = dep.kind == LIFETIME_DEP_REFERENT || dep.kind == LIFETIME_DEP_STORED;
-    let access_ok: bool = dep.access >= ACCESS_OWNED && dep.access <= ACCESS_WRITE_ONLY_BORROW;
+    let kind_ok: bool8 = dep.kind == LIFETIME_DEP_REFERENT || dep.kind == LIFETIME_DEP_STORED;
+    let access_ok: bool8 = dep.access >= ACCESS_OWNED && dep.access <= ACCESS_WRITE_ONLY_BORROW;
     match !kind_ok || !access_ok {
         true -> |md|::EncodeResult { status: |md|::CALLABLE_ERR_INVALID_TAG, next_offset: offset },
         false ->
@@ -472,7 +472,7 @@ public machine decode_lifetime_dependency_header(
 
 public machine is_valid_primitive_judgment_tag(
     tag: u8
-) -> bool
+) -> bool8
     reaches none {
     tag <= PRIM_JUDGMENT_CLOSED_FLOAT_INT_REL
 }

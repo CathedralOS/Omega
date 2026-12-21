@@ -21,32 +21,32 @@ public const CAPTURE_PURPOSE_ADDRESS: u32 = 0u32;
 public const CAPTURE_PURPOSE_LOAN: u32 = 1u32;
 
 public data PrefixShapeFacts [copy] {
-    is_fixed_array: bool;
-    is_byte_sequence: bool;
-    is_plain_owned: bool;
-    is_descriptor: bool;
-    is_access_projection: bool;
-    has_runtime_path_tip: bool;
-    has_primitive_projection: bool;
+    is_fixed_array: bool8;
+    is_byte_sequence: bool8;
+    is_plain_owned: bool8;
+    is_descriptor: bool8;
+    is_access_projection: bool8;
+    has_runtime_path_tip: bool8;
+    has_primitive_projection: bool8;
 }
 
 public data CaptureClassification [copy] {
-    valid: bool;
+    valid: bool8;
     prefix_length: u64;
-    has_projection: bool;
+    has_projection: bool8;
     backing: u32;
 }
 
 public data ObservedAddressSource [copy] {
-    has_pointee: bool;
+    has_pointee: bool8;
     pointee_type_id: u32;
-    has_projection: bool;
+    has_projection: bool8;
 }
 
 public data NativeBorrowDecision [copy] {
-    valid: bool;
-    records_native_borrow: bool;
-    needs_native_formation_origin: bool;
+    valid: bool8;
+    records_native_borrow: bool8;
+    needs_native_formation_origin: bool8;
     enclosing_source_count: u64;
 }
 
@@ -70,7 +70,7 @@ machine find_first_runtime_index_loop(
 machine byte_window_suffix_valid_loop(
     path_segments: @[u32],
     segment_index: u64
-) -> bool
+) -> bool8
     requires segment_index <= path_segments.length
     terminates by path_segments.length - segment_index {
     match segment_index == path_segments.length {
@@ -127,7 +127,7 @@ public machine classify_captured_storage_source_for_purpose(
                             }
                     },
                 false -> {
-                    let loan_fixed_array: bool = purpose == CAPTURE_PURPOSE_LOAN && prefix_facts.is_fixed_array;
+                    let loan_fixed_array: bool8 = purpose == CAPTURE_PURPOSE_LOAN && prefix_facts.is_fixed_array;
                     let backing: u32 = match prefix_facts.is_byte_sequence {
                         true -> BACKING_BYTE_WINDOW,
                         false ->
@@ -147,7 +147,7 @@ public machine classify_captured_storage_source_for_purpose(
                     match backing == BACKING_NONE {
                         true -> invalid,
                         false -> {
-                            let suffix_allowed: bool = match backing == BACKING_BYTE_WINDOW {
+                            let suffix_allowed: bool8 = match backing == BACKING_BYTE_WINDOW {
                                 true -> byte_window_suffix_valid_loop(path_segments, prefix_length),
                                 false -> true
                             };
@@ -186,7 +186,7 @@ public machine classify_borrowed_source_projection(
 
 machine count_enclosing_observations_loop(
     sources: @[ObservedAddressSource],
-    exact: bool,
+    exact: bool8,
     referent_type_id: u32,
     source_index: u64,
     enclosing_count: u64
@@ -199,7 +199,7 @@ machine count_enclosing_observations_loop(
         false -> enclosing_count,
         true -> {
             let observed: ObservedAddressSource = sources[source_index];
-            let is_enclosing: bool = !exact || !observed.has_pointee || observed.pointee_type_id != referent_type_id;
+            let is_enclosing: bool8 = !exact || !observed.has_pointee || observed.pointee_type_id != referent_type_id;
             let next_count: u64 = match is_enclosing && enclosing_count < sources.length {
                 true -> enclosing_count + 1u64,
                 false -> enclosing_count
@@ -210,12 +210,12 @@ machine count_enclosing_observations_loop(
 }
 
 public machine evaluate_native_address_borrow(
-    result_is_reference: bool,
+    result_is_reference: bool8,
     referent_type_id: u32,
     sources: @[ObservedAddressSource],
-    exact: bool,
+    exact: bool8,
     parameter_count: u64,
-    opaque: bool
+    opaque: bool8
 ) -> NativeBorrowDecision {
     match !result_is_reference {
         true -> NativeBorrowDecision {
@@ -225,10 +225,10 @@ public machine evaluate_native_address_borrow(
                 enclosing_source_count: 0u64
             },
         false -> {
-            let known: bool = sources.length > 0u64;
+            let known: bool8 = sources.length > 0u64;
             let enclosing_count: u64 = count_enclosing_observations_loop(sources, exact, referent_type_id, 0u64, 0u64);
-            let needs_native_formation: bool = enclosing_count > 0u64;
-            let needs_origin: bool = !known || opaque || needs_native_formation || parameter_count > 0u64;
+            let needs_native_formation: bool8 = enclosing_count > 0u64;
+            let needs_origin: bool8 = !known || opaque || needs_native_formation || parameter_count > 0u64;
             NativeBorrowDecision {
                 valid: true,
                 records_native_borrow: known,

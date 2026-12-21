@@ -6,9 +6,9 @@ use element_extent.omg;
 
 public machine element_effects_classify_scalar_type_atom(
     carrier_kind: u8,
-    is_address: bool,
-    is_signed: bool,
-    has_fixed_bits: bool
+    is_address: bool8,
+    is_signed: bool8,
+    has_fixed_bits: bool8
 ) -> u8 {
     |access_policies|::classify_scalar_type_atom(carrier_kind, is_address, is_signed, has_fixed_bits)
 }
@@ -24,7 +24,7 @@ public machine element_effects_validate_access_caller_routes(
 public machine element_effects_byte_predicate_whole_admitted(
     types: @[|element_extent|::ElemTypeRow],
     tip_type: u32
-) -> bool {
+) -> bool8 {
     |element_extent|::byte_predicate_whole_admitted(types, tip_type)
 }
 

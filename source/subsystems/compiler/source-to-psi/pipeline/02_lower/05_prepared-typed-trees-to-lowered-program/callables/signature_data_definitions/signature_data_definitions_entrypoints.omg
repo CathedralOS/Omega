@@ -27,7 +27,7 @@ public machine declare_route(
 public machine reached_records_into(
     graph: @[|data_types|::RecordGraphNode],
     start: u64,
-    visited: @mutable [bool],
+    visited: @mutable [bool8],
     out_reached: @mutable [u64]
 ) -> |data_types|::BlockSliceResult {
     |data_types|::reached_records_into(graph, start, visited, out_reached)
@@ -36,8 +36,8 @@ public machine reached_records_into(
 public machine record_block_into(
     graph: @[|data_types|::RecordGraphNode],
     record: u64,
-    visited_fwd: @mutable [bool],
-    visited_back: @mutable [bool],
+    visited_fwd: @mutable [bool8],
+    visited_back: @mutable [bool8],
     reached_buf: @mutable [u64],
     back_buf: @mutable [u64],
     out_block: @mutable [u64]
@@ -48,23 +48,23 @@ public machine record_block_into(
 public machine check_generic_application_into(
     param_count: u64,
     record_id: u64,
-    case_arity_matches: bool,
+    case_arity_matches: bool8,
     fields: @[|data_types|::GenericAppField],
     field_count: u64,
-    bound_present: @mutable [bool],
+    bound_present: @mutable [bool8],
     bound_type: @mutable [u64]
 ) -> u64 {
     |data_types|::check_generic_application_into(param_count, record_id, case_arity_matches, fields, field_count, bound_present, bound_type)
 }
 
 public machine check_named_match_into(
-    has_expected_result: bool,
-    single_valid_match_capture: bool,
-    result_is_strict_sort: bool,
+    has_expected_result: bool8,
+    single_valid_match_capture: bool8,
+    result_is_strict_sort: bool8,
     case_count: u64,
     arms: @[|named_data|::MatchArmDesc],
     arm_count: u64,
-    covered: @mutable [bool]
+    covered: @mutable [bool8]
 ) -> |named_data|::NamedMatchResult {
     |named_data|::check_named_match_into(has_expected_result, single_valid_match_capture, result_is_strict_sort, case_count, arms, arm_count, covered)
 }

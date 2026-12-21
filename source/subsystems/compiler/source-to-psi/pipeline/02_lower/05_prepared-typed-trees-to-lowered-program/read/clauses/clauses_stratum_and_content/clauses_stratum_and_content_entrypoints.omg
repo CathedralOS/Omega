@@ -26,7 +26,7 @@ public machine contains_itself_directly(
     decls: @[|ps|::DataDeclRow],
     edges: @[|ps|::FieldEdgeRow],
     decl_idx: u64
-) -> bool {
+) -> bool8 {
     |ps|::contains_itself_directly(decls, edges, decl_idx)
 }
 
@@ -34,7 +34,7 @@ public machine is_mathematical_data(
     decls: @[|ps|::DataDeclRow],
     edges: @[|ps|::FieldEdgeRow],
     decl_idx: u64
-) -> bool {
+) -> bool8 {
     |ps|::is_mathematical_data(decls, edges, decl_idx)
 }
 
@@ -42,9 +42,9 @@ public machine contains_itself_with_scratch(
     decls: @[|ps|::DataDeclRow],
     edges: @[|ps|::FieldEdgeRow],
     decl_idx: u64,
-    visited: @mutable [bool],
+    visited: @mutable [bool8],
     stack: @mutable [u64]
-) -> bool {
+) -> bool8 {
     |ps|::contains_itself_with_scratch(decls, edges, decl_idx, visited, stack)
 }
 
@@ -52,17 +52,17 @@ public machine is_mathematical_data_with_scratch(
     decls: @[|ps|::DataDeclRow],
     edges: @[|ps|::FieldEdgeRow],
     decl_idx: u64,
-    outer_visited: @mutable [bool],
+    outer_visited: @mutable [bool8],
     outer_stack: @mutable [u64],
-    cycle_visited: @mutable [bool],
+    cycle_visited: @mutable [bool8],
     cycle_stack: @mutable [u64]
-) -> bool {
+) -> bool8 {
     |ps|::is_mathematical_data_with_scratch(decls, edges, decl_idx, outer_visited, outer_stack, cycle_visited, cycle_stack)
 }
 
 public machine is_proof_machine(
     machines: @[|ps|::MachineStratumSpec],
     idx: u64
-) -> bool {
+) -> bool8 {
     |ps|::is_proof_machine(machines, idx)
 }

@@ -23,8 +23,8 @@ public machine owns_entry(
     plan: @|planner|::ValidatedBuildPlan,
     build: @|custody|::SourceFile,
     entry: @|custody|::SourceFile
-) -> bool {
-    let registered: bool = plan.dependency_count != 0;
+) -> bool8 {
+    let registered: bool8 = plan.dependency_count != 0;
     let root: |provenance|::PackageKeyIdentity = match registered {
         true -> |provenance|::PackageKeyIdentity { digest: plan.root_package_digest.bytes },
         false -> build.package_identity
@@ -105,11 +105,11 @@ machine locate(
         index == files.length -> found,
         _ -> {
             let page: @|custody|::SourceFile = @files[index];
-            let local: bool = files[0].has_package_identity == page.has_package_identity && (!page.has_package_identity || |provenance|::package_key_eq(
+            let local: bool8 = files[0].has_package_identity == page.has_package_identity && (!page.has_package_identity || |provenance|::package_key_eq(
                 files[0].package_identity,
                 page.package_identity
             ));
-            let matches: bool = local && |imports|::local_alias_pools(build_pool, product_pool, build, page, items, result, selected).length != 0;
+            let matches: bool8 = local && |imports|::local_alias_pools(build_pool, product_pool, build, page, items, result, selected).length != 0;
             transition {
                 matches && (found != files.length || page.source_id.index != index) -> files.length,
                 _ ->
@@ -230,7 +230,7 @@ public machine include(
     target: u8,
     row: |providers|::Selection,
     declaration: Resolution
-) -> bool {
+) -> bool8 {
     let count: u64 = choices.count;
     transition declaration {
         Resolution::Selected { subject, provider } -> {

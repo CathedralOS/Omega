@@ -8,7 +8,7 @@ public trait PsiSemanticsDescriptorLoanChoicesTests {
 }
 
 machine require_true(
-    condition: bool
+    condition: bool8
 )
     crashes? Trap {
     transition condition {
@@ -124,9 +124,9 @@ public machine test_element_loans_normalization_and_predecessor_selection()
 
     // Predecessor candidate matching: unique, missing, and ambiguous.
     let source_ids: [u64; 3] = [100u64, 200u64, 300u64];
-    let reaches_unique: [bool; 3] = [false, true, false];
-    let reaches_none: [bool; 3] = [false, false, false];
-    let reaches_ambiguous: [bool; 3] = [true, false, true];
+    let reaches_unique: [bool8; 3] = [false, true, false];
+    let reaches_none: [bool8; 3] = [false, false, false];
+    let reaches_ambiguous: [bool8; 3] = [true, false, true];
 
     let unique_match: |loan_choices|::PredecessorCandidateMatch = |loan_choices|::select_unique_predecessor_source(@source_ids[..], @reaches_unique[..]);
     let none_match: |loan_choices|::PredecessorCandidateMatch = |loan_choices|::select_unique_predecessor_source(@source_ids[..], @reaches_none[..]);
@@ -159,7 +159,7 @@ public machine test_inductive_grounding_accepts_rooted_loops_and_rejects_cycles(
         }
     ];
     let grounded_edges: [u64; 3] = [0u64, 2u64, 1u64];
-    mutable grounded_flags: [bool; 3] = [false, false, false];
+    mutable grounded_flags: [bool8; 3] = [false, false, false];
     require_true(|loan_choices|::verify_inductive_grounding(@grounded_nodes[..], @grounded_edges[..], @mutable grounded_flags[..]));
 
     // Isolated self-supporting cycle: node 0 is Loan (base), but nodes 1 <-> 2 only point to each other.
@@ -181,7 +181,7 @@ public machine test_inductive_grounding_accepts_rooted_loops_and_rejects_cycles(
         }
     ];
     let cycle_edges: [u64; 2] = [2u64, 1u64];
-    mutable cycle_flags: [bool; 3] = [false, false, false];
+    mutable cycle_flags: [bool8; 3] = [false, false, false];
     require_true(!|loan_choices|::verify_inductive_grounding(@ungrounded_nodes[..], @cycle_edges[..], @mutable cycle_flags[..]));
 }
 
@@ -255,7 +255,7 @@ public machine test_flat_loan_choice_nodes_lookup_take_root_and_grounding()
     // Incoming detection & grounded loop verification directly over flat sorted table.
     require_true(|flcn|::flat_includes_incoming(@nodes[..], 4u64));
     let grounded_srcs: [|flcn|::LoanChoiceKey; 4] = [k_header, k_from_1, k_from_2, k_body];
-    mutable g_flags: [bool; 4] = [false, false, false, false];
+    mutable g_flags: [bool8; 4] = [false, false, false, false];
     require_true(|flcn|::verify_flat_inductive_grounding(@nodes[..], 4u64, @grounded_srcs[..], @mutable g_flags[..]));
 
     // Negative twin: replace header arrivals so header <-> body form an ungrounded cycle.

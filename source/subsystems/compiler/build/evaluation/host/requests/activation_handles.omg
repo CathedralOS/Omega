@@ -33,7 +33,7 @@ public data MintedMarker [copy] {
 }
 
 public data DecodedSlot [copy] {
-    found: bool;
+    found: bool8;
     slot: u64;
 }
 
@@ -146,8 +146,7 @@ machine find_issued_ordinal_loop(
 ) -> DecodedSlot
     requires count <= issued.length
     requires binding_index <= count
-    terminates by count - binding_index
-{
+    terminates by count - binding_index {
     match binding_index < count {
         true -> {
             let row: IssuedInputBinding = issued[binding_index];
@@ -289,8 +288,7 @@ machine copy_chunk_loop(
 )
     requires dst.length == src.length
     requires byte_index <= src.length
-    terminates by src.length - byte_index
-{
+    terminates by src.length - byte_index {
     match byte_index < src.length {
         true -> {
             dst[byte_index] = src[byte_index];
@@ -304,7 +302,7 @@ public machine append_build_log(
     state: @mutable BuildLogState,
     buf: @mutable [u8],
     chunk: @[u8],
-    newline: bool
+    newline: bool8
 ) -> u8 {
     let cur_len: u64 = state.byte_len;
     let c_len: u64 = chunk.length;

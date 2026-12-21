@@ -29,7 +29,7 @@ public data DeclarationCustodySummary [copy] {
 
 public data AdmittedEvaluationReceipt [copy] {
     artifact_id: u64;
-    has_target: bool;
+    has_target: bool8;
     target_id: u64;
     declaration_id: u64;
     requester: DeclarationCustodySummary;
@@ -43,7 +43,7 @@ public data DeclarationAuthorityReq [copy] {
 public data DeclarationSummary [copy] {
     declaration_id: u64;
     custody: DeclarationCustodySummary;
-    entry_requires: bool;
+    entry_requires: bool8;
     req_start: u64;
     req_end: u64;
 }
@@ -51,9 +51,9 @@ public data DeclarationSummary [copy] {
 public data InvocationEdgeSummary [copy] {
     caller_decl: u64;
     callee_decl: u64;
-    is_provider: bool;
-    is_static_delegation: bool;
-    has_ordinal: bool;
+    is_provider: bool8;
+    is_static_delegation: bool8;
+    has_ordinal: bool8;
     call_ordinal: u64;
 }
 
@@ -68,12 +68,11 @@ public data SupplierDispatchRow [copy] {
 public machine require_admitted_invocation(
     receipt: AdmittedEvaluationReceipt,
     artifact_id: u64,
-    has_target: bool,
+    has_target: bool8,
     target_id: u64,
     declaration_id: u64
 ) -> u8
-    reaches none
-{
+    reaches none {
     match receipt.artifact_id != artifact_id {
         true -> ADMIT_ERR_ARTIFACT_MISMATCH,
         false ->
@@ -94,8 +93,7 @@ public machine check_work_schedule_match(
     recorded_schedule_id: u64,
     current_schedule_id: u64
 ) -> u8
-    reaches none
-{
+    reaches none {
     match recorded_schedule_id == current_schedule_id {
         true -> ADMIT_OK,
         false -> ADMIT_ERR_SCHEDULE_MISMATCH
@@ -108,8 +106,7 @@ public machine check_pending_evaluation_conditions(
     pending_owners: @[u64],
     dependencies: @[u64]
 ) -> u8
-    reaches none
-{
+    reaches none {
     scan_pending(pending_owners, dependencies, 0u64)
 
     machine scan_pending(
@@ -118,8 +115,7 @@ public machine check_pending_evaluation_conditions(
         i: u64
     ) -> u8
         requires i <= pending.length
-        terminates by pending.length - i
-    {
+        terminates by pending.length - i {
         transition i < pending.length {
             false -> ADMIT_OK,
             true -> {
@@ -136,10 +132,9 @@ public machine check_pending_evaluation_conditions(
         arr: @[u64],
         target: u64,
         j: u64
-    ) -> bool
+    ) -> bool8
         requires j <= arr.length
-        terminates by arr.length - j
-    {
+        terminates by arr.length - j {
         transition j < arr.length {
             false -> false,
             true ->
@@ -159,10 +154,9 @@ public machine has_authority_request(
     span: u64,
     requester_pkg: u64,
     owner_pkg: u64
-) -> bool
+) -> bool8
     terminates by span
-    reaches none
-{
+    reaches none {
     transition span == 0u64 {
         true -> false,
         false -> {
@@ -202,10 +196,9 @@ machine has_authority_request_fast(
     end: u64,
     requester_pkg: u64,
     owner_pkg: u64
-) -> bool
+) -> bool8
     requires start <= end && end <= requests.length
-    reaches none
-{
+    reaches none {
     match start == end {
         true -> false,
         false -> {
@@ -251,11 +244,10 @@ public machine check_declaration_selection(
     requester: DeclarationCustodySummary,
     owner: DeclarationCustodySummary,
     allowed_edges: @[DeclarationAuthorityReq],
-    consent_allows_user: bool,
-    consent_allows_supplied_pkg: bool
+    consent_allows_user: bool8,
+    consent_allows_supplied_pkg: bool8
 ) -> u8
-    reaches none
-{
+    reaches none {
     match requester.kind == CUSTODY_MISSING || owner.kind == CUSTODY_MISSING {
         true -> ADMIT_ERR_MISSING_PROVENANCE,
         false ->
@@ -319,11 +311,10 @@ public machine validate_invocation_selections(
     edges: @[InvocationEdgeSummary],
     supplier_rows: @[SupplierDispatchRow],
     allowed_edges: @[DeclarationAuthorityReq],
-    consent_allows_user: bool,
-    consent_allows_supplied_pkg: bool
+    consent_allows_user: bool8,
+    consent_allows_supplied_pkg: bool8
 ) -> u8
-    reaches none
-{
+    reaches none {
     let root_idx: u64 = find_decl(declarations, root_decl, 0u64);
     match root_idx >= declarations.length {
         true -> ADMIT_ERR_DECLARATION_MISMATCH,
@@ -368,8 +359,7 @@ public machine validate_invocation_selections(
         i: u64
     ) -> u64
         requires i <= ds.length
-        terminates by ds.length - i
-    {
+        terminates by ds.length - i {
         transition i < ds.length {
             false -> ds.length,
             true ->
@@ -387,8 +377,7 @@ public machine validate_invocation_selections(
         i: u64
     ) -> u8
         requires i <= ds.length
-        terminates by ds.length - i
-    {
+        terminates by ds.length - i {
         transition i < ds.length {
             false -> ADMIT_OK,
             true -> {
@@ -415,8 +404,7 @@ public machine validate_invocation_selections(
         end: u64
     ) -> u8
         requires idx <= end && end <= reqs.length
-        terminates by end - idx
-    {
+        terminates by end - idx {
         transition idx < end {
             false -> ADMIT_OK,
             true -> {
@@ -443,8 +431,7 @@ public machine validate_invocation_selections(
         lo: u64,
         span: u64
     ) -> u64
-        terminates by span
-    {
+        terminates by span {
         transition span == 0u64 {
             true -> rows.length,
             false -> {
@@ -525,13 +512,12 @@ public machine validate_invocation_selections(
         es: @[InvocationEdgeSummary],
         srows: @[SupplierDispatchRow],
         allowed: @[DeclarationAuthorityReq],
-        c_user: bool,
-        c_pkg: bool,
+        c_user: bool8,
+        c_pkg: bool8,
         i: u64
     ) -> u8
         requires i <= es.length
-        terminates by es.length - i
-    {
+        terminates by es.length - i {
         transition i < es.length {
             false -> ADMIT_OK,
             true -> {
@@ -562,14 +548,14 @@ public machine validate_invocation_selections(
                                                         match src.req_start <= src.req_end && src.req_end <= reqs.length {
                                                             false -> ADMIT_ERR_SUPPLIER_REQUEST_MISSING,
                                                             true -> {
-                                                                let has1: bool = has_authority_request_fast(
+                                                                let has1: bool8 = has_authority_request_fast(
                                                                     reqs,
                                                                     src.req_start,
                                                                     src.req_end,
                                                                     src.custody.package_id,
                                                                     sup.supplier_pkg
                                                                 );
-                                                                let has2: bool = has_authority_request_fast(
+                                                                let has2: bool8 = has_authority_request_fast(
                                                                     reqs,
                                                                     src.req_start,
                                                                     src.req_end,

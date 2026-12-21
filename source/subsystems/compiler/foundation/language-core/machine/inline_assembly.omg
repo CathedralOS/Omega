@@ -172,12 +172,12 @@ public const X86_FLAGS_ARITHMETIC_MASK: u64 = 0x8d5u64;
 // --- Records ----------------------------------------------------------------
 
 public data AsmCodeResult [copy] {
-    found: bool;
+    found: bool8;
     code: u8;
 }
 
 public data AsmOptionalU64 [copy] {
-    found: bool;
+    found: bool8;
     value: u64;
 }
 
@@ -186,12 +186,12 @@ public data AsmRegisterView [copy] {
 }
 
 public data AsmRegisterViewResult [copy] {
-    found: bool;
+    found: bool8;
     view: AsmRegisterView;
 }
 
 public data AsmTargetApplicabilityResult [copy] {
-    found: bool;
+    found: bool8;
     target: u8;
 }
 
@@ -220,7 +220,7 @@ public data X86FlagsEnvironment [copy] {
 }
 
 public data X86FlagsEnvironmentResult [copy] {
-    valid: bool;
+    valid: bool8;
     environment: X86FlagsEnvironment;
 }
 
@@ -229,7 +229,7 @@ public data X86FlagsEnvironmentResult [copy] {
 machine bytes_equal(
     left_bytes: @[u8],
     right_bytes: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     transition left_bytes.length != right_bytes.length {
         true -> false,
@@ -240,7 +240,7 @@ machine bytes_equal(
         left_bytes: @[u8],
         right_bytes: @[u8],
         byte_index: u64
-    ) -> bool
+    ) -> bool8
         requires left_bytes.length == right_bytes.length, byte_index <= left_bytes.length
         reaches none
         terminates by left_bytes.length - byte_index {
@@ -451,7 +451,7 @@ public machine asm_target_architecture_name(
 public machine asm_target_accepts_target_name(
     target: u8,
     target_name: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     let platform: |native_arch|::TargetPlatformResult = |native_arch|::target_platform(target_name);
     transition {
@@ -499,7 +499,7 @@ public machine asm_gdt_op_from_intrinsic_name(
 
 public machine asm_gdt_op_writes_operand(
     operation: u8
-) -> bool
+) -> bool8
     reaches none {
     operation == |register_operations|::GDT_STORE
 }
@@ -539,7 +539,7 @@ public machine asm_fx_state_op_from_intrinsic_name(
 
 public machine asm_fx_state_op_writes_operand(
     operation: u8
-) -> bool
+) -> bool8
     reaches none {
     operation == |register_operations|::FX_SAVE
 }
@@ -596,21 +596,21 @@ public machine asm_privilege_exit_input_count(
 
 public machine asm_privilege_exit_restores_register_block(
     exit_kind: u8
-) -> bool
+) -> bool8
     reaches none {
     exit_kind == |register_operations|::PRIV_EXIT_IRETQ_FULL || exit_kind == |register_operations|::PRIV_EXIT_SYSRETQ_FULL
 }
 
 public machine asm_privilege_exit_is_interrupt_return(
     exit_kind: u8
-) -> bool
+) -> bool8
     reaches none {
     exit_kind == |register_operations|::PRIV_EXIT_IRETQ || exit_kind == |register_operations|::PRIV_EXIT_IRETQ_FULL
 }
 
 public machine asm_privilege_exit_is_system_return(
     exit_kind: u8
-) -> bool
+) -> bool8
     reaches none {
     exit_kind == |register_operations|::PRIV_EXIT_SYSRETQ || exit_kind == |register_operations|::PRIV_EXIT_SYSRETQ_FULL
 }
@@ -645,7 +645,7 @@ public machine asm_hw_entry_idt_frame_words(
 
 public machine is_canonical_x86_user_address(
     address: u64
-) -> bool
+) -> bool8
     reaches none {
     address <= |register_operations|::X86_CANONICAL_LOW_MAX
 }
@@ -1170,7 +1170,7 @@ public machine asm_sysreg_from_write_mnemonic(
 
 public machine asm_operand_access_requires_place(
     access: u8
-) -> bool
+) -> bool8
     reaches none {
     access == ASM_OPERAND_ACCESS_READ_PLACE || access == ASM_OPERAND_ACCESS_WRITE
 }
@@ -1596,7 +1596,7 @@ public machine asm_contract_operand_expected_type_name(
 public machine asm_contract_operand_has_maximum_literal(
     contract: AsmInstructionContract,
     operand_index: u64
-) -> bool
+) -> bool8
     reaches none {
     operand_index < asm_contract_operand_count(contract) && asm_contract_operand_access(contract, operand_index) == ASM_OPERAND_ACCESS_READ
 }
@@ -1624,7 +1624,7 @@ public machine asm_contract_operand_maximum_literal(
 public machine asm_contract_operand_requires_place(
     contract: AsmInstructionContract,
     operand_index: u64
-) -> bool
+) -> bool8
     reaches none {
     operand_index < asm_contract_operand_count(contract) && asm_operand_access_requires_place(asm_contract_operand_access(contract, operand_index))
 }
@@ -1855,7 +1855,7 @@ public machine asm_intrinsic_mnemonic(
 
 machine is_hidden_exit_len_2(
     mnemonic: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     transition {
         bytes_equal(mnemonic, "br") || bytes_equal(mnemonic, "bl") || bytes_equal(mnemonic, "bx") || bytes_equal(mnemonic, "bc") -> true,
@@ -1868,7 +1868,7 @@ machine is_hidden_exit_len_2(
 
 machine is_hidden_exit_len_3_part_0(
     mnemonic: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     transition {
         bytes_equal(mnemonic, "blr") || bytes_equal(mnemonic, "blx") || bytes_equal(mnemonic, "cbz") || bytes_equal(mnemonic, "tbz") -> true,
@@ -1881,7 +1881,7 @@ machine is_hidden_exit_len_3_part_0(
 
 machine is_hidden_exit_len_3_part_1(
     mnemonic: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     transition {
         bytes_equal(mnemonic, "jnp") || bytes_equal(mnemonic, "jpo") || bytes_equal(mnemonic, "jnc") -> true,
@@ -1891,7 +1891,7 @@ machine is_hidden_exit_len_3_part_1(
 
 machine is_hidden_exit_len_3(
     mnemonic: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     transition {
         is_hidden_exit_len_3_part_0(mnemonic) -> true,
@@ -1902,7 +1902,7 @@ machine is_hidden_exit_len_3(
 
 machine is_hidden_exit_len_4_part_0(
     mnemonic: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     transition {
         bytes_equal(mnemonic, "retq") || bytes_equal(mnemonic, "retn") || bytes_equal(mnemonic, "retw") || bytes_equal(mnemonic, "retf") -> true,
@@ -1915,7 +1915,7 @@ machine is_hidden_exit_len_4_part_0(
 
 machine is_hidden_exit_len_4_part_1(
     mnemonic: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     transition {
         bytes_equal(mnemonic, "loop") || bytes_equal(mnemonic, "jcxz") || bytes_equal(mnemonic, "int1") || bytes_equal(mnemonic, "int3") -> true,
@@ -1927,7 +1927,7 @@ machine is_hidden_exit_len_4_part_1(
 
 machine is_hidden_exit_len_4(
     mnemonic: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     transition {
         is_hidden_exit_len_4_part_0(mnemonic) -> true,
@@ -1938,7 +1938,7 @@ machine is_hidden_exit_len_4(
 
 machine is_hidden_exit_len_5(
     mnemonic: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     transition {
         bytes_equal(mnemonic, "retaa") || bytes_equal(mnemonic, "retab") || bytes_equal(mnemonic, "iretd") || bytes_equal(mnemonic, "iretw") -> true,
@@ -1951,7 +1951,7 @@ machine is_hidden_exit_len_5(
 
 machine is_hidden_exit_len_6(
     mnemonic: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     transition {
         bytes_equal(mnemonic, "blraaz") || bytes_equal(mnemonic, "blrabz") || bytes_equal(mnemonic, "eretaa") || bytes_equal(mnemonic, "eretab") -> true,
@@ -1962,7 +1962,7 @@ machine is_hidden_exit_len_6(
 
 machine is_hidden_control_exit_mnemonic(
     mnemonic: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     match mnemonic.length {
         2u64 -> is_hidden_exit_len_2(mnemonic),
@@ -1976,7 +1976,7 @@ machine is_hidden_control_exit_mnemonic(
 
 machine is_unmodeled_mem_len_3_part_0(
     mnemonic: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     transition {
         bytes_equal(mnemonic, "ldp") || bytes_equal(mnemonic, "stp") || bytes_equal(mnemonic, "pop") || bytes_equal(mnemonic, "ld1") -> true,
@@ -1989,7 +1989,7 @@ machine is_unmodeled_mem_len_3_part_0(
 
 machine is_unmodeled_mem_len_3_part_1(
     mnemonic: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     transition {
         bytes_equal(mnemonic, "lfs") || bytes_equal(mnemonic, "lgs") || bytes_equal(mnemonic, "ins") -> true,
@@ -1999,7 +1999,7 @@ machine is_unmodeled_mem_len_3_part_1(
 
 machine is_unmodeled_mem_len_3(
     mnemonic: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     transition {
         is_unmodeled_mem_len_3_part_0(mnemonic) -> true,
@@ -2010,7 +2010,7 @@ machine is_unmodeled_mem_len_3(
 
 machine is_unmodeled_mem_len_4_part_0(
     mnemonic: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     transition {
         bytes_equal(mnemonic, "ldnp") || bytes_equal(mnemonic, "stnp") || bytes_equal(mnemonic, "push") || bytes_equal(mnemonic, "popq") -> true,
@@ -2023,7 +2023,7 @@ machine is_unmodeled_mem_len_4_part_0(
 
 machine is_unmodeled_mem_len_4_part_1(
     mnemonic: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     transition {
         bytes_equal(mnemonic, "ldxr") || bytes_equal(mnemonic, "stxr") || bytes_equal(mnemonic, "ldax") || bytes_equal(mnemonic, "ldxp") -> true,
@@ -2036,7 +2036,7 @@ machine is_unmodeled_mem_len_4_part_1(
 
 machine is_unmodeled_mem_len_4_part_2(
     mnemonic: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     transition {
         bytes_equal(mnemonic, "cash") || bytes_equal(mnemonic, "casa") || bytes_equal(mnemonic, "casl") || bytes_equal(mnemonic, "casp") -> true,
@@ -2049,7 +2049,7 @@ machine is_unmodeled_mem_len_4_part_2(
 
 machine is_unmodeled_mem_len_4_part_3(
     mnemonic: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     transition {
         bytes_equal(mnemonic, "insd") -> true,
@@ -2059,7 +2059,7 @@ machine is_unmodeled_mem_len_4_part_3(
 
 machine is_unmodeled_mem_len_4(
     mnemonic: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     transition {
         is_unmodeled_mem_len_4_part_0(mnemonic) -> true,
@@ -2072,7 +2072,7 @@ machine is_unmodeled_mem_len_4(
 
 machine is_unmodeled_mem_len_5_part_0(
     mnemonic: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     transition {
         bytes_equal(mnemonic, "ldpsw") || bytes_equal(mnemonic, "pushq") || bytes_equal(mnemonic, "pushw") || bytes_equal(mnemonic, "pushl") -> true,
@@ -2085,7 +2085,7 @@ machine is_unmodeled_mem_len_5_part_0(
 
 machine is_unmodeled_mem_len_5_part_1(
     mnemonic: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     transition {
         bytes_equal(mnemonic, "sturb") || bytes_equal(mnemonic, "sturh") || bytes_equal(mnemonic, "ldtrb") || bytes_equal(mnemonic, "ldtrh") -> true,
@@ -2098,7 +2098,7 @@ machine is_unmodeled_mem_len_5_part_1(
 
 machine is_unmodeled_mem_len_5_part_2(
     mnemonic: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     transition {
         bytes_equal(mnemonic, "ldaxp") || bytes_equal(mnemonic, "stlxp") || bytes_equal(mnemonic, "ldarb") || bytes_equal(mnemonic, "ldarh") -> true,
@@ -2111,7 +2111,7 @@ machine is_unmodeled_mem_len_5_part_2(
 
 machine is_unmodeled_mem_len_5_part_3(
     mnemonic: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     transition {
         bytes_equal(mnemonic, "caslb") || bytes_equal(mnemonic, "caslh") || bytes_equal(mnemonic, "caspa") || bytes_equal(mnemonic, "caspl") -> true,
@@ -2124,7 +2124,7 @@ machine is_unmodeled_mem_len_5_part_3(
 
 machine is_unmodeled_mem_len_5_part_4(
     mnemonic: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     transition {
         bytes_equal(mnemonic, "movsw") || bytes_equal(mnemonic, "movsq") || bytes_equal(mnemonic, "lodsb") || bytes_equal(mnemonic, "lodsw") -> true,
@@ -2137,7 +2137,7 @@ machine is_unmodeled_mem_len_5_part_4(
 
 machine is_unmodeled_mem_len_5_part_5(
     mnemonic: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     transition {
         bytes_equal(mnemonic, "cmpsq") || bytes_equal(mnemonic, "outsb") || bytes_equal(mnemonic, "outsw") || bytes_equal(mnemonic, "outsd") -> true,
@@ -2147,7 +2147,7 @@ machine is_unmodeled_mem_len_5_part_5(
 
 machine is_unmodeled_mem_len_5(
     mnemonic: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     transition {
         is_unmodeled_mem_len_5_part_0(mnemonic) -> true,
@@ -2162,7 +2162,7 @@ machine is_unmodeled_mem_len_5(
 
 machine is_unmodeled_mem_len_6_part_0(
     mnemonic: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     transition {
         bytes_equal(mnemonic, "pushfd") || bytes_equal(mnemonic, "pushal") || bytes_equal(mnemonic, "pushad") || bytes_equal(mnemonic, "ldursb") -> true,
@@ -2175,7 +2175,7 @@ machine is_unmodeled_mem_len_6_part_0(
 
 machine is_unmodeled_mem_len_6_part_1(
     mnemonic: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     transition {
         bytes_equal(mnemonic, "stllrb") || bytes_equal(mnemonic, "stllrh") || bytes_equal(mnemonic, "ldaxrb") || bytes_equal(mnemonic, "ldaxrh") -> true,
@@ -2188,7 +2188,7 @@ machine is_unmodeled_mem_len_6_part_1(
 
 machine is_unmodeled_mem_len_6_part_2(
     mnemonic: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     transition {
         bytes_equal(mnemonic, "ldclrb") || bytes_equal(mnemonic, "ldclrh") || bytes_equal(mnemonic, "ldclra") || bytes_equal(mnemonic, "ldclrl") -> true,
@@ -2201,7 +2201,7 @@ machine is_unmodeled_mem_len_6_part_2(
 
 machine is_unmodeled_mem_len_6_part_3(
     mnemonic: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     transition {
         bytes_equal(mnemonic, "staddb") || bytes_equal(mnemonic, "staddh") || bytes_equal(mnemonic, "staddl") || bytes_equal(mnemonic, "stclrb") -> true,
@@ -2214,7 +2214,7 @@ machine is_unmodeled_mem_len_6_part_3(
 
 machine is_unmodeled_mem_len_6_part_4(
     mnemonic: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     transition {
         bytes_equal(mnemonic, "movnti") || bytes_equal(mnemonic, "movntq") || bytes_equal(mnemonic, "fxsave") || bytes_equal(mnemonic, "xsavec") -> true,
@@ -2225,7 +2225,7 @@ machine is_unmodeled_mem_len_6_part_4(
 
 machine is_unmodeled_mem_len_6(
     mnemonic: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     transition {
         is_unmodeled_mem_len_6_part_0(mnemonic) -> true,
@@ -2239,7 +2239,7 @@ machine is_unmodeled_mem_len_6(
 
 machine is_unmodeled_mem_len_7_part_0(
     mnemonic: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     transition {
         bytes_equal(mnemonic, "ldaprsb") || bytes_equal(mnemonic, "ldaprsh") || bytes_equal(mnemonic, "ldaprsw") || bytes_equal(mnemonic, "ldapurb") -> true,
@@ -2252,7 +2252,7 @@ machine is_unmodeled_mem_len_7_part_0(
 
 machine is_unmodeled_mem_len_7_part_1(
     mnemonic: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     transition {
         bytes_equal(mnemonic, "ldeorab") || bytes_equal(mnemonic, "ldeorah") || bytes_equal(mnemonic, "ldeorlb") || bytes_equal(mnemonic, "ldeorlh") -> true,
@@ -2265,7 +2265,7 @@ machine is_unmodeled_mem_len_7_part_1(
 
 machine is_unmodeled_mem_len_7_part_2(
     mnemonic: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     transition {
         bytes_equal(mnemonic, "ldsmina") || bytes_equal(mnemonic, "ldsminl") || bytes_equal(mnemonic, "ldumaxb") || bytes_equal(mnemonic, "ldumaxh") -> true,
@@ -2278,7 +2278,7 @@ machine is_unmodeled_mem_len_7_part_2(
 
 machine is_unmodeled_mem_len_7_part_3(
     mnemonic: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     transition {
         bytes_equal(mnemonic, "stsetlb") || bytes_equal(mnemonic, "stsetlh") || bytes_equal(mnemonic, "stsmaxb") || bytes_equal(mnemonic, "stsmaxh") -> true,
@@ -2291,7 +2291,7 @@ machine is_unmodeled_mem_len_7_part_3(
 
 machine is_unmodeled_mem_len_7_part_4(
     mnemonic: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     transition {
         bytes_equal(mnemonic, "fxrstor") || bytes_equal(mnemonic, "xrstors") -> true,
@@ -2301,7 +2301,7 @@ machine is_unmodeled_mem_len_7_part_4(
 
 machine is_unmodeled_mem_len_7(
     mnemonic: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     transition {
         is_unmodeled_mem_len_7_part_0(mnemonic) -> true,
@@ -2315,7 +2315,7 @@ machine is_unmodeled_mem_len_7(
 
 machine is_unmodeled_mem_len_8_part_0(
     mnemonic: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     transition {
         bytes_equal(mnemonic, "ldapursb") || bytes_equal(mnemonic, "ldapursh") || bytes_equal(mnemonic, "ldapursw") || bytes_equal(mnemonic, "ldaddalb") -> true,
@@ -2328,7 +2328,7 @@ machine is_unmodeled_mem_len_8_part_0(
 
 machine is_unmodeled_mem_len_8_part_1(
     mnemonic: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     transition {
         bytes_equal(mnemonic, "ldsminab") || bytes_equal(mnemonic, "ldsminah") || bytes_equal(mnemonic, "ldsminlb") || bytes_equal(mnemonic, "ldsminlh") -> true,
@@ -2341,7 +2341,7 @@ machine is_unmodeled_mem_len_8_part_1(
 
 machine is_unmodeled_mem_len_8_part_2(
     mnemonic: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     transition {
         bytes_equal(mnemonic, "stsmaxlh") || bytes_equal(mnemonic, "stsminlb") || bytes_equal(mnemonic, "stsminlh") || bytes_equal(mnemonic, "stumaxlb") -> true,
@@ -2353,7 +2353,7 @@ machine is_unmodeled_mem_len_8_part_2(
 
 machine is_unmodeled_mem_len_8(
     mnemonic: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     transition {
         is_unmodeled_mem_len_8_part_0(mnemonic) -> true,
@@ -2365,7 +2365,7 @@ machine is_unmodeled_mem_len_8(
 
 machine is_unmodeled_mem_len_9(
     mnemonic: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     transition {
         bytes_equal(mnemonic, "ldsmaxalb") || bytes_equal(mnemonic, "ldsmaxalh") || bytes_equal(mnemonic, "ldsminalb") || bytes_equal(mnemonic, "ldsminalh") ->
@@ -2379,7 +2379,7 @@ machine is_unmodeled_mem_len_9(
 
 machine is_unmodeled_mem_len_10(
     mnemonic: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     transition {
         bytes_equal(mnemonic, "cmpxchg16b") -> true,
@@ -2389,7 +2389,7 @@ machine is_unmodeled_mem_len_10(
 
 machine is_unmodeled_memory_access_mnemonic(
     mnemonic: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     match mnemonic.length {
         3u64 -> is_unmodeled_mem_len_3(mnemonic),

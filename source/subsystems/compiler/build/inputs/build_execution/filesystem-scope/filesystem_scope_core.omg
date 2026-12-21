@@ -47,17 +47,17 @@ public data TextSpan [copy] {
 }
 
 public data ScopeCustodyState [copy] {
-    has_live_source: bool;
-    has_canonical_metadata: bool;
-    canonical_metadata_required: bool;
+    has_live_source: bool8;
+    has_canonical_metadata: bool8;
+    canonical_metadata_required: bool8;
     canonical_metadata_commitment: u64;
-    has_sponsor: bool;
-    sponsor_owns_private_staging: bool;
-    has_captured_source: bool;
-    has_root_package: bool;
+    has_sponsor: bool8;
+    sponsor_owns_private_staging: bool8;
+    has_captured_source: bool8;
+    has_root_package: bool8;
     root_package_id: u64;
     root_role: u8;
-    has_execution_profile: bool;
+    has_execution_profile: bool8;
     execution_profile: u16;
 }
 
@@ -65,15 +65,15 @@ public data ScopeAccessSummary [copy] {
     access_kind: u8;
     read_root_count: u64;
     write_root_count: u64;
-    has_sponsor: bool;
-    sponsor_owns_private_staging: bool;
+    has_sponsor: bool8;
+    sponsor_owns_private_staging: bool8;
 }
 
 public data PrepareScopeDecision [copy] {
     status: u8;
-    uses_admitted_root: bool;
-    provisions_private_sponsor: bool;
-    validates_scoped_subset: bool;
+    uses_admitted_root: bool8;
+    provisions_private_sponsor: bool8;
+    validates_scoped_subset: bool8;
 }
 
 public data RequiredOutputsOutcome [copy] {
@@ -85,7 +85,7 @@ public data RequiredOutputsOutcome [copy] {
 public machine span_valid(
     span: TextSpan,
     pool_len: u64
-) -> bool {
+) -> bool8 {
     transition span.offset <= pool_len {
         true -> {
             span.len <= pool_len - span.offset
@@ -98,7 +98,7 @@ public machine spans_equal(
     pool: @[u8],
     a: TextSpan,
     b: TextSpan
-) -> bool {
+) -> bool8 {
     transition a.len == b.len && a.offset <= pool.length && b.offset <= pool.length {
         false -> false,
         true -> {
@@ -118,14 +118,13 @@ machine spans_equal_loop(
     b_off: u64,
     len: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires a_off <= pool.length
     requires len <= pool.length - a_off
     requires b_off <= pool.length
     requires len <= pool.length - b_off
     requires idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition idx == len {
         true -> true,
         false -> {
@@ -179,8 +178,7 @@ machine compare_spans_loop(
     requires b_off <= pool.length
     requires min_len <= pool.length - b_off
     requires idx <= min_len
-    terminates by min_len - idx
-{
+    terminates by min_len - idx {
     transition idx == min_len {
         true -> {
             transition a_len < b_len {
@@ -213,7 +211,7 @@ public machine span_starts_with(
     pool: @[u8],
     full: TextSpan,
     prefix: TextSpan
-) -> bool {
+) -> bool8 {
     transition full.offset <= pool.length && prefix.offset <= pool.length {
         false -> false,
         true -> {
@@ -232,7 +230,7 @@ public machine span_covers_or_equals_dir(
     pool: @[u8],
     full: TextSpan,
     prefix: TextSpan
-) -> bool {
+) -> bool8 {
     transition full.offset <= pool.length && prefix.offset <= pool.length {
         false -> false,
         true -> {
@@ -291,8 +289,8 @@ public machine span_covers_or_equals_dir(
 public machine relative_name_is_canonical(
     pool: @[u8],
     span: TextSpan,
-    allow_empty: bool
-) -> bool {
+    allow_empty: bool8
+) -> bool8 {
     transition span.offset <= pool.length {
         false -> false,
         true -> {
@@ -317,12 +315,11 @@ machine check_segments(
     seg_start: u64,
     end_pos: u64,
     cursor: u64
-) -> bool
+) -> bool8
     requires end_pos <= pool.length
     requires seg_start <= cursor
     requires cursor <= end_pos
-    terminates by end_pos - cursor
-{
+    terminates by end_pos - cursor {
     transition cursor == end_pos {
         true -> segment_valid(pool, seg_start, end_pos),
         false -> {
@@ -355,10 +352,9 @@ machine segment_valid(
     pool: @[u8],
     start: u64,
     end_pos: u64
-) -> bool
+) -> bool8
     requires start <= end_pos
-    requires end_pos <= pool.length
-{
+    requires end_pos <= pool.length {
     let len: u64 = end_pos - start;
     transition len == 0u64 {
         true -> false,
@@ -383,8 +379,8 @@ machine segment_valid(
 }
 
 public machine scope_for_root(
-    has_sponsor: bool,
-    sponsor_owns_private_staging: bool
+    has_sponsor: bool8,
+    sponsor_owns_private_staging: bool8
 ) -> ScopeCustodyState {
     ScopeCustodyState {
         has_live_source: false,
@@ -403,9 +399,9 @@ public machine scope_for_root(
 }
 
 public machine scope_for_admitted_root(
-    has_sponsor: bool,
-    sponsor_owns_private_staging: bool,
-    has_canonical_metadata: bool,
+    has_sponsor: bool8,
+    sponsor_owns_private_staging: bool8,
+    has_canonical_metadata: bool8,
     canonical_metadata_commitment: u64
 ) -> ScopeCustodyState {
     ScopeCustodyState {
@@ -447,7 +443,7 @@ public machine scope_with_package_activation(
 
 public machine scope_with_execution_profile(
     state: ScopeCustodyState,
-    has_profile: bool,
+    has_profile: bool8,
     profile: u16
 ) -> ScopeCustodyState {
     ScopeCustodyState {
@@ -488,7 +484,7 @@ public machine scope_validate_captured_source_metadata(
 public machine scope_validate_scoped_package_input(
     state: ScopeCustodyState,
     complete_metadata_commitment: u64,
-    is_subset_of_complete: bool
+    is_subset_of_complete: bool8
 ) -> u8 {
     match !state.has_canonical_metadata || state.canonical_metadata_commitment != complete_metadata_commitment || !is_subset_of_complete {
         true -> SCOPE_ERR_SCOPED_SUBSET_MISMATCH,
@@ -554,7 +550,7 @@ public machine scope_filesystem_access(
 public machine scope_is_private_snapshot_execution(
     state: ScopeCustodyState,
     access: ScopeAccessSummary
-) -> bool {
+) -> bool8 {
     transition access.access_kind == ACCESS_CAPTURED_SCOPED && access.has_sponsor && access.sponsor_owns_private_staging && state.has_captured_source
             && access.read_root_count == 0u64 {
         false -> false,
@@ -570,7 +566,7 @@ public machine scope_admit_program_files(
     state: ScopeCustodyState,
     read_count: u64,
     write_count: u64,
-    all_reads_present_in_source: bool
+    all_reads_present_in_source: bool8
 ) -> u8 {
     transition read_count == 0u64 && write_count == 0u64 {
         true -> SCOPE_OK,
@@ -590,7 +586,7 @@ public machine scope_admit_program_files(
 
 public machine scope_staged_output_tree_mode(
     state: ScopeCustodyState,
-    filesystem_reachable: bool
+    filesystem_reachable: bool8
 ) -> u8 {
     transition !filesystem_reachable {
         true -> STAGED_TREE_EMPTY_UNREACHABLE,
@@ -611,7 +607,7 @@ public machine admit_write_root_keys(
     current_build_dir_key: TextSpan,
     materialized_write_root: TextSpan
 ) -> u8 {
-    let spans_ok: bool = span_valid(source_root_key, pool.length) && span_valid(admitted_build_dir_key, pool.length) && span_valid(
+    let spans_ok: bool8 = span_valid(source_root_key, pool.length) && span_valid(admitted_build_dir_key, pool.length) && span_valid(
         current_build_dir_key,
         pool.length
     ) && span_valid(materialized_write_root, pool.length);
@@ -648,8 +644,7 @@ public machine canonicalize_required_outputs(
     out_roster: @mutable [TextSpan],
     ancestors_scratch: @mutable [TextSpan]
 ) -> RequiredOutputsOutcome
-    requires input_len <= inputs.length
-{
+    requires input_len <= inputs.length {
     transition input_len > REQUIRED_BUILD_OUTPUT_LIMIT {
         true -> RequiredOutputsOutcome {
                 status: SCOPE_ERR_LIMIT_EXCEEDED,
@@ -709,8 +704,7 @@ machine validate_outputs_canonical(
 ) -> u64
     requires input_len <= inputs.length
     requires idx <= input_len
-    terminates by input_len - idx
-{
+    terminates by input_len - idx {
     transition idx == input_len {
         true -> input_len,
         false -> {
@@ -731,8 +725,7 @@ machine copy_spans(
     requires len <= src.length
     requires len <= dst.length
     requires idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition idx == len {
         true -> {},
         false -> {
@@ -746,7 +739,7 @@ machine span_less_than(
     pool: @[u8],
     left: TextSpan,
     right: TextSpan
-) -> bool {
+) -> bool8 {
     compare_spans(pool, left, right) == 1u8
 }
 
@@ -755,8 +748,7 @@ machine sort_spans_if_needed(
     items: @mutable [TextSpan],
     len: u64
 )
-    requires len <= items.length
-{
+    requires len <= items.length {
     transition len > 1u64 {
         true -> {
             let last_parent: u64 = (len - 2u64) / 2u64;
@@ -775,8 +767,7 @@ machine build_spans_max_heap(
 )
     requires heap_size <= items.length
     requires parent_index < heap_size
-    terminates by parent_index
-{
+    terminates by parent_index {
     sift_spans_heap_down(pool, items, heap_size, parent_index);
     transition parent_index == 0u64 {
         true -> {},
@@ -790,8 +781,7 @@ machine drain_spans_max_heap(
     remaining_size: u64
 )
     requires remaining_size <= items.length
-    terminates by remaining_size
-{
+    terminates by remaining_size {
     transition remaining_size <= 1u64 {
         true -> {},
         false -> {
@@ -813,8 +803,7 @@ machine sift_spans_heap_down(
 )
     requires heap_size <= items.length
     requires root_index < heap_size
-    terminates by heap_size - root_index
-{
+    terminates by heap_size - root_index {
     let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
     transition root_index < remaining_after_root {
         false -> {},
@@ -854,13 +843,12 @@ machine has_covering_prefix_in_sorted_roster(
     prefix_limit: u64,
     current: TextSpan,
     scan_index: u64
-) -> bool
+) -> bool8
     requires prefix_limit <= roster.length
     requires current.offset <= pool.length
     requires current.len <= pool.length - current.offset
     requires scan_index <= current.len
-    terminates by current.len - scan_index
-{
+    terminates by current.len - scan_index {
     transition scan_index == current.len {
         true -> false,
         false -> {
@@ -884,9 +872,8 @@ machine has_covering_earlier_span(
     roster: @[TextSpan],
     current: TextSpan,
     prev_idx: u64
-) -> bool
-    requires prev_idx <= roster.length
-{
+) -> bool8
+    requires prev_idx <= roster.length {
     transition prev_idx == 0u64 {
         true -> false,
         false -> {
@@ -916,8 +903,7 @@ machine find_sorted_collision_loop(
 ) -> u64
     requires len <= roster.length
     requires idx >= 1u64 && idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition idx >= len {
         true -> len,
         false -> {
@@ -934,11 +920,10 @@ machine spans_strictly_sorted_loop(
     items: @[TextSpan],
     len: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires len <= items.length
     requires idx >= 1u64 && idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition idx >= len {
         true -> true,
         false -> {
@@ -954,9 +939,8 @@ machine spans_strictly_sorted(
     pool: @[u8],
     items: @[TextSpan],
     len: u64
-) -> bool
-    requires len <= items.length
-{
+) -> bool8
+    requires len <= items.length {
     transition len == 0u64 {
         true -> true,
         false -> {
@@ -982,8 +966,7 @@ public machine verify_required_outputs_sorted(
     completed_len: u64
 ) -> u8
     requires required_len <= required.length
-    requires completed_len <= completed_sorted.length
-{
+    requires completed_len <= completed_sorted.length {
     transition !spans_strictly_sorted(pool, required, required_len) || !spans_strictly_sorted(pool, completed_sorted, completed_len) {
         true -> SCOPE_ERR_MISSING_REQUIRED_OUTPUT,
         false -> verify_required_loop(pool, required, required_len, 0u64, completed_sorted, completed_len, 0u64)
@@ -1003,8 +986,7 @@ machine verify_required_loop(
     requires completed_len <= completed.length
     requires req_idx <= required_len
     requires comp_lo <= completed_len
-    terminates by required_len - req_idx
-{
+    terminates by required_len - req_idx {
     transition req_idx == required_len {
         true -> SCOPE_OK,
         false -> {
@@ -1027,8 +1009,7 @@ public machine binary_search_span(
 ) -> u64
     requires lo <= hi
     requires hi <= items.length
-    ensures result <= hi
-{
+    ensures result <= hi {
     binary_search_span_loop(pool, items, lo, hi, hi, target)
 }
 
@@ -1044,8 +1025,7 @@ machine binary_search_span_loop(
     requires hi <= not_found
     requires not_found <= items.length
     ensures result <= not_found
-    terminates by hi - lo
-{
+    terminates by hi - lo {
     transition lo < hi {
         false -> not_found,
         true -> {
@@ -1082,12 +1062,12 @@ machine binary_search_span_loop(
 
 // Mirrors `preparation::prepare_filesystem_scope` custody/snapshot policy matrix.
 public machine prepare_filesystem_scope_policy(
-    has_package_inputs: bool,
-    has_anonymous_source: bool,
-    has_retained_input: bool,
-    has_package_canonical_metadata: bool,
-    has_caller_sponsor: bool,
-    has_build_snapshot: bool,
+    has_package_inputs: bool8,
+    has_anonymous_source: bool8,
+    has_retained_input: bool8,
+    has_package_canonical_metadata: bool8,
+    has_caller_sponsor: bool8,
+    has_build_snapshot: bool8,
     snapshot_capture_kind: u8
 ) -> PrepareScopeDecision {
     transition snapshot_capture_kind > SNAPSHOT_CAPTURE_SCOPED {
@@ -1108,7 +1088,7 @@ public machine prepare_filesystem_scope_policy(
                         validates_scoped_subset: false
                     },
                 false -> {
-                    let uses_admitted_root: bool = has_package_inputs || has_anonymous_source;
+                    let uses_admitted_root: bool8 = has_package_inputs || has_anonymous_source;
                     transition has_retained_input && !has_build_snapshot {
                         true ->
                             PrepareScopeDecision {
@@ -1127,7 +1107,7 @@ public machine prepare_filesystem_scope_policy(
                                         validates_scoped_subset: false
                                     },
                                 false -> {
-                                    let needs_private_sponsor: bool = !has_caller_sponsor;
+                                    let needs_private_sponsor: bool8 = !has_caller_sponsor;
                                     transition snapshot_capture_kind == SNAPSHOT_CAPTURE_PACKAGE_INVENTORY && !has_retained_input {
                                         true -> {
                                             transition !has_package_inputs {
@@ -1159,7 +1139,7 @@ public machine prepare_filesystem_scope_policy(
                                             }
                                         },
                                         false -> {
-                                            let validates_scoped_subset: bool = uses_admitted_root && snapshot_capture_kind != SNAPSHOT_CAPTURE_PACKAGE_INVENTORY;
+                                            let validates_scoped_subset: bool8 = uses_admitted_root && snapshot_capture_kind != SNAPSHOT_CAPTURE_PACKAGE_INVENTORY;
                                             PrepareScopeDecision {
                                                 status: SCOPE_OK,
                                                 uses_admitted_root: uses_admitted_root,

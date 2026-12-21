@@ -23,7 +23,7 @@ public const DEADLOCK_CALLBACK_UNPROVED: u8 = 5u8;
 public const DEADLOCK_IRQ_PREEMPT: u8 = 6u8;
 
 public data DeadlockGraph {
-    has_sync_ops: bool;
+    has_sync_ops: bool8;
     lock_count: u64;
     // Inline lock-order adjacency: bit `dst` in `edge_adj[src]` means `src` was
     // held when `dst` was acquired.
@@ -31,12 +31,12 @@ public data DeadlockGraph {
     held_inline: u64;
     irq_locks_inline: u64;
     unmasked_locks_inline: u64;
-    irq_masked: bool;
-    self_loop_seen: bool;
-    signal_reset_seen: bool;
-    held_wait_seen: bool;
-    callback_with_held_seen: bool;
-    irq_preempt_seen: bool;
+    irq_masked: bool8;
+    self_loop_seen: bool8;
+    signal_reset_seen: bool8;
+    held_wait_seen: bool8;
+    callback_with_held_seen: bool8;
+    irq_preempt_seen: bool8;
 }
 
 // O(1) clean skip when `!graph.has_sync_ops`; O(lock_count) otherwise.
@@ -85,7 +85,7 @@ public machine reset_deadlock_graph(
 public machine record_lock_acquire(
     graph: @mutable DeadlockGraph,
     lock_id: u64,
-    in_irq: bool
+    in_irq: bool8
 ) {
     graph.has_sync_ops = true;
     transition lock_id < MAX_INLINE_LOCKS {
@@ -173,7 +173,7 @@ public machine record_lock_release(
 
 public machine record_signal_wait(
     graph: @mutable DeadlockGraph,
-    is_resettable: bool
+    is_resettable: bool8
 ) {
     graph.has_sync_ops = true;
     match is_resettable {
@@ -203,7 +203,7 @@ public machine record_callback_invoke(
 
 public machine set_irq_masked(
     graph: @mutable DeadlockGraph,
-    masked: bool
+    masked: bool8
 ) {
     graph.has_sync_ops = true;
     graph.irq_masked = masked;
@@ -215,7 +215,7 @@ public machine set_irq_masked(
 machine inline_lock_graph_has_cycle(
     graph: @DeadlockGraph,
     limit: u64
-) -> bool
+) -> bool8
     requires limit <= MAX_INLINE_LOCKS {
     mutable color: [u8; MAX_INLINE_LOCKS];
     mutable stack_node: [u64; MAX_INLINE_LOCKS];
@@ -229,7 +229,7 @@ machine inline_lock_graph_has_cycle(
         color: @mutable [u8],
         stack_node: @mutable [u64],
         stack_rem: @mutable [u64]
-    ) -> bool
+    ) -> bool8
         requires root <= limit && limit <= MAX_INLINE_LOCKS
         requires limit <= color.length && MAX_INLINE_LOCKS <= stack_node.length && MAX_INLINE_LOCKS <= stack_rem.length
         terminates by limit - root {
@@ -279,7 +279,7 @@ machine inline_lock_graph_has_cycle(
         color: @mutable [u8],
         stack_node: @mutable [u64],
         stack_rem: @mutable [u64]
-    ) -> bool
+    ) -> bool8
         requires limit <= MAX_INLINE_LOCKS
         requires depth <= MAX_INLINE_LOCKS
         requires limit <= color.length && MAX_INLINE_LOCKS <= stack_node.length && MAX_INLINE_LOCKS <= stack_rem.length
@@ -406,7 +406,7 @@ public machine check_deadlock_csr(
     requires offsets.length > 0u64 && lock_count <= offsets.length - 1u64
     requires lock_count <= color.length && lock_count <= stack_node.length && lock_count <= stack_edge.length {
     zero_colors(color, 0u64, lock_count);
-    let has_cycle: bool = scan_csr_roots(lock_count, offsets, targets, 0u64, color, stack_node, stack_edge);
+    let has_cycle: bool8 = scan_csr_roots(lock_count, offsets, targets, 0u64, color, stack_node, stack_edge);
     match has_cycle {
         true -> DEADLOCK_LOCK_CYCLE,
         false -> DEADLOCK_OK
@@ -436,7 +436,7 @@ public machine check_deadlock_csr(
         color: @mutable [u8],
         stack_node: @mutable [u64],
         stack_edge: @mutable [u64]
-    ) -> bool
+    ) -> bool8
         requires root <= lock_count
         requires offsets.length > 0u64 && lock_count <= offsets.length - 1u64
         requires lock_count <= color.length && lock_count <= stack_node.length && lock_count <= stack_edge.length
@@ -480,7 +480,7 @@ public machine check_deadlock_csr(
         color: @mutable [u8],
         stack_node: @mutable [u64],
         stack_edge: @mutable [u64]
-    ) -> bool
+    ) -> bool8
         requires depth <= lock_count
         requires offsets.length > 0u64 && lock_count <= offsets.length - 1u64
         requires lock_count <= color.length && lock_count <= stack_node.length && lock_count <= stack_edge.length

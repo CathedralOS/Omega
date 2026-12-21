@@ -25,7 +25,7 @@ public machine complete_arguments(
         |types|::type_kind(@typed.pool, signature) != |types|::TY_KIND_MACHINE || arguments.count != |types|::type_data_b(@typed.pool, signature) -> 0,
         parameters.start.arena_index == 0 || parameters.count == 0 || prefix >= parameters.count -> 0,
         _ -> {
-            let ok: bool = collect(tables, resolved, owner, parameters, signature, written, destination, arguments, start, 0, typed);
+            let ok: bool8 = collect(tables, resolved, owner, parameters, signature, written, destination, arguments, start, 0, typed);
             transition ok {
                 false -> {
                     typed.pool.args_count = start;
@@ -48,7 +48,7 @@ public machine complete_arguments(
         start: u32,
         offset: u32,
         typed: @mutable |types|::TypedSyntaxSideTable
-    ) -> bool
+    ) -> bool8
         requires offset <= parameters.count && parameters.start.arena_index > 0
         terminates by parameters.count - offset {
         let slot: u64 = (parameters.start.arena_index as u64) - 1 + (offset as u64);
@@ -102,7 +102,7 @@ machine operand(
 machine closed(
     pool: @|types|::TypePool,
     ty: u32
-) -> bool {
+) -> bool8 {
     let kind: u8 = |types|::type_kind(pool, ty);
     kind == |types|::TY_KIND_INT || kind == |types|::TY_KIND_FLOAT || kind == |types|::TY_KIND_BOOL || kind == |types|::TY_KIND_DATA || kind == |types|::TY_KIND_CONST_INTEGER
 }
@@ -210,7 +210,7 @@ machine infer_const_from_array_equation(
         typed: @mutable |types|::TypedSyntaxSideTable,
         index: u64,
         limit: u64,
-        has_value: bool,
+        has_value: bool8,
         found_value: u64
     ) -> u32
         requires index <= limit && limit <= tables.expressions.nodes.length
@@ -391,7 +391,7 @@ machine binding(
             mutable substitutions: [u32; 1];
             names[0] = binder;
             substitutions[0] = |results|::RESULT_ABSENT;
-            let ok: bool = |results|::infer_declared_type_arguments_iterative(
+            let ok: bool8 = |results|::infer_declared_type_arguments_iterative(
                 @nodes[..count + 1],
                 @pool.args[..args],
                 @names[..],

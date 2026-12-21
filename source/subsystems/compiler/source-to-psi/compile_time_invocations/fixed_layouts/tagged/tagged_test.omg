@@ -8,7 +8,7 @@ public trait CompileTimeFixedLayoutsTaggedTests {
 }
 
 machine require_true(
-    ok: bool
+    ok: bool8
 )
     crashes? Trap
     ensures ok {
@@ -397,8 +397,8 @@ public machine test_unbounded_tagged_sum_layout_slices()
 
     mutable tags_scratch: [|ft|::KeyValuePair; 40];
     mutable offsets_scratch: [|ft|::KeyValuePair; 228];
-    mutable used_tags_scratch: [bool; 40];
-    mutable used_offsets_scratch: [bool; 228];
+    mutable used_tags_scratch: [bool8; 40];
+    mutable used_offsets_scratch: [bool8; 228];
     mutable field_order_scratch: [u64; 68];
     mutable case_order_scratch: [u64; 40];
     mutable live_scratch: [|tagged_geom|::ByteRange; 80];
@@ -588,7 +588,7 @@ public machine test_unbounded_tagged_sum_layout_slices()
     }
 
     machine dirty_bools(
-        dst: @mutable [bool],
+        dst: @mutable [bool8],
         idx: u64
     )
         requires idx <= dst.length

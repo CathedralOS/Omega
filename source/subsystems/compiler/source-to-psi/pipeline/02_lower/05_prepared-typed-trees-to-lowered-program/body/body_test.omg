@@ -15,7 +15,7 @@ public trait Stage05LoweringBodyTests {
 }
 
 machine require_true(
-    ok: bool
+    ok: bool8
 )
     crashes? Trap
     ensures ok {
@@ -93,7 +93,7 @@ machine evaluate_graph(
     mutable owners: [u32; 257];
     mutable components: [|graph|::ComponentMeta; 257];
     mutable members: [u32; 257];
-    mutable visited: [bool; 257];
+    mutable visited: [bool8; 257];
     mutable finished: [u32; 257];
     mutable stack: [|graph|::DfsFrame; 257];
     mutable work: [u32; 257];
@@ -417,14 +417,14 @@ public machine test_inhabitation_incremental_cycles_and_errors()
     fields[2].child_type_id = 6u64;
 
     mutable sparse_ids: [u64; 1];
-    mutable type_empty: [bool; 8];
+    mutable type_empty: [bool8; 8];
     mutable type_cases_left: [u32; 8];
     mutable type_first_case: [u32; 8];
     mutable type_first_link: [u32; 8];
-    mutable excluded: [bool; 2];
+    mutable excluded: [bool8; 2];
     excluded[1] = true;
     mutable pending_case_owner: [u32; 2];
-    mutable link_is_case: [bool; 4];
+    mutable link_is_case: [bool8; 4];
     mutable link_dependent: [u32; 4];
     mutable link_next: [u32; 4];
     mutable queue: [u32; 8];
@@ -554,7 +554,7 @@ public machine test_inhabitation_incremental_cycles_and_errors()
 }
 
 machine check_single_outcome(
-    cyclic: bool,
+    cyclic: bool8,
     capacity: u64,
     expected_error: u8
 )

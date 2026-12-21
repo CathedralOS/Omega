@@ -32,7 +32,7 @@ public machine with_selections_bufs<const Test: SelectionsTestFn>()
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     ensures cond
     crashes? Trap {

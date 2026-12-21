@@ -11,7 +11,7 @@ use helpers.omg as hlp;
 
 public machine check_requirement_vouches(
     env: @|ao|::RequirementEnvelopeSpec
-) -> bool {
+) -> bool8 {
     |ao|::check_requirement_vouches(env)
 }
 
@@ -46,7 +46,7 @@ public machine retain_formation_terms_into(
 
 public machine plan_within_clause_call_with_guards(
     input: @|hlp|::WithinClauseCallInput,
-    crash_guards_false: @[bool]
+    crash_guards_false: @[bool8]
 ) -> |hlp|::WithinClauseCallResult {
     |hlp|::plan_within_clause_call_with_guards(input, crash_guards_false)
 }

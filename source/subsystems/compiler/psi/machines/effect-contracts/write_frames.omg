@@ -37,17 +37,17 @@ public data WriteFrameBinderMapping [copy] {
 }
 
 public data ExtendPathResult [copy] {
-    ok: bool;
+    ok: bool8;
     path: WritePath;
 }
 
 public data ComposeTargetResult [copy] {
-    ok: bool;
+    ok: bool8;
     target: WriteFrameTarget;
 }
 
 public data EvalWriteFrameResult [copy] {
-    is_opaque: bool;
+    is_opaque: bool8;
     out_count: u64;
 }
 
@@ -88,7 +88,7 @@ machine path_fields_less_loop(
     a: WritePath,
     b: WritePath,
     idx: u8
-) -> bool
+) -> bool8
     requires idx <= a.depth
     terminates by a.depth - idx {
     transition idx >= a.depth || idx >= b.depth {
@@ -111,7 +111,7 @@ machine path_fields_less_loop(
 public machine path_less(
     a: WritePath,
     b: WritePath
-) -> bool {
+) -> bool8 {
     transition a.formal != b.formal {
         true -> {
             a.formal < b.formal
@@ -124,7 +124,7 @@ machine path_prefix_match_loop(
     prefix: WritePath,
     cand: WritePath,
     idx: u8
-) -> bool
+) -> bool8
     requires idx <= prefix.depth
     terminates by prefix.depth - idx {
     transition idx >= prefix.depth {
@@ -141,7 +141,7 @@ machine path_prefix_match_loop(
 public machine path_covers(
     prefix: WritePath,
     candidate: WritePath
-) -> bool {
+) -> bool8 {
     transition prefix.formal != candidate.formal || prefix.depth > candidate.depth {
         true -> false,
         false -> path_prefix_match_loop(prefix, candidate, 0u8)
@@ -310,7 +310,7 @@ machine is_norm_paths_loop(
     paths: @[WritePath],
     idx: u64,
     len: u64
-) -> bool
+) -> bool8
     requires len <= paths.length
     requires idx < len
     terminates by len - idx {
@@ -330,7 +330,7 @@ machine is_norm_paths_loop(
 public machine is_normalized_write_frame_paths(
     paths: @[WritePath],
     len: u64
-) -> bool
+) -> bool8
     requires len <= paths.length {
     transition len <= 1u64 {
         true -> true,
@@ -385,7 +385,7 @@ public machine extend_path(
 
 machine valid_target_kind(
     kind: u8
-) -> bool {
+) -> bool8 {
     kind == WF_EXACT || kind == WF_WHOLE || kind == WF_OPAQUE
 }
 
@@ -418,8 +418,8 @@ public machine compose_target(
 // so exhausting space during replay means the exact result cannot fit.
 data EvaluationPass [copy] {
     count: u64;
-    overflow: bool;
-    is_opaque: bool;
+    overflow: bool8;
+    is_opaque: bool8;
 }
 
 machine record_evaluated_write(
@@ -593,7 +593,7 @@ machine evaluate_pass(
 }
 
 public machine evaluate_write_frame_dependency(
-    is_opaque: bool,
+    is_opaque: bool8,
     concrete_paths: @[WritePath],
     concrete_count: u64,
     mappings: @[WriteFrameBinderMapping],
@@ -626,7 +626,7 @@ public machine evaluate_write_frame_dependency(
 // A zero tag is an unused slot. Only formal mappings carry a target.
 machine valid_mapping_kind(
     mapping: WriteFrameBinderMapping
-) -> bool {
+) -> bool8 {
     mapping.kind == MAP_INVOKED || (mapping.kind == MAP_FORMAL && valid_target_kind(mapping.target.kind))
 }
 
@@ -635,7 +635,7 @@ machine validate_published_mappings(
     mappings: @[WriteFrameBinderMapping],
     position: u64,
     parameter_count: u64,
-    outside_telescope: bool
+    outside_telescope: bool8
 ) -> u8
     requires position <= mappings.length
     terminates by mappings.length - position {
@@ -652,7 +652,7 @@ machine validate_published_mappings(
 }
 
 public machine validate_published_write_frame_dependency(
-    is_opaque: bool,
+    is_opaque: bool8,
     paths: @[WritePath],
     path_count: u64,
     mappings: @[WriteFrameBinderMapping],
@@ -669,7 +669,7 @@ public machine validate_published_write_frame_dependency(
 }
 
 public data JoinWriteFrameResult [copy] {
-    is_opaque: bool;
+    is_opaque: bool8;
     concrete_count: u64;
     mapping_count: u64;
 }
@@ -677,7 +677,7 @@ public data JoinWriteFrameResult [copy] {
 machine target_less(
     a: WriteFrameTarget,
     b: WriteFrameTarget
-) -> bool {
+) -> bool8 {
     transition a.kind != b.kind {
         true -> {
             a.kind < b.kind
@@ -694,7 +694,7 @@ machine target_less(
 machine mapping_less(
     a: WriteFrameBinderMapping,
     b: WriteFrameBinderMapping
-) -> bool {
+) -> bool8 {
     transition a.kind != b.kind {
         true -> {
             a.kind < b.kind
@@ -725,7 +725,7 @@ machine mapping_less(
 machine mapping_eq(
     a: WriteFrameBinderMapping,
     b: WriteFrameBinderMapping
-) -> bool {
+) -> bool8 {
     !mapping_less(a, b) && !mapping_less(b, a)
 }
 
@@ -875,7 +875,7 @@ machine is_strictly_increasing_mappings_loop(
     mappings: @[WriteFrameBinderMapping],
     idx: u64,
     len: u64
-) -> bool
+) -> bool8
     requires len <= mappings.length
     requires idx < len
     terminates by len - idx {
@@ -892,7 +892,7 @@ machine is_strictly_increasing_mappings_loop(
 public machine is_strictly_increasing_mappings(
     mappings: @[WriteFrameBinderMapping],
     len: u64
-) -> bool
+) -> bool8
     requires len <= mappings.length {
     transition len <= 1u64 {
         true -> true,
@@ -917,7 +917,7 @@ public machine normalize_write_frame_mappings(
 
 data JoinedCount [copy] {
     count: u64;
-    overflow: bool;
+    overflow: bool8;
 }
 
 // In a canonical row, only the last entry at or before the candidate
@@ -925,10 +925,10 @@ data JoinedCount [copy] {
 machine covered_in_row(
     paths: @[WritePath],
     candidate: WritePath,
-    strict: bool,
+    strict: bool8,
     start: u64,
     span: u64
-) -> bool
+) -> bool8
     requires start <= paths.length && span <= paths.length - start
     terminates by span {
     transition span == 0u64 {
@@ -957,7 +957,7 @@ machine has_shorter_prefix(
     paths: @[WritePath],
     candidate: WritePath,
     position: u64
-) -> bool
+) -> bool8
     requires position <= paths.length
     terminates by paths.length - position {
     transition {
@@ -972,7 +972,7 @@ machine has_shorter_prefix(
 machine retain_uncovered(
     destination: @mutable [WritePath],
     source: @[WritePath],
-    canonical: bool,
+    canonical: bool8,
     read: u64,
     kept: u64
 ) -> u64
@@ -983,7 +983,7 @@ machine retain_uncovered(
         true -> kept,
         false -> {
             let candidate: WritePath = destination[read];
-            let covered: bool = match canonical {
+            let covered: bool8 = match canonical {
                 true -> covered_in_row(source, candidate, true, 0u64, source.length),
                 false -> has_shorter_prefix(source, candidate, 0u64)
             };
@@ -1008,7 +1008,7 @@ machine join_paths(
     destination: @mutable [WritePath],
     count: u64,
     source: @[WritePath],
-    canonical: bool,
+    canonical: bool8,
     position: u64
 ) -> JoinedCount
     requires count <= destination.length
@@ -1036,7 +1036,7 @@ machine contains_mapping(
     candidate: WriteFrameBinderMapping,
     start: u64,
     span: u64
-) -> bool
+) -> bool8
     requires start <= mappings.length && span <= mappings.length - start
     terminates by span {
     transition span == 0u64 {
@@ -1086,12 +1086,12 @@ machine join_mappings(
 }
 
 public machine join_write_frame_dependency(
-    destination_opaque: bool,
+    destination_opaque: bool8,
     destination_paths: @mutable [WritePath],
     destination_count: u64,
     destination_mappings: @mutable [WriteFrameBinderMapping],
     destination_mapping_count: u64,
-    source_opaque: bool,
+    source_opaque: bool8,
     source_paths: @[WritePath],
     source_count: u64,
     source_mappings: @[WriteFrameBinderMapping],
@@ -1107,7 +1107,7 @@ public machine join_write_frame_dependency(
         false -> {
             let count: u64 = normalize_write_frame_paths(destination_paths, destination_count);
             let incoming: @[WritePath] = @source_paths[..source_count];
-            let canonical: bool = is_normalized_write_frame_paths(incoming, source_count);
+            let canonical: bool8 = is_normalized_write_frame_paths(incoming, source_count);
             let kept: u64 = match source_count == 0u64 {
                 true -> count,
                 false -> retain_uncovered(@mutable destination_paths[..count], incoming, canonical, 0u64, 0u64)

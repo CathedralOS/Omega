@@ -18,7 +18,7 @@ public machine byte_observation(
 }
 
 public machine argument_source(
-    arg_is_borrow: bool,
+    arg_is_borrow: bool8,
     arg_span: u64,
     place_span: u64
 ) -> u64 {

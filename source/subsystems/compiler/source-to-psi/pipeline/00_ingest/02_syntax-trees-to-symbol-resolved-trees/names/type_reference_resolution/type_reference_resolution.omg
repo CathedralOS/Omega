@@ -16,7 +16,7 @@ use wrapper_peeling_and_const_slots.omg as wpcs;
 // 1. trait_slot_classification.omg
 public machine trr_classify_trait_parameter_slot_flags(
     parameter_kind: u32,
-    const_names_trait: bool
+    const_names_trait: bool8
 ) -> u8 {
     |tsc|::classify_trait_parameter_slot_flags(parameter_kind, const_names_trait)
 }
@@ -34,13 +34,13 @@ public machine trr_unwrap_type_reference_carrier_symbol(
 public machine trr_type_reference_needs_value_resolution(
     node_kind: u8,
     supplied_owner: u32
-) -> bool {
+) -> bool8 {
     |vesb|::type_reference_needs_value_resolution(node_kind, supplied_owner)
 }
 
 // 4. wrapper_peeling_and_const_slots.omg
 public machine trr_is_peelable_plain_wrapper(
     node: |wpcs|::SyntaxTypeNode
-) -> bool {
+) -> bool8 {
     |wpcs|::is_peelable_plain_wrapper(node)
 }

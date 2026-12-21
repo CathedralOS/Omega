@@ -25,7 +25,7 @@ public const EQ_ERR_PAYLOAD_CASE_AS_VALUE: u8 = 1u8;
 public data EqOperandNode [copy] {
     kind: u8;
     symbol: u32;
-    symbol_valid: bool;
+    symbol_valid: bool8;
 }
 
 public data VariantPayloadRow [copy] {
@@ -62,7 +62,7 @@ public data MatchValueArmRow [copy] {
     column: u32;
     subject_operand_idx: u32;
     pattern_operand_idx: u32;
-    is_value_pattern: bool;
+    is_value_pattern: bool8;
 }
 
 public data MatchCheckResult [copy] {
@@ -129,7 +129,7 @@ public machine validate_match_value_arms(
                     true -> walk(arms, operands, symbols, idx + 1u64, checked_mask, subj_checks, pat_checks),
                     _ -> {
                         let col: u64 = arm.column as u64;
-                        let already_checked: bool = match col < 64u64 {
+                        let already_checked: bool8 = match col < 64u64 {
                             true -> ((checked_mask >> col) & 1u64) != 0u64,
                             _ -> false
                         };
@@ -218,10 +218,10 @@ public data PropBinderDecl [copy] {
 
 public data PropStaticArg [copy] {
     symbol: u32;
-    symbol_valid: bool;
-    has_const_literal: bool;
-    literal_fits_expected: bool;
-    has_evidence_projection: bool;
+    symbol_valid: bool8;
+    has_const_literal: bool8;
+    literal_fits_expected: bool8;
+    has_evidence_projection: bool8;
 }
 
 public data StaticSymInfo [copy] {
@@ -233,8 +233,8 @@ public data StaticSymInfo [copy] {
 public machine is_proposition_call_target(
     symbols: @[StaticSymInfo],
     target_symbol: u32,
-    target_valid: bool
-) -> bool {
+    target_valid: bool8
+) -> bool8 {
     let idx: u64 = target_symbol as u64;
     match target_valid && idx < symbols.length {
         true -> {
@@ -248,7 +248,7 @@ public machine is_proposition_call_target(
 public machine classify_proposition_static_symbol(
     symbols: @[StaticSymInfo],
     symbol: u32,
-    symbol_valid: bool
+    symbol_valid: bool8
 ) -> u8 {
     let idx: u64 = symbol as u64;
     match !symbol_valid || idx >= symbols.length {
@@ -274,7 +274,7 @@ public machine classify_proposition_static_symbol(
 // Single-pass validation of proposition binder arity, binder argument kinds,
 // fused const-type checks, and value argument arity (mirrors `proposition.rs`).
 public machine validate_proposition_application(
-    has_declaration_or_param: bool,
+    has_declaration_or_param: bool8,
     binders: @[PropBinderDecl],
     static_args: @[PropStaticArg],
     symbols: @[StaticSymInfo],
@@ -382,7 +382,7 @@ public const MATCH_PATTERN_STORAGE_HEAP_MULTI: u32 = 2u32;
 // Mirrors `domain_membership.rs::lower_domain_membership_expression`:
 // non-alias domains lower atomically without cloning names or expanding aliases.
 public machine classify_domain_membership_lowering(
-    is_domain_alias: bool,
+    is_domain_alias: bool8,
     argument_count: u64
 ) -> u32 {
     match is_domain_alias {
@@ -398,9 +398,9 @@ public machine classify_domain_membership_lowering(
 // Mirrors `domain_membership.rs::is_pending_data_subject_name`:
 // only probe `data_definition_by_symbol` when the parent symbol is a valid Data declaration.
 public machine should_probe_pending_data_subject_parent(
-    parent_is_valid: bool,
+    parent_is_valid: bool8,
     parent_symbol_kind: u8
-) -> bool {
+) -> bool8 {
     parent_is_valid && parent_symbol_kind == EQ_SYM_DATA
 }
 
@@ -422,6 +422,6 @@ public machine classify_match_arm_pattern_storage(
 // Mirrors `match_dispatch.rs::lower_destructure_pattern` empty written-fields skip.
 public machine should_lower_destructure_fields(
     written_field_count: u64
-) -> bool {
+) -> bool8 {
     written_field_count > 0u64
 }

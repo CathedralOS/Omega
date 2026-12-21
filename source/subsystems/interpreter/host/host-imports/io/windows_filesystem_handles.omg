@@ -27,7 +27,7 @@ public data WindowsHandleTableState [copy] {
 }
 
 public data WindowsHandleAcquireResult [copy] {
-    succeeded: bool;
+    succeeded: bool8;
     guest_handle: i64;
     table_state: WindowsHandleTableState;
 }
@@ -38,7 +38,7 @@ public data WindowsHandleTranslateResult [copy] {
 }
 
 public data UnicodeLengthResult [copy] {
-    is_valid: bool;
+    is_valid: bool8;
     utf16_unit_count: u64;
 }
 
@@ -187,7 +187,7 @@ public machine mark_windows_handle_uncertain(
     slots: @mutable [WindowsHandleSlot],
     active_length: u64,
     guest_handle: i64
-) -> bool
+) -> bool8
     requires active_length <= slots.length {
     match guest_handle >= FIRST_GUEST_WINDOWS_HANDLE {
         true -> {
@@ -210,7 +210,7 @@ public machine validate_open_relative_attributes(
     attributes_flags: u32,
     security_descriptor_address: u64,
     quality_of_service_address: u64
-) -> bool {
+) -> bool8 {
     record_length == 48u32 && root_guest_handle != 0i64 && root_guest_handle != -1i64 && attributes_flags == 4096u32 && security_descriptor_address == 0u64
         && quality_of_service_address == 0u64
 }
@@ -232,14 +232,14 @@ public machine validate_open_relative_operands(
     desired_access: u32,
     share_access: u32,
     open_options: u32
-) -> bool {
+) -> bool8 {
     (desired_access == 1114240u32 || desired_access == 1114241u32) && share_access == 7u32 && open_options == 2113568u32
 }
 
 machine scan_wide_nul_loop(
     raw_bytes: @[u8],
     pair_offset: u64
-) -> bool
+) -> bool8
     requires pair_offset <= raw_bytes.length
     terminates by raw_bytes.length - pair_offset {
     match pair_offset < raw_bytes.length {
@@ -260,7 +260,7 @@ machine scan_wide_nul_loop(
 
 public machine validate_wide_path_terminated(
     raw_bytes: @[u8]
-) -> bool {
+) -> bool8 {
     match (raw_bytes.length & 1u64) == 0u64 {
         true -> scan_wide_nul_loop(raw_bytes, 0u64),
         false -> false
@@ -302,7 +302,7 @@ machine extract_sorted_utf16_units_loop(
     expected_element_index: u64,
     unit_count: u64,
     output_units: @mutable [u16]
-) -> bool
+) -> bool8
     requires entry_count <= sorted_entries.length
     requires cursor_index <= entry_count
     requires unit_count <= output_units.length
@@ -341,7 +341,7 @@ public machine extract_sorted_utf16_units(
     entry_count: u64,
     unit_count: u64,
     output_units: @mutable [u16]
-) -> bool
+) -> bool8
     requires entry_count <= sorted_entries.length
     requires unit_count <= output_units.length {
     extract_sorted_utf16_units_loop(sorted_entries, entry_count, 0u64, 0u64, unit_count, output_units)

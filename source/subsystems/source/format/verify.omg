@@ -27,7 +27,7 @@ public machine verify_preserved(
     transition !new_meta.ok {
         true -> VERIFY_ERR_RELEX,
         _ -> {
-            let cmts_ok: bool = verify_comments(orig_source, orig_comments, orig_meta.comment_count, formatted_source, new_comments, new_meta.comment_count);
+            let cmts_ok: bool8 = verify_comments(orig_source, orig_comments, orig_meta.comment_count, formatted_source, new_comments, new_meta.comment_count);
             transition !cmts_ok {
                 true -> VERIFY_ERR_COMMENTS,
                 _ ->
@@ -46,7 +46,7 @@ public machine verify_preserved(
         formatted_source: @[u8],
         formatted_comments: @[|stream|::Comment],
         formatted_token_count: u64
-    ) -> bool {
+    ) -> bool8 {
         transition orig_token_count == formatted_token_count {
             true -> compare_comment_loop(orig_source, orig_comments, formatted_source, formatted_comments, orig_token_count, 0),
             _ -> false
@@ -59,14 +59,14 @@ public machine verify_preserved(
             formatted_comments: @[|stream|::Comment],
             comment_count: u64,
             comment_index: u64
-        ) -> bool
+        ) -> bool8
             requires comment_index <= comment_count
             terminates by comment_count - comment_index {
             transition comment_index < comment_count && comment_index < orig_comments.length && comment_index < formatted_comments.length {
                 true -> {
                     let orig_item: |stream|::Comment = orig_comments[comment_index];
                     let formatted_item: |stream|::Comment = formatted_comments[comment_index];
-                    let same: bool = orig_item.kind == formatted_item.kind && |stream|::spans_eq(
+                    let same: bool8 = orig_item.kind == formatted_item.kind && |stream|::spans_eq(
                         orig_source,
                         orig_item.start as u64,
                         orig_item.len as u64,
@@ -88,7 +88,7 @@ public machine verify_preserved(
         orig_tokens: @[|stream|::CodeToken],
         orig_token_count: u64,
         token_index: u64
-    ) -> bool {
+    ) -> bool8 {
         transition orig_token_count >= 2 && orig_tokens.length >= 2 && token_index <= orig_token_count - 2 && token_index <= orig_tokens.length - 2 {
             true -> {
                 let next_token_kind: u8 = orig_tokens[token_index + 1].kind;
@@ -104,7 +104,7 @@ public machine verify_preserved(
         orig_tokens: @[|stream|::CodeToken],
         orig_token_count: u64,
         as_token_index: u64
-    ) -> bool {
+    ) -> bool8 {
         transition as_token_index >= 4 && orig_token_count >= 3 && orig_tokens.length >= 3 && as_token_index <= orig_token_count - 3 && as_token_index <= orig_tokens.length - 3 {
             true -> check_redundant_alias_tokens(orig_source, orig_tokens, as_token_index),
             _ -> false
@@ -114,10 +114,10 @@ public machine verify_preserved(
             orig_source: @[u8],
             orig_tokens: @[|stream|::CodeToken],
             as_token_index: u64
-        ) -> bool
+        ) -> bool8
             requires as_token_index >= 4, orig_tokens.length >= 3, as_token_index <= orig_tokens.length - 3 {
             let stem_span: [u8; 3] = "omg";
-            let ok_local: bool = orig_tokens[as_token_index].kind == |stream|::FK_KW_AS && orig_tokens[as_token_index + 1].kind == |stream|::FK_IDENT
+            let ok_local: bool8 = orig_tokens[as_token_index].kind == |stream|::FK_KW_AS && orig_tokens[as_token_index + 1].kind == |stream|::FK_IDENT
                 && orig_tokens[as_token_index + 2].kind == |stream|::FK_SEMI && orig_tokens[as_token_index - 1].kind == |stream|::FK_IDENT && |stream|::span_eq_bytes(
                 orig_source,
                 orig_tokens[as_token_index - 1].start as u64,
@@ -141,7 +141,7 @@ public machine verify_preserved(
         machine find_use_start(
             orig_tokens: @[|stream|::CodeToken],
             search_index: u64
-        ) -> bool
+        ) -> bool8
             requires search_index < orig_tokens.length
             terminates by search_index {
             let token_kind: u8 = orig_tokens[search_index].kind;
@@ -159,7 +159,7 @@ public machine verify_preserved(
         machine check_previous_separator(
             orig_tokens: @[|stream|::CodeToken],
             token_index: u64
-        ) -> bool
+        ) -> bool8
             requires token_index < orig_tokens.length {
             let previous_token_kind: u8 = orig_tokens[token_index].kind;
             previous_token_kind == |stream|::FK_SEMI || previous_token_kind == |stream|::FK_LBRACE || previous_token_kind == |stream|::FK_RBRACE
@@ -173,7 +173,7 @@ public machine verify_preserved(
         formatted_source: @[u8],
         formatted_tokens: @[|stream|::CodeToken],
         formatted_token_count: u64
-    ) -> bool {
+    ) -> bool8 {
         compare_token_loop(orig_source, orig_tokens, orig_token_count, formatted_source, formatted_tokens, formatted_token_count, 0, 0)
 
         machine compare_token_loop(
@@ -185,14 +185,14 @@ public machine verify_preserved(
             formatted_token_count: u64,
             orig_index: u64,
             formatted_index: u64
-        ) -> bool
+        ) -> bool8
             requires orig_index <= orig_token_count, formatted_index <= formatted_token_count
             terminates by orig_token_count - orig_index {
             transition orig_index < orig_token_count && formatted_index < formatted_token_count && orig_index < orig_tokens.length && formatted_index < formatted_tokens.length {
                 true -> {
                     let orig_item: |stream|::CodeToken = orig_tokens[orig_index];
                     let formatted_item: |stream|::CodeToken = formatted_tokens[formatted_index];
-                    let same: bool = orig_item.kind == formatted_item.kind && |stream|::spans_eq(
+                    let same: bool8 = orig_item.kind == formatted_item.kind && |stream|::spans_eq(
                         orig_source,
                         orig_item.start as u64,
                         orig_item.len as u64,
@@ -247,7 +247,7 @@ public machine verify_preserved(
             orig_index: u64,
             formatted_index: u64,
             formatted_token_count: u64
-        ) -> bool
+        ) -> bool8
             requires orig_index <= orig_token_count
             terminates by orig_token_count - orig_index {
             transition orig_index < orig_token_count && is_trailing_comma(orig_tokens, orig_token_count, orig_index) {

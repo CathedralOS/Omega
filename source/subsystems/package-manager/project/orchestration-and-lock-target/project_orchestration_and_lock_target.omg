@@ -64,13 +64,13 @@ public data BuildMatchResult [copy] {
 }
 
 public data TargetProfileCanonResult [copy] {
-    ok: bool;
+    ok: bool8;
     count: u64;
 }
 
 public data CatalogDependencyTag [copy] {
-    is_member: bool;
-    has_preparation: bool;
+    is_member: bool8;
+    has_preparation: bool8;
 }
 
 public data RosterOccurrence [copy] {
@@ -82,10 +82,10 @@ public data LockOccurrenceRow [copy] {
     package_id: u64;
     purpose: u8;
     target_id: u64;
-    has_exec_profile: bool;
+    has_exec_profile: bool8;
     exec_profile_id: u64;
     semantic_binding_pkg_id: u64;
-    has_semantic_binding: bool;
+    has_semantic_binding: bool8;
 }
 
 public data LockTargetSummary [copy] {
@@ -104,7 +104,7 @@ public data LockLimits [copy] {
 }
 
 public data LookupResult [copy] {
-    found: bool;
+    found: bool8;
     index: u64;
 }
 
@@ -177,10 +177,10 @@ public machine admit_root_declaration_kind(
 }
 
 public machine can_open_shared_product(
-    has_dep_validation: bool,
+    has_dep_validation: bool8,
     required_dep_instances_len: u64,
-    all_decisions_none: bool
-) -> bool {
+    all_decisions_none: bool8
+) -> bool8 {
     !has_dep_validation && required_dep_instances_len == 0 && all_decisions_none
 }
 
@@ -345,7 +345,7 @@ public machine canonicalize_target_profiles(
 machine validate_catalogs_loop(
     catalogs: @[CatalogDependencyTag],
     idx: u64,
-    has_prep: bool
+    has_prep: bool8
 ) -> u8
     requires idx <= catalogs.length
     terminates by catalogs.length - idx {
@@ -370,7 +370,7 @@ machine validate_occurrences_loop(
     occurrences: @[LockOccurrenceRow],
     sorted_source_ids: @[u64],
     target_profile: u64,
-    expected_has_exec: bool,
+    expected_has_exec: bool8,
     expected_exec_profile: u64,
     idx: u64
 ) -> u8
@@ -380,18 +380,18 @@ machine validate_occurrences_loop(
         true -> {
             let r: RosterOccurrence = roster[idx];
             let o: LockOccurrenceRow = occurrences[idx];
-            let valid_purpose: bool = r.purpose == PURPOSE_PRODUCT || r.purpose == PURPOSE_BUILD;
+            let valid_purpose: bool8 = r.purpose == PURPOSE_PRODUCT || r.purpose == PURPOSE_BUILD;
             match !valid_purpose || o.package_id != r.package_id || o.purpose != r.purpose {
                 true -> LOCK_ERR_OCCURRENCE_COVERAGE,
                 false -> {
-                    let binding_ok: bool = match o.has_semantic_binding {
+                    let binding_ok: bool8 = match o.has_semantic_binding {
                         true -> u64_bsearch(sorted_source_ids, sorted_source_ids.length, o.semantic_binding_pkg_id, 0, sorted_source_ids.length).found,
                         false -> true
                     };
                     match !binding_ok {
                         true -> LOCK_ERR_SOURCE_COVERAGE,
                         false -> {
-                            let exec_ok: bool = o.has_exec_profile == expected_has_exec && (!expected_has_exec || o.exec_profile_id == expected_exec_profile);
+                            let exec_ok: bool8 = o.has_exec_profile == expected_has_exec && (!expected_has_exec || o.exec_profile_id == expected_exec_profile);
                             match !exec_ok {
                                 true -> LOCK_ERR_EXECUTION_PROFILE_MISMATCH,
                                 false ->
@@ -471,7 +471,7 @@ machine is_target_order_bad(
     targets: @[LockTargetSummary],
     idx: u64,
     cur_id: u64
-) -> bool
+) -> bool8
     requires idx < targets.length {
     transition idx > 0 {
         true -> {

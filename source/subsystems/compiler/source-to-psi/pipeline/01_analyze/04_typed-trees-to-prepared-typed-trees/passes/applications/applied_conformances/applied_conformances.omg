@@ -10,9 +10,9 @@ public const TYPE_REF_OTHER: u8 = 3u8;
 
 public data TypeRefSummary [copy] {
     kind: u8;
-    base_symbol_valid: bool;
-    is_conformance_symbol: bool;
-    const_expr_is_name_with_static_app: bool;
+    base_symbol_valid: bool8;
+    is_conformance_symbol: bool8;
+    const_expr_is_name_with_static_app: bool8;
 }
 
 public data ConformanceEligibility [copy] {
@@ -40,7 +40,7 @@ public data CopiedMemberRecord [copy] {
 }
 
 public data CopiedMemberLookup [copy] {
-    found: bool;
+    found: bool8;
     closed_machine: u64;
     closed_state: u64;
 }
@@ -49,7 +49,7 @@ public data CopiedMemberLookup [copy] {
 public machine is_candidate_conformance_occurrence(
     type_refs: @[TypeRefSummary],
     occurrence_index: u64
-) -> bool {
+) -> bool8 {
     match occurrence_index < type_refs.length {
         false -> false,
         true -> {
@@ -67,7 +67,7 @@ public machine is_candidate_conformance_occurrence(
 // run before converting type arguments or binding operands.
 public machine is_eligible_applied_conformance(
     eligibility: ConformanceEligibility
-) -> bool {
+) -> bool8 {
     eligibility.argument_lifetime_count == 0u64 && eligibility.template_type_parameter_count > 0u64 && eligibility.template_lifetime_parameter_count == 0u64
         && eligibility.template_type_parameter_count == eligibility.argument_count
 }
@@ -190,17 +190,17 @@ public machine lookup_copied_member(
 }
 
 public data ConformanceSpecWorkPlan [copy] {
-    needs_key_clone: bool;
-    needs_template_arg_substitution: bool;
-    needs_const_expr_settlement: bool;
-    needs_data_app_prepare: bool;
+    needs_key_clone: bool8;
+    needs_template_arg_substitution: bool8;
+    needs_const_expr_settlement: bool8;
+    needs_data_app_prepare: bool8;
 }
 
 public data AppliedImplHeaderSpec [copy] {
     argument_count: u64;
-    has_generic_conformance_arg: bool;
-    has_lifetime_args: bool;
-    is_closed_arg: bool;
+    has_generic_conformance_arg: bool8;
+    has_lifetime_args: bool8;
+    is_closed_arg: bool8;
 }
 
 public data AppliedImplScanSummary [copy] {
@@ -211,14 +211,14 @@ public data AppliedImplScanSummary [copy] {
 // 1:1 port of Stage 04 `specialize_conformance` + `get_or_generate_conformance`
 // borrowed-operand probe and empty-argument/type-growth fast-path gating.
 public machine classify_conformance_specialization_work(
-    cache_hit: bool,
+    cache_hit: bool8,
     template_arg_count: u64,
-    has_const_expression: bool,
+    has_const_expression: bool8,
     type_count_before: u64,
     type_count_after: u64
 ) -> ConformanceSpecWorkPlan {
-    let run_body: bool = !cache_hit;
-    let run_args: bool = run_body && template_arg_count > 0u64;
+    let run_body: bool8 = !cache_hit;
+    let run_args: bool8 = run_body && template_arg_count > 0u64;
     ConformanceSpecWorkPlan {
         needs_key_clone: run_body,
         needs_template_arg_substitution: run_args,
@@ -247,7 +247,7 @@ machine scan_applied_impl_headers_loop(
             transition h.argument_count == 0u64 {
                 true -> scan_applied_impl_headers_loop(headers, cursor + 1u64, skipped_empty + 1u64, selected),
                 false -> {
-                    let keep: bool = h.has_generic_conformance_arg && !h.has_lifetime_args && h.is_closed_arg;
+                    let keep: bool8 = h.has_generic_conformance_arg && !h.has_lifetime_args && h.is_closed_arg;
                     transition keep {
                         true -> scan_applied_impl_headers_loop(headers, cursor + 1u64, skipped_empty, selected + 1u64),
                         false -> scan_applied_impl_headers_loop(headers, cursor + 1u64, skipped_empty, selected)
@@ -274,7 +274,7 @@ public data ConformanceTemplateRow [copy] {
 machine scan_closeable_generic_conformance(
     conformances: @[ConformanceTemplateRow],
     conformance_index: u64
-) -> bool
+) -> bool8
     requires conformance_index <= conformances.length
     terminates by conformances.length - conformance_index {
     transition conformance_index < conformances.length {
@@ -293,7 +293,7 @@ machine scan_closeable_generic_conformance(
 // generic conformance exists in the program.
 public machine has_closeable_generic_conformance(
     conformances: @[ConformanceTemplateRow]
-) -> bool {
+) -> bool8 {
     scan_closeable_generic_conformance(conformances, 0u64)
 }
 
@@ -323,9 +323,9 @@ public const RECEIVER_ROUTE_NAMED_CONST: u8 = 3u8;
 
 // Mirrors `copied_record_receivers` single SymbolKind dispatch before table lookups.
 public machine classify_record_receiver_symbol_kind(
-    symbol_valid: bool,
+    symbol_valid: bool8,
     symbol_kind: u8,
-    trait_is_boundary: bool
+    trait_is_boundary: bool8
 ) -> u8 {
     match symbol_valid {
         false -> RECEIVER_ROUTE_SKIP,
@@ -361,7 +361,7 @@ public data SameFamilyTransportSpec [copy] {
     source_offset: i64;
     target_coeff: i64;
     target_offset: i64;
-    has_proved_index_equality: bool;
+    has_proved_index_equality: bool8;
 }
 
 machine scan_default_conflict_inner_loop(
@@ -377,7 +377,7 @@ machine scan_default_conflict_inner_loop(
         true -> DEFAULT_CONFLICT_OK,
         false -> {
             let second_candidate: InheritedDefaultCandidate = candidates[other_index];
-            let conflicts: bool = first_candidate.method_name_id == second_candidate.method_name_id && first_candidate.parent_trait_id != second_candidate.parent_trait_id
+            let conflicts: bool8 = first_candidate.method_name_id == second_candidate.method_name_id && first_candidate.parent_trait_id != second_candidate.parent_trait_id
                 && first_candidate.implementation_id != second_candidate.implementation_id;
             match conflicts {
                 true -> DEFAULT_CONFLICT_AMBIGUOUS_PARENT,
@@ -420,20 +420,20 @@ public machine detect_inherited_default_conflict(
 // Mirrors `#23864` `ExpressionNode::RequirementBinding`: reject rebinding
 // declared conformers and non-plain-machine bindings.
 public machine validate_requirement_binding_target(
-    target_is_declared_conformer: bool,
-    binding_is_plain_machine: bool,
-    trait_matches: bool
-) -> bool {
+    target_is_declared_conformer: bool8,
+    binding_is_plain_machine: bool8,
+    trait_matches: bool8
+) -> bool8 {
     !target_is_declared_conformer && binding_is_plain_machine && trait_matches
 }
 
 // Mirrors `#24021` `contracts/inheritance.rs`: reject conformances that strengthen
 // an omitted trait precondition with an extra proof/relation `requires` clause.
 public machine validate_conformance_requires_refinement(
-    trait_has_requires: bool,
-    conformance_adds_extra_requires: bool,
-    conformance_requires_proved_by_trait: bool
-) -> bool {
+    trait_has_requires: bool8,
+    conformance_adds_extra_requires: bool8,
+    conformance_requires_proved_by_trait: bool8
+) -> bool8 {
     match !conformance_adds_extra_requires {
         true -> true,
         false -> trait_has_requires && conformance_requires_proved_by_trait
@@ -445,9 +445,9 @@ public machine validate_conformance_requires_refinement(
 // const-index expressions or proved index equality from enclosing `requires`.
 public machine validate_same_family_record_transport(
     spec: SameFamilyTransportSpec
-) -> bool {
-    let schema_matches: bool = spec.source_schema_id != 0u64 && spec.source_schema_id == spec.target_schema_id;
-    let affine_identical: bool = spec.source_coeff == spec.target_coeff && spec.source_offset == spec.target_offset;
+) -> bool8 {
+    let schema_matches: bool8 = spec.source_schema_id != 0u64 && spec.source_schema_id == spec.target_schema_id;
+    let affine_identical: bool8 = spec.source_coeff == spec.target_coeff && spec.source_offset == spec.target_offset;
     schema_matches && (affine_identical || spec.has_proved_index_equality)
 }
 
@@ -460,15 +460,15 @@ public const CONF_PARAM_ALWAYS_CLOSED_ROLE: u8 = 3u8;
 
 public data PreappliedConformanceArg [copy] {
     param_kind: u8;
-    is_closed_const_value: bool;
-    is_const_integer_type: bool;
-    is_generic_type_param: bool;
+    is_closed_const_value: bool8;
+    is_const_integer_type: bool8;
+    is_generic_type_param: bool8;
 }
 
 machine preapplied_args_closed_loop(
     arguments: @[PreappliedConformanceArg],
     argument_index: u64
-) -> bool
+) -> bool8
     reaches none
     requires argument_index <= arguments.length
     terminates by arguments.length - argument_index {
@@ -476,7 +476,7 @@ machine preapplied_args_closed_loop(
         true -> true,
         false -> {
             let entry: PreappliedConformanceArg = arguments[argument_index];
-            let entry_closed: bool = match entry.param_kind {
+            let entry_closed: bool8 = match entry.param_kind {
                 0u8 -> !entry.is_generic_type_param,
                 1u8 -> entry.is_closed_const_value || entry.is_const_integer_type,
                 2u8 -> entry.is_closed_const_value || entry.is_const_integer_type,
@@ -498,7 +498,7 @@ machine preapplied_args_closed_loop(
 // on unknown parameter kinds.
 public machine are_preapplied_conformance_args_closed(
     arguments: @[PreappliedConformanceArg]
-) -> bool
+) -> bool8
     reaches none {
     preapplied_args_closed_loop(arguments, 0u64)
 }
@@ -511,7 +511,7 @@ public machine open_conformance_allows_callback_invocation(
     parameter_index: u64,
     base_param_count: u64,
     total_param_count: u64
-) -> bool
+) -> bool8
     reaches none {
     base_param_count <= total_param_count && parameter_index >= base_param_count && parameter_index < total_param_count
 }
@@ -520,11 +520,11 @@ public machine open_conformance_allows_callback_invocation(
 // validates conformance member contract lowering with conformance type
 // parameters padded ahead of member `spec_args`.
 public machine open_conformance_member_contracts_admitted(
-    contract_lowering_ok: bool,
+    contract_lowering_ok: bool8,
     conformance_type_param_count: u64,
     member_spec_arg_count: u64,
     contract_spec_arg_count: u64
-) -> bool
+) -> bool8
     reaches none {
     contract_lowering_ok && contract_spec_arg_count >= conformance_type_param_count && (contract_spec_arg_count - conformance_type_param_count) == member_spec_arg_count
 }
@@ -532,10 +532,10 @@ public machine open_conformance_member_contracts_admitted(
 // --- #24227 Nested conformance trait arguments and inherited member types ---
 
 public data ConformanceTraitArgCheck [copy] {
-    conformance_trait_matches_bound: bool;
+    conformance_trait_matches_bound: bool8;
     expected_arg_count: u64;
     raw_arg_count: u64;
-    substituted_args_match_expected: bool;
+    substituted_args_match_expected: bool8;
 }
 
 public data InheritedMemberParamPair [copy] {
@@ -546,7 +546,7 @@ public data InheritedMemberParamPair [copy] {
 machine param_names_match_loop(
     pairs: @[InheritedMemberParamPair],
     pair_index: u64
-) -> bool
+) -> bool8
     reaches none
     requires pair_index <= pairs.length
     terminates by pairs.length - pair_index {
@@ -565,7 +565,7 @@ machine param_names_match_loop(
 // applying the conformance's own generic bindings.
 public machine nested_conformance_trait_args_match(
     check: ConformanceTraitArgCheck
-) -> bool
+) -> bool8
     reaches none {
     check.conformance_trait_matches_bound && check.raw_arg_count == check.expected_arg_count && check.substituted_args_match_expected
 }
@@ -575,11 +575,11 @@ public machine nested_conformance_trait_args_match(
 // type parameters are present and signature/concrete parameter lists match in
 // arity and spelling.
 public machine use_concrete_inherited_member_types(
-    has_owner_type_params: bool,
+    has_owner_type_params: bool8,
     signature_param_count: u64,
     concrete_param_count: u64,
     param_pairs: @[InheritedMemberParamPair]
-) -> bool
+) -> bool8
     reaches none {
     has_owner_type_params && signature_param_count == concrete_param_count && param_pairs.length == signature_param_count && param_names_match_loop(
         param_pairs,
@@ -603,9 +603,9 @@ public const RUN_LIFECYCLE_RELOCATE: u8 = 3u8;
 // `TypeKind::ConstInteger` entries; rejects untagged raw `TypeId`s (such as
 // `TypeId::U64` = `8` or unsubstituted `GenericParam`s) fail-closed.
 public machine resolve_tagged_spec_const_arg_status(
-    is_decoded_const_value: bool,
-    is_decoded_spec_symbol: bool,
-    is_const_integer_type: bool
+    is_decoded_const_value: bool8,
+    is_decoded_spec_symbol: bool8,
+    is_const_integer_type: bool8
 ) -> u8
     reaches none {
     match is_decoded_const_value || is_decoded_spec_symbol || is_const_integer_type {
@@ -620,8 +620,8 @@ public machine resolve_tagged_spec_const_arg_status(
 // `@ResourceProfile` inputs from elided boundary result lifetimes.
 public machine classify_typed_run_access_lifecycle(
     lifecycle_kind: u8,
-    trailing_param_is_resource_profile: bool
-) -> bool
+    trailing_param_is_resource_profile: bool8
+) -> bool8
     reaches none {
     match lifecycle_kind {
         1u8 -> trailing_param_is_resource_profile,

@@ -12,7 +12,7 @@ public trait TraitRequirementTests {
 }
 
 machine check(
-    ok: bool
+    ok: bool8
 )
     crashes? Trap
     ensures ok {
@@ -53,7 +53,7 @@ machine requirement(
     ordinal: u32,
     parameter: u32,
     output: u32,
-    boundary: bool
+    boundary: bool8
 )
     crashes? Trap {
     let owner: u32 = |side|::find_child_by_name_and_kind(resolved, |side|::ROOT_SYMBOL, |side|::lookup_name_id(@resolved.names, name), |side|::KIND_TRAIT);
@@ -183,7 +183,7 @@ public machine test_boundary_requirements_admit_ensures_and_plain_generics_while
         typed: @|types|::TypedSyntaxSideTable,
         name: @[u8],
         ordinal: u32,
-        expected: bool,
+        expected: bool8,
         expected_crash: u8
     )
         crashes? Trap {
@@ -267,7 +267,7 @@ public machine test_boundary_requirement_preconditions_discharge_and_fail_closed
     )
         crashes? Trap {
         let result: |pipeline|::ParseThroughCheckResult = |pipeline|::parse_through_check_text(source, workspace);
-        let matches: bool = match result {
+        let matches: bool8 = match result {
             |pipeline|::ParseThroughCheckResult::Complete -> refusal == |verdict|::CHECK_REFUSAL_NONE,
             |pipeline|::ParseThroughCheckResult::CheckRefused { .. } -> refusal != |verdict|::CHECK_REFUSAL_NONE && workspace.verdict.refusal.kind == refusal,
             _ -> false

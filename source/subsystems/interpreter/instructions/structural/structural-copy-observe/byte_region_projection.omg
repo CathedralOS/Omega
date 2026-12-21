@@ -16,10 +16,10 @@ public data ByteRegionAnchor [copy] {
     geometry_byte_length: u64;
     logical_scalar_kind: u64;
     stored_scalar_kind: u64;
-    has_byte_region: bool;
-    resolved_view_type_matches: bool;
-    geometry_is_contiguous: bool;
-    has_scalar_geometry: bool;
+    has_byte_region: bool8;
+    resolved_view_type_matches: bool8;
+    geometry_is_contiguous: bool8;
+    has_scalar_geometry: bool8;
 }
 
 public data ProjectedByteRegion [copy] {
@@ -38,7 +38,7 @@ public machine has_byte_region_for_identity(
     anchors: @[ByteRegionAnchor],
     anchor_count: u64,
     target_identity: u64
-) -> bool
+) -> bool8
     requires anchor_count <= anchors.length
     reaches none {
     scan_anchors(anchors, anchor_count, target_identity, 0u64)
@@ -48,7 +48,7 @@ public machine has_byte_region_for_identity(
         anchor_count: u64,
         target_identity: u64,
         anchor_index: u64
-    ) -> bool
+    ) -> bool8
         requires anchor_count <= anchors.length && anchor_index <= anchor_count
         terminates by anchor_count - anchor_index {
         transition anchor_index < anchor_count {
@@ -77,7 +77,7 @@ machine byte_region_fits(
     offset: u64,
     length: u64,
     capacity: u64
-) -> bool
+) -> bool8
     reaches none {
     offset <= capacity && length <= capacity - offset
 }
@@ -85,7 +85,7 @@ machine byte_region_fits(
 machine projection_matches(
     previous: ProjectedByteRegion,
     candidate: ProjectedByteRegion
-) -> bool
+) -> bool8
     reaches none {
     previous.endpoint_id == candidate.endpoint_id && previous.shifted_byte_offset == candidate.shifted_byte_offset && previous.byte_length == candidate.byte_length
         && previous.logical_scalar_kind == candidate.logical_scalar_kind && previous.stored_scalar_kind == candidate.stored_scalar_kind
@@ -148,7 +148,7 @@ public machine project_byte_region_scalar_access(
             false -> selected,
             true -> {
                 let anchor: ByteRegionAnchor = anchors[anchor_index];
-                let matches_view: bool = anchor.has_byte_region && anchor.opaque_identity == view_identity && anchor.anchor_path_len <= backing_path_len
+                let matches_view: bool8 = anchor.has_byte_region && anchor.opaque_identity == view_identity && anchor.anchor_path_len <= backing_path_len
                     && anchor.resolved_view_type_matches;
                 let next: ProjectedByteRegion = match matches_view {
                     false -> selected,

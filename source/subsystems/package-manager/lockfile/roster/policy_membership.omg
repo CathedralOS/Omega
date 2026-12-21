@@ -12,8 +12,8 @@ public data MembershipVerdict [copy] {
 public data MembershipIndexStats [copy] {
     verdict: MembershipVerdict;
     remaining_owned_bytes: u64;
-    sorted_packages_performed: bool;
-    sorted_baselines_performed: bool;
+    sorted_packages_performed: bool8;
+    sorted_baselines_performed: bool8;
 }
 
 public const PACKAGE_IDENTITY_ENTRY_BYTES: u64 = 32u64;
@@ -23,7 +23,7 @@ public data PolicyBaselineRow [copy] {
     package_id: u64;
     context_id: u32;
     referenced_pkg: u64;
-    has_boundary_owner: bool;
+    has_boundary_owner: bool8;
     owner_pkg: u64;
 }
 
@@ -32,7 +32,7 @@ machine binary_search_u64_step(
     lo: u64,
     span: u64,
     needle: u64
-) -> bool
+) -> bool8
     requires lo <= sorted_ids.length
     requires span <= sorted_ids.length - lo
     terminates by span {
@@ -64,7 +64,7 @@ public machine binary_search_u64(
     sorted_ids: @[u64],
     count: u64,
     needle: u64
-) -> bool {
+) -> bool8 {
     match count > sorted_ids.length {
         true -> false,
         false ->
@@ -109,7 +109,7 @@ machine scan_owner_context(
     index: u64,
     owner_pkg: u64,
     context_id: u32
-) -> bool
+) -> bool8
     requires index <= bound
     terminates by bound - index {
     match index >= bound || index >= sorted_baselines.length {
@@ -131,7 +131,7 @@ machine scan_owner_context(
 machine is_baselines_sorted_by_pkg(
     rows: @[PolicyBaselineRow],
     bound: u64
-) -> bool
+) -> bool8
     requires bound <= rows.length {
     match bound <= 1u64 {
         true -> true,
@@ -142,7 +142,7 @@ machine is_baselines_sorted_by_pkg(
         rows: @[PolicyBaselineRow],
         bound: u64,
         index: u64
-    ) -> bool
+    ) -> bool8
         requires bound <= rows.length && index >= 1u64 && index <= bound
         terminates by bound - index {
         transition index < bound {
@@ -161,7 +161,7 @@ machine has_matching_owner_in_context_unchecked(
     count: u64,
     owner_pkg: u64,
     context_id: u32
-) -> bool
+) -> bool8
     requires count <= sorted_baselines.length {
     let start: u64 = lower_bound_baseline_step(sorted_baselines, 0u64, count, owner_pkg);
     match start > count {
@@ -175,7 +175,7 @@ public machine has_matching_owner_in_context(
     count: u64,
     owner_pkg: u64,
     context_id: u32
-) -> bool {
+) -> bool8 {
     match count > sorted_baselines.length {
         true -> false,
         false ->
@@ -245,7 +245,7 @@ public machine validate_policy_source_membership(
 machine is_u64_sorted(
     values: @[u64],
     bound: u64
-) -> bool
+) -> bool8
     requires bound <= values.length {
     match bound <= 1u64 {
         true -> true,
@@ -256,7 +256,7 @@ machine is_u64_sorted(
         values: @[u64],
         bound: u64,
         index: u64
-    ) -> bool
+    ) -> bool8
         requires bound <= values.length && index >= 1u64 && index <= bound
         terminates by bound - index {
         transition index < bound {
@@ -273,7 +273,7 @@ machine is_u64_sorted(
 machine sort_u64_if_needed(
     values: @mutable [u64],
     bound: u64
-) -> bool
+) -> bool8
     requires bound <= values.length {
     match bound <= 1u64 || is_u64_sorted(@values[..], bound) {
         true -> false,
@@ -360,7 +360,7 @@ machine sort_u64_if_needed(
 machine sort_baselines_if_needed(
     rows: @mutable [PolicyBaselineRow],
     bound: u64
-) -> bool
+) -> bool8
     requires bound <= rows.length {
     match bound <= 1u64 || is_baselines_sorted_by_pkg(@rows[..], bound) {
         true -> false,
@@ -374,7 +374,7 @@ machine sort_baselines_if_needed(
     machine baseline_gt(
         a: PolicyBaselineRow,
         b: PolicyBaselineRow
-    ) -> bool {
+    ) -> bool8 {
         a.package_id > b.package_id || (a.package_id == b.package_id && a.context_id > b.context_id)
     }
 
@@ -453,7 +453,7 @@ machine sort_baselines_if_needed(
 
 // Mirrors `validation.rs::policy_source_membership` with budget accounting,
 data IndexChargeResult [copy] {
-    ok: bool;
+    ok: bool8;
     remaining: u64;
 }
 
@@ -524,8 +524,8 @@ public machine validate_policy_source_membership_budgeted(
                                         sorted_baselines_performed: false
                                     },
                                 false -> {
-                                    let did_sort_pkgs: bool = sort_u64_if_needed(packages, pkg_count);
-                                    let did_sort_bases: bool = sort_baselines_if_needed(baselines, baseline_count);
+                                    let did_sort_pkgs: bool8 = sort_u64_if_needed(packages, pkg_count);
+                                    let did_sort_bases: bool8 = sort_baselines_if_needed(baselines, baseline_count);
                                     let verdict: MembershipVerdict = validate_baselines_step(@packages[..], pkg_count, @baselines[..], baseline_count, 0u64);
                                     MembershipIndexStats {
                                         verdict: verdict,

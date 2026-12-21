@@ -23,37 +23,37 @@ public data BackingCache [copy] {
 }
 
 public data BackingLookup [copy] {
-    found: bool;
+    found: bool8;
     pos: u64;
     record_id: u64;
 }
 
 public data ActivationCallSpec [copy] {
     operation: u64;
-    has_evidence_args: bool;
-    conflicting_metadata: bool;
-    runtime_receiver: bool;
+    has_evidence_args: bool8;
+    conflicting_metadata: bool8;
+    runtime_receiver: bool8;
     attached_data_symbol: u64;
     receiver_symbol: u64;
-    visible_ok: bool;
-    direct_selection_ok: bool;
-    has_header: bool;
-    owns_args: bool;
+    visible_ok: bool8;
+    direct_selection_ok: bool8;
+    has_header: bool8;
+    owns_args: bool8;
     arg_count: u64;
     formal_count: u64;
-    has_declared_result: bool;
+    has_declared_result: bool8;
     // TryClaim fields
-    only_scalar_bound: bool;
-    bound_is_u64: bool;
+    only_scalar_bound: bool8;
+    bound_is_u64: bool8;
     bound_value: u64;
-    committed_is_plain_u64: bool;
+    committed_is_plain_u64: bool8;
     // Release fields
-    claim_matches_formal: bool;
+    claim_matches_formal: bool8;
     // Bytes fields
-    result_is_mut_byte_view: bool;
-    formal_is_mut_ref: bool;
-    lent_is_borrow: bool;
-    lent_actuals_ok: bool;
+    result_is_mut_byte_view: bool8;
+    formal_is_mut_ref: bool8;
+    lent_is_borrow: bool8;
+    lent_actuals_ok: bool8;
 }
 
 public data ActivationOutcome [copy] {
@@ -137,7 +137,7 @@ machine shift_backings_right(
     cache: @mutable BackingCache,
     pos: u64,
     idx: u64
-) -> bool
+) -> bool8
     terminates by idx {
     match (idx > pos) && (idx < 8u64) {
         false -> true,
@@ -230,7 +230,7 @@ public machine activation_claim(
                     match call.conflicting_metadata {
                         true -> ActivationOutcome { status: 5u64, backing_record_id: 0u64 },
                         false -> {
-                            let bad_recv: bool = call.runtime_receiver && ((call.attached_data_symbol == 0u64) || (call.receiver_symbol != call.attached_data_symbol));
+                            let bad_recv: bool8 = call.runtime_receiver && ((call.attached_data_symbol == 0u64) || (call.receiver_symbol != call.attached_data_symbol));
                             match bad_recv {
                                 true -> ActivationOutcome { status: 4u64, backing_record_id: 0u64 },
                                 false ->

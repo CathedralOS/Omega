@@ -8,15 +8,13 @@ public trait NativeBindingsTests {
 }
 
 machine fail()
-    crashes? Trap
-{
+    crashes? Trap {
     crash Trap;
 }
 
 public machine test_import_and_export_locator_validation()
     satisfies NativeBindingsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let pool: [u8; 24] = [
         107u8,
         101u8,
@@ -179,8 +177,7 @@ public machine test_import_and_export_locator_validation()
 
 public machine test_snapshot_ordering_and_contiguous_extraction()
     satisfies NativeBindingsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let cells: [|sr|::SnapshotCell; 6] = [
         |sr|::SnapshotCell {
             prefix_key: 1u64,
@@ -269,8 +266,7 @@ public machine test_snapshot_ordering_and_contiguous_extraction()
 
 public machine test_fail_closed_snapshot_atomicity_and_locator_unused_spans()
     satisfies NativeBindingsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let pool: [u8; 8] = [107u8, 101u8, 114u8, 110u8, 101u8, 108u8, 111u8, 107u8];
     let sp_ok: |ld|::LocatorSpan = |ld|::LocatorSpan { offset: 0u64, len: 4u64 };
     let sp_empty: |ld|::LocatorSpan = |ld|::LocatorSpan { offset: 0u64, len: 0u64 };
@@ -391,8 +387,7 @@ public machine test_fail_closed_snapshot_atomicity_and_locator_unused_spans()
 
 public machine test_wired_native_bindings_entrypoints()
     satisfies NativeBindingsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let empty_pool: [u8; 0] = [];
     let zero_span: |ld|::LocatorSpan = |ld|::LocatorSpan { offset: 0u64, len: 0u64 };
     let zero_widths: |ld|::LocatorWidths = |ld|::LocatorWidths { w0: 0u64, w1: 0u64, w2: 0u64 };
@@ -434,7 +429,7 @@ public machine test_wired_native_bindings_entrypoints()
         }
     ];
     let reversed_cells: [|sr|::SnapshotCell; 2] = [ordered_cells[1u64], ordered_cells[0u64]];
-    let ok: bool = exp_ok.status == |ld|::LOC_OK && exp_ok.ordinal == 7u16 && exp_bad.status == |ld|::LOC_ERR_INVALID_ORDINAL && |entrypoints|::snapshot_is_strictly_ordered(
+    let ok: bool8 = exp_ok.status == |ld|::LOC_OK && exp_ok.ordinal == 7u16 && exp_bad.status == |ld|::LOC_ERR_INVALID_ORDINAL && |entrypoints|::snapshot_is_strictly_ordered(
         @ordered_cells[..],
         2u64
     ) && !|entrypoints|::snapshot_is_strictly_ordered(@reversed_cells[..], 2u64);

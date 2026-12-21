@@ -116,7 +116,7 @@ machine application(
 machine has_lifetimes(
     table: @|types|::TypeReferenceTable,
     handle: |spans|::PageHandle
-) -> bool {
+) -> bool8 {
     let slot: u64 = handle.arena_index as u64;
     transition slot > 0 && slot <= table.nodes.length {
         false -> false,

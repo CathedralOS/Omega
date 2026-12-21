@@ -12,7 +12,7 @@ public machine blocks_spelled_visible_prefix_count(
 }
 
 public machine blocks_spelled_encode_carrier_key(
-    is_signed: bool,
+    is_signed: bool8,
     bit_width: u32
 ) -> u32 {
     |spelled_integers|::encode_carrier_key(is_signed, bit_width)

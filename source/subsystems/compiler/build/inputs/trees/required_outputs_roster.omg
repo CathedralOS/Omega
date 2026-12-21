@@ -34,8 +34,7 @@ machine compare_paths_at(
     requires b_len <= pool.length - b_start
     requires offset <= a_len
     requires offset <= b_len
-    terminates by a_len - offset
-{
+    terminates by a_len - offset {
     match offset < a_len && offset < b_len {
         true -> {
             let ba: u8 = pool[a_start + offset];
@@ -68,15 +67,14 @@ machine bytes_start_with_at(
     prefix_start: u64,
     prefix_len: u64,
     offset: u64
-) -> bool
+) -> bool8
     requires path_start <= pool.length
     requires path_len <= pool.length - path_start
     requires prefix_start <= pool.length
     requires prefix_len <= pool.length - prefix_start
     requires prefix_len <= path_len
     requires offset <= prefix_len
-    terminates by prefix_len - offset
-{
+    terminates by prefix_len - offset {
     match offset < prefix_len {
         true ->
             match pool[path_start + offset] == pool[prefix_start + offset] {
@@ -93,12 +91,11 @@ machine path_starts_with(
     path_len: u64,
     prefix_start: u64,
     prefix_len: u64
-) -> bool
+) -> bool8
     requires path_start <= pool.length
     requires path_len <= pool.length - path_start
     requires prefix_start <= pool.length
-    requires prefix_len <= pool.length - prefix_start
-{
+    requires prefix_len <= pool.length - prefix_start {
     match prefix_len <= path_len {
         true -> bytes_start_with_at(pool, path_start, path_len, prefix_start, prefix_len, 0u64),
         false -> false
@@ -112,12 +109,11 @@ machine collides_with_ancestor(
     anc_len: u64,
     path_start: u64,
     path_len: u64
-) -> bool
+) -> bool8
     requires anc_start <= pool.length
     requires anc_len <= pool.length - anc_start
     requires path_start <= pool.length
-    requires path_len <= pool.length - path_start
-{
+    requires path_len <= pool.length - path_start {
     match anc_len == path_len {
         true -> true,
         false ->
@@ -133,11 +129,10 @@ machine validate_all_paths(
     roster: @[|nmt|::PathSpan],
     len: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires len <= roster.length
     requires idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     match idx < len {
         true -> {
             let s: u64 = roster[idx].start;
@@ -166,12 +161,11 @@ machine is_non_decreasing(
     roster: @[|nmt|::PathSpan],
     len: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires len <= roster.length
     requires len >= 2u64
     requires idx <= len - 1u64
-    terminates by len - idx
-{
+    terminates by len - idx {
     match idx < len - 1u64 {
         true -> {
             let a_s: u64 = roster[idx].start;
@@ -195,9 +189,8 @@ machine path_span_greater(
     pool: @[u8],
     left_span: |nmt|::PathSpan,
     right_span: |nmt|::PathSpan
-) -> bool
-    reaches none
-{
+) -> bool8
+    reaches none {
     let a_s: u64 = left_span.start;
     let a_l: u64 = left_span.len;
     let b_s: u64 = right_span.start;
@@ -217,8 +210,7 @@ machine sift_down_roster(
     reaches none
     requires heap_size <= roster.length
     requires root_index < heap_size
-    terminates by heap_size - root_index
-{
+    terminates by heap_size - root_index {
     let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
     transition root_index < remaining_after_root {
         false -> {},
@@ -257,8 +249,7 @@ machine build_roster_heap(
     reaches none
     requires heap_size <= roster.length
     requires next_root <= heap_size
-    terminates by next_root
-{
+    terminates by next_root {
     match next_root == 0u64 {
         true -> {},
         false -> {
@@ -276,8 +267,7 @@ machine extract_roster_heap(
 )
     reaches none
     requires heap_size <= roster.length
-    terminates by heap_size
-{
+    terminates by heap_size {
     match heap_size <= 1u64 {
         true -> {},
         false -> {
@@ -297,8 +287,7 @@ machine sort_roster_heapsort(
     path_count: u64
 )
     reaches none
-    requires path_count <= roster.length
-{
+    requires path_count <= roster.length {
     match path_count <= 1u64 {
         true -> {},
         false -> {
@@ -321,8 +310,7 @@ machine pop_non_prefixes(
     requires path_start <= pool.length
     requires path_len <= pool.length - path_start
     ensures result <= depth
-    terminates by depth
-{
+    terminates by depth {
     match depth == 0u64 {
         true -> 0u64,
         false -> {
@@ -360,8 +348,7 @@ machine scan_sorted_collisions(
     requires len <= stack.length
     requires idx <= len
     requires depth <= idx
-    terminates by len - idx
-{
+    terminates by len - idx {
     match idx < len {
         true -> {
             let p_s: u64 = roster[idx].start;
@@ -428,8 +415,7 @@ public machine canonicalize_required_outputs(
     ancestor_stack: @mutable [u64]
 ) -> RosterCanonicalizeResult
     requires len <= roster.length
-    requires len <= ancestor_stack.length
-{
+    requires len <= ancestor_stack.length {
     match len > limit {
         true -> RosterCanonicalizeResult {
                 status: ROSTER_ERR_LIMIT,
@@ -472,11 +458,10 @@ public machine all_required_outputs_produced(
     req_len: u64,
     completed_sorted: @[|nmt|::PathSpan],
     comp_len: u64
-) -> bool
+) -> bool8
     requires req_len <= required.length
-    requires comp_len <= completed_sorted.length
-{
-    let comp_sorted_ok: bool = match comp_len == 0u64 {
+    requires comp_len <= completed_sorted.length {
+    let comp_sorted_ok: bool8 = match comp_len == 0u64 {
         true -> true,
         false ->
             match comp_len == 1u64 {
@@ -496,13 +481,12 @@ public machine all_required_outputs_produced(
         tl: u64,
         lo: u64,
         span: u64
-    ) -> bool
+    ) -> bool8
         requires ts <= p.length
         requires tl <= p.length - ts
         requires lo <= xs.length
         requires span <= xs.length - lo
-        terminates by span
-    {
+        terminates by span {
         match span == 0u64 {
             true -> false,
             false -> {
@@ -540,11 +524,10 @@ public machine all_required_outputs_produced(
         cn: u64,
         ts: u64,
         tl: u64
-    ) -> bool
+    ) -> bool8
         requires cn <= xs.length
         requires ts <= p.length
-        requires tl <= p.length - ts
-    {
+        requires tl <= p.length - ts {
         match cn == 0u64 {
             true -> false,
             false -> {
@@ -598,12 +581,11 @@ public machine all_required_outputs_produced(
         comp: @[|nmt|::PathSpan],
         cn: u64,
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires rn <= req.length
         requires cn <= comp.length
         requires idx <= rn
-        terminates by rn - idx
-    {
+        terminates by rn - idx {
         match idx < rn {
             true -> {
                 let ts: u64 = req[idx].start;

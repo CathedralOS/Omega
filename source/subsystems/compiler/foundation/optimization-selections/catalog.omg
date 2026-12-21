@@ -430,14 +430,14 @@ const PSI_TO_OPT_TABLE: [u8; 10] = [0u8, 1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 34u8, 35u
 
 public machine phase_is_valid(
     phase: u8
-) -> bool {
+) -> bool8 {
     phase == OPT_PHASE_PSI || phase == OPT_PHASE_TARGET_OPERATIONS || phase == OPT_PHASE_SELECTED_LOWERING || phase == OPT_PHASE_PRE_ALLOCATION
         || phase == OPT_PHASE_ALLOCATION_RECOVERY || phase == OPT_PHASE_POST_ALLOCATION_MACHINE || phase == OPT_PHASE_FUNCTION_RELATIVE_LAYOUT
 }
 
 public machine phase_is_post_terminal(
     phase: u8
-) -> bool {
+) -> bool8 {
     phase_is_valid(phase) && phase != OPT_PHASE_PSI
 }
 
@@ -458,7 +458,7 @@ public machine phase_mask(
 
 public machine opt_valid(
     tag: u8
-) -> bool {
+) -> bool8 {
     tag >= 1u8 && tag <= 77u8
 }
 
@@ -612,7 +612,7 @@ public machine opt_name_copy(
 public machine opt_name_matches(
     tag: u8,
     name: @[u8]
-) -> bool
+) -> bool8
     requires tag >= 1u8 && tag <= 77u8 {
     let start: u64 = OPT_NAME_START[tag as u64] as u64;
     let len: u64 = OPT_NAME_LEN[tag as u64] as u64;
@@ -626,7 +626,7 @@ public machine opt_name_matches(
         len: u64,
         byte_index: u64,
         name: @[u8]
-    ) -> bool
+    ) -> bool8
         requires start <= OPT_NAME_POOL_LEN && len <= OPT_NAME_POOL_LEN
         requires byte_index <= len && len == name.length && start + len <= OPT_NAME_POOL_LEN
         terminates by len - byte_index {

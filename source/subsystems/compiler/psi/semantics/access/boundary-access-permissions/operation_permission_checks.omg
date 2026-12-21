@@ -12,7 +12,7 @@ public data PathSeg [copy] {
 machine seg_compatible(
     a: PathSeg,
     b: PathSeg
-) -> bool {
+) -> bool8 {
     (a.kind == b.kind && a.id == b.id) || a.kind == 2u64 || b.kind == 2u64
 }
 
@@ -21,7 +21,7 @@ machine prefix_compatible_loop(
     b: @[PathSeg],
     len: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires len <= a.length
     requires len <= b.length
     requires idx <= len
@@ -40,7 +40,7 @@ machine prefix_compatible_loop(
 machine suffix_has_referent_loop(
     selected: @[PathSeg],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= selected.length
     terminates by selected.length - idx {
     transition (idx >= selected.length) {
@@ -66,7 +66,7 @@ public data PolicyPathMatch [copy] {
 machine path_segs_valid(
     segs: @[PathSeg],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= segs.length
     terminates by segs.length - idx {
     transition (idx >= segs.length) {
@@ -84,7 +84,7 @@ machine path_segs_valid(
 public machine match_policy_requirement_path(
     prefix: @[PathSeg],
     selected: @[PathSeg],
-    include_contents: bool
+    include_contents: bool8
 ) -> PolicyPathMatch {
     transition (!path_segs_valid(prefix, 0u64) || !path_segs_valid(selected, 0u64)) {
         true -> PolicyPathMatch { status: 0u64, relative_len: 0u64 },
@@ -115,7 +115,7 @@ public machine match_policy_requirement_path(
 machine u64_sorted_loop(
     xs: @[u64],
     idx: u64
-) -> bool
+) -> bool8
     requires idx >= 1u64 && idx <= xs.length
     terminates by xs.length - idx {
     transition (idx >= xs.length) {
@@ -131,7 +131,7 @@ machine u64_sorted_loop(
 
 machine u64_slice_non_decreasing(
     xs: @[u64]
-) -> bool {
+) -> bool8 {
     transition (xs.length <= 1u64) {
         true -> true,
         false -> u64_sorted_loop(xs, 1u64)
@@ -143,7 +143,7 @@ machine bsearch_u64_loop(
     target: u64,
     lo: u64,
     span: u64
-) -> bool
+) -> bool8
     requires lo <= sorted.length
     requires span <= sorted.length - lo
     terminates by span {
@@ -193,11 +193,11 @@ machine find_routed_boundary_for_body_loop(
 // Mirrors `Permissions::uncalled_routed_boundary`: returns boundary id (0 = None).
 public machine uncalled_routed_boundary_lookup(
     machine_id: u64,
-    has_public_input: bool,
-    is_module_entry: bool,
-    is_owner_or_literal: bool,
-    is_provider_export: bool,
-    root_is_parameter: bool,
+    has_public_input: bool8,
+    is_module_entry: bool8,
+    is_owner_or_literal: bool8,
+    is_provider_export: bool8,
+    root_is_parameter: bool8,
     sorted_incoming_callees: @[u64],
     routed_providers: @[|bar|::RoutedBodyRow]
 ) -> u64 {
@@ -216,11 +216,11 @@ public machine uncalled_routed_boundary_lookup(
 // Entry classification depends on routing even when another machine calls this body.
 public machine routed_boundary_lookup(
     machine_id: u64,
-    has_public_input: bool,
-    is_module_entry: bool,
-    is_owner_or_literal: bool,
-    is_provider_export: bool,
-    root_is_parameter: bool,
+    has_public_input: bool8,
+    is_module_entry: bool8,
+    is_owner_or_literal: bool8,
+    is_provider_export: bool8,
+    root_is_parameter: bool8,
     routed_providers: @[|bar|::RoutedBodyRow]
 ) -> u64 {
     transition (has_public_input || is_module_entry || is_owner_or_literal || is_provider_export || !root_is_parameter) {
@@ -231,13 +231,13 @@ public machine routed_boundary_lookup(
 
 // Mirrors `Permissions::is_entry`.
 public machine is_entry_machine(
-    module_has_entry: bool,
-    is_module_entry: bool,
-    is_callback_application: bool,
+    module_has_entry: bool8,
+    is_module_entry: bool8,
+    is_callback_application: bool8,
     machine_id: u64,
     sorted_private_helpers: @[u64],
     routed_boundary: u64
-) -> bool {
+) -> bool8 {
     transition ((!module_has_entry) && u64_slice_non_decreasing(sorted_private_helpers) && (!bsearch_u64_loop(
             sorted_private_helpers,
             machine_id,
@@ -262,26 +262,26 @@ public const PROVIDER_ARG_SHARED_BYTE_ELEMENT_VIEW: u64 = 4u64;
 public data ProviderArgCheck [copy] {
     formal_access: u64;
     actual_access: u64;
-    formal_has_operation_rules: bool;
-    type_has_governed_scalar: bool;
+    formal_has_operation_rules: bool8;
+    type_has_governed_scalar: bool8;
     formal_multiplicity: u64;
-    has_query: bool;
-    is_element_view: bool;
-    view_has_declared_access: bool;
-    descriptor_value_access_known: bool;
+    has_query: bool8;
+    is_element_view: bool8;
+    view_has_declared_access: bool8;
+    descriptor_value_access_known: bool8;
     descriptor_value_access: u64;
     element_type_id: u64;
-    element_shared_mutation_is_none: bool;
-    is_shared_readable_byte_view: bool;
-    borrowed_result_leaves_empty: bool;
-    formal_shared_mutation_is_none: bool;
-    has_shared_byte_element_view: bool;
+    element_shared_mutation_is_none: bool8;
+    is_shared_readable_byte_view: bool8;
+    borrowed_result_leaves_empty: bool8;
+    formal_shared_mutation_is_none: bool8;
+    has_shared_byte_element_view: bool8;
 }
 
 public data ProviderArgCheckOutcome [copy] {
-    admitted: bool;
+    admitted: bool8;
     route: u64;
-    may_write: bool;
+    may_write: bool8;
 }
 
 // Mirrors `Permissions::provider_call_arguments_ungoverned` (`#18674`, `#18959`):
@@ -308,7 +308,7 @@ public machine classify_provider_argument_origin_check(
             || arg.formal_has_operation_rules || arg.type_has_governed_scalar {
         true -> rejected,
         false -> {
-            let mut_inline_view: bool = |bar|::inline_view_elements_admitted_with_scratch(
+            let mut_inline_view: bool8 = |bar|::inline_view_elements_admitted_with_scratch(
                 declarations,
                 arg.is_element_view,
                 arg.view_has_declared_access,
@@ -329,12 +329,12 @@ public machine classify_provider_argument_origin_check(
                         may_write: true
                     },
                 false -> {
-                    let shared_bytes: bool = arg.formal_access == |bar|::FORMAL_ACCESS_SHARED_BORROW && arg.formal_multiplicity == |bar|::MULTIPLICITY_UNRESTRICTED
+                    let shared_bytes: bool8 = arg.formal_access == |bar|::FORMAL_ACCESS_SHARED_BORROW && arg.formal_multiplicity == |bar|::MULTIPLICITY_UNRESTRICTED
                         && arg.has_query && arg.is_shared_readable_byte_view;
                     match !shared_bytes && !arg.borrowed_result_leaves_empty {
                         true -> rejected,
                         false -> {
-                            let may_write: bool = arg.formal_access != |bar|::FORMAL_ACCESS_SHARED_BORROW || !arg.formal_shared_mutation_is_none;
+                            let may_write: bool8 = arg.formal_access != |bar|::FORMAL_ACCESS_SHARED_BORROW || !arg.formal_shared_mutation_is_none;
                             match arg.has_query {
                                 true ->
                                     ProviderArgCheckOutcome {

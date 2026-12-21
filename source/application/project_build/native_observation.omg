@@ -76,7 +76,7 @@ machine same_entry(
     snapshot: @[u8],
     members: @[|member|::Entry],
     entry: |member|::EntryPath
-) -> bool {
+) -> bool8 {
     match entry {
         |member|::EntryPath::Build { file } -> matches_file(file, |member|::file(snapshot, members, "build.omg")),
         _ -> false
@@ -85,7 +85,7 @@ machine same_entry(
     machine matches_file(
         selected: |member|::Entry,
         found: |member|::FileLookup
-    ) -> bool {
+    ) -> bool8 {
         match found {
             |member|::FileLookup::Found { file } ->
                 !selected.directory && selected.body < selected.limit && selected.start == file.start && selected.end == file.end && selected.body == file.body
@@ -101,7 +101,7 @@ machine same_content(
     state: @|tree|::TreeIdentity,
     expected: @[u8; 32],
     encoder: @mutable |digest|::DomainDigestEncoder
-) -> bool {
+) -> bool8 {
     let identity: [u8; 32] = |tree|::finish(state);
     let hex: [u8; 64] = |paths|::encode_domain_digest_hex(@identity);
     |digest|::dde_init(encoder, "");
@@ -118,7 +118,7 @@ machine has_parent(
     prior: @[|capture|::CapturedMetadataRow],
     start: u64,
     end: u64
-) -> bool
+) -> bool8
     requires start <= end, end <= snapshot.length
     terminates by end - start {
     transition {
@@ -138,7 +138,7 @@ machine collect(
     entries: @mutable [|capture|::CapturedMetadataRow],
     state: @mutable |tree|::TreeIdentity,
     index: u64
-) -> bool
+) -> bool8
     requires index <= members.length
     terminates by members.length - index {
     transition {

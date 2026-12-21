@@ -25,14 +25,14 @@ public const DECODED_KIND_STRUCTURED_OR_BOOL: u32 = 1u32;
 public const DECODED_KIND_UNSUPPORTED: u32 = 2u32;
 
 public data NormalizedCustodyInput [copy] {
-    materialized_valid: bool;
-    materialized_present_in_syntax: bool;
-    materialized_span_matches: bool;
-    authored_valid: bool;
-    authored_present_in_syntax: bool;
-    authored_span_matches: bool;
-    has_selections: bool;
-    canonical_result_is_structured: bool;
+    materialized_valid: bool8;
+    materialized_present_in_syntax: bool8;
+    materialized_span_matches: bool8;
+    authored_valid: bool8;
+    authored_present_in_syntax: bool8;
+    authored_span_matches: bool8;
+    has_selections: bool8;
+    canonical_result_is_structured: bool8;
 }
 
 // Single-lookup scalar leaf classification: determines whether an initializer leaf
@@ -40,7 +40,7 @@ public data NormalizedCustodyInput [copy] {
 public machine scalar_leaf_requires_evaluation(
     builtin_atom: u32,
     expression_kind: u32
-) -> bool {
+) -> bool8 {
     match builtin_atom {
         0u32 -> expression_kind != LEAF_EXPRESSION_INT_OR_BOOL,
         1u32 -> expression_kind != LEAF_EXPRESSION_INT_OR_BOOL,
@@ -201,13 +201,13 @@ public machine validate_struct_literal_field_roster(
 public machine validate_normalized_argument_custody(
     input: NormalizedCustodyInput
 ) -> u32 {
-    let materialized_invalid: bool = input.materialized_valid && ((input.authored_valid == false) || (input.materialized_present_in_syntax == false)
+    let materialized_invalid: bool8 = input.materialized_valid && ((input.authored_valid == false) || (input.materialized_present_in_syntax == false)
         || (input.materialized_span_matches == false));
     match materialized_invalid {
         true -> NORMALIZATION_CUSTODY_MATERIALIZED_LOST,
         false -> {
-            let requires_authored_expression: bool = input.authored_valid || ((input.has_selections == false) && input.canonical_result_is_structured);
-            let authored_invalid: bool = requires_authored_expression && ((input.authored_present_in_syntax == false) || (input.authored_span_matches == false));
+            let requires_authored_expression: bool8 = input.authored_valid || ((input.has_selections == false) && input.canonical_result_is_structured);
+            let authored_invalid: bool8 = requires_authored_expression && ((input.authored_present_in_syntax == false) || (input.authored_span_matches == false));
             match authored_invalid {
                 true -> NORMALIZATION_CUSTODY_AUTHORED_LOST,
                 false -> NORMALIZATION_CUSTODY_OK
@@ -219,13 +219,13 @@ public machine validate_normalized_argument_custody(
 // Match a rewritten const argument payload against its retained canonical result
 // without redundantly re-decoding an already verified canonical encoding string.
 public machine normalized_argument_matches_canonical_result(
-    argument_is_named: bool,
+    argument_is_named: bool8,
     decoded_kind: u32,
-    argument_text_matches_integer: bool,
-    atom_parsed: bool,
-    atom_encoding_matches_canonical: bool,
-    atom_carrier_matches_decoded: bool
-) -> bool {
+    argument_text_matches_integer: bool8,
+    atom_parsed: bool8,
+    atom_encoding_matches_canonical: bool8,
+    atom_carrier_matches_decoded: bool8
+) -> bool8 {
     match argument_is_named {
         false -> false,
         true ->

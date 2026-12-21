@@ -16,8 +16,8 @@ public const OPERAND_KIND_MACHINE: u8 = 4u8;
 public const OPERAND_KIND_IMPLEMENTATION: u8 = 5u8;
 
 public data IdentityTextEntry [copy] {
-    present: bool;
-    non_empty: bool;
+    present: bool8;
+    non_empty: bool8;
     digest: u64;
 }
 
@@ -29,7 +29,7 @@ public data CallingStaticOperand [copy] {
 
 public data CallingAbiParameter [copy] {
     structural_type: u64;
-    has_callback_backing: bool;
+    has_callback_backing: bool8;
     callback_backing: u64;
     access: u8;
 }
@@ -44,7 +44,7 @@ public data CallingCallbackBinder [copy] {
     requirement: u64;
     requirement_identity: u64;
     static_machine_ordinal: u32;
-    invokes_synchronously: bool;
+    invokes_synchronously: bool8;
 }
 
 public data CallingDirectCallback [copy] {
@@ -60,23 +60,23 @@ public data CallingAbiDeclaration [copy] {
     declaring_application: u64;
     operands_start: u64;
     operands_len: u64;
-    default_eligible: bool;
-    has_physical_owner: bool;
-    has_storage: bool;
+    default_eligible: bool8;
+    has_physical_owner: bool8;
+    has_storage: bool8;
 }
 
 public data CallingSignatureDeclaration [copy] {
     boundary: u64;
-    has_application: bool;
+    has_application: bool8;
     application: u64;
 }
 
 public data CallingPolicyInstance [copy] {
     declaring_application: u64;
-    has_policy_declaration: bool;
+    has_policy_declaration: bool8;
     policy_declaration: u32;
-    has_policy: bool;
-    has_signatures: bool;
+    has_policy: bool8;
+    has_signatures: bool8;
     signatures_len: u64;
 }
 
@@ -97,7 +97,7 @@ machine lookup_nonempty_identity(
     identities: @[IdentityTextEntry],
     id_len: u64,
     index: u64
-) -> bool
+) -> bool8
     requires id_len <= identities.length {
     transition index < id_len {
         false -> false,
@@ -126,7 +126,7 @@ machine check_and_hash_operands_step(
     end: u64,
     identities: @[IdentityTextEntry],
     id_len: u64,
-    has_prev: bool,
+    has_prev: bool8,
     prev_ordinal: u32,
     hash: u64
 ) -> CallingAbiCoordinateResult
@@ -138,7 +138,7 @@ machine check_and_hash_operands_step(
         true -> CallingAbiCoordinateResult { status: ABI_IDENTITY_OK, coordinate: hash },
         false -> {
             let operand: CallingStaticOperand = operands[operand_index];
-            let valid_order: bool = !has_prev || prev_ordinal < operand.ordinal;
+            let valid_order: bool8 = !has_prev || prev_ordinal < operand.ordinal;
             transition valid_order {
                 false -> CallingAbiCoordinateResult { status: ABI_IDENTITY_UNORDERED_OPERANDS, coordinate: 0u64 },
                 true -> {
@@ -172,8 +172,8 @@ public machine compute_calling_abi_coordinate(
     requires decl.operands_start <= operands.length
     requires decl.operands_len <= operands.length - decl.operands_start
     requires id_len <= identities.length {
-    let req_ok: bool = lookup_nonempty_identity(identities, id_len, decl.requirement_identity);
-    let app_ok: bool = lookup_nonempty_identity(identities, id_len, decl.declaring_application);
+    let req_ok: bool8 = lookup_nonempty_identity(identities, id_len, decl.requirement_identity);
+    let app_ok: bool8 = lookup_nonempty_identity(identities, id_len, decl.declaring_application);
     transition req_ok && app_ok {
         false -> CallingAbiCoordinateResult { status: ABI_IDENTITY_MISSING_TEXT, coordinate: 0u64 },
         true -> {

@@ -32,7 +32,7 @@ machine matches(
     identities: @[|prefix|::IdentitySlot],
     types: @[|records|::StructuralRow],
     vm: @|storage|::InterpreterState
-) -> bool {
+) -> bool8 {
     let size: u64 = source.length;
     mutable current: [u8; 4096];
     transition {
@@ -61,7 +61,7 @@ machine observes(
     tables: @|catalog|::ModuleCatalogTables,
     host: @|dependencies|::Host,
     vm: @|storage|::InterpreterState
-) -> bool {
+) -> bool8 {
     let start: u64 = vm.waiting.summary.sections.semantic_start;
     let length: u64 = vm.waiting.summary.sections.semantic_len;
     let count: u64 = vm.waiting.summary.counts.structural_type_count;
@@ -92,7 +92,7 @@ public machine admit(
     tables: @|catalog|::ModuleCatalogTables,
     session: @mutable |installed|::Session,
     vm: @|storage|::InterpreterState
-) -> bool {
+) -> bool8 {
     let serial: u64 = vm.waiting.call.serial;
     let length: u64 = source.length;
     transition {

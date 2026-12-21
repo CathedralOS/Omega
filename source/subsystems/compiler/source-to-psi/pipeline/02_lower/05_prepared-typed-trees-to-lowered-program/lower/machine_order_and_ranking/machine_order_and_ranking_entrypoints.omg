@@ -5,7 +5,7 @@ public machine walk_refusal_new(
     error_kind: u64,
     site_kind: u64,
     site_id: u64,
-    at_join: bool
+    at_join: bool8
 ) -> |order|::WalkRefusal {
     |order|::walk_refusal_new(error_kind, site_kind, site_id, at_join)
 }
@@ -32,8 +32,8 @@ public machine plan_then_apply_from_advance_outcomes_into(
     remaining_scratch: @mutable [u64],
     wave_scratch: @mutable [u64],
     next_scratch: @mutable [u64],
-    unapplied_scratch: @mutable [bool],
-    mutated_scratch: @mutable [bool]
+    unapplied_scratch: @mutable [bool8],
+    mutated_scratch: @mutable [bool8]
 ) -> |order|::PlanApplyIntoResult {
     |order|::plan_then_apply_from_advance_outcomes_into(
         specs,

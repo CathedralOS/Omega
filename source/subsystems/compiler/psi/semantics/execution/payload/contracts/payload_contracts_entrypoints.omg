@@ -5,7 +5,7 @@ use predicates.omg;
 use scalar_contracts.omg;
 
 public machine payload_contracts_classify_introduction_predicate(
-    has_domain_predicate: bool,
+    has_domain_predicate: bool8,
     missing_rows: @[|predicates|::MissingReqRow]
 ) -> u8 {
     |predicates|::classify_introduction_predicate(has_domain_predicate, missing_rows)
@@ -15,20 +15,20 @@ public machine payload_contracts_closure_may_change(
     quals: @[u32],
     domains: @[|predicates|::DomainCandidateRow],
     carrier: u32
-) -> bool {
+) -> bool8 {
     |predicates|::closure_may_change(quals, domains, carrier)
 }
 
 public machine payload_contracts_binding_ids_are_unique(
     ids: @[u32]
-) -> bool {
+) -> bool8 {
     |scalar_contracts|::binding_ids_are_unique(ids)
 }
 
 public machine payload_contracts_case_payload_field_is_valid_scalar(
-    is_erased: bool,
-    is_scalar: bool
-) -> bool {
+    is_erased: bool8,
+    is_scalar: bool8
+) -> bool8 {
     |scalar_contracts|::case_payload_field_is_valid_scalar(is_erased, is_scalar)
 }
 
@@ -46,7 +46,7 @@ public machine payload_contracts_expand_scalar_expression_limits(
     root_idx: u64,
     max_depth: u64,
     max_nodes: u64
-) -> bool {
+) -> bool8 {
     |predicates|::expand_scalar_expression_limits(nodes, root_idx, max_depth, max_nodes)
 }
 
@@ -56,6 +56,6 @@ public machine payload_contracts_expand_scalar_expression_limits_with_scratch(
     max_depth: u64,
     max_nodes: u64,
     stack: @mutable [|predicates|::ExpandFrame]
-) -> bool {
+) -> bool8 {
     |predicates|::expand_scalar_expression_limits_with_scratch(nodes, root_idx, max_depth, max_nodes, stack)
 }

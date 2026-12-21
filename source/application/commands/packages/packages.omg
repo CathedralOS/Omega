@@ -61,9 +61,9 @@ public data PackageAuditScratch {
     byte_count: u64;
     // Optional retention for the installed library. Local audit needs
     // only the streaming identity, never a second copy of the file tree.
-    retain: bool;
+    retain: bool8;
     retained: u64;
-    executable: bool;
+    executable: bool8;
     records: [|member|::Entry; 4096];
 }
 
@@ -116,7 +116,7 @@ machine join_child_path(
     output: @mutable [u8]
 ) -> u64
     ensures result <= output.length {
-    let needs_separator: bool = directory.length > 0u64 && directory[directory.length - 1u64] != 47u8 && directory[directory.length - 1u64] != 92u8;
+    let needs_separator: bool8 = directory.length > 0u64 && directory[directory.length - 1u64] != 47u8 && directory[directory.length - 1u64] != 92u8;
     transition directory.length <= 4096u64 && child_name.length <= 4096u64 {
         false -> 0u64,
         true -> {
@@ -259,7 +259,7 @@ machine report_invalid_target(
     transition |profile|::profile_from_target_name(name) == |profile|::PROFILE_NONE {
         false -> {},
         true -> {
-            let wildcard: bool = |profile|::bytes_eq(name, "all") || |profile|::bytes_eq(name, "*");
+            let wildcard: bool8 = |profile|::bytes_eq(name, "all") || |profile|::bytes_eq(name, "*");
             mutable output: [u8; 18432];
             let written: u64 = |compile|::render_target_refusal(name, wildcard, true, @mutable output[..]);
             // Command usage errors omit the leading newline and indentation of Build diagnostics.
@@ -320,7 +320,7 @@ machine audit_error(
 machine audit_project_in_scratch(
     profiles: @[u8],
     project_path: @[u8],
-    include_details: bool,
+    include_details: bool8,
     scratch: @mutable PackageAuditScratch
 ) -> i32
     reaches |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
@@ -402,7 +402,7 @@ machine within_directory_depth(
     path: @[u8],
     offset: u64,
     remaining: u64
-) -> bool
+) -> bool8
     requires offset <= path.length
     terminates by path.length - offset {
     transition remaining > 0u64 {
@@ -426,9 +426,9 @@ machine within_directory_depth(
 // also serves as the work queue for walking subdirectories.
 machine remember_entry(
     path: @[u8],
-    directory: bool,
+    directory: bool8,
     scratch: @mutable PackageAuditScratch
-) -> bool
+) -> bool8
     reaches |process|::StandardError {
     let count: u64 = scratch.entry_count;
     let used: u64 = scratch.paths_used;
@@ -477,7 +477,7 @@ machine inspect_entry(
     path: @[u8],
     relative_length: u64,
     scratch: @mutable PackageAuditScratch
-) -> bool
+) -> bool8
     reaches |process|::StandardError + |fsauth|::FilesystemMetadataQuery
     blocks?
     terminates? {
@@ -490,7 +490,7 @@ machine inspect_entry(
                     false
                 },
                 |fs|::MetadataResult::Ok { meta } -> {
-                    let directory: bool = |fs|::metadata_is_dir(@meta);
+                    let directory: bool8 = |fs|::metadata_is_dir(@meta) == true;
                     transition directory || |fs|::metadata_is_file(@meta) {
                         false -> {
                             |err|::ErrorConsole::write("cannot inspect package source: unsupported link or special file ");
@@ -511,7 +511,7 @@ machine retain_chunk(
     scratch: @mutable PackageAuditScratch,
     payload: @mutable [u8],
     count: u64
-) -> bool {
+) -> bool8 {
     let at: u64 = scratch.retained;
     transition {
         !scratch.retain -> true,
@@ -529,7 +529,7 @@ machine stream_local_file(
     remaining: u64,
     payload: @mutable [u8],
     scratch: @mutable PackageAuditScratch
-) -> bool
+) -> bool8
     reaches |fsauth|::FilesystemContentRead
     blocks?
     terminates? {
@@ -559,8 +559,8 @@ machine stream_local_file(
 machine same_file(
     expected: @|fs|::Metadata,
     actual: @|fs|::Metadata
-) -> bool {
-    let same_identity: bool = match expected.posix {
+) -> bool8 {
+    let same_identity: bool8 = match expected.posix {
         |fs|::PosixMetadataResult::Ok { details } ->
             match actual.posix {
                 |fs|::PosixMetadataResult::Ok { details as observed } ->
@@ -575,7 +575,7 @@ machine same_file(
 machine verify_open_file(
     file: |fs|::File,
     expected: @|fs|::Metadata
-) -> bool
+) -> bool8
     reaches |fsauth|::FilesystemMetadataQuery
     blocks?
     terminates? {
@@ -591,7 +591,7 @@ machine account_local_file_valid(
     expected: @|fs|::Metadata,
     payload: @mutable [u8],
     scratch: @mutable PackageAuditScratch
-) -> bool
+) -> bool8
     reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
     blocks?
     terminates?
@@ -606,7 +606,7 @@ machine account_local_file_valid(
                     // Any failure discards the entire scratch report.
                     scratch.file_count = scratch.file_count + 1u64;
                     scratch.byte_count = scratch.byte_count + length;
-                    let executable: bool = match expected.permissions {
+                    let executable: bool8 = match expected.permissions {
                         |fs|::Permissions::Posix { mode } -> (mode & 73u32) != 0u32,
                         _ -> false
                     };
@@ -615,7 +615,7 @@ machine account_local_file_valid(
                         |fs|::OpenResult::Error { kind as _ } -> false,
                         |fs|::OpenResult::Ok { file } -> {
                             |identity|::begin_file(@mutable scratch.identity_state, relative_path, executable, length);
-                            let complete: bool = blocks? verify_open_file(file, expected) && blocks? stream_local_file(file, length, payload, scratch)
+                            let complete: bool8 = blocks? verify_open_file(file, expected) && blocks? stream_local_file(file, length, payload, scratch)
                                 && blocks? verify_open_file(file, expected);
                             _ = blocks? |fs|::Filesystem::close(file);
                             complete
@@ -633,7 +633,7 @@ machine account_local_file(
     expected: @|fs|::Metadata,
     payload: @mutable [u8],
     scratch: @mutable PackageAuditScratch
-) -> bool
+) -> bool8
     reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
     blocks?
     terminates? {
@@ -648,7 +648,7 @@ machine scan_source_dir_entries(
     dir_path: @[u8],
     logical_dir_len: u64,
     scratch: @mutable PackageAuditScratch
-) -> bool
+) -> bool8
     reaches |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
     blocks?
     terminates? {
@@ -663,8 +663,8 @@ machine scan_source_dir_entries(
                 false -> false,
                 true -> {
                     let entry_name: @[u8] = @entry.name[0u64..entry.name_len];
-                    let skip_dot: bool = |tokens|::bytes_equal(entry_name, ".") || |tokens|::bytes_equal(entry_name, "..");
-                    let excluded: bool = skip_dot || |pm_driver|::is_local_entry_excluded(logical_dir_len, entry_name);
+                    let skip_dot: bool8 = |tokens|::bytes_equal(entry_name, ".") || |tokens|::bytes_equal(entry_name, "..");
+                    let excluded: bool8 = skip_dot || |pm_driver|::is_local_entry_excluded(logical_dir_len, entry_name);
                     transition excluded {
                         true -> blocks? scan_source_dir_entries(directory, dir_path, logical_dir_len, scratch),
                         false -> {
@@ -684,7 +684,7 @@ machine scan_source_dir_entries(
                                         },
                                         true -> {
                                             let child_path: @[u8] = @child_buf[0u64..child_len];
-                                            let step_ok: bool = match logical_dir_len <= 4096u64 && entry_name.length <= 4096u64 {
+                                            let step_ok: bool8 = match logical_dir_len <= 4096u64 && entry_name.length <= 4096u64 {
                                                 true -> blocks? inspect_entry(child_path, logical_dir_len + entry_name.length, scratch),
                                                 false -> false
                                             };
@@ -708,7 +708,7 @@ machine open_and_scan_source_dir_valid(
     path: @[u8],
     logical_dir_len: u64,
     scratch: @mutable PackageAuditScratch
-) -> bool
+) -> bool8
     reaches |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
     blocks?
     terminates?
@@ -721,7 +721,7 @@ machine open_and_scan_source_dir_valid(
         },
         |fs|::OpenDirResult::Ok { directory } -> {
             mutable dir_handle: |fs|::ReadDir = move directory;
-            let scanned_ok: bool = blocks? scan_source_dir_entries(@mutable dir_handle, path, logical_dir_len, scratch);
+            let scanned_ok: bool8 = blocks? scan_source_dir_entries(@mutable dir_handle, path, logical_dir_len, scratch);
             _ = blocks? |fs|::Filesystem::close_dir(move dir_handle);
             scanned_ok
         }
@@ -732,7 +732,7 @@ machine open_and_scan_source_dir(
     path: @[u8],
     logical_dir_len: u64,
     scratch: @mutable PackageAuditScratch
-) -> bool
+) -> bool8
     reaches |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
     blocks?
     terminates? {
@@ -747,11 +747,11 @@ machine open_and_scan_source_dir(
 machine visit_path(
     path: @[u8],
     relative_length: u64,
-    directory: bool,
-    hashing: bool,
+    directory: bool8,
+    hashing: bool8,
     payload: @mutable [u8],
     scratch: @mutable PackageAuditScratch
-) -> bool
+) -> bool8
     reaches |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
     blocks?
     terminates? {
@@ -792,10 +792,10 @@ machine visit_path(
 machine visit_inventory(
     root: @[u8],
     index: u64,
-    hashing: bool,
+    hashing: bool8,
     payload: @mutable [u8],
     scratch: @mutable PackageAuditScratch
-) -> bool
+) -> bool8
     reaches |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
     blocks?
     terminates? {
@@ -848,7 +848,7 @@ machine hash_inventory(
     root: @[u8],
     payload: @mutable [u8],
     scratch: @mutable PackageAuditScratch
-) -> bool
+) -> bool8
     reaches |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
     blocks?
     terminates? {
@@ -895,10 +895,10 @@ public machine capture_library(
 
 machine capture(
     root: @[u8],
-    retain: bool,
+    retain: bool8,
     payload: @mutable [u8],
     scratch: @mutable PackageAuditScratch
-) -> bool
+) -> bool8
     reaches |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
     blocks?
     terminates? {
@@ -994,7 +994,7 @@ machine audit_local_source_in_scratch(
 machine run_project_audit_in_slots(
     profiles: @[u8],
     project_path: @[u8],
-    include_details: bool,
+    include_details: bool8,
     slots: @mutable [PackageAuditScratch]
 ) -> i32
     reaches |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
@@ -1011,9 +1011,9 @@ machine run_project_audit_in_slots(
 
 public machine run_project_audit(
     profiles: @[u8],
-    has_project: bool,
+    has_project: bool8,
     project_path: @[u8],
-    include_details: bool
+    include_details: bool8
 )
     reaches |process|::StandardOutput + |process|::StandardError + |process_exit|::ProcessExit + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |vmem|::OsPageMemory
     blocks?
@@ -1076,9 +1076,9 @@ machine run_source_audit_in_slots(
 }
 
 public machine run_source_audit(
-    is_git: bool,
+    is_git: bool8,
     locator: @[u8],
-    has_rev: bool
+    has_rev: bool8
 )
     reaches |process|::StandardOutput + |process|::StandardError + |process_exit|::ProcessExit + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration + |vmem|::OsPageMemory
     blocks?
@@ -1147,9 +1147,9 @@ public machine run_package_command(
     profiles: @[u8],
     selection: |planning|::Selection,
     arguments: @|capture|::BuildArguments,
-    resume: bool,
-    discard_review: bool,
-    has_project: bool,
+    resume: bool8,
+    discard_review: bool8,
+    has_project: bool8,
     project_path: @[u8]
 )
     reaches |process|::StandardOutput + |process|::StandardError + |process_exit|::ProcessExit + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |vmem|::OsPageMemory
@@ -1375,7 +1375,7 @@ machine report_build_edit(
 machine write_argument(
     arguments: @|capture|::BuildArguments,
     span: |views|::FieldSpan,
-    quoted: bool
+    quoted: bool8
 )
     reaches |process|::StandardError {
     mutable buffer: [u8; 24578];

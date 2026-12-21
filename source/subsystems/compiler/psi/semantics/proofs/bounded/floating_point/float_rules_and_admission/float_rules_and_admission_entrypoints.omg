@@ -8,7 +8,7 @@ use meaning_union_and_admission.omg as mua;
 public machine float_rules_egraph_key_eq(
     a: |egh|::EGraphKey,
     b: |egh|::EGraphKey
-) -> bool {
+) -> bool8 {
     |egh|::egraph_key_eq(a, b)
 }
 
@@ -38,7 +38,7 @@ public machine float_rules_egraph_remove_key_if_owner_slices(
     key_buckets: @mutable [u32],
     hdr: @mutable |egh|::EGraphSliceHeader,
     id: u64
-) -> bool {
+) -> bool8 {
     |egh|::egraph_remove_key_if_owner_slices(active_keys, key_buckets, hdr, id)
 }
 
@@ -66,7 +66,7 @@ public machine float_rules_egraph_union_slices(
     node_count: u64,
     a: u64,
     b: u64
-) -> bool {
+) -> bool8 {
     |egh|::egraph_union_slices(parents, node_count, a, b)
 }
 
@@ -92,7 +92,7 @@ public machine float_rules_check_ieee_order_chain(
 public machine float_rules_decide_admission_route(
     class: |mua|::ObligationClass,
     authorized: |mua|::AdmissionSite,
-    is_primitive_derivable: bool,
+    is_primitive_derivable: bool8,
     route: |mua|::EvidenceRouteKind,
     supplied: |mua|::AdmissionSite
 ) -> |mua|::RouteVerdict {

@@ -11,7 +11,7 @@ use tree_inventory.omg as inv;
 
 public machine capture_policy_is_root_control_file(
     name: @[u8]
-) -> bool {
+) -> bool8 {
     |lc|::is_root_control_file(name)
 }
 
@@ -31,6 +31,6 @@ public machine capture_policy_finish_tree_identity(
 public machine capture_policy_sort_tree_inventory(
     entries: @mutable [|inv|::Entry],
     paths: @[u8]
-) -> bool {
+) -> bool8 {
     |inv|::sort(entries, paths)
 }

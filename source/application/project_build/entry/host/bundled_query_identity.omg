@@ -18,7 +18,7 @@ public machine matches(
     bytes: @[u8],
     variant: u8,
     name: @[u8]
-) -> bool {
+) -> bool8 {
     let start: u64 = directory.start;
     let end: u64 = directory.end;
     transition {

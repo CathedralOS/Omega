@@ -20,7 +20,7 @@ public data ByteSegment [copy] {
 }
 
 public data DomainHashResult [copy] {
-    ok: bool;
+    ok: bool8;
     digest: [u8; 32];
 }
 
@@ -96,7 +96,7 @@ public machine blake3_hash_domain_chunked(
                     |dde|::dde_init(enc, "");
                     |dde|::dde_bytes(enc, domain);
                     let threshold: u64 = chunk_bytes * 2u64;
-                    let ok: bool = hash_segments(enc, pool, segments, chunk_bytes, threshold, 0u64);
+                    let ok: bool8 = hash_segments(enc, pool, segments, chunk_bytes, threshold, 0u64);
                     match ok {
                         true -> DomainHashResult { ok: true, digest: |dde|::dde_finish(enc) },
                         false -> fail
@@ -110,7 +110,7 @@ public machine blake3_hash_domain_chunked(
         pool: @[u8],
         segs: @[ByteSegment],
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires idx <= segs.length
         terminates by segs.length - idx {
         transition idx < segs.length {
@@ -132,7 +132,7 @@ public machine blake3_hash_domain_chunked(
         chunk_bytes: u64,
         threshold: u64,
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires idx <= segs.length && chunk_bytes > 0u64
         terminates by segs.length - idx {
         transition idx < segs.length {
@@ -170,7 +170,7 @@ public machine format_store_entry_name(
     key_hex: @[u8],
     out: @mutable [u8]
 ) -> |cb|::WriteResult {
-    let fits: bool = out.length >= 5u64 && sublane.length <= out.length - 5u64 && key_hex.length <= (out.length - 5u64) - sublane.length;
+    let fits: bool8 = out.length >= 5u64 && sublane.length <= out.length - 5u64 && key_hex.length <= (out.length - 5u64) - sublane.length;
     transition !fits {
         true -> |cb|::WriteResult { ok: false, next_pos: 0u64 },
         false -> {

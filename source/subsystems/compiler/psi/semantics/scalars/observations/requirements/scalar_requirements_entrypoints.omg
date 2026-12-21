@@ -41,6 +41,6 @@ public machine scalar_requirements_collect_condition_applications(
 
 public machine scalar_requirements_field_requires_evidence(
     field: |sfr|::ScalarFieldSpec
-) -> bool {
+) -> bool8 {
     |sfr|::scalar_field_requires_evidence(field)
 }

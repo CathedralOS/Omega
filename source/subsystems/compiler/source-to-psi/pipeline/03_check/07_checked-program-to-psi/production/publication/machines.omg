@@ -45,10 +45,10 @@ machine translate_program(
         _ -> {
             workspace.storage_types = zero_value::<|storage|::TypeMap>();
             |value_bindings|::reset_bindings(@mutable workspace.value_places[..], @mutable workspace.val_remap[..], @mutable workspace.val_types[..], 0);
-            workspace.needs_value = zero_value::<[bool; |lowered_ir|::MAX_LOWERED_INSTS]>();
-            workspace.changed_homes = zero_value::<[bool; |canonical_publish|::CANONICAL_MAX_STRUCTURAL_PLACES]>();
+            workspace.needs_value = zero_value::<[bool8; |lowered_ir|::MAX_LOWERED_INSTS]>();
+            workspace.changed_homes = zero_value::<[bool8; |canonical_publish|::CANONICAL_MAX_STRUCTURAL_PLACES]>();
             workspace.last_storage_use = zero_value::<[u32; |lowered_ir|::MAX_LOWERED_LOCALS]>();
-            let selected: bool = |place_uses|::mark_value_uses(
+            let selected: bool8 = |place_uses|::mark_value_uses(
                 typed,
                 program,
                 @mutable workspace.needs_value[..],
@@ -126,8 +126,8 @@ machine translate_machines(
                 @mutable workspace.input
             );
             let return_scalar_type: |scalar_body|::ScalarType = shape.carrier;
-            let return_is_unit: bool = |value_bindings|::is_unit_scalar(return_scalar_type);
-            let return_is_valid: bool = return_is_unit || |storage|::value_scalar(return_scalar_type);
+            let return_is_unit: bool8 = |value_bindings|::is_unit_scalar(return_scalar_type);
+            let return_is_valid: bool8 = return_is_unit || |storage|::value_scalar(return_scalar_type);
             transition {
                 routes.invalid -> |publisher|::CANONICAL_PUB_UNSUPPORTED_OP,
                 !return_is_valid -> |publisher|::CANONICAL_PUB_UNSUPPORTED_TYPE,
@@ -151,7 +151,7 @@ machine translate_machines(
                             let param_count: u64 = lowered_machine.param_count as u64;
                             let local_start: u64 = lowered_machine.local_start as u64;
                             let local_count: u64 = lowered_machine.local_count as u64;
-                            let locals_valid: bool = local_start <= |lowered_ir|::MAX_LOWERED_LOCALS && local_count <= |lowered_ir|::MAX_LOWERED_LOCALS - local_start
+                            let locals_valid: bool8 = local_start <= |lowered_ir|::MAX_LOWERED_LOCALS && local_count <= |lowered_ir|::MAX_LOWERED_LOCALS - local_start
                                 && param_start <= |lowered_ir|::MAX_LOWERED_LOCALS && param_count <= |lowered_ir|::MAX_LOWERED_LOCALS - param_start
                                 && (param_count == 0u64 || (param_start >= local_start && (param_start - local_start) <= local_count && param_count <= local_count - (param_start - local_start)));
                             let params_error: u8 = match locals_valid {
@@ -182,7 +182,7 @@ machine translate_machines(
                                         block_count,
                                         lowered_machine.entry_block
                                     );
-                                    let blocks_in_range: bool = block_count > 0u64 && block_start <= program_blocks && block_count <= program_blocks - block_start
+                                    let blocks_in_range: bool8 = block_count > 0u64 && block_start <= program_blocks && block_count <= program_blocks - block_start
                                         && block_start <= |lowered_ir|::MAX_LOWERED_BLOCKS && block_count <= |lowered_ir|::MAX_LOWERED_BLOCKS - block_start
                                         && local_entry_block != 0u64;
                                     transition !blocks_in_range {
@@ -201,7 +201,7 @@ machine translate_machines(
                                                         false -> scalars +| 1
                                                     };
                                                     let machine_sym_slot: u64 = (lowered_machine.sym_id as u64) -| 1u64;
-                                                    let machine_may_block: bool = lowered_machine.sym_id != 0u32 && machine_sym_slot < typed.waiting.length
+                                                    let machine_may_block: bool8 = lowered_machine.sym_id != 0u32 && machine_sym_slot < typed.waiting.length
                                                         && |semantics|::modality_is_possible(typed.waiting[machine_sym_slot].block_modality);
                                                     let initial_state: |block_state|::MachineBlockState = |block_state|::MachineBlockState {
                                                         numbering: numbering,
@@ -415,7 +415,7 @@ machine emit_order(
     transition {
         offset == count -> |publisher|::CANONICAL_PUB_OK,
         _ -> {
-            let storage: bool = workspace.local_places[base + offset].id != 0;
+            let storage: bool8 = workspace.local_places[base + offset].id != 0;
             transition workspace.callbacks.target [base + offset] != 0 || |canonical_publish|::push_parameter_order(@mutable workspace.input, storage) {
                 true -> emit_order(base, offset + 1, count, workspace),
                 false -> |publisher|::CANONICAL_PUB_CAPACITY
@@ -434,7 +434,7 @@ machine storage_parameter(
     workspace: @mutable |publisher|::CanonicalPsiPublishWorkspace
 ) -> u8
     requires slot < |lowered_ir|::MAX_LOWERED_LOCALS {
-    let reference: bool = |typed_table|::type_kind(@typed.pool, local.type_id) == |typed_table|::TY_KIND_REFERENCE;
+    let reference: bool8 = |typed_table|::type_kind(@typed.pool, local.type_id) == |typed_table|::TY_KIND_REFERENCE;
     let ty: u32 = match reference {
         true -> |typed_table|::type_data_a(@typed.pool, local.type_id),
         false -> local.type_id

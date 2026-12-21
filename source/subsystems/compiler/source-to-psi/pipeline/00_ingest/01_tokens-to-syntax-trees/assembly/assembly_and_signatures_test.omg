@@ -8,7 +8,7 @@ public trait Stage01AssemblyAndSignaturesTests {
 }
 
 machine assert_true(
-    condition: bool
+    condition: bool8
 )
     crashes? Trap {
     transition condition {

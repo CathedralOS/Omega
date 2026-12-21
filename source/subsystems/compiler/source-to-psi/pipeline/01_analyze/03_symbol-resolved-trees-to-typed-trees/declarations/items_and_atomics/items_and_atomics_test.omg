@@ -9,7 +9,7 @@ public trait Stage03ItemsAndAtomicsTests {
 }
 
 machine require_true(
-    ok: bool
+    ok: bool8
 )
     crashes? Trap
     ensures ok {
@@ -471,7 +471,7 @@ public machine test_data_parameter_partitioning_and_cleanup_subject()
     satisfies Stage03ItemsAndAtomicsTests::run
     crashes? Trap {
     mutable indices: [u64; 5] = [99, 99, 99, 99, 99];
-    let mixed: [bool; 4] = [true, false, true, false];
+    let mixed: [bool8; 4] = [true, false, true, false];
     let generic: |mdl|::DataParameterPartition = |mdl|::partition_data_type_parameters(@mixed[..], @mutable indices[..], false);
     require_true(generic.public_count == 2 && generic.hidden_package_count == 2);
     require_true(generic.cleanup_subject_strategy == |mdl|::CLEANUP_SUBJECT_GENERIC_PARAMETERS);
@@ -480,13 +480,13 @@ public machine test_data_parameter_partitioning_and_cleanup_subject()
     let instance: |mdl|::DataParameterPartition = |mdl|::partition_data_type_parameters(@mixed[..], @mutable indices[..4], true);
     require_true(instance.cleanup_subject_strategy == |mdl|::CLEANUP_SUBJECT_GENERIC_INSTANCE);
 
-    let hidden_only: [bool; 2] = [true, true];
+    let hidden_only: [bool8; 2] = [true, true];
     let nullary: |mdl|::DataParameterPartition = |mdl|::partition_data_type_parameters(@hidden_only[..], @mutable indices[..], false);
     require_true(nullary.public_count == 0 && nullary.hidden_package_count == 2);
     require_true(nullary.cleanup_subject_strategy == |mdl|::CLEANUP_SUBJECT_NAMED_NULLARY);
     require_true(indices[0] == 0 && indices[1] == 1 && indices[2] == 0);
 
-    let public_only: [bool; 3] = [false, false, false];
+    let public_only: [bool8; 3] = [false, false, false];
     let visible: |mdl|::DataParameterPartition = |mdl|::partition_data_type_parameters(@public_only[..], @mutable indices[..], false);
     require_true(visible.public_count == 3 && visible.hidden_package_count == 0);
     require_true(indices[0] == 0 && indices[1] == 1 && indices[2] == 2);

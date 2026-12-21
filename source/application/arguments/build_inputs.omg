@@ -41,7 +41,7 @@ public machine profile_name<'invocation>(
 
 public data Issue [copy] {
     case None;
-    case Missing(optional: bool);
+    case Missing(optional: bool8);
     case Noncanonical(path: |selection|::PathSpan);
     case Duplicate(path: |selection|::PathSpan);
     case Nested(path: |selection|::PathSpan, ancestor: |selection|::PathSpan);
@@ -51,7 +51,7 @@ public data Issue [copy] {
 public machine add(
     inventory: @mutable Inventory,
     name: @[u8],
-    optional: bool
+    optional: bool8
 ) {
     let start: u64 = inventory.used;
     let count: u64 = inventory.count;
@@ -120,7 +120,7 @@ machine less(
     left: @[u8],
     right: @[u8],
     index: u64
-) -> bool
+) -> bool8
     requires index <= left.length
     terminates by left.length - index {
     transition {

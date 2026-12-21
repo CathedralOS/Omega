@@ -13,7 +13,7 @@ public trait ProofScopeTests {
 }
 
 machine assert_ok(
-    cond: bool
+    cond: bool8
 )
     ensures cond
     crashes? Trap {
@@ -278,7 +278,7 @@ public machine test_proof_scope_unbounded_slices()
     let bufs: @mutable ProofScopeTestBufs = @mutable storage;
     bufs.model.decls_len = 0u64;
     // 40-element tables (> 32 legacy cap) and 20 recursive components (> 16 legacy cap).
-    mutable identity_nonempty: [bool; 40] = zero_value::<[bool; 40]>();
+    mutable identity_nonempty: [bool8; 40] = zero_value::<[bool8; 40]>();
     mutable decls: [|ps|::ProofScopeDeclSpec; 40] = zero_value::<[|ps|::ProofScopeDeclSpec; 40]>();
     mutable headers: [|ps|::ProofCallableHeaderSpec; 40] = zero_value::<[|ps|::ProofCallableHeaderSpec; 40]>();
     mutable sync_targets: [|ps|::ProofSyncTargetSpec; 40] = zero_value::<[|ps|::ProofSyncTargetSpec; 40]>();
@@ -506,7 +506,7 @@ public machine test_proof_scope_unbounded_slices()
     }
 
     machine init_40_tables(
-        identity_nonempty: @mutable [bool],
+        identity_nonempty: @mutable [bool8],
         decls: @mutable [|ps|::ProofScopeDeclSpec],
         headers: @mutable [|ps|::ProofCallableHeaderSpec],
         sync_targets: @mutable [|ps|::ProofSyncTargetSpec],

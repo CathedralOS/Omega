@@ -13,11 +13,11 @@ use {wire}/codec_bytes.omg as bytes;
 
 public data Key [copy] {
     case Unavailable;
-    case Captured(installed: bool, identity: [u8; 32], capture: [u8; 32]);
+    case Captured(installed: bool8, identity: [u8; 32], capture: [u8; 32]);
 }
 
 public data Declaration [copy] {
-    installed: bool;
+    installed: bool8;
     identity: [u8; 32];
     capture: [u8; 32];
     result: |receiver|::Invocation;
@@ -45,7 +45,7 @@ public machine identify(
     pool: @[u8],
     entry: u64,
     files: @[|custody|::SourceFile],
-    executable: @[bool],
+    executable: @[bool8],
     count: u64
 ) -> Key {
     mutable encoder: |digest|::DomainDigestEncoder;
@@ -71,10 +71,10 @@ machine append_files(
     encoder: @mutable |digest|::DomainDigestEncoder,
     pool: @[u8],
     files: @[|custody|::SourceFile],
-    executable: @[bool],
+    executable: @[bool8],
     count: u64,
     index: u64
-) -> bool
+) -> bool8
     requires index <= count
     terminates by count - index {
     transition {
@@ -128,7 +128,7 @@ public machine lookup(
 
 machine find(
     table: @Table,
-    installed: bool,
+    installed: bool8,
     identity: @[u8; 32],
     capture: @[u8; 32],
     output: @mutable [u8],
@@ -164,7 +164,7 @@ public machine remember(
     key: Key,
     result: |receiver|::Invocation,
     text: @[u8]
-) -> bool {
+) -> bool8 {
     let size: u64 = |children|::package_length(result);
     let next: u64 = table.count;
     transition key {

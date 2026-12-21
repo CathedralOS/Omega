@@ -18,8 +18,8 @@ public const PAIR_BYTE_BOOLEAN: u8 = 4u8;
 
 public data ScalarTypeDesc [copy] {
     kind: u8;
-    is_address: bool;
-    is_signed: bool;
+    is_address: bool8;
+    is_signed: bool8;
     bits: u16;
     callable_id: u32;
 }
@@ -27,14 +27,14 @@ public data ScalarTypeDesc [copy] {
 public data ViewPairResult [copy] {
     kind: u8;
     float_bits: u16;
-    int_signed: bool;
+    int_signed: bool8;
     int_bits: u16;
 }
 
 public data ScalarViewValue [copy] {
-    present: bool;
+    present: bool8;
     kind: u8;
-    bool_val: bool;
+    bool_val: bool8;
     // Unsigned and floating inputs use u_bits. Signed inputs use i_val.
     // Integer view results also retain their raw low bits for readers.
     u_bits: u64;
@@ -42,14 +42,14 @@ public data ScalarViewValue [copy] {
 }
 
 public data ByteWidthResult [copy] {
-    present: bool;
+    present: bool8;
     bytes: u8;
 }
 
 public machine scalar_type_eq(
     a: ScalarTypeDesc,
     b: ScalarTypeDesc
-) -> bool {
+) -> bool8 {
     transition a.kind != b.kind {
         true -> false,
         false -> {
@@ -73,7 +73,7 @@ public machine scalar_type_eq(
 machine is_fixed_int_bits(
     s: ScalarTypeDesc,
     expected_bits: u16
-) -> bool {
+) -> bool8 {
     s.kind == SCALAR_INTEGER && !s.is_address && s.bits == expected_bits
 }
 
@@ -131,14 +131,14 @@ public machine view_pair_classify(
 // permission for a reference or prove a replacement preserves the bits.
 public machine view_pair_requires_landing(
     pair: ViewPairResult
-) -> bool {
+) -> bool8 {
     pair.kind == PAIR_BYTE_BOOLEAN
 }
 
 // Signed inputs carry their value in i_val. Only the declared width is
 // copied across the view, after the source type has admitted the value.
 machine integer_bits(
-    signed: bool,
+    signed: bool8,
     width: u64,
     value: ScalarViewValue
 ) -> ScalarViewValue {
@@ -164,7 +164,7 @@ machine integer_bits(
 }
 
 machine integer_from_bits(
-    signed: bool,
+    signed: bool8,
     bits: u16,
     raw: u64
 ) -> ScalarViewValue {
@@ -204,8 +204,8 @@ public machine view_pair_apply(
     pair: ViewPairResult,
     val: ScalarViewValue
 ) -> ScalarViewValue {
-    let binary32: bool = pair.float_bits == 32u16 && pair.int_bits == 32u16;
-    let binary64: bool = pair.float_bits == 64u16 && pair.int_bits == 64u16;
+    let binary32: bool8 = pair.float_bits == 32u16 && pair.int_bits == 32u16;
+    let binary64: bool8 = pair.float_bits == 64u16 && pair.int_bits == 64u16;
     transition {
         !val.present -> invalid_view_value(),
         pair.kind == PAIR_FLOAT_BITS -> {
@@ -268,7 +268,7 @@ public machine reference_storage_byte_width(
 public machine scalar_reference_view_is_total(
     source: ScalarTypeDesc,
     target: ScalarTypeDesc
-) -> bool {
+) -> bool8 {
     transition scalar_type_eq(source, target) {
         true -> true,
         false -> {
@@ -288,7 +288,7 @@ public machine scalar_reference_view_is_total(
 public machine reference_storage_view_is_compatible(
     stored: ScalarTypeDesc,
     logical: ScalarTypeDesc
-) -> bool {
+) -> bool8 {
     transition !reference_storage_byte_width(stored).present {
         true -> false,
         false -> {

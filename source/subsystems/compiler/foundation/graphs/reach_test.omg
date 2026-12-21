@@ -24,7 +24,7 @@ public machine with_reach_workspace<const Test: ReachTestFn>()
 }
 
 machine require_true(
-    ok: bool
+    ok: bool8
 )
     crashes? Trap {
     transition ok {
@@ -45,7 +45,7 @@ machine row_matches(
     ws: @|rch|::ReachWorkspace,
     row: u64,
     expected: @[u32]
-) -> bool
+) -> bool8
     requires row < 64 {
     let s: u64 = ws.out_start[row] as u64;
     let e: u64 = ws.out_end[row] as u64;
@@ -60,7 +60,7 @@ machine row_matches(
         end: u64,
         expected: @[u32],
         item_index: u64
-    ) -> bool
+    ) -> bool8
         requires pos <= end && end <= 512 && item_index <= expected.length
         terminates by end - pos {
         match pos < end && item_index < expected.length {
@@ -252,7 +252,7 @@ machine csr_slice_matches_step(
     out_items: @[u32],
     expected: @[u32],
     exp_idx: u64
-) -> bool
+) -> bool8
     requires cursor <= end && end <= out_items.length && exp_idx <= expected.length
     terminates by end - cursor {
     transition cursor == end {
@@ -271,7 +271,7 @@ machine csr_row_matches(
     out_end: @[u32],
     row: u64,
     expected: @[u32]
-) -> bool {
+) -> bool8 {
     match row < out_start.length && row < out_end.length {
         false -> false,
         true -> {

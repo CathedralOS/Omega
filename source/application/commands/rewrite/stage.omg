@@ -53,7 +53,7 @@ machine try_name(
                         _ -> 0
                     },
                 |filesystem|::OpenResult::Ok { file } -> {
-                    let complete: bool = blocks? write_and_sync(file, permissions, replacement);
+                    let complete: bool8 = blocks? write_and_sync(file, permissions, replacement);
                     let closed: |custody|::HostUnitOutcome = blocks? |custody|::close_file(file);
                     match complete && closed.status == |custody|::HOST_OK {
                         true -> name.len,
@@ -82,7 +82,7 @@ machine write_and_sync(
     file: |filesystem|::File,
     permissions: |filesystem|::Permissions,
     replacement: @[u8]
-) -> bool
+) -> bool8
     reaches |authority|::FilesystemMetadataQuery + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation
     blocks?
     terminates? {

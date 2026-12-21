@@ -7,7 +7,7 @@ public trait PsiProofEvidenceTests {
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap
     reaches none {
@@ -38,7 +38,7 @@ machine build_unary_chain(
     step: u64,
     depth: u64,
     rule_kind: u8
-) -> bool
+) -> bool8
     requires base_offset <= nodes.length
     requires depth <= nodes.length - base_offset
     requires step <= depth
@@ -64,7 +64,7 @@ machine build_diamond_dag(
     base_offset: u64,
     step: u64,
     depth: u64
-) -> bool
+) -> bool8
     requires base_offset <= nodes.length
     requires depth <= nodes.length - base_offset
     requires step <= depth

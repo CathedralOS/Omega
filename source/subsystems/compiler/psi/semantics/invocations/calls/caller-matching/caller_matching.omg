@@ -20,7 +20,7 @@ public const MATCH_ERR_BAD_ROUTE: u64 = 5u64;
 
 public data CallerNominal [copy] {
     owner: u64;
-    has_digest: bool;
+    has_digest: bool8;
     digest: u64;
     path_id: u64;
 }
@@ -28,12 +28,12 @@ public data CallerNominal [copy] {
 public data TelescopeParamRow [copy] {
     kind: u64;
     expected_id: u64;
-    has_const_identity: bool;
+    has_const_identity: bool8;
 }
 
 public data MachineCallerInput [copy] {
-    is_exact_machine_route: bool;
-    description_is_boundary: bool;
+    is_exact_machine_route: bool8;
+    description_is_boundary: bool8;
     route_owner: u64;
     expected_owner: u64;
     route_semantic: u64;
@@ -47,10 +47,10 @@ public data MachineCallerInput [copy] {
     actual_entry: CallerNominal;
     described_entry: CallerNominal;
     revision_digest: u64;
-    has_specialization: bool;
-    has_closed_reach_app: bool;
-    spec_has_capture: bool;
-    app_has_capture: bool;
+    has_specialization: bool8;
+    has_closed_reach_app: bool8;
+    spec_has_capture: bool8;
+    app_has_capture: bool8;
     spec_commitment: u64;
     app_commitment: u64;
     spec_template_id: u64;
@@ -61,12 +61,12 @@ public data DomainDeclRow [copy] {
     id: u64;
     req_start: u64;
     req_len: u64;
-    has_routes: bool;
-    caller_authorized: bool;
+    has_routes: bool8;
+    caller_authorized: bool8;
 }
 
 public data LookupU64 [copy] {
-    found: bool;
+    found: bool8;
     value: u64;
 }
 
@@ -78,7 +78,7 @@ public machine caller_nominal_matches(
     actual: CallerNominal,
     declared: CallerNominal,
     revision_digest: u64
-) -> bool {
+) -> bool8 {
     match actual.path_id == declared.path_id {
         false -> false,
         true ->
@@ -213,7 +213,7 @@ machine u64_slice_contains_loop(
     len: u64,
     target: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= len
     terminates by len - idx {
     match idx < len {
@@ -231,7 +231,7 @@ machine u64_slice_contains_loop(
 }
 
 public data ClosureCollectResult [copy] {
-    ok: bool;
+    ok: bool8;
     len: u64;
 }
 
@@ -361,7 +361,7 @@ machine check_routed_domains_loop(
     req_len: u64,
     delivered_seeds: @[u64],
     deliv_buf: @mutable [u64],
-    deliv_computed: bool,
+    deliv_computed: bool8,
     deliv_len: u64,
     fuel: u64,
     idx: u64

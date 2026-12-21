@@ -6,13 +6,13 @@ public const ROUTE_BOUNDARY_REQUIREMENT: u8 = 2u8;
 
 public data CheckedMachineDeclRow [copy] {
     machine_id: u32;
-    has_declaration: bool;
+    has_declaration: bool8;
     callable_identity: u32;
     callable_evidence_identity: u32;
     semantic_declaration_id: u32;
-    has_specialization: bool;
+    has_specialization: bool8;
     template_callable_identity: u32;
-    template_callable_nonempty: bool;
+    template_callable_nonempty: bool8;
     template_semantic_declaration_id: u32;
 }
 
@@ -25,7 +25,7 @@ public data IssuanceRouteRow [copy] {
 public data ConformanceRow [copy] {
     public_requirement_identity: u32;
     requirement_declaration_id: u32;
-    has_realization_callable: bool;
+    has_realization_callable: bool8;
     realization_callable_identity: u32;
     realization_machine_id: u32;
 }
@@ -33,10 +33,10 @@ public data ConformanceRow [copy] {
 public data ProviderCandidateRow [copy] {
     candidate_machine_id: u32;
     source_requirement_identity: u32;
-    has_boundary_decl: bool;
+    has_boundary_decl: bool8;
     boundary_state_id: u32;
     boundary_callable_identity: u32;
-    has_boundary_spec: bool;
+    has_boundary_spec: bool8;
     boundary_spec_template_callable: u32;
 }
 
@@ -47,7 +47,7 @@ machine closed_conformance_authorizes_step(
     machine: CheckedMachineDeclRow,
     issuer_id: u32,
     req_identity: u32
-) -> bool
+) -> bool8
     requires idx <= len
     requires len <= confs.length
     terminates by len - idx {
@@ -55,7 +55,7 @@ machine closed_conformance_authorizes_step(
         true -> false,
         false -> {
             let c: ConformanceRow = confs[idx];
-            let hit: bool = c.public_requirement_identity == req_identity && c.requirement_declaration_id == issuer_id && c.has_realization_callable
+            let hit: bool8 = c.public_requirement_identity == req_identity && c.requirement_declaration_id == issuer_id && c.has_realization_callable
                 && c.realization_callable_identity ==
 
             machine.callable_identity && c.realization_machine_id == machine.machine_id;
@@ -75,7 +75,7 @@ machine provider_candidate_authorizes_step(
     machine_id: u32,
     issuer_id: u32,
     req_identity: u32
-) -> bool
+) -> bool8
     requires idx <= len
     requires len <= cands.length
     terminates by len - idx {
@@ -83,11 +83,11 @@ machine provider_candidate_authorizes_step(
         true -> false,
         false -> {
             let c: ProviderCandidateRow = cands[idx];
-            let same_machine: bool = c.candidate_machine_id == machine_id;
-            let same_src: bool = c.source_requirement_identity == req_identity;
-            let same_direct: bool = c.has_boundary_decl && c.boundary_state_id == issuer_id && (c.source_requirement_identity == req_identity
+            let same_machine: bool8 = c.candidate_machine_id == machine_id;
+            let same_src: bool8 = c.source_requirement_identity == req_identity;
+            let same_direct: bool8 = c.has_boundary_decl && c.boundary_state_id == issuer_id && (c.source_requirement_identity == req_identity
                 || c.boundary_callable_identity == req_identity);
-            let same_spec: bool = c.has_boundary_decl && c.has_boundary_spec && c.boundary_spec_template_callable == req_identity;
+            let same_spec: bool8 = c.has_boundary_decl && c.has_boundary_spec && c.boundary_spec_template_callable == req_identity;
             transition same_machine && (same_src || same_direct || same_spec) {
                 true -> true,
                 false -> provider_candidate_authorizes_step(cands, idx + 1u64, len, machine_id, issuer_id, req_identity)
@@ -104,7 +104,7 @@ public machine issuer_route_authorizes(
     conformance_count: u64,
     candidates: @[ProviderCandidateRow],
     candidate_count: u64
-) -> bool
+) -> bool8
     requires conformance_count <= conformances.length
     requires candidate_count <= candidates.length {
     transition !declaration.has_declaration || declaration.callable_identity == 0u32 || route.issuer_declaration_id == 0u32 || route.target_identity == 0u32 {
@@ -112,8 +112,8 @@ public machine issuer_route_authorizes(
         _ -> {
             transition route.kind {
                 0u8 -> {
-                    let direct: bool = route.issuer_declaration_id == declaration.semantic_declaration_id && route.target_identity == declaration.callable_evidence_identity;
-                    let via_template: bool = declaration.has_specialization && route.target_identity == declaration.template_callable_identity
+                    let direct: bool8 = route.issuer_declaration_id == declaration.semantic_declaration_id && route.target_identity == declaration.callable_evidence_identity;
+                    let via_template: bool8 = declaration.has_specialization && route.target_identity == declaration.template_callable_identity
                         && route.issuer_declaration_id == declaration.template_semantic_declaration_id && declaration.template_callable_nonempty;
                     direct || via_template
                 },
@@ -151,7 +151,7 @@ machine any_route_authorizes_step(
     confs_len: u64,
     cands: @[ProviderCandidateRow],
     cands_len: u64
-) -> bool
+) -> bool8
     requires idx <= routes_len
     requires routes_len <= routes.length
     requires confs_len <= confs.length
@@ -177,7 +177,7 @@ public machine excludes_machine(
     confs_len: u64,
     cands: @[ProviderCandidateRow],
     cands_len: u64
-) -> bool
+) -> bool8
     requires routes_len <= routes.length
     requires confs_len <= confs.length
     requires cands_len <= cands.length {

@@ -132,7 +132,7 @@ machine pool_eq(
     start: u64,
     len: u64,
     name: @[u8]
-) -> bool
+) -> bool8
     requires start <= pool.length && len <= pool.length - start {
     match name.length == len {
         true -> loop_cmp(pool, start, name, 0u64),
@@ -144,7 +144,7 @@ machine pool_eq(
         start: u64,
         name: @[u8],
         byte_index: u64
-    ) -> bool
+    ) -> bool8
         requires start <= pool.length && name.length <= pool.length - start && byte_index <= name.length
         terminates by name.length - byte_index {
         transition byte_index < name.length {
@@ -286,7 +286,7 @@ public machine wire_compat_fact_from_name(
 
 public machine selection_purpose_for_declaring_package(
     purpose: u8,
-    has_build_root: bool,
+    has_build_root: bool8,
     build_root_id: u64,
     declaring_id: u64
 ) -> u8 {

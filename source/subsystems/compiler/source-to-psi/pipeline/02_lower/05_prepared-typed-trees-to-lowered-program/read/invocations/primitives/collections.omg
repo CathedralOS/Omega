@@ -31,39 +31,39 @@ public const EMIT_STORE_BLOCK: u64 = 6u64;
 
 public data CollectionPrimitiveInput [copy] {
     primitive: u64;
-    schema_checked_matches: bool;
-    has_evidence_arguments: bool;
-    conflicting_metadata: bool;
-    has_runtime_receiver: bool;
-    visible_ok: bool;
-    direct_selection_ok: bool;
-    owns_call_arguments: bool;
+    schema_checked_matches: bool8;
+    has_evidence_arguments: bool8;
+    conflicting_metadata: bool8;
+    has_runtime_receiver: bool8;
+    visible_ok: bool8;
+    direct_selection_ok: bool8;
+    owns_call_arguments: bool8;
     formal_count: u64;
     argument_count: u64;
-    arg0_formed_borrow: bool;
-    base_is_record: bool;
-    result_is_record: bool;
-    result_is_element_view: bool;
-    backing_shape_matches_result: bool;
-    backing_is_copyable: bool;
-    backing_is_readable_slice: bool;
-    backing_is_readable_byte_view: bool;
-    range_endpoints_plain_u64: bool;
-    index_is_fixed_int: bool;
-    index_is_address: bool;
-    index_matches_formal: bool;
-    index_is_u64: bool;
-    element_is_copyable: bool;
-    has_declared_result: bool;
-    write_replacement_matches: bool;
+    arg0_formed_borrow: bool8;
+    base_is_record: bool8;
+    result_is_record: bool8;
+    result_is_element_view: bool8;
+    backing_shape_matches_result: bool8;
+    backing_is_copyable: bool8;
+    backing_is_readable_slice: bool8;
+    backing_is_readable_byte_view: bool8;
+    range_endpoints_plain_u64: bool8;
+    index_is_fixed_int: bool8;
+    index_is_address: bool8;
+    index_matches_formal: bool8;
+    index_is_u64: bool8;
+    element_is_copyable: bool8;
+    has_declared_result: bool8;
+    write_replacement_matches: bool8;
 }
 
 public data CollectionPrimitiveResult [copy] {
     status: u64;
     emit_kind: u64;
-    is_mutable_access: bool;
-    reborrowed_subslice_base: bool;
-    merged_element_regions: bool;
+    is_mutable_access: bool8;
+    reborrowed_subslice_base: bool8;
+    merged_element_regions: bool8;
 }
 
 public machine primitive_expected_arity(
@@ -86,14 +86,14 @@ public machine primitive_expected_arity(
 
 public machine primitive_is_mutable(
     primitive: u64
-) -> bool {
+) -> bool8 {
     primitive == COLL_BORROW_MUT || primitive == COLL_WRITE || primitive == COLL_RANGE_MUT || primitive == COLL_ARRAY_VIEW_MUT || primitive == COLL_BORROW_ARRAY_MUT
         || primitive == COLL_WRITE_ARRAY
 }
 
 public machine primitive_is_array_op(
     primitive: u64
-) -> bool {
+) -> bool8 {
     primitive == COLL_ARRAY_VIEW || primitive == COLL_ARRAY_VIEW_MUT || primitive == COLL_READ_ARRAY || primitive == COLL_BORROW_ARRAY || primitive == COLL_BORROW_ARRAY_MUT
         || primitive == COLL_WRITE_ARRAY
 }
@@ -109,11 +109,11 @@ public data RangeBase [copy] {
 // includes access, element identity and qualification. Explicit core calls
 // still check their first borrow before reaching this decision.
 public machine range_base(
-    shape_matches_result: bool,
-    mutable_access: bool,
-    copyable: bool,
-    has_storage_loan: bool,
-    readable_slice: bool
+    shape_matches_result: bool8,
+    mutable_access: bool8,
+    copyable: bool8,
+    has_storage_loan: bool8,
+    readable_slice: bool8
 ) -> RangeBase {
     match {
         shape_matches_result && !mutable_access -> RangeBase::Descriptor,
@@ -190,8 +190,8 @@ machine lower_collection_primitive_body(
     err_foreign: CollectionPrimitiveResult,
     err_reject: CollectionPrimitiveResult
 ) -> CollectionPrimitiveResult {
-    let is_mut: bool = primitive_is_mutable(input.primitive);
-    let is_arr: bool = primitive_is_array_op(input.primitive);
+    let is_mut: bool8 = primitive_is_mutable(input.primitive);
+    let is_arr: bool8 = primitive_is_array_op(input.primitive);
 
     match input.primitive == COLL_ARRAY_VIEW || input.primitive == COLL_ARRAY_VIEW_MUT {
         true ->
@@ -243,7 +243,7 @@ machine lower_collection_primitive_body(
                             match !is_arr && !input.index_is_u64 {
                                 true -> err_reject,
                                 false -> {
-                                    let byte_view: bool = !is_arr && input.backing_is_readable_byte_view;
+                                    let byte_view: bool8 = !is_arr && input.backing_is_readable_byte_view;
                                     match input.primitive == COLL_READ || input.primitive == COLL_READ_ARRAY {
                                         true ->
                                             match !input.element_is_copyable {

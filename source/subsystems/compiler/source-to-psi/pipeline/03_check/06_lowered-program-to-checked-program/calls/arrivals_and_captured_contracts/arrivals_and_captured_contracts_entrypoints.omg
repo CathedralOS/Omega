@@ -8,7 +8,7 @@ use captured.omg as cap;
 public machine arrivals_contracts_block_exists(
     spec: @|arr|::InvariantSpec,
     id: u64
-) -> bool {
+) -> bool8 {
     |arr|::block_exists(spec, id)
 }
 

@@ -9,7 +9,7 @@ public data WriteTargetSpan [copy] {
 }
 
 public data WriteTargetNormResult [copy] {
-    ok: bool;
+    ok: bool8;
     out_len: u64;
 }
 
@@ -38,7 +38,7 @@ public machine write_target_empty(
 }
 
 machine pick_wt(
-    cond: bool,
+    cond: bool8,
     a: WriteTarget,
     b: WriteTarget
 ) -> WriteTarget {
@@ -106,7 +106,7 @@ machine wt_prefix_slice_loop(
     other_kinds: @[u64],
     other_ids: @[u64],
     idx: u64
-) -> bool
+) -> bool8
     requires prior_kinds.length == prior_ids.length
     requires other_kinds.length == other_ids.length
     requires prior_kinds.length <= other_kinds.length
@@ -132,7 +132,7 @@ public machine write_target_contains_slices(
     other_root: u64,
     other_kinds: @[u64],
     other_ids: @[u64]
-) -> bool {
+) -> bool8 {
     transition (prior_kinds.length != prior_ids.length || other_kinds.length != other_ids.length) {
         true -> false,
         false -> {
@@ -147,7 +147,7 @@ public machine write_target_contains_slices(
 public machine write_target_contains(
     prior: WriteTarget,
     other: WriteTarget
-) -> bool
+) -> bool8
     requires prior.len <= 4u64
     requires other.len <= 4u64 {
     write_target_contains_slices(
@@ -169,7 +169,7 @@ machine normalize_sorted_write_targets_slice_loop(
     out: @mutable [WriteTargetSpan],
     idx: u64,
     out_len: u64,
-    has_prev: bool,
+    has_prev: bool8,
     prev_root: u64,
     prev_start: u64,
     prev_end: u64
@@ -194,7 +194,7 @@ machine normalize_sorted_write_targets_slice_loop(
                         seg_start: raw.seg_start,
                         seg_len: cur_end - raw.seg_start
                     };
-                    let covered: bool = match has_prev {
+                    let covered: bool8 = match has_prev {
                         false -> false,
                         true ->
                             write_target_contains_slices(
@@ -325,15 +325,15 @@ public machine normalize_sorted_write_targets(
 // LocalReturnBacking classification mirroring `results.rs`:
 // 0 = Unobserved, 1 = Alternative, 2 = EveryReturn.
 public data ReturnSlotObservation [copy] {
-    any_local: bool;
-    all_local_nonempty: bool;
+    any_local: bool8;
+    all_local_nonempty: bool8;
 }
 
 machine local_backing_slice_loop(
     obs: @[ReturnSlotObservation],
     idx: u64,
-    any_local: bool,
-    every_return: bool
+    any_local: bool8,
+    every_return: bool8
 ) -> u64
     requires idx <= obs.length
     terminates by obs.length - idx {
@@ -375,7 +375,7 @@ public machine classify_local_return_backing(
 
 // Sorted per-machine prepared-flow cache mirroring `install_prepared_flow` in `analysis.rs`.
 public data PreparedFlowCacheSliceResult [copy] {
-    ok: bool;
+    ok: bool8;
     len: u64;
 }
 
@@ -560,24 +560,24 @@ public data PreparedFlowRow [copy] {
 }
 
 public data PreparedFlowLookup [copy] {
-    found: bool;
+    found: bool8;
     flow_handle: u64;
 }
 
 public data PreparedFlowTableHeader [copy] {
     row_count: u64;
-    using_open_slots: bool;
+    using_open_slots: bool8;
 }
 
 public data PreparedFlowInstallSliceResult [copy] {
-    ok: bool;
+    ok: bool8;
     row_count: u64;
-    using_open_slots: bool;
+    using_open_slots: bool8;
 }
 
 public data PreparedFlowTable {
     row_count: u64;
-    using_open_slots: bool;
+    using_open_slots: bool8;
     rows: [PreparedFlowRow; 64];
     slots: [u64; 128];
 }
@@ -629,7 +629,7 @@ machine flow_table_place_slot_slices(
     probe_step: u64,
     slot_index: u64,
     row_position: u64
-) -> bool
+) -> bool8
     requires slots.length > 0u64
     requires slot_index < slots.length
     requires probe_step <= slots.length
@@ -658,7 +658,7 @@ machine flow_table_rebuild_slots_slices_step(
     slots: @mutable [u64],
     row_position: u64,
     row_count: u64
-) -> bool
+) -> bool8
     requires slots.length > 0u64
     requires row_count <= rows.length
     requires row_position <= row_count
@@ -735,7 +735,7 @@ machine flow_table_find_row_slices(
     rows: @[PreparedFlowRow],
     slots: @[u64],
     row_count: u64,
-    using_open_slots: bool,
+    using_open_slots: bool8,
     machine_id: u64
 ) -> u64
     requires row_count <= rows.length
@@ -807,7 +807,7 @@ public machine prepared_flow_table_install_slices(
                                         false -> {
                                             rows[hdr.row_count] = PreparedFlowRow { machine_id: machine_id, flow_handle: flow_handle };
                                             let start_slot: u64 = prepared_flow_machine_hash(machine_id) % slots.length;
-                                            let placed: bool = flow_table_place_slot_slices(slots, 0u64, start_slot, hdr.row_count);
+                                            let placed: bool8 = flow_table_place_slot_slices(slots, 0u64, start_slot, hdr.row_count);
                                             PreparedFlowInstallSliceResult {
                                                 ok: placed,
                                                 row_count: match placed {
@@ -830,7 +830,7 @@ public machine prepared_flow_table_install_slices(
                                                 false -> {
                                                     rows[hdr.row_count] = PreparedFlowRow { machine_id: machine_id, flow_handle: flow_handle };
                                                     flow_table_clear_slots_slices(slots, 0u64);
-                                                    let rebuilt: bool = flow_table_rebuild_slots_slices_step(rows, slots, 0u64, next_count);
+                                                    let rebuilt: bool8 = flow_table_rebuild_slots_slices_step(rows, slots, 0u64, next_count);
                                                     PreparedFlowInstallSliceResult {
                                                         ok: rebuilt,
                                                         row_count: match rebuilt {
@@ -873,7 +873,7 @@ public machine prepared_flow_table_install(
     table: @mutable PreparedFlowTable,
     machine_id: u64,
     flow_handle: u64
-) -> bool {
+) -> bool8 {
     let res: PreparedFlowInstallSliceResult = prepared_flow_table_install_slices(
         @mutable table.rows[..],
         @mutable table.slots[..],

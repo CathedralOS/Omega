@@ -6,7 +6,7 @@ public trait StructuralResultWireTests {
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     match cond {
@@ -109,7 +109,7 @@ public machine test_all_result_lists()
     machine reject_prefixes(
         input: @[u8],
         length: u64
-    ) -> bool
+    ) -> bool8
         requires length <= input.length
         terminates by length {
         match length == 0 {

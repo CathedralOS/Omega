@@ -124,7 +124,7 @@ public data AccessLifecyclePlanRow [copy] {
     start: u64;
     end: u64;
     boundary: u64;
-    has_target: bool;
+    has_target: bool8;
     operation: u8;
     execution_tag: u8;
     schema: u64;
@@ -134,7 +134,7 @@ public data AccessLifecyclePlanRow [copy] {
     base: u64;
     length: u64;
     granted: u64;
-    has_owned_content: bool;
+    has_owned_content: bool8;
     vacant: u64;
     resident: u64;
     policy_identity: u32;
@@ -150,8 +150,8 @@ public data AccessViewInputRow [copy] {
     runtime_position: u32;
     carrier_identity: u32;
     access: u8;
-    binding_is_const: bool;
-    binding_is_mutable: bool;
+    binding_is_const: bool8;
+    binding_is_mutable: bool8;
     view_identity: u32;
     policy_identity: u32;
     policy_plan_machine_identity: u32;
@@ -174,8 +174,8 @@ public data ReborrowRestoredCallUseRow [copy] {
 
 public data BoundaryMachineRow [copy] {
     declaration_target: u32;
-    declaration_suspends: bool;
-    declaration_blocks: bool;
+    declaration_suspends: bool8;
+    declaration_blocks: bool8;
     // Each span begins at the list count. Fixed reach is part of the
     // contract. The published ceiling and synchronous entries follow it.
     fixed_reach_start: u64;
@@ -187,28 +187,28 @@ public data BoundaryMachineRow [copy] {
     start: u64;
     end: u64;
     boundary_id: u64;
-    has_declaration: bool;
-    has_numeric_intrinsic: bool;
+    has_declaration: bool8;
+    has_numeric_intrinsic: bool8;
     identity: u32;
     owner: u32;
     role: u8;
     requirement_kind: u8;
     completion: u8;
-    unconditional_termination: bool;
-    has_attachment: bool;
+    unconditional_termination: bool8;
+    has_attachment: bool8;
     attachment: u64;
     parameter_count: u64;
     scalar_parameter_count: u64;
     structural_parameter_count: u64;
     result_tag: u8;
     result_structural_type: u64;
-    has_result_lifetimes: bool;
+    has_result_lifetimes: bool8;
     result_lifetime_count: u64;
-    has_contract_clauses: bool;
+    has_contract_clauses: bool8;
     predicates: |contracts|::ScalarPredicates;
-    has_crash_routes: bool;
-    service_reach_is_installation_bound: bool;
-    has_owning_service: bool;
+    has_crash_routes: bool8;
+    service_reach_is_installation_bound: bool8;
+    has_owning_service: bool8;
     owning_service: u64;
     clauses_start: u64;
     execution: |execution|::Execution;
@@ -243,7 +243,7 @@ public data BoundaryCallResultWire [copy] {
 // CheckedBoundaryCallable with no method arguments.
 // The source is also the callable saved in the proof scope.
 public data BoundarySource {
-    present: bool;
+    present: bool8;
     execution: |execution|::Execution;
     source: |declarations|::CheckedMachineDeclaration;
 }
@@ -255,12 +255,12 @@ public data BoundaryMachineMinimalWire [copy] {
     role: u8;
     requirement_kind: u8;
     completion: u8;
-    unconditional_termination: bool;
-    has_attachment: bool;
+    unconditional_termination: bool8;
+    has_attachment: bool8;
     attachment: u64;
     result: BoundaryCallResultWire;
-    service_reach_is_installation_bound: bool;
-    has_owning_service: bool;
+    service_reach_is_installation_bound: bool8;
+    has_owning_service: bool8;
     owning_service: u64;
 }
 
@@ -268,7 +268,7 @@ public data CallingSignatureRow [copy] {
     start: u64;
     end: u64;
     boundary_id: u64;
-    application_ok: bool;
+    application_ok: bool8;
     application_id: u64;
     refusal_start: u64;
     refusal_len: u64;
@@ -282,24 +282,24 @@ public data CallingAbiSignatureRow [copy] {
     declaring_application: u32;
     operand_count: u64;
     formal_count: u64;
-    default_eligible: bool;
-    physical_owner_ok: bool;
+    default_eligible: bool8;
+    physical_owner_ok: bool8;
     physical_owner_tag: u8;
-    storage_ok: bool;
+    storage_ok: bool8;
     storage_parameters_start: u64;
     storage_parameter_count: u64;
-    storage_has_result: bool;
+    storage_has_result: bool8;
     storage_result_id: u64;
 }
 
 public data CallingPolicyRequestRow [copy] {
     start: u64;
     end: u64;
-    declaration_ok: bool;
+    declaration_ok: bool8;
     declaration_identity: u32;
     display_name_start: u64;
     display_name_len: u64;
-    instances_ok: bool;
+    instances_ok: bool8;
     instance_or_refusal_count: u64;
     instances_start: u64;
 }
@@ -1055,7 +1055,7 @@ machine read_access_lifecycle_storage_and_tail(
     row: @mutable AccessLifecyclePlanRow,
     row_start: u64,
     boundary: u64,
-    has_target: bool,
+    has_target: bool8,
     operation: u8,
     execution_tag: u8
 ) -> u8 {
@@ -1097,7 +1097,7 @@ machine read_access_lifecycle_storage_and_tail(
                                             match granted.status != |codec|::CODEC_OK {
                                                 true -> granted.status,
                                                 false -> {
-                                                    let has_owned_content: bool = operation != LIFECYCLE_OP_VIEW;
+                                                    let has_owned_content: bool8 = operation != LIFECYCLE_OP_VIEW;
                                                     let vacant: |wire|::ReadU64Result = match has_owned_content {
                                                         true -> |wire|::read_id(reader, bytes),
                                                         false -> |wire|::ReadU64Result { status: |codec|::CODEC_OK, value: 0u64 }
@@ -1724,7 +1724,7 @@ machine read_boundary_machine_rows(
     output_rows: @mutable [BoundaryMachineRow],
     row_index: u64,
     row_count: u64,
-    has_previous_id: bool,
+    has_previous_id: bool8,
     previous_boundary_id: u64
 ) -> u8
     requires row_index <= row_count && row_count <= output_rows.length
@@ -1763,7 +1763,7 @@ machine read_boundary_machine_row(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
     row: @mutable BoundaryMachineRow,
-    has_previous_id: bool,
+    has_previous_id: bool8,
     previous_boundary_id: u64
 ) -> u8 {
     let row_start: u64 = reader.offset;
@@ -2051,7 +2051,7 @@ public machine closed_boundary_envelopes(
     bytes: @[u8],
     rows: @[BoundaryMachineRow],
     slots: @[|contracts|::OptionalEnvelopeRow]
-) -> bool {
+) -> bool8 {
     walk(bytes, rows, slots, 0, 0, rows.length +| slots.length)
 
     machine walk(
@@ -2061,7 +2061,7 @@ public machine closed_boundary_envelopes(
         row: u64,
         index: u64,
         remaining: u64
-    ) -> bool
+    ) -> bool8
         terminates by remaining {
         transition {
             row == rows.length && index == slots.length -> true,
@@ -2079,7 +2079,7 @@ public machine closed_boundary_envelopes(
         bytes: @[u8],
         row: BoundaryMachineRow,
         envelope: |contracts|::EnvelopeSummary
-    ) -> bool {
+    ) -> bool8 {
         mutable declared: |wire|::WireReader = |wire|::WireReader { offset: row.ceiling_start };
         mutable saved: |wire|::WireReader = |wire|::WireReader { offset: envelope.service_reach_start };
         transition {
@@ -2096,8 +2096,8 @@ public machine closed_boundary_envelopes(
         bytes: @[u8],
         declared: @mutable |wire|::WireReader,
         saved: @mutable |wire|::WireReader,
-        invoked: bool
-    ) -> bool {
+        invoked: bool8
+    ) -> bool8 {
         let a: |wire|::ReadU32Result = |wire|::read_u32(declared, bytes);
         let b: |wire|::ReadU32Result = |wire|::read_u32(saved, bytes);
         a.status == |codec|::CODEC_OK && b.status == |codec|::CODEC_OK && a.value == b.value && ids(bytes, declared, saved, invoked, a.value)
@@ -2107,9 +2107,9 @@ public machine closed_boundary_envelopes(
         bytes: @[u8],
         declared: @mutable |wire|::WireReader,
         saved: @mutable |wire|::WireReader,
-        invoked: bool,
+        invoked: bool8,
         remaining: u32
-    ) -> bool
+    ) -> bool8
         terminates by remaining {
         transition remaining == 0 {
             true -> true,
@@ -2226,7 +2226,7 @@ machine skip_numeric_intrinsic(
 
 machine validate_numeric_intrinsic_bytes(
     intrinsic: @[u8]
-) -> bool
+) -> bool8
     requires intrinsic.length == 24u64 {
     let kind: u8 = intrinsic[0u64];
     let first: u8 = intrinsic[1u64];
@@ -2245,12 +2245,12 @@ machine validate_numeric_intrinsic_bytes(
             ),
         kind == 3u8 -> first <= 1u8 && second == 0u8 && bytes_range_all_zero(intrinsic, 4u64, 20u64, 0u64),
         kind == 4u8 -> {
-            let domain_ok: bool = first == 0u8 || first == 2u8 || first == 3u8;
-            let source_ok: bool = is_valid_numeric_type_bytes(@intrinsic[4u64..14u64]);
-            let target_ok: bool = is_valid_numeric_type_bytes(@intrinsic[14u64..24u64]);
-            let source_is_float: bool = intrinsic[4u64] != 0u8;
-            let target_is_float: bool = intrinsic[14u64] != 0u8;
-            let same_type: bool = bytes_ranges_equal(intrinsic, 4u64, 14u64, 10u64, 0u64);
+            let domain_ok: bool8 = first == 0u8 || first == 2u8 || first == 3u8;
+            let source_ok: bool8 = is_valid_numeric_type_bytes(@intrinsic[4u64..14u64]);
+            let target_ok: bool8 = is_valid_numeric_type_bytes(@intrinsic[14u64..24u64]);
+            let source_is_float: bool8 = intrinsic[4u64] != 0u8;
+            let target_is_float: bool8 = intrinsic[14u64] != 0u8;
+            let same_type: bool8 = bytes_ranges_equal(intrinsic, 4u64, 14u64, 10u64, 0u64);
             second == 0u8 && domain_ok && source_ok && target_ok && !same_type && (source_is_float || target_is_float) && (!target_is_float || first == 0u8)
         },
         _ -> false
@@ -2259,7 +2259,7 @@ machine validate_numeric_intrinsic_bytes(
 
 machine is_valid_numeric_type_bytes(
     type_bytes: @[u8]
-) -> bool
+) -> bool8
     requires type_bytes.length == 10u64 {
     let type_tag: u8 = type_bytes[0u64];
     match {
@@ -2350,7 +2350,7 @@ machine skip_crash_route_bucket_entries(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
     remaining_buckets: u64,
-    has_previous_cause: bool,
+    has_previous_cause: bool8,
     previous_cause: u8
 ) -> u8
     terminates by remaining_buckets {
@@ -2757,7 +2757,7 @@ machine skip_scalar_domain_requirement_entries(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
     remaining_requirements: u64,
-    has_previous: bool,
+    has_previous: bool8,
     previous_argument_index: u32,
     previous_domain: u64
 ) -> u8
@@ -3356,7 +3356,7 @@ machine read_calling_signature_rows(
     output_rows: @mutable [CallingSignatureRow],
     row_index: u64,
     row_count: u64,
-    has_previous_boundary: bool,
+    has_previous_boundary: bool8,
     previous_boundary_id: u64
 ) -> u8
     requires row_index <= row_count && row_count <= output_rows.length
@@ -3454,7 +3454,7 @@ machine read_calling_abi_rows(
     output_rows: @mutable [CallingAbiSignatureRow],
     row_index: u64,
     row_count: u64,
-    has_previous_id: bool,
+    has_previous_id: bool8,
     previous_signature_id: u64
 ) -> u8
     requires row_index <= row_count && row_count <= output_rows.length
@@ -3478,7 +3478,7 @@ machine read_calling_abi_row(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
     row: @mutable CallingAbiSignatureRow,
-    has_previous_id: bool,
+    has_previous_id: bool8,
     previous_signature_id: u64
 ) -> u8 {
     let row_start: u64 = reader.offset;
@@ -3636,7 +3636,7 @@ machine skip_static_operands(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
     remaining_operands: u64,
-    has_previous_ordinal: bool,
+    has_previous_ordinal: bool8,
     previous_ordinal: u32
 ) -> u8
     terminates by remaining_operands {
@@ -3793,7 +3793,7 @@ machine skip_telescope_formals(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
     remaining_formals: u64,
-    has_previous_ordinal: bool,
+    has_previous_ordinal: bool8,
     previous_ordinal: u32
 ) -> u8
     terminates by remaining_formals {
@@ -3820,7 +3820,7 @@ machine skip_telescope_binders(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
     remaining_binders: u64,
-    has_previous_ordinal: bool,
+    has_previous_ordinal: bool8,
     previous_ordinal: u32
 ) -> u8
     terminates by remaining_binders {
@@ -4187,7 +4187,7 @@ machine bytes_range_all_zero(
     start: u64,
     byte_count: u64,
     byte_index: u64
-) -> bool
+) -> bool8
     requires start <= bytes.length && byte_count <= bytes.length - start && byte_index <= byte_count
     terminates by byte_count - byte_index {
     match byte_index == byte_count {
@@ -4206,7 +4206,7 @@ machine bytes_ranges_equal(
     right_start: u64,
     byte_count: u64,
     byte_index: u64
-) -> bool
+) -> bool8
     requires left_start <= bytes.length && byte_count <= bytes.length - left_start
     requires right_start <= bytes.length && byte_count <= bytes.length - right_start
     requires byte_index <= byte_count
@@ -4304,7 +4304,7 @@ machine skip_strictly_increasing_id_entries(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
     remaining_ids: u64,
-    has_previous: bool,
+    has_previous: bool8,
     previous_id: u64
 ) -> u8
     terminates by remaining_ids {
@@ -4416,7 +4416,7 @@ machine skip_structural_path_segments(
                         true -> segment_result.status,
                         false -> {
                             let tag: u8 = segment_result.value.tag;
-                            let allowed: bool = match {
+                            let allowed: bool8 = match {
                                 path_mode.mode == PATH_MODE_QUALIFICATION -> true,
                                 path_mode.mode == PATH_MODE_OPERAND -> tag != |places|::SEG_REPRESENTATION_VIEW && tag != |places|::SEG_ALL_ELEMENTS,
                                 _ ->

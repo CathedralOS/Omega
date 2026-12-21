@@ -8,7 +8,7 @@ public trait TraversalAndDenotationTests {
 }
 
 machine require_true(
-    ok: bool
+    ok: bool8
 )
     crashes? Trap
     ensures ok {
@@ -62,11 +62,11 @@ public machine test_proof_dag_leaf_fast_path_and_scoped_memoization()
         }
     ];
     mutable v_scope: [u64; 8] = zero_value::<[u64; 8]>();
-    mutable v_flag: [bool; 8] = zero_value::<[bool; 8]>();
+    mutable v_flag: [bool8; 8] = zero_value::<[bool8; 8]>();
     mutable w_node: [u64; 32] = zero_value::<[u64; 32]>();
     mutable w_kind: [u8; 32] = zero_value::<[u8; 32]>();
     mutable s_stack: [u64; 16] = zero_value::<[u64; 16]>();
-    mutable l_flags: [bool; 16] = zero_value::<[bool; 16]>();
+    mutable l_flags: [bool8; 16] = zero_value::<[bool8; 16]>();
 
     // Leaf fast path on node 0
     let r_leaf: |dst|::TraversalResult = |dst|::check_proof_dag(
@@ -125,12 +125,12 @@ public machine test_canonical_connective_and_ieee_implication_denotation()
 
     // IEEE complement negation involution
     let neg_lt: |dc|::IeeeCmpKind = |dc|::negate_ieee_cmp(|dc|::IeeeCmpKind::LessThan);
-    let is_ge: bool = match neg_lt {
+    let is_ge: bool8 = match neg_lt {
         |dc|::IeeeCmpKind::GreaterOrEqual -> true,
         _ -> false
     };
     require_true(is_ge);
-    let back_lt: bool = match |dc|::negate_ieee_cmp(neg_lt) {
+    let back_lt: bool8 = match |dc|::negate_ieee_cmp(neg_lt) {
         |dc|::IeeeCmpKind::LessThan -> true,
         _ -> false
     };
@@ -142,11 +142,11 @@ public machine test_wired_all_traversal_and_denotation_entrypoints()
     crashes? Trap {
     let nodes: [|dst|::ProofDagNode; 1] = [|dst|::ProofDagNode { rule: |dst|::ProofRuleKind::LeafPrimitive, assumption_index: 0u64, child_a: 0u64, child_b: 0u64 }];
     mutable visited_scope: [u64; 2];
-    mutable visited_flag: [bool; 2];
+    mutable visited_flag: [bool8; 2];
     mutable work_node: [u64; 4];
     mutable work_kind: [u8; 4];
     mutable scope_stack: [u64; 4];
-    mutable local_flags: [bool; 4];
+    mutable local_flags: [bool8; 4];
     let tr: |dst|::TraversalResult = |entrypoints|::traversal_and_denotation_check_proof_dag(
         @nodes[..],
         0u64,
@@ -161,7 +161,7 @@ public machine test_wired_all_traversal_and_denotation_entrypoints()
     require_true(tr.ok && tr.nodes_checked == 1u64);
 
     let negated: |dc|::IeeeCmpKind = |entrypoints|::traversal_and_denotation_negate_ieee_cmp(|dc|::IeeeCmpKind::Equal);
-    let is_ne: bool = match negated {
+    let is_ne: bool8 = match negated {
         |dc|::IeeeCmpKind::NotEqual -> true,
         _ -> false
     };
@@ -171,11 +171,11 @@ public machine test_wired_all_traversal_and_denotation_entrypoints()
 data LargeProofDagScratch {
     nodes: [|dst|::ProofDagNode; 4200];
     visited_scope: [u64; 4200];
-    visited_flag: [bool; 4200];
+    visited_flag: [bool8; 4200];
     work_node: [u64; 8410];
     work_kind: [u8; 8410];
     scope_stack: [u64; 64];
-    local_flags: [bool; 4205];
+    local_flags: [bool8; 4205];
 }
 
 public machine test_lifted_256_cap_proof_dag_4200_nodes()
@@ -280,7 +280,7 @@ public machine test_lifted_256_cap_proof_dag_4200_nodes()
     }
 
     machine clear_visited(
-        flags: @mutable [bool],
+        flags: @mutable [bool8],
         scopes: @mutable [u64],
         idx: u64
     )

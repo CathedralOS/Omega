@@ -54,7 +54,7 @@ public machine resolve(
     arguments: @[u64],
     descriptors: @[|callables|::MachineDescriptorRow],
     formals: @mutable [Formal]
-) -> bool {
+) -> bool8 {
     transition {
         graph.count != summary.count || graph.count > graph.rows.length || graph.count > summary.machines.length || graph.count > formals.length -> false,
         !has_inputs(graph, graph.count) -> true,
@@ -74,7 +74,7 @@ public machine resolve(
 machine has_inputs(
     graph: @|scope|::ScalarGraph,
     remaining: u64
-) -> bool
+) -> bool8
     terminates by remaining {
     transition {
         remaining == 0 || remaining > graph.rows.length -> false,
@@ -93,7 +93,7 @@ machine gather(
     formals: @mutable [Formal],
     sites: @mutable Sites,
     index: u64
-) -> bool
+) -> bool8
     requires index <= graph.count
     terminates by graph.count - index {
     transition {
@@ -138,7 +138,7 @@ machine collect(
     input: Formal,
     sites: @mutable Sites,
     index: u64
-) -> bool
+) -> bool8
     requires index <= ops.length
     terminates by ops.length - index {
     transition {
@@ -149,7 +149,7 @@ machine collect(
         _ -> {
             let op: |scalar|::ScalarOperation = ops[index];
             mutable site: |reach|::CallSiteDesc = |reach|::CallSiteDesc { caller: caller, .. };
-            let ok: bool = match {
+            let ok: bool8 = match {
                 op.kind != |scalar|::CALL_MACHINE -> named(graph, ops, arguments, descriptors, input, op, @mutable site),
                 input.value != 0 && op.left == input.value -> {
                     site.target_kind = |reach|::TARGET_DYNAMIC_FORMAL;
@@ -182,7 +182,7 @@ machine named(
     input: Formal,
     op: |scalar|::ScalarOperation,
     site: @mutable |reach|::CallSiteDesc
-) -> bool {
+) -> bool8 {
     let callee: u64 = |scope|::machine_index(graph, op.callee);
     site.target_kind = |reach|::TARGET_DIRECT;
     site.direct_callee = callee;
@@ -214,13 +214,13 @@ machine solve(
     sites: @[|reach|::CallSiteDesc],
     root: u64,
     formals: @mutable [Formal]
-) -> bool {
+) -> bool8 {
     mutable selected: [u64; |scalar|::MAX_CALL_SITES];
-    mutable unresolved: [bool; |scalar|::MAX_CALL_SITES];
+    mutable unresolved: [bool8; |scalar|::MAX_CALL_SITES];
     mutable descriptors: [u64; |reach|::MAX_MASK_MACHINES];
     mutable inputs: [u64; |reach|::MAX_MASK_MACHINES];
-    mutable active: [bool; |reach|::MAX_MASK_MACHINES];
-    mutable ceilings: [bool; |reach|::MAX_MASK_MACHINES];
+    mutable active: [bool8; |reach|::MAX_MASK_MACHINES];
+    mutable ceilings: [bool8; |reach|::MAX_MASK_MACHINES];
     let solved: |reach|::ReachSolveResult = |reach|::solve_reachable_callables_into(
         graph.count,
         sites,
@@ -240,9 +240,9 @@ machine bind(
     formals: @mutable [Formal],
     descriptors: @[u64],
     inputs: @[u64],
-    ceilings: @[bool],
+    ceilings: @[bool8],
     remaining: u64
-) -> bool
+) -> bool8
     terminates by remaining {
     transition {
         remaining == 0 -> true,

@@ -25,13 +25,13 @@ public data OriginPairEntry [copy] {
 }
 
 public data FlatLookupResult [copy] {
-    found: bool;
+    found: bool8;
     slot_index: u64;
     entry_index: u32;
 }
 
 public data OriginPairLookup [copy] {
-    found: bool;
+    found: bool8;
     closed_instance_origin: u32;
     nested_data_origin: u32;
 }
@@ -152,7 +152,7 @@ public machine flat_set_contains(
     buckets: @[u32],
     entry_count: u64,
     target_handle: u32
-) -> bool
+) -> bool8
     requires entry_count <= entries.length {
     match buckets.length == 0u64 || (buckets.length & (buckets.length - 1u64)) != 0u64 {
         true -> false,
@@ -690,7 +690,7 @@ public machine is_unexpanded_generic_node(
     alias_target_buckets: @[u32],
     alias_target_count: u64,
     candidate_handle: u32
-) -> bool
+) -> bool8
     requires alias_header_count <= alias_header_entries.length
     requires generic_target_count <= generic_target_entries.length
     requires alias_target_count <= alias_target_entries.length {

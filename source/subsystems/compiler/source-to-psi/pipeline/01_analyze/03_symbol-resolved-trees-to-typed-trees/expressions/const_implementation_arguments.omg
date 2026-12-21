@@ -130,7 +130,7 @@ machine matches_provider(
     provider: u32,
     supplied: |rel|::PageHandle,
     typed: @|types|::TypedSyntaxSideTable
-) -> bool {
+) -> bool8 {
     let selected: u64 = provider as u64;
     transition {
         formal >= tables.generics.types.length || formal >= tables.generics.type_count as u64 || selected == 0 || selected > |symbols|::MAX_SYMBOLS -> false,
@@ -218,7 +218,7 @@ public machine same_value(
     supplied: |rel|::PageHandle,
     carrier: u32,
     typed: @|types|::TypedSyntaxSideTable
-) -> bool {
+) -> bool8 {
     let left: u64 = expected.arena_index as u64;
     let right: u64 = supplied.arena_index as u64;
     transition {
@@ -280,7 +280,7 @@ machine compare_elements(
     carrier: u32,
     typed: @|types|::TypedSyntaxSideTable,
     remaining: u32
-) -> bool
+) -> bool8
     terminates by remaining {
     let left: u64 = (expected.start.arena_index as u64) + (remaining as u64);
     let right: u64 = (supplied.start.arena_index as u64) + (remaining as u64);
@@ -322,7 +322,7 @@ machine compare_fields(
     owner: u32,
     typed: @|types|::TypedSyntaxSideTable,
     remaining: u32
-) -> bool
+) -> bool8
     terminates by remaining {
     let left: u64 = (expected.start.arena_index as u64) + (remaining as u64);
     let right: u64 = (supplied.start.arena_index as u64) + (remaining as u64);
@@ -355,7 +355,7 @@ machine scalar(
     carrier: u32,
     typed: @|types|::TypedSyntaxSideTable,
     fuel: u64
-) -> bool {
+) -> bool8 {
     mutable stack: [Pair; |exprs|::EXPRESSION_CAPACITY];
     stack[0] = Pair { expected: expected, supplied: supplied };
     compare(tables, resolved, @mutable stack[..], 1, carrier, typed, fuel)
@@ -368,7 +368,7 @@ machine scalar(
         carrier: u32,
         typed: @|types|::TypedSyntaxSideTable,
         fuel: u64
-    ) -> bool
+    ) -> bool8
         terminates by fuel {
         transition {
             count == 0 -> true,
@@ -412,7 +412,7 @@ machine scalar(
                             |exprs|::ExpressionNode::Binary { expression } ->
                                 match other {
                                     |exprs|::ExpressionNode::Binary { expression as actual } -> {
-                                        let same: bool = (expression.operator in |exprs|::BinaryOperator::Add && actual.operator in |exprs|::BinaryOperator::Add)
+                                        let same: bool8 = (expression.operator in |exprs|::BinaryOperator::Add && actual.operator in |exprs|::BinaryOperator::Add)
                                             || (expression.operator in |exprs|::BinaryOperator::Subtract && actual.operator in |exprs|::BinaryOperator::Subtract)
                                             || (expression.operator in |exprs|::BinaryOperator::Multiply && actual.operator in |exprs|::BinaryOperator::Multiply);
                                         match count < stack.length && same && expression.policy == |numeric|::ARITH_EXACT && actual.policy == |numeric|::ARITH_EXACT

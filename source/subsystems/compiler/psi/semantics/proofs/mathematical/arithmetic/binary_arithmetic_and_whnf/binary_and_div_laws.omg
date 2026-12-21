@@ -77,30 +77,30 @@ public const PROOF_DECL_RECURSOR: u8 = 3u8;
 // --- Pure-Scalar Data Records ---
 
 public data OptionalSignedInt [copy] {
-    present: bool;
+    present: bool8;
     value: i64;
 }
 
 public data TruncDivRemResult [copy] {
-    valid: bool;
+    valid: bool8;
     quotient: i64;
     remainder: i64;
 }
 
 public data BinPosOpResult [copy] {
-    succeeded: bool;
+    succeeded: bool8;
     root: u32;
     next_slot: u64;
 }
 
 public data BinIntOpResult [copy] {
-    succeeded: bool;
+    succeeded: bool8;
     value: |binary_numerals|::BinIntVal;
     next_slot: u64;
 }
 
 data BitExtractResult [copy] {
-    valid: bool;
+    valid: bool8;
     bit_count: u64;
 }
 
@@ -117,12 +117,12 @@ public data ProofDeclaration [copy] {
     kind: u8;
     level_arity: u32;
     type_term: u32;
-    has_body: bool;
+    has_body: bool8;
     body_term: u32;
 }
 
 public data ProofArenaState [copy] {
-    succeeded: bool;
+    succeeded: bool8;
     term_count: u64;
     decl_count: u64;
 }
@@ -130,11 +130,11 @@ public data ProofArenaState [copy] {
 public data ShiftWorkFrame [copy] {
     handle: u32;
     cutoff: u32;
-    expanded: bool;
+    expanded: bool8;
 }
 
 public data BinaryOps [copy] {
-    succeeded: bool;
+    succeeded: bool8;
     cmp3: u32;
     cmp_lt: u32;
     cmp_eq: u32;
@@ -164,7 +164,7 @@ public data BinaryOps [copy] {
 }
 
 public data BinaryArithOps [copy] {
-    succeeded: bool;
+    succeeded: bool8;
     pos_succ: u32;
     pos_pred_double: u32;
     pos_pred_int: u32;
@@ -186,7 +186,7 @@ public data BinaryArithOps [copy] {
 }
 
 public data BinaryOrderLaws [copy] {
-    succeeded: bool;
+    succeeded: bool8;
     bin_eq_sym: u32;
     bin_eq_true_to_id: u32;
     bin_eq_to_le: u32;
@@ -278,14 +278,14 @@ public data IntegerDivLawDecls [copy] {
 }
 
 public data IntegerWrapLaws [copy] {
-    succeeded: bool;
+    succeeded: bool8;
     int_rem_small: u32;
     int_euc_mod_adjust_of_nonneg: u32;
     int_wrap_range_id: u32;
 }
 
 public data IntegerFloorDivLaws [copy] {
-    succeeded: bool;
+    succeeded: bool8;
     int_floor_div_lower: u32;
     int_floor_div_upper: u32;
 }
@@ -379,7 +379,7 @@ machine checked_mul_positive_step(
     transition remaining_steps == 0u64 {
         true -> none_signed(),
         false -> {
-            let is_odd: bool = (current_right % 2i64) != 0i64;
+            let is_odd: bool8 = (current_right % 2i64) != 0i64;
             let updated_accumulator: OptionalSignedInt = match is_odd {
                 true -> checked_add_signed(accumulator, current_left),
                 false -> some_signed(accumulator)
@@ -425,8 +425,8 @@ public machine checked_mul_signed(
                                             match left_value > I64_MIN_BOUND && right_value > I64_MIN_BOUND {
                                                 false -> none_signed(),
                                                 true -> {
-                                                    let left_negative: bool = left_value < 0i64;
-                                                    let right_negative: bool = right_value < 0i64;
+                                                    let left_negative: bool8 = left_value < 0i64;
+                                                    let right_negative: bool8 = right_value < 0i64;
                                                     let left_abs: i64 = match left_value < 0i64 {
                                                         true -> 0i64 - left_value,
                                                         false -> left_value
@@ -538,7 +538,7 @@ public machine verify_wrap_range_id_law(
     lower_bound: i64,
     modulus: i64,
     input_value: i64
-) -> bool {
+) -> bool8 {
     match modulus <= 0i64 {
         true -> false,
         false -> {
@@ -560,7 +560,7 @@ public machine verify_floor_div_bounds_law(
     dividend: i64,
     divisor: i64,
     candidate_quotient: i64
-) -> bool {
+) -> bool8 {
     match divisor <= 0i64 {
         true -> false,
         false -> {
@@ -581,12 +581,12 @@ public machine verify_floor_div_bounds_law(
                             match floor_succ_mul.present && candidate_succ_mul.present {
                                 false -> false,
                                 true -> {
-                                    let bracket_holds: bool = floor_mul.value <= dividend && dividend < floor_succ_mul.value;
-                                    let lower_holds: bool = match candidate_mul.value <= dividend {
+                                    let bracket_holds: bool8 = floor_mul.value <= dividend && dividend < floor_succ_mul.value;
+                                    let lower_holds: bool8 = match candidate_mul.value <= dividend {
                                         true -> candidate_quotient <= floor_value,
                                         false -> true
                                     };
-                                    let upper_holds: bool = match dividend < candidate_succ_mul.value {
+                                    let upper_holds: bool8 = match dividend < candidate_succ_mul.value {
                                         true -> floor_value <= candidate_quotient,
                                         false -> true
                                     };
@@ -607,7 +607,7 @@ public machine pos_eq(
     nodes: @[|binary_numerals|::BinPosNode],
     left_root: u32,
     right_root: u32
-) -> bool {
+) -> bool8 {
     |binary_numerals|::pos_cmp(nodes, left_root, right_root) == CMP3_EQ
 }
 
@@ -615,7 +615,7 @@ public machine pos_lt(
     nodes: @[|binary_numerals|::BinPosNode],
     left_root: u32,
     right_root: u32
-) -> bool {
+) -> bool8 {
     |binary_numerals|::pos_cmp(nodes, left_root, right_root) == CMP3_LT
 }
 
@@ -623,7 +623,7 @@ public machine pos_le(
     nodes: @[|binary_numerals|::BinPosNode],
     left_root: u32,
     right_root: u32
-) -> bool {
+) -> bool8 {
     |binary_numerals|::pos_cmp(nodes, left_root, right_root) != CMP3_GT
 }
 
@@ -641,7 +641,7 @@ public machine bin_eq(
     nodes: @[|binary_numerals|::BinPosNode],
     left_value: |binary_numerals|::BinIntVal,
     right_value: |binary_numerals|::BinIntVal
-) -> bool {
+) -> bool8 {
     |binary_numerals|::bin_int_cmp(nodes, left_value, right_value) == CMP3_EQ
 }
 
@@ -649,7 +649,7 @@ public machine bin_lt(
     nodes: @[|binary_numerals|::BinPosNode],
     left_value: |binary_numerals|::BinIntVal,
     right_value: |binary_numerals|::BinIntVal
-) -> bool {
+) -> bool8 {
     |binary_numerals|::bin_int_cmp(nodes, left_value, right_value) == CMP3_LT
 }
 
@@ -657,7 +657,7 @@ public machine bin_le(
     nodes: @[|binary_numerals|::BinPosNode],
     left_value: |binary_numerals|::BinIntVal,
     right_value: |binary_numerals|::BinIntVal
-) -> bool {
+) -> bool8 {
     |binary_numerals|::bin_int_cmp(nodes, left_value, right_value) != CMP3_GT
 }
 
@@ -1759,7 +1759,7 @@ public machine proof_insert_node(
     state: @mutable ProofArenaState,
     node: ProofTermNode
 ) -> u32 {
-    let is_ok: bool = state.succeeded;
+    let is_ok: bool8 = state.succeeded;
     let current_slot: u64 = state.term_count;
     match is_ok && current_slot < terms.length && current_slot <= MAX_PROOF_TERM_HANDLE {
         false -> {
@@ -1779,7 +1779,7 @@ public machine proof_push_decl(
     state: @mutable ProofArenaState,
     declaration: ProofDeclaration
 ) -> u32 {
-    let is_ok: bool = state.succeeded;
+    let is_ok: bool8 = state.succeeded;
     let current_slot: u64 = state.decl_count;
     match is_ok && current_slot < decls.length && current_slot <= MAX_PROOF_DECL_INDEX {
         false -> {
@@ -2335,13 +2335,13 @@ machine proof_term_arity(
 
 machine proof_term_is_binder(
     tag: u8
-) -> bool {
+) -> bool8 {
     tag == PROOF_TERM_PI || tag == PROOF_TERM_LAMBDA || tag == PROOF_TERM_SIGMA
 }
 
 machine read_u32_or_default(
     values: @[u32],
-    should_read: bool,
+    should_read: bool8,
     index: u64,
     fallback: u32
 ) -> u32 {
@@ -2381,8 +2381,8 @@ machine write_shift_work_frame(
     slot_index: u64,
     handle: u32,
     cutoff: u32,
-    expanded: bool
-) -> bool {
+    expanded: bool8
+) -> bool8 {
     match slot_index < work_stack.length {
         false -> false,
         true -> {
@@ -2417,8 +2417,8 @@ machine expand_shift_frame(
                             match next_work_len <= work_stack.length {
                                 false -> 0u64,
                                 true -> {
-                                    let wrote_parent: bool = write_shift_work_frame(work_stack, popped_work_len, frame.handle, frame_cutoff, true);
-                                    let wrote_child_zero: bool = write_shift_work_frame(
+                                    let wrote_parent: bool8 = write_shift_work_frame(work_stack, popped_work_len, frame.handle, frame_cutoff, true);
+                                    let wrote_child_zero: bool8 = write_shift_work_frame(
                                         work_stack,
                                         popped_work_len + 1u64,
                                         node.child_zero,
@@ -2437,15 +2437,15 @@ machine expand_shift_frame(
                             match next_work_len <= work_stack.length {
                                 false -> 0u64,
                                 true -> {
-                                    let wrote_parent: bool = write_shift_work_frame(work_stack, popped_work_len, frame.handle, frame_cutoff, true);
-                                    let wrote_child_one: bool = write_shift_work_frame(
+                                    let wrote_parent: bool8 = write_shift_work_frame(work_stack, popped_work_len, frame.handle, frame_cutoff, true);
+                                    let wrote_child_one: bool8 = write_shift_work_frame(
                                         work_stack,
                                         popped_work_len + 1u64,
                                         node.child_one,
                                         child_one_cutoff,
                                         false
                                     );
-                                    let wrote_child_zero: bool = write_shift_work_frame(
+                                    let wrote_child_zero: bool8 = write_shift_work_frame(
                                         work_stack,
                                         popped_work_len + 2u64,
                                         node.child_zero,
@@ -2464,10 +2464,10 @@ machine expand_shift_frame(
                             match next_work_len <= work_stack.length {
                                 false -> 0u64,
                                 true -> {
-                                    let wrote_parent: bool = write_shift_work_frame(work_stack, popped_work_len, frame.handle, frame_cutoff, true);
-                                    let wrote_child_two: bool = write_shift_work_frame(work_stack, popped_work_len + 1u64, node.child_two, frame_cutoff, false);
-                                    let wrote_child_one: bool = write_shift_work_frame(work_stack, popped_work_len + 2u64, node.child_one, frame_cutoff, false);
-                                    let wrote_child_zero: bool = write_shift_work_frame(
+                                    let wrote_parent: bool8 = write_shift_work_frame(work_stack, popped_work_len, frame.handle, frame_cutoff, true);
+                                    let wrote_child_two: bool8 = write_shift_work_frame(work_stack, popped_work_len + 1u64, node.child_two, frame_cutoff, false);
+                                    let wrote_child_one: bool8 = write_shift_work_frame(work_stack, popped_work_len + 2u64, node.child_one, frame_cutoff, false);
+                                    let wrote_child_zero: bool8 = write_shift_work_frame(
                                         work_stack,
                                         popped_work_len + 3u64,
                                         node.child_zero,
@@ -2486,17 +2486,17 @@ machine expand_shift_frame(
                             match next_work_len <= work_stack.length {
                                 false -> 0u64,
                                 true -> {
-                                    let wrote_parent: bool = write_shift_work_frame(work_stack, popped_work_len, frame.handle, frame_cutoff, true);
-                                    let wrote_child_three: bool = write_shift_work_frame(
+                                    let wrote_parent: bool8 = write_shift_work_frame(work_stack, popped_work_len, frame.handle, frame_cutoff, true);
+                                    let wrote_child_three: bool8 = write_shift_work_frame(
                                         work_stack,
                                         popped_work_len + 1u64,
                                         node.child_three,
                                         frame_cutoff,
                                         false
                                     );
-                                    let wrote_child_two: bool = write_shift_work_frame(work_stack, popped_work_len + 2u64, node.child_two, frame_cutoff, false);
-                                    let wrote_child_one: bool = write_shift_work_frame(work_stack, popped_work_len + 3u64, node.child_one, frame_cutoff, false);
-                                    let wrote_child_zero: bool = write_shift_work_frame(
+                                    let wrote_child_two: bool8 = write_shift_work_frame(work_stack, popped_work_len + 2u64, node.child_two, frame_cutoff, false);
+                                    let wrote_child_one: bool8 = write_shift_work_frame(work_stack, popped_work_len + 3u64, node.child_one, frame_cutoff, false);
+                                    let wrote_child_zero: bool8 = write_shift_work_frame(
                                         work_stack,
                                         popped_work_len + 4u64,
                                         node.child_zero,
@@ -2661,7 +2661,7 @@ machine proof_shift_step(
                                             let new_c1: u32 = read_u32_or_default(@result_stack[..], arity >= 2u64, base_result + 1u64, node.child_one);
                                             let new_c2: u32 = read_u32_or_default(@result_stack[..], arity >= 3u64, base_result + 2u64, node.child_two);
                                             let new_c3: u32 = read_u32_or_default(@result_stack[..], arity >= 4u64, base_result + 3u64, node.child_three);
-                                            let unchanged: bool = new_c0 == node.child_zero && new_c1 == node.child_one && new_c2 == node.child_two
+                                            let unchanged: bool8 = new_c0 == node.child_zero && new_c1 == node.child_one && new_c2 == node.child_two
                                                 && new_c3 == node.child_three;
                                             let rebuilt_handle: u32 = match unchanged {
                                                 true -> frame.handle,
@@ -3167,7 +3167,7 @@ public machine proof_cmp3_disc(
 public machine proof_two_disc(
     terms: @mutable [ProofTermNode],
     state: @mutable ProofArenaState,
-    left_is_one: bool,
+    left_is_one: bool8,
     goal_term: u32,
     eq_proof: u32
 ) -> u32 {
@@ -3209,7 +3209,7 @@ public machine proof_bin_nonzero_ne_zero(
     terms: @mutable [ProofTermNode],
     state: @mutable ProofArenaState,
     binary_ops: BinaryOps,
-    is_positive: bool,
+    is_positive: bool8,
     left_term: u32,
     eq_proof: u32
 ) -> u32 {
@@ -3365,7 +3365,7 @@ public machine build_bin_int_term(
     terms: @mutable [ProofTermNode],
     state: @mutable ProofArenaState,
     binary_ops: BinaryOps,
-    is_negative: bool,
+    is_negative: bool8,
     magnitude: u64
 ) -> u32 {
     match magnitude == 0u64 {
@@ -5024,7 +5024,7 @@ machine emit_cmp3_pred_true_def(
     decls: @mutable [ProofDeclaration],
     state: @mutable ProofArenaState,
     binary_ops: BinaryOps,
-    is_lt_predicate: bool
+    is_lt_predicate: bool8
 ) -> u32 {
     let cmp3_type: u32 = proof_const0(terms, state, binary_ops.cmp3);
     let two_type: u32 = proof_two(terms, state);
@@ -5140,7 +5140,7 @@ machine build_eq_spec_step_branch(
     terms: @mutable [ProofTermNode],
     state: @mutable ProofArenaState,
     binary_ops: BinaryOps,
-    bit_is_one: bool
+    bit_is_one: bool8
 ) -> u32 {
     let pos_type: u32 = proof_const0(terms, state, binary_ops.bin_pos);
     let cmp3_type: u32 = proof_const0(terms, state, binary_ops.cmp3);
@@ -5275,7 +5275,7 @@ machine build_eq_spec_branch_conclusion(
     terms: @mutable [ProofTermNode],
     state: @mutable ProofArenaState,
     binary_ops: BinaryOps,
-    is_mismatch: bool,
+    is_mismatch: bool8,
     mismatch_left_tag: u8,
     ctor_decl: u32,
     a_term: u32,
@@ -5382,7 +5382,7 @@ machine build_flip_step_branch(
     terms: @mutable [ProofTermNode],
     state: @mutable ProofArenaState,
     binary_ops: BinaryOps,
-    bit_is_one: bool
+    bit_is_one: bool8
 ) -> u32 {
     let pos_type: u32 = proof_const0(terms, state, binary_ops.bin_pos);
     let cmp3_type: u32 = proof_const0(terms, state, binary_ops.cmp3);
@@ -5557,7 +5557,7 @@ machine build_mono_step_branch(
     terms: @mutable [ProofTermNode],
     state: @mutable ProofArenaState,
     binary_ops: BinaryOps,
-    bit_is_one: bool
+    bit_is_one: bool8
 ) -> u32 {
     let pos_type: u32 = proof_const0(terms, state, binary_ops.bin_pos);
     let cmp3_type: u32 = proof_const0(terms, state, binary_ops.cmp3);
@@ -5812,8 +5812,8 @@ machine build_trans_abs_leaf(
 
 machine select_trans_bit_acc(
     binary_ops: BinaryOps,
-    left_bit: bool,
-    right_bit: bool,
+    left_bit: bool8,
+    right_bit: bool8,
     lt_const: u32,
     gt_const: u32,
     fallback_acc: u32
@@ -5832,9 +5832,9 @@ machine build_trans_inner_comb(
     terms: @mutable [ProofTermNode],
     state: @mutable ProofArenaState,
     binary_ops: BinaryOps,
-    bit_a: bool,
-    bit_b: bool,
-    bit_c: bool,
+    bit_a: bool8,
+    bit_b: bool8,
+    bit_c: bool8,
     r1_term: u32,
     r2_term: u32,
     r3_term: u32
@@ -5842,7 +5842,7 @@ machine build_trans_inner_comb(
     let cmp3_type: u32 = proof_const0(terms, state, binary_ops.cmp3);
     let lt_const: u32 = proof_const0(terms, state, binary_ops.cmp_lt);
     let gt_const: u32 = proof_const0(terms, state, binary_ops.cmp_gt);
-    let all_same: bool = bit_a == bit_b && bit_b == bit_c;
+    let all_same: bool8 = bit_a == bit_b && bit_b == bit_c;
     match all_same {
         true -> proof_var(terms, state, 0u32),
         false ->
@@ -5890,9 +5890,9 @@ machine build_trans_step_c(
     terms: @mutable [ProofTermNode],
     state: @mutable ProofArenaState,
     binary_ops: BinaryOps,
-    bit_a: bool,
-    bit_b: bool,
-    bit_c: bool
+    bit_a: bool8,
+    bit_b: bool8,
+    bit_c: bool8
 ) -> u32 {
     let cmp3_type: u32 = proof_const0(terms, state, binary_ops.cmp3);
     let lt_const: u32 = proof_const0(terms, state, binary_ops.cmp_lt);
@@ -5958,8 +5958,8 @@ machine build_trans_step_b(
     terms: @mutable [ProofTermNode],
     state: @mutable ProofArenaState,
     binary_ops: BinaryOps,
-    bit_a: bool,
-    bit_b: bool
+    bit_a: bool8,
+    bit_b: bool8
 ) -> u32 {
     let pos_type: u32 = proof_const0(terms, state, binary_ops.bin_pos);
     let one_const: u32 = proof_const0(terms, state, binary_ops.pos_one);
@@ -5999,7 +5999,7 @@ machine build_trans_step_a(
     terms: @mutable [ProofTermNode],
     state: @mutable ProofArenaState,
     binary_ops: BinaryOps,
-    bit_a: bool
+    bit_a: bool8
 ) -> u32 {
     let pos_type: u32 = proof_const0(terms, state, binary_ops.bin_pos);
     let one_const: u32 = proof_const0(terms, state, binary_ops.pos_one);
@@ -6163,8 +6163,8 @@ machine emit_pos_trans_def(
     binary_ops: BinaryOps,
     cmp3_is_lt_true_decl: u32,
     pos_cmp_acc_trans_decl: u32,
-    r1_strict: bool,
-    r2_strict: bool
+    r1_strict: bool8,
+    r2_strict: bool8
 ) -> u32 {
     let pos_type: u32 = proof_const0(terms, state, binary_ops.bin_pos);
     let cmp3_type: u32 = proof_const0(terms, state, binary_ops.cmp3);
@@ -6180,7 +6180,7 @@ machine emit_pos_trans_def(
         true -> binary_ops.pos_lt,
         false -> binary_ops.pos_le
     };
-    let r3_strict: bool = r1_strict || r2_strict;
+    let r3_strict: bool8 = r1_strict || r2_strict;
     let r3_decl: u32 = match r3_strict {
         true -> binary_ops.pos_lt,
         false -> binary_ops.pos_le
@@ -6266,8 +6266,8 @@ machine build_pos_trans_comb_leaf(
     terms: @mutable [ProofTermNode],
     state: @mutable ProofArenaState,
     binary_ops: BinaryOps,
-    r1_strict: bool,
-    r3_strict: bool,
+    r1_strict: bool8,
+    r3_strict: bool8,
     eq_lt_goal: u32,
     p1_var: u32,
     p2_var: u32
@@ -6522,7 +6522,7 @@ machine build_bin_eq_id_same_sign(
     binary_ops: BinaryOps,
     pos_eq_true_to_id_decl: u32,
     ctor_decl: u32,
-    is_pos: bool
+    is_pos: bool8
 ) -> u32 {
     let int_type: u32 = proof_const0(terms, state, binary_ops.bin_int);
     let pos_type: u32 = proof_const0(terms, state, binary_ops.bin_pos);
@@ -6639,7 +6639,7 @@ machine emit_bin_weaken_def(
     state: @mutable ProofArenaState,
     binary_ops: BinaryOps,
     pos_helpers: PosOrderLawHelpers,
-    is_lt: bool
+    is_lt: bool8
 ) -> u32 {
     let int_type: u32 = proof_const0(terms, state, binary_ops.bin_int);
     let pos_type: u32 = proof_const0(terms, state, binary_ops.bin_pos);
@@ -6737,7 +6737,7 @@ machine build_bin_weaken_neg_neg(
     state: @mutable ProofArenaState,
     binary_ops: BinaryOps,
     pos_helpers: PosOrderLawHelpers,
-    is_lt: bool
+    is_lt: bool8
 ) -> u32 {
     let two_type: u32 = proof_two(terms, state);
     let two_one: u32 = proof_two_one(terms, state);
@@ -6815,7 +6815,7 @@ machine emit_bin_eq_trans_def(
 // Tag encoding for `emit_bin_trans`: 0 = Zero, 1 = Pos, 2 = Neg.
 // Returns: 0 = Unknown (same nonzero sign), 1 = False, 2 = True.
 machine eval_bin_tag_order(
-    strict: bool,
+    strict: bool8,
     left_tag: u8,
     right_tag: u8
 ) -> u8 {
@@ -6860,8 +6860,8 @@ machine build_bin_tag_term(
 
 machine select_pos_trans_decl(
     pos_helpers: PosOrderLawHelpers,
-    first_strict: bool,
-    second_strict: bool
+    first_strict: bool8,
+    second_strict: bool8
 ) -> u32 {
     match first_strict {
         false ->
@@ -6881,8 +6881,8 @@ machine build_bin_trans_leaf_body(
     terms: @mutable [ProofTermNode],
     state: @mutable ProofArenaState,
     pos_helpers: PosOrderLawHelpers,
-    r1_strict: bool,
-    r2_strict: bool,
+    r1_strict: bool8,
+    r2_strict: bool8,
     ta: u8,
     tb: u8,
     tc: u8,
@@ -6894,7 +6894,7 @@ machine build_bin_trans_leaf_body(
 ) -> u32 {
     let two_type: u32 = proof_two(terms, state);
     let two_one: u32 = proof_two_one(terms, state);
-    let r3_strict: bool = r1_strict || r2_strict;
+    let r3_strict: bool8 = r1_strict || r2_strict;
     let eval1: u8 = eval_bin_tag_order(r1_strict, ta, tb);
     let eval2: u8 = eval_bin_tag_order(r2_strict, tb, tc);
     let eval3: u8 = eval_bin_tag_order(r3_strict, ta, tc);
@@ -6937,8 +6937,8 @@ machine build_bin_trans_leaf(
     state: @mutable ProofArenaState,
     binary_ops: BinaryOps,
     pos_helpers: PosOrderLawHelpers,
-    r1_strict: bool,
-    r2_strict: bool,
+    r1_strict: bool8,
+    r2_strict: bool8,
     ta: u8,
     tb: u8,
     tc: u8,
@@ -7000,8 +7000,8 @@ machine build_bin_trans_for_b(
     state: @mutable ProofArenaState,
     binary_ops: BinaryOps,
     pos_helpers: PosOrderLawHelpers,
-    r1_strict: bool,
-    r2_strict: bool,
+    r1_strict: bool8,
+    r2_strict: bool8,
     ta: u8,
     tb: u8,
     scope_depth: u32,
@@ -7093,8 +7093,8 @@ machine build_bin_trans_for_a(
     state: @mutable ProofArenaState,
     binary_ops: BinaryOps,
     pos_helpers: PosOrderLawHelpers,
-    r1_strict: bool,
-    r2_strict: bool,
+    r1_strict: bool8,
+    r2_strict: bool8,
     ta: u8,
     scope_depth: u32,
     pa_depth: u32
@@ -7159,8 +7159,8 @@ machine emit_bin_trans_def(
     state: @mutable ProofArenaState,
     binary_ops: BinaryOps,
     pos_helpers: PosOrderLawHelpers,
-    r1_strict: bool,
-    r2_strict: bool
+    r1_strict: bool8,
+    r2_strict: bool8
 ) -> u32 {
     let int_type: u32 = proof_const0(terms, state, binary_ops.bin_int);
     let pos_type: u32 = proof_const0(terms, state, binary_ops.bin_pos);
@@ -7212,7 +7212,7 @@ machine emit_bin_nonzero_ne_zero_def(
     decls: @mutable [ProofDeclaration],
     state: @mutable ProofArenaState,
     binary_ops: BinaryOps,
-    is_positive: bool
+    is_positive: bool8
 ) -> u32 {
     let int_type: u32 = proof_const0(terms, state, binary_ops.bin_int);
     let pos_type: u32 = proof_const0(terms, state, binary_ops.bin_pos);
@@ -8442,7 +8442,7 @@ machine sat_sub_one_u32(
 }
 
 data CompoundFreeBoundResult [copy] {
-    valid: bool;
+    valid: bool8;
     bound: u32;
 }
 
@@ -8463,7 +8463,7 @@ machine compute_compound_free_bound(
                 false -> CompoundFreeBoundResult { valid: false, bound: 0u32 },
                 true -> {
                     let bound_zero: u32 = free_bounds[child_zero_index];
-                    let children_acyclic: bool = (arity < 2u64 || child_one_index < node_index) && (arity < 3u64 || child_two_index < node_index)
+                    let children_acyclic: bool8 = (arity < 2u64 || child_one_index < node_index) && (arity < 3u64 || child_two_index < node_index)
                         && (arity < 4u64 || child_three_index < node_index);
                     match children_acyclic {
                         false -> CompoundFreeBoundResult { valid: false, bound: 0u32 },
@@ -8491,7 +8491,7 @@ machine compute_free_bounds_step(
     decl_count: u64,
     free_bounds: @mutable [u32],
     node_index: u64
-) -> bool
+) -> bool8
     requires term_count <= terms.length
     requires term_count <= free_bounds.length
     requires node_index <= term_count
@@ -8553,7 +8553,7 @@ machine verify_decls_closed_step(
     term_count: u64,
     free_bounds: @[u32],
     decl_index: u64
-) -> bool
+) -> bool8
     requires decl_count <= decls.length
     requires term_count <= free_bounds.length
     requires decl_index <= decl_count
@@ -8603,11 +8603,11 @@ public machine proof_signature_is_closed_and_valid(
     decl_count: u64,
     total_decl_limit: u64,
     free_bounds_scratch: @mutable [u32]
-) -> bool {
+) -> bool8 {
     match term_count <= terms.length && decl_count <= decls.length && term_count <= free_bounds_scratch.length {
         false -> false,
         true -> {
-            let terms_ok: bool = compute_free_bounds_step(terms, term_count, total_decl_limit, free_bounds_scratch, 0u64);
+            let terms_ok: bool8 = compute_free_bounds_step(terms, term_count, total_decl_limit, free_bounds_scratch, 0u64);
             match terms_ok {
                 false -> false,
                 true -> verify_decls_closed_step(decls, decl_count, term_count, @free_bounds_scratch[..], 0u64)

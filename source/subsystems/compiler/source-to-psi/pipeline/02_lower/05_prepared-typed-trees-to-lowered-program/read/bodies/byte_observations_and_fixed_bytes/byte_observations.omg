@@ -25,24 +25,24 @@ public data ByteObservationDecl [copy] {
     target_symbol: u64;
     canonical_target: u64;
     predicate: u64;
-    signature_valid: bool;
-    visible: bool;
+    signature_valid: bool8;
+    visible: bool8;
     formal_type_id: u64;
     formal_region_id: u64;
     free_lifetime_id: u64;
-    has_free_lifetime: bool;
+    has_free_lifetime: bool8;
 }
 
 public data ByteObservationRuntimeInput [copy] {
     target_symbol: u64;
     argument_count: u64;
     argument_expr: u64;
-    base_is_borrow: bool;
+    base_is_borrow: bool8;
     base_loan_region_id: u64;
-    base_has_result: bool;
+    base_has_result: bool8;
     base_result_type_id: u64;
     base_result_region_id: u64;
-    place_is_fixed_array_mismatch: bool;
+    place_is_fixed_array_mismatch: bool8;
     source_span: u64;
 }
 
@@ -59,22 +59,22 @@ public data ByteObservationLowerResult [copy] {
 
 public data ByteObservationClauseCall [copy] {
     target_symbol: u64;
-    direct_selection_ok: bool;
-    applies_nothing_ok: bool;
-    has_runtime_receiver: bool;
+    direct_selection_ok: bool8;
+    applies_nothing_ok: bool8;
+    has_runtime_receiver: bool8;
     evidence_arg_count: u64;
-    has_requirement_application: bool;
-    has_exact_coercion_target: bool;
-    has_build_selection: bool;
-    has_static_machine_parameter: bool;
-    has_static_requirement_dispatch: bool;
-    has_quotient_operation: bool;
-    has_private_layout_operation: bool;
-    has_installed_interrupt_operation: bool;
-    has_layout_query: bool;
-    has_native_code_layout: bool;
-    acknowledges_suspend: bool;
-    acknowledges_block: bool;
+    has_requirement_application: bool8;
+    has_exact_coercion_target: bool8;
+    has_build_selection: bool8;
+    has_static_machine_parameter: bool8;
+    has_static_requirement_dispatch: bool8;
+    has_quotient_operation: bool8;
+    has_private_layout_operation: bool8;
+    has_installed_interrupt_operation: bool8;
+    has_layout_query: bool8;
+    has_native_code_layout: bool8;
+    acknowledges_suspend: bool8;
+    acknowledges_block: bool8;
     argument_count: u64;
     first_argument_expr: u64;
 }
@@ -86,7 +86,7 @@ public data ByteObservationClauseResult [copy] {
 }
 
 public data DeclLookup [copy] {
-    found: bool;
+    found: bool8;
     index: u64;
 }
 
@@ -117,11 +117,11 @@ public machine lookup_byte_observation_declaration(
 }
 
 machine unify_single_region(
-    has_free: bool,
+    has_free: bool8,
     free_id: u64,
     formal_region: u64,
     actual_region: u64,
-    bound_present: bool,
+    bound_present: bool8,
     bound_region: u64
 ) -> u64 {
     match has_free && formal_region == free_id {
@@ -237,7 +237,7 @@ public machine lower_byte_observation_runtime(
                                                 source_span: input.source_span
                                             },
                                         false -> {
-                                            let agrees: bool = input.base_has_result && input.base_result_type_id == decl.formal_type_id;
+                                            let agrees: bool8 = input.base_has_result && input.base_result_type_id == decl.formal_type_id;
                                             match agrees {
                                                 true ->
                                                     ByteObservationLowerResult {
@@ -289,7 +289,7 @@ public machine lower_byte_observation_runtime(
 
 public machine has_conflicting_clause_call_operation(
     call: ByteObservationClauseCall
-) -> bool {
+) -> bool8 {
     call.has_runtime_receiver || call.evidence_arg_count > 0u64 || call.has_requirement_application || call.has_exact_coercion_target || call.has_build_selection
         || call.has_static_machine_parameter || call.has_static_requirement_dispatch || call.has_quotient_operation || call.has_private_layout_operation
         || call.has_installed_interrupt_operation || call.has_layout_query || call.has_native_code_layout || call.acknowledges_suspend || call.acknowledges_block

@@ -8,17 +8,17 @@ use {omega}/language/core/authority/process_authority.omg as process;
 use {cli_options}/subcommands.omg as tokens;
 
 data RewriteParseState {
-    check: bool;
-    has_target: bool;
+    check: bool8;
+    has_target: bool8;
     target_arg_index: u64;
-    literal: bool;
+    literal: bool8;
     positionals: |rewrite|::Positionals;
 }
 
 // Only a rejected rule needs to be read again for the diagnostic.
 machine rule_error(
     argument_index: u64,
-    duplicate: bool,
+    duplicate: bool8,
     output: @mutable [u8]
 ) -> |request|::Invocation
     reaches |process|::ProcessArguments {
@@ -35,7 +35,7 @@ machine rule_error(
 
 machine finalize_rewrite(
     state: @RewriteParseState,
-    verbose: bool,
+    verbose: bool8,
     output: @mutable [u8]
 ) -> |request|::Invocation
     reaches |process|::ProcessArguments {

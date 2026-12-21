@@ -21,7 +21,7 @@ public machine with_publication_bufs<const Test: PublicationTestFn>()
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition cond {

@@ -11,7 +11,7 @@ public data KnowledgeRow [copy] {
 }
 
 public data MachineKnowledge {
-    has_shared_body: bool;
+    has_shared_body: bool8;
     body_len: u64;
     body: [KnowledgeRow; 32];
     phase_len: u64;
@@ -19,12 +19,12 @@ public data MachineKnowledge {
 }
 
 public data KnowledgeLookupResult [copy] {
-    found: bool;
+    found: bool8;
     row: KnowledgeRow;
 }
 
 public data MachineKnowledgeSliceState [copy] {
-    has_shared_body: bool;
+    has_shared_body: bool8;
     body_len: u64;
     phase_len: u64;
 }
@@ -35,7 +35,7 @@ public data KnowledgePushSliceResult [copy] {
 }
 
 public data KnowledgeShareSliceResult [copy] {
-    ok: bool;
+    ok: bool8;
     state: MachineKnowledgeSliceState;
 }
 
@@ -157,7 +157,7 @@ public machine mk_slice_set(
     phase: @mutable [KnowledgeRow],
     knowledge_id: u64,
     row: KnowledgeRow
-) -> bool {
+) -> bool8 {
     let b: u64 = state.body_len;
     let p: u64 = state.phase_len;
     match knowledge_id == 0u64 || b > body.length || p > phase.length {
@@ -210,7 +210,7 @@ public machine mk_len(
 
 public machine mk_is_empty(
     mk: @MachineKnowledge
-) -> bool {
+) -> bool8 {
     mk_len(mk) == 0u64
 }
 
@@ -239,7 +239,7 @@ public machine mk_push(
 // Returns `false` if the body was already published (fail closed).
 public machine mk_share_body(
     mk: @mutable MachineKnowledge
-) -> bool {
+) -> bool8 {
     let state: MachineKnowledgeSliceState = MachineKnowledgeSliceState {
         has_shared_body: mk.has_shared_body,
         body_len: mk.body_len,
@@ -273,7 +273,7 @@ public machine mk_set(
     mk: @mutable MachineKnowledge,
     knowledge_id: u64,
     row: KnowledgeRow
-) -> bool {
+) -> bool8 {
     let state: MachineKnowledgeSliceState = MachineKnowledgeSliceState {
         has_shared_body: mk.has_shared_body,
         body_len: mk.body_len,

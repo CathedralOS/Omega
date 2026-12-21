@@ -13,7 +13,7 @@ machine has_kind(
     table: @|symbols|::ResolvedSyntaxSideTable,
     symbol: u32,
     kind: u8
-) -> bool {
+) -> bool8 {
     let id: u64 = symbol as u64;
     id > 0 && symbol <= table.symbol_count && id <= |symbols|::MAX_SYMBOLS && table.symbol_kind[id - 1] == kind
 }
@@ -148,7 +148,7 @@ machine retain(
 public machine deferred(
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     alias: u32
-) -> bool {
+) -> bool8 {
     let at: u64 = alias as u64;
     at > 0 && at <= resolved.provider_aliases.length && resolved.provider_aliases[at - 1].owner != 0
 }
@@ -156,7 +156,7 @@ public machine deferred(
 machine installed_module(
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     owner: u64
-) -> bool {
+) -> bool8 {
     let slot: u64 = owner -| 1;
     owner >(|symbols|::ROOT_SYMBOL as u64) && slot < resolved.module_is_toolchain.length && resolved.module_is_toolchain[slot]
 }
@@ -164,7 +164,7 @@ machine installed_module(
 public machine valid_alias(
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     alias: u32
-) -> bool {
+) -> bool8 {
     let id: u64 = alias as u64;
     transition {
         !resolved.has_file_selection || !has_kind(resolved, alias, |symbols|::KIND_TYPE_ALIAS) || id == 0 || id > |symbols|::MAX_SYMBOLS -> false,

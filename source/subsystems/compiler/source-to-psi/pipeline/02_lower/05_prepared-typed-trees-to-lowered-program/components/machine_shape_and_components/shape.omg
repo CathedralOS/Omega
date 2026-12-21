@@ -40,7 +40,7 @@ public const PARAM_PROPOSITION: u64 = 7u64;
 public data DeferredRefusalRow [copy] {
     decl_symbol: u64;
     request_kind: u64;
-    is_violation: bool;
+    is_violation: bool8;
     detail_code: u64;
 }
 
@@ -51,12 +51,12 @@ public data ServedResult [copy] {
 
 public data MachineDeclRow [copy] {
     symbol: u64;
-    is_machine: bool;
-    has_data_owner: bool;
-    has_bodyless_signature: bool;
+    is_machine: bool8;
+    has_data_owner: bool8;
+    has_bodyless_signature: bool8;
     supply_mode: u64;
-    is_sealed_callable: bool;
-    state_span_valid: bool;
+    is_sealed_callable: bool8;
+    state_span_valid: bool8;
     state_count: u64;
     first_state_symbol: u64;
 }
@@ -69,44 +69,44 @@ public data DeclCheckResult [copy] {
 public data TypeParamRow [copy] {
     symbol: u64;
     kind: u64;
-    is_eligible_enclosing: bool;
-    is_math_sort: bool;
+    is_eligible_enclosing: bool8;
+    is_math_sort: bool8;
 }
 
 public data MachineShapeInput [copy] {
-    rigid_mode: bool;
-    mathematical_mode: bool;
+    rigid_mode: bool8;
+    mathematical_mode: bool8;
     reading_kind: u64;
     applied_arg_count: u64;
-    has_app_template: bool;
-    all_states_have_callable_template: bool;
-    has_lexical_region_origin: bool;
-    is_admission_claim: bool;
+    has_app_template: bool8;
+    all_states_have_callable_template: bool8;
+    has_lexical_region_origin: bool8;
+    is_admission_claim: bool8;
     supply_mode: u64;
     purpose: u64;
-    body_is_present: bool;
+    body_is_present: bool8;
     body_status: u64;
-    structural_type_equations_pending: bool;
-    service_reach_installation_bound: bool;
-    service_reach_abstract: bool;
-    has_conformer_requirement: bool;
-    conformer_owner_is_boundary: bool;
-    own_param_span_empty: bool;
+    structural_type_equations_pending: bool8;
+    service_reach_installation_bound: bool8;
+    service_reach_abstract: bool8;
+    has_conformer_requirement: bool8;
+    conformer_owner_is_boundary: bool8;
+    own_param_span_empty: bool8;
     own_param_start: u64;
     own_param_len: u64;
     enclosing_param_start: u64;
     enclosing_param_len: u64;
-    has_enclosing_conformance: bool;
-    enclosing_span_empty: bool;
+    has_enclosing_conformance: bool8;
+    enclosing_span_empty: bool8;
     owned_data_count: u64;
     conformance_bounds_count: u64;
     satisfies_count: u64;
 }
 
 public data ParamScanResult [copy] {
-    all_proof: bool;
-    all_generic_entry_supported: bool;
-    all_applied_supported: bool;
+    all_proof: bool8;
+    all_generic_entry_supported: bool8;
+    all_applied_supported: bool8;
     type_param_count: u64;
 }
 
@@ -116,9 +116,9 @@ public data ParamScanResult [copy] {
 machine select_served_loop(
     rows: @[DeferredRefusalRow],
     decl_symbol: u64,
-    has_alternative: bool,
+    has_alternative: bool8,
     idx: u64,
-    has_non_violation: bool,
+    has_non_violation: bool8,
     first_non_violation_code: u64
 ) -> ServedResult
     requires idx <= rows.length
@@ -134,7 +134,7 @@ machine select_served_loop(
             },
         false -> {
             let row: DeferredRefusalRow = rows[idx];
-            let skip: bool = row.decl_symbol != decl_symbol || row.request_kind == DEFERRED_LAYOUT_POLICY_STORAGE || (has_alternative && row.request_kind == DEFERRED_UNRESOLVED_CALL_TARGET);
+            let skip: bool8 = row.decl_symbol != decl_symbol || row.request_kind == DEFERRED_LAYOUT_POLICY_STORAGE || (has_alternative && row.request_kind == DEFERRED_UNRESOLVED_CALL_TARGET);
             match skip {
                 true -> select_served_loop(rows, decl_symbol, has_alternative, idx + 1u64, has_non_violation, first_non_violation_code),
                 false ->
@@ -154,7 +154,7 @@ machine select_served_loop(
 public machine select_served_refusal(
     rows: @[DeferredRefusalRow],
     decl_symbol: u64,
-    has_alternative: bool
+    has_alternative: bool8
 ) -> ServedResult {
     select_served_loop(rows, decl_symbol, has_alternative, 0u64, false, 0u64)
 }
@@ -166,7 +166,7 @@ public machine validate_machine_declaration(
     match decl.symbol == 0u64 || !decl.is_machine {
         true -> DeclCheckResult { status: STATUS_FOREIGN, state_symbol: 0u64 },
         false -> {
-            let sealed_boundary_namespace: bool = decl.has_bodyless_signature && decl.supply_mode == SUPPLY_BOUNDARY && decl.is_sealed_callable;
+            let sealed_boundary_namespace: bool8 = decl.has_bodyless_signature && decl.supply_mode == SUPPLY_BOUNDARY && decl.is_sealed_callable;
             match decl.has_data_owner && !sealed_boundary_namespace {
                 true -> DeclCheckResult { status: STATUS_VIOLATION, state_symbol: 0u64 },
                 false ->
@@ -187,9 +187,9 @@ machine scan_params_range_loop(
     params: @[TypeParamRow],
     cur: u64,
     end: u64,
-    all_proof: bool,
-    all_ge: bool,
-    all_app: bool,
+    all_proof: bool8,
+    all_ge: bool8,
+    all_app: bool8,
     type_count: u64
 ) -> ParamScanResult
     requires cur <= end && end <= params.length
@@ -204,10 +204,10 @@ machine scan_params_range_loop(
             },
         false -> {
             let p: TypeParamRow = params[cur];
-            let is_proof: bool = p.kind == PARAM_PROOF;
-            let is_ge_ok: bool = p.kind == PARAM_TYPE || p.kind == PARAM_IMPLEMENTATION || p.kind == PARAM_CONST || p.kind == PARAM_PROOF || p.kind == PARAM_VALUE
+            let is_proof: bool8 = p.kind == PARAM_PROOF;
+            let is_ge_ok: bool8 = p.kind == PARAM_TYPE || p.kind == PARAM_IMPLEMENTATION || p.kind == PARAM_CONST || p.kind == PARAM_PROOF || p.kind == PARAM_VALUE
                 || p.kind == PARAM_MACHINE_SUPPORTED;
-            let is_app_ok: bool = p.kind == PARAM_TYPE || p.kind == PARAM_CONST || p.kind == PARAM_PROOF || p.kind == PARAM_VALUE || p.kind == PARAM_MACHINE_SUPPORTED;
+            let is_app_ok: bool8 = p.kind == PARAM_TYPE || p.kind == PARAM_CONST || p.kind == PARAM_PROOF || p.kind == PARAM_VALUE || p.kind == PARAM_MACHINE_SUPPORTED;
             let next_count: u64 = match p.kind == PARAM_TYPE && type_count < 1000000u64 {
                 true -> type_count + 1u64,
                 false -> type_count
@@ -221,7 +221,7 @@ machine check_enclosing_eligible_loop(
     params: @[TypeParamRow],
     cur: u64,
     end: u64
-) -> bool
+) -> bool8
     requires cur <= end && end <= params.length
     terminates by end - cur {
     match cur >= end {
@@ -239,16 +239,16 @@ machine check_shape_parameters(
     input: MachineShapeInput,
     effective_reading: u64
 ) -> u64 {
-    let own_bad: bool = input.own_param_start > params.length || input.own_param_len > params.length - input.own_param_start || ((input.own_param_len == 0u64) != input.own_param_span_empty);
+    let own_bad: bool8 = input.own_param_start > params.length || input.own_param_len > params.length - input.own_param_start || ((input.own_param_len == 0u64) != input.own_param_span_empty);
     match own_bad {
         true -> STATUS_FOREIGN,
         false -> {
             let own_end: u64 = input.own_param_start + input.own_param_len;
             let own_scan: ParamScanResult = scan_params_range_loop(params, input.own_param_start, own_end, true, true, true, 0u64);
-            let uses_enclosing: bool = (effective_reading == READING_GENERIC_ENTRY || effective_reading == READING_APPLIED) && input.has_enclosing_conformance;
+            let uses_enclosing: bool8 = (effective_reading == READING_GENERIC_ENTRY || effective_reading == READING_APPLIED) && input.has_enclosing_conformance;
             match uses_enclosing {
                 true -> {
-                    let enc_bad: bool = input.enclosing_param_start > params.length || input.enclosing_param_len > params.length - input.enclosing_param_start
+                    let enc_bad: bool8 = input.enclosing_param_start > params.length || input.enclosing_param_len > params.length - input.enclosing_param_start
                         || ((input.enclosing_param_len == 0u64) != input.enclosing_span_empty);
                     match enc_bad {
                         true -> STATUS_FOREIGN,
@@ -328,7 +328,7 @@ public machine validate_machine_shape(
             match input.has_lexical_region_origin {
                 true -> STATUS_FOREIGN,
                 false -> {
-                    let claim: bool = input.mathematical_mode && input.is_admission_claim;
+                    let claim: bool8 = input.mathematical_mode && input.is_admission_claim;
                     match input.supply_mode != SUPPLY_CHECKED_BODY && !claim {
                         true -> STATUS_UNSERVED,
                         false ->
@@ -351,11 +351,11 @@ public machine validate_machine_shape(
                                                                     match input.owned_data_count > 0u64 {
                                                                         true -> STATUS_FOREIGN,
                                                                         false -> {
-                                                                            let generic_entry: bool = effective_reading == READING_GENERIC_ENTRY;
+                                                                            let generic_entry: bool8 = effective_reading == READING_GENERIC_ENTRY;
                                                                             match input.conformance_bounds_count > 0u64 && !generic_entry {
                                                                                 true -> STATUS_UNSERVED,
                                                                                 false -> {
-                                                                                    let satisfies_allowed: bool = effective_reading == READING_CLOSED
+                                                                                    let satisfies_allowed: bool8 = effective_reading == READING_CLOSED
                                                                                         || effective_reading == READING_IMPLEMENTATION || effective_reading == READING_PROVIDER
                                                                                         || effective_reading == READING_GENERIC_ENTRY || (input.rigid_mode
                                                                                         && effective_reading == READING_APPLIED);

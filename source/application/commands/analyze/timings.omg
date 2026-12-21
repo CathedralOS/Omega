@@ -22,7 +22,7 @@ public data Stage [copy] {
 }
 
 public data Trace {
-    enabled: bool;
+    enabled: bool8;
     current: Stage;
     started: |time|::Instant;
     stage_started: |time|::Instant;
@@ -107,7 +107,7 @@ public data Sample [copy] {
 }
 
 public machine sample(
-    enabled: bool
+    enabled: bool8
 ) -> Sample
     reaches |time_host|::TimeHost {
     match enabled {
@@ -157,7 +157,7 @@ public machine record_machine(
 machine row(
     name: @[u8],
     part: |counters|::StageTiming,
-    scratch: bool
+    scratch: bool8
 )
     reaches |process|::StandardError {
     |err|::ErrorConsole::write("analysis part ");

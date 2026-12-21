@@ -8,7 +8,7 @@ public trait WidthInventoryTests {
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap
     reaches none {
@@ -54,7 +54,7 @@ public machine test_symbolic_propagation_owner_check_and_carriers()
         |wi|::TypeEdge { parent: 2u64, child: 1u64 }
     ];
     let seeds: [|wi|::WidthSeed; 1] = [|wi|::WidthSeed { type_index: 0u64, owner_machine: 1u64, value_id: 1u64 }];
-    mutable symbolic: [bool; 3] = [false, false, false];
+    mutable symbolic: [bool8; 3] = [false, false, false];
     require_true(|wi|::propagate_symbolic_reachability(@seeds[..], @edges[..], @mutable symbolic[..]));
     require_true(symbolic[0u64] && symbolic[1u64] && symbolic[2u64]);
 

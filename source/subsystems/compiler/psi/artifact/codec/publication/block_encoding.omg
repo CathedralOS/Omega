@@ -169,8 +169,8 @@ machine write_authored_call(
     out: @mutable [u8],
     offset: u64,
     site: |mwire|::CallSiteRecord,
-    suspension_position: bool,
-    may_block: bool
+    suspension_position: bool8,
+    may_block: bool8
 ) -> |codec_bytes|::WriteResult {
     let form: |mwire|::CallFormationRecord = |mwire|::CallFormationRecord {
         site: site,
@@ -209,11 +209,11 @@ machine write_call_formations(
             let op: |scalar|::ScalarOperation = input.ops[first_op + op_offset];
             let callee_id: u64 = |canon|::direct_call_callee(input, op);
             let boundary_id: u64 = |machine_graph|::boundary_call_target(input, op);
-            let has_call: bool = callee_id != 0u64 || boundary_id != 0u64;
+            let has_call: bool8 = callee_id != 0u64 || boundary_id != 0u64;
             transition !has_call {
                 true -> write_call_formations(input, out, offset, first_op, count, op_offset + 1u64),
                 _ -> {
-                    let may_block: bool = (callee_id != 0u64 && callee_id <= input.machine_count && callee_id <= input.machines.length && input.machines[callee_id - 1u64].may_block)
+                    let may_block: bool8 = (callee_id != 0u64 && callee_id <= input.machine_count && callee_id <= input.machines.length && input.machines[callee_id - 1u64].may_block)
                         || (boundary_id != 0u64 && boundary_id <= input.boundary_machine_count && boundary_id <= input.boundary_machines.length
                         && input.boundary_machines[boundary_id - 1u64].source.may_block);
                     let site: |mwire|::CallSiteRecord = |mwire|::CallSiteRecord { tag: |mwire|::TAG_CALL_SITE_OPERATION, id: op.id };
@@ -697,7 +697,7 @@ machine write_blocks(
                 _ -> {
                     let ext_idx: u64 = |machine_graph|::find_external_exit_for_slot(input, block_slot, 0u64);
                     let bext_idx: u64 = |machine_graph|::find_block_ext_for_slot(input, spec, block_slot);
-                    let missing_route: bool = match row.exit {
+                    let missing_route: bool8 = match row.exit {
                         |scalar|::ScalarExit::Crash { cause,.. } -> !|scalar|::declared_crash(spec.promises.crash_mask, cause),
                         _ -> false
                     };

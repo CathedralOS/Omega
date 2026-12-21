@@ -18,10 +18,10 @@ public data Name [copy] {
 }
 
 public data Catalog {
-    authored: bool;
-    duplicate_build: bool;
+    authored: bool8;
+    duplicate_build: bool8;
     count: u64;
-    invalid: bool;
+    invalid: bool8;
     rejected: Span;
 }
 
@@ -51,7 +51,7 @@ public machine record(
     end: u64,
     names: @mutable [Name],
     catalog: @mutable Catalog
-) -> bool {
+) -> bool8 {
     let prefix: @[u8] = "build_profile_";
     transition {
         start > end || end > source.length -> false,
@@ -89,7 +89,7 @@ machine already_listed(
     names: @[Name],
     remaining: u64,
     value: @[u8]
-) -> bool
+) -> bool8
     requires remaining <= names.length
     terminates by remaining {
     transition remaining == 0 {
@@ -106,7 +106,7 @@ machine already_listed(
 
 machine is_default(
     requested: @[u8]
-) -> bool {
+) -> bool8 {
     requested.length == 0 || |text|::bytes_eq(requested, "default")
 }
 
@@ -115,7 +115,7 @@ machine is_default(
 public machine matches_entry(
     name: @[u8],
     requested: @[u8]
-) -> bool {
+) -> bool8 {
     let prefix: @[u8] = "build_profile_";
     transition {
         is_default(requested) ->
@@ -135,7 +135,7 @@ public machine select(
     names: @[Name],
     requested: @[u8],
     entries: @mutable |planner|::EntryDeclarations
-) -> bool {
+) -> bool8 {
     transition {
         is_default(requested) -> true,
         entries.free_build_machine_count != 1 || entries.malformed -> false,
@@ -148,7 +148,7 @@ public machine select(
         requested: @[u8],
         entries: @mutable |planner|::EntryDeclarations,
         index: u64
-    ) -> bool
+    ) -> bool8
         requires index <= names.length
         terminates by names.length - index {
         transition index < names.length {

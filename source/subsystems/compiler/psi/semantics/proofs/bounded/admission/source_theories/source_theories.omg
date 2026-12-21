@@ -32,7 +32,7 @@ machine check_offsets_slice_loop(
     first_offset: u64,
     positions: @[u64],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= positions.length
     terminates by positions.length - idx {
     transition idx >= positions.length {
@@ -58,7 +58,7 @@ public machine validate_source_integer_positions_slice(
     carrier_kind: u64,
     inductive_model_len: u64,
     rest_positions: @[u64]
-) -> bool {
+) -> bool8 {
     transition rest_positions.length == 0u64 {
         true -> false,
         false -> {
@@ -80,7 +80,7 @@ public machine validate_source_integer_positions(
     carrier_kind: u64,
     inductive_model_len: u64,
     rest_positions: [u64; 9]
-) -> bool {
+) -> bool8 {
     validate_source_integer_positions_slice(carrier, carrier_kind, inductive_model_len, @rest_positions[..])
 }
 
@@ -89,11 +89,11 @@ public machine validate_source_integer_positions(
 public machine source_head_fast_path_whnf(
     outer_term_kind: u64,
     spine_head_kind: u64,
-    decl_in_bounds: bool,
-    decl_is_retained: bool,
-    decl_has_body: bool,
+    decl_in_bounds: bool8,
+    decl_is_retained: bool8,
+    decl_has_body: bool8,
     decl_kind: u64
-) -> bool {
+) -> bool8 {
     transition outer_term_kind > TERM_KIND_LAMBDA || spine_head_kind > TERM_KIND_LAMBDA {
         true -> false,
         false -> {
@@ -125,15 +125,15 @@ public machine source_head_fast_path_whnf(
 // 1:1 with `source_order_goal` proof strategy selection.
 public machine classify_source_order_goal(
     depth: u64,
-    closed_proved: bool,
-    premise_matched: bool,
-    is_le_relation: bool,
-    sides_equal: bool,
-    right_is_add: bool,
-    left_is_add: bool,
-    both_add_proved: bool,
-    pad_right_proved: bool,
-    pad_left_proved: bool
+    closed_proved: bool8,
+    premise_matched: bool8,
+    is_le_relation: bool8,
+    sides_equal: bool8,
+    right_is_add: bool8,
+    left_is_add: bool8,
+    both_add_proved: bool8,
+    pad_right_proved: bool8,
+    pad_left_proved: bool8
 ) -> u64 {
     transition depth > MAX_SOURCE_DEPTH {
         true -> ORDER_GOAL_NONE,

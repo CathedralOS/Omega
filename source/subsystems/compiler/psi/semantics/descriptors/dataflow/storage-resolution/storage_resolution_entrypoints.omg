@@ -12,9 +12,9 @@ public machine classify_read_slot_path(
 }
 
 public machine classify_root_aliasing(
-    is_borrowed_arrival_def: bool,
-    is_reference_root: bool,
-    is_descriptor_root: bool
+    is_borrowed_arrival_def: bool8,
+    is_reference_root: bool8,
+    is_descriptor_root: bool8
 ) -> |rsb|::RootAliasing {
     |rsb|::classify_root_aliasing(is_borrowed_arrival_def, is_reference_root, is_descriptor_root)
 }
@@ -42,17 +42,17 @@ public machine expand_storage(
 
 public machine collapse_storage_alternatives(
     distinct_origin_count: u64,
-    has_unavailable_reason: bool
+    has_unavailable_reason: bool8
 ) -> |re|::StorageResolutionKind
     reaches none {
     |re|::collapse_storage_alternatives(distinct_origin_count, has_unavailable_reason)
 }
 
 public machine classify_flow_location(
-    ends_with_unknown_contents: bool,
-    packet_resolved: bool,
+    ends_with_unknown_contents: bool8,
+    packet_resolved: bool8,
     resolution: |re|::StorageResolutionKind,
-    family_valid: bool
+    family_valid: bool8
 ) -> |re|::FlowLocation
     reaches none {
     |re|::classify_flow_location(ends_with_unknown_contents, packet_resolved, resolution, family_valid)
@@ -60,7 +60,7 @@ public machine classify_flow_location(
 
 public machine dedup_storage_alternatives(
     origins: @mutable [u64],
-    has_unavailable_reason: bool
+    has_unavailable_reason: bool8
 ) -> |re|::StorageAlternativesSummary
     ensures result.unique_count <= origins.length {
     |re|::dedup_storage_alternatives(origins, has_unavailable_reason)

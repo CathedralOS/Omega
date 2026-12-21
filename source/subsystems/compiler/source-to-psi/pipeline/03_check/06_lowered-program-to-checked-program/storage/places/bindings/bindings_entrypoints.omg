@@ -6,13 +6,13 @@ use call_join_and_returned.omg as cjr;
 
 public machine bindings_is_canonical_segment_kind(
     kind: u64
-) -> bool {
+) -> bool8 {
     |base|::is_canonical_segment_kind(kind)
 }
 
 public machine bindings_structural_access_covers(
     have: u64,
     need: u64
-) -> bool {
+) -> bool8 {
     |cjr|::structural_access_covers(have, need)
 }

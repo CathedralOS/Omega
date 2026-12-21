@@ -82,7 +82,7 @@ public data BaselineCounts [copy] {
 }
 
 public data CountResult [copy] {
-    ok: bool;
+    ok: bool8;
     total: u64;
 }
 
@@ -99,14 +99,14 @@ public data ProjectedRow [copy] {
     key_id: u64;
     binary_bytes: u64;
     text_bytes: u64;
-    initial: bool;
-    audit: bool;
+    initial: bool8;
+    audit: bool8;
 }
 
 public data RowSliceBuilder [copy] {
     limits: RowLimits;
     expected_count: u64;
-    acceptance_only: bool;
+    acceptance_only: bool8;
     row_count: u64;
     owned_bytes: u64;
     sequence_elements: u64;
@@ -115,7 +115,7 @@ public data RowSliceBuilder [copy] {
 public data RowBuilder [copy] {
     limits: RowLimits;
     expected_count: u64;
-    acceptance_only: bool;
+    acceptance_only: bool8;
     row_count: u64;
     owned_bytes: u64;
     sequence_elements: u64;
@@ -124,21 +124,21 @@ public data RowBuilder [copy] {
 
 public machine is_valid_row_kind(
     kind: u8
-) -> bool {
+) -> bool8 {
     kind <= KIND_PUBLIC_MATHEMATICAL_DEFINITION
 }
 
 // 1:1 port of `PackagePolicyRowKind::retained_in_acceptance`.
 public machine retained_in_acceptance(
     kind: u8,
-    initial: bool
-) -> bool {
+    initial: bool8
+) -> bool8 {
     is_valid_row_kind(kind) && (initial || kind == KIND_DOMAIN_ISSUANCE)
 }
 
 public machine is_current_schema_version(
     schema_version: u16
-) -> bool {
+) -> bool8 {
     schema_version == PACKAGE_POLICY_BASELINE_VERSION
 }
 
@@ -226,7 +226,7 @@ machine checked_mul_loop(
     transition b == 0u64 {
         true -> CountResult { ok: true, total: acc },
         false -> {
-            let need_add: bool = (b & 1u64) != 0u64;
+            let need_add: bool8 = (b & 1u64) != 0u64;
             let next_b: u64 = b / 2u64;
             transition need_add && acc > MAX_U64 - a {
                 true -> CountResult { ok: false, total: 0u64 },
@@ -263,7 +263,7 @@ machine checked_mul_u64(
 public machine row_slice_builder_init(
     limits: RowLimits,
     expected_count: u64,
-    acceptance_only: bool,
+    acceptance_only: bool8,
     rows_capacity: u64,
     out: @mutable RowSliceBuilder
 ) -> u8
@@ -304,7 +304,7 @@ public machine row_slice_builder_init(
 public machine builder_init(
     limits: RowLimits,
     expected_count: u64,
-    acceptance_only: bool,
+    acceptance_only: bool8,
     out: @mutable RowBuilder
 ) -> u8
     ensures out.row_count <= MAX_ROWS {
@@ -360,8 +360,8 @@ public machine row_slice_builder_push(
     b: @mutable RowSliceBuilder,
     rows: @mutable [ProjectedRow],
     kind: u8,
-    initial: bool,
-    audit: bool,
+    initial: bool8,
+    audit: bool8,
     key_id: u64,
     key_bytes: u64,
     measured_binary: u64,
@@ -429,8 +429,8 @@ public machine row_slice_builder_push(
 public machine builder_push(
     b: @mutable RowBuilder,
     kind: u8,
-    initial: bool,
-    audit: bool,
+    initial: bool8,
+    audit: bool8,
     key_id: u64,
     key_bytes: u64,
     measured_binary: u64,
@@ -472,21 +472,21 @@ public machine builder_push(
 machine row_less(
     a: ProjectedRow,
     b: ProjectedRow
-) -> bool {
+) -> bool8 {
     a.kind < b.kind || (a.kind == b.kind && a.key_id < b.key_id)
 }
 
 machine row_same_coord(
     a: ProjectedRow,
     b: ProjectedRow
-) -> bool {
+) -> bool8 {
     a.kind == b.kind && a.key_id == b.key_id
 }
 
 machine is_strictly_sorted_slice_loop(
     rows: @[ProjectedRow],
     index: u64
-) -> bool
+) -> bool8
     requires index >= 1u64 && index <= rows.length
     terminates by rows.length - index {
     transition index < rows.length {
@@ -588,7 +588,7 @@ machine heapsort_rows_slice(
 machine has_duplicate_coord_slice_loop(
     rows: @[ProjectedRow],
     index: u64
-) -> bool
+) -> bool8
     requires index >= 1u64 && index <= rows.length
     terminates by rows.length - index {
     transition index < rows.length {

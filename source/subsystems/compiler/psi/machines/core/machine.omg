@@ -25,10 +25,10 @@ public data BlockSummary [copy] {
 
 public data MachineOpSummary [copy] {
     op_id: u32;
-    has_structural_result: bool;
+    has_structural_result: bool8;
     result_place: u32;
-    is_constructor: bool;
-    has_uninitialized_field: bool;
+    is_constructor: bool8;
+    has_uninitialized_field: bool8;
 }
 
 public data StructuralPlaceDecl [copy] {
@@ -43,12 +43,12 @@ public data StructuralParamDecl [copy] {
 }
 
 public data OptionalType [copy] {
-    present: bool;
+    present: bool8;
     structural_type: u32;
 }
 
 public data OptionalHwEntry [copy] {
-    present: bool;
+    present: bool8;
     entry_kind: u8;
 }
 
@@ -101,7 +101,7 @@ public machine machine_block_index(
 machine block_has_valid_operations(
     block_summary: BlockSummary,
     operations_length: u64
-) -> bool {
+) -> bool8 {
     block_summary.ops_len > 0u64 && block_summary.ops_start <= operations_length && block_summary.ops_len <= operations_length - block_summary.ops_start
 }
 
@@ -428,7 +428,7 @@ public machine machine_structural_place_type(
     parameters_count: u64,
     places: @[StructuralPlaceDecl],
     places_count: u64,
-    has_result_structural: bool,
+    has_result_structural: bool8,
     result_place: u32,
     result_type: u32,
     place_id: u32
@@ -473,7 +473,7 @@ public machine machine_direct_partial_initializer(
     source_place: u32,
     source_access: u8,
     source_path_length: u64
-) -> bool
+) -> bool8
     requires blocks_count <=
     blocks.length {
     transition source_access != ACCESS_OWNED || source_path_length != 0u64 || store_position == 0u64 {

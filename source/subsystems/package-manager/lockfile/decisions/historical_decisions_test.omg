@@ -8,7 +8,7 @@ public trait HistoricalDecisionsTests {
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition (cond) {
@@ -417,7 +417,7 @@ machine slices_equal_loop(
     left: @[u8],
     right: @[u8],
     byte_index: u64
-) -> bool
+) -> bool8
     requires left.length == right.length
     requires byte_index <= left.length
     terminates by left.length - byte_index {
@@ -434,7 +434,7 @@ machine slices_equal_loop(
 machine slices_equal(
     left: @[u8],
     right: @[u8]
-) -> bool {
+) -> bool8 {
     transition left.length == right.length {
         false -> false,
         true -> slices_equal_loop(left, right, 0u64)

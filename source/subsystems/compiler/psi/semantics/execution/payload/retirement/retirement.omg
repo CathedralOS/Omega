@@ -11,10 +11,10 @@ public const OBS_ACTION_REPLACE: u8 = 3u8;
 
 public data ObservationSlot [copy] {
     path_key: u64;
-    has_value: bool;
+    has_value: bool8;
     value_key: u64;
     value_type: u8;
-    has_entry: bool;
+    has_entry: bool8;
     entry_type: u8;
 }
 
@@ -26,8 +26,8 @@ public data ObserveResult [copy] {
 public data ProjectedQualRow [copy] {
     domain: u64;
     path_len: u64;
-    overlaps_write: bool;
-    is_strict_ancestor_of_write: bool;
+    overlaps_write: bool8;
+    is_strict_ancestor_of_write: bool8;
 }
 
 public data RetireCounts [copy] {
@@ -42,7 +42,7 @@ machine binary_search_u64_loop(
     target: u64,
     lo: u64,
     span: u64
-) -> bool
+) -> bool8
     requires count <= values.length
     terminates by span {
     transition span > 0u64 {
@@ -84,7 +84,7 @@ machine is_sorted_u64_loop(
     values: @[u64],
     count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires count <= values.length
     requires idx <= count
     terminates by count - idx {
@@ -131,7 +131,7 @@ machine contains_unsorted_loop(
     rebound: @[u64],
     reb_len: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires ret_len <= retained.length
     requires reb_len <= rebound.length
     requires idx <= reb_len
@@ -154,7 +154,7 @@ machine contains_sorted_loop(
     rebound: @[u64],
     reb_len: u64,
     reb_idx: u64
-) -> bool
+) -> bool8
     requires ret_len <= retained.length
     requires ret_pos <= ret_len
     requires reb_len <= rebound.length
@@ -184,7 +184,7 @@ public machine contains_rebound_premises(
     ret_len: u64,
     rebound: @[u64],
     reb_len: u64
-) -> bool
+) -> bool8
     requires ret_len <= retained.length
     requires reb_len <= rebound.length {
     transition !is_sorted_u64_loop(retained, ret_len, 0u64) {
@@ -206,7 +206,7 @@ machine merged_fits_in_cap(
     right_len: u64,
     ri: u64,
     rem_cap: u64
-) -> bool
+) -> bool8
     requires left_len <= left.length
     requires li <= left_len
     requires right_len <= right.length
@@ -455,8 +455,8 @@ machine retain_captured_loop(
             let v: u64 = incoming[read_idx];
             let nl: u64 = advance_to_ge_loop(local, local_len, lpos, v);
             let nc: u64 = advance_to_ge_loop(common, common_len, cpos, v);
-            let in_local: bool = nl < local_len && local[nl] == v;
-            let in_common: bool = nc < common_len && common[nc] == v;
+            let in_local: bool8 = nl < local_len && local[nl] == v;
+            let in_common: bool8 = nc < common_len && common[nc] == v;
             transition in_local || in_common {
                 true -> {
                     incoming[write_idx] = v;
@@ -493,7 +493,7 @@ public machine retain_captured_premises(
 }
 
 machine retain_non_overlapping_obs_loop(
-    obs_overlaps: @[bool],
+    obs_overlaps: @[bool8],
     obs_count: u64,
     idx: u64,
     kept: u64
@@ -561,7 +561,7 @@ machine retain_proj_loop(
     transition read_idx < proj_len {
         true -> {
             let row: ProjectedQualRow = proj[read_idx];
-            let keep: bool = !row.overlaps_write || (write_path_len > row.path_len && row.is_strict_ancestor_of_write && binary_search_u64_loop(
+            let keep: bool8 = !row.overlaps_write || (write_path_len > row.path_len && row.is_strict_ancestor_of_write && binary_search_u64_loop(
                 content_independent,
                 ci_len,
                 row.domain,
@@ -600,7 +600,7 @@ public machine retire_contract(
     write_path_len: u64,
     content_independent: @[u64],
     ci_len: u64,
-    obs_overlaps: @[bool],
+    obs_overlaps: @[bool8],
     obs_count: u64,
     quals: @mutable [u64],
     qual_len: u64,
@@ -632,8 +632,8 @@ public machine retire_contract(
 
 // 1:1 with `retirement::observe_scalar` single-slot transition decision.
 public machine classify_scalar_observation(
-    comparable: bool,
-    has_existing: bool,
+    comparable: bool8,
+    has_existing: bool8,
     existing: ObservationSlot,
     new_value_key: u64,
     new_value_type: u8
@@ -670,7 +670,7 @@ public machine classify_scalar_observation(
 machine last_referent_loop(
     steps: @[u8],
     idx: u64,
-    found: bool,
+    found: bool8,
     last_pos: u64
 ) -> u64
     requires idx <= steps.length

@@ -31,7 +31,7 @@ public machine with_app_id_bufs<const Test: AppIdTestFn>()
 }
 
 machine require_true(
-    ok: bool
+    ok: bool8
 )
     crashes? Trap {
     transition ok {
@@ -51,14 +51,14 @@ machine require_true(
 machine digest_eq(
     left: [u8; 32],
     right: [u8; 32]
-) -> bool {
+) -> bool8 {
     compare_bytes(left, right, 0u64)
 
     machine compare_bytes(
         left: [u8; 32],
         right: [u8; 32],
         byte_index: u64
-    ) -> bool
+    ) -> bool8
         requires byte_index <= 32u64
         terminates by 32u64 - byte_index {
         transition byte_index < 32u64 {
@@ -390,7 +390,7 @@ public machine test_wired_all_applications_direct_modules(
 machine bytes_equal(
     left: @[u8],
     right: @[u8]
-) -> bool {
+) -> bool8 {
     match left.length == right.length {
         false -> false,
         true -> check_bytes(left, right, 0u64)
@@ -400,7 +400,7 @@ machine bytes_equal(
         left: @[u8],
         right: @[u8],
         byte_index: u64
-    ) -> bool
+    ) -> bool8
         requires left.length == right.length && byte_index <= left.length
         terminates by left.length - byte_index {
         transition byte_index < left.length {

@@ -11,7 +11,7 @@ use component_references.omg as cref;
 
 public machine execute_atomic_u64(
     access: u64,
-    ordering_legal: bool,
+    ordering_legal: bool8,
     op: u64,
     cell: u64,
     expected: u64,
@@ -34,19 +34,19 @@ public machine validate_carrier_partition(
     params: [|args|::CallParamSpec; 8],
     param_count: u64,
     part: |args|::CarrierPartition
-) -> bool {
+) -> bool8 {
     |args|::validate_carrier_partition(params, param_count, part)
 }
 
 public machine access_covers(
     supplied: u64,
     required: u64
-) -> bool {
+) -> bool8 {
     |cref|::access_covers(supplied, required)
 }
 
 public machine resolve_component_reference_origin(
-    has_special_view: bool,
+    has_special_view: bool8,
     actual_identity: u64,
     actual_path_len: u64,
     required_access: u64,
@@ -73,12 +73,12 @@ public machine validate_carrier_partition_slices(
     opaque_len: u64,
     array_places: @[u64],
     array_len: u64
-) -> bool {
+) -> bool8 {
     |args|::validate_carrier_partition_slices(params, param_count, opaque_places, opaque_len, array_places, array_len)
 }
 
 public machine resolve_component_reference_origin_slice(
-    has_special_view: bool,
+    has_special_view: bool8,
     actual_identity: u64,
     actual_path_len: u64,
     required_access: u64,

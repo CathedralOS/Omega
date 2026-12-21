@@ -18,7 +18,7 @@ public machine install(
     counts: @|catalog|::ModuleSectionCounts,
     tables: @|catalog|::ModuleCatalogTables,
     bodies: @mutable [u64]
-) -> bool {
+) -> bool8 {
     let n: u64 = counts.boundary_machine_count;
     let selections: u64 = counts.provider_selection_count;
     let candidates: u64 = counts.provider_candidate_count;
@@ -39,7 +39,7 @@ machine bind(
     counts: @|catalog|::ModuleSectionCounts,
     bodies: @mutable [u64],
     index: u64
-) -> bool
+) -> bool8
     requires index <= bodies.length
     terminates by bodies.length - index {
     transition {
@@ -118,7 +118,7 @@ machine owns_application(
     service: u64,
     application: u32,
     index: u64
-) -> bool
+) -> bool8
     requires index <= count
     terminates by count - index {
     transition {

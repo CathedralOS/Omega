@@ -95,7 +95,7 @@ machine find_scoped_binder(
 }
 
 public machine decide_static_arg_remap(
-    is_bare_single_name: bool,
+    is_bare_single_name: bool8,
     site: |relocation|::SyntaxSourceSpan,
     spelling_id: u32,
     exact_substitutions: @[NameSubstitutionRow],

@@ -10,12 +10,12 @@ public data OccurrenceIndexRow [copy] {
 }
 
 public data IndexBuildResult [copy] {
-    ok: bool;
-    fast_path: bool;
+    ok: bool8;
+    fast_path: bool8;
 }
 
 public data IndexLookupResult [copy] {
-    found: bool;
+    found: bool8;
     position: u64;
 }
 
@@ -23,7 +23,7 @@ machine is_strictly_sorted(
     index: @[OccurrenceIndexRow],
     len: u64,
     cursor: u64
-) -> bool
+) -> bool8
     requires len <= index.length
     requires len >= 2u64
     requires cursor <= len - 1u64
@@ -41,7 +41,7 @@ machine is_strictly_sorted(
 machine row_less_than(
     a: OccurrenceIndexRow,
     b: OccurrenceIndexRow
-) -> bool {
+) -> bool8 {
     a.identity < b.identity || (a.identity == b.identity && a.position < b.position)
 }
 
@@ -137,7 +137,7 @@ machine has_adjacent_duplicate(
     index: @[OccurrenceIndexRow],
     len: u64,
     cursor: u64
-) -> bool
+) -> bool8
     requires len <= index.length
     requires len >= 2u64
     requires cursor <= len - 1u64
@@ -310,8 +310,8 @@ public machine has_surviving_child_indexed(
     occurrences: @[|rc|::OccurrenceRow],
     parents: @[u64],
     index: @[OccurrenceIndexRow],
-    closing: @[bool]
-) -> bool
+    closing: @[bool8]
+) -> bool8
     requires occurrences.length <= index.length
     requires occurrences.length <= closing.length {
     scan_children(occurrences, parents, index, closing, 0u64)
@@ -320,9 +320,9 @@ public machine has_surviving_child_indexed(
         parent_slice: @[u64],
         index: @[OccurrenceIndexRow],
         n: u64,
-        closing: @[bool],
+        closing: @[bool8],
         cursor: u64
-    ) -> bool
+    ) -> bool8
         requires n <= index.length
         requires n <= closing.length
         requires cursor <= parent_slice.length
@@ -347,9 +347,9 @@ public machine has_surviving_child_indexed(
         occurrences: @[|rc|::OccurrenceRow],
         parents: @[u64],
         index: @[OccurrenceIndexRow],
-        closing: @[bool],
+        closing: @[bool8],
         cursor: u64
-    ) -> bool
+    ) -> bool8
         requires occurrences.length <= index.length
         requires occurrences.length <= closing.length
         requires cursor <= occurrences.length

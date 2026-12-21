@@ -23,7 +23,7 @@ use runtime/worker_loop_channel_and_loader.omg as wlcl;
 
 public machine nw_validate_darwin_open_request(
     flags: u32,
-    mount_writable: bool
+    mount_writable: bool8
 ) -> i32 {
     |hfs|::validate_darwin_open_request(flags, mount_writable)
 }
@@ -60,7 +60,7 @@ public machine nw_packet_bytes(
 public machine nw_is_modeled_standard_descriptor(
     modeled_standard_mask: u8,
     guest_descriptor: u64
-) -> bool {
+) -> bool8 {
     |mhf|::is_modeled_standard_descriptor(modeled_standard_mask, guest_descriptor)
 }
 
@@ -69,7 +69,7 @@ public machine nw_validate_home_pointer_range(
     byte_offset: u64,
     byte_size: u64,
     alignment: u64
-) -> bool {
+) -> bool8 {
     |plo|::validate_home_pointer_range(home_extent, byte_offset, byte_size, alignment)
 }
 
@@ -90,7 +90,7 @@ public machine nw_compute_lseek_offset(
 
 public machine nw_validate_sponsor_timeout(
     timeout_millis: u64
-) -> bool {
+) -> bool8 {
     |pr|::validate_sponsor_timeout(timeout_millis)
 }
 
@@ -110,7 +110,7 @@ public machine nw_summarize_unreaped_quarantine(
 
 public machine nw_is_windows_path_separator(
     byte_value: u8
-) -> bool {
+) -> bool8 {
     |wmf|::is_windows_path_separator(byte_value)
 }
 

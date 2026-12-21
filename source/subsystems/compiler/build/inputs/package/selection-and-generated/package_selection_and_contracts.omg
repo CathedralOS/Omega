@@ -50,7 +50,7 @@ public const ROUTE_REQUESTER_LOCAL: u8 = 3u8;
 
 public data ReconciledPackageImportRequest [copy] {
     package_id: u64;
-    dependency_build_forbidden: bool;
+    dependency_build_forbidden: bool8;
 }
 
 public data ContractSupplierResult [copy] {
@@ -62,7 +62,7 @@ public data ContractSupplierResult [copy] {
 public data PackageContractCandidate [copy] {
     package_id: u64;
     root_handle: u64;
-    matches_closure: bool;
+    matches_closure: bool8;
 }
 
 // Product assembly collects physical contracts in first-use order before
@@ -89,20 +89,20 @@ public data CapturedEntryKeyed [copy] {
 public data ProductOperandRoute [copy] {
     route_kind: u8;
     owner_package: u64;
-    foreign: bool;
+    foreign: bool8;
 }
 
 // Mirrors `ReconciledPackageImportRequest::exact_file` ownership and dependency-build checks.
 public machine validate_reconciled_import_file(
     req: ReconciledPackageImportRequest,
-    selected_is_dep_build: bool,
-    selected_has_owner: bool,
+    selected_is_dep_build: bool8,
+    selected_has_owner: bool8,
     selected_owner: u64,
-    resolved_exists: bool,
-    resolved_differs: bool,
-    resolved_has_owner: bool,
+    resolved_exists: bool8,
+    resolved_differs: bool8,
+    resolved_has_owner: bool8,
     resolved_owner: u64,
-    resolved_is_dep_build: bool
+    resolved_is_dep_build: bool8
 ) -> u8 {
     transition req.dependency_build_forbidden && selected_is_dep_build {
         true -> IMPORT_ERR_DEPENDENCY_BUILD_FORBIDDEN,
@@ -133,8 +133,8 @@ public machine validate_reconciled_import_file(
 // Mirrors `source_import_scope` in `package_selection.rs`.
 public machine source_import_scope(
     instance_scope: u8,
-    has_requester_package: bool,
-    requester_is_root: bool
+    has_requester_package: bool8,
+    requester_is_root: bool8
 ) -> u8 {
     let requested: u8 = match instance_scope == SCOPE_BUILD {
         true -> PURPOSE_BUILD,
@@ -186,8 +186,7 @@ public machine dedup_profiles_preserving_order(
 ) -> u64
     requires profile_len <= profiles.length
     requires profile_len <= out_profiles.length
-    ensures result <= profile_len
-{
+    ensures result <= profile_len {
     dedup_profiles_loop(profiles, profile_len, 0u64, out_profiles, 0u64)
 }
 
@@ -196,11 +195,10 @@ machine contains_profile(
     len: u64,
     idx: u64,
     target: u16
-) -> bool
+) -> bool8
     requires len <= items.length
     requires idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition idx == len {
         true -> false,
         false -> {
@@ -224,8 +222,7 @@ machine dedup_profiles_loop(
     requires idx <= profile_len
     requires written <= idx
     ensures result <= profile_len
-    terminates by profile_len - idx
-{
+    terminates by profile_len - idx {
     transition idx < profile_len {
         false -> written,
         true -> {
@@ -246,8 +243,7 @@ public machine select_unique_contract_supplier(
     candidates: @[PackageContractCandidate],
     count: u64
 ) -> ContractSupplierResult
-    requires count <= candidates.length
-{
+    requires count <= candidates.length {
     supplier_scan(candidates, count, 0u64, false, 0u64, 0u64)
 }
 
@@ -255,14 +251,13 @@ machine supplier_scan(
     candidates: @[PackageContractCandidate],
     count: u64,
     idx: u64,
-    found_one: bool,
+    found_one: bool8,
     found_pkg: u64,
     found_root: u64
 ) -> ContractSupplierResult
     requires count <= candidates.length
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx == count {
         true -> {
             transition found_one {
@@ -296,8 +291,8 @@ machine supplier_scan(
 // Mirrors ProductSourceSelection::seed_handoff. Default main and registered
 // tests receive their target after source assembly, so collect all profiles.
 public machine select_product_entries(
-    implicit_main: bool,
-    has_registered_tests: bool,
+    implicit_main: bool8,
+    has_registered_tests: bool8,
     output: @mutable EntryContractSelection
 ) -> u8 {
     output.count = 0;
@@ -313,8 +308,7 @@ public machine select_product_entries(
         index: u64
     ) -> u8
         requires index <= profiles.length
-        terminates by profiles.length - index
-    {
+        terminates by profiles.length - index {
         transition index == profiles.length {
             true -> SEED_OK,
             false -> {
@@ -334,7 +328,7 @@ public machine select_product_entries(
 public machine select_entry_slot(
     output: @mutable EntryContractSelection,
     slot: |targets|::EntrySlotInfo,
-    allow_non_entry_slots: bool
+    allow_non_entry_slots: bool8
 ) -> u8 {
     let package: u8 = slot.physical_contract_package;
     transition {
@@ -374,8 +368,7 @@ machine compute_contract_mask(
 ) -> u16
     requires len <= collected.length
     requires idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition idx == len {
         true -> acc,
         false -> compute_contract_mask(collected, len, idx + 1u64, acc | contract_bit(collected[idx]))
@@ -394,8 +387,7 @@ machine validate_partition_plan(
     requires count <= collected.length
     requires idx <= count
     requires supplier_status_by_contract.length >= CONTRACT_COUNT
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx == count {
         true -> SeedPlanOutcome {
                 status: SEED_OK,
@@ -532,8 +524,7 @@ machine partition_seeded_contracts(
     requires supplier_status_by_contract.length >= CONTRACT_COUNT
     requires pkg_len <= out_pkg.length
     requires tc_len <= out_tc.length
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx == count {
         true -> SeedPlanOutcome {
                 status: SEED_OK,
@@ -628,10 +619,9 @@ machine captured_entries_sorted_loop(
     entries: @[CapturedEntryKeyed],
     len: u64,
     pos: u64
-) -> bool
+) -> bool8
     requires len <= entries.length && pos <= len
-    terminates by len - pos
-{
+    terminates by len - pos {
     transition pos < len {
         false -> true,
         true ->
@@ -653,8 +643,7 @@ public machine finalize_captured_entries_last_wins(
     len: u64
 ) -> u64
     requires len <= entries.length
-    ensures result <= len
-{
+    ensures result <= len {
     transition len <= 1u64 {
         true -> len,
         false -> {
@@ -674,8 +663,7 @@ machine copy_captured_range(
     end: u64
 )
     requires pos <= end && end <= src.length && end <= dst.length
-    terminates by end - pos
-{
+    terminates by end - pos {
     transition pos < end {
         false -> {},
         true -> {
@@ -696,8 +684,7 @@ machine merge_captured_run(
 )
     requires mid <= right && right <= src.length && right <= dst.length
     requires li <= mid && mid <= ri && ri <= right && out <= right
-    terminates by right - out
-{
+    terminates by right - out {
     transition out < right {
         false -> {},
         true ->
@@ -741,8 +728,7 @@ machine merge_captured_pass(
 )
     requires len <= src.length && len <= dst.length
     requires width > 0u64 && width <= len && pos <= len
-    terminates by len - pos
-{
+    terminates by len - pos {
     let remaining_after_pos: u64 = len - pos;
     transition remaining_after_pos <= width {
         true -> copy_captured_range(src, dst, pos, len),
@@ -777,12 +763,11 @@ machine mergesort_captured_rounds(
     b: @mutable [CapturedEntryKeyed],
     len: u64,
     width: u64,
-    in_b: bool
+    in_b: bool8
 )
     requires len <= a.length && len <= b.length
     requires width > 0u64 && width <= len
-    terminates by len - width
-{
+    terminates by len - width {
     transition width >= len {
         true ->
             match in_b {
@@ -815,8 +800,7 @@ public machine finalize_captured_entries_last_wins_with_scratch(
     scratch: @mutable [CapturedEntryKeyed]
 ) -> u64
     requires len <= entries.length && len <= scratch.length
-    ensures result <= len
-{
+    ensures result <= len {
     transition len <= 1u64 {
         true -> len,
         false -> {
@@ -836,8 +820,7 @@ machine sort_captured_entries(
 )
     requires len <= entries.length
     requires idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition idx == len {
         true -> {},
         false -> {
@@ -854,8 +837,7 @@ machine sift_captured_left(
     item: CapturedEntryKeyed
 )
     requires pos < entries.length
-    terminates by pos
-{
+    terminates by pos {
     transition pos == 0u64 {
         true -> {
             entries[0u64] = item;
@@ -886,8 +868,7 @@ machine compact_last_wins(
     requires read_idx <= len
     requires kept_idx < read_idx
     ensures result <= len
-    terminates by len - read_idx
-{
+    terminates by len - read_idx {
     transition read_idx < len {
         false -> {
             kept_idx + 1u64
@@ -912,10 +893,10 @@ machine compact_last_wins(
 
 // Mirrors `product_file_sources` routing in `files/product_operand.rs`.
 public machine resolve_product_operand_route(
-    has_import_for_alias: bool,
-    has_root_alias: bool,
-    root_is_omega: bool,
-    has_resolved_package_owner: bool,
+    has_import_for_alias: bool8,
+    has_root_alias: bool8,
+    root_is_omega: bool8,
+    has_resolved_package_owner: bool8,
     resolved_package_owner: u64
 ) -> ProductOperandRoute {
     transition !has_import_for_alias {

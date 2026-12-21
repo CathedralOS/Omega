@@ -11,7 +11,7 @@ public trait Stage04MathematicalDefinitionsTests {
 }
 
 machine assert_true(
-    condition: bool
+    condition: bool8
 )
     crashes? Trap {
     match condition {
@@ -319,7 +319,7 @@ public machine test_open_addressed_definition_key_lookup_and_insert()
     };
     mutable entries: [|math_defs|::GeneratedDefinitionEntry; 4] = [empty_entry, empty_entry, empty_entry, empty_entry];
     mutable actual_pool: [|math_defs|::SymbolKey; 4] = [empty_key, empty_key, empty_key, empty_key];
-    mutable key_occupied: [bool; 8] = [false, false, false, false, false, false, false, false];
+    mutable key_occupied: [bool8; 8] = [false, false, false, false, false, false, false, false];
     mutable key_slots: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
 
     let tmpl_a: |math_defs|::SymbolKey = |math_defs|::SymbolKey { arena_index: 4u64, generation: 1u64 };
@@ -422,7 +422,7 @@ public machine test_open_addressed_instance_slot_defer()
         deferred_formula: 0u64
     };
     mutable entries: [|math_defs|::GeneratedDefinitionEntry; 4] = [empty_entry, empty_entry, empty_entry, empty_entry];
-    mutable inst_occupied: [bool; 8] = [false, false, false, false, false, false, false, false];
+    mutable inst_occupied: [bool8; 8] = [false, false, false, false, false, false, false, false];
     mutable inst_slots: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
 
     let inst_a: |math_defs|::SymbolKey = |math_defs|::SymbolKey { arena_index: 200u64, generation: 1u64 };

@@ -28,7 +28,7 @@ public data DomainRange [copy] {
 }
 
 public data SinglePublisherVerdict [copy] {
-    ok: bool;
+    ok: bool8;
     first_publisher: SymKey;
     conflict_count: u64;
 }
@@ -41,7 +41,7 @@ public machine sym_key_invalid(
 
 public machine sym_key_is_valid(
     key: SymKey
-) -> bool
+) -> bool8
     reaches none {
     key.generation != 0u32
 }
@@ -49,7 +49,7 @@ public machine sym_key_is_valid(
 public machine sym_key_lt(
     a: SymKey,
     b: SymKey
-) -> bool
+) -> bool8
     reaches none {
     a.arena_index < b.arena_index || (a.arena_index == b.arena_index && a.generation < b.generation)
 }
@@ -57,7 +57,7 @@ public machine sym_key_lt(
 public machine sym_key_eq(
     a: SymKey,
     b: SymKey
-) -> bool
+) -> bool8
     reaches none {
     a.arena_index == b.arena_index && a.generation == b.generation
 }
@@ -73,7 +73,7 @@ public machine dp_push(
     idx: @mutable DomainProjectionIndex,
     domain: SymKey,
     projection: SymKey
-) -> bool
+) -> bool8
     reaches none {
     let len: u64 = idx.len;
     transition len < DP_MAX_ROWS {
@@ -90,7 +90,7 @@ machine dp_is_domain_sorted_slice(
     edges: @[DomainProjectionEdge],
     i: u64,
     len: u64
-) -> bool
+) -> bool8
     requires len <= edges.length && i <= len
     reaches none
     terminates by len - i {
@@ -223,7 +223,7 @@ machine dp_mergesort_rounds(
     b: @mutable [DomainProjectionEdge],
     len: u64,
     width: u64,
-    in_b: bool
+    in_b: bool8
 )
     requires len <= a.length && len <= b.length
     requires width > 0u64 && width <= len

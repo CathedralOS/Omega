@@ -12,7 +12,7 @@ public const VIEW_FINDING: u8 = 3u8;
 
 data OutBuf {
     pos: u64;
-    overflow: bool;
+    overflow: bool8;
 }
 
 machine out_byte(
@@ -180,7 +180,7 @@ machine out_lifetime_advice(
 machine out_opt_bytes(
     buf: @mutable [u8],
     st: @mutable OutBuf,
-    has_val: bool,
+    has_val: bool8,
     val: u64
 )
     terminates? {
@@ -302,7 +302,7 @@ machine render_finding(
     sfields: @[|model|::TextSlice],
     number: u64,
     row: @|model|::Finding,
-    details: bool
+    details: bool8
 )
     terminates? {
     out_bytes(buf, st, "    #");
@@ -509,7 +509,7 @@ machine render_findings_slice_loop(
     start: u64,
     idx: u64,
     shown: u64,
-    details: bool
+    details: bool8
 )
     requires start <= findings.length, shown <= findings.length - start, idx <= shown
     terminates? {
@@ -525,7 +525,7 @@ machine render_findings_slice_loop(
 
 data RuleSectionResult [copy] {
     next_start: u64;
-    omitted: bool;
+    omitted: bool8;
 }
 
 machine render_rule_section(
@@ -562,12 +562,12 @@ machine render_rule_section(
         1u8 -> 0u64,
         _ -> count
     };
-    let details: bool = view_kind == VIEW_DETAILS;
+    let details: bool8 = view_kind == VIEW_DETAILS;
     match shown <= findings.length - start {
         true -> render_findings_slice_loop(buf, st, pool, findings, pfields, porders, sfields, start, 0u64, shown, details),
         false -> {}
     };
-    let omitted: bool = shown < count && view_kind == VIEW_BRIEF;
+    let omitted: bool8 = shown < count && view_kind == VIEW_BRIEF;
     match omitted {
         true -> {
             let rem: u64 = count - shown;
@@ -605,7 +605,7 @@ machine render_rule_section(
 }
 
 public data RenderOutcome [copy] {
-    ok: bool;
+    ok: bool8;
     bytes_written: u64;
 }
 
@@ -657,7 +657,7 @@ public machine render_report(
             };
             out_byte(out_buf, @mutable st, 10u8);
             mutable start: u64 = 0u64;
-            mutable omitted: bool = false;
+            mutable omitted: bool8 = false;
             match report.config.padding && total <= findings.length && total <= 1048576u64 && start <= total {
                 true -> {
                     let r1: RuleSectionResult = render_rule_section(

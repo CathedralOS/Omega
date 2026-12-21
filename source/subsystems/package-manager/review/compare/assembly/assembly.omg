@@ -54,7 +54,7 @@ public machine assembly_assemble_package_changes_into(
     old_count: u64,
     new_pkgs: @[|pca|::PackageSnapshotRow],
     new_count: u64,
-    has_accepted_lock: bool,
+    has_accepted_lock: bool8,
     out: @mutable [|pca|::PackageChangeSummary]
 ) -> u64 {
     |pca|::assemble_package_changes_into(old_pkgs, old_count, new_pkgs, new_count, has_accepted_lock, out)
@@ -65,8 +65,8 @@ public machine assembly_assemble_package_changes_with_subject_fast_path_into(
     old_count: u64,
     new_pkgs: @[|pca|::PackageSnapshotRow],
     new_count: u64,
-    has_accepted_lock: bool,
-    same_source_subject: bool,
+    has_accepted_lock: bool8,
+    same_source_subject: bool8,
     out: @mutable [|pca|::PackageChangeSummary]
 ) -> u64 {
     |pca|::assemble_package_changes_with_subject_fast_path_into(old_pkgs, old_count, new_pkgs, new_count, has_accepted_lock, same_source_subject, out)

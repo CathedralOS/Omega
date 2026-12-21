@@ -85,7 +85,7 @@ public const CONFORMANCE_METHOD_SYMBOL_TAG: u32 = 2147483648u32;
 
 public data ProviderBindingEntry [copy] {
     requirement_symbol_id: u32;
-    has_specialization: bool;
+    has_specialization: bool8;
     specialization: u32;
     provider_symbol_id: u32;
     kind: u8;
@@ -93,12 +93,12 @@ public data ProviderBindingEntry [copy] {
 }
 
 public data DecodedSpecArg [copy] {
-    found: bool;
+    found: bool8;
     value: u32;
 }
 
 public data DecodedConformanceMethodSymbol [copy] {
-    found: bool;
+    found: bool8;
     conformance_symbol_id: u32;
     member_index: u32;
 }
@@ -109,7 +109,7 @@ public data ConstValue [copy] {
     case_symbol: u32;
     u64_val: u64;
     i64_val: i64;
-    bool_val: bool;
+    bool_val: bool8;
     // Aggregate literals and deferred calls retain their expression and syntax page.
     source_expression: u32;
     source_module: u32;
@@ -146,7 +146,7 @@ public data SpecializationTable {
     template_sym: [u32; MAX_SPECS];
     provider: [u32; MAX_SPECS];
     decl_index: [u32; MAX_SPECS];
-    is_nested: [bool; MAX_SPECS];
+    is_nested: [bool8; MAX_SPECS];
     arg_start: [u32; MAX_SPECS];
     arg_count: [u32; MAX_SPECS];
     // Named operands are declaration symbols or closed callback references
@@ -154,7 +154,7 @@ public data SpecializationTable {
     // and the canonical ID in the batch's type pool.
     type_args: [u32; MAX_SPEC_ARGS];
     structured_types: [u32; MAX_SPEC_ARGS];
-    has_const_value: [bool; MAX_SPEC_ARGS];
+    has_const_value: [bool8; MAX_SPEC_ARGS];
     const_values: [u64; MAX_SPEC_ARGS];
     type_args_count: u32;
     // Epoch-stamped open-addressed indices: upper 16 bits hold index_epoch,
@@ -233,9 +233,9 @@ public data CallTarget [copy] {
     case BoundaryContract(symbol: u32, signature: u32, first: u32, count: u32);
     case Selection(request: u32);
     // One-based position of the checked operand in TypedSyntaxSideTable.static_types.
-    case Layout(type_argument: u32, alignment: bool);
+    case Layout(type_argument: u32, alignment: bool8);
     // The sole runtime argument selects the observed storage.
-    case StorageLocation(address_query: bool);
+    case StorageLocation(address_query: bool8);
 }
 
 public data PreparedCall [copy] {
@@ -338,7 +338,7 @@ public data PreparedSyntaxSideTable {
     sym_flags: [u8; MAX_PREPARED_SYMS];
     spec_hashes: [u64; MAX_SPECS];
     metrics: PreparedMetrics;
-    initialized: bool;
+    initialized: bool8;
 }
 
 public machine const_none(
@@ -380,7 +380,7 @@ public machine const_int(
 }
 
 public machine const_bool(
-    value: bool
+    value: bool8
 ) -> ConstValue {
     ConstValue {
         kind: CONST_BOOL,
@@ -417,7 +417,7 @@ public machine const_aggregate(
 
 public machine is_ok(
     prepared: @PreparedSyntaxSideTable
-) -> bool {
+) -> bool8 {
     prepared.refusal.kind == PREP_REFUSAL_NONE
 }
 
@@ -509,7 +509,7 @@ machine app_spec_bucket(
 
 machine spec_index_fresh(
     specs: @SpecializationTable
-) -> bool {
+) -> bool8 {
     specs.index_epoch != 0u16 && specs.indexed_count == specs.count
 }
 
@@ -563,7 +563,7 @@ machine insert_spec_bucket(
             true -> {},
             false -> {
                 let word: u32 = buckets[bucket];
-                let occupied: bool = (word >> 16u32) == (epoch as u32) && (word & 65535u32) != 0u32;
+                let occupied: bool8 = (word >> 16u32) == (epoch as u32) && (word & 65535u32) != 0u32;
                 transition occupied {
                     false -> {
                         buckets[bucket] = ((epoch as u32) << 16u32) | (spec_id & 65535u32);
@@ -622,7 +622,7 @@ machine index_registered_spec(
     spec_id: u32,
     template_sym: u32,
     key_hash: u64,
-    is_mono: bool
+    is_mono: bool8
 ) {
     transition {
         prepared.specs.index_epoch == 0u16 && slot == 0u64 -> {
@@ -644,7 +644,7 @@ machine index_registered_spec(
         spec_id: u32,
         template_sym: u32,
         key_hash: u64,
-        is_mono: bool
+        is_mono: bool8
     ) {
         transition is_mono {
             true -> {
@@ -662,7 +662,7 @@ machine index_registered_spec(
 public machine needs_call(
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     symbol: u32
-) -> bool {
+) -> bool8 {
     let id: u64 = symbol as u64;
     |symbols|::uses_body_demand(resolved) && id > 0 && id <= MAX_PREPARED_SYMS && resolved.call_demanded[id - 1]
 }
@@ -671,7 +671,7 @@ public machine body_prepared(
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     prepared: @PreparedSyntaxSideTable,
     symbol: u32
-) -> bool {
+) -> bool8 {
     let id: u64 = symbol as u64;
     !needs_call(resolved, symbol) || (id > 0 && id <= prepared.bodies.length && prepared.bodies[id - 1] in BodyDemand::Prepared)
 }
@@ -738,7 +738,7 @@ public machine register_monomorphic_spec(
     prepared: @mutable PreparedSyntaxSideTable,
     template_sym: u32,
     decl_index: u32,
-    is_nested: bool
+    is_nested: bool8
 ) -> u32 {
     let existing: u32 = find_monomorphic_spec(@prepared.specs, template_sym);
     transition existing != SPEC_NONE {
@@ -779,9 +779,9 @@ machine structure_at(
 }
 
 machine has_const_at(
-    has_const: @[bool],
+    has_const: @[bool8],
     index: u64
-) -> bool {
+) -> bool8 {
     transition index < has_const.length {
         true -> has_const[index],
         false -> false
@@ -803,18 +803,18 @@ machine spec_type_args_match(
     arg_start: u64,
     query_args: @[u32],
     structures: @[u32],
-    has_const: @[bool],
+    has_const: @[bool8],
     const_vals: @[u64],
     offset: u64
-) -> bool
+) -> bool8
     requires arg_start <= MAX_SPEC_ARGS && query_args.length <= MAX_SPEC_ARGS - arg_start && offset <= query_args.length
     terminates by query_args.length - offset {
     transition offset < query_args.length {
         false -> true,
         true -> {
-            let hc: bool = has_const_at(has_const, offset);
+            let hc: bool8 = has_const_at(has_const, offset);
             let cv: u64 = const_val_at(const_vals, offset);
-            let slot_ok: bool = stored.type_args[arg_start + offset] == query_args[offset] && stored.structured_types[arg_start + offset] == structure_at(
+            let slot_ok: bool8 = stored.type_args[arg_start + offset] == query_args[offset] && stored.structured_types[arg_start + offset] == structure_at(
                 structures,
                 offset
             ) && stored.has_const_value[arg_start + offset] == hc && (!hc || stored.const_values[arg_start + offset] == cv);
@@ -831,7 +831,7 @@ machine copy_spec_type_args(
     arg_start: u64,
     query_args: @[u32],
     structures: @[u32],
-    has_const: @[bool],
+    has_const: @[bool8],
     const_vals: @[u64],
     offset: u64
 )
@@ -856,7 +856,7 @@ public machine find_parameterized_spec(
     key_hash: u64,
     type_args: @[u32]
 ) -> u32 {
-    let empty_bools: [bool; 0] = [];
+    let empty_bools: [bool8; 0] = [];
     let empty_u64s: [u64; 0] = [];
     find_application(specs, spec_hashes, MachineTemplate { symbol: template_sym,.. }, key_hash, type_args, @type_args[..0], @empty_bools[..], @empty_u64s[..])
 }
@@ -868,7 +868,7 @@ machine find_application(
     key_hash: u64,
     type_args: @[u32],
     structures: @[u32],
-    has_const: @[bool],
+    has_const: @[bool8],
     const_vals: @[u64]
 ) -> u32 {
     let limit: u64 = specs.count as u64;
@@ -914,14 +914,14 @@ machine find_application(
         key_hash: u64,
         type_args: @[u32],
         structures: @[u32],
-        has_const: @[bool],
+        has_const: @[bool8],
         const_vals: @[u64],
         slot: u64,
         limit: u64
-    ) -> bool
+    ) -> bool8
         requires slot < limit && limit <= MAX_SPECS && limit <= spec_hashes.length {
-        let hash_matches: bool = spec_hashes[slot] == key_hash;
-        let header_matches: bool = hash_matches && specs.template_sym[slot] == template.symbol && specs.provider[slot] == template.provider && (specs.arg_count[slot] as u64) == type_args.length;
+        let hash_matches: bool8 = spec_hashes[slot] == key_hash;
+        let header_matches: bool8 = hash_matches && specs.template_sym[slot] == template.symbol && specs.provider[slot] == template.provider && (specs.arg_count[slot] as u64) == type_args.length;
         match header_matches {
             false -> false,
             true -> {
@@ -942,7 +942,7 @@ machine find_application(
         key_hash: u64,
         type_args: @[u32],
         structures: @[u32],
-        has_const: @[bool],
+        has_const: @[bool8],
         const_vals: @[u64],
         limit: u64,
         bucket: u64,
@@ -962,7 +962,7 @@ machine find_application(
                     true -> SPEC_NONE,
                     false -> {
                         let slot: u64 = (entry as u64) - 1u64;
-                        let matched: bool = match slot < limit {
+                        let matched: bool8 = match slot < limit {
                             true -> slot_matches(specs, spec_hashes, template, key_hash, type_args, structures, has_const, const_vals, slot, limit),
                             false -> false
                         };
@@ -997,7 +997,7 @@ machine find_application(
         key_hash: u64,
         type_args: @[u32],
         structures: @[u32],
-        has_const: @[bool],
+        has_const: @[bool8],
         const_vals: @[u64],
         slot: u64,
         limit: u64
@@ -1020,7 +1020,7 @@ public machine register_parameterized_spec(
     prepared: @mutable PreparedSyntaxSideTable,
     template_sym: u32,
     decl_index: u32,
-    is_nested: bool,
+    is_nested: bool8,
     key_hash: u64,
     type_args: @[u32]
 ) -> u32 {
@@ -1031,12 +1031,12 @@ public machine register_application(
     prepared: @mutable PreparedSyntaxSideTable,
     template_sym: u32,
     decl_index: u32,
-    is_nested: bool,
+    is_nested: bool8,
     key_hash: u64,
     type_args: @[u32],
     structures: @[u32]
 ) -> u32 {
-    let empty_bools: [bool; 0] = [];
+    let empty_bools: [bool8; 0] = [];
     let empty_u64s: [u64; 0] = [];
     register_application_with_consts(prepared, template_sym, decl_index, is_nested, key_hash, type_args, structures, @empty_bools[..], @empty_u64s[..])
 }
@@ -1045,11 +1045,11 @@ public machine register_application_with_consts(
     prepared: @mutable PreparedSyntaxSideTable,
     template_sym: u32,
     decl_index: u32,
-    is_nested: bool,
+    is_nested: bool8,
     key_hash: u64,
     type_args: @[u32],
     structures: @[u32],
-    has_const: @[bool],
+    has_const: @[bool8],
     const_vals: @[u64]
 ) -> u32 {
     register_specialization(
@@ -1069,11 +1069,11 @@ public machine register_specialization(
     prepared: @mutable PreparedSyntaxSideTable,
     template: MachineTemplate,
     decl_index: u32,
-    is_nested: bool,
+    is_nested: bool8,
     key_hash: u64,
     type_args: @[u32],
     structures: @[u32],
-    has_const: @[bool],
+    has_const: @[bool8],
     const_vals: @[u64]
 ) -> u32 {
     let template_sym: u32 = template.symbol;
@@ -1237,7 +1237,7 @@ public machine has_sym_flag_bits(
     prepared: @PreparedSyntaxSideTable,
     sym_id: u32,
     flag_bits: u8
-) -> bool {
+) -> bool8 {
     (get_sym_flags(prepared, sym_id) & flag_bits) == flag_bits
 }
 
@@ -1419,7 +1419,7 @@ public machine set_spec_hash(
             let slot: u64 = (spec_id - 1u32) as u64;
             transition slot < MAX_SPECS {
                 true -> {
-                    let changed: bool = prepared.spec_hashes[slot] != key_hash;
+                    let changed: bool8 = prepared.spec_hashes[slot] != key_hash;
                     prepared.spec_hashes[slot] = key_hash;
                     match changed && prepared.specs.arg_count[slot] > 0u32 && spec_index_fresh(@prepared.specs) {
                         true -> rebuild_spec_index(prepared),
@@ -1497,7 +1497,7 @@ machine closed_call_bucket(
 
 machine closed_call_index_fresh(
     prepared: @PreparedSyntaxSideTable
-) -> bool {
+) -> bool8 {
     prepared.closed_call_epoch != 0u16 && prepared.closed_call_indexed_count == prepared.closed_count
 }
 
@@ -1549,7 +1549,7 @@ machine insert_closed_call_bucket(
             true -> {},
             false -> {
                 let word: u32 = buckets[bucket];
-                let occupied: bool = (word >> 16u32) == (epoch as u32) && (word & 65535u32) != 0u32;
+                let occupied: bool8 = (word >> 16u32) == (epoch as u32) && (word & 65535u32) != 0u32;
                 transition occupied {
                     false -> {
                         buckets[bucket] = ((epoch as u32) << 16u32) | (entry_id & 65535u32);
@@ -1622,7 +1622,7 @@ public machine append_closed_call(
     caller_spec: u32,
     site: u32,
     target: CallTarget
-) -> bool {
+) -> bool8 {
     let slot: u64 = prepared.closed_count as u64;
     transition slot < MAX_PREPARED_EXPRS {
         false -> false,
@@ -1813,7 +1813,7 @@ public machine rebuild_open_call_index(
 
 public machine open_call_index_ready(
     prepared: @PreparedSyntaxSideTable
-) -> bool {
+) -> bool8 {
     prepared.open_call_epoch != 0u16 && prepared.open_call_indexed_count == prepared.open_count
 }
 
@@ -1822,7 +1822,7 @@ public machine append_open_call(
     caller: u32,
     site: u32,
     target: OpenTarget
-) -> bool {
+) -> bool8 {
     let slot: u64 = prepared.open_count as u64;
     transition slot < MAX_SPEC_ARGS {
         false -> false,

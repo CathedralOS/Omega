@@ -4,26 +4,26 @@ use {lowered_program_names}/lowered_program_ir.omg as lowered_ir;
 
 machine is_fixed_integer_scalar(
     scalar_type: |scalar_body|::ScalarType
-) -> bool {
+) -> bool8 {
     let integer_tag: u8 = |scalar_body|::unsigned_type(64u16).tag;
     scalar_type.tag == integer_tag && scalar_type.width > 0u16 && scalar_type.width <= 64u16
 }
 
 machine is_unit_scalar(
     scalar_type: |scalar_body|::ScalarType
-) -> bool {
+) -> bool8 {
     |scalar_body|::same_type(scalar_type, |scalar_body|::unit_result_type())
 }
 
 machine is_ieee_float_scalar(
     scalar_type: |scalar_body|::ScalarType
-) -> bool {
+) -> bool8 {
     scalar_type.tag == 3u8 && (scalar_type.width == 32u16 || scalar_type.width == 64u16)
 }
 
 machine is_local_integer(
     scalar_type: |scalar_body|::ScalarType
-) -> bool {
+) -> bool8 {
     is_fixed_integer_scalar(scalar_type) || (scalar_type.tag == |scalar_body|::unsigned_type(128u16).tag && scalar_type.width == 128u16)
 }
 

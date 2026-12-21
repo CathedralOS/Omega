@@ -17,16 +17,16 @@ public machine build_declaration_canonical_tag(
 
 public machine prepare_build_prelude(
     roots: @[|build_library|::SourceRootSummary],
-    has_build_source_id: bool,
+    has_build_source_id: bool8,
     build_source_id: u64
 ) -> |build_library|::BuildPreludeDecision {
     |build_library|::prepare_build_prelude(roots, has_build_source_id, build_source_id)
 }
 
 public machine toolchain_recover_development_root(
-    has_recorded: bool,
-    recorded_has_core_dir: bool,
-    ancestors_have_core_dir: @[bool]
+    has_recorded: bool8,
+    recorded_has_core_dir: bool8,
+    ancestors_have_core_dir: @[bool8]
 ) -> |toolchain_library|::DevRootRecovery {
     |toolchain_library|::toolchain_recover_development_root(has_recorded, recorded_has_core_dir, ancestors_have_core_dir)
 }

@@ -8,21 +8,21 @@
 
 public data SelectionEntry [copy] {
     symbol: u64;
-    demanded_toolchain: bool;
-    is_boundary_trait: bool;
-    is_trait_or_conformance: bool;
-    is_native_provider: bool;
-    is_machine: bool;
-    is_data: bool;
-    data_names_only: bool;
-    is_boundary_requirement: bool;
-    req_has_type_params: bool;
+    demanded_toolchain: bool8;
+    is_boundary_trait: bool8;
+    is_trait_or_conformance: bool8;
+    is_native_provider: bool8;
+    is_machine: bool8;
+    is_data: bool8;
+    data_names_only: bool8;
+    is_boundary_requirement: bool8;
+    req_has_type_params: bool8;
 }
 
 public data ClosedRequirementApp [copy] {
     template_symbol: u64;
     app_symbol: u64;
-    demanded_toolchain: bool;
+    demanded_toolchain: bool8;
 }
 
 public data SelectionState [copy] {
@@ -109,7 +109,7 @@ machine applied_boundaries_loop(
     state: @mutable SelectionState,
     requirement: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= 8u64
     terminates by 8u64 - idx {
     let count: u64 = state.closed_app_count;

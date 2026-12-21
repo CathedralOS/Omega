@@ -36,7 +36,7 @@ public data CompCoordinates [copy] {
     package_id: u64;
     purpose: u64;
     target_id: u64;
-    has_exec_profile: bool;
+    has_exec_profile: bool8;
     exec_profile_id: u64;
 }
 
@@ -52,7 +52,7 @@ public data SemanticBindingRow [copy] {
     role_tag: u64;
     owner_hi: u64;
     owner_lo: u64;
-    has_plan: bool;
+    has_plan: bool8;
     perm_offset: u64;
     perm_count: u64;
 }
@@ -136,7 +136,7 @@ machine comp_budget_entries(
 
 machine is_lower_hex_byte(
     b: u8
-) -> bool {
+) -> bool8 {
     (b >= 48u8 && b <= 57u8) || (b >= 97u8 && b <= 102u8)
 }
 
@@ -163,7 +163,7 @@ machine lower_hex_nibble(
 machine check_lower_hex_slice_loop(
     hex_buf: @[u8],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= hex_buf.length
     terminates by hex_buf.length - idx {
     transition (idx < hex_buf.length) {
@@ -182,7 +182,7 @@ machine decode_hex_pairs_slice_loop(
     out_buf: @mutable [u8],
     pair_idx: u64,
     pair_count: u64
-) -> bool
+) -> bool8
     requires pair_count <= out_buf.length && pair_count <= 4611686018427387903u64 && pair_idx <= pair_count
     terminates by pair_count - pair_idx {
     transition (pair_idx < pair_count) {
@@ -262,14 +262,14 @@ public machine decode_lower_hex_bytes(
 machine coords_equal(
     a: CompCoordinates,
     b: CompCoordinates
-) -> bool {
+) -> bool8 {
     a.package_id == b.package_id && a.purpose == b.purpose && a.target_id == b.target_id && a.has_exec_profile == b.has_exec_profile && (!a.has_exec_profile
         || a.exec_profile_id == b.exec_profile_id)
 }
 
 machine validate_perm_classes(
     p: PermissionRow
-) -> bool {
+) -> bool8 {
     let cc: u64 = p.class_count;
     transition (cc == 0u64) {
         true -> true,
@@ -305,7 +305,7 @@ machine check_permissions_slice_loop(
         true -> {
             let slot: u64 = offset + idx;
             let cur: PermissionRow = perms[slot];
-            let ord_ok: bool = match (idx > 0u64) {
+            let ord_ok: bool8 = match (idx > 0u64) {
                 true -> perms[slot - 1u64].requirement_id < cur.requirement_id,
                 false -> true
             };
@@ -412,9 +412,9 @@ public machine validate_compilation_record_in_slice(
     bindings: @[SemanticBindingRow],
     binding_count: u64,
     perms: @[PermissionRow],
-    has_native_row: bool,
+    has_native_row: bool8,
     native_hex: @[u8],
-    native_decoded_nonempty: bool,
+    native_decoded_nonempty: bool8,
     native_out: @mutable [u8],
     budget: @mutable CompBudget
 ) -> CompReadOutcome {
@@ -536,10 +536,10 @@ public machine validate_compilation_record(
     bindings: @[SemanticBindingRow; 16],
     binding_count: u64,
     perms: @[PermissionRow; 16],
-    has_native_row: bool,
+    has_native_row: bool8,
     native_hex: @[u8; 64],
     native_hex_len: u64,
-    native_decoded_nonempty: bool,
+    native_decoded_nonempty: bool8,
     native_out: @mutable [u8; 32],
     budget: @mutable CompBudget
 ) -> CompReadOutcome {
@@ -569,7 +569,7 @@ public machine measure_compilation_write(
     binding_count: u64,
     total_permissions: u64,
     total_classes: u64,
-    has_native_bindings: bool
+    has_native_bindings: bool8
 ) -> CompWriteSummary {
     transition (binding_count <= 1000u64 && total_permissions <= 1000u64 && total_classes <= 5000u64) {
         true -> {
@@ -592,20 +592,20 @@ public machine measure_compilation_write(
 
 public machine is_valid_role_tag(
     role_tag: u64
-) -> bool {
+) -> bool8 {
     |cw|::is_valid_role_tag(role_tag)
 }
 
 public machine digest_is_nonzero(
     digest: @[u8; 32]
-) -> bool {
+) -> bool8 {
     |cw|::digest_is_nonzero(digest)
 }
 
 public machine digests_equal(
     left: @[u8; 32],
     right: @[u8; 32]
-) -> bool {
+) -> bool8 {
     |cw|::digests_equal(left, right)
 }
 

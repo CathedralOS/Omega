@@ -26,7 +26,7 @@ machine precedes(
     left: @[u8],
     right: @[u8],
     index: u64
-) -> bool
+) -> bool8
     requires index <= left.length
     terminates by left.length - index {
     transition {
@@ -51,9 +51,9 @@ machine write_list(
     encoder: @mutable |dde|::DomainDigestEncoder,
     spans: @[|commitment|::TextSpan],
     pool: @[u8],
-    sorted: bool,
+    sorted: bool8,
     index: u64
-) -> bool
+) -> bool8
     requires index <= spans.length
     terminates by spans.length - index {
     transition {
@@ -111,7 +111,7 @@ machine write_contract(
     parameters: @[|commitment|::TextSpan],
     reach_paths: @[|commitment|::TextSpan],
     encoder: @mutable |dde|::DomainDigestEncoder
-) -> bool {
+) -> bool8 {
     let owner: @[u8] = identity_text(pool, schema.service_path);
     let application: @[u8] = identity_text(pool, schema.application);
     let requirement: @[u8] = identity_text(pool, schema.callable);

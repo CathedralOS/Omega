@@ -15,7 +15,7 @@ use analysis/storage.omg as tr_storage;
 public machine target_ranges_has_duplicate_obligation(
     ids: @[u64],
     count: u64
-) -> bool
+) -> bool8
     requires count <= ids.length {
     |tr_calls|::has_duplicate_obligation_id(ids, count)
 }
@@ -79,7 +79,7 @@ public machine target_ranges_boundary_subst_get_slices(
 
 public machine target_ranges_frontier_register_claim_slices(
     claims: @mutable [u64],
-    matched: @mutable [bool],
+    matched: @mutable [bool8],
     len: u64,
     claim_id: u64
 ) -> |tr_ft|::FrontierRegisterSliceResult {
@@ -88,18 +88,18 @@ public machine target_ranges_frontier_register_claim_slices(
 
 public machine target_ranges_frontier_consume_claim_slices(
     claims: @[u64],
-    matched: @mutable [bool],
+    matched: @mutable [bool8],
     len: u64,
     claim_id: u64
-) -> bool {
+) -> bool8 {
     |tr_ft|::frontier_consume_claim_slices(claims, matched, len, claim_id)
 }
 
 public machine target_ranges_frontier_all_matched_slices(
     claims: @[u64],
-    matched: @[bool],
+    matched: @[bool8],
     len: u64
-) -> bool {
+) -> bool8 {
     |tr_ft|::frontier_all_matched_slices(claims, matched, len)
 }
 
@@ -107,15 +107,15 @@ public machine target_ranges_canonicalize_guard_op(
     op_kind: u8,
     left_id: u64,
     right_id: u64,
-    signed_cmp: bool,
-    when_true: bool
+    signed_cmp: bool8,
+    when_true: bool8
 ) -> |tr_guards|::CanonicalGuard {
     |tr_guards|::canonicalize_guard_op(op_kind, left_id, right_id, signed_cmp, when_true)
 }
 
 public machine target_ranges_classify_unsigned_goal(
     goal_kind: u8,
-    signed_val: bool,
+    signed_val: bool8,
     width_bits: u64,
     max_val: u64
 ) -> |tr_str|::RangeRequirement {
@@ -139,7 +139,7 @@ public machine target_ranges_storage_write_table_get_slices(
     entries: @[|tr_storage|::StorageWriteBucket],
     entry_count: u64,
     slots: @[u64],
-    promoted: bool,
+    promoted: bool8,
     at: |tr_storage|::StorageWritePos
 ) -> |tr_storage|::StorageWriteLookup {
     |tr_storage|::storage_write_table_get_slices(entries, entry_count, slots, promoted, at)
@@ -149,7 +149,7 @@ public machine target_ranges_storage_write_table_extend_slices(
     entries: @mutable [|tr_storage|::StorageWriteBucket],
     entry_count: u64,
     slots: @mutable [u64],
-    promoted: bool,
+    promoted: bool8,
     at: |tr_storage|::StorageWritePos,
     added_count: u64
 ) -> |tr_storage|::StorageWriteUpdateSliceResult {
@@ -161,7 +161,7 @@ public machine target_ranges_visited_read_set_insert_slices(
     entries: @mutable [|tr_storage|::VisitedReadKey],
     entry_count: u64,
     slots: @mutable [u64],
-    promoted: bool,
+    promoted: bool8,
     key: |tr_storage|::VisitedReadKey
 ) -> |tr_storage|::VisitedReadInsertSliceResult {
     |tr_storage|::visited_read_set_insert_slices(hashes, entries, entry_count, slots, promoted, key)

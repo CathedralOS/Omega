@@ -158,8 +158,8 @@ public data ProjectFilesVerdict [copy] {
 }
 
 public data SourceAuditRequestSummary [copy] {
-    ok: bool;
-    is_git: bool;
+    ok: bool8;
+    is_git: bool8;
     path_start: u64;
     path_len: u64;
 }
@@ -169,13 +169,13 @@ data TextCursor [copy] {
 }
 
 data SliceSpan [copy] {
-    found: bool;
+    found: bool8;
     start: u64;
     length: u64;
 }
 
 data ParsedLineField [copy] {
-    valid: bool;
+    valid: bool8;
     value_start: u64;
     value_length: u64;
 }
@@ -233,7 +233,7 @@ public machine default_lockfile_limits(
 
 public machine is_lockfile_valid(
     status: LockfileStatus
-) -> bool {
+) -> bool8 {
     match status {
         LockfileStatus::Valid -> true,
         _ -> false
@@ -268,7 +268,7 @@ public machine lockfile_status_message(
 machine contains_carriage_return_loop(
     text: @[u8],
     byte_index: u64
-) -> bool
+) -> bool8
     requires byte_index <= text.length
     terminates by text.length - byte_index {
     transition byte_index < text.length {
@@ -284,7 +284,7 @@ machine contains_carriage_return_loop(
 machine starts_with_bytes(
     text: @[u8],
     prefix: @[u8]
-) -> bool {
+) -> bool8 {
     match text.length >= prefix.length {
         false -> false,
         true -> |review_render|::bytes_eq(@text[0u64..prefix.length], prefix)
@@ -352,7 +352,7 @@ machine expect_exact_line(
     text: @[u8],
     cursor: @mutable TextCursor,
     expected: @[u8]
-) -> bool {
+) -> bool8 {
     let line_span: SliceSpan = read_line_span(text, cursor);
     transition line_span.found && line_span.start <= text.length && line_span.length <= text.length - line_span.start {
         false -> false,
@@ -489,7 +489,7 @@ machine target_profile_bit(
 public machine lock_accepts_target(
     summary: @LockfileInspectionSummary,
     profile_id: u64
-) -> bool {
+) -> bool8 {
     is_lockfile_valid(summary.status) && (summary.target_profile_mask & target_profile_bit(profile_id)) != 0u64
 }
 
@@ -514,7 +514,7 @@ machine mix_bytes_digest_loop(
 machine digest_bytes_nonzero(
     digest_bytes: @[u8; 32],
     byte_index: u64
-) -> bool
+) -> bool8
     requires byte_index <= DIGEST_BYTE_LENGTH
     terminates by DIGEST_BYTE_LENGTH - byte_index {
     transition byte_index < DIGEST_BYTE_LENGTH {
@@ -530,7 +530,7 @@ machine digest_bytes_nonzero(
 machine parse_digest64(
     hex_text: @[u8],
     digest_out: @mutable [u8; 32]
-) -> bool {
+) -> bool8 {
     |lock_hex|::decode_hex_digest(hex_text, @mutable digest_out[..])
 }
 
@@ -555,12 +555,12 @@ machine scan_source_section_body_loop(
     section: @[u8],
     cursor: @mutable TextCursor,
     remaining_lines: u64,
-    found_packages: bool,
+    found_packages: bool8,
     package_count: u64,
-    found_edges: bool,
+    found_edges: bool8,
     edge_count: u64,
     graph_digest: u64,
-    saw_end: bool
+    saw_end: bool8
 ) -> SourceSectionSummary
     terminates by remaining_lines {
     transition remaining_lines == 0u64 || cursor.position >= section.length {
@@ -780,7 +780,7 @@ machine parse_acceptance_rows_loop(
     section: @[u8],
     cursor: @mutable TextCursor,
     remaining_rows: u64,
-    has_previous: bool,
+    has_previous: bool8,
     previous_kind: u64,
     previous_key: [u8; 32]
 ) -> LockfileStatus
@@ -801,14 +801,14 @@ machine parse_acceptance_rows_loop(
                                 false -> LockfileStatus::InvalidFraming,
                                 true -> {
                                     mutable decoded_key: [u8; 32];
-                                    let hex_ok: bool = parse_digest64(
+                                    let hex_ok: bool8 = parse_digest64(
                                         @section[key_field.value_start..key_field.value_start + key_field.value_length],
                                         @mutable decoded_key
                                     );
                                     match !hex_ok {
                                         true -> LockfileStatus::InvalidHexDigest,
                                         false -> {
-                                            let order_ok: bool = match !has_previous {
+                                            let order_ok: bool8 = match !has_previous {
                                                 true -> true,
                                                 false ->
                                                     previous_kind < row_kind || (previous_kind == row_kind && |review_decision|::digest32_cmp(
@@ -1032,7 +1032,7 @@ machine parse_compilation_bindings_loop(
                                                                 true -> {
                                                                     let plan_slice: @[u8] = @section[plan_field.value_start..plan_field.value_start + plan_field.value_length];
                                                                     mutable plan_digest: [u8; 32];
-                                                                    let plan_ok: bool = |review_render|::bytes_eq(plan_slice, "none") || parse_digest64(
+                                                                    let plan_ok: bool8 = |review_render|::bytes_eq(plan_slice, "none") || parse_digest64(
                                                                         plan_slice,
                                                                         @mutable plan_digest
                                                                     );
@@ -1087,7 +1087,7 @@ machine parse_compilation_bindings_loop(
 machine validate_lower_hex_even_loop(
     bytes: @[u8],
     byte_index: u64
-) -> bool
+) -> bool8
     requires byte_index <= bytes.length
     terminates by bytes.length - byte_index {
     transition byte_index < bytes.length {
@@ -1145,7 +1145,7 @@ machine parse_compilation_section(
                                                             && execution_field.value_length <= section.length - execution_field.value_start {
                                                         false -> LockfileStatus::InvalidFraming,
                                                         true -> {
-                                                            let matches_context: bool = |review_render|::bytes_eq(
+                                                            let matches_context: bool8 = |review_render|::bytes_eq(
                                                                 @section[purpose_field.value_start..purpose_field.value_start + purpose_field.value_length],
                                                                 expected_purpose
                                                             ) && |review_render|::bytes_eq(
@@ -1232,7 +1232,7 @@ machine parse_decision_rows_loop(
     section: @[u8],
     cursor: @mutable TextCursor,
     remaining_decisions: u64,
-    has_previous: bool,
+    has_previous: bool8,
     previous_subject_kind: u64,
     previous_digest: [u8; 32]
 ) -> LockfileStatus
@@ -1258,7 +1258,7 @@ machine parse_decision_rows_loop(
                                     mutable subject_digest: [u8; 32];
                                     transition {
                                         |review_render|::bytes_eq(@section[row_start..first_space], "root-role") -> {
-                                            let disposition_ok: bool = |review_render|::bytes_eq(@section[remainder_start..row_end], "accept")
+                                            let disposition_ok: bool8 = |review_render|::bytes_eq(@section[remainder_start..row_end], "accept")
                                                 || |review_render|::bytes_eq(@section[remainder_start..row_end], "reject");
                                             match !disposition_ok || has_previous {
                                                 true -> LockfileStatus::InvalidFraming,
@@ -1287,15 +1287,17 @@ machine parse_decision_rows_loop(
                                                     transition disposition_start < row_end {
                                                         false -> LockfileStatus::InvalidFraming,
                                                         true -> {
-                                                            let disposition_ok: bool = |review_render|::bytes_eq(@section[disposition_start..row_end], "accept")
-                                                                || |review_render|::bytes_eq(@section[disposition_start..row_end], "reject");
+                                                            let disposition_ok: bool8 = |review_render|::bytes_eq(
+                                                                @section[disposition_start..row_end],
+                                                                "accept"
+                                                            ) || |review_render|::bytes_eq(@section[disposition_start..row_end], "reject");
                                                             match !disposition_ok {
                                                                 true -> LockfileStatus::InvalidFraming,
                                                                 false ->
                                                                     match !parse_digest64(@section[remainder_start..second_space], @mutable subject_digest) {
                                                                         true -> LockfileStatus::InvalidHexDigest,
                                                                         false -> {
-                                                                            let order_ok: bool = match !has_previous {
+                                                                            let order_ok: bool8 = match !has_previous {
                                                                                 true -> true,
                                                                                 false ->
                                                                                     previous_subject_kind < subject_kind || (previous_subject_kind == subject_kind
@@ -1361,7 +1363,7 @@ machine parse_decisions_section(
                             mutable baseline_digest: [u8; 32];
                             mutable comparison_digest: [u8; 32];
                             let baseline_slice: @[u8] = @section[baseline_field.value_start..baseline_field.value_start + baseline_field.value_length];
-                            let digests_ok: bool = parse_digest64(
+                            let digests_ok: bool8 = parse_digest64(
                                 @section[source_field.value_start..source_field.value_start + source_field.value_length],
                                 @mutable source_digest
                             ) && (|review_render|::bytes_eq(baseline_slice, "none") || parse_digest64(baseline_slice, @mutable baseline_digest))
@@ -1473,15 +1475,15 @@ machine parse_target_occurrences_loop(
                                                                         true -> LockfileStatus::InvalidFraming,
                                                                         false -> {
                                                                             let parsed_index: |lock_hex|::CanonicalU64Result = |lock_hex|::parse_canonical_u64(@text[row_start..first_space]);
-                                                                            let is_product: bool = |review_render|::bytes_eq(
+                                                                            let is_product: bool8 = |review_render|::bytes_eq(
                                                                                 @text[purpose_start..second_space],
                                                                                 "product"
                                                                             );
-                                                                            let is_build: bool = |review_render|::bytes_eq(
+                                                                            let is_build: bool8 = |review_render|::bytes_eq(
                                                                                 @text[purpose_start..second_space],
                                                                                 "build"
                                                                             );
-                                                                            let execution_ok: bool = |review_render|::bytes_eq(
+                                                                            let execution_ok: bool8 = |review_render|::bytes_eq(
                                                                                 @text[execution_start..third_space],
                                                                                 "none"
                                                                             ) || parse_target_profile_id(@text[execution_start..third_space]) != TARGET_ID_UNKNOWN;
@@ -2065,7 +2067,7 @@ public machine reconcile_and_validate_graph(
 public machine validate_source_audit_request(
     source_kind_text: @[u8],
     locator_text: @[u8],
-    has_revision: bool
+    has_revision: bool8
 ) -> |source_inspect|::ParsedSourceRequest {
     let adapter: u8 = |source_inspect|::parse_source_adapter(source_kind_text);
     |source_inspect|::parse_package_source_request(adapter, locator_text, has_revision)
@@ -2074,7 +2076,7 @@ public machine validate_source_audit_request(
 public machine check_source_audit_request(
     source_kind_text: @[u8],
     locator_text: @[u8],
-    has_revision: bool
+    has_revision: bool8
 ) -> SourceAuditRequestSummary {
     let parsed: |source_inspect|::ParsedSourceRequest = validate_source_audit_request(source_kind_text, locator_text, has_revision);
     SourceAuditRequestSummary {
@@ -2088,14 +2090,14 @@ public machine check_source_audit_request(
 public machine is_local_entry_excluded(
     logical_directory_length: u64,
     entry_name: @[u8]
-) -> bool {
+) -> bool8 {
     |local_capture|::excluded_from_capture(|local_capture|::POLICY_LOCAL_PACKAGE, logical_directory_length, entry_name)
 }
 
 public machine check_project_files_state(
-    has_pending_journal: bool,
-    has_lockfile: bool,
-    has_build_file: bool
+    has_pending_journal: bool8,
+    has_lockfile: bool8,
+    has_build_file: bool8
 ) -> ProjectFilesVerdict {
     match |publication_txn|::evaluate_read_files_state(has_pending_journal, has_lockfile, has_build_file) {
         |publication_txn|::ReadFilesStatus::Valid -> ProjectFilesVerdict::Valid,
@@ -2201,7 +2203,7 @@ public machine render_local_source_audit_report(
 public machine render_project_lock_audit_report(
     project_path: @[u8],
     summary: @LockfileInspectionSummary,
-    include_details: bool,
+    include_details: bool8,
     output_buffer: @mutable [u8]
 ) -> u64
     ensures result <= output_buffer.length {
@@ -2264,7 +2266,7 @@ public machine compare_lockfiles_v4(
 }
 
 public machine evaluate_upgrade_review_comparison(
-    has_baseline: bool,
+    has_baseline: bool8,
     accepted_target_tag: u8,
     requested_target_tag: u8,
     baseline_root_digest: [u8; 32],
@@ -2310,8 +2312,8 @@ public machine gate_lock_target_proposal(
     current_compiler: [u8; 32],
     resolution_comparison: [u8; 32],
     changes_fingerprint: [u8; 32],
-    all_required_accepted: bool,
-    custody_verified: bool
+    all_required_accepted: bool8,
+    custody_verified: bool8
 ) -> u8 {
     |upgrade_compare|::gate_lock_target_proposal(
         expected_compiler,
@@ -2347,7 +2349,7 @@ public machine validate_git_source_locator(
 
 public machine is_git_source_locator_valid(
     locator_text: @[u8]
-) -> bool {
+) -> bool8 {
     let summary: |source_policy|::GitLocatorPolicySummary = |source_policy|::validate_git_source_locator(locator_text);
     summary.status == |source_policy|::GIT_LOCATOR_OK
 }
@@ -2366,8 +2368,8 @@ public machine validate_git_revision_and_pin_policy(
     accepted_package_count: u64,
     requested_updates: @[u64; 16],
     requested_update_count: u64,
-    has_pins: bool,
-    offline: bool,
+    has_pins: bool8,
+    offline: bool8,
     pin_policy_acquisition: u64,
     update_lineages: @[u64; 16],
     update_lineage_count: u64,
@@ -2376,7 +2378,7 @@ public machine validate_git_revision_and_pin_policy(
     request_lineage: u64,
     request_locator: u64,
     request_revision: u64,
-    request_is_full_hex_commit: bool,
+    request_is_full_hex_commit: bool8,
     request_hex_commit_id: u64
 ) -> |source_policy|::GitRevisionAndPinSummary {
     |source_policy|::validate_git_revision_and_pin_policy(
@@ -2403,14 +2405,14 @@ public machine validate_git_revision_and_pin_policy(
 
 public machine is_valid_snapshot_entry_name(
     entry_name: @[u8]
-) -> bool {
+) -> bool8 {
     |source_policy|::is_snapshot_entry_name(entry_name)
 }
 
 public machine validate_capture_and_workspace_member_paths(
     path_pool: @[u8],
     capture_spans: @[|acq_selection|::PathSpan],
-    has_requester_member: bool,
+    has_requester_member: bool8,
     requester_member: @[u8],
     member_location: @[u8]
 ) -> |source_policy|::CapturePathsValidationSummary {
@@ -2418,9 +2420,9 @@ public machine validate_capture_and_workspace_member_paths(
 }
 
 public machine verify_locked_source_and_acceptance(
-    context_matches: bool,
-    root_matches: bool,
-    dependencies_match: bool,
+    context_matches: bool8,
+    root_matches: bool8,
+    dependencies_match: bool8,
     current_packages: @[|workspace_acceptance|::PackageEntry; 4],
     current_package_count: u64,
     accepted_packages: @[|workspace_acceptance|::PackageEntry; 4],
@@ -2476,8 +2478,8 @@ public machine validate_git_revision_and_pin_policy_slice(
     accepted_package_count: u64,
     requested_updates: @[u64],
     requested_update_count: u64,
-    has_pins: bool,
-    offline: bool,
+    has_pins: bool8,
+    offline: bool8,
     pin_policy_acquisition: u64,
     update_lineages: @[u64],
     update_lineage_count: u64,
@@ -2486,7 +2488,7 @@ public machine validate_git_revision_and_pin_policy_slice(
     request_lineage: u64,
     request_locator: u64,
     request_revision: u64,
-    request_is_full_hex_commit: bool,
+    request_is_full_hex_commit: bool8,
     request_hex_commit_id: u64
 ) -> |source_policy|::GitRevisionAndPinSummary {
     |source_policy|::validate_git_revision_and_pin_policy_slice(
@@ -2514,7 +2516,7 @@ public machine validate_git_revision_and_pin_policy_slice(
 public machine validate_capture_and_workspace_member_paths_slice(
     path_pool: @[u8],
     capture_spans: @[|acq_selection|::PathSpan],
-    has_requester_member: bool,
+    has_requester_member: bool8,
     requester_member: @[u8],
     member_location: @[u8],
     entries_scratch: @mutable [|acq_selection|::CaptureEntry],
@@ -2532,9 +2534,9 @@ public machine validate_capture_and_workspace_member_paths_slice(
 }
 
 public machine verify_locked_source_and_acceptance_slice(
-    context_matches: bool,
-    root_matches: bool,
-    dependencies_match: bool,
+    context_matches: bool8,
+    root_matches: bool8,
+    dependencies_match: bool8,
     current_packages: @[|workspace_acceptance|::PackageEntry],
     current_package_count: u64,
     accepted_packages: @[|workspace_acceptance|::PackageEntry],
@@ -2594,19 +2596,19 @@ public machine evaluate_cache_custody_policy(
 }
 
 public machine evaluate_host_and_build_audit_policy(
-    host_lock_is_absolute: bool,
+    host_lock_is_absolute: bool8,
     host_lock_expected_hex: @[u8],
     host_lock_byte_count: u64,
     host_lock_maximum_bytes: u64,
     host_lock_actual_digest: @[u8; 32],
-    host_lock_valid_utf8: bool,
-    has_target_profile: bool,
+    host_lock_valid_utf8: bool8,
+    has_target_profile: bool8,
     root_role: u8,
     root_package: u64,
     occurrences: @[|host_packages|::ReviewedOccurrenceRow],
     semantic_grants: @[|host_packages|::SemanticGrantRow],
     build_sections: @[|build_grants|::SectionOriginMatch],
-    phase_admitted: bool,
+    phase_admitted: bool8,
     required_build_grant_bit: u64,
     build_review_document: @[u8],
     build_decision_line: @[u8],
@@ -2634,8 +2636,8 @@ public machine evaluate_host_and_build_audit_policy(
 }
 
 public machine is_locked_project_inspection_mode(
-    state_directory_exists: bool
-) -> bool {
+    state_directory_exists: bool8
+) -> bool8 {
     match |publication_lifecycle|::select_project_inspection_mode(state_directory_exists) {
         |publication_txn|::ProjectInspectionMode::Locked -> true,
         |publication_txn|::ProjectInspectionMode::ReadOnly -> false
@@ -2646,7 +2648,7 @@ public machine is_pending_publication_journal_valid(
     journal_bytes: @[u8],
     maximum_file_bytes: u64,
     maximum_journal_bytes: u64
-) -> bool {
+) -> bool8 {
     let verified: |publication_lifecycle|::PublicationJournalVerificationSummary = |publication_lifecycle|::verify_publication_journal_bytes(
         journal_bytes,
         maximum_file_bytes,
@@ -2658,21 +2660,21 @@ public machine is_pending_publication_journal_valid(
 public machine plan_publication_transaction(
     targets: @[u64],
     source_target: u64,
-    has_refresh_selection: bool,
+    has_refresh_selection: bool8,
     requested_update_keys: @[u64],
-    has_accepted_graph: bool,
+    has_accepted_graph: bool8,
     accepted_package_keys: @[u64],
     review_rows: @[|txn_state|::TargetReviewRow; 8],
     review_row_count: u64,
-    is_resume: bool,
+    is_resume: bool8,
     review_byte_limit: u64,
     old_source_input: |txn_state|::OldSourceRecoveryInput,
-    state_directory_exists: bool,
-    has_pending_journal: bool,
-    build_matches_before: bool,
-    lock_matches_before: bool,
-    proposal_present: bool,
-    proposal_digest_matches: bool
+    state_directory_exists: bool8,
+    has_pending_journal: bool8,
+    build_matches_before: bool8,
+    lock_matches_before: bool8,
+    proposal_present: bool8,
+    proposal_digest_matches: bool8
 ) -> |publication_lifecycle|::PublicationPlanSummary {
     |publication_lifecycle|::plan_publication_transaction(
         targets,
@@ -2700,7 +2702,7 @@ public machine encode_publication_commit_journal(
     proposal_digest_hex: @[u8],
     before_build: @[u8],
     after_build: @[u8],
-    has_before_lock: bool,
+    has_before_lock: bool8,
     before_lock: @[u8],
     after_lock: @[u8],
     maximum_file_bytes: u64,
@@ -2730,14 +2732,14 @@ public machine verify_publication_journal_bytes(
 }
 
 public machine verify_publication_apply_and_replace(
-    proposal_present: bool,
-    build_present: bool,
+    proposal_present: bool8,
+    build_present: bool8,
     build_match: |publication_txn|::FileContentMatch,
-    lock_present: bool,
+    lock_present: bool8,
     lock_match: |publication_txn|::FileContentMatch,
     current_step: |publication_txn|::PublicationStep,
-    same_directory: bool,
-    state_directory_appeared: bool
+    same_directory: bool8,
+    state_directory_appeared: bool8
 ) -> |publication_lifecycle|::PublicationApplySummary {
     |publication_lifecycle|::verify_publication_apply_and_replace(
         proposal_present,

@@ -22,8 +22,8 @@ public machine package_command_exit_status(
 }
 
 public machine package_audit_exit_status(
-    complete: bool,
-    requires_decision: bool
+    complete: bool8,
+    requires_decision: bool8
 ) -> i32 {
     match !complete {
         true -> 1i32,
@@ -36,10 +36,10 @@ public machine package_audit_exit_status(
 }
 
 public machine should_continue_accept_all(
-    accept_all: bool,
+    accept_all: bool8,
     status: PackageCommandStatusKind,
     completed_rounds: u64
-) -> bool {
+) -> bool8 {
     match accept_all && completed_rounds < ACCEPT_ALL_MAX_ROUNDS {
         false -> false,
         true ->
@@ -60,7 +60,7 @@ public machine rewrite_compiler_failure_exit(
 }
 
 public machine rewrite_outcome_exit(
-    check_mode: bool,
+    check_mode: bool8,
     planned_file_count: u64
 ) -> i32 {
     match planned_file_count == 0u64 {
@@ -74,7 +74,7 @@ public machine rewrite_outcome_exit(
 }
 
 public machine inspection_artifact_error_exit(
-    is_diagnostics_error: bool,
+    is_diagnostics_error: bool8,
     compiler_halt_code: i32
 ) -> i32 {
     match is_diagnostics_error {

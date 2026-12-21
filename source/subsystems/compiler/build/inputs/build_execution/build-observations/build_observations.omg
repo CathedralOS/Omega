@@ -49,7 +49,7 @@ public machine compute_build_observation_identity(
 }
 
 public machine snapshot_capture_for_activation(
-    dependency_activation: bool
+    dependency_activation: bool8
 ) -> u8 {
     |restricted_requests|::snapshot_capture_for_activation(dependency_activation)
 }

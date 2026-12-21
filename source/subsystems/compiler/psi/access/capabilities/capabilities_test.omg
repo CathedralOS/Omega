@@ -16,7 +16,7 @@ public machine run_psi_access_capabilities_test<const Test: PsiAccessCapabilitie
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap
     reaches none {
@@ -43,7 +43,7 @@ machine access_mode_at(
 machine expected_covers(
     available_index: u64,
     requested_index: u64
-) -> bool
+) -> bool8
     requires available_index < 4u64
     requires requested_index < 4u64 {
     match available_index {
@@ -57,7 +57,7 @@ machine expected_covers(
 machine expected_admits(
     available_index: u64,
     requested_index: u64
-) -> bool
+) -> bool8
     requires available_index < 4u64
     requires requested_index < 4u64 {
     match available_index {
@@ -71,7 +71,7 @@ machine expected_admits(
 machine expected_admits_referent(
     available_index: u64,
     requested_index: u64
-) -> bool
+) -> bool8
     requires available_index < 4u64
     requires requested_index < 4u64 {
     match available_index {
@@ -85,7 +85,7 @@ machine expected_admits_referent(
 machine check_matrix_inner(
     available_index: u64,
     requested_index: u64
-) -> bool
+) -> bool8
     requires available_index < 4u64
     requires requested_index <= 4u64
     terminates by 4u64 - requested_index {
@@ -96,12 +96,12 @@ machine check_matrix_inner(
             let requested: |caps|::StructuralAccess = access_mode_at(requested_index);
             let available_tag: u8 = (available_index + 1) as u8;
             let requested_tag: u8 = (requested_index + 1) as u8;
-            let covers: bool = |caps|::structural_access_covers(available, requested) == expected_covers(available_index, requested_index);
-            let loan: bool = expected_admits(available_index, requested_index);
-            let referent: bool = expected_admits_referent(available_index, requested_index);
-            let typed: bool = |caps|::access_admits(requested, available) == loan && |caps|::access_admits_referent(requested, available) == referent;
-            let packed_loan: bool = |caps|::access_tag_admits(requested_tag, available_tag) == loan;
-            let packed_referent: bool = |caps|::access_tag_admits_referent(requested_tag, available_tag) == referent;
+            let covers: bool8 = |caps|::structural_access_covers(available, requested) == expected_covers(available_index, requested_index);
+            let loan: bool8 = expected_admits(available_index, requested_index);
+            let referent: bool8 = expected_admits_referent(available_index, requested_index);
+            let typed: bool8 = |caps|::access_admits(requested, available) == loan && |caps|::access_admits_referent(requested, available) == referent;
+            let packed_loan: bool8 = |caps|::access_tag_admits(requested_tag, available_tag) == loan;
+            let packed_referent: bool8 = |caps|::access_tag_admits_referent(requested_tag, available_tag) == referent;
             transition covers && typed && packed_loan && packed_referent {
                 false -> false,
                 true -> check_matrix_inner(available_index, requested_index + 1u64)
@@ -112,7 +112,7 @@ machine check_matrix_inner(
 
 machine check_matrix_outer(
     available_index: u64
-) -> bool
+) -> bool8
     requires available_index <= 4u64
     terminates by 4u64 - available_index {
     transition available_index == 4u64 {
@@ -129,8 +129,8 @@ machine check_matrix_outer(
 public machine access_matrix_and_predicates_test()
     satisfies PsiAccessCapabilitiesTests::run
     crashes? Trap {
-    let matrix_ok: bool = check_matrix_outer(0u64);
-    let pred_ok: bool = !|caps|::is_reading_borrow(|caps|::StructuralAccess::Owned) && |caps|::is_reading_borrow(|caps|::StructuralAccess::SharedBorrow)
+    let matrix_ok: bool8 = check_matrix_outer(0u64);
+    let pred_ok: bool8 = !|caps|::is_reading_borrow(|caps|::StructuralAccess::Owned) && |caps|::is_reading_borrow(|caps|::StructuralAccess::SharedBorrow)
         && |caps|::is_reading_borrow(|caps|::StructuralAccess::MutableBorrow) && !|caps|::is_reading_borrow(|caps|::StructuralAccess::WriteOnlyBorrow)
         && !|caps|::is_exclusive_borrow(|caps|::StructuralAccess::Owned) && !|caps|::is_exclusive_borrow(|caps|::StructuralAccess::SharedBorrow)
         && |caps|::is_exclusive_borrow(|caps|::StructuralAccess::MutableBorrow) && |caps|::is_exclusive_borrow(|caps|::StructuralAccess::WriteOnlyBorrow)
@@ -175,11 +175,11 @@ public machine cleanup_actions_test()
     let res_path: |borrows|::Span = |cleanup|::cleanup_action_path(discard_res);
     let inv_path: |borrows|::Span = |cleanup|::cleanup_action_path(invoke_act);
 
-    let inv_machine_ok: bool = match |cleanup|::cleanup_action_invoked_machine(invoke_act) {
+    let inv_machine_ok: bool8 = match |cleanup|::cleanup_action_invoked_machine(invoke_act) {
         |cleanup|::OptionalMachineId::Some { machine_id } -> machine_id == 777u64,
         |cleanup|::OptionalMachineId::None -> false
     };
-    let root_machine_none: bool = match |cleanup|::cleanup_action_invoked_machine(discard_root) {
+    let root_machine_none: bool8 = match |cleanup|::cleanup_action_invoked_machine(discard_root) {
         |cleanup|::OptionalMachineId::None -> true,
         |cleanup|::OptionalMachineId::Some { machine_id as _ } -> false
     };

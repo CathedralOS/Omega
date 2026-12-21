@@ -53,12 +53,12 @@ public machine status_unranked_cycle_or_abnormal_exit(
 }
 
 public data MachineContractSummary [copy] {
-    may_block: bool;
-    may_suspend: bool;
-    has_crash_routes: bool;
-    has_service_ceiling: bool;
-    has_sync_entries: bool;
-    terminates_unconditionally: bool;
+    may_block: bool8;
+    may_suspend: bool8;
+    has_crash_routes: bool8;
+    has_service_ceiling: bool8;
+    has_sync_entries: bool8;
+    terminates_unconditionally: bool8;
 }
 
 public data CleanupMachineSpec [copy] {
@@ -71,13 +71,13 @@ public data CleanupMachineSpec [copy] {
     callee0: u64;
     callee1: u64;
     contract: MachineContractSummary;
-    result_is_unit: bool;
-    param0_is_owned: bool;
-    has_blocks: bool;
-    has_unranked_cycle: bool;
-    has_abnormal_terminator: bool;
-    has_boundary_call: bool;
-    has_unsafe_callable: bool;
+    result_is_unit: bool8;
+    param0_is_owned: bool8;
+    has_blocks: bool8;
+    has_unranked_cycle: bool8;
+    has_abnormal_terminator: bool8;
+    has_boundary_call: bool8;
+    has_unsafe_callable: bool8;
 }
 
 public data CleanupMachineTable [copy] {
@@ -92,9 +92,9 @@ public data CleanupDeclarationSpec [copy] {
     type_id: u64;
     identity: u64;
     multiplicity: u64;
-    is_copyable: bool;
-    no_code_affine_cleanup: bool;
-    has_nominal_cleanup: bool;
+    is_copyable: bool8;
+    no_code_affine_cleanup: bool8;
+    has_nominal_cleanup: bool8;
     selection_identity: u64;
     selection_package: u64;
     cleanup_machine: u64;
@@ -116,7 +116,7 @@ public machine machine_at(
 public machine machines_strictly_sorted_loop(
     table: CleanupMachineTable,
     idx: u64
-) -> bool
+) -> bool8
     requires table.len <= 4u64
     requires idx <= table.len
     terminates by table.len - idx {
@@ -135,7 +135,7 @@ public machine machines_strictly_sorted_loop(
 
 public machine machines_strictly_sorted(
     table: CleanupMachineTable
-) -> bool
+) -> bool8
     requires table.len <= 4u64 {
     machines_strictly_sorted_loop(table, 0u64)
 }
@@ -144,7 +144,7 @@ machine has_duplicate_with(
     table: CleanupMachineTable,
     idx: u64,
     target_id: u64
-) -> bool
+) -> bool8
     requires table.len <= 4u64
     requires idx <= table.len
     terminates by table.len - idx {
@@ -163,7 +163,7 @@ machine has_duplicate_with(
 machine machines_unique_unsorted_loop(
     table: CleanupMachineTable,
     idx: u64
-) -> bool
+) -> bool8
     requires table.len <= 4u64
     requires idx <= table.len
     terminates by table.len - idx {
@@ -182,7 +182,7 @@ machine machines_unique_unsorted_loop(
 // Mirrors MachineIndex::new fast-path: strictly sorted proves uniqueness in one pass.
 public machine machines_have_unique_ids(
     table: CleanupMachineTable
-) -> bool
+) -> bool8
     requires table.len <= 4u64 {
     transition (machines_strictly_sorted(table)) {
         true -> true,
@@ -225,7 +225,7 @@ public machine validate_owned_target(
     transition (target.structural_param_count != 1u64) {
         true -> status_bad_target_signature(),
         false -> {
-            let valid: bool = target.result_is_unit && target.scalar_param_count == 0u64 && target.param0_position == 0u64 && target.param0_structural_type == decl.type_id
+            let valid: bool8 = target.result_is_unit && target.scalar_param_count == 0u64 && target.param0_position == 0u64 && target.param0_structural_type == decl.type_id
                 && target.param0_is_owned && target.param0_multiplicity == decl.multiplicity;
             transition (valid) {
                 true -> status_ok(),
@@ -246,7 +246,7 @@ public machine validate_selection(
             transition (!decl.has_nominal_cleanup) {
                 true -> status_ok(),
                 false -> {
-                    let bad_decl: bool = decl.selection_identity != decl.identity || decl.is_copyable || decl.no_code_affine_cleanup || decl.selection_package == 0u64;
+                    let bad_decl: bool8 = decl.selection_identity != decl.identity || decl.is_copyable || decl.no_code_affine_cleanup || decl.selection_package == 0u64;
                     transition (bad_decl) {
                         true -> status_bad_selection(),
                         false -> {
@@ -269,9 +269,9 @@ public machine decomposition_authorized(
     cleanup_machine: u64,
     carrier_owner_package: u64,
     current_machine: u64,
-    has_machine_decl: bool,
+    has_machine_decl: bool8,
     machine_package: u64,
-    has_specialization: bool,
+    has_specialization: bool8,
     template_package: u64
 ) -> CleanupStatus {
     transition (current_machine == cleanup_machine) {
@@ -292,7 +292,7 @@ public machine decomposition_authorized(
 }
 
 machine transition_owner_package(
-    has_specialization: bool,
+    has_specialization: bool8,
     machine_package: u64,
     template_package: u64
 ) -> u64 {
@@ -304,7 +304,7 @@ machine transition_owner_package(
 
 public machine contract_is_safe_for_cleanup(
     contract: MachineContractSummary
-) -> bool {
+) -> bool8 {
     !contract.may_block && !contract.may_suspend && !contract.has_crash_routes && !contract.has_service_ceiling && !contract.has_sync_entries
 }
 
@@ -320,14 +320,14 @@ data DfsStack [copy] {
     s5: u64;
     s6: u64;
     s7: u64;
-    r0: bool;
-    r1: bool;
-    r2: bool;
-    r3: bool;
-    r4: bool;
-    r5: bool;
-    r6: bool;
-    r7: bool;
+    r0: bool8;
+    r1: bool8;
+    r2: bool8;
+    r3: bool8;
+    r4: bool8;
+    r5: bool8;
+    r6: bool8;
+    r7: bool8;
 }
 
 data ColorMarks [copy] {
@@ -384,7 +384,7 @@ machine stack_slot_at(
 machine stack_ret_at(
     stack: DfsStack,
     idx: u64
-) -> bool
+) -> bool8
     requires idx < 8u64 {
     transition (idx) {
         0u64 -> stack.r0,
@@ -401,7 +401,7 @@ machine stack_ret_at(
 machine stack_push(
     stack: DfsStack,
     slot: u64,
-    returning: bool
+    returning: bool8
 ) -> DfsStack
     requires stack.len <= 8u64
     ensures result.len <= 8u64 {
@@ -620,7 +620,7 @@ machine push_callee_if_present(
 machine callee_exists_or_none(
     table: CleanupMachineTable,
     callee_id: u64
-) -> bool
+) -> bool8
     requires table.len <= 4u64 {
     transition (callee_id == 0u64) {
         true -> true,
@@ -646,7 +646,7 @@ machine validate_normal_returns_dfs(
         false -> {
             let top: u64 = stack.len - 1u64;
             let slot: u64 = stack_slot_at(stack, top);
-            let returning: bool = stack_ret_at(stack, top);
+            let returning: bool8 = stack_ret_at(stack, top);
             let popped: DfsStack = stack_pop(stack);
             transition (slot >= table.len) {
                 true -> status_missing_target(),

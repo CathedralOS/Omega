@@ -23,7 +23,7 @@ public data DecodedFieldRow [copy] {
 
 public data DecodedOperand [copy] {
     kind: u8;
-    is_current_root_one: bool;
+    is_current_root_one: bool8;
     field_id: u32;
     scalar_type_tag: u16;
     literal_value: i64;
@@ -36,7 +36,7 @@ public data DecodedRequirementRow [copy] {
 }
 
 data ResolvedVal [copy] {
-    ok: bool;
+    ok: bool8;
     value: i64;
 }
 
@@ -44,7 +44,7 @@ machine is_strictly_ascending_fields(
     rows: @[DecodedFieldRow],
     row_count: u64,
     row_index: u64
-) -> bool
+) -> bool8
     requires row_count <= rows.length
     requires row_index >= 1u64 && row_index <= row_count
     terminates by row_count - row_index {
@@ -135,7 +135,7 @@ machine extract_field_rows(
 machine sort_unique_fields_heapsort(
     rows: @mutable [DecodedFieldRow],
     row_count: u64
-) -> bool
+) -> bool8
     requires row_count <= rows.length {
     match row_count <= 1u64 {
         true -> true,
@@ -329,7 +329,7 @@ machine row_has_duplicate_after(
     target_id: u32,
     j: u64,
     rows_len: u64
-) -> bool
+) -> bool8
     requires j <= rows_len
     requires rows_len <= rows.length
     terminates by rows_len - j {
@@ -348,7 +348,7 @@ machine has_duplicate_field_id(
     rows: @[DecodedFieldRow],
     i: u64,
     rows_len: u64
-) -> bool
+) -> bool8
     requires i <= rows_len
     requires rows_len <= rows.length
     terminates by rows_len - i {

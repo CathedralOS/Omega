@@ -11,7 +11,7 @@ use {symbol_table}/resolved_syntax_side_table.omg as rside;
 
 public machine is_ok(
     resolved: @|rside|::ResolvedSyntaxSideTable
-) -> bool {
+) -> bool8 {
     |resolver|::is_ok(resolved)
 }
 
@@ -77,7 +77,7 @@ public machine validate_stage02_resolve_envelope(
 }
 
 public machine stage02_syntax_trees_to_symbol_resolved_trees_ready(
-) -> bool {
+) -> bool8 {
     |stage02|::stage02_syntax_trees_to_symbol_resolved_trees_ready()
 }
 
@@ -91,7 +91,7 @@ public machine resolve_imported_interfaces_into_side_table(
     declarations: @[|imp|::ImportedPublicDeclaration],
     name_bytes: @[u8],
     machines: @[|imp|::ImportedMachineSummary],
-    bound_machine_flags: @mutable [bool],
+    bound_machine_flags: @mutable [bool8],
     out_bindings: @mutable [|imp|::ImportedSymbolBinding],
     out_machines: @mutable [|imp|::ResolvedImportedMachine]
 ) -> |imported_loader|::ImportedInterfaceLoadResult {

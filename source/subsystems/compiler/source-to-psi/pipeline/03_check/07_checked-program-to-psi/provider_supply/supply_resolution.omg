@@ -20,9 +20,9 @@ public const RESOLVE_ERR_CAPACITY: u64 = 4u64;
 
 public data ProviderSupplyEntry [copy] {
     authority: u64;
-    is_native: bool;
+    is_native: bool8;
     provider_symbol: |val|::SymbolKey;
-    has_provider_application: bool;
+    has_provider_application: bool8;
     provider_application_hash: u64;
     source_index: u64;
 }
@@ -44,7 +44,7 @@ public data NativeBindingRow [copy] {
 public data JudgedProviderRow [copy] {
     provider_symbol: |val|::SymbolKey;
     requirement_symbol: |val|::SymbolKey;
-    has_application: bool;
+    has_application: bool8;
     application_hash: u64;
     machine_id: u64;
 }
@@ -54,7 +54,7 @@ public data DemandedRequirementRow [copy] {
     supply_count: u64;
     choice_kind: u64;
     winning_authority: u64;
-    has_realization: bool;
+    has_realization: bool8;
     realization_machine_id: u64;
 }
 
@@ -261,7 +261,7 @@ machine scan_judged_bucket_loop(
     judged_index: u64,
     provider_symbol: |val|::SymbolKey,
     requirement_symbol: |val|::SymbolKey,
-    has_provider_application: bool,
+    has_provider_application: bool8,
     provider_application_hash: u64
 ) -> u64
     requires judged_count <= sorted_judged.length
@@ -275,7 +275,7 @@ machine scan_judged_bucket_loop(
             match compare_judged_pair(row.provider_symbol, row.requirement_symbol, provider_symbol, requirement_symbol) == |val|::ORDER_EQUAL {
                 false -> judged_count,
                 true -> {
-                    let app_matches: bool = match has_provider_application {
+                    let app_matches: bool8 = match has_provider_application {
                         false -> true,
                         true -> row.has_application && row.application_hash == provider_application_hash
                     };
@@ -303,7 +303,7 @@ public machine find_judged_realization(
     judged_count: u64,
     provider_symbol: |val|::SymbolKey,
     requirement_symbol: |val|::SymbolKey,
-    has_provider_application: bool,
+    has_provider_application: bool8,
     provider_application_hash: u64
 ) -> u64
     requires judged_count <= sorted_judged.length
@@ -345,7 +345,7 @@ machine collect_checked_supplies_loop(
         false -> counts,
         true -> {
             let selection: |val|::ProviderSelectionRow = checked_selections[selection_index];
-            let target_ok: bool = match selection.has_target {
+            let target_ok: bool8 = match selection.has_target {
                 false -> true,
                 true -> selection.target_hash == target_hash
             };
@@ -415,7 +415,7 @@ machine collect_native_supplies_loop(
             match |val|::symbol_key_equals(native_row.slot_symbol, requirement.slot_symbol) {
                 false -> counts,
                 true -> {
-                    let matches_row: bool = native_row.target_hash == target_hash && |val|::symbol_key_equals(
+                    let matches_row: bool8 = native_row.target_hash == target_hash && |val|::symbol_key_equals(
                         native_row.requirement_symbol,
                         requirement.requirement_symbol
                     );
@@ -458,7 +458,7 @@ public machine resolve_requirement_supplies(
     native_count: u64,
     sorted_judged: @[JudgedProviderRow],
     judged_count: u64,
-    has_target: bool,
+    has_target: bool8,
     target_hash: u64,
     supply_scratch: @mutable [ProviderSupplyEntry],
     out_row: @mutable DemandedRequirementRow
@@ -497,7 +497,7 @@ public machine resolve_requirement_supplies(
                         false -> {
                             let total_supplies: u64 = counts.written_count;
                             let choice: SupplyChoiceOutcome = choose_supply(supply_scratch, total_supplies);
-                            let has_realization: bool = match choice.kind == CHOICE_UNIQUE && choice.chosen_index < total_supplies {
+                            let has_realization: bool8 = match choice.kind == CHOICE_UNIQUE && choice.chosen_index < total_supplies {
                                 false -> false,
                                 true -> {
                                     let winner: ProviderSupplyEntry = supply_scratch[choice.chosen_index];
@@ -650,7 +650,7 @@ machine is_sorted_demanded_loop(
     rows: @[DemandedRequirementRow],
     row_count: u64,
     current_index: u64
-) -> bool
+) -> bool8
     requires row_count <= rows.length
     requires current_index > 0u64
     requires current_index <= row_count

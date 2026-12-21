@@ -27,7 +27,7 @@ public data ScalarTypeKind [copy] {
 
 public data ScalarTypeTag [copy] {
     kind: ScalarTypeKind;
-    signed: bool;
+    signed: bool8;
     bits: u16;
 }
 
@@ -38,7 +38,7 @@ public data NumericResultKind [copy] {
 }
 
 public data NumericIntrinsicSignature [copy] {
-    supported: bool;
+    supported: bool8;
     operand: ScalarTypeTag;
     operand_count: u64;
     result_kind: NumericResultKind;
@@ -53,14 +53,14 @@ public data BoundaryResultKind [copy] {
 
 public data StructuralTypeShape [copy] {
     id: u32;
-    is_float_class_shape: bool;
+    is_float_class_shape: bool8;
 }
 
 public data BoundaryMachineSummary [copy] {
-    has_numeric_intrinsic: bool;
+    has_numeric_intrinsic: bool8;
     role: BoundaryDeclarationRole;
     completion: BoundaryCompletion;
-    has_attachment: bool;
+    has_attachment: bool8;
     structural_param_count: u64;
     result_kind: BoundaryResultKind;
     result_scalar: ScalarTypeTag;
@@ -70,8 +70,8 @@ public data BoundaryMachineSummary [copy] {
 public machine scalar_type_tag_eq(
     a: ScalarTypeTag,
     b: ScalarTypeTag
-) -> bool {
-    let kind_eq: bool = match a.kind {
+) -> bool8 {
+    let kind_eq: bool8 = match a.kind {
         ScalarTypeKind::Boolean ->
             match b.kind {
                 ScalarTypeKind::Boolean -> true,
@@ -100,7 +100,7 @@ machine all_params_match(
     params: @[ScalarTypeTag],
     expected: ScalarTypeTag,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= params.length
     terminates by params.length - idx {
     match idx == params.length {
@@ -117,9 +117,9 @@ machine structural_is_float_class_step(
     types: @[StructuralTypeShape],
     target_id: u32,
     idx: u64,
-    found_any: bool,
-    matched_is_float_class: bool
-) -> bool
+    found_any: bool8,
+    matched_is_float_class: bool8
+) -> bool8
     requires idx <= types.length
     terminates by types.length - idx {
     match idx == types.length {
@@ -139,7 +139,7 @@ machine structural_is_float_class_step(
 machine structural_is_float_class(
     types: @[StructuralTypeShape],
     target_id: u32
-) -> bool {
+) -> bool8 {
     structural_is_float_class_step(types, target_id, 0u64, false, false)
 }
 
@@ -156,20 +156,20 @@ public machine validate_numeric_intrinsic_signature(
             match !signature.supported {
                 true -> NUMERIC_SIG_ERR_UNSUPPORTED,
                 false -> {
-                    let is_callable: bool = match boundary.role {
+                    let is_callable: bool8 = match boundary.role {
                         BoundaryDeclarationRole::Callable -> true,
                         _ -> false
                     };
-                    let is_normal: bool = match boundary.completion {
+                    let is_normal: bool8 = match boundary.completion {
                         BoundaryCompletion::NormalReturn -> true,
                         _ -> false
                     };
-                    let params_ok: bool = is_callable && is_normal && !boundary.has_attachment && boundary.structural_param_count == 0u64 && scalar_parameters.length == signature.operand_count
+                    let params_ok: bool8 = is_callable && is_normal && !boundary.has_attachment && boundary.structural_param_count == 0u64 && scalar_parameters.length == signature.operand_count
                         && all_params_match(scalar_parameters, signature.operand, 0u64);
                     match !params_ok {
                         true -> NUMERIC_SIG_ERR_PARAMETER,
                         false -> {
-                            let result_ok: bool = match signature.result_kind {
+                            let result_ok: bool8 = match signature.result_kind {
                                 NumericResultKind::Primitive ->
                                     match boundary.result_kind {
                                         BoundaryResultKind::Scalar -> scalar_type_tag_eq(boundary.result_scalar, signature.result_primitive),

@@ -46,7 +46,7 @@ public const INTERN_STATUS_CAPACITY_EXCEEDED: u8 = 2u8;
 public const INTERN_STATUS_INVALID_OWNER: u8 = 3u8;
 
 public data SelectionRowShape [copy] {
-    is_operator_family: bool;
+    is_operator_family: bool8;
     record_constant_count: u64;
 }
 
@@ -54,7 +54,7 @@ public data SourceIdentityEntry [copy] {
     source_identifier: u64;
     path_digest: u64;
     package_root_digest: u64;
-    has_package_identity: bool;
+    has_package_identity: bool8;
     package_identity_digest: u64;
     dependency_scope: u8;
     source_origin: u8;
@@ -63,7 +63,7 @@ public data SourceIdentityEntry [copy] {
 }
 
 public data SourceOwnerFrame [copy] {
-    valid: bool;
+    valid: bool8;
     byte_count: u64;
     presence_tag: u8;
     scope_tag: u8;
@@ -79,8 +79,8 @@ public data SourceInternOutcome [copy] {
 
 public data DefaultSeedDecision [copy] {
     defaults_status: u8;
-    reached: bool;
-    requires_subject_filter: bool;
+    reached: bool8;
+    requires_subject_filter: bool8;
 }
 
 // Single-pass choice encoding selection matching `ChoiceEncoding::for_rows`.
@@ -89,20 +89,18 @@ public machine select_choice_encoding(
     rows: @[SelectionRowShape],
     row_count: u64
 ) -> u8
-    requires row_count <= rows.length
-{
+    requires row_count <= rows.length {
     scan_rows(rows, row_count, 0u64, false)
 
     machine scan_rows(
         rows: @[SelectionRowShape],
         row_count: u64,
         row_index: u64,
-        has_operator_family: bool
+        has_operator_family: bool8
     ) -> u8
         requires row_count <= rows.length
         requires row_index <= row_count
-        terminates by row_count - row_index
-    {
+        terminates by row_count - row_index {
         transition row_index < row_count {
             false -> {
                 match has_operator_family {
@@ -117,7 +115,7 @@ public machine select_choice_encoding(
                         CHOICE_ENCODING_RECORD_CONSTANTS
                     },
                     false -> {
-                        let next_family: bool = has_operator_family || row.is_operator_family;
+                        let next_family: bool8 = has_operator_family || row.is_operator_family;
                         scan_rows(rows, row_count, row_index + 1u64, next_family)
                     }
                 }
@@ -128,15 +126,15 @@ public machine select_choice_encoding(
 
 // Validates and frames `source_owner` metadata matching `provider_identity::source_owner`.
 public machine encode_source_owner(
-    has_package_identity: bool,
+    has_package_identity: bool8,
     dependency_scope: u8,
     source_origin: u8,
     resolution_stratum: u8
 ) -> SourceOwnerFrame {
-    let valid_scope: bool = dependency_scope <= DEPENDENCY_SCOPE_BUILD;
-    let valid_origin: bool = source_origin <= SOURCE_ORIGIN_TOOLCHAIN_LIBRARY;
-    let valid_stratum: bool = resolution_stratum <= STRATUM_DEPENDENCY_ACTIVATION_EXTENSION;
-    let valid: bool = valid_scope && valid_origin && valid_stratum;
+    let valid_scope: bool8 = dependency_scope <= DEPENDENCY_SCOPE_BUILD;
+    let valid_origin: bool8 = source_origin <= SOURCE_ORIGIN_TOOLCHAIN_LIBRARY;
+    let valid_stratum: bool8 = resolution_stratum <= STRATUM_DEPENDENCY_ACTIVATION_EXTENSION;
+    let valid: bool8 = valid_scope && valid_origin && valid_stratum;
     match valid {
         false -> SourceOwnerFrame {
                 valid: false,
@@ -192,7 +190,7 @@ public machine encode_native_locator_tag(
 public machine source_equals_ignoring_identifier(
     existing: SourceIdentityEntry,
     candidate: SourceIdentityEntry
-) -> bool {
+) -> bool8 {
     existing.source_origin == candidate.source_origin && existing.resolution_stratum == candidate.resolution_stratum && existing.dependency_scope == candidate.dependency_scope
         && existing.has_package_identity == candidate.has_package_identity && (!existing.has_package_identity || existing.package_identity_digest == candidate.package_identity_digest)
         && existing.path_digest == candidate.path_digest && existing.package_root_digest == candidate.package_root_digest && existing.content_digest == candidate.content_digest
@@ -206,8 +204,7 @@ public machine intern_selection_source(
     candidate: SourceIdentityEntry
 ) -> SourceInternOutcome
     requires pool_count <= pool.length
-    ensures result.next_pool_count <= pool.length
-{
+    ensures result.next_pool_count <= pool.length {
     let owner_frame: SourceOwnerFrame = encode_source_owner(
         candidate.has_package_identity,
         candidate.dependency_scope,
@@ -277,8 +274,7 @@ public machine intern_selection_source(
     ) -> u64
         requires pool_count <= pool.length
         requires slot_index <= pool_count
-        terminates by pool_count - slot_index
-    {
+        terminates by pool_count - slot_index {
         transition slot_index < pool_count {
             false -> {
                 pool_count
@@ -301,17 +297,16 @@ public machine intern_selection_source(
 // matching `CompletedProviderDefaults::from_package` and `reached_source_seeds_into`.
 public machine evaluate_default_selection_reach(
     selection_count: u64,
-    has_observation: bool,
-    package_sliced: bool,
-    has_selected_path_filter: bool,
+    has_observation: bool8,
+    package_sliced: bool8,
+    has_selected_path_filter: bool8,
     subject_paths: @[u64],
     subject_count: u64,
     selected_paths: @[u64],
     selected_count: u64
 ) -> DefaultSeedDecision
     requires subject_count <= subject_paths.length
-    requires selected_count <= selected_paths.length
-{
+    requires selected_count <= selected_paths.length {
     transition selection_count == 0u64 {
         true -> {
             DefaultSeedDecision {
@@ -330,8 +325,8 @@ public machine evaluate_default_selection_reach(
                     }
                 },
                 true -> {
-                    let requires_subject_filter: bool = package_sliced && has_selected_path_filter;
-                    let reached: bool = match requires_subject_filter {
+                    let requires_subject_filter: bool8 = package_sliced && has_selected_path_filter;
+                    let reached: bool8 = match requires_subject_filter {
                         false -> true,
                         true -> any_subject_selected(subject_paths, subject_count, selected_paths, selected_count, 0u64)
                     };
@@ -351,12 +346,11 @@ public machine evaluate_default_selection_reach(
         selected_paths: @[u64],
         selected_count: u64,
         subject_index: u64
-    ) -> bool
+    ) -> bool8
         requires subject_count <= subject_paths.length
         requires selected_count <= selected_paths.length
         requires subject_index <= subject_count
-        terminates by subject_count - subject_index
-    {
+        terminates by subject_count - subject_index {
         transition subject_index < subject_count {
             false -> {
                 false
@@ -379,11 +373,10 @@ public machine evaluate_default_selection_reach(
         selected_count: u64,
         target_path: u64,
         selected_index: u64
-    ) -> bool
+    ) -> bool8
         requires selected_count <= selected_paths.length
         requires selected_index <= selected_count
-        terminates by selected_count - selected_index
-    {
+        terminates by selected_count - selected_index {
         transition selected_index < selected_count {
             false -> {
                 false

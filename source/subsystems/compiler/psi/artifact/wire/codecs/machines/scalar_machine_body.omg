@@ -75,45 +75,45 @@ const UNIT_RESULT: u8 = 255;
 
 public machine case_constructor(
     kind: u8
-) -> bool {
+) -> bool8 {
     kind == |structural|::OP_ESTABLISH_SCALAR_CASE || kind == |structural|::OP_ESTABLISH_STRUCTURAL_CASE
 }
 
 public machine record_copy(
     kind: u8
-) -> bool {
+) -> bool8 {
     kind == |structural|::OP_STRUCTURAL_LEAF_COPY || kind == |storage_ops|::OP_STORE_STRUCTURAL_FIELD_REPLACE
 }
 
 public machine local_move(
     kind: u8
-) -> bool {
+) -> bool8 {
     kind == |structural|::OP_ESTABLISH_STRUCTURAL_LOCAL || kind == |structural|::OP_MOVE_STRUCTURAL_VALUE || kind == |storage_ops|::OP_STORE_STRUCTURAL_FIELD_VACANT
 }
 
 // Ordered scalar operands live in the same table as call arguments.
 public machine local_constructor(
     kind: u8
-) -> bool {
+) -> bool8 {
     case_constructor(kind) || kind == |structural|::OP_ESTABLISH_PRIMITIVE_LOCAL || kind == |structural|::OP_ESTABLISH_RECORD || kind == |structural|::OP_ESTABLISH_SCALAR_ARRAY
 }
 
 public machine storage_observation(
     kind: u8
-) -> bool {
+) -> bool8 {
     kind == |structural|::OP_STORAGE_ALIGNMENT || kind == |structural|::OP_STORAGE_ADDRESS
 }
 
 public machine reference_operation(
     kind: u8
-) -> bool {
+) -> bool8 {
     kind == |storage_ops|::OP_ESTABLISH_REFERENCE || kind == |structural|::OP_ESTABLISH_ELEMENT_VIEW || kind == |structural|::OP_ESTABLISH_MUTABLE_ELEMENT_VIEW
         || kind == |structural|::OP_BYTE_SEQUENCE_SUBSLICE || kind == |structural|::OP_ELEMENT_VIEW_SUBSLICE || kind == |structural|::OP_RELEASE_REFERENCE
 }
 
 public machine local_record_operation(
     kind: u8
-) -> bool {
+) -> bool8 {
     kind == |structural|::OP_BYTE_SEQUENCE_READ || kind == |structural|::OP_ELEMENT_VIEW_WRITE || kind == |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE
         || kind == |structural|::OP_SCALAR_STRUCTURAL_FIELD || kind == |structural|::OP_ESTABLISH_ZEROED_STRUCTURAL || kind == |structural|::OP_ESTABLISH_BYTE_SEQUENCE_LITERAL
         || local_constructor(kind) || local_move(kind) || record_copy(kind) || kind == |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED || kind == |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED
@@ -122,7 +122,7 @@ public machine local_record_operation(
 
 public machine direct_call(
     kind: u8
-) -> bool {
+) -> bool8 {
     kind == SCALAR_CALL || kind == UNIT_CALL
 }
 
@@ -185,7 +185,7 @@ public data ExternalCall [copy] {
 public machine same_external(
     left: ExternalCall,
     right: ExternalCall
-) -> bool {
+) -> bool8 {
     match left {
         ExternalCall::None -> right in ExternalCall::None,
         ExternalCall::Import { index } ->
@@ -202,7 +202,7 @@ public machine same_external(
 // later gives it an executable callee. A direct site has boundary zero.
 public data CallSite [copy] {
     boundary_crash_mask: u8;
-    may_block: bool;
+    may_block: bool8;
     boundary: u64;
     block: u64;
     location: |formation|::CallSiteRecord;
@@ -214,8 +214,8 @@ public data CallSite [copy] {
 public data ScalarType [copy] {
     tag: u8;
     width: u16;
-    signed: bool;
-    is_address: bool;
+    signed: bool8;
+    is_address: bool8;
     contract_id: u64;
     qualifications: u64;
 }
@@ -285,13 +285,13 @@ public machine callable_type(
 
 public machine is_boolean(
     value: ScalarType
-) -> bool {
+) -> bool8 {
     value.tag == |places|::SCALAR_BOOLEAN || value.tag == |places|::SCALAR_BOOLEAN_BITS
 }
 
 public machine fixed_integer(
     value: ScalarType
-) -> bool {
+) -> bool8 {
     // Leaf shape checks also serve publication. The execution reader
     // admits only single-word values through admitted_type below.
     value.tag == |places|::SCALAR_INTEGER && !value.is_address && value.width > 0 && (value.width <= 64 || value.width == 128)
@@ -302,14 +302,14 @@ public machine fixed_integer(
 public machine same_qualified_type(
     a: ScalarType,
     b: ScalarType
-) -> bool {
+) -> bool8 {
     same_type(a, b) && a.qualifications == b.qualifications
 }
 
 public machine same_type(
     a: ScalarType,
     b: ScalarType
-) -> bool {
+) -> bool8 {
     a.tag != 0 && a.tag == b.tag && a.width == b.width && a.signed == b.signed && a.is_address == b.is_address && a.contract_id == b.contract_id
         && (a.tag == |places|::SCALAR_CALLABLE) == (a.contract_id != 0)
 }
@@ -349,9 +349,9 @@ public data ScalarOperation [copy] {
     // One-based position of the closed callable input, set after call validation.
     callable_argument: u64;
     // Derived from the checked callee write frame during call validation.
-    preserves_inputs: bool;
+    preserves_inputs: bool8;
     routes: |crash_routes|::RoutePredicates;
-    has_binding: bool;
+    has_binding: bool8;
     binder: u32;
     selection: |callbacks|::Selection;
     // Derived only after checking operand visibility. Never read from the wire.
@@ -366,9 +366,9 @@ public data ScalarOperation [copy] {
     result: ScalarValue;
     kind: u8;
     // Published in the call formation, separate from the operation body.
-    suspension_position: bool;
+    suspension_position: bool8;
     // The block exit owns this call's edge. It has no operation ID.
-    invoke_no_normal: bool;
+    invoke_no_normal: bool8;
     record_arguments: |inputs|::Span;
     record_result: |inputs|::RecordResult;
     // Literal bits, the TrappingInteger primitive, or the direct call's
@@ -400,7 +400,7 @@ public data ScalarOperation [copy] {
 public machine retain_proof_bundle(
     operation: @mutable ScalarOperation,
     fingerprint: @[u8; 32]
-) -> bool {
+) -> bool8 {
     mutable position: |cursor|::Cursor = |cursor|::Cursor { offset: 0 };
     let first: |cursor|::ReadU64Result = |cursor|::cursor_u64(@fingerprint[..], @mutable position);
     let second: |cursor|::ReadU64Result = |cursor|::cursor_u64(@fingerprint[..], @mutable position);
@@ -418,7 +418,7 @@ public machine retain_proof_bundle(
 public machine proof_bundle_bytes(
     operation: @ScalarOperation,
     fingerprint: @mutable [u8; 32]
-) -> bool {
+) -> bool8 {
     |codec_bytes|::write_u64(@mutable fingerprint[..], 0, operation.proof_bundle_words[0]).ok && |codec_bytes|::write_u64(
         @mutable fingerprint[..],
         8,
@@ -450,7 +450,7 @@ public data FieldLayout [copy] {
     field_count: u64;
     array_elements: [ScalarType; |sets|::CAPACITY];
     // Materialize at construction so the address dominates every indexed load and conditional borrow.
-    frame_required: [bool; |sets|::CAPACITY];
+    frame_required: [bool8; |sets|::CAPACITY];
     byte_views: |sets|::PlaceSet;
     fields: [ScalarType; 320];
     field_keys: [|local_records|::FieldKey; 320];
@@ -472,35 +472,35 @@ public machine local_field_type(
 public machine whole_array_copy(
     source: @|local_records|::Place,
     target: @|local_records|::Place
-) -> bool {
+) -> bool8 {
     |field_layout|::whole_array_copy(source, target)
 }
 
 public data ScalarBodyResult [copy] {
     semantic_declaration: u32;
     contract: [u8; 32];
-    has_services: bool;
+    has_services: bool8;
     origins: |inputs|::Origins;
     record_result: |inputs|::RecordResult;
     layout: FieldLayout;
-    ok: bool;
+    ok: bool8;
     tail_count: u64;
     crash_exit_count: u64;
     call_obligation_count: u64;
     reference_obligation_count: u64;
-    has_indirect_call: bool;
-    has_opaque_local_write: bool;
-    has_guarded_call: bool;
-    has_trapping_integer: bool;
-    has_safety_obligations: bool;
-    has_data_obligations: bool;
-    has_runtime_arrival: bool;
+    has_indirect_call: bool8;
+    has_opaque_local_write: bool8;
+    has_guarded_call: bool8;
+    has_trapping_integer: bool8;
+    has_safety_obligations: bool8;
+    has_data_obligations: bool8;
+    has_runtime_arrival: bool8;
     // None is the conservative ceiling. Only Some([]) proves an empty frame.
-    has_empty_write_frame: bool;
+    has_empty_write_frame: bool8;
     frame: |frames|::Frame;
-    cyclic: bool;
-    termination_guaranteed: bool;
-    declared_must_crash: bool;
+    cyclic: bool8;
+    termination_guaranteed: bool8;
+    declared_must_crash: bool8;
     crash_mask: u8;
     routes: |crash_routes|::RoutePredicates;
     next_offset: u64;
@@ -557,7 +557,7 @@ public const MAX_BLOCK_PARAMS: u64 = 1024;
 // term, never a decoded ValueId. The frontier must still be empty.
 public data BooleanGuard [copy] {
     value: u64;
-    expected: bool;
+    expected: bool8;
 }
 
 public data CrashGuards [copy] {
@@ -665,7 +665,7 @@ public machine write_crash_routes(
 public machine write_call_tail(
     out: @mutable [u8],
     prefix: |codec_bytes|::WriteResult,
-    unit_call: bool,
+    unit_call: bool8,
     ids: |conditions|::Obligations,
     mask: u8
 ) -> |codec_bytes|::WriteResult {
@@ -676,7 +676,7 @@ public machine write_call_tail(
 // scalar operand encoding. Their final ID belongs to the obligation table.
 public machine native_checked_integer(
     kind: u8
-) -> bool {
+) -> bool8 {
     |leaf_checks|::native_checked_integer(kind)
 }
 
@@ -689,8 +689,8 @@ public machine read_scalar_projection(
     op: @mutable ScalarOperation,
     locals: @|local_records|::Locals,
     layout: @FieldLayout,
-    entry: bool
-) -> bool {
+    entry: bool8
+) -> bool8 {
     |projections|::read_scalar_projection(bytes, pos, op, locals, layout, entry)
 }
 
@@ -702,7 +702,7 @@ public machine read_collection(
     pos: @mutable |cursor|::Cursor,
     op: @mutable ScalarOperation,
     locals: @|local_records|::Locals
-) -> bool {
+) -> bool8 {
     |element_views|::read_collection(bytes, pos, op, locals)
 }
 
@@ -711,7 +711,7 @@ public machine write_element_view(
     pos: @mutable |cursor|::Cursor,
     op: @mutable ScalarOperation,
     locals: @|local_records|::Locals
-) -> bool {
+) -> bool8 {
     |element_views|::write_element_view(bytes, pos, op, locals)
 }
 
@@ -723,7 +723,7 @@ public machine subslice(
     op: @mutable ScalarOperation,
     locals: @mutable |local_records|::Locals,
     produced: @|result_wire|::DecodeOperationResult
-) -> bool {
+) -> bool8 {
     |byte_views|::subslice(bytes, pos, op, locals, produced)
 }
 
@@ -737,9 +737,9 @@ public machine establish_byte_view(
     locals: @mutable |local_records|::Locals,
     produced: @|result_wire|::DecodeOperationResult,
     layout: @FieldLayout,
-    entry: bool,
+    entry: bool8,
     records: @mutable |inputs|::Table
-) -> bool {
+) -> bool8 {
     |byte_views|::establish_byte_view(bytes, pos, op, locals, produced, layout, entry, records)
 }
 
@@ -750,7 +750,7 @@ public machine read_byte_sequence_literal(
     locals: @mutable |local_records|::Locals,
     literals: @mutable [u8],
     literal_count: @mutable u64
-) -> bool {
+) -> bool8 {
     |byte_views|::read_byte_sequence_literal(bytes, pos, op, locals, literals, literal_count)
 }
 
@@ -764,8 +764,8 @@ public machine read_operands(
     locals: @mutable |local_records|::Locals,
     produced: @|result_wire|::DecodeOperationResult,
     layout: @mutable FieldLayout,
-    entry: bool
-) -> bool {
+    entry: bool8
+) -> bool8 {
     |operation_rows|::read_operands(bytes, pos, op, site, records, arguments, locals, produced, layout, entry)
 }
 
@@ -781,7 +781,7 @@ public machine read_initializers(
     base: u64,
     values: @mutable [u64],
     remaining: u64
-) -> bool
+) -> bool8
     terminates by remaining {
     |initializers|::read_initializers(bytes, pos, locals, records, op, base, values, remaining)
 }
@@ -791,7 +791,7 @@ public machine read_initializers(
 // validates the arity, types and visibility of the incoming definitions.
 public machine passes_arguments(
     exit: ScalarExit
-) -> bool {
+) -> bool8 {
     |block_rows|::passes_arguments(exit)
 }
 
@@ -803,7 +803,7 @@ public machine fresh_case_test(
     test: u64,
     first: u64,
     end: u64
-) -> bool
+) -> bool8
     terminates by end {
     |block_rows|::fresh_case_test(ops, records, test, first, end)
 }
@@ -827,7 +827,7 @@ public data ResultBound [copy] {
     choices: |choices|::Span;
     // Equality also constrains the expression returned on each normal path.
     expression: |conditions|::Term;
-    present: bool;
+    present: bool8;
     count: u64;
     range: |ranges|::ScalarInterval;
 }
@@ -840,7 +840,7 @@ public machine matches_result(
     ops: @[ScalarOperation],
     value: u64,
     interval: |ranges|::ScalarInterval
-) -> bool {
+) -> bool8 {
     |contracts|::matches_result(table, bound, ops, value, interval)
 }
 
@@ -852,7 +852,7 @@ public machine proves_normal_bound(
     params: @[ScalarValue],
     ops: @[ScalarOperation],
     arguments: @[u64]
-) -> bool {
+) -> bool8 {
     |contracts|::proves_normal_bound(bytes, body, table, params, ops, arguments)
 }
 
@@ -864,7 +864,7 @@ public machine record_signature_matches(
     identities: @[|names|::IdentitySlot],
     declared: u32,
     parameter: |inputs|::Input
-) -> bool {
+) -> bool8 {
     |signatures|::record_signature_matches(bytes, identities, declared, parameter)
 }
 
@@ -875,9 +875,9 @@ public machine result_origins(
     bytes: @[u8],
     pos: @mutable |cursor|::Cursor,
     locals: @|local_records|::Locals,
-    reference: bool,
+    reference: bool8,
     result: @mutable |inputs|::Origins
-) -> bool {
+) -> bool8 {
     |signatures|::result_origins(bytes, pos, locals, reference, result)
 }
 
@@ -888,7 +888,7 @@ public machine supports_declaration(
     bytes: @[u8],
     identities: @[|names|::IdentitySlot],
     header: @|declaration|::CheckedMachineDeclaration
-) -> bool {
+) -> bool8 {
     |signatures|::supports_declaration(bytes, identities, header)
 }
 
@@ -920,8 +920,8 @@ public machine block_index(
 }
 
 public data ControlFlow [copy] {
-    valid: bool;
-    cyclic: bool;
+    valid: bool8;
+    cyclic: bool8;
 }
 
 // Publication and inspection share the scalar flow check. A guaranteed
@@ -936,7 +936,7 @@ public machine classify_blocks(
 
 public machine scalar_array_constructor(
     operation: @ScalarOperation
-) -> bool {
+) -> bool8 {
     operation.kind == |structural|::OP_ESTABLISH_SCALAR_ARRAY || (operation.kind == |structural|::OP_ESTABLISH_ZEROED_STRUCTURAL && operation.constant == 0)
 }
 
@@ -995,7 +995,7 @@ public machine impossible_crash_guard(
 public machine declared_crash(
     mask: u8,
     cause: u8
-) -> bool {
+) -> bool8 {
     |crash_guards|::declared_crash(mask, cause)
 }
 
@@ -1010,7 +1010,7 @@ public machine proves_dispatch_arrival(
     body: @ScalarBodyResult,
     ops: @[ScalarOperation],
     arguments: @[u64]
-) -> bool {
+) -> bool8 {
     |crash_guards|::proves_dispatch_arrival(bytes, spans, owner, table, body, ops, arguments)
 }
 
@@ -1031,7 +1031,7 @@ public machine reserved_obligation(
     body: @ScalarBodyResult,
     ops: @[ScalarOperation],
     id: u64
-) -> bool {
+) -> bool8 {
     |value_checks|::reserved_obligation(body, ops, id)
 }
 
@@ -1045,19 +1045,19 @@ public machine normal_return_kind(
 
 public machine is_trapping_integer(
     operation: @ScalarOperation
-) -> bool {
+) -> bool8 {
     |leaf_checks|::is_trapping_integer(operation)
 }
 
 public machine is_trapping_conversion(
     operation: @ScalarOperation
-) -> bool {
+) -> bool8 {
     |leaf_checks|::is_trapping_conversion(operation)
 }
 
 public machine is_trapping_shift(
     operation: @ScalarOperation
-) -> bool {
+) -> bool8 {
     |leaf_checks|::is_trapping_shift(operation)
 }
 
@@ -1067,7 +1067,7 @@ public machine valid_leaf(
     operation: @ScalarOperation,
     left: ScalarType,
     right: ScalarType
-) -> bool {
+) -> bool8 {
     |leaf_checks|::valid_leaf(operation, left, right)
 }
 
@@ -1075,15 +1075,15 @@ public machine valid_leaf(
 // preserve an operation crash site or discharge an integer obligation.
 public machine supports_scalar_output(
     body: @ScalarBodyResult
-) -> bool {
+) -> bool8 {
     body.ok && |crash_guards|::simple_frame(body) && !body.has_safety_obligations
 }
 
 public machine supports_native_output(
     body: @ScalarBodyResult,
-    checked_integers: bool
-) -> bool {
-    let frame: bool = match body.has_trapping_integer {
+    checked_integers: bool8
+) -> bool8 {
+    let frame: bool8 = match body.has_trapping_integer {
         true -> !body.has_empty_write_frame && (body.crash_mask & CRASH_MASK_TRAP) != 0,
         // The publisher cannot infer an empty frame through a boundary or callable.
         // Preserve the conservative frame. Every resolved call still
@@ -1179,7 +1179,7 @@ public machine read_for_target(
     argument_start: u64,
     table: @mutable ScalarBlocks,
     heads: @mutable [u64],
-    native_admission: bool
+    native_admission: bool8
 ) -> ScalarBodyResult {
     mutable none: [|record_types|::StructuralRow; 1];
     mutable no_names: [|names|::IdentitySlot; 0];
@@ -1232,7 +1232,7 @@ public machine read_with_records(
     argument_start: u64,
     table: @mutable ScalarBlocks,
     heads: @mutable [u64],
-    native_admission: bool,
+    native_admission: bool8,
     records: @[|record_types|::StructuralRow],
     contract: ContractSpans
 ) -> ScalarBodyResult {
@@ -1277,7 +1277,7 @@ public machine read_with_records_and_exits(
     argument_start: u64,
     table: @mutable ScalarBlocks,
     heads: @mutable [u64],
-    native_admission: bool,
+    native_admission: bool8,
     records: @[|record_types|::StructuralRow],
     contract: ContractSpans
 ) -> ScalarBodyResult {
@@ -1363,7 +1363,7 @@ public machine signature_matches(
     params: @[ScalarValue],
     count: u64,
     i: u64
-) -> bool
+) -> bool8
     requires i <= count
     terminates by count - i {
     |formations|::signature_matches(table, row, params, count, i)
@@ -1374,7 +1374,7 @@ public machine signature_matches(
 // only the IDs, independently for each namespace.
 public machine distinct_call_sites(
     sites: @[CallSite]
-) -> bool {
+) -> bool8 {
     |formations|::distinct_call_sites(sites)
 }
 
@@ -1389,8 +1389,8 @@ public machine call_at(
     expected: @[ScalarValue],
     arguments: @[u64],
     op_index: u64,
-    recursive: bool
-) -> bool {
+    recursive: bool8
+) -> bool8 {
     |call_linking|::call_at(bytes, caller, callee, table, params, ops, expected, arguments, op_index, recursive)
 }
 

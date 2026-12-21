@@ -54,25 +54,25 @@ public data DescriptorPosition [copy] {
 
 public data ResidenceRecord [copy] {
     owner_place: u64;
-    captured_region_available: bool;
+    captured_region_available: bool8;
     live_positions: [DescriptorPosition; 16];
     live_count: u64;
 }
 
 public data RegionWindowStatus [copy] {
     place_id: u64;
-    present: bool;
-    whole: bool;
-    initializing_root: bool;
-    is_parameter: bool;
-    is_owned: bool;
-    is_affine: bool;
+    present: bool8;
+    whole: bool8;
+    initializing_root: bool8;
+    is_parameter: bool8;
+    is_owned: bool8;
+    is_affine: bool8;
 }
 
 public data OpenWindowResult [copy] {
-    found: bool;
+    found: bool8;
     place_id: u64;
-    initializing_root: bool;
+    initializing_root: bool8;
 }
 
 public data FencedCallResult [copy] {
@@ -93,7 +93,7 @@ public data ReferenceBackingTable [copy] {
 }
 
 public data BackingLookupResult [copy] {
-    found: bool;
+    found: bool8;
     entry_index: u64;
     place_count: u64;
 }
@@ -108,7 +108,7 @@ public data AccessViewOperationRow [copy] {
 }
 
 public data StableAccessorMatch [copy] {
-    found: bool;
+    found: bool8;
     accessor_kind: u8;
     carrier_type: u64;
     schema_type: u64;
@@ -122,7 +122,7 @@ public data PathSpan [copy] {
 
 public data ResidenceSpan [copy] {
     owner_place: u64;
-    captured_region_available: bool;
+    captured_region_available: bool8;
     live_start: u64;
     live_count: u64;
 }
@@ -269,7 +269,7 @@ public machine compare_path_slice(
 public machine path_starts_with_slice(
     full_path: @[u64],
     prefix_path: @[u64]
-) -> bool
+) -> bool8
     reaches none {
     transition prefix_path.length > full_path.length {
         true -> false,
@@ -280,7 +280,7 @@ public machine path_starts_with_slice(
         full_path: @[u64],
         prefix_path: @[u64],
         segment_index: u64
-    ) -> bool
+    ) -> bool8
         requires prefix_path.length <= full_path.length && segment_index <= prefix_path.length
         reaches none
         terminates by prefix_path.length - segment_index {
@@ -299,7 +299,7 @@ public machine path_starts_with_slice(
 machine path_starts_with_ref(
     full_path: @CanonicalPath,
     prefix_path: @CanonicalPath
-) -> bool
+) -> bool8
     reaches none {
     transition full_path.length > MAX_PATH_SEGMENTS || prefix_path.length > MAX_PATH_SEGMENTS || prefix_path.length > full_path.length {
         true -> false,
@@ -310,7 +310,7 @@ machine path_starts_with_ref(
 public machine path_starts_with(
     full_path: CanonicalPath,
     prefix_path: CanonicalPath
-) -> bool
+) -> bool8
     reaches none {
     path_starts_with_ref(@full_path, @prefix_path)
 }
@@ -391,14 +391,14 @@ machine shift_qualified_fields_right(
 /// or when the fixed capacity is exceeded.
 public machine decomposition_protect(
     state: @mutable DecompositionState,
-    has_path: bool,
+    has_path: bool8,
     path: CanonicalPath
 )
     reaches none {
     transition state.kind == DECOMPOSITION_QUALIFIED_ROOT {
         true -> {},
         _ -> {
-            let invalid_input: bool = state.kind > DECOMPOSITION_QUALIFIED_ROOT || (!has_path) || path.length == 0u64 || path.length > MAX_PATH_SEGMENTS
+            let invalid_input: bool8 = state.kind > DECOMPOSITION_QUALIFIED_ROOT || (!has_path) || path.length == 0u64 || path.length > MAX_PATH_SEGMENTS
                 || (state.kind == DECOMPOSITION_QUALIFIED_FIELDS && state.field_count > MAX_QUALIFIED_FIELDS);
             transition invalid_input {
                 true -> {
@@ -416,7 +416,7 @@ public machine decomposition_protect(
                         _ -> {
                             let count: u64 = state.field_count;
                             let insert_index: u64 = find_qualified_field_slot(@state.fields[0u64..count], @normalized, 0u64, count);
-                            let already_present: bool = match insert_index < count {
+                            let already_present: bool8 = match insert_index < count {
                                 true -> compare_canonical_path_ref(@state.fields[insert_index], @normalized) == 0i8,
                                 false -> false
                             };
@@ -454,7 +454,7 @@ public machine decomposition_protect(
 public machine decomposition_requires_conservation_at(
     state: @DecompositionState,
     query_path: CanonicalPath
-) -> bool
+) -> bool8
     reaches none {
     transition state.kind {
         0u8 -> false,
@@ -472,7 +472,7 @@ public machine decomposition_requires_conservation_at(
         query_path: @CanonicalPath,
         field_count: u64,
         field_index: u64
-    ) -> bool
+    ) -> bool8
         requires field_count <= MAX_QUALIFIED_FIELDS && field_index <= field_count
         reaches none
         terminates by field_count - field_index {
@@ -494,7 +494,7 @@ machine binary_search_sorted_path_prefix(
     target_length: u64,
     low_index: u64,
     remaining_span: u64
-) -> bool
+) -> bool8
     requires target_length <= MAX_PATH_SEGMENTS
     requires low_index <= sorted_paths.length && remaining_span <= sorted_paths.length - low_index
     reaches none
@@ -570,7 +570,7 @@ machine binary_search_sorted_path_prefix(
 public machine delegated_cleanup_covers_field(
     delegated_paths: @[CanonicalPath],
     field_path: CanonicalPath
-) -> bool
+) -> bool8
     reaches none {
     transition delegated_paths.length == 0u64 || field_path.length > MAX_PATH_SEGMENTS {
         true -> false,
@@ -585,7 +585,7 @@ public machine delegated_cleanup_covers_field(
     machine delegated_paths_valid_and_sorted(
         delegated_paths: @[CanonicalPath],
         index: u64
-    ) -> bool
+    ) -> bool8
         requires index <= delegated_paths.length
         reaches none
         terminates by delegated_paths.length - index {
@@ -595,7 +595,7 @@ public machine delegated_cleanup_covers_field(
                 transition delegated_paths[index].length > MAX_PATH_SEGMENTS {
                     true -> false,
                     _ -> {
-                        let order_ok: bool = match index == 0u64 {
+                        let order_ok: bool8 = match index == 0u64 {
                             true -> true,
                             false -> compare_canonical_path_ref(@delegated_paths[index - 1u64], @delegated_paths[index]) <= 0i8
                         };
@@ -614,7 +614,7 @@ public machine delegated_cleanup_covers_field(
         field_path: @CanonicalPath,
         field_length: u64,
         prefix_length: u64
-    ) -> bool
+    ) -> bool8
         requires field_length <= MAX_PATH_SEGMENTS && prefix_length <= field_length + 1u64
         reaches none
         terminates by field_length + 1u64 - prefix_length {
@@ -633,7 +633,7 @@ public machine delegated_cleanup_covers_field(
 public machine residence_reset(
     residence: @mutable ResidenceRecord,
     owner_place: u64,
-    captured_region_available: bool
+    captured_region_available: bool8
 )
     reaches none {
     residence.owner_place = owner_place;
@@ -693,14 +693,14 @@ public machine residence_insert_position_slice(
     live_positions: @mutable [DescriptorPosition],
     live_count: @mutable u64,
     position: DescriptorPosition
-) -> bool
+) -> bool8
     reaches none {
     let count: u64 = $live_count;
     transition count > live_positions.length {
         true -> false,
         _ -> {
             let insert_index: u64 = find_live_position_slot(@live_positions[0u64..count], position, 0u64, count);
-            let already_present: bool = match insert_index < count {
+            let already_present: bool8 = match insert_index < count {
                 true -> compare_descriptor_position(live_positions[insert_index], position) == 0i8,
                 false -> false
             };
@@ -731,10 +731,10 @@ public machine residence_insert_position_slice(
 public machine residence_insert_position(
     residence: @mutable ResidenceRecord,
     position: DescriptorPosition
-) -> bool
+) -> bool8
     reaches none {
     mutable count: u64 = residence.live_count;
-    let ok: bool = residence_insert_position_slice(@mutable residence.live_positions[..], @mutable count, position);
+    let ok: bool8 = residence_insert_position_slice(@mutable residence.live_positions[..], @mutable count, position);
     match ok {
         true -> {
             residence.live_count = count;
@@ -748,7 +748,7 @@ public machine residence_insert_position(
 public machine residence_is_live_at_slice(
     live_positions: @[DescriptorPosition],
     query_position: DescriptorPosition
-) -> bool
+) -> bool8
     reaches none {
     let count: u64 = live_positions.length;
     transition count == 0u64 {
@@ -767,7 +767,7 @@ public machine residence_is_live_at_slice(
 public machine residence_is_live_at(
     residence: @ResidenceRecord,
     query_position: DescriptorPosition
-) -> bool
+) -> bool8
     reaches none {
     let count: u64 = residence.live_count;
     transition count == 0u64 || count > MAX_LIVE_POSITIONS {
@@ -778,13 +778,13 @@ public machine residence_is_live_at(
 
 /// 1:1 port of `Analysis::open_window`.
 public machine find_open_window(
-    has_vacant_resident: bool,
+    has_vacant_resident: bool8,
     vacant_resident_place: u64,
-    has_current_position: bool,
+    has_current_position: bool8,
     current_position: DescriptorPosition,
     residences: @[ResidenceRecord],
     regions: @[RegionWindowStatus],
-    placed_transfers: bool
+    placed_transfers: bool8
 ) -> OpenWindowResult
     reaches none {
     transition has_vacant_resident {
@@ -830,7 +830,7 @@ public machine find_open_window(
 
     machine scan_regions(
         regions: @[RegionWindowStatus],
-        placed_transfers: bool,
+        placed_transfers: bool8,
         region_index: u64
     ) -> OpenWindowResult
         requires region_index <= regions.length
@@ -839,7 +839,7 @@ public machine find_open_window(
         transition region_index < regions.length {
             true -> {
                 let status: RegionWindowStatus = regions[region_index];
-                let lent_window: bool = status.is_parameter && (!status.is_owned) && (status.is_affine || placed_transfers);
+                let lent_window: bool8 = status.is_parameter && (!status.is_owned) && (status.is_affine || placed_transfers);
                 transition status.present && (!status.whole) && (status.initializing_root || lent_window) {
                     true -> OpenWindowResult {
                             found: true,
@@ -857,8 +857,8 @@ public machine find_open_window(
 /// 1:1 port of `Analysis::fenced`.
 public machine classify_fenced_call(
     reach_kind: u8,
-    has_module: bool,
-    has_resolved_fence: bool,
+    has_module: bool8,
+    has_resolved_fence: bool8,
     resolved_fence_code: u8,
     window: OpenWindowResult
 ) -> FencedCallResult
@@ -877,7 +877,7 @@ public machine classify_fenced_call(
                         fence_code: 0u8
                     },
                 _ -> {
-                    let needs_module: bool = reach_kind == FENCE_REACH_CALLS || reach_kind == FENCE_REACH_BOUNDARY;
+                    let needs_module: bool8 = reach_kind == FENCE_REACH_CALLS || reach_kind == FENCE_REACH_BOUNDARY;
                     transition needs_module && (!has_module) {
                         true -> FencedCallResult {
                                 outcome: FENCED_OUTCOME_MALFORMED_NO_MODULE,
@@ -1020,14 +1020,14 @@ public machine insert_unique_place_slice(
     places: @mutable [u64],
     place_count: @mutable u64,
     place_id: u64
-) -> bool
+) -> bool8
     reaches none {
     let count: u64 = $place_count;
     transition count > places.length {
         true -> false,
         _ -> {
             let insert_index: u64 = find_place_slot(@places[0u64..count], place_id, 0u64, count);
-            let already_present: bool = match insert_index < count {
+            let already_present: bool8 = match insert_index < count {
                 true -> places[insert_index] == place_id,
                 false -> false
             };
@@ -1057,10 +1057,10 @@ public machine insert_unique_place_slice(
 machine insert_unique_place(
     entry: @mutable ReferenceBackingEntry,
     place_id: u64
-) -> bool
+) -> bool8
     reaches none {
     mutable count: u64 = entry.place_count;
-    let ok: bool = insert_unique_place_slice(@mutable entry.places[..], @mutable count, place_id);
+    let ok: bool8 = insert_unique_place_slice(@mutable entry.places[..], @mutable count, place_id);
     match ok {
         true -> {
             entry.place_count = count;
@@ -1075,14 +1075,14 @@ public machine reference_backing_record(
     table: @mutable ReferenceBackingTable,
     position: DescriptorPosition,
     place_id: u64
-) -> bool
+) -> bool8
     reaches none {
     let count: u64 = table.entry_count;
     transition count > MAX_BACKING_ENTRIES {
         true -> false,
         _ -> {
             let slot_index: u64 = find_backing_entry_slot(@table.entries[0u64..count], position, 0u64, count);
-            let found_existing: bool = match slot_index < count {
+            let found_existing: bool8 = match slot_index < count {
                 true -> compare_descriptor_position(table.entries[slot_index].position, position) == 0i8,
                 false -> false
             };
@@ -1142,7 +1142,7 @@ public machine reference_backing_lookup(
 /// 1:1 port of `placed::stable_accessor`.
 public machine find_stable_accessor(
     operations: @[AccessViewOperationRow],
-    is_boundary_call: bool,
+    is_boundary_call: bool8,
     boundary_id: u64
 ) -> StableAccessorMatch
     reaches none {
@@ -1199,9 +1199,9 @@ public machine find_stable_accessor(
 /// 1:1 port of `placed::needs_custody`.
 public machine stable_accessor_needs_custody(
     accessor_match: StableAccessorMatch,
-    has_structural_result: bool,
+    has_structural_result: bool8,
     structural_argument_count: u64
-) -> bool
+) -> bool8
     reaches none {
     accessor_match.found && (accessor_match.accessor_kind == ACCESSOR_KIND_TAKE || accessor_match.accessor_kind == ACCESSOR_KIND_SWAP || has_structural_result
         || structural_argument_count > 1u64)
@@ -1252,7 +1252,7 @@ machine scan_place_residences_pinned(
     target_place_id: u64,
     entry_position: DescriptorPosition,
     cursor_index: u64
-) -> bool
+) -> bool8
     requires cursor_index <= residences.length
     reaches none
     terminates by residences.length - cursor_index {
@@ -1275,14 +1275,14 @@ machine scan_place_residences_pinned(
 machine residences_sorted_by_owner(
     residences: @[ResidenceRecord],
     index: u64
-) -> bool
+) -> bool8
     requires index <= residences.length
     reaches none
     terminates by residences.length - index {
     transition index >= residences.length {
         true -> true,
         false -> {
-            let order_ok: bool = match index == 0u64 {
+            let order_ok: bool8 = match index == 0u64 {
                 true -> true,
                 false -> residences[index - 1u64].owner_place <= residences[index].owner_place
             };
@@ -1299,7 +1299,7 @@ machine scan_all_residences_pinned(
     target_place_id: u64,
     entry_position: DescriptorPosition,
     cursor_index: u64
-) -> bool
+) -> bool8
     requires cursor_index <= residences.length
     reaches none
     terminates by residences.length - cursor_index {
@@ -1318,7 +1318,7 @@ public machine residence_is_pinned_at_block_entry(
     residences: @[ResidenceRecord],
     target_place_id: u64,
     target_block_id: u64
-) -> bool
+) -> bool8
     reaches none {
     transition residences.length == 0u64 {
         true -> false,
@@ -1364,16 +1364,16 @@ public data ByteCarrierDesc [copy] {
 
 public data ComponentCarrierDecl [copy] {
     type_id: u64;
-    is_byte_sequence: bool;
+    is_byte_sequence: bool8;
     carrier: ByteCarrierDesc;
 }
 
 public data ComponentFieldDesc [copy] {
-    is_erased: bool;
-    has_structural_type: bool;
+    is_erased: bool8;
+    has_structural_type: bool8;
     structural_type_id: u64;
     byte_carrier: ByteCarrierDesc;
-    has_inline_carrier: bool;
+    has_inline_carrier: bool8;
     inline_carrier_type_id: u64;
 }
 
@@ -1384,7 +1384,7 @@ public data ComponentChildResolution [copy] {
 
 public machine byte_carrier_is_borrowed(
     carrier: ByteCarrierDesc
-) -> bool
+) -> bool8
     reaches none {
     carrier.kind == BYTE_CARRIER_BORROWED_VIEW || carrier.kind == BYTE_CARRIER_BOUNDED_VIEW
 }
@@ -1392,7 +1392,7 @@ public machine byte_carrier_is_borrowed(
 public machine byte_carrier_geometry_matches(
     field_carrier: ByteCarrierDesc,
     declared_carrier: ByteCarrierDesc
-) -> bool
+) -> bool8
     reaches none {
     match field_carrier.kind == declared_carrier.kind {
         false -> false,
@@ -1512,7 +1512,7 @@ machine all_path_spans_valid(
     spans: @[PathSpan],
     segment_pool_len: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= spans.length
     reaches none
     terminates by spans.length - idx {
@@ -1570,7 +1570,7 @@ public machine decomposition_protect_slice(
     field_count: @mutable u64,
     segment_pool: @mutable [u64],
     segment_used: @mutable u64,
-    has_path: bool,
+    has_path: bool8,
     path_segments: @[u64]
 )
     reaches none {
@@ -1580,7 +1580,7 @@ public machine decomposition_protect_slice(
     transition cur_kind == DECOMPOSITION_QUALIFIED_ROOT {
         true -> {},
         _ -> {
-            let bad_header: bool = cur_kind > DECOMPOSITION_QUALIFIED_ROOT || (!has_path) || path_segments.length == 0u64 || cur_count > field_spans.length
+            let bad_header: bool8 = cur_kind > DECOMPOSITION_QUALIFIED_ROOT || (!has_path) || path_segments.length == 0u64 || cur_count > field_spans.length
                 || cur_used > segment_pool.length;
             match bad_header {
                 true -> {
@@ -1617,7 +1617,7 @@ public machine decomposition_protect_slice(
                                         0u64,
                                         cur_count
                                     );
-                                    let already_present: bool = match insert_index < cur_count {
+                                    let already_present: bool8 = match insert_index < cur_count {
                                         true -> compare_path_span(field_spans[insert_index], @segment_pool[0u64..cur_used], path_segments) == 0i8,
                                         false -> false
                                     };
@@ -1693,7 +1693,7 @@ public machine decomposition_requires_conservation_at_slice(
     field_spans: @[PathSpan],
     segment_pool: @[u64],
     query_segments: @[u64]
-) -> bool
+) -> bool8
     reaches none {
     transition kind {
         0u8 -> false,
@@ -1705,7 +1705,7 @@ public machine decomposition_requires_conservation_at_slice(
         span: PathSpan,
         pool: @[u64],
         query: @[u64]
-    ) -> bool
+    ) -> bool8
         reaches none {
         let s: u64 = span.start;
         let l: u64 = span.length;
@@ -1720,7 +1720,7 @@ public machine decomposition_requires_conservation_at_slice(
         pool: @[u64],
         query: @[u64],
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires idx <= spans.length
         reaches none
         terminates by spans.length - idx {
@@ -1740,7 +1740,7 @@ public machine delegated_cleanup_covers_field_slice(
     delegated_spans: @[PathSpan],
     segment_pool: @[u64],
     field_segments: @[u64]
-) -> bool
+) -> bool8
     reaches none {
     transition delegated_spans.length == 0u64 {
         true -> false,
@@ -1755,7 +1755,7 @@ public machine delegated_cleanup_covers_field_slice(
         prev_span: PathSpan,
         cur_span: PathSpan,
         pool: @[u64]
-    ) -> bool
+    ) -> bool8
         reaches none {
         let prev_s: u64 = prev_span.start;
         let prev_l: u64 = prev_span.length;
@@ -1771,7 +1771,7 @@ public machine delegated_cleanup_covers_field_slice(
         spans: @[PathSpan],
         pool: @[u64],
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires idx <= spans.length
         reaches none
         terminates by spans.length - idx {
@@ -1779,7 +1779,7 @@ public machine delegated_cleanup_covers_field_slice(
             false -> true,
             true -> {
                 let cur: PathSpan = spans[idx];
-                let valid_and_ordered: bool = match idx == 0u64 {
+                let valid_and_ordered: bool8 = match idx == 0u64 {
                     true -> cur.start <= pool.length && cur.length <= pool.length - cur.start,
                     false -> span_pair_in_order(spans[idx - 1u64], cur, pool)
                 };
@@ -1795,7 +1795,7 @@ public machine delegated_cleanup_covers_field_slice(
         spans: @[PathSpan],
         pool: @[u64],
         target: @[u64]
-    ) -> bool
+    ) -> bool8
         reaches none {
         let pos: u64 = find_qualified_path_span_slot(spans, pool, target, 0u64, spans.length);
         match pos < spans.length {
@@ -1809,7 +1809,7 @@ public machine delegated_cleanup_covers_field_slice(
         pool: @[u64],
         field_segments: @[u64],
         prefix_len: u64
-    ) -> bool
+    ) -> bool8
         requires prefix_len <= field_segments.length
         reaches none
         terminates by field_segments.length - prefix_len {
@@ -1827,14 +1827,14 @@ public machine delegated_cleanup_covers_field_slice(
 /// Unbounded flat-CSR version of `find_open_window` lifting `MAX_LIVE_POSITIONS = 16`
 /// and `MAX_RESIDENCES = 16`.
 public machine find_open_window_slice(
-    has_vacant_resident: bool,
+    has_vacant_resident: bool8,
     vacant_resident_place: u64,
-    has_current_position: bool,
+    has_current_position: bool8,
     current_position: DescriptorPosition,
     residences: @[ResidenceSpan],
     live_positions: @[DescriptorPosition],
     regions: @[RegionWindowStatus],
-    placed_transfers: bool
+    placed_transfers: bool8
 ) -> OpenWindowResult
     reaches none {
     transition has_vacant_resident {
@@ -1870,7 +1870,7 @@ public machine find_open_window_slice(
                 let rec: ResidenceSpan = residences[idx];
                 let s: u64 = rec.live_start;
                 let c: u64 = rec.live_count;
-                let live_hit: bool = match !rec.captured_region_available && s <= live_positions.length && c <= live_positions.length - s {
+                let live_hit: bool8 = match !rec.captured_region_available && s <= live_positions.length && c <= live_positions.length - s {
                     false -> false,
                     true -> residence_is_live_at_slice(@live_positions[s..s + c], current_position)
                 };
@@ -1888,7 +1888,7 @@ public machine find_open_window_slice(
 
     machine scan_regions(
         regions: @[RegionWindowStatus],
-        placed_transfers: bool,
+        placed_transfers: bool8,
         region_index: u64
     ) -> OpenWindowResult
         requires region_index <= regions.length
@@ -1897,7 +1897,7 @@ public machine find_open_window_slice(
         transition region_index < regions.length {
             true -> {
                 let status: RegionWindowStatus = regions[region_index];
-                let lent_window: bool = status.is_parameter && (!status.is_owned) && (status.is_affine || placed_transfers);
+                let lent_window: bool8 = status.is_parameter && (!status.is_owned) && (status.is_affine || placed_transfers);
                 transition status.present && (!status.whole) && (status.initializing_root || lent_window) {
                     true -> OpenWindowResult {
                             found: true,
@@ -1918,7 +1918,7 @@ public machine residence_is_pinned_at_block_entry_slice(
     live_positions: @[DescriptorPosition],
     target_place_id: u64,
     target_block_id: u64
-) -> bool
+) -> bool8
     reaches none {
     transition residences.length == 0u64 {
         true -> false,
@@ -1938,7 +1938,7 @@ public machine residence_is_pinned_at_block_entry_slice(
         rec: ResidenceSpan,
         live_positions: @[DescriptorPosition],
         entry_position: DescriptorPosition
-    ) -> bool
+    ) -> bool8
         reaches none {
         let s: u64 = rec.live_start;
         let c: u64 = rec.live_count;
@@ -1951,14 +1951,14 @@ public machine residence_is_pinned_at_block_entry_slice(
     machine residences_sorted(
         residences: @[ResidenceSpan],
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires idx <= residences.length
         reaches none
         terminates by residences.length - idx {
         transition idx < residences.length {
             false -> true,
             true -> {
-                let order_ok: bool = match idx == 0u64 {
+                let order_ok: bool8 = match idx == 0u64 {
                     true -> true,
                     false -> residences[idx - 1u64].owner_place <= residences[idx].owner_place
                 };
@@ -2007,7 +2007,7 @@ public machine residence_is_pinned_at_block_entry_slice(
         target_place_id: u64,
         entry_position: DescriptorPosition,
         cursor: u64
-    ) -> bool
+    ) -> bool8
         requires cursor <= residences.length
         reaches none
         terminates by residences.length - cursor {
@@ -2031,7 +2031,7 @@ public machine residence_is_pinned_at_block_entry_slice(
         target_place_id: u64,
         entry_position: DescriptorPosition,
         cursor: u64
-    ) -> bool
+    ) -> bool8
         requires cursor <= residences.length
         reaches none
         terminates by residences.length - cursor {
@@ -2085,7 +2085,7 @@ public machine reference_backing_record_slice(
     place_used: @mutable u64,
     position: DescriptorPosition,
     place_id: u64
-) -> bool
+) -> bool8
     reaches none {
     let cur_entries: u64 = $entry_count;
     let cur_used: u64 = $place_used;
@@ -2093,7 +2093,7 @@ public machine reference_backing_record_slice(
         true -> false,
         false -> {
             let slot_index: u64 = find_backing_span_slot(@entries[0u64..cur_entries], position, 0u64, cur_entries);
-            let found_existing: bool = match slot_index < cur_entries {
+            let found_existing: bool8 = match slot_index < cur_entries {
                 true -> compare_descriptor_position(entries[slot_index].position, position) == 0i8,
                 false -> false
             };
@@ -2105,7 +2105,7 @@ public machine reference_backing_record_slice(
                         false -> false,
                         true -> {
                             let local_pos: u64 = find_place_slot(@place_pool[p_start..p_start + p_count], place_id, 0u64, p_count);
-                            let already_present: bool = match local_pos < p_count {
+                            let already_present: bool8 = match local_pos < p_count {
                                 true -> place_pool[p_start + local_pos] == place_id,
                                 false -> false
                             };

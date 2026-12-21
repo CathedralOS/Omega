@@ -171,7 +171,7 @@ machine write_structural_types(
             type_index == input.structural_type_count -> |decl_err|::CODEC_OK,
             _ -> {
                 let spec: |canon|::PublishedStructuralTypeSpec = input.structural_types[type_index];
-                let gated: bool = list < input.requirement_list_count && list < input.requirement_lists.length && input.requirement_lists[list].owner == spec.id;
+                let gated: bool8 = list < input.requirement_list_count && list < input.requirement_lists.length && input.requirement_lists[list].owner == spec.id;
                 let tid: u32 = scratch.structural_type_id_idx[type_index];
                 mutable hdr: |stype|::DeclarationHeader;
                 hdr.quotient_carrier = 0u64;

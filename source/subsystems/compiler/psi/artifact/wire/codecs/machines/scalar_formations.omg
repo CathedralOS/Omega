@@ -26,8 +26,8 @@ public machine read_formations(
     owner: u64,
     tails: @mutable TailSites,
     runtime: @mutable RuntimeSites,
-    native_admission: bool
-) -> bool {
+    native_admission: bool8
+) -> bool8 {
     let empty_exits: [u64; 0] = [];
     read_formations_with_exits(bytes, pos, sites, @empty_exits[..], owner, tails, runtime, native_admission)
 }
@@ -40,10 +40,10 @@ public machine read_formations_with_exits(
     owner: u64,
     tails: @mutable TailSites,
     runtime: @mutable RuntimeSites,
-    native_admission: bool
-) -> bool {
+    native_admission: bool8
+) -> bool8 {
     mutable ids: [u64; |scalar|::MAX_CALL_SITES];
-    mutable blocking: [bool; |scalar|::MAX_CALL_SITES];
+    mutable blocking: [bool8; |scalar|::MAX_CALL_SITES];
     mutable sorted_exits: [u64; 32];
     let count: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, pos);
     let total: u64 = count.value as u64;
@@ -80,7 +80,7 @@ public machine read_formations_with_exits(
         src: @[u64],
         dst: @mutable [u64],
         at: u64
-    ) -> bool
+    ) -> bool8
         requires at <= src.length && src.length <= dst.length
         terminates by src.length - at {
         transition at < src.length {
@@ -98,13 +98,13 @@ public machine read_formations_with_exits(
         owner: u64,
         tails: @mutable TailSites,
         calls: @[u64],
-        blocking: @[bool],
+        blocking: @[bool8],
         exits: @[u64],
         remaining: u64,
         index: u64,
         exit_index: u64,
         previous: u64
-    ) -> bool
+    ) -> bool8
         terminates by remaining {
         transition {
             remaining == 0 -> index == calls.length && exit_index == exits.length,
@@ -150,7 +150,7 @@ public machine matches_external_exit_edges(
     body: @|scalar|::ScalarBodyResult,
     exit_edges: @[u64],
     index: u64
-) -> bool
+) -> bool8
     requires index <= |scalar|::MAX_BLOCKS
     terminates by |scalar|::MAX_BLOCKS - index {
     transition {
@@ -172,7 +172,7 @@ public machine matches_external_exit_edges(
         items: @[u64],
         wanted: u64,
         at: u64
-    ) -> bool
+    ) -> bool8
         requires at <= items.length
         terminates by items.length - at {
         transition {
@@ -193,7 +193,7 @@ public machine validate_tails(
     tails: @TailSites,
     owner: u64,
     heads: @mutable [u64]
-) -> bool {
+) -> bool8 {
     transition {
         tails.count == 0 -> true,
         !body.cyclic || body.termination_guaranteed || tails.owner_edge == 0 -> false,
@@ -230,7 +230,7 @@ public machine validate_tails(
         heads: @mutable [u64],
         root: u64,
         index: u64
-    ) -> bool
+    ) -> bool8
         requires index <= |scalar|::MAX_BLOCKS
         terminates by |scalar|::MAX_BLOCKS - index {
         transition {
@@ -270,7 +270,7 @@ public machine unique_edge_source(
         _ -> {
             let slot: u64 = body.first_block + i;
             let exit: |scalar|::ScalarExit = table.rows[slot].exit;
-            let matches: bool = match exit {
+            let matches: bool8 = match exit {
                 |scalar|::ScalarExit::Jump { successor } -> successor.edge == edge,
                 |scalar|::ScalarExit::Return { edge as id, value as _ } -> id == edge,
                 |scalar|::ScalarExit::ReturnUnit { edge as id } -> id == edge,
@@ -295,7 +295,7 @@ public machine signature_matches(
     params: @[|scalar|::ScalarValue],
     count: u64,
     i: u64
-) -> bool
+) -> bool8
     requires i <= count
     terminates by count - i {
     transition {
@@ -309,7 +309,7 @@ public machine signature_matches(
 
 machine local_formation(
     row: |formation|::CallFormationRecord
-) -> bool {
+) -> bool8 {
     let acknowledgement: |formation|::CallAcknowledgementRecord = row.acknowledgement;
     acknowledgement.origin == |formation|::TAG_CALL_ORIGIN_AUTHORED && acknowledgement.suspend_modality == |formation|::TAG_MODALITY_NEVER && acknowledgement.block_modality <= |formation|::TAG_MODALITY_MAY
 }
@@ -319,7 +319,7 @@ machine local_formation(
 // only the IDs, independently for each namespace.
 public machine distinct_call_sites(
     sites: @[|scalar|::CallSite]
-) -> bool {
+) -> bool8 {
     mutable ids: [u64; |scalar|::MAX_CALL_SITES];
     order_call_sites(sites, @mutable ids[..], 0, 0) <= sites.length
 }
@@ -365,9 +365,9 @@ machine mark_blocking(
     sites: @[|scalar|::CallSite],
     ids: @[u64],
     split: u64,
-    blocking: @mutable [bool],
+    blocking: @mutable [bool8],
     index: u64
-) -> bool
+) -> bool8
     requires index <= sites.length
     terminates by sites.length - index {
     transition {
@@ -393,8 +393,8 @@ machine mark_blocking(
 
 machine permits_blocking(
     row: |formation|::CallFormationRecord,
-    possible: bool
-) -> bool {
+    possible: bool8
+) -> bool8 {
     !possible || row.acknowledgement.block_modality == |formation|::TAG_MODALITY_MAY
 }
 
@@ -404,12 +404,12 @@ machine formations(
     bytes: @[u8],
     pos: @mutable |cursor|::Cursor,
     sites: @[u64],
-    blocking: @[bool],
+    blocking: @[bool8],
     runtime: @mutable RuntimeSites,
     remaining: u64,
     index: u64,
     previous: u64
-) -> bool
+) -> bool8
     terminates by remaining {
     transition {
         remaining == 0 || pos.offset >= bytes.length || bytes[pos.offset] != |formation|::TAG_CALL_SITE_OPERATION -> index == sites.length,
@@ -444,8 +444,8 @@ public machine matches_runtime_sites(
     ids: @[u64],
     index: u64,
     matched: u64,
-    native_admission: bool
-) -> bool
+    native_admission: bool8
+) -> bool8
     requires index <= ops.length
     terminates by ops.length - index {
     transition {

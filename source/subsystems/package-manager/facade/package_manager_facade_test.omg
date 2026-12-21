@@ -15,7 +15,7 @@ public trait PackageManagerFacadeTests {
 }
 
 machine assert_true(
-    condition: bool
+    condition: bool8
 )
     ensures condition
     crashes? Trap {
@@ -30,7 +30,7 @@ machine assert_true(
 machine bytes_equal(
     left_bytes: @[u8],
     right_bytes: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     match left_bytes.length != right_bytes.length {
         true -> false,
@@ -41,7 +41,7 @@ machine bytes_equal(
         left_slice: @[u8],
         right_slice: @[u8],
         byte_index: u64
-    ) -> bool
+    ) -> bool8
         requires left_slice.length == right_slice.length && byte_index <= left_slice.length
         terminates by left_slice.length - byte_index
         reaches none {

@@ -35,10 +35,10 @@ public machine ordering_solve_spfa_csr(
     out_offsets: @mutable [u64],
     out_edge_indices: @mutable [u64],
     path_lengths: @mutable [u64],
-    in_queue: @mutable [bool],
+    in_queue: @mutable [bool8],
     worklist: @mutable [u64],
     dist: @mutable [i64]
-) -> bool
+) -> bool8
     requires node_count >= 1u64
     requires node_count <= 256u64
     requires edge_count <= edges.length
@@ -60,7 +60,7 @@ public machine ordering_lower_endpoint_spfa_csr(
     in_offsets: @mutable [u64],
     in_edge_indices: @mutable [u64],
     path_lengths: @mutable [u64],
-    in_queue: @mutable [bool],
+    in_queue: @mutable [bool8],
     worklist: @mutable [u64],
     lower: @mutable [i64]
 ) -> |po|::OptI64

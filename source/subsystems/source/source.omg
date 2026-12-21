@@ -65,12 +65,12 @@ public data RewriteExecutionOutcome [copy] {
     plan_status: u8;
     edit_count: u64;
     written_length: u64;
-    changed: bool;
+    changed: bool8;
 }
 
 public data RewritePreflightOutcome [copy] {
     status: u8;
-    has_candidates: bool;
+    has_candidates: bool8;
     token_count: u64;
     transaction_status: u8;
 }
@@ -237,7 +237,7 @@ public machine lookup_rewrite_rule(
 }
 
 public data RewriteRosterResult [copy] {
-    ok: bool;
+    ok: bool8;
     written_length: u64;
 }
 
@@ -262,7 +262,7 @@ public machine write_rewrite_rule_label(
 public machine scan_rewrite_tokens(
     source_bytes: @[u8],
     workspace: @mutable SourceWorkspace
-) -> bool {
+) -> bool8 {
     |rewrite_tokens|::scan_code_tokens(source_bytes, @mutable workspace.rewrite_tokens)
 }
 
@@ -275,7 +275,7 @@ public machine validate_rewrite_target_path(
 public machine verify_rewrite_unchanged(
     current_bytes: @[u8],
     original_bytes: @[u8]
-) -> bool {
+) -> bool8 {
     |rewrite_transaction|::verify_no_concurrent_edit(current_bytes, original_bytes)
 }
 
@@ -297,9 +297,9 @@ public machine parse_rewrite_manifest(
 
 public machine begin_rewrite_transaction(
     state: @mutable |rewrite_transaction|::RewriteTransactionState,
-    pending_journal_exists: bool,
-    all_paths_valid: bool,
-    all_originals_match: bool,
+    pending_journal_exists: bool8,
+    all_paths_valid: bool8,
+    all_originals_match: bool8,
     file_count: u64
 ) -> u8 {
     |rewrite_transaction|::transaction_begin_commit(state, pending_journal_exists, all_paths_valid, all_originals_match, file_count)
@@ -308,15 +308,15 @@ public machine begin_rewrite_transaction(
 public machine finish_rewrite_staging(
     state: @mutable |rewrite_transaction|::RewriteTransactionState,
     staged_count: u64,
-    manifest_synced: bool
+    manifest_synced: bool8
 ) -> u8 {
     |rewrite_transaction|::transaction_finish_staging(state, staged_count, manifest_synced)
 }
 
 public machine step_rewrite_transaction(
     state: @mutable |rewrite_transaction|::RewriteTransactionState,
-    write_succeeded: bool,
-    rollback_succeeded: bool
+    write_succeeded: bool8,
+    rollback_succeeded: bool8
 ) -> u8 {
     |rewrite_transaction|::transaction_apply_write_step(state, write_succeeded, rollback_succeeded)
 }
@@ -342,7 +342,7 @@ public machine plan_and_apply_source_rewrites(
                 changed: false
             },
         SourceEncoding::Valid -> {
-            let scanned_ok: bool = |rewrite_tokens|::scan_code_tokens(source_bytes, @mutable workspace.rewrite_tokens);
+            let scanned_ok: bool8 = |rewrite_tokens|::scan_code_tokens(source_bytes, @mutable workspace.rewrite_tokens);
             let token_count: u64 = workspace.rewrite_tokens.token_count;
             transition !scanned_ok || token_count > |rewrite_tokens|::MAX_CODE_TOKENS {
                 true ->
@@ -402,7 +402,7 @@ public machine plan_and_apply_source_rewrites(
 // ---------------------------------------------------------------------------
 
 public machine resolve_complexity_analysis_limit(
-    has_override: bool,
+    has_override: bool8,
     override_limit: u64
 ) -> u64 {
     |complexity_work|::effective_analysis_limit(has_override, override_limit)
@@ -418,7 +418,7 @@ public machine compare_complexity_budget(
 public machine review_complexity_report(
     current: |complexity_work|::ReportConclusion,
     baseline: |complexity_work|::ReportConclusion,
-    evidence_equal: bool
+    evidence_equal: bool8
 ) -> u8 {
     |complexity_work|::review_against(current, baseline, evidence_equal)
 }
@@ -447,7 +447,7 @@ public machine update_complexity_view_length(
     entries: @mutable [|complexity_summaries|::SlotLengthEntry],
     entry_count: u64,
     slot_id: u64,
-    has_length: bool,
+    has_length: bool8,
     length: u64,
     fuel: |complexity_work|::FuelState
 ) -> |complexity_summaries|::LengthsMutOutcome
@@ -475,8 +475,8 @@ public machine cache_complexity_summary(
     lengths: @[|complexity_summaries|::SummaryLength],
     length_count: u64,
     channels: |complexity_work|::WorkChannels,
-    traversed: bool
-) -> bool
+    traversed: bool8
+) -> bool8
     requires arg_count <= args.length
     requires length_count <= lengths.length {
     |complexity_summaries|::summary_remember(summary_table, context, args, arg_count, lengths, length_count, channels, traversed)
@@ -658,12 +658,12 @@ public machine analyze_complexity_report(
     view_args: @[|complexity_paths|::StructuralViewArg],
     cleanup_actions: @[|complexity_paths|::CleanupAction],
     cycle_blocks: @[u64],
-    has_entry: bool,
+    has_entry: bool8,
     entry_machine_index: u64,
     entry_machine_id: u64,
-    has_budget: bool,
+    has_budget: bool8,
     budget: u64,
-    has_analysis_limit: bool,
+    has_analysis_limit: bool8,
     analysis_limit: u64,
     config: |complexity_paths|::WalkConfig,
     summary_table: @mutable [|complexity_summaries|::SummaryRecord],
@@ -746,9 +746,9 @@ public machine analyze_module_padding(
     target_family: u8,
     target_name: |analysis_model|::TextSlice,
     config: |analysis_model|::Config,
-    timed: bool,
+    timed: bool8,
     total_machines: u64,
-    has_source_lines: bool,
+    has_source_lines: bool8,
     source_lines: u64,
     declarations: @[|analysis_layout|::RecordDeclSpec],
     declaration_count: u64,
@@ -763,8 +763,8 @@ public machine analyze_module_padding(
     records_scratch: @mutable [|analysis_layout|::MeasuredRecord],
     placements_scratch: @mutable [|analysis_ordering|::Placement],
     pending_scratch: @mutable [u64],
-    visited_scratch: @mutable [bool],
-    constrained_scratch: @mutable [bool],
+    visited_scratch: @mutable [bool8],
+    constrained_scratch: @mutable [bool8],
     order_work: @mutable [u32],
     dp_work: @mutable [|analysis_ordering|::SubsetBest],
     findings_out: @mutable [|analysis_model|::Finding],
@@ -885,7 +885,7 @@ public machine collect_module_allocation_findings(
     machine_id: u64,
     machine_name: |analysis_model|::TextSlice,
     cycle_representative_block_id: u64,
-    checked_rankings: bool,
+    checked_rankings: bool8,
     max_visits: |analysis_visits|::VisitsBoundOutcome,
     sites: @[|analysis_allocation|::AllocationSiteOp],
     site_count: u64,
@@ -992,12 +992,12 @@ public machine decode_analysis_wire_report(
 machine token_matches_rewrite_mask(
     token_kind: u16,
     rule_mask: u8
-) -> bool {
-    let matches_call_markers: bool = (rule_mask & REWRITE_MASK_CALL_MARKERS) != 0u8 && (token_kind == |rewrite_tokens|::TOK_SUSPENDS || token_kind == |rewrite_tokens|::TOK_BLOCKS);
-    let matches_terminates: bool = (rule_mask & REWRITE_MASK_TERMINATES) != 0u8 && token_kind == |rewrite_tokens|::TOK_TERMINATES;
-    let matches_effects: bool = (rule_mask & REWRITE_MASK_EFFECT_CLAUSES) != 0u8 && (token_kind == |rewrite_tokens|::TOK_CRASHES || token_kind == |rewrite_tokens|::TOK_BLOCKS
+) -> bool8 {
+    let matches_call_markers: bool8 = (rule_mask & REWRITE_MASK_CALL_MARKERS) != 0u8 && (token_kind == |rewrite_tokens|::TOK_SUSPENDS || token_kind == |rewrite_tokens|::TOK_BLOCKS);
+    let matches_terminates: bool8 = (rule_mask & REWRITE_MASK_TERMINATES) != 0u8 && token_kind == |rewrite_tokens|::TOK_TERMINATES;
+    let matches_effects: bool8 = (rule_mask & REWRITE_MASK_EFFECT_CLAUSES) != 0u8 && (token_kind == |rewrite_tokens|::TOK_CRASHES || token_kind == |rewrite_tokens|::TOK_BLOCKS
         || token_kind == |rewrite_tokens|::TOK_SUSPENDS);
-    let matches_invokes: bool = (rule_mask & REWRITE_MASK_INVOKES) != 0u8 && token_kind == |rewrite_tokens|::TOK_INVOKES;
+    let matches_invokes: bool8 = (rule_mask & REWRITE_MASK_INVOKES) != 0u8 && token_kind == |rewrite_tokens|::TOK_INVOKES;
     matches_call_markers || matches_terminates || matches_effects || matches_invokes
 }
 
@@ -1006,7 +1006,7 @@ machine scan_tokens_for_rewrite_candidates(
     cursor: u64,
     token_count: u64,
     rule_mask: u8
-) -> bool
+) -> bool8
     requires token_count <= tokens.length
     requires cursor <= token_count
     terminates by token_count - cursor {
@@ -1048,7 +1048,7 @@ public machine preflight_source_rewrite(
                         transaction_status: |rewrite_transaction|::TXN_OK
                     },
                 SourceEncoding::Valid -> {
-                    let scanned_ok: bool = scan_rewrite_tokens(source_bytes, workspace);
+                    let scanned_ok: bool8 = scan_rewrite_tokens(source_bytes, workspace);
                     let token_count: u64 = workspace.rewrite_tokens.token_count;
                     transition !scanned_ok || token_count > |rewrite_tokens|::MAX_CODE_TOKENS {
                         true ->
@@ -1076,7 +1076,7 @@ public machine preflight_source_rewrite(
                                         transaction_status: |rewrite_transaction|::TXN_OK
                                     },
                                 false -> {
-                                    let has_candidates: bool = scan_tokens_for_rewrite_candidates(
+                                    let has_candidates: bool8 = scan_tokens_for_rewrite_candidates(
                                         @workspace.rewrite_tokens.tokens[..],
                                         0u64,
                                         token_count,
@@ -1101,9 +1101,9 @@ public machine preflight_source_rewrite(
 // Hosted CLI preflight for `omega source complexity`: resolves effective
 // analysis limit, checks budget verdict helper, and exercises fuel metering.
 public machine preflight_complexity_request(
-    has_analysis_limit: bool,
+    has_analysis_limit: bool8,
     analysis_limit: u64,
-    has_budget: bool,
+    has_budget: bool8,
     budget: u64
 ) -> ComplexityPreflightOutcome {
     let effective_limit: u64 = resolve_complexity_analysis_limit(has_analysis_limit, analysis_limit);
@@ -1155,27 +1155,27 @@ public machine source_is_identifier(
     src_bytes: @[u8],
     start: u64,
     len: u64
-) -> bool {
+) -> bool8 {
     |kw|::is_identifier(src_bytes, start, len)
 }
 
 public machine source_is_word_token(
     kind: u16
-) -> bool {
+) -> bool8 {
     |lex|::is_word_token(kind)
 }
 
 public machine source_lex_slice(
     src_bytes: @[u8],
     ts: @mutable |lex|::TokenStream
-) -> bool {
+) -> bool8 {
     |lex|::lex_slice(src_bytes, ts)
 }
 
 public machine source_lex_slice_small(
     src_bytes: @[u8],
     ts: @mutable |lex|::SmallTokenStream
-) -> bool {
+) -> bool8 {
     |lex|::lex_slice_small(src_bytes, ts)
 }
 

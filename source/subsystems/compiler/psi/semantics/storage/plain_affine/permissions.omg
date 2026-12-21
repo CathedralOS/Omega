@@ -33,15 +33,15 @@ public data TypePermDesc [copy] {
     id: u64;
     shape: u32;
     multiplicity: u32;
-    is_copyable: bool;
-    has_nominal_cleanup: bool;
-    nominal_cleanup_valid: bool;
-    owns_linear_claim: bool;
-    no_code_affine_cleanup: bool;
-    descriptor_cleanup: bool;
-    has_literal_array_len: bool;
+    is_copyable: bool8;
+    has_nominal_cleanup: bool8;
+    nominal_cleanup_valid: bool8;
+    owns_linear_claim: bool8;
+    no_code_affine_cleanup: bool8;
+    descriptor_cleanup: bool8;
+    has_literal_array_len: bool8;
     array_element: u64;
-    has_erased_field: bool;
+    has_erased_field: bool8;
     child_start: u64;
     child_len: u64;
 }
@@ -64,18 +64,18 @@ public machine declared_multiplicity(
 /// 1:1 port of `permissions::required_parameter_multiplicity`.
 /// Returns `true` when the block parameter requires carried `Affine` custody.
 public machine requires_carried_affine_multiplicity(
-    is_block_param: bool,
+    is_block_param: bool8,
     access: u32,
     multiplicity: u32,
-    is_copyable: bool,
+    is_copyable: bool8,
     shape: u32
-) -> bool {
+) -> bool8 {
     is_block_param && access == ACCESS_OWNED && multiplicity == MULT_AFFINE && is_copyable && shape == SHAPE_SHARED_REF
 }
 
 machine valid_type_tags(
     row: TypePermDesc
-) -> bool {
+) -> bool8 {
     row.shape <= SHAPE_SHARED_REF && row.multiplicity <= MULT_LINEAR
 }
 
@@ -92,10 +92,10 @@ public machine validate_type_permissions(
     machine check_pair(
         parent: TypePermDesc,
         child: TypePermDesc
-    ) -> bool {
-        let bad_copy: bool = parent.is_copyable && !child.is_copyable;
-        let bad_nocode: bool = parent.no_code_affine_cleanup && (!child.no_code_affine_cleanup || child.multiplicity == MULT_LINEAR);
-        let bad_desc: bool = parent.descriptor_cleanup && !child.descriptor_cleanup;
+    ) -> bool8 {
+        let bad_copy: bool8 = parent.is_copyable && !child.is_copyable;
+        let bad_nocode: bool8 = parent.no_code_affine_cleanup && (!child.no_code_affine_cleanup || child.multiplicity == MULT_LINEAR);
+        let bad_desc: bool8 = parent.descriptor_cleanup && !child.descriptor_cleanup;
         !(bad_copy || bad_nocode || bad_desc)
     }
 
@@ -235,10 +235,10 @@ public machine prepare_disposition(
         d: TypePermDesc,
         rows: @[u32],
         i: u64,
-        all_ok: bool,
-        any_nontrivial: bool,
-        any_nominal: bool,
-        any_pending: bool
+        all_ok: bool8,
+        any_nontrivial: bool8,
+        any_nominal: bool8,
+        any_pending: bool8
     ) -> u32
         requires num_types <= types.length
         requires num_types <= rows.length
@@ -257,7 +257,7 @@ public machine prepare_disposition(
                             false -> 3u32,
                             _ -> {
                                 let cdecl: TypePermDesc = types[cidx];
-                                let nt: bool = cdecl.has_nominal_cleanup || !cdecl.no_code_affine_cleanup || !cdecl.descriptor_cleanup;
+                                let nt: bool8 = cdecl.has_nominal_cleanup || !cdecl.no_code_affine_cleanup || !cdecl.descriptor_cleanup;
                                 let cst: u32 = rows[cidx];
                                 match cst == 3u32 {
                                     true -> 3u32,
@@ -373,14 +373,14 @@ public machine prepare_disposition(
         children: @[u64],
         rows: @mutable [u32],
         raw: u64,
-        changed: bool
-    ) -> bool
+        changed: bool8
+    ) -> bool8
         requires num_types <= types.length && num_types <= rows.length && raw <= num_types
         terminates by num_types - raw {
         transition raw < num_types {
             true -> {
                 let cur: u32 = rows[raw];
-                let step_changed: bool = match cur == 0u32 {
+                let step_changed: bool8 = match cur == 0u32 {
                     true -> {
                         let next_st: u32 = eval_node(types, num_types, children, @rows[..], raw);
                         match next_st != 0u32 {
@@ -411,7 +411,7 @@ public machine prepare_disposition(
         transition remaining == 0u64 {
             true -> {},
             false -> {
-                let changed: bool = sweep(types, num_types, children, rows, 0u64, false);
+                let changed: bool8 = sweep(types, num_types, children, rows, 0u64, false);
                 match changed {
                     false -> {},
                     true -> rounds(types, num_types, children, rows, remaining - 1u64)

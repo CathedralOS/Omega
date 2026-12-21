@@ -10,13 +10,13 @@ public const MAXIMUM_FIXED_INTEGER_WIDTH: u32 = 65535u32;
 
 public data SpelledIntegerMatch [copy] {
     match_kind: u32;
-    is_signed: bool;
+    is_signed: bool8;
     bit_width: u32;
 }
 
 // Compact sortable key: bit 31 = signedness, bits 0..30 = bit width.
 public machine encode_carrier_key(
-    is_signed: bool,
+    is_signed: bool8,
     bit_width: u32
 ) -> u32 {
     match is_signed {
@@ -27,7 +27,7 @@ public machine encode_carrier_key(
 
 machine is_standard_roster_width(
     bit_width: u32
-) -> bool {
+) -> bool8 {
     bit_width == 8u32 || bit_width == 16u32 || bit_width == 32u32 || bit_width == 64u32 || bit_width == 128u32
 }
 
@@ -42,13 +42,13 @@ machine parse_decimal_width(
         true -> accumulated,
         false -> {
             let byte_value: u8 = name_bytes[byte_index];
-            let is_digit: bool = byte_value >= 48u8 && byte_value <= 57u8;
+            let is_digit: bool8 = byte_value >= 48u8 && byte_value <= 57u8;
             match is_digit {
                 false -> 0u32,
                 true -> {
                     let digit: u32 = (byte_value - 48u8) as u32;
                     let limit_quotient: u32 = MAXIMUM_FIXED_INTEGER_WIDTH / 10u32;
-                    let overflowed: bool = accumulated > limit_quotient || (accumulated == limit_quotient && digit >(MAXIMUM_FIXED_INTEGER_WIDTH % 10u32));
+                    let overflowed: bool8 = accumulated > limit_quotient || (accumulated == limit_quotient && digit >(MAXIMUM_FIXED_INTEGER_WIDTH % 10u32));
                     match overflowed {
                         true -> 0u32,
                         false -> parse_decimal_width(name_bytes, byte_index + 1u64, (accumulated * 10u32) + digit)
@@ -73,8 +73,8 @@ public machine classify_spelled_integer_name(
             },
         false -> {
             let first_byte: u8 = name_bytes[0u64];
-            let is_unsigned_prefix: bool = first_byte == 117u8;
-            let is_signed_prefix: bool = first_byte == 105u8;
+            let is_unsigned_prefix: bool8 = first_byte == 117u8;
+            let is_signed_prefix: bool8 = first_byte == 105u8;
             match is_unsigned_prefix || is_signed_prefix {
                 false -> SpelledIntegerMatch {
                         match_kind: SPELLED_KIND_NONE,
@@ -91,7 +91,7 @@ public machine classify_spelled_integer_name(
                         false -> {
                             let second_byte: u8 = name_bytes[1u64];
                             // Reject non-digits and leading zero (`u0`, `u08`) immediately.
-                            let valid_first_digit: bool = second_byte >= 49u8 && second_byte <= 57u8;
+                            let valid_first_digit: bool8 = second_byte >= 49u8 && second_byte <= 57u8;
                             match valid_first_digit {
                                 false -> SpelledIntegerMatch {
                                         match_kind: SPELLED_KIND_NONE,
@@ -136,7 +136,7 @@ machine keys_strictly_ascending(
     keys: @[u32],
     limit: u64,
     index: u64
-) -> bool
+) -> bool8
     requires index >= 1u64 && index <= limit && limit <= keys.length
     terminates by limit - index {
     transition index >= limit {

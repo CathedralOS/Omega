@@ -31,7 +31,7 @@ public machine with_bundled_bufs<const Test: BundledTestFn>()
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     ensures cond
     crashes? Trap {

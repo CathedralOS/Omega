@@ -58,48 +58,48 @@ public data StaticParameterSpec [copy] {
     kind: u8;
     multiplicity_bound: u8;
     carrier_type_id: u64;
-    carrier_valid: bool;
+    carrier_valid: bool8;
 }
 
 public data PartitionedBindings [copy] {
     substitution_count: u64;
     correspondence_count: u64;
-    overflowed: bool;
+    overflowed: bool8;
 }
 
 public data StaticParameterCheckOutcome [copy] {
     verdict: u8;
-    carrier_binders_built: bool;
+    carrier_binders_built: bool8;
     checked_count: u64;
 }
 
 public data ExpressionSubtreeRow [copy] {
-    is_valid: bool;
+    is_valid: bool8;
     node_offset: u64;
     node_count: u64;
 }
 
 public data CallbackBinderContract [copy] {
-    has_invokes: bool;
-    reaches_closed: bool;
-    has_conformance_bounds: bool;
-    has_native_callback_params: bool;
+    has_invokes: bool8;
+    reaches_closed: bool8;
+    has_conformance_bounds: bool8;
+    has_native_callback_params: bool8;
     runtime_parameter_count: u64;
-    has_non_crash_contracts: bool;
-    declares_no_crash_route: bool;
-    has_explicit_crash_routes: bool;
-    suspends: bool;
-    blocks: bool;
+    has_non_crash_contracts: bool8;
+    declares_no_crash_route: bool8;
+    has_explicit_crash_routes: bool8;
+    suspends: bool8;
+    blocks: bool8;
     termination_guarantee: u8;
 }
 
 public data CallbackMachineContract [copy] {
-    has_entry: bool;
-    has_conformance_bounds: bool;
+    has_entry: bool8;
+    has_conformance_bounds: bool8;
     runtime_parameter_count: u64;
-    has_authored_crashes: bool;
-    suspends: bool;
-    blocks: bool;
+    has_authored_crashes: bool8;
+    suspends: bool8;
+    blocks: bool8;
     published_termination: u8;
 }
 
@@ -141,7 +141,7 @@ machine partition_bound_loop(
     substitution_count: u64,
     corresponding_parameters: @mutable [SymbolPair],
     correspondence_count: u64,
-    overflowed: bool
+    overflowed: bool8
 ) -> PartitionedBindings
     requires binding_index <= bound_count, bound_count <= bound_entries.length
     requires substitution_count <= substitutions.length
@@ -231,7 +231,7 @@ machine append_parameter_correspondences_loop(
     corresponding_parameters: @mutable [SymbolPair],
     substitution_count: u64,
     correspondence_count: u64,
-    overflowed: bool
+    overflowed: bool8
 ) -> PartitionedBindings
     requires parameter_index <= static_parameter_count
     requires static_parameter_count <= required_parameters.length
@@ -286,12 +286,12 @@ machine append_parameter_correspondences_loop(
 public machine type_parameter_properties_match(
     required_multiplicity: u8,
     supplied_multiplicity: u8,
-    has_finite_applications: bool,
+    has_finite_applications: bool8,
     application_multiplicities: @[u8],
     application_count: u64
-) -> bool
+) -> bool8
     requires application_count <= application_multiplicities.length {
-    let demands_stronger: bool = required_multiplicity == MULTIPLICITY_AFFINE && supplied_multiplicity == MULTIPLICITY_UNRESTRICTED;
+    let demands_stronger: bool8 = required_multiplicity == MULTIPLICITY_AFFINE && supplied_multiplicity == MULTIPLICITY_UNRESTRICTED;
     match demands_stronger {
         false -> true,
         true ->
@@ -307,7 +307,7 @@ machine all_applications_match_multiplicity_loop(
     application_count: u64,
     application_index: u64,
     expected_multiplicity: u8
-) -> bool
+) -> bool8
     requires application_index <= application_count, application_count <= application_multiplicities.length
     terminates by application_count - application_index {
     transition application_index < application_count {
@@ -328,7 +328,7 @@ public machine contract_admits_types_only(
     facts: @[ExpressionSubtreeRow],
     fact_count: u64,
     expression_node_kinds: @[u8]
-) -> bool
+) -> bool8
     requires fact_count <= facts.length {
     match fact_count == 0u64 {
         true -> false,
@@ -341,14 +341,14 @@ machine check_facts_types_only_loop(
     fact_count: u64,
     fact_index: u64,
     expression_node_kinds: @[u8]
-) -> bool
+) -> bool8
     requires fact_index <= fact_count, fact_count <= facts.length
     terminates by fact_count - fact_index {
     transition fact_index < fact_count {
         false -> true,
         true -> {
             let fact: ExpressionSubtreeRow = facts[fact_index];
-            let fact_ok: bool = match fact.is_valid && fact.node_offset <= expression_node_kinds.length && fact.node_count <= expression_node_kinds.length - fact.node_offset {
+            let fact_ok: bool8 = match fact.is_valid && fact.node_offset <= expression_node_kinds.length && fact.node_count <= expression_node_kinds.length - fact.node_offset {
                 false -> false,
                 true -> check_nodes_types_only_loop(expression_node_kinds, fact.node_offset, fact.node_count, 0u64)
             };
@@ -365,7 +365,7 @@ machine check_nodes_types_only_loop(
     node_offset: u64,
     node_count: u64,
     node_index: u64
-) -> bool
+) -> bool8
     requires node_offset <= expression_node_kinds.length
     requires node_count <= expression_node_kinds.length - node_offset
     requires node_index <= node_count
@@ -374,7 +374,7 @@ machine check_nodes_types_only_loop(
         false -> true,
         true -> {
             let kind: u8 = expression_node_kinds[node_offset + node_index];
-            let allowed: bool = kind == EXPR_NODE_TYPE_EXPRESSION || kind == EXPR_NODE_BOOLEAN || kind == EXPR_NODE_BINARY || kind == EXPR_NODE_UNARY;
+            let allowed: bool8 = kind == EXPR_NODE_TYPE_EXPRESSION || kind == EXPR_NODE_BOOLEAN || kind == EXPR_NODE_BINARY || kind == EXPR_NODE_UNARY;
             match allowed {
                 false -> false,
                 true -> check_nodes_types_only_loop(expression_node_kinds, node_offset, node_count, node_index + 1u64)
@@ -387,7 +387,7 @@ machine check_nodes_types_only_loop(
 // assigning positional binder tags (`1000000 + position`) for corresponding parameters.
 machine resolve_carrier_identity(
     carrier_type_id: u64,
-    is_required_side: bool,
+    is_required_side: bool8,
     substitutions: @[SymbolPair],
     substitution_count: u64,
     corresponding_parameters: @[SymbolPair],
@@ -427,7 +427,7 @@ machine lookup_correspondence_tag_loop(
     correspondence_count: u64,
     correspondence_index: u64,
     target_symbol: u64,
-    is_required_side: bool
+    is_required_side: bool8
 ) -> u64
     requires correspondence_index <= correspondence_count, correspondence_count <= corresponding_parameters.length
     terminates by correspondence_count - correspondence_index {
@@ -460,7 +460,7 @@ public machine compare_static_parameters(
     substitution_count: u64,
     corresponding_parameters: @[SymbolPair],
     correspondence_count: u64,
-    has_finite_applications: bool,
+    has_finite_applications: bool8,
     application_multiplicities: @[u8],
     application_count: u64
 ) -> StaticParameterCheckOutcome
@@ -505,14 +505,14 @@ machine all_required_parameters_standard_loop(
     required_parameters: @[StaticParameterSpec],
     required_count: u64,
     parameter_index: u64
-) -> bool
+) -> bool8
     requires parameter_index <= required_count, required_count <= required_parameters.length
     terminates by required_count - parameter_index {
     transition parameter_index < required_count {
         false -> true,
         true -> {
             let kind: u8 = required_parameters[parameter_index].kind;
-            let standard: bool = kind == PARAM_KIND_TYPE || kind == PARAM_KIND_CONST || kind == PARAM_KIND_VALUE;
+            let standard: bool8 = kind == PARAM_KIND_TYPE || kind == PARAM_KIND_CONST || kind == PARAM_KIND_VALUE;
             match standard {
                 false -> false,
                 true -> all_required_parameters_standard_loop(required_parameters, required_count, parameter_index + 1u64)
@@ -530,10 +530,10 @@ machine compare_static_parameters_loop(
     substitution_count: u64,
     corresponding_parameters: @[SymbolPair],
     correspondence_count: u64,
-    use_finite_applications: bool,
+    use_finite_applications: bool8,
     application_multiplicities: @[u8],
     application_count: u64,
-    carrier_binders_built: bool
+    carrier_binders_built: bool8
 ) -> StaticParameterCheckOutcome
     requires parameter_index <= parameter_count
     requires parameter_count <= required_parameters.length
@@ -553,7 +553,7 @@ machine compare_static_parameters_loop(
             let supplied_param: StaticParameterSpec = supplied_parameters[parameter_index];
             match {
                 supplied_param.kind == PARAM_KIND_TYPE && required_param.kind == PARAM_KIND_TYPE -> {
-                    let ok: bool = type_parameter_properties_match(
+                    let ok: bool8 = type_parameter_properties_match(
                         required_param.multiplicity_bound,
                         supplied_param.multiplicity_bound,
                         use_finite_applications,
@@ -681,7 +681,7 @@ public machine evaluate_callable_binder(
     binder: CallbackBinderContract,
     callback: CallbackMachineContract,
     static_parameter_verdict: u8,
-    has_unproved_requires: bool
+    has_unproved_requires: bool8
 ) -> u8 {
     match {
         binder.has_invokes || binder.reaches_closed -> VERDICT_UNSERVED_FULL_INTERFACE,
@@ -713,9 +713,9 @@ public data ConstCallableArityInput [copy] {
 }
 
 public data PolymorphicCallableRedirect [copy] {
-    redirected: bool;
+    redirected: bool8;
     target_machine_symbol: u64;
-    preserves_conformance_owner: bool;
+    preserves_conformance_owner: bool8;
 }
 
 // Mirrors `#24021` `calls.rs`: verify static argument arity, callback static
@@ -734,13 +734,13 @@ public machine validate_const_callable_binder_arity(
 // Mirrors `#24021` Stage 04 polymorphic callable parameter redirection and
 // `conformance_owner` threading for nested trait-default helpers.
 public machine plan_polymorphic_callable_redirect(
-    callee_is_callable_param: bool,
-    bound_machine_valid: bool,
+    callee_is_callable_param: bool8,
+    bound_machine_valid: bool8,
     bound_machine_symbol: u64,
-    in_trait_default_helper: bool,
-    has_conformance_owner: bool
+    in_trait_default_helper: bool8,
+    has_conformance_owner: bool8
 ) -> PolymorphicCallableRedirect {
-    let can_redirect: bool = callee_is_callable_param && bound_machine_valid && bound_machine_symbol != 0u64;
+    let can_redirect: bool8 = callee_is_callable_param && bound_machine_valid && bound_machine_symbol != 0u64;
     match can_redirect {
         false ->
             PolymorphicCallableRedirect {
@@ -772,10 +772,10 @@ public const EVIDENCE_STATUS_EXCEEDED_CEILING: u8 = 2u8;
 
 public data RequirementBindingInput [copy] {
     argument_kind: u8;
-    binding_is_inline: bool;
-    binding_is_const_aliased: bool;
-    binding_is_forwarded: bool;
-    binding_satisfies_contract: bool;
+    binding_is_inline: bool8;
+    binding_is_const_aliased: bool8;
+    binding_is_forwarded: bool8;
+    binding_satisfies_contract: bool8;
 }
 
 // Mirrors `#24198` Stage 04 `const_eval.rs`, `static_arguments.rs`, and
@@ -803,9 +803,9 @@ public machine validate_requirement_binding_static_arg(
 // a builtin type spelling such as `u32`.
 public machine should_preserve_machine_spec_symbol(
     parameter_kind: u8,
-    argument_is_machine: bool,
-    shares_builtin_type_spelling: bool
-) -> bool
+    argument_is_machine: bool8,
+    shares_builtin_type_spelling: bool8
+) -> bool8
     reaches none {
     match parameter_kind {
         1u8 -> argument_is_machine,
@@ -837,8 +837,8 @@ public machine classify_requirement_binding_evidence(
 // declares an explicit `reaches none` ceiling and the callee publishes a
 // non-empty service reach ceiling.
 public machine validate_callback_service_ceiling(
-    declares_explicit_reaches_none: bool,
-    callee_has_nonempty_service_ceiling: bool
+    declares_explicit_reaches_none: bool8,
+    callee_has_nonempty_service_ceiling: bool8
 ) -> u8
     reaches none {
     match declares_explicit_reaches_none && callee_has_nonempty_service_ceiling {
@@ -862,9 +862,9 @@ public const RESULT_REL_OUT_OF_BOUNDS_BORROW: u8 = 3u8;
 // rejects `F::ensures(...)` / `F::requires(...)` outside contract clauses and
 // rejects `F::requires(...)` on `const` generic binders.
 public machine validate_callback_contract_query_context(
-    in_contract_clause: bool,
-    is_requires_query: bool,
-    owner_is_const_generic_binder: bool
+    in_contract_clause: bool8,
+    is_requires_query: bool8,
+    owner_is_const_generic_binder: bool8
 ) -> u8
     reaches none {
     match {
@@ -878,8 +878,8 @@ public machine validate_callback_contract_query_context(
 // unmet callback termination premises suppress `TERMINATION_UNCONDITIONAL`, and
 // private `terminates?` wrappers are never promoted to unconditional termination.
 public machine resolve_callback_termination_guarantee(
-    has_unmet_termination_premise: bool,
-    is_private_tentative_wrapper: bool,
+    has_unmet_termination_premise: bool8,
+    is_private_tentative_wrapper: bool8,
     published_termination: u8
 ) -> u8
     reaches none {
@@ -893,14 +893,14 @@ public machine resolve_callback_termination_guarantee(
 // checks per-cause `Trap`/`Abort` crash bounds and `suspends?`/`blocks?` ceilings
 // across forwarding/composition/selection callback wrappers.
 public machine check_binder_crash_and_effect_dependencies(
-    binder_allows_trap: bool,
-    binder_allows_abort: bool,
-    callback_causes_trap: bool,
-    callback_causes_abort: bool,
-    binder_suspends: bool,
-    binder_blocks: bool,
-    callback_suspends: bool,
-    callback_blocks: bool
+    binder_allows_trap: bool8,
+    binder_allows_abort: bool8,
+    callback_causes_trap: bool8,
+    callback_causes_abort: bool8,
+    binder_suspends: bool8,
+    binder_blocks: bool8,
+    callback_suspends: bool8,
+    callback_blocks: bool8
 ) -> u8
     reaches none {
     match {
@@ -914,9 +914,9 @@ public machine check_binder_crash_and_effect_dependencies(
 // `ProjectedClauseInput` checks: enforces contract context, entry overwrite
 // expiration, and indexed borrow bounds.
 public machine validate_callback_result_relation_access(
-    in_contract_clause: bool,
-    base_overwritten_on_entry: bool,
-    index_within_borrow_bounds: bool
+    in_contract_clause: bool8,
+    base_overwritten_on_entry: bool8,
+    index_within_borrow_bounds: bool8
 ) -> u8
     reaches none {
     match {
@@ -938,11 +938,11 @@ public const REFLECTION_ARG_UNRESOLVED: u8 = 2u8;
 // contract mentions an uninstantiated hidden package witness record (direct,
 // borrowed reference, or nested identity containing a witness).
 public machine preserve_machine_signature_over_package_witness(
-    has_package_schemas: bool,
-    expected_mentions_direct_witness: bool,
-    expected_mentions_witness_reference: bool,
-    expected_mentions_nested_witness_identity: bool
-) -> bool
+    has_package_schemas: bool8,
+    expected_mentions_direct_witness: bool8,
+    expected_mentions_witness_reference: bool8,
+    expected_mentions_nested_witness_identity: bool8
+) -> bool8
     reaches none {
     has_package_schemas && (expected_mentions_direct_witness || expected_mentions_witness_reference || expected_mentions_nested_witness_identity)
 }
@@ -953,9 +953,9 @@ public machine preserve_machine_signature_over_package_witness(
 public machine resolve_nested_generic_reflection_arg(
     recursion_depth: u64,
     max_depth: u64,
-    matches_enclosing_type_param: bool,
-    spec_type_arg_present: bool,
-    is_builtin_type_spelling: bool
+    matches_enclosing_type_param: bool8,
+    spec_type_arg_present: bool8,
+    is_builtin_type_spelling: bool8
 ) -> u8
     reaches none {
     match {
@@ -970,14 +970,14 @@ public machine resolve_nested_generic_reflection_arg(
 // --- #24396 Callable boundary scalars, pure indirect callbacks, and termination premises ---
 
 public data PureCallbackContractInput [copy] {
-    guarantees_termination: bool;
-    has_termination_premises: bool;
-    blocks: bool;
-    suspends: bool;
-    reaches_any_service: bool;
-    invokes_any_service: bool;
-    declares_recoverable_trap: bool;
-    touches_linear_sync_token: bool;
+    guarantees_termination: bool8;
+    has_termination_premises: bool8;
+    blocks: bool8;
+    suspends: bool8;
+    reaches_any_service: bool8;
+    invokes_any_service: bool8;
+    declares_recoverable_trap: bool8;
+    touches_linear_sync_token: bool8;
 }
 
 // Mirrors `#24396` `terminal-semantics/src/storage/synchronization/linear/flow.rs`:
@@ -987,7 +987,7 @@ public data PureCallbackContractInput [copy] {
 // linear synchronization tokens.
 public machine is_pure_indirect_callback_contract(
     input: PureCallbackContractInput
-) -> bool
+) -> bool8
     reaches none {
     input.guarantees_termination && !input.has_termination_premises && !input.blocks && !input.suspends && !input.reaches_any_service && !input.invokes_any_service
         && !input.declares_recoverable_trap && !input.touches_linear_sync_token
@@ -997,10 +997,10 @@ public machine is_pure_indirect_callback_contract(
 // resolves `ScalarType::Callable` boundary ABI storage via `module.execution.callables`
 // and fails closed when absent.
 public machine boundary_scalar_storage_admitted(
-    is_callable_scalar: bool,
-    present_in_owned_activation: bool,
-    present_in_published_callables: bool
-) -> bool
+    is_callable_scalar: bool8,
+    present_in_owned_activation: bool8,
+    present_in_published_callables: bool8
+) -> bool8
     reaches none {
     match is_callable_scalar {
         true -> present_in_published_callables,
@@ -1013,9 +1013,9 @@ public machine boundary_scalar_storage_admitted(
 // their callback termination premise is discharged, keeping unranked cycles or
 // non-terminating selections silent.
 public machine promote_wrapper_termination_from_premise(
-    has_terminates_guarantee: bool,
-    has_ranking_subjects: bool,
-    has_discharged_terminates_premise: bool
+    has_terminates_guarantee: bool8,
+    has_ranking_subjects: bool8,
+    has_discharged_terminates_premise: bool8
 ) -> u8
     reaches none {
     match has_terminates_guarantee || has_ranking_subjects || has_discharged_terminates_premise {

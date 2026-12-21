@@ -44,18 +44,18 @@ public data OpInfo [copy] {
     store_dest_seg_end: u64;
     store_val_place: u64;
     kind: u8;
-    has_result_place: bool;
-    has_case: bool;
-    store_val_owned: bool;
-    store_val_path_empty: bool;
+    has_result_place: bool8;
+    has_case: bool8;
+    store_val_owned: bool8;
+    store_val_path_empty: bool8;
 }
 
 public data FieldInitEntry [copy] {
     field_id: u64;
     source_place: u64;
-    is_structural: bool;
-    is_owned: bool;
-    path_empty: bool;
+    is_structural: bool8;
+    is_owned: bool8;
+    path_empty: bool8;
 }
 
 public data OmissionStoreLink [copy] {
@@ -84,7 +84,7 @@ public data OmissionBuildResult [copy] {
 }
 
 public data TransferLookup [copy] {
-    found: bool;
+    found: bool8;
     index: u64;
 }
 
@@ -94,8 +94,8 @@ public data InitializationDebt [copy] {
     root: u64;
     seg_start: u64;
     seg_end: u64;
-    has_transferred_to: bool;
-    is_open: bool;
+    has_transferred_to: bool8;
+    is_open: bool8;
 }
 
 public data DebtBuildResult [copy] {
@@ -108,8 +108,8 @@ public data TouchInfo [copy] {
     at_id: u64;
     at_kind: u8;
     how: u8;
-    has_cleanup: bool;
-    releases: bool;
+    has_cleanup: bool8;
+    releases: bool8;
 }
 
 public data UsedPlace [copy] {
@@ -145,19 +145,19 @@ public machine seg_runtime_index(
 public machine seg_eq(
     a: Seg,
     b: Seg
-) -> bool {
+) -> bool8 {
     a.kind == b.kind && a.id == b.id
 }
 
 machine is_mutable_omission_ctor(
     kind: u8
-) -> bool {
+) -> bool8 {
     kind == OP_ESTABLISH_RECORD || kind == OP_ESTABLISH_STRUCTURAL_CASE || kind == OP_ESTABLISH_SCALAR_CASE
 }
 
 machine is_omitted_child_ctor(
     kind: u8
-) -> bool {
+) -> bool8 {
     kind == OP_ESTABLISH_ZEROED_STRUCTURAL || kind == OP_ESTABLISH_RECORD || kind == OP_ESTABLISH_STRUCTURAL_CASE || kind == OP_ESTABLISH_SCALAR_CASE
         || kind == OP_ESTABLISH_SCALAR_ARRAY || kind == OP_ESTABLISH_STRUCTURAL_ARRAY
 }
@@ -168,7 +168,7 @@ machine binary_search_u64(
     lo: u64,
     hi: u64,
     limit: u64
-) -> bool
+) -> bool8
     requires limit <= arr.length && lo <= hi && hi <= limit
     terminates by hi - lo {
     match lo < hi {
@@ -252,7 +252,7 @@ public machine transfers_starts(
     transfers: @[TransferRow],
     transfer_count: u64,
     operation: u64
-) -> bool
+) -> bool8
     requires transfer_count <= transfers.length {
     match binary_search_u64(sites, operation, 0u64, sites.length, sites.length) {
         true -> true,
@@ -263,7 +263,7 @@ public machine transfers_starts(
 machine sites_strictly_ascending(
     sites: @[u64],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= sites.length
     terminates by sites.length - idx {
     match idx < sites.length {
@@ -283,7 +283,7 @@ machine sites_strictly_ascending(
 machine stores_strictly_ascending(
     stores: @[OmissionStoreLink],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= stores.length
     terminates by stores.length - idx {
     match idx < stores.length {
@@ -307,7 +307,7 @@ machine validate_sites_are_ctors(
     ops: @[OpInfo],
     sites: @[u64],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= sites.length
     terminates by sites.length - idx {
     match idx < sites.length {
@@ -372,9 +372,9 @@ machine process_store_links(
                 true -> {
                     let ctor_op: OpInfo = ops[link.constructor];
                     let store_op: OpInfo = ops[link.store];
-                    let in_sites: bool = binary_search_u64(sites, link.constructor, 0u64, sites.length, sites.length);
-                    let adjacent: bool = ctor_op.block_id == store_op.block_id && ctor_op.pos_in_block < 18446744073709551615u64 && ctor_op.pos_in_block + 1u64 == store_op.pos_in_block;
-                    let valid_store: bool = store_op.kind == OP_STORE_STRUCTURAL_FIELD && store_op.store_dest_root != store_op.store_val_place
+                    let in_sites: bool8 = binary_search_u64(sites, link.constructor, 0u64, sites.length, sites.length);
+                    let adjacent: bool8 = ctor_op.block_id == store_op.block_id && ctor_op.pos_in_block < 18446744073709551615u64 && ctor_op.pos_in_block + 1u64 == store_op.pos_in_block;
+                    let valid_store: bool8 = store_op.kind == OP_STORE_STRUCTURAL_FIELD && store_op.store_dest_root != store_op.store_val_place
                         && store_op.store_val_owned && store_op.store_val_path_empty && ctor_op.has_result_place && ctor_op.result_place == store_op.store_val_place;
                     match !in_sites || !adjacent || !valid_store {
                         true -> OmissionBuildResult {
@@ -432,8 +432,8 @@ machine check_assigned_once_step(
     child_root: u64,
     expected_field: u64,
     matches_seen: u64,
-    match_valid: bool
-) -> bool
+    match_valid: bool8
+) -> bool8
     requires at <= end && end <= entries.length
     terminates by end - at {
     match at < end {
@@ -446,7 +446,7 @@ machine check_assigned_once_step(
                     match matches_seen > 0u64 {
                         true -> false,
                         false -> {
-                            let ok: bool = e.field_id == expected_field && e.path_empty && e.is_owned;
+                            let ok: bool8 = e.field_id == expected_field && e.path_empty && e.is_owned;
                             check_assigned_once_step(entries, at + 1u64, end, child_root, expected_field, 1u64, ok)
                         }
                     }
@@ -484,7 +484,7 @@ machine process_omitted_field_inits(
                 true -> {
                     let child_op: OpInfo = ops[item.child];
                     let parent_op: OpInfo = ops[item.parent];
-                    let kinds_ok: bool = (parent_op.kind == OP_ESTABLISH_RECORD || parent_op.kind == OP_ESTABLISH_STRUCTURAL_CASE) && parent_op.has_result_place
+                    let kinds_ok: bool8 = (parent_op.kind == OP_ESTABLISH_RECORD || parent_op.kind == OP_ESTABLISH_STRUCTURAL_CASE) && parent_op.has_result_place
                         && item.child < item.parent && is_omitted_child_ctor(child_op.kind) && child_op.has_result_place;
                     match !kinds_ok {
                         true -> OmissionBuildResult {
@@ -500,7 +500,7 @@ machine process_omitted_field_inits(
                                         seg_count: 0u64
                                     },
                                 true -> {
-                                    let assigned_once: bool = check_assigned_once_step(
+                                    let assigned_once: bool8 = check_assigned_once_step(
                                         field_entries,
                                         parent_op.field_start,
                                         parent_op.field_end,
@@ -523,7 +523,7 @@ machine process_omitted_field_inits(
                                                         seg_count: 0u64
                                                     },
                                                 true -> {
-                                                    let has_case: bool = parent_op.kind == OP_ESTABLISH_STRUCTURAL_CASE && parent_op.has_case;
+                                                    let has_case: bool8 = parent_op.kind == OP_ESTABLISH_STRUCTURAL_CASE && parent_op.has_case;
                                                     match has_case {
                                                         true ->
                                                             match s_len < out_segs.length {
@@ -610,7 +610,7 @@ machine transfers_is_sorted_loop(
     transfers: @[TransferRow],
     count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= count && count <= transfers.length
     terminates by count - idx {
     transition idx >= count {
@@ -718,7 +718,7 @@ machine has_duplicate_operand(
     transfers: @[TransferRow],
     idx: u64,
     count: u64
-) -> bool
+) -> bool8
     requires idx <= count && count <= transfers.length
     terminates by count - idx {
     match idx < count {
@@ -739,7 +739,7 @@ machine transfers_strictly_ascending(
     transfers: @[TransferRow],
     transfer_index: u64,
     count: u64
-) -> bool
+) -> bool8
     requires transfer_index <= count && count <= transfers.length
     terminates by count - transfer_index {
     match transfer_index < count {
@@ -762,7 +762,7 @@ machine verify_init_parents_start(
     t_count: u64,
     inits: @[OmittedFieldInit],
     idx: u64
-) -> bool
+) -> bool8
     requires t_count <= transfers.length && idx <= inits.length
     terminates by inits.length - idx {
     match idx < inits.length {
@@ -822,12 +822,12 @@ public machine verify_omission_transfers(
                                     match r2.status == STATUS_OK {
                                         false -> r2,
                                         true -> {
-                                            let already_strictly_ordered: bool = r2.transfer_count <= 1u64 || transfers_strictly_ascending(
+                                            let already_strictly_ordered: bool8 = r2.transfer_count <= 1u64 || transfers_strictly_ascending(
                                                 transfers,
                                                 0u64,
                                                 r2.transfer_count
                                             );
-                                            let has_duplicate: bool = match already_strictly_ordered {
+                                            let has_duplicate: bool8 = match already_strictly_ordered {
                                                 true -> false,
                                                 false -> {
                                                     sort_transfers_step(transfers, 1u64, r2.transfer_count);
@@ -870,7 +870,7 @@ machine collect_init_debts_step(
     cur_root: u64,
     cur_seg_start: u64,
     cur_seg_end: u64,
-    is_open: bool,
+    is_open: bool8,
     remaining: u64,
     debts: @mutable [InitializationDebt],
     d_len: u64,
@@ -996,7 +996,7 @@ public machine visit_initialization_places(
     opened_by: u64,
     place_root: u64,
     place_segs: @[Seg],
-    is_open: bool,
+    is_open: bool8,
     debts: @mutable [InitializationDebt],
     debt_segs: @mutable [Seg]
 ) -> DebtBuildResult
@@ -1025,7 +1025,7 @@ machine paths_may_overlap(
     right: @[Seg],
     rs: u64,
     re: u64
-) -> bool
+) -> bool8
     requires ls <= le && le <= left.length
     requires rs <= re && re <= right.length
     terminates by le - ls {
@@ -1059,7 +1059,7 @@ machine any_used_overlaps_hole(
     debt_segs: @[Seg],
     hs: u64,
     he: u64
-) -> bool
+) -> bool8
     requires idx <= used.length
     requires hs <= he && he <= debt_segs.length
     terminates by used.length - idx {
@@ -1067,7 +1067,7 @@ machine any_used_overlaps_hole(
         false -> false,
         true -> {
             let u: UsedPlace = used[idx];
-            let hit: bool = match u.root == hole_root {
+            let hit: bool8 = match u.root == hole_root {
                 false -> false,
                 true ->
                     match u.seg_start <= u.seg_end && u.seg_end <= used_segs.length {
@@ -1091,20 +1091,20 @@ machine consumes_hole_step(
     used: @[UsedPlace],
     used_segs: @[Seg],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= hole_count && hole_count <= holes.length
     terminates by hole_count - idx {
     match idx < hole_count {
         false -> false,
         true -> {
             let hole: InitializationDebt = holes[idx];
-            let transferred_to_here: bool = hole.has_transferred_to && touch.at_kind == AT_OPERATION && hole.transferred_to == touch.at_id;
-            let retired_while_transferred: bool = hole.has_transferred_to && touch.how == TOUCH_RETIREMENT;
+            let transferred_to_here: bool8 = hole.has_transferred_to && touch.at_kind == AT_OPERATION && hole.transferred_to == touch.at_id;
+            let retired_while_transferred: bool8 = hole.has_transferred_to && touch.how == TOUCH_RETIREMENT;
             match transferred_to_here || retired_while_transferred {
                 true -> consumes_hole_step(holes, hole_count, debt_segs, touch, used, used_segs, idx + 1u64),
                 false -> {
-                    let expires: bool = !hole.has_transferred_to && !touch.has_cleanup && touch.releases && touch.at_kind == AT_EDGE;
-                    let overlaps: bool = match expires {
+                    let expires: bool8 = !hole.has_transferred_to && !touch.has_cleanup && touch.releases && touch.at_kind == AT_EDGE;
+                    let overlaps: bool8 = match expires {
                         true -> true,
                         false ->
                             match hole.seg_start <= hole.seg_end && hole.seg_end <= debt_segs.length {
@@ -1130,7 +1130,7 @@ public machine consumes_hole(
     touch: TouchInfo,
     used: @[UsedPlace],
     used_segs: @[Seg]
-) -> bool
+) -> bool8
     requires hole_count <= holes.length {
     consumes_hole_step(holes, hole_count, debt_segs, touch, used, used_segs, 0u64)
 }

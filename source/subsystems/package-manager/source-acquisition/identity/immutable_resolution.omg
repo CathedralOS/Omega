@@ -119,7 +119,7 @@ machine decode_hex_pairs_slice_loop(
     out: @mutable [u8],
     pair_idx: u64,
     pair_count: u64
-) -> bool
+) -> bool8
     requires pair_count <= 32u64
     requires pair_idx <= pair_count
     requires hex.length >= pair_count * 2u64
@@ -302,7 +302,7 @@ public machine derive_git_tree_content_digest(
 
 machine git_oid_well_formed(
     oid: GitObjectId
-) -> bool {
+) -> bool8 {
     oid.err == RES_OK && ((oid.algorithm == ALG_SHA1 && oid.byte_len == 20u64) || (oid.algorithm == ALG_SHA256 && oid.byte_len == 32u64))
 }
 
@@ -354,6 +354,6 @@ public machine immutable_resolution_git(
 public machine resolution_matches_lineage(
     res_family: u64,
     lineage_family: u64
-) -> bool {
+) -> bool8 {
     res_family >= FAMILY_GIT && res_family <= FAMILY_EXTERNAL_LOCAL && res_family == lineage_family
 }

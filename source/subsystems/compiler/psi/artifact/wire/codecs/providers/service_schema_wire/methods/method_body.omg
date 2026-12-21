@@ -16,16 +16,16 @@ public data Decoded [copy] {
     offset: u64;
     header: |method|::DecodedHeader;
     entry_claims: ListView;
-    has_result: bool;
+    has_result: bool8;
     result_type: u32;
     result_claims: ListView;
     memberships: ListView;
     service_reach: ListView;
     synchronous_invocations: ListView;
-    may_suspend: bool;
-    may_block: bool;
+    may_suspend: bool8;
+    may_block: bool8;
     admitted_same_stack_bytes: u64;
-    terminates_guarantee: bool;
+    terminates_guarantee: bool8;
     progress: ListView;
 }
 
@@ -702,10 +702,10 @@ public machine encode_closed_fields(
     output: @mutable [u8],
     offset: u64,
     result_type: u32,
-    may_suspend: bool,
-    may_block: bool,
+    may_suspend: bool8,
+    may_block: bool8,
     admitted_same_stack_bytes: u64,
-    terminates_guarantee: bool
+    terminates_guarantee: bool8
 ) -> |schema_wire|::WireCursor {
     let count: [u8; 4] = [0, 0, 0, 0];
     let empty: ListView = ListView { start: 0, end: count.length };

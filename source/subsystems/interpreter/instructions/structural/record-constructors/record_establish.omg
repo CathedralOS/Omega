@@ -14,7 +14,7 @@ public const REC_MALFORMED: u64 = 1u64;
 
 public data RecordDeclField [copy] {
     field_id: u64;
-    is_erased: bool;
+    is_erased: bool8;
     expected_type: u64;
 }
 
@@ -22,8 +22,8 @@ public data RecordInitField [copy] {
     field_id: u64;
     kind: u64;
     actual_type: u64;
-    is_owned: bool;
-    replaces_public_owner: bool;
+    is_owned: bool8;
+    replaces_public_owner: bool8;
 }
 
 public data RecordEstablishResult [copy] {
@@ -67,7 +67,7 @@ machine count_live_decls(
 }
 
 public machine validate_record_establishment(
-    dest_occupied: bool,
+    dest_occupied: bool8,
     decls: [RecordDeclField; 8],
     decl_count: u64,
     inits: [RecordInitField; 8],
@@ -161,7 +161,7 @@ machine match_fields_loop(
 }
 
 machine inc_if(
-    cond: bool,
+    cond: bool8,
     n: u64
 ) -> u64
     requires n <= MAX_REC_FIELDS
@@ -408,7 +408,7 @@ machine match_fields_slice_loop(
 }
 
 public machine validate_record_establishment_slices(
-    dest_occupied: bool,
+    dest_occupied: bool8,
     decls: @[RecordDeclField],
     decl_count: u64,
     inits: @[RecordInitField],

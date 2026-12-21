@@ -37,7 +37,7 @@ public machine with_workspace<const Test: AnalysisTest>()
 }
 
 machine require_true(
-    condition: bool
+    condition: bool8
 )
     crashes? Trap {
     transition condition {
@@ -328,7 +328,7 @@ public machine test_free_call_uses_resolved_callee(
     let source: @[u8] = "machine helper() {}\nmachine main() blocks? { blocks? helper(); }\n";
     require_true(|syntax|::parse_text(source, @mutable workspace.parsed) in |syntax|::ParseResult::Complete);
     |resolver|::resolve_parsed_file(source, @workspace.parsed.roots, @mutable workspace.resolved);
-    require_true(|symbols|::is_ok(@workspace.resolved));
+    require_true(|symbols|::is_ok(@workspace.resolved) == true);
     let name: u32 = |symbols|::lookup_name_id(@workspace.resolved.names, "helper");
     let helper: u32 = |symbols|::lookup_lexical(@workspace.resolved, |symbols|::ROOT_SYMBOL, name, |symbols|::NS_VALUE);
     require_true(helper != |symbols|::SYMBOL_NONE);

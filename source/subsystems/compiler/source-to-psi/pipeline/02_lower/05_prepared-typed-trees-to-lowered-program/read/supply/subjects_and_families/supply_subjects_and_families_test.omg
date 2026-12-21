@@ -9,7 +9,7 @@ public trait Stage05SupplySubjectsAndFamiliesTests {
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     match cond {
@@ -511,7 +511,7 @@ machine fill_domain_alias_chain(
     domains: @mutable [|dom|::DomainDef],
     constituents: @mutable [|dom|::AliasConstituent],
     forms: @mutable [|dom|::DomainFormEntry],
-    admitted: @mutable [bool],
+    admitted: @mutable [bool8],
     idx: u64,
     count: u64
 )
@@ -554,7 +554,7 @@ public machine test_unbounded_domain_alias_chain_cycle_and_overflow()
     mutable domains: [|dom|::DomainDef; 24];
     mutable constituents: [|dom|::AliasConstituent; 24];
     mutable forms: [|dom|::DomainFormEntry; 24];
-    mutable admitted: [bool; 24];
+    mutable admitted: [bool8; 24];
     fill_domain_alias_chain(@mutable domains[..], @mutable constituents[..], @mutable forms[..], @mutable admitted[..], 0u64, 24u64);
 
     let schemas: [|dom|::DomainSchemaRow; 1] = [|dom|::DomainSchemaRow { domain_position: 23u64, schema_id: 909u64 }];

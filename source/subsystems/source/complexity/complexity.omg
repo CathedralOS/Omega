@@ -34,7 +34,7 @@ public machine complexity_lengths_get(
 // 3. paths.omg
 public machine complexity_operation_is_simple_header_op(
     operation: |paths|::PathOperation
-) -> bool {
+) -> bool8 {
     |paths|::operation_is_simple_header_op(operation)
 }
 
@@ -101,12 +101,12 @@ public machine complexity_analyze_complexity_program_slices(
     view_args: @[|paths|::StructuralViewArg],
     cleanup_actions: @[|paths|::CleanupAction],
     cycle_blocks: @[u64],
-    has_entry: bool,
+    has_entry: bool8,
     entry_machine_index: u64,
     entry_machine_id: u64,
-    has_budget: bool,
+    has_budget: bool8,
     budget: u64,
-    has_analysis_limit: bool,
+    has_analysis_limit: bool8,
     analysis_limit: u64,
     config: |paths|::WalkConfig,
     summary_table: @mutable [|ls|::SummaryRecord],
@@ -146,7 +146,7 @@ public machine complexity_analyze_complexity_program_slices(
 
 // 5. work_algebra.omg
 public machine complexity_effective_analysis_limit(
-    has_override: bool,
+    has_override: bool8,
     override_limit: u64
 ) -> u64 {
     |wa|::effective_analysis_limit(has_override, override_limit)

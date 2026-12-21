@@ -48,13 +48,13 @@ public data LogicalTerm [copy] {
 }
 
 public data AtomInternRow [copy] {
-    valid: bool;
+    valid: bool8;
     atom_tag: u32;
     syntax_key: u32;
 }
 
 public data CompoundInternRow [copy] {
-    valid: bool;
+    valid: bool8;
     kind: u8;
     key_start: u32;
     key_len: u32;
@@ -69,7 +69,7 @@ public data PreparedNode [copy] {
 }
 
 public data WorkItem [copy] {
-    is_close: bool;
+    is_close: bool8;
     prop_id: u32;
     count: u32;
 }
@@ -182,7 +182,7 @@ machine key_slice_equal(
     b_start: u32,
     len: u32,
     offset: u32
-) -> bool
+) -> bool8
     requires offset <= len
     reaches none
     terminates by len - offset {
@@ -302,8 +302,8 @@ machine copy_done_children_and_keys(
     key_pool_base: u32,
     count: u32,
     offset: u32,
-    all_have_keys: bool
-) -> bool
+    all_have_keys: bool8
+) -> bool8
     requires offset <= count
     reaches none
     terminates by count - offset {
@@ -323,7 +323,7 @@ machine copy_done_children_and_keys(
                             child_pool[ci] = child_node_id;
                             let ck: u32 = prepared[child_node_id as u64].syntax_key;
                             key_pool[ki] = ck;
-                            let next_all: bool = all_have_keys && ck != INVALID_U32;
+                            let next_all: bool8 = all_have_keys && ck != INVALID_U32;
                             copy_done_children_and_keys(
                                 done_stack,
                                 done_base,
@@ -410,7 +410,7 @@ machine prepare_loop(
                                             || done_base >= INVALID_U32 {
                                         true -> INVALID_U32,
                                         _ -> {
-                                            let all_keys: bool = copy_done_children_and_keys(
+                                            let all_keys: bool8 = copy_done_children_and_keys(
                                                 done_stack,
                                                 done_base,
                                                 prepared,
@@ -842,7 +842,7 @@ machine denote_enter_loop(
             },
         _ -> {
             let node: PreparedNode = prepared[cur_node_idx as u64];
-            let has_cached: bool = node.syntax_key != INVALID_U32 && (node.syntax_key as u64) < key_terms.length && key_terms[node.syntax_key as u64] != INVALID_U32;
+            let has_cached: bool8 = node.syntax_key != INVALID_U32 && (node.syntax_key as u64) < key_terms.length && key_terms[node.syntax_key as u64] != INVALID_U32;
             match has_cached {
                 true -> {
                     let cached_term: u32 = key_terms[node.syntax_key as u64];

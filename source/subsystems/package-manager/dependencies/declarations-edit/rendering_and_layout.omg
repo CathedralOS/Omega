@@ -31,7 +31,7 @@ public const SEL_ROOT: u8 = 0u8;
 public const SEL_NAMED: u8 = 1u8;
 
 public data WriteResult [copy] {
-    ok: bool;
+    ok: bool8;
     len: u64;
 }
 
@@ -46,13 +46,13 @@ public data BuildLayout [copy] {
 public data AliasSpan [copy] {
     start: u64;
     len: u64;
-    is_dependency_import: bool;
+    is_dependency_import: bool8;
 }
 
 public data DependencyImportChoice [copy] {
-    ok: bool;
+    ok: bool8;
     alias_len: u64;
-    insert: bool;
+    insert: bool8;
 }
 
 machine hex_nibble(
@@ -152,7 +152,7 @@ machine emit_rev_digits(
 }
 
 data FitResult [copy] {
-    ok: bool;
+    ok: bool8;
     rem: u64;
 }
 
@@ -369,14 +369,14 @@ machine sanitized_starts_with_lower(
     s: @[u8],
     idx: u64,
     end: u64
-) -> bool
+) -> bool8
     requires idx <= end && end <= s.length
     terminates by end - idx {
     transition idx >= end {
         true -> false,
         false -> {
             let c: u8 = ascii_lower(s[idx]);
-            let is_alnum: bool = (c >= 97u8 && c <= 122u8) || (c >= 48u8 && c <= 57u8);
+            let is_alnum: bool8 = (c >= 97u8 && c <= 122u8) || (c >= 48u8 && c <= 57u8);
             match is_alnum {
                 true -> c >= 97u8 && c <= 122u8,
                 false -> sanitized_starts_with_lower(s, idx + 1u64, end)
@@ -389,17 +389,17 @@ machine sanitized_fits_loop(
     s: @[u8],
     idx: u64,
     end: u64,
-    has_any: bool,
-    pending_sep: bool,
+    has_any: bool8,
+    pending_sep: bool8,
     rem: u64
-) -> bool
+) -> bool8
     requires idx <= end && end <= s.length
     terminates by end - idx {
     transition idx >= end {
         true -> true,
         false -> {
             let c: u8 = ascii_lower(s[idx]);
-            let is_alnum: bool = (c >= 97u8 && c <= 122u8) || (c >= 48u8 && c <= 57u8);
+            let is_alnum: bool8 = (c >= 97u8 && c <= 122u8) || (c >= 48u8 && c <= 57u8);
             match is_alnum {
                 true -> {
                     let need: u64 = match has_any && pending_sep {
@@ -424,7 +424,7 @@ machine sanitize_segment_loop(
     out: @mutable [u8],
     pos: u64,
     start_pos: u64,
-    pending_sep: bool
+    pending_sep: bool8
 ) -> WriteResult
     requires idx <= end && end <= s.length
     requires start_pos <= pos && pos <= out.length
@@ -433,7 +433,7 @@ machine sanitize_segment_loop(
         true -> WriteResult { ok: true, len: pos },
         false -> {
             let c: u8 = ascii_lower(s[idx]);
-            let is_alnum: bool = (c >= 97u8 && c <= 122u8) || (c >= 48u8 && c <= 57u8);
+            let is_alnum: bool8 = (c >= 97u8 && c <= 122u8) || (c >= 48u8 && c <= 57u8);
             match is_alnum {
                 true -> {
                     let sep_res: WriteResult = match pos > start_pos && pending_sep {
@@ -483,7 +483,7 @@ public machine local_base(
 // 1:1 port of `rendering.rs::fresh_local` using single-pass word scan + suffix bitmask.
 machine is_word_byte(
     b: u8
-) -> bool {
+) -> bool8 {
     (b >= 97u8 && b <= 122u8) || (b >= 65u8 && b <= 90u8) || (b >= 48u8 && b <= 57u8) || b == 95u8
 }
 
@@ -493,7 +493,7 @@ machine bytes_eq_loop(
     b: @[u8],
     idx: u64,
     len: u64
-) -> bool
+) -> bool8
     requires a_start <= a.length && len <= a.length - a_start
     requires len <= b.length && idx <= len
     terminates by len - idx {
@@ -557,7 +557,7 @@ machine scan_word_end(
 }
 
 data SuffixScan [copy] {
-    base_taken: bool;
+    base_taken: bool8;
     used_mask: u64; // bit (k - 2) set for k in 2..=65
 }
 
@@ -772,7 +772,7 @@ machine source_literal_fits(
     revision: @[u8],
     sel_kind: u8,
     sel_package: @[u8]
-) -> bool {
+) -> bool8 {
     source_literal_fit_rem(rem, src_kind, primary, revision, sel_kind, sel_package).ok
 }
 
@@ -910,7 +910,7 @@ machine unaliased_statement_fits(
     revision: @[u8],
     sel_kind: u8,
     sel_package: @[u8]
-) -> bool {
+) -> bool8 {
     let f0: FitResult = fit_fixed_bytes(rem, 53u64); // "let "(4) + ": DependencyRegistration = Build::dependency("(45) + ", "(2) + ");"(2)
     let f1: FitResult = fit_chain(f0, reg_len);
     let f2: FitResult = fit_chain(f1, receiver_len);
@@ -932,7 +932,7 @@ machine aliased_statement_fits(
     revision: @[u8],
     sel_kind: u8,
     sel_package: @[u8]
-) -> bool {
+) -> bool8 {
     // Fixed bytes: "mutable "(8) + ": DependencyDescription = |"(27) + "|::from_source("(15) + ");\n|"(4)
     // + "|::with_alias(@mutable "(23) + ", "(2) + ");\nlet "(7) + ": DependencyRegistration = Build::dependency("(45)
     // + ", "(2) + ");"(2) = 135 bytes.
@@ -959,7 +959,7 @@ machine aliased_statement_fits(
 // 1:1 port of `rendering.rs::canonical_dependency_statement`, atomic on `out`.
 public machine canonical_dependency_statement(
     src_kind: u8,
-    has_alias: bool,
+    has_alias: bool8,
     alias: @[u8],
     primary: @[u8],
     revision: @[u8],
@@ -1180,14 +1180,14 @@ public machine canonical_dependency_statement(
 // 1:1 port of `layout.rs::BuildLayout::insert_statement`.
 machine is_ascii_ws(
     b: u8
-) -> bool {
+) -> bool8 {
     b == 32u8 || b == 9u8 || b == 10u8 || b == 13u8
 }
 
 machine contains_crlf_loop(
     s: @[u8],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= s.length
     terminates by s.length - idx {
     transition s.length < 2u64 || idx >= s.length - 1u64 {
@@ -1204,7 +1204,7 @@ machine all_ws_loop(
     s: @[u8],
     idx: u64,
     end: u64
-) -> bool
+) -> bool8
     requires idx <= end && end <= s.length
     terminates by end - idx {
     transition idx >= end {
@@ -1237,7 +1237,7 @@ machine rfind_lf_after(
 machine emit_newline(
     out: @mutable [u8],
     pos: u64,
-    use_crlf: bool
+    use_crlf: bool8
 ) -> WriteResult
     requires pos <= out.length {
     match use_crlf {
@@ -1250,8 +1250,8 @@ machine emit_indented_statement_loop(
     stmt: @[u8],
     idx: u64,
     prefix: @[u8],
-    extra_indent: bool,
-    use_crlf: bool,
+    extra_indent: bool8,
+    use_crlf: bool8,
     out: @mutable [u8],
     pos: u64
 ) -> WriteResult
@@ -1329,13 +1329,13 @@ public machine layout_insert_statement(
             && layout.indent_start <= source.length && layout.indent_len <= source.length - layout.indent_start {
         false -> WriteResult { ok: false, len: 0u64 },
         true -> {
-            let use_crlf: bool = contains_crlf_loop(source, 0u64);
+            let use_crlf: bool8 = contains_crlf_loop(source, 0u64);
             let nl_len: u64 = match use_crlf {
                 true -> 2u64,
                 false -> 1u64
             };
             let machine_indent: @[u8] = @source[layout.indent_start..(layout.indent_start + layout.indent_len)];
-            let interior_empty: bool = all_ws_loop(source, layout.body_open_end, layout.body_close_start);
+            let interior_empty: bool8 = all_ws_loop(source, layout.body_open_end, layout.body_close_start);
             match interior_empty {
                 true -> {
                     let f0: FitResult = fit_fixed_bytes(out.length, layout.body_open_end);
@@ -1393,7 +1393,7 @@ public machine layout_insert_statement(
                         true -> WriteResult { ok: false, len: 0u64 },
                         false -> {
                             let prefix: @[u8] = @source[line_start..layout.entry_end_start];
-                            let extra: bool = layout.entry_end_start == layout.body_close_start;
+                            let extra: bool8 = layout.entry_end_start == layout.body_close_start;
                             let extra_len: u64 = match extra {
                                 true -> 4u64,
                                 false -> 0u64
@@ -1450,11 +1450,11 @@ public machine layout_insert_statement(
 
 // 1:1 port of `editable_build/dependency_import.rs::DependencyImport::for_edit` and `include_in`.
 data ImportScan [copy] {
-    invalid: bool;
-    found_installed: bool;
+    invalid: bool8;
+    found_installed: bool8;
     installed_start: u64;
     installed_len: u64;
-    base_taken: bool;
+    base_taken: bool8;
     used_mask: u64;
 }
 
@@ -1565,7 +1565,7 @@ machine scan_imports_loop(
 public machine dependency_import_for_edit(
     aliases: @[AliasSpan],
     pool: @[u8],
-    required: bool,
+    required: bool8,
     out_alias: @mutable [u8]
 ) -> DependencyImportChoice {
     let scan: ImportScan = scan_imports_loop(
@@ -1636,19 +1636,19 @@ public machine dependency_import_for_edit(
 
 public machine dependency_import_include_in(
     alias: @[u8],
-    insert: bool,
+    insert: bool8,
     source: @[u8],
     out: @mutable [u8]
 ) -> WriteResult {
     match !insert {
         true -> append_bytes(out, 0u64, source),
         false -> {
-            let use_crlf: bool = contains_crlf_loop(source, 0u64);
+            let use_crlf: bool8 = contains_crlf_loop(source, 0u64);
             let nl_len: u64 = match use_crlf {
                 true -> 2u64,
                 false -> 1u64
             };
-            let is_default: bool = alias.length == 10u64 && bytes_eq_loop(alias, 0u64, @"dependency" [..], 0u64, 10u64);
+            let is_default: bool8 = alias.length == 10u64 && bytes_eq_loop(alias, 0u64, @"dependency" [..], 0u64, 10u64);
             // "use {omega}/build/dependency.omg"(32) + optional(" as "(4) + alias) + ";"(1) + 2*newline + source
             let f0: FitResult = fit_fixed_bytes(out.length, 33u64 + nl_len + nl_len);
             let f1: FitResult = match is_default {

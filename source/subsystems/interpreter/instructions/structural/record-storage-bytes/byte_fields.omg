@@ -29,28 +29,28 @@ public data ByteFieldCheckInput [copy] {
     binding_kind: u64;
     actual_predicates: u64;
     byte_length: u64;
-    is_access_child: bool;
-    child_has_projected_quals: bool;
-    actual_shape_matches: bool;
-    snapshot_holds_quals: bool;
-    snapshot_holds_field_preds: bool;
-    has_live_affine_discard: bool;
-    descriptor_transfer_matches: bool;
-    mutable_referent_valid: bool;
-    operand_staged_affine: bool;
+    is_access_child: bool8;
+    child_has_projected_quals: bool8;
+    actual_shape_matches: bool8;
+    snapshot_holds_quals: bool8;
+    snapshot_holds_field_preds: bool8;
+    has_live_affine_discard: bool8;
+    descriptor_transfer_matches: bool8;
+    mutable_referent_valid: bool8;
+    operand_staged_affine: bool8;
 }
 
 machine predicate_implies(
     established: u64,
     required: u64
-) -> bool {
+) -> bool8 {
     (established & required) == required
 }
 
 machine check_shared_view(
     input: ByteFieldCheckInput
 ) -> u64 {
-    let ok: bool = input.actual_shape_matches && input.snapshot_holds_quals && input.snapshot_holds_field_preds;
+    let ok: bool8 = input.actual_shape_matches && input.snapshot_holds_quals && input.snapshot_holds_field_preds;
     transition (ok) {
         true -> BYTE_FIELD_ACCEPTED,
         false -> BYTE_FIELD_MALFORMED
@@ -60,7 +60,7 @@ machine check_shared_view(
 machine check_bounded_owned(
     input: ByteFieldCheckInput
 ) -> u64 {
-    let ok: bool = input.binding_kind == BINDING_IMMUTABLE && input.child_path_len == 0u64 && input.actual_shape_matches && predicate_implies(
+    let ok: bool8 = input.binding_kind == BINDING_IMMUTABLE && input.child_path_len == 0u64 && input.actual_shape_matches && predicate_implies(
         input.actual_predicates,
         input.field_predicates
     ) && input.byte_length <= input.carrier_capacity && !input.has_live_affine_discard;
@@ -74,7 +74,7 @@ machine borrowed_length_ok(
     carrier_kind: u64,
     byte_length: u64,
     capacity: u64
-) -> bool {
+) -> bool8 {
     transition (carrier_kind == CARRIER_BORROWED_BOUNDED) {
         true -> {
             byte_length == capacity
@@ -86,9 +86,9 @@ machine borrowed_length_ok(
 machine check_borrowed_view(
     input: ByteFieldCheckInput
 ) -> u64 {
-    let mutable_binding: bool = input.binding_kind == BINDING_MUTABLE_VIEW;
-    let length_ok: bool = borrowed_length_ok(input.carrier_kind, input.byte_length, input.carrier_capacity);
-    let ok: bool = input.descriptor_transfer_matches && mutable_binding && !input.child_has_projected_quals && predicate_implies(
+    let mutable_binding: bool8 = input.binding_kind == BINDING_MUTABLE_VIEW;
+    let length_ok: bool8 = borrowed_length_ok(input.carrier_kind, input.byte_length, input.carrier_capacity);
+    let ok: bool8 = input.descriptor_transfer_matches && mutable_binding && !input.child_has_projected_quals && predicate_implies(
         input.actual_predicates,
         input.field_predicates
     ) && input.mutable_referent_valid && length_ok && input.operand_staged_affine;
@@ -105,7 +105,7 @@ public machine prepare_constructor_byte_field_check(
     transition (input.carrier_kind == CARRIER_NONE) {
         true -> BYTE_FIELD_NOT_BYTE,
         false -> {
-            let arg_ok: bool = input.is_access_child && input.arg_access == ACCESS_OWNED && input.arg_path_len == 0u64;
+            let arg_ok: bool8 = input.is_access_child && input.arg_access == ACCESS_OWNED && input.arg_path_len == 0u64;
             transition (!arg_ok) {
                 true -> BYTE_FIELD_MALFORMED,
                 false -> {

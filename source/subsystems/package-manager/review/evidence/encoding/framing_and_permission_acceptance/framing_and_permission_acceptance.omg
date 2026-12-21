@@ -10,7 +10,7 @@ use permission_acceptance_and_locators.omg as pal;
 public machine framing_matches_escaped_bytes(
     raw: @[u8],
     escaped: @[u8]
-) -> bool {
+) -> bool8 {
     |bre|::matches_escaped_bytes(raw, escaped)
 }
 

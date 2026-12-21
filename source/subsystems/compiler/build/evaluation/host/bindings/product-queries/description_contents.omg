@@ -23,7 +23,7 @@ public data Field [copy] {
 public data Contents [copy] {
     case Bytes(span: |records|::ByteSpan);
     case Word(value: u64);
-    case Boolean(value: bool);
+    case Boolean(value: bool8);
 }
 
 public data Cell [copy] {
@@ -45,7 +45,7 @@ public machine project(
     answer: Description,
     payload: @[u8],
     output: @mutable Aggregate
-) -> bool {
+) -> bool8 {
     output.structural_type = 0;
     output.count = 0;
     let role: u8 = match answer {
@@ -75,10 +75,9 @@ machine identify(
     layout: @mutable [|queries|::RecordFieldExpectation],
     output: @mutable [Cell],
     index: u64
-) -> bool
+) -> bool8
     requires index <= fields.length
-    terminates by fields.length - index
-{
+    terminates by fields.length - index {
     transition {
         index == fields.length -> true,
         index >= layout.length || index >= output.length -> false,
@@ -91,7 +90,7 @@ machine identify(
                     transition select(answer, names, field.name) {
                         Projection::Absent -> false,
                         Projection::Member { slot, contents } -> {
-                            let valid: bool = match contents {
+                            let valid: bool8 = match contents {
                                 Contents::Bytes { span } -> span.start <= size && span.len <= size - span.start,
                                 _ -> true
                             };
@@ -114,10 +113,9 @@ machine identify(
         fields: @[Field],
         id: u64,
         index: u64
-    ) -> bool
+    ) -> bool8
         requires index <= fields.length
-        terminates by fields.length - index
-    {
+        terminates by fields.length - index {
         transition {
             index == fields.length -> false,
             fields[index].id == id -> true,

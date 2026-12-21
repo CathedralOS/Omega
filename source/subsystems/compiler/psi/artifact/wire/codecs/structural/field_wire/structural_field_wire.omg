@@ -90,7 +90,7 @@ public data StructuralFieldHeader [copy] {
     identity: u32;
     declaration_identity: u32;
     relevance: u8;
-    has_inline_carrier: bool;
+    has_inline_carrier: bool8;
     inline_carrier: u64;
 }
 
@@ -535,13 +535,13 @@ public machine read_u64_le(
 
 public machine is_valid_field_type_tag(
     tag: u8
-) -> bool {
+) -> bool8 {
     tag >= TAG_FIELD_SCALAR && tag <= TAG_FIELD_ERASED_SCALAR
 }
 
 public machine is_valid_nonempty_predicate_bits(
     bits: u8
-) -> bool {
+) -> bool8 {
     bits != 0u8 && (bits & PRED_BITS_ALL_MASK) == bits
 }
 

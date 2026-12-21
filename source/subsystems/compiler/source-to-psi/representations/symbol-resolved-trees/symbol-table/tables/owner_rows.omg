@@ -24,28 +24,28 @@ public data OwnerSortedRows {
 }
 
 public data OsrPushSliceResult [copy] {
-    ok: bool;
+    ok: bool8;
     next_len: u64;
 }
 
 public machine owner_key_eq(
     a: OwnerKey,
     b: OwnerKey
-) -> bool {
+) -> bool8 {
     a.arena_index == b.arena_index && a.generation == b.generation
 }
 
 public machine owner_key_lt(
     a: OwnerKey,
     b: OwnerKey
-) -> bool {
+) -> bool8 {
     a.arena_index < b.arena_index || (a.arena_index == b.arena_index && a.generation < b.generation)
 }
 
 public machine owner_key_le(
     a: OwnerKey,
     b: OwnerKey
-) -> bool {
+) -> bool8 {
     owner_key_lt(a, b) || owner_key_eq(a, b)
 }
 
@@ -153,7 +153,7 @@ public machine osr_push_slice(
     transition len < rows.length {
         false -> OsrPushSliceResult { ok: false, next_len: len },
         true -> {
-            let at_tail: bool = match len == 0u64 {
+            let at_tail: bool8 = match len == 0u64 {
                 true -> true,
                 _ -> owner_key_le(rows[len - 1u64].owner, entry.owner)
             };
@@ -221,7 +221,7 @@ public machine osr_positions_owned_by_slice(
 public machine osr_is_sorted_valid_slice(
     rows: @[OwnedEntry],
     len: u64
-) -> bool {
+) -> bool8 {
     transition len > rows.length {
         true -> false,
         false -> {
@@ -236,7 +236,7 @@ public machine osr_is_sorted_valid_slice(
         r: @[OwnedEntry],
         i: u64,
         lim: u64
-    ) -> bool
+    ) -> bool8
         requires i >= 1u64 && i <= lim && lim <= r.length
         terminates by lim - i {
         transition i < lim {
@@ -256,7 +256,7 @@ public machine osr_is_sorted_valid_slice(
 public machine osr_push(
     tbl: @mutable OwnerSortedRows,
     entry: OwnedEntry
-) -> bool {
+) -> bool8 {
     let res: OsrPushSliceResult = osr_push_slice(@mutable tbl.rows[..], tbl.len, entry);
     match res.ok {
         true -> {
@@ -279,7 +279,7 @@ public machine osr_positions_owned_by(
 // Verifies that rows are non-decreasing by owner key (matching `Record::read` validation).
 public machine osr_is_sorted_valid(
     tbl: @OwnerSortedRows
-) -> bool {
+) -> bool8 {
     let len: u64 = match tbl.len <= OSR_MAX_ROWS {
         true -> tbl.len,
         _ -> OSR_MAX_ROWS

@@ -29,7 +29,7 @@ public machine parse(
     pending: @mutable |qualifiers|::Pending
 ) -> |items|::Result
     crashes? Trap {
-    let wildcard: bool = |input|::cursor_code(stream, start) == |tokens|::PUNCT_BASE + |punct|::PUNCT_ASTERISK;
+    let wildcard: bool8 = |input|::cursor_code(stream, start) == |tokens|::PUNCT_BASE + |punct|::PUNCT_ASTERISK;
     let target: Target = match wildcard {
         true -> Target::Named {
                 name: |ids|::ident_missing(),
@@ -116,7 +116,7 @@ machine requirement(
     base: |spans|::PageHandle,
     generation: u32,
     types: @|types|::TypeReferenceTable,
-    valid: bool,
+    valid: bool8,
     remaining: u64
 ) -> Target
     terminates by remaining {
@@ -152,7 +152,7 @@ machine matches_base(
     qualifier: |ids|::Identifier,
     base: |spans|::PageHandle,
     table: @|types|::TypeReferenceTable
-) -> bool {
+) -> bool8 {
     let slot: u64 = base.arena_index as u64;
     transition slot > 0 && slot <= table.count && slot <= table.nodes.length {
         false -> false,

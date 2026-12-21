@@ -16,7 +16,7 @@ public trait DagSubstCacheTests {
 }
 
 machine require_true(
-    ok: bool
+    ok: bool8
 )
     ensures ok
     crashes? Trap {

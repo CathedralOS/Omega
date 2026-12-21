@@ -46,7 +46,7 @@ public machine select(
                     transition {
                         alias.length == 0 || symbol == 0 || symbol > product.symbol_count || slot >= product.symbol_parent.length -> Subject::Refused,
                         _ -> {
-                            let parameter: bool = query.operation == |ops|::BUILD_OP_PARAMETER_DESCRIPTION;
+                            let parameter: bool8 = query.operation == |ops|::BUILD_OP_PARAMETER_DESCRIPTION;
                             let parent: u32 = product.symbol_parent[slot];
                             let owner: u32 = match parameter {
                                 true -> trait_owner(product, parent),
@@ -114,7 +114,7 @@ public machine matches_entry(
     member: @|custody|::SourceFile,
     source_id: u64,
     length: u64
-) -> bool {
+) -> bool8 {
     member.source_id.index == source_id && member.source.len == length && member.origin == |custody|::SOURCE_ORIGIN_USER && member.dependency_scope == |provenance|::DEP_SCOPE_PRODUCT
         && member.resolution_stratum == |custody|::STRATUM_BASE
 }

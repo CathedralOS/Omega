@@ -78,7 +78,7 @@ public machine new_change_budget(
 }
 
 data ChargeResult [copy] {
-    ok: bool;
+    ok: bool8;
     next: u64;
 }
 
@@ -184,22 +184,22 @@ public data AcceptanceRowSummary [copy] {
     key_lo: u64;
     content_hash: u64;
     owned_bytes: u64;
-    update_requires_decision: bool;
-    initial_requires_decision: bool;
-    audit_recommended_on_change: bool;
+    update_requires_decision: bool8;
+    initial_requires_decision: bool8;
+    audit_recommended_on_change: bool8;
 }
 
 public data PackagePolicyRowChange [copy] {
     change_kind: u8;
-    has_baseline: bool;
-    has_candidate: bool;
+    has_baseline: bool8;
+    has_candidate: bool8;
     baseline_context: u64;
     candidate_context: u64;
     key_kind: u8;
     key_hi: u64;
     key_lo: u64;
-    requires_decision: bool;
-    audit_recommended: bool;
+    requires_decision: bool8;
+    audit_recommended: bool8;
 }
 
 public data MergeRowsSliceResult [copy] {
@@ -257,7 +257,7 @@ machine row_key_cmp(
 machine row_eq(
     a: AcceptanceRowSummary,
     b: AcceptanceRowSummary
-) -> bool
+) -> bool8
     reaches none {
     a.kind == b.kind && a.key_hi == b.key_hi && a.key_lo == b.key_lo && a.content_hash == b.content_hash
 }
@@ -266,7 +266,7 @@ machine charge_row_bytes(
     b_left: u64,
     b_right: u64,
     acc: @mutable CountBytesAcc
-) -> bool
+) -> bool8
     reaches none {
     let max_u64: u64 = 18446744073709551615u64;
     let cur_b: u64 = acc.bytes;
@@ -285,11 +285,11 @@ machine charge_row_bytes(
 machine count_row_changes_step(
     baseline: @[AcceptanceRowSummary],
     candidate: @[AcceptanceRowSummary],
-    occurrence_changed: bool,
+    occurrence_changed: bool8,
     li: u64,
     ri: u64,
     acc: @mutable CountBytesAcc
-) -> bool
+) -> bool8
     requires baseline.length <= MAX_UNBOUNDED_MERGE_LEN && candidate.length <= MAX_UNBOUNDED_MERGE_LEN && li <= baseline.length && ri <= candidate.length
     reaches none
     terminates by baseline.length - li + candidate.length - ri {
@@ -354,8 +354,8 @@ machine count_row_changes_step(
 machine emit_row_changes_step(
     baseline: @[AcceptanceRowSummary],
     candidate: @[AcceptanceRowSummary],
-    existing_package: bool,
-    occurrence_changed: bool,
+    existing_package: bool8,
+    occurrence_changed: bool8,
     baseline_context: u64,
     candidate_context: u64,
     li: u64,
@@ -415,7 +415,7 @@ machine emit_row_changes_step(
                                     transition w < out.length {
                                         false -> MergeRowsSliceResult { len: 0u64, status: COMPARE_ERR_ALLOCATION_FAILED },
                                         true -> {
-                                            let req: bool = match existing_package {
+                                            let req: bool8 = match existing_package {
                                                 true -> c.update_requires_decision,
                                                 _ -> c.initial_requires_decision
                                             };
@@ -465,7 +465,7 @@ machine emit_row_changes_step(
                                             transition w < out.length {
                                                 false -> MergeRowsSliceResult { len: 0u64, status: COMPARE_ERR_ALLOCATION_FAILED },
                                                 true -> {
-                                                    let req: bool = match existing_package {
+                                                    let req: bool8 = match existing_package {
                                                         true -> b.update_requires_decision || c.update_requires_decision,
                                                         _ -> c.initial_requires_decision
                                                     };
@@ -543,7 +543,7 @@ machine emit_row_changes_step(
                         false -> MergeRowsSliceResult { len: 0u64, status: COMPARE_ERR_ALLOCATION_FAILED },
                         true -> {
                             let c: AcceptanceRowSummary = candidate[ri];
-                            let req: bool = match existing_package {
+                            let req: bool8 = match existing_package {
                                 true -> c.update_requires_decision,
                                 _ -> c.initial_requires_decision
                             };
@@ -585,10 +585,10 @@ machine emit_row_changes_step(
 public machine merge_acceptance_rows_into(
     baseline: @[AcceptanceRowSummary],
     candidate: @[AcceptanceRowSummary],
-    existing_package: bool,
-    has_baseline_context: bool,
+    existing_package: bool8,
+    has_baseline_context: bool8,
     baseline_context: u64,
-    has_candidate_context: bool,
+    has_candidate_context: bool8,
     candidate_context: u64,
     budget: @mutable ChangeBudget,
     out: @mutable [PackagePolicyRowChange]
@@ -597,7 +597,7 @@ public machine merge_acceptance_rows_into(
     transition baseline.length > MAX_UNBOUNDED_MERGE_LEN || candidate.length > MAX_UNBOUNDED_MERGE_LEN {
         true -> MergeRowsSliceResult { len: 0u64, status: COMPARE_ERR_ALLOCATION_FAILED },
         _ -> {
-            let occurrence_changed: bool = has_baseline_context != has_candidate_context || (has_baseline_context && baseline_context != candidate_context);
+            let occurrence_changed: bool8 = has_baseline_context != has_candidate_context || (has_baseline_context && baseline_context != candidate_context);
             mutable acc: CountBytesAcc = CountBytesAcc { count: 0u64, bytes: 0u64 };
             transition !count_row_changes_step(baseline, candidate, occurrence_changed, 0u64, 0u64, @mutable acc) {
                 true -> MergeRowsSliceResult { len: 0u64, status: COMPARE_ERR_ALLOCATION_FAILED },
@@ -628,10 +628,10 @@ public machine merge_acceptance_rows_into(
 public machine merge_acceptance_rows(
     baseline: @[AcceptanceRowSummary],
     candidate: @[AcceptanceRowSummary],
-    existing_package: bool,
-    has_baseline_context: bool,
+    existing_package: bool8,
+    has_baseline_context: bool8,
     baseline_context: u64,
-    has_candidate_context: bool,
+    has_candidate_context: bool8,
     candidate_context: u64,
     budget: @mutable ChangeBudget
 ) -> MergeRowsResult
@@ -664,7 +664,7 @@ public data BindingSelection [copy] {
 }
 
 public data SourceReplacement [copy] {
-    is_root: bool;
+    is_root: bool8;
     requester: u64;
     purpose: u8;
     alias_id: u64;
@@ -805,7 +805,7 @@ machine emit_binding_replacements(
 // Unbounded slice-backed version of `replacements.rs::compare`: detects root replacement
 // plus shared `(requester, purpose, alias)` binding replacements in canonical order.
 public machine compare_source_replacements_into(
-    has_baseline: bool,
+    has_baseline: bool8,
     old_root: u64,
     new_root: u64,
     old_bindings: @[BindingSelection],
@@ -820,7 +820,7 @@ public machine compare_source_replacements_into(
             transition old_bindings.length > MAX_UNBOUNDED_MERGE_LEN || new_bindings.length > MAX_UNBOUNDED_MERGE_LEN {
                 true -> ReplacementsSliceResult { len: 0u64, status: COMPARE_ERR_ALLOCATION_FAILED },
                 _ -> {
-                    let root_changed: bool = old_root != new_root;
+                    let root_changed: bool8 = old_root != new_root;
                     let init_count: u64 = match root_changed {
                         true -> 1u64,
                         _ -> 0u64
@@ -860,7 +860,7 @@ public machine compare_source_replacements_into(
 // Mirrors `replacements.rs::compare`: detects root replacement plus shared
 // `(requester, purpose, alias)` binding replacements in canonical order.
 public machine compare_source_replacements(
-    has_baseline: bool,
+    has_baseline: bool8,
     old_root: u64,
     new_root: u64,
     old_bindings: @[BindingSelection],

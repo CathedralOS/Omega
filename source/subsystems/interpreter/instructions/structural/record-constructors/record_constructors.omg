@@ -11,9 +11,9 @@ use structural_array_establish.omg as arr;
 
 public machine check_stage_owned_value(
     source_access: u64,
-    has_live_loan: bool,
+    has_live_loan: bool8,
     multiplicity: u64,
-    has_claims: bool,
+    has_claims: bool8,
     source_place: u64,
     frontier: [|ov|::OwnedFrontierRow; 8],
     frontier_len: u64
@@ -22,7 +22,7 @@ public machine check_stage_owned_value(
 }
 
 public machine validate_record_establishment(
-    dest_occupied: bool,
+    dest_occupied: bool8,
     decls: [|rec|::RecordDeclField; 8],
     decl_count: u64,
     inits: [|rec|::RecordInitField; 8],
@@ -32,11 +32,11 @@ public machine validate_record_establishment(
 }
 
 public machine validate_immutable_seq_header(
-    has_quals_or_claims: bool,
-    dest_in_use: bool,
-    elem_owns_linear_claim: bool,
-    elem_no_code_affine_cleanup: bool,
-    elem_descriptor_cleanup: bool
+    has_quals_or_claims: bool8,
+    dest_in_use: bool8,
+    elem_owns_linear_claim: bool8,
+    elem_no_code_affine_cleanup: bool8,
+    elem_descriptor_cleanup: bool8
 ) -> u64 {
     |arr|::validate_immutable_seq_header(has_quals_or_claims, dest_in_use, elem_owns_linear_claim, elem_no_code_affine_cleanup, elem_descriptor_cleanup)
 }
@@ -65,9 +65,9 @@ public machine validate_structural_array_establishment(
 
 public machine check_stage_owned_value_slice(
     source_access: u64,
-    has_live_loan: bool,
+    has_live_loan: bool8,
     multiplicity: u64,
-    has_claims: bool,
+    has_claims: bool8,
     source_place: u64,
     frontier: @[|ov|::OwnedFrontierRow],
     frontier_len: u64
@@ -76,7 +76,7 @@ public machine check_stage_owned_value_slice(
 }
 
 public machine validate_record_establishment_slices(
-    dest_occupied: bool,
+    dest_occupied: bool8,
     decls: @[|rec|::RecordDeclField],
     decl_count: u64,
     inits: @[|rec|::RecordInitField],

@@ -33,12 +33,12 @@ public data BuildCapturedSourceInventory [copy] {
 
 public data SnapshotLookupResult [copy] {
     status: u8;
-    is_root: bool;
+    is_root: bool8;
     index: u64;
     kind: u8;
     payload_start: u64;
     payload_len: u64;
-    executable: bool;
+    executable: bool8;
 }
 
 public data SnapshotMetadataResult [copy] {
@@ -61,8 +61,8 @@ public data SnapshotListResult [copy] {
 // Validate canonical relative snapshot path (empty allowed only when `allow_empty`).
 public machine snapshot_path_is_canonical(
     path: @[u8],
-    allow_empty: bool
-) -> bool {
+    allow_empty: bool8
+) -> bool8 {
     transition path.length == 0u64 {
         true -> allow_empty,
         _ -> |pp|::validate_canonical_relative_path(path) == |pp|::PATH_OK
@@ -140,8 +140,7 @@ machine check_parents(
     byte_index: u64
 ) -> u8
     requires byte_index <= path.length
-    terminates by path.length - byte_index
-{
+    terminates by path.length - byte_index {
     transition byte_index < path.length {
         true -> {
             transition path[byte_index] == 47u8 {
@@ -177,7 +176,7 @@ machine check_parents(
 // source-rust/subsystems/package-manager/source-acquisition/tree/identity.rs.
 // The installed library contract rejects symlinks, even those inside the tree.
 public data ToolchainTreeIdentity [copy] {
-    ok: bool;
+    ok: bool8;
     digest: [u8; 32];
 }
 
@@ -201,8 +200,7 @@ public machine toolchain_tree_identity(
         previous_end: u64
     ) -> ToolchainTreeIdentity
         requires index <= entries.length, previous_start <= previous_end, previous_end <= paths.length
-        terminates by entries.length - index
-    {
+        terminates by entries.length - index {
         transition index == entries.length {
             true -> ToolchainTreeIdentity { ok: true, digest: |digest|::dde_finish(encoder) },
             _ -> {
@@ -229,7 +227,7 @@ public machine toolchain_tree_identity(
         path: @[u8],
         entry: |sot|::TreeEntryRef,
         payloads: @[u8]
-    ) -> bool {
+    ) -> bool8 {
         |digest|::dde_raw(encoder, "entry");
         |digest|::dde_bytes(encoder, path);
         let start: u64 = entry.payload_start;
@@ -272,14 +270,14 @@ public machine captured_source_metadata(
 
 machine is_known_entry_kind(
     kind: u8
-) -> bool {
+) -> bool8 {
     kind == |sot|::ENTRY_DIRECTORY || kind == |sot|::ENTRY_FILE || kind == |sot|::ENTRY_SYMLINK
 }
 
 machine entries_strictly_sorted(
     entries: @[|sot|::TreeEntryRef],
     paths: @[u8]
-) -> bool {
+) -> bool8 {
     transition entries.length == 0u64 {
         true -> true,
         _ -> {
@@ -295,11 +293,10 @@ machine entries_strictly_sorted(
         es: @[|sot|::TreeEntryRef],
         ps: @[u8],
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires idx >= 1u64
         requires idx <= es.length
-        terminates by es.length - idx
-    {
+        terminates by es.length - idx {
         transition idx < es.length {
             false -> true,
             true -> {
@@ -402,10 +399,9 @@ public machine captured_source_read_link(
 machine slice_contains_slash(
     buf: @[u8],
     byte_index: u64
-) -> bool
+) -> bool8
     requires byte_index <= buf.length
-    terminates by buf.length - byte_index
-{
+    terminates by buf.length - byte_index {
     transition byte_index < buf.length {
         true -> {
             transition buf[byte_index] == 47u8 {
@@ -420,7 +416,7 @@ machine slice_contains_slash(
 machine slice_starts_with(
     haystack: @[u8],
     prefix: @[u8]
-) -> bool {
+) -> bool8 {
     transition haystack.length < prefix.length {
         true -> false,
         _ -> scan_eq(haystack, prefix, 0u64)
@@ -430,11 +426,10 @@ machine slice_starts_with(
         a: @[u8],
         b: @[u8],
         byte_index: u64
-    ) -> bool
+    ) -> bool8
         requires b.length <= a.length
         requires byte_index <= b.length
-        terminates by b.length - byte_index
-    {
+        terminates by b.length - byte_index {
         transition byte_index < b.length {
             true -> {
                 transition a[byte_index] == b[byte_index] {
@@ -454,8 +449,7 @@ machine lower_bound_subtree_entry(
     paths: @[u8],
     target: @[u8]
 ) -> u64
-    ensures result <= entries.length
-{
+    ensures result <= entries.length {
     match entries.length == 0u64 {
         true -> 0u64,
         false ->
@@ -484,9 +478,8 @@ machine lower_bound_subtree_entry(
         pbuf: @[u8],
         idx: u64,
         q: @[u8]
-    ) -> bool
-        requires idx < ents.length
-    {
+    ) -> bool8
+        requires idx < ents.length {
         let entry: |sot|::TreeEntryRef = ents[idx];
         let ps: u64 = entry.path_start;
         let pl: u64 = entry.path_len;
@@ -499,7 +492,7 @@ machine lower_bound_subtree_entry(
     machine entry_precedes_subtree(
         member: @[u8],
         prefix: @[u8]
-    ) -> bool {
+    ) -> bool8 {
         transition member.length < prefix.length {
             true -> |sot|::cmp_bytes(member, prefix) < 0i8,
             _ -> {
@@ -535,8 +528,7 @@ machine lower_bound_subtree_entry(
         requires lo <= hi
         requires hi <= ents.length
         ensures result <= ents.length
-        terminates by hi - lo
-    {
+        terminates by hi - lo {
         transition lo < hi {
             true -> {
                 let mid: u64 = lo + ((hi - lo) / 2u64);
@@ -627,8 +619,7 @@ public machine captured_source_list(
     ) -> SnapshotListResult
         requires entry_index <= ents.length
         requires needed <= capacity
-        terminates by ents.length - entry_index
-    {
+        terminates by ents.length - entry_index {
         transition entry_index < ents.length {
             true -> {
                 let e: |sot|::TreeEntryRef = ents[entry_index];
@@ -664,8 +655,7 @@ public machine captured_source_list(
     ) -> SnapshotListResult
         requires entry_index <= ents.length
         requires needed <= capacity
-        terminates by ents.length - entry_index
-    {
+        terminates by ents.length - entry_index {
         transition entry_index < ents.length {
             true -> {
                 let e: |sot|::TreeEntryRef = ents[entry_index];
@@ -706,8 +696,7 @@ public machine captured_source_list(
         written: u64
     ) -> SnapshotListResult
         requires entry_index <= ents.length
-        terminates by ents.length - entry_index
-    {
+        terminates by ents.length - entry_index {
         transition entry_index < ents.length {
             true -> {
                 let e: |sot|::TreeEntryRef = ents[entry_index];
@@ -750,8 +739,7 @@ public machine captured_source_list(
         written: u64
     ) -> SnapshotListResult
         requires entry_index <= ents.length
-        terminates by ents.length - entry_index
-    {
+        terminates by ents.length - entry_index {
         transition entry_index < ents.length {
             true -> {
                 let e: |sot|::TreeEntryRef = ents[entry_index];
@@ -802,7 +790,7 @@ public machine captured_source_is_subset_of(
     full_entries: @[|sot|::TreeEntryRef],
     full_paths: @[u8],
     full_payloads: @[u8]
-) -> bool {
+) -> bool8 {
     transition sub_entries.length > full_entries.length || !entries_strictly_sorted(sub_entries, sub_paths) || !entries_strictly_sorted(
             full_entries,
             full_paths
@@ -818,7 +806,7 @@ public machine captured_source_is_subset_of(
         b: @[u8],
         b_start: u64,
         b_len: u64
-    ) -> bool {
+    ) -> bool8 {
         transition a_len != b_len {
             true -> false,
             _ -> {
@@ -854,11 +842,10 @@ public machine captured_source_is_subset_of(
         fb: @[u8],
         sub_index: u64,
         full_index: u64
-    ) -> bool
+    ) -> bool8
         requires sub_index <= se.length
         requires full_index <= fe.length
-        terminates by fe.length - full_index
-    {
+        terminates by fe.length - full_index {
         transition sub_index < se.length {
             true -> {
                 transition full_index < fe.length {
@@ -880,9 +867,9 @@ public machine captured_source_is_subset_of(
                                                         let cmp: i8 = |sot|::cmp_bytes(sp[aps..aps + apl], fp[bps..bps + bpl]);
                                                         transition cmp == 0i8 {
                                                             true -> {
-                                                                let kind_ok: bool = is_known_entry_kind(a.kind) && a.kind == b.kind && (a.kind != |sot|::ENTRY_FILE
+                                                                let kind_ok: bool8 = is_known_entry_kind(a.kind) && a.kind == b.kind && (a.kind != |sot|::ENTRY_FILE
                                                                     || a.executable == b.executable);
-                                                                let bytes_ok: bool = a.kind == |sot|::ENTRY_DIRECTORY || payload_matches(
+                                                                let bytes_ok: bool8 = a.kind == |sot|::ENTRY_DIRECTORY || payload_matches(
                                                                     sb,
                                                                     a.payload_start,
                                                                     a.payload_len,

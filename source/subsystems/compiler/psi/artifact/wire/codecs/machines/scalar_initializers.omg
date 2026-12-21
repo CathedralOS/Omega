@@ -16,7 +16,7 @@ public machine store_field_value(
     locals: @mutable |local_records|::Locals,
     place: u64,
     index: u64
-) -> bool {
+) -> bool8 {
     let value: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, pos);
     op.kind = |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE;
     op.right = value.value;
@@ -35,7 +35,7 @@ public machine read_initializers(
     base: u64,
     values: @mutable [u64],
     remaining: u64
-) -> bool
+) -> bool8
     terminates by remaining {
     let skipped: u64 = op.record_arguments.fields as u64;
     let index: u64 = op.argument_start +| op.argument_count;
@@ -49,7 +49,7 @@ public machine read_initializers(
         _ -> {
             let member: |local_records|::Member = locals.members[slot];
             let field: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, pos);
-            let tagged: bool = op.kind != |structural|::OP_ESTABLISH_SCALAR_CASE;
+            let tagged: bool8 = op.kind != |structural|::OP_ESTABLISH_SCALAR_CASE;
             transition {
                 !field.ok || field.value == 0 || member.id != field.value || member.first != first -> false,
                 member.width == 0 || member.width > values.length - index - skipped -> false,
@@ -71,10 +71,10 @@ public machine read_initializers(
     machine scalar_value(
         bytes: @[u8],
         pos: @mutable |cursor|::Cursor,
-        tagged: bool,
+        tagged: bool8,
         values: @mutable [u64],
         index: u64
-    ) -> bool {
+    ) -> bool8 {
         transition {
             index >= values.length || (tagged && !|row_fields|::byte_is(bytes, pos, |structural|::RECORD_FIELD_SCALAR)) -> false,
             _ -> {
@@ -95,7 +95,7 @@ public machine read_initializers(
         offset: u64,
         values: @mutable [u64],
         index: u64
-    ) -> bool {
+    ) -> bool8 {
         transition |row_fields|::byte_is(bytes, pos, |structural|::RECORD_FIELD_STRUCTURAL) {
             false -> false,
             true -> {
@@ -152,7 +152,7 @@ public machine read_initializers(
         source: u64,
         dest: u64,
         remaining: u64
-    ) -> bool
+    ) -> bool8
         terminates by remaining {
         transition {
             remaining == 0 -> true,

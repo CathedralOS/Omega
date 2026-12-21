@@ -16,7 +16,7 @@ public trait MaterializationRecordsTests {
 }
 
 machine assert_ok(
-    condition: bool
+    condition: bool8
 )
     ensures condition
     crashes? Trap {
@@ -190,7 +190,7 @@ data MaterializationSliceTestBufs {
     by_key: [|materialization|::SuppliedFieldEntry; 48];
     by_name_id: [u32; 48];
     by_name_payload: [u32; 48];
-    covered: [bool; 48];
+    covered: [bool8; 48];
     keys: [|materialization|::FieldIdentityKey; 48];
     key_names: [u32; 48];
     names: [u32; 48];
@@ -209,7 +209,7 @@ machine fill_unbounded_supplied(
         true -> {
             // Interleave positional (even idx) and numbered (odd idx) in reverse order.
             let rev: u64 = 43u64 - idx;
-            let is_num: bool = (idx % 2u64) == 1u64;
+            let is_num: bool8 = (idx % 2u64) == 1u64;
             supplied[idx] = |materialization|::LayoutMemberSpec {
                 name_id: (100u64 + rev) as u32,
                 has_identity: is_num,
@@ -225,7 +225,7 @@ machine fill_unbounded_supplied(
 }
 
 machine dirty_covered(
-    covered: @mutable [bool],
+    covered: @mutable [bool8],
     idx: u64
 )
     requires idx <= covered.length

@@ -64,8 +64,8 @@ public const ATOMIC_ENDPOINT_SCALAR_LEAF_FIELD: u8 = 1u8;
 public const ATOMIC_ENDPOINT_SCALAR: u8 = 2u8;
 
 public data FixedArrayStepSpec [copy] {
-    is_fixed_index_segment: bool;
-    is_literal_fixed_array: bool;
+    is_fixed_index_segment: bool8;
+    is_literal_fixed_array: bool8;
     index: u64;
     length: u64;
     leaf_count: u64;
@@ -84,19 +84,19 @@ public data ObservationClassOutcome [copy] {
 public data ViewWalkStep [copy] {
     segment_kind: u8;
     // For WALK_SEG_CASE:
-    shape_is_sum_or_mixed: bool;
-    case_matches_actual: bool;
-    case_found: bool;
+    shape_is_sum_or_mixed: bool8;
+    case_matches_actual: bool8;
+    case_found: bool8;
     case_id: u64;
     // For WALK_SEG_FIELD:
-    field_found: bool;
+    field_found: bool8;
     field_id: u64;
-    field_is_atomic: bool;
-    field_has_scalar_type: bool;
+    field_is_atomic: bool8;
+    field_has_scalar_type: bool8;
     field_scalar_type: u8;
-    field_is_structural_child: bool;
+    field_is_structural_child: bool8;
     // For WALK_SEG_FIXED_INDEX:
-    shape_is_literal_fixed_array: bool;
+    shape_is_literal_fixed_array: bool8;
     fixed_index: u64;
     array_length: u64;
 }
@@ -107,7 +107,7 @@ public data ViewStorageResolveOutcome [copy] {
     field_namespace: u8;
     field_id: u64;
     element_index: u64;
-    shared_view: bool;
+    shared_view: bool8;
 }
 
 public data AtomicCellStorageOutcome [copy] {
@@ -140,24 +140,24 @@ public data LiveStructuralTypeOutcome [copy] {
 
 public data PrimitiveHomeContractInput [copy] {
     home_structural_type: u64;
-    writing: bool;
-    path_is_empty: bool;
-    path_contains_referent: bool;
+    writing: bool8;
+    path_is_empty: bool8;
+    path_contains_referent: bool8;
     home_kind: u8;
     candidate_structural_type: u64;
     // For HOME_KIND_PARAMETER:
     param_access: u8;
-    param_preserves_custody: bool;
+    param_preserves_custody: bool8;
     // For HOME_KIND_OP_RESULT:
-    result_claims_empty: bool;
+    result_claims_empty: bool8;
     // For PARAMETER and OP_RESULT writes:
-    preserves_domains: bool;
+    preserves_domains: bool8;
 }
 
 public data PrimitiveHomeContractOutcome [copy] {
     status: u8;
     structural_type: u64;
-    shared_view: bool;
+    shared_view: bool8;
 }
 
 public data AggregateViewEncodingOutcome [copy] {
@@ -167,14 +167,14 @@ public data AggregateViewEncodingOutcome [copy] {
 
 machine is_exclusive_borrow(
     access: u8
-) -> bool
+) -> bool8
     reaches none {
     access == ACCESS_MUTABLE_BORROW || access == ACCESS_WRITE_ONLY_BORROW
 }
 
 machine is_reading_borrow(
     access: u8
-) -> bool
+) -> bool8
     reaches none {
     access == ACCESS_SHARED_BORROW || access == ACCESS_MUTABLE_BORROW
 }
@@ -222,10 +222,10 @@ machine compute_array_leaf_offset_loop(
 public machine compute_scalar_array_leaf_offset(
     steps: @[FixedArrayStepSpec],
     step_count: u64,
-    array_type_matches: bool,
-    structural_place_also_present: bool,
+    array_type_matches: bool8,
+    structural_place_also_present: bool8,
     array_len: u64,
-    cell_scalar_type_matches: bool
+    cell_scalar_type_matches: bool8
 ) -> ArrayLeafOffsetOutcome
     requires step_count <= steps.length
     reaches none {
@@ -247,17 +247,17 @@ public machine compute_scalar_array_leaf_offset(
 
 // Mirrors `access.rs::primitive_home_access_within` primitive-loan validation (lines 84-101).
 public machine validate_primitive_loan_access(
-    path_is_empty: bool,
-    structural_value_matches_referent: bool,
-    referent_type_matches_home: bool,
-    param_type_matches_home: bool,
-    param_access_matches_loan: bool,
+    path_is_empty: bool8,
+    structural_value_matches_referent: bool8,
+    referent_type_matches_home: bool8,
+    param_type_matches_home: bool8,
+    param_access_matches_loan: bool8,
     param_multiplicity: u8,
-    writing: bool,
+    writing: bool8,
     loan_access: u8
 ) -> u8
     reaches none {
-    let access_ok: bool = match writing {
+    let access_ok: bool8 = match writing {
         true -> is_exclusive_borrow(loan_access),
         false -> is_reading_borrow(loan_access)
     };
@@ -304,22 +304,22 @@ machine walk_scalar_view_steps_loop(
     steps: @[ViewWalkStep],
     step_count: u64,
     index: u64,
-    has_selected_case: bool,
+    has_selected_case: bool8,
     scalar_type: u8,
     observation_kind: u8,
-    shared_view: bool,
-    projected_identity_and_prefix_valid: bool,
-    has_ref_byte_region: bool,
-    ref_byte_region_hit_at_field: bool,
+    shared_view: bool8,
+    projected_identity_and_prefix_valid: bool8,
+    has_ref_byte_region: bool8,
+    ref_byte_region_hit_at_field: bool8,
     ref_byte_region_scalar_at_field: u8,
-    ref_byte_region_hit_at_end: bool,
+    ref_byte_region_hit_at_end: bool8,
     ref_byte_region_scalar_at_end: u8,
-    tail_is_byte_array: bool,
+    tail_is_byte_array: bool8,
     tail_byte_array_len: u64,
     tail_byte_array_index: u64,
-    has_primitive_at_view: bool,
-    has_byte_prefix_at_view: bool,
-    tail_is_field_leaf: bool,
+    has_primitive_at_view: bool8,
+    has_byte_prefix_at_view: bool8,
+    tail_is_field_leaf: bool8,
     tail_field_id: u64,
     tail_field_namespace: u8
 ) -> ViewStorageResolveOutcome
@@ -387,7 +387,7 @@ machine walk_scalar_view_steps_loop(
             },
         true -> {
             let st: ViewWalkStep = steps[index];
-            let is_last: bool = index == step_count - 1u64;
+            let is_last: bool8 = index == step_count - 1u64;
             match st.segment_kind == WALK_SEG_CASE {
                 true ->
                     match !st.shape_is_sum_or_mixed || has_selected_case || !st.case_matches_actual || !st.case_found {
@@ -423,7 +423,7 @@ machine walk_scalar_view_steps_loop(
                             match !st.field_found {
                                 true -> fail_view_resolve(),
                                 false -> {
-                                    let leaf_scalar_hit: bool = is_last && (!st.field_is_atomic || observation_kind == OBS_EXCLUSIVE_SNAPSHOT)
+                                    let leaf_scalar_hit: bool8 = is_last && (!st.field_is_atomic || observation_kind == OBS_EXCLUSIVE_SNAPSHOT)
                                         && st.field_has_scalar_type && st.field_scalar_type == scalar_type;
                                     match leaf_scalar_hit {
                                         true ->
@@ -531,24 +531,24 @@ public machine resolve_scalar_view_storage_walk(
     step_count: u64,
     scalar_type: u8,
     observation_kind: u8,
-    projected_identity_and_prefix_valid: bool,
-    has_ref_byte_region: bool,
-    ref_byte_region_hit_at_field: bool,
+    projected_identity_and_prefix_valid: bool8,
+    has_ref_byte_region: bool8,
+    ref_byte_region_hit_at_field: bool8,
     ref_byte_region_scalar_at_field: u8,
-    ref_byte_region_hit_at_end: bool,
+    ref_byte_region_hit_at_end: bool8,
     ref_byte_region_scalar_at_end: u8,
-    tail_is_byte_array: bool,
+    tail_is_byte_array: bool8,
     tail_byte_array_len: u64,
     tail_byte_array_index: u64,
-    has_primitive_at_view: bool,
-    has_byte_prefix_at_view: bool,
-    tail_is_field_leaf: bool,
+    has_primitive_at_view: bool8,
+    has_byte_prefix_at_view: bool8,
+    tail_is_field_leaf: bool8,
     tail_field_id: u64,
     tail_field_namespace: u8
 ) -> ViewStorageResolveOutcome
     requires step_count <= steps.length
     reaches none {
-    let shared_view: bool = observation_kind == OBS_ORDINARY_SHARED;
+    let shared_view: bool8 = observation_kind == OBS_ORDINARY_SHARED;
     walk_scalar_view_steps_loop(
         steps,
         step_count,
@@ -576,19 +576,19 @@ public machine resolve_scalar_view_storage_walk(
 
 // Mirrors `access.rs::atomic_cell_storage` (lines 463-522).
 public machine validate_atomic_cell_storage(
-    has_view: bool,
-    view_is_aggregate: bool,
-    view_backing_matches_parent: bool,
-    atomic_cell_found: bool,
-    path_ends_with_field: bool,
-    field_identity_and_atomic_match: bool,
-    static_field_projection_found: bool,
-    path_is_empty: bool,
-    declared_shape_matches_atomic_cell: bool,
-    leaf_path_ends_with_field: bool
+    has_view: bool8,
+    view_is_aggregate: bool8,
+    view_backing_matches_parent: bool8,
+    atomic_cell_found: bool8,
+    path_ends_with_field: bool8,
+    field_identity_and_atomic_match: bool8,
+    static_field_projection_found: bool8,
+    path_is_empty: bool8,
+    declared_shape_matches_atomic_cell: bool8,
+    leaf_path_ends_with_field: bool8
 ) -> AtomicCellStorageOutcome
     reaches none {
-    let view_ok: bool = !has_view || (view_is_aggregate && view_backing_matches_parent);
+    let view_ok: bool8 = !has_view || (view_is_aggregate && view_backing_matches_parent);
     match !view_ok || !atomic_cell_found {
         true -> AtomicCellStorageOutcome { status: PSA_ERR_MALFORMED, endpoint_kind: 0u8 },
         false ->
@@ -620,16 +620,16 @@ public machine validate_atomic_cell_storage(
 
 // Mirrors `access.rs::scalar_leaf_field` (lines 524-618).
 public machine resolve_scalar_leaf_field(
-    member_found: bool,
+    member_found: bool8,
     member_field_id: u64,
-    payload_found: bool,
+    payload_found: bool8,
     payload_field_id: u64,
     observation_kind: u8,
-    atomic_cell_matches_scalar: bool,
-    view_shape_is_atomic_cell: bool,
-    mutable_presentation_matches: bool,
-    has_primitive_stored_type: bool,
-    reference_view_admits: bool
+    atomic_cell_matches_scalar: bool8,
+    view_shape_is_atomic_cell: bool8,
+    mutable_presentation_matches: bool8,
+    has_primitive_stored_type: bool8,
+    reference_view_admits: bool8
 ) -> ScalarLeafFieldOutcome
     reaches none {
     match member_found == payload_found {
@@ -658,7 +658,7 @@ public machine resolve_scalar_leaf_field(
                         false -> ScalarLeafFieldOutcome { status: PSA_OK, field_namespace: ns, field_id: fid }
                     },
                 false -> {
-                    let shared: bool = observation_kind == OBS_ORDINARY_SHARED;
+                    let shared: bool8 = observation_kind == OBS_ORDINARY_SHARED;
                     match (!shared && !mutable_presentation_matches) || !has_primitive_stored_type || !reference_view_admits {
                         true -> ScalarLeafFieldOutcome {
                                 status: PSA_ERR_MALFORMED,
@@ -681,7 +681,7 @@ public machine resolve_array_cell_window(
     runtime_payload_len: u64,
     window_start: u64,
     window_end: u64,
-    frame_array_type_matches: bool,
+    frame_array_type_matches: bool8,
     frame_array_len: u64
 ) -> ArrayCellOutcome
     reaches none {
@@ -763,8 +763,8 @@ public machine classify_original_scalar_write(
     array_element_len: u64,
     array_element_index: u64,
     array_cell_kind: u8,
-    frame_cell_is_resident: bool,
-    structural_capture_is_resident: bool
+    frame_cell_is_resident: bool8,
+    structural_capture_is_resident: bool8
 ) -> u8
     reaches none {
     match endpoint_kind == |ps|::ENDPOINT_PROJECTION || endpoint_kind == |ps|::ENDPOINT_SCALAR || endpoint_kind == |ps|::ENDPOINT_SCALAR_FIELD {
@@ -773,7 +773,7 @@ public machine classify_original_scalar_write(
             match endpoint_kind == |ps|::ENDPOINT_REPRESENTATION_BYTE || endpoint_kind == |ps|::ENDPOINT_CASE_TAG_BYTE || endpoint_kind == |ps|::ENDPOINT_VIEW_BYTE {
                 true -> PSA_ERR_MALFORMED,
                 false -> {
-                    let bounds_ok: bool = endpoint_kind != |ps|::ENDPOINT_ARRAY_ELEMENT || array_element_index < array_element_len;
+                    let bounds_ok: bool8 = endpoint_kind != |ps|::ENDPOINT_ARRAY_ELEMENT || array_element_index < array_element_len;
                     match !bounds_ok {
                         true -> PSA_ERR_MALFORMED,
                         false ->
@@ -801,24 +801,24 @@ public machine classify_original_scalar_write(
 
 // Mirrors `homes.rs::capture_primitive_loan` parameter & existing-loan reborrow checks (lines 137-178).
 public machine validate_capture_primitive_loan_reborrow(
-    param_is_primitive_scalar: bool,
+    param_is_primitive_scalar: bool8,
     param_access: u8,
     arg_access: u8,
     param_multiplicity: u8,
-    has_existing_loan: bool,
-    existing_referent_matches: bool,
-    existing_type_matches: bool,
+    has_existing_loan: bool8,
+    existing_referent_matches: bool8,
+    existing_type_matches: bool8,
     existing_loan_access: u8
 ) -> u8
     reaches none {
-    let param_borrow_ok: bool = param_access == ACCESS_SHARED_BORROW || param_access == ACCESS_MUTABLE_BORROW || param_access == ACCESS_WRITE_ONLY_BORROW;
+    let param_borrow_ok: bool8 = param_access == ACCESS_SHARED_BORROW || param_access == ACCESS_MUTABLE_BORROW || param_access == ACCESS_WRITE_ONLY_BORROW;
     match !param_is_primitive_scalar || param_access != arg_access || !param_borrow_ok || param_multiplicity != MULT_UNRESTRICTED {
         true -> PSA_ERR_MALFORMED,
         false ->
             match !has_existing_loan {
                 true -> PSA_OK,
                 false -> {
-                    let forbidden_escalation: bool = (param_access != ACCESS_SHARED_BORROW && existing_loan_access == ACCESS_SHARED_BORROW) || (param_access == ACCESS_SHARED_BORROW
+                    let forbidden_escalation: bool8 = (param_access != ACCESS_SHARED_BORROW && existing_loan_access == ACCESS_SHARED_BORROW) || (param_access == ACCESS_SHARED_BORROW
                         && existing_loan_access == ACCESS_WRITE_ONLY_BORROW) || (param_access == ACCESS_MUTABLE_BORROW && existing_loan_access == ACCESS_WRITE_ONLY_BORROW);
                     match !existing_referent_matches || !existing_type_matches || forbidden_escalation {
                         true -> PSA_ERR_MALFORMED,
@@ -834,9 +834,9 @@ public machine resolve_bound_byte_element_storage(
     index: u64,
     descriptor_len: u64,
     binding_kind: u8,
-    representation_access_covers: bool,
+    representation_access_covers: bool8,
     requested_access: u8,
-    mutable_array_extent_matches: bool,
+    mutable_array_extent_matches: bool8,
     mutable_array_offset: u64
 ) -> ByteElementStorageOutcome
     reaches none {
@@ -897,9 +897,9 @@ public machine resolve_bound_byte_element_storage(
 
 // Mirrors `homes.rs::live_structural_type` (lines 438-453).
 public machine resolve_live_structural_type(
-    has_structural_value: bool,
+    has_structural_value: bool8,
     structural_value_type: u64,
-    has_scalar_array: bool,
+    has_scalar_array: bool8,
     scalar_array_type: u64
 ) -> LiveStructuralTypeOutcome
     reaches none {
@@ -950,11 +950,11 @@ public machine evaluate_primitive_home_contract(
                         false ->
                             match input.home_kind == HOME_KIND_PARAMETER {
                                 true -> {
-                                    let access_ok: bool = (!input.path_is_empty && input.param_access == ACCESS_OWNED) || match input.writing {
-                                        true -> is_exclusive_borrow(input.param_access),
-                                        false -> is_reading_borrow(input.param_access)
+                                    let access_ok: bool8 = (!input.path_is_empty && input.param_access == ACCESS_OWNED) || match input.writing {
+                                        true -> is_exclusive_borrow(input.param_access) == true,
+                                        false -> is_reading_borrow(input.param_access) == true
                                     };
-                                    let write_ok: bool = !input.writing || (input.param_preserves_custody && input.preserves_domains);
+                                    let write_ok: bool8 = !input.writing || (input.param_preserves_custody && input.preserves_domains);
                                     match access_ok && write_ok {
                                         false -> fail,
                                         true ->
@@ -972,7 +972,7 @@ public machine evaluate_primitive_home_contract(
                                             match input.writing && input.path_is_empty {
                                                 true -> fail,
                                                 false -> {
-                                                    let write_ok: bool = !input.writing || ((input.result_claims_empty || input.path_contains_referent)
+                                                    let write_ok: bool8 = !input.writing || ((input.result_claims_empty || input.path_contains_referent)
                                                         && input.preserves_domains);
                                                     match write_ok {
                                                         false -> fail,
@@ -999,7 +999,7 @@ public machine resolve_aggregate_view_scalar_encoding(
     stored_logical_scalar: u8,
     observed_stored_scalar: u8,
     observed_logical_scalar: u8,
-    view_is_compatible: bool
+    view_is_compatible: bool8
 ) -> AggregateViewEncodingOutcome
     reaches none {
     match (existing_encoding.has_encoding && existing_encoding.stored_scalar_type != stored_stored_scalar) || !view_is_compatible {

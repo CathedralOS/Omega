@@ -89,7 +89,7 @@ public data PendingAction [copy] {
 }
 
 data PropStackPush [copy] {
-    ok: bool;
+    ok: bool8;
     sp: u64;
 }
 
@@ -128,7 +128,7 @@ public data ProofMemo [copy] {
 machine can_reuse(
     memo: ProofMemo,
     scope: u32
-) -> bool
+) -> bool8
     reaches none {
     match memo {
         ProofMemo::Fresh -> false,
@@ -138,7 +138,7 @@ machine can_reuse(
 }
 
 public data RosterRecordResult [copy] {
-    ok: bool;
+    ok: bool8;
     count: u64;
 }
 
@@ -189,7 +189,7 @@ public machine prop_eq(
     right_id: u32,
     pairs: @mutable [PropositionPair],
     max_steps: u64
-) -> bool {
+) -> bool8 {
     match pairs.length == 0u64 {
         true -> false,
         _ -> {
@@ -235,7 +235,7 @@ public machine prop_eq(
         pairs: @mutable [PropositionPair],
         sp: u64,
         remaining_steps: u64
-    ) -> bool
+    ) -> bool8
         requires sp <= pairs.length
         terminates by remaining_steps {
         transition sp > 0u64 && remaining_steps > 0u64 {
@@ -859,7 +859,7 @@ public machine verify_proof_dag(
     local_assumptions: @mutable [u32],
     scope_stack: @mutable [u32],
     memo: @mutable [ProofMemo],
-    uses_local_stack: @mutable [bool],
+    uses_local_stack: @mutable [bool8],
     pending: @mutable [PendingAction],
     pairs: @mutable [PropositionPair],
     max_steps: u64,
@@ -943,7 +943,7 @@ public machine verify_proof_dag(
         scope_depth: u64,
         next_scope: u32,
         memo: @mutable [ProofMemo],
-        uses_local_stack: @mutable [bool],
+        uses_local_stack: @mutable [bool8],
         uses_local_depth: u64,
         pending: @mutable [PendingAction],
         sp: u64,
@@ -1471,7 +1471,7 @@ public machine verify_proof_dag(
                                             _ -> {
                                                 let next_depth: u64 = uses_local_depth - 1u64;
                                                 let step: ProofStep = steps[nid];
-                                                let uses_local: bool = uses_local_stack[next_depth] || (step.rule_kind == PROOF_RULE_ASSUMPTION
+                                                let uses_local: bool8 = uses_local_stack[next_depth] || (step.rule_kind == PROOF_RULE_ASSUMPTION
                                                     && (step.primary as u64) >= ambient.length) || step.rule_kind == PROOF_RULE_IMPLICATION_INTRO
                                                     || step.rule_kind == PROOF_RULE_DISJUNCTION_ELIM;
                                                 uses_local_stack[next_depth - 1u64] = uses_local_stack[next_depth - 1u64] || uses_local;

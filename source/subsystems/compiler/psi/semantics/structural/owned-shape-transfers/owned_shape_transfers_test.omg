@@ -6,7 +6,7 @@ public trait OwnedShapeTransfersTests {
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition cond {
@@ -309,7 +309,7 @@ machine fill_domain_chain(
     transition idx < 72u64 {
         false -> {},
         true -> {
-            let is_routed: bool = idx >= 70u64;
+            let is_routed: bool8 = idx >= 70u64;
             domains[idx] = |ost|::DomainInfo {
                 id: idx + 1u64,
                 has_establishment_routes: is_routed,

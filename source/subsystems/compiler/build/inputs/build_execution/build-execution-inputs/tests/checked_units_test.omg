@@ -13,10 +13,9 @@ public trait CheckedUnitsTests {
 }
 
 machine require_true(
-    ok: bool
+    ok: bool8
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition ok {
         true -> ok_branch(),
         _ -> fail_branch()
@@ -26,8 +25,7 @@ machine require_true(
     }
 
     machine fail_branch()
-        crashes? Trap
-    {
+        crashes? Trap {
         crash Trap;
     }
 }
@@ -35,7 +33,7 @@ machine require_true(
 machine bytes_eq(
     a: @[u8],
     b: @[u8]
-) -> bool {
+) -> bool8 {
     transition a.length != b.length {
         true -> false,
         _ -> walk(a, b, 0u64)
@@ -45,10 +43,9 @@ machine bytes_eq(
         x: @[u8],
         y: @[u8],
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires x.length == y.length && idx <= x.length
-        terminates by x.length - idx
-    {
+        terminates by x.length - idx {
         transition idx < x.length {
             true ->
                 match x[idx] == y[idx] {
@@ -104,8 +101,7 @@ machine check_custody_encoding(
     unit: |sp|::ConsumedSourceUnitRow,
     segments: @[|sp|::SegmentSpan]
 )
-    crashes? Trap
-{
+    crashes? Trap {
     mutable enc: |dde|::DomainDigestEncoder;
     mutable starts: [u64; 3];
     mutable lengths: [u64; 3];
@@ -130,8 +126,7 @@ machine check_custody_encoding(
 
 machine test_leaf_build_commitment_matches_v5()
     satisfies CheckedUnitsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let body: @[u8] = "machine build(builder: @mutable BuildPlan) { builder.product = BuildProduct::Package { name: \"arch\" }; }";
     let root: [u8; 32] = [
         9u8,
@@ -239,8 +234,7 @@ machine test_leaf_build_commitment_matches_v5()
 
 machine test_checked_build_files_in_canonical_order()
     satisfies CheckedUnitsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let key: |provenance|::PackageKeyIdentity = |provenance|::PackageKeyIdentity { digest: |dde|::content_identity("root") };
     let a: |custody|::SourceFile = base_file(key);
     mutable b: |custody|::SourceFile = a;
@@ -315,8 +309,7 @@ machine test_checked_build_files_in_canonical_order()
 
 machine test_checked_build_file_refusals()
     satisfies CheckedUnitsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let key: |provenance|::PackageKeyIdentity = |provenance|::PackageKeyIdentity { digest: |dde|::content_identity("root") };
     let a: |custody|::SourceFile = base_file(key);
     mutable files: [|custody|::SourceFile; 2] = [a, a];

@@ -65,8 +65,8 @@ public data RunScratch {
 }
 
 machine present_execution_exit(
-    succeeded: bool,
-    unavailable_before_guest_effects: bool,
+    succeeded: bool8,
+    unavailable_before_guest_effects: bool8,
     exec_status: |exec_policy|::ExecutionStatusKind,
     run_status: |run_policy|::RunStatusKind,
     external_code: i32
@@ -229,7 +229,7 @@ machine execution_result(
 
 machine cpu_observations(
     target: u8,
-    contained: bool
+    contained: bool8
 ) -> |vmst|::CpuFeatureObservations
     reaches none {
     match |host_cpu|::admits_host_observations(|hosted|::HostTarget::profile(), target, contained) {
@@ -278,9 +278,9 @@ machine run_target(
 
 machine run_in_scratch(
     path: @[u8],
-    has_max_bytes: bool,
+    has_max_bytes: bool8,
     max_bytes: u64,
-    has_trusted_artifact: bool,
+    has_trusted_artifact: bool8,
     trusted_arg_index: u64,
     options: |invocation|::RunOptions,
     scratch: @mutable RunScratch
@@ -304,8 +304,8 @@ machine run_in_scratch(
                     |run_policy|::compile_failure_exit_status(true, false)
                 },
                 |saved|::Result::Ok { length } -> {
-                    let caller_size_ok: bool = |run_policy|::check_artifact_read_size(has_max_bytes, max_bytes, length) in |run_policy|::ArtifactReadStatus::WithinLimit;
-                    let buffer_size_ok: bool = |report_metrics|::artifact_bytes_within_limit(length, length, true, MAX_RUN_ARTIFACT_BYTES);
+                    let caller_size_ok: bool8 = |run_policy|::check_artifact_read_size(has_max_bytes, max_bytes, length) in |run_policy|::ArtifactReadStatus::WithinLimit;
+                    let buffer_size_ok: bool8 = |report_metrics|::artifact_bytes_within_limit(length, length, true, MAX_RUN_ARTIFACT_BYTES);
                     transition caller_size_ok && buffer_size_ok && length <= MAX_RUN_ARTIFACT_BYTES {
                         false -> {
                             |err|::ErrorConsole::write_line("compilation failed");
@@ -357,7 +357,7 @@ machine run_in_scratch(
                                                         _ -> 0u64
                                                     }
                                             };
-                                            let contained_admitted: bool = match saved_route {
+                                            let contained_admitted: bool8 = match saved_route {
                                                 |run_policy|::SavedProgramRoute::Trusted -> true,
                                                 |run_policy|::SavedProgramRoute::Contained ->
                                                     |exec_policy|::admit_contained_execution(options.has_work_budget, options.work_budget)
@@ -379,7 +379,7 @@ machine run_in_scratch(
                                                     transition target == |targets|::PROFILE_NONE {
                                                         true -> |run_policy|::compile_failure_exit_status(true, false),
                                                         false -> {
-                                                            let contained_run: bool = saved_route in |run_policy|::SavedProgramRoute::Contained;
+                                                            let contained_run: bool8 = saved_route in |run_policy|::SavedProgramRoute::Contained;
                                                             match |executable|::verify_saved_for_execution(
                                                                     @scratch.artifact_bytes[..length],
                                                                     limits,
@@ -432,9 +432,9 @@ machine run_in_scratch(
 
 machine run_in_scratch_slots(
     path: @[u8],
-    has_max_bytes: bool,
+    has_max_bytes: bool8,
     max_bytes: u64,
-    has_trusted_artifact: bool,
+    has_trusted_artifact: bool8,
     trusted_arg_index: u64,
     options: |invocation|::RunOptions,
     slots: @mutable [RunScratch]
@@ -453,9 +453,9 @@ machine run_in_scratch_slots(
 
 public machine run_artifact(
     path: @[u8],
-    has_max_bytes: bool,
+    has_max_bytes: bool8,
     max_bytes: u64,
-    has_trusted_artifact: bool,
+    has_trusted_artifact: bool8,
     trusted_arg_index: u64,
     options: |invocation|::RunOptions
 )
@@ -515,7 +515,7 @@ machine read_guest(
     end: u64,
     count: u64,
     guest: @mutable GuestArguments
-) -> bool
+) -> bool8
     reaches |process|::ProcessArguments
     requires first <= end
     terminates by end - first {
@@ -574,7 +574,7 @@ machine compile_and_run(
     target: u8,
     budget: u64,
     options: |invocation|::RunOptions,
-    tests: bool,
+    tests: bool8,
     scratch: @mutable SourceRunScratch,
     frontend_workspace: @mutable |frontend|::Stage06Workspace
 ) -> i32
@@ -658,7 +658,7 @@ machine compile_and_run(
                                     crash Trap;
                                 }
                             };
-                            let checked: bool = |project|::accepted(blocks? |project|::check_product(
+                            let checked: bool8 = |project|::accepted(blocks? |project|::check_product(
                                 |build_sources|::Origin::Product,
                                 source,
                                 logical_path,
@@ -740,7 +740,7 @@ machine run_cli_entry(
                     source_failure("could not compile the selected CLI entry to checked Psi"),
                 _ -> {
                     let count: u64 = end -| first;
-                    let retained: bool = first <= end && count <= scratch.guest.spans.length && read_guest(first, end, 0, @mutable scratch.guest);
+                    let retained: bool8 = first <= end && count <= scratch.guest.spans.length && read_guest(first, end, 0, @mutable scratch.guest);
                     // Read the final extent after the argument reader releases
                     // the guest buffers. Only this prefix belongs to the call.
                     let used: u64 = scratch.guest.used;
@@ -812,7 +812,7 @@ machine run_source_with_workspaces(
     target: u8,
     budget: u64,
     options: |invocation|::RunOptions,
-    tests: bool,
+    tests: bool8,
     scratch: @mutable SourceRunScratch,
     workspaces: @mutable [|frontend|::Stage06Workspace]
 ) -> i32
@@ -822,7 +822,7 @@ machine run_source_with_workspaces(
     crashes? Trap
     crashes? Abort {
     let host: u8 = |hosted|::HostTarget::profile();
-    let windows: bool = host == |targets|::PROFILE_WINDOWS_X64 || host == |targets|::PROFILE_WINDOWS_ARM64;
+    let windows: bool8 = host == |targets|::PROFILE_WINDOWS_X64 || host == |targets|::PROFILE_WINDOWS_ARM64;
     mutable resolved: [u8; 8192];
     transition {
         target == |targets|::PROFILE_NONE -> 200i32,
@@ -893,7 +893,7 @@ machine run_build_with_slabs(
     target: u8,
     budget: u64,
     options: |invocation|::RunOptions,
-    tests: bool,
+    tests: bool8,
     scratch: @mutable SourceRunScratch,
     frontend_workspace: @mutable |frontend|::Stage06Workspace,
     slabs: @mutable |page_slabs|::ProjectSlabs
@@ -965,7 +965,7 @@ machine run_build_with_slabs(
                     }
                 },
                 false -> {
-                    let ready: bool = blocks? |project|::prepare_application(
+                    let ready: bool8 = blocks? |project|::prepare_application(
                         |project|::SourceCommand::Run,
                         display_path,
                         logical_path,
@@ -1017,7 +1017,7 @@ machine run_source_in_slots(
     target: u8,
     budget: u64,
     options: |invocation|::RunOptions,
-    tests: bool,
+    tests: bool8,
     slots: @mutable [SourceRunScratch]
 ) -> i32
     reaches |process|::ProcessArguments + |process|::StandardError + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |vmem|::OsPageMemory + |fsauth|::DirectoryEnumeration
@@ -1054,7 +1054,7 @@ public machine run_source(
     inventory: @|capture|::Inventory,
     path: @[u8],
     options: |invocation|::RunOptions,
-    tests: bool
+    tests: bool8
 )
     reaches |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |process_exit|::ProcessExit + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |vmem|::OsPageMemory + |fsauth|::DirectoryEnumeration
     blocks?
@@ -1067,7 +1067,7 @@ public machine run_source(
             |process_exit|::ProcessExit::exit_process(|run_policy|::RUN_FAILURE_EXIT);
         },
         false -> {
-            let mode_valid: bool = |run_policy|::validate_compilation_mode_inputs(false, false, false) in |run_policy|::CompilationInputStatus::Valid
+            let mode_valid: bool8 = |run_policy|::validate_compilation_mode_inputs(false, false, false) in |run_policy|::CompilationInputStatus::Valid
                 && |run_policy|::compiled_product_matches_request(|run_policy|::ExecutionProductKind::Runtime, |run_policy|::ExecutionProductKind::Runtime);
             transition !mode_valid {
                 true -> {

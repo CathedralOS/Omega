@@ -11,7 +11,7 @@ use {compiler_driver_parsed_files}/source_bytes.omg as bytes;
 // Filled during admission. The path refers to capture bytes and the logical
 // name refers to the caller's name buffer. Sorting only moves positions.
 public data FileKey [copy] {
-    has_package: bool;
+    has_package: bool8;
     package_identity: |provenance|::PackageKeyIdentity;
     path: |custody|::TextSpan;
     logical_name: |custody|::TextSpan;
@@ -36,8 +36,8 @@ public machine validate_stage_roots(
     roots: @[u64],
     primary: u64,
     file_count: u64,
-    select_all: bool,
-    flags: @[bool]
+    select_all: bool8,
+    flags: @[bool8]
 ) -> StageRoots {
     transition {
         roots.length == 0 -> StageRoots::Missing,
@@ -49,8 +49,8 @@ public machine validate_stage_roots(
     machine check_roots(
         roots: @[u64],
         count: u64,
-        all: bool,
-        flags: @[bool],
+        all: bool8,
+        flags: @[bool8],
         index: u64
     ) -> StageRoots
         requires index <= roots.length
@@ -69,8 +69,8 @@ public machine take_selected_items(
     texts: @[u8],
     files: @[|custody|::SourceFile],
     capture: @[u8],
-    select_all: bool,
-    flags: @[bool],
+    select_all: bool8,
+    flags: @[bool8],
     seen: @mutable [u64],
     keys: @mutable [FileKey],
     names: @mutable [u8],
@@ -79,7 +79,7 @@ public machine take_selected_items(
     order: @mutable [u64]
 ) -> SelectionStatus
     crashes? Trap {
-    let increasing: bool = strictly_increasing(parsed, 0);
+    let increasing: bool8 = strictly_increasing(parsed, 0);
     let words: u64 = match increasing || files.length == 0 {
         true -> 0,
         false -> 1 + (files.length - 1) / 64
@@ -122,11 +122,11 @@ public machine take_selected_items(
 // Every parsed ID has already been proved selected and unique.
 machine complete(
     count: u64,
-    select_all: bool,
-    flags: @[bool],
+    select_all: bool8,
+    flags: @[bool8],
     index: u64,
     remaining: u64
-) -> bool
+) -> bool8
     requires index <= count
     terminates by count - index {
     transition {
@@ -146,7 +146,7 @@ machine matches_occurrence(
     texts: @[u8],
     file: |custody|::SourceFile,
     capture: @[u8]
-) -> bool {
+) -> bool8 {
     file.package_root.start <= capture.length && file.package_root.len <= capture.length - file.package_root.start && file.source_id.index == (unit.source_id as u64)
         && file.origin <= |custody|::SOURCE_ORIGIN_TOOLCHAIN_LIBRARY && unit.origin == file.origin + 1u8 && file.dependency_scope == unit.scope
         && unit.scope <= |loaded|::DEPENDENCY_SCOPE_BUILD && |custody|::text_span_eq(
@@ -163,8 +163,8 @@ machine collect(
     texts: @[u8],
     files: @[|custody|::SourceFile],
     capture: @[u8],
-    select_all: bool,
-    flags: @[bool],
+    select_all: bool8,
+    flags: @[bool8],
     seen: @mutable [u64],
     keys: @mutable [FileKey],
     names: @mutable [u8],
@@ -217,7 +217,7 @@ machine collect(
 machine strictly_increasing(
     files: @[|loaded|::LoadedSourceRecord],
     index: u64
-) -> bool
+) -> bool8
     requires index <= files.length
     terminates by files.length - index {
     transition {
@@ -245,7 +245,7 @@ machine clear(
 machine mark_first(
     seen: @mutable [u64],
     id: u64
-) -> bool {
+) -> bool8 {
     let word: u64 = id / 64u64;
     let bit: u64 = 1u64 << (id % 64u64);
     transition {
@@ -290,7 +290,7 @@ machine precedes(
     names: @[u8],
     left: u64,
     right: u64
-) -> bool
+) -> bool8
     crashes? Trap {
     transition {
         left >= files.length || right >= files.length -> {
@@ -346,7 +346,7 @@ machine canonicalize_file_order(
         paths: @[u8],
         names: @[u8],
         index: u64
-    ) -> bool
+    ) -> bool8
         crashes? Trap
         requires index <= files.length
         terminates by files.length - index {

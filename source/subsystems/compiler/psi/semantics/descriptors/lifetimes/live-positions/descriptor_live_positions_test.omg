@@ -6,7 +6,7 @@ public trait PsiSemanticsDescriptorLivePositionsTests {
 }
 
 machine require_true(
-    condition: bool
+    condition: bool8
 )
     crashes? Trap {
     transition condition {
@@ -97,7 +97,7 @@ public machine test_occurrence_interning_stamping_and_dead_tail_cutoff()
     require_true(stamp_next_generation.newly_marked && stamp_next_generation.next_touched_count == 1u64);
 
     // Dead-tail cutoff checks 1-based place IDs and block/ordinal bounds.
-    let stop_present: [bool; 3] = [true, false, true];
+    let stop_present: [bool8; 3] = [true, false, true];
     let stop_blocks: [u32; 3] = [4u32, 0u32, 9u32];
     let stop_ordinals: [u32; 3] = [5u32, 0u32, 2u32];
     require_true(!|live_positions|::dead_tail_stops_after(@stop_present[..], @stop_blocks[..], @stop_ordinals[..], 0u32, 4u32, 5u32));
@@ -122,7 +122,7 @@ public machine test_backward_observation_and_forward_escape_propagation()
     let predecessor_source: [u32; 4] = [1u32, 0u32, 0u32, 2u32];
     let predecessor_next: [u32; 4] = [1u32, none_edge, 3u32, none_edge];
 
-    mutable observed: [bool; 4] = [false, false, false, false];
+    mutable observed: [bool8; 4] = [false, false, false, false];
     mutable observation_worklist: [u32; 8] = [2u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
     mutable live_position_stamp: [u32; 5] = [0u32, 0u32, 0u32, 0u32, 0u32];
     mutable touched_live_positions: [u32; 5] = [0u32, 0u32, 0u32, 0u32, 0u32];

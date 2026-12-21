@@ -40,13 +40,13 @@ public const CMP_ERR_TARGET_MISMATCH: u8 = 30u8;
 public const MAX_COMPARE_PACKAGES: u64 = 64u64;
 
 public data CompareTargetHeader [copy] {
-    has_accepted: bool;
+    has_accepted: bool8;
     accepted_target_id: u32;
     candidate_target_id: u32;
     policy_row_version: u16;
     accepted_source_fingerprint: [u8; 32];
     candidate_source_fingerprint: [u8; 32];
-    same_source_graph: bool;
+    same_source_graph: bool8;
     old_root_index: u64;
     new_root_index: u64;
     old_root_digest: [u8; 32];
@@ -58,21 +58,21 @@ public data CompareTargetHeader [copy] {
 public data ComparePackageInput [copy] {
     key_digest: [u8; 32];
     resolution_digest: [u8; 32];
-    has_product: bool;
+    has_product: bool8;
     product_context: |mrg|::CheckedContextSummary;
     product_row_offset: u64;
     product_row_count: u64;
-    has_build: bool;
+    has_build: bool8;
     build_context: |mrg|::CheckedContextSummary;
     build_row_offset: u64;
     build_row_count: u64;
-    has_slack_or_repr_demands: bool;
+    has_slack_or_repr_demands: bool8;
 }
 
 public data AssembledPackageChange [copy] {
     key_digest: [u8; 32];
-    has_baseline: bool;
-    has_candidate: bool;
+    has_baseline: bool8;
+    has_candidate: bool8;
     baseline_path_offset: u64;
     baseline_path_count: u64;
     candidate_path_offset: u64;
@@ -87,7 +87,7 @@ public data ComparePolicyChangesResult [copy] {
     status: u8;
     offending_index: u64;
     comparison_fingerprint: [u8; 32];
-    source_subject_changed: bool;
+    source_subject_changed: bool8;
     summary: |asm|::ChangeSetSummary;
     package_count: u64;
     row_change_count: u64;
@@ -102,13 +102,13 @@ data PairPathsResult [copy] {
     cand_offset: u64;
     cand_count: u64;
     next_cursor: u64;
-    source_assoc_changed: bool;
+    source_assoc_changed: bool8;
 }
 
 data PurposeMergeOut [copy] {
     status: u8;
     next_cursor: u64;
-    cand_audit_present: bool;
+    cand_audit_present: bool8;
 }
 
 data AssembleLoopState [copy] {
@@ -161,7 +161,7 @@ machine extract_package_digests(
 machine path_steps_equal(
     a: @[|pth|::DependencyPathStep],
     b: @[|pth|::DependencyPathStep]
-) -> bool
+) -> bool8
     reaches none {
     match a.length != b.length {
         true -> false,
@@ -172,7 +172,7 @@ machine path_steps_equal(
         lhs: @[|pth|::DependencyPathStep],
         rhs: @[|pth|::DependencyPathStep],
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires lhs.length == rhs.length && idx <= lhs.length
         reaches none
         terminates by lhs.length - idx {
@@ -180,7 +180,7 @@ machine path_steps_equal(
             true -> {
                 let s0: |pth|::DependencyPathStep = lhs[idx];
                 let s1: |pth|::DependencyPathStep = rhs[idx];
-                let same_step: bool = |rep|::digest32_cmp(@s0.requester_digest, @s1.requester_digest) == 0i8 && s0.purpose == s1.purpose && s0.dependency_index == s1.dependency_index
+                let same_step: bool8 = |rep|::digest32_cmp(@s0.requester_digest, @s1.requester_digest) == 0i8 && s0.purpose == s1.purpose && s0.dependency_index == s1.dependency_index
                     && s0.alias_len == s1.alias_len && |mrg|::bytes_cmp_bounded(@s0.alias[..], s0.alias_len, @s1.alias[..], s1.alias_len) == 0i8
                     && |rep|::digest32_cmp(@s0.target_digest, @s1.target_digest) == 0i8;
                 match !same_step {
@@ -196,7 +196,7 @@ machine path_steps_equal(
 machine any_row_audit_present(
     rows: @[|mrg|::AcceptanceRowRecord],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= rows.length
     reaches none
     terminates by rows.length - idx {
@@ -213,9 +213,9 @@ machine any_row_audit_present(
 // Reconstructs baseline & candidate shortest dependency paths for one aligned package
 // using unbounded flat CSR parent slices and determines whether the canonical path changed.
 machine reconstruct_pair_paths(
-    has_old: bool,
+    has_old: bool8,
     old_idx: u64,
-    has_new: bool,
+    has_new: bool8,
     new_idx: u64,
     old_digests: @[[u8; 32]],
     new_digests: @[[u8; 32]],
@@ -283,7 +283,7 @@ machine reconstruct_pair_paths(
             match cand_res.status == |lim|::CMP_OK && after_base <= cap && cand_steps <= cap - after_base && cand_steps <= |lim|::U64_MAX - after_base {
                 true -> {
                     let next_cursor: u64 = after_base + cand_steps;
-                    let assoc_changed: bool = match has_old && has_new {
+                    let assoc_changed: bool8 = match has_old && has_new {
                         true -> !path_steps_equal(@path_steps_out[path_cursor..after_base], @path_steps_out[after_base..next_cursor]),
                         false -> true
                     };
@@ -325,7 +325,7 @@ machine merge_one_purpose(
     new_rows: @[|mrg|::AcceptanceRowRecord],
     new_offset: u64,
     new_count: u64,
-    existing_package: bool,
+    existing_package: bool8,
     old_ctx: |mrg|::CheckedContextSummary,
     new_ctx: |mrg|::CheckedContextSummary,
     budget: @mutable |lim|::Budget,
@@ -343,7 +343,7 @@ machine merge_one_purpose(
         true -> {
             let old_slice: @[|mrg|::AcceptanceRowRecord] = @old_rows[old_offset..old_offset + old_count];
             let new_slice: @[|mrg|::AcceptanceRowRecord] = @new_rows[new_offset..new_offset + new_count];
-            let cand_audit: bool = any_row_audit_present(new_slice, 0u64);
+            let cand_audit: bool8 = any_row_audit_present(new_slice, 0u64);
             match !old_ctx.present && !new_ctx.present {
                 true -> PurposeMergeOut {
                         status: |lim|::CMP_OK,
@@ -386,7 +386,7 @@ machine merge_one_purpose(
 }
 
 machine assemble_single_package(
-    has_accepted: bool,
+    has_accepted: bool8,
     pair: |asm|::AlignedPackagePair,
     old_pkgs: @[ComparePackageInput],
     new_pkgs: @[ComparePackageInput],
@@ -415,8 +415,8 @@ machine assemble_single_package(
     requires path_cursor <= path_steps_out.length
     ensures result.row_cursor <= row_changes_out.length
     ensures result.path_cursor <= path_steps_out.length {
-    let has_old: bool = pair.old_package_index < old_pkgs.length;
-    let has_new: bool = pair.new_package_index < new_pkgs.length;
+    let has_old: bool8 = pair.old_package_index < old_pkgs.length;
+    let has_new: bool8 = pair.new_package_index < new_pkgs.length;
     match !has_old && !has_new {
         true -> AssembleLoopState {
                 status: |lim|::CMP_ERR_INVALID_INPUT,
@@ -452,7 +452,7 @@ machine assemble_single_package(
                         path_cursor: paths_res.next_cursor
                     },
                 false -> {
-                    let source_changed: bool = match has_old && has_new {
+                    let source_changed: bool8 = match has_old && has_new {
                         true ->
                             |rep|::digest32_cmp(@old_pkgs[pair.old_package_index].resolution_digest, @new_pkgs[pair.new_package_index].resolution_digest) != 0i8,
                         false -> true
@@ -474,7 +474,7 @@ machine assemble_single_package(
                         true -> new_pkgs[pair.new_package_index].build_context,
                         false -> empty_ctx
                     };
-                    let occ_ctx_changed: bool = !|mrg|::checked_context_eq(@old_prod_ctx, @new_prod_ctx) || !|mrg|::checked_context_eq(
+                    let occ_ctx_changed: bool8 = !|mrg|::checked_context_eq(@old_prod_ctx, @new_prod_ctx) || !|mrg|::checked_context_eq(
                         @old_build_ctx,
                         @new_build_ctx
                     );
@@ -554,7 +554,7 @@ machine assemble_single_package(
                                     },
                                 false -> {
                                     let total_row_changes: u64 = build_out.next_cursor - row_cursor;
-                                    let has_slack: bool = match has_new {
+                                    let has_slack: bool8 = match has_new {
                                         true -> new_pkgs[pair.new_package_index].has_slack_or_repr_demands,
                                         false -> false
                                     };
@@ -607,7 +607,7 @@ machine assemble_single_package(
 }
 
 machine assemble_packages_loop(
-    has_accepted: bool,
+    has_accepted: bool8,
     aligned: @[|asm|::AlignedPackagePair],
     old_pkgs: @[ComparePackageInput],
     new_pkgs: @[ComparePackageInput],
@@ -925,7 +925,7 @@ public machine compare_package_policy_changes_unbounded(
                                                                                 true -> error_result(rep_res.status, 0u64),
                                                                                 false -> {
                                                                                     // 9. Aggregate top-level change-set summary.
-                                                                                    let source_subj_changed: bool = header.has_accepted && |rep|::digest32_cmp(
+                                                                                    let source_subj_changed: bool8 = header.has_accepted && |rep|::digest32_cmp(
                                                                                         @header.accepted_source_fingerprint,
                                                                                         @header.candidate_source_fingerprint
                                                                                     ) != 0i8 && !header.same_source_graph;
@@ -1052,15 +1052,15 @@ public data SharedUnionSummary [copy] {
 }
 
 public data RootDiffSummary [copy] {
-    root_changed: bool;
-    source_subject_changed: bool;
+    root_changed: bool8;
+    source_subject_changed: bool8;
     deep_graph_checks: u64;
 }
 
 public data RenderPushSummary [copy] {
     len: u64;
     first_byte: u8;
-    overflow: bool;
+    overflow: bool8;
 }
 
 machine snap_row(
@@ -1126,14 +1126,14 @@ public machine rc_count_shared_pair(
 }
 
 public machine rc_evaluate_root_and_source_diff(
-    has_accepted: bool,
+    has_accepted: bool8,
     old_root_key: u64,
     new_root_key: u64,
     old_root_role: u64,
     new_root_role: u64,
     old_fp: u64,
     new_fp: u64,
-    same_graph_deep: bool
+    same_graph_deep: bool8
 ) -> RootDiffSummary {
     let out: |rc_paths|::RootAndSourceDiff = |rc_paths|::evaluate_root_and_source_diff(
         has_accepted,
@@ -1169,7 +1169,7 @@ public machine rc_render_push_byte(
 public machine rc_init_comparison_context(
     enc: @mutable |dde|::DomainDigestEncoder,
     policy_row_version: u16,
-    has_accepted: bool,
+    has_accepted: bool8,
     accepted_source_bytes: @[u8],
     candidate_source_bytes: @[u8]
 ) {
@@ -1177,7 +1177,7 @@ public machine rc_init_comparison_context(
 }
 
 public machine rc_detect_root_role_contract_break(
-    has_baseline: bool,
+    has_baseline: bool8,
     old_root_digest: @[u8; 32],
     new_root_digest: @[u8; 32],
     old_role: u8,
@@ -1223,7 +1223,7 @@ public machine rc_validate_candidate_reviews_unbounded(
 }
 
 public machine rc_compare_replacements_unbounded(
-    has_baseline: bool,
+    has_baseline: bool8,
     old_root: [u8; 32],
     new_root: [u8; 32],
     old_deps: @[|rep|::DependencySelectionRecord],

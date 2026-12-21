@@ -55,7 +55,7 @@ public data SourceRoots [copy] {
     // Indexed by additional page, including pages discovered after an
     // ordinary import. A selected implementation needs its body even
     // when no use alias names that module.
-    implementations: [bool; SRC_MAX_FILES];
+    implementations: [bool8; SRC_MAX_FILES];
     namespace_count: u64;
     namespaces: [SourceNamespace; SRC_MAX_FILES];
 }
@@ -63,7 +63,7 @@ public data SourceRoots [copy] {
 public data SourceSelection {
     kind: u8;
     flag_len: u64;
-    flags: [bool; SRC_MAX_FILES];
+    flags: [bool8; SRC_MAX_FILES];
 }
 
 public data SourceMapTable {
@@ -89,7 +89,7 @@ public data SourceMapSliceMeta [copy] {
 }
 
 public data ToolchainBuildSliceResult [copy] {
-    ok: bool;
+    ok: bool8;
     len: u64;
 }
 
@@ -105,10 +105,10 @@ public machine source_map_slice_meta_init(
 
 public machine source_selection_includes_slice(
     selection_kind: u8,
-    flags: @[bool],
+    flags: @[bool8],
     flag_len: u64,
     source_id: u32
-) -> bool {
+) -> bool8 {
     match selection_kind == SEL_ALL {
         true -> true,
         false -> {
@@ -124,14 +124,14 @@ public machine source_selection_includes_slice(
 public machine source_map_push_file_slices(
     meta: @mutable SourceMapSliceMeta,
     files: @mutable [SourceFileRow],
-    flags: @mutable [bool],
+    flags: @mutable [bool8],
     origin: u8,
     digest_tag: u64,
     content_hash: u64,
-    selected: bool
-) -> bool {
+    selected: bool8
+) -> bool8 {
     let idx: u64 = meta.file_len;
-    let flags_ok: bool = meta.selection_kind != SEL_EXPLICIT || idx < flags.length;
+    let flags_ok: bool8 = meta.selection_kind != SEL_EXPLICIT || idx < flags.length;
     match idx < files.length && idx <= 4294967295u64 && flags_ok {
         false -> false,
         true -> {
@@ -160,7 +160,7 @@ public machine source_map_retains_prefix_slices(
     backing_len: u64,
     candidate_files: @[SourceFileRow],
     candidate_len: u64
-) -> bool {
+) -> bool8 {
     match backing_len <= backing_files.length && candidate_len <= candidate_files.length && candidate_len >= backing_len {
         false -> false,
         true -> check(backing_files, candidate_files, 0u64, backing_len)
@@ -171,14 +171,14 @@ public machine source_map_retains_prefix_slices(
         c: @[SourceFileRow],
         i: u64,
         lim: u64
-    ) -> bool
+    ) -> bool8
         requires i <= lim && lim <= b.length && lim <= c.length
         terminates by lim - i {
         transition i < lim {
             true -> {
                 let bf: SourceFileRow = b[i];
                 let cf: SourceFileRow = c[i];
-                let same: bool = bf.source_id == cf.source_id && bf.origin == cf.origin && bf.digest_tag == cf.digest_tag && bf.content_hash == cf.content_hash;
+                let same: bool8 = bf.source_id == cf.source_id && bf.origin == cf.origin && bf.digest_tag == cf.digest_tag && bf.content_hash == cf.content_hash;
                 transition same {
                     true -> check(b, c, i + 1u64, lim),
                     _ -> false
@@ -195,7 +195,7 @@ public machine build_selected_toolchain_identities_slices(
     files: @[SourceFileRow],
     file_len: u64,
     selection_kind: u8,
-    flags: @[bool],
+    flags: @[bool8],
     flag_len: u64,
     out_entries: @mutable [SelectedToolchainEntry]
 ) -> ToolchainBuildSliceResult
@@ -209,7 +209,7 @@ public machine build_selected_toolchain_identities_slices(
         files: @[SourceFileRow],
         n: u64,
         selection_kind: u8,
-        flags: @[bool],
+        flags: @[bool8],
         flag_len: u64,
         i: u64,
         written: u64,
@@ -250,7 +250,7 @@ public machine source_map_init(
 public machine source_selection_includes(
     sel: @SourceSelection,
     source_id: u32
-) -> bool {
+) -> bool8 {
     let lim: u64 = match sel.flag_len <= SRC_MAX_FILES {
         true -> sel.flag_len,
         false -> SRC_MAX_FILES
@@ -263,14 +263,14 @@ public machine source_map_push_file(
     origin: u8,
     digest_tag: u64,
     content_hash: u64,
-    selected: bool
-) -> bool {
+    selected: bool8
+) -> bool8 {
     mutable meta: SourceMapSliceMeta = SourceMapSliceMeta {
         file_len: map.file_len,
         selection_kind: map.selection.kind,
         flag_len: map.selection.flag_len
     };
-    let ok: bool = source_map_push_file_slices(
+    let ok: bool8 = source_map_push_file_slices(
         @mutable meta,
         @mutable map.files[..],
         @mutable map.selection.flags[..],
@@ -288,7 +288,7 @@ public machine source_map_push_file(
 public machine source_map_retains_prefix(
     backing: @SourceMapTable,
     candidate: @SourceMapTable
-) -> bool {
+) -> bool8 {
     let b_len: u64 = match backing.file_len <= SRC_MAX_FILES {
         true -> backing.file_len,
         _ -> SRC_MAX_FILES

@@ -55,7 +55,7 @@ public const SERIAL_FACT_LOCAL_INTERPRETER: u8 = 12u8;
 public const SERIAL_FACT_UNBOUND_IMPORT: u8 = 253u8;
 
 public data SerialSealedStorageFactResult [copy] {
-    admitted: bool;
+    admitted: bool8;
     effective_fact: u8;
 }
 
@@ -235,18 +235,18 @@ public machine lookup_program_declaration(
 // Discard custody state transitions (mirrors `instance/discard.rs`).
 
 public data DiscardCustodyState [copy] {
-    has_abandoned_call: bool;
+    has_abandoned_call: bool8;
     retained_bytes: u64;
-    has_charge_lease: bool;
-    has_charge_refusal: bool;
-    has_provider_refusal: bool;
+    has_charge_lease: bool8;
+    has_charge_refusal: bool8;
+    has_provider_refusal: bool8;
 }
 
 public machine observe_discard_outcome(
     state: DiscardCustodyState,
     outcome_kind: u8,
     reported_retained_bytes: u64,
-    account_allows_charge: bool
+    account_allows_charge: bool8
 ) -> DiscardCustodyState {
     match outcome_kind == ABANDONED_OUTCOME_SETTLED {
         true ->
@@ -297,8 +297,8 @@ public machine observe_discard_outcome(
 public data OutstandingCustodySummary [copy] {
     provider_operation_count: u64;
     retained_bytes: u64;
-    has_charge_refusal: bool;
-    has_provider_refusal: bool;
+    has_charge_refusal: bool8;
+    has_provider_refusal: bool8;
 }
 
 machine saturating_add_u64(
@@ -331,25 +331,25 @@ public machine merge_nested_discard_custody(
 // Component return contract validation (mirrors `instance/component_return.rs`).
 
 public data ComponentReturnCheckInput [copy] {
-    instance_closed: bool;
-    instance_invoked: bool;
-    provider_matches: bool;
-    entry_matches: bool;
-    call_stack_empty: bool;
-    live_claims_empty: bool;
-    affine_frontier_empty: bool;
-    has_normal_result: bool;
+    instance_closed: bool8;
+    instance_invoked: bool8;
+    provider_matches: bool8;
+    entry_matches: bool8;
+    call_stack_empty: bool8;
+    live_claims_empty: bool8;
+    affine_frontier_empty: bool8;
+    has_normal_result: bool8;
     result_kind: u8;
-    all_qualifications_admitted: bool;
-    projected_qualifications_empty: bool;
-    result_path_empty: bool;
-    owns_linear_claim: bool;
-    no_code_affine_cleanup: bool;
+    all_qualifications_admitted: bool8;
+    projected_qualifications_empty: bool8;
+    result_path_empty: bool8;
+    owns_linear_claim: bool8;
+    no_code_affine_cleanup: bool8;
     returned_claim_count: u64;
-    returned_claim_matches_whole_root: bool;
-    result_has_reference_sources: bool;
-    has_matching_host_atom: bool;
-    has_exposure_namespace: bool;
+    returned_claim_matches_whole_root: bool8;
+    result_has_reference_sources: bool8;
+    has_matching_host_atom: bool8;
+    has_exposure_namespace: bool8;
 }
 
 public machine validate_component_return_contract(
@@ -429,16 +429,16 @@ public machine validate_component_return_contract(
 // Instance import binding admission (mirrors `instance/instance.rs`).
 
 public data InstanceImportBindingCheck [copy] {
-    instance_closed_or_discarded: bool;
-    declaration_exists: bool;
-    declaration_is_external_completion: bool;
-    supply_is_component_or_deferred: bool;
-    slot_is_required_import: bool;
-    supply_is_checked_provider: bool;
-    slot_already_bound: bool;
-    signature_matches: bool;
-    adapter_serves_contained: bool;
-    program_is_contained: bool;
+    instance_closed_or_discarded: bool8;
+    declaration_exists: bool8;
+    declaration_is_external_completion: bool8;
+    supply_is_component_or_deferred: bool8;
+    slot_is_required_import: bool8;
+    supply_is_checked_provider: bool8;
+    slot_already_bound: bool8;
+    signature_matches: bool8;
+    adapter_serves_contained: bool8;
+    program_is_contained: bool8;
 }
 
 public machine validate_instance_import_binding(
@@ -497,13 +497,13 @@ public data StructuralArrayTypeEntry [copy] {
 }
 
 public data ScalarArrayLeafShapeResult [copy] {
-    found: bool;
+    found: bool8;
     scalar_type_id: u32;
     total_leaf_count: u64;
 }
 
 data StructuralArrayTypeLookup [copy] {
-    found: bool;
+    found: bool8;
     entry: StructuralArrayTypeEntry;
 }
 
@@ -645,8 +645,8 @@ machine walk_scalar_array_leaf_shape(
     replacement_count: u64,
     current_type_id: u64,
     accumulated_count: u64,
-    saw_empty_dimension: bool,
-    count_overflowed: bool,
+    saw_empty_dimension: bool8,
+    count_overflowed: bool8,
     remaining_steps: u64
 ) -> ScalarArrayLeafShapeResult
     terminates by remaining_steps {
@@ -665,9 +665,9 @@ machine walk_scalar_array_leaf_shape(
                 true ->
                     match found_type.entry.shape_kind == TYPE_SHAPE_FIXED_ARRAY_LITERAL {
                         true -> {
-                            let next_empty: bool = saw_empty_dimension || found_type.entry.literal_length == 0u64;
+                            let next_empty: bool8 = saw_empty_dimension || found_type.entry.literal_length == 0u64;
                             let product: u128 = (accumulated_count as u128) * (found_type.entry.literal_length as u128);
-                            let next_overflowed: bool = !next_empty && (count_overflowed || product >(U64_MAXIMUM as u128));
+                            let next_overflowed: bool8 = !next_empty && (count_overflowed || product >(U64_MAXIMUM as u128));
                             let next_count: u64 = match next_empty || next_overflowed {
                                 true -> 0u64,
                                 false -> product as u64
@@ -866,13 +866,13 @@ public machine collect_declaration_values_lockstep(
 // byte/plain run retirement, and run-slice views using the same checked
 // contracts the interpreter applies before provider lookup.
 public machine is_sealed_storage_run(
-    has_callable_declaration: bool,
+    has_callable_declaration: bool8,
     execution_kind: u8,
-    byte_run_init_contract_ok: bool,
-    zeroed_run_init_contract_ok: bool,
-    byte_run_retire_contract_ok: bool,
-    run_slice_contract_ok: bool
-) -> bool {
+    byte_run_init_contract_ok: bool8,
+    zeroed_run_init_contract_ok: bool8,
+    byte_run_retire_contract_ok: bool8,
+    run_slice_contract_ok: bool8
+) -> bool8 {
     match !has_callable_declaration {
         true -> false,
         false ->
@@ -899,10 +899,10 @@ public machine is_sealed_storage_run(
 // binding succeeds only before invocation, while open, and when no storage
 // resolver is already installed.
 public machine can_bind_storage_resolver(
-    instance_invoked: bool,
-    instance_closed: bool,
-    has_storage_resolver: bool
-) -> bool {
+    instance_invoked: bool8,
+    instance_closed: bool8,
+    has_storage_resolver: bool8
+) -> bool8 {
     !instance_invoked && !instance_closed && !has_storage_resolver
 }
 
@@ -910,14 +910,14 @@ public machine can_bind_storage_resolver(
 // a sealed storage call must use this instance's installed resolver with no
 // competing boundary supply, external binding, or program provider.
 public machine uses_local_storage(
-    has_installed_resolver: bool,
+    has_installed_resolver: bool8,
     installed_resolver_id: u64,
     expected_resolver_id: u64,
-    has_execution: bool,
-    has_boundary_supply: bool,
-    has_external_binding: bool,
-    program_has_provider: bool
-) -> bool {
+    has_execution: bool8,
+    has_boundary_supply: bool8,
+    has_external_binding: bool8,
+    program_has_provider: bool8
+) -> bool8 {
     has_installed_resolver && installed_resolver_id == expected_resolver_id && has_execution && !has_boundary_supply && !has_external_binding
         && !program_has_provider
 }
@@ -928,10 +928,10 @@ public machine uses_local_storage(
 // sealed storage run, no provider is attached, and the host's installed storage
 // resolver owns the boundary.
 public machine admit_serial_sealed_storage_fact(
-    is_sealed_storage: bool,
+    is_sealed_storage: bool8,
     raw_fact: u8,
-    has_provider: bool,
-    local_storage_active: bool
+    has_provider: bool8,
+    local_storage_active: bool8
 ) -> SerialSealedStorageFactResult {
     match !is_sealed_storage {
         true -> SerialSealedStorageFactResult { admitted: true, effective_fact: raw_fact },
@@ -951,11 +951,11 @@ public machine admit_serial_sealed_storage_fact(
 // authenticated sealed storage run (for declared callables) or a generated
 // accessor boundary (when undeclared).
 public machine serial_fact_12_is_authorized(
-    has_callable_declaration: bool,
-    has_placement_operation: bool,
-    is_sealed_storage: bool,
-    is_generated_accessor_boundary: bool
-) -> bool {
+    has_callable_declaration: bool8,
+    has_placement_operation: bool8,
+    is_sealed_storage: bool8,
+    is_generated_accessor_boundary: bool8
+) -> bool8 {
     match has_callable_declaration {
         true -> has_placement_operation || is_sealed_storage,
         false -> is_generated_accessor_boundary

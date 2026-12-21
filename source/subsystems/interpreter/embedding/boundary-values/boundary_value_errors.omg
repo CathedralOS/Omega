@@ -109,8 +109,8 @@ public data InterpretErrorRecord [copy] {
     primary_id: u64;
     secondary_id: u64;
     tertiary_id: u64;
-    has_operation: bool;
-    has_operation_tag: bool;
+    has_operation: bool8;
+    has_operation_tag: bool8;
     operation_tag: u32;
     check_line: u32;
     stage_code: u16;
@@ -291,9 +291,9 @@ public machine interpret_error_in_argument_preparation(
 public machine interpret_error_at_execution_site(
     machine_id: u64,
     block_id: u64,
-    has_operation: bool,
+    has_operation: bool8,
     operation_id: u64,
-    has_operation_tag: bool,
+    has_operation_tag: bool8,
     operation_tag: u32,
     cause: InterpretErrorRecord
 ) -> InterpretErrorRecord {
@@ -332,25 +332,25 @@ public machine interpret_error_in_structural_replacement(
 
 public machine interpret_error_is_valid_kind(
     kind: u16
-) -> bool {
+) -> bool8 {
     kind >= 1u16 && kind <= MAX_INTERPRET_ERROR_KIND
 }
 
 public machine interpret_error_is_proof_defect(
     error: InterpretErrorRecord
-) -> bool {
+) -> bool8 {
     error.kind == ERR_SCALAR_OBLIGATION_VIOLATED
 }
 
 public machine interpret_error_is_context_wrapper(
     error: InterpretErrorRecord
-) -> bool {
+) -> bool8 {
     error.kind == ERR_EXECUTION_SITE || error.kind == ERR_STRUCTURAL_REPLACEMENT
 }
 
 public machine interpret_error_is_host_refusal(
     error: InterpretErrorRecord
-) -> bool {
+) -> bool8 {
     error.kind == ERR_EFFECT_REJECTED || error.kind == ERR_RESIDENT_STORAGE || error.kind == ERR_STORAGE_ALLOCATION_FAILED
 }
 

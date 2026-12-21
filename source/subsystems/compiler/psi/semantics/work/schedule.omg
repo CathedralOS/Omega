@@ -22,7 +22,7 @@ public const TERM_INVOKE_NO_NORMAL: u8 = 9u8;
 public const TERM_EXTERNAL_COMPLETION: u8 = 10u8;
 
 public data WorkScheduleIdentity [copy] {
-    valid: bool;
+    valid: bool8;
     marker: u64;
 }
 
@@ -79,7 +79,7 @@ public machine schedule_terminator_units(
 // `Conditional` and `StructuralCase` require an explicit edge selection via `charge_edge`.
 public machine terminator_is_single_edge(
     term_kind: u8
-) -> bool {
+) -> bool8 {
     term_kind <= TERM_EXTERNAL_COMPLETION && term_kind != TERM_CONDITIONAL && term_kind != TERM_STRUCTURAL_CASE
 }
 
@@ -97,14 +97,14 @@ public machine site_edge(
 
 public machine site_is_valid(
     site: WorkChargeSite
-) -> bool {
+) -> bool8 {
     (site.kind == SITE_OPERATION || site.kind == SITE_EDGE) && site.id > 0u64
 }
 
 public machine site_eq(
     a: WorkChargeSite,
     b: WorkChargeSite
-) -> bool {
+) -> bool8 {
     a.kind == b.kind && a.id == b.id
 }
 
@@ -112,7 +112,7 @@ public machine site_eq(
 public machine site_lt(
     a: WorkChargeSite,
     b: WorkChargeSite
-) -> bool {
+) -> bool8 {
     match a.kind != b.kind {
         true -> a.kind < b.kind,
         _ -> a.id < b.id
@@ -127,6 +127,6 @@ public machine attribution_zero(
 public machine attribution_eq(
     a: WorkAttribution,
     b: WorkAttribution
-) -> bool {
+) -> bool8 {
     a.executions == b.executions && a.units == b.units
 }

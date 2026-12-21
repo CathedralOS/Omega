@@ -49,14 +49,14 @@ public data InitializationPlanInput [copy] {
     vacant_domain: u64;
     resident_domain: u64;
     owner_kind: u8;
-    has_singleton_domain: bool;
+    has_singleton_domain: bool8;
     singleton_domain: u64;
     extent_multiplicity: u8;
     value_multiplicity: u8;
-    extent_transfers: bool;
-    value_transfers: bool;
+    extent_transfers: bool8;
+    value_transfers: bool8;
     extent_claim_count: u64;
-    extent_claim_is_root_only: bool;
+    extent_claim_is_root_only: bool8;
     custody_claim_count: u64;
     completion_receipt_count: u64;
     binding: |storage|::ProviderStorageBinding;
@@ -79,8 +79,8 @@ public data RejectionOperandInput [copy] {
     actual_type_id: u64;
     expected_type_id: u64;
     parameter_multiplicity: u8;
-    transfers: bool;
-    has_live_loan: bool;
+    transfers: bool8;
+    has_live_loan: bool8;
 }
 
 public data RejectionCheckOutcome [copy] {
@@ -126,7 +126,7 @@ machine domain_contains_step(
     count: u64,
     cursor: u64,
     target_domain: u64
-) -> bool
+) -> bool8
     requires count <= domains.length
     requires cursor <= count
     terminates by count - cursor {
@@ -146,7 +146,7 @@ public machine domain_slice_contains(
     domains: @[u64],
     count: u64,
     target_domain: u64
-) -> bool {
+) -> bool8 {
     transition count <= domains.length {
         false -> false,
         true -> domain_contains_step(domains, count, 0u64, target_domain)
@@ -426,12 +426,12 @@ machine initialization_status(
     domains: @[u64],
     count: u64
 ) -> u8 {
-    let valid_owner: bool = input.owner_kind == OWNER_EXTENT || (input.owner_kind == OWNER_RUN && input.has_singleton_domain);
-    let valid_mults: bool = input.extent_multiplicity <= MULTIPLICITY_LINEAR && input.value_multiplicity <= MULTIPLICITY_LINEAR;
+    let valid_owner: bool8 = input.owner_kind == OWNER_EXTENT || (input.owner_kind == OWNER_RUN && input.has_singleton_domain);
+    let valid_mults: bool8 = input.extent_multiplicity <= MULTIPLICITY_LINEAR && input.value_multiplicity <= MULTIPLICITY_LINEAR;
     transition input.binding.has_resident || !valid_owner || !valid_mults || count > domains.length {
         true -> LIFECYCLE_ERR_MALFORMED,
         false -> {
-            let qualified: bool = domain_slice_contains(domains, count, input.granted_domain) && domain_slice_contains(domains, count, input.vacant_domain)
+            let qualified: bool8 = domain_slice_contains(domains, count, input.granted_domain) && domain_slice_contains(domains, count, input.vacant_domain)
                 && !domain_slice_contains(domains, count, input.resident_domain);
             transition !qualified || !input.extent_claim_is_root_only || input.extent_claim_count != 1u64 {
                 true -> LIFECYCLE_ERR_CLAIM_TRANSFER,
@@ -439,8 +439,8 @@ machine initialization_status(
                     transition input.completion_receipt_count == 0u64 || input.completion_receipt_count - 1u64 != input.custody_claim_count {
                         true -> LIFECYCLE_ERR_RECEIPT_MISMATCH,
                         false -> {
-                            let extent_ok: bool = input.extent_multiplicity == MULTIPLICITY_UNRESTRICTED || input.extent_transfers;
-                            let value_ok: bool = input.value_multiplicity == MULTIPLICITY_UNRESTRICTED || input.value_transfers;
+                            let extent_ok: bool8 = input.extent_multiplicity == MULTIPLICITY_UNRESTRICTED || input.extent_transfers;
+                            let value_ok: bool8 = input.value_multiplicity == MULTIPLICITY_UNRESTRICTED || input.value_transfers;
                             transition extent_ok && value_ok {
                                 true -> LIFECYCLE_OK,
                                 false -> LIFECYCLE_ERR_CLAIM_TRANSFER
@@ -487,7 +487,7 @@ public machine complete_access_initialization_plan(
                                 false -> fail_initialization(LIFECYCLE_ERR_MALFORMED, extent_domain_count, binding),
                                 true -> {
                                     let stripped: u64 = domain_slice_remove(extent_domains, extent_domain_count, input.vacant_domain);
-                                    let run: bool = input.owner_kind == OWNER_RUN;
+                                    let run: bool8 = input.owner_kind == OWNER_RUN;
                                     let domain_count: u64 = match run {
                                         true -> stripped,
                                         false -> domain_slice_insert_sorted(extent_domains, stripped, input.resident_domain).count
@@ -644,9 +644,9 @@ machine bind_active_claims(
 /// enforce `transported_count == 0 && received_count == completion_receipt_count`.
 /// Fails closed with `LIFECYCLE_ERR_CAPACITY` when either scratch slice is undersized.
 public machine reject_access_transfer_plan(
-    has_loan_completions: bool,
-    result_place_in_use: bool,
-    has_result_establishments: bool,
+    has_loan_completions: bool8,
+    result_place_in_use: bool8,
+    has_result_establishments: bool8,
     rejection_tag: u8,
     extent_operand: RejectionOperandInput,
     value_operand: RejectionOperandInput,
@@ -656,7 +656,7 @@ public machine reject_access_transfer_plan(
     transported_scratch: @mutable [|storage|::ProjectedClaimRow],
     received_scratch: @mutable [u64]
 ) -> RejectionCheckOutcome {
-    let valid_rejection_tag: bool = rejection_tag == REJECTION_INCOMPATIBLE_SUPPLY || rejection_tag == REJECTION_OUT_OF_RANGE || rejection_tag == REJECTION_MISALIGNED;
+    let valid_rejection_tag: bool8 = rejection_tag == REJECTION_INCOMPATIBLE_SUPPLY || rejection_tag == REJECTION_OUT_OF_RANGE || rejection_tag == REJECTION_MISALIGNED;
     let extent_status: u8 = validate_rejection_operand(extent_operand);
     let status: u8 = match has_loan_completions {
         true -> LIFECYCLE_ERR_CONTENT_MISMATCH,

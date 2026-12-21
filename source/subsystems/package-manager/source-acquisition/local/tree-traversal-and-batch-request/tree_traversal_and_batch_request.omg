@@ -19,17 +19,17 @@ public const PRIVATE_FILE_MODE_0600: u64 = 384u64;
 public data WorkQueueState [copy] {
     pending: u64;
     active: u64;
-    closed: bool;
+    closed: bool8;
 }
 
 public data BatchRequestIdentity [copy] {
-    named_is_symlink: bool;
-    named_is_file: bool;
-    opened_is_file: bool;
-    same_expected_named: bool;
-    same_opened_expected: bool;
+    named_is_symlink: bool8;
+    named_is_file: bool8;
+    opened_is_file: bool8;
+    same_expected_named: bool8;
+    same_opened_expected: bool8;
     mode_bits: u64;
-    has_macos_allow_acl: bool;
+    has_macos_allow_acl: bool8;
 }
 
 machine min_u64(
@@ -62,7 +62,7 @@ machine clamp_u64(
 }
 
 machine platform_worker_cap(
-    is_windows: bool
+    is_windows: bool8
 ) -> u64 {
     transition (is_windows) {
         true -> MAX_WORKERS_WINDOWS,
@@ -85,7 +85,7 @@ machine dec_u64(
 public machine capture_worker_count(
     work_items: u64,
     available_cpus: u64,
-    is_windows: bool
+    is_windows: bool8
 ) -> u64 {
     transition (work_items < 2u64) {
         true -> 1u64,
@@ -101,7 +101,7 @@ public machine capture_worker_count(
 public machine verify_sweep_workers(
     total_work: u64,
     available_cpus: u64,
-    is_windows: bool
+    is_windows: bool8
 ) -> u64 {
     transition (total_work < PARALLEL_SWEEP_THRESHOLD) {
         true -> 1u64,
@@ -112,13 +112,13 @@ public machine verify_sweep_workers(
 // Mirrors `traversal.rs::WorkQueue::finish_one`.
 public machine work_queue_finish_one(
     state: WorkQueueState,
-    panicked: bool
+    panicked: bool8
 ) -> WorkQueueState {
     let next_active: u64 = dec_u64(state.active);
     transition (panicked) {
         true -> WorkQueueState { pending: 0u64, active: next_active, closed: true },
         false -> {
-            let done: bool = next_active == 0u64 && state.pending == 0u64;
+            let done: bool8 = next_active == 0u64 && state.pending == 0u64;
             WorkQueueState {
                 pending: state.pending,
                 active: next_active,
@@ -131,7 +131,7 @@ public machine work_queue_finish_one(
 // Mirrors `traversal.rs::OpenDirectoryHandles::open` eviction ceiling.
 public machine directory_cache_size_after_insert(
     current_len: u64,
-    already_cached: bool
+    already_cached: bool8
 ) -> u64 {
     transition (already_cached) {
         true -> current_len,
@@ -196,11 +196,11 @@ public machine verify_directory_member_names(
 public machine verify_batch_request_identity(
     info: BatchRequestIdentity
 ) -> u64 {
-    let bad_identity: bool = info.named_is_symlink || !info.named_is_file || !info.opened_is_file || !info.same_expected_named || !info.same_opened_expected;
+    let bad_identity: bool8 = info.named_is_symlink || !info.named_is_file || !info.opened_is_file || !info.same_expected_named || !info.same_opened_expected;
     transition (bad_identity) {
         true -> ERR_REQUEST_IDENTITY_MISMATCH,
         false -> {
-            let mode_ok: bool = (info.mode_bits & 4095u64) == PRIVATE_FILE_MODE_0600;
+            let mode_ok: bool8 = (info.mode_bits & 4095u64) == PRIVATE_FILE_MODE_0600;
             transition (!mode_ok || info.has_macos_allow_acl) {
                 true -> ERR_REQUEST_MODE_INVALID,
                 false -> STATUS_OK
@@ -260,7 +260,7 @@ machine count_orphan_parents_loop(
         true -> {
             let parent_id: u64 = member_parents[member_index];
             let next_cursor: u64 = advance_directory_cursor_loop(directory_paths, directory_count, directory_cursor, parent_id);
-            let is_orphan: bool = next_cursor >= directory_count || directory_paths[next_cursor] != parent_id;
+            let is_orphan: bool8 = next_cursor >= directory_count || directory_paths[next_cursor] != parent_id;
             let next_orphans: u64 = match is_orphan {
                 true -> {
                     orphan_count + 1u64

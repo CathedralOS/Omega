@@ -80,7 +80,7 @@ public machine default_build(
 }
 
 public data Check [copy] {
-    current: bool;
+    current: bool8;
     offset: u64;
 }
 

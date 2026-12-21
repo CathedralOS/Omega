@@ -121,8 +121,8 @@ machine demand_constraints_loop(
     constraints_start: u64,
     constraints_length: u64,
     constraint_offset: u64,
-    only_scalar_or_layout: bool,
-    layout_storage: bool,
+    only_scalar_or_layout: bool8,
+    layout_storage: bool8,
     candidates: @mutable [|demanded|::CandidateDomain],
     candidate_index: @[|demanded|::CandidateIndexEntry],
     candidate_count: u64,
@@ -140,7 +140,7 @@ machine demand_constraints_loop(
         false -> {},
         true -> {
             let domain_symbol: |reflection|::SymbolKey = constraint_domains[constraints_start + constraint_offset];
-            let should_demand: bool = match !only_scalar_or_layout || layout_storage {
+            let should_demand: bool8 = match !only_scalar_or_layout || layout_storage {
                 true -> true,
                 false -> {
                     let start_index: u64 = |live_candidates|::lower_bound_candidate_index_loop(
@@ -200,7 +200,7 @@ machine push_type_args_frames_loop(
     args_start: u64,
     args_length: u64,
     arg_offset: u64,
-    only_scalar_or_layout: bool,
+    only_scalar_or_layout: bool8,
     pending_frames: @mutable [|demanded|::TypeScanFrame],
     stack_length: u64
 ) -> u64
@@ -240,7 +240,7 @@ machine push_alias_frames_loop(
     apps_start: u64,
     apps_length: u64,
     app_offset: u64,
-    only_scalar_or_layout: bool,
+    only_scalar_or_layout: bool8,
     pending_frames: @mutable [|demanded|::TypeScanFrame],
     stack_length: u64
 ) -> u64
@@ -288,7 +288,7 @@ machine scan_type_domains_loop(
     alias_app_symbols: @[|reflection|::SymbolKey],
     constraint_domains: @[|reflection|::SymbolKey],
     type_arg_pool: @[u32],
-    unwrap_reference: bool,
+    unwrap_reference: bool8,
     candidates: @mutable [|demanded|::CandidateDomain],
     candidate_index: @[|demanded|::CandidateIndexEntry],
     candidate_count: u64,
@@ -313,7 +313,7 @@ machine scan_type_domains_loop(
             let popped_stack: u64 = stack_length - 1u64;
             let frame: |demanded|::TypeScanFrame = pending_frames[popped_stack];
             let position: u64 = frame.type_handle as u64;
-            let bounds_ok: bool = frame.type_handle != |demanded|::INVALID_HANDLE && position < type_nodes.length && position < visited_full_epochs.length
+            let bounds_ok: bool8 = frame.type_handle != |demanded|::INVALID_HANDLE && position < type_nodes.length && position < visited_full_epochs.length
                 && position < visited_sig_epochs.length;
             match !bounds_ok {
                 true ->
@@ -343,7 +343,7 @@ machine scan_type_domains_loop(
                         remaining_steps - 1u64
                     ),
                 false -> {
-                    let already_visited: bool = match frame.only_scalar_or_layout {
+                    let already_visited: bool8 = match frame.only_scalar_or_layout {
                         true -> visited_sig_epochs[position] == current_epoch || visited_full_epochs[position] == current_epoch,
                         false -> visited_full_epochs[position] == current_epoch
                     };
@@ -401,7 +401,7 @@ machine scan_type_domains_loop(
                             mutable next_stack: u64 = after_aliases;
                             match node.kind {
                                 1u8 -> { // |demanded|::TYPE_KIND_CONSTRAINED
-                                    let layout_storage: bool = |demanded|::is_layout_storage_type(symbol_metas, type_nodes, node.base_type);
+                                    let layout_storage: bool8 = |demanded|::is_layout_storage_type(symbol_metas, type_nodes, node.base_type);
                                     match node.constraints_start <= constraint_domains.length && node.constraints_length <= constraint_domains.length - node.constraints_start {
                                         true -> {
                                             demand_constraints_loop(
@@ -515,7 +515,7 @@ machine scan_type_domains_loop(
                                         },
                                         false -> {
                                             let meta_index: u64 = |declaration_lookup|::find_symbol_meta_loop(symbol_metas, node.symbol, 0u64);
-                                            let is_custody_generic: bool = |reflection|::symbol_key_is_valid(node.symbol) && meta_index < symbol_metas.length
+                                            let is_custody_generic: bool8 = |reflection|::symbol_key_is_valid(node.symbol) && meta_index < symbol_metas.length
                                                 && (symbol_metas[meta_index].core_vocabulary == |reflection|::CORE_VOCAB_RUN || symbol_metas[meta_index].core_vocabulary == |reflection|::CORE_VOCAB_EXTENT
                                                 || symbol_metas[meta_index].core_vocabulary == |reflection|::CORE_VOCAB_EXTENT_DOMAIN || symbol_metas[meta_index].core_vocabulary == |reflection|::CORE_VOCAB_ACCESS_CUSTODY);
                                             match is_custody_generic && node.arguments_start <= type_arg_pool.length && node.arguments_length <= type_arg_pool.length - node.arguments_start {

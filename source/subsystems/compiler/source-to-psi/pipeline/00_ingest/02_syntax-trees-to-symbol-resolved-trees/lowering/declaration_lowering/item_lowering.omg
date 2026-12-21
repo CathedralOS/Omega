@@ -43,24 +43,24 @@ public const ROW_SOURCE_REFERENCE: u8 = 3u8;
 public data ItemDispatchPlan [copy] {
     scope_owner: u8;
     declaration_input: u8;
-    records_data_equation_source: bool;
+    records_data_equation_source: bool8;
     exposure: u8;
 }
 
 public data ConstEvaluationPlan [copy] {
-    is_pending: bool;
+    is_pending: bool8;
     eval_action: u8;
-    uses_normalized_authored_initializer: bool;
+    uses_normalized_authored_initializer: bool8;
 }
 
 public data ConformanceRowPlan [copy] {
-    lowers_machine: bool;
-    keeps_machine_satisfies: bool;
-    records_authored_span: bool;
+    lowers_machine: bool8;
+    keeps_machine_satisfies: bool8;
+    records_authored_span: bool8;
 }
 
 public data MergedSourceSpan [copy] {
-    valid: bool;
+    valid: bool8;
     source_id: u32;
     start: u32;
     end: u32;
@@ -83,9 +83,9 @@ public machine classify_item_callable_scope(
 
 public machine classify_item_expression_exposure(
     item_kind: u8,
-    is_public: bool,
-    machine_is_boundary: bool,
-    machine_is_token_bearing_boundary: bool
+    is_public: bool8,
+    machine_is_boundary: bool8,
+    machine_is_token_bearing_boundary: bool8
 ) -> u8 {
     match item_kind {
         0u8 ->
@@ -129,9 +129,9 @@ public machine classify_item_expression_exposure(
 
 public machine plan_item_dispatch(
     item_kind: u8,
-    is_public: bool,
-    machine_is_boundary: bool,
-    machine_is_token_bearing_boundary: bool
+    is_public: bool8,
+    machine_is_boundary: bool8,
+    machine_is_token_bearing_boundary: bool8
 ) -> ItemDispatchPlan {
     let decl_input: u8 = match item_kind {
         4u8 -> DECL_INPUT_CONFORMANCE,
@@ -147,18 +147,18 @@ public machine plan_item_dispatch(
 }
 
 public machine classify_const_evaluation_plan(
-    mode_is_complete: bool,
-    is_public: bool,
-    type_is_valid: bool,
-    requires_eval: bool,
-    has_pending_leaves: bool,
-    pending_target_observation: bool,
-    needs_destination: bool,
-    has_normalization: bool,
-    has_pending_initializer: bool
+    mode_is_complete: bool8,
+    is_public: bool8,
+    type_is_valid: bool8,
+    requires_eval: bool8,
+    has_pending_leaves: bool8,
+    pending_target_observation: bool8,
+    needs_destination: bool8,
+    has_normalization: bool8,
+    has_pending_initializer: bool8
 ) -> ConstEvaluationPlan {
-    let is_pending: bool = !mode_is_complete && requires_eval && has_pending_leaves;
-    let skip: bool = is_pending || !type_is_valid || pending_target_observation || needs_destination;
+    let is_pending: bool8 = !mode_is_complete && requires_eval && has_pending_leaves;
+    let skip: bool8 = is_pending || !type_is_valid || pending_target_observation || needs_destination;
     let action: u8 = match skip {
         true -> CONST_EVAL_SKIP,
         false ->
@@ -192,7 +192,7 @@ public machine classify_conformance_row_lowering(
 }
 
 public machine merge_selection_path_span(
-    has_members: bool,
+    has_members: bool8,
     first_source_id: u32,
     first_start: u32,
     last_source_id: u32,

@@ -8,7 +8,7 @@ public trait IntegerOrderRulesTests {
 }
 
 machine require_true(
-    ok: bool
+    ok: bool8
 )
     crashes? Trap
     ensures ok {
@@ -68,14 +68,14 @@ public machine test_discreteness_and_power_of_two_rules()
 
     require_true(valid(|dp|::check_order_discreteness(less_than(subject, five), at_most(subject, four))));
     require_true(valid(|dp|::check_order_discreteness(at_most(subject, five), less_than(subject, six))));
-    let below_zero: bool = match |dp|::check_order_discreteness(at_most(zero, subject), less_than(lit_u8(-1), subject)) {
+    let below_zero: bool8 = match |dp|::check_order_discreteness(at_most(zero, subject), less_than(lit_u8(-1), subject)) {
         |dp|::OrderRuleVerdict::ConclusionMismatch -> true,
         _ -> false
     };
     require_true(below_zero);
 
     require_true(valid(|dp|::check_power_of_two_order(at_most(four, subject), |dp|::OrderRelKind::LessOrEqual, 1, four, 1, subject)));
-    let rejected_negative: bool = match |dp|::check_power_of_two_order(
+    let rejected_negative: bool8 = match |dp|::check_power_of_two_order(
             at_most(negative_one, subject),
             |dp|::OrderRelKind::LessOrEqual,
             1,
@@ -109,7 +109,7 @@ machine at_most(
 
 machine valid(
     verdict: |dp|::OrderRuleVerdict
-) -> bool {
+) -> bool8 {
     match verdict {
         |dp|::OrderRuleVerdict::Valid -> true,
         _ -> false
@@ -174,7 +174,7 @@ public machine test_strict_transitivity_substitution_and_weakening()
     let replacement: |dp|::OrderTerm = sym_u8(4);
     let conclusion: |dp|::OrderRel = less_than(first, last);
     require_true(valid(|ts|::check_strict_order_transitivity(at_most(first, middle), less_than(middle, last), conclusion)));
-    let both_weak: bool = match |ts|::check_strict_order_transitivity(at_most(first, middle), at_most(middle, last), conclusion) {
+    let both_weak: bool8 = match |ts|::check_strict_order_transitivity(at_most(first, middle), at_most(middle, last), conclusion) {
         |dp|::OrderRuleVerdict::PremiseMismatch -> true,
         _ -> false
     };
@@ -184,12 +184,12 @@ public machine test_strict_transitivity_substitution_and_weakening()
     let premise: |dp|::OrderRel = less_than(first, middle);
     require_true(valid(|ts|::check_endpoint_substitution(premise, replacement, middle, 1, less_than(first, replacement))));
     require_true(valid(|ts|::check_endpoint_substitution(premise, first, replacement, 0, less_than(replacement, middle))));
-    let changed_strictness: bool = match |ts|::check_endpoint_substitution(premise, middle, replacement, 1, at_most(first, replacement)) {
+    let changed_strictness: bool8 = match |ts|::check_endpoint_substitution(premise, middle, replacement, 1, at_most(first, replacement)) {
         |dp|::OrderRuleVerdict::ConclusionMismatch -> true,
         _ -> false
     };
     require_true(changed_strictness);
-    let changed_both: bool = match |ts|::check_endpoint_substitution(premise, first, replacement, 0, less_than(replacement, last)) {
+    let changed_both: bool8 = match |ts|::check_endpoint_substitution(premise, first, replacement, 0, less_than(replacement, last)) {
         |dp|::OrderRuleVerdict::UnchangedEndpointMismatch -> true,
         _ -> false
     };

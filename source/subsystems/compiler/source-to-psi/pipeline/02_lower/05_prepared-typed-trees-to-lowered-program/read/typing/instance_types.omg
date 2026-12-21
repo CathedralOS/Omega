@@ -7,7 +7,7 @@ use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as tside;
 use {prepared_source}/prepared_syntax_side_table.omg as pside;
 
 public data Substitution {
-    active: bool;
+    active: bool8;
     limit: u64;
     ids: [u32; |tside|::MAX_TYPES];
 }
@@ -181,7 +181,7 @@ machine implementation_image(
     transition candidate < limit {
         false -> |tside|::TYPE_NONE,
         true -> {
-            let same: bool = pool.kind[candidate] == pool.kind[source] && pool.data_a[candidate] == pool.data_a[source] && pool.data_c[candidate] == pool.data_c[source];
+            let same: bool8 = pool.kind[candidate] == pool.kind[source] && pool.data_a[candidate] == pool.data_a[source] && pool.data_c[candidate] == pool.data_c[source];
             transition {
                 same && matching_indices(resolved, pool, specs, spec, destination, pool.data_b[source] as u64, pool.data_b[candidate] as u64, pool.data_c[source] as u64) ->
                     (candidate + 1) as u32,
@@ -201,7 +201,7 @@ machine matching_indices(
     left: u64,
     right: u64,
     remaining: u64
-) -> bool
+) -> bool8
     requires spec < |pside|::MAX_SPECS && destination < |pside|::MAX_SPECS
     terminates by remaining {
     transition {
@@ -210,7 +210,7 @@ machine matching_indices(
         _ -> {
             let argument: u32 = pool.args[left];
             let candidate: u32 = pool.args[right];
-            let same: bool = match {
+            let same: bool8 = match {
                 |tside|::type_kind(pool, argument) == |tside|::TY_KIND_CONST_INTEGER -> argument == candidate,
                 |tside|::type_kind(pool, argument) == |tside|::TY_KIND_GENERIC_PARAM && |tside|::type_kind(pool, candidate) == |tside|::TY_KIND_GENERIC_PARAM -> {
                     let from_index: u64 = argument_position(resolved, specs, spec, |tside|::type_data_a(pool, argument));
@@ -230,8 +230,8 @@ machine matching_indices(
 }
 
 data MappedArgsOutcome [copy] {
-    valid: bool;
-    unchanged: bool;
+    valid: bool8;
+    unchanged: bool8;
 }
 
 machine project_generic_instance(
@@ -270,7 +270,7 @@ machine project_generic_instance(
         declared: u64,
         count: u64,
         offset: u64,
-        unchanged: bool,
+        unchanged: bool8,
         mapped: @mutable [u32]
     ) -> MappedArgsOutcome
         requires offset <= count && count <= mapped.length && declared <= pool.args.length && count <= pool.args.length - declared
@@ -306,8 +306,8 @@ machine find(
     transition slot < limit {
         false -> |tside|::TYPE_NONE,
         true -> {
-            let same: bool = pool.kind[source] == pool.kind[slot] && pool.data_a[slot] == selected && pool.data_c[source] == pool.data_c[slot];
-            let matches: bool = match {
+            let same: bool8 = pool.kind[source] == pool.kind[slot] && pool.data_a[slot] == selected && pool.data_c[source] == pool.data_c[slot];
+            let matches: bool8 = match {
                 !same -> false,
                 pool.kind[source] == |tside|::TY_KIND_GENERIC_INSTANCE ->
                     arguments(pool, bindings, pool.data_b[source] as u64, pool.data_b[slot] as u64, pool.data_c[source] as u64),
@@ -327,7 +327,7 @@ machine arguments(
     declared: u64,
     candidate: u64,
     remaining: u64
-) -> bool
+) -> bool8
     terminates by remaining {
     transition {
         remaining == 0 -> true,

@@ -26,13 +26,13 @@ public data FieldSpec [copy] {
     identity: u64;
     kind: u8;
     target_id: u64;
-    is_erased: bool;
+    is_erased: bool8;
 }
 
 public data TypeSpec [copy] {
     id: u64;
     shape: u8;
-    is_copyable: bool;
+    is_copyable: bool8;
     child_type: u64;
     access: u8;
     fields_start: u64;
@@ -44,7 +44,7 @@ public data CallableSpec [copy] {
     id: u64;
     params_start: u64;
     params_len: u64;
-    has_struct_result: bool;
+    has_struct_result: bool8;
     result_type: u64;
 }
 
@@ -55,7 +55,7 @@ public data PackageSchemaSpec [copy] {
 }
 
 public data HiddenRefOut [copy] {
-    found: bool;
+    found: bool8;
     record_type: u64;
     field_id: u64;
     suffix_start: u64;
@@ -64,35 +64,35 @@ public data HiddenRefOut [copy] {
 }
 
 public data HiddenRefIntoOut [copy] {
-    ok: bool;
+    ok: bool8;
     hidden: HiddenRefOut;
 }
 
 public data WitnessReachOut [copy] {
-    ok: bool;
-    uses_witness: bool;
+    ok: bool8;
+    uses_witness: bool8;
 }
 
 public data FieldOpeningOut [copy] {
-    ok: bool;
-    needs_opening: bool;
+    ok: bool8;
+    needs_opening: bool8;
 }
 
 public data LenderNode [copy] {
-    has_fixed_ty: bool;
+    has_fixed_ty: bool8;
     fixed_ty: u64;
     deps_start: u64;
     deps_len: u64;
 }
 
 public data LenderResolveOut [copy] {
-    resolved: bool;
+    resolved: bool8;
     referent_ty: u64;
 }
 
 public data LenderResolveIntoOut [copy] {
-    ok: bool;
-    resolved: bool;
+    ok: bool8;
+    resolved: bool8;
     referent_ty: u64;
 }
 
@@ -104,17 +104,17 @@ public data ReturnedReferentRow [copy] {
 }
 
 public data ReferentLookupOut [copy] {
-    found: bool;
+    found: bool8;
     referent_ty: u64;
 }
 
 public data WorkItem [copy] {
-    is_callable: bool;
+    is_callable: bool8;
     id: u64;
 }
 
 machine zero_bool_prefix(
-    buf: @mutable [bool],
+    buf: @mutable [bool8],
     count: u64,
     idx: u64
 )
@@ -212,7 +212,7 @@ public machine uses_any_witness(
     field_kind: u8,
     field_target: u64,
     witnesses: @[u64]
-) -> bool {
+) -> bool8 {
     mutable stack: [WorkItem; 32] = zero_value::<[WorkItem; 32]>();
     mutable seen_types: [u64; 32] = zero_value::<[u64; 32]>();
     mutable seen_calls: [u64; 32] = zero_value::<[u64; 32]>();
@@ -324,7 +324,7 @@ public machine field_needs_opening(
     witness_pool: @[u64],
     record_type: u64,
     field: FieldSpec
-) -> bool {
+) -> bool8 {
     mutable stack: [WorkItem; 32] = zero_value::<[WorkItem; 32]>();
     mutable seen_types: [u64; 32] = zero_value::<[u64; 32]>();
     mutable seen_calls: [u64; 32] = zero_value::<[u64; 32]>();
@@ -435,7 +435,7 @@ public machine resolve_lender_referent_into(
     nodes: @[LenderNode],
     dep_edges: @[u64],
     root_lender: u64,
-    visited: @mutable [bool],
+    visited: @mutable [bool8],
     queue: @mutable [u64]
 ) -> LenderResolveIntoOut {
     match visited.length < nodes.length || queue.length < nodes.length {
@@ -467,7 +467,7 @@ public machine resolve_lender_referent(
     match nodes.length == 0u64 || nodes.length > MAX_LENDERS || root_lender >= nodes.length {
         true -> fail,
         _ -> {
-            mutable visited: [bool; 16] = zero_value::<[bool; 16]>();
+            mutable visited: [bool8; 16] = zero_value::<[bool8; 16]>();
             mutable queue: [u64; 16] = zero_value::<[u64; 16]>();
             let res: LenderResolveIntoOut = resolve_lender_referent_into(nodes, dep_edges, root_lender, @mutable visited[..], @mutable queue[..]);
             match res.ok {
@@ -563,11 +563,11 @@ machine cmp_row_key(
 machine lender_bfs(
     nodes: @[LenderNode],
     dep_edges: @[u64],
-    visited: @mutable [bool],
+    visited: @mutable [bool8],
     queue: @mutable [u64],
     q_idx: u64,
     q_len: u64,
-    has_ty: bool,
+    has_ty: bool8,
     found_ty: u64
 ) -> LenderResolveOut
     requires nodes.length <= visited.length && nodes.length <= queue.length && q_idx <= nodes.length && q_len <= nodes.length
@@ -580,11 +580,11 @@ machine lender_bfs(
                 true -> LenderResolveOut { resolved: false, referent_ty: 0u64 },
                 _ -> {
                     let n: LenderNode = nodes[cur];
-                    let conflict: bool = n.has_fixed_ty && has_ty && n.fixed_ty != found_ty;
+                    let conflict: bool8 = n.has_fixed_ty && has_ty && n.fixed_ty != found_ty;
                     match conflict {
                         true -> LenderResolveOut { resolved: false, referent_ty: 0u64 },
                         _ -> {
-                            let next_has: bool = has_ty || n.has_fixed_ty;
+                            let next_has: bool8 = has_ty || n.has_fixed_ty;
                             let next_ty: u64 = match n.has_fixed_ty {
                                 true -> n.fixed_ty,
                                 _ -> found_ty
@@ -611,7 +611,7 @@ machine push_deps(
     dep_edges: @[u64],
     start: u64,
     len: u64,
-    visited: @mutable [bool],
+    visited: @mutable [bool8],
     queue: @mutable [u64],
     q_len: u64,
     off: u64
@@ -644,7 +644,7 @@ machine push_deps(
 }
 
 data PushWorkResult [copy] {
-    ok: bool;
+    ok: bool8;
     sp: u64;
 }
 
@@ -977,7 +977,7 @@ machine scan_hidden_owner_into(
                                     match open_res.needs_opening {
                                         true -> {
                                             let s: PackageSchemaSpec = schemas[sidx];
-                                            let has_w: bool = match s.witnesses_start <= witness_pool.length && s.witnesses_len <= witness_pool.length - s.witnesses_start {
+                                            let has_w: bool8 = match s.witnesses_start <= witness_pool.length && s.witnesses_len <= witness_pool.length - s.witnesses_start {
                                                 true ->
                                                     contains_u64(
                                                         witness_pool[s.witnesses_start..s.witnesses_start + s.witnesses_len],
@@ -1146,7 +1146,7 @@ machine contains_u64(
     len: u64,
     target: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires len <= arr.length && idx <= len
     terminates by len - idx {
     match idx >= len {
@@ -1173,12 +1173,12 @@ public data ReturnedReferencesTable [copy] {
     entries: [ReturnedReferentRow; 64];
     entry_count: u64;
     slots: [u16; 128];
-    promoted: bool;
+    promoted: bool8;
 }
 
 public data ReturnedReferencesState [copy] {
     entry_count: u64;
-    promoted: bool;
+    promoted: bool8;
 }
 
 public machine returned_references_state_new(
@@ -1193,7 +1193,7 @@ public machine returned_references_table_new(
 
 machine is_power_of_two(
     value: u64
-) -> bool {
+) -> bool8 {
     value >= 2u64 && (value & (value - 1u64)) == 0u64
 }
 
@@ -1306,7 +1306,7 @@ machine returned_ref_place_slot_u32(
     entry_index: u64,
     slot_position: u64,
     remaining_probes: u64
-) -> bool
+) -> bool8
     requires entry_index < MAX_UNBOUNDED_REF_ENTRIES && slots.length >= 2u64 && slot_position < slots.length
     terminates by remaining_probes {
     transition remaining_probes == 0u64 {
@@ -1334,7 +1334,7 @@ machine returned_ref_promote_slice_loop(
     mask: u64,
     entry_count: u64,
     entry_index: u64
-) -> bool
+) -> bool8
     requires entry_index <= entry_count
         && entry_count <= hashes.length
         && entry_count <= MAX_UNBOUNDED_REF_ENTRIES
@@ -1437,7 +1437,7 @@ public machine returned_references_slice_insert(
     parameter: u64,
     path_key: u64,
     referent_ty: u64
-) -> bool {
+) -> bool8 {
     let cap_pair: u64 = match hashes.length <= entries.length {
         true -> hashes.length,
         false -> entries.length
@@ -1740,7 +1740,7 @@ public machine returned_references_table_insert(
     parameter: u64,
     path_key: u64,
     referent_ty: u64
-) -> bool {
+) -> bool8 {
     match table.entry_count > RETURNED_REF_MAX_ENTRIES {
         true -> false,
         false -> {

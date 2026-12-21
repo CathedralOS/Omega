@@ -13,12 +13,12 @@ public machine backing_enclosing_allocation_len(
 }
 
 public machine backing_is_plain_byte_element(
-    has_requires: bool,
-    has_scalar_restriction: bool,
-    is_primitive_int: bool,
-    is_unsigned: bool,
-    is_address: bool,
+    has_requires: bool8,
+    has_scalar_restriction: bool8,
+    is_primitive_int: bool8,
+    is_unsigned: bool8,
+    is_address: bool8,
     bits: u64
-) -> bool {
+) -> bool8 {
     |bvp|::is_plain_byte_element(has_requires, has_scalar_restriction, is_primitive_int, is_unsigned, is_address, bits)
 }

@@ -25,11 +25,11 @@ public const STORE_ROUTE_BYTE_REGION: u64 = 2u64;
 public const STORE_ROUTE_AGGREGATE_VIEW: u64 = 3u64;
 
 public data EnclosingOwner [copy] {
-    present: bool;
+    present: bool8;
     opaque_identity: u64;
-    is_prefix_of_hole: bool;
-    is_exact_hole: bool;
-    restorable: bool;
+    is_prefix_of_hole: bool8;
+    is_exact_hole: bool8;
+    restorable: bool8;
     whole_qual_mask: u64;
     proj_qual_mask: u64;
 }
@@ -38,7 +38,7 @@ public data MembershipRepairResult [copy] {
     status: u64;
     owners: [EnclosingOwner; 8];
     repaired_count: u64;
-    skipped_aggregate_scan: bool;
+    skipped_aggregate_scan: bool8;
 }
 
 // Mirrors `execute_structural_scalar_field_store`: owned parameters project
@@ -53,9 +53,9 @@ public machine scalar_store_projection_access(
 }
 
 public machine select_scalar_store_route(
-    has_aggregate_view: bool,
-    has_any_referents: bool,
-    has_any_arg_backings: bool
+    has_aggregate_view: bool8,
+    has_any_referents: bool8,
+    has_any_arg_backings: bool8
 ) -> u64 {
     transition (has_aggregate_view) {
         true -> STORE_ROUTE_AGGREGATE_VIEW,
@@ -71,17 +71,17 @@ public machine select_scalar_store_route(
 // Mirrors `execute_move_structural_value` header validation.
 public machine validate_move_structural_header(
     source_access: u64,
-    dest_in_use: bool,
+    dest_in_use: bool8,
     result_multiplicity: u64,
     whole_multiplicity: u64,
-    path_empty: bool,
-    has_empty_path_claim: bool,
-    has_establishments: bool
+    path_empty: bool8,
+    has_empty_path_claim: bool8,
+    has_establishments: bool8
 ) -> u64 {
-    let result_mult_valid: bool = result_multiplicity == MULT_AFFINE || result_multiplicity == MULT_LINEAR;
-    let whole_mult_valid: bool = whole_multiplicity == MULT_AFFINE || whole_multiplicity == MULT_LINEAR;
-    let bad_subpath_claim: bool = !path_empty && result_multiplicity != MULT_LINEAR && has_empty_path_claim;
-    let bad_whole_mult: bool = path_empty && whole_multiplicity != result_multiplicity;
+    let result_mult_valid: bool8 = result_multiplicity == MULT_AFFINE || result_multiplicity == MULT_LINEAR;
+    let whole_mult_valid: bool8 = whole_multiplicity == MULT_AFFINE || whole_multiplicity == MULT_LINEAR;
+    let bad_subpath_claim: bool8 = !path_empty && result_multiplicity != MULT_LINEAR && has_empty_path_claim;
+    let bad_whole_mult: bool8 = path_empty && whole_multiplicity != result_multiplicity;
     transition (source_access != ACCESS_OWNED || dest_in_use || !result_mult_valid || !whole_mult_valid || bad_subpath_claim || has_establishments
             || bad_whole_mult) {
         true -> MUT_MALFORMED,
@@ -92,8 +92,8 @@ public machine validate_move_structural_header(
 // Projected masks refer to the same selected value. Only active requirements
 // need a matching membership, so the available mask can be checked directly.
 public machine validate_move_field_qualifications(
-    is_aggregate_view: bool,
-    types_match: bool,
+    is_aggregate_view: bool8,
+    types_match: bool8,
     required_whole: u64,
     available_whole: u64,
     required_active_projections: u64,
@@ -102,8 +102,8 @@ public machine validate_move_field_qualifications(
     transition (is_aggregate_view) {
         true -> MUT_UNSUPPORTED_AGGREGATE_VIEW,
         false -> {
-            let whole_present: bool = (required_whole & available_whole) == required_whole;
-            let projections_present: bool = (required_active_projections & available_projections) == required_active_projections;
+            let whole_present: bool8 = (required_whole & available_whole) == required_whole;
+            let projections_present: bool8 = (required_active_projections & available_projections) == required_active_projections;
             transition (types_match && whole_present && projections_present) {
                 true -> MUT_OK,
                 false -> MUT_MALFORMED
@@ -117,7 +117,7 @@ machine all_matching_owners_restorable_slice(
     owner_index: u64,
     owner_count: u64,
     hole_identity: u64
-) -> bool
+) -> bool8
     requires owner_count <= owners.length
     requires owner_index <= owner_count
     terminates by owner_count - owner_index {
@@ -125,7 +125,7 @@ machine all_matching_owners_restorable_slice(
         true -> true,
         false -> {
             let owner: EnclosingOwner = owners[owner_index];
-            let matches_hole: bool = owner.present && owner.opaque_identity == hole_identity && owner.is_prefix_of_hole;
+            let matches_hole: bool8 = owner.present && owner.opaque_identity == hole_identity && owner.is_prefix_of_hole;
             transition (matches_hole && !owner.restorable) {
                 true -> false,
                 false -> all_matching_owners_restorable_slice(owners, owner_index + 1u64, owner_count, hole_identity)
@@ -142,7 +142,7 @@ public machine repair_enclosing_memberships(
     owners: [EnclosingOwner; 8],
     owner_count: u64,
     hole_identity: u64,
-    is_aggregate_view: bool,
+    is_aggregate_view: bool8,
     new_whole_mask: u64,
     new_proj_mask: u64
 ) -> MembershipRepairResult {
@@ -195,7 +195,7 @@ machine repair_owners_loop(
     transition index < count && index < MAX_OWNERS {
         false -> {},
         true -> {
-            let matches_hole: bool = repair.owners[index].present && repair.owners[index].opaque_identity == hole_identity && repair.owners[index].is_prefix_of_hole;
+            let matches_hole: bool8 = repair.owners[index].present && repair.owners[index].opaque_identity == hole_identity && repair.owners[index].is_prefix_of_hole;
             transition matches_hole {
                 false -> repair_owners_loop(repair, index + 1u64, count, hole_identity, new_whole_mask, new_proj_mask),
                 true -> {
@@ -204,7 +204,7 @@ machine repair_owners_loop(
                             repair.status = MUT_MEMBERSHIP_MISMATCH;
                         },
                         true -> {
-                            let exact: bool = repair.owners[index].is_exact_hole;
+                            let exact: bool8 = repair.owners[index].is_exact_hole;
                             let whole: u64 = match exact {
                                 true -> new_whole_mask,
                                 false -> repair.owners[index].whole_qual_mask
@@ -235,21 +235,21 @@ public const WINDOW_ARRAY_STORE_REJECT_MALFORMED: u64 = 2u64;
 // unrestricted replace-discardable disposition, descriptor home/type match,
 // and primitive scalar fixed-array shape before routing to indexed writes.
 public machine classify_borrowed_window_array_replacement(
-    path_empty: bool,
-    has_field: bool,
-    has_element_view: bool,
-    has_whole_structural_backing: bool,
-    copies_storage: bool,
-    is_replace_discardable: bool,
-    descriptor_home_matches: bool,
-    target_type_matches_value_type: bool,
-    value_is_primitive_fixed_array: bool
+    path_empty: bool8,
+    has_field: bool8,
+    has_element_view: bool8,
+    has_whole_structural_backing: bool8,
+    copies_storage: bool8,
+    is_replace_discardable: bool8,
+    descriptor_home_matches: bool8,
+    target_type_matches_value_type: bool8,
+    value_is_primitive_fixed_array: bool8
 ) -> u64 {
-    let enters_window_branch: bool = path_empty && !has_field && has_element_view && !has_whole_structural_backing;
+    let enters_window_branch: bool8 = path_empty && !has_field && has_element_view && !has_whole_structural_backing;
     transition (enters_window_branch) {
         false -> WINDOW_ARRAY_STORE_NOT_APPLICABLE,
         true -> {
-            let valid: bool = copies_storage && is_replace_discardable && descriptor_home_matches && target_type_matches_value_type && value_is_primitive_fixed_array;
+            let valid: bool8 = copies_storage && is_replace_discardable && descriptor_home_matches && target_type_matches_value_type && value_is_primitive_fixed_array;
             transition (valid) {
                 true -> WINDOW_ARRAY_STORE_ROUTE_INDEXED,
                 false -> WINDOW_ARRAY_STORE_REJECT_MALFORMED
@@ -265,7 +265,7 @@ public machine classify_borrowed_window_array_replacement(
 public data MembershipRepairSliceOutcome [copy] {
     status: u64;
     repaired_count: u64;
-    skipped_aggregate_scan: bool;
+    skipped_aggregate_scan: bool8;
 }
 
 machine repair_owners_slice_loop(
@@ -289,7 +289,7 @@ machine repair_owners_slice_loop(
             },
         false -> {
             let owner: EnclosingOwner = owners[owner_index];
-            let matches_hole: bool = owner.present && owner.opaque_identity == hole_identity && owner.is_prefix_of_hole;
+            let matches_hole: bool8 = owner.present && owner.opaque_identity == hole_identity && owner.is_prefix_of_hole;
             transition (!matches_hole) {
                 true -> repair_owners_slice_loop(owners, owner_index + 1u64, owner_count, hole_identity, new_whole_mask, new_proj_mask, repaired_count),
                 false -> {
@@ -338,7 +338,7 @@ public machine repair_enclosing_memberships_slice(
     owners: @mutable [EnclosingOwner],
     owner_count: u64,
     hole_identity: u64,
-    is_aggregate_view: bool,
+    is_aggregate_view: bool8,
     new_whole_mask: u64,
     new_proj_mask: u64
 ) -> MembershipRepairSliceOutcome {

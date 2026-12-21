@@ -10,7 +10,7 @@ public trait ScalarArrayInitLoansTests {
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition (cond) {
@@ -27,7 +27,7 @@ machine mk_row(
     s0: u64,
     s1: u64,
     ty: u64,
-    init: bool,
+    init: bool8,
     kind: u64
 ) -> |ai|::InitRow {
     |ai|::InitRow {
@@ -274,7 +274,7 @@ public machine test_scalar_array_snapshots_and_leaf_coordinates()
 
     let dimensions: [u64; 3] = [2u64, 3u64, 4u64];
     mutable coordinates: [u64; 3] = [0u64, 0u64, 0u64];
-    let decomposed: bool = |snapshots|::decompose_scalar_array_leaf_coordinates(@dimensions[..], 24u64, 17u64, @mutable coordinates[..]);
+    let decomposed: bool8 = |snapshots|::decompose_scalar_array_leaf_coordinates(@dimensions[..], 24u64, 17u64, @mutable coordinates[..]);
     assert_true(decomposed && coordinates[0u64] == 1u64 && coordinates[1u64] == 1u64 && coordinates[2u64] == 1u64);
     assert_true(!|snapshots|::decompose_scalar_array_leaf_coordinates(@dimensions[..], 24u64, 24u64, @mutable coordinates[..]));
 
@@ -482,7 +482,7 @@ machine fill_init_csr_24_loop(
         true -> {},
         false -> {
             let base: u64 = idx * 10u64;
-            let is_vacant_override: bool = idx == 23u64;
+            let is_vacant_override: bool8 = idx == 23u64;
             let plen: u64 = match is_vacant_override {
                 true -> 10u64,
                 false -> 9u64
@@ -595,7 +595,7 @@ public machine test_array_initialization_csr_24_and_coverage_96()
 
     // 2. 96-element (> legacy 64-bit mask cap) extent coverage with scratch
     mutable observed96: [u64; 96];
-    mutable seen96: [bool; 96];
+    mutable seen96: [bool8; 96];
     fill_indices_96_loop(@mutable observed96[..], 0u64);
     let cov_ok: |ai|::FixedArrayIndexCoverage = |entry|::fixed_array_indices_cover_extent_with_scratch(@observed96[..], 96u64, 96u64, @mutable seen96[..]);
     assert_true(!cov_ok.malformed && cov_ok.covered);
@@ -672,7 +672,7 @@ public machine test_scalar_array_hardened_coordinates_loans_and_zero_length_cove
 
     // 3. Observed element indices against a zero-length array are malformed in both fast-path and scratch coverage checks.
     let observed_one: [u64; 1] = [0u64];
-    mutable scratch_small: [bool; 1] = [false];
+    mutable scratch_small: [bool8; 1] = [false];
     let zero_nonempty_fast: |ai|::FixedArrayIndexCoverage = |ai|::fixed_array_indices_cover_extent(@observed_one[..], 1u64, 0u64);
     assert_true(zero_nonempty_fast.malformed && !zero_nonempty_fast.covered);
     let zero_nonempty_scratch: |ai|::FixedArrayIndexCoverage = |ai|::fixed_array_indices_cover_extent_with_scratch(

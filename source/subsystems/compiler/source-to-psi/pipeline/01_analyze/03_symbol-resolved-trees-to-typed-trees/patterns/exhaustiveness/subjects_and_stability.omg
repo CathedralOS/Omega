@@ -32,9 +32,9 @@ public data SubjectTypeNode [copy] {
 
 public data CoverageBindingRow [copy] {
     symbol_key: u64;
-    is_primitive: bool;
-    is_snapshot: bool;
-    is_shared: bool;
+    is_primitive: bool8;
+    is_snapshot: bool8;
+    is_shared: bool8;
 }
 
 public data GuardExprNode [copy] {
@@ -49,17 +49,17 @@ public data GuardExprNode [copy] {
 public machine classify_shared_read_type(
     types: @[SubjectTypeNode],
     start_index: u32,
-    initially_shared: bool
-) -> bool
+    initially_shared: bool8
+) -> bool8
     requires types.length <= 1048576u64 {
     walk(types, start_index, initially_shared, 0u64)
 
     machine walk(
         types: @[SubjectTypeNode],
         current: u32,
-        shared: bool,
+        shared: bool8,
         steps: u64
-    ) -> bool
+    ) -> bool8
         requires types.length <= 1048576u64
         requires steps <= types.length
         terminates by types.length - steps {
@@ -94,7 +94,7 @@ public machine classify_shared_read_type(
 public machine classify_scalar_value_type(
     types: @[SubjectTypeNode],
     start_index: u32
-) -> bool
+) -> bool8
     requires types.length <= 1048576u64 {
     walk(types, start_index, 0u64)
 
@@ -102,7 +102,7 @@ public machine classify_scalar_value_type(
         types: @[SubjectTypeNode],
         current: u32,
         steps: u64
-    ) -> bool
+    ) -> bool8
         requires types.length <= 1048576u64
         requires steps <= types.length
         terminates by types.length - steps {
@@ -124,7 +124,7 @@ public machine classify_scalar_value_type(
 public machine resolve_builtin_index_element_type(
     types: @[SubjectTypeNode],
     collection_type_index: u32,
-    index_is_builtin_operand: bool
+    index_is_builtin_operand: bool8
 ) -> u32
     requires types.length <= 1048576u64 {
     match !index_is_builtin_operand {
@@ -144,7 +144,7 @@ public machine resolve_builtin_index_element_type(
             true -> SUBJ_ABSENT,
             false -> {
                 let node: SubjectTypeNode = types[current as u64];
-                let peelable: bool = node.node_kind == TYPE_KIND_REFERENCE_SHARED || node.node_kind == TYPE_KIND_REFERENCE_EXCLUSIVE || node.node_kind == TYPE_KIND_ALIAS_USE;
+                let peelable: bool8 = node.node_kind == TYPE_KIND_REFERENCE_SHARED || node.node_kind == TYPE_KIND_REFERENCE_EXCLUSIVE || node.node_kind == TYPE_KIND_ALIAS_USE;
                 match peelable {
                     true -> walk(types, node.inner_type_index, steps + 1u64),
                     false ->
@@ -236,7 +236,7 @@ public machine check_guard_storage_mutation_risk(
     root_index: u32,
     worklist: @mutable [u32],
     step_budget: u64
-) -> bool
+) -> bool8
     requires exprs.length <= 1048576u64
     requires worklist.length >= 1u64 && worklist.length <= 1048576u64
     requires step_budget <= 1048576u64 {
@@ -248,7 +248,7 @@ public machine check_guard_storage_mutation_risk(
         worklist: @mutable [u32],
         top: u64,
         remaining: u64
-    ) -> bool
+    ) -> bool8
         requires exprs.length <= 1048576u64
         requires worklist.length >= 1u64 && worklist.length <= 1048576u64
         requires top <= worklist.length
@@ -272,7 +272,7 @@ public machine check_guard_storage_mutation_risk(
                                         match node.node_kind == GUARD_EXPR_MAY_MUTATE {
                                             true -> true,
                                             false -> {
-                                                let single_child: bool = node.node_kind == GUARD_EXPR_UNARY || node.node_kind == GUARD_EXPR_CAST_BUILTIN
+                                                let single_child: bool8 = node.node_kind == GUARD_EXPR_UNARY || node.node_kind == GUARD_EXPR_CAST_BUILTIN
                                                     || node.node_kind == GUARD_EXPR_MEMBER_LIVE;
                                                 match single_child {
                                                     true -> {
@@ -311,12 +311,12 @@ public machine check_guard_storage_mutation_risk(
 // `exhaustiveness/exhaustiveness.rs` (`ensure_coverage_bindings`).
 
 public data DataPositionSlot [copy] {
-    present: bool;
+    present: bool8;
     data_index: u32;
 }
 
 public data CoveragePassPlan [copy] {
-    needs_extra_passes: bool;
+    needs_extra_passes: bool8;
     max_extra_passes: u64;
 }
 
@@ -324,7 +324,7 @@ public data CoveragePassPlan [copy] {
 public machine lookup_data_definition_position(
     symbol_positions: @[DataPositionSlot],
     target_symbol: u32,
-    symbol_valid: bool
+    symbol_valid: bool8
 ) -> u32 {
     let symbol_slot: u64 = target_symbol as u64;
     match symbol_valid && symbol_slot < symbol_positions.length {

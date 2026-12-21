@@ -27,8 +27,8 @@ public const EV_TERM_MUL: u64 = 5u64;
 
 public data DataDeclMeta [copy] {
     symbol: u64;
-    has_quotient: bool;
-    contains_itself_directly: bool;
+    has_quotient: bool8;
+    contains_itself_directly: bool8;
     tparam_start: u64;
     tparam_len: u64;
     field_start: u64;
@@ -61,7 +61,7 @@ public data LowerIndexOutcome [copy] {
 }
 
 data FoundPos [copy] {
-    found: bool;
+    found: bool8;
     index: u64;
 }
 
@@ -70,8 +70,8 @@ machine scan_family_params_loop(
     start: u64,
     len: u64,
     offset: u64,
-    saw_value: bool
-) -> bool
+    saw_value: bool8
+) -> bool8
     requires start <= tparams.length
     requires len <= tparams.length - start
     requires offset <= len
@@ -98,7 +98,7 @@ machine scan_family_params_loop(
 public machine is_family(
     data_decl: DataDeclMeta,
     tparams: @[DataParamRow]
-) -> bool {
+) -> bool8 {
     match !data_decl.has_quotient && data_decl.contains_itself_directly && data_decl.tparam_start <= tparams.length && data_decl.tparam_len <= tparams.length - data_decl.tparam_start {
         false -> false,
         true -> scan_family_params_loop(tparams, data_decl.tparam_start, data_decl.tparam_len, 0u64, false)
@@ -106,12 +106,12 @@ public machine is_family(
 }
 
 public machine is_family_theorem(
-    has_entry_state: bool,
-    has_return_type: bool,
+    has_entry_state: bool8,
+    has_return_type: bool8,
     param_count: u64,
-    param_is_erased: bool,
-    param_names_family: bool
-) -> bool {
+    param_is_erased: bool8,
+    param_names_family: bool8
+) -> bool8 {
     has_entry_state && !has_return_type && param_count == 1u64 && param_is_erased && param_names_family
 }
 
@@ -140,7 +140,7 @@ machine every_name_step(
     stack: @mutable [u64],
     sp: u64,
     steps: u64
-) -> bool
+) -> bool8
     requires cur_idx < nodes.length
     requires sp <= stack.length
     terminates by steps {
@@ -182,7 +182,7 @@ machine every_name_loop(
     stack: @mutable [u64],
     sp: u64,
     steps: u64
-) -> bool
+) -> bool8
     requires sp <= stack.length
     terminates by steps {
     match sp == 0u64 {
@@ -209,7 +209,7 @@ public machine written_index_every_name(
     allowed: @[u64],
     stack: @mutable [u64],
     step_budget: u64
-) -> bool {
+) -> bool8 {
     match root_idx < nodes.length {
         false -> false,
         true -> {

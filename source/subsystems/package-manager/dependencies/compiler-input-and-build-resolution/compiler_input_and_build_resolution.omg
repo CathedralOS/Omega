@@ -24,7 +24,7 @@ public const SCOPE_ERR_CAPACITY: u64 = 2u64;
 public data ScopeEdge [copy] {
     requester: u64;
     target: u64;
-    is_product: bool;
+    is_product: bool8;
 }
 
 public data ScopeReachResult [copy] {
@@ -34,19 +34,19 @@ public data ScopeReachResult [copy] {
 
 public data SelectOutcome [copy] {
     status: u64;
-    cloned_custody: bool;
+    cloned_custody: bool8;
 }
 
 public data StageEditPlan [copy] {
-    use_dot_fallback: bool;
-    built_entire_tree_request: bool;
+    use_dot_fallback: bool8;
+    built_entire_tree_request: bool8;
 }
 
 public machine edge_visible_in_scope(
-    is_product: bool,
+    is_product: bool8,
     requester_id: u64,
     scope_root_id: u64
-) -> bool {
+) -> bool8 {
     is_product || requester_id == scope_root_id
 }
 
@@ -67,7 +67,7 @@ public machine resolve_scope_root_role(
 }
 
 machine init_scope_scratch_loop(
-    visited_out: @mutable [bool],
+    visited_out: @mutable [bool8],
     head_scratch: @mutable [u64],
     node_count: u64,
     edge_count: u64,
@@ -93,7 +93,7 @@ machine build_visible_adj_loop(
     head_scratch: @mutable [u64],
     next_scratch: @mutable [u64],
     idx: u64
-) -> bool
+) -> bool8
     requires edge_count <= edges.length && edge_count <= next_scratch.length && node_count <= head_scratch.length && idx <= edge_count
     terminates by edge_count - idx {
     transition (idx >= edge_count) {
@@ -125,7 +125,7 @@ machine visit_neighbors_loop(
     edge_count: u64,
     node_count: u64,
     next_scratch: @[u64],
-    visited_out: @mutable [bool],
+    visited_out: @mutable [bool8],
     queue_scratch: @mutable [u64],
     edge_idx: u64,
     q_tail: u64
@@ -156,7 +156,7 @@ machine bfs_scope_loop(
     node_count: u64,
     head_scratch: @[u64],
     next_scratch: @[u64],
-    visited_out: @mutable [bool],
+    visited_out: @mutable [bool8],
     queue_scratch: @mutable [u64],
     q_head: u64,
     q_tail: u64
@@ -190,7 +190,7 @@ public machine compute_reachable_scope_with_scratch(
     edge_count: u64,
     node_count: u64,
     scope_root_id: u64,
-    visited_out: @mutable [bool],
+    visited_out: @mutable [bool8],
     queue_scratch: @mutable [u64],
     head_scratch: @mutable [u64],
     next_scratch: @mutable [u64]
@@ -202,7 +202,7 @@ public machine compute_reachable_scope_with_scratch(
                 true -> ScopeReachResult { status: SCOPE_ERR_CAPACITY, reachable_count: 0u64 },
                 false -> {
                     init_scope_scratch_loop(visited_out, head_scratch, node_count, edge_count, 0u64);
-                    let adj_ok: bool = build_visible_adj_loop(edges, edge_count, node_count, scope_root_id, head_scratch, next_scratch, 0u64);
+                    let adj_ok: bool8 = build_visible_adj_loop(edges, edge_count, node_count, scope_root_id, head_scratch, next_scratch, 0u64);
                     transition (!adj_ok) {
                         true -> ScopeReachResult { status: SCOPE_ERR_BOUNDS, reachable_count: 0u64 },
                         false -> {
@@ -221,7 +221,7 @@ public machine compute_reachable_scope_with_scratch(
 }
 
 machine pack_visited_mask8_loop(
-    visited: @[bool; 8],
+    visited: @[bool8; 8],
     idx: u64,
     acc: u64
 ) -> u64
@@ -247,7 +247,7 @@ public machine compute_reachable_scope(
     transition (raw_count > 8u64 || scope_root_id >= 8u64) {
         true -> 0u64,
         false -> {
-            mutable visited: [bool; 8] = [false, false, false, false, false, false, false, false];
+            mutable visited: [bool8; 8] = [false, false, false, false, false, false, false, false];
             mutable queue: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
             mutable head: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
             mutable next: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
@@ -270,10 +270,10 @@ public machine compute_reachable_scope(
 }
 
 public machine plan_root_binding_reuse(
-    is_root: bool,
-    has_cached_root: bool,
-    cached_can_reuse: bool,
-    has_captured_source: bool
+    is_root: bool8,
+    has_cached_root: bool8,
+    cached_can_reuse: bool8,
+    has_captured_source: bool8
 ) -> u64 {
     transition (is_root) {
         true -> {
@@ -297,9 +297,9 @@ public machine plan_root_binding_reuse(
 }
 
 public machine plan_pending_source_select(
-    already_acquired: bool,
-    resolution_matches: bool,
-    content_matches: bool
+    already_acquired: bool8,
+    resolution_matches: bool8,
+    content_matches: bool8
 ) -> SelectOutcome {
     transition (already_acquired) {
         false -> SelectOutcome { status: SELECT_EXECUTE_NEW, cloned_custody: false },
@@ -313,17 +313,17 @@ public machine plan_pending_source_select(
 }
 
 public machine plan_rooted_at_fast_path(
-    same_root_key: bool,
-    same_root_request: bool,
-    same_selection_evidence: bool
-) -> bool {
+    same_root_key: bool8,
+    same_root_request: bool8,
+    same_selection_evidence: bool8
+) -> bool8 {
     same_root_key && same_root_request && same_selection_evidence
 }
 
 public machine validate_stage_build_edit_root(
-    has_parent: bool,
-    parent_empty: bool,
-    has_explicit_selection: bool
+    has_parent: bool8,
+    parent_empty: bool8,
+    has_explicit_selection: bool8
 ) -> StageEditPlan {
     StageEditPlan {
         use_dot_fallback: !has_parent || parent_empty,
@@ -332,8 +332,8 @@ public machine validate_stage_build_edit_root(
 }
 
 public data HostRoleCheckResult [copy] {
-    is_unique: bool;
-    strictly_ascending: bool;
+    is_unique: bool8;
+    strictly_ascending: bool8;
 }
 
 machine role_prefix_contains(
@@ -341,7 +341,7 @@ machine role_prefix_contains(
     prefix_count: u64,
     target_role: u64,
     probe_index: u64
-) -> bool
+) -> bool8
     requires prefix_count <= roles.length
     requires probe_index <= prefix_count
     terminates by prefix_count - probe_index {
@@ -360,7 +360,7 @@ machine scan_host_roles(
     roles: @[u64],
     role_count: u64,
     role_index: u64,
-    strictly_ascending: bool
+    strictly_ascending: bool8
 ) -> HostRoleCheckResult
     requires role_count <= roles.length
     requires role_index >= 1u64

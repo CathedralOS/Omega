@@ -22,7 +22,7 @@ public const PLATFORM_OTHER: u64 = 3u64;
 public const LOCAL_OBSERVATION_SCHEMA_VERSION: u64 = 1u64;
 
 public data MetadataSnapshot [copy] {
-    is_dir: bool;
+    is_dir: bool8;
     dev_id: u64;
     ino_id: u64;
     size: u64;
@@ -34,19 +34,19 @@ public data CapturedEntry [copy] {
     sort_key: u64;
     kind: u64;
     byte_len: u64;
-    executable: bool;
+    executable: bool8;
 }
 
 public data CaptureSummary [copy] {
-    valid: bool;
-    already_sorted: bool;
+    valid: bool8;
+    already_sorted: bool8;
     entry_count: u64;
     file_count: u64;
     byte_count: u64;
 }
 
 public data ObservationEnvelope [copy] {
-    valid: bool;
+    valid: bool8;
     schema_version: u64;
     platform_tag: u64;
     framed_path_units: u64;
@@ -56,7 +56,7 @@ public data ObservationEnvelope [copy] {
 
 machine policy_is_valid(
     policy: u64
-) -> bool {
+) -> bool8 {
     policy == POLICY_LOCAL_PACKAGE || policy == POLICY_EXACT_MATERIALIZED
 }
 
@@ -72,14 +72,14 @@ public machine verify_policy_entry_stability(
     transition (!policy_is_valid(policy)) {
         true -> ERR_INVALID_POLICY,
         false -> {
-            let same_identity: bool = opening.is_dir == closing.is_dir && opening.dev_id == closing.dev_id && opening.ino_id == closing.ino_id;
+            let same_identity: bool8 = opening.is_dir == closing.is_dir && opening.dev_id == closing.dev_id && opening.ino_id == closing.ino_id;
             transition (!same_identity) {
                 true -> ERR_SOURCE_CHANGED,
                 false -> {
                     transition (policy == POLICY_LOCAL_PACKAGE && opening.is_dir) {
                         true -> STATUS_OK,
                         false -> {
-                            let unchanged: bool = opening.size == closing.size && opening.mtime_secs == closing.mtime_secs && opening.mode == closing.mode;
+                            let unchanged: bool8 = opening.size == closing.size && opening.mtime_secs == closing.mtime_secs && opening.mode == closing.mode;
                             transition (unchanged) {
                                 true -> STATUS_OK,
                                 false -> ERR_SOURCE_CHANGED
@@ -130,7 +130,7 @@ machine invalid_capture_summary(
 
 machine increment_count_if(
     base: u64,
-    cond: bool
+    cond: bool8
 ) -> u64
     requires base < 18446744073709551615u64
     ensures result <= base + 1u64 {
@@ -144,7 +144,7 @@ machine summarize_entries_slice_loop(
     entries: @[CapturedEntry],
     idx: u64,
     prev_key: u64,
-    sorted: bool,
+    sorted: bool8,
     files: u64,
     bytes: u64
 ) -> CaptureSummary
@@ -161,13 +161,13 @@ machine summarize_entries_slice_loop(
             },
         false -> {
             let e: CapturedEntry = entries[idx];
-            let kind_ok: bool = e.kind == ENTRY_DIR || e.kind == ENTRY_FILE || e.kind == ENTRY_SYMLINK;
+            let kind_ok: bool8 = e.kind == ENTRY_DIR || e.kind == ENTRY_FILE || e.kind == ENTRY_SYMLINK;
             transition (!kind_ok) {
                 true -> invalid_capture_summary(),
                 false -> {
-                    let step_sorted: bool = idx == 0u64 || prev_key <= e.sort_key;
-                    let is_file: bool = e.kind == ENTRY_FILE;
-                    let is_symlink: bool = e.kind == ENTRY_SYMLINK;
+                    let step_sorted: bool8 = idx == 0u64 || prev_key <= e.sort_key;
+                    let is_file: bool8 = e.kind == ENTRY_FILE;
+                    let is_symlink: bool8 = e.kind == ENTRY_SYMLINK;
                     let next_files: u64 = increment_count_if(files, is_file || is_symlink);
                     transition (is_file) {
                         true -> {
@@ -222,7 +222,7 @@ public machine build_observation_envelope(
     file_count: u64,
     byte_count: u64
 ) -> ObservationEnvelope {
-    let platform_ok: bool = platform == PLATFORM_UNIX || platform == PLATFORM_WINDOWS || platform == PLATFORM_OTHER;
+    let platform_ok: bool8 = platform == PLATFORM_UNIX || platform == PLATFORM_WINDOWS || platform == PLATFORM_OTHER;
     transition (!platform_ok) {
         true -> invalid_observation_envelope(),
         false -> {

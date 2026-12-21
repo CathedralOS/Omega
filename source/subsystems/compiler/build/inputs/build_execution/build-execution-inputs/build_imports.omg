@@ -58,7 +58,7 @@ public data PendingPackage [copy] {
 public const INVALID_SLOT: u64 = 18446744073709551615u64;
 
 public data EntryImportsHeader [copy] {
-    capture_only: bool;
+    capture_only: bool8;
     count: u64;
     used: u64;
     entry_length: u64;
@@ -67,7 +67,7 @@ public data EntryImportsHeader [copy] {
 }
 
 public data SelectionHeader [copy] {
-    product: bool;
+    product: bool8;
     additional: u64;
     count: u64;
 }
@@ -92,7 +92,7 @@ public machine selection_header_empty(
 // Imports keep their original use ordinals. Repeated local paths select
 // one captured file regardless of the number of aliases.
 public data EntryImports [copy] {
-    capture_only: bool;
+    capture_only: bool8;
     edges: [Occurrence; IMPORT_CAPACITY];
     count: u64;
     paths: [u8; 524288];
@@ -151,7 +151,7 @@ public machine request(
     members: @[|ids|::Identifier],
     ordinal: u64,
     imports: @mutable EntryImports
-) -> bool {
+) -> bool8 {
     request_in_scope(source, source_id, generation, root, members, ordinal, imports, Scope::Build)
 }
 
@@ -164,7 +164,7 @@ machine request_in_scope(
     ordinal: u64,
     imports: @mutable EntryImports,
     context: Scope
-) -> bool {
+) -> bool8 {
     mutable packages: [|graph|::PackageKeyDigest; 1];
     mutable edges: [|graph|::PackageDependencyEdge; 1];
     !(context in Scope::Product) && select_import(source, source_id, generation, root, members, ordinal, imports, context, @packages[..0], @edges[..0], "")
@@ -187,7 +187,7 @@ public machine select_import_slices(
     packages: @[|graph|::PackageKeyDigest],
     edges: @[|graph|::PackageDependencyEdge],
     aliases: @[u8]
-) -> bool {
+) -> bool8 {
     let scope: u8 = match context in Scope::Build {
         true -> |files|::SCOPE_BUILD,
         false -> |files|::SCOPE_PRODUCT
@@ -264,7 +264,7 @@ public machine select_import_slices(
         source_id: u64,
         generation: u32,
         id: |ids|::Identifier
-    ) -> bool {
+    ) -> bool8 {
         id.kind == |ids|::IDENT_KIND_SOURCE_BACKED && id.source_gen == generation && id.source_span.source_id == source_id && id.source_span.span.start < id.source_span.span.end
             && id.source_span.span.end <= length
     }
@@ -275,7 +275,7 @@ public machine select_import_slices(
         generation: u32,
         members: @[|ids|::Identifier],
         index: u64
-    ) -> bool
+    ) -> bool8
         requires index <= members.length
         terminates by members.length - index {
         transition {
@@ -319,7 +319,7 @@ public machine select_import(
     packages: @[|graph|::PackageKeyDigest],
     edges: @[|graph|::PackageDependencyEdge],
     aliases: @[u8]
-) -> bool {
+) -> bool8 {
     mutable header: EntryImportsHeader = EntryImportsHeader {
         capture_only: imports.capture_only,
         count: imports.count,
@@ -328,7 +328,7 @@ public machine select_import(
         local_count: imports.local_count,
         package_count: imports.package_count
     };
-    let ok: bool = select_import_slices(
+    let ok: bool8 = select_import_slices(
         source,
         source_id,
         generation,
@@ -405,7 +405,7 @@ machine pending_package_slices(
     header: @mutable EntryImportsHeader,
     paths: @mutable [u8],
     packages_buf: @mutable [PendingPackage]
-) -> bool {
+) -> bool8 {
     let at: u64 = header.package_count;
     let used: u64 = header.used;
     let start: u64 = used +| root.length;
@@ -450,7 +450,7 @@ machine local_path_slices(
     paths: @mutable [u8],
     local_paths: @mutable [|custody|::TextSpan],
     owners: @mutable [u64]
-) -> bool {
+) -> bool8 {
     let at: u64 = header.count;
     transition at < edges_buf.length && (owner == 0 || !|bytes|::bytes_equal(name, "build")) {
         false -> false,
@@ -585,8 +585,8 @@ machine reserve_slices(
 machine matches_path(
     path: @[u8],
     name: @[u8],
-    stem: bool
-) -> bool {
+    stem: bool8
+) -> bool8 {
     transition stem {
         false -> |source_bytes|::equal(path, name),
         true ->
@@ -624,7 +624,7 @@ machine lookup_local_slices(
     local_paths: @[|custody|::TextSpan],
     owners: @[u64],
     relative: @[u8],
-    stem: bool,
+    stem: bool8,
     owner: u64
 ) -> u64 {
     let count: u64 = header.local_count;
@@ -640,7 +640,7 @@ machine lookup_local_slices(
         owners: @[u64],
         owner: u64,
         name: @[u8],
-        stem_only: bool,
+        stem_only: bool8,
         index: u64
     ) -> u64
         requires index <= paths.length
@@ -684,15 +684,15 @@ public machine unit_source(
 // Every occurrence retains the import ordinal even when several aliases
 // select the same page.
 public data Selection {
-    product: bool;
-    active: [bool; CATALOG_FILE_COUNT];
+    product: bool8;
+    active: [bool8; CATALOG_FILE_COUNT];
     additional: u64;
     edges: [Occurrence; IMPORT_CAPACITY];
     count: u64;
 }
 
 machine clear_bool_slice(
-    dst: @mutable [bool],
+    dst: @mutable [bool8],
     index: u64,
     count: u64
 )
@@ -712,10 +712,10 @@ public machine select_slices(
     entry_edges: @[Occurrence],
     entry_package_capacity: u64,
     selection_header: @mutable SelectionHeader,
-    selection_active: @mutable [bool],
+    selection_active: @mutable [bool8],
     selection_edges: @mutable [Occurrence],
-    expanded: @mutable [bool]
-) -> bool {
+    expanded: @mutable [bool8]
+) -> bool8 {
     closure_slices(entry_header, entry_edges, entry_package_capacity, selection_header, selection_active, selection_edges, expanded, false)
 }
 
@@ -727,11 +727,11 @@ public machine closure_slices(
     entry_edges: @[Occurrence],
     entry_package_capacity: u64,
     selection_header: @mutable SelectionHeader,
-    selection_active: @mutable [bool],
+    selection_active: @mutable [bool8],
     selection_edges: @mutable [Occurrence],
-    expanded: @mutable [bool],
-    product: bool
-) -> bool {
+    expanded: @mutable [bool8],
+    product: bool8
+) -> bool8 {
     selection_header.product = product;
     selection_header.additional = 0u64;
     selection_header.count = 0u64;
@@ -756,22 +756,22 @@ public machine closure_slices(
         entry_header: EntryImportsHeader,
         entry_edges: @[Occurrence],
         selection_header: @mutable SelectionHeader,
-        selection_active: @mutable [bool],
+        selection_active: @mutable [bool8],
         selection_edges: @mutable [Occurrence],
         i: u64
-    ) -> bool
+    ) -> bool8
         requires i <= entry_header.count && entry_header.count <= entry_edges.length
         terminates by entry_header.count - i {
         transition i == entry_header.count {
             true -> true,
             false -> {
                 let edge: Occurrence = entry_edges[i];
-                let valid: bool = match edge.target {
+                let valid: bool8 = match edge.target {
                     Target::Entry -> selection_header.product && entry_header.entry_length > 0,
                     Target::Installed { slot } -> slot >= |installed|::UNIT_COUNT && slot < FILE_COUNT,
                     Target::Local { slot } -> slot < entry_header.local_count
                 };
-                let admitted: bool = valid && add(selection_header, selection_active, selection_edges, edge);
+                let admitted: bool8 = valid && add(selection_header, selection_active, selection_edges, edge);
                 transition admitted {
                     false -> false,
                     true -> add_entry(entry_header, entry_edges, selection_header, selection_active, selection_edges, i + 1)
@@ -784,11 +784,11 @@ public machine closure_slices(
     // distinct, but a shared file contributes its outgoing edges just once.
     machine expand(
         selection_header: @mutable SelectionHeader,
-        selection_active: @mutable [bool],
+        selection_active: @mutable [bool8],
         selection_edges: @mutable [Occurrence],
-        expanded: @mutable [bool],
+        expanded: @mutable [bool8],
         index: u64
-    ) -> bool
+    ) -> bool8
         requires index <= selection_edges.length
         terminates by selection_edges.length - index {
         transition {
@@ -807,7 +807,7 @@ public machine closure_slices(
                         expand(selection_header, selection_active, selection_edges, expanded, index + 1),
                     _ -> {
                         expanded[slot] = true;
-                        let added: bool = match slot < PRELUDE_COUNT {
+                        let added: bool8 = match slot < PRELUDE_COUNT {
                             true -> add_core(selection_header, selection_active, selection_edges, slot, 0),
                             false -> add_imports(selection_header, selection_active, selection_edges, slot, 0)
                         };
@@ -823,11 +823,11 @@ public machine closure_slices(
 
     machine add_imports(
         selection_header: @mutable SelectionHeader,
-        selection_active: @mutable [bool],
+        selection_active: @mutable [bool8],
         selection_edges: @mutable [Occurrence],
         slot: u64,
         i: u64
-    ) -> bool
+    ) -> bool8
         requires i <= |optional_files|::IMPORT_COUNT
         terminates by |optional_files|::IMPORT_COUNT - i {
         transition i == |optional_files|::IMPORT_COUNT {
@@ -849,18 +849,18 @@ public machine closure_slices(
 
     machine add_core(
         selection_header: @mutable SelectionHeader,
-        selection_active: @mutable [bool],
+        selection_active: @mutable [bool8],
         selection_edges: @mutable [Occurrence],
         importer: u64,
         i: u64
-    ) -> bool
+    ) -> bool8
         requires i <= |core|::IMPORT_COUNT
         terminates by |core|::IMPORT_COUNT - i {
         transition i == |core|::IMPORT_COUNT {
             true -> true,
             false -> {
                 let edge: |core|::InstalledImport = |core|::installed_import(i);
-                let needed: bool = importer == FILE_COUNT || importer == edge.importer_slot;
+                let needed: bool8 = importer == FILE_COUNT || importer == edge.importer_slot;
                 transition !needed || (edge.importer_slot < PRELUDE_COUNT && edge.target_slot < PRELUDE_COUNT && add_installed(
                         selection_header,
                         selection_active,
@@ -876,10 +876,10 @@ public machine closure_slices(
 
     machine add_installed(
         selection_header: @mutable SelectionHeader,
-        selection_active: @mutable [bool],
+        selection_active: @mutable [bool8],
         selection_edges: @mutable [Occurrence],
         edge: |core|::InstalledImport
-    ) -> bool {
+    ) -> bool8 {
         edge.target_slot < FILE_COUNT && add(
             selection_header,
             selection_active,
@@ -894,10 +894,10 @@ public machine closure_slices(
 
     machine add(
         selection_header: @mutable SelectionHeader,
-        selection_active: @mutable [bool],
+        selection_active: @mutable [bool8],
         selection_edges: @mutable [Occurrence],
         edge: Occurrence
-    ) -> bool {
+    ) -> bool8 {
         let at: u64 = selection_header.count;
         transition at < selection_edges.length {
             false -> false,
@@ -927,7 +927,7 @@ public machine closure_slices(
 public machine select(
     entry: @EntryImports,
     selection: @mutable Selection
-) -> bool {
+) -> bool8 {
     closure(entry, selection, false)
 }
 
@@ -936,11 +936,11 @@ public machine select(
 machine closure(
     entry: @EntryImports,
     selection: @mutable Selection,
-    product: bool
-) -> bool {
+    product: bool8
+) -> bool8 {
     mutable header: SelectionHeader = selection_header_empty();
-    mutable expanded: [bool; CATALOG_FILE_COUNT];
-    let ok: bool = closure_slices(
+    mutable expanded: [bool8; CATALOG_FILE_COUNT];
+    let ok: bool8 = closure_slices(
         imports_to_header(entry),
         @entry.edges[..],
         entry.packages.length,
@@ -960,7 +960,7 @@ machine closure(
 // handing us an occurrence originally assembled for a Build.
 machine product_core(
     slot: u64
-) -> bool {
+) -> bool8 {
     let chosen: |files|::FileSelectionOutcome = |files|::select_toolchain_import(|files|::SCOPE_PRODUCT, unit_path(slot), true);
     slot >= |installed|::UNIT_COUNT && chosen.kind == |files|::SELECTION_SELECTED && chosen.target_kind == |files|::ROOT_TARGET_TOOLCHAIN_CORE
 }

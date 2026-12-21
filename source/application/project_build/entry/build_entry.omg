@@ -9,7 +9,7 @@ use {syntax_trees_text}/syntax_trees.omg as trees;
 
 public machine is_free_machine(
     declaration: |machine_decls|::Machine
-) -> bool {
+) -> bool8 {
     declaration.path.count == 1u32 && declaration.file_qualifier.kind == |ids|::IDENT_KIND_MISSING
 }
 
@@ -75,7 +75,7 @@ machine matches_name(
     arena: @|ids|::IdentifierTextArena,
     name: |ids|::Identifier,
     expected: @[u8]
-) -> bool {
+) -> bool8 {
     let start: u64 = name.source_span.span.start;
     let end: u64 = name.source_span.span.end;
     transition {

@@ -17,26 +17,26 @@ public const ROUTE_SCALAR_BYTE_REGION: u8 = 2u8;
 public const ROUTE_SCALAR_AGGREGATE_VIEW: u8 = 3u8;
 
 public data ScalarFieldStoreCheck [copy] {
-    member_is_erased: bool;
-    has_package_stored_field_type: bool;
-    member_is_callable_scalar: bool;
-    source_is_callable_scalar: bool;
-    callable_selected_and_admitted: bool;
-    scalar_types_equal: bool;
-    callable_structurally_widens: bool;
-    scalar_belongs_to_type: bool;
+    member_is_erased: bool8;
+    has_package_stored_field_type: bool8;
+    member_is_callable_scalar: bool8;
+    source_is_callable_scalar: bool8;
+    callable_selected_and_admitted: bool8;
+    scalar_types_equal: bool8;
+    callable_structurally_widens: bool8;
+    scalar_belongs_to_type: bool8;
 }
 
 public data WholeElementViewReplaceCheck [copy] {
-    path_empty: bool;
-    field_absent: bool;
-    has_representation_element_view: bool;
-    copies_storage: bool;
+    path_empty: bool8;
+    field_absent: bool8;
+    has_representation_element_view: bool8;
+    copies_storage: bool8;
     disposition: u8;
     view_access: u8;
-    value_is_fixed_array: bool;
-    element_is_primitive_scalar: bool;
-    has_literal_array_length: bool;
+    value_is_fixed_array: bool8;
+    element_is_primitive_scalar: bool8;
+    has_literal_array_length: bool8;
     array_length: u64;
     view_length: u64;
 }
@@ -46,7 +46,7 @@ public machine validate_scalar_field_store_type(
     check: ScalarFieldStoreCheck
 ) -> u8
     reaches none {
-    let matches_field: bool = match check.has_package_stored_field_type {
+    let matches_field: bool8 = match check.has_package_stored_field_type {
         true -> check.member_is_callable_scalar && check.source_is_callable_scalar && check.callable_selected_and_admitted,
         false -> check.scalar_types_equal || (check.member_is_callable_scalar && check.source_is_callable_scalar && check.callable_structurally_widens)
     };
@@ -59,8 +59,8 @@ public machine validate_scalar_field_store_type(
 // Mirrors `execute_structural_scalar_field_store` identity-scoped byte-region routing:
 // skips leaf-path allocation when no byte-region anchor matches the target identity.
 public machine select_scalar_store_route_by_identity(
-    has_aggregate_view: bool,
-    has_matching_byte_region: bool
+    has_aggregate_view: bool8,
+    has_matching_byte_region: bool8
 ) -> u8
     reaches none {
     match has_aggregate_view {
@@ -81,7 +81,7 @@ public machine validate_whole_element_view_replace(
     match !check.path_empty || !check.field_absent || !check.has_representation_element_view {
         true -> STORE_SKIP_VIEW_PATH,
         false -> {
-            let valid: bool = check.copies_storage && check.disposition == DISPOSITION_REPLACE_DISCARDABLE && check.view_access == VIEW_ACCESS_MUTABLE
+            let valid: bool8 = check.copies_storage && check.disposition == DISPOSITION_REPLACE_DISCARDABLE && check.view_access == VIEW_ACCESS_MUTABLE
                 && check.value_is_fixed_array && check.element_is_primitive_scalar && check.has_literal_array_length && check.array_length == check.view_length;
             match valid {
                 true -> STORE_VALID,

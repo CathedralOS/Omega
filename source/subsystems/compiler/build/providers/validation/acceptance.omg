@@ -44,7 +44,7 @@ public data AcceptedSemanticBinding [copy] {
     role: u8;
     package_digest: [u8; 32];
     normalized_schema_digest: [u8; 32];
-    has_selected_plan_digest: bool;
+    has_selected_plan_digest: bool8;
     selected_provider_plan_digest: [u8; 32];
 }
 
@@ -75,7 +75,7 @@ public machine role_from_canonical_tag(
 public machine digest32_eq(
     a: @[u8],
     b: @[u8]
-) -> bool
+) -> bool8
     requires a.length == 32u64 && b.length == 32u64 {
     loop_eq(a, b, 0u64)
 
@@ -83,7 +83,7 @@ public machine digest32_eq(
         a: @[u8],
         b: @[u8],
         i: u64
-    ) -> bool
+    ) -> bool8
         requires a.length == 32u64 && b.length == 32u64 && i <= 32u64
         terminates by 32u64 - i {
         transition i < 32u64 {
@@ -99,14 +99,14 @@ public machine digest32_eq(
 
 public machine digest32_is_zero(
     a: @[u8]
-) -> bool
+) -> bool8
     requires a.length == 32u64 {
     loop_z(a, 0u64)
 
     machine loop_z(
         a: @[u8],
         i: u64
-    ) -> bool
+    ) -> bool8
         requires a.length == 32u64 && i <= 32u64
         terminates by 32u64 - i {
         transition i < 32u64 {
@@ -124,7 +124,7 @@ machine invalid_text(
     bytes: @[u8],
     start: u64,
     len: u64
-) -> bool
+) -> bool8
     requires start <= bytes.length && len <= bytes.length - start {
     !|text|::is_valid_utf8_range(bytes, start, start + len) || scan(bytes, start, len, 0u64, false)
 
@@ -133,8 +133,8 @@ machine invalid_text(
         start: u64,
         len: u64,
         i: u64,
-        after_c2: bool
-    ) -> bool
+        after_c2: bool8
+    ) -> bool8
         requires start <= bytes.length && len <= bytes.length - start && i <= len
         terminates by len - i {
         transition i < len {
@@ -152,7 +152,7 @@ machine invalid_text(
 }
 
 public data IdentitySliceInternResult [copy] {
-    ok: bool;
+    ok: bool8;
     id: u32;
     new_byte_len: u64;
     new_count: u64;
@@ -225,7 +225,7 @@ public machine id_slice_intern(
         transition i < spans.length {
             false -> i,
             true -> {
-                let same: bool = matches(bytes, spans[i].start as u64, spans[i].len as u64, text);
+                let same: bool8 = matches(bytes, spans[i].start as u64, spans[i].len as u64, text);
                 transition same {
                     true -> i,
                     false -> lookup(bytes, spans, text, i + 1)
@@ -239,7 +239,7 @@ public machine id_slice_intern(
         start: u64,
         len: u64,
         text: @[u8]
-    ) -> bool {
+    ) -> bool8 {
         transition start <= bytes.length && len == text.length {
             false -> false,
             true -> {
@@ -329,7 +329,7 @@ public machine id_slice_text_valid(
     spans: @[TextSpan],
     count: u64,
     id: u32
-) -> bool {
+) -> bool8 {
     let idx: u64 = id as u64;
     transition idx < count && idx < spans.length {
         false -> false,
@@ -419,7 +419,7 @@ machine validate_single_pass_slice(
     transition i < permissions.length {
         true -> {
             let p: ServiceTerminalAuthorityPermission = permissions[i];
-            let console_bad: bool = role == ROLE_CONSOLE_IO && (p.permitted_mask & ~AUTH_CONSOLE_ALLOWED_MASK) != 0u32;
+            let console_bad: bool8 = role == ROLE_CONSOLE_IO && (p.permitted_mask & ~AUTH_CONSOLE_ALLOWED_MASK) != 0u32;
             match console_bad {
                 true -> ACC_BIND_ERR_CONSOLE_AUTHORITY,
                 _ ->
@@ -446,7 +446,7 @@ public machine validate_accepted_binding(
     bytes: @[u8],
     ids: @[TextSpan]
 ) -> u8 {
-    let bound: bool = binding.role == ROLE_CONSOLE_IO || binding.role == ROLE_PROCESS_EXIT;
+    let bound: bool8 = binding.role == ROLE_CONSOLE_IO || binding.role == ROLE_PROCESS_EXIT;
     let count: u64 = permissions.length;
     transition {
         role_canonical_tag(binding.role) == ROLE_INVALID || bound != binding.has_selected_plan_digest -> ACC_BIND_ERR_ROLE_PLAN_MISMATCH,
@@ -516,7 +516,7 @@ public machine accepted_binding_validate_and_reintern_permissions_into(
                         true -> sort_perms_slice(scratch_sorted, count, src_bytes, src_spans, src_ident_count),
                         false -> {}
                     };
-                    let dup: bool = match count > 1u64 {
+                    let dup: bool8 = match count > 1u64 {
                         true -> has_dup_req_slice(@scratch_sorted[0u64..count], src_bytes, src_spans, src_ident_count, 1u64),
                         false -> false
                     };
@@ -683,7 +683,7 @@ public machine accepted_binding_validate_and_reintern_permissions_into(
         src_spans: @[TextSpan],
         src_ident_count: u64,
         i: u64
-    ) -> bool
+    ) -> bool8
         requires i >= 1u64 && i <= arr.length
         terminates by arr.length - i {
         transition i < arr.length {
@@ -706,7 +706,7 @@ public machine accepted_binding_validate_and_reintern_permissions_into(
         out_byte_cap: u64,
         i: u64,
         used_bytes: u64
-    ) -> bool
+    ) -> bool8
         requires i <= sorted.length && used_bytes <= out_byte_cap
         terminates by sorted.length - i {
         transition i < sorted.length {

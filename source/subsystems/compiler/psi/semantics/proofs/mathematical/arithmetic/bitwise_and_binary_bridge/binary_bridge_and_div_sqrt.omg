@@ -27,13 +27,13 @@ public data BinIntValue [copy] {
 }
 
 public data BinDivRemResult [copy] {
-    ok: bool;
+    ok: bool8;
     quotient: u64;
     remainder: u64;
 }
 
 public data BinIsqrtRemResult [copy] {
-    ok: bool;
+    ok: bool8;
     root: u64;
     remainder: u64;
 }
@@ -87,21 +87,21 @@ public machine eval_int_to_bin(
 public machine bin_int_values_equal(
     left_value: BinIntValue,
     right_value: BinIntValue
-) -> bool {
+) -> bool8 {
     left_value.sign_tag == right_value.sign_tag && left_value.magnitude == right_value.magnitude
 }
 
 public machine verify_int_to_bin_roundtrip_and_homomorphisms(
     signed_value: i64
-) -> bool {
+) -> bool8 {
     match signed_value < -1000000000i64 || signed_value > 1000000000i64 {
         true -> false,
         false -> {
             let encoded: BinIntValue = eval_int_to_bin(signed_value);
             let decoded: |bol|::CheckedSignedResult = eval_bin_to_int(encoded);
-            let roundtrip_ok: bool = decoded.ok && decoded.value == signed_value;
+            let roundtrip_ok: bool8 = decoded.ok && decoded.value == signed_value;
             let reencoded: BinIntValue = eval_int_to_bin(decoded.value);
-            let bin_roundtrip_ok: bool = bin_int_values_equal(encoded, reencoded);
+            let bin_roundtrip_ok: bool8 = bin_int_values_equal(encoded, reencoded);
 
             // Homomorphisms: `int_to_bin (2*x)`, `int_to_bin (2*x + 1)`, `int_to_bin (-x)`.
             let dbl_int: i64 = signed_value * 2i64;
@@ -139,7 +139,7 @@ public machine verify_pos_div_rem_witness(
     divisor: u64,
     candidate_quotient: u64,
     candidate_remainder: u64
-) -> bool {
+) -> bool8 {
     match dividend == 0u64 || divisor == 0u64 || candidate_remainder >= divisor {
         true -> false,
         false -> dividend / divisor == candidate_quotient && dividend % divisor == candidate_remainder
@@ -161,9 +161,9 @@ machine isqrt_u64_bit_step(
         false -> {
             let bit_mask: u64 = 1u64 << (bit_shift as u64);
             let trial_root: u64 = current_root | bit_mask;
-            let next_root: u64 = match trial_root == 0u64 || trial_root > SAFE_U64_ISQRT_ROOT_MAX {
-                true -> current_root,
-                false ->
+            let next_root: u64 = match trial_root > 0u64 && trial_root <= SAFE_U64_ISQRT_ROOT_MAX {
+                false -> current_root,
+                true ->
                     match trial_root <= radicand / trial_root {
                         true -> trial_root,
                         false -> current_root
@@ -204,7 +204,7 @@ public machine verify_pos_isqrt_rem_witness(
     radicand: u64,
     candidate_root: u64,
     candidate_remainder: u64
-) -> bool {
+) -> bool8 {
     match radicand == 0u64 || candidate_root == 0u64 || candidate_root > SAFE_U64_ISQRT_ROOT_MAX {
         true -> false,
         false -> {
@@ -223,7 +223,7 @@ public machine verify_pos_isqrt_rem_witness(
 public machine ensure_binary_int_bridge(
     arena: @mutable |bol|::BitwiseBridgeArena,
     theory: @mutable |bol|::BitwiseBridgeTheory
-) -> bool {
+) -> bool8 {
     match |bol|::ensure_bitwise_bridge_base(arena, theory) {
         false -> false,
         true ->
@@ -401,7 +401,7 @@ public machine ensure_binary_int_bridge(
                         int_to_bin_neg: int_to_bin_neg_decl,
                         int_to_bin_bin_to_int: int_to_bin_bin_to_int_decl
                     };
-                    let ok: bool = arena.status == |bol|::BRIDGE_STATUS_OK;
+                    let ok: bool8 = arena.status == |bol|::BRIDGE_STATUS_OK;
                     theory.has_binary_int_bridge = ok;
                     ok
                 }
@@ -414,7 +414,7 @@ public machine ensure_binary_int_bridge(
 public machine ensure_binary_div_sqrt_ops(
     arena: @mutable |bol|::BitwiseBridgeArena,
     theory: @mutable |bol|::BitwiseBridgeTheory
-) -> bool {
+) -> bool8 {
     match ensure_binary_int_bridge(arena, theory) {
         false -> false,
         true ->
@@ -596,7 +596,7 @@ public machine ensure_binary_div_sqrt_ops(
                         pos_isqrt_rem: pos_isqrt_rem_decl,
                         pos_isqrt_rem_unique: pos_isqrt_rem_unique_decl
                     };
-                    let ok: bool = arena.status == |bol|::BRIDGE_STATUS_OK;
+                    let ok: bool8 = arena.status == |bol|::BRIDGE_STATUS_OK;
                     theory.has_binary_div_sqrt = ok;
                     ok
                 }
@@ -899,7 +899,7 @@ machine verify_bridge_sig_step(
                 false -> {
                     let decl_index: u32 = cursor as u32;
                     let entry: |bol|::BridgeDeclaration = |bol|::bridge_get_decl(arena, decl_index);
-                    let invalid_decl_shape: bool = entry.kind > |bol|::DECL_ASSUMPTION || (entry.kind == |bol|::DECL_DEFINITION && !entry.has_body);
+                    let invalid_decl_shape: bool8 = entry.kind > |bol|::DECL_ASSUMPTION || (entry.kind == |bol|::DECL_DEFINITION && !entry.has_body);
                     match invalid_decl_shape {
                         true ->
                             |bol|::BridgeVerifyReport {
@@ -937,7 +937,7 @@ machine verify_bridge_sig_step(
                                             },
                                         false -> {
                                             let stripped: |bol|::BridgePiStripResult = bridge_peel_pi_binders(arena, entry.type_term);
-                                            let shape_ok: bool = stripped.valid && stripped.binder_count == entry.expected_binder_count && classify_bridge_conclusion(
+                                            let shape_ok: bool8 = stripped.valid && stripped.binder_count == entry.expected_binder_count && classify_bridge_conclusion(
                                                 arena,
                                                 theory,
                                                 stripped.conclusion_term

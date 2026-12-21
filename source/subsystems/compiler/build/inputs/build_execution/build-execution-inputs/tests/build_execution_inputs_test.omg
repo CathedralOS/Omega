@@ -27,7 +27,7 @@ public trait BuildExecutionInputsTests {
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition cond {
@@ -937,7 +937,7 @@ public machine test_compiler_and_system_imports_keep_each_installed_dependency_i
         directory_end: u64,
         ordinal: u64,
         imports: @mutable |authored|::EntryImports
-    ) -> bool
+    ) -> bool8
         crashes? Trap {
         let path: [|ids|::Identifier; 4] = [
             name(12, 20),
@@ -966,7 +966,7 @@ public machine test_compiler_and_system_imports_keep_each_installed_dependency_i
                 let file: |custody|::SourceFile = pages[id];
                 require_true(file.source_id.index == id && file.origin == |custody|::SOURCE_ORIGIN_TOOLCHAIN);
                 require_true(file.dependency_scope == |provenance|::DEP_SCOPE_BUILD && file.source.len > 0);
-                require_true(|custody|::text_span_eq(file.path, bytes, |custody|::TextSpan { start: 0, len: expected.length }, expected));
+                require_true(|custody|::text_span_eq(file.path, bytes, |custody|::TextSpan { start: 0, len: expected.length }, expected) == true);
                 id
             }
         }
@@ -1197,7 +1197,7 @@ public machine test_implicit_core_sources_share_the_authored_build_page()
         crashes? Trap {
         require_true(page.source_id.index == id && page.origin == |custody|::SOURCE_ORIGIN_TOOLCHAIN);
         require_true(page.dependency_scope == |provenance|::DEP_SCOPE_BUILD && page.source.len > 0);
-        require_true(|custody|::text_span_eq(page.path, bytes, |custody|::TextSpan { start: 0, len: expected.length }, expected));
+        require_true(|custody|::text_span_eq(page.path, bytes, |custody|::TextSpan { start: 0, len: expected.length }, expected) == true);
     }
 }
 
@@ -1254,10 +1254,10 @@ public machine test_wired_all_build_execution_inputs_entrypoints()
     let dec: |vocabulary|::BuildPreludeDecision = |vocabulary|::BuildPreludeDecision { inject: true, has_alias_for: true, alias_source_id: 0 };
     let pre_res: |prelude|::PreludeSources = |bei_ep|::bei_bind_prelude(dec, 0u64, @empty_files[..], @empty_pool[..]);
     require_true(pre_res.status != 0u8);
-    let empty_flags: [bool; 0] = [];
+    let empty_flags: [bool8; 0] = [];
     mutable chain: |succ|::ClosedChain;
     let sel: |succ|::Selection = |bei_ep|::bei_select_successor("build.omg", 0u64, @empty_flags[..], @empty_files[..], @empty_pool[..], 0u64, @mutable chain);
-    let sel_not_selected: bool = match sel {
+    let sel_not_selected: bool8 = match sel {
         |succ|::Selection::Selected { .. } -> false,
         _ -> true
     };
@@ -1265,8 +1265,8 @@ public machine test_wired_all_build_execution_inputs_entrypoints()
 }
 
 machine poison_bools_bei(
-    dst: @mutable [bool],
-    val: bool,
+    dst: @mutable [bool8],
+    val: bool8,
     idx: u64
 )
     requires idx <= dst.length
@@ -1312,7 +1312,7 @@ machine select_many_local_imports_loop(
     empty_edges: @[|dg|::PackageDependencyEdge],
     idx: u64,
     count: u64
-) -> bool
+) -> bool8
     requires count <= 200u64 && idx <= count
     terminates by count - idx {
     transition idx == count {
@@ -1321,7 +1321,7 @@ machine select_many_local_imports_loop(
             mutable stem: [u8; 78];
             fill_long_stem_bytes(@mutable stem[..], idx, 0u64);
             let members: [|ids|::Identifier; 1] = [|ids|::ident_source_backed(1u32, |rel|::SyntaxSourceSpan { source_id: 0u64, span: |rel|::SyntaxSpan { start: 0u64, end: 78u64 } })];
-            let ok: bool = |bei_ep|::bei_select_import_slices(
+            let ok: bool8 = |bei_ep|::bei_select_import_slices(
                 @stem[..],
                 0u64,
                 1u32,
@@ -1404,8 +1404,8 @@ public machine test_build_imports_unbounded_slices_beyond_capacity()
 
     // 2. Closure beyond IMPORT_CAPACITY (160 local edges + core edges > 128) on dirty scratch.
     mutable sel_header: |authored|::SelectionHeader = |bei_ep|::bei_selection_header_empty();
-    mutable sel_active: [bool; |authored|::CATALOG_FILE_COUNT];
-    mutable sel_expanded: [bool; |authored|::CATALOG_FILE_COUNT];
+    mutable sel_active: [bool8; |authored|::CATALOG_FILE_COUNT];
+    mutable sel_expanded: [bool8; |authored|::CATALOG_FILE_COUNT];
     poison_bools_bei(@mutable sel_active[..], true, 0u64);
     poison_bools_bei(@mutable sel_expanded[..], true, 0u64);
     mutable sel_edges: [|authored|::Occurrence; 512];
@@ -1615,7 +1615,7 @@ machine request_many_standalone_loop(
     ordinal_base: u64,
     idx: u64,
     count: u64
-) -> bool
+) -> bool8
     requires count <= 100u64 && idx <= count
     terminates by count - idx {
     transition idx == count {
@@ -1624,7 +1624,7 @@ machine request_many_standalone_loop(
             mutable stem: [u8; 5];
             fill_short_stem_5(@mutable stem[..], idx);
             let members: [|ids|::Identifier; 1] = [|ids|::ident_source_backed(1u32, |rel|::SyntaxSourceSpan { source_id: 0u64, span: |rel|::SyntaxSpan { start: 0u64, end: 5u64 } })];
-            let ok: bool = |bei_ep|::bei_local_sources_request_slices(
+            let ok: bool8 = |bei_ep|::bei_local_sources_request_slices(
                 @stem[..],
                 0u64,
                 1u32,
@@ -1652,7 +1652,7 @@ machine populate_local_files_loop(
     used: u64,
     local_paths: @[|custody|::TextSpan],
     req_paths: @[u8],
-    has_pkg: bool,
+    has_pkg: bool8,
     pkg_key: |provenance|::PackageKeyIdentity,
     idx: u64,
     local_count: u64
@@ -1674,7 +1674,7 @@ machine populate_local_files_loop(
                     row.origin = |custody|::SOURCE_ORIGIN_USER;
                     row.dependency_scope = |provenance|::DEP_SCOPE_PRODUCT;
                     row.resolution_stratum = |custody|::STRATUM_BASE;
-                    row.has_package_identity = has_pkg;
+                    row.has_package_identity = has_pkg == true;
                     row.package_identity = pkg_key;
                     row.path = |custody|::TextSpan { start: used, len: sp.len };
                     row.source = |custody|::TextSpan { start: used, len: 0u64 };
@@ -1770,8 +1770,8 @@ public machine test_local_sources_unbounded_slices_beyond_capacity()
     require_true(imports_out[139u64].importer_source_id == 0u64 && imports_out[139u64].import_ordinal == 139u64 && imports_out[139u64].declaration_source_id == 70u64);
 
     // 1b. assemble_slices handles 71 files and 140 edges on poisoned dirty scratch.
-    mutable sel_active: [bool; |authored|::CATALOG_FILE_COUNT];
-    mutable sel_expanded: [bool; |authored|::CATALOG_FILE_COUNT];
+    mutable sel_active: [bool8; |authored|::CATALOG_FILE_COUNT];
+    mutable sel_expanded: [bool8; |authored|::CATALOG_FILE_COUNT];
     poison_bools_bei(@mutable sel_active[..], true, 0u64);
     poison_bools_bei(@mutable sel_expanded[..], true, 0u64);
     mutable sel_edges: [|authored|::Occurrence; 200];
@@ -2098,7 +2098,7 @@ machine fill_reverse_build_edges_loop(
 machine bindings_sorted_bei(
     rows: @[|sources|::SourceImportBinding],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= rows.length
     terminates by rows.length - idx {
     transition idx == rows.length {
@@ -2109,7 +2109,7 @@ machine bindings_sorted_bei(
                 false -> {
                     let prev: |sources|::SourceImportBinding = rows[idx - 1u64];
                     let cur: |sources|::SourceImportBinding = rows[idx];
-                    let ordered: bool = prev.importer_source_id < cur.importer_source_id || (prev.importer_source_id == cur.importer_source_id
+                    let ordered: bool8 = prev.importer_source_id < cur.importer_source_id || (prev.importer_source_id == cur.importer_source_id
                         && prev.import_ordinal < cur.import_ordinal);
                     transition ordered {
                         false -> false,
@@ -2125,8 +2125,8 @@ public machine test_prelude_and_successor_unbounded_slices()
     crashes? Trap {
     // 1. successor_sources::select_slices scales beyond IMPORT_CAPACITY (128):
     //    slot 160 on 170-entry slices succeeds once, then reports Repeated.
-    mutable succ_entries: [bool; 170];
-    mutable succ_visited: [bool; 170];
+    mutable succ_entries: [bool8; 170];
+    mutable succ_visited: [bool8; 170];
     mutable succ_files: [|custody|::SourceFile; 170];
     mutable succ_pool: [u8; 32];
     copy_bytes_slice_bei(@mutable succ_pool[..], 0u64, "stage2.omg", 0u64);
@@ -2207,15 +2207,15 @@ public machine test_prelude_and_successor_unbounded_slices()
     mutable imp_edges: [|authored|::Occurrence; 140];
     fill_reverse_build_edges_loop(@mutable imp_edges[..], 0u64);
 
-    mutable sel_flags: [bool; 80];
+    mutable sel_flags: [bool8; 80];
     sel_flags[0u64] = true;
     mutable sel_flag_len: u64 = 70u64;
-    mutable pending_flags: [bool; 80];
-    mutable scratch_flags: [bool; 80];
+    mutable pending_flags: [bool8; 80];
+    mutable scratch_flags: [bool8; 80];
     poison_bools_bei(@mutable pending_flags[..], true, 0u64);
     poison_bools_bei(@mutable scratch_flags[..], true, 0u64);
-    mutable sel_active: [bool; |authored|::CATALOG_FILE_COUNT];
-    mutable sel_expanded: [bool; |authored|::CATALOG_FILE_COUNT];
+    mutable sel_active: [bool8; |authored|::CATALOG_FILE_COUNT];
+    mutable sel_expanded: [bool8; |authored|::CATALOG_FILE_COUNT];
     poison_bools_bei(@mutable sel_active[..], true, 0u64);
     poison_bools_bei(@mutable sel_expanded[..], true, 0u64);
     mutable sel_edges: [|authored|::Occurrence; 220];
@@ -2226,7 +2226,7 @@ public machine test_prelude_and_successor_unbounded_slices()
     let decision: |vocabulary|::BuildPreludeDecision = |vocabulary|::BuildPreludeDecision { inject: true, .. };
 
     // 2a. install_prelude_slices activates all 27 prelude units across 70 files (> 64).
-    mutable inst_flags: [bool; 80];
+    mutable inst_flags: [bool8; 80];
     inst_flags[0u64] = true;
     let inst_units: |prelude|::PreludeSources = |bei_ep|::bei_install_prelude_slices(
         decision,
@@ -2324,7 +2324,7 @@ public machine test_prelude_and_successor_unbounded_slices()
     require_true(cap_st == |prelude|::PRELUDE_CAPACITY && prep_hdr.import_count == 175u64);
 
     // 3c. Unselected entry in install_prelude_slices returns PRELUDE_UNSELECTED without mutating flags.
-    mutable unsel_flags: [bool; 80];
+    mutable unsel_flags: [bool8; 80];
     let unsel_res: |prelude|::PreludeSources = |bei_ep|::bei_install_prelude_slices(
         decision,
         0u64,
@@ -2338,7 +2338,7 @@ public machine test_prelude_and_successor_unbounded_slices()
     require_true(unsel_res.status == |prelude|::PRELUDE_UNSELECTED && !unsel_flags[1u64]);
 
     // 3d. Undersized selected_buf in prepare_sources_slices fails closed and preserves caller selection.
-    mutable saved_flags: [bool; 80];
+    mutable saved_flags: [bool8; 80];
     saved_flags[0u64] = true;
     mutable saved_len: u64 = 70u64;
     let short_sel: |prelude|::PreparedSourcesHeader = |bei_ep|::bei_prepare_sources_slices(

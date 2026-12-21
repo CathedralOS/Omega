@@ -8,10 +8,9 @@ public trait SuccessorTests {
 }
 
 machine check(
-    condition: bool
+    condition: bool8
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition condition {
         true -> {},
         false -> {
@@ -35,11 +34,10 @@ machine file(
 
 public machine test_follow_only_the_returned_entry_and_reject_a_cycle()
     satisfies SuccessorTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let pool: @[u8] = "a.omgAb.omgBh.omgH";
     let files: [|custody|::SourceFile; 3] = [file(0), file(6), file(12)];
-    let entries: [bool; 3] = [true, true, false];
+    let entries: [bool8; 3] = [true, true, false];
     mutable chain: |successor|::ClosedChain;
     check(|successor|::select("b.omg", 1, @entries[..], @files[..], pool, 1, @mutable chain) in |successor|::Selection::NeedsJoin);
     check(|successor|::select("b.omg", 0, @entries[..], @files[..], pool, 0, @mutable chain) in |successor|::Selection::InvalidCapture);
@@ -57,10 +55,9 @@ public machine test_follow_only_the_returned_entry_and_reject_a_cycle()
 
 public machine test_missing_or_foreign_source_never_consumes_an_entry()
     satisfies SuccessorTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let pool: @[u8] = "a.omgA";
-    let entries: [bool; 1] = [true];
+    let entries: [bool8; 1] = [true];
     mutable files: [|custody|::SourceFile; 1];
     mutable chain: |successor|::ClosedChain;
     check(|successor|::select("a.omg", 0, @entries[..], @files[..], pool, 0, @mutable chain) in |successor|::Selection::Missing);

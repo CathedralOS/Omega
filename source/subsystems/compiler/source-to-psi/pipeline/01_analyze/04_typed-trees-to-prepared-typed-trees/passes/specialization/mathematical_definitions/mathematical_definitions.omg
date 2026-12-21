@@ -15,7 +15,7 @@ public data GeneratedDefinitionEntry [copy] {
     actual_start: u64;
     actual_count: u64;
     instance: SymbolKey;
-    has_deferred_formula: bool;
+    has_deferred_formula: bool8;
     deferred_formula: u64;
 }
 
@@ -25,20 +25,20 @@ public data InstanceIndexRow [copy] {
 }
 
 public data DefinitionLookupOutcome [copy] {
-    found: bool;
+    found: bool8;
     key_slot: u64;
     entry_index: u64;
     instance: SymbolKey;
-    has_formula: bool;
+    has_formula: bool8;
     formula: u64;
 }
 
 public data BinderArgumentCheckRow [copy] {
-    is_type_binder: bool;
-    is_type_argument: bool;
-    has_evidence_projection: bool;
-    is_closed_named_type: bool;
-    meets_bounds: bool;
+    is_type_binder: bool8;
+    is_type_argument: bool8;
+    has_evidence_projection: bool8;
+    is_closed_named_type: bool8;
+    meets_bounds: bool8;
 }
 
 public data NameSegmentSpan [copy] {
@@ -49,7 +49,7 @@ public data NameSegmentSpan [copy] {
 public machine symbol_key_equals(
     left: SymbolKey,
     right: SymbolKey
-) -> bool {
+) -> bool8 {
     left.arena_index == right.arena_index && left.generation == right.generation
 }
 
@@ -154,7 +154,7 @@ machine definition_key_partition_point_loop(
                 true -> {
                     let mid_index: u64 = low_index + half_span;
                     let entry_index: u64 = by_key[mid_index];
-                    let is_less: bool = match entry_index < entry_count && entry_index < entries.length {
+                    let is_less: bool8 = match entry_index < entry_count && entry_index < entries.length {
                         false -> false,
                         true -> compare_entry_with_query(entries[entry_index], actual_pool, query_template, query_actuals, query_count) == ORDER_LESS
                     };
@@ -419,7 +419,7 @@ public machine defer_generated_formula(
     by_instance: @[InstanceIndexRow],
     target_instance: SymbolKey,
     formula: u64
-) -> bool
+) -> bool8
     requires entry_count <= entries.length
     requires entry_count <= by_instance.length {
     match entry_count == 0u64 {
@@ -692,16 +692,16 @@ public machine format_specialized_definition_name(
 
 public data MonotonicInsertOutcome [copy] {
     inserted_slot: u64;
-    used_tail_fast_path: bool;
+    used_tail_fast_path: bool8;
 }
 
 public data DefinitionSelectionOutcome [copy] {
     validation_error: u64;
-    cache_hit: bool;
-    needs_name_formatting: bool;
+    cache_hit: bool8;
+    needs_name_formatting: bool8;
     key_slot: u64;
     instance: SymbolKey;
-    has_formula: bool;
+    has_formula: bool8;
     formula: u64;
 }
 
@@ -716,7 +716,7 @@ public machine insert_instance_index_monotonic(
     entry_index: u64
 ) -> MonotonicInsertOutcome
     requires entry_count < by_instance.length {
-    let append_tail: bool = match entry_count == 0u64 {
+    let append_tail: bool8 = match entry_count == 0u64 {
         true -> true,
         false -> compare_symbol_keys(by_instance[entry_count - 1u64].instance, instance) == ORDER_LESS
     };
@@ -829,7 +829,7 @@ machine probe_definition_lookup_open(
     entries: @mutable [GeneratedDefinitionEntry],
     entry_count: u64,
     actual_pool: @[SymbolKey],
-    key_occupied: @[bool],
+    key_occupied: @[bool8],
     key_slots: @[u64],
     table_len: u64,
     slot_index: u64,
@@ -868,7 +868,7 @@ machine probe_definition_lookup_open(
                     },
                 true -> {
                     let candidate_index: u64 = key_slots[slot_index];
-                    let is_match: bool = match candidate_index < entry_count && candidate_index < entries.length {
+                    let is_match: bool8 = match candidate_index < entry_count && candidate_index < entries.length {
                         false -> false,
                         true -> compare_entry_with_query(entries[candidate_index], actual_pool, query_template, query_actuals, query_count) == ORDER_EQUAL
                     };
@@ -922,7 +922,7 @@ public machine lookup_and_take_definition_open(
     entries: @mutable [GeneratedDefinitionEntry],
     entry_count: u64,
     actual_pool: @[SymbolKey],
-    key_occupied: @[bool],
+    key_occupied: @[bool8],
     key_slots: @[u64],
     table_len: u64,
     query_template: SymbolKey,
@@ -951,13 +951,13 @@ public machine lookup_and_take_definition_open(
 }
 
 machine insert_definition_slot_open_loop(
-    key_occupied: @mutable [bool],
+    key_occupied: @mutable [bool8],
     key_slots: @mutable [u64],
     table_len: u64,
     slot_index: u64,
     entry_index: u64,
     remaining_probes: u64
-) -> bool
+) -> bool8
     requires table_len > 0u64
     requires table_len <= key_occupied.length
     requires table_len <= key_slots.length
@@ -985,14 +985,14 @@ machine insert_definition_slot_open_loop(
 
 // Mirrors `GeneratedDefinitions::insert_slot` into an open-addressed linear-probing table.
 public machine insert_definition_slot_open(
-    key_occupied: @mutable [bool],
+    key_occupied: @mutable [bool8],
     key_slots: @mutable [u64],
     table_len: u64,
     template: SymbolKey,
     actuals: @[SymbolKey],
     actual_count: u64,
     entry_index: u64
-) -> bool
+) -> bool8
     requires table_len > 0u64
     requires table_len <= key_occupied.length
     requires table_len <= key_slots.length
@@ -1014,12 +1014,12 @@ public machine instance_key_slot_hash(
 }
 
 public machine insert_instance_slot_open(
-    instance_occupied: @mutable [bool],
+    instance_occupied: @mutable [bool8],
     instance_slots: @mutable [u64],
     table_len: u64,
     instance: SymbolKey,
     entry_index: u64
-) -> bool
+) -> bool8
     requires table_len > 0u64
     requires table_len <= instance_occupied.length
     requires table_len <= instance_slots.length {
@@ -1030,14 +1030,14 @@ public machine insert_instance_slot_open(
 machine probe_defer_formula_open_loop(
     entries: @mutable [GeneratedDefinitionEntry],
     entry_count: u64,
-    instance_occupied: @[bool],
+    instance_occupied: @[bool8],
     instance_slots: @[u64],
     table_len: u64,
     slot_index: u64,
     instance: SymbolKey,
     formula: u64,
     remaining_probes: u64
-) -> bool
+) -> bool8
     requires entry_count <= entries.length
     requires table_len > 0u64
     requires table_len <= instance_occupied.length
@@ -1051,7 +1051,7 @@ machine probe_defer_formula_open_loop(
                 false -> false,
                 true -> {
                     let candidate_index: u64 = instance_slots[slot_index];
-                    let matched: bool = match candidate_index < entry_count && candidate_index < entries.length {
+                    let matched: bool8 = match candidate_index < entry_count && candidate_index < entries.length {
                         false -> false,
                         true -> symbol_key_equals(entries[candidate_index].instance, instance)
                     };
@@ -1094,12 +1094,12 @@ machine probe_defer_formula_open_loop(
 public machine defer_generated_formula_open(
     entries: @mutable [GeneratedDefinitionEntry],
     entry_count: u64,
-    instance_occupied: @[bool],
+    instance_occupied: @[bool8],
     instance_slots: @[u64],
     table_len: u64,
     instance: SymbolKey,
     formula: u64
-) -> bool
+) -> bool8
     requires entry_count <= entries.length
     requires table_len > 0u64
     requires table_len <= instance_occupied.length

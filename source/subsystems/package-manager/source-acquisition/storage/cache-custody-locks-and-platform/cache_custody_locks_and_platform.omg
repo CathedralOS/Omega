@@ -33,29 +33,29 @@ public const LOCK_WAIT_IO_ERROR: u64 = 2u64;
 public data FileIdentity [copy] {
     volume: u64;
     inode: u64;
-    valid: bool;
+    valid: bool8;
 }
 
 public data LockWaitOutcome [copy] {
     status: u64;
     attempts: u64;
     total_sleep_ms: u64;
-    unlocked_after_timeout: bool;
+    unlocked_after_timeout: bool8;
 }
 
 public machine same_file_identity(
     left: FileIdentity,
     right: FileIdentity
-) -> bool {
+) -> bool8 {
     left.valid && right.valid && left.volume == right.volume && left.inode == right.inode
 }
 
 public machine verify_owner_and_mode(
-    is_unix: bool,
+    is_unix: bool8,
     owner_uid: u64,
     effective_uid: u64,
     mode: u64,
-    is_symlink: bool
+    is_symlink: bool8
 ) -> u64 {
     transition (is_unix) {
         false -> OWNER_MODE_OK,
@@ -120,7 +120,7 @@ machine scan_acl_tags_slice_loop(
 
 public machine verify_extended_acl_tags_slice(
     tags: @[u64],
-    has_acl: bool
+    has_acl: bool8
 ) -> u64 {
     transition (has_acl) {
         false -> ACL_OK,
@@ -131,7 +131,7 @@ public machine verify_extended_acl_tags_slice(
 public machine verify_extended_acl_tags(
     tags: @[u64; 8],
     raw_count: u64,
-    has_acl: bool
+    has_acl: bool8
 ) -> u64 {
     transition (has_acl) {
         false -> ACL_OK,
@@ -145,14 +145,14 @@ public machine verify_extended_acl_tags(
 }
 
 public machine verify_lock_open_and_identity(
-    handle_is_file: bool,
-    path_is_symlink: bool,
-    path_is_file: bool,
+    handle_is_file: bool8,
+    path_is_symlink: bool8,
+    path_is_file: bool8,
     handle_id: FileIdentity,
     path_id: FileIdentity,
-    owner_mode_ok: bool,
-    acl_ok: bool,
-    parent_identity_ok: bool
+    owner_mode_ok: bool8,
+    acl_ok: bool8,
+    parent_identity_ok: bool8
 ) -> u64 {
     transition (path_is_symlink || !path_is_file) {
         true -> LOCK_VERIFY_ERR_NOT_REGULAR,

@@ -120,7 +120,7 @@ public machine read_subject_validation(
 machine byte_range_valid(
     pool_len: u64,
     range: ByteRange
-) -> bool {
+) -> bool8 {
     range.offset <= pool_len && range.len <= pool_len - range.offset
 }
 
@@ -465,14 +465,14 @@ public machine read_test_file_expectations(
 // strings. Even a group with no tags writes its sequence length.
 public data ReadTestGroupHeader [copy] {
     status: |lim|::RecordStatus;
-    disabled: bool;
+    disabled: bool8;
     tag_count: u64;
 }
 
 public machine write_test_group_header(
     w: @mutable |rw|::RecordWriter,
     out: @mutable [u8],
-    disabled: bool,
+    disabled: bool8,
     pool: @[u8],
     tags: @[ByteRange]
 ) -> |lim|::RecordStatus {

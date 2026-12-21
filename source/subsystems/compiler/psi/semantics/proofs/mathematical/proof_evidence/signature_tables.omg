@@ -35,12 +35,12 @@ public data RecMeta [copy] {
 }
 
 public data CtorLookup [copy] {
-    found: bool;
+    found: bool8;
     meta: CtorMeta;
 }
 
 public data RecLookup [copy] {
-    found: bool;
+    found: bool8;
     meta: RecMeta;
 }
 
@@ -56,15 +56,15 @@ public data SimpleTermRow [copy] {
     kind: u8;
     declaration: u32;
     child_a: u32;
-    has_a: bool;
+    has_a: bool8;
     child_b: u32;
-    has_b: bool;
+    has_b: bool8;
 }
 
 public data SimpleDeclRow [copy] {
-    is_assumption: bool;
+    is_assumption: bool8;
     ty_term: u32;
-    has_body: bool;
+    has_body: bool8;
     body_term: u32;
 }
 
@@ -76,8 +76,8 @@ public data ClosureGraph {
 }
 
 public data ClosureScratch {
-    seen_terms: [bool; 64];
-    visited_decls: [bool; 64];
+    seen_terms: [bool8; 64];
+    visited_decls: [bool8; 64];
     term_stack: [u32; 64];
     term_top: u64;
     decl_stack: [u32; 64];
@@ -663,7 +663,7 @@ public machine st_prefix_in_place(
 }
 
 machine st_clear_bool_slice(
-    flags: @mutable [bool],
+    flags: @mutable [bool8],
     len: u64,
     idx: u64
 )
@@ -680,13 +680,13 @@ machine st_clear_bool_slice(
 }
 
 machine st_push_unseen_term_slice(
-    seen_terms: @mutable [bool],
+    seen_terms: @mutable [bool8],
     term_stack: @mutable [u32],
     counters: @mutable ClosureCounters,
     term: u32,
     prefix_terms: u32,
     t_len: u64
-) -> bool
+) -> bool8
     requires t_len <= seen_terms.length
     reaches none {
     let t_idx: u64 = term as u64;
@@ -716,7 +716,7 @@ machine st_push_unseen_term_slice(
 }
 
 public data AssumptionClosureResult [copy] {
-    ok: bool;
+    ok: bool8;
     count: u64;
 }
 
@@ -724,7 +724,7 @@ machine st_push_decl_slice(
     decl_stack: @mutable [u32],
     counters: @mutable ClosureCounters,
     decl: u32
-) -> bool
+) -> bool8
     reaches none {
     let top: u64 = counters.decl_top;
     match top < decl_stack.length {
@@ -740,15 +740,15 @@ machine st_push_decl_slice(
 machine st_drain_terms_slice(
     terms: @[SimpleTermRow],
     decls_len: u64,
-    seen_terms: @mutable [bool],
-    visited_decls: @mutable [bool],
+    seen_terms: @mutable [bool8],
+    visited_decls: @mutable [bool8],
     term_stack: @mutable [u32],
     decl_stack: @mutable [u32],
     counters: @mutable ClosureCounters,
     prefix_terms: u32,
     prefix_decls: u32,
     steps_left: u64
-) -> bool
+) -> bool8
     requires terms.length <= seen_terms.length && decls_len <= visited_decls.length
     reaches none
     terminates by steps_left {
@@ -782,7 +782,7 @@ machine st_drain_terms_slice(
                                 false -> false,
                                 true -> {
                                     let row: SimpleTermRow = terms[t_idx];
-                                    let step_ok: bool = match row.kind == ST_TERM_CONST {
+                                    let step_ok: bool8 = match row.kind == ST_TERM_CONST {
                                         true -> {
                                             let d_idx: u64 = row.declaration as u64;
                                             match row.declaration < prefix_decls {
@@ -802,7 +802,7 @@ machine st_drain_terms_slice(
                                             }
                                         },
                                         _ -> {
-                                            let a_ok: bool = match row.has_a {
+                                            let a_ok: bool8 = match row.has_a {
                                                 true -> st_push_unseen_term_slice(seen_terms, term_stack, counters, row.child_a, prefix_terms, terms.length),
                                                 _ -> true
                                             };
@@ -846,8 +846,8 @@ machine st_drain_terms_slice(
 machine st_drain_decls_slice(
     terms: @[SimpleTermRow],
     decls: @[SimpleDeclRow],
-    seen_terms: @mutable [bool],
-    visited_decls: @mutable [bool],
+    seen_terms: @mutable [bool8],
+    visited_decls: @mutable [bool8],
     term_stack: @mutable [u32],
     decl_stack: @mutable [u32],
     assumptions: @mutable [u32],
@@ -855,7 +855,7 @@ machine st_drain_decls_slice(
     prefix_terms: u32,
     prefix_decls: u32,
     steps_left: u64
-) -> bool
+) -> bool8
     requires terms.length <= seen_terms.length && decls.length <= visited_decls.length
     reaches none
     terminates by steps_left {
@@ -874,7 +874,7 @@ machine st_drain_decls_slice(
                         false -> false,
                         true -> {
                             let row: SimpleDeclRow = decls[d_idx];
-                            let rec_ok: bool = match row.is_assumption {
+                            let rec_ok: bool8 = match row.is_assumption {
                                 true -> {
                                     let alen: u64 = counters.assumptions_len;
                                     match alen < assumptions.length {
@@ -888,12 +888,12 @@ machine st_drain_decls_slice(
                                 },
                                 _ -> true
                             };
-                            let ty_ok: bool = rec_ok && st_push_unseen_term_slice(seen_terms, term_stack, counters, row.ty_term, prefix_terms, terms.length);
-                            let body_ok: bool = ty_ok && match row.has_body {
-                                true -> st_push_unseen_term_slice(seen_terms, term_stack, counters, row.body_term, prefix_terms, terms.length),
+                            let ty_ok: bool8 = rec_ok && st_push_unseen_term_slice(seen_terms, term_stack, counters, row.ty_term, prefix_terms, terms.length);
+                            let body_ok: bool8 = ty_ok && match row.has_body {
+                                true -> st_push_unseen_term_slice(seen_terms, term_stack, counters, row.body_term, prefix_terms, terms.length) == true,
                                 _ -> true
                             };
-                            let drain_ok: bool = body_ok && st_drain_terms_slice(
+                            let drain_ok: bool8 = body_ok && st_drain_terms_slice(
                                 terms,
                                 decls.length,
                                 seen_terms,
@@ -938,8 +938,8 @@ public machine st_assumption_closure_beyond_prefix_slice(
     root_term: u32,
     prefix_terms: u32,
     prefix_decls: u32,
-    seen_terms: @mutable [bool],
-    visited_decls: @mutable [bool],
+    seen_terms: @mutable [bool8],
+    visited_decls: @mutable [bool8],
     term_stack: @mutable [u32],
     decl_stack: @mutable [u32],
     assumptions: @mutable [u32]
@@ -951,8 +951,8 @@ public machine st_assumption_closure_beyond_prefix_slice(
             st_clear_bool_slice(seen_terms, terms.length, 0u64);
             st_clear_bool_slice(visited_decls, decls.length, 0u64);
             mutable counters: ClosureCounters = ClosureCounters { term_top: 0u64, decl_top: 0u64, assumptions_len: 0u64 };
-            let root_ok: bool = st_push_unseen_term_slice(seen_terms, term_stack, @mutable counters, root_term, prefix_terms, terms.length);
-            let terms_ok: bool = root_ok && st_drain_terms_slice(
+            let root_ok: bool8 = st_push_unseen_term_slice(seen_terms, term_stack, @mutable counters, root_term, prefix_terms, terms.length);
+            let terms_ok: bool8 = root_ok && st_drain_terms_slice(
                 terms,
                 decls.length,
                 seen_terms,
@@ -964,7 +964,7 @@ public machine st_assumption_closure_beyond_prefix_slice(
                 prefix_decls,
                 terms.length
             );
-            let decls_ok: bool = terms_ok && st_drain_decls_slice(
+            let decls_ok: bool8 = terms_ok && st_drain_decls_slice(
                 terms,
                 decls,
                 seen_terms,
@@ -1022,13 +1022,13 @@ public machine st_assumption_closure_beyond_prefix(
 
 machine st_contains_inductive_slice_loop(
     terms: @[SimpleTermRow],
-    seen_terms: @mutable [bool],
+    seen_terms: @mutable [bool8],
     term_stack: @mutable [u32],
     counters: @mutable ClosureCounters,
     base: u32,
     end: u32,
     steps_left: u64
-) -> bool
+) -> bool8
     requires terms.length <= seen_terms.length
     reaches none
     terminates by steps_left {
@@ -1055,11 +1055,11 @@ machine st_contains_inductive_slice_loop(
                                     }
                                 },
                                 _ -> {
-                                    let ok_a: bool = match row.has_a {
+                                    let ok_a: bool8 = match row.has_a {
                                         true -> st_push_unseen_term_slice(seen_terms, term_stack, counters, row.child_a, 0u32, terms.length),
                                         _ -> true
                                     };
-                                    let ok_b: bool = match ok_a && row.has_b {
+                                    let ok_b: bool8 = match ok_a && row.has_b {
                                         true -> st_push_unseen_term_slice(seen_terms, term_stack, counters, row.child_b, 0u32, terms.length),
                                         _ -> ok_a
                                     };
@@ -1083,9 +1083,9 @@ public machine st_contains_any_inductive_slice(
     root_term: u32,
     base: u32,
     num_mutual: u32,
-    seen_terms: @mutable [bool],
+    seen_terms: @mutable [bool8],
     term_stack: @mutable [u32]
-) -> bool
+) -> bool8
     reaches none {
     let end: u32 = match num_mutual <= 4294967295u32 - base {
         true -> base + num_mutual,
@@ -1111,7 +1111,7 @@ public machine st_contains_any_inductive(
     base: u32,
     num_mutual: u32,
     scratch: @mutable ClosureScratch
-) -> bool
+) -> bool8
     reaches none {
     scratch.term_top = 0u64;
     let t_len: u64 = graph.terms_len;

@@ -29,27 +29,27 @@ public const CALLER_RESULT_STRUCTURAL: u32 = 2u32;
 public const CALLER_RESULT_OTHER: u32 = 3u32;
 
 public data RuntimeSupplyRequestCheck [copy] {
-    has_installation: bool;
-    installation_identity_matches: bool;
-    has_target_machines: bool;
-    target_machines_identity_matches: bool;
-    has_x86_flags: bool;
-    target_accepts_x86_64: bool;
-    has_memory_ordering: bool;
-    target_accepts_memory_ordering: bool;
-    has_native_code_layouts: bool;
-    layouts_accept_program_and_target: bool;
-    all_layout_machines_exist: bool;
+    has_installation: bool8;
+    installation_identity_matches: bool8;
+    has_target_machines: bool8;
+    target_machines_identity_matches: bool8;
+    has_x86_flags: bool8;
+    target_accepts_x86_64: bool8;
+    has_memory_ordering: bool8;
+    target_accepts_memory_ordering: bool8;
+    has_native_code_layouts: bool8;
+    layouts_accept_program_and_target: bool8;
+    all_layout_machines_exist: bool8;
 }
 
 public data ExternalSupplySelectionCheck [copy] {
-    declaration_exists: bool;
-    role_is_callable: bool;
+    declaration_exists: bool8;
+    role_is_callable: bool8;
     boundary_execution_kind: u32;
-    completion_is_external: bool;
-    completion_is_normal_return: bool;
+    completion_is_external: bool8;
+    completion_is_normal_return: bool8;
     requested_supply_kind: u32;
-    slot_already_supplied: bool;
+    slot_already_supplied: bool8;
 }
 
 public data InstalledSupplyEntry [copy] {
@@ -64,32 +64,32 @@ public data CheckedProviderEntry [copy] {
 }
 
 public data ExecutionPreparationCheck [copy] {
-    has_account: bool;
-    program_is_contained: bool;
-    has_scalar_application: bool;
-    has_scalar_admission: bool;
-    module_retains_scalar_conditions: bool;
-    account_measurement_is_terminal_psi: bool;
-    all_required_scalar_applications_present: bool;
-    all_required_scalar_entry_conditions_present: bool;
+    has_account: bool8;
+    program_is_contained: bool8;
+    has_scalar_application: bool8;
+    has_scalar_admission: bool8;
+    module_retains_scalar_conditions: bool8;
+    account_measurement_is_terminal_psi: bool8;
+    all_required_scalar_applications_present: bool8;
+    all_required_scalar_entry_conditions_present: bool8;
     missing_provider_count: u64;
 }
 
 public data ReadinessCallerFrame [copy] {
-    operation_exists: bool;
+    operation_exists: bool8;
     suspended_result_kind: u32;
     operation_result_kind: u32;
-    destination_matches: bool;
+    destination_matches: bool8;
 }
 
 public data IssuedLayoutArgumentEntry [copy] {
-    parameter_exists: bool;
-    input_exists: bool;
-    declaration_exists: bool;
-    parameter_is_owned: bool;
-    shape_is_opaque: bool;
-    declaration_is_layout_target: bool;
-    input_type_matches_parameter: bool;
+    parameter_exists: bool8;
+    input_exists: bool8;
+    declaration_exists: bool8;
+    parameter_is_owned: bool8;
+    shape_is_opaque: bool8;
+    declaration_is_layout_target: bool8;
+    input_type_matches_parameter: bool8;
     argument_identity: u64;
 }
 
@@ -125,12 +125,12 @@ public machine validate_external_supply_selection(
     match !check.declaration_exists || !check.role_is_callable || check.boundary_execution_kind > BOUNDARY_EXEC_NUMERIC_PRIMITIVE || check.requested_supply_kind > SUPPLY_KIND_COMPONENT_PROVIDER {
         true -> EXEC_ERR_SUPPLY_REJECTED,
         false -> {
-            let blocked_compiler_owned: bool = check.boundary_execution_kind == BOUNDARY_EXEC_COMPILER_OWNED || (check.boundary_execution_kind == BOUNDARY_EXEC_NUMERIC_PRIMITIVE
+            let blocked_compiler_owned: bool8 = check.boundary_execution_kind == BOUNDARY_EXEC_COMPILER_OWNED || (check.boundary_execution_kind == BOUNDARY_EXEC_NUMERIC_PRIMITIVE
                 && check.requested_supply_kind != SUPPLY_KIND_HOST_IMPORT);
             match blocked_compiler_owned {
                 true -> EXEC_ERR_SUPPLY_REJECTED,
                 false -> {
-                    let completion_ok: bool = match check.requested_supply_kind == SUPPLY_KIND_EXTERNAL_COMPLETION {
+                    let completion_ok: bool8 = match check.requested_supply_kind == SUPPLY_KIND_EXTERNAL_COMPLETION {
                         true -> check.completion_is_external,
                         false -> check.completion_is_normal_return
                     };
@@ -150,7 +150,7 @@ machine supplies_equal_checked_providers_step(
     expected_providers: @[CheckedProviderEntry],
     entry_index: u64,
     entry_count: u64
-) -> bool
+) -> bool8
     requires entry_index <= entry_count
     terminates by entry_count - entry_index {
     match entry_index == entry_count {
@@ -175,7 +175,7 @@ public machine supplies_equal_checked_providers(
     installed_count: u64,
     expected_providers: @[CheckedProviderEntry],
     expected_count: u64
-) -> bool {
+) -> bool8 {
     match installed_count != expected_count || installed_count > installed_supplies.length || expected_count > expected_providers.length {
         true -> false,
         false -> supplies_equal_checked_providers_step(installed_supplies, expected_providers, 0u64, installed_count)
@@ -191,7 +191,7 @@ machine supplies_cover_checked_providers_step(
     expected_providers: @[CheckedProviderEntry],
     expected_index: u64,
     expected_count: u64
-) -> bool
+) -> bool8
     requires installed_index <= installed_count
     requires expected_index <= expected_count
     terminates by installed_count - installed_index {
@@ -237,7 +237,7 @@ public machine supplies_cover_checked_providers(
     installed_count: u64,
     expected_providers: @[CheckedProviderEntry],
     expected_count: u64
-) -> bool {
+) -> bool8 {
     match installed_count > installed_supplies.length || expected_count > expected_providers.length {
         true -> false,
         false -> supplies_cover_checked_providers_step(installed_supplies, 0u64, installed_count, expected_providers, 0u64, expected_count)
@@ -253,7 +253,7 @@ public machine validate_execution_preparation_inputs(
             match check.has_scalar_application && check.has_scalar_admission {
                 true -> EXEC_ERR_SCALAR_APPLICATION,
                 false -> {
-                    let has_scalar_values: bool = check.has_scalar_application || check.has_scalar_admission;
+                    let has_scalar_values: bool8 = check.has_scalar_application || check.has_scalar_admission;
                     match !has_scalar_values && check.module_retains_scalar_conditions {
                         true -> EXEC_ERR_SCALAR_APPLICATION,
                         false ->
@@ -289,7 +289,7 @@ machine verify_readiness_callers(
                 true -> EXEC_ERR_UNPROVED_CONTINUATION,
                 false -> {
                     let frame: ReadinessCallerFrame = callers[caller_index];
-                    let kind_supported: bool = frame.suspended_result_kind == frame.operation_result_kind && (frame.suspended_result_kind == CALLER_RESULT_UNIT
+                    let kind_supported: bool8 = frame.suspended_result_kind == frame.operation_result_kind && (frame.suspended_result_kind == CALLER_RESULT_UNIT
                         || frame.suspended_result_kind == CALLER_RESULT_SCALAR || frame.suspended_result_kind == CALLER_RESULT_STRUCTURAL);
                     match !frame.operation_exists || !kind_supported || !frame.destination_matches {
                         true -> EXEC_ERR_UNPROVED_CONTINUATION,
@@ -301,11 +301,11 @@ machine verify_readiness_callers(
 }
 
 public machine validate_readiness_pause_continuation(
-    site_program_matches: bool,
-    site_machine_matches: bool,
-    site_block_matches: bool,
-    supply_is_host_import: bool,
-    site_operation_matches: bool,
+    site_program_matches: bool8,
+    site_machine_matches: bool8,
+    site_block_matches: bool8,
+    supply_is_host_import: bool8,
+    site_operation_matches: bool8,
     callers: @[ReadinessCallerFrame],
     caller_count: u64
 ) -> u32 {
@@ -320,7 +320,7 @@ machine prior_layout_arguments_contain(
     prior_index: u64,
     current_index: u64,
     target_identity: u64
-) -> bool
+) -> bool8
     requires prior_index <= current_index
     terminates by current_index - prior_index {
     match prior_index == current_index || prior_index >= arguments.length {
@@ -363,8 +363,8 @@ machine scan_issued_layout_arguments(
 }
 
 public machine validate_issued_layout_target_arguments(
-    target_profile_matches: bool,
-    target_layouts_match_facts: bool,
+    target_profile_matches: bool8,
+    target_layouts_match_facts: bool8,
     arguments: @[IssuedLayoutArgumentEntry],
     argument_count: u64
 ) -> u32 {
@@ -379,13 +379,13 @@ public machine validate_issued_layout_target_arguments(
 // or a declared published policy when a closed module is attached; runtime
 // execution strictly requires zero unreviewed publication rows.
 public machine admits_synchronization_rows_check(
-    is_compile_time: bool,
-    has_closed_module: bool,
-    admits_package_policy: bool,
-    admits_build_waits: bool,
-    admits_published_policy: bool,
-    first_unreviewed_none: bool
-) -> bool {
+    is_compile_time: bool8,
+    has_closed_module: bool8,
+    admits_package_policy: bool8,
+    admits_build_waits: bool8,
+    admits_published_policy: bool8,
+    first_unreviewed_none: bool8
+) -> bool8 {
     match !is_compile_time {
         true -> first_unreviewed_none,
         false -> first_unreviewed_none || (has_closed_module && (admits_package_policy || admits_build_waits || admits_published_policy))
@@ -400,30 +400,30 @@ public const FIELD_ERR_SCALAR_FIELD_INVALID: u32 = 1u32;
 public const FIELD_ERR_BOOLEAN_FIELD_INVALID: u32 = 2u32;
 
 public data AdmittedScalarInputsCheck [copy] {
-    has_installation: bool;
-    entry_has_declaration: bool;
-    primary_admits_entry_machine: bool;
-    identity_matches: bool;
-    target_machines_match: bool;
-    provider_selections_match: bool;
-    target_layouts_match: bool;
+    has_installation: bool8;
+    entry_has_declaration: bool8;
+    primary_admits_entry_machine: bool8;
+    identity_matches: bool8;
+    target_machines_match: bool8;
+    provider_selections_match: bool8;
+    target_layouts_match: bool8;
 }
 
 public data ScalarApplicationInputsCheck [copy] {
-    has_installation: bool;
-    custody_identity_matches: bool;
-    target_machines_match: bool;
-    provider_selections_match: bool;
-    target_layouts_match: bool;
-    observation_entry_matches_resolved: bool;
-    application_already_evaluated: bool;
+    has_installation: bool8;
+    custody_identity_matches: bool8;
+    target_machines_match: bool8;
+    provider_selections_match: bool8;
+    target_layouts_match: bool8;
+    observation_entry_matches_resolved: bool8;
+    application_already_evaluated: bool8;
 }
 
 // Mirrors `require_produced`, `TerminalProgram::borrow`, and `TerminalProgram::borrow_admitted`.
 public machine admit_borrow_trust(
-    requires_host_trust: bool,
-    admitted_for_contained: bool,
-    allow_contained_borrow: bool
+    requires_host_trust: bool8,
+    admitted_for_contained: bool8,
+    allow_contained_borrow: bool8
 ) -> u32 {
     transition {
         !requires_host_trust -> EXEC_OK,
@@ -434,24 +434,24 @@ public machine admit_borrow_trust(
 
 // Mirrors `TerminalProgram::imports` and `TerminalProgram::external_completion_requirement`.
 public machine is_program_import_slot(
-    role_is_callable: bool,
-    interpreter_owns_execution: bool,
-    has_provider: bool
-) -> bool {
+    role_is_callable: bool8,
+    interpreter_owns_execution: bool8,
+    has_provider: bool8
+) -> bool8 {
     role_is_callable && !interpreter_owns_execution && !has_provider
 }
 
 public machine is_external_completion_requirement_slot(
-    role_is_callable: bool,
-    completion_is_external: bool
-) -> bool {
+    role_is_callable: bool8,
+    completion_is_external: bool8
+) -> bool8 {
     role_is_callable && completion_is_external
 }
 
 // Mirrors `TerminalProgram::start_execution`: raw resume refuses synchronization failures
 // and external effects that require a bound instance.
 public machine validate_raw_start_execution(
-    has_progress_failure: bool,
+    has_progress_failure: bool8,
     import_count: u64,
     external_completion_count: u64
 ) -> u32 {
@@ -464,15 +464,15 @@ public machine validate_raw_start_execution(
 
 // Mirrors `TerminalProgram::execution_program` shared `Arc` context reuse check.
 public machine execution_context_matches(
-    has_existing_layouts: bool,
-    has_requested_layouts: bool,
-    layouts_equal: bool,
-    has_existing_geometry: bool,
-    has_requested_geometry: bool,
-    geometry_equal: bool
-) -> bool {
-    let layouts_match: bool = (!has_existing_layouts && !has_requested_layouts) || (has_existing_layouts && has_requested_layouts && layouts_equal);
-    let geometry_match: bool = (!has_existing_geometry && !has_requested_geometry) || (has_existing_geometry && has_requested_geometry && geometry_equal);
+    has_existing_layouts: bool8,
+    has_requested_layouts: bool8,
+    layouts_equal: bool8,
+    has_existing_geometry: bool8,
+    has_requested_geometry: bool8,
+    geometry_equal: bool8
+) -> bool8 {
+    let layouts_match: bool8 = (!has_existing_layouts && !has_requested_layouts) || (has_existing_layouts && has_requested_layouts && layouts_equal);
+    let geometry_match: bool8 = (!has_existing_geometry && !has_requested_geometry) || (has_existing_geometry && has_requested_geometry && geometry_equal);
     layouts_match && geometry_match
 }
 
@@ -513,7 +513,7 @@ public machine validate_scalar_application_inputs(
 // Mirrors `prepare_execution` boolean-field error remapping when `structural_inputs.boolean_fields` is non-empty.
 public machine remap_start_execution_field_error(
     field_error_kind: u32,
-    has_boolean_fields: bool
+    has_boolean_fields: bool8
 ) -> u32 {
     match field_error_kind == FIELD_ERR_SCALAR_FIELD_INVALID && has_boolean_fields {
         true -> FIELD_ERR_BOOLEAN_FIELD_INVALID,
@@ -524,18 +524,18 @@ public machine remap_start_execution_field_error(
 public data EntryScalarFieldSpec [copy] {
     argument_index: u64;
     field_id: u64;
-    is_boolean: bool;
+    is_boolean: bool8;
     value: u64;
 }
 
 public data EntryBooleanFieldSpec [copy] {
     argument_index: u64;
     field_id: u64;
-    value: bool;
+    value: bool8;
 }
 
 public data MergeEntryFieldsResult [copy] {
-    ok: bool;
+    ok: bool8;
     written: u64;
 }
 
@@ -629,7 +629,7 @@ public machine classify_scalar_field_argument_error(
         arg_idx: u64,
         fid: u64,
         index: u64
-    ) -> bool
+    ) -> bool8
         requires index <= fields.length
         terminates by fields.length - index {
         transition index < fields.length {

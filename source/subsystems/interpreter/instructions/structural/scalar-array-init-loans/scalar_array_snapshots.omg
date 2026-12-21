@@ -22,17 +22,17 @@ public const PACKED_INPUT_MALFORMED: u64 = 2u64;
 
 public data PackedInputReadCheck [copy] {
     argument_access: u64;
-    require_exact_lane_count: bool;
+    require_exact_lane_count: bool8;
     required_lane_count: u64;
     snapshot_check: DirectSnapshotCheck;
 }
 
 public data PackedOutputPublishCheck [copy] {
-    result_is_unrestricted_plain: bool;
-    has_extra_qualifications: bool;
-    has_existing_structural_value: bool;
-    has_existing_array_binding: bool;
-    has_retired_binding: bool;
+    result_is_unrestricted_plain: bool8;
+    has_extra_qualifications: bool8;
+    has_existing_structural_value: bool8;
+    has_existing_array_binding: bool8;
+    has_retired_binding: bool8;
     element_count: u64;
     expected_leaf_count: u64;
 }
@@ -50,22 +50,22 @@ public data ScalarArrayArgumentCheck [copy] {
 }
 
 public data DirectSnapshotCheck [copy] {
-    has_empty_argument_path: bool;
-    has_direct_array_binding: bool;
+    has_empty_argument_path: bool8;
+    has_direct_array_binding: bool8;
     binding_structural_type: u64;
     expected_structural_type: u64;
     expected_leaf_count: u64;
     expected_scalar_type: u64;
-    place_is_claimed: bool;
-    has_competing_structural_value: bool;
+    place_is_claimed: bool8;
+    has_competing_structural_value: bool8;
 }
 
 public data ResidentInstallCheck [copy] {
-    previous_is_resident: bool;
+    previous_is_resident: bool8;
     previous_resident_identity: u64;
     previous_scalar_type: u64;
     previous_scalar_value: u64;
-    incoming_is_resident: bool;
+    incoming_is_resident: bool8;
     incoming_resident_identity: u64;
     incoming_scalar_type: u64;
     incoming_scalar_value: u64;
@@ -75,7 +75,7 @@ machine u64_slice_contains(
     entries: @[u64],
     target_value: u64,
     entry_index: u64
-) -> bool
+) -> bool8
     requires entry_index <= entries.length
     terminates by entries.length - entry_index {
     match entry_index < entries.length {
@@ -92,7 +92,7 @@ public machine scalar_array_argument_header_admitted(
     argument_check: ScalarArrayArgumentCheck,
     entry_claim_inputs: @[u64],
     content_entry_claim_roots: @[u64]
-) -> bool {
+) -> bool8 {
     argument_check.parameter_access == ACCESS_OWNED && argument_check.argument_access == ACCESS_OWNED && argument_check.parameter_multiplicity == MULTIPLICITY_UNRESTRICTED
         && !u64_slice_contains(entry_claim_inputs, argument_check.parameter_place, 0u64) && !u64_slice_contains(
         content_entry_claim_roots,
@@ -105,7 +105,7 @@ machine all_scalar_types_match(
     element_scalar_types: @[u64],
     expected_scalar_type: u64,
     element_index: u64
-) -> bool
+) -> bool8
     requires element_index <= element_scalar_types.length
     terminates by element_scalar_types.length - element_index {
     match element_index < element_scalar_types.length {
@@ -123,7 +123,7 @@ machine domain_matches_carrier(
     target_domain: u64,
     structural_type: u64,
     declaration_index: u64
-) -> bool
+) -> bool8
     requires declaration_index <= domain_declarations.length
     terminates by domain_declarations.length - declaration_index {
     match declaration_index < domain_declarations.length {
@@ -143,7 +143,7 @@ machine all_qualifications_match_carrier(
     domain_declarations: @[DomainDeclaration],
     structural_type: u64,
     qualification_index: u64
-) -> bool
+) -> bool8
     requires qualification_index <= qualifications.length
     terminates by qualifications.length - qualification_index {
     match qualification_index < qualifications.length {
@@ -163,7 +163,7 @@ public machine validate_scalar_array_contents_qualifications(
     element_scalar_types: @[u64],
     qualifications: @[u64],
     domain_declarations: @[DomainDeclaration]
-) -> bool {
+) -> bool8 {
     element_scalar_types.length == expected_leaf_count && all_scalar_types_match(element_scalar_types, expected_scalar_type, 0u64) && all_qualifications_match_carrier(
         qualifications,
         domain_declarations,
@@ -175,12 +175,12 @@ public machine validate_scalar_array_contents_qualifications(
 public machine classify_scalar_array_snapshot_route(
     snapshot_check: DirectSnapshotCheck,
     binding_element_scalar_types: @[u64],
-    resolved_path_type_matches: bool,
-    empty_array_initialized: bool
+    resolved_path_type_matches: bool8,
+    empty_array_initialized: bool8
 ) -> u64 {
     match snapshot_check.has_empty_argument_path && snapshot_check.has_direct_array_binding {
         true -> {
-            let binding_valid: bool = snapshot_check.binding_structural_type == snapshot_check.expected_structural_type && binding_element_scalar_types.length == snapshot_check.expected_leaf_count
+            let binding_valid: bool8 = snapshot_check.binding_structural_type == snapshot_check.expected_structural_type && binding_element_scalar_types.length == snapshot_check.expected_leaf_count
                 && all_scalar_types_match(binding_element_scalar_types, snapshot_check.expected_scalar_type, 0u64) && !snapshot_check.place_is_claimed
                 && !snapshot_check.has_competing_structural_value;
             match binding_valid {
@@ -206,18 +206,18 @@ public machine classify_scalar_array_snapshot_route(
 
 public machine resident_install_admitted(
     install_check: ResidentInstallCheck
-) -> bool {
-    let resident_identity_compatible: bool = !install_check.previous_is_resident || install_check.previous_resident_identity == install_check.incoming_resident_identity;
+) -> bool8 {
+    let resident_identity_compatible: bool8 = !install_check.previous_is_resident || install_check.previous_resident_identity == install_check.incoming_resident_identity;
     install_check.incoming_is_resident && install_check.previous_scalar_type == install_check.incoming_scalar_type && install_check.previous_scalar_value == install_check.incoming_scalar_value
         && resident_identity_compatible
 }
 
 public machine empty_scalar_array_leaf_admitted(
-    has_selected_path: bool,
-    selected_path_matches_current: bool,
-    is_scalar_array: bool,
+    has_selected_path: bool8,
+    selected_path_matches_current: bool8,
+    is_scalar_array: bool8,
     leaf_count: u64
-) -> bool {
+) -> bool8 {
     (!has_selected_path || selected_path_matches_current) && is_scalar_array && leaf_count == 0u64
 }
 
@@ -241,7 +241,7 @@ machine validate_leaf_coordinate_dimensions(
     dimensions: @[u64],
     dimension_index: u64,
     current_stride: u64
-) -> bool
+) -> bool8
     requires dimension_index <= dimensions.length
     terminates by dimensions.length - dimension_index {
     match dimension_index < dimensions.length {
@@ -272,7 +272,7 @@ machine decompose_leaf_coordinates_step(
     dimension_index: u64,
     remaining_leaf_offset: u64,
     current_stride: u64
-) -> bool
+) -> bool8
     requires dimension_index <= dimensions.length
     terminates by dimensions.length - dimension_index {
     match dimension_index < dimensions.length {
@@ -306,7 +306,7 @@ public machine decompose_scalar_array_leaf_coordinates(
     total_leaf_count: u64,
     leaf_index: u64,
     output_coordinates: @mutable [u64]
-) -> bool {
+) -> bool8 {
     match dimensions.length == output_coordinates.length && leaf_index < total_leaf_count && total_leaf_count > 0u64 && validate_leaf_coordinate_dimensions(
             dimensions,
             0u64,
@@ -320,10 +320,10 @@ public machine decompose_scalar_array_leaf_coordinates(
 public machine classify_packed_input_read_route(
     read_check: PackedInputReadCheck,
     binding_element_scalar_types: @[u64],
-    resolved_path_type_matches: bool,
-    empty_array_initialized: bool
+    resolved_path_type_matches: bool8,
+    empty_array_initialized: bool8
 ) -> u64 {
-    let lane_count_valid: bool = match read_check.require_exact_lane_count {
+    let lane_count_valid: bool8 = match read_check.require_exact_lane_count {
         true -> read_check.snapshot_check.expected_leaf_count == read_check.required_lane_count,
         false -> read_check.snapshot_check.expected_leaf_count <= read_check.required_lane_count
     };
@@ -350,7 +350,7 @@ public machine classify_packed_input_read_route(
 
 public machine publish_packed_output_admitted(
     publish_check: PackedOutputPublishCheck
-) -> bool {
+) -> bool8 {
     publish_check.result_is_unrestricted_plain && !publish_check.has_extra_qualifications && !publish_check.has_existing_structural_value && !publish_check.has_existing_array_binding
         && !publish_check.has_retired_binding && publish_check.element_count == publish_check.expected_leaf_count
 }

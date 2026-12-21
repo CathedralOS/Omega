@@ -42,13 +42,13 @@ public data DomainEstablishmentRouteRow [copy] {
 
 public data DomainAccessCallerEntry [copy] {
     route: DomainEstablishmentRouteRow;
-    has_application: bool;
+    has_application: bool8;
     application: |ren|::TextSpan;
 }
 
 public data DomainAccessCallerRuleRow [copy] {
     region_kind: u8;
-    has_case_name: bool;
+    has_case_name: bool8;
     case_name: |ren|::TextSpan;
     field_name: |ren|::TextSpan;
     caller_offset: u64;
@@ -56,16 +56,16 @@ public data DomainAccessCallerRuleRow [copy] {
 }
 
 public data DomainObservationRow [copy] {
-    has_case_name: bool;
+    has_case_name: bool8;
     case_name: |ren|::TextSpan;
     field_name: |ren|::TextSpan;
     demand_kind: u8;
-    stable_read: bool;
-    stable_take: bool;
-    stable_write: bool;
-    stable_swap: bool;
+    stable_read: bool8;
+    stable_take: bool8;
+    stable_write: bool8;
+    stable_swap: bool8;
     external_read: u8;
-    external_write: bool;
+    external_write: bool8;
     exposure: u8;
 }
 
@@ -83,27 +83,27 @@ public data DomainRequirementAtomRow [copy] {
     declaration: |par|::NominalIdentityRef;
     arg_offset: u64;
     arg_count: u64;
-    has_issuance: bool;
+    has_issuance: bool8;
     issuance_offset: u64;
     issuance_count: u64;
-    has_access_plan: bool;
+    has_access_plan: bool8;
     access_plan_index: u64;
 }
 
 public data DomainUseSiteIdentityRow [copy] {
     position: u8;
     owner: |par|::NominalIdentityRef;
-    at_boundary_or_service: bool;
+    at_boundary_or_service: bool8;
 }
 
 public data DomainShapeRow [copy] {
     identity: |par|::NominalIdentityRef;
-    is_restricted: bool;
-    was_restricted: bool;
-    has_direct_issuance: bool;
+    is_restricted: bool8;
+    was_restricted: bool8;
+    has_direct_issuance: bool8;
     direct_issuance_offset: u64;
     direct_issuance_count: u64;
-    has_access_plan: bool;
+    has_access_plan: bool8;
     access_plan_index: u64;
     atom_offset: u64;
     atom_count: u64;
@@ -136,8 +136,8 @@ public data UnresolvedInstallationRow [copy] {
 public data ServiceMethodRow [copy] {
     name: |ren|::TextSpan;
     requirement: |par|::NominalIdentityRef;
-    may_suspend: bool;
-    may_block: bool;
+    may_suspend: bool8;
+    may_block: bool8;
     reach_offset: u64;
     reach_count: u64;
     invocation_offset: u64;
@@ -151,24 +151,24 @@ public data PolicyCallableRow [copy] {
     identity: |par|::NominalIdentityRef;
     role_debug: |ren|::TextSpan;
     supply_debug: |ren|::TextSpan;
-    has_declared_reach: bool;
+    has_declared_reach: bool8;
     declared_reach_offset: u64;
     declared_reach_count: u64;
-    has_checked_reach: bool;
+    has_checked_reach: bool8;
     checked_reach_offset: u64;
     checked_reach_count: u64;
-    has_concrete_reach: bool;
+    has_concrete_reach: bool8;
     concrete_reach_offset: u64;
     concrete_reach_count: u64;
-    has_declared_invocations: bool;
+    has_declared_invocations: bool8;
     declared_invocations_offset: u64;
     declared_invocations_count: u64;
     checked_invocations_offset: u64;
     checked_invocations_count: u64;
     declared_may_suspend: u8;
     declared_may_block: u8;
-    checked_may_suspend: bool;
-    checked_may_block: bool;
+    checked_may_suspend: bool8;
+    checked_may_block: bool8;
     checked_termination_debug: |ren|::TextSpan;
     checked_crash_inferred_debug: |ren|::TextSpan;
     declared_termination_debug: |ren|::TextSpan;
@@ -190,10 +190,10 @@ public data PolicyCallableRow [copy] {
 
 public data ProviderPlanBindingRow [copy] {
     requirement: |par|::NominalIdentityRef;
-    has_realization: bool;
+    has_realization: bool8;
     realization: |par|::NominalIdentityRef;
     binding_debug: |ren|::TextSpan;
-    has_installation_reach: bool;
+    has_installation_reach: bool8;
     upper_bound_offset: u64;
     upper_bound_count: u64;
     resolved_offset: u64;
@@ -204,9 +204,9 @@ public data ProviderPlanRow [copy] {
     plan_name: |ren|::TextSpan;
     schema_declaration: |par|::NominalIdentityRef;
     grants_debug: |ren|::TextSpan;
-    has_provider_decl: bool;
+    has_provider_decl: bool8;
     provider_decl: |par|::NominalIdentityRef;
-    has_provider_application: bool;
+    has_provider_application: bool8;
     provider_application: |ren|::TextSpan;
     provider_type_text: |ren|::TextSpan;
     binding_offset: u64;
@@ -308,7 +308,7 @@ machine push_quoted_span(
 machine push_bool(
     out: @mutable |prep|::BoundedOutput,
     buf: @mutable [u8],
-    value: bool
+    value: bool8
 )
     reaches none {
     match value {
@@ -494,7 +494,7 @@ public machine render_domain_issuance(
     out: @mutable |prep|::BoundedOutput,
     buf: @mutable [u8],
     indent: @[u8],
-    has_routes: bool,
+    has_routes: bool8,
     routes: @[DomainEstablishmentRouteRow],
     display_entries: @[|prep|::PackageDisplayEntry],
     pool: @[u8]
@@ -521,7 +521,7 @@ machine render_domain_issuance_inner(
     out: @mutable |prep|::BoundedOutput,
     buf: @mutable [u8],
     indent: @[u8],
-    has_routes: bool,
+    has_routes: bool8,
     routes: @[DomainEstablishmentRouteRow],
     display_entries: @[|prep|::PackageDisplayEntry],
     pool: @[u8]
@@ -1021,7 +1021,7 @@ machine render_domain_inner(
                     ),
                 false -> fail_section(out, |prep|::REPORT_ERR_BYTE_LIMIT)
             };
-            let has_boundary_or_service: bool = match domain.use_offset <= all_uses.length && domain.use_count <= all_uses.length - domain.use_offset {
+            let has_boundary_or_service: bool8 = match domain.use_offset <= all_uses.length && domain.use_count <= all_uses.length - domain.use_offset {
                 true -> emit_uses(out, buf, @all_uses[domain.use_offset..domain.use_offset + domain.use_count], display_entries, pool, 0u64, false),
                 false -> {
                     fail_section(out, |prep|::REPORT_ERR_BYTE_LIMIT);
@@ -1152,8 +1152,8 @@ machine render_domain_inner(
         entries: @[|prep|::PackageDisplayEntry],
         inner_pool: @[u8],
         use_index: u64,
-        saw_boundary: bool
-    ) -> bool
+        saw_boundary: bool8
+    ) -> bool8
         requires use_index <= uses.length
         reaches none
         terminates by uses.length - use_index {
@@ -1201,7 +1201,7 @@ public machine render_service_reach_line(
     out: @mutable |prep|::BoundedOutput,
     buf: @mutable [u8],
     label: @[u8],
-    present: bool,
+    present: bool8,
     services: @[|par|::ServiceIdentityRef],
     absent: @[u8],
     display_entries: @[|prep|::PackageDisplayEntry],
@@ -1229,7 +1229,7 @@ machine render_service_reach_line_inner(
     out: @mutable |prep|::BoundedOutput,
     buf: @mutable [u8],
     label: @[u8],
-    present: bool,
+    present: bool8,
     services: @[|par|::ServiceIdentityRef],
     absent: @[u8],
     display_entries: @[|prep|::PackageDisplayEntry],
@@ -1290,7 +1290,7 @@ public machine render_service_invocations_line(
     out: @mutable |prep|::BoundedOutput,
     buf: @mutable [u8],
     label: @[u8],
-    present: bool,
+    present: bool8,
     invocations: @[SynchronousInvocationRef],
     absent: @[u8],
     display_entries: @[|prep|::PackageDisplayEntry],
@@ -1318,7 +1318,7 @@ machine render_service_invocations_line_inner(
     out: @mutable |prep|::BoundedOutput,
     buf: @mutable [u8],
     label: @[u8],
-    present: bool,
+    present: bool8,
     invocations: @[SynchronousInvocationRef],
     absent: @[u8],
     display_entries: @[|prep|::PackageDisplayEntry],

@@ -39,7 +39,7 @@ public machine unknown_option(
 }
 
 public machine help(
-    error: bool
+    error: bool8
 )
     reaches |process|::StandardOutput + |process|::StandardError {
     let text: @[u8] = "usage: omega --check [--floor-only] [--verify] [<root.omg>]\n       omega build [--offline] [--timings] [--timings-tsv] [--stats] [--no-opt] [--dump-psi] [--dump-checked] [--dump-psi-opt] [--dump-published] [--report-file <path>] [--bootstrap-assumptions <review-record>] [--interrupt-delivery-assumptions <review-record>] [--build-dir <dir>] [--build-input <path>]... [--optional-build-input <path>]... [--target <name>]... [--disable-optimization <ExactName>]... [--validator <ExactName>]... [--every-validator] <root.omg>\n       omega build --list-profiles <root.omg>\n       omega build [--profile <name>] [--build-directories-readonly <host::/guest>]... [--build-directories-readwrite <host::/guest>]... [--allow Network] [--network-peer <ip:port> [--network-max-datagram <bytes>]] [--allow ProgramLaunch] [--program <logical-path> <executable> [--program-read <path>]... [--program-write <path>]... [--program-timeout <ms>]]... [--tests | --compare-tests] [--psi-work-budget <positive-u64>] [--group <ExactGroup>]... [--tag <ExactTag>]... [--exclude-tag <ExactTag>]... <root.omg> [(--build-args | --) <build-arg>...]\n       omega --emit-psi <program.psi> [--max-psi-output-bytes <bytes>] [--target <name>]... <root.omg>\n       omega --trusted-artifact <manifest-id> [--max-psi-input-bytes <bytes>] [--target <name>] [--build-dir <dir>] <program.psi>\n       omega run [--profile <name>] [--tests [--group <ExactGroup>]... [--tag <ExactTag>]... [--exclude-tag <ExactTag>]...] [--build-directories-readonly <host::/guest>]... [--build-directories-readwrite <host::/guest>]... [--run-directories-readonly <host::/guest>]... [--run-directories-readwrite <host::/guest>]... [--run-allow ProgramLaunch] [--run-program <logical-path> <executable> [--run-program-read <path>]... [--run-program-write <path>]... [--run-program-timeout <ms>] [--run-program-artifact-store <dir>]]... [--psi-work-budget <positive-u64>] [--keep] [--build-input <path>]... [--optional-build-input <path>]... [--target <name>] [--inputs <dir> | --input <file>...] [--outputs <dir>] [--trusted-artifact <manifest-id>] [--max-psi-input-bytes <bytes>] <root.omg|program.psi> [--build-args <build-arg>...] [-- <guest-arg>...]\n       omega psi inspect --machine <qualified> [--target <name>] [--output <file>] <root.omg>\n       omega psi inspect --artifact <file> [--max-psi-input-bytes <bytes>] [--emit-observation-profile <new-file> | --verify-observation-profile <file>]\n       omega source parse [--] <file>\n       omega source format [--check] (--stdin | [--] <path>...)\n       omega source analyze (<root.omg> | --artifact <file>) [--target <name>] [--summary | --details | --finding <number>] [--timings] [--wire <new-file>] ...\n       omega source complexity [--compare <baseline.omg> [--measurements <file.tsv> [--baseline-binary <file> --candidate-binary <file>]]] [--helper <qualified>] [--machine <qualified>] [--target <name>] [--budget <units>] [--analysis-limit <steps>] <root.omg>\n       omega source rewrite <ExactRule>... [--target <name>] [--check] <root.omg>\n       omega packages audit --kind <local|git> <locator> [--rev <rev>]\n       omega packages audit [--project <dir>] [--target <name>]... [--details] [--offline] [--build-input <path>]... [--optional-build-input <path>]...\n       omega packages install <source> [--rev <revision>] [--package <declared-name>] [--as <alias>] [--target <name>]... [--project <dir>] [--offline] [--build-input <path>]... [--optional-build-input <path>]...\n       omega packages update [package-or-alias...] [--to <revision>] [--target <name>]... [--project <dir>] [--offline] [--build-input <path>]... [--optional-build-input <path>]...\n       omega packages <install|update> --resume [--project <dir>] [--offline]\n       omega packages <install|update> --discard-review [--project <dir>] [--offline]\n       omega --version\n--tests runs registered test groups. --compare-tests also compares interpreted tests with their compiled executables.\n--group, --tag, and --exclude-tag select exact names and may be repeated in test mode.\nomega build <root.omg> evaluates the staged Build with the invocation's grants.\nNative source compilation requires omega build <root.omg>.\n--floor-only requires --check. It restricts automatic proof discharge to the required automatic floor.\n--verify requires --check. Source checking re-verifies the captured package sources under their locked pins.\n--offline disables package source network acquisition for this invocation.\nrun and psi inspect do not support --offline.\nFor omega run, --target selects the target environment for interpretation.\n--psi-work-budget sets the work limit for interpreted execution. In test mode the limit applies to each Psi test.\nFor saved Psi, OMEGA_HOST_PACKAGE_LOCK selects an absolute path to the host's reviewed omega.lock. Set OMEGA_HOST_PACKAGE_LOCK_BLAKE3 to its approved BLAKE3 digest.\n--build-input and --optional-build-input select the exact root source inventory shared by Build and Product, relative to the source root.\nDirectories include their subtrees; required source files must be included explicitly.\n--bootstrap-assumptions and --interrupt-delivery-assumptions supply distinct exact-entry platform assumptions; neither proves physical truth.\n--report-file writes the produced compile report as a plain-text observation file at the named path.\n--validator runs one named stage-output check inside this compilation; repeat it for more. --every-validator runs every applicable registered validator and reports the rest as inapplicable. Default compilation runs none.\n--verbose lists every diagnostic in full. By default, long messages are shortened and each cause prints once with the number of other errors that share it.";
@@ -47,7 +47,7 @@ public machine help(
 }
 
 public machine source(
-    error: bool
+    error: bool8
 )
     reaches |process|::StandardOutput + |process|::StandardError {
     let text: @[u8] = "usage: omega source parse [--] <file>\n       omega source format [--check] (--stdin | [--] <path>...)\n       omega source analyze (<root.omg> | --artifact <file>) [--target <name>] [--summary | --details | --finding <number>] [--timings] [--wire <new-file>] ...\n       omega source complexity [--compare <baseline.omg> [--measurements <file.tsv> [--baseline-binary <file> --candidate-binary <file>]]] [--helper <qualified>] [--machine <qualified>] [--target <name>] [--budget <units>] [--analysis-limit <steps>] <root.omg>\n       omega source rewrite <ExactRule>... [--target <name>] [--check] <root.omg>";
@@ -55,7 +55,7 @@ public machine source(
 }
 
 public machine parse(
-    error: bool
+    error: bool8
 )
     reaches |process|::StandardOutput + |process|::StandardError {
     let text: @[u8] = "usage: omega source parse [--] <file>";
@@ -63,7 +63,7 @@ public machine parse(
 }
 
 public machine format(
-    error: bool
+    error: bool8
 )
     reaches |process|::StandardOutput + |process|::StandardError {
     let text: @[u8] = "usage: omega source format [--check] (--stdin | [--] <path>...)";
@@ -119,7 +119,7 @@ public machine analyze_error(
 }
 
 public machine analyze(
-    error: bool
+    error: bool8
 )
     reaches |process|::StandardOutput + |process|::StandardError {
     let text: @[u8] = "usage: omega source analyze (<root.omg> | --artifact <file>) [options]\n  --target <name>                 Select the target layout (default host)\n  --padding --sparse-access --allocations\n                                  Combine rules or use --all (default)\n  --min-padding <bytes>           Minimum saving per record (16)\n  --min-padding-percent <0-100>   Minimum saving as a percentage (20)\n  --min-element-size <bytes>      Minimum element size (64)\n  --max-access-percent <0-100>    Maximum direct field storage (25)\n  --min-allocation <bytes>        Positive values exclude unknown sizes (0)\n  --summary | --details | --finding <number>\n                                  Counts only, all evidence, or one finding\n  --wire <new-file>               Save the complete binary report\n  --timings                       Show stage progress, time and rule scratch on stderr\n  --max-psi-input-bytes <bytes>   Limit --artifact input";
@@ -161,7 +161,7 @@ machine value_error(
 }
 
 public machine complexity(
-    error: bool
+    error: bool8
 )
     reaches |process|::StandardOutput + |process|::StandardError {
     let text: @[u8] = "usage: omega source complexity [--compare <baseline.omg> [--measurements <file.tsv> [--baseline-binary <file> --candidate-binary <file>]]] [--helper <qualified>] [--machine <qualified>] [--target <name>] [--budget <units>] [--analysis-limit <steps>] <root.omg>";
@@ -185,14 +185,14 @@ public machine rewrite_rule_error(
 }
 
 public machine rewrite(
-    error: bool
+    error: bool8
 )
     reaches |process|::StandardOutput + |process|::StandardError {
     write_usage("usage: omega source rewrite <ExactRule>... [--target <name>] [--check] <root.omg>\n\nRegistered rules:", error);
     write_rules(error, 0)
 
     machine write_rules(
-        error: bool,
+        error: bool8,
         index: u64
     )
         reaches |process|::StandardOutput + |process|::StandardError
@@ -213,7 +213,7 @@ public machine rewrite(
 
     machine write_part(
         text: @[u8],
-        error: bool
+        error: bool8
     )
         reaches |process|::StandardOutput + |process|::StandardError {
         match error {
@@ -224,7 +224,7 @@ public machine rewrite(
 }
 
 public machine psi_inspect(
-    error: bool
+    error: bool8
 )
     reaches |process|::StandardOutput + |process|::StandardError {
     let text: @[u8] = "usage: omega psi inspect --machine <qualified> [--target <name>] [--output <file>] <root.omg>\n       omega psi inspect --artifact <file> [--max-psi-input-bytes <bytes>] [--emit-observation-profile <new-file> | --verify-observation-profile <file>]";
@@ -232,7 +232,7 @@ public machine psi_inspect(
 }
 
 public machine run(
-    error: bool
+    error: bool8
 )
     reaches |process|::StandardOutput + |process|::StandardError {
     let text: @[u8] = "usage: omega run [--profile <name>] [--tests [--group <ExactGroup>]... [--tag <ExactTag>]... [--exclude-tag <ExactTag>]...] [--build-directories-readonly <host::/guest>]... [--build-directories-readwrite <host::/guest>]... [--run-directories-readonly <host::/guest>]... [--run-directories-readwrite <host::/guest>]... [--run-allow ProgramLaunch] [--run-program <logical-path> <executable> [--run-program-read <path>]... [--run-program-write <path>]... [--run-program-timeout <ms>] [--run-program-artifact-store <dir>]]... [--psi-work-budget <positive-u64>] [--keep] [--build-input <path>]... [--optional-build-input <path>]... [--target <name>] [--inputs <dir> | --input <file>...] [--outputs <dir>] [--trusted-artifact <manifest-id>] [--max-psi-input-bytes <bytes>] <root.omg|program.psi> [--build-args <build-arg>...] [-- <guest-arg>...]\n--psi-work-budget sets the work limit for interpreted execution. In test mode the limit applies to each Psi test.\nFor saved Psi, OMEGA_HOST_PACKAGE_LOCK selects an absolute path to the host's reviewed omega.lock. Set OMEGA_HOST_PACKAGE_LOCK_BLAKE3 to its approved BLAKE3 digest.\nomega run lowers Omega source to Psi and interprets it, or interprets a saved Psi program. Both forms mount the working directory read/write at / unless --run-directories-* mappings replace it, with no host filesystem fallback or native provider. Without --trusted-artifact, saved Psi also runs under contained resource, output and wait limits.\n--run-allow ProgramLaunch and --run-program* grant program launch exclusively to the runtime Product, never to build.omg.\nOn source runs, --build-args forwards arguments to the root Build up to `--`. Arguments after `--` are passed to the guest program's command line.\nFor a single run, --outputs <new-dir> writes raw stdout, stderr and termination.tsv. The command succeeds when it records a completed execution, including a guest crash or nonzero exit.\n--target selects the target environment for interpretation.";
@@ -240,7 +240,7 @@ public machine run(
 }
 
 public machine packages_usage(
-    error: bool
+    error: bool8
 )
     reaches |process|::StandardOutput + |process|::StandardError {
     let text: @[u8] = "usage: omega packages help <add|update>\n       omega packages install <source> [--rev <revision>] [--package <declared-name>] [--as <alias>] ...\n       omega packages update [package-or-alias...] [--to <revision>] ...\n       omega packages audit --kind <local|git> <locator> [--rev <rev>]\n       omega packages audit [--project <dir>] [--target <name>]... [--details] ...\n       omega packages <install|update> --resume [--project <dir>] [--offline]\n       omega packages <install|update> --discard-review [--project <dir>] [--offline]\nRun `omega packages <install|update|audit> --help` for that command's options.";
@@ -248,7 +248,7 @@ public machine packages_usage(
 }
 
 public machine packages_guide(
-    error: bool
+    error: bool8
 )
     reaches |process|::StandardOutput + |process|::StandardError {
     let text: @[u8] = "Declare each direct dependency in the Build that consumes it.\nRun `omega packages help add` to add a dependency in source.\nRun `omega packages help update` to check a candidate and edit its revision.\nRun `omega packages --help` for audit and lock-based commands.";
@@ -256,7 +256,7 @@ public machine packages_guide(
 }
 
 public machine packages_help_usage(
-    error: bool
+    error: bool8
 )
     reaches |process|::StandardOutput + |process|::StandardError {
     let text: @[u8] = "usage: omega packages help <add|update>";
@@ -264,7 +264,7 @@ public machine packages_help_usage(
 }
 
 public machine packages_help_add(
-    error: bool
+    error: bool8
 )
     reaches |process|::StandardOutput + |process|::StandardError {
     let text: @[u8] = "Choose the Build that supplies the dependency to its immediate product.\nFor a helper used by a successor Build, register it in the plan returning InterpretedBuild. For application code, register it in the plan returning Application.\n\nuse {omega}/build/dependencies/providers/git.omg as git;\n\nmachine build(plan: @mutable BuildPlan) {\n    plan.product = BuildProduct::Package { name: \"board\" };\n    let layout: DependencyDescription = |git|::dependency(\n        \"layout\", \"https://example.org/layout.git\", \"refs/heads/stable\",\n        \"8e76d2a18f2ecb674b75670ab380aa1cf32f9d44\");\n    _ = Build::dependency(plan, layout);\n}\n\nReplace the example repository and commit with the verified upstream revision. Import the library in that product with `use {layout}/api.omg;`. This example uses a service-free library.";
@@ -272,7 +272,7 @@ public machine packages_help_add(
 }
 
 public machine packages_help_update(
-    error: bool
+    error: bool8
 )
     reaches |process|::StandardOutput + |process|::StandardError {
     let text: @[u8] = "Find the executed Git declaration in the consuming Build. Resolve its tracking reference with Git and verify the candidate commit. Replace the revision argument in that call, keeping the alias and reach ceiling intact.\nIf several calls or branches match, show their filenames, locations and proposed edits so the author can choose the occurrence.\nRun `omega build build.omg` on the candidate. Use `omega packages audit` to inspect the selected project and target. A historical comparison requires the old inputs or a comparable recorded result.";
@@ -280,7 +280,7 @@ public machine packages_help_update(
 }
 
 public machine packages_install(
-    error: bool
+    error: bool8
 )
     reaches |process|::StandardOutput + |process|::StandardError {
     let text: @[u8] = "usage: omega packages install <source> [--rev <revision>] [--package <declared-name>] [--as <alias>] [--target <name>]... [--project <dir>] [--offline] [--build-input <path>]... [--optional-build-input <path>]... [--dangerously-accept-all]\n       omega packages install --resume [--project <dir>] [--offline]\n       omega packages install --discard-review [--project <dir>] [--offline]\n       omega packages install --help\n--allow Network raises the root Build ceiling. --network-peer <ip:port> supplies a fixed UDP destination. --network-max-datagram <bytes> limits each send.\n--allow ProgramLaunch --program <logical-path> <executable> binds a program for this invocation, including --resume. Its optional --program-read, --program-write and --program-timeout limits follow the binding.\n--offline disables package source network acquisition for this invocation.\n--package selects a Git workspace member by its declared name.\n--discard-review abandons pending review; it does not discard publication recovery.\n--dangerously-accept-all accepts every pending review decision unread and publishes; omega.lock records each acceptance as if edited by hand.";
@@ -288,7 +288,7 @@ public machine packages_install(
 }
 
 public machine packages_update(
-    error: bool
+    error: bool8
 )
     reaches |process|::StandardOutput + |process|::StandardError {
     let text: @[u8] = "usage: omega packages update [package-or-alias...] [--to <revision>] [--target <name>]... [--project <dir>] [--offline] [--build-input <path>]... [--optional-build-input <path>]... [--dangerously-accept-all]\n       omega packages update --resume [--project <dir>] [--offline]\n       omega packages update --discard-review [--project <dir>] [--offline]\n       omega packages update --help\n--allow Network raises the root Build ceiling. --network-peer <ip:port> supplies a fixed UDP destination. --network-max-datagram <bytes> limits each send.\n--allow ProgramLaunch --program <logical-path> <executable> binds a program for this invocation, including --resume. Its optional --program-read, --program-write and --program-timeout limits follow the binding.\n--offline disables package source network acquisition for this invocation.\n--discard-review abandons pending review; it does not discard publication recovery.\n--dangerously-accept-all accepts every pending review decision unread and publishes; omega.lock records each acceptance as if edited by hand.";
@@ -296,7 +296,7 @@ public machine packages_update(
 }
 
 public machine packages_audit(
-    error: bool
+    error: bool8
 )
     reaches |process|::StandardOutput + |process|::StandardError {
     let text: @[u8] = "usage: omega packages audit --kind <local|git> <locator> [--rev <rev>]\n       omega packages audit [--project <dir>] [--target <name>]... [--details] [--offline] [--build-input <path>]... [--optional-build-input <path>]...\nChecks current project source with accepted dependency pins; no lock means fresh unaccepted inspection.\n--allow Network raises the root Build ceiling. --network-peer <ip:port> supplies a fixed UDP destination. --network-max-datagram <bytes> limits each send.\nProject audits can bind a reviewed executable with --allow ProgramLaunch --program <logical-path> <executable>.\n--offline disables package source network acquisition for this invocation.\n--details includes full normalized policy after the readable summary.\nExit 0: checked; 1: unavailable; 3: policy requires review; 64: invalid arguments.\nInspection never accepts changes or resumes a pending publication.";
@@ -305,7 +305,7 @@ public machine packages_audit(
 
 machine write_usage(
     text: @[u8],
-    error: bool
+    error: bool8
 )
     reaches |process|::StandardOutput + |process|::StandardError {
     match error {

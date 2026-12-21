@@ -132,7 +132,7 @@ public data LocationValue [copy] {
     value_offset: u32;
     byte_size: u32;
     alignment: u16;
-    has_copy_offset: bool;
+    has_copy_offset: bool8;
     copy_offset: u32;
 }
 
@@ -282,7 +282,7 @@ machine decode_canonical_mask_slice_loop(
     pos: @mutable u64,
     remaining: u64,
     limit_tag: u8,
-    has_prev: bool,
+    has_prev: bool8,
     prev: u8,
     mask: u16,
     count: u64

@@ -185,7 +185,7 @@ machine collect(
 machine room(
     out: @|layouts|::Layouts,
     plan: |plans|::Plan
-) -> bool {
+) -> bool8 {
     out.target_count < out.targets.length && out.field_count <= out.schema_fields.length && out.field_count <= out.storage.length && plan.field_count <= out.schema_fields.length - out.field_count
         && plan.field_count <= out.storage.length - out.field_count && out.retired_count <= out.retired.length && plan.retired_count <= out.retired.length - out.retired_count
 }
@@ -238,7 +238,7 @@ machine copy_retired(
     plan: |plans|::Plan,
     out: @mutable |layouts|::Layouts,
     index: u64
-) -> bool
+) -> bool8
     requires index <= plan.retired_count
     terminates by plan.retired_count - index {
     let source: u64 = plan.first_retired +| index;
@@ -359,7 +359,7 @@ machine fragments(
     placements: @[|plans|::Placement],
     output: @mutable [|wire|::BitFragmentRec],
     index: u64
-) -> bool
+) -> bool8
     requires index <= placements.length
     terminates by placements.length - index {
     transition {
@@ -391,7 +391,7 @@ machine insert(
     names: @[u8],
     row: |writer|::RecordRealization,
     index: u64
-) -> bool
+) -> bool8
     terminates by index {
     transition {
         index >= rows.length -> false,

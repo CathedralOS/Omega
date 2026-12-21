@@ -17,7 +17,7 @@ public data CoordPathSeg [copy] {
 }
 
 public data NativeBorrowResultSpec [copy] {
-    has_structural_result: bool;
+    has_structural_result: bool8;
     place_id: u64;
     multiplicity: u8;
     qual_count: u64;
@@ -28,14 +28,14 @@ public data NativeBorrowResultSpec [copy] {
 }
 
 public data NativeBorrowCheck [copy] {
-    ok: bool;
+    ok: bool8;
     place_id: u64;
 }
 
 machine segments_match(
     left: CoordPathSeg,
     right: CoordPathSeg
-) -> bool {
+) -> bool8 {
     transition (left.kind != right.kind) {
         true -> false,
         false -> {
@@ -56,7 +56,7 @@ machine coords_path_loop(
     left: @[CoordPathSeg],
     right: @[CoordPathSeg],
     idx: u64
-) -> bool
+) -> bool8
     requires left.length == right.length
     requires idx <= left.length
     terminates by left.length - idx {
@@ -78,7 +78,7 @@ public machine same_descriptor_coordinate(
     right_place: u64,
     right_access: u8,
     right_path: @[CoordPathSeg]
-) -> bool {
+) -> bool8 {
     transition (left_place != right_place || left_access != right_access || left_path.length != right_path.length) {
         true -> false,
         false -> coords_path_loop(left_path, right_path, 0u64)

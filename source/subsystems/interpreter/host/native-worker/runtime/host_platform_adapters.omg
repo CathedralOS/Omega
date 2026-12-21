@@ -54,7 +54,7 @@ public machine validate_windows_clock_selector(
 }
 
 data CheckedU64 [copy] {
-    ok: bool;
+    ok: bool8;
     value: u64;
 }
 
@@ -73,7 +73,7 @@ machine checked_mul_u64(
         transition {
             multiplier == 0u64 -> CheckedU64 { ok: true, value: accumulator },
             _ -> {
-                let odd_bit: bool = (multiplier & 1u64) == 1u64;
+                let odd_bit: bool8 = (multiplier & 1u64) == 1u64;
                 match odd_bit && addend > 18446744073709551615u64 - accumulator {
                     true -> CheckedU64 { ok: false, value: 0u64 },
                     false -> {
@@ -144,9 +144,9 @@ public data ProcessIdentityResult [copy] {
 }
 
 public machine translate_linux_process_status(
-    is_linux_host: bool,
+    is_linux_host: bool8,
     raw_status: i64,
-    has_errno: bool,
+    has_errno: bool8,
     raw_errno: i32
 ) -> ProcessIdentityResult {
     match !is_linux_host {
@@ -187,7 +187,7 @@ public data StretchDibitsValidationResult [copy] {
 machine contains_nul_byte_loop(
     bytes: @[u8],
     byte_index: u64
-) -> bool
+) -> bool8
     requires byte_index <= bytes.length
     terminates by bytes.length - byte_index {
     transition {
@@ -430,17 +430,17 @@ public machine validate_winsock_optval_length(
 // --- Windows Logical Processor Information (`host_process.rs`) ---
 
 public data WindowsLogicalProcInfoResult [copy] {
-    ok: bool;
+    ok: bool8;
     truncated_length: u64;
 }
 
 public machine validate_windows_logical_processor_info_return(
-    is_windows_host: bool,
+    is_windows_host: bool8,
     requested_capacity: u64,
     api_ok: i32,
     returned_length: u32
 ) -> WindowsLogicalProcInfoResult {
-    let valid: bool = is_windows_host && requested_capacity <= 4294967295u64 && api_ok != 0i32 && (returned_length as u64) <= requested_capacity;
+    let valid: bool8 = is_windows_host && requested_capacity <= 4294967295u64 && api_ok != 0i32 && (returned_length as u64) <= requested_capacity;
     match valid {
         true -> WindowsLogicalProcInfoResult { ok: true, truncated_length: returned_length as u64 },
         false -> WindowsLogicalProcInfoResult { ok: false, truncated_length: 0u64 }
@@ -470,7 +470,7 @@ public const MACOS_FRAMEWORK_CORE_FOUNDATION: u8 = 3u8;
 public data CfDataValidationResult [copy] {
     status: u8;
     cf_index: i64;
-    pass_null_data_ptr: bool;
+    pass_null_data_ptr: bool8;
 }
 
 public data CgKeyStateValidationResult [copy] {
@@ -556,7 +556,7 @@ public machine validate_cg_event_source_key_state_inputs(
 // Mirrors `host_macos_gui.rs::macos_gui::to_handle`.
 public machine validate_macos_gui_handle_bounds(
     raw_handle: u64,
-    is_32bit_host: bool
+    is_32bit_host: bool8
 ) -> u8 {
     match is_32bit_host && raw_handle > 4294967295u64 {
         true -> MACOS_GUI_ERR_HANDLE_OVERFLOW,

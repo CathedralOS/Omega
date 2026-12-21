@@ -43,32 +43,32 @@ public const LAYOUT_SEMANTICS_VERSION: u32 = 1u32;
 
 public data ScalarAppSpec [copy] {
     kind: u32;
-    subject_known: bool;
+    subject_known: bool8;
     semantics_version: u32;
-    is_fixed_u64: bool;
-    is_integer: bool;
+    is_fixed_u64: bool8;
+    is_integer: bool8;
     entry_machine_id: u64;
-    entry_is_machine: bool;
-    entry_zero_args: bool;
-    entry_result_matches: bool;
+    entry_is_machine: bool8;
+    entry_zero_args: bool8;
+    entry_result_matches: bool8;
 }
 
 public data ConditionSubjectSpec [copy] {
     kind: u32;
     id: u64;
-    present: bool;
+    present: bool8;
 }
 
 public data RangeObsSpec [copy] {
     kind: u32;
     app_idx: u64;
     machine_id: u64;
-    is_integer: bool;
-    occurrence_matches: bool;
+    is_integer: bool8;
+    occurrence_matches: bool8;
 }
 
 public data ExpectedPredicateSpec [copy] {
-    is_decl_subject: bool;
+    is_decl_subject: bool8;
     owner_id: u64;
     predicate_hash: u64;
 }
@@ -99,7 +99,7 @@ machine contains_u64_sorted(
     sorted: @[u64],
     len: u64,
     needle: u64
-) -> bool
+) -> bool8
     requires len <= sorted.length {
     match len == 0u64 {
         true -> false,
@@ -137,7 +137,7 @@ machine contains_u64_sorted(
         needle: u64,
         lo: u64,
         hi: u64
-    ) -> bool
+    ) -> bool8
         requires len <= sorted.length
         requires lo <= hi
         terminates by hi - lo {
@@ -308,14 +308,14 @@ public machine validate_subjects_and_observations(
 machine sealed_coord_eq(
     a: SealedOperationCoord,
     b: SealedOperationCoord
-) -> bool {
+) -> bool8 {
     a.machine_id == b.machine_id && a.obligation_id == b.obligation_id
 }
 
 machine sealed_coord_lt(
     a: SealedOperationCoord,
     b: SealedOperationCoord
-) -> bool {
+) -> bool8 {
     a.machine_id < b.machine_id || (a.machine_id == b.machine_id && a.obligation_id < b.obligation_id)
 }
 
@@ -323,7 +323,7 @@ machine contains_sealed_coord_sorted(
     sorted: @[SealedOperationCoord],
     len: u64,
     needle: SealedOperationCoord
-) -> bool
+) -> bool8
     requires len <= sorted.length {
     match len == 0u64 || needle.machine_id == 0u64 || needle.obligation_id == 0u64 {
         true -> false,
@@ -361,7 +361,7 @@ machine contains_sealed_coord_sorted(
         needle: SealedOperationCoord,
         lo: u64,
         hi: u64
-    ) -> bool
+    ) -> bool8
         requires len <= sorted.length
         requires lo <= hi
         terminates by hi - lo {
@@ -499,7 +499,7 @@ public machine validate_pending_conditions_and_ranges_with_seals(
             arr: @[u64],
             count: u64,
             idx: u64
-        ) -> bool
+        ) -> bool8
             requires count <= arr.length && idx >= 1u64 && idx <= count
             terminates by count - idx {
             transition idx < count {
@@ -647,7 +647,7 @@ public machine validate_pending_conditions_and_ranges_with_seals(
             arr: @[SealedOperationCoord],
             count: u64,
             idx: u64
-        ) -> bool
+        ) -> bool8
             requires count <= arr.length && idx >= 1u64 && idx <= count
             terminates by count - idx {
             transition idx < count {
@@ -767,7 +767,7 @@ public machine validate_pending_conditions_and_ranges_with_seals(
         needle: u64,
         idx: u64,
         found: u64
-    ) -> bool
+    ) -> bool8
         requires idx <= hashes.length
         terminates by hashes.length - idx {
         match idx >= hashes.length {
@@ -788,7 +788,7 @@ public machine validate_pending_conditions_and_ranges_with_seals(
         hashes: @[u64],
         needle: u64,
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires idx <= hashes.length
         terminates by hashes.length - idx {
         match idx >= hashes.length {
@@ -879,9 +879,9 @@ public machine validate_pending_conditions_and_ranges_with_seals(
 // 1:1 with `validate_operator_association`: fast-path skips operations scan when `demands` is empty,
 // and uses binary search on `demands` when sorted by `op_id`.
 public machine validate_operator_association(
-    has_operator_decl: bool,
-    owner_matches: bool,
-    overload_matches: bool,
+    has_operator_decl: bool8,
+    owner_matches: bool8,
+    overload_matches: bool8,
     boundary_id: u64,
     expected_req_hash: u64,
     ops: @[BoundaryCallOpSpec],

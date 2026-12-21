@@ -20,44 +20,44 @@ public data SyncSuspensionScalarConfig [copy] {
     loan_arg_place_id: u64;
     loan_arg_place_kind: u8;
     loan_arg_place_access: u8;
-    loan_arg_is_byte_literal: bool;
-    loan_arg_tip_is_descriptor: bool;
+    loan_arg_is_byte_literal: bool8;
+    loan_arg_tip_is_descriptor: bool8;
     loan_arg_tip_access: u8;
     loan_surviving_count: u64;
     loan_query_pos: u64;
     loan_query_loc: u64;
-    require_surviving_birth: bool;
+    require_surviving_birth: bool8;
     frontier_call_kind: u32;
-    frontier_has_contract: bool;
-    frontier_contract_suspends: bool;
+    frontier_has_contract: bool8;
+    frontier_contract_suspends: bool8;
     frontier_op_count: u64;
     frontier_call_pos: u64;
     frontier_term_uses: u64;
     frontier_live_out: u64;
     frontier_borrow_bearing_roots_mask: u64;
-    frontier_any_arg_non_owned_or_borrows: bool;
-    frontier_loans_materialized_for_suspension: bool;
+    frontier_any_arg_non_owned_or_borrows: bool8;
+    frontier_loans_materialized_for_suspension: bool8;
 }
 
 public data SyncBorrowsAndSharedMutScalarConfig [copy] {
     native_op_kind: u64;
-    native_result_is_ref: bool;
+    native_result_is_ref: bool8;
     native_result_access: u64;
     build_admitted_native_borrow_mask: u64;
     native_return_root: u64;
     native_return_path_start: u64;
     native_return_path_len: u64;
-    require_non_escaping_native_return: bool;
+    require_non_escaping_native_return: bool8;
     address_call: |returned_addresses|::AddressCall;
-    require_exact_returned_addresses: bool;
+    require_exact_returned_addresses: bool8;
     shared_root_type_id: u32;
-    allow_inline_shared_mutation: bool;
+    allow_inline_shared_mutation: bool8;
 }
 
 machine native_authority_is_admitted(
     authority_kind: u64,
     admitted_mask: u64
-) -> bool {
+) -> bool8 {
     transition authority_kind {
         |native_borrows|::AUTH_NONE -> true,
         |native_borrows|::AUTH_UPGRADE_MUT -> (admitted_mask & NATIVE_AUTH_BIT_UPGRADE_MUT) != 0u64,
@@ -69,10 +69,10 @@ machine native_authority_is_admitted(
 
 machine all_surviving_births_emitted(
     surviving: @[|suspension_loans|::SurvivingEntry],
-    birth_emitted: @[bool],
+    birth_emitted: @[bool8],
     birth_count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires birth_count <= birth_emitted.length
     requires idx <= surviving.length
     terminates by surviving.length - idx {
@@ -97,7 +97,7 @@ machine all_materialized_loans_backed(
     loans: @[|suspension_loans|::LoanRecord],
     loan_count: u64,
     loan_index: u64
-) -> bool
+) -> bool8
     requires loan_count <= loans.length
     requires loan_index <= loan_count
     terminates by loan_count - loan_index {
@@ -159,7 +159,7 @@ public machine verify_suspension_loans_and_frontier_slices(
     loan_surviving: @mutable [|suspension_loans|::SurvivingEntry],
     materialized_loans_scratch: @mutable [|suspension_loans|::LoanRecord],
     birth_handles_scratch: @mutable [u64],
-    birth_emitted_scratch: @mutable [bool],
+    birth_emitted_scratch: @mutable [bool8],
     parent_handles_scratch: @mutable [u64],
     frontier_op_defs: @[u64],
     frontier_op_uses: @[u64]
@@ -181,7 +181,7 @@ public machine verify_suspension_loans_and_frontier_slices(
                 loan_arg_path
             );
             let surviving_len: u64 = |suspension_surviving|::finalize_surviving_entries(loan_surviving, config.loan_surviving_count);
-            let has_surviving: bool = |suspension_surviving|::has_surviving_birth_at(
+            let has_surviving: bool8 = |suspension_surviving|::has_surviving_birth_at(
                 @loan_surviving[0u64..surviving_len],
                 config.loan_query_pos,
                 config.loan_query_loc
@@ -194,7 +194,7 @@ public machine verify_suspension_loans_and_frontier_slices(
                 birth_emitted_scratch,
                 parent_handles_scratch
             );
-            let loans_backed: bool = match written {
+            let loans_backed: bool8 = match written {
                 |suspension_loans|::LoanWrite::Refused -> false,
                 |suspension_loans|::LoanWrite::Written { count } ->
                     count <= materialized_loans_scratch.length && all_surviving_births_emitted(
@@ -204,7 +204,8 @@ public machine verify_suspension_loans_and_frontier_slices(
                         0u64
                     ) && all_materialized_loans_backed(@materialized_loans_scratch[..], count, 0u64)
             };
-            let loans_ok: bool = arg_origin.kind != |suspension_loans|::ORIGIN_INVALID && (!config.require_surviving_birth || has_surviving) && loans_backed;
+            let loans_ok: bool8 = arg_origin.kind != |suspension_loans|::ORIGIN_INVALID && (!config.require_surviving_birth || has_surviving)
+                && loans_backed;
             transition !loans_ok {
                 true ->
                     |refusals|::PillarVerifyOutcome::Refused {
@@ -230,12 +231,12 @@ public machine verify_suspension_loans_and_frontier_slices(
                                 config.frontier_term_uses,
                                 config.frontier_live_out
                             );
-                            let needs_loans: bool = |suspension_frontier|::call_needs_loans(
+                            let needs_loans: bool8 = |suspension_frontier|::call_needs_loans(
                                 live_after_call,
                                 config.frontier_borrow_bearing_roots_mask,
                                 config.frontier_any_arg_non_owned_or_borrows
                             );
-                            let frontier_unsafe: bool = suspension_kind != |suspension_frontier|::SUSP_NO && needs_loans && !config.frontier_loans_materialized_for_suspension;
+                            let frontier_unsafe: bool8 = suspension_kind != |suspension_frontier|::SUSP_NO && needs_loans && !config.frontier_loans_materialized_for_suspension;
                             transition frontier_unsafe {
                                 true ->
                                     |refusals|::PillarVerifyOutcome::Refused {
@@ -267,7 +268,7 @@ public machine verify_native_borrows_escape_and_shared_mutation_slices(
     inline_carrier_fields: @[|inline_carriers|::InlineCarrierFieldRow]
 ) -> |refusals|::PillarVerifyOutcome {
     let required_authority: u64 = |native_borrows|::required_authority_kind(config.native_op_kind, config.native_result_is_ref, config.native_result_access);
-    let authority_admitted: bool = native_authority_is_admitted(required_authority, config.build_admitted_native_borrow_mask);
+    let authority_admitted: bool8 = native_authority_is_admitted(required_authority, config.build_admitted_native_borrow_mask);
     transition !authority_admitted {
         true ->
             |refusals|::PillarVerifyOutcome::Refused {
@@ -281,7 +282,7 @@ public machine verify_native_borrows_escape_and_shared_mutation_slices(
                 config.native_return_path_start,
                 config.native_return_path_len
             );
-            let native_return_escapes: bool = config.require_non_escaping_native_return && (classified_return.kind != |native_borrows|::RET_BORROWED
+            let native_return_escapes: bool8 = config.require_non_escaping_native_return && (classified_return.kind != |native_borrows|::RET_BORROWED
                 || !classified_return.exact);
             transition native_return_escapes {
                 true ->
@@ -298,7 +299,7 @@ public machine verify_native_borrows_escape_and_shared_mutation_slices(
                         true -> find_escaping_returned_storage(@resolved_actuals, 0u64),
                         false -> |returned_addresses|::STORAGE_OPAQUE
                     };
-                    let address_escapes: bool = resolved_actuals.expired || resolved_actuals.opaque || escaped_kind != |returned_addresses|::STORAGE_BORROWED
+                    let address_escapes: bool8 = resolved_actuals.expired || resolved_actuals.opaque || escaped_kind != |returned_addresses|::STORAGE_BORROWED
                         || (config.require_exact_returned_addresses && !resolved_actuals.exact);
                     transition address_escapes {
                         true ->
@@ -320,7 +321,7 @@ public machine verify_native_borrows_escape_and_shared_mutation_slices(
                                 inline_carrier_fields,
                                 inline_carrier_fields.length
                             );
-                            let mutation_conflict: bool = mutation_kind == |shared_mutation|::MUT_UNBOUNDED || (!config.allow_inline_shared_mutation
+                            let mutation_conflict: bool8 = mutation_kind == |shared_mutation|::MUT_UNBOUNDED || (!config.allow_inline_shared_mutation
                                 && mutation_kind == |shared_mutation|::MUT_INLINE) || carrier_result.status != |inline_carriers|::IC_OK;
                             transition mutation_conflict {
                                 true ->

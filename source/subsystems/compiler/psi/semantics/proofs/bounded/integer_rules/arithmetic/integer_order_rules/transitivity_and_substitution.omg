@@ -6,7 +6,7 @@ use discreteness_and_power_of_two.omg as dp;
 
 machine is_order_edge(
     kind: |dp|::OrderRelKind
-) -> bool {
+) -> bool8 {
     match kind {
         |dp|::OrderRelKind::LessThan -> true,
         |dp|::OrderRelKind::LessOrEqual -> true,
@@ -16,7 +16,7 @@ machine is_order_edge(
 
 machine is_strict_edge(
     kind: |dp|::OrderRelKind
-) -> bool {
+) -> bool8 {
     match kind {
         |dp|::OrderRelKind::LessThan -> true,
         _ -> false
@@ -75,7 +75,7 @@ public machine check_order_weakening(
     relation: |dp|::OrderRel,
     conclusion: |dp|::OrderRel
 ) -> |dp|::OrderRuleVerdict {
-    let can_weaken: bool = match relation.kind {
+    let can_weaken: bool8 = match relation.kind {
         |dp|::OrderRelKind::Equal -> true,
         |dp|::OrderRelKind::LessThan -> true,
         _ -> false

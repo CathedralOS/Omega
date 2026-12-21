@@ -55,13 +55,13 @@ machine zero_digest32(
 
 machine package_key_is_nonzero(
     package_key: @[u8; 32]
-) -> bool {
+) -> bool8 {
     scan(package_key, 0u64)
 
     machine scan(
         bytes: @[u8; 32],
         byte_index: u64
-    ) -> bool
+    ) -> bool8
         requires byte_index <= 32u64
         terminates by 32u64 - byte_index {
         transition byte_index < 32u64 {
@@ -88,7 +88,7 @@ machine empty_closed_module_meta(
 
 machine validate_publication_custody(
     custody: @|publisher|::CanonicalPublicationCustody
-) -> bool {
+) -> bool8 {
     transition !package_key_is_nonzero(@custody.package_key) {
         true -> false,
         false -> {
@@ -100,7 +100,7 @@ machine validate_publication_custody(
                 lo: custody.artifact_custody_lo,
                 hi: custody.artifact_custody_hi
             };
-            let binding_custody_ok: bool = |stage07_bindings|::custody_matches(owner_identity, artifact_identity);
+            let binding_custody_ok: bool8 = |stage07_bindings|::custody_matches(owner_identity, artifact_identity);
 
             let program_meta: |stage07_custody|::ProducedProgramMeta = |stage07_custody|::ProducedProgramMeta {
                 has_portable_artifact: custody.is_portable_artifact,
@@ -134,12 +134,12 @@ machine validate_publication_custody(
                 has_captured_entry: false,
                 captured_entry: 0u64
             };
-            let selection_custody_ok: bool = |stage07_source_selections|::custody_matches(
+            let selection_custody_ok: bool8 = |stage07_source_selections|::custody_matches(
                 selection_metadata,
                 custody.artifact_custody_lo,
                 custody.artifact_custody_hi
             );
-            let target_ok: bool = |stage07_provider_supply|::selection_applies_to_target(custody.selection_target_id, custody.requested_target_id);
+            let target_ok: bool8 = |stage07_provider_supply|::selection_applies_to_target(custody.selection_target_id, custody.requested_target_id);
 
             binding_custody_ok && portable_seal.status == |stage07_custody|::CUSTODY_OK && consent_status == |stage07_custody|::CUSTODY_OK && production_status == |stage07_production|::PRODUCTION_OK
                 && selection_custody_ok && target_ok
@@ -150,7 +150,7 @@ machine validate_publication_custody(
 machine all_boundaries_discharged(
     workspace: @|publisher|::CanonicalPsiPublishWorkspace,
     target: u32
-) -> bool {
+) -> bool8 {
     let count: u64 = workspace.input.boundary_machine_count;
     let bodies: u64 = workspace.input.candidate_count;
     let native: u64 = workspace.published_native_binding_count;
@@ -164,7 +164,7 @@ machine all_boundaries_discharged(
         index: u64,
         body: u64,
         native: u64
-    ) -> bool
+    ) -> bool8
         requires index <= count
         terminates by count - index {
         transition {
@@ -197,7 +197,7 @@ machine allows_requirements(
     purpose: |publisher|::CallablePurpose,
     workspace: @|publisher|::CanonicalPsiPublishWorkspace,
     target: u32
-) -> bool {
+) -> bool8 {
     let catalog: @|boundary_calls|::Catalog = @workspace.boundaries;
     transition {
         purpose in |publisher|::CallablePurpose::Inspection || purpose in |publisher|::CallablePurpose::Module -> true,

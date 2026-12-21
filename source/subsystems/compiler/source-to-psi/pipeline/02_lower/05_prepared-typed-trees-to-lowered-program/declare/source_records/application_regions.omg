@@ -27,14 +27,14 @@ public const REGION_KIND_ELIDED: u64 = 2u64;
 public data TypeRefNodeRow [copy] {
     kind: u64;
     scope_id: u64;
-    has_lifetime: bool;
+    has_lifetime: bool8;
     lifetime_id: u64;
     declared_lifetime_count: u64;
     lifetime_start: u64;
     lifetime_len: u64;
     child_start: u64;
     child_len: u64;
-    pointee_admitted: bool;
+    pointee_admitted: bool8;
 }
 
 public data RetainedRegionOut [copy] {
@@ -82,7 +82,7 @@ machine ancestor_contains_loop(
     scope_id: u64,
     ref_idx: u64,
     pos: u64
-) -> bool
+) -> bool8
     requires depth <= ancestors.length
     requires pos <= depth
     terminates by depth - pos {
@@ -99,7 +99,7 @@ machine ancestor_contains_loop(
 }
 
 data PushCountOutcome [copy] {
-    ok: bool;
+    ok: bool8;
     new_len: u64;
 }
 
@@ -280,8 +280,8 @@ machine retained_regions_step(
                                                 false ->
                                                     match node.kind == TYPE_NODE_GENERIC {
                                                         true -> {
-                                                            let elided_case: bool = node.lifetime_len == 0u64 && node.declared_lifetime_count != 0u64;
-                                                            let exact_case: bool = node.lifetime_len == node.declared_lifetime_count;
+                                                            let elided_case: bool8 = node.lifetime_len == 0u64 && node.declared_lifetime_count != 0u64;
+                                                            let exact_case: bool8 = node.lifetime_len == node.declared_lifetime_count;
                                                             match elided_case || exact_case {
                                                                 false -> RetainedRegionsOutcome { status: REG_ERR_LIFETIME_ARITY, region_count: out_len },
                                                                 true -> {
@@ -598,7 +598,7 @@ machine bind_elided_substitutions_loop(
 // substitutions, short-circuiting immediately when `substitutions` is empty
 // or the record is not a generic instance.
 public machine bind_elided_member_regions(
-    is_generic_instance: bool,
+    is_generic_instance: bool8,
     own_count: u64,
     substitutions: @[SubstitutionRow],
     nodes: @[TypeRefNodeRow],

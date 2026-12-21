@@ -12,7 +12,7 @@ public trait AtomicsAndCallArgsTests {
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition (cond) {
@@ -201,7 +201,7 @@ machine populate_call_params_14(
     transition param_index < param_count {
         false -> {},
         true -> {
-            let is_owned_array: bool = (param_index % 3u64) == 0u64;
+            let is_owned_array: bool8 = (param_index % 3u64) == 0u64;
             params[param_index] = |args|::CallParamSpec {
                 place_id: 200u64 + param_index,
                 structural_type: 10u64 + param_index,
@@ -225,7 +225,7 @@ machine populate_borrow_args_12(
     transition arg_index < arg_count {
         false -> {},
         true -> {
-            let is_match: bool = arg_index == 11u64;
+            let is_match: bool8 = arg_index == 11u64;
             args_list[arg_index] = |cref|::CallerBorrowArg {
                 place_id: 10u64 + arg_index,
                 access: match is_match {

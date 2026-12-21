@@ -80,7 +80,7 @@ public data BridgeTermNode [copy] {
 public data BridgeDeclaration [copy] {
     level_arity: u32;
     type_term: u32;
-    has_body: bool;
+    has_body: bool8;
     body_term: u32;
     kind: u8;
     layer_tag: u8;
@@ -225,25 +225,25 @@ public data BinaryDivSqrtOps [copy] {
 }
 
 public data BitwiseBridgeTheory [copy] {
-    has_base: bool;
+    has_base: bool8;
     base: BitwiseBridgeBase;
-    has_bitwise_ops: bool;
+    has_bitwise_ops: bool8;
     bitwise_ops: IntegerBitwiseOps;
-    has_bitwise_laws: bool;
+    has_bitwise_laws: bool8;
     bitwise_laws: IntegerBitwiseLaws;
-    has_binary_int_bridge: bool;
+    has_binary_int_bridge: bool8;
     binary_int_bridge: BinaryIntBridge;
-    has_binary_div_sqrt: bool;
+    has_binary_div_sqrt: bool8;
     binary_div_sqrt: BinaryDivSqrtOps;
 }
 
 public data CheckedSignedResult [copy] {
-    ok: bool;
+    ok: bool8;
     value: i64;
 }
 
 public data BridgePiStripResult [copy] {
-    valid: bool;
+    valid: bool8;
     binder_count: u8;
     conclusion_term: u32;
 }
@@ -618,9 +618,9 @@ public machine bpush_checked_def(
 
 public machine eval_bool_bit_op(
     op_selector: u8,
-    left_bit: bool,
-    right_bit: bool
-) -> bool {
+    left_bit: bool8,
+    right_bit: bool8
+) -> bool8 {
     match op_selector {
         0u8 -> left_bit && right_bit,
         1u8 -> left_bit || right_bit,
@@ -631,7 +631,7 @@ public machine eval_bool_bit_op(
 
 public machine eval_nat_lsb(
     natural_value: u64
-) -> bool {
+) -> bool8 {
     (natural_value & 1u64) != 0u64
 }
 
@@ -642,7 +642,7 @@ public machine eval_nat_half(
 }
 
 public machine eval_nat_bit_cons(
-    low_bit: bool,
+    low_bit: bool8,
     high_half: u64
 ) -> u64 {
     match high_half > 4611686018427387903u64 {
@@ -669,7 +669,7 @@ machine eval_nat_bit_op_step(
     match remaining_bits == 0u8 || bit_position >= 63u8 {
         true -> accumulator,
         false -> {
-            let out_bit: bool = eval_bool_bit_op(op_selector, eval_nat_lsb(left_value), eval_nat_lsb(right_value));
+            let out_bit: bool8 = eval_bool_bit_op(op_selector, eval_nat_lsb(left_value), eval_nat_lsb(right_value));
             let next_acc: u64 = match out_bit {
                 true -> accumulator | (1u64 << (bit_position as u64)),
                 false -> accumulator
@@ -824,7 +824,7 @@ public machine verify_bitwise_split_pow2(
     left_low: i64,
     right_high: i64,
     right_low: i64
-) -> bool {
+) -> bool8 {
     match shift_bits > 20u8 || left_high < 0i64 || left_high > 1000000i64 || right_high < 0i64 || right_high > 1000000i64 {
         true -> false,
         false -> {
@@ -933,7 +933,7 @@ machine push_base_rec(
 public machine ensure_bitwise_bridge_base(
     arena: @mutable BitwiseBridgeArena,
     theory: @mutable BitwiseBridgeTheory
-) -> bool {
+) -> bool8 {
     match theory.has_base {
         true -> arena.status == BRIDGE_STATUS_OK,
         false -> {
@@ -1074,7 +1074,7 @@ public machine ensure_bitwise_bridge_base(
                 bin_lt: bin_lt_decl,
                 bin_le: bin_le_decl
             };
-            let ok: bool = arena.status == BRIDGE_STATUS_OK;
+            let ok: bool8 = arena.status == BRIDGE_STATUS_OK;
             theory.has_base = ok;
             ok
         }
@@ -1086,7 +1086,7 @@ public machine ensure_bitwise_bridge_base(
 public machine ensure_integer_bitwise_ops(
     arena: @mutable BitwiseBridgeArena,
     theory: @mutable BitwiseBridgeTheory
-) -> bool {
+) -> bool8 {
     match ensure_bitwise_bridge_base(arena, theory) {
         false -> false,
         true ->
@@ -1253,7 +1253,7 @@ public machine ensure_integer_bitwise_ops(
                         int_and: int_and_decl,
                         int_or: int_or_decl
                     };
-                    let ok: bool = arena.status == BRIDGE_STATUS_OK;
+                    let ok: bool8 = arena.status == BRIDGE_STATUS_OK;
                     theory.has_bitwise_ops = ok;
                     ok
                 }
@@ -1543,7 +1543,7 @@ machine emit_bitwise_order_split_and_add_laws(
 public machine ensure_integer_bitwise_laws(
     arena: @mutable BitwiseBridgeArena,
     theory: @mutable BitwiseBridgeTheory
-) -> bool {
+) -> bool8 {
     match ensure_integer_bitwise_ops(arena, theory) {
         false -> false,
         true ->
@@ -1554,7 +1554,7 @@ public machine ensure_integer_bitwise_laws(
                     emit_bitwise_comm_and_step_laws(arena, theory.base, theory.bitwise_ops, @mutable laws);
                     emit_bitwise_order_split_and_add_laws(arena, theory.base, theory.bitwise_ops, @mutable laws);
                     theory.bitwise_laws = laws;
-                    let ok: bool = arena.status == BRIDGE_STATUS_OK;
+                    let ok: bool8 = arena.status == BRIDGE_STATUS_OK;
                     theory.has_bitwise_laws = ok;
                     ok
                 }

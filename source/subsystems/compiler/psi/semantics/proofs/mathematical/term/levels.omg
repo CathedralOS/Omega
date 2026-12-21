@@ -44,24 +44,24 @@ public data LevelAllocResult [copy] {
 }
 
 public data LevelArityResult [copy] {
-    ok: bool;
+    ok: bool8;
     arity: u32;
 }
 
 public data NormalLevelHeader [copy] {
-    ok: bool;
+    ok: bool8;
     constant: u64;
     max_param_offset: u64;
     count: u64;
 }
 
 public data LevelCompareResult [copy] {
-    ok: bool;
-    holds: bool;
+    ok: bool8;
+    holds: bool8;
 }
 
 public data NormalLevel [copy] {
-    ok: bool;
+    ok: bool8;
     constant: u64;
     max_param_offset: u64;
     count: u64;
@@ -273,7 +273,7 @@ machine normal_params_strictly_sorted(
     params: @[u32],
     idx: u64,
     count: u64
-) -> bool
+) -> bool8
     requires count <= params.length && idx >= 1u64 && idx <= count
     terminates by count - idx {
     transition idx < count {
@@ -805,7 +805,7 @@ public machine levels_equal_into(
         ro: @[u64],
         count: u64,
         pair_index: u64
-    ) -> bool
+    ) -> bool8
         requires count <= lp.length && count <= lo.length && count <= rp.length && count <= ro.length && pair_index <= count
         terminates by count - pair_index {
         transition pair_index < count {
@@ -824,7 +824,7 @@ public machine levels_equal(
     len: u32,
     left: u32,
     right: u32
-) -> bool {
+) -> bool8 {
     mutable lp: [u32; 16] = zero_value::<[u32; 16]>();
     mutable lo: [u64; 16] = zero_value::<[u64; 16]>();
     mutable rp: [u32; 16] = zero_value::<[u32; 16]>();
@@ -936,7 +936,7 @@ public machine level_leq_into(
         r_count: u64,
         left_index: u64,
         right_index: u64
-    ) -> bool
+    ) -> bool8
         requires l_count <= l_params.length
             && l_count <= l_offsets.length
             && r_count <= r_params.length
@@ -971,7 +971,7 @@ public machine level_leq(
     len: u32,
     left: u32,
     right: u32
-) -> bool {
+) -> bool8 {
     mutable lp: [u32; 16] = zero_value::<[u32; 16]>();
     mutable lo: [u64; 16] = zero_value::<[u64; 16]>();
     mutable rp: [u32; 16] = zero_value::<[u32; 16]>();
@@ -1019,7 +1019,7 @@ public machine sorts_equal(
     len: u32,
     left: Sort,
     right: Sort
-) -> bool {
+) -> bool8 {
     (left.kind == SORT_TYPE || left.kind == SORT_STRICT) && left.kind == right.kind && levels_equal(nodes, len, left.level, right.level)
 }
 

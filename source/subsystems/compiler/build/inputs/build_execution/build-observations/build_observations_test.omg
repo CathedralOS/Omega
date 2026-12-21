@@ -11,10 +11,9 @@ public trait BuildObservationsTests {
 }
 
 machine require_true(
-    ok: bool
+    ok: bool8
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition ok {
         true -> ok_branch(),
         _ -> fail_branch()
@@ -24,8 +23,7 @@ machine require_true(
     }
 
     machine fail_branch()
-        crashes? Trap
-    {
+        crashes? Trap {
         crash Trap;
     }
 }
@@ -33,7 +31,7 @@ machine require_true(
 machine bytes_eq(
     a: @[u8],
     b: @[u8]
-) -> bool {
+) -> bool8 {
     transition a.length != b.length {
         true -> false,
         _ -> walk(a, b, 0u64)
@@ -43,10 +41,9 @@ machine bytes_eq(
         x: @[u8],
         y: @[u8],
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires x.length == y.length && idx <= x.length
-        terminates by x.length - idx
-    {
+        terminates by x.length - idx {
         transition idx < x.length {
             true ->
                 match x[idx] == y[idx] {
@@ -60,8 +57,7 @@ machine bytes_eq(
 
 public machine test_observation_identity_deterministic_and_sensitive()
     satisfies BuildObservationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable enc: |dde|::DomainDigestEncoder;
     mutable hdr: |obs|::BuildObservationHeader;
     hdr.schema_version = |obs|::BUILD_OBSERVATION_SCHEMA_VERSION;
@@ -352,8 +348,7 @@ public machine test_observation_identity_deterministic_and_sensitive()
 
 public machine test_completed_outputs_manifest_encoding()
     satisfies BuildObservationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let obs_id: [u8; 32] = |dde|::content_identity("obs");
     let tree_id: [u8; 32] = |dde|::content_identity("tree");
     let pool: @[u8] = "a.binhello";
@@ -379,8 +374,7 @@ public machine test_completed_outputs_manifest_encoding()
 
 public machine test_restricted_request_and_snapshot_projection()
     satisfies BuildObservationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     require_true(|rr|::snapshot_capture_for_activation(true) == |rr|::SNAPSHOT_CAPTURE_PACKAGE_INVENTORY);
     require_true(|rr|::snapshot_capture_for_activation(false) == |rr|::SNAPSHOT_CAPTURE_REQUIRED_SOURCES);
 
@@ -485,8 +479,7 @@ public machine test_restricted_request_and_snapshot_projection()
 
 public machine test_wired_build_observations_entrypoints()
     satisfies BuildObservationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable zero_digest: [u8; 32];
     let file_pool: [u8; 1] = [97u8];
     let one_file: [|co|::CompletedOutputFileRow; 1] = [|co|::CompletedOutputFileRow { rel_start: 0u64, rel_len: 1u64, bytes_start: 0u64, bytes_len: 1u64 }];

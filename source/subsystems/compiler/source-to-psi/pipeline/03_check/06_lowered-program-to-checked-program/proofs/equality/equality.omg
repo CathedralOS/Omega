@@ -27,7 +27,7 @@ public machine equality_structurally_equal_shifted_with_scratch(
     focus: u64,
     depth: u64,
     stack: @mutable [|abs|::EqPair]
-) -> bool
+) -> bool8
     requires len <= nodes.length {
     |abs|::structurally_equal_shifted_with_scratch(nodes, len, target, focus, depth, stack)
 }
@@ -60,8 +60,8 @@ public machine equality_mentions_with_scratch(
     root: u64,
     stack: @mutable [|abs|::DepthNode],
     eq_stack: @mutable [|abs|::EqPair],
-    visited: @mutable [bool]
-) -> bool
+    visited: @mutable [bool8]
+) -> bool8
     requires len <= nodes.length {
     |abs|::mentions_with_scratch(nodes, len, needle, root, stack, eq_stack, visited)
 }
@@ -98,7 +98,7 @@ public machine equality_abstracted_with_scratch(
 public machine equality_summands_within_budget(
     res: |rear|::SummandCountResult,
     limit: u64
-) -> bool {
+) -> bool8 {
     |rear|::summands_within_budget(res, limit)
 }
 
@@ -131,7 +131,7 @@ public machine equality_canonicalize_ac_operands_with_scratch(
     nodes: @mutable [|abs|::TermNode],
     len: u64,
     op: u64,
-    has_commutes: bool,
+    has_commutes: bool8,
     root: u64,
     operands_out: @mutable [u64],
     stack_scratch: @mutable [|rear|::FlattenFrame]
@@ -156,7 +156,7 @@ public machine equality_classify_declaration_refusal(
 public machine equality_validate_and_instantiate_law_citation_slice(
     nodes: @mutable [|abs|::TermNode],
     node_count: u64,
-    has_scalar_identities: bool,
+    has_scalar_identities: bool8,
     original_left: u64,
     original_right: u64,
     actual_left: u64,
@@ -169,7 +169,7 @@ public machine equality_validate_and_instantiate_law_citation_slice(
     binder_count: u64,
     law_handle: u64,
     instantiated_arguments_out: @mutable [u64],
-    bound_flags: @mutable [bool]
+    bound_flags: @mutable [bool8]
 ) -> |ds|::LawCitationResult
     requires node_count <= nodes.length
     requires original_value_count <= original_values.length
@@ -203,7 +203,7 @@ public machine equality_collect_connected_scalar_equalities_slice(
     connected_terms: @mutable [u64],
     initial_connected_count: u64,
     admitted_rows_out: @mutable [u64],
-    used_flags: @mutable [bool]
+    used_flags: @mutable [bool8]
 ) -> |ds|::ScalarClosureResult
     requires premise_count <= premises.length
     requires initial_connected_count <= connected_terms.length {
@@ -227,7 +227,7 @@ public machine equality_is_larger_term_slice(
     left_term: u64,
     right_term: u64,
     stack: @mutable [|ds|::OrderPair]
-) -> bool
+) -> bool8
     requires node_count <= nodes.length {
     |ds|::is_larger_term_slice(nodes, node_count, left_term, right_term, stack)
 }

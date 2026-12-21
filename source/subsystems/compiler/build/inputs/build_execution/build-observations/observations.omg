@@ -55,21 +55,21 @@ public const FS_REFUSAL_UNREPRESENTABLE_ROOTED: u8 = 2u8;
 public const FS_REFUSAL_EVIDENCE_LIMIT_EXCEEDED: u8 = 3u8;
 
 public data BuildActivation [copy] {
-    has_root_package_identity: bool;
+    has_root_package_identity: bool8;
     root_package_identity: [u8; 32];
     root_role: u8;
-    has_build_execution_profile: bool;
+    has_build_execution_profile: bool8;
     build_execution_profile: u8;
 }
 
 public data CanonicalSourceMetadataIdentity [copy] {
-    present: bool;
+    present: bool8;
     policy_version: u32;
     source_content_commitment: [u8; 32];
 }
 
 public data CapturedSourceInventory [copy] {
-    present: bool;
+    present: bool8;
     entry_count: u64;
     file_bytes: u64;
     policy_version: u32;
@@ -77,7 +77,7 @@ public data CapturedSourceInventory [copy] {
 }
 
 public data RetainedTreeSummary [copy] {
-    present: bool;
+    present: bool8;
     digest: [u8; 32];
     entry_count: u64;
     file_bytes: u64;
@@ -114,7 +114,7 @@ public data LogicalHandleInputRow [copy] {
 }
 
 public data LogicalHandleOutputRow [copy] {
-    present: bool;
+    present: bool8;
     kind: u8;
     identity: u64;
     source_kind: u8;
@@ -147,7 +147,7 @@ public data FilesystemOperationAttemptRow [copy] {
 
 public data BuildObservationHeader [copy] {
     schema_version: u32;
-    filesystem_host_observed: bool;
+    filesystem_host_observed: bool8;
     filesystem_operation_schema_version: u32;
     canonical_source_metadata: CanonicalSourceMetadataIdentity;
     activation: BuildActivation;
@@ -157,7 +157,7 @@ public data BuildObservationHeader [copy] {
 }
 
 public data ObservationIdentityResult [copy] {
-    ok: bool;
+    ok: bool8;
     digest: [u8; 32];
 }
 
@@ -230,55 +230,55 @@ machine encode_retained_tree(
 
 machine valid_decl_role(
     role: u8
-) -> bool {
+) -> bool8 {
     role <= DECL_ROLE_SHARED_LIBRARY
 }
 
 machine valid_fs_provider(
     provider: u8
-) -> bool {
+) -> bool8 {
     provider <= FS_PROVIDER_CAPTURED
 }
 
 machine valid_grant_access(
     access: u8
-) -> bool {
+) -> bool8 {
     access <= FS_GRANT_ACCESS_WRITE
 }
 
 machine valid_fs_root(
     root: u8
-) -> bool {
+) -> bool8 {
     root <= FS_ROOT_MAPPED_DIRECTORIES
 }
 
 machine valid_handle_kind(
     kind: u8
-) -> bool {
+) -> bool8 {
     kind <= FS_HANDLE_KIND_FIND
 }
 
 machine valid_handle_resolution(
     resolution: u8
-) -> bool {
+) -> bool8 {
     resolution <= FS_HANDLE_RES_UNKNOWN
 }
 
 machine valid_handle_source_kind(
     source_kind: u8
-) -> bool {
+) -> bool8 {
     source_kind <= FS_HANDLE_SRC_BORROWED
 }
 
 machine valid_op_result_kind(
     result_kind: u8
-) -> bool {
+) -> bool8 {
     result_kind == FS_OP_RESULT_SCALAR || result_kind == FS_OP_RESULT_LOGICAL_HANDLE
 }
 
 machine valid_refusal_reason(
     reason: u8
-) -> bool {
+) -> bool8 {
     reason <= FS_REFUSAL_EVIDENCE_LIMIT_EXCEEDED
 }
 
@@ -347,12 +347,12 @@ public machine compute_build_observation_identity(
                         _ -> |dde|::dde_byte(enc, 0u8)
                     };
                     |dde|::dde_u64(enc, generated_sources.length);
-                    let ok_gen: bool = encode_generated(enc, bytes_pool, generated_sources, 0u64);
+                    let ok_gen: bool8 = encode_generated(enc, bytes_pool, generated_sources, 0u64);
                     transition ok_gen {
                         false -> empty_fail,
                         _ -> {
                             |dde|::dde_u64(enc, settlements.length);
-                            let ok_set: bool = encode_settlements(enc, bytes_pool, settlements, 0u64);
+                            let ok_set: bool8 = encode_settlements(enc, bytes_pool, settlements, 0u64);
                             transition ok_set {
                                 false -> empty_fail,
                                 _ -> {
@@ -360,7 +360,7 @@ public machine compute_build_observation_identity(
                                     encode_retained_tree(enc, header.product_source_tree);
                                     |dde|::dde_bytes(enc, build_log);
                                     |dde|::dde_u64(enc, attempts.length);
-                                    let ok_att: bool = encode_attempts(
+                                    let ok_att: bool8 = encode_attempts(
                                         enc,
                                         bytes_pool,
                                         attempts,
@@ -388,10 +388,9 @@ public machine compute_build_observation_identity(
         pool: @[u8],
         rows: @[GeneratedSourceRow],
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires idx <= rows.length
-        terminates by rows.length - idx
-    {
+        terminates by rows.length - idx {
         transition idx < rows.length {
             true -> {
                 let row: GeneratedSourceRow = rows[idx];
@@ -415,10 +414,9 @@ public machine compute_build_observation_identity(
         pool: @[u8],
         rows: @[RequiredOutputSettlementRow],
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires idx <= rows.length
-        terminates by rows.length - idx
-    {
+        terminates by rows.length - idx {
         transition idx < rows.length {
             true -> {
                 let row: RequiredOutputSettlementRow = rows[idx];
@@ -444,10 +442,9 @@ public machine compute_build_observation_identity(
         rows: @[AuthorizedGrantEntryRow],
         idx: u64,
         end: u64
-    ) -> bool
+    ) -> bool8
         requires idx <= end && end <= rows.length
-        terminates by end - idx
-    {
+        terminates by end - idx {
         transition idx < end {
             true -> {
                 let row: AuthorizedGrantEntryRow = rows[idx];
@@ -472,10 +469,9 @@ public machine compute_build_observation_identity(
         rows: @[LogicalHandleInputRow],
         idx: u64,
         end: u64
-    ) -> bool
+    ) -> bool8
         requires idx <= end && end <= rows.length
-        terminates by end - idx
-    {
+        terminates by end - idx {
         transition idx < end {
             true -> {
                 let row: LogicalHandleInputRow = rows[idx];
@@ -504,8 +500,7 @@ public machine compute_build_observation_identity(
         end: u64
     )
         requires idx <= end && end <= rows.length
-        terminates by end - idx
-    {
+        terminates by end - idx {
         transition idx < end {
             true -> {
                 |dde|::dde_u64(enc, rows[idx]);
@@ -520,10 +515,9 @@ public machine compute_build_observation_identity(
         rows: @[GrantRefusalRow],
         idx: u64,
         end: u64
-    ) -> bool
+    ) -> bool8
         requires idx <= end && end <= rows.length
-        terminates by end - idx
-    {
+        terminates by end - idx {
         transition idx < end {
             true -> {
                 let row: GrantRefusalRow = rows[idx];
@@ -550,14 +544,13 @@ public machine compute_build_observation_identity(
         retired_handles: @[u64],
         grant_refusals: @[GrantRefusalRow],
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires idx <= attempts.length
-        terminates by attempts.length - idx
-    {
+        terminates by attempts.length - idx {
         transition idx < attempts.length {
             true -> {
                 let att: FilesystemOperationAttemptRow = attempts[idx];
-                let handle_output_tags_ok: bool = !att.handle_output.present || (valid_handle_kind(att.handle_output.kind) && valid_handle_source_kind(att.handle_output.source_kind));
+                let handle_output_tags_ok: bool8 = !att.handle_output.present || (valid_handle_kind(att.handle_output.kind) && valid_handle_source_kind(att.handle_output.source_kind));
                 transition valid_fs_provider(att.provider) && valid_op_result_kind(att.result_kind) && handle_output_tags_ok && att.auth_start <= authorized_entries.length
                         && att.auth_len <= authorized_entries.length - att.auth_start && att.handle_in_start <= handle_inputs.length && att.handle_in_len <= handle_inputs.length - att.handle_in_start
                         && att.retired_start <= retired_handles.length && att.retired_len <= retired_handles.length - att.retired_start && att.refusal_start <= grant_refusals.length
@@ -578,11 +571,11 @@ public machine compute_build_observation_identity(
                         let err_bytes: [u8; 4] = |cb|::i32_to_le_bytes(att.post_error);
                         |dde|::dde_raw(enc, @err_bytes[..]);
                         |dde|::dde_u64(enc, att.auth_len);
-                        let ok_auth: bool = encode_authorized(enc, pool, authorized_entries, att.auth_start, att.auth_start + att.auth_len);
+                        let ok_auth: bool8 = encode_authorized(enc, pool, authorized_entries, att.auth_start, att.auth_start + att.auth_len);
                         transition ok_auth {
                             true -> {
                                 |dde|::dde_u64(enc, att.handle_in_len);
-                                let ok_hin: bool = encode_handle_inputs(enc, handle_inputs, att.handle_in_start, att.handle_in_start + att.handle_in_len);
+                                let ok_hin: bool8 = encode_handle_inputs(enc, handle_inputs, att.handle_in_start, att.handle_in_start + att.handle_in_len);
                                 transition ok_hin {
                                     true -> {
                                         match att.handle_output.present {
@@ -601,7 +594,7 @@ public machine compute_build_observation_identity(
                                         |dde|::dde_u64(enc, att.retired_len);
                                         encode_retired(enc, retired_handles, att.retired_start, att.retired_start + att.retired_len);
                                         |dde|::dde_u64(enc, att.refusal_len);
-                                        let ok_ref: bool = encode_refusals(enc, grant_refusals, att.refusal_start, att.refusal_start + att.refusal_len);
+                                        let ok_ref: bool8 = encode_refusals(enc, grant_refusals, att.refusal_start, att.refusal_start + att.refusal_len);
                                         transition ok_ref {
                                             true ->
                                                 encode_attempts(

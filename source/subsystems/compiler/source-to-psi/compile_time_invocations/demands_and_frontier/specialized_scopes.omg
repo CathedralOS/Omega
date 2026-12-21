@@ -3,15 +3,15 @@ use demands.omg as demand_types;
 public data EntryApplicationRecord [copy] {
     source_identity: u64;
     application_index: u64;
-    application_valid: bool;
+    application_valid: bool8;
     registration_operation: |demand_types|::SymbolKey;
     closed_symbol: |demand_types|::SymbolKey;
 }
 
 public data ProductOperandRecord [copy] {
     application: |demand_types|::SymbolKey;
-    is_valid: bool;
-    has_implementation: bool;
+    is_valid: bool8;
+    has_implementation: bool8;
     declaration: |demand_types|::SymbolKey;
     identity_encoding: u64;
     owner: |demand_types|::SymbolKey;
@@ -31,7 +31,7 @@ public data SpecializedScopeHeader [copy] {
 }
 
 public data SpecializedScopeOutcome [copy] {
-    valid: bool;
+    valid: bool8;
     total_entry_count: u64;
 }
 
@@ -87,7 +87,7 @@ public machine specialized_scope_contains_entry(
     entries: @[|demand_types|::SymbolKey],
     scope_index: u64,
     target_symbol: |demand_types|::SymbolKey
-) -> bool
+) -> bool8
     reaches none {
     match scope_index < header.scope_count && scope_index < scopes.length && scope_index < entry_counts.length {
         false -> false,
@@ -118,7 +118,7 @@ public machine specialized_scope_contains_entry(
         entry_count: u64,
         entry_offset: u64,
         target_symbol: |demand_types|::SymbolKey
-    ) -> bool
+    ) -> bool8
         reaches none
         requires entry_start <= entries.length
         requires entry_count <= entries.length - entry_start
@@ -144,7 +144,7 @@ machine append_unique_scope_entry(
     entries: @mutable [|demand_types|::SymbolKey],
     scope_index: u64,
     symbol: |demand_types|::SymbolKey
-) -> bool
+) -> bool8
     reaches none
     requires scope_index < header.scope_count
     requires scope_index < scopes.length
@@ -169,7 +169,7 @@ machine append_unique_scope_entry(
 }
 
 data OperandLookup [copy] {
-    found: bool;
+    found: bool8;
     operand_index: u64;
 }
 
@@ -221,7 +221,7 @@ public machine extend_specialized_scopes(
         true -> {
             output_header.scope_count = base_scopes.length;
             output_header.entries_per_scope = entries_per_scope;
-            let seeded_ok: bool = seed_base_scopes(
+            let seeded_ok: bool8 = seed_base_scopes(
                 base_scopes,
                 base_scope_entries,
                 entries_per_scope,
@@ -234,7 +234,7 @@ public machine extend_specialized_scopes(
             match seeded_ok {
                 false -> SpecializedScopeOutcome { valid: false, total_entry_count: 0u64 },
                 true -> {
-                    let entries_ok: bool = apply_entry_applications(
+                    let entries_ok: bool8 = apply_entry_applications(
                         program_identity,
                         entries,
                         0u64,
@@ -246,7 +246,7 @@ public machine extend_specialized_scopes(
                     match entries_ok {
                         false -> SpecializedScopeOutcome { valid: false, total_entry_count: 0u64 },
                         true -> {
-                            let captures_ok: bool = apply_provider_captures(
+                            let captures_ok: bool8 = apply_provider_captures(
                                 output_header,
                                 output_scopes,
                                 output_entry_counts,
@@ -278,7 +278,7 @@ public machine extend_specialized_scopes(
         entry_offset: u64,
         entry_start: u64,
         output_entries: @mutable [|demand_types|::SymbolKey]
-    ) -> bool
+    ) -> bool8
         reaches none
         requires entry_start <= output_entries.length
         requires source_count <= output_entries.length - entry_start
@@ -308,7 +308,7 @@ public machine extend_specialized_scopes(
         output_scopes: @mutable [|demand_types|::TargetLayoutScopeRecord],
         output_entry_counts: @mutable [u64],
         output_entries: @mutable [|demand_types|::SymbolKey]
-    ) -> bool
+    ) -> bool8
         reaches none
         requires base_scopes.length <= output_scopes.length
         requires base_scopes.length <= output_entry_counts.length
@@ -360,7 +360,7 @@ public machine extend_specialized_scopes(
         output_scopes: @mutable [|demand_types|::TargetLayoutScopeRecord],
         output_entry_counts: @mutable [u64],
         output_entries: @mutable [|demand_types|::SymbolKey]
-    ) -> bool
+    ) -> bool8
         reaches none
         requires output_header.scope_count <= output_scopes.length
         requires output_header.scope_count <= output_entry_counts.length
@@ -406,7 +406,7 @@ public machine extend_specialized_scopes(
         output_scopes: @mutable [|demand_types|::TargetLayoutScopeRecord],
         output_entry_counts: @mutable [u64],
         output_entries: @mutable [|demand_types|::SymbolKey]
-    ) -> bool
+    ) -> bool8
         reaches none
         requires output_header.scope_count <= output_scopes.length
         requires output_header.scope_count <= output_entry_counts.length
@@ -456,7 +456,7 @@ public machine extend_specialized_scopes(
         member_start: u64,
         member_count: u64,
         member_offset: u64
-    ) -> bool
+    ) -> bool8
         reaches none
         requires scope_index < output_header.scope_count
         requires scope_index < output_scopes.length
@@ -507,7 +507,7 @@ public machine extend_specialized_scopes(
         captured_applications: @[CapturedMachineApplicationRecord],
         capture_index: u64,
         captured_member_instances: @[|demand_types|::SymbolKey]
-    ) -> bool
+    ) -> bool8
         reaches none
         requires scope_index < output_header.scope_count
         requires scope_index < output_scopes.length
@@ -519,7 +519,7 @@ public machine extend_specialized_scopes(
             true -> {
                 let capture: CapturedMachineApplicationRecord = captured_applications[capture_index];
                 // Exact 3-way match: declaration, identity_encoding, and binding lexical owner == operand.owner.
-                let matches_all_three: bool = |demand_types|::symbol_key_equals(capture.declaration, operand.declaration) && capture.identity_encoding == operand.identity_encoding
+                let matches_all_three: bool8 = |demand_types|::symbol_key_equals(capture.declaration, operand.declaration) && capture.identity_encoding == operand.identity_encoding
                     && |demand_types|::symbol_key_equals(capture.binding_lexical_owner, operand.owner);
                 match matches_all_three {
                     false ->
@@ -578,7 +578,7 @@ public machine extend_specialized_scopes(
         product_operands: @[ProductOperandRecord],
         captured_applications: @[CapturedMachineApplicationRecord],
         captured_member_instances: @[|demand_types|::SymbolKey]
-    ) -> bool
+    ) -> bool8
         reaches none
         requires scope_index < output_header.scope_count
         requires scope_index < output_scopes.length
@@ -708,7 +708,7 @@ public machine extend_specialized_scopes(
         product_operands: @[ProductOperandRecord],
         captured_applications: @[CapturedMachineApplicationRecord],
         captured_member_instances: @[|demand_types|::SymbolKey]
-    ) -> bool
+    ) -> bool8
         reaches none
         requires output_header.scope_count <= output_scopes.length
         requires output_header.scope_count <= output_entry_counts.length

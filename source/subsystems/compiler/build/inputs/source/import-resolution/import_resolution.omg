@@ -9,9 +9,9 @@ use file_imports.omg;
 use import_bindings.omg;
 
 public machine is_build_file(
-    root_is_omega: bool,
+    root_is_omega: bool8,
     relative: @[u8]
-) -> bool {
+) -> bool8 {
     |file_imports|::is_build_file(root_is_omega, relative)
 }
 

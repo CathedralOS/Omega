@@ -52,10 +52,10 @@ public data VerifiedArtifactSummary [copy] {
     vocabulary_marker: u16;
     program_fingerprint: [u8; 32];
     artifact_identity: [u8; 32];
-    has_publication: bool;
-    has_evidence: bool;
-    portable_scope: bool;
-    admitted_contained: bool;
+    has_publication: bool8;
+    has_evidence: bool8;
+    portable_scope: bool8;
+    admitted_contained: bool8;
     machine_count: u64;
     entry_machine_id: u64;
     verified_block_count: u64;

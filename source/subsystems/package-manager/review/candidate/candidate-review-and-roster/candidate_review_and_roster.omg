@@ -52,7 +52,7 @@ public data RosterResult [copy] {
 }
 
 public data BudgetResult [copy] {
-    ok: bool;
+    ok: bool8;
     total: u64;
 }
 
@@ -67,7 +67,7 @@ public data HandoffCustodyCheck [copy] {
     bundle_source_commit: u64;
     review_handoff_commit: u64;
     review_source_commit: u64;
-    resolution_matches: bool;
+    resolution_matches: bool8;
     bundle_purpose: u8;
     expected_purpose: u8;
 }
@@ -88,27 +88,27 @@ public data CompiledOccurrenceCheck [copy] {
     observation_summary_digest: u64;
     purpose: u8;
     bundle_purpose: u8;
-    bundle_exec_profile_present: bool;
-    expected_exec_profile_present: bool;
-    has_selection_observation: bool;
-    has_observation_summary: bool;
+    bundle_exec_profile_present: bool8;
+    expected_exec_profile_present: bool8;
+    has_selection_observation: bool8;
+    has_observation_summary: bool8;
 }
 
 public data PriorMatchFacts [copy] {
-    has_prior: bool;
-    same_position: bool;
-    same_purpose: bool;
-    same_build_snapshot: bool;
-    same_resolution: bool;
-    same_restricted_requests: bool;
-    same_eval_usage: bool;
-    same_observation_summary: bool;
-    same_preparations: bool;
-    same_build_handoff: bool;
-    same_full_inputs: bool;
-    same_source_inputs: bool;
-    same_provider_inputs: bool;
-    has_retained_source: bool;
+    has_prior: bool8;
+    same_position: bool8;
+    same_purpose: bool8;
+    same_build_snapshot: bool8;
+    same_resolution: bool8;
+    same_restricted_requests: bool8;
+    same_eval_usage: bool8;
+    same_observation_summary: bool8;
+    same_preparations: bool8;
+    same_build_handoff: bool8;
+    same_full_inputs: bool8;
+    same_source_inputs: bool8;
+    same_provider_inputs: bool8;
+    has_retained_source: bool8;
 }
 
 // =========================================================================
@@ -421,7 +421,7 @@ machine find_build_purpose_pkg(
 }
 
 public machine check_build_activation_admitted(
-    has_execution_profile: bool,
+    has_execution_profile: bool8,
     masks: @[u8],
     package_count: u64
 ) -> AdmitResult
@@ -438,9 +438,9 @@ public machine check_build_activation_admitted(
 
 public machine verify_dependency_handoff_custody(
     c: HandoffCustodyCheck
-) -> bool {
-    let valid_purpose: bool = c.expected_purpose == PURPOSE_PRODUCT || c.expected_purpose == PURPOSE_BUILD;
-    let product_commit_ok: bool = match c.expected_purpose == PURPOSE_PRODUCT {
+) -> bool8 {
+    let valid_purpose: bool8 = c.expected_purpose == PURPOSE_PRODUCT || c.expected_purpose == PURPOSE_BUILD;
+    let product_commit_ok: bool8 = match c.expected_purpose == PURPOSE_PRODUCT {
         true -> c.bundle_source_commit == c.review_source_commit,
         false -> true
     };
@@ -450,14 +450,14 @@ public machine verify_dependency_handoff_custody(
 
 public machine verify_compiled_occurrence_invariants(
     c: CompiledOccurrenceCheck
-) -> bool {
-    let valid_purpose: bool = c.purpose == PURPOSE_PRODUCT || c.purpose == PURPOSE_BUILD;
-    let product_commit_ok: bool = match c.purpose == PURPOSE_PRODUCT {
+) -> bool8 {
+    let valid_purpose: bool8 = c.purpose == PURPOSE_PRODUCT || c.purpose == PURPOSE_BUILD;
+    let product_commit_ok: bool8 = match c.purpose == PURPOSE_PRODUCT {
         true -> c.handoff_commit == c.source_commit,
         false -> true
     };
-    let exec_profile_ok: bool = c.bundle_exec_profile_present == c.expected_exec_profile_present && (!c.bundle_exec_profile_present || c.bundle_exec_profile == c.expected_exec_profile);
-    let obs_ok: bool = match c.has_selection_observation {
+    let exec_profile_ok: bool8 = c.bundle_exec_profile_present == c.expected_exec_profile_present && (!c.bundle_exec_profile_present || c.bundle_exec_profile == c.expected_exec_profile);
+    let obs_ok: bool8 = match c.has_selection_observation {
         true -> c.has_observation_summary && c.selection_observation_digest == c.observation_summary_digest,
         false -> true
     };
@@ -472,7 +472,7 @@ public machine verify_compiled_occurrence_invariants(
 public machine decide_prior_occurrence_action(
     f: PriorMatchFacts
 ) -> u8 {
-    let prior_build_matches: bool = f.has_prior && f.same_position && f.same_purpose && f.same_build_snapshot && f.same_resolution && f.same_restricted_requests
+    let prior_build_matches: bool8 = f.has_prior && f.same_position && f.same_purpose && f.same_build_snapshot && f.same_resolution && f.same_restricted_requests
         && f.same_eval_usage && f.same_observation_summary && f.same_preparations && f.same_build_handoff;
     match prior_build_matches {
         true ->
@@ -496,7 +496,7 @@ machine all_audits_match_loop(
     review_audit_hashes: @[u64],
     root_audit_hash: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= review_audit_hashes.length
     terminates by review_audit_hashes.length - idx {
     transition idx < review_audit_hashes.length {
@@ -513,7 +513,7 @@ machine all_audits_match_loop(
 public machine service_audits_already_converged(
     review_audit_hashes: @[u64],
     root_audit_hash: u64
-) -> bool {
+) -> bool8 {
     all_audits_match_loop(review_audit_hashes, root_audit_hash, 0)
 }
 
@@ -528,15 +528,15 @@ public data SemanticBindingRoleKey [copy] {
 }
 
 public data SemanticBindingValidationResult [copy] {
-    is_unique: bool;
-    strictly_ascending: bool;
+    is_unique: bool8;
+    strictly_ascending: bool8;
     consumer_group_count: u64;
 }
 
 machine binding_role_less(
     left: SemanticBindingRoleKey,
     right: SemanticBindingRoleKey
-) -> bool {
+) -> bool8 {
     left.consumer_identifier < right.consumer_identifier || (left.consumer_identifier == right.consumer_identifier && (left.purpose < right.purpose
         || (left.purpose == right.purpose && left.role_identifier < right.role_identifier)))
 }
@@ -544,7 +544,7 @@ machine binding_role_less(
 machine binding_role_equal(
     left: SemanticBindingRoleKey,
     right: SemanticBindingRoleKey
-) -> bool {
+) -> bool8 {
     left.consumer_identifier == right.consumer_identifier && left.purpose == right.purpose && left.role_identifier == right.role_identifier
 }
 
@@ -553,7 +553,7 @@ machine binding_role_prefix_contains(
     prefix_count: u64,
     target: SemanticBindingRoleKey,
     probe_index: u64
-) -> bool
+) -> bool8
     requires prefix_count <= entries.length
     requires probe_index <= prefix_count
     terminates by prefix_count - probe_index {
@@ -574,7 +574,7 @@ machine consumer_group_prefix_contains(
     consumer_identifier: u64,
     purpose: u8,
     probe_index: u64
-) -> bool
+) -> bool8
     requires prefix_count <= entries.length
     requires probe_index <= prefix_count
     terminates by prefix_count - probe_index {
@@ -594,7 +594,7 @@ machine scan_semantic_binding_roles(
     entries: @[SemanticBindingRoleKey],
     entry_count: u64,
     entry_index: u64,
-    strictly_ascending: bool,
+    strictly_ascending: bool8,
     group_count: u64
 ) -> SemanticBindingValidationResult
     requires entry_count <= entries.length
@@ -624,7 +624,7 @@ machine scan_semantic_binding_roles(
                 false -> {
                     transition strictly_ascending && binding_role_less(previous, current) {
                         true -> {
-                            let same_consumer_group: bool = previous.consumer_identifier == current.consumer_identifier && previous.purpose == current.purpose;
+                            let same_consumer_group: bool8 = previous.consumer_identifier == current.consumer_identifier && previous.purpose == current.purpose;
                             let next_group_count: u64 = match same_consumer_group {
                                 true -> group_count,
                                 false -> group_count + 1u64
@@ -650,7 +650,7 @@ machine scan_semantic_binding_roles(
                                             }
                                         },
                                         false -> {
-                                            let seen_group: bool = consumer_group_prefix_contains(
+                                            let seen_group: bool8 = consumer_group_prefix_contains(
                                                 entries,
                                                 entry_index,
                                                 current.consumer_identifier,

@@ -88,26 +88,26 @@ public machine select_machine_entry_state(
 
 // Mirrors file_imports.rs::NamespaceDeclarations::record_import + register filter.
 public machine should_register_file_import(
-    has_non_product_qualifier: bool,
-    has_code_qualifier: bool,
-    is_build_dependency_scope: bool
-) -> bool {
+    has_non_product_qualifier: bool8,
+    has_code_qualifier: bool8,
+    is_build_dependency_scope: bool8
+) -> bool8 {
     has_non_product_qualifier && (has_code_qualifier || !is_build_dependency_scope)
 }
 
 public data EvidenceCollectionResult [copy] {
     count: u32;
-    overflow: bool;
+    overflow: bool8;
 }
 
 data EvidenceWriteResult [copy] {
     written_count: u64;
-    overflow: bool;
+    overflow: bool8;
 }
 
 data EvidencePushResult [copy] {
     stack_depth: u64;
-    overflow: bool;
+    overflow: bool8;
 }
 
 // Mirrors requirement_namespaces.rs::collect_requirements using iterative DFS
@@ -270,7 +270,7 @@ public machine collect_evidence_requirements(
                                 match word_index >= visited.length {
                                     true -> EvidenceWriteResult { written_count: written_count, overflow: true },
                                     false -> {
-                                        let already_visited: bool = (visited[word_index] & bit_mask) != 0u64;
+                                        let already_visited: bool8 = (visited[word_index] & bit_mask) != 0u64;
                                         match already_visited {
                                             true ->
                                                 depth_first_collect(

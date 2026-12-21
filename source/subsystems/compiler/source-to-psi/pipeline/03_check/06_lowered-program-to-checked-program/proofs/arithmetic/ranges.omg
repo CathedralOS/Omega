@@ -26,13 +26,13 @@ public const CHAIN_LEFT_ONLY: u8 = 1u8;
 public const CHAIN_BOTH_SIDES: u8 = 2u8;
 
 public data SignedRange [copy] {
-    valid: bool;
+    valid: bool8;
     low: i64;
     high: i64;
 }
 
 public data UnsignedRange [copy] {
-    valid: bool;
+    valid: bool8;
     low: u64;
     high: u64;
 }
@@ -117,7 +117,7 @@ public machine remainder_within_dividend_bounds(
     divisor_lo: i64,
     divisor_hi: i64
 ) -> SignedRange {
-    let divisor_safe: bool = divisor_lo >= 1i64 || divisor_hi <= -2i64;
+    let divisor_safe: bool8 = divisor_lo >= 1i64 || divisor_hi <= -2i64;
     match dividend_lo <= dividend_hi && divisor_lo <= divisor_hi && divisor_safe {
         false -> SignedRange { valid: false, low: 0i64, high: 0i64 },
         true -> {
@@ -152,8 +152,8 @@ public machine unsigned_remainder_below_divisor(
 public machine quotient_order_admitted(
     dividend_lo: i64,
     divisor_lo: i64,
-    strict: bool
-) -> bool {
+    strict: bool8
+) -> bool8 {
     match strict {
         true -> dividend_lo >= 1i64 && divisor_lo >= 2i64,
         false -> dividend_lo >= 0i64 && divisor_lo >= 1i64
@@ -167,7 +167,7 @@ machine all_divisible_step(
     coeffs: @[i64],
     pos: u64,
     divisor: i64
-) -> bool
+) -> bool8
     requires pos <= coeffs.length
     requires divisor != 0i64 && divisor != -1i64
     terminates by coeffs.length - pos {
@@ -185,7 +185,7 @@ public machine polynomial_remainder_is_zero(
     coeffs: @[i64],
     constant_term: i64,
     divisor: i64
-) -> bool {
+) -> bool8 {
     match divisor == 0i64 || divisor == -1i64 {
         true -> false,
         false -> constant_term % divisor == 0i64 && all_divisible_step(coeffs, 0u64, divisor)
@@ -206,7 +206,7 @@ public data WrappingChainStepResult [copy] {
     guard_mode: u8;
     disjunction_splits: u64;
     direct_checks: u64;
-    proved_bounded: bool;
+    proved_bounded: bool8;
 }
 
 // Mirrors `#22942`: wrapping guard subgoals inside bound derivation always run
@@ -222,17 +222,17 @@ public machine affine_wrapping_guard_mode(
 
 public machine wrapping_guard_allows_case_split(
     op_kind: u8
-) -> bool {
+) -> bool8 {
     affine_wrapping_guard_mode(op_kind) == GUARD_PROOF_MODE_FULL
 }
 
 machine propagate_wrapping_chain_loop(
     op_kinds: @[u8],
-    guard_direct_provable: @[bool],
+    guard_direct_provable: @[bool8],
     step_count: u64,
     step_index: u64,
     direct_checks: u64,
-    all_proved: bool
+    all_proved: bool8
 ) -> WrappingChainStepResult
     requires step_count <= op_kinds.length
     requires step_count <= guard_direct_provable.length
@@ -249,7 +249,7 @@ machine propagate_wrapping_chain_loop(
             },
         true -> {
             let mode: u8 = affine_wrapping_guard_mode(op_kinds[step_index]);
-            let step_ok: bool = mode == GUARD_PROOF_MODE_DIRECT_ONLY && guard_direct_provable[step_index];
+            let step_ok: bool8 = mode == GUARD_PROOF_MODE_DIRECT_ONLY && guard_direct_provable[step_index];
             propagate_wrapping_chain_loop(op_kinds, guard_direct_provable, step_count, step_index + 1u64, direct_checks + 1u64, all_proved && step_ok)
         }
     }
@@ -259,7 +259,7 @@ machine propagate_wrapping_chain_loop(
 // diamonds in strictly linear O(N) direct checks with zero disjunction splits.
 public machine propagate_wrapping_chain_direct(
     op_kinds: @[u8],
-    guard_direct_provable: @[bool],
+    guard_direct_provable: @[bool8],
     step_count: u64
 ) -> WrappingChainStepResult
     requires step_count <= op_kinds.length

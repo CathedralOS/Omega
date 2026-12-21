@@ -53,33 +53,33 @@ public data AcceptanceWireRecoveryResult [copy] {
 }
 
 data WriteCursor [copy] {
-    ok: bool;
+    ok: bool8;
     pos: u64;
 }
 
 data LineSplit [copy] {
-    found: bool;
+    found: bool8;
     line_end: u64;
     next_offset: u64;
 }
 
 data SpaceSplit [copy] {
-    found: bool;
+    found: bool8;
     space_pos: u64;
 }
 
 data HexDigestResult [copy] {
-    ok: bool;
+    ok: bool8;
     digest: [u8; 32];
 }
 
 data U64ParseResult [copy] {
-    ok: bool;
+    ok: bool8;
     value: u64;
 }
 
 data SectionReadResult [copy] {
-    ok: bool;
+    ok: bool8;
     payload_offset: u64;
     payload_length: u64;
     next_offset: u64;
@@ -140,7 +140,7 @@ machine bytes_equal_loop(
     left: @[u8],
     right: @[u8],
     byte_index: u64
-) -> bool
+) -> bool8
     requires left.length == right.length
     requires byte_index <= left.length
     terminates by left.length - byte_index {
@@ -157,7 +157,7 @@ machine bytes_equal_loop(
 machine bytes_equal(
     left: @[u8],
     right: @[u8]
-) -> bool {
+) -> bool8 {
     transition left.length == right.length {
         false -> false,
         true -> bytes_equal_loop(left, right, 0u64)
@@ -167,7 +167,7 @@ machine bytes_equal(
 public machine digests_equal(
     left: @[u8; 32],
     right: @[u8; 32]
-) -> bool {
+) -> bool8 {
     digests_equal_loop(left, right, 0u64)
 }
 
@@ -175,7 +175,7 @@ machine digests_equal_loop(
     left: @[u8; 32],
     right: @[u8; 32],
     byte_index: u64
-) -> bool
+) -> bool8
     requires byte_index <= DIGEST_BYTES
     terminates by DIGEST_BYTES - byte_index {
     transition byte_index < DIGEST_BYTES {
@@ -192,7 +192,7 @@ machine digests_lt_loop(
     left: @[u8; 32],
     right: @[u8; 32],
     byte_index: u64
-) -> bool
+) -> bool8
     requires byte_index <= DIGEST_BYTES
     terminates by DIGEST_BYTES - byte_index {
     transition byte_index < DIGEST_BYTES {
@@ -211,7 +211,7 @@ public machine acceptance_row_key_lt(
     left_key: @[u8; 32],
     right_kind: u64,
     right_key: @[u8; 32]
-) -> bool {
+) -> bool8 {
     match {
         left_kind < right_kind -> true,
         left_kind > right_kind -> false,
@@ -365,7 +365,7 @@ machine encode_rows_loop(
             let row: CanonicalAcceptanceRow = rows[row_index];
             let m_off: u64 = row.meaning_offset;
             let m_len: u64 = row.meaning_length;
-            let order_ok: bool = match row_index == 0u64 {
+            let order_ok: bool8 = match row_index == 0u64 {
                 true -> true,
                 false -> {
                     let prev: CanonicalAcceptanceRow = rows[row_index - 1u64];
@@ -396,7 +396,7 @@ machine encode_rows_loop(
 }
 
 data AcceptanceBudget [copy] {
-    fits: bool;
+    fits: bool8;
     remaining: u64;
 }
 
@@ -416,7 +416,7 @@ machine measure_encode_rows_loop(
     row_index: u64,
     row_count: u64,
     remaining: u64
-) -> bool
+) -> bool8
     requires row_count <= rows.length
     requires row_index <= row_count
     terminates by row_count - row_index {
@@ -426,7 +426,7 @@ machine measure_encode_rows_loop(
             let row: CanonicalAcceptanceRow = rows[row_index];
             let m_off: u64 = row.meaning_offset;
             let m_len: u64 = row.meaning_length;
-            let order_ok: bool = match row_index == 0u64 {
+            let order_ok: bool8 = match row_index == 0u64 {
                 true -> true,
                 false -> {
                     let prev: CanonicalAcceptanceRow = rows[row_index - 1u64];
@@ -573,7 +573,7 @@ machine decode_hex_digest_loop(
     hex: @[u8],
     byte_index: u64,
     out: @mutable [u8; 32]
-) -> bool
+) -> bool8
     requires hex.length == HEX_DIGEST_BYTES
     requires byte_index <= DIGEST_BYTES
     terminates by DIGEST_BYTES - byte_index {
@@ -600,7 +600,7 @@ machine parse_hex_digest(
     transition hex.length == HEX_DIGEST_BYTES {
         false -> HexDigestResult { ok: false, digest: digest },
         true -> {
-            let ok: bool = decode_hex_digest_loop(hex, 0u64, @mutable digest);
+            let ok: bool8 = decode_hex_digest_loop(hex, 0u64, @mutable digest);
             HexDigestResult { ok: ok, digest: digest }
         }
     }
@@ -745,7 +745,7 @@ machine verify_rows_loop(
     offset: u64,
     row_index: u64,
     row_count: u64,
-    has_prev: bool,
+    has_prev: bool8,
     prev_kind: u64,
     prev_key: [u8; 32]
 ) -> RowLoopResult
@@ -773,7 +773,7 @@ machine verify_rows_loop(
                                     transition !key_res.ok {
                                         true -> RowLoopResult { status: |lab|::ERR_INVALID_FRAMING, next_offset: offset },
                                         false -> {
-                                            let order_ok: bool = match has_prev {
+                                            let order_ok: bool8 = match has_prev {
                                                 false -> true,
                                                 true -> acceptance_row_key_lt(prev_kind, @prev_key, kind, @key_res.digest)
                                             };
@@ -851,7 +851,7 @@ machine recover_rows_loop(
                                     transition !key_res.ok {
                                         true -> RowLoopResult { status: |lab|::ERR_INVALID_FRAMING, next_offset: offset },
                                         false -> {
-                                            let order_ok: bool = match row_index == 0u64 {
+                                            let order_ok: bool8 = match row_index == 0u64 {
                                                 true -> true,
                                                 false -> {
                                                     let prev: CanonicalAcceptanceRow = rows_out[row_index - 1u64];

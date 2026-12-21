@@ -25,7 +25,7 @@ use publication/publication_lists.omg;
 machine publish_empty_frame(
     input: @|canon|::CanonicalPublishInput,
     spec: |canon|::PublishedMachineSpec
-) -> bool {
+) -> bool8 {
     let start: u64 = spec.first_structural_param as u64;
     let count: u64 = spec.structural_param_count as u64;
     transition {
@@ -42,7 +42,7 @@ machine publish_empty_frame(
         first: u64,
         count: u64,
         offset: u64
-    ) -> bool
+    ) -> bool8
         requires first <= |scalar|::MAX_BLOCKS && count <= |scalar|::MAX_BLOCKS - first
         requires offset <= count
         terminates by count - offset {
@@ -64,7 +64,7 @@ machine publish_empty_frame(
     machine opaque_write_frame(
         op: |canon|::PublishedStructOp,
         parameters: @[|canon|::PublishedStructuralParam]
-    ) -> bool {
+    ) -> bool8 {
         let tag: u8 = op.op_tag;
         match {
             tag == |sop_enc|::OP_TRAPPING_INTEGER || tag == |sop_enc|::OP_BOUNDARY_CALL || tag == |sop_enc|::OP_ESTABLISH_BYTE_SEQUENCE_LITERAL -> true,
@@ -83,7 +83,7 @@ machine publish_empty_frame(
         parameters: @[|canon|::PublishedStructuralParam],
         destination: u64,
         index: u64
-    ) -> bool
+    ) -> bool8
         requires index <= parameters.length
         terminates by parameters.length - index {
         transition index < parameters.length {
@@ -104,7 +104,7 @@ machine publish_empty_frame(
         first: u64,
         count: u64,
         offset: u64
-    ) -> bool
+    ) -> bool8
         requires offset <= count
         terminates by count - offset {
         transition {
@@ -181,7 +181,7 @@ machine commit_clauses(
     props: @[|evidence|::ScalarContractProp],
     first: u64,
     count: u64
-) -> bool
+) -> bool8
     terminates by count {
     transition {
         count == 0 -> true,
@@ -223,8 +223,8 @@ machine scalar_contract_digest(
     let promises: |canon|::ScalarPromises = spec.promises;
     mutable enc: |digest|::DomainDigestEncoder;
     |digest|::dde_init(@mutable enc, "omega.lowered-machine-public-contract.v2\0");
-    let callable_ok: bool = commit_identity(scratch, scratch.callable_id_idx[index], @mutable enc);
-    let formals_ok: bool = match spec.structural_param_count == 0u32 && spec.param_order_count == 0u32 {
+    let callable_ok: bool8 = commit_identity(scratch, scratch.callable_id_idx[index], @mutable enc);
+    let formals_ok: bool8 = match spec.structural_param_count == 0u32 && spec.param_order_count == 0u32 {
         true ->
             spec.first_param <= |canon|::CANONICAL_MAX_PARAMS && spec.param_count <= |canon|::CANONICAL_MAX_PARAMS - spec.first_param && commit_formals(
                 input,
@@ -254,15 +254,15 @@ machine scalar_contract_digest(
             )
         }
     };
-    let typed: bool = callable_ok && formals_ok && commit_identity(scratch, scratch.result_type_idx[index], @mutable enc);
+    let typed: bool8 = callable_ok && formals_ok && commit_identity(scratch, scratch.result_type_idx[index], @mutable enc);
     // Rust hashes the requirement count followed by the ordered premises and
     // guarantees. There is no second length prefix for the guarantees.
     |digest|::dde_len(@mutable enc, spec.contract_require_count as u64);
     transition typed && commit_clauses(@mutable enc, @input.contract_requires[..], spec.first_contract_require as u64, spec.contract_require_count as u64)
             && commit_clauses(@mutable enc, @input.contract_ensures[..], spec.first_contract_ensure as u64, spec.contract_ensure_count as u64) {
         true -> {
-            let has_trap: bool = (promises.crash_mask & |scalar|::CRASH_MASK_TRAP) != 0u8;
-            let has_abort: bool = (promises.crash_mask & |scalar|::CRASH_MASK_ABORT) != 0u8;
+            let has_trap: bool8 = (promises.crash_mask & |scalar|::CRASH_MASK_TRAP) != 0u8;
+            let has_abort: bool8 = (promises.crash_mask & |scalar|::CRASH_MASK_ABORT) != 0u8;
             let crash_bucket_count: u64 = (
                 match has_trap {
                     true -> 1u64,
@@ -301,7 +301,7 @@ machine scalar_contract_digest(
             |digest|::dde_bool(@mutable enc, promises.authored_reaches);
             |digest|::dde_bool(@mutable enc, promises.authored_invokes);
             |digest|::dde_bool(@mutable enc, true); // declared_crash_routes is always present
-            let reach_ok: bool = commit_service_row(input, scratch, spec.first_service_reach, spec.service_reach_count, false, @mutable enc);
+            let reach_ok: bool8 = commit_service_row(input, scratch, spec.first_service_reach, spec.service_reach_count, false, @mutable enc);
             match reach_ok && commit_service_row(input, scratch, spec.first_synchronous_entry, spec.synchronous_entry_count, true, @mutable enc) {
                 false -> {
                     mutable invalid: [u8; 32];
@@ -331,9 +331,9 @@ machine scalar_contract_digest(
         scratch: @|canon|::CanonicalPublishScratch,
         first: u64,
         count: u64,
-        synchronous: bool,
+        synchronous: bool8,
         enc: @mutable |digest|::DomainDigestEncoder
-    ) -> bool {
+    ) -> bool8 {
         mutable ids: [u32; 32];
         transition {
             count == 0 -> true,
@@ -359,7 +359,7 @@ machine scalar_contract_digest(
         count: u64,
         idx: u64,
         enc: @mutable |digest|::DomainDigestEncoder
-    ) -> bool
+    ) -> bool8
         requires idx <= count, count <= ids.length
         terminates by count - idx {
         transition {
@@ -375,7 +375,7 @@ machine scalar_contract_digest(
         at: u64,
         remaining: u64,
         enc: @mutable |digest|::DomainDigestEncoder
-    ) -> bool
+    ) -> bool8
         terminates by remaining {
         transition {
             remaining == 0 -> true,
@@ -402,7 +402,7 @@ machine scalar_contract_digest(
         scalar_off: u64,
         struct_off: u64,
         enc: @mutable |digest|::DomainDigestEncoder
-    ) -> bool
+    ) -> bool8
         requires order_off <= order_count, order_first <= input.machine_param_order_count, order_count <= input.machine_param_order_count - order_first
         requires input.machine_param_order_count <= |canon|::CANONICAL_MAX_MACHINE_PARAM_ORDER
         requires spec.first_param <= |canon|::CANONICAL_MAX_PARAMS, spec.param_count <= |canon|::CANONICAL_MAX_PARAMS - spec.first_param
@@ -470,7 +470,7 @@ machine commit_identity(
     scratch: @|canon|::CanonicalPublishScratch,
     id: u32,
     enc: @mutable |digest|::DomainDigestEncoder
-) -> bool {
+) -> bool8 {
     let slot: |prefix|::IdentitySlot = |publication_lists|::identity_slot(scratch, id);
     transition slot.start < slot.end && slot.end <= |canon|::CANONICAL_MAX_ID_TEXT {
         true -> {

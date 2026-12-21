@@ -20,18 +20,18 @@ public machine rec_reject(
 
 public data OwnerMergeResult [copy] {
     status: u64;
-    has_owner: bool;
+    has_owner: bool8;
     owner: u64;
 }
 
 public data ChildOwnerEntry [copy] {
-    is_record: bool;
-    has_owner: bool;
+    is_record: bool8;
+    has_owner: bool8;
     owner: u64;
 }
 
 public data ErasedFieldInput [copy] {
-    case_valid: bool;
+    case_valid: bool8;
     case_idx: u64;
     position: u64;
     symbol: u64;
@@ -39,7 +39,7 @@ public data ErasedFieldInput [copy] {
 
 public data MintedFieldRow [copy] {
     field_id: u64;
-    is_erased: bool;
+    is_erased: bool8;
     source_symbol: u64;
 }
 
@@ -56,7 +56,7 @@ public data RecordClauseWorkPlan [copy] {
     record_field_count: u64;
     case_count: u64;
     non_empty_case_count: u64;
-    has_application: bool;
+    has_application: bool8;
 }
 
 public data RecordClauseWorkStats [copy] {
@@ -67,9 +67,9 @@ public data RecordClauseWorkStats [copy] {
 }
 
 public machine merge_constant_owner(
-    has_left: bool,
+    has_left: bool8,
     left: u64,
-    has_right: bool,
+    has_right: bool8,
     right: u64
 ) -> OwnerMergeResult {
     match has_left && has_right {
@@ -94,7 +94,7 @@ public machine merge_children_owners_loop(
     children: @[ChildOwnerEntry],
     count: u64,
     index: u64,
-    has_owner: bool,
+    has_owner: bool8,
     owner: u64
 ) -> OwnerMergeResult
     requires index <= children.length
@@ -124,7 +124,7 @@ public machine mint_fields_in_authored_order_loop(
     erased: @[ErasedFieldInput],
     erased_total: u64,
     erased_cursor: u64,
-    case_valid: bool,
+    case_valid: bool8,
     case_idx: u64,
     position: u64,
     next_id: @mutable u64,
@@ -138,7 +138,7 @@ public machine mint_fields_in_authored_order_loop(
     match position >= out_rows.length {
         true -> rec_foreign(),
         false -> {
-            let take_erased: bool = match (erased_cursor < erased_total) && (erased_cursor < erased.length) {
+            let take_erased: bool8 = match (erased_cursor < erased_total) && (erased_cursor < erased.length) {
                 true -> {
                     let e: ErasedFieldInput = erased[erased_cursor];
                     (e.case_valid == case_valid) && (!case_valid || (e.case_idx == case_idx)) && (e.position == position)
@@ -279,7 +279,7 @@ public machine slice_contains_u64_loop(
     count: u64,
     index: u64,
     needle: u64
-) -> bool
+) -> bool8
     requires index <= items.length
     terminates by items.length - index {
     match index >= count || index >= items.length {
@@ -298,7 +298,7 @@ public machine has_erased_lifetimes_loop(
     index: u64,
     used_regions: @[u64],
     used_count: u64
-) -> bool
+) -> bool8
     requires index <= own_regions.length
     terminates by own_regions.length - index {
     match index >= own_count || index >= own_regions.length {
@@ -316,7 +316,7 @@ public machine detect_erased_lifetimes(
     own_count: u64,
     used_regions: @[u64],
     used_count: u64
-) -> bool {
+) -> bool8 {
     match own_count == 0u64 {
         true -> false,
         false -> has_erased_lifetimes_loop(own_regions, own_count, 0u64, used_regions, used_count)

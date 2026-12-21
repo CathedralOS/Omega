@@ -29,7 +29,7 @@ public data SourceReviewPackageRow [copy] {
     patch_offset: u64;
     patch_length: u64;
     changed_entries: u64;
-    requires_standalone_audit: bool;
+    requires_standalone_audit: bool8;
 }
 
 public data SourceReviewAssemblyOutcome [copy] {
@@ -41,7 +41,7 @@ public data SourceReviewAssemblyOutcome [copy] {
 }
 
 data WriteStep [copy] {
-    ok: bool;
+    ok: bool8;
     written: u64;
 }
 
@@ -250,11 +250,11 @@ machine append_baseline_preamble(
 machine append_patch_success_report(
     report: @mutable [u8],
     cursor: u64,
-    has_baseline: bool,
+    has_baseline: bool8,
     name: @[u8],
     identity_hex: @[u8; 12],
     changed_entries: u64,
-    requires_standalone_audit: bool
+    requires_standalone_audit: bool8
 ) -> WriteStep
     requires cursor <= report.length
     ensures result.written <= report.length {
@@ -334,7 +334,7 @@ machine span_in_bounds(
     offset: u64,
     length: u64,
     pool_len: u64
-) -> bool {
+) -> bool8 {
     transition offset <= pool_len {
         false -> false,
         true -> length <= pool_len - offset
@@ -345,7 +345,7 @@ machine fits_within_limit(
     cursor: u64,
     add_len: u64,
     byte_limit: u64
-) -> bool {
+) -> bool8 {
     transition cursor <= byte_limit {
         false -> false,
         true -> add_len <= byte_limit - cursor
@@ -356,17 +356,17 @@ machine rows_valid_loop(
     rows: @[SourceReviewPackageRow],
     pool_len: u64,
     row_index: u64
-) -> bool
+) -> bool8
     requires row_index <= rows.length
     terminates by rows.length - row_index {
     transition row_index < rows.length {
         false -> true,
         true -> {
             let row: SourceReviewPackageRow = rows[row_index];
-            let tags_ok: bool = row.baseline_kind <= BASELINE_UNAVAILABLE && row.patch_status <= PATCH_ERR_RESOURCE_LIMIT;
-            let name_ok: bool = span_in_bounds(row.name_offset, row.name_length, pool_len);
-            let reason_ok: bool = span_in_bounds(row.baseline_reason_offset, row.baseline_reason_length, pool_len);
-            let patch_ok: bool = span_in_bounds(row.patch_offset, row.patch_length, pool_len);
+            let tags_ok: bool8 = row.baseline_kind <= BASELINE_UNAVAILABLE && row.patch_status <= PATCH_ERR_RESOURCE_LIMIT;
+            let name_ok: bool8 = span_in_bounds(row.name_offset, row.name_length, pool_len);
+            let reason_ok: bool8 = span_in_bounds(row.baseline_reason_offset, row.baseline_reason_length, pool_len);
+            let patch_ok: bool8 = span_in_bounds(row.patch_offset, row.patch_length, pool_len);
             transition tags_ok && name_ok && reason_ok && patch_ok {
                 false -> false,
                 true -> rows_valid_loop(rows, pool_len, row_index + 1u64)
@@ -449,7 +449,7 @@ machine assemble_rows_loop(
                                         fallback_count: 0u64
                                     },
                                 true -> {
-                                    let fits_semantic_limit: bool = row.patch_status == PATCH_OK && fits_within_limit(
+                                    let fits_semantic_limit: bool8 = row.patch_status == PATCH_OK && fits_within_limit(
                                         doc_cursor,
                                         patch_slice.length,
                                         document_byte_limit
@@ -516,7 +516,7 @@ machine assemble_rows_loop(
                                                     },
                                                 true -> {
                                                     let msg_len: u64 = fb_step.written - msg_start;
-                                                    let fb_fits_limit: bool = fits_within_limit(doc_cursor, msg_len, document_byte_limit);
+                                                    let fb_fits_limit: bool8 = fits_within_limit(doc_cursor, msg_len, document_byte_limit);
                                                     transition fb_fits_limit {
                                                         false ->
                                                             assemble_rows_loop(
@@ -579,7 +579,7 @@ machine assemble_rows_loop(
 machine append_report_footer(
     report_out: @mutable [u8],
     cursor: u64,
-    has_accepted_lock: bool,
+    has_accepted_lock: bool8,
     output_path: @[u8]
 ) -> WriteStep
     requires cursor <= report_out.length
@@ -607,7 +607,7 @@ machine append_report_footer(
 }
 
 data SourceReviewBudget [copy] {
-    fits: bool;
+    fits: bool8;
     remaining: u64;
 }
 
@@ -677,10 +677,10 @@ machine measure_baseline_preamble(
 
 machine measure_patch_success_report(
     remaining: u64,
-    has_baseline: bool,
+    has_baseline: bool8,
     name_len: u64,
     changed_entries: u64,
-    requires_standalone_audit: bool
+    requires_standalone_audit: bool8
 ) -> SourceReviewBudget {
     let kind_len: u64 = match has_baseline {
         true -> "Source diff: ".length,
@@ -736,7 +736,7 @@ machine measure_fallback_report_line(
 
 machine measure_report_footer(
     remaining: u64,
-    has_accepted_lock: bool,
+    has_accepted_lock: bool8,
     output_path_len: u64
 ) -> SourceReviewBudget {
     let note_len: u64 = "Capability comparison uses accepted lock policy independently of old-source availability.\n".length;
@@ -769,9 +769,9 @@ machine measure_source_review_rows_loop(
     doc_cursor: u64,
     doc_capacity: u64,
     rep_remaining: u64,
-    has_accepted_lock: bool,
+    has_accepted_lock: bool8,
     output_path_len: u64
-) -> bool
+) -> bool8
     requires row_index <= rows.length
     requires doc_cursor <= doc_capacity
     terminates by rows.length - row_index {
@@ -783,7 +783,7 @@ machine measure_source_review_rows_loop(
             transition pre_fit.fits {
                 false -> false,
                 true -> {
-                    let fits_semantic_limit: bool = row.patch_status == PATCH_OK && fits_within_limit(doc_cursor, row.patch_length, document_byte_limit);
+                    let fits_semantic_limit: bool8 = row.patch_status == PATCH_OK && fits_within_limit(doc_cursor, row.patch_length, document_byte_limit);
                     transition fits_semantic_limit {
                         true -> {
                             let rep_fit: SourceReviewBudget = measure_patch_success_report(
@@ -814,7 +814,7 @@ machine measure_source_review_rows_loop(
                                 false -> false,
                                 true -> {
                                     let msg_len: u64 = pre_fit.remaining - fb_fit.remaining;
-                                    let fb_fits_limit: bool = fits_within_limit(doc_cursor, msg_len, document_byte_limit);
+                                    let fb_fits_limit: bool8 = fits_within_limit(doc_cursor, msg_len, document_byte_limit);
                                     transition fb_fits_limit {
                                         false ->
                                             measure_source_review_rows_loop(
@@ -860,7 +860,7 @@ machine measure_source_review_rows_loop(
 public machine assemble_source_review(
     rows: @[SourceReviewPackageRow],
     text_pool: @[u8],
-    has_accepted_lock: bool,
+    has_accepted_lock: bool8,
     output_path: @[u8],
     document_byte_limit: u64,
     document_out: @mutable [u8],
@@ -889,7 +889,7 @@ public machine assemble_source_review(
                         fallback_count: 0u64
                     },
                 true -> {
-                    let fits_all: bool = measure_source_review_rows_loop(
+                    let fits_all: bool8 = measure_source_review_rows_loop(
                         rows,
                         0u64,
                         document_byte_limit,

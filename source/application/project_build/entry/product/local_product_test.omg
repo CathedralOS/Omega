@@ -219,7 +219,7 @@ machine register_path(
 
 machine provider_activation(
     storage: @mutable |buffers|::Buffers,
-    with_package: bool
+    with_package: bool8
 ) -> |receiver|::Invocation
     terminates?
     crashes? Trap {
@@ -285,7 +285,7 @@ public machine test_local_provider_ticket_survives_entry_binding_without_package
     |fixture|::check(|local|::admit(result, @storage.session, "demo", @storage.companion, |targets|::PROFILE_LINUX_X64, @mutable policy, @mutable selected) in |local|::Admission::Accepted);
     |fixture|::check(selected.count == 1 && policy.requests.count == 1 && policy.target == |catalog|::TARGET_LINUX_X86_64);
     |fixture|::check(|providers|::applies(policy.requests.rows[0], policy.target));
-    |fixture|::check(|symbols|::name_equals(@policy.requests.names, policy.requests.rows[0].request.provider.name, "|app|::Actual"));
+    |fixture|::check(|symbols|::name_equals(@policy.requests.names, policy.requests.rows[0].request.provider.name, "|app|::Actual") == true);
     |fixture|::check(|local|::admit(result, @storage.session, "demo", @storage.companion, |targets|::PROFILE_MACOS_X64, @mutable policy, @mutable selected) in |local|::Admission::Accepted);
     |fixture|::check(selected.count == 1 && policy.requests.count == 1 && !|providers|::applies(policy.requests.rows[0], policy.target));
     storage.session.providers.rows[0].request.provider.written.end = 72;
@@ -527,7 +527,7 @@ public machine test_two_targets_select_different_local_machines(
     let arguments: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_REFERENCE, texts, |types|::REF_ACCESS_SHARED, 0);
     product.machine_overloads[main_row].parameter_count = 1;
     let wrong: u32 = typed.pool.args_count;
-    |fixture|::check(|types|::append_type_arg(@mutable typed.pool, |types|::TYPE_U64));
+    |fixture|::check(|types|::append_type_arg(@mutable typed.pool, |types|::TYPE_U64) == true);
     typed.sym_types[main_row] = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_MACHINE, wrong, 1, |types|::TYPE_UNIT);
     match select(@roots, @build_file, "app", @member, product, @parameters[..], @typed, |targets|::PROFILE_LINUX_X64, 0) {
         |local|::Selection::WrongArguments { name, index, actual, mode } ->
@@ -540,7 +540,7 @@ public machine test_two_targets_select_different_local_machines(
         }
     };
     let start: u32 = typed.pool.args_count;
-    |fixture|::check(|types|::append_type_arg(@mutable typed.pool, arguments));
+    |fixture|::check(|types|::append_type_arg(@mutable typed.pool, arguments) == true);
     typed.sym_types[main_row] = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_MACHINE, start, 1, |types|::TYPE_UNIT);
     |fixture|::check(|local|::process_argument(@typed.pool, typed.sym_types[main_row]) == arguments);
     |fixture|::check(|local|::process_argument(@typed.pool, unit) == |types|::TYPE_NONE);
@@ -624,7 +624,7 @@ machine check_arguments(
         false -> {},
         true -> {
             let start: u32 = pool.args_count;
-            |fixture|::check(|types|::append_type_arg(pool, invalid[index]));
+            |fixture|::check(|types|::append_type_arg(pool, invalid[index]) == true);
             let signature: u32 = |types|::intern_type(pool, |types|::TY_KIND_MACHINE, start, 1, |types|::TYPE_UNIT);
             |fixture|::check(signature != |types|::TYPE_NONE && |local|::process_argument(pool, signature) == |types|::TYPE_NONE);
             check_arguments(pool, invalid, index + 1)
@@ -774,7 +774,7 @@ public machine test_plan_requires_the_executed_build_operand()
 machine check_message(
     planning: @|local|::Planning,
     roots: @|executed|::Executed,
-    duplicate: bool,
+    duplicate: bool8,
     expected: @[u8]
 )
     crashes? Trap {

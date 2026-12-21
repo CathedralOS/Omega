@@ -9,7 +9,7 @@ public trait RetainedImageTests {
 }
 
 machine require_true(
-    condition: bool
+    condition: bool8
 )
     crashes? Trap {
     match condition {
@@ -61,7 +61,7 @@ machine make_digest(
 
 machine is_admitted(
     status: |ri|::RetainedImageStatus
-) -> bool {
+) -> bool8 {
     match status {
         |ri|::RetainedImageStatus::AdmittedOk -> true,
         _ -> false
@@ -70,7 +70,7 @@ machine is_admitted(
 
 machine is_invalid_provision(
     status: |ri|::RetainedImageStatus
-) -> bool {
+) -> bool8 {
     match status {
         |ri|::RetainedImageStatus::InvalidProvision -> true,
         _ -> false
@@ -79,7 +79,7 @@ machine is_invalid_provision(
 
 machine is_inspection_error(
     status: |ri|::RetainedImageStatus
-) -> bool {
+) -> bool8 {
     match status {
         |ri|::RetainedImageStatus::NativeArtifactInspection -> true,
         _ -> false

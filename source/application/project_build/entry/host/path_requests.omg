@@ -50,7 +50,7 @@ machine select(
     host: @|requests|::Host,
     identity: u64,
     structural_type: u64,
-    absolute_root: bool,
+    absolute_root: bool8,
     base_dir: @[u8],
     output: @mutable [u8]
 ) -> Resolution {
@@ -93,7 +93,7 @@ machine owns_span(
     first: u64,
     end: u64,
     used: u64
-) -> bool {
+) -> bool8 {
     transition {
         slot >= rows.length -> false,
         slot + 1 == rows.length && end != used -> false,
@@ -138,14 +138,14 @@ machine normalize(
 
 public machine is_separator(
     byte: u8,
-    windows: bool
-) -> bool {
+    windows: bool8
+) -> bool8 {
     byte == 47 || (windows && byte == 92)
 }
 
 machine is_drive_letter(
     byte: u8
-) -> bool {
+) -> bool8 {
     (byte >= 65 && byte <= 90) || (byte >= 97 && byte <= 122)
 }
 
@@ -172,8 +172,8 @@ public machine root_prefix_length(
     machine share(
         text: @[u8],
         index: u64,
-        has_server: bool,
-        has_segment: bool
+        has_server: bool8,
+        has_segment: bool8
     ) -> u64
         requires index <= text.length
         terminates by text.length - index {
@@ -196,7 +196,7 @@ public machine root_prefix_length(
 
 public machine canonical_host_root(
     path: @[u8]
-) -> bool {
+) -> bool8 {
     let prefix: u64 = root_prefix_length(path);
     transition {
         prefix == 0 || prefix > path.length || !|declarations|::is_valid_utf8(path) -> false,
@@ -209,7 +209,7 @@ public machine canonical_host_root(
         rest: @[u8],
         index: u64,
         segment_start: u64
-    ) -> bool
+    ) -> bool8
         requires segment_start <= index && index <= rest.length
         terminates by rest.length - index {
         transition {
@@ -225,7 +225,7 @@ public machine canonical_host_root(
         rest: @[u8],
         start: u64,
         end: u64
-    ) -> bool
+    ) -> bool8
         requires start <= end && end <= rest.length {
         transition {
             start == end -> false,
@@ -254,13 +254,13 @@ machine local_root(
         locator.length == 0 || !printable(locator, 0) || !|declarations|::is_valid_utf8(locator) -> Resolution::InvalidPath,
         loc_prefix > 0 -> copy_path(output, 0, locator, slot, alias),
         _ -> {
-            let strip_extended: bool = req_prefix == 7 && requester.length >= 7 && requester[0] == 92 && requester[1] == 92 && requester[2] == 63
+            let strip_extended: bool8 = req_prefix == 7 && requester.length >= 7 && requester[0] == 92 && requester[1] == 92 && requester[2] == 63
                 && requester[3] == 92;
             let base: @[u8] = match strip_extended {
                 true -> @requester[4..],
                 false -> requester
             };
-            let windows: bool = base.length > 0 && base[0] != 47;
+            let windows: bool8 = base.length > 0 && base[0] != 47;
             let root: |bytes|::WriteResult = |bytes|::write_bytes(output, 0, base);
             transition {
                 !root.ok || base.length == 0 || base.length >= output.length -> Resolution::Capacity,
@@ -293,7 +293,7 @@ machine local_root(
     machine printable(
         text: @[u8],
         i: u64
-    ) -> bool
+    ) -> bool8
         requires i <= text.length
         terminates by text.length - i {
         transition {

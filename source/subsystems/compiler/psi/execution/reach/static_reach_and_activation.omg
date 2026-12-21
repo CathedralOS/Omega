@@ -59,7 +59,7 @@ public data ExecutionDeclarationsHeader [copy] {
 
 public machine execution_declarations_consistent(
     h: ExecutionDeclarationsHeader
-) -> bool
+) -> bool8
     reaches none {
     h.suspension_call_plan_count == h.suspension_call_plans_len
 }
@@ -168,7 +168,7 @@ public data StaticReachApplicationRow [copy] {
 public data SortedU64Set16 [copy] {
     items: [u64; 16];
     len: u32;
-    overflowed: bool;
+    overflowed: bool8;
 }
 
 // Mirrors `ContractDependency<Vec<ServiceId>, Vec<MachineId>>`
@@ -179,7 +179,7 @@ public data StaticReachTerm [copy] {
 
 // Mirrors `ContractDependency<bool, Vec<MachineId>>` where `concrete == true` absorbs all parameters.
 public data StaticOperationalTerm [copy] {
-    concrete: bool;
+    concrete: bool8;
     parameters: SortedU64Set16;
 }
 
@@ -213,24 +213,24 @@ public machine static_reach_param_cmp(
 
 public data SortedU64SetSliceInsertResult [copy] {
     length: u64;
-    inserted: bool;
-    overflowed: bool;
+    inserted: bool8;
+    overflowed: bool8;
 }
 
 public data SortedU64SetSliceUnionResult [copy] {
     length: u64;
-    overflowed: bool;
+    overflowed: bool8;
 }
 
 public data StaticReachTermUnionSlicesResult [copy] {
     services_length: u64;
-    services_overflowed: bool;
+    services_overflowed: bool8;
     parameters_length: u64;
-    parameters_overflowed: bool;
+    parameters_overflowed: bool8;
 }
 
 public data StaticOperationalTermSlicesResult [copy] {
-    concrete: bool;
+    concrete: bool8;
     parameters_length: u64;
 }
 
@@ -347,7 +347,7 @@ machine sorted_set_merge_slices_loop(
     right_index: u64,
     output_items: @mutable [u64],
     output_length: u64,
-    overflowed: bool
+    overflowed: bool8
 ) -> SortedU64SetSliceUnionResult
     requires left_length <= left_items.length
     requires right_length <= right_items.length
@@ -359,8 +359,8 @@ machine sorted_set_merge_slices_loop(
     ensures result.length <= output_items.length
     reaches none
     terminates by left_length - left_index + right_length - right_index {
-    let has_left: bool = left_index < left_length;
-    let has_right: bool = right_index < right_length;
+    let has_left: bool8 = left_index < left_length;
+    let has_right: bool8 = right_index < right_length;
     transition !has_left && !has_right {
         true -> SortedU64SetSliceUnionResult { length: output_length, overflowed: overflowed },
         false -> {
@@ -463,10 +463,10 @@ machine sorted_set_merge_slices_loop(
 public machine sorted_set_union_slices(
     left_items: @[u64],
     left_length: u64,
-    left_overflowed: bool,
+    left_overflowed: bool8,
     right_items: @[u64],
     right_length: u64,
-    right_overflowed: bool,
+    right_overflowed: bool8,
     output_items: @mutable [u64]
 ) -> SortedU64SetSliceUnionResult
     ensures result.length <= output_items.length
@@ -479,7 +479,7 @@ public machine sorted_set_union_slices(
         true -> right_length,
         false -> right_items.length
     };
-    let initial_overflow: bool = left_overflowed || right_overflowed || left_length > left_items.length || right_length > right_items.length;
+    let initial_overflow: bool8 = left_overflowed || right_overflowed || left_length > left_items.length || right_length > right_items.length;
     transition bounded_left_length > 4611686018427387903u64 || bounded_right_length > 4611686018427387903u64 {
         true -> SortedU64SetSliceUnionResult { length: 0u64, overflowed: true },
         false ->
@@ -510,16 +510,16 @@ machine copy_u64_prefix_loop(
 public machine static_reach_term_union_slices(
     left_services: @[u64],
     left_services_length: u64,
-    left_services_overflowed: bool,
+    left_services_overflowed: bool8,
     right_services: @[u64],
     right_services_length: u64,
-    right_services_overflowed: bool,
+    right_services_overflowed: bool8,
     left_parameters: @[u64],
     left_parameters_length: u64,
-    left_parameters_overflowed: bool,
+    left_parameters_overflowed: bool8,
     right_parameters: @[u64],
     right_parameters_length: u64,
-    right_parameters_overflowed: bool,
+    right_parameters_overflowed: bool8,
     output_services: @mutable [u64],
     output_parameters: @mutable [u64]
 ) -> StaticReachTermUnionSlicesResult
@@ -553,10 +553,10 @@ public machine static_reach_term_union_slices(
 }
 
 public machine static_operational_term_normalize_slices(
-    concrete: bool,
+    concrete: bool8,
     parameters: @[u64],
     parameters_length: u64,
-    parameters_overflowed: bool,
+    parameters_overflowed: bool8,
     output_parameters: @mutable [u64]
 ) -> StaticOperationalTermSlicesResult
     ensures result.parameters_length <= output_parameters.length
@@ -571,14 +571,14 @@ public machine static_operational_term_normalize_slices(
 }
 
 public machine static_operational_term_union_slices(
-    left_concrete: bool,
+    left_concrete: bool8,
     left_parameters: @[u64],
     left_parameters_length: u64,
-    left_overflowed: bool,
-    right_concrete: bool,
+    left_overflowed: bool8,
+    right_concrete: bool8,
     right_parameters: @[u64],
     right_parameters_length: u64,
-    right_overflowed: bool,
+    right_overflowed: bool8,
     output_parameters: @mutable [u64]
 ) -> StaticOperationalTermSlicesResult
     ensures result.parameters_length <= output_parameters.length
@@ -607,56 +607,56 @@ public machine static_reach_summary_merge_slices(
     machine_id: u64,
     left_services: @[u64],
     left_services_length: u64,
-    left_services_overflowed: bool,
+    left_services_overflowed: bool8,
     right_services: @[u64],
     right_services_length: u64,
-    right_services_overflowed: bool,
+    right_services_overflowed: bool8,
     left_parameters: @[u64],
     left_parameters_length: u64,
-    left_parameters_overflowed: bool,
+    left_parameters_overflowed: bool8,
     right_parameters: @[u64],
     right_parameters_length: u64,
-    right_parameters_overflowed: bool,
-    left_suspension_concrete: bool,
+    right_parameters_overflowed: bool8,
+    left_suspension_concrete: bool8,
     left_suspension_parameters: @[u64],
     left_suspension_length: u64,
-    left_suspension_overflowed: bool,
-    right_suspension_concrete: bool,
+    left_suspension_overflowed: bool8,
+    right_suspension_concrete: bool8,
     right_suspension_parameters: @[u64],
     right_suspension_length: u64,
-    right_suspension_overflowed: bool,
-    left_blocking_concrete: bool,
+    right_suspension_overflowed: bool8,
+    left_blocking_concrete: bool8,
     left_blocking_parameters: @[u64],
     left_blocking_length: u64,
-    left_blocking_overflowed: bool,
-    right_blocking_concrete: bool,
+    left_blocking_overflowed: bool8,
+    right_blocking_concrete: bool8,
     right_blocking_parameters: @[u64],
     right_blocking_length: u64,
-    right_blocking_overflowed: bool,
-    left_crash_trap_concrete: bool,
+    right_blocking_overflowed: bool8,
+    left_crash_trap_concrete: bool8,
     left_crash_trap_parameters: @[u64],
     left_crash_trap_length: u64,
-    left_crash_trap_overflowed: bool,
-    right_crash_trap_concrete: bool,
+    left_crash_trap_overflowed: bool8,
+    right_crash_trap_concrete: bool8,
     right_crash_trap_parameters: @[u64],
     right_crash_trap_length: u64,
-    right_crash_trap_overflowed: bool,
-    left_crash_abort_concrete: bool,
+    right_crash_trap_overflowed: bool8,
+    left_crash_abort_concrete: bool8,
     left_crash_abort_parameters: @[u64],
     left_crash_abort_length: u64,
-    left_crash_abort_overflowed: bool,
-    right_crash_abort_concrete: bool,
+    left_crash_abort_overflowed: bool8,
+    right_crash_abort_concrete: bool8,
     right_crash_abort_parameters: @[u64],
     right_crash_abort_length: u64,
-    right_crash_abort_overflowed: bool,
-    left_termination_concrete: bool,
+    right_crash_abort_overflowed: bool8,
+    left_termination_concrete: bool8,
     left_termination_parameters: @[u64],
     left_termination_length: u64,
-    left_termination_overflowed: bool,
-    right_termination_concrete: bool,
+    left_termination_overflowed: bool8,
+    right_termination_concrete: bool8,
     right_termination_parameters: @[u64],
     right_termination_length: u64,
-    right_termination_overflowed: bool,
+    right_termination_overflowed: bool8,
     output_services: @mutable [u64],
     output_parameters: @mutable [u64],
     output_suspension_parameters: @mutable [u64],
@@ -758,7 +758,7 @@ public machine static_reach_summary_merge_slices(
 public machine sorted_set_insert(
     s: @mutable SortedU64Set16,
     val: u64
-) -> bool
+) -> bool8
     reaches none {
     let outcome: SortedU64SetSliceInsertResult = sorted_set_insert_slice(@mutable s.items[..], s.len as u64, val);
     s.len = outcome.length as u32;
@@ -850,8 +850,8 @@ public data TerminalTaskRuntimeSelection [copy] {
     operation: u8;
     requirement_callable_identity: u32;
     requirement_owner_path: u32;
-    has_owner_package: bool;
-    requirement_in_scope: bool;
+    has_owner_package: bool8;
+    requirement_in_scope: bool8;
     authored_requirement_identity: u32;
     storage: u8;
 }
@@ -870,7 +870,7 @@ public data TerminalActivationOrigin [copy] {
 
 public data BoundaryPrepareDescriptor [copy] {
     boundary_id: u64;
-    has_declaration: bool;
+    has_declaration: bool8;
     execution_kind: u8;
     arg_count: u32;
     arg0_kind: u8;
@@ -878,7 +878,7 @@ public data BoundaryPrepareDescriptor [copy] {
     arg2_kind: u8;
     arg2_machine: u64;
     arg3_kind: u8;
-    arg3_storage_valid: bool;
+    arg3_storage_valid: bool8;
     arg3_storage: u8;
 }
 
@@ -887,9 +887,9 @@ public data TerminalTaskActivationDemandHeader [copy] {
     report_fingerprint: u64;
     machine_callable_identity: u32;
     entry: u32;
-    may_suspend: bool;
-    may_block: bool;
-    cancellation_required: bool;
+    may_suspend: bool8;
+    may_block: bool8;
+    cancellation_required: bool8;
     root_frame: u64;
 }
 
@@ -914,7 +914,7 @@ public machine task_activation_demand_storage(
 public machine prepared_activation_selected_body_ok(
     entry: TerminalPreparedActivationEntry,
     desc: BoundaryPrepareDescriptor
-) -> bool
+) -> bool8
     reaches none {
     desc.boundary_id == entry.preparation && desc.has_declaration && desc.execution_kind == 1u8 && desc.arg_count == 4u32 && desc.arg0_kind == 0u8
         && desc.arg1_kind == 0u8 && desc.arg2_kind == 1u8 && desc.arg3_kind == 2u8 && desc.arg3_storage_valid && (entry.storage == STORAGE_FIXED

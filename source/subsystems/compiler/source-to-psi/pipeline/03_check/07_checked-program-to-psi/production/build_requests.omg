@@ -65,7 +65,7 @@ public data Companions {
     // Each call consumes a published operation. Only registrations
     // also need a descriptor in the host's dependency table.
     calls: [Call; |codec|::BUILD_MAX_CALL_SITES];
-    refused: bool;
+    refused: bool8;
 }
 
 machine installed_record(
@@ -73,7 +73,7 @@ machine installed_record(
     typed: @|types|::TypedSyntaxSideTable,
     ty: u32,
     name: @[u8]
-) -> bool {
+) -> bool8 {
     let kind: u8 = |types|::type_kind(@typed.pool, ty);
     let symbol: u32 = |types|::type_data_a(@typed.pool, ty);
     let slot: u64 = (symbol as u64) -| 1;
@@ -124,11 +124,11 @@ public machine selected_requirement(
             let row: |types|::BuildSelection = typed.selections[at];
             let owner: u32 = row.requirement_symbol;
             let index: u64 = (owner as u64) -| 1;
-            let installed: bool = match row.receiver {
+            let installed: bool8 = match row.receiver {
                 |types|::SelectionReceiver::Helper { symbol } -> symbol == resolved.selection_receiver,
                 _ -> false
             };
-            let representation: bool = row.route.operation == |ops|::BUILD_OP_REPRESENTATION_SELECTION && row.protocol == |ops|::SEL_PROTO_SELECT;
+            let representation: bool8 = row.route.operation == |ops|::BUILD_OP_REPRESENTATION_SELECTION && row.protocol == |ops|::SEL_PROTO_SELECT;
             transition {
                 !installed || row.route.kind != |symbols|::CALL_PRODUCT || row.target != 0 || row.values.count != 0 -> Requirement::Invalid,
                 (!representation && row.names.count != 1) || (representation && row.names.count != 2) -> Requirement::Invalid,
@@ -165,7 +165,7 @@ public machine selected_requirement(
 public machine product_service(
     typed: @|types|::TypedSyntaxSideTable,
     occurrence: u32,
-    prepare: bool,
+    prepare: bool8,
     names: @mutable |symbols|::NamePool
 ) -> Request {
     let at: u64 = occurrence as u64;
@@ -192,7 +192,7 @@ public machine product_service(
 public machine boundary_acceptance(
     typed: @|types|::TypedSyntaxSideTable,
     occurrence: u32,
-    prepare: bool,
+    prepare: bool8,
     names: @mutable |symbols|::NamePool
 ) -> Request {
     let at: u64 = occurrence as u64;
@@ -219,7 +219,7 @@ public machine boundary_acceptance(
 public machine representation_selection(
     typed: @|types|::TypedSyntaxSideTable,
     occurrence: u32,
-    prepare: bool,
+    prepare: bool8,
     names: @mutable |symbols|::NamePool
 ) -> Request {
     let at: u64 = occurrence as u64;
@@ -250,13 +250,13 @@ public machine path_binding(
     typed: @|types|::TypedSyntaxSideTable,
     occurrence: u32,
     application: u32
-) -> bool {
+) -> bool8 {
     let id: u64 = occurrence as u64;
     transition {
         id == 0 || id > typed.selection_count || id > typed.selections.length || resolved.selection_protocol == 0 || resolved.selection_receiver == 0 -> false,
         _ -> {
             let row: |types|::BuildSelection = typed.selections[id - 1];
-            let installed: bool = match row.receiver {
+            let installed: bool8 = match row.receiver {
                 |types|::SelectionReceiver::Helper { symbol } -> symbol == resolved.selection_receiver,
                 _ -> false
             };
@@ -286,7 +286,7 @@ public machine provider_action(
             |providers|::Action::Absent,
         _ -> {
             let row: |types|::BuildSelection = typed.selections[id - 1];
-            let installed: bool = match row.receiver {
+            let installed: bool8 = match row.receiver {
                 |types|::SelectionReceiver::Helper { symbol } -> symbol == resolved.selection_receiver,
                 _ -> false
             };
@@ -329,8 +329,8 @@ public machine native_action(
         id == 0 || id > typed.selection_count || id > typed.selections.length || resolved.selection_protocol == 0 || resolved.selection_receiver == 0 -> absent,
         _ -> {
             let row: |types|::BuildSelection = typed.selections[id - 1];
-            let exporting: bool = row.route.operation == |ops|::BUILD_OP_NATIVE_EXPORT;
-            let installed: bool = match row.receiver {
+            let exporting: bool8 = row.route.operation == |ops|::BUILD_OP_NATIVE_EXPORT;
+            let installed: bool8 = match row.receiver {
                 |types|::SelectionReceiver::Helper { symbol } -> symbol == resolved.selection_receiver,
                 _ -> false
             };
@@ -362,7 +362,7 @@ machine settings_loan(
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     typed: @|types|::TypedSyntaxSideTable,
     ty: u32
-) -> bool {
+) -> bool8 {
     |types|::type_kind(@typed.pool, ty) == |types|::TY_KIND_REFERENCE && |types|::type_data_b(@typed.pool, ty) == |types|::REF_ACCESS_MUTABLE
         && installed_record(resolved, typed, |types|::type_data_a(@typed.pool, ty), "TestGroupSettings")
 }
@@ -390,7 +390,7 @@ machine option_member(
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     typed: @|types|::TypedSyntaxSideTable,
     row: |types|::BuildSelection,
-    targeted: bool
+    targeted: bool8
 ) -> |providers|::Action {
     let option: u32 = applied_operand(resolved, typed, row, targeted);
     transition {
@@ -407,7 +407,7 @@ machine applied_operand(
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     typed: @|types|::TypedSyntaxSideTable,
     row: |types|::BuildSelection,
-    targeted: bool
+    targeted: bool8
 ) -> u32 {
     let id: u64 = (row.commit as u64) -| 1;
     let signature: u32 = |types|::applied_boundary_signature(typed, row.commit);
@@ -454,7 +454,7 @@ public machine test_group(
     program: @|ir|::LoweredProgram,
     occurrence: u32,
     application: u32
-) -> bool {
+) -> bool8 {
     let id: u64 = occurrence as u64;
     transition {
         id == 0 || id > typed.selection_count || id > typed.selections.length || resolved.selection_protocol == 0 -> false,
@@ -483,7 +483,7 @@ machine selection_member(
     typed: @|types|::TypedSyntaxSideTable,
     application: u32,
     protocol: u8
-) -> bool {
+) -> bool8 {
     let id: u64 = application as u64;
     let signature: u32 = |types|::applied_boundary_signature(typed, application);
     let first: u64 = |types|::type_data_a(@typed.pool, signature) as u64;

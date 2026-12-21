@@ -6,7 +6,7 @@ public trait MachineFoundationsTests {
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap
     ensures cond {
@@ -21,8 +21,8 @@ machine require_true(
 public machine test_privilege_exit_and_parameter_slots()
     satisfies MachineFoundationsTests::run
     crashes? Trap {
-    let two_u64: [bool; 2] = [true, true];
-    let bad_op: [bool; 2] = [true, false];
+    let two_u64: [bool8; 2] = [true, true];
+    let bad_op: [bool8; 2] = [true, false];
     require_true(|mf|::validate_privilege_exit(true, true, 2u64, @two_u64[..], false, false, |mf|::ACCESS_OWNED) == |mf|::ERR_OK);
     require_true(|mf|::validate_privilege_exit(false, true, 2u64, @two_u64[..], false, false, |mf|::ACCESS_OWNED) == |mf|::ERR_PRIV_MISSING_SERVICE);
     require_true(|mf|::validate_privilege_exit(true, true, 3u64, @two_u64[..], false, false, |mf|::ACCESS_OWNED) == |mf|::ERR_PRIV_OPERAND_COUNT);

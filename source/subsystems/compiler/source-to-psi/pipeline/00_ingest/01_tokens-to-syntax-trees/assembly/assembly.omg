@@ -11,19 +11,19 @@ use signature_and_fact_clauses.omg as signature_clauses;
 
 public machine stage01_assembly_is_instruction_end(
     token_kind: u32
-) -> bool {
+) -> bool8 {
     |assembly_contracts|::is_assembly_instruction_end(token_kind)
 }
 
 public machine stage01_assembly_label_starts(
-    first_is_name_like: bool,
+    first_is_name_like: bool8,
     second_token_kind: u32
-) -> bool {
+) -> bool8 {
     |assembly_contracts|::assembly_label_starts(first_is_name_like, second_token_kind)
 }
 
 public machine stage01_assembly_validate_signature_clauses(
-    has_named_binding: bool,
+    has_named_binding: bool8,
     proposition_count: u32,
     suspends_clause_count: u32,
     blocks_clause_count: u32,

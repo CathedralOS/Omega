@@ -21,10 +21,10 @@ public const VERIFY_ERR_INVALID_SPAN: u8 = 11u8;
 
 public data ExpectedEntryRow [copy] {
     key: |cm|::ByteSliceRef;
-    present: bool;
+    present: bool8;
     kind: u8;
     content: |cm|::ByteSliceRef;
-    executable: bool;
+    executable: bool8;
 }
 
 public data TableBuildResult [copy] {
@@ -33,38 +33,38 @@ public data TableBuildResult [copy] {
 }
 
 public data EntryTakeResult [copy] {
-    found: bool;
+    found: bool8;
     kind: u8;
     content: |cm|::ByteSliceRef;
-    executable: bool;
+    executable: bool8;
 }
 
 public data MissingEntryResult [copy] {
-    has_missing: bool;
+    has_missing: bool8;
     index: u64;
 }
 
 public data CompletedMetadata [copy] {
-    is_symlink: bool;
-    is_dir: bool;
-    is_file: bool;
+    is_symlink: bool8;
+    is_dir: bool8;
+    is_file: bool8;
     byte_length: u64;
     permissions_mode: u32;
     modified_secs: i64;
     modified_nanos: u32;
-    is_unix: bool;
+    is_unix: bool8;
     dev: u64;
     ino: u64;
     ctime_secs: i64;
     ctime_nanos: i64;
     nlink: u64;
-    has_windows_id: bool;
+    has_windows_id: bool8;
     volume_serial: u32;
     file_index: u64;
 }
 
 data SearchSlot [copy] {
-    found: bool;
+    found: bool8;
     index: u64;
 }
 
@@ -94,6 +94,7 @@ public machine cmp_byte_refs(
             }
         }
     }
+
     machine walk(
         pool: @[u8],
         a_off: u64,
@@ -108,8 +109,7 @@ public machine cmp_byte_refs(
         requires limit <= pool.length - a_off
         requires limit <= pool.length - b_off
         requires idx <= limit
-        terminates by limit - idx
-    {
+        terminates by limit - idx {
         transition idx == limit {
             true -> {
                 transition a_len < b_len {
@@ -147,8 +147,7 @@ machine search_expected_rows(
     key: |cm|::ByteSliceRef
 ) -> SearchSlot
     requires len <= rows.length
-    ensures result.index <= len
-{
+    ensures result.index <= len {
     transition len == 0u64 {
         true -> SearchSlot { found: false, index: 0u64 },
         _ -> {
@@ -196,6 +195,7 @@ machine search_expected_rows(
             }
         }
     }
+
     machine bsearch(
         pool: @[u8],
         rows: @[ExpectedEntryRow],
@@ -208,8 +208,7 @@ machine search_expected_rows(
         requires lo <= len
         requires span <= len - lo
         ensures result.index <= len
-        terminates by span
-    {
+        terminates by span {
         transition span == 0u64 {
             true -> SearchSlot { found: false, index: lo },
             _ -> {
@@ -256,8 +255,7 @@ machine shift_expected_right(
     requires len < out.length
     requires pos <= cur
     requires cur <= len
-    terminates by cur - pos
-{
+    terminates by cur - pos {
     transition cur == pos {
         true -> {
             out[pos] = val;
@@ -272,7 +270,7 @@ machine shift_expected_right(
 machine ref_in_pool(
     span: |cm|::ByteSliceRef,
     pool_len: u64
-) -> bool {
+) -> bool8 {
     match span.offset <= pool_len {
         true -> span.len <= pool_len - span.offset,
         _ -> false
@@ -285,11 +283,10 @@ machine key_seen_before_in_input(
     limit: u64,
     target_key: |cm|::ByteSliceRef,
     idx: u64
-) -> bool
+) -> bool8
     requires limit <= input.length
     requires idx <= limit
-    terminates by limit - idx
-{
+    terminates by limit - idx {
     transition idx == limit {
         true -> false,
         _ -> {
@@ -310,8 +307,7 @@ machine precheck_expected_input(
 ) -> u8
     requires input_len <= input.length
     requires idx <= input_len
-    terminates by input_len - idx
-{
+    terminates by input_len - idx {
     transition idx == input_len {
         true -> VERIFY_OK,
         _ -> {
@@ -348,20 +344,19 @@ machine table_strictly_sorted(
     pool: @[u8],
     table: @[ExpectedEntryRow],
     table_len: u64
-) -> bool
-    requires table_len <= table.length
-{
+) -> bool8
+    requires table_len <= table.length {
     walk_sorted(pool, table, table_len, 0u64)
+
     machine walk_sorted(
         pool: @[u8],
         table: @[ExpectedEntryRow],
         table_len: u64,
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires table_len <= table.length
         requires idx <= table_len
-        terminates by table_len - idx
-    {
+        terminates by table_len - idx {
         transition idx == table_len {
             true -> true,
             _ -> {
@@ -392,13 +387,13 @@ public machine build_expected_entry_table(
     input_len: u64,
     out: @mutable [ExpectedEntryRow]
 ) -> TableBuildResult
-    requires input_len <= input.length
-{
+    requires input_len <= input.length {
     let pre: u8 = precheck_expected_input(pool, input, input_len, 0u64, out.length);
     transition pre != VERIFY_OK {
         true -> TableBuildResult { status: pre, len: 0u64 },
         _ -> walk(pool, input, input_len, out, 0u64, 0u64)
     }
+
     machine walk(
         pool: @[u8],
         input: @[ExpectedEntryRow],
@@ -410,8 +405,7 @@ public machine build_expected_entry_table(
         requires input_len <= input.length
         requires idx <= input_len
         requires len <= out.length
-        terminates by input_len - idx
-    {
+        terminates by input_len - idx {
         transition idx == input_len {
             true -> TableBuildResult { status: VERIFY_OK, len: len },
             _ -> {
@@ -450,8 +444,7 @@ public machine take_expected_entry(
     table_len: u64,
     key: |cm|::ByteSliceRef
 ) -> EntryTakeResult
-    requires table_len <= table.length
-{
+    requires table_len <= table.length {
     transition !table_strictly_sorted(pool, @table[..], table_len) {
         true -> EntryTakeResult {
                 found: false,
@@ -498,9 +491,9 @@ public machine first_missing_entry(
     table: @[ExpectedEntryRow],
     table_len: u64
 ) -> MissingEntryResult
-    requires table_len <= table.length
-{
+    requires table_len <= table.length {
     walk(table, table_len, 0u64)
+
     machine walk(
         table: @[ExpectedEntryRow],
         table_len: u64,
@@ -508,8 +501,7 @@ public machine first_missing_entry(
     ) -> MissingEntryResult
         requires table_len <= table.length
         requires idx <= table_len
-        terminates by table_len - idx
-    {
+        terminates by table_len - idx {
         transition idx == table_len {
             true -> MissingEntryResult { has_missing: false, index: 0u64 },
             _ -> {
@@ -526,8 +518,8 @@ public machine first_missing_entry(
 public machine metadata_matches_completed(
     initial: CompletedMetadata,
     observed: CompletedMetadata
-) -> bool {
-    let basic_ok: bool = initial.is_symlink == observed.is_symlink && initial.is_dir == observed.is_dir && initial.is_file == observed.is_file
+) -> bool8 {
+    let basic_ok: bool8 = initial.is_symlink == observed.is_symlink && initial.is_dir == observed.is_dir && initial.is_file == observed.is_file
         && initial.byte_length == observed.byte_length && initial.permissions_mode == observed.permissions_mode && initial.modified_secs == observed.modified_secs
         && initial.modified_nanos == observed.modified_nanos && initial.is_unix == observed.is_unix;
     transition !basic_ok {
@@ -547,7 +539,7 @@ public machine metadata_matches_completed(
 
 machine is_executable_mode(
     meta: CompletedMetadata
-) -> bool {
+) -> bool8 {
     transition meta.is_unix {
         true -> {
             (meta.permissions_mode & 73u32) != 0u32
@@ -560,11 +552,10 @@ machine bytes_equal_slices(
     a: @[u8],
     b: @[u8],
     idx: u64
-) -> bool
+) -> bool8
     requires a.length == b.length
     requires idx <= a.length
-    terminates by a.length - idx
-{
+    terminates by a.length - idx {
     transition idx == a.length {
         true -> true,
         _ -> {
@@ -586,7 +577,7 @@ public machine verify_completed_file_entry(
     after_read_open: CompletedMetadata,
     final_lstat: CompletedMetadata,
     expected_bytes: @[u8],
-    expected_executable: bool,
+    expected_executable: bool8,
     observed_bytes: @[u8]
 ) -> u8 {
     transition classified.is_symlink {
@@ -598,7 +589,7 @@ public machine verify_completed_file_entry(
                     transition !metadata_matches_completed(classified, initial_open) {
                         true -> VERIFY_ERR_METADATA_CHANGED,
                         _ -> {
-                            let mode_len_ok: bool = initial_open.byte_length == expected_bytes.length && is_executable_mode(initial_open) == expected_executable;
+                            let mode_len_ok: bool8 = initial_open.byte_length == expected_bytes.length && is_executable_mode(initial_open) == expected_executable;
                             transition !mode_len_ok {
                                 true -> VERIFY_ERR_MODE_OR_LENGTH,
                                 _ -> {

@@ -12,7 +12,7 @@ machine type_params_strictly_ascending_step(
     params: @[u32],
     param_index: u64,
     len: u64
-) -> bool
+) -> bool8
     requires param_index <= len
     requires len <= params.length
     terminates by len - param_index {
@@ -38,7 +38,7 @@ machine contains_u32_sorted_step(
     low_index: u64,
     remaining_span: u64,
     target: u32
-) -> bool
+) -> bool8
     requires low_index <= params.length
     requires remaining_span <= params.length - low_index
     terminates by remaining_span {
@@ -80,7 +80,7 @@ machine contains_u32_sorted(
     params: @[u32],
     count: u64,
     target: u32
-) -> bool
+) -> bool8
     requires count <= params.length {
     match count == 0u64 {
         true -> false,
@@ -120,7 +120,7 @@ public machine validate_scalar_predicate_clause_body(
     transition !type_params_strictly_ascending_step(type_params, 0u64, type_param_count) {
         true -> CLAUSE_ERR,
         false -> {
-            let last_ok: bool = match type_param_count == 0u64 {
+            let last_ok: bool8 = match type_param_count == 0u64 {
                 true -> true,
                 false -> (type_params[type_param_count - 1u64] as u64) < arity
             };

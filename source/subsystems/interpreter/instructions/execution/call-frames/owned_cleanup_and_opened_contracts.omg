@@ -38,10 +38,10 @@ public data OwnedCleanupTargetCheck [copy] {
     target_structural_parameter_count: u64;
     target_parameter_position: u64;
     target_parameter_type_id: u64;
-    has_nominal_cleanup_selection: bool;
+    has_nominal_cleanup_selection: bool8;
     subject_access: u8;
     declaration_multiplicity: u8;
-    target_result_is_unit: bool;
+    target_result_is_unit: bool8;
     target_parameter_access: u8;
     target_parameter_multiplicity: u8;
 }
@@ -52,33 +52,33 @@ public data OpenedContractResultCheck [copy] {
     result_type_id: u64;
     public_declaration_identity: u64;
     concrete_declaration_identity: u64;
-    has_opened_contract: bool;
+    has_opened_contract: bool8;
     result_multiplicity: u8;
     public_multiplicity: u8;
-    qualifications_match_public: bool;
-    projected_qualifications_match_public: bool;
-    qualification_establishments_empty: bool;
-    public_declaration_identity_present: bool;
-    public_shape_is_record: bool;
+    qualifications_match_public: bool8;
+    projected_qualifications_match_public: bool8;
+    qualification_establishments_empty: bool8;
+    public_declaration_identity_present: bool8;
+    public_shape_is_record: bool8;
 }
 
 public data ByteSequenceArgumentRouteCheck [copy] {
     snapshot_length: u64;
     carrier_capacity: u64;
-    is_byte_sequence_shape: bool;
-    is_borrowed_storage_parameter: bool;
-    has_stored_reference_access: bool;
-    has_borrowed_reference_ceiling: bool;
-    has_owned_descriptor_binding: bool;
-    has_borrowed_descriptor_binding: bool;
-    is_bounded_owned_carrier: bool;
+    is_byte_sequence_shape: bool8;
+    is_borrowed_storage_parameter: bool8;
+    has_stored_reference_access: bool8;
+    has_borrowed_reference_ceiling: bool8;
+    has_owned_descriptor_binding: bool8;
+    has_borrowed_descriptor_binding: bool8;
+    is_bounded_owned_carrier: bool8;
     parameter_access: u8;
     argument_access: u8;
     parameter_multiplicity: u8;
-    type_ids_match: bool;
-    projected_qualifications_empty: bool;
-    argument_path_empty: bool;
-    qualifications_hold: bool;
+    type_ids_match: bool8;
+    projected_qualifications_empty: bool8;
+    argument_path_empty: bool8;
+    qualifications_hold: bool8;
 }
 
 // Mirrors `terminal_semantics::nominal_cleanup::validate_owned_cleanup_target`.
@@ -89,12 +89,12 @@ public machine validate_owned_cleanup_target(
     match check.has_nominal_cleanup_selection {
         false -> CLEANUP_NO_SELECTION,
         true -> {
-            let selection_matches: bool = (check.selection_cleanup_machine_id == check.invocation_cleanup_machine_id) && (check.selection_declaration_identity == check.declaration_identity)
+            let selection_matches: bool8 = (check.selection_cleanup_machine_id == check.invocation_cleanup_machine_id) && (check.selection_declaration_identity == check.declaration_identity)
                 && (check.subject_access == ACCESS_OWNED);
             match selection_matches {
                 false -> CLEANUP_SELECTION_MISMATCH,
                 true -> {
-                    let target_matches: bool = (check.target_structural_parameter_count == 1u64) && check.target_result_is_unit && (check.target_scalar_parameter_count == 0u64)
+                    let target_matches: bool8 = (check.target_structural_parameter_count == 1u64) && check.target_result_is_unit && (check.target_scalar_parameter_count == 0u64)
                         && (check.target_parameter_position == 0u64) && (check.target_parameter_type_id == check.declaration_type_id) && (check.target_parameter_access == ACCESS_OWNED)
                         && (check.declaration_multiplicity <= MULT_LINEAR) && (check.target_parameter_multiplicity == check.declaration_multiplicity);
                     match target_matches {
@@ -116,7 +116,7 @@ public machine validate_opened_contract_result_remap(
     match (!check.has_opened_contract) || (check.public_type_id == check.concrete_type_id) {
         true -> OPENED_REMAP_SKIP,
         false -> {
-            let valid: bool = (check.result_type_id == check.public_type_id) && (check.result_multiplicity <= MULT_LINEAR) && (check.result_multiplicity == check.public_multiplicity)
+            let valid: bool8 = (check.result_type_id == check.public_type_id) && (check.result_multiplicity <= MULT_LINEAR) && (check.result_multiplicity == check.public_multiplicity)
                 && check.qualifications_match_public && check.projected_qualifications_match_public && check.qualification_establishments_empty
                 && check.public_declaration_identity_present && (check.public_declaration_identity == check.concrete_declaration_identity) && check.public_shape_is_record;
             match valid {
@@ -144,7 +144,7 @@ public machine classify_byte_sequence_argument_route(
                             match check.has_borrowed_descriptor_binding {
                                 true -> BYTE_ARG_ROUTE_BORROWED_DESCRIPTOR,
                                 false -> {
-                                    let bounded_ok: bool = check.is_bounded_owned_carrier && (check.parameter_access == ACCESS_OWNED) && (check.argument_access == ACCESS_OWNED)
+                                    let bounded_ok: bool8 = check.is_bounded_owned_carrier && (check.parameter_access == ACCESS_OWNED) && (check.argument_access == ACCESS_OWNED)
                                         && (check.parameter_multiplicity == MULT_UNRESTRICTED) && check.type_ids_match && check.projected_qualifications_empty
                                         && check.argument_path_empty && (check.snapshot_length <= check.carrier_capacity) && check.qualifications_hold;
                                     match bounded_ok {

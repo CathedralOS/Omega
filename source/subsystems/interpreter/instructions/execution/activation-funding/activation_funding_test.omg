@@ -9,7 +9,7 @@ public trait InterpreterActivationFundingTests {
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition cond {
@@ -28,7 +28,7 @@ machine require_true(
 
 machine make_frame(
     identity: u64,
-    may_suspend: bool,
+    may_suspend: bool8,
     call_start: u64,
     call_len: u64
 ) -> |af|::TaskFrameRow {
@@ -46,8 +46,8 @@ machine make_frame(
 machine make_val(
     kind: u64,
     size_or_bits: u64,
-    known: bool,
-    is_opaque: bool
+    known: bool8,
+    is_opaque: bool8
 ) -> |af|::TaskValueRow {
     |af|::TaskValueRow {
         kind: kind,
@@ -80,7 +80,7 @@ public machine test_fixed_and_split_path_bounds()
         0u64,
         0u64
     ];
-    mutable pending_leaving: [bool; 16] = [
+    mutable pending_leaving: [bool8; 16] = [
         false,
         false,
         false,
@@ -811,7 +811,7 @@ public machine test_activation_funding_hardening_tags_bounds_and_spill_widths()
     mutable visit_states: [u64; 4] = zero_value::<[u64; 4]>();
     mutable bounds: [u64; 4] = zero_value::<[u64; 4]>();
     mutable pending_slot: [u64; 4] = zero_value::<[u64; 4]>();
-    mutable pending_leaving: [bool; 4] = zero_value::<[bool; 4]>();
+    mutable pending_leaving: [bool8; 4] = zero_value::<[bool8; 4]>();
     require_true(!|af|::path_bound(
         1u64,
         @single_frame[..],

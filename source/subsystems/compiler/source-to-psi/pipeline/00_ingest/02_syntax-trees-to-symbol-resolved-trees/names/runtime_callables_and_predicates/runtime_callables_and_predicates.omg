@@ -21,6 +21,6 @@ public machine runtime_callables_has_type_role(
     expressions: @[|tp|::PredicateExpressionRow],
     type_parameter_bitmap: @[u64],
     expression_index: u32
-) -> bool {
+) -> bool8 {
     |tp|::has_type_role(expressions, type_parameter_bitmap, expression_index)
 }

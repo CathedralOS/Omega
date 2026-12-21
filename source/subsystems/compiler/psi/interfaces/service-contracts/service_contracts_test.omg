@@ -10,7 +10,7 @@ public trait PsiInterfacesServiceContractsTests {
 }
 
 machine require_true(
-    condition: bool
+    condition: bool8
 )
     crashes? Trap
     reaches none {
@@ -385,7 +385,7 @@ machine fill_ref_chain_80(
     transition idx == 80u64 {
         true -> {},
         false -> {
-            let is_leaf: bool = idx == 79u64;
+            let is_leaf: bool8 = idx == 79u64;
             types[idx] = |nonobs|::TypeSummary {
                 id: base_id + idx,
                 shape: match is_leaf {
@@ -411,7 +411,7 @@ machine fill_ref_chain_80(
 }
 
 machine dirty_bool_slice(
-    arr: @mutable [bool],
+    arr: @mutable [bool8],
     idx: u64
 )
     requires idx <= arr.length
@@ -431,7 +431,7 @@ machine fill_rev_schemas(
     idx: u64,
     count: u64,
     base_decl: u64,
-    is_existing: bool
+    is_existing: bool8
 )
     requires count <= dst.length && count <= 1000u64 && base_decl <= 10000u64 && idx <= count
     reaches none
@@ -463,7 +463,7 @@ public machine test_service_contracts_unbounded_slices()
     p_dense[0u64] = |nonobs|::BoundaryParam { structural_type: 0u64, access: |nonobs|::ACCESS_SHARED };
 
     mutable pending: [u64; 96];
-    mutable visited_dense: [bool; 80];
+    mutable visited_dense: [bool8; 80];
     mutable visited_sparse: [u64; 80];
     dirty_bool_slice(@mutable visited_dense[..], 0u64);
     // All 80 dense IDs fit in `visited_dense` even with 0 sparse capacity!

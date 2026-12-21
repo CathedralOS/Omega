@@ -15,15 +15,15 @@ public data ClosedReachArg [copy] {
 }
 
 public data ReachParameterSlot [copy] {
-    in_capture: bool;
-    valid: bool;
+    in_capture: bool8;
+    valid: bool8;
     local_index: u64;
 }
 
 // Captured parameters precede the method's own parameters. Position zero
 // is valid in either slice, so a missing slot has the default invalid value.
 public machine resolve_reach_parameter_slot(
-    has_capture: bool,
+    has_capture: bool8,
     capture_count: u64,
     local_count: u64,
     position: u64
@@ -47,7 +47,7 @@ public machine resolve_reach_parameter_slot(
 public machine reach_arg_same_identity(
     a: ClosedReachArg,
     b: ClosedReachArg
-) -> bool {
+) -> bool8 {
     match a.kind != b.kind || a.kind > ARG_CONFORMANCE || a.identity == 0u32 || b.identity == 0u32 {
         true -> false,
         false ->

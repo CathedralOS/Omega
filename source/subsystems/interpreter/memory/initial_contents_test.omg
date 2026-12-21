@@ -14,7 +14,7 @@ public trait InitialContentsTests {
 }
 
 machine check(
-    ok: bool
+    ok: bool8
 )
     crashes? Trap {
     transition ok {
@@ -51,8 +51,8 @@ machine supply(
     carrier: @[u8],
     spans: @[|views|::FieldSpan],
     bytes: @[u8]
-) -> bool {
-    let zeroed: [bool; 1] = [true];
+) -> bool8 {
+    let zeroed: [bool8; 1] = [true];
     |contents|::stage_byte_sequence_field(carrier, @bufs.tables.structural_types[..2], @mutable bufs.vm, @zeroed[..], 0, 4, spans, bytes)
 }
 

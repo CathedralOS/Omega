@@ -12,7 +12,7 @@ public machine retain(
     source: @|spelling_pool|::StringPool,
     table: @|exprs|::ExpressionTable,
     site: |exprs|::TableCallExpression,
-    description: bool,
+    description: bool8,
     names: @mutable |symbols|::NamePool
 ) -> |types|::RootBindingRequest {
     // The first expression handle belongs to the evaluated builder.
@@ -128,7 +128,7 @@ public machine retain_product(
     source: @|spelling_pool|::StringPool,
     table: @|exprs|::ExpressionTable,
     site: |exprs|::TableCallExpression,
-    with_provider: bool,
+    with_provider: bool8,
     names: @mutable |symbols|::NamePool
 ) -> |types|::ProductOperands {
     let span: |rel|::PageHandleSpan = site.machine_arguments;
@@ -211,7 +211,7 @@ public machine test_requirement(
     application: |exprs|::StaticSymbolApplication,
     generation: u32,
     index: u64
-) -> bool {
+) -> bool8 {
     let member: u64 = application.member.arena_index as u64;
     transition {
         !|exprs|::has_application(application) -> member == 0,

@@ -14,10 +14,10 @@
 
 public data DecodedConst [copy] {
     kind: u64;
-    bool_val: bool;
+    bool_val: bool8;
     carrier_bits: u64;
     int_val: u64;
-    compact_ok: bool;
+    compact_ok: bool8;
 }
 
 public data ScalarTermVal [copy] {
@@ -30,20 +30,20 @@ public data AssociatedClause [copy] {
     order_key: u64;
     prop_id: u64;
     associated: u64;
-    encodable: bool;
+    encodable: bool8;
 }
 
 public data ClausesResult [copy] {
     status: u64;
     items: [AssociatedClause; 8];
     len: u64;
-    did_sort: bool;
+    did_sort: bool8;
 }
 
 public data ValueRow [copy] {
     scalar_type: u64;
     origin: u64;
-    is_rigid: bool;
+    is_rigid: bool8;
 }
 
 public data MachineValuesTable [copy] {
@@ -100,7 +100,7 @@ machine check_encodable_loop(
     items: @[AssociatedClause],
     len: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= items.length
     terminates by items.length - idx {
     match (idx < len) && (idx < items.length) {
@@ -118,7 +118,7 @@ machine stable_insert_down(
     arr: @mutable [AssociatedClause],
     key_item: AssociatedClause,
     pos: u64
-) -> bool
+) -> bool8
     requires arr.length > 0u64
     terminates by pos {
     match (pos > 0u64) && (pos < arr.length) {
@@ -147,7 +147,7 @@ machine stable_sort_loop(
     arr: @mutable [AssociatedClause],
     len: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires arr.length > 0u64 && idx <= arr.length
     terminates by arr.length - idx {
     match (idx < len) && (idx < arr.length) {
@@ -164,7 +164,7 @@ machine has_adjacent_dup(
     arr: @[AssociatedClause],
     len: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= arr.length
     terminates by arr.length - idx {
     match (idx < arr.length) && (idx + 1u64 < len) && (idx + 1u64 < arr.length) {
@@ -209,14 +209,14 @@ machine dedup_sorted_loop(
 public data ClausesSliceResult [copy] {
     status: u64;
     len: u64;
-    did_sort: bool;
+    did_sort: bool8;
 }
 
 machine clauses_sorted_loop(
     arr: @[AssociatedClause],
     len: u64,
     pos: u64
-) -> bool
+) -> bool8
     requires len <= arr.length && pos <= len
     terminates by len - pos {
     transition pos < len {
@@ -340,7 +340,7 @@ machine mergesort_clauses_rounds(
     b: @mutable [AssociatedClause],
     len: u64,
     width: u64,
-    in_b: bool
+    in_b: bool8
 )
     requires len <= a.length && len <= b.length
     requires width > 0u64 && width <= len
@@ -400,7 +400,7 @@ public machine associated_clauses_into(
                                 false -> ClausesSliceResult { status: 1u64, len: 0u64, did_sort: false },
                                 true -> {
                                     copy_clauses_range(input, out, 0u64, len);
-                                    let already_sorted: bool = clauses_sorted_loop(@out[..], len, 1u64);
+                                    let already_sorted: bool8 = clauses_sorted_loop(@out[..], len, 1u64);
                                     match !already_sorted && (len > scratch.length) {
                                         true -> ClausesSliceResult { status: 8u64, len: 0u64, did_sort: false },
                                         false -> {

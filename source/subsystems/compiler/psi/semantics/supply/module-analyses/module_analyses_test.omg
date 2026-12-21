@@ -10,7 +10,7 @@ public trait PsiSemanticsModuleAnalysesTests {
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition cond {
@@ -158,7 +158,7 @@ public machine descriptor_closure_invalidation_and_dynamic_test()
     let counts: [u64; 3] = [1u64, 0u64, 1u64];
     let pool: [u64; 2] = [3u64, 2u64];
     let no_dyn: [u64; 1] = [0u64];
-    mutable visited: [bool; 4] = [false, false, false, false];
+    mutable visited: [bool8; 4] = [false, false, false, false];
     mutable pending: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
     mutable reached: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
     mutable missing: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
@@ -340,7 +340,7 @@ public machine reference_end_affected_machines_test()
         |ma|::row_ready(),
         |ma|::row_cold()
     ];
-    let borrowed_flags: [bool; 4] = [true, true, true, false];
+    let borrowed_flags: [bool8; 4] = [true, true, true, false];
     let offsets: [u64; 4] = [0u64, 1u64, 2u64, 2u64];
     let counts: [u64; 4] = [1u64, 1u64, 0u64, 0u64];
     let pool: [u64; 2] = [2u64, 3u64];
@@ -400,7 +400,7 @@ public machine reference_end_affected_machines_test()
     assert_true(affected[0u64] == 1u64 && affected[1u64] == 2u64 && affected[2u64] == 3u64);
 
     // 3. Cold unedited borrowed-storage machine triggers conservative FallbackFullScan.
-    let cold_borrowed_flags: [bool; 4] = [true, true, true, true];
+    let cold_borrowed_flags: [bool8; 4] = [true, true, true, true];
     let cold_result: |ma|::AffectedMachinesOutcome = |ma|::reference_end_affected_machines(
         @no_local[..],
         0u64,
@@ -468,7 +468,7 @@ machine sparse_caller_walk(
         |ma|::row_ready(),
         |ma|::row_ready()
     ];
-    let borrowed: [bool; 6] = [true, true, true, true, true, true];
+    let borrowed: [bool8; 6] = [true, true, true, true, true, true];
     let offsets: [u64; 6] = [0u64, 1u64, 2u64, 3u64, 6u64, 5u64];
     let counts: [u64; 6] = [1u64, 1u64, 1u64, 3u64, 0u64, 1u64];
     // Two callers share the last pool entry. Machine 10 also repeats 30.

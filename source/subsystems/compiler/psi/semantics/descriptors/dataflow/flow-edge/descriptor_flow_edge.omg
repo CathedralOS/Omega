@@ -12,9 +12,9 @@ public const SEG_FIELD: u8 = 0u8;
 public const SEG_REFERENT: u8 = 1u8;
 
 public data FlowInputRow [copy] {
-    has_observed: bool;
+    has_observed: bool8;
     observed_loc: u64;
-    has_access: bool;
+    has_access: bool8;
     access_op: u64;
 }
 
@@ -101,7 +101,7 @@ public data EdgeShape [copy] {
 // Mirrors `DescriptorFlowEdge::is_plain_fallthrough`.
 public machine is_plain_fallthrough(
     edge: EdgeShape
-) -> bool {
+) -> bool8 {
     edge.borrowed_header_ends_len == 0u64 && edge.parameters_len == 0u64 && edge.definitions_len == 0u64 && edge.effects_len == 0u64 && edge.bindings_len == 0u64
 }
 
@@ -115,7 +115,7 @@ public data LocKey [copy] {
 public machine ends_address(
     loc: LocKey,
     ended_headers: @[u64]
-) -> bool {
+) -> bool8 {
     match loc.path_len != 0u64 {
         true -> false,
         false -> contains_u64_loop(ended_headers, loc.root, 0u64)
@@ -126,7 +126,7 @@ machine contains_u64_loop(
     values: @[u64],
     target: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= values.length
     terminates by values.length - idx {
     match idx >= values.length {
@@ -142,7 +142,7 @@ machine contains_u64_loop(
 public data FlowBindingSpec [copy] {
     access: u8;
     source_access: u8;
-    has_exact_source: bool;
+    has_exact_source: bool8;
     source_root: u64;
     source_prefix_len: u64;
     source_prefix_hash: u64;
@@ -152,20 +152,20 @@ public data FlowBindingSpec [copy] {
 
 machine is_valid_access(
     access: u8
-) -> bool {
+) -> bool8 {
     access <= ACCESS_WRITE_ONLY
 }
 
 machine is_borrowed_access(
     access: u8
-) -> bool {
+) -> bool8 {
     access >= ACCESS_SHARED && access <= ACCESS_WRITE_ONLY
 }
 
 // Mirrors `DescriptorFlowEdge::authority_derivations` filter.
 public machine binding_is_authority_derivation(
     b: FlowBindingSpec
-) -> bool {
+) -> bool8 {
     b.has_exact_source && is_valid_access(b.access) && is_valid_access(b.source_access) && (b.access == ACCESS_OWNED || b.source_access == b.access)
 }
 
@@ -173,7 +173,7 @@ public machine binding_is_authority_derivation(
 public machine binding_confers_borrowed_authority(
     b: FlowBindingSpec,
     name: LocKey
-) -> bool {
+) -> bool8 {
     b.has_exact_source && is_borrowed_access(b.access) && b.source_access == b.access && name.root == b.source_root && name.path_len == b.source_prefix_len
         && name.prefix_hash == b.source_prefix_hash
 }
@@ -181,22 +181,22 @@ public machine binding_confers_borrowed_authority(
 public machine loc_eq(
     a: LocKey,
     b: LocKey
-) -> bool {
+) -> bool8 {
     a.root == b.root && a.path_len == b.path_len && a.prefix_hash == b.prefix_hash
 }
 
 public data TransportPlan [copy] {
-    fast_fallthrough: bool;
-    needs_definition_merge: bool;
-    runs_cleanup_effects: bool;
-    runs_captured_bindings: bool;
-    runs_borrowed_authority: bool;
+    fast_fallthrough: bool8;
+    needs_definition_merge: bool8;
+    runs_cleanup_effects: bool8;
+    runs_captured_bindings: bool8;
+    runs_borrowed_authority: bool8;
 }
 
 // Mirrors fast-path and guard dispatch in `DescriptorFlowEdge::transport_locations`.
 public machine plan_edge_transport(
     edge: EdgeShape,
-    invalidate_containers: bool
+    invalidate_containers: bool8
 ) -> TransportPlan {
     match is_plain_fallthrough(edge) {
         true ->
@@ -224,7 +224,7 @@ public machine collect_edge_forward(
     ended_headers: @[u64],
     killed_locs: @[LocKey],
     bindings: @[FlowBindingSpec],
-    authority: bool,
+    authority: bool8,
     out_locs: @mutable [LocKey]
 ) -> u64
     ensures result <= out_locs.length {
@@ -258,7 +258,7 @@ machine loc_list_contains(
     locs: @[LocKey],
     target: LocKey,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= locs.length
     terminates by locs.length - idx {
     match idx >= locs.length {
@@ -274,7 +274,7 @@ machine loc_list_contains(
 machine append_binding_transports_loop(
     source: LocKey,
     bindings: @[FlowBindingSpec],
-    authority: bool,
+    authority: bool8,
     out_locs: @mutable [LocKey],
     out_len: u64,
     idx: u64
@@ -287,7 +287,7 @@ machine append_binding_transports_loop(
         true -> out_len,
         false -> {
             let b: FlowBindingSpec = bindings[idx];
-            let eligible: bool = match authority {
+            let eligible: bool8 = match authority {
                 true -> binding_is_authority_derivation(b),
                 false -> b.has_exact_source
             };

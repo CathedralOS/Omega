@@ -11,7 +11,7 @@ public trait LocalCapturePolicyAndIdentityTests {
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition (cond) {
@@ -36,7 +36,7 @@ machine assert_identity(
 
 machine add_src(
     state: @mutable |tree|::TreeIdentity,
-    executable: bool
+    executable: bool8
 ) {
     let binary: [u8; 3] = [0u8, 255u8, 10u8];
     |tree|::add_directory(state, "src");
@@ -272,7 +272,7 @@ machine fill_frozen_entries_loop(
     transition (idx >= entries.length) {
         true -> {},
         false -> {
-            let is_dir: bool = idx % 4u64 == 0u64;
+            let is_dir: bool8 = idx % 4u64 == 0u64;
             let kind: u64 = match is_dir {
                 true -> |lc|::NODE_DIRECTORY,
                 false -> |lc|::NODE_FILE
@@ -383,7 +383,7 @@ machine all_sentinel_loop(
     buf: @[u8],
     expected: u8,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= buf.length
     terminates by buf.length - idx {
     transition idx < buf.length {

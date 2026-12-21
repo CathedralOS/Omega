@@ -16,25 +16,25 @@ public data NominalPremiseRow [copy] {
     path_root: u64;
     occ_symbol: u64;
     occ_ordinal: u64;
-    member_span_valid: bool;
+    member_span_valid: bool8;
 }
 
 public data DischargedMachineRow [copy] {
-    is_requirement: bool;
+    is_requirement: bool8;
     unproved_count: u64;
-    has_other_verdict_err: bool;
-    has_use_err: bool;
-    has_window_err: bool;
+    has_other_verdict_err: bool8;
+    has_use_err: bool8;
+    has_window_err: bool8;
     conflict_count: u64;
 }
 
 public data ArrivalWitnessSpec [copy] {
-    input_err: bool;
+    input_err: bool8;
     nominal_premises: [NominalPremiseRow; 4];
     nominal_count: u64;
     required_input_symbols: [u64; 4];
     required_input_count: u64;
-    discharge_err: bool;
+    discharge_err: bool8;
     machines: [DischargedMachineRow; 4];
     machine_count: u64;
 }
@@ -75,14 +75,14 @@ public machine empty_witness(
 machine verify_nominals_loop(
     w: @ArrivalWitnessSpec,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= 4u64
     terminates by 4u64 - idx {
     match (idx < w.nominal_count) && (idx < 4u64) {
         false -> true,
         true -> {
             let n: NominalPremiseRow = w.nominal_premises[idx];
-            let ord_ok: bool = (n.occ_ordinal < w.required_input_count) && (n.occ_ordinal < 4u64) && (w.required_input_symbols[n.occ_ordinal] == n.occ_symbol);
+            let ord_ok: bool8 = (n.occ_ordinal < w.required_input_count) && (n.occ_ordinal < 4u64) && (w.required_input_symbols[n.occ_ordinal] == n.occ_symbol);
             match (n.path_root == n.occ_symbol) && n.member_span_valid && ord_ok {
                 false -> false,
                 true ->

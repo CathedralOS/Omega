@@ -206,7 +206,7 @@ machine check_subject_origins(
     origins: @[SubjectOrigin],
     n: u64,
     i: u64
-) -> bool
+) -> bool8
     requires n <= origins.length && i <= n
     terminates by n - i {
     transition i < n {
@@ -223,7 +223,7 @@ machine check_subject_carriers_present(
     carriers: @[u64],
     n: u64,
     i: u64
-) -> bool
+) -> bool8
     requires n <= carriers.length && i <= n
     terminates by n - i {
     transition i < n {
@@ -278,7 +278,7 @@ machine receive_catalog_rows_loop_slice(
     transition idx < rows.length {
         true -> {
             let row: IdentityFormationRow = rows[idx];
-            let ordered: bool = match idx > 0u64 {
+            let ordered: bool8 = match idx > 0u64 {
                 true -> rows[idx - 1u64].declaration < row.declaration,
                 _ -> true
             };
@@ -425,7 +425,7 @@ machine subjects_match_expected(
     exp: @ExpectedFormationRow,
     n: u64,
     i: u64
-) -> bool
+) -> bool8
     requires n <= MAX_SUBJECTS && i <= n
     terminates by n - i {
     transition i < n {
@@ -658,7 +658,7 @@ public machine verify_identity_formations(
 
 machine carriers_are_sorted(
     carriers: @[CarrierRow]
-) -> bool {
+) -> bool8 {
     match carriers.length <= 8u64 {
         true -> false,
         false -> walk(carriers, 1u64)
@@ -667,7 +667,7 @@ machine carriers_are_sorted(
     machine walk(
         carriers: @[CarrierRow],
         i: u64
-    ) -> bool
+    ) -> bool8
         requires i >= 1u64 && i <= carriers.length
         terminates by carriers.length - i {
         transition i < carriers.length {
@@ -683,7 +683,7 @@ machine carriers_are_sorted(
 
 machine find_carrier_key_fast(
     carriers: @[CarrierRow],
-    sorted: bool,
+    sorted: bool8,
     type_id: u64
 ) -> u64 {
     match sorted {
@@ -747,8 +747,8 @@ machine scope_matches_scalar(
     value_id: u64,
     scalar_type: u64,
     idx: u64,
-    found: bool
-) -> bool
+    found: bool8
+) -> bool8
     requires count <= params.length && idx <= count
     terminates by count - idx {
     transition idx < count {
@@ -772,9 +772,9 @@ machine resolve_arg_carrier_key_slice(
     slot_params: @[ScalarParam],
     trusted_slot_params: @[ScalarParam],
     actual_carriers: @[CarrierRow],
-    actual_sorted: bool,
+    actual_sorted: bool8,
     expected_carriers: @[CarrierRow],
-    expected_sorted: bool
+    expected_sorted: bool8
 ) -> u64 {
     match arg.kind == ARG_FORMAL {
         true ->
@@ -830,9 +830,9 @@ machine prepare_args_loop_slice(
     slot_params: @[ScalarParam],
     trusted_slot_params: @[ScalarParam],
     actual_carriers: @[CarrierRow],
-    actual_sorted: bool,
+    actual_sorted: bool8,
     expected_carriers: @[CarrierRow],
-    expected_sorted: bool,
+    expected_sorted: bool8,
     terms: @[TermNode],
     idx: u64,
     result_term: u64
@@ -928,8 +928,8 @@ public machine prepare_mathematical_application_slice(
             match header.level_arity != 0u64 || header.context_len != 0u64 {
                 true -> ERR_APP_OPEN_CONTEXT,
                 _ -> {
-                    let actual_sorted: bool = carriers_are_sorted(actual_carriers);
-                    let expected_sorted: bool = carriers_are_sorted(expected_carriers);
+                    let actual_sorted: bool8 = carriers_are_sorted(actual_carriers);
+                    let expected_sorted: bool8 = carriers_are_sorted(expected_carriers);
                     prepare_args_loop_slice(
                         header.expected_result_key,
                         args,
@@ -1092,7 +1092,7 @@ machine check_flat_subject_origins(
     base: u64,
     n: u64,
     i: u64
-) -> bool
+) -> bool8
     requires base <= origins.length && n <= origins.length - base && i <= n
     terminates by n - i {
     transition i < n {
@@ -1110,7 +1110,7 @@ machine check_flat_subject_carriers(
     base: u64,
     n: u64,
     i: u64
-) -> bool
+) -> bool8
     requires base <= carriers.length && n <= carriers.length - base && i <= n
     terminates by n - i {
     transition i < n {
@@ -1137,7 +1137,7 @@ machine receive_catalog_rows_flat(
     transition idx < rows.length {
         true -> {
             let row: FlatIdentityFormationRow = rows[idx];
-            let ordered: bool = match idx > 0u64 {
+            let ordered: bool8 = match idx > 0u64 {
                 true -> rows[idx - 1u64].declaration < row.declaration,
                 false -> true
             };
@@ -1263,7 +1263,7 @@ machine flat_subjects_match(
     expected_origins: @[SubjectOrigin],
     n: u64,
     i: u64
-) -> bool
+) -> bool8
     requires a_cbase <= actual_carriers.length && n <= actual_carriers.length - a_cbase
     requires a_obase <= actual_origins.length && n <= actual_origins.length - a_obase
     requires e_base <= expected_carriers.length && n <= expected_carriers.length - e_base

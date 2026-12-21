@@ -22,7 +22,7 @@ public data ShiftedKey [copy] {
 }
 
 public data PendingEntry [copy] {
-    finish: bool;
+    finish: bool8;
     left: u32;
     right: u32;
     depth: u32;
@@ -52,7 +52,7 @@ machine complete_contains_pair(
     left: u32,
     right: u32,
     depth: u32
-) -> bool
+) -> bool8
     requires len <= complete.length {
     scan(complete, len, left, right, depth, 0u64)
 
@@ -63,7 +63,7 @@ machine complete_contains_pair(
         right: u32,
         depth: u32,
         entry_index: u64
-    ) -> bool
+    ) -> bool8
         requires len <= complete.length && entry_index <= len
         terminates by len - entry_index {
         transition entry_index < len {
@@ -84,7 +84,7 @@ machine active_contains_pair(
     len: u64,
     left: u32,
     right: u32
-) -> bool
+) -> bool8
     requires len <= active.length {
     scan(active, len, left, right, 0u64)
 
@@ -94,7 +94,7 @@ machine active_contains_pair(
         left: u32,
         right: u32,
         entry_index: u64
-    ) -> bool
+    ) -> bool8
         requires len <= active.length && entry_index <= len
         terminates by len - entry_index {
         transition entry_index < len {
@@ -119,7 +119,7 @@ public machine seq_payloads_equal(
     rn: |tw|::TermNode,
     depth: u32,
     inserted_binders: u32
-) -> bool {
+) -> bool8 {
     match ln.tag != rn.tag || ln.tag > |tw|::TERM_CONSTANT {
         true -> false,
         _ ->
@@ -167,7 +167,7 @@ public machine seq_payloads_equal(
 }
 
 data PushShiftedResult [copy] {
-    ok: bool;
+    ok: bool8;
     next_len: u64;
 }
 
@@ -186,7 +186,7 @@ public machine seq_structurally_equal_dag_slice(
     pending: @mutable [PendingEntry],
     complete: @mutable [ShiftedKey],
     max_steps: u64
-) -> bool {
+) -> bool8 {
     let eff: u64 = effective_term_len(terms, term_len);
     let li: u64 = left as u64;
     let ri: u64 = right as u64;
@@ -219,7 +219,7 @@ public machine seq_structurally_equal_dag_slice(
         pending_len: u64,
         complete_len: u64,
         remaining_steps: u64
-    ) -> bool
+    ) -> bool8
         requires eff <= terms.length && pending_len <= pending.length && complete_len <= complete.length
         terminates by remaining_steps {
         transition remaining_steps == 0u64 {
@@ -318,7 +318,7 @@ public machine seq_structurally_equal_dag_slice(
                 let lc: u32 = |tw|::term_child_at(ln, slot);
                 let rc: u32 = |tw|::term_child_at(rn, slot);
                 let lci: u64 = lc as u64;
-                let can_skip: bool = match lc == rc && lci < eff {
+                let can_skip: bool8 = match lc == rc && lci < eff {
                     true -> {
                         let cn: |tw|::TermNode = terms[lci];
                         cn.tag != |tw|::TERM_DUMMY && cn.tag <= |tw|::TERM_CONSTANT && (cn.tag != |tw|::TERM_SORT || cn.payload <= 1u32)
@@ -348,7 +348,7 @@ public machine seq_structurally_equal_dag(
     left: u32,
     right: u32,
     scratch: @mutable StructuralEqScratch
-) -> bool {
+) -> bool8 {
     seq_structurally_equal_dag_slice(terms, term_len, levels, level_len, left, right, @mutable scratch.pending[..], @mutable scratch.complete[..], 1024u64)
 }
 
@@ -370,7 +370,7 @@ public machine seq_structurally_equal_shifted_slice(
     active: @mutable [PairKey],
     complete: @mutable [ShiftedKey],
     max_steps: u64
-) -> bool {
+) -> bool8 {
     let eff: u64 = effective_term_len(terms, term_len);
     match pending.length == 0u64 {
         true -> false,
@@ -393,7 +393,7 @@ public machine seq_structurally_equal_shifted_slice(
         active_len: u64,
         complete_len: u64,
         remaining_steps: u64
-    ) -> bool
+    ) -> bool8
         requires eff <= terms.length && pending_len <= pending.length && active_len <= active.length && complete_len <= complete.length
         terminates by remaining_steps {
         transition remaining_steps == 0u64 {
@@ -576,7 +576,7 @@ public machine seq_structurally_equal_shifted(
     shifted: u32,
     inserted_binders: u32,
     scratch: @mutable StructuralEqScratch
-) -> bool {
+) -> bool8 {
     seq_structurally_equal_shifted_slice(
         terms,
         term_len,
@@ -604,7 +604,7 @@ public machine seq_structurally_equal_slice(
     active: @mutable [PairKey],
     complete: @mutable [ShiftedKey],
     max_steps: u64
-) -> bool {
+) -> bool8 {
     seq_structurally_equal_shifted_slice(terms, term_len, levels, level_len, left, right, 0u32, pending, active, complete, max_steps)
 }
 
@@ -617,6 +617,6 @@ public machine seq_structurally_equal(
     left: u32,
     right: u32,
     scratch: @mutable StructuralEqScratch
-) -> bool {
+) -> bool8 {
     seq_structurally_equal_shifted(terms, term_len, levels, level_len, left, right, 0u32, scratch)
 }

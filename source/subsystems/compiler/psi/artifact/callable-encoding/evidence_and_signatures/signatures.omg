@@ -59,7 +59,7 @@ public data ReadU32 [copy] {
 public data ArgumentSubstitutionRow [copy] {
     argument_position: u32;
     parameter_position: u32;
-    has_steps: bool;
+    has_steps: bool8;
     step_count: u32;
 }
 
@@ -248,7 +248,7 @@ public machine has_space(
     buf_len: u64,
     offset: u64,
     needed: u64
-) -> bool {
+) -> bool8 {
     offset <= buf_len && needed <= buf_len - offset
 }
 

@@ -19,10 +19,10 @@ public machine account(
     let entry: |semantics|::CastEntry = cast.form.entry;
     let target: u64 = cast.target_type.arena_index as u64;
     let input: |types|::RuntimeType = |types|::runtime_type(@typed.pool, operand);
-    let qualified: bool = input.domain != 0;
+    let qualified: bool8 = input.domain != 0;
     let carrier: u32 = input.carrier;
-    let is_unit_target: bool = target > 0 && target <= tables.type_references.count && target <= tables.type_references.nodes.length && (tables.type_references.nodes[target -1] in |references|::TypeReferenceNode::Unit);
-    let combined_carrier_add: bool = entry.after_carrier && entry.kind == |semantics|::CAST_ENTRY_ADD && !qualified && is_unit_target;
+    let is_unit_target: bool8 = target > 0 && target <= tables.type_references.count && target <= tables.type_references.nodes.length && (tables.type_references.nodes[target -1] in |references|::TypeReferenceNode::Unit);
+    let combined_carrier_add: bool8 = entry.after_carrier && entry.kind == |semantics|::CAST_ENTRY_ADD && !qualified && is_unit_target;
     transition {
         slot >= typed.membership_domains.length || target == 0 || target > tables.type_references.count || target > tables.type_references.nodes.length || target > typed.type_ref_types.length || cast.target_type.generation != cast.value.generation ->
             refuse(typed, |types|::TYPE_REFUSAL_INVALID_HANDLE, start, end, operand),
@@ -32,10 +32,10 @@ public machine account(
             refuse(typed, |types|::TYPE_REFUSAL_DOMAIN_CARRIER, start, end, operand),
         _ -> {
             let domain: u32 = typed.membership_domains[slot];
-            let carried: [bool; 1] = [qualified];
+            let carried: [bool8; 1] = [qualified];
             let entries: [|accounting|::CastSite; 1] = [|accounting|::CastSite { operand_id: cast.value.arena_index, is_first: true, entry_kind: entry.kind, atom_id: 0, is_policy: true,.. }];
-            mutable seen: [bool; 1] = [false];
-            mutable result: [bool; 1] = [false];
+            mutable seen: [bool8; 1] = [false];
+            mutable result: [bool8; 1] = [false];
             let plan: |accounting|::CastAccountResult = |accounting|::account_domain_cast_run(
                 @carried[..],
                 @entries[..],

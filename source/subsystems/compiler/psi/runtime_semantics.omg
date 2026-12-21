@@ -15,7 +15,7 @@ public const LEAF_OTHER: u8 = |carriers|::LEAF_OTHER;
 public machine borrow_admitted(
     requested: u8,
     source: u8
-) -> bool {
+) -> bool8 {
     // The binding is the authority against which the new view is checked.
     |referent|::access_reference_admits(source, requested)
 }
@@ -24,7 +24,7 @@ public machine subslice_in_bounds(
     start: u64,
     end: u64,
     length: u64
-) -> bool {
+) -> bool8 {
     |carriers|::byte_operation_bounds_hold(|carriers|::OP_SUBSLICE, 0u64, start, end, length, 0u64)
 }
 
@@ -32,13 +32,13 @@ public machine byte_access_in_bounds(
     width: u64,
     index: u64,
     length: u64
-) -> bool {
+) -> bool8 {
     |carriers|::byte_operation_bounds_hold(|carriers|::OP_BYTE_RW, width, index, 0u64, length, 0u64)
 }
 
 public machine byte_write_width(
-    is_unsigned: bool,
-    is_address: bool,
+    is_unsigned: bool8,
+    is_address: bool8,
     bits: u64
 ) -> u64
     ensures result <= 8u64 {
@@ -58,7 +58,7 @@ public machine byte_carrier_fits_at(
     size: u64,
     offset: u64,
     extent: u64
-) -> bool {
+) -> bool8 {
     |carriers|::byte_carrier_fits_at(size, offset, extent)
 }
 

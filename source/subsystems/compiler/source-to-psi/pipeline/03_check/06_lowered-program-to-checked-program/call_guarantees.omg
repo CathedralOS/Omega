@@ -11,7 +11,7 @@ machine param_field_bound_via_call_ensures(
     arg_val: u32,
     bound: |lpir|::ParameterFieldBound,
     verdict: @|cverdict|::CheckedProgramVerdict
-) -> bool {
+) -> bool8 {
     let limit: u64 = match program.ensures_field_bound_count <= |lpir|::MAX_ENSURES_FIELD_BOUNDS {
         true -> program.ensures_field_bound_count,
         false -> |lpir|::MAX_ENSURES_FIELD_BOUNDS
@@ -62,7 +62,7 @@ machine param_field_bound_via_call_ensures(
         bound: |lpir|::ParameterFieldBound,
         index: u64,
         depth: u64
-    ) -> bool
+    ) -> bool8
         requires index <= depth && depth <= 8u64 && depth <= bound.offsets.length
         terminates by depth - index {
         transition index >= depth {
@@ -85,14 +85,14 @@ machine param_field_bound_via_call_ensures(
         verdict: @|cverdict|::CheckedProgramVerdict,
         index: u64,
         limit: u64
-    ) -> bool
+    ) -> bool8
         requires index <= limit && limit <= |lpir|::MAX_ENSURES_FIELD_BOUNDS && callee_slot < program.machines.length && bound.depth <= 8u64
         terminates by limit - index {
         transition index >= limit {
             true -> false,
             false -> {
                 let ef: |lpir|::EnsuresFieldBound = program.ensures_field_bounds[index];
-                let path_ok: bool = ef.owner == callee_slot && ef.param_local == 0u32 && ef.prefix_depth == 1u64 && ef.prefix_offsets[0] == field_off
+                let path_ok: bool8 = ef.owner == callee_slot && ef.param_local == 0u32 && ef.prefix_depth == 1u64 && ef.prefix_offsets[0] == field_off
                     && ef.has_index && ef.index_const == elem_idx && ef.suffix_depth == bound.depth && suffix_matches(ef, bound, 0u64, bound.depth);
                 let fb: |lpir|::FieldBound = |lpir|::FieldBound {
                     lower: bound.lower,
@@ -101,7 +101,7 @@ machine param_field_bound_via_call_ensures(
                     endpoint: bound.endpoint,
                     ..
                 };
-                let holds: bool = match path_ok {
+                let holds: bool8 = match path_ok {
                     false -> false,
                     true ->
                         match ef.value_param == 0u32 {
@@ -191,7 +191,7 @@ machine call_ensures_param_element_interval(
             true -> 0u32,
             false -> {
                 let arg_idx: u64 = (call_inst.arg_b as u64) +| pos;
-                let matches_local: bool = match arg_idx < (program.arg_count as u64) && arg_idx < program.args.length {
+                let matches_local: bool8 = match arg_idx < (program.arg_count as u64) && arg_idx < program.args.length {
                     false -> false,
                     true -> {
                         let a_val: u32 = program.args[arg_idx];
@@ -320,7 +320,7 @@ machine param_index_bound_via_call_ensures(
     depth: u64,
     elem_idx: u64,
     fb: |lpir|::FieldBound
-) -> bool {
+) -> bool8 {
     transition depth == 0u64 || depth > 16u64 {
         true -> false,
         false -> {

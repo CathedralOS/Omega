@@ -38,13 +38,13 @@ public const CONSTRAINT_COMPILER_OWNED: u64 = 2u64;
 public const CONSTRAINT_UNKNOWN_NAMED: u64 = 3u64;
 
 public data SymbolRow [copy] {
-    valid: bool;
+    valid: bool8;
     kind: u64;
-    is_builtin_atom: bool;
+    is_builtin_atom: bool8;
     builtin_scalar_id: u64;
-    is_integer_family: bool;
-    integer_is_signed: bool;
-    has_data_decl: bool;
+    is_integer_family: bool8;
+    integer_is_signed: bool8;
+    has_data_decl: bool8;
 }
 
 public data TypeRefRow [copy] {
@@ -54,23 +54,23 @@ public data TypeRefRow [copy] {
     lifetime_arg_count: u64;
     arg_start: u64;
     arg_len: u64;
-    has_closed_data: bool;
+    has_closed_data: bool8;
     contract_id: u64;
-    contract_valid: bool;
-    contract_prepared: bool;
+    contract_valid: bool8;
+    contract_prepared: bool8;
     const_identity: u64;
 }
 
 public data ScopeEntry [copy] {
     symbol: u64;
-    has_declared: bool;
-    is_rigid: bool;
+    has_declared: bool8;
+    is_rigid: bool8;
     value_id: u64;
 }
 
 public data ConstScopeEntry [copy] {
     symbol: u64;
-    is_width_binder: bool;
+    is_width_binder: bool8;
     owner: u64;
     value: u64;
 }
@@ -90,7 +90,7 @@ public data ConstraintRow [copy] {
     kind: u64;
     policy: u64;
     domain_id: u64;
-    domain_visible: bool;
+    domain_visible: bool8;
 }
 
 public data CarrierResult [copy] {
@@ -101,7 +101,7 @@ public data CarrierResult [copy] {
 public data ScalarResult [copy] {
     status: u64;
     scalar_tag: u64;
-    is_signed: bool;
+    is_signed: bool8;
     owner: u64;
     value: u64;
 }
@@ -246,7 +246,7 @@ public machine source_head_is_readable(
     symbols: @[SymbolRow],
     scope: @[ScopeEntry],
     handle: u64
-) -> bool {
+) -> bool8 {
     match handle >= refs.length {
         true -> false,
         false -> {
@@ -260,7 +260,7 @@ public machine source_head_is_readable(
                             match sym.valid {
                                 false -> false,
                                 true -> {
-                                    let in_scope: bool = scope_find(scope, row.symbol) < scope.length;
+                                    let in_scope: bool8 = scope_find(scope, row.symbol) < scope.length;
                                     in_scope || sym.is_builtin_atom || sym.is_integer_family || sym.has_data_decl
                                 }
                             }
@@ -277,7 +277,7 @@ public machine declared_value_shape_loop(
     symbols: @[SymbolRow],
     scope: @[ScopeEntry],
     subs: @[SubstitutionEntry],
-    reading_schema: bool,
+    reading_schema: bool8,
     handle: u64,
     steps: u64
 ) -> u64
@@ -381,7 +381,7 @@ public machine declared_value_shape(
     symbols: @[SymbolRow],
     scope: @[ScopeEntry],
     subs: @[SubstitutionEntry],
-    reading_schema: bool,
+    reading_schema: bool8,
     handle: u64
 ) -> u64 {
     let budget: u64 = match refs.length < 18446744073709551615u64 {
@@ -396,7 +396,7 @@ public machine visited_contains_loop(
     count: u64,
     needle: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires count <= visited.length
     requires idx <= count
     terminates by count - idx {
@@ -445,7 +445,7 @@ public machine storage_carrier_chain(
 }
 
 machine zero_bool_prefix_vt(
-    buf: @mutable [bool],
+    buf: @mutable [bool8],
     idx: u64,
     limit: u64
 )
@@ -463,7 +463,7 @@ machine zero_bool_prefix_vt(
 
 machine storage_carrier_chain_into(
     refs: @[TypeRefRow],
-    visited: @mutable [bool],
+    visited: @mutable [bool8],
     handle: u64,
     steps: u64
 ) -> CarrierResult
@@ -495,7 +495,7 @@ public machine storage_carrier_into(
     refs: @[TypeRefRow],
     purpose: u64,
     handle: u64,
-    visited: @mutable [bool]
+    visited: @mutable [bool8]
 ) -> CarrierResult {
     match purpose == PURPOSE_VALUE {
         true -> CarrierResult { status: STATUS_OK_VALUE, handle: handle },
@@ -747,11 +747,11 @@ public machine scalar_type(
 public machine domain_set_contains(
     domains: DomainSet4,
     domain_id: u64
-) -> bool {
-    let c0: bool = domains.len > 0u64 && domains.d0 == domain_id;
-    let c1: bool = domains.len > 1u64 && domains.d1 == domain_id;
-    let c2: bool = domains.len > 2u64 && domains.d2 == domain_id;
-    let c3: bool = domains.len > 3u64 && domains.d3 == domain_id;
+) -> bool8 {
+    let c0: bool8 = domains.len > 0u64 && domains.d0 == domain_id;
+    let c1: bool8 = domains.len > 1u64 && domains.d1 == domain_id;
+    let c2: bool8 = domains.len > 2u64 && domains.d2 == domain_id;
+    let c3: bool8 = domains.len > 3u64 && domains.d3 == domain_id;
     c0 || c1 || c2 || c3
 }
 
@@ -800,8 +800,8 @@ public machine domain_set_push(
 public machine type_qualification_loop(
     constraints: @[ConstraintRow],
     idx: u64,
-    is_integer_carrier: bool,
-    is_unbounded_integer: bool,
+    is_integer_carrier: bool8,
+    is_unbounded_integer: bool8,
     state: QualificationState
 ) -> QualificationState
     requires idx <= constraints.length
@@ -886,8 +886,8 @@ public machine type_qualification_loop(
 
 public machine type_qualification(
     constraints: @[ConstraintRow],
-    is_integer_carrier: bool,
-    is_unbounded_integer: bool,
+    is_integer_carrier: bool8,
+    is_unbounded_integer: bool8,
     initial_policy: u64
 ) -> QualificationState {
     let init: QualificationState = QualificationState {
@@ -901,7 +901,7 @@ public machine type_qualification(
 public machine result_type_is_unit(
     refs: @[TypeRefRow],
     handle: u64
-) -> bool {
+) -> bool8 {
     match handle >= refs.length {
         true -> true,
         false -> refs[handle].kind == REF_UNIT

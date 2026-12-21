@@ -3,14 +3,14 @@ use scalar_observations.omg as so;
 
 public machine scalar_arrays_is_plain_packed_type(
     ty: |sa|::ScalarArrayTypeRow
-) -> bool {
+) -> bool8 {
     |sa|::is_plain_packed_type(ty)
 }
 
 public machine scalar_arrays_known_storage_alignment(
-    is_fresh_inline: bool,
+    is_fresh_inline: bool8,
     guarantee: u64,
-    has_cap: bool,
+    has_cap: bool8,
     cap: u64
 ) -> |so|::KnownAlignment {
     |so|::known_storage_alignment(is_fresh_inline, guarantee, has_cap, cap)

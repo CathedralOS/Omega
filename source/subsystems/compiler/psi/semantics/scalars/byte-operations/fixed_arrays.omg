@@ -95,14 +95,14 @@ public data PrefixedCellBoundRow [copy] {
 }
 
 public data EnclosingFieldStep [copy] {
-    is_field: bool;
+    is_field: bool8;
     canonical_field_id: u64;
 }
 
 public machine enclosing_suffix_is_pure_fields(
     steps: @[EnclosingFieldStep],
     start: u64
-) -> bool {
+) -> bool8 {
     transition start > steps.length {
         true -> false,
         false -> scan(steps, start)
@@ -111,7 +111,7 @@ public machine enclosing_suffix_is_pure_fields(
     machine scan(
         steps: @[EnclosingFieldStep],
         pos: u64
-    ) -> bool
+    ) -> bool8
         requires pos <= steps.length
         terminates by steps.length - pos {
         transition pos >= steps.length {
@@ -165,7 +165,7 @@ public machine fixed_array_consequences_at(
         start: u64,
         len: u64,
         offset: u64
-    ) -> bool
+    ) -> bool8
         requires len == expected.length
         requires start <= fields.length && len <= fields.length - start
         requires offset <= len
@@ -193,8 +193,8 @@ public machine fixed_array_consequences_at(
             true -> {},
             false -> {
                 let bound: PrefixedCellBoundRow = bounds[position];
-                let valid_prefix: bool = bound.prefix_len == expected.length && bound.prefix_start <= fields.length && bound.prefix_len <= fields.length - bound.prefix_start;
-                let matches: bool = match valid_prefix && bound.index < cells.length {
+                let valid_prefix: bool8 = bound.prefix_len == expected.length && bound.prefix_start <= fields.length && bound.prefix_len <= fields.length - bound.prefix_start;
+                let matches: bool8 = match valid_prefix && bound.index < cells.length {
                     true -> prefix_matches(expected, fields, bound.prefix_start, bound.prefix_len, 0u64),
                     false -> false
                 };

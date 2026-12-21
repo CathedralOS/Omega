@@ -291,8 +291,8 @@ public machine decode_external_binding(
 public machine encode_external_numeric_presence(
     buf: @mutable [u8],
     offset: u64,
-    has_meaning: bool,
-    encoding_valid: bool
+    has_meaning: bool8,
+    encoding_valid: bool8
 ) -> WireCursor {
     match has_meaning {
         false -> write_u8(buf, offset, 0u8),

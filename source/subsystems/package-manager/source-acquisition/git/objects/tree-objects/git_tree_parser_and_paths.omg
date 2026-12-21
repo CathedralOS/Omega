@@ -52,7 +52,7 @@ public data TreeIngestResult [copy] {
     err: u64;
     entry_count: u64;
     total_blob_bytes: u64;
-    already_sorted: bool;
+    already_sorted: bool8;
     sort_calls: u64;
     header_vec_allocs: u64;
     empty_arc_allocs: u64;
@@ -112,13 +112,13 @@ machine to_upper(
 
 machine is_forbidden_win_char(
     b: u8
-) -> bool {
+) -> bool8 {
     b < 32u8 || b == 60u8 || b == 62u8 || b == 58u8 || b == 34u8 || b == 124u8 || b == 63u8 || b == 42u8
 }
 
 machine is_dot_git_slice(
     seg: @[u8]
-) -> bool {
+) -> bool8 {
     transition (seg.length == 4u64) {
         true -> seg[0u64] == 46u8 && to_upper(seg[1u64]) == 71u8 && to_upper(seg[2u64]) == 73u8 && to_upper(seg[3u64]) == 84u8,
         false -> false
@@ -127,7 +127,7 @@ machine is_dot_git_slice(
 
 public machine is_dot_gitmodules_slice(
     seg: @[u8]
-) -> bool {
+) -> bool8 {
     transition (seg.length == 11u64) {
         true ->
             seg[0u64] == 46u8 && to_upper(seg[1u64]) == 71u8 && to_upper(seg[2u64]) == 73u8 && to_upper(seg[3u64]) == 84u8 && to_upper(seg[4u64]) == 77u8
@@ -141,7 +141,7 @@ public machine is_dot_gitmodules(
     src: @[u8; 32],
     start: u64,
     end: u64
-) -> bool {
+) -> bool8 {
     transition (start <= end && end <= 32u64) {
         true -> is_dot_gitmodules_slice(@src[start..end]),
         false -> false
@@ -151,7 +151,7 @@ public machine is_dot_gitmodules(
 machine has_dot_gitmodules_component_loop(
     src: @[u8],
     cursor: u64
-) -> bool
+) -> bool8
     requires cursor <= src.length
     terminates by src.length - cursor {
     transition cursor >= src.length {
@@ -175,7 +175,7 @@ machine has_dot_gitmodules_component_loop(
 
 public machine has_dot_gitmodules_component_slice(
     path: @[u8]
-) -> bool {
+) -> bool8 {
     has_dot_gitmodules_component_loop(path, 0u64)
 }
 
@@ -217,7 +217,7 @@ machine trim_trailing_ascii_spaces_end(
 
 machine is_reserved_device_stem_slice(
     raw_stem: @[u8]
-) -> bool {
+) -> bool8 {
     let trimmed_end: u64 = trim_trailing_ascii_spaces_end(raw_stem, raw_stem.length);
     let stem: @[u8] = @raw_stem[0u64..trimmed_end];
     transition (stem.length == 3u64) {
@@ -235,8 +235,8 @@ machine is_reserved_device_stem_slice(
                     let c1: u8 = to_upper(stem[1u64]);
                     let c2: u8 = to_upper(stem[2u64]);
                     let c3: u8 = stem[3u64];
-                    let is_com: bool = c0 == 67u8 && c1 == 79u8 && c2 == 77u8;
-                    let is_lpt: bool = c0 == 76u8 && c1 == 80u8 && c2 == 84u8;
+                    let is_com: bool8 = c0 == 67u8 && c1 == 79u8 && c2 == 77u8;
+                    let is_lpt: bool8 = c0 == 76u8 && c1 == 80u8 && c2 == 84u8;
                     (is_com || is_lpt) && c3 >= 49u8 && c3 <= 57u8
                 },
                 false -> {
@@ -262,7 +262,7 @@ machine is_reserved_device_stem_slice(
 machine check_forbidden_slice_loop(
     src: @[u8],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= src.length
     terminates by src.length - idx {
     transition idx < src.length {
@@ -317,7 +317,7 @@ machine has_byte_slice_loop(
     src: @[u8],
     needle: u8,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= src.length
     terminates by src.length - idx {
     transition idx < src.length {
@@ -351,7 +351,7 @@ machine find_slash_slice_loop(
 
 machine is_dot_or_dotdot_slice(
     comp: @[u8]
-) -> bool {
+) -> bool8 {
     transition (comp.length == 1u64) {
         true -> comp[0u64] == 46u8,
         false -> {
@@ -397,7 +397,7 @@ machine clamp32(
 }
 
 machine sort_calls_for(
-    sorted: bool,
+    sorted: bool8,
     count: u64
 ) -> u64 {
     transition (sorted || count <= 1u64) {
@@ -407,7 +407,7 @@ machine sort_calls_for(
 }
 
 machine blob_add_size(
-    whole_tree: bool,
+    whole_tree: bool8,
     kind: u64,
     size: u64
 ) -> u64 {
@@ -420,9 +420,9 @@ machine blob_add_size(
 machine check_next_sorted(
     rows: @[GitEntryRow; 16],
     idx: u64,
-    sorted: bool,
+    sorted: bool8,
     cur: GitPath32
-) -> bool {
+) -> bool8 {
     transition (idx == 0u64) {
         true -> true,
         false -> {
@@ -742,7 +742,7 @@ machine has_prior_git_path(
     cur: u64,
     limit: u64,
     target: GitPath32
-) -> bool
+) -> bool8
     requires cur <= limit
     requires limit <= 16u64
     terminates by limit - cur {
@@ -764,9 +764,9 @@ machine ingest_entries_loop(
     max_entries: u64,
     max_bytes: u64,
     max_depth: u64,
-    whole_tree: bool,
+    whole_tree: bool8,
     blob_bytes: u64,
-    sorted: bool
+    sorted: bool8
 ) -> TreeIngestResult
     requires idx <= count
     requires count <= 16u64
@@ -870,7 +870,7 @@ machine ingest_entries_loop(
                                                                         empty_arc_allocs: 0u64
                                                                     },
                                                                 false -> {
-                                                                    let next_sorted: bool = check_next_sorted(rows, idx, sorted, row.path);
+                                                                    let next_sorted: bool8 = check_next_sorted(rows, idx, sorted, row.path);
                                                                     ingest_entries_loop(
                                                                         rows,
                                                                         idx + 1u64,
@@ -906,7 +906,7 @@ public machine ingest_git_tree_entries(
     max_entries: u64,
     max_bytes: u64,
     max_depth: u64,
-    whole_tree: bool
+    whole_tree: bool8
 ) -> TreeIngestResult {
     transition count > 16u64 {
         true ->
@@ -938,7 +938,7 @@ public data UniquePathEntry [copy] {
 public data UniquePathSet [copy] {
     entries: [UniquePathEntry; 64];
     entry_count: u64;
-    use_slots: bool;
+    use_slots: bool8;
     slots: [u16; 128];
 }
 
@@ -987,7 +987,7 @@ machine unique_path_linear_contains(
     path: GitPath32,
     entry_index: u64,
     limit: u64
-) -> bool
+) -> bool8
     requires limit <= UNIQUE_PATH_MAX_ENTRIES
     requires entry_index <= limit
     reaches none
@@ -1011,7 +1011,7 @@ machine unique_path_probe_contains(
     path: GitPath32,
     slot_position: u64,
     probes_left: u64
-) -> bool
+) -> bool8
     requires entry_count <= UNIQUE_PATH_MAX_ENTRIES
     requires slot_position < UNIQUE_PATH_SLOT_COUNT
     reaches none
@@ -1052,7 +1052,7 @@ machine unique_path_contains_with_hash(
     set: @UniquePathSet,
     key_hash: u64,
     path: GitPath32
-) -> bool
+) -> bool8
     reaches none {
     match path.len > 32u64 || set.entry_count > UNIQUE_PATH_MAX_ENTRIES {
         true -> false,
@@ -1088,7 +1088,7 @@ machine unique_path_place_slot(
     entry_index: u64,
     slot_position: u64,
     probes_left: u64
-) -> bool
+) -> bool8
     requires entry_index < UNIQUE_PATH_MAX_ENTRIES
     requires slot_position < UNIQUE_PATH_SLOT_COUNT
     reaches none
@@ -1120,7 +1120,7 @@ machine unique_path_rehash_loop(
         false -> {
             let entry_hash: u64 = set.entries[entry_index].path_hash;
             let start_slot: u64 = entry_hash & UNIQUE_PATH_SLOT_MASK;
-            let _placed: bool = unique_path_place_slot(set, entry_index, start_slot, UNIQUE_PATH_SLOT_COUNT);
+            let _placed: bool8 = unique_path_place_slot(set, entry_index, start_slot, UNIQUE_PATH_SLOT_COUNT);
             unique_path_rehash_loop(set, entry_index + 1u64, limit)
         }
     }
@@ -1129,7 +1129,7 @@ machine unique_path_rehash_loop(
 public machine unique_path_set_insert(
     set: @mutable UniquePathSet,
     path: GitPath32
-) -> bool
+) -> bool8
     reaches none {
     match path.len > 32u64 || set.entry_count >= UNIQUE_PATH_MAX_ENTRIES {
         true -> false,
@@ -1181,7 +1181,7 @@ public data UniquePathSpanEntry [copy] {
 
 public data UniquePathSliceHeader [copy] {
     entry_count: u64;
-    use_slots: bool;
+    use_slots: bool8;
 }
 
 public machine unique_path_slice_header_empty(
@@ -1221,7 +1221,7 @@ machine span_equals_path_slice(
     offset: u64,
     len: u64,
     target: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     transition (offset <= path_pool.length && len <= path_pool.length - offset && offset <= 18446744073709551615u64 - len) {
         false -> false,
@@ -1236,7 +1236,7 @@ machine unique_path_slice_linear_contains(
     target: @[u8],
     entry_index: u64,
     limit: u64
-) -> bool
+) -> bool8
     requires limit <= entries.length
     requires entry_index <= limit
     reaches none
@@ -1262,7 +1262,7 @@ machine unique_path_slice_probe_contains(
     target: @[u8],
     start_slot: u64,
     probe: u64
-) -> bool
+) -> bool8
     requires entry_count <= entries.length
     requires slots.length > 0u64
     requires start_slot < slots.length
@@ -1304,7 +1304,7 @@ public machine unique_path_slice_contains(
     slots: @[u64],
     path_pool: @[u8],
     target: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     let key_hash: u64 = hash_git_path_slice(target);
     match header.entry_count > entries.length {
@@ -1325,7 +1325,7 @@ machine unique_path_slice_place_slot(
     entry_index: u64,
     start_slot: u64,
     probe: u64
-) -> bool
+) -> bool8
     requires entry_index < 18446744073709551615u64
     requires slots.length > 0u64
     requires start_slot < slots.length
@@ -1366,7 +1366,7 @@ machine unique_path_slice_rehash_loop(
         true -> {},
         false -> {
             let start_slot: u64 = entries[entry_index].path_hash % slots.length;
-            let _placed: bool = unique_path_slice_place_slot(slots, entry_index, start_slot, 0u64);
+            let _placed: bool8 = unique_path_slice_place_slot(slots, entry_index, start_slot, 0u64);
             unique_path_slice_rehash_loop(entries, slots, entry_index + 1u64, limit)
         }
     }
@@ -1379,7 +1379,7 @@ public machine unique_path_slice_insert(
     path_pool: @[u8],
     path_offset: u64,
     path_len: u64
-) -> bool
+) -> bool8
     reaches none {
     transition (path_offset <= path_pool.length && path_len <= path_pool.length - path_offset && path_offset <= 18446744073709551615u64 - path_len) {
         false -> false,
@@ -1394,7 +1394,7 @@ public machine unique_path_slice_insert(
                     match header.use_slots && slots.length < next_count {
                         true -> false,
                         false -> {
-                            let already_present: bool = match header.use_slots && slots.length > 0u64 {
+                            let already_present: bool8 = match header.use_slots && slots.length > 0u64 {
                                 false -> unique_path_slice_linear_contains(@entries[..], path_pool, key_hash, target, 0u64, entry_index),
                                 true -> {
                                     let start_slot: u64 = key_hash % slots.length;
@@ -1447,9 +1447,9 @@ machine check_next_span_sorted(
     path_pool: @[u8],
     rows: @[GitEntrySpanRow],
     idx: u64,
-    sorted: bool,
+    sorted: bool8,
     cur_path: @[u8]
-) -> bool
+) -> bool8
     requires idx < rows.length {
     transition (idx == 0u64) {
         true -> true,
@@ -1477,9 +1477,9 @@ machine ingest_entries_span_loop(
     max_entries: u64,
     max_bytes: u64,
     max_depth: u64,
-    whole_tree: bool,
+    whole_tree: bool8,
     blob_bytes: u64,
-    sorted: bool,
+    sorted: bool8,
     unique_header: @mutable UniquePathSliceHeader,
     unique_entries: @mutable [UniquePathSpanEntry],
     unique_slots: @mutable [u64]
@@ -1563,7 +1563,7 @@ machine ingest_entries_span_loop(
                                                         empty_arc_allocs: 0u64
                                                     },
                                                 false -> {
-                                                    let is_dup: bool = unique_path_slice_contains(
+                                                    let is_dup: bool8 = unique_path_slice_contains(
                                                         unique_header,
                                                         @unique_entries[..],
                                                         @unique_slots[..],
@@ -1607,7 +1607,7 @@ machine ingest_entries_span_loop(
                                                                                 empty_arc_allocs: 0u64
                                                                             },
                                                                         false -> {
-                                                                            let inserted: bool = unique_path_slice_insert(
+                                                                            let inserted: bool8 = unique_path_slice_insert(
                                                                                 unique_header,
                                                                                 unique_entries,
                                                                                 unique_slots,
@@ -1627,7 +1627,7 @@ machine ingest_entries_span_loop(
                                                                                         empty_arc_allocs: 0u64
                                                                                     },
                                                                                 false -> {
-                                                                                    let next_sorted: bool = check_next_span_sorted(
+                                                                                    let next_sorted: bool8 = check_next_span_sorted(
                                                                                         path_pool,
                                                                                         rows,
                                                                                         idx,
@@ -1678,7 +1678,7 @@ public machine ingest_git_tree_entries_slice(
     max_entries: u64,
     max_bytes: u64,
     max_depth: u64,
-    whole_tree: bool,
+    whole_tree: bool8,
     unique_entries: @mutable [UniquePathSpanEntry],
     unique_slots: @mutable [u64]
 ) -> TreeIngestResult {

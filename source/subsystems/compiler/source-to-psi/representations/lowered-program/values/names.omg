@@ -58,48 +58,48 @@ public data ClausePiece [copy] {
 }
 
 public data LookupNameResult [copy] {
-    found: bool;
+    found: bool8;
     span: NameSpan;
 }
 
 public data LookupCallResult [copy] {
-    found: bool;
+    found: bool8;
     arg_start: u32;
     arg_len: u32;
 }
 
 public data LookupU32Result [copy] {
-    found: bool;
+    found: bool8;
     value: u32;
 }
 
 public data InternTextOutcome [copy] {
-    ok: bool;
+    ok: bool8;
     span: NameSpan;
     next_text_len: u64;
 }
 
 public data PushTextEntryOutcome [copy] {
-    ok: bool;
+    ok: bool8;
     next_text_len: u64;
     next_count: u64;
     span: NameSpan;
 }
 
 public data PushCountOutcome [copy] {
-    ok: bool;
+    ok: bool8;
     next_count: u64;
 }
 
 public data RenderClauseOutcome [copy] {
-    ok: bool;
+    ok: bool8;
     len: u64;
 }
 
 machine span_key_equals(
     a: SourceSpanKey,
     b: SourceSpanKey
-) -> bool {
+) -> bool8 {
     a.source_id == b.source_id && a.start == b.start && a.end == b.end
 }
 
@@ -564,7 +564,7 @@ public machine clause_push_text(
                 }
             };
             let prior: u64 = previous.span.len as u64;
-            let merge: bool = previous.found && ((previous.span.start as u64) + prior == text_len || prior == 0 || value.length == 0) && value.length <= 4294967295u64 - prior;
+            let merge: bool8 = previous.found && ((previous.span.start as u64) + prior == text_len || prior == 0 || value.length == 0) && value.length <= 4294967295u64 - prior;
             transition {
                 !merge && piece_count == pieces.length -> refused,
                 _ -> {

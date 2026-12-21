@@ -25,7 +25,7 @@ public const PROV_ERR_CAPACITY: u8 = 6u8;
 
 public data TerminalExecutionIdentity [copy] {
     semantic: [u8; 32];
-    is_portable: bool;
+    is_portable: bool8;
     custody_tag: u64;
 }
 
@@ -55,18 +55,18 @@ public data BoundaryMachineDecl [copy] {
     identity: u32;
     owner: u32;
     role: u8;
-    unconditional_termination: bool;
-    has_declaration: bool;
+    unconditional_termination: bool8;
+    has_declaration: bool8;
     completion: u8;
     contract_hash: u64;
-    memberships_ok: bool;
-    lifetimes_ok: bool;
+    memberships_ok: bool8;
+    lifetimes_ok: bool8;
 }
 
 public data MachineDecl [copy] {
     id: u32;
-    terminates: bool;
-    has_callable_formal: bool;
+    terminates: bool8;
+    has_callable_formal: bool8;
 }
 
 public data ProviderCandidateConformance [copy] {
@@ -80,7 +80,7 @@ public data ProviderCandidateConformance [copy] {
     provider_identity: u32;
     provider_declaration: u32;
     candidate: u32;
-    conservation_ok: bool;
+    conservation_ok: bool8;
 }
 
 public data ProviderModule [copy] {
@@ -111,7 +111,7 @@ public data AdmittedProviderSelections [copy] {
     provider_count: u64;
     region_args: [u32; 256];
     region_arg_count: u64;
-    has_folded_constant_target: bool;
+    has_folded_constant_target: bool8;
     folded_constant_target: [u8; 64];
     folded_constant_target_len: u64;
 }
@@ -123,7 +123,7 @@ public data AdmitProvidersResult [copy] {
 }
 
 public data OptProviderSelection [copy] {
-    found: bool;
+    found: bool8;
     index: u64;
     selection: AdmittedProviderSelection;
 }
@@ -131,7 +131,7 @@ public data OptProviderSelection [copy] {
 public machine exec_identity_eq(
     a: @TerminalExecutionIdentity,
     b: @TerminalExecutionIdentity
-) -> bool {
+) -> bool8 {
     match a.is_portable == b.is_portable && a.custody_tag == b.custody_tag {
         true -> cmp_bytes(a, b, 0u64),
         _ -> false
@@ -141,7 +141,7 @@ public machine exec_identity_eq(
         a: @TerminalExecutionIdentity,
         b: @TerminalExecutionIdentity,
         i: u64
-    ) -> bool
+    ) -> bool8
         requires i <= FINGERPRINT_LEN
         terminates by FINGERPRINT_LEN - i {
         transition i < FINGERPRINT_LEN {
@@ -162,7 +162,7 @@ public machine bytes_eq_slice(
     b: @[u8],
     b_start: u64,
     b_len: u64
-) -> bool
+) -> bool8
     requires a_start <= a.length && a_len <= a.length - a_start && b_start <= b.length && b_len <= b.length - b_start {
     match a_len == b_len {
         true -> loop_eq(a, a_start, b, b_start, a_len, 0u64),
@@ -176,7 +176,7 @@ public machine bytes_eq_slice(
         b_start: u64,
         len: u64,
         i: u64
-    ) -> bool
+    ) -> bool8
         requires a_start <= a.length && len <= a.length - a_start && b_start <= b.length && len <= b.length - b_start && i <= len
         terminates by len - i {
         transition i < len {
@@ -279,7 +279,7 @@ public machine identity_matches_text_slice(
     id: u32,
     text: @[u8],
     text_len: u64
-) -> bool
+) -> bool8
     requires count <= spans.length && text_len <= text.length {
     let idx: u64 = id as u64;
     match idx < count {
@@ -301,7 +301,7 @@ public machine identity_matches_text(
     id: u32,
     text: @[u8],
     text_len: u64
-) -> bool
+) -> bool8
     requires text_len <= text.length {
     match table.count <= MAX_IDENTS {
         true -> identity_matches_text_slice(@table.bytes[..], @table.spans[..], table.count, id, text, text_len),
@@ -318,7 +318,7 @@ public machine identity_tables_same_nonempty_slice(
     right_spans: @[TextSpan],
     right_count: u64,
     right_id: u32
-) -> bool
+) -> bool8
     requires left_count <= left_spans.length && right_count <= right_spans.length {
     let l_idx: u64 = left_id as u64;
     let r_idx: u64 = right_id as u64;
@@ -344,7 +344,7 @@ public machine identity_tables_same_nonempty(
     left_id: u32,
     right: @IdentityTable,
     right_id: u32
-) -> bool {
+) -> bool8 {
     match left.count <= MAX_IDENTS && right.count <= MAX_IDENTS {
         true ->
             identity_tables_same_nonempty_slice(
@@ -386,7 +386,7 @@ machine u32_slices_eq(
     b: @[u32],
     b_start: u64,
     b_len: u64
-) -> bool
+) -> bool8
     requires a_start <= a.length && a_len <= a.length - a_start && b_start <= b.length && b_len <= b.length - b_start {
     match a_len == b_len {
         true -> loop_eq(a, a_start, b, b_start, a_len, 0u64),
@@ -400,7 +400,7 @@ machine u32_slices_eq(
         b_start: u64,
         len: u64,
         i: u64
-    ) -> bool
+    ) -> bool8
         requires a_start <= a.length && len <= a.length - a_start && b_start <= b.length && len <= b.length - b_start && i <= len
         terminates by len - i {
         transition i < len {
@@ -669,14 +669,14 @@ public machine admitted_contains_candidate_slice(
     admitted_region_arg_count: u64,
     candidate: @ProviderCandidateConformance,
     module_region_args: @[u32]
-) -> bool
+) -> bool8
     requires provider_count <= providers.length && admitted_region_arg_count <= admitted_region_args.length {
     let entry: OptProviderSelection = admitted_provider_entry_slice(providers, provider_count, candidate.boundary);
     match entry.found {
         false -> false,
         _ -> {
             let inst: AdmittedProviderSelection = entry.selection;
-            let same_ids: bool = inst.candidate == candidate.candidate && inst.provider_declaration == candidate.provider_declaration && inst.declaration_application == candidate.declaration_application
+            let same_ids: bool8 = inst.candidate == candidate.candidate && inst.provider_declaration == candidate.provider_declaration && inst.declaration_application == candidate.declaration_application
                 && inst.receiving_application == candidate.receiving_application;
             match same_ids {
                 false -> false,
@@ -700,7 +700,7 @@ public machine admitted_contains_candidate(
     admitted: @AdmittedProviderSelections,
     candidate: @ProviderCandidateConformance,
     module_region_args: @[u32]
-) -> bool {
+) -> bool8 {
     match admitted.provider_count <= MAX_SELECTIONS && admitted.region_arg_count <= MAX_REGION_ARGS {
         true ->
             admitted_contains_candidate_slice(
@@ -717,22 +717,22 @@ public machine admitted_contains_candidate(
 
 public machine admitted_is_subset_of_slice(
     sub_identity: @TerminalExecutionIdentity,
-    sub_has_folded: bool,
+    sub_has_folded: bool8,
     sub_folded: @[u8],
     sub_providers: @[AdmittedProviderSelection],
     sub_provider_count: u64,
     sub_region_args: @[u32],
     sub_region_arg_count: u64,
     complete_identity: @TerminalExecutionIdentity,
-    complete_has_folded: bool,
+    complete_has_folded: bool8,
     complete_folded: @[u8],
     complete_providers: @[AdmittedProviderSelection],
     complete_provider_count: u64,
     complete_region_args: @[u32],
     complete_region_arg_count: u64
-) -> bool {
-    let id_ok: bool = exec_identity_eq(sub_identity, complete_identity);
-    let folded_ok: bool = match sub_has_folded {
+) -> bool8 {
+    let id_ok: bool8 = exec_identity_eq(sub_identity, complete_identity);
+    let folded_ok: bool8 = match sub_has_folded {
         false -> true,
         _ -> complete_has_folded && bytes_eq_slice(sub_folded, 0u64, sub_folded.length, complete_folded, 0u64, complete_folded.length)
     };
@@ -785,9 +785,9 @@ public machine admitted_is_subset_of_slice(
         complete_region_args: @[u32],
         complete_region_arg_count: u64,
         o: AdmittedProviderSelection
-    ) -> bool
+    ) -> bool8
         requires sub_region_arg_count <= sub_region_args.length && complete_region_arg_count <= complete_region_args.length {
-        let same_core: bool = o.boundary == row.boundary && o.candidate == row.candidate && o.provider_declaration == row.provider_declaration
+        let same_core: bool8 = o.boundary == row.boundary && o.candidate == row.candidate && o.provider_declaration == row.provider_declaration
             && o.declaration_application == row.declaration_application && o.receiving_application == row.receiving_application;
         let a_s: u64 = row.region_arg_start as u64;
         let a_l: u64 = row.region_arg_len as u64;
@@ -808,7 +808,7 @@ public machine admitted_is_subset_of_slice(
         complete_region_arg_count: u64,
         count: u64,
         i: u64
-    ) -> bool
+    ) -> bool8
         requires count <= sub_providers.length
             && count <= complete_providers.length
             && sub_region_arg_count <= sub_region_args.length
@@ -852,7 +852,7 @@ public machine admitted_is_subset_of_slice(
         complete_region_arg_count: u64,
         count: u64,
         i: u64
-    ) -> bool
+    ) -> bool8
         requires count <= sub_providers.length
             && complete_provider_count <= complete_providers.length
             && sub_region_arg_count <= sub_region_args.length
@@ -894,7 +894,7 @@ public machine admitted_is_subset_of_slice(
 public machine admitted_is_subset_of(
     sub: @AdmittedProviderSelections,
     complete: @AdmittedProviderSelections
-) -> bool {
+) -> bool8 {
     match sub.folded_constant_target_len <= MAX_TEXT_LEN && complete.folded_constant_target_len <= MAX_TEXT_LEN {
         true ->
             admitted_is_subset_of_slice(
@@ -920,7 +920,7 @@ public machine admitted_is_subset_of(
 public machine candidates_sorted_by_boundary_slice(
     candidates: @[ProviderCandidateConformance],
     candidate_count: u64
-) -> bool
+) -> bool8
     requires candidate_count <= candidates.length {
     transition candidate_count > 1u64 {
         true -> check_order(candidates, candidate_count, 1u64),
@@ -931,7 +931,7 @@ public machine candidates_sorted_by_boundary_slice(
         candidates: @[ProviderCandidateConformance],
         candidate_count: u64,
         candidate_index: u64
-    ) -> bool
+    ) -> bool8
         requires candidate_count <= candidates.length
         requires candidate_index >= 1u64
         requires candidate_index <= candidate_count
@@ -950,7 +950,7 @@ public machine candidates_sorted_by_boundary_slice(
 public machine candidates_sorted_by_boundary(
     module: @ProviderModule,
     candidate_count: u64
-) -> bool
+) -> bool8
     requires candidate_count <= MAX_CANDIDATES {
     candidates_sorted_by_boundary_slice(@module.candidates[..], candidate_count)
 }
@@ -1020,7 +1020,7 @@ machine find_unique_candidate_for_selection_slice(
     candidates: @[ProviderCandidateConformance],
     candidate_count: u64,
     selection: @ProviderInstallationSelection,
-    candidates_sorted: bool
+    candidates_sorted: bool8
 ) -> u64
     requires ident_count <= ident_spans.length
     requires candidate_count <= candidates.length
@@ -1059,7 +1059,7 @@ machine find_unique_candidate_for_selection_slice(
                 match candidate_row.boundary == selection.boundary {
                     false -> matched_index,
                     _ -> {
-                        let matches: bool = candidate_row.candidate == selection.candidate && identity_matches_text_slice(
+                        let matches: bool8 = candidate_row.candidate == selection.candidate && identity_matches_text_slice(
                             ident_bytes,
                             ident_spans,
                             ident_count,
@@ -1130,7 +1130,7 @@ machine find_unique_candidate_for_selection_slice(
         transition candidate_index < candidate_count {
             true -> {
                 let candidate_row: ProviderCandidateConformance = candidates[candidate_index];
-                let matches: bool = candidate_row.boundary == selection.boundary && candidate_row.candidate == selection.candidate && identity_matches_text_slice(
+                let matches: bool8 = candidate_row.boundary == selection.boundary && candidate_row.candidate == selection.candidate && identity_matches_text_slice(
                     ident_bytes,
                     ident_spans,
                     ident_count,
@@ -1204,7 +1204,7 @@ machine copy_region_args_slice(
     source_length: u64,
     out_region_args: @mutable [u32],
     out_region_arg_count: @mutable u64
-) -> bool
+) -> bool8
     requires source_start <= module_region_args.length && source_length <= module_region_args.length - source_start {
     let destination_start: u64 = $out_region_arg_count;
     match destination_start <= out_region_args.length && source_length <= out_region_args.length - destination_start {
@@ -1266,7 +1266,7 @@ public machine admit_provider_selections_slice(
             && module_region_arg_count <= module_region_args.length {
         false -> AdmitProvidersResult { error: PROV_ERR_CAPACITY, boundary: 0u32, candidate: 0u32 },
         _ -> {
-            let candidates_sorted: bool = candidates_sorted_by_boundary_slice(candidates, candidate_count);
+            let candidates_sorted: bool8 = candidates_sorted_by_boundary_slice(candidates, candidate_count);
             loop_selections(
                 ident_bytes,
                 ident_spans,
@@ -1305,7 +1305,7 @@ public machine admit_provider_selections_slice(
         module_region_arg_count: u64,
         selections: @[ProviderInstallationSelection],
         selection_count: u64,
-        candidates_sorted: bool,
+        candidates_sorted: bool8,
         out_providers: @mutable [AdmittedProviderSelection],
         out_provider_count: @mutable u64,
         out_region_args: @mutable [u32],
@@ -1384,7 +1384,7 @@ public machine admit_provider_selections_slice(
         module_region_args: @[u32],
         module_region_arg_count: u64,
         selection: @ProviderInstallationSelection,
-        candidates_sorted: bool,
+        candidates_sorted: bool8,
         out_providers: @mutable [AdmittedProviderSelection],
         out_provider_count: @mutable u64,
         out_region_args: @mutable [u32],
@@ -1395,7 +1395,7 @@ public machine admit_provider_selections_slice(
             && machine_count <= machines.length
             && candidate_count <= candidates.length
             && module_region_arg_count <= module_region_args.length {
-        let text_ok: bool = selection.provider_identity_len > 0u64 && selection.provider_identity_len <= MAX_TEXT_LEN && selection.provider_declaration_len > 0u64
+        let text_ok: bool8 = selection.provider_identity_len > 0u64 && selection.provider_identity_len <= MAX_TEXT_LEN && selection.provider_declaration_len > 0u64
             && selection.provider_declaration_len <= MAX_TEXT_LEN;
         let cur_out_count: u64 = $out_provider_count;
         match text_ok && cur_out_count <= out_providers.length {
@@ -1406,7 +1406,7 @@ public machine admit_provider_selections_slice(
                 },
             _ -> {
                 let boundary_index: u64 = find_boundary_in_slice(boundaries, boundary_count, selection.boundary);
-                let is_callable: bool = boundary_index < boundary_count && boundaries[boundary_index].role == ROLE_CALLABLE;
+                let is_callable: bool8 = boundary_index < boundary_count && boundaries[boundary_index].role == ROLE_CALLABLE;
                 let existing: OptProviderSelection = admitted_provider_entry_slice(@out_providers[..], cur_out_count, selection.boundary);
                 let candidate_index: u64 = find_unique_candidate_for_selection_slice(
                     ident_bytes,

@@ -17,9 +17,9 @@ public data DependencyPreparation [copy] {
     request_ordinal: u64;
     package_digest: [u8; 32];
     inputs: [u8; 32];
-    has_child_build_source: bool;
+    has_child_build_source: bool8;
     child_build_source: [u8; 32];
-    has_handoff: bool;
+    has_handoff: bool8;
     handoff: [u8; 32];
 }
 
@@ -46,7 +46,7 @@ public data NativeBuildEvaluation [copy] {
 public machine preparations_add(
     preps: @mutable DependencyPreparations,
     item: DependencyPreparation
-) -> bool {
+) -> bool8 {
     match preps.count < MAX_PREPARATIONS {
         true -> {
             preps.items[preps.count] = item;
@@ -58,7 +58,7 @@ public machine preparations_add(
 }
 
 public data NativeBuildEvaluationDigestResult [copy] {
-    ok: bool;
+    ok: bool8;
     digest: [u8; 32];
 }
 
@@ -75,8 +75,7 @@ public machine preparations_write_identity_slice(
         i: u64
     )
         requires i <= items.length
-        terminates by items.length - i
-    {
+        terminates by items.length - i {
         transition i < items.length {
             true -> {
                 let ev: DependencyPreparation = items[i];
@@ -112,7 +111,7 @@ public machine preparations_write_identity_slice(
 public machine preparations_write_identity(
     preps: @DependencyPreparations,
     enc: @mutable |dde|::DomainDigestEncoder
-) -> bool {
+) -> bool8 {
     match preps.count <= MAX_PREPARATIONS {
         true -> {
             preparations_write_identity_slice(@preps.items[0u64..preps.count], enc);
@@ -178,19 +177,17 @@ public machine native_build_evaluation_identity_digest(
 public machine digest_eq(
     a: @[u8],
     b: @[u8]
-) -> bool
-    requires a.length == 32u64 && b.length == 32u64
-{
+) -> bool8
+    requires a.length == 32u64 && b.length == 32u64 {
     loop_eq(a, b, 0u64)
 
     machine loop_eq(
         a: @[u8],
         b: @[u8],
         i: u64
-    ) -> bool
+    ) -> bool8
         requires a.length == 32u64 && b.length == 32u64 && i <= 32u64
-        terminates by 32u64 - i
-    {
+        terminates by 32u64 - i {
         transition i < 32u64 {
             true ->
                 match a[i] == b[i] {

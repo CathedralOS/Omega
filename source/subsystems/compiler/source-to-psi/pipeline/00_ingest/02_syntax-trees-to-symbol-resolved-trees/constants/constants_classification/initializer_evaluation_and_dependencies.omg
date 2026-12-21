@@ -17,15 +17,15 @@ public const INITIALIZER_EXPRESSION_NEEDS_EVALUATION: u32 = 4u32;
 public data RootItemSummaryRow [copy] {
     item_kind: u32;
     item_name_hash: u64;
-    has_requires_facts: bool;
+    has_requires_facts: bool8;
     variant_start: u32;
     variant_count: u32;
 }
 
 public data DataVariantSummaryRow [copy] {
     variant_name_hash: u64;
-    has_payload: bool;
-    has_requires_facts: bool;
+    has_payload: bool8;
+    has_requires_facts: bool8;
 }
 
 public data InitializerExpressionRow [copy] {
@@ -35,7 +35,7 @@ public data InitializerExpressionRow [copy] {
 }
 
 public data DependencyExpressionNode [copy] {
-    is_call: bool;
+    is_call: bool8;
     call_target_span_hash: u64;
     child_start: u32;
     child_count: u32;
@@ -55,13 +55,13 @@ machine data_has_payloadless_variant(
     variant_offset: u64,
     remaining_count: u64,
     case_name_hash: u64
-) -> bool
+) -> bool8
     terminates by remaining_count {
     transition remaining_count == 0u64 || variant_offset >= variants.length {
         true -> false,
         false -> {
             let row: DataVariantSummaryRow = variants[variant_offset];
-            let matched: bool = row.variant_name_hash == case_name_hash && (row.has_payload == false) && (row.has_requires_facts == false);
+            let matched: bool8 = row.variant_name_hash == case_name_hash && (row.has_payload == false) && (row.has_requires_facts == false);
             match matched {
                 true -> true,
                 false -> data_has_payloadless_variant(variants, variant_offset + 1u64, remaining_count - 1u64, case_name_hash)
@@ -78,7 +78,7 @@ public machine is_payloadless_case_literal_single_pass(
     variants: @[DataVariantSummaryRow],
     type_name_hash: u64,
     case_name_hash: u64
-) -> bool {
+) -> bool8 {
     scan_root_items(root_items, variants, type_name_hash, case_name_hash, 0u64, false)
 
     machine scan_root_items(
@@ -87,8 +87,8 @@ public machine is_payloadless_case_literal_single_pass(
         type_name_hash: u64,
         case_name_hash: u64,
         item_index: u64,
-        found_matching_data: bool
-    ) -> bool
+        found_matching_data: bool8
+    ) -> bool8
         requires item_index <= root_items.length
         terminates by root_items.length - item_index {
         transition item_index >= root_items.length {
@@ -102,7 +102,7 @@ public machine is_payloadless_case_literal_single_pass(
                             false -> scan_root_items(root_items, variants, type_name_hash, case_name_hash, item_index + 1u64, found_matching_data)
                         },
                     1u32 -> {
-                        let next_found: bool = match found_matching_data {
+                        let next_found: bool8 = match found_matching_data {
                             true -> true,
                             false ->
                                 match item.item_name_hash == type_name_hash && (item.has_requires_facts == false) {
@@ -121,19 +121,19 @@ public machine is_payloadless_case_literal_single_pass(
 
 data StackPushResult [copy] {
     depth: u64;
-    overflow: bool;
+    overflow: bool8;
 }
 
 // Decide whether a constant initializer requires build-time evaluation using a
 // 16-word (1024-node) stack bitmap wrapper over
 // `requires_const_initializer_evaluation_with_visited`.
 public machine requires_const_initializer_evaluation(
-    pending_target_observation: bool,
+    pending_target_observation: bool8,
     root_expression: u32,
     expressions: @[InitializerExpressionRow],
     child_indices: @[u32],
     work_stack: @mutable [u32]
-) -> bool {
+) -> bool8 {
     mutable visited: [u64; 16];
     requires_const_initializer_evaluation_with_visited(
         pending_target_observation,
@@ -150,13 +150,13 @@ public machine requires_const_initializer_evaluation(
 // caller-supplied `visited` bitmap words (`visited.length <= 16384`, covering
 // up to `1048576` expression nodes).
 public machine requires_const_initializer_evaluation_with_visited(
-    pending_target_observation: bool,
+    pending_target_observation: bool8,
     root_expression: u32,
     expressions: @[InitializerExpressionRow],
     child_indices: @[u32],
     work_stack: @mutable [u32],
     visited: @mutable [u64]
-) -> bool {
+) -> bool8 {
     match pending_target_observation {
         true -> false,
         false -> {
@@ -218,7 +218,7 @@ public machine requires_const_initializer_evaluation_with_visited(
         visited: @mutable [u64],
         visited_cap: u64,
         rem_unvisited: u64
-    ) -> bool
+    ) -> bool8
         requires work_stack.length <= 1048576u64
         requires stack_depth <= work_stack.length
         requires visited.length <= 16384u64
@@ -236,7 +236,7 @@ public machine requires_const_initializer_evaluation_with_visited(
                     true -> true,
                     false -> {
                         let bit_mask: u64 = 1u64 << (expression_slot & 63u64);
-                        let already_seen: bool = (visited[word_idx] & bit_mask) != 0u64;
+                        let already_seen: bool8 = (visited[word_idx] & bit_mask) != 0u64;
                         transition already_seen {
                             true -> drain_initializer_stack(expressions, child_indices, work_stack, popped_depth, visited, visited_cap, rem_unvisited),
                             false -> {
@@ -281,7 +281,7 @@ public machine requires_const_initializer_evaluation_with_visited(
 
 public data CallTargetSpanCollectionResult [copy] {
     count: u32;
-    overflow: bool;
+    overflow: bool8;
 }
 
 const BITMAP_ABSENT: u8 = 0u8;
@@ -314,7 +314,7 @@ machine bitmap_test_and_set(
         false -> BITMAP_OOB,
         true -> {
             let word: u64 = bitmap[word_index];
-            let already_seen: bool = (word & bit_mask) != 0u64;
+            let already_seen: bool8 = (word & bit_mask) != 0u64;
             match already_seen {
                 true -> BITMAP_PRESENT,
                 false -> {
@@ -331,7 +331,7 @@ machine span_hash_already_recorded(
     recorded_count: u64,
     span_hash: u64,
     scan_index: u64
-) -> bool
+) -> bool8
     requires scan_index <= recorded_count
     terminates by recorded_count - scan_index {
     transition scan_index >= recorded_count || scan_index >= recorded.length {
@@ -449,7 +449,7 @@ public machine collect_unique_call_target_spans(
                                 ),
                             _ -> {
                                 let node: DependencyExpressionNode = nodes[expression_index as u64];
-                                let need_record: bool = node.is_call && !span_hash_already_recorded(
+                                let need_record: bool8 = node.is_call && !span_hash_already_recorded(
                                     @output_span_hashes[..],
                                     recorded_count,
                                     node.call_target_span_hash,

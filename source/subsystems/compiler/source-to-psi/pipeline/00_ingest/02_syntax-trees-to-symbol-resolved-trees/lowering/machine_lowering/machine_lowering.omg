@@ -29,60 +29,60 @@ public const ASM_TARGET_AARCH64: u8 = 2u8;
 public const ASM_TARGET_CONFLICT: u8 = 255u8;
 
 public data MachineHeaderFlags [copy] {
-    is_public: bool;
-    is_boundary: bool;
-    is_bodyless: bool;
-    has_spelling: bool;
-    has_attached_data: bool;
-    has_satisfies: bool;
-    has_lexical_parent: bool;
+    is_public: bool8;
+    is_boundary: bool8;
+    is_bodyless: bool8;
+    has_spelling: bool8;
+    has_attached_data: bool8;
+    has_satisfies: bool8;
+    has_lexical_parent: bool8;
 }
 
 public data SupplyClassificationInput [copy] {
     header: MachineHeaderFlags;
-    is_float_operation_requirement: bool;
-    has_via_binding: bool;
-    has_via_expression: bool;
-    is_compiler_owned_boundary: bool;
-    authors_ensures_fact: bool;
+    is_float_operation_requirement: bool8;
+    has_via_binding: bool8;
+    has_via_expression: bool8;
+    is_compiler_owned_boundary: bool8;
+    authors_ensures_fact: bool8;
 }
 
 public data PartitionClassificationInput [copy] {
-    parent_has_partition: bool;
+    parent_has_partition: bool8;
     parent_partition_ordinal: u64;
     machine_ordinal: u64;
-    has_default_body_trait: bool;
-    name_is_source_backed: bool;
+    has_default_body_trait: bool8;
+    name_is_source_backed: bool8;
     satisfies_count: u32;
-    single_has_requirement: bool;
-    single_trait_source_backed: bool;
-    single_req_source_backed: bool;
-    single_has_alias: bool;
-    single_has_via: bool;
-    single_has_via_expression: bool;
-    has_attached_data: bool;
+    single_has_requirement: bool8;
+    single_trait_source_backed: bool8;
+    single_req_source_backed: bool8;
+    single_has_alias: bool8;
+    single_has_via: bool8;
+    single_has_via_expression: bool8;
+    has_attached_data: bool8;
 }
 
 public data PartitionResult [copy] {
-    has_partition: bool;
+    has_partition: bool8;
     ordinal: u64;
 }
 
 public data TerminationPlanSummary [copy] {
     interface_kind: u8;
-    has_implementation_witness: bool;
-    has_rank_range: bool;
+    has_implementation_witness: bool8;
+    has_rank_range: bool8;
 }
 
 public machine is_token_bearing_boundary_signature(
     header: MachineHeaderFlags
-) -> bool {
+) -> bool8 {
     header.is_boundary && header.is_bodyless && header.has_spelling
 }
 
 public machine is_bare_bodyless_signature(
     header: MachineHeaderFlags
-) -> bool {
+) -> bool8 {
     header.is_bodyless && !header.is_boundary && !header.has_satisfies
 }
 
@@ -97,7 +97,7 @@ public machine machine_interface_exposure(
 
 public machine nested_machine_header_is_valid(
     header: MachineHeaderFlags
-) -> bool {
+) -> bool8 {
     match header.has_lexical_parent {
         false -> true,
         true -> !(header.is_public || header.has_attached_data || header.is_boundary || header.has_spelling)
@@ -108,11 +108,11 @@ public machine classify_machine_supply_mode(
     input: SupplyClassificationInput
 ) -> u8 {
     let header: MachineHeaderFlags = input.header;
-    let compiler_provided: bool = is_bare_bodyless_signature(header);
+    let compiler_provided: bool8 = is_bare_bodyless_signature(header);
     match compiler_provided {
         true -> SUPPLY_COMPILER_PROVIDED,
         false -> {
-            let top_level_req: bool = is_token_bearing_boundary_signature(header) || (header.is_bodyless && header.is_boundary && input.is_float_operation_requirement);
+            let top_level_req: bool8 = is_token_bearing_boundary_signature(header) || (header.is_bodyless && header.is_boundary && input.is_float_operation_requirement);
             match top_level_req {
                 true -> SUPPLY_TOP_LEVEL_REQUIREMENT,
                 false ->
@@ -176,9 +176,9 @@ public machine resolve_compiler_selection_partition(
 }
 
 public machine classify_termination_interface(
-    terminates_guarantee: bool,
-    is_boundary: bool,
-    is_bodyless: bool
+    terminates_guarantee: bool8,
+    is_boundary: bool8,
+    is_bodyless: bool8
 ) -> u8 {
     match terminates_guarantee {
         true -> TERM_PUBLISHED_TERMINATES,
@@ -191,13 +191,13 @@ public machine classify_termination_interface(
 }
 
 public machine build_termination_plan_summary(
-    terminates_guarantee: bool,
-    is_boundary: bool,
-    is_bodyless: bool,
+    terminates_guarantee: bool8,
+    is_boundary: bool8,
+    is_bodyless: bool8,
     ranking_subject_count: u32,
-    ranking_range_valid: bool
+    ranking_range_valid: bool8
 ) -> TerminationPlanSummary {
-    let has_witness: bool = ranking_subject_count > 0u32;
+    let has_witness: bool8 = ranking_subject_count > 0u32;
     TerminationPlanSummary {
         interface_kind: classify_termination_interface(terminates_guarantee, is_boundary, is_bodyless),
         has_implementation_witness: has_witness,
@@ -206,8 +206,8 @@ public machine build_termination_plan_summary(
 }
 
 public machine classify_machine_body_status(
-    defer_machine_bodies: bool,
-    is_bodyless: bool
+    defer_machine_bodies: bool8,
+    is_bodyless: bool8
 ) -> u8 {
     match defer_machine_bodies && !is_bodyless {
         true -> BODY_STATUS_DEFERRED,
@@ -216,10 +216,10 @@ public machine classify_machine_body_status(
 }
 
 public machine structural_type_equations_pending(
-    declares_equations: bool,
-    lowerer_pending: bool,
-    requires_argument_recovery: bool
-) -> bool {
+    declares_equations: bool8,
+    lowerer_pending: bool8,
+    requires_argument_recovery: bool8
+) -> bool8 {
     declares_equations && (lowerer_pending || !requires_argument_recovery)
 }
 
@@ -269,14 +269,14 @@ public machine fold_state_asm_target_requirements(
 public const NO_EXTERNAL_BINDING_ID: u32 = 4294967295u32;
 
 public data ExternalViaSummary [copy] {
-    has_binding: bool;
+    has_binding: bool8;
     first_binding_id: u32;
-    has_via_expression: bool;
+    has_via_expression: bool8;
 }
 
 machine collect_first_external_via_step(
     clause_binding_ids: @[u32],
-    clause_has_via_expr: @[bool],
+    clause_has_via_expr: @[bool8],
     idx: u64,
     accum: ExternalViaSummary
 ) -> ExternalViaSummary
@@ -287,13 +287,13 @@ machine collect_first_external_via_step(
         true -> accum,
         false -> {
             let binding_id: u32 = clause_binding_ids[idx];
-            let has_expr: bool = clause_has_via_expr[idx];
-            let next_has_binding: bool = accum.has_binding || binding_id != NO_EXTERNAL_BINDING_ID;
+            let has_expr: bool8 = clause_has_via_expr[idx];
+            let next_has_binding: bool8 = accum.has_binding || binding_id != NO_EXTERNAL_BINDING_ID;
             let next_first_id: u32 = match accum.has_binding {
                 true -> accum.first_binding_id,
                 false -> binding_id
             };
-            let next_has_expr: bool = accum.has_via_expression || has_expr;
+            let next_has_expr: bool8 = accum.has_via_expression || has_expr;
             let next: ExternalViaSummary = ExternalViaSummary {
                 has_binding: next_has_binding,
                 first_binding_id: next_first_id,
@@ -314,7 +314,7 @@ machine collect_first_external_via_step(
 */
 public machine collect_first_external_via(
     clause_binding_ids: @[u32],
-    clause_has_via_expr: @[bool]
+    clause_has_via_expr: @[bool8]
 ) -> ExternalViaSummary
     requires clause_binding_ids.length == clause_has_via_expr.length {
     collect_first_external_via_step(
@@ -335,6 +335,6 @@ public machine collect_first_external_via(
 */
 public machine should_enter_state_scope_for_body(
     statement_count: u64
-) -> bool {
+) -> bool8 {
     statement_count > 0u64
 }

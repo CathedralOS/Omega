@@ -18,14 +18,14 @@ public machine mprov_ranges_intersect(
     left_end: u64,
     right_start: u64,
     right_end: u64
-) -> bool {
+) -> bool8 {
     |es|::ranges_overlap(left_start, left_end, right_start, right_end)
 }
 
 public machine mprov_bindings_equal(
     left: |ps|::ProviderStorageBinding,
     right: |ps|::ProviderStorageBinding
-) -> bool {
+) -> bool8 {
     |prof|::bindings_equal(left, right)
 }
 
@@ -33,10 +33,10 @@ public machine mprov_decode_external_capability_into(
     case_count: u64,
     selected_case: u64,
     payload_field_count: u64,
-    has_erased_field: bool,
+    has_erased_field: bool8,
     read_tag_count: u64,
     read_tag: u64,
-    write: bool,
+    write: bool8,
     array_capacity: u64,
     raw_transfers: @[|prof|::RawTransferInput],
     transfer_count: u64,
@@ -62,7 +62,7 @@ public machine mprov_decode_atomic_capability_into(
     case_count: u64,
     selected_case: u64,
     payload_field_count: u64,
-    has_erased_field: bool,
+    has_erased_field: bool8,
     array_capacity: u64,
     raw_entries: @[|prof|::RawAtomicEntryInput],
     transfer_count: u64,
@@ -96,7 +96,7 @@ public machine mprov_validate_replacement_receipts_sorted(
     projected_count: u64,
     receipts: @[|ps|::CompletionReceiptRow],
     receipt_count: u64
-) -> bool
+) -> bool8
     requires projected_count <= projected.length && receipt_count <= receipts.length {
     |ps|::validate_replacement_receipts_sorted(projected, projected_count, receipts, receipt_count)
 }
@@ -104,7 +104,7 @@ public machine mprov_validate_replacement_receipts_sorted(
 public machine mprov_encode_scalar_bytes(
     bits: u64,
     width: u64,
-    little_endian: bool
+    little_endian: bool8
 ) -> |vi|::EncodedScalarBytes {
     |vi|::encode_scalar_bytes(bits, width, little_endian)
 }

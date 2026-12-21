@@ -15,13 +15,13 @@ public const MATH_VALIDATION_UNCLOSED_TYPE: u32 = 3u32;
 
 public data InterruptRegistrarSelectionInput [copy] {
     requirement_target: u32;
-    has_closed_target: bool;
+    has_closed_target: bool8;
     closed_target: u32;
-    needs_closed: bool;
+    needs_closed: bool8;
     method_argument_count: u32;
-    has_prepared: bool;
+    has_prepared: bool8;
     prepared_target: u32;
-    caller_is_open: bool;
+    caller_is_open: bool8;
 }
 
 public data InterruptRegistrarSelectionOutcome [copy] {
@@ -30,10 +30,10 @@ public data InterruptRegistrarSelectionOutcome [copy] {
 }
 
 public data PropositionBinderCheckRow [copy] {
-    formal_is_type_binder: bool;
-    actual_is_type_argument: bool;
-    has_evidence_projection: bool;
-    has_closed_named_type: bool;
+    formal_is_type_binder: bool8;
+    actual_is_type_argument: bool8;
+    has_evidence_projection: bool8;
+    has_closed_named_type: bool8;
 }
 
 public data GeneratedDefinitionCacheEntry [copy] {
@@ -41,14 +41,14 @@ public data GeneratedDefinitionCacheEntry [copy] {
     argument_start: u32;
     argument_count: u32;
     instance_symbol: u32;
-    has_deferred_formula: bool;
+    has_deferred_formula: bool8;
     deferred_formula_handle: u32;
 }
 
 public data GeneratedDefinitionLookupOutcome [copy] {
-    found: bool;
+    found: bool8;
     instance_symbol: u32;
-    took_deferred_formula: bool;
+    took_deferred_formula: bool8;
     deferred_formula_handle: u32;
 }
 
@@ -78,7 +78,7 @@ public machine select_interrupt_registrar_target(
 
     machine finalize_target(
         selected_target: u32,
-        has_prepared: bool,
+        has_prepared: bool8,
         prepared_target: u32
     ) -> InterruptRegistrarSelectionOutcome {
         match has_prepared && prepared_target != selected_target {
@@ -101,10 +101,10 @@ public const REGISTRAR_PREFLIGHT_OK_NO_TRAIT_ARGS: u32 = 3u32;
 public const REGISTRAR_PREFLIGHT_OK_CHECK_TRAIT_ARGS: u32 = 4u32;
 
 public data InterruptRegistrarPreflightInput [copy] {
-    has_request: bool;
-    installer_is_sealed: bool;
-    has_requirement_signature: bool;
-    requirement_owner_is_boundary: bool;
+    has_request: bool8;
+    installer_is_sealed: bool8;
+    has_requirement_signature: bool8;
+    requirement_owner_is_boundary: bool8;
     trait_argument_count: u32;
 }
 
@@ -171,7 +171,7 @@ public machine lookup_cached_generated_definition(
         cached_offset: u64,
         actual_type_symbols: @[u32],
         argument_index: u64
-    ) -> bool
+    ) -> bool8
         requires argument_index <= actual_type_symbols.length
         terminates by actual_type_symbols.length - argument_index {
         transition argument_index >= actual_type_symbols.length {
@@ -207,11 +207,11 @@ public machine lookup_cached_generated_definition(
                 },
             false -> {
                 let entry: GeneratedDefinitionCacheEntry = cache_entries[entry_index];
-                let same_template: bool = entry.template_symbol == template_symbol && (entry.argument_count as u64) == actual_type_symbols.length;
+                let same_template: bool8 = entry.template_symbol == template_symbol && (entry.argument_count as u64) == actual_type_symbols.length;
                 match same_template && arguments_match(cached_argument_symbols, entry.argument_start as u64, actual_type_symbols, 0u64) {
                     false -> scan_entries(cache_entries, cached_argument_symbols, template_symbol, actual_type_symbols, entry_index + 1u64),
                     true -> {
-                        let took_formula: bool = entry.has_deferred_formula;
+                        let took_formula: bool8 = entry.has_deferred_formula;
                         let formula_handle: u32 = entry.deferred_formula_handle;
                         match took_formula {
                             true -> {

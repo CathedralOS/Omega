@@ -9,7 +9,7 @@ public machine field_layout(
     locals: @|local_records|::Locals,
     out: @mutable |scalar|::FieldLayout,
     index: u64
-) -> bool
+) -> bool8
     requires index <= |sets|::CAPACITY
     terminates by |sets|::CAPACITY - index {
     transition {
@@ -52,7 +52,7 @@ public machine field_memberships(
     locals: @|local_records|::Locals,
     out: @mutable |scalar|::FieldLayout,
     left: u64
-) -> bool
+) -> bool8
     terminates by left {
     transition {
         left == 0 || rows.field_count == 0 -> true,
@@ -71,7 +71,7 @@ public machine field_memberships(
         member: |local_records|::Member,
         out: @mutable |scalar|::FieldLayout,
         left: u64
-    ) -> bool
+    ) -> bool8
         terminates by left {
         transition {
             left == 0 -> true,
@@ -110,7 +110,7 @@ public machine local_field_type(
 public machine whole_array_copy(
     source: @|local_records|::Place,
     target: @|local_records|::Place
-) -> bool {
+) -> bool8 {
     source.live && target.live && source.storage != 0 && source.storage == target.storage && source.multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED
         && target.multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED && source.count == 0 && target.count == 0 && target.extent != 0 && source.extent == target.extent
         && source.element_storage == target.element_storage && source.element.tag != 0 && |scalar|::same_type(
@@ -199,7 +199,7 @@ machine field_result(
     machine record_fields(
         fields: @[|scalar|::ScalarType],
         remaining: u64
-    ) -> bool
+    ) -> bool8
         terminates by remaining {
         transition {
             remaining == 0 -> true,

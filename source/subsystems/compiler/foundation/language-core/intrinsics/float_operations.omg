@@ -9,14 +9,14 @@ public const CANONICAL_FLOAT_OPERATION_COUNT: u64 = 104u64;
 public data FloatOperationEntry [copy] {
     index: u64;
     name_len: u64;
-    found: bool;
+    found: bool8;
     form: u8;
 }
 
 machine bytes_eq(
     a: @[u8],
     b: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     transition a.length != b.length {
         true -> false,
@@ -27,7 +27,7 @@ machine bytes_eq(
         a: @[u8],
         b: @[u8],
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires a.length == b.length, idx <= a.length
         reaches none
         terminates by a.length - idx {
@@ -200,7 +200,7 @@ machine lookup_owner_float(
 }
 
 machine lookup_owner_f32_or_f64(
-    is_f64: bool,
+    is_f64: bool8,
     op: @[u8]
 ) -> FloatOperationEntry
     reaches none {
@@ -358,7 +358,7 @@ public machine float_declaration_lookup(
 
 machine is_ascii_ident_byte(
     b: u8
-) -> bool
+) -> bool8
     reaches none {
     (b >= 48u8 && b <= 57u8) || (b >= 65u8 && b <= 90u8) || (b >= 97u8 && b <= 122u8) || b == 95u8
 }
@@ -434,7 +434,7 @@ public machine canonical_float_operation_name(
                                             name_len: 0u64
                                         }
                                 };
-                                let better: bool = cand.found && (!best.found || cand.name_len > best.name_len || (cand.name_len == best.name_len
+                                let better: bool8 = cand.found && (!best.found || cand.name_len > best.name_len || (cand.name_len == best.name_len
                                     && cand.index > best.index));
                                 let next_best: FloatOperationEntry = match better {
                                     true -> cand,

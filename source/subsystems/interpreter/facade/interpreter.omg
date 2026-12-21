@@ -25,15 +25,15 @@ public const ARTIFACT_ERR_INVALID_QUANTUM: u8 = 6u8;
 public data CanonicalTerminalArtifactView [copy] {
     artifact_identity: u64;
     entry_machine_id: u64;
-    host_authorized: bool;
-    produced_trust: bool;
+    host_authorized: bool8;
+    produced_trust: bool8;
     expected_scalar_args: u64;
     expected_structural_inputs: u64;
     declared_step_cost: u64;
     requests_effect_at_step: u64;
-    has_effect_request: bool;
+    has_effect_request: bool8;
     crashes_at_step: u64;
-    has_crash_site: bool;
+    has_crash_site: bool8;
 }
 
 public data TerminalProgramHandle [copy] {
@@ -44,9 +44,9 @@ public data TerminalProgramHandle [copy] {
     expected_structural_inputs: u64;
     declared_step_cost: u64;
     requests_effect_at_step: u64;
-    has_effect_request: bool;
+    has_effect_request: bool8;
     crashes_at_step: u64;
-    has_crash_site: bool;
+    has_crash_site: bool8;
 }
 
 public data TerminalExecutionSession [copy] {
@@ -276,14 +276,14 @@ public machine terminal_execution_step_quantum(
                     };
                     let budget_clamped: u64 = min_step_count(remaining_program_steps, remaining_budget);
                     let slice_steps: u64 = min_step_count(budget_clamped, quantum_steps);
-                    let can_advance: bool = session.steps_executed <= 18446744073709551615u64 - slice_steps;
+                    let can_advance: bool8 = session.steps_executed <= 18446744073709551615u64 - slice_steps;
                     let next_total: u64 = match can_advance {
                         true -> session.steps_executed + slice_steps,
                         false -> session.steps_executed
                     };
 
-                    let hit_crash: bool = session.program.has_crash_site && session.program.crashes_at_step > session.steps_executed && session.program.crashes_at_step <= next_total;
-                    let hit_effect: bool = session.program.has_effect_request && session.program.requests_effect_at_step > session.steps_executed
+                    let hit_crash: bool8 = session.program.has_crash_site && session.program.crashes_at_step > session.steps_executed && session.program.crashes_at_step <= next_total;
+                    let hit_effect: bool8 = session.program.has_effect_request && session.program.requests_effect_at_step > session.steps_executed
                         && session.program.requests_effect_at_step <= next_total;
 
                     match hit_crash {

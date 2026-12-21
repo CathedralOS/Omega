@@ -240,7 +240,7 @@ public machine custody_validate_complete_affine_frontier_slice(
 // 2. argument_binding.omg
 public machine custody_is_exclusive_access(
     access: u8
-) -> bool {
+) -> bool8 {
     |ab|::is_exclusive_access(access)
 }
 
@@ -324,7 +324,7 @@ public machine custody_place_is_claimed_slice(
     entries: @[|cu|::LiveClaimRow],
     entry_count: u64,
     place: u64
-) -> bool
+) -> bool8
     requires entry_count <= entries.length
     reaches none {
     |cu|::place_is_claimed_slice(entries, entry_count, place)
@@ -361,7 +361,7 @@ public machine custody_transfer_claims_slice(
     callee_content_claims: @[|cu|::ContentEntryClaimSpec],
     content_count: u64,
     callee_entries: @mutable [|cu|::LiveClaimRow],
-    matched_flags: @mutable [bool]
+    matched_flags: @mutable [bool8]
 ) -> |cu|::TransferClaimsSliceOutcome
     requires caller_count <= caller_entries.length
     requires arg_count <= caller_args.length
@@ -402,7 +402,7 @@ public machine custody_rebind_structural_result_claims_slice(
     binding_count: u64,
     returned_claims: @[|cu|::ResultClaimBindingSpec],
     returned_count: u64,
-    consumed_flags: @mutable [bool]
+    consumed_flags: @mutable [bool8]
 ) -> |cu|::ClaimSliceOutcome
     requires caller_count <= caller_entries.length
     requires callee_count <= callee_entries.length
@@ -447,7 +447,7 @@ public machine custody_stage_window_store_claims_slice(
     snapshot_count: u64,
     claim_entries: @mutable [|cu|::LiveClaimRow],
     claim_count: u64,
-    dest_is_owned: bool,
+    dest_is_owned: bool8,
     dest_place: u64,
     dest_path: |af|::PathKey,
     value_place: u64,
@@ -474,8 +474,8 @@ public machine custody_stage_window_store_claims_slice(
 public machine custody_restore_store_frontier(
     table: @|af|::FrontierTable,
     destination: u64,
-    has_referent_in_path: bool,
-    is_owned_affine: bool,
+    has_referent_in_path: bool8,
+    is_owned_affine: bool8,
     selected_path: |af|::PathKey,
     parent_expected_children: u64
 ) -> |fs|::RestoreStoreResult {
@@ -487,8 +487,8 @@ public machine custody_restore_store_frontier_slice(
     entry_count: u64,
     capacity: u64,
     destination: u64,
-    has_referent_in_path: bool,
-    is_owned_affine: bool,
+    has_referent_in_path: bool8,
+    is_owned_affine: bool8,
     selected_path: |af|::PathKey,
     parent_expected_children: u64
 ) -> |fs|::RestoreStoreResult

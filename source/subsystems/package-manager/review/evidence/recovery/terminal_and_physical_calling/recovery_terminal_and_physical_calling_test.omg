@@ -6,7 +6,7 @@ public trait RecoveryTerminalAndPhysicalCallingTests {
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     match cond {
@@ -246,7 +246,7 @@ machine verify_calling_blocks_264(
     buf: @[u8],
     pos: @mutable u64,
     idx: u64
-) -> bool
+) -> bool8
     requires buf.length == 264u64 && idx <= 4u64
     terminates by 4u64 - idx {
     transition idx < 4u64 {
@@ -257,7 +257,7 @@ machine verify_calling_blocks_264(
             let sp: |rec|::StatePlanValue = |rec|::decode_state_plan_slice(buf, pos);
             let ic: |rec|::IntrinsicTagResult = |rec|::decode_intrinsic_tag_op_slice(buf, pos);
             let ib: |rec|::IntrinsicTagResult = |rec|::decode_intrinsic_tag_op_slice(buf, pos);
-            let ok: bool = td.status == |rec|::REC_OK && td.count == 3u64 && td.mask == (1u16 | (1u16 << 9u16) | (1u16 << 15u16)) && ec.status == |rec|::REC_OK
+            let ok: bool8 = td.status == |rec|::REC_OK && td.count == 3u64 && td.mask == (1u16 | (1u16 << 9u16) | (1u16 << 15u16)) && ec.status == |rec|::REC_OK
                 && ec.kind == |rec|::ENTRY_SUPERVISOR_CALL && ec.reg_index == ((8u64 + idx) as u8) && ec.immediate == 128u16 && sp.status == |rec|::REC_OK
                 && sp.interrupted_mask == 5u16 && sp.stack_class == 3u16 && sp.max_depth == 4u16 && ic.status == |rec|::REC_OK && ic.tag == |rec|::INTR_PRIMITIVE_INTEGER_COMPARISON
                 && ic.op == 2u8 && ic.aux == 3u8 && ib.status == |rec|::REC_OK && ib.tag == |rec|::INTR_BUILTIN_FUNCTION && ib.op == 2u8 && ib.aux == 1u8;

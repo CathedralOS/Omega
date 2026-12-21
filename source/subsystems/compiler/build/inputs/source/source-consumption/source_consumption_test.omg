@@ -11,10 +11,9 @@ public trait SourceConsumptionTests {
 }
 
 machine require_true(
-    ok: bool
+    ok: bool8
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition ok {
         true -> ok_branch(),
         _ -> fail_branch()
@@ -24,8 +23,7 @@ machine require_true(
     }
 
     machine fail_branch()
-        crashes? Trap
-    {
+        crashes? Trap {
         crash Trap;
     }
 }
@@ -33,7 +31,7 @@ machine require_true(
 machine bytes_eq(
     a: @[u8],
     b: @[u8]
-) -> bool {
+) -> bool8 {
     transition a.length != b.length {
         true -> false,
         _ -> walk(a, b, 0u64)
@@ -43,10 +41,9 @@ machine bytes_eq(
         x: @[u8],
         y: @[u8],
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires x.length == y.length && idx <= x.length
-        terminates by x.length - idx
-    {
+        terminates by x.length - idx {
         transition idx < x.length {
             true ->
                 match x[idx] == y[idx] {
@@ -60,8 +57,7 @@ machine bytes_eq(
 
 public machine test_streaming_toolchain_identity_matches_materialized()
     satisfies SourceConsumptionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Mirrors `source_provenance.rs::streaming_toolchain_owned_identity_matches_materialized_encoding`.
     mutable enc: |dde|::DomainDigestEncoder;
     let pool: @[u8] = "omegacoremath.omg";
@@ -111,8 +107,7 @@ public machine test_streaming_toolchain_identity_matches_materialized()
 
 public machine test_source_consumption_commitment_and_conflicts()
     satisfies SourceConsumptionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable enc: |dde|::DomainDigestEncoder;
     let pkg_a: [u8; 32] = |dde|::content_identity("pkg-a");
     let pkg_b: [u8; 32] = |dde|::content_identity("pkg-b");
@@ -255,8 +250,7 @@ public machine test_source_consumption_commitment_and_conflicts()
 
 public machine test_generated_join_and_sorted_source_lookup()
     satisfies SourceConsumptionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     require_true(|sc|::validate_generated_source_join(true, "abc", "abc", ".omega/generated/gen.omg", "gen.omg") == |sc|::GEN_JOIN_OK);
     require_true(|sc|::validate_generated_source_join(false, "abc", "abc", ".omega/generated/gen.omg", "gen.omg") == |sc|::GEN_JOIN_ERR_NOT_USER_ORIGIN);
     require_true(|sc|::validate_generated_source_join(true, "abc", "abd", ".omega/generated/gen.omg", "gen.omg") == |sc|::GEN_JOIN_ERR_BYTES_MISMATCH);
@@ -279,8 +273,7 @@ public machine test_generated_join_and_sorted_source_lookup()
 
 public machine test_package_entry_commitment_matches_v5()
     satisfies SourceConsumptionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // The same source has two commitments. Entry identity uses raw
     // BLAKE3. The consumed unit uses the source-content domain.
     let body: @[u8] = "machine build(builder: @mutable BuildPlan) { builder.product = BuildProduct::Package { name: \"arch\" }; }";
@@ -449,8 +442,7 @@ public machine test_package_entry_commitment_matches_v5()
 
 public machine test_checked_source_custody_seal_and_handoff()
     satisfies SourceConsumptionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let build: |cs|::BuildSourceCustody = |cs|::BuildSourceCustody {
         source_file_count: 3u64,
         has_build_execution_profile: true,
@@ -498,8 +490,7 @@ public machine test_checked_source_custody_seal_and_handoff()
 
 public machine test_wired_source_consumption_entrypoints()
     satisfies SourceConsumptionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     require_true(|sc|::is_valid_unit_kind(|sp|::UNIT_KIND_PACKAGE_AUTHORED));
     require_true(!|sc|::is_valid_unit_kind(99u8));
 }

@@ -8,7 +8,7 @@ use instruction_shapes.omg;
 
 machine check_write_against_active_loans(
     root_local: u32,
-    has_field: bool,
+    has_field: bool8,
     field_offset: u64,
     machine_idx: u32,
     block_idx: u32,
@@ -81,7 +81,7 @@ machine check_write_against_active_loans(
                     true -> scan_loans(loan_index + 1u64, limit, local_mask, write_region, root_local, machine_idx, block_idx, inst_id, workspace, verdict),
                     false -> {
                         let existing_region: |s6_loans|::LoanRegionSpec = workspace.loan_region[loan_index];
-                        let overlaps: bool = |s6_loans|::storage_regions_overlap(existing_region, write_region, @workspace.loan_segments[..]);
+                        let overlaps: bool8 = |s6_loans|::storage_regions_overlap(existing_region, write_region, @workspace.loan_segments[..]);
                         match overlaps {
                             true -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_LOAN_CONFLICT, machine_idx, block_idx, inst_id, root_local),
                             false ->
@@ -130,7 +130,7 @@ machine register_and_check_borrow(
                                 true ->
                                     |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_IMMUTABLE_STORE, machine_idx, block_idx, inst_id, root_local),
                                 false -> {
-                                    let has_field: bool = workspace.val_origin_has_field[target_slot];
+                                    let has_field: bool8 = workspace.val_origin_has_field[target_slot];
                                     let field_offset: u64 = workspace.val_origin_field_offset[target_slot];
                                     let seg_index: u64 = workspace.loan_segment_count;
                                     let new_region: |s6_loans|::LoanRegionSpec = match has_field && seg_index < |check_workspace|::MAX_ACTIVE_LOANS {
@@ -359,7 +359,7 @@ machine selected_reference(
         start: u64,
         end: u64,
         result: u32
-    ) -> bool
+    ) -> bool8
         terminates by end {
         transition {
             end <= start -> true,
@@ -401,7 +401,7 @@ machine selected_reference(
         callee: |lpir|::LoweredMachine,
         nested: |lpir|::LoweredInst,
         remaining: u64
-    ) -> bool
+    ) -> bool8
         terminates by remaining {
         transition {
             remaining == 0 -> true,
@@ -578,7 +578,7 @@ machine finish_call_borrows(
         program: @|lpir|::LoweredProgram,
         facts: @|lowered_types|::LoweredTypes,
         root_carrier: u32
-    ) -> bool {
+    ) -> bool8 {
         mutable stack: [u32; 64];
         stack[0] = root_carrier;
         drain(program, facts, @mutable stack[..], 1u64, 256u64)
@@ -589,7 +589,7 @@ machine finish_call_borrows(
             stack: @mutable [u32],
             top: u64,
             budget: u64
-        ) -> bool
+        ) -> bool8
             requires top <= stack.length
             terminates by budget {
             transition {
@@ -682,7 +682,7 @@ machine finish_call_borrows(
         program: @|lpir|::LoweredProgram,
         facts: @|lowered_types|::LoweredTypes,
         referent: u32
-    ) -> bool {
+    ) -> bool8 {
         match |lowered_types|::type_kind(@facts.pool, referent) == |lowered_types|::TY_KIND_SLICE {
             true -> scalar_storage(program, facts, |lowered_types|::type_data_a(@facts.pool, referent)),
             false -> scalar_storage(program, facts, referent)
@@ -699,8 +699,8 @@ machine finish_call_borrows(
         first: u64,
         remaining: u64,
         active: u64,
-        isolated: bool,
-        has_other_ref: bool
+        isolated: bool8,
+        has_other_ref: bool8
     ) -> u64
         terminates by remaining {
         let offset: u64 = remaining -| 1;
@@ -737,7 +737,7 @@ machine finish_call_borrows(
                                     access != |lowered_types|::type_data_b(@facts.pool, formal) || access > |lowered_types|::REF_ACCESS_MUTABLE || workspace.loan_access[active - 1] != |instruction_shapes|::reference_access(access) ->
                                         0,
                                     _ -> {
-                                        let safe: bool = access == |lowered_types|::REF_ACCESS_SHARED || referent_is_value_storage(
+                                        let safe: bool8 = access == |lowered_types|::REF_ACCESS_SHARED || referent_is_value_storage(
                                             program,
                                             facts,
                                             |lowered_types|::type_data_a(@facts.pool, formal)
@@ -768,14 +768,14 @@ machine finish_call_borrows(
                                         transition workspace.first_use[slot] != call_id || workspace.loan_access[active - 1] != |instruction_shapes|::reference_access(access) {
                                             true -> 0,
                                             false -> {
-                                                let safe: bool = access == |lowered_types|::REF_ACCESS_SHARED || referent_is_value_storage(
+                                                let safe: bool8 = access == |lowered_types|::REF_ACCESS_SHARED || referent_is_value_storage(
                                                     program,
                                                     facts,
                                                     |lowered_types|::type_data_a(@facts.pool, formal)
                                                 );
                                                 let base_id: u32 = argument.arg_a;
                                                 let base_idx: u64 = base_id as u64;
-                                                let peels_base_borrow: bool = active >= 2u64 && base_idx > 0u64 && base_idx < (id as u64) && base_idx <= program.insts.length
+                                                let peels_base_borrow: bool8 = active >= 2u64 && base_idx > 0u64 && base_idx < (id as u64) && base_idx <= program.insts.length
                                                     && base_idx <= workspace.first_use.length && program.insts[base_idx - 1u64].op == |lpir|::OP_BORROW
                                                     && program.insts[base_idx - 1u64].arg_b == access && workspace.loan_instruction[active - 2u64] == base_id
                                                     && workspace.loan_access[active - 2u64] == |instruction_shapes|::reference_access(access)
@@ -810,7 +810,7 @@ machine finish_call_borrows(
                                 temporaries(program, facts, workspace, call, call_id, block_idx, first, remaining - 1, active, isolated, has_other_ref),
                             |lowered_types|::type_kind(@facts.pool, formal) == |lowered_types|::TY_KIND_REFERENCE -> {
                                 let formal_access: u32 = |lowered_types|::type_data_b(@facts.pool, formal);
-                                let ref_safe: bool = formal_access == |lowered_types|::REF_ACCESS_SHARED || (formal_access == |lowered_types|::REF_ACCESS_MUTABLE
+                                let ref_safe: bool8 = formal_access == |lowered_types|::REF_ACCESS_SHARED || (formal_access == |lowered_types|::REF_ACCESS_MUTABLE
                                     && referent_is_value_storage(program, facts, |lowered_types|::type_data_a(@facts.pool, formal)));
                                 transition ref_safe {
                                     true -> temporaries(program, facts, workspace, call, call_id, block_idx, first, remaining - 1, active, isolated, true),
@@ -829,7 +829,7 @@ machine finish_call_borrows(
 machine retire_temporary_loans(
     workspace: @mutable |check_workspace|::MachineCheckWorkspace,
     states: @mutable |check_workspace|::LocalStateTable,
-    may_write: bool,
+    may_write: bool8,
     remaining: u64
 )
     terminates by remaining {
@@ -888,7 +888,7 @@ machine record_projection(
     workspace: @mutable |check_workspace|::MachineCheckWorkspace
 )
     requires slot < |lpir|::MAX_LOWERED_INSTS && parent < |lpir|::MAX_LOWERED_INSTS {
-    let writable: bool = |lowered_types|::type_kind(@facts.pool, inst.type_id) != |lowered_types|::TY_KIND_REFERENCE || |instruction_shapes|::reference_allows_write(
+    let writable: bool8 = |lowered_types|::type_kind(@facts.pool, inst.type_id) != |lowered_types|::TY_KIND_REFERENCE || |instruction_shapes|::reference_allows_write(
         facts,
         inst.type_id
     );
@@ -903,7 +903,7 @@ machine record_projection(
     };
     workspace.val_origin_local[slot] = workspace.val_origin_local[parent];
     workspace.val_projection_writable[slot] = workspace.val_projection_writable[parent] && writable;
-    let field: bool = inst.op == |lpir|::OP_FIELD_READ;
+    let field: bool8 = inst.op == |lpir|::OP_FIELD_READ;
     workspace.val_origin_has_field[slot] = workspace.val_origin_has_field[parent] || field;
     workspace.val_origin_field_offset[slot] = match {
         workspace.val_origin_has_field[parent] -> workspace.val_origin_field_offset[parent],
@@ -926,7 +926,7 @@ machine check_projected_write(
         true -> {
             let slot: u64 = (receiver - 1) as u64;
             let root: u32 = workspace.val_origin_local[slot];
-            let field: bool = instruction.op == |lpir|::OP_FIELD_WRITE;
+            let field: bool8 = instruction.op == |lpir|::OP_FIELD_WRITE;
             transition {
                 workspace.val_opaque_owner[slot] != 0 ->
                     |cverdict|::record_refusal(
@@ -950,7 +950,7 @@ machine check_projected_write(
                     ),
                 _ -> {
                     // The loan table stores one segment, so retain the outermost field.
-                    let nested: bool = workspace.val_origin_has_field[slot];
+                    let nested: bool8 = workspace.val_origin_has_field[slot];
                     let offset: u64 = match nested {
                         true -> workspace.val_origin_field_offset[slot],
                         false -> instruction.imm_u64

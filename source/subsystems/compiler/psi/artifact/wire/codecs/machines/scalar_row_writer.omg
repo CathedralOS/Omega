@@ -153,7 +153,7 @@ public machine write_operation(
     offset: u64,
     op: |scalar|::ScalarOperation
 ) -> |codec_bytes|::WriteResult {
-    let unit: bool = op.kind == |scalar|::UNIT_CALL || (op.kind == |scalar|::CALL_MACHINE && op.result.id == 0);
+    let unit: bool8 = op.kind == |scalar|::UNIT_CALL || (op.kind == |scalar|::CALL_MACHINE && op.result.id == 0);
     let prefix: |blocks|::WireCursor = |blocks|::encode_operation_prefix(
         out,
         offset,
@@ -201,7 +201,7 @@ public machine integer_constant(
     low: u64,
     high: u64
 ) -> |scalar|::ScalarOperation {
-    let wide: bool = result.scalar_type.width > 64u16;
+    let wide: bool8 = result.scalar_type.width > 64u16;
     |scalar|::ScalarOperation {
         id: id,
         result: result,
@@ -331,8 +331,8 @@ public machine write_crash_routes(
         !start.ok -> start,
         (crash_mask & 252u8) != 0u8 -> |codec_bytes|::WriteResult { ok: false, next_pos: start.next_pos },
         _ -> {
-            let has_trap: bool = (crash_mask & |scalar|::CRASH_MASK_TRAP) != 0u8;
-            let has_abort: bool = (crash_mask & |scalar|::CRASH_MASK_ABORT) != 0u8;
+            let has_trap: bool8 = (crash_mask & |scalar|::CRASH_MASK_TRAP) != 0u8;
+            let has_abort: bool8 = (crash_mask & |scalar|::CRASH_MASK_ABORT) != 0u8;
             let count: u32 = (
                 match has_trap {
                     true -> 1u32,
@@ -364,7 +364,7 @@ public machine write_crash_routes(
 public machine write_call_tail(
     out: @mutable [u8],
     prefix: |codec_bytes|::WriteResult,
-    unit_call: bool,
+    unit_call: bool8,
     ids: |conditions|::Obligations,
     mask: u8
 ) -> |codec_bytes|::WriteResult {

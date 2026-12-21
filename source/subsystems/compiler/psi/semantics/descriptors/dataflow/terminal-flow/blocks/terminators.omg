@@ -19,34 +19,34 @@ public const UNKNOWN_CONTENTS_VALUE: u8 = 0u8;
 public const UNKNOWN_CONTENTS_REFERENT: u8 = 1u8;
 
 public data ScalarExitOperandSpec [copy] {
-    declared_is_non_address_integer: bool;
+    declared_is_non_address_integer: bool8;
     declared_type_id: u32;
-    actual_has_unique_type: bool;
+    actual_has_unique_type: bool8;
     actual_type_id: u32;
 }
 
 public data ArrivalBindingOutcome [copy] {
-    valid: bool;
-    defines_consumed_source: bool;
-    may_escape: bool;
+    valid: bool8;
+    defines_consumed_source: bool8;
+    may_escape: bool8;
 }
 
 public data StructuralReturnOutcome [copy] {
     kind: u8;
-    records_return: bool;
-    records_normal_exit: bool;
-    may_escape: bool;
+    records_return: bool8;
+    records_normal_exit: bool8;
+    may_escape: bool8;
 }
 
 public data UnknownContentsHandbackEntry [copy] {
     contents_kind: u8;
-    ends_with_unknown_contents_segment: bool;
+    ends_with_unknown_contents_segment: bool8;
 }
 
 machine check_scalar_exit_operands_loop(
     operands: @[ScalarExitOperandSpec],
     operand_index: u64
-) -> bool
+) -> bool8
     requires operand_index <= operands.length
     reaches none
     terminates by operands.length - operand_index {
@@ -67,13 +67,13 @@ machine check_scalar_exit_operands_loop(
 // caller structural storage (1:1 port of `FlowAdapter::is_scalar_process_exit`).
 public machine is_scalar_process_exit_valid(
     structural_argument_count: u64,
-    has_unique_boundary_declaration: bool,
-    boundary_is_process_exit: bool,
+    has_unique_boundary_declaration: bool8,
+    boundary_is_process_exit: bool8,
     boundary_structural_parameter_count: u64,
-    boundary_has_attachment: bool,
+    boundary_has_attachment: bool8,
     boundary_scalar_parameter_count: u64,
     operands: @[ScalarExitOperandSpec]
-) -> bool
+) -> bool8
     reaches none {
     match structural_argument_count == 0u64 && has_unique_boundary_declaration && boundary_is_process_exit && boundary_structural_parameter_count == 0u64
             && !boundary_has_attachment && operands.length == boundary_scalar_parameter_count {
@@ -92,18 +92,18 @@ public machine classify_arrival_binding_flow(
     argument_access: u8,
     parameter_access: u8,
     parameter_multiplicity: u8,
-    parameter_contains_reference: bool,
-    has_exact_location: bool,
-    parent_is_matching_element_view: bool,
-    parameter_has_owned_inventory: bool
+    parameter_contains_reference: bool8,
+    has_exact_location: bool8,
+    parent_is_matching_element_view: bool8,
+    parameter_has_owned_inventory: bool8
 ) -> ArrivalBindingOutcome
     reaches none {
     match argument_access == parameter_access {
         true -> {
-            let consumes_source: bool = parameter_access == |storage_writes|::ACCESS_OWNED && (parameter_multiplicity != |storage_writes|::MULTIPLICITY_UNRESTRICTED
+            let consumes_source: bool8 = parameter_access == |storage_writes|::ACCESS_OWNED && (parameter_multiplicity != |storage_writes|::MULTIPLICITY_UNRESTRICTED
                 || parameter_contains_reference);
-            let tracked_element: bool = parent_is_matching_element_view && parameter_has_owned_inventory;
-            let may_escape: bool = !has_exact_location && !tracked_element;
+            let tracked_element: bool8 = parent_is_matching_element_view && parameter_has_owned_inventory;
+            let may_escape: bool8 = !has_exact_location && !tracked_element;
             ArrivalBindingOutcome {
                 valid: true,
                 defines_consumed_source: consumes_source,
@@ -120,10 +120,10 @@ public machine classify_arrival_binding_flow(
 
 // Classify a `ReturnStructural` terminator (1:1 port of `adapt_return_structural`).
 public machine classify_structural_return_exit(
-    has_declared_returns_table: bool,
+    has_declared_returns_table: bool8,
     actual_type_id: u32,
     expected_type_id: u32,
-    is_uninhabited_return: bool
+    is_uninhabited_return: bool8
 ) -> StructuralReturnOutcome
     reaches none {
     match !has_declared_returns_table {
@@ -165,10 +165,10 @@ public machine classify_structural_return_exit(
 // Determine whether a terminal invocation conservatively invalidates contents
 // (1:1 port of `adapt_terminal_invocation`).
 public machine terminal_invocation_invalidates_contents(
-    has_direct_call: bool,
-    all_arguments_resolved: bool,
-    is_public_invalidating_target: bool
-) -> bool
+    has_direct_call: bool8,
+    all_arguments_resolved: bool8,
+    is_public_invalidating_target: bool8
+) -> bool8
     reaches none {
     !has_direct_call || !all_arguments_resolved || is_public_invalidating_target
 }
@@ -176,7 +176,7 @@ public machine terminal_invocation_invalidates_contents(
 machine validate_unknown_contents_handback_loop(
     entries: @[UnknownContentsHandbackEntry],
     entry_index: u64
-) -> bool
+) -> bool8
     requires entry_index <= entries.length
     reaches none
     terminates by entries.length - entry_index {
@@ -195,9 +195,9 @@ machine validate_unknown_contents_handback_loop(
 // Validate unknown-contents handback entries on a normal exit for an exclusive
 // borrow parameter (1:1 port of `record_normal_exit_handbacks`).
 public machine validate_normal_exit_unknown_contents(
-    parameter_is_exclusive_borrow: bool,
+    parameter_is_exclusive_borrow: bool8,
     entries: @[UnknownContentsHandbackEntry]
-) -> bool
+) -> bool8
     reaches none {
     match !parameter_is_exclusive_borrow {
         true -> true,

@@ -26,29 +26,29 @@ public data ActivationTypeDecl [copy] {
     type_id: u64;
     shape_kind: u8;
     capacity: u64;
-    owns_linear_claim: bool;
-    no_code_affine_cleanup: bool;
-    descriptor_cleanup: bool;
-    has_quotient_carrier: bool;
-    has_scalar_restriction: bool;
+    owns_linear_claim: bool8;
+    no_code_affine_cleanup: bool8;
+    descriptor_cleanup: bool8;
+    has_quotient_carrier: bool8;
+    has_scalar_restriction: bool8;
     case0_id: u64;
     case0_field_count: u64;
     case0_field_id: u64;
     case0_field_identity: u64;
-    case0_field_is_structural: bool;
+    case0_field_is_structural: bool8;
     case0_field_type: u64;
-    case0_field_erased: bool;
+    case0_field_erased: bool8;
     case1_id: u64;
     case1_field_count: u64;
 }
 
 public data EstablishClaimOp [copy] {
-    is_establish_claim: bool;
+    is_establish_claim: bool8;
     bound: u64;
     backing_type: u64;
     established_case: u64;
     rejected_case: u64;
-    has_structural_result: bool;
+    has_structural_result: bool8;
     result_type: u64;
     result_multiplicity: u8;
     qual_count: u64;

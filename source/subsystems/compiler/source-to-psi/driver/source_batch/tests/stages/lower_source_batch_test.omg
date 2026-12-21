@@ -30,7 +30,7 @@ public trait LowerSourceBatchTests {
 }
 
 machine check(
-    ok: bool
+    ok: bool8
 )
     crashes? Trap
     ensures ok {
@@ -67,7 +67,7 @@ data PreparedPair {
 machine prepare_pair(
     bytes: @[u8],
     split: u64,
-    installed: bool,
+    installed: bool8,
     pair: @mutable PreparedPair
 )
     crashes? Trap
@@ -204,7 +204,7 @@ public machine test_boundary_signature_preserves_the_declared_alias_across_files
     machine matches(
         actual: @[u8],
         expected: @[u8]
-    ) -> bool
+    ) -> bool8
         terminates by actual.length {
         transition {
             actual.length != expected.length -> false,
@@ -1524,7 +1524,7 @@ public machine test_lower_selected_rankings()
     machine expect(
         source: @[u8],
         emitted: u32,
-        refused: bool
+        refused: bool8
     )
         crashes? Trap {
         mutable file: |syntax|::ParsedText;
@@ -1837,7 +1837,7 @@ public machine test_lower_folded_ranking_pages()
 // the file authentication tests.
 machine check_catalog(
     source: @[u8],
-    accepted: bool
+    accepted: bool8
 )
     crashes? Trap {
     mutable file: |syntax|::ParsedText;
@@ -2373,7 +2373,7 @@ public trait ProjectedLengthTests {
 
 machine expect_projected_length(
     source: @[u8],
-    allowed: bool
+    allowed: bool8
 )
     crashes? Trap {
     mutable work: |envelope|::Stage06Workspace;
@@ -3065,7 +3065,7 @@ public machine test_default_member_keeps_the_suppliers_trait_application()
 
 machine check_default_call(
     entry: @[u8],
-    valid: bool
+    valid: bool8
 )
     crashes? Trap {
     let supplier: @[u8] = "public const Bias: u64 = 1u64; public data Padded<const N: u64> = [u8; N + Bias]; public trait Forward<Value> { machine forward<const Count: u64>(value: Value) -> Value { value } } public Selected<const Count: u64> satisfies Forward<Padded<Count>> {}";
@@ -3168,7 +3168,7 @@ machine check_default_call(
 
 machine check_imported_case(
     entry: @[u8],
-    valid: bool
+    valid: bool8
 )
     crashes? Trap {
     let supplier: @[u8] = "public data Choice<T [copy]> [copy] { case Some(value: T); case Empty; } public data Chosen<T [copy]> = Choice<T>;";
@@ -3212,7 +3212,7 @@ public machine test_resolve_imported_generic_alias_in_local_type()
         symbols: @[u32],
         target: u32,
         index: u64
-    ) -> bool
+    ) -> bool8
         requires index <= symbols.length
         terminates by symbols.length - index {
         transition {
@@ -3462,7 +3462,7 @@ public machine test_single_file_core_rankings()
 
     machine expect(
         source: @[u8],
-        accepted: bool
+        accepted: bool8
     )
         crashes? Trap {
         mutable work: |envelope|::Stage05Workspace;
@@ -3509,7 +3509,7 @@ public machine test_unary_float_negation_preserves_ieee754_negative_zero()
         program: @|ir|::LoweredProgram,
         width_flag: u32,
         bits: u64
-    ) -> bool {
+    ) -> bool8 {
         scan(program, width_flag, bits, 0u64)
     }
 
@@ -3518,7 +3518,7 @@ public machine test_unary_float_negation_preserves_ieee754_negative_zero()
         width_flag: u32,
         bits: u64,
         index: u64
-    ) -> bool
+    ) -> bool8
         requires index <= program.insts.length
         terminates by program.insts.length - index {
         transition index < program.insts.length && index < (program.inst_count as u64) {

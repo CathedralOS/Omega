@@ -41,7 +41,7 @@ public data CallAcknowledgement [copy] {
     origin: u8;
     suspend_modality: u8;
     block_modality: u8;
-    suspension_position: bool;
+    suspension_position: bool8;
 }
 
 public data CallFormation [copy] {
@@ -53,13 +53,13 @@ public data CallFormation [copy] {
 
 public machine invocation_owner_is_direct(
     owner: InvocationOwner
-) -> bool {
+) -> bool8 {
     owner.kind == OWNER_OPERATION || owner.kind == OWNER_INVOKE_NO_NORMAL
 }
 
 public machine invocation_owner_valid(
     owner: InvocationOwner
-) -> bool {
+) -> bool8 {
     owner.id != 0 && (owner.kind == OWNER_CLEANUP || (invocation_owner_is_direct(owner) && owner.action_ordinal == 0))
 }
 
@@ -68,7 +68,7 @@ public machine invocation_owner_valid(
 public machine invocation_owner_lt(
     left: InvocationOwner,
     right: InvocationOwner
-) -> bool {
+) -> bool8 {
     transition {
         left.kind != right.kind -> left.kind < right.kind,
         left.id != right.id -> left.id < right.id,
@@ -104,6 +104,6 @@ public machine call_acknowledgement_generated(
 
 public machine call_acknowledgement_has_waiting(
     acknowledgement: CallAcknowledgement
-) -> bool {
+) -> bool8 {
     acknowledgement.suspend_modality != MODALITY_NEVER || acknowledgement.block_modality != MODALITY_NEVER
 }

@@ -25,7 +25,7 @@ public const SCHEMA_SELECT_FILE_NOT_UNIQUE: u8 = 3u8;
 public const SCHEMA_SELECT_DECLARATION_NOT_UNIQUE: u8 = 4u8;
 
 public data RootSlotBindingInput [copy] {
-    is_target_qualified: bool;
+    is_target_qualified: bool8;
     owner_id: u64;
     slot_name_id: u64;
 }
@@ -38,9 +38,9 @@ public data EntrySlotSelectionResult [copy] {
 
 public data BoundaryTraitCandidate [copy] {
     symbol_id: u64;
-    is_boundary: bool;
+    is_boundary: bool8;
     source_id: u64;
-    has_top_level_parent: bool;
+    has_top_level_parent: bool8;
     declaration_path_id: u64;
 }
 
@@ -74,7 +74,7 @@ public machine select_entry_slot(
         matched_count: u64,
         first_matched_ordinal: u64,
         first_matched_slot_name_id: u64,
-        has_distinct_slot_names: bool
+        has_distinct_slot_names: bool8
     ) -> EntrySlotSelectionResult
         reaches none
         requires binding_index <= bindings.length
@@ -200,7 +200,7 @@ public machine select_entry_slot(
                                                     true -> current_binding.slot_name_id,
                                                     false -> first_matched_slot_name_id
                                                 };
-                                                let next_distinct: bool = has_distinct_slot_names || (matched_count > 0u64 && current_binding.slot_name_id != first_matched_slot_name_id);
+                                                let next_distinct: bool8 = has_distinct_slot_names || (matched_count > 0u64 && current_binding.slot_name_id != first_matched_slot_name_id);
                                                 walk(
                                                     bindings,
                                                     selected_profile,
@@ -240,7 +240,7 @@ public machine select_entry_slot(
 
 public machine select_entry_contract_schema(
     profile: |targets|::SourceTargetProfile,
-    has_override_schema: bool,
+    has_override_schema: bool8,
     override_schema_id: u64,
     input: @[u8],
     source_files: @[|targets|::EntryContractSourceFile],
@@ -250,7 +250,7 @@ public machine select_entry_contract_schema(
     match !profile.has_entry_contract {
         true -> SchemaSelectionResult { status: SCHEMA_SELECT_NO_CONTRACT, schema_symbol_id: 0u64 },
         false -> {
-            let has_schema: bool = has_override_schema || profile.primary_slot.has_boundary_schema;
+            let has_schema: bool8 = has_override_schema || profile.primary_slot.has_boundary_schema;
             let resolved_schema_id: u64 = match has_override_schema {
                 true -> override_schema_id,
                 false -> profile.primary_slot.boundary_schema_id
@@ -339,7 +339,8 @@ public machine select_entry_contract_schema(
                 },
             false -> {
                 let candidate: BoundaryTraitCandidate = trait_candidates[candidate_index];
-                let matches_schema: bool = candidate.is_boundary && candidate.source_id == owned_source_id && candidate.has_top_level_parent && candidate.declaration_path_id == schema_id;
+                let matches_schema: bool8 = candidate.is_boundary && candidate.source_id == owned_source_id && candidate.has_top_level_parent
+                    && candidate.declaration_path_id == schema_id;
                 match matches_schema {
                     true ->
                         match match_count >= 1u64 {

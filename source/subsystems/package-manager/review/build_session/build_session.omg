@@ -19,7 +19,7 @@ public machine build_session_dependency_first_package_order_with_scratch(
     edge_targets: @[u64],
     root_pos: u64,
     sorted_edges: @mutable [u64],
-    visited: @mutable [bool],
+    visited: @mutable [bool8],
     stack_node: @mutable [u64],
     stack_child: @mutable [u64],
     out_keys: @mutable [u64]
@@ -31,7 +31,7 @@ public machine build_session_source_bindings_slice_size_for(
     slots: @mutable [|ses|::SourceBindingSlot],
     current_count: u64,
     package_count: u64
-) -> bool {
+) -> bool8 {
     |ses|::source_bindings_slice_size_for(slots, current_count, package_count)
 }
 
@@ -40,7 +40,7 @@ public machine build_session_source_bindings_slice_set(
     active_count: u64,
     position: u64,
     binding_id: u64
-) -> bool {
+) -> bool8 {
     |ses|::source_bindings_slice_set(slots, active_count, position, binding_id)
 }
 

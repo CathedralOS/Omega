@@ -10,19 +10,19 @@ public data DirectBlockSpan [copy] {
     call_end: u32;
     succ_start: u32;
     succ_end: u32;
-    returns: bool;
+    returns: bool8;
 }
 
 public data DirectBodySpan [copy] {
     entry: u32;
     block_start: u32;
     block_end: u32;
-    has_body: bool;
+    has_body: bool8;
 }
 
 data CallCheckOutcome [copy] {
-    enters: bool;
-    all_return: bool;
+    enters: bool8;
+    all_return: bool8;
 }
 
 /// 1:1 port of `DirectBodiesArena::before_invocation` over flat `u32` CSR
@@ -34,7 +34,7 @@ public machine eval_body_before_invocation_u32(
     successors: @[u32],
     summaries: @[|cg|::BeforeInvocation],
     machine_count: u64,
-    visited: @mutable [bool],
+    visited: @mutable [bool8],
     block_pending: @mutable [u32]
 ) -> |cg|::BeforeInvocation
     requires machine_count <= summaries.length
@@ -79,7 +79,7 @@ public machine eval_body_before_invocation_u32(
     }
 
     machine clear_bools(
-        flags: @mutable [bool],
+        flags: @mutable [bool8],
         limit: u64,
         idx: u64
     )
@@ -100,7 +100,7 @@ public machine eval_body_before_invocation_u32(
         end_cursor: u64,
         summaries: @[|cg|::BeforeInvocation],
         machine_count: u64,
-        enters: bool
+        enters: bool8
     ) -> CallCheckOutcome
         requires cursor <= end_cursor && end_cursor <= calls.length
         requires machine_count <= summaries.length
@@ -113,7 +113,7 @@ public machine eval_body_before_invocation_u32(
                     false -> CallCheckOutcome { enters: enters, all_return: false },
                     true -> {
                         let summary: |cg|::BeforeInvocation = summaries[callee];
-                        let next_enters: bool = enters || summary.enters;
+                        let next_enters: bool8 = enters || summary.enters;
                         match summary.returns {
                             false -> CallCheckOutcome { enters: next_enters, all_return: false },
                             true -> check_block_calls(calls, cursor + 1u64, end_cursor, summaries, machine_count, next_enters)
@@ -129,7 +129,7 @@ public machine eval_body_before_invocation_u32(
         cursor: u64,
         end_cursor: u64,
         b_count: u64,
-        visited: @mutable [bool],
+        visited: @mutable [bool8],
         block_pending: @mutable [u32],
         stack_len: u64
     ) -> u64
@@ -162,11 +162,11 @@ public machine eval_body_before_invocation_u32(
         successors: @[u32],
         summaries: @[|cg|::BeforeInvocation],
         machine_count: u64,
-        visited: @mutable [bool],
+        visited: @mutable [bool8],
         block_pending: @mutable [u32],
         stack_len: u64,
-        enters: bool,
-        returns: bool,
+        enters: bool8,
+        returns: bool8,
         steps: u64
     ) -> |cg|::BeforeInvocation
         requires b_start <= 1000000000u64
@@ -229,7 +229,7 @@ public machine eval_body_before_invocation_u32(
                                     steps - 1u64
                                 ),
                             true -> {
-                                let next_returns: bool = returns || blk.returns;
+                                let next_returns: bool8 = returns || blk.returns;
                                 let s_start: u64 = blk.succ_start as u64;
                                 let s_end: u64 = blk.succ_end as u64;
                                 let pushed_len: u64 = match s_start <= s_end && s_end <= successors.length {
@@ -276,9 +276,9 @@ public machine summarize_direct_paths_u32(
     caller_nodes_caller: @mutable [u32],
     caller_nodes_next: @mutable [u32],
     summaries: @mutable [|cg|::BeforeInvocation],
-    queued: @mutable [bool],
+    queued: @mutable [bool8],
     machine_pending: @mutable [u32],
-    visited: @mutable [bool],
+    visited: @mutable [bool8],
     block_pending: @mutable [u32]
 ) -> |cg|::BeforeInvocation
     requires machine_count <= 1000000u64
@@ -336,7 +336,7 @@ public machine summarize_direct_paths_u32(
         required_machine: u64,
         caller_head: @mutable [u32],
         summaries: @mutable [|cg|::BeforeInvocation],
-        queued: @mutable [bool],
+        queued: @mutable [bool8],
         idx: u64
     )
         requires machine_count <= bodies.length
@@ -350,8 +350,8 @@ public machine summarize_direct_paths_u32(
             true -> {
                 caller_head[idx] = NO_INDEX;
                 queued[idx] = false;
-                let is_req: bool = idx == required_machine;
-                let has_b: bool = bodies[idx].has_body;
+                let is_req: bool8 = idx == required_machine;
+                let has_b: bool8 = bodies[idx].has_body;
                 summaries[idx] = match is_req {
                     true -> |cg|::BeforeInvocation { enters: true, returns: false },
                     false ->
@@ -405,7 +405,7 @@ public machine summarize_direct_paths_u32(
                         ),
                     true -> {
                         let head: u32 = caller_head[callee];
-                        let is_dup: bool = match head == NO_INDEX {
+                        let is_dup: bool8 = match head == NO_INDEX {
                             true -> false,
                             false -> {
                                 let head_idx: u64 = head as u64;
@@ -553,7 +553,7 @@ public machine summarize_direct_paths_u32(
         bodies: @[DirectBodySpan],
         machine_count: u64,
         required_machine: u64,
-        queued: @mutable [bool],
+        queued: @mutable [bool8],
         machine_pending: @mutable [u32],
         idx: u64,
         p_len: u64
@@ -569,7 +569,7 @@ public machine summarize_direct_paths_u32(
         transition idx < machine_count {
             false -> p_len,
             true -> {
-                let active: bool = idx != required_machine && bodies[idx].has_body;
+                let active: bool8 = idx != required_machine && bodies[idx].has_body;
                 transition active {
                     true -> {
                         queued[idx] = true;
@@ -588,7 +588,7 @@ public machine summarize_direct_paths_u32(
         node_count: u64,
         machine_count: u64,
         node: u32,
-        queued: @mutable [bool],
+        queued: @mutable [bool8],
         machine_pending: @mutable [u32],
         p_len: u64,
         steps: u64
@@ -645,10 +645,10 @@ public machine summarize_direct_paths_u32(
         caller_nodes_next: @[u32],
         node_count: u64,
         summaries: @mutable [|cg|::BeforeInvocation],
-        queued: @mutable [bool],
+        queued: @mutable [bool8],
         machine_pending: @mutable [u32],
         p_len: u64,
-        visited: @mutable [bool],
+        visited: @mutable [bool8],
         block_pending: @mutable [u32],
         steps: u64
     )
@@ -700,7 +700,7 @@ public machine summarize_direct_paths_u32(
                             block_pending
                         );
                         let prev: |cg|::BeforeInvocation = summaries[m_idx];
-                        let changed: bool = prev.enters != answer.enters || prev.returns != answer.returns;
+                        let changed: bool8 = prev.enters != answer.enters || prev.returns != answer.returns;
                         let next_p_len: u64 = match changed {
                             false -> popped_len,
                             true -> {
@@ -756,9 +756,9 @@ public machine invocation_on_return_u32(
     caller_nodes_caller: @mutable [u32],
     caller_nodes_next: @mutable [u32],
     summaries: @mutable [|cg|::BeforeInvocation],
-    queued: @mutable [bool],
+    queued: @mutable [bool8],
     machine_pending: @mutable [u32],
-    visited: @mutable [bool],
+    visited: @mutable [bool8],
     block_pending: @mutable [u32]
 ) -> u32
     requires machine_count <= 1000000u64

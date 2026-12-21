@@ -18,9 +18,9 @@ public const PLACE_OTHER: u8 = 2u8;
 
 public data TypeDescriptorMeta [copy] {
     type_id: u64;
-    is_element_view: bool;
-    is_canonical_view_descriptor: bool;
-    is_view_descriptor: bool;
+    is_element_view: bool8;
+    is_canonical_view_descriptor: bool8;
+    is_view_descriptor: bool8;
     stored_ref_access: u8;
     descriptor_declared_access: u8;
     descriptor_value_access_unrestricted: u8;
@@ -34,7 +34,7 @@ public data StructuralParamDecl [copy] {
     access: u8;
     multiplicity: u8;
     projected_count: u64;
-    projected_all_element_membership: bool;
+    projected_all_element_membership: bool8;
 }
 
 public data PlaceDecl [copy] {
@@ -55,14 +55,14 @@ public data EdgeForwardRow [copy] {
     target_block_id: u64;
     param_position: u64;
     arg_place_id: u64;
-    path_empty: bool;
+    path_empty: bool8;
     path_tag: u64;
 }
 
 public data ProjectionBeforeResult [copy] {
-    found: bool;
+    found: bool8;
     root_place: u64;
-    path_empty: bool;
+    path_empty: bool8;
     path_tag: u64;
 }
 
@@ -78,14 +78,14 @@ public data BlockPlacePair [copy] {
 
 public machine is_reading_borrow(
     access: u8
-) -> bool {
+) -> bool8 {
     access == ACCESS_SHARED || access == ACCESS_MUTABLE
 }
 
 public machine access_admits_referent(
     outer: u8,
     ceiling: u8
-) -> bool {
+) -> bool8 {
     transition (ceiling == ACCESS_NONE) {
         true -> false,
         false -> {
@@ -131,13 +131,13 @@ machine find_unique_type_loop(
 
 machine is_valid_access(
     access: u8
-) -> bool {
+) -> bool8 {
     access >= ACCESS_OWNED && access <= ACCESS_WRITE_ONLY
 }
 
 machine is_borrowed_access(
     access: u8
-) -> bool {
+) -> bool8 {
     access == ACCESS_SHARED || access == ACCESS_MUTABLE || access == ACCESS_WRITE_ONLY
 }
 
@@ -168,19 +168,19 @@ machine descriptor_value_access_for(
 public machine view_descriptor_parameter_for_decl(
     param: StructuralParamDecl,
     meta: TypeDescriptorMeta
-) -> bool {
-    let reading: bool = is_reading_borrow(param.access);
-    let mult_ok: bool = param.multiplicity == MULT_UNRESTRICTED || param.multiplicity == MULT_AFFINE;
-    let proj_ok: bool = param.projected_count == 0u64 || (meta.is_element_view && param.projected_all_element_membership);
+) -> bool8 {
+    let reading: bool8 = is_reading_borrow(param.access);
+    let mult_ok: bool8 = param.multiplicity == MULT_UNRESTRICTED || param.multiplicity == MULT_AFFINE;
+    let proj_ok: bool8 = param.projected_count == 0u64 || (meta.is_element_view && param.projected_all_element_membership);
     let ceiling: u8 = descriptor_value_access_for(meta, param.multiplicity);
-    let view_ok: bool = meta.is_canonical_view_descriptor || access_admits_referent(param.access, ceiling);
+    let view_ok: bool8 = meta.is_canonical_view_descriptor || access_admits_referent(param.access, ceiling);
     reading && mult_ok && proj_ok && view_ok
 }
 
 public machine view_descriptor_parameter(
     param: StructuralParamDecl,
     types: @[TypeDescriptorMeta]
-) -> bool {
+) -> bool8 {
     transition (!is_reading_borrow(param.access) || (param.multiplicity != MULT_UNRESTRICTED && param.multiplicity != MULT_AFFINE)) {
         true -> false,
         false -> {
@@ -196,14 +196,14 @@ public machine view_descriptor_parameter(
 public machine borrowed_storage_parameter_for_decl(
     param: StructuralParamDecl,
     meta: TypeDescriptorMeta
-) -> bool {
+) -> bool8 {
     is_borrowed_access(param.access) && param.multiplicity == MULT_UNRESTRICTED && !meta.is_canonical_view_descriptor
 }
 
 public machine borrowed_view_payload_parameter(
     param: StructuralParamDecl,
     types: @[TypeDescriptorMeta]
-) -> bool {
+) -> bool8 {
     transition (!is_valid_access(param.access)) {
         true -> false,
         false -> {
@@ -255,7 +255,7 @@ public machine descriptor_parameter_access(
             let meta: TypeDescriptorMeta = types[tidx];
             transition (param.access == ACCESS_OWNED) {
                 true -> {
-                    let proj_ok: bool = param.projected_count == 0u64 || (meta.is_element_view && param.projected_all_element_membership);
+                    let proj_ok: bool8 = param.projected_count == 0u64 || (meta.is_element_view && param.projected_all_element_membership);
                     transition (!proj_ok) {
                         true -> ACCESS_NONE,
                         false -> descriptor_value_access_for(meta, param.multiplicity)
@@ -304,9 +304,9 @@ machine scan_forwards_loop(
     target_block_id: u64,
     param_position: u64,
     idx: u64,
-    has_cur: bool,
+    has_cur: bool8,
     cur_root: u64,
-    cur_empty: bool,
+    cur_empty: bool8,
     cur_tag: u64
 ) -> ProjectionBeforeResult
     requires idx <= forwards.length
@@ -371,7 +371,7 @@ public machine projection_before_edge(
 machine pair_lt(
     left: BlockPlacePair,
     right: BlockPlacePair
-) -> bool {
+) -> bool8 {
     match left.block_id < right.block_id {
         true -> true,
         false -> left.block_id == right.block_id && left.place_id < right.place_id
@@ -381,7 +381,7 @@ machine pair_lt(
 machine pair_eq(
     left: BlockPlacePair,
     right: BlockPlacePair
-) -> bool {
+) -> bool8 {
     left.block_id == right.block_id && left.place_id == right.place_id
 }
 
@@ -434,7 +434,7 @@ public machine storage_names_contains(
     count: u64,
     block_id: u64,
     place_id: u64
-) -> bool {
+) -> bool8 {
     match count <= behind.length {
         false -> false,
         true -> {
@@ -449,12 +449,12 @@ public machine storage_names_contains(
 }
 
 public data CollectStorageNamesResult [copy] {
-    ok: bool;
+    ok: bool8;
     count: u64;
 }
 
 data EnqueuePredsResult [copy] {
-    ok: bool;
+    ok: bool8;
     pending_count: u64;
 }
 
@@ -462,7 +462,7 @@ machine enqueue_preds_loop(
     places: @[PlaceDecl],
     forwards: @[EdgeForwardRow],
     edges: @[PredecessorEdge],
-    sorted: bool,
+    sorted: bool8,
     edge_idx: u64,
     block_id: u64,
     root_place: u64,
@@ -503,13 +503,13 @@ machine enqueue_preds_loop(
 machine edges_sorted_by_target_loop(
     edges: @[PredecessorEdge],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= edges.length
     terminates by edges.length - idx {
     transition (idx == edges.length) {
         true -> true,
         false -> {
-            let sorted_here: bool = match idx == 0u64 {
+            let sorted_here: bool8 = match idx == 0u64 {
                 true -> true,
                 false -> edges[idx - 1u64].target <= edges[idx].target
             };
@@ -587,7 +587,7 @@ machine storage_names_loop(
     places: @[PlaceDecl],
     forwards: @[EdgeForwardRow],
     edges: @[PredecessorEdge],
-    edges_sorted: bool,
+    edges_sorted: bool8,
     pending: @mutable [BlockPlacePair],
     pending_count: u64,
     behind: @mutable [BlockPlacePair],
@@ -639,7 +639,7 @@ machine has_incoming_edge_loop(
     edges: @[PredecessorEdge],
     target_block: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= edges.length
     terminates by edges.length - idx {
     transition (idx == edges.length) {
@@ -676,7 +676,7 @@ public machine collect_storage_names(
                     transition (pending.length == 0u64) {
                         true -> CollectStorageNamesResult { ok: false, count: 0u64 },
                         false -> {
-                            let edges_sorted: bool = edges_sorted_by_target_loop(edges, 0u64);
+                            let edges_sorted: bool8 = edges_sorted_by_target_loop(edges, 0u64);
                             pending[0u64] = BlockPlacePair { block_id: block_id, place_id: root_place };
                             storage_names_loop(places, forwards, edges, edges_sorted, pending, 1u64, behind, 0u64)
                         }

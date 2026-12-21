@@ -34,9 +34,9 @@ public data TargetLayoutApplicationRow [copy] {
 
 public data ForeignRecordStorageResult [copy] {
     status: u8;
-    has_storage: bool;
+    has_storage: bool8;
     storage_tag: u64;
-    has_fields: bool;
+    has_fields: bool8;
     fields_start: u64;
     fields_len: u64;
 }
@@ -211,7 +211,7 @@ public machine resolve_foreign_record_storage(
 
 public data FieldStorageLookup [copy] {
     status: u8;
-    has_storage: bool;
+    has_storage: bool8;
     storage_tag: u64;
 }
 
@@ -248,7 +248,7 @@ public machine resolve_foreign_field_storage(
     rec_storage: ForeignRecordStorageResult,
     target_fields: @[TargetFieldStorage],
     field_id: u64,
-    decl_has_storage: bool,
+    decl_has_storage: bool8,
     decl_storage_tag: u64
 ) -> FieldStorageLookup {
     transition !rec_storage.has_fields {
@@ -283,7 +283,7 @@ public machine resolve_foreign_field_storage(
 
 public data OpaqueCarrierResult [copy] {
     status: u8;
-    found: bool;
+    found: bool8;
     index: u64;
 }
 
@@ -312,7 +312,7 @@ public machine resolve_foreign_opaque_carrier(
     opaque_ids: @[u64],
     len: u64,
     decl_id: u64,
-    has_quotient_carrier: bool
+    has_quotient_carrier: bool8
 ) -> OpaqueCarrierResult
     requires len <= opaque_ids.length {
     let idx: u64 = find_opaque_step(opaque_ids, 0u64, len, decl_id);

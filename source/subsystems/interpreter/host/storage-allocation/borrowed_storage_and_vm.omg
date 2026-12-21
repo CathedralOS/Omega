@@ -84,7 +84,7 @@ machine intervals_valid_and_sorted_loop(
     intervals: @[ByteRangeInterval],
     interval_count: u64,
     index: u64
-) -> bool
+) -> bool8
     requires interval_count <= intervals.length
     requires index <= interval_count
     terminates by interval_count - index {
@@ -161,7 +161,7 @@ public machine range_is_covered_coalesced(
     interval_count: u64,
     start_offset: u64,
     end_offset: u64
-) -> bool {
+) -> bool8 {
     match start_offset > end_offset {
         true -> false,
         false ->
@@ -225,7 +225,7 @@ public machine range_is_covered_coalesced_with_prefix(
     written_prefix: u64,
     start_offset: u64,
     end_offset: u64
-) -> bool {
+) -> bool8 {
     match start_offset > end_offset {
         true -> false,
         false -> {
@@ -387,12 +387,12 @@ public data CompactScalarArrayInput [copy] {
     field_count: u64;
     field_byte_offset: u64;
     field_path_len: u64;
-    field_path_0_is_fixed_zero: bool;
+    field_path_0_is_fixed_zero: bool8;
     repetition_count: u64;
     repetition_path_position: u64;
     repetition_length: u64;
     repetition_byte_stride: u64;
-    stored_scalar_extent_ok: bool;
+    stored_scalar_extent_ok: bool8;
     stored_scalar_extent: u64;
     layout_byte_size: u64;
     logical_scalar_tag: u32;
@@ -400,7 +400,7 @@ public data CompactScalarArrayInput [copy] {
 }
 
 public data CompactScalarArraySpec [copy] {
-    is_compact: bool;
+    is_compact: bool8;
     length: u64;
     elem_bytes: u64;
     logical_scalar_tag: u32;
@@ -411,7 +411,7 @@ public data CompactScalarArraySpec [copy] {
 public machine detect_compact_scalar_array(
     input: CompactScalarArrayInput
 ) -> CompactScalarArraySpec {
-    let basic_ok: bool = input.discriminator_count == 0u64 && input.opaque_region_count == 0u64 && input.field_count == 1u64 && input.field_byte_offset == 0u64
+    let basic_ok: bool8 = input.discriminator_count == 0u64 && input.opaque_region_count == 0u64 && input.field_count == 1u64 && input.field_byte_offset == 0u64
         && input.field_path_len == 1u64 && input.field_path_0_is_fixed_zero && input.repetition_count == 1u64 && input.repetition_path_position == 0u64
         && input.stored_scalar_extent_ok && input.stored_scalar_extent > 0u64 && input.repetition_byte_stride == input.stored_scalar_extent;
     match !basic_ok {
@@ -423,7 +423,7 @@ public machine detect_compact_scalar_array(
                 stored_scalar_tag: 0u32
             },
         false -> {
-            let exact_fit: bool = (input.layout_byte_size % input.stored_scalar_extent) == 0u64 && (input.layout_byte_size / input.stored_scalar_extent) == input.repetition_length;
+            let exact_fit: bool8 = (input.layout_byte_size % input.stored_scalar_extent) == 0u64 && (input.layout_byte_size / input.stored_scalar_extent) == input.repetition_length;
             match exact_fit {
                 false -> CompactScalarArraySpec {
                         is_compact: false,
@@ -452,7 +452,7 @@ machine range_is_covered_linear_loop(
     index: u64,
     frontier: u64,
     end_offset: u64
-) -> bool
+) -> bool8
     requires interval_count <= intervals.length
     requires index <= interval_count
     terminates by interval_count - index {
@@ -483,7 +483,7 @@ public machine range_is_covered_linear(
     interval_count: u64,
     start_offset: u64,
     end_offset: u64
-) -> bool {
+) -> bool8 {
     match start_offset > end_offset {
         true -> false,
         false ->
@@ -513,11 +513,11 @@ public data SortedCellMeta [copy] {
     path_len: u64;
     byte_offset: u64;
     byte_size: u64;
-    is_8bit_non_address_matching_scalar: bool;
+    is_8bit_non_address_matching_scalar: bool8;
 }
 
 public data CellSearchResult [copy] {
-    found: bool;
+    found: bool8;
     cell_index: u64;
     next_cursor: u64;
 }
@@ -578,8 +578,8 @@ public machine compare_path_slices(
     b_start: u64,
     b_len: u64
 ) -> i8 {
-    let valid_a: bool = a_start <= segments.length && a_len <= segments.length - a_start;
-    let valid_b: bool = b_start <= segments.length && b_len <= segments.length - b_start;
+    let valid_a: bool8 = a_start <= segments.length && a_len <= segments.length - a_start;
+    let valid_b: bool8 = b_start <= segments.length && b_len <= segments.length - b_start;
     match valid_a && valid_b {
         false -> CMP_LESS,
         true -> {
@@ -778,7 +778,7 @@ machine bsearch_sorted_paths_loop(
     span: u64,
     target_start: u64,
     target_len: u64
-) -> bool
+) -> bool8
     requires low <= paths.length
     requires span <= paths.length - low
     terminates by span {
@@ -814,7 +814,7 @@ public machine contains_sorted_path(
     segments: @[PathSegment],
     target_start: u64,
     target_len: u64
-) -> bool {
+) -> bool8 {
     match path_count == 0u64 || path_count > paths.length {
         true -> false,
         false -> {
@@ -848,11 +848,11 @@ public data PointerOutputPlanInput [copy] {
     pointer_bytes: u64;
     layout_alignment: u64;
     layout_byte_size: u64;
-    tip_found: bool;
-    tip_is_reference: bool;
-    referent_found: bool;
-    referent_is_primitive_scalar: bool;
-    referent_scalar_codec_valid: bool;
+    tip_found: bool8;
+    tip_is_reference: bool8;
+    referent_found: bool8;
+    referent_is_primitive_scalar: bool8;
+    referent_scalar_codec_valid: bool8;
     scalar_ref_address_byte_size: u64;
     scalar_ref_address_byte_offset: u64;
     scalar_ref_codec_byte_offset: u64;
@@ -865,8 +865,8 @@ public data ExpandedOpaqueRegion [copy] {
     path_id: u64;
     byte_offset: u64;
     byte_size: u64;
-    storage_path_valid: bool;
-    matches_declared_path: bool;
+    storage_path_valid: bool8;
+    matches_declared_path: bool8;
 }
 
 public data PointerOutputPlanResult [copy] {
@@ -877,12 +877,12 @@ public data PointerOutputPlanResult [copy] {
 
 machine is_power_of_two_u64(
     value: u64
-) -> bool {
+) -> bool8 {
     value != 0u64 && ((value & (value - 1u64)) == 0u64)
 }
 
 data CollectCellOverlapsResult [copy] {
-    ok: bool;
+    ok: bool8;
     count: u64;
 }
 
@@ -924,7 +924,7 @@ machine scan_opaque_regions_for_plan_loop(
     index: u64,
     pointer_bytes: u64,
     descriptor_bytes: u64,
-    has_selected: bool,
+    has_selected: bool8,
     selected_path_id: u64,
     out_overlap_ids: @mutable [u64],
     written: u64
@@ -1055,7 +1055,7 @@ machine validate_opaque_regions_for_plan_loop(
     index: u64,
     pointer_bytes: u64,
     descriptor_bytes: u64,
-    has_selected: bool,
+    has_selected: bool8,
     selected_path_id: u64,
     capacity: u64,
     counted: u64
@@ -1160,7 +1160,7 @@ public machine prepare_pointer_output_plan(
 ) -> PointerOutputPlanResult
     requires cell_count <= cells.length
     requires region_count <= regions.length {
-    let root_ok: bool = is_power_of_two_u64(input.pointer_bytes) && is_power_of_two_u64(input.layout_alignment) && input.layout_alignment >= input.pointer_bytes
+    let root_ok: bool8 = is_power_of_two_u64(input.pointer_bytes) && is_power_of_two_u64(input.layout_alignment) && input.layout_alignment >= input.pointer_bytes
         && input.layout_byte_size >= input.pointer_bytes;
     match !root_ok {
         true -> PointerOutputPlanResult {
@@ -1176,7 +1176,7 @@ public machine prepare_pointer_output_plan(
                         overlap_count: 0u64
                     },
                 false -> {
-                    let scalar_lanes_bad: bool = input.referent_is_primitive_scalar && (!input.referent_scalar_codec_valid || input.scalar_ref_address_byte_size != input.pointer_bytes
+                    let scalar_lanes_bad: bool8 = input.referent_is_primitive_scalar && (!input.referent_scalar_codec_valid || input.scalar_ref_address_byte_size != input.pointer_bytes
                         || input.scalar_ref_address_byte_offset != 0u64 || input.scalar_ref_codec_byte_offset != input.scalar_ref_address_byte_size
                         || input.scalar_ref_codec_byte_offset > U64_MAX_VALUE - input.scalar_ref_codec_byte_size || input.scalar_ref_codec_byte_offset + input.scalar_ref_codec_byte_size != input.scalar_ref_byte_size
                         || input.layout_alignment < input.scalar_ref_alignment || input.layout_byte_size < input.scalar_ref_byte_size);
@@ -1260,10 +1260,10 @@ public machine prepare_pointer_output_plan(
 }
 
 machine any_overlap_active_loop(
-    overlap_active_flags: @[bool],
+    overlap_active_flags: @[bool8],
     overlap_count: u64,
     index: u64
-) -> bool
+) -> bool8
     requires overlap_count <= overlap_active_flags.length
     requires index <= overlap_count
     terminates by overlap_count - index {
@@ -1279,8 +1279,8 @@ machine any_overlap_active_loop(
 
 // Mirrors `borrowed_storage.rs::PointerOutputPlan::validate`.
 public machine validate_pointer_output_plan(
-    selected_is_active: bool,
-    overlap_active_flags: @[bool],
+    selected_is_active: bool8,
+    overlap_active_flags: @[bool8],
     overlap_count: u64
 ) -> u8
     requires overlap_count <= overlap_active_flags.length {
@@ -1324,7 +1324,7 @@ machine find_unique_byte_cell_loop(
             },
         true -> {
             let cell: SortedCellMeta = cells[index];
-            let matches_cell: bool = cell.byte_offset == offset && cell.is_8bit_non_address_matching_scalar && contains_sorted_path(
+            let matches_cell: bool8 = cell.byte_offset == offset && cell.is_8bit_non_address_matching_scalar && contains_sorted_path(
                 captured_paths,
                 captured_path_count,
                 segments,
@@ -1356,9 +1356,9 @@ machine find_unique_byte_cell_loop(
 
 // Mirrors `borrowed_storage.rs::CapturedStorage::byte_path_at`.
 public machine resolve_byte_path_at(
-    primitive_byte_root: bool,
-    has_compact_array: bool,
-    compact_is_1byte_non_address_matching: bool,
+    primitive_byte_root: bool8,
+    has_compact_array: bool8,
+    compact_is_1byte_non_address_matching: bool8,
     compact_length: u64,
     coalesced: @[ByteRangeInterval],
     interval_count: u64,
@@ -1448,7 +1448,7 @@ public machine validate_and_decode_stage_cell(
     interval_count: u64,
     cell_byte_offset: u64,
     cell_byte_size: u64,
-    is_discriminator: bool,
+    is_discriminator: bool8,
     cases: @[DiscriminatorCaseEntry],
     case_count: u64
 ) -> StageCaseDecodeResult
@@ -1519,7 +1519,7 @@ machine vm_bytes_eq_loop(
     a: @[u8],
     b: @[u8],
     idx: u64
-) -> bool
+) -> bool8
     requires a.length == b.length
     requires idx <= a.length
     terminates by a.length - idx {
@@ -1536,7 +1536,7 @@ machine vm_bytes_eq_loop(
 machine vm_bytes_eq(
     a: @[u8],
     b: @[u8]
-) -> bool {
+) -> bool8 {
     match a.length == b.length {
         false -> false,
         true -> vm_bytes_eq_loop(a, b, 0u64)
@@ -1545,7 +1545,7 @@ machine vm_bytes_eq(
 
 // Mirrors `virtual_memory.rs::select_operation`.
 public machine select_virtual_memory_operation(
-    is_syscall: bool,
+    is_syscall: bool8,
     target: u8,
     syscall_number: u64,
     locator_kind: u8,
@@ -1676,10 +1676,10 @@ public machine validate_virtual_memory_signature(
     operation: u8,
     scalar_params: @[u8],
     structural_param_count: u64,
-    param_order_all_scalar_matching_count: bool,
-    result_is_scalar: bool,
+    param_order_all_scalar_matching_count: bool8,
+    result_is_scalar: bool8,
     result_scalar_kind: u8,
-    exact_foreign_call_admitted: bool
+    exact_foreign_call_admitted: bool8
 ) -> u8 {
     match operation == VM_OP_NONE {
         true -> VM_ADMIT_ERR_NOT_APPLICABLE,
@@ -1687,7 +1687,7 @@ public machine validate_virtual_memory_signature(
             match structural_param_count != 0u64 || !param_order_all_scalar_matching_count || !result_is_scalar {
                 true -> VM_ADMIT_ERR_SIGNATURE,
                 false -> {
-                    let shape_ok: bool = match operation == VM_OP_LINUX_MMAP {
+                    let shape_ok: bool8 = match operation == VM_OP_LINUX_MMAP {
                         true ->
                             scalar_params.length == 6u64 && scalar_params[0u64] == VM_SCALAR_U64 && scalar_params[1u64] == VM_SCALAR_U64 && scalar_params[2u64] == VM_SCALAR_U64
                                 && scalar_params[3u64] == VM_SCALAR_U64 && scalar_params[4u64] == VM_SCALAR_I64 && scalar_params[5u64] == VM_SCALAR_U64
@@ -1743,7 +1743,7 @@ public machine validate_virtual_memory_signature(
 // wired directly into `allocation_ledger.omg::{allocate, release}`.
 public machine handle_virtual_memory_effect(
     operation: u8,
-    result_matches_signature: bool,
+    result_matches_signature: bool8,
     byte_buffer_count: u64,
     storage_buffer_count: u64,
     structural_argument_count: u64,
@@ -2003,7 +2003,7 @@ public machine handle_virtual_memory_effect(
 public data FlatCoordSpansState [copy] {
     segment_count: u64;
     span_count: u64;
-    ok: bool;
+    ok: bool8;
 }
 
 public machine flat_coord_spans_new(
@@ -2130,7 +2130,7 @@ public machine flat_coord_spans_is_sorted(
     spans: @[PathSliceRef],
     span_count: u64,
     segments: @[PathSegment]
-) -> bool
+) -> bool8
     reaches none {
     transition span_count <= spans.length {
         false -> false,
@@ -2152,7 +2152,7 @@ public machine flat_coord_spans_is_sorted(
         span_count: u64,
         seg_len: u64,
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires span_count <= spans.length && idx <= span_count
         reaches none
         terminates by span_count - idx {
@@ -2173,7 +2173,7 @@ public machine flat_coord_spans_is_sorted(
         span_count: u64,
         segments: @[PathSegment],
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires span_count <= spans.length && span_count >= 1u64 && idx <= span_count - 1u64
         reaches none
         terminates by span_count - 1u64 - idx {
@@ -2306,7 +2306,7 @@ public machine flat_coord_spans_contains_sorted(
     span_count: u64,
     segments: @[PathSegment],
     target: @[PathSegment]
-) -> bool
+) -> bool8
     reaches none {
     transition span_count == 0u64 || span_count > spans.length {
         true -> false,
@@ -2340,7 +2340,7 @@ public machine flat_coord_spans_contains_sorted(
         target: @[PathSegment],
         low: u64,
         span: u64
-    ) -> bool
+    ) -> bool8
         requires low <= spans.length && span <= spans.length - low
         reaches none
         terminates by span {

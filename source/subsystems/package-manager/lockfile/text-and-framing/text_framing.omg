@@ -22,21 +22,21 @@ public data FramedWriter [copy] {
     capacity: u64;
     maximum: u64;
     realloc_count: u64;
-    section_terminator: bool;
+    section_terminator: bool8;
     error_code: u64;
 }
 
 public data FramedSliceWriter [copy] {
     len: u64;
     maximum: u64;
-    section_terminator: bool;
+    section_terminator: bool8;
     error_code: u64;
 }
 
 public data FramedReader [copy] {
     pos: u64;
     total_len: u64;
-    section_terminator: bool;
+    section_terminator: bool8;
 }
 
 public data SliceOutcome [copy] {
@@ -81,7 +81,7 @@ machine max_u64(
 
 public machine writer_new(
     maximum: u64,
-    section_terminator: bool
+    section_terminator: bool8
 ) -> FramedWriter {
     let clamped: u64 = min_u64(maximum, 256u64);
     FramedWriter {
@@ -739,7 +739,7 @@ public machine writer_row_hex(
 }
 
 machine bool_to_u64(
-    flag: bool
+    flag: bool8
 ) -> u64
     ensures result <= 1u64 {
     transition (flag) {
@@ -823,7 +823,7 @@ public machine writer_section(
 
 public machine reader_new(
     total_len: u64,
-    section_terminator: bool
+    section_terminator: bool8
 ) -> FramedReader {
     FramedReader {
         pos: 0u64,
@@ -878,7 +878,7 @@ machine write_hex_into_slice_loop(
 
 public machine slice_writer_new(
     maximum: u64,
-    section_terminator: bool
+    section_terminator: bool8
 ) -> FramedSliceWriter {
     FramedSliceWriter {
         len: 0u64,
@@ -1185,7 +1185,7 @@ machine bytes_equal_slice_loop(
     start: u64,
     expected: @[u8],
     idx: u64
-) -> bool
+) -> bool8
     requires start <= buf.length && expected.length <= buf.length - start && idx <= expected.length
     terminates by expected.length - idx {
     transition (idx < expected.length) {
@@ -1233,7 +1233,7 @@ public machine reader_field_slice(
                                     SliceOutcome { status: ERR_UNEXPECTED_FIELD, start: 0u64, len: 0u64 }
                                 },
                                 true -> {
-                                    let same_label: bool = bytes_equal_slice_loop(buf, start, label, 0u64);
+                                    let same_label: bool8 = bytes_equal_slice_loop(buf, start, label, 0u64);
                                     transition (val_start < end && same_label) {
                                         true -> {
                                             let val_len: u64 = end - val_start;
@@ -1274,7 +1274,7 @@ machine parse_count_single_pass_slice(
     idx: u64,
     len: u64,
     acc: u64,
-    overflowed: bool
+    overflowed: bool8
 ) -> CountOutcome
     requires idx <= len && start <= buf.length && len <= buf.length - start
     terminates by len - idx {

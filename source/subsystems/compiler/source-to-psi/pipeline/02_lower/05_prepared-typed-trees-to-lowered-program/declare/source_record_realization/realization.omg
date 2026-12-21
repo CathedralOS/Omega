@@ -27,12 +27,12 @@ public data SchemaFieldInput [copy] {
     schema_field: u64;
     declaration_position: u64;
     key: u64;
-    has_identity: bool;
+    has_identity: bool8;
     identity: u64;
     byte_size: u64;
     byte_alignment: u64;
     storage_offset: u64;
-    storage_ok: bool;
+    storage_ok: bool8;
 }
 
 public data PublishedSchemaField [copy] {
@@ -70,7 +70,7 @@ public machine copy_coords_loop(
     field_ids: @[u64],
     out: @mutable [FieldCoord],
     idx: u64
-) -> bool
+) -> bool8
     requires symbols.length == field_ids.length
     requires symbols.length <= out.length
     requires idx <= symbols.length
@@ -88,7 +88,7 @@ public machine is_strictly_sorted_coords_loop(
     coords: @[FieldCoord],
     count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires count <= coords.length
     requires idx <= count
     terminates by count - idx {
@@ -192,7 +192,7 @@ public machine has_duplicate_coords_loop(
     coords: @[FieldCoord],
     count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires count <= coords.length
     requires idx <= count
     terminates by count - idx {
@@ -523,10 +523,10 @@ public machine collect_overlay_members_loop(
 }
 
 public machine realize_layout_header(
-    has_schema: bool,
-    has_fields: bool,
-    has_retired: bool,
-    has_extent: bool,
+    has_schema: bool8,
+    has_fields: bool8,
+    has_retired: bool8,
+    has_extent: bool8,
     plan_kind: u64,
     represented_case_count: u64,
     semantic_case_count: u64,

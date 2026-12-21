@@ -23,8 +23,8 @@ public data LifetimeCopyDecision [copy] {
 }
 
 public data BinderShadowingPlan [copy] {
-    filter_scoped_args: bool;
-    filter_scoped_lifetimes: bool;
+    filter_scoped_args: bool8;
+    filter_scoped_lifetimes: bool8;
 }
 
 public data CallAckUpdate [copy] {
@@ -109,7 +109,7 @@ public machine plan_binder_shadowing(
 }
 
 public machine plan_call_acknowledgement_update(
-    is_call: bool,
+    is_call: bool8,
     current_ack: u32,
     next_ack: u32
 ) -> CallAckUpdate {
@@ -127,6 +127,6 @@ public machine plan_call_acknowledgement_update(
 public machine source_span_needs_cow_write(
     current: |relocation|::SyntaxSourceSpan,
     next: |relocation|::SyntaxSourceSpan
-) -> bool {
+) -> bool8 {
     !|relocation|::same_source_span(current, next)
 }

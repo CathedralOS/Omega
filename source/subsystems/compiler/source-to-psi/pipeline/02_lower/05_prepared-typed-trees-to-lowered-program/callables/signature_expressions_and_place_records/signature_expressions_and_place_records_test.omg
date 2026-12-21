@@ -164,9 +164,9 @@ public machine test_erased_lifetimes_and_clause_work_fast_paths()
     own[1u64] = 2u64;
     mutable used: [u64; 8];
     used[0u64] = 1u64;
-    let erased_yes: bool = |r|::detect_erased_lifetimes(@own[..], 2u64, @used[..], 1u64);
+    let erased_yes: bool8 = |r|::detect_erased_lifetimes(@own[..], 2u64, @used[..], 1u64);
     used[1u64] = 2u64;
-    let erased_no: bool = |r|::detect_erased_lifetimes(@own[..], 2u64, @used[..], 2u64);
+    let erased_no: bool8 = |r|::detect_erased_lifetimes(@own[..], 2u64, @used[..], 2u64);
     match erased_yes && !erased_no {
         true -> {},
         false -> {

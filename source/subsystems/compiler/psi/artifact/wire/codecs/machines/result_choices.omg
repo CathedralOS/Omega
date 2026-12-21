@@ -24,7 +24,7 @@ machine contains(
     table: @Table,
     span: Span,
     value: u64
-) -> bool {
+) -> bool8 {
     find(table, span.first, value, span.count)
 
     machine find(
@@ -32,7 +32,7 @@ machine contains(
         first: u64,
         value: u64,
         count: u64
-    ) -> bool
+    ) -> bool8
         terminates by count {
         let index: u64 = first +| (count -| 1);
         transition {
@@ -53,7 +53,7 @@ public machine intersect(
     result: |scalar|::ScalarValue,
     table: @mutable Table,
     bound: @mutable |scalar|::ResultBound
-) -> bool {
+) -> bool8 {
     mutable reader: |wire|::WireReader = |wire|::WireReader { offset: row.start };
     let first: u64 = table.count;
     mutable interval: |ranges|::ScalarInterval;
@@ -81,7 +81,7 @@ machine collect(
     previous: Span,
     interval: @mutable |ranges|::ScalarInterval,
     remaining: u64
-) -> bool
+) -> bool8
     terminates by remaining {
     let start: u64 = reader.offset;
     transition {
@@ -118,11 +118,15 @@ machine alternative(
     mutable stack: |terms|::TermTableStack;
     mutable operands: |proposition|::Operands;
     let status: u8 = |proposition|::decode_proposition_row(reader, bytes, @mutable stack, @mutable operands);
-    let row: |proposition|::Statement = |
-    proposition|::Statement {
-        status: status, start: start, end: reader.offset, tag: |proposition|::EQUAL, operands: operands, rows: 1,..
-    }
-    ;
+    let row: |proposition|::Statement = |proposition|::Statement {
+        status: status,
+        start: start,
+        end: reader.offset,
+        tag: |proposition|::EQUAL,
+        operands: operands,
+        rows: 1,
+        ..
+    };
     let comparison: |conditions|::Comparison = |conditions|::comparison(bytes, locals, 0, row);
     let term: |conditions|::Term = match comparison.left {
         |conditions|::Term::Value { id } ->
@@ -150,7 +154,7 @@ public machine covers(
     required: Span,
     actual: Span,
     interval: |ranges|::ScalarInterval
-) -> bool {
+) -> bool8 {
     transition {
         required.count == 0 -> true,
         !interval.valid || interval.lo > interval.hi -> false,
@@ -164,7 +168,7 @@ public machine covers(
         required: Span,
         first: u64,
         count: u64
-    ) -> bool
+    ) -> bool8
         terminates by count {
         let index: u64 = first +| (count -| 1);
         transition {

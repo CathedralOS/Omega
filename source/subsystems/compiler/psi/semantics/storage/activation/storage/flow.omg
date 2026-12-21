@@ -20,10 +20,10 @@ public data LiveClaimRow [copy] {
     bound: u64;
     place: ActivationPlace;
     claim_id: u64;
-    has_pending: bool;
+    has_pending: bool8;
     pending_subject: ActivationPlace;
     pending_case: u64;
-    counts_demand: bool;
+    counts_demand: bool8;
 }
 
 public data LoanRow [copy] {
@@ -43,12 +43,12 @@ public data StateOpResult [copy] {
 public machine places_equal(
     a: ActivationPlace,
     b: ActivationPlace
-) -> bool {
+) -> bool8 {
     transition (a.root != b.root || a.depth != b.depth) {
         true -> false,
         false -> {
-            let eq0: bool = a.depth < 1u8 || a.seg0 == b.seg0;
-            let eq1: bool = a.depth < 2u8 || a.seg1 == b.seg1;
+            let eq0: bool8 = a.depth < 1u8 || a.seg0 == b.seg0;
+            let eq1: bool8 = a.depth < 2u8 || a.seg1 == b.seg1;
             eq0 && eq1
         }
     }
@@ -57,12 +57,12 @@ public machine places_equal(
 public machine place_under(
     child: ActivationPlace,
     parent: ActivationPlace
-) -> bool {
+) -> bool8 {
     transition (child.root != parent.root || child.depth < parent.depth) {
         true -> false,
         false -> {
-            let eq0: bool = parent.depth < 1u8 || child.seg0 == parent.seg0;
-            let eq1: bool = parent.depth < 2u8 || child.seg1 == parent.seg1;
+            let eq0: bool8 = parent.depth < 1u8 || child.seg0 == parent.seg0;
+            let eq1: bool8 = parent.depth < 2u8 || child.seg1 == parent.seg1;
             eq0 && eq1
         }
     }
@@ -71,7 +71,7 @@ public machine place_under(
 public machine place_overlaps(
     a: ActivationPlace,
     b: ActivationPlace
-) -> bool {
+) -> bool8 {
     place_under(a, b) || place_under(b, a)
 }
 
@@ -143,7 +143,7 @@ machine live_has_site_loop(
     live_count: u64,
     place: ActivationPlace,
     idx: u64
-) -> bool
+) -> bool8
     requires live_count <= live.length
     requires idx <= live_count
     terminates by live_count - idx {
@@ -163,7 +163,7 @@ machine loan_has_site_loop(
     loan_count: u64,
     place: ActivationPlace,
     idx: u64
-) -> bool
+) -> bool8
     requires loan_count <= loans.length
     requires idx <= loan_count
     terminates by loan_count - idx {
@@ -184,7 +184,7 @@ public machine state_has_site(
     loans: @[LoanRow],
     loan_count: u64,
     place: ActivationPlace
-) -> bool
+) -> bool8
     requires live_count <= live.length
     requires loan_count <= loans.length {
     live_has_site_loop(live, live_count, place, 0u64) || loan_has_site_loop(loans, loan_count, place, 0u64)
@@ -195,7 +195,7 @@ machine select_live_loop(
     count: u64,
     subject: ActivationPlace,
     case_id: u64,
-    positive: bool,
+    positive: bool8,
     read_idx: u64,
     write_idx: u64
 ) -> u64
@@ -214,7 +214,7 @@ machine select_live_loop(
                     select_live_loop(live, count, subject, case_id, positive, read_idx + 1u64, write_idx + 1u64)
                 },
                 false -> {
-                    let active: bool = (row.pending_case == case_id) == positive;
+                    let active: bool8 = (row.pending_case == case_id) == positive;
                     transition (!active) {
                         true -> select_live_loop(live, count, subject, case_id, positive, read_idx + 1u64, write_idx),
                         false -> {
@@ -242,7 +242,7 @@ public machine state_select(
     live_count: u64,
     subject: ActivationPlace,
     case_id: u64,
-    positive: bool
+    positive: bool8
 ) -> u64
     requires live_count <= live.length
     ensures result <= live.length {
@@ -254,7 +254,7 @@ machine any_live_under_loop(
     count: u64,
     source: ActivationPlace,
     idx: u64
-) -> bool
+) -> bool8
     requires count <= live.length
     requires idx <= count
     terminates by count - idx {
@@ -337,7 +337,7 @@ machine origin_survives_outside_loop(
     origin_id: u64,
     place: ActivationPlace,
     idx: u64
-) -> bool
+) -> bool8
     requires count <= loans.length
     requires idx <= count
     terminates by count - idx {
@@ -356,7 +356,7 @@ machine origin_survives_outside_loop(
 machine loan_has_parent(
     loan: LoanRow,
     target: u64
-) -> bool {
+) -> bool8 {
     (loan.parent_count >= 1u8 && loan.parent0 == target) || (loan.parent_count >= 2u8 && loan.parent1 == target)
 }
 
@@ -366,7 +366,7 @@ machine surviving_child_depends_on_loop(
     ended_origin: u64,
     place: ActivationPlace,
     idx: u64
-) -> bool
+) -> bool8
     requires count <= loans.length
     requires idx <= count
     terminates by count - idx {
@@ -387,7 +387,7 @@ machine check_ended_parents_loop(
     count: u64,
     place: ActivationPlace,
     idx: u64
-) -> bool
+) -> bool8
     requires count <= loans.length
     requires idx <= count
     terminates by count - idx {
@@ -468,7 +468,7 @@ public data EstablishReferenceRow [copy] {
 }
 
 data ReferenceSearchResult [copy] {
-    found: bool;
+    found: bool8;
     entry_index: u64;
 }
 
@@ -571,7 +571,7 @@ public machine resolve_referenced_subject(
 }
 
 machine seed_suspending_worklist_loop(
-    is_suspending: @[bool],
+    is_suspending: @[bool8],
     machine_count: u64,
     worklist: @mutable [u64],
     machine_slot: u64,
@@ -599,11 +599,11 @@ machine seed_suspending_worklist_loop(
 
 data CallerEdgeResult [copy] {
     worklist_length: u64;
-    malformed: bool;
+    malformed: bool8;
 }
 
 machine mark_all_suspending_loop(
-    is_suspending: @mutable [bool],
+    is_suspending: @mutable [bool8],
     machine_count: u64,
     machine_slot: u64
 )
@@ -620,7 +620,7 @@ machine mark_all_suspending_loop(
 }
 
 machine propagate_caller_edges_loop(
-    is_suspending: @mutable [bool],
+    is_suspending: @mutable [bool8],
     machine_count: u64,
     caller_slots: @[u64],
     edge_cursor: u64,
@@ -670,14 +670,14 @@ machine propagate_caller_edges_loop(
 }
 
 machine drain_suspending_worklist_loop(
-    is_suspending: @mutable [bool],
+    is_suspending: @mutable [bool8],
     machine_count: u64,
     caller_offsets: @[u64],
     caller_slots: @[u64],
     worklist: @mutable [u64],
     worklist_length: u64,
     remaining_steps: u64
-) -> bool
+) -> bool8
     requires machine_count <= is_suspending.length
     requires machine_count <= worklist.length
     requires machine_count < caller_offsets.length
@@ -732,7 +732,7 @@ machine drain_suspending_worklist_loop(
 }
 
 machine count_suspending_loop(
-    is_suspending: @[bool],
+    is_suspending: @[bool8],
     machine_count: u64,
     machine_slot: u64,
     total_count: u64
@@ -755,7 +755,7 @@ machine count_suspending_loop(
 }
 
 public machine propagate_suspending_machines(
-    is_suspending: @mutable [bool],
+    is_suspending: @mutable [bool8],
     machine_count: u64,
     caller_offsets: @[u64],
     caller_slots: @[u64],
@@ -766,7 +766,7 @@ public machine propagate_suspending_machines(
     requires machine_count < caller_offsets.length
     ensures result <= machine_count {
     let initial_length: u64 = seed_suspending_worklist_loop(@is_suspending[..], machine_count, worklist, 0u64, 0u64);
-    let ok: bool = drain_suspending_worklist_loop(is_suspending, machine_count, caller_offsets, caller_slots, worklist, initial_length, machine_count);
+    let ok: bool8 = drain_suspending_worklist_loop(is_suspending, machine_count, caller_offsets, caller_slots, worklist, initial_length, machine_count);
     transition ok {
         false -> {
             mark_all_suspending_loop(is_suspending, machine_count, 0u64);
@@ -793,7 +793,7 @@ public data BlockSuccessorEdge [copy] {
 machine u64_slice_is_sorted_loop(
     values: @[u64],
     index: u64
-) -> bool
+) -> bool8
     requires index >= 1u64
     requires index <= values.length
     terminates by values.length - index {
@@ -810,7 +810,7 @@ machine u64_slice_is_sorted_loop(
 
 machine u64_slice_is_sorted(
     values: @[u64]
-) -> bool {
+) -> bool8 {
     transition values.length <= 1u64 {
         true -> true,
         false -> u64_slice_is_sorted_loop(values, 1u64)
@@ -822,7 +822,7 @@ machine u64_slice_bsearch_loop(
     low: u64,
     span: u64,
     target: u64
-) -> bool
+) -> bool8
     requires low <= values.length
     requires span <= values.length - low
     terminates by span {
@@ -855,7 +855,7 @@ machine u64_slice_linear_contains_loop(
     values: @[u64],
     index: u64,
     target: u64
-) -> bool
+) -> bool8
     requires index <= values.length
     terminates by values.length - index {
     transition index >= values.length {
@@ -871,9 +871,9 @@ machine u64_slice_linear_contains_loop(
 
 machine u64_slice_contains(
     values: @[u64],
-    is_sorted: bool,
+    is_sorted: bool8,
     target: u64
-) -> bool {
+) -> bool8 {
     transition is_sorted {
         true -> u64_slice_bsearch_loop(values, 0u64, values.length, target),
         false -> u64_slice_linear_contains_loop(values, 0u64, target)
@@ -883,7 +883,7 @@ machine u64_slice_contains(
 machine live_entries_is_sorted_loop(
     entries: @[LiveBlockEntrySite],
     index: u64
-) -> bool
+) -> bool8
     requires index >= 1u64
     requires index <= entries.length
     terminates by entries.length - index {
@@ -900,7 +900,7 @@ machine live_entries_is_sorted_loop(
 
 machine live_entries_is_sorted(
     entries: @[LiveBlockEntrySite]
-) -> bool {
+) -> bool8 {
     transition entries.length <= 1u64 {
         true -> true,
         false -> live_entries_is_sorted_loop(entries, 1u64)
@@ -941,10 +941,10 @@ machine live_entries_partition_point_loop(
 machine cfg_has_external_entry_to_block_loop(
     cfg_edges: @[BlockSuccessorEdge],
     cycle: @[u64],
-    cycle_sorted: bool,
+    cycle_sorted: bool8,
     target_block: u64,
     edge_index: u64
-) -> bool
+) -> bool8
     requires edge_index <= cfg_edges.length
     terminates by cfg_edges.length - edge_index {
     transition edge_index >= cfg_edges.length {
@@ -963,9 +963,9 @@ machine is_cycle_entry_block(
     machine_entry_block: u64,
     cfg_edges: @[BlockSuccessorEdge],
     cycle: @[u64],
-    cycle_sorted: bool,
+    cycle_sorted: bool8,
     block_id: u64
-) -> bool {
+) -> bool8 {
     transition block_id == machine_entry_block {
         true -> true,
         false -> cfg_has_external_entry_to_block_loop(cfg_edges, cycle, cycle_sorted, block_id, 0u64)
@@ -980,7 +980,7 @@ machine check_live_entries_sorted_loop(
     machine_entry_block: u64,
     cfg_edges: @[BlockSuccessorEdge],
     cycle: @[u64],
-    cycle_sorted: bool
+    cycle_sorted: bool8
 ) -> u8
     requires index <= live_entries.length
     terminates by live_entries.length - index {
@@ -991,7 +991,7 @@ machine check_live_entries_sorted_loop(
             transition row.site_id != site_id {
                 true -> CYCLE_CLAIM_LIFETIME_ITERATION,
                 false -> {
-                    let escapes: bool = !u64_slice_contains(cycle, cycle_sorted, row.block_id) || row.block_id == origin_block || is_cycle_entry_block(
+                    let escapes: bool8 = !u64_slice_contains(cycle, cycle_sorted, row.block_id) || row.block_id == origin_block || is_cycle_entry_block(
                         machine_entry_block,
                         cfg_edges,
                         cycle,
@@ -1026,7 +1026,7 @@ machine check_live_entries_unsorted_loop(
     machine_entry_block: u64,
     cfg_edges: @[BlockSuccessorEdge],
     cycle: @[u64],
-    cycle_sorted: bool
+    cycle_sorted: bool8
 ) -> u8
     requires index <= live_entries.length
     terminates by live_entries.length - index {
@@ -1038,7 +1038,7 @@ machine check_live_entries_unsorted_loop(
                 false ->
                     check_live_entries_unsorted_loop(live_entries, index + 1u64, site_id, origin_block, machine_entry_block, cfg_edges, cycle, cycle_sorted),
                 true -> {
-                    let escapes: bool = !u64_slice_contains(cycle, cycle_sorted, row.block_id) || row.block_id == origin_block || is_cycle_entry_block(
+                    let escapes: bool8 = !u64_slice_contains(cycle, cycle_sorted, row.block_id) || row.block_id == origin_block || is_cycle_entry_block(
                         machine_entry_block,
                         cfg_edges,
                         cycle,
@@ -1079,11 +1079,11 @@ public machine classify_cycle_claim_lifetime(
     origin_block: u64,
     cycle: @[u64]
 ) -> u8 {
-    let sites_sorted: bool = u64_slice_is_sorted(established_sites);
+    let sites_sorted: bool8 = u64_slice_is_sorted(established_sites);
     transition !u64_slice_contains(established_sites, sites_sorted, site_id) {
         true -> CYCLE_CLAIM_LIFETIME_ACTIVATION,
         false -> {
-            let cycle_sorted: bool = u64_slice_is_sorted(cycle);
+            let cycle_sorted: bool8 = u64_slice_is_sorted(cycle);
             transition live_entries_is_sorted(live_at_block_entries) {
                 true -> {
                     let start: u64 = live_entries_partition_point_loop(

@@ -2,10 +2,10 @@ use evidence_and_imports.omg as ei;
 use member_and_public_namespaces.omg as mpn;
 
 public machine namespace_validation_should_register_file_import(
-    has_non_product_qualifier: bool,
-    has_code_qualifier: bool,
-    is_build_dependency_scope: bool
-) -> bool {
+    has_non_product_qualifier: bool8,
+    has_code_qualifier: bool8,
+    is_build_dependency_scope: bool8
+) -> bool8 {
     |ei|::should_register_file_import(has_non_product_qualifier, has_code_qualifier, is_build_dependency_scope)
 }
 

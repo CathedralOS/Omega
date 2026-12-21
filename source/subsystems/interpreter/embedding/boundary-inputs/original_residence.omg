@@ -20,17 +20,17 @@ public const RESIDENCE_ACCESS_MUTABLE_BORROW: u32 = 2u32;
 public const RESIDENCE_ACCESS_WRITE_ONLY_BORROW: u32 = 3u32;
 
 public data ByteViewArrayWindowSpec [copy] {
-    is_whole_u8_array: bool;
+    is_whole_u8_array: bool8;
     window_offset: u64;
     window_length: u64;
     stored_array_length: u64;
     entry_bytes_length: u64;
     access: u32;
-    owner_qualifications_covered: bool;
+    owner_qualifications_covered: bool8;
 }
 
 public data RawByteViewSpec [copy] {
-    has_allocation_identity: bool;
+    has_allocation_identity: bool8;
     access: u32;
     offset: u64;
     byte_length: u64;
@@ -38,10 +38,10 @@ public data RawByteViewSpec [copy] {
 }
 
 public data RawResidentCellObservation [copy] {
-    path_is_single_fixed_index: bool;
-    already_registered: bool;
-    owner_shares_backing: bool;
-    backing_pointer_matches: bool;
+    path_is_single_fixed_index: bool8;
+    already_registered: bool8;
+    owner_shares_backing: bool8;
+    backing_pointer_matches: bool8;
 }
 
 public data OriginalStorageRootEntry [copy] {
@@ -54,7 +54,7 @@ public data OriginalStorageRootEntry [copy] {
 }
 
 public data RootSelectionResult [copy] {
-    found: bool;
+    found: bool8;
     selected_entry_index: u64;
     selected_path_length: u64;
 }
@@ -136,7 +136,7 @@ public machine validate_raw_byte_view_resident_response(
     backings_count: u64,
     endpoints_count: u64,
     access: u32,
-    owner_found: bool,
+    owner_found: bool8,
     cells: @[RawResidentCellObservation]
 ) -> u32 {
     match backings_count != values_count || endpoints_count != 0u64 || access != RESIDENCE_ACCESS_SHARED_BORROW || !owner_found || values_count > cells.length {
@@ -151,7 +151,7 @@ machine segments_match_prefix(
     target_start_index: u64,
     compared_count: u64,
     prefix_length: u64
-) -> bool
+) -> bool8
     requires compared_count <= prefix_length
     terminates by prefix_length - compared_count {
     match compared_count == prefix_length {
@@ -183,7 +183,7 @@ machine scan_enclosing_original_roots(
     source_opaque_identity: u64,
     source_path_start_index: u64,
     source_path_length: u64,
-    best_found: bool,
+    best_found: bool8,
     best_entry_index: u64,
     best_path_length: u64
 ) -> RootSelectionResult
@@ -197,10 +197,10 @@ machine scan_enclosing_original_roots(
             },
         false -> {
             let entry: OriginalStorageRootEntry = roots[entry_index];
-            let entry_in_bounds: bool = entry.path_start_index <= segments.length && entry.path_length <= segments.length - entry.path_start_index;
-            let matches_source: bool = entry_in_bounds && entry.opaque_identity == source_opaque_identity && entry.path_length <= source_path_length
+            let entry_in_bounds: bool8 = entry.path_start_index <= segments.length && entry.path_length <= segments.length - entry.path_start_index;
+            let matches_source: bool8 = entry_in_bounds && entry.opaque_identity == source_opaque_identity && entry.path_length <= source_path_length
                 && segments_match_prefix(segments, entry.path_start_index, source_path_start_index, 0u64, entry.path_length);
-            let improves_best: bool = matches_source && (!best_found || entry.path_length < best_path_length);
+            let improves_best: bool8 = matches_source && (!best_found || entry.path_length < best_path_length);
             match improves_best {
                 true ->
                     scan_enclosing_original_roots(
@@ -241,7 +241,7 @@ public machine select_shortest_enclosing_original_root(
     source_path_start_index: u64,
     source_path_length: u64
 ) -> RootSelectionResult {
-    let source_in_bounds: bool = source_path_start_index <= segments.length && source_path_length <= segments.length - source_path_start_index;
+    let source_in_bounds: bool8 = source_path_start_index <= segments.length && source_path_length <= segments.length - source_path_start_index;
     match root_count <= roots.length && source_in_bounds {
         false -> RootSelectionResult {
                 found: false,
@@ -265,14 +265,14 @@ public machine select_shortest_enclosing_original_root(
 }
 
 public machine validate_original_root_consistency(
-    has_previous_root: bool,
+    has_previous_root: bool8,
     previous_namespace_id: u64,
     previous_allocation_id: u64,
     previous_structural_type_id: u64,
     next_namespace_id: u64,
     next_allocation_id: u64,
     next_structural_type_id: u64,
-    is_component_borrowed_address: bool
+    is_component_borrowed_address: bool8
 ) -> u32 {
     match is_component_borrowed_address {
         true -> RESIDENCE_ERR_COMPONENT_LOAN_DENIED,
@@ -285,10 +285,10 @@ public machine validate_original_root_consistency(
 }
 
 public machine validate_original_scalar_encoding(
-    has_encoding: bool,
+    has_encoding: bool8,
     encoding_view_type_id: u32,
     encoding_source_type_id: u32,
-    is_array_backed: bool,
+    is_array_backed: bool8,
     cell_scalar_type_id: u32
 ) -> u32 {
     match !has_encoding {
@@ -310,7 +310,7 @@ machine active_types_contain(
     active_index: u64,
     active_count: u64,
     candidate_type_id: u64
-) -> bool
+) -> bool8
     requires active_index <= active_count
     terminates by active_count - active_index {
     match active_index == active_count || active_index >= active_type_ids.length {
@@ -329,7 +329,7 @@ public machine validate_capture_graph_reference_edge(
     child_referent_type_id: u64,
     parent_access: u32,
     declared_child_access: u32,
-    resolved_child_type_matches: bool
+    resolved_child_type_matches: bool8
 ) -> ReferenceGraphEdgeOutcome {
     match active_count > active_type_ids.length {
         true -> ReferenceGraphEdgeOutcome {
@@ -372,21 +372,21 @@ public machine validate_capture_graph_reference_edge(
 
 public data ZeroedByteCellCaptureOutcome [copy] {
     status: u32;
-    from_zeroed_array: bool;
+    from_zeroed_array: bool8;
     captured_byte: u8;
 }
 
 // Mirrors `original_residence.rs` capturing a scalar byte cell from either
 // materialized `structural_byte_storage` or an unmaterialized `zero_byte_array`.
 public machine validate_runtime_byte_cell_capture(
-    has_materialized_storage: bool,
+    has_materialized_storage: bool8,
     materialized_length: u64,
     materialized_byte: u8,
-    has_zeroed_byte_array: bool,
+    has_zeroed_byte_array: bool8,
     zeroed_length: u64,
     cell_index: u64,
-    selected_type_matches: bool,
-    encoding_matches_u8: bool
+    selected_type_matches: bool8,
+    encoding_matches_u8: bool8
 ) -> ZeroedByteCellCaptureOutcome {
     match !selected_type_matches || !encoding_matches_u8 {
         true -> ZeroedByteCellCaptureOutcome {
@@ -452,34 +452,34 @@ public data OriginalRequestRootResult [copy] {
 
 public data OriginalScalarCaptureSpec [copy] {
     capture_kind: u32;
-    has_encoding: bool;
+    has_encoding: bool8;
     encoding_view_type_id: u32;
     encoding_source_type_id: u32;
     cell_scalar_type_id: u32;
-    has_payload_or_array: bool;
-    projection_or_type_matches: bool;
-    frame_identity_matches_original: bool;
-    original_path_empty: bool;
-    endpoint_is_scalar_or_field: bool;
-    is_case_payload_field: bool;
-    has_active_case: bool;
-    active_case_type_matches_selected: bool;
-    has_cell: bool;
+    has_payload_or_array: bool8;
+    projection_or_type_matches: bool8;
+    frame_identity_matches_original: bool8;
+    original_path_empty: bool8;
+    endpoint_is_scalar_or_field: bool8;
+    is_case_payload_field: bool8;
+    has_active_case: bool8;
+    active_case_type_matches_selected: bool8;
+    has_cell: bool8;
 }
 
 public data OriginalResponseValidationResult [copy] {
     status: u32;
-    is_raw_byte_extent: bool;
-    attach_top_level_loan: bool;
+    is_raw_byte_extent: bool8;
+    attach_top_level_loan: bool8;
 }
 
 // Mirrors `TerminalExecution::original_byte_array_owner`.
 public machine validate_original_byte_array_owner(
     array_home_kind: u32,
-    has_staged_identity: bool,
-    has_frame_array_payload: bool,
-    has_runtime_byte_payload: bool,
-    runtime_enclosing_owner_ok: bool
+    has_staged_identity: bool8,
+    has_frame_array_payload: bool8,
+    has_runtime_byte_payload: bool8,
+    runtime_enclosing_owner_ok: bool8
 ) -> u32 {
     transition {
         array_home_kind == ARRAY_HOME_COMPONENT -> RESIDENCE_ERR_COMPONENT_LOAN_DENIED,
@@ -504,12 +504,12 @@ public machine validate_original_byte_array_owner(
 // Mirrors `TerminalExecution::original_storage_owner` fallback precedence and
 // non-empty projected path guard.
 public machine resolve_original_storage_owner(
-    has_enclosing_root: bool,
-    has_owned_allocation: bool,
-    owned_allocation_path_empty: bool,
-    has_live_reference_owner: bool,
-    live_reference_actual_type_matches: bool,
-    live_reference_path_empty: bool
+    has_enclosing_root: bool8,
+    has_owned_allocation: bool8,
+    owned_allocation_path_empty: bool8,
+    has_live_reference_owner: bool8,
+    live_reference_actual_type_matches: bool8,
+    live_reference_path_empty: bool8
 ) -> OriginalOwnerResolution {
     transition {
         has_enclosing_root -> OriginalOwnerResolution { status: RESIDENCE_OK, source_kind: OWNER_SOURCE_ROOT },
@@ -552,11 +552,11 @@ public machine resolve_original_storage_owner(
 // Mirrors `TerminalExecution::original_storage_request` root selection and
 // component-borrowed-address / exposure-namespace guards.
 public machine resolve_original_storage_request_root(
-    is_component_borrowed_address: bool,
-    has_existing_root: bool,
+    is_component_borrowed_address: bool8,
+    has_existing_root: bool8,
     existing_namespace_id: u64,
     existing_allocation_id: u64,
-    has_exposure_namespace: bool,
+    has_exposure_namespace: bool8,
     exposure_namespace_id: u64,
     original_opaque_identity: u64
 ) -> OriginalRequestRootResult {
@@ -626,14 +626,14 @@ public machine validate_original_scalar_capture(
 // Mirrors `BoundaryStorageInputs::prepare_original_storage` per-request response shape checks
 // and top-level loan attachment rule (`request.argument_path.is_empty()`).
 public machine validate_original_storage_response_entry(
-    requests_count_matches: bool,
+    requests_count_matches: bool8,
     values_count: u64,
     backings_count: u64,
     endpoints_count: u64,
-    has_byte_extent: bool,
+    has_byte_extent: bool8,
     access: u32,
-    argument_path_empty: bool,
-    matching_buffer_found: bool
+    argument_path_empty: bool8,
+    matching_buffer_found: bool8
 ) -> OriginalResponseValidationResult {
     transition {
         !requests_count_matches || backings_count != values_count || access > RESIDENCE_ACCESS_WRITE_ONLY_BORROW ->
@@ -672,9 +672,9 @@ public machine validate_original_storage_response_entry(
 // actual-storage-projection type verification.
 public machine validate_capture_graph_node(
     access: u32,
-    owner_qualifications_covered: bool,
-    has_opaque_leaf: bool,
-    projection_type_matches_backing: bool
+    owner_qualifications_covered: bool8,
+    has_opaque_leaf: bool8,
+    projection_type_matches_backing: bool8
 ) -> u32 {
     transition {
         access > RESIDENCE_ACCESS_WRITE_ONLY_BORROW -> RESIDENCE_ERR_MALFORMED,
@@ -685,12 +685,12 @@ public machine validate_capture_graph_node(
 }
 
 public data PrepareOriginalResponseEntry [copy] {
-    is_raw_byte_view: bool;
+    is_raw_byte_view: bool8;
     values_count: u64;
     backings_count: u64;
     endpoints_count: u64;
     access: u32;
-    owner_found: bool;
+    owner_found: bool8;
 }
 
 public data RawByteCellKeyEntry [copy] {
@@ -701,7 +701,7 @@ public data RawByteCellKeyEntry [copy] {
 }
 
 public data StagedOriginalRootEntry [copy] {
-    has_owner: bool;
+    has_owner: bool8;
     owner_identity: u64;
     owner_path_hash: u64;
     namespace_id: u64;
@@ -710,7 +710,7 @@ public data StagedOriginalRootEntry [copy] {
 }
 
 public data LoanAttachmentRequest [copy] {
-    argument_path_is_empty: bool;
+    argument_path_is_empty: bool8;
     argument_index: u64;
 }
 
@@ -931,7 +931,7 @@ public machine validate_original_loan_buffer_attachments(
         index: u64,
         attached_count: u64,
         capacity: u64
-    ) -> bool
+    ) -> bool8
         requires index <= requests.length && attached_count <= capacity
         terminates by requests.length - index {
         transition index < requests.length {

@@ -31,28 +31,28 @@ public const REQ_UNSERVED_ARITY: u8 = 3u8;
 public data CallbackBinderSpec [copy] {
     static_param_count: u32;
     runtime_param_count: u32;
-    has_invokes: bool;
-    reaches_closed: bool;
-    has_non_crash_contracts: bool;
-    declares_no_crash_route: bool;
-    has_explicit_crash_routes: bool;
-    has_conformance_bounds: bool;
-    has_native_callback_params: bool;
-    all_static_params_standard: bool;
-    suspends: bool;
-    blocks: bool;
+    has_invokes: bool8;
+    reaches_closed: bool8;
+    has_non_crash_contracts: bool8;
+    declares_no_crash_route: bool8;
+    has_explicit_crash_routes: bool8;
+    has_conformance_bounds: bool8;
+    has_native_callback_params: bool8;
+    all_static_params_standard: bool8;
+    suspends: bool8;
+    blocks: bool8;
     termination_guarantee: u8;
 }
 
 public data CallbackMachineSpec [copy] {
     static_param_count: u32;
     runtime_param_count: u32;
-    has_entry: bool;
-    has_conformance_bounds: bool;
-    has_unproved_requires: bool;
-    has_authored_crashes: bool;
-    suspends: bool;
-    blocks: bool;
+    has_entry: bool8;
+    has_conformance_bounds: bool8;
+    has_unproved_requires: bool8;
+    has_authored_crashes: bool8;
+    suspends: bool8;
+    blocks: bool8;
     published_termination: u8;
 }
 
@@ -304,7 +304,7 @@ public machine check_callable_param_binding(
         kinds: @[u8],
         i: u64,
         max_kind: u8
-    ) -> bool
+    ) -> bool8
         requires i <= kinds.length
         terminates by kinds.length - i {
         transition i < kinds.length {
@@ -351,7 +351,7 @@ public machine check_requirement_value_binding(
     machine all_const_or_value(
         kinds: @[u8],
         i: u64
-    ) -> bool
+    ) -> bool8
         requires i <= kinds.length
         terminates by kinds.length - i {
         transition i < kinds.length {

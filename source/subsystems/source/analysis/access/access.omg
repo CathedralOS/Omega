@@ -41,42 +41,42 @@ public data CycleAccessOp [copy] {
     operation_id: u64;
     block_id: u64;
     op_kind: u8;
-    uses_storage: bool;
-    source_is_borrowed_descriptor: bool;
-    has_collection_element: bool;
+    uses_storage: bool8;
+    source_is_borrowed_descriptor: bool8;
+    has_collection_element: bool8;
     collection_element_type_id: u64;
-    collection_is_record: bool;
-    has_explicit_index: bool;
+    collection_is_record: bool8;
+    has_explicit_index: bool8;
     explicit_index_value_id: u64;
-    has_explicit_field_id: bool;
+    has_explicit_field_id: bool8;
     explicit_field_id: u64;
     source_path_start: u64;
     source_path_count: u64;
     access_path_start: u64;
     access_path_count: u64;
     resolved_field_id: u64;
-    has_location: bool;
+    has_location: bool8;
     location: |model|::Location;
 }
 
 public data CycleAccessBlock [copy] {
     block_id: u64;
     terminator_kind: u8;
-    has_nonempty_storage_transfer_path: bool;
+    has_nonempty_storage_transfer_path: bool8;
     ops_start: u64;
     ops_count: u64;
-    has_location: bool;
+    has_location: bool8;
     location: |model|::Location;
 }
 
 public data DirectAccess [copy] {
     element_type_id: u64;
     field_id: u64;
-    has_index: bool;
+    has_index: bool8;
     index_value_id: u64;
     operation_id: u64;
     block_id: u64;
-    has_location: bool;
+    has_location: bool8;
     location: |model|::Location;
 }
 
@@ -90,8 +90,8 @@ public data SparseCollectOutcome [copy] {
 // storage beyond their explicit operands.
 public machine operation_is_independent(
     op_kind: u8,
-    uses_storage: bool
-) -> bool {
+    uses_storage: bool8
+) -> bool8 {
     match op_kind == ACCESS_OP_BORROW_AT || op_kind == ACCESS_OP_BOUNDARY_CALL || op_kind == ACCESS_OP_CALL_MACHINE {
         true -> false,
         _ -> !uses_storage
@@ -102,7 +102,7 @@ machine path_has_index_segment(
     segments: @[PathSegment],
     cursor: u64,
     end_index: u64
-) -> bool
+) -> bool8
     requires end_index <= segments.length
     requires cursor <= end_index
     terminates by end_index - cursor {
@@ -119,7 +119,7 @@ machine path_has_index_segment(
 }
 
 data IndexPosOutcome [copy] {
-    found: bool;
+    found: bool8;
     position: u64;
 }
 
@@ -147,7 +147,7 @@ machine tail_only_field_or_fixed_index(
     segments: @[PathSegment],
     cursor: u64,
     end_index: u64
-) -> bool
+) -> bool8
     requires end_index <= segments.length
     requires cursor <= end_index
     terminates by end_index - cursor {
@@ -164,13 +164,13 @@ machine tail_only_field_or_fixed_index(
 }
 
 public data DirectBlockOpsOutcome [copy] {
-    ok: bool;
+    ok: bool8;
     access_count: u64;
 }
 
 data SingleOpOutcome [copy] {
-    ok: bool;
-    added: bool;
+    ok: bool8;
+    added: bool8;
     access: DirectAccess;
 }
 
@@ -212,7 +212,7 @@ machine suffix_starts_with_field_and_fixed_tail(
     segments: @[PathSegment],
     start: u64,
     end_index: u64
-) -> bool
+) -> bool8
     requires end_index <= segments.length
     requires start <= end_index {
     transition start == end_index {
@@ -226,7 +226,7 @@ machine suffix_starts_with_field_and_fixed_tail(
 machine process_view_access_op(
     op: CycleAccessOp,
     segments: @[PathSegment],
-    block_has_location: bool,
+    block_has_location: bool8,
     block_location: |model|::Location
 ) -> SingleOpOutcome {
     transition !op.has_collection_element {
@@ -244,7 +244,7 @@ machine process_view_access_op(
                                     transition op.resolved_field_id == 0u64 {
                                         true -> fail_op_outcome(),
                                         false -> {
-                                            let site_has_loc: bool = op.has_location || block_has_location;
+                                            let site_has_loc: bool8 = op.has_location || block_has_location;
                                             let site_loc: |model|::Location = match op.has_location {
                                                 true -> op.location,
                                                 _ -> block_location
@@ -289,7 +289,7 @@ machine process_view_access_op(
 machine process_scalar_access_op(
     op: CycleAccessOp,
     segments: @[PathSegment],
-    block_has_location: bool,
+    block_has_location: bool8,
     block_location: |model|::Location
 ) -> SingleOpOutcome {
     transition op.access_path_start <= segments.length {
@@ -317,8 +317,8 @@ machine process_scalar_access_op(
                                                         false -> {
                                                             let suffix_start: u64 = index_pos.position +% 1u64;
                                                             let idx_seg: PathSegment = segment_at_in_range(segments, index_pos.position, path_end);
-                                                            let has_runtime_idx: bool = idx_seg.kind == SEGMENT_RUNTIME_INDEX;
-                                                            let site_has_loc: bool = op.has_location || block_has_location;
+                                                            let has_runtime_idx: bool8 = idx_seg.kind == SEGMENT_RUNTIME_INDEX;
+                                                            let site_has_loc: bool8 = op.has_location || block_has_location;
                                                             let site_loc: |model|::Location = match op.has_location {
                                                                 true -> op.location,
                                                                 _ -> block_location
@@ -366,14 +366,14 @@ machine process_scalar_access_op(
 machine process_single_access_op(
     op: CycleAccessOp,
     segments: @[PathSegment],
-    block_has_location: bool,
+    block_has_location: bool8,
     block_location: |model|::Location
 ) -> SingleOpOutcome {
     let kind: u8 = op.op_kind;
     transition kind == ACCESS_OP_STRUCTURAL_LEAF_COPY && op.source_path_count == 0u64 && op.source_is_borrowed_descriptor {
         true -> skip_op_outcome(),
         false -> {
-            let is_len_op: bool = kind == ACCESS_OP_ELEMENT_VIEW_LENGTH || kind == ACCESS_OP_FIXED_ARRAY_LENGTH;
+            let is_len_op: bool8 = kind == ACCESS_OP_ELEMENT_VIEW_LENGTH || kind == ACCESS_OP_FIXED_ARRAY_LENGTH;
             transition is_len_op {
                 true -> {
                     transition op.source_path_start <= segments.length {
@@ -392,8 +392,8 @@ machine process_single_access_op(
                     }
                 },
                 false -> {
-                    let is_view_access: bool = kind == ACCESS_OP_ELEMENT_VIEW_READ || kind == ACCESS_OP_ELEMENT_VIEW_WRITE;
-                    let is_scalar_path_access: bool = kind == ACCESS_OP_PRIMITIVE_SCALAR_READ || kind == ACCESS_OP_WRITE_ONLY_PRIMITIVE_STORE
+                    let is_view_access: bool8 = kind == ACCESS_OP_ELEMENT_VIEW_READ || kind == ACCESS_OP_ELEMENT_VIEW_WRITE;
+                    let is_scalar_path_access: bool8 = kind == ACCESS_OP_PRIMITIVE_SCALAR_READ || kind == ACCESS_OP_WRITE_ONLY_PRIMITIVE_STORE
                         || kind == ACCESS_OP_STRUCTURAL_SCALAR_FIELD_STORE;
                     transition is_view_access {
                         true -> process_view_access_op(op, segments, block_has_location, block_location),
@@ -420,7 +420,7 @@ machine scan_block_direct_accesses(
     cursor: u64,
     end_index: u64,
     segments: @[PathSegment],
-    block_has_location: bool,
+    block_has_location: bool8,
     block_location: |model|::Location,
     accesses_out: @mutable [DirectAccess],
     access_count: u64
@@ -483,7 +483,7 @@ public machine collect_direct_accesses(
         true -> DirectBlockOpsOutcome { ok: true, access_count: access_count },
         false -> {
             let block: CycleAccessBlock = blocks[cursor];
-            let valid_term: bool = (block.terminator_kind == ACCESS_TERM_JUMP || block.terminator_kind == ACCESS_TERM_CONDITIONAL) && !block.has_nonempty_storage_transfer_path;
+            let valid_term: bool8 = (block.terminator_kind == ACCESS_TERM_JUMP || block.terminator_kind == ACCESS_TERM_CONDITIONAL) && !block.has_nonempty_storage_transfer_path;
             transition !valid_term {
                 true -> DirectBlockOpsOutcome { ok: false, access_count: access_count },
                 false -> {
@@ -522,7 +522,7 @@ machine accesses_non_decreasing_loop(
     accesses: @[DirectAccess],
     count: u64,
     index: u64
-) -> bool
+) -> bool8
     requires count <= accesses.length
     requires index <= count
     terminates by count - index {
@@ -651,7 +651,7 @@ machine find_group_end(
 }
 
 data SteppingSiteOutcome [copy] {
-    found: bool;
+    found: bool8;
     site_index: u64;
     peak_scratch_bytes: u64;
 }
@@ -719,7 +719,7 @@ machine group_touches_field(
     cursor: u64,
     group_end: u64,
     field_id: u64
-) -> bool
+) -> bool8
     requires group_end <= accesses.length
     requires cursor <= group_end
     terminates by group_end - cursor {
@@ -735,9 +735,9 @@ machine group_touches_field(
 }
 
 data SummarizeFieldsOutcome [copy] {
-    ok: bool;
+    ok: bool8;
     accessed_bytes: u32;
-    skipped: bool;
+    skipped: bool8;
     written_names: u32;
 }
 
@@ -754,7 +754,7 @@ machine summarize_record_fields(
     placements: @[|ordering|::Placement],
     element_type_id: u64,
     accessed_bytes: u32,
-    skipped: bool,
+    skipped: bool8,
     sparse_fields_out: @mutable [|model|::TextSlice],
     sparse_fields_used: u32,
     written_names: u32
@@ -969,7 +969,7 @@ machine process_single_access_group(
                                         sparse_fields_used,
                                         0u32
                                     );
-                                    let passes_threshold: bool = summarized.ok && summarized.skipped && summarized.accessed_bytes > 0u32 && summarized.accessed_bytes < elem_size.size
+                                    let passes_threshold: bool8 = summarized.ok && summarized.skipped && summarized.accessed_bytes > 0u32 && summarized.accessed_bytes < elem_size.size
                                         && ((summarized.accessed_bytes as u64) *% 100u64) <= ((elem_size.size as u64) *% (config.max_access_percent as u64));
                                     let finding_slot: u64 = finding_count as u64;
                                     transition !passes_threshold || finding_slot >= findings_out.length || finding_count == 4294967295u32 {

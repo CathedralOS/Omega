@@ -25,7 +25,7 @@ public data GenericApplicationOrigin [copy] {
     kind: u8;
     instance: u32;
     application: u32;
-    active: bool;
+    active: bool8;
 }
 
 public data TypeAliasApplicationOrigin [copy] {
@@ -33,19 +33,19 @@ public data TypeAliasApplicationOrigin [copy] {
     application: u32;
     decl_start: u32;
     decl_end: u32;
-    active: bool;
+    active: bool8;
 }
 
 public data SuppliedOperandOwner [copy] {
     operand: u32;
     declaration: u32;
-    active: bool;
+    active: bool8;
 }
 
 public data PendingConstArgument [copy] {
     position: u32;
     original: u32;
-    active: bool;
+    active: bool8;
 }
 
 public data RetainedConstNorm [copy] {
@@ -55,7 +55,7 @@ public data RetainedConstNorm [copy] {
     ref_start: u32;
     ref_end: u32;
     encoding_hash: u64;
-    active: bool;
+    active: bool8;
 }
 
 public data OperandOwnerLookup [copy] {
@@ -64,7 +64,7 @@ public data OperandOwnerLookup [copy] {
 }
 
 public data ConstNormLookup [copy] {
-    found: bool;
+    found: bool8;
     authored_expr: u32;
     materialized_expr: u32;
     ref_start: u32;
@@ -205,7 +205,7 @@ machine alias_header_lower_bound(
 public machine tp_is_alias_header_ref(
     tp: @TypePreparation,
     reference: u32
-) -> bool {
+) -> bool8 {
     let n: u64 = match tp.alias_header_count <= TP_CAP {
         true -> tp.alias_header_count,
         _ -> TP_CAP
@@ -367,7 +367,7 @@ public machine tp_retain_type_alias_app(
         decl_start: u32,
         decl_end: u32,
         row_index: u64
-    ) -> bool
+    ) -> bool8
         requires len <= rows.length && row_index <= len
         terminates by len - row_index {
         transition row_index < len {
@@ -422,7 +422,7 @@ public machine tp_count_type_alias_apps(
 public machine tp_is_generic_node_visible(
     tp: @TypePreparation,
     handle: u32
-) -> bool {
+) -> bool8 {
     match handle == TP_INVALID_HANDLE || tp_is_alias_header_ref(tp, handle) {
         true -> false,
         _ -> {
@@ -448,7 +448,7 @@ public machine tp_is_generic_node_visible(
         len: u64,
         target: u32,
         row_index: u64
-    ) -> bool
+    ) -> bool8
         requires len <= rows.length && row_index <= len
         terminates by len - row_index {
         transition row_index < len {
@@ -468,7 +468,7 @@ public machine tp_is_generic_node_visible(
         len: u64,
         target: u32,
         row_index: u64
-    ) -> bool
+    ) -> bool8
         requires len <= rows.length && row_index <= len
         terminates by len - row_index {
         transition row_index < len {
@@ -681,7 +681,7 @@ public machine tp_has_pending_const_arg(
     tp: @TypePreparation,
     position: u32,
     original: u32
-) -> bool {
+) -> bool8 {
     let n: u64 = match tp.pending_const_arg_count <= TP_CAP {
         true -> tp.pending_const_arg_count,
         _ -> TP_CAP
@@ -694,7 +694,7 @@ public machine tp_has_pending_const_arg(
         position: u32,
         original: u32,
         row_index: u64
-    ) -> bool
+    ) -> bool8
         requires len <= rows.length && row_index <= len
         terminates by len - row_index {
         transition row_index < len {

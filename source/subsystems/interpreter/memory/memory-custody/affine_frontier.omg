@@ -25,7 +25,7 @@ public data FrontierEntry [copy] {
 
 public data ClaimEntry [copy] {
     claim_id: u64;
-    has_place: bool;
+    has_place: bool8;
     place: u64;
     path: PathKey;
     multiplicity: u8;
@@ -37,12 +37,12 @@ public data FrontierTable [copy] {
 }
 
 public data ProjectedClaimsResult [copy] {
-    ok: bool;
+    ok: bool8;
     matched_count: u64;
 }
 
 public data RemoveRootResult [copy] {
-    removed: bool;
+    removed: bool8;
     table: FrontierTable;
 }
 
@@ -70,7 +70,7 @@ public machine empty_claim_entry(
 public machine path_eq(
     a: PathKey,
     b: PathKey
-) -> bool {
+) -> bool8 {
     transition (a.len > 2u64 || b.len > 2u64 || a.len != b.len) {
         true -> false,
         false -> {
@@ -94,7 +94,7 @@ public machine path_eq(
 public machine path_starts_with(
     full: PathKey,
     prefix: PathKey
-) -> bool {
+) -> bool8 {
     transition (full.len > 2u64 || prefix.len > 2u64 || full.len < prefix.len) {
         true -> false,
         false -> {
@@ -118,7 +118,7 @@ public machine path_starts_with(
 public machine path_may_overlap(
     a: PathKey,
     b: PathKey
-) -> bool {
+) -> bool8 {
     path_starts_with(a, b) || path_starts_with(b, a)
 }
 
@@ -177,7 +177,7 @@ machine shift_left_loop(
 }
 
 machine pick_entry(
-    cond: bool,
+    cond: bool8,
     a: FrontierEntry,
     b: FrontierEntry
 ) -> FrontierEntry {
@@ -381,19 +381,19 @@ public data PlaceRange [copy] {
 }
 
 public data FrontierInsertResult [copy] {
-    ok: bool;
-    inserted: bool;
+    ok: bool8;
+    inserted: bool8;
     table: FrontierTable;
 }
 
 public data FrontierRemoveResult [copy] {
-    removed: bool;
+    removed: bool8;
     table: FrontierTable;
 }
 
 public data FrontierOpOutcome [copy] {
     status: u8;
-    consumed: bool;
+    consumed: bool8;
     table: FrontierTable;
 }
 
@@ -402,14 +402,14 @@ public data AffineParamSpec [copy] {
     structural_type: u64;
     multiplicity: u8;
     access: u8;
-    is_view_descriptor: bool;
-    has_source_type: bool;
+    is_view_descriptor: bool8;
+    has_source_type: bool8;
     source_type: u64;
 }
 
 public data CleanupFieldTypeResult [copy] {
     status: u8;
-    has_type: bool;
+    has_type: bool8;
     structural_type: u64;
 }
 
@@ -418,7 +418,7 @@ public data FrontierTypeDecl [copy] {
     multiplicity: u8;
     shape_kind: u8;
     // For SHAPE_FIXED_ARRAY:
-    has_literal_length: bool;
+    has_literal_length: bool8;
     array_element_type: u64;
     array_length: u64;
     // For SHAPE_RECORD and SHAPE_SUM_OR_MIXED direct fields:
@@ -429,10 +429,10 @@ public data FrontierTypeDecl [copy] {
 public data FrontierFieldDecl [copy] {
     owner_case_id: u64; // 0 = direct field (Record or Mixed direct); >0 = case field
     segment_id: u64;
-    is_erased: bool;
+    is_erased: bool8;
     field_kind: u8;
     structural_type: u64;
-    has_inline_carrier_decl: bool;
+    has_inline_carrier_decl: bool8;
     inline_carrier_decl_id: u64;
 }
 
@@ -718,7 +718,7 @@ machine bsearch_sorted_place_loop(
     low: u64,
     span: u64,
     target: u64
-) -> bool
+) -> bool8
     requires low <= roots.length
     requires span <= roots.length - low
     terminates by span
@@ -752,7 +752,7 @@ public machine contains_sorted_place(
     roots: @[u64],
     count: u64,
     target: u64
-) -> bool
+) -> bool8
     requires count <= roots.length
     reaches none {
     match count == 0u64 {
@@ -811,7 +811,7 @@ machine bind_affine_frontier_loop(
         false -> FrontierOpOutcome { status: FRONTIER_OK, consumed: false, table: table },
         true -> {
             let p: AffineParamSpec = params[index];
-            let qualifies: bool = p.multiplicity == MULT_AFFINE && (p.access == ACCESS_OWNED || p.is_view_descriptor);
+            let qualifies: bool8 = p.multiplicity == MULT_AFFINE && (p.access == ACCESS_OWNED || p.is_view_descriptor);
             match !qualifies {
                 true -> bind_affine_frontier_loop(params, param_count, index + 1u64, table),
                 false ->
@@ -905,7 +905,7 @@ public machine cleanup_field_type(
 }
 
 data TypeDeclLookup [copy] {
-    found: bool;
+    found: bool8;
     index: u64;
 }
 
@@ -930,7 +930,7 @@ machine find_type_decl_loop(
 }
 
 data ActiveCaseLookup [copy] {
-    found: bool;
+    found: bool8;
     case_id: u64;
 }
 
@@ -959,7 +959,7 @@ machine find_active_case_loop(
 
 data SplitStepOutcome [copy] {
     status: u8;
-    has_selected: bool;
+    has_selected: bool8;
     selected: FrontierEntry;
     table: FrontierTable;
 }
@@ -972,7 +972,7 @@ machine split_record_or_sum_fields_loop(
     filter_case_id: u64, // 0 for Record (accepts owner_case_id == 0); >0 for Sum/Mixed (accepts owner_case_id == 0 || owner_case_id == filter_case_id)
     current: FrontierEntry,
     projected_path: PathKey,
-    has_selected: bool,
+    has_selected: bool8,
     selected: FrontierEntry,
     table: FrontierTable
 ) -> SplitStepOutcome
@@ -990,7 +990,7 @@ machine split_record_or_sum_fields_loop(
             },
         true -> {
             let field: FrontierFieldDecl = fields[index];
-            let case_matches: bool = field.owner_case_id == 0u64 || (filter_case_id != 0u64 && field.owner_case_id == filter_case_id);
+            let case_matches: bool8 = field.owner_case_id == 0u64 || (filter_case_id != 0u64 && field.owner_case_id == filter_case_id);
             match field.is_erased || !case_matches {
                 true ->
                     split_record_or_sum_fields_loop(
@@ -1101,7 +1101,7 @@ machine split_fixed_array_loop(
     selected_index: u64,
     current: FrontierEntry,
     index: u64,
-    has_selected: bool,
+    has_selected: bool8,
     selected: FrontierEntry,
     table: FrontierTable
 ) -> SplitStepOutcome
@@ -1315,7 +1315,7 @@ public machine split_affine_frontier_at_projection(
 }
 
 data ContainingEntryLookup [copy] {
-    found: bool;
+    found: bool8;
     entry: FrontierEntry;
 }
 
@@ -1359,7 +1359,7 @@ machine collect_unique_places_loop(
         false -> written,
         true -> {
             let p: u64 = table.entries[index].place;
-            let duplicate: bool = written > 0u64 && out_roots[written - 1u64] == p;
+            let duplicate: bool8 = written > 0u64 && out_roots[written - 1u64] == p;
             match duplicate || written >= out_roots.length {
                 true -> collect_unique_places_loop(table, count, index + 1u64, out_roots, written),
                 false -> {
@@ -1647,7 +1647,7 @@ machine any_claim_overlaps_path_loop(
     place: u64,
     target_path: PathKey,
     index: u64
-) -> bool
+) -> bool8
     requires claim_count <= claims.length
     requires index <= claim_count
     terminates by claim_count - index
@@ -1788,7 +1788,7 @@ machine frontier_tables_equal_loop(
     b: FrontierTable,
     count: u64,
     index: u64
-) -> bool
+) -> bool8
     requires count <= MAX_FRONTIER
     requires index <= count
     terminates by count - index
@@ -1887,13 +1887,13 @@ public machine validate_complete_affine_frontier(
 // --- Unbounded slice affine frontier operations ---
 
 public data FrontierSliceInsertResult [copy] {
-    ok: bool;
-    inserted: bool;
+    ok: bool8;
+    inserted: bool8;
     count: u64;
 }
 
 public data FrontierSliceRemoveResult [copy] {
-    removed: bool;
+    removed: bool8;
     count: u64;
 }
 
@@ -1904,13 +1904,13 @@ public data FrontierSliceRemoveRangeResult [copy] {
 
 public data FrontierSliceOpOutcome [copy] {
     status: u8;
-    consumed: bool;
+    consumed: bool8;
     count: u64;
 }
 
 data SplitSliceStepOutcome [copy] {
     status: u8;
-    has_selected: bool;
+    has_selected: bool8;
     selected: FrontierEntry;
     count: u64;
 }
@@ -2169,7 +2169,7 @@ machine split_record_or_sum_fields_slice_loop(
     filter_case_id: u64,
     current: FrontierEntry,
     projected_path: PathKey,
-    has_selected: bool,
+    has_selected: bool8,
     selected: FrontierEntry,
     entries: @mutable [FrontierEntry],
     entry_count: u64
@@ -2190,7 +2190,7 @@ machine split_record_or_sum_fields_slice_loop(
             },
         true -> {
             let field: FrontierFieldDecl = fields[field_index];
-            let case_matches: bool = field.owner_case_id == 0u64 || (filter_case_id != 0u64 && field.owner_case_id == filter_case_id);
+            let case_matches: bool8 = field.owner_case_id == 0u64 || (filter_case_id != 0u64 && field.owner_case_id == filter_case_id);
             match field.is_erased || !case_matches {
                 true ->
                     split_record_or_sum_fields_slice_loop(
@@ -2305,7 +2305,7 @@ machine split_fixed_array_slice_loop(
     selected_index: u64,
     current: FrontierEntry,
     element_index: u64,
-    has_selected: bool,
+    has_selected: bool8,
     selected: FrontierEntry,
     entries: @mutable [FrontierEntry],
     entry_count: u64
@@ -2530,10 +2530,10 @@ machine split_affine_frontier_slice_loop(
 machine entry_present_in_slice_excluding(
     entries: @[FrontierEntry],
     entry_count: u64,
-    has_removed: bool,
+    has_removed: bool8,
     removed_entry: FrontierEntry,
     candidate: FrontierEntry
-) -> bool
+) -> bool8
     requires entry_count <= entries.length
     reaches none {
     match has_removed && compare_frontier_entries(candidate, removed_entry) == CMP_EQ {
@@ -2553,7 +2553,7 @@ machine prior_split_field_emits_same_child_loop(
     current: FrontierEntry,
     projected_path: PathKey,
     target_child: FrontierEntry
-) -> bool
+) -> bool8
     requires scan_index <= stop_index && stop_index <= fields.length
     requires current.path.len < 2u64
     terminates by stop_index - scan_index
@@ -2562,7 +2562,7 @@ machine prior_split_field_emits_same_child_loop(
         false -> false,
         true -> {
             let prior_field: FrontierFieldDecl = fields[scan_index];
-            let case_matches: bool = prior_field.owner_case_id == 0u64 || (filter_case_id != 0u64 && prior_field.owner_case_id == filter_case_id);
+            let case_matches: bool8 = prior_field.owner_case_id == 0u64 || (filter_case_id != 0u64 && prior_field.owner_case_id == filter_case_id);
             match prior_field.is_erased || !case_matches {
                 true -> prior_split_field_emits_same_child_loop(fields, scan_index + 1u64, stop_index, filter_case_id, current, projected_path, target_child),
                 false -> {
@@ -2613,11 +2613,11 @@ machine validate_split_record_or_sum_fields_slice_loop(
     filter_case_id: u64,
     current: FrontierEntry,
     projected_path: PathKey,
-    has_selected: bool,
+    has_selected: bool8,
     selected: FrontierEntry,
     entries: @[FrontierEntry],
     entry_count: u64,
-    has_removed: bool,
+    has_removed: bool8,
     removed_entry: FrontierEntry,
     max_entries: u64,
     simulated_count: u64
@@ -2639,7 +2639,7 @@ machine validate_split_record_or_sum_fields_slice_loop(
             },
         true -> {
             let field: FrontierFieldDecl = fields[field_index];
-            let case_matches: bool = field.owner_case_id == 0u64 || (filter_case_id != 0u64 && field.owner_case_id == filter_case_id);
+            let case_matches: bool8 = field.owner_case_id == 0u64 || (filter_case_id != 0u64 && field.owner_case_id == filter_case_id);
             match field.is_erased || !case_matches {
                 true ->
                     validate_split_record_or_sum_fields_slice_loop(
@@ -2776,11 +2776,11 @@ machine validate_split_fixed_array_slice_loop(
     selected_index: u64,
     current: FrontierEntry,
     element_index: u64,
-    has_selected: bool,
+    has_selected: bool8,
     selected: FrontierEntry,
     entries: @[FrontierEntry],
     entry_count: u64,
-    has_removed: bool,
+    has_removed: bool8,
     removed_entry: FrontierEntry,
     max_entries: u64,
     simulated_count: u64
@@ -2872,7 +2872,7 @@ machine validate_split_affine_frontier_slice_loop(
     case_count: u64,
     entries: @[FrontierEntry],
     entry_count: u64,
-    has_removed: bool,
+    has_removed: bool8,
     removed_entry: FrontierEntry,
     max_entries: u64,
     simulated_count: u64,
@@ -3105,7 +3105,7 @@ machine find_containing_entry_slice_loop(
 }
 
 data CollectRootsResult [copy] {
-    ok: bool;
+    ok: bool8;
     count: u64;
 }
 
@@ -3126,7 +3126,7 @@ machine collect_unique_places_slice_loop(
         false -> CollectRootsResult { ok: true, count: written_count },
         true -> {
             let place_id: u64 = entries[entry_index].place;
-            let duplicate: bool = written_count > 0u64 && out_roots[written_count - 1u64] == place_id;
+            let duplicate: bool8 = written_count > 0u64 && out_roots[written_count - 1u64] == place_id;
             match duplicate {
                 true -> collect_unique_places_slice_loop(entries, entry_count, entry_index + 1u64, out_roots, written_count),
                 false ->
@@ -3660,7 +3660,7 @@ machine frontier_slices_equal_loop(
     right_entries: @[FrontierEntry],
     entry_count: u64,
     entry_index: u64
-) -> bool
+) -> bool8
     requires entry_count <= left_entries.length
     requires entry_count <= right_entries.length
     requires entry_index <= entry_count

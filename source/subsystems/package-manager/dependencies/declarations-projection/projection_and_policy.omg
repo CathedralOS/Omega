@@ -92,7 +92,7 @@ public data TextSpan [copy] {
 
 public data CtorParts [copy] {
     owner: TextSpan;
-    has_case: bool;
+    has_case: bool8;
     case_name: TextSpan;
 }
 
@@ -106,18 +106,18 @@ public data RootItem [copy] {
     stmt_len: u64;
     import_alias: TextSpan;
     kind: u8;
-    has_attached_data: bool;
-    bodyless: bool;
-    boundary: bool;
-    has_lifetime_params: bool;
-    has_type_params: bool;
-    has_entry: bool;
-    param_is_const: bool;
-    param_is_ref: bool;
-    param_has_lifetime: bool;
-    param_is_exclusive: bool;
-    param_is_readable: bool;
-    import_is_dependency_module: bool;
+    has_attached_data: bool8;
+    bodyless: bool8;
+    boundary: bool8;
+    has_lifetime_params: bool8;
+    has_type_params: bool8;
+    has_entry: bool8;
+    param_is_const: bool8;
+    param_is_ref: bool8;
+    param_has_lifetime: bool8;
+    param_is_exclusive: bool8;
+    param_is_readable: bool8;
+    import_is_dependency_module: bool8;
 }
 
 public data ExprNode [copy] {
@@ -133,14 +133,14 @@ public data ExprNode [copy] {
     arg_len: u64;
     borrow_target: u64;
     kind: u8;
-    has_application: bool;
-    str_valid_utf8: bool;
-    receiver_valid: bool;
-    target_is_static: bool;
-    has_machine_args: bool;
-    has_evidence_args: bool;
-    has_op_ack: bool;
-    borrow_is_exclusive: bool;
+    has_application: bool8;
+    str_valid_utf8: bool8;
+    receiver_valid: bool8;
+    target_is_static: bool8;
+    has_machine_args: bool8;
+    has_evidence_args: bool8;
+    has_op_ack: bool8;
+    borrow_is_exclusive: bool8;
 }
 
 public data StructFieldNode [copy] {
@@ -152,9 +152,9 @@ public data StmtNode [copy] {
     expr: u64;
     local_name: TextSpan;
     kind: u8;
-    expr_valid: bool;
-    discards_result: bool;
-    local_is_mutable: bool;
+    expr_valid: bool8;
+    discards_result: bool8;
+    local_is_mutable: bool8;
 }
 
 public data BuildEntryProjection [copy] {
@@ -170,14 +170,14 @@ public data DependencyRow [copy] {
     alias_expr: u64;
     source_expr: u64;
     calls: [u64; 3];
-    has_alias: bool;
+    has_alias: bool8;
     call_count: u8;
 }
 
 public data ProjectedRow [copy] {
     source_expr: u64;
     source_kind: u8;
-    has_alias: bool;
+    has_alias: bool8;
     alias_span: TextSpan;
     primary_span: TextSpan;
     revision_span: TextSpan;
@@ -305,7 +305,7 @@ machine span_eq_span_loop(
     s2: u64,
     len: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires s1 <= pool.length, s2 <= pool.length, len <= pool.length - s1, len <= pool.length - s2, idx <= len
     terminates by len - idx {
     transition idx < len {
@@ -323,7 +323,7 @@ public machine span_eq_span(
     pool: @[u8],
     a: TextSpan,
     b: TextSpan
-) -> bool {
+) -> bool8 {
     let s1: u64 = a.start;
     let l1: u64 = a.len;
     let s2: u64 = b.start;
@@ -339,7 +339,7 @@ machine span_eq_lit_loop(
     start: u64,
     lit: @[u8],
     idx: u64
-) -> bool
+) -> bool8
     requires start <= pool.length, lit.length <= pool.length - start, idx <= lit.length
     terminates by lit.length - idx {
     transition idx < lit.length {
@@ -357,7 +357,7 @@ public machine span_eq_lit(
     pool: @[u8],
     span: TextSpan,
     lit: @[u8]
-) -> bool {
+) -> bool8 {
     let s: u64 = span.start;
     let l: u64 = span.len;
     transition l == lit.length && s <= pool.length && l <= pool.length - s {
@@ -447,13 +447,13 @@ public machine constructor_parts(
 // ASCII identifier starting with lowercase/underscore for alias).
 machine is_lower_or_digit_or_under(
     b: u8
-) -> bool {
+) -> bool8 {
     (b >= 97u8 && b <= 122u8) || (b >= 48u8 && b <= 57u8) || b == 95u8
 }
 
 machine is_package_char(
     b: u8
-) -> bool {
+) -> bool8 {
     is_lower_or_digit_or_under(b) || b == 45u8
 }
 
@@ -462,7 +462,7 @@ machine valid_package_name_loop(
     start: u64,
     len: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires start <= pool.length, len <= pool.length - start, idx <= len
     terminates by len - idx {
     transition idx < len {
@@ -479,7 +479,7 @@ machine valid_package_name_loop(
 public machine is_valid_package_name(
     pool: @[u8],
     span: TextSpan
-) -> bool {
+) -> bool8 {
     let s: u64 = span.start;
     let l: u64 = span.len;
     transition l > 0u64 && s < pool.length && l <= pool.length - s {
@@ -499,7 +499,7 @@ machine valid_alias_loop(
     start: u64,
     len: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires start <= pool.length, len <= pool.length - start, idx <= len
     terminates by len - idx {
     transition idx < len {
@@ -516,7 +516,7 @@ machine valid_alias_loop(
 public machine is_valid_alias_name(
     pool: @[u8],
     span: TextSpan
-) -> bool {
+) -> bool8 {
     let s: u64 = span.start;
     let l: u64 = span.len;
     transition l > 0u64 && s < pool.length && l <= pool.length - s {
@@ -569,7 +569,7 @@ machine has_dependency_import_alias_loop(
     item_count: u64,
     alias_span: TextSpan,
     idx: u64
-) -> bool
+) -> bool8
     requires item_count <= items.length, idx <= item_count
     terminates by item_count - idx {
     transition idx < item_count {
@@ -637,7 +637,7 @@ public machine imported_dependency_helper(
 machine is_reserved_toolchain_type(
     pool: @[u8],
     name: TextSpan
-) -> bool {
+) -> bool8 {
     let leaf: TextSpan = machine_leaf_name(pool, name);
     span_eq_lit(pool, leaf, "Build") || span_eq_lit(pool, leaf, "BuildPlan") || span_eq_lit(pool, leaf, "Source") || span_eq_lit(pool, leaf, "PackageSelection")
         || span_eq_lit(pool, leaf, "DependencyDescription") || span_eq_lit(pool, leaf, "DependencyRegistration")
@@ -654,11 +654,11 @@ machine reject_authored_vocab_loop(
     transition idx < item_count {
         true -> {
             let it: RootItem = items[idx];
-            let is_type_decl: bool = it.kind == ITEM_DATA || it.kind == ITEM_DOMAIN || it.kind == ITEM_TRAIT;
+            let is_type_decl: bool8 = it.kind == ITEM_DATA || it.kind == ITEM_DOMAIN || it.kind == ITEM_TRAIT;
             match is_type_decl && is_reserved_toolchain_type(pool, it.name) {
                 true -> ERR_AUTHORED_VOCABULARY,
                 false -> {
-                    let is_build_dep_machine: bool = it.kind == ITEM_MACHINE && it.has_attached_data && span_eq_lit(pool, it.attached_data, "Build")
+                    let is_build_dep_machine: bool8 = it.kind == ITEM_MACHINE && it.has_attached_data && span_eq_lit(pool, it.attached_data, "Build")
                         && span_eq_lit(pool, machine_leaf_name(pool, it.name), "dependency");
                     match is_build_dep_machine {
                         true -> ERR_AUTHORED_VOCABULARY,
@@ -686,7 +686,7 @@ machine scan_build_machines_loop(
     items: @[RootItem],
     item_count: u64,
     idx: u64,
-    has_first: bool,
+    has_first: bool8,
     first_idx: u64,
     count: u64
 ) -> BuildEntryProjection
@@ -695,7 +695,7 @@ machine scan_build_machines_loop(
     transition idx < item_count {
         true -> {
             let it: RootItem = items[idx];
-            let is_build: bool = it.kind == ITEM_MACHINE && span_eq_lit(pool, machine_leaf_name(pool, it.name), "build");
+            let is_build: bool8 = it.kind == ITEM_MACHINE && span_eq_lit(pool, machine_leaf_name(pool, it.name), "build");
             match is_build {
                 true -> {
                     match it.has_attached_data {
@@ -808,7 +808,7 @@ public machine project_build_entry_syntax(
                                         stmt_len: 0
                                     },
                                 true -> {
-                                    let valid_param: bool = b.entry_param_count == 1u64 && !b.param_is_const && b.param_is_ref && !b.param_has_lifetime
+                                    let valid_param: bool8 = b.entry_param_count == 1u64 && !b.param_is_const && b.param_is_ref && !b.param_has_lifetime
                                         && b.param_is_exclusive && b.param_is_readable && span_eq_lit(pool, b.param_referee_name, "BuildPlan");
                                     match valid_param {
                                         true ->
@@ -848,10 +848,10 @@ machine expr_owner_matches_lit(
     pool: @[u8],
     exprs: @[ExprNode],
     expr_count: u64,
-    valid: bool,
+    valid: bool8,
     expr_id: u64,
     lit: @[u8]
-) -> bool
+) -> bool8
     requires expr_count <= exprs.length {
     transition valid && expr_id < expr_count {
         true -> {
@@ -866,10 +866,10 @@ machine expr_owner_matches_span(
     pool: @[u8],
     exprs: @[ExprNode],
     expr_count: u64,
-    valid: bool,
+    valid: bool8,
     expr_id: u64,
     expected: TextSpan
-) -> bool
+) -> bool8
     requires expr_count <= exprs.length {
     transition valid && expr_id < expr_count {
         true -> {
@@ -883,9 +883,9 @@ machine expr_owner_matches_span(
 machine expr_has_single_owner(
     exprs: @[ExprNode],
     expr_count: u64,
-    valid: bool,
+    valid: bool8,
     expr_id: u64
-) -> bool
+) -> bool8
     requires expr_count <= exprs.length {
     transition valid && expr_id < expr_count {
         true -> {
@@ -897,7 +897,7 @@ machine expr_has_single_owner(
 }
 
 data RegCheckResult {
-    found: bool;
+    found: bool8;
     err: u8;
     operand: u64;
     expression: u64;
@@ -913,8 +913,8 @@ machine check_registration_stmt(
     receiver_name: TextSpan
 ) -> RegCheckResult
     requires expr_count <= exprs.length {
-    let has_expr: bool = (stmt.kind == STMT_CALL && stmt.expr_valid) || (stmt.kind == STMT_LOCAL && stmt.expr_valid);
-    let is_call_stmt: bool = stmt.kind == STMT_CALL;
+    let has_expr: bool8 = (stmt.kind == STMT_CALL && stmt.expr_valid) || (stmt.kind == STMT_LOCAL && stmt.expr_valid);
+    let is_call_stmt: bool8 = stmt.kind == STMT_CALL;
     let expr_id: u64 = stmt.expr;
     transition has_expr && expr_id < expr_count {
         true -> {
@@ -922,8 +922,8 @@ machine check_registration_stmt(
             match call.kind == EXPR_CALL && span_eq_lit(pool, call.target, "dependency") {
                 false -> RegCheckResult { found: false, err: PROJ_OK, operand: 0, expression: 0 },
                 true -> {
-                    let owner_is_build: bool = expr_owner_matches_lit(pool, exprs, expr_count, call.receiver_valid, call.receiver_expr, "Build");
-                    let has_some_owner: bool = expr_has_single_owner(exprs, expr_count, call.receiver_valid, call.receiver_expr);
+                    let owner_is_build: bool8 = expr_owner_matches_lit(pool, exprs, expr_count, call.receiver_valid, call.receiver_expr, "Build");
+                    let has_some_owner: bool8 = expr_has_single_owner(exprs, expr_count, call.receiver_valid, call.receiver_expr);
                     match !owner_is_build && (has_some_owner || !is_call_stmt) {
                         true -> RegCheckResult { found: false, err: PROJ_OK, operand: 0, expression: 0 },
                         false -> {
@@ -1007,7 +1007,7 @@ machine check_registration_stmt(
 }
 
 data FreshDescResult {
-    matched: bool;
+    matched: bool8;
     source_expr: u64;
 }
 
@@ -1025,7 +1025,7 @@ machine check_fresh_description(
     transition expr_id < expr_count {
         true -> {
             let call: ExprNode = exprs[expr_id];
-            let ok_call: bool = call.kind == EXPR_CALL && imported_dependency_helper(pool, items, item_count, call.target) == HELPER_FROM_SOURCE
+            let ok_call: bool8 = call.kind == EXPR_CALL && imported_dependency_helper(pool, items, item_count, call.target) == HELPER_FROM_SOURCE
                 && !call.receiver_valid && call.target_is_static && !call.has_machine_args && !call.has_evidence_args && !call.has_op_ack && call.arg_len == 1u64;
             let astart: u64 = call.arg_start;
             match ok_call && astart < args.length {
@@ -1061,8 +1061,8 @@ machine check_aliased_row(
         false -> AliasedRowResult { err: ERR_WRONG_DEPENDENCY_ARGUMENTS, row: empty_row() },
         true -> {
             let cfg: ExprNode = exprs[config_expr_id];
-            let ok_cfg: bool = cfg.kind == EXPR_CALL && imported_dependency_helper(pool, items, item_count, cfg.target) == HELPER_WITH_ALIAS && !cfg.receiver_valid
-                && cfg.target_is_static && !cfg.has_machine_args && !cfg.has_evidence_args && !cfg.has_op_ack && cfg.arg_len == 2u64;
+            let ok_cfg: bool8 = cfg.kind == EXPR_CALL && imported_dependency_helper(pool, items, item_count, cfg.target) == HELPER_WITH_ALIAS
+                && !cfg.receiver_valid && cfg.target_is_static && !cfg.has_machine_args && !cfg.has_evidence_args && !cfg.has_op_ack && cfg.arg_len == 2u64;
             let astart: u64 = cfg.arg_start;
             transition ok_cfg && args.length >= 2u64 && astart <= args.length - 2u64 {
                 false -> AliasedRowResult { err: ERR_WRONG_DEPENDENCY_ARGUMENTS, row: empty_row() },
@@ -1073,7 +1073,7 @@ machine check_aliased_row(
                         false -> AliasedRowResult { err: ERR_WRONG_DEPENDENCY_ARGUMENTS, row: empty_row() },
                         true -> {
                             let bnode: ExprNode = exprs[borrowed_id];
-                            let ok_borrow: bool = bnode.kind == EXPR_BORROW && bnode.borrow_is_exclusive && expr_owner_matches_span(
+                            let ok_borrow: bool8 = bnode.kind == EXPR_BORROW && bnode.borrow_is_exclusive && expr_owner_matches_span(
                                 pool,
                                 exprs,
                                 expr_count,
@@ -1147,7 +1147,7 @@ machine project_rows_loop(
                     match reg.found {
                         true -> {
                             let fd: FreshDescResult = check_fresh_description(pool, items, item_count, exprs, expr_count, args, reg.operand);
-                            let valid_direct: bool = !fd.matched && reg.operand < expr_count && exprs[reg.operand].kind == EXPR_STRUCT;
+                            let valid_direct: bool8 = !fd.matched && reg.operand < expr_count && exprs[reg.operand].kind == EXPR_STRUCT;
                             match !fd.matched && !valid_direct {
                                 true -> RowsResult { err: ERR_WRONG_DEPENDENCY_ARGUMENTS, count: row_count },
                                 false -> {
@@ -1194,7 +1194,7 @@ machine project_rows_loop(
                             }
                         },
                         false -> {
-                            let is_local_fresh: bool = st.kind == STMT_LOCAL && st.expr_valid;
+                            let is_local_fresh: bool8 = st.kind == STMT_LOCAL && st.expr_valid;
                             let fd2: FreshDescResult = match is_local_fresh {
                                 true -> check_fresh_description(pool, items, item_count, exprs, expr_count, args, st.expr),
                                 false -> FreshDescResult { matched: false, source_expr: 0 }
@@ -1505,9 +1505,9 @@ data GitFieldsScan {
     rev_expr: u64;
     sel_expr: u64;
     err: u8;
-    has_repo: bool;
-    has_rev: bool;
-    has_sel: bool;
+    has_repo: bool8;
+    has_rev: bool8;
+    has_sel: bool8;
 }
 
 // Single-pass Git field scan matching the Rust backport in `source_literal.rs`.
@@ -1517,11 +1517,11 @@ machine scan_git_fields_loop(
     fstart: u64,
     flen: u64,
     idx: u64,
-    has_repo: bool,
+    has_repo: bool8,
     repo_expr: u64,
-    has_rev: bool,
+    has_rev: bool8,
     rev_expr: u64,
-    has_sel: bool,
+    has_sel: bool8,
     sel_expr: u64
 ) -> GitFieldsScan
     requires fstart <= fields.length, flen <= fields.length - fstart, idx <= flen
@@ -1590,7 +1590,7 @@ public machine project_source_literal(
     expr_count: u64,
     fields: @[StructFieldNode],
     source_expr: u64,
-    has_alias: bool,
+    has_alias: bool8,
     alias_span: TextSpan
 ) -> SourceLiteralResult
     requires expr_count <= exprs.length {
@@ -1854,7 +1854,7 @@ machine contains_u64_loop(
     count: u64,
     target: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires count <= buf.length, idx <= count
     terminates by count - idx {
     transition idx < count {
@@ -1869,7 +1869,7 @@ machine contains_u64_loop(
 }
 
 data SelCollectResult [copy] {
-    ok: bool;
+    ok: bool8;
     count: u64;
 }
 
@@ -2055,9 +2055,9 @@ machine scan_unprojected_exprs_loop(
                 false -> {
                     match e.kind == EXPR_CALL && !contains_u64_loop(accepted_calls, call_count, idx, 0u64) {
                         true -> {
-                            let is_build_dep: bool = expr_owner_matches_lit(pool, exprs, expr_count, e.receiver_valid, e.receiver_expr, "Build")
+                            let is_build_dep: bool8 = expr_owner_matches_lit(pool, exprs, expr_count, e.receiver_valid, e.receiver_expr, "Build")
                                 && span_eq_lit(pool, e.target, "dependency");
-                            let is_dep_helper: bool = !e.receiver_valid && imported_dependency_helper(pool, items, item_count, e.target) != HELPER_NONE;
+                            let is_dep_helper: bool8 = !e.receiver_valid && imported_dependency_helper(pool, items, item_count, e.target) != HELPER_NONE;
                             match is_build_dep || is_dep_helper {
                                 true -> ERR_UNSUPPORTED_DEPENDENCY_SHAPE,
                                 false ->
@@ -2178,7 +2178,7 @@ public machine reject_unprojected_dependency_syntax(
 // =========================================================================
 
 data AppendCallsResult [copy] {
-    ok: bool;
+    ok: bool8;
     count: u64;
 }
 

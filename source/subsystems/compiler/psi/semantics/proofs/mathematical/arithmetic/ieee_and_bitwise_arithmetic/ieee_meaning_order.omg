@@ -31,7 +31,7 @@ public machine ieee_to_ord(
 public machine ord_eq(
     a: IeeeOrderVal,
     b: IeeeOrderVal
-) -> bool {
+) -> bool8 {
     match a.tag == 0u8 || b.tag == 0u8 || a.tag > 3u8 || b.tag > 3u8 {
         true -> false,
         false ->
@@ -49,7 +49,7 @@ public machine ord_eq(
 public machine ord_lt(
     a: IeeeOrderVal,
     b: IeeeOrderVal
-) -> bool {
+) -> bool8 {
     match a.tag == 0u8 || b.tag == 0u8 || a.tag > 3u8 || b.tag > 3u8 {
         true -> false,
         false ->
@@ -69,7 +69,7 @@ public machine ord_lt(
 public machine ord_le(
     a: IeeeOrderVal,
     b: IeeeOrderVal
-) -> bool {
+) -> bool8 {
     match a.tag == 0u8 || b.tag == 0u8 || a.tag > 3u8 || b.tag > 3u8 {
         true -> false,
         false ->
@@ -89,20 +89,20 @@ public machine ord_le(
 public machine ieee_eq(
     x: IeeeMeaning,
     y: IeeeMeaning
-) -> bool {
+) -> bool8 {
     ord_eq(ieee_to_ord(x), ieee_to_ord(y))
 }
 
 public machine ieee_lt(
     x: IeeeMeaning,
     y: IeeeMeaning
-) -> bool {
+) -> bool8 {
     ord_lt(ieee_to_ord(x), ieee_to_ord(y))
 }
 
 public machine ieee_le(
     x: IeeeMeaning,
     y: IeeeMeaning
-) -> bool {
+) -> bool8 {
     ord_le(ieee_to_ord(x), ieee_to_ord(y))
 }

@@ -36,7 +36,7 @@ public machine with_store_bufs<const Test: TestFn>()
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition cond {
@@ -620,8 +620,8 @@ public machine test_captured_entry_prefers_the_root_build_file(
 
 machine captured_entry(
     bufs: @mutable StoreTestBufs,
-    build_dir: bool,
-    main_dir: bool
+    build_dir: bool8,
+    main_dir: bool8
 ) -> |member|::EntryPath
     crashes? Trap {
     let bytes: @[u8] = "appapp/build.omgapp/main.omgapp/subapp/sub/build.omgpackages.tsvtool\tapp\n";
@@ -897,7 +897,7 @@ machine digests_equal_32(
     a: @[u8; 32],
     b: @[u8; 32],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= 32u64
     terminates by 32u64 - idx {
     transition idx < 32u64 {

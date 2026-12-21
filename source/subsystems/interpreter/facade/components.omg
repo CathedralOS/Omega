@@ -19,16 +19,16 @@ public data RuntimeComponentRecord [copy] {
     selection_candidate: u64;
     authority_subject: u64;
     target_id: u64;
-    target_layout_supported: bool;
-    has_scalar_applications: bool;
+    target_layout_supported: bool8;
+    has_scalar_applications: bool8;
     primary_provider_id: u64;
     host_provision_provider_id: u64;
-    cpu_features_admitted: bool;
+    cpu_features_admitted: bool8;
     child_component_ids: [u64; 4];
     child_count: u64;
     required_import_count: u64;
     host_satisfied_import_count: u64;
-    active: bool;
+    active: bool8;
 }
 
 public data RuntimeExecutionProvisionsTable [copy] {
@@ -41,8 +41,8 @@ public data TerminalComponentBinding [copy] {
     program_identity: u64;
     selection_candidate: u64;
     installed_provider_id: u64;
-    target_layouts_admitted: bool;
-    cpu_features_admitted: bool;
+    target_layouts_admitted: bool8;
+    cpu_features_admitted: bool8;
     bound_child_ids: [u64; 4];
     bound_child_count: u64;
     bound_import_count: u64;
@@ -69,7 +69,7 @@ public machine empty_component_binding(
 public machine runtime_provisions_add_component(
     table: @mutable RuntimeExecutionProvisionsTable,
     record: RuntimeComponentRecord
-) -> bool {
+) -> bool8 {
     match table.component_count >= MAX_RUNTIME_COMPONENTS {
         true -> false,
         false -> {
@@ -114,7 +114,7 @@ data ComponentWorkStack [copy] {
 
 machine validate_single_component_record(
     component: @RuntimeComponentRecord,
-    has_cpu_features: bool
+    has_cpu_features: bool8
 ) -> PrepareComponentOutcome {
     let program: |interp|::TerminalProgramHandle = |interp|::terminal_program_borrow_produced(@component.artifact);
     match program.status != |interp|::ARTIFACT_ERR_OK {
@@ -123,7 +123,7 @@ machine validate_single_component_record(
                 binding: empty_component_binding()
             },
         false -> {
-            let companions_match: bool = component.runtime_identity == program.terminal_psi_identity && component.runtime_entry == component.selection_candidate
+            let companions_match: bool8 = component.runtime_identity == program.terminal_psi_identity && component.runtime_entry == component.selection_candidate
                 && component.authority_subject == program.terminal_psi_identity;
             match !companions_match {
                 true -> PrepareComponentOutcome {
@@ -218,7 +218,7 @@ machine record_direct_children_loop(
 
 machine prepare_component_worklist_loop(
     provisions: @RuntimeExecutionProvisionsTable,
-    has_cpu_features: bool,
+    has_cpu_features: bool8,
     stack: @mutable ComponentWorkStack,
     remaining_steps: u64
 ) -> u8
@@ -270,7 +270,7 @@ machine prepare_component_worklist_loop(
 public machine prepare_component_binding(
     provisions: @RuntimeExecutionProvisionsTable,
     root_component_id: u64,
-    has_cpu_features: bool
+    has_cpu_features: bool8
 ) -> PrepareComponentOutcome {
     let root_slot: u64 = find_component_slot_loop(provisions, root_component_id, 0u64);
     match root_slot >= MAX_RUNTIME_COMPONENTS {
@@ -322,7 +322,7 @@ public data ComponentCallDispatchOutcome [copy] {
 public machine prepare_and_dispatch_component_call(
     provisions: @RuntimeExecutionProvisionsTable,
     root_component_id: u64,
-    has_cpu_features: bool,
+    has_cpu_features: bool8,
     dispatch_request: @|disp|::CallAndComponentDispatchRequest,
     return_check: |decl_inst|::ComponentReturnCheckInput
 ) -> ComponentCallDispatchOutcome {
@@ -386,16 +386,16 @@ public data RuntimeComponentSliceRecord [copy] {
     selection_candidate: u64;
     authority_subject: u64;
     target_id: u64;
-    target_layout_supported: bool;
-    has_scalar_applications: bool;
+    target_layout_supported: bool8;
+    has_scalar_applications: bool8;
     primary_provider_id: u64;
     host_provision_provider_id: u64;
-    cpu_features_admitted: bool;
+    cpu_features_admitted: bool8;
     child_start: u64;
     child_count: u64;
     required_import_count: u64;
     host_satisfied_import_count: u64;
-    active: bool;
+    active: bool8;
 }
 
 public data TerminalComponentBindingHeader [copy] {
@@ -403,8 +403,8 @@ public data TerminalComponentBindingHeader [copy] {
     program_identity: u64;
     selection_candidate: u64;
     installed_provider_id: u64;
-    target_layouts_admitted: bool;
-    cpu_features_admitted: bool;
+    target_layouts_admitted: bool8;
+    cpu_features_admitted: bool8;
     bound_child_count: u64;
     bound_import_count: u64;
     unbound_import_count: u64;
@@ -465,7 +465,7 @@ machine find_component_slot_slice_loop(
 
 machine validate_single_component_slice_record(
     component: @RuntimeComponentSliceRecord,
-    has_cpu_features: bool
+    has_cpu_features: bool8
 ) -> PrepareComponentSliceOutcome {
     let program: |interp|::TerminalProgramHandle = |interp|::terminal_program_borrow_produced(@component.artifact);
     match program.status != |interp|::ARTIFACT_ERR_OK {
@@ -476,7 +476,7 @@ machine validate_single_component_slice_record(
                 visited_component_count: 0u64
             },
         false -> {
-            let companions_match: bool = component.runtime_identity == program.terminal_psi_identity && component.runtime_entry == component.selection_candidate
+            let companions_match: bool8 = component.runtime_identity == program.terminal_psi_identity && component.runtime_entry == component.selection_candidate
                 && component.authority_subject == program.terminal_psi_identity;
             match !companions_match {
                 true ->
@@ -609,7 +609,7 @@ machine prepare_component_worklist_slice_loop(
     components: @[RuntimeComponentSliceRecord],
     component_limit: u64,
     child_component_ids: @[u64],
-    has_cpu_features: bool,
+    has_cpu_features: bool8,
     max_depth: u64,
     work_stack: @mutable [ComponentWorkEntry],
     stack_entry_count: u64,
@@ -726,7 +726,7 @@ public machine prepare_component_binding_slices(
     component_count: u64,
     child_component_ids: @[u64],
     root_component_id: u64,
-    has_cpu_features: bool,
+    has_cpu_features: bool8,
     max_depth: u64,
     max_steps: u64,
     work_stack: @mutable [ComponentWorkEntry],
@@ -888,7 +888,7 @@ public machine prepare_and_dispatch_component_call_slices(
     component_count: u64,
     child_component_ids: @[u64],
     root_component_id: u64,
-    has_cpu_features: bool,
+    has_cpu_features: bool8,
     max_depth: u64,
     max_steps: u64,
     work_stack: @mutable [ComponentWorkEntry],
@@ -970,7 +970,7 @@ machine insert_component_index_entry(
                         slots[slot] = comp_idx;
                     },
                     false -> {
-                        let already_present: bool = match entry < component_limit {
+                        let already_present: bool8 = match entry < component_limit {
                             true -> components[entry].component_id == component_id,
                             false -> false
                         };
@@ -1077,7 +1077,7 @@ machine prepare_component_worklist_indexed_loop(
     component_limit: u64,
     component_slots: @[u64],
     child_component_ids: @[u64],
-    has_cpu_features: bool,
+    has_cpu_features: bool8,
     max_depth: u64,
     work_stack: @mutable [ComponentWorkEntry],
     stack_entry_count: u64,
@@ -1198,7 +1198,7 @@ public machine prepare_component_binding_indexed(
     component_count: u64,
     child_component_ids: @[u64],
     root_component_id: u64,
-    has_cpu_features: bool,
+    has_cpu_features: bool8,
     max_depth: u64,
     max_steps: u64,
     component_slots: @mutable [u64],
@@ -1329,7 +1329,7 @@ public machine prepare_and_dispatch_component_call_indexed(
     component_count: u64,
     child_component_ids: @[u64],
     root_component_id: u64,
-    has_cpu_features: bool,
+    has_cpu_features: bool8,
     max_depth: u64,
     max_steps: u64,
     component_slots: @mutable [u64],

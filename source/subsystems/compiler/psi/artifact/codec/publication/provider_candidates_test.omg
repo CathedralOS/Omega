@@ -28,7 +28,7 @@ public trait ProviderCandidateTests {
 }
 
 machine check(
-    ok: bool
+    ok: bool8
 )
     crashes? Trap
     ensures ok {
@@ -99,7 +99,7 @@ public machine test_static_candidates_retain_source_and_callable_identities(
 
 machine publish(
     bufs: @mutable |fixture|::PublishTestBufs
-) -> bool {
+) -> bool8 {
     |canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok
 }
 

@@ -25,10 +25,10 @@ public const PARAM_KIND_OTHER: u8 = 2u8;
 // Projects a `StaticMachineArgument` into either a plain symbol handle (stored
 // directly in `Use::selections` with zero struct cloning) or unsupported.
 public machine classify_static_selection_operand(
-    symbol_valid: bool,
-    has_application: bool,
-    has_evidence_projection: bool,
-    has_type_ref: bool
+    symbol_valid: bool8,
+    has_application: bool8,
+    has_evidence_projection: bool8,
+    has_type_ref: bool8
 ) -> u8 {
     match symbol_valid && !has_application && !has_evidence_projection && !has_type_ref {
         true -> SEL_OPERAND_SIMPLE_SYMBOL,
@@ -39,10 +39,10 @@ public machine classify_static_selection_operand(
 // Decides nominal callable publication vs validation without cloning
 // `authored_path` or copying `trait_arguments` on mismatch or zero-arg reuse.
 public machine plan_nominal_publish_action(
-    dest_pending: bool,
-    same_trait: bool,
-    same_requirement: bool,
-    has_usage_args: bool
+    dest_pending: bool8,
+    same_trait: bool8,
+    same_requirement: bool8,
+    has_usage_args: bool8
 ) -> u8 {
     match dest_pending {
         true -> NOMINAL_ACTION_PUBLISH_FRESH,
@@ -63,8 +63,8 @@ public machine plan_nominal_publish_action(
 public machine plan_contract_merge_fast_path(
     existing_contracts_len: u64,
     incoming_contracts_len: u64,
-    existing_crashes_open: bool,
-    incoming_crashes_closed: bool
+    existing_crashes_open: bool8,
+    incoming_crashes_closed: bool8
 ) -> u8 {
     match existing_contracts_len == 0u64 && incoming_contracts_len == 0u64 {
         false -> CONTRACT_MERGE_FULL_MERGE,

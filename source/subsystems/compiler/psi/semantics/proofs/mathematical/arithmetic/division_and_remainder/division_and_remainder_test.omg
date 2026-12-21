@@ -30,7 +30,7 @@ public machine with_div_rem_bufs<const Test: DivRemTestFn>()
 }
 
 machine require_true(
-    condition: bool
+    condition: bool8
 )
     crashes? Trap
     ensures condition {
@@ -485,7 +485,7 @@ public machine test_div_proof_arena_unbounded_scratch_and_pi_peel(
     require_true(|dpa|::count_reachable_assumptions_from_decl(@buffers.arena, deep_def, 0u64, 0u64) == |dpa|::DIV_ASSUMPTION_ERR);
 
     // Caller-owned 256-slot scratch counts 1 assumption, and reused scratch on `clean_def` counts 0.
-    mutable visited: [bool; 256];
+    mutable visited: [bool8; 256];
     mutable queue: [u32; 256];
     mutable tstack: [u32; 256];
     require_true(|entry|::count_reachable_assumptions_from_decl_into(
@@ -512,7 +512,7 @@ public machine test_div_proof_arena_unbounded_scratch_and_pi_peel(
     ) == 0u64);
 
     // Negative twins: undersized `visited` or `term_stack` fails closed with `DIV_ASSUMPTION_ERR`.
-    mutable tiny_visited: [bool; 1];
+    mutable tiny_visited: [bool8; 1];
     require_true(|entry|::count_reachable_assumptions_from_decl_into(
         @buffers.arena,
         deep_def,

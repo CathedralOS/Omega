@@ -23,7 +23,7 @@ public machine with_elaboration_cache_workspace<const Test: ElaborationCacheTest
 }
 
 machine require_true(
-    condition: bool
+    condition: bool8
 )
     crashes? Trap {
     match condition {

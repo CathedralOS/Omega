@@ -8,7 +8,7 @@ public trait CompilerDriverEntryRootsAndProductRosterTests {
 }
 
 machine require_true(
-    condition: bool
+    condition: bool8
 )
     crashes? Trap
     ensures condition {
@@ -42,9 +42,9 @@ machine make_binding(
 
 machine make_application(
     application_id: u64,
-    belongs_to_source: bool,
+    belongs_to_source: bool8,
     adapter_arena: u64,
-    has_specialized: bool,
+    has_specialized: bool8,
     specialized_arena: u64
 ) -> |roots_mod|::EntryApplicationRecord
     reaches none {

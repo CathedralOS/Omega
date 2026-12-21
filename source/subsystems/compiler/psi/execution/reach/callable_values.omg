@@ -11,15 +11,15 @@ public data TerminalCallableEnvelope [copy] {
     service_reach_len: u64;
     invocations: [u64; 8];
     invocations_len: u64;
-    suspends: bool;
-    blocks: bool;
+    suspends: bool8;
+    blocks: bool8;
     termination_kind: u8;
     termination_premise_hash: u64;
 }
 
 public data TerminalCallableContract [copy] {
     id: u32;
-    has_requirement: bool;
+    has_requirement: bool8;
     scalar_param_types: [u32; 8];
     scalar_param_len: u64;
     structural_param_hashes: [u64; 8];
@@ -30,7 +30,7 @@ public data TerminalCallableContract [copy] {
     entry_claim_hash: u64;
     result_claim_hash: u64;
     result_region_hash: u64;
-    has_nonempty_proofs: bool;
+    has_nonempty_proofs: bool8;
     crash_routes_hash: u64;
     evidence_contract_hash: u64;
     envelope: TerminalCallableEnvelope;
@@ -44,7 +44,7 @@ public data TerminalMachineDescriptor [copy] {
 }
 
 public data TerminalIndexedEnvelope [copy] {
-    present: bool;
+    present: bool8;
     owner_id: u32;
     envelope: TerminalCallableEnvelope;
 }
@@ -60,8 +60,8 @@ public data TerminalCallableEnvelopeSummary [copy] {
     service_reach_len: u32;
     invocations_start: u32;
     invocations_len: u32;
-    suspends: bool;
-    blocks: bool;
+    suspends: bool8;
+    blocks: bool8;
     termination_kind: u8;
 }
 
@@ -80,14 +80,14 @@ public data TerminalCallableContractSummary [copy] {
     scalar_param_len: u32;
     structural_param_start: u32;
     structural_param_len: u32;
-    has_requirement: bool;
-    has_nonempty_proofs: bool;
+    has_requirement: bool8;
+    has_nonempty_proofs: bool8;
 }
 
 public data TerminalIndexedEnvelopeSummary [copy] {
     envelope: TerminalCallableEnvelopeSummary;
     owner_id: u32;
-    present: bool;
+    present: bool8;
 }
 
 public data TerminalDeclarationEnvelopeSummary [copy] {
@@ -287,7 +287,7 @@ machine u32_slice_eq_step(
     right_start: u64,
     item_index: u64,
     item_count: u64
-) -> bool
+) -> bool8
     requires item_index <= item_count
     requires left_start <= left.length
     requires item_count <= left.length - left_start
@@ -314,7 +314,7 @@ machine u64_slice_eq_step(
     right_start: u64,
     item_index: u64,
     item_count: u64
-) -> bool
+) -> bool8
     requires item_index <= item_count
     requires left_start <= left.length
     requires item_count <= left.length - left_start
@@ -340,7 +340,7 @@ machine u32_contains_step(
     item_index: u64,
     item_count: u64,
     needle: u32
-) -> bool
+) -> bool8
     requires item_index <= item_count
     requires haystack_start <= haystack.length
     requires item_count <= haystack.length - haystack_start
@@ -364,7 +364,7 @@ machine u32_subset_step(
     dst: @[u32],
     dst_start: u64,
     dst_len: u64
-) -> bool
+) -> bool8
     requires item_index <= src_len
     requires src_start <= src.length
     requires src_len <= src.length - src_start
@@ -388,7 +388,7 @@ machine u64_contains_step(
     item_index: u64,
     item_count: u64,
     needle: u64
-) -> bool
+) -> bool8
     requires item_index <= item_count
     requires haystack_start <= haystack.length
     requires item_count <= haystack.length - haystack_start
@@ -412,7 +412,7 @@ machine u64_subset_step(
     dst: @[u64],
     dst_start: u64,
     dst_len: u64
-) -> bool
+) -> bool8
     requires item_index <= src_len
     requires src_start <= src.length
     requires src_len <= src.length - src_start
@@ -435,7 +435,7 @@ machine termination_widens_fields(
     src_premise: u64,
     dst_kind: u8,
     dst_premise: u64
-) -> bool {
+) -> bool8 {
     transition src_kind > TERM_TERMINATES || dst_kind > TERM_TERMINATES {
         true -> false,
         false -> {
@@ -450,16 +450,16 @@ machine termination_widens_fields(
 public machine contract_structural_widens_from(
     dst: TerminalCallableContract,
     src: TerminalCallableContract
-) -> bool {
+) -> bool8 {
     transition dst.id == src.id || dst.has_requirement {
         true -> false,
         false -> {
-            let lengths_valid: bool = src.scalar_param_len <= 8u64 && dst.scalar_param_len <= 8u64 && src.structural_param_len <= 8u64 && dst.structural_param_len <= 8u64
+            let lengths_valid: bool8 = src.scalar_param_len <= 8u64 && dst.scalar_param_len <= 8u64 && src.structural_param_len <= 8u64 && dst.structural_param_len <= 8u64
                 && src.envelope.service_reach_len <= 8u64 && dst.envelope.service_reach_len <= 8u64 && src.envelope.invocations_len <= 8u64 && dst.envelope.invocations_len <= 8u64;
             transition lengths_valid {
                 false -> false,
                 true -> {
-                    let cheap_ok: bool = (!src.envelope.suspends || dst.envelope.suspends) && (!src.envelope.blocks || dst.envelope.blocks) && src.scalar_param_len == dst.scalar_param_len
+                    let cheap_ok: bool8 = (!src.envelope.suspends || dst.envelope.suspends) && (!src.envelope.blocks || dst.envelope.blocks) && src.scalar_param_len == dst.scalar_param_len
                         && src.structural_param_len == dst.structural_param_len && src.parameter_order_hash == dst.parameter_order_hash && src.result_hash == dst.result_hash
                         && src.proof_result_hash == dst.proof_result_hash && !src.has_nonempty_proofs && !dst.has_nonempty_proofs && src.crash_routes_hash == dst.crash_routes_hash
                         && src.entry_claim_hash == dst.entry_claim_hash && src.result_claim_hash == dst.result_claim_hash && src.result_region_hash == dst.result_region_hash
@@ -510,7 +510,7 @@ public machine catalog_structural_widens_from(
     len: u64,
     destination: u32,
     actual: u32
-) -> bool
+) -> bool8
     requires len <= contracts.length {
     transition destination == actual {
         true -> false,
@@ -694,7 +694,7 @@ public machine contract_summary_structural_widens_from(
     structural_param_pool: @[u64],
     service_reach_pool: @[u32],
     invocations_pool: @[u64]
-) -> bool {
+) -> bool8 {
     transition dst.id == src.id || dst.has_requirement {
         true -> false,
         false -> {
@@ -715,7 +715,7 @@ public machine contract_summary_structural_widens_from(
             let dst_inv_start: u64 = dst.envelope.invocations_start as u64;
             let dst_inv_len: u64 = dst.envelope.invocations_len as u64;
 
-            let spans_valid: bool = src_scalar_start <= scalar_param_pool.length && src_scalar_len <= scalar_param_pool.length - src_scalar_start
+            let spans_valid: bool8 = src_scalar_start <= scalar_param_pool.length && src_scalar_len <= scalar_param_pool.length - src_scalar_start
                 && dst_scalar_start <= scalar_param_pool.length && dst_scalar_len <= scalar_param_pool.length - dst_scalar_start && src_struct_start <= structural_param_pool.length
                 && src_struct_len <= structural_param_pool.length - src_struct_start && dst_struct_start <= structural_param_pool.length && dst_struct_len <= structural_param_pool.length - dst_struct_start
                 && src_reach_start <= service_reach_pool.length && src_reach_len <= service_reach_pool.length - src_reach_start && dst_reach_start <= service_reach_pool.length
@@ -724,7 +724,7 @@ public machine contract_summary_structural_widens_from(
             transition spans_valid {
                 false -> false,
                 true -> {
-                    let cheap_ok: bool = (!src.envelope.suspends || dst.envelope.suspends) && (!src.envelope.blocks || dst.envelope.blocks) && src_scalar_len == dst_scalar_len
+                    let cheap_ok: bool8 = (!src.envelope.suspends || dst.envelope.suspends) && (!src.envelope.blocks || dst.envelope.blocks) && src_scalar_len == dst_scalar_len
                         && src_scalar_len <= scalar_param_pool.length - dst_scalar_start && src_struct_len == dst_struct_len && src_struct_len <= structural_param_pool.length - dst_struct_start
                         && src.parameter_order_hash == dst.parameter_order_hash && src.result_hash == dst.result_hash && src.proof_result_hash == dst.proof_result_hash
                         && !src.has_nonempty_proofs && !dst.has_nonempty_proofs && src.crash_routes_hash == dst.crash_routes_hash && src.entry_claim_hash == dst.entry_claim_hash
@@ -759,7 +759,7 @@ public machine catalog_summary_structural_widens_from(
     structural_param_pool: @[u64],
     service_reach_pool: @[u32],
     invocations_pool: @[u64]
-) -> bool
+) -> bool8
     requires len <= contracts.length {
     transition destination == actual {
         true -> false,

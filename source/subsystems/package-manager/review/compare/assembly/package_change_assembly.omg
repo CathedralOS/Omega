@@ -10,8 +10,8 @@ public data PackageSnapshotRow [copy] {
     nav_hash: u64;
     dep_proj_hash: u64;
     occ_context_hash: u64;
-    audit_present: bool;
-    row_audit_changed: bool;
+    audit_present: bool8;
+    row_audit_changed: bool8;
 }
 
 public data UnionCountOutcome [copy] {
@@ -22,19 +22,19 @@ public data UnionCountOutcome [copy] {
 
 public data PackageChangeSummary [copy] {
     key_id: u64;
-    in_baseline: bool;
-    in_candidate: bool;
-    source_changed: bool;
-    source_association_changed: bool;
-    occurrence_contexts_changed: bool;
-    audit_recommended: bool;
+    in_baseline: bool8;
+    in_candidate: bool8;
+    source_changed: bool8;
+    source_association_changed: bool8;
+    occurrence_contexts_changed: bool8;
+    audit_recommended: bool8;
 }
 
 machine snapshots_strictly_ascending(
     pkgs: @[PackageSnapshotRow],
     count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires count <= pkgs.length
     requires idx <= count
     terminates by count - idx {
@@ -57,7 +57,7 @@ machine same_subject_rows_match(
     new_pkgs: @[PackageSnapshotRow],
     count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires count <= old_pkgs.length && count <= new_pkgs.length
     requires idx <= count
     terminates by count - idx {
@@ -159,12 +159,12 @@ public machine count_shared_sorted_packages(
 machine build_change_both(
     old_p: PackageSnapshotRow,
     new_p: PackageSnapshotRow,
-    has_accepted_lock: bool
+    has_accepted_lock: bool8
 ) -> PackageChangeSummary {
-    let src_changed: bool = old_p.resolution_id != new_p.resolution_id;
-    let assoc_changed: bool = old_p.path_hash != new_p.path_hash || (has_accepted_lock && (old_p.nav_hash != new_p.nav_hash || old_p.dep_proj_hash != new_p.dep_proj_hash));
-    let ctx_changed: bool = old_p.occ_context_hash != new_p.occ_context_hash;
-    let audit_rec: bool = new_p.audit_present || new_p.row_audit_changed || (has_accepted_lock && (src_changed || assoc_changed || ctx_changed));
+    let src_changed: bool8 = old_p.resolution_id != new_p.resolution_id;
+    let assoc_changed: bool8 = old_p.path_hash != new_p.path_hash || (has_accepted_lock && (old_p.nav_hash != new_p.nav_hash || old_p.dep_proj_hash != new_p.dep_proj_hash));
+    let ctx_changed: bool8 = old_p.occ_context_hash != new_p.occ_context_hash;
+    let audit_rec: bool8 = new_p.audit_present || new_p.row_audit_changed || (has_accepted_lock && (src_changed || assoc_changed || ctx_changed));
     PackageChangeSummary {
         key_id: old_p.key_id,
         in_baseline: true,
@@ -178,9 +178,9 @@ machine build_change_both(
 
 machine build_change_old_only(
     old_p: PackageSnapshotRow,
-    has_accepted_lock: bool
+    has_accepted_lock: bool8
 ) -> PackageChangeSummary {
-    let audit_rec: bool = old_p.row_audit_changed || has_accepted_lock;
+    let audit_rec: bool8 = old_p.row_audit_changed || has_accepted_lock;
     PackageChangeSummary {
         key_id: old_p.key_id,
         in_baseline: true,
@@ -194,9 +194,9 @@ machine build_change_old_only(
 
 machine build_change_new_only(
     new_p: PackageSnapshotRow,
-    has_accepted_lock: bool
+    has_accepted_lock: bool8
 ) -> PackageChangeSummary {
-    let audit_rec: bool = new_p.audit_present || new_p.row_audit_changed || has_accepted_lock;
+    let audit_rec: bool8 = new_p.audit_present || new_p.row_audit_changed || has_accepted_lock;
     PackageChangeSummary {
         key_id: new_p.key_id,
         in_baseline: false,
@@ -215,7 +215,7 @@ machine assemble_union_loop(
     new_pkgs: @[PackageSnapshotRow],
     ni: u64,
     new_count: u64,
-    has_accepted_lock: bool,
+    has_accepted_lock: bool8,
     out: @mutable [PackageChangeSummary],
     out_idx: u64
 ) -> u64
@@ -225,8 +225,8 @@ machine assemble_union_loop(
     terminates by old_count - oi + new_count - ni {
     transition (out_idx < out.length) {
         true -> {
-            let has_old: bool = oi < old_count;
-            let has_new: bool = ni < new_count;
+            let has_old: bool8 = oi < old_count;
+            let has_new: bool8 = ni < new_count;
             transition (has_old && has_new) {
                 true -> {
                     let old_p: PackageSnapshotRow = old_pkgs[oi];
@@ -291,8 +291,8 @@ machine assemble_same_subject_loop(
         true -> {
             let old_package: PackageSnapshotRow = old_pkgs[package_index];
             let new_package: PackageSnapshotRow = new_pkgs[package_index];
-            let context_changed: bool = old_package.occ_context_hash != new_package.occ_context_hash;
-            let audit_recommended: bool = new_package.audit_present || new_package.row_audit_changed || context_changed;
+            let context_changed: bool8 = old_package.occ_context_hash != new_package.occ_context_hash;
+            let audit_recommended: bool8 = new_package.audit_present || new_package.row_audit_changed || context_changed;
             out[package_index] = PackageChangeSummary {
                 key_id: new_package.key_id,
                 in_baseline: true,
@@ -317,7 +317,7 @@ public machine assemble_package_changes_into(
     old_count: u64,
     new_pkgs: @[PackageSnapshotRow],
     new_count: u64,
-    has_accepted_lock: bool,
+    has_accepted_lock: bool8,
     out: @mutable [PackageChangeSummary]
 ) -> u64 {
     transition (old_count <= old_pkgs.length && new_count <= new_pkgs.length && old_count <= 1000000000u64 && new_count <= 1000000000u64) {
@@ -347,7 +347,7 @@ public machine assemble_package_changes(
     old_count: u64,
     new_pkgs: @[PackageSnapshotRow; 16],
     new_count: u64,
-    has_accepted_lock: bool,
+    has_accepted_lock: bool8,
     out: @mutable [PackageChangeSummary; 32]
 ) -> u64 {
     assemble_package_changes_into(@old_pkgs[..], old_count, @new_pkgs[..], new_count, has_accepted_lock, @mutable out[..])
@@ -359,8 +359,8 @@ public machine assemble_package_changes_with_subject_fast_path_into(
     old_count: u64,
     new_pkgs: @[PackageSnapshotRow],
     new_count: u64,
-    has_accepted_lock: bool,
-    same_source_subject: bool,
+    has_accepted_lock: bool8,
+    same_source_subject: bool8,
     out: @mutable [PackageChangeSummary]
 ) -> u64 {
     transition (old_count <= old_pkgs.length && new_count <= new_pkgs.length && old_count <= 1000000000u64 && new_count <= 1000000000u64) {
@@ -404,8 +404,8 @@ public machine assemble_package_changes_with_subject_fast_path(
     old_count: u64,
     new_pkgs: @[PackageSnapshotRow; 16],
     new_count: u64,
-    has_accepted_lock: bool,
-    same_source_subject: bool,
+    has_accepted_lock: bool8,
+    same_source_subject: bool8,
     out: @mutable [PackageChangeSummary; 32]
 ) -> u64 {
     assemble_package_changes_with_subject_fast_path_into(

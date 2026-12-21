@@ -63,8 +63,8 @@ public const RUN_DISPATCH_ERR_OUTPUT_COUNT_MISMATCH: u8 = 8u8;
 public data BuildCallSite [copy] {
     boundary_id: u32;
     action: u8;
-    has_boundary_signature: bool;
-    result_is_structural: bool;
+    has_boundary_signature: bool8;
+    result_is_structural: bool8;
     shape_status: u8;
     shape_type_id: u64;
     shape_exited_case: u64;
@@ -76,19 +76,19 @@ public data BuildCallSite [copy] {
 
 public data ProgramGrantSummary [copy] {
     path_id: u64;
-    has_forwarded_files: bool;
-    has_forwarded_output: bool;
-    forwarded_output_live: bool;
-    filesystem_admits_files: bool;
+    has_forwarded_files: bool8;
+    has_forwarded_output: bool8;
+    forwarded_output_live: bool8;
+    filesystem_admits_files: bool8;
     readable_count: u32;
     writable_count: u32;
 }
 
 public data ProgramAdmissionOutcome [copy] {
     status: u8;
-    reaches_launch: bool;
-    delegates_programs: bool;
-    has_result_shape: bool;
+    reaches_launch: bool8;
+    delegates_programs: bool8;
+    has_result_shape: bool8;
     shape_type_id: u64;
     shape_exited_case: u64;
     shape_status_field: u64;
@@ -101,10 +101,9 @@ machine imports_contain(
     imports: @[u32],
     boundary_id: u32,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= imports.length
-    terminates by imports.length - idx
-{
+    terminates by imports.length - idx {
     transition idx < imports.length {
         true ->
             match imports[idx] == boundary_id {
@@ -118,7 +117,7 @@ machine imports_contain(
 machine shapes_equal(
     acc: ProgramAdmissionOutcome,
     call: BuildCallSite
-) -> bool {
+) -> bool8 {
     acc.shape_type_id == call.shape_type_id && acc.shape_exited_case == call.shape_exited_case && acc.shape_status_field == call.shape_status_field
         && acc.shape_failed_case == call.shape_failed_case && acc.shape_abnormal_case == call.shape_abnormal_case && acc.shape_timeout_case == call.shape_timeout_case
 }
@@ -143,13 +142,12 @@ machine empty_admission(
 machine scan_admission_calls(
     calls: @[BuildCallSite],
     imports: @[u32],
-    allow_launch: bool,
+    allow_launch: bool8,
     idx: u64,
     acc: ProgramAdmissionOutcome
 ) -> ProgramAdmissionOutcome
     requires idx <= calls.length
-    terminates by calls.length - idx
-{
+    terminates by calls.length - idx {
     transition idx < calls.length {
         true -> {
             let call: BuildCallSite = calls[idx];
@@ -221,8 +219,7 @@ machine check_grant_files(
     idx: u64
 ) -> u8
     requires idx <= grants.length
-    terminates by grants.length - idx
-{
+    terminates by grants.length - idx {
     transition idx < grants.length {
         true -> {
             let g: ProgramGrantSummary = grants[idx];
@@ -245,14 +242,14 @@ machine check_grant_files(
 
 // Mirrors `programs/admission.rs::ProgramInstallation::admit`.
 public machine admit_program_installation(
-    has_demand_source: bool,
+    has_demand_source: bool8,
     calls: @[BuildCallSite],
     imports: @[u32],
-    allow_launch: bool,
+    allow_launch: bool8,
     binding_count: u64,
     grants: @[ProgramGrantSummary],
-    has_worker: bool,
-    worker_host_ready: bool
+    has_worker: bool8,
+    worker_host_ready: bool8
 ) -> ProgramAdmissionOutcome {
     match !has_demand_source {
         true -> empty_admission(ADMIT_ERR_LOST_DEMAND_SOURCE),
@@ -298,8 +295,8 @@ public machine admit_program_installation(
 // Mirrors `ProgramInstallation::used_table`.
 public machine select_used_table_mode(
     launched_count: u64,
-    reaches_launch: bool,
-    delegates_programs: bool
+    reaches_launch: bool8,
+    delegates_programs: bool8
 ) -> u8 {
     match launched_count > 0u64 {
         true -> USED_TABLE_LAUNCHED,
@@ -313,25 +310,24 @@ public machine select_used_table_mode(
 
 // Mirrors `ProgramInstallation::requests` emission gate.
 public machine should_emit_program_requests(
-    reaches_launch: bool,
-    delegates_programs: bool
-) -> bool {
+    reaches_launch: bool8,
+    delegates_programs: bool8
+) -> bool8 {
     reaches_launch || delegates_programs
 }
 
 // Mirrors `ProgramInstallation::uses_files`.
 public machine installation_uses_files(
     grants: @[ProgramGrantSummary]
-) -> bool {
+) -> bool8 {
     walk(grants, 0u64)
 
     machine walk(
         gs: @[ProgramGrantSummary],
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires idx <= gs.length
-        terminates by gs.length - idx
-    {
+        terminates by gs.length - idx {
         transition idx < gs.length {
             true -> {
                 let g: ProgramGrantSummary = gs[idx];
@@ -346,7 +342,7 @@ public machine installation_uses_files(
 }
 
 public data RecordLaunchResult [copy] {
-    ok: bool;
+    ok: bool8;
     count: u64;
 }
 
@@ -358,8 +354,7 @@ public machine record_launch_idempotent(
     path_id: u64
 ) -> RecordLaunchResult
     requires count <= launched.length
-    ensures result.count <= launched.length
-{
+    ensures result.count <= launched.length {
     match contains_u64(@launched[..], count, path_id, 0u64) {
         true -> RecordLaunchResult { ok: true, count: count },
         _ ->
@@ -377,10 +372,9 @@ public machine record_launch_idempotent(
         n: u64,
         needle: u64,
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires idx <= n && n <= xs.length
-        terminates by n - idx
-    {
+        terminates by n - idx {
         transition idx < n {
             true ->
                 match xs[idx] == needle {
@@ -394,10 +388,10 @@ public machine record_launch_idempotent(
 
 public data DelegatePathRequest [copy] {
     parent_path_id: u64;
-    logical_path_valid: bool;
-    remap_valid: bool;
+    logical_path_valid: bool8;
+    remap_valid: bool8;
     remapped_path_id: u64;
-    filesystem_forward_ok: bool;
+    filesystem_forward_ok: bool8;
 }
 
 public data DelegatedGrantRow [copy] {
@@ -417,8 +411,7 @@ machine find_parent_grant(
     idx: u64
 ) -> u64
     requires idx <= grants.length
-    terminates by grants.length - idx
-{
+    terminates by grants.length - idx {
     transition idx < grants.length {
         true ->
             match grants[idx].path_id == path_id {
@@ -434,10 +427,9 @@ machine child_has_path(
     n: u64,
     child_path_id: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= n && n <= children.length
-    terminates by n - idx
-{
+    terminates by n - idx {
     transition idx < n {
         true ->
             match children[idx].child_path_id == child_path_id {
@@ -453,10 +445,9 @@ machine req_has_remapped_path(
     n: u64,
     child_path_id: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= n && n <= reqs.length
-    terminates by n - idx
-{
+    terminates by n - idx {
     transition idx < n {
         true ->
             match reqs[idx].remapped_path_id == child_path_id {
@@ -494,8 +485,7 @@ public machine delegate_program_grants(
         idx: u64
     ) -> u8
         requires idx <= reqs.length
-        terminates by reqs.length - idx
-    {
+        terminates by reqs.length - idx {
         transition idx < reqs.length {
             true -> {
                 let req: DelegatePathRequest = reqs[idx];
@@ -509,7 +499,7 @@ public machine delegate_program_grants(
                                     true -> DELEGATE_ERR_REMAP_FAILED,
                                     _ -> {
                                         let pg: ProgramGrantSummary = parents[pidx];
-                                        let needs_new_forward: bool = !pg.has_forwarded_files && (pg.readable_count > 0u32 || pg.writable_count > 0u32);
+                                        let needs_new_forward: bool8 = !pg.has_forwarded_files && (pg.readable_count > 0u32 || pg.writable_count > 0u32);
                                         match needs_new_forward && !req.filesystem_forward_ok {
                                             true -> DELEGATE_ERR_FILE_FORWARD_FAILED,
                                             _ ->
@@ -536,8 +526,7 @@ public machine delegate_program_grants(
         idx: u64
     ) -> DelegateGrantsOutcome
         requires idx <= reqs.length && reqs.length <= dst.length
-        terminates by reqs.length - idx
-    {
+        terminates by reqs.length - idx {
         transition idx < reqs.length {
             true -> {
                 let req: DelegatePathRequest = reqs[idx];
@@ -551,7 +540,7 @@ public machine delegate_program_grants(
                                     true -> DelegateGrantsOutcome { status: DELEGATE_ERR_REMAP_FAILED, count: 0u64 },
                                     _ -> {
                                         let pg: ProgramGrantSummary = parents[pidx];
-                                        let needs_new_forward: bool = !pg.has_forwarded_files && (pg.readable_count > 0u32 || pg.writable_count > 0u32);
+                                        let needs_new_forward: bool8 = !pg.has_forwarded_files && (pg.readable_count > 0u32 || pg.writable_count > 0u32);
                                         match needs_new_forward && !req.filesystem_forward_ok {
                                             true -> DelegateGrantsOutcome { status: DELEGATE_ERR_FILE_FORWARD_FAILED, count: 0u64 },
                                             _ ->
@@ -590,14 +579,14 @@ public machine delegate_program_grants(
 // Mirrors `ProgramInstallation::run` pre-execution & post-execution output checks
 // plus `files.rs::ProgramOutputSink::write` coordinate parity.
 public machine validate_program_run_dispatch(
-    path_is_utf8: bool,
-    has_grant: bool,
-    has_worker: bool,
-    has_result_shape: bool,
+    path_is_utf8: bool8,
+    has_grant: bool8,
+    has_worker: bool8,
+    has_result_shape: bool8,
     byte_views_status: u8,
-    has_outputs: bool,
-    uses_forwarded_files: bool,
-    has_forwarded_output_sink: bool,
+    has_outputs: bool8,
+    uses_forwarded_files: bool8,
+    has_forwarded_output_sink: bool8,
     expected_output_paths: u64,
     returned_output_count: u64
 ) -> u8 {

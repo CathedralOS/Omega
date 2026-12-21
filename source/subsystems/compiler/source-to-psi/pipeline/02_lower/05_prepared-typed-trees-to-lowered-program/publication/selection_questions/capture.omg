@@ -33,38 +33,38 @@ public data TargetClassification [copy] {
 public data ProductAliasCheck [copy] {
     instance_id: u64;
     application_id: u64;
-    application_valid: bool;
-    is_product_input: bool;
-    head_matches: bool;
+    application_valid: bool8;
+    is_product_input: bool8;
+    head_matches: bool8;
     input_occurrence: u64;
     alias_reference: u64;
     input_declaration: u64;
     alias_declaration: u64;
-    decl_is_valid_type_alias: bool;
-    provenance_matches: bool;
-    args_len_matches: bool;
+    decl_is_valid_type_alias: bool8;
+    provenance_matches: bool8;
+    args_len_matches: bool8;
 }
 
 public data DesignatedInputRow [copy] {
     occurrence: u64;
     target_id: u64;
     ledger_target_id: u64;
-    has_static_pos: bool;
+    has_static_pos: bool8;
     static_pos: u64;
     argument_ordinal: u64;
 }
 
 public data ContractSpanRow [copy] {
     kind: u8;
-    has_span: bool;
+    has_span: bool8;
     span_id: u64;
 }
 
 public machine classify_selection_target(
-    describing: bool,
-    is_local_kind: bool,
-    symbol_valid: bool,
-    parent_valid: bool,
+    describing: bool8,
+    is_local_kind: bool8,
+    symbol_valid: bool8,
+    parent_valid: bool8,
     symbol_id: u64,
     parent_id: u64
 ) -> TargetClassification {
@@ -99,7 +99,7 @@ public machine validate_product_alias_input(
             match check.is_product_input {
                 false -> ALIAS_NOT_PRODUCT_INPUT,
                 true -> {
-                    let ok: bool = check.head_matches && check.input_occurrence == check.alias_reference && check.input_declaration == check.alias_declaration
+                    let ok: bool8 = check.head_matches && check.input_occurrence == check.alias_reference && check.input_declaration == check.alias_declaration
                         && check.decl_is_valid_type_alias && check.provenance_matches && check.args_len_matches;
                     match ok {
                         true -> ALIAS_OK,
@@ -115,7 +115,7 @@ machine contains_u64_loop(
     count: u64,
     target: u64,
     pos: u64
-) -> bool
+) -> bool8
     requires count <= items.length
     requires pos <= count
     terminates by count - pos {
@@ -147,7 +147,7 @@ machine validate_designated_loop(
         true -> DESIG_OK,
         false -> {
             let row: DesignatedInputRow = inputs[pos];
-            let attached_ok: bool = contains_u64_loop(attached, attached_count, row.occurrence, 0u64);
+            let attached_ok: bool8 = contains_u64_loop(attached, attached_count, row.occurrence, 0u64);
             match row.target_id != row.ledger_target_id || !attached_ok {
                 true -> DESIG_UNATTACHED_OR_MISMATCH,
                 false ->
@@ -173,9 +173,9 @@ machine validate_designated_loop(
 
 // Validate Build selection designation inputs with O(1) empty and single-input fast paths.
 public machine validate_designated_inputs(
-    request_matches: bool,
-    owner_matches: bool,
-    is_boundary_selection_protocol: bool,
+    request_matches: bool8,
+    owner_matches: bool8,
+    is_boundary_selection_protocol: bool8,
     phase: u8,
     inputs: @[DesignatedInputRow],
     input_count: u64,
@@ -204,7 +204,7 @@ public machine validate_designated_inputs(
                                     match input_count == 1u64 {
                                         true -> {
                                             let row: DesignatedInputRow = inputs[0u64];
-                                            let attached_ok: bool = contains_u64_loop(attached, attached_count, row.occurrence, 0u64);
+                                            let attached_ok: bool8 = contains_u64_loop(attached, attached_count, row.occurrence, 0u64);
                                             match row.target_id != row.ledger_target_id || !attached_ok {
                                                 true -> DESIG_UNATTACHED_OR_MISMATCH,
                                                 false ->
@@ -224,7 +224,7 @@ public machine validate_designated_inputs(
 
 public data AppliedDomainRow [copy] {
     declaration_id: u64;
-    theory_ok: bool;
+    theory_ok: bool8;
 }
 
 machine bsearch_sorted_u64_loop(
@@ -232,7 +232,7 @@ machine bsearch_sorted_u64_loop(
     target: u64,
     low: u64,
     high: u64
-) -> bool
+) -> bool8
     requires low <= high
     requires high <= items.length
     terminates by high - low {
@@ -268,7 +268,7 @@ machine applied_domain_has_ok_theory_loop(
     count: u64,
     owner_id: u64,
     pos: u64
-) -> bool
+) -> bool8
     requires count <= applied.length
     requires pos <= count
     terminates by count - pos {
@@ -293,10 +293,10 @@ public machine proof_fact_owned_by_template_domain(
     domain_fact_count: u64,
     template_requirements: @[u64],
     template_count: u64,
-    has_type_parameters: bool,
+    has_type_parameters: bool8,
     applied_domains: @[AppliedDomainRow],
     applied_count: u64
-) -> bool
+) -> bool8
     requires domain_fact_count <= domain_facts.length
     requires template_count <= template_requirements.length
     requires applied_count <= applied_domains.length {
@@ -320,7 +320,7 @@ machine all_have_spans_loop(
     contracts: @[ContractSpanRow],
     count: u64,
     pos: u64
-) -> bool
+) -> bool8
     requires count <= contracts.length
     requires pos <= count
     terminates by count - pos {
@@ -339,7 +339,7 @@ machine carried_contains_contract_loop(
     carried_count: u64,
     target: ContractSpanRow,
     pos: u64
-) -> bool
+) -> bool8
     requires carried_count <= carried.length
     requires pos <= carried_count
     terminates by carried_count - pos {
@@ -361,7 +361,7 @@ machine all_contracts_carried_loop(
     carried: @[ContractSpanRow],
     carried_count: u64,
     pos: u64
-) -> bool
+) -> bool8
     requires ref_count <= refinement.length
     requires carried_count <= carried.length
     requires pos <= ref_count
@@ -377,12 +377,12 @@ machine all_contracts_carried_loop(
 }
 
 public machine refinement_carried_by_view(
-    same_symbol: bool,
+    same_symbol: bool8,
     refinement: @[ContractSpanRow],
     ref_count: u64,
     carried: @[ContractSpanRow],
     carried_count: u64
-) -> bool
+) -> bool8
     requires ref_count <= refinement.length
     requires carried_count <= carried.length {
     match same_symbol || ref_count == 0u64 {

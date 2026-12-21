@@ -11,7 +11,7 @@ public machine apply(
     result: |receiver|::Invocation,
     text: @[u8],
     manifest: @mutable |planner|::ParsedBuildManifest
-) -> bool {
+) -> bool8 {
     transition result {
         |receiver|::Invocation::Completed { receiver_type, root_id, destination, proof, tests_disabled } -> {
             transition {
@@ -61,7 +61,7 @@ machine retain_product(
     destination: |product|::Destination,
     text: @[u8],
     manifest: @mutable |planner|::ParsedBuildManifest
-) -> bool {
+) -> bool8 {
     let kind: u8 = product_kind(destination);
     let size: u64 = match destination {
         |product|::Destination::Named { length,.. } -> length,
@@ -95,6 +95,6 @@ machine retain_product(
 // without policy overrides need the effective value from planning.
 public machine uses_default_proof_limit(
     plan: @|planner|::ValidatedBuildPlan
-) -> bool {
+) -> bool8 {
     plan.evaluated_settings.proof_index_expansion_terms == |settings|::DEFAULT_PROOF_INDEX_EXPANSION_TERMS
 }

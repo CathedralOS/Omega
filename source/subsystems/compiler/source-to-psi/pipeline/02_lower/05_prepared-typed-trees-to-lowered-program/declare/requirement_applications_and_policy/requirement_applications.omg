@@ -30,7 +30,7 @@ public data ReqArgSource [copy] {
     kind: u64;
     a: u64;
     b: u64;
-    has_bounds: bool;
+    has_bounds: bool8;
 }
 
 public data ReqAppSource [copy] {
@@ -47,7 +47,7 @@ public data ClosedReachArg [copy] {
 }
 
 public data PublishedArgsResult [copy] {
-    ok: bool;
+    ok: bool8;
     count: u64;
     args: [ClosedReachArg; 6];
     prepare_entry_machine: u64;
@@ -65,8 +65,8 @@ public data MachineContractRow [copy] {
 
 public data BoundaryCallbackRow [copy] {
     boundary_id: u64;
-    is_prepare: bool;
-    has_application: bool;
+    is_prepare: bool8;
+    has_application: bool8;
     app: ReqAppSource;
     completed_arg_count: u64;
     completed_args: [ClosedReachArg; 6];
@@ -98,7 +98,7 @@ machine intern_id(
 machine app_has_machine_loop(
     app: @ReqAppSource,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= 6u64
     terminates by 6u64 - idx {
     match (idx < app.arg_count) && (idx < 6u64) {
@@ -113,7 +113,7 @@ machine app_has_machine_loop(
 
 public machine app_has_machine_arg(
     app: @ReqAppSource
-) -> bool {
+) -> bool8 {
     match app.arg_count == 0u64 {
         true -> false,
         false -> app_has_machine_loop(app, 0u64)
@@ -125,7 +125,7 @@ machine header_args_loop(
     interner: @mutable InternTable,
     out: @mutable [ClosedReachArg],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= 6u64 && out.length >= 6u64
     terminates by 6u64 - idx {
     match (idx < app.arg_count) && (idx < 6u64) {
@@ -177,7 +177,7 @@ public machine header_arguments(
                 error_code: 0u64
             },
         false -> {
-            let ok: bool = header_args_loop(app, interner, @mutable out[..], 0u64);
+            let ok: bool8 = header_args_loop(app, interner, @mutable out[..], 0u64);
             match ok {
                 true -> PublishedArgsResult {
                         ok: true,
@@ -202,7 +202,7 @@ machine contracts_is_sorted_loop(
     rows: @[MachineContractRow],
     count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires count <= rows.length && idx <= count
     terminates by count - idx {
     transition idx >= count {
@@ -291,7 +291,7 @@ machine sort_contracts_insertion(
     rows: @mutable [MachineContractRow],
     len: u64,
     _i: u64
-) -> bool
+) -> bool8
     requires rows.length > 0u64 && _i <= rows.length {
     let count: u64 = match len <= rows.length {
         true -> len,
@@ -339,18 +339,18 @@ machine lower_bound_contract(
 public machine callback_bounds_admits(
     required_mask: u64,
     behavior_bits: u64
-) -> bool {
-    let forbid_svc: bool = (required_mask % 2u64) == 1u64;
-    let forbid_susp: bool = ((required_mask / 2u64) % 2u64) == 1u64;
-    let forbid_blk: bool = ((required_mask / 4u64) % 2u64) == 1u64;
-    let forbid_cr: bool = ((required_mask / 8u64) % 2u64) == 1u64;
-    let req_term: bool = ((required_mask / 16u64) % 2u64) == 1u64;
+) -> bool8 {
+    let forbid_svc: bool8 = (required_mask % 2u64) == 1u64;
+    let forbid_susp: bool8 = ((required_mask / 2u64) % 2u64) == 1u64;
+    let forbid_blk: bool8 = ((required_mask / 4u64) % 2u64) == 1u64;
+    let forbid_cr: bool8 = ((required_mask / 8u64) % 2u64) == 1u64;
+    let req_term: bool8 = ((required_mask / 16u64) % 2u64) == 1u64;
 
-    let svc_bad: bool = forbid_svc && ((behavior_bits % 2u64) == 1u64);
-    let susp_bad: bool = forbid_susp && (((behavior_bits / 2u64) % 2u64) == 1u64);
-    let blk_bad: bool = forbid_blk && (((behavior_bits / 4u64) % 2u64) == 1u64);
-    let cr_bad: bool = forbid_cr && (((behavior_bits / 8u64) % 2u64) == 1u64);
-    let term_bad: bool = req_term && (((behavior_bits / 16u64) % 2u64) == 0u64);
+    let svc_bad: bool8 = forbid_svc && ((behavior_bits % 2u64) == 1u64);
+    let susp_bad: bool8 = forbid_susp && (((behavior_bits / 2u64) % 2u64) == 1u64);
+    let blk_bad: bool8 = forbid_blk && (((behavior_bits / 4u64) % 2u64) == 1u64);
+    let cr_bad: bool8 = forbid_cr && (((behavior_bits / 8u64) % 2u64) == 1u64);
+    let term_bad: bool8 = req_term && (((behavior_bits / 16u64) % 2u64) == 0u64);
     (!svc_bad) && (!susp_bad) && (!blk_bad) && (!cr_bad) && (!term_bad)
 }
 
@@ -359,7 +359,7 @@ machine publish_callback_arg(
     arg: ReqArgSource,
     contracts: @[MachineContractRow],
     contract_count: u64,
-    is_prepare: bool,
+    is_prepare: bool8,
     interner: @mutable InternTable,
     entry_machine: @mutable u64,
     out_arg: @mutable ClosedReachArg
@@ -396,21 +396,21 @@ machine publish_callback_arg(
                 false -> 1u64,
                 true -> {
                     let row: MachineContractRow = contracts[start];
-                    let has_dup: bool = match (start + 1u64 < contract_count) && (start + 1u64 < contracts.length) {
+                    let has_dup: bool8 = match (start + 1u64 < contract_count) && (start + 1u64 < contracts.length) {
                         true -> contracts[start + 1u64].symbol_key == arg.a,
                         false -> false
                     };
                     match (row.symbol_key != arg.a) || has_dup {
                         true -> 1u64,
                         false -> {
-                            let bounds_ok: bool = match arg.has_bounds {
+                            let bounds_ok: bool8 = match arg.has_bounds {
                                 true -> callback_bounds_admits(arg.b, row.behavior_bits),
                                 false -> true
                             };
                             match bounds_ok {
                                 false -> 2u64,
                                 true -> {
-                                    let dup_entry: bool = is_prepare && ($entry_machine != 0u64);
+                                    let dup_entry: bool8 = is_prepare && ($entry_machine != 0u64);
                                     match dup_entry {
                                         true -> 3u64,
                                         false -> {
@@ -443,7 +443,7 @@ machine publish_callback_args_loop(
     app: @ReqAppSource,
     contracts: @[MachineContractRow],
     contract_count: u64,
-    is_prepare: bool,
+    is_prepare: bool8,
     interner: @mutable InternTable,
     out: @mutable [ClosedReachArg],
     entry_machine: @mutable u64,
@@ -471,7 +471,7 @@ machine any_boundary_has_machine_loop(
     boundaries: @[BoundaryCallbackRow],
     count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= boundaries.length
     terminates by boundaries.length - idx {
     match (idx < count) && (idx < boundaries.length) {
@@ -524,7 +524,7 @@ machine complete_boundaries_loop(
                             mutable shape_err: u64 = 0u64;
                             match row.is_prepare {
                                 true -> {
-                                    let valid_shape: bool = (row.app.arg_count == 4u64) && (out[0u64].kind == 1u64) && (out[1u64].kind == 1u64)
+                                    let valid_shape: bool8 = (row.app.arg_count == 4u64) && (out[0u64].kind == 1u64) && (out[1u64].kind == 1u64)
                                         && (out[2u64].kind == 3u64) && (out[3u64].kind == 2u64) && (entry_machine != 0u64);
                                     match valid_shape {
                                         false -> {
@@ -589,7 +589,7 @@ public machine complete_callbacks(
     interner: @mutable InternTable,
     caller_entries: @mutable [PreparedActivationEntry],
     caller_entry_count: @mutable u64,
-    did_sort_contracts: @mutable bool
+    did_sort_contracts: @mutable bool8
 ) -> u64 {
     $did_sort_contracts = false;
     match (boundary_count == 0u64) || (!any_boundary_has_machine_loop(@boundaries[..], boundary_count, 0u64)) {

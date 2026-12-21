@@ -6,7 +6,7 @@ public trait StreamSettingsTests {
 }
 
 machine check(
-    ok: bool
+    ok: bool8
 )
     crashes? Trap {
     transition ok {

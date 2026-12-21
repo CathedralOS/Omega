@@ -26,35 +26,35 @@ public const CACHE_POLICY_READ_METADATA_REJECTED: u8 = 9u8;
 public const CACHE_POLICY_EVICTION_PLAN_INVALID: u8 = 10u8;
 
 public data CacheCustodyPolicyInput [copy] {
-    is_unix: bool;
-    ancestor_is_symlink: bool;
-    ancestor_is_dir: bool;
+    is_unix: bool8;
+    ancestor_is_symlink: bool8;
+    ancestor_is_dir: bool8;
     ancestor_uid: u64;
     effective_uid: u64;
     ancestor_mode: u64;
-    private_dir_is_dir: bool;
-    private_dir_identity_matches: bool;
+    private_dir_is_dir: bool8;
+    private_dir_identity_matches: bool8;
     private_dir_mode: u64;
-    lock_is_symlink: bool;
-    lock_is_regular_file: bool;
-    lock_handle_is_file: bool;
+    lock_is_symlink: bool8;
+    lock_is_regular_file: bool8;
+    lock_handle_is_file: bool8;
     lock_handle_identity: |cache_locks|::FileIdentity;
     lock_path_identity: |cache_locks|::FileIdentity;
     lock_owner_uid: u64;
     lock_mode: u64;
-    has_extended_acl: bool;
+    has_extended_acl: bool8;
     acl_tags: [u64; 8];
     acl_tag_count: u64;
-    parent_identity_matches: bool;
+    parent_identity_matches: bool8;
     observed_entries: u64;
     pending_entries: u64;
-    has_storage_override: bool;
-    override_absolute: bool;
-    has_storage_fallback: bool;
-    fallback_absolute: bool;
-    artifact_exists: bool;
-    artifact_is_symlink: bool;
-    artifact_is_regular_file: bool;
+    has_storage_override: bool8;
+    override_absolute: bool8;
+    has_storage_fallback: bool8;
+    fallback_absolute: bool8;
+    artifact_exists: bool8;
+    artifact_is_symlink: bool8;
+    artifact_is_regular_file: bool8;
     artifact_declared_bytes: u64;
     artifact_read_bytes: u64;
     artifact_max_bytes: u64;
@@ -65,7 +65,7 @@ public data CacheCustodyPolicySummary [copy] {
     git_byte_limit: u64;
     local_byte_limit: u64;
     high_water_bytes: u64;
-    skipped_chmod_fast_path: bool;
+    skipped_chmod_fast_path: bool8;
     eviction_count: u64;
     evicted_bytes: u64;
 }
@@ -75,10 +75,10 @@ public data HostAndBuildAuditPolicySummary [copy] {
     host_providers_status: u8;
     product_package_count: u64;
     root_grant_count: u64;
-    build_grants_selected: bool;
-    build_request_admitted: bool;
+    build_grants_selected: bool8;
+    build_request_admitted: bool8;
     review_decision_tag: u8;
-    review_document_valid: bool;
+    review_document_valid: bool8;
 }
 
 machine copy_bytes_to_fixed64_loop(
@@ -99,7 +99,7 @@ machine copy_bytes_to_fixed64_loop(
 
 public machine is_safe_direct_cache_child_name(
     child_name: @[u8]
-) -> bool {
+) -> bool8 {
     transition child_name.length == 0u64 || child_name.length > 64u64 {
         true -> false,
         false -> {
@@ -134,7 +134,7 @@ public machine evaluate_cache_custody_policy_with_scratch(
     lru_entry_count: u64,
     cache_max_bytes: u64,
     lru_candidates_scratch: @mutable [|artifact_store|::LruCandidate],
-    lru_evicted_flags_out: @mutable [bool]
+    lru_evicted_flags_out: @mutable [bool8]
 ) -> CacheCustodyPolicySummary {
     let storage_base: |artifact_store|::StorageBaseOutcome = |artifact_store|::resolve_user_storage_base(
         policy_input.has_storage_override,
@@ -146,7 +146,7 @@ public machine evaluate_cache_custody_policy_with_scratch(
         policy_input.has_storage_fallback,
         policy_input.fallback_absolute
     );
-    let storage_base_ok: bool = storage_base.kind == |artifact_store|::STORAGE_BASE_USE_OVERRIDE || storage_base.kind == |artifact_store|::STORAGE_BASE_USE_FALLBACK;
+    let storage_base_ok: bool8 = storage_base.kind == |artifact_store|::STORAGE_BASE_USE_OVERRIDE || storage_base.kind == |artifact_store|::STORAGE_BASE_USE_FALLBACK;
     transition !storage_base_ok {
         true -> failed_cache_policy_summary(CACHE_POLICY_STORAGE_BASE_REJECTED),
         false -> {
@@ -221,7 +221,7 @@ public machine evaluate_cache_custody_policy_with_scratch(
                                                                         policy_input.artifact_read_bytes,
                                                                         policy_input.artifact_max_bytes
                                                                     );
-                                                                    let read_ok: bool = read_status == |artifact_store|::READ_STATUS_VALID || read_status == |artifact_store|::READ_STATUS_MISSING;
+                                                                    let read_ok: bool8 = read_status == |artifact_store|::READ_STATUS_VALID || read_status == |artifact_store|::READ_STATUS_MISSING;
                                                                     transition !read_ok {
                                                                         true -> failed_cache_policy_summary(CACHE_POLICY_READ_METADATA_REJECTED),
                                                                         false -> {
@@ -274,7 +274,7 @@ public machine evaluate_cache_custody_policy(
     cache_max_bytes: u64
 ) -> CacheCustodyPolicySummary {
     mutable lru_candidates_scratch: [|artifact_store|::LruCandidate; 8];
-    mutable lru_evicted_flags_out: [bool; 8];
+    mutable lru_evicted_flags_out: [bool8; 8];
     evaluate_cache_custody_policy_with_scratch(
         child_entry_name,
         policy_input,
@@ -289,19 +289,19 @@ public machine evaluate_cache_custody_policy(
 // Evaluates reviewed host package lock/provider admission and restricted Build
 // grant decisions together using caller-owned scratch slices.
 public machine evaluate_host_and_build_audit_policy_with_scratch(
-    host_lock_is_absolute: bool,
+    host_lock_is_absolute: bool8,
     host_lock_expected_hex: @[u8],
     host_lock_byte_count: u64,
     host_lock_maximum_bytes: u64,
     host_lock_actual_digest: @[u8; 32],
-    host_lock_valid_utf8: bool,
-    has_target_profile: bool,
+    host_lock_valid_utf8: bool8,
+    has_target_profile: bool8,
     root_role: u8,
     root_package: u64,
     occurrences: @[|host_packages|::ReviewedOccurrenceRow],
     semantic_grants: @[|host_packages|::SemanticGrantRow],
     build_sections: @[|build_grants|::SectionOriginMatch],
-    phase_admitted: bool,
+    phase_admitted: bool8,
     required_build_grant_bit: u64,
     build_review_document: @[u8],
     build_decision_line: @[u8],
@@ -332,7 +332,7 @@ public machine evaluate_host_and_build_audit_policy_with_scratch(
         build_sections.length,
         deployment_masks_scratch
     );
-    let build_admitted: bool = match grants_selection.selected && grants_selection.deployment_count <= deployment_masks_scratch.length {
+    let build_admitted: bool8 = match grants_selection.selected && grants_selection.deployment_count <= deployment_masks_scratch.length {
         true ->
             |build_grants|::occurrence_build_grants_admits(
                 phase_admitted,
@@ -342,7 +342,7 @@ public machine evaluate_host_and_build_audit_policy_with_scratch(
             ),
         false -> phase_admitted && required_build_grant_bit != 0u64
     };
-    let document_valid: bool = |build_grants|::review_doc_format_valid(build_review_document);
+    let document_valid: bool8 = |build_grants|::review_doc_format_valid(build_review_document);
     let decision_tag: u8 = |build_grants|::parse_decision_line(build_decision_line, expected_build_key);
     HostAndBuildAuditPolicySummary {
         host_lock_status: open_status,
@@ -358,19 +358,19 @@ public machine evaluate_host_and_build_audit_policy_with_scratch(
 
 // Fixed-capacity compatibility wrapper over `evaluate_host_and_build_audit_policy_with_scratch`.
 public machine evaluate_host_and_build_audit_policy(
-    host_lock_is_absolute: bool,
+    host_lock_is_absolute: bool8,
     host_lock_expected_hex: @[u8],
     host_lock_byte_count: u64,
     host_lock_maximum_bytes: u64,
     host_lock_actual_digest: @[u8; 32],
-    host_lock_valid_utf8: bool,
-    has_target_profile: bool,
+    host_lock_valid_utf8: bool8,
+    has_target_profile: bool8,
     root_role: u8,
     root_package: u64,
     occurrences: @[|host_packages|::ReviewedOccurrenceRow],
     semantic_grants: @[|host_packages|::SemanticGrantRow],
     build_sections: @[|build_grants|::SectionOriginMatch],
-    phase_admitted: bool,
+    phase_admitted: bool8,
     required_build_grant_bit: u64,
     build_review_document: @[u8],
     build_decision_line: @[u8],

@@ -10,7 +10,7 @@ public trait PlainAffineRegionsAndAccessTests {
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition (cond) {
@@ -61,7 +61,7 @@ public machine test_region_tree_availability_partitions_and_meet()
     other_a[0u64] = 1u64;
     other_a[1u64] = 2u64;
     other_a[2u64] = 3u64;
-    mutable other_live: [bool; 3];
+    mutable other_live: [bool8; 3];
     other_live[0u64] = true;
     other_live[1u64] = false;
     other_live[2u64] = true;
@@ -1123,7 +1123,7 @@ public machine test_region_tree_and_meet_unbounded_slices()
         children: @mutable [|reg|::ChildSlot],
         base_seg: u64,
         count: u64,
-        available: bool
+        available: bool8
     )
         crashes? Trap
         requires base_seg <= 1000000u64 && count <= 1000u64

@@ -34,17 +34,17 @@ public const SEL_ROW_OTHER: u8 = 0u8;
 public const SEL_ROW_LATE_CHECKED_STATIC_ARG: u8 = 1u8;
 
 public data RegistrarShapeInput [copy] {
-    has_request: bool;
-    has_boundary_decl: bool;
-    is_sealed_install: bool;
-    has_receiver: bool;
+    has_request: bool8;
+    has_boundary_decl: bool8;
+    is_sealed_install: bool8;
+    has_receiver: bool8;
     registrar_symbol: u32;
     registrar_trait: u32;
-    has_static_member: bool;
-    method_has_member: bool;
+    has_static_member: bool8;
+    method_has_member: bool8;
     method_lifetime_count: u32;
-    has_trait_signature: bool;
-    method_owner_is_boundary: bool;
+    has_trait_signature: bool8;
+    method_owner_is_boundary: bool8;
 }
 
 public data PreparedConsistencyInput [copy] {
@@ -53,22 +53,22 @@ public data PreparedConsistencyInput [copy] {
     target_sym: u32;
     prev_supplying_owner: u32;
     prev_timer_slot: u32;
-    prev_scope_same_app: bool;
-    prev_app_valid: bool;
+    prev_scope_same_app: bool8;
+    prev_app_valid: bool8;
     prev_app_owner: u32;
     prev_app_reg_op: u32;
 }
 
 public data TargetSelectionInput [copy] {
-    has_prepared: bool;
+    has_prepared: bool8;
     prev_target: u32;
     target_sym: u32;
-    header_has_binders: bool;
-    keeps_declared_signatures: bool;
+    header_has_binders: bool8;
+    keeps_declared_signatures: bool8;
     method_arg_count: u64;
-    has_closed: bool;
+    has_closed: bool8;
     closed_target: u32;
-    caller_is_open: bool;
+    caller_is_open: bool8;
 }
 
 public data TargetSelectionResult [copy] {
@@ -77,12 +77,12 @@ public data TargetSelectionResult [copy] {
 }
 
 public data StaticArgNode [copy] {
-    has_authored_selection: bool;
+    has_authored_selection: bool8;
     authored_occurrence: u32;
     symbol: u32;
     arg_start: u32;
     arg_len: u32;
-    has_member: bool;
+    has_member: bool8;
     member_node: u32;
 }
 
@@ -116,7 +116,7 @@ public machine validate_registrar_shape(
 machine args_slice_eq(
     a: @[u32],
     b: @[u32]
-) -> bool
+) -> bool8
     requires a.length <= 1048576u64
     requires b.length <= 1048576u64 {
     transition a.length == b.length {
@@ -128,7 +128,7 @@ machine args_slice_eq(
         a: @[u32],
         b: @[u32],
         i: u64
-    ) -> bool
+    ) -> bool8
         requires a.length <= 1048576u64
         requires b.length == a.length
         requires i <= a.length
@@ -152,8 +152,8 @@ public machine validate_existing_prepared(
 ) -> u8
     requires prev_method_args.length <= 1048576u64
     requires cur_method_args.length <= 1048576u64 {
-    let scope_bad: bool = input.prev_supplying_owner != input.caller_sym || input.prev_timer_slot != input.timer_slot || !input.prev_scope_same_app;
-    let app_mismatch: bool = input.prev_app_owner != input.caller_sym || input.prev_app_reg_op != input.target_sym || !args_slice_eq(
+    let scope_bad: bool8 = input.prev_supplying_owner != input.caller_sym || input.prev_timer_slot != input.timer_slot || !input.prev_scope_same_app;
+    let app_mismatch: bool8 = input.prev_app_owner != input.caller_sym || input.prev_app_reg_op != input.target_sym || !args_slice_eq(
         prev_method_args,
         cur_method_args
     );
@@ -169,7 +169,7 @@ public machine validate_existing_prepared(
 public machine select_prepared_target(
     input: TargetSelectionInput
 ) -> TargetSelectionResult {
-    let needs_closed: bool = input.header_has_binders || !input.keeps_declared_signatures;
+    let needs_closed: bool8 = input.header_has_binders || !input.keeps_declared_signatures;
     transition {
         input.has_closed -> {
             let sel: u32 = input.closed_target;
@@ -195,7 +195,7 @@ public machine select_prepared_target(
 // `(authored_occurrence, symbol)` pair without cloning argument subtrees.
 data IrqPushResult [copy] {
     sp: u64;
-    overflow: bool;
+    overflow: bool8;
 }
 
 machine push_children_rev(
@@ -233,7 +233,7 @@ machine push_children_rev(
 }
 
 machine clear_visited_bools(
-    visited: @mutable [bool],
+    visited: @mutable [bool8],
     count: u64,
     i: u64
 )
@@ -258,13 +258,13 @@ machine clear_visited_bools(
 public machine collect_late_static_selections_with_scratch(
     nodes: @[StaticArgNode],
     arg_children: @[u32],
-    has_registrar_selection: bool,
+    has_registrar_selection: bool8,
     registrar_occurrence: u32,
     target_sym: u32,
     registrar_root: u32,
     timer_slot_root: u32,
     work_stack: @mutable [u32],
-    visited: @mutable [bool],
+    visited: @mutable [bool8],
     out_pairs: @mutable [LateSelectionPair]
 ) -> LateSelectionCollectResult
     requires nodes.length <= 1048576u64
@@ -305,7 +305,7 @@ public machine collect_late_static_selections_with_scratch(
         sp: u64,
         out_pairs: @mutable [LateSelectionPair],
         count: u64,
-        visited: @mutable [bool],
+        visited: @mutable [bool8],
         unvisited: u64
     ) -> LateSelectionCollectResult
         requires nodes.length <= 1048576u64
@@ -387,7 +387,7 @@ public machine collect_late_static_selections_with_scratch(
 public machine collect_late_static_selections(
     nodes: @[StaticArgNode],
     arg_children: @[u32],
-    has_registrar_selection: bool,
+    has_registrar_selection: bool8,
     registrar_occurrence: u32,
     target_sym: u32,
     registrar_root: u32,
@@ -427,7 +427,7 @@ public machine collect_late_static_selections(
         seen_len: u64,
         target: u32,
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires seen_len <= seen.length
         requires idx <= seen_len
         terminates by seen_len - idx {
@@ -525,7 +525,7 @@ public machine collect_late_static_selections(
 public machine filter_finalizable_late_selections(
     pairs: @[LateSelectionPair],
     pair_count: u64,
-    symbol_valid: @[bool],
+    symbol_valid: @[bool8],
     selection_row_kind: @[u8],
     out_finalized: @mutable [LateSelectionPair]
 ) -> LateSelectionCollectResult
@@ -539,7 +539,7 @@ public machine filter_finalizable_late_selections(
     machine walk(
         pairs: @[LateSelectionPair],
         pair_count: u64,
-        symbol_valid: @[bool],
+        symbol_valid: @[bool8],
         selection_row_kind: @[u8],
         out_finalized: @mutable [LateSelectionPair],
         i: u64,
@@ -559,7 +559,7 @@ public machine filter_finalizable_late_selections(
                 let p: LateSelectionPair = pairs[i];
                 let sidx: u64 = p.symbol as u64;
                 let oidx: u64 = p.occurrence as u64;
-                let keep: bool = p.symbol > 0u32 && sidx < symbol_valid.length && symbol_valid[sidx] && oidx < selection_row_kind.length && selection_row_kind[oidx] == SEL_ROW_LATE_CHECKED_STATIC_ARG;
+                let keep: bool8 = p.symbol > 0u32 && sidx < symbol_valid.length && symbol_valid[sidx] && oidx < selection_row_kind.length && selection_row_kind[oidx] == SEL_ROW_LATE_CHECKED_STATIC_ARG;
                 transition !keep {
                     true -> walk(pairs, pair_count, symbol_valid, selection_row_kind, out_finalized, i + 1u64, count),
                     false -> {

@@ -10,7 +10,7 @@ public trait CounterexampleTests {
 }
 
 machine expect(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     match cond {
@@ -357,7 +357,7 @@ public machine test_ranges_exclusion_and_var_order_relaxation()
     satisfies CounterexampleTests::run
     crashes? Trap {
     let var_bits: [u32; 2] = [64u32, 64u32];
-    let is_defined: [bool; 2] = [false, false];
+    let is_defined: [bool8; 2] = [false, false];
     let cons: [|rg|::RangeConstraint; 4] = [
         |rg|::RangeConstraint {
             kind: |rg|::CONS_NE_LIT,
@@ -411,7 +411,7 @@ public machine test_ranges_interior_cap_and_empty_interval()
     satisfies CounterexampleTests::run
     crashes? Trap {
     let var_bits: [u32; 3] = [64u32, 64u32, 8u32];
-    let is_defined: [bool; 3] = [false, false, false];
+    let is_defined: [bool8; 3] = [false, false, false];
     let cons: [|rg|::RangeConstraint; 3] = [
         |rg|::RangeConstraint {
             kind: |rg|::CONS_LT_LIT,
@@ -500,7 +500,7 @@ public machine test_ranges_csr_worklist_and_sorted_exclusions()
         |rg|::UnsignedInterval { lo: 0u64, hi: 20u64, nonempty: true },
         |rg|::UnsignedInterval { lo: 0u64, hi: 255u64, nonempty: true }
     ];
-    mutable in_worklist: [bool; 5] = [false, false, false, false, false];
+    mutable in_worklist: [bool8; 5] = [false, false, false, false, false];
     mutable pop_counts: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
     mutable worklist: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
 
@@ -667,7 +667,7 @@ public machine test_known_bits_watch_csr_worklist()
         u64_unk
     ];
     mutable eval_counts: [u64; 3] = [0u64, 0u64, 0u64];
-    mutable in_worklist: [bool; 3] = [false, false, false];
+    mutable in_worklist: [bool8; 3] = [false, false, false];
     mutable worklist: [u64; 3] = [0u64, 0u64, 0u64];
 
     expect(|kb|::propagate_equalities_worklist(
@@ -700,7 +700,7 @@ public machine test_known_bits_watch_csr_worklist()
     let contra_watches: [u64; 2] = [0u64, 1u64];
     mutable cvals: [|kb|::KnownBits; 3] = [u64_unk, u64_unk, u64_unk];
     mutable cevals: [u64; 2] = [0u64, 0u64];
-    mutable cin: [bool; 2] = [false, false];
+    mutable cin: [bool8; 2] = [false, false];
     mutable cq: [u64; 2] = [0u64, 0u64];
     expect(!|kb|::propagate_equalities_worklist(
         2u64,
@@ -733,14 +733,14 @@ public machine test_counterexample_equation_kahn_csr_propagation()
         |rg|::DirectedEquationRule { subject_slot: 6u64, input_start: 6u64, input_end: 8u64 }
     ];
     let rule_inputs: [u64; 8] = [3u64, 2u64, 2u64, 1u64, 0u64, 1u64, 5u64, 0u64];
-    let unreached: [bool; 7] = [false, false, false, false, false, true, false];
+    let unreached: [bool8; 7] = [false, false, false, false, false, true, false];
 
-    mutable determined: [bool; 7] = [true, true, false, false, false, false, false];
+    mutable determined: [bool8; 7] = [true, true, false, false, false, false, false];
     mutable watcher_offsets: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
     mutable watcher_rules: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
     mutable remaining_inputs: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
     mutable queue: [u64; 7] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
-    mutable queued: [bool; 7] = [false, false, false, false, false, false, false];
+    mutable queued: [bool8; 7] = [false, false, false, false, false, false, false];
 
     // Without call-witness override: v0..v4 determined (5 values); v5, v6 remain false.
     let count_plain: u64 = |rg|::propagate_determined_equations_kahn(
@@ -760,7 +760,7 @@ public machine test_counterexample_equation_kahn_csr_propagation()
     expect(count_plain == 5u64 && determined[2u64] && determined[3u64] && determined[4u64] && !determined[5u64] && !determined[6u64]);
 
     // With call-witness override pinning v5 as determined: all 7 values resolve!
-    mutable determined_call: [bool; 7] = [true, true, false, false, false, true, false];
+    mutable determined_call: [bool8; 7] = [true, true, false, false, false, true, false];
     let count_call: u64 = |rg|::propagate_determined_equations_kahn(
         7u64,
         @rules[..],
@@ -799,7 +799,7 @@ public machine test_counterexample_300_vars_and_equalities_unbounded()
     mutable upper_offsets: [u64; 301];
     mutable upper_edges: [u64; 299];
     mutable intervals: [|rg|::UnsignedInterval; 300];
-    mutable in_wl_rg: [bool; 300];
+    mutable in_wl_rg: [bool8; 300];
     mutable pop_counts: [u64; 300];
     mutable wl_rg: [u64; 300];
     init_300_range_chain(
@@ -834,13 +834,13 @@ public machine test_counterexample_300_vars_and_equalities_unbounded()
     // 2. 300-value reverse-ordered directed equation Kahn propagation (> legacy 256 cap).
     mutable eq_rules: [|rg|::DirectedEquationRule; 299];
     mutable eq_inputs: [u64; 299];
-    mutable unreached: [bool; 300];
-    mutable det_ok: [bool; 300];
+    mutable unreached: [bool8; 300];
+    mutable det_ok: [bool8; 300];
     mutable watch_off: [u64; 301];
     mutable watch_rules: [u64; 299];
     mutable rem_inputs: [u64; 299];
     mutable eq_queue: [u64; 300];
-    mutable eq_queued: [bool; 300];
+    mutable eq_queued: [bool8; 300];
     init_300_kahn(@mutable eq_rules[..], @mutable eq_inputs[..], @mutable unreached[..], @mutable det_ok[..], 0u64);
     let det_all: u64 = |ep|::counterexample_propagate_determined_equations_kahn(
         300u64,
@@ -886,7 +886,7 @@ public machine test_counterexample_300_vars_and_equalities_unbounded()
     mutable kb_nbits: [|kb|::KnownBits; 302];
     mutable kb_ntgts: [|kb|::KnownBits; 302];
     mutable kb_evals: [u64; 300];
-    mutable kb_in_wl: [bool; 300];
+    mutable kb_in_wl: [bool8; 300];
     mutable kb_wl: [u64; 300];
     init_300_known_bits(
         @mutable nodes[..],
@@ -1003,8 +1003,8 @@ public machine test_counterexample_300_vars_and_equalities_unbounded()
     machine init_300_kahn(
         rls: @mutable [|rg|::DirectedEquationRule],
         inps: @mutable [u64],
-        unr: @mutable [bool],
-        det: @mutable [bool],
+        unr: @mutable [bool8],
+        det: @mutable [bool8],
         idx: u64
     )
         requires rls.length == 299u64 && inps.length == 299u64

@@ -44,10 +44,10 @@ public data ConformanceRowDecl [copy] {
     declaring_trait: u32;
     requirement: u32;
     realization_machine: |selection|::SymbolKey;
-    requirement_has_type_params: bool;
-    keeps_declared_signatures: bool;
-    operands_ok: bool;
-    closed_in_scope: bool;
+    requirement_has_type_params: bool8;
+    keeps_declared_signatures: bool8;
+    operands_ok: bool8;
+    closed_in_scope: bool8;
 }
 
 // One-based start in the shared table of refined bounds, in parameter
@@ -69,11 +69,11 @@ public data ConformanceDecl [copy] {
 public data MachineEdgeDecl [copy] {
     trait_symbol: u32;
     requirement_symbol: u32;
-    has_arguments: bool;
-    requirement_has_type_params: bool;
-    keeps_declared_signatures: bool;
-    operands_ok: bool;
-    closed_in_scope: bool;
+    has_arguments: bool8;
+    requirement_has_type_params: bool8;
+    keeps_declared_signatures: bool8;
+    operands_ok: bool8;
+    closed_in_scope: bool8;
 }
 
 public data MachineHeaderDecl [copy] {
@@ -147,10 +147,10 @@ public machine filter_open_header_requests_before_alloc(
 
 machine realization_is_demanded(
     rows: @[ConformanceRowDecl],
-    excluded: bool,
+    excluded: bool8,
     symbols: @[|selection|::SymbolKey],
     position: u64
-) -> bool
+) -> bool8
     requires position <= rows.length
     terminates by rows.length - position {
     transition position < rows.length {
@@ -217,7 +217,7 @@ machine scan_conformance_headers(
     rows: @[ConformanceRowDecl],
     bound_symbols: @[u32],
     original_count: u64,
-    excluded: bool,
+    excluded: bool8,
     symbols: @[|selection|::SymbolKey],
     requests: @mutable [HeaderRequest],
     roots: @mutable [u32],
@@ -235,7 +235,7 @@ machine scan_conformance_headers(
             let conformance: ConformanceDecl = conformances[position];
             let start: u64 = conformance.row_start as u64;
             let end: u64 = start + (conformance.row_count as u64);
-            let selected: bool = position >= original_count || |selection|::selection_contains(excluded, symbols, symbols.length, conformance.symbol)
+            let selected: bool8 = position >= original_count || |selection|::selection_contains(excluded, symbols, symbols.length, conformance.symbol)
                 || match start <= end && end <= rows.length {
                 true -> realization_is_demanded(@rows[start..end], excluded, symbols, 0u64),
                 false -> false
@@ -298,7 +298,7 @@ machine scan_machine_headers(
     edges: @[MachineEdgeDecl],
     bound_symbols: @[u32],
     original_count: u64,
-    excluded: bool,
+    excluded: bool8,
     symbols: @[|selection|::SymbolKey],
     requests: @mutable [HeaderRequest],
     roots: @mutable [u32],
@@ -316,7 +316,7 @@ machine scan_machine_headers(
             let declaration: MachineHeaderDecl = machines[position];
             let start: u64 = declaration.edge_start as u64;
             let end: u64 = start + (declaration.edge_count as u64);
-            let selected: bool = position >= original_count || |selection|::selection_contains(excluded, symbols, symbols.length, declaration.symbol);
+            let selected: bool8 = position >= original_count || |selection|::selection_contains(excluded, symbols, symbols.length, declaration.symbol);
             let next_request: u64 = match selected && start <= end && end <= edges.length {
                 true -> push_machine_edge_requests(declaration.symbol, @edges[start..end], requests, 0u64, request_count),
                 false -> request_count
@@ -380,7 +380,7 @@ public machine plan_conformance_headers(
     bound_symbols: @[u32],
     original_conformances: u64,
     original_machines: u64,
-    excluded: bool,
+    excluded: bool8,
     symbols: @[|selection|::SymbolKey],
     specialization_bounds: @[RefinedBoundSpan],
     requests: @mutable [HeaderRequest],
@@ -428,9 +428,9 @@ public data SymbolEntry [copy] {
 }
 
 public data EnteredMachine [copy] {
-    valid: bool;
+    valid: bool8;
     machine_symbol: u32;
-    names_state: bool;
+    names_state: bool8;
 }
 
 public machine entered_machine(
@@ -458,7 +458,7 @@ public machine is_finite_family_machine_value(
     type_references: @[|ifam|::TypeRefNode],
     finite_contract_words: @[u64],
     carrier: u32
-) -> bool {
+) -> bool8 {
     // Bit positions are arena indices. Bit zero is reserved for the invalid handle.
     let contract: u64 = |contracts|::resolve_callable_contract(type_references, carrier) as u64;
     let word_index: u64 = contract / 64u64;
@@ -472,32 +472,32 @@ public data ExprNodeRow [copy] {
     kind: u8;
     target_symbol: u32;
     application: u32;
-    has_application: bool;
-    has_app_args: bool;
+    has_application: bool8;
+    has_app_args: bool8;
     type_reference: u32;
-    dispatch_elsewhere: bool;
+    dispatch_elsewhere: bool8;
 }
 
 public data StmtNodeRow [copy] {
     kind: u8;
     root_expr: u32;
-    has_root_expr: bool;
+    has_root_expr: bool8;
     pattern_cond_expr: u32;
-    has_pattern_cond: bool;
+    has_pattern_cond: bool8;
     target_symbol: u32;
     application: u32;
-    has_application: bool;
-    dispatch_elsewhere: bool;
+    has_application: bool8;
+    dispatch_elsewhere: bool8;
 }
 
 public data ClauseExprRow [copy] {
     expr_handle: u32;
-    is_machine_level: bool;
+    is_machine_level: bool8;
 }
 
 public data MachineParamSummary [copy] {
     param_len: u32;
-    all_type_or_scalar_const: bool;
+    all_type_or_scalar_const: bool8;
 }
 
 public data DiscoveredSite [copy] {
@@ -505,8 +505,8 @@ public data DiscoveredSite [copy] {
     handle: u32;
     target_symbol: u32;
     application: u32;
-    has_application: bool;
-    selected_otherwise: bool;
+    has_application: bool8;
+    selected_otherwise: bool8;
 }
 
 machine record_expression_site(
@@ -524,8 +524,8 @@ machine record_expression_site(
         false -> site_count,
         true -> {
             let expression: ExprNodeRow = expressions[position];
-            let is_call: bool = expression.kind == EXPR_KIND_CALL;
-            let is_machine_value: bool = expression.kind == EXPR_KIND_MACHINE_VALUE && ((expression.has_application && expression.has_app_args)
+            let is_call: bool8 = expression.kind == EXPR_KIND_CALL;
+            let is_machine_value: bool8 = expression.kind == EXPR_KIND_MACHINE_VALUE && ((expression.has_application && expression.has_app_args)
                 || is_finite_family_machine_value(type_references, finite_contract_words, expression.type_reference));
             match is_call || is_machine_value {
                 false -> site_count,
@@ -785,19 +785,19 @@ public const APP_ACTION_GENERATE_OR_REUSE: u8 = 10u8;
 public const APP_ACTION_REJECT_ARITY: u8 = 11u8;
 
 public data ApplicationSiteInfo [copy] {
-    selected_otherwise: bool;
-    has_valid_application: bool;
-    is_static_machine_contract: bool;
+    selected_otherwise: bool8;
+    has_valid_application: bool8;
+    is_static_machine_contract: bool8;
     contract_parameter_count: u32;
-    is_closed_requirement: bool;
-    is_bodyless_machine: bool;
-    specializes_sealed_header: bool;
-    is_trait_requirement: bool;
-    has_owned_proof_parameter: bool;
-    is_erased_proof_machine: bool;
-    allow_runtime_values: bool;
-    open_map: bool;
-    open_callback: bool;
+    is_closed_requirement: bool8;
+    is_bodyless_machine: bool8;
+    specializes_sealed_header: bool8;
+    is_trait_requirement: bool8;
+    has_owned_proof_parameter: bool8;
+    is_erased_proof_machine: bool8;
+    allow_runtime_values: bool8;
+    open_map: bool8;
+    open_callback: bool8;
     argument_count: u32;
 }
 
@@ -828,15 +828,15 @@ public machine classify_application_site(
         parameter_kinds: @[u8],
         binding_kinds: @[u8],
         position: u64,
-        has_proof: bool,
-        has_runtime_value: bool,
-        has_open_operand: bool
+        has_proof: bool8,
+        has_runtime_value: bool8,
+        has_open_operand: bool8
     ) -> u8
         requires parameter_kinds.length == binding_kinds.length, position <= parameter_kinds.length
         terminates by parameter_kinds.length - position {
         transition {
             position < parameter_kinds.length -> {
-                let proof: bool = parameter_kinds[position] == PARAM_KIND_PROOF;
+                let proof: bool8 = parameter_kinds[position] == PARAM_KIND_PROOF;
                 let binding: u8 = binding_kinds[position];
                 scan_parameters(
                     info,
@@ -879,7 +879,7 @@ public data ReflectionTargetEntry [copy] {
 }
 
 public data ReflectionSiteMatch [copy] {
-    found: bool;
+    found: bool8;
     stmt_index: u64;
     operation: u8;
 }
@@ -943,8 +943,8 @@ public machine find_reflection_site(
 
 public data ReflectedFieldSpec [copy] {
     field_symbol: u32;
-    is_variant: bool;
-    is_erased: bool;
+    is_variant: bool8;
+    is_erased: bool8;
 }
 
 public data RecordExpansionPlan [copy] {
@@ -958,11 +958,11 @@ public data RecordExpansionPlan [copy] {
 // reconciles written vs borrowed context identity, and filters erased fields for runtime visits.
 public machine plan_record_field_expansion(
     operation: u8,
-    same_package: bool,
-    is_applied_or_quotient: bool,
-    has_written_context: bool,
+    same_package: bool8,
+    is_applied_or_quotient: bool8,
+    has_written_context: bool8,
     written_context_id: u32,
-    has_borrowed_context: bool,
+    has_borrowed_context: bool8,
     borrowed_context_id: u32,
     members: @[ReflectedFieldSpec],
     included_fields_out: @mutable [u32]
@@ -1033,7 +1033,7 @@ public machine plan_record_field_expansion(
                             included_field_count: 0u64
                         },
                     _ -> {
-                        let include: bool = operation == REFLECT_INSPECT || !m.is_erased;
+                        let include: bool8 = operation == REFLECT_INSPECT || !m.is_erased;
                         let next_len: u64 = match include && out_len < included_fields_out.length {
                             true -> {
                                 included_fields_out[out_len] = m.field_symbol;

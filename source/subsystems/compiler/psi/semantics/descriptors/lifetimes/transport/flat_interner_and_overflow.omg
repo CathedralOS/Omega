@@ -18,7 +18,7 @@ public data TransportLocKey [copy] {
 machine loc_key_eq(
     a: TransportLocKey,
     b: TransportLocKey
-) -> bool {
+) -> bool8 {
     a.root == b.root && a.field == b.field
 }
 
@@ -35,19 +35,19 @@ public data FlatTransportLocTable [copy] {
     hashes: [u64; 16];
     len: u64;
     buckets: [u64; 32];
-    table_active: bool;
+    table_active: bool8;
 }
 
 public data LocLookupResult [copy] {
-    found: bool;
+    found: bool8;
     id: u64;
 }
 
 public data LocInternSliceResult [copy] {
-    ok: bool;
+    ok: bool8;
     id: u64;
     next_len: u64;
-    table_active: bool;
+    table_active: bool8;
 }
 
 machine loc_next_slot(
@@ -104,7 +104,7 @@ machine probe_insert_bucket_slice(
     slot: u64,
     steps_left: u64,
     entry_id: u64
-) -> bool
+) -> bool8
     requires slot < buckets.length
     reaches none
     terminates by steps_left {
@@ -128,7 +128,7 @@ machine populate_buckets_slice_loop(
     buckets: @mutable [u64],
     idx: u64,
     len: u64
-) -> bool
+) -> bool8
     requires len <= locs.length && len <= hashes.length && idx <= len && buckets.length > 0u64
     reaches none
     terminates by len - idx {
@@ -147,10 +147,10 @@ machine populate_buckets_slice_loop(
 }
 
 public data BucketProbeResult [copy] {
-    found: bool;
+    found: bool8;
     id: u64;
     empty_slot: u64;
-    has_empty: bool;
+    has_empty: bool8;
 }
 
 machine probe_lookup_slice(
@@ -193,7 +193,7 @@ public machine loc_table_lookup_slices(
     hashes: @[u64],
     len: u64,
     buckets: @[u64],
-    table_active: bool,
+    table_active: bool8,
     key: TransportLocKey
 ) -> LocLookupResult {
     transition (len <= locs.length && len <= hashes.length) {
@@ -228,7 +228,7 @@ public machine loc_table_intern_slices(
     hashes: @mutable [u64],
     len: u64,
     buckets: @mutable [u64],
-    table_active: bool,
+    table_active: bool8,
     key: TransportLocKey
 ) -> LocInternSliceResult {
     transition (len <= locs.length && len <= hashes.length) {
@@ -345,7 +345,7 @@ public data FlatOverflowTable [copy] {
 }
 
 public data OverflowUpdateSliceResult [copy] {
-    ok: bool;
+    ok: bool8;
     next_len: u64;
 }
 
@@ -354,13 +354,13 @@ machine pos_lt(
     ao: u64,
     bb: u64,
     bo: u64
-) -> bool {
+) -> bool8 {
     (ab < bb) || (ab == bb && ao < bo)
 }
 
 machine ov_strictly_sorted(
     xs: @[OverflowEntry]
-) -> bool {
+) -> bool8 {
     transition (xs.length <= 1u64) {
         true -> true,
         false -> scan(xs, 1u64)
@@ -369,7 +369,7 @@ machine ov_strictly_sorted(
     machine scan(
         rows: @[OverflowEntry],
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires idx >= 1u64 && idx <= rows.length
         reaches none
         terminates by rows.length - idx {
@@ -489,7 +489,7 @@ public machine overflow_union_mask(
     block: u64,
     ordinal: u64,
     mask: u64
-) -> bool {
+) -> bool8 {
     let res: OverflowUpdateSliceResult = overflow_union_mask_slices(@mutable tbl.entries[..], tbl.len, block, ordinal, mask);
     match res.ok {
         true -> {
@@ -548,14 +548,14 @@ public data ResidenceCaptureKey [copy] {
 machine cap_eq(
     a: ResidenceCaptureKey,
     b: ResidenceCaptureKey
-) -> bool {
+) -> bool8 {
     a.position == b.position && a.source_id == b.source_id && a.dest_id == b.dest_id
 }
 
 machine cap_lt(
     a: ResidenceCaptureKey,
     b: ResidenceCaptureKey
-) -> bool {
+) -> bool8 {
     (a.position < b.position) || (a.position == b.position && a.source_id < b.source_id) || (a.position == b.position && a.source_id == b.source_id
         && a.dest_id < b.dest_id)
 }
@@ -566,13 +566,13 @@ public data FlatResidenceCaptureTable [copy] {
 }
 
 public data ResidenceCaptureInsertSliceResult [copy] {
-    ok: bool;
+    ok: bool8;
     next_len: u64;
 }
 
 machine cap_strictly_sorted(
     xs: @[ResidenceCaptureKey]
-) -> bool {
+) -> bool8 {
     transition (xs.length <= 1u64) {
         true -> true,
         false -> scan(xs, 1u64)
@@ -581,7 +581,7 @@ machine cap_strictly_sorted(
     machine scan(
         rows: @[ResidenceCaptureKey],
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires idx >= 1u64 && idx <= rows.length
         reaches none
         terminates by rows.length - idx {
@@ -689,7 +689,7 @@ public machine residence_capture_insert_slices(
 public machine residence_capture_insert(
     tbl: @mutable FlatResidenceCaptureTable,
     key: ResidenceCaptureKey
-) -> bool {
+) -> bool8 {
     let res: ResidenceCaptureInsertSliceResult = residence_capture_insert_slices(@mutable tbl.entries[..], tbl.len, key);
     match res.ok {
         true -> {
@@ -704,7 +704,7 @@ public machine residence_capture_contains_slices(
     entries: @[ResidenceCaptureKey],
     len: u64,
     key: ResidenceCaptureKey
-) -> bool {
+) -> bool8 {
     transition (len <= entries.length) {
         false -> false,
         true -> {
@@ -725,6 +725,6 @@ public machine residence_capture_contains_slices(
 public machine residence_capture_contains(
     tbl: FlatResidenceCaptureTable,
     key: ResidenceCaptureKey
-) -> bool {
+) -> bool8 {
     residence_capture_contains_slices(@tbl.entries[..], tbl.len, key)
 }

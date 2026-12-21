@@ -37,33 +37,33 @@ public const ERR_LAYOUT_FIELD_SPAN: u64 = 16u64;
 
 public data TypeRow [copy] {
     shape: u64;
-    owns_linear_claim: bool;
-    has_scalar_restriction: bool;
-    has_requires: bool;
+    owns_linear_claim: bool8;
+    has_scalar_restriction: bool8;
+    has_requires: bool8;
     child_type: u64;
     field_start: u64;
     field_len: u64;
-    has_target_layout: bool;
+    has_target_layout: bool8;
     target_inputs_hash: u64;
-    target_inputs_nonempty: bool;
+    target_inputs_nonempty: bool8;
 }
 
 public data FieldRow [copy] {
     id: u64;
-    is_erased: bool;
+    is_erased: bool8;
     kind: u64;
     child_type: u64;
-    has_nonzero_qual: bool;
+    has_nonzero_qual: bool8;
 }
 
 public data TotalCheckResult [copy] {
     status: u64;
-    is_total: bool;
+    is_total: bool8;
 }
 
 public data LayoutScanResult [copy] {
     status: u64;
-    has_inputs: bool;
+    has_inputs: bool8;
     inputs_hash: u64;
     app_count: u64;
 }
@@ -84,10 +84,10 @@ public data TargetCarrierResult [copy] {
 // =========================================================================
 
 public machine validate_reference_view_source(
-    is_arrival_param: bool,
+    is_arrival_param: bool8,
     param_access: u64,
-    is_primitive_scalar: bool,
-    has_export_width: bool,
+    is_primitive_scalar: bool8,
+    has_export_width: bool8,
     export_width: u64,
     storage_width: u64,
     place_kind: u64
@@ -119,25 +119,25 @@ public machine validate_reference_view_source(
 }
 
 public machine is_proof_gated_boolean_view(
-    ref_is_ref: bool,
+    ref_is_ref: bool8,
     ref_access: u64,
-    has_stored: bool,
-    stored_is_byte_bool_pair: bool,
-    referent_owns_linear: bool,
-    referent_has_restriction: bool,
-    referent_has_requires: bool,
-    referent_is_bool: bool
-) -> bool {
+    has_stored: bool8,
+    stored_is_byte_bool_pair: bool8,
+    referent_owns_linear: bool8,
+    referent_has_restriction: bool8,
+    referent_has_requires: bool8,
+    referent_is_bool: bool8
+) -> bool8 {
     ref_is_ref && (ref_access == ACCESS_SHARED_BORROW || ref_access == ACCESS_MUTABLE_BORROW) && has_stored && !referent_owns_linear && !referent_has_restriction
         && !referent_has_requires && referent_is_bool && stored_is_byte_bool_pair
 }
 
 public machine validate_reference_view_target(
-    is_ref: bool,
+    is_ref: bool8,
     ref_access: u64,
-    proof_gated_bool: bool,
-    all_fields_total: bool,
-    whole_total: bool
+    proof_gated_bool: bool8,
+    all_fields_total: bool8,
+    whole_total: bool8
 ) -> u64 {
     match !is_ref {
         true -> ERR_OK,
@@ -145,7 +145,7 @@ public machine validate_reference_view_target(
             match ref_access < ACCESS_SHARED_BORROW || ref_access > ACCESS_WRITE_ONLY_BORROW {
                 true -> ERR_TARGET_INVALID,
                 false -> {
-                    let deferred_target: bool = (ref_access == ACCESS_MUTABLE_BORROW || ref_access == ACCESS_WRITE_ONLY_BORROW) && all_fields_total;
+                    let deferred_target: bool8 = (ref_access == ACCESS_MUTABLE_BORROW || ref_access == ACCESS_WRITE_ONLY_BORROW) && all_fields_total;
                     match proof_gated_bool || deferred_target || whole_total {
                         true -> ERR_OK,
                         false -> ERR_TARGET_INVALID
@@ -190,7 +190,7 @@ public machine target_carriers(
 // qualifications before sharing traversal of its type with other fields.
 data PendingTypes [copy] {
     status: u64;
-    valid: bool;
+    valid: bool8;
     count: u64;
 }
 
@@ -198,7 +198,7 @@ machine enqueue_type(
     slot: u64,
     type_count: u64,
     pending: @mutable [u64],
-    visited: @mutable [bool],
+    visited: @mutable [bool8],
     count: u64
 ) -> PendingTypes
     requires count <= pending.length
@@ -220,7 +220,7 @@ machine check_record_fields(
     index: u64,
     type_count: u64,
     pending: @mutable [u64],
-    visited: @mutable [bool],
+    visited: @mutable [bool8],
     count: u64
 ) -> PendingTypes
     requires index <= fields.length && count <= pending.length
@@ -251,7 +251,7 @@ machine check_bit_patterns(
     types: @[TypeRow],
     fields: @[FieldRow],
     pending: @mutable [u64],
-    visited: @mutable [bool],
+    visited: @mutable [bool8],
     work: PendingTypes,
     remaining: u64
 ) -> TotalCheckResult
@@ -296,7 +296,7 @@ public machine all_bit_patterns_are_valid(
     fields: @[FieldRow],
     root: u64,
     pending: @mutable [u64],
-    visited: @mutable [bool],
+    visited: @mutable [bool8],
     fuel: u64
 ) -> TotalCheckResult
     requires pending.length > 0u64 {
@@ -308,7 +308,7 @@ public machine all_bit_patterns_are_valid(
 }
 
 machine clear_visited(
-    visited: @mutable [bool],
+    visited: @mutable [bool8],
     type_count: u64,
     index: u64
 )
@@ -330,10 +330,10 @@ machine clear_visited(
 machine enqueue_layout(
     slot: u64,
     type_count: u64,
-    outer: bool,
+    outer: bool8,
     pending: @mutable [u64],
-    pending_outer: @mutable [bool],
-    visited: @mutable [bool],
+    pending_outer: @mutable [bool8],
+    visited: @mutable [bool8],
     count: u64
 ) -> PendingTypes
     requires count <= pending.length && pending.length == pending_outer.length
@@ -352,10 +352,10 @@ machine enqueue_layout_fields(
     fields: @[FieldRow],
     index: u64,
     type_count: u64,
-    outer: bool,
+    outer: bool8,
     pending: @mutable [u64],
-    pending_outer: @mutable [bool],
-    visited: @mutable [bool],
+    pending_outer: @mutable [bool8],
+    visited: @mutable [bool8],
     work: PendingTypes
 ) -> PendingTypes
     requires index <= fields.length && work.count <= pending.length && pending.length == pending_outer.length
@@ -378,10 +378,10 @@ machine enqueue_layout_children(
     declaration: TypeRow,
     fields: @[FieldRow],
     type_count: u64,
-    outer: bool,
+    outer: bool8,
     pending: @mutable [u64],
-    pending_outer: @mutable [bool],
-    visited: @mutable [bool],
+    pending_outer: @mutable [bool8],
+    visited: @mutable [bool8],
     count: u64
 ) -> PendingTypes
     requires count <= pending.length && pending.length == pending_outer.length
@@ -415,7 +415,7 @@ machine layout_error(
 machine include_layout(
     scan: LayoutScanResult,
     declaration: TypeRow,
-    outer: bool
+    outer: bool8
 ) -> LayoutScanResult {
     match {
         !declaration.has_target_layout -> scan,
@@ -439,9 +439,9 @@ machine scan_layouts(
     types: @[TypeRow],
     fields: @[FieldRow],
     pending: @mutable [u64],
-    pending_outer: @mutable [bool],
-    visited_outer: @mutable [bool],
-    visited_inner: @mutable [bool],
+    pending_outer: @mutable [bool8],
+    visited_outer: @mutable [bool8],
+    visited_inner: @mutable [bool8],
     work: PendingTypes,
     scan: LayoutScanResult,
     remaining: u64
@@ -460,7 +460,7 @@ machine scan_layouts(
                 false -> layout_error(ERR_MISSING_TYPE),
                 true -> {
                     let declaration: TypeRow = types[slot];
-                    let outer: bool = pending_outer[count];
+                    let outer: bool8 = pending_outer[count];
                     let updated: LayoutScanResult = include_layout(scan, declaration, outer);
                     match updated.status == ERR_OK {
                         false -> updated,
@@ -485,9 +485,9 @@ public machine collect_view_layouts(
     source: u64,
     referent: u64,
     pending_ty: @mutable [u64],
-    pending_outer: @mutable [bool],
-    visited_outer: @mutable [bool],
-    visited_inner: @mutable [bool],
+    pending_outer: @mutable [bool8],
+    visited_outer: @mutable [bool8],
+    visited_inner: @mutable [bool8],
     fuel: u64
 ) -> LayoutScanResult
     requires pending_ty.length >= 2u64 && pending_ty.length == pending_outer.length {

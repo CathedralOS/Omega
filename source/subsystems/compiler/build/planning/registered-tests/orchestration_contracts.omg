@@ -48,8 +48,8 @@ public const WASM_FLAG_CAP_MALLOC_ARENAS: u32 = 512u32;
 public data StagedTestOutcome [copy] {
     engine_status: u8;
     staged_kind: u8;
-    can_exit: bool;
-    has_cohort_entry: bool;
+    can_exit: bool8;
+    has_cohort_entry: bool8;
     cohort_entry_id: u64;
 }
 
@@ -64,25 +64,25 @@ public data NativeCaptureAssessment [copy] {
     engine_status: u8;
     termination_status_kind: u8;
     exit_code: i32;
-    can_exit: bool;
+    can_exit: bool8;
     declared_file_count: u64;
 }
 
 public data PreparedPsiArtifact [copy] {
     source_kind: u8;
-    artifact_ok: bool;
-    has_artifact: bool;
-    layouts_ok: bool;
+    artifact_ok: bool8;
+    has_artifact: bool8;
+    layouts_ok: bool8;
     layouts_error_kind: u8;
-    has_cohort_entry: bool;
+    has_cohort_entry: bool8;
     cohort_entry_id: u64;
 }
 
 public data ResolvedPsiExecution [copy] {
     engine_status: u8;
-    used_shared_preloaded: bool;
-    reloaded_from_spill: bool;
-    has_cohort_entry: bool;
+    used_shared_preloaded: bool8;
+    reloaded_from_spill: bool8;
+    has_cohort_entry: bool8;
     cohort_entry_id: u64;
 }
 
@@ -97,7 +97,7 @@ public data WasmObservationStatus [copy] {
     exit_kind: u8;
     exit_code: i32;
     trimmed_stderr_length: u64;
-    stripped_trap_trailer: bool;
+    stripped_trap_trailer: bool8;
 }
 
 // ---------------------------------------------------------------------------
@@ -106,15 +106,15 @@ public data WasmObservationStatus [copy] {
 
 // Mirrors `native.rs::{stage, stage_cohort_entry, stage_with_can_exit}`.
 public machine stage_native_or_wasm_test(
-    has_retained_wasm: bool,
-    has_retained_native: bool,
-    can_exit: bool,
-    has_cohort_entry: bool,
+    has_retained_wasm: bool8,
+    has_retained_native: bool8,
+    can_exit: bool8,
+    has_cohort_entry: bool8,
     cohort_entry_id: u64,
-    temp_dir_ok: bool,
-    publish_ok: bool,
-    has_checked_executable: bool,
-    component_inputs_ok: bool
+    temp_dir_ok: bool8,
+    publish_ok: bool8,
+    has_checked_executable: bool8,
+    component_inputs_ok: bool8
 ) -> StagedTestOutcome {
     match has_retained_wasm {
         true ->
@@ -192,11 +192,11 @@ public machine validate_native_capture_budget(
 // Mirrors `native.rs::{execute, capture}` result assessment into a bounded observation.
 public machine assess_native_capture_outcome(
     staged: StagedTestOutcome,
-    fixture_dir_ok: bool,
-    private_fs_prepare_ok: bool,
+    fixture_dir_ok: bool8,
+    private_fs_prepare_ok: bool8,
     capture_error_kind: u8,
-    limits_reached: bool,
-    file_collect_ok: bool,
+    limits_reached: bool8,
+    file_collect_ok: bool8,
     exit_kind: u8,
     exit_code: i32,
     declared_file_count: u64
@@ -288,13 +288,13 @@ public machine assess_native_capture_outcome(
 // Mirrors `psi.rs::{prepare, prepare_loaded, prepare_cohort_entry, prepare_cohort_loaded_entry}`.
 public machine prepare_psi_artifact(
     source_kind: u8,
-    artifact_ok: bool,
-    has_artifact: bool,
-    layouts_ok: bool,
+    artifact_ok: bool8,
+    has_artifact: bool8,
+    layouts_ok: bool8,
     layouts_error_kind: u8,
     cohort_entry_id: u64
 ) -> PreparedPsiArtifact {
-    let is_cohort: bool = source_kind == PSI_SOURCE_SHARED_SPILLED || source_kind == PSI_SOURCE_SHARED_LOADED;
+    let is_cohort: bool8 = source_kind == PSI_SOURCE_SHARED_SPILLED || source_kind == PSI_SOURCE_SHARED_LOADED;
     PreparedPsiArtifact {
         source_kind: source_kind,
         artifact_ok: artifact_ok,
@@ -312,11 +312,11 @@ public machine prepare_psi_artifact(
 // Mirrors `psi.rs::execute` lines 210-258: resolves layouts + artifact source
 // (including shared preloaded cohort program vs spill reload).
 public machine resolve_psi_artifact_source(
-    has_prepared: bool,
+    has_prepared: bool8,
     prepared: PreparedPsiArtifact,
-    has_preloaded_shared: bool,
-    preloaded_shared_ok: bool,
-    reload_ok: bool
+    has_preloaded_shared: bool8,
+    preloaded_shared_ok: bool8,
+    reload_ok: bool8
 ) -> ResolvedPsiExecution {
     match !has_prepared {
         true ->
@@ -459,7 +459,7 @@ public machine resolve_psi_artifact_source(
 public machine contains_sorted_path_key(
     sorted_keys: @[u64],
     target_key: u64
-) -> bool {
+) -> bool8 {
     match is_non_decreasing(sorted_keys) {
         false -> false,
         true -> binary_search(sorted_keys, target_key, 0u64, sorted_keys.length)
@@ -467,7 +467,7 @@ public machine contains_sorted_path_key(
 
     machine is_non_decreasing(
         keys: @[u64]
-    ) -> bool {
+    ) -> bool8 {
         match keys.length <= 1u64 {
             true -> true,
             false -> step(keys, 1u64)
@@ -476,10 +476,9 @@ public machine contains_sorted_path_key(
         machine step(
             xs: @[u64],
             idx: u64
-        ) -> bool
+        ) -> bool8
             requires idx >= 1u64 && idx <= xs.length
-            terminates by xs.length - idx
-        {
+            terminates by xs.length - idx {
             match idx < xs.length {
                 false -> true,
                 true ->
@@ -496,10 +495,9 @@ public machine contains_sorted_path_key(
         target: u64,
         low: u64,
         high: u64
-    ) -> bool
+    ) -> bool8
         requires low <= high && high <= keys.length
-        terminates by high - low
-    {
+        terminates by high - low {
         match low < high {
             false -> false,
             true -> {
@@ -537,10 +535,10 @@ public machine contains_sorted_path_key(
 // 2) First existing entry in `PATH` -> Ok(PATH_ENTRY).
 // 3) Default host path if present -> Ok(DEFAULT_PATH), else Unavailable.
 public machine discover_wasmtime_candidate(
-    env_bin_non_empty: bool,
-    env_bin_exists: bool,
-    path_entry_exists: @[bool],
-    default_path_exists: bool
+    env_bin_non_empty: bool8,
+    env_bin_exists: bool8,
+    path_entry_exists: @[bool8],
+    default_path_exists: bool8
 ) -> WasmtimeDiscoveryOutcome {
     match env_bin_non_empty {
         true ->
@@ -560,13 +558,12 @@ public machine discover_wasmtime_candidate(
     }
 
     machine scan_path_entries(
-        entries: @[bool],
+        entries: @[bool8],
         entry_index: u64,
-        has_default: bool
+        has_default: bool8
     ) -> WasmtimeDiscoveryOutcome
         requires entry_index <= entries.length
-        terminates by entries.length - entry_index
-    {
+        terminates by entries.length - entry_index {
         match entry_index < entries.length {
             true ->
                 match entries[entry_index] {
@@ -597,22 +594,21 @@ public machine discover_wasmtime_candidate(
 
 machine is_valid_utf8_bytes(
     bytes: @[u8]
-) -> bool {
+) -> bool8 {
     scan(bytes, 0u64)
 
     machine is_cont(
         b: u8
-    ) -> bool {
+    ) -> bool8 {
         (b & 192u8) == 128u8
     }
 
     machine scan(
         s: @[u8],
         byte_index: u64
-    ) -> bool
+    ) -> bool8
         requires byte_index <= s.length
-        terminates by s.length - byte_index
-    {
+        terminates by s.length - byte_index {
         match byte_index < s.length {
             false -> true,
             true -> {
@@ -640,7 +636,7 @@ machine is_valid_utf8_bytes(
                                                 match index2 < s.length {
                                                     true -> {
                                                         let b1: u8 = s[index1];
-                                                        let ok3: bool = is_cont(b1) && is_cont(s[index2]) && !(b0 == 224u8 && b1 < 160u8) && !(b0 == 237u8
+                                                        let ok3: bool8 = is_cont(b1) && is_cont(s[index2]) && !(b0 == 224u8 && b1 < 160u8) && !(b0 == 237u8
                                                             && b1 >= 160u8);
                                                         match ok3 {
                                                             true -> scan(s, index2 + 1u64),
@@ -664,7 +660,7 @@ machine is_valid_utf8_bytes(
                                                                 match index3 < s.length {
                                                                     true -> {
                                                                         let b1: u8 = s[index1];
-                                                                        let ok4: bool = is_cont(b1) && is_cont(s[index2]) && is_cont(s[index3])
+                                                                        let ok4: bool8 = is_cont(b1) && is_cont(s[index2]) && is_cont(s[index3])
                                                                             && !(b0 == 240u8 && b1 < 144u8) && !(b0 == 244u8 && b1 >= 144u8);
                                                                         match ok4 {
                                                                             true -> scan(s, index3 + 1u64),
@@ -711,10 +707,9 @@ public machine validate_wasi_private_relative_path(
         bytes: @[u8],
         start_offset: u64,
         end_offset: u64
-    ) -> bool
+    ) -> bool8
         requires start_offset <= end_offset
-        requires end_offset <= bytes.length
-    {
+        requires end_offset <= bytes.length {
         match start_offset < bytes.length && end_offset - start_offset == 1u64 {
             true -> bytes[start_offset] == 46u8,
             false ->
@@ -731,8 +726,7 @@ public machine validate_wasi_private_relative_path(
         segment_start: u64
     ) -> u8
         requires segment_start <= byte_index && byte_index <= bytes.length
-        terminates by bytes.length - byte_index
-    {
+        terminates by bytes.length - byte_index {
         match byte_index >= bytes.length {
             true ->
                 match byte_index == segment_start || is_dot_or_dotdot(bytes, segment_start, byte_index) {
@@ -761,20 +755,20 @@ public machine validate_wasi_private_relative_path(
 // Mirrors `wasm.rs:150-187` command-line flag and environment planning for `wasmtime run` (including #16840 `MALLOC_ARENA_MAX=2`).
 public machine plan_wasmtime_invocation_flags(
     target_profile: u8,
-    artifact_is_memory64: bool,
+    artifact_is_memory64: bool8,
     wasm_bytes: @[u8],
-    private_filesystem: bool
+    private_filesystem: bool8
 ) -> u32 {
-    let is_wasi: bool = target_profile == |pw|::TARGET_PROFILE_WASM32_WASI || target_profile == |pw|::TARGET_PROFILE_WASM64_WASI || target_profile == |pw|::TARGET_PROFILE_WASM32_WASI_P2;
-    let is_freestanding_wasm: bool = target_profile == |pw|::TARGET_PROFILE_WASM32_FREESTANDING || target_profile == |pw|::TARGET_PROFILE_WASM64_FREESTANDING;
+    let is_wasi: bool8 = target_profile == |pw|::TARGET_PROFILE_WASM32_WASI || target_profile == |pw|::TARGET_PROFILE_WASM64_WASI || target_profile == |pw|::TARGET_PROFILE_WASM32_WASI_P2;
+    let is_freestanding_wasm: bool8 = target_profile == |pw|::TARGET_PROFILE_WASM32_FREESTANDING || target_profile == |pw|::TARGET_PROFILE_WASM64_FREESTANDING;
     match is_wasi || is_freestanding_wasm {
         false -> 0u32,
         true -> {
             let base_flags: u32 = WASM_FLAG_BASE_RUN | WASM_FLAG_NO_CACHE | WASM_FLAG_ZERO_RESERVATION | WASM_FLAG_SIMD | WASM_FLAG_CAP_MALLOC_ARENAS;
-            let is_64bit_target: bool = target_profile == |pw|::TARGET_PROFILE_WASM64_FREESTANDING || target_profile == |pw|::TARGET_PROFILE_WASM64_WASI;
-            let is_memory64: bool = is_64bit_target || artifact_is_memory64;
-            let is_shared_memory: bool = |wasm_memory|::uses_shared_memory(wasm_bytes);
-            let is_component_p2: bool = target_profile == |pw|::TARGET_PROFILE_WASM32_WASI_P2;
+            let is_64bit_target: bool8 = target_profile == |pw|::TARGET_PROFILE_WASM64_FREESTANDING || target_profile == |pw|::TARGET_PROFILE_WASM64_WASI;
+            let is_memory64: bool8 = is_64bit_target || artifact_is_memory64;
+            let is_shared_memory: bool8 = |wasm_memory|::uses_shared_memory(wasm_bytes);
+            let is_component_p2: bool8 = target_profile == |pw|::TARGET_PROFILE_WASM32_WASI_P2;
 
             let with_mem64: u32 = match is_memory64 {
                 true -> base_flags | WASM_FLAG_MEMORY64,
@@ -816,7 +810,7 @@ public machine reconcile_wasm_observation_status(
                 stripped_trap_trailer: false
             },
         false -> {
-            let exited_ok: bool = raw_exit_kind == |ra|::EXIT_OBS_EXITED && raw_exit_code == 0i32;
+            let exited_ok: bool8 = raw_exit_kind == |ra|::EXIT_OBS_EXITED && raw_exit_code == 0i32;
             let trap_info: |pw|::WasmtimeTrapClassification = |pw|::classify_wasmtime_trap_stderr(stderr_bytes, stderr_bytes.length, exited_ok);
             match trap_info.status == |pw|::WASMTIME_STDERR_RUNNER_FAILED {
                 true ->

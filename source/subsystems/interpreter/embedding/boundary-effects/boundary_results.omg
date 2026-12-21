@@ -77,18 +77,18 @@ public data StructuralFieldEntry [copy] {
 }
 
 public data ResultReferenceRegionEntry [copy] {
-    path_is_empty: bool;
+    path_is_empty: bool8;
     origin_kind: u32;
 }
 
 public data BoundaryCrashAdmissionRequest [copy] {
-    effect_is_boundary_call: bool;
-    program_matches: bool;
-    machine_matches: bool;
-    block_matches: bool;
-    boundary_matches: bool;
-    scalar_arguments_valid: bool;
-    crash_outcome_permitted: bool;
+    effect_is_boundary_call: bool8;
+    program_matches: bool8;
+    machine_matches: bool8;
+    block_matches: bool8;
+    boundary_matches: bool8;
+    scalar_arguments_valid: bool8;
+    crash_outcome_permitted: bool8;
 }
 
 public data StructuralResultFacts [copy] {
@@ -97,30 +97,30 @@ public data StructuralResultFacts [copy] {
     qualifications_count: u64;
     projected_qualifications_count: u64;
     claims_count: u64;
-    place_already_bound: bool;
-    place_in_live_affine_frontier: bool;
-    byte_sequence_place_already_bound: bool;
-    referent_is_scalar_aggregate: bool;
-    referent_is_zeroed_modulo_references: bool;
-    aggregate_supports_host_result: bool;
-    declared_result_lifetimes_valid: bool;
-    has_single_provider_borrowed_result_slot: bool;
+    place_already_bound: bool8;
+    place_in_live_affine_frontier: bool8;
+    byte_sequence_place_already_bound: bool8;
+    referent_is_scalar_aggregate: bool8;
+    referent_is_zeroed_modulo_references: bool8;
+    aggregate_supports_host_result: bool8;
+    declared_result_lifetimes_valid: bool8;
+    has_single_provider_borrowed_result_slot: bool8;
 }
 
 public data BoundaryResultCommitRequest [copy] {
     operation_result_kind: u32;
     expected_result_kind: u32;
     effect_result_kind: u32;
-    scalar_type_matches_expected: bool;
-    scalar_value_type_matches_expected: bool;
-    structural_type_matches_expected: bool;
-    multiplicity_matches_expected: bool;
-    qualifications_match_expected: bool;
-    expected_qualifications_empty: bool;
-    expected_projected_qualifications_empty: bool;
-    returned_structural_type_matches: bool;
-    returned_qualifications_match: bool;
-    returned_path_is_empty: bool;
+    scalar_type_matches_expected: bool8;
+    scalar_value_type_matches_expected: bool8;
+    structural_type_matches_expected: bool8;
+    multiplicity_matches_expected: bool8;
+    qualifications_match_expected: bool8;
+    expected_qualifications_empty: bool8;
+    expected_projected_qualifications_empty: bool8;
+    returned_structural_type_matches: bool8;
+    returned_qualifications_match: bool8;
+    returned_path_is_empty: bool8;
 }
 
 public machine validate_boundary_crash_admission(
@@ -139,7 +139,7 @@ public machine validate_boundary_crash_admission(
 
 public machine is_borrow_access(
     access_kind: u32
-) -> bool {
+) -> bool8 {
     access_kind == ACCESS_SHARED_BORROW || access_kind == ACCESS_MUTABLE_BORROW
 }
 
@@ -149,10 +149,10 @@ machine walk_literal_scalar_array(
     type_table: @[StructuralTypeEntry],
     current_type_index: u64,
     accumulated_count: u64,
-    saw_empty_dimension: bool,
-    saw_array_dimension: bool,
+    saw_empty_dimension: bool8,
+    saw_array_dimension: bool8,
     remaining_steps: u64
-) -> bool
+) -> bool8
     terminates by remaining_steps {
     match remaining_steps == 0u64 || current_type_index >= type_table.length {
         true -> false,
@@ -160,7 +160,7 @@ machine walk_literal_scalar_array(
             let entry: StructuralTypeEntry = type_table[current_type_index];
             match entry.shape_kind == SHAPE_FIXED_ARRAY_LITERAL {
                 true -> {
-                    let next_empty: bool = saw_empty_dimension || entry.literal_array_length == 0u64;
+                    let next_empty: bool8 = saw_empty_dimension || entry.literal_array_length == 0u64;
                     let product: u128 = (accumulated_count as u128) * (entry.literal_array_length as u128);
                     match !next_empty && product >(U64_MAXIMUM as u128) {
                         true -> false,
@@ -182,7 +182,7 @@ machine walk_literal_scalar_array(
 public machine is_literal_scalar_array(
     type_table: @[StructuralTypeEntry],
     root_type_index: u64
-) -> bool {
+) -> bool8 {
     match root_type_index >= type_table.length {
         true -> false,
         false ->
@@ -200,10 +200,10 @@ machine walk_literal_array_custody(
     type_table: @[StructuralTypeEntry],
     current_type_index: u64,
     accumulated_count: u64,
-    saw_empty_dimension: bool,
-    saw_array_dimension: bool,
+    saw_empty_dimension: bool8,
+    saw_array_dimension: bool8,
     remaining_steps: u64
-) -> bool
+) -> bool8
     terminates by remaining_steps {
     match remaining_steps == 0u64 || current_type_index >= type_table.length {
         true -> true,
@@ -211,7 +211,7 @@ machine walk_literal_array_custody(
             let entry: StructuralTypeEntry = type_table[current_type_index];
             match entry.shape_kind == SHAPE_FIXED_ARRAY_LITERAL {
                 true -> {
-                    let next_empty: bool = saw_empty_dimension || entry.literal_array_length == 0u64;
+                    let next_empty: bool8 = saw_empty_dimension || entry.literal_array_length == 0u64;
                     let product: u128 = (accumulated_count as u128) * (entry.literal_array_length as u128);
                     match !next_empty && product >(U64_MAXIMUM as u128) {
                         true -> true,
@@ -233,7 +233,7 @@ machine walk_literal_array_custody(
 machine literal_array_requires_custody(
     type_table: @[StructuralTypeEntry],
     root_type_index: u64
-) -> bool {
+) -> bool8 {
     match root_type_index >= type_table.length {
         true -> true,
         false ->
@@ -246,7 +246,7 @@ machine literal_array_requires_custody(
 
 machine shape_immediately_requires_custody(
     shape_kind: u32
-) -> bool {
+) -> bool8 {
     shape_kind > SHAPE_TARGET_SUM || shape_kind == SHAPE_REFERENCE || shape_kind == SHAPE_BORROWING_OPAQUE || shape_kind == SHAPE_TYPE_PARAMETER
         || shape_kind == SHAPE_BYTE_SEQUENCE_SHARED_VIEW || shape_kind == SHAPE_BYTE_SEQUENCE_OTHER || shape_kind == SHAPE_ATOMIC_CELL || shape_kind == SHAPE_SUM
         || shape_kind == SHAPE_MIXED || shape_kind == SHAPE_TARGET_SUM
@@ -254,13 +254,13 @@ machine shape_immediately_requires_custody(
 
 machine field_immediately_requires_custody(
     field_kind: u32
-) -> bool {
+) -> bool8 {
     field_kind > FIELD_ATOMIC_BOUNDED_INTEGER || field_kind == FIELD_BOUNDED_INTEGER || field_kind == FIELD_REFINED_SCALAR || field_kind == FIELD_BYTE_SEQUENCE
         || field_kind == FIELD_PREDICATE_BYTE_SEQUENCE || field_kind == FIELD_ATOMIC || field_kind == FIELD_ATOMIC_BOUNDED_INTEGER
 }
 
 data FieldScanOutcome [copy] {
-    requires_custody: bool;
+    requires_custody: bool8;
     new_stack_length: u64;
 }
 
@@ -305,9 +305,9 @@ machine drain_custody_stack(
     field_table: @[StructuralFieldEntry],
     pending_stack: @mutable [u64],
     stack_length: u64,
-    visited_flags: @mutable [bool],
+    visited_flags: @mutable [bool8],
     remaining_steps: u64
-) -> bool
+) -> bool8
     terminates by remaining_steps {
     match stack_length == 0u64 {
         true -> false,
@@ -372,10 +372,10 @@ machine drain_custody_stack(
 }
 
 machine clear_visited_flags(
-    visited_flags: @mutable [bool],
+    visited_flags: @mutable [bool8],
     flag_index: u64,
     flag_limit: u64
-) -> bool
+) -> bool8
     requires flag_index <= flag_limit
     terminates by flag_limit - flag_index {
     match flag_index == flag_limit || flag_index >= visited_flags.length {
@@ -394,9 +394,9 @@ public machine requires_materialized_host_custody(
     field_table: @[StructuralFieldEntry],
     root_type_index: u64,
     pending_stack: @mutable [u64],
-    visited_flags: @mutable [bool],
+    visited_flags: @mutable [bool8],
     step_budget: u64
-) -> bool {
+) -> bool8 {
     match root_type_index >= type_table.length {
         true -> true,
         false -> {
@@ -404,7 +404,7 @@ public machine requires_materialized_host_custody(
             match shape_immediately_requires_custody(root_entry.shape_kind) || literal_array_requires_custody(type_table, root_type_index) {
                 true -> true,
                 false -> {
-                    let root_is_container: bool = root_entry.shape_kind == SHAPE_FIXED_ARRAY_LITERAL || root_entry.shape_kind == SHAPE_FIXED_ARRAY_APPLICATION
+                    let root_is_container: bool8 = root_entry.shape_kind == SHAPE_FIXED_ARRAY_LITERAL || root_entry.shape_kind == SHAPE_FIXED_ARRAY_APPLICATION
                         || root_entry.shape_kind == SHAPE_ELEMENT_VIEW;
                     match !root_is_container && root_entry.field_count == 0u64 {
                         true -> false,
@@ -472,7 +472,7 @@ public machine requires_materialized_host_custody(
 public machine supports_byte_sequence_result(
     type_table: @[StructuralTypeEntry],
     facts: StructuralResultFacts
-) -> bool {
+) -> bool8 {
     match facts.qualifications_count == 0u64 && facts.projected_qualifications_count == 0u64 && facts.claims_count == 0u64 && facts.structural_type_index < type_table.length {
         false -> false,
         true -> type_table[facts.structural_type_index].shape_kind == SHAPE_BYTE_SEQUENCE_SHARED_VIEW
@@ -483,7 +483,7 @@ machine all_regions_capture_root_parameter(
     regions: @[ResultReferenceRegionEntry],
     region_index: u64,
     region_count: u64
-) -> bool
+) -> bool8
     requires region_index <= region_count
     terminates by region_count - region_index {
     match region_index == region_count {
@@ -506,7 +506,7 @@ machine any_region_is_root_invocation(
     regions: @[ResultReferenceRegionEntry],
     region_index: u64,
     region_count: u64
-) -> bool
+) -> bool8
     requires region_index <= region_count
     terminates by region_count - region_index {
     match region_index == region_count || region_index >= regions.length {
@@ -526,7 +526,7 @@ public machine supports_captured_reference_result(
     regions: @[ResultReferenceRegionEntry],
     region_count: u64,
     facts: StructuralResultFacts
-) -> bool {
+) -> bool8 {
     match facts.qualifications_count == 0u64 && facts.projected_qualifications_count == 0u64 && facts.claims_count == 0u64 && region_count > 0u64
             && region_count <= regions.length && facts.structural_type_index < type_table.length {
         false -> false,
@@ -540,7 +540,7 @@ public machine supports_captured_reference_result(
 public machine supports_host_reference_result(
     type_table: @[StructuralTypeEntry],
     facts: StructuralResultFacts
-) -> bool {
+) -> bool8 {
     match facts.qualifications_count == 0u64 && facts.projected_qualifications_count == 0u64 && facts.claims_count == 0u64 && facts.structural_type_index < type_table.length {
         false -> false,
         true -> {
@@ -553,7 +553,7 @@ public machine supports_host_reference_result(
 public machine has_provider_reference_result_slot(
     type_table: @[StructuralTypeEntry],
     facts: StructuralResultFacts
-) -> bool {
+) -> bool8 {
     match facts.structural_type_index < type_table.length {
         false -> false,
         true -> {
@@ -566,25 +566,25 @@ public machine has_provider_reference_result_slot(
 public machine supports_provider_reference_result(
     type_table: @[StructuralTypeEntry],
     facts: StructuralResultFacts
-) -> bool {
+) -> bool8 {
     supports_host_reference_result(type_table, facts) && has_provider_reference_result_slot(type_table, facts)
 }
 
 public machine supports_aggregate_result(
     facts: StructuralResultFacts
-) -> bool {
+) -> bool8 {
     facts.multiplicity <= MULTIPLICITY_LINEAR && facts.projected_qualifications_count == 0u64 && (facts.claims_count == 0u64 || facts.multiplicity == MULTIPLICITY_LINEAR)
         && facts.aggregate_supports_host_result
 }
 
 public machine supports_boundary_aggregate_result(
     facts: StructuralResultFacts
-) -> bool {
+) -> bool8 {
     supports_aggregate_result(facts) && facts.declared_result_lifetimes_valid
 }
 
 public machine preflight_boundary_result(
-    requires_checked_result: bool,
+    requires_checked_result: bool8,
     operation_result_kind: u32,
     type_table: @[StructuralTypeEntry],
     field_table: @[StructuralFieldEntry],
@@ -592,7 +592,7 @@ public machine preflight_boundary_result(
     region_count: u64,
     facts: StructuralResultFacts,
     pending_stack: @mutable [u64],
-    visited_flags: @mutable [bool],
+    visited_flags: @mutable [bool8],
     step_budget: u64
 ) -> u32 {
     match requires_checked_result {
@@ -608,7 +608,7 @@ public machine preflight_boundary_result(
                                     && facts.multiplicity != MULTIPLICITY_LINEAR) || facts.place_already_bound || facts.place_in_live_affine_frontier {
                                 true -> RESULT_ERR_MALFORMED,
                                 false -> {
-                                    let needs_custody: bool = requires_materialized_host_custody(
+                                    let needs_custody: bool8 = requires_materialized_host_custody(
                                         type_table,
                                         field_table,
                                         facts.structural_type_index,
@@ -619,11 +619,11 @@ public machine preflight_boundary_result(
                                     match needs_custody {
                                         false -> RESULT_OK,
                                         true -> {
-                                            let has_invocation_root_region: bool = match region_count <= regions.length {
+                                            let has_invocation_root_region: bool8 = match region_count <= regions.length {
                                                 true -> any_region_is_root_invocation(regions, 0u64, region_count),
                                                 false -> false
                                             };
-                                            let supported: bool = supports_boundary_aggregate_result(facts) || supports_byte_sequence_result(type_table, facts)
+                                            let supported: bool8 = supports_boundary_aggregate_result(facts) || supports_byte_sequence_result(type_table, facts)
                                                 || supports_captured_reference_result(type_table, regions, region_count, facts) || (supports_host_reference_result(
                                                 type_table,
                                                 facts
@@ -647,7 +647,7 @@ public machine validate_commit_host_boundary_result(
     facts: StructuralResultFacts,
     request: BoundaryResultCommitRequest,
     pending_stack: @mutable [u64],
-    visited_flags: @mutable [bool],
+    visited_flags: @mutable [bool8],
     step_budget: u64
 ) -> u32 {
     match request.effect_result_kind == EFFECT_RESULT_REFERENCE_RESIDENT && (request.operation_result_kind != OPERATION_RESULT_STRUCTURAL || !supports_provider_reference_result(
@@ -754,16 +754,16 @@ public data NormalQualificationDomainRow [copy] {
 
 public data ExistingQualificationOutcome [copy] {
     status: u8;
-    captured: bool;
+    captured: bool8;
 }
 
 public data NormalQualificationSubjectStep [copy] {
-    is_all_elements: bool;
-    is_case_segment: bool;
+    is_all_elements: bool8;
+    is_case_segment: bool8;
     expected_case_id: u64;
-    projection_resolved: bool;
-    actual_case_present: bool;
-    actual_case_type_matches: bool;
+    projection_resolved: bool8;
+    actual_case_present: bool8;
+    actual_case_type_matches: bool8;
     actual_case_id: u64;
     guard_identity: u64;
     guard_path_hash: u64;
@@ -781,19 +781,19 @@ public data SubjectResolutionOutcome [copy] {
 }
 
 public data NormalQualificationCaptureCandidate [copy] {
-    is_boundary_guarantee: bool;
-    is_parameter_projected: bool;
-    is_current_structural_ensure: bool;
+    is_boundary_guarantee: bool8;
+    is_parameter_projected: bool8;
+    is_current_structural_ensure: bool8;
     argument_index: u64;
     root_place_id: u64;
-    storage_path_valid: bool;
-    is_intrinsic: bool;
-    carrier_resolved: bool;
+    storage_path_valid: bool8;
+    is_intrinsic: bool8;
+    carrier_resolved: bool8;
     carrier_type_id: u64;
     domain_id: u64;
     subject_kind: u8;
     value_type_id: u64;
-    value_has_domain: bool;
+    value_has_domain: bool8;
     place_identity: u64;
     place_path_hash: u64;
     guard_carrier_id: u64;
@@ -806,22 +806,22 @@ public data CaptureNormalQualificationsResult [copy] {
 }
 
 public data NormalQualificationCoverQuery [copy] {
-    is_intrinsic: bool;
+    is_intrinsic: bool8;
     key: CapturedNormalQualificationKey;
 }
 
 public data InactiveCaseGuardRow [copy] {
-    is_inactive: bool;
+    is_inactive: bool8;
     step_start: u64;
     step_count: u64;
 }
 
 public data InactiveCaseStep [copy] {
-    is_case_segment: bool;
+    is_case_segment: bool8;
     expected_case_id: u64;
-    carrier_resolved: bool;
-    actual_case_present: bool;
-    actual_case_type_matches: bool;
+    carrier_resolved: bool8;
+    actual_case_present: bool8;
+    actual_case_type_matches: bool8;
     actual_case_id: u64;
     home_identity: u64;
     home_path_hash: u64;
@@ -908,7 +908,7 @@ public machine sort_captured_normal_qualifications(
         rows: @[CapturedNormalQualificationKey],
         count: u64,
         index: u64
-    ) -> bool
+    ) -> bool8
         requires count <= rows.length && index >= 1u64 && index <= count
         terminates by count - index {
         transition index < count {
@@ -971,7 +971,7 @@ public machine captured_normal_qualification_contains(
     sorted_rows: @[CapturedNormalQualificationKey],
     count: u64,
     target: CapturedNormalQualificationKey
-) -> bool
+) -> bool8
     requires count <= sorted_rows.length {
     match count == 0u64 {
         true -> false,
@@ -1013,7 +1013,7 @@ public machine captured_normal_qualification_contains(
         target: CapturedNormalQualificationKey,
         low_index: u64,
         remaining_span: u64
-    ) -> bool
+    ) -> bool8
         requires low_index <= rows.length && remaining_span <= rows.length - low_index
         terminates by remaining_span {
         transition remaining_span == 0u64 {
@@ -1052,8 +1052,8 @@ public machine evaluate_existing_normal_qualification(
     subject_kind: u8,
     value_type_id: u64,
     carrier_type_id: u64,
-    value_has_domain: bool,
-    required_on_entry: bool
+    value_has_domain: bool8,
+    required_on_entry: bool8
 ) -> ExistingQualificationOutcome {
     match subject_kind == NQ_SUBJECT_INACTIVE {
         true -> ExistingQualificationOutcome { status: NQ_OK, captured: true },
@@ -1080,7 +1080,7 @@ public machine evaluate_existing_normal_qualification(
 // Mirrors `normal_qualifications.rs:336-382` (`normal_qualification_subject`).
 public machine resolve_normal_qualification_subject(
     steps: @[NormalQualificationSubjectStep],
-    final_projection_resolved: bool,
+    final_projection_resolved: bool8,
     final_place_identity: u64,
     final_place_path_hash: u64
 ) -> SubjectResolutionOutcome {
@@ -1089,7 +1089,7 @@ public machine resolve_normal_qualification_subject(
     machine scan_steps(
         steps: @[NormalQualificationSubjectStep],
         index: u64,
-        final_projection_resolved: bool,
+        final_projection_resolved: bool8,
         final_place_identity: u64,
         final_place_path_hash: u64
     ) -> SubjectResolutionOutcome
@@ -1227,9 +1227,9 @@ public machine capture_normal_qualifications_batch(
             false -> CaptureNormalQualificationsResult { status: NQ_OK, captured_count: captured_count },
             true -> {
                 let cand: NormalQualificationCaptureCandidate = candidates[index];
-                let from_guarantee: bool = cand.is_boundary_guarantee && cand.argument_index == argument_index;
-                let from_projected: bool = parameter_access == NQ_ACCESS_MUTABLE_BORROW && cand.is_parameter_projected;
-                let from_ensure: bool = parameter_access == NQ_ACCESS_MUTABLE_BORROW && cand.is_current_structural_ensure && cand.root_place_id == parameter_place_id;
+                let from_guarantee: bool8 = cand.is_boundary_guarantee && cand.argument_index == argument_index;
+                let from_projected: bool8 = parameter_access == NQ_ACCESS_MUTABLE_BORROW && cand.is_parameter_projected;
+                let from_ensure: bool8 = parameter_access == NQ_ACCESS_MUTABLE_BORROW && cand.is_current_structural_ensure && cand.root_place_id == parameter_place_id;
                 match !from_guarantee && !from_projected && !from_ensure {
                     true ->
                         preflight_candidates(
@@ -1243,7 +1243,7 @@ public machine capture_normal_qualifications_batch(
                             captured_count
                         ),
                     false -> {
-                        let required_on_entry: bool = from_guarantee || from_projected;
+                        let required_on_entry: bool8 = from_guarantee || from_projected;
                         match (from_ensure && !cand.storage_path_valid) || !cand.carrier_resolved || !domain_matches_carrier(
                                 domains,
                                 cand.domain_id,
@@ -1318,7 +1318,7 @@ public machine capture_normal_qualifications_batch(
         domain_id: u64,
         carrier_type_id: u64,
         index: u64
-    ) -> bool
+    ) -> bool8
         requires index <= domains.length
         terminates by domains.length - index {
         transition index < domains.length {
@@ -1349,14 +1349,14 @@ public machine capture_normal_qualifications_batch(
             false -> CaptureNormalQualificationsResult { status: NQ_OK, captured_count: captured_count },
             true -> {
                 let cand: NormalQualificationCaptureCandidate = candidates[index];
-                let from_guarantee: bool = cand.is_boundary_guarantee && cand.argument_index == argument_index;
-                let from_projected: bool = parameter_access == NQ_ACCESS_MUTABLE_BORROW && cand.is_parameter_projected;
-                let from_ensure: bool = parameter_access == NQ_ACCESS_MUTABLE_BORROW && cand.is_current_structural_ensure && cand.root_place_id == parameter_place_id;
+                let from_guarantee: bool8 = cand.is_boundary_guarantee && cand.argument_index == argument_index;
+                let from_projected: bool8 = parameter_access == NQ_ACCESS_MUTABLE_BORROW && cand.is_parameter_projected;
+                let from_ensure: bool8 = parameter_access == NQ_ACCESS_MUTABLE_BORROW && cand.is_current_structural_ensure && cand.root_place_id == parameter_place_id;
                 match !from_guarantee && !from_projected && !from_ensure {
                     true ->
                         scan_candidates(argument_index, parameter_access, parameter_place_id, domains, candidates, index + 1u64, out_captured, captured_count),
                     false -> {
-                        let required_on_entry: bool = from_guarantee || from_projected;
+                        let required_on_entry: bool8 = from_guarantee || from_projected;
                         match (from_ensure && !cand.storage_path_valid) || !cand.carrier_resolved || !domain_matches_carrier(
                                 domains,
                                 cand.domain_id,
@@ -1443,7 +1443,7 @@ public machine check_normal_qualifications_cover(
     projected_queries: @[NormalQualificationCoverQuery],
     sorted_captured: @[CapturedNormalQualificationKey],
     captured_count: u64
-) -> bool
+) -> bool8
     requires captured_count <= sorted_captured.length {
     all_covered(whole_queries, sorted_captured, captured_count, 0u64) && all_covered(projected_queries, sorted_captured, captured_count, 0u64)
 
@@ -1452,7 +1452,7 @@ public machine check_normal_qualifications_cover(
         sorted_captured: @[CapturedNormalQualificationKey],
         captured_count: u64,
         index: u64
-    ) -> bool
+    ) -> bool8
         requires captured_count <= sorted_captured.length && index <= queries.length
         terminates by queries.length - index {
         transition index < queries.length {

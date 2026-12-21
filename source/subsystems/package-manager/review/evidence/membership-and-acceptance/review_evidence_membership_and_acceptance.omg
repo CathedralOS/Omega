@@ -44,7 +44,7 @@ public const ACCEPT_ERR_UNACCEPTED_COMPONENT: u8 = 3;
 public const ACCEPT_ERR_POLICY_DIFFERS: u8 = 4;
 
 public data FieldSlice [copy] {
-    ok: bool;
+    ok: bool8;
     val_start: u64;
     val_len: u64;
     next_cursor: u64;
@@ -68,7 +68,7 @@ public data ExcerptWindow [copy] {
 }
 
 public data PermRow [copy] {
-    is_component: bool;
+    is_component: bool8;
     key_hash: u64;
     text_hash: u64;
 }
@@ -101,7 +101,7 @@ machine find_colon_from(
 }
 
 public data ParsedU64 [copy] {
-    ok: bool;
+    ok: bool8;
     value: u64;
 }
 
@@ -143,7 +143,7 @@ public machine parse_next_field(
     transition colon < buf.length && colon > cursor {
         true -> {
             let len_digits: u64 = colon - cursor;
-            let leading_zero: bool = len_digits > 1 && buf[cursor] == 48;
+            let leading_zero: bool8 = len_digits > 1 && buf[cursor] == 48;
             match leading_zero {
                 true -> FieldSlice { ok: false, val_start: 0, val_len: 0, next_cursor: cursor },
                 false -> {
@@ -176,11 +176,11 @@ public machine parse_next_field(
 
 public machine parse_canonical_u32_ordinal(
     buf: @[u8]
-) -> bool {
+) -> bool8 {
     transition buf.length == 0 {
         true -> false,
         false -> {
-            let leading_zero: bool = buf.length > 1 && buf[0] == 48;
+            let leading_zero: bool8 = buf.length > 1 && buf[0] == 48;
             match leading_zero {
                 true -> false,
                 false -> parse_decimal_loop(buf, buf.length, 0, 0, 4294967295).ok
@@ -197,7 +197,7 @@ machine eq_bytes_prefix(
     buf: @[u8],
     expected: @[u8],
     idx: u64
-) -> bool
+) -> bool8
     requires expected.length <= buf.length, idx <= expected.length
     terminates by expected.length - idx {
     transition idx < expected.length {
@@ -232,7 +232,7 @@ machine hex_nibble(
 machine is_lower_hex_64(
     hex: @[u8],
     idx: u64
-) -> bool
+) -> bool8
     requires hex.length == 64, idx <= 64
     terminates by 64 - idx {
     transition idx < 64 {
@@ -249,8 +249,8 @@ machine is_lower_hex_64(
 machine is_lower_hex_64_nonzero(
     hex: @[u8],
     idx: u64,
-    any_nonzero: bool
-) -> bool
+    any_nonzero: bool8
+) -> bool8
     requires hex.length == 64, idx <= 64
     terminates by 64 - idx {
     transition idx < 64 {
@@ -270,8 +270,8 @@ machine decode_hex_32_nonzero(
     out: @mutable [u8],
     idx: u64,
     pos: u64,
-    any_nonzero: bool
-) -> bool
+    any_nonzero: bool8
+) -> bool8
     requires hex.length == 64, out.length >= 32, idx <= 32, pos == idx + idx
     terminates by 32 - idx {
     transition idx < 32 {
@@ -399,7 +399,7 @@ machine excerpt_end(
 
 public machine compute_excerpt_window(
     identity_len: u64,
-    has_stop: bool,
+    has_stop: bool8,
     stop: u64
 ) -> ExcerptWindow {
     let clamped_stop: u64 = min_u64(stop, identity_len);
@@ -438,14 +438,14 @@ public machine check_acceptance_subject(
 machine perm_row_eq(
     a: PermRow,
     b: PermRow
-) -> bool {
+) -> bool8 {
     a.key_hash == b.key_hash && a.text_hash == b.text_hash
 }
 
 machine perm_row_less(
     a: PermRow,
     b: PermRow
-) -> bool {
+) -> bool8 {
     match a.key_hash < b.key_hash {
         true -> true,
         false -> a.key_hash == b.key_hash && a.text_hash < b.text_hash
@@ -455,7 +455,7 @@ machine perm_row_less(
 machine perm_rows_is_sorted(
     rows: @[PermRow],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= rows.length
     terminates by rows.length - idx {
     transition rows.length > 0 && idx < rows.length - 1 {
@@ -473,7 +473,7 @@ machine perm_rows_equal(
     a: @[PermRow],
     b: @[PermRow],
     idx: u64
-) -> bool
+) -> bool8
     requires a.length == b.length, idx <= a.length
     terminates by a.length - idx {
     transition idx < a.length {
@@ -492,7 +492,7 @@ machine perm_rows_bsearch(
     target: PermRow,
     lo: u64,
     span: u64
-) -> bool
+) -> bool8
     requires lo <= rows.length
     requires span <= rows.length - lo
     terminates by span {
@@ -523,7 +523,7 @@ machine perm_rows_bsearch(
 machine perm_rows_contains_sorted(
     rows: @[PermRow],
     target: PermRow
-) -> bool {
+) -> bool8 {
     let count: u64 = rows.length;
     transition count == 0u64 {
         true -> false,
@@ -699,7 +699,7 @@ public machine compare_permission_rows(
     transition candidate.length == 0 && accepted.length == 0 {
         true -> CompareResult { status: ACCEPT_OK, unaccepted_components: 0 },
         false -> {
-            let acc_sorted: bool = perm_rows_is_sorted(accepted, 0);
+            let acc_sorted: bool8 = perm_rows_is_sorted(accepted, 0);
             let acc_len: u64 = accepted.length;
             let unaccepted: u64 = match acc_sorted {
                 true -> count_unaccepted_components(accepted, candidate, 0, 0),
@@ -724,7 +724,7 @@ public machine compare_permission_rows(
                                     transition candidate.length <= 1 {
                                         true -> CompareResult { status: ACCEPT_ERR_POLICY_DIFFERS, unaccepted_components: 0 },
                                         false -> {
-                                            let cand_sorted: bool = perm_rows_is_sorted(candidate, 0);
+                                            let cand_sorted: bool8 = perm_rows_is_sorted(candidate, 0);
                                             match acc_sorted && cand_sorted {
                                                 true -> CompareResult { status: ACCEPT_ERR_POLICY_DIFFERS, unaccepted_components: 0 },
                                                 false -> {

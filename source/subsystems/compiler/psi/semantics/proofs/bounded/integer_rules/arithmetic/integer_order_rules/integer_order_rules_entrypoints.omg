@@ -4,7 +4,7 @@ use transitivity_and_substitution.omg as ts;
 public machine terms_equal(
     first: |dp|::OrderTerm,
     second: |dp|::OrderTerm
-) -> bool {
+) -> bool8 {
     |dp|::terms_equal(first, second)
 }
 

@@ -57,7 +57,7 @@ public data MappedCloseResult [copy] {
 }
 
 public data DecimalFormatResult [copy] {
-    succeeded: bool;
+    succeeded: bool8;
     digit_count: u64;
 }
 
@@ -69,7 +69,7 @@ public data MappedRealpathResult [copy] {
 public machine is_modeled_standard_descriptor(
     modeled_standard_mask: u8,
     guest_descriptor: u64
-) -> bool {
+) -> bool8 {
     match guest_descriptor < 3u64 {
         true -> (((modeled_standard_mask as u64) >> guest_descriptor) & 1u64) != 0u64,
         false -> false
@@ -107,8 +107,8 @@ machine issue_mapped_descriptor_scan(
     terminates by slots.length - scan_index {
     match scan_index < slots.length && scan_index <= 2147483647u64 {
         true -> {
-            let blocked_by_standard: bool = is_modeled_standard_descriptor(table_state.modeled_standard_mask, scan_index);
-            let slot_is_free: bool = scan_index >= table_state.active_length || slots[scan_index] == MAPPED_SLOT_FREE;
+            let blocked_by_standard: bool8 = is_modeled_standard_descriptor(table_state.modeled_standard_mask, scan_index);
+            let slot_is_free: bool8 = scan_index >= table_state.active_length || slots[scan_index] == MAPPED_SLOT_FREE;
             match !blocked_by_standard && slot_is_free {
                 true -> {
                     let next_active_length: u64 = match scan_index >= table_state.active_length {
@@ -143,7 +143,7 @@ machine issue_mapped_descriptor_scan(
 public machine issue_mapped_descriptor(
     slots: @mutable [u8],
     table_state: MappedDescriptorTableState,
-    is_writable: bool
+    is_writable: bool8
 ) -> MappedIssueResult
     requires table_state.active_length <= slots.length
     requires table_state.first_free_slot <= slots.length
@@ -160,7 +160,7 @@ public machine close_mapped_descriptor(
     slots: @mutable [u8],
     table_state: MappedDescriptorTableState,
     guest_descriptor: i64,
-    native_close_succeeded: bool
+    native_close_succeeded: bool8
 ) -> MappedCloseResult
     requires table_state.active_length <= slots.length
     requires table_state.first_free_slot <= slots.length
@@ -258,8 +258,8 @@ public machine check_mapped_write_permission(
 }
 
 public machine check_entry_mutable_name(
-    is_read_only_mount: bool,
-    is_mount_root: bool
+    is_read_only_mount: bool8,
+    is_mount_root: bool8
 ) -> i32 {
     match is_read_only_mount {
         true -> MAPPED_EACCES,
@@ -283,7 +283,7 @@ public machine check_same_mount_transfer(
 
 public machine check_fstatat_leaf_policy(
     at_flags: u32,
-    is_symlink: bool
+    is_symlink: bool8
 ) -> i32 {
     match (at_flags & (4294967295u32 - AT_SYMLINK_NOFOLLOW_FLAG)) != 0u32 {
         true -> MAPPED_EINVAL,
@@ -298,7 +298,7 @@ public machine check_fstatat_leaf_policy(
 machine contains_slash_loop(
     name_bytes: @[u8],
     byte_index: u64
-) -> bool
+) -> bool8
     requires byte_index <= name_bytes.length
     terminates by name_bytes.length - byte_index {
     match byte_index < name_bytes.length {
@@ -316,9 +316,9 @@ public machine validate_directory_child_name(
     child_name: @[u8],
     path_maximum: u64
 ) -> i32 {
-    let is_empty: bool = child_name.length == 0u64;
-    let is_dot: bool = child_name.length == 1u64 && child_name[0u64] == 46u8;
-    let is_dot_dot: bool = child_name.length == 2u64 && child_name[0u64] == 46u8 && child_name[1u64] == 46u8;
+    let is_empty: bool8 = child_name.length == 0u64;
+    let is_dot: bool8 = child_name.length == 1u64 && child_name[0u64] == 46u8;
+    let is_dot_dot: bool8 = child_name.length == 2u64 && child_name[0u64] == 46u8 && child_name[1u64] == 46u8;
     match is_empty || is_dot || is_dot_dot || contains_slash_loop(child_name, 0u64) {
         true -> MAPPED_EOPNOTSUPP,
         false ->
@@ -393,7 +393,7 @@ public machine format_nonnegative_fd_decimal(
 
 // Mirrors `mapped.rs::errno(error: io::Error) -> i64` (`#19059`).
 public machine map_io_error_to_linux_errno(
-    has_raw_os_error: bool,
+    has_raw_os_error: bool8,
     raw_os_error: i32,
     error_kind: u8
 ) -> i64 {
@@ -423,7 +423,7 @@ machine is_valid_canonical_segment(
     bytes: @[u8],
     start: u64,
     end: u64
-) -> bool
+) -> bool8
     requires start <= end && end <= bytes.length {
     let segment: @[u8] = @bytes[start..end];
     match segment.length == 0u64 {
@@ -444,7 +444,7 @@ machine scan_canonical_components(
     bytes: @[u8],
     segment_start: u64,
     byte_index: u64
-) -> bool
+) -> bool8
     requires segment_start <= byte_index && byte_index <= bytes.length
     terminates by bytes.length - byte_index {
     transition byte_index < bytes.length {
@@ -470,7 +470,7 @@ machine scan_canonical_components(
 // Mirrors `directory_mappings.rs::valid_components` (POSIX canonical guest path check).
 public machine has_valid_canonical_components(
     relative_bytes: @[u8]
-) -> bool {
+) -> bool8 {
     scan_canonical_components(relative_bytes, 0u64, 0u64)
 }
 
@@ -497,7 +497,7 @@ machine bytes_prefix_equal(
     prefix: @[u8],
     haystack: @[u8],
     index: u64
-) -> bool
+) -> bool8
     requires prefix.length <= haystack.length && index <= prefix.length
     terminates by prefix.length - index {
     transition index < prefix.length {
@@ -516,7 +516,7 @@ machine bytes_prefix_equal(
 public machine mount_prefix_matches_guest_path(
     mount_prefix: @[u8],
     guest_path: @[u8]
-) -> bool {
+) -> bool8 {
     match mount_prefix.length == 0u64 || guest_path.length == 0u64 || mount_prefix[0u64] != 47u8 || guest_path[0u64] != 47u8 {
         true -> false,
         false ->
@@ -554,7 +554,7 @@ public machine check_mapped_realpath_leaf_kind(
 machine mount_prefix_matches_relative_path(
     mount_prefix: @[u8],
     relative_path: @[u8]
-) -> bool {
+) -> bool8 {
     match mount_prefix.length == 0u64 || mount_prefix[0u64] != 47u8 {
         true -> false,
         false ->
@@ -580,7 +580,7 @@ machine mount_prefix_matches_relative_path(
 // without following symlinks, checks leaf pinning, and writes only the canonical
 // guest path bytes to `output_buffer` atomically on success.
 public machine resolve_mapped_realpath_guest_path(
-    has_mapped_filesystem: bool,
+    has_mapped_filesystem: bool8,
     mount_prefix: @[u8],
     input_path: @[u8],
     leaf_kind: u8,
@@ -593,15 +593,15 @@ public machine resolve_mapped_realpath_guest_path(
             match input_path.length == 0u64 {
                 true -> MappedRealpathResult { errno: MAPPED_ENOENT as i64, guest_path_length: 0u64 },
                 false -> {
-                    let starts_with_slash: bool = input_path[0u64] == 47u8;
-                    let fits: bool = match starts_with_slash {
+                    let starts_with_slash: bool8 = input_path[0u64] == 47u8;
+                    let fits: bool8 = match starts_with_slash {
                         true -> input_path.length <= output_buffer.length,
                         false -> output_buffer.length >= 1u64 && input_path.length <= output_buffer.length - 1u64
                     };
                     match !fits {
                         true -> MappedRealpathResult { errno: MAPPED_ENAMETOOLONG as i64, guest_path_length: 0u64 },
                         false -> {
-                            let valid_rel: bool = match starts_with_slash {
+                            let valid_rel: bool8 = match starts_with_slash {
                                 true ->
                                     match input_path.length <= 1u64 {
                                         true -> true,
@@ -612,7 +612,7 @@ public machine resolve_mapped_realpath_guest_path(
                             match !valid_rel {
                                 true -> MappedRealpathResult { errno: MAPPED_EINVAL as i64, guest_path_length: 0u64 },
                                 false -> {
-                                    let mount_ok: bool = match starts_with_slash {
+                                    let mount_ok: bool8 = match starts_with_slash {
                                         true -> mount_prefix_matches_guest_path(mount_prefix, input_path),
                                         false -> mount_prefix_matches_relative_path(mount_prefix, input_path)
                                     };

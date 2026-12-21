@@ -49,8 +49,8 @@ public data AccessViewInputRecord {
     source_state_identity: u32;
     source_parameter_identity: u32;
     access: u8;
-    binding_is_const: bool;
-    binding_is_mutable: bool;
+    binding_is_const: bool8;
+    binding_is_mutable: bool8;
     view_identity: u32;
     policy_identity: u32;
     policy_plan_machine_identity: u32;
@@ -115,7 +115,7 @@ public machine decode_crash_cause_tag(
 public machine crash_route_guards_canonical(
     guard_tags: @[u8],
     predicate_keys: @[u64]
-) -> bool
+) -> bool8
     requires guard_tags.length == predicate_keys.length {
     match guard_tags.length == 0u64 {
         true -> false,
@@ -132,7 +132,7 @@ public machine crash_route_guards_canonical(
         guard_tags: @[u8],
         predicate_keys: @[u64],
         guard_index: u64
-    ) -> bool
+    ) -> bool8
         requires guard_tags.length == predicate_keys.length
         requires guard_index <= guard_tags.length
         terminates by guard_tags.length - guard_index {

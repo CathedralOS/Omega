@@ -21,7 +21,7 @@ public machine with_provider_choice_bufs<const Test: ProviderChoiceTestFn>()
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     ensures cond
     crashes? Trap {

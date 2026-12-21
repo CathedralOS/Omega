@@ -30,7 +30,7 @@ public const MSIG_FOREIGN: u64 = 1u64;
 public data MachineParam [copy] {
     symbol: u64;
     kind: u64;
-    requires_unqualified: bool;
+    requires_unqualified: bool8;
 }
 
 public data ScopeBinding [copy] {
@@ -45,12 +45,12 @@ public data AltArg [copy] {
 }
 
 public data MachineScopePlan [copy] {
-    retain_rigid: bool;
-    record_rigid_source_scope: bool;
-    assume_type_equations: bool;
-    premise_reading: bool;
-    prepare_const_scope: bool;
-    extend_source_scope_for_alts: bool;
+    retain_rigid: bool8;
+    record_rigid_source_scope: bool8;
+    assume_type_equations: bool8;
+    premise_reading: bool8;
+    prepare_const_scope: bool8;
+    extend_source_scope_for_alts: bool8;
 }
 
 public data AppliedScopeResult [copy] {
@@ -70,16 +70,16 @@ public data AlternativeScopeResult [copy] {
 // Mirrors signatures.rs::signature control-flow & fast-path gating.
 public machine plan_machine_scope(
     reading_kind: u64,
-    is_rigid: bool,
-    has_rigid_params_to_add: bool,
-    has_requires_facts: bool,
+    is_rigid: bool8,
+    has_rigid_params_to_add: bool8,
+    has_requires_facts: bool8,
     source_alt_count: u64
 ) -> MachineScopePlan {
-    let retain_rigid: bool = reading_kind == READING_GENERIC_ENTRY || reading_kind == READING_ALTERNATIVE || (is_rigid && reading_kind == READING_IMPLEMENTATION);
-    let in_rigid_source_mode: bool = reading_kind == READING_GENERIC_ENTRY || reading_kind == READING_PROVIDER || reading_kind == READING_ALTERNATIVE
+    let retain_rigid: bool8 = reading_kind == READING_GENERIC_ENTRY || reading_kind == READING_ALTERNATIVE || (is_rigid && reading_kind == READING_IMPLEMENTATION);
+    let in_rigid_source_mode: bool8 = reading_kind == READING_GENERIC_ENTRY || reading_kind == READING_PROVIDER || reading_kind == READING_ALTERNATIVE
         || (is_rigid && reading_kind == READING_IMPLEMENTATION);
-    let premise_reading: bool = reading_kind == READING_GENERIC_ENTRY && has_requires_facts;
-    let prepare_const: bool = reading_kind == READING_GENERIC_ENTRY || reading_kind == READING_ALTERNATIVE || reading_kind == READING_APPLIED
+    let premise_reading: bool8 = reading_kind == READING_GENERIC_ENTRY && has_requires_facts;
+    let prepare_const: bool8 = reading_kind == READING_GENERIC_ENTRY || reading_kind == READING_ALTERNATIVE || reading_kind == READING_APPLIED
         || (is_rigid && reading_kind == READING_IMPLEMENTATION);
     MachineScopePlan {
         retain_rigid: retain_rigid,
@@ -96,7 +96,7 @@ machine scope_has_binder(
     len: u64,
     symbol: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires len <= scope.length
     requires idx <= len
     terminates by len - idx {
@@ -203,7 +203,7 @@ machine merge_outer_rigid_loop(
 public machine build_applied_scope(
     params: @[MachineParam],
     args: @[ScopeBinding],
-    is_rigid: bool,
+    is_rigid: bool8,
     outer_scope: @[ScopeBinding],
     out: @mutable [ScopeBinding]
 ) -> AppliedScopeResult
@@ -228,8 +228,8 @@ public machine build_applied_scope(
 }
 
 data SymbolSlotProbe [copy] {
-    found: bool;
-    exhausted: bool;
+    found: bool8;
+    exhausted: bool8;
     slot_position: u64;
 }
 
@@ -297,7 +297,7 @@ machine seed_seen_symbols_loop(
     out_len: u64,
     seen_slots: @mutable [u32],
     idx: u64
-) -> bool
+) -> bool8
     requires out_len <= out.length
     requires out_len <= 0xfffffffeu64
     requires seen_slots.length > 0u64
@@ -376,7 +376,7 @@ machine merge_outer_rigid_indexed_loop(
 public machine build_applied_scope_indexed(
     params: @[MachineParam],
     args: @[ScopeBinding],
-    is_rigid: bool,
+    is_rigid: bool8,
     outer_scope: @[ScopeBinding],
     out: @mutable [ScopeBinding],
     seen_slots: @mutable [u32]

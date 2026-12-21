@@ -43,19 +43,19 @@ public const CALLABLE_DEF_UNSUPPORTED: u64 = 6u64;
 
 public data InvocationShape [copy] {
     target_kind: u64;
-    has_scalars: bool;
-    has_structurals: bool;
-    carries_boundary: bool;
+    has_scalars: bool8;
+    has_structurals: bool8;
+    carries_boundary: bool8;
 }
 
 // 1:1 with `boundary_call_reach_in` per-row validation.
 public machine validate_reached_invocation_row(
-    has_boundary: bool,
-    boundary_declared: bool,
+    has_boundary: bool8,
+    boundary_declared: bool8,
     target_kind: u64,
-    unresolved_ceiling_present: bool,
-    ceiling_contract_found: bool,
-    ceiling_envelope_nonempty: bool
+    unresolved_ceiling_present: bool8,
+    ceiling_contract_found: bool8,
+    ceiling_envelope_nonempty: bool8
 ) -> u64 {
     transition has_boundary && !boundary_declared {
         true -> REACH_ROW_ERR_MISSING_BOUNDARY,
@@ -153,9 +153,9 @@ public machine classify_operation_invocation(
 // 1:1 with scalar callable definition resolution in `project_machine`.
 public machine classify_scalar_callable_def(
     def_op: u64,
-    has_projected_package_field: bool,
-    result_is_callable: bool,
-    has_primary_invocation: bool,
+    has_projected_package_field: bool8,
+    result_is_callable: bool8,
+    has_primary_invocation: bool8,
     stored_read_count: u64
 ) -> u64 {
     transition def_op == DEF_OP_SELECT_MACHINE {
@@ -191,11 +191,11 @@ public machine classify_scalar_callable_def(
 
 // 1:1 with `project_owned_cleanup_invocation_with` retained-call check.
 public machine verify_retained_cleanup_call(
-    retained_found: bool,
-    callee_matches: bool,
-    scalars_empty: bool,
-    struct_args_match: bool,
-    single_owned_type_matches: bool
-) -> bool {
+    retained_found: bool8,
+    callee_matches: bool8,
+    scalars_empty: bool8,
+    struct_args_match: bool8,
+    single_owned_type_matches: bool8
+) -> bool8 {
     retained_found && callee_matches && scalars_empty && struct_args_match && single_owned_type_matches
 }

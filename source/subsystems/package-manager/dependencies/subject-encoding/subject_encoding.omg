@@ -15,7 +15,7 @@ public machine subject_encoding_encoder_counting(
 
 public machine subject_encoding_encode_optional_alias(
     enc: @mutable |fs|::BoundedEncoder,
-    has_alias: bool,
+    has_alias: bool8,
     alias_len: u64,
     alias_fill: u8,
     max_id: u64

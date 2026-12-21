@@ -21,7 +21,7 @@ public machine claims_and_indices_plan_record_frontier_slice(
     site: |cpt|::InvocationSiteKey,
     claim_count: u64,
     first_claim_id: u64
-) -> bool
+) -> bool8
     reaches none {
     |cpt|::plan_record_frontier_slice(state, frontiers, slots, site, claim_count, first_claim_id)
 }
@@ -41,7 +41,7 @@ public machine claims_and_indices_plan_call_is_unreachable_slice(
     unreachable: @[|cpt|::InvocationSiteKey],
     slots: @[u64],
     site: |cpt|::InvocationSiteKey
-) -> bool
+) -> bool8
     reaches none {
     |cpt|::plan_call_is_unreachable_slice(state, unreachable, slots, site)
 }
@@ -51,7 +51,7 @@ public machine claims_and_indices_plan_mark_unreachable_slice(
     unreachable: @mutable [|cpt|::InvocationSiteKey],
     slots: @mutable [u64],
     site: |cpt|::InvocationSiteKey
-) -> bool
+) -> bool8
     reaches none {
     |cpt|::plan_mark_unreachable_slice(state, unreachable, slots, site)
 }
@@ -69,7 +69,7 @@ public machine claims_and_indices_roster_contains_slice(
     dense_words: @[u64],
     sparse_slots: @[u64],
     id: u64
-) -> bool
+) -> bool8
     reaches none {
     |cpt|::roster_contains_slice(dense_words, sparse_slots, id)
 }
@@ -93,7 +93,7 @@ public machine claims_and_indices_site_rows_record_slice(
     row_count: u64,
     first_claim_id: u64,
     first_arg_index: u32
-) -> bool
+) -> bool8
     reaches none {
     |cpt|::site_rows_record_slice(state, rows, slots, site, row_count, first_claim_id, first_arg_index)
 }
@@ -114,7 +114,7 @@ public machine claims_and_indices_released_claim_record_slice(
     slots: @mutable [u64],
     operation_id: u64,
     claim_id: u64
-) -> bool
+) -> bool8
     reaches none {
     |cpt|::released_claim_record_slice(state, rows, slots, operation_id, claim_id)
 }
@@ -132,14 +132,14 @@ public machine claims_and_indices_released_claim_at_slice(
 public machine claims_and_indices_paths_equal(
     a: |csb|::InlinePath,
     b: |csb|::InlinePath
-) -> bool {
+) -> bool8 {
     |csb|::paths_equal(a, b)
 }
 
 public machine claims_and_indices_atom_eq(
     a: |irt|::Atom,
     b: |irt|::Atom
-) -> bool {
+) -> bool8 {
     |irt|::atom_eq(a, b)
 }
 
@@ -148,7 +148,7 @@ public machine claims_and_indices_add_equal_into(
     counts: @mutable |irt|::BoundsCounts,
     x: |irt|::Atom,
     y: |irt|::Atom
-) -> bool {
+) -> bool8 {
     |irt|::add_equal_into(eqs, counts, x, y)
 }
 
@@ -158,7 +158,7 @@ public machine claims_and_indices_add_weak_into(
     counts: @mutable |irt|::BoundsCounts,
     x: |irt|::Atom,
     y: |irt|::Atom
-) -> bool {
+) -> bool8 {
     |irt|::add_weak_into(eqs, weak, counts, x, y)
 }
 
@@ -170,7 +170,7 @@ public machine claims_and_indices_add_strict_into(
     counts: @mutable |irt|::BoundsCounts,
     x: |irt|::Atom,
     y: |irt|::Atom
-) -> bool {
+) -> bool8 {
     |irt|::add_strict_into(eqs, weak, strict, ne, counts, x, y)
 }
 
@@ -191,7 +191,7 @@ public machine claims_and_indices_close_bounds_into(
     pending_weak: @mutable [|irt|::TermPair],
     pending_strict: @mutable [|irt|::TermPair],
     max_rounds: u64
-) -> bool {
+) -> bool8 {
     |irt|::close_bounds_into(
         eqs,
         weak,
@@ -227,7 +227,7 @@ public machine claims_and_indices_bounds_has_pair_slice(
     len: u64,
     x: |irt|::Atom,
     y: |irt|::Atom
-) -> bool {
+) -> bool8 {
     |irt|::bounds_has_pair_slice(pairs, len, x, y)
 }
 

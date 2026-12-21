@@ -28,7 +28,7 @@ public machine inspect(
     reaches |process|::StandardError {
     mutable catalog: |discovery|::Catalog;
     mutable machines: [|declarations|::Name; |declarations|::NAME_CAPACITY];
-    let listed: bool = match |declarations|::free_machines(page, @mutable machines[..]) {
+    let listed: bool8 = match |declarations|::free_machines(page, @mutable machines[..]) {
         |declarations|::Listing::Invalid -> false,
         |declarations|::Listing::Ready { count } -> count <= machines.length && collect(source, @machines[..count], 0, names, @mutable catalog)
     };
@@ -68,7 +68,7 @@ machine collect(
     index: u64,
     names: @mutable [|discovery|::Name],
     catalog: @mutable |discovery|::Catalog
-) -> bool
+) -> bool8
     requires index <= machines.length
     terminates by machines.length - index {
     transition index == machines.length {
@@ -90,7 +90,7 @@ public machine select_initial(
     page: @|declarations|::Page,
     requested: @[u8],
     entries: @mutable |planner|::EntryDeclarations
-) -> bool
+) -> bool8
     reaches |process|::StandardError {
     mutable names: [|discovery|::Name; |declarations|::NAME_CAPACITY];
     transition inspect(command, path, source, page, @mutable names[..]) {

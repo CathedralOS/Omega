@@ -21,18 +21,18 @@ public const NAMED_ROUTE_COPY_INTO_EXISTING_GROUP: u8 = 4u8;
 public const NAMED_ROUTE_CREATE_NEW_GROUP: u8 = 5u8;
 
 public data ConformanceAppPreflight [copy] {
-    is_conformance: bool;
+    is_conformance: bool8;
     conformance_type_param_count: u32;
-    conformance_has_lifetimes: bool;
-    app_has_lifetimes: bool;
-    app_has_member: bool;
+    conformance_has_lifetimes: bool8;
+    app_has_lifetimes: bool8;
+    app_has_member: bool8;
     app_arg_count: u32;
 }
 
 public data ConformanceRowSpec [copy] {
     realization_machine: u32;
-    owns_realization: bool;
-    already_captured: bool;
+    owns_realization: bool8;
+    already_captured: bool8;
 }
 
 public data CaptureGroupEntry [copy] {
@@ -48,15 +48,15 @@ public data CaptureGroupLookup [copy] {
 }
 
 public data NamedConformanceCallFacts [copy] {
-    receiver_may_be_conformance: bool;
-    holder_in_generic_conformance: bool;
-    has_source_member: bool;
-    conformance_has_type_params: bool;
-    row_owns_realization: bool;
-    qualifier_is_open: bool;
-    has_existing_group: bool;
-    existing_group_has_member: bool;
-    has_valid_requirement_app: bool;
+    receiver_may_be_conformance: bool8;
+    holder_in_generic_conformance: bool8;
+    has_source_member: bool8;
+    conformance_has_type_params: bool8;
+    row_owns_realization: bool8;
+    qualifier_is_open: bool8;
+    has_existing_group: bool8;
+    existing_group_has_member: bool8;
+    has_valid_requirement_app: bool8;
 }
 
 // Mirrors `applied_conformances::{close_type_reference, close_static_arguments}`
@@ -80,7 +80,7 @@ public machine preflight_conformance_application(
 }
 
 public data CollectOwnedMembersResult [copy] {
-    ok: bool;
+    ok: bool8;
     count: u64;
 }
 
@@ -89,7 +89,7 @@ machine contains_u32_in_prefix(
     len: u64,
     needle: u32,
     cursor: u64
-) -> bool
+) -> bool8
     requires len <= buf.length
     requires cursor <= len
     terminates by len - cursor {
@@ -121,7 +121,7 @@ machine collect_unique_owned_members_checked_loop(
             transition row.owns_realization && !row.already_captured {
                 false -> collect_unique_owned_members_checked_loop(rows, cursor + 1u64, out, out_len),
                 true -> {
-                    let already_listed: bool = contains_u32_in_prefix(@out[..], out_len, row.realization_machine, 0u64);
+                    let already_listed: bool8 = contains_u32_in_prefix(@out[..], out_len, row.realization_machine, 0u64);
                     transition already_listed {
                         true -> collect_unique_owned_members_checked_loop(rows, cursor + 1u64, out, out_len),
                         false -> {
@@ -166,7 +166,7 @@ machine scan_capture_groups(
     identity_hash: u64,
     lexical_owner: u32,
     cursor: u64,
-    found_any: bool,
+    found_any: bool8,
     found_handle: u32
 ) -> CaptureGroupLookup
     requires cursor <= groups.length
@@ -182,7 +182,7 @@ machine scan_capture_groups(
             },
         false -> {
             let g: CaptureGroupEntry = groups[cursor];
-            let matched: bool = g.declaration == declaration && g.identity_hash == identity_hash && g.lexical_owner == lexical_owner;
+            let matched: bool8 = g.declaration == declaration && g.identity_hash == identity_hash && g.lexical_owner == lexical_owner;
             transition matched {
                 false -> scan_capture_groups(groups, declaration, identity_hash, lexical_owner, cursor + 1u64, found_any, found_handle),
                 true -> {

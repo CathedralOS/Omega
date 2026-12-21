@@ -43,7 +43,7 @@ public const EXT_UNFOLLOWED: u8 = 4u8;
 
 public data TelescopeParam [copy] {
     kind: u8;
-    const_is_canonical: bool;
+    const_is_canonical: bool8;
 }
 
 public data ServiceDecl [copy] {
@@ -53,19 +53,19 @@ public data ServiceDecl [copy] {
 }
 
 public data CallbackBinding [copy] {
-    has_nominal_requirement: bool;
-    selected_may_suspend: bool;
-    upper_bound_may_suspend: bool;
-    selected_may_block: bool;
-    upper_bound_may_block: bool;
-    selected_trap: bool;
-    upper_bound_trap: bool;
-    selected_abort: bool;
-    upper_bound_abort: bool;
-    selected_terminates: bool;
-    upper_bound_terminates: bool;
+    has_nominal_requirement: bool8;
+    selected_may_suspend: bool8;
+    upper_bound_may_suspend: bool8;
+    selected_may_block: bool8;
+    upper_bound_may_block: bool8;
+    selected_trap: bool8;
+    upper_bound_trap: bool8;
+    selected_abort: bool8;
+    upper_bound_abort: bool8;
+    selected_terminates: bool8;
+    upper_bound_terminates: bool8;
     selected_reach_mask: u64;
-    has_upper_bound: bool;
+    has_upper_bound: bool8;
     upper_bound_mask: u64;
 }
 
@@ -80,7 +80,7 @@ public data BlockRow [copy] {
     params_len: u64;
     term_kind: u8;
     ext_kind: u64;
-    ext_has_struct_args: bool;
+    ext_has_struct_args: bool8;
     ext_args_start: u64;
     ext_args_len: u64;
 }
@@ -93,14 +93,14 @@ public data IncomingEdgeRow [copy] {
 }
 
 public data LookupU64 [copy] {
-    found: bool;
+    found: bool8;
     value: u64;
 }
 
 machine has_binder_occurrence(
     occurrences: @[u64],
     binder: u64
-) -> bool {
+) -> bool8 {
     let word: u64 = binder / 64u64;
     word < occurrences.length && (occurrences[word] & (1u64 << (binder % 64u64))) != 0u64
 }
@@ -143,7 +143,7 @@ machine row_contains_service(
     target: u64,
     start: u64,
     span: u64
-) -> bool
+) -> bool8
     requires start <= row.length && span <= row.length - start
     terminates by span {
     transition span == 0u64 {
@@ -170,7 +170,7 @@ machine parents_present(
     row: @[u64],
     parents: @[u64],
     position: u64
-) -> bool
+) -> bool8
     requires position <= parents.length
     terminates by parents.length - position {
     transition {
@@ -184,7 +184,7 @@ machine service_parents_present(
     service: ServiceDecl,
     parent_ids: @[u64],
     row: @[u64]
-) -> bool {
+) -> bool8 {
     transition service.parents_start <= parent_ids.length {
         false -> false,
         true -> {
@@ -200,7 +200,7 @@ machine service_parents_present(
 machine row_ordered(
     row: @[u64],
     remaining: u64
-) -> bool
+) -> bool8
     requires remaining <= row.length
     terminates by remaining {
     transition {
@@ -213,7 +213,7 @@ machine row_ordered(
 machine declarations_ordered(
     services: @[ServiceDecl],
     remaining: u64
-) -> bool
+) -> bool8
     requires remaining <= services.length
     terminates by remaining {
     transition {
@@ -241,7 +241,7 @@ machine find_service(
 machine declarations_unique(
     services: @[ServiceDecl],
     position: u64
-) -> bool
+) -> bool8
     requires position <= services.length
     terminates by services.length - position {
     transition {
@@ -256,7 +256,7 @@ machine check_service_membership(
     services: @[ServiceDecl],
     parent_ids: @[u64],
     row: @[u64],
-    ordered: bool,
+    ordered: bool8,
     start: u64,
     position: u64
 ) -> u8
@@ -296,7 +296,7 @@ public machine validate_service_row(
                 false -> CR_UNKNOWN_SERVICE,
                 true -> {
                     let selected: @[u64] = @remaining[..row_len];
-                    let ordered: bool = declarations_ordered(services, services.length);
+                    let ordered: bool8 = declarations_ordered(services, services.length);
                     transition {
                         !ordered && !declarations_unique(services, 0u64) -> CR_AMBIGUOUS_SERVICE,
                         !row_ordered(selected, selected.length) -> CR_ROW_UNORDERED,
@@ -384,7 +384,7 @@ machine is_formal_value_loop(
     formals: @[u64],
     value_id: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= formals.length
     terminates by formals.length - idx {
     match idx < formals.length {
@@ -411,12 +411,12 @@ public data TraceFrame [copy] {
     param_position: u64;
     remaining_budget: u64;
     edge_cursor: u64;
-    matched_any: bool;
+    matched_any: bool8;
     max_child_height: u64;
 }
 
 data BlockParamHit [copy] {
-    found: bool;
+    found: bool8;
     block_id: u64;
     position: u64;
     param_index: u64;
@@ -515,7 +515,7 @@ machine trace_received_dfs(
     param_heights: @mutable [u64],
     return_phase: u64,
     child_height: u64,
-    has_origin: bool,
+    has_origin: bool8,
     origin_val: u64,
     remaining_edges: u64,
     remaining_pushes: u64
@@ -890,7 +890,7 @@ machine check_ext_args_loop_with_scratch(
     frames: @mutable [TraceFrame],
     param_marks: @mutable [u8],
     param_heights: @mutable [u64]
-) -> bool
+) -> bool8
     requires arg_cursor <= ext_slice.length
     terminates by ext_slice.length - arg_cursor {
     match arg_cursor < ext_slice.length {
@@ -1023,7 +1023,7 @@ machine validate_ext_blocks_loop_with_scratch(
 // Validates external completion passthrough reusing caller-owned scratch slices across all blocks.
 public machine validate_external_completion_machine_with_scratch(
     required_kind: u64,
-    has_struct_params: bool,
+    has_struct_params: bool8,
     formals: @[u64],
     blocks: @[BlockRow],
     block_params: @[u64],
@@ -1055,7 +1055,7 @@ public machine validate_external_completion_machine_with_scratch(
 
 public machine validate_external_completion_machine(
     required_kind: u64,
-    has_struct_params: bool,
+    has_struct_params: bool8,
     formals: @[u64],
     blocks: @[BlockRow],
     block_params: @[u64],

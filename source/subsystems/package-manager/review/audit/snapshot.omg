@@ -19,7 +19,7 @@ public data SnapshotEntry [copy] {
     path_start: u64;
     path_len: u64;
     kind: u8;
-    executable: bool;
+    executable: bool8;
     payload_start: u64;
     payload_len: u64;
 }
@@ -27,10 +27,10 @@ public data SnapshotEntry [copy] {
 public data ChangedEntry [copy] {
     path_start: u64;
     path_len: u64;
-    path_in_cand: bool;
-    has_base: bool;
+    path_in_cand: bool8;
+    has_base: bool8;
     base_idx: u64;
-    has_cand: bool;
+    has_cand: bool8;
     cand_idx: u64;
 }
 
@@ -87,7 +87,7 @@ machine entries_equal(
     a: SnapshotEntry,
     cand_pool: @[u8],
     b: SnapshotEntry
-) -> bool {
+) -> bool8 {
     match a.kind == b.kind {
         false -> false,
         _ ->
@@ -113,10 +113,10 @@ machine entries_equal(
 machine snapshot_entry_valid(
     pool_len: u64,
     e: SnapshotEntry
-) -> bool {
-    let kind_ok: bool = e.kind == ENTRY_DIRECTORY || e.kind == ENTRY_FILE || e.kind == ENTRY_SYMLINK;
-    let path_ok: bool = e.path_start <= pool_len && e.path_len <= pool_len - e.path_start;
-    let payload_ok: bool = e.kind == ENTRY_DIRECTORY || (e.payload_start <= pool_len && e.payload_len <= pool_len - e.payload_start);
+) -> bool8 {
+    let kind_ok: bool8 = e.kind == ENTRY_DIRECTORY || e.kind == ENTRY_FILE || e.kind == ENTRY_SYMLINK;
+    let path_ok: bool8 = e.path_start <= pool_len && e.path_len <= pool_len - e.path_start;
+    let payload_ok: bool8 = e.kind == ENTRY_DIRECTORY || (e.payload_start <= pool_len && e.payload_len <= pool_len - e.payload_start);
     kind_ok && path_ok && payload_ok
 }
 
@@ -125,7 +125,7 @@ machine snapshot_entries_valid(
     entries: @[SnapshotEntry],
     n: u64,
     i: u64
-) -> bool
+) -> bool8
     requires n <= entries.length && i <= n
     terminates by n - i {
     transition i < n {
@@ -143,7 +143,7 @@ machine snapshot_entries_strictly_ascending(
     entries: @[SnapshotEntry],
     n: u64,
     i: u64
-) -> bool
+) -> bool8
     requires n <= entries.length && i <= n
     terminates by n - i {
     transition n > 1u64 && i < n - 1u64 {
@@ -177,7 +177,7 @@ public machine merge_changed_entries(
 ) -> u8
     requires base_n <= base_entries.length && cand_n <= cand_entries.length && base_n <= 4611686018427387903u64 && cand_n <= 4611686018427387903u64 {
     out_count.value = 0u64;
-    let valid_inputs: bool = snapshot_entries_valid(base_pool.length, base_entries, base_n, 0u64) && snapshot_entries_valid(
+    let valid_inputs: bool8 = snapshot_entries_valid(base_pool.length, base_entries, base_n, 0u64) && snapshot_entries_valid(
         cand_pool.length,
         cand_entries,
         cand_n,
@@ -227,7 +227,7 @@ public machine merge_changed_entries(
         w: u64,
         out_count: @mutable |au|::CountOut,
         rem: u64,
-        dry_run: bool
+        dry_run: bool8
     ) -> u8
         requires base_n <= base_entries.length
             && cand_n <= cand_entries.length
@@ -485,19 +485,19 @@ public machine merge_changed_entries(
 // and UTF-8/NUL scans.
 public machine classify_file_content_review(
     base_pool: @[u8],
-    has_base: bool,
+    has_base: bool8,
     base_e: SnapshotEntry,
     cand_pool: @[u8],
-    has_cand: bool,
+    has_cand: bool8,
     cand_e: SnapshotEntry
 ) -> u8 {
-    let base_is_file: bool = has_base && base_e.kind == ENTRY_FILE;
-    let cand_is_file: bool = has_cand && cand_e.kind == ENTRY_FILE;
+    let base_is_file: bool8 = has_base && base_e.kind == ENTRY_FILE;
+    let cand_is_file: bool8 = has_cand && cand_e.kind == ENTRY_FILE;
     match !base_is_file && !cand_is_file {
         true -> CONTENT_REVIEW_NON_FILE,
         _ -> {
-            let base_ok: bool = !base_is_file || (base_e.payload_start <= base_pool.length && base_e.payload_len <= base_pool.length - base_e.payload_start);
-            let cand_ok: bool = !cand_is_file || (cand_e.payload_start <= cand_pool.length && cand_e.payload_len <= cand_pool.length - cand_e.payload_start);
+            let base_ok: bool8 = !base_is_file || (base_e.payload_start <= base_pool.length && base_e.payload_len <= base_pool.length - base_e.payload_start);
+            let cand_ok: bool8 = !cand_is_file || (cand_e.payload_start <= cand_pool.length && cand_e.payload_len <= cand_pool.length - cand_e.payload_start);
             match base_ok && cand_ok {
                 false -> CONTENT_REVIEW_UNAVAILABLE_BINARY_OR_NON_UTF8,
                 _ -> {
@@ -527,19 +527,19 @@ public machine classify_file_content_review(
 // Mirrors `snapshot.rs::file_content_requires_standalone_audit`.
 public machine file_content_requires_standalone_audit(
     base_pool: @[u8],
-    has_base: bool,
+    has_base: bool8,
     base_e: SnapshotEntry,
     cand_pool: @[u8],
-    has_cand: bool,
+    has_cand: bool8,
     cand_e: SnapshotEntry
-) -> bool {
+) -> bool8 {
     classify_file_content_review(base_pool, has_base, base_e, cand_pool, has_cand, cand_e) == CONTENT_REVIEW_UNAVAILABLE_BINARY_OR_NON_UTF8
 }
 
 machine push_kind_token(
     out_state: @mutable |au|::BoundedOutputState,
     out_buf: @mutable [u8],
-    has_entry: bool,
+    has_entry: bool8,
     kind: u8
 ) -> u8 {
     let t_abs: [u8; 6] = "absent";
@@ -561,8 +561,8 @@ machine push_kind_token(
 machine push_opt_bool_token(
     out_state: @mutable |au|::BoundedOutputState,
     out_buf: @mutable [u8],
-    present: bool,
-    value: bool
+    present: bool8,
+    value: bool8
 ) -> u8 {
     let t_abs: [u8; 6] = "absent";
     let t_true: [u8; 4] = "true";
@@ -582,10 +582,10 @@ machine emit_prepared_entry(
     out_buf: @mutable [u8],
     path: @[u8],
     base_pool: @[u8],
-    has_base: bool,
+    has_base: bool8,
     base_e: SnapshotEntry,
     cand_pool: @[u8],
-    has_cand: bool,
+    has_cand: bool8,
     cand_e: SnapshotEntry,
     review_kind: u8,
     base_lines: @[|au|::SourceLine],
@@ -674,8 +674,8 @@ machine emit_prepared_entry(
             },
         _ -> s7
     };
-    let base_is_file: bool = has_base && base_e.kind == ENTRY_FILE;
-    let cand_is_file: bool = has_cand && cand_e.kind == ENTRY_FILE;
+    let base_is_file: bool8 = has_base && base_e.kind == ENTRY_FILE;
+    let cand_is_file: bool8 = has_cand && cand_e.kind == ENTRY_FILE;
     let s9: u8 = match s8 == |au|::AUDIT_OK && (base_is_file || cand_is_file) {
         true -> {
             let f0: u8 = |au|::bounded_output_push(out_state, out_buf, @p_bexec[..]);
@@ -698,8 +698,8 @@ machine emit_prepared_entry(
             match f4 != |au|::AUDIT_OK {
                 true -> f4,
                 _ -> {
-                    let base_ok: bool = !base_is_file || (base_e.payload_start <= base_pool.length && base_e.payload_len <= base_pool.length - base_e.payload_start);
-                    let cand_ok: bool = !cand_is_file || (cand_e.payload_start <= cand_pool.length && cand_e.payload_len <= cand_pool.length - cand_e.payload_start);
+                    let base_ok: bool8 = !base_is_file || (base_e.payload_start <= base_pool.length && base_e.payload_len <= base_pool.length - base_e.payload_start);
+                    let cand_ok: bool8 = !cand_is_file || (cand_e.payload_start <= cand_pool.length && cand_e.payload_len <= cand_pool.length - cand_e.payload_start);
                     match base_ok && cand_ok {
                         false -> |au|::AUDIT_ERR_CAPACITY,
                         _ -> {
@@ -790,10 +790,10 @@ machine emit_prepared_entry_atomic(
     out_buf: @mutable [u8],
     path: @[u8],
     base_pool: @[u8],
-    has_base: bool,
+    has_base: bool8,
     base_e: SnapshotEntry,
     cand_pool: @[u8],
-    has_cand: bool,
+    has_cand: bool8,
     cand_e: SnapshotEntry,
     review_kind: u8,
     base_lines: @[|au|::SourceLine],
@@ -881,10 +881,10 @@ public machine render_entry_into(
     budget: @mutable |au|::DiffBudget,
     path: @[u8],
     base_pool: @[u8],
-    has_base: bool,
+    has_base: bool8,
     base_e: SnapshotEntry,
     cand_pool: @[u8],
-    has_cand: bool,
+    has_cand: bool8,
     cand_e: SnapshotEntry,
     base_lines: @mutable [|au|::SourceLine],
     cand_lines: @mutable [|au|::SourceLine],
@@ -892,20 +892,20 @@ public machine render_entry_into(
     trace: @mutable [u64],
     edits: @mutable [|au|::Edit]
 ) -> u8 {
-    let base_kind_ok: bool = !has_base || (base_e.kind == ENTRY_DIRECTORY || base_e.kind == ENTRY_FILE || base_e.kind == ENTRY_SYMLINK);
-    let cand_kind_ok: bool = !has_cand || (cand_e.kind == ENTRY_DIRECTORY || cand_e.kind == ENTRY_FILE || cand_e.kind == ENTRY_SYMLINK);
+    let base_kind_ok: bool8 = !has_base || (base_e.kind == ENTRY_DIRECTORY || base_e.kind == ENTRY_FILE || base_e.kind == ENTRY_SYMLINK);
+    let cand_kind_ok: bool8 = !has_cand || (cand_e.kind == ENTRY_DIRECTORY || cand_e.kind == ENTRY_FILE || cand_e.kind == ENTRY_SYMLINK);
     match base_kind_ok && cand_kind_ok {
         false -> |au|::AUDIT_ERR_INVALID_INPUT,
         _ -> {
-            let base_payload_needed: bool = has_base && (base_e.kind == ENTRY_SYMLINK || base_e.kind == ENTRY_FILE);
-            let cand_payload_needed: bool = has_cand && (cand_e.kind == ENTRY_SYMLINK || cand_e.kind == ENTRY_FILE);
-            let base_payload_ok: bool = !base_payload_needed || (base_e.payload_start <= base_pool.length && base_e.payload_len <= base_pool.length - base_e.payload_start);
-            let cand_payload_ok: bool = !cand_payload_needed || (cand_e.payload_start <= cand_pool.length && cand_e.payload_len <= cand_pool.length - cand_e.payload_start);
+            let base_payload_needed: bool8 = has_base && (base_e.kind == ENTRY_SYMLINK || base_e.kind == ENTRY_FILE);
+            let cand_payload_needed: bool8 = has_cand && (cand_e.kind == ENTRY_SYMLINK || cand_e.kind == ENTRY_FILE);
+            let base_payload_ok: bool8 = !base_payload_needed || (base_e.payload_start <= base_pool.length && base_e.payload_len <= base_pool.length - base_e.payload_start);
+            let cand_payload_ok: bool8 = !cand_payload_needed || (cand_e.payload_start <= cand_pool.length && cand_e.payload_len <= cand_pool.length - cand_e.payload_start);
             match base_payload_ok && cand_payload_ok {
                 false -> |au|::AUDIT_ERR_CAPACITY,
                 _ -> {
-                    let base_is_file: bool = has_base && base_e.kind == ENTRY_FILE;
-                    let cand_is_file: bool = has_cand && cand_e.kind == ENTRY_FILE;
+                    let base_is_file: bool8 = has_base && base_e.kind == ENTRY_FILE;
+                    let cand_is_file: bool8 = has_cand && cand_e.kind == ENTRY_FILE;
                     let review_kind: u8 = classify_file_content_review(base_pool, has_base, base_e, cand_pool, has_cand, cand_e);
                     match (base_is_file || cand_is_file) && review_kind == CONTENT_REVIEW_COMPLETE_TEXT_PATCH {
                         false ->
@@ -1017,10 +1017,10 @@ public machine render_entry(
     budget: @mutable |au|::DiffBudget,
     path: @[u8],
     base_pool: @[u8],
-    has_base: bool,
+    has_base: bool8,
     base_e: SnapshotEntry,
     cand_pool: @[u8],
-    has_cand: bool,
+    has_cand: bool8,
     cand_e: SnapshotEntry,
     scratch: @mutable EntryRenderScratch
 ) -> u8 {

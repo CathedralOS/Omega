@@ -16,12 +16,12 @@ public machine domain_semantic_role_as_str(
 }
 
 public data DomainSemanticRoles [copy] {
-    has_arithmetic_policy: bool;
+    has_arithmetic_policy: bool8;
     arithmetic_policy: u32;
 }
 
 public data OptionalDomainId [copy] {
-    some: bool;
+    some: bool8;
     id: u32;
 }
 
@@ -33,7 +33,7 @@ public machine domain_semantic_roles_empty(
 
 public machine domain_semantic_roles_is_empty(
     roles: DomainSemanticRoles
-) -> bool
+) -> bool8
     reaches none {
     !roles.has_arithmetic_policy
 }

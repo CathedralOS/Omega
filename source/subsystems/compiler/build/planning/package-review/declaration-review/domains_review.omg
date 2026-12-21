@@ -84,7 +84,7 @@ public data ReviewRoutesOutcome [copy] {
 machine route_less(
     a: EstablishmentRouteRow,
     b: EstablishmentRouteRow
-) -> bool {
+) -> bool8 {
     match a.kind < b.kind {
         true -> true,
         _ ->
@@ -106,7 +106,7 @@ machine route_less(
 machine route_eq(
     a: EstablishmentRouteRow,
     b: EstablishmentRouteRow
-) -> bool {
+) -> bool8 {
     a.kind == b.kind && a.primary_key == b.primary_key && a.secondary_key == b.secondary_key
 }
 
@@ -250,13 +250,13 @@ public machine review_establishment_routes(
     machine check_route_kinds(
         src: @[EstablishmentRouteRow],
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires idx <= src.length
         terminates by src.length - idx {
         transition idx < src.length {
             true -> {
                 let k: u8 = src[idx].kind;
-                let valid_kind: bool = k == ROUTE_CHECKED_REQUIREMENT || k == ROUTE_BOUNDARY_REQUIREMENT || k == ROUTE_EXACT_MACHINE;
+                let valid_kind: bool8 = k == ROUTE_CHECKED_REQUIREMENT || k == ROUTE_BOUNDARY_REQUIREMENT || k == ROUTE_EXACT_MACHINE;
                 match valid_kind {
                     false -> false,
                     true -> check_route_kinds(src, idx + 1u64)
@@ -289,17 +289,17 @@ public machine review_establishment_routes(
 
 public data DomainIssuanceAccessVerdict [copy] {
     status: u8;
-    has_restricted_issuance: bool;
-    has_access_plan: bool;
+    has_restricted_issuance: bool8;
+    has_access_plan: bool8;
 }
 
 // Mirrors `domains.rs::domain_issuance_and_access`.
 public machine validate_domain_issuance_and_access(
-    has_policy: bool,
+    has_policy: bool8,
     judgment: u8,
     reach_service_count: u64,
     issuance_kind: u8,
-    has_operation_rules: bool
+    has_operation_rules: bool8
 ) -> DomainIssuanceAccessVerdict {
     match !has_policy {
         true -> DomainIssuanceAccessVerdict {
@@ -342,16 +342,16 @@ public machine validate_domain_issuance_and_access(
 
 public data GovernedFieldRow [copy] {
     handle: u32;
-    has_owner_case: bool;
-    owner_case_is_case_node: bool;
+    has_owner_case: bool8;
+    owner_case_is_case_node: bool8;
     case_name_id: u32;
     field_name_id: u32;
 }
 
 public data AccessRegionResolution [copy] {
     status: u8;
-    is_subject: bool;
-    has_case_name: bool;
+    is_subject: bool8;
+    has_case_name: bool8;
     case_name_id: u32;
     field_name_id: u32;
 }
@@ -359,7 +359,7 @@ public data AccessRegionResolution [copy] {
 machine governed_fields_strictly_sorted(
     fields: @[GovernedFieldRow],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= fields.length
     terminates by fields.length - idx {
     match idx < fields.length {
@@ -516,9 +516,9 @@ public machine resolve_domain_access_region(
 
 // Mirrors `domains.rs::public_domains` pre-checks and `reviewed_byte_predicate`.
 public machine validate_public_domain_roles(
-    has_cleanup_selection: bool,
+    has_cleanup_selection: bool8,
     operator_count: u64,
-    has_arithmetic_policy: bool
+    has_arithmetic_policy: bool8
 ) -> u8 {
     match has_cleanup_selection || operator_count != 0u64 {
         true -> DOMAIN_ERR_ROLE_CONTRACT_UNAVAILABLE,
@@ -553,20 +553,20 @@ public data PublicDomainShapeVerdict [copy] {
 // failing closed on private targets, constrained targets, type/index parameters,
 // aliases, cleanup selections, access policies, and inconsistent predicate presence.
 public machine validate_public_domain_shape_retention(
-    is_public: bool,
+    is_public: bool8,
     type_param_count: u32,
     index_arg_count: u32,
-    has_alias: bool,
-    has_cleanup_selection: bool,
-    has_access_policy: bool,
-    target_type_valid: bool,
-    target_type_is_constrained: bool,
-    target_type_public_ok: bool,
+    has_alias: bool8,
+    has_cleanup_selection: bool8,
+    has_access_policy: bool8,
+    target_type_valid: bool8,
+    target_type_is_constrained: bool8,
+    target_type_public_ok: bool8,
     predicate_presence: u8,
     predicate_fact_count: u64,
     classification: u8
 ) -> PublicDomainShapeVerdict {
-    let invalid_shape: bool = !is_public || type_param_count != 0u32 || index_arg_count != 0u32 || has_alias || has_cleanup_selection || has_access_policy
+    let invalid_shape: bool8 = !is_public || type_param_count != 0u32 || index_arg_count != 0u32 || has_alias || has_cleanup_selection || has_access_policy
         || !target_type_valid || target_type_is_constrained || (predicate_presence != DOMAIN_PRED_ABSENT && predicate_presence != DOMAIN_PRED_PRESENT)
         || (predicate_presence == DOMAIN_PRED_ABSENT && predicate_fact_count != 0u64);
     match invalid_shape {
@@ -597,8 +597,8 @@ public machine validate_public_domain_shape_retention(
 
 public data DomainDeclGraphRow [copy] {
     symbol_id: u32;
-    is_alias: bool;
-    has_checked_instance: bool;
+    is_alias: bool8;
+    has_checked_instance: bool8;
     child_start: u64;
     child_len: u64;
 }
@@ -694,14 +694,14 @@ machine find_decl_row_fast(
 machine edge_eq(
     a: DomainInstanceEdge,
     b: DomainInstanceEdge
-) -> bool {
+) -> bool8 {
     a.symbol_id == b.symbol_id && a.semantic_id == b.semantic_id
 }
 
 machine edge_less(
     a: DomainInstanceEdge,
     b: DomainInstanceEdge
-) -> bool {
+) -> bool8 {
     match a.symbol_id < b.symbol_id {
         true -> true,
         _ ->
@@ -717,7 +717,7 @@ machine contains_edge(
     seen_len: u64,
     item: DomainInstanceEdge,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= seen_len && seen_len <= seen.length
     terminates by seen_len - idx {
     transition idx < seen_len {
@@ -880,7 +880,7 @@ machine dedup_edges(
 machine decls_strictly_sorted(
     decls: @[DomainDeclGraphRow],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= decls.length
     terminates by decls.length - idx {
     match idx < decls.length {
@@ -928,7 +928,7 @@ machine collect_non_alias_atoms(
 // inherited domain applications using a cycle-safe `included` set, producing
 // sorted deduplicated leaf domain atoms (`Alias` vs `Inherited`).
 public machine expand_domain_requirements(
-    root_is_alias: bool,
+    root_is_alias: bool8,
     initial_pending: @[DomainInstanceEdge],
     decls: @[DomainDeclGraphRow],
     edges: @[DomainInstanceEdge],
@@ -1129,11 +1129,11 @@ public machine expand_domain_requirements(
 // `public Conformance` members and nominal `Data`/`Trait` items while admitting
 // transparent callable `TypeAlias` declarations.
 public machine item_requires_public_interface_visibility(
-    item_is_public: bool,
-    is_data_or_trait: bool,
-    is_type_alias: bool,
-    is_public_conformance_member: bool
-) -> bool {
+    item_is_public: bool8,
+    is_data_or_trait: bool8,
+    is_type_alias: bool8,
+    is_public_conformance_member: bool8
+) -> bool8 {
     match item_is_public {
         true -> false,
         false -> (is_data_or_trait || is_public_conformance_member) && !is_type_alias
@@ -1147,7 +1147,7 @@ machine bytes_has_package_prefix_loop(
     path: @[u8],
     prefix: @[u8],
     cursor: u64
-) -> bool
+) -> bool8
     requires prefix.length <= path.length
     requires cursor <= prefix.length
     terminates by prefix.length - cursor {
@@ -1207,7 +1207,7 @@ machine sorted_u64_slices_equal_loop(
     right_domains: @[u64],
     count: u64,
     domain_index: u64
-) -> bool
+) -> bool8
     requires count <= left_domains.length
     requires count <= right_domains.length
     requires domain_index <= count
@@ -1229,7 +1229,7 @@ public machine provider_slot_domain_sets_match(
     carrier_id_b: u64,
     sorted_domains_b: @[u64],
     count_b: u64
-) -> bool
+) -> bool8
     requires count_a <= sorted_domains_a.length
     requires count_b <= sorted_domains_b.length {
     carrier_id_a == carrier_id_b && count_a == count_b && sorted_u64_slices_equal_loop(sorted_domains_a, sorted_domains_b, count_a, 0u64)

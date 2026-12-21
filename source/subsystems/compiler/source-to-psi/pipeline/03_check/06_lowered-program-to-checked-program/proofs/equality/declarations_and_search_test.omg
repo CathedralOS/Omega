@@ -13,7 +13,7 @@ public trait DeclarationsAndSearchTests {
 }
 
 machine assert_true(
-    condition: bool
+    condition: bool8
 )
     ensures condition
     crashes? Trap {
@@ -82,9 +82,9 @@ machine make_two_node(
 }
 
 machine make_int_scalar(
-    is_signed: bool,
+    is_signed: bool8,
     bit_width: u64,
-    is_address: bool
+    is_address: bool8
 ) -> |equality_core|::ScalarTypeSpec {
     |equality_core|::ScalarTypeSpec {
         kind: |equality_core|::SCALAR_KIND_INTEGER,
@@ -1441,7 +1441,7 @@ machine insert_reverse_record_decls_step(
     table: @mutable |equality_core|::RecordDeclarationTableState,
     entries: @mutable [|equality_core|::RecordDeclarationEntry],
     slots: @mutable [u64]
-) -> bool
+) -> bool8
     requires base_record_id <= 500u64
     requires remaining <= 100u64
     terminates by remaining {
@@ -1449,7 +1449,7 @@ machine insert_reverse_record_decls_step(
         true -> true,
         false -> {
             let record_id: u64 = base_record_id + remaining;
-            let ok: bool = |equality_core|::record_declaration_insert(table, entries, slots, record_id, record_id * 10u64);
+            let ok: bool8 = |equality_core|::record_declaration_insert(table, entries, slots, record_id, record_id * 10u64);
             match ok {
                 false -> false,
                 true -> insert_reverse_record_decls_step(remaining - 1u64, base_record_id, table, entries, slots)
@@ -1464,7 +1464,7 @@ machine verify_record_decls_step(
     table: |equality_core|::RecordDeclarationTableState,
     entries: @[|equality_core|::RecordDeclarationEntry],
     slots: @[u64]
-) -> bool
+) -> bool8
     requires cursor <= limit
     requires limit <= 500u64
     terminates by limit - cursor {
@@ -1611,8 +1611,8 @@ public machine test_record_declaration_table_inline_overwrite_and_spill()
 }
 
 machine fill_bool_flags_step(
-    flags: @mutable [bool],
-    val: bool,
+    flags: @mutable [bool8],
+    val: bool8,
     idx: u64
 )
     requires idx <= flags.length
@@ -1743,7 +1743,7 @@ public machine test_unbounded_slice_citation_scalar_closure_order_and_rewrite()
     init_many_binders_step(@mutable binders[..], @mutable orig_vals[..], @mutable actual_vals[..], struct_carrier, 40u64, 0u64);
 
     mutable args_out: [u64; 40];
-    mutable bound_flags: [bool; 40];
+    mutable bound_flags: [bool8; 40];
     fill_bool_flags_step(@mutable bound_flags[..], true, 0u64);
     let cited_40: |equality_core|::LawCitationResult = |eq_ep|::equality_validate_and_instantiate_law_citation_slice(
         @mutable cite_nodes[..],
@@ -1767,7 +1767,7 @@ public machine test_unbounded_slice_citation_scalar_closure_order_and_rewrite()
     assert_true(cited_40.argument_count == 40u64);
 
     // Fail-closed negative twin: undersized 32-slot bound_flags rejects 40 binders.
-    mutable small_bound_flags: [bool; 32];
+    mutable small_bound_flags: [bool8; 32];
     let cited_overflow: |equality_core|::LawCitationResult = |eq_ep|::equality_validate_and_instantiate_law_citation_slice(
         @mutable cite_nodes[..],
         2u64,
@@ -1796,7 +1796,7 @@ public machine test_unbounded_slice_citation_scalar_closure_order_and_rewrite()
     mutable connected: [u64; 80];
     connected[0u64] = 1000u64;
     mutable admitted: [u64; 80];
-    mutable used_flags: [bool; 70];
+    mutable used_flags: [bool8; 70];
     fill_bool_flags_step(@mutable used_flags[..], true, 0u64);
     let closed_70: |equality_core|::ScalarClosureResult = |eq_ep|::equality_collect_connected_scalar_equalities_slice(
         @premises[..],
@@ -1810,7 +1810,7 @@ public machine test_unbounded_slice_citation_scalar_closure_order_and_rewrite()
     assert_true(closed_70.connected_count == 71u64);
 
     // Fail-closed negative twin: undersized 64-slot used_flags admits 0 premises for 70-premise input.
-    mutable small_used_flags: [bool; 64];
+    mutable small_used_flags: [bool8; 64];
     let closed_small: |equality_core|::ScalarClosureResult = |eq_ep|::equality_collect_connected_scalar_equalities_slice(
         @premises[..],
         70u64,
@@ -1939,7 +1939,7 @@ machine init_deep_product_chain_step(
     match idx == depth {
         true -> {},
         false -> {
-            let is_leaf: bool = idx + 1u64 == depth;
+            let is_leaf: bool8 = idx + 1u64 == depth;
             records[idx] = |equality_core|::ProductRecordSpec {
                 record_type_id: 2000u64 + idx,
                 has_quotient_carrier: false,

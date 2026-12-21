@@ -16,8 +16,8 @@ public data RestoreStoreResult [copy] {
 }
 
 data PlaceScan [copy] {
-    has_ancestor: bool;
-    has_descendant: bool;
+    has_ancestor: bool8;
+    has_descendant: bool8;
     sibling_count: u64;
 }
 
@@ -27,7 +27,7 @@ machine scan_place(
     index: u64,
     place: u64,
     selected_path: |af|::PathKey,
-    has_descendant: bool,
+    has_descendant: bool8,
     sibling_count: u64
 ) -> PlaceScan
     requires index <= entries.length && sibling_count <= index
@@ -47,7 +47,7 @@ machine scan_place(
             },
         _ -> {
             let path: |af|::PathKey = entries[index].path;
-            let descendant: bool = has_descendant || |af|::path_starts_with(path, selected_path);
+            let descendant: bool8 = has_descendant || |af|::path_starts_with(path, selected_path);
             transition (path.len == 1u64) {
                 true -> scan_place(entries, index + 1u64, place, selected_path, descendant, sibling_count + 1u64),
                 false -> scan_place(entries, index + 1u64, place, selected_path, descendant, sibling_count)
@@ -59,8 +59,8 @@ machine scan_place(
 public machine restore_store_frontier(
     table: @|af|::FrontierTable,
     destination: u64,
-    has_referent_in_path: bool,
-    is_owned_affine: bool,
+    has_referent_in_path: bool8,
+    is_owned_affine: bool8,
     selected_path: |af|::PathKey,
     parent_expected_children: u64
 ) -> RestoreStoreResult {
@@ -116,8 +116,8 @@ public machine restore_store_frontier_slice(
     entry_count: u64,
     capacity: u64,
     destination: u64,
-    has_referent_in_path: bool,
-    is_owned_affine: bool,
+    has_referent_in_path: bool8,
+    is_owned_affine: bool8,
     selected_path: |af|::PathKey,
     parent_expected_children: u64
 ) -> RestoreStoreResult

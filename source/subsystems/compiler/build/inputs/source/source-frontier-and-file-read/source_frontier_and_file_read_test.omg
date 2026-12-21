@@ -9,19 +9,19 @@ public trait SourceFrontierAndFileReadTests {
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> ok(),
         _ -> fail()
     }
+
     machine ok() {
     }
+
     machine fail()
-        crashes? Trap
-    {
+        crashes? Trap {
         crash Trap;
     }
 }
@@ -29,16 +29,16 @@ machine require_true(
 machine digests_equal(
     a: @[u8; 32],
     b: @[u8; 32]
-) -> bool {
+) -> bool8 {
     walk(a, b, 0u64)
+
     machine walk(
         a: @[u8; 32],
         b: @[u8; 32],
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires idx <= 32u64
-        terminates by 32u64 - idx
-    {
+        terminates by 32u64 - idx {
         transition idx == 32u64 {
             true -> true,
             _ -> {
@@ -54,8 +54,7 @@ machine digests_equal(
 // Mirrors `file_read.rs` 4-point drift checks and chunked BLAKE3 streaming.
 public machine test_drift_checked_canonical_file_hash()
     satisfies SourceFrontierAndFileReadTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let payload: [u8; 25] = "public machine entry() {}";
     let base: |fr|::CanonicalFileMetadata = |fr|::CanonicalFileMetadata {
         is_file: true,
@@ -132,8 +131,7 @@ public machine test_drift_checked_canonical_file_hash()
 // visited operand dedup, and described entry seeding.
 public machine test_source_frontier_and_checkpoint_seeding()
     satisfies SourceFrontierAndFileReadTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Sorted unique `build_files` insertion and fast-path lookup.
     mutable build_files: [u64; 4];
     let i1: |sf|::SortedInsertResult = |sf|::insert_sorted_unique_u64(@mutable build_files[..], 0u64, 30u64);
@@ -205,8 +203,7 @@ public machine test_source_frontier_and_checkpoint_seeding()
 
 public machine test_fail_closed_unsorted_frontier_origins_and_atomic_drift()
     satisfies SourceFrontierAndFileReadTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Unsorted u64 frontier fails closed on search and insert without mutating buf.
     mutable bad_u64: [u64; 3] = [30u64, 10u64, 0u64];
     require_true(!|sf|::registered_root_contains_build_file(@bad_u64[..], 2u64, 30u64));
@@ -271,8 +268,7 @@ public machine test_fail_closed_unsorted_frontier_origins_and_atomic_drift()
 
 public machine test_shared_build_library_admission_and_refusals()
     satisfies SourceFrontierAndFileReadTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable cache: |sf|::SharedBuildLibraryCache = |sf|::shared_build_library_cache_empty();
 
     // Declared-package overlap and mismatched installed-root slot refuse without touching cache.
@@ -381,8 +377,7 @@ public machine test_shared_build_library_admission_and_refusals()
 
 public machine test_wired_source_frontier_and_file_read_entrypoints()
     satisfies SourceFrontierAndFileReadTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable meta_a: |fr|::CanonicalFileMetadata;
     meta_a.is_file = true;
     meta_a.byte_length = 32u64;
@@ -406,8 +401,7 @@ machine seed_ascending_u64_presorted(
     requires count <= buf.length
     requires count <= 1000000u64
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         false -> idx,
         true -> {
@@ -428,8 +422,7 @@ machine seed_ascending_operands_presorted(
     requires count <= buf.length
     requires count <= 1000000u64
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         false -> idx,
         true -> {
@@ -445,8 +438,7 @@ machine seed_ascending_operands_presorted(
 
 public machine test_presorted_frontier_lookups_and_inserts()
     satisfies SourceFrontierAndFileReadTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Ascending 32-element fast-path append + middle insert + duplicate + capacity fail-closed.
     mutable files: [u64; 34];
     let seeded_len: u64 = seed_ascending_u64_presorted(@mutable files[..], 32u64, 0u64);

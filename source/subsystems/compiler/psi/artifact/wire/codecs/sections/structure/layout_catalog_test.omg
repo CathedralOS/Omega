@@ -17,7 +17,7 @@ public trait LayoutCatalogTests {
 }
 
 machine require_true(
-    condition: bool
+    condition: bool8
 )
     ensures condition
     crashes? Trap {
@@ -41,7 +41,7 @@ machine put_u8(
 machine put_bool(
     writer: @mutable |wire|::WireWriter,
     buffer: @mutable [u8],
-    value: bool
+    value: bool8
 )
     crashes? Trap {
     require_true(|wire|::write_bool(writer, buffer, value) == |codec|::CODEC_OK);
@@ -137,7 +137,7 @@ machine put_target_input(
     pointer_alignment: u64,
     case_tag_size: u64,
     case_tag_alignment: u64,
-    little_endian: bool
+    little_endian: bool8
 )
     crashes? Trap {
     put_string(writer, buffer, target_name);
@@ -154,7 +154,7 @@ machine put_schema_field(
     record_field: u64,
     schema_field: u64,
     field_key: u64,
-    has_identity: bool,
+    has_identity: bool8,
     identity: u64,
     byte_size: u64,
     byte_alignment: u64,
@@ -908,7 +908,7 @@ public machine test_target_record_fragment_coverage()
         expected: @[u8],
         actual: @[u8],
         index: u64
-    ) -> bool
+    ) -> bool8
         requires index <= expected.length
         terminates by expected.length - index {
         transition {

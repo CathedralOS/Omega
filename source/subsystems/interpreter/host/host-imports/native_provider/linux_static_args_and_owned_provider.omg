@@ -317,7 +317,7 @@ public machine validate_owned_provider_zero_obligations(
     obligation_count: u64,
     custody_count: u64,
     outgoing_count: u64
-) -> bool {
+) -> bool8 {
     import_count == 0u64 && obligation_count == 0u64 && custody_count == 0u64 && outgoing_count == 0u64
 }
 

@@ -6,7 +6,7 @@ public trait ContentAndRecursionTests {
 }
 
 machine require_true(
-    ok: bool
+    ok: bool8
 )
     crashes? Trap
     ensures ok {
@@ -190,7 +190,7 @@ machine verify_sorted_content_slices_48(
     outputs: @[|cr|::ContentClaimProjection],
     addrs: @[|cr|::ContentBackingAddressTransport],
     idx: u64
-) -> bool
+) -> bool8
     requires inputs.length == 48u64 && outputs.length == 48u64 && addrs.length == 48u64 && idx <= 48u64
     reaches none
     terminates by 48u64 - idx {

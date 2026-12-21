@@ -6,27 +6,26 @@ public trait SettledRosterTests {
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> ok(),
         _ -> fail()
     }
+
     machine ok() {
     }
+
     machine fail()
-        crashes? Trap
-    {
+        crashes? Trap {
         crash Trap;
     }
 }
 
 public machine test_selected_plan_roster_and_toolchain_settled_membership()
     satisfies SettledRosterTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable ids: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
     mutable slots: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
     mutable settled: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
@@ -155,8 +154,7 @@ public machine test_selected_plan_roster_and_toolchain_settled_membership()
 
 public machine test_fail_closed_unsorted_and_zero_rosters()
     satisfies SettledRosterTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let unsorted: [u64; 2] = [200u64, 100u64];
     let with_zero: [u64; 2] = [0u64, 100u64];
     require_true(!|sr|::contains_u64(@unsorted[..], 2u64, 100u64));

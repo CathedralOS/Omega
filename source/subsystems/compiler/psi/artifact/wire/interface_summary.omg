@@ -141,7 +141,7 @@ machine refuse(
 
 machine zero(
     bytes: [u8; 32]
-) -> bool {
+) -> bool8 {
     |loading|::bytes32_eq(bytes, |loading|::bytes32_zero())
 }
 
@@ -275,14 +275,14 @@ public machine read_machine_entry(
 public machine admit_interface_summary(
     section: Section,
     trusted: @[Commitments]
-) -> bool {
+) -> bool8 {
     section.status == SUMMARY_OK && admits(section.commitments, trusted)
 }
 
 public machine admit_aligned_machine_summaries(
     decoded: AlignedMachineSummaryDecodeResult,
     trusted: @[Commitments]
-) -> bool {
+) -> bool8 {
     decoded.status == SUMMARY_OK && admits(
         Commitments {
             semantic: decoded.header.semantic,
@@ -296,7 +296,7 @@ public machine admit_aligned_machine_summaries(
 machine admits(
     actual: Commitments,
     trusted: @[Commitments]
-) -> bool {
+) -> bool8 {
     actual.semantic.vocabulary_marker != 0 && !zero(actual.semantic.program_fingerprint) && !zero(actual.abi_hash) && !zero(actual.content_sha256)
         && matches(actual, trusted, 0)
 
@@ -304,7 +304,7 @@ machine admits(
         actual: Commitments,
         trusted: @[Commitments],
         i: u64
-    ) -> bool
+    ) -> bool8
         requires i <= trusted.length
         terminates by trusted.length - i {
         transition i < trusted.length {
@@ -379,7 +379,7 @@ public machine encode_interface_summary_section(
 machine write_header(
     out: @mutable [u8],
     commitments: Commitments
-) -> bool {
+) -> bool8 {
     |cb|::write_bytes(out, 0, @INTERFACE_SUMMARY_MAGIC[..]).ok && |cb|::write_u16(out, 8, INTERFACE_SUMMARY_FORMAT_MARKER).ok && |cb|::write_u16(
         out,
         10,
@@ -447,7 +447,7 @@ public machine machine_summary_zero(
 
 public machine machine_summary_valid(
     record: MachineSummary
-) -> bool {
+) -> bool8 {
     record.decl_id != 0u64 && (record.crashes_mask & (~CRASH_ROUTE_KNOWN_MASK)) == 0u32 && (record.flags & (~MACHINE_FLAG_KNOWN_MASK)) == 0u32
         && record.ret_lo <= record.ret_hi
 }
@@ -463,7 +463,7 @@ machine read_bytes32(
 machine magic_matches(
     encoded: @[u8],
     expected: @[u8]
-) -> bool {
+) -> bool8 {
     match encoded.length < expected.length {
         true -> false,
         _ -> cmp_loop(encoded, expected, 0u64)
@@ -473,7 +473,7 @@ machine magic_matches(
         encoded: @[u8],
         expected: @[u8],
         byte_index: u64
-    ) -> bool
+    ) -> bool8
         requires encoded.length >= expected.length && byte_index <= expected.length
         terminates by expected.length - byte_index {
         transition byte_index < expected.length {
@@ -526,7 +526,7 @@ machine validate_machines_strictly_increasing(
 machine charge_work(
     work: @mutable |loading|::LoadAccount,
     units: u64
-) -> bool {
+) -> bool8 {
     let charge_result: |loading|::LoadChargeResult = |loading|::load_account_charge($work, units);
     $work = charge_result.account;
     charge_result.status == |loading|::LOAD_OK
@@ -682,7 +682,7 @@ machine write_machine_record(
         true -> |cb|::WriteResult { ok: false, next_pos: pos },
         false -> {
             let row: @mutable [u8] = @mutable out[pos..pos + MACHINE_RECORD_BYTES];
-            let ok: bool = |cb|::write_u64(row, 0, record.decl_id).ok && |cb|::write_u64(row, 8, record.reaches_mask).ok && |cb|::write_u64(
+            let ok: bool8 = |cb|::write_u64(row, 0, record.decl_id).ok && |cb|::write_u64(row, 8, record.reaches_mask).ok && |cb|::write_u64(
                 row,
                 16,
                 record.write_frame
@@ -920,7 +920,7 @@ public machine decode_aligned_machine_summaries(
             encoded[118u64],
             encoded[119u64]
         );
-        let reserved_ok: bool = encoded[120u64] == 0u8 && encoded[121u64] == 0u8 && encoded[122u64] == 0u8 && encoded[123u64] == 0u8 && encoded[124u64] == 0u8
+        let reserved_ok: bool8 = encoded[120u64] == 0u8 && encoded[121u64] == 0u8 && encoded[122u64] == 0u8 && encoded[123u64] == 0u8 && encoded[124u64] == 0u8
             && encoded[125u64] == 0u8 && encoded[126u64] == 0u8 && encoded[127u64] == 0u8;
         let zero32: [u8; 32] = |loading|::bytes32_zero();
         let expected_table_bytes: u64 = (machine_count_u32 as u64) * MACHINE_RECORD_BYTES;

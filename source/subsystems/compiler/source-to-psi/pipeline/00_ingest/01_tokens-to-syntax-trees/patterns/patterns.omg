@@ -21,7 +21,7 @@ use properties.omg as pat_prop;
 public machine pat_opens_proof_output_binding(
     kinds: @[u8],
     opening: u64
-) -> bool {
+) -> bool8 {
     |pat_dld|::opens_proof_output_binding(kinds, opening)
 }
 
@@ -45,9 +45,9 @@ public machine pat_classify_rewrite_expression_action(
     active_capture_count: u64,
     node_kind: u8,
     copied_capture: u32,
-    name_has_application: bool,
-    name_matches_binding: bool,
-    binding_is_field_component: bool
+    name_has_application: bool8,
+    name_matches_binding: bool8,
+    binding_is_field_component: bool8
 ) -> u8 {
     |pat_mem|::classify_rewrite_expression_action(
         visible_field_count,
@@ -69,7 +69,7 @@ public machine pat_field_location(
 
 public machine pat_starts_positional_arm(
     kinds: @[u8]
-) -> bool {
+) -> bool8 {
     |pat_pos|::starts_positional_arm(kinds)
 }
 

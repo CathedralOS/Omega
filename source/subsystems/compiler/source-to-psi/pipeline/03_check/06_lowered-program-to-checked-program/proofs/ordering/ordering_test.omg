@@ -10,7 +10,7 @@ public trait OrderingTests {
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     ensures cond
     crashes? Trap {
@@ -79,7 +79,7 @@ public machine test_shifted_chain_and_equality_reversal()
     mutable frontier: [|po|::FrontierEntry; 8];
     mutable next_frontier: [|po|::FrontierEntry; 8];
     mutable next_slot: [u64; 4];
-    mutable has_best: [bool; 4];
+    mutable has_best: [bool8; 4];
     mutable best_dist: [i64; 4];
     mutable steps: [|po|::Step; 16];
     mutable out_steps: [|po|::Step; 16];
@@ -242,7 +242,7 @@ public machine test_meet_at_zero_and_carriers()
     mutable frontier: [|po|::FrontierEntry; 8];
     mutable next_frontier: [|po|::FrontierEntry; 8];
     mutable next_slot: [u64; 4];
-    mutable has_best: [bool; 4];
+    mutable has_best: [bool8; 4];
     mutable best_dist: [i64; 4];
     mutable steps: [|po|::Step; 16];
     mutable out_steps: [|po|::Step; 16];
@@ -369,7 +369,7 @@ public machine test_positive_cycle_contradiction()
     mutable frontier: [|po|::FrontierEntry; 8];
     mutable next_frontier: [|po|::FrontierEntry; 8];
     mutable next_slot: [u64; 4];
-    mutable has_best: [bool; 4];
+    mutable has_best: [bool8; 4];
     mutable best_dist: [i64; 4];
     mutable steps: [|po|::Step; 32];
     mutable out_steps: [|po|::Step; 16];
@@ -607,7 +607,7 @@ public machine test_counterexample_and_weighted_projection()
     assert_true(fixed.edge_count <= 16u64);
 
     mutable dist: [i64; 3];
-    let violated: bool = |ce|::violate_goal(@mutable edges[..], fixed.edge_count, 3u64, fixed.goal, @mutable dist[..]);
+    let violated: bool8 = |ce|::violate_goal(@mutable edges[..], fixed.edge_count, 3u64, fixed.goal, @mutable dist[..]);
     assert_true(violated);
     assert_true(dist[0u64] == 0i64);
     assert_true(dist[2u64] == 10i64);
@@ -620,7 +620,7 @@ public machine test_counterexample_and_weighted_projection()
     };
 
     // Valid goal `count >= 10` (10 <= count) cannot be violated under the same premises.
-    let cannot_violate: bool = |ce|::violate_goal(
+    let cannot_violate: bool8 = |ce|::violate_goal(
         @mutable edges[..],
         p2.edge_count,
         3u64,
@@ -634,7 +634,7 @@ public machine test_counterexample_and_weighted_projection()
     assert_true(!cannot_violate);
 
     // Equality goal `rest == 50` can be violated by the `<` orientation (`rest < 50`).
-    let eq_violated: bool = |ce|::violate_goal(
+    let eq_violated: bool8 = |ce|::violate_goal(
         @mutable edges[..],
         p2.edge_count,
         3u64,
@@ -675,10 +675,10 @@ public machine test_counterexample_rows_preserve_input_order()
     mutable offsets: [u64; 5];
     mutable indices: [u64; 4];
     mutable path_lengths: [u64; 4];
-    mutable queued: [bool; 4];
+    mutable queued: [bool8; 4];
     mutable worklist: [u64; 4];
     mutable distances: [i64; 4];
-    let solved: bool = |ep|::ordering_solve_spfa_csr(
+    let solved: bool8 = |ep|::ordering_solve_spfa_csr(
         @edges[..],
         4,
         4,
@@ -786,10 +786,10 @@ public machine test_csr_spfa_and_reverse_lower_endpoint()
     mutable offsets: [u64; 5];
     mutable edge_indices: [u64; 16];
     mutable path_lengths: [u64; 4];
-    mutable in_queue: [bool; 4];
+    mutable in_queue: [bool8; 4];
     mutable worklist: [u64; 4];
     mutable dist_spfa: [i64; 4];
-    let ok_spfa: bool = |ep|::ordering_solve_spfa_csr(
+    let ok_spfa: bool8 = |ep|::ordering_solve_spfa_csr(
         @edges[..],
         e5.edge_count,
         4u64,
@@ -881,7 +881,7 @@ public machine test_csr_spfa_and_reverse_lower_endpoint()
     mutable single_offsets: [u64; 2];
     mutable single_edges: [u64; 1];
     mutable single_lens: [u64; 1];
-    mutable single_in_q: [bool; 1];
+    mutable single_in_q: [bool8; 1];
     mutable single_q: [u64; 1];
     mutable single_dist: [i64; 1];
     assert_true(!|ep|::ordering_solve_spfa_csr(

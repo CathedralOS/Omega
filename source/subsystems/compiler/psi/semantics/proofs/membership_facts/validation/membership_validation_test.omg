@@ -6,7 +6,7 @@ public trait MembershipValidationTests {
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition cond {
@@ -141,7 +141,7 @@ public machine test_strip_carrier_qualified_identity_and_domain_lookup()
         |mv|::DomainDeclRow { id: 1u64, carrier_id: 10u64 },
         |mv|::DomainDeclRow { id: 2u64, carrier_id: 20u64 }
     ];
-    let is_dense: bool = |mv|::structural_domains_are_dense(@dense_doms[..]);
+    let is_dense: bool8 = |mv|::structural_domains_are_dense(@dense_doms[..]);
     require_true(is_dense);
     let d2: |mv|::DomainLookup = |mv|::unique_structural_domain(@dense_doms[..], is_dense, 2u64);
     require_true(d2.found && d2.index == 1u64);

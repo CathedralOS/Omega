@@ -8,7 +8,7 @@ public trait Stage05StatementsAndTransitionsTests {
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     match cond {
@@ -185,8 +185,8 @@ public machine test_transition_arm_labels_and_header_validation()
 public machine test_transition_condition_plan_and_case_arm_dispatch()
     satisfies Stage05StatementsAndTransitionsTests::run
     crashes? Trap {
-    let all_none: [bool; 2] = [false, false];
-    let mixed: [bool; 3] = [true, false, true];
+    let all_none: [bool8; 2] = [false, false];
+    let mixed: [bool8; 3] = [true, false, true];
 
     // Unguarded product binding with no field tests yields COND_NONE.
     let p0: |trans|::TransitionConditionPlan = |trans|::plan_transition_condition(true, false, false, true, true, @all_none[..]);
@@ -313,8 +313,8 @@ machine init_wide_generic_const_nodes_step(
 }
 
 machine fill_bools_step(
-    dst: @mutable [bool],
-    val: bool,
+    dst: @mutable [bool8],
+    val: bool8,
     idx: u64
 )
     requires idx <= dst.length
@@ -353,7 +353,7 @@ public machine test_type_const_checks_unbounded_work_and_visited_twins()
     init_wide_generic_const_nodes_step(@mutable nodes[..], @mutable args[..], 80u64, 0u64);
 
     mutable work_96: [u64; 96];
-    mutable visited_96: [bool; 96];
+    mutable visited_96: [bool8; 96];
     mutable out_96: [u64; 96];
     fill_bools_step(@mutable visited_96[..], true, 0u64);
 
@@ -390,7 +390,7 @@ public machine test_type_const_checks_unbounded_work_and_visited_twins()
     assert_true(!short_work.capacity_ok);
 
     // Negative twin 2: undersized 64-entry visited slice fails closed for 82 nodes.
-    mutable visited_64: [bool; 64];
+    mutable visited_64: [bool8; 64];
     let short_visited: |stmts|::ConstCheckResult = |ep|::collect_type_const_checks_into(
         false,
         true,
@@ -423,7 +423,7 @@ public machine test_type_const_checks_unbounded_work_and_visited_twins()
 }
 
 machine init_200_test_present(
-    flags: @mutable [bool],
+    flags: @mutable [bool8],
     idx: u64
 )
     requires flags.length == 200u64 && idx <= 200u64
@@ -441,7 +441,7 @@ public machine test_plan_transition_condition_above_128_tests()
     satisfies Stage05StatementsAndTransitionsTests::run
     crashes? Trap {
     // 200 test flags (> old 128-entry cap): 50 present tests (indices 0, 4, ..., 196).
-    mutable flags: [bool; 200];
+    mutable flags: [bool8; 200];
     init_200_test_present(@mutable flags[..], 0u64);
 
     let reduced: |trans|::TransitionConditionPlan = |ep|::plan_transition_condition(false, false, false, true, true, @flags[..]);

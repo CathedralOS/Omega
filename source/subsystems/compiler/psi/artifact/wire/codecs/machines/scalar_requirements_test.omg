@@ -646,7 +646,7 @@ public machine test_match_argument_needs_a_proved_boolean_to_exclude_an_arm()
         row: @|body|::ScalarBodyResult,
         table: @|body|::ScalarBlocks,
         ops: @[|body|::ScalarOperation]
-    ) -> bool {
+    ) -> bool8 {
         mutable params: [|body|::ScalarValue; 0];
         let args: [u64; 2] = [2, 3];
         |body|::proves_normal_bound("", row, table, @params[..], ops, @args[..])

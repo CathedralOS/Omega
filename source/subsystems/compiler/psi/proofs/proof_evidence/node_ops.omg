@@ -10,7 +10,7 @@ public machine proof_nodes_equal(
     left: u64,
     right: u64,
     links: @mutable [u64]
-) -> bool
+) -> bool8
     reaches none {
     let last: u64 = match left > right {
         true -> left,
@@ -68,7 +68,7 @@ machine join(
     links: @mutable [u64],
     left: u64,
     right: u64
-) -> bool {
+) -> bool8 {
     transition {
         left >= links.length || right >= links.length -> false,
         _ -> {
@@ -95,7 +95,7 @@ machine compare(
     children: @[u64],
     links: @mutable [u64],
     remaining: u64
-) -> bool
+) -> bool8
     requires remaining <= nodes.length && remaining <= links.length
     terminates by remaining {
     transition {
@@ -120,7 +120,7 @@ machine same_rule(
     right: u64,
     children: @[u64],
     links: @mutable [u64]
-) -> bool {
+) -> bool8 {
     transition {
         a.rule_kind > |evidence|::RULE_FLOAT_MEANING_NORM || a.rule_kind != b.rule_kind -> false,
         a.conclusion_id != b.conclusion_id || a.aux0 != b.aux0 || a.aux1 != b.aux1 -> false,
@@ -145,7 +145,7 @@ machine same_rule(
 
 machine leaf(
     node: |evidence|::ProofNode
-) -> bool {
+) -> bool8 {
     node.children_len == 0 && node.child0 == |evidence|::NO_CHILD && node.child1 == |evidence|::NO_CHILD && node.child2 == |evidence|::NO_CHILD
 }
 
@@ -155,7 +155,7 @@ machine optional(
     b: u64,
     left: u64,
     right: u64
-) -> bool {
+) -> bool8 {
     transition {
         a == |evidence|::NO_CHILD || b == |evidence|::NO_CHILD -> a == b,
         _ -> a < left && b < right && join(links, a, b)
@@ -169,7 +169,7 @@ machine premises(
     a: @[u64],
     b: @[u64],
     index: u64
-) -> bool
+) -> bool8
     requires index <= a.length
     terminates by a.length - index {
     transition {

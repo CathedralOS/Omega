@@ -48,7 +48,7 @@ public const SCHEMA_ERR_DUP_FIELD: u8 = 8u8;
 public data TextSpan [copy] {
     start: u32;
     len: u32;
-    some: bool;
+    some: bool8;
 }
 
 public data RangeSpan [copy] {
@@ -67,12 +67,12 @@ public data SchemaNode [copy] {
     kind: u8;
     shape: u8;
     prim_kind: u8;
-    prim_signed: bool;
+    prim_signed: bool8;
     prim_width: u64;
     prim_atom_identity: TextSpan;
-    identity_is_hermetic: bool;
-    erased: bool;
-    has_stable_number: bool;
+    identity_is_hermetic: bool8;
+    erased: bool8;
+    has_stable_number: bool8;
     stable_number: u64;
     declaration_position: u32;
     owner_case: u32;
@@ -216,7 +216,7 @@ public machine schema_init_slice(
     hdr: @mutable SchemaGraphHeader,
     nodes: @mutable [SchemaNode],
     authority_kind: u8
-) -> bool
+) -> bool8
     reaches none {
     hdr.node_count = 0u64;
     hdr.root = 0u32;
@@ -412,7 +412,7 @@ machine span_in_bounds_slice(
     bytes: @[u8],
     bytes_len: u64,
     s: TextSpan
-) -> bool
+) -> bool8
     reaches none {
     let start: u64 = s.start as u64;
     let length: u64 = s.len as u64;
@@ -424,7 +424,7 @@ machine span_bytes_eq_slice(
     bytes_len: u64,
     a: TextSpan,
     b: TextSpan
-) -> bool
+) -> bool8
     reaches none {
     let left_start: u64 = a.start as u64;
     let left_length: u64 = a.len as u64;
@@ -446,7 +446,7 @@ machine span_bytes_eq_slice(
         right_start: u64,
         byte_count: u64,
         byte_index: u64
-    ) -> bool
+    ) -> bool8
         requires byte_index <= byte_count
             && left_start <= bytes.length
             && byte_count <= bytes.length - left_start
@@ -581,7 +581,7 @@ public machine schema_validate_slice(
                 true -> SCHEMA_ERR_BAD_ROOT,
                 _ -> {
                     let subj: SchemaNode = nodes[root_index];
-                    let dep_bad: bool = subj.handles_b.len > 0u32 && (!subj.identity_is_hermetic || subj.text_a.len == 0u32 || !subj.text_f.some
+                    let dep_bad: bool8 = subj.handles_b.len > 0u32 && (!subj.identity_is_hermetic || subj.text_a.len == 0u32 || !subj.text_f.some
                         || subj.text_f.len == 0u32 || hdr.source_revision.len == 0u32);
                     match dep_bad {
                         true -> SCHEMA_ERR_DEPENDENT_IDENTITY,
@@ -609,7 +609,7 @@ public machine schema_validate_slice(
         transition node_index < node_count {
             true -> {
                 let nd: SchemaNode = nodes[node_index];
-                let kind_ok: bool = match node_index == 0u64 {
+                let kind_ok: bool8 = match node_index == 0u64 {
                     true -> nd.kind == NODE_INVALID,
                     false -> nd.kind >= NODE_DECLARATION && nd.kind <= NODE_PARAM_REF
                 };
@@ -668,10 +668,10 @@ public machine schema_validate_slice(
             start: u64,
             len: u64,
             parameter_index: u64,
-            has_previous: bool,
+            has_previous: bool8,
             previous_owner: TextSpan,
             previous_position: u32,
-            strictly_sorted: bool
+            strictly_sorted: bool8
         ) -> u8
             requires parameter_index <= len && node_count <= nodes.length && start <= handles.length && len <= handles.length - start
             reaches none
@@ -682,7 +682,7 @@ public machine schema_validate_slice(
                     match h > 0u64 && h < node_count {
                         true -> {
                             let binder: SchemaNode = nodes[h];
-                            let missing: bool = binder.kind != NODE_PARAM_REF || binder.text_b.len == 0u32 || binder.text_d.len == 0u32 || binder.text_e.len == 0u32
+                            let missing: bool8 = binder.kind != NODE_PARAM_REF || binder.text_b.len == 0u32 || binder.text_d.len == 0u32 || binder.text_e.len == 0u32
                                 || binder.text_a.len == 0u32 || binder.text_c.len == 0u32 || !span_in_bounds_slice(bytes, bytes_len, binder.text_d);
                             match missing {
                                 true -> SCHEMA_ERR_BAD_PARAM_BINDER,
@@ -789,7 +789,7 @@ public machine schema_validate_slice(
             owner: TextSpan,
             pos: u32,
             prior_index: u64
-        ) -> bool
+        ) -> bool8
             requires prior_index <= limit && node_count <= nodes.length && start <= handles.length && limit <= handles.length - start
             reaches none
             terminates by limit - prior_index {
@@ -819,7 +819,7 @@ public machine schema_validate(
 }
 
 machine clear_seen_slice(
-    seen: @mutable [bool],
+    seen: @mutable [bool8],
     idx: u64,
     len: u64
 )
@@ -842,7 +842,7 @@ public machine schema_governed_fields_slice(
     hdr: SchemaGraphHeader,
     nodes: @[SchemaNode],
     handles: @[u32],
-    seen: @mutable [bool],
+    seen: @mutable [bool8],
     fields_out: @mutable [u32]
 ) -> GovernedFieldsSliceResult
     reaches none {
@@ -872,7 +872,7 @@ public machine schema_governed_fields_slice(
     }
 
     machine push_unique(
-        seen: @mutable [bool],
+        seen: @mutable [bool8],
         fields_out: @mutable [u32],
         count: @mutable u64,
         field_handle: u32,
@@ -905,7 +905,7 @@ public machine schema_governed_fields_slice(
         start: u64,
         len: u64,
         member_index: u64,
-        seen: @mutable [bool],
+        seen: @mutable [bool8],
         fields_out: @mutable [u32],
         count: @mutable u64
     ) -> u8
@@ -990,7 +990,7 @@ public machine schema_governed_fields_slice(
         start: u64,
         len: u64,
         payload_index: u64,
-        seen: @mutable [bool],
+        seen: @mutable [bool8],
         fields_out: @mutable [u32],
         count: @mutable u64
     ) -> u8
@@ -1029,7 +1029,7 @@ public machine schema_governed_fields(
     g: @SchemaGraph
 ) -> GovernedFieldsResult
     reaches none {
-    mutable seen: [bool; 16];
+    mutable seen: [bool8; 16];
     mutable output: GovernedFieldsResult = zero_value::<GovernedFieldsResult>();
     let res: GovernedFieldsSliceResult = schema_governed_fields_slice(
         schema_header_of(g),

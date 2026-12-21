@@ -23,20 +23,20 @@ public const REACH_MODE_CONCRETE: u8 = 2u8;
 
 public data BaseTraitMachine [copy] {
     name_id: u32;
-    suspends: bool;
-    blocks: bool;
-    reaches_open: bool;
-    has_nonempty_reach_row: bool;
+    suspends: bool8;
+    blocks: bool8;
+    reaches_open: bool8;
+    has_nonempty_reach_row: bool8;
 }
 
 public data RefinementClauseInput [copy] {
-    has_requirement_name: bool;
+    has_requirement_name: bool8;
     requirement_name_id: u32;
-    clause_suspends: bool;
-    clause_blocks: bool;
+    clause_suspends: bool8;
+    clause_blocks: bool8;
     service_reach_count: u32;
-    has_wildcard_reach: bool;
-    has_reach_keyword: bool;
+    has_wildcard_reach: bool8;
+    has_reach_keyword: bool8;
 }
 
 public data RefinementCheckResult [copy] {
@@ -81,7 +81,7 @@ machine seen_has(
     seen_len: u64,
     needle: u32,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= seen_len && seen_len <= seen_names.length
     terminates by seen_len - idx {
     transition idx < seen_len {
@@ -386,7 +386,7 @@ public machine find_state_openings_range(
 
 public data WitnessBindingRow [copy] {
     symbol: u32;
-    stale: bool;
+    stale: bool8;
 }
 
 public const STMT_OP_READ_BINDING: u8 = 0u8;
@@ -397,13 +397,13 @@ public const STMT_OP_RETURN: u8 = 3u8;
 public data EscapeEventRow [copy] {
     op: u8;
     target_symbol: u32;
-    source_carries: bool;
-    dest_carries: bool;
-    dest_is_projected: bool;
-    source_preserves: bool;
-    type_is_inferred: bool;
-    type_mentions_witness: bool;
-    replaces_subject: bool;
+    source_carries: bool8;
+    dest_carries: bool8;
+    dest_is_projected: bool8;
+    source_preserves: bool8;
+    type_is_inferred: bool8;
+    type_mentions_witness: bool8;
+    replaces_subject: bool8;
 }
 
 machine find_binding(
@@ -520,7 +520,7 @@ public machine check_witness_escape_events(
                                         },
                                     _ -> {
                                         // STMT_OP_ASSIGN
-                                        let dest_eff: bool = (ev.source_carries || ev.dest_is_projected) && ev.dest_carries;
+                                        let dest_eff: bool8 = (ev.source_carries || ev.dest_is_projected) && ev.dest_carries;
                                         match ev.source_carries && !dest_eff {
                                             true -> ESC_ERR_WITNESS_ESCAPE,
                                             _ ->

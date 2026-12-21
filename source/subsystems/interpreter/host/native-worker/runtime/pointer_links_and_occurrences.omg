@@ -41,7 +41,7 @@ public data PointerTargetRequest [copy] {
 }
 
 public data ProviderReferenceSlot [copy] {
-    is_live: bool;
+    is_live: bool8;
     adapter_ordinal: u64;
     referent_byte_size: u64;
 }
@@ -54,7 +54,7 @@ public data ProviderReferenceHandle [copy] {
 
 public machine is_power_of_two(
     value: u64
-) -> bool {
+) -> bool8 {
     match value == 0u64 {
         true -> false,
         false -> (value & (value - 1u64)) == 0u64
@@ -84,7 +84,7 @@ public machine validate_home_pointer_range(
     byte_offset: u64,
     byte_size: u64,
     alignment: u64
-) -> bool {
+) -> bool8 {
     match alignment == 0u64 {
         true -> false,
         false -> {
@@ -96,7 +96,7 @@ public machine validate_home_pointer_range(
 
 public machine validate_pointer_link_request(
     process_era: u64,
-    is_faulted: bool,
+    is_faulted: bool8,
     homes: @[HomeDescriptor],
     home_count: u64,
     slot: PointerSlotRequest,
@@ -112,7 +112,7 @@ public machine validate_pointer_link_request(
                     match slot_index == DENSE_INDEX_ABSENT || slot_index >= home_count {
                         true -> LINK_STATUS_INVALID_SLOT,
                         false -> {
-                            let slot_ok: bool = validate_home_pointer_range(homes[slot_index].byte_extent, slot.byte_offset, 8u64, 8u64);
+                            let slot_ok: bool8 = validate_home_pointer_range(homes[slot_index].byte_extent, slot.byte_offset, 8u64, 8u64);
                             match slot_ok {
                                 false -> LINK_STATUS_INVALID_SLOT,
                                 true -> {
@@ -141,7 +141,7 @@ public machine validate_pointer_link_request(
 
 public machine validate_returned_pointer_request(
     process_era: u64,
-    is_faulted: bool,
+    is_faulted: bool8,
     returned_word_byte_length: u64,
     homes: @[HomeDescriptor],
     home_count: u64,
@@ -173,7 +173,7 @@ public machine validate_returned_pointer_request(
 
 public machine validate_provider_reference_read(
     process_era: u64,
-    is_faulted: bool,
+    is_faulted: bool8,
     slots: @[ProviderReferenceSlot],
     slot_count: u64,
     reference: ProviderReferenceHandle,
@@ -197,7 +197,7 @@ public machine validate_provider_reference_read(
                                     match slot.adapter_ordinal == reference.adapter_ordinal {
                                         false -> REF_STATUS_ADAPTER_MISMATCH,
                                         true -> {
-                                            let valid_range: bool = (read_byte_length > 0u64) && (read_offset <= slot.referent_byte_size) && (read_byte_length <= (slot.referent_byte_size - read_offset));
+                                            let valid_range: bool8 = (read_byte_length > 0u64) && (read_offset <= slot.referent_byte_size) && (read_byte_length <= (slot.referent_byte_size - read_offset));
                                             match valid_range {
                                                 true -> REF_STATUS_OK,
                                                 false -> REF_STATUS_INVALID_READ_RANGE
@@ -214,7 +214,7 @@ public machine validate_provider_reference_read(
 
 public machine retire_provider_reference_occurrence(
     process_era: u64,
-    is_faulted: bool,
+    is_faulted: bool8,
     slots: @mutable [ProviderReferenceSlot],
     slot_count: u64,
     reference: ProviderReferenceHandle

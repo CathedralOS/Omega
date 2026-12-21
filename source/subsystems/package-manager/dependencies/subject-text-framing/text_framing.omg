@@ -39,7 +39,7 @@ public data WriterState [copy] {
     buf: [u8; 160];
     expected: [u8; 160];
     expected_len: u64;
-    verifying: bool;
+    verifying: bool8;
     maximum: u64;
     position: u64;
     reserved: u64;
@@ -303,7 +303,7 @@ public machine writer_verifying(
     budget_limit: u64
 ) -> WriterState {
     let cap: u64 = clamp_u64(maximum, 160u64);
-    let oversized: bool = expected_len > 160u64 || expected_len > cap;
+    let oversized: bool8 = expected_len > 160u64 || expected_len > cap;
     let elen: u64 = match oversized {
         true -> 0u64,
         false -> expected_len
@@ -571,7 +571,7 @@ public machine writer_append_b32(
 
 machine is_unescaped_ascii(
     b: u8
-) -> bool {
+) -> bool8 {
     b >= 32u8 && b <= 126u8 && b != 34u8 && b != 92u8
 }
 
@@ -996,7 +996,7 @@ public machine reader_new(
     maximum: u64,
     budget_limit: u64
 ) -> ReaderState {
-    let oversized: bool = len > 160u64 || len > maximum;
+    let oversized: bool8 = len > 160u64 || len > maximum;
     let bounded_len: u64 = match oversized {
         true -> 0u64,
         false -> len
@@ -1018,13 +1018,13 @@ public machine reader_new(
 
 machine is_ascii_whitespace(
     b: u8
-) -> bool {
+) -> bool8 {
     b == 32u8 || b == 10u8 || b == 13u8 || b == 9u8 || b == 12u8
 }
 
 machine is_atom_byte(
     b: u8
-) -> bool {
+) -> bool8 {
     b >= 33u8 && b <= 126u8 && b != 34u8
 }
 
@@ -1136,7 +1136,7 @@ machine bytes32_eq_loop(
     b: @[u8; 32],
     idx: u64,
     len: u64
-) -> bool
+) -> bool8
     requires idx <= len
     terminates by len - idx {
     transition (idx < len && idx < 32u64) {
@@ -1153,7 +1153,7 @@ machine bytes32_eq_loop(
 public machine bytes32_eq(
     a: Bytes32,
     b: Bytes32
-) -> bool {
+) -> bool8 {
     transition (a.len == b.len && a.len <= 32u64) {
         true -> bytes32_eq_loop(@a.bytes, @b.bytes, 0u64, a.len),
         false -> false
@@ -1233,7 +1233,7 @@ machine parse_number_loop(
     idx: u64,
     len: u64,
     acc: u64,
-    overflowed: bool
+    overflowed: bool8
 ) -> NumberResult
     requires idx <= len
     terminates by len - idx {
@@ -1251,7 +1251,7 @@ machine parse_number_loop(
                     transition (b >= 48u8 && b <= 57u8) {
                         true -> {
                             let d: u64 = ascii_digit_to_u64(b);
-                            let fits_u64: bool = acc < 1844674407370955161u64 || (acc == 1844674407370955161u64 && d <= 5u64);
+                            let fits_u64: bool8 = acc < 1844674407370955161u64 || (acc == 1844674407370955161u64 && d <= 5u64);
                             transition (!overflowed && d <= 9u64 && fits_u64) {
                                 true -> parse_number_loop(buf, idx + 1u64, len, acc * 10u64 + d, false),
                                 false -> parse_number_loop(buf, idx + 1u64, len, acc, true)

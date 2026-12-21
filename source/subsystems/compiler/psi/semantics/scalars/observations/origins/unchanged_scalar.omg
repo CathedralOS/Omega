@@ -16,7 +16,7 @@ public data ScalarOriginNode [copy] {
 
 public data CompletedEntry [copy] {
     value_id: u64;
-    has_identity: bool;
+    has_identity: bool8;
     identity: u64;
 }
 
@@ -24,12 +24,12 @@ public data DfsFrame [copy] {
     value_id: u64;
     next_edge: u64;
     end_edge: u64;
-    has_expected: bool;
+    has_expected: bool8;
     expected: u64;
 }
 
 public data IdentityResult [copy] {
-    found: bool;
+    found: bool8;
     identity: u64;
     completed_count: u64;
 }
@@ -48,7 +48,7 @@ public machine empty_frame(
 machine nodes_sorted_by_value_id_loop(
     nodes: @[ScalarOriginNode],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= nodes.length
     terminates by nodes.length - idx {
     transition idx < nodes.length {
@@ -78,11 +78,11 @@ machine bsearch_unique_origin_loop(
             let cur_id: u64 = nodes[mid].value_id;
             match cur_id == value_id {
                 true -> {
-                    let prev_dup: bool = match mid > 0u64 {
+                    let prev_dup: bool8 = match mid > 0u64 {
                         true -> nodes[mid - 1u64].value_id == value_id,
                         false -> false
                     };
-                    let next_dup: bool = match mid + 1u64 < nodes.length {
+                    let next_dup: bool8 = match mid + 1u64 < nodes.length {
                         true -> nodes[mid + 1u64].value_id == value_id,
                         false -> false
                     };
@@ -108,7 +108,7 @@ machine bsearch_unique_origin_loop(
 machine find_origin(
     nodes: @[ScalarOriginNode],
     value_id: u64,
-    nodes_sorted: bool
+    nodes_sorted: bool8
 ) -> u64
     ensures result <= nodes.length {
     match nodes_sorted {
@@ -151,7 +151,7 @@ machine stack_contains_loop(
     depth: u64,
     target: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires depth <= stack.length
     requires idx <= depth
     terminates by depth - idx {
@@ -191,7 +191,7 @@ machine append_completed(
     completed: @mutable [CompletedEntry],
     completed_count: u64,
     value_id: u64,
-    found: bool,
+    found: bool8,
     identity: u64
 ) -> u64
     requires completed_count <= completed.length
@@ -208,13 +208,13 @@ machine append_completed(
 machine dfs_step(
     nodes: @[ScalarOriginNode],
     incoming: @[u64],
-    nodes_sorted: bool,
+    nodes_sorted: bool8,
     stack: @mutable [DfsFrame],
     depth: u64,
     completed: @mutable [CompletedEntry],
     completed_count: u64,
     ret_phase: u64,
-    ret_found: bool,
+    ret_found: bool8,
     ret_identity: u64,
     rem_fuel: u64
 ) -> IdentityResult
@@ -453,7 +453,7 @@ public machine unchanged_scalar_identity(
     transition (fuel == 0u64) {
         true -> IdentityResult { found: false, identity: 0u64, completed_count: 0u64 },
         false -> {
-            let nodes_sorted: bool = nodes_sorted_by_value_id_loop(nodes, 0u64);
+            let nodes_sorted: bool8 = nodes_sorted_by_value_id_loop(nodes, 0u64);
             let root_idx: u64 = find_origin(nodes, root_value, nodes_sorted);
             transition (root_idx == nodes.length) {
                 true -> IdentityResult { found: false, identity: 0u64, completed_count: 0u64 },

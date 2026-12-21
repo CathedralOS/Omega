@@ -29,7 +29,7 @@ public data ProofApplicationMachine [copy] {
     states: SymSpan;
     binders: SymSpan;
     dynamic_realizations: SymSpan;
-    product_selected: bool;
+    product_selected: bool8;
 }
 
 public data ProofDeclarationDependencies [copy] {
@@ -54,8 +54,8 @@ public data ProofApplicationPlan {
     obligation_owners: SymSpan;
     provider_count: u64;
     provider_candidates: [ProviderEdge; 64];
-    has_obligations: bool;
-    unscoped_recipe: bool;
+    has_obligations: bool8;
+    unscoped_recipe: bool8;
 }
 
 public machine plan_init(
@@ -138,7 +138,7 @@ public machine plan_set_product_selected_slice(
     machines: @mutable [ProofApplicationMachine],
     machine_count: u64,
     machine_index: u64,
-    selected: bool
+    selected: bool8
 ) {
     match machine_index < machine_count && machine_index < machines.length {
         true -> {
@@ -151,7 +151,7 @@ public machine plan_set_product_selected_slice(
 public machine plan_set_product_selected(
     plan: @mutable ProofApplicationPlan,
     machine_index: u64,
-    selected: bool
+    selected: bool8
 ) {
     plan_set_product_selected_slice(@mutable plan.machines[..], plan.machine_count, machine_index, selected);
 }
@@ -160,7 +160,7 @@ public machine plan_add_decl_deps_slice(
     decl_deps: @mutable [ProofDeclarationDependencies],
     decl_dep_count: @mutable u64,
     row: ProofDeclarationDependencies
-) -> bool {
+) -> bool8 {
     let dependency_index: u64 = $decl_dep_count;
     match dependency_index < decl_deps.length {
         true -> {
@@ -175,7 +175,7 @@ public machine plan_add_decl_deps_slice(
 public machine plan_add_decl_deps(
     plan: @mutable ProofApplicationPlan,
     row: ProofDeclarationDependencies
-) -> bool {
+) -> bool8 {
     plan_add_decl_deps_slice(@mutable plan.decl_deps[..], @mutable plan.decl_dep_count, row)
 }
 
@@ -183,7 +183,7 @@ machine sym_span_contains(
     symbols: @[u32],
     symbol_span: SymSpan,
     target: u32
-) -> bool {
+) -> bool8 {
     let start: u64 = symbol_span.start as u64;
     let span_length: u64 = symbol_span.len as u64;
     match start <= symbols.length && span_length <= symbols.length - start {
@@ -197,7 +197,7 @@ machine sym_span_contains(
         span_length: u64,
         target: u32,
         element_index: u64
-    ) -> bool
+    ) -> bool8
         requires start <= symbols.length && span_length <= symbols.length - start && element_index <= span_length
         terminates by span_length - element_index {
         transition element_index < span_length {
@@ -214,7 +214,7 @@ machine sym_span_contains(
 public machine plan_machines_sorted_by_id_slice(
     machines: @[ProofApplicationMachine],
     machine_count: u64
-) -> bool {
+) -> bool8 {
     match machine_count <= machines.length {
         false -> false,
         _ -> {
@@ -229,7 +229,7 @@ public machine plan_machines_sorted_by_id_slice(
         machines: @[ProofApplicationMachine],
         count: u64,
         machine_index: u64
-    ) -> bool
+    ) -> bool8
         requires count <= machines.length && machine_index >= 1u64 && machine_index <= count
         terminates by count - machine_index {
         transition machine_index < count {
@@ -245,7 +245,7 @@ public machine plan_machines_sorted_by_id_slice(
 
 public machine plan_machines_sorted_by_id(
     plan: @ProofApplicationPlan
-) -> bool {
+) -> bool8 {
     plan_machines_sorted_by_id_slice(@plan.machines[..], plan.machine_count)
 }
 
@@ -311,7 +311,7 @@ machine plan_called_machine_idx_slice_with_order(
     symbols: @[u32],
     symbol_count: u64,
     symbol: u32,
-    machines_sorted: bool
+    machines_sorted: bool8
 ) -> u64
     requires machine_count <= machines.length && symbol_count <= symbols.length
     ensures result <= machine_count {
@@ -432,7 +432,7 @@ public machine plan_called_machine_idx(
 }
 
 public data OptDecl [copy] {
-    found: bool;
+    found: bool8;
     decl: u32;
 }
 
@@ -468,7 +468,7 @@ machine slice_contains_u32(
     items: @[u32],
     item_count: u64,
     target: u32
-) -> bool {
+) -> bool8 {
     match item_count <= items.length {
         true -> scan(items, item_count, target, 0u64),
         _ -> false
@@ -479,7 +479,7 @@ machine slice_contains_u32(
         item_count: u64,
         target: u32,
         element_index: u64
-    ) -> bool
+    ) -> bool8
         requires item_count <= items.length && element_index <= item_count
         terminates by item_count - element_index {
         transition element_index < item_count {
@@ -496,7 +496,7 @@ machine slice_contains_u32(
 public machine decl_deps_sorted_by_declaration_slice(
     decl_deps: @[ProofDeclarationDependencies],
     row_count: u64
-) -> bool {
+) -> bool8 {
     match row_count <= decl_deps.length {
         false -> false,
         _ -> {
@@ -511,7 +511,7 @@ public machine decl_deps_sorted_by_declaration_slice(
         decl_deps: @[ProofDeclarationDependencies],
         row_count: u64,
         row_index: u64
-    ) -> bool
+    ) -> bool8
         requires row_count <= decl_deps.length && row_index >= 1u64 && row_index <= row_count
         terminates by row_count - row_index {
         transition row_index < row_count {
@@ -528,7 +528,7 @@ public machine decl_deps_sorted_by_declaration_slice(
 public machine decl_deps_sorted_by_declaration(
     plan: @ProofApplicationPlan,
     row_count: u64
-) -> bool {
+) -> bool8 {
     decl_deps_sorted_by_declaration_slice(@plan.decl_deps[..], row_count)
 }
 
@@ -602,7 +602,7 @@ public machine plan_declaration_dependencies_slice(
         true -> seeded_count,
         _ -> {
             let active_symbols: @[u32] = @symbols[0u64..symbol_count];
-            let rows_sorted: bool = decl_deps_sorted_by_declaration_slice(decl_deps, decl_dep_count);
+            let rows_sorted: bool8 = decl_deps_sorted_by_declaration_slice(decl_deps, decl_dep_count);
             bfs_loop(decl_deps, decl_dep_count, active_symbols, rows_sorted, out, 0u64, seeded_count)
         }
     }
@@ -730,7 +730,7 @@ public machine plan_declaration_dependencies_slice(
         decl_deps: @[ProofDeclarationDependencies],
         row_count: u64,
         active_symbols: @[u32],
-        rows_sorted: bool,
+        rows_sorted: bool8,
         out: @mutable [u32],
         next_index: u64,
         written_count: u64
@@ -1086,7 +1086,7 @@ public machine graph_add_machine_slice(
     machines: @mutable [ProofCallMachine],
     machine_count: @mutable u64,
     row: ProofCallMachine
-) -> bool {
+) -> bool8 {
     let machine_index: u64 = $machine_count;
     match machine_index < machines.length {
         true -> {
@@ -1101,14 +1101,14 @@ public machine graph_add_machine_slice(
 public machine graph_add_machine(
     g: @mutable ProofCallGraph,
     row: ProofCallMachine
-) -> bool {
+) -> bool8 {
     graph_add_machine_slice(@mutable g.machines[..], @mutable g.machine_count, row)
 }
 
 public machine graph_machines_sorted_by_id_slice(
     machines: @[ProofCallMachine],
     machine_count: u64
-) -> bool {
+) -> bool8 {
     match machine_count <= machines.length {
         false -> false,
         _ -> {
@@ -1123,7 +1123,7 @@ public machine graph_machines_sorted_by_id_slice(
         machines: @[ProofCallMachine],
         count: u64,
         machine_index: u64
-    ) -> bool
+    ) -> bool8
         requires count <= machines.length && machine_index >= 1u64 && machine_index <= count
         terminates by count - machine_index {
         transition machine_index < count {
@@ -1139,7 +1139,7 @@ public machine graph_machines_sorted_by_id_slice(
 
 public machine graph_machines_sorted_by_id(
     g: @ProofCallGraph
-) -> bool {
+) -> bool8 {
     graph_machines_sorted_by_id_slice(@g.machines[..], g.machine_count)
 }
 
@@ -1203,7 +1203,7 @@ machine graph_find_machine_slice_with_order(
     machines: @[ProofCallMachine],
     machine_count: u64,
     machine_id: u32,
-    machines_sorted: bool
+    machines_sorted: bool8
 ) -> u64
     requires machine_count <= machines.length
     ensures result <= machine_count {
@@ -1254,10 +1254,10 @@ public data Application [copy] {
 public data ProofInvocationEdge [copy] {
     source: Application;
     target: Application;
-    has_call_ordinal: bool;
+    has_call_ordinal: bool8;
     call_ordinal: u32;
-    provider: bool;
-    static_delegation: bool;
+    provider: bool8;
+    static_delegation: bool8;
 }
 
 const FLAG_VISITED_EMPTY: u8 = 1u8;
@@ -1271,7 +1271,7 @@ public data WalkStateHeader [copy] {
     machine_len: u64;
     call_len: u64;
     invocation_len: u64;
-    overflow: bool;
+    overflow: bool8;
 }
 
 public data WalkWorkspace {
@@ -1292,7 +1292,7 @@ public data WalkWorkspace {
     invocation_len: u64;
     decl_out: [u32; 256];
     decl_len: u64;
-    overflow: bool;
+    overflow: bool8;
 }
 
 machine clear_u8_slice(
@@ -1399,7 +1399,7 @@ public machine walk_init(
 }
 
 data CompareLevelResult [copy] {
-    equal: bool;
+    equal: bool8;
     stack_len: u64;
 }
 
@@ -1407,7 +1407,7 @@ machine bindings_equal_slice(
     rt_bindings: @[RuntimeBinding],
     left_span: SymSpan,
     right_span: SymSpan
-) -> bool {
+) -> bool8 {
     match left_span.len != right_span.len {
         true -> false,
         _ ->
@@ -1486,7 +1486,7 @@ machine bindings_equal_slice(
         stack_right: @mutable [SymSpan],
         stack_len: u64,
         remaining_steps: u64
-    ) -> bool
+    ) -> bool8
         requires stack_left.length == stack_right.length && stack_len <= stack_left.length
         terminates by remaining_steps {
         transition stack_len > 0u64 && remaining_steps > 0u64 {
@@ -1537,7 +1537,7 @@ machine app_visited_for_slot_slice(
     visited_next: @[u32],
     machine_index: u64,
     app: Application
-) -> bool
+) -> bool8
     requires machine_index < visited_flags.length
         && machine_index < visited_bound_head.length
         && visited_len <= visited.length
@@ -1555,7 +1555,7 @@ machine app_visited_for_slot_slice(
         app: Application,
         node: u32,
         remaining_steps: u64
-    ) -> bool
+    ) -> bool8
         requires visited_len <= visited.length && visited.length <= visited_next.length
         terminates by remaining_steps {
         transition node == NO_VISITED_NODE || remaining_steps == 0u64 {
@@ -1966,7 +1966,7 @@ machine push_edge_slice(
 
 public machine providers_sorted_by_requirement(
     provider_edges: @[ProviderEdge]
-) -> bool {
+) -> bool8 {
     transition provider_edges.length > 1u64 {
         true -> check_order(provider_edges, 1u64),
         _ -> true
@@ -1975,7 +1975,7 @@ public machine providers_sorted_by_requirement(
     machine check_order(
         provider_edges: @[ProviderEdge],
         edge_index: u64
-    ) -> bool
+    ) -> bool8
         requires edge_index >= 1u64 && edge_index <= provider_edges.length
         terminates by provider_edges.length - edge_index {
         transition edge_index < provider_edges.length {
@@ -2066,7 +2066,7 @@ public machine walk_applications_with_mode_slice(
     out_calls: @mutable [u32],
     out_invocations: @mutable [ProofInvocationEdge],
     provider_edges: @[ProviderEdge],
-    collect_details: bool
+    collect_details: bool8
 ) {
     let initial_visited: u64 = header.visited_len;
     let initial_pending: u64 = header.pending_len;
@@ -2077,9 +2077,9 @@ public machine walk_applications_with_mode_slice(
             && pending.length <= MAX_WALK_MEASURE_CAPACITY && initial_pending <= MAX_WALK_MEASURE_CAPACITY && rt_bindings.length <= MAX_WALK_MEASURE_CAPACITY {
         true -> {
             clear_seen_machine_flags(visited_flags, plan_machine_count);
-            let providers_sorted: bool = providers_sorted_by_requirement(provider_edges);
-            let plan_machines_sorted: bool = plan_machines_sorted_by_id_slice(plan_machines, plan_machine_count);
-            let graph_machines_sorted: bool = graph_machines_sorted_by_id_slice(graph_machines, graph_machine_count);
+            let providers_sorted: bool8 = providers_sorted_by_requirement(provider_edges);
+            let plan_machines_sorted: bool8 = plan_machines_sorted_by_id_slice(plan_machines, plan_machine_count);
+            let graph_machines_sorted: bool8 = graph_machines_sorted_by_id_slice(graph_machines, graph_machine_count);
             let active_plan_symbols: @[u32] = @plan_symbols[0u64..plan_symbol_count];
             let active_graph_calls: @[ProofApplicationCall] = @graph_calls[0u64..graph_call_count];
             let active_graph_bindings: @[ProofStaticBinding] = @graph_bindings[0u64..graph_binding_count];
@@ -2130,7 +2130,7 @@ public machine walk_applications_with_mode_slice(
         plan_machine_count: u64,
         active_plan_symbols: @[u32],
         symbol: u32,
-        plan_machines_sorted: bool
+        plan_machines_sorted: bool8
     ) -> OptDecl
         requires plan_machine_count <= plan_machines.length {
         let machine_index: u64 = plan_called_machine_idx_slice_with_order(
@@ -2154,7 +2154,7 @@ public machine walk_applications_with_mode_slice(
         source: Application,
         call_ordinal: u32,
         realization: u32,
-        collect_details: bool
+        collect_details: bool8
     ) {
         let target: Application = Application { machine_id: realization, bindings: span_empty() };
         push_pending_slice(header, pending, target);
@@ -2184,7 +2184,7 @@ public machine walk_applications_with_mode_slice(
         call_ordinal: u32,
         provider_edges: @[ProviderEdge],
         candidate: u32,
-        collect_details: bool
+        collect_details: bool8
     ) {
         let start_index: u64 = lower_bound_provider_requirement(provider_edges, candidate);
         scan_sorted(header, pending, out_invocations, source, call_ordinal, provider_edges, candidate, collect_details, start_index)
@@ -2197,7 +2197,7 @@ public machine walk_applications_with_mode_slice(
             call_ordinal: u32,
             provider_edges: @[ProviderEdge],
             candidate: u32,
-            collect_details: bool,
+            collect_details: bool8,
             edge_index: u64
         )
             requires edge_index <= provider_edges.length
@@ -2230,9 +2230,9 @@ public machine walk_applications_with_mode_slice(
         callee: u32,
         call_ordinal: u32,
         provider_edges: @[ProviderEdge],
-        providers_sorted: bool,
-        plan_machines_sorted: bool,
-        collect_details: bool
+        providers_sorted: bool8,
+        plan_machines_sorted: bool8,
+        collect_details: bool8
     )
         requires plan_machine_count <= plan_machines.length {
         match provider_edges.length > 0u64 {
@@ -2241,7 +2241,7 @@ public machine walk_applications_with_mode_slice(
                 match providers_sorted {
                     true -> {
                         emit_providers_for_candidate_sorted(header, pending, out_invocations, source, call_ordinal, provider_edges, callee, collect_details);
-                        let has_distinct_requirement_machine: bool = requirement_machine.found && requirement_machine.decl != callee;
+                        let has_distinct_requirement_machine: bool8 = requirement_machine.found && requirement_machine.decl != callee;
                         match has_distinct_requirement_machine {
                             true ->
                                 emit_providers_for_candidate_sorted(
@@ -2256,7 +2256,7 @@ public machine walk_applications_with_mode_slice(
                                 ),
                             _ -> {}
                         };
-                        let state_is_distinct: bool = call.state != callee && (!has_distinct_requirement_machine || call.state != requirement_machine.decl);
+                        let state_is_distinct: bool8 = call.state != callee && (!has_distinct_requirement_machine || call.state != requirement_machine.decl);
                         match state_is_distinct {
                             true ->
                                 emit_providers_for_candidate_sorted(
@@ -2271,7 +2271,7 @@ public machine walk_applications_with_mode_slice(
                                 ),
                             _ -> {}
                         };
-                        let operator_is_distinct: bool = call.operator != callee && (!has_distinct_requirement_machine || call.operator != requirement_machine.decl)
+                        let operator_is_distinct: bool8 = call.operator != callee && (!has_distinct_requirement_machine || call.operator != requirement_machine.decl)
                             && call.operator != call.state;
                         match operator_is_distinct {
                             true ->
@@ -2317,7 +2317,7 @@ public machine walk_applications_with_mode_slice(
             requirement_machine: OptDecl,
             call_ordinal: u32,
             provider_edges: @[ProviderEdge],
-            collect_details: bool,
+            collect_details: bool8,
             edge_index: u64
         )
             requires edge_index <= provider_edges.length
@@ -2325,7 +2325,7 @@ public machine walk_applications_with_mode_slice(
             transition edge_index < provider_edges.length {
                 true -> {
                     let edge: ProviderEdge = provider_edges[edge_index];
-                    let matches_requirement: bool = edge.requirement == callee || (requirement_machine.found && edge.requirement == requirement_machine.decl)
+                    let matches_requirement: bool8 = edge.requirement == callee || (requirement_machine.found && edge.requirement == requirement_machine.decl)
                         || edge.requirement == call.state || edge.requirement == call.operator;
                     match matches_requirement {
                         true -> emit_provider_target(header, pending, out_invocations, source, call_ordinal, edge.realization, collect_details),
@@ -2365,9 +2365,9 @@ public machine walk_applications_with_mode_slice(
         call_start: u64,
         call_count: u64,
         provider_edges: @[ProviderEdge],
-        providers_sorted: bool,
-        plan_machines_sorted: bool,
-        collect_details: bool,
+        providers_sorted: bool8,
+        plan_machines_sorted: bool8,
+        collect_details: bool8,
         call_index: u64
     )
         requires plan_machine_count <= plan_machines.length
@@ -2387,7 +2387,7 @@ public machine walk_applications_with_mode_slice(
                     _ -> {}
                 };
                 let selected_index: u64 = find_binding_in_span_slice(rt_bindings, app.bindings, call.binder);
-                let static_delegation: bool = selected_index < rt_bindings.length;
+                let static_delegation: bool8 = selected_index < rt_bindings.length;
                 let invoked: Application = match static_delegation {
                     true -> {
                         let selected_binding: RuntimeBinding = rt_bindings[selected_index];
@@ -2467,7 +2467,7 @@ public machine walk_applications_with_mode_slice(
         app: Application,
         cleanup_start: u64,
         cleanup_count: u64,
-        collect_details: bool,
+        collect_details: bool8,
         cleanup_index: u64
     )
         requires cleanup_start <= active_graph_cleanup.length && cleanup_count <= active_graph_cleanup.length - cleanup_start && cleanup_index <= cleanup_count
@@ -2519,7 +2519,7 @@ public machine walk_applications_with_mode_slice(
         app: Application,
         dynamic_start: u64,
         dynamic_count: u64,
-        collect_details: bool,
+        collect_details: bool8,
         dynamic_index: u64
     )
         requires dynamic_start <= active_plan_symbols.length && dynamic_count <= active_plan_symbols.length - dynamic_start && dynamic_index <= dynamic_count
@@ -2573,10 +2573,10 @@ public machine walk_applications_with_mode_slice(
         out_calls: @mutable [u32],
         out_invocations: @mutable [ProofInvocationEdge],
         provider_edges: @[ProviderEdge],
-        providers_sorted: bool,
-        plan_machines_sorted: bool,
-        graph_machines_sorted: bool,
-        collect_details: bool,
+        providers_sorted: bool8,
+        plan_machines_sorted: bool8,
+        graph_machines_sorted: bool8,
+        collect_details: bool8,
         remaining_visits: u64,
         pending_len: u64,
         measure: u64
@@ -2899,7 +2899,7 @@ public machine walk_applications_with_mode_slice(
         active_plan_symbols: @[u32],
         header: @WalkStateHeader,
         out_invocations: @mutable [ProofInvocationEdge],
-        plan_machines_sorted: bool
+        plan_machines_sorted: bool8
     )
         requires plan_machine_count <= plan_machines.length {
         let edge_count: u64 = header.invocation_len;
@@ -2913,7 +2913,7 @@ public machine walk_applications_with_mode_slice(
             plan_machine_count: u64,
             active_plan_symbols: @[u32],
             out_invocations: @mutable [ProofInvocationEdge],
-            plan_machines_sorted: bool,
+            plan_machines_sorted: bool8,
             edge_count: u64,
             edge_index: u64
         )
@@ -3038,9 +3038,9 @@ public machine reachability_run_slice(
     out_machines: @mutable [u32],
     out_calls: @mutable [u32],
     out_invocations: @mutable [ProofInvocationEdge],
-    selected_product: bool,
+    selected_product: bool8,
     provider_edges: @[ProviderEdge],
-    has_roots: bool,
+    has_roots: bool8,
     roots: @[u32]
 ) {
     walk_state_init_slice(header, visited_flags, visited_bound_head);
@@ -3278,7 +3278,7 @@ public machine walk_applications_with_mode(
     graph: @ProofCallGraph,
     ws: @mutable WalkWorkspace,
     provider_edges: @[ProviderEdge],
-    collect_details: bool
+    collect_details: bool8
 ) {
     mutable header: WalkStateHeader = WalkStateHeader {
         rt_binding_count: ws.rt_binding_count,
@@ -3340,9 +3340,9 @@ public machine reachability_run(
     plan: @ProofApplicationPlan,
     graph: @ProofCallGraph,
     ws: @mutable WalkWorkspace,
-    selected_product: bool,
+    selected_product: bool8,
     provider_edges: @[ProviderEdge],
-    has_roots: bool,
+    has_roots: bool8,
     roots: @[u32]
 ) {
     mutable header: WalkStateHeader;

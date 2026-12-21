@@ -43,9 +43,9 @@ public data EdgeBuildResult [copy] {
 }
 
 public data RangeConditionRow [copy] {
-    present: bool;
+    present: bool8;
     subject_id: u64;
-    requires_address_model: bool;
+    requires_address_model: bool8;
     obs_start: u64;
     obs_len: u64;
 }
@@ -57,7 +57,7 @@ public data PredicateConditionRow [copy] {
 }
 
 public data CompletionConditionRow [copy] {
-    present: bool;
+    present: bool8;
     subject_id: u64;
     application_id: u64;
 }
@@ -69,7 +69,7 @@ public data ObservationLeaf [copy] {
 
 public data VisitedConditionRow [copy] {
     subject_id: u64;
-    requires_address_model: bool;
+    requires_address_model: bool8;
     cond_kind: u8;
     position: u64;
 }

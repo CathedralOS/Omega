@@ -7,10 +7,10 @@
 public data CastSite [copy] {
     expr_id: u32;
     operand_id: u32;
-    is_first: bool;
+    is_first: bool8;
     entry_kind: u8;
     atom_id: u32;
-    is_policy: bool;
+    is_policy: bool8;
 }
 
 public data CastAccountResult [copy] {
@@ -21,13 +21,13 @@ public data CastAccountResult [copy] {
 
 public machine mark_inner_cast_entries(
     sites: @[CastSite],
-    is_inner: @mutable [bool]
+    is_inner: @mutable [bool8]
 ) -> u64 {
     walk(sites, is_inner, 0u64, 0u64)
 
     machine walk(
         sites: @[CastSite],
-        is_inner: @mutable [bool],
+        is_inner: @mutable [bool8],
         idx: u64,
         outer_count: u64
     ) -> u64
@@ -56,7 +56,7 @@ public machine mark_inner_cast_entries(
 
     machine count_outer(
         sites: @[CastSite],
-        is_inner: @[bool],
+        is_inner: @[bool8],
         idx: u64,
         acc: u64
     ) -> u64
@@ -66,7 +66,7 @@ public machine mark_inner_cast_entries(
             false -> acc,
             true -> {
                 let e_idx: u64 = sites[idx].expr_id as u64;
-                let inner_flag: bool = match e_idx < is_inner.length {
+                let inner_flag: bool8 = match e_idx < is_inner.length {
                     true -> is_inner[e_idx],
                     false -> false
                 };
@@ -81,10 +81,10 @@ public machine mark_inner_cast_entries(
 }
 
 public machine account_domain_cast_run(
-    carried_atoms: @[bool],
+    carried_atoms: @[bool8],
     entries: @[CastSite],
-    seen_atoms: @mutable [bool],
-    result_atoms: @mutable [bool]
+    seen_atoms: @mutable [bool8],
+    result_atoms: @mutable [bool8]
 ) -> CastAccountResult {
     let step1: CastAccountResult = check_entries(carried_atoms, entries, seen_atoms, result_atoms, 0u64, 0u64, 0u64);
     match step1.status != 0u8 {
@@ -93,10 +93,10 @@ public machine account_domain_cast_run(
     }
 
     machine check_entries(
-        carried_atoms: @[bool],
+        carried_atoms: @[bool8],
         entries: @[CastSite],
-        seen_atoms: @mutable [bool],
-        result_atoms: @mutable [bool],
+        seen_atoms: @mutable [bool8],
+        result_atoms: @mutable [bool8],
         idx: u64,
         result_count: u64,
         policy_count: u64
@@ -119,7 +119,7 @@ public machine account_domain_cast_run(
                             true -> CastAccountResult { status: 1u8, result_count: 0u64, offending_atom: e.atom_id },
                             false -> {
                                 seen_atoms[a_idx] = true;
-                                let is_carried: bool = match a_idx < carried_atoms.length {
+                                let is_carried: bool8 = match a_idx < carried_atoms.length {
                                     true -> carried_atoms[a_idx],
                                     false -> false
                                 };
@@ -181,8 +181,8 @@ public machine account_domain_cast_run(
     }
 
     machine check_all_carried_accounted(
-        carried_atoms: @[bool],
-        seen_atoms: @[bool],
+        carried_atoms: @[bool8],
+        seen_atoms: @[bool8],
         idx: u64,
         result_count: u64
     ) -> CastAccountResult
@@ -195,7 +195,7 @@ public machine account_domain_cast_run(
                     offending_atom: 0u32
                 },
             true -> {
-                let was_seen: bool = match idx < seen_atoms.length {
+                let was_seen: bool8 = match idx < seen_atoms.length {
                     true -> seen_atoms[idx],
                     false -> false
                 };

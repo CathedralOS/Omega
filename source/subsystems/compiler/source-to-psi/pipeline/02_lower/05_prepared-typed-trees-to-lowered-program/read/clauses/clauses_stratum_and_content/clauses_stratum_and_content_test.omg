@@ -10,7 +10,7 @@ public trait Stage05ClausesStratumAndContentTests {
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     match cond {
@@ -381,14 +381,14 @@ machine fill_proof_machine_chain(
     machines: @mutable [|ps|::MachineStratumSpec],
     idx: u64,
     count: u64,
-    root_is_proof: bool
+    root_is_proof: bool8
 )
     requires count <= machines.length && idx <= count
     terminates by count - idx {
     transition idx < count {
         false -> {},
         true -> {
-            let is_root: bool = idx == 0u64;
+            let is_root: bool8 = idx == 0u64;
             let parent: u64 = match is_root {
                 true -> |ps|::NO_DECL,
                 false -> idx - 1u64
@@ -411,8 +411,8 @@ machine fill_proof_machine_chain(
 }
 
 machine fill_bool_slice(
-    buf: @mutable [bool],
-    val: bool,
+    buf: @mutable [bool8],
+    val: bool8,
     idx: u64
 )
     requires idx <= buf.length
@@ -451,9 +451,9 @@ public machine test_unbounded_cycle_and_mathematical_data_indexed()
     fill_chain_decls_and_edges(@mutable decls[..], @mutable edges[..], 0u64, 40u64);
 
     // Pre-dirtied scratch buffers prove clearing and reuse across calls.
-    mutable outer_visited: [bool; 40];
+    mutable outer_visited: [bool8; 40];
     mutable outer_stack: [u64; 40];
-    mutable cycle_visited: [bool; 40];
+    mutable cycle_visited: [bool8; 40];
     mutable cycle_stack: [u64; 40];
     fill_bool_slice(@mutable outer_visited[..], true, 0u64);
     fill_u64_slice(@mutable outer_stack[..], 999u64, 0u64);

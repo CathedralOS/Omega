@@ -90,7 +90,7 @@ public machine has_source_range(
     file: SourceFile,
     path_len: u64,
     source_start: u64
-) -> bool {
+) -> bool8 {
     file.path_len == path_len && file.source_start == source_start
 }
 
@@ -129,6 +129,6 @@ public machine supplier(
 public machine precedes(
     first: ProductEdge,
     second: ProductEdge
-) -> bool {
+) -> bool8 {
     first.alias_start < second.alias_start
 }

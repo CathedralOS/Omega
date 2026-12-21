@@ -16,14 +16,14 @@ public data FamilyPlanRange [copy] {
 }
 
 public data CallingParameterShape [copy] {
-    is_mutable: bool;
-    is_const: bool;
+    is_mutable: bool8;
+    is_const: bool8;
     type_identity_byte_count: u64;
 }
 
 public data MonotonicKeyCheckResult [copy] {
-    is_unique: bool;
-    strictly_ascending: bool;
+    is_unique: bool8;
+    strictly_ascending: bool8;
 }
 
 public data ProviderMethodSummary [copy] {
@@ -46,7 +46,7 @@ public const METHOD_ROW_ERR_SPELLING_MISMATCH: u8 = 2u8;
 public machine is_normalized_lifetime_partition(
     partition: @[u32],
     partition_count: u64
-) -> bool
+) -> bool8
     requires partition_count <= partition.length {
     scan_partition(partition, partition_count, 0u64, 0u32)
 
@@ -55,7 +55,7 @@ public machine is_normalized_lifetime_partition(
         partition_count: u64,
         entry_index: u64,
         next_fresh: u32
-    ) -> bool
+    ) -> bool8
         requires partition_count <= partition.length
         requires entry_index <= partition_count
         terminates by partition_count - entry_index {
@@ -115,7 +115,7 @@ public machine check_unique_keys_monotonic(
         keys: @[u64],
         key_count: u64,
         entry_index: u64,
-        strictly_ascending: bool
+        strictly_ascending: bool8
     ) -> MonotonicKeyCheckResult
         requires key_count <= keys.length
         requires entry_index >= 1u64
@@ -159,7 +159,7 @@ public machine check_unique_keys_monotonic(
         prefix_count: u64,
         target_key: u64,
         probe_index: u64
-    ) -> bool
+    ) -> bool8
         requires prefix_count <= keys.length
         requires probe_index <= prefix_count
         terminates by prefix_count - probe_index {
@@ -184,7 +184,7 @@ public machine check_unique_keys_monotonic(
 public machine has_unique_keys_monotonic(
     keys: @[u64],
     key_count: u64
-) -> bool
+) -> bool8
     requires key_count <= keys.length {
     let checked: MonotonicKeyCheckResult = check_unique_keys_monotonic(keys, key_count);
     checked.is_unique
@@ -194,7 +194,7 @@ machine is_strictly_ascending_u64(
     values: @[u64],
     count: u64,
     index: u64
-) -> bool
+) -> bool8
     requires count <= values.length
     requires index <= count
     terminates by count - index {
@@ -273,7 +273,7 @@ public machine permissions_subset_of_sorted_methods(
     method_count: u64,
     permission_requirements: @[u64],
     permission_count: u64
-) -> bool
+) -> bool8
     requires method_count <= method_requirements.length
     requires permission_count <= permission_requirements.length {
     transition is_strictly_ascending_u64(method_requirements, method_count, 0u64) && is_strictly_ascending_u64(permission_requirements, permission_count, 0u64) {
@@ -288,7 +288,7 @@ public machine permissions_subset_of_sorted_methods(
         permission_count: u64,
         method_index: u64,
         permission_index: u64
-    ) -> bool
+    ) -> bool8
         requires method_count <= method_requirements.length
         requires permission_count <= permission_requirements.length
         requires method_index <= method_count
@@ -339,7 +339,7 @@ machine entry_before_target(
     entry: FamilyPlanIndexEntry,
     schema_identifier: u64,
     provider_identifier: u64
-) -> bool {
+) -> bool8 {
     entry.schema_identifier < schema_identifier || (entry.schema_identifier == schema_identifier && entry.provider_identifier < provider_identifier)
 }
 
@@ -347,7 +347,7 @@ machine entry_matches_target(
     entry: FamilyPlanIndexEntry,
     schema_identifier: u64,
     provider_identifier: u64
-) -> bool {
+) -> bool8 {
     entry.schema_identifier == schema_identifier && entry.provider_identifier == provider_identifier
 }
 
@@ -355,7 +355,7 @@ machine family_entries_nondecreasing(
     entries: @[FamilyPlanIndexEntry],
     entry_count: u64,
     index: u64
-) -> bool
+) -> bool8
     requires entry_count <= entries.length
     requires index <= entry_count
     terminates by entry_count - index {
@@ -367,7 +367,7 @@ machine family_entries_nondecreasing(
                 false -> {
                     let prev: FamilyPlanIndexEntry = entries[index - 1u64];
                     let cur: FamilyPlanIndexEntry = entries[index];
-                    let ordered: bool = prev.schema_identifier < cur.schema_identifier || (prev.schema_identifier == cur.schema_identifier && prev.provider_identifier <= cur.provider_identifier);
+                    let ordered: bool8 = prev.schema_identifier < cur.schema_identifier || (prev.schema_identifier == cur.schema_identifier && prev.provider_identifier <= cur.provider_identifier);
                     transition ordered {
                         false -> false,
                         true -> family_entries_nondecreasing(entries, entry_count, index + 1u64)

@@ -29,11 +29,11 @@ public machine save(
     contents: @[u8],
     failure: @[u8],
     missing_name: @[u8]
-) -> bool
+) -> bool8
     reaches |process|::StandardError + |auth|::FilesystemMetadataQuery + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation
     blocks?
     terminates? {
-    let windows: bool = |targets|::profile_platform_family(|hosted|::HostTarget::profile()) == |targets|::FAMILY_WINDOWS;
+    let windows: bool8 = |targets|::profile_platform_family(|hosted|::HostTarget::profile()) == |targets|::FAMILY_WINDOWS;
     let start: u64 = name_start(path, windows, path.length);
     let name: @[u8] = @path[start..];
     mutable sibling: [u8; 4160];
@@ -53,7 +53,7 @@ public machine save(
 
 machine name_start(
     path: @[u8],
-    windows: bool,
+    windows: bool8,
     end: u64
 ) -> u64
     requires end <= path.length
@@ -139,7 +139,7 @@ machine create_stage(
 machine matches_file(
     path: @[u8],
     expected: |output|::ObjectIdentity
-) -> bool
+) -> bool8
     reaches |auth|::FilesystemMetadataQuery
     blocks? {
     let actual: |output|::ObjectIdentity = |identity|::from_metadata(blocks? |identity|::metadata(path), false);
@@ -152,7 +152,7 @@ machine verify_contents(
     expected: @[u8],
     buffer: @mutable [u8],
     offset: u64
-) -> bool
+) -> bool8
     reaches |auth|::FilesystemContentRead
     blocks?
     terminates?
@@ -225,7 +225,7 @@ machine publish(
             }
     };
     // Only unlink our own staging entry. Never delete a destination on failure.
-    let removed: bool = match blocks? matches_file(stage, held) {
+    let removed: bool8 = match blocks? matches_file(stage, held) {
         false -> false,
         true -> {
             let result: |fs|::UnitResult = blocks? |fs|::Filesystem::remove(stage as + |paths|::Path);
@@ -235,12 +235,12 @@ machine publish(
     let closed: |custody|::HostUnitOutcome = blocks? |custody|::close_file(file);
     match installed {
         Outcome::Saved -> {
-            let flushed: bool = match {
+            let flushed: bool8 = match {
                 |targets|::profile_platform_family(|hosted|::HostTarget::profile()) == |targets|::FAMILY_WINDOWS -> true,
                 directory.length == 0 -> blocks? sync_parent("."),
                 _ -> blocks? sync_parent(directory)
             };
-            let confirmed: bool = blocks? matches_file(path, held);
+            let confirmed: bool8 = blocks? matches_file(path, held);
             match removed && closed.status == |custody|::HOST_OK && flushed && confirmed {
                 true -> Outcome::Saved,
                 false -> Outcome::Unconfirmed
@@ -252,7 +252,7 @@ machine publish(
 
 machine sync_parent(
     directory: @[u8]
-) -> bool
+) -> bool8
     reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation
     blocks?
     terminates? {
@@ -263,7 +263,7 @@ machine sync_parent(
 
     machine flush(
         path: @[u8]
-    ) -> bool
+    ) -> bool8
         reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation
         blocks?
         terminates?
@@ -284,15 +284,15 @@ machine report(
     start: u64,
     failure: @[u8],
     result: Outcome,
-    windows: bool
-) -> bool
+    windows: bool8
+) -> bool8
     reaches |process|::StandardError
     requires start <= path.length {
     match result {
         Outcome::Saved -> true,
         _ -> {
             |err|::ErrorConsole::write(failure);
-            let missing_directory: bool = match result {
+            let missing_directory: bool8 = match result {
                 Outcome::Failed { kind } -> kind in |fs|::ErrorKind::NotFound,
                 _ -> false
             };

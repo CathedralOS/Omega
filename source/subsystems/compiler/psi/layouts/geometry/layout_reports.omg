@@ -20,22 +20,22 @@ public data NameSpan [copy] {
 
 public data LayoutFieldEntryReport [copy] {
     field: NameSpan;
-    has_member_identity: bool;
+    has_member_identity: bool8;
     member_identity: u64;
     placement: |sf|::LayoutPlacementReport;
 }
 
 public data LayoutPlanReportHeader [copy] {
     schema_report_fingerprint: u64;
-    has_offsets: bool;
-    has_size: bool;
+    has_offsets: bool8;
+    has_size: bool8;
     size: u64;
     align: u64;
 }
 
 public data ConventionalSumPayloadFieldLayoutReport [copy] {
     field: NameSpan;
-    has_member_identity: bool;
+    has_member_identity: bool8;
     member_identity: u64;
     offset: u64;
     size: u64;
@@ -44,7 +44,7 @@ public data ConventionalSumPayloadFieldLayoutReport [copy] {
 
 public data ConventionalSumCaseLayoutReport [copy] {
     case_name: NameSpan;
-    has_member_identity: bool;
+    has_member_identity: bool8;
     member_identity: u64;
     ordinal: u32;
     payload_start: u64;
@@ -81,8 +81,8 @@ public machine name_bytes_cmp(
     right: NameSpan,
     right_pool: @[u8]
 ) -> i32 {
-    let left_valid: bool = left.start <= left_pool.length && left.len <= left_pool.length - left.start;
-    let right_valid: bool = right.start <= right_pool.length && right.len <= right_pool.length - right.start;
+    let left_valid: bool8 = left.start <= left_pool.length && left.len <= left_pool.length - left.start;
+    let right_valid: bool8 = right.start <= right_pool.length && right.len <= right_pool.length - right.start;
     transition left_valid && right_valid {
         true -> compare_byte(left, left_pool, right, right_pool, 0u64),
         _ -> 0i32
@@ -129,7 +129,7 @@ public machine name_bytes_eq(
     left_pool: @[u8],
     right: NameSpan,
     right_pool: @[u8]
-) -> bool {
+) -> bool8 {
     transition left.len == right.len && left.start <= left_pool.length && left.len <= left_pool.length - left.start && right.start <= right_pool.length
             && right.len <= right_pool.length - right.start {
         true ->
@@ -186,30 +186,30 @@ public machine layout_placement_sort_key_cmp(
 }
 
 machine member_identity_matches(
-    left_has_id: bool,
+    left_has_id: bool8,
     left_id: u64,
     left_name: NameSpan,
     left_names: @[u8],
-    right_has_id: bool,
+    right_has_id: bool8,
     right_id: u64,
     right_name: NameSpan,
     right_names: @[u8]
-) -> bool {
+) -> bool8 {
     left_has_id == right_has_id && match left_has_id {
         true -> left_id == right_id,
-        _ -> name_bytes_eq(left_name, left_names, right_name, right_names)
+        _ -> name_bytes_eq(left_name, left_names, right_name, right_names) == true
     }
 }
 
 machine member_key_cmp(
-    left_has_id: bool,
+    left_has_id: bool8,
     left_id: u64,
     left_name: NameSpan,
-    right_has_id: bool,
+    right_has_id: bool8,
     right_id: u64,
     right_name: NameSpan,
     name_pool: @[u8],
-    numbered_first: bool
+    numbered_first: bool8
 ) -> i32 {
     match left_has_id != right_has_id {
         true ->
@@ -250,7 +250,7 @@ machine entries_are_sorted(
     entries: @[LayoutFieldEntryReport],
     name_pool: @[u8],
     entry_index: u64
-) -> bool
+) -> bool8
     requires entry_index <= entries.length
     terminates by entries.length - entry_index {
     transition entry_index < entries.length && entry_index + 1u64 < entries.length {
@@ -299,7 +299,7 @@ machine sort_entry_indices(
         name_pool: @[u8],
         left_index: u64,
         right_index: u64
-    ) -> bool {
+    ) -> bool8 {
         left_index < entries.length && right_index < entries.length && entry_sort_cmp(entries[left_index], entries[right_index], name_pool) > 0i32
     }
 
@@ -385,7 +385,7 @@ machine sort_entry_indices(
 
 machine hash_optional_member_identity(
     hasher: @mutable |fnv|::Fnv1a,
-    has_identity: bool,
+    has_identity: bool8,
     identity: u64,
     name: NameSpan,
     name_pool: @[u8]
@@ -438,7 +438,7 @@ public machine normalized_layout_plan_report_fingerprint(
 
     machine hash_optional_size(
         hasher: @mutable |fnv|::Fnv1a,
-        has_size: bool,
+        has_size: bool8,
         size: u64
     ) {
         transition has_size {
@@ -590,10 +590,10 @@ public machine normalized_conventional_sum_layout_report_fingerprint(
 }
 
 data MemberIdentityOrderScan [copy] {
-    identities_sorted: bool;
-    renamed_conflict: bool;
-    names_sorted: bool;
-    refragmented_conflict: bool;
+    identities_sorted: bool8;
+    renamed_conflict: bool8;
+    names_sorted: bool8;
+    refragmented_conflict: bool8;
 }
 
 public machine validate_materialization_field_identities(
@@ -623,10 +623,10 @@ public machine validate_materialization_field_identities(
         entries: @[LayoutFieldEntryReport],
         name_pool: @[u8],
         entry_index: u64,
-        identities_sorted: bool,
-        renamed_conflict: bool,
-        names_sorted: bool,
-        refragmented_conflict: bool
+        identities_sorted: bool8,
+        renamed_conflict: bool8,
+        names_sorted: bool8,
+        refragmented_conflict: bool8
     ) -> MemberIdentityOrderScan
         requires entry_index >= 1u64, entry_index <= entries.length
         terminates by entries.length - entry_index {
@@ -641,16 +641,16 @@ public machine validate_materialization_field_identities(
             true -> {
                 let prior: LayoutFieldEntryReport = entries[entry_index - 1u64];
                 let current: LayoutFieldEntryReport = entries[entry_index];
-                let id_non_decreasing: bool = match prior.has_member_identity {
+                let id_non_decreasing: bool8 = match prior.has_member_identity {
                     false -> true,
                     true -> current.has_member_identity && prior.member_identity <= current.member_identity
                 };
                 let name_cmp: i32 = name_bytes_cmp(prior.field, name_pool, current.field, name_pool);
-                let same_name: bool = name_cmp == 0i32;
-                let same_identity: bool = prior.has_member_identity == current.has_member_identity && (!prior.has_member_identity || prior.member_identity == current.member_identity);
-                let next_renamed: bool = renamed_conflict || (prior.has_member_identity && current.has_member_identity && prior.member_identity == current.member_identity
+                let same_name: bool8 = name_cmp == 0i32;
+                let same_identity: bool8 = prior.has_member_identity == current.has_member_identity && (!prior.has_member_identity || prior.member_identity == current.member_identity);
+                let next_renamed: bool8 = renamed_conflict || (prior.has_member_identity && current.has_member_identity && prior.member_identity == current.member_identity
                     && !same_name);
-                let next_refragmented: bool = refragmented_conflict || (same_name && !same_identity);
+                let next_refragmented: bool8 = refragmented_conflict || (same_name && !same_identity);
                 scan_order(
                     entries,
                     name_pool,
@@ -696,8 +696,8 @@ public machine validate_materialization_field_identities(
             false -> ID_ERR_NONE,
             true -> {
                 let prior: LayoutFieldEntryReport = entries[prior_index];
-                let same_name: bool = name_bytes_eq(prior.field, name_pool, current_entry.field, name_pool);
-                let same_identity: bool = prior.has_member_identity == current_entry.has_member_identity && (!prior.has_member_identity || prior.member_identity == current_entry.member_identity);
+                let same_name: bool8 = name_bytes_eq(prior.field, name_pool, current_entry.field, name_pool);
+                let same_identity: bool8 = prior.has_member_identity == current_entry.has_member_identity && (!prior.has_member_identity || prior.member_identity == current_entry.member_identity);
                 transition prior.has_member_identity && current_entry.has_member_identity && prior.member_identity == current_entry.member_identity
                         && !same_name {
                     true -> ID_ERR_RENAMED_IDENTITY,
@@ -716,7 +716,7 @@ public machine validate_materialization_field_identities(
 machine u64_slices_eq(
     left: @[u64],
     right: @[u64]
-) -> bool {
+) -> bool8 {
     transition left.length == right.length {
         true -> compare_element(left, right, 0u64),
         _ -> false
@@ -726,7 +726,7 @@ machine u64_slices_eq(
         left: @[u64],
         right: @[u64],
         element_index: u64
-    ) -> bool
+    ) -> bool8
         requires left.length == right.length, element_index <= left.length
         terminates by left.length - element_index {
         transition element_index < left.length {
@@ -752,9 +752,9 @@ public machine layout_plan_reports_match_for_replay(
     ret_names: @[u8],
     cur_order: @mutable [u64],
     ret_order: @mutable [u64]
-) -> bool
+) -> bool8
     requires cur_entries.length <= cur_order.length, ret_entries.length <= ret_order.length {
-    let headers_match: bool = cur_header.schema_report_fingerprint == ret_header.schema_report_fingerprint && cur_header.has_size == ret_header.has_size
+    let headers_match: bool8 = cur_header.schema_report_fingerprint == ret_header.schema_report_fingerprint && cur_header.has_size == ret_header.has_size
         && (!cur_header.has_size || cur_header.size == ret_header.size) && cur_header.align == ret_header.align && cur_entries.length == ret_entries.length
         && cur_header.has_offsets == ret_header.has_offsets && (!cur_header.has_offsets || u64_slices_eq(cur_offsets, ret_offsets)) && validate_materialization_field_identities(
         cur_entries,
@@ -762,8 +762,8 @@ public machine layout_plan_reports_match_for_replay(
     ) == ID_ERR_NONE && validate_materialization_field_identities(ret_entries, ret_names) == ID_ERR_NONE;
     transition headers_match {
         true -> {
-            let current_sorted: bool = entries_are_sorted(cur_entries, cur_names, 0u64);
-            let retained_sorted: bool = entries_are_sorted(ret_entries, ret_names, 0u64);
+            let current_sorted: bool8 = entries_are_sorted(cur_entries, cur_names, 0u64);
+            let retained_sorted: bool8 = entries_are_sorted(ret_entries, ret_names, 0u64);
             match !current_sorted {
                 true -> sort_entry_indices(cur_entries, cur_names, cur_order),
                 _ -> {}
@@ -782,7 +782,7 @@ public machine layout_plan_reports_match_for_replay(
         cur_names: @[u8],
         retained_entry: LayoutFieldEntryReport,
         ret_names: @[u8]
-    ) -> bool {
+    ) -> bool8 {
         member_identity_matches(
             current_entry.has_member_identity,
             current_entry.member_identity,
@@ -798,14 +798,14 @@ public machine layout_plan_reports_match_for_replay(
     machine compare_ordered(
         cur_entries: @[LayoutFieldEntryReport],
         cur_names: @[u8],
-        current_sorted: bool,
+        current_sorted: bool8,
         cur_order: @[u64],
         ret_entries: @[LayoutFieldEntryReport],
         ret_names: @[u8],
-        retained_sorted: bool,
+        retained_sorted: bool8,
         ret_order: @[u64],
         entry_index: u64
-    ) -> bool
+    ) -> bool8
         requires cur_entries.length == ret_entries.length, cur_entries.length <= cur_order.length, ret_entries.length <= ret_order.length, entry_index <= cur_entries.length
         terminates by cur_entries.length - entry_index {
         transition entry_index < cur_entries.length {
@@ -848,7 +848,7 @@ machine sum_fields_have_duplicate(
     start: u64,
     len: u64,
     name_pool: @[u8]
-) -> bool {
+) -> bool8 {
     transition {
         !(start <= fields.length && len <= fields.length - start) -> true,
         len <= 1u64 -> false,
@@ -900,7 +900,7 @@ machine sum_fields_have_duplicate(
         len: u64,
         name_pool: @[u8],
         field_index: u64
-    ) -> bool
+    ) -> bool8
         requires start <= fields.length, len <= fields.length - start, field_index <= len
         terminates by len - field_index {
         transition field_index < len {
@@ -921,7 +921,7 @@ machine sum_fields_have_duplicate(
         field_index: u64,
         current_field: ConventionalSumPayloadFieldLayoutReport,
         prior_index: u64
-    ) -> bool
+    ) -> bool8
         requires start <= fields.length, len <= fields.length - start, field_index < len, prior_index <= field_index
         terminates by field_index - prior_index {
         transition prior_index < field_index {
@@ -949,7 +949,7 @@ machine sum_fields_have_duplicate(
 machine sum_cases_have_duplicate(
     cases: @[ConventionalSumCaseLayoutReport],
     name_pool: @[u8]
-) -> bool {
+) -> bool8 {
     match cases.length <= 1u64 {
         true -> false,
         false -> {
@@ -997,7 +997,7 @@ machine sum_cases_have_duplicate(
         cases: @[ConventionalSumCaseLayoutReport],
         name_pool: @[u8],
         case_index: u64
-    ) -> bool
+    ) -> bool8
         requires case_index <= cases.length
         terminates by cases.length - case_index {
         transition case_index < cases.length {
@@ -1016,7 +1016,7 @@ machine sum_cases_have_duplicate(
         case_index: u64,
         current_case: ConventionalSumCaseLayoutReport,
         prior_index: u64
-    ) -> bool
+    ) -> bool8
         requires case_index < cases.length, prior_index <= case_index
         terminates by case_index - prior_index {
         transition prior_index < case_index {
@@ -1046,7 +1046,7 @@ machine sum_member_identities_unambiguous(
     cases: @[ConventionalSumCaseLayoutReport],
     payload_fields: @[ConventionalSumPayloadFieldLayoutReport],
     name_pool: @[u8]
-) -> bool {
+) -> bool8 {
     transition sum_fields_have_duplicate(common_fields, 0u64, common_fields.length, name_pool) || sum_cases_have_duplicate(cases, name_pool) {
         true -> false,
         _ -> check_case_payloads(cases, payload_fields, name_pool, 0u64)
@@ -1057,7 +1057,7 @@ machine sum_member_identities_unambiguous(
         payload_fields: @[ConventionalSumPayloadFieldLayoutReport],
         name_pool: @[u8],
         case_index: u64
-    ) -> bool
+    ) -> bool8
         requires case_index <= cases.length
         terminates by cases.length - case_index {
         transition case_index < cases.length {
@@ -1082,8 +1082,8 @@ machine sum_field_slices_match(
     ret_start: u64,
     ret_len: u64,
     ret_names: @[u8]
-) -> bool {
-    let bounds_ok: bool = cur_len == ret_len && cur_start <= cur_fields.length && cur_len <= cur_fields.length - cur_start && ret_start <= ret_fields.length
+) -> bool8 {
+    let bounds_ok: bool8 = cur_len == ret_len && cur_start <= cur_fields.length && cur_len <= cur_fields.length - cur_start && ret_start <= ret_fields.length
         && ret_len <= ret_fields.length - ret_start;
     transition bounds_ok {
         true -> compare_field_at(cur_fields, cur_start, cur_names, ret_fields, ret_start, ret_names, cur_len, 0u64),
@@ -1099,14 +1099,14 @@ machine sum_field_slices_match(
         ret_names: @[u8],
         len: u64,
         field_index: u64
-    ) -> bool
+    ) -> bool8
         requires cur_start <= cur_fields.length, len <= cur_fields.length - cur_start, ret_start <= ret_fields.length, len <= ret_fields.length - ret_start, field_index <= len
         terminates by len - field_index {
         transition field_index < len {
             true -> {
                 let current_field: ConventionalSumPayloadFieldLayoutReport = cur_fields[cur_start + field_index];
                 let retained_field: ConventionalSumPayloadFieldLayoutReport = ret_fields[ret_start + field_index];
-                let same_member: bool = member_identity_matches(
+                let same_member: bool8 = member_identity_matches(
                     current_field.has_member_identity,
                     current_field.member_identity,
                     current_field.field,
@@ -1137,8 +1137,8 @@ public machine conventional_sum_layout_reports_match_for_replay(
     ret_cases: @[ConventionalSumCaseLayoutReport],
     ret_payloads: @[ConventionalSumPayloadFieldLayoutReport],
     ret_names: @[u8]
-) -> bool {
-    let headers_match: bool = cur_header.schema_report_fingerprint == ret_header.schema_report_fingerprint && cur_header.tag_offset == ret_header.tag_offset
+) -> bool8 {
+    let headers_match: bool8 = cur_header.schema_report_fingerprint == ret_header.schema_report_fingerprint && cur_header.tag_offset == ret_header.tag_offset
         && cur_header.tag_size == ret_header.tag_size && cur_header.tag_align == ret_header.tag_align && cur_header.size == ret_header.size && cur_header.align == ret_header.align
         && cur_cases.length == ret_cases.length && cur_common.length == ret_common.length && sum_member_identities_unambiguous(
         cur_common,
@@ -1164,14 +1164,14 @@ public machine conventional_sum_layout_reports_match_for_replay(
         ret_payloads: @[ConventionalSumPayloadFieldLayoutReport],
         ret_names: @[u8],
         case_index: u64
-    ) -> bool
+    ) -> bool8
         requires cur_cases.length == ret_cases.length, case_index <= cur_cases.length
         terminates by cur_cases.length - case_index {
         transition case_index < cur_cases.length {
             true -> {
                 let current_case: ConventionalSumCaseLayoutReport = cur_cases[case_index];
                 let retained_case: ConventionalSumCaseLayoutReport = ret_cases[case_index];
-                let same_member: bool = member_identity_matches(
+                let same_member: bool8 = member_identity_matches(
                     current_case.has_member_identity,
                     current_case.member_identity,
                     current_case.case_name,
@@ -1181,7 +1181,7 @@ public machine conventional_sum_layout_reports_match_for_replay(
                     retained_case.case_name,
                     ret_names
                 );
-                let fields_match: bool = sum_field_slices_match(
+                let fields_match: bool8 = sum_field_slices_match(
                     cur_payloads,
                     current_case.payload_start,
                     current_case.payload_len,
@@ -1217,7 +1217,7 @@ machine demands_are_sorted(
     demands: @[PrivateCallbackLayoutDemandReport],
     name_pool: @[u8],
     demand_index: u64
-) -> bool
+) -> bool8
     requires demand_index <= demands.length
     terminates by demands.length - demand_index {
     transition demand_index < demands.length && demand_index + 1u64 < demands.length {
@@ -1250,7 +1250,7 @@ machine sort_demand_indices(
         name_pool: @[u8],
         left_index: u64,
         right_index: u64
-    ) -> bool {
+    ) -> bool8 {
         left_index < demands.length && right_index < demands.length && demand_sort_cmp(demands[left_index], demands[right_index], name_pool) > 0i32
     }
 
@@ -1338,7 +1338,7 @@ machine placements_prefix_is_sorted(
     placements: @[|sf|::LayoutPlacementReport],
     count: u64,
     placement_index: u64
-) -> bool
+) -> bool8
     requires count <= placements.length, placement_index <= count
     terminates by count - placement_index {
     transition placement_index < count && placement_index + 1u64 < count {

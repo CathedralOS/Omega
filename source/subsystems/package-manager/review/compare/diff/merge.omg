@@ -15,11 +15,11 @@ public const MAX_KEY_LEN: u64 = 32u64;
 public const MAX_CANONICAL_LEN: u64 = 64u64;
 
 public data CheckedContextSummary [copy] {
-    present: bool;
+    present: bool8;
     purpose: u8;
     target_len: u64;
     target: [u8; 32];
-    has_build_profile: bool;
+    has_build_profile: bool8;
     build_profile_len: u64;
     build_profile: [u8; 32];
 }
@@ -32,22 +32,22 @@ public data AcceptanceRowRecord [copy] {
     canonical_bytes: [u8; 64];
     canonical_text_len: u64;
     canonical_text: [u8; 64];
-    initial_requires_decision: bool;
-    update_requires_decision: bool;
-    audit_recommended_when_present: bool;
-    audit_recommended_on_change: bool;
+    initial_requires_decision: bool8;
+    update_requires_decision: bool8;
+    audit_recommended_when_present: bool8;
+    audit_recommended_on_change: bool8;
 }
 
 public data PolicyRowChangeRecord [copy] {
-    has_baseline: bool;
-    has_candidate: bool;
+    has_baseline: bool8;
+    has_candidate: bool8;
     baseline_context: CheckedContextSummary;
     candidate_context: CheckedContextSummary;
     baseline: AcceptanceRowRecord;
     candidate: AcceptanceRowRecord;
     change_kind: u8;
-    requires_decision: bool;
-    audit_recommended: bool;
+    requires_decision: bool8;
+    audit_recommended: bool8;
     fingerprint: [u8; 32];
 }
 
@@ -109,20 +109,20 @@ public machine bytes_cmp_bounded(
 
 machine context_valid(
     c: @CheckedContextSummary
-) -> bool {
+) -> bool8 {
     !c.present || (c.target_len <= MAX_TARGET_LEN && (!c.has_build_profile || c.build_profile_len <= MAX_TARGET_LEN))
 }
 
 machine row_valid(
     r: @AcceptanceRowRecord
-) -> bool {
+) -> bool8 {
     r.key_len <= MAX_KEY_LEN && r.canonical_bytes_len <= MAX_CANONICAL_LEN && r.canonical_text_len <= MAX_CANONICAL_LEN
 }
 
 machine rows_valid(
     rows: @[AcceptanceRowRecord],
     i: u64
-) -> bool
+) -> bool8
     requires i <= rows.length
     terminates by rows.length - i {
     transition i < rows.length {
@@ -138,7 +138,7 @@ machine rows_valid(
 public machine checked_context_eq(
     a: @CheckedContextSummary,
     b: @CheckedContextSummary
-) -> bool {
+) -> bool8 {
     match a.present != b.present {
         true -> false,
         _ ->
@@ -168,7 +168,7 @@ public machine acceptance_row_key_cmp(
 public machine acceptance_row_eq(
     a: @AcceptanceRowRecord,
     b: @AcceptanceRowRecord
-) -> bool {
+) -> bool8 {
     a.kind_tag == b.kind_tag && a.initial_requires_decision == b.initial_requires_decision && a.update_requires_decision == b.update_requires_decision
         && a.audit_recommended_when_present == b.audit_recommended_when_present && a.audit_recommended_on_change == b.audit_recommended_on_change
         && bytes_cmp_bounded(@a.key_bytes[..], a.key_len, @b.key_bytes[..], b.key_len) == 0i8 && bytes_cmp_bounded(
@@ -239,7 +239,7 @@ public machine empty_row(
 public machine append_rows(
     baseline: @[AcceptanceRowRecord],
     candidate: @[AcceptanceRowRecord],
-    existing_package: bool,
+    existing_package: bool8,
     baseline_context: CheckedContextSummary,
     candidate_context: CheckedContextSummary,
     budget: @mutable |lim|::Budget,
@@ -248,8 +248,8 @@ public machine append_rows(
 ) -> MergeRowsResult
     requires out_offset <= out.length
     ensures result.written <= out.length {
-    let inputs_ok: bool = context_valid(@baseline_context) && context_valid(@candidate_context) && rows_valid(baseline, 0u64) && rows_valid(candidate, 0u64);
-    let occurrence_changed: bool = !checked_context_eq(@baseline_context, @candidate_context);
+    let inputs_ok: bool8 = context_valid(@baseline_context) && context_valid(@candidate_context) && rows_valid(baseline, 0u64) && rows_valid(candidate, 0u64);
+    let occurrence_changed: bool8 = !checked_context_eq(@baseline_context, @candidate_context);
     match !inputs_ok {
         true -> MergeRowsResult { status: |lim|::CMP_ERR_INVALID_INPUT, written: 0u64 },
         _ ->
@@ -294,7 +294,7 @@ public machine append_rows(
     machine count_walk(
         baseline: @[AcceptanceRowRecord],
         candidate: @[AcceptanceRowRecord],
-        occurrence_changed: bool,
+        occurrence_changed: bool8,
         li: u64,
         ri: u64,
         count: u64,
@@ -384,8 +384,8 @@ public machine append_rows(
     machine emit_walk(
         baseline: @[AcceptanceRowRecord],
         candidate: @[AcceptanceRowRecord],
-        existing_package: bool,
-        occurrence_changed: bool,
+        existing_package: bool8,
+        occurrence_changed: bool8,
         baseline_context: CheckedContextSummary,
         candidate_context: CheckedContextSummary,
         dst: @mutable [PolicyRowChangeRecord],
@@ -405,7 +405,7 @@ public machine append_rows(
                         match cmp < 0i8 {
                             true -> {
                                 let prev: AcceptanceRowRecord = baseline[li];
-                                let req_dec: bool = existing_package && prev.update_requires_decision;
+                                let req_dec: bool8 = existing_package && prev.update_requires_decision;
                                 match written < dst.length {
                                     true -> {
                                         mutable zfp: [u8; 32];
@@ -441,7 +441,7 @@ public machine append_rows(
                                 match cmp > 0i8 {
                                     true -> {
                                         let cur: AcceptanceRowRecord = candidate[ri];
-                                        let req_dec: bool = match existing_package {
+                                        let req_dec: bool8 = match existing_package {
                                             true -> cur.update_requires_decision,
                                             _ -> cur.initial_requires_decision
                                         };
@@ -494,11 +494,11 @@ public machine append_rows(
                                             _ -> {
                                                 let prev: AcceptanceRowRecord = baseline[li];
                                                 let cur: AcceptanceRowRecord = candidate[ri];
-                                                let req_dec: bool = match existing_package {
+                                                let req_dec: bool8 = match existing_package {
                                                     true -> prev.update_requires_decision || cur.update_requires_decision,
                                                     _ -> cur.initial_requires_decision
                                                 };
-                                                let aud: bool = prev.audit_recommended_on_change || cur.audit_recommended_on_change;
+                                                let aud: bool8 = prev.audit_recommended_on_change || cur.audit_recommended_on_change;
                                                 match written < dst.length {
                                                     true -> {
                                                         mutable zfp: [u8; 32];
@@ -538,7 +538,7 @@ public machine append_rows(
                         match li < baseline.length {
                             true -> {
                                 let prev: AcceptanceRowRecord = baseline[li];
-                                let req_dec: bool = existing_package && prev.update_requires_decision;
+                                let req_dec: bool8 = existing_package && prev.update_requires_decision;
                                 match written < dst.length {
                                     true -> {
                                         mutable zfp: [u8; 32];
@@ -572,7 +572,7 @@ public machine append_rows(
                             },
                             _ -> {
                                 let cur: AcceptanceRowRecord = candidate[ri];
-                                let req_dec: bool = match existing_package {
+                                let req_dec: bool8 = match existing_package {
                                     true -> cur.update_requires_decision,
                                     _ -> cur.initial_requires_decision
                                 };

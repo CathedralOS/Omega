@@ -28,14 +28,14 @@ public data SourceCaptureDescriptor [copy] {
     origin: u8;
     resolution_stratum: u8;
     dependency_scope: u8;
-    has_package_identity: bool;
+    has_package_identity: bool8;
     package_identity_hash: u64;
     source_text_hash: u64;
-    is_default_build_path: bool;
+    is_default_build_path: bool8;
 }
 
 public data ExecutedEntryDescriptor [copy] {
-    is_machine_symbol: bool;
+    is_machine_symbol: bool8;
     span_start: u64;
     span_end: u64;
     source: SourceCaptureDescriptor;
@@ -46,8 +46,8 @@ public data ExecutedEntryCandidate [copy] {
     span_start: u64;
     span_end: u64;
     source: SourceCaptureDescriptor;
-    source_is_selected: bool;
-    has_callable_identity: bool;
+    source_is_selected: bool8;
+    has_callable_identity: bool8;
     callable_identity_hash: u64;
 }
 
@@ -79,7 +79,7 @@ public data ComputedBuildConfigSummary [copy] {
     behavior_exclusion_requests_hash: u64;
     project_declaration_hash: u64;
     optimization_report_hash: u64;
-    has_evaluation_usage: bool;
+    has_evaluation_usage: bool8;
     evaluation_usage_peak: u64;
     observation_summary_hash: u64;
     executed_entry_hash: u64;
@@ -100,10 +100,10 @@ public data DependencyValidationEntry [copy] {
 public data EvaluatedBuildSummary [copy] {
     configuration: ComputedBuildConfigSummary;
     restricted_requests_hash: u64;
-    has_base_commitment: bool;
+    has_base_commitment: bool8;
     base_commitment_hash: u64;
     subject_validation: u8;
-    constants_folded_under_providers: bool;
+    constants_folded_under_providers: bool8;
     constants_read_hash: u64;
     interpreter_providers_hash: u64;
 }
@@ -111,7 +111,7 @@ public data EvaluatedBuildSummary [copy] {
 machine same_dep_preparations(
     a: ComputedBuildConfigSummary,
     b: ComputedBuildConfigSummary
-) -> bool {
+) -> bool8 {
     match a.dependency_preparations_id != 0u64 {
         true ->
             match a.dependency_preparations_id == b.dependency_preparations_id {
@@ -132,7 +132,7 @@ machine same_dep_preparations(
 public machine same_computed_config_observations(
     a: ComputedBuildConfigSummary,
     b: ComputedBuildConfigSummary
-) -> bool {
+) -> bool8 {
     match a.config_identity != 0u64 {
         true ->
             match a.config_identity == b.config_identity {
@@ -146,8 +146,8 @@ public machine same_computed_config_observations(
 machine same_computed_config_fields(
     a: ComputedBuildConfigSummary,
     b: ComputedBuildConfigSummary
-) -> bool {
-    let basic_eq: bool = a.enabled_unsafe_mask == b.enabled_unsafe_mask && same_dep_preparations(a, b) && a.build_config_hash == b.build_config_hash
+) -> bool8 {
+    let basic_eq: bool8 = a.enabled_unsafe_mask == b.enabled_unsafe_mask && same_dep_preparations(a, b) && a.build_config_hash == b.build_config_hash
         && a.root_binding_requests_hash == b.root_binding_requests_hash && a.declared_product_selections_hash == b.declared_product_selections_hash
         && a.product_selection_requests_hash == b.product_selection_requests_hash;
     match basic_eq {
@@ -164,7 +164,7 @@ machine same_computed_config_fields(
 public machine computed_config_eq(
     a: ComputedBuildConfigSummary,
     b: ComputedBuildConfigSummary
-) -> bool {
+) -> bool8 {
     match same_computed_config_observations(a, b) {
         true -> {
             a.has_evaluation_usage == b.has_evaluation_usage && a.evaluation_usage_peak == b.evaluation_usage_peak
@@ -178,12 +178,11 @@ machine same_preparations_loop(
     b: @[PreparationEntry],
     count: u64,
     entry_index: u64
-) -> bool
+) -> bool8
     requires count <= a.length
     requires count <= b.length
     requires entry_index <= count
-    terminates by count - entry_index
-{
+    terminates by count - entry_index {
     match entry_index < count {
         true -> {
             let pa: PreparationEntry = a[entry_index];
@@ -206,17 +205,16 @@ machine same_dep_validations_loop(
     b: @[DependencyValidationEntry],
     count: u64,
     entry_index: u64
-) -> bool
+) -> bool8
     requires count <= a.length
     requires count <= b.length
     requires entry_index <= count
-    terminates by count - entry_index
-{
+    terminates by count - entry_index {
     match entry_index < count {
         true -> {
             let da: DependencyValidationEntry = a[entry_index];
             let db: DependencyValidationEntry = b[entry_index];
-            let head_eq: bool = da.purpose == db.purpose && da.inputs_hash == db.inputs_hash;
+            let head_eq: bool8 = da.purpose == db.purpose && da.inputs_hash == db.inputs_hash;
             match head_eq {
                 true ->
                     match same_computed_config_observations(da.config, db.config) {
@@ -241,8 +239,8 @@ public machine same_evaluated_build_observations(
     b_prep_count: u64,
     b_deps: @[DependencyValidationEntry],
     b_dep_count: u64
-) -> bool {
-    let scalar_eq: bool = same_computed_config_observations(a.configuration, b.configuration) && a_prep_count == b_prep_count && a_dep_count == b_dep_count
+) -> bool8 {
+    let scalar_eq: bool8 = same_computed_config_observations(a.configuration, b.configuration) && a_prep_count == b_prep_count && a_dep_count == b_dep_count
         && a.restricted_requests_hash == b.restricted_requests_hash && a.has_base_commitment == b.has_base_commitment && a.base_commitment_hash == b.base_commitment_hash
         && a.subject_validation <= SUBJECT_CHECKED && a.subject_validation == b.subject_validation && a.constants_folded_under_providers == b.constants_folded_under_providers
         && a.constants_read_hash == b.constants_read_hash && a.interpreter_providers_hash == b.interpreter_providers_hash;
@@ -278,8 +276,8 @@ public machine same_evaluated_build_observations(
 public machine source_continues_capture_of(
     candidate: SourceCaptureDescriptor,
     earlier: SourceCaptureDescriptor
-) -> bool {
-    let owner_continues: bool = match earlier.has_package_identity {
+) -> bool8 {
+    let owner_continues: bool8 = match earlier.has_package_identity {
         false -> true,
         true -> candidate.has_package_identity && candidate.package_identity_hash == earlier.package_identity_hash
     };
@@ -296,8 +294,7 @@ public machine rejoin_executed_build_entry(
     entry: ExecutedEntryDescriptor,
     candidates: @[ExecutedEntryCandidate]
 ) -> EntryRejoinResult
-    ensures result.status != REJOIN_OK || result.matched_index < candidates.length
-{
+    ensures result.status != REJOIN_OK || result.matched_index < candidates.length {
     match !entry.is_machine_symbol {
         true -> EntryRejoinResult {
                 status: REJOIN_ERR_ABSENT_OR_CHANGED,
@@ -310,15 +307,15 @@ public machine rejoin_executed_build_entry(
                 true -> scan_res,
                 false -> {
                     let matched: ExecutedEntryCandidate = candidates[scan_res.matched_index];
-                    let toolchain_default: bool = entry.source.origin == SOURCE_ORIGIN_TOOLCHAIN && entry.source.is_default_build_path && !entry.source.has_package_identity
+                    let toolchain_default: bool8 = entry.source.origin == SOURCE_ORIGIN_TOOLCHAIN && entry.source.is_default_build_path && !entry.source.has_package_identity
                         && entry.source.dependency_scope == DEP_SCOPE_BUILD;
                     match toolchain_default {
                         true -> scan_res,
                         false -> {
-                            let same_owner: bool = matched.source.has_package_identity == entry.source.has_package_identity && (!entry.source.has_package_identity
+                            let same_owner: bool8 = matched.source.has_package_identity == entry.source.has_package_identity && (!entry.source.has_package_identity
                                 || matched.source.package_identity_hash == entry.source.package_identity_hash);
-                            let requested: bool = same_owner || (!entry.source.has_package_identity && matched.source.origin == SOURCE_ORIGIN_USER);
-                            let admitted: bool = matched.source_is_selected && matched.source.origin != SOURCE_ORIGIN_TOOLCHAIN && matched.source.dependency_scope == DEP_SCOPE_BUILD
+                            let requested: bool8 = same_owner || (!entry.source.has_package_identity && matched.source.origin == SOURCE_ORIGIN_USER);
+                            let admitted: bool8 = matched.source_is_selected && matched.source.origin != SOURCE_ORIGIN_TOOLCHAIN && matched.source.dependency_scope == DEP_SCOPE_BUILD
                                 && requested;
                             match admitted {
                                 true -> scan_res,
@@ -339,15 +336,14 @@ public machine rejoin_executed_build_entry(
         entry: ExecutedEntryDescriptor,
         rows: @[ExecutedEntryCandidate],
         index: u64,
-        has_selected: bool,
+        has_selected: bool8,
         selected_id: u64,
         selected_index: u64
     ) -> EntryRejoinResult
         requires index <= rows.length
         requires !has_selected || selected_index < rows.length
         ensures result.status != REJOIN_OK || result.matched_index < rows.length
-        terminates by rows.length - index
-    {
+        terminates by rows.length - index {
         transition index < rows.length {
             false ->
                 match has_selected {
@@ -364,7 +360,7 @@ public machine rejoin_executed_build_entry(
                 },
             true -> {
                 let row: ExecutedEntryCandidate = rows[index];
-                let matches_row: bool = row.span_start == entry.span_start && row.span_end == entry.span_end && row.source_is_selected && source_continues_capture_of(
+                let matches_row: bool8 = row.span_start == entry.span_start && row.span_end == entry.span_end && row.source_is_selected && source_continues_capture_of(
                     row.source,
                     entry.source
                 );
@@ -389,7 +385,7 @@ public machine rejoin_executed_build_entry(
 // returns `REJOIN_NONE` when no executed entry is recorded, otherwise rejoins the
 // entry and verifies a resolved callable identity is present.
 public machine selected_machine_identity_from_entries(
-    has_executed_entry: bool,
+    has_executed_entry: bool8,
     entry: ExecutedEntryDescriptor,
     candidates: @[ExecutedEntryCandidate]
 ) -> SelectedMachineIdentityResult {

@@ -14,7 +14,7 @@ public machine validate_references(
     names: @[|prefix|::IdentitySlot],
     counts: @|catalog|::ModuleSectionCounts,
     tables: @|catalog|::ModuleCatalogTables
-) -> bool {
+) -> bool8 {
     let size: u64 = counts.provider_candidate_count;
     transition {
         size == 0 -> true,
@@ -33,7 +33,7 @@ machine candidates(
     tables: @|catalog|::ModuleCatalogTables,
     rows: @[|providers|::ProviderCandidateRow],
     index: u64
-) -> bool
+) -> bool8
     requires index <= rows.length
     terminates by rows.length - index {
     let machines: u64 = counts.machine_count;
@@ -77,7 +77,7 @@ machine identities(
     bytes: @[u8],
     names: @[|prefix|::IdentitySlot],
     row: |providers|::ProviderCandidateRow
-) -> bool {
+) -> bool8 {
     transition {
         !|prefix|::has_text(bytes, names, row.requirement_identity) || !|prefix|::has_text(bytes, names, row.source_requirement_identity) -> false,
         !|prefix|::has_text(bytes, names, row.provider_identity) || !|prefix|::has_text(bytes, names, row.provider_declaration) -> false,
@@ -98,7 +98,7 @@ machine identities(
         names: @[|prefix|::IdentitySlot],
         reader: @mutable |wire|::WireReader,
         remaining: u64
-    ) -> bool
+    ) -> bool8
         terminates by remaining {
         transition remaining == 0 {
             true -> true,
@@ -118,7 +118,7 @@ machine signature(
     counts: @|catalog|::ModuleSectionCounts,
     tables: @|catalog|::ModuleCatalogTables,
     row: |providers|::ProviderCandidateRow
-) -> bool {
+) -> bool8 {
     let end: u64 = row.realized_service_ceiling_start;
     transition {
         end > bytes.length || row.signature_parameter_start < row.start -> false,
@@ -137,7 +137,7 @@ machine signature(
         tables: @|catalog|::ModuleCatalogTables,
         reader: @mutable |wire|::WireReader,
         remaining: u64
-    ) -> bool
+    ) -> bool8
         terminates by remaining {
         transition remaining == 0 {
             true -> true,
@@ -166,7 +166,7 @@ machine references(
     offset: u64,
     count: u64,
     kind: Inventory
-) -> bool {
+) -> bool8 {
     mutable reader: |wire|::WireReader = |wire|::WireReader { offset: offset };
     let n: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable reader, bytes, 8);
     let size: u64 = match kind {
@@ -183,7 +183,7 @@ machine references(
         kind: Inventory,
         size: u64,
         remaining: u64
-    ) -> bool
+    ) -> bool8
         terminates by remaining {
         transition remaining == 0 {
             true -> true,
@@ -203,13 +203,13 @@ machine contains(
     kind: Inventory,
     id: u64,
     remaining: u64
-) -> bool
+) -> bool8
     terminates by remaining {
     transition remaining == 0 {
         true -> false,
         false -> {
             let i: u64 = remaining - 1;
-            let found: bool = match kind {
+            let found: bool8 = match kind {
                 Inventory::Types -> i < tables.structural_types.length && tables.structural_types[i].header.type_id == id,
                 Inventory::Domains -> i < tables.structural_domains.length && tables.structural_domains[i].id == id,
                 Inventory::Services -> i < tables.services.length && tables.services[i].service_id == id

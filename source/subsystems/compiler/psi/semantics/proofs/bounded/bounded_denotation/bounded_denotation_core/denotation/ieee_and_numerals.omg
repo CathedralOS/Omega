@@ -9,7 +9,7 @@ public data IeeeMeaningKind [copy] {
 public data IeeeFloatParts [copy] {
     raw_bits: u64;
     kind: IeeeMeaningKind;
-    finite_negative: bool;
+    finite_negative: bool8;
     finite_magnitude: u64;
 }
 
@@ -26,7 +26,7 @@ public data NumeralDecl [copy] {
 }
 
 public data AdoptedNumeral [copy] {
-    valid: bool;
+    valid: bool8;
     value: i64;
 }
 
@@ -34,9 +34,9 @@ public machine classify_f32_parts(
     bits: u32
 ) -> IeeeFloatParts {
     let raw: u64 = bits as u64;
-    let sign: bool = ((bits >> 31u8) & 1u32) != 0u32;
-    let exp_all_ones: bool = ((bits >> 23u8) & 255u32) == 255u32;
-    let frac_nonzero: bool = (bits & 8388607u32) != 0u32;
+    let sign: bool8 = ((bits >> 31u8) & 1u32) != 0u32;
+    let exp_all_ones: bool8 = ((bits >> 23u8) & 255u32) == 255u32;
+    let frac_nonzero: bool8 = (bits & 8388607u32) != 0u32;
     let mag: u64 = (bits & 2147483647u32) as u64;
     match exp_all_ones {
         true ->
@@ -93,9 +93,9 @@ public machine classify_f32_parts(
 public machine classify_f64_parts(
     bits: u64
 ) -> IeeeFloatParts {
-    let sign: bool = ((bits >> 63u8) & 1u64) != 0u64;
-    let exp_all_ones: bool = ((bits >> 52u8) & 2047u64) == 2047u64;
-    let frac_nonzero: bool = (bits & 4503599627370495u64) != 0u64;
+    let sign: bool8 = ((bits >> 63u8) & 1u64) != 0u64;
+    let exp_all_ones: bool8 = ((bits >> 52u8) & 2047u64) == 2047u64;
+    let frac_nonzero: bool8 = (bits & 4503599627370495u64) != 0u64;
     let mag: u64 = bits & 9223372036854775807u64;
     match exp_all_ones {
         true ->
@@ -205,7 +205,7 @@ machine adopt_step(
 public machine adopt_numerals(
     decls: @[NumeralDecl],
     vals: @mutable [AdoptedNumeral]
-) -> bool {
+) -> bool8 {
     match decls.length > vals.length {
         true -> false,
         false -> {

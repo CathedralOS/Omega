@@ -78,8 +78,8 @@ public data Ipv4StackBuf [copy] {
 public data RestrictedBuildGrant [copy] {
     root_kind: u8;
     other_identity: u32;
-    narrowed: bool;
-    captured: bool;
+    narrowed: bool8;
+    captured: bool8;
 }
 
 public data FilesystemSponsorLimits [copy] {
@@ -100,12 +100,12 @@ public data EvaluationSponsorLimits [copy] {
 }
 
 public data RestrictedBuildBounds [copy] {
-    has_fs_limits: bool;
+    has_fs_limits: bool8;
     fs_limits: FilesystemSponsorLimits;
-    has_eval_limits: bool;
+    has_eval_limits: bool8;
     eval_limits: EvaluationSponsorLimits;
     required_output_count: u64;
-    artifact_only: bool;
+    artifact_only: bool8;
 }
 
 /// 1:1 Omega port of `#21544` `PackagePolicyRequiredOutputs` CSR state:
@@ -120,7 +120,7 @@ public data RequiredOutputsState [copy] {
 public data RequiredOutputRange [copy] {
     start: u64;
     end: u64;
-    valid: bool;
+    valid: bool8;
 }
 
 public data RequiredOutputsDecodeResult [copy] {
@@ -137,9 +137,9 @@ public data RestrictedBuildRequestHeader [copy] {
     peer_ipv4: [u8; 4];
     max_datagram_bytes: u32;
     bounds: RestrictedBuildBounds;
-    has_build_profile: bool;
+    has_build_profile: bool8;
     build_profile_tag: u8;
-    has_target_profile: bool;
+    has_target_profile: bool8;
     target_profile_tag: u8;
 }
 
@@ -156,15 +156,15 @@ public data RestrictedBuildRequest [copy] {
     write_grants: [RestrictedBuildGrant; 4];
     write_grant_count: u64;
     bounds: RestrictedBuildBounds;
-    has_build_profile: bool;
+    has_build_profile: bool8;
     build_profile_tag: u8;
-    has_target_profile: bool;
+    has_target_profile: bool8;
     target_profile_tag: u8;
 }
 
 public data SemanticDependency [copy] {
-    is_carried_type: bool;
-    consumer_is_callable: bool;
+    is_carried_type: bool8;
+    consumer_is_callable: bool8;
     consumer_nominal_id: u64;
     dependency_nominal_id: u64;
     supplier_sources: [u8; 32];
@@ -174,21 +174,21 @@ public data SemanticDependency [copy] {
 
 public data DomainRequirementAtomSlice [copy] {
     declaration_nominal_id: u64;
-    has_issuance: bool;
+    has_issuance: bool8;
     route_start: u64;
     route_count: u64;
 }
 
 public data DomainRequirementAtom [copy] {
     declaration_nominal_id: u64;
-    has_issuance: bool;
+    has_issuance: bool8;
     route_ids: [u64; 4];
     route_count: u64;
 }
 
 public data DomainShape [copy] {
     domain_nominal_id: u64;
-    has_issuance: bool;
+    has_issuance: bool8;
     route_ids: [u64; 4];
     route_count: u64;
     requirements_kind: u8;
@@ -199,7 +199,7 @@ public data DomainShape [copy] {
 public data DomainUse [copy] {
     owner_nominal_id: u64;
     position_tag: u8;
-    at_boundary_or_service: bool;
+    at_boundary_or_service: bool8;
 }
 
 public machine wire_slice_new(
@@ -258,7 +258,7 @@ public machine wire_slice_push_u8(
 public machine wire_slice_push_bool(
     st: @mutable WireSliceState,
     out: @mutable [u8],
-    v: bool
+    v: bool8
 ) {
     match v {
         true -> wire_slice_push_u8(st, out, 1u8),
@@ -393,7 +393,7 @@ public machine wire_push_u8(
 
 public machine wire_push_bool(
     buf: @mutable WireBuf,
-    v: bool
+    v: bool8
 ) {
     mutable st: WireSliceState = snapshot_wire_slice(buf);
     wire_slice_push_bool(@mutable st, @mutable buf.bytes[..], v);
@@ -518,7 +518,7 @@ machine encode_physical_classes_slice_loop(
     out: @mutable [u8],
     classes: @[u8],
     idx: u64,
-    has_prev: bool,
+    has_prev: bool8,
     prev: u8
 )
     requires idx <= classes.length
@@ -861,7 +861,7 @@ machine encode_routes_slice_loop(
 machine encode_domain_issuance_slice(
     st: @mutable WireSliceState,
     out: @mutable [u8],
-    has_issuance: bool,
+    has_issuance: bool8,
     routes: @[u64]
 ) {
     wire_slice_push_bool(st, out, has_issuance);
@@ -931,7 +931,7 @@ public machine encode_domain_issuance_row_slice(
     st: @mutable WireSliceState,
     out: @mutable [u8],
     domain_nominal_id: u64,
-    has_issuance: bool,
+    has_issuance: bool8,
     domain_routes: @[u64],
     requirements_kind: u8,
     atoms: @[DomainRequirementAtomSlice],
@@ -972,7 +972,7 @@ machine flatten_fixed_atoms_loop(
     out_routes: @mutable [u64],
     idx: u64,
     route_cursor: u64
-) -> bool
+) -> bool8
     requires atoms.length <= 8u64 && out_atoms.length == 8u64 && out_routes.length == 32u64
     requires idx <= atoms.length && route_cursor <= idx * 4u64
     terminates by atoms.length - idx {
@@ -1170,7 +1170,7 @@ public machine required_outputs_validate(
     bytes: @[u8],
     ends: @[u64],
     count: u64
-) -> bool
+) -> bool8
     reaches none {
     transition count <= ends.length {
         false -> false,
@@ -1183,7 +1183,7 @@ public machine required_outputs_validate(
         count: u64,
         idx: u64,
         prev_end: u64
-    ) -> bool
+    ) -> bool8
         requires count <= ends.length && idx <= count && prev_end <= byte_len
         reaches none
         terminates by count - idx {

@@ -9,7 +9,7 @@ public const CHARGE_ATTRIBUTION_INCONSISTENT: u8 = 2;
 public const CHARGE_NO_EVALUATION_ENTRY: u8 = 3;
 
 public data SumResult [copy] {
-    ok: bool;
+    ok: bool8;
     total: u64;
 }
 
@@ -48,7 +48,7 @@ machine checked_sum_u64(
 // Both canonical scalars and source invocations use the same schedule,
 // budget and overflow-checked attribution rule.
 public machine validate_work_charge(
-    schedule_matches: bool,
+    schedule_matches: bool8,
     total_units: u64,
     attribution_units: @[u64]
 ) -> u8 {
@@ -65,10 +65,10 @@ public machine validate_work_charge(
 }
 
 public machine validate_scalar_charge(
-    schedule_matches: bool,
+    schedule_matches: bool8,
     total_units: u64,
     attribution_units: @[u64],
-    is_evaluate_entry: bool
+    is_evaluate_entry: bool8
 ) -> u8 {
     let charge: u8 = validate_work_charge(schedule_matches, total_units, attribution_units);
     transition charge == CHARGE_OK && !is_evaluate_entry {

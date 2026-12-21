@@ -164,7 +164,7 @@ public data SealedIntrinsic [copy] {
 }
 
 public data SealedIntrinsicResult [copy] {
-    found: bool;
+    found: bool8;
     intrinsic: SealedIntrinsic;
 }
 
@@ -173,7 +173,7 @@ public data SealedIntrinsicResult [copy] {
 machine bytes_eq(
     a: @[u8],
     b: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     transition a.length != b.length {
         true -> false,
@@ -184,7 +184,7 @@ machine bytes_eq(
         a: @[u8],
         b: @[u8],
         byte_index: u64
-    ) -> bool
+    ) -> bool8
         requires a.length == b.length, byte_index <= a.length
         reaches none
         terminates by a.length - byte_index {
@@ -198,14 +198,14 @@ machine bytes_eq(
 
 public machine native_borrow_is_slice(
     borrow: u8
-) -> bool
+) -> bool8
     reaches none {
     borrow == NATIVE_BORROW_SHARED_SLICE_AT || borrow == NATIVE_BORROW_MUTABLE_SLICE_AT
 }
 
 public machine native_borrow_is_shared(
     borrow: u8
-) -> bool
+) -> bool8
     reaches none {
     borrow == NATIVE_BORROW_SHARED_AT || borrow == NATIVE_BORROW_SHARED_SLICE_AT
 }
@@ -222,14 +222,14 @@ public machine sealed_intrinsic_new(
 public machine sealed_intrinsic_eq(
     a: SealedIntrinsic,
     b: SealedIntrinsic
-) -> bool
+) -> bool8
     reaches none {
     a.tag == b.tag && a.sub == b.sub && a.aux == b.aux
 }
 
 public machine sealed_intrinsic_specializes_bodyless_header(
     si: SealedIntrinsic
-) -> bool
+) -> bool8
     reaches none {
     si.tag == SI_OWNED_ACTIVATION || si.tag == SI_EMPTY_RUN_RELEASE || si.tag == SI_STATIC_INTERRUPT || (si.tag == SI_COMPILER_PRIMITIVE && (si.sub == CP_RUN_PARTITION
         || si.sub == CP_RUN_SLICE || si.sub == CP_BYTE_RUN || si.sub == CP_ZEROED_RUN || si.sub == CP_COLLECTION))
@@ -237,14 +237,14 @@ public machine sealed_intrinsic_specializes_bodyless_header(
 
 public machine alpha_is_target(
     target: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     bytes_eq(target, "alpha_bootstrap")
 }
 
 public machine wasm_is_target(
     target: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     match target.length {
         11u64 -> bytes_eq(target, "wasm32_wasi") || bytes_eq(target, "wasm64_wasi"),
@@ -259,7 +259,7 @@ public machine wasm_is_target(
 public machine sealed_declaration_member_of(
     owner: @[u8],
     declaration: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     match declaration.length >= 3u64 && declaration.length - 3u64 >= owner.length {
         true ->
@@ -273,7 +273,7 @@ public machine sealed_declaration_member_of(
     machine no_double_colon(
         s: @[u8],
         byte_index: u64
-    ) -> bool
+    ) -> bool8
         requires byte_index <= s.length
         reaches none
         terminates by s.length - byte_index {

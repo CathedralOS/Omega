@@ -111,7 +111,7 @@ public machine requirement_path<'page>(
     machine arguments(
         text: @[u8],
         at: u64
-    ) -> bool
+    ) -> bool8
         requires at <= text.length
         terminates by text.length - at {
         transition {
@@ -143,7 +143,7 @@ machine owns_call(
     scope: u32,
     source: @[u8],
     author: |syntax|::SyntaxSourceSpan
-) -> bool {
+) -> bool8 {
     let parent: u64 = (scope as u64) -| 1;
     let start: u64 = author.span.start;
     let end: u64 = author.span.end;
@@ -206,9 +206,9 @@ public machine request_operand(
     items: @[|imports|::UseItem],
     members: @[|ids|::Identifier],
     path: @[u8],
-    allow_external: bool,
+    allow_external: bool8,
     output: @mutable |authored|::EntryImports
-) -> bool {
+) -> bool8 {
     |authored|::reset(output);
     let ordinal: u64 = operand_import(source, source_id, generation, items, members, path);
     transition {
@@ -328,7 +328,7 @@ machine valid_imports(
     generation: u32,
     items: @[|imports|::UseItem],
     members: @[|ids|::Identifier]
-) -> bool {
+) -> bool8 {
     generation != 0 && items.length != 0 && items.length <= |authored|::IMPORT_CAPACITY && |imports|::check_parsed_imports(
         source,
         source_id,
@@ -345,9 +345,9 @@ machine request(
     item: |imports|::UseItem,
     members: @[|ids|::Identifier],
     ordinal: u64,
-    allow_external: bool,
+    allow_external: bool8,
     output: @mutable |authored|::EntryImports
-) -> bool {
+) -> bool8 {
     let at: u64 = (item.components.start.arena_index as u64) -| 1;
     let limit: u64 = at + (item.components.count as u64);
     transition {
@@ -402,7 +402,7 @@ machine collect(
     roots: @|executed|::Executed,
     output: @mutable |authored|::EntryImports,
     i: u64
-) -> bool
+) -> bool8
     requires i <= roots.count
     terminates by roots.count - i {
     transition {

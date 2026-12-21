@@ -3,14 +3,14 @@
 public data Entry [copy] {
     start: u64;
     end: u64;
-    directory: bool;
+    directory: bool8;
 }
 
 machine bytes_before(
     left: @[u8],
     right: @[u8],
     offset: u64
-) -> bool
+) -> bool8
     requires offset <= left.length
     terminates by left.length - offset {
     transition offset < left.length && offset < right.length {
@@ -26,7 +26,7 @@ machine bytes_before(
 machine valid(
     entry: Entry,
     paths: @[u8]
-) -> bool {
+) -> bool8 {
     entry.start < entry.end && entry.end <= paths.length
 }
 
@@ -34,7 +34,7 @@ machine before(
     left: Entry,
     right: Entry,
     paths: @[u8]
-) -> bool {
+) -> bool8 {
     transition left.start < left.end && left.end <= paths.length && right.start < right.end && right.end <= paths.length {
         true -> bytes_before(@paths[left.start..left.end], @paths[right.start..right.end], 0u64),
         false -> false
@@ -110,7 +110,7 @@ machine extract(
     entries: @mutable [Entry],
     paths: @[u8],
     count: u64
-) -> bool
+) -> bool8
     requires count <= entries.length
     terminates by count {
     transition count > 0u64 {
@@ -137,7 +137,7 @@ machine all_valid(
     entries: @[Entry],
     paths: @[u8],
     index: u64
-) -> bool
+) -> bool8
     requires index <= entries.length
     terminates by entries.length - index {
     transition index < entries.length {
@@ -153,7 +153,7 @@ machine all_valid(
 public machine sort(
     entries: @mutable [Entry],
     paths: @[u8]
-) -> bool {
+) -> bool8 {
     transition all_valid(entries, paths, 0u64) {
         false -> false,
         true -> {

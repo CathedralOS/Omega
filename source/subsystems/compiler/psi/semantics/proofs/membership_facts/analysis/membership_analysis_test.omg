@@ -6,7 +6,7 @@ public trait MembershipAnalysisTests {
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition cond {
@@ -30,7 +30,7 @@ public machine test_joins_case_roots_and_capture_return()
     // Block 1 has 1 arrival -> NOT join.
     // Block 2 has 2 arrivals -> join!
     let targets: [u64; 4] = [1u64, 2u64, 2u64, 0u64];
-    mutable is_join: [bool; 4] = [false, false, false, false];
+    mutable is_join: [bool8; 4] = [false, false, false, false];
     let jcount: u64 = |ma|::identify_join_blocks(0u64, @targets[..], @mutable is_join[..]);
     require_true(jcount == 2u64 && is_join[0u64] && !is_join[1u64] && is_join[2u64] && !is_join[3u64]);
 
@@ -436,7 +436,7 @@ public machine test_membership_analysis_unbounded_slices()
     crashes? Trap {
     // 1. identify_join_blocks_into over 32 blocks (> 16 legacy cap):
     let join_targets: [u64; 5] = [1u64, 25u64, 25u64, 0u64, 31u64];
-    mutable is_join_32: [bool; 32] = zero_value::<[bool; 32]>();
+    mutable is_join_32: [bool8; 32] = zero_value::<[bool8; 32]>();
     mutable counts_32: [u64; 32] = zero_value::<[u64; 32]>();
     let jc_ok: |ma|::JoinCountResult = |ma|::identify_join_blocks_into(0u64, @join_targets[..], @mutable is_join_32[..], @mutable counts_32[..]);
     require_true(jc_ok.ok && jc_ok.count == 2u64 && is_join_32[0u64] && is_join_32[25u64] && !is_join_32[1u64] && !is_join_32[31u64]);
@@ -451,14 +451,14 @@ public machine test_membership_analysis_unbounded_slices()
     init_40_flow(@mutable nodes[..], @mutable edges[..], 0u64);
 
     mutable before: [u64; 40] = zero_value::<[u64; 40]>();
-    mutable visited: [bool; 40] = zero_value::<[bool; 40]>();
-    mutable in_wl: [bool; 40] = zero_value::<[bool; 40]>();
-    mutable is_join: [bool; 40] = zero_value::<[bool; 40]>();
+    mutable visited: [bool8; 40] = zero_value::<[bool8; 40]>();
+    mutable in_wl: [bool8; 40] = zero_value::<[bool8; 40]>();
+    mutable is_join: [bool8; 40] = zero_value::<[bool8; 40]>();
     mutable arrivals: [u64; 40] = zero_value::<[u64; 40]>();
-    mutable c_failed: [bool; 40] = zero_value::<[bool; 40]>();
+    mutable c_failed: [bool8; 40] = zero_value::<[bool8; 40]>();
     mutable c_fail: [u64; 40] = zero_value::<[u64; 40]>();
-    mutable r_vis: [bool; 40] = zero_value::<[bool; 40]>();
-    mutable r_ok: [bool; 40] = zero_value::<[bool; 40]>();
+    mutable r_vis: [bool8; 40] = zero_value::<[bool8; 40]>();
+    mutable r_ok: [bool8; 40] = zero_value::<[bool8; 40]>();
 
     // Legacy 16-node wrapper rejects 40-node CFG.
     let legacy_df: |ma|::DataflowResult = |ma|::run_membership_dataflow(@nodes[..], @edges[..], 0u64, 1u64, 1u64, false, @mutable before[..]);
@@ -506,7 +506,7 @@ public machine test_membership_analysis_unbounded_slices()
     require_true(df_unmet.status == |ma|::STATUS_UNMET_RESULT);
 
     // Undersized visited slice (16 < 40) fails closed.
-    mutable tiny_vis: [bool; 16] = zero_value::<[bool; 16]>();
+    mutable tiny_vis: [bool8; 16] = zero_value::<[bool8; 16]>();
     let df_oom: |ma|::DataflowResult = |ma|::run_membership_dataflow_into(
         @nodes[..],
         @edges[..],

@@ -15,24 +15,24 @@ public data TextSpan [copy] {
 
 public data CapturedUnitCandidate [copy] {
     name: TextSpan;
-    declares_operator_family: bool;
+    declares_operator_family: bool8;
     syntax_handle: u64;
 }
 
 public data LogicalUnitRecord [copy] {
     name: TextSpan;
-    declares_operator_family: bool;
-    has_syntax: bool;
+    declares_operator_family: bool8;
+    has_syntax: bool8;
     syntax_handle: u64;
 }
 
 public data LookupIndexResult [copy] {
-    found: bool;
+    found: bool8;
     index: u64;
 }
 
 public data TakeSyntaxResult [copy] {
-    found: bool;
+    found: bool8;
     syntax_handle: u64;
 }
 
@@ -49,7 +49,7 @@ public data BuildInventoryResult [copy] {
 machine span_in_bounds(
     pool: @[u8],
     span: TextSpan
-) -> bool {
+) -> bool8 {
     span.offset <= pool.length && span.len <= pool.length - span.offset
 }
 
@@ -69,6 +69,7 @@ public machine cmp_text_spans(
             }
         }
     }
+
     machine walk(
         pool: @[u8],
         a_off: u64,
@@ -82,8 +83,7 @@ public machine cmp_text_spans(
         requires a_len <= pool.length - a_off
         requires b_len <= pool.length - b_off
         requires idx <= a_len && idx <= b_len
-        terminates by a_len - idx
-    {
+        terminates by a_len - idx {
         transition idx == a_len || idx == b_len {
             true -> {
                 transition a_len < b_len {
@@ -117,7 +117,7 @@ public machine spans_equal(
     pool: @[u8],
     a: TextSpan,
     b: TextSpan
-) -> bool {
+) -> bool8 {
     transition a.len != b.len {
         true -> false,
         _ -> {
@@ -131,7 +131,7 @@ public machine spans_equal(
 public machine has_omg_extension(
     pool: @[u8],
     span: TextSpan
-) -> bool {
+) -> bool8 {
     transition span.offset <= pool.length {
         false -> false,
         true -> {
@@ -168,7 +168,7 @@ public machine span_has_dir_prefix(
     pool: @[u8],
     candidate: TextSpan,
     prefix: TextSpan
-) -> bool {
+) -> bool8 {
     transition candidate.offset <= pool.length && prefix.offset <= pool.length {
         false -> false,
         true -> {
@@ -220,11 +220,10 @@ machine is_excluded_by_any(
     excluded: @[TextSpan],
     excluded_len: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires excluded_len <= excluded.length
     requires idx <= excluded_len
-    terminates by excluded_len - idx
-{
+    terminates by excluded_len - idx {
     transition idx == excluded_len {
         true -> false,
         _ -> {
@@ -246,8 +245,7 @@ machine shift_span_right(
     requires len < out.length
     requires pos <= cur
     requires cur <= len
-    terminates by cur - pos
-{
+    terminates by cur - pos {
     transition cur == pos {
         true -> {
             out[pos] = val;
@@ -266,9 +264,9 @@ machine search_sorted_span(
     target: TextSpan
 ) -> LookupIndexResult
     requires len <= rows.length
-    ensures result.index <= len
-{
+    ensures result.index <= len {
     bsearch(pool, rows, len, target, 0u64, len)
+
     machine bsearch(
         pool: @[u8],
         rows: @[TextSpan],
@@ -281,8 +279,7 @@ machine search_sorted_span(
         requires lo <= len
         requires span <= len - lo
         ensures result.index <= len
-        terminates by span
-    {
+        terminates by span {
         transition span == 0u64 {
             true -> LookupIndexResult { found: false, index: lo },
             _ -> {
@@ -325,8 +322,7 @@ machine insert_unique_sorted_spans(
     requires src_len <= src.length
     requires idx <= src_len
     requires cur_len <= out.length
-    terminates by src_len - idx
-{
+    terminates by src_len - idx {
     transition idx == src_len {
         true -> MergeSpansResult { status: INV_OK, len: cur_len },
         _ -> {
@@ -364,8 +360,7 @@ public machine merge_combined_excluded(
     out: @mutable [TextSpan]
 ) -> MergeSpansResult
     requires excluded_len <= excluded.length
-    requires build_len <= build_files.length
-{
+    requires build_len <= build_files.length {
     let r1: MergeSpansResult = insert_unique_sorted_spans(pool, excluded, excluded_len, out, 0u64, 0u64);
     transition r1.status != INV_OK || r1.len > out.length {
         true -> r1,
@@ -383,26 +378,25 @@ public machine inventory_needs_refresh(
     retained_len: u64,
     current_excluded: @[TextSpan],
     current_len: u64
-) -> bool
+) -> bool8
     requires retained_len <= retained_excluded.length
-    requires current_len <= current_excluded.length
-{
+    requires current_len <= current_excluded.length {
     transition retained_fs_id != current_fs_id || retained_len != current_len {
         true -> true,
         _ -> walk(pool, retained_excluded, current_excluded, retained_len, 0u64)
     }
+
     machine walk(
         pool: @[u8],
         a: @[TextSpan],
         b: @[TextSpan],
         len: u64,
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires len <= a.length
         requires len <= b.length
         requires idx <= len
-        terminates by len - idx
-    {
+        terminates by len - idx {
         transition idx == len {
             true -> false,
             _ -> {
@@ -425,8 +419,7 @@ machine shift_u32_right(
     requires len < by_name.length
     requires pos <= cur
     requires cur <= len
-    terminates by cur - pos
-{
+    terminates by cur - pos {
     transition cur == pos {
         true -> {
             by_name[pos] = val;
@@ -448,9 +441,9 @@ machine find_by_name_insert_pos(
 ) -> u64
     requires unit_count <= units.length
     requires sorted_len <= by_name.length
-    ensures result <= sorted_len
-{
+    ensures result <= sorted_len {
     bsearch(pool, units, unit_count, by_name, sorted_len, target, 0u64, sorted_len)
+
     machine bsearch(
         pool: @[u8],
         units: @[LogicalUnitRecord],
@@ -466,8 +459,7 @@ machine find_by_name_insert_pos(
         requires lo <= sorted_len
         requires span <= sorted_len - lo
         ensures result <= sorted_len
-        terminates by span
-    {
+        terminates by span {
         transition span == 0u64 {
             true -> lo,
             _ -> {
@@ -514,9 +506,9 @@ public machine build_logical_inventory(
 ) -> BuildInventoryResult
     requires cand_len <= candidates.length
     requires excluded_len <= excluded.length
-    requires units_out.length == by_name_out.length
-{
+    requires units_out.length == by_name_out.length {
     walk(pool, candidates, cand_len, excluded, excluded_len, units_out, by_name_out, 0u64, 0u64)
+
     machine walk(
         pool: @[u8],
         candidates: @[CapturedUnitCandidate],
@@ -533,13 +525,12 @@ public machine build_logical_inventory(
         requires units_out.length == by_name_out.length
         requires idx <= cand_len
         requires count <= units_out.length
-        terminates by cand_len - idx
-    {
+        terminates by cand_len - idx {
         transition idx == cand_len {
             true -> BuildInventoryResult { status: INV_OK, unit_count: count },
             _ -> {
                 let c: CapturedUnitCandidate = candidates[idx];
-                let keep: bool = has_omg_extension(pool, c.name) && !is_excluded_by_any(pool, c.name, excluded, excluded_len, 0u64);
+                let keep: bool8 = has_omg_extension(pool, c.name) && !is_excluded_by_any(pool, c.name, excluded, excluded_len, 0u64);
                 transition !keep {
                     true -> walk(pool, candidates, cand_len, excluded, excluded_len, units_out, by_name_out, idx + 1u64, count),
                     _ -> {
@@ -574,8 +565,7 @@ public machine lookup_unit_index(
     target: TextSpan
 ) -> LookupIndexResult
     requires unit_count <= units.length
-    requires unit_count <= by_name.length
-{
+    requires unit_count <= by_name.length {
     transition unit_count == 0u64 || !span_in_bounds(pool, target) {
         true -> LookupIndexResult { found: false, index: 0u64 },
         _ -> {
@@ -620,6 +610,7 @@ public machine lookup_unit_index(
             }
         }
     }
+
     machine bsearch(
         pool: @[u8],
         units: @[LogicalUnitRecord],
@@ -633,8 +624,7 @@ public machine lookup_unit_index(
         requires unit_count <= by_name.length
         requires lo <= unit_count
         requires span <= unit_count - lo
-        terminates by span
-    {
+        terminates by span {
         transition span == 0u64 {
             true -> LookupIndexResult { found: false, index: 0u64 },
             _ -> {
@@ -687,8 +677,7 @@ public machine take_retained_syntax(
     target: TextSpan
 ) -> TakeSyntaxResult
     requires unit_count <= units.length
-    requires unit_count <= by_name.length
-{
+    requires unit_count <= by_name.length {
     let hit: LookupIndexResult = lookup_unit_index(pool, @units[..], unit_count, by_name, target);
     transition !hit.found || hit.index >= unit_count {
         true -> TakeSyntaxResult { found: false, syntax_handle: 0u64 },
@@ -716,13 +705,12 @@ public machine select_operator_family_sources(
     unit_count: u64,
     by_name: @[u32],
     selected: TextSpan,
-    selected_is_build_file: bool,
+    selected_is_build_file: bool8,
     out: @mutable [TextSpan]
 ) -> MergeSpansResult
     requires unit_count <= units.length
-    requires unit_count <= by_name.length
-{
-    let admitted: bool = match selected_is_build_file {
+    requires unit_count <= by_name.length {
+    let admitted: bool8 = match selected_is_build_file {
         true -> true,
         _ -> lookup_unit_index(pool, units, unit_count, by_name, selected).found
     };
@@ -730,6 +718,7 @@ public machine select_operator_family_sources(
         true -> MergeSpansResult { status: INV_OK, len: 0u64 },
         _ -> collect(units, unit_count, out, 0u64, 0u64)
     }
+
     machine collect(
         units: @[LogicalUnitRecord],
         unit_count: u64,
@@ -740,8 +729,7 @@ public machine select_operator_family_sources(
         requires unit_count <= units.length
         requires idx <= unit_count
         requires written <= out.length
-        terminates by unit_count - idx
-    {
+        terminates by unit_count - idx {
         transition idx == unit_count {
             true -> MergeSpansResult { status: INV_OK, len: written },
             _ -> {
@@ -769,7 +757,7 @@ public data CapturedMountEntry [copy] {
 }
 
 public data ExclusiveMountResult [copy] {
-    found: bool;
+    found: bool8;
     mount_index: u64;
     mount_root: TextSpan;
     tree_id: u64;
@@ -805,8 +793,7 @@ public machine find_exclusive_captured_mount_excluding(
     excluded_paths: @[TextSpan],
     excluded_count: u64
 ) -> ExclusiveMountResult
-    requires capture_count <= captures.length && excluded_count <= excluded_paths.length
-{
+    requires capture_count <= captures.length && excluded_count <= excluded_paths.length {
     let empty: ExclusiveMountResult = ExclusiveMountResult {
         found: false,
         mount_index: 0u64,
@@ -837,14 +824,13 @@ public machine find_exclusive_captured_mount_excluding(
         best: ExclusiveMountResult
     ) -> ExclusiveMountResult
         requires count <= caps.length && idx <= count
-        terminates by count - idx
-    {
+        terminates by count - idx {
         transition idx == count {
             true -> best,
             false -> {
                 let cap: CapturedMountEntry = caps[idx];
-                let covers: bool = span_in_bounds(pool, cap.mount_root) && span_has_dir_prefix(pool, dir, cap.mount_root);
-                let better: bool = covers && (!best.found || cap.mount_root.len > best.mount_root.len);
+                let covers: bool8 = span_in_bounds(pool, cap.mount_root) && span_has_dir_prefix(pool, dir, cap.mount_root);
+                let better: bool8 = covers && (!best.found || cap.mount_root.len > best.mount_root.len);
                 let next_best: ExclusiveMountResult = match better {
                     true -> ExclusiveMountResult {
                             found: true,
@@ -865,10 +851,9 @@ public machine find_exclusive_captured_mount_excluding(
         excluded: @[TextSpan],
         excl_count: u64,
         excl_idx: u64
-    ) -> bool
+    ) -> bool8
         requires excl_count <= excluded.length && excl_idx <= excl_count
-        terminates by excl_count - excl_idx
-    {
+        terminates by excl_count - excl_idx {
         transition excl_idx == excl_count {
             true -> false,
             false -> {
@@ -890,17 +875,16 @@ public machine find_exclusive_captured_mount_excluding(
         excluded: @[TextSpan],
         excl_count: u64,
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires count <= caps.length && excl_count <= excluded.length && idx <= count
-        terminates by count - idx
-    {
+        terminates by count - idx {
         transition idx == count {
             true -> false,
             false -> {
                 let cap: CapturedMountEntry = caps[idx];
-                let is_distinct: bool = !spans_equal(pool, cap.mount_root, owner_mount);
-                let nested: bool = is_distinct && span_in_bounds(pool, cap.mount_root) && span_has_dir_prefix(pool, cap.mount_root, dir);
-                let active_nested: bool = nested && !is_excluded_mount(pool, cap.mount_root, excluded, excl_count, 0u64);
+                let is_distinct: bool8 = !spans_equal(pool, cap.mount_root, owner_mount);
+                let nested: bool8 = is_distinct && span_in_bounds(pool, cap.mount_root) && span_has_dir_prefix(pool, cap.mount_root, dir);
+                let active_nested: bool8 = nested && !is_excluded_mount(pool, cap.mount_root, excluded, excl_count, 0u64);
                 match active_nested {
                     true -> true,
                     false -> has_nested_override(pool, caps, count, dir, owner_mount, excluded, excl_count, idx + 1u64)
@@ -917,8 +901,7 @@ public machine find_exclusive_captured_mount(
     capture_count: u64,
     directory: TextSpan
 ) -> ExclusiveMountResult
-    requires capture_count <= captures.length
-{
+    requires capture_count <= captures.length {
     let no_excluded: [TextSpan; 0] = [];
     find_exclusive_captured_mount_excluding(pool, captures, capture_count, directory, @no_excluded[..], 0u64)
 }
@@ -930,9 +913,8 @@ machine span_slices_equal(
     stored_len: u64,
     query: @[TextSpan],
     query_len: u64
-) -> bool
-    requires query_len <= query.length
-{
+) -> bool8
+    requires query_len <= query.length {
     transition stored_len != query_len || stored_start > stored.length || stored_len > stored.length - stored_start {
         true -> false,
         false -> walk_eq(pool, stored, stored_start, query, query_len, 0u64)
@@ -945,10 +927,9 @@ machine span_slices_equal(
         b: @[TextSpan],
         len: u64,
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires a_start <= a.length && len <= a.length - a_start && len <= b.length && idx <= len
-        terminates by len - idx
-    {
+        terminates by len - idx {
         transition idx == len {
             true -> true,
             false ->
@@ -973,8 +954,7 @@ public machine lookup_shared_logical_inventory(
     excluded: @[TextSpan],
     excluded_len: u64
 ) -> LookupIndexResult
-    requires entry_count <= entries.length && excluded_len <= excluded.length
-{
+    requires entry_count <= entries.length && excluded_len <= excluded.length {
     scan(pool, entries, entry_count, stored_excluded, root, mount_root, tree_id, excluded, excluded_len, 0u64)
 
     machine scan(
@@ -990,13 +970,12 @@ public machine lookup_shared_logical_inventory(
         idx: u64
     ) -> LookupIndexResult
         requires count <= entries.length && excluded_len <= excluded.length && idx <= count
-        terminates by count - idx
-    {
+        terminates by count - idx {
         transition idx == count {
             true -> LookupIndexResult { found: false, index: 0u64 },
             false -> {
                 let e: SharedLogicalInventoryEntry = entries[idx];
-                let hit: bool = e.tree_id == tree_id && spans_equal(pool, e.root, root) && spans_equal(pool, e.mount_root, mount_root) && span_slices_equal(
+                let hit: bool8 = e.tree_id == tree_id && spans_equal(pool, e.root, root) && spans_equal(pool, e.mount_root, mount_root) && span_slices_equal(
                     pool,
                     stored_excluded,
                     e.excluded_start,
@@ -1026,8 +1005,7 @@ public machine insert_shared_logical_inventory(
     excluded_len: u64
 ) -> SharedInventoryInsertResult
     requires entry_count <= entries.length && excluded_len <= excluded.length
-    ensures result.entry_count <= entries.length
-{
+    ensures result.entry_count <= entries.length {
     let existing: LookupIndexResult = lookup_shared_logical_inventory(
         pool,
         @entries[..],
@@ -1069,9 +1047,9 @@ public machine insert_shared_logical_inventory(
 // (user or toolchain) whose bytes match and has a cached summary or valid parse
 // may be deferred until materialization.
 public machine can_defer_retained_parse(
-    has_retained_unit: bool,
-    source_bytes_match: bool,
-    has_summary_or_valid_parse: bool
-) -> bool {
+    has_retained_unit: bool8,
+    source_bytes_match: bool8,
+    has_summary_or_valid_parse: bool8
+) -> bool8 {
     has_retained_unit && source_bytes_match && has_summary_or_valid_parse
 }

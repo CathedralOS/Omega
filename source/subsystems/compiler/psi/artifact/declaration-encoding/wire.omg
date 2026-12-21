@@ -34,7 +34,7 @@ public data ReadU8Result {
 
 public data ReadBoolResult {
     status: u8;
-    value: bool;
+    value: bool8;
 }
 
 public data ReadU16Result {
@@ -54,7 +54,7 @@ public data ReadU64Result {
 
 public data ReadOptIdResult {
     status: u8;
-    present: bool;
+    present: bool8;
     value: u64;
 }
 
@@ -81,7 +81,7 @@ public machine writer_checking_identity(
 
 public machine writer_is_checking_identity(
     w: @WireWriter
-) -> bool {
+) -> bool8 {
     w.role == ROLE_CHECKING_IDENTITY
 }
 
@@ -103,7 +103,7 @@ public machine write_u8(
 public machine write_bool(
     w: @mutable WireWriter,
     buf: @mutable [u8],
-    value: bool
+    value: bool8
 ) -> u8 {
     let b: u8 = match value {
         true -> 1u8,
@@ -192,7 +192,7 @@ public machine write_id(
 public machine write_optional_id(
     w: @mutable WireWriter,
     buf: @mutable [u8],
-    present: bool,
+    present: bool8,
     id: u64
 ) -> u8 {
     match present {
@@ -518,13 +518,13 @@ public machine read_bounded_count(
 
 public machine is_valid_utf8_slice(
     bytes: @[u8]
-) -> bool {
+) -> bool8 {
     scan(bytes, 0u64)
 
     machine scan(
         bytes: @[u8],
         byte_index: u64
-    ) -> bool
+    ) -> bool8
         requires byte_index <= bytes.length
         terminates by bytes.length - byte_index {
         transition byte_index < bytes.length {
@@ -556,7 +556,7 @@ public machine is_valid_utf8_slice(
                                                     true -> {
                                                         let b1: u8 = bytes[second_index];
                                                         let b2: u8 = bytes[third_index];
-                                                        let ok3: bool = (b1 & 192u8) == 128u8 && (b2 & 192u8) == 128u8 && !(b0 == 224u8 && b1 < 160u8)
+                                                        let ok3: bool8 = (b1 & 192u8) == 128u8 && (b2 & 192u8) == 128u8 && !(b0 == 224u8 && b1 < 160u8)
                                                             && !(b0 == 237u8 && b1 >= 160u8);
                                                         match ok3 {
                                                             true -> scan(bytes, third_index + 1u64),
@@ -584,7 +584,7 @@ public machine is_valid_utf8_slice(
                                                                         let b1: u8 = bytes[second_index];
                                                                         let b2: u8 = bytes[third_index];
                                                                         let b3: u8 = bytes[fourth_index];
-                                                                        let ok4: bool = (b1 & 192u8) == 128u8 && (b2 & 192u8) == 128u8 && (b3 & 192u8) == 128u8
+                                                                        let ok4: bool8 = (b1 & 192u8) == 128u8 && (b2 & 192u8) == 128u8 && (b3 & 192u8) == 128u8
                                                                             && !(b0 == 240u8 && b1 < 144u8) && !(b0 == 244u8 && b1 >= 144u8);
                                                                         match ok4 {
                                                                             true -> scan(bytes, fourth_index + 1u64),
@@ -722,7 +722,7 @@ public machine read_ids(
 
 public machine strictly_increasing_u64(
     values: @[u64]
-) -> bool {
+) -> bool8 {
     match values.length <= 1u64 {
         true -> true,
         _ -> scan(values, values.length - 1u64, 0u64)
@@ -732,7 +732,7 @@ public machine strictly_increasing_u64(
         values: @[u64],
         limit: u64,
         value_index: u64
-    ) -> bool
+    ) -> bool8
         requires limit < values.length
         requires value_index <= limit
         terminates by limit - value_index {

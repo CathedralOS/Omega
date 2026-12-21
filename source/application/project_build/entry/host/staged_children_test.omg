@@ -39,7 +39,7 @@ public machine with_buffers<const Test: TestFunction>()
 }
 
 machine require_ok(
-    ok: bool
+    ok: bool8
 )
     crashes? Trap {
     transition ok {
@@ -640,7 +640,7 @@ public machine test_repeated_local_declarations_require_the_same_captured_pages(
     satisfies StagedChildrenTests::run
     crashes? Trap {
     mutable files: [|custody|::SourceFile; 1];
-    mutable flags: [bool; 1];
+    mutable flags: [bool8; 1];
     files[0].path = |custody|::TextSpan { start: 1, len: 2 };
     files[0].source = |custody|::TextSpan { start: 3, len: 1 };
     let key: |checked|::Key = |checked|::identify("/lib", "abcd", 1, @files[..], @flags[..], 1);

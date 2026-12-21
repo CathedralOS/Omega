@@ -91,7 +91,7 @@ machine contract(
                 false -> clauses.items[first - 1]
             };
             let fact: u64 = clause.facts.start.arena_index as u64;
-            let output: bool = clause.kind in |machines|::ClauseKind::Ensures;
+            let output: bool8 = clause.kind in |machines|::ClauseKind::Ensures;
             let carrier: u32 = match output {
                 true -> |types|::type_data_c(@typed.pool, signature),
                 false -> typed.pool.args[argument]
@@ -125,7 +125,7 @@ machine matches(
     source: @|spelling_pool|::StringPool,
     name: |names|::Identifier,
     expected: @[u8]
-) -> bool {
+) -> bool8 {
     let start: u64 = name.source_span.span.start;
     let end: u64 = name.source_span.span.end;
     name.kind == |names|::IDENT_KIND_SOURCE_BACKED && start < end && end <= source.length && |spelling|::policy_bytes_eq(
@@ -139,7 +139,7 @@ public machine bound(
     tables: @|trees|::SyntaxTreeTables,
     formal: |names|::Identifier,
     index: u64,
-    output: bool,
+    output: bool8,
     width: u64
 ) -> |ir|::CallableBound
     requires index > 0 && index <= tables.expressions.nodes.length {
@@ -149,7 +149,7 @@ public machine bound(
         |expressions|::ExpressionNode::Binary { expression } -> {
             let subject: u64 = |expressions|::expression_slot(@tables.expressions, expression.left, generation);
             let endpoint: u64 = |expressions|::expression_slot(@tables.expressions, expression.right, generation);
-            let strict: bool = expression.operator in |expressions|::BinaryOperator::Less;
+            let strict: bool8 = expression.operator in |expressions|::BinaryOperator::Less;
             let start: u64 = formal.source_span.span.start;
             let end: u64 = formal.source_span.span.end;
             transition {
@@ -168,7 +168,7 @@ public machine bound(
                                 true -> "result",
                                 false -> |spelling_pool|::spelling(source, start, end)
                             };
-                            let valid: bool = members.count == 1 && !|expressions|::has_application(application) && application.member.arena_index == 0
+                            let valid: bool8 = members.count == 1 && !|expressions|::has_application(application) && application.member.arena_index == 0
                                 && name.source_gen == generation && matches(source, name, expected);
                             transition endpoint_node {
                                 |expressions|::ExpressionNode::Integer { value,.. } -> {

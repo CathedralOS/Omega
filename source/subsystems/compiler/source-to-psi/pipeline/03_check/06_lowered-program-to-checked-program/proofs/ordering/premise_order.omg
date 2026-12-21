@@ -43,7 +43,7 @@ public const SEARCH_NEEDS_OFFSETS: u64 = 3u64;
 public const SEARCH_OVERFLOW: u64 = 4u64;
 
 public data OptI64 [copy] {
-    present: bool;
+    present: bool8;
     value: i64;
 }
 
@@ -63,14 +63,14 @@ public data DirEdge [copy] {
     neighbor: u64;
     weight: i64;
     fact_index: u64;
-    reverse: bool;
-    ordinary: bool;
+    reverse: bool8;
+    ordinary: bool8;
 }
 
 public data Step [copy] {
     premise_kind: u64;
     fact_or_subject: u64;
-    reverse: bool;
+    reverse: bool8;
     from: u64;
     parent: u64;
 }
@@ -85,7 +85,7 @@ public data SearchResult [copy] {
     kind: u64;
     step_count: u64;
     distance: i64;
-    zero_present: bool;
+    zero_present: bool8;
     zero_distance: i64;
     zero_step_count: u64;
 }
@@ -106,7 +106,7 @@ data RelaxState [copy] {
     reached: u64;
     step_count: u64;
     next_len: u64;
-    zero_present: bool;
+    zero_present: bool8;
     zero_distance: i64;
     zero_index: u64;
 }
@@ -249,7 +249,7 @@ public machine edge_required(
 
 public machine edge_is_ordinary(
     edge: OrderEdge
-) -> bool {
+) -> bool8 {
     match edge.left.offset == 0i64 {
         true -> edge.right.offset == 0i64,
         false -> false
@@ -296,7 +296,7 @@ machine zero_u64_slice(
 }
 
 machine zero_bool_slice(
-    buf: @mutable [bool],
+    buf: @mutable [bool8],
     pos: u64,
     len: u64
 )
@@ -490,7 +490,7 @@ machine scatter_csr_edges(
                 true -> {
                     let l: u64 = e.left.subject;
                     let r: u64 = e.right.subject;
-                    let ord: bool = edge_is_ordinary(e);
+                    let ord: bool8 = edge_is_ordinary(e);
                     match l < node_count {
                         true ->
                             match r < node_count {
@@ -806,7 +806,7 @@ machine extract_cycle(
     step_count: u64,
     index: u64,
     end_subject: u64,
-    is_backward: bool,
+    is_backward: bool8,
     out_steps: @mutable [Step],
     first_pos: @mutable [u64],
     node_count: u64
@@ -911,13 +911,13 @@ machine relax_forward_edges(
     at: u64,
     at_dist: i64,
     at_parent: u64,
-    has_target: bool,
+    has_target: bool8,
     target_subject: u64,
     target_min: i64,
-    ordinary_only: bool,
+    ordinary_only: bool8,
     depth: u64,
     node_count: u64,
-    has_best: @mutable [bool],
+    has_best: @mutable [bool8],
     best_dist: @mutable [i64],
     steps: @mutable [Step],
     next_frontier: @mutable [FrontierEntry],
@@ -936,7 +936,7 @@ machine relax_forward_edges(
         false -> st,
         true -> {
             let e: DirEdge = out_edges[edge_pos];
-            let needs_off: bool = match ordinary_only {
+            let needs_off: bool8 = match ordinary_only {
                 true -> !e.ordinary,
                 false -> false
             };
@@ -1003,8 +1003,8 @@ machine relax_forward_edges(
                                         st
                                     ),
                                 true -> {
-                                    let prior_exists: bool = has_best[nb];
-                                    let improved: bool = match prior_exists {
+                                    let prior_exists: bool8 = has_best[nb];
+                                    let improved: bool8 = match prior_exists {
                                         false -> true,
                                         true -> dist > best_dist[nb]
                                     };
@@ -1065,7 +1065,7 @@ machine relax_forward_edges(
                                                         parent: at_parent
                                                     };
                                                     let next_step_count: u64 = idx + 1u64;
-                                                    let hit: bool = match has_target {
+                                                    let hit: bool8 = match has_target {
                                                         true ->
                                                             match nb == target_subject {
                                                                 true -> dist >= target_min,
@@ -1122,7 +1122,7 @@ machine relax_forward_edges(
                                                                         }
                                                                     ),
                                                                 false -> {
-                                                                    let is_cycle: bool = match ordinary_only {
+                                                                    let is_cycle: bool8 = match ordinary_only {
                                                                         true -> false,
                                                                         false -> depth >= new_reached
                                                                     };
@@ -1207,13 +1207,13 @@ machine expand_forward_frontier(
     frontier: @[FrontierEntry],
     frontier_pos: u64,
     frontier_len: u64,
-    has_target: bool,
+    has_target: bool8,
     target_subject: u64,
     target_min: i64,
-    ordinary_only: bool,
-    with_carriers: bool,
+    ordinary_only: bool8,
+    with_carriers: bool8,
     depth: u64,
-    has_best: @mutable [bool],
+    has_best: @mutable [bool8],
     best_dist: @mutable [i64],
     steps: @mutable [Step],
     next_frontier: @mutable [FrontierEntry],
@@ -1325,8 +1325,8 @@ machine expand_forward_frontier(
                                                     let csum: OptI64 = checked_add_i64(entry.distance, cw.value);
                                                     match csum.present {
                                                         true -> {
-                                                            let z_prior: bool = has_best[SUBJECT_ZERO];
-                                                            let z_imp: bool = match z_prior {
+                                                            let z_prior: bool8 = has_best[SUBJECT_ZERO];
+                                                            let z_imp: bool8 = match z_prior {
                                                                 false -> true,
                                                                 true -> csum.value > best_dist[SUBJECT_ZERO]
                                                             };
@@ -1352,7 +1352,7 @@ machine expand_forward_frontier(
                                                                                 from: at,
                                                                                 parent: entry.parent
                                                                             };
-                                                                            let zhit: bool = match has_target {
+                                                                            let zhit: bool8 = match has_target {
                                                                                 true ->
                                                                                     match target_subject == SUBJECT_ZERO {
                                                                                         true -> csum.value >= target_min,
@@ -1436,17 +1436,17 @@ machine forward_rounds(
     out_edges: @[DirEdge],
     carriers: @[u64],
     node_count: u64,
-    has_target: bool,
+    has_target: bool8,
     target_subject: u64,
     target_min: i64,
-    ordinary_only: bool,
-    with_carriers: bool,
+    ordinary_only: bool8,
+    with_carriers: bool8,
     depth: u64,
     frontier_len: u64,
     frontier: @mutable [FrontierEntry],
     next_frontier: @mutable [FrontierEntry],
     next_slot: @mutable [u64],
-    has_best: @mutable [bool],
+    has_best: @mutable [bool8],
     best_dist: @mutable [i64],
     steps: @mutable [Step],
     st: RelaxState,
@@ -1554,15 +1554,15 @@ public machine forward_search(
     carriers: @[u64],
     node_count: u64,
     start: u64,
-    has_target: bool,
+    has_target: bool8,
     target_subject: u64,
     target_min: i64,
-    ordinary_only: bool,
-    with_carriers: bool,
+    ordinary_only: bool8,
+    with_carriers: bool8,
     frontier: @mutable [FrontierEntry],
     next_frontier: @mutable [FrontierEntry],
     next_slot: @mutable [u64],
-    has_best: @mutable [bool],
+    has_best: @mutable [bool8],
     best_dist: @mutable [i64],
     steps: @mutable [Step],
     out_steps: @mutable [Step],
@@ -1586,8 +1586,8 @@ public machine forward_search(
                 zero_step_count: 0u64
             },
         false -> {
-            let start_empty: bool = out_offsets[start] == out_offsets[start + 1u64];
-            let skip: bool = match with_carriers {
+            let start_empty: bool8 = out_offsets[start] == out_offsets[start + 1u64];
+            let skip: bool8 = match with_carriers {
                 true -> false,
                 false -> start_empty
             };
@@ -1741,7 +1741,7 @@ machine relax_backward_edges(
     at_parent: u64,
     depth: u64,
     node_count: u64,
-    has_best: @mutable [bool],
+    has_best: @mutable [bool8],
     best_dist: @mutable [i64],
     steps: @mutable [Step],
     next_frontier: @mutable [FrontierEntry],
@@ -1796,8 +1796,8 @@ machine relax_backward_edges(
                                 st
                             ),
                         true -> {
-                            let prior: bool = has_best[nb];
-                            let imp: bool = match prior {
+                            let prior: bool8 = has_best[nb];
+                            let imp: bool8 = match prior {
                                 false -> true,
                                 true -> dist > best_dist[nb]
                             };
@@ -1946,9 +1946,9 @@ machine expand_backward_frontier(
     frontier: @[FrontierEntry],
     frontier_pos: u64,
     frontier_len: u64,
-    with_carriers: bool,
+    with_carriers: bool8,
     depth: u64,
-    has_best: @mutable [bool],
+    has_best: @mutable [bool8],
     best_dist: @mutable [i64],
     steps: @mutable [Step],
     next_frontier: @mutable [FrontierEntry],
@@ -2046,8 +2046,8 @@ machine expand_backward_frontier(
                                                     let csum: OptI64 = checked_add_i64(entry.distance, cw.value);
                                                     match csum.present {
                                                         true -> {
-                                                            let zp: bool = has_best[SUBJECT_ZERO];
-                                                            let zimp: bool = match zp {
+                                                            let zp: bool8 = has_best[SUBJECT_ZERO];
+                                                            let zimp: bool8 = match zp {
                                                                 false -> true,
                                                                 true -> csum.value > best_dist[SUBJECT_ZERO]
                                                             };
@@ -2138,13 +2138,13 @@ machine backward_rounds(
     in_edges: @[DirEdge],
     carriers: @[u64],
     node_count: u64,
-    with_carriers: bool,
+    with_carriers: bool8,
     depth: u64,
     frontier_len: u64,
     frontier: @mutable [FrontierEntry],
     next_frontier: @mutable [FrontierEntry],
     next_slot: @mutable [u64],
-    has_best: @mutable [bool],
+    has_best: @mutable [bool8],
     best_dist: @mutable [i64],
     steps: @mutable [Step],
     st: RelaxState,
@@ -2244,11 +2244,11 @@ public machine backward_search(
     carriers: @[u64],
     node_count: u64,
     target: u64,
-    with_carriers: bool,
+    with_carriers: bool8,
     frontier: @mutable [FrontierEntry],
     next_frontier: @mutable [FrontierEntry],
     next_slot: @mutable [u64],
-    has_best: @mutable [bool],
+    has_best: @mutable [bool8],
     best_dist: @mutable [i64],
     steps: @mutable [Step],
     out_steps: @mutable [Step],
@@ -2272,8 +2272,8 @@ public machine backward_search(
                 zero_step_count: 0u64
             },
         false -> {
-            let empty_in: bool = in_offsets[target] == in_offsets[target + 1u64];
-            let skip: bool = match with_carriers {
+            let empty_in: bool8 = in_offsets[target] == in_offsets[target + 1u64];
+            let skip: bool8 = match with_carriers {
                 true -> false,
                 false -> empty_in
             };
@@ -2419,11 +2419,11 @@ public machine meet_at_zero_search(
     carriers: @[u64],
     node_count: u64,
     goal: OrderEdge,
-    with_carriers: bool,
+    with_carriers: bool8,
     frontier: @mutable [FrontierEntry],
     next_frontier: @mutable [FrontierEntry],
     next_slot: @mutable [u64],
-    has_best: @mutable [bool],
+    has_best: @mutable [bool8],
     best_dist: @mutable [i64],
     steps: @mutable [Step],
     out_steps: @mutable [Step],
@@ -2585,7 +2585,7 @@ public machine meet_at_zero_search(
                             }
                         },
                         false -> {
-                            let ord_first: bool = match with_carriers {
+                            let ord_first: bool8 = match with_carriers {
                                 true -> false,
                                 false -> edge_is_ordinary(goal)
                             };
@@ -2788,7 +2788,7 @@ machine seed_positive_starts(
     pos_start_count: u64,
     pos: u64,
     node_count: u64,
-    has_best: @mutable [bool],
+    has_best: @mutable [bool8],
     best_dist: @mutable [i64],
     frontier: @mutable [FrontierEntry],
     frontier_len: u64
@@ -2842,7 +2842,7 @@ machine relax_contradiction_edges(
     at_parent: u64,
     depth: u64,
     node_count: u64,
-    has_best: @mutable [bool],
+    has_best: @mutable [bool8],
     best_dist: @mutable [i64],
     steps: @mutable [Step],
     next_frontier: @mutable [FrontierEntry],
@@ -2901,8 +2901,8 @@ machine relax_contradiction_edges(
                                 st
                             ),
                         true -> {
-                            let prior: bool = has_best[nb];
-                            let imp: bool = match prior {
+                            let prior: bool8 = has_best[nb];
+                            let imp: bool8 = match prior {
                                 false -> true,
                                 true -> sum.value > best_dist[nb]
                             };
@@ -3024,7 +3024,7 @@ machine relax_zero_carriers(
     at_parent: u64,
     depth: u64,
     node_count: u64,
-    has_best: @mutable [bool],
+    has_best: @mutable [bool8],
     best_dist: @mutable [i64],
     steps: @mutable [Step],
     next_frontier: @mutable [FrontierEntry],
@@ -3103,8 +3103,8 @@ machine relax_zero_carriers(
                                         st
                                     ),
                                 true -> {
-                                    let prior: bool = has_best[subj];
-                                    let imp: bool = match prior {
+                                    let prior: bool8 = has_best[subj];
+                                    let imp: bool8 = match prior {
                                         false -> true,
                                         true -> sum.value > best_dist[subj]
                                     };
@@ -3238,7 +3238,7 @@ machine expand_contradiction_frontier(
     frontier_pos: u64,
     frontier_len: u64,
     depth: u64,
-    has_best: @mutable [bool],
+    has_best: @mutable [bool8],
     best_dist: @mutable [i64],
     steps: @mutable [Step],
     next_frontier: @mutable [FrontierEntry],
@@ -3346,8 +3346,8 @@ machine expand_contradiction_frontier(
                                             let sum: OptI64 = checked_add_i64(entry.distance, cw.value);
                                             match sum.present {
                                                 true -> {
-                                                    let zp: bool = has_best[SUBJECT_ZERO];
-                                                    let zimp: bool = match zp {
+                                                    let zp: bool8 = has_best[SUBJECT_ZERO];
+                                                    let zimp: bool8 = match zp {
                                                         false -> true,
                                                         true -> sum.value > best_dist[SUBJECT_ZERO]
                                                     };
@@ -3480,7 +3480,7 @@ machine contradiction_rounds(
     frontier: @mutable [FrontierEntry],
     next_frontier: @mutable [FrontierEntry],
     next_slot: @mutable [u64],
-    has_best: @mutable [bool],
+    has_best: @mutable [bool8],
     best_dist: @mutable [i64],
     steps: @mutable [Step],
     st: RelaxState,
@@ -3589,7 +3589,7 @@ public machine contradiction_search(
     frontier: @mutable [FrontierEntry],
     next_frontier: @mutable [FrontierEntry],
     next_slot: @mutable [u64],
-    has_best: @mutable [bool],
+    has_best: @mutable [bool8],
     best_dist: @mutable [i64],
     steps: @mutable [Step],
     out_steps: @mutable [Step],
@@ -3801,7 +3801,7 @@ machine pack_overflow_dir_edges_loop(
         },
         true -> {
             let row: OverflowDirEdgeRow = rows[row_index];
-            let same_key: bool = match key_count > 0u64 {
+            let same_key: bool8 = match key_count > 0u64 {
                 true -> overflow_keys[key_count - 1u64] == row.value_id,
                 false -> false
             };
@@ -3857,7 +3857,7 @@ machine overflow_dir_edges_sorted_loop(
     rows: @[OverflowDirEdgeRow],
     row_count: u64,
     pos: u64
-) -> bool
+) -> bool8
     requires row_count <= rows.length && pos <= row_count
     terminates by row_count - pos {
     transition pos < row_count {
@@ -4010,7 +4010,7 @@ machine mergesort_overflow_edges_rounds(
     b: @mutable [OverflowDirEdgeRow],
     len: u64,
     width: u64,
-    in_b: bool
+    in_b: bool8
 )
     requires len <= a.length && len <= b.length
     requires width > 0u64 && width <= len
@@ -4126,7 +4126,7 @@ public data DistanceEntry [copy] {
 }
 
 public data DistanceSlot [copy] {
-    occupied: bool;
+    occupied: bool8;
     subject: u64;
     distance: i64;
 }
@@ -4134,14 +4134,14 @@ public data DistanceSlot [copy] {
 public data SmallDistanceTable [copy] {
     inline_entries: [DistanceEntry; 16];
     inline_count: u64;
-    spilled: bool;
+    spilled: bool8;
     occupied_count: u64;
 }
 
 public data DistanceRelaxOutcome [copy] {
-    was_new: bool;
-    improved: bool;
-    overflow: bool;
+    was_new: bool8;
+    improved: bool8;
+    overflow: bool8;
 }
 
 public machine subject_distance_hash(
@@ -4258,7 +4258,7 @@ machine spill_inline_distances_loop(
     count: u64,
     slots: @mutable [DistanceSlot],
     entry_index: u64
-) -> bool
+) -> bool8
     requires slots.length > 0u64 && count <= entries.length && entry_index <= count
     terminates by count - entry_index {
     match entry_index < count {
@@ -4308,7 +4308,7 @@ public machine small_distance_relax(
                             DistanceRelaxOutcome { was_new: true, improved: true, overflow: false }
                         },
                         false -> {
-                            let spilled_ok: bool = spill_inline_distances_loop(@table.inline_entries[..], current_inline, overflow_slots, 0u64);
+                            let spilled_ok: bool8 = spill_inline_distances_loop(@table.inline_entries[..], current_inline, overflow_slots, 0u64);
                             match spilled_ok {
                                 false -> DistanceRelaxOutcome { was_new: false, improved: false, overflow: true },
                                 true -> {

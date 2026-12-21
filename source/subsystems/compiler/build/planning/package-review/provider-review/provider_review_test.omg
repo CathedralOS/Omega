@@ -16,7 +16,7 @@ public trait BuildPlanningProviderReviewTests {
 }
 
 machine require_true(
-    condition: bool
+    condition: bool8
 )
     crashes? Trap
     ensures condition {
@@ -1516,7 +1516,7 @@ machine init_domain_chain_defs(
             // Coordinates 10, 20, ..., 10*count; each node i > 0 points to node i - 1
             // so DFS pops coordinates in reverse order, exercising heapsort.
             // Every 4th node is a transparent alias to verify alias filtering.
-            let is_alias: bool = idx > 0u64 && (idx % 4u64 == 0u64);
+            let is_alias: bool8 = idx > 0u64 && (idx % 4u64 == 0u64);
             let child_count: u64 = match idx > 0u64 {
                 true -> 1u64,
                 false -> 0u64
@@ -1543,13 +1543,13 @@ machine verify_chain_declared_sorted(
     declared: @[u64],
     count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires count <= declared.length
     requires idx <= count
     terminates by count - idx {
     match idx < count {
         true -> {
-            let prev_ok: bool = match idx > 0u64 {
+            let prev_ok: bool8 = match idx > 0u64 {
                 true -> declared[idx - 1u64] < declared[idx],
                 false -> true
             };
@@ -1563,8 +1563,8 @@ machine verify_chain_declared_sorted(
 }
 
 machine fill_bool_flags(
-    flags: @mutable [bool],
-    val: bool,
+    flags: @mutable [bool8],
+    val: bool8,
     idx: u64
 ) -> u64
     requires idx <= flags.length
@@ -1586,7 +1586,7 @@ public machine test_expand_declared_domains_sorted_and_heapsort()
     let _: u64 = init_domain_chain_defs(@mutable defs[..], @mutable edges[..], 40u64, 0u64);
 
     // Pre-dirty visited_flags with true to verify caller scratch reuse clears stale marks.
-    mutable visited_flags: [bool; 40];
+    mutable visited_flags: [bool8; 40];
     let _: u64 = fill_bool_flags(@mutable visited_flags[..], true, 0u64);
     mutable work_stack: [u64; 64];
     mutable declared_sorted: [u64; 40];
@@ -1634,7 +1634,7 @@ public machine test_expand_declared_domains_sorted_and_heapsort()
     require_true(legacy_declared[30u64] == declared_sorted[30u64]);
 
     // Negative twin 1: undersized visited_flags fails closed.
-    mutable small_flags: [bool; 16];
+    mutable small_flags: [bool8; 16];
     let small_out: |preparation_and_structural|::ExpandDomainsOutcome = |prv_entry|::prv_expand_declared_domains_sorted(
         @defs[..],
         40u64,

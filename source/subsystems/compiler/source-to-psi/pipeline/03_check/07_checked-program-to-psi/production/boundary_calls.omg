@@ -28,7 +28,7 @@ use production/boundary_identity.omg as identities;
 
 public data Catalog {
     package_key: [u8; 32];
-    collect_requests: bool;
+    collect_requests: bool8;
     requests: |requests|::Companions;
     pending_roots: |roots|::Pending;
     pending_providers: |roots|::Pending;
@@ -102,7 +102,7 @@ machine independent_result(
     typed: @|types|::TypedSyntaxSideTable,
     shape: |machine_results|::Shape,
     input: @|codec|::CanonicalPublishInput
-) -> bool {
+) -> bool8 {
     let id: u64 = shape.storage;
     let kind: u8 = |types|::type_kind(@typed.pool, |storage|::unwrap_policy_integer(typed, shape.source));
     transition {
@@ -117,7 +117,7 @@ machine independent_result(
 machine declaration_scope(
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     scope: u32
-) -> bool {
+) -> bool8 {
     let slot: u64 = (scope as u64) -| 1;
     transition {
         scope == |symbols|::ROOT_SYMBOL -> true,
@@ -143,7 +143,7 @@ machine bound_nonwaiting_provider(
     program: @|ir|::LoweredProgram,
     member: u32,
     remaining: u64
-) -> bool
+) -> bool8
     requires remaining <= program.boundary_provider_selections.length
     terminates by remaining {
     transition {
@@ -183,14 +183,14 @@ machine owner_of(
     typed: @|types|::TypedSyntaxSideTable,
     program: @|ir|::LoweredProgram,
     row: |types|::BoundaryApplication,
-    applied: bool,
-    caller_may_block: bool,
+    applied: bool8,
+    caller_may_block: bool8,
     shape: |machine_results|::Shape,
     input: @|codec|::CanonicalPublishInput
 ) -> u32 {
     let id: u64 = row.symbol as u64;
     let service: u32 = |primitives|::owner(@resolved.primitives, row.symbol);
-    let primitive: bool = service != 0;
+    let primitive: bool8 = service != 0;
     transition {
         id == 0 || id > resolved.symbol_kind.length || id > typed.boundary_owner.length || id >(resolved.symbol_count as u64) -> 0,
         row.receiver != 0 -> 0,
@@ -232,7 +232,7 @@ public machine selection_request(
     transition {
         !catalog.collect_requests || occurrence == 0 || key >= typed.selections.length -> |requests|::Request::Unsupported,
         _ -> {
-            let prepare: bool = application == typed.selections[key].prepare;
+            let prepare: bool8 = application == typed.selections[key].prepare;
             transition |requests|::selected_requirement(resolved, typed, occurrence, application) {
                 |requests|::Requirement::Invalid -> |requests|::Request::Unsupported,
                 |requests|::Requirement::ProductService -> |requests|::product_service(typed, occurrence, prepare, @mutable catalog.requests.service_names),
@@ -329,7 +329,7 @@ machine native_request(
 
 public machine is_host_process_exit_primitive(
     spec: |codec|::PublishedBoundaryMachineSpec
-) -> bool {
+) -> bool8 {
     spec.kind == |calling|::BOUNDARY_REQUIREMENT_MACHINE && spec.completion == |calling|::BOUNDARY_COMPLETION_PROCESS_EXIT
 }
 
@@ -337,7 +337,7 @@ public machine is_process_exit_call(
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     typed: @|types|::TypedSyntaxSideTable,
     inst: |ir|::LoweredInst
-) -> bool {
+) -> bool8 {
     let application: u64 = inst.arg_a as u64;
     transition inst.op != |ir|::OP_BOUNDARY_CALL || application == 0 || application > typed.boundary_applications.length {
         true -> false,
@@ -358,7 +358,7 @@ public machine declare_process_exit(
     typed: @|types|::TypedSyntaxSideTable,
     program: @|ir|::LoweredProgram,
     slot: u64,
-    caller_may_block: bool,
+    caller_may_block: bool8,
     catalog: @mutable Catalog,
     input: @mutable |codec|::CanonicalPublishInput
 ) -> u64
@@ -389,7 +389,7 @@ public machine declare_process_exit(
             let order: u64 = input.boundary_param_order_count;
             let scalars: u64 = input.boundary_scalar_param_count;
             let structural: u64 = input.boundary_struct_param_count;
-            let may_block: bool = row.symbol > 0 && (row.symbol as u64) <= typed.waiting.length && |semantics|::modality_is_possible(typed.waiting[(row.symbol - 1) as u64].block_modality);
+            let may_block: bool8 = row.symbol > 0 && (row.symbol as u64) <= typed.waiting.length && |semantics|::modality_is_possible(typed.waiting[(row.symbol - 1) as u64].block_modality);
             let outcome: |calling|::BoundaryCallResultWire = |calling|::BoundaryCallResultWire { tag: |tags|::CALL_RESULT_UNIT, .. };
             transition {
                 owner == 0 || owner == resolved.selection_protocol || !|scalar|::same_type(carrier, |scalar|::signed_type(32u16)) -> 0,
@@ -413,7 +413,7 @@ public machine emit(
     slot: u64,
     machine_id: u64,
     op: u64,
-    caller_may_block: bool,
+    caller_may_block: bool8,
     result: |scalar|::ScalarValue,
     shape: |machine_results|::Shape,
     values: @[u64],
@@ -448,13 +448,13 @@ public machine emit(
                 true -> |requests|::native_action(resolved, typed, inst.selection, inst.arg_a),
                 false -> |native|::Action::Absent
             };
-            let selecting: bool = !(provider in |providers|::Action::Absent);
-            let recording: bool = !(locator in |native|::Action::Absent);
-            let applied: bool = (provider in |providers|::Action::Option) || (locator in |native|::Action::Commit);
+            let selecting: bool8 = !(provider in |providers|::Action::Absent);
+            let recording: bool8 = !(locator in |native|::Action::Absent);
+            let applied: bool8 = (provider in |providers|::Action::Option) || (locator in |native|::Action::Commit);
             let owner: u32 = owner_of(resolved, typed, program, row, applied, caller_may_block, shape, input);
-            let selected: bool = owner != 0 && owner == resolved.selection_protocol;
-            let binding: bool = selected && catalog.collect_requests && |requests|::path_binding(resolved, typed, inst.selection, inst.arg_a);
-            let grouping: bool = selected && catalog.collect_requests && |requests|::test_group(resolved, typed, program, inst.selection, inst.arg_a);
+            let selected: bool8 = owner != 0 && owner == resolved.selection_protocol;
+            let binding: bool8 = selected && catalog.collect_requests && |requests|::path_binding(resolved, typed, inst.selection, inst.arg_a);
+            let grouping: bool8 = selected && catalog.collect_requests && |requests|::test_group(resolved, typed, program, inst.selection, inst.arg_a);
             let request: |requests|::Request = match {
                 selected && catalog.collect_requests && row.description_protocol != 0 -> {
                     let query: |queries|::Query = |queries|::retain(
@@ -517,7 +517,7 @@ public machine emit(
                 old == 0 && outcome.tag == |tags|::CALL_RESULT_SCALAR && |codec|::scalar_storage_type(input, result.scalar_type, false, 0) == 0 ->
                     |args|::Emitted { .. },
                 _ -> {
-                    let may_block: bool = row.symbol > 0 && (row.symbol as u64) <= typed.waiting.length && |semantics|::modality_is_possible(typed.waiting[(row.symbol - 1) as u64].block_modality);
+                    let may_block: bool8 = row.symbol > 0 && (row.symbol as u64) <= typed.waiting.length && |semantics|::modality_is_possible(typed.waiting[(row.symbol - 1) as u64].block_modality);
                     let id: u64 = match old == 0 {
                         false -> old,
                         true -> declare(resolved, program, owner, row, inst.arg_a, outcome, order, scalars, rows.first_param, may_block, catalog, input)
@@ -527,7 +527,7 @@ public machine emit(
                         !emitted.ok || !catalog.collect_requests -> {},
                         binding || selecting || grouping -> {
                             let site: |roots|::Site = |roots|::Site { machine_id: machine_id, operation_id: op, boundary_id: id };
-                            let kept: bool = match {
+                            let kept: bool8 = match {
                                 grouping ->
                                     |groups|::retain(resolved, typed, program, slot, site, @mutable catalog.pending_groups, @mutable catalog.requests.groups),
                                 binding -> |roots|::retain(typed, program, slot, site, @mutable catalog.pending_roots, @mutable catalog.requests.roots),
@@ -591,13 +591,13 @@ machine declare(
     order: u64,
     scalars: u64,
     structural: u64,
-    may_block: bool,
+    may_block: bool8,
     catalog: @mutable Catalog,
     input: @mutable |codec|::CanonicalPublishInput
 ) -> u64 {
     let member: u32 = row.symbol;
-    let primitive: bool = member != 0 && owner != 0 && owner == |primitives|::owner(@resolved.primitives, member);
-    let terminal: bool = owner != 0 && owner == resolved.primitives.process_exit.service;
+    let primitive: bool8 = member != 0 && owner != 0 && owner == |primitives|::owner(@resolved.primitives, member);
+    let terminal: bool8 = owner != 0 && owner == resolved.primitives.process_exit.service;
     let op: u8 = match {
         primitive && member == resolved.primitives.read_byte.primitive -> |execution|::ALPHA_CONSOLE_READ_BYTE,
         primitive && member == resolved.primitives.write_byte.primitive -> |execution|::ALPHA_CONSOLE_WRITE_BYTE,
@@ -708,7 +708,7 @@ machine publish_requirement(
     requirement: u64,
     catalog: @mutable Catalog,
     input: @mutable |codec|::CanonicalPublishInput
-) -> bool {
+) -> bool8 {
     transition {
         requirement == 0 -> true,
         requirement > rows.counts.length -> false,
@@ -716,7 +716,7 @@ machine publish_requirement(
             let count: u64 = rows.counts[requirement - 1];
             let base: u64 = (requirement - 1) * |ir|::MAX_SERVICE_REACH;
             let first: u64 = input.boundary_service_id_count;
-            mutable selected: [bool; |codec|::CANONICAL_MAX_SERVICES] = zero_value::<[bool; |codec|::CANONICAL_MAX_SERVICES]>();
+            mutable selected: [bool8; |codec|::CANONICAL_MAX_SERVICES] = zero_value::<[bool8; |codec|::CANONICAL_MAX_SERVICES]>();
             transition {
                 count > |ir|::MAX_SERVICE_REACH -> false,
                 !mark_services(@rows.symbols[base..base + |ir|::MAX_SERVICE_REACH], count, resolved, catalog, input, @mutable selected[..], 0) -> false,
@@ -737,7 +737,7 @@ public machine publish_reach(
     catalog: @mutable Catalog,
     input: @mutable |codec|::CanonicalPublishInput,
     slot: u64
-) -> bool
+) -> bool8
     requires slot <= |ir|::MAX_LOWERED_MACHINES
     terminates by |ir|::MAX_LOWERED_MACHINES - slot {
     let source: u64 = |machine_order|::original(numbering, slot +| 1) -| 1;
@@ -772,15 +772,15 @@ machine publish_row(
     rows: @|ir|::ServiceRows,
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     slot: u64,
-    root: bool,
+    root: bool8,
     catalog: @mutable Catalog,
     input: @mutable |codec|::CanonicalPublishInput
-) -> bool
+) -> bool8
     requires slot < |ir|::MAX_LOWERED_MACHINES {
     let count: u64 = rows.counts[slot];
     let base: u64 = slot * |ir|::MAX_SERVICE_REACH;
     let first: u64 = input.machine_service_id_count;
-    mutable selected: [bool; |codec|::CANONICAL_MAX_SERVICES] = zero_value::<[bool; |codec|::CANONICAL_MAX_SERVICES]>();
+    mutable selected: [bool8; |codec|::CANONICAL_MAX_SERVICES] = zero_value::<[bool8; |codec|::CANONICAL_MAX_SERVICES]>();
     transition {
         count == 0 -> true,
         count > |ir|::MAX_SERVICE_REACH -> false,
@@ -796,9 +796,9 @@ machine mark_services(
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     catalog: @mutable Catalog,
     input: @mutable |codec|::CanonicalPublishInput,
-    selected: @mutable [bool],
+    selected: @mutable [bool8],
     at: u64
-) -> bool
+) -> bool8
     requires at <= count
     terminates by count - at {
     transition {
@@ -827,11 +827,11 @@ machine mark_services(
 }
 
 machine append_services(
-    selected: @[bool],
-    root: bool,
+    selected: @[bool8],
+    root: bool8,
     input: @mutable |codec|::CanonicalPublishInput,
     at: u64
-) -> bool
+) -> bool8
     requires at <= selected.length
     terminates by selected.length - at {
     let i: u64 = input.machine_service_id_count;
@@ -863,7 +863,7 @@ machine declare_services(
     catalog: @mutable Catalog,
     input: @mutable |codec|::CanonicalPublishInput,
     n: u64
-) -> bool
+) -> bool8
     terminates by n {
     transition {
         n == 0 -> publish_parents(program, resolved, catalog, input, 0),
@@ -885,7 +885,7 @@ machine publish_parents(
     catalog: @mutable Catalog,
     input: @mutable |codec|::CanonicalPublishInput,
     slot: u64
-) -> bool
+) -> bool8
     requires slot <= |codec|::CANONICAL_MAX_SERVICES
     terminates by |codec|::CANONICAL_MAX_SERVICES - slot {
     transition {
@@ -894,7 +894,7 @@ machine publish_parents(
         _ -> {
             let row: u64 = lookup(@program.service_closures[..], catalog.owners[slot] as u64, program.service_closure_count);
             let first: u64 = input.service_parent_count;
-            mutable selected: [bool; |codec|::CANONICAL_MAX_SERVICES] = zero_value::<[bool; |codec|::CANONICAL_MAX_SERVICES]>();
+            mutable selected: [bool8; |codec|::CANONICAL_MAX_SERVICES] = zero_value::<[bool8; |codec|::CANONICAL_MAX_SERVICES]>();
             transition {
                 row == 0 || row > program.service_closures.length -> false,
                 !mark_services(@program.service_closures[row - 1].symbols[..], program.service_closures[row - 1].count, resolved, catalog, input, @mutable selected[..], 0) ->
@@ -930,11 +930,11 @@ machine publish_parents(
 }
 
 machine append_marked(
-    selected: @[bool],
+    selected: @[bool8],
     ids: @mutable [u64],
     used: @mutable u64,
     at: u64
-) -> bool
+) -> bool8
     requires at <= selected.length
     terminates by selected.length - at {
     let index: u64 = $used;

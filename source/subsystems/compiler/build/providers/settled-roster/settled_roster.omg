@@ -11,7 +11,7 @@ public const ROSTER_ERR_CAPACITY: u8 = 4u8;
 public data PlanDescriptor [copy] {
     identity: u64;
     boundary_slot: u64;
-    toolchain_settled: bool;
+    toolchain_settled: bool8;
 }
 
 public data InsertRosterResult [copy] {
@@ -21,7 +21,7 @@ public data InsertRosterResult [copy] {
 }
 
 data SearchResult [copy] {
-    found: bool;
+    found: bool8;
     index: u64;
 }
 
@@ -33,8 +33,7 @@ machine search_u64(
 ) -> SearchResult
     requires lo <= table.length
     requires len <= table.length - lo
-    terminates by len
-{
+    terminates by len {
     match len == 0u64 {
         true -> SearchResult { found: false, index: lo },
         false -> {
@@ -71,8 +70,7 @@ machine shift_u64_right(
 )
     requires insert_at <= cursor
     requires cursor < table.length
-    terminates by cursor - insert_at
-{
+    terminates by cursor - insert_at {
     match cursor > insert_at {
         true -> {
             let prev: u64 = cursor - 1u64;
@@ -86,9 +84,8 @@ machine shift_u64_right(
 machine is_strictly_ascending_u64(
     table: @[u64],
     len: u64
-) -> bool
-    requires len <= table.length
-{
+) -> bool8
+    requires len <= table.length {
     match len <= 1u64 {
         true -> true,
         false -> scan(table, len, 1u64)
@@ -98,10 +95,9 @@ machine is_strictly_ascending_u64(
         xs: @[u64],
         limit: u64,
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires idx >= 1u64 && idx <= limit && limit <= xs.length
-        terminates by limit - idx
-    {
+        terminates by limit - idx {
         transition idx >= limit {
             true -> true,
             false ->
@@ -116,9 +112,8 @@ machine is_strictly_ascending_u64(
 machine is_strictly_ascending_nonzero_u64(
     table: @[u64],
     len: u64
-) -> bool
-    requires len <= table.length
-{
+) -> bool8
+    requires len <= table.length {
     match len == 0u64 {
         true -> true,
         false -> table[0u64] != 0u64 && is_strictly_ascending_u64(table, len)
@@ -129,9 +124,8 @@ public machine contains_u64(
     table: @[u64],
     len: u64,
     target: u64
-) -> bool
-    requires len <= table.length
-{
+) -> bool8
+    requires len <= table.length {
     match is_strictly_ascending_u64(table, len) {
         false -> false,
         true -> search_u64(@table[0u64..len], target, 0u64, len).found
@@ -148,8 +142,7 @@ public machine admit_selected_plan(
 ) -> InsertRosterResult
     requires plan_count <= identities.length
     requires plan_count <= boundary_slots.length
-    requires settled_count <= settled_identities.length
-{
+    requires settled_count <= settled_identities.length {
     match plan.identity == 0u64 {
         true -> InsertRosterResult {
                 status: ROSTER_ERR_ZERO_IDENTITY,
@@ -274,11 +267,10 @@ machine slices_equal_from(
     a: @[u64],
     b: @[u64],
     idx: u64
-) -> bool
+) -> bool8
     requires a.length == b.length
     requires idx <= a.length
-    terminates by a.length - idx
-{
+    terminates by a.length - idx {
     match idx < a.length {
         true ->
             match a[idx] == b[idx] {
@@ -294,10 +286,9 @@ public machine settled_rosters_agree(
     recovered_len: u64,
     candidate: @[u64],
     candidate_len: u64
-) -> bool
+) -> bool8
     requires recovered_len <= recovered.length
-    requires candidate_len <= candidate.length
-{
+    requires candidate_len <= candidate.length {
     match recovered_len != candidate_len {
         true -> false,
         false ->

@@ -41,12 +41,12 @@ public machine read_collection(
     pos: @mutable |cursor|::Cursor,
     op: @mutable |scalar|::ScalarOperation,
     locals: @|local_records|::Locals
-) -> bool {
+) -> bool8 {
     mutable reader: |wire|::WireReader = |wire|::WireReader { offset: pos.offset };
-    let projected_view_read: bool = op.kind == |storage_ops|::OP_ELEMENT_VIEW_READ_PROJECTED;
-    let element_view_read: bool = op.kind == |storage_ops|::OP_ELEMENT_VIEW_READ || projected_view_read;
+    let projected_view_read: bool8 = op.kind == |storage_ops|::OP_ELEMENT_VIEW_READ_PROJECTED;
+    let element_view_read: bool8 = op.kind == |storage_ops|::OP_ELEMENT_VIEW_READ || projected_view_read;
     mutable source: |operands|::StructuralArgument;
-    let source_ok: bool = match element_view_read {
+    let source_ok: bool8 = match element_view_read {
         false ->
             |local_records|::read_argument(locals, @mutable reader, bytes, @mutable source) == |err|::CODEC_OK && (source.access == |tags|::ACCESS_SHARED_BORROW
                 || source.access == |tags|::ACCESS_MUTABLE_BORROW) && source.path.len == 0,
@@ -70,7 +70,7 @@ public machine read_collection(
                     let length: |wire|::ReadU64Result = |wire|::read_id(@mutable reader, bytes);
                     let obligation: |wire|::ReadU64Result = |wire|::read_id(@mutable reader, bytes);
                     mutable element_path: |places|::StructuralPathList;
-                    let path_ok: bool = index.status == |err|::CODEC_OK && length.status == |err|::CODEC_OK && obligation.status == |err|::CODEC_OK
+                    let path_ok: bool8 = index.status == |err|::CODEC_OK && length.status == |err|::CODEC_OK && obligation.status == |err|::CODEC_OK
                         && |places|::decode_structural_path(@mutable reader, bytes, @mutable element_path) == |err|::CODEC_OK;
                     transition {
                         !home.byte_view || home.count != 2 || home.view_field_count == 0 || home.view_stride == 0 || home.view_stride > 512 -> false,
@@ -164,7 +164,7 @@ public machine write_element_view(
     pos: @mutable |cursor|::Cursor,
     op: @mutable |scalar|::ScalarOperation,
     locals: @|local_records|::Locals
-) -> bool {
+) -> bool8 {
     mutable reader: |wire|::WireReader = |wire|::WireReader { offset: pos.offset };
     mutable destination: |operands|::StructuralArgument;
     let dest_status: u8 = |local_records|::read_argument(locals, @mutable reader, bytes, @mutable destination);

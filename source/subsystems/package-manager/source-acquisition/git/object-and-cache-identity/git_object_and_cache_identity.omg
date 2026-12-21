@@ -180,7 +180,7 @@ machine hex_val(
 machine check_hex_slice_loop(
     hex: @[u8],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= hex.length
     terminates by hex.length - idx {
     transition (idx >= hex.length) {
@@ -233,7 +233,7 @@ machine decode_pairs_slice_loop(
     out: @mutable [u8; 32],
     pair_idx: u64,
     end_pairs: u64
-) -> bool
+) -> bool8
     requires end_pairs <= 32u64
     requires pair_idx <= end_pairs
     terminates by end_pairs - pair_idx {
@@ -360,7 +360,7 @@ machine bytes_eq_slice_loop(
     a: @[u8],
     b: @[u8],
     idx: u64
-) -> bool
+) -> bool8
     requires a.length == b.length && idx <= a.length
     terminates by a.length - idx {
     transition (idx >= a.length) {
@@ -379,7 +379,7 @@ public machine verify_git_object_identity_slice(
     computed_oid: @[u8],
     payload_len: u64,
     algorithm: u64,
-    sha1_collision: bool
+    sha1_collision: bool8
 ) -> VerifyObjectResult {
     let alg_check: AlgResult = git_object_algorithm_slice(expected_oid);
     transition (alg_check.err != OID_OK) {
@@ -426,7 +426,7 @@ public machine verify_git_object_identity(
     computed_oid: @[u8; 64],
     payload_len: u64,
     algorithm: u64,
-    sha1_collision: bool
+    sha1_collision: bool8
 ) -> VerifyObjectResult {
     transition (expected_len > 64u64) {
         true -> VerifyObjectResult {

@@ -30,7 +30,7 @@ public trait ModuleCatalogTests {
 }
 
 machine require_true(
-    condition: bool
+    condition: bool8
 )
     ensures condition
     crashes? Trap {
@@ -54,7 +54,7 @@ machine put_u8(
 machine put_bool(
     writer: @mutable |wire|::WireWriter,
     target: @mutable [u8],
-    value: bool
+    value: bool8
 )
     crashes? Trap {
     require_true(|wire|::write_bool(writer, target, value) == |codec|::CODEC_OK);
@@ -280,7 +280,7 @@ machine put_module_with_types(
     target: @mutable [u8],
     first_machine_id: u64,
     second_machine_id: u64,
-    elements: bool,
+    elements: bool8,
     entry: |prefix|::CallableEntry
 ) -> PopulatedModuleOffsets
     crashes? Trap {
@@ -756,7 +756,7 @@ public machine test_structural_catalog_links()
     machine bad_row(
         buffers: @mutable ModuleCatalogTestBuffers,
         offsets: PopulatedModuleOffsets,
-        in_types: bool,
+        in_types: bool8,
         relative: u64,
         replacement: u8
     )
@@ -818,7 +818,7 @@ public machine test_portable_entry_links()
     machine check_entry(
         buffers: @mutable ModuleCatalogTestBuffers,
         entry: |prefix|::CallableEntry,
-        expected: bool
+        expected: bool8
     )
         crashes? Trap {
         let offsets: PopulatedModuleOffsets = put_module_with_types(@mutable buffers.encoded[..], 1, 7, false, entry);
@@ -998,7 +998,7 @@ public machine test_machine_operations_resolve_only_live_callables()
         bytes: @[u8],
         scope: |body|::CallableScope,
         rows: @[|callable_contract|::MachineDescriptorRow],
-        valid: bool,
+        valid: bool8,
         formals: @[|callable_contract|::CallableContractRow]
     )
         crashes? Trap {

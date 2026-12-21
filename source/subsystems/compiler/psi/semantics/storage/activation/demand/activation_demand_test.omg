@@ -6,7 +6,7 @@ public trait ActivationDemandTests {
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition cond {
@@ -69,7 +69,7 @@ public machine test_caller_demand_projection_and_uniqueness()
         |ad|::CrossingRow { crossing_id: 10u64, has_plan: true }
     ];
 
-    mutable seen: [bool; 4] = [false, false, false, false];
+    mutable seen: [bool8; 4] = [false, false, false, false];
     mutable queue: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
     mutable scratch: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
     mutable out_frames: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
@@ -121,7 +121,7 @@ public machine test_caller_demand_projection_and_uniqueness()
             crossing_len: 1u64
         }
     ];
-    mutable seen2: [bool; 4] = [false, false, false, false];
+    mutable seen2: [bool8; 4] = [false, false, false, false];
     let res_dup: |ad|::DemandResult = |ad|::project_caller_demand(
         @machines_dup[..],
         @calls[..],
@@ -311,7 +311,7 @@ data LargeDemandScratch {
     machines: [|ad|::FrameMachineRow; 4200];
     calls: [|ad|::FrameCallRow; 4200];
     crossings: [|ad|::CrossingRow; 1];
-    seen: [bool; 4200];
+    seen: [bool8; 4200];
     queue: [u64; 4204];
     children_scratch: [u64; 4];
     out_frames: [u64; 4200];
@@ -389,7 +389,7 @@ public machine test_unbounded_4200_machines_caller_demand_and_heapsort()
         transition idx < 4200u64 {
             false -> {},
             true -> {
-                let has_next: bool = idx + 1u64 < 4200u64;
+                let has_next: bool8 = idx + 1u64 < 4200u64;
                 let clen: u64 = match has_next {
                     true -> 1u64,
                     false -> 0u64
@@ -458,7 +458,7 @@ public machine test_local_provider_boundary_frame_demand()
     ];
     let descs: [|ad|::CallableDescRow; 1] = [|ad|::CallableDescRow { contract: 77u64, machine: 1u64 }];
     let crossings: [|ad|::CrossingRow; 0] = [];
-    mutable seen: [bool; 3] = [false, false, false];
+    mutable seen: [bool8; 3] = [false, false, false];
     mutable queue: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
     mutable children: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
     mutable out_frames: [u64; 4] = [0u64, 0u64, 0u64, 0u64];

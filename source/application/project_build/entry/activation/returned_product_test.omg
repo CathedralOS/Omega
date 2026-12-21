@@ -33,7 +33,7 @@ public trait ReturnedProductTests {
 }
 
 machine check(
-    condition: bool
+    condition: bool8
 )
     ensures condition
     crashes? Trap {
@@ -486,7 +486,7 @@ machine check_plan(
     destination: |product|::Destination,
     text: @[u8],
     root: u64,
-    successor: bool
+    successor: bool8
 )
     crashes? Trap {
     mutable manifest: |planner|::ParsedBuildManifest;

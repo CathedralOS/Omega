@@ -120,7 +120,7 @@ machine bind_generic_scalar_domain(
 ) {
     let index: u64 = reference.arena_index as u64;
     let kind: u8 = |tside|::type_kind(@typed.pool, carrier);
-    let scalar: bool = kind == |tside|::TY_KIND_INT || kind == |tside|::TY_KIND_BOOL || kind == |tside|::TY_KIND_FLOAT;
+    let scalar: bool8 = kind == |tside|::TY_KIND_INT || kind == |tside|::TY_KIND_BOOL || kind == |tside|::TY_KIND_FLOAT;
     match scalar && symbol > 0 && (symbol as u64) <= typed.binding_domains.length && typed.binding_domains[(symbol - 1) as u64] == 0 && index > 0
             && index <= tables.type_references.count && index <= tables.type_references.nodes.length {
         true -> {
@@ -165,7 +165,7 @@ machine resident_result(
     wanted: u32,
     carrier: u32,
     typed: @|tside|::TypedSyntaxSideTable
-) -> bool {
+) -> bool8 {
     let binding: u64 = symbol as u64;
     let id: u64 = handle.arena_index as u64;
     transition {
@@ -253,7 +253,7 @@ machine resident_result(
     machine atomic_owner(
         resolved: @|rside|::ResolvedSyntaxSideTable,
         owner: u64
-    ) -> bool {
+    ) -> bool8 {
         transition owner > 0 && owner <= |rside|::MAX_SYMBOLS {
             true ->
                 resolved.symbol_kind[owner - 1] == |rside|::KIND_BUILTIN_TYPE && |rside|::name_equals(
@@ -337,7 +337,7 @@ machine check_binding_domain(
 ) {
     let carrier: u32 = |type_declarations|::get_sym_type(typed, symbol);
     let kind: u8 = |tside|::type_kind(@typed.pool, carrier);
-    let scalar: bool = kind == |tside|::TY_KIND_INT || kind == |tside|::TY_KIND_BOOL || kind == |tside|::TY_KIND_FLOAT;
+    let scalar: bool8 = kind == |tside|::TY_KIND_INT || kind == |tside|::TY_KIND_BOOL || kind == |tside|::TY_KIND_FLOAT;
     match scalar && |tside|::is_ok(typed) && symbol > 0 && (symbol as u64) <= typed.binding_domains.length {
         true -> {
             let slot: u64 = (symbol - 1) as u64;
@@ -375,7 +375,7 @@ machine domain_carrier_matches(
     pool: @|tside|::TypePool,
     domain_ty: u32,
     value_ty: u32
-) -> bool {
+) -> bool8 {
     let dk: u8 = |tside|::type_kind(pool, domain_ty);
     let carrier: u32 = |tside|::reference_carrier(pool, value_ty);
     let ck: u8 = |tside|::type_kind(pool, carrier);
@@ -394,7 +394,7 @@ machine local_array_domain(
     name: |types|::StaticName,
     pool: @|tside|::TypePool,
     carrier: u32
-) -> bool {
+) -> bool8 {
     name.qualifier.kind == |ids|::IDENT_KIND_MISSING && name.path.count == 1 && |tside|::type_kind(pool, carrier) == |tside|::TY_KIND_ARRAY
 }
 
@@ -451,7 +451,7 @@ machine resolve_cast_domain_symbol(
                 let item: |rside|::MembershipDomain = resolved.domains[remaining - 1];
                 let sym: u32 = item.symbol;
                 let domain_ty: u32 = |type_declarations|::get_sym_type(typed, sym);
-                let matches_sym: bool = item.leaf_name == leaf && sym > 0 && (sym as u64) <= |rside|::MAX_SYMBOLS && resolved.symbol_kind[(sym - 1) as u64] == |rside|::KIND_DOMAIN
+                let matches_sym: bool8 = item.leaf_name == leaf && sym > 0 && (sym as u64) <= |rside|::MAX_SYMBOLS && resolved.symbol_kind[(sym - 1) as u64] == |rside|::KIND_DOMAIN
                     && (scope == |rside|::SYMBOL_NONE || resolved.symbol_parent[(sym - 1) as u64] == scope) && domain_carrier_matches(
                     @typed.pool,
                     domain_ty,
@@ -474,7 +474,7 @@ machine resolve_cast_domain_symbol(
 machine slice_equals(
     left: @[u8],
     right: @[u8]
-) -> bool {
+) -> bool8 {
     transition left.length == right.length {
         false -> false,
         true -> step(left, right, 0)
@@ -484,7 +484,7 @@ machine slice_equals(
         left: @[u8],
         right: @[u8],
         index: u64
-    ) -> bool
+    ) -> bool8
         requires left.length == right.length && index <= left.length
         terminates by left.length - index {
         transition index < left.length {
@@ -502,7 +502,7 @@ machine is_builtin_numeric_policy_cast(
     source: @|spelling_pool|::StringPool,
     page: @|types|::TypeReferenceTable,
     constraint: |types|::DomainConstraint
-) -> bool {
+) -> bool8 {
     let name: |types|::StaticName = constraint.name;
     let qspan: |rel|::SyntaxSpan = name.qualifier.source_span.span;
     let count: u64 = name.path.count as u64;
@@ -559,7 +559,7 @@ machine policy_operand(
 
     machine is_arithmetic_binary(
         operator: |exprs|::BinaryOperator
-    ) -> bool {
+    ) -> bool8 {
         match operator {
             |exprs|::BinaryOperator::Add -> true,
             |exprs|::BinaryOperator::Subtract -> true,
@@ -580,7 +580,7 @@ machine policy_operand(
         work: @mutable [|rel|::PageHandle],
         top: u64,
         fuel: u64
-    ) -> bool
+    ) -> bool8
         requires top <= work.length && work.length <= 32u64
         terminates by fuel {
         transition {
@@ -674,7 +674,7 @@ machine account_domain_entry_cast(
     typed: @mutable |tside|::TypedSyntaxSideTable
 ) -> u32 {
     let target: u64 = cast.target_type.arena_index as u64;
-    let is_placeholder: bool = target > 0 && target <= tables.type_references.count && target <= tables.type_references.nodes.length && tables.type_references.nodes[target -1] in |types|::TypeReferenceNode::Unit;
+    let is_placeholder: bool8 = target > 0 && target <= tables.type_references.count && target <= tables.type_references.nodes.length && tables.type_references.nodes[target -1] in |types|::TypeReferenceNode::Unit;
     transition {
         slot >= typed.membership_domains.length || slot >= resolved.expr_syms.length -> {
             |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_DOMAIN_CONSTRAINT, span_start, span_end, 0u32, src_ty);
@@ -695,7 +695,7 @@ machine account_domain_entry_cast(
             let resolved_sym: u32 = resolved.expr_syms[slot];
             // A quoted operand may already have a slice symbol from name
             // resolution. The destination determines its actual carrier.
-            let local_array: bool = local_array_domain(cast.semantic_domain.name, @typed.pool, base_produced);
+            let local_array: bool8 = local_array_domain(cast.semantic_domain.name, @typed.pool, base_produced);
             let domain_sym: u32 = match resolved_sym != |rside|::SYMBOL_NONE && !local_array {
                 true -> resolved_sym,
                 false -> resolve_cast_domain_symbol(source, @tables.type_references, resolved, cast.semantic_domain, base_produced, typed)
@@ -703,11 +703,11 @@ machine account_domain_entry_cast(
             // A policy implementation removes and restores its own domain
             // without a file qualifier. Generic binders still denote the
             // carrier until a concrete instantiation supplies its width.
-            let local: bool = cast.semantic_domain.name.qualifier.kind == |ids|::IDENT_KIND_MISSING && |type_declarations|::installed_numeric_policy(
+            let local: bool8 = cast.semantic_domain.name.qualifier.kind == |ids|::IDENT_KIND_MISSING && |type_declarations|::installed_numeric_policy(
                 typed,
                 resolved.active_module
             ) && !|type_declarations|::policy_integer_parameter(resolved, typed, src_ty);
-            let builtin_policy: bool = resolved_sym == |rside|::SYMBOL_NONE && domain_sym == |rside|::SYMBOL_NONE && is_builtin_numeric_policy_cast(
+            let builtin_policy: bool8 = resolved_sym == |rside|::SYMBOL_NONE && domain_sym == |rside|::SYMBOL_NONE && is_builtin_numeric_policy_cast(
                 source,
                 @tables.type_references,
                 cast.semantic_domain

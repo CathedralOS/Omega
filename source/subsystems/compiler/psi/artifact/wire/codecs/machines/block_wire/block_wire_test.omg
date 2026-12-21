@@ -8,7 +8,7 @@ public trait BlockWireTests {
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     ensures cond
     crashes? Trap {

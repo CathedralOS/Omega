@@ -17,13 +17,13 @@ public data SnapshotTypeRow [copy] {
     fields_len: u64;
     elem_type: u64;
     array_len: u64;
-    array_is_literal: bool;
+    array_is_literal: bool8;
 }
 
 public data SnapshotFieldRow [copy] {
     field_id: u64;
-    is_erased: bool;
-    is_structural: bool;
+    is_erased: bool8;
+    is_structural: bool8;
     child_type: u64;
     scalar_type: u8;
 }
@@ -43,7 +43,7 @@ public data SnapshotFrame [copy] {
 }
 
 public data SnapshotWalkResult [copy] {
-    ok: bool;
+    ok: bool8;
     count: u64;
 }
 
@@ -72,7 +72,7 @@ machine ancestors_contains_loop(
     count: u64,
     idx: u64,
     target: u64
-) -> bool
+) -> bool8
     requires count <= ancestors.length
     requires idx <= count
     terminates by count - idx {

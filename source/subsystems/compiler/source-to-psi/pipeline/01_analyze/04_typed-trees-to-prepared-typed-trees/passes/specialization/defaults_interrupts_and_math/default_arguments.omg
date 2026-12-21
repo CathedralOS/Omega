@@ -8,14 +8,14 @@ public const DEDUP_STATUS_CONFLICTING_MEMBERS: u32 = 1u32;
 
 public data SymbolOwnershipRow [copy] {
     parent_symbol: u32;
-    has_conformance_realization: bool;
-    is_trait_default: bool;
+    has_conformance_realization: bool8;
+    is_trait_default: bool8;
     declaring_trait_symbol: u32;
     requirement_symbol: u32;
 }
 
 public data DefaultMemberMatch [copy] {
-    found: bool;
+    found: bool8;
     machine_symbol: u32;
     declaring_trait_symbol: u32;
     requirement_symbol: u32;
@@ -96,7 +96,7 @@ public machine find_enclosing_default_member(
 machine same_default_member(
     left: DefaultBinderRead,
     right: DefaultBinderRead
-) -> bool {
+) -> bool8 {
     left.machine_symbol == right.machine_symbol && left.declaring_trait_symbol == right.declaring_trait_symbol && left.requirement_symbol == right.requirement_symbol
 }
 
@@ -116,7 +116,7 @@ public machine deduplicate_sorted_default_reads(
         read_index: u64,
         output_reads: @mutable [DefaultBinderRead],
         output_count: u64,
-        has_previous: bool,
+        has_previous: bool8,
         previous_read: DefaultBinderRead
     ) -> DefaultReadDeduplicationResult
         requires read_index <= sorted_reads.length

@@ -6,28 +6,28 @@ use {cli_options}/validation.omg as policies;
 use {cli_options}/subcommands.omg as tokens;
 
 data InspectParseState {
-    help: bool;
-    has_artifact: bool;
+    help: bool8;
+    has_artifact: bool8;
     artifact_len: u64;
-    has_root_path: bool;
+    has_root_path: bool8;
     root_arg_index: u64;
-    root_is_psi_ext: bool;
-    has_machine: bool;
+    root_is_psi_ext: bool8;
+    has_machine: bool8;
     machine_arg_index: u64;
-    has_target: bool;
+    has_target: bool8;
     target_arg_index: u64;
-    has_output: bool;
+    has_output: bool8;
     output_arg_index: u64;
-    has_profile: bool;
+    has_profile: bool8;
     profile_kind: |request|::ProfileActionKind;
     profile_arg_index: u64;
-    has_max_bytes: bool;
+    has_max_bytes: bool8;
     max_bytes: u64;
 }
 
 machine finalize_psi_inspect(
     state: @InspectParseState,
-    verbose: bool
+    verbose: bool8
 ) -> |request|::Invocation {
     match state.help {
         true -> |request|::Invocation::InspectHelp,

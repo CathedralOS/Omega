@@ -29,7 +29,7 @@ public machine with_reflection_bufs<const Test: ReflectionTestFn>()
 }
 
 machine require_true(
-    ok: bool
+    ok: bool8
 )
     crashes? Trap {
     transition ok {
@@ -365,7 +365,7 @@ data ReflectionSliceTestBufs {
     u64s: [u64; 40];
     tparams: [|n|::TypeParamRow; 2];
     lifetimes: [|n|::TextSpan; 2];
-    seen: [bool; 72];
+    seen: [bool8; 72];
     fields_out: [u32; 72];
     tmp_handles: [u32; 48];
     tmp_text: [u8; 20];
@@ -403,7 +403,7 @@ machine fill_name_20(
 }
 
 machine dirty_seen_buf(
-    seen: @mutable [bool],
+    seen: @mutable [bool8],
     idx: u64
 )
     requires idx <= seen.length
@@ -428,7 +428,7 @@ machine push_fields_loop(
     tag: u8,
     idx: u64,
     count: u64
-) -> bool
+) -> bool8
     requires idx <= count && count <= tmp_handles.length && count <= 4294967295u64 && tmp_text.length >= 20u64
     reaches none
     terminates by count - idx {

@@ -70,8 +70,8 @@ const TW_ESC_BSLASH: [u8; 2] = "\\\\";
 const TW_SPACE_1: [u8; 1] = " ";
 
 public data TextScope [copy] {
-    permits_scalar: bool;
-    has_scalar: bool;
+    permits_scalar: bool8;
+    has_scalar: bool8;
 }
 
 public data PolicyTextWriter [copy] {
@@ -87,7 +87,7 @@ public data PolicyTextWriter [copy] {
 // contains only lowercase ASCII, digits, or `_`.
 public machine label_is_valid(
     value: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     match value.length == 0u64 || value.length > 64u64 {
         true -> false,
@@ -103,14 +103,14 @@ public machine label_is_valid(
     machine check_rest(
         s: @[u8],
         i: u64
-    ) -> bool
+    ) -> bool8
         requires i <= s.length
         terminates by s.length - i {
         transition i < s.length {
             false -> true,
             true -> {
                 let b: u8 = s[i];
-                let ok: bool = (b >= 97u8 && b <= 122u8) || (b >= 48u8 && b <= 57u8) || b == 95u8;
+                let ok: bool8 = (b >= 97u8 && b <= 122u8) || (b >= 48u8 && b <= 57u8) || b == 95u8;
                 match ok {
                     false -> false,
                     true -> check_rest(s, i + 1u64)
@@ -123,7 +123,7 @@ public machine label_is_valid(
 machine slices_equal(
     a: @[u8],
     b: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     match a.length != b.length {
         true -> false,
@@ -134,7 +134,7 @@ machine slices_equal(
         x: @[u8],
         y: @[u8],
         i: u64
-    ) -> bool
+    ) -> bool8
         requires x.length == y.length && i <= x.length
         terminates by x.length - i {
         transition i < x.length {
@@ -213,7 +213,7 @@ machine writer_append(
         base: u64,
         c: @[u8],
         i: u64
-    ) -> bool
+    ) -> bool8
         requires i <= c.length && base <= exp.length && c.length <= exp.length - base
         terminates by c.length - i {
         transition i < c.length {
@@ -286,7 +286,7 @@ machine writer_open(
     w: @mutable PolicyTextWriter,
     out: @mutable [u8],
     expected: @[u8],
-    permits_scalar: bool
+    permits_scalar: bool8
 )
     reaches none {
     writer_append(w, out, expected, @TW_OPEN_BRACE[..]);
@@ -332,7 +332,7 @@ machine writer_append_u64(
     out: @mutable [u8],
     expected: @[u8],
     value: u64,
-    with_newline: bool
+    with_newline: bool8
 )
     reaches none {
     mutable buf: [u8; 21];
@@ -373,7 +373,7 @@ machine writer_append_u64(
 public machine text_writer_init(
     mode: u8,
     maximum: u64,
-    row_header: bool,
+    row_header: bool8,
     out: @mutable [u8],
     expected: @[u8]
 ) -> PolicyTextWriter
@@ -446,7 +446,7 @@ public machine text_writer_boolean(
     w: @mutable PolicyTextWriter,
     out: @mutable [u8],
     expected: @[u8],
-    value: bool
+    value: bool8
 )
     reaches none {
     writer_scalar(w, out, expected);
@@ -523,7 +523,7 @@ public machine text_writer_option(
     w: @mutable PolicyTextWriter,
     out: @mutable [u8],
     expected: @[u8],
-    present: bool
+    present: bool8
 )
     reaches none {
     writer_scalar(w, out, expected);
@@ -592,7 +592,7 @@ public machine text_writer_bytes(
 
     machine needs_escape(
         b: u8
-    ) -> bool {
+    ) -> bool8 {
         b == 34u8 || b == 92u8 || b < 32u8 || b > 126u8
     }
 
@@ -677,7 +677,7 @@ public machine text_writer_finish(
 // --- Framed identity reader and package membership verification (`membership/membership.rs`) ---
 
 public data FieldSliceResult [copy] {
-    ok: bool;
+    ok: bool8;
     start: u64;
     end: u64;
     next_pos: u64;
@@ -704,7 +704,7 @@ public data MembershipState [copy] {
 public data ExcerptWindow [copy] {
     start: u64;
     end: u64;
-    has_stopped: bool;
+    has_stopped: bool8;
     stopped: u64;
 }
 
@@ -797,7 +797,7 @@ public machine fields_next(
 // Mirrors `membership.rs::ordinal`: single-pass non-empty u32 decimal without leading zeros.
 public machine parse_ordinal(
     value: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     match value.length == 0u64 || (value.length > 1u64 && value[0] == 48u8) {
         true -> false,
@@ -808,7 +808,7 @@ public machine parse_ordinal(
         s: @[u8],
         i: u64,
         acc: u64
-    ) -> bool
+    ) -> bool8
         requires i <= s.length && acc <= 4294967295u64
         terminates by s.length - i {
         transition i < s.length {
@@ -837,7 +837,7 @@ const LIT_TOOLCHAIN_SOURCE_PREFIX: [u8; 17] = "toolchain-source:";
 machine has_prefix(
     s: @[u8],
     pref: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     match s.length < pref.length {
         true -> false,
@@ -853,8 +853,8 @@ public machine parse_owner_label(
     reaches none {
     mutable zero_digest: [u8; 32];
     let invalid: OwnerLabelResult = OwnerLabelResult { kind: LABEL_OWNER_INVALID, digest: zero_digest };
-    let is_pkg: bool = label.length == 72u64 && has_prefix(label, @LIT_PACKAGE_PREFIX[..]);
-    let is_tc: bool = label.length == 81u64 && has_prefix(label, @LIT_TOOLCHAIN_SOURCE_PREFIX[..]);
+    let is_pkg: bool8 = label.length == 72u64 && has_prefix(label, @LIT_PACKAGE_PREFIX[..]);
+    let is_tc: bool8 = label.length == 81u64 && has_prefix(label, @LIT_TOOLCHAIN_SOURCE_PREFIX[..]);
     match is_pkg {
         true -> decode_hex(@label[8..72], LABEL_OWNER_PACKAGE),
         false ->
@@ -885,7 +885,7 @@ public machine parse_owner_label(
             dst: @mutable [u8; 32],
             k: u8,
             i: u64,
-            any_nonzero: bool
+            any_nonzero: bool8
         ) -> u8
             requires h.length == 64u64 && i <= 32u64
             terminates by 32u64 - i {
@@ -936,7 +936,7 @@ const LIT_RESULT_NONE: [u8; 11] = "result-none";
 machine digest_in_list(
     digest: @[u8; 32],
     allowed: @[[u8; 32]]
-) -> bool
+) -> bool8
     reaches none {
     scan(digest, allowed, 0u64)
 
@@ -944,7 +944,7 @@ machine digest_in_list(
         d: @[u8; 32],
         list: @[[u8; 32]],
         i: u64
-    ) -> bool
+    ) -> bool8
         requires i <= list.length
         terminates by list.length - i {
         transition i < list.length {
@@ -961,7 +961,7 @@ machine digest_in_list(
         a: @[u8; 32],
         b: @[u8; 32],
         i: u64
-    ) -> bool
+    ) -> bool8
         requires i <= 32u64
         terminates by 32u64 - i {
         transition i < 32u64 {
@@ -1701,7 +1701,7 @@ public machine validate_topology(
 // (for ASCII/byte inputs; caller adjusts to UTF-8 char boundaries when needed).
 public machine compute_malformed_excerpt_window(
     identity_len: u64,
-    has_stopped: bool,
+    has_stopped: bool8,
     stopped: u64
 ) -> ExcerptWindow
     reaches none {

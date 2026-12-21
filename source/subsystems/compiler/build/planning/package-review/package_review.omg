@@ -26,16 +26,15 @@ public machine validate_reviewed_native_binding_producer(
     producer_package_id: u64,
     sorted_closure_packages: @[u64],
     closure_package_count: u64
-) -> bool
-    requires closure_package_count <= sorted_closure_packages.length
-{
+) -> bool8
+    requires closure_package_count <= sorted_closure_packages.length {
     |prv|::prv_validate_native_binding_producer(supplier_package_id, producer_package_id, sorted_closure_packages, closure_package_count)
 }
 
 public machine classify_reviewed_native_binding_row(
-    requirement_matches: bool,
-    abi_matches: bool,
-    has_producer_package: bool,
+    requirement_matches: bool8,
+    abi_matches: bool8,
+    has_producer_package: bool8,
     producer_package_id: u64,
     reviewed_package_id: u64
 ) -> u8 {
@@ -43,10 +42,10 @@ public machine classify_reviewed_native_binding_row(
 }
 
 public machine review_provider_boundary_callable_policy(
-    is_installation: bool,
+    is_installation: bool8,
     declared_reach_count: u64,
-    declared_may_suspend: bool,
-    declared_may_block: bool,
+    declared_may_suspend: bool8,
+    declared_may_block: bool8,
     termination_kind: u8
 ) -> |pcl|::BoundaryCallableProjection {
     |prv|::prv_project_boundary_callable_policy(is_installation, declared_reach_count, declared_may_suspend, declared_may_block, termination_kind)
@@ -65,11 +64,11 @@ public machine review_provider_structural_access(
 }
 
 public machine review_validate_policy_activation_match(
-    package_matches: bool,
-    published_program_matches: bool,
-    target_profile_matches: bool,
-    native_target_matches: bool
-) -> bool {
+    package_matches: bool8,
+    published_program_matches: bool8,
+    target_profile_matches: bool8,
+    native_target_matches: bool8
+) -> bool8 {
     |pp|::validate_policy_activation_match(package_matches, published_program_matches, target_profile_matches, native_target_matches)
 }
 
@@ -80,18 +79,18 @@ public machine review_critical_service_class(
 }
 
 public machine review_validate_terminal_permissions_context(
-    has_package: bool,
-    package_matches: bool,
-    has_target: bool,
-    target_matches: bool,
-    has_nonempty_grants: bool
+    has_package: bool8,
+    package_matches: bool8,
+    has_target: bool8,
+    target_matches: bool8,
+    has_nonempty_grants: bool8
 ) -> u8 {
     |tp|::validate_terminal_permissions_context(has_package, package_matches, has_target, target_matches, has_nonempty_grants)
 }
 
 public machine review_validate_contract_expression_depth(
     depth: u64,
-    handle_is_valid: bool
+    handle_is_valid: bool8
 ) -> u8 {
     |cr|::validate_contract_expression_depth(depth, handle_is_valid)
 }
@@ -101,8 +100,7 @@ public machine review_lookup_sorted_toolchain_source(
     package_id: u64,
     file_id: u64
 ) -> u64
-    ensures result <= sorted_sources.length
-{
+    ensures result <= sorted_sources.length {
     |dcc|::lookup_sorted_toolchain_source(sorted_sources, package_id, file_id)
 }
 
@@ -114,9 +112,9 @@ public machine review_carried_init(
 }
 
 public machine review_validate_contract_domain_visibility(
-    domain_is_public: bool,
-    same_owner_as_declaring: bool,
-    declaring_exposes_contract: bool
+    domain_is_public: bool8,
+    same_owner_as_declaring: bool8,
+    declaring_exposes_contract: bool8
 ) -> u8 {
     |dc|::validate_contract_domain_visibility(domain_is_public, same_owner_as_declaring, declaring_exposes_contract)
 }
@@ -126,7 +124,7 @@ public machine review_expand_instruction_service_reach_indexed(
     parent_pool: @[u32],
     direct_services: @[u32],
     service_index_slots: @mutable [u64],
-    visited_services: @mutable [bool],
+    visited_services: @mutable [bool8],
     pending_nodes: @mutable [u64],
     staged_reach: @mutable [u32],
     out_reach: @mutable [u32]
@@ -154,9 +152,9 @@ public machine review_merge_declaration_scopes_indexed(
 }
 
 public machine review_validate_public_domain_roles(
-    has_cleanup_selection: bool,
+    has_cleanup_selection: bool8,
     operator_count: u64,
-    has_arithmetic_policy: bool
+    has_arithmetic_policy: bool8
 ) -> u8 {
     |dom|::validate_public_domain_roles(has_cleanup_selection, operator_count, has_arithmetic_policy)
 }
@@ -184,15 +182,15 @@ public machine review_validate_type_parameter_kind(
 }
 
 public machine review_validate_public_domain_shape(
-    is_public: bool,
+    is_public: bool8,
     type_param_count: u32,
     index_arg_count: u32,
-    has_alias: bool,
-    has_cleanup_selection: bool,
-    has_access_policy: bool,
-    target_type_valid: bool,
-    target_type_is_constrained: bool,
-    target_type_public_ok: bool,
+    has_alias: bool8,
+    has_cleanup_selection: bool8,
+    has_access_policy: bool8,
+    target_type_valid: bool8,
+    target_type_is_constrained: bool8,
+    target_type_public_ok: bool8,
     predicate_presence: u8,
     predicate_fact_count: u64,
     classification: u8
@@ -214,17 +212,17 @@ public machine review_validate_public_domain_shape(
 }
 
 public machine review_validate_public_trait_policy_shape(
-    is_public: bool,
+    is_public: bool8,
     lifetime_param_count: u32,
     conformance_bound_count: u32,
     parent_count: u32,
     requires_count: u32,
     field_count: u32,
     requires_fact_count: u32,
-    has_refines: bool,
+    has_refines: bool8,
     refinement_clause_count: u32,
-    all_type_params_are_type_kind: bool,
-    requirement_identities_unique: bool
+    all_type_params_are_type_kind: bool8,
+    requirement_identities_unique: bool8
 ) -> u8 {
     |tt|::validate_public_trait_policy_shape(
         is_public,
@@ -242,14 +240,14 @@ public machine review_validate_public_trait_policy_shape(
 }
 
 public machine review_validate_public_service_reach_target(
-    is_named_type_ref: bool,
-    unique_trait_match: bool,
-    target_is_boundary: bool,
+    is_named_type_ref: bool8,
+    unique_trait_match: bool8,
+    target_is_boundary: bool8,
     target_lifetime_param_count: u32,
     target_type_param_count: u32,
-    target_source_selected: bool,
-    target_is_public: bool,
-    target_is_toolchain: bool
+    target_source_selected: bool8,
+    target_is_public: bool8,
+    target_is_toolchain: bool8
 ) -> u8 {
     |tt|::validate_public_service_reach_target(
         is_named_type_ref,
@@ -264,20 +262,20 @@ public machine review_validate_public_service_reach_target(
 }
 
 public machine review_validate_public_conformance_policy_shape(
-    is_public: bool,
-    has_alias: bool,
+    is_public: bool8,
+    has_alias: bool8,
     lifetime_param_count: u32,
     type_param_count: u32,
     trait_lifetime_arg_count: u32,
-    witness_symbol_matches: bool,
-    unique_trait_match: bool,
-    trait_source_selected: bool,
-    trait_is_public: bool,
-    trait_is_toolchain: bool,
+    witness_symbol_matches: bool8,
+    unique_trait_match: bool8,
+    trait_source_selected: bool8,
+    trait_is_public: bool8,
+    trait_is_toolchain: bool8,
     member_count: u64,
-    all_members_are_machines: bool,
-    has_indexed_helper_instances: bool,
-    all_helper_instances_checked_ok: bool,
+    all_members_are_machines: bool8,
+    has_indexed_helper_instances: bool8,
+    all_helper_instances_checked_ok: bool8,
     trait_arg_count: u64,
     trait_type_param_count: u64
 ) -> u8 {
@@ -303,13 +301,13 @@ public machine review_validate_public_conformance_policy_shape(
 
 public machine review_validate_reviewed_service_declaration(
     parent_count: u32,
-    has_owner_symbol: bool,
-    unique_trait_match: bool,
-    is_boundary: bool,
+    has_owner_symbol: bool8,
+    unique_trait_match: bool8,
+    is_boundary: bool8,
     lifetime_param_count: u32,
-    is_public: bool,
+    is_public: bool8,
     type_param_count: u32,
-    source_is_selected: bool
+    source_is_selected: bool8
 ) -> u8 {
     |prv|::prv_validate_reviewed_service_declaration(
         parent_count,
@@ -325,20 +323,20 @@ public machine review_validate_reviewed_service_declaration(
 
 public machine review_validate_checked_adapter_provider_row(
     binding_kind: u8,
-    has_nonempty_machine_identity: bool,
-    has_surface_method: bool,
+    has_nonempty_machine_identity: bool8,
+    has_surface_method: bool8,
     sync_invocation_count: u32,
     termination_premise_count: u32,
     entry_claim_count: u32,
     result_claim_count: u32,
     domain_membership_count: u32,
-    unique_trait_signature: bool,
-    all_static_params_type_or_const: bool,
+    unique_trait_signature: bool8,
+    all_static_params_type_or_const: bool8,
     source_param_count: u64,
     surface_param_count: u64,
-    has_result: bool,
-    result_type_valid: bool,
-    all_reach_services_reviewed: bool
+    has_result: bool8,
+    result_type_valid: bool8,
+    all_reach_services_reviewed: bool8
 ) -> u8 {
     |prv|::prv_validate_checked_adapter_provider_row(
         binding_kind,
@@ -362,10 +360,10 @@ public machine review_validate_checked_adapter_provider_row(
 public machine review_is_admitted_external_reach(
     reach_kind: u8,
     boundary_id: u64,
-    is_effect_free_intrinsic: bool,
-    is_generated_accessor: bool,
+    is_effect_free_intrinsic: bool8,
+    is_generated_accessor: bool8,
     sorted_provided_boundaries: @[u64]
-) -> bool {
+) -> bool8 {
     |pp|::is_admitted_external_reach(reach_kind, boundary_id, is_effect_free_intrinsic, is_generated_accessor, sorted_provided_boundaries)
 }
 
@@ -377,8 +375,7 @@ public machine review_carried_add_supplier_slices(
     package_digest: [u8; 32],
     source_commitment: [u8; 32]
 ) -> |dr|::CarriedAddSupplierOutcome
-    ensures result.status != |dr|::CARRIED_OK || result.supplier_count <= suppliers.length
-{
+    ensures result.status != |dr|::CARRIED_OK || result.supplier_count <= suppliers.length {
     |dr|::carried_add_supplier_slices(target_profile, handoff_target, suppliers, supplier_count, package_digest, source_commitment)
 }
 
@@ -391,8 +388,7 @@ public machine review_carried_retain_slices(
     declaration_hash: [u8; 32],
     exposure: u8
 ) -> |dr|::CarriedRetainOutcome
-    ensures result.status != |dr|::CARRIED_OK || result.use_count <= uses.length
-{
+    ensures result.status != |dr|::CARRIED_OK || result.use_count <= uses.length {
     |dr|::carried_retain_slices(suppliers, supplier_count, uses, use_count, owner_package, declaration_hash, exposure)
 }
 
@@ -420,8 +416,7 @@ public machine review_signature_scope_extend_slices(
     add_lifetime_count: u32,
     namespace_kind: u8
 ) -> |tt|::SignatureScopeExtendOutcome
-    ensures result.status != |tt|::TT_OK || (result.binder_count <= binders.length && result.lifetime_count <= lifetimes.length)
-{
+    ensures result.status != |tt|::TT_OK || (result.binder_count <= binders.length && result.lifetime_count <= lifetimes.length) {
     |tt|::signature_scope_extend_slices(binders, binder_count, lifetimes, lifetime_count, owner_symbol, binder_symbols, add_lifetime_count, namespace_kind)
 }
 
@@ -466,7 +461,6 @@ public machine review_merge_accounted_services_sorted_unique(
     additions: @[u64]
 ) -> |pp|::AccountedServicesMergeResult
     requires current_count <= out_services.length
-    ensures result.count <= out_services.length
-{
+    ensures result.count <= out_services.length {
     |pp|::merge_accounted_services_sorted_unique(out_services, current_count, additions)
 }

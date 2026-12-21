@@ -15,16 +15,16 @@ public const CRASH_CEILING_INFERRED: u64 = 2u64;
 
 public data NumericContractRow [copy] {
     kind: u64;
-    has_binding: bool;
-    facts_span_valid: bool;
+    has_binding: bool8;
+    facts_span_valid: bool8;
     fact_count: u64;
     cause_id: u64;
     clauses_hash: u64;
 }
 
 public data NumericSourceInput [copy] {
-    has_scalar_result: bool;
-    has_contract_roster: bool;
+    has_scalar_result: bool8;
+    has_contract_roster: bool8;
     catalog_requires_count: u64;
     catalog_requires_hash: u64;
     crash_ceiling_kind: u64;
@@ -37,8 +37,8 @@ public data NumericValidationResult [copy] {
     requires_count: u64;
     ensures_checked: u64;
     routes_count: u64;
-    skipped_empty_requires_canon: bool;
-    skipped_empty_routes_canon: bool;
+    skipped_empty_requires_canon: bool8;
+    skipped_empty_routes_canon: bool8;
 }
 
 data NumericScanResult [copy] {
@@ -173,8 +173,8 @@ public machine validate_numeric_contract_sources(
                         skipped_empty_routes_canon: false
                     },
                 false -> {
-                    let both_req_empty: bool = scanned.requires_count == 0u64 && input.catalog_requires_count == 0u64;
-                    let req_ok: bool = match both_req_empty {
+                    let both_req_empty: bool8 = scanned.requires_count == 0u64 && input.catalog_requires_count == 0u64;
+                    let req_ok: bool8 = match both_req_empty {
                         true -> true,
                         false -> scanned.requires_count == input.catalog_requires_count && scanned.requires_hash == input.catalog_requires_hash
                     };
@@ -204,8 +204,8 @@ public machine validate_numeric_contract_sources(
                                         true -> 0u64,
                                         false -> input.catalog_routes_count
                                     };
-                                    let both_routes_empty: bool = scanned.routes_count == 0u64 && expected_routes_count == 0u64;
-                                    let routes_ok: bool = match both_routes_empty {
+                                    let both_routes_empty: bool8 = scanned.routes_count == 0u64 && expected_routes_count == 0u64;
+                                    let routes_ok: bool8 = match both_routes_empty {
                                         true -> true,
                                         false -> scanned.routes_count == expected_routes_count && scanned.routes_hash == input.catalog_routes_hash
                                     };

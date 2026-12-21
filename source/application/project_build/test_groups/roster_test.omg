@@ -11,7 +11,7 @@ public trait RosterTests {
 }
 
 machine check(
-    ok: bool
+    ok: bool8
 )
     crashes? Trap {
     transition ok {
@@ -48,7 +48,7 @@ public machine test_order_and_last_failure_survive_filtered_disabled_and_empty_g
     mutable groups: [|returned|::Registration; 5];
     mutable rows: [|policy|::AdmittedTestGroupRow; 5];
     mutable entries: [|tests|::Entry; 7];
-    let selected: [bool; 5] = [true, false, true, true, true];
+    let selected: [bool8; 5] = [true, false, true, true, true];
     rows[0].requirement_symbol_id = 11;
     rows[1].event_ordinal = 1;
     rows[1].requirement_symbol_id = 13;
@@ -114,7 +114,7 @@ public machine test_reject_inconsistent_roster_bounds_and_ordinals()
     mutable groups: [|returned|::Registration; 1];
     mutable rows: [|policy|::AdmittedTestGroupRow; 1];
     mutable entries: [|tests|::Entry; 1];
-    let selected: [bool; 1] = [true];
+    let selected: [bool8; 1] = [true];
     mutable plan: |roster|::Plan;
     check(|preflight|::prepare(@mutable plan, @groups[..], @rows[..], @selected[..0], @entries[..], 2, |preflight|::Route::Psi) in |preflight|::Result::Invalid);
     rows[0].event_ordinal = 1;

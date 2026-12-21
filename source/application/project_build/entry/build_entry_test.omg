@@ -13,7 +13,7 @@ public trait BuildEntryTests {
 }
 
 machine require_true(
-    condition: bool
+    condition: bool8
 )
     crashes? Trap {
     match condition {
@@ -218,7 +218,7 @@ machine free_machine(
 machine listed(
     catalog: @|profiles|::Catalog,
     expected: u64
-) -> bool {
+) -> bool8 {
     match |profiles|::finish(catalog) {
         |profiles|::Listing::Ready { count } -> count == expected,
         _ -> false
@@ -268,7 +268,7 @@ machine record_profile(
     declaration: |machine_decls|::Machine,
     names: @mutable [|profiles|::Name],
     catalog: @mutable |profiles|::Catalog
-) -> bool {
+) -> bool8 {
     let slot: u64 = declaration.path.start.arena_index as u64;
     transition {
         !|entry|::is_free_machine(declaration) -> true,

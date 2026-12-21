@@ -12,13 +12,13 @@ public machine referent_read_path(
 public machine point_eq(
     a: |re|::ProgramPoint,
     b: |re|::ProgramPoint
-) -> bool {
+) -> bool8 {
     |re|::point_eq(a, b)
 }
 
 public machine should_plan_reference_ends(
     active_machine_count: u64
-) -> bool {
+) -> bool8 {
     |re|::should_plan_reference_ends(active_machine_count)
 }
 
@@ -55,7 +55,7 @@ public machine install_machine_reference_ends_into(
 public machine install_machine_default_obligations_into(
     blocks: @[|re|::BlockSpan],
     ops: @[|defo|::DefaultOpSpec],
-    resolve_reads: bool,
+    resolve_reads: bool8,
     clauses: @[|defo|::RequiredClauseSpec],
     backings: @[|defo|::ResolvedBackingSpec],
     places: @[|re|::PlaceNode],
@@ -66,7 +66,7 @@ public machine install_machine_default_obligations_into(
     out_extra_clauses: @mutable [|defo|::ExtraClauseDemand],
     out_extra_reads: @mutable [|defo|::ExtraReadDemand],
     read_path_buf: @mutable [|re|::PathSegment],
-    contents_present: @mutable [bool]
+    contents_present: @mutable [bool8]
 ) -> |defo|::InstallDefaultsResult {
     |defo|::install_machine_default_obligations_into(
         blocks,

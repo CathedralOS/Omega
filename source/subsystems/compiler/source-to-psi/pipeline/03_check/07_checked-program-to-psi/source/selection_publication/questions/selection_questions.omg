@@ -14,7 +14,7 @@ public data CanonicalizeOutcome [copy] {
 }
 
 public data RequirementLookup [copy] {
-    found: bool;
+    found: bool8;
     selection_digest: u64;
 }
 
@@ -35,7 +35,7 @@ public data BuildSiteRow [copy] {
 }
 
 public data BuildSiteLookup [copy] {
-    found: bool;
+    found: bool8;
 
     machine: u64;
 
@@ -81,7 +81,7 @@ public data ComponentHeadRow [copy] {
 }
 
 public data FoldedTargetLookup [copy] {
-    found: bool;
+    found: bool8;
     head_block: u64;
     original_machine: u64;
 }
@@ -89,14 +89,14 @@ public data FoldedTargetLookup [copy] {
 public machine requirement_key_equals(
     left: RequirementSelectionRow,
     right: RequirementSelectionRow
-) -> bool {
+) -> bool8 {
     left.caller_machine == right.caller_machine && left.required_contract == right.required_contract && left.implementation_machine == right.implementation_machine
 }
 
 public machine requirement_key_less_than(
     left: RequirementSelectionRow,
     right: RequirementSelectionRow
-) -> bool {
+) -> bool8 {
     match left.caller_machine < right.caller_machine {
         true -> true,
         false ->
@@ -118,7 +118,7 @@ public machine requirement_key_less_than(
 public machine build_site_key_equals(
     left: BuildSiteKey,
     right: BuildSiteKey
-) -> bool {
+) -> bool8 {
     left.owner_arena == right.owner_arena && left.owner_generation == right.owner_generation && left.expression_arena == right.expression_arena
         && left.expression_generation == right.expression_generation
 }
@@ -126,7 +126,7 @@ public machine build_site_key_equals(
 public machine build_site_key_less_than(
     left: BuildSiteKey,
     right: BuildSiteKey
-) -> bool {
+) -> bool8 {
     match left.owner_arena < right.owner_arena {
         true -> true,
         false ->
@@ -158,7 +158,7 @@ public machine call_site_less_than(
     left_site: u64,
     right_machine: u64,
     right_site: u64
-) -> bool {
+) -> bool8 {
     match left_machine < right_machine {
         true -> true,
         false ->
@@ -173,7 +173,7 @@ machine requirements_are_sorted_loop(
     rows: @[RequirementSelectionRow],
     row_count: u64,
     current_index: u64
-) -> bool
+) -> bool8
     requires row_count <= rows.length
     requires current_index > 0u64
     requires current_index <= row_count
@@ -393,7 +393,7 @@ machine build_sites_are_sorted_loop(
     sites: @[BuildSiteRow],
     site_count: u64,
     current_index: u64
-) -> bool
+) -> bool8
     requires site_count <= sites.length
     requires current_index > 0u64
     requires current_index <= site_count
@@ -504,7 +504,7 @@ machine has_duplicate_build_site_loop(
     sites: @[BuildSiteRow],
     site_count: u64,
     current_index: u64
-) -> bool
+) -> bool8
     requires site_count <= sites.length
     requires current_index > 0u64
     requires current_index <= site_count
@@ -599,7 +599,7 @@ machine call_origins_are_sorted_loop(
     origins: @[CallOriginRow],
     origin_count: u64,
     current_index: u64
-) -> bool
+) -> bool8
     requires origin_count <= origins.length
     requires current_index > 0u64
     requires current_index <= origin_count
@@ -722,7 +722,7 @@ machine sort_call_origins_heapsort(
 public machine sort_call_origins_guarded(
     origins: @mutable [CallOriginRow],
     origin_count: u64
-) -> bool
+) -> bool8
     requires origin_count <= origins.length {
     match origin_count <= 1u64 {
         true -> false,
@@ -791,7 +791,7 @@ public machine lookup_unique_call_origin(
                 false -> UniqueCallOriginLookup { status_code: 1u64, owner_symbol: 0u64, source_node: 0u64 },
                 true -> {
                     let next_index: u64 = start_index + 1u64;
-                    let is_competing: bool = match next_index < origin_count {
+                    let is_competing: bool8 = match next_index < origin_count {
                         false -> false,
                         true -> sorted_origins[next_index].machine == machine_id && sorted_origins[next_index].site_id == site_id
                     };
@@ -813,7 +813,7 @@ machine cleanup_bindings_are_sorted_loop(
     bindings: @[CleanupBindingRow],
     binding_count: u64,
     current_index: u64
-) -> bool
+) -> bool8
     requires binding_count <= bindings.length
     requires current_index > 0u64
     requires current_index <= binding_count
@@ -924,7 +924,7 @@ machine has_duplicate_cleanup_carrier_loop(
     bindings: @[CleanupBindingRow],
     binding_count: u64,
     current_index: u64
-) -> bool
+) -> bool8
     requires binding_count <= bindings.length
     requires current_index > 0u64
     requires current_index <= binding_count
@@ -1024,7 +1024,7 @@ machine component_heads_strictly_sorted_loop(
     heads: @[ComponentHeadRow],
     head_count: u64,
     current_index: u64
-) -> bool
+) -> bool8
     requires head_count <= heads.length
     requires current_index > 0u64
     requires current_index <= head_count
@@ -1042,7 +1042,7 @@ machine component_heads_strictly_sorted_loop(
 public machine validate_component_heads_strict_order(
     heads: @[ComponentHeadRow],
     head_count: u64
-) -> bool
+) -> bool8
     requires head_count <= heads.length {
     match head_count <= 1u64 {
         true -> true,
@@ -1054,7 +1054,7 @@ machine successor_edges_are_sorted_loop(
     edges: @[SuccessorEdgeRow],
     edge_count: u64,
     current_index: u64
-) -> bool
+) -> bool8
     requires edge_count <= edges.length
     requires current_index > 0u64
     requires current_index <= edge_count
@@ -1164,7 +1164,7 @@ machine sort_successor_edges_heapsort(
 public machine sort_successor_edges_guarded(
     edges: @mutable [SuccessorEdgeRow],
     edge_count: u64
-) -> bool
+) -> bool8
     requires edge_count <= edges.length {
     match edge_count <= 1u64 {
         true -> false,

@@ -29,7 +29,7 @@ public data AcceptanceStreamRow [copy] {
     kind: u64;
     key_id: u64;
     meaning_len: u64;
-    meaning_ends_with_lf: bool;
+    meaning_ends_with_lf: bool8;
 }
 
 public data AcceptanceReadOutcome [copy] {
@@ -160,7 +160,7 @@ public machine budget_charge_decisions(
 machine row_strictly_after(
     prev: AcceptanceStreamRow,
     cur: AcceptanceStreamRow
-) -> bool {
+) -> bool8 {
     transition (prev.kind < cur.kind) {
         true -> {
             true
@@ -276,7 +276,7 @@ public machine validate_acceptance_rows_stream(
 
 // Advances monotone package index with cached identity (mirrors backported writer.rs).
 data CursorAdvance [copy] {
-    found: bool;
+    found: bool8;
     pkg_idx: u64;
     cached_id: u64;
     total_hashes: u64;

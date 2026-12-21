@@ -107,21 +107,21 @@ public const PLAN_ERR_BUFFER_CAPACITY: u8 = 50u8;
 public data SchemaFieldRecord [copy] {
     handle: u32;
     member_identity: |reflection|::ByteSpan;
-    owner_case_valid: bool;
-    owner_case_is_case_node: bool;
+    owner_case_valid: bool8;
+    owner_case_is_case_node: bool8;
     case_identity: |reflection|::ByteSpan;
     name: |reflection|::ByteSpan;
     qualified_type: |reflection|::ByteSpan;
     declaration_position: u32;
-    has_stable_number: bool;
+    has_stable_number: bool8;
     stable_number: u64;
-    erased: bool;
+    erased: bool8;
 }
 
 public data SemanticSchemaHeader [copy] {
     root_handle: u32;
     owner_identity: |reflection|::ByteSpan;
-    has_application_identity: bool;
+    has_application_identity: bool8;
     application_identity: |reflection|::ByteSpan;
     source_revision: |reflection|::ByteSpan;
     fields_start: u64;
@@ -130,25 +130,25 @@ public data SemanticSchemaHeader [copy] {
 
 public data FieldCollectionImageEntry [copy] {
     runtime_image: |reflection|::ByteSpan;
-    valid_image: bool;
+    valid_image: bool8;
     header: SemanticSchemaHeader;
 }
 
 public data PlanCallArgumentBinding [copy] {
-    constructed_type_valid: bool;
-    is_type_schema: bool;
+    constructed_type_valid: bool8;
+    is_type_schema: bool8;
     value_node: u32;
 }
 
 public data PlanReceiptEnvelope [copy] {
-    site_matches: bool;
-    charge_valid: bool;
-    is_materialized: bool;
+    site_matches: bool8;
+    charge_valid: bool8;
+    is_materialized: bool8;
     result_node: u32;
-    caller_exists: bool;
+    caller_exists: bool8;
     caller_state_count: u64;
-    caller_return_type_valid: bool;
-    result_is_closed_data: bool;
+    caller_return_type_valid: bool8;
+    result_is_closed_data: bool8;
     result_core_vocabulary: u8;
     call_argument_count: u64;
     receipt_argument_count: u64;
@@ -162,18 +162,18 @@ public data CallerRuleRow [copy] {
 
 public data ObservationRow [copy] {
     region_handle: u32;
-    has_demand: bool;
+    has_demand: bool8;
     demand_kind: u8;
     operations_mask: u16;
     external_read_kind: u8;
-    external_write: bool;
+    external_write: bool8;
     exposure: u8;
 }
 
 public data NormalizedAccessPlan [copy] {
     status: u8;
     root_handle: u32;
-    has_issuance: bool;
+    has_issuance: bool8;
     issuance_start: u64;
     issuance_length: u64;
     reader_row_count: u64;
@@ -345,7 +345,7 @@ public machine empty_observation_row(
 
 public machine observation_row_has_active_operation(
     row: ObservationRow
-) -> bool
+) -> bool8
     reaches none {
     match !row.has_demand {
         true -> false,
@@ -394,7 +394,7 @@ machine field_present_once(
     payload_start: u64,
     payload_length: u64,
     expected_name: @[u8]
-) -> bool
+) -> bool8
     reaches none
     requires payload_start <= fields.length && payload_length <= fields.length - payload_start {
     count_matching_field_name_loop(fields, byte_pool, payload_start, payload_length, expected_name, 0u64, 0u64) == 1u64
@@ -408,7 +408,7 @@ machine lookup_field_loop(
     payload_length: u64,
     expected_name: @[u8],
     field_offset: u64,
-    found_any: bool,
+    found_any: bool8,
     found_node: u32
 ) -> FieldLookupOutcome
     reaches none
@@ -456,7 +456,7 @@ machine read_bool_field(
     payload_start: u64,
     payload_length: u64,
     expected_name: @[u8],
-    out_value: @mutable bool
+    out_value: @mutable bool8
 ) -> u8
     reaches none {
     let looked_up: FieldLookupOutcome = lookup_named_field(fields, byte_pool, payload_start, payload_length, expected_name);
@@ -483,7 +483,7 @@ machine read_word_field(
     payload_length: u64,
     expected_name: @[u8],
     out_value: @mutable u64,
-    out_overflow: @mutable bool
+    out_overflow: @mutable bool8
 ) -> u8
     reaches none {
     let looked_up: FieldLookupOutcome = lookup_named_field(fields, byte_pool, payload_start, payload_length, expected_name);
@@ -566,7 +566,7 @@ machine decode_active_slice(
                             },
                         false -> {
                             mutable count_value: u64 = 0u64;
-                            mutable count_overflow: bool = false;
+                            mutable count_overflow: bool8 = false;
                             let count_status: u8 = read_word_field(
                                 nodes,
                                 fields,
@@ -632,15 +632,15 @@ machine decode_callable_node(
         false -> PLAN_ERR_NOT_CASE,
         true -> {
             let case_node: |reflection|::ValueNode = nodes[position];
-            let is_machine: bool = |reflection|::byte_span_equals_slice(byte_pool, case_node.tag, @NAME_MACHINE[..]);
-            let is_requirement: bool = |reflection|::byte_span_equals_slice(byte_pool, case_node.tag, @NAME_REQUIREMENT[..]);
+            let is_machine: bool8 = |reflection|::byte_span_equals_slice(byte_pool, case_node.tag, @NAME_MACHINE[..]);
+            let is_requirement: bool8 = |reflection|::byte_span_equals_slice(byte_pool, case_node.tag, @NAME_REQUIREMENT[..]);
             match !is_machine && !is_requirement {
                 true -> PLAN_ERR_CALLABLE_KIND,
                 false ->
                     match case_node.payload_start <= fields.length && case_node.payload_length <= fields.length - case_node.payload_start {
                         false -> PLAN_ERR_ROSTER_MISMATCH,
                         true -> {
-                            let roster_ok: bool = case_node.payload_length == 3u64 && field_present_once(
+                            let roster_ok: bool8 = case_node.payload_length == 3u64 && field_present_once(
                                 fields,
                                 byte_pool,
                                 case_node.payload_start,
@@ -956,7 +956,7 @@ machine has_duplicate_member_identity_loop(
     member_count: u64,
     schema_bytes: @[u8],
     check_index: u64
-) -> bool
+) -> bool8
     reaches none
     requires member_count <= sorted_members.length
     requires check_index <= member_count
@@ -1044,7 +1044,7 @@ machine decode_described_field(
             match record_node.payload_start <= fields.length && record_node.payload_length <= fields.length - record_node.payload_start {
                 false -> DecodeFieldOutcome { status: PLAN_ERR_ROSTER_MISMATCH, field_handle: 0u32 },
                 true -> {
-                    let roster_ok: bool = record_node.payload_length == 11u64 && field_present_once(
+                    let roster_ok: bool8 = record_node.payload_length == 11u64 && field_present_once(
                         fields,
                         byte_pool,
                         record_node.payload_start,
@@ -1085,11 +1085,11 @@ machine decode_described_field(
                                     mutable field_name: |reflection|::ByteSpan = |reflection|::empty_byte_span();
                                     mutable qualified_type: |reflection|::ByteSpan = |reflection|::empty_byte_span();
                                     mutable declaration_position: u64 = 0u64;
-                                    mutable position_overflow: bool = false;
-                                    mutable has_stable_number: bool = false;
+                                    mutable position_overflow: bool8 = false;
+                                    mutable has_stable_number: bool8 = false;
                                     mutable stable_number: u64 = 0u64;
-                                    mutable stable_overflow: bool = false;
-                                    mutable is_erased: bool = false;
+                                    mutable stable_overflow: bool8 = false;
+                                    mutable is_erased: bool8 = false;
 
                                     let status_owner: u8 = read_bytes_field(
                                         nodes,
@@ -1129,7 +1129,7 @@ machine decode_described_field(
                                     match status_rev != PLAN_STATUS_OK {
                                         true -> DecodeFieldOutcome { status: status_rev, field_handle: 0u32 },
                                         false -> {
-                                            let owner_matches: bool = |reflection|::byte_spans_equal(
+                                            let owner_matches: bool8 = |reflection|::byte_spans_equal(
                                                 byte_pool,
                                                 owner_identity,
                                                 schema_bytes,
@@ -1267,7 +1267,7 @@ machine decode_described_field(
                                                                                         true -> expected.stable_number,
                                                                                         false -> 0u64
                                                                                     };
-                                                                                    let correspondence_ok: bool = !position_overflow && !stable_overflow
+                                                                                    let correspondence_ok: bool8 = !position_overflow && !stable_overflow
                                                                                         && |reflection|::byte_spans_equal(
                                                                                         byte_pool,
                                                                                         case_identity,
@@ -1400,7 +1400,7 @@ machine decode_collection_fields_loop(
                                 true -> supplied_field.stable_number,
                                 false -> 0u64
                             };
-                            let correspondence_ok: bool = !expected.owner_case_valid && |reflection|::byte_spans_equal(
+                            let correspondence_ok: bool8 = !expected.owner_case_valid && |reflection|::byte_spans_equal(
                                 schema_bytes,
                                 supplied_field.name,
                                 schema_bytes,
@@ -1506,7 +1506,7 @@ machine decode_described_field_collection(
                                                     match !supplied_header.has_application_identity {
                                                         true -> DecodeRegionsOutcome { status: PLAN_ERR_COLLECTION_MISSING_APP, region_count: 0u64 },
                                                         false -> {
-                                                            let owner_ok: bool = |reflection|::byte_spans_equal(
+                                                            let owner_ok: bool8 = |reflection|::byte_spans_equal(
                                                                 schema_bytes,
                                                                 supplied_header.owner_identity,
                                                                 schema_bytes,
@@ -1908,7 +1908,7 @@ machine decode_atomic_operations_mask(
             match record_node.payload_start <= fields.length && record_node.payload_length <= fields.length - record_node.payload_start {
                 false -> PLAN_ERR_ROSTER_MISMATCH,
                 true -> {
-                    let roster_ok: bool = record_node.payload_length == 12u64 && field_present_once(
+                    let roster_ok: bool8 = record_node.payload_length == 12u64 && field_present_once(
                         fields,
                         byte_pool,
                         record_node.payload_start,
@@ -1944,18 +1944,18 @@ machine decode_atomic_operations_mask(
                     match !roster_ok {
                         true -> PLAN_ERR_ROSTER_MISMATCH,
                         false -> {
-                            mutable flag_load: bool = false;
-                            mutable flag_store: bool = false;
-                            mutable flag_fetch_add: bool = false;
-                            mutable flag_fetch_sub: bool = false;
-                            mutable flag_fetch_xor: bool = false;
-                            mutable flag_fetch_or: bool = false;
-                            mutable flag_fetch_and: bool = false;
-                            mutable flag_swap: bool = false;
-                            mutable flag_compare_exchange: bool = false;
-                            mutable flag_compare_exchange_once: bool = false;
-                            mutable flag_try_exchange: bool = false;
-                            mutable flag_try_exchange_once: bool = false;
+                            mutable flag_load: bool8 = false;
+                            mutable flag_store: bool8 = false;
+                            mutable flag_fetch_add: bool8 = false;
+                            mutable flag_fetch_sub: bool8 = false;
+                            mutable flag_fetch_xor: bool8 = false;
+                            mutable flag_fetch_or: bool8 = false;
+                            mutable flag_fetch_and: bool8 = false;
+                            mutable flag_swap: bool8 = false;
+                            mutable flag_compare_exchange: bool8 = false;
+                            mutable flag_compare_exchange_once: bool8 = false;
+                            mutable flag_try_exchange: bool8 = false;
+                            mutable flag_try_exchange_once: bool8 = false;
 
                             let status_1: u8 = read_bool_field(
                                 nodes,
@@ -2241,7 +2241,7 @@ machine decode_observation(
                         false ->
                             match |reflection|::byte_span_equals_slice(byte_pool, case_node.tag, @NAME_STABLE[..]) {
                                 true -> {
-                                    let roster_ok: bool = case_node.payload_length == 5u64 && field_present_once(
+                                    let roster_ok: bool8 = case_node.payload_length == 5u64 && field_present_once(
                                         fields,
                                         byte_pool,
                                         case_node.payload_start,
@@ -2257,10 +2257,10 @@ machine decode_observation(
                                                 row: empty_observation_row()
                                             },
                                         false -> {
-                                            mutable flag_read: bool = false;
-                                            mutable flag_take: bool = false;
-                                            mutable flag_write: bool = false;
-                                            mutable flag_swap: bool = false;
+                                            mutable flag_read: bool8 = false;
+                                            mutable flag_take: bool8 = false;
+                                            mutable flag_write: bool8 = false;
+                                            mutable flag_swap: bool8 = false;
                                             mutable exposure_value: u8 = 0u8;
                                             let status_read: u8 = read_bool_field(
                                                 nodes,
@@ -2374,7 +2374,7 @@ machine decode_observation(
                                 false ->
                                     match |reflection|::byte_span_equals_slice(byte_pool, case_node.tag, @NAME_EXTERNAL[..]) {
                                         true -> {
-                                            let roster_ok: bool = case_node.payload_length == 3u64 && field_present_once(
+                                            let roster_ok: bool8 = case_node.payload_length == 3u64 && field_present_once(
                                                 fields,
                                                 byte_pool,
                                                 case_node.payload_start,
@@ -2410,17 +2410,17 @@ machine decode_observation(
                                                                                 row: empty_observation_row()
                                                                             },
                                                                         false -> {
-                                                                            let is_read_none: bool = |reflection|::byte_span_equals_slice(
+                                                                            let is_read_none: bool8 = |reflection|::byte_span_equals_slice(
                                                                                 byte_pool,
                                                                                 read_case.tag,
                                                                                 @NAME_NONE_VARIANT[..]
                                                                             );
-                                                                            let is_read_read: bool = |reflection|::byte_span_equals_slice(
+                                                                            let is_read_read: bool8 = |reflection|::byte_span_equals_slice(
                                                                                 byte_pool,
                                                                                 read_case.tag,
                                                                                 @NAME_READ_VARIANT[..]
                                                                             );
-                                                                            let is_read_take: bool = |reflection|::byte_span_equals_slice(
+                                                                            let is_read_take: bool8 = |reflection|::byte_span_equals_slice(
                                                                                 byte_pool,
                                                                                 read_case.tag,
                                                                                 @NAME_TAKE_VARIANT[..]
@@ -2440,7 +2440,7 @@ machine decode_observation(
                                                                                                 false -> EXTERNAL_READ_TAKE
                                                                                             }
                                                                                     };
-                                                                                    mutable flag_write: bool = false;
+                                                                                    mutable flag_write: bool8 = false;
                                                                                     mutable exposure_value: u8 = 0u8;
                                                                                     let write_status: u8 = read_bool_field(
                                                                                         nodes,
@@ -2510,7 +2510,7 @@ machine decode_observation(
                                                         row: empty_observation_row()
                                                     },
                                                 true -> {
-                                                    let roster_ok: bool = case_node.payload_length == 2u64 && field_present_once(
+                                                    let roster_ok: bool8 = case_node.payload_length == 2u64 && field_present_once(
                                                         fields,
                                                         byte_pool,
                                                         case_node.payload_start,
@@ -2760,7 +2760,7 @@ machine decode_rule_set_loop(
                                 next_caller_pool_count: pool_cursor
                             },
                         true -> {
-                            let roster_ok: bool = row_node.payload_length == 2u64 && field_present_once(
+                            let roster_ok: bool8 = row_node.payload_length == 2u64 && field_present_once(
                                 fields,
                                 byte_pool,
                                 row_node.payload_start,
@@ -2951,7 +2951,7 @@ machine decode_observations_loop(
                                 observation_count: output_cursor
                             },
                         true -> {
-                            let roster_ok: bool = row_node.payload_length == 2u64 && field_present_once(
+                            let roster_ok: bool8 = row_node.payload_length == 2u64 && field_present_once(
                                 fields,
                                 byte_pool,
                                 row_node.payload_start,
@@ -3123,7 +3123,7 @@ machine source_describes_callable_loop(
     target_bytes: @[u8],
     target_callable: |reflection|::CallableDescription,
     known_index: u64
-) -> bool
+) -> bool8
     reaches none
     requires known_index <= known_callables.length
     terminates by known_callables.length - known_index {
@@ -3277,7 +3277,7 @@ machine dedup_sorted_callers_loop(
         false -> write_offset,
         true -> {
             let current: |reflection|::CallableDescription = caller_pool[slice_start + read_offset];
-            let is_duplicate: bool = match write_offset > 0u64 {
+            let is_duplicate: bool8 = match write_offset > 0u64 {
                 false -> false,
                 true -> |reflection|::callable_descriptions_equal(byte_pool, caller_pool[slice_start + write_offset - 1u64], byte_pool, current)
             };
@@ -3298,7 +3298,7 @@ machine validate_callers_well_formed_loop(
     slice_start: u64,
     slice_length: u64,
     offset: u64
-) -> bool
+) -> bool8
     reaches none
     requires slice_start <= caller_pool.length && slice_length <= caller_pool.length - slice_start
     requires offset <= slice_length
@@ -3426,7 +3426,7 @@ machine normalize_rule_rows_callers_loop(
         false -> PLAN_STATUS_OK,
         true -> {
             let row: CallerRuleRow = rows[row_index];
-            let region_valid: bool = row.region_handle == root_handle || find_member_by_handle_loop(sorted_members, member_count, row.region_handle, 0u64) < member_count;
+            let region_valid: bool8 = row.region_handle == root_handle || find_member_by_handle_loop(sorted_members, member_count, row.region_handle, 0u64) < member_count;
             match !region_valid {
                 true -> PLAN_ERR_MISSING_REGION,
                 false ->
@@ -3588,7 +3588,7 @@ machine dedup_sorted_rule_rows_loop(
         false -> write_index,
         true -> {
             let current: CallerRuleRow = rows[read_index];
-            let is_duplicate: bool = match write_index > 0u64 {
+            let is_duplicate: bool8 = match write_index > 0u64 {
                 false -> false,
                 true -> compare_caller_rule_rows(caller_pool, byte_pool, rows[write_index - 1u64], current) == 0i8
             };
@@ -3801,7 +3801,7 @@ machine dedup_sorted_observations_loop(
         false -> write_index,
         true -> {
             let current: ObservationRow = observations[read_index];
-            let is_duplicate: bool = match write_index > 0u64 {
+            let is_duplicate: bool8 = match write_index > 0u64 {
                 false -> false,
                 true -> compare_observation_rows(observations[write_index - 1u64], current) == 0i8
             };
@@ -3921,7 +3921,7 @@ machine dedup_sorted_services_loop(
         false -> write_index,
         true -> {
             let current: u64 = services[read_index];
-            let is_duplicate: bool = match write_index > 0u64 {
+            let is_duplicate: bool8 = match write_index > 0u64 {
                 false -> false,
                 true -> services[write_index - 1u64] == current
             };
@@ -3939,7 +3939,7 @@ machine dedup_sorted_services_loop(
 machine find_unique_type_schema_arg_loop(
     call_arguments: @[PlanCallArgumentBinding],
     argument_index: u64,
-    found_any: bool,
+    found_any: bool8,
     found_node: u32
 ) -> UniqueTypeSchemaArgOutcome
     reaches none
@@ -3983,7 +3983,7 @@ public machine normalize_access_plan(
     root_handle: u32,
     sorted_members: @[SchemaFieldRecord],
     member_count: u64,
-    has_issuance: bool,
+    has_issuance: bool8,
     issuance_start: u64,
     issuance_length: u64,
     caller_pool: @mutable [|reflection|::CallableDescription],
@@ -4005,14 +4005,14 @@ public machine normalize_access_plan(
     requires writer_row_count <= writers.length
     requires observation_count <= observations.length
     requires reach_service_count <= reach_services.length {
-    let issuance_bounds_ok: bool = match !has_issuance {
+    let issuance_bounds_ok: bool8 = match !has_issuance {
         true -> true,
         false -> issuance_start <= caller_pool.length && issuance_length <= caller_pool.length - issuance_start
     };
     match !issuance_bounds_ok {
         true -> empty_normalized_access_plan(PLAN_ERR_BAD_CALLER_IDENTITY),
         false -> {
-            let issuance_valid: bool = match !has_issuance {
+            let issuance_valid: bool8 = match !has_issuance {
                 true -> true,
                 false -> validate_callers_well_formed_loop(caller_pool, byte_pool, issuance_start, issuance_length, 0u64)
             };
@@ -4206,7 +4206,7 @@ public machine normalize_for_schema(
                                                                                                                         false ->
                                                                                                                             empty_normalized_access_plan(PLAN_ERR_ROSTER_MISMATCH),
                                                                                                                         true -> {
-                                                                                                                            let plan_roster_ok: bool = plan_node.payload_length == 9u64
+                                                                                                                            let plan_roster_ok: bool8 = plan_node.payload_length == 9u64
                                                                                                                                 && field_present_once(
                                                                                                                                 fields,
                                                                                                                                 byte_pool,
@@ -4378,12 +4378,12 @@ machine decode_plan_body(
                     match issuance_node.payload_start <= fields.length && issuance_node.payload_length <= fields.length - issuance_node.payload_start {
                         false -> empty_normalized_access_plan(PLAN_ERR_ROSTER_MISMATCH),
                         true -> {
-                            let is_only: bool = |reflection|::byte_span_equals_slice(byte_pool, issuance_node.tag, @NAME_ONLY[..]);
-                            let is_unrestricted: bool = |reflection|::byte_span_equals_slice(byte_pool, issuance_node.tag, @NAME_UNRESTRICTED[..]);
+                            let is_only: bool8 = |reflection|::byte_span_equals_slice(byte_pool, issuance_node.tag, @NAME_ONLY[..]);
+                            let is_unrestricted: bool8 = |reflection|::byte_span_equals_slice(byte_pool, issuance_node.tag, @NAME_UNRESTRICTED[..]);
                             match !is_only && !is_unrestricted {
                                 true -> empty_normalized_access_plan(PLAN_ERR_ISSUANCE_CHOICE),
                                 false -> {
-                                    mutable has_issuance: bool = false;
+                                    mutable has_issuance: bool8 = false;
                                     mutable issuance_start: u64 = 0u64;
                                     mutable issuance_length: u64 = 0u64;
                                     mutable caller_pool_count: u64 = 0u64;
@@ -4391,7 +4391,7 @@ machine decode_plan_body(
                                     match is_only {
                                         true -> {
                                             has_issuance = true;
-                                            let routes_roster_ok: bool = issuance_node.payload_length == 1u64 && field_present_once(
+                                            let routes_roster_ok: bool8 = issuance_node.payload_length == 1u64 && field_present_once(
                                                 fields,
                                                 byte_pool,
                                                 issuance_node.payload_start,
@@ -4502,7 +4502,7 @@ machine decode_plan_rules_and_finalize(
     byte_pool: @[u8],
     sorted_members: @[SchemaFieldRecord],
     member_count: u64,
-    has_issuance: bool,
+    has_issuance: bool8,
     issuance_start: u64,
     issuance_length: u64,
     caller_pool: @mutable [|reflection|::CallableDescription],
@@ -4655,7 +4655,7 @@ machine decode_plan_rules_and_finalize(
                                                                                             match reach_node.payload_start <= fields.length && reach_node.payload_length <= fields.length - reach_node.payload_start {
                                                                                                 false -> empty_normalized_access_plan(PLAN_ERR_ROSTER_MISMATCH),
                                                                                                 true -> {
-                                                                                                    let reach_roster_ok: bool = reach_node.payload_length == 2u64
+                                                                                                    let reach_roster_ok: bool8 = reach_node.payload_length == 2u64
                                                                                                         && field_present_once(
                                                                                                         fields,
                                                                                                         byte_pool,

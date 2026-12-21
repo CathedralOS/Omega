@@ -14,7 +14,7 @@ use extents.omg as ex;
 public machine extent_equal(
     a: |at|::ArrayExtentDesc,
     b: |at|::ArrayExtentDesc
-) -> bool {
+) -> bool8 {
     |at|::extent_equal(a, b)
 }
 
@@ -25,7 +25,7 @@ public machine forwarded_extent_matches(
     expected: |at|::ArrayExtentDesc,
     req_vals: @[|at|::FormalValueSlot],
     sup_vals: @[|at|::FormalValueSlot]
-) -> bool {
+) -> bool8 {
     |at|::forwarded_extent_matches(caller, callee, actual, expected, req_vals, sup_vals)
 }
 
@@ -38,12 +38,12 @@ public machine array_argument_storage_matches(
     callee: u64,
     req_vals: @[|at|::FormalValueSlot],
     sup_vals: @[|at|::FormalValueSlot]
-) -> bool {
+) -> bool8 {
     |at|::array_argument_storage_matches(records, fields, actual, expected, caller, callee, req_vals, sup_vals)
 }
 
 public machine apply_forwarded_array_lengths(
-    rigid: bool,
+    rigid: bool8,
     records: @[|at|::StorageRecordDesc],
     fields: @[|at|::RecordFieldDesc],
     caller: u64,
@@ -59,21 +59,21 @@ public machine apply_forwarded_array_lengths(
 // extents.omg
 
 public machine extent_carrier_valid(
-    is_address: bool,
-    is_unsigned: bool,
-    has_bits: bool,
+    is_address: bool8,
+    is_unsigned: bool8,
+    has_bits: bool8,
     bits: u64
-) -> bool {
+) -> bool8 {
     |ex|::extent_carrier_valid(is_address, is_unsigned, has_bits, bits)
 }
 
 public machine validate_template_extent(
-    is_const_expr: bool,
-    is_int: bool,
-    has_qual: bool,
-    is_address: bool,
-    is_unsigned: bool,
-    has_bits: bool,
+    is_const_expr: bool8,
+    is_int: bool8,
+    has_qual: bool8,
+    is_address: bool8,
+    is_unsigned: bool8,
+    has_bits: bool8,
     bits: u64
 ) -> u64 {
     |ex|::validate_template_extent(is_const_expr, is_int, has_qual, is_address, is_unsigned, has_bits, bits)

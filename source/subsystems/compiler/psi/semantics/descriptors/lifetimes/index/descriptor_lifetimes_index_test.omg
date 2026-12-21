@@ -8,7 +8,7 @@ public trait DescriptorLifetimesIndexTests {
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition (cond) {
@@ -72,7 +72,7 @@ public machine test_sparse_type_slots()
 
     machine rejected(
         result: |sti|::SparseTypeTable
-    ) -> bool {
+    ) -> bool8 {
         match result {
             |sti|::SparseTypeTable::Invalid -> true,
             _ -> false
@@ -130,7 +130,7 @@ public machine test_type_slot_and_borrow_flags()
 machine found_prefix(
     result: |sti|::ViewPrefixResult,
     expected: u64
-) -> bool {
+) -> bool8 {
     match result {
         |sti|::ViewPrefixResult::Found { index as index } -> index == expected,
         _ -> false
@@ -301,7 +301,7 @@ public machine test_invalid_location_coverage()
 
     machine rejected(
         result: |sir|::LocationCoverage
-    ) -> bool {
+    ) -> bool8 {
         match result {
             |sir|::LocationCoverage::Invalid -> true,
             _ -> false

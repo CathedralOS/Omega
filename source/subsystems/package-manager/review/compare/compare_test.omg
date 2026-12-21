@@ -46,7 +46,7 @@ public machine with_review_compare_bufs<const Test: ReviewCompareTestFn>()
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     match cond {
@@ -70,9 +70,9 @@ machine make_row(
     kind: u8,
     key_byte: u8,
     val_byte: u8,
-    init_dec: bool,
-    upd_dec: bool,
-    aud_chg: bool
+    init_dec: bool8,
+    upd_dec: bool8,
+    aud_chg: bool8
 ) -> |mrg|::AcceptanceRowRecord {
     mutable r: |mrg|::AcceptanceRowRecord = |mrg|::empty_row();
     r.kind_tag = kind;
@@ -607,14 +607,14 @@ public machine test_wired_review_compare_subpackages(
 
 machine is_nonzero_digest32(
     d: @[u8; 32]
-) -> bool
+) -> bool8
     reaches none {
     scan(d, 0u64)
 
     machine scan(
         bytes: @[u8; 32],
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires idx <= 32u64
         reaches none
         terminates by 32u64 - idx {
@@ -1136,7 +1136,7 @@ public machine test_wired_compare_sibling_entrypoints(
 
 machine init_eighty_dep_selections_step(
     idx: u64,
-    reverse_order: bool,
+    reverse_order: bool8,
     deps: @mutable [|rep|::DependencySelectionRecord]
 )
     requires 80u64 <= deps.length && idx <= 80u64
@@ -1277,7 +1277,7 @@ public machine test_replacements_unbounded_u32_eighty_deps_and_fail_closed(
 
 machine init_eighty_compare_pkgs_step(
     idx: u64,
-    is_candidate: bool,
+    is_candidate: bool8,
     prod_ctx: |mrg|::CheckedContextSummary,
     pkgs: @mutable [|cmp|::ComparePackageInput],
     reviews: @mutable [|prj|::CandidateReviewHeader],
@@ -1708,7 +1708,7 @@ machine init_reverse_eighty_projection_step(
 machine verify_reverse_order_sorted_step(
     order: @[u64],
     idx: u64
-) -> bool
+) -> bool8
     requires 80u64 <= order.length && idx <= 80u64
     terminates by 80u64 - idx {
     transition idx == 80u64 {
@@ -1737,7 +1737,7 @@ machine init_reverse_eighty_deps_step(
             alias_bytes[0u64] = (65u64 + (rev_rank / 26u64)) as u8;
             alias_bytes[1u64] = (65u64 + (rev_rank % 26u64)) as u8;
             let old_sel: [u8; 32] = make_digest((rev_rank + 10u64) as u8);
-            let changed: bool = rev_rank == 5u64 || rev_rank == 40u64 || rev_rank == 75u64;
+            let changed: bool8 = rev_rank == 5u64 || rev_rank == 40u64 || rev_rank == 75u64;
             let new_sel: [u8; 32] = match changed {
                 true -> make_digest((rev_rank + 110u64) as u8),
                 false -> old_sel

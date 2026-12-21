@@ -12,35 +12,35 @@ public data ProductResult [copy] {
 }
 
 public data StoredCallableInput [copy] {
-    has_requires: bool;
-    has_erased: bool;
-    has_borrowed: bool;
-    crashes_declared_none: bool;
-    has_service_reach: bool;
-    has_invocations: bool;
-    blocks: bool;
-    suspends: bool;
-    terminates_unconditionally: bool;
-    has_result: bool;
+    has_requires: bool8;
+    has_erased: bool8;
+    has_borrowed: bool8;
+    crashes_declared_none: bool8;
+    has_service_reach: bool8;
+    has_invocations: bool8;
+    blocks: bool8;
+    suspends: bool8;
+    terminates_unconditionally: bool8;
+    has_result: bool8;
     param_count: u64;
 }
 
 public data FormalsInput [copy] {
-    has_membership_requires: bool;
-    has_erased: bool;
-    has_named_law_clause: bool;
-    has_borrowed: bool;
-    has_requires: bool;
-    states_law: bool;
-    has_result: bool;
+    has_membership_requires: bool8;
+    has_erased: bool8;
+    has_named_law_clause: bool8;
+    has_borrowed: bool8;
+    has_requires: bool8;
+    states_law: bool8;
+    has_result: bool8;
 }
 
 public data DeclareInput [copy] {
-    is_lifted: bool;
-    is_family_theorem: bool;
-    has_result: bool;
-    states_law: bool;
-    is_helper: bool;
+    is_lifted: bool8;
+    is_family_theorem: bool8;
+    has_result: bool8;
+    states_law: bool8;
+    is_helper: bool8;
 }
 
 public machine vt_ok(
@@ -261,7 +261,7 @@ public machine check_product_record(
 public machine check_stored_callable_denotation(
     input: @StoredCallableInput
 ) -> u64 {
-    let invalid_denotation: bool = input.has_requires || input.has_erased || input.has_borrowed || !input.crashes_declared_none || input.has_service_reach
+    let invalid_denotation: bool8 = input.has_requires || input.has_erased || input.has_borrowed || !input.crashes_declared_none || input.has_service_reach
         || input.has_invocations || input.blocks || input.suspends || !input.terminates_unconditionally;
     match invalid_denotation {
         true -> vt_err_callable_denotation(),

@@ -11,13 +11,13 @@ public machine membership_contains_requirement_id(
     sorted_reqs: @[u64],
     len: u64,
     target: u64
-) -> bool
+) -> bool8
     requires len <= sorted_reqs.length {
     |du|::contains_requirement_id(sorted_reqs, len, target)
 }
 
 public machine membership_parse_canonical_u32_ordinal(
     buf: @[u8]
-) -> bool {
+) -> bool8 {
     |ma|::parse_canonical_u32_ordinal(buf)
 }

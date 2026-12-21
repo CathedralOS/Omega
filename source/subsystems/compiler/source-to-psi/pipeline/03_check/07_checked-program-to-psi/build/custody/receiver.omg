@@ -44,13 +44,13 @@ public const STRUCTURAL_ACCESS_MUTABLE_BORROW: u64 = 3u64;
 
 public data SourceMachineEntry [copy] {
     symbol_id: u64;
-    parent_valid: bool;
+    parent_valid: bool8;
     parent_kind: u64;
-    has_attached_data: bool;
-    has_entry_state: bool;
+    has_attached_data: bool8;
+    has_entry_state: bool8;
     entry_param_count: u64;
-    param_is_const: bool;
-    param_is_erased: bool;
+    param_is_const: bool8;
+    param_is_erased: bool8;
     param_type_ref_idx: u64;
 }
 
@@ -59,7 +59,7 @@ public data TypeRefEntry [copy] {
     referee_idx: u64;
     ref_access: u64;
     named_symbol: u64;
-    is_exact_build_plan: bool;
+    is_exact_build_plan: bool8;
 }
 
 public data SourceRecordRow [copy] {
@@ -75,7 +75,7 @@ public data StructuralTypeRow [copy] {
 
 public data PublishedMachineEntry [copy] {
     machine_id: u64;
-    has_declaration: bool;
+    has_declaration: bool8;
     semantic_declaration_idx: u64;
     scalar_param_count: u64;
     structural_param_count: u64;
@@ -114,7 +114,7 @@ public data ParameterForOutcome [copy] {
 }
 
 public data FoundIndex [copy] {
-    found: bool;
+    found: bool8;
     index: u64;
 }
 
@@ -140,8 +140,7 @@ machine check_referee_named(
     referee_idx: u64,
     type_refs: @[TypeRefEntry]
 ) -> SourceReceiverOutcome
-    requires referee_idx < type_refs.length
-{
+    requires referee_idx < type_refs.length {
     let target: TypeRefEntry = type_refs[referee_idx];
     match target.kind == TYPE_REF_NAMED {
         false -> SourceReceiverOutcome {
@@ -163,8 +162,7 @@ machine check_param_type_ref(
     param_idx: u64,
     type_refs: @[TypeRefEntry]
 ) -> SourceReceiverOutcome
-    requires param_idx < type_refs.length
-{
+    requires param_idx < type_refs.length {
     let param_ref: TypeRefEntry = type_refs[param_idx];
     match param_ref.kind == TYPE_REF_REFERENCE && param_ref.ref_access == REF_ACCESS_MUTABLE {
         false -> SourceReceiverOutcome {
@@ -188,7 +186,7 @@ public machine source_receiver(
     machine_entry: SourceMachineEntry,
     type_refs: @[TypeRefEntry]
 ) -> SourceReceiverOutcome {
-    let valid_parent: bool = machine_entry.parent_valid && (machine_entry.parent_kind == SYMBOL_KIND_ROOT || machine_entry.parent_kind == SYMBOL_KIND_MODULE);
+    let valid_parent: bool8 = machine_entry.parent_valid && (machine_entry.parent_kind == SYMBOL_KIND_ROOT || machine_entry.parent_kind == SYMBOL_KIND_MODULE);
     match valid_parent && !machine_entry.has_attached_data {
         false -> SourceReceiverOutcome { status: RECEIVER_ERR_NOT_FREE_MACHINE, build_symbol: 0u64 },
         true ->
@@ -226,8 +224,7 @@ machine bsearch_structural_type_loop(
     requires low_index <= types.length
     requires remaining_span <= types.length - low_index
     ensures result.found == false || result.index < types.length
-    terminates by remaining_span
-{
+    terminates by remaining_span {
     match remaining_span == 0u64 {
         true -> FoundIndex { found: false, index: 0u64 },
         false -> {
@@ -264,8 +261,7 @@ public machine find_structural_type_idx(
     types: @[StructuralTypeRow],
     target_id: u64
 ) -> FoundIndex
-    ensures result.found == false || result.index < types.length
-{
+    ensures result.found == false || result.index < types.length {
     match target_id >= 1u64 && target_id - 1u64 < types.length {
         true -> {
             let dense_idx: u64 = target_id - 1u64;
@@ -285,8 +281,7 @@ machine find_published_machine_loop(
 ) -> FoundIndex
     requires pos <= machines.length
     ensures result.found == false || result.index < machines.length
-    terminates by machines.length - pos
-{
+    terminates by machines.length - pos {
     match pos == machines.length {
         true -> FoundIndex { found: false, index: 0u64 },
         false ->
@@ -301,8 +296,7 @@ public machine find_published_machine_idx(
     machines: @[PublishedMachineEntry],
     target_id: u64
 ) -> FoundIndex
-    ensures result.found == false || result.index < machines.length
-{
+    ensures result.found == false || result.index < machines.length {
     match target_id >= 1u64 && target_id - 1u64 < machines.length {
         true -> {
             let dense_idx: u64 = target_id - 1u64;
@@ -326,8 +320,7 @@ machine find_unique_source_record_loop(
     requires found_count <= 2u64
     requires found_count == 0u64 || found_index < records.length
     ensures result.count == 0u64 || result.index < records.length
-    terminates by records.length - pos
-{
+    terminates by records.length - pos {
     match pos == records.length {
         true -> UniqueRecordScan { count: found_count, index: found_index },
         false ->
@@ -353,7 +346,7 @@ machine identity_hash_at(
 }
 
 machine finish_build_receiver(
-    has_invocation_owner: bool,
+    has_invocation_owner: bool8,
     invocation_scope_id: u64,
     build_symbol: u64,
     entry: PublishedMachineEntry,
@@ -426,7 +419,7 @@ machine finish_build_receiver(
 }
 
 machine verify_accepted_entry_receiver(
-    has_invocation_owner: bool,
+    has_invocation_owner: bool8,
     invocation_scope_id: u64,
     build_symbol: u64,
     entry: PublishedMachineEntry,
@@ -434,7 +427,7 @@ machine verify_accepted_entry_receiver(
     structural_types: @[StructuralTypeRow],
     identity_hashes: @[u64]
 ) -> BuildReceiverOutcome {
-    let exact_receiver_shape: bool = entry.structural_param_count == 1u64 && entry.scalar_param_count == 0u64 && entry.param_order_len == 1u64
+    let exact_receiver_shape: bool8 = entry.structural_param_count == 1u64 && entry.scalar_param_count == 0u64 && entry.param_order_len == 1u64
         && entry.param_order_first == BOUNDARY_PARAM_STRUCTURAL && entry.receiver_position == 0u64 && entry.receiver_access == STRUCTURAL_ACCESS_MUTABLE_BORROW;
     match exact_receiver_shape {
         false -> BuildReceiverOutcome {
@@ -466,18 +459,18 @@ machine verify_accepted_entry_receiver(
 // Identifies the toolchain BuildPlan borrow on this invocation's selected
 // source declaration.
 public machine build_receiver(
-    is_invocation: bool,
-    has_entry_id: bool,
+    is_invocation: bool8,
+    has_entry_id: bool8,
     entry_id: u64,
-    entry_symbol_matches_selected: bool,
-    has_source_machine: bool,
+    entry_symbol_matches_selected: bool8,
+    has_source_machine: bool8,
     source_machine: SourceMachineEntry,
     type_refs: @[TypeRefEntry],
     published_machines: @[PublishedMachineEntry],
     source_records: @[SourceRecordRow],
     structural_types: @[StructuralTypeRow],
     identity_hashes: @[u64],
-    has_invocation_owner: bool,
+    has_invocation_owner: bool8,
     invocation_scope_id: u64
 ) -> BuildReceiverOutcome {
     match is_invocation && has_entry_id && entry_symbol_matches_selected {
@@ -545,7 +538,7 @@ machine verify_published_parameter(
                         parameter_access: 0u64
                     },
                 true -> {
-                    let receiver_matches: bool = entry.structural_param_count == 1u64 && entry.scalar_param_count == 0u64 && entry.param_order_len == 1u64
+                    let receiver_matches: bool8 = entry.structural_param_count == 1u64 && entry.scalar_param_count == 0u64 && entry.param_order_len == 1u64
                         && entry.param_order_first == BOUNDARY_PARAM_STRUCTURAL && entry.receiver_position == 0u64 && entry.receiver_position == checked.receiver_position
                         && entry.receiver_structural_type == checked.receiver_structural_type && entry.receiver_access == checked.receiver_access
                         && entry.receiver_access == STRUCTURAL_ACCESS_MUTABLE_BORROW;
@@ -600,15 +593,15 @@ machine verify_published_parameter(
 // this parameter.
 public machine parameter_for(
     checked: CheckedBuildReceiver,
-    module_has_invocation_scope: bool,
+    module_has_invocation_scope: bool8,
     module_invocation_scope_id: u64,
-    module_entry_is_machine: bool,
+    module_entry_is_machine: bool8,
     module_entry_machine_id: u64,
     published_machines: @[PublishedMachineEntry],
     structural_types: @[StructuralTypeRow],
     identity_hashes: @[u64]
 ) -> ParameterForOutcome {
-    let scope_and_entry_match: bool = module_has_invocation_scope && module_invocation_scope_id != 0 && module_invocation_scope_id == checked.invocation_scope_id
+    let scope_and_entry_match: bool8 = module_has_invocation_scope && module_invocation_scope_id != 0 && module_invocation_scope_id == checked.invocation_scope_id
         && module_entry_is_machine && module_entry_machine_id == checked.machine_id;
     match scope_and_entry_match {
         false ->

@@ -10,7 +10,7 @@ public machine message(
     fallback: @[u8]
 ) -> @[u8] {
     let family: u8 = |targets|::profile_platform_family(|hosted|::HostTarget::profile());
-    let posix: bool = family == |targets|::FAMILY_LINUX || family == |targets|::FAMILY_MACOS;
+    let posix: bool8 = family == |targets|::FAMILY_LINUX || family == |targets|::FAMILY_MACOS;
     match kind {
         |fs|::ErrorKind::NotFound ->
             match posix {

@@ -43,7 +43,7 @@ public machine write(
     stdout: @[u8],
     stderr: @[u8],
     record: @[u8],
-    complete: bool
+    complete: bool8
 ) -> i32
     reaches |process|::ProcessArguments + |process|::StandardError + |auth|::FilesystemMetadataQuery + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation
     blocks?
@@ -85,7 +85,7 @@ machine publish(
     stdout: @[u8],
     stderr: @[u8],
     record: @[u8],
-    complete: bool
+    complete: bool8
 ) -> i32
     reaches |process|::StandardError + |auth|::FilesystemMetadataQuery + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation
     blocks?
@@ -116,7 +116,7 @@ machine write_file(
     directory: @[u8],
     suffix: @[u8],
     contents: @[u8]
-) -> bool
+) -> bool8
     reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation
     blocks?
     terminates? {

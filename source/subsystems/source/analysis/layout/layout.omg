@@ -21,8 +21,8 @@ public data FieldSpec [copy] {
     field_id: u64;
     ordinal: u32;
     name: |model|::TextSlice;
-    is_erased: bool;
-    has_explicit_storage: bool;
+    is_erased: bool8;
+    has_explicit_storage: bool8;
     byte_size: u32;
     alignment: u32;
 }
@@ -30,9 +30,9 @@ public data FieldSpec [copy] {
 public data RecordDeclSpec [copy] {
     type_id: u64;
     name: |model|::TextSlice;
-    has_declaration_identity: bool;
+    has_declaration_identity: bool8;
     declaration_identity: u32;
-    has_location: bool;
+    has_location: bool8;
     location: |model|::Location;
     shape_kind: u8;
     fields_start: u64;
@@ -40,7 +40,7 @@ public data RecordDeclSpec [copy] {
 }
 
 public data MeasuredRecord [copy] {
-    present: bool;
+    present: bool8;
     type_id: u64;
     decl_index: u64;
     size: u32;
@@ -57,7 +57,7 @@ public data BuildLayoutsOutcome [copy] {
 }
 
 public data SizeLookup [copy] {
-    found: bool;
+    found: bool8;
     size: u32;
 }
 
@@ -70,15 +70,15 @@ public data PaddingCollectOutcome [copy] {
 
 public machine target_is_hosted_native(
     target_family: u8
-) -> bool {
+) -> bool8 {
     target_family == TARGET_LINUX || target_family == TARGET_MACOS || target_family == TARGET_WINDOWS
 }
 
 // Measurements append to a shared placement table. Commit the new end only
 // after every live field and the record's tail padding have been measured.
 data RecordMeasurement [copy] {
-    present: bool;
-    capacity_exceeded: bool;
+    present: bool8;
+    capacity_exceeded: bool8;
     size: u32;
     alignment: u32;
     end: u64;
@@ -139,7 +139,7 @@ machine measure_record_fields(
 machine dense_type_ids(
     declarations: @[RecordDeclSpec],
     cursor: u64
-) -> bool
+) -> bool8
     requires cursor <= declarations.length
     terminates by declarations.length - cursor {
     transition {
@@ -320,7 +320,7 @@ public machine padding_meets_threshold(
     record_size: u32,
     candidate_size: u32,
     config: |model|::Config
-) -> bool {
+) -> bool8 {
     transition candidate_size >= record_size {
         true -> false,
         false -> {
@@ -334,7 +334,7 @@ public machine padding_meets_threshold(
 // Only an actual ordering can justify advice. Preserve the workspace peak
 // even when that ordering fails the savings threshold.
 data PaddingCandidate [copy] {
-    qualifies: bool;
+    qualifies: bool8;
     storage: u32;
     alternative: u32;
     peak_scratch_bytes: u64;
@@ -481,8 +481,8 @@ machine try_emit_padding_finding(
 
 machine can_reorder(
     declaration: RecordDeclSpec,
-    constrained: @[bool]
-) -> bool {
+    constrained: @[bool8]
+) -> bool8 {
     let identity: u64 = declaration.declaration_identity as u64;
     declaration.has_declaration_identity && identity < constrained.length && !constrained[identity]
 }
@@ -493,7 +493,7 @@ machine collect_padding_step(
     records: @[MeasuredRecord],
     cursor: u64,
     placements: @[|ordering|::Placement],
-    constrained: @[bool],
+    constrained: @[bool8],
     config: |model|::Config,
     order_scratch: @mutable [u32],
     dp_scratch: @mutable [|ordering|::SubsetBest],
@@ -570,7 +570,7 @@ public machine collect_padding_findings(
     records: @[MeasuredRecord],
     record_count: u64,
     placements: @[|ordering|::Placement],
-    constrained: @[bool],
+    constrained: @[bool8],
     constrained_count: u64,
     config: |model|::Config,
     order_scratch: @mutable [u32],

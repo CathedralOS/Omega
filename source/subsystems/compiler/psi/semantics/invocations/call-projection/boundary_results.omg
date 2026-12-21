@@ -39,7 +39,7 @@ public data BoundaryParamRow [copy] {
 }
 
 public data BoundaryAnchorRow [copy] {
-    is_stored: bool;
+    is_stored: bool8;
     arg_index: u32;
     access: u8;
     path_tag: u32;
@@ -60,7 +60,7 @@ machine family_covers_step(
     act_start: u64,
     offset: u64,
     len: u64
-) -> bool
+) -> bool8
     requires offset <= len
     requires pat_start <= segs.length
     requires len <= segs.length - pat_start
@@ -72,7 +72,7 @@ machine family_covers_step(
         false -> {
             let p: BoundaryPathSeg = segs[pat_start + offset];
             let a: BoundaryPathSeg = segs[act_start + offset];
-            let matched: bool = (p.kind == a.kind && p.value == a.value) || (p.kind == B_SEG_ALL_ELEMENTS && a.kind == B_SEG_FIXED_INDEX);
+            let matched: bool8 = (p.kind == a.kind && p.value == a.value) || (p.kind == B_SEG_ALL_ELEMENTS && a.kind == B_SEG_FIXED_INDEX);
             transition matched {
                 false -> false,
                 true -> family_covers_step(segs, pat_start, act_start, offset + 1u64, len)
@@ -85,7 +85,7 @@ public machine family_path_covers(
     segs: @[BoundaryPathSeg],
     pattern: PathSlice,
     actual: PathSlice
-) -> bool {
+) -> bool8 {
     transition pattern.len != actual.len {
         true -> false,
         false -> {
@@ -147,7 +147,7 @@ machine check_leaves_unique_step(
     leaves: @[PathSlice],
     leaf_idx: u64,
     leaf_len: u64
-) -> bool
+) -> bool8
     requires decl_len <= declared.length
     requires leaf_idx <= leaf_len
     requires leaf_len <= leaves.length
@@ -170,7 +170,7 @@ machine declared_covers_any_leaf_step(
     leaves: @[PathSlice],
     leaf_idx: u64,
     leaf_len: u64
-) -> bool
+) -> bool8
     requires leaf_idx <= leaf_len
     requires leaf_len <= leaves.length
     terminates by leaf_len - leaf_idx {
@@ -192,7 +192,7 @@ machine check_declared_nonempty_step(
     decl_len: u64,
     leaves: @[PathSlice],
     leaf_len: u64
-) -> bool
+) -> bool8
     requires decl_idx <= decl_len
     requires decl_len <= declared.length
     requires leaf_len <= leaves.length
@@ -231,19 +231,19 @@ public machine validate_declared_result_leaves(
 
 machine is_valid_access(
     access: u8
-) -> bool {
+) -> bool8 {
     access >= B_ACCESS_OWNED && access <= B_ACCESS_WRITE_ONLY
 }
 
 machine is_borrowed_access(
     access: u8
-) -> bool {
+) -> bool8 {
     access >= B_ACCESS_SHARED && access <= B_ACCESS_WRITE_ONLY
 }
 
 machine is_readable_access(
     access: u8
-) -> bool {
+) -> bool8 {
     access >= B_ACCESS_OWNED && access <= B_ACCESS_MUTABLE
 }
 
@@ -272,7 +272,7 @@ machine has_dup_dest_before_step(
     outputs: @[BoundaryRefOutputRow],
     idx: u64,
     target_idx: u64
-) -> bool
+) -> bool8
     requires idx <= target_idx
     requires target_idx < outputs.length
     terminates by target_idx - idx {
@@ -294,7 +294,7 @@ machine has_dup_anchor_before_step(
     start: u64,
     idx: u64,
     target_idx: u64
-) -> bool
+) -> bool8
     requires start <= idx
     requires idx <= target_idx
     requires target_idx < anchors.length
@@ -335,7 +335,7 @@ machine validate_anchors_step(
                         false -> OUT_BAD_ANCHOR_ACCESS,
                         true -> {
                             let param: BoundaryParamRow = params[pos];
-                            let valid: bool = (!dep.is_stored && is_borrowed_access(dep.access) && param.access == dep.access) || (dep.is_stored
+                            let valid: bool8 = (!dep.is_stored && is_borrowed_access(dep.access) && param.access == dep.access) || (dep.is_stored
                                 && is_borrowed_access(dep.access) && is_readable_access(param.access));
                             transition valid {
                                 false -> OUT_BAD_ANCHOR_ACCESS,
@@ -371,7 +371,7 @@ machine validate_outputs_step(
                         false -> OUT_NOT_WRITABLE,
                         true -> {
                             let param: BoundaryParamRow = params[p_idx];
-                            let writable: bool = param.access == B_ACCESS_MUTABLE || param.access == B_ACCESS_WRITE_ONLY;
+                            let writable: bool8 = param.access == B_ACCESS_MUTABLE || param.access == B_ACCESS_WRITE_ONLY;
                             transition !writable {
                                 true -> OUT_NOT_WRITABLE,
                                 false -> {

@@ -29,7 +29,7 @@ public const MAX_CHILDREN: u64 = 64u64;
 
 public data SourceFileMeta [copy] {
     origin: u8;
-    has_package_identity: bool;
+    has_package_identity: bool8;
     dependency_scope: u8;
     resolution_stratum: u8;
     toolchain_path_kind: u8;
@@ -39,32 +39,32 @@ public data ExprNodeDesc [copy] {
     kind: u8;
     child_start: u64;
     child_len: u64;
-    zero_omitted_fields: bool;
-    type_is_toolchain_build: bool;
-    case_is_toolchain_build: bool;
-    variant_is_toolchain_build: bool;
+    zero_omitted_fields: bool8;
+    type_is_toolchain_build: bool8;
+    case_is_toolchain_build: bool8;
+    variant_is_toolchain_build: bool8;
 }
 
 public data ConstReadDesc [copy] {
     handle: u32;
     source_file: SourceFileMeta;
-    has_evaluated_value: bool;
-    pending_target_observation: bool;
-    has_evaluation_entry: bool;
-    has_evaluation_expression: bool;
-    has_authored_initializer: bool;
+    has_evaluated_value: bool8;
+    pending_target_observation: bool8;
+    has_evaluation_entry: bool8;
+    has_evaluation_expression: bool8;
+    has_authored_initializer: bool8;
     initializer_expr: u64;
 }
 
 public machine is_immutable_toolchain_build_file(
     file: SourceFileMeta
-) -> bool {
+) -> bool8 {
     file.origin == ORIGIN_TOOLCHAIN && !file.has_package_identity && file.dependency_scope == SCOPE_BUILD && file.resolution_stratum == STRATUM_BASE
         && (file.toolchain_path_kind == PATH_BUILD_PRELUDE || file.toolchain_path_kind == PATH_DEFAULT_BUILD || file.toolchain_path_kind == PATH_CORE_ROOT)
 }
 
 data PushChildrenResult [copy] {
-    ok: bool;
+    ok: bool8;
     next_depth: u64;
 }
 
@@ -92,7 +92,7 @@ public machine is_pure_literal_initializer_with_scratch(
     root: u64,
     stack_scratch: @mutable [u64],
     visited_scratch: @mutable [u8]
-) -> bool {
+) -> bool8 {
     match root < exprs.length && stack_scratch.length > 0u64 && visited_scratch.length >= exprs.length {
         false -> false,
         true -> {
@@ -149,7 +149,7 @@ public machine is_pure_literal_initializer_with_scratch(
         visited: @mutable [u8],
         stack_depth: u64,
         remaining_nodes: u64
-    ) -> bool
+    ) -> bool8
         requires exprs.length <= visited.length && stack_depth <= stack.length
         terminates by remaining_nodes {
         transition stack_depth > 0u64 {
@@ -164,7 +164,7 @@ public machine is_pure_literal_initializer_with_scratch(
                             false -> false,
                             true -> {
                                 let node: ExprNodeDesc = exprs[expr_id];
-                                let needs_children: bool = match node.kind {
+                                let needs_children: bool8 = match node.kind {
                                     1u8 -> true,
                                     2u8 -> true,
                                     3u8 -> true,
@@ -217,7 +217,7 @@ public machine is_pure_literal_initializer(
     exprs: @[ExprNodeDesc],
     children: @[u64],
     root: u64
-) -> bool {
+) -> bool8 {
     let cap: u64 = match exprs.length <= MAX_EXPRS {
         true -> exprs.length,
         _ -> MAX_EXPRS
@@ -233,7 +233,7 @@ public machine should_omit_constant_read_with_scratch(
     children: @[u64],
     stack_scratch: @mutable [u64],
     visited_scratch: @mutable [u8]
-) -> bool {
+) -> bool8 {
     match !is_immutable_toolchain_build_file(desc.source_file) {
         true -> false,
         _ ->
@@ -249,7 +249,7 @@ public machine should_omit_constant_read(
     desc: @ConstReadDesc,
     exprs: @[ExprNodeDesc],
     children: @[u64]
-) -> bool {
+) -> bool8 {
     let cap: u64 = match exprs.length <= MAX_EXPRS {
         true -> exprs.length,
         _ -> MAX_EXPRS

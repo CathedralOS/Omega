@@ -20,12 +20,12 @@ public const STAGE_AFFINE_MISMATCH: u64 = 3u64;
 public data OwnedFrontierRow [copy] {
     place_id: u64;
     path_tag: u64;
-    overlaps_source: bool;
+    overlaps_source: bool8;
 }
 
 public data StageOwnedOutcome [copy] {
     status: u64;
-    transfers_custody: bool;
+    transfers_custody: bool8;
     rows_inspected: u64;
 }
 
@@ -88,9 +88,9 @@ machine lower_bound_owned_place(
 // then determines `transfers_custody` via range-scoped frontier scan over `source_place`.
 public machine check_stage_owned_value(
     source_access: u64,
-    has_live_loan: bool,
+    has_live_loan: bool8,
     multiplicity: u64,
-    has_claims: bool,
+    has_claims: bool8,
     source_place: u64,
     frontier: [OwnedFrontierRow; 8],
     frontier_len: u64
@@ -167,7 +167,7 @@ machine scan_place_overlap(
 
 machine finalize_custody(
     multiplicity: u64,
-    transfers_custody: bool,
+    transfers_custody: bool8,
     inspected: u64
 ) -> StageOwnedOutcome {
     transition (multiplicity > MULT_LINEAR || (multiplicity != MULT_UNRESTRICTED && !transfers_custody)) {
@@ -255,9 +255,9 @@ machine scan_place_overlap_slice(
 
 public machine check_stage_owned_value_slice(
     source_access: u64,
-    has_live_loan: bool,
+    has_live_loan: bool8,
     multiplicity: u64,
-    has_claims: bool,
+    has_claims: bool8,
     source_place: u64,
     frontier: @[OwnedFrontierRow],
     frontier_len: u64

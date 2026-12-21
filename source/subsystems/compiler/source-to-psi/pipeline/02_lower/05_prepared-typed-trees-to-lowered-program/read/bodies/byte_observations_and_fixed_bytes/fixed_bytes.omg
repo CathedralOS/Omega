@@ -39,11 +39,11 @@ public data PropBuild [copy] {
 }
 
 public data FixedArrayDescriptor [copy] {
-    is_readable_array: bool;
+    is_readable_array: bool8;
     extent_kind: u64;
     fixed_length: u64;
     element_kind: u64;
-    element_qualified: bool;
+    element_qualified: bool8;
 }
 
 machine push_node(
@@ -91,7 +91,7 @@ machine is_truth(
     nodes: @[PropNode],
     node_count: u64,
     id: u64
-) -> bool {
+) -> bool8 {
     match id < node_count && id < nodes.length {
         true -> nodes[id].kind == PROP_TRUTH,
         false -> false
@@ -102,7 +102,7 @@ machine is_falsehood(
     nodes: @[PropNode],
     node_count: u64,
     id: u64
-) -> bool {
+) -> bool8 {
     match id < node_count && id < nodes.length {
         true -> nodes[id].kind == PROP_FALSEHOOD,
         false -> false
@@ -110,8 +110,8 @@ machine is_falsehood(
 }
 
 data CopyResult [copy] {
-    ok: bool;
-    short_circuited: bool;
+    ok: bool8;
+    short_circuited: bool8;
     written: u64;
 }
 
@@ -126,7 +126,7 @@ machine copy_filtered_children_loop(
     child_start: u64,
     idx: u64,
     written: u64,
-    overflowed: bool
+    overflowed: bool8
 ) -> CopyResult
     requires item_count <= items.length
     requires idx <= item_count
@@ -137,15 +137,15 @@ machine copy_filtered_children_loop(
         false -> CopyResult { ok: !overflowed, short_circuited: false, written: written },
         true -> {
             let item: u64 = items[idx];
-            let has_node: bool = item < node_count && item < nodes.length;
-            let hit_short: bool = match has_node {
+            let has_node: bool8 = item < node_count && item < nodes.length;
+            let hit_short: bool8 = match has_node {
                 true -> nodes[item].kind == short_circuit_kind,
                 false -> false
             };
             match hit_short {
                 true -> CopyResult { ok: true, short_circuited: true, written: 0u64 },
                 false -> {
-                    let keep: bool = match has_node {
+                    let keep: bool8 = match has_node {
                         true -> nodes[item].kind != skip_kind,
                         false -> true
                     };
@@ -215,7 +215,7 @@ public machine build_all_props(
     item_count: u64
 ) -> PropBuild
     requires item_count <= items.length {
-    let init_overflow: bool = child_count > children.length;
+    let init_overflow: bool8 = child_count > children.length;
     let safe_start: u64 = match init_overflow {
         false -> child_count,
         true -> children.length
@@ -306,7 +306,7 @@ public machine build_any_props(
     item_count: u64
 ) -> PropBuild
     requires item_count <= items.length {
-    let init_overflow: bool = child_count > children.length;
+    let init_overflow: bool8 = child_count > children.length;
     let safe_start: u64 = match init_overflow {
         false -> child_count,
         true -> children.length
@@ -1178,12 +1178,12 @@ public machine fixed_byte_predicate_clause(
 
 machine eval_all_children_loop(
     children: @[u64],
-    vals: @[bool],
+    vals: @[bool8],
     node_idx: u64,
     start: u64,
     count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= count
     requires node_idx <= vals.length
     terminates by count - idx {
@@ -1217,12 +1217,12 @@ machine eval_all_children_loop(
 
 machine eval_any_children_loop(
     children: @[u64],
-    vals: @[bool],
+    vals: @[bool8],
     node_idx: u64,
     start: u64,
     count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= count
     requires node_idx <= vals.length
     terminates by count - idx {
@@ -1260,9 +1260,9 @@ machine eval_arena_loop(
     children: @[u64],
     bytes: @[u64],
     byte_len: u64,
-    vals: @mutable [bool],
+    vals: @mutable [bool8],
     idx: u64
-) -> bool
+) -> bool8
     requires byte_len <= bytes.length
     requires limit <= nodes.length
     requires limit <= vals.length
@@ -1272,7 +1272,7 @@ machine eval_arena_loop(
         false -> true,
         true -> {
             let node: PropNode = nodes[idx];
-            let v: bool = match node.kind == PROP_TRUTH {
+            let v: bool8 = match node.kind == PROP_TRUTH {
                 true -> true,
                 false ->
                     match node.kind == PROP_FALSEHOOD {
@@ -1331,13 +1331,13 @@ public machine eval_prop_into(
     prop_id: u64,
     bytes: @[u64],
     byte_len: u64,
-    vals: @mutable [bool]
-) -> bool
+    vals: @mutable [bool8]
+) -> bool8
     requires byte_len <= bytes.length {
     match prop_id < node_count && node_count <= nodes.length && node_count <= vals.length {
         false -> false,
         true -> {
-            let _: bool = eval_arena_loop(nodes, node_count, children, bytes, byte_len, vals, 0u64);
+            let _: bool8 = eval_arena_loop(nodes, node_count, children, bytes, byte_len, vals, 0u64);
             vals[prop_id]
         }
     }
@@ -1350,9 +1350,9 @@ public machine eval_prop(
     prop_id: u64,
     bytes: @[u64],
     byte_len: u64
-) -> bool
+) -> bool8
     requires byte_len <= bytes.length {
-    mutable vals: [bool; 512];
+    mutable vals: [bool8; 512];
     eval_prop_into(nodes, node_count, children, prop_id, bytes, byte_len, @mutable vals[..])
 }
 
@@ -1361,7 +1361,7 @@ machine oracle_ascii_loop(
     bytes: @[u64],
     byte_len: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires byte_len <= bytes.length
     requires idx <= byte_len
     terminates by byte_len - idx {
@@ -1379,7 +1379,7 @@ machine oracle_no_nul_loop(
     bytes: @[u64],
     byte_len: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires byte_len <= bytes.length
     requires idx <= byte_len
     terminates by byte_len - idx {
@@ -1395,7 +1395,7 @@ machine oracle_no_nul_loop(
 
 machine is_cont_byte(
     b: u64
-) -> bool {
+) -> bool8 {
     b >= 128u64 && b <= 191u64
 }
 
@@ -1403,7 +1403,7 @@ machine oracle_utf8_loop(
     bytes: @[u64],
     byte_len: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires byte_len <= bytes.length
     requires idx <= byte_len
     terminates by byte_len - idx {
@@ -1433,7 +1433,7 @@ machine oracle_utf8_loop(
                                                 true -> {
                                                     let b1: u64 = bytes[i1];
                                                     let b2: u64 = bytes[i2];
-                                                    let b1_ok: bool = match b0 == 224u64 {
+                                                    let b1_ok: bool8 = match b0 == 224u64 {
                                                         true -> b1 >= 160u64 && b1 <= 191u64,
                                                         false ->
                                                             match b0 == 237u64 {
@@ -1468,7 +1468,7 @@ machine oracle_utf8_loop(
                                                                     let b1: u64 = bytes[i1];
                                                                     let b2: u64 = bytes[i2];
                                                                     let b3: u64 = bytes[i3];
-                                                                    let b1_ok: bool = match b0 == 240u64 {
+                                                                    let b1_ok: bool8 = match b0 == 240u64 {
                                                                         true -> b1 >= 144u64 && b1 <= 191u64,
                                                                         false ->
                                                                             match b0 == 244u64 {
@@ -1500,7 +1500,7 @@ public machine oracle_holds_for(
     predicate: u64,
     bytes: @[u64],
     byte_len: u64
-) -> bool
+) -> bool8
     requires byte_len <= bytes.length {
     match predicate == |obs|::PREDICATE_NON_EMPTY {
         true -> byte_len > 0u64,

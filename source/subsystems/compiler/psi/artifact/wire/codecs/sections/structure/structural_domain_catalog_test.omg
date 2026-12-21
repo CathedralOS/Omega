@@ -13,7 +13,7 @@ public trait StructuralDomainCatalogTests {
 }
 
 machine require_true(
-    condition: bool
+    condition: bool8
 )
     ensures condition
     crashes? Trap {
@@ -47,7 +47,7 @@ machine write_minimal_domain(
     buffer: @mutable [u8],
     domain_id: u64,
     semantic_domain: u64,
-    complete_theory: bool,
+    complete_theory: bool8,
     identity: u32,
     carrier: u64,
     subject_identity: u32,
@@ -84,7 +84,7 @@ machine write_route(
 machine write_domain_caller(
     writer: @mutable |wire|::WireWriter,
     buffer: @mutable [u8],
-    required: bool,
+    required: bool8,
     first_bytes: @[u8],
     second_bytes: @[u8],
     third_bytes: @[u8],
@@ -103,8 +103,8 @@ machine write_domain_caller(
 machine write_atomic_flags(
     writer: @mutable |wire|::WireWriter,
     buffer: @mutable [u8],
-    set_first_flag: bool,
-    set_ninth_flag: bool
+    set_first_flag: bool8,
+    set_ninth_flag: bool8
 )
     crashes? Trap {
     require_ok(|wire|::write_bool(writer, buffer, set_first_flag));
@@ -125,11 +125,11 @@ machine write_observation(
     writer: @mutable |wire|::WireWriter,
     buffer: @mutable [u8],
     family: u8,
-    allows_read: bool,
-    allows_take: bool,
-    allows_write: bool,
-    allows_atomic_load: bool,
-    allows_atomic_compare_exchange: bool,
+    allows_read: bool8,
+    allows_take: bool8,
+    allows_write: bool8,
+    allows_atomic_load: bool8,
+    allows_atomic_compare_exchange: bool8,
     exposure: u8
 )
     crashes? Trap {

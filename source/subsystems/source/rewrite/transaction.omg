@@ -60,7 +60,7 @@ public data ManifestParseSliceResult [copy] {
 
 public data RewriteTransactionState [copy] {
     phase: u8;
-    journal_exists: bool;
+    journal_exists: bool8;
     total_files: u64;
     staged_backups: u64;
     applied_writes: u64;
@@ -69,7 +69,7 @@ public data RewriteTransactionState [copy] {
 
 public machine is_control_or_delimiter_byte(
     byte: u8
-) -> bool
+) -> bool8
     reaches none {
     byte == 0u8 || byte == 9u8 || byte == 10u8 || byte == 13u8
 }
@@ -104,12 +104,12 @@ public machine validate_manifest_target_path(
 
 public machine validate_backup_name(
     backup_name: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     transition backup_name.length == 0u64 || !|st|::is_valid_utf8_range(backup_name, 0u64, backup_name.length) {
         true -> false,
         _ -> {
-            let is_single_dot: bool = match backup_name.length == 1u64 {
+            let is_single_dot: bool8 = match backup_name.length == 1u64 {
                 true -> backup_name[0u64] == 46u8,
                 false -> false
             };
@@ -123,16 +123,16 @@ public machine validate_backup_name(
     machine scan_backup_byte(
         backup_name: @[u8],
         byte_index: u64,
-        previous_was_dot: bool
-    ) -> bool
+        previous_was_dot: bool8
+    ) -> bool8
         requires byte_index <= backup_name.length
         reaches none
         terminates by backup_name.length - byte_index {
         transition byte_index < backup_name.length {
             true -> {
                 let current_byte: u8 = backup_name[byte_index];
-                let forbidden_byte: bool = is_control_or_delimiter_byte(current_byte) || current_byte == 47u8 || current_byte == 92u8;
-                let double_dot: bool = previous_was_dot && current_byte == 46u8;
+                let forbidden_byte: bool8 = is_control_or_delimiter_byte(current_byte) || current_byte == 47u8 || current_byte == 92u8;
+                let double_dot: bool8 = previous_was_dot && current_byte == 46u8;
                 transition forbidden_byte || double_dot {
                     true -> false,
                     _ -> scan_backup_byte(backup_name, byte_index + 1u64, current_byte == 46u8)
@@ -146,7 +146,7 @@ public machine validate_backup_name(
 public machine verify_no_concurrent_edit(
     current_bytes: @[u8],
     original_bytes: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     |st|::source_bytes_eq(
         current_bytes,
@@ -162,7 +162,7 @@ public machine matches_original_chunk(
     original: @[u8],
     offset: u64,
     chunk: @[u8]
-) -> bool {
+) -> bool8 {
     match {
         offset > original.length -> false,
         chunk.length == 0u64 -> offset == original.length,
@@ -296,7 +296,7 @@ machine manifest_has_duplicate_entry(
     entry_index: u64,
     backup: |st|::SourceByteRange,
     target: |st|::SourceByteRange
-) -> bool
+) -> bool8
     requires entry_index <= entries.length
     reaches none
     terminates by entries.length - entry_index {
@@ -418,9 +418,9 @@ public machine parse_manifest_entries(
 // all target paths are manifest-safe, and no concurrent edits occurred.
 public machine transaction_begin_commit(
     state: @mutable RewriteTransactionState,
-    pending_journal_exists: bool,
-    all_paths_valid: bool,
-    all_originals_match: bool,
+    pending_journal_exists: bool8,
+    all_paths_valid: bool8,
+    all_originals_match: bool8,
     file_count: u64
 ) -> u8
     reaches none {
@@ -472,7 +472,7 @@ public machine transaction_begin_commit(
 public machine transaction_finish_staging(
     state: @mutable RewriteTransactionState,
     staged_count: u64,
-    manifest_synced: bool
+    manifest_synced: bool8
 ) -> u8
     reaches none {
     transition state.phase != PHASE_STAGING_BACKUPS {
@@ -496,8 +496,8 @@ public machine transaction_finish_staging(
 
 public machine transaction_apply_write_step(
     state: @mutable RewriteTransactionState,
-    write_succeeded: bool,
-    rollback_succeeded: bool
+    write_succeeded: bool8,
+    rollback_succeeded: bool8
 ) -> u8
     reaches none {
     transition state.phase != PHASE_APPLYING_WRITES || !state.journal_exists || state.total_files == 0u64 || state.staged_backups != state.total_files

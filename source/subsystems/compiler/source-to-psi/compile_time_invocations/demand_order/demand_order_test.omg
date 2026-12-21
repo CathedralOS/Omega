@@ -6,7 +6,7 @@ public trait CompileTimeDemandOrderTests {
 }
 
 machine require_true(
-    ok: bool
+    ok: bool8
 )
     crashes? Trap
     ensures ok {
@@ -33,7 +33,7 @@ data Graph {
     needs: [u32; 128];
     reader_starts: [u32; 101];
     readers: [u32; 128];
-    settled: [bool; 100];
+    settled: [bool8; 100];
     ready: [u32; 100];
 }
 
@@ -42,9 +42,9 @@ machine build_graph(
     holder_symbols: @[|dord|::SymbolKey],
     reads: @[|dord|::SliceSpan],
     read_symbols: @[|dord|::SymbolKey],
-    self_wait: @[bool],
+    self_wait: @[bool8],
     graph: @mutable Graph
-) -> bool {
+) -> bool8 {
     mutable held: [|dord|::HolderEntry; 128];
     mutable counts: [u32; 100];
     mutable cursor: [u32; 100];
@@ -109,7 +109,7 @@ machine settle_round_items(
     items: @[u32],
     idx: u64,
     len: u64
-) -> bool
+) -> bool8
     requires idx <= len && len <= items.length
     terminates by len - idx {
     match idx == len {
@@ -154,7 +154,7 @@ public machine test_value_evaluated_after_every_value_it_reads()
         |dord|::SliceSpan { start: 0u64, len: 0u64 },
         |dord|::SliceSpan { start: 0u64, len: 0u64 }
     ];
-    let waits: [bool; 4] = [true, true, true, true];
+    let waits: [bool8; 4] = [true, true, true, true];
     mutable order: Graph;
     mutable items: [u32; 12];
     require_true(build_graph(@holder_spans[..], @holder_syms[..], @read_spans[..], @read_syms[..], @waits[..], @mutable order));
@@ -198,7 +198,7 @@ public machine test_shared_holder_generation_and_every_value_once()
         |dord|::SliceSpan { start: 0u64, len: 0u64 },
         |dord|::SliceSpan { start: 0u64, len: 2u64 }
     ];
-    let waits: [bool; 4] = [true, true, true, true];
+    let waits: [bool8; 4] = [true, true, true, true];
     mutable order: Graph;
     mutable items: [u32; 12];
     require_true(build_graph(@holder_spans[..], @holder_syms[..], @read_spans[..], @read_syms[..], @waits[..], @mutable order));
@@ -278,7 +278,7 @@ public machine test_circles_and_self_wait_flags()
         |dord|::SliceSpan { start: 2u64, len: 1u64 },
         |dord|::SliceSpan { start: 0u64, len: 0u64 }
     ];
-    let w4: [bool; 4] = [true, true, true, true];
+    let w4: [bool8; 4] = [true, true, true, true];
     mutable order: Graph;
     mutable items: [u32; 12];
     require_true(build_graph(@h_spans[..], @h_syms[..], @r_spans[..], @r_syms[..], @w4[..], @mutable order));
@@ -301,7 +301,7 @@ public machine test_circles_and_self_wait_flags()
         |dord|::SliceSpan { start: 0u64, len: 1u64 },
         |dord|::SliceSpan { start: 0u64, len: 0u64 }
     ];
-    let w2_tt: [bool; 2] = [true, true];
+    let w2_tt: [bool8; 2] = [true, true];
     require_true(build_graph(@h2_spans[..], @h2_syms[..], @self_spans[..], @self_syms[..], @w2_tt[..], @mutable order));
     let s0: |dord|::Round = next_round(@mutable order, @mutable items[..]);
     let s0_count: u64 = evaluation_count(s0);
@@ -316,7 +316,7 @@ public machine test_circles_and_self_wait_flags()
         |dord|::SliceSpan { start: 0u64, len: 2u64 },
         |dord|::SliceSpan { start: 0u64, len: 0u64 }
     ];
-    let w2_ft: [bool; 2] = [false, true];
+    let w2_ft: [bool8; 2] = [false, true];
     require_true(build_graph(@h2_spans[..], @h2_syms[..], @free_spans[..], @both_syms[..], @w2_ft[..], @mutable order));
     let f0: |dord|::Round = next_round(@mutable order, @mutable items[..]);
     let f0_count: u64 = evaluation_count(f0);
@@ -401,7 +401,7 @@ public machine test_circles_and_self_wait_flags()
         one_span,
         one_span
     ];
-    let twelve_waits: [bool; 12] = [
+    let twelve_waits: [bool8; 12] = [
         true,
         true,
         true,
@@ -423,7 +423,7 @@ machine init_chain_48_loop(
     holder_spans: @mutable [|dord|::SliceSpan],
     read_syms: @mutable [|dord|::SymbolKey],
     read_spans: @mutable [|dord|::SliceSpan],
-    waits: @mutable [bool],
+    waits: @mutable [bool8],
     idx: u64
 )
     requires idx <= 48u64
@@ -460,13 +460,13 @@ machine drain_chain_48_loop(
     reader_starts: @[u32],
     readers: @[u32],
     waiting_for: @mutable [u32],
-    settled: @mutable [bool],
+    settled: @mutable [bool8],
     ready: @mutable [u32],
     step_scratch: @mutable [u64],
     walk_scratch: @mutable [u32],
     out_items: @mutable [u32],
     round_idx: u64
-) -> bool
+) -> bool8
     requires round_idx <= 48u64 && out_items.length >= 48u64
     terminates by 48u64 - round_idx {
     transition (round_idx >= 48u64) {
@@ -508,7 +508,7 @@ machine init_cycle_40_loop(
     holder_spans: @mutable [|dord|::SliceSpan],
     read_syms: @mutable [|dord|::SymbolKey],
     read_spans: @mutable [|dord|::SliceSpan],
-    waits: @mutable [bool],
+    waits: @mutable [bool8],
     idx: u64
 )
     requires idx <= 40u64
@@ -544,7 +544,7 @@ public machine test_demand_order_with_scratch_exceeds_32_values_and_128_edges()
     mutable h48_spans: [|dord|::SliceSpan; 48];
     mutable r48_syms: [|dord|::SymbolKey; 47];
     mutable r48_spans: [|dord|::SliceSpan; 48];
-    mutable w48: [bool; 48];
+    mutable w48: [bool8; 48];
     init_chain_48_loop(@mutable h48_syms[..], @mutable h48_spans[..], @mutable r48_syms[..], @mutable r48_spans[..], @mutable w48[..], 0u64);
 
     mutable hdr48: |dord|::DemandOrderHeader;
@@ -553,7 +553,7 @@ public machine test_demand_order_with_scratch_exceeds_32_values_and_128_edges()
     mutable needs48: [u32; 64];
     mutable rs48: [u32; 49];
     mutable readers48: [u32; 64];
-    mutable settled48: [bool; 48];
+    mutable settled48: [bool8; 48];
     mutable ready48: [u32; 48];
     mutable held48: [|dord|::HolderEntry; 64];
     mutable rcounts48: [u32; 48];
@@ -604,7 +604,7 @@ public machine test_demand_order_with_scratch_exceeds_32_values_and_128_edges()
     mutable h40_spans: [|dord|::SliceSpan; 40];
     mutable r40_syms: [|dord|::SymbolKey; 40];
     mutable r40_spans: [|dord|::SliceSpan; 40];
-    mutable w40: [bool; 40];
+    mutable w40: [bool8; 40];
     init_cycle_40_loop(@mutable h40_syms[..], @mutable h40_spans[..], @mutable r40_syms[..], @mutable r40_spans[..], @mutable w40[..], 0u64);
     require_true(|dord|::demand_order_build(
         @h40_spans[..],
@@ -653,7 +653,7 @@ public machine test_demand_order_with_scratch_exceeds_32_values_and_128_edges()
         one_span,
         one_span
     ];
-    let twelve_waits: [bool; 12] = [
+    let twelve_waits: [bool8; 12] = [
         true,
         true,
         true,
@@ -738,7 +738,7 @@ public machine test_layered_graph_and_cycle_with_long_stem()
     mutable holders: [|dord|::SliceSpan; 100];
     mutable reads: [|dord|::SliceSpan; 100];
     mutable symbols: [|dord|::SymbolKey; 100];
-    mutable waits: [bool; 100];
+    mutable waits: [bool8; 100];
     init_layers(@mutable holders[..], @mutable reads[..], @mutable symbols[..], @mutable waits[..], 0u64);
     require_true(build_graph(@holders[..], @symbols[..], @reads[..], @symbols[..], @waits[..], @mutable graph));
     require_true(graph.header.needs_len == 90u64 && graph.header.readers_len == 90u64);
@@ -755,7 +755,7 @@ public machine test_layered_graph_and_cycle_with_long_stem()
         holders: @mutable [|dord|::SliceSpan],
         reads: @mutable [|dord|::SliceSpan],
         symbols: @mutable [|dord|::SymbolKey],
-        waits: @mutable [bool],
+        waits: @mutable [bool8],
         idx: u64
     )
         requires holders.length == 100 && reads.length == 100 && symbols.length == 100 && waits.length == 100 && idx <= 100

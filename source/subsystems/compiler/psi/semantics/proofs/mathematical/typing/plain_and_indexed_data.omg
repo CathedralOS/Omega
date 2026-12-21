@@ -58,17 +58,17 @@ public data PlainBlockValidation [copy] {
     status: u8;
     member_count: u32;
     total_constructors: u32;
-    has_payload: bool;
-    is_mutual: bool;
+    has_payload: bool8;
+    is_mutual: bool8;
 }
 
 public data PlainFieldMemberResult [copy] {
-    has_member: bool;
+    has_member: bool8;
     member: u32;
 }
 
 public data PlainIndexResult [copy] {
-    ok: bool;
+    ok: bool8;
     index: u32;
 }
 
@@ -103,14 +103,14 @@ public data IndexedBlockLayout [copy] {
 // Mirrors `PlainField::is_recursive`.
 public machine plain_field_is_recursive(
     field: PlainFieldSpec
-) -> bool {
+) -> bool8 {
     field.kind == PLAIN_FIELD_RECURSIVE || field.kind == PLAIN_FIELD_MEMBER || field.kind == PLAIN_FIELD_FUNCTION
 }
 
 // Mirrors the payload/function predicate in `PlainData::has_payload`.
 public machine plain_field_is_payload_or_function(
     field: PlainFieldSpec
-) -> bool {
+) -> bool8 {
     field.kind == PLAIN_FIELD_PAYLOAD || field.kind == PLAIN_FIELD_FUNCTION
 }
 
@@ -131,7 +131,7 @@ machine validate_plain_fields(
     end_offset: u64,
     own_member: u32,
     member_count: u32,
-    has_payload: bool
+    has_payload: bool8
 ) -> PlainBlockValidation
     requires offset <= end_offset && end_offset <= fields.length
     terminates by end_offset - offset {
@@ -193,7 +193,7 @@ machine validate_plain_member_cases(
     case_end: u64,
     own_member: u32,
     member_count: u32,
-    has_payload: bool
+    has_payload: bool8
 ) -> PlainBlockValidation
     requires case_offset <= case_end && case_end <= cases.length
     terminates by case_end - case_offset {
@@ -267,7 +267,7 @@ public machine validate_plain_data_block(
         member_idx: u64,
         member_count: u32,
         total_ctors: u32,
-        has_payload: bool
+        has_payload: bool8
     ) -> PlainBlockValidation
         requires member_idx <= members.length
         requires (member_count as u64) == members.length
@@ -385,7 +385,7 @@ public machine validate_generic_plain_data(
         fields: @[PlainFieldSpec],
         offset: u64,
         end_offset: u64,
-        has_payload: bool
+        has_payload: bool8
     ) -> PlainBlockValidation
         requires offset <= end_offset && end_offset <= fields.length
         terminates by end_offset - offset {
@@ -432,7 +432,7 @@ public machine validate_generic_plain_data(
         cases: @[PlainCaseSpan],
         fields: @[PlainFieldSpec],
         case_idx: u64,
-        has_payload: bool
+        has_payload: bool8
     ) -> PlainBlockValidation
         requires case_idx <= cases.length
         requires cases.length <= (|lv|::U32_MAX as u64)
@@ -669,8 +669,8 @@ public machine plain_data_hypothesis_db_index(
         terminates by end_offset - offset {
         transition offset < end_offset {
             true -> {
-                let is_rec: bool = plain_field_is_recursive(fields[offset]);
-                let can_inc: bool = is_rec && total_rec < |lv|::U32_MAX;
+                let is_rec: bool8 = plain_field_is_recursive(fields[offset]);
+                let can_inc: bool8 = is_rec && total_rec < |lv|::U32_MAX;
                 let next_total: u32 = match can_inc {
                     true -> total_rec + 1u32,
                     _ -> total_rec
@@ -1247,7 +1247,7 @@ public machine indexed_field_position(
 public machine indexed_param_is_uniform(
     param_name: u32,
     fields: @[IndexedFieldSpec]
-) -> bool {
+) -> bool8 {
     !indexed_field_position(fields, param_name).ok
 }
 
@@ -1282,7 +1282,7 @@ machine slice_has_duplicate_field_name(
     fields: @[IndexedFieldSpec],
     start: u64,
     end_offset: u64
-) -> bool
+) -> bool8
     requires start <= end_offset && end_offset <= fields.length {
     outer(fields, start, end_offset)
 
@@ -1291,7 +1291,7 @@ machine slice_has_duplicate_field_name(
         probe_name: u32,
         j: u64,
         end_offset: u64
-    ) -> bool
+    ) -> bool8
         requires j <= end_offset && end_offset <= fields.length
         terminates by end_offset - j {
         transition j < end_offset {
@@ -1308,7 +1308,7 @@ machine slice_has_duplicate_field_name(
         fields: @[IndexedFieldSpec],
         i: u64,
         end_offset: u64
-    ) -> bool
+    ) -> bool8
         requires i <= end_offset && end_offset <= fields.length
         terminates by end_offset - i {
         transition i < end_offset {
@@ -1327,7 +1327,7 @@ machine payload_collides_with_fields(
     payloads: @[IndexedFieldSpec],
     offset: u64,
     end_offset: u64
-) -> bool
+) -> bool8
     requires offset <= end_offset && end_offset <= payloads.length
     terminates by end_offset - offset {
     transition offset < end_offset {
@@ -1536,7 +1536,7 @@ public machine indexed_validate_constructor_args(
     arg_fields_len: u64,
     arg_payload_len: u64,
     arg_children_len: u64
-) -> bool {
+) -> bool8 {
     arg_fields_len == shared_field_count && arg_payload_len == (case_spec.payload_count as u64) && arg_children_len == (case_spec.child_count as u64)
 }
 

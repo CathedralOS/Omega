@@ -56,7 +56,7 @@ public machine admission_message(
 // Admit all executed registrations on a checked single-page Product and
 // discover every concrete direct test entry into caller-owned buffers.
 public machine admit_and_discover(
-    selected: @[bool],
+    selected: @[bool8],
     target: u8,
     route: |preflight|::Route,
     session: @|installed|::Session,

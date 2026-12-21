@@ -8,7 +8,7 @@ public trait Stage03AppliedCallableSignaturesTests {
 }
 
 machine assert_true(
-    condition: bool
+    condition: bool8
 )
     crashes? Trap {
     match condition {
@@ -176,7 +176,7 @@ machine insert_reverse_scope_coords_step(
     bucket: @mutable |acs|::ScopeBucketState,
     entries: @mutable [|acs|::ScopeBucketEntry],
     slots: @mutable [u64]
-) -> bool
+) -> bool8
     requires base_ordinal <= 500u32
     requires remaining <= 100u32
     terminates by remaining {
@@ -185,7 +185,7 @@ machine insert_reverse_scope_coords_step(
         false -> {
             let ordinal: u32 = base_ordinal + remaining;
             let coord: |acs|::ScopeCoordinateKey = make_test_scope_coordinate(ordinal);
-            let inserted: bool = |acs|::scope_bucket_insert(bucket, entries, slots, coord, ordinal as u64);
+            let inserted: bool8 = |acs|::scope_bucket_insert(bucket, entries, slots, coord, ordinal as u64);
             match inserted {
                 false -> false,
                 true -> insert_reverse_scope_coords_step(remaining - 1u32, base_ordinal, bucket, entries, slots)
@@ -200,7 +200,7 @@ machine verify_scope_coords_step(
     bucket: |acs|::ScopeBucketState,
     entries: @[|acs|::ScopeBucketEntry],
     slots: @[u64]
-) -> bool
+) -> bool8
     requires ordinal <= limit
     requires limit <= 500u32
     terminates by limit - ordinal {

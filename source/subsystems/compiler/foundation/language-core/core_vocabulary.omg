@@ -169,17 +169,17 @@ public data CoreVocabulary [copy] {
 }
 
 public data CoreVocabularyResult [copy] {
-    found: bool;
+    found: bool8;
     vocab: CoreVocabulary;
 }
 
 public data CoreSourceResult [copy] {
-    found: bool;
+    found: bool8;
     source: u8;
 }
 
 public data BundledDeclarationCoord [copy] {
-    found: bool;
+    found: bool8;
     bundled_file: u8;
 }
 
@@ -193,7 +193,7 @@ public data UnsafeAtomSet [copy] {
 machine bytes_eq(
     a: @[u8],
     b: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     transition a.length != b.length {
         true -> false,
@@ -204,7 +204,7 @@ machine bytes_eq(
         a: @[u8],
         b: @[u8],
         byte_index: u64
-    ) -> bool
+    ) -> bool8
         requires a.length == b.length, byte_index <= a.length
         reaches none
         terminates by a.length - byte_index {
@@ -227,14 +227,14 @@ public machine core_vocabulary_new(
 public machine core_vocabulary_eq(
     a: CoreVocabulary,
     b: CoreVocabulary
-) -> bool
+) -> bool8
     reaches none {
     a.tag == b.tag && a.sub == b.sub
 }
 
 public machine core_vocabulary_is_natural_fuel_lemma(
     v: CoreVocabulary
-) -> bool
+) -> bool8
     reaches none {
     v.tag >= CV_NATURAL_FUEL_BOUND && v.tag <= CV_NATURAL_FUEL_INDUCTION_STEP
 }
@@ -254,7 +254,7 @@ public machine extent_domain_name(
 public machine core_vocabulary_is_extent_domain_named(
     v: CoreVocabulary,
     name: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     match v.tag == CV_EXTENT_DOMAIN {
         true -> v.sub <= EXTENT_DOM_GRANTED && bytes_eq(extent_domain_name(v.sub), name),
@@ -264,7 +264,7 @@ public machine core_vocabulary_is_extent_domain_named(
 
 public machine reflection_is_declaration_query(
     decl: u8
-) -> bool
+) -> bool8
     reaches none {
     decl <= REFL_PARAMETER && decl != REFL_FIELD_COLLECTION
 }
@@ -310,7 +310,7 @@ public machine unsafe_atom_set_from_bits(
 
 public machine unsafe_atom_set_is_empty(
     set: UnsafeAtomSet
-) -> bool
+) -> bool8
     reaches none {
     (set.bits & 0x0fu8) == 0u8
 }
@@ -342,7 +342,7 @@ public machine unsafe_atom_set_len(
 public machine unsafe_atom_set_contains(
     set: UnsafeAtomSet,
     atom: u8
-) -> bool
+) -> bool8
     reaches none {
     (set.bits & unsafe_atom_bit(atom)) != 0u8
 }
@@ -366,7 +366,7 @@ public machine unsafe_atom_set_union(
 public machine unsafe_atom_set_is_subset(
     sub: UnsafeAtomSet,
     sup: UnsafeAtomSet
-) -> bool
+) -> bool8
     reaches none {
     ((sub.bits & 0x0fu8) & ~(sup.bits & 0x0fu8)) == 0u8
 }
@@ -374,7 +374,7 @@ public machine unsafe_atom_set_is_subset(
 public machine unsafe_atom_set_eq(
     left: UnsafeAtomSet,
     right: UnsafeAtomSet
-) -> bool
+) -> bool8
     reaches none {
     (left.bits & 0x0fu8) == (right.bits & 0x0fu8)
 }

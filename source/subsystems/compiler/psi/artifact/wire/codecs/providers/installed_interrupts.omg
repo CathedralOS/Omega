@@ -26,7 +26,7 @@ public data InterruptCallbackSpec [copy] {
     registrar_machine: u32;
     registrar_operation: u32;
     application_index: u32;
-    entry_admitted: bool;
+    entry_admitted: bool8;
 }
 
 public data InterruptRegistrationSpec [copy] {
@@ -39,7 +39,7 @@ public data InterruptRegistrationSpec [copy] {
 
 public data InstalledInterruptsScratch [copy] {
     calls: [InterruptInstallCall; 32];
-    calls_matched: [bool; 32];
+    calls_matched: [bool8; 32];
     calls_len: u64;
     callback_ids: [u32; 32];
     callback_ids_len: u64;
@@ -55,7 +55,7 @@ machine ii_call_key_lt(
     a_op: u32,
     b_m: u32,
     b_op: u32
-) -> bool
+) -> bool8
     reaches none {
     a_m < b_m || (a_m == b_m && a_op < b_op)
 }
@@ -97,7 +97,7 @@ machine ii_calls_lb_slice(
 
 machine ii_calls_shift_slice(
     calls: @mutable [InterruptInstallCall],
-    calls_matched: @mutable [bool],
+    calls_matched: @mutable [bool8],
     pos: u64,
     cur: u64
 )
@@ -117,7 +117,7 @@ machine ii_calls_shift_slice(
 machine ii_load_calls_slice(
     install_calls: @[InterruptInstallCall],
     calls: @mutable [InterruptInstallCall],
-    calls_matched: @mutable [bool],
+    calls_matched: @mutable [bool8],
     clen: u64,
     i: u64
 ) -> IiCountResult
@@ -360,7 +360,7 @@ machine ii_check_reg_callbacks_slice(
     reg_op: u32,
     i: u64,
     end: u64,
-    has_prev: bool,
+    has_prev: bool8,
     prev_app: u32
 ) -> IiCountResult
     requires cblen <= callback_ids.length && i <= end && end <= callbacks.length
@@ -394,12 +394,12 @@ machine ii_check_registrations_slice(
     regs: @[InterruptRegistrationSpec],
     callbacks: @[InterruptCallbackSpec],
     calls: @[InterruptInstallCall],
-    calls_matched: @mutable [bool],
+    calls_matched: @mutable [bool8],
     clen: u64,
     callback_ids: @mutable [u32],
     cblen: u64,
     i: u64,
-    has_prev: bool,
+    has_prev: bool8,
     prev_m: u32,
     prev_op: u32
 ) -> u8
@@ -409,7 +409,7 @@ machine ii_check_registrations_slice(
     transition i < regs.length {
         true -> {
             let reg: InterruptRegistrationSpec = regs[i];
-            let order_bad: bool = has_prev && !ii_call_key_lt(prev_m, prev_op, reg.machine_id, reg.operation_id);
+            let order_bad: bool8 = has_prev && !ii_call_key_lt(prev_m, prev_op, reg.machine_id, reg.operation_id);
             transition order_bad {
                 true -> II_ERR_CALL_MISMATCH,
                 _ -> {
@@ -475,7 +475,7 @@ machine ii_check_registrations_slice(
 }
 
 machine ii_all_calls_matched_slice(
-    calls_matched: @[bool],
+    calls_matched: @[bool8],
     i: u64,
     n: u64
 ) -> u8
@@ -499,7 +499,7 @@ public machine ii_validate_installed_interrupts_slice(
     regs: @[InterruptRegistrationSpec],
     callbacks: @[InterruptCallbackSpec],
     calls_buf: @mutable [InterruptInstallCall],
-    calls_matched: @mutable [bool],
+    calls_matched: @mutable [bool8],
     callback_ids_buf: @mutable [u32]
 ) -> u8
     reaches none {
@@ -512,7 +512,7 @@ public machine ii_validate_installed_interrupts_slice(
                 _ -> calls_matched.length
             };
             let c_buf: @mutable [InterruptInstallCall] = @mutable calls_buf[..calls_cap];
-            let c_matched: @mutable [bool] = @mutable calls_matched[..calls_cap];
+            let c_matched: @mutable [bool8] = @mutable calls_matched[..calls_cap];
             let st1: IiCountResult = ii_load_calls_slice(install_calls, c_buf, c_matched, 0u64, 0u64);
             transition st1.status != II_OK {
                 true -> st1.status,

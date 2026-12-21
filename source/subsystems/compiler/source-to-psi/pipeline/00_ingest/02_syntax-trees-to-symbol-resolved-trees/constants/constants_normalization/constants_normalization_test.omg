@@ -25,8 +25,8 @@ machine assert_equal_u32(
 }
 
 machine assert_equal_bool(
-    actual: bool,
-    expected: bool
+    actual: bool8,
+    expected: bool8
 )
     crashes? Trap {
     transition actual == expected {
@@ -838,11 +838,11 @@ public machine test_closed_application_precheck_and_scope_bypass()
         |closed_application_arguments|::APP_PREP_SKIP_CONST_OPERATOR as u32
     );
 
-    let type_only_params: [bool; 2] = [false, false];
-    let mixed_params: [bool; 2] = [false, true];
-    let no_const_exprs: [bool; 2] = [false, false];
-    let bad_const_expr: [bool; 2] = [true, false];
-    let valid_const_expr: [bool; 2] = [false, true];
+    let type_only_params: [bool8; 2] = [false, false];
+    let mixed_params: [bool8; 2] = [false, true];
+    let no_const_exprs: [bool8; 2] = [false, false];
+    let bad_const_expr: [bool8; 2] = [true, false];
+    let valid_const_expr: [bool8; 2] = [false, true];
 
     let skip_plan: |closed_application_arguments|::ApplicationScopePlan = |closed_application_arguments|::plan_application_scope_and_type_args(
         @type_only_params[..],

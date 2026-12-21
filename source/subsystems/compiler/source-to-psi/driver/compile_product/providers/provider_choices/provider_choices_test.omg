@@ -6,7 +6,7 @@ public trait CompilerDriverProviderChoicesTests {
 }
 
 machine require_true(
-    condition: bool
+    condition: bool8
 )
     crashes? Trap
     ensures condition {
@@ -28,7 +28,7 @@ machine make_symbol(
 
 machine make_slot(
     arena_index: u64,
-    has_application: bool,
+    has_application: bool8,
     application_id: u64
 ) -> |choices_mod|::SlotKey
     reaches none {
@@ -41,7 +41,7 @@ machine make_slot(
 
 machine make_provider(
     arena_index: u64,
-    has_application: bool,
+    has_application: bool8,
     application_id: u64
 ) -> |choices_mod|::ProviderKey
     reaches none {
@@ -380,7 +380,7 @@ machine insert_scratch_targets_loop(
     entries: @mutable [u64],
     slots: @mutable [u32],
     entry_count: u64,
-    use_slots: bool,
+    use_slots: bool8,
     step: u64,
     limit: u64
 ) -> |choices_mod|::SeenTargetInsertOutcome
@@ -422,7 +422,7 @@ machine recheck_scratch_targets_loop(
     entries: @mutable [u64],
     slots: @mutable [u32],
     entry_count: u64,
-    use_slots: bool,
+    use_slots: bool8,
     step: u64,
     limit: u64
 )

@@ -64,7 +64,7 @@ machine parent_link_none(
 
 machine parent_is_none(
     link: ParentLink
-) -> bool {
+) -> bool8 {
     link.edge == PARENT_NONE
 }
 

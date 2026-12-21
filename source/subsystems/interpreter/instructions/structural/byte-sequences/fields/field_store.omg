@@ -13,21 +13,21 @@ public const ACCESS_MUTABLE: u64 = 3u64;
 public const ACCESS_WRITE_ONLY: u64 = 4u64;
 
 public data ReadableFieldResult [copy] {
-    ok: bool;
-    has_capacity: bool;
+    ok: bool8;
+    has_capacity: bool8;
     capacity: u64;
 }
 
 public data ByteFieldStoreInput [copy] {
     dest_place: u64;
     src_place: u64;
-    source_is_claimed: bool;
+    source_is_claimed: bool8;
     claimed_length: u64;
     capacity: u64;
     snapshot_length: u64;
-    source_has_projected_quals: bool;
-    source_shape_valid: bool;
-    matches_shared_home: bool;
+    source_has_projected_quals: bool8;
+    source_shape_valid: bool8;
+    matches_shared_home: bool8;
 }
 
 // Mirrors `readable_byte_field`: WriteOnlyBorrow views are refused; BoundedOwned
@@ -37,7 +37,7 @@ public machine readable_byte_field_capacity(
     carrier_access: u64,
     capacity: u64
 ) -> ReadableFieldResult {
-    let bounded_readable: bool = carrier_access == ACCESS_NONE || carrier_access == ACCESS_OWNED || carrier_access == ACCESS_SHARED || carrier_access == ACCESS_MUTABLE;
+    let bounded_readable: bool8 = carrier_access == ACCESS_NONE || carrier_access == ACCESS_OWNED || carrier_access == ACCESS_SHARED || carrier_access == ACCESS_MUTABLE;
     transition (carrier_kind == CARRIER_BOUNDED_OWNED) {
         true -> {
             transition (bounded_readable) {
@@ -48,7 +48,7 @@ public machine readable_byte_field_capacity(
         false -> {
             transition (carrier_kind == CARRIER_BORROWED_VIEW) {
                 true -> {
-                    let readable: bool = carrier_access == ACCESS_NONE || carrier_access == ACCESS_SHARED || carrier_access == ACCESS_MUTABLE;
+                    let readable: bool8 = carrier_access == ACCESS_NONE || carrier_access == ACCESS_SHARED || carrier_access == ACCESS_MUTABLE;
                     transition (readable) {
                         true -> ReadableFieldResult { ok: true, has_capacity: false, capacity: 0u64 },
                         false -> ReadableFieldResult { ok: false, has_capacity: false, capacity: 0u64 }
@@ -68,7 +68,7 @@ public machine readable_byte_field_capacity(
 // Mirrors `execute_structural_byte_sequence_field_store` validation.
 public machine byte_field_store_check(
     input: ByteFieldStoreInput
-) -> bool {
+) -> bool8 {
     input.dest_place != input.src_place && !input.source_is_claimed && input.claimed_length <= input.capacity && !input.source_has_projected_quals
         && input.source_shape_valid && input.matches_shared_home && input.snapshot_length == input.claimed_length
 }
@@ -76,9 +76,9 @@ public machine byte_field_store_check(
 machine access_covers(
     source_access: u64,
     requested: u64
-) -> bool {
-    let valid_source: bool = source_access >= ACCESS_OWNED && source_access <= ACCESS_WRITE_ONLY;
-    let valid_req: bool = requested >= ACCESS_OWNED && requested <= ACCESS_WRITE_ONLY;
+) -> bool8 {
+    let valid_source: bool8 = source_access >= ACCESS_OWNED && source_access <= ACCESS_WRITE_ONLY;
+    let valid_req: bool8 = requested >= ACCESS_OWNED && requested <= ACCESS_WRITE_ONLY;
     transition (!valid_source || !valid_req) {
         true -> false,
         false -> {
@@ -100,12 +100,12 @@ machine access_covers(
 // Mirrors `resolve_byte_field_carrier` access/referent/element-view guards.
 public machine byte_field_access_policy(
     root_access: u64,
-    parameter_root: bool,
-    is_element_view_root: bool,
-    requires_mutation: bool,
-    length_metadata: bool,
-    path_has_referent: bool
-) -> bool {
+    parameter_root: bool8,
+    is_element_view_root: bool8,
+    requires_mutation: bool8,
+    length_metadata: bool8,
+    path_has_referent: bool8
+) -> bool8 {
     transition (root_access < ACCESS_OWNED || root_access > ACCESS_WRITE_ONLY) {
         true -> false,
         false -> {
@@ -117,7 +117,7 @@ public machine byte_field_access_policy(
                             !(parameter_root && requires_mutation && root_access != ACCESS_MUTABLE)
                         },
                         false -> {
-                            let want_write_only: bool = requires_mutation || (length_metadata && root_access == ACCESS_WRITE_ONLY);
+                            let want_write_only: bool8 = requires_mutation || (length_metadata && root_access == ACCESS_WRITE_ONLY);
                             transition (want_write_only) {
                                 true -> access_covers(root_access, ACCESS_WRITE_ONLY),
                                 false -> access_covers(root_access, ACCESS_SHARED)

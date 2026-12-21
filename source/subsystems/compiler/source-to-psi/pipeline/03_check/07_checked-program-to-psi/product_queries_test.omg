@@ -164,7 +164,7 @@ machine publish(
     typed: @|types|::TypedSyntaxSideTable,
     program: @|ir|::LoweredProgram,
     bufs: @mutable |fixtures|::CanonicalPsiartTestBufs
-) -> bool {
+) -> bool8 {
     mutable verdict: |checks|::CheckedProgramVerdict;
     |checks|::init_checked_verdict(@mutable verdict);
     verdict.admitted = true;

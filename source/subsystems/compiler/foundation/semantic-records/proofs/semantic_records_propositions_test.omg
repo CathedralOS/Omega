@@ -51,7 +51,7 @@ public machine with_propositions_test_bufs<const Test: SemanticRecordsPropositio
 }
 
 machine require_true(
-    condition: bool
+    condition: bool8
 )
     crashes? Trap {
     transition condition {
@@ -1173,7 +1173,7 @@ public machine test_wide_scalar_arena_holds_two_maximum_width_operands(
 machine push_limbs(
     arena: @mutable |scalar_terms|::FullScalarArena,
     carrier: |integer_types|::IntegerType,
-    negative: bool,
+    negative: bool8,
     limbs: @[u64]
 ) -> u16
     crashes? Trap {
@@ -1244,7 +1244,7 @@ public machine test_wide_comparisons_check_the_signed_endpoint_and_operand_types
 machine push_wide(
     arena: @mutable |scalar_terms|::FullScalarArena,
     carrier: |integer_types|::IntegerType,
-    negative: bool,
+    negative: bool8,
     high: u64,
     low: u64
 ) -> u16
@@ -1262,7 +1262,7 @@ machine check_order(
     carrier: |integer_types|::IntegerType,
     left: u16,
     right: u16,
-    expected: bool
+    expected: bool8
 )
     crashes? Trap {
     let comparison: |scalar_terms|::ScalarBuildResult = |scalar_terms|::scalar_push_binary(@mutable buffers.scalars_a, kind, carrier, carrier, left, right);
@@ -2956,7 +2956,7 @@ public machine test_proof_terms_ops_unbounded_slices(
     // 5. Iterative Eq, Cmp, and Hash over 70-element Array (> 64 stack cap!) + undersized steps fail-closed:
     mutable cmp_steps: [|proof_terms_ops|::ProofWorkStep; 80] = zero_value::<[|proof_terms_ops|::ProofWorkStep; 80]>();
     mutable hash_stack: [u16; 80] = zero_value::<[u16; 80]>();
-    mutable ovf: bool = false;
+    mutable ovf: bool8 = false;
 
     require_true(|fe|::fe_proof_term_eq_into(
         @entries_a[0u64..74u64],
@@ -3244,7 +3244,7 @@ public machine test_expression_ops_unbounded_slices(
     // 3. ScalarTerm Eq, Cmp, and Hash over 70-argument DECL_APP (> 64 work stack):
     mutable steps: [|expression_ops|::ExprPairStep; 80] = zero_value::<[|expression_ops|::ExprPairStep; 80]>();
     mutable hstack: [u16; 80] = zero_value::<[u16; 80]>();
-    mutable ovf: bool = false;
+    mutable ovf: bool8 = false;
 
     require_true(|fe|::fe_scalar_term_eq_into(
         @snodes_a[..],
@@ -3676,7 +3676,7 @@ public machine test_value_operations_unbounded_slices(
     mutable phstack: [u16; 80] = zero_value::<[u16; 80]>();
     mutable mhstack: [u16; 16] = zero_value::<[u16; 16]>();
     mutable shstack: [u16; 16] = zero_value::<[u16; 16]>();
-    mutable ovf: bool = false;
+    mutable ovf: bool8 = false;
 
     require_true(|fe|::fe_full_prop_eq_into(
         @pnodes_a[..],
@@ -4203,7 +4203,7 @@ public machine test_scalar_terms_unbounded_slices(
     // 4. full_scalar_append_operands_slice over 40-argument DECL_APP + fail-closed overflow:
     mutable ops_out: [u16; 48] = zero_value::<[u16; 48]>();
     mutable tiny_ops: [u16; 16] = zero_value::<[u16; 16]>();
-    mutable ovf: bool = false;
+    mutable ovf: bool8 = false;
     let op_cnt: u64 = |fe|::fe_full_scalar_append_operands_slice(@snodes[..], @sprojs[..], @sargs[..], 69u64, @mutable ops_out[..], 0u64, @mutable ovf);
     require_true(!ovf && op_cnt == 40u64 && ops_out[0u64] == 0u16 && ops_out[39u64] == 39u16);
     _ = |fe|::fe_full_scalar_append_operands_slice(@snodes[..], @sprojs[..], @sargs[..], 69u64, @mutable tiny_ops[..], 0u64, @mutable ovf);
@@ -4518,7 +4518,7 @@ public machine test_expression_ops_clone_and_normalize_slices(
     mutable dst_limbs: [u64; 16] = zero_value::<[u64; 16]>();
     mutable dst_llen: u64 = 0u64;
     mutable remap_nodes: [u16; 74] = zero_value::<[u16; 74]>();
-    mutable mapped_flags: [bool; 74] = zero_value::<[bool; 74]>();
+    mutable mapped_flags: [bool8; 74] = zero_value::<[bool8; 74]>();
 
     let clone_status: u8 = |fe|::fe_clone_or_substitute_scalar_arena_into(
         @src_nodes[..],
@@ -4583,7 +4583,7 @@ public machine test_expression_ops_clone_and_normalize_slices(
     mutable tmp_l: [u64; 16] = zero_value::<[u64; 16]>();
     mutable tmp_s: [u64; 16] = zero_value::<[u64; 16]>();
     mutable steps: [|expression_ops|::ExprPairStep; 32] = zero_value::<[|expression_ops|::ExprPairStep; 32]>();
-    mutable ovf: bool = false;
+    mutable ovf: bool8 = false;
 
     let folded: u64 = |fe|::fe_normalize_scalar_arena_into(
         @mutable dst_nodes[..],

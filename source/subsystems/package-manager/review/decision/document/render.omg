@@ -79,11 +79,11 @@ public data TextSpan [copy] {
 public data ReviewLineage [copy] {
     kind: u8;
     git_transport: u8;
-    has_git_user: bool;
+    has_git_user: bool8;
     git_user: TextSpan;
     primary: TextSpan;
     secondary: TextSpan;
-    has_git_port: bool;
+    has_git_port: bool8;
     git_port: u16;
     library_digest: [u8; 32];
 }
@@ -104,7 +104,7 @@ public data ReviewResolution [copy] {
 public data ReviewCheckedContext [copy] {
     purpose: u8;
     target_profile: TextSpan;
-    has_execution_profile: bool;
+    has_execution_profile: bool8;
     execution_profile: TextSpan;
 }
 
@@ -114,14 +114,14 @@ public data ReviewPathStep [copy] {
 }
 
 public data ReviewDependencyPath [copy] {
-    present: bool;
+    present: bool8;
     root_identity: [u8; 32];
     step_offset: u64;
     step_count: u64;
 }
 
 public data ReviewRootRoleChange [copy] {
-    present: bool;
+    present: bool8;
     broken_contract: u8;
     root: ReviewPackageKey;
     baseline_role: u8;
@@ -141,20 +141,20 @@ public data ReviewSourceReplacement [copy] {
 public data ReviewBuildGrant [copy] {
     root_kind: u8;
     other_identity: u64;
-    narrowed: bool;
-    has_captured: bool;
+    narrowed: bool8;
+    has_captured: bool8;
     captured_entries: u64;
     captured_file_bytes: u64;
 }
 
 public data ReviewBuildRequest [copy] {
     operation_kind: u8;
-    has_call_path: bool;
+    has_call_path: bool8;
     call_path: TextSpan;
-    has_datagram_peer: bool;
+    has_datagram_peer: bool8;
     peer_address: TextSpan;
     peer_max_datagram_bytes: u16;
-    peer_is_loopback: bool;
+    peer_is_loopback: bool8;
     program_logical_path: TextSpan;
     program_image_sha256: [u8; 32];
     program_timeout_ms: u64;
@@ -166,11 +166,11 @@ public data ReviewBuildRequest [copy] {
     read_grant_count: u64;
     write_grant_offset: u64;
     write_grant_count: u64;
-    has_fs_sponsor: bool;
+    has_fs_sponsor: bool8;
     fs_maximum_entries: u64;
     fs_maximum_total_logical_bytes: u64;
     fs_maximum_object_extent: u64;
-    has_eval_sponsor: bool;
+    has_eval_sponsor: bool8;
     eval_work_budget: u64;
     eval_maximum_build_log_bytes: u64;
     eval_maximum_fs_attempts: u64;
@@ -181,26 +181,26 @@ public data ReviewBuildRequest [copy] {
     eval_maximum_result_text_bytes: u64;
     required_output_offset: u64;
     required_output_count: u64;
-    artifact_only: bool;
-    has_build_profile: bool;
+    artifact_only: bool8;
+    has_build_profile: bool8;
     build_profile: TextSpan;
-    has_target_profile: bool;
+    has_target_profile: bool8;
     target_profile: TextSpan;
 }
 
 public data ReviewPolicyRowChange [copy] {
     row_kind: u8;
     change_kind: u8;
-    has_baseline_context: bool;
+    has_baseline_context: bool8;
     baseline_context: ReviewCheckedContext;
-    has_candidate_context: bool;
+    has_candidate_context: bool8;
     candidate_context: ReviewCheckedContext;
-    audit_recommended: bool;
-    has_baseline_text: bool;
+    audit_recommended: bool8;
+    has_baseline_text: bool8;
     baseline_text: TextSpan;
-    has_candidate_text: bool;
+    has_candidate_text: bool8;
     candidate_text: TextSpan;
-    requires_decision: bool;
+    requires_decision: bool8;
     fingerprint: [u8; 32];
 }
 
@@ -214,10 +214,10 @@ public data ReviewPackageChange [copy] {
     baseline_context_count: u64;
     candidate_context_offset: u64;
     candidate_context_count: u64;
-    occurrence_contexts_changed: bool;
-    source_changed: bool;
-    source_association_changed: bool;
-    audit_recommended: bool;
+    occurrence_contexts_changed: bool8;
+    source_changed: bool8;
+    source_association_changed: bool8;
+    audit_recommended: bool8;
     build_request_offset: u64;
     build_request_count: u64;
     row_offset: u64;
@@ -226,10 +226,10 @@ public data ReviewPackageChange [copy] {
 
 public data ReviewChangeSetHeader [copy] {
     comparison: [u8; 32];
-    has_baseline_source_subject: bool;
+    has_baseline_source_subject: bool8;
     baseline_source_subject: [u8; 32];
     candidate_source_subject: [u8; 32];
-    audit_recommended: bool;
+    audit_recommended: bool8;
     root_role_change: ReviewRootRoleChange;
 }
 
@@ -452,7 +452,7 @@ machine emit_u64(
 machine emit_bool(
     emitter: @mutable ReviewEmitter,
     out_buf: @mutable [u8],
-    flag: bool
+    flag: bool8
 )
     reaches none {
     match flag {
@@ -465,7 +465,7 @@ machine emit_escaped_byte(
     emitter: @mutable ReviewEmitter,
     out_buf: @mutable [u8],
     byte: u8,
-    escape_single_quote: bool
+    escape_single_quote: bool8
 )
     reaches none {
     transition {
@@ -495,7 +495,7 @@ machine emit_escaped_bytes(
     emitter: @mutable ReviewEmitter,
     out_buf: @mutable [u8],
     bytes: @[u8],
-    escape_single_quote: bool
+    escape_single_quote: bool8
 )
     reaches none {
     step(emitter, out_buf, bytes, 0u64, escape_single_quote)
@@ -505,7 +505,7 @@ machine emit_escaped_bytes(
         inner_out: @mutable [u8],
         src: @[u8],
         byte_index: u64,
-        esc_sq: bool
+        esc_sq: bool8
     )
         requires byte_index <= src.length
         reaches none
@@ -525,7 +525,7 @@ machine emit_escaped_span(
     out_buf: @mutable [u8],
     pool: @[u8],
     span: TextSpan,
-    escape_single_quote: bool
+    escape_single_quote: bool8
 )
     reaches none {
     transition span.offset <= pool.length && span.length <= pool.length - span.offset {
@@ -765,7 +765,7 @@ machine emit_optional_quoted_str(
     emitter: @mutable ReviewEmitter,
     out_buf: @mutable [u8],
     pool: @[u8],
-    present: bool,
+    present: bool8,
     span: TextSpan
 )
     reaches none {
@@ -782,7 +782,7 @@ machine emit_optional_quoted_str(
 machine emit_optional_u16(
     emitter: @mutable ReviewEmitter,
     out_buf: @mutable [u8],
-    present: bool,
+    present: bool8,
     value: u16
 )
     reaches none {
@@ -949,7 +949,7 @@ machine emit_optional_context_line(
     actual_text: @[u8],
     pool: @[u8],
     prefix: @[u8],
-    present: bool,
+    present: bool8,
     context: ReviewCheckedContext
 )
     reaches none {
@@ -1475,7 +1475,7 @@ machine emit_policy_section(
     actual_text: @[u8],
     pool: @[u8],
     prefix: @[u8],
-    present: bool,
+    present: bool8,
     span: TextSpan
 )
     reaches none {

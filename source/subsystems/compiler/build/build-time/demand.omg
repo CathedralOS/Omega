@@ -17,21 +17,21 @@ public data Job [copy] {
     deps_start: u64;
     deps_len: u64;
     application_id: u64;
-    is_entry: bool;
-    already_observed: bool;
-    additional_results: bool;
+    is_entry: bool8;
+    already_observed: bool8;
+    additional_results: bool8;
 }
 
 public data ExecutionOrderResult [copy] {
     count: u64;
     cycle_application_id: u64;
-    ok: bool;
+    ok: bool8;
     status: u8;
 }
 
 public data PushUniqueResult [copy] {
-    ok: bool;
-    inserted: bool;
+    ok: bool8;
+    inserted: bool8;
     new_len: u64;
 }
 
@@ -39,7 +39,7 @@ data DfsSubtreeResult [copy] {
     out_len: u64;
     budget: u64;
     cycle_application_id: u64;
-    ok: bool;
+    ok: bool8;
     status: u8;
 }
 
@@ -59,8 +59,7 @@ machine fail_dfs(
     status: u8,
     cycle_id: u64
 ) -> DfsSubtreeResult
-    ensures result.out_len == 0u64
-{
+    ensures result.out_len == 0u64 {
     DfsSubtreeResult {
         ok: false,
         status: status,
@@ -80,8 +79,7 @@ public machine push_unique_application(
     application_id: u64
 ) -> PushUniqueResult
     requires item_count <= items.length
-    ensures result.new_len <= items.length
-{
+    ensures result.new_len <= items.length {
     transition {
         application_id == 0 || application_id > job_handles.length -> PushUniqueResult { new_len: item_count, .. },
         job_handles[application_id - 1] != 0 -> PushUniqueResult { ok: true, new_len: item_count, .. },
@@ -122,8 +120,7 @@ machine index_jobs(
         index: u64
     )
         requires index <= handles.length
-        terminates by handles.length - index
-    {
+        terminates by handles.length - index {
         transition index < handles.length {
             false -> {},
             true -> {
@@ -140,8 +137,7 @@ machine index_jobs(
         step_budget: u64
     ) -> JobIndexResult
         requires index <= jobs.length
-        terminates by jobs.length - index
-    {
+        terminates by jobs.length - index {
         transition index < jobs.length {
             false -> JobIndexResult { status: ORDER_OK, step_budget: step_budget },
             true -> {
@@ -214,8 +210,7 @@ public machine execution_order(
     )
         requires job_count <= states.length
         requires job_index <= job_count
-        terminates by job_count - job_index
-    {
+        terminates by job_count - job_index {
         transition job_index < job_count {
             false -> {},
             true -> {
@@ -243,8 +238,7 @@ public machine execution_order(
         requires jobs.length <= stack_edges.length
         requires jobs.length <= order_output.length
         requires output_count <= jobs.length
-        terminates by jobs.length - root_index
-    {
+        terminates by jobs.length - root_index {
         transition root_index < jobs.length {
             false -> {
                 ExecutionOrderResult {
@@ -330,8 +324,7 @@ public machine execution_order(
         requires stack_depth <= jobs.length
         requires output_count <= jobs.length
         ensures result.out_len <= jobs.length
-        terminates by remaining_budget
-    {
+        terminates by remaining_budget {
         transition stack_depth > 0u64 && remaining_budget > 0u64 {
             false -> {
                 transition stack_depth == 0u64 {

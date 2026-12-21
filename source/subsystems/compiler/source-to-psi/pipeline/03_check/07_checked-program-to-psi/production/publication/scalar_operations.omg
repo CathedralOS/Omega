@@ -20,7 +20,7 @@ machine accepts_scalar_jump(
     program: @|lowered_ir|::LoweredProgram,
     target: u32,
     source: |scalar_body|::ScalarType
-) -> bool {
+) -> bool8 {
     let key: u64 = target as u64;
     transition {
         key == 0 || key > program.blocks.length || key > program.block_count as u64 -> false,
@@ -42,7 +42,7 @@ machine proved_arithmetic(
     program: @|lowered_ir|::LoweredProgram,
     verdict: @|checked_verdict|::CheckedProgramVerdict,
     slot: u64
-) -> bool
+) -> bool8
     requires slot <= |lowered_ir|::MAX_LOWERED_INSTS
     terminates by |lowered_ir|::MAX_LOWERED_INSTS - slot {
     transition {
@@ -94,7 +94,7 @@ machine emit_integer_site(
     let right: u64 = |value_bindings|::lookup_remapped_value(@workspace.val_remap[..], instruction.arg_b);
     let value: |scalar_body|::ScalarType = |value_bindings|::lookup_remapped_type(@workspace.val_types[..], instruction.arg_a);
     let rhs: |scalar_body|::ScalarType = |value_bindings|::lookup_remapped_type(@workspace.val_types[..], instruction.arg_b);
-    let shift: bool = instruction.op == |lowered_ir|::OP_SHL || instruction.op == |lowered_ir|::OP_SHR;
+    let shift: bool8 = instruction.op == |lowered_ir|::OP_SHL || instruction.op == |lowered_ir|::OP_SHR;
     let ty: |scalar_body|::ScalarType = |storage|::scalar_type_for_type_id(typed, instruction.type_id);
     let lhs_fact: |facts|::OperandFact = |evidence|::fact(verdict, instruction.arg_a, left, @workspace.input, @workspace.changed_homes[..], state.first_op);
     mutable rhs_fact: |facts|::OperandFact = |evidence|::fact(verdict, instruction.arg_b, right, @workspace.input, @workspace.changed_homes[..], state.first_op);
@@ -314,7 +314,7 @@ machine layout_constant(
 machine map_scalar_op_kind(
     opcode: u8,
     immediate: u64,
-    operand_is_boolean: bool
+    operand_is_boolean: bool8
 ) -> u8 {
     match {
         opcode == |lowered_ir|::OP_CONST_UINT || opcode == |lowered_ir|::OP_CONST_INT -> |scalar_body|::INTEGER_CONSTANT,
@@ -442,8 +442,8 @@ machine emit_logical(
     let left_type: |scalar_body|::ScalarType = |value_bindings|::lookup_remapped_type(@workspace.val_types[..], instruction.arg_a);
     let right_type: |scalar_body|::ScalarType = |value_bindings|::lookup_remapped_type(@workspace.val_types[..], instruction.arg_b);
     let carrier: |scalar_body|::ScalarType = |storage|::scalar_type_for_type_id(typed, instruction.type_id);
-    let keep_left: bool = |scalar_body|::same_type(left_type, carrier);
-    let keep_right: bool = |scalar_body|::same_type(right_type, carrier);
+    let keep_left: bool8 = |scalar_body|::same_type(left_type, carrier);
+    let keep_right: bool8 = |scalar_body|::same_type(right_type, carrier);
     let needed: u64 = match {
         keep_left && keep_right -> 0,
         keep_left || keep_right -> 2,
@@ -471,7 +471,7 @@ machine emit_logical(
                 false -> emit_negated(|scalar_body|::BOOLEAN_NOT, right, 0, carrier, carrier, @mutable next, workspace)
             };
             let id: u64 = (block -| state.first_block) +| 1;
-            let and_op: bool = instruction.op == |lowered_ir|::OP_LOG_AND;
+            let and_op: bool8 = instruction.op == |lowered_ir|::OP_LOG_AND;
             workspace.input.args[arg] = match and_op {
                 true -> rhs,
                 false -> lhs

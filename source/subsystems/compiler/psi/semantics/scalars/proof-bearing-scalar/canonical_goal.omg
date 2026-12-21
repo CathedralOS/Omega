@@ -35,14 +35,14 @@ public data IntegerTypeMeta [copy] {
 
 public machine is_computational(
     ty: IntegerTypeMeta
-) -> bool {
+) -> bool8 {
     ty.carrier == CARRIER_FIXED || ty.carrier == CARRIER_UNBOUNDED || ty.carrier == CARRIER_PARAM_WIDTH
 }
 
 // Mirrors our zero-allocation `canonical_pair` helper in Rust.
 public machine canonical_pair_shape(
-    has_lower: bool,
-    has_upper: bool
+    has_lower: bool8,
+    has_upper: bool8
 ) -> u8 {
     transition (has_lower && has_upper) {
         true -> PROP_BOTH_BOUNDS,
@@ -63,10 +63,10 @@ public machine canonical_pair_shape(
 // Mirrors `exact_add_representability_proposition` structural shape.
 public machine exact_add_goal_shape(
     ty: IntegerTypeMeta,
-    left_matches_ty: bool,
-    right_matches_ty: bool,
-    left_is_zero: bool,
-    right_is_zero: bool
+    left_matches_ty: bool8,
+    right_matches_ty: bool8,
+    left_is_zero: bool8,
+    right_is_zero: bool8
 ) -> u8 {
     transition (ty.carrier == CARRIER_UNBOUNDED) {
         true -> PROP_TRUTH,
@@ -82,15 +82,15 @@ public machine exact_add_goal_shape(
 // Mirrors `exact_subtract_representability_proposition` structural shape.
 public machine exact_sub_goal_shape(
     ty: IntegerTypeMeta,
-    left_matches_ty: bool,
-    right_is_zero: bool,
-    operands_equal: bool
+    left_matches_ty: bool8,
+    right_is_zero: bool8,
+    operands_equal: bool8
 ) -> u8 {
     transition ((left_matches_ty && right_is_zero) || operands_equal) {
         true -> PROP_TRUTH,
         false -> {
-            let has_lower: bool = ty.carrier != CARRIER_UNBOUNDED;
-            let has_upper: bool = ty.carrier != CARRIER_UNBOUNDED && (ty.sign == SIGN_SIGNED || !left_matches_ty);
+            let has_lower: bool8 = ty.carrier != CARRIER_UNBOUNDED;
+            let has_upper: bool8 = ty.carrier != CARRIER_UNBOUNDED && (ty.sign == SIGN_SIGNED || !left_matches_ty);
             canonical_pair_shape(has_lower, has_upper)
         }
     }
@@ -99,9 +99,9 @@ public machine exact_sub_goal_shape(
 // Mirrors `exact_multiply_representability_proposition` structural shape.
 public machine exact_mul_goal_shape(
     ty: IntegerTypeMeta,
-    any_zero: bool,
-    any_one: bool,
-    any_neg_one: bool
+    any_zero: bool8,
+    any_one: bool8,
+    any_neg_one: bool8
 ) -> u8 {
     transition (!is_computational(ty)) {
         true -> PROP_ERR,
@@ -109,7 +109,7 @@ public machine exact_mul_goal_shape(
             transition (ty.carrier == CARRIER_UNBOUNDED || any_zero || any_one) {
                 true -> PROP_TRUTH,
                 false -> {
-                    let has_lower: bool = ty.sign == SIGN_SIGNED && !any_neg_one;
+                    let has_lower: bool8 = ty.sign == SIGN_SIGNED && !any_neg_one;
                     canonical_pair_shape(has_lower, true)
                 }
             }
@@ -121,7 +121,7 @@ public machine exact_mul_goal_shape(
 public machine can_exact_cast_to(
     source: IntegerTypeMeta,
     target: IntegerTypeMeta
-) -> bool {
+) -> bool8 {
     transition (source.carrier == CARRIER_PARAM_WIDTH) {
         true -> false,
         false -> {
@@ -152,9 +152,9 @@ public machine exact_cast_goal_shape(
                     transition (target.carrier == CARRIER_UNBOUNDED) {
                         true -> canonical_pair_shape(target.sign == SIGN_UNSIGNED && source.sign == SIGN_SIGNED, false),
                         false -> {
-                            let need_lower: bool = source.sign == SIGN_SIGNED && (target.sign == SIGN_UNSIGNED || source.carrier == CARRIER_UNBOUNDED
+                            let need_lower: bool8 = source.sign == SIGN_SIGNED && (target.sign == SIGN_UNSIGNED || source.carrier == CARRIER_UNBOUNDED
                                 || target.bits < source.bits);
-                            let need_upper: bool = source.carrier == CARRIER_UNBOUNDED || (target.sign == SIGN_UNSIGNED && source.sign == SIGN_UNSIGNED
+                            let need_upper: bool8 = source.carrier == CARRIER_UNBOUNDED || (target.sign == SIGN_UNSIGNED && source.sign == SIGN_UNSIGNED
                                 && target.bits < source.bits) || (target.sign == SIGN_SIGNED && source.sign == SIGN_UNSIGNED && target.bits <= source.bits)
                                 || (target.sign == SIGN_SIGNED && source.sign == SIGN_SIGNED && target.bits < source.bits) || (target.sign == SIGN_UNSIGNED
                                 && source.sign == SIGN_SIGNED && source.bits > 0u64 && target.bits < source.bits - 1u64);
@@ -171,8 +171,8 @@ public machine exact_cast_goal_shape(
 public machine exact_shift_count_goal_shape(
     value_ty: IntegerTypeMeta,
     count_ty: IntegerTypeMeta,
-    is_literal_count: bool,
-    literal_count_nonneg: bool,
+    is_literal_count: bool8,
+    literal_count_nonneg: bool8,
     literal_count: u64
 ) -> u8 {
     transition ((value_ty.carrier != CARRIER_FIXED && value_ty.carrier != CARRIER_PARAM_WIDTH) || (count_ty.carrier != CARRIER_FIXED && count_ty.carrier != CARRIER_PARAM_WIDTH)) {
@@ -254,16 +254,16 @@ public machine exact_division_defined_goal_shape(
 // Fixed scalar goals use SSA values in the original carrier. A clause
 // has one endpoint, or two for the signed MIN / -1 exclusion.
 public data ScalarBound [copy] {
-    left: bool;
-    strict: bool;
-    upper: bool;
+    left: bool8;
+    strict: bool8;
+    upper: bool8;
     limit: i128;
 }
 
 public data ScalarClause [copy] {
     first: ScalarBound;
     second: ScalarBound;
-    pair: bool;
+    pair: bool8;
 }
 
 public data DivisionGoal [copy] {
@@ -276,7 +276,7 @@ public data DivisionGoal [copy] {
 }
 
 public data FixedBounds [copy] {
-    valid: bool;
+    valid: bool8;
     minimum: i128;
     maximum: i128;
 }
@@ -305,7 +305,7 @@ public machine fixed_bounds(
 // particular i1 can express neither -2 nor +1 as a literal.
 public machine fixed_division_goal(
     ty: IntegerTypeMeta,
-    exact: bool
+    exact: bool8
 ) -> DivisionGoal {
     let shape: u8 = match exact {
         true -> exact_division_defined_goal_shape(ty),

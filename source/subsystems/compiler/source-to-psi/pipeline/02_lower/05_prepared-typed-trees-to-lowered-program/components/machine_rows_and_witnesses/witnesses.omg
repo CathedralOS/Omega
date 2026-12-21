@@ -13,20 +13,20 @@ public const ORIGIN_CALLABLE_PARAM: u64 = 1u64;
 public const ORIGIN_APPLIED_SERVICE: u64 = 2u64;
 
 public data WitnessSelectionInput [copy] {
-    rigid: bool;
+    rigid: bool8;
     declaring_trait: u64;
     requirement_symbol: u64;
-    has_refined: bool;
+    has_refined: bool8;
     refined_template: u64;
     refined_header: u64;
     declared_header: u64;
-    declared_has_type_params: bool;
-    owner_has_type_or_lt_params: bool;
-    has_conformer: bool;
+    declared_has_type_params: bool8;
+    owner_has_type_or_lt_params: bool8;
+    has_conformer: bool8;
     conformer_owner: u64;
     conformer_applied_header: u64;
-    conformer_applies_req: bool;
-    has_expected: bool;
+    conformer_applies_req: bool8;
+    has_expected: bool8;
     expected_header: u64;
     expected_template: u64;
 }
@@ -39,21 +39,21 @@ public data WitnessSelectionResult [copy] {
 
 public data SignatureCompareResult [copy] {
     status: u64;
-    checked_lifetime_renaming: bool;
+    checked_lifetime_renaming: bool8;
 }
 
 public data AppliedServiceInput [copy] {
-    is_trait_method: bool;
-    owner_is_boundary: bool;
-    declared_matches_target: bool;
-    has_lifetime_params: bool;
-    all_params_are_type: bool;
+    is_trait_method: bool8;
+    owner_is_boundary: bool8;
+    declared_matches_target: bool8;
+    has_lifetime_params: bool8;
+    all_params_are_type: bool8;
     method_param_count: u64;
     arg_type_count: u64;
-    completion_is_normal_return: bool;
-    has_declaring_scope: bool;
-    has_receiver_key: bool;
-    has_applied_header: bool;
+    completion_is_normal_return: bool8;
+    has_declaring_scope: bool8;
+    has_receiver_key: bool8;
+    has_applied_header: bool8;
     header_binder_count: u64;
 }
 
@@ -81,7 +81,7 @@ public machine select_witness_header(
         true -> input.refined_header,
         false -> input.declared_header
     };
-    let bad_expected: bool = input.has_expected && input.expected_header != req && input.expected_template != req;
+    let bad_expected: bool8 = input.has_expected && input.expected_header != req && input.expected_template != req;
     match input.has_conformer {
         true ->
             match input.conformer_owner != input.declaring_trait || !input.conformer_applies_req {
@@ -111,7 +111,7 @@ public machine select_witness_header(
                     }
             },
         false -> {
-            let needs_closed_expected: bool = !input.has_refined && (input.owner_has_type_or_lt_params || (!input.rigid && input.declared_has_type_params));
+            let needs_closed_expected: bool8 = !input.has_refined && (input.owner_has_type_or_lt_params || (!input.rigid && input.declared_has_type_params));
             match needs_closed_expected {
                 true ->
                     match !input.has_expected || input.expected_template != req {
@@ -147,10 +147,10 @@ public machine select_witness_header(
 // Mirrors Program::witnessed_row: fast-paths when signatures already agree
 // instead of allocating expected_free/declared_free lifetime tables up front.
 public machine compare_witness_signatures(
-    signatures_equal: bool,
-    same_forward_with_free: bool,
-    same_backward_with_free: bool,
-    equal_after_renaming: bool
+    signatures_equal: bool8,
+    same_forward_with_free: bool8,
+    same_backward_with_free: bool8,
+    equal_after_renaming: bool8
 ) -> SignatureCompareResult {
     match signatures_equal {
         true -> SignatureCompareResult { status: |rw|::STATUS_OK, checked_lifetime_renaming: false },
@@ -213,7 +213,7 @@ machine find_req_header_loop(
         true -> 0u64,
         false -> {
             let h: RequirementHeaderRow = headers[idx];
-            let matched: bool = h.origin_kind == origin_kind && h.origin_symbol == origin_symbol && h.receiver_key == receiver_key && h.row_symbol == origin_symbol
+            let matched: bool8 = h.origin_kind == origin_kind && h.origin_symbol == origin_symbol && h.receiver_key == receiver_key && h.row_symbol == origin_symbol
                 && h.value_args_hash == value_args_hash && h.value_parameters == value_parameters && h.scope_hash == scope_hash && h.source_scope_hash == source_scope_hash;
             match matched {
                 true -> h.machine_id,

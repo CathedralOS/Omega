@@ -22,11 +22,11 @@ const NAME_CMP_GREATER: u8 = 2u8;
 const NAME_CMP_INVALID: u8 = 3u8;
 
 public data SelectedBuildDeclarationRow [copy] {
-    is_default_toolchain_build: bool;
-    is_machine_kind: bool;
-    is_user_origin: bool;
-    is_build_scope: bool;
-    matches_package_root: bool;
+    is_default_toolchain_build: bool8;
+    is_machine_kind: bool8;
+    is_user_origin: bool8;
+    is_build_scope: bool8;
+    matches_package_root: bool8;
     name_start: u32;
     name_length: u32;
     content_digest: [u8; 32];
@@ -46,8 +46,8 @@ public data CapturedBuildFileRow [copy] {
     content_digest: [u8; 32];
     name_start: u32;
     name_length: u32;
-    is_canonical_path: bool;
-    span_text_is_build: bool;
+    is_canonical_path: bool8;
+    span_text_is_build: bool8;
 }
 
 public data BuildEntriesOutcome [copy] {
@@ -59,7 +59,7 @@ machine name_span_in_bounds(
     name_bytes: @[u8],
     start: u32,
     length: u32
-) -> bool {
+) -> bool8 {
     let offset: u64 = start as u64;
     let count: u64 = length as u64;
     offset <= name_bytes.length && count <= name_bytes.length - offset
@@ -92,8 +92,7 @@ machine compare_name_ranges(
         requires left_base <= bytes.length && left_total <= bytes.length - left_base
         requires right_base <= bytes.length && right_total <= bytes.length - right_base
         requires byte_index <= left_total && byte_index <= right_total
-        terminates by left_total - byte_index
-    {
+        terminates by left_total - byte_index {
         transition byte_index >= left_total || byte_index >= right_total {
             true ->
                 match left_total < right_total {
@@ -142,8 +141,7 @@ machine compare_name_with_slice(
     ) -> u8
         requires entry_base <= bytes.length && entry_total <= bytes.length - entry_base
         requires byte_index <= entry_total && byte_index <= target.length
-        terminates by entry_total - byte_index
-    {
+        terminates by entry_total - byte_index {
         transition byte_index >= entry_total || byte_index >= target.length {
             true ->
                 match entry_total < target.length {
@@ -174,10 +172,9 @@ machine same_content(
     left: @[u8; 32],
     right: @[u8; 32],
     index: u64
-) -> bool
+) -> bool8
     requires index <= 32
-    terminates by 32 - index
-{
+    terminates by 32 - index {
     transition {
         index >= 32 -> true,
         left[index] != right[index] -> false,
@@ -188,7 +185,7 @@ machine same_content(
 machine entry_commitment_equals(
     left: PackageBuildEntryRow,
     right: PackageBuildEntryRow
-) -> bool {
+) -> bool8 {
     same_content(@left.content_digest, @right.content_digest, 0) && left.span_start == right.span_start && left.span_end == right.span_end
 }
 
@@ -210,15 +207,14 @@ public machine verify_build_entries_capture(
         files: @[CapturedBuildFileRow],
         entry: PackageBuildEntryRow,
         file_index: u64
-    ) -> bool
+    ) -> bool8
         requires file_index <= files.length
-        terminates by files.length - file_index
-    {
+        terminates by files.length - file_index {
         transition file_index >= files.length {
             true -> false,
             false -> {
                 let candidate: CapturedBuildFileRow = files[file_index];
-                let name_matches: bool = compare_name_ranges(bytes, candidate.name_start, candidate.name_length, entry.name_start, entry.name_length) == NAME_CMP_EQUAL;
+                let name_matches: bool8 = compare_name_ranges(bytes, candidate.name_start, candidate.name_length, entry.name_start, entry.name_length) == NAME_CMP_EQUAL;
                 transition name_matches {
                     true -> (candidate.is_canonical_path && same_content(@candidate.content_digest, @entry.content_digest, 0) && candidate.span_text_is_build),
                     false -> find_captured_file(bytes, files, entry, file_index + 1u64)
@@ -235,8 +231,7 @@ public machine verify_build_entries_capture(
         entry_index: u64
     ) -> u8
         requires limit <= rows.length && entry_index <= limit
-        terminates by limit - entry_index
-    {
+        terminates by limit - entry_index {
         transition entry_index >= limit {
             true -> BUILD_ENTRIES_OK,
             false -> {
@@ -254,8 +249,7 @@ machine heapsort_build_entries(
     buffer: @mutable [PackageBuildEntryRow],
     limit: u64
 )
-    requires limit <= buffer.length
-{
+    requires limit <= buffer.length {
     transition limit > 1u64 {
         true -> {
             let last_parent: u64 = (limit - 2u64) / 2u64;
@@ -269,7 +263,7 @@ machine heapsort_build_entries(
         name_bytes: @[u8],
         left: PackageBuildEntryRow,
         right: PackageBuildEntryRow
-    ) -> bool {
+    ) -> bool8 {
         compare_name_ranges(name_bytes, left.name_start, left.name_length, right.name_start, right.name_length) == NAME_CMP_LESS
     }
 
@@ -281,8 +275,7 @@ machine heapsort_build_entries(
     )
         requires heap_size <= heap.length
         requires parent_index < heap_size
-        terminates by parent_index
-    {
+        terminates by parent_index {
         sift_entries_heap_down(name_bytes, heap, heap_size, parent_index);
         transition parent_index == 0u64 {
             true -> {},
@@ -296,8 +289,7 @@ machine heapsort_build_entries(
         remaining_size: u64
     )
         requires remaining_size <= heap.length
-        terminates by remaining_size
-    {
+        terminates by remaining_size {
         transition remaining_size <= 1u64 {
             true -> {},
             false -> {
@@ -319,8 +311,7 @@ machine heapsort_build_entries(
     )
         requires heap_size <= heap.length
         requires root_index < heap_size
-        terminates by heap_size - root_index
-    {
+        terminates by heap_size - root_index {
         let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
         transition root_index < remaining_after_root {
             false -> {},
@@ -399,10 +390,9 @@ public machine build_entries_from_selected(
         buffer: @[PackageBuildEntryRow],
         limit: u64,
         index: u64
-    ) -> bool
+    ) -> bool8
         requires limit <= buffer.length && index >= 1u64 && index <= limit
-        terminates by limit - index
-    {
+        terminates by limit - index {
         transition index < limit {
             false -> true,
             true -> {
@@ -425,8 +415,7 @@ public machine build_entries_from_selected(
         written_count: u64
     ) -> BuildEntriesOutcome
         requires declaration_index <= rows.length
-        terminates by rows.length - declaration_index
-    {
+        terminates by rows.length - declaration_index {
         transition declaration_index >= rows.length {
             true -> BuildEntriesOutcome { status: BUILD_ENTRIES_OK, entry_count: written_count },
             false -> {
@@ -434,7 +423,7 @@ public machine build_entries_from_selected(
                 transition row.is_default_toolchain_build {
                     true -> collect_declarations(bytes, rows, output, declaration_index + 1u64, written_count),
                     false -> {
-                        let valid_acquisition: bool = row.is_machine_kind && row.is_user_origin && row.is_build_scope && row.matches_package_root;
+                        let valid_acquisition: bool8 = row.is_machine_kind && row.is_user_origin && row.is_build_scope && row.matches_package_root;
                         transition !valid_acquisition {
                             true -> BuildEntriesOutcome {
                                     status: BUILD_ENTRIES_ERR_OUTSIDE_ACQUISITION,
@@ -481,8 +470,7 @@ public machine build_entries_from_selected(
         unique_count: u64
     ) -> BuildEntriesOutcome
         requires scan_index <= buffer.length
-        terminates by buffer.length - scan_index
-    {
+        terminates by buffer.length - scan_index {
         transition scan_index >= limit || scan_index >= buffer.length {
             true -> BuildEntriesOutcome { status: BUILD_ENTRIES_OK, entry_count: unique_count },
             false -> {
@@ -546,7 +534,7 @@ public machine package_build_entries_contains(
     sorted_entries: @[PackageBuildEntryRow],
     entry_count: u64,
     target_path: @[u8]
-) -> bool {
+) -> bool8 {
     transition entry_count == 0u64 || entry_count > sorted_entries.length {
         true -> false,
         false -> {
@@ -585,10 +573,9 @@ public machine package_build_entries_contains(
         target: @[u8],
         low_index: u64,
         remaining_span: u64
-    ) -> bool
+    ) -> bool8
         requires low_index <= entries.length && remaining_span <= entries.length - low_index
-        terminates by remaining_span
-    {
+        terminates by remaining_span {
         transition remaining_span == 0u64 {
             true -> false,
             false -> {
@@ -656,8 +643,7 @@ public machine read_sorted_unique_build_entries(
         incoming: @[PackageBuildEntryRow],
         written_count: u64
     ) -> BuildEntriesOutcome
-        requires written_count <= incoming.length
-    {
+        requires written_count <= incoming.length {
         transition written_count < incoming.length {
             false -> BuildEntriesOutcome { status: BUILD_ENTRIES_OK, entry_count: written_count },
             true -> {
@@ -685,13 +671,12 @@ public machine read_sorted_unique_build_entries(
         output: @mutable [PackageBuildEntryRow],
         limit: u64,
         index: u64,
-        ascending_so_far: bool
+        ascending_so_far: bool8
     ) -> u8
         requires limit <= incoming.length
         requires limit <= output.length
         requires index <= limit
-        terminates by limit - index
-    {
+        terminates by limit - index {
         transition index == limit {
             true ->
                 match ascending_so_far {
@@ -704,7 +689,7 @@ public machine read_sorted_unique_build_entries(
                     true -> 2u8,
                     false -> {
                         output[index] = entry;
-                        let next_ascending: bool = match index == 0u64 || !ascending_so_far {
+                        let next_ascending: bool8 = match index == 0u64 || !ascending_so_far {
                             true -> ascending_so_far,
                             false -> {
                                 let previous: PackageBuildEntryRow = output[index - 1u64];
@@ -726,8 +711,7 @@ public machine read_sorted_unique_build_entries(
     ) -> u8
         requires limit <= buffer.length
         requires index <= limit
-        terminates by limit - index
-    {
+        terminates by limit - index {
         transition index >= limit || index == 0u64 {
             true -> BUILD_ENTRIES_OK,
             false -> {
@@ -761,7 +745,7 @@ public machine hash_into(
     pool: @[u8],
     entries: @[PackageBuildEntryRow],
     part: EntryRange
-) -> bool {
+) -> bool8 {
     transition {
         part.start > entries.length || part.count > entries.length - part.start -> false,
         _ -> {
@@ -775,17 +759,16 @@ public machine hash_into(
         pool: @[u8],
         rows: @[PackageBuildEntryRow],
         index: u64
-    ) -> bool
+    ) -> bool8
         requires index <= rows.length
-        terminates by rows.length - index
-    {
+        terminates by rows.length - index {
         transition index < rows.length {
             false -> true,
             true -> {
                 let row: PackageBuildEntryRow = rows[index];
                 let first: u64 = row.name_start as u64;
                 let count: u64 = row.name_length as u64;
-                let ordered: bool = match index > 0 {
+                let ordered: bool8 = match index > 0 {
                     false -> true,
                     true -> {
                         let previous: PackageBuildEntryRow = rows[index - 1];
@@ -812,7 +795,7 @@ public machine same_entries(
     entries: @[PackageBuildEntryRow],
     left: EntryRange,
     right: EntryRange
-) -> bool {
+) -> bool8 {
     transition {
         left.count != right.count || left.start > entries.length || left.count > entries.length - left.start -> false,
         right.start > entries.length || right.count > entries.length - right.start -> false,
@@ -824,10 +807,9 @@ public machine same_entries(
         left: @[PackageBuildEntryRow],
         right: @[PackageBuildEntryRow],
         index: u64
-    ) -> bool
+    ) -> bool8
         requires index <= left.length
-        terminates by left.length - index
-    {
+        terminates by left.length - index {
         transition {
             left.length != right.length -> false,
             index == left.length -> true,

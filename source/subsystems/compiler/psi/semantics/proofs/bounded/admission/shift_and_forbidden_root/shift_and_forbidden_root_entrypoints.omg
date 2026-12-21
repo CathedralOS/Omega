@@ -22,7 +22,7 @@ public machine shift_and_forbidden_root_eval_affine(
 
 public machine shift_and_forbidden_root_is_fixed_native_bits(
     bits: u16
-) -> bool {
+) -> bool8 {
     |shift_chain|::is_fixed_native_bits(bits)
 }
 

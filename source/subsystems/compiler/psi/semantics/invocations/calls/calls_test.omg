@@ -12,7 +12,7 @@ public trait CallsTests {
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition cond {
@@ -164,7 +164,7 @@ public machine test_call_dependencies()
 
     // 3. callable-reachable
     mutable queue: [u32; 4];
-    mutable in_q: [bool; 4];
+    mutable in_q: [bool8; 4];
     let len1: u64 = |creach|::enqueue_dirty_slot(2u32, 0u64, @mutable queue[..], @mutable in_q[..]);
     require_true(len1 == 1u64 && queue[0u64] == 2u32 && in_q[2u64]);
     // Duplicate and OOB slots are ignored without growing the queue.

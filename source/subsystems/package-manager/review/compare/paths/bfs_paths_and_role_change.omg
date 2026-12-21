@@ -77,9 +77,9 @@ public data ReconstructedPath [copy] {
 }
 
 public data RootAndSourceDiff [copy] {
-    root_key_changed: bool;
-    root_changed: bool;
-    source_subject_changed: bool;
+    root_key_changed: bool8;
+    root_changed: bool8;
+    source_subject_changed: bool8;
     broken_contract: u64;
     deep_graph_checks: u64;
 }
@@ -414,7 +414,7 @@ machine pkg_keys_strictly_ascending_slice_step(
     pkg_keys: @[u64],
     pkg_count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires pkg_count <= pkg_keys.length
     requires idx >= 1u64
     requires idx <= pkg_count
@@ -433,7 +433,7 @@ machine pkg_keys_strictly_ascending_slice_step(
 machine pkg_keys_strictly_ascending_slice(
     pkg_keys: @[u64],
     pkg_count: u64
-) -> bool
+) -> bool8
     requires pkg_count <= pkg_keys.length {
     transition pkg_count <= 1u64 {
         true -> true,
@@ -445,7 +445,7 @@ machine edges_non_decreasing_slice_step(
     edges: @[EdgeRow],
     edge_count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires edge_count <= edges.length
     requires idx >= 1u64
     requires idx <= edge_count
@@ -464,7 +464,7 @@ machine edges_non_decreasing_slice_step(
 machine edges_non_decreasing_by_requester_slice(
     edges: @[EdgeRow],
     edge_count: u64
-) -> bool
+) -> bool8
     requires edge_count <= edges.length {
     transition edge_count <= 1u64 {
         true -> true,
@@ -1124,14 +1124,14 @@ machine broken_role_contract(
 }
 
 public machine evaluate_root_and_source_diff(
-    has_accepted: bool,
+    has_accepted: bool8,
     old_root_key: u64,
     new_root_key: u64,
     old_root_role: u64,
     new_root_role: u64,
     old_fp: u64,
     new_fp: u64,
-    same_graph_deep: bool
+    same_graph_deep: bool8
 ) -> RootAndSourceDiff {
     transition (!has_accepted) {
         true -> {
@@ -1144,8 +1144,8 @@ public machine evaluate_root_and_source_diff(
             }
         },
         false -> {
-            let rk_changed: bool = old_root_key != new_root_key;
-            let r_changed: bool = rk_changed || old_root_role != new_root_role;
+            let rk_changed: bool8 = old_root_key != new_root_key;
+            let r_changed: bool8 = rk_changed || old_root_role != new_root_role;
             let contract: u64 = select_contract(rk_changed, old_root_role, new_root_role);
             // Mirrors backported Rust optimization: O(1) fingerprint equality skips deep same_source_graph.
             transition (old_fp == new_fp) {
@@ -1173,7 +1173,7 @@ public machine evaluate_root_and_source_diff(
 }
 
 machine select_contract(
-    rk_changed: bool,
+    rk_changed: bool8,
     old_role: u64,
     new_role: u64
 ) -> u64 {

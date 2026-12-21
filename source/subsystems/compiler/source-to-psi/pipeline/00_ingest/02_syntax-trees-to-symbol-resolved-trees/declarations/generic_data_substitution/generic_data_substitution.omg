@@ -15,19 +15,19 @@ use substitution/synthesis_and_arguments.omg as gdsa;
 // 1. const_fact_and_initializer_fold.omg
 public machine gds_is_integer_carrier(
     c: |gdc|::ConstCarrier
-) -> bool {
+) -> bool8 {
     |gdc|::is_integer_carrier(c)
 }
 
 // 2. constructor_and_pattern_uses.omg
 public machine gds_classify_constructor_relabel_action(
     expr_kind: u8,
-    has_path_application: bool,
-    captured_by_frontier: bool,
-    expected_is_fixed_array: bool,
-    has_instance: bool,
-    has_alias: bool,
-    has_case: bool,
+    has_path_application: bool8,
+    captured_by_frontier: bool8,
+    expected_is_fixed_array: bool8,
+    has_instance: bool8,
+    has_alias: bool8,
+    has_case: bool8,
     struct_field_count: u32
 ) -> u8 {
     |constructors|::classify_constructor_relabel_action(
@@ -51,7 +51,7 @@ public machine gds_verdict_not(
 
 public machine gds_verdict_and_short_circuits(
     left: |gds|::VariantFactVerdict
-) -> bool {
+) -> bool8 {
     |gds|::verdict_and_short_circuits(left)
 }
 
@@ -87,8 +87,8 @@ public machine gds_generic_env_remove_slices(
 // 4. synthesis_and_arguments.omg
 public machine gds_is_synthesizable_generic_data(
     params: @[|gdsa|::DataParamKind],
-    has_conformance_bounds: bool,
-    is_core_content_builtin_algebra: bool
-) -> bool {
+    has_conformance_bounds: bool8,
+    is_core_content_builtin_algebra: bool8
+) -> bool8 {
     |gdsa|::is_synthesizable_generic_data(params, has_conformance_bounds, is_core_content_builtin_algebra)
 }

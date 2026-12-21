@@ -4,14 +4,14 @@ use product_roster.omg as roster_mod;
 public machine entry_symbol_equals(
     left: |roots_mod|::EntrySymbolKey,
     right: |roots_mod|::EntrySymbolKey
-) -> bool
+) -> bool8
     reaches none {
     |roots_mod|::entry_symbol_equals(left, right)
 }
 
 public machine verify_test_invocation_at_entry(
-    application_in_source: bool,
-    selected_machine_present: bool,
+    application_in_source: bool8,
+    selected_machine_present: bool8,
     invocation_verdict: u8
 ) -> |roots_mod|::TestInvocationOutcome
     reaches none {
@@ -82,7 +82,7 @@ public machine collect_target_policies_and_address_model_into(
 public machine collect_selected_with_exports_into(
     base_selected: @[|roots_mod|::EntrySymbolKey],
     exported_machines: @[|roots_mod|::EntrySymbolKey],
-    has_inspection_root: bool,
+    has_inspection_root: bool8,
     inspection_root: |roots_mod|::EntrySymbolKey,
     out_selected: @mutable [|roots_mod|::EntrySymbolKey]
 ) -> |roster_mod|::SelectedFrontierOutcome

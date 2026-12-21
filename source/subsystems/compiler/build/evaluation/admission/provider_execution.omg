@@ -196,7 +196,7 @@ public machine dedup_and_check_sorted_host_bindings(
 }
 
 public machine validate_network_demand(
-    has_live_datagram: bool,
+    has_live_datagram: bool8,
     network_grant_kind: u8
 ) -> u8 {
     match has_live_datagram {
@@ -214,8 +214,8 @@ public machine validate_network_demand(
 }
 
 public machine validate_diagnostic_sink_demand(
-    demands_sandbox_write: bool,
-    has_diagnostic_output_limit: bool
+    demands_sandbox_write: bool8,
+    has_diagnostic_output_limit: bool8
 ) -> u8 {
     match demands_sandbox_write && !has_diagnostic_output_limit {
         true -> ADMISSION_MISSING_DIAGNOSTIC_SINK,
@@ -225,8 +225,8 @@ public machine validate_diagnostic_sink_demand(
 
 public machine validate_filesystem_demand(
     filesystem_action: u8,
-    has_captured_files: bool,
-    has_private_staging: bool
+    has_captured_files: bool8,
+    has_private_staging: bool8
 ) -> u8 {
     match filesystem_action == FILESYSTEM_ACTION_READ {
         true ->
@@ -255,7 +255,7 @@ machine binary_search_u64(
     low_index: u64,
     high_index: u64,
     target_value: u64
-) -> bool
+) -> bool8
     requires high_index <= sorted_values.length
     requires low_index <= high_index
     terminates by high_index - low_index {
@@ -329,7 +329,7 @@ machine contains_sorted_u64(
     sorted_values: @[u64],
     count: u64,
     target_value: u64
-) -> bool
+) -> bool8
     requires count <= sorted_values.length {
     transition count == 0u64 {
         true -> false,
@@ -420,7 +420,7 @@ machine u64_slice_non_decreasing_step(
     values: @[u64],
     count: u64,
     index: u64
-) -> bool
+) -> bool8
     requires count <= values.length
     requires index >= 1u64
     requires index <= count
@@ -438,7 +438,7 @@ machine u64_slice_non_decreasing_step(
 machine u64_slice_non_decreasing(
     values: @[u64],
     count: u64
-) -> bool
+) -> bool8
     requires count <= values.length {
     match count <= 1u64 {
         true -> true,
@@ -450,7 +450,7 @@ machine bindings_non_decreasing_step(
     bindings: @[BoundaryHostBinding],
     count: u64,
     index: u64
-) -> bool
+) -> bool8
     requires count <= bindings.length
     requires index >= 1u64
     requires index <= count
@@ -468,7 +468,7 @@ machine bindings_non_decreasing_step(
 machine bindings_non_decreasing(
     bindings: @[BoundaryHostBinding],
     count: u64
-) -> bool
+) -> bool8
     requires count <= bindings.length {
     match count <= 1u64 {
         true -> true,
@@ -480,7 +480,7 @@ machine bindings_have_valid_kinds(
     bindings: @[BoundaryHostBinding],
     count: u64,
     index: u64
-) -> bool
+) -> bool8
     requires count <= bindings.length
     requires index <= count
     terminates by count - index {
@@ -499,7 +499,7 @@ machine contains_linear_u64(
     count: u64,
     index: u64,
     target_value: u64
-) -> bool
+) -> bool8
     requires count <= values.length
     requires index <= count
     terminates by count - index {
@@ -516,9 +516,9 @@ machine contains_linear_u64(
 machine contains_u64_checked(
     values: @[u64],
     count: u64,
-    is_sorted: bool,
+    is_sorted: bool8,
     target_value: u64
-) -> bool
+) -> bool8
     requires count <= values.length {
     match is_sorted {
         true -> contains_sorted_u64(values, count, target_value),
@@ -565,7 +565,7 @@ machine lookup_linear_binding_step(
 machine lookup_candidate_binding(
     candidates: @[BoundaryHostBinding],
     candidate_count: u64,
-    is_sorted: bool,
+    is_sorted: bool8,
     target_boundary: u64
 ) -> CandidateLookupResult
     requires candidate_count <= candidates.length
@@ -588,10 +588,10 @@ machine precheck_demanded_imports_step(
     import_index: u64,
     sorted_awaited: @[u64],
     awaited_count: u64,
-    awaited_is_sorted: bool,
+    awaited_is_sorted: bool8,
     sorted_candidates: @[BoundaryHostBinding],
     candidate_count: u64,
-    candidates_is_sorted: bool,
+    candidates_is_sorted: bool8,
     missing_count: u64
 ) -> SettledHostBindingsResult
     requires demanded_count <= demanded_imports.length
@@ -673,10 +673,10 @@ machine write_settled_imports_step(
     import_index: u64,
     sorted_awaited: @[u64],
     awaited_count: u64,
-    awaited_is_sorted: bool,
+    awaited_is_sorted: bool8,
     sorted_candidates: @[BoundaryHostBinding],
     candidate_count: u64,
-    candidates_is_sorted: bool,
+    candidates_is_sorted: bool8,
     settled_out: @mutable [BoundaryHostBinding],
     settled_count: u64
 ) -> SettledHostBindingsResult
@@ -764,10 +764,10 @@ public machine settle_demanded_host_bindings(
                 missing_count: 0u64
             },
         true -> {
-            let awaited_is_sorted: bool = u64_slice_non_decreasing(sorted_awaited, awaited_count);
-            let candidates_is_sorted: bool = bindings_non_decreasing(sorted_candidates, candidate_count);
+            let awaited_is_sorted: bool8 = u64_slice_non_decreasing(sorted_awaited, awaited_count);
+            let candidates_is_sorted: bool8 = bindings_non_decreasing(sorted_candidates, candidate_count);
             // If candidates are sorted, verify adjacent duplicate boundaries do not conflict before binary search.
-            let sorted_conflict: bool = match candidates_is_sorted {
+            let sorted_conflict: bool8 = match candidates_is_sorted {
                 false -> false,
                 true -> check_sorted_bindings_step(sorted_candidates, candidate_count, 0u64).status != ADMISSION_OK
             };
@@ -827,7 +827,7 @@ machine protocol_bytes_equal_loop(
     left_bytes: @[u8],
     right_bytes: @[u8],
     byte_index: u64
-) -> bool
+) -> bool8
     requires left_bytes.length == right_bytes.length
     requires byte_index <= left_bytes.length
     terminates by left_bytes.length - byte_index {
@@ -844,7 +844,7 @@ machine protocol_bytes_equal_loop(
 machine protocol_bytes_equal(
     left_bytes: @[u8],
     right_bytes: @[u8]
-) -> bool {
+) -> bool8 {
     match left_bytes.length == right_bytes.length {
         false -> false,
         true -> protocol_bytes_equal_loop(left_bytes, right_bytes, 0u64)
@@ -855,7 +855,7 @@ machine protocol_bytes_equal(
 // Build-host prelude protocols while checking all other dependency services.
 public machine is_build_host_prelude_protocol(
     protocol_name: @[u8]
-) -> bool {
+) -> bool8 {
     protocol_bytes_equal(protocol_name, "BuildRequestOperations") || protocol_bytes_equal(protocol_name, "BuildBindingOperations") || protocol_bytes_equal(
         protocol_name,
         "BuildProductOperations"
@@ -868,8 +868,8 @@ public machine is_build_host_prelude_protocol(
 public machine check_build_stage_dependency_reach(
     reach_policy_edge_count: u64,
     service_name: @[u8],
-    service_resolved_in_interfaces: bool,
-    authorized_in_policy: bool
+    service_resolved_in_interfaces: bool8,
+    authorized_in_policy: bool8
 ) -> u8 {
     match reach_policy_edge_count == 0u64 {
         true -> BUILD_REACH_OK,
@@ -895,11 +895,11 @@ public machine check_build_stage_dependency_reach(
 // and reached dependency bindings targeting default-body requirements while
 // leaving unreached dependency bindings unjudged.
 public machine validate_native_binding_admission(
-    requirement_visible: bool,
-    requirement_has_default_body: bool,
-    binding_is_local: bool,
-    binding_is_reached: bool,
-    duplicate_same_target_and_precedence: bool
+    requirement_visible: bool8,
+    requirement_has_default_body: bool8,
+    binding_is_local: bool8,
+    binding_is_reached: bool8,
+    duplicate_same_target_and_precedence: bool8
 ) -> u8 {
     match requirement_visible {
         false -> NATIVE_BINDING_ERR_MISSING_REQUIREMENT,

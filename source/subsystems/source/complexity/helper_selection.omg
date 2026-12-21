@@ -40,7 +40,7 @@ machine scan(
             let start: u64 = starts[index];
             let length: u64 = lengths[index];
             let end: u64 = start +| length;
-            let matches: bool = match machine_ids[index] != 0u64 && start <= end && end <= names.length && end - start == length {
+            let matches: bool8 = match machine_ids[index] != 0u64 && start <= end && end <= names.length && end - start == length {
                 true -> matches_path(@names[start..end], requested),
                 false -> false
             };
@@ -61,7 +61,7 @@ machine scan(
 machine matches_path(
     path: @[u8],
     requested: @[u8]
-) -> bool {
+) -> bool8 {
     transition {
         requested.length > path.length -> false,
         requested.length == path.length -> equal_bytes(path, requested, 0u64),
@@ -93,7 +93,7 @@ machine equal_bytes(
     left: @[u8],
     right: @[u8],
     index: u64
-) -> bool
+) -> bool8
     requires left.length == right.length && index <= left.length
     terminates by left.length - index {
     transition {

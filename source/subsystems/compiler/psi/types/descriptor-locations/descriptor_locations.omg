@@ -22,7 +22,7 @@ public data DescriptorPathSegment [copy] {
     kind: u8;
     a: u64;
     b: u64;
-    has_c: bool;
+    has_c: bool8;
     c: u8;
 }
 
@@ -38,7 +38,7 @@ public data FieldOverlapPair [copy] {
 }
 
 public data TransportResult [copy] {
-    present: bool;
+    present: bool8;
     location: DescriptorLocation;
 }
 
@@ -98,7 +98,7 @@ public machine seg_extent(
 
 public machine seg_repr_view(
     structural_type: u64,
-    has_scalar: bool,
+    has_scalar: bool8,
     scalar: u8
 ) -> DescriptorPathSegment {
     DescriptorPathSegment {
@@ -140,14 +140,14 @@ public machine seg_unknown_contents(
 public machine segment_eq(
     x: DescriptorPathSegment,
     y: DescriptorPathSegment
-) -> bool {
+) -> bool8 {
     x.kind == y.kind && x.a == y.a && x.b == y.b && x.has_c == y.has_c && x.c == y.c
 }
 
 public machine segment_lt(
     x: DescriptorPathSegment,
     y: DescriptorPathSegment
-) -> bool {
+) -> bool8 {
     transition x.kind != y.kind {
         true -> {
             x.kind < y.kind
@@ -191,7 +191,7 @@ machine path_eq_step(
     b: [DescriptorPathSegment; 8],
     segment_index: u64,
     segment_count: u64
-) -> bool
+) -> bool8
     requires segment_index <= segment_count
     requires segment_count <= 8u64
     terminates by segment_count - segment_index {
@@ -209,7 +209,7 @@ machine path_eq_step(
 public machine location_contains(
     outer: DescriptorLocation,
     inner: DescriptorLocation
-) -> bool {
+) -> bool8 {
     transition outer.path_len > 8u64 || inner.path_len > 8u64 || outer.root != inner.root {
         true -> false,
         false -> {
@@ -230,7 +230,7 @@ machine path_is_canonical_step(
     path: [DescriptorPathSegment; 8],
     segment_index: u64,
     segment_count: u64
-) -> bool
+) -> bool8
     requires segment_index <= segment_count
     requires segment_count <= 8u64
     terminates by segment_count - segment_index {
@@ -248,7 +248,7 @@ machine path_is_canonical_step(
 
 public machine path_is_canonical(
     loc: DescriptorLocation
-) -> bool {
+) -> bool8 {
     transition loc.path_len > 8u64 {
         true -> false,
         false -> path_is_canonical_step(loc.path, 0u64, loc.path_len)
@@ -259,7 +259,7 @@ machine path_is_captured_step(
     path: [DescriptorPathSegment; 8],
     segment_index: u64,
     segment_count: u64
-) -> bool
+) -> bool8
     requires segment_index <= segment_count
     requires segment_count <= 8u64
     terminates by segment_count - segment_index {
@@ -267,7 +267,7 @@ machine path_is_captured_step(
         true -> true,
         false -> {
             let segment_kind: u8 = path[segment_index].kind;
-            let captured_kind: bool = segment_kind == SEG_FIELD || segment_kind == SEG_CASE || segment_kind == SEG_FIXED_INDEX || segment_kind == SEG_FIXED_RANGE
+            let captured_kind: bool8 = segment_kind == SEG_FIELD || segment_kind == SEG_CASE || segment_kind == SEG_FIXED_INDEX || segment_kind == SEG_FIXED_RANGE
                 || segment_kind == SEG_REPR_VIEW || segment_kind == SEG_REFERENT;
             transition captured_kind {
                 false -> false,
@@ -279,7 +279,7 @@ machine path_is_captured_step(
 
 public machine location_is_captured(
     loc: DescriptorLocation
-) -> bool {
+) -> bool8 {
     transition loc.path_len > 8u64 {
         true -> false,
         false -> path_is_captured_step(loc.path, 0u64, loc.path_len)
@@ -334,7 +334,7 @@ machine fields_intersect_step(
     pair_count: u64,
     first_field: u64,
     second_field: u64
-) -> bool
+) -> bool8
     requires pair_index <= pair_count
     requires pair_count <= overlaps.length
     terminates by pair_count - pair_index {
@@ -352,19 +352,19 @@ machine fields_intersect_step(
 
 machine is_dynamic_elem(
     segment_kind: u8
-) -> bool {
+) -> bool8 {
     segment_kind == SEG_RUNTIME_INDEX || segment_kind == SEG_ANY_ELEMENT
 }
 
 machine is_any_elem_index(
     segment_kind: u8
-) -> bool {
+) -> bool8 {
     segment_kind == SEG_FIXED_INDEX || segment_kind == SEG_RUNTIME_INDEX || segment_kind == SEG_ANY_ELEMENT
 }
 
 machine is_extent_disjoint_other(
     segment_kind: u8
-) -> bool {
+) -> bool8 {
     segment_kind == SEG_FIXED_INDEX || segment_kind == SEG_RUNTIME_INDEX
 }
 
@@ -376,7 +376,7 @@ machine may_overlap_step(
     right: @[DescriptorPathSegment],
     right_len: u64,
     segment_index: u64
-) -> bool
+) -> bool8
     requires overlaps_len <= overlaps.length
     requires left_len <= left.length
     requires right_len <= right.length
@@ -414,7 +414,7 @@ machine may_overlap_step(
                                                             && is_dynamic_elem(right_segment.kind)) {
                                                         true -> may_overlap_step(overlaps, overlaps_len, left, left_len, right, right_len, segment_index + 1u64),
                                                         false -> {
-                                                            let disjoint: bool = (left_segment.kind == SEG_FIXED_INDEX && right_segment.kind == SEG_FIXED_INDEX)
+                                                            let disjoint: bool8 = (left_segment.kind == SEG_FIXED_INDEX && right_segment.kind == SEG_FIXED_INDEX)
                                                                 || (left_segment.kind == SEG_EXTENT && is_extent_disjoint_other(right_segment.kind))
                                                                 || (is_extent_disjoint_other(left_segment.kind) && right_segment.kind == SEG_EXTENT);
                                                             !disjoint
@@ -441,7 +441,7 @@ public machine may_overlap(
     left_len: u64,
     right: @[DescriptorPathSegment],
     right_len: u64
-) -> bool
+) -> bool8
     requires overlaps_len <= overlaps.length
     requires left_len <= left.length
     requires right_len <= right.length {

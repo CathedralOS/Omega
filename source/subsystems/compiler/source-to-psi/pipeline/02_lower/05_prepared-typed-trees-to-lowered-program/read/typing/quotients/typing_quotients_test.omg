@@ -22,7 +22,7 @@ machine assert_eq_u64(
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     match cond {
@@ -78,7 +78,7 @@ public machine test_quotient_lookup_and_custody_free_carrier()
             child_len: 2u64
         }
     ];
-    mutable ok_flags: [bool; 3] = [false, false, false];
+    mutable ok_flags: [bool8; 3] = [false, false, false];
     assert_eq_u64(|q|::check_custody_free_copy_carrier_arena(@clean_nodes[..], @mutable ok_flags[..]), |q|::STATUS_OK);
 
     // Negative twin: domain-qualified scalar field inside record refuses with Violation.
@@ -102,12 +102,12 @@ public machine test_quotient_lookup_and_custody_free_carrier()
             child_len: 1u64
         }
     ];
-    mutable ok2: [bool; 2] = [false, false];
+    mutable ok2: [bool8; 2] = [false, false];
     assert_eq_u64(|q|::check_custody_free_copy_carrier_arena(@qualified_nodes[..], @mutable ok2[..]), |q|::STATUS_VIOLATION);
 
     // Negative twin: affine record or cleanup-bearing carrier refuses.
     let affine_nodes: [|q|::CarrierShapeNode; 1] = [|q|::CarrierShapeNode { kind: |q|::SHAPE_RECORD, has_domains: false, has_borrows: false, is_unrestricted: false, has_cleanup: false, child_start: 0u64, child_len: 0u64 }];
-    mutable ok1: [bool; 1] = [false];
+    mutable ok1: [bool8; 1] = [false];
     assert_eq_u64(|q|::check_custody_free_copy_carrier_arena(@affine_nodes[..], @mutable ok1[..]), |q|::STATUS_VIOLATION);
 }
 
@@ -189,7 +189,7 @@ public machine test_executable_quotient_call_and_congruence_schema()
         has_borrowed: false
     };
     // 2 args: first is a quotient class, second is pass-through -> expects 3 congruence params.
-    let arg_flags: [bool; 2] = [true, false];
+    let arg_flags: [bool8; 2] = [true, false];
     let ok_plan: |q|::QuotientCallPlan = |q|::plan_executable_quotient_call(
         |q|::CongruenceCheckInput {
             op_kind: |q|::OP_LIFT,

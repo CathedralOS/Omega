@@ -8,7 +8,7 @@ public trait PsiSemanticsMembershipPresentationsTests {
 }
 
 machine expect(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition cond {
@@ -324,7 +324,7 @@ machine populate_deep_presentation_chain_step(
         true -> {},
         false -> {
             let semantic_id: u32 = 1000u32 + level_u32;
-            let has_parent: bool = level > 0u64 && level_u32 > 0u32;
+            let has_parent: bool8 = level > 0u64 && level_u32 > 0u32;
             let parent_req_len: u64 = match has_parent {
                 true -> 1u64,
                 false -> 0u64

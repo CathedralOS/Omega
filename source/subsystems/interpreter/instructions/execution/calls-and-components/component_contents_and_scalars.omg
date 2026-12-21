@@ -24,47 +24,47 @@ public const ESTABLISH_MALFORMED: u8 = 2u8;
 
 public data RehomeSegmentStep [copy] {
     segment_kind: u8;
-    type_identities_match: bool;
-    owner_identities_match: bool;
-    member_is_erased: bool;
-    source_field_is_structural: bool;
-    destination_field_is_structural: bool;
-    array_lengths_match: bool;
+    type_identities_match: bool8;
+    owner_identities_match: bool8;
+    member_is_erased: bool8;
+    source_field_is_structural: bool8;
+    destination_field_is_structural: bool8;
+    array_lengths_match: bool8;
     element_index: u64;
     array_length: u64;
 }
 
 public data ScalarCellLoanInfo [copy] {
-    is_atomic_cell: bool;
-    scalar_type_matches: bool;
-    stored_scalar_matches: bool;
-    restriction_matches: bool;
+    is_atomic_cell: bool8;
+    scalar_type_matches: bool8;
+    stored_scalar_matches: bool8;
+    restriction_matches: bool8;
 }
 
 public data EstablishCellCheck [copy] {
     parameter_access: u8;
     loan_access: u8;
-    has_existing_binding: bool;
-    existing_binding_matches: bool;
-    has_existing_address: bool;
-    existing_address_matches: bool;
-    parent_root_matches: bool;
-    parent_depth_matches: bool;
+    has_existing_binding: bool8;
+    existing_binding_matches: bool8;
+    has_existing_address: bool8;
+    existing_address_matches: bool8;
+    parent_root_matches: bool8;
+    parent_depth_matches: bool8;
 }
 
 public machine component_contents_leaves_capturable(
-    requires_erased_establishment: bool,
-    has_opaque_leaf: bool,
-    has_byte_field_leaf: bool,
-    has_elements_contents: bool
-) -> bool {
+    requires_erased_establishment: bool8,
+    has_opaque_leaf: bool8,
+    has_byte_field_leaf: bool8,
+    has_elements_contents: bool8
+) -> bool8 {
     !requires_erased_establishment && !has_opaque_leaf && !has_byte_field_leaf && !has_elements_contents
 }
 
 machine rehome_path_step_loop(
     steps: @[RehomeSegmentStep],
     step_index: u64,
-    in_case_fields: bool
+    in_case_fields: bool8
 ) -> u8
     requires step_index <= steps.length
     terminates by steps.length - step_index {
@@ -88,8 +88,8 @@ machine rehome_path_step_loop(
                         false ->
                             match step.segment_kind == SEGMENT_FIELD {
                                 true -> {
-                                    let is_final_step: bool = step_index + 1u64 == steps.length;
-                                    let field_pair_ok: bool = (step.source_field_is_structural && step.destination_field_is_structural && step.type_identities_match)
+                                    let is_final_step: bool8 = step_index + 1u64 == steps.length;
+                                    let field_pair_ok: bool8 = (step.source_field_is_structural && step.destination_field_is_structural && step.type_identities_match)
                                         || (!step.source_field_is_structural && !step.destination_field_is_structural && is_final_step);
                                     match !step.member_is_erased && step.owner_identities_match && field_pair_ok {
                                         false -> REHOME_MALFORMED,
@@ -114,8 +114,8 @@ machine rehome_path_step_loop(
 }
 
 public machine validate_component_rehome_path(
-    root_type_identities_match: bool,
-    root_owner_identities_match: bool,
+    root_type_identities_match: bool8,
+    root_owner_identities_match: bool8,
     steps: @[RehomeSegmentStep]
 ) -> u8 {
     match root_type_identities_match && root_owner_identities_match {
@@ -127,7 +127,7 @@ public machine validate_component_rehome_path(
 machine any_atomic_cell(
     cells: @[ScalarCellLoanInfo],
     cell_index: u64
-) -> bool
+) -> bool8
     requires cell_index <= cells.length
     terminates by cells.length - cell_index {
     match cell_index < cells.length {
@@ -144,7 +144,7 @@ machine any_atomic_cell(
 public machine component_scalar_argument_may_mutate(
     access: u8,
     cells: @[ScalarCellLoanInfo]
-) -> bool {
+) -> bool8 {
     match cells.length == 0u64 {
         true -> false,
         false ->
@@ -157,10 +157,10 @@ public machine component_scalar_argument_may_mutate(
 
 public machine component_scalar_loans_may_alias(
     first_access: u8,
-    first_is_atomic: bool,
+    first_is_atomic: bool8,
     second_access: u8,
-    second_is_atomic: bool
-) -> bool {
+    second_is_atomic: bool8
+) -> bool8 {
     first_access == SCALAR_ACCESS_SHARED && second_access == SCALAR_ACCESS_SHARED && first_is_atomic == second_is_atomic
 }
 
@@ -174,9 +174,9 @@ public machine validate_component_scalar_establish_cell(
             match cell_info.scalar_type_matches && cell_info.stored_scalar_matches && cell_info.restriction_matches {
                 false -> ESTABLISH_REJECTED,
                 true -> {
-                    let existing_binding_ok: bool = !establish_check.has_existing_binding || (establish_check.loan_access == SCALAR_ACCESS_SHARED
+                    let existing_binding_ok: bool8 = !establish_check.has_existing_binding || (establish_check.loan_access == SCALAR_ACCESS_SHARED
                         && establish_check.existing_binding_matches);
-                    let existing_address_ok: bool = !establish_check.has_existing_address || (establish_check.loan_access == SCALAR_ACCESS_SHARED
+                    let existing_address_ok: bool8 = !establish_check.has_existing_address || (establish_check.loan_access == SCALAR_ACCESS_SHARED
                         && establish_check.existing_address_matches);
                     match existing_binding_ok && existing_address_ok && establish_check.parent_root_matches && establish_check.parent_depth_matches {
                         true -> ESTABLISH_OK,

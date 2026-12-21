@@ -62,13 +62,13 @@ public machine retain_revision_in_slice(
     rows: @mutable [[u8; 32]],
     count: @mutable u64,
     revision: [u8; 32]
-) -> bool {
+) -> bool8 {
     let n: u64 = $count;
     transition n <= rows.length {
         false -> false,
         true -> {
             let at: u64 = lower_bound(@rows[..], 0u64, n, revision, n);
-            let is_dup: bool = match at < n {
+            let is_dup: bool8 = match at < n {
                 true -> |tree|::cmp_bytes(@rows[at][..], @revision[..]) == 0i8,
                 false -> false
             };
@@ -94,8 +94,7 @@ public machine retain_revision_in_slice(
     ) -> u64
         requires upper_bound <= rows.length && low_index <= upper_bound && remaining_span <= upper_bound - low_index
         ensures result >= low_index && result <= upper_bound
-        terminates by remaining_span
-    {
+        terminates by remaining_span {
         transition remaining_span == 0u64 {
             true -> low_index,
             false -> {
@@ -128,8 +127,7 @@ public machine retain_revision_in_slice(
         i: u64
     )
         requires start <= i && i < rows.length
-        terminates by i - start
-    {
+        terminates by i - start {
         transition i > start {
             true -> {
                 let prev: [u8; 32] = rows[i - 1u64];
@@ -144,22 +142,21 @@ public machine retain_revision_in_slice(
 public machine retain_revision(
     inputs: @mutable SemanticInputs,
     revision: [u8; 32]
-) -> bool {
+) -> bool8 {
     retain_revision_in_slice(@mutable inputs.rows[..], @mutable inputs.count, revision)
 }
 
 machine is_zero_digest(
     d: [u8; 32]
-) -> bool {
+) -> bool8 {
     scan(@d[..], 0u64)
 
     machine scan(
         bytes: @[u8],
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires idx <= bytes.length
-        terminates by bytes.length - idx
-    {
+        terminates by bytes.length - idx {
         transition idx < bytes.length {
             true ->
                 match bytes[idx] != 0u8 {
@@ -193,8 +190,7 @@ machine hash_snapshot_entries(
         idx: u64
     ) -> u8
         requires idx <= rows.length
-        terminates by rows.length - idx
-    {
+        terminates by rows.length - idx {
         transition idx < rows.length {
             true -> {
                 let row: |tree|::TreeEntryRef = rows[idx];
@@ -315,7 +311,7 @@ public machine derive_anonymous_content_owner(
                         },
                         _ -> {
                             |dde|::dde_u64(enc, edges.length);
-                            let emit_ok: bool = emit_edges(enc, pool, edges, 0u64);
+                            let emit_ok: bool8 = emit_edges(enc, pool, edges, 0u64);
                             transition !emit_ok {
                                 true -> {
                                     res.status = ANON_OWNER_ERR_INVALID_SPAN;
@@ -346,8 +342,7 @@ public machine derive_anonymous_content_owner(
         idx: u64
     ) -> u8
         requires idx <= rows.length
-        terminates by rows.length - idx
-    {
+        terminates by rows.length - idx {
         transition idx < rows.length {
             true -> {
                 transition idx > 0u64 {
@@ -371,10 +366,9 @@ public machine derive_anonymous_content_owner(
         pool: @[u8],
         rows: @[ResolvedDependencyEdgeRow],
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires idx <= rows.length
-        terminates by rows.length - idx
-    {
+        terminates by rows.length - idx {
         transition idx < rows.length {
             true -> {
                 let row: ResolvedDependencyEdgeRow = rows[idx];
@@ -401,8 +395,7 @@ public machine derive_anonymous_content_owner(
         idx: u64
     )
         requires idx <= rows.length
-        terminates by rows.length - idx
-    {
+        terminates by rows.length - idx {
         transition idx < rows.length {
             true -> {
                 let row: [u8; 32] = rows[idx];
@@ -423,7 +416,7 @@ public const ANON_OWNER_ERR_GRAPH: u8 = 10;
 public data BuildProvenance [copy] {
     core: [u8; 32];
     default_revision: [u8; 32];
-    selected_root: bool;
+    selected_root: bool8;
 }
 
 public machine request_owner(
@@ -472,13 +465,12 @@ public machine request_owner(
 machine snapshot_build(
     pool: @[u8],
     entries: @[|tree|::TreeEntryRef],
-    local: bool,
-    found: bool,
+    local: bool8,
+    found: bool8,
     index: u64
-) -> bool
+) -> bool8
     requires index <= entries.length
-    terminates by entries.length - index
-{
+    terminates by entries.length - index {
     transition {
         index == entries.length -> found == local,
         _ -> {
@@ -501,10 +493,9 @@ machine snapshot_build(
 machine shared_resolutions(
     edges: @[ResolvedDependencyEdgeRow],
     index: u64
-) -> bool
+) -> bool8
     requires index <= edges.length
-    terminates by edges.length - index
-{
+    terminates by edges.length - index {
     transition {
         index == edges.length -> true,
         _ -> {
@@ -521,10 +512,9 @@ machine shared_resolutions(
         earlier: @[ResolvedDependencyEdgeRow],
         edge: ResolvedDependencyEdgeRow,
         previous: u64
-    ) -> bool
+    ) -> bool8
         requires previous <= earlier.length
-        terminates by earlier.length - previous
-    {
+        terminates by earlier.length - previous {
         transition {
             previous == earlier.length -> true,
             _ -> {
@@ -544,10 +534,9 @@ machine relative_path(
     path: @[u8],
     start: u64,
     offset: u64
-) -> bool
+) -> bool8
     requires start <= offset && offset <= path.length
-    terminates by path.length - offset
-{
+    terminates by path.length - offset {
     transition {
         offset < path.length && (path[offset] == 0 || path[offset] == 92) -> false,
         offset < path.length && path[offset] != 47 -> relative_path(path, start, offset + 1),
@@ -563,8 +552,7 @@ machine check_order(
     idx: u64
 ) -> u8
     requires idx <= rows.length
-    terminates by rows.length - idx
-{
+    terminates by rows.length - idx {
     transition idx < rows.length {
         true -> {
             let cur: |tree|::TreeEntryRef = rows[idx];
@@ -609,8 +597,7 @@ machine check_edges(
     idx: u64
 ) -> u8
     requires idx <= rows.length
-    terminates by rows.length - idx
-{
+    terminates by rows.length - idx {
     transition idx < rows.length {
         true -> {
             let cur: ResolvedDependencyEdgeRow = rows[idx];
@@ -661,7 +648,7 @@ machine check_edges(
 public machine require_canonical_mode(
     raw_mode: u32,
     expected_mode: u32
-) -> bool {
+) -> bool8 {
     |canonical_fs|::require_canonical_mode(raw_mode, expected_mode)
 }
 
@@ -669,6 +656,6 @@ public machine retain_file(
     pool: @[u8],
     file: |tree|::TreeEntryRef,
     capture: @mutable |selected_files|::Selection
-) -> bool {
+) -> bool8 {
     |selected_files|::retain_file(pool, file, capture)
 }

@@ -107,7 +107,7 @@ public const DATA_LAYOUT_ALIGN_OF: u8 = 2;
 
 public machine is_selection(
     route: CallRoute
-) -> bool {
+) -> bool8 {
     route.kind == CALL_ROOT_PATH || route.kind == CALL_ROOT_DESCRIPTION || route.kind == CALL_PRODUCT
 }
 
@@ -116,7 +116,7 @@ public machine is_selection(
 // for any unknown layout operation or non-layout call route.
 public machine is_data_layout_query(
     route: CallRoute
-) -> bool {
+) -> bool8 {
     let route_kind: u8 = route.kind;
     let route_operation: u8 = route.operation;
     match route_kind == CALL_DATA_LAYOUT {
@@ -184,9 +184,9 @@ public data MembershipDomain [copy] {
     owner_name: u32;
     owner_scope: u32;
     leaf_name: u32;
-    generic: bool;
-    has_predicate: bool;
-    byte_slice: bool;
+    generic: bool8;
+    has_predicate: bool8;
+    byte_slice: bool8;
 }
 
 // A package key covers an entire package. An installed contract
@@ -210,7 +210,7 @@ public data FileAlias [copy] {
     generation: u32;
     name: u32;
     scope: u32;
-    same_instance: bool;
+    same_instance: bool8;
 }
 
 // A declaration's own file alias stays local to its source. A generic
@@ -237,7 +237,7 @@ public data ProviderAlias [copy] {
 public data AliasTarget [copy] {
     name: u32;
     module_scope: u32;
-    same_instance: bool;
+    same_instance: bool8;
     argument_name: u32;
     arity: u32;
 }
@@ -250,22 +250,22 @@ public data MachineBody [copy] {
 
 public machine uses_body_demand(
     resolved: @ResolvedSyntaxSideTable
-) -> bool {
+) -> bool8 {
     !(resolved.deferred_bodies in |sources|::DeferredBodies::None)
 }
 
 public machine body_deferred(
     resolved: @ResolvedSyntaxSideTable,
     symbol: u32
-) -> bool {
+) -> bool8 {
     symbol > 0 && (symbol as u64) <= MAX_SYMBOLS && !(resolved.machine_bodies[(symbol - 1) as u64] in MachineBody::Complete)
 }
 
 // Only ordinary free machines from the same file can share this group.
 // The first parameter slot belongs to that file's parameter page.
 public data MachineOverload [copy] {
-    has_body: bool;
-    free: bool;
+    has_body: bool8;
+    free: bool8;
     spelling: |semantics|::OperatorSpellingResult;
     group: u32;
     parameters: u32;
@@ -288,8 +288,8 @@ public const PARAMETER_WITNESS: u8 = 2;
 // Imported declarations own their own syntax pages. Retain the binder
 // shape here so an application never reads the caller's generic page.
 public data GenericBinders [copy] {
-    plain_types: bool;
-    bounded: bool;
+    plain_types: bool8;
+    bounded: bool8;
     lifetimes: u32;
 }
 
@@ -342,7 +342,7 @@ public data ResolvedSyntaxSideTable {
     first_file_alias: [u16; MAX_IMPORTED_FILES];
     next_file_alias: [u16; MAX_FILE_ALIASES];
     indexed_file_alias_count: u64;
-    has_file_selection: bool;
+    has_file_selection: bool8;
     // Owner of the selected Product entry and its same-instance paths.
     // Anonymous and Build batches have no Product package.
     product_package: |provenance|::PackageKeyIdentity;
@@ -384,8 +384,8 @@ public data ResolvedSyntaxSideTable {
     parent_child_next: [u32; MAX_SYMBOLS];
     indexed_symbol_count: u32;
     symbol_epoch: u16;
-    module_is_toolchain: [bool; MAX_SYMBOLS];
-    module_is_foundation: [bool; MAX_SYMBOLS];
+    module_is_toolchain: [bool8; MAX_SYMBOLS];
+    module_is_foundation: [bool8; MAX_SYMBOLS];
     // Only the two authenticated ISA catalog tags are present. Zero denotes no ISA.
     module_isa_file: [u8; MAX_SYMBOLS];
     // NamePool index of the declaring file. Anonymous scopes stay unnamed
@@ -397,15 +397,15 @@ public data ResolvedSyntaxSideTable {
     imported_file_count: u64;
     // SourceOrigin::ToolchainContract keeps the catalog path without an
     // ISA prefix. Only the installed entry owner sets this on a file scope.
-    module_contract: [bool; MAX_SYMBOLS];
-    build_prelude_data: [bool; MAX_SYMBOLS];
-    module_in_build_scope: [bool; MAX_SYMBOLS];
+    module_contract: [bool8; MAX_SYMBOLS];
+    build_prelude_data: [bool8; MAX_SYMBOLS];
+    module_in_build_scope: [bool8; MAX_SYMBOLS];
     first_fixed_core: u32;
-    symbol_is_public: [bool; MAX_SYMBOLS];
-    symbol_is_boundary_trait: [bool; MAX_SYMBOLS];
+    symbol_is_public: [bool8; MAX_SYMBOLS];
+    symbol_is_boundary_trait: [bool8; MAX_SYMBOLS];
     // A concrete child can require an applied parent. Never publish its
     // plain edges as a complete service identity without substitution.
-    has_applied_boundary_parent: [bool; MAX_SYMBOLS];
+    has_applied_boundary_parent: [bool8; MAX_SYMBOLS];
     boundary_parents: [BoundaryParent; 1024];
     boundary_parent_count: u64;
     // Runtime value-index parameters on `data` declarations (e.g. `Frame<Limit: u32>`),
@@ -416,9 +416,9 @@ public data ResolvedSyntaxSideTable {
     // Per binder symbol, independent of the caller's syntax page.
     parameter_role: [u8; MAX_SYMBOLS];
     // A use in a width application needs proof from the declaring machine.
-    width_parameter: [bool; MAX_SYMBOLS];
-    type_field: [bool; MAX_SYMBOLS];
-    erased_field: [bool; MAX_SYMBOLS];
+    width_parameter: [bool8; MAX_SYMBOLS];
+    type_field: [bool8; MAX_SYMBOLS];
+    erased_field: [bool8; MAX_SYMBOLS];
     implementation_heads: [ImplementationHead; MAX_SYMBOLS];
     provider_aliases: [ProviderAlias; MAX_SYMBOLS];
     symbol_decl_index: [u32; MAX_SYMBOLS];
@@ -427,19 +427,19 @@ public data ResolvedSyntaxSideTable {
     // Attached data is distinct from the physical module containing the machine.
     // Installed signatures participate in lookup. This does not authorize
     // a primitive implementation or supply a body for an ordinary call.
-    installed_machine_header: [bool; MAX_SYMBOLS];
+    installed_machine_header: [bool8; MAX_SYMBOLS];
     // Declaration identity from an authenticated bundled page, indexed by symbol.
     core_vocabulary: [|vocabulary|::CoreVocabularyResult; MAX_SYMBOLS];
     machine_attached_data: [u32; MAX_SYMBOLS];
     machine_bodies: [MachineBody; MAX_SYMBOLS];
     // A resolved imported header may be one of several candidates.
     // Only a selected call requests its implementation in Stage 04.
-    call_demanded: [bool; MAX_SYMBOLS];
+    call_demanded: [bool8; MAX_SYMBOLS];
     // Symbols referenced by expressions across the resolved pages. In a
     // header query only declaration expressions have been resolved.
-    expression_references: [bool; MAX_SYMBOLS];
+    expression_references: [bool8; MAX_SYMBOLS];
     // Referencing a requirement in a reflected access policy does not call it.
-    invoked_requirements: [bool; MAX_SYMBOLS];
+    invoked_requirements: [bool8; MAX_SYMBOLS];
     deferred_bodies: |sources|::DeferredBodies;
     outstanding_bodies: u64;
     // Deferred candidates linked by operator spelling. A non-suffixed
@@ -458,7 +458,7 @@ public data ResolvedSyntaxSideTable {
     alias_targets: [AliasTarget; MAX_SYMBOLS];
     // Only declarations indexed from the bundled layout file can carry a tag.
     layout_types: [u8; MAX_SYMBOLS];
-    callable_alias: [bool; MAX_SYMBOLS];
+    callable_alias: [bool8; MAX_SYMBOLS];
     // Parameter declaration spans give each application its arity and each
     // parameter its argument position, independent of symbol insertion order.
     type_parameters: [|rel|::PageHandleSpan; MAX_SYMBOLS];
@@ -531,9 +531,9 @@ public machine is_compile_time_policy_plan(
     resolved: @ResolvedSyntaxSideTable,
     trait_symbol: u32,
     member_symbol: u32
-) -> bool {
+) -> bool8 {
     let mid: u64 = member_symbol as u64;
-    let is_plan_name: bool = mid > 0u64 && mid <= resolved.symbol_name.length && name_equals(@resolved.names, resolved.symbol_name[mid - 1u64], "plan");
+    let is_plan_name: bool8 = mid > 0u64 && mid <= resolved.symbol_name.length && name_equals(@resolved.names, resolved.symbol_name[mid - 1u64], "plan");
     let vocab: |vocabulary|::CoreVocabularyResult = symbol_vocabulary(resolved, trait_symbol);
     is_plan_name && vocab.found && vocab.vocab.tag == |vocabulary|::CV_ACCESS_POLICY
 }
@@ -541,14 +541,14 @@ public machine is_compile_time_policy_plan(
 public machine scalar_guarantee(
     resolved: @ResolvedSyntaxSideTable,
     facts: |rel|::PageHandleSpan
-) -> bool {
+) -> bool8 {
     let first: u64 = facts.start.arena_index as u64;
     first > 0 && first <= resolved.scalar_guarantee_owner.length && resolved.scalar_guarantee_owner[first - 1] != 0
 }
 
 public machine is_ok(
     resolved: @ResolvedSyntaxSideTable
-) -> bool {
+) -> bool8 {
     resolved.refusal.kind == REFUSAL_NONE
 }
 
@@ -578,7 +578,7 @@ public machine record_refusal(
 machine file_scope(
     resolved: @ResolvedSyntaxSideTable,
     module_symbol: u32
-) -> bool {
+) -> bool8 {
     let slot: u64 = (module_symbol as u64) -| 1;
     transition {
         slot >= MAX_SYMBOLS || module_symbol <= ROOT_SYMBOL || module_symbol > resolved.symbol_count -> false,
@@ -589,7 +589,7 @@ machine file_scope(
 public machine contract_module(
     resolved: @ResolvedSyntaxSideTable,
     module_symbol: u32
-) -> bool {
+) -> bool8 {
     let slot: u64 = (module_symbol as u64) -| 1;
     transition slot < MAX_SYMBOLS {
         true -> resolved.module_contract[slot] && file_scope(resolved, module_symbol),
@@ -600,7 +600,7 @@ public machine contract_module(
 public machine retain_contract_module(
     resolved: @mutable ResolvedSyntaxSideTable,
     module_symbol: u32
-) -> bool {
+) -> bool8 {
     let slot: u64 = (module_symbol as u64) -| 1;
     transition {
         slot >= MAX_SYMBOLS -> false,
@@ -632,7 +632,7 @@ machine bytes_equal_slice(
     start: u64,
     target: @[u8],
     offset: u64
-) -> bool
+) -> bool8
     requires offset <= target.length && start <= pool_bytes.length && target.length <= pool_bytes.length - start
     terminates by target.length - offset {
     transition offset < target.length {
@@ -667,7 +667,7 @@ public machine name_equals(
     pool: @NamePool,
     name_id: u32,
     target: @[u8]
-) -> bool {
+) -> bool8 {
     transition name_id == 0u32 {
         true -> false,
         false -> {
@@ -733,7 +733,7 @@ machine hash_parent_decl_kind(
 
 machine name_index_fresh(
     pool: @NamePool
-) -> bool {
+) -> bool8 {
     pool.indexed_count == pool.count && pool.indexed_byte_len == pool.byte_len
 }
 
@@ -741,7 +741,7 @@ machine name_slot_matches(
     pool: @NamePool,
     slot: u64,
     text: @[u8]
-) -> bool
+) -> bool8
     requires slot < MAX_NAMES {
     let start: u64 = pool.starts[slot] as u64;
     let length: u64 = pool.lengths[slot] as u64;
@@ -757,7 +757,7 @@ machine pool_slices_equal(
     start_b: u64,
     len: u64,
     offset: u64
-) -> bool
+) -> bool8
     requires offset <= len
         && start_a <= pool_bytes.length
         && len <= pool_bytes.length - start_a
@@ -776,7 +776,7 @@ machine pool_slices_equal(
 }
 
 data NameProbeResult [copy] {
-    found: bool;
+    found: bool8;
     name_id: u32;
     bucket: u64;
 }
@@ -906,7 +906,7 @@ public machine rebuild_name_index(
                     },
                     false -> {
                         let existing_slot: u64 = (entry as u64) - 1u64;
-                        let duplicate: bool = match existing_slot < MAX_NAMES && pool.hashes[existing_slot] == hash && (pool.lengths[existing_slot] as u64) == length {
+                        let duplicate: bool8 = match existing_slot < MAX_NAMES && pool.hashes[existing_slot] == hash && (pool.lengths[existing_slot] as u64) == length {
                             true -> {
                                 let existing_start: u64 = pool.starts[existing_slot] as u64;
                                 match existing_start <= MAX_NAME_BYTES && length <= MAX_NAME_BYTES - existing_start {
@@ -1010,13 +1010,13 @@ public machine intern_name(
 public machine kind_in_namespace(
     kind: u8,
     namespace_mask: u32
-) -> bool {
-    let is_type: bool = kind == KIND_DATA || kind == KIND_TRAIT || kind == KIND_BUILTIN_TYPE || kind == KIND_TYPE_ALIAS || kind == KIND_CAPABILITY
+) -> bool8 {
+    let is_type: bool8 = kind == KIND_DATA || kind == KIND_TRAIT || kind == KIND_BUILTIN_TYPE || kind == KIND_TYPE_ALIAS || kind == KIND_CAPABILITY
         || kind == KIND_GENERIC_PARAM;
-    let is_value: bool = kind == KIND_MACHINE || kind == KIND_STATE || kind == KIND_CONSTANT || kind == KIND_PARAMETER || kind == KIND_LOCAL || kind == KIND_PATTERN_BINDING
-        || kind == KIND_VARIANT || kind == KIND_GENERIC_PARAM || kind == KIND_DATA;
-    let is_domain: bool = kind == KIND_DOMAIN;
-    let is_mathematical: bool = kind == KIND_MATHEMATICAL_DEFINITION || kind == KIND_PROPOSITION;
+    let is_value: bool8 = kind == KIND_MACHINE || kind == KIND_STATE || kind == KIND_CONSTANT || kind == KIND_PARAMETER || kind == KIND_LOCAL
+        || kind == KIND_PATTERN_BINDING || kind == KIND_VARIANT || kind == KIND_GENERIC_PARAM || kind == KIND_DATA;
+    let is_domain: bool8 = kind == KIND_DOMAIN;
+    let is_mathematical: bool8 = kind == KIND_MATHEMATICAL_DEFINITION || kind == KIND_PROPOSITION;
     ((namespace_mask & NS_CONSTANT) != 0u32 && kind == KIND_CONSTANT) || ((namespace_mask & NS_MEASURE) != 0u32 && kind == KIND_MEASURE) || ((namespace_mask & NS_CONFORMANCE) != 0u32
         && kind == KIND_CONFORMANCE) || ((namespace_mask & NS_BUILTIN_FUNCTION) != 0u32 && kind == KIND_BUILTIN_FUNCTION) || ((namespace_mask & NS_MATHEMATICAL) != 0u32
         && is_mathematical) || ((namespace_mask & NS_TYPE) != 0u32 && is_type) || ((namespace_mask & NS_VALUE) != 0u32 && is_value) || ((namespace_mask & NS_DOMAIN) != 0u32
@@ -1025,7 +1025,7 @@ public machine kind_in_namespace(
 
 machine symbol_index_fresh(
     resolved: @ResolvedSyntaxSideTable
-) -> bool {
+) -> bool8 {
     resolved.indexed_symbol_count == resolved.symbol_count
 }
 
@@ -1083,7 +1083,7 @@ machine bump_symbol_epoch(
 
 public machine child_list_ready(
     resolved: @ResolvedSyntaxSideTable
-) -> bool {
+) -> bool8 {
     symbol_index_fresh(resolved)
 }
 
@@ -1454,14 +1454,14 @@ public machine find_direct_child_in_namespace(
 
 machine is_runtime_binding(
     kind: u8
-) -> bool {
+) -> bool8 {
     kind == KIND_LOCAL || kind == KIND_PARAMETER || kind == KIND_PATTERN_BINDING
 }
 
 public machine record_non_inheritable_data_value_param(
     resolved: @mutable ResolvedSyntaxSideTable,
     symbol: u32
-) -> bool {
+) -> bool8 {
     let count: u64 = resolved.non_inheritable_data_value_param_count;
     transition count < resolved.non_inheritable_data_value_params.length {
         false -> false,
@@ -1476,7 +1476,7 @@ public machine record_non_inheritable_data_value_param(
 public machine is_non_inheritable_data_value_param(
     resolved: @ResolvedSyntaxSideTable,
     symbol: u32
-) -> bool {
+) -> bool8 {
     let count: u64 = resolved.non_inheritable_data_value_param_count;
     transition count == 0u64 || count > resolved.non_inheritable_data_value_params.length {
         true -> false,
@@ -1488,7 +1488,7 @@ public machine is_non_inheritable_data_value_param(
         symbol: u32,
         entry_index: u64,
         count: u64
-    ) -> bool
+    ) -> bool8
         requires entry_index <= count && count <= resolved.non_inheritable_data_value_params.length
         terminates by count - entry_index {
         transition entry_index == count {
@@ -1508,8 +1508,8 @@ machine find_lexical_child_in_scope(
     parent_symbol: u32,
     name_id: u32,
     namespace_mask: u32,
-    allow_runtime: bool,
-    crossed_data_boundary: bool
+    allow_runtime: bool8,
+    crossed_data_boundary: bool8
 ) -> u32 {
     let limit: u64 = resolved.symbol_count as u64;
     transition {
@@ -1528,8 +1528,8 @@ machine find_lexical_child_in_scope(
         resolved: @ResolvedSyntaxSideTable,
         cursor: u32,
         namespace_mask: u32,
-        allow_runtime: bool,
-        crossed_data_boundary: bool,
+        allow_runtime: bool8,
+        crossed_data_boundary: bool8,
         limit: u64,
         fuel: u64
     ) -> u32
@@ -1543,7 +1543,7 @@ machine find_lexical_child_in_scope(
                     false -> SYMBOL_NONE,
                     true -> {
                         let kind: u8 = resolved.symbol_kind[slot];
-                        let blocked_by_data: bool = crossed_data_boundary && is_non_inheritable_data_value_param(resolved, cursor);
+                        let blocked_by_data: bool8 = crossed_data_boundary && is_non_inheritable_data_value_param(resolved, cursor);
                         transition !blocked_by_data && (allow_runtime || !is_runtime_binding(kind)) && kind_in_namespace(kind, namespace_mask) {
                             true -> cursor,
                             false ->
@@ -1568,8 +1568,8 @@ machine find_lexical_child_in_scope(
         parent_symbol: u32,
         name_id: u32,
         namespace_mask: u32,
-        allow_runtime: bool,
-        crossed_data_boundary: bool,
+        allow_runtime: bool8,
+        crossed_data_boundary: bool8,
         remaining: u64
     ) -> u32
         requires remaining <= MAX_SYMBOLS
@@ -1579,7 +1579,7 @@ machine find_lexical_child_in_scope(
                 let slot: u64 = remaining - 1u64;
                 let kind: u8 = resolved.symbol_kind[slot];
                 let candidate: u32 = (slot + 1u64) as u32;
-                let blocked_by_data: bool = crossed_data_boundary && is_non_inheritable_data_value_param(resolved, candidate);
+                let blocked_by_data: bool8 = crossed_data_boundary && is_non_inheritable_data_value_param(resolved, candidate);
                 transition !blocked_by_data && resolved.symbol_parent[slot] == parent_symbol && resolved.symbol_name[slot] == name_id && (allow_runtime
                         || !is_runtime_binding(kind)) && kind_in_namespace(kind, namespace_mask) {
                     true -> candidate,
@@ -1701,7 +1701,7 @@ public machine live_binding(
 public machine overloaded(
     resolved: @ResolvedSyntaxSideTable,
     symbol: u32
-) -> bool {
+) -> bool8 {
     symbol > 0 && (symbol as u64) <= MAX_SYMBOLS && resolved.machine_overloads[(symbol - 1) as u64].group != SYMBOL_NONE
 }
 
@@ -1711,7 +1711,7 @@ public machine resolved_overload_member(
     resolved: @ResolvedSyntaxSideTable,
     slot: u64,
     group: u32
-) -> bool
+) -> bool8
     requires slot < MAX_SYMBOLS {
     resolved.machine_overloads[slot].group == group && resolved.machine_bodies[slot] in MachineBody::Complete
 }
@@ -1743,8 +1743,8 @@ public machine lexical_candidate(
         current_scope: u32,
         name_id: u32,
         namespace_mask: u32,
-        allow_runtime: bool,
-        crossed_data_boundary: bool,
+        allow_runtime: bool8,
+        crossed_data_boundary: bool8,
         fuel: u64
     ) -> u32
         terminates by fuel {
@@ -1761,16 +1761,16 @@ public machine lexical_candidate(
                                 // Helpers inherit static declarations, including generics
                                 // and sibling machines, but never enclosing runtime bindings.
                                 let kind: u8 = resolved.symbol_kind[scope_index];
-                                let inherit_runtime: bool = allow_runtime && kind != KIND_MACHINE && kind != KIND_STATE;
-                                let next_crossed_data: bool = crossed_data_boundary || kind == KIND_DATA || kind == KIND_MACHINE || kind == KIND_STATE;
+                                let inherit_runtime: bool8 = allow_runtime && kind != KIND_MACHINE && kind != KIND_STATE;
+                                let next_crossed_data: bool8 = crossed_data_boundary || kind == KIND_DATA || kind == KIND_MACHINE || kind == KIND_STATE;
                                 // Named prelude modules and Build imports see the
                                 // shared declarations indexed after the entry file.
                                 // Product imports still inherit only builtins.
                                 transition kind == KIND_MODULE && resolved.has_file_selection {
                                     true -> {
                                         let seed: u32 = find_direct_child_in_namespace(resolved, ROOT_SYMBOL, name_id, namespace_mask);
-                                        let prelude: bool = resolved.symbol_name[scope_index] != 0 || resolved.module_in_build_scope[scope_index];
-                                        let shared: bool = prelude && seed > resolved.entry_end && seed <= resolved.shared_end;
+                                        let prelude: bool8 = resolved.symbol_name[scope_index] != 0 || resolved.module_in_build_scope[scope_index];
+                                        let shared: bool8 = prelude && seed > resolved.entry_end && seed <= resolved.shared_end;
                                         transition seed > 0 && (seed as u64) <= MAX_SYMBOLS && (shared || resolved.symbol_decl_index[(seed - 1) as u64] == NO_ROOT_DECLARATION) {
                                             true -> seed,
                                             false -> SYMBOL_NONE
@@ -1893,7 +1893,7 @@ public machine public_parameter_count(
             remaining - 1 > 4294967295 - start -> 0,
             _ -> {
                 let binder: u32 = find_child_by_decl_and_kind(resolved, owner, start + (remaining - 1), KIND_GENERIC_PARAM);
-                let hidden: bool = binder > 0 && (binder as u64) <= MAX_SYMBOLS && resolved.parameter_role[(binder - 1) as u64] == PARAMETER_WITNESS;
+                let hidden: bool8 = binder > 0 && (binder as u64) <= MAX_SYMBOLS && resolved.parameter_role[(binder - 1) as u64] == PARAMETER_WITNESS;
                 match hidden {
                     true -> count(resolved, owner, start, remaining - 1, public_count - 1),
                     false -> count(resolved, owner, start, remaining - 1, public_count)
@@ -1984,7 +1984,7 @@ public machine insert_symbol_raw(
     kind: u8,
     parent_symbol: u32,
     name_id: u32,
-    is_public: bool,
+    is_public: bool8,
     decl_index: u32,
     span_start: u64,
     span_end: u64
@@ -2064,7 +2064,7 @@ public machine rebind_symbol_kind_and_decl(
     resolved: @mutable ResolvedSyntaxSideTable,
     slot: u64,
     kind: u8,
-    is_public: bool,
+    is_public: bool8,
     decl_index: u32
 ) {
     match slot < MAX_SYMBOLS && slot < (resolved.symbol_count as u64) {
@@ -2224,7 +2224,7 @@ public machine init_side_table(
 public machine without_checked_termination(
     resolved: @ResolvedSyntaxSideTable,
     symbol: u32
-) -> bool {
+) -> bool8 {
     let id: u64 = symbol as u64;
     transition id > 0 && id <= (resolved.symbol_count as u64) && id <= MAX_SYMBOLS {
         true ->
@@ -2239,7 +2239,7 @@ public machine root_builtin_named(
     resolved: @ResolvedSyntaxSideTable,
     symbol: u32,
     spelling: @[u8]
-) -> bool {
+) -> bool8 {
     let index: u64 = symbol as u64;
     index > 0 && index <= resolved.symbol_count as u64 && index <= resolved.symbol_kind.length && resolved.symbol_kind[index - 1] == KIND_BUILTIN_FUNCTION
         && resolved.symbol_parent[index - 1] == ROOT_SYMBOL && name_equals(@resolved.names, resolved.symbol_name[index - 1], spelling)
@@ -2248,7 +2248,7 @@ public machine root_builtin_named(
 public machine layout_builtin(
     resolved: @ResolvedSyntaxSideTable,
     symbol: u32
-) -> bool {
+) -> bool8 {
     root_builtin_named(resolved, symbol, "size_of") || root_builtin_named(resolved, symbol, "align_of")
 }
 
@@ -2268,7 +2268,7 @@ public const BUILD_CALL_AUDIT_SERVICE: u8 = 10u8;
 public const BUILD_CALL_UNSUPPORTED: u8 = 11u8;
 
 public data BuildCallResult [copy] {
-    found: bool;
+    found: bool8;
     call_kind: u8;
 }
 
@@ -2290,7 +2290,7 @@ public data CoreObservation [copy] {
 public machine spelling_equals(
     left: @[u8],
     right: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     match left.length == right.length {
         false -> false,
@@ -2301,7 +2301,7 @@ public machine spelling_equals(
         left: @[u8],
         right: @[u8],
         byte_index: u64
-    ) -> bool
+    ) -> bool8
         requires left.length == right.length && byte_index <= left.length
         reaches none
         terminates by left.length - byte_index {
@@ -2372,7 +2372,7 @@ public machine build_call_selection_operation(
 public machine retain_file(
     resolved: @mutable ResolvedSyntaxSideTable,
     file: ModuleFile
-) -> bool {
+) -> bool8 {
     let count: u64 = resolved.imported_file_count;
     let slot: u64 = (file.scope as u64) -| 1;
     transition {
@@ -2390,7 +2390,7 @@ public machine retain_file(
         files: @[ModuleFile],
         file: ModuleFile,
         at: u64
-    ) -> bool
+    ) -> bool8
         requires at <= files.length
         terminates by files.length - at {
         transition {
@@ -2404,7 +2404,7 @@ public machine retain_file(
     machine same_root(
         left: FileOwner,
         right: FileOwner
-    ) -> bool {
+    ) -> bool8 {
         match left {
             FileOwner::Toolchain { .. } -> right in FileOwner::Toolchain,
             FileOwner::Package { key } ->

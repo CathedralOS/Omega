@@ -6,7 +6,7 @@ public trait ScalarFieldsTests {
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap
     ensures cond {
@@ -213,7 +213,7 @@ public machine test_contains_membership_and_storage_interpretation_into_unbounde
 
     // Caller-owned 80-slot scratch buffers traverse the full 80-node cycle cleanly.
     mutable pending_ok: [u64; 80];
-    mutable visited_ok: [bool; 80];
+    mutable visited_ok: [bool8; 80];
     let plain: |sf|::MembershipCheck = |sf|::contains_membership_into(
         @nodes[..],
         @edges[..],
@@ -260,7 +260,7 @@ public machine test_contains_membership_and_storage_interpretation_into_unbounde
     ) == |sf|::ERR_INTERP_NO_CORRESPONDENCE);
 
     // Negative twin 2: undersized visited scratch (64 < 80) refuses with ERR_CAPACITY.
-    mutable visited_small: [bool; 64];
+    mutable visited_small: [bool8; 64];
     require_true(|sf|::contains_membership_into(@nodes[..], @edges[..], @empty_rows[..], 10000u64, @mutable pending_ok[..], @mutable visited_small[..]).code == |sf|::ERR_CAPACITY);
 
     machine fill_type_cycle_80(

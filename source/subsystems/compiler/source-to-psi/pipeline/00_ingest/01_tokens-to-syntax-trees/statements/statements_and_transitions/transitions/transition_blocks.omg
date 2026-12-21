@@ -355,7 +355,7 @@ machine next_arm(
             transition patterns {
                 Result::Parsed { rest } -> {
                     let after: |input|::ParserCursor = |input|::cursor_advance(stream, at);
-                    let guarded: bool = rest.pos < rest.end;
+                    let guarded: bool8 = rest.pos < rest.end;
                     let guard: |input|::ParserCursor = match frame.subjects.count == 0 {
                         true -> rest,
                         false -> |input|::cursor_advance(stream, rest)
@@ -426,7 +426,7 @@ machine read_row(
     let count: u64 = captures.count as u64;
     // A single subject owns the entire positional record. Only the
     // enclosing tuple consumes its parentheses as component delimiters.
-    let list: bool = match {
+    let list: bool8 = match {
         count == 0 -> |input|::leading_paren_group_has_top_level_comma(stream, head),
         |input|::cursor_code(stream, head) != |input|::PUNCT_LEFT_PAREN -> false,
         count == 1 -> !|expressions|::starts_positional_arm(stream, head),
@@ -530,7 +530,7 @@ machine introduce(
     bindings: @[|rows|::BindingSubjectEntry],
     index: u64,
     scope: @mutable |arms|::Pending
-) -> bool
+) -> bool8
     requires index <= bindings.length
     terminates by bindings.length - index {
     transition index == bindings.length {
@@ -552,7 +552,7 @@ machine positional_component(
     table: @mutable |values|::ExpressionTable,
     scope: @mutable |arms|::Pending,
     capture: |spans|::PageHandle,
-    tuple: bool,
+    tuple: bool8,
     row: @mutable Row
 ) -> |expressions|::ExpressionResult {
     mutable frame: |arms|::Frame = |arms|::Frame { binding_base: scope.bound, .. };
@@ -583,7 +583,7 @@ machine named_or_value(
     tables: @mutable |trees|::SyntaxTreeTables,
     parser: @mutable |refs|::Stack,
     capture: |spans|::PageHandle,
-    tuple: bool,
+    tuple: bool8,
     row: @mutable Row
 ) -> |expressions|::ExpressionResult {
     let operand: |expressions|::ExpressionResult = header_operand(source, stream, cursor, generation, tables, parser);
@@ -667,7 +667,7 @@ machine read_fields(
     parser: @mutable |refs|::Stack,
     frame: @mutable |arms|::Frame,
     first: u64,
-    after_field: bool,
+    after_field: bool8,
     remaining: u64
 ) -> |expressions|::ExpressionResult
     terminates by remaining {
@@ -710,7 +710,7 @@ machine defer_bindings(
     scope: @mutable |arms|::Pending,
     base: u64,
     row: @mutable Row
-) -> bool {
+) -> bool8 {
     let end: u64 = scope.bound;
     scope.bound = base;
     base <= end && collect(scope, base, end, row)
@@ -721,7 +721,7 @@ machine collect(
     index: u64,
     end: u64,
     row: @mutable Row
-) -> bool
+) -> bool8
     requires index <= end
     terminates by end - index {
     let slot: u64 = row.bound;
@@ -749,7 +749,7 @@ machine components(
     tables: @mutable |trees|::SyntaxTreeTables,
     parser: @mutable |refs|::Stack,
     captures: |spans|::PageHandleSpan,
-    list: bool,
+    list: bool8,
     row: @mutable Row,
     remaining: u64
 ) -> Result
@@ -758,7 +758,7 @@ machine components(
     let offset: u64 = row.count;
     let code: u8 = |input|::cursor_code(stream, cursor);
     let word: @[u8] = |text|::spelling(source, |tokens|::stream_span(stream, cursor.pos));
-    let wildcard: bool = |keywords|::lexeme_equals(word, "_");
+    let wildcard: bool8 = |keywords|::lexeme_equals(word, "_");
     let after: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
     let next: u8 = |input|::cursor_code(stream, after);
     transition {
@@ -843,7 +843,7 @@ machine finish_arm(
     row: @mutable Row,
     generation: u32,
     arrow: |spans|::SyntaxSourceSpan,
-    guarded: bool,
+    guarded: bool8,
     guard: |input|::ParserCursor,
     rest: |input|::ParserCursor
 ) -> Result {
@@ -926,7 +926,7 @@ machine publish_rows(
     pending: u64,
     base: u64,
     offset: u64
-) -> bool
+) -> bool8
     requires offset <= rows.length
     terminates by rows.length - offset {
     transition |row_publication|::placement(rows.length, published, pending, base, offset) {

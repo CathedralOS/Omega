@@ -74,37 +74,37 @@ public data MeasurementIdentity [copy] {
 }
 
 public data MeasurementCompareResult [copy] {
-    ok: bool;
+    ok: bool8;
     error: MeasurementErrorKind;
     error_line: u64;
     written: u64;
-    review: bool;
-    inconclusive: bool;
+    review: bool8;
+    inconclusive: bool8;
     case_count: u64;
 }
 
 data LineCursor [copy] {
-    has_line: bool;
+    has_line: bool8;
     line_start: u64;
     line_end: u64;
     next_offset: u64;
 }
 
 data FieldCursor [copy] {
-    has_field: bool;
+    has_field: bool8;
     field_start: u64;
     field_end: u64;
     next_offset: u64;
 }
 
 data ParsedU64 [copy] {
-    ok: bool;
+    ok: bool8;
     value: u64;
 }
 
 data PercentResult [copy] {
-    ok: bool;
-    negative: bool;
+    ok: bool8;
+    negative: bool8;
     hundredths: u64;
 }
 
@@ -126,19 +126,19 @@ machine fail_cmp(
 
 machine is_ascii_control(
     b: u8
-) -> bool {
+) -> bool8 {
     b < 32u8 || b == 127u8
 }
 
 machine is_ascii_whitespace(
     b: u8
-) -> bool {
+) -> bool8 {
     b == 32u8 || b == 9u8 || b == 10u8 || b == 13u8 || b == 11u8 || b == 12u8
 }
 
 machine is_lower_hex(
     b: u8
-) -> bool {
+) -> bool8 {
     (b >= 48u8 && b <= 57u8) || (b >= 97u8 && b <= 102u8)
 }
 
@@ -146,7 +146,7 @@ machine bytes_equal_loop(
     a: @[u8],
     b: @[u8],
     idx: u64
-) -> bool
+) -> bool8
     requires a.length == b.length
     requires idx <= a.length
     terminates by a.length - idx {
@@ -163,7 +163,7 @@ machine bytes_equal_loop(
 machine bytes_eq(
     a: @[u8],
     b: @[u8]
-) -> bool {
+) -> bool8 {
     match a.length == b.length {
         false -> false,
         true -> bytes_equal_loop(a, b, 0u64)
@@ -173,7 +173,7 @@ machine bytes_eq(
 machine starts_with(
     haystack: @[u8],
     prefix: @[u8]
-) -> bool {
+) -> bool8 {
     match prefix.length <= haystack.length {
         false -> false,
         true -> bytes_equal_loop(@haystack[0u64..prefix.length], prefix, 0u64)
@@ -239,7 +239,7 @@ machine next_line(
 machine next_tab_field(
     line: @[u8],
     offset: u64,
-    after_last_tab: bool
+    after_last_tab: bool8
 ) -> FieldCursor
     requires offset <= line.length
     ensures result.field_start <= result.field_end
@@ -280,14 +280,14 @@ machine next_tab_field(
 machine field_had_tab(
     line: @[u8],
     fc: FieldCursor
-) -> bool
+) -> bool8
     requires fc.field_end <= line.length {
     fc.field_end < line.length && line[fc.field_end] == 9u8
 }
 
 machine is_utf8_cont(
     b: u8
-) -> bool {
+) -> bool8 {
     b >= 128u8 && b <= 191u8
 }
 
@@ -296,7 +296,7 @@ machine is_utf8_cont(
 machine has_invalid_utf8_or_control_loop(
     bytes: @[u8],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= bytes.length
     terminates by bytes.length - idx {
     match idx < bytes.length {
@@ -317,7 +317,7 @@ machine has_invalid_utf8_or_control_loop(
                                 false -> true,
                                 true -> {
                                     let b1: u8 = tail[1u64];
-                                    let c1_control: bool = b0 == 194u8 && b1 >= 128u8 && b1 <= 159u8;
+                                    let c1_control: bool8 = b0 == 194u8 && b1 >= 128u8 && b1 <= 159u8;
                                     match is_utf8_cont(b1) && !c1_control {
                                         true -> has_invalid_utf8_or_control_loop(bytes, idx + 2u64),
                                         false -> true
@@ -332,7 +332,7 @@ machine has_invalid_utf8_or_control_loop(
                                         true -> {
                                             let b1: u8 = tail[1u64];
                                             let b2: u8 = tail[2u64];
-                                            let b1_ok: bool = match b0 == 224u8 {
+                                            let b1_ok: bool8 = match b0 == 224u8 {
                                                 true -> b1 >= 160u8 && b1 <= 191u8,
                                                 false ->
                                                     match b0 == 237u8 {
@@ -355,7 +355,7 @@ machine has_invalid_utf8_or_control_loop(
                                                     let b1: u8 = tail[1u64];
                                                     let b2: u8 = tail[2u64];
                                                     let b3: u8 = tail[3u64];
-                                                    let b1_ok: bool = match b0 == 240u8 {
+                                                    let b1_ok: bool8 = match b0 == 240u8 {
                                                         true -> b1 >= 144u8 && b1 <= 191u8,
                                                         false ->
                                                             match b0 == 244u8 {
@@ -381,7 +381,7 @@ machine has_invalid_utf8_or_control_loop(
 machine all_whitespace_loop(
     bytes: @[u8],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= bytes.length
     terminates by bytes.length - idx {
     match idx < bytes.length {
@@ -397,7 +397,7 @@ machine all_whitespace_loop(
 machine check_hex_digest_loop(
     digest: @[u8],
     idx: u64,
-    all_zero: bool
+    all_zero: bool8
 ) -> u64
     requires idx <= digest.length
     terminates by digest.length - idx {
@@ -420,7 +420,7 @@ machine check_hex_digest_loop(
 
 public machine validate_non_zero_hex_digest(
     digest: @[u8],
-    is_baseline: bool
+    is_baseline: bool8
 ) -> MeasurementErrorKind {
     match digest.length == 64u64 {
         false ->
@@ -474,7 +474,7 @@ machine match_two_part_header(
     tag: @[u8],
     pool: @[u8],
     a: |sum|::TextSpan
-) -> bool {
+) -> bool8 {
     match a.offset <= pool.length && a.length <= pool.length - a.offset {
         false -> false,
         true -> {
@@ -495,7 +495,7 @@ machine match_three_part_header(
     pool: @[u8],
     a: |sum|::TextSpan,
     b: |sum|::TextSpan
-) -> bool {
+) -> bool8 {
     match a.offset <= pool.length && a.length <= pool.length - a.offset && b.offset <= pool.length && b.length <= pool.length - b.offset {
         false -> false,
         true -> {
@@ -518,7 +518,7 @@ machine match_four_part_header(
     a: |sum|::TextSpan,
     b: |sum|::TextSpan,
     c: |sum|::TextSpan
-) -> bool {
+) -> bool8 {
     match a.offset <= pool.length && a.length <= pool.length - a.offset && b.offset <= pool.length && b.length <= pool.length - b.offset && c.offset <= pool.length
             && c.length <= pool.length - c.offset {
         false -> false,
@@ -584,8 +584,8 @@ machine parse_u64_exact(
 machine parse_decimal_scaled_loop(
     bytes: @[u8],
     idx: u64,
-    seen_dot: bool,
-    seen_digit: bool,
+    seen_dot: bool8,
+    seen_digit: bool8,
     int_part: u64,
     frac_part: u64,
     frac_digits: u64
@@ -663,7 +663,7 @@ machine parse_nonneg_decimal_scaled(
 machine parse_10_values_loop(
     line: @[u8],
     offset: u64,
-    had_tab: bool,
+    had_tab: bool8,
     out_values: @mutable [u64],
     slot: u64
 ) -> FieldCursor
@@ -711,7 +711,7 @@ machine parse_10_values_loop(
 machine any_zero_10_loop(
     values: @[u64],
     idx: u64
-) -> bool
+) -> bool8
     requires values.length >= 10u64
     requires idx <= 10u64
     terminates by 10u64 - idx {
@@ -733,7 +733,7 @@ machine ratio_to_percent_hundredths(
     requires den > 0u128
     requires num <= 100000000000000000000000000000000u128
     requires den <= 100000000000000000000000000000000u128 {
-    let negative: bool = num < den;
+    let negative: bool8 = num < den;
     let delta: u128 = match negative {
         true -> den - num,
         false -> num - den
@@ -773,7 +773,7 @@ machine append_bytes_raw(
     out: @mutable [u8],
     pos: u64,
     src: @[u8],
-    write_output: bool
+    write_output: bool8
 ) -> |sum|::SummaryWriteResult
     requires pos <= out.length
     ensures result.written <= out.length {
@@ -793,7 +793,7 @@ machine append_byte_raw(
     out: @mutable [u8],
     pos: u64,
     byte: u8,
-    write_output: bool
+    write_output: bool8
 ) -> |sum|::SummaryWriteResult
     requires pos <= out.length
     ensures result.written <= out.length {
@@ -830,7 +830,7 @@ machine then_bytes(
     out: @mutable [u8],
     prev: |sum|::SummaryWriteResult,
     src: @[u8],
-    write_output: bool
+    write_output: bool8
 ) -> |sum|::SummaryWriteResult
     requires prev.written <= out.length
     ensures result.written <= out.length {
@@ -844,7 +844,7 @@ machine then_byte(
     out: @mutable [u8],
     prev: |sum|::SummaryWriteResult,
     byte: u8,
-    write_output: bool
+    write_output: bool8
 ) -> |sum|::SummaryWriteResult
     requires prev.written <= out.length
     ensures result.written <= out.length {
@@ -858,7 +858,7 @@ machine then_u64(
     out: @mutable [u8],
     prev: |sum|::SummaryWriteResult,
     value: u64,
-    write_output: bool
+    write_output: bool8
 ) -> |sum|::SummaryWriteResult
     requires prev.written <= out.length
     ensures result.written <= out.length {
@@ -882,7 +882,7 @@ machine then_signed_percent_2dp(
     out: @mutable [u8],
     prev: |sum|::SummaryWriteResult,
     pct: PercentResult,
-    write_output: bool
+    write_output: bool8
 ) -> |sum|::SummaryWriteResult
     requires prev.written <= out.length
     ensures result.written <= out.length {
@@ -908,7 +908,7 @@ machine seen_case_duplicate_loop(
     seen_count: u64,
     case_bytes: @[u8],
     idx: u64
-) -> bool
+) -> bool8
     requires seen_count <= seen.length
     requires idx <= seen_count
     terminates by seen_count - idx {
@@ -927,7 +927,7 @@ machine seen_case_duplicate_loop(
 machine ratio_at_least_105(
     num: u128,
     den: u128
-) -> bool
+) -> bool8
     requires num <= 100000000000000000000000000000000u128
     requires den <= 100000000000000000000000000000000u128 {
     num * 20u128 >= den * 21u128
@@ -936,7 +936,7 @@ machine ratio_at_least_105(
 machine ratio_at_most_95(
     num: u128,
     den: u128
-) -> bool
+) -> bool8
     requires num <= 100000000000000000000000000000000u128
     requires den <= 100000000000000000000000000000000u128 {
     num * 20u128 <= den * 19u128
@@ -952,11 +952,11 @@ machine mul_bounded_u128(
 }
 
 data NonZeroRowOutcome [copy] {
-    ok: bool;
+    ok: bool8;
     error: MeasurementErrorKind;
     written: u64;
-    is_regression: bool;
-    is_inconclusive: bool;
+    is_regression: bool8;
+    is_inconclusive: bool8;
 }
 
 machine format_nonzero_measurement_row(
@@ -965,7 +965,7 @@ machine format_nonzero_measurement_row(
     case_slice: @[u8],
     sample_count: u64,
     values: @[u64],
-    write_output: bool
+    write_output: bool8
 ) -> NonZeroRowOutcome
     requires written <= out.length
     requires values.length >= 10u64
@@ -1021,13 +1021,13 @@ machine format_nonzero_measurement_row(
                                 is_inconclusive: false
                             },
                         true -> {
-                            let below_floor: bool = a_sum < (FLOOR_NS_SCALED as u128) * 2u128 || aa1 < FLOOR_NS_SCALED;
-                            let noisy_ctrl: bool = ratio_at_least_105(aa2 as u128, aa1 as u128) || ratio_at_most_95(aa2 as u128, aa1 as u128);
-                            let is_regression: bool = ratio_at_least_105(b_sum, a_sum) && ratio_at_least_105(b_cyc as u128, a_cyc as u128) && ratio_at_least_105(
+                            let below_floor: bool8 = a_sum < (FLOOR_NS_SCALED as u128) * 2u128 || aa1 < FLOOR_NS_SCALED;
+                            let noisy_ctrl: bool8 = ratio_at_least_105(aa2 as u128, aa1 as u128) || ratio_at_most_95(aa2 as u128, aa1 as u128);
+                            let is_regression: bool8 = ratio_at_least_105(b_sum, a_sum) && ratio_at_least_105(b_cyc as u128, a_cyc as u128) && ratio_at_least_105(
                                 rel_num,
                                 rel_den
                             ) && b1 > a1 && b2 > a2;
-                            let is_improvement: bool = ratio_at_most_95(b_sum, a_sum) && ratio_at_most_95(b_cyc as u128, a_cyc as u128) && ratio_at_most_95(
+                            let is_improvement: bool8 = ratio_at_most_95(b_sum, a_sum) && ratio_at_most_95(b_cyc as u128, a_cyc as u128) && ratio_at_most_95(
                                 rel_num,
                                 rel_den
                             ) && b1 < a1 && b2 < a2;
@@ -1101,7 +1101,7 @@ machine process_one_measurement_row(
     written: u64,
     seen_cases: @mutable [|sum|::TextSpan],
     case_count: u64,
-    write_output: bool
+    write_output: bool8
 ) -> NonZeroRowOutcome
     requires offset <= line_end
     requires line_end <= text.length
@@ -1216,9 +1216,9 @@ machine process_measurement_rows_loop(
     written: u64,
     seen_cases: @mutable [|sum|::TextSpan],
     case_count: u64,
-    review: bool,
-    inconclusive: bool,
-    write_output: bool
+    review: bool8,
+    inconclusive: bool8,
+    write_output: bool8
 ) -> MeasurementCompareResult
     requires offset <= text.length
     requires written <= out.length
@@ -1309,12 +1309,12 @@ machine process_measurement_rows_loop(
 machine render_measurement_report(
     text: @[u8],
     rows_offset: u64,
-    verify_binaries: bool,
+    verify_binaries: bool8,
     hw_val: @[u8],
     env_val: @[u8],
     out: @mutable [u8],
     seen_cases_scratch: @mutable [|sum|::TextSpan],
-    write_output: bool
+    write_output: bool8
 ) -> MeasurementCompareResult
     requires rows_offset <= text.length
     ensures result.written <= out.length {
@@ -1338,7 +1338,7 @@ public machine compare_measurements(
     text: @[u8],
     identity_pool: @[u8],
     expected: MeasurementIdentity,
-    verify_binaries: bool,
+    verify_binaries: bool8,
     actual_baseline_digest_hex: @[u8],
     actual_candidate_digest_hex: @[u8],
     out: @mutable [u8],

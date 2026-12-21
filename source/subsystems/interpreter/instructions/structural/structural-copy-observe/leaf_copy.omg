@@ -24,8 +24,8 @@ public const COPY_DELEGATE_BYTE_RECORD: u64 = 4u64;
 public data ReferentRow [copy] {
     opaque_identity: u64;
     root_segment: u64;
-    has_root_segment: bool;
-    is_shared_borrow: bool;
+    has_root_segment: bool8;
+    is_shared_borrow: bool8;
 }
 
 public data ReferentTable [copy] {
@@ -39,20 +39,20 @@ public data LeafCopyCheckResult [copy] {
 }
 
 public machine validate_leaf_copy_header(
-    is_case_copy: bool,
+    is_case_copy: bool8,
     multiplicity: u64,
-    shared_descriptor: bool,
-    has_establishments_or_claims: bool,
-    dest_occupied_or_discarded: bool
+    shared_descriptor: bool8,
+    has_establishments_or_claims: bool8,
+    dest_occupied_or_discarded: bool8
 ) -> u64 {
-    let valid_multiplicity: bool = multiplicity == MULT_UNRESTRICTED || multiplicity == MULT_AFFINE || multiplicity == MULT_LINEAR;
+    let valid_multiplicity: bool8 = multiplicity == MULT_UNRESTRICTED || multiplicity == MULT_AFFINE || multiplicity == MULT_LINEAR;
     transition (!valid_multiplicity) {
         true -> COPY_MALFORMED,
         false -> {
             transition (is_case_copy && multiplicity != MULT_UNRESTRICTED && !shared_descriptor) {
                 true -> COPY_AFFINE_CASE_FORBIDDEN,
                 false -> {
-                    let mult_ok: bool = multiplicity == MULT_UNRESTRICTED || (multiplicity == MULT_AFFINE && shared_descriptor);
+                    let mult_ok: bool8 = multiplicity == MULT_UNRESTRICTED || (multiplicity == MULT_AFFINE && shared_descriptor);
                     transition (!mult_ok || has_establishments_or_claims || dest_occupied_or_discarded) {
                         true -> COPY_MALFORMED,
                         false -> COPY_OK
@@ -64,10 +64,10 @@ public machine validate_leaf_copy_header(
 }
 
 public machine classify_leaf_copy_carrier(
-    types_match: bool,
-    is_opened_package_field: bool,
-    is_quotient_adaptation: bool,
-    shared_descriptor_matches: bool,
+    types_match: bool8,
+    is_opened_package_field: bool8,
+    is_quotient_adaptation: bool8,
+    shared_descriptor_matches: bool8,
     carrier_kind: u64
 ) -> u64 {
     transition (!types_match && !is_opened_package_field && !is_quotient_adaptation && !shared_descriptor_matches) {
@@ -122,9 +122,9 @@ machine min_u64(
 public machine verify_copied_referents_shared(
     table: ReferentTable,
     identity: u64,
-    filter_by_segment: bool,
+    filter_by_segment: bool8,
     root_segment: u64,
-    require_exact_referent: bool
+    require_exact_referent: bool8
 ) -> LeafCopyCheckResult {
     transition (table.len > MAX_REFERENTS) {
         true -> LeafCopyCheckResult { status: COPY_MALFORMED, rows_scanned: 0u64 },
@@ -141,10 +141,10 @@ machine scan_referents_loop(
     pos: u64,
     len: u64,
     identity: u64,
-    filter_by_segment: bool,
+    filter_by_segment: bool8,
     root_segment: u64,
-    require_exact_referent: bool,
-    found_match: bool,
+    require_exact_referent: bool8,
+    found_match: bool8,
     scanned: u64
 ) -> LeafCopyCheckResult
     requires pos <= MAX_REFERENTS
@@ -169,7 +169,7 @@ machine scan_referents_loop(
                     }
                 },
                 false -> {
-                    let path_matches: bool = !filter_by_segment || (row.has_root_segment && row.root_segment == root_segment);
+                    let path_matches: bool8 = !filter_by_segment || (row.has_root_segment && row.root_segment == root_segment);
                     transition (path_matches && !row.is_shared_borrow) {
                         true -> LeafCopyCheckResult { status: COPY_REFERENT_NOT_SHARED, rows_scanned: next_scanned },
                         false ->
@@ -233,10 +233,10 @@ machine scan_referents_slice_loop(
     row_index: u64,
     row_count: u64,
     identity: u64,
-    filter_by_segment: bool,
+    filter_by_segment: bool8,
     root_segment: u64,
-    require_exact_referent: bool,
-    found_match: bool,
+    require_exact_referent: bool8,
+    found_match: bool8,
     scanned_count: u64
 ) -> LeafCopyCheckResult
     requires row_count <= rows.length
@@ -263,7 +263,7 @@ machine scan_referents_slice_loop(
                     }
                 },
                 false -> {
-                    let path_matches: bool = !filter_by_segment || (row.has_root_segment && row.root_segment == root_segment);
+                    let path_matches: bool8 = !filter_by_segment || (row.has_root_segment && row.root_segment == root_segment);
                     transition (path_matches && !row.is_shared_borrow) {
                         true -> LeafCopyCheckResult { status: COPY_REFERENT_NOT_SHARED, rows_scanned: next_scanned },
                         false ->
@@ -289,9 +289,9 @@ public machine verify_copied_referents_shared_slice(
     rows: @[ReferentRow],
     row_count: u64,
     identity: u64,
-    filter_by_segment: bool,
+    filter_by_segment: bool8,
     root_segment: u64,
-    require_exact_referent: bool
+    require_exact_referent: bool8
 ) -> LeafCopyCheckResult {
     transition (row_count > rows.length) {
         true -> LeafCopyCheckResult { status: COPY_MALFORMED, rows_scanned: 0u64 },
@@ -308,8 +308,8 @@ public machine verify_copied_referents_shared_slice(
 
 public data ByteDescriptorRow [copy] {
     opaque_identity: u64;
-    is_root_path: bool;
-    is_immutable_binding: bool;
+    is_root_path: bool8;
+    is_immutable_binding: bool8;
 }
 
 // Mirrors `execute_structural_leaf_copy` (`#20629`):
@@ -321,7 +321,7 @@ public data ByteDescriptorRow [copy] {
 // descriptors in `stage_subtree`.
 public machine should_transplant_leaf_copy_subtree(
     carrier_kind: u64
-) -> bool {
+) -> bool8 {
     carrier_kind != CARRIER_BYTE_SEQUENCE
 }
 

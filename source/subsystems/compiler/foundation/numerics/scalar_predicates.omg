@@ -34,7 +34,7 @@ public const PSTEP_RIGHT: u8 = 4u8;
 public data ScalarValue [copy] {
     int_val: i64;
     kind: u8;
-    bool_val: bool;
+    bool_val: bool8;
 }
 
 public data PredicateNode [copy] {
@@ -47,7 +47,7 @@ public data PredicateNode [copy] {
 }
 
 public data EvalScalarResult [copy] {
-    some: bool;
+    some: bool8;
     value: ScalarValue;
 }
 
@@ -63,7 +63,7 @@ public machine scalar_int(
 }
 
 public machine scalar_bool(
-    v: bool
+    v: bool8
 ) -> ScalarValue {
     ScalarValue { kind: SCALAR_BOOLEAN, int_val: 0i64, bool_val: v }
 }
@@ -158,9 +158,9 @@ public machine predicate_node_value_kind(
 public machine evaluate_predicate_nodes(
     root: u32,
     nodes: @[PredicateNode],
-    leaf_present: @[bool],
+    leaf_present: @[bool8],
     leaf_values: @[ScalarValue],
-    allow_bool_cmp: bool
+    allow_bool_cmp: bool8
 ) -> EvalScalarResult
     requires leaf_present.length == leaf_values.length {
     mutable st_kind: [u8; 64];
@@ -189,9 +189,9 @@ public machine evaluate_predicate_nodes(
 public machine evaluate_predicate_nodes_with_scratch(
     root: u32,
     nodes: @[PredicateNode],
-    leaf_present: @[bool],
+    leaf_present: @[bool8],
     leaf_values: @[ScalarValue],
-    allow_bool_cmp: bool,
+    allow_bool_cmp: bool8,
     st_kind: @mutable [u8],
     st_ref: @mutable [u32],
     st_op: @mutable [u8],
@@ -200,7 +200,7 @@ public machine evaluate_predicate_nodes_with_scratch(
     max_steps: u64
 ) -> EvalScalarResult
     requires leaf_present.length == leaf_values.length {
-    let scratch_ok: bool = (st_kind.length >= 1u64) && (st_kind.length <= 1048576u64) && (st_ref.length == st_kind.length) && (st_op.length == st_kind.length)
+    let scratch_ok: bool8 = (st_kind.length >= 1u64) && (st_kind.length <= 1048576u64) && (st_ref.length == st_kind.length) && (st_op.length == st_kind.length)
         && (st_val.length == st_kind.length) && (active.length <= 1048576u64);
     transition scratch_ok {
         false -> EvalScalarResult { some: false, value: scalar_unknown() },
@@ -232,7 +232,7 @@ public machine evaluate_predicate_nodes_with_scratch(
         len: u64,
         target: u32,
         active_index: u64
-    ) -> bool
+    ) -> bool8
         requires active_index <= len && len <= active.length
         terminates by len - active_index {
         transition active_index < len {
@@ -247,9 +247,9 @@ public machine evaluate_predicate_nodes_with_scratch(
 
     machine step_loop(
         nodes: @[PredicateNode],
-        leaf_present: @[bool],
+        leaf_present: @[bool8],
         leaf_values: @[ScalarValue],
-        allow_bool_cmp: bool,
+        allow_bool_cmp: bool8,
         st_kind: @mutable [u8],
         st_ref: @mutable [u32],
         st_op: @mutable [u8],
@@ -257,7 +257,7 @@ public machine evaluate_predicate_nodes_with_scratch(
         sp: u64,
         active: @mutable [u32],
         ap: u64,
-        has_val: bool,
+        has_val: bool8,
         cur_val: ScalarValue,
         fuel: u64,
         max_steps: u64
@@ -455,8 +455,8 @@ public machine evaluate_predicate_nodes_with_scratch(
                         match !has_val {
                             true -> EvalScalarResult { some: false, value: scalar_unknown() },
                             _ -> {
-                                let short_and: bool = cur_val.kind == SCALAR_BOOLEAN && !cur_val.bool_val && sop == PRED_OP_AND;
-                                let short_or: bool = cur_val.kind == SCALAR_BOOLEAN && cur_val.bool_val && sop == PRED_OP_OR;
+                                let short_and: bool8 = cur_val.kind == SCALAR_BOOLEAN && !cur_val.bool_val && sop == PRED_OP_AND;
+                                let short_or: bool8 = cur_val.kind == SCALAR_BOOLEAN && cur_val.bool_val && sop == PRED_OP_OR;
                                 match short_and || short_or {
                                     true ->
                                         step_loop(
@@ -512,16 +512,16 @@ public machine evaluate_predicate_nodes_with_scratch(
                         match !has_val {
                             true -> EvalScalarResult { some: false, value: scalar_unknown() },
                             _ -> {
-                                let is_logic: bool = sop == PRED_OP_AND || sop == PRED_OP_OR;
+                                let is_logic: bool8 = sop == PRED_OP_AND || sop == PRED_OP_OR;
                                 match sval.kind == SCALAR_BOOLEAN && cur_val.kind == SCALAR_BOOLEAN {
                                     true ->
                                         match !is_logic && !allow_bool_cmp {
                                             true -> EvalScalarResult { some: false, value: scalar_unknown() },
                                             _ -> {
-                                                let ok_op: bool = sop == PRED_OP_AND || sop == PRED_OP_OR || sop == PRED_OP_EQUAL || sop == PRED_OP_NOT_EQUAL;
+                                                let ok_op: bool8 = sop == PRED_OP_AND || sop == PRED_OP_OR || sop == PRED_OP_EQUAL || sop == PRED_OP_NOT_EQUAL;
                                                 match ok_op {
                                                     true -> {
-                                                        let bres: bool = match sop {
+                                                        let bres: bool8 = match sop {
                                                             0u8 -> sval.bool_val && cur_val.bool_val,
                                                             1u8 -> sval.bool_val || cur_val.bool_val,
                                                             2u8 -> sval.bool_val == cur_val.bool_val,

@@ -28,7 +28,7 @@ public data Service [copy] {
     // A nonempty alias is appended exactly once for every graph edge.
     // Its offset stays stable when the planner sorts by requester and alias.
     alias_offset: u64;
-    bound: bool;
+    bound: bool8;
 }
 
 public data Table {
@@ -166,7 +166,7 @@ public machine bind(
     batch: Batch,
     request: |requests|::Dependency,
     alias_offset: u64
-) -> bool {
+) -> bool8 {
     transition {
         batch.first > table.count || batch.count > table.count - batch.first || batch.declared > batch.count || table.count > table.services.length -> false,
         _ -> {
@@ -189,7 +189,7 @@ public machine bind(
         start: u64,
         count: u64,
         alias_offset: u64
-    ) -> bool {
+    ) -> bool8 {
         let first: u64 = base +| start;
         let end: u64 = first +| count;
         transition {
@@ -206,7 +206,7 @@ public machine bind(
         services: @mutable [Service],
         alias_offset: u64,
         index: u64
-    ) -> bool
+    ) -> bool8
         requires index <= services.length
         terminates by services.length - index {
         transition {

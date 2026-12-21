@@ -55,7 +55,7 @@ public machine expand_and_validate_domain_alias(
     declarations: @[|dom_alias|::DomainDecl],
     constituents: @[u32],
     root_symbol: u32,
-    already_cached: bool,
+    already_cached: bool8,
     span_start: u64,
     span_end: u64,
     typed: @mutable |tside|::TypedSyntaxSideTable
@@ -105,14 +105,14 @@ public machine select_and_validate_domain_constraint(
     available_domains: @[u32],
     qualified_domains: @[|dom_qual|::QualifiedDomainEntry],
     expected_identity: u64,
-    is_parameterless: bool,
+    is_parameterless: bool8,
     span_start: u64,
     span_end: u64,
     typed: @mutable |tside|::TypedSyntaxSideTable
 ) -> u32 {
     typed.metrics.domain_checks = bump_metric_u32(typed.metrics.domain_checks);
-    let has_domain: bool = |dom_cons|::span_has_domain_constraint(constraint_entries);
-    let has_parameterized: bool = |dom_cons|::span_has_parameterized_domain(constraint_entries);
+    let has_domain: bool8 = |dom_cons|::span_has_domain_constraint(constraint_entries);
+    let has_parameterized: bool8 = |dom_cons|::span_has_parameterized_domain(constraint_entries);
     transition !has_domain && !has_parameterized {
         true -> 0u32,
         false -> {
@@ -124,7 +124,7 @@ public machine select_and_validate_domain_constraint(
             );
             transition selection.status {
                 0u8 -> {
-                    let qualification_present: bool = match qualified_domains.length > 0u64 {
+                    let qualification_present: bool8 = match qualified_domains.length > 0u64 {
                         true ->
                             |dom_qual|::check_qualification_contains_domain(qualified_domains, selection.selected_symbol, expected_identity, is_parameterless),
                         false -> true
@@ -168,19 +168,19 @@ public machine select_and_validate_domain_constraint(
 // checks competing arithmetic policies, simultaneous cast accounting, view unwrapping,
 // and step-type planning.
 public machine validate_domain_cast_run(
-    carried_atoms: @[bool],
+    carried_atoms: @[bool8],
     cast_sites: @[|cast_acct|::CastSite],
     entry_kinds: @[u8],
-    policy_flags: @[bool],
+    policy_flags: @[bool8],
     type_nodes: @[|cast_view|::CastTypeNode],
     operand_type_node: u32,
-    slice_element: bool,
+    slice_element: bool8,
     span_start: u64,
     span_end: u64,
     typed: @mutable |tside|::TypedSyntaxSideTable
 ) -> u64 {
     typed.metrics.domain_checks = bump_metric_u32(typed.metrics.domain_checks);
-    let has_competing_policies: bool = |cast_view|::has_competing_arithmetic_policies(entry_kinds, policy_flags);
+    let has_competing_policies: bool8 = |cast_view|::has_competing_arithmetic_policies(entry_kinds, policy_flags);
     transition has_competing_policies {
         true -> {
             |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_CAST, span_start, span_end, 0u32, 0u32);
@@ -200,8 +200,8 @@ public machine validate_domain_cast_run(
                     0u64
                 },
                 false -> {
-                    mutable seen_atoms: [bool; CAST_ATOM_CAPACITY] = zero_value::<[bool; CAST_ATOM_CAPACITY]>();
-                    mutable result_atoms: [bool; CAST_ATOM_CAPACITY] = zero_value::<[bool; CAST_ATOM_CAPACITY]>();
+                    mutable seen_atoms: [bool8; CAST_ATOM_CAPACITY] = zero_value::<[bool8; CAST_ATOM_CAPACITY]>();
+                    mutable result_atoms: [bool8; CAST_ATOM_CAPACITY] = zero_value::<[bool8; CAST_ATOM_CAPACITY]>();
                     let account_result: |cast_acct|::CastAccountResult = |cast_acct|::account_domain_cast_run(
                         carried_atoms,
                         cast_sites,
@@ -225,7 +225,7 @@ public machine validate_domain_cast_run(
                                 true -> {
                                     mutable step_plans: [|cast_step|::CastStepTypePlan; CAST_ATOM_CAPACITY];
                                     let summary: |cast_step|::CastStepSummary = |cast_step|::plan_domain_cast_step_types(entry_kinds, @mutable step_plans[..]);
-                                    let reuses_before: bool = |cast_view|::entry_reuses_before_type(
+                                    let reuses_before: bool8 = |cast_view|::entry_reuses_before_type(
                                         match entry_kinds.length > 0u64 {
                                             true -> entry_kinds[0u64],
                                             false -> |cast_view|::ENTRY_KIND_KEEP
@@ -253,7 +253,7 @@ public machine validate_byte_literal_landing(
     span_start: u64,
     span_end: u64,
     typed: @mutable |tside|::TypedSyntaxSideTable
-) -> bool {
+) -> bool8 {
     transition |call_queries|::validate_fixed_byte_literal(query) == |call_queries|::BYTE_LITERAL_LANDED {
         true -> true,
         false -> {
@@ -272,8 +272,8 @@ public machine validate_byte_literal_landing(
 
 // Resolves arithmetic/shift/bitwise binary typing via `domain_casts_and_queries/typing_queries`.
 public machine resolve_arithmetic_binary_canonical(
-    is_shift: bool,
-    is_bitwise_or_non_exact: bool,
+    is_shift: bool8,
+    is_bitwise_or_non_exact: bool8,
     left_info: |dom_queries|::BinaryOperandInfo,
     right_info: |dom_queries|::BinaryOperandInfo
 ) -> |dom_queries|::TypeJoinResult {
@@ -288,7 +288,7 @@ public machine check_single_subject_exhaustiveness(
     span_start: u64,
     span_end: u64,
     typed: @mutable |tside|::TypedSyntaxSideTable
-) -> bool {
+) -> bool8 {
     typed.metrics.exhaustiveness_checks = bump_metric_u32(typed.metrics.exhaustiveness_checks);
     mutable compare_scratch: [|exh_arm|::CompareRecord; COMPARE_SCRATCH_CAPACITY];
     let verdict: |exh_arm|::DispatchVerdict = |exh_arm|::check_single_subject_dispatch(guard_arms, possible_variant_mask, @mutable compare_scratch[..]);
@@ -321,7 +321,7 @@ public machine check_matrix_exhaustiveness(
     span_start: u64,
     span_end: u64,
     typed: @mutable |tside|::TypedSyntaxSideTable
-) -> bool {
+) -> bool8 {
     mutable mutation_worklist: [u32; 64];
     mutable assignment: [u64; MATRIX_AXIS_CAPACITY];
     check_matrix_exhaustiveness_with_scratch(
@@ -357,14 +357,14 @@ public machine check_matrix_exhaustiveness_with_scratch(
     span_start: u64,
     span_end: u64,
     typed: @mutable |tside|::TypedSyntaxSideTable
-) -> bool {
+) -> bool8 {
     typed.metrics.exhaustiveness_checks = bump_metric_u32(typed.metrics.exhaustiveness_checks);
     let pass_plan: |exh_subj|::CoveragePassPlan = |exh_subj|::plan_coverage_binding_passes(axes.length);
     match pass_plan.needs_extra_passes {
         true -> {},
         false -> {}
     };
-    let guard_mutates: bool = match guard_expr_nodes.length > 0u64 {
+    let guard_mutates: bool8 = match guard_expr_nodes.length > 0u64 {
         true ->
             match guard_expr_nodes.length <= 1048576u64 && mutation_worklist.length >= 1u64 && mutation_worklist.length <= 1048576u64 && guard_step_budget <= 1048576u64 {
                 true -> |exh_subj|::check_guard_storage_mutation_risk(guard_expr_nodes, guard_root_index, mutation_worklist, guard_step_budget),
@@ -400,7 +400,7 @@ public machine check_matrix_exhaustiveness_with_scratch(
 // Validates data pattern heads, record/case field rows, value match arms, and
 // proposition applications fail-closed using canonical `stage03_patterns`.
 public machine validate_data_pattern_head_and_fields(
-    head_is_variant: bool,
+    head_is_variant: bool8,
     head_symbol: u32,
     head_owner_sum_symbol: u32,
     head_kind: u8,
@@ -450,8 +450,8 @@ public machine validate_match_values_and_proposition(
     value_arms: @[|pat_eq|::MatchValueArmRow],
     operands: @[|pat_eq|::EqOperandNode],
     variant_rows: @[|pat_eq|::VariantPayloadRow],
-    check_proposition: bool,
-    has_prop_declaration: bool,
+    check_proposition: bool8,
+    has_prop_declaration: bool8,
     prop_binders: @[|pat_eq|::PropBinderDecl],
     prop_static_args: @[|pat_eq|::PropStaticArg],
     static_symbols: @[|pat_eq|::StaticSymInfo],
@@ -460,7 +460,7 @@ public machine validate_match_values_and_proposition(
     span_start: u64,
     span_end: u64,
     typed: @mutable |tside|::TypedSyntaxSideTable
-) -> bool {
+) -> bool8 {
     typed.metrics.pattern_checks = bump_metric_u32(typed.metrics.pattern_checks);
     let match_result: |pat_eq|::MatchCheckResult = |pat_eq|::validate_match_value_arms(value_arms, operands, variant_rows);
     transition match_result.status != |pat_eq|::EQ_OK {

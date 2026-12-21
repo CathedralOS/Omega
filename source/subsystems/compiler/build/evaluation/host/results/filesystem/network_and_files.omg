@@ -31,7 +31,7 @@ public data DatagramCaseCandidate [copy] {
     case_identity: u64;
     field_count: u64;
     first_field_identity: u64;
-    first_field_is_count_u64: bool;
+    first_field_is_count_u64: bool8;
 }
 
 public data DatagramReplyShape [copy] {
@@ -46,22 +46,21 @@ machine scan_datagram_cases_loop(
     candidates: @[DatagramCaseCandidate],
     candidate_count: u64,
     candidate_index: u64,
-    has_received: bool,
+    has_received: bool8,
     received_case: u64,
     received_field_count: u64,
     count_field: u64,
-    count_field_valid: bool,
-    has_unavailable: bool,
+    count_field_valid: bool8,
+    has_unavailable: bool8,
     unavailable_case: u64,
-    unavailable_empty: bool,
-    has_too_large: bool,
+    unavailable_empty: bool8,
+    has_too_large: bool8,
     too_large_case: u64,
-    too_large_empty: bool
+    too_large_empty: bool8
 ) -> DatagramReplyShape
     requires candidate_count <= candidates.length
     requires candidate_index <= candidate_count
-    terminates by candidate_count - candidate_index
-{
+    terminates by candidate_count - candidate_index {
     match candidate_index == candidate_count {
         true ->
             match !has_received || !has_unavailable || !has_too_large {
@@ -181,8 +180,7 @@ public machine admit_datagram_reply_shape(
     candidates: @[DatagramCaseCandidate],
     candidate_count: u64
 ) -> DatagramReplyShape
-    requires candidate_count <= candidates.length
-{
+    requires candidate_count <= candidates.length {
     match candidate_count != 3u64 {
         true -> DatagramReplyShape {
                 status: DATAGRAM_SHAPE_INCOMPATIBLE,
@@ -196,7 +194,7 @@ public machine admit_datagram_reply_shape(
 }
 
 public machine validate_datagram_send(
-    send_admitted: bool,
+    send_admitted: bool8,
     payload_bytes: u64,
     max_datagram_bytes: u16
 ) -> u8 {
@@ -211,8 +209,8 @@ public machine validate_datagram_send(
 }
 
 public machine classify_datagram_receive(
-    socket_opened: bool,
-    receive_succeeded: bool,
+    socket_opened: bool8,
+    receive_succeeded: bool8,
     received_bytes: u64,
     destination_bytes: u64,
     max_datagram_bytes: u16
@@ -240,8 +238,7 @@ public machine compute_program_input_read_request(
     requires bytes_read_so_far <= budget_limit
     requires budget_limit <= 1073741824u64
     requires chunk_capacity > 0u64
-    requires chunk_capacity <= 1048576u64
-{
+    requires chunk_capacity <= 1048576u64 {
     let remaining_budget: u64 = budget_limit - bytes_read_so_far;
     match remaining_budget < chunk_capacity {
         true -> remaining_budget + 1u64,
@@ -254,8 +251,7 @@ public machine classify_program_input_chunk(
     budget_limit: u64,
     bytes_read_so_far: u64
 ) -> u8
-    requires bytes_read_so_far <= budget_limit
-{
+    requires bytes_read_so_far <= budget_limit {
     match chunk_bytes_read == 0u64 {
         true -> PROGRAM_INPUT_EOF,
         false ->

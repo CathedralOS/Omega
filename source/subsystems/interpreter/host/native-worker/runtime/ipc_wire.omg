@@ -77,7 +77,7 @@ public data ResponseFrameResult [copy] {
 
 public machine is_power_of_two_u64(
     x: u64
-) -> bool {
+) -> bool8 {
     x != 0u64 && (x & (x - 1u64)) == 0u64
 }
 

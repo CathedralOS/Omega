@@ -11,6 +11,6 @@ public machine call_projection_resolve_boundary_descriptor_access(
 public machine call_projection_access_compatible(
     formal: u8,
     actual: u8
-) -> bool {
+) -> bool8 {
     |cp|::access_compatible(formal, actual)
 }

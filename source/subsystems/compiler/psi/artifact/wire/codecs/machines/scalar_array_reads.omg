@@ -10,7 +10,7 @@ use codecs/machines/scalar_crash_guards.omg as crash_guards;
 
 public data StorageDefinitions {
     blocks: [u64; |sets|::CAPACITY];
-    storage: [bool; |sets|::CAPACITY];
+    storage: [bool8; |sets|::CAPACITY];
 }
 
 // Incoming arrays dominate the body. Local reads and call operands must
@@ -21,8 +21,8 @@ machine array_use(
     definitions: @mutable StorageDefinitions,
     slot: u64,
     place: u64,
-    needs_storage: bool
-) -> bool {
+    needs_storage: bool8
+) -> bool8 {
     transition {
         slot >= |scalar|::MAX_BLOCKS || place == 0 || place > definitions.blocks.length || place > body.layout.array_elements.length || place > definitions.storage.length ->
             false,
@@ -48,7 +48,7 @@ machine storage_arguments(
     slot: u64,
     row: u64,
     remaining: u64
-) -> bool
+) -> bool8
     terminates by remaining {
     transition {
         remaining == 0 -> true,
@@ -64,7 +64,7 @@ machine storage_arguments(
                 },
                 false -> {}
             };
-            let projected: bool = input.projection.position != 0 && input.place > 0 && input.place <= body.layout.array_elements.length && body.layout.array_elements[input.place - 1].tag != 0;
+            let projected: bool8 = input.projection.position != 0 && input.place > 0 && input.place <= body.layout.array_elements.length && body.layout.array_elements[input.place - 1].tag != 0;
             transition (input.array_extent == 0 && !projected) || array_use(table, body, definitions, slot, input.place, true) {
                 true -> storage_arguments(table, body, definitions, slot, row + 1, remaining - 1),
                 false -> false
@@ -79,7 +79,7 @@ machine is_view_measurement(
     ops: @[|scalar|::ScalarOperation],
     source: u64,
     place: u64
-) -> bool {
+) -> bool8 {
     source < ops.length && ops[source].kind == |structural|::OP_SCALAR_STRUCTURAL_FIELD && ops[source].left == place && ops[source].constant == 1
 }
 
@@ -91,7 +91,7 @@ public machine define_array_parameters(
     locals: @|local_records|::Locals,
     definitions: @mutable StorageDefinitions,
     remaining: u64
-) -> bool
+) -> bool8
     terminates by remaining {
     transition {
         remaining == 0 -> true,
@@ -115,7 +115,7 @@ public machine define_array_parameters(
 machine register_array(
     layout: @|scalar|::FieldLayout,
     place: u64
-) -> bool {
+) -> bool8 {
     place > 0 && place <= layout.first.length && (layout.first[place - 1] as u64) < layout.fields.length
 }
 
@@ -126,7 +126,7 @@ machine array_rows(
     slot: u64,
     place: u64,
     remaining: u64
-) -> bool
+) -> bool8
     terminates by remaining {
     transition {
         remaining == 0 -> true,
@@ -177,7 +177,7 @@ public machine check_array_reads(
     ops: @mutable [|scalar|::ScalarOperation],
     definitions: @mutable StorageDefinitions,
     index: u64
-) -> bool
+) -> bool8
     requires index <= ops.length
     terminates by ops.length - index {
     transition {
@@ -188,34 +188,35 @@ public machine check_array_reads(
             let args: |inputs|::Span = operation.record_arguments;
             // A local whose address is taken on only one branch still
             // needs its storage established before the split.
-            let takes_address: bool = (|scalar|::direct_call(operation.kind) || operation.kind == |storage_ops|::OP_ESTABLISH_REFERENCE) && args.count != 0;
-            let measure: bool = operation.kind == |scalar|::INTEGER_CONSTANT && place != 0;
-            let observation: bool = |scalar|::storage_observation(operation.kind) && place > 0 && place <= body.layout.array_elements.length && body.layout.array_elements[place - 1].tag != 0;
-            let view: bool = operation.kind == |structural|::OP_ESTABLISH_ELEMENT_VIEW || operation.kind == |structural|::OP_ESTABLISH_MUTABLE_ELEMENT_VIEW;
-            let slice: bool = operation.kind == |structural|::OP_BYTE_SEQUENCE_SUBSLICE;
-            let view_write: bool = operation.kind == |structural|::OP_ELEMENT_VIEW_WRITE;
-            let view_copy: bool = operation.kind == |structural|::OP_STRUCTURAL_LEAF_COPY && operation.runtime_index.value != 0;
-            let view_replace: bool = operation.kind == |storage_ops|::OP_STORE_STRUCTURAL_FIELD_REPLACE && operation.runtime_index.value != 0
+            let takes_address: bool8 = (|scalar|::direct_call(operation.kind) || operation.kind == |storage_ops|::OP_ESTABLISH_REFERENCE) && args.count != 0;
+            let measure: bool8 = operation.kind == |scalar|::INTEGER_CONSTANT && place != 0;
+            let observation: bool8 = |scalar|::storage_observation(operation.kind) && place > 0 && place <= body.layout.array_elements.length
+                && body.layout.array_elements[place - 1].tag != 0;
+            let view: bool8 = operation.kind == |structural|::OP_ESTABLISH_ELEMENT_VIEW || operation.kind == |structural|::OP_ESTABLISH_MUTABLE_ELEMENT_VIEW;
+            let slice: bool8 = operation.kind == |structural|::OP_BYTE_SEQUENCE_SUBSLICE;
+            let view_write: bool8 = operation.kind == |structural|::OP_ELEMENT_VIEW_WRITE;
+            let view_copy: bool8 = operation.kind == |structural|::OP_STRUCTURAL_LEAF_COPY && operation.runtime_index.value != 0;
+            let view_replace: bool8 = operation.kind == |storage_ops|::OP_STORE_STRUCTURAL_FIELD_REPLACE && operation.runtime_index.value != 0
                 && operation.runtime_index.extent == 0;
-            let array_replace: bool = operation.kind == |storage_ops|::OP_STORE_STRUCTURAL_FIELD_REPLACE && operation.runtime_index.value != 0
+            let array_replace: bool8 = operation.kind == |storage_ops|::OP_STORE_STRUCTURAL_FIELD_REPLACE && operation.runtime_index.value != 0
                 && operation.runtime_index.extent != 0;
-            let array_write: bool = operation.kind == |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED;
-            let field_store: bool = operation.kind == |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE;
-            let read: bool = slice || view || view_write || view_copy || view_replace || array_replace || measure || observation || array_write
+            let array_write: bool8 = operation.kind == |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED;
+            let field_store: bool8 = operation.kind == |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE;
+            let read: bool8 = slice || view || view_write || view_copy || view_replace || array_replace || measure || observation || array_write
                 || operation.kind == |structural|::OP_BYTE_SEQUENCE_READ || operation.kind == |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED;
             let output: u64 = match operation.kind == |structural|::OP_STRUCTURAL_LEAF_COPY {
                 true -> place,
                 false -> operation.record_result.place
             };
-            let result: bool = output > 0 && output <= body.layout.array_elements.length && body.layout.array_elements[output - 1].tag != 0;
-            let construct: bool = |scalar|::scalar_array_constructor(@operation) || result;
-            let rows: bool = operation.kind == |structural|::OP_ESTABLISH_STRUCTURAL_ARRAY;
+            let result: bool8 = output > 0 && output <= body.layout.array_elements.length && body.layout.array_elements[output - 1].tag != 0;
+            let construct: bool8 = |scalar|::scalar_array_constructor(@operation) || result;
+            let rows: bool8 = operation.kind == |structural|::OP_ESTABLISH_STRUCTURAL_ARRAY;
             let slot: u64 = match read || construct || takes_address || rows || field_store {
                 true -> |scalar|::operation_block(table, body, index, body.block_count),
                 false -> 0
             };
             let runtime: |scalar|::RuntimeIndex = operation.runtime_index;
-            let ok: bool = match {
+            let ok: bool8 = match {
                 slot >= |scalar|::MAX_BLOCKS -> false,
                 field_store -> {
                     match slot < table.rows.length && table.rows[slot].id != body.entry_block && place >(body.layout.parameters.span.count as u64)
@@ -336,7 +337,7 @@ machine array_exits(
     body: @|scalar|::ScalarBodyResult,
     definitions: @mutable StorageDefinitions,
     remaining: u64
-) -> bool
+) -> bool8
     terminates by remaining {
     let slot: u64 = body.first_block +| (remaining -| 1);
     transition {
@@ -344,7 +345,7 @@ machine array_exits(
         slot >= table.rows.length -> false,
         _ -> {
             let row: |scalar|::ScalarBlock = table.rows[slot];
-            let valid: bool = match row.exit {
+            let valid: bool8 = match row.exit {
                 |scalar|::ScalarExit::ReturnStructural { source,.. } ->
                     source > 0 && source <= body.layout.array_elements.length && (body.layout.array_elements[source - 1].tag == 0 || array_use(
                         table,

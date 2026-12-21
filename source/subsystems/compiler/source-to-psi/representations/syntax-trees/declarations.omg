@@ -15,7 +15,7 @@ public data MeasureDefinition [copy] {
     name: |spans|::PageHandleSpan;
     parameter: |spans|::PageHandle;
     return_type: |spans|::PageHandle;
-    lexicographic: bool;
+    lexicographic: bool8;
     body: |spans|::PageHandleSpan;
     token_count: u64;
 }
@@ -92,13 +92,13 @@ public data DomainDefinition [copy] {
     access_policy: |spans|::PageHandle;
     // Each written requires clause has at least one entry in the file's ClausePage.
     requires_facts: |spans|::PageHandleSpan;
-    is_public: bool;
+    is_public: bool8;
 }
 
 public data TypeAliasDefinition [copy] {
     generics: GenericParameters;
     name: |ids|::Identifier;
-    is_public: bool;
+    is_public: bool8;
     authored_expansion: |spans|::PageHandle;
     expansion: |spans|::PageHandle;
     asserted_multiplicity: MultiplicityAssertion;
@@ -128,7 +128,7 @@ public data DataDefinition [copy] {
     requires_facts: |spans|::PageHandleSpan;
     generics: GenericParameters;
     name: |ids|::Identifier;
-    is_public: bool;
+    is_public: bool8;
     properties: DataProperties;
     members: |spans|::PageHandleSpan;
 }
@@ -137,7 +137,7 @@ public data DataField [copy] {
     identity: |numbers|::OptU64;
     name: |ids|::Identifier;
     type_reference: |spans|::PageHandle;
-    is_erased: bool;
+    is_erased: bool8;
     inline_data: u32;
 }
 
@@ -161,7 +161,7 @@ public data CapabilityMember [copy] {
 public data ConstSyntax [copy] {
     scope: |ids|::Identifier;
     name: |ids|::Identifier;
-    is_public: bool;
+    is_public: bool8;
     type_reference: |spans|::PageHandle;
     initializer: |spans|::PageHandle;
 }

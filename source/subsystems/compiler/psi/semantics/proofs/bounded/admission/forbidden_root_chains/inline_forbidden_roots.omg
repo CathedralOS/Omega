@@ -41,9 +41,9 @@ public machine insert_forbidden_root(
 public machine collect_forbidden_roots(
     lo: i64,
     hi: i64,
-    has_zero_root: bool,
+    has_zero_root: bool8,
     zero_root: i64,
-    has_m1_root: bool,
+    has_m1_root: bool8,
     m1_root: i64,
     dividend_at_m1: i64,
     carrier_min: i64

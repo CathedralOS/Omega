@@ -20,7 +20,7 @@ public trait InterpreterHostImportsExtraTests {
 }
 
 machine require_true(
-    condition: bool
+    condition: bool8
 )
     crashes? Trap
     ensures condition {
@@ -721,8 +721,8 @@ public machine test_windows_stdio_and_adapter_synchronization_classification()
     //    - Mapped Windows filesystem has priority over stdio fallback for GetLastError -> DESCRIPTORS
     //    - Reviewed synchronous adapters (`#21404`): MacosCommandLine, WindowsCommandLine, NativeProvider fallback -> SYNCHRONOUS
     //    - Unclassified adapters (e.g. WindowsGui / MacosGui / HostedProcessIdentity / NativeProviderDescriptorIo) -> UNCLASSIFIED
-    let captured_write_desc: bool = |fs_stdio|::windows_stdio_uses_host_descriptor(|fs_stdio|::WINDOWS_STDIO_OP_WRITE_FILE, false);
-    let streamed_write_desc: bool = |fs_stdio|::windows_stdio_uses_host_descriptor(|fs_stdio|::WINDOWS_STDIO_OP_WRITE_FILE, true);
+    let captured_write_desc: bool8 = |fs_stdio|::windows_stdio_uses_host_descriptor(|fs_stdio|::WINDOWS_STDIO_OP_WRITE_FILE, false);
+    let streamed_write_desc: bool8 = |fs_stdio|::windows_stdio_uses_host_descriptor(|fs_stdio|::WINDOWS_STDIO_OP_WRITE_FILE, true);
     require_true(|hid|::classify_bound_adapter_synchronization(|hid|::ADAPTER_WINDOWS_STDIO_PRIMARY, captured_write_desc, false, |hid|::SYNC_CLASS_UNCLASSIFIED) == |hid|::SYNC_CLASS_SYNCHRONOUS);
     require_true(|hid|::classify_bound_adapter_synchronization(|hid|::ADAPTER_WINDOWS_STDIO_PRIMARY, streamed_write_desc, false, |hid|::SYNC_CLASS_UNCLASSIFIED) == |hid|::SYNC_CLASS_DESCRIPTORS);
     require_true(|hid|::classify_bound_adapter_synchronization(|hid|::ADAPTER_WINDOWS_STDIO_FALLBACK, false, false, |hid|::SYNC_CLASS_UNCLASSIFIED) == |hid|::SYNC_CLASS_SYNCHRONOUS);
@@ -805,7 +805,7 @@ public machine test_serial_resolution_and_row_allowlist()
             true -> {},
             false -> {
                 let fact: u8 = fact_u64 as u8;
-                let expect_host_call: bool = fact == 4u8 || fact == 6u8 || fact == 8u8 || fact == 11u8 || fact == 12u8 || fact == 13u8 || fact == 18u8
+                let expect_host_call: bool8 = fact == 4u8 || fact == 6u8 || fact == 8u8 || fact == 11u8 || fact == 12u8 || fact == 13u8 || fact == 18u8
                     || fact == 253u8;
                 require_true(|ser|::resolution_valid(false, fact, 0u64) == expect_host_call);
                 require_true(|ser|::resolution_valid(true, fact, 0u64) == (fact == 5u8));
@@ -823,7 +823,7 @@ public machine test_serial_projection_sparse_cycles_and_live_catalog()
     let max_u64: u64 = 18446744073709551615u64;
     let empty_cat: [u64; 0] = [];
     mutable id_slots: [|ser|::IdSlot; 4];
-    mutable live_flags: [bool; 4];
+    mutable live_flags: [bool8; 4];
     mutable worklist: [u64; 4];
 
     // Sample graph: 42 <-> 7 (live cycle), u64::MAX dormant with (38, 253).
@@ -2777,7 +2777,7 @@ public machine test_serial_projection_dormant_portable_crossings()
         |ser|::SerialSyncRow { tag: 121u8, fact: 255u8 }
     ];
     mutable id_slots: [|ser|::IdSlot; 2];
-    mutable live_flags: [bool; 2];
+    mutable live_flags: [bool8; 2];
     mutable worklist: [u64; 2];
 
     let ok_dormant: |ser|::SerialProjectionOutcome = |ser|::admit_serial_projection_with_dormant(

@@ -41,7 +41,7 @@ public data Session {
 // requests still need the package planner, even after a successful query.
 public machine closed_local_check(
     session: @Session
-) -> bool {
+) -> bool8 {
     session.call_count == 0 || (session.query_length != 0 && session.host.site_count == 0 && session.host.roots.count == 0 && session.host.roots.committed == 0
         && session.host.roots.native_count == 0 && session.host.roots.provider_count == 0 && session.host.roots.group_count == 0)
 }
@@ -81,7 +81,7 @@ machine same_fingerprint(
     left: @[u8; 32],
     right: @[u8; 32],
     at: u64
-) -> bool
+) -> bool8
     requires at <= 32
     terminates by 32 - at {
     transition {
@@ -93,7 +93,7 @@ machine same_fingerprint(
 
 machine without_sites(
     companion: @|source|::Companions
-) -> bool {
+) -> bool8 {
     companion.count == 0 && companion.roots.count == 0 && companion.providers.count == 0 && companion.groups.count == 0
 }
 
@@ -104,7 +104,7 @@ public machine request_free_receiver(
     companion: @|source|::Companions,
     session: @Session,
     receiver: u64
-) -> bool {
+) -> bool8 {
     let roots: @|tickets|::Activation = @session.host.roots;
     !companion.refused && companion.entry_id != 0 && without_sites(companion) && session.call_count == 0 && session.host.receiver_type == receiver
         && roots.original.root == 0 && roots.original.record_type == 0 && roots.root_count == 0 && roots.issued == 0 && roots.committed == 0 && same_fingerprint(
@@ -119,7 +119,7 @@ public machine install(
     entry: u64,
     fingerprint: @[u8; 32],
     session: @mutable Session
-) -> bool {
+) -> bool8 {
     clear(session);
     let count: u64 = companion.count;
     let roots: u64 = companion.roots.count;
@@ -168,7 +168,7 @@ data RowCounts {
     unsafe_selections: u64;
     native_preparations: u64;
     native_commits: u64;
-    extends: bool;
+    extends: bool8;
 }
 
 machine collect(
@@ -177,7 +177,7 @@ machine collect(
     sites: @mutable [|dependencies|::Site],
     rows: @mutable RowCounts,
     index: u64
-) -> bool
+) -> bool8
     requires index <= source_calls.length
     terminates by source_calls.length - index {
     transition {
@@ -203,7 +203,7 @@ machine collect(
                 index > 0 && calls[index - 1].machine_id == row.machine_id && calls[index - 1].operation_id >= row.operation_id -> false,
                 _ -> {
                     calls[index] = site;
-                    let accepted: bool = match row.request {
+                    let accepted: bool8 = match row.request {
                         |source|::Request::PrepareService { .. } -> {
                             rows.services = rows.services +| 1;
                             true

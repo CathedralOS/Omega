@@ -22,12 +22,12 @@ public const ACTIVATION_ORIGIN_CALLER: u8 = 2u8;
 public data OperationReachRow [copy] {
     operation_id: u64;
     reach_kind: u8;
-    has_target: bool;
+    has_target: bool8;
     target_id: u64;
 }
 
 public data CleanupActionRow [copy] {
-    is_invoke_owned: bool;
+    is_invoke_owned: bool8;
     cleanup_machine: u64;
 }
 
@@ -37,7 +37,7 @@ public data BlockBehaviorSummary [copy] {
     ops_len: u64;
     term_reach_kind: u8;
     term_reach_target: u64;
-    term_is_crash: bool;
+    term_is_crash: bool8;
     term_crash_cause: u8;
     cleanups_start: u64;
     cleanups_len: u64;
@@ -316,13 +316,13 @@ public data ActivationOriginSummary [copy] {
 }
 
 public data PreparedActivationBinding [copy] {
-    is_prepare_intrinsic: bool;
+    is_prepare_intrinsic: bool8;
     arg_count: u64;
-    arg0_is_type: bool;
-    arg1_is_type: bool;
-    arg2_is_machine: bool;
+    arg0_is_type: bool8;
+    arg1_is_type: bool8;
+    arg2_is_machine: bool8;
     arg2_machine_id: u64;
-    arg3_is_const: bool;
+    arg3_is_const: bool8;
     arg3_storage_mode: u8;
 }
 
@@ -337,7 +337,7 @@ public machine activation_origin_storage(
 public machine prepared_activation_matches_binding(
     origin: ActivationOriginSummary,
     binding: PreparedActivationBinding
-) -> bool {
+) -> bool8 {
     origin.origin_kind == ACTIVATION_ORIGIN_CALLER && binding.is_prepare_intrinsic && binding.arg_count == 4u64 && binding.arg0_is_type && binding.arg1_is_type
         && binding.arg2_is_machine && binding.arg3_is_const && binding.arg3_storage_mode == origin.storage && binding.arg2_machine_id == origin.entry_machine
 }

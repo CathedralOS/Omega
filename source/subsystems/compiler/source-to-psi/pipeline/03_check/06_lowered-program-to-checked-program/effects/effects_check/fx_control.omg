@@ -29,7 +29,7 @@ public data FxOp [copy] {
     op_id: u32;
     image_slot: u32;
     root_mask: u64;
-    is_exclusive_static: bool;
+    is_exclusive_static: bool8;
 }
 
 public data FxBlock [copy] {
@@ -93,7 +93,7 @@ public machine empty_fx_state(
 
 public data FxJoinResult [copy] {
     state: FxState;
-    changed: bool;
+    changed: bool8;
 }
 
 public machine join_fx_state(
@@ -112,7 +112,7 @@ public machine join_fx_state(
                 false -> existing.arbitrary_op
             };
             let next_imgs: u64 = existing.canonical_images & incoming.canonical_images;
-            let ch: bool = (next_ctrl != existing.control) || (next_imgs != existing.canonical_images);
+            let ch: bool8 = (next_ctrl != existing.control) || (next_imgs != existing.canonical_images);
             FxJoinResult {
                 state: FxState {
                     control: next_ctrl,
@@ -127,13 +127,13 @@ public machine join_fx_state(
 
 data FxOpsResult [copy] {
     state: FxState;
-    halted: bool;
+    halted: bool8;
     error_code: u8;
     site_id: u32;
 }
 
 data FxPushResult [copy] {
-    ok: bool;
+    ok: bool8;
     len: u64;
 }
 
@@ -165,7 +165,7 @@ machine walk_fx_ops(
                     // FXRSTOR64: restores Canonical if reading an unmodified canonical image;
                     // otherwise transitions control state to Arbitrary(op.op_id).
                     let img_bit: u64 = slot_bit(op.image_slot);
-                    let is_canon_img: bool = op.is_exclusive_static && ((st.canonical_images & img_bit) != 0u64);
+                    let is_canon_img: bool8 = op.is_exclusive_static && ((st.canonical_images & img_bit) != 0u64);
                     let next_st: FxState = match is_canon_img {
                         true -> FxState {
                                 control: 1u8,
@@ -426,7 +426,7 @@ machine fx_worklist_loop(
 machine has_fxrstor_op(
     ops: @[FxOp],
     op_index: u64
-) -> bool
+) -> bool8
     requires op_index <= ops.length
     terminates by ops.length - op_index {
     transition op_index == ops.length {
@@ -487,12 +487,12 @@ public data FxPoolMeta [copy] {
     active_slots: u64;
     worklist_len: u64;
     in_worklist_inline: u64;
-    in_worklist_spill_dirty: bool;
+    in_worklist_spill_dirty: bool8;
     in_worklist_spill_words: u64;
 }
 
 data FxPoolPushResult [copy] {
-    ok: bool;
+    ok: bool8;
     meta: FxPoolMeta;
 }
 

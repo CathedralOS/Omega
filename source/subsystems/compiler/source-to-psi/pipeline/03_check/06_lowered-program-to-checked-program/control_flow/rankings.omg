@@ -37,14 +37,14 @@ public data BindingRow [copy] {
     obligation_id: u64;
     component_id: u64;
     cycle_index: u64;
-    has_comparison: bool;
+    has_comparison: bool8;
     comparison_index: u64;
 }
 
 public data BindingLookup [copy] {
-    found: bool;
+    found: bool8;
     cycle_index: u64;
-    has_comparison: bool;
+    has_comparison: bool8;
     comparison_index: u64;
 }
 
@@ -52,8 +52,8 @@ public data CalleeContractSummary [copy] {
     machine_id: u64;
     structural_param_count: u64;
     termination: u8;
-    published_may_suspend: bool;
-    published_may_block: bool;
+    published_may_suspend: bool8;
+    published_may_block: bool8;
     crash_route_count: u64;
     service_ceiling_count: u64;
     sync_entry_count: u64;
@@ -75,7 +75,7 @@ public data GoalNode [copy] {
 }
 
 public data GoalBuildResult [copy] {
-    ok: bool;
+    ok: bool8;
     root_idx: u64;
     node_count: u64;
 }
@@ -162,7 +162,7 @@ machine lookup_binding_bsearch(
 machine check_callee_purity(
     target: CalleeContractSummary
 ) -> u8 {
-    let is_pure: bool = target.structural_param_count == 0u64 && target.termination == TERM_TERMINATES && !target.published_may_suspend && !target.published_may_block
+    let is_pure: bool8 = target.structural_param_count == 0u64 && target.termination == TERM_TERMINATES && !target.published_may_suspend && !target.published_may_block
         && target.crash_route_count == 0u64 && target.service_ceiling_count == 0u64 && target.sync_entry_count == 0u64;
     match is_pure {
         true -> CALLEE_OK,
@@ -255,7 +255,7 @@ machine has_retained_rank_edge(
     edge_index: u64,
     edge_count: u64,
     edge_mask: @[u8]
-) -> bool
+) -> bool8
     requires edge_index <= edge_count
     requires edge_count <= edge_mask.length
     terminates by edge_count - edge_index {
@@ -300,7 +300,7 @@ public machine is_acyclic_rank_subgraph(
             zero_u64(in_degree, 0u64, rank_count);
             zero_u64(out_offsets, 0u64, rank_count + 1u64);
 
-            let count_ok: bool = count_filtered_edges(0u64, rank_count, rank_blocks, edge_count, edges, edge_mask, in_degree, out_offsets);
+            let count_ok: bool8 = count_filtered_edges(0u64, rank_count, rank_blocks, edge_count, edges, edge_mask, in_degree, out_offsets);
             match !count_ok {
                 true -> 2u8,
                 false -> {
@@ -349,7 +349,7 @@ machine count_filtered_edges(
     edge_mask: @[u8],
     in_degree: @mutable [u64],
     out_offsets: @mutable [u64]
-) -> bool
+) -> bool8
     requires idx <= edge_count
     requires rank_count <= 1048576u64
     requires rank_count <= rank_blocks.length
@@ -580,7 +580,7 @@ machine all_edge_comparisons_valid(
     idx: u64,
     edge_count: u64,
     edges: @[RankEdgeRow]
-) -> bool
+) -> bool8
     requires idx <= edge_count
     requires edge_count <= edges.length
     terminates by edge_count - idx {
@@ -703,7 +703,7 @@ machine mark_weak_candidates(
         true -> weak_count,
         false -> {
             let row: RankEdgeRow = edges[idx];
-            let is_weak: bool = row.comparison == RANK_STRICT && edge_verdicts[idx] == EDGE_VERDICT_UNPROVED_MISSING && can_preserve[idx] != 0u8;
+            let is_weak: bool8 = row.comparison == RANK_STRICT && edge_verdicts[idx] == EDGE_VERDICT_UNPROVED_MISSING && can_preserve[idx] != 0u8;
             let next_count: u64 = match is_weak {
                 true -> {
                     weak_mask[idx] = 1u8;

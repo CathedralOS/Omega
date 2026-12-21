@@ -24,15 +24,15 @@ public const VERIFY_UNSUPPORTED_ENTRY: u64 = 4u64;
 
 public data ParentResolvePlan [copy] {
     err: u64;
-    borrowed_root_directly: bool;
+    borrowed_root_directly: bool8;
     dir_syscalls: u64;
 }
 
 public data SnapshotTreeEntry [copy] {
     kind: u64;
-    identity_matches: bool;
+    identity_matches: bool8;
     unix_mode: u64;
-    windows_readonly: bool;
+    windows_readonly: bool8;
 }
 
 public data TreeVerifyResult [copy] {
@@ -42,7 +42,7 @@ public data TreeVerifyResult [copy] {
 }
 
 public machine snapshot_file_target_mode(
-    executable: bool
+    executable: bool8
 ) -> u64 {
     transition (executable) {
         true -> CANONICAL_FILE_EXEC_MODE,
@@ -51,9 +51,9 @@ public machine snapshot_file_target_mode(
 }
 
 public machine verify_snapshot_directory_mode(
-    is_unix: bool,
+    is_unix: bool8,
     unix_mode: u64
-) -> bool {
+) -> bool8 {
     transition (is_unix) {
         false -> true,
         true -> {
@@ -63,10 +63,10 @@ public machine verify_snapshot_directory_mode(
 }
 
 public machine verify_snapshot_file_mode(
-    is_unix: bool,
+    is_unix: bool8,
     unix_mode: u64,
-    windows_readonly: bool
-) -> bool {
+    windows_readonly: bool8
+) -> bool8 {
     transition (is_unix) {
         false -> windows_readonly,
         true -> {
@@ -150,7 +150,7 @@ public machine resolve_snapshot_parent_plan(
 }
 
 machine verify_tree_entries_slice_loop(
-    is_unix: bool,
+    is_unix: bool8,
     entries: @[SnapshotTreeEntry],
     idx: u64
 ) -> TreeVerifyResult
@@ -224,7 +224,7 @@ machine verify_tree_entries_slice_loop(
 }
 
 public machine verify_open_snapshot_tree_modes_plan_slice(
-    is_unix: bool,
+    is_unix: bool8,
     root_mode: u64,
     entries: @[SnapshotTreeEntry]
 ) -> TreeVerifyResult {
@@ -239,7 +239,7 @@ public machine verify_open_snapshot_tree_modes_plan_slice(
 }
 
 public machine verify_open_snapshot_tree_modes_plan(
-    is_unix: bool,
+    is_unix: bool8,
     root_mode: u64,
     entries: @[SnapshotTreeEntry; 4],
     count: u64

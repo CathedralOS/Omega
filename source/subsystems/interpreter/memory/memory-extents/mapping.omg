@@ -45,8 +45,8 @@ public data MappingState [copy] {
     saved_dest_rights: u64;
     saved_dest_provenance: u64;
     saved_dest_era: u64;
-    activated: bool;
-    peer_write_revoked: bool;
+    activated: bool8;
+    peer_write_revoked: bool8;
 }
 
 public data MappingTransitionReceipt [copy] {
@@ -55,7 +55,7 @@ public data MappingTransitionReceipt [copy] {
     source_base: u64;
     mapped_base: u64;
     length: u64;
-    established: bool;
+    established: bool8;
     established_facts: u64;
 }
 
@@ -167,7 +167,7 @@ public machine verify_transition_receipt(
     obligations: u64,
     receipt: MappingTransitionReceipt
 ) -> u8 {
-    let matches: bool = receipt.mapping_id == state.identity && receipt.grant_id == state.grant.identity && receipt.source_base == state.source_base
+    let matches: bool8 = receipt.mapping_id == state.identity && receipt.grant_id == state.grant.identity && receipt.source_base == state.source_base
         && receipt.mapped_base == state.mapped.base && receipt.length == state.mapped.length;
     transition (!matches) {
         true -> MAP_ERR_RECEIPT_MISMATCH,

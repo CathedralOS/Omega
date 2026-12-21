@@ -11,7 +11,7 @@ public machine empty_world(
 public machine is_admitted_index(
     world: @|domain_declarations|::DomainWorld,
     idx: u64
-) -> bool {
+) -> bool8 {
     |domain_declarations|::is_admitted_index(world, idx)
 }
 
@@ -25,7 +25,7 @@ public machine subject_domain_with_slices(
     constituents: @[|domain_declarations|::AliasConstituent],
     schemas: @[|domain_declarations|::DomainSchemaRow],
     forms: @mutable [|domain_declarations|::DomainFormEntry],
-    admitted: @mutable [bool],
+    admitted: @mutable [bool8],
     stack: @mutable [|domain_declarations|::DomainWorkItem],
     counters: @mutable |domain_declarations|::DomainWorldCounters,
     root_symbol: u64

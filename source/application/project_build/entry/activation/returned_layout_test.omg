@@ -31,7 +31,7 @@ public trait ReturnedLayoutTests {
 }
 
 machine check(
-    condition: bool
+    condition: bool8
 )
     crashes? Trap {
     match condition {
@@ -184,7 +184,7 @@ machine decode(
     fixture: @Fixture,
     vm: @|storage|::InterpreterState,
     output: @mutable |layout|::LayoutPlan
-) -> bool {
+) -> bool8 {
     |result|::read(@fixture.bytes[..], @fixture.names[..], @fixture.records[..3], @fixture.contract, vm, output)
 }
 
@@ -457,7 +457,7 @@ public machine test_schema_fields_use_published_cases_and_complete_tails(
         root: u64,
         array: |storage|::PathKey,
         input: @[|layout|::SchemaField]
-    ) -> bool {
+    ) -> bool8 {
         |inputs|::write(@fixture.bytes[..], @fixture.names[..], @fixture.records[..4], vm, root, array, 20, input)
     }
 }
@@ -551,7 +551,7 @@ machine unused_field(
 }
 
 machine schema_case(
-    active: bool
+    active: bool8
 ) -> |layout|::SchemaCase {
     mutable retired: [u64; 32];
     let identity: |option|::Optional<u64> = match active {

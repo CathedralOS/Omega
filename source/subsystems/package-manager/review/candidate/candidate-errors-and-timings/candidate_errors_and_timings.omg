@@ -49,18 +49,18 @@ public data CandidatePassPlan [copy] {
 }
 
 public data TimingNestingState [copy] {
-    requested: bool;
+    requested: bool8;
     active_depth: u64;
 }
 
 public data RequestedGuard [copy] {
-    active: bool;
-    previous_requested: bool;
+    active: bool8;
+    previous_requested: bool8;
 }
 
 public data TimingExitDecision [copy] {
     remaining_depth: u64;
-    emit_run_micros: bool;
+    emit_run_micros: bool8;
 }
 
 public data SourceResolveErrorCategory [copy] {
@@ -80,7 +80,7 @@ public data GitSubmoduleEdgeKind [copy] {
 
 public machine classify_compilation_failure_cause(
     failure: CompileFailureKind,
-    consent_projection_ok: bool
+    consent_projection_ok: bool8
 ) -> CompileReviewCauseKind {
     match failure {
         CompileFailureKind::Diagnostics -> CompileReviewCauseKind::Compilation,
@@ -95,7 +95,7 @@ public machine classify_compilation_failure_cause(
 
 public machine cause_extracts_initial_accounting(
     cause: CompileReviewCauseKind
-) -> bool {
+) -> bool8 {
     match cause {
         CompileReviewCauseKind::Compilation -> true,
         _ -> false
@@ -104,7 +104,7 @@ public machine cause_extracts_initial_accounting(
 
 public machine has_non_empty_accounting(
     receipt_count: u64
-) -> bool {
+) -> bool8 {
     receipt_count > 0u64
 }
 
@@ -130,26 +130,26 @@ public machine select_candidate_pass_plan(
 }
 
 public machine retain_source_reviews_for_pass(
-    is_discovery_pass: bool
-) -> bool {
+    is_discovery_pass: bool8
+) -> bool8 {
     is_discovery_pass
 }
 
 public machine timings_enabled(
-    requested_flag: bool,
-    env_var_present: bool
-) -> bool {
+    requested_flag: bool8,
+    env_var_present: bool8
+) -> bool8 {
     requested_flag || env_var_present
 }
 
 public machine timing_begin_requested(
     state: @mutable TimingNestingState,
-    requested: bool
+    requested: bool8
 ) -> RequestedGuard {
     match requested {
         false -> RequestedGuard { active: false, previous_requested: state.requested },
         true -> {
-            let previous: bool = state.requested;
+            let previous: bool8 = state.requested;
             state.requested = true;
             RequestedGuard { active: true, previous_requested: previous }
         }
@@ -196,7 +196,7 @@ public machine timing_exit_stage(
 }
 
 public machine classify_submodule_edge(
-    has_pinned_commit: bool
+    has_pinned_commit: bool8
 ) -> GitSubmoduleEdgeKind {
     match has_pinned_commit {
         true -> GitSubmoduleEdgeKind::PinnedCommit,
@@ -206,7 +206,7 @@ public machine classify_submodule_edge(
 
 public machine is_resource_limit_category(
     category: SourceResolveErrorCategory
-) -> bool {
+) -> bool8 {
     match category {
         SourceResolveErrorCategory::LimitCeiling -> true,
         _ -> false
@@ -215,7 +215,7 @@ public machine is_resource_limit_category(
 
 public machine is_git_category(
     category: SourceResolveErrorCategory
-) -> bool {
+) -> bool8 {
     match category {
         SourceResolveErrorCategory::GitExecution -> true,
         SourceResolveErrorCategory::GitObjectOrTree -> true,

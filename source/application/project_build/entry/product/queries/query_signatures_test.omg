@@ -27,7 +27,7 @@ public trait QuerySignatureTests {
 }
 
 machine check(
-    ok: bool
+    ok: bool8
 )
     ensures ok
     crashes? Trap {
@@ -43,7 +43,7 @@ machine equal(
     buffer: @[u8],
     part: |records|::ByteSpan,
     expected: @[u8]
-) -> bool {
+) -> bool8 {
     part.start <= buffer.length && part.len <= buffer.length - part.start && |bytes|::bytes_equal(@buffer[part.start..part.start + part.len], expected)
 }
 
@@ -94,8 +94,8 @@ public machine test_formal_description_does_not_require_call_admission(
 
 machine check_formal(
     product: @mutable |symbols|::ResolvedSyntaxSideTable,
-    borrowed: bool,
-    stack_clause: bool
+    borrowed: bool8,
+    stack_clause: bool8
 )
     crashes? Trap {
     let pool: @[u8] = match {
@@ -589,7 +589,7 @@ public machine test_closed_alias_parameter_retains_its_installed_provider(
 
 machine check_domains(
     product: @mutable |symbols|::ResolvedSyntaxSideTable,
-    wrapped: bool
+    wrapped: bool8
 )
     crashes? Trap {
     let source: @[u8] = match wrapped {
@@ -837,8 +837,8 @@ machine check_provider(
     product.provider_aliases[(template - 1) as u64] = |symbols|::ProviderAlias { owner: owner, provider: provider, requirement: required };
     let implementation: u32 = |typing|::intern_type(@mutable typed.pool, |typing|::TY_KIND_CONST_IMPLEMENTATION, provider, required, value);
     let start: u32 = typed.pool.args_count;
-    check(|typing|::append_type_arg(@mutable typed.pool, value));
-    check(|typing|::append_type_arg(@mutable typed.pool, implementation));
+    check(|typing|::append_type_arg(@mutable typed.pool, value) == true);
+    check(|typing|::append_type_arg(@mutable typed.pool, implementation) == true);
     let instance: u32 = |typing|::intern_type(@mutable typed.pool, |typing|::TY_KIND_GENERIC_INSTANCE, owner, start, 2);
     product.type_syms[0] = alias;
     typed.type_ref_types[0] = instance;

@@ -99,8 +99,8 @@ public data FieldInfoDescription [copy] {
     name: ByteSpan;
     qualified_type: ByteSpan;
     declaration_position: u64;
-    has_stable_number: bool;
-    is_erased: bool;
+    has_stable_number: bool8;
+    is_erased: bool8;
     stable_number: u64;
     source_revision: ByteSpan;
 }
@@ -111,7 +111,7 @@ public data CaseInfoDescription [copy] {
     owner_application: ByteSpan;
     name: ByteSpan;
     declaration_position: u64;
-    has_stable_number: bool;
+    has_stable_number: bool8;
     stable_number: u64;
 }
 
@@ -123,7 +123,7 @@ public data FunctionFieldBinding [copy] {
 machine span_in_bounds(
     s: ByteSpan,
     pool_len: u64
-) -> bool {
+) -> bool8 {
     s.start <= pool_len && s.len <= pool_len - s.start
 }
 
@@ -133,12 +133,12 @@ machine binding_domain(
 }
 
 public data BindingDigestResult [copy] {
-    ok: bool;
+    ok: bool8;
     digest: [u8; 32];
 }
 
 machine bool_to_byte(
-    v: bool
+    v: bool8
 ) -> u8 {
     match v {
         true -> 1u8,
@@ -149,7 +149,7 @@ machine bool_to_byte(
 machine table_spans_valid(
     t: @ParameterDescription,
     pool_len: u64
-) -> bool {
+) -> bool8 {
     match span_in_bounds(t.requirement_identity, pool_len) {
         false -> false,
         true ->
@@ -171,7 +171,7 @@ machine table_spans_valid(
 machine field_spans_valid(
     f: @FieldInfoDescription,
     pool_len: u64
-) -> bool {
+) -> bool8 {
     match span_in_bounds(f.member_identity, pool_len) {
         false -> false,
         true ->
@@ -288,25 +288,25 @@ public const INT_BIN_KIND_COUNT: u8 = 31u8;
 
 public machine integer_binary_kind_is_valid(
     kind: u8
-) -> bool {
+) -> bool8 {
     kind < INT_BIN_KIND_COUNT
 }
 
 public machine integer_binary_kind_is_exact(
     kind: u8
-) -> bool {
+) -> bool8 {
     kind <= INT_BIN_EXACT_REMAINDER || kind == INT_BIN_EXACT_SHIFT_LEFT || kind == INT_BIN_EXACT_SHIFT_RIGHT
 }
 
 public machine integer_binary_kind_is_trapping(
     kind: u8
-) -> bool {
+) -> bool8 {
     kind >= INT_BIN_TRAPPING_SHIFT_LEFT && kind <= INT_BIN_TRAPPING_REMAINDER
 }
 
 public machine integer_binary_kind_is_bitwise(
     kind: u8
-) -> bool {
+) -> bool8 {
     kind >= INT_BIN_BITWISE_AND && kind <= INT_BIN_BITWISE_XOR
 }
 
@@ -320,6 +320,6 @@ public const SEMANTIC_DEP_KIND_COUNT: u8 = 5u8;
 
 public machine semantic_dependency_kind_is_valid(
     kind: u8
-) -> bool {
+) -> bool8 {
     kind < SEMANTIC_DEP_KIND_COUNT
 }

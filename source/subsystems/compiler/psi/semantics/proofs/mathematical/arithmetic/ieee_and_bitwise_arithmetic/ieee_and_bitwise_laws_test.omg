@@ -9,7 +9,7 @@ public trait IeeeAndBitwiseLawsTests {
 }
 
 machine require_true(
-    condition: bool
+    condition: bool8
 )
     crashes? Trap
     ensures condition {

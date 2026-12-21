@@ -3,7 +3,7 @@
 // Mirrors: `source-rust/subsystems/compiler/source-to-psi/representations/syntax-trees/expressions/values/display.rs`
 
 public data WriteResult [copy] {
-    ok: bool;
+    ok: bool8;
     written: u64;
 }
 
@@ -120,9 +120,9 @@ public machine match_list_framing_mode(
 
 // Range shape code: bit 0 = inclusive, bit 1 = has_end, bit 2 = has_start.
 public machine classify_range_shape(
-    has_start: bool,
-    has_end: bool,
-    end_inclusive: bool
+    has_start: bool8,
+    has_end: bool8,
+    end_inclusive: bool8
 ) -> u8 {
     let s: u8 = match has_start {
         true -> 4u8,

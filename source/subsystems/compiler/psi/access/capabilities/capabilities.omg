@@ -23,7 +23,7 @@ public data StructuralAccess [copy] {
 public machine access_eq(
     a: StructuralAccess,
     b: StructuralAccess
-) -> bool {
+) -> bool8 {
     transition a {
         StructuralAccess::Owned -> {
             transition b {
@@ -55,7 +55,7 @@ public machine access_eq(
 public machine multiplicity_eq(
     a: StructuralMultiplicity,
     b: StructuralMultiplicity
-) -> bool {
+) -> bool8 {
     transition a {
         StructuralMultiplicity::Unrestricted -> {
             transition b {
@@ -80,7 +80,7 @@ public machine multiplicity_eq(
 
 public machine is_reading_borrow(
     access: StructuralAccess
-) -> bool {
+) -> bool8 {
     transition access {
         StructuralAccess::SharedBorrow -> true,
         StructuralAccess::MutableBorrow -> true,
@@ -90,7 +90,7 @@ public machine is_reading_borrow(
 
 public machine is_exclusive_borrow(
     access: StructuralAccess
-) -> bool {
+) -> bool8 {
     transition access {
         StructuralAccess::MutableBorrow -> true,
         StructuralAccess::WriteOnlyBorrow -> true,
@@ -100,13 +100,13 @@ public machine is_exclusive_borrow(
 
 public machine is_borrowed_access(
     access: StructuralAccess
-) -> bool {
+) -> bool8 {
     is_reading_borrow(access)
 }
 
 public machine is_mutating_access(
     access: StructuralAccess
-) -> bool {
+) -> bool8 {
     transition access {
         StructuralAccess::MutableBorrow -> true,
         StructuralAccess::Owned -> true,
@@ -116,7 +116,7 @@ public machine is_mutating_access(
 
 public machine is_nonlinear_multiplicity(
     multiplicity: StructuralMultiplicity
-) -> bool {
+) -> bool8 {
     transition multiplicity {
         StructuralMultiplicity::Affine -> true,
         StructuralMultiplicity::Unrestricted -> true,
@@ -128,7 +128,7 @@ public machine is_nonlinear_multiplicity(
 public machine structural_access_covers(
     available: StructuralAccess,
     requested: StructuralAccess
-) -> bool {
+) -> bool8 {
     transition available {
         StructuralAccess::Owned -> true,
         StructuralAccess::SharedBorrow -> {
@@ -156,7 +156,7 @@ public machine structural_access_covers(
 public machine access_admits(
     requested: StructuralAccess,
     granted: StructuralAccess
-) -> bool {
+) -> bool8 {
     transition requested {
         StructuralAccess::Owned -> false,
         _ -> structural_access_covers(granted, requested)
@@ -167,7 +167,7 @@ public machine access_admits(
 public machine access_admits_referent(
     requested: StructuralAccess,
     referent: StructuralAccess
-) -> bool {
+) -> bool8 {
     transition referent {
         StructuralAccess::Owned -> false,
         _ -> access_admits(requested, referent)
@@ -197,7 +197,7 @@ machine decode_access(
 public machine access_tag_admits(
     requested: u8,
     granted: u8
-) -> bool {
+) -> bool8 {
     transition {
         requested < ACCESS_OWNED || requested > ACCESS_WRITE_ONLY_BORROW -> false,
         granted < ACCESS_OWNED || granted > ACCESS_WRITE_ONLY_BORROW -> false,
@@ -208,7 +208,7 @@ public machine access_tag_admits(
 public machine access_tag_admits_referent(
     requested: u8,
     referent: u8
-) -> bool {
+) -> bool8 {
     transition {
         requested < ACCESS_OWNED || requested > ACCESS_WRITE_ONLY_BORROW -> false,
         referent < ACCESS_OWNED || referent > ACCESS_WRITE_ONLY_BORROW -> false,

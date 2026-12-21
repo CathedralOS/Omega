@@ -7,7 +7,7 @@ use schedule.omg as sch;
 
 public machine work_attr_map_is_empty(
     m: @|attr|::WorkAttributionMap
-) -> bool {
+) -> bool8 {
     |attr|::attr_map_is_empty(m)
 }
 
@@ -50,7 +50,7 @@ public machine work_attr_map_eq_slices(
     b_edges: @[|sch|::WorkAttribution],
     b_sparse_ops: @[|attr|::SparseAttributionEntry],
     b_sparse_edges: @[|attr|::SparseAttributionEntry]
-) -> bool {
+) -> bool8 {
     |attr|::attr_map_eq_slices(a_hdr, a_ops, a_edges, a_sparse_ops, a_sparse_edges, b_hdr, b_ops, b_edges, b_sparse_ops, b_sparse_edges)
 }
 
@@ -86,6 +86,6 @@ public machine work_payment_with_limit(
 
 public machine work_terminator_is_single_edge(
     term_kind: u8
-) -> bool {
+) -> bool8 {
     |sch|::terminator_is_single_edge(term_kind)
 }

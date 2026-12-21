@@ -94,9 +94,9 @@ public data ReviewSliceEncoder [copy] {
     output_len: u64;
     encoded_bytes: u64;
     maximum_bytes: u64;
-    exceeded: bool;
-    write_binary: bool;
-    has_element_limit: bool;
+    exceeded: bool8;
+    write_binary: bool8;
+    has_element_limit: bool8;
     remaining_elements: u64;
     policy_depth: u64;
     maximum_policy_depth: u64;
@@ -108,9 +108,9 @@ public data ReviewEncoder [copy] {
     output_len: u64;
     encoded_bytes: u64;
     maximum_bytes: u64;
-    exceeded: bool;
-    write_binary: bool;
-    has_element_limit: bool;
+    exceeded: bool8;
+    write_binary: bool8;
+    has_element_limit: bool8;
     remaining_elements: u64;
     policy_depth: u64;
     maximum_policy_depth: u64;
@@ -317,7 +317,7 @@ public machine slice_encoder_u64(
 public machine slice_encoder_boolean(
     enc: @mutable ReviewSliceEncoder,
     out: @mutable [u8],
-    v: bool
+    v: bool8
 )
     requires enc.output_len <= out.length
     ensures enc.output_len <= out.length {
@@ -340,8 +340,8 @@ public machine encode_representation_target_slice(
 )
     requires enc.output_len <= out.length
     ensures enc.output_len <= out.length {
-    let align_ok: bool = pointer_alignment > 0u16 && (pointer_alignment & (pointer_alignment - 1u16)) == 0u16;
-    let valid: bool = profile_tag <= PROF_ALPHA_BOOTSTRAP && arch_tag <= REPR_ARCH_ALPHA && object_format_tag <= OBJ_ALPHA_TAPE && pointer_size > 0u16
+    let align_ok: bool8 = pointer_alignment > 0u16 && (pointer_alignment & (pointer_alignment - 1u16)) == 0u16;
+    let valid: bool8 = profile_tag <= PROF_ALPHA_BOOTSTRAP && arch_tag <= REPR_ARCH_ALPHA && object_format_tag <= OBJ_ALPHA_TAPE && pointer_size > 0u16
         && align_ok;
     match valid {
         false -> {
@@ -366,7 +366,7 @@ public machine encode_machine_register_slice(
 )
     requires enc.output_len <= out.length
     ensures enc.output_len <= out.length {
-    let valid: bool = match {
+    let valid: bool8 = match {
         reg_tag <= REG_X86_R15 -> indexed_slot == 0u8,
         reg_tag == REG_X86_XMM -> indexed_slot < 16u8,
         reg_tag == REG_AARCH64_X || reg_tag == REG_AARCH64_V -> indexed_slot < 32u8,
@@ -411,7 +411,7 @@ public machine encode_data_properties_slice(
 public machine encode_optional_u64_slice(
     enc: @mutable ReviewSliceEncoder,
     out: @mutable [u8],
-    has_value: bool,
+    has_value: bool8,
     value: u64
 )
     requires enc.output_len <= out.length
@@ -650,7 +650,7 @@ public machine encoder_u64(
 
 public machine encoder_boolean(
     enc: @mutable ReviewEncoder,
-    v: bool
+    v: bool8
 )
     requires enc.output_len <= MAX_OUT
     ensures enc.output_len <= MAX_OUT {
@@ -703,7 +703,7 @@ public machine encode_data_properties(
 // 1:1 port of `declarations/data.rs`: encode optional u64 (`none = 0`, `some = 1 + u64`).
 public machine encode_optional_u64(
     enc: @mutable ReviewEncoder,
-    has_value: bool,
+    has_value: bool8,
     value: u64
 )
     requires enc.output_len <= MAX_OUT

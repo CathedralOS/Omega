@@ -73,9 +73,9 @@ public data RankValue [copy] {
 }
 
 public data RankOpNode [copy] {
-    valid: bool;
+    valid: bool8;
     scalar_type: u64;
-    is_op_origin: bool;
+    is_op_origin: bool8;
     op_kind: u64;
     const_val: u64;
     left_val: u64;
@@ -83,13 +83,13 @@ public data RankOpNode [copy] {
 }
 
 public data SameRankResult [copy] {
-    equal: bool;
+    equal: bool8;
     remaining_budget: u64;
 }
 
 machine is_binary_rank_op(
     kind: u64
-) -> bool {
+) -> bool8 {
     (kind >= op_exact_add()) && (kind <= op_wrapping_mul())
 }
 
@@ -258,7 +258,7 @@ machine check_rank_carriers_loop(
     after: @[RankValue],
     count: u64,
     pos: u64
-) -> bool
+) -> bool8
     requires pos <= before.length
     terminates by before.length - pos {
     match (pos < count) && (pos < before.length) && (pos < after.length) {
@@ -310,14 +310,14 @@ public machine call_rank_err_impure(
 
 public data CalleePurityInfo [copy] {
     callee_id: u64;
-    termination_promised: bool;
+    termination_promised: bool8;
     borrowed_count: u64;
     erased_count: u64;
-    all_scalar_params: bool;
-    integer_result: bool;
-    operational_0: bool;
-    operational_1: bool;
-    completes_normally: bool;
+    all_scalar_params: bool8;
+    integer_result: bool8;
+    operational_0: bool8;
+    operational_1: bool8;
+    completes_normally: bool8;
     crash_route_count: u64;
     service_reach_count: u64;
     sync_entry_count: u64;
@@ -328,7 +328,7 @@ machine in_head_members(
     head_count: u64,
     target: u64,
     pos: u64
-) -> bool
+) -> bool8
     requires pos <= heads.length
     terminates by heads.length - pos {
     match (pos < head_count) && (pos < heads.length) {
@@ -350,7 +350,7 @@ public machine check_ranking_call_purity(
     match (info.callee_id == self_id) || in_head_members(head_members, head_count, info.callee_id, 0u64) {
         true -> call_rank_err_same_cycle(),
         false -> {
-            let pure: bool = info.termination_promised && (info.borrowed_count == 0u64) && (info.erased_count == 0u64) && info.all_scalar_params
+            let pure: bool8 = info.termination_promised && (info.borrowed_count == 0u64) && (info.erased_count == 0u64) && info.all_scalar_params
                 && info.integer_result && !info.operational_0 && !info.operational_1 && info.completes_normally && (info.crash_route_count == 0u64)
                 && (info.service_reach_count == 0u64) && (info.sync_entry_count == 0u64);
             match pure {
@@ -363,7 +363,7 @@ public machine check_ranking_call_purity(
 
 // Control-cycle publication structures.
 public data BlockRankEntry [copy] {
-    has_rank: bool;
+    has_rank: bool8;
     rank: RankValue;
 }
 
@@ -385,10 +385,10 @@ public data CycleEdge [copy] {
 }
 
 public data PublishRankingSummary [copy] {
-    ok: bool;
-    early_exit_no_ranks: bool;
-    early_exit_no_cycles: bool;
-    prepared_tables: bool;
+    ok: bool8;
+    early_exit_no_ranks: bool8;
+    early_exit_no_cycles: bool8;
+    prepared_tables: bool8;
     cycle_count: u64;
     strict_edges: u64;
     preserving_edges: u64;
@@ -398,7 +398,7 @@ public data PublishRankingSummary [copy] {
 }
 
 public data LookupResult [copy] {
-    found: bool;
+    found: bool8;
     value: u64;
     rank: RankValue;
 }
@@ -407,7 +407,7 @@ machine any_block_has_rank(
     block_ranks: @[BlockRankEntry],
     block_count: u64,
     pos: u64
-) -> bool
+) -> bool8
     requires pos <= block_ranks.length
     terminates by block_ranks.length - pos {
     match (pos < block_count) && (pos < block_ranks.length) {
@@ -510,7 +510,7 @@ machine publish_edges_loop(
             },
         true -> {
             let e: CycleEdge = edges[pos];
-            let valid_blocks: bool = (e.source_block < block_count) && (e.source_block < block_ranks.length) && (e.target_block < block_count)
+            let valid_blocks: bool8 = (e.source_block < block_count) && (e.source_block < block_ranks.length) && (e.target_block < block_count)
                 && (e.target_block < block_ranks.length) && block_ranks[e.source_block].has_rank && block_ranks[e.target_block].has_rank;
             match valid_blocks {
                 false ->
@@ -545,7 +545,7 @@ machine publish_edges_loop(
                             },
                         false -> find_transfer(assembly_transfers, assembly_transfer_count, e.source_block, e.target_block, 0u64)
                     };
-                    let has_transfer: bool = transferred.found || assembly.found;
+                    let has_transfer: bool8 = transferred.found || assembly.found;
                     // Gate `same_rank_computation` on transfer/assembly edges:
                     // non-transfer edges are always `Preserving`.
                     match has_transfer {
@@ -575,7 +575,7 @@ machine publish_edges_loop(
                                 true -> assembly.rank,
                                 false -> transferred.rank
                             };
-                            let same: bool = match succ_rank.integer_type == source_rank.integer_type {
+                            let same: bool8 = match succ_rank.integer_type == source_rank.integer_type {
                                 false -> false,
                                 true -> same_rank_computation_into(nodes, succ_rank.value_id, source_rank.value_id, value_budget, stack_left, stack_right).equal
                             };

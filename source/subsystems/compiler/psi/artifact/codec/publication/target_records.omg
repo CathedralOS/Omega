@@ -42,7 +42,7 @@ public data Prepared {
 machine prepare(
     input: @|canon|::CanonicalPublishInput,
     scratch: @mutable |canon|::CanonicalPublishScratch
-) -> bool {
+) -> bool8 {
     let rows: @Layouts = @input.layouts;
     transition {
         rows.count > rows.records.length || rows.count > scratch.layouts.applications.length -> false,
@@ -56,7 +56,7 @@ machine prepare(
         input: @|canon|::CanonicalPublishInput,
         scratch: @mutable |canon|::CanonicalPublishScratch,
         index: u64
-    ) -> bool
+    ) -> bool8
         requires index <= input.layouts.count
         terminates by input.layouts.count - index {
         transition {
@@ -124,7 +124,7 @@ machine matching_fields(
     schema: u64,
     count: u64,
     index: u64
-) -> bool
+) -> bool8
     requires index <= count
     terminates by count - index {
     transition {
@@ -134,7 +134,7 @@ machine matching_fields(
         _ -> {
             let left: |canon|::PublishedStructuralField = input.structural_fields[record + index];
             let right: |canon|::PublishedStructuralField = input.structural_fields[schema + index];
-            let same: bool = match left.field_type {
+            let same: bool8 = match left.field_type {
                 |fields|::FieldType::Scalar { value } ->
                     match right.field_type {
                         |fields|::FieldType::Scalar { value as other } -> |canon|::same_scalar_wire(value, other),
@@ -163,7 +163,7 @@ machine write_applications(
     mutable writer: |wire|::WireWriter = |wire|::writer_new();
     writer.offset = offset;
     let count: u8 = |wire|::write_len(@mutable writer, @mutable scratch.semantic_bytes[..], input.layouts.count);
-    let ok: bool = count == |codec|::CODEC_OK && write_rows(
+    let ok: bool8 = count == |codec|::CODEC_OK && write_rows(
         @mutable writer,
         @mutable scratch.semantic_bytes[..],
         @scratch.layouts,
@@ -186,7 +186,7 @@ machine write_rows(
     names: @[u8],
     used: u64,
     index: u64
-) -> bool
+) -> bool8
     requires index <= rows.count
     terminates by rows.count - index {
     transition {

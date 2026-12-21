@@ -16,7 +16,7 @@ public data FoldedDep [copy] {
     requirement_id: u64;
     plan_lo: u64;
     plan_hi: u64;
-    has_candidate: bool;
+    has_candidate: bool8;
     boundary_id: u64;
     machine_id: u64;
     decl_id: u64;
@@ -34,7 +34,7 @@ public data ProviderCandidate [copy] {
 machine dep_strictly_less(
     a: FoldedDep,
     b: FoldedDep
-) -> bool {
+) -> bool8 {
     match {
         a.target_id != b.target_id -> a.target_id < b.target_id,
         a.requirement_id != b.requirement_id -> a.requirement_id < b.requirement_id,
@@ -52,7 +52,7 @@ machine candidates_sorted_by_boundary(
     cands: @[ProviderCandidate],
     idx: u64,
     cand_count: u64
-) -> bool
+) -> bool8
     requires idx >= 1u64 && idx <= cand_count && cand_count <= cands.length
     terminates by cand_count - idx {
     transition idx < cand_count {
@@ -138,7 +138,7 @@ machine count_matching_candidates_sorted_loop(
             match c.boundary_id != dep.boundary_id {
                 true -> acc,
                 false -> {
-                    let m: bool = c.machine_id == dep.machine_id && c.decl_id == dep.decl_id && c.requirement_id == dep.requirement_id;
+                    let m: bool8 = c.machine_id == dep.machine_id && c.decl_id == dep.decl_id && c.requirement_id == dep.requirement_id;
                     match m {
                         true -> count_matching_candidates_sorted_loop(dep, cands, idx + 1u64, cand_count, acc + 1u64),
                         false -> count_matching_candidates_sorted_loop(dep, cands, idx + 1u64, cand_count, acc)
@@ -163,7 +163,7 @@ machine count_matching_candidates_loop(
         true -> acc,
         false -> {
             let c: ProviderCandidate = cands[idx];
-            let m: bool = c.boundary_id == dep.boundary_id && c.machine_id == dep.machine_id && c.decl_id == dep.decl_id && c.requirement_id == dep.requirement_id;
+            let m: bool8 = c.boundary_id == dep.boundary_id && c.machine_id == dep.machine_id && c.decl_id == dep.decl_id && c.requirement_id == dep.requirement_id;
             transition m {
                 true -> count_matching_candidates_loop(dep, cands, idx + 1u64, cand_count, acc + 1u64),
                 false -> count_matching_candidates_loop(dep, cands, idx + 1u64, cand_count, acc)
@@ -175,7 +175,7 @@ machine count_matching_candidates_loop(
 machine is_req_non_empty(
     req_non_empty: @[u8],
     req_id: u64
-) -> bool {
+) -> bool8 {
     transition req_id < req_non_empty.length {
         true -> {
             req_non_empty[req_id] != 0u8
@@ -191,7 +191,7 @@ machine validate_deps_loop(
     req_non_empty: @[u8],
     cands: @[ProviderCandidate],
     cand_count: u64,
-    cands_sorted: bool
+    cands_sorted: bool8
 ) -> u8
     requires dep_count <= deps.length
     requires cand_count <= cands.length
@@ -201,11 +201,11 @@ machine validate_deps_loop(
         true -> FC_OK,
         false -> {
             let dep: FoldedDep = deps[idx];
-            let order_bad: bool = idx > 0u64 && !dep_strictly_less(deps[idx - 1u64], dep);
+            let order_bad: bool8 = idx > 0u64 && !dep_strictly_less(deps[idx - 1u64], dep);
             transition order_bad {
                 true -> FC_ERR_ORDER_OR_DUP,
                 false -> {
-                    let incomplete: bool = dep.target_id == 0u64 || (dep.plan_lo == 0u64 && dep.plan_hi == 0u64) || !is_req_non_empty(
+                    let incomplete: bool8 = dep.target_id == 0u64 || (dep.plan_lo == 0u64 && dep.plan_hi == 0u64) || !is_req_non_empty(
                         req_non_empty,
                         dep.requirement_id
                     );
@@ -237,7 +237,7 @@ machine validate_deps_loop(
 }
 
 public machine validate_folded_constant_closure(
-    has_target: bool,
+    has_target: bool8,
     target_id: u64,
     deps: @[FoldedDep],
     dep_count: u64,
@@ -258,7 +258,7 @@ public machine validate_folded_constant_closure(
             transition !has_target || target_id == 0u64 {
                 true -> FC_ERR_DEPS_NO_TARGET,
                 false -> {
-                    let cands_sorted: bool = cand_count <= 1u64 || candidates_sorted_by_boundary(cands, 1u64, cand_count);
+                    let cands_sorted: bool8 = cand_count <= 1u64 || candidates_sorted_by_boundary(cands, 1u64, cand_count);
                     validate_deps_loop(deps, 0u64, dep_count, req_non_empty, cands, cand_count, cands_sorted)
                 }
             }
@@ -273,7 +273,7 @@ machine contains_digest_loop(
     count: u64,
     lo: u64,
     hi: u64
-) -> bool
+) -> bool8
     requires count <= lo_buf.length
     requires count <= hi_buf.length
     requires idx <= count
@@ -290,7 +290,7 @@ machine contains_digest_loop(
 }
 
 data CollectExpectedResult [copy] {
-    ok: bool;
+    ok: bool8;
     count: u64;
 }
 
@@ -312,7 +312,7 @@ machine collect_expected_digests_loop(
         true -> CollectExpectedResult { ok: true, count: exp_count },
         false -> {
             let d: FoldedDep = deps[idx];
-            let dup: bool = contains_digest_loop(exp_lo, exp_hi, 0u64, exp_count, d.plan_lo, d.plan_hi);
+            let dup: bool8 = contains_digest_loop(exp_lo, exp_hi, 0u64, exp_count, d.plan_lo, d.plan_hi);
             let elen: u64 = exp_lo.length;
             let hlen: u64 = exp_hi.length;
             transition d.target_id == target_id && !dup {
@@ -352,8 +352,8 @@ machine check_supplied_unique_and_expected(
         false -> {
             let lo: u64 = sup_lo[idx];
             let hi: u64 = sup_hi[idx];
-            let dup_earlier: bool = contains_digest_loop(sup_lo, sup_hi, 0u64, idx, lo, hi);
-            let in_expected: bool = contains_digest_loop(exp_lo, exp_hi, 0u64, exp_count, lo, hi);
+            let dup_earlier: bool8 = contains_digest_loop(sup_lo, sup_hi, 0u64, idx, lo, hi);
+            let in_expected: bool8 = contains_digest_loop(exp_lo, exp_hi, 0u64, exp_count, lo, hi);
             transition dup_earlier || !in_expected {
                 true -> FC_ERR_COMMITMENT_MISMATCH,
                 false -> check_supplied_unique_and_expected(sup_lo, sup_hi, idx + 1u64, sup_count, exp_lo, exp_hi, exp_count)
@@ -363,7 +363,7 @@ machine check_supplied_unique_and_expected(
 }
 
 public machine validate_folded_plan_inputs(
-    has_target: bool,
+    has_target: bool8,
     closure_target_id: u64,
     query_target_id: u64,
     deps: @[FoldedDep],

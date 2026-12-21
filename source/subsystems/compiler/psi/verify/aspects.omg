@@ -32,7 +32,7 @@ public machine verify_identity_and_execution_surface(
     portable_identity: @[u8],
     invocation_scope_id: u64,
     invocation_local_identity: @[u8],
-    use_invocation_table: bool,
+    use_invocation_table: bool8,
     machines: @[|execution_roots|::ModuleMachineEntry],
     nominal_target_hash: u64,
     root_request: |execution_roots|::TerminalRootRequest,
@@ -113,7 +113,7 @@ public machine verify_layout_type_and_scalar_invariants(
     declaration_item: u32,
     structural_parameters: @[|value_signatures|::StructuralParamDecl],
     required_parameter_place: u64,
-    folded_has_target: bool,
+    folded_has_target: bool8,
     folded_target_id: u64,
     folded_dependencies: @[|folded_constants|::FoldedDep],
     requirement_non_empty: @[u8],
@@ -124,13 +124,13 @@ public machine verify_layout_type_and_scalar_invariants(
     expected_hi: @mutable [u64]
 ) -> |refusals|::AspectVerifyOutcome {
     let target_layout: |native_layouts|::ForTargetResult = |native_layouts|::native_layout_for_target(record_layout, realizations, target_tag);
-    let layout_target_ok: bool = target_layout.status == |native_layouts|::FOR_TARGET_OK_NONE || target_layout.status == |native_layouts|::FOR_TARGET_OK_SOME;
+    let layout_target_ok: bool8 = target_layout.status == |native_layouts|::FOR_TARGET_OK_NONE || target_layout.status == |native_layouts|::FOR_TARGET_OK_SOME;
     transition !layout_target_ok {
         true -> |refusals|::AspectVerifyOutcome::Refused {
                 reason: |refusals|::VerifyRefusal::LayoutNativeTargetFailed { status: target_layout.status }
             },
         false -> {
-            let alignment_ok: bool = match target_layout.status == |native_layouts|::FOR_TARGET_OK_SOME && target_layout.realization_index < realizations.length {
+            let alignment_ok: bool8 = match target_layout.status == |native_layouts|::FOR_TARGET_OK_SOME && target_layout.realization_index < realizations.length {
                 true -> {
                     let chosen: |native_layouts|::NativeLayoutRealization = realizations[target_layout.realization_index];
                     chosen.align > 0u64 && (chosen.align & (chosen.align - 1u64)) == 0u64 && (!chosen.has_size || (chosen.size % chosen.align) == 0u64)
@@ -154,7 +154,7 @@ public machine verify_layout_type_and_scalar_invariants(
                             },
                         false -> {
                             let sample_bit_address: u64 = |layout_overlays|::direct_bit_address(0u64, 8u64, true, 0u64);
-                            let boundary_authorized: bool = |type_qualifications|::authorizes_boundary_requirement(
+                            let boundary_authorized: bool8 = |type_qualifications|::authorizes_boundary_requirement(
                                 domain_declaration,
                                 establishment_routes,
                                 boundary_requirement,
@@ -170,7 +170,7 @@ public machine verify_layout_type_and_scalar_invariants(
                                         structural_parameters.length,
                                         required_parameter_place
                                     );
-                                    let param_ok: bool = param_index < structural_parameters.length && |value_signatures|::param_is_unqualified_root(structural_parameters[param_index]);
+                                    let param_ok: bool8 = param_index < structural_parameters.length && |value_signatures|::param_is_unqualified_root(structural_parameters[param_index]);
                                     transition !param_ok {
                                         true -> |refusals|::AspectVerifyOutcome::Refused { reason: |refusals|::VerifyRefusal::SignatureParameterInvalid },
                                         false ->
@@ -196,7 +196,7 @@ public machine verify_layout_type_and_scalar_invariants(
     }
 
     machine verify_folded_scalar_closure(
-        has_target: bool,
+        has_target: bool8,
         target_id: u64,
         dependencies: @[|folded_constants|::FoldedDep],
         req_non_empty: @[u8],
@@ -264,7 +264,7 @@ public machine verify_machine_access_and_semantics(
     rank_values: @[|cycle_ranking|::TerminalIntegerRankValue],
     block_ranks: @[|cycle_ranking|::TerminalBlockNaturalRank],
     edge_rank_span: |cycle_ranking|::RankSpan,
-    effect_concrete: bool,
+    effect_concrete: bool8,
     effect_parameters: @[u32],
     effect_telescope_len: u64,
     atomic_event: |atomic_primitives|::AtomicAccessEvent,
@@ -272,19 +272,19 @@ public machine verify_machine_access_and_semantics(
     granted_access_tag: u8,
     requested_referent_tag: u8,
     granted_referent_tag: u8,
-    placement_access_valid: bool,
+    placement_access_valid: bool8,
     placement_layout_fingerprint: u64,
     placement_access_identity: u64,
     placement_slot_count: u64,
     placement_reach_mask: u64,
     lifecycle_op: u8,
-    lifecycle_run_owner: bool,
-    lifecycle_has_singleton: bool,
+    lifecycle_run_owner: bool8,
+    lifecycle_has_singleton: bool8,
     lifecycle_singleton: u32,
     lifecycle_granted: u32,
-    lifecycle_has_vacant: bool,
+    lifecycle_has_vacant: bool8,
     lifecycle_vacant: u32,
-    lifecycle_has_resident: bool,
+    lifecycle_has_resident: bool8,
     lifecycle_resident: u32,
     lifecycle_storage_carrier: u32,
     lifecycle_owner_carrier: u32,
@@ -313,7 +313,7 @@ public machine verify_machine_access_and_semantics(
                     transition !|atomic_primitives|::atomic_ordering_is_legal(atomic_event) {
                         true -> |refusals|::AspectVerifyOutcome::Refused { reason: |refusals|::VerifyRefusal::AtomicOrderingIllegal },
                         false -> {
-                            let access_ok: bool = |access_capabilities|::access_tag_admits(requested_access_tag, granted_access_tag) && |access_capabilities|::access_tag_admits_referent(
+                            let access_ok: bool8 = |access_capabilities|::access_tag_admits(requested_access_tag, granted_access_tag) && |access_capabilities|::access_tag_admits_referent(
                                 requested_referent_tag,
                                 granted_referent_tag
                             );
@@ -333,7 +333,7 @@ public machine verify_machine_access_and_semantics(
                                                 reason: |refusals|::VerifyRefusal::PlacementValidationFailed { status: placement.status }
                                             },
                                         false -> {
-                                            let lifecycle_ok: bool = |access_lifecycles|::validate_storage_roles(
+                                            let lifecycle_ok: bool8 = |access_lifecycles|::validate_storage_roles(
                                                 lifecycle_op,
                                                 lifecycle_run_owner,
                                                 lifecycle_has_singleton,
@@ -416,7 +416,7 @@ public machine verify_proof_evidence_bundle(
                         reason: |refusals|::VerifyRefusal::ProofPredicateClauseInvalid
                     },
                 false -> {
-                    let nodes_match: bool = |proof_node_ops|::proof_nodes_equal(
+                    let nodes_match: bool8 = |proof_node_ops|::proof_nodes_equal(
                         proof_nodes,
                         proof_children,
                         proof_envelope.root_node,
@@ -451,7 +451,7 @@ public machine verify_publication_records_aspect(
     known_machines: @[u64],
     attributed_machine: u64
 ) -> |refusals|::AspectVerifyOutcome {
-    let receipt_ok: bool = |published_entry|::digest_is_nonzero(@source_signature_identity) && |published_entry|::digest_is_nonzero(@program_fingerprint)
+    let receipt_ok: bool8 = |published_entry|::digest_is_nonzero(@source_signature_identity) && |published_entry|::digest_is_nonzero(@program_fingerprint)
         && |checked_program_entry|::receipt_new(
         source_signature_identity,
         source_machine_name,
@@ -463,14 +463,14 @@ public machine verify_publication_records_aspect(
     transition !receipt_ok {
         true -> |refusals|::AspectVerifyOutcome::Refused { reason: |refusals|::VerifyRefusal::PublicationReceiptInvalid },
         false -> {
-            let declarations_ok: bool = |published_entry|::pub_validate_declarations(
+            let declarations_ok: bool8 = |published_entry|::pub_validate_declarations(
                 metadata,
                 expected_entry_declarations,
                 expected_calling_declarations,
                 known_machines
             );
             let entry_custody: |published_entry|::CustodyLookup = |published_entry|::pub_entry_schema_custody(metadata, entry_declaration);
-            let custody_valid: bool = match entry_custody.custody.kind == |published_entry|::CUSTODY_PACKAGE {
+            let custody_valid: bool8 = match entry_custody.custody.kind == |published_entry|::CUSTODY_PACKAGE {
                 true -> |published_entry|::digest_is_nonzero(@entry_custody.custody.package_digest),
                 false ->
                     entry_custody.custody.kind == |published_entry|::CUSTODY_TOOLCHAIN || entry_custody.custody.kind == |published_entry|::CUSTODY_TOOLCHAIN_CONTRACT
@@ -482,7 +482,7 @@ public machine verify_publication_records_aspect(
                 false -> {
                     let root_name: |machine_provenance|::ExactNameLookup = |machine_provenance|::prov_exact_name(@metadata.provenance, terminal_entry);
                     let ancestor: |machine_provenance|::MachineNameLookup = |machine_provenance|::prov_named_ancestor(@metadata.provenance, attributed_machine);
-                    let provenance_ok: bool = root_name.found && root_name.name.len > 0u32 && ancestor.found && ancestor.
+                    let provenance_ok: bool8 = root_name.found && root_name.name.len > 0u32 && ancestor.found && ancestor.
 
                     machine == terminal_entry;
 

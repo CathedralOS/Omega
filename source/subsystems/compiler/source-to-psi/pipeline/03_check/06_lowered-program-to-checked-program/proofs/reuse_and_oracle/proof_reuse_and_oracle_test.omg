@@ -27,7 +27,7 @@ public machine with_proof_reuse_oracle_workspace<const Test: ProofReuseOracleTes
 }
 
 machine require_true(
-    condition: bool
+    condition: bool8
 )
     crashes? Trap {
     match condition {

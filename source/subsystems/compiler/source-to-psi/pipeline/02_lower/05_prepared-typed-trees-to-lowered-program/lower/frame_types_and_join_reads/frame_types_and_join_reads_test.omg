@@ -21,8 +21,8 @@ machine assert_equal_u32(
 }
 
 machine assert_equal_bool(
-    actual: bool,
-    expected: bool
+    actual: bool8,
+    expected: bool8
 )
     crashes? Trap {
     transition actual == expected {
@@ -390,7 +390,7 @@ machine fill_reverse_dup_mapping_48(
 machine verify_sorted_mapping_24(
     entries: @[|frame_type_mapping|::IdentifierMappingEntry],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= 24u64 && entries.length >= 24u64
     terminates by 24u64 - idx {
     match idx < 24u64 {

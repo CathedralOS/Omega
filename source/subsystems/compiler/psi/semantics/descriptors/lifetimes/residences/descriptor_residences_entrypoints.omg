@@ -9,20 +9,20 @@ use residences.omg as res;
 public machine contents_step_may_match(
     a: |arr|::ContentsStepRow,
     b: |arr|::ContentsStepRow
-) -> bool {
+) -> bool8 {
     |arr|::contents_step_may_match(a, b)
 }
 
 public machine flow_source_has_exact_location(
     src_kind: u8
-) -> bool {
+) -> bool8 {
     |arr|::flow_source_has_exact_location(src_kind)
 }
 
 public machine flow_binding_accepts(
     actual_access: u8,
     parameter_access: u8
-) -> bool {
+) -> bool8 {
     |arr|::flow_binding_accepts(actual_access, parameter_access)
 }
 
@@ -30,9 +30,9 @@ public machine binding_is_indexed_borrow_source(
     src_kind: u8,
     access: u8,
     source_access: u8,
-    has_captured: bool,
-    is_captured_element: bool
-) -> bool {
+    has_captured: bool8,
+    is_captured_element: bool8
+) -> bool8 {
     |arr|::binding_is_indexed_borrow_source(src_kind, access, source_access, has_captured, is_captured_element)
 }
 
@@ -44,7 +44,7 @@ public machine compute_residence_live_mask(
     edges: @[|res|::ResidenceEdgeRow],
     birth_pos: u64,
     residence_loc: u64,
-    at_entry: bool
+    at_entry: bool8
 ) -> u64 {
     |res|::compute_residence_live_mask(steps, derivs, edges, birth_pos, residence_loc, at_entry)
 }
@@ -69,7 +69,7 @@ public machine compact_reachable_flow_subgraph(
     birth_node: u64,
     global_offsets: @[u64],
     global_targets: @[u64],
-    seen: @mutable [bool],
+    seen: @mutable [bool8],
     stack: @mutable [u64],
     reachable_nodes: @mutable [u64],
     remap: @mutable [u64],

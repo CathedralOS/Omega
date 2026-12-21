@@ -14,13 +14,13 @@ use invocations.omg as inv;
 
 public machine calls_invocation_owner_is_direct(
     owner: |cc|::InvocationOwner
-) -> bool {
+) -> bool8 {
     |cc|::invocation_owner_is_direct(owner)
 }
 
 public machine calls_is_module_call(
     kind: u8
-) -> bool {
+) -> bool8 {
     |dc|::is_module_call(kind)
 }
 

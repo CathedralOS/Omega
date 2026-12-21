@@ -13,7 +13,7 @@ public machine private_storage_unrestricted_conds(
 public machine private_storage_guards_compatible(
     a: |branch_conds|::GuardConj,
     b: |branch_conds|::GuardConj
-) -> bool {
+) -> bool8 {
     |branch_conds|::compatible(a, b)
 }
 
@@ -33,7 +33,7 @@ public machine private_storage_active_permits_slice(
     neg_masks: @[u64],
     cond_len: u64,
     guards: |branch_conds|::GuardConj
-) -> bool
+) -> bool8
     requires cond_len <= pos_masks.length && cond_len <= neg_masks.length {
     |branch_conds|::active_permits_slice(pos_masks, neg_masks, cond_len, guards)
 }
@@ -85,6 +85,6 @@ public machine private_storage_empty_home(
 
 public machine private_storage_includes_shared(
     loc: |locations|::LocationSpec
-) -> bool {
+) -> bool8 {
     |locations|::includes_shared(loc)
 }

@@ -1,5 +1,5 @@
 public data BitwisePrefixImage [copy] {
-    valid: bool;
+    valid: bool8;
     lower: u64;
     upper: u64;
 }
@@ -20,7 +20,7 @@ public machine bitwise_prefix_image(
     lower: u64,
     upper: u64,
     literal: u64,
-    is_and: bool
+    is_and: bool8
 ) -> BitwisePrefixImage {
     match upper < lower {
         true -> BitwisePrefixImage { valid: false, lower: 0u64, upper: 0u64 },

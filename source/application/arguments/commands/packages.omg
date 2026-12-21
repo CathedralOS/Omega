@@ -9,39 +9,39 @@ use {cli_options}/validation.omg as policies;
 use {cli_options}/subcommands.omg as tokens;
 
 data GrantParseState {
-    allow_network: bool;
-    allow_program_launch: bool;
-    has_peer: bool;
-    has_max_datagram: bool;
-    has_program_bindings: bool;
-    has_program_timeout: bool;
+    allow_network: bool8;
+    allow_program_launch: bool8;
+    has_peer: bool8;
+    has_max_datagram: bool8;
+    has_program_bindings: bool8;
+    has_program_timeout: bool8;
 }
 
 data PackagesAuditParseState {
-    help: bool;
-    details: bool;
-    offline: bool;
-    has_project: bool;
+    help: bool8;
+    details: bool8;
+    offline: bool8;
+    has_project: bool8;
     project_length: u64;
-    has_build_inputs: bool;
-    has_source_kind: bool;
-    is_local_kind: bool;
-    has_rev: bool;
-    has_locator: bool;
+    has_build_inputs: bool8;
+    has_source_kind: bool8;
+    is_local_kind: bool8;
+    has_rev: bool8;
+    has_locator: bool8;
     locator_length: u64;
-    locator_nonempty: bool;
+    locator_nonempty: bool8;
     grants: GrantParseState;
 }
 
 data PackagesCommandParseState {
     kind: |tokens|::PackageCommandKind;
-    help: bool;
+    help: bool8;
     selection: |planning|::Selection;
-    resume: bool;
-    discard_review: bool;
-    has_project: bool;
+    resume: bool8;
+    discard_review: bool8;
+    has_project: bool8;
     project_length: u64;
-    has_build_inputs: bool;
+    has_build_inputs: bool8;
     grants: GrantParseState;
 }
 
@@ -135,7 +135,7 @@ machine take_root_build_grant(
                 _ -> GrantTakeOutcome::ReadError
             },
         |tokens|::bytes_equal(token, "--program-read") || |tokens|::bytes_equal(token, "--program-write") || |tokens|::bytes_equal(token, "--program-timeout") -> {
-            let is_timeout: bool = |tokens|::bytes_equal(token, "--program-timeout");
+            let is_timeout: bool8 = |tokens|::bytes_equal(token, "--program-timeout");
             match !grants.has_program_bindings {
                 true -> GrantTakeOutcome::Usage {
                         reason: |request|::PackagesUsageReason::InvalidGrantCombination
@@ -146,7 +146,7 @@ machine take_root_build_grant(
                             transition value_len <= value_scratch.length {
                                 false -> GrantTakeOutcome::ReadError,
                                 true -> {
-                                    let timeout_valid: bool = match is_timeout {
+                                    let timeout_valid: bool8 = match is_timeout {
                                         true -> |policies|::parse_positive_u64(@value_scratch[0u64..value_len]).found,
                                         false -> true
                                     };
@@ -185,7 +185,7 @@ machine take_root_build_grant(
 
 machine finalize_packages_audit(
     state: @PackagesAuditParseState,
-    has_targets: bool
+    has_targets: bool8
 ) -> |request|::Invocation {
     match state.help {
         true -> |request|::Invocation::PackagesAuditHelp,
@@ -197,7 +197,7 @@ machine finalize_packages_audit(
                 state.grants.allow_network,
                 state.grants.has_max_datagram
             );
-            let grants_ok: bool = match grant_verdict {
+            let grants_ok: bool8 = match grant_verdict {
                 |policies|::GrantValidation::Valid -> true,
                 _ -> false
             };
@@ -206,9 +206,9 @@ machine finalize_packages_audit(
                         reason: |request|::PackagesUsageReason::InvalidGrantCombination
                     },
                 false -> {
-                    let has_grants: bool = state.grants.allow_program_launch || state.grants.allow_network;
-                    let has_project_args: bool = has_grants || state.has_project || has_targets || state.details || state.offline || state.has_build_inputs;
-                    let has_locator_args: bool = state.has_source_kind || state.has_rev || state.has_locator;
+                    let has_grants: bool8 = state.grants.allow_program_launch || state.grants.allow_network;
+                    let has_project_args: bool8 = has_grants || state.has_project || has_targets || state.details || state.offline || state.has_build_inputs;
+                    let has_locator_args: bool8 = state.has_source_kind || state.has_rev || state.has_locator;
                     match |policies|::validate_audit_flag_combinations(
                             has_project_args,
                             has_locator_args,
@@ -463,13 +463,13 @@ machine retain_selection(
     storage: @mutable |capture|::BuildArguments,
     field: |planning|::Field,
     value: @[u8]
-) -> bool {
+) -> bool8 {
     |planning|::retain(@mutable state.selection, @mutable storage.spans[..], @mutable storage.bytes[..], field, value)
 }
 
 machine finalize_packages_command(
     state: @PackagesCommandParseState,
-    has_targets: bool
+    has_targets: bool8
 ) -> |request|::Invocation {
     match state.help {
         true ->
@@ -485,14 +485,14 @@ machine finalize_packages_command(
                 state.grants.allow_network,
                 state.grants.has_max_datagram
             );
-            let grants_ok: bool = match grant_verdict {
+            let grants_ok: bool8 = match grant_verdict {
                 |policies|::GrantValidation::Valid -> true,
                 _ -> false
             };
             match !grants_ok {
                 true -> package_usage_for_kind(state.kind, |request|::PackagesUsageReason::InvalidGrantCombination),
                 false -> {
-                    let has_grants: bool = state.grants.allow_program_launch || state.grants.allow_network;
+                    let has_grants: bool8 = state.grants.allow_program_launch || state.grants.allow_network;
                     let combo: |tokens|::PackageArgumentStatus = |tokens|::validate_package_command_combination(
                         state.kind,
                         state.resume,
@@ -795,7 +795,7 @@ machine parse_packages_help(
                 true -> {
                     mutable extra: [u8; 16];
                     let extra_read: |argv|::ArgumentRead = |cursor|::next_argument(args, @mutable extra[..], false);
-                    let has_extra: bool = match extra_read {
+                    let has_extra: bool8 = match extra_read {
                         |argv|::ArgumentRead::End -> false,
                         _ -> true
                     };

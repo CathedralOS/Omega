@@ -12,7 +12,7 @@ public trait CeilingsAndCrashesTests {
 }
 
 machine require_true(
-    condition: bool
+    condition: bool8
 )
     crashes? Trap
     ensures condition {
@@ -757,7 +757,7 @@ public machine test_ceilings_installation_refinement_and_forwarding_helper_closu
             contract_reach_end: 0u32
         }
     ];
-    mutable visited: [bool; 4] = [false, false, false, false];
+    mutable visited: [bool8; 4] = [false, false, false, false];
     mutable worklist: [u32; 8] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
     mutable output_services: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
 
@@ -1313,8 +1313,8 @@ public machine test_crashes_undeclared_postorder_and_narrowing_twins()
         }
     ];
     let callee_indices: [u32; 2] = [1u32, 2u32];
-    mutable eligible: [bool; 4] = [false, false, false, false];
-    mutable seen: [bool; 4] = [false, false, false, false];
+    mutable eligible: [bool8; 4] = [false, false, false, false];
+    mutable seen: [bool8; 4] = [false, false, false, false];
     mutable stack_nodes: [u32; 8] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
     mutable stack_cursors: [u32; 8] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
     mutable output_order: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
@@ -1615,7 +1615,7 @@ public machine test_static_reach_validation_substitution_and_closure_twins()
         }
     ];
     let closure_edges: [u32; 3] = [1u32, 2u32, 1u32];
-    mutable closure_visited: [bool; 3] = [false, false, false];
+    mutable closure_visited: [bool8; 3] = [false, false, false];
     mutable closure_worklist: [u32; 6] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
     mutable closure_params: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
     let closure_res: |cc|::StaticClosureResult = |cc|::compute_static_reach_closure(
@@ -1776,7 +1776,7 @@ public machine test_refinement_reach_and_static_applications_fail_closed_on_over
             call_edge_end: 9u32
         }
     ];
-    mutable visited: [bool; 4] = [false, false, false, false];
+    mutable visited: [bool8; 4] = [false, false, false, false];
     mutable tiny_wl: [u32; 1] = [0u32];
     mutable big_wl: [u32; 8] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
     mutable tiny_services: [u64; 1] = [0u64];

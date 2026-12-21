@@ -50,7 +50,7 @@ public data QuotedScanResult [copy] {
 }
 
 public data ExtractDispatchResult [copy] {
-    ok: bool;
+    ok: bool8;
     len: u64;
 }
 
@@ -96,7 +96,7 @@ public machine policy_reader_finish(
 }
 
 data MulU64 [copy] {
-    ok: bool;
+    ok: bool8;
     value: u64;
 }
 
@@ -117,7 +117,7 @@ machine checked_mul_u64(
         transition y > 0u64 && rem_bits > 0u64 {
             false -> MulU64 { ok: true, value: acc },
             true -> {
-                let odd: bool = (y & 1u64) != 0u64;
+                let odd: bool8 = (y & 1u64) != 0u64;
                 let next_y: u64 = y >> 1u64;
                 match odd && x > 18446744073709551615u64 - acc {
                     true -> MulU64 { ok: false, value: 0u64 },
@@ -254,7 +254,7 @@ public machine scan_quoted_field(
 
     machine is_ws(
         b: u8
-    ) -> bool {
+    ) -> bool8 {
         b == 32u8 || b == 9u8 || b == 10u8 || b == 13u8 || b == 12u8
     }
 
@@ -467,7 +467,7 @@ const LIT_COMMA_PATH_OPEN: [u8; 6] = ",path(";
 const LIT_DOUBLE_CLOSE_PAREN: [u8; 2] = "))";
 
 data MatchPos [copy] {
-    ok: bool;
+    ok: bool8;
     pos: u64;
 }
 
@@ -522,7 +522,7 @@ machine match_escaped_bytes(
 
     machine is_special(
         b: u8
-    ) -> bool {
+    ) -> bool8 {
         b == 92u8 || b == 40u8 || b == 41u8 || b == 44u8
     }
 
@@ -572,7 +572,7 @@ machine match_double_escaped_bytes(
 
     machine is_special(
         b: u8
-    ) -> bool {
+    ) -> bool8 {
         b == 92u8 || b == 40u8 || b == 41u8 || b == 44u8
     }
 
@@ -768,7 +768,7 @@ public machine match_named_callable_coordinate(
     path: @[u8],
     params: @[u8],
     result_dispatch: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     let pref: MatchPos = match_named_callable_prefix(expected, owner_kind, owner_digest, path, params);
     match pref.ok {

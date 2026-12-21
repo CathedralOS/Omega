@@ -60,7 +60,7 @@ public trait FoundationWiringTests {
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition cond {
@@ -341,7 +341,7 @@ public machine test_wired_remaining_foundation_entrypoints()
     // 27. numerics/integer_bounds.omg
     let ok_steps: [|ibnd|::IntegerBoundStep; 1] = [|ibnd|::IntegerBoundStep { low: 1i64, high: 5i64, obs_index: 0u32, kind: |ibnd|::STEP_BOUNDS }];
     let empty_steps: [|ibnd|::IntegerBoundStep; 0] = [];
-    let empty_pres: [bool; 0] = [];
+    let empty_pres: [bool8; 0] = [];
     let empty_vals: [i64; 0] = [];
     let ib_ok: |ibnd|::BoundsEvalResult = |fe|::fe_evaluate_integer_bounds(@ok_steps[..], @empty_pres[..], @empty_vals[..]);
     require_true(ib_ok.status == 0u8 && ib_ok.low == 1i64 && ib_ok.high == 5i64);
@@ -496,7 +496,7 @@ public machine test_wired_final_foundation_entrypoints()
     let empty_tags: [|tsel|::Text; 0] = [];
     let empty_sels: [|tsel|::Selector; 0] = [];
     let sel_res: |tsel|::Selection = |fe|::fe_select_group("", @empty_groups[..], @empty_tags[..], @empty_sels[..], 0u64);
-    let sel_skipped: bool = match sel_res {
+    let sel_skipped: bool8 = match sel_res {
         |tsel|::Selection::Skipped -> true,
         _ -> false
     };

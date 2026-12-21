@@ -77,7 +77,7 @@ public machine finish_dispatch_row(
         false -> |values|::MatchPattern::Wildcard
     };
     let path: u8 = classify_dispatch_row_path(subject_count, kinds, first);
-    let tuple: bool = path == ROW_PATH_TUPLE_PATTERN;
+    let tuple: bool8 = path == ROW_PATH_TUPLE_PATTERN;
     transition {
         subject_count == 0u64 && guard.arena_index != 0u32 -> ParsedRow::ExpectedTransitionPattern,
         subject_count == 0u64 && count != 1u64 -> ParsedRow::SubjectlessTuple,
@@ -126,7 +126,7 @@ public machine finish_dispatch_row(
         components: @[|control_flow|::DispatchPattern],
         subjects: u64,
         index: u64
-    ) -> bool
+    ) -> bool8
         requires index <= components.length
         terminates by components.length - index {
         transition index < subjects && index < components.length {
@@ -264,7 +264,7 @@ public machine classify_dispatch_row_path(
 public machine needs_arm_duplicate_check(
     binding_count: u64,
     proof_selector_count: u64
-) -> bool {
+) -> bool8 {
     binding_count > 1u64 || (binding_count > 0u64 && proof_selector_count > 0u64)
 }
 
@@ -354,7 +354,7 @@ public machine validate_arm_bindings(
 machine same_subject(
     left: |relocation|::PageHandle,
     right: |relocation|::PageHandle
-) -> bool {
+) -> bool8 {
     left.arena_index == right.arena_index && left.generation == right.generation
 }
 

@@ -25,19 +25,19 @@ public data ScalarFloatRange [copy] {
     parameter: u64;
     minimum: IeeeFloatVal;
     maximum: IeeeFloatVal;
-    maximum_inclusive: bool;
+    maximum_inclusive: bool8;
 }
 
 machine float_format_valid(
     format: u8
-) -> bool {
+) -> bool8 {
     format == FLOAT_FMT_BINARY32 || format == FLOAT_FMT_BINARY64
 }
 
 // Check NaN for Binary32 (low 32 bits) and Binary64.
 public machine float_is_nan(
     v: IeeeFloatVal
-) -> bool {
+) -> bool8 {
     match v.format == FLOAT_FMT_BINARY32 {
         true -> {
             let b: u64 = v.bits & 4294967295u64;
@@ -68,7 +68,7 @@ machine float_order_key(
                 true -> 0u64,
                 false -> b
             };
-            let neg: bool = norm >= 2147483648u64;
+            let neg: bool8 = norm >= 2147483648u64;
             match neg {
                 true -> 4294967295u64 - norm,
                 false -> norm + 2147483648u64
@@ -79,7 +79,7 @@ machine float_order_key(
                 true -> 0u64,
                 false -> v.bits
             };
-            let neg: bool = norm >= 9223372036854775808u64;
+            let neg: bool8 = norm >= 9223372036854775808u64;
             match neg {
                 true -> 18446744073709551615u64 - norm,
                 false -> norm + 9223372036854775808u64
@@ -90,14 +90,14 @@ machine float_order_key(
 
 public machine float_range_ordered(
     r: ScalarFloatRange
-) -> bool {
+) -> bool8 {
     float_format_valid(r.minimum.format) && r.minimum.format == r.maximum.format && !float_is_nan(r.minimum) && !float_is_nan(r.maximum) && float_order_key(r.minimum) <= float_order_key(r.maximum)
 }
 
 public machine float_range_contains(
     r: ScalarFloatRange,
     value: IeeeFloatVal
-) -> bool {
+) -> bool8 {
     match !float_format_valid(r.minimum.format) || r.minimum.format != r.maximum.format || value.format != r.minimum.format || float_is_nan(value)
             || float_is_nan(r.minimum) || float_is_nan(r.maximum) {
         true -> false,
@@ -122,7 +122,7 @@ public data ScalarIntegerRange [copy] {
 
 public machine int_range_ordered(
     r: ScalarIntegerRange
-) -> bool {
+) -> bool8 {
     match r.int_kind == INT_KIND_SIGNED {
         true -> r.min_signed <= r.max_signed,
         false ->
@@ -136,13 +136,13 @@ public machine int_range_ordered(
 public machine int_range_contains_signed(
     r: ScalarIntegerRange,
     v: i64
-) -> bool {
+) -> bool8 {
     r.int_kind == INT_KIND_SIGNED && r.min_signed <= v && v <= r.max_signed
 }
 
 public machine int_range_contains_unsigned(
     r: ScalarIntegerRange,
     v: u64
-) -> bool {
+) -> bool8 {
     r.int_kind == INT_KIND_UNSIGNED && r.min_unsigned <= v && v <= r.max_unsigned
 }

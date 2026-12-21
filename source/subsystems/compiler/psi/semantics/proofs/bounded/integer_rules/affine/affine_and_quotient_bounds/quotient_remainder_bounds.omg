@@ -1,24 +1,24 @@
 public data QuotientRemConclusion [copy] {
-    is_quotient: bool;
-    term_on_left: bool;
-    strict: bool;
+    is_quotient: bool8;
+    term_on_left: bool8;
+    strict: bool8;
     divisor: i64;
     bound: i64;
 }
 
 public data DividendInterval [copy] {
-    has_lower: bool;
+    has_lower: bool8;
     lower: i64;
-    has_upper: bool;
+    has_upper: bool8;
     upper: i64;
 }
 
 public machine unconditional_remainder_bound_holds(
     divisor: i64,
     bound: i64,
-    term_on_left: bool,
-    strict: bool
-) -> bool {
+    term_on_left: bool8,
+    strict: bool8
+) -> bool8 {
     match divisor == 0i64 || divisor < -1000000000i64 || divisor > 1000000000i64 {
         true -> false,
         false -> {
@@ -48,7 +48,7 @@ public machine unconditional_remainder_bound_holds(
 public machine quotient_or_remainder_implication_holds(
     interval: DividendInterval,
     goal: QuotientRemConclusion
-) -> bool {
+) -> bool8 {
     match goal.divisor == 0i64 || goal.divisor < -1000000000i64 || goal.divisor > 1000000000i64 {
         true -> false,
         false ->
@@ -63,7 +63,7 @@ public machine quotient_or_remainder_implication_holds(
                                 false ->
                                     match goal.is_quotient {
                                         true -> {
-                                            let positive: bool = goal.divisor > 0i64;
+                                            let positive: bool8 = goal.divisor > 0i64;
                                             match goal.term_on_left {
                                                 true ->
                                                     match positive {
@@ -118,11 +118,11 @@ public machine quotient_or_remainder_implication_holds(
                                             }
                                         },
                                         false -> {
-                                            let lo_nonneg: bool = interval.has_lower && interval.lower >= 0i64;
-                                            let hi_nonpos: bool = interval.has_upper && interval.upper <= 0i64;
-                                            let same_sign: bool = interval.has_lower && interval.has_upper && ((interval.lower >= 0i64 && interval.upper >= 0i64)
+                                            let lo_nonneg: bool8 = interval.has_lower && interval.lower >= 0i64;
+                                            let hi_nonpos: bool8 = interval.has_upper && interval.upper <= 0i64;
+                                            let same_sign: bool8 = interval.has_lower && interval.has_upper && ((interval.lower >= 0i64 && interval.upper >= 0i64)
                                                 || (interval.lower <= 0i64 && interval.upper <= 0i64));
-                                            let same_bucket: bool = match same_sign {
+                                            let same_bucket: bool8 = match same_sign {
                                                 true -> (interval.lower / goal.divisor) == (interval.upper / goal.divisor),
                                                 false -> false
                                             };

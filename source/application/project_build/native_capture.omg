@@ -12,7 +12,7 @@ public data Result [copy] {
 }
 
 data Progress [copy] {
-    ok: bool;
+    ok: bool8;
     length: u64;
 }
 
@@ -87,7 +87,7 @@ machine poll(
     let state: |cp|::WaitPollOutcome = |cp|::ConsoleProcessService::try_wait(move child);
     let out: Progress = blocks? drain(out_pipe, stdout, out_len);
     let err: Progress = blocks? drain(err_pipe, stderr, err_len);
-    let complete: bool = out.ok && err.ok;
+    let complete: bool8 = out.ok && err.ok;
     let window: |limits|::CaptureWindow = |limits|::capture_window(deadline.start, |time_host|::TimeHost::monotonic_ticks(), deadline.frequency);
     transition state {
         |cp|::WaitPollOutcome::Error { .. } -> Result::Incomplete,

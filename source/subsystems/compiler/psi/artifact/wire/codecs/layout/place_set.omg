@@ -9,7 +9,7 @@ public data PlaceSet [copy] {
 public machine contains(
     values: PlaceSet,
     place: u64
-) -> bool {
+) -> bool8 {
     let index: u64 = (place -| 1) / 64;
     transition place != 0 && index < values.words.length {
         true -> (values.words[index] & (1u64 << ((place - 1) % 64))) != 0,
@@ -20,7 +20,7 @@ public machine contains(
 public machine set(
     values: PlaceSet,
     place: u64,
-    present: bool
+    present: bool8
 ) -> PlaceSet {
     mutable result: PlaceSet = values;
     let index: u64 = (place -| 1) / 64;
@@ -46,21 +46,21 @@ public machine single(
 
 public machine empty(
     values: PlaceSet
-) -> bool {
+) -> bool8 {
     (values.words[0] | values.words[1] | values.words[2] | values.words[3]) == 0
 }
 
 public machine equal(
     left: PlaceSet,
     right: PlaceSet
-) -> bool {
+) -> bool8 {
     left.words[0] == right.words[0] && left.words[1] == right.words[1] && left.words[2] == right.words[2] && left.words[3] == right.words[3]
 }
 
 public machine subset(
     left: PlaceSet,
     right: PlaceSet
-) -> bool {
+) -> bool8 {
     (left.words[0] & right.words[0]) == left.words[0] && (left.words[1] & right.words[1]) == left.words[1] && (left.words[2] & right.words[2]) == left.words[2]
         && (left.words[3] & right.words[3]) == left.words[3]
 }

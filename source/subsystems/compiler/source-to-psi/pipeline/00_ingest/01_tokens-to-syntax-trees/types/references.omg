@@ -34,7 +34,7 @@ public data TypePosition [copy] {
     case TraitApplication;
     // A relation path or local conformance name followed by optional
     // static arguments. No leading lifetime list or type suffix.
-    case StaticApplication(allow_members: bool);
+    case StaticApplication(allow_members: bool8);
 }
 
 public data TypeError [copy] {
@@ -66,7 +66,7 @@ public data TypeResult [copy] {
 
 public data Embedded [copy] {
     case Length(element: |spans|::PageHandle);
-    case Argument(required: bool);
+    case Argument(required: bool8);
     case CallValue;
 }
 
@@ -120,7 +120,7 @@ public data TypeFrame [copy] {
     case StaticType(base: u64, target: StaticTarget, fallback: CallFallback);
     case ZeroValue(base: u64, level: u64);
     case AppliedRequirement(base: u64, level: u64, separator: u64, head_end: u64, target: |ids|::Identifier, after_member: |input|::ParserCursor);
-    case Borrow(access: u8, lifetime: |ids|::Identifier, allows_some: bool);
+    case Borrow(access: u8, lifetime: |ids|::Identifier, allows_some: bool8);
     case Application(call: |args|::Application);
     case BracketElement;
 }
@@ -154,8 +154,8 @@ machine at_domain_suffix(
     stream: @|tokens|::CompactTokenStream,
     node: |types|::TypeReferenceNode,
     cursor: |input|::ParserCursor
-) -> bool {
-    let eligible: bool = node in |types|::TypeReferenceNode::Named || node in |types|::TypeReferenceNode::Generic || node in |types|::TypeReferenceNode::StaticSelection
+) -> bool8 {
+    let eligible: bool8 = node in |types|::TypeReferenceNode::Named || node in |types|::TypeReferenceNode::Generic || node in |types|::TypeReferenceNode::StaticSelection
         || node in |types|::TypeReferenceNode::Slice || node in |types|::TypeReferenceNode::FixedArray;
     eligible && |input|::at_contextual(source, stream, cursor, "in")
 }
@@ -234,7 +234,7 @@ machine begin_generic(
     first: u64,
     start: u64,
     table: @mutable |types|::TypeReferenceTable,
-    allows_some: bool,
+    allows_some: bool8,
     post_check: |args|::NamedPostCheck,
     remaining: u64
 ) -> Step
@@ -389,7 +389,7 @@ machine enter_argument(
         true -> after_qualified_argument_head(stream, cursor, generation),
         false -> |input|::cursor_advance(stream, cursor)
     };
-    let generic: bool = call.target in |args|::Target::Generic;
+    let generic: bool8 = call.target in |args|::Target::Generic;
     let word: @[u8] = |text|::spelling(source, |input|::current_word_span(stream, cursor));
     let kind: u32 = match cursor.pos < cursor.end && cursor.end <= stream.kinds.length {
         true -> |dispatch|::classify_static_argument_head(@stream.kinds[cursor.pos..cursor.end]),
@@ -442,7 +442,7 @@ machine path_needs_expression_probe(
     stream: @|tokens|::CompactTokenStream,
     head: @[u8],
     after: |input|::ParserCursor
-) -> bool {
+) -> bool8 {
     let next: u8 = |input|::cursor_code(stream, after);
     let following: @[u8] = |text|::spelling(source, |input|::current_word_span(stream, after));
     |dispatch|::classify_static_argument_path_head_followup(head, next, following) == |dispatch|::STATIC_PATH_ROUTE_PROBE_CONST_EXPR
@@ -598,7 +598,7 @@ machine argument_fallback(
     cursor: |input|::ParserCursor,
     generation: u32,
     start: u64,
-    required: bool,
+    required: bool8,
     tables: @mutable |trees|::SyntaxTreeTables
 ) -> Step {
     transition required {
@@ -689,7 +689,7 @@ machine borrow_prefix(
     stream: @|tokens|::CompactTokenStream,
     cursor: |input|::ParserCursor,
     generation: u32,
-    allows_some: bool
+    allows_some: bool8
 ) -> Step {
     transition |input|::cursor_code(stream, cursor) == APOSTROPHE {
         false -> access_mode(source, stream, cursor, |ids|::ident_missing(), allows_some),
@@ -708,7 +708,7 @@ machine access_mode(
     stream: @|tokens|::CompactTokenStream,
     cursor: |input|::ParserCursor,
     lifetime: |ids|::Identifier,
-    allows_some: bool
+    allows_some: bool8
 ) -> Step {
     let parsed: |input|::ReferenceAccess = |input|::take_reference_access(source, stream, cursor);
     let access: u8 = parsed.mode;
@@ -726,7 +726,7 @@ machine enter_type(
     generation: u32,
     tables: @mutable |trees|::SyntaxTreeTables,
     start: u64,
-    allows_some: bool
+    allows_some: bool8
 ) -> Step {
     let word: @[u8] = |text|::spelling(source, |input|::current_word_span(stream, cursor));
     let kind: u32 = |dispatch|::classify_enter_type_head(|input|::cursor_code(stream, cursor), word);
@@ -766,15 +766,15 @@ machine enter_named(
     generation: u32,
     tables: @mutable |trees|::SyntaxTreeTables,
     start: u64,
-    allows_some: bool,
+    allows_some: bool8,
     position: TypePosition
 ) -> Step {
     let names_before: u64 = tables.type_references.used;
-    let paths: bool = match position {
+    let paths: bool8 = match position {
         TypePosition::StaticApplication { allow_members } -> allow_members,
         _ -> position in TypePosition::Ordinary
     };
-    let application: bool = (position in TypePosition::TraitApplication) || (position in TypePosition::StaticApplication);
+    let application: bool8 = (position in TypePosition::TraitApplication) || (position in TypePosition::StaticApplication);
     transition |names|::parse_static_name(stream, cursor, generation, paths, @mutable tables.type_references) {
         |names|::NameResult::Full -> Step::Stop { result: TypeResult::Incomplete },
         |names|::NameResult::Expected { site, code } -> expected(site, code),
@@ -825,7 +825,7 @@ machine enter_named(
 machine applied_type(
     table: @|types|::TypeReferenceTable,
     node: |types|::TypeReferenceNode
-) -> bool {
+) -> bool8 {
     match node {
         |types|::TypeReferenceNode::Generic { .. } -> true,
         |types|::TypeReferenceNode::Constrained { constraints,.. } -> {
@@ -842,7 +842,7 @@ machine applied_type(
         constraints: @[|types|::DomainConstraint],
         offset: u64,
         remaining: u64
-    ) -> bool
+    ) -> bool8
         terminates by remaining {
         transition {
             offset >= constraints.length || remaining == 0 -> false,
@@ -881,7 +881,7 @@ machine unwind(
         TypeFrame::TypePrimary { probe, level, fallback as selected_fallback } -> {
             let fallback: |expressions|::TypeFallback = selected_fallback;
             stack.expressions.base = probe.base;
-            let accepted: bool = match fallback {
+            let accepted: bool8 = match fallback {
                 |expressions|::TypeFallback::Required -> true,
                 _ -> {
                     let index: u64 = current.arena_index as u64;
@@ -1042,7 +1042,7 @@ machine emit_array(
 // use this one loop. The suspended cursor occupies a frame, never a
 // recursive machine call or a second copy of the file tables.
 public data Stack {
-    without_domain_suffix: bool;
+    without_domain_suffix: bool8;
     pending_arguments: |args|::HandleList;
     frames: [TypeFrame; 128];
     depth: u64;
@@ -1194,7 +1194,7 @@ machine symbol_step(
 ) -> Step {
     transition result {
         |generic|::Result::Uninvoked { application, after,.. } -> {
-            let complete: bool = match head.position {
+            let complete: bool8 = match head.position {
                 |generic|::SelectionPosition::Declaration -> true,
                 |generic|::SelectionPosition::Type -> application.member.arena_index != 0,
                 |generic|::SelectionPosition::Expression -> application.member.arena_index != 0 && after.pos == head.site.end
@@ -1391,7 +1391,7 @@ public machine parse_proof_membership(
     stream: @|tokens|::CompactTokenStream,
     separator: |input|::ParserCursor,
     subject: |spans|::PageHandle,
-    alternatives: bool,
+    alternatives: bool8,
     tables: @mutable |trees|::SyntaxTreeTables
 ) -> ProofMember {
     mutable stack: Stack;
@@ -1403,7 +1403,7 @@ public machine parse_proof_membership_with_stack(
     stream: @|tokens|::CompactTokenStream,
     separator: |input|::ParserCursor,
     subject: |spans|::PageHandle,
-    alternatives: bool,
+    alternatives: bool8,
     tables: @mutable |trees|::SyntaxTreeTables,
     stack: @mutable Stack
 ) -> ProofMember {
@@ -2029,7 +2029,7 @@ machine advance_type(
                 false -> Step::Stop { result: TypeResult::Incomplete },
                 true -> {
                     // WithoutDomainSuffix applies only to the outer target.
-                    let target: bool = (depth == 0 && stack.without_domain_suffix) || (depth > 0 && depth <= stack.frames.length && (stack.frames[depth - 1] in TypeFrame::CastTarget));
+                    let target: bool8 = (depth == 0 && stack.without_domain_suffix) || (depth > 0 && depth <= stack.frames.length && (stack.frames[depth - 1] in TypeFrame::CastTarget));
                     transition {
                         !target && at_domain_suffix(source, stream, node, rest) ->
                             Step::Domain {

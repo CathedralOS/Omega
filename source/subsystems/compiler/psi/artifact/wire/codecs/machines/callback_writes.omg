@@ -10,7 +10,7 @@ public data Projection [copy] {
     callee: u32;
     target: u32;
     authored: u64;
-    used: bool;
+    used: bool8;
 }
 
 public data Projections {
@@ -25,7 +25,7 @@ public machine selected(
     input: @[u8],
     pos: @mutable |cursor|::Cursor,
     writes: @mutable u64
-) -> bool {
+) -> bool8 {
     let tag: |cursor|::ReadU8Result = |cursor|::cursor_byte(input, pos);
     let n: |cursor|::ReadU32Result = |cursor|::cursor_u32(input, pos);
     $writes = 0;
@@ -37,7 +37,7 @@ public machine selected(
         writes: @mutable u64,
         minimum: u64,
         n: u64
-    ) -> bool
+    ) -> bool8
         terminates by n {
         transition n == 0 {
             true -> true,
@@ -66,7 +66,7 @@ public machine read(
     scalars: u64,
     out: @mutable Projections,
     n: u64
-) -> bool {
+) -> bool8 {
     let arity: u64 = scalars +| (formals.span.count as u64);
     let end: u64 = formals.start;
     out.count = n;
@@ -82,7 +82,7 @@ public machine read(
         order: @[u8],
         rows: @mutable [Projection],
         i: u64
-    ) -> bool
+    ) -> bool8
         requires i <= rows.length
         terminates by rows.length - i {
         transition i == rows.length {
@@ -120,7 +120,7 @@ public machine read(
     machine before(
         a: Projection,
         b: Projection
-    ) -> bool {
+    ) -> bool8 {
         transition {
             a.binder != b.binder -> a.binder < b.binder,
             a.callee != b.callee -> a.callee < b.callee,
@@ -149,7 +149,7 @@ public machine commit(
     encoder: @mutable |digest|::DomainDigestEncoder,
     projections: @Projections,
     i: u64
-) -> bool
+) -> bool8
     requires i <= 64
     terminates by 64 - i {
     transition {
@@ -178,7 +178,7 @@ public machine apply(
     binder: u32,
     writes: u64,
     out: @mutable Projections
-) -> bool {
+) -> bool8 {
     let begin: u64 = actual.first as u64;
     let end: u64 = begin + (actual.count as u64);
     end <= table.count && end <= table.rows.length && begin <= end && walk(@table.rows[begin..end], parameters, binder, writes, out, 0)
@@ -190,7 +190,7 @@ public machine apply(
         writes: u64,
         out: @mutable Projections,
         i: u64
-    ) -> bool
+    ) -> bool8
         requires i <= args.length
         terminates by args.length - i {
         transition {
@@ -198,8 +198,8 @@ public machine apply(
             i >= 64 -> false,
             _ -> {
                 let row: |inputs|::Input = args[i];
-                let written: bool = (writes & 1) != 0;
-                let writable: bool = |inputs|::writable(row.access);
+                let written: bool8 = (writes & 1) != 0;
+                let writable: bool8 = |inputs|::writable(row.access);
                 transition {
                     written && !writable -> false,
                     writable && (row.place == 0 || row.place >(parameters.count as u64) || row.place > 64) -> false,
@@ -224,7 +224,7 @@ public machine apply(
         callee: u64,
         target: u64,
         i: u64
-    ) -> bool
+    ) -> bool8
         requires i <= 64
         terminates by 64 - i {
         transition {
@@ -242,7 +242,7 @@ public machine apply(
 public machine complete(
     projections: @Projections,
     i: u64
-) -> bool
+) -> bool8
     requires i <= 64
     terminates by 64 - i {
     transition {

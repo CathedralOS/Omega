@@ -12,7 +12,7 @@ public trait InterpreterHostNumericsTests {
 }
 
 machine require_true(
-    condition: bool
+    condition: bool8
 )
     crashes? Trap
     ensures condition {
@@ -1613,7 +1613,7 @@ machine build_deep_payload_chain(
                 field_start: chain_cursor,
                 field_count: 1u64
             };
-            let is_leaf: bool = chain_cursor + 1u64 == chain_depth;
+            let is_leaf: bool8 = chain_cursor + 1u64 == chain_depth;
             fields[chain_cursor] = |scnw|::NativeWordFieldDecl {
                 field_id: field_id,
                 is_erased: false,

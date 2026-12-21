@@ -14,13 +14,13 @@ public machine activation_storage_claim_shape(
 public machine activation_storage_places_equal(
     a: |flow|::ActivationPlace,
     b: |flow|::ActivationPlace
-) -> bool {
+) -> bool8 {
     |flow|::places_equal(a, b)
 }
 
 public machine activation_storage_place_under(
     child: |flow|::ActivationPlace,
     parent: |flow|::ActivationPlace
-) -> bool {
+) -> bool8 {
     |flow|::place_under(child, parent)
 }

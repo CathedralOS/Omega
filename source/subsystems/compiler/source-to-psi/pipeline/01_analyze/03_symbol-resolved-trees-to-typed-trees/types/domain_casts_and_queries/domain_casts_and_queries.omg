@@ -24,7 +24,7 @@ public machine dcq_walk_domain_cast_operand(
 // 2. domain_cast_accounting.omg
 public machine dcq_mark_inner_cast_entries(
     sites: @[|dca|::CastSite],
-    is_inner: @mutable [bool]
+    is_inner: @mutable [bool8]
 ) -> u64 {
     |dca|::mark_inner_cast_entries(sites, is_inner)
 }
@@ -39,7 +39,7 @@ public machine dcq_resolve_unique_cast_owner(
 
 public machine dcq_has_non_exact_carried_domain(
     constraint_kinds: @[u8]
-) -> bool {
+) -> bool8 {
     |osa|::has_non_exact_carried_domain(constraint_kinds)
 }
 
@@ -61,53 +61,53 @@ public machine dcq_plan_cast_run_fast_paths(
 public machine dcq_step_needs_before_view_wrap(
     position: u64,
     entry_kind: u8
-) -> bool {
+) -> bool8 {
     |osa|::step_needs_before_view_wrap(position, entry_kind)
 }
 
 public machine dcq_domain_label_may_strip_carrier_prefix(
-    has_double_colon: bool
-) -> bool {
+    has_double_colon: bool8
+) -> bool8 {
     |osa|::domain_label_may_strip_carrier_prefix(has_double_colon)
 }
 
 public machine dcq_domain_target_matches_scalar(
-    target_is_generic_carrier: bool,
+    target_is_generic_carrier: bool8,
     target_scalar_type_id: u64,
     value_scalar_type_id: u64
-) -> bool
+) -> bool8
     reaches none {
     |osa|::domain_target_matches_scalar(target_is_generic_carrier, target_scalar_type_id, value_scalar_type_id)
 }
 
 public machine dcq_should_forward_plain_scalar_expected_type(
-    is_entry_cast: bool,
-    expected_is_plain_scalar: bool
-) -> bool
+    is_entry_cast: bool8,
+    expected_is_plain_scalar: bool8
+) -> bool8
     reaches none {
     |osa|::should_forward_plain_scalar_expected_type(is_entry_cast, expected_is_plain_scalar)
 }
 
 public machine dcq_validate_slice_element_domain_cast(
-    is_slice_element_cast: bool,
-    removes_cleanup_domain: bool,
-    element_geometry_unchanged: bool
+    is_slice_element_cast: bool8,
+    removes_cleanup_domain: bool8,
+    element_geometry_unchanged: bool8
 ) -> u8
     reaches none {
     |osa|::validate_slice_element_domain_cast(is_slice_element_cast, removes_cleanup_domain, element_geometry_unchanged)
 }
 
 public machine dcq_should_preserve_reference_descriptor_in_coercion(
-    expr_is_cast_or_borrow: bool,
-    result_is_reference_descriptor: bool
-) -> bool
+    expr_is_cast_or_borrow: bool8,
+    result_is_reference_descriptor: bool8
+) -> bool8
     reaches none {
     |osa|::should_preserve_reference_descriptor_in_coercion(expr_is_cast_or_borrow, result_is_reference_descriptor)
 }
 
 public machine dcq_split_and_merge_scalar_element_qualification(
-    has_arithmetic_policy: bool,
-    has_nominal_or_predicated_domains: bool
+    has_arithmetic_policy: bool8,
+    has_nominal_or_predicated_domains: bool8
 ) -> |osa|::SplitElementQualification
     reaches none {
     |osa|::split_and_merge_scalar_element_qualification(has_arithmetic_policy, has_nominal_or_predicated_domains)

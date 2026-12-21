@@ -26,23 +26,23 @@ public data FlatResultCases [copy] {
 }
 
 public data FactLookup [copy] {
-    found: bool;
+    found: bool8;
     case_mask: u64;
 }
 
 public data FactInsertSliceResult [copy] {
-    ok: bool;
+    ok: bool8;
     next_len: u64;
 }
 
 public data FactJoinSliceResult [copy] {
-    ok: bool;
+    ok: bool8;
     root_type: u64;
     len: u64;
 }
 
 data FactJoinLoopResult [copy] {
-    ok: bool;
+    ok: bool8;
     written: u64;
 }
 
@@ -139,7 +139,7 @@ public machine compact_path_prefix(
 machine facts_paths_valid(
     entries: @[ResultFactEntry],
     i: u64
-) -> bool
+) -> bool8
     requires i <= entries.length
     reaches none
     terminates by entries.length - i {
@@ -252,7 +252,7 @@ public machine flat_result_cases_insert_fact_slices(
     transition path.len <= 4u64 && root_type != 0u64 && len <= facts.length {
         true -> {
             let position: u64 = fact_lower_bound(@facts[0u64..len], 0u64, len, path);
-            let hit: bool = match position < len {
+            let hit: bool8 = match position < len {
                 true -> compact_path_cmp(facts[position].path, path) == 0i8,
                 _ -> false
             };
@@ -281,7 +281,7 @@ public machine flat_result_cases_insert_fact(
     cases: @mutable FlatResultCases,
     path: |cr|::CompactPath,
     case_mask: u64
-) -> bool
+) -> bool8
     reaches none {
     let res: FactInsertSliceResult = flat_result_cases_insert_fact_slices(cases.root_type, @mutable cases.facts[..], cases.len, path, case_mask);
     match res.ok {
@@ -300,7 +300,7 @@ machine excludes_payload_slice_loop(
     path: |cr|::CompactPath,
     position: u64,
     limit: u64
-) -> bool
+) -> bool8
     requires len <= facts.length && position <= limit && limit <= 4u64
     reaches none
     terminates by limit - position {
@@ -308,7 +308,7 @@ machine excludes_payload_slice_loop(
         false -> false,
         true -> {
             let segment: |cr|::PathSeg = path.segs[position];
-            let excluded_here: bool = match segment.kind == 1u64 && segment.id < 64u64 {
+            let excluded_here: bool8 = match segment.kind == 1u64 && segment.id < 64u64 {
                 true -> {
                     let prefix: |cr|::CompactPath = compact_path_prefix(path, position);
                     let active: FactLookup = flat_result_cases_get_fact_slices(cases_root_type, facts, len, prefix);
@@ -331,7 +331,7 @@ public machine flat_result_cases_excludes_payload_slices(
     len: u64,
     root_type: u64,
     path: |cr|::CompactPath
-) -> bool
+) -> bool8
     reaches none {
     match cases_root_type == 0u64 || cases_root_type != root_type || len == 0u64 || len > facts.length || path.len > 4u64 {
         true -> false,
@@ -343,7 +343,7 @@ public machine flat_result_cases_excludes_payload(
     cases: @FlatResultCases,
     root_type: u64,
     path: |cr|::CompactPath
-) -> bool
+) -> bool8
     reaches none {
     flat_result_cases_excludes_payload_slices(cases.root_type, @cases.facts[..], cases.len, root_type, path)
 }

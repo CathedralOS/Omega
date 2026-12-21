@@ -248,7 +248,7 @@ public machine supported_clauses(
     page: @|machines|::ClausePage,
     span: |rel|::PageHandleSpan,
     generation: u32
-) -> bool {
+) -> bool8 {
     let first: u64 = span.start.arena_index as u64;
     let count: u64 = span.count as u64;
     let used: u64 = page.used as u64;
@@ -264,7 +264,7 @@ machine clauses(
     items: @[|machines|::OperationalClause],
     index: u64,
     count: u64
-) -> bool
+) -> bool8
     terminates by count {
     transition {
         count == 0 -> true,
@@ -288,7 +288,7 @@ machine compatible_signatures(
     base: |machines|::Machine,
     implementation: |machines|::Machine,
     typed: @|types|::TypedSyntaxSideTable
-) -> bool {
+) -> bool8 {
     let required: u64 = base.return_type.arena_index as u64;
     let supplied: u64 = implementation.return_type.arena_index as u64;
     let generation: u32 = roots.tables.text.sources[0].generation;
@@ -312,14 +312,14 @@ machine compatible_signatures(
 
     machine closed(
         signature: |machines|::Machine
-    ) -> bool {
+    ) -> bool8 {
         signature.parameters.count == 0 && signature.native_callback_parameters.count == 0 && signature.generics.type_parameters.count == 0 && signature.generics.lifetime_parameters.count == 0
             && signature.service_reaches.count == 0 && !signature.service_reach_is_installation_bound && signature.invokes.count == 0
     }
 }
 
 data ResultBound [copy] {
-    valid: bool;
+    valid: bool8;
     comparison: u8;
     magnitude: u64;
 }
@@ -404,7 +404,7 @@ machine same_bounds(
     required: |rel|::PageHandleSpan,
     actual: |rel|::PageHandleSpan,
     remaining: u32
-) -> bool
+) -> bool8
     terminates by remaining {
     let offset: u32 = required.count -| remaining;
     let first: u64 = handle_at(required, offset);
@@ -514,7 +514,7 @@ machine member(
         key == 0 || id == 0 || id > page.items.length || id >(page.used as u64) -> 0,
         _ -> {
             let item: |machines|::ConformanceMember = page.items[id - 1];
-            let matches: bool = match item {
+            let matches: bool8 = match item {
                 |machines|::ConformanceMember::Machine { entry,.. } -> name_id(source, table, entry) == key,
                 _ -> false
             };

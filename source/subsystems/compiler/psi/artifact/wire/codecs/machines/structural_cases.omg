@@ -87,7 +87,7 @@ machine arms(
     dispatch: Dispatch,
     seen: u64,
     index: u64
-) -> bool
+) -> bool8
     requires index <= dispatch.count
     terminates by dispatch.count - index {
     let at: u64 = table.count;
@@ -117,7 +117,7 @@ machine arms(
                     let incoming: u64 = locals.excluded;
                     |homes|::refine_cases(locals, dispatch.source, row.tag, true);
                     let result: |homes|::RemainingRoots = |homes|::cleanup(bytes, pos, locals, actions.value as u64, false);
-                    let ok: bool = structural.ok && structural.value == 0 && actions.ok && result.ok && |homes|::record_arrival(
+                    let ok: bool8 = structural.ok && structural.value == 0 && actions.ok && result.ok && |homes|::record_arrival(
                         locals,
                         row.target,
                         result.roots
@@ -141,7 +141,7 @@ public machine has_target(
     table: @Table,
     dispatch: Dispatch,
     target: u64
-) -> bool {
+) -> bool8 {
     walk(table, dispatch.first, dispatch.count, target)
 
     machine walk(
@@ -149,7 +149,7 @@ public machine has_target(
         first: u64,
         count: u64,
         target: u64
-    ) -> bool
+    ) -> bool8
         terminates by count {
         transition {
             count == 0 -> false,
@@ -165,7 +165,7 @@ public machine fresh_edge(
     first: u64,
     count: u64,
     edge: u64
-) -> bool
+) -> bool8
     terminates by count {
     transition {
         count == 0 -> true,
@@ -184,7 +184,7 @@ machine fields(
     payload: |homes|::CaseFields,
     remaining: u64,
     seen: u64
-) -> bool
+) -> bool8
     terminates by remaining {
     let at: u64 = table.used;
     transition {

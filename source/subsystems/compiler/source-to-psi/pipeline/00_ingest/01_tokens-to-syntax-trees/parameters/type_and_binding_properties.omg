@@ -59,7 +59,7 @@ public machine apply_multiplicity_property(
 // Validate clauses on a structural machine parameter contract.
 public machine validate_structural_machine_contract(
     admitted_same_stack_bytes: u64,
-    service_reach_is_installation_bound: bool
+    service_reach_is_installation_bound: bool8
 ) -> u32 {
     transition admitted_same_stack_bytes != 0u64 {
         true -> STRUCTURAL_CONTRACT_STACK_FORBIDDEN,

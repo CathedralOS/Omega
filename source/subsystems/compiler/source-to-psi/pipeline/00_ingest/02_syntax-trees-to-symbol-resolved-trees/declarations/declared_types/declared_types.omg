@@ -58,11 +58,11 @@ public data BindingUseKind [copy] {
 }
 
 public data TypeRefNode [copy] {
-    has_primary: bool;
+    has_primary: bool8;
     primary_child: u64;
-    has_secondary: bool;
+    has_secondary: bool8;
     secondary_child: u64;
-    has_alias_origin: bool;
+    has_alias_origin: bool8;
     alias_origin: u64;
 }
 
@@ -73,7 +73,7 @@ public data SourcePathSpan [copy] {
 }
 
 public data JoinedSpanResult [copy] {
-    valid: bool;
+    valid: bool8;
     source_id: u32;
     start: u64;
     end: u64;
@@ -83,7 +83,7 @@ machine contains_u64_step(
     values: @[u64],
     target: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= values.length
     terminates by values.length - idx {
     match idx >= values.length {
@@ -100,7 +100,7 @@ machine contains_u64_step(
 public machine contains_u64(
     values: @[u64],
     target: u64
-) -> bool {
+) -> bool8 {
     contains_u64_step(values, target, 0u64)
 }
 
@@ -196,7 +196,7 @@ public machine insert_sorted_unique(
                         true -> len,
                         false -> {
                             let pos: u64 = lower_bound_u64(buf, len, value);
-                            let already_present: bool = match pos < len {
+                            let already_present: bool8 = match pos < len {
                                 true -> buf[pos] == value,
                                 false -> false
                             };
@@ -224,7 +224,7 @@ public machine insert_sorted_unique(
 data AliasApplicationShape [copy] {
     public_parameters: u64;
     public_arguments: u64;
-    misplaced_opening: bool;
+    misplaced_opening: bool8;
 }
 
 machine application_shape(
@@ -239,8 +239,8 @@ machine application_shape(
     transition position == limit {
         true -> shape,
         false -> {
-            let witness: bool = position < roles.length && roles[position] in GenericParamRole::PackageWitness;
-            let opening: bool = position < arguments.length && arguments[position] in TypeArgKind::SomeOpening;
+            let witness: bool8 = position < roles.length && roles[position] in GenericParamRole::PackageWitness;
+            let opening: bool8 = position < arguments.length && arguments[position] in TypeArgKind::SomeOpening;
             let next: AliasApplicationShape = AliasApplicationShape {
                 public_parameters: match position < roles.length && !witness {
                     true -> shape.public_parameters + 1,
@@ -270,8 +270,8 @@ public machine validate_alias_application(
         false -> args.length
     };
     let shape: AliasApplicationShape = application_shape(roles, args, 0, limit, AliasApplicationShape { .. });
-    let has_opening: bool = shape.public_arguments < args.length;
-    let has_witness: bool = shape.public_parameters < roles.length;
+    let has_opening: bool8 = shape.public_arguments < args.length;
+    let has_witness: bool8 = shape.public_parameters < roles.length;
     // Preserve diagnostic priority even when more than one check fails.
     transition {
         has_opening && args.length > roles.length -> AliasCheckOutcome::PackageArgCountMismatch,
@@ -286,14 +286,14 @@ public machine validate_alias_application(
 machine has_requires_contract_step(
     contracts: @[ContractKind],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= contracts.length
     terminates by contracts.length - idx {
     match idx >= contracts.length {
         true -> false,
         false -> {
             let kind: ContractKind = contracts[idx];
-            let is_req: bool = match kind {
+            let is_req: bool8 = match kind {
                 ContractKind::Requires -> true,
                 _ -> false
             };
@@ -308,14 +308,14 @@ machine has_requires_contract_step(
 machine has_value_binder_step(
     binders: @[BinderKind],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= binders.length
     terminates by binders.length - idx {
     match idx >= binders.length {
         true -> false,
         false -> {
             let kind: BinderKind = binders[idx];
-            let is_val: bool = match kind {
+            let is_val: bool8 = match kind {
                 BinderKind::ValueBinder -> true,
                 _ -> false
             };
@@ -335,7 +335,7 @@ machine has_value_binder_step(
 public machine admit_callable_binders(
     binders: @[BinderKind],
     contracts: @[ContractKind]
-) -> bool {
+) -> bool8 {
     match has_value_binder_step(binders, 0u64) {
         false -> true,
         true -> has_requires_contract_step(contracts, 0u64)
@@ -345,7 +345,7 @@ public machine admit_callable_binders(
 machine push_if_present(
     pending: @mutable [u64],
     len: u64,
-    present: bool,
+    present: bool8,
     value: u64
 ) -> u64
     requires len <= pending.length
@@ -370,7 +370,7 @@ machine mark_header_worklist_step(
     pending_len: u64,
     seen: @mutable [u64],
     seen_len: u64,
-    marked: @mutable [bool],
+    marked: @mutable [bool8],
     budget: u64
 ) -> u64
     requires pending_len <= pending.length && seen_len <= seen.length
@@ -412,21 +412,21 @@ machine mark_header_worklist_step(
 }
 
 public data HeaderMarkResult [copy] {
-    ok: bool;
+    ok: bool8;
     visited_count: u64;
 }
 
 data PushChildState [copy] {
-    ok: bool;
+    ok: bool8;
     pending_len: u64;
     seen_len: u64;
 }
 
 machine dt_all_false_loop(
-    marked: @[bool],
+    marked: @[bool8],
     idx: u64,
     limit: u64
-) -> bool
+) -> bool8
     requires limit <= marked.length && idx <= limit
     terminates by limit - idx {
     transition idx < limit {
@@ -440,7 +440,7 @@ machine dt_all_false_loop(
 }
 
 machine dt_clear_bools_loop(
-    marked: @mutable [bool],
+    marked: @mutable [bool8],
     idx: u64,
     limit: u64
 )
@@ -459,7 +459,7 @@ machine dt_u64_strictly_ascending(
     values: @[u64],
     idx: u64,
     len: u64
-) -> bool
+) -> bool8
     requires len <= values.length && idx <= len
     terminates by len - idx {
     transition idx < len {
@@ -572,9 +572,9 @@ machine dt_push_unmarked_child(
     node_count: u64,
     pending: @mutable [u64],
     seen: @mutable [u64],
-    marked: @mutable [bool],
+    marked: @mutable [bool8],
     state: PushChildState,
-    present: bool,
+    present: bool8,
     child: u64
 ) -> PushChildState
     requires node_count <= marked.length && state.pending_len <= pending.length && state.seen_len <= seen.length
@@ -612,7 +612,7 @@ machine mark_header_push_marked_step(
     pending_len: u64,
     seen: @mutable [u64],
     seen_len: u64,
-    marked: @mutable [bool],
+    marked: @mutable [bool8],
     budget: u64
 ) -> HeaderMarkResult
     requires nodes.length <= marked.length && pending_len <= pending.length && seen_len <= seen.length
@@ -658,7 +658,7 @@ public machine mark_header_references_checked(
     root_id: u64,
     pending: @mutable [u64],
     seen: @mutable [u64],
-    marked: @mutable [bool]
+    marked: @mutable [bool8]
 ) -> HeaderMarkResult
     ensures result.visited_count <= seen.length {
     match marked.length < nodes.length {
@@ -700,7 +700,7 @@ public machine mark_header_references(
     root_id: u64,
     pending: @mutable [u64],
     seen: @mutable [u64],
-    marked: @mutable [bool]
+    marked: @mutable [bool8]
 ) -> u64 {
     match marked.length >= nodes.length && dt_all_false_loop(@marked[..], 0u64, nodes.length) {
         true -> {
@@ -729,16 +729,16 @@ public machine mark_header_references(
     against callable-scope shadowing, proof bindings, and alias formal parameters.
 */
 public machine classify_alias_expression_use(
-    in_callable_scope: bool,
-    is_result_name: bool,
-    hidden_by_callable: bool,
+    in_callable_scope: bool8,
+    is_result_name: bool8,
+    hidden_by_callable: bool8,
     proof_bindings: @[u32],
     name_id: u32,
-    matches_alias_param: bool,
-    single_segment_name: bool,
-    param_is_const: bool
+    matches_alias_param: bool8,
+    single_segment_name: bool8,
+    param_is_const: bool8
 ) -> BindingUseKind {
-    let proof: bool = |bound_names|::bound_stack_contains(proof_bindings, proof_bindings.length, name_id);
+    let proof: bool8 = |bound_names|::bound_stack_contains(proof_bindings, proof_bindings.length, name_id);
     transition {
         in_callable_scope && (proof || is_result_name || hidden_by_callable) -> BindingUseKind::IgnoredShadowed,
         proof -> BindingUseKind::UnresolvedOperand,
@@ -754,12 +754,12 @@ public machine classify_alias_expression_use(
     or left untouched.
 */
 public machine classify_static_operand(
-    is_declaration_operand: bool,
-    has_member: bool,
-    root_is_bound: bool,
-    direct_payload_free_case: bool,
-    prefix_is_alias: bool,
-    expanded_payload_free_case: bool
+    is_declaration_operand: bool8,
+    has_member: bool8,
+    root_is_bound: bool8,
+    direct_payload_free_case: bool8,
+    prefix_is_alias: bool8,
+    expanded_payload_free_case: bool8
 ) -> StaticOperandDecision {
     match is_declaration_operand {
         true -> StaticOperandDecision::PreserveDeclarationOperand,
@@ -773,7 +773,7 @@ public machine classify_static_operand(
                             match direct_payload_free_case {
                                 true -> StaticOperandDecision::DirectPayloadFreeCase,
                                 false -> {
-                                    let alias_case: bool = match prefix_is_alias {
+                                    let alias_case: bool8 = match prefix_is_alias {
                                         true -> expanded_payload_free_case,
                                         false -> false
                                     };
@@ -848,7 +848,7 @@ public data StaticCallOwnerOutcome [copy] {
 // rejects `some <builtin>` package opening binders with `BindingNameConflict`
 // carrying `TypeLookup::BuiltinSomeOpening`.
 public machine validate_some_opening_package_name(
-    is_builtin_type_spelling: bool
+    is_builtin_type_spelling: bool8
 ) -> SomeOpeningNameOutcome
     reaches none {
     match is_builtin_type_spelling {
@@ -876,8 +876,8 @@ public machine validate_named_conformance_alias(
 // to a `GenericConstParam` while an enclosing parent scope declares a named
 // conformance with the same spelling.
 public machine classify_static_call_owner(
-    local_candidate_is_const_param: bool,
-    enclosing_parent_has_conformance: bool
+    local_candidate_is_const_param: bool8,
+    enclosing_parent_has_conformance: bool8
 ) -> StaticCallOwnerOutcome
     reaches none {
     match local_candidate_is_const_param && enclosing_parent_has_conformance {

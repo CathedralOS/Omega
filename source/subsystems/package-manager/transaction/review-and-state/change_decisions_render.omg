@@ -22,14 +22,14 @@ public data AuditPackageEntry [copy] {
     name_offset: u64;
     name_length: u64;
     identity_prefix: [u8; 6];
-    audit_recommended: bool;
+    audit_recommended: bool8;
 }
 
 public data ChangeDecisionTargetRow [copy] {
     target_name_offset: u64;
     target_name_length: u64;
     rendered_bytes: u64;
-    disk_present: bool;
+    disk_present: bool8;
     disk_bytes: u64;
     recovery_outcome: u64;
     parse_error_offset: u64;
@@ -41,7 +41,7 @@ public data ChangeDecisionTargetRow [copy] {
 
 public data ChangeDecisionsReportOutcome [copy] {
     status: u64;
-    blocked: bool;
+    blocked: bool8;
     total_bytes: u64;
     resolutions_count: u64;
     reads_count: u64;
@@ -50,12 +50,12 @@ public data ChangeDecisionsReportOutcome [copy] {
 }
 
 public data FormatPathOutcome [copy] {
-    ok: bool;
+    ok: bool8;
     written: u64;
 }
 
 data WriteStep [copy] {
-    ok: bool;
+    ok: bool8;
     written: u64;
 }
 
@@ -68,7 +68,7 @@ machine span_in_bounds(
     offset: u64,
     length: u64,
     pool_len: u64
-) -> bool {
+) -> bool8 {
     transition offset <= pool_len {
         false -> false,
         true -> length <= pool_len - offset
@@ -195,7 +195,7 @@ machine format_u64_decimal(
 }
 
 data BudgetStep [copy] {
-    fits: bool;
+    fits: bool8;
     remaining: u64;
 }
 
@@ -212,7 +212,7 @@ machine consume_budget(
 machine bytes_contain_nul_loop(
     bytes: @[u8],
     byte_index: u64
-) -> bool
+) -> bool8
     requires byte_index <= bytes.length
     terminates by bytes.length - byte_index {
     transition byte_index < bytes.length {
@@ -228,7 +228,7 @@ machine bytes_contain_nul_loop(
 machine component_bytes_valid_loop(
     name: @[u8],
     byte_index: u64
-) -> bool
+) -> bool8
     requires byte_index <= name.length
     terminates by name.length - byte_index {
     transition byte_index < name.length {
@@ -245,12 +245,12 @@ machine component_bytes_valid_loop(
 
 machine is_safe_path_component(
     name: @[u8]
-) -> bool {
+) -> bool8 {
     transition name.length == 0u64 {
         true -> false,
         false -> {
-            let is_dot: bool = name.length == 1u64 && name[0u64] == 46u8;
-            let is_dot_dot: bool = name.length == 2u64 && name[0u64] == 46u8 && name[1u64] == 46u8;
+            let is_dot: bool8 = name.length == 1u64 && name[0u64] == 46u8;
+            let is_dot_dot: bool8 = name.length == 2u64 && name[0u64] == 46u8 && name[1u64] == 46u8;
             transition is_dot || is_dot_dot {
                 true -> false,
                 false -> component_bytes_valid_loop(name, 0u64)
@@ -342,7 +342,7 @@ public machine format_state_document_path(
                 },
                 false -> {
                     let last_byte: u8 = project_root[project_root.length - 1u64];
-                    let has_trailing_slash: bool = last_byte == 47u8;
+                    let has_trailing_slash: bool8 = last_byte == 47u8;
                     let mid: @[u8] = match has_trailing_slash {
                         true -> "build/package-manager/",
                         false -> "/build/package-manager/"
@@ -384,7 +384,7 @@ public machine format_state_document_path(
 
 // Mirrors `state.rs::discard` canonical status report strings.
 public machine discard_review_report_bytes(
-    had_pending_proposal: bool
+    had_pending_proposal: bool8
 ) -> @[u8] {
     match had_pending_proposal {
         true -> "Discarded the pending package proposal. Existing review documents remain diagnostic files; accepted project files were not rolled back.",
@@ -396,7 +396,7 @@ machine audits_valid_loop(
     audits: @[AuditPackageEntry],
     pool_len: u64,
     audit_index: u64
-) -> bool
+) -> bool8
     requires audit_index <= audits.length
     terminates by audits.length - audit_index {
     transition audit_index < audits.length {
@@ -416,7 +416,7 @@ machine targets_valid_loop(
     text_pool: @[u8],
     audits_len: u64,
     target_index: u64
-) -> bool
+) -> bool8
     requires target_index <= targets.length
     terminates by targets.length - target_index {
     transition target_index < targets.length {
@@ -424,10 +424,10 @@ machine targets_valid_loop(
         true -> {
             let row: ChangeDecisionTargetRow = targets[target_index];
             let pool_len: u64 = text_pool.length;
-            let outcome_ok: bool = row.recovery_outcome <= CD_RECOVER_PARSE_ERROR;
-            let name_span_ok: bool = row.target_name_offset <= pool_len && row.target_name_length <= pool_len - row.target_name_offset;
-            let err_ok: bool = span_in_bounds(row.parse_error_offset, row.parse_error_length, pool_len);
-            let audit_ok: bool = span_in_bounds(row.audit_start, row.audit_count, audits_len);
+            let outcome_ok: bool8 = row.recovery_outcome <= CD_RECOVER_PARSE_ERROR;
+            let name_span_ok: bool8 = row.target_name_offset <= pool_len && row.target_name_length <= pool_len - row.target_name_offset;
+            let err_ok: bool8 = span_in_bounds(row.parse_error_offset, row.parse_error_length, pool_len);
+            let audit_ok: bool8 = span_in_bounds(row.audit_start, row.audit_count, audits_len);
             transition outcome_ok && name_span_ok && err_ok && audit_ok {
                 false -> false,
                 true -> {
@@ -444,7 +444,7 @@ machine targets_valid_loop(
 
 machine fail_with_error(
     status: u64,
-    blocked: bool,
+    blocked: bool8,
     total_bytes: u64,
     resolutions: u64,
     reads: u64,
@@ -479,7 +479,7 @@ machine fail_with_error(
 }
 
 machine fail_missing_doc(
-    blocked: bool,
+    blocked: bool8,
     total_bytes: u64,
     resolutions: u64,
     reads: u64,
@@ -531,7 +531,7 @@ machine fail_missing_doc(
 }
 
 machine fail_corrupt_doc(
-    blocked: bool,
+    blocked: bool8,
     total_bytes: u64,
     resolutions: u64,
     reads: u64,
@@ -689,7 +689,7 @@ machine append_audit_recommendations_loop(
 machine append_rejection_line(
     report_out: @mutable [u8],
     rep_cursor: u64,
-    is_rejected: bool,
+    is_rejected: bool8,
     target_name: @[u8]
 ) -> WriteStep
     requires rep_cursor <= report_out.length
@@ -710,7 +710,7 @@ machine append_target_report_lines(
     report_out: @mutable [u8],
     rep_cursor: u64,
     target_name: @[u8],
-    is_rejected: bool,
+    is_rejected: bool8,
     source_package_count: u64,
     audits: @[AuditPackageEntry],
     text_pool: @[u8],
@@ -792,10 +792,10 @@ machine assemble_targets_loop(
     audits: @[AuditPackageEntry],
     text_pool: @[u8],
     target_index: u64,
-    resume: bool,
+    resume: bool8,
     byte_limit: u64,
     total_bytes: u64,
-    blocked: bool,
+    blocked: bool8,
     resolutions: u64,
     reads: u64,
     report_out: @mutable [u8],
@@ -841,7 +841,7 @@ machine assemble_targets_loop(
                                 true -> row.disk_bytes,
                                 false -> row.rendered_bytes
                             };
-                            let exceeds_budget: bool = add_bytes > byte_limit - total_bytes;
+                            let exceeds_budget: bool8 = add_bytes > byte_limit - total_bytes;
                             transition !resume && exceeds_budget {
                                 true ->
                                     fail_with_error(
@@ -873,8 +873,8 @@ machine assemble_targets_loop(
                                                     transition row.recovery_outcome >= CD_RECOVER_PARSE_ERROR {
                                                         true -> fail_corrupt_doc(blocked, next_bytes, resolutions, reads, target_name, parse_err, error_out),
                                                         false -> {
-                                                            let is_unresolved: bool = row.recovery_outcome == CD_RECOVER_UNRESOLVED;
-                                                            let is_rejected: bool = row.recovery_outcome == CD_RECOVER_SOME_REJECTED;
+                                                            let is_unresolved: bool8 = row.recovery_outcome == CD_RECOVER_UNRESOLVED;
+                                                            let is_rejected: bool8 = row.recovery_outcome == CD_RECOVER_SOME_REJECTED;
                                                             let next_resolutions: u64 = match is_unresolved {
                                                                 true -> resolutions,
                                                                 false -> resolutions + 1u64
@@ -962,7 +962,7 @@ machine measure_audit_recommendations_loop(
 machine measure_target_report_lines(
     remaining: u64,
     target_name_len: u64,
-    is_rejected: bool,
+    is_rejected: bool8,
     source_package_count: u64,
     audits: @[AuditPackageEntry],
     audit_start: u64,
@@ -1008,7 +1008,7 @@ machine measure_target_report_lines(
 
 data PreflightDecisionsOutcome [copy] {
     kind: u64;
-    blocked: bool;
+    blocked: bool8;
     total_bytes: u64;
     resolutions_count: u64;
     reads_count: u64;
@@ -1020,13 +1020,13 @@ machine preflight_targets_loop(
     audits: @[AuditPackageEntry],
     text_pool_len: u64,
     target_index: u64,
-    resume: bool,
+    resume: bool8,
     byte_limit: u64,
     total_bytes: u64,
-    blocked: bool,
+    blocked: bool8,
     resolutions: u64,
     reads: u64,
-    report_fits: bool,
+    report_fits: bool8,
     report_remaining: u64
 ) -> PreflightDecisionsOutcome
     requires target_index <= targets.length
@@ -1091,7 +1091,7 @@ machine preflight_targets_loop(
                                 true -> row.disk_bytes,
                                 false -> row.rendered_bytes
                             };
-                            let exceeds_budget: bool = add_bytes > byte_limit - total_bytes;
+                            let exceeds_budget: bool8 = add_bytes > byte_limit - total_bytes;
                             transition !resume && exceeds_budget {
                                 true ->
                                     PreflightDecisionsOutcome {
@@ -1137,8 +1137,8 @@ machine preflight_targets_loop(
                                                                 error_target_index: target_index
                                                             },
                                                         false -> {
-                                                            let is_unresolved: bool = row.recovery_outcome == CD_RECOVER_UNRESOLVED;
-                                                            let is_rejected: bool = row.recovery_outcome == CD_RECOVER_SOME_REJECTED;
+                                                            let is_unresolved: bool8 = row.recovery_outcome == CD_RECOVER_UNRESOLVED;
+                                                            let is_rejected: bool8 = row.recovery_outcome == CD_RECOVER_SOME_REJECTED;
                                                             let next_resolutions: u64 = match is_unresolved {
                                                                 true -> resolutions,
                                                                 false -> resolutions + 1u64
@@ -1193,15 +1193,15 @@ public machine assemble_change_decisions_report(
     targets: @[ChangeDecisionTargetRow],
     audits: @[AuditPackageEntry],
     text_pool: @[u8],
-    resume: bool,
-    missing_baseline: bool,
+    resume: bool8,
+    missing_baseline: bool8,
     byte_limit: u64,
     report_out: @mutable [u8],
     error_out: @mutable [u8]
 ) -> ChangeDecisionsReportOutcome
     ensures result.report_written <= report_out.length
     ensures result.error_written <= error_out.length {
-    let valid_inputs: bool = audits_valid_loop(audits, text_pool.length, 0u64) && targets_valid_loop(targets, text_pool, audits.length, 0u64);
+    let valid_inputs: bool8 = audits_valid_loop(audits, text_pool.length, 0u64) && targets_valid_loop(targets, text_pool, audits.length, 0u64);
     transition valid_inputs {
         false -> invalid_input_outcome(),
         true -> {

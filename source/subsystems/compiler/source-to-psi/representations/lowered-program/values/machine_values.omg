@@ -35,20 +35,20 @@ public data MachineValues [copy] {
 }
 
 public data ValueLookupResult [copy] {
-    found: bool;
+    found: bool8;
     row: ValueRow;
 }
 
 public machine value_row_is_storage_observation(
     row: ValueRow
-) -> bool {
+) -> bool8 {
     row.origin_kind == VALUE_ORIGIN_STORAGE_CONTENT
 }
 
 machine value_row_equals(
     a: ValueRow,
     b: ValueRow
-) -> bool {
+) -> bool8 {
     a.scalar_type_tag == b.scalar_type_tag && a.origin_kind == b.origin_kind && a.origin_payload == b.origin_payload
 }
 
@@ -102,7 +102,7 @@ public machine mv_len(
 public machine mv_is_empty(
     pool: @ValueSectionPool,
     mv: MachineValues
-) -> bool {
+) -> bool8 {
     mv_len(pool, mv) == 0u64
 }
 
@@ -223,8 +223,8 @@ public machine mv_push(
         observation_tail_section: mv.observation_tail_section
     };
     let cur_len: u64 = mv_len(pool, mv_copy);
-    let obs_empty: bool = mv.observation_tail_section < MV_MAX_POOL_SECTIONS && pool.sections[mv.observation_tail_section].len == 0u64;
-    let use_produced: bool = obs_empty && !value_row_is_storage_observation(row);
+    let obs_empty: bool8 = mv.observation_tail_section < MV_MAX_POOL_SECTIONS && pool.sections[mv.observation_tail_section].len == 0u64;
+    let use_produced: bool8 = obs_empty && !value_row_is_storage_observation(row);
     let target_sec: u64 = match use_produced {
         true -> mv.produced_section,
         _ -> mv.observation_tail_section
@@ -261,7 +261,7 @@ public machine mv_set(
     mv: @mutable MachineValues,
     value_id: u64,
     row: ValueRow
-) -> bool {
+) -> bool8 {
     transition value_id == 0u64 || mv.produced_section >= MV_MAX_POOL_SECTIONS || mv.observation_tail_section >= MV_MAX_POOL_SECTIONS {
         true -> false,
         _ -> {
@@ -311,7 +311,7 @@ machine sections_equal(
     pool: @ValueSectionPool,
     a_id: u64,
     b_id: u64
-) -> bool
+) -> bool8
     requires a_id < MV_MAX_POOL_SECTIONS && b_id < MV_MAX_POOL_SECTIONS {
     let alen: u64 = pool.sections[a_id].len;
     let blen: u64 = pool.sections[b_id].len;
@@ -326,7 +326,7 @@ machine sections_equal(
         b_id: u64,
         i: u64,
         n: u64
-    ) -> bool
+    ) -> bool8
         requires a_id < MV_MAX_POOL_SECTIONS && b_id < MV_MAX_POOL_SECTIONS
         requires i <= n && n <= MV_MAX_SECTION_ROWS
         terminates by n - i {
@@ -450,7 +450,7 @@ public machine mv_pool_slices_init(
     meta: @mutable ValuePoolSliceMeta,
     sections: @mutable [ValueSectionHeader],
     intern_slots: @mutable [u64]
-) -> bool {
+) -> bool8 {
     match sections.length == 0u64 {
         true -> false,
         false -> {
@@ -487,7 +487,7 @@ public machine mv_is_empty_slices(
     meta: @ValuePoolSliceMeta,
     sections: @[ValueSectionHeader],
     mv: MachineValues
-) -> bool {
+) -> bool8 {
     mv_len_slices(meta, sections, mv) == 0u64
 }
 
@@ -599,7 +599,7 @@ public machine mv_push_slices(
                 false -> 0u64,
                 true -> {
                     let cur_len: u64 = p_sec.len + o_sec.len;
-                    let use_produced: bool = o_sec.len == 0u64 && !value_row_is_storage_observation(row);
+                    let use_produced: bool8 = o_sec.len == 0u64 && !value_row_is_storage_observation(row);
                     let target_sec_id: u64 = match use_produced {
                         true -> mv.produced_section,
                         false -> mv.observation_tail_section
@@ -611,8 +611,8 @@ public machine mv_push_slices(
                     match t_start <= cur_row_len && t_len <= cur_row_len - t_start && t_start <= rows.length && t_len <= rows.length - t_start {
                         false -> 0u64,
                         true -> {
-                            let unique_owned: bool = target_sec_id != MV_EMPTY_SECTION_ID && target_sec.ref_count <= 1u32;
-                            let at_frontier: bool = t_start + t_len == cur_row_len;
+                            let unique_owned: bool8 = target_sec_id != MV_EMPTY_SECTION_ID && target_sec.ref_count <= 1u32;
+                            let at_frontier: bool8 = t_start + t_len == cur_row_len;
                             match unique_owned && at_frontier {
                                 true ->
                                     match cur_row_len < rows.length {
@@ -684,7 +684,7 @@ public machine mv_set_slices(
     mv: @mutable MachineValues,
     value_id: u64,
     row: ValueRow
-) -> bool {
+) -> bool8 {
     match value_id == 0u64 || meta.section_count == 0u64 || meta.section_count > sections.length || meta.row_len > rows.length || mv.produced_section >= meta.section_count
             || mv.observation_tail_section >= meta.section_count {
         true -> false,
@@ -692,8 +692,8 @@ public machine mv_set_slices(
             let p_sec: ValueSectionHeader = sections[mv.produced_section];
             let o_sec: ValueSectionHeader = sections[mv.observation_tail_section];
             let offset: u64 = value_id - 1u64;
-            let in_produced: bool = offset < p_sec.len;
-            let in_tail: bool = !in_produced && (offset - p_sec.len) < o_sec.len;
+            let in_produced: bool8 = offset < p_sec.len;
+            let in_tail: bool8 = !in_produced && (offset - p_sec.len) < o_sec.len;
             match in_produced || in_tail {
                 false -> false,
                 true -> {
@@ -793,7 +793,7 @@ machine sections_equal_slices(
     rows: @[ValueRow],
     a: ValueSectionHeader,
     b: ValueSectionHeader
-) -> bool {
+) -> bool8 {
     match a.len == b.len && a.start <= rows.length && a.len <= rows.length - a.start && b.start <= rows.length && b.len <= rows.length - b.start {
         false -> false,
         true -> cmp_loop(rows, a.start, b.start, a.len, 0u64)
@@ -805,7 +805,7 @@ machine sections_equal_slices(
         b_start: u64,
         len: u64,
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires a_start <= rows.length && len <= rows.length - a_start && b_start <= rows.length && len <= rows.length - b_start && idx <= len
         terminates by len - idx {
         match idx < len {
@@ -838,7 +838,7 @@ machine probe_intern_section_slot(
             match cand == 0u64 {
                 true -> slot_index,
                 false -> {
-                    let is_match: bool = match cand < meta.section_count {
+                    let is_match: bool8 = match cand < meta.section_count {
                         true -> sections_equal_slices(rows, sections[cand], target_sec),
                         false -> false
                     };

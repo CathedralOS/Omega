@@ -27,7 +27,7 @@ public machine machines_core_cycle_rank_values_valid(
     block_ranks: @[|rk|::TerminalBlockNaturalRank],
     block_ranks_count: u64,
     values: |rk|::RankSpan
-) -> bool
+) -> bool8
     requires block_ranks_count <= block_ranks.length {
     |rk|::cycle_rank_values_valid(rank_values, block_ranks, block_ranks_count, values)
 }

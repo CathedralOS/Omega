@@ -27,7 +27,7 @@ machine scan_has_assembly_loop(
     stmt_kinds: @[u8],
     index: u64,
     remaining: u64
-) -> bool
+) -> bool8
     terminates by remaining {
     match remaining == 0u64 || index >= stmt_kinds.length {
         true -> false,
@@ -41,17 +41,17 @@ machine scan_has_assembly_loop(
 
 public machine should_run_assembly_scope_routing(
     stmt_kinds: @[u8]
-) -> bool {
+) -> bool8 {
     scan_has_assembly_loop(stmt_kinds, 0u64, stmt_kinds.length)
 }
 
 // Check whether a state's parameter frontier requires cloning into a mutable
 // scratch Vec or can be borrowed directly from the declaration arena.
 machine any_true_loop(
-    flags: @[bool],
+    flags: @[bool8],
     index: u64,
     remaining: u64
-) -> bool
+) -> bool8
     terminates by remaining {
     match remaining == 0u64 || index >= flags.length {
         true -> false,
@@ -64,9 +64,9 @@ machine any_true_loop(
 }
 
 public machine state_parameter_frontier_needs_copy(
-    has_package_openings: bool,
-    param_needs_value_res: @[bool]
-) -> bool {
+    has_package_openings: bool8,
+    param_needs_value_res: @[bool8]
+) -> bool8 {
     match param_needs_value_res.length == 0u64 {
         true -> false,
         false ->
@@ -79,12 +79,12 @@ public machine state_parameter_frontier_needs_copy(
 
 // Classify the predicate synthesized for one retained transition pattern.
 public machine classify_transition_pattern_test(
-    has_subject_binding: bool,
-    has_guard: bool,
+    has_subject_binding: bool8,
+    has_guard: bool8,
     selected_sym_kind: u8,
-    has_leading_domain_test: bool,
-    is_structural: bool,
-    has_valid_head: bool
+    has_leading_domain_test: bool8,
+    is_structural: bool8,
+    has_valid_head: bool8
 ) -> u8 {
     match has_subject_binding && !has_guard {
         true -> TRANS_PATTERN_SKIP_IRREFUTABLE,
@@ -110,12 +110,12 @@ public machine classify_transition_pattern_test(
 
 public machine should_run_call_machine_argument_resolution(
     machine_arg_count: u64
-) -> bool {
+) -> bool8 {
     machine_arg_count > 0u64
 }
 
 public machine should_snapshot_transition_source_guard(
     pattern_count: u64
-) -> bool {
+) -> bool8 {
     pattern_count > 0u64
 }

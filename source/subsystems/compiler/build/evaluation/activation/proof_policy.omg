@@ -51,7 +51,7 @@ public machine default_proof_policy_override(
 
 machine is_u64(
     field: |fields|::FieldType
-) -> bool {
+) -> bool8 {
     match field {
         |fields|::FieldType::Scalar { value } -> value.tag == |places|::SCALAR_INTEGER && value.sub_tag == |places|::INT_WIRE_UNSIGNED && value.width_bits == 64,
         _ -> false

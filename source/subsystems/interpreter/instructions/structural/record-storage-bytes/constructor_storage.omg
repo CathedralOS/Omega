@@ -11,30 +11,30 @@ public data RuntimePlace [copy] {
 }
 
 public data RelocateResult [copy] {
-    matched: bool;
+    matched: bool8;
     place: RuntimePlace;
 }
 
 public data RelocateSliceResult [copy] {
-    matched: bool;
+    matched: bool8;
     opaque_identity: u64;
     len: u64;
 }
 
 public data PackedSliceResult [copy] {
-    ok: bool;
+    ok: bool8;
     start: u64;
     count: u64;
 }
 
 public data LeafCoords [copy] {
-    ok: bool;
+    ok: bool8;
     rank: u64;
     coords: [u64; 4];
 }
 
 public data LeafCoordsSliceResult [copy] {
-    ok: bool;
+    ok: bool8;
     rank: u64;
 }
 
@@ -58,7 +58,7 @@ machine prefix_matches_slice_loop(
     full: @[u64],
     prefix_len: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires prefix_len <= prefix.length
     requires prefix_len <= full.length
     requires idx <= prefix_len
@@ -112,7 +112,7 @@ public machine relocate_place_into(
     transition (home_identity != source_identity || home_segments.length < source_segments.length) {
         true -> RelocateSliceResult { matched: false, opaque_identity: 0u64, len: 0u64 },
         false -> {
-            let pre_ok: bool = prefix_matches_slice_loop(source_segments, home_segments, source_segments.length, 0u64);
+            let pre_ok: bool8 = prefix_matches_slice_loop(source_segments, home_segments, source_segments.length, 0u64);
             transition (!pre_ok) {
                 true -> RelocateSliceResult { matched: false, opaque_identity: 0u64, len: 0u64 },
                 false -> {
@@ -232,7 +232,7 @@ machine decompose_coords_slice_loop(
     pos_from_end: u64,
     remaining: u64,
     out_coords: @mutable [u64]
-) -> bool
+) -> bool8
     requires dims.length <= out_coords.length
     requires pos_from_end <= dims.length
     terminates by dims.length - pos_from_end {
@@ -256,7 +256,7 @@ machine validate_coords_slice_loop(
     dims: @[u64],
     pos_from_end: u64,
     remaining: u64
-) -> bool
+) -> bool8
     requires pos_from_end <= dims.length
     terminates by dims.length - pos_from_end {
     transition (pos_from_end >= dims.length) {
@@ -281,7 +281,7 @@ public machine leaf_coords_for_ordinal_into(
     transition (out_coords.length < dims.length || !validate_coords_slice_loop(dims, 0u64, leaf_ordinal)) {
         true -> LeafCoordsSliceResult { ok: false, rank: 0u64 },
         false -> {
-            let ok: bool = decompose_coords_slice_loop(dims, 0u64, leaf_ordinal, out_coords);
+            let ok: bool8 = decompose_coords_slice_loop(dims, 0u64, leaf_ordinal, out_coords);
             LeafCoordsSliceResult { ok: ok, rank: dims.length }
         }
     }
@@ -316,7 +316,7 @@ public machine paths_overlap_slice(
     a_segments: @[u64],
     b_identity: u64,
     b_segments: @[u64]
-) -> bool {
+) -> bool8 {
     transition (a_identity != b_identity) {
         true -> false,
         false -> {
@@ -332,7 +332,7 @@ machine any_place_overlaps_slice_loop(
     target_identity: u64,
     target_segments: @[u64],
     idx: u64
-) -> bool
+) -> bool8
     requires binding_count <= bindings.length
     requires idx <= binding_count
     terminates by binding_count - idx {
@@ -362,7 +362,7 @@ machine any_place_overlaps_csr_loop(
     target_identity: u64,
     target_segments: @[u64],
     idx: u64
-) -> bool
+) -> bool8
     requires binding_identities.length == binding_offsets.length
     requires binding_identities.length == binding_lengths.length
     requires idx <= binding_identities.length
@@ -409,7 +409,7 @@ public machine resident_field_has_bindings_check_csr(
     binding_segments: @[u64],
     target_identity: u64,
     target_segments: @[u64]
-) -> bool
+) -> bool8
     requires binding_identities.length == binding_offsets.length
     requires binding_identities.length == binding_lengths.length {
     transition (owner_writes_count > 0u64) {
@@ -425,7 +425,7 @@ public machine resident_field_has_bindings_check_slice(
     binding_count: u64,
     target_identity: u64,
     target_segments: @[u64]
-) -> bool
+) -> bool8
     requires binding_count <= bindings.length {
     transition (owner_writes_count > 0u64) {
         true -> true,
@@ -439,7 +439,7 @@ public machine resident_field_has_bindings_check(
     owner_writes_count: u64,
     bindings: PlaceList,
     target: RuntimePlace
-) -> bool
+) -> bool8
     requires bindings.len <= 8u64
     requires target.len <= 8u64 {
     resident_field_has_bindings_check_slice(owner_writes_count, @bindings.places[..], bindings.len, target.opaque_identity, @target.segments[0u64..target.len])
@@ -448,10 +448,10 @@ public machine resident_field_has_bindings_check(
 // Mirrors `ConstructorStorage::prepare_resident_writes` lazy zeroed byte-array
 // materialization when an original byte-array cell holds resident sub-fields.
 public machine needs_zeroed_byte_array_resident_materialization(
-    original_has_residents: bool,
-    already_in_byte_arrays: bool,
-    is_zeroed_byte_array: bool,
+    original_has_residents: bool8,
+    already_in_byte_arrays: bool8,
+    is_zeroed_byte_array: bool8,
     byte_length: u64
-) -> bool {
+) -> bool8 {
     original_has_residents && !already_in_byte_arrays && is_zeroed_byte_array && byte_length > 0u64
 }

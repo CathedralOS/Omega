@@ -79,7 +79,7 @@ public data DecodeU64 [copy] {
 public data ShapeHeaderDecoded [copy] {
     code: u32;
     shape_tag: u8;
-    declares_requires: bool;
+    declares_requires: bool8;
     offset: u64;
 }
 
@@ -90,10 +90,10 @@ public data DeclarationHeader [copy] {
     type_id: u64;
     identity: u32;
     declaration_identity: u32;
-    owns_linear_claim: bool;
-    no_code_affine_cleanup: bool;
-    descriptor_cleanup: bool;
-    has_erased_lifetimes: bool;
+    owns_linear_claim: bool8;
+    no_code_affine_cleanup: bool8;
+    descriptor_cleanup: bool8;
+    has_erased_lifetimes: bool8;
     multiplicity: u8;
     cleanup_declaration: u32;
     cleanup_machine: u64;
@@ -166,13 +166,13 @@ machine read_u64_le(
 // Finite families have record fields but cannot carry the requires wrapper.
 public machine is_record_storage_tag(
     tag: u8
-) -> bool {
+) -> bool8 {
     tag == TAG_FINITE_FAMILY || is_ordinary_record_storage_tag(tag)
 }
 
 public machine is_ordinary_record_storage_tag(
     tag: u8
-) -> bool {
+) -> bool8 {
     tag == TAG_RECORD_PACKED || tag == TAG_RECORD_AUTHORED || tag == TAG_RECORD_TARGET_LAYOUT || tag == TAG_RECORD_ACCESS_VIEW || tag == TAG_RECORD_ACCESSOR
 }
 
@@ -196,14 +196,14 @@ public machine validate_array_extent_tag(
 
 public machine validate_encodable_shape(
     shape_tag: u8,
-    has_quotient_carrier: bool,
-    has_scalar_restriction: bool,
-    has_requires: bool,
-    atomic_cell_supported: bool,
+    has_quotient_carrier: bool8,
+    has_scalar_restriction: bool8,
+    has_requires: bool8,
+    atomic_cell_supported: bool8,
     array_extent_kind: u8,
-    target_sum_has_target_storage: bool
+    target_sum_has_target_storage: bool8
 ) -> u32 {
-    let known_shape: bool = is_record_storage_tag(shape_tag) || shape_tag == TAG_FIXED_ARRAY || shape_tag == TAG_SUM || shape_tag == TAG_BYTE_SEQUENCE
+    let known_shape: bool8 = is_record_storage_tag(shape_tag) || shape_tag == TAG_FIXED_ARRAY || shape_tag == TAG_SUM || shape_tag == TAG_BYTE_SEQUENCE
         || shape_tag == TAG_MIXED || shape_tag == TAG_PRIMITIVE_SCALAR || shape_tag == TAG_REFERENCE || shape_tag == TAG_ELEMENT_VIEW || shape_tag == TAG_PRIMITIVE_RESTRICTED
         || shape_tag == TAG_ATOMIC_CELL || shape_tag == TAG_OPAQUE || shape_tag == TAG_BORROWING_OPAQUE || shape_tag == TAG_TARGET_SUM;
     transition {
@@ -237,7 +237,7 @@ public machine validate_encodable_shape(
                 true -> OK
             },
         _ -> {
-            let allows_requires: bool = is_ordinary_record_storage_tag(shape_tag) || shape_tag == TAG_SUM;
+            let allows_requires: bool8 = is_ordinary_record_storage_tag(shape_tag) || shape_tag == TAG_SUM;
             match has_requires && !allows_requires {
                 true -> ERR_REQUIRES_NON_RECORD_SUM,
                 false -> OK
@@ -261,16 +261,16 @@ public machine decode_declaration_header(
     let type_id: u64 = id(buf, @mutable pos);
     let identity: u32 = index(buf, @mutable pos);
     let declaration: u32 = index(buf, @mutable pos);
-    let linear: bool = flag(buf, @mutable pos);
-    let affine: bool = flag(buf, @mutable pos);
-    let descriptor: bool = flag(buf, @mutable pos);
-    let erased: bool = flag(buf, @mutable pos);
+    let linear: bool8 = flag(buf, @mutable pos);
+    let affine: bool8 = flag(buf, @mutable pos);
+    let descriptor: bool8 = flag(buf, @mutable pos);
+    let erased: bool8 = flag(buf, @mutable pos);
     let multiplicity: u8 = byte(buf, @mutable pos);
     transition {
         pos.code != OK -> pos.code,
         validate_multiplicity_tag(multiplicity) != OK -> ERR_INVALID_MULTIPLICITY_TAG,
         _ -> {
-            let has_cleanup: bool = flag(buf, @mutable pos);
+            let has_cleanup: bool8 = flag(buf, @mutable pos);
             let cleanup_declaration: u32 = match has_cleanup {
                 true -> index(buf, @mutable pos),
                 false -> 0u32
@@ -327,7 +327,7 @@ public machine decode_declaration_header(
     machine flag(
         bytes: @[u8],
         r: @mutable WireCursor
-    ) -> bool {
+    ) -> bool8 {
         let value: u8 = byte(bytes, r);
         match value > 1 {
             true -> {
@@ -386,7 +386,7 @@ public machine decode_shape_header(
         false -> {
             let tag: u8 = buf[offset];
             let next: u64 = offset + 1u64;
-            let declares_requires: bool = tag == TAG_RECORD_WITH_REQUIRES || tag == TAG_SUM_WITH_REQUIRES || tag == TAG_TARGET_SUM_WITH_REQUIRES;
+            let declares_requires: bool8 = tag == TAG_RECORD_WITH_REQUIRES || tag == TAG_SUM_WITH_REQUIRES || tag == TAG_TARGET_SUM_WITH_REQUIRES;
             match tag == TAG_RECORD_WITH_REQUIRES {
                 true ->
                     match next >= buf.length {
@@ -415,7 +415,7 @@ public machine decode_shape_header(
                         }
                     },
                 false -> {
-                    let valid_tag: bool = is_record_storage_tag(tag) || tag == TAG_FIXED_ARRAY || tag == TAG_SUM || tag == TAG_SUM_WITH_REQUIRES
+                    let valid_tag: bool8 = is_record_storage_tag(tag) || tag == TAG_FIXED_ARRAY || tag == TAG_SUM || tag == TAG_SUM_WITH_REQUIRES
                         || tag == TAG_BYTE_SEQUENCE || tag == TAG_MIXED || tag == TAG_PRIMITIVE_SCALAR || tag == TAG_REFERENCE || tag == TAG_ELEMENT_VIEW
                         || tag == TAG_PRIMITIVE_RESTRICTED || tag == TAG_ATOMIC_CELL || tag == TAG_OPAQUE || tag == TAG_BORROWING_OPAQUE || tag == TAG_TARGET_SUM
                         || tag == TAG_TARGET_SUM_WITH_REQUIRES;
@@ -440,7 +440,7 @@ public machine decode_shape_header(
 }
 
 public machine validate_requires_tail(
-    declares_requires: bool,
+    declares_requires: bool8,
     clause_count: u64
 ) -> u32 {
     match declares_requires && clause_count == 0u64 {
@@ -773,7 +773,7 @@ public machine encode_element_view_shape(
     writer: @mutable |wire|::WireWriter,
     bytes: @mutable [u8],
     element_type_id: u64,
-    has_access: bool,
+    has_access: bool8,
     access_tag: u8
 ) -> u8 {
     transition {

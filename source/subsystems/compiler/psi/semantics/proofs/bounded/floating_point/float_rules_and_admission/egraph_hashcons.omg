@@ -29,18 +29,18 @@ public data EGraphHashcons {
 }
 
 public data InsertKeyResult [copy] {
-    had_existing: bool;
+    had_existing: bool8;
     existing_id: u64;
 }
 
 public data InternResult [copy] {
-    ok: bool;
+    ok: bool8;
     id: u64;
-    was_existing: bool;
+    was_existing: bool8;
 }
 
 public data RepairResult [copy] {
-    merged: bool;
+    merged: bool8;
     other_id: u64;
 }
 
@@ -52,7 +52,7 @@ public machine egraph_hashcons_new(
 public machine egraph_key_eq(
     a: EGraphKey,
     b: EGraphKey
-) -> bool {
+) -> bool8 {
     a.kind == b.kind && a.contract == b.contract && a.format == b.format && a.arg0 == b.arg0 && a.arg1 == b.arg1
 }
 
@@ -70,14 +70,14 @@ public data EGraphSliceHeader [copy] {
 }
 
 public data RepairSliceResult [copy] {
-    ok: bool;
-    merged: bool;
+    ok: bool8;
+    merged: bool8;
     other_id: u64;
 }
 
 data InsertKeySliceResult [copy] {
-    ok: bool;
-    had_existing: bool;
+    ok: bool8;
+    had_existing: bool8;
     existing_id: u64;
     next_key_count: u64;
 }
@@ -323,7 +323,7 @@ machine backward_shift_slices_loop(
                 false -> {
                     let cur_id: u64 = (cur_stored - 1u32) as u64;
                     let cap: u64 = key_buckets.length;
-                    let should_shift: bool = match cur_id < node_count {
+                    let should_shift: bool8 = match cur_id < node_count {
                         true -> {
                             let home: u64 = egraph_key_hash(active_keys[cur_id]) % cap;
                             cyclic_bucket_dist(empty, home, cap) < cyclic_bucket_dist(cur, home, cap)
@@ -400,7 +400,7 @@ public machine egraph_remove_key_if_owner_slices(
     key_buckets: @mutable [u32],
     hdr: @mutable EGraphSliceHeader,
     id: u64
-) -> bool {
+) -> bool8 {
     let n: u64 = hdr.node_count;
     match key_buckets.length == 0u64 || n > active_keys.length || id >= n {
         true -> false,
@@ -423,7 +423,7 @@ public machine egraph_remove_key_if_owner(
         false -> EGRAPH_MAX_NODES
     };
     mutable hdr: EGraphSliceHeader = EGraphSliceHeader { node_count: n, key_count: eg.key_count };
-    let _ok: bool = egraph_remove_key_if_owner_slices(@eg.active_keys[..], @mutable eg.key_buckets[..], @mutable hdr, id);
+    let _ok: bool8 = egraph_remove_key_if_owner_slices(@eg.active_keys[..], @mutable eg.key_buckets[..], @mutable hdr, id);
     eg.key_count = hdr.key_count;
 }
 
@@ -490,7 +490,7 @@ public machine egraph_union_slices(
     node_count: u64,
     a: u64,
     b: u64
-) -> bool {
+) -> bool8 {
     match node_count > parents.length || a >= node_count || b >= node_count {
         true -> false,
         false -> {
@@ -513,7 +513,7 @@ public machine egraph_union(
     b: u64
 )
     requires a < 64u64 && b < 64u64 {
-    let _ok: bool = egraph_union_slices(@mutable eg.parents[..], EGRAPH_MAX_NODES, a, b);
+    let _ok: bool8 = egraph_union_slices(@mutable eg.parents[..], EGRAPH_MAX_NODES, a, b);
 }
 
 // Mirrors `meaning.rs::finish` / `float_meaning.rs::finish` congruence repair step over arbitrary slices.
@@ -534,7 +534,7 @@ public machine egraph_repair_node_slices(
             match egraph_key_eq(old_key, new_key) {
                 true -> RepairSliceResult { ok: true, merged: false, other_id: id },
                 false -> {
-                    let _rm: bool = egraph_remove_key_if_owner_slices(active_keys, key_buckets, hdr, id);
+                    let _rm: bool8 = egraph_remove_key_if_owner_slices(active_keys, key_buckets, hdr, id);
                     active_keys[id] = new_key;
                     let start: u64 = egraph_key_hash(new_key) % key_buckets.length;
                     let ins: InsertKeySliceResult = insert_key_probe_slices(active_keys, key_buckets, n, hdr.key_count, id, new_key, start, key_buckets.length);
@@ -544,7 +544,7 @@ public machine egraph_repair_node_slices(
                             hdr.key_count = ins.next_key_count;
                             match ins.had_existing && ins.existing_id != id && ins.existing_id < n {
                                 true -> {
-                                    let _u: bool = egraph_union_slices(parents, n, id, ins.existing_id);
+                                    let _u: bool8 = egraph_union_slices(parents, n, id, ins.existing_id);
                                     RepairSliceResult { ok: true, merged: true, other_id: ins.existing_id }
                                 },
                                 false -> RepairSliceResult { ok: true, merged: false, other_id: id }

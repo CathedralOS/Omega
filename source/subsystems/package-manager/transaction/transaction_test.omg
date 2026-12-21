@@ -15,7 +15,7 @@ public trait TransactionPrimitivesTests {
 }
 
 machine require_true(
-    ok: bool
+    ok: bool8
 )
     crashes? Trap
     ensures ok {
@@ -63,7 +63,7 @@ public machine test_network_source_and_package_selection()
     // Query [10] -> dedups to [2, 3]
     let q_alias: [u32; 1] = [10u32];
     let r_alias: |ps|::SelectionResult = |ps|::select_packages(1u64, @edges[..], @pkgs[..], @q_alias[..], 1u64, @mutable scratch[..], @mutable out[..]);
-    let ok_alias: bool = match r_alias.status {
+    let ok_alias: bool8 = match r_alias.status {
         |ps|::SelectionStatus::Ok -> true,
         _ -> false
     };
@@ -72,7 +72,7 @@ public machine test_network_source_and_package_selection()
     // Undersized alias scratch (capacity 1 for 2 unique aliased packages) must fail with CapacityExceeded.
     mutable tiny_scratch: [u64; 1] = zero_value::<[u64; 1]>();
     let r_ovf: |ps|::SelectionResult = |ps|::select_packages(1u64, @edges[..], @pkgs[..], @q_alias[..], 1u64, @mutable tiny_scratch[..], @mutable out[..]);
-    let is_ovf: bool = match r_ovf.status {
+    let is_ovf: bool8 = match r_ovf.status {
         |ps|::SelectionStatus::CapacityExceeded -> true,
         _ -> false
     };
@@ -80,7 +80,7 @@ public machine test_network_source_and_package_selection()
 
     // Oversized query_count (> query_ids.length) must fail with CapacityExceeded.
     let r_qovf: |ps|::SelectionResult = |ps|::select_packages(1u64, @edges[..], @pkgs[..], @q_alias[..], 2u64, @mutable scratch[..], @mutable out[..]);
-    let is_qovf: bool = match r_qovf.status {
+    let is_qovf: bool8 = match r_qovf.status {
         |ps|::SelectionStatus::CapacityExceeded -> true,
         _ -> false
     };
@@ -90,7 +90,7 @@ public machine test_network_source_and_package_selection()
     mutable sentinel_sel: [u64; 8] = [777u64, 888u64, 999u64, 0u64, 0u64, 0u64, 0u64, 0u64];
     let q_dup: [u32; 2] = [10u32, 20u32];
     let r_dup: |ps|::SelectionResult = |ps|::select_packages(1u64, @edges[..], @pkgs[..], @q_dup[..], 2u64, @mutable scratch[..], @mutable sentinel_sel[..]);
-    let is_dup: bool = match r_dup.status {
+    let is_dup: bool8 = match r_dup.status {
         |ps|::SelectionStatus::DuplicateSelection -> true,
         _ -> false
     };
@@ -107,7 +107,7 @@ public machine test_network_source_and_package_selection()
         @mutable scratch[..],
         @mutable sentinel_sel[..]
     );
-    let is_partial_miss: bool = match r_partial_miss.status {
+    let is_partial_miss: bool8 = match r_partial_miss.status {
         |ps|::SelectionStatus::NotFound -> true,
         _ -> false
     };
@@ -123,7 +123,7 @@ public machine test_network_source_and_package_selection()
         @mutable scratch[..],
         @mutable sentinel_sel[0u64..1u64]
     );
-    let is_small_out: bool = match r_small_out.status {
+    let is_small_out: bool8 = match r_small_out.status {
         |ps|::SelectionStatus::CapacityExceeded -> true,
         _ -> false
     };
@@ -132,7 +132,7 @@ public machine test_network_source_and_package_selection()
     // Query [40] -> ambiguous package name across pkg 4 and pkg 5
     let q_amb: [u32; 1] = [40u32];
     let r_amb: |ps|::SelectionResult = |ps|::select_packages(1u64, @edges[..], @pkgs[..], @q_amb[..], 1u64, @mutable scratch[..], @mutable out[..]);
-    let is_amb: bool = match r_amb.status {
+    let is_amb: bool8 = match r_amb.status {
         |ps|::SelectionStatus::AmbiguousName -> true,
         _ -> false
     };
@@ -141,7 +141,7 @@ public machine test_network_source_and_package_selection()
     // Query [99] -> not found
     let q_miss: [u32; 1] = [99u32];
     let r_miss: |ps|::SelectionResult = |ps|::select_packages(1u64, @edges[..], @pkgs[..], @q_miss[..], 1u64, @mutable scratch[..], @mutable out[..]);
-    let is_miss: bool = match r_miss.status {
+    let is_miss: bool8 = match r_miss.status {
         |ps|::SelectionStatus::NotFound -> true,
         _ -> false
     };
@@ -153,14 +153,14 @@ public machine test_proposal_target_and_resume_validation()
     crashes? Trap {
     let ordered_targets: [u64; 3] = [1u64, 2u64, 5u64];
     let v_ok: |pv|::TargetValidationStatus = |pv|::validate_targets(@ordered_targets[..], 3u64, 1u64);
-    let is_ok: bool = match v_ok {
+    let is_ok: bool8 = match v_ok {
         |pv|::TargetValidationStatus::Valid -> true,
         _ -> false
     };
     require_true(is_ok);
 
     let v_mismatch: |pv|::TargetValidationStatus = |pv|::validate_targets(@ordered_targets[..], 3u64, 2u64);
-    let is_mismatch: bool = match v_mismatch {
+    let is_mismatch: bool8 = match v_mismatch {
         |pv|::TargetValidationStatus::SourceTargetMismatch -> true,
         _ -> false
     };
@@ -168,7 +168,7 @@ public machine test_proposal_target_and_resume_validation()
 
     let unordered_targets: [u64; 2] = [3u64, 3u64];
     let v_unord: |pv|::TargetValidationStatus = |pv|::validate_targets(@unordered_targets[..], 2u64, 3u64);
-    let is_unord: bool = match v_unord {
+    let is_unord: bool8 = match v_unord {
         |pv|::TargetValidationStatus::NotStrictlyOrdered -> true,
         _ -> false
     };
@@ -179,14 +179,14 @@ public machine test_proposal_target_and_resume_validation()
     mutable matched_out: [u64; 4] = zero_value::<[u64; 4]>();
 
     let r_all: |pv|::ResumeMatchResult = |pv|::match_resume_updates(false, @requested[..], 2u64, true, @accepted[..], 4u64, @mutable matched_out[..]);
-    let is_all: bool = match r_all.status {
+    let is_all: bool8 = match r_all.status {
         |pv|::ResumeMatchStatus::RefreshAll -> true,
         _ -> false
     };
     require_true(is_all);
 
     let r_sel: |pv|::ResumeMatchResult = |pv|::match_resume_updates(true, @requested[..], 2u64, true, @accepted[..], 4u64, @mutable matched_out[..]);
-    let is_sel: bool = match r_sel.status {
+    let is_sel: bool8 = match r_sel.status {
         |pv|::ResumeMatchStatus::SelectedMatched -> true,
         _ -> false
     };
@@ -195,7 +195,7 @@ public machine test_proposal_target_and_resume_validation()
     // The logical graph prefix and output buffer must each hold the entire selection.
     mutable untouched: [u64; 2] = [71u64, 72u64];
     let short_graph: |pv|::ResumeMatchResult = |pv|::match_resume_updates(true, @requested[..], 2u64, true, @requested[..], 1u64, @mutable untouched[..]);
-    let graph_refused: bool = match short_graph.status {
+    let graph_refused: bool8 = match short_graph.status {
         |pv|::ResumeMatchStatus::SelectionDiffers -> true,
         _ -> false
     };
@@ -209,7 +209,7 @@ public machine test_proposal_target_and_resume_validation()
         4u64,
         @mutable untouched[0u64..1u64]
     );
-    let output_refused: bool = match short_output.status {
+    let output_refused: bool8 = match short_output.status {
         |pv|::ResumeMatchStatus::SelectionDiffers -> true,
         _ -> false
     };
@@ -217,7 +217,7 @@ public machine test_proposal_target_and_resume_validation()
 
     let missing_acc: [u64; 2] = [10u64, 20u64];
     let r_diff: |pv|::ResumeMatchResult = |pv|::match_resume_updates(true, @requested[..], 2u64, true, @missing_acc[..], 2u64, @mutable matched_out[..]);
-    let is_diff: bool = match r_diff.status {
+    let is_diff: bool8 = match r_diff.status {
         |pv|::ResumeMatchStatus::SelectionDiffers -> true,
         _ -> false
     };
@@ -229,7 +229,7 @@ public machine test_proposal_target_and_resume_validation()
     // Duplicate accepted entries must not satisfy distinct requested keys ([20, 20] != [20, 40]).
     let dup_acc: [u64; 2] = [20u64, 20u64];
     let r_dup_acc: |pv|::ResumeMatchResult = |pv|::match_resume_updates(true, @requested[..], 2u64, true, @dup_acc[..], 2u64, @mutable matched_out[..]);
-    let is_dup_diff: bool = match r_dup_acc.status {
+    let is_dup_diff: bool8 = match r_dup_acc.status {
         |pv|::ResumeMatchStatus::SelectionDiffers -> true,
         _ -> false
     };
@@ -237,13 +237,13 @@ public machine test_proposal_target_and_resume_validation()
 
     // Oversized requested_count or accepted_count fails closed.
     let r_oob_req: |pv|::ResumeMatchResult = |pv|::match_resume_updates(true, @requested[..], 3u64, true, @accepted[..], 4u64, @mutable matched_out[..]);
-    let is_oob_req: bool = match r_oob_req.status {
+    let is_oob_req: bool8 = match r_oob_req.status {
         |pv|::ResumeMatchStatus::SelectionDiffers -> true,
         _ -> false
     };
     require_true(is_oob_req);
     let r_oob_acc: |pv|::ResumeMatchResult = |pv|::match_resume_updates(true, @requested[..], 2u64, true, @accepted[..], 5u64, @mutable matched_out[..]);
-    let is_oob_acc: bool = match r_oob_acc.status {
+    let is_oob_acc: bool8 = match r_oob_acc.status {
         |pv|::ResumeMatchStatus::SelectionDiffers -> true,
         _ -> false
     };
@@ -513,7 +513,7 @@ public machine test_proposal_encode_golden_and_positive_cases()
         "",
         @mutable short_encoded[0u64..golden_len - 1u64]
     );
-    let is_buf_too_small: bool = match out1_short.error {
+    let is_buf_too_small: bool8 = match out1_short.error {
         |pe|::ProposalEncodeError::BufferTooSmall -> true,
         _ -> false
     };
@@ -895,11 +895,11 @@ public machine test_unified_transaction_direct_entrypoints()
     let dup: [u64; 3] = [1u64, 5u64, 5u64];
     require_true(|txe|::tx_validate_strictly_increasing_keys(@asc[..], 3u64));
     require_true(!|txe|::tx_validate_strictly_increasing_keys(@dup[..], 3u64));
-    let ok_t: bool = match |txe|::tx_validate_targets(@asc[..], 3u64, 1u64) {
+    let ok_t: bool8 = match |txe|::tx_validate_targets(@asc[..], 3u64, 1u64) {
         |pv|::TargetValidationStatus::Valid -> true,
         _ -> false
     };
-    let bad_t: bool = match |txe|::tx_validate_targets(@asc[..], 3u64, 99u64) {
+    let bad_t: bool8 = match |txe|::tx_validate_targets(@asc[..], 3u64, 99u64) {
         |pv|::TargetValidationStatus::SourceTargetMismatch -> true,
         _ -> false
     };
@@ -915,11 +915,11 @@ public machine test_unified_transaction_direct_entrypoints()
     mutable selected: [u64; 4];
     let sel_ok: |ps|::SelectionResult = |txe|::tx_select_packages(1u64, @edges[..], @pkgs[..], @q_ok[..], 0u64, @mutable scratch[..], @mutable selected[..]);
     let sel_bad: |ps|::SelectionResult = |txe|::tx_select_packages(1u64, @edges[..], @pkgs[..], @q_bad[..], 1u64, @mutable scratch[..], @mutable selected[..]);
-    let sel_ok_valid: bool = match sel_ok.status {
+    let sel_ok_valid: bool8 = match sel_ok.status {
         |ps|::SelectionStatus::Ok -> true,
         _ -> false
     };
-    let sel_bad_valid: bool = match sel_bad.status {
+    let sel_bad_valid: bool8 = match sel_bad.status {
         |ps|::SelectionStatus::Ok -> true,
         _ -> false
     };
@@ -966,7 +966,7 @@ public machine test_proposal_encode_unbounded_prefix_stack_and_indexed_resume()
         "",
         @mutable encoded[..]
     );
-    let legacy_too_many: bool = match legacy_res.error {
+    let legacy_too_many: bool8 = match legacy_res.error {
         |pe|::ProposalEncodeError::TooManyBuildInputs -> true,
         _ -> false
     };
@@ -1003,7 +1003,7 @@ public machine test_proposal_encode_unbounded_prefix_stack_and_indexed_resume()
         @mutable stack270[0u64..269u64],
         @mutable encoded[..]
     );
-    let short_too_many: bool = match scratch_short.error {
+    let short_too_many: bool8 = match scratch_short.error {
         |pe|::ProposalEncodeError::TooManyBuildInputs -> true,
         _ -> false
     };
@@ -1026,7 +1026,7 @@ public machine test_proposal_encode_unbounded_prefix_stack_and_indexed_resume()
         @mutable stack270[..],
         @mutable encoded[..]
     );
-    let is_nested_err: bool = match nested_res.error {
+    let is_nested_err: bool8 = match nested_res.error {
         |pe|::ProposalEncodeError::NestedBuildInputPath -> true,
         _ -> false
     };
@@ -1041,13 +1041,13 @@ public machine test_proposal_encode_unbounded_prefix_stack_and_indexed_resume()
 
     mutable ref_matched: [u64; 64];
     let ref_res: |pv|::ResumeMatchResult = |pv|::match_resume_updates(true, @req64[..], 64u64, true, @acc128[..], 128u64, @mutable ref_matched[..]);
-    let ref_ok: bool = match ref_res.status {
+    let ref_ok: bool8 = match ref_res.status {
         |pv|::ResumeMatchStatus::SelectedMatched -> true,
         _ -> false
     };
     require_true(ref_ok && ref_res.matched_count == 64u64);
 
-    mutable dirty_flags: [bool; 64];
+    mutable dirty_flags: [bool8; 64];
     set_all_true(@mutable dirty_flags[..], 0u64);
     mutable idx_matched: [u64; 64];
     let idx_res: |pv|::ResumeMatchResult = |txe|::tx_match_resume_updates_indexed(
@@ -1060,7 +1060,7 @@ public machine test_proposal_encode_unbounded_prefix_stack_and_indexed_resume()
         @mutable dirty_flags[..],
         @mutable idx_matched[..]
     );
-    let idx_ok: bool = match idx_res.status {
+    let idx_ok: bool8 = match idx_res.status {
         |pv|::ResumeMatchStatus::SelectedMatched -> true,
         _ -> false
     };
@@ -1080,7 +1080,7 @@ public machine test_proposal_encode_unbounded_prefix_stack_and_indexed_resume()
         @mutable dirty_flags[0u64..63u64],
         @mutable sentinel_out[..]
     );
-    let short_flags_diff: bool = match short_flags_res.status {
+    let short_flags_diff: bool8 = match short_flags_res.status {
         |pv|::ResumeMatchStatus::SelectionDiffers -> true,
         _ -> false
     };
@@ -1098,7 +1098,7 @@ public machine test_proposal_encode_unbounded_prefix_stack_and_indexed_resume()
         @mutable dirty_flags[..],
         @mutable idx_matched[..]
     );
-    let dup_missing_diff: bool = match dup_missing_res.status {
+    let dup_missing_diff: bool8 = match dup_missing_res.status {
         |pv|::ResumeMatchStatus::SelectionDiffers -> true,
         _ -> false
     };
@@ -1179,7 +1179,7 @@ public machine test_proposal_encode_unbounded_prefix_stack_and_indexed_resume()
     }
 
     machine set_all_true(
-        flags: @mutable [bool],
+        flags: @mutable [bool8],
         idx: u64
     )
         requires idx <= flags.length
@@ -1212,7 +1212,7 @@ public machine test_proposal_encode_unbounded_prefix_stack_and_indexed_resume()
         a: @[u64],
         b: @[u64],
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires a.length == b.length && idx <= a.length
         terminates by a.length - idx {
         transition idx < a.length {

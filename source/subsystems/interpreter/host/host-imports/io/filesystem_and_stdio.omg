@@ -54,7 +54,7 @@ public data GuestDescriptorTableState [copy] {
 }
 
 public data GuestDescriptorAcquireResult [copy] {
-    succeeded: bool;
+    succeeded: bool8;
     guest_descriptor: i64;
     table_state: GuestDescriptorTableState;
 }
@@ -208,7 +208,7 @@ public machine resolve_guest_descriptor_argument(
     slots: @[GuestDescriptorSlot],
     active_length: u64,
     guest_descriptor: i64,
-    allows_current_directory: bool
+    allows_current_directory: bool8
 ) -> GuestDescriptorResolveResult
     requires active_length <= slots.length {
     match guest_descriptor >= 0i64 && guest_descriptor <= 2i64 {
@@ -255,21 +255,21 @@ public machine resolve_guest_descriptor_argument(
 
 public machine validate_open_without_mode_flags(
     flags_value: i64
-) -> bool {
+) -> bool8 {
     (flags_value & DARWIN_O_CREAT_FLAG) == 0i64
 }
 
 public machine is_modeled_standard_stream_call(
-    is_descriptor_io: bool,
+    is_descriptor_io: bool8,
     first_argument_descriptor: i64
-) -> bool {
+) -> bool8 {
     is_descriptor_io && first_argument_descriptor >= 0i64 && first_argument_descriptor <= 2i64
 }
 
 public machine is_path_argument_selected(
     path_argument_mask: u64,
     argument_index: u64
-) -> bool {
+) -> bool8 {
     match argument_index < 64u64 {
         true -> ((path_argument_mask >> argument_index) & 1u64) != 0u64,
         false -> false
@@ -279,7 +279,7 @@ public machine is_path_argument_selected(
 machine scan_for_nul_byte_loop(
     captured_bytes: @[u8],
     byte_index: u64
-) -> bool
+) -> bool8
     requires byte_index <= captured_bytes.length
     terminates by captured_bytes.length - byte_index {
     match byte_index < captured_bytes.length {
@@ -296,7 +296,7 @@ public machine validate_path_argument_terminated(
     path_argument_mask: u64,
     argument_index: u64,
     captured_bytes: @[u8]
-) -> bool {
+) -> bool8 {
     match is_path_argument_selected(path_argument_mask, argument_index) {
         true -> scan_for_nul_byte_loop(captured_bytes, 0u64),
         false -> true
@@ -426,8 +426,8 @@ public const WINDOWS_STDIO_OP_GET_LAST_ERROR: u8 = 3u8;
 // - Unknown operation tags fail closed as host-descriptor I/O (true).
 public machine windows_stdio_uses_host_descriptor(
     operation: u8,
-    output_writes_host_descriptor: bool
-) -> bool {
+    output_writes_host_descriptor: bool8
+) -> bool8 {
     match operation == WINDOWS_STDIO_OP_GET_STD_HANDLE || operation == WINDOWS_STDIO_OP_GET_LAST_ERROR {
         true -> false,
         false ->
@@ -458,34 +458,34 @@ public const STDIO_PARAM_SCALAR: u8 = 1u8;
 public const STDIO_PARAM_STRUCTURAL: u8 = 2u8;
 
 public data WindowsStdIoAdmitInput [copy] {
-    is_windows_target: bool;
-    is_pe_by_name: bool;
+    is_windows_target: bool8;
+    is_pe_by_name: bool8;
     service_reach_mask: u8;
-    allow_get_last_error: bool;
-    fixed_service_reach_empty: bool;
+    allow_get_last_error: bool8;
+    fixed_service_reach_empty: bool8;
     structural_param_count: u64;
-    buf_is_borrowed_byte_view_matching_access: bool;
-    buf_access_is_mutable: bool;
-    buf_access_is_shared: bool;
-    buf_unrestricted_plain: bool;
-    count_is_u32_mut_unrestricted_plain: bool;
+    buf_is_borrowed_byte_view_matching_access: bool8;
+    buf_access_is_mutable: bool8;
+    buf_access_is_shared: bool8;
+    buf_unrestricted_plain: bool8;
+    count_is_u32_mut_unrestricted_plain: bool8;
     result_scalar: u8;
-    exact_foreign_call_valid: bool;
-    has_output_limits: bool;
+    exact_foreign_call_valid: bool8;
+    has_output_limits: bool8;
 }
 
 public data WindowsStdIoAdmitResult [copy] {
     status: u8;
     operation: u8;
-    needs_storage_arg1: bool;
-    serves_contained_execution: bool;
+    needs_storage_arg1: bool8;
+    serves_contained_execution: bool8;
 }
 
 machine stdio_bytes_eq_loop(
     left: @[u8],
     right: @[u8],
     idx: u64
-) -> bool
+) -> bool8
     requires left.length == right.length
     requires idx <= left.length
     terminates by left.length - idx {
@@ -502,7 +502,7 @@ machine stdio_bytes_eq_loop(
 machine stdio_bytes_eq(
     left: @[u8],
     right: @[u8]
-) -> bool {
+) -> bool8 {
     match left.length == right.length {
         false -> false,
         true -> stdio_bytes_eq_loop(left, right, 0u64)
@@ -511,8 +511,8 @@ machine stdio_bytes_eq(
 
 // Mirrors `WindowsStdIoOperation::from_binding` in `windows_stdio.rs`.
 public machine select_windows_stdio_operation(
-    is_windows_target: bool,
-    is_pe_by_name: bool,
+    is_windows_target: bool8,
+    is_pe_by_name: bool8,
     library_name: @[u8],
     export_name: @[u8]
 ) -> u8 {
@@ -542,7 +542,7 @@ public machine select_windows_stdio_operation(
 // toolchain-owned Core `StandardInput`/`StandardOutput`/`StandardError` marker services.
 public machine classify_canonical_stdio_service(
     service_identity: @[u8],
-    is_core_filesystem_service: bool
+    is_core_filesystem_service: bool8
 ) -> u8 {
     match is_core_filesystem_service {
         true -> STDIO_REACH_BIT_OTHER,
@@ -576,7 +576,7 @@ public machine classify_canonical_stdio_service(
 public machine reaches_only_allowed_stdio(
     service_reach_mask: u8,
     allowed_mask: u8
-) -> bool {
+) -> bool8 {
     service_reach_mask != 0u8 && (service_reach_mask & allowed_mask) == service_reach_mask
 }
 
@@ -598,7 +598,7 @@ public machine admit_windows_stdio_import(
                 serves_contained_execution: false
             },
         false -> {
-            let reach_ok: bool = match op == WINDOWS_STDIO_OP_GET_STD_HANDLE {
+            let reach_ok: bool8 = match op == WINDOWS_STDIO_OP_GET_STD_HANDLE {
                 true -> reaches_only_allowed_stdio(input.service_reach_mask, STDIO_REACH_BIT_STDIN | STDIO_REACH_BIT_STDOUT | STDIO_REACH_BIT_STDERR),
                 false ->
                     match op == WINDOWS_STDIO_OP_READ_FILE {
@@ -619,7 +619,7 @@ public machine admit_windows_stdio_import(
                         serves_contained_execution: false
                     },
                 false -> {
-                    let sig_ok: bool = match op == WINDOWS_STDIO_OP_GET_STD_HANDLE {
+                    let sig_ok: bool8 = match op == WINDOWS_STDIO_OP_GET_STD_HANDLE {
                         true ->
                             scalar_params.length == 1u64 && scalar_params[0u64] == STDIO_SCALAR_I32 && input.structural_param_count == 0u64 && param_order.length == 1u64
                                 && param_order[0u64] == STDIO_PARAM_SCALAR && input.result_scalar == STDIO_SCALAR_I64,
@@ -628,7 +628,7 @@ public machine admit_windows_stdio_import(
                                 true ->
                                     scalar_params.length == 0u64 && input.structural_param_count == 0u64 && param_order.length == 0u64 && input.result_scalar == STDIO_SCALAR_U32,
                                 false -> {
-                                    let buf_access_ok: bool = match op == WINDOWS_STDIO_OP_READ_FILE {
+                                    let buf_access_ok: bool8 = match op == WINDOWS_STDIO_OP_READ_FILE {
                                         true -> input.buf_access_is_mutable,
                                         false -> input.buf_access_is_shared
                                     };

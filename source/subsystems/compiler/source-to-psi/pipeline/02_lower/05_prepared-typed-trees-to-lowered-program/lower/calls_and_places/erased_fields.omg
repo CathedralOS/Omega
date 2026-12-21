@@ -16,11 +16,11 @@ public data ErasedFieldIndexTable [copy] {
 
 public data FieldInsertOutcome [copy] {
     new_count: u64;
-    replaced: bool;
+    replaced: bool8;
 }
 
 public data ErasedFieldLookup [copy] {
-    found: bool;
+    found: bool8;
     term_id: u64;
 }
 
@@ -44,7 +44,7 @@ machine rebuild(
     limit: u64,
     slots: @mutable [u64],
     row: u64
-) -> bool
+) -> bool8
     requires slots.length > 0 && row <= limit && limit <= rows.length
     terminates by limit - row {
     transition row < limit {

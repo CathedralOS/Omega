@@ -19,7 +19,7 @@ public const CONS_VAR_LT: u8 = 8u8;
 public data UnsignedInterval [copy] {
     lo: u64;
     hi: u64;
-    nonempty: bool;
+    nonempty: bool8;
 }
 
 public data RangeConstraint [copy] {
@@ -31,16 +31,16 @@ public data RangeConstraint [copy] {
 
 public data IntegerSeed [copy] {
     var_slot: u64;
-    has_lower: bool;
+    has_lower: bool8;
     lower: u64;
-    has_upper: bool;
+    has_upper: bool8;
     upper: u64;
-    has_interior: bool;
+    has_interior: bool8;
     interior: u64;
 }
 
 public data OptionalU64 [copy] {
-    valid: bool;
+    valid: bool8;
     value: u64;
 }
 
@@ -217,7 +217,7 @@ machine is_literal_excluded(
     var_slot: u64,
     candidate: u64,
     constraints: @[RangeConstraint]
-) -> bool
+) -> bool8
     requires i <= cons_count
     requires cons_count <= constraints.length
     terminates by cons_count - i {
@@ -321,10 +321,10 @@ machine relax_var_orders_pass(
     i: u64,
     cons_count: u64,
     var_count: u64,
-    changed: bool,
+    changed: bool8,
     constraints: @[RangeConstraint],
     intervals: @mutable [UnsignedInterval]
-) -> bool
+) -> bool8
     requires i <= cons_count
     requires cons_count <= constraints.length
     requires var_count <= intervals.length
@@ -333,8 +333,8 @@ machine relax_var_orders_pass(
         true -> changed,
         false -> {
             let c: RangeConstraint = constraints[i];
-            let is_order: bool = c.kind == CONS_VAR_LE || c.kind == CONS_VAR_LT;
-            let strict: bool = c.kind == CONS_VAR_LT;
+            let is_order: bool8 = c.kind == CONS_VAR_LE || c.kind == CONS_VAR_LT;
+            let strict: bool8 = c.kind == CONS_VAR_LT;
             match is_order && c.left_var < var_count && c.right_var < var_count && c.left_var != c.right_var {
                 false -> relax_var_orders_pass(i + 1u64, cons_count, var_count, changed, constraints, intervals),
                 true -> {
@@ -351,7 +351,7 @@ machine relax_var_orders_pass(
                                     },
                                 false -> OptionalU64 { valid: true, value: lr.lo }
                             };
-                            let c1: bool = match req_r_lo.valid && req_r_lo.value > rr.lo {
+                            let c1: bool8 = match req_r_lo.valid && req_r_lo.value > rr.lo {
                                 true -> {
                                     intervals[c.right_var] = UnsignedInterval {
                                         lo: req_r_lo.value,
@@ -370,7 +370,7 @@ machine relax_var_orders_pass(
                                     },
                                 false -> OptionalU64 { valid: true, value: rr.hi }
                             };
-                            let c2: bool = match req_l_hi.valid && req_l_hi.value < lr.hi {
+                            let c2: bool8 = match req_l_hi.valid && req_l_hi.value < lr.hi {
                                 true -> {
                                     intervals[c.left_var] = UnsignedInterval {
                                         lo: lr.lo,
@@ -403,7 +403,7 @@ machine relax_var_orders_rounds(
     match rounds_left == 0u64 {
         true -> {},
         false -> {
-            let changed: bool = relax_var_orders_pass(0u64, cons_count, var_count, false, constraints, intervals);
+            let changed: bool8 = relax_var_orders_pass(0u64, cons_count, var_count, false, constraints, intervals);
             match !changed {
                 true -> {},
                 false -> relax_var_orders_rounds(rounds_left - 1u64, cons_count, var_count, constraints, intervals)
@@ -417,7 +417,7 @@ machine emit_seeds_loop(
     var_count: u64,
     out_cursor: u64,
     cons_count: u64,
-    is_defined: @[bool],
+    is_defined: @[bool8],
     constraints: @[RangeConstraint],
     intervals: @[UnsignedInterval],
     out_seeds: @mutable [IntegerSeed]
@@ -432,7 +432,7 @@ machine emit_seeds_loop(
         true -> out_cursor,
         false -> {
             let iv: UnsignedInterval = intervals[v];
-            let skip: bool = is_defined[v] || !iv.nonempty || iv.lo > iv.hi || out_cursor >= out_seeds.length;
+            let skip: bool8 = is_defined[v] || !iv.nonempty || iv.lo > iv.hi || out_cursor >= out_seeds.length;
             match skip {
                 true -> emit_seeds_loop(v + 1u64, var_count, out_cursor, cons_count, is_defined, constraints, intervals, out_seeds),
                 false -> {
@@ -464,7 +464,7 @@ public machine compute_integer_seeds(
     var_count: u64,
     cons_count: u64,
     var_bits: @[u32],
-    is_defined: @[bool],
+    is_defined: @[bool8],
     constraints: @[RangeConstraint],
     intervals: @mutable [UnsignedInterval],
     out_seeds: @mutable [IntegerSeed]
@@ -503,7 +503,7 @@ machine is_excluded_sorted_step(
     var_slot: u64,
     candidate: u64,
     entries: @[ExcludedEntry]
-) -> bool
+) -> bool8
     requires low_index <= entries.length
     requires remaining_span <= entries.length - low_index
     terminates by remaining_span {
@@ -535,7 +535,7 @@ public machine is_literal_excluded_sorted(
     var_slot: u64,
     candidate: u64,
     entries: @[ExcludedEntry]
-) -> bool
+) -> bool8
     requires entry_count <= entries.length {
     is_excluded_sorted_step(0u64, entry_count, var_slot, candidate, entries)
 }
@@ -544,7 +544,7 @@ machine seed_csr_worklist_vars(
     var_index: u64,
     var_count: u64,
     offsets: @[u64],
-    in_worklist: @mutable [bool],
+    in_worklist: @mutable [bool8],
     pop_counts: @mutable [u64],
     worklist: @mutable [u64],
     queue_len: u64
@@ -584,7 +584,7 @@ machine relax_lower_edges_step(
     lower_offsets: @[u64],
     lower_edges: @[u64],
     intervals: @mutable [UnsignedInterval],
-    in_worklist: @mutable [bool],
+    in_worklist: @mutable [bool8],
     pop_counts: @[u64],
     worklist: @mutable [u64],
     queue_head: u64,
@@ -623,8 +623,8 @@ machine relax_lower_edges_step(
                     ),
                 true -> {
                     let c: RangeConstraint = constraints[cons_index];
-                    let is_order: bool = c.kind == CONS_VAR_LE || c.kind == CONS_VAR_LT;
-                    let strict: bool = c.kind == CONS_VAR_LT;
+                    let is_order: bool8 = c.kind == CONS_VAR_LE || c.kind == CONS_VAR_LT;
+                    let strict: bool8 = c.kind == CONS_VAR_LT;
                     match is_order && c.left_var < var_count && c.right_var < var_count && c.left_var != c.right_var {
                         false ->
                             relax_lower_edges_step(
@@ -731,7 +731,7 @@ machine drain_lower_worklist(
     lower_offsets: @[u64],
     lower_edges: @[u64],
     intervals: @mutable [UnsignedInterval],
-    in_worklist: @mutable [bool],
+    in_worklist: @mutable [bool8],
     pop_counts: @mutable [u64],
     worklist: @mutable [u64],
     queue_head: u64,
@@ -858,7 +858,7 @@ machine relax_upper_edges_step(
     upper_offsets: @[u64],
     upper_edges: @[u64],
     intervals: @mutable [UnsignedInterval],
-    in_worklist: @mutable [bool],
+    in_worklist: @mutable [bool8],
     pop_counts: @[u64],
     worklist: @mutable [u64],
     queue_head: u64,
@@ -897,8 +897,8 @@ machine relax_upper_edges_step(
                     ),
                 true -> {
                     let c: RangeConstraint = constraints[cons_index];
-                    let is_order: bool = c.kind == CONS_VAR_LE || c.kind == CONS_VAR_LT;
-                    let strict: bool = c.kind == CONS_VAR_LT;
+                    let is_order: bool8 = c.kind == CONS_VAR_LE || c.kind == CONS_VAR_LT;
+                    let strict: bool8 = c.kind == CONS_VAR_LT;
                     match is_order && c.left_var < var_count && c.right_var < var_count && c.left_var != c.right_var {
                         false ->
                             relax_upper_edges_step(
@@ -1005,7 +1005,7 @@ machine drain_upper_worklist(
     upper_offsets: @[u64],
     upper_edges: @[u64],
     intervals: @mutable [UnsignedInterval],
-    in_worklist: @mutable [bool],
+    in_worklist: @mutable [bool8],
     pop_counts: @mutable [u64],
     worklist: @mutable [u64],
     queue_head: u64,
@@ -1134,7 +1134,7 @@ public machine relax_var_orders_csr_worklist(
     upper_offsets: @[u64],
     upper_edges: @[u64],
     intervals: @mutable [UnsignedInterval],
-    in_worklist: @mutable [bool],
+    in_worklist: @mutable [bool8],
     pop_counts: @mutable [u64],
     worklist: @mutable [u64]
 )
@@ -1174,15 +1174,15 @@ public machine propagate_determined_equations_kahn(
     value_count: u64,
     rules: @[DirectedEquationRule],
     rule_inputs: @[u64],
-    unreached: @[bool],
-    has_override: bool,
+    unreached: @[bool8],
+    has_override: bool8,
     override_slot: u64,
-    determined: @mutable [bool],
+    determined: @mutable [bool8],
     watcher_offsets: @mutable [u64],
     watcher_rules: @mutable [u64],
     remaining_inputs: @mutable [u64],
     queue: @mutable [u64],
-    queued: @mutable [bool]
+    queued: @mutable [bool8]
 ) -> u64
     requires value_count <= MAX_COUNTEREXAMPLE_VARS
     requires unreached.length >= value_count
@@ -1248,7 +1248,7 @@ public machine propagate_determined_equations_kahn(
     }
 
     machine zero_bool_slice(
-        items: @mutable [bool],
+        items: @mutable [bool8],
         limit_count: u64,
         item_index: u64
     )
@@ -1424,10 +1424,10 @@ public machine propagate_determined_equations_kahn(
     machine is_slot_allowed(
         slot: u64,
         v_count: u64,
-        unreached_flags: @[bool],
-        has_ovr: bool,
+        unreached_flags: @[bool8],
+        has_ovr: bool8,
         ovr_slot: u64
-    ) -> bool
+    ) -> bool8
         requires v_count <= unreached_flags.length {
         slot < v_count && ((has_ovr && slot == ovr_slot) || !unreached_flags[slot])
     }
@@ -1437,10 +1437,10 @@ public machine propagate_determined_equations_kahn(
         inputs: @[u64],
         pos: u64,
         end_pos: u64,
-        unreached_flags: @[bool],
-        has_ovr: bool,
+        unreached_flags: @[bool8],
+        has_ovr: bool8,
         ovr_slot: u64,
-        det_flags: @[bool],
+        det_flags: @[bool8],
         missing_acc: u64
     ) -> u64
         requires v_count <= unreached_flags.length && v_count <= det_flags.length
@@ -1450,7 +1450,7 @@ public machine propagate_determined_equations_kahn(
             false -> missing_acc,
             true -> {
                 let input_slot: u64 = inputs[pos];
-                let ready: bool = input_slot < v_count && input_slot < det_flags.length && is_slot_allowed(
+                let ready: bool8 = input_slot < v_count && input_slot < det_flags.length && is_slot_allowed(
                     input_slot,
                     v_count,
                     unreached_flags,
@@ -1474,13 +1474,13 @@ public machine propagate_determined_equations_kahn(
         v_count: u64,
         eq_rules: @[DirectedEquationRule],
         inputs: @[u64],
-        unreached_flags: @[bool],
-        has_ovr: bool,
+        unreached_flags: @[bool8],
+        has_ovr: bool8,
         ovr_slot: u64,
-        det_flags: @mutable [bool],
+        det_flags: @mutable [bool8],
         rem_inputs: @mutable [u64],
         wl: @mutable [u64],
-        in_wl: @mutable [bool],
+        in_wl: @mutable [bool8],
         rule_index: u64,
         tail: u64
     ) -> u64
@@ -1494,7 +1494,7 @@ public machine propagate_determined_equations_kahn(
             true -> {
                 let rule: DirectedEquationRule = eq_rules[rule_index];
                 let subj: u64 = rule.subject_slot;
-                let can_fire: bool = subj < v_count && subj < det_flags.length && is_slot_allowed(subj, v_count, unreached_flags, has_ovr, ovr_slot)
+                let can_fire: bool8 = subj < v_count && subj < det_flags.length && is_slot_allowed(subj, v_count, unreached_flags, has_ovr, ovr_slot)
                     && !det_flags[subj] && rule.input_start <= rule.input_end && rule.input_end <= inputs.length;
                 let next_tail: u64 = match can_fire {
                     false -> {
@@ -1538,16 +1538,16 @@ public machine propagate_determined_equations_kahn(
     machine relax_watched_rules(
         v_count: u64,
         eq_rules: @[DirectedEquationRule],
-        unreached_flags: @[bool],
-        has_ovr: bool,
+        unreached_flags: @[bool8],
+        has_ovr: bool8,
         ovr_slot: u64,
-        det_flags: @mutable [bool],
+        det_flags: @mutable [bool8],
         watch_list: @[u64],
         pos: u64,
         end_pos: u64,
         rem_inputs: @mutable [u64],
         wl: @mutable [u64],
-        in_wl: @mutable [bool],
+        in_wl: @mutable [bool8],
         tail: u64
     ) -> u64
         requires v_count <= MAX_COUNTEREXAMPLE_VARS && unreached_flags.length >= v_count && det_flags.length >= v_count
@@ -1620,15 +1620,15 @@ public machine propagate_determined_equations_kahn(
     machine drain_equation_queue(
         v_count: u64,
         eq_rules: @[DirectedEquationRule],
-        unreached_flags: @[bool],
-        has_ovr: bool,
+        unreached_flags: @[bool8],
+        has_ovr: bool8,
         ovr_slot: u64,
-        det_flags: @mutable [bool],
+        det_flags: @mutable [bool8],
         offsets: @[u64],
         watch_list: @[u64],
         rem_inputs: @mutable [u64],
         wl: @mutable [u64],
-        in_wl: @mutable [bool],
+        in_wl: @mutable [bool8],
         head: u64,
         tail: u64,
         budget: u64
@@ -1710,7 +1710,7 @@ public machine propagate_determined_equations_kahn(
 
     machine count_determined_values(
         v_count: u64,
-        det_flags: @[bool],
+        det_flags: @[bool8],
         slot_index: u64,
         acc: u64
     ) -> u64

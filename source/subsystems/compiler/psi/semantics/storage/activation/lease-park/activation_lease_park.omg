@@ -74,7 +74,7 @@ public data PrepSignature [copy] {
 }
 
 public data OutputQualRow [copy] {
-    has_case_and_field: bool;
+    has_case_and_field: bool8;
     case_id: u64;
     field_identity: u64;
     tail_len: u64;
@@ -84,7 +84,7 @@ public data OutputQualRow [copy] {
 
 public data AllowedFieldSource [copy] {
     field_identity: u64;
-    has_source: bool;
+    has_source: bool8;
     root_qual_start: u64;
     root_qual_len: u64;
     proj_qual_start: u64;
@@ -101,33 +101,33 @@ public data PublicationCheckInput [copy] {
     request_access: u64;
     request_mult: u64;
     carrier_mult: u64;
-    is_publication_decl: bool;
-    owns_linear_claim: bool;
-    has_projected_quals: bool;
-    has_additional_quals: bool;
+    is_publication_decl: bool8;
+    owns_linear_claim: bool8;
+    has_projected_quals: bool8;
+    has_additional_quals: bool8;
     qual_count: u64;
-    has_access_policy: bool;
-    has_issuance: bool;
+    has_access_policy: bool8;
+    has_issuance: bool8;
     route_start: u64;
     route_len: u64;
-    carrier_matches_domain: bool;
-    single_empty_writer_denial: bool;
-    is_packed_single_field_record: bool;
-    anchor_is_shared_u8_ref: bool;
-    anchor_decl_matches: bool;
-    anchor_is_erased: bool;
-    anchor_has_storage: bool;
-    declared_type_matches: bool;
-    qualified_id_matches: bool;
-    subject_id_matches: bool;
-    carrier_id_matches: bool;
+    carrier_matches_domain: bool8;
+    single_empty_writer_denial: bool8;
+    is_packed_single_field_record: bool8;
+    anchor_is_shared_u8_ref: bool8;
+    anchor_decl_matches: bool8;
+    anchor_is_erased: bool8;
+    anchor_has_storage: bool8;
+    declared_type_matches: bool8;
+    qualified_id_matches: bool8;
+    subject_id_matches: bool8;
+    carrier_id_matches: bool8;
 }
 
 public data LeaseCarrierInput [copy] {
-    owns_linear_claim: bool;
+    owns_linear_claim: bool8;
     multiplicity: u64;
-    is_suspension_lease_decl: bool;
-    is_borrowing_opaque: bool;
+    is_suspension_lease_decl: bool8;
+    is_borrowing_opaque: bool8;
     ready_operand_count: u64;
     lease_operand_count: u64;
     ready_args: u64;
@@ -158,9 +158,9 @@ public data OpenLeaseCaseRow [copy] {
 public data OpenLeaseFieldRow [copy] {
     id: u64;
     tag: u64;
-    has_storage: bool;
-    is_erased: bool;
-    is_structural: bool;
+    has_storage: bool8;
+    is_erased: bool8;
+    is_structural: bool8;
     type_id: u64;
 }
 
@@ -175,30 +175,30 @@ public data OpenLeaseResult [copy] {
 }
 
 public data LeaseGetInput [copy] {
-    mutable_access: bool;
-    param_count_ok: bool;
+    mutable_access: bool8;
+    param_count_ok: bool8;
     param_access: u64;
-    param_has_quals: bool;
-    result_is_ref: bool;
+    param_has_quals: bool8;
+    result_is_ref: bool8;
     result_ref_access: u64;
-    result_has_quals: bool;
-    referent_matches_payload: bool;
-    carrier_ok: bool;
+    result_has_quals: bool8;
+    referent_matches_payload: bool8;
+    carrier_ok: bool8;
 }
 
 public data ResumeLeaseInput [copy] {
-    lease_pos_zero: bool;
+    lease_pos_zero: bool8;
     lease_access: u64;
     lease_mult: u64;
-    lease_has_quals: bool;
-    reply_param_is_scalar: bool;
-    reply_scalar_matches: bool;
-    reply_struct_owned_and_matches: bool;
-    carrier_ok: bool;
-    result_is_structural: bool;
-    result_matches_ready_owner: bool;
+    lease_has_quals: bool8;
+    reply_param_is_scalar: bool8;
+    reply_scalar_matches: bool8;
+    reply_struct_owned_and_matches: bool8;
+    carrier_ok: bool8;
+    result_is_structural: bool8;
+    result_matches_ready_owner: bool8;
     result_mult: u64;
-    result_has_quals: bool;
+    result_has_quals: bool8;
 }
 
 // =========================================================================
@@ -207,7 +207,7 @@ public data ResumeLeaseInput [copy] {
 
 public machine transfers_owner(
     op: u64
-) -> bool {
+) -> bool8 {
     op == OP_PREPARE || op == OP_STEP_FIXED || op == OP_STEP_FIXED_PROGRESS || op == OP_STEP_SPLIT || op == OP_STEP_SPLIT_PROGRESS || op == OP_RESUME
         || op == OP_OPEN_LEASE || op == OP_RESUME_LEASE
 }
@@ -215,9 +215,9 @@ public machine transfers_owner(
 public machine same_preparation(
     op_sig: PrepSignature,
     prep_sig: PrepSignature
-) -> bool {
-    let prep_ok: bool = prep_sig.op == OP_PREPARE && prep_sig.arg_count == 4u64 && (prep_sig.plan_kind == PLAN_FIXED || prep_sig.plan_kind == PLAN_SPLIT);
-    let base_eq: bool = op_sig.args_id == prep_sig.args_id && op_sig.result_id == prep_sig.result_id && op_sig.worker_id == prep_sig.worker_id;
+) -> bool8 {
+    let prep_ok: bool8 = prep_sig.op == OP_PREPARE && prep_sig.arg_count == 4u64 && (prep_sig.plan_kind == PLAN_FIXED || prep_sig.plan_kind == PLAN_SPLIT);
+    let base_eq: bool8 = op_sig.args_id == prep_sig.args_id && op_sig.result_id == prep_sig.result_id && op_sig.worker_id == prep_sig.worker_id;
     match prep_ok && base_eq {
         false -> false,
         true ->
@@ -254,7 +254,7 @@ machine root_quals_contains_loop(
     len: u64,
     off: u64,
     domain: u64
-) -> bool
+) -> bool8
     requires start <= root_quals.length
     requires len <= root_quals.length - start
     requires off <= len
@@ -274,7 +274,7 @@ machine root_quals_contains(
     start: u64,
     len: u64,
     domain: u64
-) -> bool {
+) -> bool8 {
     match start <= root_quals.length && len <= root_quals.length - start {
         true -> root_quals_contains_loop(root_quals, start, len, 0u64, domain),
         false -> false
@@ -289,7 +289,7 @@ machine proj_quals_contains_loop(
     tail_len: u64,
     tail_hash: u64,
     domain: u64
-) -> bool
+) -> bool8
     requires start <= proj_quals.length
     requires len <= proj_quals.length - start
     requires off <= len
@@ -313,7 +313,7 @@ machine proj_quals_contains(
     tail_len: u64,
     tail_hash: u64,
     domain: u64
-) -> bool {
+) -> bool8 {
     match start <= proj_quals.length && len <= proj_quals.length - start {
         true -> proj_quals_contains_loop(proj_quals, start, len, 0u64, tail_len, tail_hash, domain),
         false -> false
@@ -326,14 +326,14 @@ machine matches_any_allowed_field_loop(
     proj_quals: @[ProjectedQualRow],
     proof: OutputQualRow,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= fields.length
     terminates by fields.length - idx {
     match idx == fields.length {
         true -> false,
         false -> {
             let f: AllowedFieldSource = fields[idx];
-            let matched: bool = f.field_identity == proof.field_identity && f.has_source && ((proof.tail_len == 0u64 && root_quals_contains(
+            let matched: bool8 = f.field_identity == proof.field_identity && f.has_source && ((proof.tail_len == 0u64 && root_quals_contains(
                 root_quals,
                 f.root_qual_start,
                 f.root_qual_len,
@@ -354,7 +354,7 @@ machine forwarded_quals_loop(
     root_quals: @[u64],
     proj_quals: @[ProjectedQualRow],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= output.length
     terminates by output.length - idx {
     match idx == output.length {
@@ -375,7 +375,7 @@ public machine forwarded_qualifications(
     fields: @[AllowedFieldSource],
     root_quals: @[u64],
     proj_quals: @[ProjectedQualRow]
-) -> bool {
+) -> bool8 {
     forwarded_quals_loop(output, selected_case, fields, root_quals, proj_quals, 0u64)
 }
 
@@ -385,7 +385,7 @@ public machine forwarded_qualifications(
 
 machine is_valid_issuer_route(
     r: u64
-) -> bool {
+) -> bool8 {
     r == ROUTE_REPLY_ISSUER || r == ROUTE_LEASE_ISSUER
 }
 
@@ -393,7 +393,7 @@ machine valid_issuer_routes(
     routes: @[u64],
     start: u64,
     len: u64
-) -> bool {
+) -> bool8 {
     match len == 1u64 {
         true ->
             match start < routes.length {
@@ -424,7 +424,7 @@ public machine check_publication_anchor(
     inp: PublicationCheckInput,
     routes: @[u64]
 ) -> u64 {
-    let owned_ok: bool = inp.request_access == ACCESS_OWNED && inp.request_mult == MULT_LINEAR && inp.carrier_mult == MULT_LINEAR && inp.is_publication_decl
+    let owned_ok: bool8 = inp.request_access == ACCESS_OWNED && inp.request_mult == MULT_LINEAR && inp.carrier_mult == MULT_LINEAR && inp.is_publication_decl
         && inp.owns_linear_claim && !inp.has_projected_quals && !inp.has_additional_quals;
     match owned_ok {
         false -> ERR_PUB_OWNERSHIP,
@@ -432,7 +432,7 @@ public machine check_publication_anchor(
             match inp.qual_count == 1u64 {
                 false -> ERR_PUB_QUAL_COUNT,
                 true -> {
-                    let policy_ok: bool = inp.has_access_policy && inp.has_issuance && inp.carrier_matches_domain && inp.single_empty_writer_denial
+                    let policy_ok: bool8 = inp.has_access_policy && inp.has_issuance && inp.carrier_matches_domain && inp.single_empty_writer_denial
                         && valid_issuer_routes(routes, inp.route_start, inp.route_len);
                     match policy_ok {
                         false -> ERR_PUB_ISSUANCE_POLICY,
@@ -462,13 +462,13 @@ public machine check_publication_anchor(
 public machine check_lease_carrier(
     inp: LeaseCarrierInput
 ) -> u64 {
-    let carrier_ok: bool = inp.owns_linear_claim && inp.multiplicity == MULT_LINEAR && inp.is_suspension_lease_decl && inp.is_borrowing_opaque;
+    let carrier_ok: bool8 = inp.owns_linear_claim && inp.multiplicity == MULT_LINEAR && inp.is_suspension_lease_decl && inp.is_borrowing_opaque;
     match carrier_ok {
         false -> ERR_LEASE_CARRIER,
         true -> {
-            let arity_ok: bool = (inp.ready_operand_count == 4u64 || inp.ready_operand_count == 5u64) && inp.lease_operand_count >= 7u64 && inp.lease_operand_count <= 9u64;
-            let mode_ok: bool = (inp.expected_mode == LEASE_SHARED || inp.expected_mode == LEASE_MUTABLE) && inp.lease_mode == inp.expected_mode;
-            let worker_ok: bool = inp.lease_args == inp.ready_args && inp.lease_out == inp.ready_out && inp.lease_entry == inp.ready_entry && inp.lease_plan == inp.ready_plan
+            let arity_ok: bool8 = (inp.ready_operand_count == 4u64 || inp.ready_operand_count == 5u64) && inp.lease_operand_count >= 7u64 && inp.lease_operand_count <= 9u64;
+            let mode_ok: bool8 = (inp.expected_mode == LEASE_SHARED || inp.expected_mode == LEASE_MUTABLE) && inp.lease_mode == inp.expected_mode;
+            let worker_ok: bool8 = inp.lease_args == inp.ready_args && inp.lease_out == inp.ready_out && inp.lease_entry == inp.ready_entry && inp.lease_plan == inp.ready_plan
                 && mode_ok && (inp.lease_payload == inp.expected_payload || inp.lease_payload == inp.expected_stored_payload) && (inp.lease_reply == inp.expected_reply
                 || inp.lease_reply == inp.expected_stored_reply);
             match arity_ok && worker_ok {
@@ -480,18 +480,18 @@ public machine check_lease_carrier(
 }
 
 data OpenCaseScan [copy] {
-    has_leased: bool;
+    has_leased: bool8;
     leased_idx: u64;
-    has_mismatch: bool;
+    has_mismatch: bool8;
     mismatch_idx: u64;
 }
 
 machine scan_open_lease_cases_loop(
     cases: @[OpenLeaseCaseRow],
     idx: u64,
-    has_leased: bool,
+    has_leased: bool8,
     leased_idx: u64,
-    has_mismatch: bool,
+    has_mismatch: bool8,
     mismatch_idx: u64
 ) -> OpenCaseScan
     requires idx <= cases.length
@@ -518,9 +518,9 @@ machine scan_open_lease_cases_loop(
 }
 
 data MismatchFieldScan [copy] {
-    has_owner: bool;
+    has_owner: bool8;
     owner_idx: u64;
-    has_permit: bool;
+    has_permit: bool8;
     permit_idx: u64;
 }
 
@@ -529,9 +529,9 @@ machine scan_mismatch_fields_loop(
     start: u64,
     len: u64,
     off: u64,
-    has_owner: bool,
+    has_owner: bool8,
     owner_idx: u64,
-    has_permit: bool,
+    has_permit: bool8,
     permit_idx: u64
 ) -> MismatchFieldScan
     requires start <= fields.length
@@ -580,14 +580,14 @@ machine open_lease_err(
 
 // 1:1 port of single-pass `open_lease_shape` result sum recognition.
 public machine check_open_lease_result_shape(
-    is_lease_attempt_sum: bool,
-    multiplicity_matches: bool,
-    has_output_quals: bool,
+    is_lease_attempt_sum: bool8,
+    multiplicity_matches: bool8,
+    has_output_quals: bool8,
     cases: @[OpenLeaseCaseRow],
     fields: @[OpenLeaseFieldRow],
     input_owner_type: u64,
     pub_type: u64,
-    forwarded_ok: bool
+    forwarded_ok: bool8
 ) -> OpenLeaseResult {
     match is_lease_attempt_sum && multiplicity_matches && !has_output_quals && cases.length == 2u64 {
         false -> open_lease_err(ERR_OPEN_RESULT_SUM),
@@ -609,7 +609,7 @@ public machine check_open_lease_result_shape(
                                 true -> {
                                     let of: OpenLeaseFieldRow = fields[mf.owner_idx];
                                     let pf: OpenLeaseFieldRow = fields[mf.permit_idx];
-                                    let carriers_ok: bool = !lf.is_erased && !of.is_erased && !pf.is_erased && of.is_structural && pf.is_structural
+                                    let carriers_ok: bool8 = !lf.is_erased && !of.is_erased && !pf.is_erased && of.is_structural && pf.is_structural
                                         && of.type_id == input_owner_type && pf.type_id == pub_type;
                                     match carriers_ok {
                                         false -> open_lease_err(ERR_OPEN_MISMATCH_CARRIER),
@@ -645,7 +645,7 @@ public machine check_lease_get_shape(
         true -> ACCESS_MUTABLE_BORROW,
         false -> ACCESS_SHARED_BORROW
     };
-    let ok: bool = inp.param_count_ok && inp.param_access == expected_access && !inp.param_has_quals && inp.result_is_ref && inp.result_ref_access == expected_access
+    let ok: bool8 = inp.param_count_ok && inp.param_access == expected_access && !inp.param_has_quals && inp.result_is_ref && inp.result_ref_access == expected_access
         && !inp.result_has_quals && inp.carrier_ok && inp.referent_matches_payload;
     match ok {
         true -> ERR_OK,
@@ -656,11 +656,11 @@ public machine check_lease_get_shape(
 public machine check_resume_lease_shape(
     inp: ResumeLeaseInput
 ) -> u64 {
-    let reply_ok: bool = match inp.reply_param_is_scalar {
+    let reply_ok: bool8 = match inp.reply_param_is_scalar {
         true -> inp.reply_scalar_matches,
         false -> inp.reply_struct_owned_and_matches
     };
-    let ok: bool = inp.lease_pos_zero && inp.lease_access == ACCESS_OWNED && inp.lease_mult == MULT_LINEAR && !inp.lease_has_quals && reply_ok
+    let ok: bool8 = inp.lease_pos_zero && inp.lease_access == ACCESS_OWNED && inp.lease_mult == MULT_LINEAR && !inp.lease_has_quals && reply_ok
         && inp.carrier_ok && inp.result_is_structural && inp.result_matches_ready_owner && inp.result_mult == MULT_LINEAR && !inp.result_has_quals;
     match ok {
         true -> ERR_OK,

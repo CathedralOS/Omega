@@ -10,7 +10,7 @@ public trait PsiSemanticsBoundaryInvocationsTests {
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition cond {
@@ -31,10 +31,10 @@ public machine owned_receipt_write_effect_test()
     assert_true(effect(true, true, true, false) == |bnd|::EFFECT_OPAQUE);
 
     machine effect(
-        owned: bool,
-        allow_selection: bool,
-        selected: bool,
-        closed: bool
+        owned: bool8,
+        allow_selection: bool8,
+        selected: bool8,
+        closed: bool8
     ) -> u8 {
         |bnd|::classify_boundary_write_effect(
             true,

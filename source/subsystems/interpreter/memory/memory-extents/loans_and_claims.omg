@@ -53,7 +53,7 @@ public data ActivationClaim [copy] {
 }
 
 public data ClaimLookupResult [copy] {
-    found: bool;
+    found: bool8;
     index: u64;
 }
 
@@ -86,7 +86,7 @@ public data ExternalReachReceipt [copy] {
     rights_mask: u64;
     base: u64;
     length: u64;
-    confined_to_range: bool;
+    confined_to_range: bool8;
 }
 
 public data ExternalCompletionReceipt [copy] {
@@ -101,7 +101,7 @@ public data ExternalCompletionReceipt [copy] {
     rights_mask: u64;
     base: u64;
     length: u64;
-    borrow_released: bool;
+    borrow_released: bool8;
     established_mask: u64;
 }
 
@@ -113,7 +113,7 @@ public data OrderingAuthority [copy] {
 }
 
 public data OrderingCoordSlot [copy] {
-    present: bool;
+    present: bool8;
     mapping_id: u64;
     base: u64;
     length: u64;
@@ -130,7 +130,7 @@ public data OrderingEvent [copy] {
 
 public machine is_power_of_two_u64(
     x: u64
-) -> bool {
+) -> bool8 {
     x > 0u64 && (x & (x - 1u64)) == 0u64
 }
 
@@ -268,7 +268,7 @@ public machine ledger_establish(
                                 id_b: 0u64
                             },
                         false -> {
-                            let monotonic_ok: bool = match live_len == 0u64 {
+                            let monotonic_ok: bool8 = match live_len == 0u64 {
                                 true -> true,
                                 false -> next_id >= live[live_len - 1u64].id
                             };
@@ -486,7 +486,7 @@ public machine ledger_merge_claims(
         false -> {
             let l_idx: u64 = live_len - 2u64;
             let u_idx: u64 = live_len - 1u64;
-            let fast_match: bool = live[l_idx].id == lower_id && live[u_idx].id == upper_id;
+            let fast_match: bool8 = live[l_idx].id == lower_id && live[u_idx].id == upper_id;
             transition (!fast_match) {
                 true -> {
                     let fl: ClaimLookupResult = ledger_find_claim(live, live_len, lower_id);
@@ -614,7 +614,7 @@ public machine validate_begin_external_loan(
     loan: |ext|::ExtentLoan,
     loan_id: u64,
     grant: ExternalLoanGrant,
-    has_reach: bool,
+    has_reach: bool8,
     reach: ExternalReachReceipt
 ) -> u8 {
     transition (loan.address_space != grant.address_space || loan.provenance != grant.provenance || !|ext|::rights_contains(
@@ -623,7 +623,7 @@ public machine validate_begin_external_loan(
         ) || !|ext|::validate_range(loan.base, loan.length)) {
         true -> LC_ERR_MISMATCH,
         false -> {
-            let pol_ok: bool = (grant.direction == DIR_DEVICE_READS && loan.polarity == |ext|::POLARITY_SHARED) || (grant.direction == DIR_DEVICE_WRITES
+            let pol_ok: bool8 = (grant.direction == DIR_DEVICE_READS && loan.polarity == |ext|::POLARITY_SHARED) || (grant.direction == DIR_DEVICE_WRITES
                 && loan.polarity == |ext|::POLARITY_EXCLUSIVE);
             transition (!pol_ok) {
                 true -> LC_ERR_POLARITY,
@@ -631,7 +631,7 @@ public machine validate_begin_external_loan(
                     transition (!has_reach) {
                         true -> LC_ERR_REACH_UNCONFINED,
                         false -> {
-                            let snap_ok: bool = reach.loan_id == loan_id && reach.borrower == grant.borrower && reach.direction == grant.direction
+                            let snap_ok: bool8 = reach.loan_id == loan_id && reach.borrower == grant.borrower && reach.direction == grant.direction
                                 && reach.address_space == loan.address_space && reach.provenance == loan.provenance && reach.era == loan.era && reach.lineage_root == loan.lineage_root
                                 && reach.rights_mask == loan.rights_mask && reach.base == loan.base && reach.length == loan.length;
                             transition (!snap_ok) {
@@ -659,12 +659,12 @@ public machine validate_complete_external_loan(
     reach_receipt_id: u64,
     receipt: ExternalCompletionReceipt
 ) -> u8 {
-    let pol_ok: bool = (grant.direction == DIR_DEVICE_READS && loan.polarity == |ext|::POLARITY_SHARED) || (grant.direction == DIR_DEVICE_WRITES
+    let pol_ok: bool8 = (grant.direction == DIR_DEVICE_READS && loan.polarity == |ext|::POLARITY_SHARED) || (grant.direction == DIR_DEVICE_WRITES
         && loan.polarity == |ext|::POLARITY_EXCLUSIVE);
     transition (!pol_ok) {
         true -> LC_ERR_POLARITY,
         false -> {
-            let snap_ok: bool = loan.address_space == grant.address_space && loan.provenance == grant.provenance && |ext|::rights_contains(
+            let snap_ok: bool8 = loan.address_space == grant.address_space && loan.provenance == grant.provenance && |ext|::rights_contains(
                 loan.rights_mask,
                 grant.required_rights
             ) && |ext|::validate_range(loan.base, loan.length) && receipt.loan_id == loan_id && receipt.borrower == grant.borrower && receipt.direction == grant.direction
@@ -714,13 +714,13 @@ public machine bind_ordering_coordinate(
 machine authority_equal(
     a: OrderingAuthority,
     b: OrderingAuthority
-) -> bool {
+) -> bool8 {
     a.address_space == b.address_space && a.provenance == b.provenance && a.era == b.era && a.lineage_root == b.lineage_root
 }
 
 machine is_single_valid_role_bit(
     role_bit: u8
-) -> bool {
+) -> bool8 {
     role_bit == ROLE_PUBLICATION || role_bit == ROLE_CACHE_MAINTENANCE || role_bit == ROLE_NOTIFICATION || role_bit == ROLE_COMPLETION || role_bit == ROLE_ACQUISITION
 }
 

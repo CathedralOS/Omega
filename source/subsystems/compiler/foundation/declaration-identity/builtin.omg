@@ -9,11 +9,11 @@ public const INT_SIGN_UNSIGNED: u8 = 1u8;
 
 public data FixedInteger [copy] {
     width: u16;
-    signed: bool;
+    signed: bool8;
 }
 
 public data ParseFixedInt [copy] {
-    found: bool;
+    found: bool8;
     carrier: FixedInteger;
 }
 
@@ -72,7 +72,7 @@ public machine fixed_int_from_decimal_spelling(
 
     machine parse_nonempty(
         name: @[u8],
-        signed: bool,
+        signed: bool8,
         invalid: ParseFixedInt
     ) -> ParseFixedInt
         requires name.length >= 2u64, name.length <= 6u64
@@ -108,7 +108,7 @@ public machine fixed_int_from_decimal_spelling(
 
     machine parse_digits(
         name: @[u8],
-        signed: bool,
+        signed: bool8,
         byte_index: u64,
         acc: u64,
         invalid: ParseFixedInt
@@ -135,7 +135,7 @@ public machine fixed_int_from_decimal_spelling(
     }
 
     machine finish(
-        signed: bool,
+        signed: bool8,
         acc: u64,
         invalid: ParseFixedInt
     ) -> ParseFixedInt
@@ -259,16 +259,16 @@ public const ATOM_ATOMIC_U128: u8 = 21u8;
 public data BuiltinTypeAtom [copy] {
     tag: u8;
     int_width: u16;
-    int_signed: bool;
+    int_signed: bool8;
 }
 
 public data OrdinalResult [copy] {
-    found: bool;
+    found: bool8;
     ordinal: u64;
 }
 
 public data AtomResult [copy] {
-    found: bool;
+    found: bool8;
     atom: BuiltinTypeAtom;
 }
 
@@ -291,7 +291,7 @@ public machine atom_integer(
 }
 
 public machine atom_unbounded_integer(
-    signed: bool
+    signed: bool8
 ) -> BuiltinTypeAtom
     reaches none {
     BuiltinTypeAtom {
@@ -316,7 +316,7 @@ public machine atom_u64(
 public machine atom_same(
     a: BuiltinTypeAtom,
     b: BuiltinTypeAtom
-) -> bool
+) -> bool8
     reaches none {
     transition {
         a.tag != b.tag -> false,
@@ -394,7 +394,7 @@ public machine atom_from_ordinal(
 
 public machine atom_is_fixed_integer(
     atom: BuiltinTypeAtom
-) -> bool
+) -> bool8
     reaches none {
     atom.tag == ATOM_INTEGER
 }
@@ -417,7 +417,7 @@ public machine atom_fixed_integer(
 
 public machine atom_is_atomic(
     atom: BuiltinTypeAtom
-) -> bool
+) -> bool8
     reaches none {
     (atom.tag >= ATOM_ATOMIC_BOOL && atom.tag <= ATOM_ATOMIC) || atom.tag == ATOM_ATOMIC_U128
 }
@@ -443,7 +443,7 @@ public machine atom_atomic_shorthand_resident(
 
 public machine atom_is_canonical_const_scalar(
     atom: BuiltinTypeAtom
-) -> bool
+) -> bool8
     reaches none {
     atom.tag == ATOM_BOOL || atom.tag == ATOM_ADDRESS || atom.tag == ATOM_UNBOUNDED_INTEGER || atom.tag == ATOM_INTEGER
 }
@@ -451,7 +451,7 @@ public machine atom_is_canonical_const_scalar(
 machine str_eq(
     a: @[u8],
     b: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     transition a.length == b.length {
         true -> walk(a, b, 0u64),
@@ -462,7 +462,7 @@ machine str_eq(
         a: @[u8],
         b: @[u8],
         byte_index: u64
-    ) -> bool
+    ) -> bool8
         requires a.length == b.length, byte_index <= a.length
         reaches none
         terminates by a.length - byte_index {
@@ -512,7 +512,7 @@ machine copy_lit(
 machine all_ascii_digits(
     s: @[u8],
     byte_index: u64
-) -> bool
+) -> bool8
     requires byte_index <= s.length
     reaches none
     terminates by s.length - byte_index {
@@ -530,7 +530,7 @@ machine all_ascii_digits(
 // Mirrors `BuiltinTypeAtom::is_builtin_type_spelling` 1:1.
 public machine atom_is_builtin_type_spelling(
     name: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     transition name.length == 0u64 {
         true -> false,
@@ -539,11 +539,11 @@ public machine atom_is_builtin_type_spelling(
 
     machine check_nonempty(
         name: @[u8]
-    ) -> bool
+    ) -> bool8
         requires name.length > 0u64
         reaches none {
         let b0: u8 = name[0];
-        let is_int_fam: bool = (b0 == 105u8 || b0 == 117u8) && all_ascii_digits(name, 1u64);
+        let is_int_fam: bool8 = (b0 == 105u8 || b0 == 117u8) && all_ascii_digits(name, 1u64);
         transition is_int_fam {
             true -> true,
             _ ->

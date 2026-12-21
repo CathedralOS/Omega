@@ -80,7 +80,7 @@ public machine stage01_types_parse_static_name(
     stream: @|tokens|::CompactTokenStream,
     cursor: |input|::ParserCursor,
     generation: u32,
-    allow_members: bool,
+    allow_members: bool8,
     table: @mutable |types_ir|::TypeReferenceTable
 ) -> |snames|::NameResult {
     |snames|::parse_static_name(stream, cursor, generation, allow_members, table)
@@ -88,6 +88,6 @@ public machine stage01_types_parse_static_name(
 
 public machine stage01_types_requires_named_post_check(
     code: u8
-) -> bool {
+) -> bool8 {
     |dispatch|::requires_named_post_check(code)
 }

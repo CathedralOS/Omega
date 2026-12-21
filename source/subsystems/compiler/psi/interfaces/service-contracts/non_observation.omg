@@ -26,12 +26,12 @@ public data BoundaryParam [copy] {
 }
 
 public data FieldSummary [copy] {
-    erased: bool;
-    is_structural: bool;
+    erased: bool8;
+    is_structural: bool8;
     child_type: u64;
     byte_carrier_kind: u8;
     byte_carrier_access: u8;
-    byte_carrier_has_access: bool;
+    byte_carrier_has_access: bool8;
 }
 
 public data CaseSummary [copy] {
@@ -44,9 +44,9 @@ public data TypeSummary [copy] {
     shape: u8;
     child_type: u64;
     access: u8;
-    has_access: bool;
+    has_access: bool8;
     byte_carrier_kind: u8;
-    fixed_array_is_zero: bool;
+    fixed_array_is_zero: bool8;
     fields_start: u64;
     fields_len: u64;
     cases_start: u64;
@@ -58,9 +58,9 @@ public const MAX_NON_OBS_VISITED: u64 = 1048576u64;
 
 public machine write_only_bytes(
     carrier_kind: u8,
-    has_access: bool,
+    has_access: bool8,
     access: u8
-) -> bool
+) -> bool8
     reaches none {
     (carrier_kind == CARRIER_BORROWED_VIEW || carrier_kind == CARRIER_BOUNDED_VIEW) && has_access && access == ACCESS_WRITE_ONLY
 }
@@ -68,17 +68,17 @@ public machine write_only_bytes(
 data NonObsCounters [copy] {
     pending_len: u64;
     visited_sparse_len: u64;
-    overflowed: bool;
+    overflowed: bool8;
 }
 
 data TypeLookup [copy] {
-    found: bool;
-    duplicate: bool;
+    found: bool8;
+    duplicate: bool8;
     index: u64;
 }
 
 machine clear_dense_visited(
-    visited_dense: @mutable [bool],
+    visited_dense: @mutable [bool8],
     idx: u64
 )
     requires idx <= visited_dense.length
@@ -159,11 +159,11 @@ machine sparse_shift_up(
 }
 
 machine mark_visited_slice(
-    visited_dense: @mutable [bool],
+    visited_dense: @mutable [bool8],
     visited_sparse: @mutable [u64],
     st: @mutable NonObsCounters,
     id: u64
-) -> bool
+) -> bool8
     reaches none {
     match id < visited_dense.length {
         true ->
@@ -272,7 +272,7 @@ machine find_type_step(
     idx: u64,
     len: u64,
     id: u64,
-    found_any: bool,
+    found_any: bool8,
     found_index: u64
 ) -> TypeLookup
     requires idx <= len
@@ -303,7 +303,7 @@ machine fields_require_slice_step(
     end: u64,
     pending: @mutable [u64],
     st: @mutable NonObsCounters
-) -> bool
+) -> bool8
     requires idx <= end
     requires end <= fields.length
     reaches none
@@ -315,7 +315,7 @@ machine fields_require_slice_step(
             transition f.erased {
                 true -> fields_require_slice_step(fields, idx + 1u64, end, pending, st),
                 false -> {
-                    let invalid_field_tag: bool = f.byte_carrier_kind > CARRIER_BOUNDED_OWNED || (f.byte_carrier_has_access && f.byte_carrier_access > ACCESS_WRITE_ONLY);
+                    let invalid_field_tag: bool8 = f.byte_carrier_kind > CARRIER_BOUNDED_OWNED || (f.byte_carrier_has_access && f.byte_carrier_access > ACCESS_WRITE_ONLY);
                     transition invalid_field_tag || write_only_bytes(f.byte_carrier_kind, f.byte_carrier_has_access, f.byte_carrier_access) {
                         true -> true,
                         false -> {
@@ -343,7 +343,7 @@ machine fields_require_slice_range(
     len: u64,
     pending: @mutable [u64],
     st: @mutable NonObsCounters
-) -> bool
+) -> bool8
     reaches none {
     transition start <= fields.length {
         false -> true,
@@ -363,7 +363,7 @@ machine cases_require_slice_step(
     end: u64,
     pending: @mutable [u64],
     st: @mutable NonObsCounters
-) -> bool
+) -> bool8
     requires idx <= end
     requires end <= cases.length
     reaches none
@@ -387,7 +387,7 @@ machine cases_require_slice_range(
     len: u64,
     pending: @mutable [u64],
     st: @mutable NonObsCounters
-) -> bool
+) -> bool8
     reaches none {
     transition start <= cases.length {
         false -> true,
@@ -406,7 +406,7 @@ machine step_type_slice(
     fields: @[FieldSummary],
     pending: @mutable [u64],
     st: @mutable NonObsCounters
-) -> bool
+) -> bool8
     reaches none {
     let sh: u8 = d.shape;
     transition sh == SHAPE_PRIMITIVE {
@@ -490,7 +490,7 @@ machine seed_params_slice_step(
     len: u64,
     pending: @mutable [u64],
     st: @mutable NonObsCounters
-) -> bool
+) -> bool8
     requires idx <= len
     requires len <= params.length
     reaches none
@@ -519,13 +519,13 @@ machine walk_non_obs_slice(
     cases: @[CaseSummary],
     fields: @[FieldSummary],
     pending: @mutable [u64],
-    visited_dense: @mutable [bool],
+    visited_dense: @mutable [bool8],
     visited_sparse: @mutable [u64],
     pending_stride: u64,
     st: @mutable NonObsCounters,
     rem_unvisited: u64,
     sp: u64
-) -> bool
+) -> bool8
     requires types_len <= types.length
     requires pending.length <= MAX_NON_OBS_PENDING
     requires pending_stride == pending.length + 1u64
@@ -542,7 +542,7 @@ machine walk_non_obs_slice(
                     let top: u64 = sp - 1u64;
                     let cur: u64 = pending[top];
                     st.pending_len = top;
-                    let newly_visited: bool = mark_visited_slice(visited_dense, visited_sparse, st, cur);
+                    let newly_visited: bool8 = mark_visited_slice(visited_dense, visited_sparse, st, cur);
                     transition st.overflowed {
                         true -> true,
                         false -> {
@@ -635,9 +635,9 @@ public machine requires_checked_non_observation_slice(
     cases: @[CaseSummary],
     fields: @[FieldSummary],
     pending: @mutable [u64],
-    visited_dense: @mutable [bool],
+    visited_dense: @mutable [bool8],
     visited_sparse: @mutable [u64]
-) -> bool
+) -> bool8
     requires params_len <= params.length
     requires types_len <= types.length
     reaches none {
@@ -693,12 +693,12 @@ public machine requires_checked_non_observation(
     types_len: u64,
     cases: @[CaseSummary],
     fields: @[FieldSummary]
-) -> bool
+) -> bool8
     requires params_len <= params.length
     requires types_len <= types.length
     reaches none {
     mutable pending: [u64; 64];
-    mutable visited_dense: [bool; 64];
+    mutable visited_dense: [bool8; 64];
     mutable visited_sparse: [u64; 64];
     requires_checked_non_observation_slice(
         params,

@@ -24,7 +24,7 @@ public trait PlacesResultsTests {
 }
 
 machine assert_check(
-    cond: bool
+    cond: bool8
 )
     ensures cond
     crashes? Trap {

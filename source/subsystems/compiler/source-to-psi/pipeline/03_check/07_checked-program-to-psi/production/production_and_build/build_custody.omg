@@ -50,27 +50,27 @@ public const REQUEST_OP_CONFIGURE_TEST_FIXTURE: u32 = 1u32;
 public const REQUEST_OP_CONFIGURE_TEST_ENGINE: u32 = 2u32;
 
 public data SourceBuildEntrySummary [copy] {
-    parent_valid: bool;
+    parent_valid: bool8;
     parent_kind: u32;
-    has_attached_data: bool;
-    has_entry_state: bool;
+    has_attached_data: bool8;
+    has_entry_state: bool8;
     entry_state_parameter_count: u32;
-    parameter_is_const: bool;
-    parameter_is_erased: bool;
-    parameter_is_mutable_reference: bool;
-    referee_is_exact_toolchain_build_plan: bool;
+    parameter_is_const: bool8;
+    parameter_is_erased: bool8;
+    parameter_is_mutable_reference: bool8;
+    referee_is_exact_toolchain_build_plan: bool8;
     build_plan_symbol: u32;
 }
 
 public data AcceptedBuildEntrySummary [copy] {
-    is_invocation: bool;
-    has_invocation_scope: bool;
+    is_invocation: bool8;
+    has_invocation_scope: bool8;
     invocation_scope_id: u64;
     entry_machine_id: u32;
-    entry_matches_selected_symbol: bool;
+    entry_matches_selected_symbol: bool8;
     scalar_parameter_count: u32;
     structural_parameter_count: u32;
-    single_structural_parameter_order: bool;
+    single_structural_parameter_order: bool8;
     receiver_position: u32;
     receiver_access: u32;
     receiver_structural_type_id: u32;
@@ -100,15 +100,15 @@ public data BuildReceiverAdmissionResult [copy] {
 }
 
 public data PublishedBuildEntryView [copy] {
-    has_invocation_scope: bool;
+    has_invocation_scope: bool8;
     invocation_scope_id: u64;
-    entry_is_machine: bool;
+    entry_is_machine: bool8;
     entry_machine_id: u32;
-    has_entry_machine: bool;
+    has_entry_machine: bool8;
     declaration_identity: u64;
     scalar_parameter_count: u32;
     structural_parameter_count: u32;
-    single_structural_parameter_order: bool;
+    single_structural_parameter_order: bool8;
     receiver_position: u32;
     receiver_access: u32;
     receiver_structural_type_id: u32;
@@ -119,7 +119,7 @@ public data EmittedBoundaryCallSite [copy] {
     machine_id: u32;
     operation_id: u32;
     boundary_id: u32;
-    boundary_is_declared: bool;
+    boundary_is_declared: bool8;
 }
 
 public data BuildCompanionSite [copy] {
@@ -135,7 +135,7 @@ public data BuildProviderDeclaration [copy] {
 }
 
 public data ProducedBuildProvider [copy] {
-    has_artifact: bool;
+    has_artifact: bool8;
     package_identity: u64;
     path_hash: u64;
     declaration_identity: u64;
@@ -205,7 +205,7 @@ public machine verify_build_receiver_from_source(
     accepted_entry: AcceptedBuildEntrySummary,
     source_records: @[SourceRecordRow]
 ) -> BuildReceiverAdmissionResult {
-    let is_free_root_or_module: bool = source_entry.parent_valid && (source_entry.parent_kind == SYMBOL_PARENT_ROOT || source_entry.parent_kind == SYMBOL_PARENT_MODULE)
+    let is_free_root_or_module: bool8 = source_entry.parent_valid && (source_entry.parent_kind == SYMBOL_PARENT_ROOT || source_entry.parent_kind == SYMBOL_PARENT_MODULE)
         && source_entry.has_attached_data == false;
     transition is_free_root_or_module == false {
         true -> receiver_error(BUILD_ERR_NOT_FREE_MACHINE),
@@ -216,7 +216,7 @@ public machine verify_build_receiver_from_source(
                     transition source_entry.entry_state_parameter_count != 1u32 {
                         true -> receiver_error(BUILD_ERR_PARAMETER_COUNT_MISMATCH),
                         false -> {
-                            let mutable_executable: bool = source_entry.parameter_is_const == false && source_entry.parameter_is_erased == false
+                            let mutable_executable: bool8 = source_entry.parameter_is_const == false && source_entry.parameter_is_erased == false
                                 && source_entry.parameter_is_mutable_reference;
                             transition mutable_executable == false {
                                 true -> receiver_error(BUILD_ERR_NOT_MUTABLE_EXECUTABLE_BORROW),
@@ -240,12 +240,12 @@ machine verify_accepted_receiver(
     accepted_entry: AcceptedBuildEntrySummary,
     source_records: @[SourceRecordRow]
 ) -> BuildReceiverAdmissionResult {
-    let invocation_valid: bool = accepted_entry.is_invocation && accepted_entry.has_invocation_scope && accepted_entry.invocation_scope_id != 0
+    let invocation_valid: bool8 = accepted_entry.is_invocation && accepted_entry.has_invocation_scope && accepted_entry.invocation_scope_id != 0
         && accepted_entry.entry_matches_selected_symbol;
     transition invocation_valid == false {
         true -> receiver_error(BUILD_ERR_INVOCATION_ROOT_MISMATCH),
         false -> {
-            let structural_ok: bool = accepted_entry.scalar_parameter_count == 0u32 && accepted_entry.structural_parameter_count == 1u32 && accepted_entry.single_structural_parameter_order
+            let structural_ok: bool8 = accepted_entry.scalar_parameter_count == 0u32 && accepted_entry.structural_parameter_count == 1u32 && accepted_entry.single_structural_parameter_order
                 && accepted_entry.receiver_position == 0u32 && accepted_entry.receiver_access == STRUCTURAL_ACCESS_MUTABLE_BORROW;
             transition structural_ok == false {
                 true -> receiver_error(BUILD_ERR_STRUCTURAL_RECEIVER_MISMATCH),
@@ -258,7 +258,7 @@ machine verify_accepted_receiver(
                             transition record.declaration_symbol != source_entry.build_plan_symbol {
                                 true -> receiver_error(BUILD_ERR_SOURCE_RECORD_DECLARATION_MISMATCH),
                                 false -> {
-                                    let storage_bad: bool = accepted_entry.module_storage_identity == 0u64 || accepted_entry.module_storage_identity != record.storage_identity;
+                                    let storage_bad: bool8 = accepted_entry.module_storage_identity == 0u64 || accepted_entry.module_storage_identity != record.storage_identity;
                                     transition storage_bad {
                                         true -> receiver_error(BUILD_ERR_STORAGE_IDENTITY_MISMATCH),
                                         false -> {
@@ -295,7 +295,7 @@ public machine verify_build_receiver_for_module(
     receiver: CheckedBuildReceiver,
     published_entry: PublishedBuildEntryView
 ) -> u32 {
-    let invocation_matches: bool = published_entry.has_invocation_scope && published_entry.invocation_scope_id != 0 && published_entry.invocation_scope_id == receiver.invocation_scope_id
+    let invocation_matches: bool8 = published_entry.has_invocation_scope && published_entry.invocation_scope_id != 0 && published_entry.invocation_scope_id == receiver.invocation_scope_id
         && published_entry.entry_is_machine && published_entry.entry_machine_id == receiver.machine_id && published_entry.has_entry_machine;
     match invocation_matches == false {
         true -> BUILD_ERR_INVOCATION_ROOT_MISMATCH,
@@ -303,7 +303,7 @@ public machine verify_build_receiver_for_module(
             match published_entry.declaration_identity != receiver.declaration_identity {
                 true -> BUILD_ERR_DECLARATION_IDENTITY_MISMATCH,
                 false -> {
-                    let receiver_matches: bool = published_entry.scalar_parameter_count == 0u32 && published_entry.structural_parameter_count == 1u32
+                    let receiver_matches: bool8 = published_entry.scalar_parameter_count == 0u32 && published_entry.structural_parameter_count == 1u32
                         && published_entry.single_structural_parameter_order && published_entry.receiver_position == 0u32 && published_entry.receiver_position == receiver.receiver_position
                         && published_entry.receiver_access == STRUCTURAL_ACCESS_MUTABLE_BORROW && published_entry.receiver_access == receiver.receiver_access
                         && published_entry.receiver_structural_type_id == receiver.receiver_structural_type_id;
@@ -323,7 +323,7 @@ public machine verify_build_receiver_for_module(
 machine companion_site_is_less(
     left: BuildCompanionSite,
     right: BuildCompanionSite
-) -> bool {
+) -> bool8 {
     match left.machine_id < right.machine_id {
         true -> true,
         false ->
@@ -341,7 +341,7 @@ machine companion_site_is_less(
 machine companion_site_equals(
     left: BuildCompanionSite,
     right: BuildCompanionSite
-) -> bool {
+) -> bool8 {
     left.machine_id == right.machine_id && left.operation_id == right.operation_id && left.boundary_id == right.boundary_id
 }
 
@@ -365,7 +365,7 @@ machine sort_companion_sites(
         buffer: @[BuildCompanionSite],
         limit: u64,
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires limit <= buffer.length && idx <= limit
         terminates by limit - idx {
         transition idx >= limit {
@@ -457,14 +457,14 @@ machine sort_companion_sites(
 
 machine collect_emitted_boundary_calls(
     emitted_calls: @[EmittedBoundaryCallSite],
-    collect_sites: bool,
+    collect_sites: bool8,
     emitted_scratch: @mutable [BuildCompanionSite]
 ) -> EmittedCollectOutcome {
     collect_loop(emitted_calls, collect_sites, emitted_scratch, 0u64, 0u64)
 
     machine collect_loop(
         calls: @[EmittedBoundaryCallSite],
-        should_collect: bool,
+        should_collect: bool8,
         scratch: @mutable [BuildCompanionSite],
         emitted_index: u64,
         collected_count: u64
@@ -526,7 +526,7 @@ machine copy_companion_sites(
 machine has_duplicate_companion_site(
     sorted_companions: @[BuildCompanionSite],
     companion_count: u64
-) -> bool {
+) -> bool8 {
     transition sorted_companions.length <= 1u64 {
         true -> false,
         false -> check_pair(sorted_companions, companion_count, 1u64)
@@ -536,7 +536,7 @@ machine has_duplicate_companion_site(
         sites: @[BuildCompanionSite],
         limit: u64,
         pair_index: u64
-    ) -> bool
+    ) -> bool8
         requires pair_index <= sites.length
         terminates by sites.length - pair_index {
         transition pair_index == 0u64 || pair_index >= limit || pair_index >= sites.length {
@@ -558,7 +558,7 @@ machine binary_search_companion_site(
     sorted_emitted: @[BuildCompanionSite],
     emitted_count: u64,
     target: BuildCompanionSite
-) -> bool {
+) -> bool8 {
     let bounded_count: u64 = match emitted_count <= sorted_emitted.length {
         true -> emitted_count,
         false -> sorted_emitted.length
@@ -571,7 +571,7 @@ machine binary_search_companion_site(
         low_index: u64,
         upper_bound: u64,
         remaining_span: u64
-    ) -> bool
+    ) -> bool8
         requires upper_bound <= sites.length
         requires low_index <= upper_bound
         requires remaining_span <= upper_bound - low_index
@@ -613,7 +613,7 @@ machine all_companions_emitted(
     companion_count: u64,
     sorted_emitted: @[BuildCompanionSite],
     emitted_count: u64
-) -> bool {
+) -> bool8 {
     verify_loop(sorted_companions, companion_count, sorted_emitted, emitted_count, 0u64)
 
     machine verify_loop(
@@ -622,7 +622,7 @@ machine all_companions_emitted(
         emitted: @[BuildCompanionSite],
         emitted_limit: u64,
         check_index: u64
-    ) -> bool
+    ) -> bool8
         requires check_index <= companions.length
         terminates by companions.length - check_index {
         transition check_index >= companion_limit || check_index >= companions.length {
@@ -645,7 +645,7 @@ public machine validate_build_companions(
     emitted_scratch: @mutable [BuildCompanionSite],
     companion_scratch: @mutable [BuildCompanionSite]
 ) -> u32 {
-    let has_companions: bool = companion_sites.length > 0u64;
+    let has_companions: bool8 = companion_sites.length > 0u64;
     transition has_companions && (emitted_calls.length > emitted_scratch.length || companion_sites.length > companion_scratch.length) {
         true -> BUILD_ERR_SCRATCH_CAPACITY,
         false -> {
@@ -680,7 +680,7 @@ public machine validate_build_companions(
 public machine build_provider_declaration_matches(
     declaration: BuildProviderDeclaration,
     provider: ProducedBuildProvider
-) -> bool {
+) -> bool8 {
     declaration.package_identity == provider.package_identity && declaration.path_hash == provider.path_hash && declaration.declaration_identity == provider.declaration_identity
 }
 
@@ -730,14 +730,14 @@ public machine build_query_declaration_operation(
 
 public machine build_query_requires_named_source(
     query_operation: u32
-) -> bool {
+) -> bool8 {
     build_query_declaration_operation(query_operation) != DECLARATION_OP_NONE
 }
 
 // Mirrors build/bindings.rs::build_requests::TerminalBuildRequestOperation::configures_test_group.
 public machine build_request_configures_test_group(
     request_operation: u32
-) -> bool {
+) -> bool8 {
     request_operation == REQUEST_OP_CONFIGURE_TEST_FIXTURE || request_operation == REQUEST_OP_CONFIGURE_TEST_ENGINE
 }
 
@@ -745,6 +745,6 @@ public machine build_request_configures_test_group(
 public machine protocol_calls_match_execution_identity(
     owned_identity: u64,
     artifact_custody_identity: u64
-) -> bool {
+) -> bool8 {
     owned_identity == artifact_custody_identity
 }

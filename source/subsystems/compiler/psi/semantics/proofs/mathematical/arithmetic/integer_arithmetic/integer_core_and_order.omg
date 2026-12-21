@@ -88,7 +88,7 @@ public data ProofTermNode [copy] {
 public data ProofDeclaration [copy] {
     level_arity: u32;
     type_term: u32;
-    has_body: bool;
+    has_body: bool8;
     body_term: u32;
     kind: u8;
     layer_tag: u8;
@@ -290,24 +290,24 @@ public data IntegerPow2Laws [copy] {
 
 // Lazily-emitted checked integer theory mirroring `arithmetic.rs::IntegerTheory`.
 public data IntegerTheory [copy] {
-    has_core: bool;
+    has_core: bool8;
     core: IntegerCore;
-    has_order_laws: bool;
+    has_order_laws: bool8;
     order_laws: IntegerOrderLaws;
-    has_compare_ops: bool;
+    has_compare_ops: bool8;
     compare_ops: IntegerCompareOps;
-    has_compare_laws: bool;
+    has_compare_laws: bool8;
     compare_laws: IntegerCompareLaws;
-    has_clamp_laws: bool;
+    has_clamp_laws: bool8;
     clamp_laws: IntegerClampLaws;
-    has_mul_laws: bool;
+    has_mul_laws: bool8;
     mul_laws: IntegerMulLaws;
-    has_pow2_laws: bool;
+    has_pow2_laws: bool8;
     pow2_laws: IntegerPow2Laws;
 }
 
 public data PiStripResult [copy] {
-    valid: bool;
+    valid: bool8;
     binder_count: u8;
     conclusion_term: u32;
 }
@@ -322,17 +322,17 @@ public data VerificationReport [copy] {
 // Exact inductive signed integer mirroring `Inductive Int := NonNeg Nat | NegSucc Nat`.
 // `NonNeg(magnitude)` represents `+magnitude`; `NegSucc(magnitude)` represents `-(magnitude + 1)`.
 public data KernelIntValue [copy] {
-    is_neg_succ: bool;
+    is_neg_succ: bool8;
     magnitude: u64;
 }
 
 public data KernelIntResult [copy] {
-    ok: bool;
+    ok: bool8;
     value: KernelIntValue;
 }
 
 data RebuildNodeResult [copy] {
-    ok: bool;
+    ok: bool8;
     next_value_depth: u64;
 }
 
@@ -1017,7 +1017,7 @@ machine rebuild_shifted_node(
                 true -> value_stack[base_slot + 3u64],
                 false -> original_node.fourth_child
             };
-            let unchanged: bool = new_first == original_node.first_child && new_second == original_node.second_child && new_third == original_node.third_child
+            let unchanged: bool8 = new_first == original_node.first_child && new_second == original_node.second_child && new_third == original_node.third_child
                 && new_fourth == original_node.fourth_child;
             match unchanged {
                 true -> {
@@ -1426,7 +1426,7 @@ public machine proof_transport(
 // Mirrors `compare.rs::two_disc` 1:1: derives any `goal_type` from `Id Two TwoOne TwoZero` or `Id Two TwoZero TwoOne`.
 public machine proof_two_disc(
     arena: @mutable IntegerProofArena,
-    left_is_one: bool,
+    left_is_one: bool8,
     goal_type: u32,
     equality_proof: u32
 ) -> u32 {
@@ -1581,7 +1581,7 @@ machine push_arrow2_theorem(
 public machine ensure_integer_core(
     arena: @mutable IntegerProofArena,
     theory: @mutable IntegerTheory
-) -> bool {
+) -> bool8 {
     match theory.has_core {
         true -> arena.status == ARITH_STATUS_OK,
         false -> {
@@ -1854,7 +1854,7 @@ public machine ensure_integer_core(
                 int_le: int_le_decl,
                 int_lt: int_lt_decl
             };
-            let ok: bool = arena.status == ARITH_STATUS_OK;
+            let ok: bool8 = arena.status == ARITH_STATUS_OK;
             theory.has_core = ok;
             ok
         }
@@ -2155,7 +2155,7 @@ machine build_int_double_or_odd_body(
     int_nonneg_decl: u32,
     int_negsucc_decl: u32,
     int_rec_decl: u32,
-    is_odd: bool
+    is_odd: bool8
 ) -> u32 {
     let int_rec_term: u32 = term_constant_level(arena, int_rec_decl, 0u32);
     let int_motive: u32 = term_lambda(arena, int_term, int_term);
@@ -2524,7 +2524,7 @@ machine push_order_relation_laws(
 public machine ensure_integer_order_laws(
     arena: @mutable IntegerProofArena,
     theory: @mutable IntegerTheory
-) -> bool {
+) -> bool8 {
     match ensure_integer_core(arena, theory) {
         false -> false,
         true ->
@@ -2539,7 +2539,7 @@ public machine ensure_integer_order_laws(
                     push_order_group_laws(arena, core_table, nat_term, int_term, type_zero, @mutable order_table);
                     push_order_relation_laws(arena, core_table, int_term, @mutable order_table);
                     theory.order_laws = order_table;
-                    let ok: bool = arena.status == ARITH_STATUS_OK;
+                    let ok: bool8 = arena.status == ARITH_STATUS_OK;
                     theory.has_order_laws = ok;
                     ok
                 }
@@ -2552,7 +2552,7 @@ public machine ensure_integer_order_laws(
 public machine ensure_integer_compare_ops(
     arena: @mutable IntegerProofArena,
     theory: @mutable IntegerTheory
-) -> bool {
+) -> bool8 {
     match ensure_integer_core(arena, theory) {
         false -> false,
         true ->
@@ -2755,7 +2755,7 @@ public machine ensure_integer_compare_ops(
                         int_eq_bool_true_to_eq: int_eq_bool_true_to_eq_decl,
                         int_eq_to_eq_bool_true: int_eq_to_eq_bool_true_decl
                     };
-                    let ok: bool = arena.status == ARITH_STATUS_OK;
+                    let ok: bool8 = arena.status == ARITH_STATUS_OK;
                     theory.has_compare_ops = ok;
                     ok
                 }
@@ -2818,7 +2818,7 @@ machine build_int_eq_bool_body(
 public machine ensure_integer_compare_laws(
     arena: @mutable IntegerProofArena,
     theory: @mutable IntegerTheory
-) -> bool {
+) -> bool8 {
     match ensure_integer_compare_ops(arena, theory) {
         false -> false,
         true ->
@@ -2955,7 +2955,7 @@ public machine ensure_integer_compare_laws(
                                 int_eq_bool_false_to_ne: eq_bool_false_to_ne_decl,
                                 int_ne_to_eq_bool_false: ne_to_eq_bool_false_decl
                             };
-                            let ok: bool = arena.status == ARITH_STATUS_OK;
+                            let ok: bool8 = arena.status == ARITH_STATUS_OK;
                             theory.has_compare_laws = ok;
                             ok
                         }
@@ -2969,7 +2969,7 @@ public machine ensure_integer_compare_laws(
 public machine ensure_integer_clamp_laws(
     arena: @mutable IntegerProofArena,
     theory: @mutable IntegerTheory
-) -> bool {
+) -> bool8 {
     match ensure_integer_order_laws(arena, theory) {
         false -> false,
         true ->
@@ -3199,7 +3199,7 @@ public machine ensure_integer_clamp_laws(
                         int_sub_lt_monotone_antitone_right: sub_lt_right_decl,
                         int_lt_to_sub_pos: lt_to_sub_pos_decl
                     };
-                    let ok: bool = arena.status == ARITH_STATUS_OK;
+                    let ok: bool8 = arena.status == ARITH_STATUS_OK;
                     theory.has_clamp_laws = ok;
                     ok
                 }
@@ -3213,7 +3213,7 @@ machine push_mul_interval_theorem(
     arena: @mutable IntegerProofArena,
     core_table: IntegerCore,
     int_term: u32,
-    is_upper: bool
+    is_upper: bool8
 ) -> u32 {
     // Binders (7 Ints): a=v6, b=v5, al=v4, ah=v3, bl=v2, bh=v1, c=v0
     let var_a: u32 = term_variable(arena, 6u32);
@@ -3266,7 +3266,7 @@ machine push_mul_interval_theorem(
 public machine ensure_integer_mul_laws(
     arena: @mutable IntegerProofArena,
     theory: @mutable IntegerTheory
-) -> bool {
+) -> bool8 {
     match ensure_integer_order_laws(arena, theory) {
         false -> false,
         true ->
@@ -3457,7 +3457,7 @@ public machine ensure_integer_mul_laws(
                     mul_table.int_mul_step_odd = push_checked_definition(arena, odd_type, odd_body, LAYER_INTEGER_MUL_LAWS, 10u8, CONCLUSION_ID_INT);
 
                     theory.mul_laws = mul_table;
-                    let ok: bool = arena.status == ARITH_STATUS_OK;
+                    let ok: bool8 = arena.status == ARITH_STATUS_OK;
                     theory.has_mul_laws = ok;
                     ok
                 }
@@ -3470,7 +3470,7 @@ public machine ensure_integer_mul_laws(
 public machine ensure_integer_pow2_laws(
     arena: @mutable IntegerProofArena,
     theory: @mutable IntegerTheory
-) -> bool {
+) -> bool8 {
     match ensure_integer_mul_laws(arena, theory) {
         false -> false,
         true ->
@@ -3650,7 +3650,7 @@ public machine ensure_integer_pow2_laws(
                         int_pow2_odd: int_pow2_odd_decl,
                         int_pow2_mono: int_pow2_mono_decl
                     };
-                    let ok: bool = arena.status == ARITH_STATUS_OK;
+                    let ok: bool8 = arena.status == ARITH_STATUS_OK;
                     theory.has_pow2_laws = ok;
                     ok
                 }
@@ -3663,7 +3663,7 @@ public machine ensure_integer_pow2_laws(
 public machine ensure_standard_integer_theory(
     arena: @mutable IntegerProofArena,
     theory: @mutable IntegerTheory
-) -> bool {
+) -> bool8 {
     match ensure_integer_pow2_laws(arena, theory) {
         false -> false,
         true ->
@@ -3730,7 +3730,7 @@ machine struct_eq_step(
     right_stack: @mutable [u32],
     stack_depth: u64,
     remaining_steps: u64
-) -> bool
+) -> bool8
     requires left_stack.length >= 4u64 && right_stack.length == left_stack.length
     requires stack_depth <= left_stack.length
     terminates by remaining_steps {
@@ -3750,10 +3750,10 @@ machine struct_eq_step(
                         true -> {
                             let left_node: ProofTermNode = arena.terms[left_index];
                             let right_node: ProofTermNode = arena.terms[right_index];
-                            let valid_tags: bool = left_node.tag != PROOF_TERM_DUMMY && left_node.tag <= PROOF_TERM_CONSTANT && right_node.tag != PROOF_TERM_DUMMY
+                            let valid_tags: bool8 = left_node.tag != PROOF_TERM_DUMMY && left_node.tag <= PROOF_TERM_CONSTANT && right_node.tag != PROOF_TERM_DUMMY
                                 && right_node.tag <= PROOF_TERM_CONSTANT;
-                            let head_match: bool = valid_tags && left_node.tag == right_node.tag && left_node.payload == right_node.payload;
-                            let const_levels_match: bool = match left_node.tag == PROOF_TERM_CONSTANT {
+                            let head_match: bool8 = valid_tags && left_node.tag == right_node.tag && left_node.payload == right_node.payload;
+                            let const_levels_match: bool8 = match left_node.tag == PROOF_TERM_CONSTANT {
                                 true -> left_node.first_child == right_node.first_child && left_node.second_child == right_node.second_child,
                                 false -> true
                             };
@@ -3797,7 +3797,7 @@ public machine terms_structurally_equal_slice(
     left_stack: @mutable [u32],
     right_stack: @mutable [u32],
     step_budget: u64
-) -> bool {
+) -> bool8 {
     match left_stack.length >= 4u64 && right_stack.length == left_stack.length {
         false -> false,
         true -> {
@@ -3812,7 +3812,7 @@ public machine terms_structurally_equal(
     arena: @IntegerProofArena,
     left_root: u32,
     right_root: u32
-) -> bool {
+) -> bool8 {
     mutable left_stack: [u32; 128];
     mutable right_stack: [u32; 128];
     terms_structurally_equal_slice(arena, left_root, right_root, @mutable left_stack[..], @mutable right_stack[..], 4096u64)
@@ -4156,7 +4156,7 @@ machine push_term_children_only(
 }
 
 machine zero_bool_prefix_step(
-    flags: @mutable [bool],
+    flags: @mutable [bool8],
     count: u64,
     idx: u64
 )
@@ -4176,7 +4176,7 @@ machine collect_term_constants_step(
     arena: @IntegerProofArena,
     term_stack: @mutable [u32],
     term_depth: u64,
-    visited_decls: @mutable [bool],
+    visited_decls: @mutable [bool8],
     decl_stack: @mutable [u32],
     decl_depth: u64,
     remaining_steps: u64
@@ -4290,7 +4290,7 @@ machine collect_body_constants(
     arena: @IntegerProofArena,
     body_term: u32,
     term_stack: @mutable [u32],
-    visited_decls: @mutable [bool],
+    visited_decls: @mutable [bool8],
     decl_stack: @mutable [u32],
     decl_depth: u64,
     term_step_budget: u64
@@ -4305,7 +4305,7 @@ machine collect_body_constants(
 machine assumption_closure_step(
     arena: @IntegerProofArena,
     term_stack: @mutable [u32],
-    visited_decls: @mutable [bool],
+    visited_decls: @mutable [bool8],
     decl_stack: @mutable [u32],
     decl_depth: u64,
     assumption_count: u64,
@@ -4412,7 +4412,7 @@ public machine count_reachable_assumptions_slice(
     arena: @IntegerProofArena,
     root_declaration: u32,
     term_stack: @mutable [u32],
-    visited_decls: @mutable [bool],
+    visited_decls: @mutable [bool8],
     decl_stack: @mutable [u32],
     term_step_budget: u64,
     decl_step_budget: u64
@@ -4432,7 +4432,7 @@ public machine count_reachable_assumptions(
     root_declaration: u32
 ) -> u64 {
     mutable term_stack: [u32; 128];
-    mutable visited_decls: [bool; 256];
+    mutable visited_decls: [bool8; 256];
     mutable decl_stack: [u32; 256];
     count_reachable_assumptions_slice(arena, root_declaration, @mutable term_stack[..], @mutable visited_decls[..], @mutable decl_stack[..], 4096u64, 512u64)
 }
@@ -4469,7 +4469,7 @@ machine verify_signature_step(
                         failing_declaration: decl_id
                     },
                 false -> {
-                    let invalid_decl_shape: bool = decl_record.kind > PROOF_DECL_ASSUMPTION || (decl_record.kind == PROOF_DECL_DEFINITION && !decl_record.has_body);
+                    let invalid_decl_shape: bool8 = decl_record.kind > PROOF_DECL_ASSUMPTION || (decl_record.kind == PROOF_DECL_DEFINITION && !decl_record.has_body);
                     transition invalid_decl_shape {
                         true ->
                             VerificationReport {
@@ -4512,7 +4512,7 @@ machine verify_signature_step(
                                         false -> {
                                             let stripped: PiStripResult = peel_pi_binders_with_limit(arena, decl_record.type_term, max_pi_binders);
                                             let conclusion_tag: u8 = classify_conclusion_term(arena, core_table, stripped.conclusion_term);
-                                            let shape_ok: bool = stripped.valid && stripped.binder_count == decl_record.expected_binder_count
+                                            let shape_ok: bool8 = stripped.valid && stripped.binder_count == decl_record.expected_binder_count
                                                 && conclusion_tag == decl_record.conclusion_kind;
                                             transition shape_ok {
                                                 false ->
@@ -4608,7 +4608,7 @@ public machine verify_declaration_against_expected_type_slice(
     left_stack: @mutable [u32],
     right_stack: @mutable [u32],
     step_budget: u64
-) -> bool {
+) -> bool8 {
     let slot_index: u64 = declaration_index as u64;
     match arena.status == ARITH_STATUS_OK && slot_index < arena.declaration_count && slot_index < INTEGER_DECL_CAPACITY {
         false -> false,
@@ -4626,7 +4626,7 @@ public machine verify_declaration_against_expected_type(
     arena: @IntegerProofArena,
     declaration_index: u32,
     expected_type_term: u32
-) -> bool {
+) -> bool8 {
     mutable left_stack: [u32; 128];
     mutable right_stack: [u32; 128];
     verify_declaration_against_expected_type_slice(arena, declaration_index, expected_type_term, @mutable left_stack[..], @mutable right_stack[..], 4096u64)
@@ -4669,19 +4669,19 @@ public machine kernel_int_neg_two(
 public machine kernel_int_equals(
     left_value: KernelIntValue,
     right_value: KernelIntValue
-) -> bool {
+) -> bool8 {
     left_value.is_neg_succ == right_value.is_neg_succ && left_value.magnitude == right_value.magnitude
 }
 
 public machine kernel_int_is_nonneg(
     value: KernelIntValue
-) -> bool {
+) -> bool8 {
     !value.is_neg_succ
 }
 
 public machine kernel_int_is_pos(
     value: KernelIntValue
-) -> bool {
+) -> bool8 {
     !value.is_neg_succ && value.magnitude > 0u64
 }
 
@@ -4883,7 +4883,7 @@ public machine kernel_int_mul(
                         false -> KernelIntResult { ok: false, value: kernel_int_zero() },
                         true -> {
                             let product_abs: u64 = left_abs * right_abs;
-                            let result_negative: bool = left_value.is_neg_succ != right_value.is_neg_succ;
+                            let result_negative: bool8 = left_value.is_neg_succ != right_value.is_neg_succ;
                             match result_negative {
                                 false -> KernelIntResult {
                                         ok: true,
@@ -4946,7 +4946,7 @@ public machine kernel_int_odd(
 public machine kernel_int_le_bool(
     left_value: KernelIntValue,
     right_value: KernelIntValue
-) -> bool {
+) -> bool8 {
     match left_value.is_neg_succ {
         true ->
             match right_value.is_neg_succ {
@@ -4964,7 +4964,7 @@ public machine kernel_int_le_bool(
 public machine kernel_int_lt_bool(
     left_value: KernelIntValue,
     right_value: KernelIntValue
-) -> bool {
+) -> bool8 {
     match left_value.is_neg_succ {
         true ->
             match right_value.is_neg_succ {

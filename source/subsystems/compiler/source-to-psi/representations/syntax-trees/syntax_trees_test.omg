@@ -33,7 +33,7 @@ public machine with_syntax_trees_bufs<const Test: SyntaxTreesTestFn>()
 }
 
 machine require_true(
-    ok: bool
+    ok: bool8
 )
     crashes? Trap {
     transition ok {
@@ -374,7 +374,7 @@ machine text_matches(
     actual: @[u8],
     expected: @[u8],
     index: u64
-) -> bool
+) -> bool8
     requires index <= expected.length
     terminates by expected.length - index {
     transition {
@@ -497,7 +497,7 @@ public machine test_syntax_trees_entrypoints_wiring(
 )
     satisfies SyntaxTreesTests::run
     crashes? Trap {
-    let _arena_ok: bool = bufs.arena.owned_len <= bufs.arena.owned_bytes.length;
+    let _arena_ok: bool8 = bufs.arena.owned_len <= bufs.arena.owned_bytes.length;
     require_true(_arena_ok);
 
     mutable tables: |trees|::SyntaxTreeTables;

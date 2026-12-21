@@ -15,7 +15,7 @@ public data FactExprKind [copy] {
 
 public data FactExprNode [copy] {
     kind: FactExprKind;
-    bool_value: bool;
+    bool_value: bool8;
     type_id: u32;
     case_id: u32;
     left: u64;
@@ -54,7 +54,7 @@ public machine verdict_not(
 
 public machine verdict_and_short_circuits(
     left: VariantFactVerdict
-) -> bool {
+) -> bool8 {
     match left {
         VariantFactVerdict::Refuted -> true,
         _ -> false
@@ -63,7 +63,7 @@ public machine verdict_and_short_circuits(
 
 public machine verdict_or_short_circuits(
     left: VariantFactVerdict
-) -> bool {
+) -> bool8 {
     match left {
         VariantFactVerdict::Holds -> true,
         _ -> false
@@ -235,20 +235,20 @@ public machine fold_boolean_not(
 machine has_const_arg_step(
     args: @[GenericArgKind],
     idx: u64,
-    found: bool
-) -> bool
+    found: bool8
+) -> bool8
     requires idx <= args.length
     terminates by args.length - idx {
     match idx >= args.length {
         true -> found,
         false -> {
             let kind: GenericArgKind = args[idx];
-            let is_const: bool = match kind {
+            let is_const: bool8 = match kind {
                 GenericArgKind::ConstExpression -> true,
                 GenericArgKind::Named -> false,
                 GenericArgKind::Composite -> false
             };
-            let next_found: bool = match found {
+            let next_found: bool8 = match found {
                 true -> true,
                 false -> is_const
             };
@@ -259,20 +259,20 @@ machine has_const_arg_step(
 
 public machine generic_needs_const_bindings(
     args: @[GenericArgKind]
-) -> bool {
+) -> bool8 {
     has_const_arg_step(args, 0u64, false)
 }
 
 public machine needs_impossible_variant_fold(
     impossible_count: u64
-) -> bool {
+) -> bool8 {
     impossible_count > 0u64
 }
 
 public machine needs_binder_shadow_clone(
-    has_binder: bool,
-    binder_in_substitution: bool
-) -> bool {
+    has_binder: bool8,
+    binder_in_substitution: bool8
+) -> bool8 {
     has_binder && binder_in_substitution
 }
 
@@ -285,7 +285,7 @@ public data ConstrainedRewritePlan [copy] {
 machine any_nonzero_u32_step(
     values: @[u32],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= values.length
     terminates by values.length - idx {
     match idx >= values.length {
@@ -304,7 +304,7 @@ machine any_nonzero_u32_step(
     immediately and changed bases reuse the existing `constraints` span.
 */
 public machine plan_constrained_type_rewrite(
-    base_changed: bool,
+    base_changed: bool8,
     domain_arg_counts: @[u32]
 ) -> ConstrainedRewritePlan {
     match any_nonzero_u32_step(domain_arg_counts, 0u64) {
@@ -321,7 +321,7 @@ machine any_handle_differs_step(
     original: @[u32],
     substituted: @[u32],
     idx: u64
-) -> bool
+) -> bool8
     requires original.length == substituted.length && idx <= original.length
     terminates by original.length - idx {
     match idx >= original.length {
@@ -342,8 +342,8 @@ machine any_handle_differs_step(
 public machine composite_substitution_needs_insert(
     original_handles: @[u32],
     substituted_handles: @[u32],
-    extra_changed: bool
-) -> bool
+    extra_changed: bool8
+) -> bool8
     requires original_handles.length == substituted_handles.length {
     match extra_changed {
         true -> true,
@@ -366,19 +366,19 @@ public data GenericEnvEntry [copy] {
 }
 
 public data GenericEnvLookup [copy] {
-    found: bool;
+    found: bool8;
     value: u64;
 }
 
 public data GenericEnvMap {
     len: u64;
-    using_open_slots: bool;
+    using_open_slots: bool8;
     rows: [GenericEnvEntry; 64];
     slots: [u64; 128];
 }
 
 data GenericEnvMatch [copy] {
-    found: bool;
+    found: bool8;
     row_position: u64;
     slot_position: u64;
 }
@@ -400,16 +400,16 @@ machine generic_env_hash(
 
 public data GenericEnvSliceState [copy] {
     len: u64;
-    using_open_slots: bool;
+    using_open_slots: bool8;
 }
 
 public data GenericEnvSliceInsertResult [copy] {
-    ok: bool;
+    ok: bool8;
     state: GenericEnvSliceState;
 }
 
 public data GenericEnvSliceRemoveResult [copy] {
-    found: bool;
+    found: bool8;
     value: u64;
     state: GenericEnvSliceState;
 }
@@ -458,7 +458,7 @@ machine env_place_slot_slice(
     probe_step: u64,
     slot_index: u64,
     row_position: u64
-) -> bool
+) -> bool8
     requires slots.length > 0u64 && slot_index < slots.length && probe_step <= slots.length
     terminates by slots.length - probe_step {
     transition probe_step == slots.length {
@@ -479,7 +479,7 @@ machine env_rebuild_slots_slice_step(
     slots: @mutable [u64],
     row_position: u64,
     row_count: u64
-) -> bool
+) -> bool8
     requires row_count <= rows.length && row_position <= row_count && slots.length > 0u64
     terminates by row_count - row_position {
     transition row_position == row_count {
@@ -498,7 +498,7 @@ machine env_rebuild_slots_slice(
     rows: @[GenericEnvEntry],
     slots: @mutable [u64],
     row_count: u64
-) -> bool
+) -> bool8
     requires row_count <= rows.length {
     match slots.length == 0u64 || slots.length < row_count {
         true -> false,
@@ -820,7 +820,7 @@ public machine generic_env_insert(
     env: @mutable GenericEnvMap,
     key_id: u64,
     value: u64
-) -> bool {
+) -> bool8 {
     let state: GenericEnvSliceState = GenericEnvSliceState { len: env.len, using_open_slots: env.using_open_slots };
     let res: GenericEnvSliceInsertResult = generic_env_insert_slices(@mutable env.rows[..], state, @mutable env.slots[..], key_id, value);
     match res.ok {

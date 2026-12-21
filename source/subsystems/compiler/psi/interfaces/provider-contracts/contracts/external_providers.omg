@@ -5,33 +5,33 @@ public const BINDING_COMPILER_INTRINSIC: u8 = 0u8;
 public const BINDING_DIRECT_SYMBOL: u8 = 3u8;
 
 public data ExternalProviderSummary [copy] {
-    has_sealed_intrinsic: bool;
-    has_numeric_intrinsic: bool;
-    numeric_signature_valid: bool;
-    has_requirement_schema: bool;
-    schema_ids_present: bool;
-    target_empty: bool;
-    declaration_ids_present: bool;
-    contract_is_zero: bool;
-    has_specialization: bool;
-    specialization_valid: bool;
-    has_provider: bool;
-    provider_ids_present: bool;
+    has_sealed_intrinsic: bool8;
+    has_numeric_intrinsic: bool8;
+    numeric_signature_valid: bool8;
+    has_requirement_schema: bool8;
+    schema_ids_present: bool8;
+    target_empty: bool8;
+    declaration_ids_present: bool8;
+    contract_is_zero: bool8;
+    has_specialization: bool8;
+    specialization_valid: bool8;
+    has_provider: bool8;
+    provider_ids_present: bool8;
     binding_kind: u8;
 }
 
 // Mirrors `ExternalProviderConformance::validate`.
 public machine validate_external_provider(
     p: ExternalProviderSummary
-) -> bool {
-    let binding_ok: bool = p.binding_kind == BINDING_COMPILER_INTRINSIC || p.binding_kind == BINDING_DIRECT_SYMBOL;
-    let sealed_ok: bool = !p.has_sealed_intrinsic || (!p.has_numeric_intrinsic && p.binding_kind == BINDING_COMPILER_INTRINSIC);
-    let numeric_schema_ok: bool = !p.has_numeric_intrinsic || p.has_requirement_schema;
-    let schema_ok: bool = !p.has_requirement_schema || p.schema_ids_present;
-    let target_and_num_ok: bool = !p.target_empty && (!p.has_numeric_intrinsic || p.numeric_signature_valid);
-    let decl_ok: bool = p.declaration_ids_present && !p.contract_is_zero;
-    let spec_ok: bool = !p.has_specialization || p.specialization_valid;
-    let prov_ok: bool = !p.has_provider || p.provider_ids_present;
+) -> bool8 {
+    let binding_ok: bool8 = p.binding_kind == BINDING_COMPILER_INTRINSIC || p.binding_kind == BINDING_DIRECT_SYMBOL;
+    let sealed_ok: bool8 = !p.has_sealed_intrinsic || (!p.has_numeric_intrinsic && p.binding_kind == BINDING_COMPILER_INTRINSIC);
+    let numeric_schema_ok: bool8 = !p.has_numeric_intrinsic || p.has_requirement_schema;
+    let schema_ok: bool8 = !p.has_requirement_schema || p.schema_ids_present;
+    let target_and_num_ok: bool8 = !p.target_empty && (!p.has_numeric_intrinsic || p.numeric_signature_valid);
+    let decl_ok: bool8 = p.declaration_ids_present && !p.contract_is_zero;
+    let spec_ok: bool8 = !p.has_specialization || p.specialization_valid;
+    let prov_ok: bool8 = !p.has_provider || p.provider_ids_present;
     binding_ok && sealed_ok && numeric_schema_ok && schema_ok && target_and_num_ok && decl_ok && spec_ok && prov_ok
 }
 
@@ -40,32 +40,32 @@ public const NUM_RES_BOOLEAN: u8 = 1u8;
 public const NUM_RES_FLOAT_CLASS: u8 = 2u8;
 
 public data NumericBoundaryCheck [copy] {
-    has_numeric_intrinsic: bool;
-    signature_supported: bool;
-    is_callable_role: bool;
-    is_normal_return: bool;
-    has_attachment: bool;
+    has_numeric_intrinsic: bool8;
+    signature_supported: bool8;
+    is_callable_role: bool8;
+    is_normal_return: bool8;
+    has_attachment: bool8;
     structural_param_count: u64;
     scalar_param_count: u64;
     expected_operand_count: u64;
-    all_scalar_params_match: bool;
-    result_is_scalar: bool;
-    result_scalar_matches_primitive: bool;
-    result_scalar_is_bool: bool;
-    result_structural_is_float_class: bool;
+    all_scalar_params_match: bool8;
+    result_is_scalar: bool8;
+    result_scalar_matches_primitive: bool8;
+    result_scalar_is_bool: bool8;
+    result_structural_is_float_class: bool8;
     expected_result_kind: u8;
 }
 
 // Mirrors `validate_numeric_intrinsic_signature`.
 public machine validate_numeric_intrinsic(
     c: NumericBoundaryCheck
-) -> bool {
+) -> bool8 {
     match !c.has_numeric_intrinsic {
         true -> true,
         false -> {
-            let sig_ok: bool = c.signature_supported && c.is_callable_role && c.is_normal_return && !c.has_attachment && c.structural_param_count == 0u64
+            let sig_ok: bool8 = c.signature_supported && c.is_callable_role && c.is_normal_return && !c.has_attachment && c.structural_param_count == 0u64
                 && c.scalar_param_count == c.expected_operand_count && c.all_scalar_params_match;
-            let res_ok: bool = match c.expected_result_kind == NUM_RES_PRIMITIVE {
+            let res_ok: bool8 = match c.expected_result_kind == NUM_RES_PRIMITIVE {
                 true -> c.result_is_scalar && c.result_scalar_matches_primitive,
                 false ->
                     match c.expected_result_kind == NUM_RES_BOOLEAN {

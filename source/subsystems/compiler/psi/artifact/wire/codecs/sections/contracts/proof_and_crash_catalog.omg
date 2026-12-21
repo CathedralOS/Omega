@@ -234,20 +234,20 @@ data ReadHandleResult [copy] {
     status: u8;
     slot: u32;
     generation: u32;
-    is_valid: bool;
+    is_valid: bool8;
 }
 
 data ReadSpanHandleResult [copy] {
     status: u8;
     start_slot: u32;
     count: u32;
-    is_empty: bool;
+    is_empty: bool8;
 }
 
 data ReadLiveValuesResult [copy] {
     status: u8;
     live_value_count: u64;
-    any_retained: bool;
+    any_retained: bool8;
     max_retained_link_end: u64;
 }
 
@@ -257,7 +257,7 @@ data ReadLoanCaptureResult [copy] {
     live_value: u32;
     path_start_slot: u32;
     path_count: u32;
-    has_path: bool;
+    has_path: bool8;
 }
 
 data ReadLoanBackingResult [copy] {
@@ -265,7 +265,7 @@ data ReadLoanBackingResult [copy] {
     tag: u8;
     live_value: u32;
     output_loan_slot: u32;
-    output_loan_valid: bool;
+    output_loan_valid: bool8;
 }
 
 data ReadClosedConformanceRowResult [copy] {
@@ -956,7 +956,7 @@ machine decode_operand_path_segments(
     bytes: @[u8],
     segment_index: u64,
     segment_count: u64,
-    saw_disallowed_segment: bool
+    saw_disallowed_segment: bool8
 ) -> u8
     requires segment_index <= segment_count
     terminates by segment_count - segment_index {
@@ -975,7 +975,7 @@ machine decode_operand_path_segments(
                     match segment_result.status != |codec|::CODEC_OK {
                         true -> segment_result.status,
                         false -> {
-                            let is_disallowed: bool = tag_result.value == |places|::SEG_REPRESENTATION_VIEW || tag_result.value == |places|::SEG_ALL_ELEMENTS;
+                            let is_disallowed: bool8 = tag_result.value == |places|::SEG_REPRESENTATION_VIEW || tag_result.value == |places|::SEG_ALL_ELEMENTS;
                             decode_operand_path_segments(reader, bytes, segment_index + 1u64, segment_count, saw_disallowed_segment || is_disallowed)
                         }
                     }
@@ -1007,7 +1007,7 @@ machine pair_u64_strictly_greater(
     current_second: u64,
     previous_first: u64,
     previous_second: u64
-) -> bool {
+) -> bool8 {
     current_first > previous_first || (current_first == previous_first && current_second > previous_second)
 }
 
@@ -1016,7 +1016,7 @@ machine pair_u64_u32_strictly_greater(
     current_second: u32,
     previous_first: u64,
     previous_second: u32
-) -> bool {
+) -> bool8 {
     current_first > previous_first || (current_first == previous_first && current_second > previous_second)
 }
 
@@ -1029,7 +1029,7 @@ machine lane_key_strictly_greater(
     previous_owner_id: u64,
     previous_lane_kind: u8,
     previous_position: u32
-) -> bool {
+) -> bool8 {
     transition {
         current_owner_tag != previous_owner_tag -> (current_owner_tag > previous_owner_tag),
         current_owner_id != previous_owner_id -> (current_owner_id > previous_owner_id),
@@ -1617,7 +1617,7 @@ machine wire_u32_list_contains(
     start_offset: u64,
     item_count: u64,
     target_slot: u32
-) -> bool {
+) -> bool8 {
     mutable scan_reader: |wire|::WireReader = |wire|::WireReader { offset: start_offset };
     scan_u32_list_for_value(@mutable scan_reader, bytes, 0u64, item_count, target_slot)
 }
@@ -1628,7 +1628,7 @@ machine scan_u32_list_for_value(
     item_index: u64,
     item_count: u64,
     target_slot: u32
-) -> bool
+) -> bool8
     requires item_index <= item_count
     terminates by item_count - item_index {
     match item_index == item_count {
@@ -2521,7 +2521,7 @@ machine stream_closed_conformance_loop(
         true -> |codec|::CODEC_OK,
         false -> {
             let decoded: ReadClosedConformanceRowResult = decode_closed_conformance_application(reader, bytes);
-            let order_ok: bool = application_index == 0u64 || closed_conformance_order_compatible(
+            let order_ok: bool8 = application_index == 0u64 || closed_conformance_order_compatible(
                 decoded.row.owner,
                 decoded.row.declaration_identity,
                 decoded.row.report_fingerprint,
@@ -2563,7 +2563,7 @@ machine decode_closed_conformance_rows_loop(
         true -> |codec|::CODEC_OK,
         false -> {
             let decoded: ReadClosedConformanceRowResult = decode_closed_conformance_application(reader, bytes);
-            let order_ok: bool = application_index == 0u64 || closed_conformance_order_compatible(
+            let order_ok: bool8 = application_index == 0u64 || closed_conformance_order_compatible(
                 decoded.row.owner,
                 decoded.row.declaration_identity,
                 decoded.row.report_fingerprint,
@@ -2603,7 +2603,7 @@ machine closed_conformance_order_compatible(
     previous_owner: u64,
     previous_declaration: u32,
     previous_fingerprint: u64
-) -> bool {
+) -> bool8 {
     transition {
         current_owner < previous_owner -> false,
         current_owner == previous_owner && current_declaration == previous_declaration -> (current_fingerprint > previous_fingerprint),
@@ -3183,7 +3183,7 @@ machine read_arena_handle(
         true -> |wire|::ReadU32Result { status: slot_result.status, value: 0u32 },
         false -> |wire|::read_u32(reader, bytes)
     };
-    let canonical: bool = (slot_result.value == 0u32 && generation_result.value == 0u32) || (slot_result.value != 0u32 && generation_result.value == 1u32);
+    let canonical: bool8 = (slot_result.value == 0u32 && generation_result.value == 0u32) || (slot_result.value != 0u32 && generation_result.value == 1u32);
     transition {
         generation_result.status != |codec|::CODEC_OK -> ReadHandleResult {
                 status: generation_result.status,
@@ -3215,7 +3215,7 @@ machine read_arena_span(
         true -> |wire|::ReadU32Result { status: start_handle.status, value: 0u32 },
         false -> |wire|::read_u32(reader, bytes)
     };
-    let is_empty: bool = count_result.value == 0u32;
+    let is_empty: bool8 = count_result.value == 0u32;
     transition {
         count_result.status != |codec|::CODEC_OK -> ReadSpanHandleResult {
                 status: count_result.status,
@@ -3243,7 +3243,7 @@ machine span_fits_arena(
     start_slot: u32,
     span_count: u32,
     arena_length: u64
-) -> bool {
+) -> bool8 {
     transition {
         span_count == 0u32 -> true,
         start_slot == 0u32 -> false,
@@ -3272,7 +3272,7 @@ machine decode_suspension_live_values_loop(
     bytes: @[u8],
     value_index: u64,
     value_count: u64,
-    any_retained: bool,
+    any_retained: bool8,
     max_retained_link_end: u64
 ) -> ReadLiveValuesResult
     requires value_index <= value_count
@@ -3533,7 +3533,7 @@ machine decode_suspension_loans(
                                                 live_values.live_value_count
                                             )
                                     };
-                                    let all_empty: bool = occurrences_count.value == 0u64 && value_links_count.value == 0u64 && supplier_links_count.value == 0u64
+                                    let all_empty: bool8 = occurrences_count.value == 0u64 && value_links_count.value == 0u64 && supplier_links_count.value == 0u64
                                         && input_links_count.value == 0u64;
                                     transition {
                                         occurrences_status != |codec|::CODEC_OK -> occurrences_status,
@@ -3859,14 +3859,14 @@ machine loan_coordinates_valid(
     parent: ReadHandleResult,
     suppliers: ReadSpanHandleResult,
     inputs: ReadSpanHandleResult,
-    active_at_call: bool,
+    active_at_call: bool8,
     path_length: u64,
     supplier_links_length: u64,
     input_links_length: u64,
     loan_count: u64,
     live_value_count: u64
-) -> bool {
-    let basic_bounds_ok: bool = (!parent.is_valid || (parent.slot as u64) <= loan_count) && span_fits_arena(
+) -> bool8 {
+    let basic_bounds_ok: bool8 = (!parent.is_valid || (parent.slot as u64) <= loan_count) && span_fits_arena(
         suppliers.start_slot,
         suppliers.count,
         supplier_links_length
@@ -3876,12 +3876,12 @@ machine loan_coordinates_valid(
         path_length
     )) && (capture.tag != TAG_LOAN_CAPTURE_RETAINED_VALUE || (capture.live_value as u64) < live_value_count);
 
-    let incoming_ok: bool = resource != TAG_LOAN_RESOURCE_INCOMING_REFERENCE || (capture.tag == TAG_LOAN_CAPTURE_RETAINED_VALUE && backing.tag == TAG_LOAN_BACKING_INCOMING_REFERENT
+    let incoming_ok: bool8 = resource != TAG_LOAN_RESOURCE_INCOMING_REFERENCE || (capture.tag == TAG_LOAN_CAPTURE_RETAINED_VALUE && backing.tag == TAG_LOAN_BACKING_INCOMING_REFERENT
         && !parent.is_valid && suppliers.is_empty && active_at_call);
 
-    let role_ok: bool = loan_role_valid(capture.tag, backing.tag, resource, parent.is_valid, suppliers.is_empty, inputs.is_empty, active_at_call);
+    let role_ok: bool8 = loan_role_valid(capture.tag, backing.tag, resource, parent.is_valid, suppliers.is_empty, inputs.is_empty, active_at_call);
 
-    let backing_ok: bool = (backing.tag != TAG_LOAN_BACKING_INPUT_DEPENDENCIES || resource == TAG_LOAN_RESOURCE_LIFETIME_DEPENDENCY) && (backing.tag != TAG_LOAN_BACKING_CAPTURED_INPUT
+    let backing_ok: bool8 = (backing.tag != TAG_LOAN_BACKING_INPUT_DEPENDENCIES || resource == TAG_LOAN_RESOURCE_LIFETIME_DEPENDENCY) && (backing.tag != TAG_LOAN_BACKING_CAPTURED_INPUT
         || (!active_at_call && capture.tag == TAG_LOAN_CAPTURE_CALL_INPUT && (resource == TAG_LOAN_RESOURCE_OUTPUT_INPUT || resource == TAG_LOAN_RESOURCE_DIRECT_ROOT
         || resource == TAG_LOAN_RESOURCE_REBORROW || resource == TAG_LOAN_RESOURCE_DESCRIPTOR_TRANSFER))) && (backing.tag != TAG_LOAN_BACKING_COMPLETED_OUTPUT
         || (backing.output_loan_valid && (backing.output_loan_slot as u64) <= loan_count)) && (backing.tag != TAG_LOAN_BACKING_RETAINED_OWNER
@@ -3894,11 +3894,11 @@ machine loan_role_valid(
     capture_tag: u8,
     backing_tag: u8,
     resource: u8,
-    parent_valid: bool,
-    suppliers_empty: bool,
-    inputs_empty: bool,
-    active_at_call: bool
-) -> bool {
+    parent_valid: bool8,
+    suppliers_empty: bool8,
+    inputs_empty: bool8,
+    active_at_call: bool8
+) -> bool8 {
     transition {
         resource == TAG_LOAN_RESOURCE_COMPLETED_OUTPUT ->
             (capture_tag == TAG_LOAN_CAPTURE_COMPLETED_OUTPUT && backing_tag == TAG_LOAN_BACKING_COMPLETED_OUTPUT && !parent_valid),
@@ -4155,7 +4155,7 @@ machine decode_crash_routes_list(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
     scratch: @mutable [|fields|::CanonicalStructuralSegment],
-    require_non_empty: bool
+    require_non_empty: bool8
 ) -> ReadCrashRoutesResult {
     let bucket_count: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 1u64);
     transition {
@@ -4217,7 +4217,7 @@ machine decode_crash_route_guards_loop(
     scratch: @mutable [|fields|::CanonicalStructuralSegment],
     alternative_index: u64,
     alternative_count: u64,
-    has_previous_predicate: bool,
+    has_previous_predicate: bool8,
     previous_predicate_start: u64,
     previous_predicate_end: u64
 ) -> u8
@@ -4239,7 +4239,7 @@ machine decode_crash_route_guards_loop(
                     let predicate_start: u64 = reader.offset;
                     let proposition_status: u8 = |callable_contract|::decode_proposition_stream(reader, bytes);
                     let predicate_end: u64 = reader.offset;
-                    let duplicate_predicate: bool = has_previous_predicate && wire_slices_equal(
+                    let duplicate_predicate: bool8 = has_previous_predicate && wire_slices_equal(
                         bytes,
                         previous_predicate_start,
                         previous_predicate_end,
@@ -4274,7 +4274,7 @@ machine wire_slices_equal(
     left_end: u64,
     right_start: u64,
     right_end: u64
-) -> bool {
+) -> bool8 {
     transition {
         left_start > left_end || right_start > right_end -> false,
         left_end > bytes.length || right_end > bytes.length -> false,
@@ -4295,7 +4295,7 @@ machine compare_wire_slice_bytes(
     right_start: u64,
     byte_index: u64,
     byte_length: u64
-) -> bool
+) -> bool8
     requires left_start <= bytes.length
     requires right_start <= bytes.length
     requires byte_length <= bytes.length - left_start

@@ -82,17 +82,17 @@ public data EndpointStepKind [copy] {
 }
 
 public data IntegerCarrier [copy] {
-    is_signed: bool;
+    is_signed: bool8;
     bits: u32;
 }
 
 public data MathLiteral [copy] {
-    negative: bool;
+    negative: bool8;
     magnitude: u64;
 }
 
 public data MathLitResult [copy] {
-    ok: bool;
+    ok: bool8;
     value: MathLiteral;
     err_code: u8;
 }
@@ -106,12 +106,12 @@ public data EndpointKind [copy] {
 public data DirectAddEndpoint [copy] {
     kind: EndpointKind;
     literal: MathLiteral;
-    lower: bool;
+    lower: bool8;
 }
 
 public data FourCornersResult [copy] {
-    ok: bool;
-    lower: bool;
+    ok: bool8;
+    lower: bool8;
     left_lower: MathLiteral;
     left_upper: MathLiteral;
     right_lower: MathLiteral;
@@ -120,9 +120,9 @@ public data FourCornersResult [copy] {
 }
 
 public data BoundMapResult [copy] {
-    ok: bool;
-    is_math: bool;
-    lower: bool;
+    ok: bool8;
+    is_math: bool8;
+    lower: bool8;
     bound: MathLiteral;
     err_code: u8;
 }
@@ -134,7 +134,7 @@ public machine ml_zero(
 }
 
 public machine ml_new(
-    negative: bool,
+    negative: bool8,
     magnitude: u64
 ) -> MathLiteral
     reaches none {
@@ -174,7 +174,7 @@ public machine ml_abs(
 
 public machine ml_is_zero(
     v: MathLiteral
-) -> bool
+) -> bool8
     reaches none {
     v.magnitude == 0u64
 }
@@ -182,7 +182,7 @@ public machine ml_is_zero(
 public machine ml_eq(
     a: MathLiteral,
     b: MathLiteral
-) -> bool
+) -> bool8
     reaches none {
     a.negative == b.negative && a.magnitude == b.magnitude
 }
@@ -196,7 +196,7 @@ public machine ep_exact(
 
 public machine ep_oriented(
     literal: MathLiteral,
-    lower: bool
+    lower: bool8
 ) -> DirectAddEndpoint
     reaches none {
     DirectAddEndpoint { kind: EndpointKind::Oriented, literal: literal, lower: lower }
@@ -227,7 +227,7 @@ public machine ml_cmp(
             match a.magnitude == b.magnitude {
                 true -> 0i8,
                 _ -> {
-                    let mag_lt: bool = a.magnitude < b.magnitude;
+                    let mag_lt: bool8 = a.magnitude < b.magnitude;
                     match a.negative {
                         true ->
                             match mag_lt {
@@ -314,7 +314,7 @@ public machine carrier_max(
 public machine carrier_admits(
     c: IntegerCarrier,
     v: MathLiteral
-) -> bool
+) -> bool8
     reaches none {
     let min_r: MathLitResult = carrier_min(c);
     let max_r: MathLitResult = carrier_max(c);
@@ -458,7 +458,7 @@ public machine mul_math_literals(
                     },
                 _ -> {
                     let mag: u64 = left.magnitude *% right.magnitude;
-                    let neg: bool = left.negative != right.negative;
+                    let neg: bool8 = left.negative != right.negative;
                     MathLitResult { ok: true, value: ml_new(neg, mag), err_code: ERR_NONE }
                 }
             }
@@ -480,7 +480,7 @@ public machine exact_div_carrier(
             },
         _ -> {
             let q_mag: u64 = dividend.magnitude / divisor.magnitude;
-            let q_neg: bool = dividend.negative != divisor.negative;
+            let q_neg: bool8 = dividend.negative != divisor.negative;
             let q: MathLiteral = ml_new(q_neg, q_mag);
             match carrier_admits(carrier, q) {
                 false -> MathLitResult {
@@ -540,12 +540,12 @@ public machine bound_route(
 }
 
 public machine wrapping_side_needs_evidence(
-    current_is_lower: bool,
+    current_is_lower: bool8,
     literal: MathLiteral
-) -> bool
+) -> bool8
     reaches none {
-    let is_pos: bool = !literal.negative && literal.magnitude > 0u64;
-    let is_neg: bool = literal.negative && literal.magnitude > 0u64;
+    let is_pos: bool8 = !literal.negative && literal.magnitude > 0u64;
+    let is_neg: bool8 = literal.negative && literal.magnitude > 0u64;
     (is_pos && current_is_lower) || (is_neg && !current_is_lower)
 }
 
@@ -567,7 +567,7 @@ machine endpoint_orientation(
 
 machine endpoint_is_carrier(
     ep: DirectAddEndpoint
-) -> bool
+) -> bool8
     reaches none {
     match ep.kind {
         EndpointKind::Carrier -> true,
@@ -578,7 +578,7 @@ machine endpoint_is_carrier(
 machine endpoint_resolve(
     ep: DirectAddEndpoint,
     carrier: IntegerCarrier,
-    lower: bool
+    lower: bool8
 ) -> MathLitResult
     reaches none {
     match ep.kind {
@@ -695,7 +695,7 @@ public machine extract_four_bound_corners(
             match lower_code == 3u8 {
                 true -> fail_corners(mismatch_err),
                 _ -> {
-                    let lower: bool = lower_code == 2u8;
+                    let lower: bool8 = lower_code == 2u8;
                     let ll: MathLitResult = match lower {
                         true -> endpoint_resolve(left_first, carrier, true),
                         _ -> endpoint_resolve(left_second, carrier, true)
@@ -748,11 +748,11 @@ public machine saturating_additive_endpoint(
     carrier: IntegerCarrier,
     left: DirectAddEndpoint,
     right: DirectAddEndpoint,
-    lower: bool,
-    subtract: bool
+    lower: bool8,
+    subtract: bool8
 ) -> MathLitResult
     reaches none {
-    let right_lower: bool = lower != subtract;
+    let right_lower: bool8 = lower != subtract;
     let lv: MathLitResult = endpoint_resolve(left, carrier, lower);
     let rv: MathLitResult = endpoint_resolve(right, carrier, right_lower);
     match lv.ok && rv.ok {
@@ -776,7 +776,7 @@ public machine saturating_additive_endpoint(
 
 public machine map_direct_add_bound(
     carrier: IntegerCarrier,
-    saturating: bool,
+    saturating: bool8,
     left_ep: DirectAddEndpoint,
     right_ep: DirectAddEndpoint
 ) -> BoundMapResult
@@ -802,7 +802,7 @@ public machine map_direct_add_bound(
     match lower_code == 3u8 {
         true -> fail_map(ERR_DIRECT_ADD_MISMATCH),
         _ -> {
-            let lower: bool = lower_code == 2u8;
+            let lower: bool8 = lower_code == 2u8;
             match saturating {
                 true -> {
                     let sat: MathLitResult = saturating_additive_endpoint(carrier, left_ep, right_ep, lower, false);
@@ -844,7 +844,7 @@ public machine map_direct_add_bound(
 
 public machine map_direct_subtract_bound(
     carrier: IntegerCarrier,
-    saturating: bool,
+    saturating: bool8,
     left_ep: DirectAddEndpoint,
     right_ep: DirectAddEndpoint
 ) -> BoundMapResult
@@ -893,7 +893,7 @@ public machine map_direct_subtract_bound(
     match lower_code == 3u8 {
         true -> fail_map(ERR_DIRECT_SUB_MISMATCH),
         _ -> {
-            let lower: bool = lower_code == 2u8;
+            let lower: bool8 = lower_code == 2u8;
             match saturating {
                 true -> {
                     let sat: MathLitResult = saturating_additive_endpoint(carrier, left_ep, right_ep, lower, true);
@@ -935,7 +935,7 @@ public machine map_direct_subtract_bound(
 
 public machine map_wrapping_additive_bound(
     carrier: IntegerCarrier,
-    subtract: bool,
+    subtract: bool8,
     corners: FourCornersResult
 ) -> BoundMapResult
     reaches none {
@@ -980,8 +980,8 @@ public machine map_wrapping_additive_bound(
 
 public machine map_direct_multiply_bound(
     carrier: IntegerCarrier,
-    wrapping: bool,
-    saturating: bool,
+    wrapping: bool8,
+    saturating: bool8,
     corners: FourCornersResult
 ) -> BoundMapResult
     reaches none {
@@ -995,7 +995,7 @@ public machine map_direct_multiply_bound(
             match p0.ok && p1.ok && p2.ok && p3.ok {
                 false -> fail_map(ERR_DIRECT_MUL_OVERFLOW),
                 _ -> {
-                    let wrap_ok: bool = !wrapping || (carrier_admits(carrier, p0.value) && carrier_admits(carrier, p1.value) && carrier_admits(
+                    let wrap_ok: bool8 = !wrapping || (carrier_admits(carrier, p0.value) && carrier_admits(carrier, p1.value) && carrier_admits(
                         carrier,
                         p2.value
                     ) && carrier_admits(carrier, p3.value));
@@ -1041,22 +1041,22 @@ public machine map_direct_multiply_bound(
 
 public machine map_direct_division_bound(
     carrier: IntegerCarrier,
-    remainder: bool,
+    remainder: bool8,
     corners: FourCornersResult
 ) -> BoundMapResult
     reaches none {
     match corners.ok {
         false -> fail_map(ERR_DIRECT_MUL_MISMATCH),
         _ -> {
-            let right_lower_le_zero: bool = corners.right_lower.negative || ml_is_zero(corners.right_lower);
+            let right_lower_le_zero: bool8 = corners.right_lower.negative || ml_is_zero(corners.right_lower);
             match right_lower_le_zero && !corners.right_upper.negative {
                 true -> fail_map(ERR_DIRECT_MUL_MISMATCH),
                 _ ->
                     match remainder {
                         true -> {
-                            let ru_neg_one: bool = corners.right_upper.negative && corners.right_upper.magnitude == 1u64;
+                            let ru_neg_one: bool8 = corners.right_upper.negative && corners.right_upper.magnitude == 1u64;
                             let min_r: MathLitResult = carrier_min(carrier);
-                            let signed_overflow: bool = carrier.is_signed && ru_neg_one && (!min_r.ok || ml_cmp(corners.left_lower, min_r.value) <= 0i8);
+                            let signed_overflow: bool8 = carrier.is_signed && ru_neg_one && (!min_r.ok || ml_cmp(corners.left_lower, min_r.value) <= 0i8);
                             match signed_overflow {
                                 true -> fail_map(ERR_DIRECT_MUL_OVERFLOW),
                                 _ -> {
@@ -1132,8 +1132,8 @@ public machine map_direct_division_bound(
 
 public machine map_direct_shift_bound(
     carrier: IntegerCarrier,
-    left_shift: bool,
-    root_is_lower: bool,
+    left_shift: bool8,
+    root_is_lower: bool8,
     root_bound: MathLiteral,
     min_count: u32,
     max_count: u32
@@ -1146,7 +1146,7 @@ public machine map_direct_shift_bound(
                 false -> fail_map(ERR_DIRECT_SHIFT_MISMATCH),
                 _ -> {
                     // Left shift increases magnitude as the count grows, and right shift decreases it.
-                    let use_max: bool = (root_is_lower == root_bound.negative) == left_shift;
+                    let use_max: bool8 = (root_is_lower == root_bound.negative) == left_shift;
                     let count: u64 = match use_max {
                         true -> max_count as u64,
                         _ -> min_count as u64
@@ -1161,7 +1161,7 @@ public machine map_direct_shift_bound(
                                         _ -> {
                                             let q: u64 = root_bound.magnitude >> count;
                                             let mask: u64 = (1u64 << count) - 1u64;
-                                            let discarded: bool = (root_bound.magnitude & mask) != 0u64;
+                                            let discarded: bool8 = (root_bound.magnitude & mask) != 0u64;
                                             match discarded && q < U64_MAX_VAL {
                                                 true -> ml_neg(q + 1u64),
                                                 _ -> ml_neg(q)
@@ -1245,8 +1245,8 @@ public machine map_correlated_add_bound(
 
 public machine map_correlated_subtract_bound(
     carrier: IntegerCarrier,
-    is_unsigned_step: bool,
-    is_lower_step: bool,
+    is_unsigned_step: bool8,
+    is_lower_step: bool8,
     root_id: u32,
     left_id: u32,
     right_id: u32,
@@ -1254,7 +1254,7 @@ public machine map_correlated_subtract_bound(
     ev_high_id: u32
 ) -> BoundMapResult
     reaches none {
-    let lower: bool = is_lower_step || is_unsigned_step;
+    let lower: bool8 = is_lower_step || is_unsigned_step;
     let exp_low: u32 = match is_unsigned_step {
         true -> right_id,
         _ ->
@@ -1294,14 +1294,14 @@ public machine map_correlated_subtract_bound(
 
 public machine map_correlated_multiply_bound(
     carrier: IntegerCarrier,
-    endpoint_minimum: bool,
+    endpoint_minimum: bool8,
     root_id: u32,
     left_id: u32,
     right_id: u32,
-    sign_low_is_val: bool,
+    sign_low_is_val: bool8,
     sign_low_val_id: u32,
     sign_low_lit: MathLiteral,
-    sign_high_is_val: bool,
+    sign_high_is_val: bool8,
     sign_high_val_id: u32,
     sign_high_lit: MathLiteral,
     bound_low_id: u32,
@@ -1311,13 +1311,13 @@ public machine map_correlated_multiply_bound(
     // `i1` holds neither 1 nor -2, so carrier_admits declines both sign premises.
     let one: MathLiteral = ml_pos(1u64);
     let neg_two: MathLiteral = ml_neg(2u64);
-    let positive: bool = sign_high_is_val && sign_high_val_id == right_id && !sign_low_is_val && carrier_admits(carrier, one) && ml_eq(sign_low_lit, one);
-    let negative: bool = !positive && sign_low_is_val && sign_low_val_id == right_id && !sign_high_is_val && carrier_admits(carrier, neg_two)
+    let positive: bool8 = sign_high_is_val && sign_high_val_id == right_id && !sign_low_is_val && carrier_admits(carrier, one) && ml_eq(sign_low_lit, one);
+    let negative: bool8 = !positive && sign_low_is_val && sign_low_val_id == right_id && !sign_high_is_val && carrier_admits(carrier, neg_two)
         && ml_eq(sign_high_lit, neg_two);
     match positive || negative {
         false -> fail_map(ERR_DIRECT_MUL_MISMATCH),
         _ -> {
-            let lower: bool = endpoint_minimum;
+            let lower: bool8 = endpoint_minimum;
             let exp_low: u32 = match lower == positive {
                 true -> root_id,
                 _ -> left_id

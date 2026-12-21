@@ -30,24 +30,24 @@ public const COMPLETED_VALUE_STRUCTURAL: u8 = 4u8;
 
 public data ReferenceTypeEntry [copy] {
     type_identity: u64;
-    is_reference: bool;
+    is_reference: bool8;
     referent_type: u64;
     access: u8;
 }
 
 public data ReferenceTypeLookup [copy] {
-    found: bool;
+    found: bool8;
     type_identity: u64;
 }
 
 public data StepActivationInput [copy] {
     argument_count: u64;
     parked_control_state: u8;
-    shape_has_rejected_case: bool;
-    shape_has_execution_carrier: bool;
-    execution_backing_supported: bool;
+    shape_has_rejected_case: bool8;
+    shape_has_execution_carrier: bool8;
+    execution_backing_supported: bool8;
     resumed_operation_position: u64;
-    answered_operation_matches: bool;
+    answered_operation_matches: bool8;
 }
 
 public data LeaseGetInput [copy] {
@@ -55,32 +55,32 @@ public data LeaseGetInput [copy] {
     parked_control_state: u8;
     parked_lease_mode: u8;
     shape_lease_mode: u8;
-    shape_requires_mutable: bool;
-    dest_type_matches: bool;
-    dest_place_in_use: bool;
-    has_referent: bool;
+    shape_requires_mutable: bool8;
+    dest_type_matches: bool8;
+    dest_place_in_use: bool8;
+    has_referent: bool8;
 }
 
 public data CompletionOutputPreflight [copy] {
-    has_destination: bool;
-    has_rebound_claims: bool;
+    has_destination: bool8;
+    has_rebound_claims: bool8;
     completed_value_kind: u8;
-    returned_claims_empty: bool;
-    has_byte_sequence: bool;
-    has_element_view: bool;
+    returned_claims_empty: bool8;
+    has_byte_sequence: bool8;
+    has_element_view: bool8;
 }
 
 public machine owned_activation_token_access_admitted(
     argument_access: u8,
-    has_activation_atom: bool
-) -> bool {
+    has_activation_atom: bool8
+) -> bool8 {
     argument_access == DRIVER_ACCESS_OWNED && has_activation_atom
 }
 
 public machine borrowed_activation_token_access_admitted(
     argument_access: u8,
-    has_activation_atom: bool
-) -> bool {
+    has_activation_atom: bool8
+) -> bool8 {
     (argument_access == DRIVER_ACCESS_SHARED_BORROW || argument_access == DRIVER_ACCESS_MUTABLE_BORROW) && has_activation_atom
 }
 
@@ -92,7 +92,7 @@ machine find_lease_reference_type_loop(
     payload_type: u64,
     expected_access: u8,
     entry_index: u64,
-    has_fallback: bool,
+    has_fallback: bool8,
     fallback_type_identity: u64
 ) -> ReferenceTypeLookup
     requires entry_index <= entries.length
@@ -107,7 +107,7 @@ machine find_lease_reference_type_loop(
                     match entry.access == expected_access {
                         true -> ReferenceTypeLookup { found: true, type_identity: entry.type_identity },
                         false -> {
-                            let take_fallback: bool = expected_access == DRIVER_ACCESS_MUTABLE_BORROW && entry.access == DRIVER_ACCESS_SHARED_BORROW
+                            let take_fallback: bool8 = expected_access == DRIVER_ACCESS_MUTABLE_BORROW && entry.access == DRIVER_ACCESS_SHARED_BORROW
                                 && !has_fallback;
                             match take_fallback {
                                 true -> find_lease_reference_type_loop(entries, payload_type, expected_access, entry_index + 1u64, true, entry.type_identity),
@@ -142,8 +142,8 @@ public machine find_lease_reference_type(
 public machine classify_step_activation(
     step_input: StepActivationInput
 ) -> u8 {
-    let valid_arity: bool = step_input.argument_count == 1u64 || step_input.argument_count == 2u64;
-    let control_can_step: bool = step_input.parked_control_state == DRIVER_STEP_RUNNING || step_input.parked_control_state == DRIVER_STEP_ANSWERED;
+    let valid_arity: bool8 = step_input.argument_count == 1u64 || step_input.argument_count == 2u64;
+    let control_can_step: bool8 = step_input.parked_control_state == DRIVER_STEP_RUNNING || step_input.parked_control_state == DRIVER_STEP_ANSWERED;
     match valid_arity && control_can_step {
         false -> STEP_ROUTE_MALFORMED,
         true ->
@@ -192,20 +192,20 @@ public machine classify_step_activation(
 
 public machine admit_lease_get_activation(
     lease_input: LeaseGetInput
-) -> bool {
-    let valid_mode: bool = lease_input.parked_lease_mode == DRIVER_LEASE_SHARED || lease_input.parked_lease_mode == DRIVER_LEASE_MUTABLE;
-    let mode_ok: bool = valid_mode && lease_input.parked_lease_mode == lease_input.shape_lease_mode && (!lease_input.shape_requires_mutable || lease_input.parked_lease_mode == DRIVER_LEASE_MUTABLE);
+) -> bool8 {
+    let valid_mode: bool8 = lease_input.parked_lease_mode == DRIVER_LEASE_SHARED || lease_input.parked_lease_mode == DRIVER_LEASE_MUTABLE;
+    let mode_ok: bool8 = valid_mode && lease_input.parked_lease_mode == lease_input.shape_lease_mode && (!lease_input.shape_requires_mutable || lease_input.parked_lease_mode == DRIVER_LEASE_MUTABLE);
     borrowed_activation_token_access_admitted(lease_input.argument_access, true) && lease_input.parked_control_state == DRIVER_STEP_LEASED && mode_ok
         && lease_input.dest_type_matches && !lease_input.dest_place_in_use && lease_input.has_referent
 }
 
 public machine preflight_complete_activation_output(
     preflight_input: CompletionOutputPreflight
-) -> bool {
-    let valid_kind: bool = preflight_input.completed_value_kind <= COMPLETED_VALUE_STRUCTURAL;
-    let non_structural_metadata_clean: bool = preflight_input.completed_value_kind == COMPLETED_VALUE_STRUCTURAL || (preflight_input.returned_claims_empty
+) -> bool8 {
+    let valid_kind: bool8 = preflight_input.completed_value_kind <= COMPLETED_VALUE_STRUCTURAL;
+    let non_structural_metadata_clean: bool8 = preflight_input.completed_value_kind == COMPLETED_VALUE_STRUCTURAL || (preflight_input.returned_claims_empty
         && !preflight_input.has_byte_sequence && !preflight_input.has_element_view);
-    let structural_companion_exclusive: bool = preflight_input.completed_value_kind != COMPLETED_VALUE_STRUCTURAL || !(preflight_input.has_byte_sequence
+    let structural_companion_exclusive: bool8 = preflight_input.completed_value_kind != COMPLETED_VALUE_STRUCTURAL || !(preflight_input.has_byte_sequence
         && preflight_input.has_element_view);
     valid_kind && !preflight_input.has_destination && !preflight_input.has_rebound_claims && non_structural_metadata_clean && structural_companion_exclusive
 }
@@ -216,7 +216,7 @@ machine claim_paths_lockstep_equal_loop(
     actual_paths: @[u64],
     entry_index: u64,
     entry_count: u64
-) -> bool
+) -> bool8
     requires entry_count <= expected_paths.length
     requires entry_count <= actual_paths.length
     requires entry_index <= entry_count
@@ -259,7 +259,7 @@ machine verify_claim_path_multiplicities_loop(
     actual_paths: @[u64],
     entry_index: u64,
     entry_count: u64
-) -> bool
+) -> bool8
     requires entry_count <= expected_paths.length
     requires entry_count <= actual_paths.length
     requires entry_index <= entry_count
@@ -283,7 +283,7 @@ public machine claim_paths_match_lockstep_or_multiset(
     expected_count: u64,
     actual_paths: @[u64],
     actual_count: u64
-) -> bool
+) -> bool8
     requires expected_count <= expected_paths.length
     requires actual_count <= actual_paths.length {
     match expected_count != actual_count {
@@ -314,7 +314,7 @@ public data ActivationPathSpan [copy] {
 public data FlatClaimSpansState [copy] {
     segment_count: u64;
     span_count: u64;
-    ok: bool;
+    ok: bool8;
 }
 
 const CLAIM_CMP_LESS: i8 = -1i8;
@@ -496,7 +496,7 @@ machine claim_spans_in_bounds(
     spans: @[ActivationPathSpan],
     count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires count <= spans.length && idx <= count
     reaches none
     terminates by count - idx {
@@ -519,7 +519,7 @@ machine claim_spans_lockstep_equal(
     b_spans: @[ActivationPathSpan],
     count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires count <= a_spans.length && count <= b_spans.length && idx <= count
     reaches none
     terminates by count - idx {
@@ -537,7 +537,7 @@ public machine flat_claim_spans_is_sorted(
     segs: @[ActivationPathSegment],
     spans: @[ActivationPathSpan],
     count: u64
-) -> bool
+) -> bool8
     reaches none {
     transition count <= spans.length {
         false -> false,
@@ -557,7 +557,7 @@ public machine flat_claim_spans_is_sorted(
         spans: @[ActivationPathSpan],
         count: u64,
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires count <= spans.length && count >= 1u64 && idx <= count - 1u64
         reaches none
         terminates by count - 1u64 - idx {
@@ -682,12 +682,12 @@ public machine claim_paths_match_csr(
     actual_segs: @[ActivationPathSegment],
     actual_spans: @mutable [ActivationPathSpan],
     actual_count: u64
-) -> bool
+) -> bool8
     reaches none {
     transition expected_count != actual_count || expected_count > expected_spans.length || actual_count > actual_spans.length {
         true -> false,
         false -> {
-            let bounds_ok: bool = claim_spans_in_bounds(expected_segs.length, @expected_spans[..], expected_count, 0u64) && claim_spans_in_bounds(
+            let bounds_ok: bool8 = claim_spans_in_bounds(expected_segs.length, @expected_spans[..], expected_count, 0u64) && claim_spans_in_bounds(
                 actual_segs.length,
                 @actual_spans[..],
                 actual_count,

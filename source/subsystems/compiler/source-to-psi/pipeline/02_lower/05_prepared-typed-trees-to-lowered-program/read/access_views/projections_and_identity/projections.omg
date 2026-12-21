@@ -27,19 +27,19 @@ public data ReadProjStep [copy] {
 }
 
 public data StaticPathResult [copy] {
-    is_static: bool;
+    is_static: bool8;
     count: u64;
-    used_empty_fast_path: bool;
+    used_empty_fast_path: bool8;
 }
 
 public data StoredRefResult [copy] {
     status: u64;
-    has_referent: bool;
+    has_referent: bool8;
     referent_id: u64;
 }
 
 public data RegionPeelResult [copy] {
-    needs_intern: bool;
+    needs_intern: bool8;
     inner_len: u64;
 }
 
@@ -93,7 +93,7 @@ public machine extract_static_read_path(
 
 // Mirrors Program::stored_shared_referent.
 public machine check_stored_shared_referent(
-    is_reference_shape: bool,
+    is_reference_shape: bool8,
     access_kind: u64,
     referent_id: u64
 ) -> StoredRefResult {
@@ -146,10 +146,10 @@ public machine peel_outer_region(
 public machine append_alignment_steps(
     path: @mutable [ReadProjStep],
     cur_len: u64,
-    is_record: bool,
-    is_reference: bool,
+    is_record: bool8,
+    is_reference: bool8,
     ref_access: u64,
-    is_alignment_view: bool
+    is_alignment_view: bool8
 ) -> AlignmentObsResult
     requires cur_len <= path.length
     ensures result.out_len <= path.length {

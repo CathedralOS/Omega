@@ -118,7 +118,7 @@ public machine psi(
 }
 
 public machine pair(
-    compare: bool,
+    compare: bool8,
     expected: @|streams|::Expectations,
     registration: u64,
     psi_run: |engine|::CapturedExecution,
@@ -130,7 +130,7 @@ public machine pair(
     native_stdout: @[u8],
     native_stderr: @[u8],
     host_profile: u8,
-    host_is_unix: bool
+    host_is_unix: bool8
 ) -> |diagnostic|::Failure {
     let native_status: u8 = |assess|::native_expect_return(native_term);
     let psi_out_len: u64 = psi_run.stdout_length;

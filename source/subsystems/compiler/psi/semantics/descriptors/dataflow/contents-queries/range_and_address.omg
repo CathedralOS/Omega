@@ -22,9 +22,9 @@ public data DescriptorPrefix [copy] {
 
 public data ProjectionBound [copy] {
     descriptor: DescriptorPrefix;
-    exact: bool;
-    indirect: bool;
-    native_enclosing_storage: bool;
+    exact: bool8;
+    indirect: bool8;
+    native_enclosing_storage: bool8;
     capture_position: u64;
 }
 
@@ -65,7 +65,7 @@ public machine original_descriptor(
     machine same_segment(
         left: PathSegment,
         right: PathSegment
-    ) -> bool {
+    ) -> bool8 {
         match left {
             PathSegment::Field { identity } ->
                 match right {
@@ -222,7 +222,7 @@ public data CapturedAddressShape [copy] {
 public machine captured_view_backing(
     path: @[PathSegment],
     steps: @[ViewAddressStep],
-    live_positions: @[bool]
+    live_positions: @[bool8]
 ) -> CollapsedPath {
     let shape: CapturedAddressShape = captured_address_shape(path, steps, live_positions);
     transition shape == CapturedAddressShape::Finite || shape == CapturedAddressShape::TrailingWindows {
@@ -256,7 +256,7 @@ public machine window_reference_backing(
     layout: CapturedAddressLayout,
     carrier: WindowCarrier,
     direct_access: WindowAccess,
-    needs_write: bool
+    needs_write: bool8
 ) -> CollapsedPath {
     let depth: u64 = layout.last_window_depth;
     transition {
@@ -279,14 +279,14 @@ public machine window_reference_backing(
         carrier: WindowCarrier,
         depth: u64,
         direct_access: WindowAccess,
-        needs_write: bool
-    ) -> bool {
+        needs_write: bool8
+    ) -> bool8 {
         match carrier {
             WindowCarrier::Invalid -> false,
             WindowCarrier::InlineArray -> true,
             WindowCarrier::BoundedBytes -> true,
             WindowCarrier::DirectView { access as access } -> {
-                let writable: bool = access == WindowAccess::Writable || (access == WindowAccess::Absent && direct_access == WindowAccess::Writable);
+                let writable: bool8 = access == WindowAccess::Writable || (access == WindowAccess::Absent && direct_access == WindowAccess::Writable);
                 depth == 0u64 && direct_access != WindowAccess::Absent && (!needs_write || writable)
             }
         }
@@ -296,7 +296,7 @@ public machine window_reference_backing(
 public machine captured_address_shape(
     path: @[PathSegment],
     steps: @[ViewAddressStep],
-    live_positions: @[bool]
+    live_positions: @[bool8]
 ) -> CapturedAddressShape {
     let layout: CapturedAddressLayout = captured_address_layout(path, steps, live_positions);
     layout.shape
@@ -307,14 +307,14 @@ public machine captured_address_shape(
 public machine captured_address_layout(
     path: @[PathSegment],
     steps: @[ViewAddressStep],
-    live_positions: @[bool]
+    live_positions: @[bool8]
 ) -> CapturedAddressLayout {
     scan(path, steps, live_positions, 0u64, 0u64, CapturedAddressShape::Finite, 0u64)
 
     machine scan(
         path: @[PathSegment],
         steps: @[ViewAddressStep],
-        live_positions: @[bool],
+        live_positions: @[bool8],
         index: u64,
         start: u64,
         shape: CapturedAddressShape,
@@ -373,16 +373,16 @@ public machine captured_address_layout(
     }
 
     machine live(
-        positions: @[bool],
+        positions: @[bool8],
         position: u64
-    ) -> bool {
+    ) -> bool8 {
         position > 0u64 && position <= positions.length && positions[position - 1u64]
     }
 
     machine has_runtime_index(
         path: @[PathSegment],
         index: u64
-    ) -> bool
+    ) -> bool8
         requires index <= path.length
         terminates by path.length - index {
         transition index == path.length {
@@ -408,7 +408,7 @@ public machine collapse_fixed_ranges(
         path: @mutable [PathSegment],
         read: u64,
         written: u64,
-        active: bool,
+        active: bool8,
         range_start: u64,
         range_end: u64
     ) -> CollapsedPath
@@ -486,11 +486,11 @@ public data StorageStep [copy] {
 }
 
 public data InlineLayout [copy] {
-    valid: bool;
+    valid: bool8;
     step_count: u64;
     tail_start: u64;
-    crosses_referent: bool;
-    crosses_other_address: bool;
+    crosses_referent: bool8;
+    crosses_other_address: bool8;
 }
 
 public machine inline_layout(
@@ -502,8 +502,8 @@ public machine inline_layout(
         steps: @[StorageStep],
         index: u64,
         tail_start: u64,
-        crosses_referent: bool,
-        crosses_other_address: bool
+        crosses_referent: bool8,
+        crosses_other_address: bool8
     ) -> InlineLayout
         requires tail_start <= index && index <= steps.length
         terminates by steps.length - index {
@@ -540,25 +540,25 @@ public machine inline_layout(
 
 public machine address_steps_inline(
     layout: InlineLayout,
-    allow_referents: bool
-) -> bool {
+    allow_referents: bool8
+) -> bool8 {
     layout.valid && !layout.crosses_other_address && (allow_referents || !layout.crosses_referent)
 }
 
 // Reuse one summary for every unknown strict ancestor.
 public machine unknown_prefix_hides_address(
-    leaf_known: bool,
-    ends_with_referent: bool,
+    leaf_known: bool8,
+    ends_with_referent: bool8,
     layout: InlineLayout,
     prefix_length: u64
-) -> bool {
+) -> bool8 {
     !leaf_known && (ends_with_referent || !layout.valid || prefix_length < layout.tail_start)
 }
 
 public machine access_view_tail_is_inline(
     layout: InlineLayout,
     boundary: u64,
-    all_providers_are_access_views: bool
-) -> bool {
+    all_providers_are_access_views: bool8
+) -> bool8 {
     layout.valid && all_providers_are_access_views && boundary < layout.step_count && layout.tail_start <= boundary + 1u64
 }

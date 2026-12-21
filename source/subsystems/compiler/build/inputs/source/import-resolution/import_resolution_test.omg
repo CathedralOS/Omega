@@ -8,19 +8,19 @@ public trait ImportResolutionTests {
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> ok(),
         _ -> fail()
     }
+
     machine ok() {
     }
+
     machine fail()
-        crashes? Trap
-    {
+        crashes? Trap {
         crash Trap;
     }
 }
@@ -28,8 +28,7 @@ machine require_true(
 // Mirrors `files/files.rs`, `files/capture_tests.rs`, and `package_selection.rs`.
 public machine test_file_imports_and_reconciled_custody()
     satisfies ImportResolutionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Toolchain `{omega}` path rules.
     let p_core: [u8; 31] = "language/core/memory/layout.omg";
     let p_build: [u8; 16] = "build/helper.omg";
@@ -174,8 +173,7 @@ public machine test_file_imports_and_reconciled_custody()
 // and `pending_build_imports`.
 public machine test_import_bindings_and_pending_resolution()
     satisfies ImportResolutionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // PendingPackageImport::resolve_with_prepared_build: dedup identical handoff, refuse conflict, Build unbound.
     let same_handoffs: [u64; 2] = [10u64, 10u64];
     let diff_handoffs: [u64; 2] = [10u64, 11u64];
@@ -423,8 +421,7 @@ public machine test_import_bindings_and_pending_resolution()
 
 public machine test_wired_import_resolution_entrypoints()
     satisfies ImportResolutionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let build_rel: [u8; 10] = "build/a.mg";
     let src_rel: [u8; 8] = "src/a.mg";
     require_true(|entrypoints|::is_build_file(true, @build_rel[..]));

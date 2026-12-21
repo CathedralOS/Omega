@@ -43,21 +43,21 @@ public data ContractEntry [copy] {
 
 public data ContractInsertResult [copy] {
     count: u64;
-    ok: bool;
+    ok: bool8;
 }
 
 public data FamilyParamSpec [copy] {
-    is_const: bool;
+    is_const: bool8;
     carrier_kind: u8;
 }
 
 public data EnclosingParameter [copy] {
     symbol: u32;
-    is_const_or_value: bool;
+    is_const_or_value: bool8;
 }
 
 public data FamilyCallArg [copy] {
-    has_static_value: bool;
+    has_static_value: bool8;
     static_value: u64;
     symbol_id: u32;
     // One-based handle into the type reference slice. Zero means absent.
@@ -196,7 +196,7 @@ machine is_enclosing_static_parameter(
     parameters: @[EnclosingParameter],
     symbol: u32,
     position: u64
-) -> bool
+) -> bool8
     requires position <= parameters.length
     terminates by parameters.length - position {
     transition symbol != 0u32 && position < parameters.length {
@@ -245,7 +245,7 @@ machine classify_arguments_loop(
     arguments: @[FamilyCallArg],
     enclosing_parameters: @[EnclosingParameter],
     position: u64,
-    has_runtime_argument: bool
+    has_runtime_argument: bool8
 ) -> u8
     requires position <= arguments.length, arguments.length == parameters.length
     terminates by arguments.length - position {
@@ -272,7 +272,7 @@ machine row_matches_arguments(
     arguments: @[FamilyCallArg],
     row: @[u64],
     position: u64
-) -> bool
+) -> bool8
     requires arguments.length == row.length, position <= arguments.length
     terminates by arguments.length - position {
     transition position < arguments.length {
@@ -391,7 +391,7 @@ machine equal_identity_bytes(
     first: @[u8],
     second: @[u8],
     position: u64
-) -> bool
+) -> bool8
     requires first.length == second.length, position <= first.length
     terminates by first.length - position {
     transition position < first.length {
@@ -408,7 +408,7 @@ public machine identity_matches(
     pool: @[u8],
     candidate: IdentityKey,
     key: @[u8]
-) -> bool {
+) -> bool8 {
     let start: u64 = candidate.start as u64;
     let count: u64 = candidate.count as u64;
     transition start > 0u64 && count == key.length {

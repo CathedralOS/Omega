@@ -8,14 +8,15 @@ use {psi_tokens}/punctuation.omg;
 public machine is_bare_binding_pattern_head(
     kinds: @[u8],
     head_word: @[u8]
-) -> bool {
+) -> bool8 {
     let head: u64 = |tokens|::next_semantic(kinds, 0u64);
     match |tokens|::code_at(kinds, head) == |tokens|::KIND_IDENTIFIER && head_word.length > 0u64 {
         false -> false,
         true -> {
             let rest: u64 = |tokens|::following(kinds, head);
             let code: u8 = |tokens|::code_at(kinds, rest);
-            let terminator: bool = rest == kinds.length || code == |tokens|::KEYWORD_BASE + |keywords|::KW_IF || code == |delimiters|::COMMA || code == |delimiters|::RIGHT_PAREN;
+            let terminator: bool8 = rest == kinds.length || code == |tokens|::KEYWORD_BASE + |keywords|::KW_IF || code == |delimiters|::COMMA
+                || code == |delimiters|::RIGHT_PAREN;
             terminator && !|keywords|::lexeme_equals(head_word, "_") && !|keywords|::lexeme_equals(head_word, "true") && !|keywords|::lexeme_equals(
                 head_word,
                 "false"
@@ -43,6 +44,6 @@ public machine membership_connector(
 
 public machine is_static_argument_terminator(
     code: u8
-) -> bool {
+) -> bool8 {
     code == |delimiters|::COMMA || code == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_GREATER
 }

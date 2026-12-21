@@ -8,8 +8,8 @@ use write_frames_validation.omg as wf;
 public machine catalogue_register(
     cm: @mutable |cat|::CatalogueMatcher,
     path_id: u64,
-    is_unconditional: bool
-) -> bool
+    is_unconditional: bool8
+) -> bool8
     reaches none {
     |cat|::catalogue_register(cm, path_id, is_unconditional)
 }
@@ -18,8 +18,8 @@ public machine catalogue_register_into(
     state: @mutable |cat|::CatalogueSliceState,
     entries: @mutable [|cat|::CatalogueEntry],
     path_id: u64,
-    is_unconditional: bool
-) -> bool
+    is_unconditional: bool8
+) -> bool8
     reaches none {
     |cat|::catalogue_register_into(state, entries, path_id, is_unconditional)
 }
@@ -27,7 +27,7 @@ public machine catalogue_register_into(
 public machine catalogue_matches_return(
     cm: @|cat|::CatalogueMatcher,
     bindings: @[|cat|::ReturnBindingRow]
-) -> bool
+) -> bool8
     reaches none {
     |cat|::catalogue_matches_return(cm, bindings)
 }
@@ -36,8 +36,8 @@ public machine catalogue_matches_return_with_scratch(
     state: |cat|::CatalogueSliceState,
     entries: @[|cat|::CatalogueEntry],
     bindings: @[|cat|::ReturnBindingRow],
-    seen: @mutable [bool]
-) -> bool
+    seen: @mutable [bool8]
+) -> bool8
     reaches none {
     |cat|::catalogue_matches_return_with_scratch(state, entries, bindings, seen)
 }
@@ -45,7 +45,7 @@ public machine catalogue_matches_return_with_scratch(
 public machine alias_expand_insert(
     set: @mutable |cat|::AliasExpandSet,
     key: |cat|::AliasExpandKey
-) -> bool
+) -> bool8
     reaches none {
     |cat|::alias_expand_insert(set, key)
 }
@@ -55,7 +55,7 @@ public machine alias_expand_insert_into(
     entries: @mutable [|cat|::AliasExpandKey],
     slots: @mutable [u64],
     key: |cat|::AliasExpandKey
-) -> bool
+) -> bool8
     reaches none {
     |cat|::alias_expand_insert_into(state, entries, slots, key)
 }
@@ -63,8 +63,8 @@ public machine alias_expand_insert_into(
 public machine validate_vacant_structural_local(
     decls: @[|slr|::TypeDeclRow],
     structural_type: u64,
-    has_claims_or_establishments: bool,
-    whole_quals_non_empty: bool,
+    has_claims_or_establishments: bool8,
+    whole_quals_non_empty: bool8,
     projected: @[|slr|::ProjectedQualRow]
 ) -> |slr|::LocalCheckResult {
     |slr|::validate_vacant_structural_local(decls, structural_type, has_claims_or_establishments, whole_quals_non_empty, projected)
@@ -73,16 +73,16 @@ public machine validate_vacant_structural_local(
 public machine type_may_reach_sum(
     decls: @[|slr|::TypeDeclRow],
     root: u64
-) -> bool {
+) -> bool8 {
     |slr|::type_may_reach_sum(decls, root)
 }
 
 public machine type_may_reach_sum_slice(
     decls: @[|slr|::TypeDeclRow],
     root: u64,
-    seen: @mutable [bool],
+    seen: @mutable [bool8],
     worklist: @mutable [u64]
-) -> bool {
+) -> bool8 {
     |slr|::type_may_reach_sum_slice(decls, root, seen, worklist)
 }
 
@@ -90,7 +90,7 @@ public machine carried_writable_referents(
     decls: @[|slr|::TypeDeclRow],
     structural_type: u64,
     access: u64,
-    upgrade: bool
+    upgrade: bool8
 ) -> |slr|::CarriedWritableSummary {
     |slr|::carried_writable_referents(decls, structural_type, access, upgrade)
 }
@@ -99,7 +99,7 @@ public machine carried_writable_referents_slice(
     decls: @[|slr|::TypeDeclRow],
     structural_type: u64,
     access: u64,
-    upgrade: bool,
+    upgrade: bool8,
     frames: @mutable [|slr|::WritableFrame]
 ) -> |slr|::CarriedWritableSummary {
     |slr|::carried_writable_referents_slice(decls, structural_type, access, upgrade, frames)
@@ -122,7 +122,7 @@ public machine translate_native_formal(
 }
 
 public machine validate_write_frames_summary(
-    any_bodyless_has_published_writes: bool,
+    any_bodyless_has_published_writes: bool8,
     machines: @[|wf|::MachineWriteFrameCheckRow]
 ) -> |wf|::WriteFrameValidationResult {
     |wf|::validate_write_frames_summary(any_bodyless_has_published_writes, machines)
@@ -144,7 +144,7 @@ public machine build_scc_callers_csr(
     scc_caller_values: @mutable [u64],
     remaining_callees: @mutable [u64],
     write_cursors: @mutable [u64]
-) -> bool {
+) -> bool8 {
     |wf|::build_scc_callers_csr(
         scc_count,
         dep_callee_sccs,
@@ -160,7 +160,7 @@ public machine build_scc_callers_csr(
 public machine forwarded_arg_targets_init(
     cursor: @mutable |wf|::ForwardedArgTargetsCursor,
     offsets: @mutable [u32]
-) -> bool {
+) -> bool8 {
     |wf|::forwarded_arg_targets_init(cursor, offsets)
 }
 
@@ -168,7 +168,7 @@ public machine forwarded_arg_targets_push(
     cursor: @mutable |wf|::ForwardedArgTargetsCursor,
     targets: @mutable [|wf|::ForwardedArgTarget],
     target: |wf|::ForwardedArgTarget
-) -> bool {
+) -> bool8 {
     |wf|::forwarded_arg_targets_push(cursor, targets, target)
 }
 
@@ -176,7 +176,7 @@ public machine forwarded_arg_targets_finish_slot(
     cursor: @mutable |wf|::ForwardedArgTargetsCursor,
     offsets: @mutable [u32],
     targets: @mutable [|wf|::ForwardedArgTarget]
-) -> bool {
+) -> bool8 {
     |wf|::forwarded_arg_targets_finish_slot(cursor, offsets, targets)
 }
 

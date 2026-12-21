@@ -20,31 +20,31 @@ public const WALK_ERR_INVALID_CSR: u64 = 2u64;
 public const WALK_ERR_INVALID_ENTRY: u64 = 3u64;
 
 public data RootTracking [copy] {
-    tracked: bool;
-    copyable_owned: bool;
-    needs_region: bool;
+    tracked: bool8;
+    copyable_owned: bool8;
+    needs_region: bool8;
 }
 
 // 1:1 with root classification in `walk`.
 public machine classify_root_tracking(
-    owned: bool,
-    is_copyable: bool,
-    has_nominal_cleanup: bool,
-    contains_reference: bool,
-    has_restricted_required_multiplicity: bool,
-    no_code_affine_cleanup: bool,
-    descriptor_cleanup: bool,
-    observe_copyable: bool,
-    has_descriptor_release: bool,
-    has_explicit_retirement: bool,
-    is_block_param_borrowed_descriptor: bool
+    owned: bool8,
+    is_copyable: bool8,
+    has_nominal_cleanup: bool8,
+    contains_reference: bool8,
+    has_restricted_required_multiplicity: bool8,
+    no_code_affine_cleanup: bool8,
+    descriptor_cleanup: bool8,
+    observe_copyable: bool8,
+    has_descriptor_release: bool8,
+    has_explicit_retirement: bool8,
+    is_block_param_borrowed_descriptor: bool8
 ) -> RootTracking {
-    let tracked: bool = !is_copyable || has_nominal_cleanup || contains_reference || has_restricted_required_multiplicity;
-    let copyable_owned: bool = owned && !tracked && is_copyable && no_code_affine_cleanup && descriptor_cleanup;
-    let descriptor_region: bool = owned && has_descriptor_release;
-    let retirement_region: bool = copyable_owned && has_explicit_retirement;
-    let borrowed_descriptor_header: bool = !owned && is_block_param_borrowed_descriptor;
-    let needs_region: bool = tracked || observe_copyable || descriptor_region || retirement_region || borrowed_descriptor_header;
+    let tracked: bool8 = !is_copyable || has_nominal_cleanup || contains_reference || has_restricted_required_multiplicity;
+    let copyable_owned: bool8 = owned && !tracked && is_copyable && no_code_affine_cleanup && descriptor_cleanup;
+    let descriptor_region: bool8 = owned && has_descriptor_release;
+    let retirement_region: bool8 = copyable_owned && has_explicit_retirement;
+    let borrowed_descriptor_header: bool8 = !owned && is_block_param_borrowed_descriptor;
+    let needs_region: bool8 = tracked || observe_copyable || descriptor_region || retirement_region || borrowed_descriptor_header;
     RootTracking {
         tracked: tracked,
         copyable_owned: copyable_owned,
@@ -54,29 +54,29 @@ public machine classify_root_tracking(
 
 // 1:1 with `stops_without_claims` fast-path decision in `walk`.
 public machine should_stop_without_claims(
-    all_roots_none: bool,
-    has_borrowed_windows: bool,
-    has_claim_mode: bool
-) -> bool {
+    all_roots_none: bool8,
+    has_borrowed_windows: bool8,
+    has_claim_mode: bool8
+) -> bool8 {
     all_roots_none && !has_borrowed_windows && !has_claim_mode
 }
 
 // 1:1 with `needs_backing` and `keeps_borrowed_storage` in `walk`.
 public machine needs_reference_backing(
-    placed_transfers: bool,
-    has_referent_field_move: bool,
-    any_root_contains_reference: bool
-) -> bool {
+    placed_transfers: bool8,
+    has_referent_field_move: bool8,
+    any_root_contains_reference: bool8
+) -> bool8 {
     placed_transfers || has_referent_field_move || any_root_contains_reference
 }
 
 public machine needs_storage_flow(
-    needs_backing: bool,
-    has_module: bool,
-    any_root_has_borrowed_storage: bool,
-    any_owned_affine_needs_ref_tracking: bool
-) -> bool {
-    let keeps_borrowed: bool = needs_backing || (has_module && any_root_has_borrowed_storage);
+    needs_backing: bool8,
+    has_module: bool8,
+    any_root_has_borrowed_storage: bool8,
+    any_owned_affine_needs_ref_tracking: bool8
+) -> bool8 {
+    let keeps_borrowed: bool8 = needs_backing || (has_module && any_root_has_borrowed_storage);
     keeps_borrowed || (has_module && any_owned_affine_needs_ref_tracking)
 }
 
@@ -84,7 +84,7 @@ public machine needs_storage_flow(
 public machine structural_access_covers(
     actual: u64,
     expected: u64
-) -> bool {
+) -> bool8 {
     transition actual <= ACCESS_WRITE_ONLY && expected <= ACCESS_WRITE_ONLY {
         false -> false,
         true -> {
@@ -100,11 +100,11 @@ public machine structural_access_covers(
 
 // 1:1 with `validate_successor` access narrowing rules.
 public machine validate_successor_access(
-    arity_matches: bool,
+    arity_matches: bool8,
     arg_access: u64,
     param_access: u64,
     source_access: u64,
-    projection_accessible: bool
+    projection_accessible: bool8
 ) -> u64 {
     transition !arity_matches {
         true -> SUCC_ERR_ARITY,
@@ -133,10 +133,10 @@ public machine validate_successor_access(
 }
 
 machine select_bool(
-    cond: bool,
-    when_true: bool,
-    when_false: bool
-) -> bool {
+    cond: bool8,
+    when_true: bool8,
+    when_false: bool8
+) -> bool8 {
     transition cond {
         true -> when_true,
         false -> when_false
@@ -145,18 +145,18 @@ machine select_bool(
 
 // 1:1 with `straight_line` single-pass CFG check in `walk`.
 machine check_straight_line_slice_loop(
-    is_jump_to_next: @[bool],
-    has_no_succs: @[bool],
+    is_jump_to_next: @[bool8],
+    has_no_succs: @[bool8],
     idx: u64
-) -> bool
+) -> bool8
     requires is_jump_to_next.length == has_no_succs.length
     requires idx <= is_jump_to_next.length
     terminates by is_jump_to_next.length - idx {
     transition idx >= is_jump_to_next.length {
         true -> true,
         false -> {
-            let is_last: bool = idx + 1u64 == is_jump_to_next.length;
-            let ok: bool = select_bool(is_last, has_no_succs[idx], is_jump_to_next[idx]);
+            let is_last: bool8 = idx + 1u64 == is_jump_to_next.length;
+            let ok: bool8 = select_bool(is_last, has_no_succs[idx], is_jump_to_next[idx]);
             transition !ok {
                 true -> false,
                 false -> check_straight_line_slice_loop(is_jump_to_next, has_no_succs, idx + 1u64)
@@ -168,11 +168,11 @@ machine check_straight_line_slice_loop(
 /// Caller-owned slice variant of `is_straight_line_cfg` with no fixed block cap.
 /// Fails closed (`false`) if `is_jump_to_next` and `has_no_succs` are empty or differ in length.
 public machine is_straight_line_cfg_slice(
-    entry_is_first: bool,
-    has_block_params: bool,
-    is_jump_to_next: @[bool],
-    has_no_succs: @[bool]
-) -> bool {
+    entry_is_first: bool8,
+    has_block_params: bool8,
+    is_jump_to_next: @[bool8],
+    has_no_succs: @[bool8]
+) -> bool8 {
     transition entry_is_first && !has_block_params && is_jump_to_next.length > 0u64 && is_jump_to_next.length == has_no_succs.length {
         false -> false,
         true -> check_straight_line_slice_loop(is_jump_to_next, has_no_succs, 0u64)
@@ -180,12 +180,12 @@ public machine is_straight_line_cfg_slice(
 }
 
 public machine is_straight_line_cfg(
-    entry_is_first: bool,
-    has_block_params: bool,
+    entry_is_first: bool8,
+    has_block_params: bool8,
     block_count: u64,
-    is_jump_to_next: [bool; 8],
-    has_no_succs: [bool; 8]
-) -> bool {
+    is_jump_to_next: [bool8; 8],
+    has_no_succs: [bool8; 8]
+) -> bool8 {
     transition block_count > 0u64 && block_count <= 8u64 {
         false -> false,
         true -> is_straight_line_cfg_slice(entry_is_first, has_block_params, @is_jump_to_next[0u64..block_count], @has_no_succs[0u64..block_count])
@@ -193,7 +193,7 @@ public machine is_straight_line_cfg(
 }
 
 machine clear_bools_loop(
-    buf: @mutable [bool],
+    buf: @mutable [bool8],
     idx: u64,
     len: u64
 )
@@ -213,7 +213,7 @@ machine validate_csr_offsets_loop(
     edge_cap: u64,
     block_count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires block_count < succ_offsets.length && idx <= block_count
     terminates by block_count - idx {
     transition idx >= block_count {
@@ -234,7 +234,7 @@ machine validate_csr_targets_loop(
     edge_end: u64,
     block_count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires edge_end <= succ_targets.length && idx <= edge_end
     terminates by edge_end - idx {
     transition idx >= edge_end {
@@ -252,7 +252,7 @@ machine validate_entries_loop(
     entry_blocks: @[u64],
     block_count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= entry_blocks.length
     terminates by entry_blocks.length - idx {
     transition idx >= entry_blocks.length {
@@ -267,10 +267,10 @@ machine validate_entries_loop(
 }
 
 machine any_effect_loop(
-    has_effect: @[bool],
+    has_effect: @[bool8],
     block_count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires block_count <= has_effect.length && idx <= block_count
     terminates by block_count - idx {
     transition idx >= block_count {
@@ -287,7 +287,7 @@ machine any_effect_loop(
 machine seed_reach_entries_loop(
     entry_blocks: @[u64],
     block_count: u64,
-    out_must_out: @mutable [bool],
+    out_must_out: @mutable [bool8],
     worklist: @mutable [u64],
     idx: u64,
     sp: u64
@@ -317,7 +317,7 @@ machine push_reach_succs_loop(
     succ_targets: @[u64],
     edge_idx: u64,
     edge_end: u64,
-    out_must_out: @mutable [bool],
+    out_must_out: @mutable [bool8],
     worklist: @mutable [u64],
     sp: u64
 ) -> u64
@@ -345,7 +345,7 @@ machine reach_dfs_loop(
     block_count: u64,
     succ_offsets: @[u64],
     succ_targets: @[u64],
-    out_must_out: @mutable [bool],
+    out_must_out: @mutable [bool8],
     worklist: @mutable [u64],
     sp: u64,
     rem_pops: u64
@@ -380,8 +380,8 @@ machine reach_dfs_loop(
 machine seed_effect_free_entries_loop(
     entry_blocks: @[u64],
     block_count: u64,
-    has_effect: @[bool],
-    out_must_out: @mutable [bool],
+    has_effect: @[bool8],
+    out_must_out: @mutable [bool8],
     worklist: @mutable [u64],
     idx: u64,
     sp: u64
@@ -411,8 +411,8 @@ machine push_effect_free_succs_loop(
     succ_targets: @[u64],
     edge_idx: u64,
     edge_end: u64,
-    has_effect: @[bool],
-    out_must_out: @mutable [bool],
+    has_effect: @[bool8],
+    out_must_out: @mutable [bool8],
     worklist: @mutable [u64],
     sp: u64
 ) -> u64
@@ -440,8 +440,8 @@ machine clear_effect_free_dfs_loop(
     block_count: u64,
     succ_offsets: @[u64],
     succ_targets: @[u64],
-    has_effect: @[bool],
-    out_must_out: @mutable [bool],
+    has_effect: @[bool8],
+    out_must_out: @mutable [bool8],
     worklist: @mutable [u64],
     sp: u64,
     rem_pops: u64
@@ -485,8 +485,8 @@ public machine compute_must_execute_effect_entries_slice(
     succ_offsets: @[u64],
     succ_targets: @[u64],
     entry_blocks: @[u64],
-    has_effect: @[bool],
-    out_must_out: @mutable [bool],
+    has_effect: @[bool8],
+    out_must_out: @mutable [bool8],
     worklist: @mutable [u64]
 ) -> u64 {
     transition block_count == 0u64 {
@@ -499,7 +499,7 @@ public machine compute_must_execute_effect_entries_slice(
                     transition succ_offsets.length <= block_count {
                         true -> WALK_ERR_INVALID_CSR,
                         false -> {
-                            let offsets_ok: bool = validate_csr_offsets_loop(succ_offsets, succ_targets.length, block_count, 0u64);
+                            let offsets_ok: bool8 = validate_csr_offsets_loop(succ_offsets, succ_targets.length, block_count, 0u64);
                             let total_edges: u64 = succ_offsets[block_count];
                             transition !offsets_ok || total_edges > succ_targets.length {
                                 true -> WALK_ERR_INVALID_CSR,
@@ -564,8 +564,8 @@ public machine compute_must_execute_effect_slice(
     succ_offsets: @[u64],
     succ_targets: @[u64],
     entry_block: u64,
-    has_effect: @[bool],
-    out_must_out: @mutable [bool],
+    has_effect: @[bool8],
+    out_must_out: @mutable [bool8],
     worklist: @mutable [u64]
 ) -> u64 {
     let entries: [u64; 1] = [entry_block];
@@ -623,7 +623,7 @@ machine unpack_mask_to_bools_loop(
     mask: u64,
     block_count: u64,
     idx: u64,
-    out: @mutable [bool]
+    out: @mutable [bool8]
 )
     requires block_count <= 8u64 && block_count <= out.length && idx <= block_count
     terminates by block_count - idx {
@@ -661,7 +661,7 @@ machine unpack_entry_bits_loop(
 }
 
 machine pack_bools_to_mask_loop(
-    bits: @[bool],
+    bits: @[bool8],
     block_count: u64,
     idx: u64,
     acc: u64
@@ -693,13 +693,13 @@ public machine compute_must_execute_effect_mask(
             mutable targets: [u64; 64] = zero_value::<[u64; 64]>();
             build_mask_csr_loop(succ_mask, block_count, 0u64, @mutable offsets[..], @mutable targets[..], 0u64);
 
-            mutable has_effect: [bool; 8] = zero_value::<[bool; 8]>();
+            mutable has_effect: [bool8; 8] = zero_value::<[bool8; 8]>();
             unpack_mask_to_bools_loop(has_effect_mask, block_count, 0u64, @mutable has_effect[..]);
 
             mutable entries: [u64; 8] = zero_value::<[u64; 8]>();
             let entry_count: u64 = unpack_entry_bits_loop(entry_bit, block_count, 0u64, @mutable entries[..], 0u64);
 
-            mutable out_must_out: [bool; 8] = zero_value::<[bool; 8]>();
+            mutable out_must_out: [bool8; 8] = zero_value::<[bool8; 8]>();
             mutable worklist: [u64; 8] = zero_value::<[u64; 8]>();
             let status: u64 = compute_must_execute_effect_entries_slice(
                 block_count,

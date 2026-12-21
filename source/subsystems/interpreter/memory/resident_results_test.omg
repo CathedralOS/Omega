@@ -120,7 +120,7 @@ machine supply(
 
 machine revoked(
     vm: @|st|::InterpreterState
-) -> bool {
+) -> bool8 {
     let base: |st|::PlaceLookupResult = |st|::frame_get_place(vm, 8);
     base.found && base.binding.root_id == 41 && !|st|::frame_get_place(vm, 9).found && vm.place_top == 1 && vm.frames[0].place_count == 1
 }
@@ -213,7 +213,7 @@ machine begin_request(
         result_tag: |tags|::CALL_RESULT_STRUCTURAL,
         ..
     };
-    let consume: bool = calls.length == 2;
+    let consume: bool8 = calls.length == 2;
     match consume {
         false -> {},
         true -> {

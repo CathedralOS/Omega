@@ -3,7 +3,7 @@ use type_framing_and_partitions.omg as tfp;
 
 public machine const_and_framing_is_canonical_decimal(
     spelling: @[u8]
-) -> bool {
+) -> bool8 {
     |cvf|::is_canonical_decimal(spelling)
 }
 

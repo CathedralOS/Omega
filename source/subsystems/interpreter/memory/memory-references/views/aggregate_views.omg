@@ -21,7 +21,7 @@ public data ScalarFragment [copy] {
     bit_offset: u64;
     source_bit_offset: u64;
     bit_length: u64;
-    addressable_cell: bool;
+    addressable_cell: bool8;
     stored_byte_width: u64;
 }
 
@@ -61,7 +61,7 @@ public machine region_fits(
     view: AggregateViewRegion,
     view_type_size: u64,
     backing_type_size: u64
-) -> bool {
+) -> bool8 {
     let off: u64 = view.byte_offset;
     let len: u64 = view.byte_length;
     transition (len != view_type_size || off > U64_MAX_AV - len) {
@@ -98,7 +98,7 @@ machine check_coverage_loop(
     idx: u64,
     covered: u64,
     end_bit: u64
-) -> bool
+) -> bool8
     requires count <= MAX_FRAGS && idx <= count
     terminates by count - idx {
     transition (idx == count) {
@@ -128,7 +128,7 @@ public machine verify_fragment_coverage(
     count: u64,
     byte_offset: u64,
     byte_length: u64
-) -> bool
+) -> bool8
     requires count <= MAX_FRAGS {
     transition (byte_offset > U64_MAX_AV - byte_length) {
         true -> false,
@@ -154,9 +154,9 @@ public machine translate_aggregate_view_path(
     backing_type_size: u64,
     selected_offset: u64,
     selected_length: u64,
-    selected_is_scalar: bool,
+    selected_is_scalar: bool8,
     selected_structural_type: u64,
-    needs_case: bool,
+    needs_case: bool8,
     frags: [ScalarFragment; 8],
     frag_count: u64
 ) -> TranslatedViewTip
@@ -250,7 +250,7 @@ machine check_coverage_slice_loop(
     fragment_index: u64,
     covered_bit: u64,
     end_bit: u64
-) -> bool
+) -> bool8
     requires fragment_count <= fragments.length
     requires fragment_index <= fragment_count
     terminates by fragment_count - fragment_index {
@@ -279,7 +279,7 @@ public machine verify_fragment_coverage_slice(
     fragment_count: u64,
     byte_offset: u64,
     byte_length: u64
-) -> bool {
+) -> bool8 {
     transition (fragment_count > fragments.length || byte_offset > U64_MAX_AV - byte_length) {
         true -> false,
         false -> {
@@ -302,9 +302,9 @@ public machine translate_aggregate_view_path_slice(
     backing_type_size: u64,
     selected_offset: u64,
     selected_length: u64,
-    selected_is_scalar: bool,
+    selected_is_scalar: bool8,
     selected_structural_type: u64,
-    needs_case: bool,
+    needs_case: bool8,
     fragments: @[ScalarFragment],
     fragment_count: u64
 ) -> TranslatedViewTip {

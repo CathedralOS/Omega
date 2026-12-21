@@ -40,10 +40,10 @@ public const WASMTIME_STDERR_TRAP: u8 = 1u8;
 public const WASMTIME_STDERR_RUNNER_FAILED: u8 = 2u8;
 
 public data PlannedEnginesResult [copy] {
-    psi_scheduled: bool;
+    psi_scheduled: bool8;
     psi_unavailable_reason: u8;
-    has_native_destination: bool;
-    native_scheduled: bool;
+    has_native_destination: bool8;
+    native_scheduled: bool8;
     native_unavailable_reason: u8;
 }
 
@@ -54,37 +54,37 @@ public data WasmtimeTrapClassification [copy] {
 
 machine has_linux_test_adapter(
     target_profile: u8
-) -> bool {
+) -> bool8 {
     target_profile == TARGET_PROFILE_LINUX_X64 || target_profile == TARGET_PROFILE_LINUX_ARM64
 }
 
 machine target_is_darwin(
     target_profile: u8
-) -> bool {
+) -> bool8 {
     target_profile == TARGET_PROFILE_MACOS_ARM64 || target_profile == TARGET_PROFILE_MACOS_X64
 }
 
 machine target_is_windows(
     target_profile: u8
-) -> bool {
+) -> bool8 {
     target_profile == TARGET_PROFILE_WINDOWS_X64 || target_profile == TARGET_PROFILE_WINDOWS_ARM64
 }
 
 machine target_is_wasi(
     target_profile: u8
-) -> bool {
+) -> bool8 {
     target_profile == TARGET_PROFILE_WASM32_WASI || target_profile == TARGET_PROFILE_WASM64_WASI || target_profile == TARGET_PROFILE_WASM32_WASI_P2
 }
 
 machine target_is_wasm(
     target_profile: u8
-) -> bool {
+) -> bool8 {
     target_is_wasi(target_profile) || target_profile == TARGET_PROFILE_WASM32_FREESTANDING || target_profile == TARGET_PROFILE_WASM64_FREESTANDING
 }
 
 public machine target_provides_default_finite_stdin(
     target_profile: u8
-) -> bool {
+) -> bool8 {
     has_linux_test_adapter(target_profile) || target_is_darwin(target_profile) || target_is_windows(target_profile) || target_is_wasi(target_profile)
 }
 
@@ -108,7 +108,7 @@ public machine clamp_cohort_worker_count(
 
 public machine supported_test_profile(
     target: u8
-) -> bool {
+) -> bool8 {
     // RISC-V is a test target even though it lacks a private filesystem adapter.
     target == TARGET_PROFILE_LINUX_RISCV64 || has_linux_test_adapter(target) || target_is_darwin(target) || target_is_windows(target) || target_is_wasm(target)
         || target == TARGET_PROFILE_UEFI_X64
@@ -116,19 +116,19 @@ public machine supported_test_profile(
 
 public machine plan_test_engines(
     target_profile: u8,
-    has_supported_host: bool,
+    has_supported_host: bool8,
     host_profile: u8,
-    is_windows_host: bool,
-    private_filesystem: bool,
+    is_windows_host: bool8,
+    private_filesystem: bool8,
     psi_policy: u8,
     native_policy: u8,
     execution_mode: u8
 ) -> PlannedEnginesResult {
-    let psi_policy_valid: bool = psi_policy <= ENGINE_POLICY_REQUIRED;
-    let native_policy_valid: bool = native_policy <= ENGINE_POLICY_REQUIRED;
-    let mode_valid: bool = execution_mode == EXECUTION_MODE_INTERPRET || execution_mode == EXECUTION_MODE_AVAILABLE || execution_mode == EXECUTION_MODE_COMPARE;
-    let target_valid: bool = supported_test_profile(target_profile);
-    let host_valid: bool = !has_supported_host || (host_profile != TARGET_PROFILE_LINUX_RISCV64 && supported_test_profile(host_profile));
+    let psi_policy_valid: bool8 = psi_policy <= ENGINE_POLICY_REQUIRED;
+    let native_policy_valid: bool8 = native_policy <= ENGINE_POLICY_REQUIRED;
+    let mode_valid: bool8 = execution_mode == EXECUTION_MODE_INTERPRET || execution_mode == EXECUTION_MODE_AVAILABLE || execution_mode == EXECUTION_MODE_COMPARE;
+    let target_valid: bool8 = supported_test_profile(target_profile);
+    let host_valid: bool8 = !has_supported_host || (host_profile != TARGET_PROFILE_LINUX_RISCV64 && supported_test_profile(host_profile));
     match psi_policy_valid && native_policy_valid && mode_valid && target_valid && host_valid {
         false ->
             PlannedEnginesResult {
@@ -139,12 +139,12 @@ public machine plan_test_engines(
                 native_unavailable_reason: ENGINE_UNAVAILABLE_NONE
             },
         true -> {
-            let linux_adapter: bool = has_linux_test_adapter(target_profile);
-            let is_darwin: bool = target_is_darwin(target_profile);
-            let is_wasi: bool = target_is_wasi(target_profile);
-            let target_matches_host: bool = has_supported_host && host_profile == target_profile;
-            let windows_host_private_psi: bool = is_windows_host && target_is_windows(target_profile) && target_matches_host;
-            let psi_private_filesystem: bool = linux_adapter || is_darwin || windows_host_private_psi || is_wasi;
+            let linux_adapter: bool8 = has_linux_test_adapter(target_profile);
+            let is_darwin: bool8 = target_is_darwin(target_profile);
+            let is_wasi: bool8 = target_is_wasi(target_profile);
+            let target_matches_host: bool8 = has_supported_host && host_profile == target_profile;
+            let windows_host_private_psi: bool8 = is_windows_host && target_is_windows(target_profile) && target_matches_host;
+            let psi_private_filesystem: bool8 = linux_adapter || is_darwin || windows_host_private_psi || is_wasi;
             let psi_unavailable_reason: u8 = match private_filesystem && !psi_private_filesystem {
                 true -> ENGINE_UNAVAILABLE_NO_PRIVATE_FS,
                 false -> ENGINE_UNAVAILABLE_NONE
@@ -153,9 +153,9 @@ public machine plan_test_engines(
                 true -> ENGINE_UNAVAILABLE_NO_PRIVATE_FS,
                 false -> ENGINE_UNAVAILABLE_NONE
             };
-            let psi_enabled: bool = psi_policy == ENGINE_POLICY_IF_AVAILABLE || psi_policy == ENGINE_POLICY_REQUIRED;
-            let native_enabled: bool = native_policy == ENGINE_POLICY_IF_AVAILABLE || native_policy == ENGINE_POLICY_REQUIRED;
-            let psi_scheduled: bool = psi_enabled && psi_unavailable_reason == ENGINE_UNAVAILABLE_NONE;
+            let psi_enabled: bool8 = psi_policy == ENGINE_POLICY_IF_AVAILABLE || psi_policy == ENGINE_POLICY_REQUIRED;
+            let native_enabled: bool8 = native_policy == ENGINE_POLICY_IF_AVAILABLE || native_policy == ENGINE_POLICY_REQUIRED;
+            let psi_scheduled: bool8 = psi_enabled && psi_unavailable_reason == ENGINE_UNAVAILABLE_NONE;
             match execution_mode == EXECUTION_MODE_INTERPRET {
                 true ->
                     match native_policy == ENGINE_POLICY_REQUIRED {
@@ -181,7 +181,7 @@ public machine plan_test_engines(
                         true -> native_missing_adapter,
                         false -> ENGINE_UNAVAILABLE_CROSS_TARGET
                     };
-                    let native_scheduled: bool = native_enabled && native_unavailable_reason == ENGINE_UNAVAILABLE_NONE;
+                    let native_scheduled: bool8 = native_enabled && native_unavailable_reason == ENGINE_UNAVAILABLE_NONE;
                     PlannedEnginesResult {
                         psi_scheduled: psi_scheduled,
                         psi_unavailable_reason: psi_unavailable_reason,
@@ -201,12 +201,11 @@ machine slice_matches_at_loop(
     haystack_length: u64,
     needle: @[u8],
     needle_index: u64
-) -> bool
+) -> bool8
     requires haystack_length <= haystack.length
     requires haystack_index <= haystack_length
     requires needle_index <= needle.length
-    terminates by needle.length - needle_index
-{
+    terminates by needle.length - needle_index {
     match needle_index < needle.length {
         false -> true,
         true ->
@@ -230,8 +229,7 @@ machine rfind_subslice_loop(
     requires haystack_length <= haystack.length
     requires candidate_offset <= haystack_length
     ensures result <= haystack_length
-    terminates by candidate_offset
-{
+    terminates by candidate_offset {
     match slice_matches_at_loop(haystack, candidate_offset, haystack_length, needle, 0u64) {
         true -> candidate_offset,
         false ->
@@ -248,12 +246,11 @@ machine contains_subslice_from_loop(
     needle: @[u8],
     candidate_offset: u64,
     max_offset: u64
-) -> bool
+) -> bool8
     requires haystack_length <= haystack.length
     requires max_offset <= haystack_length
     requires candidate_offset <= max_offset
-    terminates by max_offset - candidate_offset
-{
+    terminates by max_offset - candidate_offset {
     match slice_matches_at_loop(haystack, candidate_offset, haystack_length, needle, 0u64) {
         true -> true,
         false ->
@@ -267,10 +264,9 @@ machine contains_subslice_from_loop(
 public machine classify_wasmtime_trap_stderr(
     stderr_bytes: @[u8],
     stderr_length: u64,
-    exited_ok: bool
+    exited_ok: bool8
 ) -> WasmtimeTrapClassification
-    requires stderr_length <= stderr_bytes.length
-{
+    requires stderr_length <= stderr_bytes.length {
     let error_prefix: [u8; 21] = "Error: failed to run ";
     let caused_by_marker: [u8; 11] = "\nCaused by:";
     let trap_marker: [u8; 10] = "wasm trap:";

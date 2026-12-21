@@ -112,9 +112,9 @@ public data ScopeSnapshot [copy] {
 }
 
 public data DisjunctionTagPlan [copy] {
-    valid: bool;
+    valid: bool8;
     leading_ones: u32;
-    trailing_zero: bool;
+    trailing_zero: bool8;
 }
 
 public data PendingFrame [copy] {
@@ -125,7 +125,7 @@ public data PendingFrame [copy] {
     ev0: u32;
     ev1: u32;
     ev2: u32;
-    uses_local: bool;
+    uses_local: bool8;
     scope: ScopeSnapshot;
     case_prop_start: u32;
     case_branch_start: u32;
@@ -135,19 +135,19 @@ public data PendingFrame [copy] {
     first_ty: u32;
     rest_ty: u32;
     zero_term: u32;
-    nested: bool;
+    nested: bool8;
 }
 
 public data ScopedCacheRow [copy] {
-    valid: bool;
+    valid: bool8;
     scope_id: u64;
     node_id: u32;
     term_id: u32;
-    uses_local: bool;
+    uses_local: bool8;
 }
 
 public data AmbientCacheRow [copy] {
-    valid: bool;
+    valid: bool8;
     node_id: u32;
     depth: u32;
     term_id: u32;
@@ -188,8 +188,8 @@ public machine plan_disjunction_intro_tags(
 }
 
 public data PropsEqualResult [copy] {
-    ok: bool;
-    equal: bool;
+    ok: bool8;
+    equal: bool8;
 }
 
 machine push_prop_pairs(
@@ -358,7 +358,7 @@ machine props_equal_ok(
     max_expansions: u32,
     stack_a: @mutable [u32],
     stack_b: @mutable [u32]
-) -> bool
+) -> bool8
     reaches none {
     let res: PropsEqualResult = props_equal_slice(props, prop_lists, a, b, max_expansions, stack_a, stack_b);
     res.ok && res.equal
@@ -369,7 +369,7 @@ public machine props_equal(
     prop_lists: @[u32],
     a: u32,
     b: u32
-) -> bool
+) -> bool8
     reaches none {
     mutable stack_a: [u32; 16];
     mutable stack_b: [u32; 16];
@@ -578,7 +578,7 @@ machine insert_scoped_cache(
     scope_id: u64,
     node_id: u32,
     term_id: u32,
-    uses_local: bool
+    uses_local: bool8
 )
     requires scoped_len.length >= 1u64
     reaches none {
@@ -620,7 +620,7 @@ machine record_elaborated_cache(
     node_id: u32,
     depth: u32,
     term_id: u32,
-    uses_local: bool
+    uses_local: bool8
 )
     requires scoped_len.length >= 1u64 && ambient_len.length >= 1u64
     reaches none {
@@ -716,7 +716,7 @@ machine check_conjunct_conclusions(
     eq_max_expansions: u32,
     eq_stack_a: @mutable [u32],
     eq_stack_b: @mutable [u32]
-) -> bool
+) -> bool8
     requires offset <= len
     reaches none
     terminates by len - offset {
@@ -768,7 +768,7 @@ machine check_disjunction_branches(
     eq_max_expansions: u32,
     eq_stack_a: @mutable [u32],
     eq_stack_b: @mutable [u32]
-) -> bool
+) -> bool8
     requires offset <= branch_len
     reaches none
     terminates by branch_len - offset {
@@ -1285,7 +1285,7 @@ machine drive_loop(
     eq_max_expansions: u32,
     eq_stack_a: @mutable [u32],
     eq_stack_b: @mutable [u32],
-    cur_is_case: bool,
+    cur_is_case: bool8,
     cur_node_id: u32,
     cur_case_prop_start: u32,
     cur_case_branch_start: u32,
@@ -1448,7 +1448,7 @@ machine drive_loop(
                                 },
                                 _ -> {
                                     let a_hit: u32 = lookup_ambient_cache(ambient_cache, ambient_len[0u64], cur_node_id, 0u32);
-                                    let a_valid: bool = a_hit != INVALID_TERM && (a_hit as u64) < ambient_cache.length;
+                                    let a_valid: bool8 = a_hit != INVALID_TERM && (a_hit as u64) < ambient_cache.length;
                                     let a_row: AmbientCacheRow = match a_valid {
                                         true -> ambient_cache[a_hit as u64],
                                         _ -> AmbientCacheRow { valid: false, node_id: 0u32, depth: 0u32, term_id: 0u32 }
@@ -1758,7 +1758,7 @@ machine drive_loop(
                                                                             ),
                                                                         _ -> {
                                                                             let t: u32 = out_term[0u64];
-                                                                            let uses_local: bool = p.rule == RULE_ASSUMPTION && p.index_param >= (ambient_assumptions.length as u32);
+                                                                            let uses_local: bool8 = p.rule == RULE_ASSUMPTION && p.index_param >= (ambient_assumptions.length as u32);
                                                                             record_elaborated_cache(
                                                                                 scoped_cache,
                                                                                 scoped_len,
@@ -1933,7 +1933,7 @@ machine unwind_loop(
     eq_stack_a: @mutable [u32],
     eq_stack_b: @mutable [u32],
     val: u32,
-    val_uses_local: bool,
+    val_uses_local: bool8,
     pending_len: u32,
     depth: u32,
     roster_len: u32,
@@ -1993,7 +1993,7 @@ machine unwind_loop(
                                                 true -> val,
                                                 _ -> frame.ev2
                                             };
-                                            let combined_local: bool = frame.uses_local || val_uses_local;
+                                            let combined_local: bool8 = frame.uses_local || val_uses_local;
                                             let next_cursor: u32 = child_cursor + 1u32;
                                             let p: ProofNodeDesc = nodes[proof_id_u64];
                                             match next_cursor < frame.child_total {

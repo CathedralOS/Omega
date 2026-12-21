@@ -8,7 +8,7 @@ public trait PsiTypesQualificationsTests {
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap
     reaches none {
@@ -59,17 +59,17 @@ public machine issuer_choice_and_path_selection_test()
     };
 
     mutable dom: |q|::StructuralDomainDecl = base_domain(1u64, 1u64, 1u64);
-    let pure_unrestricted: bool = |q|::is_pure_predicate(dom);
+    let pure_unrestricted: bool8 = |q|::is_pure_predicate(dom);
 
     dom.has_establishment_routes = true;
     dom.routes_start = 0u64;
     dom.routes_len = 0u64;
-    let not_pure_empty_issuance: bool = !|q|::is_pure_predicate(dom);
-    let empty_auth_denied: bool = !|q|::authorizes_boundary_requirement(dom, @routes[..], 2u32, false, 0u32, 0u32);
+    let not_pure_empty_issuance: bool8 = !|q|::is_pure_predicate(dom);
+    let empty_auth_denied: bool8 = !|q|::authorizes_boundary_requirement(dom, @routes[..], 2u32, false, 0u32, 0u32);
 
     dom.routes_len = 1u64;
-    let auth_match: bool = |q|::authorizes_boundary_requirement(dom, @routes[..], 77u32, true, 10u32, 20u32);
-    let auth_wrong_decl: bool = !|q|::authorizes_boundary_requirement(dom, @routes[..], 77u32, true, 10u32, 21u32);
+    let auth_match: bool8 = |q|::authorizes_boundary_requirement(dom, @routes[..], 77u32, true, 10u32, 20u32);
+    let auth_wrong_decl: bool8 = !|q|::authorizes_boundary_requirement(dom, @routes[..], 77u32, true, 10u32, 21u32);
 
     // Path segments: [AllElements, Field(5)] vs selected [FixedIndex(3), Field(5)]
     mutable segs: [|q|::PathSegment; 6];
@@ -288,7 +288,7 @@ public machine test_wired_qualifications_entrypoints()
 machine init_chain_domains(
     rows: @mutable [|q|::StructuralDomainDecl],
     req_pool: @mutable [u64],
-    local_ok: @mutable [bool],
+    local_ok: @mutable [bool8],
     idx: u64
 )
     requires idx <= 64u64 && rows.length >= 64u64 && req_pool.length >= 64u64 && local_ok.length >= 64u64
@@ -313,10 +313,10 @@ machine init_chain_domains(
 }
 
 machine verify_all_true(
-    ans: @[bool],
+    ans: @[bool8],
     idx: u64,
     limit: u64
-) -> bool
+) -> bool8
     requires idx <= limit && limit <= ans.length
     terminates by limit - idx {
     transition idx < limit {
@@ -335,7 +335,7 @@ public machine test_requirements_satisfy_u32_chain_poison_cycle_and_fail_closed(
     // 72 domains: 64-node chain (exceeds legacy 32-node closure cap) + poison pair + 2-node cycle + dup pair + dependent + unsorted.
     mutable rows: [|q|::StructuralDomainDecl; 72];
     mutable req_pool: [u64; 80];
-    mutable local_ok: [bool; 72];
+    mutable local_ok: [bool8; 72];
     init_chain_domains(@mutable rows[..], @mutable req_pool[..], @mutable local_ok[..], 0u64);
 
     // 64: poison (requires 10, locally false); 65: requires 65 (locally true, poisoned by 64).
@@ -388,7 +388,7 @@ public machine test_requirements_satisfy_u32_chain_poison_cycle_and_fail_closed(
     mutable dep_head: [u32; 72];
     mutable dep_nodes: [|req|::DependentEdgeNode; 80];
     mutable pending: [u32; 72];
-    mutable answers: [bool; 72];
+    mutable answers: [bool8; 72];
 
     let ok: |req|::RequirementsSatisfyResult = |req|::requirements_satisfy_u32(
         @rows[..],
@@ -443,7 +443,7 @@ public machine test_domain_closure_and_content_independent_unbounded_slices()
     // 64-node chain on carrier 1 + 2 non-content-independent tail nodes + 2-node cycle on carrier 2 = 68 domains (> legacy 32-node cap).
     mutable rows: [|q|::StructuralDomainDecl; 68];
     mutable req_pool: [u64; 80];
-    mutable local_ok: [bool; 68];
+    mutable local_ok: [bool8; 68];
     init_chain_domains(@mutable rows[..], @mutable req_pool[..], @mutable local_ok[..], 0u64);
 
     // 64: depends on 64 (node 63), has byte_predicate -> NOT locally content-independent.
@@ -479,7 +479,7 @@ public machine test_domain_closure_and_content_independent_unbounded_slices()
     require_true(!legacy_fail.ok);
 
     mutable pending_dom: [u64; 128];
-    mutable pending_done: [bool; 128];
+    mutable pending_done: [bool8; 128];
     mutable active: [u64; 72];
     mutable visited: [u64; 72];
     mutable node_domains: [u64; 72];
@@ -552,7 +552,7 @@ public machine test_domain_closure_and_content_independent_unbounded_slices()
     mutable dep_head: [u32; 68];
     mutable dep_nodes: [|req|::DependentEdgeNode; 80];
     mutable pending: [u32; 68];
-    mutable answers: [bool; 68];
+    mutable answers: [bool8; 68];
     mutable out_ids: [u64; 68];
 
     let ci_ok: |req|::ContentIndependentResult = |req|::content_independent_memberships_slice(
@@ -627,7 +627,7 @@ machine reverse_rows_loop(
 machine verify_ascending_1_to_64(
     items: @[u64],
     idx: u64
-) -> bool
+) -> bool8
     requires 64u64 <= items.length
     requires idx <= 64u64
     reaches none
@@ -648,7 +648,7 @@ public machine unsorted_content_independent_onlogn_and_entrypoints_test()
     // Build the 68-row graph and reverse its row order so IDs are descending (unsorted).
     mutable asc_rows: [|q|::StructuralDomainDecl; 68];
     mutable req_pool: [u64; 80];
-    mutable local_ok: [bool; 68];
+    mutable local_ok: [bool8; 68];
     init_chain_domains(@mutable asc_rows[..], @mutable req_pool[..], @mutable local_ok[..], 0u64);
 
     req_pool[63u64] = 64u64;
@@ -680,7 +680,7 @@ public machine unsorted_content_independent_onlogn_and_entrypoints_test()
     mutable dep_head: [u32; 68];
     mutable dep_nodes: [|req|::DependentEdgeNode; 80];
     mutable pending: [u32; 68];
-    mutable answers: [bool; 68];
+    mutable answers: [bool8; 68];
     mutable out_ids: [u64; 68];
 
     // Unsorted positive twin via entrypoint: O(V log V) dup check passes and output_ids are sorted 1..64.
@@ -745,7 +745,7 @@ public machine unsorted_content_independent_onlogn_and_entrypoints_test()
     // Entrypoint wrapper for domain_closure_slice.
     mutable empty_pruned: [u64; 1];
     mutable pending_dom: [u64; 128];
-    mutable pending_done: [bool; 128];
+    mutable pending_done: [bool8; 128];
     mutable active: [u64; 72];
     mutable visited: [u64; 72];
     mutable node_domains: [u64; 72];

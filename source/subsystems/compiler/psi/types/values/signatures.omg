@@ -27,7 +27,7 @@ public data StructuralParamDecl [copy] {
 
 public machine param_is_unqualified_root(
     p: StructuralParamDecl
-) -> bool {
+) -> bool8 {
     (p.multiplicity == MULT_AFFINE || p.multiplicity == MULT_UNRESTRICTED) && p.quals_len == 0u64 && p.projected_quals_len == 0u64
 }
 
@@ -69,7 +69,7 @@ public data StructuralRefOrigin [copy] {
 
 public machine ref_origin_has_parameter(
     o: StructuralRefOrigin
-) -> bool {
+) -> bool8 {
     o.kind == ORIGIN_PARAMETER || o.kind == ORIGIN_UPGRADED_PARAMETER
 }
 

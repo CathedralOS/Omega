@@ -88,14 +88,14 @@ public data ObligationTable {
 // True for the five conserved resource kinds every edge must account for exactly once.
 public machine obligation_kind_is_conserved(
     kind: u8
-) -> bool {
+) -> bool8 {
     kind == OBL_CLAIM || kind == OBL_LOAN || kind == OBL_RESTORATION_WINDOW || kind == OBL_DOMAIN_DEBT || kind == OBL_ESTABLISHMENT_DEBT
 }
 
 // True for proof checks discharged once at their reconstruction site (do not travel along edges).
 public machine obligation_kind_is_proof_question(
     kind: u8
-) -> bool {
+) -> bool8 {
     kind >= OBL_EXECUTABLE_MEMBERSHIP && kind < OBL_KIND_COUNT
 }
 
@@ -103,7 +103,7 @@ public machine obligation_kind_is_proof_question(
 // so inserting a disposition before that execution must carry its precondition forward.
 public machine obligation_kind_precedes_execution(
     kind: u8
-) -> bool {
+) -> bool8 {
     kind == OBL_LOAN || kind == OBL_OPERATION_SAFETY || kind == OBL_ASSEMBLY_INSTRUCTION_CONTRACT || kind == OBL_CALL_REQUIREMENT || kind == OBL_COLLECTION_REQUIREMENT
         || kind == OBL_DATA_DOMAIN || kind == OBL_CRASH_COVERAGE
 }
@@ -136,7 +136,7 @@ public machine obligation_slice_get(
     len: u64,
     obligation_id: u64,
     out: @mutable ObligationRow
-) -> bool {
+) -> bool8 {
     match obligation_id >= 1u64 && obligation_id <= len && len <= rows.length {
         true -> {
             let idx: u64 = obligation_id - 1u64;
@@ -238,7 +238,7 @@ public machine obligation_table_get(
     tbl: @ObligationTable,
     obligation_id: u64,
     out: @mutable ObligationRow
-) -> bool {
+) -> bool8 {
     obligation_slice_get(@tbl.rows[..], tbl.len, obligation_id, out)
 }
 

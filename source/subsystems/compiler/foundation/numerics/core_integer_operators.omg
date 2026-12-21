@@ -42,25 +42,25 @@ public data CoreIntegerOperatorSignature [copy] {
 }
 
 public data OptCoreIntegerOperatorSignature [copy] {
-    some: bool;
+    some: bool8;
     signature: CoreIntegerOperatorSignature;
 }
 
 public machine scalar_bin_is_valid(
     op: u8
-) -> bool {
+) -> bool8 {
     op <= SCALAR_BIN_GREATER_OR_EQUAL
 }
 
 public machine scalar_bin_is_shift(
     op: u8
-) -> bool {
+) -> bool8 {
     op == SCALAR_BIN_SHIFT_LEFT || op == SCALAR_BIN_SHIFT_RIGHT
 }
 
 public machine scalar_bin_is_comparison(
     op: u8
-) -> bool {
+) -> bool8 {
     op >= SCALAR_BIN_EQUAL && op <= SCALAR_BIN_GREATER_OR_EQUAL
 }
 
@@ -87,14 +87,14 @@ public machine scalar_bin_selected_policy(
 
 machine operand_is_valid(
     op: CoreIntegerOperand
-) -> bool {
+) -> bool8 {
     |arith|::arith_is_valid(op.policy) && (op.carrier.sign == |ic|::SIGN_SIGNED || op.carrier.sign == |ic|::SIGN_UNSIGNED) && op.carrier.width > 0u64
 }
 
 public machine core_int_operand_eq(
     a: CoreIntegerOperand,
     b: CoreIntegerOperand
-) -> bool {
+) -> bool8 {
     |ic|::fixed_int_eq(a.carrier, b.carrier) && a.policy == b.policy
 }
 
@@ -144,7 +144,7 @@ public machine core_int_op_select(
 
 public machine core_int_op_is_valid(
     sig: CoreIntegerOperatorSignature
-) -> bool {
+) -> bool8 {
     let sel: OptCoreIntegerOperatorSignature = core_int_op_select(sig.operation, sig.left, sig.right);
     sel.some && sel.signature.operation == sig.operation && core_int_operand_eq(sel.signature.left, sig.left) && core_int_operand_eq(
         sel.signature.right,

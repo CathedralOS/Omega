@@ -12,7 +12,7 @@ public const FNV1A_PRIME: u64 = 1099511628211u64;
 
 public data PolicyValidationResult [copy] {
     status: u8;
-    is_accessible: bool;
+    is_accessible: bool8;
     transfer_width_bits: u16;
     observation: u8;
     permissions: |af|::AccessPermissionsSpec;
@@ -47,7 +47,7 @@ public machine validate_region_access_spec(
     layout_size: u64
 ) -> u8
     reaches none {
-    let perms_bad: bool = !|af|::permissions_any(spec.permissions) || spec.permissions.atomic_mask != 0u16 || spec.observation >= |af|::OBS_ATOMIC
+    let perms_bad: bool8 = !|af|::permissions_any(spec.permissions) || spec.permissions.atomic_mask != 0u16 || spec.observation >= |af|::OBS_ATOMIC
         || spec.exposure > |af|::EXPOSURE_BINDING_PRIVATE || (spec.observation == |af|::OBS_EXTERNAL && (spec.permissions.swap || (spec.permissions.read
         && spec.permissions.take)));
     transition perms_bad {
@@ -199,7 +199,7 @@ public machine validate_entry_policy(
     ) -> PolicyValidationResult
         reaches none {
         let width_u64: u64 = width_bits as u64;
-        let ok: bool = width_bits > 0u16 && width_bits <= 128u16 && (width_u64 % 8u64) == 0u64;
+        let ok: bool8 = width_bits > 0u16 && width_bits <= 128u16 && (width_u64 % 8u64) == 0u64;
         transition ok {
             false ->
                 PolicyValidationResult {
@@ -230,7 +230,7 @@ public machine validate_entry_policy(
 public machine logical_extent_covers_effect(
     fragments: @[|af|::LogicalFieldFragment],
     effect: |af|::ByteFootprint
-) -> bool
+) -> bool8
     reaches none {
     transition effect.length_bytes <= LOCAL_U64_MAX - effect.start {
         false -> false,
@@ -289,7 +289,7 @@ public machine logical_extent_covers_effect(
         end_layout_bit: u64,
         next_source_bit: u64,
         fragment_index: u64
-    ) -> bool
+    ) -> bool8
         requires fragment_index <= fragment_list.length
         reaches none
         terminates by fragment_list.length - fragment_index {
@@ -332,7 +332,7 @@ public machine logical_extent_covers_effect(
         next_bit: u64,
         end_bit: u64,
         matched_count: u64
-    ) -> bool
+    ) -> bool8
         requires matched_count <= fragment_list.length
         reaches none
         terminates by fragment_list.length - matched_count {
@@ -386,7 +386,7 @@ public machine logical_extent_covers_effect(
         next_bit: u64,
         total_bits: u64,
         matched_count: u64
-    ) -> bool
+    ) -> bool8
         requires matched_count <= fragment_list.length
         reaches none
         terminates by fragment_list.length - matched_count {
@@ -432,7 +432,7 @@ public machine logical_extent_covers_effect(
 
 data ExternalWriteScan [copy] {
     status: u8;
-    has_destructive: bool;
+    has_destructive: bool8;
     atomic_count: u64;
 }
 
@@ -476,7 +476,7 @@ public machine validate_unit_exclusivity(
     machine descriptor_covers_effect(
         descriptor: |af|::FieldAccessDescriptor,
         fragment_pool: @[|af|::LogicalFieldFragment]
-    ) -> bool
+    ) -> bool8
         reaches none {
         transition descriptor.fragment_start <= fragment_pool.length && descriptor.fragment_count <= fragment_pool.length - descriptor.fragment_start {
             false -> false,
@@ -492,7 +492,7 @@ public machine validate_unit_exclusivity(
         descriptor_list: @[|af|::FieldAccessDescriptor],
         fragment_pool: @[|af|::LogicalFieldFragment],
         descriptor_index: u64,
-        has_destructive: bool,
+        has_destructive: bool8,
         atomic_count: u64
     ) -> ExternalWriteScan
         requires descriptor_index <= descriptor_list.length && atomic_count <= descriptor_index
@@ -506,7 +506,7 @@ public machine validate_unit_exclusivity(
                 },
             true -> {
                 let descriptor: |af|::FieldAccessDescriptor = descriptor_list[descriptor_index];
-                let next_has_destructive: bool = has_destructive || descriptor.permissions.take;
+                let next_has_destructive: bool8 = has_destructive || descriptor.permissions.take;
                 let next_atomic_count: u64 = match descriptor.observation == |af|::OBS_ATOMIC {
                     true -> atomic_count + 1u64,
                     false -> atomic_count
@@ -548,8 +548,8 @@ public machine validate_unit_exclusivity(
                         transition descriptor_covers_effect(descriptor, fragment_pool) {
                             false -> |af|::ADM_PARTIAL_DESTRUCTIVE_TAKE,
                             true -> {
-                                let overlaps_descriptor: bool = any_other_desc_overlaps(descriptor_list, descriptor.key, descriptor.effect_footprint, 0u64);
-                                let overlaps_region: bool = any_region_overlaps(region_list, descriptor.effect_footprint, 0u64);
+                                let overlaps_descriptor: bool8 = any_other_desc_overlaps(descriptor_list, descriptor.key, descriptor.effect_footprint, 0u64);
+                                let overlaps_region: bool8 = any_region_overlaps(region_list, descriptor.effect_footprint, 0u64);
                                 transition overlaps_descriptor || overlaps_region {
                                     true -> |af|::ADM_DESTRUCTIVE_OVERLAP,
                                     _ -> check_destructive_descriptors(descriptor_list, fragment_pool, region_list, descriptor_index + 1u64)
@@ -567,7 +567,7 @@ public machine validate_unit_exclusivity(
         skip_key: |af|::AccessFieldKey,
         target_footprint: |af|::ByteFootprint,
         descriptor_index: u64
-    ) -> bool
+    ) -> bool8
         requires descriptor_index <= descriptor_list.length
         reaches none
         terminates by descriptor_list.length - descriptor_index {
@@ -587,7 +587,7 @@ public machine validate_unit_exclusivity(
         descriptor_list: @[|af|::FieldAccessDescriptor],
         target_footprint: |af|::ByteFootprint,
         descriptor_index: u64
-    ) -> bool
+    ) -> bool8
         requires descriptor_index <= descriptor_list.length
         reaches none
         terminates by descriptor_list.length - descriptor_index {
@@ -606,7 +606,7 @@ public machine validate_unit_exclusivity(
         region_list: @[|af|::FieldRegion],
         target_footprint: |af|::ByteFootprint,
         region_index: u64
-    ) -> bool
+    ) -> bool8
         requires region_index <= region_list.length
         reaches none
         terminates by region_list.length - region_index {
@@ -628,7 +628,7 @@ public machine validate_unit_exclusivity(
         skip_key: |af|::AccessFieldKey,
         target_footprint: |af|::ByteFootprint,
         region_index: u64
-    ) -> bool
+    ) -> bool8
         requires region_index <= region_list.length
         reaches none
         terminates by region_list.length - region_index {
@@ -673,7 +673,7 @@ public machine validate_unit_exclusivity(
         descriptor_list: @[|af|::FieldAccessDescriptor],
         left_footprint: |af|::ByteFootprint,
         right_index: u64
-    ) -> bool
+    ) -> bool8
         requires right_index <= descriptor_list.length
         reaches none
         terminates by descriptor_list.length - right_index {
@@ -681,7 +681,7 @@ public machine validate_unit_exclusivity(
             false -> false,
             true -> {
                 let right_descriptor: |af|::FieldAccessDescriptor = descriptor_list[right_index];
-                let conflicts: bool = right_descriptor.observation == |af|::OBS_ATOMIC && |af|::footprint_overlaps(
+                let conflicts: bool8 = right_descriptor.observation == |af|::OBS_ATOMIC && |af|::footprint_overlaps(
                     left_footprint,
                     right_descriptor.effect_footprint
                 ) && !|af|::footprint_equals(left_footprint, right_descriptor.effect_footprint);
@@ -709,7 +709,7 @@ public machine validate_unit_exclusivity(
                     false -> check_destructive_regions(descriptor_list, region_list, region_index + 1u64),
                     true -> {
                         let region_footprint: |af|::ByteFootprint = |af|::ByteFootprint { start: region.byte_offset, length_bytes: region.byte_length };
-                        let overlaps: bool = any_desc_overlaps(descriptor_list, region_footprint, 0u64) || any_other_region_overlaps(
+                        let overlaps: bool8 = any_desc_overlaps(descriptor_list, region_footprint, 0u64) || any_other_region_overlaps(
                             region_list,
                             region.key,
                             region_footprint,

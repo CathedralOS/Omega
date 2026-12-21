@@ -40,16 +40,16 @@ public data PropArena [copy] {
 }
 
 public data PropInsertResult [copy] {
-    ok: bool;
+    ok: bool8;
     id: u64;
     len: u64;
 }
 
 public data ClauseSlot [copy] {
     symbol: u64;
-    is_record: bool;
-    is_borrowed: bool;
-    erased: bool;
+    is_record: bool8;
+    is_borrowed: bool8;
+    erased: bool8;
 }
 
 public data PlaceLookupResult [copy] {
@@ -80,7 +80,7 @@ public machine props_equal(
     len: u64,
     a: u64,
     b: u64
-) -> bool
+) -> bool8
     requires len <= nodes.length {
     match a == b {
         true -> true,
@@ -282,7 +282,7 @@ public machine compare_conditions(
 // Mirrors contracts.rs::needs_call_argument_formation.
 public machine needs_call_argument_formation(
     term_kind: u64
-) -> bool {
+) -> bool8 {
     match term_kind {
         0u64 -> false,
         1u64 -> false,
@@ -296,9 +296,9 @@ public machine needs_call_argument_formation(
 public machine require_result_owner(
     scope_owner: u64,
     owner: u64,
-    has_template: bool,
+    has_template: bool8,
     template_owner: u64,
-    scope_owner_valid: bool
+    scope_owner_valid: bool8
 ) -> u64 {
     match owner == scope_owner {
         true -> STATUS_OK,
@@ -316,7 +316,7 @@ public machine require_result_owner(
 
 machine formal_is_place(
     slot: ClauseSlot
-) -> bool {
+) -> bool8 {
     !slot.erased && (slot.is_record || slot.is_borrowed)
 }
 
@@ -375,7 +375,7 @@ public machine formal_place(
 // the next pattern under remaining and the compared value under selected.
 // Failed insertion leaves all rows beyond the original frontier unpublished.
 public data MatchArmPremises [copy] {
-    ok: bool;
+    ok: bool8;
     selected: u64;
     remaining: u64;
     len: u64;

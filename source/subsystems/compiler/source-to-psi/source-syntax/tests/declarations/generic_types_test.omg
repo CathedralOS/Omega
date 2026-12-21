@@ -13,7 +13,7 @@ public trait GenericTypeTests {
 }
 
 machine check(
-    ok: bool
+    ok: bool8
 )
     crashes? Trap {
     match ok {
@@ -194,7 +194,7 @@ public machine test_parenthesized_static_applications_keep_their_display_spellin
         source: @[u8],
         end: u64,
         expected: @[u8],
-        borrowed: bool
+        borrowed: bool8
     )
         crashes? Trap {
         check(|syntax|::parse_text(source, file) in |syntax|::ParseResult::Complete);

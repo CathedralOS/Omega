@@ -6,27 +6,26 @@ public trait SourceImportsTests {
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> ok(),
         _ -> fail()
     }
+
     machine ok() {
     }
+
     machine fail()
-        crashes? Trap
-    {
+        crashes? Trap {
         crash Trap;
     }
 }
 
 public machine test_import_queue_and_generated_collisions()
     satisfies SourceImportsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Pool: "generated.omg"(0..13) + "authored.omg"(13..25)
     let pool: [u8; 25] = "generated.omgauthored.omg";
     let gen_build: |iq|::ScopedPathKey = |iq|::ScopedPathKey { path_start: 0u64, path_len: 13u64, scope: |iq|::SCOPE_BUILD };
@@ -84,8 +83,7 @@ public machine test_import_queue_and_generated_collisions()
 
 public machine test_product_subject_source_filtering()
     satisfies SourceImportsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Pool layout:
     //   0..9   "build.omg"
     //   9..17  "main.omg"
@@ -127,8 +125,7 @@ public machine test_product_subject_source_filtering()
 
 public machine test_registered_build_files_sorted_unique_set()
     satisfies SourceImportsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Pool: "z.omg"(0..5) + "a.omg"(5..10) + "m.omg"(10..15) + "x.omg"(15..20)
     let pool: [u8; 20] = "z.omga.omgm.omgx.omg";
     let pz: |iq|::PathSlice = |iq|::PathSlice { start: 0u64, len: 5u64 };
@@ -159,8 +156,7 @@ public machine test_registered_build_files_sorted_unique_set()
 
 public machine test_provider_source_queue_and_root_exclusion_cache()
     satisfies SourceImportsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Pool: "p2.omg"(0..6) + "p1.omg"(6..12) + "/pkg/b"(12..18) + "/pkg/a"(18..24) + "/pkg/c"(24..30) + "/pkg/m"(30..36)
     let pool: [u8; 36] = "p2.omgp1.omg/pkg/b/pkg/a/pkg/c/pkg/m";
     let p2: |iq|::PathSlice = |iq|::PathSlice { start: 0u64, len: 6u64 };

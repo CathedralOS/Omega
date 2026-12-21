@@ -21,7 +21,7 @@ public data AllocationEntry [copy] {
     address: u64;
     length: u64;
     issuer: u64;
-    retired: bool;
+    retired: bool8;
 }
 
 public data LedgerState [copy] {
@@ -44,7 +44,7 @@ public data WasmGrowResult [copy] {
 }
 
 public data RangeLookupResult [copy] {
-    found: bool;
+    found: bool8;
     index: u64;
 }
 
@@ -101,7 +101,7 @@ public machine host_range_overlaps(
     host_count: u64,
     start: u64,
     end: u64
-) -> bool {
+) -> bool8 {
     match start < end && host_count > 0u64 && host_count <= hosts.length {
         false -> false,
         true -> {
@@ -142,7 +142,7 @@ public machine is_host_address(
     hosts: @[u64],
     host_count: u64,
     address: u64
-) -> bool {
+) -> bool8 {
     transition address == 0u64 {
         true -> true,
         false ->
@@ -264,8 +264,8 @@ machine insert_host_address(
     pos: u64,
     address: u64
 ) -> HostAdmitResult {
-    let in_heap_span: bool = address >= 16u64 && address < state.next_address;
-    let in_wasm_span: bool = state.wasm_next_page > 1u64 && address >= WASM_PAGE_BYTES && (state.wasm_next_page > WASM64_MAX_PAGES || address < state.wasm_next_page * WASM_PAGE_BYTES);
+    let in_heap_span: bool8 = address >= 16u64 && address < state.next_address;
+    let in_wasm_span: bool8 = state.wasm_next_page > 1u64 && address >= WASM_PAGE_BYTES && (state.wasm_next_page > WASM64_MAX_PAGES || address < state.wasm_next_page * WASM_PAGE_BYTES);
     transition in_heap_span || in_wasm_span {
         true -> HostAdmitResult { err: LEDGER_ERR_IN_EMULATED_SPAN, state: state },
         false -> {
@@ -396,7 +396,7 @@ public machine backing_for_range(
                                 false -> miss,
                                 true -> {
                                     let a_end: u64 = a.address + a.length;
-                                    let fits: bool = (a.address == base && length <= a.length) || (base < a_end && end <= a_end);
+                                    let fits: bool8 = (a.address == base && length <= a.length) || (base < a_end && end <= a_end);
                                     match fits {
                                         true -> RangeLookupResult { found: true, index: idx },
                                         false -> miss
@@ -433,12 +433,12 @@ public machine emulated_range_overlaps(
     alloc_count: u64,
     start: u64,
     end: u64
-) -> bool {
+) -> bool8 {
     match start < end && alloc_count > 0u64 && alloc_count <= allocs.length {
         false -> false,
         true -> {
             let insertion_index: u64 = alloc_lower_bound(allocs, alloc_count, start, 0u64, alloc_count);
-            let overlaps_prev: bool = match insertion_index > 0u64 && insertion_index <= alloc_count {
+            let overlaps_prev: bool8 = match insertion_index > 0u64 && insertion_index <= alloc_count {
                 false -> false,
                 true -> {
                     let prev: AllocationEntry = allocs[insertion_index - 1u64];
@@ -549,7 +549,7 @@ public machine wasm_grow_pages(
     allocs: @mutable [AllocationEntry],
     hosts: @[u64],
     delta_pages: u64,
-    is_32bit: bool,
+    is_32bit: bool8,
     issuer: u64
 ) -> WasmGrowResult {
     let old_pages: u64 = match

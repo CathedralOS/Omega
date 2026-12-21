@@ -18,7 +18,7 @@ public machine parameter(
     source: @[u8],
     reference: |syntax|::PageHandle,
     generation: u32,
-    qualified: bool,
+    qualified: bool8,
     tables: @|trees|::SyntaxTreeTables,
     product: @|symbols|::ResolvedSyntaxSideTable,
     typed: @|typing|::TypedSyntaxSideTable,
@@ -65,7 +65,7 @@ machine installed(
     symbol: u32,
     kind: u8,
     arity: u32
-) -> bool {
+) -> bool8 {
     let slot: u64 = (symbol as u64) -| 1;
     transition {
         symbol <= |symbols|::ROOT_SYMBOL || symbol > product.symbol_count || slot >= |symbols|::MAX_SYMBOLS -> false,
@@ -122,10 +122,10 @@ machine checked_subject(
 machine begin_application(
     product: @|symbols|::ResolvedSyntaxSideTable,
     symbol: u32,
-    static_value: bool,
+    static_value: bool8,
     output: @mutable [u8],
     writer: @mutable |encoding|::Writer
-) -> bool {
+) -> bool8 {
     let slot: u64 = (symbol as u64) -| 1;
     transition {
         symbol == 0 || symbol > product.symbol_count || slot >= product.symbol_name.length -> false,
@@ -162,10 +162,10 @@ machine expansion(
     product: @|symbols|::ResolvedSyntaxSideTable,
     proof: |symbols|::ProviderAlias,
     subject: u32,
-    qualified: bool,
+    qualified: bool8,
     output: @mutable [u8],
     writer: @mutable |encoding|::Writer
-) -> bool {
+) -> bool8 {
     let slot: u64 = (subject as u64) -| 1;
     transition {
         subject == 0 || slot >= |symbols|::MAX_SYMBOLS -> false,
@@ -201,7 +201,7 @@ machine simple(
     file: @|custody|::SourceFile,
     reference: |syntax|::PageHandle,
     generation: u32,
-    qualified: bool,
+    qualified: bool8,
     tables: @|trees|::SyntaxTreeTables,
     product: @|symbols|::ResolvedSyntaxSideTable,
     typed: @|typing|::TypedSyntaxSideTable,

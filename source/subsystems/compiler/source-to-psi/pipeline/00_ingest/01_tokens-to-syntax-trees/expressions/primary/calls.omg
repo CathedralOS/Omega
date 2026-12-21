@@ -53,7 +53,7 @@ machine evidence_terms(
                 false -> Lanes::Full,
                 true -> {
                     table.path_members[slot as u64] = member;
-                    let comma: bool = |input|::cursor_code(stream, rest) == |input|::PUNCT_COMMA;
+                    let comma: bool8 = |input|::cursor_code(stream, rest) == |input|::PUNCT_COMMA;
                     let next: |input|::ParserCursor = match comma {
                         true -> |input|::cursor_advance(stream, rest),
                         false -> rest
@@ -80,7 +80,7 @@ machine evidence_terms(
 public machine is_applied_name(
     table: @|values|::ExpressionTable,
     handle: |rel|::PageHandle
-) -> bool {
+) -> bool8 {
     let index: u64 = handle.arena_index as u64;
     transition index > 0 && index <= table.count && index <= table.nodes.length {
         false -> false,
@@ -141,7 +141,7 @@ public machine build_call_expression_handle(
                 ..
             };
             let node: |values|::ExpressionNode = table.nodes[index - 1];
-            let valid: bool = match node {
+            let valid: bool8 = match node {
                 |values|::ExpressionNode::Name { name, members, application } ->
                     !|values|::has_application(application) && static_target(source, table, name, members, @mutable call),
                 |values|::ExpressionNode::Member { value } -> {
@@ -171,7 +171,7 @@ machine static_target(
     name: |ids|::Identifier,
     members: |rel|::PageHandleSpan,
     call: @mutable |values|::TableCallExpression
-) -> bool {
+) -> bool8 {
     let used: u64 = table.path_count as u64;
     transition used <= table.path_members.length {
         false -> false,
@@ -197,7 +197,7 @@ machine member_receiver(
     source: @[u8],
     table: @mutable |values|::ExpressionTable,
     call: @mutable |values|::TableCallExpression
-) -> bool {
+) -> bool8 {
     let index: u64 = call.receiver.arena_index as u64;
     transition {
         index == 0 || index > table.count || index > table.nodes.length || call.receiver.generation != call.callee.generation -> false,
@@ -221,7 +221,7 @@ machine name_receiver(
     name: |ids|::Identifier,
     path: |postfix|::CallPath,
     call: @mutable |values|::TableCallExpression
-) -> bool {
+) -> bool8 {
     let used: u64 = table.path_count as u64;
     let generation: u32 = call.callee.generation;
     transition used <= table.path_members.length {
@@ -253,7 +253,7 @@ machine insert_receiver(
     members: |rel|::PageHandleSpan,
     facet: |ids|::Identifier,
     call: @mutable |values|::TableCallExpression
-) -> bool {
+) -> bool8 {
     let generation: u32 = call.callee.generation;
     transition owner.kind == |ids|::IDENT_KIND_MISSING {
         true -> false,

@@ -49,7 +49,7 @@ public const TARGET_PUBLIC: u64 = 0u64;
 public const TARGET_PREPARE_WORKER: u64 = 1u64;
 
 public data PreparedOwnerPlan [copy] {
-    valid: bool;
+    valid: bool8;
     transfer_kind: u64;
     hidden_path_len: u64;
     access_kind: u64;
@@ -89,7 +89,7 @@ public machine classify_activation_transfer(
 public machine forward_target_for_arg(
     transfer_kind: u64,
     source_position: u64,
-    step_has_rejected: bool
+    step_has_rejected: bool8
 ) -> u64 {
     transition (transfer_kind == XFER_PREPARE) {
         true -> {
@@ -170,8 +170,8 @@ public machine forward_target_for_arg(
 public machine retains_lifetime_debt(
     transfer_kind: u64,
     formal_position: u64
-) -> bool {
-    let consumes_permit: bool = (transfer_kind == XFER_RESUME || transfer_kind == XFER_OPEN_LEASE) && formal_position == 1u64;
+) -> bool8 {
+    let consumes_permit: bool8 = (transfer_kind == XFER_RESUME || transfer_kind == XFER_OPEN_LEASE) && formal_position == 1u64;
     !consumes_permit
 }
 
@@ -200,7 +200,7 @@ machine debt_mask_loop(
 
 machine classify_access(
     transfer_kind: u64,
-    step_has_rejected: bool
+    step_has_rejected: bool8
 ) -> u64 {
     transition (transfer_kind == XFER_PREPARE) {
         true -> ACC_PREPARE_COMPOUND_MUT_LAST,
@@ -224,7 +224,7 @@ machine classify_access(
 }
 
 machine select_u64(
-    cond: bool,
+    cond: bool8,
     a: u64,
     b: u64
 ) -> u64 {
@@ -237,8 +237,8 @@ machine select_u64(
 public machine plan_prepared_owner_invocation(
     op: u64,
     formal_count: u64,
-    step_has_rejected: bool,
-    worker_has_result_inventory: bool
+    step_has_rejected: bool8,
+    worker_has_result_inventory: bool8
 ) -> PreparedOwnerPlan {
     let xfer: u64 = classify_activation_transfer(op);
     transition (xfer == XFER_NONE) {

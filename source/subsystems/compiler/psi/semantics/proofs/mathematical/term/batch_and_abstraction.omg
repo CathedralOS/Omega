@@ -66,12 +66,12 @@ public data RewriteResult [copy] {
 machine term_node_eq(
     a: |tw|::TermNode,
     b: |tw|::TermNode
-) -> bool {
+) -> bool8 {
     a.tag == b.tag && a.payload == b.payload && a.c0 == b.c0 && a.c1 == b.c1 && a.c2 == b.c2 && a.c3 == b.c3
 }
 
 data FindNodeResult [copy] {
-    found: bool;
+    found: bool8;
     handle: u32;
 }
 
@@ -160,7 +160,7 @@ machine zero_u32_len(
 }
 
 machine zero_bool_len(
-    buf: @mutable [bool],
+    buf: @mutable [bool8],
     len: u64,
     slot_index: u64
 )
@@ -176,7 +176,7 @@ machine zero_bool_len(
 }
 
 data PushRevResult [copy] {
-    ok: bool;
+    ok: bool8;
     top: u64;
 }
 
@@ -223,7 +223,7 @@ public machine share_term_in_place_into(
     canonical: @mutable [u32],
     postorder: @mutable [u32],
     stack_h: @mutable [u32],
-    stack_leave: @mutable [bool],
+    stack_leave: @mutable [bool8],
     seen_handles: @mutable [u32],
     max_steps: u64
 ) -> ShareInPlaceResult {
@@ -266,7 +266,7 @@ public machine share_term_in_place_into(
         canonical: @mutable [u32],
         postorder: @mutable [u32],
         stack_h: @mutable [u32],
-        stack_leave: @mutable [bool],
+        stack_leave: @mutable [bool8],
         seen_handles: @mutable [u32],
         top: u64,
         post_len: u64,
@@ -289,7 +289,7 @@ public machine share_term_in_place_into(
                     true -> {
                         let idx: u64 = top - 1u64;
                         let h: u32 = stack_h[idx];
-                        let leaving: bool = stack_leave[idx];
+                        let leaving: bool8 = stack_leave[idx];
                         let slot: u64 = h as u64;
                         match slot >= eff {
                             true -> ShareInPlaceResult {
@@ -411,7 +411,7 @@ public machine share_term_in_place_into(
         node: |tw|::TermNode,
         cc: u64,
         stack_h: @mutable [u32],
-        stack_leave: @mutable [bool],
+        stack_leave: @mutable [bool8],
         top: u64,
         child_index: u64
     ) -> u64
@@ -594,7 +594,7 @@ public machine share_term_in_place(
             mutable canonical: [u32; 128];
             mutable postorder: [u32; 128];
             mutable stack_h: [u32; 128];
-            mutable stack_leave: [bool; 128];
+            mutable stack_leave: [bool8; 128];
             mutable seen_handles: [u32; 128];
             share_term_in_place_into(
                 nodes,
@@ -624,7 +624,7 @@ public machine import_term_into_arena_into(
     visited: @mutable [u8],
     mapped: @mutable [u32],
     stack_h: @mutable [u32],
-    stack_leave: @mutable [bool],
+    stack_leave: @mutable [bool8],
     max_steps: u64
 ) -> BatchImportResult {
     let eff: u64 = match (src_len as u64) <= src.length {
@@ -654,7 +654,7 @@ public machine import_term_into_arena_into(
         node: |tw|::TermNode,
         cc: u64,
         stack_h: @mutable [u32],
-        stack_leave: @mutable [bool],
+        stack_leave: @mutable [bool8],
         top: u64,
         rem: u64
     ) -> u64
@@ -682,7 +682,7 @@ public machine import_term_into_arena_into(
         visited: @mutable [u8],
         mapped: @mutable [u32],
         stack_h: @mutable [u32],
-        stack_leave: @mutable [bool],
+        stack_leave: @mutable [bool8],
         top: u64,
         remaining_steps: u64
     ) -> BatchImportResult
@@ -702,7 +702,7 @@ public machine import_term_into_arena_into(
                     true -> {
                         let idx: u64 = top - 1u64;
                         let h: u32 = stack_h[idx];
-                        let leaving: bool = stack_leave[idx];
+                        let leaving: bool8 = stack_leave[idx];
                         let slot: u64 = h as u64;
                         match slot >= eff {
                             true -> BatchImportResult {
@@ -830,7 +830,7 @@ public machine import_term_into_arena(
             mutable visited: [u8; 128];
             mutable mapped: [u32; 128];
             mutable stack_h: [u32; 128];
-            mutable stack_leave: [bool; 128];
+            mutable stack_leave: [bool8; 128];
             import_term_into_arena_into(
                 src,
                 src_len,
@@ -859,10 +859,10 @@ public machine plan_abstraction_bindings_into(
     out_bindings: @mutable [AbsBinding],
     sel_kind: @mutable [u8],
     sel_ord: @mutable [u32],
-    dep_decls: @mutable [bool],
+    dep_decls: @mutable [bool8],
     term_deps: @mutable [u8],
     stack_h: @mutable [u32],
-    stack_leave: @mutable [bool],
+    stack_leave: @mutable [bool8],
     max_steps: u64
 ) -> BindingPlanResult {
     let eff: u64 = match (node_len as u64) <= nodes.length {
@@ -953,11 +953,11 @@ public machine plan_abstraction_bindings_into(
         nodes: @[|tw|::TermNode],
         eff: u64,
         root: u32,
-        dep_decls: @[bool],
+        dep_decls: @[bool8],
         decl_prefix: u64,
         term_deps: @mutable [u8],
         stack_h: @mutable [u32],
-        stack_leave: @mutable [bool],
+        stack_leave: @mutable [bool8],
         max_steps: u64
     ) -> u8
         requires eff <= nodes.length && eff <= term_deps.length
@@ -976,7 +976,7 @@ public machine plan_abstraction_bindings_into(
             node: |tw|::TermNode,
             cc: u64,
             stack_h: @mutable [u32],
-            stack_leave: @mutable [bool],
+            stack_leave: @mutable [bool8],
             top: u64,
             child_index: u64
         ) -> u64
@@ -999,7 +999,7 @@ public machine plan_abstraction_bindings_into(
             cc: u64,
             term_deps: @[u8],
             child_index: u64
-        ) -> bool
+        ) -> bool8
             requires cc <= 4u64 && child_index <= cc
             terminates by cc - child_index {
             transition child_index < cc {
@@ -1017,11 +1017,11 @@ public machine plan_abstraction_bindings_into(
         machine walk(
             nodes: @[|tw|::TermNode],
             eff: u64,
-            dep_decls: @[bool],
+            dep_decls: @[bool8],
             decl_prefix: u64,
             term_deps: @mutable [u8],
             stack_h: @mutable [u32],
-            stack_leave: @mutable [bool],
+            stack_leave: @mutable [bool8],
             top: u64,
             remaining_steps: u64
         ) -> u8
@@ -1036,7 +1036,7 @@ public machine plan_abstraction_bindings_into(
                         true -> {
                             let idx: u64 = top - 1u64;
                             let h: u32 = stack_h[idx];
-                            let leaving: bool = stack_leave[idx];
+                            let leaving: bool8 = stack_leave[idx];
                             let slot: u64 = h as u64;
                             match slot >= eff {
                                 true -> ABS_ERR_DUMMY_TERM,
@@ -1134,10 +1134,10 @@ public machine plan_abstraction_bindings_into(
         decls: @[|tw|::Declaration],
         sel_kind: @[u8],
         sel_ord: @[u32],
-        dep_decls: @mutable [bool],
+        dep_decls: @mutable [bool8],
         term_deps: @mutable [u8],
         stack_h: @mutable [u32],
-        stack_leave: @mutable [bool],
+        stack_leave: @mutable [bool8],
         max_steps: u64,
         out_bindings: @mutable [AbsBinding],
         decl_index: u64,
@@ -1170,10 +1170,10 @@ public machine plan_abstraction_bindings_into(
                                     global_count: global_count
                                 },
                             _ -> {
-                                let ty_dep: bool = (decl.ty as u64) < term_deps.length && term_deps[decl.ty as u64] == 2u8;
-                                let body_dep: bool = decl.has_body && (decl.body as u64) < term_deps.length && term_deps[decl.body as u64] == 2u8;
-                                let is_bound: bool = sel_kind[decl_index] == BINDING_BOUND;
-                                let depends: bool = is_bound || ty_dep || body_dep;
+                                let ty_dep: bool8 = (decl.ty as u64) < term_deps.length && term_deps[decl.ty as u64] == 2u8;
+                                let body_dep: bool8 = decl.has_body && (decl.body as u64) < term_deps.length && term_deps[decl.body as u64] == 2u8;
+                                let is_bound: bool8 = sel_kind[decl_index] == BINDING_BOUND;
+                                let depends: bool8 = is_bound || ty_dep || body_dep;
                                 dep_decls[decl_index] = depends;
                                 match is_bound {
                                     true -> {
@@ -1305,10 +1305,10 @@ public machine plan_abstraction_bindings(
         _ -> {
             mutable sel_kind: [u8; 64];
             mutable sel_ord: [u32; 64];
-            mutable dep_decls: [bool; 64];
+            mutable dep_decls: [bool8; 64];
             mutable term_deps: [u8; 128];
             mutable stack_h: [u32; 128];
-            mutable stack_leave: [bool; 128];
+            mutable stack_leave: [bool8; 128];
             plan_abstraction_bindings_into(
                 nodes,
                 node_len,

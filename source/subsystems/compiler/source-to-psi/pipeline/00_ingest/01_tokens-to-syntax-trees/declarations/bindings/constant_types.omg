@@ -99,14 +99,14 @@ machine wholly_anonymous(
     tables: @|trees|::SyntaxTreeTables,
     index: u64,
     end: u64
-) -> bool
+) -> bool8
     requires index <= end && end <= tables.expressions.nodes.length
     terminates by end - index {
     transition index == end {
         true -> true,
         false -> {
             let node: |values|::ExpressionNode = tables.expressions.nodes[index];
-            let anonymous: bool = match node {
+            let anonymous: bool8 = match node {
                 |values|::ExpressionNode::Integer { value,.. } -> !value.has_landing,
                 |values|::ExpressionNode::Float { spelling } -> |floats|::landing(@spelling, @tables.text, source) in |floats|::FloatLanding::Anonymous,
                 |values|::ExpressionNode::Unary { .. } -> true,

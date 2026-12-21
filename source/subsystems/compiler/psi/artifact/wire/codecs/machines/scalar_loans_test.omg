@@ -107,7 +107,7 @@ public machine test_projected_loan_checks_the_owner_frame_and_restoration()
         caller: |body|::ScalarBodyResult,
         callee: |body|::ScalarBodyResult,
         ops: @[|body|::ScalarOperation]
-    ) -> bool {
+    ) -> bool8 {
         mutable params: [|body|::ScalarValue; 0];
         mutable args: [u64; 0];
         |body|::call_at(bytes, caller, callee, table, @params[..], ops, @params[..], @args[..], 0, false)

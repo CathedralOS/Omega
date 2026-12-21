@@ -30,7 +30,7 @@ public data ServiceApplicationEntry [copy] {
 }
 
 public data OptU32 [copy] {
-    found: bool;
+    found: bool8;
     value: u32;
 }
 
@@ -82,11 +82,11 @@ public machine pending_field_domain_cmp(
 // An omitted provider row is valid only when it is a generic template with
 // local type parameters and has neither required instances nor candidates.
 public machine may_omit_unreached_generic_method(
-    has_template_marker: bool,
-    has_type_parameters: bool,
-    has_required_instance: bool,
-    has_candidate: bool
-) -> bool {
+    has_template_marker: bool8,
+    has_type_parameters: bool8,
+    has_required_instance: bool8,
+    has_candidate: bool8
+) -> bool8 {
     has_template_marker && has_type_parameters && !has_required_instance && !has_candidate
 }
 
@@ -94,11 +94,10 @@ public machine may_omit_unreached_generic_method(
 // Mirrors `structural_data.rs::FieldDomains::consume_pending` without cloning paths.
 public machine consume_pending_field_domain(
     pending: @[PendingFieldDomain],
-    consumed: @mutable [bool],
+    consumed: @mutable [bool8],
     target: PendingFieldDomain
-) -> bool
-    requires pending.length == consumed.length
-{
+) -> bool8
+    requires pending.length == consumed.length {
     let found: OptU32 = find_pending_range(pending, target, 0u64, pending.length);
     match found.found {
         false -> false,
@@ -127,8 +126,7 @@ machine find_pending_range(
 ) -> OptU32
     requires lo <= pending.length
     requires len <= pending.length - lo
-    terminates by len
-{
+    terminates by len {
     match len > 0u64 {
         false -> OptU32 { found: false, value: 0u32 },
         true -> {
@@ -179,8 +177,7 @@ machine lookup_callback_binder_range(
 ) -> OptU32
     requires lo <= entries.length
     requires len <= entries.length - lo
-    terminates by len
-{
+    terminates by len {
     match len > 0u64 {
         false -> OptU32 { found: false, value: 0u32 },
         true -> {
@@ -248,8 +245,7 @@ machine find_service_span_start(
 ) -> u64
     requires lo <= rows.length
     requires len <= rows.length - lo
-    terminates by len
-{
+    terminates by len {
     match len > 0u64 {
         false -> lo,
         true -> {

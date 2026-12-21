@@ -32,22 +32,22 @@ public data MachineOutcomeSpec [copy] {
     call_end: u32;
     suspends_ceiling: u8;
     blocks_ceiling: u8;
-    must_crash: bool;
+    must_crash: bool8;
     crash_mode: u8;
     authored_crash_mask: u8;
-    relax_trap: bool;
-    relax_abort: bool;
+    relax_trap: bool8;
+    relax_abort: bool8;
     reach_mode: u8;
     entries_mode: u8;
-    is_requirement: bool;
-    is_non_returning_requirement: bool;
-    is_local_body: bool;
-    result_is_empty: bool;
-    ensures_is_false: bool;
-    body_suspends: bool;
-    body_blocks: bool;
+    is_requirement: bool8;
+    is_non_returning_requirement: bool8;
+    is_local_body: bool8;
+    result_is_empty: bool8;
+    ensures_is_false: bool8;
+    body_suspends: bool8;
+    body_blocks: bool8;
     body_causes_mask: u8;
-    body_falls_through: bool;
+    body_falls_through: bool8;
 }
 
 public data CallSiteSpec [copy] {
@@ -55,32 +55,32 @@ public data CallSiteSpec [copy] {
     contract_entries_mask: u64;
     callee_index: u32;
     kind: u8;
-    contract_suspends: bool;
-    contract_blocks: bool;
-    contract_must_crash: bool;
+    contract_suspends: bool8;
+    contract_blocks: bool8;
+    contract_must_crash: bool8;
     contract_crash_mode: u8;
     contract_crash_mask: u8;
     contract_reach_mode: u8;
     contract_entries_mode: u8;
-    contract_completes: bool;
-    is_branch_call: bool;
+    contract_completes: bool8;
+    is_branch_call: bool8;
 }
 
 public data ReachedRow [copy] {
     reach_mask: u64;
     entries_mask: u64;
-    suspends: bool;
-    blocks: bool;
-    completes_normally: bool;
+    suspends: bool8;
+    blocks: bool8;
+    completes_normally: bool8;
     causes_mask: u8;
-    reach_open: bool;
-    entries_open: bool;
+    reach_open: bool8;
+    entries_open: bool8;
 }
 
 public data OutcomeRow [copy] {
-    suspends: bool;
-    blocks: bool;
-    completes_normally: bool;
+    suspends: bool8;
+    blocks: bool8;
+    completes_normally: bool8;
     published_causes_mask: u8;
     published_reach_mask: u64;
     published_entries_mask: u64;
@@ -98,7 +98,7 @@ data CallWalk [copy] {
 }
 
 data VisitResult [copy] {
-    changed: bool;
+    changed: bool8;
     error_code: u8;
 }
 
@@ -124,7 +124,7 @@ machine empty_reached(
 machine reached_equal(
     a: ReachedRow,
     b: ReachedRow
-) -> bool {
+) -> bool8 {
     a.suspends == b.suspends && a.blocks == b.blocks && a.completes_normally == b.completes_normally && a.causes_mask == b.causes_mask && a.reach_mask == b.reach_mask
         && a.reach_open == b.reach_open && a.entries_mask == b.entries_mask && a.entries_open == b.entries_open
 }
@@ -146,8 +146,8 @@ machine published_causes(
 
 machine resolve_operational_flag(
     ceiling: u8,
-    contributes: bool
-) -> bool {
+    contributes: bool8
+) -> bool8 {
     match ceiling {
         1u8 -> false,
         2u8 -> true,
@@ -208,9 +208,9 @@ machine machine_effects(
     spec: MachineOutcomeSpec,
     row: ReachedRow
 ) -> ReachedRow {
-    let routed: bool = site.kind == CALL_ROUTED_MACHINE;
-    let use_reach: bool = routed && site.contract_reach_mode == AXIS_AUTHORED;
-    let use_entries: bool = routed && site.contract_entries_mode == AXIS_AUTHORED;
+    let routed: bool8 = site.kind == CALL_ROUTED_MACHINE;
+    let use_reach: bool8 = routed && site.contract_reach_mode == AXIS_AUTHORED;
+    let use_entries: bool8 = routed && site.contract_entries_mode == AXIS_AUTHORED;
     ReachedRow {
         suspends: match routed {
             true -> site.contract_suspends,
@@ -256,9 +256,9 @@ machine walk_calls(
         false -> {
             let site: CallSiteSpec = calls[index];
             let callee: u64 = site.callee_index as u64;
-            let contract_only: bool = site.kind == CALL_BOUNDARY || site.kind == CALL_SELECTED;
-            let open_contract: bool = site.contract_crash_mode == CRASH_INFERRED || site.contract_reach_mode == AXIS_INFERRED || site.contract_entries_mode == AXIS_INFERRED;
-            let invalid_mode: bool = site.contract_crash_mode > CRASH_AUTHORED || site.contract_reach_mode > AXIS_AUTHORED || site.contract_entries_mode > AXIS_AUTHORED;
+            let contract_only: bool8 = site.kind == CALL_BOUNDARY || site.kind == CALL_SELECTED;
+            let open_contract: bool8 = site.contract_crash_mode == CRASH_INFERRED || site.contract_reach_mode == AXIS_INFERRED || site.contract_entries_mode == AXIS_INFERRED;
+            let invalid_mode: bool8 = site.contract_crash_mode > CRASH_AUTHORED || site.contract_reach_mode > AXIS_AUTHORED || site.contract_entries_mode > AXIS_AUTHORED;
             transition {
                 site.kind > CALL_SELECTED || (site.kind != CALL_DIRECT_MACHINE && invalid_mode) ->
                     CallWalk { effects: effects, error_code: SETTLE_ERR_INCOMPLETE },
@@ -328,7 +328,7 @@ machine visit_machine(
         false -> VisitResult { changed: false, error_code: walked.error_code },
         true -> {
             mutable found: ReachedRow = walked.effects;
-            let completes: bool = match spec.is_requirement {
+            let completes: bool8 = match spec.is_requirement {
                 true -> !spec.is_non_returning_requirement,
                 false -> !spec.is_local_body || (found.completes_normally && spec.body_falls_through)
             };
@@ -494,7 +494,7 @@ machine record_visit(
 machine sweep_members(
     members: @[u32],
     index: u64,
-    cyclic: bool,
+    cyclic: bool8,
     specs: @[MachineOutcomeSpec],
     calls: @[CallSiteSpec],
     component_of: @[u32],
@@ -565,7 +565,7 @@ machine sweep_members(
 machine settle_component(
     budget: u64,
     members: @[u32],
-    cyclic: bool,
+    cyclic: bool8,
     specs: @[MachineOutcomeSpec],
     calls: @[CallSiteSpec],
     component_of: @[u32],
@@ -595,7 +595,7 @@ machine valid_members(
     component_of: @[u32],
     component: u64,
     index: u64
-) -> bool
+) -> bool8
     requires index <= members.length
     terminates by members.length - index {
     transition {

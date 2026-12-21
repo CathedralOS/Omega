@@ -14,7 +14,7 @@ public trait PsiScalarApplicationsTests {
 }
 
 machine require_true(
-    ok: bool
+    ok: bool8
 )
     crashes? Trap {
     transition ok {
@@ -183,8 +183,8 @@ public machine test_native_value_identity_encoding_and_discharge()
 
     // Discharge tracking check.
     let sel: [u64; 2] = [0u64, 2u64];
-    let flags_ok: [bool; 3] = [true, false, true];
-    let flags_bad: [bool; 3] = [true, true, false];
+    let flags_ok: [bool8; 3] = [true, false, true];
+    let flags_bad: [bool8; 3] = [true, true, false];
     require_true(|idb|::all_selected_discharged(@sel[..], @flags_ok[..]));
     require_true(!|idb|::all_selected_discharged(@sel[..], @flags_bad[..]));
 }
@@ -477,9 +477,9 @@ public machine test_observations_recording_layout_and_extension()
     crashes? Trap {
     mutable st: |obs|::ScalarObservations;
     mutable apps: [|sa|::ApplicationObservations; 3];
-    mutable inherited: [bool; 3];
+    mutable inherited: [bool8; 3];
     mutable values: [i64; 3];
-    mutable reexecuted: [bool; 3];
+    mutable reexecuted: [bool8; 3];
     // Target/layout mismatch refused.
     require_true(|obs|::init_observations(
         10u64,
@@ -637,9 +637,9 @@ public machine test_closure_debt_verification_and_restore_scope()
     crashes? Trap {
     mutable st: |obs|::ScalarObservations;
     mutable apps: [|sa|::ApplicationObservations; 2];
-    mutable inherited: [bool; 2];
+    mutable inherited: [bool8; 2];
     mutable values: [i64; 2];
-    mutable reexecuted: [bool; 2];
+    mutable reexecuted: [bool8; 2];
     require_true(|obs|::init_observations(
         10u64,
         20u64,
@@ -680,12 +680,12 @@ public machine test_closure_debt_verification_and_restore_scope()
     let sel0: [u64; 1] = [0u64];
 
     mutable cl: |comp|::ScalarClosure;
-    mutable has_target: [bool; 1];
+    mutable has_target: [bool8; 1];
     mutable targets: [u64; 1];
-    mutable closed: [bool; 1];
-    mutable ranges: [bool; 1];
-    mutable predicates: [bool; 0];
-    mutable completions: [bool; 1];
+    mutable closed: [bool8; 1];
+    mutable ranges: [bool8; 1];
+    mutable predicates: [bool8; 0];
+    mutable completions: [bool8; 1];
     require_true(|comp|::init_closure(
         10u64,
         20u64,
@@ -1058,9 +1058,9 @@ public machine test_empty_catalog_and_unfinished_deployment_scope()
     require_true(!|sa|::find_entry_result(@empty_er[..], 1u64).observed);
     mutable obs_hdr: |obs|::ScalarObservations;
     mutable obs_apps: [|sa|::ApplicationObservations; 2];
-    mutable obs_inh_has: [bool; 2];
+    mutable obs_inh_has: [bool8; 2];
     mutable obs_inh_val: [i64; 2];
-    mutable obs_reexec: [bool; 2];
+    mutable obs_reexec: [bool8; 2];
     require_true(|obs|::init_observations(
         10u64,
         20u64,
@@ -1099,12 +1099,12 @@ public machine test_empty_catalog_and_unfinished_deployment_scope()
     ) == |obs|::OBS_OK);
 
     mutable cl_hdr: |comp|::ScalarClosure;
-    mutable sc_has: [bool; 2];
+    mutable sc_has: [bool8; 2];
     mutable sc_tgt: [u64; 2];
-    mutable sc_done: [bool; 2];
-    mutable rd: [bool; 2];
-    mutable pd: [bool; 2];
-    mutable cd: [bool; 2];
+    mutable sc_done: [bool8; 2];
+    mutable rd: [bool8; 2];
+    mutable pd: [bool8; 2];
+    mutable cd: [bool8; 2];
     require_true(|comp|::init_closure(
         10u64,
         20u64,
@@ -1225,8 +1225,8 @@ machine record_twelve_results(
     header: @|obs|::ScalarObservations,
     apps: @mutable [|sa|::ApplicationObservations],
     entry_results: @mutable [|sa|::EntryResult],
-    inherited_has_value: @[bool],
-    reexecuted: @[bool],
+    inherited_has_value: @[bool8],
+    reexecuted: @[bool8],
     app_idx: u64,
     idx: u64
 ) -> u8
@@ -1309,9 +1309,9 @@ public machine test_large_abi_storage_completed_conditions_and_observations()
     // Observe 24 applications, 20 unique roots and 12 results on the last application.
     mutable obs_hdr: |obs|::ScalarObservations;
     mutable apps24: [|sa|::ApplicationObservations; 24];
-    mutable inh_has24: [bool; 24];
+    mutable inh_has24: [bool8; 24];
     mutable inh_val24: [i64; 24];
-    mutable reexec24: [bool; 24];
+    mutable reexec24: [bool8; 24];
     require_true(|obs|::init_observations(
         10u64,
         20u64,
@@ -1496,12 +1496,12 @@ machine fill_extra_targets11(
 
 machine close_eleven_supplemental_scopes(
     cl_hdr: @mutable |comp|::ScalarClosure,
-    sc_has: @[bool],
+    sc_has: @[bool8],
     sc_tgt: @[u64],
-    sc_done: @mutable [bool],
-    rd: @mutable [bool],
-    pd: @mutable [bool],
-    cd: @mutable [bool],
+    sc_done: @mutable [bool8],
+    rd: @mutable [bool8],
+    pd: @mutable [bool8],
+    cd: @mutable [bool8],
     obs_apps: @[|sa|::ApplicationObservations],
     cat_c: @[|comp|::CatalogConditionRef],
     cat_r: @[|comp|::CatalogConditionRef],
@@ -1698,12 +1698,12 @@ public machine test_large_completion_and_entry_checks()
     crashes? Trap {
     // Close 12 scopes with 40 conditions over 24 applications.
     mutable cl_hdr: |comp|::ScalarClosure;
-    mutable sc_has12: [bool; 12];
+    mutable sc_has12: [bool8; 12];
     mutable sc_tgt12: [u64; 12];
-    mutable sc_done12: [bool; 12];
-    mutable rd40: [bool; 40];
-    mutable pd40: [bool; 40];
-    mutable cd40: [bool; 40];
+    mutable sc_done12: [bool8; 12];
+    mutable rd40: [bool8; 40];
+    mutable pd40: [bool8; 40];
+    mutable cd40: [bool8; 40];
     require_true(|comp|::init_closure(
         10u64,
         20u64,
@@ -1722,7 +1722,7 @@ public machine test_large_completion_and_entry_checks()
         @mutable cd40[..]
     ) == |comp|::COMP_OK);
     // Negative twin: undersized condition done slice fails closed.
-    mutable rd39: [bool; 39];
+    mutable rd39: [bool8; 39];
     require_true(|comp|::init_closure(
         10u64,
         20u64,
@@ -1748,9 +1748,9 @@ public machine test_large_completion_and_entry_checks()
     require_true(cl_hdr.scope_count == 12u64);
     // Negative twin: 11-slot scope slices fail closed on 12 total scopes.
     mutable cl_hdr_small: |comp|::ScalarClosure;
-    mutable sc_has11: [bool; 11];
+    mutable sc_has11: [bool8; 11];
     mutable sc_tgt11: [u64; 11];
-    mutable sc_done11: [bool; 11];
+    mutable sc_done11: [bool8; 11];
     require_true(|comp|::init_closure(
         10u64,
         20u64,
@@ -1777,9 +1777,9 @@ public machine test_large_completion_and_entry_checks()
     fill_sequential_u64(@mutable sel40[..], 0u64, 0u64);
     mutable obs_hdr: |obs|::ScalarObservations;
     mutable obs_apps24: [|sa|::ApplicationObservations; 24];
-    mutable obs_inh_has24: [bool; 24];
+    mutable obs_inh_has24: [bool8; 24];
     mutable obs_inh_val24: [i64; 24];
-    mutable obs_reexec24: [bool; 24];
+    mutable obs_reexec24: [bool8; 24];
     require_true(|obs|::init_observations(
         10u64,
         20u64,

@@ -66,8 +66,8 @@ public data ByteLoanWindowResult [copy] {
 // Only a host-provenance address or null (0) with a valid host-address carrier
 // may return to a native import.
 public machine classify_host_address_argument(
-    carrier_is_host_address: bool,
-    value_is_host_provenance: bool,
+    carrier_is_host_address: bool8,
+    value_is_host_provenance: bool8,
     raw_address: u64
 ) -> HostAddressCheck
     reaches none {
@@ -88,7 +88,7 @@ public machine classify_host_address_argument(
 // Checked multiplication without overflow. Returns `U64_MAX_VALUE` only if exact or
 // uses a separate overflow flag via `CheckedProduct`.
 data CheckedProduct [copy] {
-    overflowed: bool;
+    overflowed: bool8;
     value: u64;
 }
 
@@ -102,7 +102,7 @@ machine checked_multiply_u64_loop(
     match factor_right == 0u64 {
         true -> CheckedProduct { overflowed: false, value: accumulator },
         false -> {
-            let is_odd: bool = (factor_right % 2u64) == 1u64;
+            let is_odd: bool8 = (factor_right % 2u64) == 1u64;
             let remaining_after_acc: u64 = U64_MAX_VALUE - accumulator;
             match is_odd && factor_left > remaining_after_acc {
                 true -> CheckedProduct { overflowed: true, value: 0u64 },
@@ -139,7 +139,7 @@ machine has_duplicate_position_before(
     scan_index: u64,
     limit_index: u64,
     target_position: u64
-) -> bool
+) -> bool8
     requires limit_index <= dimensions.length
     requires scan_index <= limit_index
     reaches none
@@ -185,7 +185,7 @@ machine validate_repetition_dimensions(
                         true -> VALIDATE_DIMS_INVALID,
                         false -> {
                             let template_segment: u64 = template_segments[dimension.path_position];
-                            let duplicate: bool = has_duplicate_position_before(dimensions, 0u64, dimension_index, dimension.path_position);
+                            let duplicate: bool8 = has_duplicate_position_before(dimensions, 0u64, dimension_index, dimension.path_position);
                             match template_segment != 0u64 || duplicate {
                                 true -> VALIDATE_DIMS_INVALID,
                                 false -> {
@@ -251,7 +251,7 @@ machine match_reference_segments(
     terminates by segment_count - segment_index {
     match segment_index == segment_count {
         true -> {
-            let valid_pointer_slot: bool = (region_byte_size == 8u64) && ((current_offset % 8u64) == 0u64) && (current_offset <= allocation_byte_size)
+            let valid_pointer_slot: bool8 = (region_byte_size == 8u64) && ((current_offset % 8u64) == 0u64) && (current_offset <= allocation_byte_size)
                 && (8u64 <= (allocation_byte_size - current_offset));
             match valid_pointer_slot {
                 true -> ReferenceSlotOffsetResult { status: REFERENCE_SLOT_MATCHED, byte_offset: current_offset },
@@ -381,7 +381,7 @@ public machine verify_byte_loan_window(
     byte_offsets: @[u64],
     byte_count: u64,
     captured_offset: u64,
-    is_typed_root: bool,
+    is_typed_root: bool8,
     home_extent: u64
 ) -> ByteLoanWindowResult
     reaches none {
@@ -574,7 +574,7 @@ public machine validate_native_parameter_ordinals(
     scratch_kind_by_formal: @mutable [u64]
 ) -> u8
     reaches none {
-    let lengths_ok: bool = (parameter_count <= native_ordinals.length) && (parameter_count <= formal_ordinals.length) && (parameter_count <= parameter_kinds.length)
+    let lengths_ok: bool8 = (parameter_count <= native_ordinals.length) && (parameter_count <= formal_ordinals.length) && (parameter_count <= parameter_kinds.length)
         && (parameter_count <= formal_by_native_out.length) && (parameter_count <= kind_index_by_native_out.length) && (parameter_count <= scratch_seen_formal.length)
         && (parameter_count <= scratch_kind_by_formal.length);
     match lengths_ok {
@@ -609,16 +609,16 @@ public machine validate_native_parameter_ordinals(
 public machine validate_native_parameter_transport(
     parameter_kind: u8,
     access: u8,
-    is_byte_view: bool,
+    is_byte_view: bool8,
     shape_class: u8,
     shape_byte_size: u64,
     shape_alignment: u64,
-    physical_is_borrowed_class: bool,
+    physical_is_borrowed_class: bool8,
     physical_byte_size: u64,
     physical_alignment: u64,
     expected_byte_size: u64,
     expected_alignment: u64
-) -> bool
+) -> bool8
     reaches none {
     match parameter_kind == PARAMETER_KIND_SCALAR {
         true ->
@@ -655,14 +655,14 @@ public data OriginalHomeEntry [copy] {
 }
 
 public data OriginalHomeLookup [copy] {
-    found: bool;
+    found: bool8;
     home_index: u64;
 }
 
 public data OriginalHomeTable [copy] {
     entries: [OriginalHomeEntry; 64];
     entry_count: u64;
-    use_slots: bool;
+    use_slots: bool8;
     slots: [u16; 128];
 }
 
@@ -831,7 +831,7 @@ public machine original_home_table_insert(
     namespace_id: u64,
     allocation_id: u64,
     home_index: u64
-) -> bool
+) -> bool8
     reaches none {
     let existing_index: u64 = original_home_find_entry(table, namespace_id, allocation_id);
     match existing_index != INDEX_ABSENT && existing_index < ORIGINAL_HOME_MAX_ENTRIES {
@@ -873,7 +873,7 @@ public machine original_home_table_insert(
 
 public data OriginalHomeTableHeader [copy] {
     entry_count: u64;
-    use_slots: bool;
+    use_slots: bool8;
 }
 
 public machine original_home_table_header_empty(
@@ -968,7 +968,7 @@ machine original_home_probe_find_slice(
 
 machine original_home_find_entry_slice(
     entry_count: u64,
-    use_slots: bool,
+    use_slots: bool8,
     entries: @[OriginalHomeEntry],
     slots: @[u32],
     namespace_id: u64,
@@ -1068,7 +1068,7 @@ public machine original_home_table_insert_slice(
     namespace_id: u64,
     allocation_id: u64,
     home_index: u64
-) -> bool
+) -> bool8
     reaches none {
     match hdr.entry_count <= entries.length {
         false -> false,

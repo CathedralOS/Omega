@@ -18,14 +18,14 @@ public data Result [copy] {
 public machine resolve(
     inventory: @|capture|::Inventory,
     path: @[u8],
-    verbose: bool,
+    verbose: bool8,
     storage: @mutable [u8]
 ) -> Result
     reaches |auth|::FilesystemMetadataQuery + |process|::StandardError
     blocks?
     terminates? {
     let host: u8 = |hosted|::HostTarget::profile();
-    let windows: bool = host == |targets|::PROFILE_WINDOWS_X64 || host == |targets|::PROFILE_WINDOWS_ARM64;
+    let windows: bool8 = host == |targets|::PROFILE_WINDOWS_X64 || host == |targets|::PROFILE_WINDOWS_ARM64;
     let prepared: |staged|::Preparation = blocks? |staged|::prepare(|entries|::staged_entry(path, windows), path, windows, storage);
     transition blocks? |catalog|::admit(inventory, prepared, storage, |catalog|::Mode::Build) {
         |catalog|::Admission::Refused -> Result::Refused,

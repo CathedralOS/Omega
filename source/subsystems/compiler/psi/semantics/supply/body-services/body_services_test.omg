@@ -6,7 +6,7 @@ public trait BodyServicesTests {
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition cond {
@@ -55,7 +55,7 @@ machine caller_or_self(
 
 machine check_service_graphs(
     mask: u64
-) -> bool
+) -> bool8
     requires mask <= 512u64
     terminates by 512u64 - mask {
     transition mask < 512u64 {
@@ -447,7 +447,7 @@ machine service_row_from_mask(
 
 machine check_service_unions(
     pair: u64
-) -> bool
+) -> bool8
     requires pair <= 256u64
     terminates by 256u64 - pair {
     transition pair < 256u64 {

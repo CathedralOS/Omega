@@ -3,24 +3,24 @@
 use envelopes.omg as env;
 
 public data KnownAxes [copy] {
-    reach: bool;
-    invokes: bool;
-    suspends: bool;
-    blocks: bool;
+    reach: bool8;
+    invokes: bool8;
+    suspends: bool8;
+    blocks: bool8;
 }
 
 public data PolicyAxes [copy] {
-    has_reach: bool;
-    has_invokes: bool;
-    has_suspends: bool;
-    has_blocks: bool;
+    has_reach: bool8;
+    has_invokes: bool8;
+    has_suspends: bool8;
+    has_blocks: bool8;
 }
 
 public data OperationalCeilingOut [copy] {
-    has_suspension: bool;
-    suspension: bool;
-    has_blocking: bool;
-    blocking: bool;
+    has_suspension: bool8;
+    suspension: bool8;
+    has_blocking: bool8;
+    blocking: bool8;
 }
 
 public machine axes_all(
@@ -65,29 +65,29 @@ public machine axes_with_policy(
 
 public machine axes_is_complete(
     a: KnownAxes
-) -> bool {
+) -> bool8 {
     a.reach && a.invokes && a.suspends && a.blocks
 }
 
 // A declared axis stays fixed unless a used callback can contribute to it.
 public machine callback_operational_ceilings(
-    suspends: bool,
-    blocks: bool,
+    suspends: bool8,
+    blocks: bool8,
     dependencies: |env|::BinderAxisMasks
 ) -> OperationalCeilingOut {
     declared_operational_ceilings(true, suspends, true, blocks, dependencies.suspend_mask != 0u64, dependencies.block_mask != 0u64)
 }
 
 public machine declared_operational_ceilings(
-    has_suspension: bool,
-    suspension: bool,
-    has_blocking: bool,
-    blocking: bool,
-    relax_suspension: bool,
-    relax_blocking: bool
+    has_suspension: bool8,
+    suspension: bool8,
+    has_blocking: bool8,
+    blocking: bool8,
+    relax_suspension: bool8,
+    relax_blocking: bool8
 ) -> OperationalCeilingOut {
-    let fixed_suspension: bool = has_suspension && !(suspension && relax_suspension);
-    let fixed_blocking: bool = has_blocking && !(blocking && relax_blocking);
+    let fixed_suspension: bool8 = has_suspension && !(suspension && relax_suspension);
+    let fixed_blocking: bool8 = has_blocking && !(blocking && relax_blocking);
     OperationalCeilingOut {
         has_suspension: fixed_suspension,
         suspension: fixed_suspension && suspension,
@@ -100,7 +100,7 @@ public machine declared_operational_ceilings(
 // prefix and its length. Unused slots may contain staged candidates.
 public data UnionResult [copy] {
     count: u64;
-    capacity_error: bool;
+    capacity_error: bool8;
 }
 
 machine lower_bound(

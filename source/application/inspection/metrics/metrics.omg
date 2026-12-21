@@ -1,10 +1,10 @@
 public data OptionalU64 [copy] {
-    found: bool;
+    found: bool8;
     value: u64;
 }
 
 public data ProcPageFaults [copy] {
-    found: bool;
+    found: bool8;
     minor_faults: u64;
     major_faults: u64;
 }
@@ -46,7 +46,7 @@ public data CompilerOutcomeKind [copy] {
 
 machine is_ascii_ws(
     byte: u8
-) -> bool {
+) -> bool8 {
     byte == 32u8 || byte == 9u8 || byte == 10u8 || byte == 13u8
 }
 
@@ -158,7 +158,7 @@ machine line_has_vm_hwm_prefix(
     bytes: @[u8],
     start: u64,
     line_end: u64
-) -> bool
+) -> bool8
     requires line_end <= bytes.length
     requires start <= line_end {
     // "VmHWM:" = [86, 109, 72, 87, 77, 58]
@@ -216,7 +216,7 @@ public machine parse_proc_status_vm_hwm_kib(
 machine find_last_rparen_loop(
     bytes: @[u8],
     idx: u64,
-    found: bool,
+    found: bool8,
     last_pos: u64
 ) -> OptionalU64
     requires idx <= bytes.length
@@ -237,7 +237,7 @@ machine parse_stat_fields_loop(
     bytes: @[u8],
     idx: u64,
     field_index: u64,
-    has_min: bool,
+    has_min: bool8,
     min_val: u64
 ) -> ProcPageFaults
     requires idx <= bytes.length
@@ -316,8 +316,8 @@ public machine classify_rate_tier(
 }
 
 public machine classify_boundary_flow(
-    has_input: bool,
-    has_output: bool
+    has_input: bool8,
+    has_output: bool8
 ) -> BoundaryFlowKind {
     match has_input {
         true ->
@@ -334,16 +334,16 @@ public machine classify_boundary_flow(
 }
 
 public machine should_emit_boundary_rate(
-    has_input: bool,
+    has_input: bool8,
     input_units: u64,
     microseconds: u64
-) -> bool {
+) -> bool8 {
     has_input && input_units > 0u64 && microseconds > 0u64
 }
 
 public machine writes_output_flag_in_summary(
     kind: CommittedProductKind
-) -> bool {
+) -> bool8 {
     match kind {
         CommittedProductKind::Psi -> false,
         _ -> true
@@ -362,16 +362,16 @@ public machine saved_program_error_outcome(
 
 public machine should_split_target_subdirectories(
     profile_count: u64
-) -> bool {
+) -> bool8 {
     profile_count > 1u64
 }
 
 public machine artifact_bytes_within_limit(
     metadata_len: u64,
     read_len: u64,
-    has_limit: bool,
+    has_limit: bool8,
     limit: u64
-) -> bool {
+) -> bool8 {
     match has_limit {
         false -> true,
         true -> metadata_len <= limit && read_len <= limit

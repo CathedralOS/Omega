@@ -13,7 +13,7 @@ public machine cb_default_callback_requirement(
 
 public machine cb_callback_requirement_is_complete(
     req: |cd|::CallbackRequirementDeclaration
-) -> bool {
+) -> bool8 {
     |cd|::callback_requirement_is_complete(req)
 }
 

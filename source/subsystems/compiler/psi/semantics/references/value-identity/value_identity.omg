@@ -37,9 +37,9 @@ public const ID_NOT_UNCHANGED: u8 = 7u8;
 
 public data PositionStep [copy] {
     op_kind: u8;
-    unresolved_write: bool;
+    unresolved_write: bool8;
     def_mask: u64;
-    has_derivation: bool;
+    has_derivation: bool8;
     deriv_src_loc: u64;
     deriv_dst_loc: u64;
 }
@@ -47,7 +47,7 @@ public data PositionStep [copy] {
 public data CutEdge [copy] {
     src: u64;
     dst: u64;
-    has_binding: bool;
+    has_binding: bool8;
     bind_src_loc: u64;
     bind_dst_loc: u64;
 }
@@ -64,7 +64,7 @@ public machine bit_u64(
 /// 1:1 port of `flow::identity_operation`.
 public machine is_identity_operation(
     op_kind: u8
-) -> bool {
+) -> bool8 {
     op_kind == OP_MOVE_STRUCTURAL_VALUE || op_kind == OP_MOVE_STRUCTURAL_FIELD || op_kind == OP_STRUCTURAL_LEAF_COPY || op_kind == OP_STRUCTURAL_CASE_LEAF_COPY
         || op_kind == OP_STORE_STRUCTURAL_FIELD
 }
@@ -75,9 +75,9 @@ public machine is_identity_operation(
 public machine require_acyclic_relevant_into(
     node_count: u64,
     entry: u64,
-    relevant_nodes: @[bool],
+    relevant_nodes: @[bool8],
     edges: @[CutEdge],
-    relevant_edges: @[bool],
+    relevant_edges: @[bool8],
     indegree: @mutable [u64],
     worklist: @mutable [u64]
 ) -> u8 {
@@ -88,7 +88,7 @@ public machine require_acyclic_relevant_into(
                 true -> ACYCLIC_ENTRY_CYCLIC_OR_ABSENT,
                 _ -> {
                     zero_u64(indegree, node_count, 0u64);
-                    let target_ok: bool = count_indegrees(node_count, relevant_nodes, edges, relevant_edges, indegree, 0u64);
+                    let target_ok: bool8 = count_indegrees(node_count, relevant_nodes, edges, relevant_edges, indegree, 0u64);
                     match !target_ok {
                         true -> ACYCLIC_EDGE_NO_TARGET,
                         _ ->
@@ -127,7 +127,7 @@ public machine require_acyclic_relevant_into(
 
     machine count_relevant(
         node_count: u64,
-        relevant_nodes: @[bool],
+        relevant_nodes: @[bool8],
         idx: u64,
         acc: u64
     ) -> u64
@@ -149,12 +149,12 @@ public machine require_acyclic_relevant_into(
 
     machine count_indegrees(
         node_count: u64,
-        relevant_nodes: @[bool],
+        relevant_nodes: @[bool8],
         edges: @[CutEdge],
-        relevant_edges: @[bool],
+        relevant_edges: @[bool8],
         indegree: @mutable [u64],
         ei: u64
-    ) -> bool
+    ) -> bool8
         requires node_count <= relevant_nodes.length
         requires node_count <= indegree.length
         requires edges.length <= relevant_edges.length
@@ -193,7 +193,7 @@ public machine require_acyclic_relevant_into(
         node_count: u64,
         pos: u64,
         edges: @[CutEdge],
-        relevant_edges: @[bool],
+        relevant_edges: @[bool8],
         indegree: @mutable [u64],
         worklist: @mutable [u64],
         ei: u64,
@@ -238,7 +238,7 @@ public machine require_acyclic_relevant_into(
     machine kahn_pop(
         node_count: u64,
         edges: @[CutEdge],
-        relevant_edges: @[bool],
+        relevant_edges: @[bool8],
         indegree: @mutable [u64],
         worklist: @mutable [u64],
         head: u64,
@@ -267,7 +267,7 @@ public machine require_acyclic_relevant_into(
 
 machine expand_mask_bits(
     mask: u64,
-    out: @mutable [bool],
+    out: @mutable [bool8],
     len: u64,
     idx: u64
 )
@@ -294,8 +294,8 @@ public machine require_acyclic_relevant(
     match node_count == 0u64 || node_count > MAX_POSITIONS || edges.length > MAX_EDGES {
         true -> ACYCLIC_CROSSES_CYCLE,
         _ -> {
-            mutable rel_nodes: [bool; 16];
-            mutable rel_edges: [bool; 32];
+            mutable rel_nodes: [bool8; 16];
+            mutable rel_edges: [bool8; 32];
             mutable indegree: [u64; 16];
             mutable worklist: [u64; 16];
             expand_mask_bits(relevant_node_mask, @mutable rel_nodes[..], node_count, 0u64);
@@ -326,13 +326,13 @@ public machine check_value_identity_into(
     observed_loc: u64,
     loc_types: @[u32],
     steps: @[PositionStep],
-    relevant_nodes: @[bool],
+    relevant_nodes: @[bool8],
     edges: @[CutEdge],
-    relevant_edges: @[bool],
+    relevant_edges: @[bool8],
     indegree: @mutable [u64],
     worklist: @mutable [u64],
     before_masks: @mutable [u64],
-    initialized: @mutable [bool]
+    initialized: @mutable [bool8]
 ) -> u8 {
     match site_kind == SITE_CLEANUP {
         true -> ID_CLEANUP_UNSERVED,
@@ -394,7 +394,7 @@ public machine check_value_identity_into(
     machine validate_steps(
         steps: @[PositionStep],
         loc_types: @[u32],
-        relevant_nodes: @[bool],
+        relevant_nodes: @[bool8],
         observation: u64,
         idx: u64
     ) -> u8
@@ -428,7 +428,7 @@ public machine check_value_identity_into(
     machine validate_edge_bindings(
         edges: @[CutEdge],
         loc_types: @[u32],
-        relevant_edges: @[bool],
+        relevant_edges: @[bool8],
         ei: u64
     ) -> u8
         requires edges.length <= relevant_edges.length
@@ -483,7 +483,7 @@ public machine check_value_identity_into(
 
     machine init_prop_buffers(
         before_masks: @mutable [u64],
-        initialized: @mutable [bool],
+        initialized: @mutable [bool8],
         len: u64,
         idx: u64
     )
@@ -505,12 +505,12 @@ public machine check_value_identity_into(
         seed_loc: u64,
         steps: @[PositionStep],
         edges: @[CutEdge],
-        relevant_edges: @[bool],
+        relevant_edges: @[bool8],
         before_masks: @mutable [u64],
-        initialized: @mutable [bool],
+        initialized: @mutable [bool8],
         ei: u64,
-        changed: bool
-    ) -> bool
+        changed: bool8
+    ) -> bool8
         requires steps.length <= before_masks.length
         requires steps.length <= initialized.length
         requires edges.length <= relevant_edges.length
@@ -520,7 +520,7 @@ public machine check_value_identity_into(
             false -> changed,
             true -> {
                 let e: CutEdge = edges[ei];
-                let next_changed: bool = match relevant_edges[ei] && e.src < steps.length && e.dst < steps.length && initialized[e.src] {
+                let next_changed: bool8 = match relevant_edges[ei] && e.src < steps.length && e.dst < steps.length && initialized[e.src] {
                     true -> {
                         let after_src_raw: u64 = step_after_locs(steps[e.src], before_masks[e.src]);
                         let after_src: u64 = match seed_kind == SEED_RESULT && e.src == establishment {
@@ -555,9 +555,9 @@ public machine check_value_identity_into(
         seed_loc: u64,
         steps: @[PositionStep],
         edges: @[CutEdge],
-        relevant_edges: @[bool],
+        relevant_edges: @[bool8],
         before_masks: @mutable [u64],
-        initialized: @mutable [bool],
+        initialized: @mutable [bool8],
         remaining: u64
     )
         requires steps.length <= before_masks.length
@@ -567,7 +567,7 @@ public machine check_value_identity_into(
         transition remaining > 0u64 {
             false -> {},
             true -> {
-                let changed: bool = apply_edges_round(seed_kind, establishment, seed_loc, steps, edges, relevant_edges, before_masks, initialized, 0u64, false);
+                let changed: bool8 = apply_edges_round(seed_kind, establishment, seed_loc, steps, edges, relevant_edges, before_masks, initialized, 0u64, false);
                 match changed {
                     true -> relax_rounds(seed_kind, establishment, seed_loc, steps, edges, relevant_edges, before_masks, initialized, remaining - 1u64),
                     _ -> {}
@@ -585,9 +585,9 @@ public machine check_value_identity_into(
         observed_loc: u64,
         steps: @[PositionStep],
         edges: @[CutEdge],
-        relevant_edges: @[bool],
+        relevant_edges: @[bool8],
         before_masks: @mutable [u64],
-        initialized: @mutable [bool]
+        initialized: @mutable [bool8]
     ) -> u8
         requires steps.length <= before_masks.length
         requires steps.length <= initialized.length
@@ -641,12 +641,12 @@ public machine check_value_identity(
                             match steps.length == 0u64 || steps.length > MAX_POSITIONS || edges.length > MAX_EDGES {
                                 true -> ID_SEED_NOT_PRECEDING,
                                 _ -> {
-                                    mutable rel_nodes: [bool; 16];
-                                    mutable rel_edges: [bool; 32];
+                                    mutable rel_nodes: [bool8; 16];
+                                    mutable rel_edges: [bool8; 32];
                                     mutable indegree: [u64; 16];
                                     mutable worklist: [u64; 16];
                                     mutable before_masks: [u64; 16];
-                                    mutable initialized: [bool; 16];
+                                    mutable initialized: [bool8; 16];
                                     expand_mask_bits(relevant_node_mask, @mutable rel_nodes[..], steps.length, 0u64);
                                     expand_mask_bits(relevant_edge_mask, @mutable rel_edges[..], edges.length, 0u64);
                                     check_value_identity_into(

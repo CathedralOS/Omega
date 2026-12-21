@@ -12,7 +12,7 @@ public data MachineSlotEntry [copy] {
 }
 
 public data SlotLookup [copy] {
-    found: bool;
+    found: bool8;
     slot: u64;
 }
 
@@ -33,9 +33,9 @@ machine copy_ids_loop(
     machine_ids: @[u64],
     index: u64,
     entries: @mutable [MachineSlotEntry],
-    sorted_so_far: bool,
+    sorted_so_far: bool8,
     previous_id: u64
-) -> bool
+) -> bool8
     requires index <= machine_ids.length
     requires machine_ids.length <= entries.length
     terminates by machine_ids.length - index {
@@ -43,7 +43,7 @@ machine copy_ids_loop(
         true -> {
             let id: u64 = machine_ids[index];
             entries[index] = MachineSlotEntry { id: id, slot: index };
-            let next_sorted: bool = sorted_so_far && previous_id <= id;
+            let next_sorted: bool8 = sorted_so_far && previous_id <= id;
             copy_ids_loop(machine_ids, index + 1u64, entries, next_sorted, id)
         },
         false -> sorted_so_far
@@ -211,7 +211,7 @@ public machine build_machine_slots(
                 duplicate_id: 0
             },
         _ -> {
-            let sorted: bool = copy_ids_loop(machine_ids, 0, by_id, true, 0);
+            let sorted: bool8 = copy_ids_loop(machine_ids, 0, by_id, true, 0);
             match !sorted && count > 1 {
                 true -> {
                     sort_machine_slots_heapsort(by_id, count);
@@ -291,7 +291,7 @@ machine entries_strictly_sorted_loop(
     by_id: @[MachineSlotEntry],
     count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires count <= by_id.length
     requires idx >= 1u64 && idx <= count
     terminates by count - idx {
@@ -308,7 +308,7 @@ machine entries_strictly_sorted_loop(
 public machine entries_strictly_sorted(
     by_id: @[MachineSlotEntry],
     count: u64
-) -> bool
+) -> bool8
     requires count <= by_id.length {
     match count <= 1u64 {
         true -> true,

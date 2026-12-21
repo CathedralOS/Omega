@@ -10,13 +10,13 @@ public machine lifecycle_cleanup_write_ends(
     watched: |cln|::BackingPlace,
     written: |cln|::BackingPlace,
     segments: @[|cln|::PathSeg]
-) -> bool {
+) -> bool8 {
     |cln|::cleanup_write_ends(asked, watched, written, segments)
 }
 
 public machine lifecycle_classify_operation_touch(
     input: |eff|::OperationTouchInput,
-    op_has_invocation: @[bool]
+    op_has_invocation: @[bool8]
 ) -> |eff|::OperationTouchDecision {
     |eff|::classify_operation_touch(input, op_has_invocation)
 }

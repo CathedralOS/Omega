@@ -34,7 +34,7 @@ public machine with_numerics_bufs<const Test: NumericsTestFn>()
 }
 
 machine require_true(
-    ok: bool
+    ok: bool8
 )
     crashes? Trap {
     transition ok {
@@ -54,7 +54,7 @@ machine require_true(
 machine bytes_eq(
     a: @[u8],
     b: @[u8]
-) -> bool {
+) -> bool8 {
     match a.length == b.length {
         true -> loop_eq(a, b, 0u64),
         _ -> false
@@ -64,7 +64,7 @@ machine bytes_eq(
         a: @[u8],
         b: @[u8],
         byte_index: u64
-    ) -> bool
+    ) -> bool8
         requires byte_index <= a.length && a.length == b.length
         terminates by a.length - byte_index {
         transition byte_index < a.length {
@@ -81,14 +81,14 @@ machine bytes_eq(
 machine digest_eq(
     a: [u8; 32],
     b: [u8; 32]
-) -> bool {
+) -> bool8 {
     loop_eq(a, b, 0u64)
 
     machine loop_eq(
         a: [u8; 32],
         b: [u8; 32],
         byte_index: u64
-    ) -> bool
+    ) -> bool8
         requires byte_index <= 32u64
         terminates by 32u64 - byte_index {
         transition byte_index < 32u64 {
@@ -247,7 +247,7 @@ public machine test_integer_bounds_and_scalar_predicates(
             obs_index: 0u32
         }
     ];
-    let obs_p: [bool; 0] = [];
+    let obs_p: [bool8; 0] = [];
     let obs_v: [i64; 0] = [];
     let r1: |ib|::BoundsEvalResult = |ib|::evaluate_integer_bounds(@steps[..], @obs_p[..], @obs_v[..]);
     require_true(r1.status == |ib|::BOUNDS_OK && r1.low == -10i64 && r1.high == 12i64);
@@ -260,7 +260,7 @@ public machine test_integer_bounds_and_scalar_predicates(
     let r_one: |ib|::BoundsEvalResult = |ib|::evaluate_integer_bounds(@one_bound[..], @obs_p[..], @obs_v[..]);
     require_true(r_one.status == |ib|::BOUNDS_OK && r_one.low == -2i64 && r_one.high == 9i64);
     let one_obs: [|ib|::IntegerBoundStep; 1] = [|ib|::IntegerBoundStep { kind: |ib|::STEP_OBSERVATION, low: 0i64, high: 0i64, obs_index: 0u32 }];
-    let one_obs_p: [bool; 1] = [true];
+    let one_obs_p: [bool8; 1] = [true];
     let one_obs_v: [i64; 1] = [42i64];
     let r_obs: |ib|::BoundsEvalResult = |ib|::evaluate_integer_bounds(@one_obs[..], @one_obs_p[..], @one_obs_v[..]);
     require_true(r_obs.status == |ib|::BOUNDS_OK && r_obs.low == 42i64 && r_obs.high == 42i64);
@@ -316,7 +316,7 @@ public machine test_integer_bounds_and_scalar_predicates(
             right: 1u32
         }
     ];
-    let lp: [bool; 1] = [false];
+    let lp: [bool8; 1] = [false];
     let lv: [|sp|::ScalarValue; 1] = [|sp|::scalar_unknown()];
     let sc: |sp|::EvalScalarResult = |sp|::evaluate_predicate_nodes(2u32, @nodes[..], @lp[..], @lv[..], false);
     require_true(sc.some && sc.value.kind == |sp|::SCALAR_BOOLEAN && !sc.value.bool_val);
@@ -425,12 +425,12 @@ public machine test_intrinsics_and_core_integer_operators(
     require_true(!|intr|::numeric_signature_accepts(conv_sig, @params_ok[..], false, res_ok));
 
     let unknown: |intr|::NumericType = |intr|::NumericType { kind: 255u8, carrier: i257.carrier };
-    let bad_sign: |intr|::NumericType = |intr|::NumericType {
+    let invalid_sign_operand: |intr|::NumericType = |intr|::NumericType {
         kind: |intr|::NUMERIC_TYPE_INTEGER,
         carrier: |ic|::FixedInteger { sign: 255u8, width: 257u64 }
     };
     reject_invalid_operand(unknown);
-    reject_invalid_operand(bad_sign);
+    reject_invalid_operand(invalid_sign_operand);
     let boolean: |intr|::NumericResult = |intr|::NumericResult { kind: |intr|::NUMERIC_RES_BOOLEAN, primitive: i257 };
     let unknown_result: |intr|::NumericResult = |intr|::NumericResult { kind: 255u8, primitive: i257 };
     require_true(|intr|::numeric_result_eq(boolean, boolean));
@@ -675,7 +675,7 @@ public machine test_scalar_predicates_with_scratch_above_64_frames_and_512_steps
     // Needs 176 active entries (> 64), 353 stack frames (> 64), and 527 steps (> 512).
     mutable nodes: [|sp|::PredicateNode; 176];
     fill_175_not_chain(@mutable nodes[..], 0u64);
-    let lp: [bool; 1] = [false];
+    let lp: [bool8; 1] = [false];
     let lv: [|sp|::ScalarValue; 1] = [|sp|::scalar_unknown()];
     mutable st_kind: [u8; 400];
     mutable st_ref: [u32; 400];

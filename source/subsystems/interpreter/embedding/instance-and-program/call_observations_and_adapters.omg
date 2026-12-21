@@ -86,7 +86,7 @@ public machine count_prior_parameters_of_kind(
 machine call_key_less_than(
     left: CallObservationKey,
     right: CallObservationKey
-) -> bool
+) -> bool8
     reaches none {
     match left.caller_machine_id != right.caller_machine_id {
         true -> left.caller_machine_id < right.caller_machine_id,
@@ -107,7 +107,7 @@ machine call_site_less_than(
     caller_machine_id: u32,
     operation_id: u32,
     callee_machine_id: u32
-) -> bool
+) -> bool8
     reaches none {
     match entry.caller_machine_id != caller_machine_id {
         true -> entry.caller_machine_id < caller_machine_id,
@@ -124,14 +124,14 @@ machine call_site_equals(
     caller_machine_id: u32,
     operation_id: u32,
     callee_machine_id: u32
-) -> bool
+) -> bool8
     reaches none {
     entry.caller_machine_id == caller_machine_id && entry.operation_id == operation_id && entry.callee_machine_id == callee_machine_id
 }
 
 // Mirrors `call_observations.rs::select_call_observations` sorted uniqueness check.
 public machine validate_sorted_observation_selectors(
-    already_installed: bool,
+    already_installed: bool8,
     selectors: @[CallObservationKey]
 ) -> u8
     reaches none {
@@ -151,7 +151,7 @@ public machine validate_sorted_observation_selectors(
     machine check_strict_order(
         entries: @[CallObservationKey],
         scan_index: u64
-    ) -> bool
+    ) -> bool8
         requires scan_index >= 1u64 && scan_index <= entries.length
         terminates by entries.length - scan_index {
         transition scan_index < entries.length {
@@ -180,13 +180,13 @@ public machine find_call_observation_range(
         true -> CallObservationRange { start_index: 0u64, match_count: 0u64 },
         false -> {
             let first: CallObservationKey = sorted_selectors[0u64];
-            let first_eq: bool = call_site_equals(first, caller_machine_id, operation_id, callee_machine_id);
-            let before_first: bool = !first_eq && !call_site_less_than(first, caller_machine_id, operation_id, callee_machine_id);
+            let first_eq: bool8 = call_site_equals(first, caller_machine_id, operation_id, callee_machine_id);
+            let before_first: bool8 = !first_eq && !call_site_less_than(first, caller_machine_id, operation_id, callee_machine_id);
             transition before_first {
                 true -> CallObservationRange { start_index: 0u64, match_count: 0u64 },
                 false -> {
                     let last: CallObservationKey = sorted_selectors[sorted_selectors.length - 1u64];
-                    let after_last: bool = call_site_less_than(last, caller_machine_id, operation_id, callee_machine_id);
+                    let after_last: bool8 = call_site_less_than(last, caller_machine_id, operation_id, callee_machine_id);
                     transition after_last {
                         true -> CallObservationRange { start_index: sorted_selectors.length, match_count: 0u64 },
                         false -> {
@@ -326,11 +326,11 @@ public machine compute_observation_storage_charge(
 
 // Mirrors `adapters.rs::TerminalScalarImport::for_import` and `TerminalUnitImport::for_import`.
 public machine admit_plain_import_adapter(
-    is_normal_completion: bool,
+    is_normal_completion: bool8,
     structural_parameter_count: u64,
-    expects_scalar_result: bool,
-    result_is_scalar: bool,
-    result_is_unit: bool
+    expects_scalar_result: bool8,
+    result_is_scalar: bool8,
+    result_is_unit: bool8
 ) -> u8
     reaches none {
     match !is_normal_completion {
@@ -339,7 +339,7 @@ public machine admit_plain_import_adapter(
             match structural_parameter_count != 0u64 {
                 true -> ADAPTER_ERR_STRUCTURAL_PARAMETERS,
                 false -> {
-                    let result_matches: bool = match expects_scalar_result {
+                    let result_matches: bool8 = match expects_scalar_result {
                         true -> result_is_scalar,
                         false -> result_is_unit
                     };
@@ -356,7 +356,7 @@ public machine admit_plain_import_adapter(
 public machine check_adapter_scalar_arguments(
     expected_scalar_types: @[u32],
     actual_scalar_types: @[u32]
-) -> bool
+) -> bool8
     reaches none {
     match expected_scalar_types.length != actual_scalar_types.length {
         true -> false,
@@ -367,7 +367,7 @@ public machine check_adapter_scalar_arguments(
         expected: @[u32],
         actual: @[u32],
         argument_index: u64
-    ) -> bool
+    ) -> bool8
         requires expected.length == actual.length && argument_index <= expected.length
         terminates by expected.length - argument_index {
         transition argument_index < expected.length {

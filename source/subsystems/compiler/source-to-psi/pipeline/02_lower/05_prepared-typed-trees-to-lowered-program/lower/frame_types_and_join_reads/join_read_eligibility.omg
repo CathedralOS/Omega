@@ -9,17 +9,17 @@ public const JOIN_READ_NOT_WRITTEN_IN_ARMS: u32 = 2u32;
 public const JOIN_READ_LIFT_TO_BLOCK_PARAMETER: u32 = 3u32;
 
 public data JoinReadContext [copy] {
-    is_integer_carrier: bool;
-    current_block_matches_join: bool;
+    is_integer_carrier: bool8;
+    current_block_matches_join: bool8;
     root_identifier: u64;
     roots_before_split: u64;
     values_before_split: u64;
-    join_has_structural_parameters: bool;
-    join_has_non_constant_operations: bool;
+    join_has_structural_parameters: bool8;
+    join_has_non_constant_operations: bool8;
 }
 
 public data JoinProjectionStep [copy] {
-    is_runtime_index_step: bool;
+    is_runtime_index_step: bool8;
     selector_value_identifier: u64;
 }
 
@@ -64,9 +64,9 @@ machine classify_join_read_eligibility_impl(
     place_rows: @[PlaceHierarchyRow],
     leaf_place_handle: u32,
     branch_written_places: @[u32],
-    written_places_sorted: bool
+    written_places_sorted: bool8
 ) -> u32 {
-    let basic_match: bool = context.is_integer_carrier && context.current_block_matches_join && context.root_identifier <= context.roots_before_split;
+    let basic_match: bool8 = context.is_integer_carrier && context.current_block_matches_join && context.root_identifier <= context.roots_before_split;
     match basic_match {
         false -> JOIN_READ_INELIGIBLE,
         true ->
@@ -88,7 +88,7 @@ machine classify_join_read_eligibility_impl(
         projection_steps: @[JoinProjectionStep],
         values_before_split: u64,
         step_index: u64
-    ) -> bool
+    ) -> bool8
         requires step_index <= projection_steps.length
         terminates by projection_steps.length - step_index {
         transition step_index >= projection_steps.length {
@@ -107,7 +107,7 @@ machine classify_join_read_eligibility_impl(
         branch_written_places: @[u32],
         target_place: u32,
         write_index: u64
-    ) -> bool
+    ) -> bool8
         requires write_index <= branch_written_places.length
         terminates by branch_written_places.length - write_index {
         transition write_index >= branch_written_places.length {
@@ -125,7 +125,7 @@ machine classify_join_read_eligibility_impl(
         target_place: u32,
         low_index: u64,
         remaining_span: u64
-    ) -> bool
+    ) -> bool8
         requires low_index <= sorted_places.length && remaining_span <= sorted_places.length - low_index
         terminates by remaining_span {
         transition remaining_span == 0u64 {
@@ -155,15 +155,15 @@ machine classify_join_read_eligibility_impl(
         place_rows: @[PlaceHierarchyRow],
         current_place: u32,
         branch_written_places: @[u32],
-        use_bsearch: bool,
+        use_bsearch: bool8,
         remaining_steps: u64
-    ) -> bool
+    ) -> bool8
         terminates by remaining_steps {
         let place_slot: u64 = current_place as u64;
         transition remaining_steps == 0u64 || current_place == PLACE_PARENT_ABSENT || place_slot >= place_rows.length {
             true -> false,
             false -> {
-                let found: bool = match use_bsearch {
+                let found: bool8 = match use_bsearch {
                     true -> slice_contains_place_bsearch(branch_written_places, current_place, 0u64, branch_written_places.length),
                     false -> slice_contains_place_linear(branch_written_places, current_place, 0u64)
                 };

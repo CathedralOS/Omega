@@ -11,7 +11,7 @@ use {system}/console/stderr.omg as err;
 
 machine explicit_profile(
     name: @[u8],
-    verbose: bool
+    verbose: bool8
 ) -> u8
     reaches |process|::StandardError {
     let profile: u8 = |targets|::profile_from_target_name(name);
@@ -30,9 +30,9 @@ machine explicit_profile(
 }
 
 public machine resolve(
-    has_target: bool,
+    has_target: bool8,
     target_arg_index: u64,
-    verbose: bool
+    verbose: bool8
 ) -> u8
     reaches |process|::ProcessArguments + |process|::StandardError {
     transition has_target {

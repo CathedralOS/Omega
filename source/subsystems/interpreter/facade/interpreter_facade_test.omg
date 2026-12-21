@@ -61,7 +61,7 @@ public trait InterpreterFacadeTests {
 }
 
 machine assert_true(
-    condition: bool
+    condition: bool8
 )
     crashes? Trap {
     match condition {
@@ -1354,7 +1354,7 @@ machine populate_chain_components(
             let component_slot: u64 = 6u64 + step_index;
             let component_id: u64 = 106u64 + step_index;
             let child_slot: u64 = 6u64 + step_index;
-            let has_next: bool = step_index + 1u64 < chain_count;
+            let has_next: bool8 = step_index + 1u64 < chain_count;
             let child_count: u64 = match has_next {
                 true -> 1u64,
                 false -> 0u64
@@ -1700,7 +1700,7 @@ public machine test_prepare_component_binding_and_dispatch_indexed()
         a: @[u64],
         b: @[u64],
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires a.length == b.length && idx <= a.length
         terminates by a.length - idx {
         transition idx < a.length {

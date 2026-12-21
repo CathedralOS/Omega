@@ -33,7 +33,7 @@ public machine with_review_candidate_bufs<const Test: ReviewCandidateTestFn>()
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     match cond {
@@ -457,7 +457,7 @@ public machine test_occurrence_handoff_custody_budget_and_service_audit_propagat
         has_component_description: true,
         component_description_package: 42u64
     };
-    let ok_handoff: bool = match |occ|::validate_dependency_build_handoff(42u64, |occ|::OCC_PURPOSE_PRODUCT, 7u64, handoff) {
+    let ok_handoff: bool8 = match |occ|::validate_dependency_build_handoff(42u64, |occ|::OCC_PURPOSE_PRODUCT, 7u64, handoff) {
         |occ|::HandoffCheckVerdict::Ok -> true,
         _ -> false
     };
@@ -465,7 +465,7 @@ public machine test_occurrence_handoff_custody_budget_and_service_audit_propagat
 
     // Unknown required_purpose fails closed even when bundle_purpose matches it.
     handoff.bundle_purpose = 99u8;
-    let bad_purpose_handoff: bool = match |occ|::validate_dependency_build_handoff(42u64, 99u8, 7u64, handoff) {
+    let bad_purpose_handoff: bool8 = match |occ|::validate_dependency_build_handoff(42u64, 99u8, 7u64, handoff) {
         |occ|::HandoffCheckVerdict::BuildHandoffCustodyMismatch -> true,
         _ -> false
     };
@@ -474,7 +474,7 @@ public machine test_occurrence_handoff_custody_budget_and_service_audit_propagat
 
     // Component description identity mismatch on matching Product target refused
     handoff.component_description_package = 99u64;
-    let bad_desc: bool = match |occ|::validate_dependency_build_handoff(42u64, |occ|::OCC_PURPOSE_PRODUCT, 7u64, handoff) {
+    let bad_desc: bool8 = match |occ|::validate_dependency_build_handoff(42u64, |occ|::OCC_PURPOSE_PRODUCT, 7u64, handoff) {
         |occ|::HandoffCheckVerdict::BuildHandoffCustodyMismatch -> true,
         _ -> false
     };
@@ -483,7 +483,7 @@ public machine test_occurrence_handoff_custody_budget_and_service_audit_propagat
 
     // Missing build handoff refused
     handoff.present = false;
-    let missing_handoff: bool = match |occ|::validate_dependency_build_handoff(42u64, |occ|::OCC_PURPOSE_PRODUCT, 7u64, handoff) {
+    let missing_handoff: bool8 = match |occ|::validate_dependency_build_handoff(42u64, |occ|::OCC_PURPOSE_PRODUCT, 7u64, handoff) {
         |occ|::HandoffCheckVerdict::MissingBuildHandoff -> true,
         _ -> false
     };
@@ -514,7 +514,7 @@ public machine test_occurrence_handoff_custody_budget_and_service_audit_propagat
         }
     ];
     let noop_outcome: |occ|::ServiceAuditPropagationOutcome = |occ|::propagate_root_service_audits(@mutable summaries[..], 3u64, 1u32, 450u64);
-    let noop_ok: bool = match noop_outcome.verdict {
+    let noop_ok: bool8 = match noop_outcome.verdict {
         |occ|::ServiceAuditPropagationVerdict::Ok -> true,
         _ -> false
     };
@@ -523,7 +523,7 @@ public machine test_occurrence_handoff_custody_budget_and_service_audit_propagat
     // Divergent dependency audit digest propagates root digest & updates canonical bytes
     summaries[1u64].service_audit_digest = 99u64;
     let updated_outcome: |occ|::ServiceAuditPropagationOutcome = |occ|::propagate_root_service_audits(@mutable summaries[..], 3u64, 1u32, 450u64);
-    let updated_ok: bool = match updated_outcome.verdict {
+    let updated_ok: bool8 = match updated_outcome.verdict {
         |occ|::ServiceAuditPropagationVerdict::Ok -> true,
         _ -> false
     };
@@ -536,7 +536,7 @@ public machine test_occurrence_handoff_custody_budget_and_service_audit_propagat
     summaries[2u64].service_audit_digest = 99u64;
     summaries[2u64].reencoded_policy_bytes = |occ|::MAXIMUM_RETAINED_POLICY_CANONICAL_BYTES;
     let budget_outcome: |occ|::ServiceAuditPropagationOutcome = |occ|::propagate_root_service_audits(@mutable summaries[..], 3u64, 1u32, 450u64);
-    let budget_err: bool = match budget_outcome.verdict {
+    let budget_err: bool8 = match budget_outcome.verdict {
         |occ|::ServiceAuditPropagationVerdict::RetainedPolicyBudgetExceeded -> true,
         _ -> false
     };
@@ -617,7 +617,7 @@ public machine test_bundled_review_store_envelope_matching_and_retained_table(
     assert_true(written == 72u64 + 8u64 + 10u64 + 8u64 + 16u64);
 
     let dec_ok: |occ|::BundledReviewEnvelopeSlices = |occ|::decode_bundled_review_envelope(@key, @digest, @env[0u64..written]);
-    let is_dec_ok: bool = match dec_ok.verdict {
+    let is_dec_ok: bool8 = match dec_ok.verdict {
         |occ|::BundledReviewEnvelopeVerdict::Ok -> true,
         _ -> false
     };
@@ -625,14 +625,14 @@ public machine test_bundled_review_store_envelope_matching_and_retained_table(
 
     // Key mismatch, payload digest mismatch, trailing byte, and corrupted magic all fail closed.
     let dec_key: |occ|::BundledReviewEnvelopeSlices = |occ|::decode_bundled_review_envelope(@other_key, @digest, @env[0u64..written]);
-    let is_key_err: bool = match dec_key.verdict {
+    let is_key_err: bool8 = match dec_key.verdict {
         |occ|::BundledReviewEnvelopeVerdict::KeyMismatch -> true,
         _ -> false
     };
     assert_true(is_key_err);
 
     let dec_dig: |occ|::BundledReviewEnvelopeSlices = |occ|::decode_bundled_review_envelope(@key, @bad_digest, @env[0u64..written]);
-    let is_dig_err: bool = match dec_dig.verdict {
+    let is_dig_err: bool8 = match dec_dig.verdict {
         |occ|::BundledReviewEnvelopeVerdict::PayloadDigestMismatch -> true,
         _ -> false
     };
@@ -641,7 +641,7 @@ public machine test_bundled_review_store_envelope_matching_and_retained_table(
     assert_true(written == 114u64);
     env[114u64] = 1u8;
     let dec_trail: |occ|::BundledReviewEnvelopeSlices = |occ|::decode_bundled_review_envelope(@key, @digest, @env[0u64..115u64]);
-    let is_trail_err: bool = match dec_trail.verdict {
+    let is_trail_err: bool8 = match dec_trail.verdict {
         |occ|::BundledReviewEnvelopeVerdict::PolicyOutOfBoundsOrTrailing -> true,
         _ -> false
     };
@@ -649,7 +649,7 @@ public machine test_bundled_review_store_envelope_matching_and_retained_table(
 
     env[0u64] = 88u8;
     let dec_hdr: |occ|::BundledReviewEnvelopeSlices = |occ|::decode_bundled_review_envelope(@key, @digest, @env[0u64..written]);
-    let is_hdr_err: bool = match dec_hdr.verdict {
+    let is_hdr_err: bool8 = match dec_hdr.verdict {
         |occ|::BundledReviewEnvelopeVerdict::InvalidHeader -> true,
         _ -> false
     };
@@ -705,7 +705,7 @@ machine cand_make_digest32(
 machine cand_digest32_eq(
     a: @[u8; 32],
     b: @[u8; 32]
-) -> bool
+) -> bool8
     reaches none {
     scan(a, b, 0u64)
 
@@ -713,7 +713,7 @@ machine cand_digest32_eq(
         lhs: @[u8; 32],
         rhs: @[u8; 32],
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires idx <= 32u64
         reaches none
         terminates by 32u64 - idx {
@@ -1067,7 +1067,7 @@ machine init_valid_obs(
 
 machine init_test_obs_set(
     obs: @mutable [|cand|::OccurrenceCompileObservation; 4],
-    with_candidate: bool
+    with_candidate: bool8
 ) {
     init_valid_obs(@mutable obs[0u64], 3u32, |rs|::PURPOSE_PRODUCT, 10u32, 20u32, 3001u64, 555u64, 100u64, 120u64, 0x31u8);
     obs[0u64].bundled_eligible = true;
@@ -1554,7 +1554,7 @@ public machine test_candidate_occurrences_entrypoints(
 )
     satisfies ReviewCandidateTests::run
     crashes? Trap {
-    let _ok_buf: bool = bufs.closure.entries.length > 0u64;
+    let _ok_buf: bool8 = bufs.closure.entries.length > 0u64;
     assert_true(_ok_buf);
 
     // Positive & fail-closed retained policy byte reservation.
@@ -1659,7 +1659,7 @@ public machine test_unbounded_candidate_custody_store_and_bindings_slices(
 )
     satisfies ReviewCandidateTests::run
     crashes? Trap {
-    let _ok_buf: bool = bufs.closure.entries.length > 0u64;
+    let _ok_buf: bool8 = bufs.closure.entries.length > 0u64;
     assert_true(_ok_buf);
 
     // 1. 40 packages (> MAX_CUSTODY_ENTRIES = 32, > MAX_REVIEWS = 32, > MAX_CONSUMERS = 32).

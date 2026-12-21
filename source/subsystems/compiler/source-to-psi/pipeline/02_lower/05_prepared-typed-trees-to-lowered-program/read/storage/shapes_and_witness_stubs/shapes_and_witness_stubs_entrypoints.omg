@@ -22,6 +22,6 @@ public machine record_has_borrowed_leaf(
     records: @[|witness_stubs|::RecordShapeRow],
     rec_count: u64,
     rec_id: u64
-) -> bool {
+) -> bool8 {
     |witness_stubs|::record_has_borrowed_leaf(records, rec_count, rec_id)
 }

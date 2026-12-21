@@ -21,8 +21,8 @@ public data InheritedLocals [copy] {
 
 public data ParameterFlow {
     inherited: [InheritedLocals; |scalar|::MAX_BLOCKS];
-    emitted: [bool; |scalar|::MAX_BLOCKS];
-    seen: [bool; |scalar|::MAX_BLOCKS];
+    emitted: [bool8; |scalar|::MAX_BLOCKS];
+    seen: [bool8; |scalar|::MAX_BLOCKS];
     consumed: [u64; |scalar|::MAX_BLOCKS];
 }
 
@@ -32,7 +32,7 @@ public data BlockRoots [copy] {
     first_arg: u64;
     // The last argument belongs to the successor. The join reconciles
     // these transfers across its incoming paths after all arms arrive.
-    structural_jump: bool;
+    structural_jump: bool8;
     consumed: u64;
 }
 
@@ -67,7 +67,7 @@ machine consumed_here(
     input: @|codec|::CanonicalPublishInput,
     roots: BlockRoots,
     slot: u64
-) -> bool {
+) -> bool8 {
     // An owned argument copies an unrestricted parameter. It leaves the
     // same resident available on paths that did and did not make the call.
     transition {
@@ -90,14 +90,14 @@ public machine carry(
     roots: BlockRoots,
     flow: @mutable ParameterFlow,
     target: u64
-) -> bool {
+) -> bool8 {
     intact(input, roots, roots.inherited.count) && carry_edge(input, roots, flow, target, roots.inherited)
 
     machine intact(
         input: @|codec|::CanonicalPublishInput,
         roots: BlockRoots,
         left: u64
-    ) -> bool
+    ) -> bool8
         terminates by left {
         transition {
             left == 0 -> true,
@@ -118,7 +118,7 @@ machine carry_edge(
     flow: @mutable ParameterFlow,
     target: u64,
     pending: InheritedLocals
-) -> bool {
+) -> bool8 {
     let end: u64 = input.structural_param_count;
     transition {
         target == 0 || target > flow.consumed.length || target > flow.seen.length -> false,
@@ -148,7 +148,7 @@ machine carry_edge(
         a: @InheritedLocals,
         b: @InheritedLocals,
         left: u64
-    ) -> bool
+    ) -> bool8
         terminates by left {
         transition {
             left == 0 -> true,
@@ -191,16 +191,16 @@ public machine branch_discards(
     no: u64,
     roots: BlockRoots,
     flow: @mutable ParameterFlow
-) -> bool {
+) -> bool8 {
     let start: u64 = input.cleanup_action_count;
     let end: u64 = input.op_count;
     mutable pending: InheritedLocals;
-    let settle_yes: bool = terminal(program, base, yes);
-    let settle_no: bool = terminal(program, base, no);
+    let settle_yes: bool8 = terminal(program, base, yes);
+    let settle_no: bool8 = terminal(program, base, no);
     transition {
         first > end || end > input.ops.length || !collect(input, first, end, 0) || !settle_inherited(input, roots, 0, 0) -> false,
         _ -> {
-            let live: bool = start != input.cleanup_action_count;
+            let live: bool8 = start != input.cleanup_action_count;
             transition {
                 live && (!settle_yes || !settle_no) && !remember(input, start, @mutable pending, 0) -> false,
                 !inherit(input, roots, program, base, yes, flow, pending, settle_yes) -> false,
@@ -223,8 +223,8 @@ public machine branch_discards(
         target: u64,
         flow: @mutable ParameterFlow,
         pending: InheritedLocals,
-        settle: bool
-    ) -> bool {
+        settle: bool8
+    ) -> bool8 {
         let block: u64 = base +| (target -| 1);
         transition {
             settle || pending.count == 0 -> carry_edge(input, roots, flow, target, InheritedLocals { .. }),
@@ -233,7 +233,7 @@ public machine branch_discards(
                 let arm: |ir|::LoweredBlock = program.blocks[block];
                 // Only a value-producing arm supplies a continuation argument.
                 // A bare jump cannot extend the lifetime of a borrowed resident.
-                let supplies: bool = arm.terminator_kind == |ir|::TERM_JUMP && arm.term_val_a != |ir|::VALUE_NONE;
+                let supplies: bool8 = arm.terminator_kind == |ir|::TERM_JUMP && arm.term_val_a != |ir|::VALUE_NONE;
                 (arm.terminator_kind == |ir|::TERM_RETURN || arm.terminator_kind == |ir|::TERM_BRANCH || supplies) && carry_edge(
                     input,
                     roots,
@@ -250,7 +250,7 @@ public machine branch_discards(
         index: u64,
         pending: @mutable InheritedLocals,
         count: u64
-    ) -> bool
+    ) -> bool8
         requires count <= pending.places.length
         terminates by pending.places.length - count {
         transition {
@@ -277,7 +277,7 @@ machine terminal(
     program: @|ir|::LoweredProgram,
     base: u64,
     target: u64
-) -> bool {
+) -> bool8 {
     transition {
         base >= program.blocks.length || target == 0 || target > program.blocks.length - base -> false,
         _ -> {
@@ -296,8 +296,8 @@ public machine return_discards(
     roots: BlockRoots,
     first: u64,
     block_index: u64,
-    structural_result: bool
-) -> bool {
+    structural_result: bool8
+) -> bool8 {
     let start: u64 = input.cleanup_action_count;
     let end: u64 = input.op_count;
     let param_count: u64 = input.structural_param_count;
@@ -324,7 +324,7 @@ public machine settle_edge(
     retired: @InheritedLocals,
     transferred_place: u64,
     index: u64
-) -> bool {
+) -> bool8 {
     let start: u64 = input.cleanup_action_count;
     let roots: BlockRoots = BlockRoots { inherited: $retired, first_arg: input.struct_arg_count, .. };
     // A jump is settled exactly once, when its destination is known.
@@ -342,7 +342,7 @@ machine attach_discards(
     input: @mutable |codec|::CanonicalPublishInput,
     index: u64,
     start: u64
-) -> bool {
+) -> bool8 {
     let stop: u64 = input.cleanup_action_count;
     transition {
         index >= input.block_ext_count || index >= input.block_exts.length -> false,
@@ -364,7 +364,7 @@ machine settle_inherited(
     roots: BlockRoots,
     returned: u64,
     index: u64
-) -> bool
+) -> bool8
     requires index <= roots.inherited.places.length
     terminates by roots.inherited.places.length - index {
     transition {
@@ -397,10 +397,10 @@ machine write_discards(
     input: @mutable |codec|::CanonicalPublishInput,
     block_index: u64,
     start: u64,
-    structural_result: bool,
-    settle_yes: bool,
-    settle_no: bool
-) -> bool {
+    structural_result: bool8,
+    settle_yes: bool8,
+    settle_no: bool8
+) -> bool8 {
     let slot: u64 = input.block_ext_count;
     transition {
         block_index >= |scalar|::MAX_BLOCKS || start >= |codec|::CANONICAL_MAX_CLEANUP_ACTIONS || input.cleanup_action_count > |codec|::CANONICAL_MAX_CLEANUP_ACTIONS || input.cleanup_action_count < start ->
@@ -447,7 +447,7 @@ machine collect(
     first: u64,
     end: u64,
     returned: u64
-) -> bool
+) -> bool8
     terminates by end {
     transition {
         end <= first -> true,
@@ -466,7 +466,7 @@ machine discard_result(
     input: @mutable |codec|::CanonicalPublishInput,
     index: u64,
     returned: u64
-) -> bool {
+) -> bool8 {
     transition {
         index >= input.struct_op_count || index >= input.struct_ops.length -> false,
         _ -> {
@@ -497,7 +497,7 @@ machine discard_root(
     place: u64,
     id: u64,
     multiplicity: u8
-) -> bool {
+) -> bool8 {
     let at: u64 = input.cleanup_action_count;
     transition {
         multiplicity != |tags|::MULTIPLICITY_AFFINE -> true,
@@ -523,7 +523,7 @@ machine transferred(
     place: u64,
     first: u64,
     count: u64
-) -> bool
+) -> bool8
     terminates by count {
     transition {
         count <= first || count > input.struct_args.length -> false,
@@ -541,15 +541,15 @@ machine parameters(
     roots: BlockRoots,
     limit: u64,
     returned: u64
-) -> bool
+) -> bool8
     terminates by limit {
     transition {
         limit > input.structural_params.length -> false,
         limit <= roots.first_param -> limit == roots.first_param,
         _ -> {
             let param: |codec|::PublishedStructuralParam = input.structural_params[limit - 1];
-            let consumed: bool = consumed_here(input, roots, limit - 1);
-            let retained: bool = param.place_id != returned && !consumed;
+            let consumed: bool8 = consumed_here(input, roots, limit - 1);
+            let retained: bool8 = param.place_id != returned && !consumed;
             transition {
                 consumed && param.place_id == returned -> false,
                 (roots.consumed & bit(limit - 1 -| roots.first_param)) != 0 && transferred(input, param.place_id, roots.first_arg, input.struct_arg_count) ->
@@ -566,8 +566,8 @@ machine settle(
     param: |codec|::PublishedStructuralParam,
     first: u64,
     end: u64,
-    retained: bool
-) -> bool
+    retained: bool8
+) -> bool8
     terminates by end {
     let id: u64 = param.structural_type;
     transition {
@@ -607,7 +607,7 @@ machine complement(
     input: @mutable |codec|::CanonicalPublishInput,
     param: |codec|::PublishedStructuralParam,
     moved: |codec|::PublishedStructArg
-) -> bool {
+) -> bool8 {
     let at: u64 = moved.first_seg as u64;
     let leaf: u64 = at +| ((moved.seg_count as u64) -| 1);
     let id: u64 = param.structural_type;
@@ -655,7 +655,7 @@ machine siblings(
     selected: u64,
     first: u64,
     remaining: u64
-) -> bool
+) -> bool8
     terminates by remaining {
     let at: u64 = (first +| remaining) -| 1;
     transition {
@@ -664,7 +664,7 @@ machine siblings(
         input.structural_fields[at].id == selected -> siblings(input, moved, selected, first, remaining - 1),
         _ -> {
             let field: |codec|::PublishedStructuralField = input.structural_fields[at];
-            let ok: bool = match field.field_type {
+            let ok: bool8 = match field.field_type {
                 |fields|::FieldType::Scalar { .. } -> true,
                 |fields|::FieldType::Structural { type_id } -> |codec|::push_residual(input, moved, field.id, type_id),
                 |fields|::FieldType::ByteSequence { .. } -> |codec|::push_residual(input, moved, field.id, field.inline_carrier),

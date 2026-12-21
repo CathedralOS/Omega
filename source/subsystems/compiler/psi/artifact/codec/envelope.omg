@@ -26,15 +26,15 @@ public data EnvelopeSlices [copy] {
     semantic_len: u64;
     optimization_start: u64;
     optimization_len: u64;
-    has_debug: bool;
+    has_debug: bool8;
     debug_start: u64;
     debug_len: u64;
-    has_publication: bool;
+    has_publication: bool8;
     publication_start: u64;
     publication_len: u64;
     pub_metadata_start: u64;
     pub_metadata_len: u64;
-    has_pub_evidence: bool;
+    has_pub_evidence: bool8;
     pub_evidence_start: u64;
     pub_evidence_len: u64;
 }
@@ -55,7 +55,7 @@ public data EnvelopeEncodeResult [copy] {
 
 public machine envelope_is_resource_refusal(
     status: u8
-) -> bool {
+) -> bool8 {
     status == ENV_INPUT_TOO_LARGE || status == ENV_LOAD_WORK_EXHAUSTED
 }
 
@@ -104,7 +104,7 @@ machine decode_err(
 machine check_artifact_magic(
     bytes: @[u8],
     start: u64
-) -> bool
+) -> bool8
     requires start <= bytes.length && bytes.length - start >= 8u64 {
     let s: @[u8] = @bytes[start..start + 8u64];
     s[0u64] == 80u8 && s[1u64] == 83u8 && s[2u64] == 73u8 && s[3u64] == 65u8 && s[4u64] == 82u8 && s[5u64] == 84u8 && s[6u64] == 0u8 && s[7u64] == 0u8
@@ -113,9 +113,9 @@ machine check_artifact_magic(
 public machine envelope_encoded_len(
     semantic_len: u64,
     optimization_len: u64,
-    has_debug: bool,
+    has_debug: bool8,
     debug_len: u64,
-    has_publication: bool,
+    has_publication: bool8,
     publication_len: u64
 ) -> u64 {
     let debug_header: u64 = match has_debug {
@@ -150,7 +150,7 @@ machine saturating_add_u64(
 
 public machine encode_publication_section(
     metadata_bytes: @[u8],
-    has_evidence: bool,
+    has_evidence: bool8,
     evidence_bytes: @[u8],
     out: @mutable [u8]
 ) -> EnvelopeEncodeResult {
@@ -180,9 +180,9 @@ public machine encode_publication_section(
 public machine envelope_encode(
     semantic_bytes: @[u8],
     optimization_bytes: @[u8],
-    has_debug: bool,
+    has_debug: bool8,
     debug_bytes: @[u8],
-    has_publication: bool,
+    has_publication: bool8,
     publication_bytes: @[u8],
     out: @mutable [u8]
 ) -> EnvelopeEncodeResult {
@@ -224,9 +224,9 @@ public machine envelope_encode(
     machine write_debug_and_pub_headers(
         semantic_bytes: @[u8],
         optimization_bytes: @[u8],
-        has_debug: bool,
+        has_debug: bool8,
         debug_bytes: @[u8],
-        has_publication: bool,
+        has_publication: bool8,
         publication_bytes: @[u8],
         out: @mutable [u8],
         pos: u64
@@ -259,9 +259,9 @@ public machine envelope_encode(
     machine write_payloads(
         semantic_bytes: @[u8],
         optimization_bytes: @[u8],
-        has_debug: bool,
+        has_debug: bool8,
         debug_bytes: @[u8],
-        has_publication: bool,
+        has_publication: bool8,
         publication_bytes: @[u8],
         out: @mutable [u8],
         pos: u64
@@ -402,7 +402,7 @@ public machine envelope_decode_within(
         marker: u16,
         sem_len: u64,
         opt_len: u64,
-        has_debug: bool,
+        has_debug: bool8,
         dbg_len: u64
     ) -> EnvelopeDecodeResult {
         let publication_length: |cur|::ReadU64Result = |cur|::cursor_u64(encoded, cursor);
@@ -420,9 +420,9 @@ public machine envelope_decode_within(
         marker: u16,
         sem_len: u64,
         opt_len: u64,
-        has_debug: bool,
+        has_debug: bool8,
         dbg_len: u64,
-        has_pub: bool,
+        has_pub: bool8,
         pub_len: u64
     ) -> EnvelopeDecodeResult {
         let sem_tk: |cur|::TakeRangeResult = |cur|::cursor_take(encoded, cursor, sem_len);
@@ -481,10 +481,10 @@ public machine envelope_decode_within(
         sem_len: u64,
         opt_start: u64,
         opt_len: u64,
-        has_debug: bool,
+        has_debug: bool8,
         dbg_start: u64,
         dbg_len: u64,
-        has_pub: bool,
+        has_pub: bool8,
         pub_start: u64,
         pub_len: u64
     ) -> EnvelopeDecodeResult {
@@ -540,10 +540,10 @@ public machine envelope_decode_within(
         sem_len: u64,
         opt_start: u64,
         opt_len: u64,
-        has_debug: bool,
+        has_debug: bool8,
         dbg_start: u64,
         dbg_len: u64,
-        has_pub: bool,
+        has_pub: bool8,
         pub_start: u64,
         pub_len: u64
     ) -> EnvelopeDecodeResult {
@@ -590,7 +590,7 @@ public machine envelope_decode_within(
                                         match meta_tk.start <= pub_len && fcur.offset <= pub_len {
                                             true -> {
                                                 let ev_rem: u64 = |cur|::cursor_remaining(pub_slice, @fcur);
-                                                let has_ev: bool = ev_rem > 0u64;
+                                                let has_ev: bool8 = ev_rem > 0u64;
                                                 let ev_start: u64 = match has_ev {
                                                     true -> pub_start + fcur.offset,
                                                     _ -> 0u64

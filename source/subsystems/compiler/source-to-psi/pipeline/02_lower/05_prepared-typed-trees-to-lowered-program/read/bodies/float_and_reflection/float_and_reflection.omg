@@ -65,7 +65,7 @@ public machine verify_wrapper_guarantee(
 
 public machine has_disallowed_reflection_call_feature(
     call: |rf|::ReflectionCallFlags
-) -> bool {
+) -> bool8 {
     |rf|::has_disallowed_reflection_call_feature(call)
 }
 

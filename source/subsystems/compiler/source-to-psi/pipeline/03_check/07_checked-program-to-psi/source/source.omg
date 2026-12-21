@@ -22,7 +22,7 @@ public machine issue_entry_metadata(
     owners_state: u8,
     owner_error: @[u8],
     metadata: @mutable |publication|::PublishedEntryMetadata
-) -> bool {
+) -> bool8 {
     |ent|::issue_entry_metadata(artifact, module_view, owners, owners_state, owner_error, metadata)
 }
 
@@ -32,7 +32,7 @@ public machine custody_matches(
     selections_meta: |sel|::SelectionMetadata,
     artifact_custody_lo: u64,
     artifact_custody_hi: u64
-) -> bool {
+) -> bool8 {
     |sel|::custody_matches(selections_meta, artifact_custody_lo, artifact_custody_hi)
 }
 
@@ -43,7 +43,7 @@ public machine allows_question(
     sorted_consent: @[u64],
     consent_count: u64,
     question: u64
-) -> bool
+) -> bool8
     requires consent_count <= sorted_consent.length {
     |sel|::allows_question(selections_meta, artifact_custody_lo, artifact_custody_hi, sorted_consent, consent_count, question)
 }
@@ -52,7 +52,7 @@ public machine allows_supplied_library(
     selections_meta: |sel|::SelectionMetadata,
     artifact_custody_lo: u64,
     artifact_custody_hi: u64,
-    same_packet: bool,
+    same_packet: bool8,
     sorted_consent: @[u64],
     consent_count: u64,
     questions: @[|sel|::QuestionRow],
@@ -60,7 +60,7 @@ public machine allows_supplied_library(
     declarations: @[|sel|::DeclarationRow],
     declaration_count: u64,
     question: u64
-) -> bool
+) -> bool8
     requires consent_count <= sorted_consent.length
     requires question_count <= questions.length
     requires declaration_count <= declarations.length {
@@ -83,9 +83,9 @@ public machine admit_captured_execution(
     selections_meta: |sel|::SelectionMetadata,
     artifact_custody_lo: u64,
     artifact_custody_hi: u64,
-    has_module_entry: bool,
+    has_module_entry: bool8,
     module_entry: u64,
-    has_requested_entry: bool,
+    has_requested_entry: bool8,
     requested_entry: u64,
     joins: @[|sel|::SelectionJoinRow],
     join_count: u64,

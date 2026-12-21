@@ -50,12 +50,12 @@ public data FilesystemOpenDescriptor [copy] {
 }
 
 public data StagingWriterSlot [copy] {
-    active: bool;
+    active: bool8;
     extent: u64;
 }
 
 public data PreparedTransactionState [copy] {
-    active: bool;
+    active: bool8;
     transaction_id: u64;
     change_kind: u8;
     writer_id: u64;
@@ -79,7 +79,7 @@ public data StagingPrepareResult [copy] {
 
 public data StagingCommitResult [copy] {
     status: u8;
-    has_descriptor: bool;
+    has_descriptor: bool8;
     descriptor: FilesystemOpenDescriptor;
 }
 
@@ -145,8 +145,7 @@ public machine account_init(
         slot_index: u64
     )
         requires slot_index <= slots.length
-        terminates by slots.length - slot_index
-    {
+        terminates by slots.length - slot_index {
         transition slot_index < slots.length {
             true -> {
                 slots[slot_index] = StagingWriterSlot { active: false, extent: 0 };
@@ -201,9 +200,8 @@ public machine admit_growth(
 
 machine check_no_root_escape(
     path: @[u8]
-) -> bool
-    requires path.length >= 1
-{
+) -> bool8
+    requires path.length >= 1 {
     walk_depth(path, 1, 1, 0)
 
     machine step_seg(
@@ -213,8 +211,7 @@ machine check_no_root_escape(
         depth: u64
     ) -> u64
         requires seg_start <= seg_end && seg_end <= src.length && depth <= 1000000000u64
-        ensures result <= 1000000001u64
-    {
+        ensures result <= 1000000001u64 {
         match seg_start >= seg_end {
             true -> depth,
             _ -> {
@@ -244,10 +241,9 @@ machine check_no_root_escape(
         pos: u64,
         seg_start: u64,
         depth: u64
-    ) -> bool
+    ) -> bool8
         requires seg_start <= pos && pos <= src.length && depth <= 1000000000u64
-        terminates by src.length - pos
-    {
+        terminates by src.length - pos {
         match pos >= src.length {
             true -> step_seg(src, seg_start, pos, depth) <= 1000000000u64,
             _ ->
@@ -271,8 +267,7 @@ public machine normalize_absolute_posix(
     path: @[u8],
     out: @mutable [u8]
 ) -> PathNormalizeResult
-    ensures result.len <= out.length
-{
+    ensures result.len <= out.length {
     match path.length == 0 {
         true -> PathNormalizeResult { status: STAGING_PATH_MUST_BE_ABSOLUTE, len: 0 },
         _ ->
@@ -299,8 +294,7 @@ public machine normalize_absolute_posix(
     ) -> u64
         requires cur_len >= 1 && cur_len <= buf.length
         ensures result >= 1 && result <= cur_len
-        terminates by cur_len
-    {
+        terminates by cur_len {
         match cur_len <= 1 {
             true -> 1,
             _ -> {
@@ -322,8 +316,7 @@ public machine normalize_absolute_posix(
     ) -> u64
         requires src_pos <= src_end && src_end <= src.length && dst_pos <= dst.length
         ensures result >= dst_pos && result <= dst.length
-        terminates by src_end - src_pos
-    {
+        terminates by src_end - src_pos {
         match src_pos < src_end && dst_pos < dst.length {
             true -> {
                 dst[dst_pos] = src[src_pos];
@@ -341,8 +334,7 @@ public machine normalize_absolute_posix(
         out_len: u64
     ) -> PathNormalizeResult
         requires seg_start <= seg_end && seg_end <= src.length && out_len >= 1 && out_len <= dst.length
-        ensures result.len <= dst.length
-    {
+        ensures result.len <= dst.length {
         match seg_start >= seg_end {
             true -> PathNormalizeResult { status: STAGING_OK, len: out_len },
             _ -> {
@@ -391,8 +383,7 @@ public machine normalize_absolute_posix(
     ) -> PathNormalizeResult
         requires seg_start <= pos && pos <= src.length && out_len >= 1 && out_len <= dst.length
         ensures result.len <= dst.length
-        terminates by src.length - pos
-    {
+        terminates by src.length - pos {
         match pos >= src.length {
             true -> flush_segment(src, seg_start, pos, dst, out_len),
             _ ->
@@ -412,7 +403,7 @@ public machine normalize_absolute_posix(
 
 machine is_canonical_normalized_posix(
     path: @[u8]
-) -> bool {
+) -> bool8 {
     match path.length == 0 || path[0] != 47u8 {
         true -> false,
         _ ->
@@ -430,9 +421,8 @@ machine is_canonical_normalized_posix(
         src: @[u8],
         seg_start: u64,
         seg_end: u64
-    ) -> bool
-        requires seg_start <= seg_end && seg_end <= src.length
-    {
+    ) -> bool8
+        requires seg_start <= seg_end && seg_end <= src.length {
         match seg_start >= seg_end {
             true -> false,
             _ -> {
@@ -449,10 +439,9 @@ machine is_canonical_normalized_posix(
         src: @[u8],
         pos: u64,
         seg_start: u64
-    ) -> bool
+    ) -> bool8
         requires seg_start <= pos && pos <= src.length
-        terminates by src.length - pos
-    {
+        terminates by src.length - pos {
         match pos >= src.length {
             true -> seg_valid(src, seg_start, pos),
             _ ->
@@ -476,10 +465,9 @@ machine bytes_equal_prefix(
     prefix: @[u8],
     candidate: @[u8],
     idx: u64
-) -> bool
+) -> bool8
     requires prefix.length <= candidate.length && idx <= prefix.length
-    terminates by prefix.length - idx
-{
+    terminates by prefix.length - idx {
     match idx < prefix.length {
         true ->
             match prefix[idx] == candidate[idx] {
@@ -578,9 +566,9 @@ public machine bind_normalized_path(
 // (`staging.rs:owns_private_staging_root`).
 public machine owns_private_staging_root(
     private_root: @[u8],
-    live: bool,
+    live: bool8,
     candidate_normalized: @[u8]
-) -> bool {
+) -> bool8 {
     match live {
         true -> bind_normalized_path(private_root, candidate_normalized).status == STAGING_OK,
         _ -> false
@@ -634,7 +622,7 @@ machine reserve_transaction(
 public machine prepare_create_directory(
     account: @mutable FilesystemAccountRuntime,
     path_account_id: u64,
-    entry_exists: bool
+    entry_exists: bool8
 ) -> StagingPrepareResult {
     let acct_check: u8 = check_account_id(account.id, path_account_id);
     match acct_check != STAGING_OK {
@@ -650,7 +638,7 @@ public machine prepare_create_directory(
 public machine prepare_create_object_open(
     account: @mutable FilesystemAccountRuntime,
     path_account_id: u64,
-    entry_exists: bool,
+    entry_exists: bool8,
     initial_extent: u64,
     writer_capacity: u64
 ) -> StagingPrepareResult {
@@ -910,7 +898,7 @@ public machine commit_written(
 public machine abort_transaction(
     account: @mutable FilesystemAccountRuntime,
     transaction_id: u64
-) -> bool {
+) -> bool8 {
     match account.prepared.active && account.prepared.transaction_id == transaction_id {
         true -> {
             account.prepared = empty_prepared_transaction();

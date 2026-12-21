@@ -44,21 +44,21 @@ public const SYMBOL_KIND_CONFORMANCE: u32 = 7u32;
 public const SYMBOL_KIND_VALUE_OTHER: u32 = 8u32;
 
 public data CallTargetLookupFlags [copy] {
-    target_valid: bool;
-    has_closed_requirement: bool;
-    has_state: bool;
-    has_machine_with_state: bool;
-    has_machine_parameter: bool;
-    has_proof_parameter: bool;
-    has_operator: bool;
-    trait_signature_indexed: bool;
-    trait_signature_unique: bool;
-    has_evidence_requirement: bool;
+    target_valid: bool8;
+    has_closed_requirement: bool8;
+    has_state: bool8;
+    has_machine_with_state: bool8;
+    has_machine_parameter: bool8;
+    has_proof_parameter: bool8;
+    has_operator: bool8;
+    trait_signature_indexed: bool8;
+    trait_signature_unique: bool8;
+    has_evidence_requirement: bool8;
 }
 
 public data ByteLiteralQuery [copy] {
-    element_is_u8: bool;
-    has_closed_width: bool;
+    element_is_u8: bool8;
+    has_closed_width: bool8;
     expected_width: u64;
     byte_count: u64;
 }
@@ -66,17 +66,17 @@ public data ByteLiteralQuery [copy] {
 public data ByteArrayCarrierNode [copy] {
     node_kind: u32;
     inner_type_node: u32;
-    has_closed_width: bool;
+    has_closed_width: bool8;
     closed_width: u64;
 }
 
 public data ScopedNameInput [copy] {
-    is_reserved_result: bool;
-    has_valid_result_type: bool;
-    has_state_scope: bool;
-    is_local_or_parameter: bool;
-    matches_signature_parameter: bool;
-    has_const_declaration: bool;
+    is_reserved_result: bool8;
+    has_valid_result_type: bool8;
+    has_state_scope: bool8;
+    is_local_or_parameter: bool8;
+    matches_signature_parameter: bool8;
+    has_const_declaration: bool8;
 }
 
 // Select the owning parameter source for a call target in exact Stage 03 precedence,
@@ -154,7 +154,7 @@ public machine validate_fixed_byte_literal(
 }
 
 public machine validate_byte_array_literal_landing(
-    expression_is_string: bool,
+    expression_is_string: bool8,
     string_byte_count: u64,
     carriers: @[ByteArrayCarrierNode],
     destination_node: u32
@@ -170,7 +170,7 @@ public machine validate_byte_array_literal_landing(
                 _ -> {
                     let carrier: ByteArrayCarrierNode = carriers[peeled_slot];
                     let element_slot: u64 = carrier.inner_type_node as u64;
-                    let element_is_u8: bool = carrier.inner_type_node != QUERY_ABSENT && element_slot < carriers.length && carriers[element_slot].node_kind == TYPE_CARRIER_PRIMITIVE_U8;
+                    let element_is_u8: bool8 = carrier.inner_type_node != QUERY_ABSENT && element_slot < carriers.length && carriers[element_slot].node_kind == TYPE_CARRIER_PRIMITIVE_U8;
                     validate_fixed_byte_literal(ByteLiteralQuery {
                         element_is_u8: element_is_u8,
                         has_closed_width: carrier.has_closed_width,
@@ -186,7 +186,7 @@ public machine validate_byte_array_literal_landing(
 // Classify whether a resolved symbol kind denotes a static namespace rather than a value.
 public machine is_static_namespace_symbol_kind(
     symbol_kind: u32
-) -> bool {
+) -> bool8 {
     symbol_kind <= SYMBOL_KIND_CONFORMANCE
 }
 
@@ -238,16 +238,16 @@ public const CALL_TARGET_KIND_OTHER: u32 = 3u32;
 // Mirrors `expression_types::DeclaredExpressionTypes::read`: only probe
 // `domain_definition(owner)` when `owner` is a valid Domain symbol.
 public machine should_probe_domain_subject_owner(
-    owner_is_valid: bool,
+    owner_is_valid: bool8,
     owner_symbol_kind: u32
-) -> bool {
+) -> bool8 {
     owner_is_valid && owner_symbol_kind == SYMBOL_KIND_DOMAIN
 }
 
 // Mirrors `unbound_calls::DeclaredCallTargets::declares`: dispatch by SymbolKind
 // before probing machine/operator/trait declaration tables.
 public machine classify_declared_call_target_probe(
-    target_is_valid: bool,
+    target_is_valid: bool8,
     target_kind: u32
 ) -> u32 {
     transition !target_is_valid {

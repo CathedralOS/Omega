@@ -4,10 +4,10 @@
 
 public data ExternalProviderSpec [copy] {
     requirement_id: u64;
-    has_required_row: bool;
-    has_boundary_header: bool;
-    has_checked_declaration: bool;
-    has_provider_owner: bool;
+    has_required_row: bool8;
+    has_boundary_header: bool8;
+    has_checked_declaration: bool8;
+    has_provider_owner: bool8;
     provider_identity: u64;
 }
 
@@ -26,10 +26,10 @@ public data PublishProvidersResult [copy] {
 machine publish_rows_loop(
     rows: @[ExternalProviderSpec],
     row_count: u64,
-    has_typed_source: bool,
-    has_toolchain_sources: bool,
+    has_typed_source: bool8,
+    has_toolchain_sources: bool8,
     idx: u64,
-    toolchain_loaded: @mutable bool,
+    toolchain_loaded: @mutable bool8,
     toolchain_lookups: @mutable u64,
     published: @mutable u64
 ) -> u64
@@ -105,8 +105,8 @@ public machine publish_external_providers(
     existing_external_providers: u64,
     rows: @[ExternalProviderSpec],
     row_count: u64,
-    has_typed_source: bool,
-    has_toolchain_sources: bool
+    has_typed_source: bool8,
+    has_toolchain_sources: bool8
 ) -> PublishProvidersResult {
     match existing_external_providers != 0u64 {
         true -> PublishProvidersResult {
@@ -125,7 +125,7 @@ public machine publish_external_providers(
                         toolchain_source_lookups: 0u64
                     },
                 false -> {
-                    mutable toolchain_loaded: bool = false;
+                    mutable toolchain_loaded: bool8 = false;
                     mutable toolchain_lookups: u64 = 0u64;
                     mutable published: u64 = 0u64;
                     let err: u64 = publish_rows_loop(

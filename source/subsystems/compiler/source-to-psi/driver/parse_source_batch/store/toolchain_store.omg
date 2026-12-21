@@ -205,7 +205,7 @@ public machine parse_key_with_identities(
 // A missing toolchain identity disables both reuse and publication. Keep
 // requests in their original slots. A zero unit is available for parsing.
 public data ParseIdentities [copy] {
-    toolchain_available: bool;
+    toolchain_available: bool8;
     compiler: |files|::ByteSliceRange;
     toolchain: |files|::ByteSliceRange;
 }

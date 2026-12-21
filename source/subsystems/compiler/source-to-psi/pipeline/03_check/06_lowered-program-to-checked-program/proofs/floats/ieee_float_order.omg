@@ -36,19 +36,19 @@ public data FloatFactRow [copy] {
     format: u8;
     left_term: u64;
     right_term: u64;
-    is_axiom: bool;
+    is_axiom: bool8;
 }
 
 public data OrderEdge [copy] {
     from_term: u64;
     to_term: u64;
-    strict: bool;
+    strict: bool8;
     step_kind: u8;
     fact_index: u64;
 }
 
 public data ChainResult [copy] {
-    proved: bool;
+    proved: bool8;
     step_count: u64;
 }
 
@@ -61,8 +61,8 @@ public data RefuteResult [copy] {
 
 public data BfsNode [copy] {
     term: u64;
-    strict: bool;
-    has_prev: bool;
+    strict: bool8;
+    has_prev: bool8;
     prev_slot: u64;
     step_kind: u8;
     fact_index: u64;
@@ -71,14 +71,14 @@ public data BfsNode [copy] {
 // Exact IEEE-754 f64 NaN check: exponent all 1s and fraction nonzero.
 public machine is_f64_nan(
     bits: u64
-) -> bool {
+) -> bool8 {
     (bits & F64_EXP_MASK) == F64_EXP_MASK && (bits & F64_FRAC_MASK) != 0u64
 }
 
 // Exact IEEE-754 f64 zero check (+0.0 or -0.0).
 public machine is_f64_zero(
     bits: u64
-) -> bool {
+) -> bool8 {
     (bits & F64_ABS_MASK) == 0u64
 }
 
@@ -93,8 +93,8 @@ public machine cmp_f64_ieee(
             match is_f64_zero(a) && is_f64_zero(b) {
                 true -> 0i8,
                 false -> {
-                    let a_neg: bool = (a & F64_SIGN_MASK) != 0u64;
-                    let b_neg: bool = (b & F64_SIGN_MASK) != 0u64;
+                    let a_neg: bool8 = (a & F64_SIGN_MASK) != 0u64;
+                    let b_neg: bool8 = (b & F64_SIGN_MASK) != 0u64;
                     match a_neg != b_neg {
                         true ->
                             match a_neg {
@@ -144,7 +144,7 @@ public machine cmp_negated(
 machine push_edge(
     from_t: u64,
     to_t: u64,
-    strict: bool,
+    strict: bool8,
     step_kind: u8,
     fact_index: u64,
     cursor: u64,
@@ -309,7 +309,7 @@ public machine build_order_graph(
 machine clear_seen(
     i: u64,
     count: u64,
-    seen: @mutable [bool]
+    seen: @mutable [bool8]
 )
     requires i <= count
     requires count <= seen.length
@@ -346,7 +346,7 @@ machine count_chain_steps(
 }
 
 data ExpandOrderRes [copy] {
-    found: bool;
+    found: bool8;
     chain_len: u64;
     q_tail: u64;
 }
@@ -356,13 +356,13 @@ machine expand_order_edges(
     edge_count: u64,
     pos: u64,
     cur_term: u64,
-    cur_strict: bool,
+    cur_strict: bool8,
     target_term: u64,
-    want_strict: bool,
+    want_strict: bool8,
     term_count: u64,
     q_tail: u64,
     edges: @[OrderEdge],
-    seen: @mutable [bool],
+    seen: @mutable [bool8],
     reached: @mutable [BfsNode]
 ) -> ExpandOrderRes
     requires e_idx <= edge_count
@@ -377,7 +377,7 @@ machine expand_order_edges(
                 true ->
                     expand_order_edges(e_idx + 1u64, edge_count, pos, cur_term, cur_strict, target_term, want_strict, term_count, q_tail, edges, seen, reached),
                 false -> {
-                    let next_strict: bool = cur_strict || e.strict;
+                    let next_strict: bool8 = cur_strict || e.strict;
                     match e.to_term == target_term && (!want_strict || next_strict) {
                         true -> {
                             let prev_len: u64 = count_chain_steps(pos, 0u64, reached);
@@ -398,7 +398,7 @@ machine expand_order_edges(
                                     ),
                                 false -> seen.length
                             };
-                            let should_push: bool = match seen_slot < seen.length {
+                            let should_push: bool8 = match seen_slot < seen.length {
                                 true -> !seen[seen_slot] && q_tail < reached.length,
                                 false -> false
                             };
@@ -447,11 +447,11 @@ machine bfs_order_loop(
     q_head: u64,
     q_tail: u64,
     target_term: u64,
-    want_strict: bool,
+    want_strict: bool8,
     term_count: u64,
     edge_count: u64,
     edges: @[OrderEdge],
-    seen: @mutable [bool],
+    seen: @mutable [bool8],
     reached: @mutable [BfsNode]
 ) -> ChainResult
     requires q_head <= q_tail
@@ -492,11 +492,11 @@ machine bfs_order_loop(
 public machine prove_order_from_graph(
     left_term: u64,
     right_term: u64,
-    want_strict: bool,
+    want_strict: bool8,
     term_count: u64,
     edge_count: u64,
     edges: @[OrderEdge],
-    seen: @mutable [bool],
+    seen: @mutable [bool8],
     reached: @mutable [BfsNode]
 ) -> ChainResult
     requires edge_count <= edges.length {
@@ -635,7 +635,7 @@ public machine prove_ieee_equality(
     terms: @[FloatTermInfo],
     facts: @[FloatFactRow],
     eq_edges: @mutable [OrderEdge],
-    seen: @mutable [bool],
+    seen: @mutable [bool8],
     reached: @mutable [BfsNode]
 ) -> ChainResult
     requires term_count <= terms.length
@@ -661,7 +661,7 @@ machine scan_refutations(
     facts: @[FloatFactRow],
     order_edges: @[OrderEdge],
     eq_edges: @mutable [OrderEdge],
-    seen: @mutable [bool],
+    seen: @mutable [bool8],
     reached: @mutable [BfsNode]
 ) -> RefuteResult
     requires i <= fact_count
@@ -704,11 +704,11 @@ machine scan_refutations(
                             },
                         false -> {
                             // Check strict self-cycle on a non-NaN literal endpoint of this fact.
-                            let left_is_lit: bool = match f.left_term < term_count {
+                            let left_is_lit: bool8 = match f.left_term < term_count {
                                 true -> terms[f.left_term].kind == TERM_F64_LIT && !is_f64_nan(terms[f.left_term].f64_bits),
                                 false -> false
                             };
-                            let right_is_lit: bool = match f.right_term < term_count {
+                            let right_is_lit: bool8 = match f.right_term < term_count {
                                 true -> terms[f.right_term].kind == TERM_F64_LIT && !is_f64_nan(terms[f.right_term].f64_bits),
                                 false -> false
                             };
@@ -768,7 +768,7 @@ public machine refute_ieee_relations(
     facts: @[FloatFactRow],
     order_edges: @mutable [OrderEdge],
     eq_edges: @mutable [OrderEdge],
-    seen: @mutable [bool],
+    seen: @mutable [bool8],
     reached: @mutable [BfsNode]
 ) -> RefuteResult
     requires term_count <= terms.length
@@ -938,13 +938,13 @@ machine expand_csr_order_edges(
     edge_index: u64,
     edge_end: u64,
     pos: u64,
-    cur_strict: bool,
+    cur_strict: bool8,
     target_term: u64,
-    want_strict: bool,
+    want_strict: bool8,
     term_count: u64,
     q_tail: u64,
     csr_edges: @[OrderEdge],
-    seen: @mutable [bool],
+    seen: @mutable [bool8],
     reached: @mutable [BfsNode]
 ) -> ExpandOrderRes
     requires edge_index <= edge_end
@@ -959,7 +959,7 @@ machine expand_csr_order_edges(
                 true ->
                     expand_csr_order_edges(edge_index + 1u64, edge_end, pos, cur_strict, target_term, want_strict, term_count, q_tail, csr_edges, seen, reached),
                 false -> {
-                    let next_strict: bool = cur_strict || e.strict;
+                    let next_strict: bool8 = cur_strict || e.strict;
                     match e.to_term == target_term && (!want_strict || next_strict) {
                         true -> {
                             let prev_len: u64 = count_chain_steps(pos, 0u64, reached);
@@ -980,7 +980,7 @@ machine expand_csr_order_edges(
                                     ),
                                 false -> seen.length
                             };
-                            let should_push: bool = match seen_slot < seen.length {
+                            let should_push: bool8 = match seen_slot < seen.length {
                                 true -> !seen[seen_slot] && q_tail < reached.length,
                                 false -> false
                             };
@@ -1028,11 +1028,11 @@ machine bfs_order_csr_loop(
     q_head: u64,
     q_tail: u64,
     target_term: u64,
-    want_strict: bool,
+    want_strict: bool8,
     term_count: u64,
     edge_offsets: @[u64],
     csr_edges: @[OrderEdge],
-    seen: @mutable [bool],
+    seen: @mutable [bool8],
     reached: @mutable [BfsNode]
 ) -> ChainResult
     requires q_head <= q_tail
@@ -1084,11 +1084,11 @@ machine bfs_order_csr_loop(
 public machine prove_order_from_csr(
     start_term: u64,
     target_term: u64,
-    want_strict: bool,
+    want_strict: bool8,
     term_count: u64,
     edge_offsets: @[u64],
     csr_edges: @[OrderEdge],
-    seen: @mutable [bool],
+    seen: @mutable [bool8],
     reached: @mutable [BfsNode]
 ) -> ChainResult
     requires term_count < edge_offsets.length {
@@ -1133,21 +1133,21 @@ public data AttemptedCycleKey [copy] {
 }
 
 public data AttemptedCycleSlot [copy] {
-    occupied: bool;
+    occupied: bool8;
     key: AttemptedCycleKey;
 }
 
 public data AttemptedCycleSet [copy] {
     inline_entries: [AttemptedCycleKey; 16];
     inline_count: u64;
-    spilled: bool;
+    spilled: bool8;
     occupied_count: u64;
 }
 
 public machine attempted_cycle_key_equal(
     left: AttemptedCycleKey,
     right: AttemptedCycleKey
-) -> bool {
+) -> bool8 {
     left.format_tag == right.format_tag && left.raw_bits == right.raw_bits
 }
 
@@ -1195,7 +1195,7 @@ machine find_inline_cycle_key_loop(
     count: u64,
     key: AttemptedCycleKey,
     entry_index: u64
-) -> bool
+) -> bool8
     requires count <= entries.length && entry_index <= count
     terminates by count - entry_index {
     match entry_index < count {
@@ -1260,7 +1260,7 @@ machine spill_inline_cycle_keys_loop(
     count: u64,
     slots: @mutable [AttemptedCycleSlot],
     entry_index: u64
-) -> bool
+) -> bool8
     requires slots.length > 0u64 && count <= entries.length && entry_index <= count
     terminates by count - entry_index {
     match entry_index < count {
@@ -1298,7 +1298,7 @@ public machine attempted_cycle_set_insert(
                             CYCLE_SET_ADDED
                         },
                         false -> {
-                            let spilled_ok: bool = spill_inline_cycle_keys_loop(@set.inline_entries[..], current_inline, overflow_slots, 0u64);
+                            let spilled_ok: bool8 = spill_inline_cycle_keys_loop(@set.inline_entries[..], current_inline, overflow_slots, 0u64);
                             match spilled_ok {
                                 false -> CYCLE_SET_FULL,
                                 true -> {
@@ -1350,7 +1350,7 @@ public const FLOAT_FACT_NON_NAN_BIT: u8 = 2u8;
 public machine float_endpoint_has_no_order_edges(
     term_kind: u8,
     float_fact_mask: u8,
-    has_unindexed_fallback: bool
-) -> bool {
+    has_unindexed_fallback: bool8
+) -> bool8 {
     !has_unindexed_fallback && term_kind == TERM_VAR && (float_fact_mask & FLOAT_FACT_NON_NAN_BIT) == 0u8
 }

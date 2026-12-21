@@ -9,8 +9,8 @@ use machine_token_bindings.omg as mtb;
 
 // 1. carrier_binder_domain_heads.omg
 public machine dts_data_needs_carrier_binder_scan(
-    param_is_type: @[bool]
-) -> bool {
+    param_is_type: @[bool8]
+) -> bool8 {
     |cbdh|::data_needs_carrier_binder_scan(param_is_type)
 }
 

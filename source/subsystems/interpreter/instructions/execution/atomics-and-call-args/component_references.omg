@@ -21,7 +21,7 @@ public data CallerBorrowArg [copy] {
     child_identity: u64;
     input_path_len: u64;
     caller_path_len: u64;
-    matches_prefix: bool;
+    matches_prefix: bool8;
 }
 
 public data ComponentRefMatch [copy] {
@@ -36,7 +36,7 @@ public data ComponentRefMatch [copy] {
 public machine access_covers(
     supplied: u64,
     required: u64
-) -> bool {
+) -> bool8 {
     transition (supplied <= ACCESS_WRITE_ONLY && required <= ACCESS_WRITE_ONLY) {
         false -> false,
         true -> {
@@ -57,7 +57,7 @@ public machine access_covers(
 // (zero clones on rejected candidates) and constructs the re-anchored path only
 // for the matching argument.
 public machine resolve_component_reference_origin(
-    has_special_view: bool,
+    has_special_view: bool8,
     actual_identity: u64,
     actual_path_len: u64,
     required_access: u64,
@@ -115,7 +115,7 @@ machine scan_caller_borrows(
             let a: CallerBorrowArg = args[idx];
             let c_len: u64 = a.caller_path_len;
             let in_len: u64 = a.input_path_len;
-            let matched: bool = a.access != ACCESS_OWNED && access_covers(a.access, required_access) && a.child_identity == actual_identity && a.matches_prefix;
+            let matched: bool8 = a.access != ACCESS_OWNED && access_covers(a.access, required_access) && a.child_identity == actual_identity && a.matches_prefix;
             transition (matched) {
                 true -> {
                     transition (in_len <= actual_path_len) {
@@ -174,7 +174,7 @@ machine scan_caller_borrows_slice(
             let candidate: CallerBorrowArg = args[arg_index];
             let caller_len: u64 = candidate.caller_path_len;
             let input_len: u64 = candidate.input_path_len;
-            let matched: bool = candidate.access != ACCESS_OWNED && access_covers(candidate.access, required_access) && candidate.child_identity == actual_identity
+            let matched: bool8 = candidate.access != ACCESS_OWNED && access_covers(candidate.access, required_access) && candidate.child_identity == actual_identity
                 && candidate.matches_prefix;
             transition (!matched || input_len > actual_path_len) {
                 true -> scan_caller_borrows_slice(args, arg_index + 1u64, arg_count, actual_identity, actual_path_len, required_access),
@@ -197,7 +197,7 @@ machine scan_caller_borrows_slice(
 }
 
 public machine resolve_component_reference_origin_slice(
-    has_special_view: bool,
+    has_special_view: bool8,
     actual_identity: u64,
     actual_path_len: u64,
     required_access: u64,

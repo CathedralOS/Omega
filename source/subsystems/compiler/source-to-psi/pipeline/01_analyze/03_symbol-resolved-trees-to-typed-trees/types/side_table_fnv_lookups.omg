@@ -18,13 +18,13 @@ use {symbol_table}/resolved_syntax_side_table.omg as rside;
 public const GLOBAL_SCOPE_ID: u32 = 0u32;
 
 public data SymbolTypeEntry [copy] {
-    found: bool;
+    found: bool8;
     symbol: u32;
     type_id: u32;
 }
 
 public data OptionalU32Lookup [copy] {
-    found: bool;
+    found: bool8;
     value: u32;
 }
 
@@ -113,7 +113,7 @@ public machine index_resolved_data_symbols_by_name(
                         transition scoped_status != |fnv|::FNV_INSERT_OK {
                             true -> scoped_status,
                             false -> {
-                                let has_global: bool = match text_start <= resolved.names.bytes.length && text_len <= resolved.names.bytes.length - text_start {
+                                let has_global: bool8 = match text_start <= resolved.names.bytes.length && text_len <= resolved.names.bytes.length - text_start {
                                     true -> {
                                         let text_end: u64 = text_start + text_len;
                                         match text_start <= text_end && text_end <= resolved.names.bytes.length {

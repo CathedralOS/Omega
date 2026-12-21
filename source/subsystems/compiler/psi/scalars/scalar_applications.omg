@@ -45,7 +45,7 @@ public data InsertAppResult [copy] {
 }
 
 public data LookupAppResult [copy] {
-    found: bool;
+    found: bool8;
     app: ScalarApplication;
 }
 
@@ -63,7 +63,7 @@ public machine missing_application(
 
 public machine array_extent_has_literal(
     ext: ArrayExtent
-) -> bool {
+) -> bool8 {
     ext.kind == EXTENT_LITERAL
 }
 

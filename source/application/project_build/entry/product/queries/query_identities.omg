@@ -24,7 +24,7 @@ public machine authored(
     generation: u32,
     names: @|symbols|::NamePool,
     id: u32
-) -> bool {
+) -> bool8 {
     let span: |syntax|::SyntaxSpan = name.source_span.span;
     name.kind == |ids|::IDENT_KIND_SOURCE_BACKED && name.source_gen == generation && name.source_span.source_id == file.source_id.index && span.start < span.end
         && span.end <= source.length && |symbols|::name_equals(names, id, @source[span.start..span.end])
@@ -42,7 +42,7 @@ machine span(
 public machine builtin_type(
     reference: |syntax|::PageHandle,
     generation: u32,
-    qualified: bool,
+    qualified: bool8,
     tables: @|trees|::SyntaxTreeTables,
     product: @|symbols|::ResolvedSyntaxSideTable,
     typed: @|typing|::TypedSyntaxSideTable,
@@ -62,7 +62,7 @@ machine encode(
     child: @mutable |answers|::Declaration,
     output: @mutable [u8],
     writer: @mutable |encoding|::Writer
-) -> bool {
+) -> bool8 {
     mutable path: [u8; 4096];
     mutable starts: [u64; |custody|::MAX_LOGICAL_PATH_SEGMENTS];
     mutable lengths: [u64; |custody|::MAX_LOGICAL_PATH_SEGMENTS];
@@ -111,7 +111,7 @@ public machine prepare(
     selected: u32,
     rows: @mutable [|answers|::Declaration],
     identities: @mutable [u8]
-) -> bool
+) -> bool8
     requires 2 <= rows.length {
     rows[0] = |answers|::Declaration { .. };
     rows[1] = |answers|::Declaration { .. };
@@ -153,7 +153,7 @@ public machine prepare(
                     mutable writer: |encoding|::Writer = |encoding|::start();
                     mutable parent: |answers|::Declaration = |answers|::Declaration { symbol: owner, name: definition.name.source_span, .. };
                     mutable child: |answers|::Declaration = |answers|::Declaration { symbol: selected, position: at - base, .. };
-                    let valid: bool = match tables.data_members[at] {
+                    let valid: bool8 = match tables.data_members[at] {
                         |decl|::DataMember::Field { value } -> {
                             field(file, source, first.generation, tables, product, typed, value, slot, @mutable child, identities, @mutable writer)
                         },
@@ -194,7 +194,7 @@ machine field(
     child: @mutable |answers|::Declaration,
     identities: @mutable [u8],
     writer: @mutable |encoding|::Writer
-) -> bool {
+) -> bool8 {
     transition {
         slot >= |symbols|::MAX_SYMBOLS || slot >= typed.sym_types.length || product.symbol_kind[slot] != |symbols|::KIND_FIELD -> false,
         !authored(value.name, file, source, generation, @product.names, product.symbol_name[slot]) -> false,
@@ -202,7 +202,7 @@ machine field(
             child.name = value.name.source_span;
             child.has_stable_number = value.identity.some;
             child.stable_number = value.identity.value;
-            child.is_erased = value.is_erased;
+            child.is_erased = value.is_erased == true;
             child.qualified_type = |nominal_type|::parameter(
                 file,
                 value.type_reference,

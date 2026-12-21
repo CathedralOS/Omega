@@ -20,7 +20,7 @@ public const QUOTE_STATUS_OK: u8 = 0u8;
 public const QUOTE_STATUS_BUFFER_TOO_SMALL: u8 = 1u8;
 
 public data InputErrorStatusResult [copy] {
-    is_admitted: bool;
+    is_admitted: bool8;
     status_code: i64;
 }
 
@@ -30,24 +30,24 @@ public data WindowsQuoteResult [copy] {
 }
 
 public data WindowsCopySliceResult [copy] {
-    is_valid: bool;
+    is_valid: bool8;
     source_byte_offset: u64;
     copy_byte_length: u64;
     write_byte_length: u64;
 }
 
 public data ModeledCmdlineSlot [copy] {
-    is_open: bool;
+    is_open: bool8;
     byte_offset: u64;
 }
 
 public data CmdlineOpenResult [copy] {
-    succeeded: bool;
+    succeeded: bool8;
     file_descriptor: i64;
 }
 
 public data CmdlineReadResult [copy] {
-    is_valid: bool;
+    is_valid: bool8;
     start_offset: u64;
     bytes_read: u64;
 }
@@ -55,7 +55,7 @@ public data CmdlineReadResult [copy] {
 public machine validate_descriptor_transfer_count(
     abi: u8,
     byte_count: u64
-) -> bool {
+) -> bool8 {
     match abi == DESCRIPTOR_ABI_LINUX_KERNEL || abi == DESCRIPTOR_ABI_LINUX_LIBC {
         true -> byte_count <= LINUX_VFS_MAX_TRANSFER_BYTES,
         false -> abi == DESCRIPTOR_ABI_WINDOWS_CRT || abi == DESCRIPTOR_ABI_DARWIN_LIBSYSTEM
@@ -64,8 +64,8 @@ public machine validate_descriptor_transfer_count(
 
 public machine resolve_descriptor_input_error_status(
     abi: u8,
-    is_linux_host: bool,
-    has_raw_errno: bool,
+    is_linux_host: bool8,
+    has_raw_errno: bool8,
     raw_errno: i64
 ) -> InputErrorStatusResult {
     match abi == DESCRIPTOR_ABI_WINDOWS_CRT || abi == DESCRIPTOR_ABI_DARWIN_LIBSYSTEM {
@@ -86,7 +86,7 @@ machine argument_needs_windows_quotes_loop(
     argument: @[u8],
     byte_index: u64,
     byte_count: u64
-) -> bool
+) -> bool8
     requires byte_count <= argument.length
     requires byte_index <= byte_count
     terminates by byte_count - byte_index {
@@ -260,7 +260,7 @@ public machine format_windows_argument_quoted(
                 next_output_offset: output_offset
             },
         false -> {
-            let needs_quotes: bool = (argument.length == 0u64) || argument_needs_windows_quotes_loop(argument, 0u64, argument.length);
+            let needs_quotes: bool8 = (argument.length == 0u64) || argument_needs_windows_quotes_loop(argument, 0u64, argument.length);
             match needs_quotes {
                 false -> copy_raw_argument_loop(argument, 0u64, argument.length, output, output_offset),
                 true ->
@@ -286,7 +286,7 @@ public machine compute_windows_copy_slice(
     line_byte_length: u64,
     max_units: i64
 ) -> WindowsCopySliceResult {
-    let valid_unit: bool = (unit_bytes == 1u64) || (unit_bytes == 2u64);
+    let valid_unit: bool8 = (unit_bytes == 1u64) || (unit_bytes == 2u64);
     match !valid_unit || max_units <= 0i64 || source_address < base_address {
         true -> WindowsCopySliceResult {
                 is_valid: false,
@@ -447,7 +447,7 @@ machine proc_bytes_eq_loop(
     left: @[u8],
     right: @[u8],
     index: u64
-) -> bool
+) -> bool8
     requires left.length == right.length
     requires index <= left.length
     terminates by left.length - index {
@@ -464,7 +464,7 @@ machine proc_bytes_eq_loop(
 machine proc_bytes_eq(
     left: @[u8],
     right: @[u8]
-) -> bool {
+) -> bool8 {
     match left.length == right.length {
         false -> false,
         true -> proc_bytes_eq_loop(left, right, 0u64)
@@ -481,12 +481,12 @@ public machine admit_hosted_process_identity_import(
     structural_param_count: u64,
     param_order_count: u64,
     result_kind: u8,
-    host_supplies_target: bool,
-    contained_execution: bool
+    host_supplies_target: bool8,
+    contained_execution: bool8
 ) -> u8 {
-    let windows_match: bool = (target_profile == HOST_PROC_TARGET_WINDOWS_X64 || target_profile == HOST_PROC_TARGET_WINDOWS_ARM64) && locator_kind == HOST_PROC_LOCATOR_PE_BY_NAME
+    let windows_match: bool8 = (target_profile == HOST_PROC_TARGET_WINDOWS_X64 || target_profile == HOST_PROC_TARGET_WINDOWS_ARM64) && locator_kind == HOST_PROC_LOCATOR_PE_BY_NAME
         && proc_bytes_eq(library_or_install_name, "msvcrt.dll") && proc_bytes_eq(symbol_or_export, "_getpid");
-    let macos_match: bool = (target_profile == HOST_PROC_TARGET_MACOS_ARM64 || target_profile == HOST_PROC_TARGET_MACOS_X64) && locator_kind == HOST_PROC_LOCATOR_MACHO_DYLIB_SYMBOL
+    let macos_match: bool8 = (target_profile == HOST_PROC_TARGET_MACOS_ARM64 || target_profile == HOST_PROC_TARGET_MACOS_X64) && locator_kind == HOST_PROC_LOCATOR_MACHO_DYLIB_SYMBOL
         && proc_bytes_eq(library_or_install_name, "/usr/lib/libSystem.B.dylib") && proc_bytes_eq(symbol_or_export, "_getpid");
     match !windows_match && !macos_match {
         true -> HOSTED_PID_NOT_MATCHED,
@@ -494,7 +494,7 @@ public machine admit_hosted_process_identity_import(
             match contained_execution {
                 true -> HOSTED_PID_CONTAINED_REFUSED,
                 false -> {
-                    let sig_ok: bool = scalar_param_count == 0u64 && structural_param_count == 0u64 && param_order_count == 0u64 && (result_kind == HOST_PROC_RESULT_UNIT
+                    let sig_ok: bool8 = scalar_param_count == 0u64 && structural_param_count == 0u64 && param_order_count == 0u64 && (result_kind == HOST_PROC_RESULT_UNIT
                         || result_kind == HOST_PROC_RESULT_I32);
                     match !sig_ok {
                         true -> HOSTED_PID_INVALID_SIGNATURE,
@@ -562,7 +562,7 @@ public const CMDLINE_ENCODE_ERR_INVALID_UTF8: u8 = 3u8;
 public data ProcessAdmitResult [copy] {
     status: u8;
     operation: u8;
-    serves_contained_execution: bool;
+    serves_contained_execution: bool8;
 }
 
 public data CmdlineEncodeResult [copy] {
@@ -581,7 +581,7 @@ machine proc_bytes_contains_at_loop(
     needle: @[u8],
     start: u64,
     offset: u64
-) -> bool
+) -> bool8
     requires start <= haystack.length
     requires needle.length <= haystack.length - start
     requires offset <= needle.length
@@ -601,7 +601,7 @@ machine proc_bytes_contains_loop(
     needle: @[u8],
     start: u64,
     max_start: u64
-) -> bool
+) -> bool8
     requires needle.length <= haystack.length
     requires max_start == haystack.length - needle.length
     requires start <= max_start
@@ -619,7 +619,7 @@ machine proc_bytes_contains_loop(
 machine proc_bytes_contains(
     haystack: @[u8],
     needle: @[u8]
-) -> bool {
+) -> bool8 {
     match needle.length == 0u64 {
         true -> true,
         false ->
@@ -654,8 +654,8 @@ public machine admit_linux_process_identity_import(
     structural_param_count: u64,
     param_order: @[u8],
     result_kind: u8,
-    exact_foreign_call_valid: bool,
-    host_supplies_target: bool
+    exact_foreign_call_valid: bool8,
+    host_supplies_target: bool8
 ) -> ProcessAdmitResult {
     let op: u8 = select_linux_process_identity_syscall(target_profile, syscall_number);
     match op == LINUX_PID_OP_NONE {
@@ -665,8 +665,8 @@ public machine admit_linux_process_identity_import(
                 serves_contained_execution: false
             },
         false -> {
-            let result_ok: bool = result_kind == HOST_PROC_RESULT_UNIT || result_kind == HOST_PROC_RESULT_I32;
-            let params_ok: bool = match op == LINUX_PID_OP_GETPID {
+            let result_ok: bool8 = result_kind == HOST_PROC_RESULT_UNIT || result_kind == HOST_PROC_RESULT_I32;
+            let params_ok: bool8 = match op == LINUX_PID_OP_GETPID {
                 true -> scalar_params.length == 0u64 && structural_param_count == 0u64 && param_order.length == 0u64,
                 false ->
                     scalar_params.length == 1u64 && scalar_params[0u64] == PROC_SCALAR_I32 && structural_param_count == 0u64 && param_order.length == 1u64
@@ -703,7 +703,7 @@ public machine select_windows_cmdline_operation(
     library_name: @[u8],
     export_name: @[u8]
 ) -> u8 {
-    let is_win: bool = target_profile == HOST_PROC_TARGET_WINDOWS_X64 || target_profile == HOST_PROC_TARGET_WINDOWS_ARM64;
+    let is_win: bool8 = target_profile == HOST_PROC_TARGET_WINDOWS_X64 || target_profile == HOST_PROC_TARGET_WINDOWS_ARM64;
     match !is_win || locator_kind != HOST_PROC_LOCATOR_PE_BY_NAME || !proc_bytes_eq(library_name, "kernel32.dll") {
         true -> WIN_CMDLINE_OP_NONE,
         false ->
@@ -727,7 +727,7 @@ public machine select_windows_cmdline_operation(
 }
 
 public machine windows_cmdline_base_address(
-    is_wide: bool
+    is_wide: bool8
 ) -> u64 {
     match is_wide {
         true -> WIN_CMDLINE_BASE_WIDE,
@@ -736,7 +736,7 @@ public machine windows_cmdline_base_address(
 }
 
 public machine windows_cmdline_unit_bytes(
-    is_wide: bool
+    is_wide: bool8
 ) -> u64 {
     match is_wide {
         true -> 2u64,
@@ -753,11 +753,11 @@ public machine admit_windows_cmdline_import(
     scalar_params: @[u8],
     structural_param_count: u64,
     structural_access: u8,
-    structural_unrestricted_plain: bool,
-    has_structural_layout: bool,
+    structural_unrestricted_plain: bool8,
+    has_structural_layout: bool8,
     param_order: @[u8],
-    result_is_u64: bool,
-    exact_foreign_call_valid: bool
+    result_is_u64: bool8,
+    exact_foreign_call_valid: bool8
 ) -> ProcessAdmitResult {
     let op: u8 = select_windows_cmdline_operation(target_profile, locator_kind, library_name, export_name);
     match op == WIN_CMDLINE_OP_NONE {
@@ -767,8 +767,8 @@ public machine admit_windows_cmdline_import(
                 serves_contained_execution: false
             },
         false -> {
-            let is_get: bool = op == WIN_CMDLINE_OP_GET_NARROW || op == WIN_CMDLINE_OP_GET_WIDE;
-            let params_ok: bool = match is_get {
+            let is_get: bool8 = op == WIN_CMDLINE_OP_GET_NARROW || op == WIN_CMDLINE_OP_GET_WIDE;
+            let params_ok: bool8 = match is_get {
                 true -> scalar_params.length == 0u64 && structural_param_count == 0u64 && param_order.length == 0u64,
                 false ->
                     structural_param_count == 1u64 && structural_access == PROC_ACCESS_MUTABLE && structural_unrestricted_plain && has_structural_layout
@@ -804,7 +804,7 @@ machine encode_utf16_unit_le(
 machine encode_utf8_to_utf16le_loop(
     utf8: @[u8],
     idx: u64,
-    emit_bytes: bool,
+    emit_bytes: bool8,
     out_buf: @mutable [u8],
     out_pos: u64,
     units: u64
@@ -904,7 +904,7 @@ machine encode_utf8_to_utf16le_loop(
                                             let b1: u8 = utf8[idx + 1u64];
                                             let b2: u8 = utf8[idx + 2u64];
                                             let cp: u32 = (((b0 & 15u8) as u32) << 12u32) | (((b1 & 63u8) as u32) << 6u32) | ((b2 & 63u8) as u32);
-                                            let bad_seq: bool = (b1 & 192u8) != 128u8 || (b2 & 192u8) != 128u8 || cp < 2048u32 || (cp >= 55296u32
+                                            let bad_seq: bool8 = (b1 & 192u8) != 128u8 || (b2 & 192u8) != 128u8 || cp < 2048u32 || (cp >= 55296u32
                                                 && cp <= 57343u32);
                                             match bad_seq {
                                                 true -> CmdlineEncodeResult {
@@ -967,7 +967,7 @@ machine encode_utf8_to_utf16le_loop(
                                                     let b2: u8 = utf8[idx + 2u64];
                                                     let b3: u8 = utf8[idx + 3u64];
                                                     let cp: u32 = (((b0 & 7u8) as u32) << 18u32) | (((b1 & 63u8) as u32) << 12u32) | (((b2 & 63u8) as u32) << 6u32) | ((b3 & 63u8) as u32);
-                                                    let bad_seq: bool = (b1 & 192u8) != 128u8 || (b2 & 192u8) != 128u8 || (b3 & 192u8) != 128u8
+                                                    let bad_seq: bool8 = (b1 & 192u8) != 128u8 || (b2 & 192u8) != 128u8 || (b3 & 192u8) != 128u8
                                                         || cp < 65536u32 || cp > 1114111u32;
                                                     match bad_seq {
                                                         true ->
@@ -1047,7 +1047,7 @@ public machine select_linux_cmdline_operation(
     target_profile: u8,
     syscall_number: i64
 ) -> u8 {
-    let is_cmdline_trait: bool = proc_bytes_contains(declaration_identity, "LinuxX64CommandLineIo::") || proc_bytes_contains(
+    let is_cmdline_trait: bool8 = proc_bytes_contains(declaration_identity, "LinuxX64CommandLineIo::") || proc_bytes_contains(
         declaration_identity,
         "LinuxArm64CommandLineIo::"
     );
@@ -1080,12 +1080,12 @@ public machine admit_linux_cmdline_import(
     scalar_params: @[u8],
     structural_param_count: u64,
     structural_access: u8,
-    structural_unrestricted_plain: bool,
-    has_path_layout: bool,
-    is_mutable_byte_view: bool,
+    structural_unrestricted_plain: bool8,
+    has_path_layout: bool8,
+    is_mutable_byte_view: bool8,
     param_order: @[u8],
     result_scalar: u8,
-    exact_foreign_call_valid: bool
+    exact_foreign_call_valid: bool8
 ) -> ProcessAdmitResult {
     let op: u8 = select_linux_cmdline_operation(declaration_identity, target_profile, syscall_number);
     match op == LINUX_CMDLINE_OP_NONE {
@@ -1095,7 +1095,7 @@ public machine admit_linux_cmdline_import(
                 serves_contained_execution: false
             },
         false -> {
-            let sig_ok: bool = match op == LINUX_CMDLINE_OP_OPENAT {
+            let sig_ok: bool8 = match op == LINUX_CMDLINE_OP_OPENAT {
                 true ->
                     structural_param_count == 1u64 && structural_access == PROC_ACCESS_SHARED && structural_unrestricted_plain && has_path_layout
                         && scalar_params.length == 3u64 && scalar_params[0u64] == PROC_SCALAR_I32 && scalar_params[1u64] == PROC_SCALAR_I32 && scalar_params[2u64] == PROC_SCALAR_I32
@@ -1176,7 +1176,7 @@ public machine validate_linux_cmdline_openat_request(
     flags: i64,
     mode: i64,
     path_bytes: @[u8]
-) -> bool {
+) -> bool8 {
     match dirfd != -100i64 || flags != 0i64 || mode != 0i64 {
         true -> false,
         false -> {
@@ -1197,8 +1197,8 @@ public machine select_macos_cmdline_operation(
     install_name: @[u8],
     symbol: @[u8]
 ) -> u8 {
-    let is_macos: bool = target_profile == HOST_PROC_TARGET_MACOS_ARM64 || target_profile == HOST_PROC_TARGET_MACOS_X64;
-    let trait_ok: bool = proc_bytes_contains(declaration_identity, "MacosArm64CommandLineIo::");
+    let is_macos: bool8 = target_profile == HOST_PROC_TARGET_MACOS_ARM64 || target_profile == HOST_PROC_TARGET_MACOS_X64;
+    let trait_ok: bool8 = proc_bytes_contains(declaration_identity, "MacosArm64CommandLineIo::");
     match !trait_ok || !is_macos || locator_kind != HOST_PROC_LOCATOR_MACHO_DYLIB_SYMBOL || !proc_bytes_eq(install_name, "/usr/lib/libSystem.B.dylib") {
         true -> MACOS_CMDLINE_OP_NONE,
         false ->
@@ -1222,10 +1222,10 @@ public machine admit_macos_cmdline_import(
     symbol: @[u8],
     scalar_params: @[u8],
     structural_accesses: @[u8],
-    has_name_and_oldp_layouts: bool,
+    has_name_and_oldp_layouts: bool8,
     param_order: @[u8],
-    result_is_i32: bool,
-    exact_foreign_call_valid: bool
+    result_is_i32: bool8,
+    exact_foreign_call_valid: bool8
 ) -> ProcessAdmitResult {
     let op: u8 = select_macos_cmdline_operation(declaration_identity, target_profile, locator_kind, install_name, symbol);
     match op == MACOS_CMDLINE_OP_NONE {
@@ -1235,7 +1235,7 @@ public machine admit_macos_cmdline_import(
                 serves_contained_execution: false
             },
         false -> {
-            let sig_ok: bool = match op == MACOS_CMDLINE_OP_GETPID {
+            let sig_ok: bool8 = match op == MACOS_CMDLINE_OP_GETPID {
                 true -> scalar_params.length == 0u64 && structural_accesses.length == 0u64 && param_order.length == 0u64,
                 false ->
                     structural_accesses.length == 3u64 && structural_accesses[0u64] == PROC_ACCESS_SHARED && structural_accesses[1u64] == PROC_ACCESS_MUTABLE
@@ -1428,20 +1428,20 @@ public data DescriptorIoAdmitInput [copy] {
     operation: u8;
     structural_param_count: u64;
     buffer_kind: u8;
-    buffer_shape_valid: bool;
+    buffer_shape_valid: bool8;
     formal_access: u8;
-    formal_unrestricted_plain: bool;
-    result_is_unit: bool;
+    formal_unrestricted_plain: bool8;
+    result_is_unit: bool8;
     result_scalar: u8;
-    exact_foreign_call_valid: bool;
-    has_input_stream: bool;
+    exact_foreign_call_valid: bool8;
+    has_input_stream: bool8;
 }
 
 public data DescriptorIoAdmitResult [copy] {
     status: u8;
     word_bits: u16;
-    needs_storage_arg0: bool;
-    supports_linux_fs_delegation: bool;
+    needs_storage_arg0: bool8;
+    supports_linux_fs_delegation: bool8;
 }
 
 // Mirrors `descriptor_io.rs::admit_contract` + `DescriptorIoImport::for_filesystem` / `admit`.
@@ -1450,7 +1450,7 @@ public machine admit_descriptor_io_contract(
     scalar_params: @[u8],
     param_order: @[u8]
 ) -> DescriptorIoAdmitResult {
-    let valid_abi: bool = input.abi == DESCRIPTOR_ABI_WINDOWS_CRT || input.abi == DESCRIPTOR_ABI_DARWIN_LIBSYSTEM || input.abi == DESCRIPTOR_ABI_LINUX_KERNEL
+    let valid_abi: bool8 = input.abi == DESCRIPTOR_ABI_WINDOWS_CRT || input.abi == DESCRIPTOR_ABI_DARWIN_LIBSYSTEM || input.abi == DESCRIPTOR_ABI_LINUX_KERNEL
         || input.abi == DESCRIPTOR_ABI_LINUX_LIBC;
     match !valid_abi || (input.operation != DESCRIPTOR_OP_READ && input.operation != DESCRIPTOR_OP_WRITE) {
         true -> DescriptorIoAdmitResult {
@@ -1472,15 +1472,15 @@ public machine admit_descriptor_io_contract(
                 true -> PROC_SCALAR_I32,
                 false -> PROC_SCALAR_I64
             };
-            let buffer_allowed: bool = match input.buffer_kind == DESCRIPTOR_BUF_BYTES {
+            let buffer_allowed: bool8 = match input.buffer_kind == DESCRIPTOR_BUF_BYTES {
                 true -> input.abi != DESCRIPTOR_ABI_WINDOWS_CRT && input.buffer_shape_valid,
                 false -> (input.buffer_kind == DESCRIPTOR_BUF_SCALAR || input.buffer_kind == DESCRIPTOR_BUF_AGGREGATE) && input.buffer_shape_valid
             };
-            let access_ok: bool = match input.operation == DESCRIPTOR_OP_READ {
+            let access_ok: bool8 = match input.operation == DESCRIPTOR_OP_READ {
                 true -> input.formal_access == PROC_ACCESS_MUTABLE,
                 false -> input.formal_access == PROC_ACCESS_SHARED || input.formal_access == PROC_ACCESS_MUTABLE
             };
-            let params_ok: bool = match input.buffer_kind == DESCRIPTOR_BUF_BYTES {
+            let params_ok: bool8 = match input.buffer_kind == DESCRIPTOR_BUF_BYTES {
                 true ->
                     scalar_params.length == 1u64 && scalar_params[0u64] == PROC_SCALAR_I32 && param_order.length == 2u64 && param_order[0u64] == PROC_PARAM_SCALAR
                         && param_order[1u64] == PROC_PARAM_STRUCTURAL,
@@ -1488,8 +1488,8 @@ public machine admit_descriptor_io_contract(
                     scalar_params.length == 2u64 && scalar_params[0u64] == PROC_SCALAR_I32 && scalar_params[1u64] == expected_count_scalar && param_order.length == 3u64
                         && param_order[0u64] == PROC_PARAM_SCALAR && param_order[1u64] == PROC_PARAM_STRUCTURAL && param_order[2u64] == PROC_PARAM_SCALAR
             };
-            let result_ok: bool = input.result_is_unit || input.result_scalar == expected_result_scalar;
-            let contract_ok: bool = input.structural_param_count == 1u64 && buffer_allowed && access_ok && input.formal_unrestricted_plain && params_ok
+            let result_ok: bool8 = input.result_is_unit || input.result_scalar == expected_result_scalar;
+            let contract_ok: bool8 = input.structural_param_count == 1u64 && buffer_allowed && access_ok && input.formal_unrestricted_plain && params_ok
                 && result_ok && input.exact_foreign_call_valid;
             match !contract_ok {
                 true ->
@@ -1523,10 +1523,10 @@ public machine admit_descriptor_io_contract(
 
 // Mirrors `DescriptorIoImport::serves_contained_execution` in `descriptor_io.rs`.
 public machine descriptor_io_serves_contained_execution(
-    has_linux_filesystem: bool,
-    linux_filesystem_confined: bool,
-    has_output_limits: bool
-) -> bool {
+    has_linux_filesystem: bool8,
+    linux_filesystem_confined: bool8,
+    has_output_limits: bool8
+) -> bool8 {
     (!has_linux_filesystem || linux_filesystem_confined) && has_output_limits
 }
 
@@ -1536,8 +1536,8 @@ public machine route_descriptor_io_operation(
     abi: u8,
     operation: u8,
     descriptor: i64,
-    has_linux_filesystem: bool,
-    filesystem_models_standard: bool
+    has_linux_filesystem: bool8,
+    filesystem_models_standard: bool8
 ) -> u8 {
     match operation == DESCRIPTOR_OP_WRITE {
         true ->
@@ -1550,7 +1550,7 @@ public machine route_descriptor_io_operation(
                     }
             },
         false -> {
-            let linux_file: bool = (abi == DESCRIPTOR_ABI_LINUX_KERNEL || abi == DESCRIPTOR_ABI_DARWIN_LIBSYSTEM) && has_linux_filesystem && (descriptor != 0i64
+            let linux_file: bool8 = (abi == DESCRIPTOR_ABI_LINUX_KERNEL || abi == DESCRIPTOR_ABI_DARWIN_LIBSYSTEM) && has_linux_filesystem && (descriptor != 0i64
                 || !filesystem_models_standard);
             match linux_file {
                 true -> DESCRIPTOR_ROUTE_DELEGATED_FS,

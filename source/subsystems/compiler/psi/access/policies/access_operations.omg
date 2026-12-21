@@ -53,7 +53,7 @@ public data AtomicOrderingPlan [copy] {
 }
 
 public data SingleAttemptCustodyResult [copy] {
-    found: bool;
+    found: bool8;
     attempt: u8;
     observation: u8;
     outcome_identity: u8;
@@ -178,8 +178,8 @@ public data AccessOperation [copy] {
 }
 
 public data ReadsAndWrites [copy] {
-    reads: bool;
-    writes: bool;
+    reads: bool8;
+    writes: bool8;
 }
 
 public machine access_op_simple(

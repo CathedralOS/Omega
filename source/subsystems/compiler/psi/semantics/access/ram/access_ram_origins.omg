@@ -18,7 +18,7 @@ public const ORIGIN_NO_CALLER: u8 = 5u8;
 // Row zero is the root. Each following row describes the prefix ending
 // at that segment. A Case is incomplete until its payload field.
 public data PrefixStep [copy] {
-    is_case: bool;
+    is_case: bool8;
     projected_type: u64;
 }
 
@@ -50,7 +50,7 @@ public machine select_descriptor_prefix(
         requires position < steps.length
         terminates by steps.length - position {
         let step: PrefixStep = steps[position];
-        let last: bool = position + 1u64 == steps.length;
+        let last: bool8 = position + 1u64 == steps.length;
         transition {
             step.is_case && (position == 0u64 || last || steps[position - 1u64].is_case) -> PrefixMatch::Invalid,
             step.is_case -> scan(steps, field_accessor, formal_type, position + 1u64, accessor_handle),
@@ -77,9 +77,9 @@ public data OriginNode [copy] {
     private_entry_carrier: u64;
     caller_node_idx: u64;
     kind: u8;
-    is_callback: bool;
-    has_private_entry: bool;
-    has_caller: bool;
+    is_callback: bool8;
+    has_private_entry: bool8;
+    has_caller: bool8;
 }
 
 public data OriginResolveResult [copy] {

@@ -13,7 +13,7 @@ public trait ExaminationAndDiagnosticsTests {
 }
 
 machine assert_true(
-    condition: bool
+    condition: bool8
 )
     ensures condition
     crashes? Trap {

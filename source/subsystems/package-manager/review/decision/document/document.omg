@@ -37,7 +37,7 @@ public data DocumentRecoverySliceResult [copy] {
 machine bytes_eq(
     a: @[u8],
     b: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     transition a.length == b.length {
         true -> step(a, b, 0u64),
@@ -48,7 +48,7 @@ machine bytes_eq(
         a: @[u8],
         b: @[u8],
         i: u64
-    ) -> bool
+    ) -> bool8
         requires a.length == b.length && i <= a.length
         reaches none
         terminates by a.length - i {
@@ -67,7 +67,7 @@ machine bytes_eq(
 machine starts_with_bytes(
     line: @[u8],
     prefix: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     transition line.length >= prefix.length {
         true -> bytes_eq(line[0u64..prefix.length], prefix),
@@ -78,7 +78,7 @@ machine starts_with_bytes(
 machine ends_with_bytes(
     line: @[u8],
     suffix: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     transition line.length >= suffix.length {
         true -> {
@@ -92,7 +92,7 @@ machine ends_with_bytes(
 machine has_cr(
     text: @[u8],
     i: u64
-) -> bool
+) -> bool8
     requires i <= text.length
     reaches none
     terminates by text.length - i {
@@ -150,7 +150,7 @@ machine parse_disposition_token(
 
 data RecoveryScanHeader [copy] {
     decisions_len: u64;
-    has_unresolved: bool;
+    has_unresolved: bool8;
     unresolved: |dec|::PackagePolicyDecisionSubject;
 }
 
@@ -163,7 +163,7 @@ machine scan_document_lines_slice(
     subj_idx: u64,
     decisions: @mutable [|dec|::PackagePolicyDecision],
     state: @mutable RecoveryScanHeader,
-    dry_run: bool
+    dry_run: bool8
 ) -> u8
     requires t_pos <= template.length && a_pos <= actual.length && subj_idx <= template_subjects.length
     reaches none
@@ -213,7 +213,7 @@ machine scan_document_lines_slice(
                                                     let tok: u8 = parse_disposition_token(a_line[prefix_len..a_line.length]);
                                                     transition tok == 2u8 {
                                                         true -> {
-                                                            let already: bool = state.has_unresolved;
+                                                            let already: bool8 = state.has_unresolved;
                                                             let keep_subj: |dec|::PackagePolicyDecisionSubject = match already {
                                                                 true -> state.unresolved,
                                                                 _ -> subj
@@ -487,7 +487,7 @@ public data StreamingRecoveryVerifierHeader [copy] {
     status: u8;
     decision_error: u8;
     decisions_len: u64;
-    has_unresolved: bool;
+    has_unresolved: bool8;
     unresolved: |dec|::PackagePolicyDecisionSubject;
 }
 
@@ -499,7 +499,7 @@ public data StreamingRecoveryVerifier [copy] {
     decision_error: u8;
     decisions: [|dec|::PackagePolicyDecision; 32];
     decisions_len: u64;
-    has_unresolved: bool;
+    has_unresolved: bool8;
     unresolved: |dec|::PackagePolicyDecisionSubject;
 }
 
@@ -583,7 +583,7 @@ public machine begin_streaming_recovery(
 machine charge_generated_bytes(
     verifier: @mutable StreamingRecoveryVerifierHeader,
     delta: u64
-) -> bool
+) -> bool8
     reaches none {
     let max_b: u64 = verifier.maximum_bytes;
     let gen_b: u64 = verifier.generated_bytes;

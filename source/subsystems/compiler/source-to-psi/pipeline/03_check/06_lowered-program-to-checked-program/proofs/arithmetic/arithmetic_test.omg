@@ -13,7 +13,7 @@ public trait ArithmeticTests {
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     ensures cond
     crashes? Trap {
@@ -43,8 +43,8 @@ machine mk_lit(
 
 machine mk_param_val(
     id: u64,
-    is_binder: bool,
-    is_param: bool,
+    is_binder: bool8,
+    is_param: bool8,
     bits: u64
 ) -> |wd|::WidthTermNode {
     |wd|::WidthTermNode {
@@ -256,7 +256,7 @@ public machine test_wired_all_arithmetic_entrypoints()
 }
 
 machine dirty_bool_loop(
-    buf: @mutable [bool],
+    buf: @mutable [bool8],
     idx: u64
 )
     requires idx <= buf.length
@@ -321,7 +321,7 @@ public machine test_unbounded_widths_and_exact_pow2_and_deep_offset_dag()
     fill_add_chain_loop(@mutable wide_nodes[..], 2u64, 150u64, 0u64);
     let binders: [u64; 1] = [10u64];
     mutable u64_stack: [u64; 150];
-    mutable visited: [bool; 150];
+    mutable visited: [bool8; 150];
     dirty_bool_loop(@mutable visited[..], 0u64);
 
     assert_true(|entry|::arithmetic_mentions_parameter_width_with_scratch(
@@ -369,7 +369,7 @@ public machine test_unbounded_widths_and_exact_pow2_and_deep_offset_dag()
     fill_add_chain_loop(@mutable chain_nodes[..], 2u64, 52u64, 0u64);
     mutable off_stack: [|wd|::FindOffsetFrame; 64];
     mutable off_steps: [|wd|::OffsetStep; 64];
-    mutable off_visited: [bool; 128];
+    mutable off_visited: [bool8; 128];
     dirty_bool_loop(@mutable off_visited[..], 0u64);
 
     let iso_deep: |wd|::OffsetIsolationResult = |entry|::arithmetic_isolate_offset_from_with_scratch(
@@ -433,13 +433,13 @@ public machine test_wrapping_guard_chain_stays_direct_and_linear()
     // 115-diamond sequential wrapping chain finishes in exactly 115 direct checks with 0 splits.
     mutable chain_ops: [u8; 115];
     fill_u8_loop(@mutable chain_ops[..], 0u64, |rg|::OP_WRAP_ADD);
-    mutable all_direct_ok: [bool; 115];
+    mutable all_direct_ok: [bool8; 115];
     dirty_bool_loop(@mutable all_direct_ok[..], 0u64);
     let chain_ok: |rg|::WrappingChainStepResult = |rg|::propagate_wrapping_chain_direct(@chain_ops[..], @all_direct_ok[..], 115u64);
     assert_true(chain_ok.proved_bounded && chain_ok.direct_checks == 115u64 && chain_ok.disjunction_splits == 0u64);
 
     // Negative twin: unprovable wrapping guard fails closed without case-splitting.
-    mutable some_unprovable: [bool; 115];
+    mutable some_unprovable: [bool8; 115];
     dirty_bool_loop(@mutable some_unprovable[..], 0u64);
     some_unprovable[60u64] = false;
     let chain_fail: |rg|::WrappingChainStepResult = |rg|::propagate_wrapping_chain_direct(@chain_ops[..], @some_unprovable[..], 115u64);

@@ -54,8 +54,8 @@ public data RewriteCandidateRow [copy] {
     anchor: ByteSpan;
     rule: u8;
     target_kind: u8;
-    strip_suspend: bool;
-    strip_block: bool;
+    strip_suspend: bool8;
+    strip_block: bool8;
 }
 
 public data PlannedEditRow [copy] {
@@ -67,7 +67,7 @@ public data PlannedEditRow [copy] {
 
 public data LineStartsResult [copy] {
     line_count: u64;
-    overflowed: bool;
+    overflowed: bool8;
 }
 
 public data PlannedEditsSliceResult [copy] {
@@ -102,13 +102,13 @@ public data ApplyEditsResult [copy] {
 
 data LineScanResult [copy] {
     offset: u64;
-    only_whitespace: bool;
+    only_whitespace: bool8;
 }
 
 machine bytes_equal(
     left: @[u8],
     right: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     |st|::source_bytes_eq(left, |st|::SourceByteRange { start: 0u64, end: left.length }, right, |st|::SourceByteRange { start: 0u64, end: right.length })
 }
@@ -130,7 +130,7 @@ machine token_text_matches(
     source: @[u8],
     token: |lex|::CodeToken,
     expected: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     let start: u64 = token.start;
     let length: u64 = token.len;
@@ -158,7 +158,7 @@ machine is_stack_demand_clause_start(
     source: @[u8],
     tokens: @[|lex|::CodeToken],
     token_index: u64
-) -> bool
+) -> bool8
     requires token_index < tokens.length
     reaches none {
     token_index + 1 < tokens.length && token_index + 2 < tokens.length && token_text_matches(source, tokens[token_index], @CLAUSE_STACK[..]) && tokens[token_index + 1].kind == |lex|::TOK_NUMBER
@@ -169,7 +169,7 @@ machine clause_word_is_an_operand(
     source: @[u8],
     tokens: @[|lex|::CodeToken],
     token_index: u64
-) -> bool
+) -> bool8
     requires token_index < tokens.length
     reaches none {
     let next_index: u64 = token_index + 1u64;
@@ -183,19 +183,19 @@ machine clause_word_is_an_operand(
                     transition next_token.kind == |lex|::TOK_LBRACKET {
                         true -> true,
                         false -> {
-                            let is_as_or_in: bool = next_token.kind == |lex|::TOK_IDENT && (token_text_matches(source, next_token, @KW_AS[..])
+                            let is_as_or_in: bool8 = next_token.kind == |lex|::TOK_IDENT && (token_text_matches(source, next_token, @KW_AS[..])
                                 || token_text_matches(source, next_token, @KW_IN[..]));
                             transition is_as_or_in {
                                 true -> true,
                                 false -> {
                                     let first_byte: u8 = token_single_byte(source, next_token);
-                                    let is_single_op: bool = first_byte == 46u8 || first_byte == 44u8 || first_byte == 43u8 || first_byte == 45u8
+                                    let is_single_op: bool8 = first_byte == 46u8 || first_byte == 44u8 || first_byte == 43u8 || first_byte == 45u8
                                         || first_byte == 42u8 || first_byte == 47u8 || first_byte == 37u8 || first_byte == 62u8;
                                     transition is_single_op {
                                         true -> true,
                                         false -> {
                                             let second_index: u64 = next_index + 1u64;
-                                            let has_adjacent_second: bool = match second_index < tokens.length && next_token.start < source.length {
+                                            let has_adjacent_second: bool8 = match second_index < tokens.length && next_token.start < source.length {
                                                 true -> tokens[second_index].start == next_token.start + 1u64,
                                                 false -> false
                                             };
@@ -225,16 +225,16 @@ machine is_header_clause_start(
     source: @[u8],
     tokens: @[|lex|::CodeToken],
     token_index: u64
-) -> bool
+) -> bool8
     requires token_index < tokens.length
     reaches none {
     let token: |lex|::CodeToken = tokens[token_index];
     let kind: u16 = token.kind;
-    let is_always_clause: bool = kind == |lex|::TOK_REQUIRES || kind == |lex|::TOK_ENSURES || kind == |lex|::TOK_CLOBBERS;
+    let is_always_clause: bool8 = kind == |lex|::TOK_REQUIRES || kind == |lex|::TOK_ENSURES || kind == |lex|::TOK_CLOBBERS;
     transition is_always_clause {
         true -> true,
         _ -> {
-            let is_contextual_clause: bool = kind == |lex|::TOK_REACHES || kind == |lex|::TOK_INVOKES || kind == |lex|::TOK_TERMINATES || kind == |lex|::TOK_CRASHES
+            let is_contextual_clause: bool8 = kind == |lex|::TOK_REACHES || kind == |lex|::TOK_INVOKES || kind == |lex|::TOK_TERMINATES || kind == |lex|::TOK_CRASHES
                 || kind == |lex|::TOK_BLOCKS || kind == |lex|::TOK_SUSPENDS;
             transition is_contextual_clause {
                 true -> !clause_word_is_an_operand(source, tokens, token_index),
@@ -659,7 +659,7 @@ machine range_contains_newline(
     source: @[u8],
     start_offset: u64,
     end_offset: u64
-) -> bool
+) -> bool8
     requires start_offset <= end_offset && end_offset <= source.length
     reaches none
     terminates by end_offset - start_offset {
@@ -678,7 +678,7 @@ machine range_is_horizontal_whitespace(
     source: @[u8],
     start_offset: u64,
     end_offset: u64
-) -> bool
+) -> bool8
     requires start_offset <= end_offset && end_offset <= source.length
     reaches none
     terminates by end_offset - start_offset {
@@ -775,7 +775,7 @@ machine expand_clause_deletion_groups(
         edits: @[PlannedEditRow],
         current_index: u64,
         group_end: u64
-    ) -> bool
+    ) -> bool8
         requires current_index < group_end && group_end <= edits.length
         reaches none
         terminates by group_end - current_index {
@@ -805,7 +805,7 @@ machine expand_clause_deletion_groups(
         reaches none
         terminates by group_end - current_index {
         let next_index: u64 = current_index + 1u64;
-        let is_last: bool = next_index == group_end;
+        let is_last: bool8 = next_index == group_end;
         let end_offset: u64 = match is_last {
             true -> line_end,
             false -> clamp_to_length(edits[current_index].span.end, source_length)
@@ -823,8 +823,8 @@ machine expand_clause_deletion_groups(
         group_start: u64,
         current_index: u64,
         group_end: u64,
-        only_whitespace_before: bool,
-        line_leading_cleared: bool,
+        only_whitespace_before: bool8,
+        line_leading_cleared: bool8,
         previous_expanded_end: u64
     )
         requires group_start <= current_index && current_index <= group_end && group_end <= edits.length && previous_expanded_end <= source.length
@@ -834,7 +834,7 @@ machine expand_clause_deletion_groups(
             true -> {
                 let raw_start: u64 = clamp_to_length(edits[current_index].span.start, source.length);
                 let raw_end: u64 = clamp_to_length(edits[current_index].span.end, source.length);
-                let acts_as_line_start: bool = (current_index == group_start && only_whitespace_before) || (line_leading_cleared && previous_expanded_end == raw_start);
+                let acts_as_line_start: bool8 = (current_index == group_start && only_whitespace_before) || (line_leading_cleared && previous_expanded_end == raw_start);
                 let next_index: u64 = current_index + 1u64;
                 transition !acts_as_line_start {
                     true -> {
@@ -877,7 +877,7 @@ machine expand_clause_deletion_groups(
         let last_end: u64 = clamp_to_length(edits[group_end - 1u64].span.end, source.length);
         let left_scan: LineScanResult = scan_left_line_bytes(source, first_start);
         let right_scan: LineScanResult = scan_right_line_bytes(source, last_end);
-        let only_ws_between: bool = group_only_whitespace_between(source, @edits[..], group_start, group_end);
+        let only_ws_between: bool8 = group_only_whitespace_between(source, @edits[..], group_start, group_end);
         transition left_scan.only_whitespace && right_scan.only_whitespace && only_ws_between {
             true -> assign_whole_line_group(source.length, edits, group_start, group_end, left_scan.offset, right_scan.offset),
             _ ->
@@ -979,7 +979,7 @@ machine find_machine_header_end(
     transition token_index < tokens.length {
         true -> {
             let kind: u16 = tokens[token_index].kind;
-            let at_top_level: bool = parenthesis_depth == 0u64 && bracket_depth == 0u64 && brace_depth == 0u64;
+            let at_top_level: bool8 = parenthesis_depth == 0u64 && bracket_depth == 0u64 && brace_depth == 0u64;
             transition at_top_level && (kind == |lex|::TOK_LBRACE || kind == |lex|::TOK_SEMI) {
                 true -> token_index,
                 _ -> {
@@ -1031,7 +1031,7 @@ machine scan_header_clause_end(
         true -> {
             let token: |lex|::CodeToken = tokens[token_index];
             let kind: u16 = token.kind;
-            let at_top_level: bool = parenthesis_depth == 0u64 && bracket_depth == 0u64 && brace_depth == 0u64;
+            let at_top_level: bool8 = parenthesis_depth == 0u64 && bracket_depth == 0u64 && brace_depth == 0u64;
             transition at_top_level && (kind == |lex|::TOK_LBRACE || kind == |lex|::TOK_SEMI || is_header_clause_start(source, tokens, token_index)) {
                 true -> token_index,
                 _ -> {
@@ -1099,7 +1099,7 @@ public machine resolve_terminates_opt_out(
         header_end: u64,
         parenthesis_depth: u64,
         bracket_depth: u64,
-        found_any: bool,
+        found_any: bool8,
         found_span: ByteSpan
     ) -> SpanResolveResult
         requires token_index <= header_end && header_end <= tokens.length
@@ -1126,7 +1126,7 @@ public machine resolve_terminates_opt_out(
                         }
                 };
                 let next_index: u64 = token_index + 1u64;
-                let is_terminates_opt: bool = next_paren == 0u64 && next_bracket == 0u64 && kind == |lex|::TOK_TERMINATES && next_index < header_end
+                let is_terminates_opt: bool8 = next_paren == 0u64 && next_bracket == 0u64 && kind == |lex|::TOK_TERMINATES && next_index < header_end
                     && tokens[next_index].kind == |lex|::TOK_QUESTION;
                 transition is_terminates_opt {
                     true -> {
@@ -1287,7 +1287,7 @@ machine insert_planned_edit_slice(
         true -> PLAN_ERR_CAPACITY_EXCEEDED,
         _ -> {
             let slot_index: u64 = find_edit_slot(@out_edits[0u64..count], edit.span, 0u64, count);
-            let is_duplicate: bool = match slot_index < count {
+            let is_duplicate: bool8 = match slot_index < count {
                 true -> out_edits[slot_index].span.start == edit.span.start && out_edits[slot_index].span.end == edit.span.end,
                 false -> false
             };
@@ -1327,7 +1327,7 @@ machine insert_planned_edit_slice(
                     true -> {
                         let middle_index: u64 = low_index + half_span;
                         let current: ByteSpan = edits[middle_index].span;
-                        let is_less: bool = current.start < target.start || (current.start == target.start && current.end < target.end);
+                        let is_less: bool8 = current.start < target.start || (current.start == target.start && current.end < target.end);
                         transition is_less {
                             true -> find_edit_slot(edits, target, middle_index + 1u64, remaining_minus_one - half_span),
                             _ -> find_edit_slot(edits, target, low_index, half_span)
@@ -1370,7 +1370,7 @@ machine resolve_and_insert_call_markers_slice(
     let anchor: u64 = find_token_lower_bound(tokens, candidate.anchor.start);
     // The first marker chooses the scan direction before any filtering.
     // Only a callee anchor can take markers preceding the supplied span.
-    let starts_on_marker: bool = anchor < tokens.length && tokens[anchor].start < candidate.anchor.end && is_call_marker(tokens[anchor].kind);
+    let starts_on_marker: bool8 = anchor < tokens.length && tokens[anchor].start < candidate.anchor.end && is_call_marker(tokens[anchor].kind);
     let start: u64 = match starts_on_marker {
         true -> anchor,
         false -> prefix_before(source.length, tokens, anchor)
@@ -1383,7 +1383,7 @@ machine resolve_and_insert_call_markers_slice(
 
     machine is_call_marker(
         kind: u16
-    ) -> bool
+    ) -> bool8
         reaches none {
         kind == |lex|::TOK_SUSPENDS || kind == |lex|::TOK_BLOCKS
     }
@@ -1392,7 +1392,7 @@ machine resolve_and_insert_call_markers_slice(
         source_length: u64,
         marker: |lex|::CodeToken,
         following: |lex|::CodeToken
-    ) -> bool
+    ) -> bool8
         reaches none {
         following.kind == |lex|::TOK_QUESTION && following.start == token_end(source_length, marker)
     }
@@ -1432,7 +1432,7 @@ machine resolve_and_insert_call_markers_slice(
         edit_count: @mutable u64,
         cursor: u64,
         limit: u64,
-        matched: bool
+        matched: bool8
     ) -> u8
         requires cursor <= tokens.length && limit <= tokens.length
         reaches none
@@ -1450,7 +1450,7 @@ machine resolve_and_insert_call_markers_slice(
                     true -> following,
                     false -> cursor
                 };
-                let selected: bool = match marker.kind == |lex|::TOK_SUSPENDS {
+                let selected: bool8 = match marker.kind == |lex|::TOK_SUSPENDS {
                     true -> candidate.strip_suspend,
                     false -> candidate.strip_block
                 };
@@ -1789,7 +1789,7 @@ public machine apply_deletion_edits_slice(
     machine is_utf8_char_boundary(
         source: @[u8],
         offset: u64
-    ) -> bool
+    ) -> bool8
         requires offset <= source.length
         reaches none {
         offset == source.length || (source[offset] & 192u8) != 128u8

@@ -4,7 +4,7 @@
 // per-place contracts, qualifications, and scalar observations.
 
 public data ContractSlot [copy] {
-    present: bool;
+    present: bool8;
     place_id: u64;
     carrier_id: u64;
     revision_id: u64;
@@ -20,7 +20,7 @@ public data HistoryState [copy] {
 }
 
 public data MeetResult [copy] {
-    changed: bool;
+    changed: bool8;
     state: HistoryState;
 }
 
@@ -149,8 +149,8 @@ machine meet_slots_loop(
     arr_shared: u64,
     common_shared: u64,
     idx: u64,
-    changed: bool
-) -> bool
+    changed: bool8
+) -> bool8
     requires dst_count <= dst_slots.length
     requires arr_count <= arr_slots.length
     requires idx <= dst_count
@@ -197,7 +197,7 @@ machine meet_slots_loop(
                                             let new_local_req: u64 = met_total_req & ~common_shared;
                                             let new_qual: u64 = cur.qual_mask & inc.qual_mask;
                                             let new_obs: u64 = cur.obs_mask & inc.obs_mask;
-                                            let slot_changed: bool = met_total_req != cur_total_req || new_qual != cur.qual_mask || new_obs != cur.obs_mask;
+                                            let slot_changed: bool8 = met_total_req != cur_total_req || new_qual != cur.qual_mask || new_obs != cur.obs_mask;
                                             dst_slots[idx] = ContractSlot {
                                                 present: true,
                                                 place_id: cur.place_id,
@@ -240,8 +240,8 @@ public machine state_meet(
     requires arr_state.slot_count <= arr_slots.length {
     let common_shared: u64 = dst_state.shared_req_mask & arr_state.shared_req_mask;
     let common_scalar: u64 = dst_state.scalar_req_mask & arr_state.scalar_req_mask;
-    let scalar_changed: bool = common_scalar != dst_state.scalar_req_mask;
-    let slots_changed: bool = meet_slots_loop(
+    let scalar_changed: bool8 = common_scalar != dst_state.scalar_req_mask;
+    let slots_changed: bool8 = meet_slots_loop(
         dst_slots,
         dst_state.slot_count,
         arr_slots,

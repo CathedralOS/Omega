@@ -89,12 +89,12 @@ public machine zero_kind_fixed_array_elems(
 public data ErasedFieldRow [copy] {
     field_id: u64;
     symbol_id: u64;
-    value_index: bool;
-    is_scalar: bool;
-    evidence: bool;
-    is_record: bool;
+    value_index: bool8;
+    is_scalar: bool8;
+    evidence: bool8;
+    is_record: bool8;
     record_id: u64;
-    has_case: bool;
+    has_case: bool8;
     case_id: u64;
 }
 
@@ -104,30 +104,30 @@ public data RecordShapeInfo [copy] {
     case_count: u64;
     case_field_counts: [u64; 4];
     array_literal_len: u64;
-    has_requires: bool;
+    has_requires: bool8;
     erased_count: u64;
     erased: [ErasedFieldRow; 4];
-    declaration_valid: bool;
-    is_public: bool;
-    same_package: bool;
+    declaration_valid: bool8;
+    is_public: bool8;
+    same_package: bool8;
 }
 
 public data ValueIndexCollectResult [copy] {
     status: u64;
     index_count: u64;
     field_ids: [u64; 4];
-    skipped_source_lookup: bool;
+    skipped_source_lookup: bool8;
 }
 
 public data ZeroPlanInput [copy] {
-    is_rigid: bool;
-    is_record: bool;
-    is_scalar: bool;
-    has_domains: bool;
-    is_omitted: bool;
-    mutable_default: bool;
-    has_zero_representation: bool;
-    needs_field_construction: bool;
+    is_rigid: bool8;
+    is_record: bool8;
+    is_scalar: bool8;
+    has_domains: bool8;
+    is_omitted: bool8;
+    mutable_default: bool8;
+    has_zero_representation: bool8;
+    needs_field_construction: bool8;
     substitution_count: u64;
     shape: RecordShapeInfo;
 }
@@ -136,15 +136,15 @@ public data ZeroPlanResult [copy] {
     status: u64;
     expansion_kind: u64;
     expanded_count: u64;
-    establishes_domains: bool;
-    skipped_substitution: bool;
+    establishes_domains: bool8;
+    skipped_substitution: bool8;
 }
 
 machine any_value_index_loop(
     erased: @[ErasedFieldRow],
     count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= erased.length
     terminates by erased.length - idx {
     match idx < count && idx < erased.length {
@@ -160,7 +160,7 @@ machine any_value_index_loop(
 // Zero-allocation fast check used by `require_value_indices` before resolving arguments.
 public machine has_any_value_index(
     info: @RecordShapeInfo
-) -> bool {
+) -> bool8 {
     match info.erased_count == 0u64 {
         true -> false,
         false -> any_value_index_loop(@info.erased[..], info.erased_count, 0u64)
@@ -174,7 +174,7 @@ machine collect_indices_loop(
     out_count: @mutable u64,
     status: @mutable u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= erased.length
     terminates by erased.length - idx {
     match idx < count && idx < erased.length {
@@ -235,16 +235,16 @@ public machine collect_record_value_indices(
 machine erased_hits_case_loop(
     erased: @[ErasedFieldRow],
     count: u64,
-    want_case: bool,
+    want_case: bool8,
     case_id: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= erased.length
     terminates by erased.length - idx {
     match idx < count && idx < erased.length {
         true -> {
             let row: ErasedFieldRow = erased[idx];
-            let matches_case: bool = match want_case {
+            let matches_case: bool8 = match want_case {
                 true -> row.has_case && row.case_id == case_id,
                 false -> !row.has_case
             };
@@ -259,9 +259,9 @@ machine erased_hits_case_loop(
 
 public machine is_nullary_constructor(
     info: @RecordShapeInfo,
-    want_case: bool,
+    want_case: bool8,
     case_id: u64
-) -> bool {
+) -> bool8 {
     match info.has_requires {
         true -> false,
         false ->
@@ -289,7 +289,7 @@ public machine is_nullary_constructor(
 machine all_cases_nullary_loop(
     info: @RecordShapeInfo,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= 4u64
     terminates by 4u64 - idx {
     match idx < info.case_count && idx < 4u64 {
@@ -328,7 +328,7 @@ public machine count_nullary_constructors(
 public machine is_erased_field_determined(
     field: @ErasedFieldRow,
     target_data: @RecordShapeInfo
-) -> bool {
+) -> bool8 {
     match field.is_record && !field.evidence {
         false -> false,
         true ->
@@ -344,8 +344,8 @@ public machine is_erased_field_determined(
 public machine plan_field_zero(
     input: @ZeroPlanInput
 ) -> ZeroPlanResult {
-    let skipped_sub: bool = input.substitution_count == 0u64;
-    let establishes: bool = input.has_domains && !(input.mutable_default && input.is_scalar);
+    let skipped_sub: bool8 = input.substitution_count == 0u64;
+    let establishes: bool8 = input.has_domains && !(input.mutable_default && input.is_scalar);
     match input.is_rigid {
         true ->
             ZeroPlanResult {
@@ -356,7 +356,7 @@ public machine plan_field_zero(
                 skipped_substitution: skipped_sub
             },
         false -> {
-            let mut_default_shortcut: bool = input.mutable_default && input.is_record && input.has_zero_representation && ((input.shape.shape_kind == shape_fixed_array())
+            let mut_default_shortcut: bool8 = input.mutable_default && input.is_record && input.has_zero_representation && ((input.shape.shape_kind == shape_fixed_array())
                 || ((input.shape.shape_kind == shape_record() || input.shape.shape_kind == shape_sum()) && input.has_domains));
             match mut_default_shortcut {
                 true ->
@@ -388,7 +388,7 @@ public machine plan_field_zero(
                                         skipped_substitution: true
                                     },
                                 true -> {
-                                    let is_sum: bool = input.shape.shape_kind == shape_sum() && input.shape.case_count > 0u64;
+                                    let is_sum: bool8 = input.shape.shape_kind == shape_sum() && input.shape.case_count > 0u64;
                                     match erased_hits_case_loop(@input.shape.erased[..], input.shape.erased_count, is_sum, 0u64, 0u64) {
                                         true ->
                                             ZeroPlanResult {
@@ -464,7 +464,7 @@ public machine plan_field_zero(
 // types were read for value uses, without O(N^2) sorted-vector shifts.
 
 public data ValueRecordSet [copy] {
-    any_recorded: bool;
+    any_recorded: bool8;
     record_count: u64;
 }
 
@@ -477,7 +477,7 @@ public machine mark_value_record_id(
     set: @mutable ValueRecordSet,
     words: @mutable [u64],
     record_id: u64
-) -> bool {
+) -> bool8 {
     match record_id == 0u64 {
         true -> false,
         false -> {
@@ -513,7 +513,7 @@ public machine value_record_contains(
     set: ValueRecordSet,
     words: @[u64],
     record_id: u64
-) -> bool {
+) -> bool8 {
     match !set.any_recorded || record_id == 0u64 {
         true -> false,
         false -> {

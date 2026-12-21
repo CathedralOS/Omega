@@ -7,7 +7,7 @@
 machine clear_bool_slice(
     i: u64,
     count: u64,
-    buf: @mutable [bool]
+    buf: @mutable [bool8]
 )
     requires i <= count
     requires count <= buf.length
@@ -27,8 +27,8 @@ machine seed_roots_loop(
     subject_count: u64,
     q_tail: u64,
     roots: @[u64],
-    is_literal_subject: @[bool],
-    visited_subjects: @mutable [bool],
+    is_literal_subject: @[bool8],
+    visited_subjects: @mutable [bool8],
     queue: @mutable [u64]
 ) -> u64
     requires i <= root_count
@@ -41,7 +41,7 @@ machine seed_roots_loop(
         true -> q_tail,
         false -> {
             let s: u64 = roots[i];
-            let can_enqueue: bool = match s < subject_count && s < is_literal_subject.length && s < visited_subjects.length {
+            let can_enqueue: bool8 = match s < subject_count && s < is_literal_subject.length && s < visited_subjects.length {
                 true -> !is_literal_subject[s] && !visited_subjects[s] && q_tail < queue.length,
                 false -> false
             };
@@ -64,8 +64,8 @@ machine enqueue_eq_subjects(
     subject_count: u64,
     q_tail: u64,
     eq_subjects: @[u64],
-    is_literal_subject: @[bool],
-    visited_subjects: @mutable [bool],
+    is_literal_subject: @[bool8],
+    visited_subjects: @mutable [bool8],
     queue: @mutable [u64]
 ) -> u64
     requires pos <= end_pos
@@ -78,7 +78,7 @@ machine enqueue_eq_subjects(
         true -> q_tail,
         false -> {
             let s: u64 = eq_subjects[pos];
-            let can_enqueue: bool = match s < subject_count && s < is_literal_subject.length && s < visited_subjects.length {
+            let can_enqueue: bool8 = match s < subject_count && s < is_literal_subject.length && s < visited_subjects.length {
                 true -> !is_literal_subject[s] && !visited_subjects[s] && q_tail < queue.length,
                 false -> false
             };
@@ -104,9 +104,9 @@ machine expand_subject_eqs(
     subj_eqs: @[u64],
     eq_subj_offsets: @[u64],
     eq_subjects: @[u64],
-    is_literal_subject: @[bool],
-    visited_subjects: @mutable [bool],
-    selected_eqs: @mutable [bool],
+    is_literal_subject: @[bool8],
+    visited_subjects: @mutable [bool8],
+    selected_eqs: @mutable [bool8],
     queue: @mutable [u64]
 ) -> u64
     requires pos <= end_pos
@@ -121,7 +121,7 @@ machine expand_subject_eqs(
         true -> q_tail,
         false -> {
             let eq_idx: u64 = subj_eqs[pos];
-            let should_expand: bool = match eq_idx < eq_count && eq_idx < selected_eqs.length {
+            let should_expand: bool8 = match eq_idx < eq_count && eq_idx < selected_eqs.length {
                 true -> !selected_eqs[eq_idx],
                 false -> false
             };
@@ -173,9 +173,9 @@ machine bfs_meaning_loop(
     subj_eqs: @[u64],
     eq_subj_offsets: @[u64],
     eq_subjects: @[u64],
-    is_literal_subject: @[bool],
-    visited_subjects: @mutable [bool],
-    selected_eqs: @mutable [bool],
+    is_literal_subject: @[bool8],
+    visited_subjects: @mutable [bool8],
+    selected_eqs: @mutable [bool8],
     queue: @mutable [u64]
 )
     requires q_head <= q_tail
@@ -242,7 +242,7 @@ machine emit_selected_eqs_sorted(
     i: u64,
     eq_count: u64,
     out_cursor: u64,
-    selected_eqs: @[bool],
+    selected_eqs: @[bool8],
     out_eqs: @mutable [u64]
 ) -> u64
     requires i <= eq_count
@@ -268,13 +268,13 @@ public machine collect_connected_meaning_equations(
     eq_count: u64,
     root_count: u64,
     roots: @[u64],
-    is_literal_subject: @[bool],
+    is_literal_subject: @[bool8],
     subj_eq_offsets: @[u64],
     subj_eqs: @[u64],
     eq_subj_offsets: @[u64],
     eq_subjects: @[u64],
-    visited_subjects: @mutable [bool],
-    selected_eqs: @mutable [bool],
+    visited_subjects: @mutable [bool8],
+    selected_eqs: @mutable [bool8],
     queue: @mutable [u64],
     out_eqs: @mutable [u64]
 ) -> u64
@@ -337,7 +337,7 @@ machine count_incidence_degrees(
     subject_count: u64,
     eq_count: u64,
     pairs: @[IncidencePair],
-    is_literal_subject: @[bool],
+    is_literal_subject: @[bool8],
     subj_eq_offsets: @mutable [u64],
     eq_subj_offsets: @mutable [u64]
 )
@@ -426,7 +426,7 @@ machine scatter_incidence_edges(
     eq_count: u64,
     written: u64,
     pairs: @[IncidencePair],
-    is_literal_subject: @[bool],
+    is_literal_subject: @[bool8],
     subj_cursors: @mutable [u64],
     subj_eqs: @mutable [u64],
     eq_cursors: @mutable [u64],
@@ -490,7 +490,7 @@ public machine build_meaning_csr_from_incidence(
     eq_count: u64,
     pair_count: u64,
     pairs: @[IncidencePair],
-    is_literal_subject: @[bool],
+    is_literal_subject: @[bool8],
     subj_eq_offsets: @mutable [u64],
     subj_cursors: @mutable [u64],
     subj_eqs: @mutable [u64],

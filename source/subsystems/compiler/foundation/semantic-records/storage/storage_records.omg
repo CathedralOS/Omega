@@ -19,7 +19,7 @@ public data AtomicCellType [copy] {
 }
 
 public data OptAtomicCellType [copy] {
-    some: bool;
+    some: bool8;
     cell: AtomicCellType;
 }
 
@@ -79,13 +79,13 @@ public machine atomic_cell_scalar_type(
 
 public machine atomic_cell_is_compare_exchange_only(
     cell: AtomicCellType
-) -> bool {
+) -> bool8 {
     cell.kind == ATOMIC_CELL_INTEGER && |sc|::atomic_cell_scalar_is_compare_exchange_only(atomic_cell_scalar_type(cell))
 }
 
 public machine atomic_cell_is_supported(
     cell: AtomicCellType
-) -> bool {
+) -> bool8 {
     match cell.kind {
         0u8 -> true,
         1u8 -> |sc|::atomic_cell_scalar_supported(atomic_cell_scalar_type(cell)),
@@ -98,7 +98,7 @@ public machine atomic_cell_is_supported(
 
 public machine atomic_cell_has_bounds(
     cell: AtomicCellType
-) -> bool {
+) -> bool8 {
     cell.kind == ATOMIC_CELL_BOUNDED_INTEGER
 }
 
@@ -154,16 +154,16 @@ public data StructuralPlaceKind [copy] {
     position: u32;
     declaration_ordinal: u32;
     kind: u8;
-    has_construction: bool;
+    has_construction: bool8;
 }
 
 public data OptStructuralTypeId [copy] {
-    some: bool;
+    some: bool8;
     structural_type: u64;
 }
 
 public data OptOperationResultPlace [copy] {
-    some: bool;
+    some: bool8;
     producer_op: u64;
     structural_type: u64;
 }
@@ -204,13 +204,13 @@ public data TargetCarrierLayout [copy] {
 
 machine is_power_of_two_u64(
     v: u64
-) -> bool {
+) -> bool8 {
     v > 0u64 && (v & (v - 1u64)) == 0u64
 }
 
 public machine target_carrier_layout_valid(
     layout: TargetCarrierLayout
-) -> bool {
+) -> bool8 {
     layout.pointer_byte_size > 0u64 && is_power_of_two_u64(layout.pointer_byte_alignment) && layout.descriptor_byte_size > 0u64 && is_power_of_two_u64(layout.descriptor_byte_alignment)
         && layout.case_tag_byte_size > 0u64 && is_power_of_two_u64(layout.case_tag_byte_alignment)
 }

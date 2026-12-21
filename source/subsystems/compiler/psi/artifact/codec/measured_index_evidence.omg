@@ -63,7 +63,7 @@ public machine prove_element(
     minimum: u64,
     selector: |integer|::OperandFact,
     guarded_length: u64
-) -> bool {
+) -> bool8 {
     let goal: |place|::MeasuredIndexGoal = |place|::MeasuredIndexGoal::LessThan { obligation: obligation, index: index, length: length };
     let extent: |integer|::OperandFact = |integer|::OperandFact {
         has_bounds: true,
@@ -82,7 +82,7 @@ public machine push(
     goal: |place|::MeasuredIndexGoal,
     selector: |integer|::OperandFact,
     extent: |integer|::OperandFact
-) -> bool {
+) -> bool8 {
     push_read(input, machine_id, goal, selector, extent, 0)
 }
 
@@ -91,7 +91,7 @@ public machine push(
 public machine encode_goal(
     payload: @mutable |integer|::Payload,
     index: |scalar|::RuntimeIndex
-) -> bool {
+) -> bool8 {
     transition {
         index.value == 0 || index.measurement == 0 || index.measurement == index.value || index.extent != 0 -> false,
         !|scalar|::same_type(index.carrier, |scalar|::unsigned_type(64)) -> false,
@@ -111,7 +111,7 @@ machine push_read(
     selector: |integer|::OperandFact,
     extent: |integer|::OperandFact,
     guarded_length: u64
-) -> bool {
+) -> bool8 {
     transition goal {
         |place|::MeasuredIndexGoal::LessThan { obligation, index, length } -> {
             let upper: |integer|::Witness = |integer|::checked_endpoint(selector, true, 0, 18446744073709551615i128);
@@ -165,7 +165,7 @@ machine from_guard(
 
 machine relation(
     payload: @mutable |integer|::Payload,
-    strict: bool,
+    strict: bool8,
     left: u64,
     left_literal: i128,
     right: u64,

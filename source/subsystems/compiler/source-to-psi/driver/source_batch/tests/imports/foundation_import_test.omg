@@ -28,7 +28,7 @@ public trait FoundationImportTests {
 }
 
 machine check(
-    ok: bool
+    ok: bool8
 )
     crashes? Trap
     ensures ok {
@@ -189,7 +189,7 @@ public machine test_imported_identity_call_retains_its_fixed_target_and_carrier(
 
 machine identity_call(
     entry: @[u8],
-    installed: bool,
+    installed: bool8,
     expected: u8
 )
     requires entry.length <= 320
@@ -385,7 +385,7 @@ public machine test_domain_facts_use_the_resolved_mathematical_signature()
     machine premise(
         bytes: @[u8],
         count: u64,
-        accepted: bool
+        accepted: bool8
     )
         crashes? Trap {
         mutable symbols: |side|::ResolvedSyntaxSideTable;
@@ -445,7 +445,7 @@ public machine test_strict_comparison_types_its_own_embedded_integers()
 machine predicate(
     bytes: @[u8],
     count: u64,
-    accept: bool
+    accept: bool8
 )
     crashes? Trap {
     mutable symbols: |side|::ResolvedSyntaxSideTable;
@@ -484,7 +484,7 @@ machine predicate(
         rows: @[u32],
         value: u32,
         at: u64
-    ) -> bool
+    ) -> bool8
         requires at <= rows.length
         terminates by rows.length - at {
         transition {
@@ -756,8 +756,8 @@ machine check_call(
     bytes: @[u8],
     count: u64,
     identities: u64,
-    residual: bool,
-    accepted: bool
+    residual: bool8,
+    accepted: bool8
 )
     crashes? Trap {
     match count > bytes.length {

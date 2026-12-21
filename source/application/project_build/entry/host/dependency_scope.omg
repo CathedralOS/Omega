@@ -65,7 +65,7 @@ public data Step [copy] {
 public machine contains(
     stack: @Stack,
     directory: @[u8]
-) -> bool {
+) -> bool8 {
     active(stack, directory, 0)
 }
 
@@ -73,7 +73,7 @@ machine active(
     stack: @Stack,
     directory: @[u8],
     index: u64
-) -> bool
+) -> bool8
     requires index <= stack.depth
     terminates by stack.depth - index {
     transition {
@@ -154,7 +154,7 @@ machine save(
     prior: u64,
     limit: u64,
     index: u64
-) -> bool
+) -> bool8
     requires index <= limit
     terminates by limit - index {
     transition {
@@ -194,7 +194,7 @@ machine save(
 public machine project(
     stack: @Stack,
     issuer: @mutable |requests|::Host
-) -> bool {
+) -> bool8 {
     let depth: u64 = stack.depth;
     issuer.registrations = |registrations|::Registrations { .. };
     issuer.used = 0;
@@ -226,7 +226,7 @@ machine restore_requests(
     issuer: @mutable |requests|::Host,
     limit: u64,
     index: u64
-) -> bool
+) -> bool8
     requires index <= limit
     terminates by limit - index {
     transition {
@@ -322,7 +322,7 @@ machine restore_siblings(
     siblings: @mutable |children|::Workspace,
     limit: u64,
     index: u64
-) -> bool
+) -> bool8
     requires index <= limit
     terminates by limit - index {
     transition {

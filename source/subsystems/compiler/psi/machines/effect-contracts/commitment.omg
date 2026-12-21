@@ -24,7 +24,7 @@ public const COMMIT_ERR_OUT_OF_TELESCOPE: u8 = 2u8;
 public const COMMIT_ERR_INVALID_SPAN: u8 = 3u8;
 
 public data BoolDepSlice [copy] {
-    concrete: bool;
+    concrete: bool8;
     start: u64;
     len: u64;
 }
@@ -89,7 +89,7 @@ machine hash_bool_dep_params_loop(
     start: u64,
     idx: u64,
     len: u64
-) -> bool
+) -> bool8
     requires start <= param_pool.length
     requires len <= param_pool.length - start
     requires idx <= len
@@ -107,7 +107,7 @@ machine hash_bool_dep_slice(
     enc: @mutable |dde|::DomainDigestEncoder,
     dep: BoolDepSlice,
     param_pool: @[u32]
-) -> bool {
+) -> bool8 {
     match dep.start <= param_pool.length && dep.len <= param_pool.length - dep.start {
         false -> false,
         true -> {
@@ -125,7 +125,7 @@ machine hash_portable_field_steps_loop(
     idx: u64,
     len: u64,
     text_pool: @[u8]
-) -> bool
+) -> bool8
     requires start <= field_steps.length
     requires len <= field_steps.length - start
     requires idx <= len
@@ -155,7 +155,7 @@ public machine hash_portable_write_path(
     path: PortableWriteEntry,
     field_steps: @[PortableFieldStep],
     text_pool: @[u8]
-) -> bool {
+) -> bool8 {
     transition path.kind == PWE_NATIVE_ADDRESS {
         true -> {
             |dde|::dde_byte(enc, 1u8);
@@ -187,7 +187,7 @@ machine hash_portable_entries_loop(
     len: u64,
     field_steps: @[PortableFieldStep],
     text_pool: @[u8]
-) -> bool
+) -> bool8
     requires len <= entries.length
     requires idx <= len
     terminates by len - idx {
@@ -205,7 +205,7 @@ machine hash_portable_entries_loop(
 public machine commit_published_write_frame(
     enc: @mutable |dde|::DomainDigestEncoder,
     base: [u8; 32],
-    is_some: bool,
+    is_some: bool8,
     entries: @[PortableWriteEntry],
     entries_len: u64,
     field_steps: @[PortableFieldStep],
@@ -238,7 +238,7 @@ machine hash_portable_mappings_loop(
     len: u64,
     field_steps: @[PortableFieldStep],
     text_pool: @[u8]
-) -> bool
+) -> bool8
     requires len <= mappings.length
     requires idx <= len
     terminates by len - idx {
@@ -291,14 +291,14 @@ machine hash_portable_mappings_loop(
 
 public machine hash_portable_write_frame_dependency(
     enc: @mutable |dde|::DomainDigestEncoder,
-    is_some: bool,
+    is_some: bool8,
     concrete: @[PortableWriteEntry],
     concrete_len: u64,
     mappings: @[PortableWriteFrameMapping],
     mappings_len: u64,
     field_steps: @[PortableFieldStep],
     text_pool: @[u8]
-) -> bool
+) -> bool8
     requires concrete_len <= concrete.length
     requires mappings_len <= mappings.length {
     transition !is_some {
@@ -325,7 +325,7 @@ machine check_portable_mapping_binders_loop(
     idx: u64,
     len: u64,
     parameter_count: u64
-) -> bool
+) -> bool8
     requires len <= mappings.length
     requires idx <= len
     terminates by len - idx {
@@ -351,7 +351,7 @@ public machine template_contract_commitment(
     crash_panic: BoolDepSlice,
     termination: BoolDepSlice,
     param_pool: @[u32],
-    wf_is_some: bool,
+    wf_is_some: bool8,
     wf_concrete: @[PortableWriteEntry],
     wf_concrete_len: u64,
     wf_mappings: @[PortableWriteFrameMapping],
@@ -382,7 +382,7 @@ public machine template_contract_commitment(
                                     transition v4 != COMMIT_OK {
                                         true -> CommitmentResult { status: v4, digest: zero },
                                         false -> {
-                                            let wf_ok: bool = !wf_is_some || check_portable_mapping_binders_loop(
+                                            let wf_ok: bool8 = !wf_is_some || check_portable_mapping_binders_loop(
                                                 wf_mappings,
                                                 0u64,
                                                 wf_mappings_len,
@@ -394,12 +394,12 @@ public machine template_contract_commitment(
                                                     |dde|::dde_init(enc, @DOMAIN_MACHINE_TEMPLATE_V7[..]);
                                                     |dde|::dde_raw(enc, @base[..]);
                                                     |dde|::dde_len(enc, parameter_count);
-                                                    let h0: bool = hash_bool_dep_slice(enc, suspension, param_pool);
-                                                    let h1: bool = h0 && hash_bool_dep_slice(enc, blocking, param_pool);
-                                                    let h2: bool = h1 && hash_bool_dep_slice(enc, crash_trap, param_pool);
-                                                    let h3: bool = h2 && hash_bool_dep_slice(enc, crash_panic, param_pool);
-                                                    let h4: bool = h3 && hash_bool_dep_slice(enc, termination, param_pool);
-                                                    let h5: bool = h4 && hash_portable_write_frame_dependency(
+                                                    let h0: bool8 = hash_bool_dep_slice(enc, suspension, param_pool);
+                                                    let h1: bool8 = h0 && hash_bool_dep_slice(enc, blocking, param_pool);
+                                                    let h2: bool8 = h1 && hash_bool_dep_slice(enc, crash_trap, param_pool);
+                                                    let h3: bool8 = h2 && hash_bool_dep_slice(enc, crash_panic, param_pool);
+                                                    let h4: bool8 = h3 && hash_bool_dep_slice(enc, termination, param_pool);
+                                                    let h5: bool8 = h4 && hash_portable_write_frame_dependency(
                                                         enc,
                                                         wf_is_some,
                                                         wf_concrete,

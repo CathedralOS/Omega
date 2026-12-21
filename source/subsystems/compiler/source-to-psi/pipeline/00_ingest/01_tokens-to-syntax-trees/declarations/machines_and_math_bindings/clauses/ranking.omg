@@ -31,7 +31,7 @@ public machine parse_ranked_subjects(
     table: @mutable |trees|::SyntaxTreeTables,
     stack: @mutable |refs|::Stack
 ) -> Result {
-    let tuple: bool = |input|::cursor_code(stream, cursor) == |input|::PUNCT_LEFT_PAREN;
+    let tuple: bool8 = |input|::cursor_code(stream, cursor) == |input|::PUNCT_LEFT_PAREN;
     let generation: u32 = item.path.start.generation;
     item.ranking_view = |spans|::PageHandleSpan { .. };
     item.ranking_view_arguments = |spans|::PageHandleSpan { .. };
@@ -150,7 +150,7 @@ public machine parse_bounds(
         |expressions|::ExpressionResult::Refused { error, site } -> Result::Expression { error: error, site: site },
         |expressions|::ExpressionResult::Parsed { handle as start, rest as separator } -> {
             let punctuation: u8 = |input|::cursor_code(stream, separator);
-            let inclusive: bool = punctuation == |tokens|::PUNCT_BASE + |punct|::PUNCT_DOT_DOT_EQUAL;
+            let inclusive: bool8 = punctuation == |tokens|::PUNCT_BASE + |punct|::PUNCT_DOT_DOT_EQUAL;
             transition inclusive || punctuation == |tokens|::PUNCT_BASE + |punct|::PUNCT_DOT_DOT {
                 false -> Result::MissingSeparator { site: separator },
                 true -> {

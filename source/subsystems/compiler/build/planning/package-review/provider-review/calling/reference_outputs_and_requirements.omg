@@ -35,7 +35,7 @@ public data ResultElisionDecision [copy] {
 }
 
 public data ResolvedElidedRegion [copy] {
-    resolved: bool;
+    resolved: bool8;
     region_kind: u8;
     region_identity: u64;
     next_elided_count: u64;
@@ -47,8 +47,8 @@ public data StoragePathSegment [copy] {
 }
 
 public data StoragePathNormalizationResult [copy] {
-    valid: bool;
-    rewrote_fixed_index: bool;
+    valid: bool8;
+    rewrote_fixed_index: bool8;
     segment_count: u64;
 }
 
@@ -85,8 +85,7 @@ public machine select_result_elision_mode(
     first_declared_region_identity: u64
 ) -> ResultElisionDecision
     requires next_elided_count <= 1000000u64
-    requires declared_matching_count <= 1000000u64
-{
+    requires declared_matching_count <= 1000000u64 {
     let total_candidates: u64 = next_elided_count + declared_matching_count;
     match total_candidates == 0u64 {
         true -> ResultElisionDecision {
@@ -123,8 +122,7 @@ public machine resolve_elided_region(
     decision: ResultElisionDecision,
     next_elided_count: u64
 ) -> ResolvedElidedRegion
-    requires next_elided_count <= 1000000u64
-{
+    requires next_elided_count <= 1000000u64 {
     match decision.elision_kind == ELISION_INPUT || decision.elision_kind == ELISION_RESULT_NONE {
         true ->
             ResolvedElidedRegion {
@@ -157,13 +155,12 @@ machine normalize_storage_path_loop(
     segment_count: u64,
     segment_index: u64,
     normalized_out: @mutable [StoragePathSegment],
-    rewrote_any: bool
+    rewrote_any: bool8
 ) -> StoragePathNormalizationResult
     requires segment_count <= raw_segments.length
     requires segment_count <= normalized_out.length
     requires segment_index <= segment_count
-    terminates by segment_count - segment_index
-{
+    terminates by segment_count - segment_index {
     match segment_index == segment_count {
         true -> StoragePathNormalizationResult {
                 valid: true,
@@ -201,11 +198,10 @@ machine segments_all_valid(
     raw_segments: @[StoragePathSegment],
     segment_count: u64,
     segment_index: u64
-) -> bool
+) -> bool8
     requires segment_count <= raw_segments.length
     requires segment_index <= segment_count
-    terminates by segment_count - segment_index
-{
+    terminates by segment_count - segment_index {
     match segment_index == segment_count {
         true -> true,
         false ->
@@ -222,8 +218,7 @@ public machine normalize_declared_storage_path(
     normalized_out: @mutable [StoragePathSegment]
 ) -> StoragePathNormalizationResult
     requires segment_count <= raw_segments.length
-    requires segment_count <= normalized_out.length
-{
+    requires segment_count <= normalized_out.length {
     match segments_all_valid(raw_segments, segment_count, 0u64) {
         false -> StoragePathNormalizationResult {
                 valid: false,
@@ -235,34 +230,34 @@ public machine normalize_declared_storage_path(
 }
 
 public machine data_definition_is_retained(
-    is_public: bool,
-    has_private_owner: bool,
-    package_matches_private_owner: bool,
-    is_checked_shape: bool,
-    has_conformance_bounds: bool,
-    has_quotient: bool
-) -> bool {
-    let visible: bool = is_public || (has_private_owner && package_matches_private_owner);
+    is_public: bool8,
+    has_private_owner: bool8,
+    package_matches_private_owner: bool8,
+    is_checked_shape: bool8,
+    has_conformance_bounds: bool8,
+    has_quotient: bool8
+) -> bool8 {
+    let visible: bool8 = is_public || (has_private_owner && package_matches_private_owner);
     visible && is_checked_shape && !has_conformance_bounds && !has_quotient
 }
 
 public machine validate_checked_method_owner_and_receiver(
-    has_expected_service: bool,
-    published_matches_expected: bool,
-    published_declaration_matches_owner: bool,
-    has_published_application: bool,
-    has_declaring_receiver: bool,
-    receiver_application_matches: bool,
-    receiver_has_arguments: bool,
-    receiver_has_lifetime_arguments: bool,
-    has_schema_receiver_applications: bool,
-    has_extra_declaring_receiver: bool
-) -> bool {
-    let owner_matches: bool = match has_expected_service {
+    has_expected_service: bool8,
+    published_matches_expected: bool8,
+    published_declaration_matches_owner: bool8,
+    has_published_application: bool8,
+    has_declaring_receiver: bool8,
+    receiver_application_matches: bool8,
+    receiver_has_arguments: bool8,
+    receiver_has_lifetime_arguments: bool8,
+    has_schema_receiver_applications: bool8,
+    has_extra_declaring_receiver: bool8
+) -> bool8 {
+    let owner_matches: bool8 = match has_expected_service {
         true -> published_matches_expected,
         false -> published_declaration_matches_owner
     };
-    let exact_receiver: bool = match has_published_application {
+    let exact_receiver: bool8 = match has_published_application {
         true -> has_declaring_receiver && receiver_application_matches,
         false ->
             match has_declaring_receiver {
@@ -274,30 +269,30 @@ public machine validate_checked_method_owner_and_receiver(
 }
 
 public machine validate_checked_method_scalar_contract(
-    completion_matches: bool,
-    same_stack_bytes_matches: bool,
-    terminates_matches: bool,
-    has_boundary_declaration: bool,
-    suspend_matches: bool,
-    block_matches: bool,
-    has_termination_premises: bool
-) -> bool {
+    completion_matches: bool8,
+    same_stack_bytes_matches: bool8,
+    terminates_matches: bool8,
+    has_boundary_declaration: bool8,
+    suspend_matches: bool8,
+    block_matches: bool8,
+    has_termination_premises: bool8
+) -> bool8 {
     completion_matches && same_stack_bytes_matches && terminates_matches && has_boundary_declaration && suspend_matches && block_matches && !has_termination_premises
 }
 
 public machine validate_checked_requirement_axes_and_role(
-    declares_no_crash_route: bool,
-    has_authored_crash_routes: bool,
-    boundary_has_crash_routes: bool,
-    is_callable_role: bool,
-    is_provider_execution: bool,
-    has_conformance_bounds: bool,
-    is_default_method: bool,
-    has_normal_qualifications: bool,
-    has_root_introductions: bool,
-    has_result_reference_regions: bool
-) -> bool {
-    let crash_axes_consistent: bool = declares_no_crash_route != has_authored_crash_routes && declares_no_crash_route == !boundary_has_crash_routes;
+    declares_no_crash_route: bool8,
+    has_authored_crash_routes: bool8,
+    boundary_has_crash_routes: bool8,
+    is_callable_role: bool8,
+    is_provider_execution: bool8,
+    has_conformance_bounds: bool8,
+    is_default_method: bool8,
+    has_normal_qualifications: bool8,
+    has_root_introductions: bool8,
+    has_result_reference_regions: bool8
+) -> bool8 {
+    let crash_axes_consistent: bool8 = declares_no_crash_route != has_authored_crash_routes && declares_no_crash_route == !boundary_has_crash_routes;
     crash_axes_consistent && is_callable_role && is_provider_execution && !has_conformance_bounds && !is_default_method && !has_normal_qualifications
         && !has_root_introductions && !has_result_reference_regions
 }
@@ -306,17 +301,16 @@ machine entries_sorted_non_decreasing(
     entries: @[SortedSourcePathEntry],
     entry_count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires entry_count <= entries.length
     requires idx <= entry_count
-    terminates by entry_count - idx
-{
+    terminates by entry_count - idx {
     match entry_count <= 1u64 || idx >= entry_count - 1u64 {
         true -> true,
         false -> {
             let cur: SortedSourcePathEntry = entries[idx];
             let next: SortedSourcePathEntry = entries[idx + 1u64];
-            let ordered: bool = cur.source_set_key < next.source_set_key || (cur.source_set_key == next.source_set_key && cur.result_path_key <= next.result_path_key);
+            let ordered: bool8 = cur.source_set_key < next.source_set_key || (cur.source_set_key == next.source_set_key && cur.result_path_key <= next.result_path_key);
             match ordered {
                 false -> false,
                 true -> entries_sorted_non_decreasing(entries, entry_count, idx + 1u64)
@@ -338,8 +332,7 @@ machine group_sorted_result_paths_loop(
     requires entry_index <= entry_count
     requires group_count <= entry_index
     ensures result <= entry_count
-    terminates by entry_count - entry_index
-{
+    terminates by entry_count - entry_index {
     match entry_index < entry_count {
         false -> group_count,
         true -> {
@@ -388,8 +381,7 @@ public machine group_sorted_result_paths_by_source_set(
 ) -> u64
     requires entry_count <= sorted_entries.length
     requires entry_count <= groups_out.length
-    ensures result <= entry_count
-{
+    ensures result <= entry_count {
     match entries_sorted_non_decreasing(sorted_entries, entry_count, 0u64) {
         false -> 0u64,
         true -> group_sorted_result_paths_loop(sorted_entries, entry_count, 0u64, groups_out, 0u64, 0u64)

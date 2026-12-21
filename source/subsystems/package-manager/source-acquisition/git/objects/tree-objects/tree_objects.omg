@@ -26,7 +26,7 @@ public machine tree_objects_project_member_subtree(
 
 public machine tree_objects_is_dot_gitmodules_slice(
     seg: @[u8]
-) -> bool {
+) -> bool8 {
     |gp|::is_dot_gitmodules_slice(seg)
 }
 
@@ -91,7 +91,7 @@ public machine tree_objects_unique_path_slice_contains(
     slots: @[u64],
     path_pool: @[u8],
     target: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     |gp|::unique_path_slice_contains(header, entries, slots, path_pool, target)
 }
@@ -103,7 +103,7 @@ public machine tree_objects_unique_path_slice_insert(
     path_pool: @[u8],
     path_offset: u64,
     path_len: u64
-) -> bool
+) -> bool8
     reaches none {
     |gp|::unique_path_slice_insert(header, entries, slots, path_pool, path_offset, path_len)
 }
@@ -114,7 +114,7 @@ public machine tree_objects_ingest_git_tree_entries_slice(
     max_entries: u64,
     max_bytes: u64,
     max_depth: u64,
-    whole_tree: bool,
+    whole_tree: bool8,
     unique_entries: @mutable [|gp|::UniquePathSpanEntry],
     unique_slots: @mutable [u64]
 ) -> |gp|::TreeIngestResult {

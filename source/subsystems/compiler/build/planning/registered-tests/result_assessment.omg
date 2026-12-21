@@ -72,11 +72,11 @@ public data PsiTermination [copy] {
 public data NativeTermination [copy] {
     target_profile: u8;
     status: ProcessExitObservation;
-    can_exit: bool;
+    can_exit: bool8;
 }
 
 public data StreamDiff [copy] {
-    differs: bool;
+    differs: bool8;
     stream: u8;
     offset: u64;
 }
@@ -88,10 +88,10 @@ public data CompareObservationsResult [copy] {
 }
 
 public data AssessmentOutcome [copy] {
-    failed: bool;
-    psi_passed: bool;
-    native_passed: bool;
-    has_unavailable: bool;
+    failed: bool8;
+    psi_passed: bool8;
+    native_passed: bool8;
+    has_unavailable: bool8;
     compare_verdict: u8;
 }
 
@@ -127,7 +127,7 @@ public machine trap_presentation(
 public machine matches_host_presentation(
     status: ProcessExitObservation,
     semantic_status: i32,
-    host_is_unix: bool
+    host_is_unix: bool8
 ) -> u8 {
     |obs|::matches_host_presentation(observed(status), semantic_status, host_is_unix)
 }
@@ -154,7 +154,7 @@ machine psi_termination(
 machine native_termination(
     term: NativeTermination,
     host_profile: u8,
-    host_is_unix: bool
+    host_is_unix: bool8
 ) -> |rt|::NativeTermination {
     |rt|::NativeTermination {
         target_profile: term.target_profile,
@@ -181,7 +181,7 @@ public machine native_matches_psi_termination(
     native_term: NativeTermination,
     psi_term: PsiTermination,
     host_profile: u8,
-    host_is_unix: bool
+    host_is_unix: bool8
 ) -> u8 {
     |rt|::native_termination_matches(native_termination(native_term, host_profile, host_is_unix), psi_termination(psi_term))
 }
@@ -224,7 +224,7 @@ public machine compare_observations(
     native_file_pool: @[u8],
     native_files: @[|fo|::ObservedFileEntry],
     host_profile: u8,
-    host_is_unix: bool
+    host_is_unix: bool8
 ) -> CompareObservationsResult {
     let term_match: u8 = native_matches_psi_termination(native_term, psi_term, host_profile, host_is_unix);
     match term_match == MATCH_DIFFERS {
@@ -287,27 +287,27 @@ public machine compare_observations(
 // plus `EXECUTION_MODE_COMPARE` agreement into the overall pass/fail outcome.
 public machine assess_registered_test(
     psi_status: u8,
-    has_native: bool,
+    has_native: bool8,
     native_status: u8,
     execution_mode: u8,
-    both_observed: bool,
+    both_observed: bool8,
     comparison_verdict: u8
 ) -> AssessmentOutcome {
-    let psi_status_valid: bool = psi_status <= ENGINE_UNAVAILABLE;
-    let native_status_valid: bool = !has_native || native_status <= ENGINE_UNAVAILABLE;
-    let mode_valid: bool = execution_mode == |pw|::EXECUTION_MODE_INTERPRET || execution_mode == |pw|::EXECUTION_MODE_AVAILABLE || execution_mode == |pw|::EXECUTION_MODE_COMPARE;
+    let psi_status_valid: bool8 = psi_status <= ENGINE_UNAVAILABLE;
+    let native_status_valid: bool8 = !has_native || native_status <= ENGINE_UNAVAILABLE;
+    let mode_valid: bool8 = execution_mode == |pw|::EXECUTION_MODE_INTERPRET || execution_mode == |pw|::EXECUTION_MODE_AVAILABLE || execution_mode == |pw|::EXECUTION_MODE_COMPARE;
 
-    let psi_passed: bool = psi_status == ENGINE_OK;
-    let psi_failed: bool = !psi_status_valid || psi_status == ENGINE_FAILED || psi_status == ENGINE_INCOMPLETE;
-    let psi_unavail: bool = psi_status == ENGINE_UNAVAILABLE;
+    let psi_passed: bool8 = psi_status == ENGINE_OK;
+    let psi_failed: bool8 = !psi_status_valid || psi_status == ENGINE_FAILED || psi_status == ENGINE_INCOMPLETE;
+    let psi_unavail: bool8 = psi_status == ENGINE_UNAVAILABLE;
 
-    let native_passed: bool = has_native && native_status == ENGINE_OK;
-    let native_failed: bool = has_native && (!native_status_valid || native_status == ENGINE_FAILED || native_status == ENGINE_INCOMPLETE);
-    let native_unavail: bool = has_native && native_status == ENGINE_UNAVAILABLE;
+    let native_passed: bool8 = has_native && native_status == ENGINE_OK;
+    let native_failed: bool8 = has_native && (!native_status_valid || native_status == ENGINE_FAILED || native_status == ENGINE_INCOMPLETE);
+    let native_unavail: bool8 = has_native && native_status == ENGINE_UNAVAILABLE;
 
-    let any_passed: bool = psi_passed || native_passed;
-    let base_failed: bool = !mode_valid || psi_failed || native_failed || !any_passed;
-    let has_unavailable: bool = psi_unavail || native_unavail;
+    let any_passed: bool8 = psi_passed || native_passed;
+    let base_failed: bool8 = !mode_valid || psi_failed || native_failed || !any_passed;
+    let has_unavailable: bool8 = psi_unavail || native_unavail;
 
     match execution_mode == |pw|::EXECUTION_MODE_COMPARE {
         true -> {

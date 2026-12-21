@@ -125,7 +125,7 @@ public machine collect_unique_span_keys(
 
 public machine foundation_scalar_bin_is_valid(
     op: u8
-) -> bool {
+) -> bool8 {
     |fe|::fe_scalar_bin_is_valid(op)
 }
 
@@ -144,7 +144,7 @@ public machine foundation_par_chunk_count(
 
 public machine foundation_full_prop_is_atomic(
     kind: u8
-) -> bool {
+) -> bool8 {
     |fe|::fe_full_prop_is_atomic(kind)
 }
 
@@ -156,25 +156,25 @@ public machine foundation_full_prop_rank(
 
 public machine foundation_memory_ordering_valid_for_load(
     ordering: u8
-) -> bool {
+) -> bool8 {
     |fe|::fe_memory_ordering_valid_for_load(ordering)
 }
 
 public machine foundation_packed_integer_is_valid(
     primitive: u16
-) -> bool {
+) -> bool8 {
     |fe|::fe_packed_integer_is_valid(primitive)
 }
 
 public machine foundation_stage_is_valid(
     stage_id: u16
-) -> bool {
+) -> bool8 {
     |fe|::fe_stage_is_valid(stage_id)
 }
 
 public machine foundation_psi_opt_valid(
     tag: u8
-) -> bool {
+) -> bool8 {
     |fe|::fe_psi_opt_valid(tag)
 }
 

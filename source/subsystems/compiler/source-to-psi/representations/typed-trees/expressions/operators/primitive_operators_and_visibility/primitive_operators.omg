@@ -41,7 +41,7 @@ public data TextSpan [copy] {
 
 public machine accepts_integer_literal(
     prim: u8
-) -> bool {
+) -> bool8 {
     prim == PRIM_U32 || prim == PRIM_U64 || prim == PRIM_I32 || prim == PRIM_ADDR
 }
 
@@ -84,7 +84,7 @@ public machine builtin_integer_result_carrier(
 public machine integer_peer_operand_carrier(
     operator: u8,
     peer: u8,
-    right_operand: bool
+    right_operand: bool8
 ) -> u8 {
     match peer == PRIM_ADDR && (operator == OP_ADD || (operator == OP_SUB && right_operand)) {
         true -> PRIM_U64,
@@ -94,19 +94,19 @@ public machine integer_peer_operand_carrier(
 
 public machine float_operation_returns_boolean(
     operator: u8
-) -> bool {
+) -> bool8 {
     operator == OP_EQ || operator == OP_NE || operator == OP_LT || operator == OP_LE || operator == OP_GT || operator == OP_GE
 }
 
 public machine primitive_float_binary_format(
-    namespace_is_float: bool,
-    has_matching_spelling: bool,
+    namespace_is_float: bool8,
+    has_matching_spelling: bool8,
     operator: u8,
     left_prim: u8,
     right_prim: u8,
     return_prim: u8
 ) -> u8 {
-    let valid_op: bool = operator == OP_ADD || operator == OP_SUB || operator == OP_MUL || operator == OP_DIV || float_operation_returns_boolean(operator);
+    let valid_op: bool8 = operator == OP_ADD || operator == OP_SUB || operator == OP_MUL || operator == OP_DIV || float_operation_returns_boolean(operator);
     match namespace_is_float && has_matching_spelling && valid_op && left_prim == right_prim {
         false -> FLOAT_FMT_NONE,
         true -> {
@@ -173,7 +173,7 @@ machine push_byte(
 machine write_joined_spans_loop(
     pool: @[u8],
     spans: @[TextSpan],
-    sep_double_colon: bool,
+    sep_double_colon: bool8,
     idx: u64,
     out: @mutable [u8],
     written: u64
@@ -204,7 +204,7 @@ public machine write_boundary_operator_identity(
     pool: @[u8],
     path_spans: @[TextSpan],
     param_spans: @[TextSpan],
-    has_return: bool,
+    has_return: bool8,
     return_span: TextSpan,
     out: @mutable [u8]
 ) -> u64

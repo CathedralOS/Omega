@@ -27,8 +27,8 @@ public data OriginSpan [copy] {
 
 public data IdentityFormationRow [copy] {
     declaration: u32;
-    has_owner_identity: bool;
-    has_carrier_identity: bool;
+    has_owner_identity: bool8;
+    has_carrier_identity: bool8;
     origins_start: u32;
     origins_len: u32;
     carriers_len: u32;
@@ -117,7 +117,7 @@ public machine evidence_seal_intact(
     enc: @mutable |de|::DomainDigestEncoder,
     parts: @[u8],
     stored: [u8; 32]
-) -> bool {
+) -> bool8 {
     let actual: [u8; 32] = evidence_seal_fingerprint(enc, parts);
     |wire|::bytes32_eq(actual, stored)
 }
@@ -129,7 +129,7 @@ public machine evidence_seal_intact(
 public machine validate_identity_formation_rows(
     rows: @[IdentityFormationRow],
     origins: @[OriginSpan],
-    has_proof_evidence: bool,
+    has_proof_evidence: bool8,
     signature_len: u64
 ) -> u8 {
     match rows.length == 0u64 {
@@ -146,7 +146,7 @@ public machine validate_identity_formation_rows(
         start: u64,
         len: u64,
         origin_offset: u64
-    ) -> bool
+    ) -> bool8
         requires start <= origins.length && len <= origins.length - start && origin_offset <= len
         terminates by len - origin_offset {
         transition origin_offset < len {
@@ -166,7 +166,7 @@ public machine validate_identity_formation_rows(
         origins: @[OriginSpan],
         signature_len: u64,
         row_index: u64,
-        has_prev: bool,
+        has_prev: bool8,
         prev_decl: u32
     ) -> u8
         requires row_index <= rows.length
@@ -245,7 +245,7 @@ public machine verify_identity_formation_suffix(
 public machine citation_key_lt(
     a: TheoremCitationKey,
     b: TheoremCitationKey
-) -> bool {
+) -> bool8 {
     a.machine_id < b.machine_id || (a.machine_id == b.machine_id && (a.site_op_id < b.site_op_id || (a.site_op_id == b.site_op_id && a.proof_position < b.proof_position)))
 }
 
@@ -369,7 +369,7 @@ public machine citation_range_for_site(
         k: TheoremCitationKey,
         machine_id: u64,
         site_op_id: u64
-    ) -> bool {
+    ) -> bool8 {
         k.machine_id == machine_id && k.site_op_id == site_op_id
     }
 
@@ -377,7 +377,7 @@ public machine citation_range_for_site(
         machine_id: u64,
         site_op_id: u64,
         k: TheoremCitationKey
-    ) -> bool {
+    ) -> bool8 {
         machine_id < k.machine_id || (machine_id == k.machine_id && site_op_id < k.site_op_id)
     }
 
@@ -385,7 +385,7 @@ public machine citation_range_for_site(
         k: TheoremCitationKey,
         machine_id: u64,
         site_op_id: u64
-    ) -> bool {
+    ) -> bool8 {
         k.machine_id < machine_id || (k.machine_id == machine_id && k.site_op_id < site_op_id)
     }
 
@@ -393,7 +393,7 @@ public machine citation_range_for_site(
         k: TheoremCitationKey,
         machine_id: u64,
         site_op_id: u64
-    ) -> bool {
+    ) -> bool8 {
         k.machine_id < machine_id || (k.machine_id == machine_id && k.site_op_id <= site_op_id)
     }
 
@@ -478,7 +478,7 @@ public machine citation_range_for_site(
 public machine closed_callable_contains(
     sorted_callables: @[u64],
     contract_id: u64
-) -> bool {
+) -> bool8 {
     match sorted_callables.length == 0u64 {
         true -> false,
         _ -> {
@@ -495,7 +495,7 @@ public machine closed_callable_contains(
                                 true -> false,
                                 _ -> {
                                     let probe: u64 = contract_id - 1u64;
-                                    let dense_one: bool = match probe < sorted_callables.length {
+                                    let dense_one: bool8 = match probe < sorted_callables.length {
                                         true -> sorted_callables[probe] == contract_id,
                                         _ -> false
                                     };
@@ -503,7 +503,7 @@ public machine closed_callable_contains(
                                         true -> true,
                                         _ -> {
                                             let offset: u64 = contract_id - first;
-                                            let dense_base: bool = match offset < sorted_callables.length {
+                                            let dense_base: bool8 = match offset < sorted_callables.length {
                                                 true -> sorted_callables[offset] == contract_id,
                                                 _ -> false
                                             };
@@ -526,7 +526,7 @@ public machine closed_callable_contains(
         target: u64,
         low_index: u64,
         remaining_span: u64
-    ) -> bool
+    ) -> bool8
         requires low_index <= arr.length, remaining_span <= arr.length - low_index
         terminates by remaining_span {
         transition remaining_span > 0u64 {

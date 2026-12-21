@@ -30,7 +30,7 @@ public const IDENTITY_KIND_RUNTIME_VALUE: u8 = 6u8;
 public data SymbolIdentity [copy] {
     arena_index: u32;
     generation: u32;
-    is_valid: bool;
+    is_valid: bool8;
 }
 
 public data SymbolFlagEntry [copy] {
@@ -39,7 +39,7 @@ public data SymbolFlagEntry [copy] {
 }
 
 public data SetFlagOutcome [copy] {
-    recorded: bool;
+    recorded: bool8;
     slot: u64;
 }
 
@@ -56,7 +56,7 @@ public data StaticOperandIdentity [copy] {
 public data ApplicationKeyDescriptor [copy] {
     template_arena: u32;
     template_generation: u32;
-    has_requirement: bool;
+    has_requirement: bool8;
     requirement_arena: u32;
     requirement_generation: u32;
     argument_offset: u64;
@@ -71,12 +71,12 @@ public data ApplicationIndexEntry [copy] {
 }
 
 public data ApplicationLookupResult [copy] {
-    found: bool;
+    found: bool8;
     entry_index: u64;
 }
 
 public data ApplicationInsertResult [copy] {
-    inserted: bool;
+    inserted: bool8;
     entry_index: u64;
     new_entry_count: u64;
     new_bucket_count: u64;
@@ -108,7 +108,7 @@ public machine has_symbol_flag(
     symbol_flags: @[SymbolFlagEntry],
     symbol: SymbolIdentity,
     flag: u8
-) -> bool {
+) -> bool8 {
     let slot: u64 = symbol.arena_index as u64;
     match symbol.is_valid && slot < symbol_flags.length {
         false -> false,
@@ -127,7 +127,7 @@ public machine refresh_closed_requirements(
     closed_slot_count: u64,
     active_closed_symbols: @[SymbolIdentity],
     active_closed_count: u64,
-    dirty: bool
+    dirty: bool8
 ) -> |output|::OutputCounts
     requires closed_slot_count <= closed_slots.length, active_closed_count <= active_closed_symbols.length
     ensures result.written_count <= closed_slots.length {
@@ -383,7 +383,7 @@ machine byte_slices_equal_loop(
     right_offset: u64,
     slice_length: u64,
     byte_index: u64
-) -> bool
+) -> bool8
     requires left_offset <= payload_bytes.length, slice_length <= payload_bytes.length - left_offset, right_offset <= payload_bytes.length, slice_length <= payload_bytes.length - right_offset, byte_index <= slice_length
     terminates by slice_length - byte_index {
     transition byte_index < slice_length {
@@ -402,7 +402,7 @@ machine u32_slices_equal_loop(
     right_offset: u64,
     slice_length: u64,
     slot_index: u64
-) -> bool
+) -> bool8
     requires left_offset <= trait_argument_slots.length, slice_length <= trait_argument_slots.length - left_offset, right_offset <= trait_argument_slots.length, slice_length <= trait_argument_slots.length - right_offset, slot_index <= slice_length
     terminates by slice_length - slot_index {
     transition slot_index < slice_length {
@@ -420,7 +420,7 @@ machine operand_identities_equal(
     right: StaticOperandIdentity,
     trait_argument_slots: @[u32],
     payload_bytes: @[u8]
-) -> bool {
+) -> bool8 {
     match left.kind == right.kind {
         false -> false,
         true ->
@@ -461,7 +461,7 @@ machine key_arguments_equal_loop(
     argument_index: u64,
     trait_argument_slots: @[u32],
     payload_bytes: @[u8]
-) -> bool
+) -> bool8
     requires left_offset <= arguments.length, argument_length <= arguments.length - left_offset, right_offset <= arguments.length, argument_length <= arguments.length - right_offset, argument_index <= argument_length
     terminates by argument_length - argument_index {
     transition argument_index < argument_length {
@@ -486,8 +486,8 @@ public machine application_keys_equal(
     arguments: @[StaticOperandIdentity],
     trait_argument_slots: @[u32],
     payload_bytes: @[u8]
-) -> bool {
-    let requirement_matches: bool = match left.has_requirement == right.has_requirement {
+) -> bool8 {
+    let requirement_matches: bool8 = match left.has_requirement == right.has_requirement {
         false -> false,
         true ->
             match left.has_requirement {
@@ -560,7 +560,7 @@ machine find_probe_loop(
                 true -> ApplicationLookupResult { found: false, entry_index: 0u64 },
                 false -> {
                     let candidate_index: u64 = raw_entry as u64;
-                    let matched: bool = match candidate_index < entry_count && candidate_index < entries.length {
+                    let matched: bool8 = match candidate_index < entry_count && candidate_index < entries.length {
                         true -> {
                             let candidate: ApplicationIndexEntry = entries[candidate_index];
                             candidate.hash == hash && application_keys_equal(candidate.key, key, arguments, trait_argument_slots, payload_bytes)
@@ -617,7 +617,7 @@ machine place_bucket_entry_loop(
     bucket_slot: u64,
     probes_remaining: u64,
     entry_slot_u32: u32
-) -> bool
+) -> bool8
     requires bucket_count <= buckets.length, bucket_slot < bucket_count
     terminates by probes_remaining {
     transition probes_remaining > 0u64 {
@@ -645,14 +645,14 @@ machine rehash_entries_loop(
     entry_index: u64,
     buckets: @mutable [u32],
     bucket_count: u64
-) -> bool
+) -> bool8
     requires entry_index <= entry_count, entry_count <= entries.length, entry_count < 1000000000u64, bucket_count > 0u64, bucket_count <= buckets.length
     terminates by entry_count - entry_index {
     transition entry_index < entry_count {
         false -> true,
         true -> {
             let start_slot: u64 = entries[entry_index].hash % bucket_count;
-            let placed: bool = place_bucket_entry_loop(buckets, bucket_count, start_slot, bucket_count, entry_index as u32);
+            let placed: bool8 = place_bucket_entry_loop(buckets, bucket_count, start_slot, bucket_count, entry_index as u32);
             match placed {
                 false -> false,
                 true -> rehash_entries_loop(entries, entry_count, entry_index + 1u64, buckets, bucket_count)
@@ -683,7 +683,7 @@ public machine application_index_insert(
                 new_bucket_count: bucket_count
             },
         true -> {
-            let needs_rehash: bool = bucket_count == 0u64 || (entry_count + 1u64) * 10u64 > bucket_count * 7u64;
+            let needs_rehash: bool8 = bucket_count == 0u64 || (entry_count + 1u64) * 10u64 > bucket_count * 7u64;
             match needs_rehash {
                 true -> {
                     let target_bucket_count: u64 = match bucket_count == 0u64 {
@@ -699,7 +699,7 @@ public machine application_index_insert(
                             },
                         true -> {
                             clear_buckets_loop(buckets, target_bucket_count, 0u64);
-                            let rehashed: bool = rehash_entries_loop(entries, entry_count, 0u64, buckets, target_bucket_count);
+                            let rehashed: bool8 = rehash_entries_loop(entries, entry_count, 0u64, buckets, target_bucket_count);
                             match rehashed {
                                 false ->
                                     ApplicationInsertResult {
@@ -733,7 +733,7 @@ machine finish_application_insert(
     requires entry_count < entries.length, entry_count < 1000000000u64, bucket_count > 0u64, bucket_count <= buckets.length
     ensures result.new_entry_count <= entries.length, result.new_bucket_count <= buckets.length {
     let start_slot: u64 = hash % bucket_count;
-    let placed: bool = place_bucket_entry_loop(buckets, bucket_count, start_slot, bucket_count, entry_count as u32);
+    let placed: bool8 = place_bucket_entry_loop(buckets, bucket_count, start_slot, bucket_count, entry_count as u32);
     match placed {
         false -> ApplicationInsertResult {
                 inserted: false,
@@ -762,14 +762,14 @@ machine finish_application_insert(
 public machine symbol_order_less(
     left: SymbolIdentity,
     right: SymbolIdentity
-) -> bool {
+) -> bool8 {
     left.arena_index < right.arena_index || (left.arena_index == right.arena_index && left.generation < right.generation)
 }
 
 public machine symbol_order_equal(
     left: SymbolIdentity,
     right: SymbolIdentity
-) -> bool {
+) -> bool8 {
     left.arena_index == right.arena_index && left.generation == right.generation
 }
 
@@ -778,7 +778,7 @@ public machine contains_case_branch(
     case_branches: @[SymbolIdentity],
     branch_count: u64,
     target: SymbolIdentity
-) -> bool
+) -> bool8
     requires branch_count <= case_branches.length {
     contains_case_branch_loop(case_branches, 0u64, branch_count, target)
 }
@@ -788,7 +788,7 @@ machine contains_case_branch_loop(
     low_index: u64,
     remaining_span: u64,
     target: SymbolIdentity
-) -> bool
+) -> bool8
     requires low_index <= case_branches.length, remaining_span <= case_branches.length - low_index
     terminates by remaining_span {
     transition remaining_span > 0u64 {
@@ -826,7 +826,7 @@ machine is_strictly_sorted_range_loop(
     case_branches: @[SymbolIdentity],
     start_index: u64,
     last_index: u64
-) -> bool
+) -> bool8
     requires start_index <= last_index, last_index < case_branches.length
     terminates by last_index - start_index {
     transition start_index < last_index {
@@ -938,7 +938,7 @@ machine dedup_sorted_case_branches_loop(
         false -> write_count,
         true -> {
             let candidate: SymbolIdentity = case_branches[read_index];
-            let is_duplicate: bool = match write_count > 0u64 {
+            let is_duplicate: bool8 = match write_count > 0u64 {
                 true -> symbol_order_equal(case_branches[write_count - 1u64], candidate),
                 false -> false
             };
@@ -987,7 +987,7 @@ public machine canonicalize_appended_case_branches(
 public machine should_prepare_new_types(
     before_count: u64,
     after_count: u64
-) -> bool {
+) -> bool8 {
     after_count > before_count
 }
 
@@ -995,7 +995,7 @@ public machine should_prepare_new_types(
 // only materialize an owned copy when specialized const evaluation settled entries.
 public machine should_materialize_values_owned(
     settled_count: u64
-) -> bool {
+) -> bool8 {
     settled_count > 0u64
 }
 
@@ -1003,12 +1003,12 @@ public machine should_materialize_values_owned(
 public machine can_close_entry_arguments(
     parameter_count: u64,
     argument_count: u64
-) -> bool {
+) -> bool8 {
     parameter_count > 0u64 && parameter_count == argument_count
 }
 
 public data ClosedRequirementRefreshResult [copy] {
-    rescanned: bool;
+    rescanned: bool8;
     required_count: u64;
     slot_count: u64;
     revision: u64;
@@ -1023,7 +1023,7 @@ public machine refresh_closed_requirements_if_revision_changed(
     closed_slot_count: u64,
     active_closed_symbols: @[SymbolIdentity],
     active_closed_count: u64,
-    dirty: bool,
+    dirty: bool8,
     previous_revision: u64,
     current_revision: u64
 ) -> ClosedRequirementRefreshResult

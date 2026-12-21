@@ -19,7 +19,7 @@ public const WITNESS_ACTION_CAPACITY_EXCEEDED: u8 = 3u8;
 public const MAX_WITNESS_INDICES: u64 = 16u64;
 
 public data SpecializedDemandGate [copy] {
-    has_demand: bool;
+    has_demand: bool8;
     original_machine_count: u64;
     current_machine_count: u64;
     original_type_count: u64;
@@ -27,10 +27,10 @@ public data SpecializedDemandGate [copy] {
 }
 
 public data FrozenJudgmentPlan [copy] {
-    prepare_provider_choices: bool;
-    use_provider_declaration_roots: bool;
-    attach_calling_selections: bool;
-    attach_provider_selections: bool;
+    prepare_provider_choices: bool8;
+    use_provider_declaration_roots: bool8;
+    attach_calling_selections: bool8;
+    attach_provider_selections: bool8;
 }
 
 public data WitnessRetryDecision [copy] {
@@ -49,7 +49,7 @@ public data WitnessRetryOutcome [copy] {
 // AND specialization added at least one new machine or type reference.
 public machine should_evaluate_specialized_demand(
     gate: SpecializedDemandGate
-) -> bool
+) -> bool8
     reaches none {
     match !gate.has_demand {
         true -> false,
@@ -86,10 +86,10 @@ public machine plan_frozen_judgment_providers(
 // witness lowering ONLY when initial judgment failed solely in witnesses AND
 // mutable stubs + roster were present.
 public machine decide_witness_retry_action_into(
-    initial_accepted: bool,
-    used_mutable_stubs: bool,
-    has_roster: bool,
-    has_failing_witnesses: bool,
+    initial_accepted: bool8,
+    used_mutable_stubs: bool8,
+    has_roster: bool8,
+    has_failing_witnesses: bool8,
     failing_witnesses: @[u64],
     out_retry_witnesses: @mutable [u64]
 ) -> WitnessRetryOutcome
@@ -140,10 +140,10 @@ public machine decide_witness_retry_action_into(
 }
 
 public machine decide_witness_retry_action(
-    initial_accepted: bool,
-    used_mutable_stubs: bool,
-    has_roster: bool,
-    has_failing_witnesses: bool,
+    initial_accepted: bool8,
+    used_mutable_stubs: bool8,
+    has_roster: bool8,
+    has_failing_witnesses: bool8,
     failing_witnesses: @[u64],
     output: @mutable WitnessRetryDecision
 ) -> u8
@@ -180,7 +180,7 @@ public const REFUSAL_KIND_RULE_VIOLATION: u8 = 1u8;
 public const REFUSAL_KIND_UNSUPPORTED_CONSTRUCT: u8 = 2u8;
 
 public data Stage05CallRefusal [copy] {
-    has_source_span: bool;
+    has_source_span: bool8;
     span_start: u64;
     span_end: u64;
     refusal_kind: u8;
@@ -191,7 +191,7 @@ public data Stage05CallRefusal [copy] {
 // offending call target's span so both source checking and publication locate
 // the failing contract predicate call instead of only naming a machine ID.
 public machine preserve_stage05_call_refusal_span(
-    has_existing_span: bool,
+    has_existing_span: bool8,
     existing_start: u64,
     existing_end: u64,
     call_target_start: u64,
@@ -221,7 +221,7 @@ public machine preserve_stage05_call_refusal_span(
 public machine stage05_refusals_match_across_check_and_publish(
     check_refusal: Stage05CallRefusal,
     publish_refusal: Stage05CallRefusal
-) -> bool
+) -> bool8
     reaches none {
     check_refusal.has_source_span == publish_refusal.has_source_span && (!check_refusal.has_source_span || (check_refusal.span_start == publish_refusal.span_start
         && check_refusal.span_end == publish_refusal.span_end)) && check_refusal.refusal_kind == publish_refusal.refusal_kind

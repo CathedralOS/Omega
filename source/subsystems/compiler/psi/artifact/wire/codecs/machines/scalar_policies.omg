@@ -19,7 +19,7 @@ public machine resolve(
     rows: @|catalog|::QualificationRows,
     owner: u64,
     bindings: @mutable Bindings
-) -> bool {
+) -> bool8 {
     transition {
         rows.set_count > rows.sets.length || rows.domain_count > rows.domains.length || rows.coercions_start > rows.coercions_end || rows.coercions_end > bytes.length ->
             false,
@@ -36,7 +36,7 @@ machine policies(
     ids: @[|names|::IdentitySlot],
     rows: @|catalog|::QualificationRows,
     left: u64
-) -> bool
+) -> bool8
     terminates by left {
     transition {
         left == 0 -> true,
@@ -67,7 +67,7 @@ public machine admits(
     rows: @|catalog|::QualificationRows,
     set: u64,
     ty: |places|::ScalarTypeWire
-) -> bool {
+) -> bool8 {
     set == 0 || (ty.tag == |places|::SCALAR_INTEGER && (ty.sub_tag == 1 || ty.sub_tag == 2) && matches(rows, set, ty, rows.set_count))
 
     machine matches(
@@ -75,7 +75,7 @@ public machine admits(
         set: u64,
         ty: |places|::ScalarTypeWire,
         left: u64
-    ) -> bool
+    ) -> bool8
         terminates by left {
         transition {
             left == 0 || left > rows.sets.length -> false,
@@ -89,7 +89,7 @@ public machine admits(
         domain: u64,
         ty: |places|::ScalarTypeWire,
         left: u64
-    ) -> bool
+    ) -> bool8
         terminates by left {
         transition {
             left == 0 || left > rows.domains.length -> false,
@@ -108,7 +108,7 @@ machine changes(
     owner: u64,
     bindings: @mutable Bindings,
     left: u64
-) -> bool
+) -> bool8
     terminates by left {
     transition {
         reader.offset == bytes.length -> true,
@@ -132,13 +132,13 @@ machine changes(
 
 public machine complete(
     bindings: @Bindings
-) -> bool {
+) -> bool8 {
     consumed(bindings, bindings.total)
 
     machine consumed(
         bindings: @Bindings,
         left: u64
-    ) -> bool
+    ) -> bool8
         terminates by left {
         transition {
             left == 0 -> true,
@@ -159,7 +159,7 @@ public machine transfer(
     destination: u64,
     before: u64,
     after: u64
-) -> bool {
+) -> bool8 {
     transition {
         before == after -> true,
         edge == 0 || source == destination || (before != 0 && after != 0) -> false,
@@ -173,7 +173,7 @@ public machine transfer(
         source: u64,
         destination: u64,
         left: u64
-    ) -> bool
+    ) -> bool8
         terminates by left {
         transition {
             left == 0 || left > changes.length -> false,
@@ -196,7 +196,7 @@ public machine transfer(
 machine valid_fields(
     rows: @|catalog|::QualificationRows,
     left: u64
-) -> bool
+) -> bool8
     terminates by left {
     transition {
         left == 0 -> true,

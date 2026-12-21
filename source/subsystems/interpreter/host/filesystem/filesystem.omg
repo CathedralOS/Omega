@@ -16,19 +16,19 @@ use windows/windows_mapped.omg as win_mapped;
 
 public machine fs_new_context_policy(
     delegation_kind: u8,
-    host_directory_opened: bool
+    host_directory_opened: bool8
 ) -> |fs_core|::FilesystemContextPolicy {
     |fs_core|::new_filesystem_context_policy(delegation_kind, host_directory_opened)
 }
 
 public machine fs_is_context_confined(
     policy: |fs_core|::FilesystemContextPolicy
-) -> bool {
+) -> bool8 {
     |fs_core|::is_context_confined(policy)
 }
 
 public machine fs_finish_darwin_mapped_result(
-    succeeded: bool,
+    succeeded: bool8,
     value: i64,
     error_errno: i32
 ) -> |fs_darwin|::DarwinMappedOutcome {
@@ -46,14 +46,14 @@ public machine fs_can_dispatch_confined_posix_op(
     policy: |fs_core|::FilesystemContextPolicy,
     host_profile: u8,
     operation: u8
-) -> bool {
+) -> bool8 {
     |fs_priv|::can_dispatch_confined_posix_op(policy, host_profile, operation)
 }
 
 public machine fs_matching_windows_host(
     target_profile: u8,
     host_profile: u8
-) -> bool {
+) -> bool8 {
     |win_contracts|::matching_windows_host(target_profile, host_profile)
 }
 

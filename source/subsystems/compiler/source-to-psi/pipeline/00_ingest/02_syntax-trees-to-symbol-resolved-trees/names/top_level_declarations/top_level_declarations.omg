@@ -16,9 +16,9 @@ public machine top_level_expected_machine_binder_kind(
 }
 
 public machine top_level_should_merge_owner_type_parameters(
-    has_owner: bool,
+    has_owner: bool8,
     owner_type_param_count: u64
-) -> bool {
+) -> bool8 {
     |mso|::should_merge_owner_type_parameters(has_owner, owner_type_param_count)
 }
 

@@ -77,29 +77,29 @@ const REFUSAL_RESOURCE_LIMIT: u8 = 6u8;
 
 data SemanticBuildSpec [copy] {
     entry_machine_id: u64;
-    service_cycle: bool;
-    zero_entry_digest: bool;
+    service_cycle: bool8;
+    zero_entry_digest: bool8;
     safety_op_count: u8;
     safety_tag: u8;
     parameter_sign: u8;
-    block_parameter: bool;
-    narrow_count: bool;
+    block_parameter: bool8;
+    narrow_count: bool8;
 }
 
 data EvidenceSpec [copy] {
-    has_evidence: bool;
+    has_evidence: bool8;
     seal_count: u32;
     owner0: u64;
     obligation0: u64;
     owner1: u64;
     obligation1: u64;
-    corrupt_proof_payload: bool;
+    corrupt_proof_payload: bool8;
     integer_op: u8;
     integer_rhs: u64;
 }
 
 machine require_ok(
-    cond: bool
+    cond: bool8
 )
     ensures cond
     crashes? Trap {
@@ -162,7 +162,7 @@ machine put_u8(
 machine put_bool(
     writer: @mutable |wire|::WireWriter,
     target: @mutable [u8],
-    value: bool
+    value: bool8
 )
     crashes? Trap {
     require_ok(|wire|::write_bool(writer, target, value) == |codec|::CODEC_OK);
@@ -241,7 +241,7 @@ machine put_minimal_machine_contract(
     writer: @mutable |wire|::WireWriter,
     target: @mutable [u8],
     contract_id: u64,
-    with_declaration: bool,
+    with_declaration: bool8,
     parameter_sign: u8
 )
     crashes? Trap {
@@ -540,7 +540,7 @@ machine build_non_scalar_semantic(
 
 machine build_publication_metadata(
     bufs: @mutable ModuleInspectionTestBufs,
-    include_entry_owner: bool
+    include_entry_owner: bool8
 ) -> u64
     ensures result <= 1024u64
     crashes? Trap {
@@ -580,7 +580,7 @@ machine write_sealed_entry(
     start: u64,
     owner: u64,
     obligation: u64,
-    corrupt_proof_payload: bool
+    corrupt_proof_payload: bool8
 )
     requires start <= 430u64
     crashes? Trap {
@@ -664,9 +664,9 @@ machine build_evidence_section(
 machine wrap_artifact(
     bufs: @mutable ModuleInspectionTestBufs,
     sem_len: u64,
-    has_debug: bool,
-    has_publication: bool,
-    include_entry_owner: bool,
+    has_debug: bool8,
+    has_publication: bool8,
+    include_entry_owner: bool8,
     ev: EvidenceSpec
 ) -> u64
     requires sem_len <= 4096u64
@@ -748,7 +748,7 @@ machine inspect_default(
 machine is_record_refusal(
     res: |mi|::ModuleInspection,
     expected: u8
-) -> bool {
+) -> bool8 {
     match res {
         |mi|::ModuleInspection::RecordRefusal { reason } ->
             match reason {
@@ -1100,7 +1100,7 @@ public machine test_integer_seal_must_match_the_site(
         bufs: @mutable ModuleInspectionTestBufs,
         spec: SemanticBuildSpec,
         evidence: EvidenceSpec,
-        valid: bool
+        valid: bool8
     )
         crashes? Trap {
         let length: u64 = build_non_scalar_semantic(@mutable bufs.semantic[..], spec);
@@ -1540,7 +1540,7 @@ public machine test_module_inspection_attached_publication_and_declaration_scrat
                 let entry_decl: u32 = ((4u64 - (index % 4u64)) * 10u64) as u32;
                 tables.program_entry_contracts[index].schema_declaration = entry_decl;
                 // Every 4th calling request has declaration_ok = false; others cycle 33, 22, 11.
-                let ok: bool = (index % 4u64) != 0u64;
+                let ok: bool8 = (index % 4u64) != 0u64;
                 tables.calling_policy_requests[index].declaration_ok = ok;
                 tables.calling_policy_requests[index].declaration_identity = ((3u64 - (index % 3u64)) * 11u64) as u32;
                 fill_unsorted_contracts(tables, index + 1u64)
@@ -1601,7 +1601,7 @@ public machine test_provider_signatures_bind_types_and_positions_across_local_id
 
     machine valid(
         bufs: @ModuleInspectionTestBufs
-    ) -> bool {
+    ) -> bool8 {
         |signatures|::matches(@bufs.semantic[..], @bufs.tables.boundary_machines[0], @bufs.tables.machines[0].contract)
     }
 
@@ -1702,7 +1702,7 @@ public machine test_provider_candidate_references_resolve_in_the_decoded_module(
     machine valid(
         bufs: @ModuleInspectionTestBufs,
         counts: @|catalog|::ModuleSectionCounts
-    ) -> bool {
+    ) -> bool8 {
         |mi|::validate_declaration_references(@bufs.semantic[..], @bufs.identities[..3], counts, @bufs.tables)
     }
 
@@ -1820,7 +1820,7 @@ public machine test_selected_provider_requires_unique_schema_target_and_exact_cu
     machine valid(
         bufs: @ModuleInspectionTestBufs,
         counts: @|catalog|::ModuleSectionCounts
-    ) -> bool {
+    ) -> bool8 {
         |mi|::validate_declaration_references(@bufs.semantic[..96], @bufs.identities[..5], counts, @bufs.tables)
     }
 }
@@ -1872,7 +1872,7 @@ public machine test_callable_rows_resolve_against_live_names_and_declarations(
     machine valid(
         bufs: @ModuleInspectionTestBufs,
         counts: @|catalog|::ModuleSectionCounts
-    ) -> bool {
+    ) -> bool8 {
         |mi|::validate_declaration_references("ab", @bufs.identities[..3], counts, @bufs.tables)
     }
 }
@@ -1933,7 +1933,7 @@ public machine test_boundary_service_references_use_the_live_inventory(
         bytes: @[u8],
         bufs: @ModuleInspectionTestBufs,
         counts: @|catalog|::ModuleSectionCounts
-    ) -> bool {
+    ) -> bool8 {
         |mi|::validate_declaration_references(bytes, @bufs.identities[..1], counts, @bufs.tables)
     }
 }
@@ -2013,7 +2013,7 @@ public machine test_invocation_positions_follow_the_complete_signature(
         bytes: @[u8],
         bufs: @ModuleInspectionTestBufs,
         counts: @|catalog|::ModuleSectionCounts
-    ) -> bool {
+    ) -> bool8 {
         |mi|::validate_declaration_references(bytes, @bufs.identities[..2], counts, @bufs.tables)
     }
 }
@@ -2127,7 +2127,7 @@ public machine test_descriptor_goals_bind_the_live_contract_and_selected_machine
     machine valid(
         bufs: @ModuleInspectionTestBufs,
         counts: @|catalog|::ModuleSectionCounts
-    ) -> bool {
+    ) -> bool8 {
         |mi|::validate_declaration_references(@bufs.artifact[..], @bufs.identities[..3], counts, @bufs.tables)
     }
 }

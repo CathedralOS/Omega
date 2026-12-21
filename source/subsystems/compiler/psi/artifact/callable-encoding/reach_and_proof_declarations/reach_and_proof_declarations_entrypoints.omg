@@ -3,7 +3,7 @@ use reach_wire_codec.omg as rwc;
 
 public machine reach_and_proof_is_valid_callable_invocation_tag(
     tag: u8
-) -> bool {
+) -> bool8 {
     |pdfc|::is_valid_callable_invocation_tag(tag)
 }
 

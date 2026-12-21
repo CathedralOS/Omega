@@ -153,7 +153,7 @@ public machine validate_single_root_term_table(
             pos: u64,
             count: u64,
             cur_row: u32
-        ) -> bool
+        ) -> bool8
             requires start <= handles.length && count <= handles.length - start
             requires pos <= count
             terminates by count - pos {

@@ -13,7 +13,7 @@ public trait RecordConstructorsTests {
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition (cond) {
@@ -200,7 +200,7 @@ machine populate_record_12(
     transition field_index < field_count {
         false -> {},
         true -> {
-            let is_scalar: bool = (field_index % 2u64) == 0u64;
+            let is_scalar: bool8 = (field_index % 2u64) == 0u64;
             let field_kind: u64 = match is_scalar {
                 true -> |rec|::INIT_SCALAR,
                 false -> |rec|::INIT_STRUCTURAL
@@ -234,7 +234,7 @@ machine populate_array_12(
     transition element_index < element_count {
         false -> {},
         true -> {
-            let direct_proj: bool = (element_index % 3u64) != 0u64;
+            let direct_proj: bool8 = (element_index % 3u64) != 0u64;
             elements[element_index] = |arr|::ArrayElementInput {
                 place_id: 100u64 + element_index,
                 is_owned: true,

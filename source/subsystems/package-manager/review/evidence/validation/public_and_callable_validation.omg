@@ -71,16 +71,16 @@ public data CallablePolicyRow [copy] {
     identity_owner_kind: u8;
     role: u8;
     supply: u8;
-    has_declared_reach: bool;
-    has_checked_body_reach: bool;
-    has_declared_sync_invocations: bool;
-    has_declared_may_suspend: bool;
-    declared_may_suspend: bool;
-    checked_may_suspend: bool;
-    has_declared_may_block: bool;
-    declared_may_block: bool;
-    checked_may_block: bool;
-    has_declared_termination: bool;
+    has_declared_reach: bool8;
+    has_checked_body_reach: bool8;
+    has_declared_sync_invocations: bool8;
+    has_declared_may_suspend: bool8;
+    declared_may_suspend: bool8;
+    checked_may_suspend: bool8;
+    has_declared_may_block: bool8;
+    declared_may_block: bool8;
+    checked_may_block: bool8;
+    has_declared_termination: bool8;
     crash_interface: u8;
     crash_inferred_kind: u8;
 }
@@ -104,12 +104,12 @@ public data DataMemberSummary [copy] {
     retired_payload_start: u64;
     retired_payload_len: u64;
     kind: u8;
-    has_identity: bool;
+    has_identity: bool8;
 }
 
 public data DataPayloadFieldSummary [copy] {
     name_hash: u64;
-    has_identity: bool;
+    has_identity: bool8;
     identity: u64;
 }
 
@@ -118,11 +118,11 @@ public data DomainPolicySummary [copy] {
     constituent_len: u64;
     access_plan_rule_count: u64;
     semantic_role_len: u64;
-    predicate_present: bool;
+    predicate_present: bool8;
     requirements_kind: u8;
-    has_issuance: bool;
-    has_access_plan: bool;
-    has_classification: bool;
+    has_issuance: bool8;
+    has_access_plan: bool8;
+    has_classification: bool8;
 }
 
 public data TraitRequirementSummary [copy] {
@@ -130,11 +130,11 @@ public data TraitRequirementSummary [copy] {
     parameter_count: u64;
     struct_pos_start: u64;
     struct_pos_len: u64;
-    trait_is_boundary: bool;
-    has_default_realization: bool;
-    service_reach_is_installation_bound: bool;
-    has_service_reach: bool;
-    has_return_type: bool;
+    trait_is_boundary: bool8;
+    has_default_realization: bool8;
+    service_reach_is_installation_bound: bool8;
+    has_service_reach: bool8;
+    has_return_type: bool8;
 }
 
 public data BorrowOriginSummary [copy] {
@@ -142,9 +142,9 @@ public data BorrowOriginSummary [copy] {
     result_path_start: u64;
     result_path_len: u64;
     param_index: u32;
-    is_projected: bool;
-    has_param_index: bool;
-    has_projected_paths: bool;
+    is_projected: bool8;
+    has_param_index: bool8;
+    has_projected_paths: bool8;
 }
 
 machine u64_subset_sorted(
@@ -153,7 +153,7 @@ machine u64_subset_sorted(
     sub_len: u64,
     sup_start: u64,
     sup_len: u64
-) -> bool
+) -> bool8
     reaches none {
     match sub_start <= pool.length && sub_len <= pool.length - sub_start && sup_start <= pool.length && sup_len <= pool.length - sup_start {
         false -> false,
@@ -168,7 +168,7 @@ machine u64_subset_sorted(
         sup_len: u64,
         sub_offset: u64,
         sup_offset: u64
-    ) -> bool
+    ) -> bool8
         requires sub_start <= pool.length
             && sub_len <= pool.length - sub_start
             && sup_start <= pool.length
@@ -209,7 +209,7 @@ public machine crash_guards_contain_truth(
     guards: @[CrashGuardSummary],
     start: u64,
     len: u64
-) -> bool
+) -> bool8
     reaches none {
     match len > 0u64 && start < guards.length && len <= guards.length - start {
         false -> false,
@@ -228,7 +228,7 @@ public machine validate_crash_routes(
     match r_start <= routes.length && r_len <= routes.length - r_start {
         false -> PUB_ERR_CRASH_ROUTE_GUARDS,
         true -> {
-            let r_ord: bool = match r_len <= 1u64 {
+            let r_ord: bool8 = match r_len <= 1u64 {
                 true -> true,
                 false -> routes_ordered(routes, r_start, r_len, 1u64)
             };
@@ -244,7 +244,7 @@ public machine validate_crash_routes(
         start: u64,
         len: u64,
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires start <= routes.length && len <= routes.length - start && idx >= 1u64 && idx <= len
         terminates by len - idx {
         transition idx < len {
@@ -262,7 +262,7 @@ public machine validate_crash_routes(
         start: u64,
         len: u64,
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires start <= guards.length && len <= guards.length - start && idx >= 1u64 && idx <= len
         terminates by len - idx {
         transition idx < len {
@@ -294,7 +294,7 @@ public machine validate_crash_routes(
                 match rt.guard_start <= guards.length && rt.guard_len <= guards.length - rt.guard_start && rt.guard_len > 0u64 {
                     false -> PUB_ERR_CRASH_ROUTE_GUARDS,
                     true -> {
-                        let g_ord: bool = match rt.guard_len <= 1u64 {
+                        let g_ord: bool8 = match rt.guard_len <= 1u64 {
                             true -> true,
                             false -> guards_ordered(guards, rt.guard_start, rt.guard_len, 1u64)
                         };
@@ -323,7 +323,7 @@ public machine validate_callable_policy(
     crash_guards: @[CrashGuardSummary]
 ) -> u8
     reaches none {
-    let c_ord: bool = match callables.length <= 1u64 {
+    let c_ord: bool8 = match callables.length <= 1u64 {
         true -> true,
         false -> callables_ordered(callables, 1u64)
     };
@@ -335,7 +335,7 @@ public machine validate_callable_policy(
     machine callables_ordered(
         callables: @[CallablePolicyRow],
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires idx >= 1u64 && idx <= callables.length
         terminates by callables.length - idx {
         transition idx < callables.length {
@@ -378,28 +378,28 @@ public machine validate_callable_policy(
                         match c.identity_owner_kind != |bv|::OWNER_KIND_PACKAGE || c.identity_owner_pkg != package_id {
                             true -> PUB_ERR_FOREIGN_CALLABLE,
                             false -> {
-                                let boundary_supply: bool = c.supply == |bv|::CALLABLE_SUPPLY_BOUNDARY || c.supply == |bv|::CALLABLE_SUPPLY_TOP_LEVEL_REQUIREMENT
+                                let boundary_supply: bool8 = c.supply == |bv|::CALLABLE_SUPPLY_BOUNDARY || c.supply == |bv|::CALLABLE_SUPPLY_TOP_LEVEL_REQUIREMENT
                                     || c.supply == |bv|::CALLABLE_SUPPLY_ADMISSION_CLAIM;
-                                let known_role: bool = c.role == |bv|::CALLABLE_ROLE_PUBLIC || c.role == |bv|::CALLABLE_ROLE_BUILD || c.role == |bv|::CALLABLE_ROLE_BOUNDARY
+                                let known_role: bool8 = c.role == |bv|::CALLABLE_ROLE_PUBLIC || c.role == |bv|::CALLABLE_ROLE_BUILD || c.role == |bv|::CALLABLE_ROLE_BOUNDARY
                                     || c.role == |bv|::CALLABLE_ROLE_PRIVATE_ASSUMPTION || c.role == |bv|::CALLABLE_ROLE_PRIVATE_EXTERNAL || c.role == |bv|::CALLABLE_ROLE_PRIVATE_CHECKED;
-                                let known_supply: bool = c.supply == |bv|::CALLABLE_SUPPLY_CHECKED_BODY || c.supply == |bv|::CALLABLE_SUPPLY_BOUNDARY
+                                let known_supply: bool8 = c.supply == |bv|::CALLABLE_SUPPLY_CHECKED_BODY || c.supply == |bv|::CALLABLE_SUPPLY_BOUNDARY
                                     || c.supply == |bv|::CALLABLE_SUPPLY_TOP_LEVEL_REQUIREMENT || c.supply == |bv|::CALLABLE_SUPPLY_ADMISSION_CLAIM
                                     || c.supply == |bv|::CALLABLE_SUPPLY_EXTERNAL_REALIZATION || c.supply == |bv|::CALLABLE_SUPPLY_REQUIREMENT;
-                                let bad_role_supply: bool = !known_role || !known_supply || (c.role == |bv|::CALLABLE_ROLE_PRIVATE_ASSUMPTION
+                                let bad_role_supply: bool8 = !known_role || !known_supply || (c.role == |bv|::CALLABLE_ROLE_PRIVATE_ASSUMPTION
                                     && c.supply != |bv|::CALLABLE_SUPPLY_ADMISSION_CLAIM) || (c.role == |bv|::CALLABLE_ROLE_PRIVATE_EXTERNAL && c.supply != |bv|::CALLABLE_SUPPLY_EXTERNAL_REALIZATION)
                                     || (c.role == |bv|::CALLABLE_ROLE_PRIVATE_CHECKED && c.supply != |bv|::CALLABLE_SUPPLY_CHECKED_BODY) || (c.role == |bv|::CALLABLE_ROLE_BOUNDARY
                                     && !boundary_supply) || (c.role == |bv|::CALLABLE_ROLE_PUBLIC && boundary_supply);
                                 match bad_role_supply {
                                     true -> PUB_ERR_ROLE_SUPPLY_MISMATCH,
                                     false -> {
-                                        let is_exported: bool = c.role == |bv|::CALLABLE_ROLE_PUBLIC || c.role == |bv|::CALLABLE_ROLE_BOUNDARY
+                                        let is_exported: bool8 = c.role == |bv|::CALLABLE_ROLE_PUBLIC || c.role == |bv|::CALLABLE_ROLE_BOUNDARY
                                             || c.role == |bv|::CALLABLE_ROLE_PRIVATE_ASSUMPTION || c.role == |bv|::CALLABLE_ROLE_PRIVATE_EXTERNAL;
-                                        let has_published_reach: bool = c.has_declared_reach || c.has_checked_body_reach;
+                                        let has_published_reach: bool8 = c.has_declared_reach || c.has_checked_body_reach;
                                         match is_exported && (!has_published_reach || !c.has_declared_sync_invocations || !c.has_declared_may_suspend
                                                 || !c.has_declared_may_block) {
                                             true -> PUB_ERR_MISSING_AUTHORITY_LIMIT,
                                             false -> {
-                                                let needs_term: bool = c.role == |bv|::CALLABLE_ROLE_BOUNDARY || c.role == |bv|::CALLABLE_ROLE_PRIVATE_ASSUMPTION
+                                                let needs_term: bool8 = c.role == |bv|::CALLABLE_ROLE_BOUNDARY || c.role == |bv|::CALLABLE_ROLE_PRIVATE_ASSUMPTION
                                                     || c.role == |bv|::CALLABLE_ROLE_PRIVATE_EXTERNAL;
                                                 match needs_term && !c.has_declared_termination {
                                                     true -> PUB_ERR_MISSING_TERMINATION_IFACE,
@@ -411,7 +411,7 @@ public machine validate_callable_policy(
                                                                         || (c.has_declared_may_block && !c.declared_may_block && c.checked_may_block) {
                                                                     true -> PUB_ERR_BEHAVIOR_EXCEEDS_LIMIT,
                                                                     false -> {
-                                                                        let bad_checked_reach: bool = (!c.has_checked_body_reach && c.supply == |bv|::CALLABLE_SUPPLY_CHECKED_BODY)
+                                                                        let bad_checked_reach: bool8 = (!c.has_checked_body_reach && c.supply == |bv|::CALLABLE_SUPPLY_CHECKED_BODY)
                                                                             || (c.has_checked_body_reach && c.supply != |bv|::CALLABLE_SUPPLY_CHECKED_BODY
                                                                             && c.supply != |bv|::CALLABLE_SUPPLY_BOUNDARY);
                                                                         match bad_checked_reach {
@@ -420,7 +420,7 @@ public machine validate_callable_policy(
                                                                                 match c.req_realization_len > 0u64 && c.supply != |bv|::CALLABLE_SUPPLY_CHECKED_BODY {
                                                                                     true -> PUB_ERR_REQ_REALIZATION_SUPPLY,
                                                                                     false -> {
-                                                                                        let dep_ok: bool = match c.has_declared_reach {
+                                                                                        let dep_ok: bool8 = match c.has_declared_reach {
                                                                                             false -> true,
                                                                                             true ->
                                                                                                 u64_subset_sorted(
@@ -431,7 +431,7 @@ public machine validate_callable_policy(
                                                                                                     c.declared_reach_len
                                                                                                 )
                                                                                         };
-                                                                                        let conc_ok: bool = match c.has_checked_body_reach {
+                                                                                        let conc_ok: bool8 = match c.has_checked_body_reach {
                                                                                             false -> true,
                                                                                             true ->
                                                                                                 u64_subset_sorted(
@@ -454,11 +454,11 @@ public machine validate_callable_policy(
                                                                                                     ) {
                                                                                                     true -> PUB_ERR_FLOWS_OMIT_LOCAL_FACT,
                                                                                                     false -> {
-                                                                                                        let bad_internal_crash: bool = c.crash_interface == CRASH_IFACE_INTERNAL_INFERRED
+                                                                                                        let bad_internal_crash: bool8 = c.crash_interface == CRASH_IFACE_INTERNAL_INFERRED
                                                                                                             && (c.crash_route_len > 0u64 || c.supply != |bv|::CALLABLE_SUPPLY_CHECKED_BODY
                                                                                                             || (c.role != |bv|::CALLABLE_ROLE_BUILD
                                                                                                             && c.role != |bv|::CALLABLE_ROLE_PRIVATE_CHECKED));
-                                                                                                        let bad_inferred_complete: bool = c.crash_inferred_kind == CRASH_INFERRED_COMPLETE
+                                                                                                        let bad_inferred_complete: bool8 = c.crash_inferred_kind == CRASH_INFERRED_COMPLETE
                                                                                                             && ((c.supply != |bv|::CALLABLE_SUPPLY_CHECKED_BODY
                                                                                                             && c.supply != |bv|::CALLABLE_SUPPLY_REQUIREMENT)
                                                                                                             || c.crash_route_len > 0u64);
@@ -519,7 +519,7 @@ public machine validate_public_data(
     retired_payload_pool: @[u64]
 ) -> u8
     reaches none {
-    let retired_ordered: bool = match retired_identities.length <= 1u64 {
+    let retired_ordered: bool8 = match retired_identities.length <= 1u64 {
         true -> true,
         false -> u64_strictly_ordered(retired_identities, 0u64, retired_identities.length, 1u64)
     };
@@ -533,7 +533,7 @@ public machine validate_public_data(
         range_start: u64,
         range_len: u64,
         entry_index: u64
-    ) -> bool
+    ) -> bool8
         requires range_start <= pool.length && range_len <= pool.length - range_start && entry_index >= 1u64 && entry_index <= range_len
         terminates by range_len - entry_index {
         transition entry_index < range_len {
@@ -551,7 +551,7 @@ public machine validate_public_data(
         target_name_hash: u64,
         limit_index: u64,
         scan_index: u64
-    ) -> bool
+    ) -> bool8
         requires limit_index <= members.length && scan_index <= limit_index
         terminates by limit_index - scan_index {
         transition scan_index < limit_index {
@@ -569,7 +569,7 @@ public machine validate_public_data(
         target_identity: u64,
         limit_index: u64,
         scan_index: u64
-    ) -> bool
+    ) -> bool8
         requires limit_index <= members.length && scan_index <= limit_index
         terminates by limit_index - scan_index {
         transition scan_index < limit_index {
@@ -590,7 +590,7 @@ public machine validate_public_data(
         target_name_hash: u64,
         limit_index: u64,
         scan_index: u64
-    ) -> bool
+    ) -> bool8
         requires scan_index <= limit_index
         terminates by limit_index - scan_index {
         transition scan_index < limit_index {
@@ -613,7 +613,7 @@ public machine validate_public_data(
         target_identity: u64,
         limit_index: u64,
         scan_index: u64
-    ) -> bool
+    ) -> bool8
         requires scan_index <= limit_index
         terminates by limit_index - scan_index {
         transition scan_index < limit_index {
@@ -640,10 +640,10 @@ public machine validate_public_data(
         retired_start: u64,
         retired_len: u64,
         field_index: u64,
-        names_strictly_ascending: bool,
+        names_strictly_ascending: bool8,
         previous_name_hash: u64,
-        identities_strictly_ascending: bool,
-        has_previous_identity: bool,
+        identities_strictly_ascending: bool8,
+        has_previous_identity: bool8,
         previous_identity: u64
     ) -> u8
         requires payload_start <= fields.length && payload_len <= fields.length - payload_start && field_index <= payload_len
@@ -652,7 +652,7 @@ public machine validate_public_data(
             false -> PUB_OK,
             true -> {
                 let current_field: DataPayloadFieldSummary = fields[payload_start + field_index];
-                let name_duplicated: bool = match field_index == 0u64 {
+                let name_duplicated: bool8 = match field_index == 0u64 {
                     true -> false,
                     false ->
                         match names_strictly_ascending {
@@ -671,7 +671,7 @@ public machine validate_public_data(
                 match name_duplicated {
                     true -> PUB_ERR_DATA_REPEATED_MEMBER,
                     false -> {
-                        let identity_duplicated: bool = match !current_field.has_identity || !has_previous_identity {
+                        let identity_duplicated: bool8 = match !current_field.has_identity || !has_previous_identity {
                             true -> false,
                             false ->
                                 match identities_strictly_ascending {
@@ -698,13 +698,13 @@ public machine validate_public_data(
                                     ) {
                                     true -> PUB_ERR_DATA_REUSED_RETIRED_ID,
                                     false -> {
-                                        let next_names_ascending: bool = field_index == 0u64 || (names_strictly_ascending && previous_name_hash < current_field.name_hash);
-                                        let next_has_previous_identity: bool = has_previous_identity || current_field.has_identity;
+                                        let next_names_ascending: bool8 = field_index == 0u64 || (names_strictly_ascending && previous_name_hash < current_field.name_hash);
+                                        let next_has_previous_identity: bool8 = has_previous_identity || current_field.has_identity;
                                         let next_previous_identity: u64 = match current_field.has_identity {
                                             true -> current_field.identity,
                                             false -> previous_identity
                                         };
-                                        let next_identities_ascending: bool = match !current_field.has_identity {
+                                        let next_identities_ascending: bool8 = match !current_field.has_identity {
                                             true -> identities_strictly_ascending,
                                             false -> !has_previous_identity || (identities_strictly_ascending && previous_identity < current_field.identity)
                                         };
@@ -737,10 +737,10 @@ public machine validate_public_data(
         payload_fields: @[DataPayloadFieldSummary],
         retired_payload_pool: @[u64],
         member_index: u64,
-        names_strictly_ascending: bool,
+        names_strictly_ascending: bool8,
         previous_name_hash: u64,
-        identities_strictly_ascending: bool,
-        has_previous_identity: bool,
+        identities_strictly_ascending: bool8,
+        has_previous_identity: bool8,
         previous_identity: u64
     ) -> u8
         requires member_index <= members.length
@@ -749,7 +749,7 @@ public machine validate_public_data(
             false -> PUB_OK,
             true -> {
                 let current_member: DataMemberSummary = members[member_index];
-                let name_duplicated: bool = match member_index == 0u64 {
+                let name_duplicated: bool8 = match member_index == 0u64 {
                     true -> false,
                     false ->
                         match names_strictly_ascending {
@@ -768,7 +768,7 @@ public machine validate_public_data(
                 match name_duplicated {
                     true -> PUB_ERR_DATA_REPEATED_MEMBER,
                     false -> {
-                        let identity_duplicated: bool = match !current_member.has_identity || !has_previous_identity {
+                        let identity_duplicated: bool8 = match !current_member.has_identity || !has_previous_identity {
                             true -> false,
                             false ->
                                 match identities_strictly_ascending {
@@ -795,13 +795,13 @@ public machine validate_public_data(
                                     ) {
                                     true -> PUB_ERR_DATA_REUSED_RETIRED_ID,
                                     false -> {
-                                        let next_names_ascending: bool = member_index == 0u64 || (names_strictly_ascending && previous_name_hash < current_member.name_hash);
-                                        let next_has_previous_identity: bool = has_previous_identity || current_member.has_identity;
+                                        let next_names_ascending: bool8 = member_index == 0u64 || (names_strictly_ascending && previous_name_hash < current_member.name_hash);
+                                        let next_has_previous_identity: bool8 = has_previous_identity || current_member.has_identity;
                                         let next_previous_identity: u64 = match current_member.has_identity {
                                             true -> current_member.identity,
                                             false -> previous_identity
                                         };
-                                        let next_identities_ascending: bool = match !current_member.has_identity {
+                                        let next_identities_ascending: bool8 = match !current_member.has_identity {
                                             true -> identities_strictly_ascending,
                                             false -> !has_previous_identity || (identities_strictly_ascending && previous_identity < current_member.identity)
                                         };
@@ -824,7 +824,7 @@ public machine validate_public_data(
                                                         || current_member.retired_payload_start > retired_payload_pool.length || current_member.retired_payload_len > retired_payload_pool.length - current_member.retired_payload_start {
                                                     true -> PUB_ERR_UNORDERED,
                                                     false -> {
-                                                        let retired_payload_ordered: bool = match current_member.retired_payload_len <= 1u64 {
+                                                        let retired_payload_ordered: bool8 = match current_member.retired_payload_len <= 1u64 {
                                                             true -> true,
                                                             false ->
                                                                 u64_strictly_ordered(
@@ -890,7 +890,7 @@ public machine validate_public_domain(
     match !d.predicate_present && d.predicate_fact_len > 0u64 {
         true -> PUB_ERR_DOMAIN_BODYLESS_PREDICATES,
         false -> {
-            let bad_alias: bool = d.requirements_kind == DOMAIN_REQ_ALIAS && (d.constituent_len == 0u64 || d.has_issuance || d.has_access_plan
+            let bad_alias: bool8 = d.requirements_kind == DOMAIN_REQ_ALIAS && (d.constituent_len == 0u64 || d.has_issuance || d.has_access_plan
                 || d.has_classification || d.semantic_role_len > 0u64 || d.predicate_present || d.predicate_fact_len > 0u64);
             match bad_alias {
                 true -> PUB_ERR_DOMAIN_ALIAS_INVALID,
@@ -925,7 +925,7 @@ public machine validate_trait_requirement_surface(
                     match req.struct_pos_start > struct_positions.length || req.struct_pos_len > struct_positions.length - req.struct_pos_start {
                         true -> PUB_ERR_TRAIT_STRUCTURAL_POS_OOB,
                         false -> {
-                            let sp_ok: bool = check_struct_positions(struct_positions, req.struct_pos_start, req.struct_pos_len, req.parameter_count, 0u64);
+                            let sp_ok: bool8 = check_struct_positions(struct_positions, req.struct_pos_start, req.struct_pos_len, req.parameter_count, 0u64);
                             match !sp_ok {
                                 true -> PUB_ERR_TRAIT_STRUCTURAL_POS_OOB,
                                 false -> check_borrows(req, borrow_origins, result_path_hashes, result_path_scratch, 0u64, 0u64, false)
@@ -941,14 +941,14 @@ public machine validate_trait_requirement_surface(
         len: u64,
         param_count: u64,
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires start <= positions.length && len <= positions.length - start && idx <= len
         terminates by len - idx {
         transition idx < len {
             false -> true,
             true -> {
                 let p: u32 = positions[start + idx];
-                let ord_ok: bool = idx == 0u64 || positions[start + idx - 1u64] < p;
+                let ord_ok: bool8 = idx == 0u64 || positions[start + idx - 1u64] < p;
                 match !ord_ok || (p as u64) >= param_count {
                     true -> false,
                     false -> check_struct_positions(positions, start, len, param_count, idx + 1u64)
@@ -984,7 +984,7 @@ public machine validate_trait_requirement_surface(
         buf: @[u64],
         n: u64,
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires n <= buf.length && idx >= 1u64 && idx <= n
         terminates by n - idx {
         transition idx < n {
@@ -1087,7 +1087,7 @@ public machine validate_trait_requirement_surface(
         buf: @[u64],
         n: u64,
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires n <= buf.length && idx >= 1u64 && idx <= n
         terminates by n - idx {
         transition idx < n {
@@ -1107,7 +1107,7 @@ public machine validate_trait_requirement_surface(
         scratch: @mutable [u64],
         idx: u64,
         path_len: u64,
-        has_root_borrow: bool
+        has_root_borrow: bool8
     ) -> u8
         requires idx <= origins.length && path_len <= scratch.length
         terminates by origins.length - idx {
@@ -1128,7 +1128,7 @@ public machine validate_trait_requirement_surface(
                 match o.has_param_index && (o.param_index as u64) >= req.struct_pos_len {
                     true -> PUB_ERR_TRAIT_BORROW_ORIGIN_INVALID,
                     false -> {
-                        let next_root: bool = has_root_borrow || o.has_param_index;
+                        let next_root: bool8 = has_root_borrow || o.has_param_index;
                         match !o.is_projected {
                             true -> check_borrows(req, origins, hashes, scratch, idx + 1u64, path_len, next_root),
                             false ->

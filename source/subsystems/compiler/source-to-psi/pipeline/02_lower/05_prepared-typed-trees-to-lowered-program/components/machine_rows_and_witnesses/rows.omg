@@ -17,10 +17,10 @@ public const PURPOSE_STORAGE_DESCRIPTION: u64 = 1u64;
 
 public data ReservedRow [copy] {
     symbol: u64;
-    complete: bool;
+    complete: bool8;
     signature_tag: u64;
     value_parameters: u64;
-    is_applied_root: bool;
+    is_applied_root: bool8;
 }
 
 public data RowTable [copy] {
@@ -36,20 +36,20 @@ public data ReserveResult [copy] {
 
 public data MachineLookupInput [copy] {
     symbol: u64;
-    rigid: bool;
-    mathematical: bool;
+    rigid: bool8;
+    mathematical: bool8;
     implementation_body: u64;
-    is_refused_signature: bool;
-    unapplied_type_map: bool;
-    is_generic_math_origin: bool;
-    returns_float_meaning: bool;
-    is_generic_template: bool;
-    has_boundary_conformer: bool;
-    is_open_type_template: bool;
-    is_math_template: bool;
-    is_family_theorem: bool;
+    is_refused_signature: bool8;
+    unapplied_type_map: bool8;
+    is_generic_math_origin: bool8;
+    returns_float_meaning: bool8;
+    is_generic_template: bool8;
+    has_boundary_conformer: bool8;
+    is_open_type_template: bool8;
+    is_math_template: bool8;
+    is_family_theorem: bool8;
     type_purpose: u64;
-    has_alternative: bool;
+    has_alternative: bool8;
     alternative_arg_count: u64;
     declared_param_count: u64;
 }
@@ -153,8 +153,8 @@ public machine complete_row(
     machine_id: u64,
     signature_tag: u64,
     value_parameters: u64,
-    is_closed: bool,
-    is_applied_root: bool
+    is_closed: bool8,
+    is_applied_root: bool8
 ) -> u64
     requires table.len <= 16u64
     ensures table.len <= 16u64 {
@@ -211,7 +211,7 @@ public machine abandon_row(
 public machine row_is_read(
     table: @RowTable,
     machine_id: u64
-) -> bool
+) -> bool8
     requires table.len <= 16u64 {
     match machine_id == 0u64 || machine_id > table.len {
         true -> false,
@@ -224,7 +224,7 @@ machine find_existing_loop(
     idx: u64,
     symbol: u64,
     implementation_body: u64,
-    is_open_template: bool
+    is_open_template: bool8
 ) -> u64
     requires table.len <= 16u64 && idx <= table.len
     terminates by table.len - idx {
@@ -233,7 +233,7 @@ machine find_existing_loop(
         false -> {
             let id: u64 = idx + 1u64;
             let row: ReservedRow = table.rows[idx];
-            let ok: bool = id != implementation_body && row.symbol == symbol && row.complete && (!is_open_template || row.is_applied_root);
+            let ok: bool8 = id != implementation_body && row.symbol == symbol && row.complete && (!is_open_template || row.is_applied_root);
             match ok {
                 true -> id,
                 false -> find_existing_loop(table, idx + 1u64, symbol, implementation_body, is_open_template)
@@ -253,7 +253,7 @@ public machine resolve_machine_reading(
         true -> table.closed_by_sym[input.symbol],
         false -> 0u64
     };
-    let fast_hit: bool = fast_closed_id > 0u64 && fast_closed_id != input.implementation_body && row_is_read(table, fast_closed_id);
+    let fast_hit: bool8 = fast_closed_id > 0u64 && fast_closed_id != input.implementation_body && row_is_read(table, fast_closed_id);
     match fast_hit {
         true -> MachineLookupResult {
                 status: STATUS_OK,
@@ -282,7 +282,7 @@ public machine resolve_machine_reading(
                                         machine_id: 0u64
                                     },
                                 false -> {
-                                    let generic_subject: bool = input.rigid && table.len == 0u64 && input.is_generic_template;
+                                    let generic_subject: bool8 = input.rigid && table.len == 0u64 && input.is_generic_template;
                                     match !generic_subject && input.has_boundary_conformer {
                                         true -> MachineLookupResult {
                                                 status: STATUS_VIOLATION,
@@ -326,7 +326,7 @@ public machine resolve_machine_reading(
                                                                             }
                                                                     },
                                                                 false -> {
-                                                                    let is_generic: bool = (input.rigid && table.len == 0u64) || input.is_math_template
+                                                                    let is_generic: bool8 = (input.rigid && table.len == 0u64) || input.is_math_template
                                                                         || input.is_open_type_template || (input.mathematical && input.is_family_theorem);
                                                                     match is_generic {
                                                                         true ->
@@ -364,7 +364,7 @@ public const WIDTH_PARAM_INLINE_LIMIT: u64 = 16u64;
 public const WIDTH_PARAM_EMPTY_SLOT: u64 = 18446744073709551615u64;
 
 public data WidthParameterKey [copy] {
-    is_signed: bool;
+    is_signed: bool8;
     arena_index: u32;
     generation: u32;
 }
@@ -375,13 +375,13 @@ public data WidthParameterRow [copy] {
 }
 
 public data WidthParameterLookup [copy] {
-    found: bool;
+    found: bool8;
     type_reference_id: u64;
 }
 
 public data WidthParameterTable [copy] {
     entry_count: u64;
-    using_open_slots: bool;
+    using_open_slots: bool8;
 }
 
 public machine new_width_parameter_table(
@@ -392,7 +392,7 @@ public machine new_width_parameter_table(
 machine width_parameter_keys_equal(
     left_key: WidthParameterKey,
     right_key: WidthParameterKey
-) -> bool {
+) -> bool8 {
     left_key.is_signed == right_key.is_signed && left_key.arena_index == right_key.arena_index && left_key.generation == right_key.generation
 }
 
@@ -434,7 +434,7 @@ machine place_width_slot_step(
     slot_count: u64,
     entry_index: u64,
     slots: @mutable [u64]
-) -> bool
+) -> bool8
     requires slot_count > 0u64
     requires slot_count <= slots.length
     requires slot_index < slot_count
@@ -725,23 +725,23 @@ public data AppliedMachineEntry [copy] {
     machine_id: u64;
     symbol_id: u64;
     arguments_fingerprint: u64;
-    has_caller: bool;
+    has_caller: bool8;
     caller_machine_id: u64;
 }
 
 public data AppliedMachineTable [copy] {
     entry_count: u64;
-    using_open_slots: bool;
+    using_open_slots: bool8;
 }
 
 public data AppliedCallerLookup [copy] {
-    registered: bool;
-    has_caller: bool;
+    registered: bool8;
+    has_caller: bool8;
     caller_machine_id: u64;
 }
 
 public data AppliedMatchLookup [copy] {
-    found: bool;
+    found: bool8;
     machine_id: u64;
 }
 
@@ -781,7 +781,7 @@ machine place_applied_symbol_slot_step(
     slot_count: u64,
     entry_index: u64,
     slots: @mutable [u64]
-) -> bool
+) -> bool8
     requires slot_count > 0u64
     requires slot_count <= slots.length
     requires slot_index < slot_count
@@ -836,9 +836,9 @@ public machine register_applied_machine(
     machine_id: u64,
     symbol_id: u64,
     arguments_fingerprint: u64,
-    has_caller: bool,
+    has_caller: bool8,
     caller_machine_id: u64
-) -> bool {
+) -> bool8 {
     let entry_index: u64 = table.entry_count;
     match entry_index < entries.length {
         false -> false,
@@ -881,7 +881,7 @@ public machine register_applied_machine(
 public machine applied_contains_machine(
     by_machine: @[u64],
     machine_id: u64
-) -> bool {
+) -> bool8 {
     match machine_id >= 1u64 && machine_id - 1u64 < by_machine.length {
         false -> false,
         true -> by_machine[machine_id - 1u64] != APPLIED_MACHINE_EMPTY_SLOT
@@ -934,7 +934,7 @@ public machine applied_is_root_application(
     entries: @[AppliedMachineEntry],
     by_machine: @[u64],
     machine_id: u64
-) -> bool {
+) -> bool8 {
     let info: AppliedCallerLookup = applied_caller_of(table, entries, by_machine, machine_id);
     info.registered && !info.has_caller
 }

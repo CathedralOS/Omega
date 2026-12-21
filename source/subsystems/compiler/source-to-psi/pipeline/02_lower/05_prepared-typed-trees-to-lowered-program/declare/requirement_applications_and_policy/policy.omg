@@ -37,16 +37,16 @@ public machine suffixed_op(
 
 public machine is_shift_op(
     strict_op: u64
-) -> bool {
+) -> bool8 {
     (strict_op == 6u64) || (strict_op == 7u64)
 }
 
 // Bitwise complement keeps exact operand type only for non-address integers with empty domains.
 public machine bitwise_not_allowed(
-    is_integer: bool,
-    is_address: bool,
+    is_integer: bool8,
+    is_address: bool8,
     domain_count: u64
-) -> bool {
+) -> bool8 {
     is_integer && (!is_address) && (domain_count == 0u64)
 }
 
@@ -90,7 +90,7 @@ public machine total_operation_kind(
 public machine policy_term_kind(
     strict_op: u64,
     policy: u64,
-    count_is_integer: bool
+    count_is_integer: bool8
 ) -> u64 {
     match (strict_op == 6u64) && (policy == 2u64) {
         true ->
@@ -249,7 +249,7 @@ public machine word_xor(
 // Mirrors every single step: shifted, restored, difference, negative, either,
 // sign, mask, maximum, endpoint, correction, final xor.
 public machine saturating_shift_left_word(
-    is_signed: bool,
+    is_signed: bool8,
     bits: u64,
     raw_value: u64,
     count: u64
@@ -269,7 +269,7 @@ public machine saturating_shift_left_word(
                     let val: u64 = raw_value % modulus;
                     let shifted: u64 = (val * shift_mul) % modulus;
 
-                    let shifted_neg: bool = is_signed && (shifted >= sign_div);
+                    let shifted_neg: bool8 = is_signed && (shifted >= sign_div);
                     let logical_restored: u64 = shifted / shift_mul;
                     let restored: u64 = match shifted_neg && (count > 0u64) {
                         true -> {

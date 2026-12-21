@@ -8,7 +8,7 @@ public trait Stage05CallStatementsAndSelectionTests {
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap
     ensures cond {

@@ -40,7 +40,7 @@ machine settled_roster_matches(
     plans: @[|provider_selections|::SelectedPlanSummary],
     recovered: @[u64],
     i: u64
-) -> bool
+) -> bool8
     requires i <= plans.length
     terminates by plans.length - i {
     transition {

@@ -16,8 +16,8 @@ public const WAIT_HOST_PENDING: u64 = 2u64;
 public const WAIT_REJECTED_NO_CROSSING: u64 = 3u64;
 
 public data ProviderParamSpec [copy] {
-    is_owned: bool;
-    is_scalar_array: bool;
+    is_owned: bool8;
+    is_scalar_array: bool8;
 }
 
 public data ProviderPartition [copy] {
@@ -28,14 +28,14 @@ public data ProviderPartition [copy] {
 }
 
 public data ProviderPartitionSliceResult [copy] {
-    ok: bool;
+    ok: bool8;
     owned_array_count: u64;
     opaque_count: u64;
 }
 
 public data BoundaryWaitResult [copy] {
     status: u64;
-    has_park: bool;
+    has_park: bool8;
     park_id: u64;
     next_park_cursor: u64;
 }
@@ -173,10 +173,10 @@ public machine partition_provider_parameters(
 // Mirrors `boundary_effect_wait`: enforces checked suspension crossing on !ready,
 // reuses existing park occurrence or allocates a fresh one, and clears park once ready.
 public machine boundary_wait_decision(
-    ready: bool,
-    computed: bool,
-    has_suspension_crossing: bool,
-    has_existing_park: bool,
+    ready: bool8,
+    computed: bool8,
+    has_suspension_crossing: bool8,
+    has_existing_park: bool8,
     existing_park_id: u64,
     last_park_cursor: u64
 ) -> BoundaryWaitResult

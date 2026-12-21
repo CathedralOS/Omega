@@ -6,7 +6,7 @@ use nominal_cleanup.omg;
 
 public machine nominal_cleanup_rows_strictly_sorted(
     rows: |decoded_carriers|::DecodedRows
-) -> bool
+) -> bool8
     requires rows.len <= 4u64 {
     |decoded_carriers|::rows_strictly_sorted(rows)
 }
@@ -26,6 +26,6 @@ public machine nominal_cleanup_status_ok(
 
 public machine nominal_cleanup_contract_is_safe(
     contract: |nominal_cleanup|::MachineContractSummary
-) -> bool {
+) -> bool8 {
     |nominal_cleanup|::contract_is_safe_for_cleanup(contract)
 }

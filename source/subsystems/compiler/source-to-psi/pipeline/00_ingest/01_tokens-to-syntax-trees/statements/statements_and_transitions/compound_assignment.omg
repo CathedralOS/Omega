@@ -15,7 +15,7 @@ public data Frame [copy] {
 }
 
 data Step [copy] {
-    case Descend(current: |rel|::PageHandle, indexing: bool, depth: u64);
+    case Descend(current: |rel|::PageHandle, indexing: bool8, depth: u64);
     case Ascend(copied: |rel|::PageHandle, depth: u64);
     case Stop(result: CopyResult);
 }
@@ -81,7 +81,7 @@ machine descend(
     frontier: u64,
     stack: @mutable [Frame],
     current: |rel|::PageHandle,
-    indexing: bool,
+    indexing: bool8,
     depth: u64
 ) -> Step {
     let index: u64 = current.arena_index as u64;
@@ -114,7 +114,7 @@ machine descend(
                     }
                 },
                 _ -> {
-                    let literal: bool = node in |values|::ExpressionNode::Integer || node in |values|::ExpressionNode::Boolean;
+                    let literal: bool8 = node in |values|::ExpressionNode::Integer || node in |values|::ExpressionNode::Boolean;
                     transition indexing && literal {
                         true -> emit(table, current, node, depth),
                         false -> Step::Stop { result: CopyResult::NotPlace }

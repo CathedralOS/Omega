@@ -31,7 +31,7 @@ public const CALLEE_PEEL_NOT_CALLABLE: u32 = 2u32;
 public const CALLEE_PEEL_MISSING_CONTRACT: u32 = 3u32;
 
 public data CallableCarrierNode [copy] {
-    valid: bool;
+    valid: bool8;
     node_kind: u32;
     inner_type_index: u32;
     contract_id: u32;
@@ -49,21 +49,21 @@ public data MachineFamilyParamRow [copy] {
 }
 
 public data FamilySignatureParamRow [copy] {
-    is_const: bool;
+    is_const: bool8;
     carrier_id: u32;
 }
 
 public data OperatorParamModeRow [copy] {
-    is_mutable: bool;
-    is_const: bool;
+    is_mutable: bool8;
+    is_const: bool8;
 }
 
 // Mirrors `finish_requirement_types`: a named runtime callable requirement
 // requires its owning trait to match `lexical_owner`, have no lifetime
 // parameters, and have only const/value type parameters (or none).
 public machine classify_named_requirement_contract_eligibility(
-    owner_matches_lexical_owner: bool,
-    has_lifetime_parameters: bool,
+    owner_matches_lexical_owner: bool8,
+    has_lifetime_parameters: bool8,
     trait_type_param_kinds: @[u32]
 ) -> u32 {
     match !owner_matches_lexical_owner {
@@ -82,7 +82,7 @@ public machine classify_named_requirement_contract_eligibility(
     machine all_const_or_value(
         kinds: @[u32],
         cursor: u64
-    ) -> bool
+    ) -> bool8
         requires cursor <= kinds.length
         terminates by kinds.length - cursor {
         transition cursor >= kinds.length {
@@ -102,8 +102,8 @@ public machine classify_named_requirement_contract_eligibility(
 // allowed; otherwise peeling `Constrained` wrappers to a `Callable` or static
 // record schema refuses any boundary-slot source view.
 public machine classify_runtime_boundary_slot_view(
-    owner_is_const: bool,
-    source_names_boundary_slot: bool,
+    owner_is_const: bool8,
+    source_names_boundary_slot: bool8,
     carrier_nodes: @[CallableCarrierNode],
     destination_index: u32
 ) -> u32 {
@@ -158,7 +158,7 @@ public machine check_finite_callable_family_parameters(
                     false -> {
                         let machine_parameter: MachineFamilyParamRow = machine_parameters[machine_index];
                         let family_parameter: FamilySignatureParamRow = family_parameters[family_index];
-                        let is_const: bool = machine_parameter.param_kind == TRAIT_PARAM_CONST;
+                        let is_const: bool8 = machine_parameter.param_kind == TRAIT_PARAM_CONST;
                         match !is_const && machine_parameter.param_kind != TRAIT_PARAM_VALUE {
                             true -> FAMILY_CHECK_NON_VALUE_PARAM,
                             false ->
@@ -239,7 +239,7 @@ public machine peel_runtime_callee_contract(
 public machine operator_parameter_modes_equal(
     earlier: @[OperatorParamModeRow],
     later: @[OperatorParamModeRow]
-) -> bool {
+) -> bool8 {
     match earlier.length != later.length {
         true -> false,
         false -> scan_modes(earlier, later, 0u64)
@@ -249,7 +249,7 @@ public machine operator_parameter_modes_equal(
         earlier: @[OperatorParamModeRow],
         later: @[OperatorParamModeRow],
         cursor: u64
-    ) -> bool
+    ) -> bool8
         requires earlier.length == later.length
         requires cursor <= earlier.length
         terminates by earlier.length - cursor {

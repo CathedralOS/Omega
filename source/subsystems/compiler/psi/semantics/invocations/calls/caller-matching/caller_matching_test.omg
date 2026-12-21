@@ -6,7 +6,7 @@ public trait CallerMatchingTests {
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition cond {

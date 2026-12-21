@@ -18,13 +18,13 @@ public data WaveScheduleSummary [copy] {
 
 public machine outcome_invalidates_callers(
     outcome: u8
-) -> bool {
+) -> bool8 {
     outcome == 3u8
 }
 
 public machine outcome_invalidates_self(
     outcome: u8
-) -> bool {
+) -> bool8 {
     outcome == 2u8 || outcome == 3u8
 }
 
@@ -32,9 +32,9 @@ public machine outcome_invalidates_self(
 // `OUTCOME_AFFECTS_CALLERS` (`mutated_callers_mask`).
 public machine speculative_plan_is_stale(
     read_mask: u64,
-    read_set_known: bool,
+    read_set_known: bool8,
     mutated_callers_mask: u64
-) -> bool {
+) -> bool8 {
     match mutated_callers_mask == 0u64 {
         true -> false,
         false ->
@@ -50,7 +50,7 @@ machine init_tarjan_arrays(
     i: u64,
     index_of: @mutable [u32],
     lowlink: @mutable [u32],
-    on_stack: @mutable [bool],
+    on_stack: @mutable [bool8],
     scc_of: @mutable [u32]
 ) -> u64
     requires count <= index_of.length
@@ -84,7 +84,7 @@ machine pop_scc_members(
     count: u64,
     tarjan_len: u64,
     tarjan_stack: @[u32],
-    on_stack: @mutable [bool],
+    on_stack: @mutable [bool8],
     scc_of: @mutable [u32]
 ) -> u64
     requires count <= on_stack.length
@@ -120,7 +120,7 @@ machine tarjan_dfs_loop(
     edge_targets: @[u32],
     index_of: @mutable [u32],
     lowlink: @mutable [u32],
-    on_stack: @mutable [bool],
+    on_stack: @mutable [bool8],
     scc_of: @mutable [u32],
     tarjan_stack: @mutable [u32],
     call_node: @mutable [u32],
@@ -351,7 +351,7 @@ machine tarjan_outer_step(
     edge_targets: @[u32],
     index_of: @mutable [u32],
     lowlink: @mutable [u32],
-    on_stack: @mutable [bool],
+    on_stack: @mutable [bool8],
     scc_of: @mutable [u32],
     tarjan_stack: @mutable [u32],
     call_node: @mutable [u32],
@@ -496,8 +496,8 @@ machine relax_node_edges(
     edge_targets: @[u32],
     scc_of: @[u32],
     scc_wave: @mutable [u32],
-    changed: bool
-) -> bool
+    changed: bool8
+) -> bool8
     requires e_end <= edge_targets.length
     requires e_idx <= e_end
     requires count <= scc_of.length
@@ -542,8 +542,8 @@ machine relax_all_nodes(
     edge_targets: @[u32],
     scc_of: @[u32],
     scc_wave: @mutable [u32],
-    changed: bool
-) -> bool
+    changed: bool8
+) -> bool8
     requires edge_offsets.length > 0u64
     requires count <= edge_offsets.length - 1u64
     requires count <= scc_of.length
@@ -556,7 +556,7 @@ machine relax_all_nodes(
             let src_scc: u64 = scc_of[node] as u64;
             let es: u64 = edge_offsets[node] as u64;
             let ee: u64 = edge_offsets[node + 1u64] as u64;
-            let ch2: bool = match src_scc < scc_count && es <= ee && ee <= edge_targets.length {
+            let ch2: bool8 = match src_scc < scc_count && es <= ee && ee <= edge_targets.length {
                 true -> relax_node_edges(src_scc, es, ee, count, scc_count, edge_targets, scc_of, scc_wave, changed),
                 false -> changed
             };
@@ -582,7 +582,7 @@ machine relax_waves_loop(
     transition budget == 0u64 {
         true -> 0u64,
         false -> {
-            let changed: bool = relax_all_nodes(0u64, count, scc_count, edge_offsets, edge_targets, scc_of, scc_wave, false);
+            let changed: bool8 = relax_all_nodes(0u64, count, scc_count, edge_offsets, edge_targets, scc_of, scc_wave, false);
             match changed {
                 false -> 1u64,
                 true -> relax_waves_loop(budget - 1u64, count, scc_count, edge_offsets, edge_targets, scc_of, scc_wave)
@@ -618,7 +618,7 @@ machine collect_wave_members(
     count: u64,
     target_wave: u32,
     scc_count: u64,
-    is_active: @[bool],
+    is_active: @[bool8],
     scc_of: @[u32],
     scc_wave: @[u32],
     out_wave_nodes: @mutable [u32],
@@ -637,7 +637,7 @@ machine collect_wave_members(
                 true -> collect_wave_members(node + 1u64, count, target_wave, scc_count, is_active, scc_of, scc_wave, out_wave_nodes, write_pos),
                 false -> {
                     let s: u64 = scc_of[node] as u64;
-                    let matches_wave: bool = s < scc_count && s < scc_wave.length && scc_wave[s] == target_wave;
+                    let matches_wave: bool8 = s < scc_count && s < scc_wave.length && scc_wave[s] == target_wave;
                     match matches_wave && write_pos < out_wave_nodes.length && node <= 4294967295u64 {
                         true -> {
                             out_wave_nodes[write_pos] = node as u32;
@@ -660,7 +660,7 @@ machine emit_nonempty_waves(
     depth_limit: u64,
     count: u64,
     scc_count: u64,
-    is_active: @[bool],
+    is_active: @[bool8],
     scc_of: @[u32],
     scc_wave: @[u32],
     out_wave_offsets: @mutable [u32],
@@ -740,10 +740,10 @@ public machine compute_scc_waves(
     count: u64,
     edge_offsets: @[u32],
     edge_targets: @[u32],
-    is_active: @[bool],
+    is_active: @[bool8],
     index_of: @mutable [u32],
     lowlink: @mutable [u32],
-    on_stack: @mutable [bool],
+    on_stack: @mutable [bool8],
     scc_of: @mutable [u32],
     tarjan_stack: @mutable [u32],
     call_node: @mutable [u32],

@@ -14,7 +14,7 @@ public data Target [copy] {
     pointer_alignment: u64;
     case_tag_size: u64;
     case_tag_alignment: u64;
-    little_endian: bool;
+    little_endian: bool8;
 }
 
 public data Plan [copy] {
@@ -32,7 +32,7 @@ public data Plan [copy] {
 public data Field [copy] {
     declaration_position: u32;
     key: u64;
-    has_identity: bool;
+    has_identity: bool8;
     identity: u64;
     byte_size: u64;
     byte_alignment: u64;
@@ -76,7 +76,7 @@ public machine reset(
 public machine copy_active(
     source: @Plans,
     output: @mutable Plans
-) -> bool {
+) -> bool8 {
     reset(output);
     transition {
         source.count == 0 -> source.field_count == 0 && source.retired_count == 0 && source.placement_count == 0,

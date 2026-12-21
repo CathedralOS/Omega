@@ -6,13 +6,13 @@ use result_contract.omg as rc;
 
 public machine validate_plan_ordering(
     keys: @[|al|::PlanOrderKey]
-) -> bool {
+) -> bool8 {
     |al|::validate_plan_ordering(keys)
 }
 
 public machine is_reading_borrow(
     access: u8
-) -> bool {
+) -> bool8 {
     |al|::is_reading_borrow(access)
 }
 
@@ -48,7 +48,7 @@ public machine validate_failure_cases(
     cases: @[|rc|::RcCaseRow],
     fields: @[|rc|::RcFieldRow],
     reason_type: u32
-) -> bool {
+) -> bool8 {
     |rc|::validate_failure_cases(types, cases, fields, reason_type)
 }
 
@@ -57,24 +57,24 @@ public machine validate_storage_qualifications(
     descendants_len: u64,
     granted: u32,
     content: u32
-) -> bool {
+) -> bool8 {
     |rc|::validate_storage_qualifications(quals, descendants_len, granted, content)
 }
 
 public machine validate_result_contract_shape(
     op: u8,
-    multiplicity_is_affine: bool,
-    root_quals_empty: bool,
+    multiplicity_is_affine: bool8,
+    root_quals_empty: bool8,
     case_count: u64,
     ready_field_count: u64,
     rejected_field_count: u64,
     ready_ref_access: u8,
     storage_access: u8,
-    returned_empty_non_linear: bool,
-    projected_quals_empty: bool,
-    failures_ok: bool,
-    is_run_owner: bool
-) -> bool {
+    returned_empty_non_linear: bool8,
+    projected_quals_empty: bool8,
+    failures_ok: bool8,
+    is_run_owner: bool8
+) -> bool8 {
     |rc|::validate_result_contract_shape(
         op,
         multiplicity_is_affine,

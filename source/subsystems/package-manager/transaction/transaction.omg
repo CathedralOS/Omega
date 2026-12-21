@@ -27,7 +27,7 @@ public data TxBudgetSummary [copy] {
 
 public machine tx_is_network_source(
     source: @[u8]
-) -> bool {
+) -> bool8 {
     |tx_plan|::is_network_source(source)
 }
 
@@ -40,7 +40,7 @@ public machine tx_cmp_grant_key32(
 
 public machine tx_budget_single_source_diff(
     header_bytes: u64,
-    patch_ok: bool,
+    patch_ok: bool8,
     patch_bytes: u64,
     fallback_bytes: u64,
     count: u64,
@@ -144,7 +144,7 @@ public machine tx_recover_restricted_build_decisions(
 public machine tx_assemble_source_review(
     rows: @[|tx_srr|::SourceReviewPackageRow],
     text_pool: @[u8],
-    has_accepted_lock: bool,
+    has_accepted_lock: bool8,
     output_path: @[u8],
     document_byte_limit: u64,
     document_out: @mutable [u8],
@@ -171,7 +171,7 @@ public machine tx_format_state_document_path(
 }
 
 public machine tx_discard_review_report(
-    had_pending_proposal: bool
+    had_pending_proposal: bool8
 ) -> @[u8] {
     |tx_cdr|::discard_review_report_bytes(had_pending_proposal)
 }
@@ -180,8 +180,8 @@ public machine tx_assemble_change_decisions_report(
     targets: @[|tx_cdr|::ChangeDecisionTargetRow],
     audits: @[|tx_cdr|::AuditPackageEntry],
     text_pool: @[u8],
-    resume: bool,
-    missing_baseline: bool,
+    resume: bool8,
+    missing_baseline: bool8,
     byte_limit: u64,
     report_out: @mutable [u8],
     error_out: @mutable [u8]
@@ -198,7 +198,7 @@ public machine tx_admit_package_command(
 public machine tx_resolve_command_targets(
     requested: @[u64],
     accepted: @[u64],
-    has_host_target: bool,
+    has_host_target: bool8,
     host_target: u64,
     output: @mutable [u64]
 ) -> |tx_life|::TargetResolveOutcome
@@ -238,7 +238,7 @@ public machine tx_select_packages(
 public machine tx_validate_strictly_increasing_keys(
     keys: @[u64],
     count: u64
-) -> bool {
+) -> bool8 {
     |pv|::validate_strictly_increasing_keys(keys, count)
 }
 
@@ -251,13 +251,13 @@ public machine tx_validate_targets(
 }
 
 public machine tx_match_resume_updates_indexed(
-    has_refresh: bool,
+    has_refresh: bool8,
     requested_keys: @[u64],
     requested_count: u64,
-    has_accepted: bool,
+    has_accepted: bool8,
     accepted_pkgs: @[u64],
     accepted_count: u64,
-    matched_flags: @mutable [bool],
+    matched_flags: @mutable [bool8],
     out_matched: @mutable [u64]
 ) -> |pv|::ResumeMatchResult {
     |pv|::match_resume_updates_indexed(has_refresh, requested_keys, requested_count, has_accepted, accepted_pkgs, accepted_count, matched_flags, out_matched)

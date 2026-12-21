@@ -253,7 +253,7 @@ machine pause(
 machine commit(
     f: @Fixture,
     buffers: @mutable |fixtures|::Buffers
-) -> bool {
+) -> bool8 {
     let issuer: u64 = buffers.session.last_activation;
     |sites|::commit(
         @mutable buffers.session.host.native_bindings,

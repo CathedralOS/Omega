@@ -7,7 +7,7 @@ public trait CompileTimeDemandedValuesTests {
 }
 
 machine require_true(
-    ok: bool
+    ok: bool8
 )
     crashes? Trap
     ensures ok {
@@ -139,7 +139,7 @@ public machine test_computation_reach_executed_before_described_and_refusal_redi
     mutable exec_a: [|order|::SymbolKey; 16];
     mutable pending: [|order|::SymbolKey; 9];
     mutable described: [|order|::SymbolKey; 9];
-    mutable visited: [bool; 9];
+    mutable visited: [bool8; 9];
     let res_a: |dv|::ReachSummary = |dv|::computation_reach(
         @rows[..],
         @edges[..],
@@ -311,17 +311,17 @@ public machine test_settle_in_demand_order_rounds_and_cycles()
 
     mutable reach_pending: [|order|::SymbolKey; 16];
     mutable reach_described: [|order|::SymbolKey; 16];
-    mutable reach_visited: [bool; 5];
+    mutable reach_visited: [bool8; 5];
     mutable holder_spans: [|order|::SliceSpan; 4];
     mutable exec_spans: [|order|::SliceSpan; 4];
     mutable exec_buf: [|order|::SymbolKey; 16];
-    mutable waits_self: [bool; 4];
+    mutable waits_self: [bool8; 4];
     mutable waiting_for: [u32; 4];
     mutable need_starts: [u32; 5];
     mutable needs: [u32; 16];
     mutable reader_starts: [u32; 5];
     mutable readers: [u32; 16];
-    mutable settled: [bool; 4];
+    mutable settled: [bool8; 4];
     mutable ready: [u32; 4];
     mutable held_scratch: [|order|::HolderEntry; 16];
     mutable reader_counts_scratch: [u32; 4];
@@ -503,7 +503,7 @@ public machine test_computation_reach_with_described_tail()
     // Caller-supplied 300-symbol scratch reaches all 300 source symbols and 299 executed symbols.
     mutable pending: [|order|::SymbolKey; 300];
     mutable described: [|order|::SymbolKey; 300];
-    mutable visited: [bool; 300];
+    mutable visited: [bool8; 300];
     let ok: |dv|::ReachSummary = |dv|::computation_reach(
         @rows[..],
         @edges[..],
@@ -607,17 +607,17 @@ public machine test_settle_transitive_chain_and_cycles()
     mutable out_settled: [u32; 40];
     mutable reach_pending: [|order|::SymbolKey; 80];
     mutable reach_described: [|order|::SymbolKey; 80];
-    mutable reach_visited: [bool; 80];
+    mutable reach_visited: [bool8; 80];
     mutable holder_spans: [|order|::SliceSpan; 40];
     mutable exec_spans: [|order|::SliceSpan; 40];
     mutable exec_buf: [|order|::SymbolKey; 840];
-    mutable waits_self: [bool; 40];
+    mutable waits_self: [bool8; 40];
     mutable waiting_for: [u32; 40];
     mutable need_starts: [u32; 41];
     mutable needs: [u32; 840];
     mutable reader_starts: [u32; 41];
     mutable readers: [u32; 840];
-    mutable settled: [bool; 40];
+    mutable settled: [bool8; 40];
     mutable ready: [u32; 40];
     mutable held_scratch: [|order|::HolderEntry; 40];
     mutable reader_counts_scratch: [u32; 40];
@@ -839,17 +839,17 @@ public machine test_four_families_settle_in_one_round()
     mutable out_settled: [u32; 80];
     mutable reach_pending: [|order|::SymbolKey; 80];
     mutable reach_described: [|order|::SymbolKey; 80];
-    mutable reach_visited: [bool; 80];
+    mutable reach_visited: [bool8; 80];
     mutable holder_spans: [|order|::SliceSpan; 80];
     mutable exec_spans: [|order|::SliceSpan; 80];
     mutable exec_buf: [|order|::SymbolKey; 80];
-    mutable waits_self: [bool; 80];
+    mutable waits_self: [bool8; 80];
     mutable waiting_for: [u32; 80];
     mutable need_starts: [u32; 81];
     mutable needs: [u32; 80];
     mutable reader_starts: [u32; 81];
     mutable readers: [u32; 80];
-    mutable settled: [bool; 80];
+    mutable settled: [bool8; 80];
     mutable ready: [u32; 80];
     mutable held_scratch: [|order|::HolderEntry; 80];
     mutable reader_counts_scratch: [u32; 80];

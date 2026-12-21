@@ -49,9 +49,9 @@ machine attached(
     scope: u32,
     carrier: u32,
     leaf: u32,
-    found: bool,
+    found: bool8,
     remaining: u64
-) -> bool
+) -> bool8
     terminates by remaining {
     let owner: u64 = (carrier as u64) -| 1;
     transition {
@@ -83,7 +83,7 @@ machine directories(
     index: u64,
     output: @mutable [u8],
     writer: @mutable |encoding|::Writer
-) -> bool
+) -> bool8
     requires first <= index
     requires index <= path.length
     terminates by path.length - index {
@@ -105,17 +105,17 @@ machine encode(
     path: @[u8],
     owner: @[u8],
     leaf: @[u8],
-    qualified: bool,
+    qualified: bool8,
     output: @mutable [u8],
     writer: @mutable |encoding|::Writer
-) -> bool {
+) -> bool8 {
     transition {
         path.length == 0 || owner.length == 0 || leaf.length == 0 -> false,
         !qualified -> {
             |encoding|::append(output, writer, "package:");
             |encoding|::hex(output, writer, @file.package_identity.digest[..]);
             |encoding|::append(output, writer, ":product");
-            let ok: bool = directories(path, 0, 0, output, writer);
+            let ok: bool8 = directories(path, 0, 0, output, writer);
             |encoding|::append(output, writer, "::");
             |encoding|::append(output, writer, owner);
             |encoding|::append(output, writer, "::");
@@ -159,10 +159,10 @@ machine select(
     generation: u32,
     domain: |types|::DomainConstraint,
     carrier: u32,
-    qualified: bool,
+    qualified: bool8,
     output: @mutable [u8],
     writer: @mutable |encoding|::Writer
-) -> bool {
+) -> bool8 {
     let path: |syntax|::PageHandleSpan = domain.name.path;
     let at: u64 = path.start.arena_index as u64;
     let count: u64 = product.file_alias_count;
@@ -241,7 +241,7 @@ machine insert(
     names: @mutable Names,
     item: |records|::ByteSpan,
     index: u64
-) -> bool
+) -> bool8
     requires index <= 512
     terminates by 512 - index {
     transition {
@@ -273,11 +273,11 @@ machine collect(
     table: @|types|::TypeReferenceTable,
     generation: u32,
     carrier: u32,
-    qualified: bool,
+    qualified: bool8,
     index: u64,
     end: u64,
     names: @mutable Names
-) -> bool
+) -> bool8
     requires index <= end
     terminates by end - index {
     let start: u64 = names.writer.length;
@@ -302,7 +302,7 @@ machine write(
     output: @mutable [u8],
     writer: @mutable |encoding|::Writer,
     index: u64
-) -> bool
+) -> bool8
     requires index <= 512
     terminates by 512 - index {
     transition {
@@ -331,11 +331,11 @@ public machine append(
     table: @|types|::TypeReferenceTable,
     generation: u32,
     carrier: u32,
-    qualified: bool,
+    qualified: bool8,
     span: |syntax|::PageHandleSpan,
     output: @mutable [u8],
     writer: @mutable |encoding|::Writer
-) -> bool {
+) -> bool8 {
     let base: u64 = (span.start.arena_index as u64) -| 1;
     let end: u64 = base + (span.count as u64);
     mutable names: Names;

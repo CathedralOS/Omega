@@ -40,7 +40,7 @@ public machine append(
     registration: u64,
     symbol: u32,
     verdict: Verdict
-) -> bool {
+) -> bool8 {
     let index: u64 = report.count;
     transition {
         index >= report.rows.length || symbol == 0 -> false,
@@ -65,7 +65,7 @@ public machine failure(
 // Preserve the Psi observation and record the missing requirement with it.
 public machine for_psi(
     reason: |diagnostic|::Failure,
-    native_required: bool
+    native_required: bool8
 ) -> Verdict {
     transition native_required {
         true -> Verdict::Failed {
@@ -82,7 +82,7 @@ public machine for_psi(
 // No artifact or capture is needed when neither engine can run.
 public machine unavailable(
     plan: |engine_plan|::Plan,
-    compare: bool
+    compare: bool8
 ) -> Verdict {
     let native: |diagnostic|::Failure = match plan.native_disabled {
         true -> |diagnostic|::Failure::Disabled,
@@ -98,7 +98,7 @@ public machine unavailable(
 public machine for_build(
     reason: |diagnostic|::Failure,
     plan: |engine_plan|::Plan,
-    compare: bool,
+    compare: bool8,
     native: |engines|::Native
 ) -> Verdict {
     transition {

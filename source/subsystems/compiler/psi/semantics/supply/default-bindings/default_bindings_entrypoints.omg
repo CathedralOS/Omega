@@ -8,7 +8,7 @@ public machine default_bindings_caller_nominal_matches(
     actual: |caller_matching|::CallerNominalRow,
     declared: |caller_matching|::CallerNominalRow,
     expected_revision: u64
-) -> bool {
+) -> bool8 {
     |caller_matching|::caller_nominal_matches(actual, declared, expected_revision)
 }
 
@@ -23,7 +23,7 @@ public machine default_bindings_zero_defaults_supported(
     types: @[|default_bindings|::DbTypeRow],
     fields: @[|default_bindings|::DbFieldRow],
     carrier: u32
-) -> bool {
+) -> bool8 {
     |default_bindings|::zero_defaults_supported(types, fields, carrier)
 }
 
@@ -33,7 +33,7 @@ public machine default_bindings_zero_defaults_supported_with_scratch(
     carrier: u32,
     stack: @mutable [|default_bindings|::DfsFrame],
     marks: @mutable [u8]
-) -> bool {
+) -> bool8 {
     |default_bindings|::zero_defaults_supported_with_scratch(types, fields, carrier, stack, marks)
 }
 

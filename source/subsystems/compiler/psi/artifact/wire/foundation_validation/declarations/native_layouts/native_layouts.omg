@@ -30,27 +30,27 @@ public data TargetFacts [copy] {
     pointer_alignment: u64;
     case_tag_size: u64;
     case_tag_alignment: u64;
-    little_endian: bool;
+    little_endian: bool8;
     byte_size: u64;
     byte_alignment: u64;
 }
 
 public data RealizationSpec [copy] {
-    has_target: bool;
+    has_target: bool8;
     target_hash: u64;
     pointer_size: u64;
     pointer_alignment: u64;
     case_tag_size: u64;
     case_tag_alignment: u64;
-    little_endian: bool;
-    has_report_size: bool;
+    little_endian: bool8;
+    has_report_size: bool8;
     report_size: u64;
     report_align: u64;
 }
 
 public data PlacementEntry [copy] {
     sort_key: u64;
-    is_whole_at: bool;
+    is_whole_at: bool8;
     offset: u64;
 }
 
@@ -68,7 +68,7 @@ public machine validate_ordered_record_inventory(
         expected: @[u64],
         observed: @[u64],
         idx: u64,
-        has_prev: bool,
+        has_prev: bool8,
         prev: u64
     ) -> u32
         requires expected.length == observed.length
@@ -93,7 +93,7 @@ public machine slot_identity_matches(
     slot_bytes: @[u8],
     decl_bytes: @[u8],
     fingerprint: u64
-) -> bool {
+) -> bool8 {
     match slot_bytes.length < 17u64 {
         true -> false,
         false ->
@@ -115,7 +115,7 @@ public machine slot_identity_matches(
         slot_bytes: @[u8],
         decl_bytes: @[u8],
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires decl_bytes.length <= slot_bytes.length
         requires idx <= decl_bytes.length
         terminates by decl_bytes.length - idx {
@@ -144,7 +144,7 @@ public machine slot_identity_matches(
         base: u64,
         fp: u64,
         rem: u64
-    ) -> bool
+    ) -> bool8
         requires base <= slot_bytes.length
         requires 16u64 <= slot_bytes.length - base
         requires rem <= 16u64
@@ -169,13 +169,13 @@ public machine slot_identity_matches(
 }
 
 public machine validate_native_layout_record(
-    nominal_identities_valid: bool,
+    nominal_identities_valid: bool8,
     nominal_field_ids: @[u64],
     record_field_ids: @[u64],
-    all_field_decl_ids_valid: bool,
-    policy_absent: bool,
+    all_field_decl_ids_valid: bool8,
+    policy_absent: bool8,
     storage_kind: u32,
-    semantic_policy_matches: bool,
+    semantic_policy_matches: bool8,
     authored_byte_size: u64,
     authored_byte_align: u64,
     semantic_targets: @[TargetFacts],
@@ -232,7 +232,7 @@ public machine validate_native_layout_record(
         a: @[u64],
         b: @[u64],
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires a.length == b.length
         requires idx <= a.length
         terminates by a.length - idx {
@@ -250,7 +250,7 @@ public machine validate_native_layout_record(
         expected: @[TargetFacts],
         actual: @[RealizationSpec],
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires expected.length == actual.length
         requires idx <= expected.length
         terminates by expected.length - idx {
@@ -309,7 +309,7 @@ public machine validate_slot_placements(
     machine keys_strictly_increasing(
         placements: @[PlacementEntry],
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires idx >= 1u64
         requires idx <= placements.length
         terminates by placements.length - idx {

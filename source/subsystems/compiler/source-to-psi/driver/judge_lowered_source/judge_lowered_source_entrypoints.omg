@@ -5,7 +5,7 @@ use judge_lowered_source.omg as judge_mod;
 
 public machine should_evaluate_specialized_demand(
     gate: |judge_mod|::SpecializedDemandGate
-) -> bool
+) -> bool8
     reaches none {
     |judge_mod|::should_evaluate_specialized_demand(gate)
 }
@@ -19,10 +19,10 @@ public machine plan_frozen_judgment_providers(
 }
 
 public machine decide_witness_retry_action(
-    initial_accepted: bool,
-    used_mutable_stubs: bool,
-    has_roster: bool,
-    has_failing_witnesses: bool,
+    initial_accepted: bool8,
+    used_mutable_stubs: bool8,
+    has_roster: bool8,
+    has_failing_witnesses: bool8,
     failing_witnesses: @[u64],
     output: @mutable |judge_mod|::WitnessRetryDecision
 ) -> u8
@@ -39,7 +39,7 @@ public machine compute_closure_completion_delta(
 }
 
 public machine preserve_stage05_call_refusal_span(
-    has_existing_span: bool,
+    has_existing_span: bool8,
     existing_start: u64,
     existing_end: u64,
     call_target_start: u64,
@@ -53,7 +53,7 @@ public machine preserve_stage05_call_refusal_span(
 public machine stage05_refusals_match_across_check_and_publish(
     check_refusal: |judge_mod|::Stage05CallRefusal,
     publish_refusal: |judge_mod|::Stage05CallRefusal
-) -> bool
+) -> bool8
     reaches none {
     |judge_mod|::stage05_refusals_match_across_check_and_publish(check_refusal, publish_refusal)
 }

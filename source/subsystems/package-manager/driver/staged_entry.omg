@@ -12,8 +12,8 @@ public data StagedEntry [copy] {
 
 machine separator(
     byte: u8,
-    windows: bool
-) -> bool {
+    windows: bool8
+) -> bool8 {
     byte == 47u8 || (windows && byte == 92u8)
 }
 
@@ -21,7 +21,7 @@ machine separator(
 // Ignore trailing separators and ./ components, but never collapse "..".
 public machine staged_entry(
     path: @[u8],
-    windows: bool
+    windows: bool8
 ) -> StagedEntry {
     let prefix: u64 = match windows && path.length >= 2 && path[1] == 58u8 {
         true -> 2u64,
@@ -46,7 +46,7 @@ machine trim(
     path: @[u8],
     end: u64,
     prefix: u64,
-    windows: bool
+    windows: bool8
 ) -> u64
     terminates by end {
     transition {
@@ -61,7 +61,7 @@ machine component(
     path: @[u8],
     end: u64,
     prefix: u64,
-    windows: bool
+    windows: bool8
 ) -> u64
     terminates by end {
     transition {
@@ -87,7 +87,7 @@ public data CheckObservation [copy] {
 public machine observe_check_entry(
     entries: @mutable CheckEntries,
     length: u64,
-    regular_or_link: bool
+    regular_or_link: bool8
 ) -> CheckObservation {
     let slot: u64 = match entries.selected_length == 0 {
         true -> 0,
@@ -130,7 +130,7 @@ public machine check_root_length(
     machine share(
         path: @[u8],
         index: u64,
-        server: bool
+        server: bool8
     ) -> u64
         requires index <= path.length
         terminates by path.length - index {

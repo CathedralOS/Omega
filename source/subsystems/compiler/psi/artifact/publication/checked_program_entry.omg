@@ -24,7 +24,7 @@ public machine receipt_new(
     program_fingerprint: [u8; 32],
     terminal_entry: u64,
     out: @mutable CheckedProgramEntryTerminalReceipt
-) -> bool {
+) -> bool8 {
     match terminal_entry != 0u64 && source_machine_name.length <= RECEIPT_MAX_NAME {
         true -> {
             out.source_signature_identity = source_signature_identity;

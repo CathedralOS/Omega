@@ -45,28 +45,28 @@ public const SEG_REFERENT: u8 = 1u8;
 
 public data StructuralParamSpec [copy] {
     access: u8;
-    contains_reference: bool;
-    has_borrowed_leaves: bool;
+    contains_reference: bool8;
+    has_borrowed_leaves: bool8;
 }
 
 public data StructuralActualSpec [copy] {
     access: u8;
-    has_root_type: bool;
-    may_write_indirect_contents: bool;
+    has_root_type: bool8;
+    may_write_indirect_contents: bool8;
 }
 
 public data StructuralResultSpec [copy] {
-    present: bool;
+    present: bool8;
     structural_type: u32;
     multiplicity: u8;
     qualifications_mask: u64;
     projected_qualifications_mask: u64;
-    tracked_by_slot_kind: bool;
+    tracked_by_slot_kind: bool8;
 }
 
 public data MachineInvocationCheck [copy] {
-    ok: bool;
-    has_tracked_result: bool;
+    ok: bool8;
+    has_tracked_result: bool8;
 }
 
 machine sat_add_u64(
@@ -83,7 +83,7 @@ machine check_actual_access_loop(
     formals: @[StructuralParamSpec],
     actuals: @[StructuralActualSpec],
     idx: u64
-) -> bool
+) -> bool8
     requires formals.length == actuals.length
     requires idx <= actuals.length
     terminates by actuals.length - idx {
@@ -120,8 +120,8 @@ public machine machine_invocation_signature_matches(
                             match callee_result.present {
                                 false -> MachineInvocationCheck { ok: false, has_tracked_result: false },
                                 true -> {
-                                    let subset_ok: bool = (callee_result.projected_qualifications_mask & op_result.projected_qualifications_mask) == callee_result.projected_qualifications_mask;
-                                    let matches_ok: bool = op_result.structural_type == callee_result.structural_type && op_result.multiplicity == callee_result.multiplicity
+                                    let subset_ok: bool8 = (callee_result.projected_qualifications_mask & op_result.projected_qualifications_mask) == callee_result.projected_qualifications_mask;
+                                    let matches_ok: bool8 = op_result.structural_type == callee_result.structural_type && op_result.multiplicity == callee_result.multiplicity
                                         && op_result.qualifications_mask == callee_result.qualifications_mask && subset_ok;
                                     MachineInvocationCheck { ok: matches_ok, has_tracked_result: matches_ok }
                                 }
@@ -137,14 +137,14 @@ public machine machine_invocation_signature_matches(
 machine any_writable_formal_holds_ref_loop(
     formals: @[StructuralParamSpec],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= formals.length
     terminates by formals.length - idx {
     match idx < formals.length {
         false -> false,
         true -> {
             let f: StructuralParamSpec = formals[idx];
-            let writable: bool = f.access == ACCESS_MUTABLE_BORROW || f.access == ACCESS_WRITE_ONLY_BORROW;
+            let writable: bool8 = f.access == ACCESS_MUTABLE_BORROW || f.access == ACCESS_WRITE_ONLY_BORROW;
             match writable && f.contains_reference {
                 true -> true,
                 false -> any_writable_formal_holds_ref_loop(formals, idx + 1u64)
@@ -156,11 +156,11 @@ machine any_writable_formal_holds_ref_loop(
 // 1:1 port of the short-circuiting gate in `bind_native_address_arguments_indexed`.
 // Checks `tracks_native_addresses` FIRST, then `returns_reference`, then scans writable formals.
 public machine needs_native_address_arguments(
-    tracks_native_addresses: bool,
-    result_present: bool,
-    result_contains_reference: bool,
+    tracks_native_addresses: bool8,
+    result_present: bool8,
+    result_contains_reference: bool8,
     formals: @[StructuralParamSpec]
-) -> bool {
+) -> bool8 {
     match tracks_native_addresses {
         true -> true,
         false -> {
@@ -179,7 +179,7 @@ public machine direct_invocation_dispatch(
     callee_scalar_params: u64,
     input_scalar_args: u64,
     site_kind: u8,
-    callee_has_blocks: bool
+    callee_has_blocks: bool8
 ) -> u8 {
     match callee_id == input_callee_id && callee_scalar_params == input_scalar_args {
         false -> DISPATCH_REJECT,
@@ -199,16 +199,16 @@ public machine direct_invocation_dispatch(
 }
 
 public data PublicInvocationCheck [copy] {
-    ok: bool;
-    invalidates_contents: bool;
-    has_structural_result: bool;
+    ok: bool8;
+    invalidates_contents: bool8;
+    has_structural_result: bool8;
 }
 
 machine check_public_actuals_loop(
     formals: @[StructuralParamSpec],
     actuals: @[StructuralActualSpec],
     idx: u64,
-    invalidates_so_far: bool
+    invalidates_so_far: bool8
 ) -> PublicInvocationCheck
     requires formals.length == actuals.length
     requires idx <= actuals.length
@@ -229,7 +229,7 @@ machine check_public_actuals_loop(
                         has_structural_result: false
                     },
                 true -> {
-                    let next_inv: bool = match invalidates_so_far {
+                    let next_inv: bool8 = match invalidates_so_far {
                         true -> true,
                         false -> a.may_write_indirect_contents
                     };
@@ -270,7 +270,7 @@ public machine public_invocation_validate(
                                         has_structural_result: false
                                     },
                                 true -> {
-                                    let exact_ok: bool = op_result.structural_type == declared_result.structural_type && op_result.multiplicity == declared_result.multiplicity
+                                    let exact_ok: bool8 = op_result.structural_type == declared_result.structural_type && op_result.multiplicity == declared_result.multiplicity
                                         && op_result.qualifications_mask == declared_result.qualifications_mask && op_result.projected_qualifications_mask == declared_result.projected_qualifications_mask;
                                     PublicInvocationCheck {
                                         ok: exact_ok,
@@ -305,7 +305,7 @@ public machine public_invocation_validate(
 public machine select_public_result_leaf_kind(
     leaf_kind: u8,
     slot_kind: u8
-) -> bool {
+) -> bool8 {
     match leaf_kind {
         0u8 -> slot_kind == SLOT_VIEWS || slot_kind == SLOT_BORROWED_STORAGE,
         1u8 -> slot_kind == SLOT_BORROWED_STORAGE,
@@ -316,8 +316,8 @@ public machine select_public_result_leaf_kind(
 
 public data PathStepInfo [copy] {
     segment_kind: u8;
-    prefix_is_descriptor_or_borrowed_view: bool;
-    prefix_tip_is_reference: bool;
+    prefix_is_descriptor_or_borrowed_view: bool8;
+    prefix_tip_is_reference: bool8;
 }
 
 public data InputOriginPlan [copy] {
@@ -334,24 +334,24 @@ public data InputOriginPlan [copy] {
 // and `steps[i].prefix_tip_is_reference` gives the tip kind after taking `steps[0..=i]` (position i + 1).
 machine find_supplying_boundary_rev(
     steps: @[PathStepInfo],
-    root_tip_is_reference: bool,
+    root_tip_is_reference: bool8,
     position: u64
 ) -> InputOriginPlan
     requires position <= steps.length
     terminates by position {
-    let stored_view: bool = match position > 0u64 {
+    let stored_view: bool8 = match position > 0u64 {
         true -> steps[position - 1u64].prefix_is_descriptor_or_borrowed_view,
         false -> false
     };
-    let next_is_referent: bool = match position < steps.length {
+    let next_is_referent: bool8 = match position < steps.length {
         true -> steps[position].segment_kind == SEG_REFERENT,
         false -> false
     };
-    let tip_is_ref: bool = match position > 0u64 {
+    let tip_is_ref: bool8 = match position > 0u64 {
         true -> steps[position - 1u64].prefix_tip_is_reference,
         false -> root_tip_is_reference
     };
-    let pointer_crossing: bool = next_is_referent && tip_is_ref;
+    let pointer_crossing: bool8 = next_is_referent && tip_is_ref;
     match stored_view || pointer_crossing {
         true -> {
             let suffix_start: u64 = match pointer_crossing {
@@ -379,7 +379,7 @@ machine find_supplying_boundary_rev(
 
 public machine classify_public_input_origin(
     steps: @[PathStepInfo],
-    root_tip_is_reference: bool
+    root_tip_is_reference: bool8
 ) -> InputOriginPlan {
     find_supplying_boundary_rev(steps, root_tip_is_reference, steps.length)
 }
@@ -387,7 +387,7 @@ public machine classify_public_input_origin(
 machine all_formals_owned_without_borrows_loop(
     formals: @[StructuralParamSpec],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= formals.length
     terminates by formals.length - idx {
     match idx < formals.length {
@@ -405,18 +405,18 @@ machine all_formals_owned_without_borrows_loop(
 public data PublicResultLeafSpec [copy] {
     leaf_kind: u8;
     path_id: u32;
-    tip_is_shared_byte_view: bool;
+    tip_is_shared_byte_view: bool8;
 }
 
 public data ReferenceRegionSpec [copy] {
     dest_path_id: u32;
     origin_kind: u8;
     argument_index: u32;
-    is_incoming_contents: bool;
+    is_incoming_contents: bool8;
 }
 
 public data PublicResultSlotSummary [copy] {
-    ok: bool;
+    ok: bool8;
     slot_count: u64;
     empty_origin_slots: u64;
     invocation_origins: u64;
@@ -425,7 +425,7 @@ public data PublicResultSlotSummary [copy] {
 }
 
 public data LeafOriginCounts [copy] {
-    ok: bool;
+    ok: bool8;
     total: u64;
     invocation_origins: u64;
     parameter_origins: u64;
@@ -505,8 +505,8 @@ machine resolve_public_result_slots_loop(
     formals: @[StructuralParamSpec],
     slot_kind: u8,
     idx: u64,
-    checked_no_borrowed_inputs: bool,
-    no_borrowed_inputs_val: bool,
+    checked_no_borrowed_inputs: bool8,
+    no_borrowed_inputs_val: bool8,
     slot_count: u64,
     empty_slots: u64,
     inv_cnt: u64,
@@ -587,7 +587,7 @@ machine resolve_public_result_slots_loop(
                                                 incoming_origins: 0u64
                                             },
                                         true -> {
-                                            let nbi: bool = match checked_no_borrowed_inputs {
+                                            let nbi: bool8 = match checked_no_borrowed_inputs {
                                                 true -> no_borrowed_inputs_val,
                                                 false -> all_formals_owned_without_borrows_loop(formals, 0u64)
                                             };
@@ -641,19 +641,19 @@ public machine resolve_public_result_slots(
 
 public data ObservationSlotSpec [copy] {
     slot_id: u32;
-    has_non_empty_path: bool;
-    contained_in_selected: bool;
+    has_non_empty_path: bool8;
+    contained_in_selected: bool8;
 }
 
 public data WritableSlotsResult [copy] {
-    ok: bool;
+    ok: bool8;
     kept_count: u64;
 }
 
 machine any_non_value_unknown_loop(
     unknown_kinds: @[u8],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= unknown_kinds.length
     terminates by unknown_kinds.length - idx {
     match idx < unknown_kinds.length {
@@ -669,7 +669,7 @@ machine any_non_value_unknown_loop(
 
 machine filter_observations_loop(
     observations: @[ObservationSlotSpec],
-    has_selected: bool,
+    has_selected: bool8,
     idx: u64,
     kept: u64,
     out_ids: @mutable [u32]
@@ -682,7 +682,7 @@ machine filter_observations_loop(
         false -> kept,
         true -> {
             let obs: ObservationSlotSpec = observations[idx];
-            let within: bool = match has_selected {
+            let within: bool8 = match has_selected {
                 true -> obs.contained_in_selected,
                 false -> true
             };
@@ -700,8 +700,8 @@ machine filter_observations_loop(
 // 1:1 port of `writable_descriptor_slots_indexed` with cheap-first unknown-contents gate.
 public machine validate_writable_descriptor_slots(
     actual_access: u8,
-    has_selected: bool,
-    argument_is_copyable: bool,
+    has_selected: bool8,
+    argument_is_copyable: bool8,
     unknown_kinds: @[u8],
     observations: @[ObservationSlotSpec],
     out_ids: @mutable [u32]
@@ -709,7 +709,7 @@ public machine validate_writable_descriptor_slots(
     requires observations.length <= out_ids.length {
     match unknown_kinds.length > 0u64 {
         true -> {
-            let blocked: bool = actual_access != ACCESS_OWNED || !has_selected || any_non_value_unknown_loop(unknown_kinds, 0u64) || argument_is_copyable;
+            let blocked: bool8 = actual_access != ACCESS_OWNED || !has_selected || any_non_value_unknown_loop(unknown_kinds, 0u64) || argument_is_copyable;
             match blocked {
                 true -> WritableSlotsResult { ok: false, kept_count: 0u64 },
                 false -> {

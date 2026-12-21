@@ -12,7 +12,7 @@ public trait BoundedDenotationCoreTests {
 }
 
 machine require_true(
-    ok: bool
+    ok: bool8
 )
     crashes? Trap
     ensures ok {
@@ -771,7 +771,7 @@ public machine test_chain_propagation_and_multiple_remainder_poly()
     satisfies BoundedDenotationCoreTests::run
     crashes? Trap {
     // Chain witness arity: 3 defs + 2 present literal axioms = 5 total defs.
-    let lits: [bool; 3] = [true, false, true];
+    let lits: [bool8; 3] = [true, false, true];
     require_true(|bmr|::validate_chain_witness_arity(true, 3u64, @lits[..], 5u64));
     require_true(!|bmr|::validate_chain_witness_arity(true, 3u64, @lits[..], 4u64));
     require_true(!|bmr|::validate_chain_witness_arity(false, 3u64, @lits[..], 5u64));
@@ -912,10 +912,10 @@ public machine test_logical_and_boolean_denotation_unbounded_slices()
     mutable key_pool: [u32; 160] = zero_value::<[u32; 160]>();
     mutable logical_entries: [|lbd|::LogicalEntry; 16] = zero_value::<[|lbd|::LogicalEntry; 16]>();
     mutable logical_buckets: [u32; 32] = zero_value::<[u32; 32]>();
-    mutable term_present: [bool; 80] = zero_value::<[bool; 80]>();
+    mutable term_present: [bool8; 80] = zero_value::<[bool8; 80]>();
     mutable term_handles: [u32; 80] = zero_value::<[u32; 80]>();
     mutable counts: |lbd|::LogicalTableCounts = |lbd|::logical_table_counts_new();
-    mutable work_is_close: [bool; 80] = zero_value::<[bool; 80]>();
+    mutable work_is_close: [bool8; 80] = zero_value::<[bool8; 80]>();
     mutable work_arg0: [u32; 80] = zero_value::<[u32; 80]>();
     mutable work_arg1: [u32; 80] = zero_value::<[u32; 80]>();
     mutable val_keys: [u32; 80] = zero_value::<[u32; 80]>();
@@ -948,7 +948,7 @@ public machine test_logical_and_boolean_denotation_unbounded_slices()
 
     // Undersized work stack fails closed with LOGICAL_ERR_TABLE_FULL.
     mutable small_counts: |lbd|::LogicalTableCounts = |lbd|::logical_table_counts_new();
-    mutable small_work_close: [bool; 16] = zero_value::<[bool; 16]>();
+    mutable small_work_close: [bool8; 16] = zero_value::<[bool8; 16]>();
     mutable small_work_arg0: [u32; 16] = zero_value::<[u32; 16]>();
     mutable small_work_arg1: [u32; 16] = zero_value::<[u32; 16]>();
     let fail_res: |lbd|::LogicalDenoteResult = |bdc_ep|::bdc_denote_logical_dag_into(
@@ -979,7 +979,7 @@ public machine test_logical_and_boolean_denotation_unbounded_slices()
     mutable dir_key_pool: [u32; 4] = zero_value::<[u32; 4]>();
     mutable dir_entries: [|lbd|::LogicalEntry; 2] = zero_value::<[|lbd|::LogicalEntry; 2]>();
     mutable dir_buckets: [u32; 4] = zero_value::<[u32; 4]>();
-    mutable dir_present: [bool; 4] = zero_value::<[bool; 4]>();
+    mutable dir_present: [bool8; 4] = zero_value::<[bool8; 4]>();
     mutable dir_handles: [u32; 4] = zero_value::<[u32; 4]>();
     mutable dir_counts: |lbd|::LogicalTableCounts = |lbd|::logical_table_counts_new();
 

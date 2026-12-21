@@ -28,17 +28,16 @@ public data AdmitResult [copy] {
 public data ProviderSeedEntry [copy] {
     subject_path_id: u32;
     provider_path_id: u32;
-    subject_is_base: bool;
-    provider_is_base: bool;
-    has_dep_alias: bool;
+    subject_is_base: bool8;
+    provider_is_base: bool8;
+    has_dep_alias: bool8;
 }
 
 machine compare_u8(
     left: u8,
     right: u8
 ) -> i8
-    reaches none
-{
+    reaches none {
     match left < right {
         true -> -1i8,
         false ->
@@ -53,8 +52,7 @@ machine compare_u32(
     left: u32,
     right: u32
 ) -> i8
-    reaches none
-{
+    reaches none {
     match left < right {
         true -> -1i8,
         false ->
@@ -69,8 +67,7 @@ machine compare_u64(
     left: u64,
     right: u64
 ) -> i8
-    reaches none
-{
+    reaches none {
     match left < right {
         true -> -1i8,
         false ->
@@ -85,8 +82,7 @@ machine compare_source_admit_key(
     left: SourceAdmitKey,
     right: SourceAdmitKey
 ) -> i8
-    reaches none
-{
+    reaches none {
     // Keep the digest-first ordering of existing cache prefixes.
     let content_digest_order: i8 = compare_u64(left.content_digest, right.content_digest);
     match content_digest_order != 0i8 {
@@ -136,8 +132,7 @@ machine find_cached_slot(
     requires low_index <= verified_entries.length && remaining_span <= verified_entries.length - low_index
     reaches none
     ensures result <= verified_entries.length
-    terminates by remaining_span
-{
+    terminates by remaining_span {
     match remaining_span == 0u64 {
         true -> low_index,
         false -> {
@@ -162,8 +157,7 @@ machine lookup_cached_slot(
     target_key: SourceAdmitKey
 ) -> u64
     reaches none
-    ensures result <= verified_entries.length
-{
+    ensures result <= verified_entries.length {
     let count: u64 = verified_entries.length;
     transition count == 0u64 {
         true -> 0u64,
@@ -206,8 +200,7 @@ machine shift_verified_entries_right(
 )
     requires insert_index <= move_index && move_index < verified_entries.length
     reaches none
-    terminates by move_index - insert_index
-{
+    terminates by move_index - insert_index {
     transition move_index > insert_index {
         true -> {
             verified_entries[move_index] = verified_entries[move_index - 1u64];
@@ -219,9 +212,8 @@ machine shift_verified_entries_right(
 
 machine verified_entries_strictly_sorted(
     entries: @[VerifiedEntry]
-) -> bool
-    reaches none
-{
+) -> bool8
+    reaches none {
     match entries.length <= 1u64 {
         true -> true,
         false -> step(entries, 0u64)
@@ -230,11 +222,10 @@ machine verified_entries_strictly_sorted(
     machine step(
         entries: @[VerifiedEntry],
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires entries.length >= 1u64 && idx <= entries.length - 1u64
         reaches none
-        terminates by entries.length - idx
-    {
+        terminates by entries.length - idx {
         transition idx < entries.length - 1u64 {
             false -> true,
             true ->
@@ -276,7 +267,7 @@ public machine admit_retained_source_indexed(
                             },
                         false -> 0u64
                     };
-                    let found_existing: bool = match slot_index < cache_len {
+                    let found_existing: bool8 = match slot_index < cache_len {
                         true -> compare_source_admit_key(cache[slot_index].key, key) == 0i8,
                         false -> false
                     };
@@ -354,8 +345,7 @@ machine find_u32_slot(
     requires low_index <= values.length && remaining_span <= values.length - low_index
     reaches none
     ensures result <= values.length
-    terminates by remaining_span
-{
+    terminates by remaining_span {
     match remaining_span == 0u64 {
         true -> low_index,
         false -> {
@@ -380,8 +370,7 @@ machine lookup_u32_slot(
     target: u32
 ) -> u64
     reaches none
-    ensures result <= values.length
-{
+    ensures result <= values.length {
     let count: u64 = values.length;
     transition count == 0u64 {
         true -> 0u64,
@@ -417,9 +406,8 @@ machine lookup_u32_slot(
 
 machine is_sorted_u32(
     values: @[u32]
-) -> bool
-    reaches none
-{
+) -> bool8
+    reaches none {
     match values.length <= 1u64 {
         true -> true,
         false -> check_sorted(values, 0u64)
@@ -428,11 +416,10 @@ machine is_sorted_u32(
     machine check_sorted(
         values: @[u32],
         pair_index: u64
-    ) -> bool
+    ) -> bool8
         requires values.length >= 1u64 && pair_index <= values.length - 1u64
         reaches none
-        terminates by values.length - pair_index
-    {
+        terminates by values.length - pair_index {
         transition pair_index < values.length - 1u64 {
             false -> true,
             true ->
@@ -447,20 +434,18 @@ machine is_sorted_u32(
 machine contains_u32_linear(
     values: @[u32],
     target: u32
-) -> bool
-    reaches none
-{
+) -> bool8
+    reaches none {
     walk(values, target, values.length)
 
     machine walk(
         values: @[u32],
         target: u32,
         remaining: u64
-    ) -> bool
+    ) -> bool8
         requires remaining <= values.length
         reaches none
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining > 0u64 {
             false -> false,
             true -> {
@@ -476,11 +461,10 @@ machine contains_u32_linear(
 
 machine contains_u32_checked(
     values: @[u32],
-    is_sorted: bool,
+    is_sorted: bool8,
     target: u32
-) -> bool
-    reaches none
-{
+) -> bool8
+    reaches none {
     match is_sorted {
         true -> {
             let slot_index: u64 = lookup_u32_slot(values, target);
@@ -500,8 +484,7 @@ machine shift_u32_right(
 )
     requires insert_index <= move_index && move_index < values.length
     reaches none
-    terminates by move_index - insert_index
-{
+    terminates by move_index - insert_index {
     transition move_index > insert_index {
         true -> {
             values[move_index] = values[move_index - 1u64];
@@ -516,8 +499,7 @@ machine push_unique_path(
     output_count: u64,
     path_id: u32
 ) -> u64
-    reaches none
-{
+    reaches none {
     let seed_bound: u64 = match output_count <= output_seeds.length {
         true -> output_count,
         false -> output_seeds.length
@@ -543,7 +525,7 @@ machine push_unique_path(
                     },
                 false -> {
                     let slot_index: u64 = lookup_u32_slot(@output_seeds[0u64..seed_bound], path_id);
-                    let already_present: bool = match slot_index < seed_bound {
+                    let already_present: bool8 = match slot_index < seed_bound {
                         true -> output_seeds[slot_index] == path_id,
                         false -> false
                     };
@@ -566,31 +548,30 @@ machine push_unique_path(
 
 public machine collect_reached_source_seeds(
     entries: @[ProviderSeedEntry],
-    package_sliced: bool,
+    package_sliced: bool8,
     selected_paths: @[u32],
     out_seeds: @mutable [u32]
 ) -> u64 {
-    let selected_paths_sorted: bool = package_sliced && is_sorted_u32(selected_paths);
+    let selected_paths_sorted: bool8 = package_sliced && is_sorted_u32(selected_paths);
     walk(entries, package_sliced, selected_paths, selected_paths_sorted, out_seeds, 0u64, entries.length)
 
     machine walk(
         entries: @[ProviderSeedEntry],
-        package_sliced: bool,
+        package_sliced: bool8,
         selected_paths: @[u32],
-        selected_paths_sorted: bool,
+        selected_paths_sorted: bool8,
         output_seeds: @mutable [u32],
         output_count: u64,
         remaining: u64
     ) -> u64
         requires remaining <= entries.length
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining > 0u64 {
             false -> output_count,
             true -> {
                 let entry_index: u64 = entries.length - remaining;
                 let entry: ProviderSeedEntry = entries[entry_index];
-                let reached: bool = !package_sliced || entry.has_dep_alias || (entry.subject_is_base && contains_u32_checked(
+                let reached: bool8 = !package_sliced || entry.has_dep_alias || (entry.subject_is_base && contains_u32_checked(
                     selected_paths,
                     selected_paths_sorted,
                     entry.subject_path_id

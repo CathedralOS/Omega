@@ -31,13 +31,13 @@ public const EXPRESSION_KIND_BLOCK: u32 = 4u32;
 public data CallIdentitySymbolRow [copy] {
     symbol_kind: u32;
     parent_symbol: u32;
-    has_direct_source: bool;
+    has_direct_source: bool8;
     direct_source_id: u32;
-    has_provenance_source: bool;
+    has_provenance_source: bool8;
     provenance_source_id: u32;
-    has_evidence_requirement: bool;
+    has_evidence_requirement: bool8;
     evidence_requirement_symbol: u32;
-    is_owning_machine_entry: bool;
+    is_owning_machine_entry: bool8;
 }
 
 public data DeclarationSourceResult [copy] {
@@ -50,7 +50,7 @@ public data StatementRetargetRow [copy] {
     target_symbol: u32;
     receiver_symbol: u32;
     member_name_hash: u64;
-    local_receiver: bool;
+    local_receiver: bool8;
     argument_count: u32;
     primary_expression: u32;
     secondary_expression: u32;
@@ -58,12 +58,12 @@ public data StatementRetargetRow [copy] {
 }
 
 public data TransitionRetargetRow [copy] {
-    is_named: bool;
+    is_named: bool8;
     symbol: u32;
     head_symbol: u32;
     receiver_symbol: u32;
     member_name_hash: u64;
-    local_receiver: bool;
+    local_receiver: bool8;
     argument_count: u32;
     argument_start: u32;
 }
@@ -74,7 +74,7 @@ public data ExpressionRetargetRow [copy] {
     receiver_expression: u32;
     receiver_symbol: u32;
     member_name_hash: u64;
-    has_requirement_application: bool;
+    has_requirement_application: bool8;
     first_child_expression: u32;
     second_child_expression: u32;
     argument_start: u32;
@@ -87,26 +87,26 @@ public data RetargetRuleRow [copy] {
     match_target_symbol: u32;
     match_receiver_symbol: u32;
     match_member_name_hash: u64;
-    require_local_receiver: bool;
+    require_local_receiver: bool8;
     replacement_symbol: u32;
 }
 
 public data RetargetWalkSummary [copy] {
     visited_expression_count: u32;
     retargeted_site_count: u32;
-    overflow: bool;
+    overflow: bool8;
 }
 
 data WalkCounters [copy] {
     touched_count: u64;
     visited_count: u64;
     retargeted_count: u64;
-    overflow: bool;
+    overflow: bool8;
 }
 
 data ArgPushResult [copy] {
     stack_depth: u64;
-    overflow: bool;
+    overflow: bool8;
 }
 
 machine clamp_u64_to_u32(
@@ -138,7 +138,7 @@ public machine call_declaration_source(
                     },
                 false -> {
                     let parent_slot: u64 = row.parent_symbol as u64;
-                    let parent_is_machine: bool = row.parent_symbol != CALL_SELECTION_ABSENT && parent_slot < symbols.length && symbols[parent_slot].symbol_kind == SYMBOL_KIND_MACHINE;
+                    let parent_is_machine: bool8 = row.parent_symbol != CALL_SELECTION_ABSENT && parent_slot < symbols.length && symbols[parent_slot].symbol_kind == SYMBOL_KIND_MACHINE;
                     match row.symbol_kind != SYMBOL_KIND_STATE || !parent_is_machine || !row.is_owning_machine_entry {
                         true -> DeclarationSourceResult {
                                 outcome_kind: CALL_SOURCE_NOT_OWNING_ENTRY,
@@ -193,9 +193,9 @@ public machine selected_declaration_source(
                 },
                 false -> {
                     let parent_slot: u64 = row.parent_symbol as u64;
-                    let is_trait_state: bool = row.symbol_kind == SYMBOL_KIND_STATE && row.parent_symbol != CALL_SELECTION_ABSENT && parent_slot < symbols.length
+                    let is_trait_state: bool8 = row.symbol_kind == SYMBOL_KIND_STATE && row.parent_symbol != CALL_SELECTION_ABSENT && parent_slot < symbols.length
                         && symbols[parent_slot].symbol_kind == SYMBOL_KIND_TRAIT;
-                    let uses_provenance: bool = row.symbol_kind == SYMBOL_KIND_OPERATOR || row.symbol_kind == SYMBOL_KIND_MACHINE_PARAMETER || is_trait_state;
+                    let uses_provenance: bool8 = row.symbol_kind == SYMBOL_KIND_OPERATOR || row.symbol_kind == SYMBOL_KIND_MACHINE_PARAMETER || is_trait_state;
                     match uses_provenance {
                         true ->
                             match row.has_provenance_source {
@@ -222,7 +222,7 @@ machine find_retarget_replacement(
     target_symbol: u32,
     receiver_symbol: u32,
     member_name_hash: u64,
-    local_receiver: bool
+    local_receiver: bool8
 ) -> u32
     requires rule_index <= rules.length
     terminates by rules.length - rule_index {
@@ -230,10 +230,10 @@ machine find_retarget_replacement(
         false -> CALL_SELECTION_ABSENT,
         true -> {
             let rule: RetargetRuleRow = rules[rule_index];
-            let matches_target: bool = rule.match_target_symbol == CALL_SELECTION_ABSENT || rule.match_target_symbol == target_symbol;
-            let matches_receiver: bool = rule.match_receiver_symbol == CALL_SELECTION_ABSENT || rule.match_receiver_symbol == receiver_symbol;
-            let matches_member: bool = rule.match_member_name_hash == member_name_hash;
-            let matches_local: bool = !rule.require_local_receiver || local_receiver;
+            let matches_target: bool8 = rule.match_target_symbol == CALL_SELECTION_ABSENT || rule.match_target_symbol == target_symbol;
+            let matches_receiver: bool8 = rule.match_receiver_symbol == CALL_SELECTION_ABSENT || rule.match_receiver_symbol == receiver_symbol;
+            let matches_member: bool8 = rule.match_member_name_hash == member_name_hash;
+            let matches_local: bool8 = !rule.require_local_receiver || local_receiver;
             transition matches_target && matches_receiver && matches_member && matches_local {
                 true -> rule.replacement_symbol,
                 false -> find_retarget_replacement(rules, rule_index + 1u64, target_symbol, receiver_symbol, member_name_hash, local_receiver)
@@ -483,7 +483,7 @@ public machine retarget_machine_calls(
                                                             overflow: true
                                                         },
                                                     false -> {
-                                                        let already_seen: bool = (visited[word_index] & bit_mask) != 0u64;
+                                                        let already_seen: bool8 = (visited[word_index] & bit_mask) != 0u64;
                                                         match already_seen {
                                                             true ->
                                                                 drain_expression_stack(
@@ -747,7 +747,7 @@ public machine retarget_machine_calls(
         stack: @mutable [u32],
         visited_count: u64,
         retargeted_count: u64,
-        clear_per_statement: bool
+        clear_per_statement: bool8
     ) -> WalkCounters
         requires statement_index <= statement_end && statement_end <= statement_table.length
         terminates by statement_end - statement_index {
@@ -797,7 +797,7 @@ public machine retarget_machine_calls(
                         }
                     }
                 };
-                let transition_oob: bool = statement.statement_kind == STATEMENT_KIND_TRANSITION && statement.transition_target_index != CALL_SELECTION_ABSENT
+                let transition_oob: bool8 = statement.statement_kind == STATEMENT_KIND_TRANSITION && statement.transition_target_index != CALL_SELECTION_ABSENT
                     && (statement.transition_target_index as u64) >= transition_table.length;
                 match transition_oob {
                     true -> WalkCounters {

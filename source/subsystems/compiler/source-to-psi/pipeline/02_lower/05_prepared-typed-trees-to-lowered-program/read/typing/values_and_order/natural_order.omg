@@ -22,8 +22,8 @@ public data DataShapeRow [copy] {
     a1: u64;
     a2: u64;
     a3: u64;
-    has_payload: bool;
-    is_mutual: bool;
+    has_payload: bool8;
+    is_mutual: bool8;
 }
 
 public data SignatureEntryRow [copy] {
@@ -32,7 +32,7 @@ public data SignatureEntryRow [copy] {
     field_start: u64;
     field_len: u64;
     strict_conditions: u64;
-    has_body: bool;
+    has_body: bool8;
     body_fingerprint: u64;
 }
 
@@ -261,9 +261,9 @@ public machine natural_order(
 }
 
 public machine validate_within_ranking(
-    has_ranking: bool,
+    has_ranking: bool8,
     measure_count: u64,
-    measure_is_slot: bool,
+    measure_is_slot: bool8,
     measure_slot: u64,
     formal_count: u64
 ) -> RankingCheckResult {

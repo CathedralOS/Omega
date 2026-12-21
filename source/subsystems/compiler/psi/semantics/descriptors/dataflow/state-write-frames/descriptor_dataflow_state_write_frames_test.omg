@@ -9,7 +9,7 @@ public trait DescriptorDataflowStateWriteFramesTests {
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition (cond) {
@@ -77,7 +77,7 @@ machine alias_update(
 machine written_aliases(
     result: |al|::AliasBatch,
     expected: u64
-) -> bool {
+) -> bool8 {
     match result {
         |al|::AliasBatch::Written { count as written } -> written == expected,
         _ -> false
@@ -330,12 +330,12 @@ public machine test_slot_merge_lattice()
 
     machine check(
         joined: |al|::SlotMergeResult,
-        changed: bool,
+        changed: bool8,
         expected: |al|::SlotValue
     )
         crashes? Trap {
         let actual: |al|::SlotValue = joined.value;
-        let same: bool = match expected {
+        let same: bool8 = match expected {
             |al|::SlotValue::Absent ->
                 match actual {
                     |al|::SlotValue::Absent -> true,
@@ -396,7 +396,7 @@ public machine test_write_frame_policy_and_scc_publication()
 machine rank_is(
     lookup: |rd|::RankLookup,
     expected: u64
-) -> bool
+) -> bool8
     reaches none {
     match lookup {
         |rd|::RankLookup::Missing -> false,
@@ -406,7 +406,7 @@ machine rank_is(
 
 machine rank_missing(
     lookup: |rd|::RankLookup
-) -> bool
+) -> bool8
     reaches none {
     match lookup {
         |rd|::RankLookup::Missing -> true,
@@ -531,7 +531,7 @@ machine record_write(
     rows: @mutable [|rd|::Destination],
     count: u64,
     path: |rd|::DestPath,
-    strong: bool,
+    strong: bool8,
     parameter: u64
 ) -> u64
     requires count <= rows.length

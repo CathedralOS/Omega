@@ -22,7 +22,7 @@ public trait ResolveSyntaxTests {
 }
 
 machine require_ok(
-    condition: bool
+    condition: bool8
 )
     crashes? Trap {
     transition condition {
@@ -656,7 +656,7 @@ machine check_view(
     source: @[u8],
     tables: @|trees|::SyntaxTreeTables,
     binders: |rel|::PageHandleSpan,
-    expected: bool,
+    expected: bool8,
     resolved: @mutable |resolver|::ResolvedSyntaxSideTable
 )
     crashes? Trap {
@@ -882,9 +882,9 @@ public machine test_build_reflection_keeps_a_product_member_symbolic()
 }
 
 machine reflection(
-    build_scope: bool,
-    installed: bool,
-    bound: bool
+    build_scope: bool8,
+    installed: bool8,
+    bound: bool8
 )
     crashes? Trap {
     let source: @[u8] = "|r|::field(|p|::Data::member)";

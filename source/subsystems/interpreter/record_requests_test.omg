@@ -29,7 +29,7 @@ machine site(
 // The second call, when present, is still ahead of the execution cursor.
 machine write_graph(
     bufs: @mutable |fixtures|::EngineTestBufs,
-    twice: bool,
+    twice: bool8,
     access: u8
 ) -> u64 {
     mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0, role: |wire|::ROLE_CLOSED_PUBLICATION };
@@ -121,7 +121,7 @@ machine write_call(
 machine launch(
     bufs: @mutable |fixtures|::EngineTestBufs,
     calls: @[|requests|::Site]
-) -> bool {
+) -> bool8 {
     launch_with(bufs, calls, 1)
 }
 
@@ -129,7 +129,7 @@ machine launch_with(
     bufs: @mutable |fixtures|::EngineTestBufs,
     calls: @[|requests|::Site],
     boundaries: u64
-) -> bool {
+) -> bool8 {
     let summary: |mi|::ModuleSummary = |fixtures|::make_single_machine_summary(boundaries, 0);
     mutable input: |eng|::EntryInput = |eng|::EntryInput { .. };
     mutable spans: [|views|::FieldSpan; 1];
@@ -372,7 +372,7 @@ machine answer(
 
 machine refused(
     result: |eng|::RecordStart
-) -> bool {
+) -> bool8 {
     match result {
         |eng|::RecordStart::Requested { .. } -> false,
         |eng|::RecordStart::Finished { invocation } -> invocation.root_id == 0 && invocation.event in |eng|::RunEvent::SynchronizationRefused

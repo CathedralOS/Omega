@@ -50,7 +50,7 @@ public data FormatScratch {
 }
 
 data PathFormatStatus [copy] {
-    case Ok(any_changed: bool);
+    case Ok(any_changed: bool8);
     case Error;
 }
 
@@ -78,7 +78,7 @@ machine report_fs_error(
 
 machine has_omg_extension(
     name: @[u8]
-) -> bool {
+) -> bool8 {
     transition name.length < 5u64 {
         true -> false,
         false -> {
@@ -90,7 +90,7 @@ machine has_omg_extension(
 
 machine is_skipped_dir_name(
     name: @[u8]
-) -> bool {
+) -> bool8 {
     |tokens|::bytes_equal(name, ".") || |tokens|::bytes_equal(name, "..") || |tokens|::bytes_equal(name, ".git") || |tokens|::bytes_equal(name, "target")
         || |tokens|::bytes_equal(name, "build") || |tokens|::bytes_equal(name, ".agents")
 }
@@ -119,7 +119,7 @@ machine join_child_path(
     name: @[u8],
     out: @mutable [u8]
 ) -> u64 {
-    let need_sep: bool = dir.length > 0u64 && dir[dir.length - 1u64] != 47u8;
+    let need_sep: bool8 = dir.length > 0u64 && dir[dir.length - 1u64] != 47u8;
     transition dir.length <= 4096u64 && name.length <= 4096u64 {
         false -> 0u64,
         true -> {
@@ -161,7 +161,7 @@ machine join_child_path(
 machine enqueue_dir(
     path: @[u8],
     scratch: @mutable FormatScratch
-) -> bool
+) -> bool8
     reaches |process|::StandardError {
     let count: u64 = scratch.dir_count;
     let used: u64 = scratch.dir_bytes_used;
@@ -185,7 +185,7 @@ machine enqueue_dir(
 machine write_formatted_file(
     path: @[u8],
     data: @[u8]
-) -> bool
+) -> bool8
     reaches |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation
     blocks?
     terminates?
@@ -201,7 +201,7 @@ machine write_formatted_file(
 
 data Formatted [copy] {
     case Failed;
-    case Ready(length: u64, changed: bool);
+    case Ready(length: u64, changed: bool8);
 }
 
 machine format_error(
@@ -279,9 +279,9 @@ machine format_text(
 machine format_source_bytes(
     path: @[u8],
     source: @[u8],
-    check: bool,
+    check: bool8,
     scratch: @mutable FormatScratch,
-    any_changed: bool
+    any_changed: bool8
 ) -> PathFormatStatus
     reaches |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation
     blocks?
@@ -314,9 +314,9 @@ machine format_source_bytes(
 
 machine format_stdin_bytes(
     source: @[u8],
-    check: bool,
+    check: bool8,
     scratch: @mutable FormatScratch
-) -> bool
+) -> bool8
     reaches |process|::StandardOutput + |process|::StandardError
     terminates?
     crashes? Trap {
@@ -345,9 +345,9 @@ machine format_stdin_bytes(
 }
 
 machine format_stdin(
-    check: bool,
+    check: bool8,
     scratch: @mutable FormatScratch
-) -> bool
+) -> bool8
     reaches |process|::StandardInput + |process|::StandardOutput + |process|::StandardError + |vm|::OsPageMemory
     blocks?
     terminates?
@@ -365,7 +365,7 @@ machine format_stdin(
         },
         |input|::Result::Loaded { buffer, length } -> {
             let storage: @[u8] = |run|::Run::as_slice::<u8 in |input|::Placement, u8>(@buffer.storage);
-            let success: bool = match length <= storage.length {
+            let success: bool8 = match length <= storage.length {
                 true -> format_stdin_bytes(@storage[..length], check, scratch),
                 false -> false
             };
@@ -377,9 +377,9 @@ machine format_stdin(
 
 machine format_single_file(
     path: @[u8],
-    check: bool,
+    check: bool8,
     scratch: @mutable FormatScratch,
-    any_changed: bool
+    any_changed: bool8
 ) -> PathFormatStatus
     reaches |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
     blocks?
@@ -414,9 +414,9 @@ machine format_single_file(
 machine format_child_by_metadata_valid(
     path: @[u8],
     name: @[u8],
-    check: bool,
+    check: bool8,
     scratch: @mutable FormatScratch,
-    any_changed: bool
+    any_changed: bool8
 ) -> PathFormatStatus
     reaches |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
     blocks?
@@ -448,9 +448,9 @@ machine format_child_by_metadata_valid(
 machine format_child_by_metadata(
     path: @[u8],
     name: @[u8],
-    check: bool,
+    check: bool8,
     scratch: @mutable FormatScratch,
-    any_changed: bool
+    any_changed: bool8
 ) -> PathFormatStatus
     reaches |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
     blocks?
@@ -469,9 +469,9 @@ machine format_child_by_metadata(
 machine format_directory_entries(
     dir: @mutable |fs|::ReadDir,
     dir_path: @[u8],
-    check: bool,
+    check: bool8,
     scratch: @mutable FormatScratch,
-    any_changed: bool
+    any_changed: bool8
 ) -> PathFormatStatus
     reaches |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration + |vm|::OsPageMemory
     blocks?
@@ -535,9 +535,9 @@ machine format_directory_entries(
 
 machine open_and_scan_directory(
     path: @[u8],
-    check: bool,
+    check: bool8,
     scratch: @mutable FormatScratch,
-    any_changed: bool
+    any_changed: bool8
 ) -> PathFormatStatus
     reaches |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration + |vm|::OsPageMemory
     blocks?
@@ -561,9 +561,9 @@ machine open_and_scan_directory(
 
 machine scan_directory_checked(
     path: @[u8],
-    check: bool,
+    check: bool8,
     scratch: @mutable FormatScratch,
-    any_changed: bool
+    any_changed: bool8
 ) -> PathFormatStatus
     reaches |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration + |vm|::OsPageMemory
     blocks?
@@ -581,9 +581,9 @@ machine scan_directory_checked(
 
 machine drain_pending_dirs(
     head: u64,
-    check: bool,
+    check: bool8,
     scratch: @mutable FormatScratch,
-    any_changed: bool
+    any_changed: bool8
 ) -> PathFormatStatus
     reaches |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration + |vm|::OsPageMemory
     blocks?
@@ -616,9 +616,9 @@ machine drain_pending_dirs(
 
 machine format_requested_path_valid(
     path: @[u8],
-    check: bool,
+    check: bool8,
     scratch: @mutable FormatScratch,
-    any_changed: bool
+    any_changed: bool8
 ) -> PathFormatStatus
     reaches |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration + |vm|::OsPageMemory
     blocks?
@@ -656,9 +656,9 @@ machine format_requested_path_valid(
 
 machine format_requested_path(
     path: @[u8],
-    check: bool,
+    check: bool8,
     scratch: @mutable FormatScratch,
-    any_changed: bool
+    any_changed: bool8
 ) -> PathFormatStatus
     reaches |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration + |vm|::OsPageMemory
     blocks?
@@ -676,10 +676,10 @@ machine format_requested_path(
 
 machine walk_format_args(
     index: u64,
-    literal: bool,
-    check: bool,
+    literal: bool8,
+    check: bool8,
     scratch: @mutable FormatScratch,
-    any_changed: bool
+    any_changed: bool8
 ) -> PathFormatStatus
     reaches |process|::ProcessArguments + |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration + |vm|::OsPageMemory
     blocks?
@@ -722,9 +722,9 @@ machine walk_format_args(
 
 machine format_in_scratch_slots(
     request: |options|::Input,
-    check: bool,
+    check: bool8,
     slots: @mutable [FormatScratch]
-) -> bool
+) -> bool8
     reaches |process|::ProcessArguments + |process|::StandardInput + |process|::StandardOutput + |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration + |vm|::OsPageMemory
     blocks?
     terminates?
@@ -749,7 +749,7 @@ machine format_in_scratch_slots(
 
 public machine run_format(
     request: |options|::Input,
-    check: bool
+    check: bool8
 )
     reaches |process|::ProcessArguments + |process|::StandardInput + |process|::StandardOutput + |process|::StandardError + |process_exit|::ProcessExit + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration + |vm|::OsPageMemory
     blocks?
@@ -767,7 +767,7 @@ public machine run_format(
             transition |vm|::VirtualMemoryHost::try_allocate(alloc_bytes) {
                 |vm|::VirtualMemoryResult::Ok { extent } -> {
                     mutable storage: |run|::Run<FormatScratch in FormatScratch::FormatMemory, FormatScratch> in |run|::Run::Live<FormatScratch in FormatScratch::FormatMemory, FormatScratch> = |run|::Run::initialize_zeroed::<FormatScratch in FormatScratch::FormatMemory, FormatScratch>(move extent);
-                    let ok: bool = blocks? format_in_scratch_slots(
+                    let ok: bool8 = blocks? format_in_scratch_slots(
                         request,
                         check,
                         |run|::Run::as_mut_slice::<FormatScratch in FormatScratch::FormatMemory, FormatScratch>(@mutable storage)

@@ -6,7 +6,7 @@ public trait FloatIntegerConversionTests {
 }
 
 machine require_true(
-    ok: bool
+    ok: bool8
 )
     crashes? Trap
     ensures ok {
@@ -108,7 +108,7 @@ machine verify_chain_soundness_inner(
     a_cls: |fic|::MiniFloatClass,
     b_cls: |fic|::MiniFloatClass,
     c_enc: u8
-) -> bool
+) -> bool8
     requires c_enc <= 32u8
     reaches none
     terminates by 32u8 - c_enc {
@@ -123,10 +123,10 @@ machine verify_chain_soundness_inner(
             let ch1: |fic|::ChainCheck = |fic|::check_ordered_chain(ab, bc, ac, false, true);
             let ch2: |fic|::ChainCheck = |fic|::check_ordered_chain(ab, bc, ac, true, false);
             let ch3: |fic|::ChainCheck = |fic|::check_ordered_chain(ab, bc, ac, true, true);
-            let ok0: bool = !(ch0.left_holds && ch0.right_holds) || ch0.conclusion_holds;
-            let ok1: bool = !(ch1.left_holds && ch1.right_holds) || ch1.conclusion_holds;
-            let ok2: bool = !(ch2.left_holds && ch2.right_holds) || ch2.conclusion_holds;
-            let ok3: bool = !(ch3.left_holds && ch3.right_holds) || ch3.conclusion_holds;
+            let ok0: bool8 = !(ch0.left_holds && ch0.right_holds) || ch0.conclusion_holds;
+            let ok1: bool8 = !(ch1.left_holds && ch1.right_holds) || ch1.conclusion_holds;
+            let ok2: bool8 = !(ch2.left_holds && ch2.right_holds) || ch2.conclusion_holds;
+            let ok3: bool8 = !(ch3.left_holds && ch3.right_holds) || ch3.conclusion_holds;
             match ok0 && ok1 && ok2 && ok3 {
                 false -> false,
                 _ -> verify_chain_soundness_inner(a_cls, b_cls, c_enc + 1u8)
@@ -138,7 +138,7 @@ machine verify_chain_soundness_inner(
 machine verify_chain_soundness_mid(
     a_cls: |fic|::MiniFloatClass,
     b_enc: u8
-) -> bool
+) -> bool8
     requires b_enc <= 32u8
     reaches none
     terminates by 32u8 - b_enc {
@@ -156,7 +156,7 @@ machine verify_chain_soundness_mid(
 
 machine verify_chain_soundness_outer(
     a_enc: u8
-) -> bool
+) -> bool8
     requires a_enc <= 32u8
     reaches none
     terminates by 32u8 - a_enc {

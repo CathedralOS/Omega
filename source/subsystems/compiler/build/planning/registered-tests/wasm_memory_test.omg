@@ -6,10 +6,9 @@ public trait WasmMemoryTests {
 }
 
 machine require_true(
-    ok: bool
+    ok: bool8
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match ok {
         false -> {
             crash Trap;
@@ -20,8 +19,7 @@ machine require_true(
 
 public machine test_wasm_shared_memory_in_core_modules_and_components()
     satisfies WasmMemoryTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let unshared_wasm: [u8; 13] = [
         0u8,
         97u8,
@@ -115,8 +113,7 @@ public machine test_wasm_shared_memory_in_core_modules_and_components()
 
 public machine test_wasm_unsigned_leb_payload_and_overflow()
     satisfies WasmMemoryTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let max_leb: [u8; 10] = [
         255u8,
         255u8,
@@ -155,8 +152,7 @@ public machine test_wasm_unsigned_leb_payload_and_overflow()
 
 public machine test_component_depth_is_bounded_per_branch()
     satisfies WasmMemoryTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 33 component envelopes (11 bytes each) around one 14-byte module.
     mutable bytes: [u8; 377];
     wrap(@mutable bytes[..]);
@@ -201,8 +197,7 @@ machine wrap(
     bytes: @mutable [u8]
 )
     requires bytes.length >= 14 && bytes.length <= 377
-    terminates by bytes.length
-{
+    terminates by bytes.length {
     bytes[0] = 0;
     bytes[1] = 97;
     bytes[2] = 115;

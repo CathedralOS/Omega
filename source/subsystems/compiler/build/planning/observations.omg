@@ -72,12 +72,12 @@ public data ProcessExitObservation [copy] {
 }
 
 public data OptExitObservation [copy] {
-    some: bool;
+    some: bool8;
     obs: ProcessExitObservation;
 }
 
 public data OptI32 [copy] {
-    some: bool;
+    some: bool8;
     value: i32;
 }
 
@@ -106,7 +106,7 @@ public machine exit_obs_wasm_trap(
 public machine exit_obs_eq(
     a: ProcessExitObservation,
     b: ProcessExitObservation
-) -> bool {
+) -> bool8 {
     a.kind == b.kind && (a.kind == EXIT_OBS_TERMINATED || a.kind == EXIT_OBS_WASM_TRAP || a.value == b.value)
 }
 
@@ -148,7 +148,7 @@ public machine trap_presentation(
 public machine matches_host_presentation(
     obs: ProcessExitObservation,
     semantic_status: i32,
-    is_unix: bool
+    is_unix: bool8
 ) -> u8 {
     let presented: i32 = match is_unix {
         true -> semantic_status & 255i32,

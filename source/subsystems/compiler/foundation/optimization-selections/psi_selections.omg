@@ -45,7 +45,7 @@ public data PsiSelectionsBuildResult [copy] {
 }
 
 public data PsiEncodeResult [copy] {
-    ok: bool;
+    ok: bool8;
     written: u64;
 }
 
@@ -58,7 +58,7 @@ public data PsiDecodeResult [copy] {
 
 public machine psi_opt_valid(
     tag: u8
-) -> bool {
+) -> bool8 {
     tag >= 1u8 && tag <= 9u8
 }
 
@@ -76,21 +76,21 @@ public machine psi_selections_empty(
 
 public machine psi_selections_is_empty(
     sel: PsiOptimizationSelections
-) -> bool {
+) -> bool8 {
     sel.mask == 0u16
 }
 
 public machine psi_selections_eq(
     a: PsiOptimizationSelections,
     b: PsiOptimizationSelections
-) -> bool {
+) -> bool8 {
     a.mask == b.mask
 }
 
 public machine psi_selections_contains(
     sel: PsiOptimizationSelections,
     tag: u8
-) -> bool {
+) -> bool8 {
     match tag >= 1u8 && tag <= 9u8 {
         true -> (sel.mask & psi_opt_bit(tag)) != 0u16,
         _ -> false
@@ -312,7 +312,7 @@ public machine psi_selections_decode(
     machine magic_matches(
         encoded: @[u8],
         byte_index: u64
-    ) -> bool
+    ) -> bool8
         requires encoded.length >= 16u64 && byte_index <= 8u64
         terminates by 8u64 - byte_index {
         transition byte_index < 8u64 {

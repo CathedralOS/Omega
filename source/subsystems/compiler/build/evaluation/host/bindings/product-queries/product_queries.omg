@@ -46,7 +46,7 @@ public data RecordFieldExpectation [copy] {
 public machine answer_role_matches(
     operation: u8,
     description_role: u8
-) -> bool {
+) -> bool8 {
     (operation == QUERY_OPERATION_ENTRY && description_role == DESCRIPTION_ROLE_ENTRY) || (operation == QUERY_OPERATION_SCHEMA && description_role == DESCRIPTION_ROLE_SCHEMA)
         || (operation == QUERY_OPERATION_PROVIDER && description_role == DESCRIPTION_ROLE_PROVIDER) || (operation == QUERY_OPERATION_PARAMETER
         && description_role == DESCRIPTION_ROLE_PARAMETER) || (operation == QUERY_OPERATION_FIELD && description_role == DESCRIPTION_ROLE_FIELD)
@@ -69,7 +69,7 @@ public machine value_query_expected_arity(
 public machine description_inspection_matches_role(
     operation: u8,
     description_role: u8
-) -> bool {
+) -> bool8 {
     (operation == QUERY_OPERATION_SCHEMA_PATH && description_role == DESCRIPTION_ROLE_SCHEMA) || (operation == QUERY_OPERATION_PROVIDER_PATH && description_role == DESCRIPTION_ROLE_PROVIDER)
 }
 
@@ -182,8 +182,7 @@ machine validate_record_fields_step(
 ) -> u8
     requires expected_count <= fields.length
     requires field_index <= expected_count
-    terminates by expected_count - field_index
-{
+    terminates by expected_count - field_index {
     match field_index < expected_count {
         true -> {
             let field: RecordFieldExpectation = fields[field_index];
@@ -214,8 +213,7 @@ public machine validate_record_description_fields(
     fields: @[RecordFieldExpectation],
     field_count: u64
 ) -> u8
-    requires field_count <= fields.length
-{
+    requires field_count <= fields.length {
     let expected_count: u64 = expected_record_field_count(description_role);
     match expected_count == 0u64 {
         true -> RECORD_CONTENT_WRONG_ROLE,
@@ -235,24 +233,23 @@ public machine product_queries_project_description_contents(
     answer: |contents|::Description,
     payload: @[u8],
     output: @mutable |contents|::Aggregate
-) -> bool {
+) -> bool8 {
     |contents|::project(operation, result_type, names, fields, answer, payload, output)
 }
 
 public machine product_queries_validate_original_test_group_loan(
-    has_group_shape: bool,
-    artifact_matches: bool,
+    has_group_shape: bool8,
+    artifact_matches: bool8,
     argument_index: u64,
-    is_mutable_borrow: bool,
-    argument_path_is_empty: bool,
-    referent_path_is_empty: bool,
-    boundary_and_view_authorized: bool,
+    is_mutable_borrow: bool8,
+    argument_path_is_empty: bool8,
+    referent_path_is_empty: bool8,
+    boundary_and_view_authorized: bool8,
     field_path_keys: @[u64],
     field_count: u64,
     disabled_path_key: u64
 ) -> |gp|::OriginalGroupLoanValidation
-    requires field_count <= field_path_keys.length
-{
+    requires field_count <= field_path_keys.length {
     |gp|::validate_original_test_group_loan(
         has_group_shape,
         artifact_matches,
@@ -270,6 +267,6 @@ public machine product_queries_validate_original_test_group_loan(
 public machine product_queries_answer_role_matches(
     operation: u8,
     description_role: u8
-) -> bool {
+) -> bool8 {
     answer_role_matches(operation, description_role)
 }

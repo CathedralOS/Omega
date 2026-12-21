@@ -24,7 +24,7 @@ public const ADMIT_ERR_CALL_NO_CONSENT: u64 = 5u64;
 public data SelectionMetadata [copy] {
     custody_lo: u64;
     custody_hi: u64;
-    has_captured_entry: bool;
+    has_captured_entry: bool8;
     captured_entry: u64;
 }
 
@@ -34,7 +34,7 @@ public data SelectionJoinRow [copy] {
 
     machine: u64;
 
-    has_site: bool;
+    has_site: bool8;
     site: u64;
     target_or_descriptor: u64;
 }
@@ -58,7 +58,7 @@ public data DeclarationRow [copy] {
 
 public data CapturedCall [copy] {
     caller: u64;
-    has_site: bool;
+    has_site: bool8;
     site: u64;
     target: u64;
 }
@@ -67,7 +67,7 @@ public machine custody_matches(
     selections: SelectionMetadata,
     artifact_custody_lo: u64,
     artifact_custody_hi: u64
-) -> bool {
+) -> bool8 {
     selections.custody_lo == artifact_custody_lo && selections.custody_hi == artifact_custody_hi
 }
 
@@ -76,7 +76,7 @@ machine binary_search_u64_loop(
     lo: u64,
     hi: u64,
     target: u64
-) -> bool
+) -> bool8
     requires lo <= hi
     requires hi <= sorted.length
     terminates by hi - lo {
@@ -109,7 +109,7 @@ public machine allows_question(
     sorted_consent: @[u64],
     consent_count: u64,
     question: u64
-) -> bool
+) -> bool8
     requires consent_count <= sorted_consent.length {
     match custody_matches(selections, artifact_custody_lo, artifact_custody_hi) {
         false -> false,
@@ -178,7 +178,7 @@ public machine allows_supplied_library(
     selections: SelectionMetadata,
     artifact_custody_lo: u64,
     artifact_custody_hi: u64,
-    same_packet: bool,
+    same_packet: bool8,
     sorted_consent: @[u64],
     consent_count: u64,
     questions: @[QuestionRow],
@@ -186,7 +186,7 @@ public machine allows_supplied_library(
     declarations: @[DeclarationRow],
     declaration_count: u64,
     question: u64
-) -> bool
+) -> bool8
     requires consent_count <= sorted_consent.length
     requires question_count <= questions.length
     requires declaration_count <= declarations.length {
@@ -220,14 +220,14 @@ public machine allows_supplied_library(
 machine captured_call_eq(
     a: CapturedCall,
     b: CapturedCall
-) -> bool {
+) -> bool8 {
     a.caller == b.caller && a.has_site == b.has_site && a.site == b.site && a.target == b.target
 }
 
 machine captured_call_lt(
     a: CapturedCall,
     b: CapturedCall
-) -> bool {
+) -> bool8 {
     match a.caller != b.caller {
         true -> a.caller < b.caller,
         false ->
@@ -339,7 +339,7 @@ machine binary_search_call_loop(
     lo: u64,
     hi: u64,
     target: CapturedCall
-) -> bool
+) -> bool8
     requires lo <= hi
     requires hi <= sorted.length
     terminates by hi - lo {
@@ -399,7 +399,7 @@ machine admit_single_call_loop(
     consent_count: u64,
     wanted: CapturedCall,
     index: u64,
-    found: bool
+    found: bool8
 ) -> u64
     requires join_count <= joins.length
     requires descriptor_count <= descriptors.length
@@ -421,10 +421,10 @@ machine admit_single_call_loop(
                     match q_idx < question_count {
                         false -> ADMIT_ERR_MISSING_QUESTION,
                         true -> {
-                            let next_found: bool = match found {
+                            let next_found: bool8 = match found {
                                 true -> true,
                                 false -> {
-                                    let is_decl: bool = questions[q_idx].ref_kind == SEL_REF_DECLARATION;
+                                    let is_decl: bool8 = questions[q_idx].ref_kind == SEL_REF_DECLARATION;
                                     match is_decl && binary_search_u64_loop(sorted_consent, 0u64, consent_count, join.question) {
                                         false -> false,
                                         true ->
@@ -471,10 +471,10 @@ machine admit_single_call_loop(
                                     match q_idx < question_count {
                                         false -> ADMIT_ERR_MISSING_QUESTION,
                                         true -> {
-                                            let next_found: bool = match found {
+                                            let next_found: bool8 = match found {
                                                 true -> true,
                                                 false -> {
-                                                    let is_decl: bool = questions[q_idx].ref_kind == SEL_REF_DECLARATION;
+                                                    let is_decl: bool8 = questions[q_idx].ref_kind == SEL_REF_DECLARATION;
                                                     match is_decl && binary_search_u64_loop(sorted_consent, 0u64, consent_count, join.question) {
                                                         false -> false,
                                                         true ->
@@ -563,7 +563,7 @@ machine collect_admitted_joins_loop(
                     match q_idx < question_count {
                         false -> CollectAdmittedOut { status: ADMIT_ERR_MISSING_QUESTION, count: written },
                         true -> {
-                            let is_decl: bool = questions[q_idx].ref_kind == SEL_REF_DECLARATION;
+                            let is_decl: bool8 = questions[q_idx].ref_kind == SEL_REF_DECLARATION;
                             let next_written: u64 = match is_decl && binary_search_u64_loop(sorted_consent, 0u64, consent_count, join.question) {
                                 false -> written,
                                 true ->
@@ -611,7 +611,7 @@ machine collect_admitted_joins_loop(
                                     match q_idx < question_count {
                                         false -> CollectAdmittedOut { status: ADMIT_ERR_MISSING_QUESTION, count: written },
                                         true -> {
-                                            let is_decl: bool = questions[q_idx].ref_kind == SEL_REF_DECLARATION;
+                                            let is_decl: bool8 = questions[q_idx].ref_kind == SEL_REF_DECLARATION;
                                             let next_written: u64 = match is_decl && binary_search_u64_loop(sorted_consent, 0u64, consent_count, join.question) {
                                                 false -> written,
                                                 true ->
@@ -670,9 +670,9 @@ public machine admit_captured_execution(
     selections: SelectionMetadata,
     artifact_custody_lo: u64,
     artifact_custody_hi: u64,
-    has_module_entry: bool,
+    has_module_entry: bool8,
     module_entry: u64,
-    has_requested_entry: bool,
+    has_requested_entry: bool8,
     requested_entry: u64,
     joins: @[SelectionJoinRow],
     join_count: u64,
@@ -694,7 +694,7 @@ public machine admit_captured_execution(
     match custody_matches(selections, artifact_custody_lo, artifact_custody_hi) {
         false -> ADMIT_ERR_WRONG_INVOCATION,
         true -> {
-            let entry_ok: bool = match has_requested_entry {
+            let entry_ok: bool8 = match has_requested_entry {
                 false -> true,
                 true -> selections.has_captured_entry && selections.captured_entry == requested_entry && has_module_entry && module_entry == requested_entry
             };

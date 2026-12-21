@@ -27,10 +27,10 @@ public machine route_identity(
 public machine route_matches_boundary(
     r: StructuralEstablishmentRoute,
     requirement: u32,
-    has_decl: bool,
+    has_decl: bool8,
     decl_owner: u32,
     decl_item: u32
-) -> bool {
+) -> bool8 {
     r.kind == ROUTE_BOUNDARY_REQUIREMENT && r.target_identity == requirement && has_decl && r.declaration_owner == decl_owner && r.declaration_item == decl_item
 }
 
@@ -44,27 +44,27 @@ public data StructuralDomainDecl [copy] {
     routes_len: u64;
     identity: u32;
     subject_identity: u32;
-    complete_predicate_theory: bool;
-    has_truth_predicate: bool;
-    has_content_projection: bool;
-    has_byte_predicate: bool;
+    complete_predicate_theory: bool8;
+    has_truth_predicate: bool8;
+    has_content_projection: bool8;
+    has_byte_predicate: bool8;
     // None => false; Some(empty) => true with required_len == 0.
-    has_required_memberships: bool;
+    has_required_memberships: bool8;
     // None => false (unrestricted issuer); Some(empty) => true with routes_len == 0 (permits nobody).
-    has_establishment_routes: bool;
-    access_policy_has_issuance: bool;
-    access_policy_has_operation_rules: bool;
+    has_establishment_routes: bool8;
+    access_policy_has_issuance: bool8;
+    access_policy_has_operation_rules: bool8;
 }
 
 public machine has_no_required_memberships(
     decl: StructuralDomainDecl
-) -> bool {
+) -> bool8 {
     decl.has_required_memberships && decl.required_len == 0u64
 }
 
 public machine is_pure_predicate(
     decl: StructuralDomainDecl
-) -> bool {
+) -> bool8 {
     decl.complete_predicate_theory && has_no_required_memberships(decl) && !decl.has_establishment_routes && !decl.has_content_projection && !decl.access_policy_has_issuance
         && !decl.access_policy_has_operation_rules
 }
@@ -74,10 +74,10 @@ machine authorizes_boundary_step(
     route_index: u64,
     end: u64,
     requirement: u32,
-    has_decl: bool,
+    has_decl: bool8,
     decl_owner: u32,
     decl_item: u32
-) -> bool
+) -> bool8
     requires route_index <= end
     requires end <= routes.length
     terminates by end - route_index {
@@ -97,10 +97,10 @@ public machine authorizes_boundary_requirement(
     decl: StructuralDomainDecl,
     routes: @[StructuralEstablishmentRoute],
     requirement: u32,
-    has_decl: bool,
+    has_decl: bool8,
     decl_owner: u32,
     decl_item: u32
-) -> bool {
+) -> bool8 {
     transition !decl.has_establishment_routes {
         true -> false,
         false -> {
@@ -145,21 +145,21 @@ public data PathQualification [copy] {
 public machine seg_eq(
     a: PathSegment,
     b: PathSegment
-) -> bool {
+) -> bool8 {
     a.kind == b.kind && a.value == b.value
 }
 
 public machine seg_matches_selection(
     declared: PathSegment,
     selected: PathSegment
-) -> bool {
+) -> bool8 {
     seg_eq(declared, selected) || (declared.kind == SEG_ALL_ELEMENTS && (selected.kind == SEG_FIXED_INDEX || selected.kind == SEG_RUNTIME_INDEX))
 }
 
 public machine is_element_membership(
     qual: PathQualification,
     segments: @[PathSegment]
-) -> bool {
+) -> bool8 {
     let start: u64 = qual.path_start;
     transition qual.path_len == 0u64 {
         true -> false,
@@ -181,7 +181,7 @@ machine selected_suffix_step(
     selected_start: u64,
     segment_offset: u64,
     selected_length: u64
-) -> bool
+) -> bool8
     requires segment_offset <= selected_length
     requires declared_start <= segments.length
     requires selected_length <= segments.length - declared_start
@@ -208,7 +208,7 @@ public machine selected_suffix_matches(
     declared_length: u64,
     selected_start: u64,
     selected_length: u64
-) -> bool {
+) -> bool8 {
     transition declared_length < selected_length {
         true -> false,
         false -> {
@@ -242,7 +242,7 @@ machine has_blocking_ancestor_step(
     segments: @[PathSegment],
     path_start: u64,
     path_length: u64
-) -> bool
+) -> bool8
     requires projected_index <= projected_count
     requires projected_count <= projected.length
     terminates by projected_count - projected_index {
@@ -272,7 +272,7 @@ public machine is_selection_restorable(
     segments: @[PathSegment],
     path_start: u64,
     path_length: u64
-) -> bool
+) -> bool8
     requires projected_len <= projected.length {
     transition path_length == 0u64 {
         true -> true,

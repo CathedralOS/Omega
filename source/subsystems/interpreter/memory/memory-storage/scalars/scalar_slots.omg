@@ -12,25 +12,25 @@ public const SLOT_OCCUPIED: u8 = 2u8;
 public const SLOT_INVALID_KEY: u8 = 3u8;
 
 public data SlotEntry [copy] {
-    occupied: bool;
+    occupied: bool8;
     value: u64;
 }
 
 public data DenseIndexResult [copy] {
-    is_dense: bool;
+    is_dense: bool8;
     index: u64;
 }
 
 public data SlotInsertResult [copy] {
     status: u8;
-    replaced: bool;
+    replaced: bool8;
     previous: u64;
     live_count: u64;
     leased_cells: u64;
 }
 
 public data SlotRemoveResult [copy] {
-    removed: bool;
+    removed: bool8;
     previous: u64;
     live_count: u64;
     leased_cells: u64;
@@ -50,7 +50,7 @@ public machine dense_index(
 public machine can_recycle_slab(
     pool_len: u64,
     slab_cap: u64
-) -> bool {
+) -> bool8 {
     pool_len < MAX_POOLED_SLABS && slab_cap > 0u64 && slab_cap <= MAX_POOLED_SLAB_CAP
 }
 

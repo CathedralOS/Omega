@@ -11,7 +11,7 @@ public trait TypeSystemIndicesTests {
 }
 
 machine require_true(
-    condition: bool
+    condition: bool8
 )
     crashes? Trap {
     transition condition {
@@ -317,7 +317,7 @@ public machine test_shared_type_arguments_preserve_signatures_at_capacity()
         pool: @mutable |side|::TypePool,
         slot: u64,
         limit: u64
-    ) -> bool
+    ) -> bool8
         requires slot <= limit
         terminates by limit - slot {
         transition {

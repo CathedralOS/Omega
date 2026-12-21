@@ -69,7 +69,7 @@ public data StoredHandoffSlot [copy] {
 }
 
 public data LookupResult [copy] {
-    found: bool;
+    found: bool8;
     value: u64;
 }
 
@@ -94,7 +94,7 @@ machine req_key_less(
     ao: u64,
     bp: u8,
     bo: u64
-) -> bool {
+) -> bool8 {
     match ap < bp {
         true -> true,
         false -> ap == bp && ao < bo
@@ -106,7 +106,7 @@ machine req_key_eq(
     ao: u64,
     bp: u8,
     bo: u64
-) -> bool {
+) -> bool8 {
     ap == bp && ao == bo
 }
 
@@ -287,7 +287,7 @@ machine insert_req_sorted_shift(
 }
 
 public data UpsertCountResult [copy] {
-    ok: bool;
+    ok: bool8;
     count: u64;
 }
 
@@ -351,7 +351,7 @@ machine completed_key_less(
     b_package: u64,
     b_purpose: u8,
     b_target: u64
-) -> bool {
+) -> bool8 {
     match a_package < b_package {
         true -> true,
         false ->
@@ -373,7 +373,7 @@ machine completed_key_eq(
     b_package: u64,
     b_purpose: u8,
     b_target: u64
-) -> bool {
+) -> bool8 {
     a_package == b_package && a_purpose == b_purpose && a_target == b_target
 }
 
@@ -546,7 +546,7 @@ public machine has_stored_handoff_slot(
     slots: @[StoredHandoffSlot],
     purpose: u8,
     target: u64
-) -> bool {
+) -> bool8 {
     find_stored_handoff_slot(slots, purpose, target).found
 }
 
@@ -595,7 +595,7 @@ public machine decide_library_handoff_action(
     purpose: u8,
     target: u64,
     inputs_digest: u64,
-    has_live_source: bool,
+    has_live_source: bool8,
     settled_index: u64
 ) -> HandoffDecision {
     let first_slot: LookupResult = find_stored_handoff_slot(slots, purpose, target);
@@ -643,8 +643,8 @@ public machine decide_dependency_child_handoff_action(
     purpose: u8,
     deployment_target: u64,
     inputs_digest: u64,
-    keep_supplier: bool,
-    has_live_source: bool,
+    keep_supplier: bool8,
+    has_live_source: bool8,
     child_index: u64
 ) -> HandoffDecision {
     match keep_supplier {
@@ -703,7 +703,7 @@ machine contains_u64_prefix(
     len: u64,
     target: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires len <= items.length, idx <= len
     terminates by len - idx {
     transition idx < len {
@@ -776,8 +776,8 @@ machine check_unique_aliases_loop(
     aliases: @[u64],
     alias_index: u64,
     previous_alias: u64,
-    is_strictly_sorted: bool
-) -> bool
+    is_strictly_sorted: bool8
+) -> bool8
     requires alias_index <= aliases.length
     terminates by aliases.length - alias_index {
     transition alias_index < aliases.length {
@@ -810,7 +810,7 @@ machine check_unique_aliases_loop(
 
 public machine check_unique_supplied_aliases(
     aliases: @[u64]
-) -> bool {
+) -> bool8 {
     transition aliases.length <= 1 {
         true -> true,
         false -> check_unique_aliases_loop(aliases, 1, aliases[0], true)
@@ -888,7 +888,7 @@ machine copy_u64_prefix(
 }
 
 data InsertUniqueResult [copy] {
-    inserted: bool;
+    inserted: bool8;
     new_len: u64;
 }
 
@@ -954,7 +954,7 @@ machine check_unique_aliases_sorted_tail(
     idx: u64,
     seen: @mutable [u64],
     seen_len: u64
-) -> bool
+) -> bool8
     requires idx <= aliases.length
     requires seen_len <= seen.length
     terminates by aliases.length - idx {
@@ -975,7 +975,7 @@ machine check_unique_aliases_indexed_loop(
     idx: u64,
     previous_alias: u64,
     seen: @mutable [u64]
-) -> bool
+) -> bool8
     requires aliases.length <= seen.length
     requires idx <= aliases.length
     terminates by aliases.length - idx {
@@ -1009,7 +1009,7 @@ machine check_unique_aliases_indexed_loop(
 public machine check_unique_supplied_aliases_indexed(
     aliases: @[u64],
     seen_scratch: @mutable [u64]
-) -> bool
+) -> bool8
     requires aliases.length <= seen_scratch.length {
     transition aliases.length <= 1u64 {
         true -> true,
@@ -1153,7 +1153,7 @@ machine probe_frame_bucket(
             transition occupied_index == FRAME_BUCKET_EMPTY {
                 true -> BucketInsertOutcome { status: BUCKET_OUTCOME_EMPTY_SLOT, bucket_slot: bucket_slot },
                 false -> {
-                    let matches_target: bool = match occupied_index < frame.length {
+                    let matches_target: bool8 = match occupied_index < frame.length {
                         true -> occupied_index < frame_count && frame[occupied_index] == target_key,
                         false -> false
                     };
@@ -1282,11 +1282,11 @@ public machine merge_bundled_child_frame_hashed(
 }
 
 public machine needs_all_settled_live(
-    has_accepted_lock: bool,
-    root_has_dep_validation: bool,
-    root_has_independent: bool,
-    any_settled_independent: bool
-) -> bool {
+    has_accepted_lock: bool8,
+    root_has_dep_validation: bool8,
+    root_has_independent: bool8,
+    any_settled_independent: bool8
+) -> bool8 {
     has_accepted_lock || root_has_dep_validation || root_has_independent || any_settled_independent
 }
 
@@ -1294,7 +1294,7 @@ machine any_missing_product_target_loop(
     profiles: @[u64],
     stored: @[StoredHandoffSlot],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= profiles.length
     terminates by profiles.length - idx {
     transition idx < profiles.length {
@@ -1309,10 +1309,10 @@ machine any_missing_product_target_loop(
 }
 
 public machine settled_needs_live_hydration(
-    has_live_source: bool,
+    has_live_source: bool8,
     profiles: @[u64],
     stored: @[StoredHandoffSlot]
-) -> bool {
+) -> bool8 {
     match has_live_source {
         true -> false,
         false -> any_missing_product_target_loop(profiles, stored, 0)
@@ -1320,11 +1320,11 @@ public machine settled_needs_live_hydration(
 }
 
 public machine can_run_rechecks_alongside(
-    alongside_requested: bool,
-    rechecks_outlive_caller: bool,
-    opened_ok: bool,
-    all_pending_non_supplier: bool
-) -> bool {
+    alongside_requested: bool8,
+    rechecks_outlive_caller: bool8,
+    opened_ok: bool8,
+    all_pending_non_supplier: bool8
+) -> bool8 {
     alongside_requested && rechecks_outlive_caller && opened_ok && all_pending_non_supplier
 }
 
@@ -1334,14 +1334,14 @@ public machine can_run_rechecks_alongside(
 
 public machine validate_command_admission(
     cmd: u8,
-    has_build_inputs: bool,
-    has_explicit_targets: bool,
-    has_recovered_pub: bool,
-    recovered_is_install: bool,
-    has_pending_proposal: bool
+    has_build_inputs: bool8,
+    has_explicit_targets: bool8,
+    has_recovered_pub: bool8,
+    recovered_is_install: bool8,
+    has_pending_proposal: bool8
 ) -> u8 {
-    let is_resume: bool = cmd == CMD_RESUME_INSTALL || cmd == CMD_RESUME_UPDATE;
-    let is_discard: bool = cmd == CMD_DISCARD_REVIEW;
+    let is_resume: bool8 = cmd == CMD_RESUME_INSTALL || cmd == CMD_RESUME_UPDATE;
+    let is_discard: bool8 = cmd == CMD_DISCARD_REVIEW;
     match has_build_inputs && (is_resume || is_discard) {
         true -> ADMIT_ERR_INPUTS_OVERRIDE,
         false ->
@@ -1352,7 +1352,7 @@ public machine validate_command_admission(
                         false ->
                             match has_recovered_pub {
                                 true -> {
-                                    let expected_install: bool = cmd == CMD_RESUME_INSTALL;
+                                    let expected_install: bool8 = cmd == CMD_RESUME_INSTALL;
                                     match expected_install == recovered_is_install {
                                         true -> ADMIT_RECOVERED_PUBLISHED,
                                         false -> ADMIT_ERR_RECOVERED_WRONG_KIND
@@ -1394,7 +1394,7 @@ machine is_u64_prefix_non_decreasing(
     items: @[u64],
     len: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires len <= items.length, idx <= len
     terminates by len - idx {
     transition len > 0u64 && idx < len - 1u64 {
@@ -1499,7 +1499,7 @@ machine binary_search_u64_prefix(
     lo: u64,
     span: u64,
     target: u64
-) -> bool
+) -> bool8
     requires lo <= items.length && span <= items.length - lo
     terminates by span {
     transition span == 0u64 {
@@ -1530,7 +1530,7 @@ machine has_adj_dup_u64(
     items: @[u64],
     len: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires len <= items.length, idx <= len
     terminates by len - idx {
     transition len > 0 && idx < len - 1 {
@@ -1557,8 +1557,8 @@ machine append_missing_accepted(
     transition idx < accepted.length {
         true -> {
             let t: u64 = accepted[idx];
-            let in_prefix: bool = binary_search_u64_prefix(out, 0u64, sorted_prefix_len, t);
-            let present: bool = match in_prefix {
+            let in_prefix: bool8 = binary_search_u64_prefix(out, 0u64, sorted_prefix_len, t);
+            let present: bool8 = match in_prefix {
                 true -> true,
                 false -> contains_u64_prefix(out, out_len, t, sorted_prefix_len)
             };
@@ -1583,7 +1583,7 @@ public machine augment_command_targets(
     requested: @[u64],
     max_targets: u64,
     accepted: @[u64],
-    has_supported_host: bool,
+    has_supported_host: bool8,
     host_target: u64,
     out_targets: @mutable [u64]
 ) -> AugmentResult {
@@ -1595,7 +1595,7 @@ public machine augment_command_targets(
                     let _c: u64 = copy_u64_slice(requested, out_targets, 0);
                     let req_len: u64 = requested.length;
                     let _s1: u64 = sort_u64_if_needed(out_targets, req_len);
-                    let dup: bool = match req_len > 1 {
+                    let dup: bool8 = match req_len > 1 {
                         true -> has_adj_dup_u64(out_targets, req_len, 0),
                         false -> false
                     };
@@ -1622,7 +1622,7 @@ public machine augment_command_targets(
                                             }
                                         },
                                         false -> {
-                                            let added: bool = aug.len > req_len;
+                                            let added: bool8 = aug.len > req_len;
                                             let _s2: u64 = match added {
                                                 true -> sort_u64_if_needed(out_targets, aug.len),
                                                 false -> aug.len
@@ -1727,13 +1727,13 @@ public machine check_handoff_cache_new(
 
 // Mirrors `check_handoffs.rs::Handoffs::request` eligibility gate.
 public machine is_eligible_check_handoff_child(
-    is_external_local_lineage: bool,
-    restricted_build_requests_empty: bool,
-    preparations_empty: bool,
-    dependency_validation_empty: bool,
-    backings_empty: bool,
-    registrations_match_default: bool
-) -> bool {
+    is_external_local_lineage: bool8,
+    restricted_build_requests_empty: bool8,
+    preparations_empty: bool8,
+    dependency_validation_empty: bool8,
+    backings_empty: bool8,
+    registrations_match_default: bool8
+) -> bool8 {
     is_external_local_lineage && restricted_build_requests_empty && preparations_empty && dependency_validation_empty && backings_empty && registrations_match_default
 }
 
@@ -1742,8 +1742,8 @@ public machine is_eligible_check_handoff_child(
 // keep their Products live (`width = 1`); ordinary disposable handoff opening
 // and capture clamps to 1..=12 workers.
 public machine select_capture_batch_width(
-    has_check_handoffs: bool,
-    has_independent_target: bool,
+    has_check_handoffs: bool8,
+    has_independent_target: bool8,
     available_workers: u64
 ) -> u64 {
     match has_check_handoffs || has_independent_target {
@@ -1765,7 +1765,7 @@ public machine select_capture_batch_width(
 // shared catalogue, whereas disposable handoff Products open concurrently via
 // `open_pending_for_handoff_isolated` against a forked coordinate prefix.
 public machine select_dependency_open_mode(
-    keep_supplier: bool
+    keep_supplier: bool8
 ) -> u8 {
     match keep_supplier {
         true -> DEP_OPEN_MODE_SHARED_DEMANDED_CLOSURE,
@@ -1778,10 +1778,10 @@ public machine select_dependency_open_mode(
 // component suppliers for the independent deployment target stay live.
 public machine should_keep_dependency_product_live(
     purpose: u8,
-    has_independent_target: bool,
+    has_independent_target: bool8,
     independent_target: u64,
     deployment_target: u64
-) -> bool {
+) -> bool8 {
     purpose == PURPOSE_PRODUCT && has_independent_target && independent_target == deployment_target
 }
 
@@ -1849,8 +1849,8 @@ machine evict_oldest_for_stage_loop(
 )
     requires state.len <= entries.length && effective_max_entries <= entries.length
     terminates by state.len {
-    let exceeds_bytes: bool = state.bytes > state.max_bytes || incoming_len > state.max_bytes - state.bytes;
-    let exceeds_count: bool = state.len >= effective_max_entries;
+    let exceeds_bytes: bool8 = state.bytes > state.max_bytes || incoming_len > state.max_bytes - state.bytes;
+    let exceeds_count: bool8 = state.len >= effective_max_entries;
     transition state.len > 0u64 && (exceeds_bytes || exceeds_count) {
         false -> {},
         true -> {
@@ -1881,7 +1881,7 @@ public machine check_handoffs_stage(
     key_digest: u64,
     payload_id: u64,
     byte_len: u64
-) -> bool {
+) -> bool8 {
     let effective_max_entries: u64 = match
     state.max_entries <= entries.length {
         true -> state.max_entries, false -> entries.length

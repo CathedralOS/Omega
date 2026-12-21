@@ -17,7 +17,7 @@ use token_stream.omg as ts;
 // 1. compact.omg
 public machine tokens_compact_is_trivia(
     code: u8
-) -> bool {
+) -> bool8 {
     |compact|::compact_is_trivia(code)
 }
 

@@ -6,10 +6,9 @@ public trait BuildProviderIdentityAndDefaultsTests {
 }
 
 machine assert_true(
-    condition: bool
+    condition: bool8
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition condition {
         true -> {},
         false -> {
@@ -20,8 +19,7 @@ machine assert_true(
 
 public machine test_choice_encoding_and_tags()
     satisfies BuildProviderIdentityAndDefaultsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let declaration_rows: [|provider_identity_and_defaults|::SelectionRowShape; 2] = [
         |provider_identity_and_defaults|::SelectionRowShape { is_operator_family: false, record_constant_count: 0u64 },
         |provider_identity_and_defaults|::SelectionRowShape { is_operator_family: false, record_constant_count: 0u64 }
@@ -71,8 +69,7 @@ public machine test_choice_encoding_and_tags()
 
 public machine test_source_pool_interning()
     satisfies BuildProviderIdentityAndDefaultsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let empty_entry: |provider_identity_and_defaults|::SourceIdentityEntry = |provider_identity_and_defaults|::SourceIdentityEntry {
         source_identifier: 0u64,
         path_digest: 0u64,
@@ -162,8 +159,7 @@ public machine test_source_pool_interning()
 
 public machine test_default_reach_and_custody()
     satisfies BuildProviderIdentityAndDefaultsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let subjects: [u64; 2] = [10u64, 20u64];
     let matching_selected: [u64; 2] = [99u64, 20u64];
     let disjoint_selected: [u64; 2] = [99u64, 88u64];
@@ -231,8 +227,7 @@ public machine test_default_reach_and_custody()
 
 public machine test_fail_closed_owner_tags_and_anonymous_digest_normalization()
     satisfies BuildProviderIdentityAndDefaultsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Invalid owner frame zeroes all tags.
     let bad_frame: |provider_identity_and_defaults|::SourceOwnerFrame = |provider_identity_and_defaults|::encode_source_owner(true, 9u8, 9u8, 9u8);
     assert_true(!bad_frame.valid && bad_frame.byte_count == 0u64 && bad_frame.presence_tag == 0u8 && bad_frame.scope_tag == 0u8 && bad_frame.origin_tag == 0u8

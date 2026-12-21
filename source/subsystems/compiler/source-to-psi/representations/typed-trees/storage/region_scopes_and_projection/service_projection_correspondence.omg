@@ -26,7 +26,7 @@ machine contains_u64_loop(
     len: u64,
     target: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= len && len <= items.length
     terminates by len - idx {
     match idx < len {
@@ -99,7 +99,7 @@ machine key_less(
     id_a: u64,
     pkg_b: u64,
     id_b: u64
-) -> bool {
+) -> bool8 {
     pkg_a < pkg_b || (pkg_a == pkg_b && id_a < id_b)
 }
 
@@ -142,13 +142,13 @@ public machine has_unique_inherited_source(
     package_identity: u64,
     callable_identity: u64,
     expected_symbol: u64
-) -> bool {
+) -> bool8 {
     let first: u64 = partition_by_identity_loop(sorted_rows, package_identity, callable_identity, 0u64, sorted_rows.length);
     match first < sorted_rows.length {
         false -> false,
         true -> {
             let row: SourceRequirementRow = sorted_rows[first];
-            let matches_first: bool = row.package_identity == package_identity && row.callable_identity == callable_identity && row.symbol == expected_symbol;
+            let matches_first: bool8 = row.package_identity == package_identity && row.callable_identity == callable_identity && row.symbol == expected_symbol;
             match matches_first {
                 false -> false,
                 true ->

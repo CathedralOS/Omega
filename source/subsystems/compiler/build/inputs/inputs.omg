@@ -56,9 +56,9 @@ public machine inputs_validate_dependency_handoff_bundle_with_scratch(
     known_packages: @[|dg|::PackageKeyDigest],
     required_entries: @[|bh|::HandoffInstanceKey],
     required_count: u64,
-    required_overflowed: bool,
+    required_overflowed: bool8,
     bundles: @[|bh|::HandoffBundleRow],
-    seen_flags: @mutable [bool]
+    seen_flags: @mutable [bool8]
 ) -> |bh|::BundleValidationResult
     reaches none {
     |bh|::validate_dependency_handoff_bundle_with_scratch(
@@ -75,7 +75,7 @@ public machine inputs_validate_dependency_handoff_bundle_with_scratch(
 // 2. dependency_graph.omg
 public machine inputs_is_snake_case(
     bytes: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     |dg|::is_snake_case(bytes)
 }
@@ -88,7 +88,7 @@ public machine inputs_handoff_digest_domain(
 
 // 4. inputs_subpackages.omg
 public machine inputs_snapshot_capture_mode(
-    dependency_activation: bool
+    dependency_activation: bool8
 ) -> u8 {
     |isub|::inputs_snapshot_capture_mode(dependency_activation)
 }
@@ -96,7 +96,7 @@ public machine inputs_snapshot_capture_mode(
 // 5. package_construction.omg
 public machine inputs_is_local_package_root_excluded(
     component: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     |pc|::is_local_package_root_excluded(component)
 }

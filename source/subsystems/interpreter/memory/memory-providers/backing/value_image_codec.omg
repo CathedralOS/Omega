@@ -5,7 +5,7 @@ public const U64_MAX_VI: u64 = 18446744073709551615u64;
 public const MAX_RECURSION_DEPTH: u64 = 128u64;
 
 public data TargetCarrierLayout [copy] {
-    ok: bool;
+    ok: bool8;
     pointer_byte_size: u64;
     pointer_byte_alignment: u64;
     descriptor_byte_size: u64;
@@ -15,13 +15,13 @@ public data TargetCarrierLayout [copy] {
 }
 
 public data EncodedScalarBytes [copy] {
-    ok: bool;
+    ok: bool8;
     width: u64;
     bytes: [u8; 8];
 }
 
 public data DecodedScalarBits [copy] {
-    ok: bool;
+    ok: bool8;
     bits: u64;
 }
 
@@ -58,7 +58,7 @@ public machine build_carrier_layout(
 }
 
 machine pick_b(
-    cond: bool,
+    cond: bool8,
     a: u8,
     b: u8
 ) -> u8 {
@@ -127,7 +127,7 @@ machine encode_be_loop(
 public machine encode_scalar_bytes(
     bits: u64,
     width: u64,
-    little_endian: bool
+    little_endian: bool8
 ) -> EncodedScalarBytes {
     let zeros: [u8; 8] = [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
     transition (width != 1u64 && width != 2u64 && width != 4u64 && width != 8u64) {
@@ -208,7 +208,7 @@ machine decode_be_loop(
 public machine decode_scalar_bytes(
     buf: [u8; 8],
     width: u64,
-    little_endian: bool
+    little_endian: bool8
 ) -> DecodedScalarBits {
     transition (width != 1u64 && width != 2u64 && width != 4u64 && width != 8u64) {
         true -> DecodedScalarBits { ok: false, bits: 0u64 },

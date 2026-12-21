@@ -19,13 +19,12 @@ public machine require_static_elf_image(
     image: @[u8],
     expected_machine: u16
 ) -> u8
-    reaches none
-{
+    reaches none {
     |image_and_path_guards|::require_static_elf_image(image, expected_machine)
 }
 
 public machine is_valid_utf8(
     bytes: @[u8]
-) -> bool {
+) -> bool8 {
     |ipc_codec|::is_valid_utf8(bytes)
 }

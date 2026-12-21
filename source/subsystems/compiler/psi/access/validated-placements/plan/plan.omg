@@ -11,7 +11,7 @@ public const PLAN_ERR_SNAPSHOT_CARDINALITY: u8 = 5u8;
 
 public data GovernedFieldRef [copy] {
     handle: u32;
-    erased: bool;
+    erased: bool8;
 }
 
 public data CallerRuleRow [copy] {
@@ -22,20 +22,20 @@ public data CallerRuleRow [copy] {
 
 public data ObservationRow [copy] {
     region: u32;
-    has_demand: bool;
+    has_demand: bool8;
     operations_mask: u16;
     exposure: u8;
 }
 
 public data CallerDescriptor [copy] {
     id: u64;
-    has_complete_identity: bool;
-    valid_utf8: bool;
+    has_complete_identity: bool8;
+    valid_utf8: bool8;
 }
 
 public data AccessPlanSummary [copy] {
     root_handle: u32;
-    has_issuance: bool;
+    has_issuance: bool8;
     issuance_start: u64;
     issuance_len: u64;
     readers_len: u64;
@@ -67,7 +67,7 @@ public data PlacementSnapshotSummary [copy] {
 // Mirrors `AccessPlan::has_operation_rules`.
 public machine access_plan_has_operation_rules(
     plan: AccessPlanSummary
-) -> bool {
+) -> bool8 {
     plan.readers_len > 0u64 || plan.writers_len > 0u64 || plan.observations_len > 0u64 || plan.reach_services_len > 0u64
 }
 
@@ -75,7 +75,7 @@ public machine access_plan_has_operation_rules(
 machine any_observation_has_demand(
     observations: @[ObservationRow],
     observation_index: u64
-) -> bool
+) -> bool8
     requires observation_index <= observations.length
     terminates by observations.length - observation_index {
     match observation_index == observations.length {
@@ -90,7 +90,7 @@ machine any_observation_has_demand(
 
 public machine access_plan_requires_observation_backing(
     observations: @[ObservationRow]
-) -> bool {
+) -> bool8 {
     any_observation_has_demand(observations, 0u64)
 }
 
@@ -106,7 +106,7 @@ machine validate_callers_slice(
     slice_start: u64,
     slice_count: u64,
     caller_offset: u64
-) -> bool
+) -> bool8
     requires slice_start <= caller_pool.length && slice_count <= caller_pool.length - slice_start && caller_offset <= slice_count
     terminates by slice_count - caller_offset {
     match caller_offset == slice_count {
@@ -171,7 +171,7 @@ machine find_governed_field(
                     },
                 false -> {
                     let dense_probe_index: u64 = (target_handle - first_handle) as u64;
-                    let dense_hit: bool = match dense_probe_index < fields.length {
+                    let dense_hit: bool8 = match dense_probe_index < fields.length {
                         true -> fields[dense_probe_index].handle == target_handle,
                         false -> false
                     };
@@ -213,7 +213,7 @@ machine validate_caller_rows(
         true -> PLAN_OK,
         false -> {
             let row: CallerRuleRow = rows[row_index];
-            let region_ok: bool = match row.region == root_handle {
+            let region_ok: bool8 = match row.region == root_handle {
                 true -> true,
                 false -> find_governed_field(fields, row.region) < fields.length
             };
@@ -262,7 +262,7 @@ machine validate_observation_rows(
 machine governed_fields_strictly_ascending_step(
     fields: @[GovernedFieldRef],
     field_index: u64
-) -> bool
+) -> bool8
     requires field_index >= 1u64
     requires field_index <= fields.length
     terminates by fields.length - field_index {
@@ -279,7 +279,7 @@ machine governed_fields_strictly_ascending_step(
 
 machine governed_fields_strictly_ascending(
     fields: @[GovernedFieldRef]
-) -> bool {
+) -> bool8 {
     transition fields.length <= 1u64 {
         true -> true,
         false -> governed_fields_strictly_ascending_step(fields, 1u64)
@@ -295,7 +295,7 @@ public machine validate_access_plan_rules(
     writers: @[CallerRuleRow],
     observations: @[ObservationRow]
 ) -> u8 {
-    let issuance_ok: bool = match plan.has_issuance {
+    let issuance_ok: bool8 = match plan.has_issuance {
         false -> true,
         true ->
             match plan.issuance_start <= callers.length && plan.issuance_len <= callers.length - plan.issuance_start {

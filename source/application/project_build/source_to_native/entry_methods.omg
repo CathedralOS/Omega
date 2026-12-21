@@ -23,8 +23,8 @@ use {backend_target}/target_profile.omg as targets;
 public const MAX_ENTRY_PARAMETERS: u64 = 4;
 
 public data Method {
-    closed: bool;
-    terminates: bool;
+    closed: bool8;
+    terminates: bool8;
     same_stack_bytes: u64;
     owner: |text|::Text;
     name: |text|::Text;
@@ -37,7 +37,7 @@ public data Method {
 }
 
 public data Entries {
-    checked_extent: bool;
+    checked_extent: bool8;
     items: [Method; 2];
     count: u64;
 }
@@ -62,7 +62,7 @@ public machine collect(
         false -> {},
         true -> {
             let prefix: @[u8] = @path[..end];
-            let complete: bool = match {
+            let complete: bool8 = match {
                 surface.requirement_count < 1 || surface.requirement_count > 2 -> false,
                 !project(source, prefix, generation, roots, table, surface.requirements[0], @surface.types.pool, @mutable entries.items[0]) -> false,
                 surface.requirement_count == 2 && storage.generation == 0 ->
@@ -100,7 +100,7 @@ machine project(
     row: |projection|::Requirement,
     pool: @|typed|::TypePool,
     method: @mutable Method
-) -> bool {
+) -> bool8 {
     let symbol: u64 = row.declaring_trait as u64;
     let index: u64 = row.signature_index;
     transition {
@@ -141,7 +141,7 @@ machine project(
 }
 
 machine encode(
-    from_storage: bool,
+    from_storage: bool8,
     source: @[u8],
     generation: u32,
     roots: @|parser|::ParsedRootItems,
@@ -149,12 +149,12 @@ machine encode(
     pool: @|typed|::TypePool,
     machine_type: u32,
     method: @mutable Method
-) -> bool {
+) -> bool8 {
     let count: u64 = signature.parameters.count as u64;
     let argument: u64 = |typed|::type_data_a(pool, machine_type) as u64;
     let start: u64 = signature.parameters.start.arena_index as u64;
     let result: u32 = |typed|::type_data_c(pool, machine_type);
-    method.terminates = signature.terminates_guarantee;
+    method.terminates = signature.terminates_guarantee == true;
     method.same_stack_bytes = signature.admitted_same_stack_bytes;
     method.closed = closed_entry(signature, generation, @roots.clauses);
     mutable declared: |text|::Text;
@@ -173,7 +173,7 @@ machine encode(
         _ -> {
             mutable output: |text|::Text;
             |text|::start(@mutable output, "");
-            let valid: bool = match signature.return_type.arena_index == 0 {
+            let valid: bool8 = match signature.return_type.arena_index == 0 {
                 true -> {
                     |text|::append(@mutable output, "unit");
                     result == |typed|::TYPE_UNIT
@@ -223,7 +223,7 @@ machine retain_formals(
     signature: |machines|::Machine,
     method: @mutable Method,
     ordinal: u64
-) -> bool
+) -> bool8
     requires ordinal <= MAX_ENTRY_PARAMETERS
     terminates by MAX_ENTRY_PARAMETERS - ordinal {
     let start: u64 = signature.parameters.start.arena_index as u64;
@@ -252,7 +252,7 @@ machine retain_formals(
 }
 
 machine parameters(
-    from_storage: bool,
+    from_storage: bool8,
     source: @[u8],
     generation: u32,
     roots: @|parser|::ParsedRootItems,
@@ -265,7 +265,7 @@ machine parameters(
     spans: @mutable [|commitment|::TextSpan],
     index: u64,
     count: u64
-) -> bool
+) -> bool8
     requires index <= count && count <= MAX_ENTRY_PARAMETERS && count <= spans.length
     terminates by count - index {
     let position: u64 = start +| index;
@@ -310,7 +310,7 @@ machine normalize(
     operand: @mutable |text|::Text,
     declared: @mutable |text|::Text,
     depth: u64
-) -> bool
+) -> bool8
     requires depth <= 2
     terminates by 2 - depth {
     let index: u64 = reference.arena_index as u64;
@@ -399,7 +399,7 @@ machine matches(
     table: @|types|::TypeReferenceTable,
     name: |types|::StaticName,
     expected: @[u8]
-) -> bool {
+) -> bool8 {
     let index: u64 = name.path.start.arena_index as u64;
     transition name.qualifier.kind == |ids|::IDENT_KIND_MISSING && name.path.count == 1 && index > 0 && index <= table.used && index <= table.names.length {
         true -> |targets|::bytes_eq(|calling|::text(source, table.names[index - 1]), expected),
@@ -427,7 +427,7 @@ machine storage_type(
     constraints: |rel|::PageHandleSpan,
     operand: @mutable |text|::Text,
     declared: @mutable |text|::Text
-) -> bool {
+) -> bool8 {
     let index: u64 = base.arena_index as u64;
     let first: u64 = constraints.start.arena_index as u64;
     transition {
@@ -436,7 +436,7 @@ machine storage_type(
             false,
         _ -> {
             let node: |types|::TypeReferenceNode = table.nodes[index - 1];
-            let extent: bool = match node {
+            let extent: bool8 = match node {
                 |types|::TypeReferenceNode::Named { name } -> matches(source, table, name, "Extent"),
                 _ -> false
             };
@@ -475,7 +475,7 @@ machine closed_entry(
     signature: |machines|::Machine,
     generation: u32,
     clauses: @|machines|::ClausePage
-) -> bool {
+) -> bool8 {
     let start: u64 = signature.clauses.start.arena_index as u64;
     let count: u64 = signature.clauses.count as u64;
     transition {
@@ -489,8 +489,8 @@ machine closed_entry(
         clauses: @|machines|::ClausePage,
         at: u64,
         remaining: u64,
-        reaches_none: bool
-    ) -> bool
+        reaches_none: bool8
+    ) -> bool8
         terminates by remaining {
         transition {
             remaining == 0 -> reaches_none,

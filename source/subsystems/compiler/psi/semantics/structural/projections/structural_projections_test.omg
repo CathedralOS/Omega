@@ -13,7 +13,7 @@ public trait PsiSemanticsStructuralProjectionsTests {
 }
 
 machine expect(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition cond {
@@ -62,7 +62,7 @@ public machine runtime_index_selection_test()
 
     machine invalid_index(
         result: |sp|::RuntimeIndex
-    ) -> bool {
+    ) -> bool8 {
         match result {
             |sp|::RuntimeIndex::Invalid -> true,
             _ -> false
@@ -72,7 +72,7 @@ public machine runtime_index_selection_test()
     machine selected_index(
         result: |sp|::RuntimeIndex,
         expected: u64
-    ) -> bool {
+    ) -> bool8 {
         match result {
             |sp|::RuntimeIndex::Selected { value } -> value == expected,
             _ -> false
@@ -253,7 +253,7 @@ public machine runtime_index_bounds_test()
 
     machine invalid(
         bound: |sp|::RuntimeIndexBound
-    ) -> bool {
+    ) -> bool8 {
         match bound {
             |sp|::RuntimeIndexBound::Invalid -> true,
             _ -> false
@@ -262,7 +262,7 @@ public machine runtime_index_bounds_test()
 
     machine truth(
         bound: |sp|::RuntimeIndexBound
-    ) -> bool {
+    ) -> bool8 {
         match bound {
             |sp|::RuntimeIndexBound::Truth -> true,
             _ -> false
@@ -273,7 +273,7 @@ public machine runtime_index_bounds_test()
         subject: u64,
         selector: |integers|::OptIntegerType,
         limit: u64
-    ) -> bool {
+    ) -> bool8 {
         let bound: |sp|::RuntimeIndexBound = |sp|::runtime_index_bound(subject, selector, limit);
         match bound {
             |sp|::RuntimeIndexBound::Nonnegative { index, integer } -> index == subject && |integers|::int_type_eq(integer, selector.value),
@@ -285,7 +285,7 @@ public machine runtime_index_bounds_test()
         subject: u64,
         selector: |integers|::OptIntegerType,
         limit: u64
-    ) -> bool {
+    ) -> bool8 {
         let bound: |sp|::RuntimeIndexBound = |sp|::runtime_index_bound(subject, selector, limit);
         match bound {
             |sp|::RuntimeIndexBound::Conjunction { index, integer, extent } ->
@@ -645,7 +645,7 @@ machine matches_suffix(
     result_path: |rfs|::RelativePath,
     start: u64,
     length: u64
-) -> bool {
+) -> bool8 {
     transition result_path {
         |rfs|::RelativePath::Missing -> false,
         |rfs|::RelativePath::Matched { span } -> span.start == start && span.len == length
@@ -731,11 +731,11 @@ public machine test_wired_structural_projections_entrypoints()
     let ib_z: |sp|::IntegerBits = zero_value::<|sp|::IntegerBits>();
     let ri_ok: |sp|::RuntimeIndex = |spe|::proj_runtime_index_selects(ib_z, 4u64);
     let ri_bad: |sp|::RuntimeIndex = |spe|::proj_runtime_index_selects(ib_z, 0u64);
-    let ok_sel: bool = match ri_ok {
+    let ok_sel: bool8 = match ri_ok {
         |sp|::RuntimeIndex::Selected { value } -> value == 0u64,
         _ -> false
     };
-    let bad_sel: bool = match ri_bad {
+    let bad_sel: bool8 = match ri_bad {
         |sp|::RuntimeIndex::Invalid -> true,
         _ -> false
     };

@@ -12,25 +12,25 @@
 public data StructuralParam [copy] {
     place: u64;
     structural_type: u64;
-    unrestricted: bool;
-    clean: bool;
-    access_owned: bool;
+    unrestricted: bool8;
+    clean: bool8;
+    access_owned: bool8;
 }
 
 public data ProducingOp [copy] {
     op_id: u64;
     kind: u64;
-    has_structural_result: bool;
+    has_structural_result: bool8;
     result_place: u64;
     result_structural_type: u64;
-    result_unrestricted: bool;
-    result_clean: bool;
-    has_scalar_result: bool;
+    result_unrestricted: bool8;
+    result_clean: bool8;
+    has_scalar_result: bool8;
     result_value: u64;
     result_scalar_type: u64;
     source_place: u64;
     source_value: u64;
-    source_path_empty: bool;
+    source_path_empty: bool8;
     callee_machine: u64;
     uses_place_a: u64;
     uses_place_b: u64;
@@ -52,13 +52,13 @@ public data BlockScalarParam [copy] {
 public data ForwardedEdgeArg [copy] {
     target_block: u64;
     position: u64;
-    is_scalar: bool;
+    is_scalar: bool8;
     actual_id: u64;
-    path_empty: bool;
+    path_empty: bool8;
 }
 
 public data MaybeU64 [copy] {
-    present: bool;
+    present: bool8;
     value: u64;
 }
 
@@ -189,7 +189,7 @@ machine find_block_scalar_param_loop(
 // Scalar and structural IDs occupy separate namespaces. Slots below the
 // current high-water mark are either on the active path or already resolved.
 public data Subject [copy] {
-    scalar: bool;
+    scalar: bool8;
     id: u64;
 }
 
@@ -199,7 +199,7 @@ public data OriginSlot [copy] {
     cursor: u64;
     local: MaybeU64;
     candidate: MaybeU64;
-    complete: bool;
+    complete: bool8;
 }
 
 data Step [copy] {

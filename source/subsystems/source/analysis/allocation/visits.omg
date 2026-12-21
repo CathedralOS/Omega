@@ -16,7 +16,7 @@ public data FormalRequiresLimit [copy] {
 
 public data RankRow [copy] {
     block_id: u64;
-    is_unsigned_scalar: bool;
+    is_unsigned_scalar: bool8;
     rank_value_id: u64;
 }
 
@@ -39,12 +39,12 @@ public data BlockParamRange [copy] {
 }
 
 public data VisitsBoundOutcome [copy] {
-    found: bool;
+    found: bool8;
     max_visits: u64;
 }
 
 public data OptU64 [copy] {
-    present: bool;
+    present: bool8;
     value: u64;
 }
 
@@ -73,7 +73,7 @@ machine slice_contains_u64(
     cursor: u64,
     count: u64,
     target: u64
-) -> bool
+) -> bool8
     requires count <= items.length
     requires cursor <= count
     terminates by count - cursor {
@@ -93,7 +93,7 @@ machine min_formal_limit(
     cursor: u64,
     limit_count: u64,
     target_value_id: u64,
-    has_min: bool,
+    has_min: bool8,
     current_min: u64
 ) -> OptU64
     requires limit_count <= limits.length
@@ -103,8 +103,8 @@ machine min_formal_limit(
         true -> OptU64 { present: has_min, value: current_min },
         false -> {
             let entry: FormalRequiresLimit = limits[cursor];
-            let matches: bool = entry.parameter_value_id == target_value_id;
-            let next_has: bool = has_min || matches;
+            let matches: bool8 = entry.parameter_value_id == target_value_id;
+            let next_has: bool8 = has_min || matches;
             let next_min: u64 = match !matches {
                 true -> current_min,
                 _ ->
@@ -140,7 +140,7 @@ machine component_matches_cycle(
     sorted_cycle_blocks: @[u64],
     cursor: u64,
     count: u64
-) -> bool
+) -> bool8
     requires rows_start <= rank_rows.length
     requires count <= rank_rows.length - rows_start
     requires count <= sorted_cycle_blocks.length
@@ -162,7 +162,7 @@ machine all_ranks_unsigned(
     rows_start: u64,
     cursor: u64,
     count: u64
-) -> bool
+) -> bool8
     requires rows_start <= rank_rows.length
     requires count <= rank_rows.length - rows_start
     requires cursor <= count
@@ -179,7 +179,7 @@ machine all_ranks_unsigned(
 }
 
 data ComponentFindOutcome [copy] {
-    found: bool;
+    found: bool8;
     rows_start: u64;
 }
 
@@ -199,7 +199,7 @@ machine find_matching_component(
         true -> ComponentFindOutcome { found: false, rows_start: 0u64 },
         false -> {
             let component: RankedSccComponent = components[cursor];
-            let matches: bool = component.rows_count == cycle_count && component.rows_start <= rank_rows.length && cycle_count <= rank_rows.length - component.rows_start
+            let matches: bool8 = component.rows_count == cycle_count && component.rows_start <= rank_rows.length && cycle_count <= rank_rows.length - component.rows_start
                 && component_matches_cycle(rank_rows, component.rows_start, sorted_cycle_blocks, 0u64, cycle_count);
             transition matches {
                 true -> ComponentFindOutcome { found: true, rows_start: component.rows_start },
@@ -315,7 +315,7 @@ machine scan_entry_edges(
     machine_param_count: u64,
     requires_limits: @[FormalRequiresLimit],
     requires_count: u64,
-    has_max: bool,
+    has_max: bool8,
     current_max: u64
 ) -> OptU64
     requires edge_count <= entry_edges.length
@@ -444,7 +444,7 @@ machine scan_entry_edges(
 // Mirrors `allocation/visits.rs::upper_bound`.
 public machine visits_upper_bound(
     machine_entry_block_id: u64,
-    has_natural_ranked_scc: bool,
+    has_natural_ranked_scc: bool8,
     components: @[RankedSccComponent],
     component_count: u64,
     rank_rows: @[RankRow],

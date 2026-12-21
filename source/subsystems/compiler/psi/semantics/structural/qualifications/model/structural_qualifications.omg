@@ -81,7 +81,7 @@ public data BorrowedBlockParamCandidate [copy] {
 
 public data StructuralPlaceKindRow [copy] {
     place: u64;
-    is_block_param: bool;
+    is_block_param: bool8;
     block_id: u64;
     position: u64;
 }
@@ -89,7 +89,7 @@ public data StructuralPlaceKindRow [copy] {
 public machine path_segment_eq(
     left: PathSegment,
     right: PathSegment
-) -> bool {
+) -> bool8 {
     left.kind == right.kind && left.id == right.id
 }
 
@@ -100,7 +100,7 @@ public machine path_slices_eq_loop(
     start_b: u64,
     len: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= len
     terminates by len - idx {
     transition (idx >= len) {
@@ -126,7 +126,7 @@ public machine path_slices_eq(
     pool_b: @[PathSegment],
     start_b: u64,
     len_b: u64
-) -> bool {
+) -> bool8 {
     transition (len_a != len_b) {
         true -> false,
         false -> {
@@ -141,7 +141,7 @@ public machine path_slices_eq(
 public machine qualification_step_matches(
     declared: PathSegment,
     query: PathSegment
-) -> bool {
+) -> bool8 {
     path_segment_eq(declared, query) || (declared.kind == SEG_ALL_ELEMENTS && (query.kind == SEG_FIXED_INDEX || query.kind == SEG_RUNTIME_INDEX))
 }
 
@@ -152,7 +152,7 @@ public machine qualification_prefix_matches_loop(
     query_start: u64,
     query_len: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= query_len
     terminates by query_len - idx {
     transition (idx >= query_len) {
@@ -173,14 +173,14 @@ public machine qualification_prefix_matches_loop(
 
 public machine memberships_is_empty(
     m: MembershipsSummary
-) -> bool {
+) -> bool8 {
     m.whole_len == 0u64 && m.projected_len == 0u64
 }
 
 public machine default_requirement_same_clause(
     left: DefaultRequirement,
     right: DefaultRequirement
-) -> bool {
+) -> bool8 {
     left.carrier == right.carrier && left.clause_kind == right.clause_kind && left.clause_id == right.clause_id
 }
 
@@ -195,13 +195,13 @@ public machine default_requirement_domain(
 
 public machine writes_default_storage(
     effect: u8
-) -> bool {
+) -> bool8 {
     effect == ACCESS_OP_WRITE || effect == ACCESS_OP_ATOMIC_WRITE || effect == ACCESS_OP_ATOMIC_READ_WRITE || effect > ACCESS_OP_ATOMIC_READ_WRITE
 }
 
 public machine is_exclusive_borrow(
     access: u8
-) -> bool {
+) -> bool8 {
     access == STRUCT_ACCESS_MUTABLE_BORROW || access == STRUCT_ACCESS_WRITE_ONLY_BORROW || access > STRUCT_ACCESS_WRITE_ONLY_BORROW
 }
 
@@ -209,7 +209,7 @@ public machine any_writes_default_storage_loop(
     effects: @[u8],
     count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= effects.length
     terminates by effects.length - idx {
     transition (idx >= count || idx >= effects.length) {
@@ -227,7 +227,7 @@ public machine any_exclusive_borrow_loop(
     accesses: @[u8],
     count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= accesses.length
     terminates by accesses.length - idx {
     transition (idx >= count || idx >= accesses.length) {
@@ -246,7 +246,7 @@ public machine operation_writes_default_storage(
     effect_count: u64,
     arg_accesses: @[u8],
     arg_count: u64
-) -> bool {
+) -> bool8 {
     any_writes_default_storage_loop(effects, effect_count, 0u64) || any_exclusive_borrow_loop(arg_accesses, arg_count, 0u64)
 }
 
@@ -256,7 +256,7 @@ public machine u64_slice_contains_loop(
     len: u64,
     target: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= len
     terminates by len - idx {
     transition (idx >= len || start >= items.length || len > items.length - start) {
@@ -275,7 +275,7 @@ public machine u64_slice_contains(
     start: u64,
     len: u64,
     target: u64
-) -> bool {
+) -> bool8 {
     transition (len == 0u64) {
         true -> false,
         false -> u64_slice_contains_loop(items, start, len, target, 0u64)
@@ -350,7 +350,7 @@ public machine memberships_has_any_at_loop(
     query_start: u64,
     query_len: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= proj_len
     terminates by proj_len - idx {
     transition (idx >= proj_len || proj_start >= projected.length || proj_len > projected.length - proj_start) {
@@ -374,7 +374,7 @@ public machine memberships_empty_at(
     query_paths: @[PathSegment],
     query_start: u64,
     query_len: u64
-) -> bool {
+) -> bool8 {
     transition (memberships_is_empty(m)) {
         true -> true,
         false -> {
@@ -508,7 +508,7 @@ public machine projected_contains_exact_loop(
     req_len: u64,
     domain: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= proj_len
     terminates by proj_len - idx {
     transition (idx >= proj_len || proj_start >= projected.length || proj_len > projected.length - proj_start) {
@@ -530,7 +530,7 @@ public machine formal_requirement_covered(
     decl_paths: @[PathSegment],
     req_paths: @[PathSegment],
     req: DomainRequirementRow
-) -> bool {
+) -> bool8 {
     transition (req.path_len == 0u64) {
         true -> u64_slice_contains(whole_pool, m.whole_start, m.whole_len, req.domain),
         false ->
@@ -558,7 +558,7 @@ public machine formal_domains_cover_requirements_loop(
     req_count: u64,
     req_paths: @[PathSegment],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= reqs.length
     terminates by reqs.length - idx {
     transition (idx >= req_count || idx >= reqs.length) {
@@ -605,7 +605,7 @@ public machine formal_domains_cover_requirements(
     reqs: @[DomainRequirementRow],
     req_count: u64,
     req_paths: @[PathSegment]
-) -> bool {
+) -> bool8 {
     transition (req_count == 0u64) {
         true -> true,
         false -> formal_domains_cover_requirements_loop(formals, formal_count, whole_pool, projected_pool, decl_paths, reqs, req_count, req_paths, 0u64)
@@ -704,8 +704,8 @@ public machine declared_find_row_sorted(
             match found >= count || found >= rows.length {
                 true -> count,
                 false -> {
-                    let dup_prev: bool = found > 0u64 && rows[found - 1u64].place == place;
-                    let dup_next: bool = found + 1u64 < count && rows[found + 1u64].place == place;
+                    let dup_prev: bool8 = found > 0u64 && rows[found - 1u64].place == place;
+                    let dup_next: bool8 = found + 1u64 < count && rows[found + 1u64].place == place;
                     match dup_prev || dup_next {
                         true -> count,
                         false -> found
@@ -802,7 +802,7 @@ public machine collect_borrowed_block_params(
     scratch_block_counts: @mutable [u8],
     scratch_candidates: @mutable [BorrowedBlockParamCandidate],
     scratch_place_counts: @mutable [u8],
-    scratch_place_matches: @mutable [bool],
+    scratch_place_matches: @mutable [bool8],
     out_places: @mutable [u64]
 ) -> u64
     ensures result <= out_places.length {
@@ -979,7 +979,7 @@ public machine collect_borrowed_block_params(
     }
 
     machine zero_bools(
-        buf: @mutable [bool],
+        buf: @mutable [bool8],
         len: u64,
         idx: u64
     )
@@ -1194,7 +1194,7 @@ public machine collect_borrowed_block_params(
         cands: @[BorrowedBlockParamCandidate],
         n: u64,
         place_counts: @mutable [u8],
-        place_matches: @mutable [bool],
+        place_matches: @mutable [bool8],
         idx: u64
     )
         requires n >= 1u64 && n <= cands.length && n <= place_counts.length && n <= place_matches.length && idx <= rows.length
@@ -1235,7 +1235,7 @@ public machine collect_borrowed_block_params(
         unique_len: u64,
         block_counts: @[u8],
         place_counts: @[u8],
-        place_matches: @[bool],
+        place_matches: @[bool8],
         out_places: @mutable [u64],
         idx: u64,
         written: u64
@@ -1248,11 +1248,11 @@ public machine collect_borrowed_block_params(
             true -> written,
             false -> {
                 let cand: BorrowedBlockParamCandidate = cands[idx];
-                let dup_prev: bool = idx > 0u64 && cands[idx - 1u64].place == cand.place;
-                let dup_next: bool = idx + 1u64 < n && cands[idx + 1u64].place == cand.place;
+                let dup_prev: bool8 = idx > 0u64 && cands[idx - 1u64].place == cand.place;
+                let dup_next: bool8 = idx + 1u64 < n && cands[idx + 1u64].place == cand.place;
                 let block_pos: u64 = sorted_u64_find(unique_blocks, unique_len, cand.block_id);
-                let block_unique: bool = block_pos < unique_len && block_counts[block_pos] == 1u8;
-                let ok: bool = !dup_prev && !dup_next && block_unique && place_counts[idx] == 1u8 && place_matches[idx];
+                let block_unique: bool8 = block_pos < unique_len && block_counts[block_pos] == 1u8;
+                let ok: bool8 = !dup_prev && !dup_next && block_unique && place_counts[idx] == 1u8 && place_matches[idx];
                 match ok {
                     true -> {
                         out_places[written] = cand.place;
@@ -1270,6 +1270,6 @@ public machine is_borrowed_block_parameter(
     sorted_places: @[u64],
     count: u64,
     place: u64
-) -> bool {
+) -> bool8 {
     count > 0u64 && count <= sorted_places.length && sorted_u64_find(sorted_places, count, place) < count
 }

@@ -24,14 +24,14 @@ public const EXPR_UNSUFFIXED_FLOAT: u64 = 6u64;
 public const EXPR_MATCH: u64 = 7u64;
 
 public data ByteSubjectInput [copy] {
-    is_borrow_expr: bool;
-    borrow_is_shared: bool;
-    has_whole_observation_subject: bool;
-    has_storage_projection: bool;
-    is_record_value: bool;
-    is_shared_borrowed_slot: bool;
+    is_borrow_expr: bool8;
+    borrow_is_shared: bool8;
+    has_whole_observation_subject: bool8;
+    has_storage_projection: bool8;
+    is_record_value: bool8;
+    is_shared_borrowed_slot: bool8;
     storage_shape: u64;
-    array_is_readable: bool;
+    array_is_readable: bool8;
 }
 
 public data ClauseExprRow [copy] {
@@ -43,29 +43,29 @@ public data ClauseExprRow [copy] {
 }
 
 public data NumericComparisonInput [copy] {
-    is_float_op_intrinsic: bool;
-    has_special_call_flags: bool;
-    has_numeric_meaning: bool;
-    has_float_signature: bool;
+    is_float_op_intrinsic: bool8;
+    has_special_call_flags: bool8;
+    has_numeric_meaning: bool8;
+    has_float_signature: bool8;
     arg_count: u64;
-    left_matches_plain_operand: bool;
-    right_matches_plain_operand: bool;
+    left_matches_plain_operand: bool8;
+    right_matches_plain_operand: bool8;
 }
 
 public data ClassifyResult [copy] {
-    matched: bool;
-    used_stack: bool;
-    overflow: bool;
+    matched: bool8;
+    used_stack: bool8;
+    overflow: bool8;
 }
 
 data ArmPushResult [copy] {
     sp: u64;
-    overflow: bool;
+    overflow: bool8;
 }
 
 data StackClassifyResult [copy] {
-    matched: bool;
-    overflow: bool;
+    matched: bool8;
+    overflow: bool8;
 }
 
 machine classify_step_budget(
@@ -88,7 +88,7 @@ public machine validate_byte_predicate_subject(
                     match !input.has_storage_projection || !input.is_record_value {
                         true -> STATUS_VIOLATION,
                         false -> {
-                            let explicit_loan: bool = input.is_borrow_expr || input.is_shared_borrowed_slot;
+                            let explicit_loan: bool8 = input.is_borrow_expr || input.is_shared_borrowed_slot;
                             match input.storage_shape == SHAPE_SHARED_BYTE_VIEW {
                                 true -> STATUS_OK,
                                 false ->

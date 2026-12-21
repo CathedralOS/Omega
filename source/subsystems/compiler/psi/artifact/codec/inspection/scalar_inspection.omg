@@ -96,7 +96,7 @@ machine read_owned(
     parameters: @mutable [|scalar|::ScalarValue],
     operations: @mutable [|scalar|::ScalarOperation],
     arguments: @mutable [u64],
-    native_admission: bool
+    native_admission: bool8
 ) -> Inspection {
     mutable scratch: InspectionWorkspace;
     mutable ids: [|prefix|::IdentitySlot; |prefix|::MAX_DECODE_IDENTITIES];
@@ -135,7 +135,7 @@ public machine inspect_program(
     parameters: @mutable [|scalar|::ScalarValue],
     operations: @mutable [|scalar|::ScalarOperation],
     arguments: @mutable [u64],
-    native_admission: bool,
+    native_admission: bool8,
     ids: @mutable [|prefix|::IdentitySlot],
     scratch: @mutable InspectionWorkspace
 ) -> InspectionStatus {
@@ -151,7 +151,7 @@ public machine inspect_program_with_externals(
     parameters: @mutable [|scalar|::ScalarValue],
     operations: @mutable [|scalar|::ScalarOperation],
     arguments: @mutable [u64],
-    native_admission: bool,
+    native_admission: bool8,
     ids: @mutable [|prefix|::IdentitySlot],
     scratch: @mutable InspectionWorkspace
 ) -> InspectionStatus {
@@ -181,7 +181,7 @@ public machine inspect_bodies(
     parameters: @mutable [|scalar|::ScalarValue],
     operations: @mutable [|scalar|::ScalarOperation],
     arguments: @mutable [u64],
-    native_admission: bool,
+    native_admission: bool8,
     ids: @[|prefix|::IdentitySlot],
     scratch: @mutable InspectionWorkspace
 ) -> InspectionStatus {
@@ -197,7 +197,7 @@ public machine inspect_bodies_with_externals(
     parameters: @mutable [|scalar|::ScalarValue],
     operations: @mutable [|scalar|::ScalarOperation],
     arguments: @mutable [u64],
-    native_admission: bool,
+    native_admission: bool8,
     ids: @[|prefix|::IdentitySlot],
     scratch: @mutable InspectionWorkspace
 ) -> InspectionStatus {
@@ -239,7 +239,7 @@ machine close_scalar(
     parameters: @mutable [|scalar|::ScalarValue],
     operations: @mutable [|scalar|::ScalarOperation],
     arguments: @mutable [u64],
-    native_admission: bool
+    native_admission: bool8
 ) -> InspectionStatus
     requires keys.length <= scratch.goals.length {
     mutable work: |loading|::LoadAccount = module.work;
@@ -247,7 +247,7 @@ machine close_scalar(
         true -> keys.length,
         false -> 0
     };
-    let selected: bool = target.length > 0 && module.counts.program_entry_contract_count > 0;
+    let selected: bool8 = target.length > 0 && module.counts.program_entry_contract_count > 0;
     let contract: |providers|::ProgramEntryContractRow = match selected {
         true -> |contracts|::selected_contract(bytes, @module.counts, @scratch.tables, identities, target, native_admission),
         false -> |providers|::ProgramEntryContractRow { .. }
@@ -310,7 +310,7 @@ machine close_scalar(
 machine matches_entry(
     entry: |prefix|::CallableEntry,
     root: u64
-) -> bool {
+) -> bool8 {
     match entry {
         |prefix|::CallableEntry::Machine { id } -> id == root,
         _ -> false
@@ -321,7 +321,7 @@ machine bodies(
     bytes: @[u8],
     qualifications: @|prelude|::QualificationRows,
     contracts: @[|callables|::CallableContractRow],
-    native_admission: bool,
+    native_admission: bool8,
     section: @[u8],
     keys: @[|prefix|::IdentitySlot],
     goals: @[|evidence|::GoalLink],
@@ -339,7 +339,7 @@ machine bodies(
     first_parameter: u64,
     first_operation: u64,
     first_argument: u64
-) -> bool
+) -> bool8
     requires machine_index <= graph.count
     terminates by graph.count - machine_index {
     let pc: u64 = parameters.length;
@@ -377,11 +377,11 @@ machine bodies(
                         @mutable summary.blocks,
                         heads
                     );
-                    let needs_owner: bool = body.tail_count != 0 || body.call_obligation_count != 0 || body.reference_obligation_count != 0 || body.result_bound.present
+                    let needs_owner: bool8 = body.tail_count != 0 || body.call_obligation_count != 0 || body.reference_obligation_count != 0 || body.result_bound.present
                         || body.has_data_obligations;
-                    let arrival_only: bool = machine_row.owns_obligations && !needs_owner && !body.has_safety_obligations && body.crash_exit_count == 0
+                    let arrival_only: bool8 = machine_row.owns_obligations && !needs_owner && !body.has_safety_obligations && body.crash_exit_count == 0
                         && !body.has_trapping_integer;
-                    let declared_invariant: bool = invariants[owner - 1].end != 0;
+                    let declared_invariant: bool8 = invariants[owner - 1].end != 0;
                     transition {
                         machine_row.entry_requires != (body.requirements.count != 0) -> false,
                         !body.ok || body.next_offset != machine_row.decl.machine_end || body.parameter_count > pc - first_parameter || body.operation_count > oc - first_operation ->
@@ -445,7 +445,7 @@ machine bind_index(
     section: @[u8],
     link: |evidence|::GoalLink,
     op: @mutable |scalar|::ScalarOperation
-) -> bool {
+) -> bool8 {
     mutable expected: |integer|::Payload;
     let start: u64 = link.fingerprint_start;
     transition {
@@ -469,7 +469,7 @@ machine bind_operation_seals(
     owner: u64,
     operations: @mutable [|scalar|::ScalarOperation],
     i: u64
-) -> bool
+) -> bool8
     requires i <= operations.length
     terminates by operations.length - i {
     transition i < operations.length {
@@ -513,7 +513,7 @@ machine checked_body(
     bytes: @[u8],
     qualifications: @|prelude|::QualificationRows,
     contracts: @[|callables|::CallableContractRow],
-    native_admission: bool,
+    native_admission: bool8,
     storage: @[|record_types|::StructuralRow],
     decl: |scope|::ScalarDeclarationLayout,
     start: u64,
@@ -554,7 +554,7 @@ machine checked_body(
     // The wire reader already matched a structural result against the
     // declared record identity and multiplicity. Its ABI field type
     // describes a register, not the machine declaration.
-    let result_matches: bool = body.record_result.storage != 0 || |scope|::signature_matches(bytes, identities, result, body.result.scalar_type);
+    let result_matches: bool8 = body.record_result.storage != 0 || |scope|::signature_matches(bytes, identities, result, body.result.scalar_type);
     body.ok = body.ok && valid_termination(@body, decl) && arity == decl.parameter_count && body.parameter_count <= parameters.length && body.operation_count <= operations.length
         && result_matches && matching_parameters(bytes, contracts, decl.invoked_parameter, @types[..], identities, parameters, body.parameter_count, 0);
     body
@@ -563,7 +563,7 @@ machine checked_body(
 machine valid_termination(
     body: @|scalar|::ScalarBodyResult,
     decl: |scope|::ScalarDeclarationLayout
-) -> bool {
+) -> bool8 {
     decl.local_terminates == !body.cyclic && (!body.termination_guaranteed || decl.envelope_terminates) && (!decl.envelope_terminates || !body.cyclic)
 }
 
@@ -573,7 +573,7 @@ public machine validate_attached_publication(
     metadata: @|publication|::PublishedEntryMetadata,
     counts: @|catalog|::ModuleSectionCounts,
     tables: @|catalog|::ModuleCatalogTables
-) -> bool {
+) -> bool8 {
     |mod_insp|::validate_attached_publication(metadata, counts, tables)
 }
 
@@ -586,7 +586,7 @@ machine linked(
     ops: @mutable [|scalar|::ScalarOperation],
     arguments: @[u64],
     machine_index: u64
-) -> bool
+) -> bool8
     requires machine_index <= graph.count
     terminates by graph.count - machine_index {
     transition {
@@ -627,7 +627,7 @@ machine linked_heads(
     params: @[|scalar|::ScalarValue],
     owner: u64,
     remaining: u64
-) -> bool
+) -> bool8
     terminates by remaining {
     transition {
         remaining == 0 -> true,
@@ -681,7 +681,7 @@ machine check_calls(
     origins: |inputs|::Origins,
     operation_index: u64,
     ordinal: u64
-) -> bool
+) -> bool8
     requires operation_index <= caller.body.operation_count
     terminates by caller.body.operation_count - operation_index {
     transition {
@@ -726,7 +726,7 @@ machine check_calls(
             check_calls(bytes, graph, reach, summary, params, caller_params, caller_ops, arguments, caller, origins, operation_index + 1, ordinal),
         !|scalar|::direct_call(caller_ops[operation_index].kind) && caller_ops[operation_index].kind != |scalar|::CALL_MACHINE -> false,
         _ -> {
-            let runtime: bool = caller_ops[operation_index].kind == |scalar|::CALL_MACHINE;
+            let runtime: bool8 = caller_ops[operation_index].kind == |scalar|::CALL_MACHINE;
             match runtime {
                 true -> {
                     caller_ops[operation_index].kind = match caller_ops[operation_index].result.id == 0 {
@@ -754,10 +754,10 @@ machine check_calls(
                         target >= graph.count || target >= summary.machines.length -> false,
                         _ -> {
                             let callee: MachineSummary = summary.machines[target];
-                            let recursive: bool = reaches_machine(@reach.rows[target], source);
+                            let recursive: bool8 = reaches_machine(@reach.rows[target], source);
                             let row: |scope|::GraphMachine = graph.rows[source];
                             let site: u64 = row.first_call +| ordinal;
-                            let covered: bool = !runtime && ordinal < row.call_count && site < graph.progress.length && graph.progress[site];
+                            let covered: bool8 = !runtime && ordinal < row.call_count && site < graph.progress.length && graph.progress[site];
                             transition (!recursive || !row.decl.envelope_terminates || covered) && callee.first_parameter <= params.length && |scalar|::call_at(
                                     bytes,
                                     caller.body,
@@ -832,7 +832,7 @@ machine check_calls(
 // the caller's argument values only after substituting every operand.
 machine link_result(
     op: |scalar|::ScalarOperation,
-    recursive: bool,
+    recursive: bool8,
     callee: @MachineSummary,
     blocks: @|scalar|::ScalarBlocks,
     caller: @|scalar|::ScalarBodyResult,
@@ -850,7 +850,7 @@ machine link_result(
         },
         false -> {}
     };
-    let available: bool = !recursive && callee.body.result_bound.present;
+    let available: bool8 = !recursive && callee.body.result_bound.present;
     result.result_interval = match available {
         true -> callee.body.result_bound.range,
         false -> |ranges|::full_range(op.result.scalar_type)
@@ -911,7 +911,7 @@ data Reachability {
 machine reaches_machine(
     row: @CallTargets,
     target: u64
-) -> bool {
+) -> bool8 {
     let word: u64 = target / 64u64;
     word < row.words.length && (row.words[word] & (1u64 <<% target)) != 0
 }
@@ -923,7 +923,7 @@ machine call_rows(
     ops: @mutable [|scalar|::ScalarOperation],
     descriptors: @[|callables|::MachineDescriptorRow],
     index: u64
-) -> bool
+) -> bool8
     requires index <= |catalog|::MAX_MACHINES
     terminates by |catalog|::MAX_MACHINES - index {
     transition {
@@ -954,7 +954,7 @@ machine call_rows(
         targets: @mutable CallTargets,
         base: u64,
         remaining: u64
-    ) -> bool
+    ) -> bool8
         terminates by remaining {
         transition {
             remaining == 0 -> true,
@@ -976,7 +976,7 @@ machine call_rows(
     machine add_target(
         targets: @mutable CallTargets,
         target: u64
-    ) -> bool {
+    ) -> bool8 {
         let word: u64 = target / 64u64;
         transition word < targets.words.length {
             true -> {
@@ -999,7 +999,7 @@ machine call_rows(
         descriptors: @[|callables|::MachineDescriptorRow],
         index: u64,
         ordinal: u64
-    ) -> bool
+    ) -> bool8
         requires index <= ops.length
         terminates by ops.length - index {
         transition {
@@ -1007,7 +1007,7 @@ machine call_rows(
             !|scalar|::direct_call(ops[index].kind) && ops[index].kind != |scalar|::CALL_MACHINE ->
                 calls(graph, targets, formal, row, ops, descriptors, index + 1, ordinal),
             _ -> {
-                let runtime: bool = ops[index].kind == |scalar|::CALL_MACHINE;
+                let runtime: bool8 = ops[index].kind == |scalar|::CALL_MACHINE;
                 let site: u64 = row.first_call +| ordinal;
                 transition !runtime && !(ops[index].external in |scalar|::ExternalCall::None) {
                     true -> {
@@ -1083,7 +1083,7 @@ machine close_paths(
     reach: @mutable Reachability,
     count: u64,
     pivot: u64
-) -> bool
+) -> bool8
     requires pivot <= |catalog|::MAX_MACHINES
     terminates by |catalog|::MAX_MACHINES - pivot {
     transition {
@@ -1131,7 +1131,7 @@ machine within_work(
     bytes: u64,
     parameters: u64,
     operations: u64
-) -> bool {
+) -> bool8 {
     transition work.used <= work.limit {
         true -> {
             let remaining: u64 = work.limit - work.used;
@@ -1169,7 +1169,7 @@ machine matching_parameters(
     values: @[|scalar|::ScalarValue],
     count: u64,
     parameter_index: u64
-) -> bool
+) -> bool8
     requires parameter_index <= count
     terminates by count - parameter_index {
     transition {

@@ -20,20 +20,20 @@ public data PendingSlotEntry [copy] {
 
 public data MachineCallableNode [copy] {
     symbol_id: u32;
-    has_parent: bool;
+    has_parent: bool8;
     parent_symbol_id: u32;
-    has_pending_param: bool;
+    has_pending_param: bool8;
 }
 
 public data ConformanceInclusionInput [copy] {
-    in_subject: bool;
-    is_selected_provider: bool;
-    is_demanded_type: bool;
-    is_calling_policy: bool;
-    is_policy_trait_for_demanded_type: bool;
-    trait_demanded: bool;
-    has_type_params: bool;
-    trait_has_selected_provider: bool;
+    in_subject: bool8;
+    is_selected_provider: bool8;
+    is_demanded_type: bool8;
+    is_calling_policy: bool8;
+    is_policy_trait_for_demanded_type: bool8;
+    trait_demanded: bool8;
+    has_type_params: bool8;
+    trait_has_selected_provider: bool8;
 }
 
 public data PartitionSummary [copy] {
@@ -172,11 +172,11 @@ machine propagate_callable_loop(
         true -> {
             let node: MachineCallableNode = machines[index];
             let parent_slot: u64 = node.parent_symbol_id as u64;
-            let inherited: bool = match node.has_parent && parent_slot < by_symbol_demanded.length {
+            let inherited: bool8 = match node.has_parent && parent_slot < by_symbol_demanded.length {
                 true -> by_symbol_demanded[parent_slot] != 0u8,
                 false -> false
             };
-            let demand: bool = inherited || node.has_pending_param;
+            let demand: bool8 = inherited || node.has_pending_param;
             let flag: u8 = match demand {
                 true -> 1u8,
                 false -> 0u8
@@ -206,10 +206,10 @@ public machine propagate_callable_type_demand(
 
 public machine machine_matches_deferred_scope(
     scope: u8,
-    is_toolchain: bool,
-    is_build_dep: bool,
-    is_selected_file: bool
-) -> bool {
+    is_toolchain: bool8,
+    is_build_dep: bool8,
+    is_selected_file: bool8
+) -> bool8 {
     match scope == SCOPE_ALL {
         true -> true,
         false ->
@@ -230,7 +230,7 @@ public machine machine_matches_deferred_scope(
 
 public machine should_include_conformance_in_demand(
     input: ConformanceInclusionInput
-) -> bool {
+) -> bool8 {
     input.in_subject || input.is_selected_provider || input.is_demanded_type || input.is_calling_policy || input.is_policy_trait_for_demanded_type
         || (input.trait_demanded && !input.has_type_params && !input.trait_has_selected_provider)
 }
@@ -253,7 +253,7 @@ machine find_symbol_in_pending(
 }
 
 data MarkSelectedResult [copy] {
-    ok: bool;
+    ok: bool8;
     taken_count: u32;
 }
 
@@ -304,7 +304,7 @@ machine collect_remaining_pending_loop(
     match index < pending_symbols.length {
         false -> written,
         true -> {
-            let is_taken: bool = match index < taken_flags.length {
+            let is_taken: bool8 = match index < taken_flags.length {
                 true -> taken_flags[index] != 0u8,
                 false -> false
             };

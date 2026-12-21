@@ -9,20 +9,20 @@ public data StructuralValueSummary [copy] {
     structural_type: u64;
     path_len: u64;
     lead_segment: u64;
-    has_lead_fixed_index: bool;
+    has_lead_fixed_index: bool8;
     qual_count: u64;
     projected_qual_count: u64;
 }
 
 public data ImmutableSequenceResult [copy] {
-    ok: bool;
+    ok: bool8;
     len: u64;
     reserved_bytes: u64;
     elements: [StructuralValueSummary; 8];
 }
 
 data CheckedMulSeq [copy] {
-    ok: bool;
+    ok: bool8;
     value: u64;
 }
 
@@ -59,7 +59,7 @@ machine checked_mul_seq_loop(
     transition (b == 0u64) {
         true -> CheckedMulSeq { ok: true, value: acc },
         false -> {
-            let odd: bool = b % 2u64 == 1u64;
+            let odd: bool8 = b % 2u64 == 1u64;
             let half: u64 = b / 2u64;
             transition (odd) {
                 true -> {
@@ -94,7 +94,7 @@ machine validate_elements_loop(
     values: [StructuralValueSummary; 8],
     count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires count <= MAX_SEQ_LEN && idx <= count
     terminates by count - idx {
     transition (idx == count) {
@@ -127,7 +127,7 @@ public machine build_immutable_sequence(
             transition (!mul_res.ok || mul_res.value > budget_bytes) {
                 true -> fail_sequence(),
                 false -> {
-                    let valid: bool = validate_elements_loop(values, expected_len, 0u64);
+                    let valid: bool8 = validate_elements_loop(values, expected_len, 0u64);
                     transition (!valid) {
                         true -> fail_sequence(),
                         false -> ImmutableSequenceResult {
@@ -159,7 +159,7 @@ public machine sequence_element_at(
 // =========================================================================
 
 public data ImmutableSequenceSliceOutcome [copy] {
-    ok: bool;
+    ok: bool8;
     len: u64;
     reserved_bytes: u64;
 }
@@ -168,7 +168,7 @@ machine validate_elements_slice_loop(
     values: @[StructuralValueSummary],
     element_count: u64,
     element_index: u64
-) -> bool
+) -> bool8
     requires element_count <= values.length
     requires element_index <= element_count
     terminates by element_count - element_index {
@@ -218,7 +218,7 @@ public machine build_immutable_sequence_slice(
             transition (!mul_result.ok || mul_result.value > budget_bytes) {
                 true -> ImmutableSequenceSliceOutcome { ok: false, len: 0u64, reserved_bytes: 0u64 },
                 false -> {
-                    let valid: bool = validate_elements_slice_loop(values, expected_len, 0u64);
+                    let valid: bool8 = validate_elements_slice_loop(values, expected_len, 0u64);
                     transition (!valid) {
                         true -> ImmutableSequenceSliceOutcome { ok: false, len: 0u64, reserved_bytes: 0u64 },
                         false -> {
@@ -237,7 +237,7 @@ public machine build_immutable_sequence_slice(
 }
 
 public machine sequence_element_at_slice(
-    sequence_ok: bool,
+    sequence_ok: bool8,
     sequence_len: u64,
     elements: @[StructuralValueSummary],
     position: u64

@@ -67,8 +67,8 @@ public data NativeApplicationMeta [copy] {
     name_hash: u64;
     identifier_hash: u64;
     intent: u8;
-    has_name: bool;
-    has_identifier: bool;
+    has_name: bool8;
+    has_identifier: bool8;
 }
 
 public data ExecutableReceiptMeta [copy] {
@@ -84,7 +84,7 @@ public data PackageReceiptMeta [copy] {
     inner_executable_path_hash: u64;
     container_digest_hash: u64;
     byte_count: u64;
-    replay_valid: bool;
+    replay_valid: bool8;
 }
 
 public data CompletedProductState [copy] {
@@ -97,12 +97,12 @@ public data CompletedProductState [copy] {
     psi_semantic_hash: u64;
     psi_byte_len: u64;
     product_kind: u8;
-    wrote_output: bool;
-    has_runtime_provisions: bool;
-    has_contained_artifact: bool;
+    wrote_output: bool8;
+    has_runtime_provisions: bool8;
+    has_contained_artifact: bool8;
     target_object_format: u8;
-    has_executable: bool;
-    has_package: bool;
+    has_executable: bool8;
+    has_package: bool8;
 }
 
 public data ProductTransitionResult [copy] {
@@ -111,7 +111,7 @@ public data ProductTransitionResult [copy] {
 }
 
 public data CheckedPathResult [copy] {
-    ok: bool;
+    ok: bool8;
     path_hash: u64;
 }
 
@@ -123,7 +123,7 @@ public data RetainedNativeProgramRef [copy] {
 
 public data MacosPackagePlan [copy] {
     status: u8;
-    package_as_app: bool;
+    package_as_app: bool8;
 }
 
 public machine empty_application_meta(
@@ -179,7 +179,7 @@ public machine product_output_kind(
 
 public machine product_has_application(
     product_kind: u8
-) -> bool {
+) -> bool8 {
     match product_kind {
         2u8 -> true,
         3u8 -> true,
@@ -197,7 +197,7 @@ public machine product_has_application(
 public machine completed_from_native_checked(
     requested_kind: u8,
     target_object_format: u8,
-    has_runtime_provisions: bool,
+    has_runtime_provisions: bool8,
     component_count: u64,
     application: NativeApplicationMeta,
     native_identity_hash: u64,
@@ -243,7 +243,7 @@ public machine completed_from_native_checked(
 public machine completed_from_native(
     requested_kind: u8,
     target_object_format: u8,
-    has_runtime_provisions: bool,
+    has_runtime_provisions: bool8,
     component_count: u64,
     application: NativeApplicationMeta,
     native_identity_hash: u64,
@@ -278,7 +278,7 @@ public machine completed_from_native(
 
 // Mirrors `CompletedProduct::from_published_psi`: refuses artifacts lacking publication metadata.
 public machine completed_from_published_psi(
-    has_publication_metadata: bool,
+    has_publication_metadata: bool8,
     psi_manifest_hash: u64,
     psi_semantic_hash: u64,
     psi_byte_len: u64
@@ -308,7 +308,7 @@ public machine completed_from_published_psi(
 
 // Mirrors `CompletedProduct::from_runtime`.
 public machine completed_from_runtime(
-    has_contained_artifact: bool,
+    has_contained_artifact: bool8,
     component_count: u64,
     psi_manifest_hash: u64,
     psi_semantic_hash: u64,
@@ -361,7 +361,7 @@ public machine retained_native_program(
 // Mirrors `CompletedProduct::retain_psi_program` / `into_retained_psi_program` availability.
 public machine can_retain_psi_program(
     p: CompletedProductState
-) -> bool {
+) -> bool8 {
     match p.product_kind {
         0u8 -> true,
         1u8 -> true,
@@ -376,7 +376,7 @@ public machine can_retain_psi_program(
 // Mirrors `CompletedProduct::contained_artifact`.
 public machine has_contained_terminal_artifact(
     p: CompletedProductState
-) -> bool {
+) -> bool8 {
     p.product_kind == PRODUCT_TERMINAL_ARTIFACT && p.has_contained_artifact
 }
 
@@ -385,9 +385,9 @@ public machine package_is_consistent(
     app: NativeApplicationMeta,
     exec: ExecutableReceiptMeta,
     pkg: PackageReceiptMeta
-) -> bool {
-    let identity_matches: bool = app.has_name && app.name_hash == pkg.app_name_hash && app.has_identifier && app.identifier_hash == pkg.app_identifier_hash;
-    let binds_exec: bool = pkg.replay_valid && pkg.inner_executable_path_hash == exec.output_path_hash && pkg.container_digest_hash == exec.container_digest_hash
+) -> bool8 {
+    let identity_matches: bool8 = app.has_name && app.name_hash == pkg.app_name_hash && app.has_identifier && app.identifier_hash == pkg.app_identifier_hash;
+    let binds_exec: bool8 = pkg.replay_valid && pkg.inner_executable_path_hash == exec.output_path_hash && pkg.container_digest_hash == exec.container_digest_hash
         && pkg.byte_count == exec.byte_count;
     identity_matches && binds_exec
 }
@@ -395,7 +395,7 @@ public machine package_is_consistent(
 // Mirrors `CompletedProduct::checked_package_receipt`.
 public machine checked_package_receipt_ok(
     p: CompletedProductState
-) -> bool {
+) -> bool8 {
     p.product_kind == PRODUCT_NATIVE_EXECUTABLE && p.has_executable && p.has_package && package_is_consistent(p.application, p.executable, p.package_receipt)
 }
 
@@ -446,7 +446,7 @@ public machine checked_native_package_path(
 public machine check_record_component_publications(
     p: CompletedProductState
 ) -> u8 {
-    let format_ok: bool = match p.product_kind {
+    let format_ok: bool8 = match p.product_kind {
         4u8 -> true,
         6u8 -> true,
         2u8 -> p.target_object_format == OBJ_FMT_MACHO || p.target_object_format == OBJ_FMT_COFF,
@@ -483,7 +483,7 @@ public machine validate_component_process_inputs(
 public machine plan_macos_app_packaging(
     p: CompletedProductState
 ) -> MacosPackagePlan {
-    let want_package: bool = p.target_object_format == OBJ_FMT_MACHO && p.application.intent == INTENT_GUI;
+    let want_package: bool8 = p.target_object_format == OBJ_FMT_MACHO && p.application.intent == INTENT_GUI;
     match want_package {
         false -> MacosPackagePlan { status: OUT_OK, package_as_app: false },
         true ->
@@ -515,7 +515,7 @@ public machine plan_macos_app_packaging(
 public machine record_native_publication(
     p: CompletedProductState,
     exec: ExecutableReceiptMeta,
-    has_package: bool,
+    has_package: bool8,
     pkg: PackageReceiptMeta
 ) -> ProductTransitionResult {
     match p.product_kind != PRODUCT_RETAINED_NATIVE_ARTIFACT || p.wrote_output {
@@ -693,7 +693,7 @@ machine ascii_lower(
 // Mirrors Rust `Path::extension().is_some_and(|ext| ext.eq_ignore_ascii_case("psi"))` and `Path::file_name()`.
 public machine path_has_psi_extension(
     path: @[u8]
-) -> bool {
+) -> bool8 {
     let last_sep: u64 = find_last_sep(path, 0u64, path.length);
     let fname_start: u64 = match last_sep < path.length {
         true -> last_sep + 1u64,
@@ -716,8 +716,7 @@ public machine path_has_psi_extension(
     ) -> u64
         requires i <= p.length
         requires best <= p.length
-        terminates by p.length - i
-    {
+        terminates by p.length - i {
         transition i < p.length {
             true -> {
                 let next_best: u64 = match p[i] == 47u8 || p[i] == 92u8 {
@@ -735,7 +734,7 @@ public machine path_has_psi_extension(
 public machine admit_save_shared_psi(
     products: @mutable [CompletedProductState],
     output_path: @[u8],
-    has_quota: bool,
+    has_quota: bool8,
     maximum_bytes: u64
 ) -> u8 {
     match products.length == 0u64 {
@@ -774,8 +773,7 @@ public machine admit_save_shared_psi(
         i: u64
     ) -> u8
         requires i <= prods.length
-        terminates by prods.length - i
-    {
+        terminates by prods.length - i {
         transition i < prods.length {
             true -> {
                 let p: CompletedProductState = prods[i];
@@ -797,8 +795,7 @@ public machine admit_save_shared_psi(
         i: u64
     )
         requires i <= prods.length
-        terminates by prods.length - i
-    {
+        terminates by prods.length - i {
         transition i < prods.length {
             true -> {
                 prods[i].wrote_output = true;
@@ -806,6 +803,7 @@ public machine admit_save_shared_psi(
             },
             _ -> done()
         }
+
         machine done() {
         }
     }
@@ -814,7 +812,7 @@ public machine admit_save_shared_psi(
 // Mirrors `reload_authorized_psi_artifact` identity verification on spilled Psi reload.
 public machine verify_reloaded_psi_identity(
     expected_manifest_hash: u64,
-    check_semantic: bool,
+    check_semantic: bool8,
     expected_semantic_hash: u64,
     decoded_manifest_hash: u64,
     decoded_semantic_hash: u64
@@ -834,13 +832,13 @@ public machine verify_reloaded_psi_identity(
 // module before authorization or spill, refusing stale plans that share a semantic module
 // with a different manifest.
 public machine admit_retained_psi_publication(
-    main_admitted: bool,
-    has_runtime_provisions: bool,
+    main_admitted: bool8,
+    has_runtime_provisions: bool8,
     artifact_manifest_hash: u64,
     artifact_semantic_hash: u64,
     provisions_manifest_hash: u64,
     provisions_semantic_hash: u64,
-    components_admitted: bool
+    components_admitted: bool8
 ) -> u8 {
     match !main_admitted {
         true -> OUT_ERR_UNCHECKED_PSI,

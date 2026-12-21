@@ -12,7 +12,7 @@ public trait Stage05LoweringControlTests {
 }
 
 machine require_true(
-    ok: bool
+    ok: bool8
 )
     crashes? Trap
     ensures ok {
@@ -112,7 +112,7 @@ public machine test_assembly_graph_reachability_and_unranked_loop_detection()
         has_field_requires: false
     };
 
-    mutable reachable: [bool; 5] = [false, false, false, false, false];
+    mutable reachable: [bool8; 5] = [false, false, false, false, false];
     mutable queue: [u32; 5] = [0u32, 0u32, 0u32, 0u32, 0u32];
     mutable pred_counts: [u32; 5] = [0u32, 0u32, 0u32, 0u32, 0u32];
     mutable pred_offsets: [u32; 6] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
@@ -134,7 +134,7 @@ public machine test_assembly_graph_reachability_and_unranked_loop_detection()
     // Block 1 has 2 predecessors (0 and 2).
     require_true(pred_offsets[2u64] >= pred_offsets[1u64] && pred_offsets[2u64] - pred_offsets[1u64] == 2u32);
 
-    mutable seen: [bool; 5] = [false, false, false, false, false];
+    mutable seen: [bool8; 5] = [false, false, false, false, false];
     mutable stack: [u32; 16] = [
         0u32,
         0u32,
@@ -253,7 +253,7 @@ public machine test_assembly_graph_must_init_dataflow_diamonds_and_loops()
         has_field_requires: false
     };
 
-    mutable reachable: [bool; 4] = [false, false, false, false];
+    mutable reachable: [bool8; 4] = [false, false, false, false];
     mutable queue: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
     mutable pred_counts: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
     mutable pred_offsets: [u32; 5] = [0u32, 0u32, 0u32, 0u32, 0u32];
@@ -324,7 +324,7 @@ public machine test_assembly_graph_block_param_planning_and_rejections()
         has_field_requires: false
     };
 
-    let reachable: [bool; 2] = [true, true];
+    let reachable: [bool8; 2] = [true, true];
     let in_init: [u64; 2] = [0u64, 1u64];
     mutable out_params: [u64; 2] = [0u64, 0u64];
 
@@ -385,11 +385,11 @@ public machine test_machine_order_scc_condensation_and_callee_first_waves()
     //   wave 3: [0]
     let edge_offsets: [u32; 7] = [0u32, 3u32, 4u32, 5u32, 7u32, 7u32, 7u32];
     let edge_targets: [u32; 7] = [1u32, 2u32, 5u32, 3u32, 3u32, 2u32, 4u32];
-    let is_active: [bool; 6] = [true, true, true, true, true, false];
+    let is_active: [bool8; 6] = [true, true, true, true, true, false];
 
     mutable index_of: [u32; 6] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
     mutable lowlink: [u32; 6] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
-    mutable on_stack: [bool; 6] = [false, false, false, false, false, false];
+    mutable on_stack: [bool8; 6] = [false, false, false, false, false, false];
     mutable scc_of: [u32; 6] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
     mutable tarjan_stack: [u32; 6] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
     mutable call_node: [u32; 6] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
@@ -514,10 +514,10 @@ public machine test_unranked_loop_and_must_init_fail_closed()
     // On valid CSR with adequate stack, find_unranked_loop_block returns count = 3.
     let db: |ag|::AssemblyBlockSpec = default_blk();
     let blocks: [|ag|::AssemblyBlockSpec; 3] = [db, db, db];
-    let reachable: [bool; 3] = [true, true, true];
+    let reachable: [bool8; 3] = [true, true, true];
     let valid_offsets: [u32; 4] = [0u32, 0u32, 1u32, 2u32];
     let valid_nodes: [u32; 2] = [0u32, 1u32];
-    mutable seen: [bool; 3] = [false, false, false];
+    mutable seen: [bool8; 3] = [false, false, false];
     mutable ok_stack: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
     require_true(|ag|::find_unranked_loop_block(
         3u64,
@@ -583,7 +583,7 @@ public machine test_unranked_loop_and_must_init_fail_closed()
         has_requires: false,
         has_field_requires: false
     };
-    let init_reach: [bool; 2] = [true, true];
+    let init_reach: [bool8; 2] = [true, true];
     let init_offsets: [u32; 3] = [0u32, 0u32, 2u32];
     let init_nodes: [u32; 2] = [0u32, 99u32];
     mutable in_init: [u64; 2] = [0u64, 0u64];
@@ -608,7 +608,7 @@ machine fill_chain_graph(
     n: u64,
     edge_offsets: @mutable [u32],
     edge_targets: @mutable [u32],
-    is_active: @mutable [bool]
+    is_active: @mutable [bool8]
 ) -> u64
     requires n > 0u64
     requires n <= 4294967295u64
@@ -645,12 +645,12 @@ public machine test_machine_order_deep_call_chain_beyond_128()
     // Must schedule all 140 callee-first waves (wave 0 = [139], ..., wave 139 = [0]).
     mutable edge_offsets: [u32; 141];
     mutable edge_targets: [u32; 139];
-    mutable is_active: [bool; 140];
+    mutable is_active: [bool8; 140];
     _ = fill_chain_graph(0u64, 140u64, @mutable edge_offsets[..], @mutable edge_targets[..], @mutable is_active[..]);
 
     mutable index_of: [u32; 140];
     mutable lowlink: [u32; 140];
-    mutable on_stack: [bool; 140];
+    mutable on_stack: [bool8; 140];
     mutable scc_of: [u32; 140];
     mutable tarjan_stack: [u32; 140];
     mutable call_node: [u32; 140];

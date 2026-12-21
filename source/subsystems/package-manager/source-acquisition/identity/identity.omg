@@ -34,6 +34,6 @@ public machine identity_parse_git_object_id_slice(
 public machine identity_resolution_matches_lineage(
     res_family: u64,
     lineage_family: u64
-) -> bool {
+) -> bool8 {
     |ir|::resolution_matches_lineage(res_family, lineage_family)
 }

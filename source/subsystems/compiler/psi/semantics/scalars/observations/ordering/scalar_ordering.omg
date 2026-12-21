@@ -5,14 +5,14 @@
 public const MAX_NODES: u64 = 64u64;
 
 public data Term [copy] {
-    is_unsigned: bool;
+    is_unsigned: bool8;
     val: u64;
 }
 
 public data Relation [copy] {
     left: Term;
     right: Term;
-    strict: bool;
+    strict: bool8;
 }
 
 public data LiteralEntry [copy] {
@@ -22,12 +22,12 @@ public data LiteralEntry [copy] {
 
 public data StorageEntry [copy] {
     place_id: u64;
-    has_val: bool;
+    has_val: bool8;
     val: u64;
 }
 
 public data KnownU64 [copy] {
-    known: bool;
+    known: bool8;
     val: u64;
 }
 
@@ -57,14 +57,14 @@ public machine term_unsigned(
 public machine term_eq(
     a: Term,
     b: Term
-) -> bool {
+) -> bool8 {
     a.is_unsigned == b.is_unsigned && a.val == b.val
 }
 
 public machine relation_eq(
     a: Relation,
     b: Relation
-) -> bool {
+) -> bool8 {
     term_eq(a.left, b.left) && term_eq(a.right, b.right) && a.strict == b.strict
 }
 
@@ -87,7 +87,7 @@ public machine bit_u64(
 public machine is_index_term(
     t: Term,
     index_mask: u64
-) -> bool {
+) -> bool8 {
     match t.is_unsigned {
         true -> true,
         _ -> (index_mask & bit_u64(t.val)) != 0u64
@@ -105,8 +105,8 @@ public machine proves(
     index_mask: u64,
     left: Term,
     right: Term,
-    strict: bool
-) -> bool
+    strict: bool8
+) -> bool8
     requires num_rels <= 32u64 && num_rels <= relations.length && num_lits <= 32u64 && num_lits <= literals.length {
     match is_index_term(left, index_mask) && is_index_term(right, index_mask) {
         false -> false,
@@ -115,7 +115,7 @@ public machine proves(
             mutable open_slots_le: [VisitedTermSlot; 256];
             mutable open_slots_lt: [VisitedTermSlot; 256];
             mutable pending_terms: [Term; 264];
-            mutable pending_strict: [bool; 264];
+            mutable pending_strict: [bool8; 264];
             proves_checked_slice(
                 relations,
                 num_rels,
@@ -213,7 +213,7 @@ public machine intersect_storage(
                     false -> step(lhs, n_lhs, rhs, n_rhs, out, i + 1u64, k),
                     _ -> {
                         let b: StorageEntry = rhs[idx];
-                        let same: bool = a.has_val && b.has_val && a.val == b.val;
+                        let same: bool8 = a.has_val && b.has_val && a.val == b.val;
                         out[k] = StorageEntry {
                             place_id: a.place_id,
                             has_val: same,
@@ -239,7 +239,7 @@ public machine validate_edge_bindings(
     n_bindings: u64,
     source_types: @[EdgeParam],
     n_types: u64
-) -> bool
+) -> bool8
     requires n_params <= params.length && n_bindings <= bindings.length && n_types <= source_types.length {
     match n_params != n_bindings {
         true -> false,
@@ -252,7 +252,7 @@ public machine validate_edge_bindings(
         arg_id: u64,
         scalar_type: u32,
         i: u64
-    ) -> bool
+    ) -> bool8
         requires n_types <= source_types.length && i <= n_types
         terminates by n_types - i {
         transition i < n_types {
@@ -274,8 +274,8 @@ public machine validate_edge_bindings(
         scalar_type: u32,
         j: u64,
         matches_found: u32,
-        matched_ok: bool
-    ) -> bool
+        matched_ok: bool8
+    ) -> bool8
         requires n_bindings <= bindings.length && n_types <= source_types.length && j <= n_bindings
         terminates by n_bindings - j {
         transition j < n_bindings {
@@ -287,7 +287,7 @@ public machine validate_edge_bindings(
                         match matches_found > 0u32 {
                             true -> false,
                             _ -> {
-                                let ok: bool = b.scalar_type == scalar_type && has_source_type(source_types, n_types, b.arg_id, scalar_type, 0u64);
+                                let ok: bool8 = b.scalar_type == scalar_type && has_source_type(source_types, n_types, b.arg_id, scalar_type, 0u64);
                                 match_single_binding(bindings, n_bindings, source_types, n_types, param_id, scalar_type, j + 1u64, 1u32, ok)
                             }
                         }
@@ -307,7 +307,7 @@ public machine validate_edge_bindings(
         source_types: @[EdgeParam],
         n_types: u64,
         i: u64
-    ) -> bool
+    ) -> bool8
         requires n_params <= params.length && n_bindings <= bindings.length && n_types <= source_types.length && i <= n_params
         terminates by n_params - i {
         transition i < n_params {
@@ -332,7 +332,7 @@ machine is_shadowed_by_param(
     param_count: u64,
     value_id: u64,
     cursor: u64
-) -> bool
+) -> bool8
     requires param_count <= params.length
     requires cursor <= param_count
     terminates by param_count - cursor {
@@ -371,7 +371,7 @@ machine relation_present_in_prefix(
     relation_count: u64,
     target: Relation,
     cursor: u64
-) -> bool
+) -> bool8
     requires relation_count <= relations.length
     requires cursor <= relation_count
     terminates by relation_count - cursor {
@@ -388,7 +388,7 @@ machine relation_present_in_prefix(
 machine emit_right_binding_aliases(
     left_term: Term,
     right_value_id: u64,
-    strict: bool,
+    strict: bool8,
     bindings: @[EdgeBinding],
     binding_count: u64,
     binding_cursor: u64,
@@ -416,7 +416,7 @@ machine emit_right_binding_aliases(
 machine emit_right_term_aliases(
     left_term: Term,
     orig_right: Term,
-    strict: bool,
+    strict: bool8,
     params: @[EdgeParam],
     param_count: u64,
     bindings: @[EdgeBinding],
@@ -443,7 +443,7 @@ machine emit_right_term_aliases(
 machine emit_left_binding_aliases(
     left_value_id: u64,
     orig_right: Term,
-    strict: bool,
+    strict: bool8,
     params: @[EdgeParam],
     param_count: u64,
     bindings: @[EdgeBinding],
@@ -613,7 +613,7 @@ public machine intersect_storage_sorted(
                         match r.place_id < l.place_id {
                             true -> merge_step(left, left_count, left_index, right, right_count, right_index + 1u64, out, out_count, remaining_steps - 1u64),
                             false -> {
-                                let agreed: bool = l.has_val && r.has_val && l.val == r.val;
+                                let agreed: bool8 = l.has_val && r.has_val && l.val == r.val;
                                 out[out_count] = StorageEntry {
                                     place_id: l.place_id,
                                     has_val: agreed,
@@ -742,14 +742,14 @@ public machine unique_known_constant_from_bounds(
 public const VISITED_TERM_INLINE_LIMIT: u64 = 16u64;
 
 public data VisitedTermSlot [copy] {
-    occupied: bool;
+    occupied: bool8;
     term: Term;
 }
 
 public data VisitedTermSet [copy] {
     inline_terms: [Term; 16];
     inline_count: u64;
-    using_open_slots: bool;
+    using_open_slots: bool8;
 }
 
 public machine visited_term_set_new(
@@ -795,7 +795,7 @@ machine inline_terms_contains_loop(
     count: u64,
     target_term: Term,
     cursor_index: u64
-) -> bool
+) -> bool8
     requires count <= inline_terms.length
     requires cursor_index <= count
     terminates by count - cursor_index {
@@ -868,7 +868,7 @@ machine spill_inline_terms_loop(
     count: u64,
     open_slots: @mutable [VisitedTermSlot],
     entry_index: u64
-) -> bool
+) -> bool8
     requires count <= inline_terms.length
     requires open_slots.length > 0u64
     requires entry_index <= count
@@ -926,7 +926,7 @@ public machine visited_term_set_insert(
                                         true -> VISITED_TERM_FULL,
                                         false -> {
                                             clear_visited_term_slots_loop(open_slots, 0u64);
-                                            let spilled_ok: bool = spill_inline_terms_loop(@term_set.inline_terms[..], count, open_slots, 0u64);
+                                            let spilled_ok: bool8 = spill_inline_terms_loop(@term_set.inline_terms[..], count, open_slots, 0u64);
                                             match spilled_ok {
                                                 false -> VISITED_TERM_FULL,
                                                 true -> {
@@ -963,7 +963,7 @@ const PUSH_PROVED: u8 = 1u8;
 const PUSH_FAIL: u8 = 2u8;
 
 data ConstCollectResult [copy] {
-    ok: bool;
+    ok: bool8;
     count: u64;
 }
 
@@ -973,15 +973,15 @@ data PushStateResult [copy] {
 }
 
 data BoundWalkResult [copy] {
-    ok: bool;
-    has_bound: bool;
+    ok: bool8;
+    has_bound: bool8;
     bound: u64;
 }
 
 public machine is_index_term_slice(
     t: Term,
     index_values: @[u64]
-) -> bool {
+) -> bool8 {
     match t.is_unsigned {
         true -> true,
         false -> contains_u64_loop(index_values, t.val, 0u64)
@@ -991,7 +991,7 @@ public machine is_index_term_slice(
         values: @[u64],
         target: u64,
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires idx <= values.length
         terminates by values.length - idx {
         transition idx < values.length {
@@ -1009,7 +1009,7 @@ machine is_u64_sorted_slice(
     values: @[u64],
     count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires count <= values.length && idx <= count
     terminates by count - idx {
     transition count >= 2u64 && idx < count - 1u64 {
@@ -1355,15 +1355,15 @@ machine proves_checked_slice(
     num_lits: u64,
     left: Term,
     right: Term,
-    strict: bool,
+    strict: bool8,
     constants_scratch: @mutable [u64],
     open_slots_le: @mutable [VisitedTermSlot],
     open_slots_lt: @mutable [VisitedTermSlot],
     pending_terms: @mutable [Term],
-    pending_strict: @mutable [bool]
-) -> bool
+    pending_strict: @mutable [bool8]
+) -> bool8
     requires num_rels <= relations.length && num_lits <= literals.length && pending_terms.length == pending_strict.length {
-    let direct_hit: bool = (term_eq(left, right) && !strict) || (left.is_unsigned && right.is_unsigned && ((!strict && left.val <= right.val)
+    let direct_hit: bool8 = (term_eq(left, right) && !strict) || (left.is_unsigned && right.is_unsigned && ((!strict && left.val <= right.val)
         || (strict && left.val < right.val)));
     match direct_hit {
         true -> true,
@@ -1412,21 +1412,22 @@ machine proves_checked_slice(
 
     machine push_state(
         next_term: Term,
-        next_strict: bool,
+        next_strict: bool8,
         right: Term,
-        goal_strict: bool,
+        goal_strict: bool8,
         visited_le: @mutable VisitedTermSet,
         open_slots_le: @mutable [VisitedTermSlot],
         visited_lt: @mutable VisitedTermSet,
         open_slots_lt: @mutable [VisitedTermSlot],
         pending_terms: @mutable [Term],
-        pending_strict: @mutable [bool],
+        pending_strict: @mutable [bool8],
         top: u64
     ) -> PushStateResult
         requires pending_terms.length == pending_strict.length && top <= pending_terms.length
         ensures result.top <= pending_terms.length {
-        let reached_exact: bool = term_eq(next_term, right) && (!goal_strict || next_strict);
-        let reached_const: bool = next_term.is_unsigned && right.is_unsigned && (next_term.val < right.val || ((!goal_strict || next_strict) && next_term.val <= right.val));
+        let reached_exact: bool8 = term_eq(next_term, right) && (!goal_strict || next_strict);
+        let reached_const: bool8 = next_term.is_unsigned && right.is_unsigned && (next_term.val < right.val || ((!goal_strict || next_strict)
+            && next_term.val <= right.val));
         match reached_exact || reached_const {
             true -> PushStateResult { status: PUSH_PROVED, top: top },
             false -> {
@@ -1455,15 +1456,15 @@ machine proves_checked_slice(
         num_rels: u64,
         idx: u64,
         cur: Term,
-        cur_strict: bool,
+        cur_strict: bool8,
         right: Term,
-        goal_strict: bool,
+        goal_strict: bool8,
         visited_le: @mutable VisitedTermSet,
         open_slots_le: @mutable [VisitedTermSlot],
         visited_lt: @mutable VisitedTermSet,
         open_slots_lt: @mutable [VisitedTermSlot],
         pending_terms: @mutable [Term],
-        pending_strict: @mutable [bool],
+        pending_strict: @mutable [bool8],
         top: u64
     ) -> PushStateResult
         requires num_rels <= relations.length && idx <= num_rels && pending_terms.length == pending_strict.length && top <= pending_terms.length
@@ -1536,15 +1537,15 @@ machine proves_checked_slice(
         num_lits: u64,
         idx: u64,
         cur: Term,
-        cur_strict: bool,
+        cur_strict: bool8,
         right: Term,
-        goal_strict: bool,
+        goal_strict: bool8,
         visited_le: @mutable VisitedTermSet,
         open_slots_le: @mutable [VisitedTermSlot],
         visited_lt: @mutable VisitedTermSet,
         open_slots_lt: @mutable [VisitedTermSlot],
         pending_terms: @mutable [Term],
-        pending_strict: @mutable [bool],
+        pending_strict: @mutable [bool8],
         top: u64
     ) -> PushStateResult
         requires num_lits <= literals.length && idx <= num_lits && pending_terms.length == pending_strict.length && top <= pending_terms.length
@@ -1554,7 +1555,7 @@ machine proves_checked_slice(
             false -> PushStateResult { status: PUSH_OK, top: top },
             true -> {
                 let l: LiteralEntry = literals[idx];
-                let matches_lit: bool = match cur.is_unsigned {
+                let matches_lit: bool8 = match cur.is_unsigned {
                     true -> l.literal == cur.val,
                     false -> l.value_id == cur.val
                 };
@@ -1628,16 +1629,16 @@ machine proves_checked_slice(
         constants: @[u64],
         num_consts: u64,
         right: Term,
-        goal_strict: bool,
+        goal_strict: bool8,
         visited_le: @mutable VisitedTermSet,
         open_slots_le: @mutable [VisitedTermSlot],
         visited_lt: @mutable VisitedTermSet,
         open_slots_lt: @mutable [VisitedTermSlot],
         pending_terms: @mutable [Term],
-        pending_strict: @mutable [bool],
+        pending_strict: @mutable [bool8],
         top: u64,
         steps_remaining: u64
-    ) -> bool
+    ) -> bool8
         requires num_rels <= relations.length
             && num_lits <= literals.length
             && num_consts <= constants.length
@@ -1649,7 +1650,7 @@ machine proves_checked_slice(
             true -> {
                 let next_top: u64 = top - 1u64;
                 let cur: Term = pending_terms[next_top];
-                let cur_strict: bool = pending_strict[next_top];
+                let cur_strict: bool8 = pending_strict[next_top];
                 let p_rel: PushStateResult = expand_relations(
                     relations,
                     num_rels,
@@ -1764,13 +1765,13 @@ public machine proves_slice(
     index_values: @[u64],
     left: Term,
     right: Term,
-    strict: bool,
+    strict: bool8,
     constants_scratch: @mutable [u64],
     open_slots_le: @mutable [VisitedTermSlot],
     open_slots_lt: @mutable [VisitedTermSlot],
     pending_terms: @mutable [Term],
-    pending_strict: @mutable [bool]
-) -> bool
+    pending_strict: @mutable [bool8]
+) -> bool8
     requires num_rels <= relations.length && num_lits <= literals.length && pending_terms.length == pending_strict.length {
     match is_index_term_slice(left, index_values) && is_index_term_slice(right, index_values) {
         false -> false,
@@ -1909,7 +1910,7 @@ machine known_unsigned_checked_slice(
         num_rels: u64,
         idx: u64,
         cur: Term,
-        forward: bool,
+        forward: bool8,
         visited: @mutable VisitedTermSet,
         open_slots: @mutable [VisitedTermSlot],
         pending_terms: @mutable [Term],
@@ -1961,7 +1962,7 @@ machine known_unsigned_checked_slice(
             false -> PushStateResult { status: PUSH_OK, top: top },
             true -> {
                 let l: LiteralEntry = literals[idx];
-                let matches_lit: bool = match cur.is_unsigned {
+                let matches_lit: bool8 = match cur.is_unsigned {
                     true -> l.literal == cur.val,
                     false -> l.value_id == cur.val
                 };
@@ -1990,12 +1991,12 @@ machine known_unsigned_checked_slice(
         num_lits: u64,
         constants: @[u64],
         num_consts: u64,
-        forward: bool,
+        forward: bool8,
         visited: @mutable VisitedTermSet,
         open_slots: @mutable [VisitedTermSlot],
         pending_terms: @mutable [Term],
         top: u64,
-        has_bound: bool,
+        has_bound: bool8,
         cur_bound: u64,
         steps_remaining: u64
     ) -> BoundWalkResult
@@ -2009,7 +2010,7 @@ machine known_unsigned_checked_slice(
                     false -> {
                         let next_top: u64 = top - 1u64;
                         let cur: Term = pending_terms[next_top];
-                        let next_has_bound: bool = has_bound || cur.is_unsigned;
+                        let next_has_bound: bool8 = has_bound || cur.is_unsigned;
                         let next_bound: u64 = match cur.is_unsigned {
                             false -> cur_bound,
                             true ->

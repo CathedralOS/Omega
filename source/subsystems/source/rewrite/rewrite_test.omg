@@ -34,7 +34,7 @@ public machine with_rewrite_workspace<const Test: RewriteTestFn>()
 }
 
 machine require_true(
-    condition: bool
+    condition: bool8
 )
     crashes? Trap
     reaches none {
@@ -80,7 +80,7 @@ machine make_test_span(
 machine slice_bytes_equal(
     left: @[u8],
     right: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     transition left.length != right.length {
         true -> false,
@@ -91,7 +91,7 @@ machine slice_bytes_equal(
         left: @[u8],
         right: @[u8],
         byte_index: u64
-    ) -> bool
+    ) -> bool8
         requires left.length == right.length && byte_index <= left.length
         reaches none
         terminates by left.length - byte_index {
@@ -1047,7 +1047,7 @@ machine all_rewrite_bytes_equal_loop(
     buf: @[u8],
     value: u8,
     cursor: u64
-) -> bool
+) -> bool8
     requires cursor <= buf.length
     reaches none
     terminates by buf.length - cursor {

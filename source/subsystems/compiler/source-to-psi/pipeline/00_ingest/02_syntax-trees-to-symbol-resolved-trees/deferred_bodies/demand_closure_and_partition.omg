@@ -4,8 +4,8 @@
 public const PENDING_SLOT_NONE: u32 = 4294967295u32;
 
 public data PendingKeyRun [copy] {
-    is_sorted: bool;
-    has_duplicates: bool;
+    is_sorted: bool8;
+    has_duplicates: bool8;
 }
 
 public data PartitionCounts [copy] {
@@ -19,16 +19,16 @@ public data ClosureCursorState [copy] {
     trait_sources_cursor: u32;
     naturals_cursor: u64;
     prev_demanded_traits_len: u32;
-    naturals_found: bool;
-    naturals_scanned: bool;
-    first_iteration: bool;
+    naturals_found: bool8;
+    naturals_scanned: bool8;
+    first_iteration: bool8;
 }
 
 public data ClosureStepPlan [copy] {
-    scan_provider_defaults: bool;
-    scan_naturals: bool;
-    scan_float_sources: bool;
-    scan_machines: bool;
+    scan_provider_defaults: bool8;
+    scan_naturals: bool8;
+    scan_float_sources: bool8;
+    scan_machines: bool8;
     new_float_source_count: u32;
 }
 
@@ -48,8 +48,8 @@ public machine new_closure_cursor_state(
 machine inspect_key_order_loop(
     keys: @[u32],
     index: u64,
-    is_sorted: bool,
-    has_adjacent_dup: bool
+    is_sorted: bool8,
+    has_adjacent_dup: bool8
 ) -> PendingKeyRun
     requires index <= keys.length
     terminates by keys.length - index {
@@ -61,8 +61,8 @@ machine inspect_key_order_loop(
                 false -> {
                     let prev: u32 = keys[index - 1u64];
                     let curr: u32 = keys[index];
-                    let next_sorted: bool = is_sorted && (prev <= curr);
-                    let next_dup: bool = has_adjacent_dup || (prev == curr);
+                    let next_sorted: bool8 = is_sorted && (prev <= curr);
+                    let next_dup: bool8 = has_adjacent_dup || (prev == curr);
                     inspect_key_order_loop(keys, index + 1u64, next_sorted, next_dup)
                 }
             }
@@ -119,7 +119,7 @@ machine partition_by_mask_loop(
         true -> {
             let ord: u32 = body_ordinals[index];
             let slot: u64 = ord as u64;
-            let is_demanded: bool = match slot < demanded_mask.length {
+            let is_demanded: bool8 = match slot < demanded_mask.length {
                 true -> demanded_mask[slot] != 0u8,
                 false -> false
             };
@@ -152,7 +152,7 @@ machine contains_u32_loop(
     haystack: @[u32],
     needle: u32,
     index: u64
-) -> bool
+) -> bool8
     requires index <= haystack.length
     terminates by haystack.length - index {
     match index < haystack.length {
@@ -169,7 +169,7 @@ machine partition_by_slot_order_loop(
     body_symbols: @[u32],
     slot_order: @[u32],
     taken_symbols: @[u32],
-    has_duplicates: bool,
+    has_duplicates: bool8,
     out_taken: @mutable [u32],
     out_remaining: @mutable [u32],
     index: u64,
@@ -225,7 +225,7 @@ machine partition_by_slot_order_loop(
                             )
                         },
                         true -> {
-                            let is_dup_taken: bool = contains_u32_loop(taken_symbols, sym, 0u64);
+                            let is_dup_taken: bool8 = contains_u32_loop(taken_symbols, sym, 0u64);
                             let next_remaining: u32 = match is_dup_taken {
                                 true -> remaining,
                                 false -> {
@@ -258,7 +258,7 @@ public machine partition_pending_by_slot_order(
     body_symbols: @[u32],
     slot_order: @[u32],
     taken_symbols: @[u32],
-    has_duplicates: bool,
+    has_duplicates: bool8,
     out_taken: @mutable [u32],
     out_remaining: @mutable [u32]
 ) -> PartitionCounts {
@@ -291,7 +291,7 @@ public machine plan_closure_machine_scan(
     visited_float_flags: @[u8],
     demanded_traits_len: u32,
     demanded_type_natural_flags: @[u8],
-    has_subject_sources: bool
+    has_subject_sources: bool8
 ) -> ClosureStepPlan {
     let float_start: u64 = match
     state.float_visited_cursor <= visited_float_flags.length {
@@ -301,7 +301,7 @@ public machine plan_closure_machine_scan(
     let new_floats: u32 = scan_new_flags_loop(visited_float_flags, float_start, 0u32);
     state.float_visited_cursor = visited_float_flags.length;
 
-    let traits_grew: bool = demanded_traits_len > state.prev_demanded_traits_len;
+    let traits_grew: bool8 = demanded_traits_len > state.prev_demanded_traits_len;
     state.prev_demanded_traits_len = demanded_traits_len;
     state.trait_sources_cursor = demanded_traits_len;
 
@@ -310,18 +310,18 @@ public machine plan_closure_machine_scan(
         true -> state.naturals_cursor, false -> demanded_type_natural_flags.length
     }
     ;
-    let found_new_natural: bool = match
+    let found_new_natural: bool8 = match
     state.naturals_found {
         true -> false, false -> scan_new_flags_loop(demanded_type_natural_flags, natural_start, 0u32) > 0u32
     }
     ;
     state.naturals_cursor = demanded_type_natural_flags.length;
-    let naturals_now: bool = state.naturals_found || found_new_natural;
+    let naturals_now: bool8 = state.naturals_found || found_new_natural;
     state.naturals_found = naturals_now;
 
-    let scan_provider: bool = (state.first_iteration && (has_subject_sources || demanded_traits_len > 0u32)) || traits_grew;
-    let scan_naturals: bool = naturals_now && !state.naturals_scanned;
-    let scan_floats: bool = new_floats > 0u32;
+    let scan_provider: bool8 = (state.first_iteration && (has_subject_sources || demanded_traits_len > 0u32)) || traits_grew;
+    let scan_naturals: bool8 = naturals_now && !state.naturals_scanned;
+    let scan_floats: bool8 = new_floats > 0u32;
 
     state.first_iteration = false;
     state.naturals_scanned = state.naturals_scanned || scan_naturals;

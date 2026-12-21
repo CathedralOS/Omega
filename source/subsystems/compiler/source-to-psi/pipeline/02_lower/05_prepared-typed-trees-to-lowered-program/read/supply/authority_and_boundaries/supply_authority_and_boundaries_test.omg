@@ -8,7 +8,7 @@ public trait Stage05SupplyAuthorityAndBoundariesTests {
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap
     ensures cond {
@@ -499,7 +499,7 @@ public machine test_generic_run_boundary_primitives_and_disposal_twins()
         }
     ];
     let child_edges: [u64; 3] = [1u64, 3u64, 2u64];
-    mutable visiting: [bool; 4] = [false, false, false, false];
+    mutable visiting: [bool8; 4] = [false, false, false, false];
     assert_true(|ep|::record_requires_explicit_disposal(@records[..], @child_edges[..], 0u64, @mutable visiting[..]));
     assert_true(!|ep|::record_requires_explicit_disposal(@records[..], @child_edges[..], 2u64, @mutable visiting[..]));
 }
@@ -526,11 +526,11 @@ public machine test_authority_unbounded_rep_read_and_zero_established_into()
 
     // Caller-owned 64-slot pending and 40/80-slot visited slices admit the 40-record cycle cleanly.
     mutable rep_pending: [|auth|::ValueDesc; 64];
-    mutable rep_visited: [bool; 40];
+    mutable rep_visited: [bool8; 40];
     assert_true(|ep|::representation_read_authorized_into(root, @domains[..], @records[..], @mutable rep_pending[..], @mutable rep_visited[..]) == |auth|::auth_ok());
 
     mutable zero_pending: [|auth|::ZeroItem; 64];
-    mutable zero_visited: [bool; 80];
+    mutable zero_visited: [bool8; 80];
     assert_true(|ep|::check_zero_established_into(root, true, @domains[..], @records[..], @mutable zero_pending[..], @mutable zero_visited[..]) == |auth|::auth_ok());
 
     // Negative twin 1: make record 39 opaque -> caught past index 16 by both `_into` entrypoints!
@@ -540,9 +540,9 @@ public machine test_authority_unbounded_rep_read_and_zero_established_into()
     records[39u64].shape_kind = |auth|::shape_record();
 
     // Negative twin 2: undersized visited slices refuse fail-closed with err_capacity().
-    mutable rep_visited_small: [bool; 16];
+    mutable rep_visited_small: [bool8; 16];
     assert_true(|ep|::representation_read_authorized_into(root, @domains[..], @records[..], @mutable rep_pending[..], @mutable rep_visited_small[..]) == |auth|::err_capacity());
-    mutable zero_visited_small: [bool; 40];
+    mutable zero_visited_small: [bool8; 40];
     assert_true(|ep|::check_zero_established_into(root, true, @domains[..], @records[..], @mutable zero_pending[..], @mutable zero_visited_small[..]) == |auth|::err_capacity());
 
     machine fill_record_chain_40(

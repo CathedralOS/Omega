@@ -6,7 +6,7 @@ public trait StorageRegionsTests {
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition cond {
@@ -87,7 +87,7 @@ public machine test_write_region_prefixes()
         region: |sr|::WriteRegion,
         actual: u64,
         relative: u64
-    ) -> bool {
+    ) -> bool8 {
         match region {
             |sr|::WriteRegion::Ready { actual_count, relative_count } -> actual_count == actual && relative_count == relative,
             _ -> false
@@ -96,7 +96,7 @@ public machine test_write_region_prefixes()
 
     machine unavailable(
         region: |sr|::WriteRegion
-    ) -> bool {
+    ) -> bool8 {
         match region {
             |sr|::WriteRegion::Unavailable -> true,
             _ -> false
@@ -140,8 +140,8 @@ public machine test_declared_reference_regions()
     machine matches_declaration(
         path: @[|sr|::StorageStep],
         expected_count: u64,
-        expected_indirect: bool
-    ) -> bool {
+        expected_indirect: bool8
+    ) -> bool8 {
         match |sr|::declared_reference_region(path) {
             |sr|::DeclaredRegion::Ready { storage_count, descriptor_count, indirect } ->
                 storage_count == expected_count && descriptor_count == path.length && indirect == expected_indirect,

@@ -106,7 +106,7 @@ public machine result_interval(
 ) -> |ranges|::ScalarInterval {
     // A fixed array projection names a scalar initializer just like a
     // record field. A dynamic index carries a value ID instead.
-    let projected: bool = op.kind == |structural|::OP_SCALAR_STRUCTURAL_FIELD || (op.kind == |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED
+    let projected: bool8 = op.kind == |structural|::OP_SCALAR_STRUCTURAL_FIELD || (op.kind == |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED
         && (op.runtime_index.field != 0 || (op.runtime_index.value == 0 && op.left != 0 && op.left <= body.layout.array_elements.length && body.layout.array_elements[op.left - 1].tag != 0)));
     let ty: |scalar|::ScalarType = op.result.scalar_type;
     transition {
@@ -196,7 +196,7 @@ public machine local_ranges(
 
 public machine integer_literal(
     bits: u64,
-    signed: bool
+    signed: bool8
 ) -> i128 {
     match signed && bits > 9223372036854775807u64 {
         true -> (bits as i128) - 18446744073709551616i128,
@@ -297,7 +297,7 @@ public machine narrow(
         remaining > facts.rows.length -> |ranges|::ScalarInterval { .. },
         _ -> {
             let fact: |conditions|::Comparison = facts.rows[remaining - 1];
-            let upper: bool = |conditions|::same(fact.left, subject);
+            let upper: bool8 = |conditions|::same(fact.left, subject);
             let other: |conditions|::Term = match upper {
                 true -> fact.right,
                 false -> fact.left
@@ -329,7 +329,7 @@ data EdgeEvidence [copy] {
 
 public machine edge_relation(
     kind: u8,
-    expected: bool
+    expected: bool8
 ) -> u8 {
     match {
         kind == |scalar|::INTEGER_EQUAL && expected -> |proposition|::EQUAL,
@@ -409,7 +409,7 @@ public machine guarded_range(
         yes: |scalar|::ScalarSuccessor,
         no: |scalar|::ScalarSuccessor
     ) -> EdgeEvidence {
-        let taken: bool = wanted.expected;
+        let taken: bool8 = wanted.expected;
         let rejected: |scalar|::ScalarSuccessor = match taken {
             true -> no,
             false -> yes
@@ -447,7 +447,7 @@ public machine guarded_range(
             fact.value == 0 || index >= ops.length -> range,
             _ -> {
                 let op: |scalar|::ScalarOperation = ops[index];
-                let left: bool = op.left == id;
+                let left: bool8 = op.left == id;
                 let other: u64 = match left {
                     true -> op.right,
                     false -> op.left

@@ -31,7 +31,7 @@ public machine with_opt_sel_bufs<const Test: OptSelTestFn>()
 }
 
 machine require_true(
-    ok: bool
+    ok: bool8
 )
     crashes? Trap {
     transition ok {
@@ -51,14 +51,14 @@ machine require_true(
 machine digest_eq(
     a: [u8; 32],
     b: [u8; 32]
-) -> bool {
+) -> bool8 {
     loop_eq(a, b, 0u64)
 
     machine loop_eq(
         a: [u8; 32],
         b: [u8; 32],
         byte_index: u64
-    ) -> bool
+    ) -> bool8
         requires byte_index <= 32u64
         terminates by 32u64 - byte_index {
         transition byte_index < 32u64 {
@@ -75,7 +75,7 @@ machine digest_eq(
 machine tags_eq(
     a: @[u8],
     b: @[u8]
-) -> bool {
+) -> bool8 {
     match a.length == b.length {
         true -> loop_eq(a, b, 0u64),
         _ -> false
@@ -85,7 +85,7 @@ machine tags_eq(
         a: @[u8],
         b: @[u8],
         byte_index: u64
-    ) -> bool
+    ) -> bool8
         requires byte_index <= a.length && a.length == b.length
         terminates by a.length - byte_index {
         transition byte_index < a.length {
@@ -212,7 +212,7 @@ public machine test_authoritative_vocabulary(
                 require_true(|cat|::opt_from_build_case_name(@bufs.name_buf[..safe_len]) == tag);
                 require_true(|cat|::phase_is_valid(|cat|::opt_execution_phase(tag)));
                 let ptag: u8 = |cat|::opt_psi_tag(tag);
-                let is_psi: bool = |cat|::opt_execution_phase(tag) == |cat|::OPT_PHASE_PSI;
+                let is_psi: bool8 = |cat|::opt_execution_phase(tag) == |cat|::OPT_PHASE_PSI;
                 require_true(|psi|::psi_opt_valid(ptag) == is_psi);
                 match is_psi {
                     true -> require_true(|cat|::opt_from_psi_tag(ptag) == tag),
@@ -400,7 +400,7 @@ public machine test_phase_psi_and_post_terminal_projections(
             true -> {
                 let single: |sel|::OptimizationSelections = |sel|::OptimizationSelections { mask: |cat|::opt_bit(tag) };
                 let res: |sel|::PostTerminalBuildResult = |sel|::post_terminal_selections_new(single);
-                let expect_ok: bool = |cat|::opt_execution_phase(tag) != |cat|::OPT_PHASE_PSI;
+                let expect_ok: bool8 = |cat|::opt_execution_phase(tag) != |cat|::OPT_PHASE_PSI;
                 require_true((res.status == |sel|::POST_TERM_OK) == expect_ok);
                 match expect_ok {
                     false -> require_true(res.bad_tag == tag),

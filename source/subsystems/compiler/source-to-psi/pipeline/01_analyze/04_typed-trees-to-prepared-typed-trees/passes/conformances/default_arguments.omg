@@ -59,9 +59,9 @@ public data DefaultRead [copy] {
 public data SymbolInfo [copy] {
     kind: u8;
     parent: u32;
-    is_trait: bool;
+    is_trait: bool8;
     type_param_kind: u8;
-    has_owned_row: bool;
+    has_owned_row: bool8;
     owned_row_index: u32;
 }
 
@@ -69,9 +69,9 @@ public data ExprOccurrence [copy] {
     expr_id: u32;
     expr_gen: u32;
     owner_sym: u32;
-    is_name_path: bool;
+    is_name_path: bool8;
     member_count: u32;
-    has_static_app: bool;
+    has_static_app: bool8;
     binder_sym: u32;
 }
 
@@ -108,7 +108,7 @@ public data BindPlanResult [copy] {
 public machine default_member_eq(
     a: DefaultMember,
     b: DefaultMember
-) -> bool {
+) -> bool8 {
     a.machine_sym == b.machine_sym && a.declaring_sym == b.declaring_sym && a.requirement_sym == b.requirement_sym
 }
 
@@ -116,7 +116,7 @@ public machine default_member_eq(
 public machine contains_sorted_sym(
     syms: @[u32],
     target: u32
-) -> bool
+) -> bool8
     requires syms.length <= 1048576u64 {
     search(syms, target, 0u64, syms.length)
 
@@ -125,7 +125,7 @@ public machine contains_sorted_sym(
         target: u32,
         lo: u64,
         hi: u64
-    ) -> bool
+    ) -> bool8
         requires syms.length <= 1048576u64
         requires lo <= hi
         requires hi <= syms.length
@@ -150,7 +150,7 @@ public machine contains_sorted_sym(
 // `TraitDefault` and (when `use_demanded` is true) are contained in sorted `demanded`.
 public machine select_default_roots(
     rows: @[ConformanceRowEntry],
-    use_demanded: bool,
+    use_demanded: bool8,
     demanded: @[u32],
     out_roots: @mutable [u32]
 ) -> u64
@@ -162,7 +162,7 @@ public machine select_default_roots(
 
     machine walk(
         rows: @[ConformanceRowEntry],
-        use_demanded: bool,
+        use_demanded: bool8,
         demanded: @[u32],
         out_roots: @mutable [u32],
         i: u64,
@@ -179,7 +179,10 @@ public machine select_default_roots(
             true -> count,
             false -> {
                 let row: ConformanceRowEntry = rows[i];
-                let keep: bool = row.source_kind == CONFORMANCE_SOURCE_TRAIT_DEFAULT && (!use_demanded || contains_sorted_sym(demanded, row.realization_machine));
+                let keep: bool8 = row.source_kind == CONFORMANCE_SOURCE_TRAIT_DEFAULT && (!use_demanded || contains_sorted_sym(
+                    demanded,
+                    row.realization_machine
+                ));
                 transition keep && count < out_roots.length {
                     true -> {
                         out_roots[count] = row.realization_machine;
@@ -279,7 +282,7 @@ public machine expand_declaration_closure(
 }
 
 public data EnclosingLookup [copy] {
-    found: bool;
+    found: bool8;
     member: DefaultMember;
 }
 
@@ -330,7 +333,7 @@ public machine find_enclosing_default(
         rows: @[ConformanceRowEntry],
         cur: u32,
         hare: u32,
-        hare_active: bool,
+        hare_active: bool8,
         declaring: u32,
         remaining_steps: u64
     ) -> EnclosingLookup
@@ -385,28 +388,28 @@ public machine find_enclosing_default(
 machine read_expr_lt(
     a: DefaultRead,
     b: DefaultRead
-) -> bool {
+) -> bool8 {
     a.expr_id < b.expr_id || (a.expr_id == b.expr_id && a.expr_gen < b.expr_gen)
 }
 
 machine read_expr_eq(
     a: DefaultRead,
     b: DefaultRead
-) -> bool {
+) -> bool8 {
     a.expr_id == b.expr_id && a.expr_gen == b.expr_gen
 }
 
 machine read_group_lt(
     a: DefaultRead,
     b: DefaultRead
-) -> bool {
+) -> bool8 {
     a.member.machine_sym < b.member.machine_sym || (a.member.machine_sym == b.member.machine_sym && a.binder_sym < b.binder_sym)
 }
 
 machine read_expr_full_lt(
     a: DefaultRead,
     b: DefaultRead
-) -> bool {
+) -> bool8 {
     match a.expr_id != b.expr_id {
         true -> a.expr_id < b.expr_id,
         false ->
@@ -432,7 +435,7 @@ machine read_expr_full_lt(
 machine read_group_full_lt(
     a: DefaultRead,
     b: DefaultRead
-) -> bool {
+) -> bool8 {
     match a.member.machine_sym != b.member.machine_sym {
         true -> a.member.machine_sym < b.member.machine_sym,
         false ->
@@ -627,7 +630,7 @@ machine check_strictly_ascending_exprs(
     buf: @[DefaultRead],
     count: u64,
     i: u64
-) -> bool
+) -> bool8
     requires buf.length <= 1048576u64
     requires count <= buf.length
     requires i <= count
@@ -646,7 +649,7 @@ machine has_conflicting_shared_expr(
     buf: @[DefaultRead],
     count: u64,
     i: u64
-) -> bool
+) -> bool8
     requires buf.length <= 1048576u64
     requires count <= buf.length
     requires i <= count
@@ -707,7 +710,7 @@ machine check_sorted_member_binder(
     buf: @[DefaultRead],
     count: u64,
     i: u64
-) -> bool
+) -> bool8
     requires buf.length <= 1048576u64
     requires count <= buf.length
     requires i <= count
@@ -725,7 +728,7 @@ machine check_sorted_member_binder(
 machine root_in_slice(
     roots: @[u32],
     target: u32
-) -> bool
+) -> bool8
     requires roots.length <= 1048576u64 {
     transition roots.length == 1u64 {
         true -> (roots[0u64] == target),
@@ -743,7 +746,7 @@ public machine collect_default_reads(
     symbols: @[SymbolInfo],
     rows: @[ConformanceRowEntry],
     sorted_roots: @[u32],
-    sort_for_bind: bool,
+    sort_for_bind: bool8,
     out_reads: @mutable [DefaultRead]
 ) -> ReadCollectResult
     requires occurrences.length <= 1048576u64
@@ -785,7 +788,7 @@ public machine collect_default_reads(
         out_reads: @mutable [DefaultRead],
         i: u64,
         count: u64,
-        cache_valid: bool,
+        cache_valid: bool8,
         cache_owner: u32,
         cache_decl: u32,
         cache_res: EnclosingLookup
@@ -804,18 +807,18 @@ public machine collect_default_reads(
             false -> {
                 let occ: ExprOccurrence = occurrences[i];
                 let binder_idx: u64 = occ.binder_sym as u64;
-                let eligible_path: bool = occ.is_name_path && occ.member_count == 1u32 && !occ.has_static_app && occ.binder_sym > 0u32 && binder_idx < symbols.length;
+                let eligible_path: bool8 = occ.is_name_path && occ.member_count == 1u32 && !occ.has_static_app && occ.binder_sym > 0u32 && binder_idx < symbols.length;
                 transition !eligible_path {
                     true -> scan(occurrences, symbols, rows, sorted_roots, out_reads, i + 1u64, count, cache_valid, cache_owner, cache_decl, cache_res),
                     false -> {
                         let bsym: SymbolInfo = symbols[binder_idx];
                         let parent_idx: u64 = bsym.parent as u64;
-                        let is_trait_val_param: bool = bsym.kind == SYM_KIND_TYPE_PARAMETER && parent_idx < symbols.length && symbols[parent_idx].is_trait
+                        let is_trait_val_param: bool8 = bsym.kind == SYM_KIND_TYPE_PARAMETER && parent_idx < symbols.length && symbols[parent_idx].is_trait
                             && (bsym.type_param_kind == TYPE_PARAM_CONST || bsym.type_param_kind == TYPE_PARAM_VALUE);
                         transition !is_trait_val_param {
                             true -> scan(occurrences, symbols, rows, sorted_roots, out_reads, i + 1u64, count, cache_valid, cache_owner, cache_decl, cache_res),
                             false -> {
-                                let hit: bool = cache_valid && cache_owner == occ.owner_sym && cache_decl == bsym.parent;
+                                let hit: bool8 = cache_valid && cache_owner == occ.owner_sym && cache_decl == bsym.parent;
                                 let enc: EnclosingLookup = match hit {
                                     true -> cache_res,
                                     false -> find_enclosing_default(symbols, rows, occ.owner_sym, bsym.parent)
@@ -860,7 +863,7 @@ public machine collect_default_reads(
     machine finalize(
         out_reads: @mutable [DefaultRead],
         count: u64,
-        sort_for_bind: bool
+        sort_for_bind: bool8
     ) -> ReadCollectResult
         requires out_reads.length <= 1048576u64
         requires count <= out_reads.length
@@ -899,7 +902,7 @@ public machine collect_default_reads(
 // and `arg_resolutions` (avoiding full-telescope cloning), and emits one
 // `RewriteAction` per affected read.
 public machine plan_member_bindings(
-    has_scope: bool,
+    has_scope: bool8,
     reads: @[DefaultRead],
     read_count: u64,
     trait_binders: @[TraitBinderEntry],

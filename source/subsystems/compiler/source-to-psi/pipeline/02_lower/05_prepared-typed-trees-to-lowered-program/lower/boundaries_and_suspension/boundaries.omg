@@ -3,7 +3,7 @@
 // borrowing signature requires_len directly without cloning Signature.
 // BoundaryCompletion kind: 0 = Normal, 1 = External(external_kind)
 public data BoundaryContractRow [copy] {
-    present: bool;
+    present: bool8;
     completion_kind: u64;
     external_kind: u64;
     requires_len: u64;

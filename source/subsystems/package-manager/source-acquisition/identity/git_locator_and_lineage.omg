@@ -34,10 +34,10 @@ public data ByteSpan [copy] {
 public data ParsedGitLocatorSpan [copy] {
     err: u64;
     transport: u64;
-    has_user: bool;
+    has_user: bool8;
     user: ByteSpan;
     host: ByteSpan;
-    has_port: bool;
+    has_port: bool8;
     port_num: u64;
     repo_path: ByteSpan;
     scheme_allocs: u64;
@@ -47,10 +47,10 @@ public data NormalizedGitLineageSpan [copy] {
     err: u64;
     kind: u64;
     transport: u64;
-    has_user: bool;
+    has_user: bool8;
     user: ByteSpan;
     host: ByteSpan;
-    has_port: bool;
+    has_port: bool8;
     port_num: u64;
     field_a: ByteSpan;
     field_b: ByteSpan;
@@ -65,10 +65,10 @@ public data Str64 [copy] {
 public data ParsedGitLocator [copy] {
     err: u64;
     transport: u64;
-    has_user: bool;
+    has_user: bool8;
     user: Str64;
     host: Str64;
-    has_port: bool;
+    has_port: bool8;
     port_num: u64;
     repo_path: Str64;
     scheme_allocs: u64;
@@ -78,10 +78,10 @@ public data NormalizedGitLineage [copy] {
     err: u64;
     kind: u64;
     transport: u64;
-    has_user: bool;
+    has_user: bool8;
     user: Str64;
     host: Str64;
-    has_port: bool;
+    has_port: bool8;
     port_num: u64;
     field_a: Str64;
     field_b: Str64;
@@ -112,37 +112,37 @@ machine to_ascii_lower(
 
 machine is_ascii_alpha(
     b: u8
-) -> bool {
+) -> bool8 {
     (b >= 65u8 && b <= 90u8) || (b >= 97u8 && b <= 122u8)
 }
 
 machine is_ascii_digit(
     b: u8
-) -> bool {
+) -> bool8 {
     b >= 48u8 && b <= 57u8
 }
 
 machine is_ascii_alnum(
     b: u8
-) -> bool {
+) -> bool8 {
     is_ascii_alpha(b) || is_ascii_digit(b)
 }
 
 machine is_repo_path_byte(
     b: u8
-) -> bool {
+) -> bool8 {
     is_ascii_alnum(b) || b == 46u8 || b == 45u8 || b == 95u8
 }
 
 machine is_ssh_user_byte(
     b: u8
-) -> bool {
+) -> bool8 {
     is_ascii_alnum(b) || b == 45u8 || b == 95u8
 }
 
 machine maybe_lower(
     raw: u8,
-    lowercase: bool
+    lowercase: bool8
 ) -> u8 {
     transition (lowercase) {
         true -> to_ascii_lower(raw),
@@ -156,7 +156,7 @@ machine copy_span_to_str64_loop(
     start: u64,
     idx: u64,
     len: u64,
-    lowercase: bool
+    lowercase: bool8
 )
     requires start <= src.length
     requires len <= src.length - start
@@ -175,7 +175,7 @@ machine copy_span_to_str64_loop(
 machine span_to_str64(
     src: @[u8],
     span: ByteSpan,
-    lowercase: bool
+    lowercase: bool8
 ) -> Str64 {
     mutable out: Str64 = empty_str64();
     let start: u64 = span.start;
@@ -194,7 +194,7 @@ machine bytes_eq_slice_loop(
     a: @[u8],
     b: @[u8],
     idx: u64
-) -> bool
+) -> bool8
     requires a.length == b.length
     requires idx <= a.length
     terminates by a.length - idx {
@@ -212,7 +212,7 @@ machine bytes_eq_slice_loop(
 public machine str64_eq(
     a: Str64,
     b: Str64
-) -> bool {
+) -> bool8 {
     transition (a.len == b.len && a.len <= 64u64) {
         true -> bytes_eq_slice_loop(@a.bytes[0u64..a.len], @b.bytes[0u64..b.len], 0u64),
         false -> false
@@ -224,8 +224,8 @@ machine span_eq_loop(
     start: u64,
     expected: @[u8],
     idx: u64,
-    lowercase_src: bool
-) -> bool
+    lowercase_src: bool8
+) -> bool8
     requires start <= src.length
     requires expected.length <= src.length - start
     requires idx <= expected.length
@@ -246,7 +246,7 @@ public machine span_eq_bytes(
     src: @[u8],
     span: ByteSpan,
     expected: @[u8]
-) -> bool {
+) -> bool8 {
     let start: u64 = span.start;
     let len: u64 = span.len;
     transition (len == expected.length && start <= src.length && len <= src.length - start) {
@@ -259,7 +259,7 @@ public machine span_eq_ascii_lower(
     src: @[u8],
     span: ByteSpan,
     expected_lower: @[u8]
-) -> bool {
+) -> bool8 {
     let start: u64 = span.start;
     let len: u64 = span.len;
     transition (len == expected_lower.length && start <= src.length && len <= src.length - start) {
@@ -271,7 +271,7 @@ public machine span_eq_ascii_lower(
 machine has_query_or_fragment_slice_loop(
     src: @[u8],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= src.length
     terminates by src.length - idx {
     transition (idx < src.length) {
@@ -359,7 +359,7 @@ machine find_scheme_sep_slice_loop(
 machine is_https_scheme_slice(
     src: @[u8],
     scheme_len: u64
-) -> bool {
+) -> bool8 {
     transition (scheme_len == 5u64 && src.length >= 5u64) {
         true -> {
             to_ascii_lower(src[0u64]) == 104u8 && to_ascii_lower(src[1u64]) == 116u8 && to_ascii_lower(src[2u64]) == 116u8 && to_ascii_lower(src[3u64]) == 112u8
@@ -372,7 +372,7 @@ machine is_https_scheme_slice(
 machine is_ssh_scheme_slice(
     src: @[u8],
     scheme_len: u64
-) -> bool {
+) -> bool8 {
     transition (scheme_len == 3u64 && src.length >= 3u64) {
         true -> {
             to_ascii_lower(src[0u64]) == 115u8 && to_ascii_lower(src[1u64]) == 115u8 && to_ascii_lower(src[2u64]) == 104u8
@@ -384,21 +384,21 @@ machine is_ssh_scheme_slice(
 machine is_git_user_span(
     src: @[u8],
     u: ByteSpan
-) -> bool {
+) -> bool8 {
     span_eq_bytes(src, u, "git")
 }
 
 machine is_github_host_span(
     src: @[u8],
     h: ByteSpan
-) -> bool {
+) -> bool8 {
     span_eq_ascii_lower(src, h, "github.com")
 }
 
 machine is_gitlab_host_span(
     src: @[u8],
     h: ByteSpan
-) -> bool {
+) -> bool8 {
     span_eq_ascii_lower(src, h, "gitlab.com")
 }
 
@@ -406,7 +406,7 @@ machine validate_ssh_user_slice_loop(
     src: @[u8],
     idx: u64,
     end: u64
-) -> bool
+) -> bool8
     requires end <= src.length
     requires idx <= end
     terminates by end - idx {
@@ -425,7 +425,7 @@ machine validate_ssh_user_slice(
     src: @[u8],
     start: u64,
     end: u64
-) -> bool {
+) -> bool8 {
     transition (start < end && end <= src.length) {
         true -> validate_ssh_user_slice_loop(src, start, end),
         false -> false
@@ -437,8 +437,8 @@ machine validate_host_slice_loop(
     idx: u64,
     end: u64,
     label_len: u64,
-    prev_dash: bool
-) -> bool
+    prev_dash: bool8
+) -> bool8
     requires end <= src.length
     requires idx <= end
     requires label_len <= idx
@@ -481,7 +481,7 @@ machine validate_host_range_slice(
     src: @[u8],
     start: u64,
     end: u64
-) -> bool {
+) -> bool8 {
     transition (start < end && end <= src.length) {
         true -> validate_host_slice_loop(src, start, end, 0u64, false),
         false -> false
@@ -536,7 +536,7 @@ machine validate_repo_path_slice_loop(
     end: u64,
     seg_len: u64,
     seg_dots: u64
-) -> bool
+) -> bool8
     requires end <= src.length
     requires idx <= end
     requires seg_len <= idx
@@ -575,7 +575,7 @@ machine validate_repo_path_range_slice(
     src: @[u8],
     start: u64,
     end: u64
-) -> bool {
+) -> bool8 {
     transition (start < end && end <= src.length) {
         true -> validate_repo_path_slice_loop(src, start, end, 0u64, 0u64),
         false -> false
@@ -584,7 +584,7 @@ machine validate_repo_path_range_slice(
 
 public machine validate_repository_path_slice(
     src: @[u8]
-) -> bool {
+) -> bool8 {
     validate_repo_path_range_slice(src, 0u64, src.length)
 }
 
@@ -592,7 +592,7 @@ public machine validate_repository_path(
     src: Str64,
     start: u64,
     end: u64
-) -> bool {
+) -> bool8 {
     transition (start < end && end <= 64u64) {
         true -> validate_repo_path_range_slice(@src.bytes[..], start, end),
         false -> false
@@ -634,7 +634,7 @@ machine locator_err(
 machine parse_url_host_port_path_slice(
     src: @[u8],
     transport: u64,
-    has_user: bool,
+    has_user: bool8,
     user: ByteSpan,
     hp_start: u64,
     hp_end: u64,
@@ -893,7 +893,7 @@ machine ends_with_dot_git_slice(
     src: @[u8],
     start: u64,
     end: u64
-) -> bool {
+) -> bool8 {
     transition (start <= end && end <= src.length && end - start >= 4u64) {
         true -> {
             let b0: u64 = end - 4u64;
@@ -910,7 +910,7 @@ machine is_github_owner_slice_loop(
     src: @[u8],
     idx: u64,
     end: u64
-) -> bool
+) -> bool8
     requires end <= src.length
     requires idx <= end
     terminates by end - idx {
@@ -930,7 +930,7 @@ machine is_github_owner_slice(
     src: @[u8],
     start: u64,
     end: u64
-) -> bool {
+) -> bool8 {
     transition (start < end && end <= src.length && end - start <= 39u64) {
         true -> {
             src[start] != 45u8 && src[end - 1u64] != 45u8 && is_github_owner_slice_loop(src, start, end)
@@ -943,7 +943,7 @@ machine is_github_repo_slice_loop(
     src: @[u8],
     idx: u64,
     end: u64
-) -> bool
+) -> bool8
     requires end <= src.length
     requires idx <= end
     terminates by end - idx {
@@ -962,12 +962,12 @@ machine is_github_repo_slice(
     src: @[u8],
     start: u64,
     end: u64
-) -> bool {
+) -> bool8 {
     transition (start < end && end <= src.length) {
         true -> {
             let rlen: u64 = end - start;
-            let is_dot: bool = rlen == 1u64 && src[start] == 46u8;
-            let is_dotdot: bool = rlen == 2u64 && start + 1u64 < end && src[start] == 46u8 && src[start + 1u64] == 46u8;
+            let is_dot: bool8 = rlen == 1u64 && src[start] == 46u8;
+            let is_dotdot: bool8 = rlen == 2u64 && start + 1u64 < end && src[start] == 46u8 && src[start + 1u64] == 46u8;
             rlen <= 100u64 && !is_dot && !is_dotdot && is_github_repo_slice_loop(src, start, end)
         },
         false -> false
@@ -1214,7 +1214,7 @@ public machine normalize_git_lineage(
             transition (norm.err != ID_OK) {
                 true -> lineage_err(norm.err),
                 false -> {
-                    let lower_fields: bool = norm.kind == LINEAGE_GITHUB;
+                    let lower_fields: bool8 = norm.kind == LINEAGE_GITHUB;
                     NormalizedGitLineage {
                         err: ID_OK,
                         kind: norm.kind,

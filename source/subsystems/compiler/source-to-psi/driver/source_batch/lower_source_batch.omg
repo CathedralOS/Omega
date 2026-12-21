@@ -37,11 +37,11 @@ public machine direct_storage(
     resolved: @|rside|::ResolvedSyntaxSideTable,
     typed: @|tside|::TypedSyntaxSideTable,
     program: @|lpir|::LoweredProgram
-) -> bool {
+) -> bool8 {
     let owner: u32 = |rside|::find_child_by_decl_and_kind(resolved, |rside|::ROOT_SYMBOL, index, |rside|::KIND_DATA);
     match item {
         |records|::DataItem::Definition { definition } -> {
-            let layout: bool = match |lpir|::record_for(program, owner) {
+            let layout: bool8 = match |lpir|::record_for(program, owner) {
                 |lpir|::SourceRecord::Fields { first, count } ->
                     count == definition.members.count && (first as u64) + (count as u64) <= program.field_count && program.field_count <= program.fields.length,
                 |lpir|::SourceRecord::Cases { first, count } ->
@@ -70,8 +70,8 @@ machine bundled_module(
     source: @[u8],
     roots: @|parser|::ParsedRootItems,
     remaining: u64,
-    found: bool
-) -> bool
+    found: bool8
+) -> bool8
     terminates by remaining {
     transition {
         remaining == 0 -> found,
@@ -95,7 +95,7 @@ machine bundled_module(
         source: @[u8],
         name: |identifiers|::Identifier,
         text: @[u8]
-    ) -> bool {
+    ) -> bool8 {
         let span: |rel|::SyntaxSpan = name.source_span.span;
         name.kind == |identifiers|::IDENT_KIND_SOURCE_BACKED && span.start < span.end && span.end <= source.length && |numeric_policy|::policy_bytes_eq(
             @source[span.start..span.end],
@@ -190,7 +190,7 @@ machine emit(
                                 },
                                 false -> {}
                             };
-                            let policy_enabled: bool = !resolved.has_file_selection && bundled_module(
+                            let policy_enabled: bool8 = !resolved.has_file_selection && bundled_module(
                                 "numeric",
                                 "numeric_policy",
                                 source,
@@ -236,7 +236,7 @@ machine emit(
                                 true -> |parameter_bounds|::inherited_bounds(resolved, program, symbol, carrier),
                                 false -> |lpir|::DomainBounds { .. }
                             };
-                            let supported_carrier: bool = carrier_kind == |tside|::TY_KIND_INT || carrier_kind == |tside|::TY_KIND_BOOL || carrier_kind == |tside|::TY_KIND_ARRAY
+                            let supported_carrier: bool8 = carrier_kind == |tside|::TY_KIND_INT || carrier_kind == |tside|::TY_KIND_BOOL || carrier_kind == |tside|::TY_KIND_ARRAY
                                 || carrier_kind == |tside|::TY_KIND_DATA || carrier_kind == |tside|::TY_KIND_GENERIC_INSTANCE;
                             match {
                                 supported_carrier && predicate.indices.count == 0 && declaration.requires_facts.count > 0 && predicate.subject != 0 -> {
@@ -727,7 +727,7 @@ public machine lower_policy(
     resolved: @mutable |rside|::ResolvedSyntaxSideTable,
     typed: @mutable |tside|::TypedSyntaxSideTable,
     body: @mutable PolicyProgram
-) -> bool
+) -> bool8
     requires 3 <= facts.length {
     |stage05|::begin_prepared_program(resolved, typed, @body.facts, @mutable body.program);
     let layouts: ModuleResult = lower_records(vocabulary, records, record_types, @facts[2], resolved, typed, @mutable body.facts, @mutable body.program);
@@ -757,7 +757,7 @@ public machine returns_call_to(
     body: @PolicyProgram,
     owner: u32,
     helper: u32
-) -> bool {
+) -> bool8 {
     forwarding_machine(body, owner, helper) != 0
 }
 
@@ -798,7 +798,7 @@ machine forwards_parameter(
     forwarder: |lpir|::LoweredMachine,
     block: |lpir|::LoweredBlock,
     callee: u32
-) -> bool {
+) -> bool8 {
     let result: u64 = block.term_val_a as u64;
     let first: u64 = block.inst_start as u64;
     transition {
@@ -822,7 +822,7 @@ machine forwarded_argument(
     first: u64,
     result_id: u64,
     parameter_start: u32
-) -> bool {
+) -> bool8 {
     let value: u64 = value_id as u64;
     transition {
         value == 0 || value > program.insts.length || value <= first || value >= result_id -> false,
@@ -1351,7 +1351,7 @@ machine is_compile_time_access_plan_machine(
     resolved: @|rside|::ResolvedSyntaxSideTable,
     typed: @|tside|::TypedSyntaxSideTable,
     symbol: u32
-) -> bool {
+) -> bool8 {
     let slot: u64 = (symbol as u64) -| 1u64;
     match symbol != |rside|::SYMBOL_NONE && slot < typed.sym_types.length {
         false -> false,
@@ -1377,7 +1377,7 @@ machine is_compile_time_access_plan_machine(
         resolved: @|rside|::ResolvedSyntaxSideTable,
         typed: @|tside|::TypedSyntaxSideTable,
         ty: u32
-    ) -> bool {
+    ) -> bool8 {
         let base: u32 = |tside|::reference_carrier(@typed.pool, ty);
         let kind: u8 = |tside|::type_kind(@typed.pool, base);
         let sym: u32 = |tside|::type_data_a(@typed.pool, base);

@@ -87,7 +87,7 @@ public trait PublishCanonicalPsiartTests {
 }
 
 machine require_ok(
-    condition: bool
+    condition: bool8
 )
     ensures condition
     crashes? Trap {
@@ -102,7 +102,7 @@ machine require_ok(
 machine slices_equal(
     left: @[u8],
     right: @[u8]
-) -> bool {
+) -> bool8 {
     transition left.length != right.length {
         true -> false,
         false -> scan(left, right, 0u64)
@@ -112,7 +112,7 @@ machine slices_equal(
         first: @[u8],
         second: @[u8],
         index: u64
-    ) -> bool
+    ) -> bool8
         requires first.length == second.length && index <= first.length
         terminates by first.length - index {
         transition index < first.length {
@@ -554,7 +554,7 @@ public machine test_returned_loan_excludes_only_a_proven_disjoint_home()
     };
     bufs.workspace.value_places[0] = |projection|::Place { id: 1, access: |declaration|::ACCESS_MUTABLE_BORROW, .. };
     bufs.workspace.value_places[1] = |projection|::Place { id: 2, access: |declaration|::ACCESS_MUTABLE_BORROW, .. };
-    mutable changed: [bool; 2];
+    mutable changed: [bool8; 2];
     require_ok(|returned_borrow|::invalidate_sources(@typed.pool, @program, call, @bufs.workspace.value_places[..], @mutable changed[..]));
     require_ok(changed[0] && !changed[1]);
     changed[0] = false;
@@ -1144,7 +1144,7 @@ machine local_admission(
     expected: @|closed_module|::TerminalPsiIdentity,
     entry: u64,
     count: u64
-) -> bool {
+) -> bool8 {
     match |report|::admit_local_publication(bytes, expected, entry, count) {
         |report|::LocalPublication::Refused -> false,
         |report|::LocalPublication::Admitted { module } ->
@@ -3255,7 +3255,7 @@ public machine test_publish_local_integer128()
         bytes: @[u8],
         rows: @[u8],
         start: u64
-    ) -> bool
+    ) -> bool8
         requires start <= bytes.length
         terminates by bytes.length - start {
         transition {
@@ -10105,18 +10105,18 @@ public machine test_publish_large_scalar_call_argument_budget()
         block: u32,
         arg_val: u32,
         remaining: u64
-    ) -> bool
+    ) -> bool8
         terminates by remaining {
         transition remaining == 0u64 {
             true -> true,
             false -> {
                 let first_arg: u32 = program.arg_count;
-                let ok_0: bool = |lowered_ir|::append_arg(program, arg_val);
-                let ok_1: bool = |lowered_ir|::append_arg(program, arg_val);
-                let ok_2: bool = |lowered_ir|::append_arg(program, arg_val);
-                let ok_3: bool = |lowered_ir|::append_arg(program, arg_val);
-                let ok_4: bool = |lowered_ir|::append_arg(program, arg_val);
-                let ok_5: bool = |lowered_ir|::append_arg(program, arg_val);
+                let ok_0: bool8 = |lowered_ir|::append_arg(program, arg_val);
+                let ok_1: bool8 = |lowered_ir|::append_arg(program, arg_val);
+                let ok_2: bool8 = |lowered_ir|::append_arg(program, arg_val);
+                let ok_3: bool8 = |lowered_ir|::append_arg(program, arg_val);
+                let ok_4: bool8 = |lowered_ir|::append_arg(program, arg_val);
+                let ok_5: bool8 = |lowered_ir|::append_arg(program, arg_val);
                 let call_inst: u32 = |lowered_ir|::append_inst(program, block, |lowered_ir|::OP_CALL, |typed_table|::TYPE_UNIT, 1u32, first_arg, 6u64);
                 transition ok_0 && ok_1 && ok_2 && ok_3 && ok_4 && ok_5 && call_inst > 0u32 {
                     false -> false,
@@ -10308,10 +10308,10 @@ public machine test_scalar_byte_and_element_subslices_suffix_and_range()
     machine check_subslice_case(
         bufs: @mutable CanonicalPsiartTestBufs,
         elem_ty: u32,
-        bounded: bool,
+        bounded: bool8,
         expected_op: u8,
         min_len: u64,
-        expect_ok: bool
+        expect_ok: bool8
     )
         crashes? Trap {
         mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
@@ -10441,8 +10441,8 @@ public machine test_zeroed_record_array_and_indexed_field_write()
 
     machine check_case(
         bufs: @mutable CanonicalPsiartTestBufs,
-        zeroable_elem: bool,
-        expect_ok: bool
+        zeroable_elem: bool8,
+        expect_ok: bool8
     )
         crashes? Trap {
         mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
@@ -10571,7 +10571,7 @@ public machine test_embedded_record_array_slice_borrow_shared_and_mutable()
         param_access: u32,
         view_access: u32,
         expected_op: u8,
-        expect_ok: bool
+        expect_ok: bool8
     )
         crashes? Trap {
         mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
@@ -10699,7 +10699,7 @@ public machine test_embedded_record_array_slice_borrow_shared_and_mutable()
         input: @|canonical_publish|::CanonicalPublishInput,
         wanted_tag: u8,
         op_index: u64
-    ) -> bool
+    ) -> bool8
         requires op_index <= input.struct_ops.length
         terminates by input.struct_ops.length - op_index {
         transition op_index >= input.struct_op_count || op_index >= input.struct_ops.length {
@@ -10737,9 +10737,9 @@ public machine test_mutable_scalar_element_view_subslices_suffix_and_range()
         bufs: @mutable CanonicalPsiartTestBufs,
         elem_ty: u32,
         src_access: u32,
-        bounded: bool,
+        bounded: bool8,
         min_len: u64,
-        expect_ok: bool
+        expect_ok: bool8
     )
         crashes? Trap {
         mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
@@ -10957,13 +10957,13 @@ public machine test_direct_array_and_prefix_subslices()
         elem_ty: u32,
         param_access: u32,
         view_access: u32,
-        has_start: bool,
-        has_end: bool,
+        has_start: bool8,
+        has_end: bool8,
         end_bound: u64,
         min_len: u64,
         expected_establish: u8,
         expected_subslice: u8,
-        expect_ok: bool
+        expect_ok: bool8
     )
         crashes? Trap {
         mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
@@ -11007,7 +11007,7 @@ public machine test_direct_array_and_prefix_subslices()
         let win: u32 = |lowered_ir|::append_inst(@mutable program, b0, |lowered_ir|::OP_COLLECTION_WINDOW, slice_ref_ty, p_arr, c_start, c_end as u64);
         _ = |lowered_ir|::append_inst(@mutable program, b0, |lowered_ir|::OP_STORE_LOCAL, slice_ref_ty, sub_local, win, 0u64);
         let c_zero: u32 = |lowered_ir|::append_inst(@mutable program, b0, |lowered_ir|::OP_CONST_UINT, |typed_table|::TYPE_U64, 0u32, 0u32, 0u64);
-        let is_mut_view: bool = view_access == |typed_table|::REF_ACCESS_MUTABLE;
+        let is_mut_view: bool8 = view_access == |typed_table|::REF_ACCESS_MUTABLE;
         let elem_write: u32 = match is_mut_view {
             true -> {
                 let load_w: u32 = |lowered_ir|::append_inst(@mutable program, b0, |lowered_ir|::OP_LOAD_LOCAL, slice_ref_ty, sub_local, 0u32, 0u64);
@@ -11826,7 +11826,7 @@ machine fixture_entry(
     program: @mutable |lowered_ir|::LoweredProgram,
     symbol: u32,
     name: u32,
-    preferred: bool
+    preferred: bool8
 )
     crashes? Trap {
     transition symbol > 0 && (symbol as u64) <= program.types.declarations.length {

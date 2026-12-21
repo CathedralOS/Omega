@@ -62,24 +62,24 @@ public data ProposalError [copy] {
 }
 
 public data RecoveredProposal [copy] {
-    ok: bool;
+    ok: bool8;
     error: ProposalError;
     command_kind: u8;
     before_build: [u8; 32];
-    has_before_lock: bool;
+    has_before_lock: bool8;
     before_lock: [u8; 32];
     original_content: [u8; 32];
     target_count: u64;
     first_target_id: u64;
-    has_refresh_selection: bool;
+    has_refresh_selection: bool8;
     refresh_count: u64;
     refresh_keys_offset: u64;
-    has_build_inputs: bool;
+    has_build_inputs: bool8;
     build_input_count: u64;
     proposed_build_offset: u64;
     proposed_build_length: u64;
     build_request_count: u64;
-    has_source_closure: bool;
+    has_source_closure: bool8;
     source_offset: u64;
     source_length: u64;
 }
@@ -111,19 +111,19 @@ data TargetsOutcome [copy] {
 
 data RefreshOutcome [copy] {
     error: ProposalError;
-    has_selection: bool;
+    has_selection: bool8;
     key_count: u64;
     keys_offset: u64;
 }
 
 data BuildInputsOutcome [copy] {
     error: ProposalError;
-    has_inputs: bool;
+    has_inputs: bool8;
     entry_count: u64;
 }
 
 data PrefixCheckOutcome [copy] {
-    nested: bool;
+    nested: bool8;
     next_depth: u64;
 }
 
@@ -250,7 +250,7 @@ machine parse_decimal_count_loop(
     value_bytes: @[u8],
     byte_index: u64,
     accumulated: u64,
-    overflowed: bool
+    overflowed: bool8
 ) -> CountOutcome
     requires byte_index <= value_bytes.length
     terminates by value_bytes.length - byte_index {
@@ -266,7 +266,7 @@ machine parse_decimal_count_loop(
                 false -> CountOutcome { error: ProposalError::NoncanonicalCount, value: 0u64 },
                 true -> {
                     let digit_value: u64 = (current_byte - ASCII_ZERO) as u64;
-                    let fits_u64: bool = !overflowed && (accumulated < U64_MAX_DIV_TEN || (accumulated == U64_MAX_DIV_TEN && digit_value <= 5u64));
+                    let fits_u64: bool8 = !overflowed && (accumulated < U64_MAX_DIV_TEN || (accumulated == U64_MAX_DIV_TEN && digit_value <= 5u64));
                     match fits_u64 {
                         true -> parse_decimal_count_loop(value_bytes, byte_index + 1u64, (accumulated * 10u64) + digit_value, false),
                         false -> parse_decimal_count_loop(value_bytes, byte_index + 1u64, accumulated, true)
@@ -332,7 +332,7 @@ machine read_section(
                     },
                 true -> {
                     let section_end: u64 = section_start + section_length;
-                    let invalid_utf8_boundary: bool = section_end < proposal_bytes.length && (proposal_bytes[section_end] & 192u8) == 128u8;
+                    let invalid_utf8_boundary: bool8 = section_end < proposal_bytes.length && (proposal_bytes[section_end] & 192u8) == 128u8;
                     transition invalid_utf8_boundary {
                         true -> SpanOutcome {
                                 error: ProposalError::SectionLength,
@@ -378,7 +378,7 @@ machine digest_less_than_loop(
     left_digest: @[u8; 32],
     right_digest: @[u8; 32],
     byte_index: u64
-) -> bool
+) -> bool8
     requires byte_index <= DIGEST_BYTE_COUNT
     terminates by DIGEST_BYTE_COUNT - byte_index {
     transition byte_index < DIGEST_BYTE_COUNT {
@@ -398,7 +398,7 @@ machine bytes_less_than_loop(
     right_bytes: @[u8],
     byte_index: u64,
     shared_length: u64
-) -> bool
+) -> bool8
     requires shared_length <= left_bytes.length && shared_length <= right_bytes.length && byte_index <= shared_length
     terminates by shared_length - byte_index {
     transition byte_index < shared_length {
@@ -416,7 +416,7 @@ machine bytes_less_than_loop(
 machine bytes_strictly_less(
     left_bytes: @[u8],
     right_bytes: @[u8]
-) -> bool {
+) -> bool8 {
     let shared_length: u64 = match left_bytes.length <= right_bytes.length {
         true -> left_bytes.length,
         false -> right_bytes.length
@@ -428,7 +428,7 @@ machine bytes_start_with_loop(
     text_bytes: @[u8],
     prefix_bytes: @[u8],
     byte_index: u64
-) -> bool
+) -> bool8
     requires prefix_bytes.length <= text_bytes.length && byte_index <= prefix_bytes.length
     terminates by prefix_bytes.length - byte_index {
     transition byte_index < prefix_bytes.length {
@@ -470,7 +470,7 @@ machine read_targets_loop(
     proposal_bytes: @[u8],
     reader: @mutable ProposalReader,
     remaining_targets: u64,
-    has_previous: bool,
+    has_previous: bool8,
     first_target_id: u64,
     previous_target_id: u64
 ) -> TargetsOutcome
@@ -513,7 +513,7 @@ machine read_refresh_keys_loop(
     proposal_bytes: @[u8],
     reader: @mutable ProposalReader,
     remaining_keys: u64,
-    has_previous: bool,
+    has_previous: bool8,
     previous_key: [u8; 32]
 ) -> ProposalError
     terminates by remaining_keys {
@@ -640,7 +640,7 @@ machine read_build_inputs_loop(
     reader: @mutable ProposalReader,
     remaining_entries: u64,
     remaining_path_bytes: u64,
-    has_previous: bool,
+    has_previous: bool8,
     previous_path: TextSpan,
     prefix_stack: @mutable [TextSpan; 256],
     stack_depth: u64
@@ -657,7 +657,7 @@ machine read_build_inputs_loop(
                         false -> ProposalError::InvalidBuildInputRequirement,
                         true -> {
                             let obligation_slice: @[u8] = @proposal_bytes[obligation_field.start..obligation_field.start + obligation_field.length];
-                            let valid_obligation: bool = |review_render|::bytes_eq(obligation_slice, "required") || |review_render|::bytes_eq(
+                            let valid_obligation: bool8 = |review_render|::bytes_eq(obligation_slice, "required") || |review_render|::bytes_eq(
                                 obligation_slice,
                                 "optional"
                             );
@@ -673,7 +673,7 @@ machine read_build_inputs_loop(
                                                 true -> {
                                                     let current_span: TextSpan = TextSpan { start: path_section.start, length: path_section.length };
                                                     let current_path: @[u8] = @proposal_bytes[current_span.start..current_span.start + current_span.length];
-                                                    let ordered_after_previous: bool = match has_previous {
+                                                    let ordered_after_previous: bool8 = match has_previous {
                                                         false -> true,
                                                         true ->
                                                             previous_path.start <= proposal_bytes.length && previous_path.length <= proposal_bytes.length - previous_path.start
@@ -802,7 +802,7 @@ machine read_build_requests_loop(
     proposal_bytes: @[u8],
     reader: @mutable ProposalReader,
     remaining_requests: u64,
-    has_previous: bool,
+    has_previous: bool8,
     previous_key: [u8; 32]
 ) -> ProposalError
     terminates by remaining_requests {
@@ -847,8 +847,8 @@ public machine recover(
                                 false -> failed_proposal(ProposalError::InvalidKind),
                                 true -> {
                                     let kind_slice: @[u8] = @proposal_bytes[kind_field.start..kind_field.start + kind_field.length];
-                                    let is_install: bool = |review_render|::bytes_eq(kind_slice, "install");
-                                    let is_update: bool = |review_render|::bytes_eq(kind_slice, "update");
+                                    let is_install: bool8 = |review_render|::bytes_eq(kind_slice, "install");
+                                    let is_update: bool8 = |review_render|::bytes_eq(kind_slice, "update");
                                     transition !is_install && !is_update {
                                         true -> failed_proposal(ProposalError::InvalidKind),
                                         false -> {
@@ -873,8 +873,8 @@ public machine recover(
                                                                 true -> {
                                                                     let before_lock_slice: @[u8] = @proposal_bytes[before_lock_field.start..before_lock_field.start + before_lock_field.length];
                                                                     mutable before_lock: [u8; 32];
-                                                                    let lock_absent: bool = |review_render|::bytes_eq(before_lock_slice, "absent");
-                                                                    let lock_valid: bool = match lock_absent {
+                                                                    let lock_absent: bool8 = |review_render|::bytes_eq(before_lock_slice, "absent");
+                                                                    let lock_valid: bool8 = match lock_absent {
                                                                         true -> true,
                                                                         false -> |lock_hex|::decode_hex_digest(before_lock_slice, @mutable before_lock[..])
                                                                     };
@@ -917,7 +917,7 @@ machine recover_after_digests(
     reader: @mutable ProposalReader,
     command_kind: u8,
     before_build: [u8; 32],
-    has_before_lock: bool,
+    has_before_lock: bool8,
     before_lock: [u8; 32]
 ) -> RecoveredProposal {
     mutable original_content: [u8; 32];
@@ -975,7 +975,7 @@ machine recover_sections(
     reader: @mutable ProposalReader,
     command_kind: u8,
     before_build: [u8; 32],
-    has_before_lock: bool,
+    has_before_lock: bool8,
     before_lock: [u8; 32],
     original_content: [u8; 32],
     target_count: u64,
@@ -1039,7 +1039,7 @@ machine finalize_proposal(
     proposal_bytes: @[u8],
     command_kind: u8,
     before_build: [u8; 32],
-    has_before_lock: bool,
+    has_before_lock: bool8,
     before_lock: [u8; 32],
     original_content: [u8; 32],
     target_count: u64,

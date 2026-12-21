@@ -48,10 +48,10 @@ public data BoundaryCallableProjection [copy] {
     write_frame_completeness: u8;
     unresolved_installation_reach_count: u64;
     concrete_service_reach_count: u64;
-    checked_may_suspend: bool;
-    checked_may_block: bool;
-    declared_may_suspend: bool;
-    declared_may_block: bool;
+    checked_may_suspend: bool8;
+    checked_may_block: bool8;
+    declared_may_suspend: bool8;
+    declared_may_block: bool8;
     checked_termination_kind: u8;
 }
 
@@ -76,12 +76,12 @@ public data ServiceMethodPolicyProjection [copy] {
     requirement_owner_id: u64;
     requirement_id: u64;
     parameter_count: u64;
-    has_result: bool;
+    has_result: bool8;
     result_type_id: u64;
-    may_suspend: bool;
-    may_block: bool;
+    may_suspend: bool8;
+    may_block: bool8;
     admitted_same_stack_bytes: u64;
-    terminates_guarantee: bool;
+    terminates_guarantee: bool8;
     calling_count: u64;
 }
 
@@ -106,8 +106,8 @@ public data InstallationReachIndexRow [copy] {
 }
 
 public data IndexedReachLookupResult [copy] {
-    found: bool;
-    used_target_independent_fallback: bool;
+    found: bool8;
+    used_target_independent_fallback: bool8;
     upper_bound_reach_id: u64;
 }
 
@@ -117,10 +117,10 @@ public data IndexedReachLookupResult [copy] {
 
 // Mirrors `crash_and_callables.rs::boundary_callable`.
 public machine project_boundary_callable_policy(
-    is_installation: bool,
+    is_installation: bool8,
     declared_reach_count: u64,
-    declared_may_suspend: bool,
-    declared_may_block: bool,
+    declared_may_suspend: bool8,
+    declared_may_block: bool8,
     termination_kind: u8
 ) -> BoundaryCallableProjection {
     BoundaryCallableProjection {
@@ -149,16 +149,16 @@ public machine project_boundary_callable_policy(
 
 // Mirrors `crash_and_callables.rs::nominal_static_shared_byte_view_groups_match`.
 public machine nominal_static_shared_byte_view_groups_match(
-    result_is_structural: bool,
-    has_valid_parameter_order: bool,
+    result_is_structural: bool8,
+    has_valid_parameter_order: bool8,
     parameter_spelling_count: u64,
     parameter_order_count: u64,
     lifetime_param_count: u64,
     groups: @[DeclaredResultLifetimeRow],
     structural_params: @[StructuralParamSummary],
     output_leaves: @[BorrowedResultLeafRow]
-) -> bool {
-    let header_ok: bool = result_is_structural && has_valid_parameter_order && parameter_spelling_count == parameter_order_count && lifetime_param_count >= groups.length
+) -> bool8 {
+    let header_ok: bool8 = result_is_structural && has_valid_parameter_order && parameter_spelling_count == parameter_order_count && lifetime_param_count >= groups.length
         && output_leaves.length > 0u64;
     match !header_ok {
         true -> false,
@@ -176,10 +176,9 @@ public machine nominal_static_shared_byte_view_groups_match(
     machine all_groups_input_free_with_results(
         rows: @[DeclaredResultLifetimeRow],
         row_index: u64
-    ) -> bool
+    ) -> bool8
         requires row_index <= rows.length
-        terminates by rows.length - row_index
-    {
+        terminates by rows.length - row_index {
         match row_index < rows.length {
             false -> true,
             true ->
@@ -193,10 +192,9 @@ public machine nominal_static_shared_byte_view_groups_match(
     machine all_params_owned_without_borrows(
         params: @[StructuralParamSummary],
         param_index: u64
-    ) -> bool
+    ) -> bool8
         requires param_index <= params.length
-        terminates by params.length - param_index
-    {
+        terminates by params.length - param_index {
         match param_index < params.length {
             false -> true,
             true ->
@@ -210,10 +208,9 @@ public machine nominal_static_shared_byte_view_groups_match(
     machine all_leaves_shared_byte_views(
         leaves: @[BorrowedResultLeafRow],
         leaf_index: u64
-    ) -> bool
+    ) -> bool8
         requires leaf_index <= leaves.length
-        terminates by leaves.length - leaf_index
-    {
+        terminates by leaves.length - leaf_index {
         match leaf_index < leaves.length {
             false -> true,
             true ->
@@ -228,11 +225,11 @@ public machine nominal_static_shared_byte_view_groups_match(
 // Mirrors `crash_and_callables.rs::check_requirement_result_lifetimes`.
 public machine check_requirement_result_lifetimes(
     group_count: u64,
-    has_result_spelling: bool,
+    has_result_spelling: bool8,
     signature_lifetime_status: u8,
-    signature_groups_match: bool,
-    retained_fallback_ok: bool,
-    nominal_static_view_ok: bool
+    signature_groups_match: bool8,
+    retained_fallback_ok: bool8,
+    nominal_static_view_ok: bool8
 ) -> u8 {
     match group_count == 0u64 {
         true -> RESULT_LIFETIME_OK,
@@ -266,12 +263,12 @@ public machine project_service_method_policy(
     requirement_owner_id: u64,
     requirement_id: u64,
     parameter_count: u64,
-    has_result: bool,
+    has_result: bool8,
     result_type_id: u64,
-    may_suspend: bool,
-    may_block: bool,
+    may_suspend: bool8,
+    may_block: bool8,
     admitted_same_stack_bytes: u64,
-    terminates_guarantee: bool
+    terminates_guarantee: bool8
 ) -> ServiceMethodPolicyProjection {
     ServiceMethodPolicyProjection {
         completion_kind: completion_kind,
@@ -299,10 +296,9 @@ machine contains_region_id(
     admitted_regions: @[u64],
     region_id: u64,
     region_index: u64
-) -> bool
+) -> bool8
     requires region_index <= admitted_regions.length
-    terminates by admitted_regions.length - region_index
-{
+    terminates by admitted_regions.length - region_index {
     match region_index < admitted_regions.length {
         false -> false,
         true ->
@@ -320,9 +316,8 @@ public machine verify_boundary_output_dependencies(
     admitted_input_regions: @[u64],
     output_dependencies: @[OutputDependencyRow],
     structural_accesses_out: @mutable [u8]
-) -> bool
-    requires output_dependencies.length <= structural_accesses_out.length
-{
+) -> bool8
+    requires output_dependencies.length <= structural_accesses_out.length {
     match precheck_step(admitted_input_regions, output_dependencies, 0u64) {
         false -> false,
         true -> verify_step(admitted_input_regions, output_dependencies, structural_accesses_out, 0u64)
@@ -332,10 +327,9 @@ public machine verify_boundary_output_dependencies(
         admitted: @[u64],
         dependencies: @[OutputDependencyRow],
         dependency_index: u64
-    ) -> bool
+    ) -> bool8
         requires dependency_index <= dependencies.length
-        terminates by dependencies.length - dependency_index
-    {
+        terminates by dependencies.length - dependency_index {
         match dependency_index < dependencies.length {
             false -> true,
             true -> {
@@ -353,11 +347,10 @@ public machine verify_boundary_output_dependencies(
         dependencies: @[OutputDependencyRow],
         accesses_out: @mutable [u8],
         dependency_index: u64
-    ) -> bool
+    ) -> bool8
         requires dependencies.length <= accesses_out.length
         requires dependency_index <= dependencies.length
-        terminates by dependencies.length - dependency_index
-    {
+        terminates by dependencies.length - dependency_index {
         match dependency_index < dependencies.length {
             false -> true,
             true -> {
@@ -390,7 +383,7 @@ public machine verify_structural_field_domains_retained(
     fields: @[StructuralFieldDomainRow],
     declared_domain_pool: @[u64],
     published_domain_pool: @[u64]
-) -> bool {
+) -> bool8 {
     check_field(fields, declared_domain_pool, published_domain_pool, 0u64)
 
     machine check_field(
@@ -398,22 +391,21 @@ public machine verify_structural_field_domains_retained(
         declared_pool: @[u64],
         published_pool: @[u64],
         field_index: u64
-    ) -> bool
+    ) -> bool8
         requires field_index <= field_rows.length
-        terminates by field_rows.length - field_index
-    {
+        terminates by field_rows.length - field_index {
         match field_index < field_rows.length {
             false -> true,
             true -> {
                 let field_row: StructuralFieldDomainRow = field_rows[field_index];
-                let declared_in_bounds: bool = field_row.declared_start <= declared_pool.length && field_row.declared_count <= declared_pool.length - field_row.declared_start;
-                let published_in_bounds: bool = field_row.published_start <= published_pool.length && field_row.published_count <= published_pool.length - field_row.published_start;
+                let declared_in_bounds: bool8 = field_row.declared_start <= declared_pool.length && field_row.declared_count <= declared_pool.length - field_row.declared_start;
+                let published_in_bounds: bool8 = field_row.published_start <= published_pool.length && field_row.published_count <= published_pool.length - field_row.published_start;
                 match !declared_in_bounds || !published_in_bounds {
                     true -> false,
                     false -> {
                         let declared_end: u64 = field_row.declared_start + field_row.declared_count;
                         let published_end: u64 = field_row.published_start + field_row.published_count;
-                        let matched: bool = |prep|::published_domains_match_declared(
+                        let matched: bool8 = |prep|::published_domains_match_declared(
                             @declared_pool[field_row.declared_start..declared_end],
                             field_row.declared_count,
                             @published_pool[field_row.published_start..published_end],
@@ -435,7 +427,7 @@ public machine verify_structural_field_domains_retained(
 public machine verify_all_local_arguments_retained(
     local_arguments: @[u64],
     sorted_retained_arguments: @[u64]
-) -> bool {
+) -> bool8 {
     match is_non_decreasing(sorted_retained_arguments, 0u64) {
         false -> false,
         true -> check_argument(local_arguments, sorted_retained_arguments, 0u64)
@@ -444,10 +436,9 @@ public machine verify_all_local_arguments_retained(
     machine is_non_decreasing(
         values: @[u64],
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires idx <= values.length
-        terminates by values.length - idx
-    {
+        terminates by values.length - idx {
         match values.length <= 1u64 || idx >= values.length - 1u64 {
             true -> true,
             false ->
@@ -463,10 +454,9 @@ public machine verify_all_local_arguments_retained(
         target_id: u64,
         low: u64,
         high: u64
-    ) -> bool
+    ) -> bool8
         requires low <= high && high <= sorted_table.length
-        terminates by high - low
-    {
+        terminates by high - low {
         match low < high {
             false -> false,
             true -> {
@@ -498,10 +488,9 @@ public machine verify_all_local_arguments_retained(
         arguments: @[u64],
         retained: @[u64],
         argument_index: u64
-    ) -> bool
+    ) -> bool8
         requires argument_index <= arguments.length
-        terminates by arguments.length - argument_index
-    {
+        terminates by arguments.length - argument_index {
         match argument_index < arguments.length {
             false -> true,
             true ->
@@ -572,17 +561,16 @@ public machine resolve_indexed_installation_reach(
         row: InstallationReachIndexRow,
         req_id: u64,
         ctx_id: u64
-    ) -> bool {
+    ) -> bool8 {
         row.requirement_id < req_id || (row.requirement_id == req_id && row.target_context_id < ctx_id)
     }
 
     machine is_strictly_sorted(
         rows: @[InstallationReachIndexRow],
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires idx <= rows.length
-        terminates by rows.length - idx
-    {
+        terminates by rows.length - idx {
         match rows.length <= 1u64 || idx >= rows.length - 1u64 {
             true -> true,
             false -> {
@@ -604,8 +592,7 @@ public machine resolve_indexed_installation_reach(
     ) -> u64
         requires low <= high && high <= rows.length
         ensures result <= rows.length
-        terminates by high - low
-    {
+        terminates by high - low {
         match low < high {
             false -> rows.length,
             true -> {

@@ -83,21 +83,21 @@ machine zero32(
 
 machine is_portable_path_byte(
     b: u8
-) -> bool {
+) -> bool8 {
     (b >= 48u8 && b <= 57u8) || (b >= 65u8 && b <= 90u8) || (b >= 97u8 && b <= 122u8) || b == 45u8 || b == 95u8 || b == 46u8
 }
 
 // A portable relative path has nonempty components, excluding "." and "..".
 public machine valid_source_relative_path(
     path: @[u8]
-) -> bool {
+) -> bool8 {
     walk(path, 0, 0)
 
     machine walk(
         path: @[u8],
         start: u64,
         cursor: u64
-    ) -> bool
+    ) -> bool8
         requires start <= cursor, cursor <= path.length
         terminates by path.length - cursor {
         transition {
@@ -115,7 +115,7 @@ public machine valid_source_relative_path(
 
     machine component(
         bytes: @[u8]
-    ) -> bool {
+    ) -> bool8 {
         match bytes.length {
             0 -> false,
             1 -> bytes[0] != 46u8,
@@ -137,7 +137,7 @@ public machine parse_source_relative_path(
 machine has_nul_slice_loop(
     src: @[u8],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= src.length
     terminates by src.length - idx {
     transition (idx < src.length) {
@@ -158,7 +158,7 @@ machine validate_canonical_abs_slice_loop(
     idx: u64,
     seg_len: u64,
     seg_dots: u64
-) -> bool
+) -> bool8
     requires idx <= src.length
     requires seg_len <= idx
     requires seg_dots <= seg_len
@@ -308,7 +308,7 @@ machine decode_hex32_slice_loop(
     hex: @[u8],
     out: @mutable [u8],
     pair_idx: u64
-) -> bool
+) -> bool8
     requires hex.length == 64u64
     requires out.length >= 32u64
     requires pair_idx <= 32u64
@@ -380,7 +380,7 @@ machine encode_hex32_slice_loop(
 public machine encode_domain_digest_hex_into(
     src: @[u8],
     out: @mutable [u8]
-) -> bool {
+) -> bool8 {
     transition (src.length == 32u64 && out.length >= 64u64) {
         true -> {
             encode_hex32_slice_loop(src, out, 0u64);

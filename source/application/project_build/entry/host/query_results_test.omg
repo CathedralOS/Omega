@@ -19,7 +19,7 @@ public trait QueryResultTests {
 }
 
 machine check(
-    ok: bool
+    ok: bool8
 )
     crashes? Trap {
     match ok {
@@ -133,7 +133,7 @@ machine write_fields(
 machine project(
     f: @mutable Fixture,
     operation: u8
-) -> bool {
+) -> bool8 {
     |results|::project(operation, 12, f.call, @f.bytes[..], @f.names[..], @f.rows[..], f.answer, "abc", @mutable f.result)
 }
 

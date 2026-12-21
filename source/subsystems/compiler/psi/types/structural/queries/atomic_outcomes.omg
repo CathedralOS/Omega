@@ -7,22 +7,22 @@ public const OBS_NON_OBSERVING: u8 = 1u8;
 
 public data AtomicOnceCustody [copy] {
     observation: u8;
-    canonical: bool;
+    canonical: bool8;
 }
 
 public data AtomicOnceResultSummary [copy] {
     additional_input_quals_len: u64;
     qual_establishments_len: u64;
-    is_unrestricted_plain: bool;
-    is_affine_plain: bool;
+    is_unrestricted_plain: bool8;
+    is_affine_plain: bool8;
 }
 
 machine case_matches_atomic_payload(
     cd: |f|::StructuralCaseDecl,
     fields: @[|f|::StructuralFieldDecl],
-    expects_payload: bool,
+    expects_payload: bool8,
     resident_scalar_tag: u32
-) -> bool {
+) -> bool8 {
     match !expects_payload {
         true -> cd.fields_len == 0u64,
         false -> {
@@ -50,9 +50,9 @@ machine check_three_atomic_cases(
     c0_idx: u64,
     c1_idx: u64,
     c2_idx: u64,
-    obs: bool,
+    obs: bool8,
     resident_scalar_tag: u32
-) -> bool
+) -> bool8
     requires c0_idx < cases.length
     requires c1_idx < cases.length
     requires c2_idx < cases.length {
@@ -73,12 +73,12 @@ public machine atomic_once_outcome_cases_valid(
     fields: @[|f|::StructuralFieldDecl],
     resident_scalar_tag: u32,
     custody: AtomicOnceCustody
-) -> bool {
+) -> bool8 {
     let expected_mult: u8 = match custody.observation == OBS_OBSERVING {
         true -> |f|::MULT_UNRESTRICTED,
         false -> |f|::MULT_AFFINE
     };
-    let header_ok: bool = custody.canonical && decl.multiplicity == expected_mult && decl.requires_len == 0u64 && !decl.has_nominal_cleanup && !decl.has_quotient_carrier
+    let header_ok: bool8 = custody.canonical && decl.multiplicity == expected_mult && decl.requires_len == 0u64 && !decl.has_nominal_cleanup && !decl.has_quotient_carrier
         && !decl.owns_linear_claim && !decl.has_scalar_restriction && decl.shape_kind == |f|::SHAPE_SUM && decl.cases_len == 3u64;
     transition !header_ok {
         true -> false,
@@ -107,9 +107,9 @@ public machine atomic_once_outcome_cases_valid(
 public machine atomic_once_result_is_plain(
     result: AtomicOnceResultSummary,
     custody: AtomicOnceCustody
-) -> bool {
+) -> bool8 {
     custody.canonical && result.additional_input_quals_len == 0u64 && result.qual_establishments_len == 0u64 && match custody.observation == OBS_OBSERVING {
-        true -> result.is_unrestricted_plain,
-        false -> result.is_affine_plain
+        true -> result.is_unrestricted_plain == true,
+        false -> result.is_affine_plain == true
     }
 }

@@ -20,13 +20,13 @@ const INVALID: u32 = 4294967295u32;
 // left operand's policy qualification (or plain T when the left operand is plain).
 machine comparison(
     spelling: u8
-) -> bool {
+) -> bool8 {
     spelling >= |semantics|::OP_EQUAL && spelling <= |semantics|::OP_GREATER_EQUAL
 }
 
 machine is_shift(
     spelling: u8
-) -> bool {
+) -> bool8 {
     spelling == |semantics|::OP_SHIFT_LEFT || spelling == |semantics|::OP_SHIFT_RIGHT
 }
 
@@ -45,8 +45,8 @@ public machine retain(
     let first: u64 = declaration.parameters.start.arena_index as u64;
     let index: u64 = target as u64;
     let spelling: |semantics|::OperatorSpellingResult = declaration.spelling;
-    let shift: bool = spelling.found && is_shift(spelling.op);
-    let single_carrier: bool = spelling.found && (spelling.op <= |semantics|::OP_BIT_XOR || comparison(spelling.op));
+    let shift: bool8 = spelling.found && is_shift(spelling.op);
+    let single_carrier: bool8 = spelling.found && (spelling.op <= |semantics|::OP_BIT_XOR || comparison(spelling.op));
     transition {
         owner == 0 || index == 0 || index > typed.sym_types.length || index > typed.policy_operators.length || index > resolved.symbol_parent.length -> {},
         !declaration.is_public || declaration.parameters.count != 2 || first == 0 || first >= parameters.items.length || first >= (parameters.used as u64) -> {},
@@ -84,7 +84,7 @@ public machine retain(
                     };
                 },
                 _ -> {
-                    let returns_bool: bool = comparison(spelling.op);
+                    let returns_bool: bool8 = comparison(spelling.op);
                     let expected: u32 = match returns_bool {
                         true -> 0,
                         false -> owner
@@ -111,7 +111,7 @@ public machine retain(
 machine distinct_shift_binders(
     pool: @|side|::TypePool,
     signature: u32
-) -> bool {
+) -> bool8 {
     let first: u64 = |side|::type_data_a(pool, signature) as u64;
     let result: u32 = |side|::type_data_c(pool, signature);
     transition {
@@ -129,8 +129,8 @@ machine distinct_shift_binders(
 machine same_binder(
     pool: @|side|::TypePool,
     signature: u32,
-    returns_bool: bool
-) -> bool {
+    returns_bool: bool8
+) -> bool8 {
     let first: u64 = |side|::type_data_a(pool, signature) as u64;
     let result: u32 = |side|::type_data_c(pool, signature);
     transition {
@@ -208,10 +208,10 @@ public machine select(
 ) -> u32 {
     let left_type: |side|::RuntimeType = |side|::runtime_type(@typed.pool, left);
     let right_type: |side|::RuntimeType = |side|::runtime_type(@typed.pool, right);
-    let lhs: bool = left_type.domain != 0;
-    let rhs: bool = right_type.domain != 0;
+    let lhs: bool8 = left_type.domain != 0;
+    let rhs: bool8 = right_type.domain != 0;
     let op: u8 = |exprs|::binary_spelling(expression.operator);
-    let shift: bool = is_shift(op);
+    let shift: bool8 = is_shift(op);
     transition {
         (!lhs && !rhs) || expression.policy != |numeric|::ARITH_EXACT || op == 255 || slot >= typed.call_targets.length || slot >= typed.inferred_calls.length ->
             0,
@@ -346,7 +346,7 @@ machine candidate(
         index == rows.length -> found,
         _ -> {
             let row: |side|::PolicyOperator = rows[index];
-            let matches: bool = row.owner == pattern.owner && row.right_owner == pattern.right_owner && row.left == pattern.left && row.right == pattern.right
+            let matches: bool8 = row.owner == pattern.owner && row.right_owner == pattern.right_owner && row.left == pattern.left && row.right == pattern.right
                 && row.spelling == pattern.spelling;
             match {
                 !matches -> candidate(rows, pattern, index + 1, found),
@@ -377,7 +377,7 @@ public machine local_operands(
     operator: |exprs|::BinaryOperator,
     left: u32,
     right: u32
-) -> bool {
+) -> bool8 {
     let op: u8 = |exprs|::binary_spelling(operator);
     transition {
         comparison(op) -> scalar(|side|::type_kind(pool, left)) && scalar(|side|::type_kind(pool, right)),
@@ -387,7 +387,7 @@ public machine local_operands(
 
     machine scalar(
         kind: u8
-    ) -> bool {
+    ) -> bool8 {
         kind == |side|::TY_KIND_INT || kind == |side|::TY_KIND_FLOAT || kind == |side|::TY_KIND_BOOL
     }
 }
@@ -479,7 +479,7 @@ machine local_candidate(
             let row: u64 = index - 1;
             let header: |symbols|::MachineOverload = resolved.machine_overloads[row];
             let start: u64 = header.parameters as u64;
-            let matches: bool = match {
+            let matches: bool8 = match {
                 !header.free || !header.has_body || !header.spelling.found || header.spelling.op != pattern.spelling -> false,
                 header.parameter_count != 2 || resolved.type_parameters[row].count != 0 || resolved.machine_name_spans[row].source_id != pattern.source_id ->
                     false,
@@ -520,7 +520,7 @@ machine matches_domain(
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     parameter: |machines|::StateParameterNode,
     domain: u32
-) -> bool {
+) -> bool8 {
     let index: u64 = parameter.type_reference.arena_index as u64;
     transition {
         parameter.is_const || parameter.is_mutable || parameter.is_erased -> false,

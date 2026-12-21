@@ -14,14 +14,14 @@ public const CARRIER_FLOAT: u8 = 2u8;
 
 public data AtomicScalarValue [copy] {
     carrier_kind: u8;
-    is_signed: bool;
-    is_address: bool;
+    is_signed: bool8;
+    is_address: bool8;
     bit_width: u8;
     bits: u64;
 }
 
 public data AtomicUpdateResult [copy] {
-    ok: bool;
+    ok: bool8;
     value: AtomicScalarValue;
 }
 
@@ -99,8 +99,8 @@ public machine atomic_read_modify_write(
     operand: AtomicScalarValue
 ) -> AtomicUpdateResult {
     let invalid: AtomicUpdateResult = AtomicUpdateResult { ok: false, value: prior };
-    let both_int: bool = prior.carrier_kind == CARRIER_INTEGER && operand.carrier_kind == CARRIER_INTEGER;
-    let same_type: bool = prior.is_signed == operand.is_signed && prior.is_address == operand.is_address && prior.bit_width == operand.bit_width;
+    let both_int: bool8 = prior.carrier_kind == CARRIER_INTEGER && operand.carrier_kind == CARRIER_INTEGER;
+    let same_type: bool8 = prior.is_signed == operand.is_signed && prior.is_address == operand.is_address && prior.bit_width == operand.bit_width;
     let mask: u64 = width_mask(prior.bit_width);
     transition (!both_int || !same_type || prior.is_address || mask == 0u64) {
         true -> invalid,

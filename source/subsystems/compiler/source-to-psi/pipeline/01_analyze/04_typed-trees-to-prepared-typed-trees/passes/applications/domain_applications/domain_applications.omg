@@ -14,11 +14,11 @@ public const DOMAIN_APPLY_SUBSTITUTE: u8 = 4u8;
 public data DomainDefinitionSummary [copy] {
     symbol: u64;
     type_parameter_count: u64;
-    has_predicate: bool;
+    has_predicate: bool8;
     fact_count: u64;
     projection_count: u64;
-    is_demanded: bool;
-    has_direct_index_telescope: bool;
+    is_demanded: bool8;
+    has_direct_index_telescope: bool8;
 }
 
 public data TypeRefBinding [copy] {
@@ -27,7 +27,7 @@ public data TypeRefBinding [copy] {
 }
 
 public data PendingDomainRow [copy] {
-    has_theory: bool;
+    has_theory: bool8;
     spawns_followup_count: u64;
 }
 
@@ -35,7 +35,7 @@ public data PendingDomainRow [copy] {
 // inline empty checks run before demanded-set lookup and telescope check.
 public machine needs_domain_schema_preparation(
     summary: DomainDefinitionSummary
-) -> bool {
+) -> bool8 {
     match {
         summary.type_parameter_count == 0u64 -> false,
         !summary.has_predicate && summary.fact_count == 0u64 && summary.projection_count == 0u64 -> false,
@@ -86,7 +86,7 @@ machine all_own_binders_loop(
     parameter_symbols: @[u64],
     argument_bindings: @[TypeRefBinding],
     pair_index: u64
-) -> bool
+) -> bool8
     requires parameter_symbols.length == argument_bindings.length, pair_index <= parameter_symbols.length
     terminates by parameter_symbols.length - pair_index {
     transition pair_index < parameter_symbols.length {
@@ -104,8 +104,8 @@ machine all_own_binders_loop(
 // Mirrors `domain_applications::apply` validation and identity-binder detection
 // (an identity substitution preserves source subject and expression occurrences).
 public machine classify_domain_application(
-    declaration_exists: bool,
-    has_direct_index_telescope: bool,
+    declaration_exists: bool8,
+    has_direct_index_telescope: bool8,
     parameter_symbols: @[u64],
     argument_bindings: @[TypeRefBinding]
 ) -> u8 {

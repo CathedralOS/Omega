@@ -14,33 +14,33 @@ use loan_tables.omg as lt;
 use owned_cleanup.omg as own;
 
 public machine places_backing_is_plain_byte(
-    has_requires: bool,
-    has_scalar_restriction: bool,
-    is_primitive_int: bool,
-    is_unsigned: bool,
-    is_address: bool,
+    has_requires: bool8,
+    has_scalar_restriction: bool8,
+    is_primitive_int: bool8,
+    is_unsigned: bool8,
+    is_address: bool8,
     bit_width: u64
-) -> bool {
+) -> bool8 {
     |places|::backing_is_plain_byte_element(has_requires, has_scalar_restriction, is_primitive_int, is_unsigned, is_address, bit_width)
 }
 
 public machine places_binding_segment_is_canonical(
     segment_kind: u64
-) -> bool {
+) -> bool8 {
     |places|::binding_segment_kind_is_canonical(segment_kind)
 }
 
 public machine places_views_access_covers(
     available_access: u64,
     requested_access: u64
-) -> bool {
+) -> bool8 {
     |places|::views_structural_access_covers(available_access, requested_access)
 }
 
 public machine places_structure_has_declaration(
     declared_id: u64,
     query_id: u64
-) -> bool {
+) -> bool8 {
     |places|::structure_has_declaration_at_id(declared_id, query_id)
 }
 
@@ -123,7 +123,7 @@ public machine storage_propagate_exposed_regions_csr(
     flow_count: u64,
     seeds: @mutable [|lt|::ExposedRegionSeed],
     seed_count: u64,
-    relevant: @[bool],
+    relevant: @[bool8],
     target_slot: @[u64],
     succ_offsets: @[u64],
     succ_targets: @[u64],
@@ -232,7 +232,7 @@ public machine storage_reaching_key_summary_hash(
 }
 
 public machine storage_lookup_reaching_equation_open(
-    slot_occupied: @[bool],
+    slot_occupied: @[bool8],
     slot_keys: @[|lt|::ReachingKeySummary],
     slot_addresses: @[u64],
     table_len: u64,
@@ -246,13 +246,13 @@ public machine storage_lookup_reaching_equation_open(
 }
 
 public machine storage_insert_reaching_equation_open(
-    slot_occupied: @mutable [bool],
+    slot_occupied: @mutable [bool8],
     slot_keys: @mutable [|lt|::ReachingKeySummary],
     slot_addresses: @mutable [u64],
     table_len: u64,
     key: |lt|::ReachingKeySummary,
     equation_address: u64
-) -> bool
+) -> bool8
     requires table_len > 0u64
     requires table_len <= slot_occupied.length
     requires table_len <= slot_keys.length
@@ -294,7 +294,7 @@ public machine storage_cleanup_site_slot_hash(
 public machine storage_arrival_lineage_key_equal(
     left: |lt|::ArrivalLineageKey,
     right: |lt|::ArrivalLineageKey
-) -> bool {
+) -> bool8 {
     |lt|::arrival_lineage_key_equal(left, right)
 }
 
@@ -341,28 +341,28 @@ public machine storage_materialize_owned_cleanups(
 public machine storage_classify_pointwise_byte_element_write(
     predicate_kind: u64,
     byte_value: u64,
-    has_sibling_ascii_requirement: bool,
-    has_overlapping_open_ascii_window: bool
+    has_sibling_ascii_requirement: bool8,
+    has_overlapping_open_ascii_window: bool8
 ) -> u8
     reaches none {
     |places|::places_classify_pointwise_byte_element_write(predicate_kind, byte_value, has_sibling_ascii_requirement, has_overlapping_open_ascii_window)
 }
 
 public machine storage_classify_sum_case_vacancy_equalization(
-    has_active_case: bool,
-    vacancy_matches_active_case: bool
+    has_active_case: bool8,
+    vacancy_matches_active_case: bool8
 ) -> u8
     reaches none {
     |places|::places_classify_sum_case_vacancy_equalization(has_active_case, vacancy_matches_active_case)
 }
 
 public machine storage_multi_case_sum_is_fully_vacated(
-    has_regions: bool,
+    has_regions: bool8,
     max_residuals: u64,
-    emit_cleanup: bool,
-    all_declared_cases_have_payloads: bool,
+    emit_cleanup: bool8,
+    all_declared_cases_have_payloads: bool8,
     remaining_residual_count: u64
-) -> bool
+) -> bool8
     reaches none {
     |places|::places_multi_case_sum_is_fully_vacated(has_regions, max_residuals, emit_cleanup, all_declared_cases_have_payloads, remaining_residual_count)
 }

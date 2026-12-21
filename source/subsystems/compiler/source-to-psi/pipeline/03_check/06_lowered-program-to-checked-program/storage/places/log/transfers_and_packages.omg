@@ -49,7 +49,7 @@ public const PKG_MOVE_FOREIGN: u64 = 1u64;
 
 public data ProjectionStep [copy] {
     seg_kind: u64;
-    is_fixed_array_parent: bool;
+    is_fixed_array_parent: bool8;
 }
 
 public data TypeShapeNode [copy] {
@@ -78,7 +78,7 @@ public data RecordFieldMeta [copy] {
     identity: u64;
     decl_identity: u64;
     relevance: u64;
-    is_erased: bool;
+    is_erased: bool8;
 }
 
 public data PairedFieldMove [copy] {
@@ -94,14 +94,14 @@ public data PackageFieldMoveOutcome [copy] {
 // Mirrors `log.rs::Storage::is_pure_value_projection`.
 public machine is_pure_value_projection(
     steps: @[ProjectionStep]
-) -> bool {
+) -> bool8 {
     is_pure_value_projection_step(steps, 0u64)
 }
 
 machine is_pure_value_projection_step(
     steps: @[ProjectionStep],
     pos: u64
-) -> bool
+) -> bool8
     requires pos <= steps.length
     terminates by steps.length - pos {
     match pos < steps.length {
@@ -125,7 +125,7 @@ machine is_pure_value_projection_step(
 }
 
 machine clear_visited_bools(
-    visited: @mutable [bool],
+    visited: @mutable [bool8],
     i: u64
 )
     requires i <= visited.length
@@ -145,9 +145,9 @@ public machine type_cannot_mutate_extent_descriptor(
     root_type: u64,
     nodes: @[TypeShapeNode],
     field_edges: @[CompositeFieldEdge],
-    visited: @mutable [bool],
+    visited: @mutable [bool8],
     stack: @mutable [u64]
-) -> bool {
+) -> bool8 {
     match root_type < nodes.length && nodes.length <= visited.length && stack.length > 0u64 && stack.length <= 1048576u64 {
         false -> false,
         true -> {
@@ -196,11 +196,11 @@ machine push_composite_fields(
 machine extent_descriptor_dfs(
     nodes: @[TypeShapeNode],
     field_edges: @[CompositeFieldEdge],
-    visited: @mutable [bool],
+    visited: @mutable [bool8],
     stack: @mutable [u64],
     top: u64,
     rem_unvisited: u64
-) -> bool
+) -> bool8
     requires nodes.length <= visited.length && stack.length <= 1048576u64 && top <= stack.length && rem_unvisited <= 1048576u64
     terminates by 1048577u64 * rem_unvisited + top {
     match top == 0u64 {
@@ -277,18 +277,18 @@ machine extent_descriptor_dfs(
 
 // Mirrors `log.rs::Storage::call_identity_transfers` per-clause admissibility check.
 public machine call_identity_transfer_eligible(
-    is_float_meaning: bool,
-    identity_valid: bool,
+    is_float_meaning: bool8,
+    identity_valid: bool8,
     left_root: u64,
     right_root: u64,
     result_formal_place: u64,
     arg_formal_access: u64,
-    dest_pure: bool,
-    source_pure: bool
-) -> bool {
-    let one_side_is_result: bool = (left_root == result_formal_place && right_root != result_formal_place) || (right_root == result_formal_place
+    dest_pure: bool8,
+    source_pure: bool8
+) -> bool8 {
+    let one_side_is_result: bool8 = (left_root == result_formal_place && right_root != result_formal_place) || (right_root == result_formal_place
         && left_root != result_formal_place);
-    let access_ok: bool = arg_formal_access == ACCESS_OWNED || arg_formal_access == ACCESS_SHARED;
+    let access_ok: bool8 = arg_formal_access == ACCESS_OWNED || arg_formal_access == ACCESS_SHARED;
     !is_float_meaning && identity_valid && one_side_is_result && access_ok && dest_pure && source_pure
 }
 
@@ -359,7 +359,7 @@ public machine collect_package_field_moves(
                         true -> from_type,
                         false -> to_type
                     };
-                    let carrier_ok: bool = checked_field_type == concrete && left_decl_identity != 0u64 && left_decl_identity == right_decl_identity
+                    let carrier_ok: bool8 = checked_field_type == concrete && left_decl_identity != 0u64 && left_decl_identity == right_decl_identity
                         && supplied_fields.length == declared_fields.length;
                     match carrier_ok {
                         false -> PackageFieldMoveOutcome { status: PKG_MOVE_FOREIGN, emitted: 0u64 },
@@ -385,7 +385,7 @@ machine pair_record_fields_step(
         true -> {
             let inp: RecordFieldMeta = supplied[i];
             let outp: RecordFieldMeta = declared[i];
-            let decl_ok: bool = inp.identity == outp.identity && inp.decl_identity != 0u64 && inp.decl_identity == outp.decl_identity && inp.relevance == outp.relevance;
+            let decl_ok: bool8 = inp.identity == outp.identity && inp.decl_identity != 0u64 && inp.decl_identity == outp.decl_identity && inp.relevance == outp.relevance;
             match decl_ok {
                 false -> PackageFieldMoveOutcome { status: PKG_MOVE_FOREIGN, emitted: emitted },
                 true ->

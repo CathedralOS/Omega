@@ -43,7 +43,7 @@ public data ObligationEvidenceSeal [copy] {
 public data ExecutionEvidenceGoal [copy] {
     site: ExecutionSite;
     obligation_id: u64;
-    has_proposition: bool;
+    has_proposition: bool8;
     proposition_digest: u64;
 }
 
@@ -86,14 +86,14 @@ public data ValidationOutcome [copy] {
 
 public data FingerprintLookup [copy] {
     status: u8;
-    found: bool;
+    found: bool8;
     position: u64;
     fingerprint: u64;
 }
 
 public data ProjectionOutcome [copy] {
     validation: ValidationOutcome;
-    reused_all: bool;
+    reused_all: bool8;
     projected_count: u64;
     projected_indices: [u64; 128];
 }
@@ -108,27 +108,27 @@ public data MachineEvidenceSpan [copy] {
 
 public data ProjectionHeader [copy] {
     validation: ValidationOutcome;
-    reused_all: bool;
+    reused_all: bool8;
     projected_count: u64;
 }
 
 public machine site_eq(
     left: ExecutionSite,
     right: ExecutionSite
-) -> bool {
+) -> bool8 {
     left.kind == right.kind && left.id == right.id
 }
 
 public machine site_lt(
     left: ExecutionSite,
     right: ExecutionSite
-) -> bool {
+) -> bool8 {
     left.kind < right.kind || (left.kind == right.kind && left.id < right.id)
 }
 
 public machine seal_intact(
     seal: ObligationEvidenceSeal
-) -> bool {
+) -> bool8 {
     seal.fingerprint == seal.expected_fingerprint
 }
 
@@ -137,7 +137,7 @@ machine seal_coord_lt(
     left_pos: u64,
     right_seal: ObligationEvidenceSeal,
     right_pos: u64
-) -> bool {
+) -> bool8 {
     left_seal.machine_id < right_seal.machine_id || (left_seal.machine_id == right_seal.machine_id && (left_seal.obligation_id < right_seal.obligation_id
         || (left_seal.obligation_id == right_seal.obligation_id && left_pos < right_pos)))
 }
@@ -145,7 +145,7 @@ machine seal_coord_lt(
 machine is_u64_sorted(
     items: @[u64],
     count: u64
-) -> bool
+) -> bool8
     requires count <= items.length {
     match count <= 1 {
         true -> true,
@@ -156,7 +156,7 @@ machine is_u64_sorted(
         items: @[u64],
         count: u64,
         item_index: u64
-    ) -> bool
+    ) -> bool8
         requires count <= items.length, item_index >= 1, item_index <= count
         terminates by count - item_index {
         transition item_index < count {
@@ -297,7 +297,7 @@ public machine binary_search_u64(
     items: @[u64],
     count: u64,
     target: u64
-) -> bool
+) -> bool8
     requires count <= items.length {
     let found_pos: u64 = partition_point_u64(items, count, target);
     found_pos < count && items[found_pos] == target
@@ -502,7 +502,7 @@ public machine normalize_sites_slice(
     machine sites_sorted(
         sites: @[ExecutionSite],
         count: u64
-    ) -> bool
+    ) -> bool8
         requires count <= sites.length {
         match count <= 1 {
             true -> true,
@@ -513,7 +513,7 @@ public machine normalize_sites_slice(
             sites: @[ExecutionSite],
             count: u64,
             site_index: u64
-        ) -> bool
+        ) -> bool8
             requires count <= sites.length, site_index >= 1, site_index <= count
             terminates by count - site_index {
             transition site_index < count {
@@ -617,7 +617,7 @@ public machine normalize_goals_slice(
     machine goals_sorted(
         goals: @[ExecutionEvidenceGoal],
         count: u64
-    ) -> bool
+    ) -> bool8
         requires count <= goals.length {
         match count <= 1 {
             true -> true,
@@ -628,7 +628,7 @@ public machine normalize_goals_slice(
             goals: @[ExecutionEvidenceGoal],
             count: u64,
             goal_index: u64
-        ) -> bool
+        ) -> bool8
             requires count <= goals.length, goal_index >= 1, goal_index <= count
             terminates by count - goal_index {
             transition goal_index < count {
@@ -740,7 +740,7 @@ public machine names_one_site_slice(
     sites: @[ExecutionSite],
     site_count: u64,
     site: ExecutionSite
-) -> bool
+) -> bool8
     requires site_count <= sites.length {
     let found_pos: u64 = partition_sites(sites, 0, site_count, site);
     match found_pos < site_count && site_eq(sites[found_pos], site) {
@@ -778,7 +778,7 @@ public machine names_one_site_slice(
 public machine names_one_site(
     machine_goals: @MachineEvidenceGoals,
     site: ExecutionSite
-) -> bool {
+) -> bool8 {
     match machine_goals.site_count > MAX_SITES_PER_MACHINE {
         true -> false,
         _ -> names_one_site_slice(@machine_goals.sites[..], machine_goals.site_count, site)
@@ -887,7 +887,7 @@ machine build_sorted_machine_order(
         table: @ModuleEvidenceTable,
         order: @[u64],
         machine_count: u64
-    ) -> bool
+    ) -> bool8
         requires machine_count <= MAX_MACHINES, machine_count <= order.length {
         match machine_count <= 1 {
             true -> true,
@@ -899,7 +899,7 @@ machine build_sorted_machine_order(
             order: @[u64],
             machine_count: u64,
             order_index: u64
-        ) -> bool
+        ) -> bool8
             requires machine_count <= MAX_MACHINES, machine_count <= order.length, order_index >= 1, order_index <= machine_count
             terminates by machine_count - order_index {
             transition order_index < machine_count {
@@ -935,7 +935,7 @@ machine build_sorted_machine_order(
             table: @ModuleEvidenceTable,
             left_index: u64,
             right_index: u64
-        ) -> bool {
+        ) -> bool8 {
             match left_index < MAX_MACHINES && right_index < MAX_MACHINES {
                 true -> {
                     let left_machine_id: u64 = table.machines[left_index].machine_id;
@@ -1037,7 +1037,7 @@ machine unique_machine_slot(
             let slot: u64 = order[found_pos];
             match slot < MAX_MACHINES && table.machines[slot].machine_id == machine_id {
                 true -> {
-                    let next_diff: bool = match found_pos + 1 >= machine_count {
+                    let next_diff: bool8 = match found_pos + 1 >= machine_count {
                         true -> true,
                         _ -> {
                             let next_slot: u64 = order[found_pos + 1];
@@ -1121,7 +1121,7 @@ machine build_sorted_seal_order(
         bundle: @EvidenceBundle,
         order: @[u64],
         seal_count: u64
-    ) -> bool
+    ) -> bool8
         requires seal_count <= MAX_SEALS, seal_count <= order.length {
         match seal_count <= 1 {
             true -> true,
@@ -1133,7 +1133,7 @@ machine build_sorted_seal_order(
             order: @[u64],
             seal_count: u64,
             order_index: u64
-        ) -> bool
+        ) -> bool8
             requires seal_count <= MAX_SEALS, seal_count <= order.length, order_index >= 1, order_index <= seal_count
             terminates by seal_count - order_index {
             transition order_index < seal_count {
@@ -1169,7 +1169,7 @@ machine build_sorted_seal_order(
             bundle: @EvidenceBundle,
             left_index: u64,
             right_index: u64
-        ) -> bool {
+        ) -> bool8 {
             match left_index < MAX_SEALS && right_index < MAX_SEALS {
                 true -> seal_coord_lt(bundle.seals[left_index], left_index, bundle.seals[right_index], right_index),
                 _ -> left_index < right_index
@@ -1271,7 +1271,7 @@ machine ok_outcome(
 public machine validate_all_seals(
     table: @ModuleEvidenceTable,
     bundle: @EvidenceBundle,
-    already_intact: bool
+    already_intact: bool8
 ) -> ValidationOutcome {
     transition bundle.seal_count > MAX_SEALS || table.machine_count > MAX_MACHINES {
         true -> ValidationOutcome {
@@ -1365,7 +1365,7 @@ public machine validate_all_seals(
         machine_count: u64,
         bundle: @EvidenceBundle,
         seal_count: u64,
-        already_intact: bool,
+        already_intact: bool8,
         seal_index: u64
     ) -> ValidationOutcome
         requires machine_count <= machine_order.length, seal_count <= MAX_SEALS, seal_index <= seal_count
@@ -1394,8 +1394,8 @@ public machine validate_all_seals(
                                 },
                             _ -> {
                                 let goal: ExecutionEvidenceGoal = table.machines[slot].goals[goal_index];
-                                let intact: bool = already_intact || seal_intact(seal);
-                                let valid: bool = names_one_site(@table.machines[slot], goal.site) && goal.has_proposition && goal.proposition_digest == seal.goal_digest
+                                let intact: bool8 = already_intact || seal_intact(seal);
+                                let valid: bool8 = names_one_site(@table.machines[slot], goal.site) && goal.has_proposition && goal.proposition_digest == seal.goal_digest
                                     && intact;
                                 match valid {
                                     true -> check_seals(table, machine_order, machine_count, bundle, seal_count, already_intact, seal_index + 1),
@@ -1418,7 +1418,7 @@ public machine validate_all_seals(
 }
 
 data UnknownMachineCheck [copy] {
-    found_unknown: bool;
+    found_unknown: bool8;
     machine_id: u64;
 }
 
@@ -1452,7 +1452,7 @@ public machine lookup_fingerprint(
                     let found_pos: u64 = seal_order[ordered];
                     match found_pos < MAX_SEALS && bundle.seals[found_pos].machine_id == machine_id && bundle.seals[found_pos].obligation_id == obligation_id {
                         true -> {
-                            let has_duplicate: bool = match ordered + 1 < seal_count {
+                            let has_duplicate: bool8 = match ordered + 1 < seal_count {
                                 true -> {
                                     let next_pos: u64 = seal_order[ordered + 1];
                                     next_pos < MAX_SEALS && bundle.seals[next_pos].machine_id == machine_id && bundle.seals[next_pos].obligation_id == obligation_id
@@ -1499,7 +1499,7 @@ public machine lookup_fingerprint(
                                                             },
                                                         _ -> {
                                                             let goal: ExecutionEvidenceGoal = table.machines[slot].goals[goal_index];
-                                                            let ok: bool = site_eq(goal.site, site) && names_one_site(@table.machines[slot], site)
+                                                            let ok: bool8 = site_eq(goal.site, site) && names_one_site(@table.machines[slot], site)
                                                                 && goal.has_proposition && goal.proposition_digest == seal.goal_digest && seal_intact(seal);
                                                             match ok {
                                                                 true ->
@@ -1554,7 +1554,7 @@ public machine lookup_fingerprint(
                 match mid_index >= low && mid_index < high && high - (mid_index + 1) < high - low && mid_index - low < high - low {
                     true -> {
                         let seal_index: u64 = order[mid_index];
-                        let is_less: bool = seal_index < MAX_SEALS && (bundle.seals[seal_index].machine_id < machine_id || (bundle.seals[seal_index].machine_id == machine_id
+                        let is_less: bool8 = seal_index < MAX_SEALS && (bundle.seals[seal_index].machine_id < machine_id || (bundle.seals[seal_index].machine_id == machine_id
                             && bundle.seals[seal_index].obligation_id < obligation_id));
                         match is_less {
                             true -> partition_seal_order(bundle, order, mid_index + 1, high, machine_id, obligation_id),
@@ -1577,7 +1577,7 @@ public machine project_for_machines(
     bundle: @EvidenceBundle,
     selected: @[u64],
     selected_count: u64,
-    already_intact: bool
+    already_intact: bool8
 ) -> ProjectionOutcome
     requires selected_count <= selected.length, selected_count <= MAX_MACHINES {
     mutable projection_out: ProjectionOutcome;
@@ -1773,7 +1773,7 @@ machine build_sorted_machine_order_slice(
         machines: @[MachineEvidenceSpan],
         order: @[u64],
         machine_count: u64
-    ) -> bool
+    ) -> bool8
         requires machine_count <= machines.length, machine_count <= order.length {
         match machine_count <= 1 {
             true -> true,
@@ -1785,7 +1785,7 @@ machine build_sorted_machine_order_slice(
             order: @[u64],
             machine_count: u64,
             order_index: u64
-        ) -> bool
+        ) -> bool8
             requires machine_count <= machines.length, machine_count <= order.length, order_index >= 1, order_index <= machine_count
             terminates by machine_count - order_index {
             transition order_index < machine_count {
@@ -1806,7 +1806,7 @@ machine build_sorted_machine_order_slice(
         machines: @[MachineEvidenceSpan],
         left_index: u64,
         right_index: u64
-    ) -> bool {
+    ) -> bool8 {
         left_index < machines.length && right_index < machines.length && machines[left_index].machine_id < machines[right_index].machine_id
     }
 
@@ -1904,7 +1904,7 @@ machine unique_machine_slot_slice(
             let slot: u64 = order[found_pos];
             match slot < machine_count && machines[slot].machine_id == machine_id {
                 true -> {
-                    let next_diff: bool = match found_pos + 1 >= machine_count {
+                    let next_diff: bool8 = match found_pos + 1 >= machine_count {
                         true -> true,
                         _ -> {
                             let next_slot: u64 = order[found_pos + 1];
@@ -1986,7 +1986,7 @@ machine build_sorted_seal_order_slice(
         seals: @[ObligationEvidenceSeal],
         order: @[u64],
         seal_count: u64
-    ) -> bool
+    ) -> bool8
         requires seal_count <= seals.length, seal_count <= order.length {
         match seal_count <= 1 {
             true -> true,
@@ -1998,7 +1998,7 @@ machine build_sorted_seal_order_slice(
             order: @[u64],
             seal_count: u64,
             order_index: u64
-        ) -> bool
+        ) -> bool8
             requires seal_count <= seals.length, seal_count <= order.length, order_index >= 1, order_index <= seal_count
             terminates by seal_count - order_index {
             transition order_index < seal_count {
@@ -2019,7 +2019,7 @@ machine build_sorted_seal_order_slice(
         seals: @[ObligationEvidenceSeal],
         left_index: u64,
         right_index: u64
-    ) -> bool {
+    ) -> bool8 {
         left_index < seals.length && right_index < seals.length && seal_coord_lt(seals[left_index], left_index, seals[right_index], right_index)
     }
 
@@ -2114,7 +2114,8 @@ machine check_machine_spans_slice(
     transition machine_index < machines.length {
         true -> {
             let span: MachineEvidenceSpan = machines[machine_index];
-            let valid: bool = span.site_start <= sites_len && span.site_count <= sites_len - span.site_start && span.goal_start <= goals_len && span.goal_count <= goals_len - span.goal_start;
+            let valid: bool8 = span.site_start <= sites_len && span.site_count <= sites_len - span.site_start && span.goal_start <= goals_len
+                && span.goal_count <= goals_len - span.goal_start;
             match valid {
                 true -> check_machine_spans_slice(machines, sites_len, goals_len, machine_index + 1),
                 _ ->
@@ -2138,7 +2139,7 @@ public machine validate_all_seals_slice(
     sites: @[ExecutionSite],
     goals: @[ExecutionEvidenceGoal],
     seals: @[ObligationEvidenceSeal],
-    already_intact: bool,
+    already_intact: bool8,
     seal_order_scratch: @mutable [u64],
     machine_order_scratch: @mutable [u64]
 ) -> ValidationOutcome {
@@ -2208,7 +2209,7 @@ public machine validate_all_seals_slice(
         goals: @[ExecutionEvidenceGoal],
         machine_order: @[u64],
         seals: @[ObligationEvidenceSeal],
-        already_intact: bool,
+        already_intact: bool8,
         seal_index: u64
     ) -> ValidationOutcome
         requires machine_order.length >= machines.length, seal_index <= seals.length
@@ -2255,8 +2256,8 @@ public machine validate_all_seals_slice(
                                         },
                                     _ -> {
                                         let goal: ExecutionEvidenceGoal = machine_goals[goal_index];
-                                        let intact: bool = already_intact || seal_intact(seal);
-                                        let valid: bool = names_one_site_slice(machine_sites, machine_sites.length, goal.site) && goal.has_proposition
+                                        let intact: bool8 = already_intact || seal_intact(seal);
+                                        let valid: bool8 = names_one_site_slice(machine_sites, machine_sites.length, goal.site) && goal.has_proposition
                                             && goal.proposition_digest == seal.goal_digest && intact;
                                         match valid {
                                             true -> check_seals(machines, sites, goals, machine_order, seals, already_intact, seal_index + 1),
@@ -2315,7 +2316,7 @@ public machine lookup_fingerprint_slice(
                     let found_pos: u64 = seal_order_scratch[ordered];
                     match found_pos < seal_count && seals[found_pos].machine_id == machine_id && seals[found_pos].obligation_id == obligation_id {
                         true -> {
-                            let has_duplicate: bool = match ordered + 1 < seal_count {
+                            let has_duplicate: bool8 = match ordered + 1 < seal_count {
                                 true -> {
                                     let next_pos: u64 = seal_order_scratch[ordered + 1];
                                     next_pos < seal_count && seals[next_pos].machine_id == machine_id && seals[next_pos].obligation_id == obligation_id
@@ -2371,7 +2372,7 @@ public machine lookup_fingerprint_slice(
                                                             },
                                                         _ -> {
                                                             let goal: ExecutionEvidenceGoal = machine_goals[goal_index];
-                                                            let ok: bool = site_eq(goal.site, site) && names_one_site_slice(
+                                                            let ok: bool8 = site_eq(goal.site, site) && names_one_site_slice(
                                                                 machine_sites,
                                                                 machine_sites.length,
                                                                 site
@@ -2430,7 +2431,7 @@ public machine lookup_fingerprint_slice(
                 match mid_index >= low && mid_index < high && high - (mid_index + 1) < high - low && mid_index - low < high - low {
                     true -> {
                         let seal_index: u64 = order[mid_index];
-                        let is_less: bool = seal_index < seals.length && (seals[seal_index].machine_id < machine_id || (seals[seal_index].machine_id == machine_id
+                        let is_less: bool8 = seal_index < seals.length && (seals[seal_index].machine_id < machine_id || (seals[seal_index].machine_id == machine_id
                             && seals[seal_index].obligation_id < obligation_id));
                         match is_less {
                             true -> partition_seal_order(seals, order, mid_index + 1, high, machine_id, obligation_id),
@@ -2455,7 +2456,7 @@ public machine project_for_machines_slice(
     bundle_module_identity: u64,
     seals: @[ObligationEvidenceSeal],
     selected: @[u64],
-    already_intact: bool,
+    already_intact: bool8,
     seal_order_scratch: @mutable [u64],
     machine_order_scratch: @mutable [u64],
     available_scratch: @mutable [u64],
@@ -2631,7 +2632,7 @@ public machine project_for_machines_slice(
 
 machine seals_sorted_by_coord(
     seals: @[ObligationEvidenceSeal]
-) -> bool {
+) -> bool8 {
     match seals.length <= 1u64 {
         true -> true,
         false -> check_seals_ordered(seals, 1u64)
@@ -2640,14 +2641,14 @@ machine seals_sorted_by_coord(
     machine check_seals_ordered(
         seals: @[ObligationEvidenceSeal],
         seal_index: u64
-    ) -> bool
+    ) -> bool8
         requires seal_index >= 1u64 && seal_index <= seals.length
         terminates by seals.length - seal_index {
         transition seal_index < seals.length {
             true -> {
                 let prev: ObligationEvidenceSeal = seals[seal_index - 1u64];
                 let curr: ObligationEvidenceSeal = seals[seal_index];
-                let ok: bool = prev.machine_id < curr.machine_id || (prev.machine_id == curr.machine_id && prev.obligation_id <= curr.obligation_id);
+                let ok: bool8 = prev.machine_id < curr.machine_id || (prev.machine_id == curr.machine_id && prev.obligation_id <= curr.obligation_id);
                 match ok {
                     true -> check_seals_ordered(seals, seal_index + 1u64),
                     false -> false
@@ -2660,7 +2661,7 @@ machine seals_sorted_by_coord(
 
 machine spans_sorted_by_machine(
     machines: @[MachineEvidenceSpan]
-) -> bool {
+) -> bool8 {
     match machines.length <= 1u64 {
         true -> true,
         false -> check_spans_ordered(machines, 1u64)
@@ -2669,7 +2670,7 @@ machine spans_sorted_by_machine(
     machine check_spans_ordered(
         machines: @[MachineEvidenceSpan],
         machine_index: u64
-    ) -> bool
+    ) -> bool8
         requires machine_index >= 1u64 && machine_index <= machines.length
         terminates by machines.length - machine_index {
         transition machine_index < machines.length {
@@ -2730,7 +2731,7 @@ machine unique_machine_span_sorted(
 machine contains_machine_span_sorted(
     machines: @[MachineEvidenceSpan],
     machine_id: u64
-) -> bool {
+) -> bool8 {
     match machines.length == 0u64 {
         true -> false,
         false -> {
@@ -2772,7 +2773,7 @@ public machine validate_all_seals_sorted_zero_scratch(
     sites: @[ExecutionSite],
     goals: @[ExecutionEvidenceGoal],
     seals: @[ObligationEvidenceSeal],
-    already_intact: bool
+    already_intact: bool8
 ) -> ValidationOutcome {
     match seals.length == 0u64 {
         true -> ok_outcome(),
@@ -2825,7 +2826,7 @@ public machine validate_all_seals_sorted_zero_scratch(
         sites: @[ExecutionSite],
         goals: @[ExecutionEvidenceGoal],
         seals: @[ObligationEvidenceSeal],
-        already_intact: bool,
+        already_intact: bool8,
         seal_index: u64
     ) -> ValidationOutcome
         requires seal_index <= seals.length
@@ -2870,8 +2871,8 @@ public machine validate_all_seals_sorted_zero_scratch(
                                         },
                                     false -> {
                                         let goal: ExecutionEvidenceGoal = machine_goals[goal_index];
-                                        let intact_ok: bool = already_intact || seal_intact(seal);
-                                        let ok: bool = names_one_site_slice(machine_sites, machine_sites.length, goal.site) && goal.has_proposition
+                                        let intact_ok: bool8 = already_intact || seal_intact(seal);
+                                        let ok: bool8 = names_one_site_slice(machine_sites, machine_sites.length, goal.site) && goal.has_proposition
                                             && goal.proposition_digest == seal.goal_digest && intact_ok;
                                         match ok {
                                             true -> check_each_seal(machines, sites, goals, seals, already_intact, seal_index + 1u64),
@@ -2905,7 +2906,7 @@ public machine fingerprint_for_site_sorted_zero_scratch(
     machine_id: u64,
     site: ExecutionSite,
     obligation_id: u64,
-    already_intact: bool
+    already_intact: bool8
 ) -> FingerprintLookup {
     match seals.length == 0u64 {
         true -> FingerprintLookup {
@@ -2932,7 +2933,7 @@ public machine fingerprint_for_site_sorted_zero_scratch(
                                 fingerprint: 0u64
                             },
                         true -> {
-                            let has_duplicate: bool = match found_pos + 1u64 < seals.length {
+                            let has_duplicate: bool8 = match found_pos + 1u64 < seals.length {
                                 true -> seals[found_pos + 1u64].machine_id == machine_id && seals[found_pos + 1u64].obligation_id == obligation_id,
                                 false -> false
                             };
@@ -2982,8 +2983,8 @@ public machine fingerprint_for_site_sorted_zero_scratch(
                                                             },
                                                         false -> {
                                                             let goal: ExecutionEvidenceGoal = machine_goals[goal_index];
-                                                            let intact_ok: bool = already_intact || seal_intact(seal);
-                                                            let ok: bool = site_eq(goal.site, site) && names_one_site_slice(
+                                                            let intact_ok: bool8 = already_intact || seal_intact(seal);
+                                                            let ok: bool8 = site_eq(goal.site, site) && names_one_site_slice(
                                                                 machine_sites,
                                                                 machine_sites.length,
                                                                 site
@@ -3034,7 +3035,7 @@ public machine fingerprint_for_site_sorted_zero_scratch(
                 match mid_index >= low && mid_index < high && high - (mid_index + 1u64) < high - low && mid_index - low < high - low {
                     true -> {
                         let seal: ObligationEvidenceSeal = seals[mid_index];
-                        let is_less: bool = seal.machine_id < machine_id || (seal.machine_id == machine_id && seal.obligation_id < obligation_id);
+                        let is_less: bool8 = seal.machine_id < machine_id || (seal.machine_id == machine_id && seal.obligation_id < obligation_id);
                         match is_less {
                             true -> partition_seals(seals, mid_index + 1u64, high, machine_id, obligation_id),
                             false -> partition_seals(seals, low, mid_index, machine_id, obligation_id)
@@ -3058,7 +3059,7 @@ public machine project_for_machines_sorted_zero_scratch(
     bundle_module_identity: u64,
     seals: @[ObligationEvidenceSeal],
     selected: @[u64],
-    already_intact: bool,
+    already_intact: bool8,
     selected_scratch: @mutable [u64],
     out_projected_indices: @mutable [u64]
 ) -> ProjectionHeader {

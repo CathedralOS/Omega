@@ -127,7 +127,7 @@ public machine bind(
         additional: @[|batch|::ParsedSource],
         generations: @mutable [u32],
         index: u64
-    ) -> bool
+    ) -> bool8
         requires index <= generations.length
         terminates by generations.length - index {
         mutable restored: |batch|::ParsedSource;
@@ -168,7 +168,7 @@ machine checkout_roots(
     used: u64,
     roots: @mutable [|custody|::TextSpan],
     slot: u64
-) -> bool
+) -> bool8
     requires slot <= roots.length
     terminates by roots.length - slot {
     transition {
@@ -183,7 +183,7 @@ machine directory_root(
     inventory: @[|member|::Entry],
     used: u64,
     root: @mutable |custody|::TextSpan
-) -> bool {
+) -> bool8 {
     transition source {
         |children|::Member::Unavailable -> false,
         |children|::Member::Snapshot { .. } -> false,

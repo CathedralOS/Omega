@@ -18,7 +18,7 @@ public const STRICT_ERR_STACK_OVERFLOW: u8 = 7u8;
 
 public data ContextIndepResult [copy] {
     status: u8;
-    independent: bool;
+    independent: bool8;
     budget: |tw|::Budget;
 }
 
@@ -89,7 +89,7 @@ machine context_independent_with_table(
     budget: |tw|::Budget,
     free_vars: @mutable [u32],
     stack_h: @mutable [u32],
-    stack_fin: @mutable [bool]
+    stack_fin: @mutable [bool8]
 ) -> ContextIndepResult
     requires eff_len <= arena.length
     requires eff_len <= free_vars.length
@@ -130,7 +130,7 @@ machine context_independent_with_table(
         node: |tw|::TermNode,
         cc: u64,
         stack_h: @mutable [u32],
-        stack_fin: @mutable [bool],
+        stack_fin: @mutable [bool8],
         sp: u64
     ) -> u64
         requires cc <= 4u64 && stack_h.length <= stack_fin.length && stack_h.length >= 4u64 && sp <= stack_h.length - 4u64
@@ -195,7 +195,7 @@ machine context_independent_with_table(
         root: u32,
         free_vars: @mutable [u32],
         stack_h: @mutable [u32],
-        stack_fin: @mutable [bool],
+        stack_fin: @mutable [bool8],
         sp: u64,
         budget: |tw|::Budget
     ) -> ContextIndepResult
@@ -215,7 +215,7 @@ machine context_independent_with_table(
                         let next_budget: |tw|::Budget = |tw|::Budget { remaining_steps: budget.remaining_steps - 1u32 };
                         let top: u64 = sp - 1u64;
                         let h_u32: u32 = stack_h[top];
-                        let fin: bool = stack_fin[top];
+                        let fin: bool8 = stack_fin[top];
                         let h: u64 = h_u32 as u64;
                         match h >= eff_len {
                             true -> ContextIndepResult {
@@ -283,7 +283,7 @@ machine context_independent_with_table(
                 },
             _ -> {
                 let rh: u64 = root as u64;
-                let indep: bool = match rh < free_vars.length {
+                let indep: bool8 = match rh < free_vars.length {
                     true -> free_vars[rh] == 0u32,
                     _ -> false
                 };
@@ -303,7 +303,7 @@ public machine context_independent_into(
     budget: |tw|::Budget,
     free_vars: @mutable [u32],
     stack_h: @mutable [u32],
-    stack_fin: @mutable [bool]
+    stack_fin: @mutable [bool8]
 ) -> ContextIndepResult {
     let eff_len: u64 = match (arena_len as u64) <= arena.length {
         true -> arena_len as u64,
@@ -348,7 +348,7 @@ public machine context_independent(
     };
     mutable free_vars: [u32; 64];
     mutable stack_h: [u32; 128];
-    mutable stack_fin: [bool; 128];
+    mutable stack_fin: [bool8; 128];
     fill_unvisited_len(@mutable free_vars[..], clamped_len, 0u64);
     context_independent_with_table(arena, clamped_len, root, budget, @mutable free_vars[..], @mutable stack_h[..], @mutable stack_fin[..])
 }
@@ -367,7 +367,7 @@ public machine strict_proof_evidence_lift_into(
     budget: |tw|::Budget,
     free_vars: @mutable [u32],
     stack_h: @mutable [u32],
-    stack_fin: @mutable [bool]
+    stack_fin: @mutable [bool8]
 ) -> StrictLiftResult {
     let eff_len: u64 = arena_len as u64;
     match eff_len > arena.length || context.length > out_context.length || context.length > 4294967295u64 || free_vars.length < eff_len {
@@ -409,7 +409,7 @@ public machine strict_proof_evidence_lift_into(
         budget: |tw|::Budget,
         free_vars: @mutable [u32],
         stack_h: @mutable [u32],
-        stack_fin: @mutable [bool]
+        stack_fin: @mutable [bool8]
     ) -> StrictLiftResult
         requires (len as u64) <= arena.length && (len as u64) <= free_vars.length
         requires context.length <= out_context.length && context.length <= 4294967295u64
@@ -728,7 +728,7 @@ public machine strict_proof_evidence_lift(
         _ -> {
             mutable free_vars: [u32; 64];
             mutable stack_h: [u32; 128];
-            mutable stack_fin: [bool; 128];
+            mutable stack_fin: [bool8; 128];
             strict_proof_evidence_lift_into(
                 arena,
                 arena_len,

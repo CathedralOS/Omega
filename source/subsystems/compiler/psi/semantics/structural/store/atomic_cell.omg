@@ -12,37 +12,37 @@ public data AtomicCellTypeRow [copy] {
     type_id: u32;
     shape: u8;
     cell_bit_width: u8;
-    cell_is_signed: bool;
-    cell_is_address: bool;
+    cell_is_signed: bool8;
+    cell_is_address: bool8;
     fields_start: u64;
     fields_len: u64;
 }
 
 public data AtomicCellFieldRow [copy] {
     field_id: u32;
-    is_erased: bool;
+    is_erased: bool8;
     kind: u8;
     cell_bit_width: u8;
-    cell_is_signed: bool;
-    cell_is_address: bool;
+    cell_is_signed: bool8;
+    cell_is_address: bool8;
     structural_type_id: u32;
 }
 
 public data AtomicCellResolution [copy] {
-    found: bool;
+    found: bool8;
     bit_width: u8;
-    is_signed: bool;
+    is_signed: bool8;
 }
 
 data CellTypeLookup [copy] {
-    unique: bool;
+    unique: bool8;
     index: u64;
 }
 
 machine cell_is_supported(
     bit_width: u8,
-    is_address: bool
-) -> bool {
+    is_address: bool8
+) -> bool8 {
     !is_address && (bit_width == 8u8 || bit_width == 16u8 || bit_width == 32u8 || bit_width == 64u8)
 }
 
@@ -139,7 +139,7 @@ machine walk_atomic_cell_step(
                                                 false -> AtomicCellResolution { found: false, bit_width: 0u8, is_signed: false },
                                                 true -> {
                                                     let f: AtomicCellFieldRow = fields[fpos];
-                                                    let is_last: bool = idx + 1u64 == path_len;
+                                                    let is_last: bool8 = idx + 1u64 == path_len;
                                                     transition is_last && f.kind == CELL_FIELD_ATOMIC {
                                                         true -> {
                                                             transition cell_is_supported(f.cell_bit_width, f.cell_is_address) {

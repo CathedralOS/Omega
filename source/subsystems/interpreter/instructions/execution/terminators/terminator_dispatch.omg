@@ -8,13 +8,13 @@ public const MAX_CLAIM_BOUND: u64 = 8u64;
 
 public data EdgeStructArg [copy] {
     place_id: u64;
-    has_runtime_index: bool;
+    has_runtime_index: bool8;
 }
 
 public data SuccessorSelection [copy] {
-    cloned_args: bool;
+    cloned_args: bool8;
     runtime_resolved_count: u64;
-    capacity_exceeded: bool;
+    capacity_exceeded: bool8;
 }
 
 machine count_runtime_indices_slice(
@@ -76,7 +76,7 @@ machine claim_is_live_slice(
     live_index: u64,
     live_len: u64,
     target_claim: u64
-) -> bool
+) -> bool8
     requires live_len <= live_claims.length
     requires live_index <= live_len
     terminates by live_len - live_index {
@@ -97,7 +97,7 @@ machine check_bound_slice_loop(
     bound_len: u64,
     live_claims: @[u64],
     live_len: u64
-) -> bool
+) -> bool8
     requires bound_len <= lower_bound.length
     requires bound_index <= bound_len
     requires live_len <= live_claims.length
@@ -106,7 +106,7 @@ machine check_bound_slice_loop(
         true -> true,
         false -> {
             let current_claim: u64 = lower_bound[bound_index];
-            let order_ok: bool = bound_index == 0u64 || lower_bound[bound_index - 1u64] < current_claim;
+            let order_ok: bool8 = bound_index == 0u64 || lower_bound[bound_index - 1u64] < current_claim;
             transition (!order_ok || !claim_is_live_slice(live_claims, 0u64, live_len, current_claim)) {
                 true -> false,
                 false -> check_bound_slice_loop(lower_bound, bound_index + 1u64, bound_len, live_claims, live_len)
@@ -122,7 +122,7 @@ public machine holds_frontier_lower_bound_slices(
     bound_len: u64,
     live_claims: @[u64],
     live_len: u64
-) -> bool
+) -> bool8
     requires bound_len <= lower_bound.length
     requires live_len <= live_claims.length {
     check_bound_slice_loop(lower_bound, 0u64, bound_len, live_claims, live_len)
@@ -156,7 +156,7 @@ machine check_bound_sorted_loop(
     live_claims: @[u64],
     live_index: u64,
     live_len: u64
-) -> bool
+) -> bool8
     requires bound_len <= lower_bound.length
     requires bound_index <= bound_len
     requires live_len <= live_claims.length
@@ -166,7 +166,7 @@ machine check_bound_sorted_loop(
         true -> true,
         false -> {
             let current_claim: u64 = lower_bound[bound_index];
-            let order_ok: bool = bound_index == 0u64 || lower_bound[bound_index - 1u64] < current_claim;
+            let order_ok: bool8 = bound_index == 0u64 || lower_bound[bound_index - 1u64] < current_claim;
             transition (!order_ok) {
                 true -> false,
                 false -> {
@@ -192,7 +192,7 @@ public machine holds_frontier_lower_bound_sorted_slices(
     bound_len: u64,
     live_claims: @[u64],
     live_len: u64
-) -> bool
+) -> bool8
     requires bound_len <= lower_bound.length
     requires live_len <= live_claims.length {
     check_bound_sorted_loop(lower_bound, 0u64, bound_len, live_claims, 0u64, live_len)
@@ -204,7 +204,7 @@ public machine holds_frontier_lower_bound(
     bound_len: u64,
     live_claims: [u64; 8],
     live_len: u64
-) -> bool {
+) -> bool8 {
     transition (bound_len > MAX_CLAIM_BOUND || live_len > MAX_CLAIM_BOUND) {
         true -> false,
         false -> holds_frontier_lower_bound_slices(@lower_bound[..], bound_len, @live_claims[..], live_len)
@@ -225,10 +225,10 @@ public data ExternalCompletionDemand [copy] {
 }
 
 public data ExternalCompletionGrant [copy] {
-    active: bool;
+    active: bool8;
     boundary_id: u64;
     program_semantic_hash: u64;
-    has_process_domain: bool;
+    has_process_domain: bool8;
     process_domain_id: u64;
     completion_kind: u8;
 }
@@ -238,10 +238,10 @@ public data ExternalCompletionGrant [copy] {
 public machine grant_answers_demand(
     grant: ExternalCompletionGrant,
     program_semantic_hash: u64,
-    has_process_domain: bool,
+    has_process_domain: bool8,
     process_domain_id: u64,
     demand: ExternalCompletionDemand
-) -> bool {
+) -> bool8 {
     grant.active && grant.boundary_id == demand.boundary_id && grant.completion_kind == demand.completion_kind && grant.program_semantic_hash == program_semantic_hash
         && has_process_domain && grant.has_process_domain && grant.process_domain_id == process_domain_id
 }
@@ -249,20 +249,20 @@ public machine grant_answers_demand(
 public machine admits_external_completion(
     grants: @[ExternalCompletionGrant],
     program_semantic_hash: u64,
-    has_process_domain: bool,
+    has_process_domain: bool8,
     process_domain_id: u64,
     demand: ExternalCompletionDemand
-) -> bool {
+) -> bool8 {
     scan(grants, 0u64, program_semantic_hash, has_process_domain, process_domain_id, demand)
 
     machine scan(
         grants: @[ExternalCompletionGrant],
         grant_index: u64,
         program_semantic_hash: u64,
-        has_process_domain: bool,
+        has_process_domain: bool8,
         process_domain_id: u64,
         demand: ExternalCompletionDemand
-    ) -> bool
+    ) -> bool8
         requires grant_index <= grants.length
         terminates by grants.length - grant_index {
         transition grant_index < grants.length {
@@ -280,7 +280,7 @@ public machine count_unmet_external_demands(
     demands: @[ExternalCompletionDemand],
     grants: @[ExternalCompletionGrant],
     program_semantic_hash: u64,
-    has_process_domain: bool,
+    has_process_domain: bool8,
     process_domain_id: u64
 ) -> u64 {
     walk(demands, 0u64, grants, program_semantic_hash, has_process_domain, process_domain_id, 0u64)
@@ -290,7 +290,7 @@ public machine count_unmet_external_demands(
         demand_index: u64,
         grants: @[ExternalCompletionGrant],
         program_semantic_hash: u64,
-        has_process_domain: bool,
+        has_process_domain: bool8,
         process_domain_id: u64,
         missing_count: u64
     ) -> u64
@@ -300,7 +300,7 @@ public machine count_unmet_external_demands(
         terminates by demands.length - demand_index {
         transition demand_index < demands.length {
             true -> {
-                let admitted: bool = admits_external_completion(grants, program_semantic_hash, has_process_domain, process_domain_id, demands[demand_index]);
+                let admitted: bool8 = admits_external_completion(grants, program_semantic_hash, has_process_domain, process_domain_id, demands[demand_index]);
                 let next_missing: u64 = match admitted {
                     true -> missing_count,
                     false -> missing_count + 1u64
@@ -316,14 +316,14 @@ public machine count_unmet_external_demands(
 // a declared public exit requirement on the row, and a live grant authorizing
 // `EXTERNAL_COMPLETION_PROCESS_EXIT` for this exact program and process domain.
 public machine process_exit_dispatch_ready(
-    callee_bound: bool,
-    has_exit_requirement: bool,
+    callee_bound: bool8,
+    has_exit_requirement: bool8,
     exit_requirement_boundary: u64,
     grants: @[ExternalCompletionGrant],
     program_semantic_hash: u64,
-    has_process_domain: bool,
+    has_process_domain: bool8,
     process_domain_id: u64
-) -> bool {
+) -> bool8 {
     match callee_bound || !has_exit_requirement {
         true -> false,
         false ->
@@ -355,7 +355,7 @@ public const EXIT_COLLECT_ERR_PROVIDER_MISSING: u8 = 1u8;
 public const EXIT_COLLECT_ERR_OUTPUT_FULL: u8 = 2u8;
 
 public data ExternalCompletionSite [copy] {
-    reachable_from_entry: bool;
+    reachable_from_entry: bool8;
     boundary_id: u64;
     completion_kind: u8;
     public_requirement_boundary: u64;
@@ -371,14 +371,14 @@ public data ExitSiteCollectionResult [copy] {
 machine demand_less(
     left: ExternalCompletionDemand,
     right: ExternalCompletionDemand
-) -> bool {
+) -> bool8 {
     left.boundary_id < right.boundary_id || (left.boundary_id == right.boundary_id && left.completion_kind < right.completion_kind)
 }
 
 machine demand_equal(
     left: ExternalCompletionDemand,
     right: ExternalCompletionDemand
-) -> bool {
+) -> bool8 {
     left.boundary_id == right.boundary_id && left.completion_kind == right.completion_kind
 }
 
@@ -386,7 +386,7 @@ machine demands_strictly_ascending(
     demands: @[ExternalCompletionDemand],
     idx: u64,
     count: u64
-) -> bool
+) -> bool8
     requires idx >= 1u64 && idx <= count && count <= demands.length
     reaches none
     terminates by count - idx {
@@ -525,7 +525,7 @@ machine demand_bsearch_contains(
     demands: @[ExternalCompletionDemand],
     count: u64,
     target: ExternalCompletionDemand
-) -> bool
+) -> bool8
     requires count <= demands.length
     reaches none {
     search_loop(demands, 0u64, count, target)
@@ -535,7 +535,7 @@ machine demand_bsearch_contains(
         low_index: u64,
         remaining_span: u64,
         key: ExternalCompletionDemand
-    ) -> bool
+    ) -> bool8
         requires low_index <= arr.length && remaining_span <= arr.length - low_index
         reaches none
         terminates by remaining_span {
@@ -578,22 +578,22 @@ machine demand_bsearch_contains(
 // `EXIT_COLLECT_ERR_PROVIDER_MISSING`. Output demands are sorted & deduplicated
 // in O(N log N) via in-place heapsort compaction (O(N) when already sorted).
 public machine collect_external_completion_demands(
-    require_all_exit_sites: bool,
-    module_has_external_completion_boundary: bool,
+    require_all_exit_sites: bool8,
+    module_has_external_completion_boundary: bool8,
     sites: @[ExternalCompletionSite],
     out_demands: @mutable [ExternalCompletionDemand]
 ) -> ExitSiteCollectionResult
     ensures result.demand_count <= out_demands.length {
-    let include_dormant: bool = require_all_exit_sites && module_has_external_completion_boundary;
+    let include_dormant: bool8 = require_all_exit_sites && module_has_external_completion_boundary;
     walk_sites(include_dormant, sites, 0u64, out_demands, 0u64, true)
 
     machine walk_sites(
-        include_dormant_sites: bool,
+        include_dormant_sites: bool8,
         all_sites: @[ExternalCompletionSite],
         site_index: u64,
         demands: @mutable [ExternalCompletionDemand],
         demand_count: u64,
-        is_sorted_unique: bool
+        is_sorted_unique: bool8
     ) -> ExitSiteCollectionResult
         requires site_index <= all_sites.length && demand_count <= demands.length
         ensures result.demand_count <= demands.length
@@ -612,7 +612,7 @@ public machine collect_external_completion_demands(
             },
             true -> {
                 let site: ExternalCompletionSite = all_sites[site_index];
-                let should_resolve: bool = site.reachable_from_entry || include_dormant_sites;
+                let should_resolve: bool8 = site.reachable_from_entry || include_dormant_sites;
                 match !should_resolve {
                     true -> walk_sites(include_dormant_sites, all_sites, site_index + 1u64, demands, demand_count, is_sorted_unique),
                     false ->
@@ -636,7 +636,7 @@ public machine collect_external_completion_demands(
                                             false ->
                                                 match demand_count < demands.length {
                                                     true -> {
-                                                        let next_sorted: bool = match demand_count == 0u64 {
+                                                        let next_sorted: bool8 = match demand_count == 0u64 {
                                                             true -> true,
                                                             false -> is_sorted_unique && demand_less(demands[demand_count - 1u64], demand)
                                                         };
@@ -666,7 +666,7 @@ public machine collect_external_completion_demands(
                                                                             demand_count: compacted
                                                                         },
                                                                     true -> {
-                                                                        let next_sorted: bool = match compacted == 0u64 {
+                                                                        let next_sorted: bool8 = match compacted == 0u64 {
                                                                             true -> true,
                                                                             false -> demand_less(demands[compacted - 1u64], demand)
                                                                         };
@@ -698,10 +698,10 @@ public machine collect_external_completion_demands(
 // (`#18994`): cohort `require_all_exit_sites` supplies are never accepted as
 // compiler-evaluation supplies.
 public machine compiler_evaluation_supplies_valid(
-    require_all_exit_sites: bool,
-    code_identity_matches: bool,
-    providers_match: bool,
-    target_machines_match: bool
-) -> bool {
+    require_all_exit_sites: bool8,
+    code_identity_matches: bool8,
+    providers_match: bool8,
+    target_machines_match: bool8
+) -> bool8 {
     !require_all_exit_sites && code_identity_matches && providers_match && target_machines_match
 }

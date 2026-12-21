@@ -15,7 +15,7 @@ machine stage_scalar_field_loop(
     byte_order: u8,
     destination: @mutable [u8],
     idx: u64,
-    matched: bool
+    matched: bool8
 ) -> u8
     requires idx <= entries.length
     terminates by entries.length - idx {
@@ -62,7 +62,7 @@ machine preflight_stage_scalar_field_loop(
     field_key: u64,
     width_bits: u64,
     idx: u64,
-    matched: bool
+    matched: bool8
 ) -> u8
     requires entry_count <= entries.length
     requires idx <= entry_count
@@ -138,11 +138,11 @@ public machine stage_scalar_field(
 
 data FieldScanSummary [copy] {
     match_count: u64;
-    has_at: bool;
-    has_bits: bool;
-    has_invalid_kind: bool;
+    has_at: bool8;
+    has_bits: bool8;
+    has_invalid_kind: bool8;
     max_source_end: u64;
-    overflowed: bool;
+    overflowed: bool8;
     single_at_offset: u64;
 }
 
@@ -310,7 +310,7 @@ machine preflight_gather_chunks_loop(
     offset_count: u64,
     chunk_size: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires offset_count <= offsets.length
     requires idx <= offset_count
     terminates by offset_count - idx {
@@ -476,7 +476,7 @@ machine decode_at_aggregate_field(
                                 )) {
                                 true -> |mat|::MAT_ERR_STRIDE_OR_ALIGN,
                                 false -> {
-                                    let extent_matches: bool = collected > 0u64 && field.byte_size % collected == 0u64 && field.byte_size / collected == field.element_byte_size;
+                                    let extent_matches: bool8 = collected > 0u64 && field.byte_size % collected == 0u64 && field.byte_size / collected == field.element_byte_size;
                                     transition (!extent_matches) {
                                         true -> |mat|::MAT_ERR_INVALID_SHAPE,
                                         false -> {

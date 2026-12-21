@@ -50,7 +50,7 @@ public data BuildNativeBindingOrigin [copy] {
 }
 
 public data EvaluatedBindingInputs [copy] {
-    has_producer_package: bool;
+    has_producer_package: bool8;
     producer_package: [u8; 32];
     producer_closure_digest: [u8; 32];
     evaluator_semantics_marker: u32;
@@ -64,7 +64,7 @@ public data EvaluatedBindingInputs [copy] {
 public data EvaluatedBindingReceipt [copy] {
     inputs: EvaluatedBindingInputs;
     producer_callable_identity: u32;
-    has_build_origin: bool;
+    has_build_origin: bool8;
     build_origin: BuildNativeBindingOrigin;
     identity: [u8; 32];
 }

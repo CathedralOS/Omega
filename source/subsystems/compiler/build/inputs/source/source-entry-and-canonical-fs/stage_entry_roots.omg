@@ -30,15 +30,15 @@ public data TextSpan [copy] {
 public data RootBindingItem [copy] {
     kind: u8;
     described_path_id: u64;
-    authored_is_build: bool;
-    has_matching_free_machine: bool;
+    authored_is_build: bool8;
+    has_matching_free_machine: bool8;
 }
 
 public data StageRootsOutcome [copy] {
     status: u8;
-    selected_entry_is_build_omg: bool;
-    selected_entry_is_main_omg: bool;
-    has_build_machine: bool;
+    selected_entry_is_build_omg: bool8;
+    selected_entry_is_main_omg: bool8;
+    has_build_machine: bool8;
     product_root_kind: u8;
 }
 
@@ -60,7 +60,7 @@ public machine same_file_spelling(
     left: TextSpan,
     right: TextSpan,
     main_separator: u8
-) -> bool {
+) -> bool8 {
     transition left.len == right.len && left.offset <= pool.length && right.offset <= pool.length {
         false -> false,
         true -> {
@@ -91,14 +91,13 @@ machine spelling_loop(
     len: u64,
     idx: u64,
     main_separator: u8
-) -> bool
+) -> bool8
     requires l_off <= pool.length
     requires len <= pool.length - l_off
     requires r_off <= pool.length
     requires len <= pool.length - r_off
     requires idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition idx == len {
         true -> true,
         false -> {
@@ -117,9 +116,8 @@ public machine named_source_selected_by(
     self_path_id: u64,
     bindings: @[RootBindingItem],
     binding_count: u64
-) -> bool
-    requires binding_count <= bindings.length
-{
+) -> bool8
+    requires binding_count <= bindings.length {
     selected_by_loop(self_path_id, bindings, binding_count, 0u64)
 }
 
@@ -128,16 +126,15 @@ machine selected_by_loop(
     bindings: @[RootBindingItem],
     binding_count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires binding_count <= bindings.length
     requires idx <= binding_count
-    terminates by binding_count - idx
-{
+    terminates by binding_count - idx {
     transition idx == binding_count {
         true -> false,
         false -> {
             let b: RootBindingItem = bindings[idx];
-            let matched: bool = match b.kind == BINDING_DESCRIBED {
+            let matched: bool8 = match b.kind == BINDING_DESCRIBED {
                 true -> b.described_path_id == self_path_id,
                 false ->
                     match b.kind == BINDING_AUTHORED_PATH {
@@ -155,7 +152,7 @@ machine selected_by_loop(
 
 // Mirrors `NamedSource::product_main`.
 public machine select_product_main(
-    has_product_scope_file: bool,
+    has_product_scope_file: bool8,
     free_main_count: u64
 ) -> u8 {
     transition !has_product_scope_file || free_main_count == 0u64 {
@@ -171,12 +168,12 @@ public machine select_product_main(
 
 // Mirrors `CapturedBuildEntry::check_capture`.
 public machine check_captured_build_entry(
-    is_successor: bool,
-    has_source_owner: bool,
-    owner_matches_capture: bool,
-    has_source_capture: bool,
-    package_has_captured_root_owning_path: bool,
-    relative_build_entry_valid: bool
+    is_successor: bool8,
+    has_source_owner: bool8,
+    owner_matches_capture: bool8,
+    has_source_capture: bool8,
+    package_has_captured_root_owning_path: bool8,
+    relative_build_entry_valid: bool8
 ) -> u8 {
     transition !is_successor {
         true -> ENTRY_OK,
@@ -201,17 +198,17 @@ public machine check_captured_build_entry(
 
 // Mirrors `StageRoots::prepare` selection and validation logic.
 public machine prepare_stage_roots(
-    is_successor: bool,
-    operand_is_dir: bool,
-    dir_has_build_omg: bool,
-    canonical_spelling_matches_root: bool,
-    canonical_is_regular_file: bool,
+    is_successor: bool8,
+    operand_is_dir: bool8,
+    dir_has_build_omg: bool8,
+    canonical_spelling_matches_root: bool8,
+    canonical_is_regular_file: bool8,
     free_build_count: u64,
-    has_free_main: bool,
-    fallback_main_differs_and_is_file: bool
+    has_free_main: bool8,
+    fallback_main_differs_and_is_file: bool8
 ) -> StageRootsOutcome {
-    let pick_build_omg: bool = !is_successor && operand_is_dir && dir_has_build_omg;
-    let pick_main_omg: bool = !is_successor && operand_is_dir && !dir_has_build_omg;
+    let pick_build_omg: bool8 = !is_successor && operand_is_dir && dir_has_build_omg;
+    let pick_main_omg: bool8 = !is_successor && operand_is_dir && !dir_has_build_omg;
     transition is_successor && (!canonical_spelling_matches_root || !canonical_is_regular_file) {
         true ->
             StageRootsOutcome {
@@ -232,7 +229,7 @@ public machine prepare_stage_roots(
                         product_root_kind: PRODUCT_ROOT_NONE
                     },
                 false -> {
-                    let has_build: bool = free_build_count == 1u64;
+                    let has_build: bool8 = free_build_count == 1u64;
                     transition is_successor && !has_build {
                         true ->
                             StageRootsOutcome {
@@ -260,10 +257,10 @@ public machine prepare_stage_roots(
 }
 
 machine select_product_root_kind(
-    has_build: bool,
-    has_free_main: bool,
-    is_successor: bool,
-    fallback_main_differs_and_is_file: bool
+    has_build: bool8,
+    has_free_main: bool8,
+    is_successor: bool8,
+    fallback_main_differs_and_is_file: bool8
 ) -> u8 {
     transition !has_build || has_free_main {
         true -> PRODUCT_ROOT_SELF,
@@ -283,13 +280,12 @@ machine select_product_root_kind(
 
 // Mirrors `StageRoots::build_entry`.
 public machine resolve_build_entry(
-    has_build: bool,
+    has_build: bool8,
     build_path_id: u64,
     selected_files: @[SelectedSourceRow],
     selected_count: u64
 ) -> BuildEntryResolveOutcome
-    requires selected_count <= selected_files.length
-{
+    requires selected_count <= selected_files.length {
     transition !has_build {
         true -> BuildEntryResolveOutcome { status: ENTRY_NONE, source_id: 0u64 },
         false -> find_build_scope_file(build_path_id, selected_files, selected_count, 0u64)
@@ -304,8 +300,7 @@ machine find_build_scope_file(
 ) -> BuildEntryResolveOutcome
     requires selected_count <= selected_files.length
     requires idx <= selected_count
-    terminates by selected_count - idx
-{
+    terminates by selected_count - idx {
     transition idx == selected_count {
         true -> BuildEntryResolveOutcome { status: ENTRY_ERR_BUILD_SOURCE_NOT_ALLOWED, source_id: 0u64 },
         false -> {

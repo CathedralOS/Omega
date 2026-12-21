@@ -22,19 +22,19 @@ public data BlockIndexPair [copy] {
 }
 
 public data BlockLookupResult [copy] {
-    found: bool;
+    found: bool8;
     slot_index: u64;
 }
 
 public data PurposeConfig [copy] {
     effective_slot_kind: u32;
-    tracks_scalar_premises: bool;
+    tracks_scalar_premises: bool8;
 }
 
 public data OperationPrivacySample [copy] {
-    requires_native_authority: bool;
-    is_port_write: bool;
-    is_register_access: bool;
+    requires_native_authority: bool8;
+    is_port_write: bool8;
+    is_register_access: bool8;
 }
 
 public machine derive_row_purpose(
@@ -64,7 +64,7 @@ public machine classify_block_lookup_mode(
     machine classify_order(
         block_ids: @[u64],
         position: u64,
-        dense: bool
+        dense: bool8
     ) -> u32
         requires position > 0u64 && position <= block_ids.length
         terminates by block_ids.length - position {
@@ -84,7 +84,7 @@ machine linear_unique_block_loop(
     block_ids: @[u64],
     target_block_id: u64,
     scan_index: u64,
-    found_any: bool,
+    found_any: bool8,
     found_slot: u64
 ) -> BlockLookupResult
     requires scan_index <= block_ids.length
@@ -108,7 +108,7 @@ machine linear_unique_block_loop(
 machine search_blocks(
     block_ids: @[u64],
     sorted_pairs: @[BlockIndexPair],
-    ordered: bool,
+    ordered: bool8,
     target: u64,
     start: u64,
     span: u64
@@ -180,7 +180,7 @@ public machine lookup_unique_block(
 machine operations_are_typed_memory_loop(
     operations: @[OperationPrivacySample],
     operation_index: u64
-) -> bool
+) -> bool8
     requires operation_index <= operations.length
     terminates by operations.length - operation_index {
     match operation_index == operations.length {
@@ -197,7 +197,7 @@ machine operations_are_typed_memory_loop(
 
 public machine is_machine_typed_memory(
     operations: @[OperationPrivacySample]
-) -> bool {
+) -> bool8 {
     operations_are_typed_memory_loop(operations, 0u64)
 }
 
@@ -206,7 +206,7 @@ machine sorted_u64_contains_loop(
     target_value: u64,
     low_index: u64,
     high_index: u64
-) -> bool
+) -> bool8
     requires low_index <= high_index
     requires high_index <= sorted_values.length
     terminates by high_index - low_index {
@@ -239,21 +239,21 @@ machine sorted_u64_contains_loop(
 
 public machine has_no_native_write_reach(
     published_service_ceiling: @[u64],
-    has_upgrade_service: bool,
+    has_upgrade_service: bool8,
     upgrade_service_id: u64,
-    has_raw_write_service: bool,
+    has_raw_write_service: bool8,
     raw_write_service_id: u64
-) -> bool {
+) -> bool8 {
     match published_service_ceiling.length == 0u64 {
         true -> true,
         false -> {
-            let reaches_upgrade: bool = has_upgrade_service && sorted_u64_contains_loop(
+            let reaches_upgrade: bool8 = has_upgrade_service && sorted_u64_contains_loop(
                 published_service_ceiling,
                 upgrade_service_id,
                 0u64,
                 published_service_ceiling.length
             );
-            let reaches_raw_write: bool = has_raw_write_service && sorted_u64_contains_loop(
+            let reaches_raw_write: bool8 = has_raw_write_service && sorted_u64_contains_loop(
                 published_service_ceiling,
                 raw_write_service_id,
                 0u64,
@@ -287,7 +287,7 @@ machine advance_output_cursor(
 public machine sorted_outputs_cover_unique_slots_u64(
     sorted_slots: @[u64],
     sorted_outputs: @[u64]
-) -> bool {
+) -> bool8 {
     cover_unique_slots_loop(sorted_slots, 0u64, sorted_outputs, 0u64)
 }
 
@@ -296,7 +296,7 @@ machine cover_unique_slots_loop(
     slot_cursor: u64,
     sorted_outputs: @[u64],
     output_cursor: u64
-) -> bool
+) -> bool8
     requires slot_cursor <= sorted_slots.length
     requires output_cursor <= sorted_outputs.length
     terminates by sorted_slots.length - slot_cursor {
@@ -312,7 +312,7 @@ machine cover_unique_slots_loop(
                         false -> false,
                         true -> {
                             let next_cursor: u64 = matched_cursor + 1u64;
-                            let duplicated: bool = next_cursor < sorted_outputs.length && sorted_outputs[next_cursor] == required_slot;
+                            let duplicated: bool8 = next_cursor < sorted_outputs.length && sorted_outputs[next_cursor] == required_slot;
                             match duplicated {
                                 true -> false,
                                 false -> cover_unique_slots_loop(sorted_slots, slot_cursor + 1u64, sorted_outputs, next_cursor)

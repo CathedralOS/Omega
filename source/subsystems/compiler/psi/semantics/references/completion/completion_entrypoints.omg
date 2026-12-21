@@ -21,6 +21,6 @@ public machine lookup_occurrence_indexed(
 public machine parameter_accepts_stored_references(
     param_access: u64,
     shape: |rc|::ParamShapeRow
-) -> bool {
+) -> bool8 {
     |rc|::parameter_accepts_stored_references(param_access, shape)
 }

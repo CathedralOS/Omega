@@ -16,7 +16,7 @@ public const CHARGE_ERR_OVERFLOW: u8 = 4u8;
 public const CHARGE_ERR_LIMIT_REACHED: u8 = 5u8;
 
 public data CheckedU64 [copy] {
-    ok: bool;
+    ok: bool8;
     value: u64;
 }
 
@@ -338,7 +338,7 @@ machine release_storage_amounts(
     inv: @mutable EvaluationInvocationAccount,
     cells: u64,
     payload_bytes: u64
-) -> bool {
+) -> bool8 {
     match inv.sponsor_id == sponsor.sponsor_id {
         false -> false,
         true ->
@@ -634,7 +634,7 @@ public machine sponsor_charge_pure_usage(
         let rb: CheckedU64 = charged_total(sponsor.result_payload_bytes, usage.result_payload_bytes, sponsor.limits.maximum_result_payload_bytes);
         let lc: CheckedU64 = charged_total(sponsor.live_storage_cells, usage.peak_live_storage_cells, sponsor.limits.maximum_live_storage_cells);
         let lb: CheckedU64 = charged_total(sponsor.live_payload_bytes, usage.peak_live_payload_bytes, sponsor.limits.maximum_live_payload_bytes);
-        let any_overflow: bool = (!w.ok && w.value == 0u64) || (!l.ok && l.value == 0u64) || (!rc.ok && rc.value == 0u64) || (!rb.ok && rb.value == 0u64)
+        let any_overflow: bool8 = (!w.ok && w.value == 0u64) || (!l.ok && l.value == 0u64) || (!rc.ok && rc.value == 0u64) || (!rb.ok && rb.value == 0u64)
             || (!lc.ok && lc.value == 0u64) || (!lb.ok && lb.value == 0u64);
         match any_overflow {
             true -> UsageChargeResult { error: CHARGE_ERR_OVERFLOW, usage: usage },

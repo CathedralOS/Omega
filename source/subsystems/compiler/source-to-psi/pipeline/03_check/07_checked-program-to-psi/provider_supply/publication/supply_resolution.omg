@@ -77,12 +77,12 @@ public data NativeBindingRow [copy] {
     target_id: u32;
     slot_symbol: |validation|::SymbolIdentity;
     requirement_symbol: |validation|::SymbolIdentity;
-    application_present: bool;
-    is_import_locator: bool;
-    has_type_parameters: bool;
+    application_present: bool8;
+    is_import_locator: bool8;
+    has_type_parameters: bool8;
     materialized_identity_id: u32;
-    materialization_ok: bool;
-    matches_any_slot_requirement: bool;
+    materialization_ok: bool8;
+    matches_any_slot_requirement: bool8;
 }
 
 public data JudgedProviderRow [copy] {
@@ -131,7 +131,7 @@ public data ReachedNativeBindingRow [copy] {
 public data PackageReviewBindingEntry [copy] {
     boundary_id: u32;
     binding_index: u32;
-    is_unused_generic_import: bool;
+    is_unused_generic_import: bool8;
 }
 
 public data PackageReviewBindingsResult [copy] {
@@ -196,8 +196,8 @@ public machine choose_supply(
                 },
             false -> {
                 let candidate: ProviderSupplyCandidate = rows[supply_index];
-                let authority_valid: bool = candidate.authority >= AUTHORITY_TARGET_DEFAULT && candidate.authority <= AUTHORITY_BUILD;
-                let kind_valid: bool = candidate.selection_kind == SUPPLY_KIND_CHECKED || candidate.selection_kind == SUPPLY_KIND_NATIVE;
+                let authority_valid: bool8 = candidate.authority >= AUTHORITY_TARGET_DEFAULT && candidate.authority <= AUTHORITY_BUILD;
+                let kind_valid: bool8 = candidate.selection_kind == SUPPLY_KIND_CHECKED || candidate.selection_kind == SUPPLY_KIND_NATIVE;
                 transition !authority_valid || !kind_valid {
                     true -> ChooseSupplyResult {
                             status: CHOOSE_UNSUPPLIED,
@@ -322,7 +322,7 @@ public machine build_declaration_boundary_index(
 
 machine count_provider_declarations(
     boundary_declarations: @[|validation|::BoundaryDeclarationRow],
-    accessor_bitmap: @[bool],
+    accessor_bitmap: @[bool8],
     declaration_index: u64,
     counted: u64
 ) -> u64
@@ -332,7 +332,7 @@ machine count_provider_declarations(
         true -> counted,
         false -> {
             let declaration: |validation|::BoundaryDeclarationRow = boundary_declarations[declaration_index];
-            let excluded: bool = |validation|::is_direct_compiler_primitive(declaration) || |validation|::is_generated_accessor_from_bitmap(
+            let excluded: bool8 = |validation|::is_direct_compiler_primitive(declaration) || |validation|::is_generated_accessor_from_bitmap(
                 accessor_bitmap,
                 declaration.boundary_id
             );
@@ -351,7 +351,7 @@ machine matches_provider_candidate(
     machine_id: u32,
     expected_identity_id: u32,
     candidate_index: u64
-) -> bool
+) -> bool8
     requires candidate_index <= provider_candidates.length
     terminates by provider_candidates.length - candidate_index {
     transition candidate_index >= provider_candidates.length {
@@ -381,11 +381,11 @@ machine find_judged_realization(
         true -> |validation|::NO_INDEX,
         false -> {
             let judged: JudgedProviderRow = judged_providers[judged_index];
-            let symbol_match: bool = |validation|::symbol_equals(judged.provider_symbol, provider_symbol) && |validation|::symbol_equals(
+            let symbol_match: bool8 = |validation|::symbol_equals(judged.provider_symbol, provider_symbol) && |validation|::symbol_equals(
                 judged.requirement_symbol,
                 requirement_symbol
             );
-            let application_match: bool = match required_application_identity_id == |validation|::NO_APPLICATION {
+            let application_match: bool8 = match required_application_identity_id == |validation|::NO_APPLICATION {
                 true -> true,
                 false -> matches_provider_candidate(provider_candidates, boundary_id, judged.machine_id, required_application_identity_id, 0u64)
             };
@@ -426,7 +426,7 @@ machine sort_demanded_requirements_by_boundary(
         buffer: @[DemandedRequirementRow],
         count: u64,
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires count <= buffer.length && idx <= count
         terminates by count - idx {
         transition idx >= count {
@@ -536,7 +536,7 @@ machine sort_demanded_numeric_by_boundary(
         buffer: @[DemandedNumericRow],
         count: u64,
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires count <= buffer.length && idx <= count
         terminates by count - idx {
         transition idx >= count {
@@ -627,7 +627,7 @@ machine sort_demanded_numeric_by_boundary(
 }
 
 machine clear_bool_slice(
-    flags: @mutable [bool],
+    flags: @mutable [bool8],
     slot_index: u64
 )
     requires slot_index <= flags.length
@@ -659,12 +659,12 @@ machine clear_u32_slice(
 
 data EnqueueOutcome [copy] {
     queue_tail: u64;
-    overflowed: bool;
+    overflowed: bool8;
 }
 
 machine enqueue_machine_if_unvisited(
     machine_id: u32,
-    visited_machines: @mutable [bool],
+    visited_machines: @mutable [bool8],
     machine_queue: @mutable [u32],
     queue_tail: u64
 ) -> EnqueueOutcome {
@@ -697,7 +697,7 @@ public machine prepare_target_supply(
     callbacks: @[|validation|::CallbackApplicationRow],
     task_activation_origins: @[u8],
     boundary_declarations: @[|validation|::BoundaryDeclarationRow],
-    accessor_bitmap: @[bool],
+    accessor_bitmap: @[bool8],
     declared_requirements: @[|validation|::ReachedBoundaryRequirement],
     boundary_source_symbols: @[|validation|::SymbolIdentity],
     initial_roots: @[u32],
@@ -711,22 +711,22 @@ public machine prepare_target_supply(
     default_selections: @[TargetDefaultSelectionRow],
     native_bindings: @[NativeBindingRow],
     operator_family_coordinates: @[|validation|::SymbolIdentity],
-    capabilities_present: bool,
+    capabilities_present: bool8,
     capabilities_target_id: u32,
     capability_entries: @[|validation|::NumericSupportEntry],
     declared_index_by_boundary: @[u32],
     declaration_index_by_boundary: @[u32],
     explicit_boundary_ids: @[u32],
     explicit_boundary_count: u64,
-    scratch_visited_machines: @mutable [bool],
+    scratch_visited_machines: @mutable [bool8],
     scratch_machine_queue: @mutable [u32],
-    scratch_visited_boundaries: @mutable [bool],
+    scratch_visited_boundaries: @mutable [bool8],
     scratch_resolved_machine_by_boundary: @mutable [u32],
     scratch_supplies: @mutable [ProviderSupplyCandidate],
     out_demanded_requirements: @mutable [DemandedRequirementRow],
     out_demanded_numeric: @mutable [DemandedNumericRow]
 ) -> PrepareSupplySummary {
-    let purpose_invalid: bool = purpose != PURPOSE_PRODUCT && purpose != PURPOSE_COMPILER_INVOCATION;
+    let purpose_invalid: bool8 = purpose != PURPOSE_PRODUCT && purpose != PURPOSE_COMPILER_INVOCATION;
     let initial_unplanned: u8 = match purpose == PURPOSE_PRODUCT {
         true -> |validation|::unplanned_demands_mask(demand_summary, callbacks, task_activation_origins),
         false -> |validation|::UNPLANNED_NONE
@@ -804,10 +804,10 @@ public machine prepare_target_supply(
     machine seed_initial_roots(
         roots: @[u32],
         root_index: u64,
-        visited_machines: @mutable [bool],
+        visited_machines: @mutable [bool8],
         machine_queue: @mutable [u32],
         queue_tail: u64,
-        overflowed: bool
+        overflowed: bool8
     ) -> EnqueueOutcome
         requires root_index <= roots.length
         terminates by roots.length - root_index {
@@ -823,10 +823,10 @@ public machine prepare_target_supply(
     machine seed_admitted_callbacks(
         callback_rows: @[|validation|::CallbackApplicationRow],
         callback_index: u64,
-        visited_machines: @mutable [bool],
+        visited_machines: @mutable [bool8],
         machine_queue: @mutable [u32],
         queue_tail: u64,
-        overflowed: bool
+        overflowed: bool8
     ) -> EnqueueOutcome
         requires callback_index <= callback_rows.length
         terminates by callback_rows.length - callback_index {
@@ -874,7 +874,7 @@ public machine prepare_target_supply(
         selection_index: u64,
         supplies_buffer: @mutable [ProviderSupplyCandidate],
         written_count: u64,
-        overflowed: bool
+        overflowed: bool8
     ) -> CollectSuppliesOutcome
         requires selection_index <= build_rows.length
         terminates by build_rows.length - selection_index {
@@ -886,7 +886,7 @@ public machine prepare_target_supply(
                 },
             false -> {
                 let selection: |validation|::ProviderSelectionRow = build_rows[selection_index];
-                let matches: bool = |validation|::selection_applies_to_target(selection.target_id, target_id) && |validation|::names_requirement(
+                let matches: bool8 = |validation|::selection_applies_to_target(selection.target_id, target_id) && |validation|::names_requirement(
                     selection,
                     family_coordinates,
                     requirement
@@ -948,7 +948,7 @@ public machine prepare_target_supply(
         default_index: u64,
         supplies_buffer: @mutable [ProviderSupplyCandidate],
         written_count: u64,
-        overflowed: bool
+        overflowed: bool8
     ) -> CollectSuppliesOutcome
         requires default_index <= default_rows.length
         terminates by default_rows.length - default_index {
@@ -960,8 +960,8 @@ public machine prepare_target_supply(
                 },
             false -> {
                 let row: TargetDefaultSelectionRow = default_rows[default_index];
-                let group_ok: bool = row.group_target_id == |validation|::ANY_TARGET || row.group_target_id == target_id;
-                let matches: bool = group_ok && |validation|::selection_applies_to_target(row.selection.target_id, target_id) && |validation|::names_requirement(
+                let group_ok: bool8 = row.group_target_id == |validation|::ANY_TARGET || row.group_target_id == target_id;
+                let matches: bool8 = group_ok && |validation|::selection_applies_to_target(row.selection.target_id, target_id) && |validation|::names_requirement(
                     row.selection,
                     family_coordinates,
                     requirement
@@ -1022,8 +1022,8 @@ public machine prepare_target_supply(
         binding_index: u64,
         supplies_buffer: @mutable [ProviderSupplyCandidate],
         written_count: u64,
-        had_error: bool,
-        overflowed: bool
+        had_error: bool8,
+        overflowed: bool8
     ) -> CollectSuppliesOutcome
         requires binding_index <= native_rows.length
         terminates by native_rows.length - binding_index {
@@ -1035,11 +1035,11 @@ public machine prepare_target_supply(
                 },
             false -> {
                 let binding: NativeBindingRow = native_rows[binding_index];
-                let slot_match: bool = binding.target_id == target_id && |validation|::symbol_equals(binding.slot_symbol, requirement.slot_symbol);
+                let slot_match: bool8 = binding.target_id == target_id && |validation|::symbol_equals(binding.slot_symbol, requirement.slot_symbol);
                 transition !slot_match {
                     true -> collect_native(requirement, target_id, native_rows, binding_index + 1u64, supplies_buffer, written_count, had_error, overflowed),
                     false -> {
-                        let req_match: bool = binding.matches_any_slot_requirement || |validation|::symbol_equals(
+                        let req_match: bool8 = binding.matches_any_slot_requirement || |validation|::symbol_equals(
                             binding.requirement_symbol,
                             requirement.requirement_symbol
                         );
@@ -1105,7 +1105,7 @@ public machine prepare_target_supply(
         purpose: u8,
         requested_target_id: u32,
         boundary_declarations: @[|validation|::BoundaryDeclarationRow],
-        accessor_bitmap: @[bool],
+        accessor_bitmap: @[bool8],
         declared_requirements: @[|validation|::ReachedBoundaryRequirement],
         boundary_source_symbols: @[|validation|::SymbolIdentity],
         judged_providers: @[JudgedProviderRow],
@@ -1114,14 +1114,14 @@ public machine prepare_target_supply(
         default_selections: @[TargetDefaultSelectionRow],
         native_bindings: @[NativeBindingRow],
         operator_family_coordinates: @[|validation|::SymbolIdentity],
-        capabilities_present: bool,
+        capabilities_present: bool8,
         capabilities_target_id: u32,
         capability_entries: @[|validation|::NumericSupportEntry],
         declared_index_by_boundary: @[u32],
         declaration_index_by_boundary: @[u32],
-        scratch_visited_machines: @mutable [bool],
+        scratch_visited_machines: @mutable [bool8],
         scratch_machine_queue: @mutable [u32],
-        scratch_visited_boundaries: @mutable [bool],
+        scratch_visited_boundaries: @mutable [bool8],
         scratch_resolved_machine_by_boundary: @mutable [u32],
         scratch_supplies: @mutable [ProviderSupplyCandidate],
         out_demanded_requirements: @mutable [DemandedRequirementRow],
@@ -1155,7 +1155,7 @@ public machine prepare_target_supply(
                             true -> declaration_index_by_boundary[boundary_slot],
                             false -> |validation|::NO_INDEX
                         };
-                        let declaration_present: bool = declaration_index != |validation|::NO_INDEX && (declaration_index as u64) < boundary_declarations.length;
+                        let declaration_present: bool8 = declaration_index != |validation|::NO_INDEX && (declaration_index as u64) < boundary_declarations.length;
                         let declaration: |validation|::BoundaryDeclarationRow = match declaration_present {
                             true -> boundary_declarations[declaration_index as u64],
                             false ->
@@ -1168,7 +1168,7 @@ public machine prepare_target_supply(
                                     execution_mode: |validation|::EXECUTION_PROVIDER
                                 }
                         };
-                        let is_compiler_direct: bool = declaration_present && (|validation|::is_direct_compiler_primitive(declaration) || |validation|::is_generated_accessor_from_bitmap(
+                        let is_compiler_direct: bool8 = declaration_present && (|validation|::is_direct_compiler_primitive(declaration) || |validation|::is_generated_accessor_from_bitmap(
                             accessor_bitmap,
                             boundary_id
                         ));
@@ -1233,10 +1233,10 @@ public machine prepare_target_supply(
         boundary_source_symbols: @[|validation|::SymbolIdentity],
         judged_providers: @[JudgedProviderRow],
         provider_candidates: @[ProviderCandidateRow],
-        capabilities_present: bool,
+        capabilities_present: bool8,
         capabilities_target_id: u32,
         capability_entries: @[|validation|::NumericSupportEntry],
-        scratch_visited_machines: @mutable [bool],
+        scratch_visited_machines: @mutable [bool8],
         scratch_machine_queue: @mutable [u32],
         scratch_resolved_machine_by_boundary: @mutable [u32],
         out_demanded_numeric: @mutable [DemandedNumericRow],
@@ -1245,7 +1245,7 @@ public machine prepare_target_supply(
         numeric_count: u64,
         refusal_mask: u32
     ) -> BoundaryDecisionState {
-        let should_check_numeric: bool = purpose == PURPOSE_PRODUCT && declaration.has_numeric_intrinsic && requested_target_id != |validation|::ANY_TARGET;
+        let should_check_numeric: bool8 = purpose == PURPOSE_PRODUCT && declaration.has_numeric_intrinsic && requested_target_id != |validation|::ANY_TARGET;
         transition !should_check_numeric {
             true ->
                 BoundaryDecisionState {
@@ -1272,7 +1272,7 @@ public machine prepare_target_supply(
                         },
                     1u8 -> {
                         let boundary_slot: u64 = boundary_id as u64;
-                        let has_symbol: bool = boundary_slot < boundary_source_symbols.length && (boundary_source_symbols[boundary_slot].arena_index != 0u32
+                        let has_symbol: bool8 = boundary_slot < boundary_source_symbols.length && (boundary_source_symbols[boundary_slot].arena_index != 0u32
                             || boundary_source_symbols[boundary_slot].generation != 0u32);
                         match !has_symbol {
                             true ->
@@ -1349,7 +1349,7 @@ public machine prepare_target_supply(
 
     machine handle_provider_requirement(
         boundary_id: u32,
-        declaration_present: bool,
+        declaration_present: bool8,
         declaration: |validation|::BoundaryDeclarationRow,
         requested_target_id: u32,
         declared_requirements: @[|validation|::ReachedBoundaryRequirement],
@@ -1360,7 +1360,7 @@ public machine prepare_target_supply(
         native_bindings: @[NativeBindingRow],
         operator_family_coordinates: @[|validation|::SymbolIdentity],
         declared_index_by_boundary: @[u32],
-        scratch_visited_machines: @mutable [bool],
+        scratch_visited_machines: @mutable [bool8],
         scratch_machine_queue: @mutable [u32],
         scratch_resolved_machine_by_boundary: @mutable [u32],
         scratch_supplies: @mutable [ProviderSupplyCandidate],
@@ -1375,7 +1375,7 @@ public machine prepare_target_supply(
             true -> declared_index_by_boundary[boundary_slot],
             false -> |validation|::NO_INDEX
         };
-        let requirement_present: bool = requirement_index != |validation|::NO_INDEX && (requirement_index as u64) < declared_requirements.length;
+        let requirement_present: bool8 = requirement_index != |validation|::NO_INDEX && (requirement_index as u64) < declared_requirements.length;
         transition !requirement_present {
             true ->
                 BoundaryDecisionState {
@@ -1555,10 +1555,10 @@ public machine prepare_target_supply(
         callee_ids: @[u32],
         edge_index: u64,
         edge_end: u64,
-        visited_machines: @mutable [bool],
+        visited_machines: @mutable [bool8],
         machine_queue: @mutable [u32],
         queue_tail: u64,
-        overflowed: bool
+        overflowed: bool8
     ) -> EnqueueOutcome
         requires edge_index <= callee_ids.length
         terminates by callee_ids.length - edge_index {
@@ -1578,7 +1578,7 @@ public machine prepare_target_supply(
         purpose: u8,
         requested_target_id: u32,
         boundary_declarations: @[|validation|::BoundaryDeclarationRow],
-        accessor_bitmap: @[bool],
+        accessor_bitmap: @[bool8],
         declared_requirements: @[|validation|::ReachedBoundaryRequirement],
         boundary_source_symbols: @[|validation|::SymbolIdentity],
         judged_providers: @[JudgedProviderRow],
@@ -1587,14 +1587,14 @@ public machine prepare_target_supply(
         default_selections: @[TargetDefaultSelectionRow],
         native_bindings: @[NativeBindingRow],
         operator_family_coordinates: @[|validation|::SymbolIdentity],
-        capabilities_present: bool,
+        capabilities_present: bool8,
         capabilities_target_id: u32,
         capability_entries: @[|validation|::NumericSupportEntry],
         declared_index_by_boundary: @[u32],
         declaration_index_by_boundary: @[u32],
-        scratch_visited_machines: @mutable [bool],
+        scratch_visited_machines: @mutable [bool8],
         scratch_machine_queue: @mutable [u32],
-        scratch_visited_boundaries: @mutable [bool],
+        scratch_visited_boundaries: @mutable [bool8],
         scratch_resolved_machine_by_boundary: @mutable [u32],
         scratch_supplies: @mutable [ProviderSupplyCandidate],
         out_demanded_requirements: @mutable [DemandedRequirementRow],
@@ -1687,7 +1687,7 @@ public machine prepare_target_supply(
         purpose: u8,
         requested_target_id: u32,
         boundary_declarations: @[|validation|::BoundaryDeclarationRow],
-        accessor_bitmap: @[bool],
+        accessor_bitmap: @[bool8],
         declared_requirements: @[|validation|::ReachedBoundaryRequirement],
         boundary_source_symbols: @[|validation|::SymbolIdentity],
         machine_callee_offsets: @[u32],
@@ -1700,16 +1700,16 @@ public machine prepare_target_supply(
         default_selections: @[TargetDefaultSelectionRow],
         native_bindings: @[NativeBindingRow],
         operator_family_coordinates: @[|validation|::SymbolIdentity],
-        capabilities_present: bool,
+        capabilities_present: bool8,
         capabilities_target_id: u32,
         capability_entries: @[|validation|::NumericSupportEntry],
         declared_index_by_boundary: @[u32],
         declaration_index_by_boundary: @[u32],
         explicit_boundary_ids: @[u32],
         explicit_boundary_count: u64,
-        scratch_visited_machines: @mutable [bool],
+        scratch_visited_machines: @mutable [bool8],
         scratch_machine_queue: @mutable [u32],
-        scratch_visited_boundaries: @mutable [bool],
+        scratch_visited_boundaries: @mutable [bool8],
         scratch_resolved_machine_by_boundary: @mutable [u32],
         scratch_supplies: @mutable [ProviderSupplyCandidate],
         out_demanded_requirements: @mutable [DemandedRequirementRow],
@@ -1720,13 +1720,13 @@ public machine prepare_target_supply(
         numeric_count: u64,
         refusal_mask: u32,
         rounds_completed: u32,
-        explicit_processed: bool,
+        explicit_processed: bool8,
         remaining_steps: u32
     ) -> PrepareSupplySummary
         terminates by remaining_steps {
         transition remaining_steps == 0u32 {
             true -> {
-                let has_pending_work: bool = queue_head < queue_tail || (!explicit_processed && purpose == PURPOSE_PRODUCT && explicit_boundary_count > 0u64);
+                let has_pending_work: bool8 = queue_head < queue_tail || (!explicit_processed && purpose == PURPOSE_PRODUCT && explicit_boundary_count > 0u64);
                 let final_refusal: u32 = match has_pending_work {
                     true -> refusal_mask | REFUSAL_CAPACITY_EXCEEDED,
                     false -> refusal_mask
@@ -1957,8 +1957,8 @@ public machine prepare_target_supply(
 
 data CollectSuppliesOutcome [copy] {
     supply_count: u64;
-    had_native_error: bool;
-    overflowed: bool;
+    had_native_error: bool8;
+    overflowed: bool8;
 }
 
 data BoundaryDecisionState [copy] {
@@ -2057,7 +2057,7 @@ public machine collect_reached_native_bindings(
         seen_count: u64,
         needle: |validation|::SymbolIdentity,
         cursor_index: u64
-    ) -> bool
+    ) -> bool8
         requires cursor_index <= seen_symbols.length
         terminates by seen_symbols.length - cursor_index {
         transition cursor_index >= seen_count || cursor_index >= seen_symbols.length {
@@ -2106,7 +2106,7 @@ public machine collect_reached_native_bindings(
                         ),
                     false -> {
                         let source_symbol: |validation|::SymbolIdentity = source_symbols[boundary_slot];
-                        let applies: bool = (source_symbol.arena_index != 0u32 || source_symbol.generation != 0u32) && (binding.matches_any_slot_requirement
+                        let applies: bool8 = (source_symbol.arena_index != 0u32 || source_symbol.generation != 0u32) && (binding.matches_any_slot_requirement
                             || |validation|::symbol_equals(binding.requirement_symbol, source_symbol));
                         transition !applies {
                             true ->
@@ -2144,7 +2144,7 @@ public machine collect_reached_native_bindings(
                                         )
                                     },
                                     false -> {
-                                        let is_duplicate: bool = symbol_in_seen(seen_symbols, seen_count, source_symbol, 0u64);
+                                        let is_duplicate: bool8 = symbol_in_seen(seen_symbols, seen_count, source_symbol, 0u64);
                                         transition is_duplicate {
                                             true -> {
                                                 out_buffer[written_count] = ReachedNativeBindingRow {
@@ -2238,7 +2238,7 @@ public machine collect_package_review_bindings(
     scratch_sorted_indices: @mutable [u32],
     out_entries: @mutable [PackageReviewBindingEntry]
 ) -> PackageReviewBindingsResult {
-    let target_supply_exists: bool = any_target_supply(native_bindings, requested_target_id, 0u64);
+    let target_supply_exists: bool8 = any_target_supply(native_bindings, requested_target_id, 0u64);
     transition !target_supply_exists {
         true -> PackageReviewBindingsResult { status: REVIEW_BINDINGS_OK, entry_count: 0u64 },
         false -> {
@@ -2256,7 +2256,7 @@ public machine collect_package_review_bindings(
                             },
                         false -> {
                             sort_declaration_indices(declared_requirements, scratch_sorted_indices, indexed_count);
-                            let has_duplicate: bool = match scratch_sorted_indices.length <= 1u64 {
+                            let has_duplicate: bool8 = match scratch_sorted_indices.length <= 1u64 {
                                 true -> false,
                                 false -> any_duplicate_slot_requirement(declared_requirements, scratch_sorted_indices, indexed_count, 1u64)
                             };
@@ -2288,7 +2288,7 @@ public machine collect_package_review_bindings(
         bindings: @[NativeBindingRow],
         target_id: u32,
         binding_index: u64
-    ) -> bool
+    ) -> bool8
         requires binding_index <= bindings.length
         terminates by bindings.length - binding_index {
         transition binding_index >= bindings.length {
@@ -2350,7 +2350,7 @@ public machine collect_package_review_bindings(
             reqs: @[|validation|::ReachedBoundaryRequirement],
             left_val: u32,
             right_val: u32
-        ) -> bool {
+        ) -> bool8 {
             let l_slot: u64 = left_val as u64;
             let r_slot: u64 = right_val as u64;
             match l_slot < reqs.length && r_slot < reqs.length {
@@ -2370,7 +2370,7 @@ public machine collect_package_review_bindings(
             buffer: @[u32],
             total: u64,
             idx: u64
-        ) -> bool
+        ) -> bool8
             requires total <= buffer.length && idx <= total
             terminates by total - idx {
             transition idx >= total {
@@ -2468,7 +2468,7 @@ public machine collect_package_review_bindings(
         sorted_indices: @[u32],
         count: u64,
         position: u64
-    ) -> bool
+    ) -> bool8
         requires position <= sorted_indices.length
         terminates by sorted_indices.length - position {
         transition position == 0u64 || position >= count || position >= sorted_indices.length {
@@ -2477,7 +2477,7 @@ public machine collect_package_review_bindings(
                 let previous_position: u64 = position - 1u64;
                 let left_slot: u64 = sorted_indices[previous_position] as u64;
                 let right_slot: u64 = sorted_indices[position] as u64;
-                let same: bool = match left_slot < requirements.length && right_slot < requirements.length {
+                let same: bool8 = match left_slot < requirements.length && right_slot < requirements.length {
                     true -> compare_declared_pair(requirements[left_slot], requirements[right_slot]) == |validation|::ORDER_EQUAL,
                     false -> false
                 };
@@ -2536,7 +2536,7 @@ public machine collect_package_review_bindings(
     machine scan_slot_applications(
         binding: NativeBindingRow,
         binding_index: u32,
-        generic_import: bool,
+        generic_import: bool8,
         requirements: @[|validation|::ReachedBoundaryRequirement],
         sorted_indices: @[u32],
         count: u64,
@@ -2557,7 +2557,7 @@ public machine collect_package_review_bindings(
                         transition !|validation|::symbol_equals(requirement.slot_symbol, binding.slot_symbol) {
                             true -> PackageReviewBindingsResult { status: REVIEW_BINDINGS_OK, entry_count: written_count },
                             false -> {
-                                let skip_template: bool = generic_import && |validation|::symbol_equals(
+                                let skip_template: bool8 = generic_import && |validation|::symbol_equals(
                                     requirement.requirement_symbol,
                                     binding.requirement_symbol
                                 );
@@ -2575,7 +2575,7 @@ public machine collect_package_review_bindings(
                                             written_count
                                         ),
                                     false -> {
-                                        let applies: bool = binding.matches_any_slot_requirement || |validation|::symbol_equals(
+                                        let applies: bool8 = binding.matches_any_slot_requirement || |validation|::symbol_equals(
                                             binding.requirement_symbol,
                                             requirement.requirement_symbol
                                         );
@@ -2658,7 +2658,7 @@ public machine collect_package_review_bindings(
                 transition binding.target_id != target_id {
                     true -> walk_review_supplies(target_id, bindings, requirements, sorted_indices, count, binding_index + 1u64, out_buffer, written_count),
                     false -> {
-                        let generic_import: bool = !binding.application_present && binding.is_import_locator && binding.has_type_parameters;
+                        let generic_import: bool8 = !binding.application_present && binding.is_import_locator && binding.has_type_parameters;
                         let bounded_start_index: u64 = slot_partition_point(requirements, sorted_indices, count, binding.slot_symbol, 0u64, count);
                         let scan_result: PackageReviewBindingsResult = scan_slot_applications(
                             binding,

@@ -10,19 +10,19 @@ public trait ProgramLaunchTests {
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> ok(),
         _ -> fail()
     }
+
     machine ok() {
     }
+
     machine fail()
-        crashes? Trap
-    {
+        crashes? Trap {
         crash Trap;
     }
 }
@@ -30,8 +30,7 @@ machine require_true(
 // Mirrors `request_and_status_round_trip_through_wire_codec`.
 public machine test_ipc_request_and_status_round_trip()
     satisfies ProgramLaunchTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Pool: "--flag" (6) + "value" (5) + "in/a.txt" (8) + "in/b.bin" (8) + "out/result" (10) = 37 bytes.
     let pool: [u8; 37] = "--flagvaluein/a.txtin/b.binout/result";
     let args: [|ipc|::ByteSpan; 2] = [
@@ -119,8 +118,7 @@ public machine test_ipc_request_and_status_round_trip()
 
 public machine test_elf_pe_image_and_safe_relative_path_guards()
     satisfies ProgramLaunchTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Build a valid minimal static x86_64 ELF64 image with 1 executable PT_LOAD (64 + 56 = 120 bytes).
     mutable elf: [u8; 120];
     elf[0] = 0x7fu8;
@@ -194,8 +192,7 @@ public machine test_elf_pe_image_and_safe_relative_path_guards()
 
 public machine test_case_stem_and_host_binding_indexes()
     satisfies ProgramLaunchTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Pool: "zeta"(0..4) + "alpha"(4..9) + "mid"(9..12) + "alpha"(12..17) + "a\tb"(17..20)
     let pool: [u8; 20] = "zetaalphamidalphaa\tb";
     mutable seen: [|hbc|::CaseNameSpan; 4] = [
@@ -275,8 +272,7 @@ public machine test_case_stem_and_host_binding_indexes()
 
 public machine test_ipc_codec_fail_closed_and_atomic_buffers()
     satisfies ProgramLaunchTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. encode_request rejects invalid UTF-8 arguments without mutating `out`.
     let bad_pool: [u8; 4] = [255u8, 128u8, 97u8, 98u8];
     let bad_args: [|ipc|::ByteSpan; 1] = [|ipc|::ByteSpan { start: 0u64, len: 2u64 }];
@@ -383,8 +379,7 @@ public machine test_ipc_codec_fail_closed_and_atomic_buffers()
 
 public machine test_wired_program_authority_entrypoints()
     satisfies ProgramLaunchTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let good_name: [u8; 2] = [97u8, 98u8];
     let empty_name: [u8; 0] = [];
     require_true(|entrypoints|::validate_case_name_bytes(@good_name[..]) == |hbc|::CASE_OK);

@@ -10,7 +10,7 @@ public data ReplacementDecision [copy] {
 // Validate the entire occupied slice before permitting any writes.
 public machine evaluate_replacement_targets(
     targets: @[|payload|::PayloadTargetKey],
-    incoming_is_symbolic: bool
+    incoming_is_symbolic: bool8
 ) -> ReplacementDecision {
     transition {
         targets.length == 0u64 -> ReplacementDecision::Invalid,
@@ -23,7 +23,7 @@ public machine evaluate_replacement_targets(
     machine writable(
         targets: @[|payload|::PayloadTargetKey],
         index: u64
-    ) -> bool
+    ) -> bool8
         requires index <= targets.length
         terminates by targets.length - index {
         transition {
@@ -47,16 +47,16 @@ public machine evaluate_replacement_targets(
 // 4 = NativeSharedReference
 // 5 = TargetWalk
 public data ContentsReadContext [copy] {
-    ends_with_unknown_contents: bool;
-    is_access_origins: bool;
-    tracks_references: bool;
-    path_invalidated: bool;
-    contents_invalidated: bool;
-    has_exact_location: bool;
-    has_location_capture: bool;
-    has_current_or_carrier: bool;
-    access_origins_all_direct: bool;
-    has_native_shared_ref: bool;
+    ends_with_unknown_contents: bool8;
+    is_access_origins: bool8;
+    tracks_references: bool8;
+    path_invalidated: bool8;
+    contents_invalidated: bool8;
+    has_exact_location: bool8;
+    has_location_capture: bool8;
+    has_current_or_carrier: bool8;
+    access_origins_all_direct: bool8;
+    has_native_shared_ref: bool8;
 }
 
 public machine classify_contents_read(
@@ -78,14 +78,14 @@ public machine classify_contents_read(
                     }
                 },
                 false -> {
-                    let ref_fast: bool = ctx.tracks_references && ctx.has_exact_location && (!ctx.has_location_capture) && ctx.has_current_or_carrier;
+                    let ref_fast: bool8 = ctx.tracks_references && ctx.has_exact_location && (!ctx.has_location_capture) && ctx.has_current_or_carrier;
                     transition (ref_fast) {
                         true -> 3u64,
                         false -> {
                             transition (ctx.path_invalidated) {
                                 true -> 1u64,
                                 false -> {
-                                    let native_ref: bool = ctx.tracks_references && (!ctx.contents_invalidated) && ctx.has_native_shared_ref;
+                                    let native_ref: bool8 = ctx.tracks_references && (!ctx.contents_invalidated) && ctx.has_native_shared_ref;
                                     transition (native_ref) {
                                         true -> 4u64,
                                         false -> 5u64
@@ -125,7 +125,7 @@ public data SelectedOrigins [copy] {
 public machine select_origins(
     leaves: @[OriginSpan],
     table_length: u64,
-    indexed: bool
+    indexed: bool8
 ) -> SelectedOrigins {
     transition {
         leaves.length == 0u64 -> SelectedOrigins::Invalid,
@@ -136,7 +136,7 @@ public machine select_origins(
     machine scan(
         leaves: @[OriginSpan],
         table_length: u64,
-        indexed: bool,
+        indexed: bool8,
         index: u64,
         first: OriginSpan,
         total: u64
@@ -170,13 +170,13 @@ public machine select_origins(
 // An explicit Empty origin is valid. A missing roster has no evidence.
 public machine is_valid_roster_origins(
     origins: @[RosterOriginKind]
-) -> bool {
+) -> bool8 {
     origins.length != 0u64 && all_carried_or_empty(origins, 0u64)
 
     machine all_carried_or_empty(
         origins: @[RosterOriginKind],
         index: u64
-    ) -> bool
+    ) -> bool8
         requires index <= origins.length
         terminates by origins.length - index {
         transition {
@@ -198,7 +198,7 @@ public machine has_roster_element_at(
     alternatives: @[RosterExtent],
     expected_type: u64,
     ordinal: u64
-) -> bool {
+) -> bool8 {
     expected_type != 0u64 && alternatives.length != 0u64 && contains_element(alternatives, expected_type, ordinal, 0u64)
 
     machine contains_element(
@@ -206,7 +206,7 @@ public machine has_roster_element_at(
         expected_type: u64,
         ordinal: u64,
         index: u64
-    ) -> bool
+    ) -> bool8
         requires index <= alternatives.length
         terminates by alternatives.length - index {
         transition {

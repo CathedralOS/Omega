@@ -18,7 +18,7 @@ public const I64_MIN_VALUE: i64 = -9223372036854775807i64 - 1i64;
 
 public data IntegerDivisionAdmissionInput [copy] {
     locator_kind: u8;
-    c_word_record_admitted: bool;
+    c_word_record_admitted: bool8;
     structural_type_id: u64;
     result_signature_digest: u64;
     quotient_field_id: u64;
@@ -38,20 +38,20 @@ public data IntegerDivisionAdmissionOutcome [copy] {
 }
 
 public data IntegerDivisionEvalOutcome [copy] {
-    defined: bool;
+    defined: bool8;
     quotient: i64;
     remainder: i64;
 }
 
 public data IntegerDivisionEffectInput [copy] {
     scalar_argument_count: u64;
-    left_is_signed_i64: bool;
+    left_is_signed_i64: bool8;
     left_value: i64;
-    right_is_signed_i64: bool;
+    right_is_signed_i64: bool8;
     right_value: i64;
     structural_argument_count: u64;
     result_signature_digest: u64;
-    host_available: bool;
+    host_available: bool8;
 }
 
 public data IntegerDivisionEffectOutcome [copy] {
@@ -76,7 +76,7 @@ public machine empty_integer_division_import(
 machine bytes_equal(
     left_bytes: @[u8],
     right_bytes: @[u8]
-) -> bool {
+) -> bool8 {
     match left_bytes.length != right_bytes.length {
         true -> false,
         false -> compare_loop(left_bytes, right_bytes, 0u64)
@@ -86,7 +86,7 @@ machine bytes_equal(
         first_slice: @[u8],
         second_slice: @[u8],
         byte_index: u64
-    ) -> bool
+    ) -> bool8
         requires first_slice.length == second_slice.length
         requires byte_index <= first_slice.length
         terminates by first_slice.length - byte_index {
@@ -113,7 +113,7 @@ machine fold_ascii_lower(
 machine bytes_equal_ascii_case_insensitive(
     left_bytes: @[u8],
     right_bytes: @[u8]
-) -> bool {
+) -> bool8 {
     match left_bytes.length != right_bytes.length {
         true -> false,
         false -> compare_folded(left_bytes, right_bytes, 0u64)
@@ -123,7 +123,7 @@ machine bytes_equal_ascii_case_insensitive(
         first_slice: @[u8],
         second_slice: @[u8],
         byte_index: u64
-    ) -> bool
+    ) -> bool8
         requires first_slice.length == second_slice.length
         requires byte_index <= first_slice.length
         terminates by first_slice.length - byte_index {
@@ -144,7 +144,7 @@ public machine matches_lldiv_locator(
     locator_kind: u8,
     library_name: @[u8],
     symbol_name: @[u8]
-) -> bool {
+) -> bool8 {
     let sym_lldiv: [u8; 5] = [108u8, 108u8, 100u8, 105u8, 118u8];
     let sym_lldiv_macho: [u8; 6] = [95u8, 108u8, 108u8, 100u8, 105u8, 118u8];
     let lib_system_macos: [u8; 26] = [
@@ -280,7 +280,7 @@ public machine handle_integer_division_effect(
     adapter: IntegerDivisionImport,
     effect_input: IntegerDivisionEffectInput
 ) -> IntegerDivisionEffectOutcome {
-    let operands_valid: bool = effect_input.scalar_argument_count == 2u64 && effect_input.left_is_signed_i64 && effect_input.right_is_signed_i64
+    let operands_valid: bool8 = effect_input.scalar_argument_count == 2u64 && effect_input.left_is_signed_i64 && effect_input.right_is_signed_i64
         && effect_input.structural_argument_count == 0u64 && effect_input.result_signature_digest == adapter.result_signature_digest;
     match !operands_valid {
         true ->

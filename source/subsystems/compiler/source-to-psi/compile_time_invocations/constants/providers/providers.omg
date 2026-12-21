@@ -35,7 +35,7 @@ public data ProviderSelectionRow [copy] {
 public data TargetRequirementRow [copy] {
     target_index: u64;
     boundary_id: u64;
-    has_checked: bool;
+    has_checked: bool8;
     composition_mode: u8;
     selection: ProviderSelectionRow;
 }
@@ -61,7 +61,7 @@ public data TargetBoundaryChoice [copy] {
 }
 
 data ChoiceLookup [copy] {
-    found: bool;
+    found: bool8;
     identity: ProviderIdentity;
 }
 
@@ -97,14 +97,14 @@ public machine provider_identity(
 public machine provider_identity_eq(
     left: ProviderIdentity,
     right: ProviderIdentity
-) -> bool {
+) -> bool8 {
     left.value_head == right.value_head && left.package_id == right.package_id && left.applied_hash == right.applied_hash && left.application_identity == right.application_identity
 }
 
 public machine selection_row_eq(
     left: ProviderSelectionRow,
     right: ProviderSelectionRow
-) -> bool {
+) -> bool8 {
     left.selection_id == right.selection_id && provider_identity_eq(left.identity, right.identity)
 }
 
@@ -145,7 +145,7 @@ machine selections_contains_loop(
     len: u64,
     idx: u64,
     target: ProviderSelectionRow
-) -> bool
+) -> bool8
     requires len <= selections.length && idx <= len
     reaches none
     terminates by len - idx {
@@ -282,7 +282,7 @@ machine dedup_u64_loop(
 machine choice_lt(
     a: TargetBoundaryChoice,
     b: TargetBoundaryChoice
-) -> bool {
+) -> bool8 {
     match a.target_index != b.target_index {
         true -> a.target_index < b.target_index,
         false ->
@@ -447,7 +447,7 @@ machine lookup_target_choice(
                     match cur.target_index == target_index && cur.boundary_id == boundary_id {
                         true -> ChoiceLookup { found: true, identity: cur.identity },
                         false -> {
-                            let is_less: bool = match cur.target_index != target_index {
+                            let is_less: bool8 = match cur.target_index != target_index {
                                 true -> cur.target_index < target_index,
                                 false -> cur.boundary_id < boundary_id
                             };
@@ -535,7 +535,7 @@ machine collect_requirements_loop(
                                                 order: idx,
                                                 identity: row.selection.identity
                                             };
-                                            let already: bool = selections_contains_loop(@out_selections[..], sel_count, 0u64, row.selection);
+                                            let already: bool8 = selections_contains_loop(@out_selections[..], sel_count, 0u64, row.selection);
                                             match already {
                                                 true ->
                                                     collect_requirements_loop(
@@ -605,7 +605,7 @@ machine verify_other_targets_loop(
             },
         false -> {
             let other: ChoiceLookup = lookup_target_choice(choices, 0u64, choice_count, target_idx, boundary_id);
-            let agrees: bool = (first.found && other.found && provider_identity_eq(first.identity, other.identity)) || (!first.found && !other.found);
+            let agrees: bool8 = (first.found && other.found && provider_identity_eq(first.identity, other.identity)) || (!first.found && !other.found);
             match !agrees {
                 true -> AgreeOutcome {
                         error: PROV_ERR_TARGET_DISAGREEMENT,
@@ -791,7 +791,7 @@ public machine merge_reached_selections(
 
 /// 1:1 port of the `Dispatch` classification header in `constants::providers::bind`.
 public machine classify_provider_dispatch(
-    needs_selected_provider: bool,
+    needs_selected_provider: bool8,
     target_count: u64,
     anchor_target: u64,
     reached_count: u64

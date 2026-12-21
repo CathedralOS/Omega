@@ -35,7 +35,7 @@ public data FieldRewriteResult [copy] {
 
 public data ShadowFilterResult [copy] {
     // [start, end) selects the output when compacted, or the original fields otherwise.
-    compacted: bool;
+    compacted: bool8;
     start: u64;
     end: u64;
 }
@@ -118,7 +118,7 @@ machine find_destructured_field_loop(
 // Mirrors `single_destructured_field_name` + `RewritePlan::Name` in one single lookup pass.
 public machine resolve_name_rewrite(
     source: @[u8],
-    has_application: bool,
+    has_application: bool8,
     path_length: u64,
     member_name: |cm|::TokenSpan,
     fields: @[BoundFieldDescriptor]
@@ -176,7 +176,7 @@ public machine filter_shadowed_bindings(
             false -> visible,
             true -> {
                 let name: |cm|::TokenSpan = fields[index].binding;
-                let hidden: bool = |cm|::same_spelling(source, subject_binding, name) || |cm|::contains_spelling(source, field_bindings, name)
+                let hidden: bool8 = |cm|::same_spelling(source, subject_binding, name) || |cm|::contains_spelling(source, field_bindings, name)
                     || |cm|::contains_spelling(source, proof_bindings, name);
                 transition {
                     hidden -> scan(source, fields, subject_binding, field_bindings, proof_bindings, output, index + 1u64, visible),

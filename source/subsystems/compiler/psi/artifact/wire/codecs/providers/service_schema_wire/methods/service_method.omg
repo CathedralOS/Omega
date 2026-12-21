@@ -8,7 +8,7 @@ public const COMPLETION_PROCESS_EXIT: u8 = 1;
 
 public data Header [copy] {
     completion: u8;
-    has_owner_package: bool;
+    has_owner_package: bool8;
     owner_package: [u8; 32];
     requirement_identity: u32;
     parameter_count: u32;
@@ -26,7 +26,7 @@ public data DecodedHeader [copy] {
 
 machine valid_completion(
     value: u8
-) -> bool {
+) -> bool8 {
     value == COMPLETION_NORMAL_RETURN || value == COMPLETION_PROCESS_EXIT
 }
 

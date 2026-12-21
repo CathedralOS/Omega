@@ -5,7 +5,7 @@ public const APPEND_OK: u8 = 0u8;
 public const APPEND_ACCOUNT_MISMATCH: u8 = 1u8;
 
 public data LeaseState [copy] {
-    has_account: bool;
+    has_account: bool8;
     invocation_id: u64;
     live_rows: u64;
     leased_cells: u64;
@@ -13,7 +13,7 @@ public data LeaseState [copy] {
 }
 
 public data ReserveOutcome [copy] {
-    ok: bool;
+    ok: bool8;
     state: LeaseState;
 }
 
@@ -50,7 +50,7 @@ machine sub_sat_u64(
 }
 
 machine inc_if_account(
-    has_account: bool,
+    has_account: bool8,
     leased: u64
 ) -> u64
     requires leased < 18446744073709551615u64 {
@@ -82,7 +82,7 @@ public machine validate_append_accounts(
 // Mirrors `RuntimeRows::insert` lease reservation for a vacant vs occupied key.
 public machine lease_on_insert(
     state: LeaseState,
-    already_occupied: bool,
+    already_occupied: bool8,
     cell_limit: u64
 ) -> ReserveOutcome {
     transition (already_occupied) {
@@ -117,7 +117,7 @@ public machine lease_on_insert(
 // Mirrors `RuntimeRows::remove` + `retire_removed_rows` (only when a row was actually removed).
 public machine lease_on_remove(
     state: LeaseState,
-    was_present: bool
+    was_present: bool8
 ) -> LeaseState {
     transition (!was_present || state.live_rows == 0u64) {
         true -> state,

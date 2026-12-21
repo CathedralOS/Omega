@@ -109,7 +109,7 @@ machine capture(
     names: @[|prefix|::IdentitySlot],
     rows: @[|records|::StructuralRow],
     vm: @|storage|::InterpreterState
-) -> bool {
+) -> bool8 {
     let count: u64 = host.group_count;
     transition {
         count == 0 -> true,
@@ -127,7 +127,7 @@ machine capture(
         disabled: |tests|::Selection,
         private_filesystem: |tests|::Selection,
         index: u64
-    ) -> bool
+    ) -> bool8
         requires index <= groups.length
         terminates by groups.length - index {
         transition {
@@ -151,7 +151,7 @@ machine capture(
 
 machine callable(
     row: |calling|::BoundaryMachineRow
-) -> bool {
+) -> bool8 {
     row.role == |calling|::BOUNDARY_ROLE_CALLABLE && row.requirement_kind == |calling|::BOUNDARY_REQUIREMENT_TRAIT && row.completion == |calling|::BOUNDARY_COMPLETION_NORMAL_RETURN
         && !row.unconditional_termination && !row.has_attachment && row.has_owning_service && row.owning_service != 0 && row.parameter_count == 1
 }
@@ -206,7 +206,7 @@ public machine install(
     names: @[|prefix|::IdentitySlot],
     rows: @[|records|::StructuralRow],
     declarations: @[|calling|::BoundaryMachineRow]
-) -> bool {
+) -> bool8 {
     let entry: u64 = match summary.entry {
         |prefix|::CallableEntry::Machine { id } -> id,
         _ -> 0
@@ -250,7 +250,7 @@ machine install_rows(
     rows: @[|records|::StructuralRow],
     declarations: @[|calling|::BoundaryMachineRow],
     index: u64
-) -> bool
+) -> bool8
     requires index <= bindings.length
     terminates by bindings.length - index {
     transition {
@@ -277,7 +277,7 @@ machine install_pair(
     names: @[|prefix|::IdentitySlot],
     rows: @[|records|::StructuralRow],
     declarations: @[|calling|::BoundaryMachineRow]
-) -> bool {
+) -> bool8 {
     let settings_reference: u64 = result_reference(semantic, rows, declarations, prepare.boundary_id, registration.boundary_id);
     let tests: |records|::NamedField = |records|::find_field(semantic, names, rows, host.original.record_type, "tests");
     let ty: u64 = child(tests);
@@ -311,8 +311,8 @@ machine unique_facet(
     owner: u64,
     layout: |tickets|::GroupLayout,
     end: u64,
-    found: bool
-) -> bool
+    found: bool8
+) -> bool8
     terminates by end {
     transition {
         end == 0 -> found,
@@ -431,7 +431,7 @@ machine configure(
     semantic: @[u8],
     rows: @[|records|::StructuralRow],
     vm: @|storage|::InterpreterState
-) -> bool {
+) -> bool8 {
     let call: |requests|::Pending = vm.waiting.call;
     let loan: |storage|::PlaceBinding = vm.tmp_places[0];
     let reference: |records|::StructuralRow = lookup(rows, host.group_layout.settings_reference, rows.length);
@@ -463,7 +463,7 @@ machine configure(
 machine retain_engine(
     policies: @mutable |engines|::Settings,
     vm: @|storage|::InterpreterState
-) -> bool {
+) -> bool8 {
     let target: |values|::ScalarVal = vm.tmp_scalars[0];
     let selected: |values|::ScalarVal = vm.tmp_scalars[1];
     let policy: |values|::ScalarVal = vm.tmp_scalars[2];
@@ -482,7 +482,7 @@ machine retain_fixture(
     registration: u64,
     semantic: @[u8],
     vm: @|storage|::InterpreterState
-) -> bool {
+) -> bool8 {
     let selector: |values|::ScalarVal = vm.tmp_scalars[0];
     let payload: |storage|::PlaceBinding = vm.tmp_places[2];
     mutable snapshot: [u8; |streams|::MAX_BYTES];
@@ -500,7 +500,7 @@ machine retain_tag(
     registration: u64,
     semantic: @[u8],
     vm: @|storage|::InterpreterState
-) -> bool {
+) -> bool8 {
     let text: |storage|::PlaceBinding = vm.tmp_places[1];
     let at: u64 = tags.count;
     let start: u64 = tags.used;
@@ -527,14 +527,14 @@ machine retain_tag(
         vm: @|storage|::InterpreterState,
         text: |storage|::PlaceBinding,
         index: u64
-    ) -> bool
+    ) -> bool8
         requires index <= rows.length
         terminates by rows.length - index {
         transition {
             index == rows.length -> false,
             _ -> {
                 let row: |tickets|::GroupTag = rows[index];
-                let candidate: bool = row.registration == registration && row.length == text.len && row.start <= bytes.length && row.length <= bytes.length - row.start;
+                let candidate: bool8 = row.registration == registration && row.length == text.len && row.start <= bytes.length && row.length <= bytes.length - row.start;
                 transition {
                     candidate && |request_text|::equals(semantic, vm, text, @bytes[row.start..row.start + row.length]) -> true,
                     _ -> contains_tag(rows, bytes, registration, semantic, vm, text, index + 1)

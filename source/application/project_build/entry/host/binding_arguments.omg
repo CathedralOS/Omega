@@ -5,7 +5,7 @@ use {psi_declaration_encoding}/declarations/places.omg;
 
 machine unsigned(
     value: |values|::ScalarVal
-) -> bool {
+) -> bool8 {
     value.tag == |values|::VAL_INT && value.sign == |places|::INT_WIRE_UNSIGNED && value.width_bits == 64 && value.hi == 0
 }
 
@@ -13,6 +13,6 @@ machine unsigned(
 // Boolean is a different type even when its payload is zero or one.
 machine boolean(
     value: |values|::ScalarVal
-) -> bool {
+) -> bool8 {
     value.tag == |values|::VAL_BOOL && value.width_bits == |places|::BOOLEAN_STORAGE_BITS && value.sign == 0 && value.hi == 0 && value.lo <= 1
 }

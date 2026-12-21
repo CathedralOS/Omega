@@ -15,7 +15,7 @@ public trait BuildInputTreesTests {
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition cond {
@@ -35,14 +35,14 @@ machine require_true(
 machine digests_equal(
     a: @[u8; 32],
     b: @[u8; 32]
-) -> bool {
+) -> bool8 {
     scan(a, b, 0)
 
     machine scan(
         x: @[u8; 32],
         y: @[u8; 32],
         byte_index: u64
-    ) -> bool
+    ) -> bool8
         requires byte_index <= 32
         terminates by 32u64 - byte_index {
         transition byte_index < 32 {

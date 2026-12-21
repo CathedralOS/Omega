@@ -8,7 +8,7 @@ public trait Stage05AssemblyAndRejectionsTests {
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     match cond {
@@ -200,9 +200,9 @@ public machine test_assembly_graph_tarjan_scc_and_must_init_worklist()
     //   2 -> 1 (back-edge; unranked cyclic block! initializes slot 2 = 0b100)
     //   3 -> 3 (self-loop; unranked!)
     //   4 -> 4 (unreachable self-loop; ignored!)
-    let reachable: [bool; 5] = [true, true, true, true, false];
-    let has_ranking_one_unranked: [bool; 5] = [false, true, false, false, false];
-    let has_ranking_all_cyclic_ranked: [bool; 5] = [false, true, true, true, false];
+    let reachable: [bool8; 5] = [true, true, true, true, false];
+    let has_ranking_one_unranked: [bool8; 5] = [false, true, false, false, false];
+    let has_ranking_all_cyclic_ranked: [bool8; 5] = [false, true, true, true, false];
     let succ_offsets: [u32; 6] = [0u32, 1u32, 3u32, 4u32, 5u32, 6u32];
     let succ_targets: [u32; 6] = [1u32, 2u32, 3u32, 1u32, 3u32, 4u32];
 
@@ -224,7 +224,7 @@ public machine test_assembly_graph_tarjan_scc_and_must_init_worklist()
     let block_kill: [u64; 5] = [0u64, 2u64, 0u64, 0u64, 0u64];
     mutable in_init: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
     mutable out_init: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
-    mutable in_worklist: [bool; 5] = [false, false, false, false, false];
+    mutable in_worklist: [bool8; 5] = [false, false, false, false, false];
     mutable worklist: [u32; 5] = [0u32, 0u32, 0u32, 0u32, 0u32];
 
     let leftover: u64 = |asm|::solve_assembly_must_init_worklist(
@@ -292,8 +292,8 @@ public machine test_wired_all_assembly_and_rejections_entrypoints()
 }
 
 machine init_80_block_assembly_cfg_loop(
-    reachable: @mutable [bool],
-    has_ranking: @mutable [bool],
+    reachable: @mutable [bool8],
+    has_ranking: @mutable [bool8],
     block_gen: @mutable [u64],
     block_kill: @mutable [u64],
     succ_offsets: @mutable [u32],
@@ -367,8 +367,8 @@ public machine test_unbounded_assembly_scc_and_must_init_80_blocks()
     satisfies Stage05AssemblyAndRejectionsTests::run
     crashes? Trap {
     // 80-block CFG (> legacy 64-block cap) with 2-block cycle {78, 79}.
-    mutable reachable: [bool; 80];
-    mutable has_ranking: [bool; 80];
+    mutable reachable: [bool8; 80];
+    mutable has_ranking: [bool8; 80];
     mutable block_gen: [u64; 80];
     mutable block_kill: [u64; 80];
     mutable succ_offsets: [u32; 81];
@@ -389,8 +389,8 @@ public machine test_unbounded_assembly_scc_and_must_init_80_blocks()
 
     mutable disc: [u64; 80];
     mutable low: [u64; 80];
-    mutable on_stack: [bool; 80];
-    mutable on_cycle: [bool; 80];
+    mutable on_stack: [bool8; 80];
+    mutable on_cycle: [bool8; 80];
     mutable tarjan_stack: [u64; 80];
     mutable dfs_nodes: [u64; 80];
     mutable dfs_edges: [u64; 80];
@@ -455,7 +455,7 @@ public machine test_unbounded_assembly_scc_and_must_init_80_blocks()
     // 4. Forward must-init worklist across all 80 blocks propagates gen[0]=1 and gen[50]=2 through cycle {78, 79}.
     mutable in_init: [u64; 80];
     mutable out_init: [u64; 80];
-    mutable in_worklist: [bool; 80];
+    mutable in_worklist: [bool8; 80];
     mutable worklist: [u32; 80];
     let leftover: u64 = |ep|::solve_assembly_must_init_worklist(
         80u64,

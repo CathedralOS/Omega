@@ -41,10 +41,10 @@ public data SymbolKey [copy] {
 }
 
 public data SelectionDeclarationKey [copy] {
-    is_requirement: bool;
+    is_requirement: bool8;
     arena_index: u32;
     generation: u32;
-    has_application: bool;
+    has_application: bool8;
     application_hash: u64;
 }
 
@@ -52,29 +52,29 @@ public data ReachedBoundaryRequirement [copy] {
     boundary_id: u64;
     requirement_symbol: SymbolKey;
     slot_symbol: SymbolKey;
-    has_application: bool;
+    has_application: bool8;
     template_symbol: SymbolKey;
     receiving_trait_hash: u64;
     callable_hash: u64;
 }
 
 public data ProviderSelectionRow [copy] {
-    has_target: bool;
+    has_target: bool8;
     target_hash: u64;
     subject_kind: u64;
     subject_symbol: SymbolKey;
-    has_application: bool;
+    has_application: bool8;
     application_hash: u64;
     family_member_start: u64;
     family_member_count: u64;
     provider_symbol: SymbolKey;
-    has_provider_application: bool;
+    has_provider_application: bool8;
     provider_application_hash: u64;
 }
 
 public data BoundaryDeclarationRow [copy] {
     boundary_id: u64;
-    has_numeric_intrinsic: bool;
+    has_numeric_intrinsic: bool8;
     role: u64;
     execution_kind: u64;
 }
@@ -92,7 +92,7 @@ public data ModuleDemandCounts [copy] {
 public machine symbol_key_equals(
     left: SymbolKey,
     right: SymbolKey
-) -> bool {
+) -> bool8 {
     left.arena_index == right.arena_index && left.generation == right.generation
 }
 
@@ -171,13 +171,13 @@ public machine compare_selection_key(
 public machine selection_key_equals(
     left: SelectionDeclarationKey,
     right: SelectionDeclarationKey
-) -> bool {
+) -> bool8 {
     compare_selection_key(left, right) == ORDER_EQUAL
 }
 
 public machine make_slot_key(
     symbol: SymbolKey,
-    has_application: bool,
+    has_application: bool8,
     application_hash: u64
 ) -> SelectionDeclarationKey {
     SelectionDeclarationKey {
@@ -191,7 +191,7 @@ public machine make_slot_key(
 
 public machine make_requirement_key(
     symbol: SymbolKey,
-    has_application: bool,
+    has_application: bool8,
     application_hash: u64
 ) -> SelectionDeclarationKey {
     SelectionDeclarationKey {
@@ -206,7 +206,7 @@ public machine make_requirement_key(
 public machine requirement_matches_key(
     requirement: ReachedBoundaryRequirement,
     candidate_key: SelectionDeclarationKey
-) -> bool {
+) -> bool8 {
     let slot_open: SelectionDeclarationKey = make_slot_key(requirement.slot_symbol, false, 0u64);
     let req_open: SelectionDeclarationKey = make_requirement_key(requirement.requirement_symbol, false, 0u64);
     match selection_key_equals(slot_open, candidate_key) || selection_key_equals(req_open, candidate_key) {
@@ -228,7 +228,7 @@ machine family_names_requirement_loop(
     member_end: u64,
     member_index: u64,
     requirement: ReachedBoundaryRequirement
-) -> bool
+) -> bool8
     requires member_index <= member_end
     requires member_end <= family_members.length
     terminates by member_end - member_index {
@@ -248,7 +248,7 @@ public machine names_requirement(
     selection: ProviderSelectionRow,
     family_members: @[SymbolKey],
     requirement: ReachedBoundaryRequirement
-) -> bool {
+) -> bool8 {
     match selection.subject_kind == SUBJECT_BOUNDARY_TRAIT {
         true -> {
             let slot_key: SelectionDeclarationKey = make_slot_key(selection.subject_symbol, selection.has_application, selection.application_hash);
@@ -371,7 +371,7 @@ machine is_sorted_selection_keys_loop(
     keys: @[SelectionDeclarationKey],
     key_count: u64,
     current_index: u64
-) -> bool
+) -> bool8
     requires key_count <= keys.length
     requires current_index > 0u64
     requires current_index <= key_count
@@ -437,7 +437,7 @@ machine binary_search_selection_key_loop(
     low_index: u64,
     remaining_span: u64,
     target_key: SelectionDeclarationKey
-) -> bool
+) -> bool8
     requires low_index <= sorted_keys.length
     requires remaining_span <= sorted_keys.length - low_index
     terminates by remaining_span {
@@ -474,9 +474,9 @@ machine binary_search_selection_key_loop(
 
 machine selection_matches_target(
     selection: ProviderSelectionRow,
-    has_target: bool,
+    has_target: bool8,
     target_hash: u64
-) -> bool {
+) -> bool8 {
     match selection.has_target {
         false -> true,
         true -> has_target && selection.target_hash == target_hash
@@ -513,7 +513,7 @@ machine collect_build_selection_keys_loop(
     selection_count: u64,
     selection_index: u64,
     family_members: @[SymbolKey],
-    has_target: bool,
+    has_target: bool8,
     target_hash: u64,
     key_scratch: @mutable [SelectionDeclarationKey],
     written_count: u64
@@ -597,7 +597,7 @@ machine requirement_selected_in_keys(
     requirement: ReachedBoundaryRequirement,
     sorted_keys: @[SelectionDeclarationKey],
     key_count: u64
-) -> bool
+) -> bool8
     requires key_count <= sorted_keys.length {
     let slot_open: SelectionDeclarationKey = make_slot_key(requirement.slot_symbol, false, 0u64);
     match binary_search_selection_key_loop(sorted_keys, 0u64, key_count, slot_open) {
@@ -725,7 +725,7 @@ machine is_sorted_u64_loop(
     values: @[u64],
     value_count: u64,
     current_index: u64
-) -> bool
+) -> bool8
     requires value_count <= values.length
     requires current_index > 0u64
     requires current_index <= value_count
@@ -813,7 +813,7 @@ public machine explicit_build_requirements(
     build_selections: @[ProviderSelectionRow],
     selection_count: u64,
     family_members: @[SymbolKey],
-    has_target: bool,
+    has_target: bool8,
     target_hash: u64,
     key_scratch: @mutable [SelectionDeclarationKey],
     out_boundaries: @mutable [u64]
@@ -887,7 +887,7 @@ public machine unplanned_demands_mask(
 
 public machine is_direct_compiler_primitive(
     declaration: BoundaryDeclarationRow
-) -> bool {
+) -> bool8 {
     declaration.execution_kind == EXECUTION_DIRECT_PRIMITIVE
 }
 

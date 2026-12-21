@@ -8,7 +8,7 @@
 // Bloom pre-filters on both `LoweredSymbols` and queried target sets.
 
 public data SymbolHandleSpec [copy] {
-    valid: bool;
+    valid: bool8;
     arena_index: u32;
     generation: u32;
 }
@@ -20,19 +20,19 @@ public data SymbolKey [copy] {
 
 public data ReferenceRow [copy] {
     referenced: SymbolKey;
-    has_declaring: bool;
+    has_declaring: bool8;
     declaring: SymbolKey;
 }
 
 public data VisitUnitSpec [copy] {
-    has_declaring: bool;
+    has_declaring: bool8;
     declaring: SymbolHandleSpec;
     ref_start: u64;
     ref_count: u64;
 }
 
 public data LoweredBuildResult [copy] {
-    ok: bool;
+    ok: bool8;
     key_count: u64;
     index_mask: u64;
 }
@@ -55,14 +55,14 @@ public machine symbol_key(
 public machine key_eq(
     a: SymbolKey,
     b: SymbolKey
-) -> bool {
+) -> bool8 {
     a.generation == b.generation && a.arena_index == b.arena_index
 }
 
 public machine key_lt(
     a: SymbolKey,
     b: SymbolKey
-) -> bool {
+) -> bool8 {
     a.generation < b.generation || (a.generation == b.generation && a.arena_index < b.arena_index)
 }
 
@@ -79,14 +79,14 @@ public machine key_bit(
 machine row_eq(
     a: ReferenceRow,
     b: ReferenceRow
-) -> bool {
+) -> bool8 {
     key_eq(a.referenced, b.referenced) && a.has_declaring == b.has_declaring && (!a.has_declaring || key_eq(a.declaring, b.declaring))
 }
 
 machine row_lt(
     a: ReferenceRow,
     b: ReferenceRow
-) -> bool {
+) -> bool8 {
     match !key_eq(a.referenced, b.referenced) {
         true -> key_lt(a.referenced, b.referenced),
         false ->
@@ -101,7 +101,7 @@ machine keys_is_sorted_loop(
     keys: @[SymbolKey],
     len: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires len <= keys.length && idx <= len
     terminates by len - idx {
     transition idx >= len {
@@ -220,7 +220,7 @@ machine dedup_keys_step(
             match read_idx < keys.length {
                 true -> {
                     let k: SymbolKey = keys[read_idx];
-                    let is_dup: bool = write_idx > 0u64 && (write_idx - 1u64) < keys.length && key_eq(keys[write_idx - 1u64], k);
+                    let is_dup: bool8 = write_idx > 0u64 && (write_idx - 1u64) < keys.length && key_eq(keys[write_idx - 1u64], k);
                     match is_dup {
                         true -> dedup_keys_step(keys, count, read_idx + 1u64, write_idx),
                         false ->
@@ -239,7 +239,7 @@ machine dedup_keys_step(
 }
 
 data CollectLoweredOut [copy] {
-    ok: bool;
+    ok: bool8;
     count: u64;
     mask: u64;
 }
@@ -333,7 +333,7 @@ public machine lowered_contains_key(
     lowered_count: u64,
     lowered_mask: u64,
     target: SymbolKey
-) -> bool {
+) -> bool8 {
     match (lowered_mask & key_bit(target.arena_index)) == 0u64 {
         true -> false,
         false -> binary_search_key_step(lowered_keys, lowered_count, target, 0u64, lowered_count) < lowered_count
@@ -345,7 +345,7 @@ public machine lowered_contains(
     lowered_count: u64,
     lowered_mask: u64,
     symbol: SymbolHandleSpec
-) -> bool {
+) -> bool8 {
     match symbol.valid {
         true -> lowered_contains_key(lowered_keys, lowered_count, lowered_mask, symbol_key(symbol)),
         false -> false
@@ -356,7 +356,7 @@ machine rows_is_sorted_loop(
     rows: @[ReferenceRow],
     len: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires len <= rows.length && idx <= len
     terminates by len - idx {
     transition idx >= len {
@@ -475,7 +475,7 @@ machine dedup_rows_step(
             match read_idx < rows.length {
                 true -> {
                     let r: ReferenceRow = rows[read_idx];
-                    let is_dup: bool = write_idx > 0u64 && (write_idx - 1u64) < rows.length && row_eq(rows[write_idx - 1u64], r);
+                    let is_dup: bool8 = write_idx > 0u64 && (write_idx - 1u64) < rows.length && row_eq(rows[write_idx - 1u64], r);
                     match is_dup {
                         true -> dedup_rows_step(rows, count, read_idx + 1u64, write_idx),
                         false ->
@@ -539,7 +539,7 @@ machine any_outside_run_step(
     lowered_count: u64,
     lowered_mask: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= row_count
     terminates by row_count - idx {
     match idx == row_count {
@@ -549,7 +549,7 @@ machine any_outside_run_step(
                 false -> false,
                 true -> {
                     let r: ReferenceRow = rows[idx];
-                    let outside: bool = !r.has_declaring || !lowered_contains_key(lowered_keys, lowered_count, lowered_mask, r.declaring);
+                    let outside: bool8 = !r.has_declaring || !lowered_contains_key(lowered_keys, lowered_count, lowered_mask, r.declaring);
                     match outside {
                         true -> true,
                         false -> any_outside_run_step(rows, row_count, target, lowered_keys, lowered_count, lowered_mask, idx + 1u64)
@@ -566,7 +566,7 @@ public machine referenced_outside(
     lowered_keys: @[SymbolKey],
     lowered_count: u64,
     lowered_mask: u64
-) -> bool {
+) -> bool8 {
     match !symbol.valid {
         true -> false,
         false -> {
@@ -610,7 +610,7 @@ machine collect_valid_targets_step(
 }
 
 machine zero_found_slice(
-    found: @mutable [bool],
+    found: @mutable [bool8],
     count: u64,
     idx: u64
 )
@@ -634,7 +634,7 @@ machine scan_unit_refs_step(
     target_keys: @[SymbolKey],
     target_count: u64,
     target_mask: u64,
-    found: @mutable [bool]
+    found: @mutable [bool8]
 ) -> u64
     requires offset <= ref_count
     terminates by ref_count - offset {
@@ -674,7 +674,7 @@ machine scan_units_step(
     target_keys: @[SymbolKey],
     target_count: u64,
     target_mask: u64,
-    found: @mutable [bool],
+    found: @mutable [bool8],
     scanned: u64
 ) -> u64
     requires idx <= units.length
@@ -683,7 +683,7 @@ machine scan_units_step(
         true -> scanned,
         false -> {
             let unit: VisitUnitSpec = units[idx];
-            let visit_unit: bool = !unit.has_declaring || !lowered_contains(lowered_keys, lowered_count, lowered_mask, unit.declaring);
+            let visit_unit: bool8 = !unit.has_declaring || !lowered_contains(lowered_keys, lowered_count, lowered_mask, unit.declaring);
             let next_scanned: u64 = match visit_unit {
                 true -> {
                     _ = scan_unit_refs_step(refs, unit.ref_start, unit.ref_count, 0u64, target_keys, target_count, target_mask, found);
@@ -701,7 +701,7 @@ machine scan_units_step(
 
 machine collect_hits_step(
     target_keys: @[SymbolKey],
-    found: @[bool],
+    found: @[bool8],
     count: u64,
     idx: u64,
     out_hits: @mutable [SymbolKey],
@@ -732,7 +732,7 @@ public machine targets_referenced_outside_into(
     lowered_count: u64,
     lowered_mask: u64,
     target_keys: @mutable [SymbolKey],
-    found: @mutable [bool],
+    found: @mutable [bool8],
     out_hits: @mutable [SymbolKey]
 ) -> ScanTargetsResult {
     match targets.length == 0u64 {
@@ -786,6 +786,6 @@ public machine targets_referenced_outside(
     out_hits: @mutable [SymbolKey]
 ) -> ScanTargetsResult {
     mutable target_keys: [SymbolKey; 64];
-    mutable found: [bool; 64];
+    mutable found: [bool8; 64];
     targets_referenced_outside_into(units, refs, targets, lowered_keys, lowered_count, lowered_mask, @mutable target_keys[..], @mutable found[..], out_hits)
 }

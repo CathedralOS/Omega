@@ -30,9 +30,9 @@ public const CARRIER_MISMATCH: u32 = 2u32;
 public const NO_CARRIER_ID: u32 = 4294967295u32;
 
 public data NameMaterializationPlan [copy] {
-    clone_base_name: bool;
-    clone_declared_domain_name: bool;
-    move_domain_carrier: bool;
+    clone_base_name: bool8;
+    clone_declared_domain_name: bool8;
+    move_domain_carrier: bool8;
 }
 
 public data ParameterCompactionReport [copy] {
@@ -43,8 +43,8 @@ public data ParameterCompactionReport [copy] {
 }
 
 public data BinderCarrierArg [copy] {
-    is_binder: bool;
-    binder_is_type: bool;
+    is_binder: bool8;
+    binder_is_type: bool8;
     binder_carrier_id: u32;
     selected_carrier_id: u32;
 }
@@ -58,10 +58,10 @@ public machine classify_application_name_need(
     mode: u32,
     app_kind: u32
 ) -> NameMaterializationPlan {
-    let is_construct: bool = mode == APP_MODE_CONSTRUCT;
-    let is_domain: bool = app_kind == APP_KIND_DOMAIN_HEAD || app_kind == APP_KIND_CONSTRAINED_DOMAIN;
-    let clone_base_name: bool = is_construct && app_kind == APP_KIND_NOMINAL_GENERIC;
-    let clone_declared_domain_name: bool = is_construct && is_domain;
+    let is_construct: bool8 = mode == APP_MODE_CONSTRUCT;
+    let is_domain: bool8 = app_kind == APP_KIND_DOMAIN_HEAD || app_kind == APP_KIND_CONSTRAINED_DOMAIN;
+    let clone_base_name: bool8 = is_construct && app_kind == APP_KIND_NOMINAL_GENERIC;
+    let clone_declared_domain_name: bool8 = is_construct && is_domain;
     NameMaterializationPlan {
         clone_base_name: clone_base_name,
         clone_declared_domain_name: clone_declared_domain_name,

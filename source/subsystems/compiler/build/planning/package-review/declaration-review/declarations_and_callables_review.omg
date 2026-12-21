@@ -98,10 +98,9 @@ public data ToolchainLookupResult [copy] {
 machine toolchain_sources_strictly_sorted(
     sources: @[ToolchainSourceRow],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= sources.length
-    terminates by sources.length - idx
-{
+    terminates by sources.length - idx {
     match idx < sources.length {
         false -> true,
         true ->
@@ -170,8 +169,7 @@ public machine lookup_toolchain_source(
         span: u64
     ) -> ToolchainLookupResult
         requires lo <= rows.length && span <= rows.length - lo
-        terminates by span
-    {
+        terminates by span {
         transition span > 0u64 {
             true -> {
                 let half: u64 = span / 2u64;
@@ -210,18 +208,18 @@ public data DependencyCustodyVerdict [copy] {
 
 // Mirrors `declarations.rs::require_declaration_dependencies`.
 public machine evaluate_dependency_custody(
-    owner_in_product: bool,
-    owner_in_build: bool,
-    owner_exposes_contract: bool,
+    owner_in_product: bool8,
+    owner_in_build: bool8,
+    owner_exposes_contract: bool8,
     requested_exposure: u8,
-    symbol_is_valid: bool,
+    symbol_is_valid: bool8,
     symbol_kind: u8,
-    is_fixed_core_decl: bool,
-    dep_has_package_owner: bool,
+    is_fixed_core_decl: bool8,
+    dep_has_package_owner: bool8,
     dep_owner_package: [u8; 32],
     reviewed_package: [u8; 32],
-    dep_is_public: bool,
-    dep_in_product_scope: bool
+    dep_is_public: bool8,
+    dep_in_product_scope: bool8
 ) -> DependencyCustodyVerdict {
     match symbol_kind > SYM_KIND_CONFORMANCE_PARAMETER || requested_exposure > |dr|::EXPOSURE_PUBLIC_INTERFACE {
         true ->
@@ -249,7 +247,7 @@ public machine evaluate_dependency_custody(
                                 effective_exposure: eff_exp
                             },
                         _ -> {
-                            let skip_kind: bool = symbol_kind == SYM_KIND_BUILTIN_TYPE || symbol_kind == SYM_KIND_PARAMETER || symbol_kind == SYM_KIND_TYPE_PARAMETER
+                            let skip_kind: bool8 = symbol_kind == SYM_KIND_BUILTIN_TYPE || symbol_kind == SYM_KIND_PARAMETER || symbol_kind == SYM_KIND_TYPE_PARAMETER
                                 || symbol_kind == SYM_KIND_CONFORMANCE_PARAMETER || is_fixed_core_decl;
                             match skip_kind {
                                 true -> DependencyCustodyVerdict {
@@ -299,9 +297,9 @@ public machine evaluate_dependency_custody(
 
 // Mirrors `declarations.rs::contract_domain` visibility check.
 public machine validate_contract_domain_visibility(
-    domain_is_public: bool,
-    same_owner_as_declaring: bool,
-    declaring_exposes_contract: bool
+    domain_is_public: bool8,
+    same_owner_as_declaring: bool8,
+    declaring_exposes_contract: bool8
 ) -> u8 {
     match !domain_is_public && (!same_owner_as_declaring || declaring_exposes_contract) {
         true -> DC_ERR_PRIVATE_CONTRACT_DOMAIN,
@@ -312,12 +310,12 @@ public machine validate_contract_domain_visibility(
 // Mirrors `callables.rs::declared_type` public-owner constrained-domain guard (`#21125`):
 // private non-toolchain domains may never leak into a public signature.
 public machine validate_public_signature_constrained_domain(
-    owner_is_public: bool,
-    has_unique_domain_owner: bool,
-    owner_is_domain_item: bool,
-    source_is_selected: bool,
-    domain_is_public: bool,
-    domain_is_toolchain: bool
+    owner_is_public: bool8,
+    has_unique_domain_owner: bool8,
+    owner_is_domain_item: bool8,
+    source_is_selected: bool8,
+    domain_is_public: bool8,
+    domain_is_toolchain: bool8
 ) -> u8 {
     match !owner_is_public {
         true -> DC_OK,
@@ -335,8 +333,8 @@ public machine validate_public_signature_constrained_domain(
 
 public data UnauthoredContractVerdict [copy] {
     status: u8;
-    synthesizes_boolean_ensures: bool;
-    synthesized_boolean_literal: bool;
+    synthesizes_boolean_ensures: bool8;
+    synthesized_boolean_literal: bool8;
 }
 
 // Mirrors `callables.rs::Inventory` unauthored header check & `synthesized_boolean_result` (`#21184`):
@@ -345,17 +343,17 @@ public data UnauthoredContractVerdict [copy] {
 // a single synthesized `ensures result == <bool literal>` clause.
 public machine validate_unauthored_callable_header_contracts(
     role: u8,
-    has_authored_contracts: bool,
-    has_header_requires: bool,
-    has_source_checked_requires: bool,
-    has_header_ensures: bool,
-    has_outcome_specific_ensures: bool,
-    any_param_domain_constrained: bool,
-    return_domain_constrained: bool,
-    result_is_bool_scalar: bool,
+    has_authored_contracts: bool8,
+    has_header_requires: bool8,
+    has_source_checked_requires: bool8,
+    has_header_ensures: bool8,
+    has_outcome_specific_ensures: bool8,
+    any_param_domain_constrained: bool8,
+    return_domain_constrained: bool8,
+    result_is_bool_scalar: bool8,
     ensures_clause_count: u64,
-    single_ensures_eq_result_literal: bool,
-    ensures_literal_value: bool
+    single_ensures_eq_result_literal: bool8,
+    ensures_literal_value: bool8
 ) -> UnauthoredContractVerdict {
     match has_outcome_specific_ensures {
         true -> UnauthoredContractVerdict {
@@ -371,7 +369,7 @@ public machine validate_unauthored_callable_header_contracts(
                         synthesized_boolean_literal: false
                     },
                 false -> {
-                    let signature_requires: bool = role != CALL_ROLE_BUILD && any_param_domain_constrained;
+                    let signature_requires: bool8 = role != CALL_ROLE_BUILD && any_param_domain_constrained;
                     match (has_header_requires || has_source_checked_requires) && !signature_requires {
                         true ->
                             UnauthoredContractVerdict {
@@ -387,7 +385,7 @@ public machine validate_unauthored_callable_header_contracts(
                                         synthesized_boolean_literal: false
                                     },
                                 false -> {
-                                    let signature_ensures: bool = role != CALL_ROLE_BUILD && return_domain_constrained;
+                                    let signature_ensures: bool8 = role != CALL_ROLE_BUILD && return_domain_constrained;
                                     match signature_ensures {
                                         true ->
                                             UnauthoredContractVerdict {
@@ -396,7 +394,7 @@ public machine validate_unauthored_callable_header_contracts(
                                                 synthesized_boolean_literal: false
                                             },
                                         false -> {
-                                            let synth_ok: bool = role == CALL_ROLE_PRIVATE_CHECKED && result_is_bool_scalar && ensures_clause_count == 1u64
+                                            let synth_ok: bool8 = role == CALL_ROLE_PRIVATE_CHECKED && result_is_bool_scalar && ensures_clause_count == 1u64
                                                 && single_ensures_eq_result_literal;
                                             match synth_ok {
                                                 true ->
@@ -427,11 +425,11 @@ public machine validate_unauthored_callable_header_contracts(
 // ---------------------------------------------------------------------------
 
 public data MathParamInput [copy] {
-    is_relevant: bool;
-    symbol_valid: bool;
+    is_relevant: bool8;
+    symbol_valid: bool8;
     symbol_id: u32;
     parent_symbol: u32;
-    is_ordinary_type: bool;
+    is_ordinary_type: bool8;
 }
 
 machine math_param_seen_before(
@@ -439,10 +437,9 @@ machine math_param_seen_before(
     symbol_id: u32,
     idx: u64,
     limit: u64
-) -> bool
+) -> bool8
     requires idx <= limit && limit <= params.length
-    terminates by limit - idx
-{
+    terminates by limit - idx {
     transition idx < limit {
         true ->
             match params[idx].symbol_id == symbol_id {
@@ -456,11 +453,11 @@ machine math_param_seen_before(
 // Mirrors `declarations.rs::public_mathematical_definitions`.
 public machine validate_public_math_definition(
     definition_symbol: u32,
-    is_definition_body: bool,
+    is_definition_body: bool8,
     binder_count: u64,
     expected_param_count: u64,
     params: @[MathParamInput],
-    result_is_ordinary_type: bool
+    result_is_ordinary_type: bool8
 ) -> u8 {
     match !is_definition_body {
         true -> DC_ERR_MATH_NON_DEFINITION,
@@ -491,12 +488,11 @@ public machine validate_public_math_definition(
         idx: u64
     ) -> u8
         requires idx <= ps.length
-        terminates by ps.length - idx
-    {
+        terminates by ps.length - idx {
         transition idx < ps.length {
             true -> {
                 let p: MathParamInput = ps[idx];
-                let bad_param: bool = !p.is_relevant || !p.symbol_valid || p.parent_symbol != def_sym || math_param_seen_before(ps, p.symbol_id, 0u64, idx);
+                let bad_param: bool8 = !p.is_relevant || !p.symbol_valid || p.parent_symbol != def_sym || math_param_seen_before(ps, p.symbol_id, 0u64, idx);
                 match bad_param {
                     true -> DC_ERR_MATH_INVALID_PARAM,
                     _ ->
@@ -514,14 +510,14 @@ public machine validate_public_math_definition(
 // Mirrors `declarations.rs::public_data` signature and cleanup-selection checks.
 public machine validate_public_data_and_cleanup(
     conformance_bound_count: u32,
-    has_quotient: bool,
-    has_cleanup: bool,
-    cleanup_app_valid: bool,
-    cleanup_lexical_owner_matches: bool,
-    cleanup_reg_matches_binding: bool,
-    cleanup_has_extra_args: bool,
-    cleanup_machine_has_no_generics_or_bounds: bool,
-    cleanup_lifetimes_empty_or_ordered: bool
+    has_quotient: bool8,
+    has_cleanup: bool8,
+    cleanup_app_valid: bool8,
+    cleanup_lexical_owner_matches: bool8,
+    cleanup_reg_matches_binding: bool8,
+    cleanup_has_extra_args: bool8,
+    cleanup_machine_has_no_generics_or_bounds: bool8,
+    cleanup_lifetimes_empty_or_ordered: bool8
 ) -> u8 {
     match conformance_bound_count != 0u32 || has_quotient {
         true -> DC_ERR_DATA_BOUNDS_OR_QUOTIENT,
@@ -529,7 +525,7 @@ public machine validate_public_data_and_cleanup(
             match !has_cleanup {
                 true -> DC_OK,
                 _ -> {
-                    let ok_cleanup: bool = cleanup_app_valid && cleanup_lexical_owner_matches && cleanup_reg_matches_binding && !cleanup_has_extra_args
+                    let ok_cleanup: bool8 = cleanup_app_valid && cleanup_lexical_owner_matches && cleanup_reg_matches_binding && !cleanup_has_extra_args
                         && cleanup_machine_has_no_generics_or_bounds && cleanup_lifetimes_empty_or_ordered;
                     match ok_cleanup {
                         true -> DC_OK,
@@ -547,9 +543,9 @@ public data ConstMeaningVerdict [copy] {
 
 // Mirrors `declarations.rs::const_meaning`.
 public machine classify_const_meaning(
-    pending_target_observation: bool,
-    has_evaluated_value: bool,
-    is_undetermined_nan: bool
+    pending_target_observation: bool8,
+    has_evaluated_value: bool8,
+    is_undetermined_nan: bool8
 ) -> ConstMeaningVerdict {
     match pending_target_observation {
         true -> ConstMeaningVerdict { status: DC_OK, meaning_kind: CONST_MEANING_TARGET_DEPENDENT },
@@ -578,8 +574,8 @@ public data CallableRoleVerdict [copy] {
 // Mirrors `callables.rs::callable_role` and private checked body promotion.
 public machine classify_callable_role(
     supply_mode: u8,
-    exposes_interface: bool,
-    is_private_checked_body: bool
+    exposes_interface: bool8,
+    is_private_checked_body: bool8
 ) -> CallableRoleVerdict {
     match supply_mode {
         1u8 ->
@@ -620,19 +616,19 @@ public machine classify_callable_role(
 
 // Mirrors `callables.rs::callable` structural header admission checks.
 public machine validate_callable_header_contract(
-    has_body: bool,
+    has_body: bool8,
     satisfies_count: u32,
     header_param_count: u64,
     source_param_count: u64,
     rigid_value_parameters: u64,
-    all_hidden_params_scalar: bool,
+    all_hidden_params_scalar: bool8,
     role: u8,
-    has_contract_clauses: bool
+    has_contract_clauses: bool8
 ) -> u8 {
     match !has_body && satisfies_count != 0u32 {
         true -> DC_ERR_BODYLESS_CONFORMANCE,
         _ -> {
-            let hidden_ok: bool = header_param_count >= source_param_count && (header_param_count - source_param_count) == rigid_value_parameters
+            let hidden_ok: bool8 = header_param_count >= source_param_count && (header_param_count - source_param_count) == rigid_value_parameters
                 && all_hidden_params_scalar;
             match !hidden_ok {
                 true -> DC_ERR_HIDDEN_PARAMS,
@@ -648,15 +644,15 @@ public machine validate_callable_header_contract(
 
 // Mirrors `callables.rs::mathematical_claim` header checks.
 public machine validate_mathematical_claim_header(
-    reaches_none_exact: bool,
-    suspends: bool,
-    blocks: bool,
-    has_suspends_or_blocks_spans: bool,
-    has_crash_route: bool,
+    reaches_none_exact: bool8,
+    suspends: bool8,
+    blocks: bool8,
+    has_suspends_or_blocks_spans: bool8,
+    has_crash_route: bool8,
     lifetime_param_count: u32,
     type_param_count: u32
 ) -> u8 {
-    let invalid: bool = !reaches_none_exact || suspends || blocks || has_suspends_or_blocks_spans || has_crash_route || lifetime_param_count != 0u32
+    let invalid: bool8 = !reaches_none_exact || suspends || blocks || has_suspends_or_blocks_spans || has_crash_route || lifetime_param_count != 0u32
         || type_param_count != 0u32;
     match invalid {
         true -> DC_ERR_CLAIM_EFFECT_OR_BINDER,
@@ -666,7 +662,7 @@ public machine validate_mathematical_claim_header(
 
 // Mirrors `callables.rs::mutation` completeness classification.
 public machine classify_write_frame_completeness(
-    has_portable_write_frame: bool
+    has_portable_write_frame: bool8
 ) -> u8 {
     match has_portable_write_frame {
         true -> WRITE_FRAME_COMPLETE,
@@ -676,20 +672,20 @@ public machine classify_write_frame_completeness(
 
 public data CrashRouteSummary [copy] {
     cause: u8;
-    is_truth_only: bool;
-    contains_truth: bool;
+    is_truth_only: bool8;
+    contains_truth: bool8;
 }
 
 public data CrashReconcileOutcome [copy] {
     status: u8;
     route_count: u64;
-    used_fast_all_truth: bool;
+    used_fast_all_truth: bool8;
 }
 
 machine crash_key_less(
     a: CrashRouteSummary,
     b: CrashRouteSummary
-) -> bool {
+) -> bool8 {
     match a.cause < b.cause {
         true -> true,
         _ ->
@@ -703,7 +699,7 @@ machine crash_key_less(
 machine crash_key_eq(
     a: CrashRouteSummary,
     b: CrashRouteSummary
-) -> bool {
+) -> bool8 {
     a.cause == b.cause && a.contains_truth == b.contains_truth
 }
 
@@ -711,8 +707,7 @@ machine heapsort_crash_keys(
     rows: @mutable [CrashRouteSummary],
     count: u64
 )
-    requires count <= rows.length
-{
+    requires count <= rows.length {
     transition count <= 1u64 {
         true -> {},
         false -> {
@@ -727,8 +722,7 @@ machine heapsort_crash_keys(
         root_index: u64
     )
         requires heap_size <= heap_rows.length && root_index < heap_size
-        terminates by heap_size - root_index
-    {
+        terminates by heap_size - root_index {
         let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
         transition root_index < remaining_after_root {
             false -> {},
@@ -764,8 +758,7 @@ machine heapsort_crash_keys(
         remaining: u64
     )
         requires heap_size <= heap_rows.length && remaining <= heap_size
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining == 0u64 {
             true -> {},
             false -> {
@@ -781,8 +774,7 @@ machine heapsort_crash_keys(
         heap_size: u64
     )
         requires heap_size <= heap_rows.length
-        terminates by heap_size
-    {
+        terminates by heap_size {
         transition heap_size <= 1u64 {
             true -> {},
             false -> {
@@ -804,8 +796,7 @@ machine dedup_crash_keys(
     write_len: u64
 ) -> u64
     requires n <= rows.length && read_idx <= n && write_len <= read_idx
-    terminates by n - read_idx
-{
+    terminates by n - read_idx {
     transition read_idx < n {
         true -> {
             let cur: CrashRouteSummary = rows[read_idx];
@@ -833,10 +824,9 @@ machine dedup_crash_keys(
 machine crash_causes_valid(
     rs: @[CrashRouteSummary],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= rs.length
-    terminates by rs.length - idx
-{
+    terminates by rs.length - idx {
     transition idx < rs.length {
         true ->
             match rs[idx].cause == REVIEW_CRASH_TRAP || rs[idx].cause == REVIEW_CRASH_ABORT {
@@ -908,10 +898,9 @@ public machine reconcile_published_crash_routes(
     machine all_truth_only(
         rs: @[CrashRouteSummary],
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires idx <= rs.length
-        terminates by rs.length - idx
-    {
+        terminates by rs.length - idx {
         transition idx < rs.length {
             true ->
                 match rs[idx].is_truth_only {
@@ -928,8 +917,7 @@ public machine reconcile_published_crash_routes(
         idx: u64
     )
         requires idx <= src.length && src.length <= dst.length
-        terminates by src.length - idx
-    {
+        terminates by src.length - idx {
         transition idx < src.length {
             true -> {
                 dst[idx] = src[idx];
@@ -944,10 +932,9 @@ public machine reconcile_published_crash_routes(
         rev: @[CrashRouteSummary],
         n: u64,
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires idx <= n && n <= chk.length && n <= rev.length
-        terminates by n - idx
-    {
+        terminates by n - idx {
         transition idx < n {
             true ->
                 match chk[idx].cause == rev[idx].cause && chk[idx].contains_truth == rev[idx].is_truth_only {
@@ -975,7 +962,7 @@ public data ServiceReachOutcome [copy] {
 }
 
 data U32SlotLookup [copy] {
-    found: bool;
+    found: bool8;
     slot: u64;
 }
 
@@ -988,8 +975,7 @@ machine search_u32_sorted(
     requires low_index <= high_index
     requires high_index <= values.length
     ensures result.slot <= values.length
-    terminates by high_index - low_index
-{
+    terminates by high_index - low_index {
     match low_index == high_index {
         true -> U32SlotLookup { found: false, slot: low_index },
         false -> {
@@ -1023,8 +1009,7 @@ machine lookup_u32_with_tail_fast_path(
     target: u32
 ) -> U32SlotLookup
     requires count <= values.length
-    ensures result.slot <= count
-{
+    ensures result.slot <= count {
     match count == 0u64 {
         true -> U32SlotLookup { found: false, slot: 0u64 },
         false -> {
@@ -1067,8 +1052,7 @@ machine shift_u32_right(
 )
     requires insert_at <= cursor
     requires cursor < values.length
-    terminates by cursor - insert_at
-{
+    terminates by cursor - insert_at {
     match cursor > insert_at {
         true -> {
             let prev: u64 = cursor - 1u64;
@@ -1092,8 +1076,7 @@ machine copy_u32_slice(
     requires dst_start <= dst.length
     requires count <= dst.length - dst_start
     requires copied <= count
-    terminates by count - copied
-{
+    terminates by count - copied {
     match copied < count {
         true -> {
             dst[dst_start + copied] = src[src_start + copied];
@@ -1110,8 +1093,7 @@ machine find_service_parent_node(
 ) -> u64
     requires scan_index <= services.length
     ensures result <= services.length
-    terminates by services.length - scan_index
-{
+    terminates by services.length - scan_index {
     match scan_index == services.length {
         true -> services.length,
         false ->
@@ -1135,8 +1117,7 @@ machine expand_service_reach_dfs(
     requires out_reach.length <= 256u64
     requires out_len <= out_reach.length
     ensures result.reach_count <= out_reach.length
-    terminates by 0u64 + (out_reach.length - out_len) * 513u64 + stack_len
-{
+    terminates by 0u64 + (out_reach.length - out_len) * 513u64 + stack_len {
     match stack_len == 0u64 {
         true -> ServiceReachOutcome { status: DC_OK, reach_count: out_len },
         false -> {
@@ -1227,8 +1208,7 @@ machine clear_u64_slots(
     idx: u64
 )
     requires idx <= slots.length
-    terminates by slots.length - idx
-{
+    terminates by slots.length - idx {
     transition idx < slots.length {
         true -> {
             slots[idx] = DC_EMPTY_SLOT;
@@ -1239,13 +1219,12 @@ machine clear_u64_slots(
 }
 
 machine clear_bool_flags(
-    flags: @mutable [bool],
+    flags: @mutable [bool8],
     idx: u64,
     len: u64
 )
     requires idx <= len && len <= flags.length
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition idx < len {
         true -> {
             flags[idx] = false;
@@ -1259,10 +1238,9 @@ machine is_u32_sorted(
     values: @[u32],
     count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires count <= values.length && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         false -> true,
         true ->
@@ -1281,8 +1259,7 @@ machine heapsort_u32_ascending(
     values: @mutable [u32],
     count: u64
 )
-    requires count <= values.length
-{
+    requires count <= values.length {
     transition count <= 1u64 || is_u32_sorted(@values[..], count, 0u64) {
         true -> {},
         false -> {
@@ -1297,8 +1274,7 @@ machine heapsort_u32_ascending(
         heap_size: u64
     )
         requires root_index < heap_size && heap_size <= values.length
-        terminates by heap_size - root_index
-    {
+        terminates by heap_size - root_index {
         let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
         transition root_index < remaining_after_root {
             false -> {},
@@ -1334,8 +1310,7 @@ machine heapsort_u32_ascending(
         remaining_roots: u64
     )
         requires remaining_roots <= heap_size && heap_size <= values.length
-        terminates by remaining_roots
-    {
+        terminates by remaining_roots {
         transition remaining_roots > 0u64 {
             false -> {},
             true -> {
@@ -1351,8 +1326,7 @@ machine heapsort_u32_ascending(
         heap_size: u64
     )
         requires heap_size <= values.length
-        terminates by heap_size
-    {
+        terminates by heap_size {
         transition heap_size > 1u64 {
             false -> {},
             true -> {
@@ -1371,9 +1345,8 @@ machine insert_service_index_entry(
     services: @[ServiceParentNode],
     slots: @mutable [u64],
     node_idx: u64
-) -> bool
-    requires node_idx < services.length
-{
+) -> bool8
+    requires node_idx < services.length {
     transition slots.length == 0u64 {
         true -> false,
         false -> {
@@ -1390,10 +1363,9 @@ machine insert_service_index_entry(
         target_id: u32,
         slot: u64,
         steps: u64
-    ) -> bool
+    ) -> bool8
         requires node_idx < services.length && slots.length > 0u64 && slot < slots.length && steps <= slots.length
-        terminates by slots.length - steps
-    {
+        terminates by slots.length - steps {
         transition steps == slots.length {
             true -> false,
             false -> {
@@ -1425,10 +1397,9 @@ machine build_service_index(
     services: @[ServiceParentNode],
     slots: @mutable [u64],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= services.length && services.length <= slots.length
-    terminates by services.length - idx
-{
+    terminates by services.length - idx {
     transition idx == services.length {
         true -> true,
         false ->
@@ -1444,8 +1415,7 @@ machine lookup_service_indexed(
     slots: @[u64],
     target_id: u32
 ) -> u64
-    ensures result <= services.length
-{
+    ensures result <= services.length {
     transition slots.length == 0u64 || services.length == 0u64 {
         true -> services.length,
         false -> {
@@ -1463,8 +1433,7 @@ machine lookup_service_indexed(
     ) -> u64
         requires slots.length > 0u64 && slot < slots.length && steps <= slots.length
         ensures result <= services.length
-        terminates by slots.length - steps
-    {
+        terminates by slots.length - steps {
         transition steps == slots.length {
             true -> services.length,
             false -> {
@@ -1503,7 +1472,7 @@ public machine expand_instruction_service_reach_indexed(
     parent_pool: @[u32],
     direct_services: @[u32],
     service_index_slots: @mutable [u64],
-    visited_services: @mutable [bool],
+    visited_services: @mutable [bool8],
     pending_nodes: @mutable [u64],
     staged_reach: @mutable [u32],
     out_reach: @mutable [u32]
@@ -1572,7 +1541,7 @@ public machine expand_instruction_service_reach_indexed(
         slots: @[u64],
         ids: @[u32],
         idx: u64,
-        visited: @mutable [bool],
+        visited: @mutable [bool8],
         pending: @mutable [u64],
         tail: u64,
         staged: @mutable [u32],
@@ -1583,8 +1552,7 @@ public machine expand_instruction_service_reach_indexed(
         requires svc_count == services.length && svc_count <= visited.length && svc_count <= pending.length
         requires tail <= svc_count && out_cap <= staged.length && reach_count <= out_cap
         ensures result.tail <= svc_count && result.reach_count <= out_cap
-        terminates by ids.length - idx
-    {
+        terminates by ids.length - idx {
         transition idx == ids.length {
             true -> ServiceBfsEnqueueResult { status: DC_OK, tail: tail, reach_count: reach_count },
             false -> {
@@ -1633,7 +1601,7 @@ public machine expand_instruction_service_reach_indexed(
         svc_count: u64,
         slots: @[u64],
         parent_pool: @[u32],
-        visited: @mutable [bool],
+        visited: @mutable [bool8],
         pending: @mutable [u64],
         head: u64,
         tail: u64,
@@ -1644,8 +1612,7 @@ public machine expand_instruction_service_reach_indexed(
         requires svc_count == services.length && svc_count <= visited.length && svc_count <= pending.length
         requires head <= tail && tail <= svc_count && out_cap <= staged.length && reach_count <= out_cap
         ensures result.reach_count <= out_cap
-        terminates by svc_count - head
-    {
+        terminates by svc_count - head {
         transition head == tail {
             true -> ServiceBfsEnqueueResult { status: DC_OK, tail: tail, reach_count: reach_count },
             false -> {
@@ -1717,7 +1684,7 @@ public const MATH_CALLABLE_ERR_PROMISED_EFFECT_OR_BINDER: u8 = 2u8;
 
 public data ScopeSourceIdentity [copy] {
     dependency_scope: u8;
-    has_package_identity: bool;
+    has_package_identity: bool8;
     package_identity: [u8; 32];
     path_hash: u64;
     package_root_hash: u64;
@@ -1738,9 +1705,9 @@ public data MergeScopesOutcome [copy] {
 
 public data MathCallableReviewVerdict [copy] {
     status: u8;
-    has_declared_empty_reach: bool;
-    checked_body_effects_empty: bool;
-    inferred_crash_complete: bool;
+    has_declared_empty_reach: bool8;
+    checked_body_effects_empty: bool8;
+    inferred_crash_complete: bool8;
 }
 
 // Mirrors `declarations.rs::same_product_source` (`#19941`): compares authored
@@ -1748,7 +1715,7 @@ public data MathCallableReviewVerdict [copy] {
 public machine same_product_source(
     build_file: ScopeSourceIdentity,
     product_file: ScopeSourceIdentity
-) -> bool {
+) -> bool8 {
     build_file.dependency_scope == REVIEW_SCOPE_BUILD && product_file.dependency_scope == REVIEW_SCOPE_PRODUCT && build_file.has_package_identity
         && product_file.has_package_identity && |ar|::bytes_eq(@build_file.package_identity[..], @product_file.package_identity[..]) && build_file.path_hash == product_file.path_hash
         && build_file.package_root_hash == product_file.package_root_hash && build_file.origin == product_file.origin && build_file.resolution_stratum == product_file.resolution_stratum
@@ -1759,10 +1726,9 @@ machine scope_has_duplicate_identity_inner(
     rows: @[ScopedPolicyRow],
     key: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= rows.length
-    terminates by rows.length - idx
-{
+    terminates by rows.length - idx {
     match idx < rows.length {
         false -> false,
         true ->
@@ -1776,10 +1742,9 @@ machine scope_has_duplicate_identity_inner(
 machine scope_has_duplicate_identity(
     rows: @[ScopedPolicyRow],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= rows.length
-    terminates by rows.length - idx
-{
+    terminates by rows.length - idx {
     match idx < rows.length {
         false -> false,
         true ->
@@ -1797,8 +1762,7 @@ machine find_scope_row_by_identity(
 ) -> u64
     requires idx <= rows.length
     ensures result <= rows.length
-    terminates by rows.length - idx
-{
+    terminates by rows.length - idx {
     match idx < rows.length {
         false -> rows.length,
         true ->
@@ -1810,7 +1774,7 @@ machine find_scope_row_by_identity(
 }
 
 data CrossScopeCheckResult [copy] {
-    conflict: bool;
+    conflict: bool8;
     extra_build_count: u64;
 }
 
@@ -1823,8 +1787,7 @@ machine check_build_against_product_loop(
     requires idx <= build_rows.length
     requires extra <= idx
     ensures result.extra_build_count <= build_rows.length
-    terminates by build_rows.length - idx
-{
+    terminates by build_rows.length - idx {
     match idx < build_rows.length {
         false -> CrossScopeCheckResult { conflict: false, extra_build_count: extra },
         true -> {
@@ -1845,7 +1808,7 @@ machine check_build_against_product_loop(
 machine policy_row_less(
     left_row: ScopedPolicyRow,
     right_row: ScopedPolicyRow
-) -> bool {
+) -> bool8 {
     match left_row.identity_key != right_row.identity_key {
         true -> left_row.identity_key < right_row.identity_key,
         false -> left_row.record_hash < right_row.record_hash
@@ -1856,8 +1819,7 @@ machine heapsort_policy_rows(
     rows: @mutable [ScopedPolicyRow],
     count: u64
 )
-    requires count <= rows.length
-{
+    requires count <= rows.length {
     transition count <= 1u64 {
         true -> {},
         false -> {
@@ -1872,8 +1834,7 @@ machine heapsort_policy_rows(
         root_index: u64
     )
         requires heap_size <= heap_rows.length && root_index < heap_size
-        terminates by heap_size - root_index
-    {
+        terminates by heap_size - root_index {
         let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
         transition root_index < remaining_after_root {
             false -> {},
@@ -1909,8 +1870,7 @@ machine heapsort_policy_rows(
         remaining: u64
     )
         requires heap_size <= heap_rows.length && remaining <= heap_size
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining == 0u64 {
             true -> {},
             false -> {
@@ -1926,8 +1886,7 @@ machine heapsort_policy_rows(
         heap_size: u64
     )
         requires heap_size <= heap_rows.length
-        terminates by heap_size
-    {
+        terminates by heap_size {
         transition heap_size <= 1u64 {
             true -> {},
             false -> {
@@ -1949,8 +1908,7 @@ machine copy_product_rows(
 )
     requires product_rows.length <= out.length
     requires row_index <= product_rows.length
-    terminates by product_rows.length - row_index
-{
+    terminates by product_rows.length - row_index {
     transition row_index < product_rows.length {
         false -> {},
         true -> {
@@ -1964,9 +1922,8 @@ machine sorted_policy_prefix_contains(
     sorted_rows: @[ScopedPolicyRow],
     prefix_length: u64,
     target_identity: u64
-) -> bool
-    requires prefix_length <= sorted_rows.length
-{
+) -> bool8
+    requires prefix_length <= sorted_rows.length {
     bsearch_loop(sorted_rows, target_identity, 0u64, prefix_length)
 
     machine bsearch_loop(
@@ -1974,10 +1931,9 @@ machine sorted_policy_prefix_contains(
         target_key: u64,
         low_index: u64,
         high_index: u64
-    ) -> bool
+    ) -> bool8
         requires low_index <= high_index && high_index <= rows.length
-        terminates by high_index - low_index
-    {
+        terminates by high_index - low_index {
         transition low_index < high_index {
             false -> false,
             true -> {
@@ -2017,8 +1973,7 @@ machine append_extra_build_rows(
     requires row_index <= build_rows.length
     requires written <= out.length
     ensures result <= out.length
-    terminates by build_rows.length - row_index
-{
+    terminates by build_rows.length - row_index {
     transition row_index < build_rows.length {
         false -> written,
         true -> {
@@ -2076,8 +2031,7 @@ machine insert_policy_index_entry(
     slots: @mutable [u64],
     row_idx: u64
 ) -> u8
-    requires row_idx < rows.length
-{
+    requires row_idx < rows.length {
     transition slots.length == 0u64 {
         true -> 2u8,
         false -> {
@@ -2096,8 +2050,7 @@ machine insert_policy_index_entry(
         steps: u64
     ) -> u8
         requires row_idx < rows.length && slots.length > 0u64 && slot < slots.length && steps <= slots.length
-        terminates by slots.length - steps
-    {
+        terminates by slots.length - steps {
         transition steps == slots.length {
             true -> 2u8,
             false -> {
@@ -2131,8 +2084,7 @@ machine build_policy_index(
     idx: u64
 ) -> u8
     requires idx <= rows.length && rows.length <= slots.length
-    terminates by rows.length - idx
-{
+    terminates by rows.length - idx {
     transition idx == rows.length {
         true -> 0u8,
         false -> {
@@ -2150,8 +2102,7 @@ machine lookup_policy_indexed(
     slots: @[u64],
     target_key: u64
 ) -> u64
-    ensures result <= rows.length
-{
+    ensures result <= rows.length {
     transition slots.length == 0u64 || rows.length == 0u64 {
         true -> rows.length,
         false -> {
@@ -2169,8 +2120,7 @@ machine lookup_policy_indexed(
     ) -> u64
         requires slots.length > 0u64 && slot < slots.length && steps <= slots.length
         ensures result <= rows.length
-        terminates by slots.length - steps
-    {
+        terminates by slots.length - steps {
         transition steps == slots.length {
             true -> rows.length,
             false -> {
@@ -2203,8 +2153,7 @@ machine check_build_against_product_indexed(
 ) -> CrossScopeCheckResult
     requires idx <= build_rows.length && extra <= idx
     ensures result.extra_build_count <= build_rows.length
-    terminates by build_rows.length - idx
-{
+    terminates by build_rows.length - idx {
     transition idx < build_rows.length {
         false -> CrossScopeCheckResult { conflict: false, extra_build_count: extra },
         true -> {
@@ -2232,8 +2181,7 @@ machine append_extra_build_rows_indexed(
 ) -> u64
     requires row_index <= build_rows.length && written <= out.length
     ensures result <= out.length
-    terminates by build_rows.length - row_index
-{
+    terminates by build_rows.length - row_index {
     transition row_index < build_rows.length {
         false -> written,
         true -> {
@@ -2320,19 +2268,19 @@ public machine merge_declaration_scopes_indexed(
 // checked empty runtime effects and complete empty crash sets; admission claims
 // still require explicit `reaches none` and report unverified effects/crashes.
 public machine validate_mathematical_callable_header(
-    is_checked_math_body: bool,
+    is_checked_math_body: bool8,
     reach_row_count: u64,
-    single_reach_is_empty_non_bound: bool,
-    has_invokes: bool,
-    has_satisfies: bool,
-    has_conformance_bounds: bool,
-    service_reach_is_installation_bound: bool,
-    suspends: bool,
-    blocks: bool,
-    has_crash_route: bool,
-    has_type_parameters: bool
+    single_reach_is_empty_non_bound: bool8,
+    has_invokes: bool8,
+    has_satisfies: bool8,
+    has_conformance_bounds: bool8,
+    service_reach_is_installation_bound: bool8,
+    suspends: bool8,
+    blocks: bool8,
+    has_crash_route: bool8,
+    has_type_parameters: bool8
 ) -> MathCallableReviewVerdict {
-    let reach_ok: bool = (reach_row_count == 1u64 && single_reach_is_empty_non_bound) || (reach_row_count == 0u64 && is_checked_math_body);
+    let reach_ok: bool8 = (reach_row_count == 1u64 && single_reach_is_empty_non_bound) || (reach_row_count == 0u64 && is_checked_math_body);
     match !reach_ok {
         true ->
             MathCallableReviewVerdict {
@@ -2342,7 +2290,7 @@ public machine validate_mathematical_callable_header(
                 inferred_crash_complete: false
             },
         false -> {
-            let has_effect_or_binder: bool = has_invokes || has_satisfies || has_conformance_bounds || service_reach_is_installation_bound || suspends
+            let has_effect_or_binder: bool8 = has_invokes || has_satisfies || has_conformance_bounds || service_reach_is_installation_bound || suspends
                 || blocks || has_crash_route || has_type_parameters;
             match has_effect_or_binder {
                 true ->

@@ -19,7 +19,7 @@ public data DeclarationImportLink [copy] {
 public machine span_key_equal(
     left: DeclarationSpanKey,
     right: DeclarationSpanKey
-) -> bool
+) -> bool8
     reaches none {
     left.source_id == right.source_id && left.span_start == right.span_start && left.span_end == right.span_end
 }
@@ -27,7 +27,7 @@ public machine span_key_equal(
 public machine span_key_less(
     left: DeclarationSpanKey,
     right: DeclarationSpanKey
-) -> bool
+) -> bool8
     reaches none {
     match left.source_id != right.source_id {
         true -> left.source_id < right.source_id,
@@ -109,7 +109,7 @@ public data MissingImportOutcome [copy] {
 data StreamCollectState [copy] {
     status: u8;
     count: u64;
-    strictly_sorted: bool;
+    strictly_sorted: bool8;
 }
 
 machine lower_bound_u64(
@@ -280,7 +280,7 @@ machine sort_and_dedup_u64(
 machine record_import_index(
     out_import_indices: @mutable [u64],
     count: u64,
-    strictly_sorted: bool,
+    strictly_sorted: bool8,
     value: u64
 ) -> StreamCollectState
     reaches none
@@ -295,7 +295,7 @@ machine record_import_index(
         false ->
             match count < out_import_indices.length {
                 true -> {
-                    let next_sorted: bool = strictly_sorted && (count == 0u64 || out_import_indices[count - 1u64] < value);
+                    let next_sorted: bool8 = strictly_sorted && (count == 0u64 || out_import_indices[count - 1u64] < value);
                     out_import_indices[count] = value;
                     StreamCollectState {
                         status: IMPORT_STATUS_OK,
@@ -325,7 +325,7 @@ machine record_import_index(
                                 false ->
                                     match compacted <= out_import_indices.length / 2u64 {
                                         true -> {
-                                            let next_sorted: bool = compacted == 0u64 || out_import_indices[compacted - 1u64] < value;
+                                            let next_sorted: bool8 = compacted == 0u64 || out_import_indices[compacted - 1u64] < value;
                                             out_import_indices[compacted] = value;
                                             StreamCollectState {
                                                 status: IMPORT_STATUS_OK,
@@ -383,7 +383,7 @@ public machine require_deferred_build_imports_into(
         link_index: u64,
         out_import_indices: @mutable [u64],
         count: u64,
-        strictly_sorted: bool
+        strictly_sorted: bool8
     ) -> StreamCollectState
         reaches none
         requires link_index <= sorted_links.length
@@ -422,7 +422,7 @@ public machine require_deferred_build_imports_into(
         declaration_index: u64,
         out_import_indices: @mutable [u64],
         count: u64,
-        strictly_sorted: bool
+        strictly_sorted: bool8
     ) -> StreamCollectState
         reaches none
         requires declaration_index <= required_declarations.length

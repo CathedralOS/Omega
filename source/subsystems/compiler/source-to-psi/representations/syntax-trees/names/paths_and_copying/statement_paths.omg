@@ -6,8 +6,8 @@ public data PathExprKind [copy] {
 
 public data PathExprNode [copy] {
     kind: PathExprKind;
-    valid: bool;
-    has_application: bool;
+    valid: bool8;
+    has_application: bool8;
     base_start: u64;
     base_len: u64;
     receiver: u32;
@@ -15,14 +15,14 @@ public data PathExprNode [copy] {
 }
 
 public data PathExtractResult [copy] {
-    valid: bool;
+    valid: bool8;
     len: u64;
 }
 
 // A receiver chain runs from leaf to base. Validate the complete path
 // before writing, then fill the member suffix from the end of the output.
 data ReceiverPath [copy] {
-    valid: bool;
+    valid: bool8;
     base_start: u64;
     base_len: u64;
     member_count: u64;
@@ -87,7 +87,7 @@ public machine expression_identifier_path(
         output: @mutable [u32],
         end: u64,
         remaining: u64
-    ) -> bool
+    ) -> bool8
         requires remaining <= end && end <= output.length
         terminates by remaining {
         let slot: u64 = receiver as u64;

@@ -16,9 +16,9 @@ public const SHAPE_OTHER: u8 = 6u8;
 
 public data ConstraintNode [copy] {
     type_id: u64;
-    has_declaration_identity: bool;
+    has_declaration_identity: bool8;
     declaration_identity: u32;
-    is_toolchain_contract: bool;
+    is_toolchain_contract: bool8;
     shape_kind: u8;
     child_type_id: u64;
     fields_start: u64;
@@ -26,17 +26,17 @@ public data ConstraintNode [copy] {
 }
 
 public data ConstraintFieldRef [copy] {
-    has_structural_type: bool;
+    has_structural_type: bool8;
     structural_type_id: u64;
 }
 
 public data ConstraintsOutcome [copy] {
-    ok: bool;
+    ok: bool8;
     peak_scratch_bytes: u64;
 }
 
 machine clear_bool_slice(
-    flags: @mutable [bool],
+    flags: @mutable [bool8],
     cursor: u64,
     count: u64
 )
@@ -53,12 +53,12 @@ machine clear_bool_slice(
 }
 
 data PushOutcome [copy] {
-    ok: bool;
+    ok: bool8;
     pending_count: u64;
 }
 
 data PropagateOutcome [copy] {
-    ok: bool;
+    ok: bool8;
     peak_pending: u64;
 }
 
@@ -104,8 +104,8 @@ machine seed_declaration_roots(
         true -> PushOutcome { ok: true, pending_count: pending_count },
         false -> {
             let node: ConstraintNode = nodes[cursor];
-            let is_constrained_shape: bool = node.shape_kind == SHAPE_OTHER_RECORD || node.shape_kind == SHAPE_TARGET_SUM;
-            let should_seed: bool = node.is_toolchain_contract || is_constrained_shape;
+            let is_constrained_shape: bool8 = node.shape_kind == SHAPE_OTHER_RECORD || node.shape_kind == SHAPE_TARGET_SUM;
+            let should_seed: bool8 = node.is_toolchain_contract || is_constrained_shape;
             transition should_seed {
                 true -> {
                     transition pending_count >= pending.length {
@@ -194,8 +194,8 @@ machine visit_owner(
     field_refs: @[ConstraintFieldRef],
     pending: @mutable [u64],
     top: u64,
-    visited: @mutable [bool],
-    constrained: @mutable [bool]
+    visited: @mutable [bool8],
+    constrained: @mutable [bool8]
 ) -> PushOutcome
     requires top < pending.length, nodes.length <= visited.length
     ensures result.pending_count <= pending.length {
@@ -236,8 +236,8 @@ machine propagate_worklist(
     pending: @mutable [u64],
     pending_count: u64,
     peak_pending: u64,
-    visited: @mutable [bool],
-    constrained: @mutable [bool],
+    visited: @mutable [bool8],
+    constrained: @mutable [bool8],
     remaining_steps: u64
 ) -> PropagateOutcome
     requires nodes.length <= visited.length, pending_count <= pending.length
@@ -271,8 +271,8 @@ public machine collect_constrained_declarations(
     external_seed_count: u64,
     identity_count: u64,
     pending_scratch: @mutable [u64],
-    visited_scratch: @mutable [bool],
-    constrained_out: @mutable [bool],
+    visited_scratch: @mutable [bool8],
+    constrained_out: @mutable [bool8],
     initial_peak_bytes: u64
 ) -> ConstraintsOutcome
     requires node_count <= nodes.length

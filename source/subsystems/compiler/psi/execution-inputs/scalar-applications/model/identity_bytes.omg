@@ -30,7 +30,7 @@ public data IntegerTypeKey [copy] {
 }
 
 public data EncodeIdentityResult [copy] {
-    ok: bool;
+    ok: bool8;
     next_offset: u64;
 }
 
@@ -85,7 +85,7 @@ public machine encode_boolean_observation(
     buf: @mutable [u8],
     off: u64,
     application_id: u64,
-    bit: bool
+    bit: bool8
 ) -> EncodeIdentityResult {
     let w0: |cb|::WriteResult = |cb|::write_u64(buf, off, application_id);
     let w1: |cb|::WriteResult = match w0.ok {
@@ -226,7 +226,7 @@ public machine encode_wide_integer_observation(
     off: u64,
     application_id: u64,
     scalar_type: IntegerTypeKey,
-    is_negative: bool,
+    is_negative: bool8,
     magnitude_words: @[u64]
 ) -> EncodeIdentityResult {
     match magnitude_words.length > 4294967295u64 {
@@ -287,15 +287,15 @@ public machine encode_wide_integer_observation(
 
 public machine all_selected_discharged(
     selected_positions: @[u64],
-    discharged_flags: @[bool]
-) -> bool {
+    discharged_flags: @[bool8]
+) -> bool8 {
     check(selected_positions, discharged_flags, 0u64)
 
     machine check(
         selected_positions: @[u64],
-        discharged_flags: @[bool],
+        discharged_flags: @[bool8],
         position_index: u64
-    ) -> bool
+    ) -> bool8
         requires position_index <= selected_positions.length
         terminates by selected_positions.length - position_index {
         transition position_index < selected_positions.length {

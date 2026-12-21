@@ -17,42 +17,42 @@ public const PARAM_MACHINE: u64 = 3u64;
 public const PARAM_IMPL: u64 = 4u64;
 
 public data SatisfiesEdgeSpec [copy] {
-    span_non_empty: bool;
+    span_non_empty: bool8;
     edge_count: u64;
-    has_retired_external: bool;
-    resolved_present: bool;
-    resolved_is_trait: bool;
+    has_retired_external: bool8;
+    resolved_present: bool8;
+    resolved_is_trait: bool8;
     edge_trait_sym: u64;
     edge_req_sym: u64;
     def_trait_sym: u64;
     def_req_sym: u64;
-    has_inline_row: bool;
+    has_inline_row: bool8;
     inline_trait_sym: u64;
     inline_req_sym: u64;
-    trait_header_served: bool;
-    machine_is_public: bool;
-    trait_is_public: bool;
+    trait_header_served: bool8;
+    machine_is_public: bool8;
+    trait_is_public: bool8;
 }
 
 public data ContractClauseRow [copy] {
     kind: u64;
-    has_keyword_span: bool;
+    has_keyword_span: bool8;
 }
 
 public data AuthoredContractFlags [copy] {
-    inherit_requires: bool;
-    inherit_ensures: bool;
+    inherit_requires: bool8;
+    inherit_ensures: bool8;
 }
 
 public data ReqParamRow [copy] {
-    symbol_valid: bool;
+    symbol_valid: bool8;
     symbol: u64;
     kind: u64;
-    in_type_scope: bool;
-    callable_param_served: bool;
-    impl_bounds_served: bool;
-    has_property_bounds: bool;
-    is_static_record_schema: bool;
+    in_type_scope: bool8;
+    callable_param_served: bool8;
+    impl_bounds_served: bool8;
+    has_property_bounds: bool8;
+    is_static_record_schema: bool8;
     scalar_tag: u64;
 }
 
@@ -115,8 +115,8 @@ public machine validate_declared_satisfies_edge(
 public machine scan_authored_contracts_loop(
     clauses: @[ContractClauseRow],
     idx: u64,
-    has_req: bool,
-    has_ens: bool
+    has_req: bool8,
+    has_ens: bool8
 ) -> AuthoredContractFlags
     requires idx <= clauses.length
     terminates by clauses.length - idx {
@@ -124,8 +124,8 @@ public machine scan_authored_contracts_loop(
         true -> AuthoredContractFlags { inherit_requires: !has_req, inherit_ensures: !has_ens },
         false -> {
             let c: ContractClauseRow = clauses[idx];
-            let next_req: bool = has_req || (c.kind == CLAUSE_REQUIRES && c.has_keyword_span);
-            let next_ens: bool = has_ens || (c.kind == CLAUSE_ENSURES && c.has_keyword_span);
+            let next_req: bool8 = has_req || (c.kind == CLAUSE_REQUIRES && c.has_keyword_span);
+            let next_ens: bool8 = has_ens || (c.kind == CLAUSE_ENSURES && c.has_keyword_span);
             scan_authored_contracts_loop(clauses, idx + 1u64, next_req, next_ens)
         }
     }
@@ -145,7 +145,7 @@ public machine slice_contains_u64_loop(
     count: u64,
     needle: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires count <= items.length
     requires idx <= count
     terminates by count - idx {
@@ -221,8 +221,8 @@ public machine check_value_binder_correspondence(
 
 public machine filter_requirement_value_sources_loop(
     params: @[ReqParamRow],
-    rigid: bool,
-    reading_schema: bool,
+    rigid: bool8,
+    reading_schema: bool8,
     idx: u64,
     out_symbols: @mutable [u64],
     count: u64

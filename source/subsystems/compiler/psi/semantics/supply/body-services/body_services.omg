@@ -38,8 +38,8 @@ public data PredNode [copy] {
 
 public data UnionResult [copy] {
     new_len: u64;
-    changed: bool;
-    capacity_error: bool;
+    changed: bool8;
+    capacity_error: bool8;
 }
 
 public data MachineDecl [copy] {
@@ -47,7 +47,7 @@ public data MachineDecl [copy] {
     semantic_declaration: u64;
     callable_identity: u64;
     evidence_identity: u64;
-    has_specialization: bool;
+    has_specialization: bool8;
     template_callable: u64;
     template_semantic_decl: u64;
 }
@@ -68,10 +68,10 @@ public data ConformanceRow [copy] {
 public data ProviderCandidateRow [copy] {
     candidate_machine_id: u64;
     source_requirement_identity: u64;
-    has_boundary_decl: bool;
+    has_boundary_decl: bool8;
     boundary_source_state: u64;
     boundary_source_callable: u64;
-    has_boundary_spec: bool;
+    has_boundary_spec: bool8;
     boundary_spec_template_callable: u64;
 }
 
@@ -502,7 +502,7 @@ machine check_row_parents_present(
     row: @[u64],
     start: u64,
     remaining: u64
-) -> bool
+) -> bool8
     terminates by remaining {
     transition remaining > 0u64 && start < parent_pool.length {
         true -> {
@@ -553,7 +553,7 @@ machine check_row_membership(
 machine row_is_canonical(
     row: @[u64],
     remaining: u64
-) -> bool
+) -> bool8
     requires remaining <= row.length
     terminates by remaining {
     transition remaining > 1u64 {
@@ -882,14 +882,14 @@ machine closed_conformance_loop(
     issuer: u64,
     req_id: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= conformances.length
     terminates by conformances.length - idx {
     match idx == conformances.length {
         true -> false,
         false -> {
             let row: ConformanceRow = conformances[idx];
-            let matched: bool = row.public_requirement_identity == req_id && row.requirement_decl == issuer && row.realization_callable_identity == decl.callable_identity
+            let matched: bool8 = row.public_requirement_identity == req_id && row.requirement_decl == issuer && row.realization_callable_identity == decl.callable_identity
                 && row.realization_machine_id == decl.machine_id;
             match matched {
                 true -> true,
@@ -905,15 +905,15 @@ machine provider_candidate_loop(
     issuer: u64,
     req_id: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= candidates.length
     terminates by candidates.length - idx {
     match idx == candidates.length {
         true -> false,
         false -> {
             let cand: ProviderCandidateRow = candidates[idx];
-            let direct: bool = cand.candidate_machine_id == machine_id && cand.source_requirement_identity == req_id;
-            let via_boundary: bool = cand.candidate_machine_id == machine_id && cand.has_boundary_decl && ((cand.boundary_source_state == issuer
+            let direct: bool8 = cand.candidate_machine_id == machine_id && cand.source_requirement_identity == req_id;
+            let via_boundary: bool8 = cand.candidate_machine_id == machine_id && cand.has_boundary_decl && ((cand.boundary_source_state == issuer
                 && cand.boundary_source_callable == req_id) || (cand.has_boundary_spec && cand.boundary_spec_template_callable == req_id));
             match direct || via_boundary {
                 true -> true,
@@ -928,14 +928,14 @@ public machine issuer_route_authorizes(
     route: IssuanceRoute,
     conformances: @[ConformanceRow],
     candidates: @[ProviderCandidateRow]
-) -> bool {
+) -> bool8 {
     transition route.issuer_decl == 0u64 || route.target_identity == 0u64 || declaration.callable_identity == 0u64 {
         true -> false,
         _ -> {
             transition route.kind {
                 0u8 -> {
-                    let direct: bool = route.issuer_decl == declaration.semantic_declaration && route.target_identity == declaration.evidence_identity;
-                    let via_template: bool = declaration.has_specialization && route.target_identity == declaration.template_callable && route.issuer_decl == declaration.template_semantic_decl;
+                    let direct: bool8 = route.issuer_decl == declaration.semantic_declaration && route.target_identity == declaration.evidence_identity;
+                    let via_template: bool8 = declaration.has_specialization && route.target_identity == declaration.template_callable && route.issuer_decl == declaration.template_semantic_decl;
                     direct || via_template
                 },
                 1u8 -> closed_conformance_loop(conformances, declaration, route.issuer_decl, route.target_identity, 0u64),
@@ -960,7 +960,7 @@ machine excludes_machine_loop(
     conformances: @[ConformanceRow],
     candidates: @[ProviderCandidateRow],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= routes.length
     terminates by routes.length - idx {
     match idx == routes.length {
@@ -974,12 +974,12 @@ machine excludes_machine_loop(
 }
 
 public machine excludes_machine(
-    has_decl: bool,
+    has_decl: bool8,
     decl: MachineDecl,
     routes: @[IssuanceRoute],
     conformances: @[ConformanceRow],
     candidates: @[ProviderCandidateRow]
-) -> bool {
+) -> bool8 {
     match !has_decl {
         true -> false,
         false -> excludes_machine_loop(decl, routes, conformances, candidates, 0u64)

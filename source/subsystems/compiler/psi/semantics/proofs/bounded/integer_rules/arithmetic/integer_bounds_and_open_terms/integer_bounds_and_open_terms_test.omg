@@ -9,7 +9,7 @@ public trait IntegerBoundsAndOpenTermsTests {
 }
 
 machine require_true(
-    ok: bool
+    ok: bool8
 )
     crashes? Trap
     ensures ok {
@@ -30,7 +30,7 @@ public machine test_affine_truth_bounds_steps_and_guards()
         |atb|::AffineStep { kind: |atb|::AffineStepKind::Add, operand: 10i64 }
     ];
     let r_mask: |atb|::TruthBoundsResult = |atb|::evaluate_truth_bounds(false, 0i64, 255i64, @mask_then_add[..], 2u64);
-    let ok_mask: bool = match r_mask.status {
+    let ok_mask: bool8 = match r_mask.status {
         |atb|::TruthBoundsStatus::Valid -> true,
         _ -> false
     };
@@ -39,7 +39,7 @@ public machine test_affine_truth_bounds_steps_and_guards()
     // Signed i8 [-128, 127]: SaturatingAdd(+100) clamps to [-28, 127]
     let sat_step: [|atb|::AffineStep; 1] = [|atb|::AffineStep { kind: |atb|::AffineStepKind::SaturatingAdd, operand: 100i64 }];
     let r_sat: |atb|::TruthBoundsResult = |atb|::evaluate_truth_bounds(true, -128i64, 127i64, @sat_step[..], 1u64);
-    let ok_sat: bool = match r_sat.status {
+    let ok_sat: bool8 = match r_sat.status {
         |atb|::TruthBoundsStatus::Valid -> true,
         _ -> false
     };
@@ -48,7 +48,7 @@ public machine test_affine_truth_bounds_steps_and_guards()
     // Signed divide by -1 is non-total (INT_MIN / -1 overflows)
     let div_neg1: [|atb|::AffineStep; 1] = [|atb|::AffineStep { kind: |atb|::AffineStepKind::Divide, operand: -1i64 }];
     let r_div: |atb|::TruthBoundsResult = |atb|::evaluate_truth_bounds(true, -128i64, 127i64, @div_neg1[..], 1u64);
-    let is_nontotal_div: bool = match r_div.status {
+    let is_nontotal_div: bool8 = match r_div.status {
         |atb|::TruthBoundsStatus::NonTotalDivisionImage -> true,
         _ -> false
     };
@@ -57,7 +57,7 @@ public machine test_affine_truth_bounds_steps_and_guards()
     // Pure Add without a total image step fails with TruthRootWithoutTotalImage
     let add_only: [|atb|::AffineStep; 1] = [|atb|::AffineStep { kind: |atb|::AffineStepKind::Add, operand: 1i64 }];
     let r_add: |atb|::TruthBoundsResult = |atb|::evaluate_truth_bounds(false, 0i64, 255i64, @add_only[..], 1u64);
-    let no_total: bool = match r_add.status {
+    let no_total: bool8 = match r_add.status {
         |atb|::TruthBoundsStatus::TruthRootWithoutTotalImage -> true,
         _ -> false
     };
@@ -66,7 +66,7 @@ public machine test_affine_truth_bounds_steps_and_guards()
     // Signed remainder by 5 -> [-4, 4]
     let rem5: [|atb|::AffineStep; 1] = [|atb|::AffineStep { kind: |atb|::AffineStepKind::Remainder, operand: 5i64 }];
     let r_rem: |atb|::TruthBoundsResult = |atb|::evaluate_truth_bounds(true, -128i64, 127i64, @rem5[..], 1u64);
-    let ok_rem: bool = match r_rem.status {
+    let ok_rem: bool8 = match r_rem.status {
         |atb|::TruthBoundsStatus::Valid -> true,
         _ -> false
     };
@@ -74,7 +74,7 @@ public machine test_affine_truth_bounds_steps_and_guards()
 
     // Count exceeding steps.length must fail closed instead of silently dropping trailing steps.
     let r_oob_count: |atb|::TruthBoundsResult = |atb|::evaluate_truth_bounds(false, 0i64, 255i64, @mask_then_add[..], 3u64);
-    let oob_failed: bool = match r_oob_count.status {
+    let oob_failed: bool8 = match r_oob_count.status {
         |atb|::TruthBoundsStatus::Valid -> false,
         _ -> true
     };
@@ -211,7 +211,7 @@ public machine test_wired_all_integer_bounds_and_open_terms_entrypoints()
     crashes? Trap {
     let no_steps: [|atb|::AffineStep; 0] = [];
     let tb: |atb|::TruthBoundsResult = |entry|::integer_bounds_evaluate_truth_bounds(false, 0i64, 255i64, @no_steps[..], 1u64);
-    let oob_refused: bool = match tb.status {
+    let oob_refused: bool8 = match tb.status {
         |atb|::TruthBoundsStatus::TruthRootWithoutTotalImage -> true,
         _ -> false
     };
@@ -259,7 +259,7 @@ public machine test_full_i64_truth_bounds_and_csr_polynomials_unbounded()
         |atb|::AffineStep { kind: |atb|::AffineStepKind::Add, operand: 3000000000i64 }
     ];
     let r_wide: |atb|::TruthBoundsResult = |entry|::integer_bounds_evaluate_truth_bounds(true, -4000000000000i64, 4000000000000i64, @wide_steps[..], 3u64);
-    let wide_ok: bool = match r_wide.status {
+    let wide_ok: bool8 = match r_wide.status {
         |atb|::TruthBoundsStatus::Valid -> true,
         _ -> false
     };
@@ -274,7 +274,7 @@ public machine test_full_i64_truth_bounds_and_csr_polynomials_unbounded()
         @rem_min[..],
         1u64
     );
-    let rem_min_ok: bool = match r_rem_min.status {
+    let rem_min_ok: bool8 = match r_rem_min.status {
         |atb|::TruthBoundsStatus::Valid -> true,
         _ -> false
     };
@@ -298,7 +298,7 @@ public machine test_full_i64_truth_bounds_and_csr_polynomials_unbounded()
         @ovf_steps[..],
         2u64
     );
-    let is_ovf: bool = match r_ovf.status {
+    let is_ovf: bool8 = match r_ovf.status {
         |atb|::TruthBoundsStatus::MappedBoundOverflow -> true,
         _ -> false
     };

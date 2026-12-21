@@ -15,7 +15,7 @@ public data RegionSubEntry [copy] {
 
 public data RegionResolveResult [copy] {
     status: u64;
-    known: bool;
+    known: bool8;
     region: RegionKey;
 }
 
@@ -33,7 +33,7 @@ public data MemberEntry [copy] {
 
 public data InputDependency [copy] {
     region: RegionKey;
-    is_stored: bool;
+    is_stored: bool8;
     arg_index: u64;
     access: u64;
     path: StructuralPath;
@@ -42,14 +42,14 @@ public data InputDependency [copy] {
 public data LifetimeGroup [copy] {
     input_count: u64;
     input_arg_indices: [u64; 4];
-    input_is_stored: [bool; 4];
+    input_is_stored: [bool8; 4];
     result_count: u64;
     results: [StructuralPath; 4];
 }
 
 public data ResultLifetimesOutput [copy] {
     status: u64;
-    complete: bool;
+    complete: bool8;
     group_count: u64;
     groups: [LifetimeGroup; 4];
 }
@@ -58,38 +58,38 @@ public data TypeShapeEntry [copy] {
     id: u64;
     shape_kind: u64;
     access: u64;
-    has_access: bool;
+    has_access: bool8;
     child_type: u64;
-    zero_length_array: bool;
+    zero_length_array: bool8;
     lifetime_count: u64;
     own_region_count: u64;
-    has_erased_lifetimes: bool;
-    canonical_matches_shape: bool;
+    has_erased_lifetimes: bool8;
+    canonical_matches_shape: bool8;
     field_count: u64;
     field_ids: [u64; 4];
     field_types: [u64; 4];
-    field_erased: [bool; 4];
+    field_erased: [bool8; 4];
     field_region_count: [u64; 4];
     field_region_start: [u64; 4];
 }
 
 public data FrontierWalkResult [copy] {
     status: u64;
-    known: bool;
-    saw_borrowing_opaque: bool;
+    known: bool8;
+    saw_borrowing_opaque: bool8;
     member_count: u64;
     members: [MemberEntry; 8];
 }
 
 public data FrontierWalkSliceResult [copy] {
     status: u64;
-    known: bool;
-    saw_borrowing_opaque: bool;
+    known: bool8;
+    saw_borrowing_opaque: bool8;
     member_count: u64;
 }
 
 public data WorkFrame [copy] {
-    is_erased_check: bool;
+    is_erased_check: bool8;
     record_id: u64;
     path: StructuralPath;
     region_count: u64;
@@ -324,14 +324,14 @@ public machine make_region_var(
 public machine region_key_eq(
     a: RegionKey,
     b: RegionKey
-) -> bool {
+) -> bool8 {
     a.tag == b.tag && a.machine_id == b.machine_id && a.arena_index == b.arena_index && a.generation == b.generation && a.ordinal == b.ordinal
 }
 
 public machine region_key_lt(
     a: RegionKey,
     b: RegionKey
-) -> bool {
+) -> bool8 {
     match a.tag != b.tag {
         true -> a.tag < b.tag,
         false ->
@@ -380,7 +380,7 @@ machine path_eq_loop(
     a: @StructuralPath,
     b: @StructuralPath,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= 8u64
     terminates by 8u64 - idx {
     match idx < a.len && idx < 8u64 {
@@ -396,7 +396,7 @@ machine path_eq_loop(
 public machine path_eq(
     a: @StructuralPath,
     b: @StructuralPath
-) -> bool {
+) -> bool8 {
     match a.len != b.len {
         true -> false,
         false -> path_eq_loop(a, b, 0u64)
@@ -406,7 +406,7 @@ public machine path_eq(
 machine path_has_fixed_index_loop(
     p: @StructuralPath,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= 8u64
     terminates by 8u64 - idx {
     match idx < p.len && idx < 8u64 {
@@ -422,7 +422,7 @@ machine path_has_fixed_index_loop(
 machine rewrite_fixed_index_loop(
     out: @mutable StructuralPath,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= 8u64
     terminates by 8u64 - idx {
     match idx < out.len && idx < 8u64 {
@@ -456,7 +456,7 @@ public machine declared_storage_path(
 machine writable_path_valid_loop(
     p: @StructuralPath,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= 8u64
     terminates by 8u64 - idx {
     match idx < p.len && idx < 8u64 {
@@ -543,7 +543,7 @@ machine member_has_region_loop(
     idx: u64,
     end: u64,
     target: RegionKey
-) -> bool
+) -> bool8
     requires idx <= members.length
     terminates by members.length - idx {
     match idx < end && idx < members.length {
@@ -564,7 +564,7 @@ machine append_erased_regions_loop(
     path: StructuralPath,
     members: @mutable [MemberEntry],
     member_count: @mutable u64
-) -> bool
+) -> bool8
     requires idx <= regions.length
     terminates by regions.length - idx {
     match idx < limit && idx < regions.length {
@@ -599,7 +599,7 @@ machine push_borrowing_opaque_members_loop(
     path: StructuralPath,
     members: @mutable [MemberEntry],
     member_count: @mutable u64
-) -> bool
+) -> bool8
     requires idx <= regions.length
     terminates by regions.length - idx {
     match idx < count && idx < regions.length {
@@ -659,7 +659,7 @@ machine push_record_fields_rev_loop(
     rem: u64,
     stack: @mutable [WorkFrame],
     sp: @mutable u64
-) -> bool
+) -> bool8
     terminates by rem {
     match rem == 0u64 {
         true -> true,
@@ -719,7 +719,7 @@ machine step_composite_frame(
 ) -> u64 {
     let k: u64 = ty.shape_kind;
     let members_before: u64 = $member_count;
-    let erased_ok: bool = match ty.has_erased_lifetimes {
+    let erased_ok: bool8 = match ty.has_erased_lifetimes {
         false -> true,
         true -> {
             let nsp: u64 = $sp;
@@ -776,7 +776,7 @@ machine step_composite_frame(
                                 false -> {
                                     mutable elem_regs: [RegionKey; 4] = frame.regions;
                                     mutable elem_cnt: u64 = frame.region_count;
-                                    let access_ok: bool = match ty.has_access {
+                                    let access_ok: bool8 = match ty.has_access {
                                         false -> true,
                                         true -> {
                                             let mc: u64 = $member_count;
@@ -841,13 +841,13 @@ machine step_composite_frame(
 
 machine step_one_frame(
     types: @[TypeShapeEntry],
-    allow_borrowing_opaque: bool,
-    allow_rigid_non_reference: bool,
+    allow_borrowing_opaque: bool8,
+    allow_rigid_non_reference: bool8,
     stack: @mutable [WorkFrame],
     sp: @mutable u64,
     members: @mutable [MemberEntry],
     member_count: @mutable u64,
-    saw_borrowing_opaque: @mutable bool,
+    saw_borrowing_opaque: @mutable bool8,
     top_idx: u64
 ) -> u64 {
     match top_idx < stack.length {
@@ -993,7 +993,7 @@ machine step_one_frame(
 }
 
 machine frame_weight(
-    is_erased_check: bool,
+    is_erased_check: bool8,
     path_len: u64
 ) -> u64 {
     match is_erased_check {
@@ -1038,13 +1038,13 @@ machine stack_potential(
 
 machine walk_frontier_loop(
     types: @[TypeShapeEntry],
-    allow_borrowing_opaque: bool,
-    allow_rigid_non_reference: bool,
+    allow_borrowing_opaque: bool8,
+    allow_rigid_non_reference: bool8,
     stack: @mutable [WorkFrame],
     sp: @mutable u64,
     members: @mutable [MemberEntry],
     member_count: @mutable u64,
-    saw_borrowing_opaque: @mutable bool,
+    saw_borrowing_opaque: @mutable bool8,
     potential: u64
 ) -> u64
     terminates by potential {
@@ -1095,8 +1095,8 @@ public machine walk_frontier_slice(
     root_type: u64,
     root_regions: @[RegionKey],
     root_region_count: u64,
-    allow_borrowing_opaque: bool,
-    allow_rigid_non_reference: bool,
+    allow_borrowing_opaque: bool8,
+    allow_rigid_non_reference: bool8,
     stack: @mutable [WorkFrame],
     members: @mutable [MemberEntry]
 ) -> FrontierWalkSliceResult {
@@ -1121,7 +1121,7 @@ public machine walk_frontier_slice(
             };
             mutable sp: u64 = 1u64;
             mutable member_count: u64 = 0u64;
-            mutable saw_bo: bool = false;
+            mutable saw_bo: bool8 = false;
             let init_pot: u64 = stack_potential(@stack[..], 1u64, 0u64, 0u64);
             let st: u64 = walk_frontier_loop(
                 types,
@@ -1161,8 +1161,8 @@ public machine walk_frontier(
     root_type: u64,
     root_regions: [RegionKey; 4],
     root_region_count: u64,
-    allow_borrowing_opaque: bool,
-    allow_rigid_non_reference: bool
+    allow_borrowing_opaque: bool8,
+    allow_rigid_non_reference: bool8
 ) -> FrontierWalkResult {
     mutable stack: [WorkFrame; 16];
     mutable members: [MemberEntry; 8];
@@ -1199,7 +1199,7 @@ machine find_matching_stored_count_loop(
     match idx < input_count && idx < inputs.length {
         true -> {
             let inp: InputDependency = inputs[idx];
-            let hit: bool = inp.is_stored && inp.arg_index == position && path_eq(@inp.path, family);
+            let hit: bool8 = inp.is_stored && inp.arg_index == position && path_eq(@inp.path, family);
             match hit {
                 true ->
                     match found_count == 0u64 {
@@ -1237,7 +1237,7 @@ machine count_readable_anchors_loop(
     match idx < input_count && idx < inputs.length {
         true -> {
             let inp: InputDependency = inputs[idx];
-            let keep: bool = region_key_eq(inp.region, region) && (!inp.is_stored || inp.access != access_write_only());
+            let keep: bool8 = region_key_eq(inp.region, region) && (!inp.is_stored || inp.access != access_write_only());
             let next_count: u64 = match keep && count < 18446744073709551615u64 {
                 true -> count + 1u64,
                 false -> count
@@ -1339,7 +1339,7 @@ public machine declared_reference_outputs(
 // sorting `selected_calls` when `selections` is empty.
 public machine should_validate_selected_results(
     selection_count: u64
-) -> bool {
+) -> bool8 {
     selection_count > 0u64
 }
 

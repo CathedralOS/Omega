@@ -45,7 +45,7 @@ public machine forwarded_callback(
         program: @|ir|::LoweredProgram,
         start: u64,
         end: u64
-    ) -> bool
+    ) -> bool8
         terminates by end {
         transition {
             end == start -> true,
@@ -107,7 +107,7 @@ machine shared(
     program: @|ir|::LoweredProgram,
     facts: @|types|::LoweredTypes,
     local: u32
-) -> bool {
+) -> bool8 {
     let position: u64 = local as u64;
     transition position > 0 && position <= program.locals.length {
         false -> false,
@@ -122,7 +122,7 @@ machine word(
     program: @|ir|::LoweredProgram,
     value: u32,
     literal: u64
-) -> bool {
+) -> bool8 {
     let term: |ir|::LoweredInst = instruction(program, value);
     (term.op == |ir|::OP_CONST_UINT || term.op == |ir|::OP_CONST_INT) && term.imm_u64 == literal
 }
@@ -134,7 +134,7 @@ machine matches_edge(
     condition: |ir|::CrashCondition,
     left: u32,
     right: u32
-) -> bool {
+) -> bool8 {
     let local: u32 = |bounds|::stable_local(program, left);
     transition condition {
         |ir|::CrashCondition::Word { parameter, literal } -> local != 0 && local == formal(program, owner, parameter) && word(program, right, literal),
@@ -159,7 +159,7 @@ public machine covers_site(
     branches: @[|bounds|::Branch],
     positive: @|bounds|::BlockSet,
     remaining: u64
-) -> bool {
+) -> bool8 {
     match owner > 0u32 && remaining == program.crash_route_count && |ir|::crash_route_index_ready(program, false) {
         true -> scan_indexed(program, facts, owner, cause, branches, positive, |ir|::first_crash_route_for_machine(program, owner), program.crash_route_count),
         false -> scan_linear(program, facts, owner, cause, branches, positive, remaining)
@@ -174,7 +174,7 @@ public machine covers_site(
         positive: @|bounds|::BlockSet,
         slot_one_based: u64,
         budget: u64
-    ) -> bool
+    ) -> bool8
         terminates by budget {
         transition slot_one_based == 0u64 || budget == 0u64 || slot_one_based > program.crash_routes.length || slot_one_based > program.crash_conditions.length {
             true -> false,
@@ -214,7 +214,7 @@ public machine covers_site(
         branches: @[|bounds|::Branch],
         positive: @|bounds|::BlockSet,
         remaining: u64
-    ) -> bool
+    ) -> bool8
         terminates by remaining {
         transition remaining > 0 && remaining <= program.crash_routes.length {
             false -> false,
@@ -244,7 +244,7 @@ public machine covers_site(
         branches: @[|bounds|::Branch],
         positive: @|bounds|::BlockSet,
         remaining: u64
-    ) -> bool
+    ) -> bool8
         terminates by remaining {
         transition remaining > 0 && remaining <= branches.length {
             false -> false,
@@ -273,7 +273,7 @@ machine excludes_element(
     selector: u32,
     literal: u64,
     remaining: u64
-) -> bool {
+) -> bool8 {
     let machine_owner: u64 = (owner as u64) -| 1u64;
     match remaining == program.param_field_bound_count && |ir|::param_field_bound_index_ready(program) {
         true ->
@@ -297,7 +297,7 @@ machine excludes_element(
         literal: u64,
         slot_one_based: u64,
         budget: u64
-    ) -> bool
+    ) -> bool8
         terminates by budget {
         transition slot_one_based == 0u64 || budget == 0u64 || slot_one_based > program.param_field_bounds.length {
             true -> false,
@@ -329,7 +329,7 @@ machine excludes_element(
         selector: u32,
         literal: u64,
         remaining: u64
-    ) -> bool
+    ) -> bool8
         terminates by remaining {
         transition remaining > 0 && remaining <= program.param_field_bounds.length {
             false -> false,
@@ -354,7 +354,7 @@ machine forwards_element(
     selector: u32,
     endpoint: u64,
     remaining: u64
-) -> bool {
+) -> bool8 {
     match owner > 0u32 && remaining == program.crash_route_count && |ir|::crash_route_index_ready(program, false) {
         true -> scan_indexed(program, owner, cause, root, selector, endpoint, |ir|::first_crash_route_for_machine(program, owner), program.crash_route_count),
         false -> scan_linear(program, owner, cause, root, selector, endpoint, remaining)
@@ -369,13 +369,13 @@ machine forwards_element(
         endpoint: u64,
         slot_one_based: u64,
         budget: u64
-    ) -> bool
+    ) -> bool8
         terminates by budget {
         transition slot_one_based == 0u64 || budget == 0u64 || slot_one_based > program.crash_routes.length || slot_one_based > program.crash_conditions.length {
             true -> false,
             false -> {
                 let route: |ir|::LoweredCrashRoute = program.crash_routes[slot_one_based - 1u64];
-                let same: bool = match program.crash_conditions[slot_one_based - 1u64] {
+                let same: bool8 = match program.crash_conditions[slot_one_based - 1u64] {
                     |ir|::CrashCondition::Element { collection, index, literal } ->
                         literal == endpoint && formal(program, owner, collection) == root && formal(program, owner, index) == selector,
                     _ -> false
@@ -406,13 +406,13 @@ machine forwards_element(
         selector: u32,
         endpoint: u64,
         remaining: u64
-    ) -> bool
+    ) -> bool8
         terminates by remaining {
         transition remaining > 0 && remaining <= program.crash_routes.length {
             false -> false,
             true -> {
                 let route: |ir|::LoweredCrashRoute = program.crash_routes[remaining - 1];
-                let same: bool = match program.crash_conditions[remaining - 1] {
+                let same: bool8 = match program.crash_conditions[remaining - 1] {
                     |ir|::CrashCondition::Element { collection, index, literal } ->
                         literal == endpoint && formal(program, owner, collection) == root && formal(program, owner, index) == selector,
                     _ -> false
@@ -436,8 +436,8 @@ public machine covered_call(
     cause: u32,
     block: u32,
     remaining: u64,
-    found: bool
-) -> bool {
+    found: bool8
+) -> bool8 {
     match {
         call.op != |ir|::OP_BOUNDARY_CALL && callee > 0u32 && remaining == program.crash_route_count && !found && |ir|::crash_route_index_ready(program, false) ->
             scan_indexed(
@@ -481,14 +481,14 @@ public machine covered_call(
         block: u32,
         slot_one_based: u64,
         budget: u64,
-        seen: bool
-    ) -> bool
+        seen: bool8
+    ) -> bool8
         terminates by budget {
         transition slot_one_based == 0u64 || budget == 0u64 || slot_one_based > program.boundary_crashes.length {
             true -> seen,
             false -> {
                 let row: |ir|::BoundaryCrash = program.boundary_crashes[slot_one_based - 1u64];
-                let applies: bool = row.member == callee && row.cause == cause;
+                let applies: bool8 = row.member == callee && row.cause == cause;
                 transition applies && !discharged(program, facts, verdict, owner, call, cause, block, row.condition) {
                     true -> false,
                     false ->
@@ -521,14 +521,14 @@ public machine covered_call(
         block: u32,
         slot_one_based: u64,
         budget: u64,
-        seen: bool
-    ) -> bool
+        seen: bool8
+    ) -> bool8
         terminates by budget {
         transition slot_one_based == 0u64 || budget == 0u64 || slot_one_based > program.crash_routes.length || slot_one_based > program.crash_conditions.length {
             true -> seen,
             false -> {
                 let route: |ir|::LoweredCrashRoute = program.crash_routes[slot_one_based - 1u64];
-                let applies: bool = route.machine_id == callee && route.cause == cause;
+                let applies: bool8 = route.machine_id == callee && route.cause == cause;
                 transition applies && (route.unconditional || !discharged(
                         program,
                         facts,
@@ -569,15 +569,15 @@ public machine covered_call(
         cause: u32,
         block: u32,
         remaining: u64,
-        seen: bool
-    ) -> bool
+        seen: bool8
+    ) -> bool8
         terminates by remaining {
         transition {
             remaining == 0 -> seen,
             remaining > program.crash_routes.length || remaining > program.boundary_crashes.length -> false,
             _ -> {
-                let boundary: bool = call.op == |ir|::OP_BOUNDARY_CALL;
-                let applies: bool = match boundary {
+                let boundary: bool8 = call.op == |ir|::OP_BOUNDARY_CALL;
+                let applies: bool8 = match boundary {
                     true -> program.boundary_crashes[remaining - 1].member == callee && program.boundary_crashes[remaining - 1].cause == cause,
                     false -> program.crash_routes[remaining - 1].machine_id == callee && program.crash_routes[remaining - 1].cause == cause
                 };
@@ -611,7 +611,7 @@ public machine covered_call(
         cause: u32,
         block: u32,
         condition: |ir|::CrashCondition
-    ) -> bool {
+    ) -> bool8 {
         transition condition {
             |ir|::CrashCondition::Word { parameter, literal } -> {
                 let value: u64 = argument(program, call, parameter) as u64;
@@ -646,7 +646,7 @@ machine known_nan(
     block: u32,
     id: u32,
     remaining: u64
-) -> bool
+) -> bool8
     terminates by remaining {
     let value: |ir|::LoweredInst = instruction(program, id);
     let origin: u32 = |value_origins|::resolve_immutable_local_init(program, block, id);
@@ -662,7 +662,7 @@ machine known_nan(
         program: @|ir|::LoweredProgram,
         id: u32,
         carrier: u32
-    ) -> bool {
+    ) -> bool8 {
         let term: |ir|::LoweredInst = instruction(program, id);
         term.op == |ir|::OP_CONST_FLOAT && term.type_id == carrier && term.imm_u64 == 0
     }

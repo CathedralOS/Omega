@@ -61,7 +61,7 @@ public machine bind(
             let parent: |entry|::ImportedParent = surface.imports[position - 1];
             // The installed entry declares Calling last. Keep every earlier
             // parent in authored order for separate resolution.
-            let selected: bool = match policy {
+            let selected: bool8 = match policy {
                 |calling|::Policy::Named { ordinal,.. } -> ordinal == parent.ordinal && parent.reference.generation == generation,
                 _ -> false
             };
@@ -86,7 +86,7 @@ machine unique(
     source: @[u8],
     roots: @|parser|::ParsedRootItems,
     name: @[u8],
-    trait_name: bool,
+    trait_name: bool8,
     index: u64,
     found: u64
 ) -> u64
@@ -97,7 +97,7 @@ machine unique(
         index >= roots.items.length -> roots.count,
         _ -> {
             let root: |parser|::Root = roots.items[index];
-            let matching: bool = match root {
+            let matching: bool8 = match root {
                 |parser|::Root::Trait { declaration } -> trait_name && |keywords|::lexeme_equals(|calling|::text(source, declaration.name), name),
                 |parser|::Root::Data { item } ->
                     match item {
@@ -173,14 +173,14 @@ machine check_interface(
     policy: |machines|::TraitDefinition,
     binder: u64,
     method: u64
-) -> bool {
+) -> bool8 {
     transition {
         !marker.is_public || !policy.is_public || marker.generics.lifetime_parameters.count != 0 || policy.generics.lifetime_parameters.count != 0 -> false,
         binder >= roots.tables.generics.type_count as u64 || binder >= roots.tables.generics.types.length -> false,
         method >= roots.signatures.used as u64 || method >= roots.signatures.items.length -> false,
         _ -> {
             let parameter: |declarations|::TypeParameter = roots.tables.generics.types[binder];
-            let exact: bool = match parameter.kind {
+            let exact: bool8 = match parameter.kind {
                 |declarations|::TypeParameterKind::Const { type_reference } -> |calling|::qualified(source, roots, type_reference, "", "CallingPolicy"),
                 _ -> false
             };

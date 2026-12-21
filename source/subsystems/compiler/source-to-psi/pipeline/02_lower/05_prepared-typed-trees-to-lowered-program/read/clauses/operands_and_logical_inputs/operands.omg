@@ -131,8 +131,8 @@ public machine operand_construction(
 public data FormalSlot [copy] {
     symbol: u64;
     value_type: u64;
-    is_rigid: bool;
-    is_erased: bool;
+    is_rigid: bool8;
+    is_erased: bool8;
     borrow_access: u64;
 }
 
@@ -145,7 +145,7 @@ public data FormalResolveResult [copy] {
 
 public data AuthoredField [copy] {
     field_pos: u64;
-    belongs_to_case: bool;
+    belongs_to_case: bool8;
     term_id: u64;
 }
 
@@ -165,21 +165,21 @@ public data AppliedOpRecord [copy] {
 }
 
 public data DedupResult [copy] {
-    inserted: bool;
+    inserted: bool8;
     total_count: u64;
 }
 
 public data EnvelopeCheckInput [copy] {
-    is_evidence_law: bool;
-    runs: bool;
-    service_reach_closed_empty: bool;
-    invocations_empty: bool;
-    declares_no_crash_route: bool;
-    terminates_unconditionally: bool;
-    suspends: bool;
-    blocks: bool;
-    has_non_ensures_contract: bool;
-    has_machine_arguments: bool;
+    is_evidence_law: bool8;
+    runs: bool8;
+    service_reach_closed_empty: bool8;
+    invocations_empty: bool8;
+    declares_no_crash_route: bool8;
+    terminates_unconditionally: bool8;
+    suspends: bool8;
+    blocks: bool8;
+    has_non_ensures_contract: bool8;
+    has_machine_arguments: bool8;
 }
 
 public machine find_slot_by_symbol_loop(
@@ -206,9 +206,9 @@ public machine resolve_formal_operand(
     slot_count: u64,
     symbol: u64,
     expected_type: u64,
-    expected_is_rigid: bool,
-    expected_is_callable: bool,
-    require_borrowed: bool
+    expected_is_rigid: bool8,
+    expected_is_callable: bool8,
+    require_borrowed: bool8
 ) -> FormalResolveResult {
     let pos: u64 = find_slot_by_symbol_loop(slots, slot_count, 0u64, symbol);
     match pos >= slots.length {
@@ -236,7 +236,7 @@ public machine resolve_formal_operand(
                                 emitted_kind: 0u64
                             },
                         false -> {
-                            let observation_ok: bool = match slot.borrow_access == access_none() {
+                            let observation_ok: bool8 = match slot.borrow_access == access_none() {
                                 true -> !require_borrowed,
                                 false ->
                                     match slot.borrow_access == access_shared() {
@@ -274,7 +274,7 @@ public machine resolve_formal_operand(
 public machine check_clause_operation_envelope(
     input: EnvelopeCheckInput
 ) -> u64 {
-    let purity_violation: bool = !input.is_evidence_law && ((input.runs && (!input.service_reach_closed_empty || !input.invocations_empty || !input.declares_no_crash_route))
+    let purity_violation: bool8 = !input.is_evidence_law && ((input.runs && (!input.service_reach_closed_empty || !input.invocations_empty || !input.declares_no_crash_route))
         || !input.terminates_unconditionally || input.suspends || input.blocks);
     match purity_violation || input.has_non_ensures_contract {
         true -> op_reject(),
@@ -291,7 +291,7 @@ public machine fill_struct_fields_loop(
     authored_count: u64,
     declared_count: u64,
     index: u64,
-    filled: @mutable [bool],
+    filled: @mutable [bool8],
     out_terms: @mutable [u64]
 ) -> u64
     requires index <= authored.length
@@ -318,7 +318,7 @@ public machine fill_struct_fields_loop(
 }
 
 public machine count_filled_fields_loop(
-    filled: @[bool],
+    filled: @[bool8],
     declared_count: u64,
     index: u64,
     acc: u64
@@ -338,8 +338,8 @@ public machine count_filled_fields_loop(
 }
 
 public machine lower_clause_struct_literal(
-    has_omitted_or_hidden: bool,
-    has_erased_fields: bool,
+    has_omitted_or_hidden: bool8,
+    has_erased_fields: bool8,
     declared_count: u64,
     authored: @[AuthoredField],
     authored_count: u64,
@@ -348,7 +348,7 @@ public machine lower_clause_struct_literal(
     match has_omitted_or_hidden || has_erased_fields {
         true -> StructLiteralResult { status: op_unserved(), error_code: 20u64, filled_count: 0u64 },
         false -> {
-            mutable filled: [bool; 8];
+            mutable filled: [bool8; 8];
             let rc: u64 = fill_struct_fields_loop(authored, authored_count, declared_count, 0u64, @mutable filled[..], out_terms);
             match rc != 0u64 {
                 true -> StructLiteralResult { status: op_reject(), error_code: rc, filled_count: 0u64 },
@@ -367,7 +367,7 @@ public machine lower_clause_struct_literal(
 public machine applied_op_eq(
     a: AppliedOpRecord,
     b: AppliedOpRecord
-) -> bool {
+) -> bool8 {
     (a.decl_member == b.decl_member) && (a.decl_supplier == b.decl_supplier) && (a.result_carrier == b.result_carrier) && (a.arity == b.arity)
         && (a.dom0 == b.dom0) && (a.dom1 == b.dom1)
 }
@@ -377,7 +377,7 @@ public machine applied_table_contains_loop(
     count: u64,
     index: u64,
     candidate: AppliedOpRecord
-) -> bool
+) -> bool8
     requires index <= table.length
     terminates by table.length - index {
     match index >= count || index >= table.length {
@@ -412,36 +412,36 @@ public machine record_applied_identity_op(
 }
 
 public data MathFormalParam [copy] {
-    is_ordinary: bool;
+    is_ordinary: bool8;
     value_type: u64;
 }
 
 public data MathPrefixInput [copy] {
-    expected_is_callable: bool;
-    in_mathematical_context: bool;
-    has_definition: bool;
-    has_definition_body: bool;
-    binders_empty: bool;
-    has_application: bool;
-    is_served: bool;
-    is_visible: bool;
-    applies_nothing: bool;
-    has_receiver: bool;
-    has_evidence_arguments: bool;
-    has_waiting_acknowledgement: bool;
-    has_runtime_call: bool;
+    expected_is_callable: bool8;
+    in_mathematical_context: bool8;
+    has_definition: bool8;
+    has_definition_body: bool8;
+    binders_empty: bool8;
+    has_application: bool8;
+    is_served: bool8;
+    is_visible: bool8;
+    applies_nothing: bool8;
+    has_receiver: bool8;
+    has_evidence_arguments: bool8;
+    has_waiting_acknowledgement: bool8;
+    has_runtime_call: bool8;
     actual_count: u64;
     formal_count: u64;
-    result_is_ordinary: bool;
+    result_is_ordinary: bool8;
     result_type: u64;
-    has_callable_contract: bool;
-    required_has_result: bool;
+    has_callable_contract: bool8;
+    required_has_result: bool8;
     required_result_type: u64;
     required_param_count: u64;
 }
 
 public data MathPrefixResult [copy] {
-    matched: bool;
+    matched: bool8;
     status: u64;
     error_code: u64;
     supplied_count: u64;
@@ -543,7 +543,7 @@ public machine validate_mathematical_prefix(
     required_params: @[u64],
     out_supplied_domains: @mutable [u64]
 ) -> MathPrefixResult {
-    let eligible: bool = input.expected_is_callable && input.in_mathematical_context && input.has_definition && input.has_definition_body && input.binders_empty
+    let eligible: bool8 = input.expected_is_callable && input.in_mathematical_context && input.has_definition && input.has_definition_body && input.binders_empty
         && !input.has_application;
     match !eligible {
         true -> math_prefix_none(),
@@ -557,7 +557,7 @@ public machine validate_mathematical_prefix(
                             match !input.applies_nothing {
                                 true -> math_prefix_err(op_reject(), 32u64),
                                 false -> {
-                                    let non_direct: bool = input.has_receiver || input.has_evidence_arguments || input.has_waiting_acknowledgement
+                                    let non_direct: bool8 = input.has_receiver || input.has_evidence_arguments || input.has_waiting_acknowledgement
                                         || input.has_runtime_call;
                                     match non_direct {
                                         true -> math_prefix_err(op_reject(), 33u64),
@@ -582,7 +582,7 @@ public machine validate_mathematical_prefix(
                                                                     match rem_rc == 35u64 {
                                                                         true -> math_prefix_err(op_unserved(), 35u64),
                                                                         false -> {
-                                                                            let sig_bad: bool = remaining == 0u64 || input.required_param_count != remaining
+                                                                            let sig_bad: bool8 = remaining == 0u64 || input.required_param_count != remaining
                                                                                 || !input.required_has_result || input.required_result_type != input.result_type
                                                                                 || rem_rc != 0u64;
                                                                             match sig_bad {
@@ -623,7 +623,7 @@ public machine validate_mathematical_prefix(
 
 machine check_prefix_body_args_loop(
     supplied_domains: @[u64],
-    arg_has_result: @[bool],
+    arg_has_result: @[bool8],
     arg_result_types: @[u64],
     count: u64,
     index: u64
@@ -647,7 +647,7 @@ machine check_prefix_body_args_loop(
 // each lowered prefix argument must have `argument.result == Some(domain)`.
 public machine validate_mathematical_prefix_body_args(
     supplied_domains: @[u64],
-    arg_has_result: @[bool],
+    arg_has_result: @[bool8],
     arg_result_types: @[u64],
     count: u64
 ) -> u64 {

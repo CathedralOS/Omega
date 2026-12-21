@@ -35,7 +35,7 @@ public data SumCaseSelectionResult [copy] {
 
 public data FieldDeclSummary [copy] {
     name_hash: u64;
-    is_erased: bool;
+    is_erased: bool8;
 }
 
 // The caller retains the canonical records for qualifications, projected
@@ -58,9 +58,9 @@ public data OpaqueLookupResult [copy] {
 }
 
 public data FamilyRowSummary [copy] {
-    is_erased: bool;
-    is_specialized: bool;
-    has_capture: bool;
+    is_erased: bool8;
+    is_specialized: bool8;
+    has_capture: bool8;
     template_owner_id: u64;
     template_callable_id: u64;
     requirement_id: u64;
@@ -81,8 +81,7 @@ public machine admit_projected_integer(
     bits: u16,
     value: i64
 ) -> u8
-    reaches none
-{
+    reaches none {
     match (sign != SIGN_SIGNED && sign != SIGN_UNSIGNED) || bits == 0u16 || bits > 64u16 {
         true -> PROJ_ERR_UNSUPPORTED_WIDTH,
         false ->
@@ -139,9 +138,8 @@ public machine admit_projected_integer(
 machine match_prefixed_digits_tail(
     text: @[u8],
     prefix: @[u8]
-) -> bool
-    reaches none
-{
+) -> bool8
+    reaches none {
     let start: u64 = find_after_last_colon_pair(text, 0u64, 0u64);
     let end: u64 = trim_trailing_delims(text, text.length);
     match end <= text.length && start <= end && prefix.length < end - start {
@@ -159,8 +157,7 @@ machine match_prefixed_digits_tail(
         last_after: u64
     ) -> u64
         requires i <= s.length
-        terminates by s.length - i
-    {
+        terminates by s.length - i {
         transition i < s.length {
             false -> last_after,
             true ->
@@ -176,8 +173,7 @@ machine match_prefixed_digits_tail(
         end: u64
     ) -> u64
         requires end <= s.length
-        terminates by end
-    {
+        terminates by end {
         transition end == 0u64 {
             true -> 0u64,
             false -> {
@@ -195,10 +191,9 @@ machine match_prefixed_digits_tail(
         off: u64,
         p: @[u8],
         i: u64
-    ) -> bool
+    ) -> bool8
         requires i <= p.length
-        terminates by p.length - i
-    {
+        terminates by p.length - i {
         transition i < p.length {
             false -> true,
             true ->
@@ -213,10 +208,9 @@ machine match_prefixed_digits_tail(
         s: @[u8],
         i: u64,
         end: u64
-    ) -> bool
+    ) -> bool8
         requires i <= end && end <= s.length
-        terminates by end - i
-    {
+        terminates by end - i {
         transition i < end {
             false -> true,
             true -> {
@@ -236,18 +230,16 @@ const PREFIX_ROW: [u8; 4] = "row_";
 // Mirrors `projection.rs::is_finite_family_descriptor_record` type-name check.
 public machine is_finite_family_type_name(
     type_name: @[u8]
-) -> bool
-    reaches none
-{
+) -> bool8
+    reaches none {
     match_prefixed_digits_tail(type_name, @PREFIX_FINITE_FAMILY[..])
 }
 
 // Mirrors `projection.rs::is_finite_family_descriptor_record` field-name check.
 public machine is_finite_family_row_name(
     field_name: @[u8]
-) -> bool
-    reaches none
-{
+) -> bool8
+    reaches none {
     match_prefixed_digits_tail(field_name, @PREFIX_ROW[..])
 }
 
@@ -257,21 +249,19 @@ public machine is_finite_family_row_name(
 public machine project_finite_family_rows(
     rows: @[FamilyRowSummary]
 ) -> FamilyProjectionResult
-    reaches none
-{
+    reaches none {
     scan(rows, 0u64, false, 0u64, 0u64, 0u64)
 
     machine scan(
         rs: @[FamilyRowSummary],
         i: u64,
-        has_sel: bool,
+        has_sel: bool8,
         sel_owner: u64,
         sel_call: u64,
         sel_req: u64
     ) -> FamilyProjectionResult
         requires i <= rs.length
-        terminates by rs.length - i
-    {
+        terminates by rs.length - i {
         transition i < rs.length {
             false ->
                 match has_sel {
@@ -339,12 +329,11 @@ machine has_duplicate_declared_field_before(
     name: u64,
     limit: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires limit <= decls.length
     requires idx <= limit
     terminates by limit - idx
-    reaches none
-{
+    reaches none {
     transition idx < limit {
         false -> false,
         true ->
@@ -359,8 +348,7 @@ public machine validate_field_roster_projection(
     declared: @[FieldDeclSummary],
     supplied_names: @[u64]
 ) -> u8
-    reaches none
-{
+    reaches none {
     match declared.length != supplied_names.length {
         true -> PROJ_ERR_FIELD_COUNT,
         false -> check_each(declared, supplied_names, 0u64)
@@ -372,8 +360,7 @@ public machine validate_field_roster_projection(
         i: u64
     ) -> u8
         requires i <= decls.length
-        terminates by decls.length - i
-    {
+        terminates by decls.length - i {
         transition i < decls.length {
             false -> PROJ_OK,
             true ->
@@ -405,8 +392,7 @@ public machine validate_field_roster_projection(
         acc: u64
     ) -> u64
         requires j <= supplied.length
-        terminates by supplied.length - j
-    {
+        terminates by supplied.length - j {
         transition j < supplied.length {
             false -> acc,
             true ->
@@ -430,12 +416,11 @@ public machine validate_sorted_field_roster_projection(
     declared: @[FieldDeclSummary],
     sorted_supplied_names: @[u64]
 ) -> u8
-    reaches none
-{
+    reaches none {
     match declared.length != sorted_supplied_names.length {
         true -> PROJ_ERR_FIELD_COUNT,
         false -> {
-            let ordered: bool = match sorted_supplied_names.length <= 1u64 {
+            let ordered: bool8 = match sorted_supplied_names.length <= 1u64 {
                 true -> true,
                 false -> is_non_decreasing_names(sorted_supplied_names, 1u64)
             };
@@ -449,10 +434,9 @@ public machine validate_sorted_field_roster_projection(
     machine is_non_decreasing_names(
         names: @[u64],
         scan_index: u64
-    ) -> bool
+    ) -> bool8
         requires scan_index >= 1u64 && scan_index <= names.length
-        terminates by names.length - scan_index
-    {
+        terminates by names.length - scan_index {
         transition scan_index < names.length {
             false -> true,
             true ->
@@ -469,8 +453,7 @@ public machine validate_sorted_field_roster_projection(
         low_index: u64,
         remaining_span: u64
     ) -> u64
-        terminates by remaining_span
-    {
+        terminates by remaining_span {
         transition remaining_span == 0u64 {
             true -> low_index,
             false -> {
@@ -504,8 +487,7 @@ public machine validate_sorted_field_roster_projection(
         declared_index: u64
     ) -> u8
         requires declared_index <= declared_fields.length
-        terminates by declared_fields.length - declared_index
-    {
+        terminates by declared_fields.length - declared_index {
         transition declared_index < declared_fields.length {
             false -> PROJ_OK,
             true ->
@@ -565,20 +547,18 @@ public machine select_sum_case_by_name(
     case_name_hashes: @[u64],
     requested_variant_hash: u64
 ) -> SumCaseSelectionResult
-    reaches none
-{
+    reaches none {
     scan_cases(case_name_hashes, requested_variant_hash, 0u64, false, 0u64)
 
     machine scan_cases(
         hashes: @[u64],
         target_hash: u64,
         case_index: u64,
-        has_match: bool,
+        has_match: bool8,
         matched_case_index: u64
     ) -> SumCaseSelectionResult
         requires case_index <= hashes.length
-        terminates by hashes.length - case_index
-    {
+        terminates by hashes.length - case_index {
         transition case_index < hashes.length {
             false ->
                 match has_match {
@@ -602,13 +582,12 @@ public machine select_sum_case_by_name(
 // published integer widths outside 1..=64 bits are rejected, and integer results
 // must fit the signed `i64` or unsigned `u64` build-value carrier.
 public machine admit_result_integer(
-    has_published_width: bool,
+    has_published_width: bool8,
     published_bits: u16,
-    is_signed: bool,
-    fits_carrier_range: bool
+    is_signed: bool8,
+    fits_carrier_range: bool8
 ) -> u8
-    reaches none
-{
+    reaches none {
     match has_published_width && (published_bits == 0u16 || published_bits > 64u16) {
         true -> PROJ_ERR_RESULT_WIDTH,
         false ->
@@ -626,14 +605,14 @@ public machine admit_result_integer(
 machine key_less(
     left: OpaqueValue,
     right: OpaqueValue
-) -> bool {
+) -> bool8 {
     left.opaque_identity < right.opaque_identity || (left.opaque_identity == right.opaque_identity && left.structural_type < right.structural_type)
 }
 
 machine same_key(
     left: OpaqueValue,
     right: OpaqueValue
-) -> bool {
+) -> bool8 {
     left.opaque_identity == right.opaque_identity && left.structural_type == right.structural_type
 }
 
@@ -641,7 +620,7 @@ machine same_custody(
     input: OpaqueValue,
     observed: OpaqueValue,
     custody: @[u8]
-) -> bool {
+) -> bool8 {
     let first: u64 = input.custody_start;
     let second: u64 = observed.custody_start;
     let first_end: u64 = input.custody_end;
@@ -661,10 +640,9 @@ machine same_custody(
         left: @[u8],
         right: @[u8],
         index: u64
-    ) -> bool
+    ) -> bool8
         requires index <= left.length
-        terminates by left.length - index
-    {
+        terminates by left.length - index {
         transition {
             index == left.length -> true,
             index >= right.length -> false,
@@ -681,8 +659,7 @@ public machine lookup_invocation_input(
     observed: OpaqueValue,
     custody: @[u8]
 ) -> OpaqueLookupResult
-    reaches none
-{
+    reaches none {
     let identity: u64 = observed.opaque_identity;
     transition identity > 0 && identity <= arguments.length && observed.structural_type != 0 {
         false -> OpaqueLookupResult { status: PROJ_ERR_OPAQUE_ABSENT, .. },
@@ -706,8 +683,7 @@ public machine lookup_opaque_bindings(
     custody: @[u8],
     results: @mutable [u64]
 ) -> u8
-    requires results.length >= observations.length
-{
+    requires results.length >= observations.length {
     transition ordered(bindings, 0) {
         false -> PROJ_ERR_NONCANONICAL_OPAQUE,
         true -> {
@@ -725,10 +701,9 @@ public machine lookup_opaque_bindings(
     machine ordered(
         bindings: @[OpaqueBinding],
         index: u64
-    ) -> bool
+    ) -> bool8
         requires index <= bindings.length
-        terminates by bindings.length - index
-    {
+        terminates by bindings.length - index {
         transition {
             index == bindings.length -> true,
             bindings[index].input.structural_type == 0 -> false,
@@ -744,8 +719,7 @@ public machine lookup_opaque_bindings(
         index: u64
     ) -> u8
         requires index <= observations.length
-        terminates by observations.length - index
-    {
+        terminates by observations.length - index {
         transition index < observations.length {
             false -> PROJ_OK,
             true -> {
@@ -772,8 +746,7 @@ public machine lookup_opaque_bindings(
         index: u64
     )
         requires index <= observations.length, observations.length <= results.length
-        terminates by observations.length - index
-    {
+        terminates by observations.length - index {
         transition index < observations.length {
             false -> {},
             true -> {
@@ -816,8 +789,7 @@ public machine lookup_opaque_bindings(
         start: u64,
         remaining: u64
     ) -> u64
-        terminates by remaining
-    {
+        terminates by remaining {
         let half: u64 = remaining / 2;
         transition half < remaining && half <= 18446744073709551615u64 - start {
             false -> 0,

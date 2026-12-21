@@ -32,13 +32,13 @@ public data SuffixPlanResult [copy] {
 
 // 1:1 port of `ReferenceCallSource::projected_origin_suffix`.
 public machine projected_origin_suffix_plan(
-    endpoint_resolved: bool,
+    endpoint_resolved: bool8,
     endpoint_type_id: u32,
     expected_type_id: u32,
     extent: u8,
-    endpoint_is_unrestricted_scalar: bool,
-    expected_is_unrestricted_scalar: bool,
-    scalar_view_admitted: bool
+    endpoint_is_unrestricted_scalar: bool8,
+    expected_is_unrestricted_scalar: bool8,
+    scalar_view_admitted: bool8
 ) -> SuffixPlanResult {
     match endpoint_resolved && extent <= EXTENT_PROJECTED {
         false -> SuffixPlanResult { kind: SUFFIX_REJECT, view_type_id: 0u32 },
@@ -62,25 +62,25 @@ public machine projected_origin_suffix_plan(
 public data MachineOriginRow [copy] {
     kind: u8;
     formal_index: u32;
-    has_formal: bool;
+    has_formal: bool8;
     origin_access: u8;
-    endpoint_resolved: bool;
-    binding_ok: bool;
-    binding_transfers_existing: bool;
+    endpoint_resolved: bool8;
+    binding_ok: bool8;
+    binding_transfers_existing: bool8;
     extent: u8;
 }
 
 public data BoundMachineSource [copy] {
-    is_invocation: bool;
+    is_invocation: bool8;
     actual_index: u32;
     access: u8;
-    transfers_existing: bool;
-    upgraded_mutability: bool;
+    transfers_existing: bool8;
+    upgraded_mutability: bool8;
     extent: u8;
 }
 
 public data BindMachineResult [copy] {
-    ok: bool;
+    ok: bool8;
     count: u64;
 }
 
@@ -88,15 +88,15 @@ machine machine_origins_valid(
     origins: @[MachineOriginRow],
     actual_count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= origins.length
     terminates by origins.length - idx {
     match idx < origins.length {
         false -> true,
         true -> {
             let row: MachineOriginRow = origins[idx];
-            let tags_ok: bool = row.kind <= ORIGIN_INVOCATION && row.origin_access <= ACCESS_WRITE_ONLY_BORROW && row.extent <= EXTENT_PROJECTED;
-            let row_ok: bool = match tags_ok {
+            let tags_ok: bool8 = row.kind <= ORIGIN_INVOCATION && row.origin_access <= ACCESS_WRITE_ONLY_BORROW && row.extent <= EXTENT_PROJECTED;
+            let row_ok: bool8 = match tags_ok {
                 false -> false,
                 true ->
                     match row.kind == ORIGIN_INVOCATION {
@@ -143,11 +143,11 @@ machine bind_machine_origins_loop(
                     }
                 },
                 false -> {
-                    let upgraded: bool = row.kind == ORIGIN_UPGRADED_PARAMETER;
+                    let upgraded: bool8 = row.kind == ORIGIN_UPGRADED_PARAMETER;
                     match row.has_formal && (row.formal_index as u64) < actual_count && row.binding_ok {
                         false -> BindMachineResult { ok: false, count: 0u64 },
                         true -> {
-                            let transfers: bool = !upgraded && row.binding_transfers_existing;
+                            let transfers: bool8 = !upgraded && row.binding_transfers_existing;
                             out_sources[idx] = BoundMachineSource {
                                 is_invocation: false,
                                 actual_index: row.formal_index,
@@ -181,10 +181,10 @@ public machine bind_machine_reference_origins(
 public data PublicRegionRow [copy] {
     leaf_kind: u8;
     dest_path_id: u32;
-    is_invocation: bool;
+    is_invocation: bool8;
     argument_index: u32;
-    formal_exists: bool;
-    endpoint_resolved: bool;
+    formal_exists: bool8;
+    endpoint_resolved: bool8;
     region_access: u8;
 }
 
@@ -196,7 +196,7 @@ public data PublicPathBucket [copy] {
 }
 
 public data BindPublicResult [copy] {
-    ok: bool;
+    ok: bool8;
     bucket_count: u64;
 }
 
@@ -235,7 +235,7 @@ machine earlier_public_ref_has_path(
     limit: u64,
     dest_path_id: u32,
     idx: u64
-) -> bool
+) -> bool8
     requires limit <= regions.length
     requires idx <= limit
     terminates by limit - idx {
@@ -257,7 +257,7 @@ machine public_regions_valid_and_fit(
     max_buckets: u64,
     idx: u64,
     distinct_buckets: u64
-) -> bool
+) -> bool8
     requires idx <= regions.length
     requires distinct_buckets <= max_buckets
     terminates by regions.length - idx {
@@ -271,7 +271,7 @@ machine public_regions_valid_and_fit(
                     match r.leaf_kind == LEAF_REFERENCE {
                         false -> public_regions_valid_and_fit(regions, actual_accesses, max_buckets, idx + 1u64, distinct_buckets),
                         true -> {
-                            let valid: bool = match r.is_invocation {
+                            let valid: bool8 = match r.is_invocation {
                                 true -> r.endpoint_resolved,
                                 false ->
                                     r.formal_exists && (r.argument_index as u64) < actual_accesses.length && r.endpoint_resolved && actual_accesses[r.argument_index as u64] <= ACCESS_WRITE_ONLY_BORROW
@@ -312,14 +312,14 @@ machine bind_public_regions_loop(
             match r.leaf_kind == LEAF_REFERENCE {
                 false -> bind_public_regions_loop(regions, actual_accesses, idx + 1u64, bucket_count, out_buckets),
                 true -> {
-                    let valid: bool = match r.is_invocation {
+                    let valid: bool8 = match r.is_invocation {
                         true -> r.endpoint_resolved,
                         false -> r.formal_exists && (r.argument_index as u64) < actual_accesses.length && r.endpoint_resolved
                     };
                     match valid {
                         false -> BindPublicResult { ok: false, bucket_count: 0u64 },
                         true -> {
-                            let transfers: bool = match r.is_invocation {
+                            let transfers: bool8 = match r.is_invocation {
                                 true -> false,
                                 false -> actual_accesses[r.argument_index as u64] == ACCESS_OWNED
                             };

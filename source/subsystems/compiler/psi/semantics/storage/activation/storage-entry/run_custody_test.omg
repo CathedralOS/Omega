@@ -6,7 +6,7 @@ public trait RunCustodyTests {
 }
 
 machine expect(
-    value: bool
+    value: bool8
 )
     crashes? Trap {
     transition value {

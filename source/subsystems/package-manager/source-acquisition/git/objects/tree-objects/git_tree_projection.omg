@@ -15,7 +15,7 @@ machine has_prefix_slice_loop(
     path: @[u8],
     prefix: @[u8],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= prefix.length && prefix.length <= path.length
     terminates by prefix.length - idx {
     transition idx < prefix.length {
@@ -32,7 +32,7 @@ machine has_prefix_slice_loop(
 machine path_starts_with_slice(
     path: @[u8],
     prefix: @[u8]
-) -> bool {
+) -> bool8 {
     transition (prefix.length <= path.length) {
         true -> has_prefix_slice_loop(path, prefix, 0u64),
         false -> false
@@ -42,7 +42,7 @@ machine path_starts_with_slice(
 machine path_starts_with(
     path: |gp|::GitPath32,
     prefix: |gp|::GitPath32
-) -> bool {
+) -> bool8 {
     transition (prefix.len <= path.len && path.len <= 32u64) {
         true -> path_starts_with_slice(@path.bytes[0u64..path.len], @prefix.bytes[0u64..prefix.len]),
         false -> false
@@ -213,7 +213,7 @@ machine entries_strictly_sorted_step(
     entries: @[|gp|::GitEntryRow; 16],
     count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires count <= 16u64
     requires idx >= 1u64
     requires idx <= 16u64
@@ -232,7 +232,7 @@ machine entries_strictly_sorted_step(
 machine entries_strictly_sorted(
     entries: @[|gp|::GitEntryRow; 16],
     count: u64
-) -> bool
+) -> bool8
     requires count <= 16u64 {
     transition count == 0u64 {
         true -> true,
@@ -351,7 +351,7 @@ machine span_entries_strictly_sorted_step(
     path_pool: @[u8],
     entries: @[|gp|::GitEntrySpanRow],
     idx: u64
-) -> bool
+) -> bool8
     requires idx >= 1u64 && idx <= entries.length
     terminates by entries.length - idx {
     transition idx >= entries.length {
@@ -360,7 +360,7 @@ machine span_entries_strictly_sorted_step(
             let cur: |gp|::GitEntrySpanRow = entries[idx];
             let co: u64 = cur.path_offset;
             let cl: u64 = cur.path_len;
-            let valid_cur: bool = co <= path_pool.length && cl <= path_pool.length - co && co <= 18446744073709551615u64 - cl;
+            let valid_cur: bool8 = co <= path_pool.length && cl <= path_pool.length - co && co <= 18446744073709551615u64 - cl;
             transition (valid_cur && cmp_two_span_rows(path_pool, entries[idx - 1u64], cur) == 0u64) {
                 false -> false,
                 true -> span_entries_strictly_sorted_step(path_pool, entries, idx + 1u64)
@@ -372,14 +372,14 @@ machine span_entries_strictly_sorted_step(
 machine span_entries_strictly_sorted(
     path_pool: @[u8],
     entries: @[|gp|::GitEntrySpanRow]
-) -> bool {
+) -> bool8 {
     transition entries.length == 0u64 {
         true -> true,
         false -> {
             let first: |gp|::GitEntrySpanRow = entries[0u64];
             let fo: u64 = first.path_offset;
             let fl: u64 = first.path_len;
-            let valid_first: bool = fo <= path_pool.length && fl <= path_pool.length - fo && fo <= 18446744073709551615u64 - fl;
+            let valid_first: bool8 = fo <= path_pool.length && fl <= path_pool.length - fo && fo <= 18446744073709551615u64 - fl;
             transition valid_first {
                 false -> false,
                 true -> span_entries_strictly_sorted_step(path_pool, entries, 1u64)

@@ -28,14 +28,14 @@ public data CompleteResult [copy] {
 }
 
 public data SealedLookup [copy] {
-    found: bool;
+    found: bool8;
     sealed_at: u64;
 }
 
 machine prefix_matches(
     path: @[u8],
     parent: @[u8]
-) -> bool {
+) -> bool8 {
     match parent.length > path.length {
         true -> false,
         false -> walk(path, parent, parent.length)
@@ -45,11 +45,10 @@ machine prefix_matches(
         path: @[u8],
         parent: @[u8],
         remaining: u64
-    ) -> bool
+    ) -> bool8
         requires parent.length <= path.length
         requires remaining <= parent.length
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining > 0u64 {
             false -> true,
             true -> {
@@ -66,7 +65,7 @@ machine prefix_matches(
 public machine is_descendant_path(
     path: @[u8],
     parent: @[u8]
-) -> bool {
+) -> bool8 {
     match path.length <= parent.length {
         true -> false,
         false -> prefix_matches(path, parent) && path[parent.length] == 47u8
@@ -76,7 +75,7 @@ public machine is_descendant_path(
 public machine paths_collide(
     a: @[u8],
     b: @[u8]
-) -> bool {
+) -> bool8 {
     match a.length == b.length {
         true -> prefix_matches(a, b),
         false -> is_descendant_path(a, b) || is_descendant_path(b, a)
@@ -95,8 +94,7 @@ machine find_sealed_entry(
         remaining: u64
     ) -> SealedLookup
         requires remaining <= sealed.length
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining > 0u64 {
             false -> SealedLookup { found: false, sealed_at: 0u64 },
             true -> {

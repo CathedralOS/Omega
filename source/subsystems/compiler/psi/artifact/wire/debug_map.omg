@@ -89,7 +89,7 @@ public machine debug_site_zero(
 public machine debug_subject_less_than(
     left: DebugSubjectRecord,
     right: DebugSubjectRecord
-) -> bool {
+) -> bool8 {
     transition {
         left.tag != right.tag -> left.tag < right.tag,
         left.primary_id != right.primary_id -> left.primary_id < right.primary_id,
@@ -248,7 +248,7 @@ public machine encode_debug_map(
             DebugMapEncodeResult { status: DEBUG_MAP_ERR_OUTPUT_TOO_SMALL, written_bytes: 0u64 },
         _ -> {
             mutable writer: |records|::WireWriter = |records|::writer_new();
-            let header_ok: bool = |records|::write_bytes(@mutable writer, out, @DEBUG_MAP_MAGIC[..]) == |err|::CODEC_OK && |records|::write_u16(
+            let header_ok: bool8 = |records|::write_bytes(@mutable writer, out, @DEBUG_MAP_MAGIC[..]) == |err|::CODEC_OK && |records|::write_u16(
                 @mutable writer,
                 out,
                 |loading|::DEBUG_MAP_FORMAT_MARKER
@@ -260,11 +260,11 @@ public machine encode_debug_map(
             transition !header_ok {
                 true -> DebugMapEncodeResult { status: DEBUG_MAP_ERR_OUTPUT_TOO_SMALL, written_bytes: 0u64 },
                 _ -> {
-                    let files_ok: bool = write_files(@mutable writer, out, files, path_pool, 0u64);
+                    let files_ok: bool8 = write_files(@mutable writer, out, files, path_pool, 0u64);
                     transition !files_ok || |records|::write_len(@mutable writer, out, sites.length) != |err|::CODEC_OK {
                         true -> DebugMapEncodeResult { status: DEBUG_MAP_ERR_OUTPUT_TOO_SMALL, written_bytes: 0u64 },
                         _ -> {
-                            let sites_ok: bool = write_sites(@mutable writer, out, sites, 0u64);
+                            let sites_ok: bool8 = write_sites(@mutable writer, out, sites, 0u64);
                             match sites_ok {
                                 true -> DebugMapEncodeResult { status: DEBUG_MAP_OK, written_bytes: writer.offset },
                                 _ -> DebugMapEncodeResult { status: DEBUG_MAP_ERR_OUTPUT_TOO_SMALL, written_bytes: 0u64 }
@@ -282,7 +282,7 @@ public machine encode_debug_map(
         files: @[DebugSourceFileRecord],
         path_pool: @[u8],
         file_index: u64
-    ) -> bool
+    ) -> bool8
         requires file_index <= files.length
         terminates by files.length - file_index {
         transition file_index < files.length {
@@ -291,7 +291,7 @@ public machine encode_debug_map(
                 transition file.path_start <= path_pool.length && file.path_len <= path_pool.length - file.path_start {
                     true -> {
                         let path_slice: @[u8] = @path_pool[file.path_start..(file.path_start + file.path_len)];
-                        let row_ok: bool = |records|::write_u32(writer, out, file.id) == |err|::CODEC_OK && |records|::write_u8(writer, out, file.origin) == |err|::CODEC_OK
+                        let row_ok: bool8 = |records|::write_u32(writer, out, file.id) == |err|::CODEC_OK && |records|::write_u8(writer, out, file.origin) == |err|::CODEC_OK
                             && |records|::write_u64(writer, out, file.byte_len) == |err|::CODEC_OK && |records|::write_bytes(writer, out, @file.digest[..]) == |err|::CODEC_OK
                             && |records|::write_len(writer, out, path_slice.length) == |err|::CODEC_OK && |records|::write_bytes(writer, out, path_slice) == |err|::CODEC_OK;
                         match row_ok {
@@ -311,18 +311,18 @@ public machine encode_debug_map(
         out: @mutable [u8],
         sites: @[DebugSiteRecord],
         site_index: u64
-    ) -> bool
+    ) -> bool8
         requires site_index <= sites.length
         terminates by sites.length - site_index {
         transition site_index < sites.length {
             true -> {
                 let site: DebugSiteRecord = sites[site_index];
-                let subject_ok: bool = |records|::write_u8(writer, out, site.subject.tag) == |err|::CODEC_OK && |records|::write_u64(
+                let subject_ok: bool8 = |records|::write_u8(writer, out, site.subject.tag) == |err|::CODEC_OK && |records|::write_u64(
                     writer,
                     out,
                     site.subject.primary_id
                 ) == |err|::CODEC_OK && (site.subject.tag != |loading|::DEBUG_SUBJECT_CLAIM || |records|::write_u64(writer, out, site.subject.claim_id) == |err|::CODEC_OK);
-                let span_ok: bool = subject_ok && |records|::write_u32(writer, out, site.span.file) == |err|::CODEC_OK && |records|::write_u64(
+                let span_ok: bool8 = subject_ok && |records|::write_u32(writer, out, site.span.file) == |err|::CODEC_OK && |records|::write_u64(
                     writer,
                     out,
                     site.span.start
@@ -407,7 +407,7 @@ data PathCursor [copy] {
 
 public machine decode_debug_map(
     expected_semantic: |loading|::TerminalPsiIdentity,
-    require_semantic_match: bool,
+    require_semantic_match: bool8,
     encoded: @[u8],
     files_out: @mutable [DebugSourceFileRecord],
     path_pool_out: @mutable [u8],
@@ -420,14 +420,14 @@ public machine decode_debug_map(
 
     machine decode_after_len(
         expected_semantic: |loading|::TerminalPsiIdentity,
-        require_semantic_match: bool,
+        require_semantic_match: bool8,
         encoded: @[u8],
         files_out: @mutable [DebugSourceFileRecord],
         path_pool_out: @mutable [u8],
         sites_out: @mutable [DebugSiteRecord]
     ) -> DebugMapDecodeResult
         requires encoded.length >= DEBUG_MAP_HEADER_BYTES {
-        let magic_ok: bool = encoded[0u64] == DEBUG_MAP_MAGIC[0] && encoded[1u64] == DEBUG_MAP_MAGIC[1] && encoded[2u64] == DEBUG_MAP_MAGIC[2]
+        let magic_ok: bool8 = encoded[0u64] == DEBUG_MAP_MAGIC[0] && encoded[1u64] == DEBUG_MAP_MAGIC[1] && encoded[2u64] == DEBUG_MAP_MAGIC[2]
             && encoded[3u64] == DEBUG_MAP_MAGIC[3] && encoded[4u64] == DEBUG_MAP_MAGIC[4] && encoded[5u64] == DEBUG_MAP_MAGIC[5] && encoded[6u64] == DEBUG_MAP_MAGIC[6]
             && encoded[7u64] == DEBUG_MAP_MAGIC[7];
         let format_marker: u16 = |cb|::u16_from_le_bytes(encoded[8u64], encoded[9u64]);
@@ -473,7 +473,7 @@ public machine decode_debug_map(
 
     machine decode_files_and_sites(
         expected_semantic: |loading|::TerminalPsiIdentity,
-        require_semantic_match: bool,
+        require_semantic_match: bool8,
         semantic: |loading|::TerminalPsiIdentity,
         reader: @mutable |records|::WireReader,
         encoded: @[u8],

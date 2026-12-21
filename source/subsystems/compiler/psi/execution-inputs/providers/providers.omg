@@ -18,7 +18,7 @@ use reach/dependency_reach.omg as dr;
 public machine ps_exec_identity_eq(
     a: @|prov|::TerminalExecutionIdentity,
     b: @|prov|::TerminalExecutionIdentity
-) -> bool {
+) -> bool8 {
     |prov|::exec_identity_eq(a, b)
 }
 
@@ -29,7 +29,7 @@ public machine ps_bytes_eq_slice(
     b: @[u8],
     b_start: u64,
     b_len: u64
-) -> bool
+) -> bool8
     requires a_start <= a.length && a_len <= a.length - a_start && b_start <= b.length && b_len <= b.length - b_start {
     |prov|::bytes_eq_slice(a, a_start, a_len, b, b_start, b_len)
 }
@@ -51,7 +51,7 @@ public machine ps_identity_matches_text_slice(
     id: u32,
     text: @[u8],
     text_len: u64
-) -> bool
+) -> bool8
     requires count <= spans.length && text_len <= text.length {
     |prov|::identity_matches_text_slice(bytes, spans, count, id, text, text_len)
 }
@@ -65,7 +65,7 @@ public machine ps_identity_tables_same_nonempty_slice(
     right_spans: @[|prov|::TextSpan],
     right_count: u64,
     right_id: u32
-) -> bool
+) -> bool8
     requires left_count <= left_spans.length && right_count <= right_spans.length {
     |prov|::identity_tables_same_nonempty_slice(left_bytes, left_spans, left_count, left_id, right_bytes, right_spans, right_count, right_id)
 }
@@ -106,27 +106,27 @@ public machine ps_admitted_contains_candidate_slice(
     admitted_region_arg_count: u64,
     candidate: @|prov|::ProviderCandidateConformance,
     module_region_args: @[u32]
-) -> bool
+) -> bool8
     requires provider_count <= providers.length && admitted_region_arg_count <= admitted_region_args.length {
     |prov|::admitted_contains_candidate_slice(providers, provider_count, admitted_region_args, admitted_region_arg_count, candidate, module_region_args)
 }
 
 public machine ps_admitted_is_subset_of_slice(
     sub_identity: @|prov|::TerminalExecutionIdentity,
-    sub_has_folded: bool,
+    sub_has_folded: bool8,
     sub_folded: @[u8],
     sub_providers: @[|prov|::AdmittedProviderSelection],
     sub_provider_count: u64,
     sub_region_args: @[u32],
     sub_region_arg_count: u64,
     complete_identity: @|prov|::TerminalExecutionIdentity,
-    complete_has_folded: bool,
+    complete_has_folded: bool8,
     complete_folded: @[u8],
     complete_providers: @[|prov|::AdmittedProviderSelection],
     complete_provider_count: u64,
     complete_region_args: @[u32],
     complete_region_arg_count: u64
-) -> bool {
+) -> bool8 {
     |prov|::admitted_is_subset_of_slice(
         sub_identity,
         sub_has_folded,
@@ -148,7 +148,7 @@ public machine ps_admitted_is_subset_of_slice(
 public machine ps_candidates_sorted_by_boundary_slice(
     candidates: @[|prov|::ProviderCandidateConformance],
     candidate_count: u64
-) -> bool
+) -> bool8
     requires candidate_count <= candidates.length {
     |prov|::candidates_sorted_by_boundary_slice(candidates, candidate_count)
 }
@@ -274,7 +274,7 @@ public machine ps_admit_component_provider_slice(
 public machine ps_callable_eq(
     a: |cp|::CallableId,
     b: |cp|::CallableId
-) -> bool {
+) -> bool8 {
     |cp|::callable_eq(a, b)
 }
 
@@ -294,7 +294,7 @@ public machine ps_path_table_insert_if_vacant_slice(
     node: |cp|::CallableId,
     via_kind: u8,
     predecessor: |cp|::CallableId
-) -> bool {
+) -> bool8 {
     |cp|::path_table_insert_if_vacant_slice(entries, count, node, via_kind, predecessor)
 }
 
@@ -302,7 +302,7 @@ public machine ps_queue_push_slice(
     items: @mutable [|cp|::CallableId],
     tail: @mutable u64,
     node: |cp|::CallableId
-) -> bool {
+) -> bool8 {
     |cp|::queue_push_slice(items, tail, node)
 }
 
@@ -349,7 +349,7 @@ public machine ps_dense_path_insert_if_vacant_slice(
     node: |cp|::CallableId,
     kind: u8,
     pred: |cp|::CallableId
-) -> bool
+) -> bool8
     requires via_kind.length == predecessor.length {
     |cp|::dense_path_insert_if_vacant_slice(via_kind, predecessor, populated, half_cap, node, kind, pred)
 }
@@ -362,7 +362,7 @@ public machine ps_dense_path_upsert_slice(
     node: |cp|::CallableId,
     kind: u8,
     pred: |cp|::CallableId
-) -> bool
+) -> bool8
     requires via_kind.length == predecessor.length {
     |cp|::dense_path_upsert_slice(via_kind, predecessor, populated, half_cap, node, kind, pred)
 }
@@ -420,7 +420,7 @@ public machine ps_dense_call_path_slice(
 public machine ps_binding_pair_lt(
     a: |lr|::BindingPair,
     b: |lr|::BindingPair
-) -> bool {
+) -> bool8 {
     |lr|::binding_pair_lt(a, b)
 }
 
@@ -428,7 +428,7 @@ public machine ps_binding_pair_lt(
 public machine ps_is_generated_accessor_boundary_sorted(
     sorted_accessors: @[u32],
     boundary_id: u32
-) -> bool {
+) -> bool8 {
     |dr|::is_generated_accessor_boundary_sorted(sorted_accessors, boundary_id)
 }
 
@@ -437,9 +437,9 @@ public machine ps_toolchain_boundary_invoked_by_requester_slice(
     edge_count: u64,
     owners: @[|dr|::CallablePackageOwner],
     boundary: |cp|::CallableId,
-    has_edge_requester: bool,
+    has_edge_requester: bool8,
     edge_requester_pkg: u64
-) -> bool
+) -> bool8
     requires edge_count <= edges.length {
     |dr|::toolchain_boundary_invoked_by_requester_slice(edges, edge_count, owners, boundary, has_edge_requester, edge_requester_pkg)
 }
@@ -449,8 +449,8 @@ public machine ps_check_dependency_gate_slice(
     edge_count: u64,
     owners: @[|dr|::CallablePackageOwner],
     entry: |cp|::CallableId,
-    has_edge: bool,
-    has_edge_requester: bool,
+    has_edge: bool8,
+    has_edge_requester: bool8,
     edge_requester_pkg: u64,
     edge_target_pkg: u64,
     edge_max_reach_mask: u64,
@@ -489,7 +489,7 @@ public machine ps_check_dependency_gate_slice(
 public machine ps_has_valid_required_closure(
     module: @|mem|::DomainModuleView,
     root_idx: u64
-) -> bool
+) -> bool8
     requires root_idx < |mem|::MAX_DOMAINS {
     |mem|::has_valid_required_closure(module, root_idx)
 }
@@ -502,7 +502,7 @@ public machine ps_has_valid_required_closure_slice(
     stack_idx: @mutable [u64],
     stack_child: @mutable [u64],
     max_steps: u64
-) -> bool
+) -> bool8
     requires domain_count <= domains.length
         && root_idx < domain_count
         && domain_count <= visited.length
@@ -516,7 +516,7 @@ public machine ps_same_domain_definition_slice(
     source: |mem|::StructuralDomainEntry,
     right_ids: @|prov|::IdentityTable,
     target: |mem|::StructuralDomainEntry
-) -> bool {
+) -> bool8 {
     |mem|::same_domain_definition_slice(left_ids, source, right_ids, target)
 }
 
@@ -535,7 +535,7 @@ public machine ps_same_domain_slice(
     pending_scratch: @mutable [|mem|::IndexPair],
     paired_scratch: @mutable [|mem|::DomainPair],
     max_steps: u64
-) -> bool
+) -> bool8
     requires left_count <= left_domains.length
         && right_count <= right_domains.length
         && source_idx < left_count

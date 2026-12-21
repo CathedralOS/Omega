@@ -219,13 +219,13 @@ machine collapse_directory(
     ) -> u64
         requires start <= component && component <= pos && pos <= path.length && start <= walk_len && walk_len <= walk.length && walk.length == 4096
         terminates by path.length - pos {
-        let windows: bool = path.length > 0 && path[0] != 47u8;
+        let windows: bool8 = path.length > 0 && path[0] != 47u8;
         transition pos < path.length && path[pos] != 47u8 && !(windows && path[pos] == 92u8) {
             true -> step(path, start, component, pos + 1, walk, walk_len),
             false -> {
                 let seg_len: u64 = pos - component;
-                let is_parent: bool = seg_len == 2 && pos >= 2 && component <= pos - 2 && path[component] == 46u8 && path[component + 1] == 46u8;
-                let is_dot: bool = seg_len == 1 && component < pos && path[component] == 46u8;
+                let is_parent: bool8 = seg_len == 2 && pos >= 2 && component <= pos - 2 && path[component] == 46u8 && path[component + 1] == 46u8;
+                let is_dot: bool8 = seg_len == 1 && component < pos && path[component] == 46u8;
                 let next_len: u64 = match {
                     seg_len == 0 || is_dot -> walk_len,
                     is_parent -> pop_component(@walk[..], start, walk_len, windows),
@@ -247,7 +247,7 @@ machine collapse_directory(
         walk: @[u8],
         start: u64,
         len: u64,
-        windows: bool
+        windows: bool8
     ) -> u64
         requires start <= len && len <= walk.length
         terminates by len - start {
@@ -270,7 +270,7 @@ machine collapse_directory(
         dst: @mutable [u8],
         start: u64,
         len: u64,
-        windows: bool
+        windows: bool8
     ) -> u64
         requires comp <= src.length && seg_len <= src.length - comp && start <= len && len <= dst.length && dst.length == 4096 {
         transition len > start {

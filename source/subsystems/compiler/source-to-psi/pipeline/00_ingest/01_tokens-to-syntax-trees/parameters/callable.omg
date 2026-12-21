@@ -52,7 +52,7 @@ public machine parse_signature(
     cursor: |input|::ParserCursor,
     declaration: |syntax|::Machine,
     generation: u32,
-    trait_requirement: bool,
+    trait_requirement: bool8,
     parameters: @mutable |syntax|::ParameterPage,
     table: @mutable |trees|::SyntaxTreeTables
 ) -> Result
@@ -67,7 +67,7 @@ public machine parse_signature_with_stack(
     cursor: |input|::ParserCursor,
     declaration: |syntax|::Machine,
     generation: u32,
-    trait_requirement: bool,
+    trait_requirement: bool8,
     parameters: @mutable |syntax|::ParameterPage,
     table: @mutable |trees|::SyntaxTreeTables,
     stack: @mutable |refs|::Stack
@@ -92,7 +92,7 @@ public machine parse_optional_parameters(
     stream: @|tokens|::CompactTokenStream,
     cursor: |input|::ParserCursor,
     generation: u32,
-    trait_requirement: bool,
+    trait_requirement: bool8,
     parameters: @mutable |syntax|::ParameterPage,
     table: @mutable |trees|::SyntaxTreeTables
 ) -> Parameters
@@ -106,13 +106,13 @@ public machine parse_optional_parameters_with_stack(
     stream: @|tokens|::CompactTokenStream,
     cursor: |input|::ParserCursor,
     generation: u32,
-    trait_requirement: bool,
+    trait_requirement: bool8,
     parameters: @mutable |syntax|::ParameterPage,
     table: @mutable |trees|::SyntaxTreeTables,
     stack: @mutable |refs|::Stack
 ) -> Parameters
     crashes? Trap {
-    let open: bool = |input|::cursor_code(stream, cursor) == |input|::PUNCT_LEFT_PAREN;
+    let open: bool8 = |input|::cursor_code(stream, cursor) == |input|::PUNCT_LEFT_PAREN;
     let next: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
     transition open && |input|::cursor_code(stream, next) != |input|::PUNCT_RIGHT_PAREN {
         true -> parse_parameters(source, stream, next, generation, trait_requirement, parameters, table, stack, 0u32, 0u32),
@@ -164,7 +164,7 @@ machine parse_parameters(
     stream: @|tokens|::CompactTokenStream,
     cursor: |input|::ParserCursor,
     generation: u32,
-    trait_requirement: bool,
+    trait_requirement: bool8,
     parameters: @mutable |syntax|::ParameterPage,
     table: @mutable |trees|::SyntaxTreeTables,
     stack: @mutable |refs|::Stack,
@@ -177,7 +177,7 @@ machine parse_parameters(
         false -> Parameters::Incomplete,
         true -> {
             let runtime: u32 = ordinal - callbacks;
-            let native: bool = trait_requirement && |input|::at_contextual(source, stream, cursor, "native");
+            let native: bool8 = trait_requirement && |input|::at_contextual(source, stream, cursor, "native");
             let next_slot: Slot = match native {
                 true -> parse_callback(source, stream, cursor, generation, parameters, ordinal, callbacks),
                 false -> parse_parameter(source, stream, cursor, generation, parameters, runtime, table, stack)
@@ -191,7 +191,7 @@ machine parse_parameters(
                     };
                     let code: u8 = |input|::cursor_code(stream, rest);
                     let next: |input|::ParserCursor = |input|::cursor_advance(stream, rest);
-                    let trailing: bool = trait_requirement && code == |input|::PUNCT_COMMA && |input|::cursor_code(stream, next) == |input|::PUNCT_RIGHT_PAREN;
+                    let trailing: bool8 = trait_requirement && code == |input|::PUNCT_COMMA && |input|::cursor_code(stream, next) == |input|::PUNCT_RIGHT_PAREN;
                     transition {
                         code == |input|::PUNCT_COMMA && !trailing ->
                             parse_parameters(source, stream, next, generation, trait_requirement, parameters, table, stack, ordinal + 1u32, count),
@@ -308,7 +308,7 @@ machine duplicate_callback(
     prior: @[|syntax|::NativeCallbackParameterNode],
     name: |tokens|::TokenSpan,
     index: u64
-) -> bool
+) -> bool8
     requires index <= prior.length
     terminates by prior.length - index {
     transition index < prior.length {
@@ -336,7 +336,7 @@ machine parse_parameter(
 ) -> Slot
     crashes? Trap {
     let slot: u64 = (parameters.used as u64) + (runtime as u64);
-    let is_const: bool = |input|::at_contextual(source, stream, cursor, "const");
+    let is_const: bool8 = |input|::at_contextual(source, stream, cursor, "const");
     let original: |input|::ParserCursor = match is_const {
         true -> |input|::cursor_advance(stream, cursor),
         false -> cursor
@@ -344,7 +344,7 @@ machine parse_parameter(
     let next: |input|::ParserCursor = |input|::cursor_advance(stream, original);
     let next_code: u8 = |input|::cursor_code(stream, next);
     let at: u8 = |tokens|::PUNCT_BASE + |punct|::PUNCT_AT;
-    let leading_mutable: bool = |input|::at_contextual(source, stream, original, "mutable") && (next_code == |tokens|::KIND_IDENTIFIER || |tokens|::compact_is_keyword(next_code)
+    let leading_mutable: bool8 = |input|::at_contextual(source, stream, original, "mutable") && (next_code == |tokens|::KIND_IDENTIFIER || |tokens|::compact_is_keyword(next_code)
         || next_code == at);
     let head: |input|::ParserCursor = match leading_mutable {
         true -> next,
@@ -379,7 +379,7 @@ machine parse_parameter(
                             transition index > 0 && index <= table.type_references.count && index <= table.type_references.nodes.length {
                                 false -> Slot::Stop { result: Parameters::Incomplete },
                                 true -> {
-                                    let borrowed_mutable: bool = match table.type_references.nodes[index - 1] {
+                                    let borrowed_mutable: bool8 = match table.type_references.nodes[index - 1] {
                                         |types|::TypeReferenceNode::Reference { access as mode,.. } -> |semantics|::ref_access_is_exclusive(mode),
                                         _ -> false
                                     };
@@ -405,7 +405,7 @@ machine parse_parameter(
 // Parameters and locals share relevance brackets and the binding type
 // position. Their callers own the missing-colon diagnostic and mutability.
 public data BindingAnnotation [copy] {
-    case Parsed(handle: |spans|::PageHandle, erased: bool, rest: |input|::ParserCursor);
+    case Parsed(handle: |spans|::PageHandle, erased: bool8, rest: |input|::ParserCursor);
     case Missing(site: |input|::ParserCursor);
     case Refused(error: Error, site: |input|::ParserCursor);
     case Incomplete;
@@ -437,7 +437,7 @@ public machine parse_binding_annotation_with_stack(
 }
 
 public data Relevance [copy] {
-    case Parsed(erased: bool, rest: |input|::ParserCursor);
+    case Parsed(erased: bool8, rest: |input|::ParserCursor);
     case Refused(error: Error, site: |input|::ParserCursor);
 }
 
@@ -452,12 +452,12 @@ public machine parse_relevance(
         false -> Relevance::Parsed { erased: false, rest: cursor },
         true -> {
             let first: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
-            let erased: bool = |input|::at_contextual(source, stream, first, "erased");
+            let erased: bool8 = |input|::at_contextual(source, stream, first, "erased");
             let after: |input|::ParserCursor = match erased {
                 true -> |input|::cursor_advance(stream, first),
                 false -> first
             };
-            let comma: bool = erased && |input|::cursor_code(stream, after) == |input|::PUNCT_COMMA;
+            let comma: bool8 = erased && |input|::cursor_code(stream, after) == |input|::PUNCT_COMMA;
             let last: |input|::ParserCursor = match comma {
                 true -> |input|::cursor_advance(stream, after),
                 false -> after
@@ -493,7 +493,7 @@ machine parse_annotation(
     stream: @|tokens|::CompactTokenStream,
     cursor: |input|::ParserCursor,
     generation: u32,
-    erased: bool,
+    erased: bool8,
     table: @mutable |trees|::SyntaxTreeTables,
     stack: @mutable |refs|::Stack
 ) -> BindingAnnotation {

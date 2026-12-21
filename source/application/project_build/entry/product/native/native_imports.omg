@@ -19,7 +19,7 @@ use {syntax_trees_text}/storage/relocation.omg as syntax;
 machine same_span(
     left: |syntax|::SyntaxSourceSpan,
     right: |syntax|::SyntaxSourceSpan
-) -> bool {
+) -> bool8 {
     left.source_id == right.source_id && left.span.start == right.span.start && left.span.end == right.span.end
 }
 
@@ -30,7 +30,7 @@ machine current(
     index: u64,
     row: |returned|::Binding,
     path: @[u8]
-) -> bool {
+) -> bool8 {
     let count: u64 = session.native.count;
     let activation: u64 = session.last_activation;
     transition {
@@ -42,7 +42,7 @@ machine current(
         _ -> {
             let issued: |tickets|::Native = session.host.roots.native_rows[index];
             let site: u64 = issued.index;
-            let matches: bool = match row.locator {
+            let matches: bool8 = match row.locator {
                 |requests|::Locator::Import { .. } -> issued.kind == |vocabulary|::EXT_BIND_FOREIGN,
                 |requests|::Locator::FunctionField { .. } -> issued.kind == |vocabulary|::EXT_BIND_FUNCTION_FIELD,
                 _ -> false

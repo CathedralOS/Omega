@@ -91,7 +91,7 @@ public data QuotientCatalogResult [copy] {
 
 public data FoldedConstantsResult [copy] {
     status: u8;
-    has_target: bool;
+    has_target: bool8;
     dependency_count: u64;
     next: u64;
 }
@@ -152,7 +152,7 @@ public data PreludeAndProofScopeResult [copy] {
     quotient_representation_count: u64;
     quotient_operation_count: u64;
     quotient_adaptation_count: u64;
-    folded_constant_has_target: bool;
+    folded_constant_has_target: bool8;
     folded_constant_dependency_count: u64;
     scalar_application_count: u64;
     scalar_range_condition_count: u64;
@@ -174,13 +174,13 @@ public data PreludeAndProofScopeResult [copy] {
 
 data OptionalPackageSpan [copy] {
     status: u8;
-    present: bool;
+    present: bool8;
     digest_start: u64;
 }
 
 data BigIntSpan [copy] {
     status: u8;
-    negative: bool;
+    negative: bool8;
     words_start: u64;
     word_count: u64;
 }
@@ -197,14 +197,14 @@ data MathEvidenceSummary [copy] {
     context_count: u64;
     term_root: u32;
     expected_root: u32;
-    term_is_two_zero: bool;
-    expected_is_two: bool;
+    term_is_two_zero: bool8;
+    expected_is_two: bool8;
 }
 
 data MathTwoRowTracker [copy] {
-    has_two_row: bool;
+    has_two_row: bool8;
     two_row: u32;
-    has_two_zero_row: bool;
+    has_two_zero_row: bool8;
     two_zero_row: u32;
 }
 
@@ -353,7 +353,7 @@ machine read_checked_identity_index(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
     identity_count: u64,
-    allow_absent: bool
+    allow_absent: bool8
 ) -> |wire|::ReadU32Result {
     let raw_index: |wire|::ReadU32Result = |wire|::read_u32(reader, bytes);
     transition {
@@ -421,7 +421,7 @@ machine digest_slice_is_nonzero(
     bytes: @[u8],
     start: u64,
     byte_index: u64
-) -> bool
+) -> bool8
     requires byte_index <= 32u64
     terminates by 32u64 - byte_index {
     transition {
@@ -437,7 +437,7 @@ machine digest_slices_equal(
     first_start: u64,
     second_start: u64,
     byte_index: u64
-) -> bool
+) -> bool8
     requires byte_index <= 32u64
     terminates by 32u64 - byte_index {
     transition {
@@ -452,7 +452,7 @@ machine digest_slices_equal(
 machine read_digest_32(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
-    allow_zero: bool
+    allow_zero: bool8
 ) -> OptionalPackageSpan {
     let start_offset: u64 = reader.offset;
     transition {
@@ -482,7 +482,7 @@ machine read_digest_32(
 machine read_optional_package(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
-    require_present: bool
+    require_present: bool8
 ) -> OptionalPackageSpan {
     let present: |wire|::ReadBoolResult = |wire|::read_bool(reader, bytes);
     transition {
@@ -513,8 +513,8 @@ data IdSequence [copy] {
 machine read_ids_stream(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
-    require_nonempty: bool,
-    require_increasing: bool
+    require_nonempty: bool8,
+    require_increasing: bool8
 ) -> u8 {
     read_sequence(reader, bytes, require_nonempty, require_increasing).status
 }
@@ -522,8 +522,8 @@ machine read_ids_stream(
 machine read_sequence(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
-    require_nonempty: bool,
-    require_increasing: bool
+    require_nonempty: bool8,
+    require_increasing: bool8
 ) -> IdSequence {
     let count: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 8u64);
     transition {
@@ -543,7 +543,7 @@ machine read_sequence(
     machine read_loop(
         reader: @mutable |wire|::WireReader,
         bytes: @[u8],
-        require_increasing: bool,
+        require_increasing: bool8,
         remaining_ids: u64,
         previous_id: u64
     ) -> u8
@@ -604,7 +604,7 @@ machine find_association(
         false -> {
             let prior: |wire|::ReadU32Result = |wire|::read_u32(reader, bytes);
             let other: CallableRef = read_callable_ref(reader, bytes);
-            let same: bool = other.tag == target.tag && other.id == target.id;
+            let same: bool8 = other.tag == target.tag && other.id == target.id;
             transition {
                 prior.status != |codec|::CODEC_OK || other.status != |codec|::CODEC_OK -> Association::Invalid,
                 prior.value == owner && same -> Association::Exact,
@@ -622,7 +622,7 @@ public machine owns_callable(
     owner: u32,
     tag: u8,
     id: u64
-) -> bool {
+) -> bool8 {
     transition {
         rows.end > semantic.length || rows.start > rows.end || owner == 0 || id == 0 -> false,
         (rows.end - rows.start) / ASSOCIATION_BYTES != count || (rows.end - rows.start) % ASSOCIATION_BYTES != 0 -> false,
@@ -644,7 +644,7 @@ data AssociationIds {
 machine possibly_repeated(
     seen: @mutable AssociationIds,
     id: u64
-) -> bool {
+) -> bool8 {
     let word: u64 = (id / 64) % 8;
     let bit: u64 = 1u64 << (id % 64);
     let prior: u64 = seen.bits[word];
@@ -739,7 +739,7 @@ machine bigint_less_or_equal(
     bytes: @[u8],
     left: BigIntSpan,
     right: BigIntSpan
-) -> bool {
+) -> bool8 {
     transition {
         left.negative && !right.negative -> true,
         !left.negative && right.negative -> false,
@@ -756,8 +756,8 @@ machine bigint_less_or_equal(
         left_start: u64,
         right_start: u64,
         remaining_words: u64,
-        both_negative: bool
-    ) -> bool
+        both_negative: bool8
+    ) -> bool8
         terminates by remaining_words {
         match remaining_words == 0u64 {
             true -> true,
@@ -1744,7 +1744,7 @@ public machine decode_indexed_theorems(
         reader: @mutable |wire|::WireReader,
         bytes: @[u8],
         remaining_items: u64,
-        has_previous: bool,
+        has_previous: bool8,
         previous_value: u32
     ) -> u8
         terminates by remaining_items {
@@ -1955,7 +1955,7 @@ public machine decode_identity_formations(
         bytes: @[u8],
         identity_count: u64,
         remaining_rows: u64,
-        has_previous: bool,
+        has_previous: bool8,
         previous_declaration: u32,
         tracker: @mutable DeclarationMaxTracker
     ) -> u8
@@ -2251,7 +2251,7 @@ machine decode_domain_access_policy(
         reader: @mutable |wire|::WireReader,
         bytes: @[u8],
         remaining_flags: u64,
-        any_set: bool
+        any_set: bool8
     ) -> |wire|::ReadBoolResult
         terminates by remaining_flags {
         match remaining_flags == 0u64 {
@@ -2292,7 +2292,7 @@ machine decode_domain_access_policy(
                     true -> read_atomic_flags(reader, bytes, 12u64, false),
                     false -> |wire|::ReadBoolResult { status: perm_write.status, value: false }
                 };
-                let demand_ok: bool = match {
+                let demand_ok: bool8 = match {
                     any_atomic.status != |codec|::CODEC_OK -> false,
                     family_tag.value == 0u8 || family_tag.value == 3u8 -> !any_atomic.value,
                     family_tag.value == 1u8 -> !any_atomic.value && !(perm_read.value && perm_take.value),
@@ -2487,7 +2487,7 @@ public machine decode_scalar_qualifications(
         curr_tag: u8,
         curr_decl: u32,
         curr_ident: u32
-    ) -> bool {
+    ) -> bool8 {
         curr_tag > prev_tag || (curr_tag == prev_tag && (curr_decl > prev_decl || (curr_decl == prev_decl && curr_ident > prev_ident)))
     }
 
@@ -2496,7 +2496,7 @@ public machine decode_scalar_qualifications(
         bytes: @[u8],
         identity_count: u64,
         remaining_routes: u64,
-        has_previous: bool,
+        has_previous: bool8,
         prev_tag: u8,
         prev_decl: u32,
         prev_ident: u32
@@ -2545,7 +2545,7 @@ public machine decode_scalar_qualifications(
         bytes: @[u8],
         identity_count: u64,
         remaining_domains: u64,
-        has_previous: bool,
+        has_previous: bool8,
         previous_domain_id: u64
     ) -> u8
         terminates by remaining_domains {
@@ -2567,7 +2567,7 @@ public machine decode_scalar_qualifications(
                             false -> IdSequence { status: has_memberships.status, .. }
                         };
                         let memberships_status: u8 = memberships.status;
-                        let unrestricted: bool = has_memberships.value && memberships.count == 0;
+                        let unrestricted: bool8 = has_memberships.value && memberships.count == 0;
                         let domain_ident: |wire|::ReadU32Result = match memberships_status == |codec|::CODEC_OK {
                             true -> read_checked_identity_index(reader, bytes, identity_count, false),
                             false -> |wire|::ReadU32Result { status: memberships_status, value: 0u32 }
@@ -2641,7 +2641,7 @@ public machine decode_scalar_qualifications(
         curr_first: u64,
         curr_second: u64,
         curr_third: u64
-    ) -> bool {
+    ) -> bool8 {
         curr_first > prev_first || (curr_first == prev_first && (curr_second > prev_second || (curr_second == prev_second && curr_third > prev_third)))
     }
 
@@ -2649,7 +2649,7 @@ public machine decode_scalar_qualifications(
         reader: @mutable |wire|::WireReader,
         bytes: @[u8],
         remaining_origins: u64,
-        has_previous: bool,
+        has_previous: bool8,
         prev_tag: u8,
         prev_route: u32
     ) -> u8
@@ -2682,7 +2682,7 @@ public machine decode_scalar_qualifications(
         reader: @mutable |wire|::WireReader,
         bytes: @[u8],
         remaining_returns: u64,
-        has_previous: bool,
+        has_previous: bool8,
         prev_machine: u64,
         prev_edge: u64,
         prev_domain: u64
@@ -2746,7 +2746,7 @@ public machine decode_scalar_qualifications(
         reader: @mutable |wire|::WireReader,
         bytes: @[u8],
         remaining_sets: u64,
-        has_previous: bool,
+        has_previous: bool8,
         previous_set_id: u64
     ) -> u8
         terminates by remaining_sets {
@@ -2780,11 +2780,11 @@ public machine decode_scalar_qualifications(
 
     machine read_qualified_rows(
         rows: @mutable QualificationRows,
-        field: bool,
+        field: bool8,
         reader: @mutable |wire|::WireReader,
         bytes: @[u8],
         remaining_rows: u64,
-        has_previous: bool,
+        has_previous: bool8,
         previous_key_id: u64
     ) -> u8
         terminates by remaining_rows {
@@ -2823,7 +2823,7 @@ public machine decode_scalar_qualifications(
         reader: @mutable |wire|::WireReader,
         bytes: @[u8],
         remaining_coercions: u64,
-        has_previous: bool,
+        has_previous: bool8,
         prev_machine: u64,
         prev_edge: u64,
         prev_ordinal: u32
@@ -2847,7 +2847,7 @@ public machine decode_scalar_qualifications(
         reader: @mutable |wire|::WireReader,
         bytes: @[u8],
         remaining_ranges: u64,
-        has_previous: bool,
+        has_previous: bool8,
         prev_machine: u64,
         prev_param: u64
     ) -> u8
@@ -2887,7 +2887,7 @@ public machine decode_scalar_qualifications(
         reader: @mutable |wire|::WireReader,
         bytes: @[u8],
         remaining_ranges: u64,
-        has_previous: bool,
+        has_previous: bool8,
         prev_machine: u64,
         prev_param: u64
     ) -> u8
@@ -3246,8 +3246,8 @@ data ProofMachineOwners {
 machine record_machine_owner(
     owners: @mutable ProofMachineOwners,
     declaration: u32,
-    summary: bool
-) -> bool {
+    summary: bool8
+) -> bool8 {
     let id: u64 = declaration as u64;
     transition id < owners.first {
         true -> true, // checked in a previous window
@@ -3427,7 +3427,7 @@ public machine decode_proof_scope(
         reader: @mutable |wire|::WireReader,
         bytes: @[u8],
         decl_count: u64,
-        allow_zero: bool
+        allow_zero: bool8
     ) -> |wire|::ReadU32Result {
         let decl_id: |wire|::ReadU32Result = |wire|::read_u32(reader, bytes);
         transition {
@@ -3446,7 +3446,7 @@ public machine decode_proof_scope(
         reader: @mutable |wire|::WireReader,
         bytes: @[u8],
         decl_count: u64,
-        allow_zero: bool,
+        allow_zero: bool8,
         remaining_items: u64
     ) -> u8
         terminates by remaining_items {
@@ -3466,8 +3466,8 @@ public machine decode_proof_scope(
         reader: @mutable |wire|::WireReader,
         bytes: @[u8],
         decl_count: u64,
-        allow_zero: bool,
-        require_nonempty: bool
+        allow_zero: bool8,
+        require_nonempty: bool8
     ) -> u8 {
         let count: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 4u64);
         transition {
@@ -3770,11 +3770,11 @@ public machine decode_proof_scope(
                         transition target.status != |codec|::CODEC_OK {
                             true -> target.status,
                             false -> {
-                                let check_target: bool = match target.tag == 1 {
+                                let check_target: bool8 = match target.tag == 1 {
                                     true -> possibly_repeated(@mutable seen.machines, target.id),
                                     false -> possibly_repeated(@mutable seen.boundaries, target.id)
                                 };
-                                let check_owner: bool = possibly_repeated(@mutable seen.owners, owner.value as u64);
+                                let check_owner: bool8 = possibly_repeated(@mutable seen.owners, owner.value as u64);
                                 mutable previous: |wire|::WireReader = |wire|::WireReader { offset: start };
                                 transition (check_owner || check_target) && !(find_association(@mutable previous, bytes, index, owner.value, target) in Association::Missing) {
                                     true -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
@@ -4353,7 +4353,7 @@ public machine decode_scalar_applications(
         bytes: @[u8],
         node_index: u64,
         node_count: u64,
-        node_is_boolean: @mutable [bool]
+        node_is_boolean: @mutable [bool8]
     ) -> u8
         requires node_index <= node_count && node_is_boolean.length >= PREDICATE_KIND_CAP
         terminates by node_count - node_index {
@@ -4456,10 +4456,10 @@ public machine decode_scalar_applications(
                             op_tag.value < 1u8 || op_tag.value > 8u8 -> |codec|::CODEC_ERR_INVALID_TAG,
                             (left_idx.value as u64) >= node_index || (right_idx.value as u64) >= node_index -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
                             _ -> {
-                                let kinds_valid: bool = match (left_idx.value as u64) < PREDICATE_KIND_CAP && (right_idx.value as u64) < PREDICATE_KIND_CAP {
+                                let kinds_valid: bool8 = match (left_idx.value as u64) < PREDICATE_KIND_CAP && (right_idx.value as u64) < PREDICATE_KIND_CAP {
                                     true -> {
-                                        let left_bool: bool = node_is_boolean[left_idx.value as u64];
-                                        let right_bool: bool = node_is_boolean[right_idx.value as u64];
+                                        let left_bool: bool8 = node_is_boolean[left_idx.value as u64];
+                                        let right_bool: bool8 = node_is_boolean[right_idx.value as u64];
                                         match {
                                             op_tag.value == 1u8 || op_tag.value == 2u8 -> left_bool && right_bool,
                                             op_tag.value == 3u8 || op_tag.value == 4u8 -> left_bool == right_bool,
@@ -4514,7 +4514,7 @@ public machine decode_scalar_applications(
                 match node_count.status != |codec|::CODEC_OK {
                     true -> node_count.status,
                     false -> {
-                        mutable node_is_boolean: [bool; 256];
+                        mutable node_is_boolean: [bool8; 256];
                         let nodes_status: u8 = read_predicate_nodes(reader, bytes, 0u64, node_count.value, @mutable node_is_boolean[..]);
                         let root_idx: |wire|::ReadU32Result = match nodes_status == |codec|::CODEC_OK {
                             true -> |wire|::read_u32(reader, bytes),

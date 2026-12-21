@@ -28,13 +28,13 @@ public data TargetCheckPlan [copy] {
     realization_targets_mask: u16;
     partitions: [SourcePartition; 15];
     partition_count: u8;
-    publishes_shared_psi: bool;
+    publishes_shared_psi: bool8;
 }
 
 public data CheckedDeploymentRow [copy] {
     target: u8;
-    ok: bool;
-    has_program: bool;
+    ok: bool8;
+    has_program: bool8;
     advisory_count: u64;
     error_count: u64;
     program_id: u64;
@@ -42,10 +42,10 @@ public data CheckedDeploymentRow [copy] {
 
 public data CheckedProductState [copy] {
     source_advisory_count: u64;
-    unrequested_ok: bool;
+    unrequested_ok: bool8;
     unrequested_advisory_count: u64;
     unrequested_error_count: u64;
-    has_published_psi: bool;
+    has_published_psi: bool8;
     deployment_count: u64;
 }
 
@@ -82,9 +82,9 @@ public machine target_pointer_size(
 
 // Mirrors `product.rs:133-142`: shared libraries never adopt a default `main` entry.
 public machine uses_default_product_entry(
-    has_default_main: bool,
-    is_shared_library: bool
-) -> bool {
+    has_default_main: bool8,
+    is_shared_library: bool8
+) -> bool8 {
     has_default_main && !is_shared_library
 }
 
@@ -120,7 +120,7 @@ public machine plan_checked_targets(
     stage_deployments_mask: u16,
     requested_mask: u16,
     bound_entries_mask: u16,
-    is_application_or_shared_lib: bool
+    is_application_or_shared_lib: bool8
 ) -> TargetCheckPlan {
     mutable plan: TargetCheckPlan = TargetCheckPlan { .. };
     plan.status = validate_requested_deployments(stage_deployments_mask, requested_mask);
@@ -143,14 +143,13 @@ public machine plan_checked_targets(
         index: u64
     )
         requires index <= 15
-        terminates by 15 - index
-    {
+        terminates by 15 - index {
         transition index < 15 {
             false -> {},
             true -> {
                 let profile: u8 = |catalog|::PROFILE_ALL_ORDER[index];
                 let bit: u16 = target_profile_bit(profile);
-                let declared: bool = (bound & bit) != 0u16 && |catalog|::profile_program_entry_slot(profile).physical_contract_package != |catalog|::ENTRY_CONTRACT_PKG_NONE;
+                let declared: bool8 = (bound & bit) != 0u16 && |catalog|::profile_program_entry_slot(profile).physical_contract_package != |catalog|::ENTRY_CONTRACT_PKG_NONE;
                 match declared || (result_plan.realization_targets_mask & bit) != 0u16 {
                     true -> {
                         result_plan.checked_mask = result_plan.checked_mask | bit;
@@ -170,8 +169,7 @@ public machine plan_checked_targets(
         index: u64
     )
         requires index <= result_plan.partitions.length
-        terminates by result_plan.partitions.length - index
-    {
+        terminates by result_plan.partitions.length - index {
         transition {
             index >= result_plan.partitions.length -> {
                 result_plan.status = CHECKED_ERR_CAPACITY_EXHAUSTED;
@@ -211,13 +209,13 @@ public machine partition_realization_mask(
 public machine partition_takes_retained_typing(
     partition_index: u8,
     partition_count: u8
-) -> bool {
+) -> bool8 {
     partition_count > 0u8 && partition_index < partition_count && (partition_index + 1u8) == partition_count
 }
 
 public machine checked_product_init(
     source_advisory_count: u64,
-    has_published_psi: bool
+    has_published_psi: bool8
 ) -> CheckedProductState {
     CheckedProductState {
         source_advisory_count: source_advisory_count,
@@ -234,9 +232,9 @@ public machine checked_product_apply_row(
     state: @mutable CheckedProductState,
     rows: @mutable [CheckedDeploymentRow],
     target: u8,
-    selected: bool,
-    ok: bool,
-    has_program: bool,
+    selected: bool8,
+    ok: bool8,
+    has_program: bool8,
     advisory_count: u64,
     error_count: u64,
     program_id: u64
@@ -321,8 +319,7 @@ machine find_deployment_index(
 ) -> u64
     requires count <= rows.length && row_index <= count
     ensures result <= count
-    terminates by count - row_index
-{
+    terminates by count - row_index {
     match row_index < count {
         true ->
             match rows[row_index].target == target {
@@ -363,8 +360,7 @@ public machine checked_product_backfill_requested(
     ) -> u64
         requires count <= dst.length && position <= 15u8 && acc <= position as u64
         ensures result <= 15u64
-        terminates by 15u8 - position
-    {
+        terminates by 15u8 - position {
         match position < 15u8 {
             true -> {
                 let profile: u8 = |catalog|::PROFILE_ALL_ORDER[position as u64];
@@ -391,8 +387,7 @@ public machine checked_product_backfill_requested(
         position: u8
     ) -> u8
         requires position <= 15u8
-        terminates by 15u8 - position
-    {
+        terminates by 15u8 - position {
         match position < 15u8 {
             true -> {
                 let profile: u8 = |catalog|::PROFILE_ALL_ORDER[position as u64];

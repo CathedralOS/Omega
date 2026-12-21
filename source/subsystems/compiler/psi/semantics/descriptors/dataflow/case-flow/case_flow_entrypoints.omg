@@ -19,7 +19,7 @@ public machine case_flow_copies_equal_into(
     right_labels: @[u64],
     right_groups: u64,
     paired: @mutable [u64]
-) -> bool {
+) -> bool8 {
     |cr|::copies_equal_into(left_locs, left_labels, left_groups, right_locs, right_labels, right_groups, paired)
 }
 
@@ -42,7 +42,7 @@ public machine case_flow_copies_meet_into(
     right_groups: u64,
     match_key_l: @mutable [u64],
     match_key_r: @mutable [u64],
-    match_present: @mutable [bool],
+    match_present: @mutable [bool8],
     match_out_lbl: @mutable [u64],
     out_locs: @mutable [u64],
     out_labels: @mutable [u64]
@@ -98,7 +98,7 @@ public machine case_flow_flat_result_cases_excludes_payload_slices(
     len: u64,
     root_type: u64,
     path: |cr|::CompactPath
-) -> bool
+) -> bool8
     reaches none {
     |frc|::flat_result_cases_excludes_payload_slices(cases_root_type, facts, len, root_type, path)
 }

@@ -26,10 +26,10 @@ public data CandidateReviewRow [copy] {
     policy_owner_id: u64;
     context_target_id: u64;
     policy_target_id: u64;
-    has_exec_profile: bool;
+    has_exec_profile: bool8;
     exec_profile_id: u64;
     resolution_id: u64;
-    in_roster: bool;
+    in_roster: bool8;
 }
 
 public data CustodyRow [copy] {
@@ -48,7 +48,7 @@ public data ProjectionOutcome [copy] {
 machine review_lt(
     a: CandidateReviewRow,
     b: CandidateReviewRow
-) -> bool {
+) -> bool8 {
     transition (a.key_id < b.key_id) {
         true -> {
             true
@@ -70,7 +70,7 @@ machine reviews_already_sorted(
     reviews: @[CandidateReviewRow],
     idx: u64,
     count: u64
-) -> bool
+) -> bool8
     requires count <= reviews.length && idx <= count
     terminates by count - idx {
     transition idx < count && idx > 0u64 {
@@ -87,7 +87,7 @@ machine custodies_already_sorted(
     custodies: @[CustodyRow],
     idx: u64,
     count: u64
-) -> bool
+) -> bool8
     requires count <= custodies.length && idx <= count
     terminates by count - idx {
     transition idx < count && idx > 0u64 {
@@ -348,7 +348,7 @@ machine check_reviews_loop(
     idx: u64,
     count: u64,
     target_profile: u64,
-    has_exec: bool,
+    has_exec: bool8,
     exec_profile: u64
 ) -> CheckError
     requires count <= reviews.length && idx <= count
@@ -366,13 +366,13 @@ machine check_reviews_loop(
                             CheckError { status: ERR_ROSTER_PURPOSE_MISMATCH, key: r.key_id }
                         },
                         false -> {
-                            let target_ok: bool = check_review_target(r, target_profile, has_exec, exec_profile);
+                            let target_ok: bool8 = check_review_target(r, target_profile, has_exec, exec_profile);
                             transition (!target_ok) {
                                 true -> {
                                     CheckError { status: ERR_TARGET_MISMATCH, key: r.key_id }
                                 },
                                 false -> {
-                                    let exec_ok: bool = r.has_exec_profile == has_exec && (!has_exec || r.exec_profile_id == exec_profile);
+                                    let exec_ok: bool8 = r.has_exec_profile == has_exec && (!has_exec || r.exec_profile_id == exec_profile);
                                     transition (!exec_ok) {
                                         true -> {
                                             CheckError { status: ERR_EXEC_PROFILE_MISMATCH, key: r.key_id }
@@ -397,9 +397,9 @@ machine check_reviews_loop(
 machine check_review_target(
     r: CandidateReviewRow,
     target_profile: u64,
-    has_exec: bool,
+    has_exec: bool8,
     exec_profile: u64
-) -> bool {
+) -> bool8 {
     transition (r.policy_target_id != r.context_target_id) {
         true -> {
             false
@@ -430,7 +430,7 @@ machine check_review_target(
 // - Only reports unexpected review after every custody passes (preserving exact Rust error precedence)
 data SkipUnexpectedOutcome [copy] {
     ri: u64;
-    has_unexpected: bool;
+    has_unexpected: bool8;
     unexpected_key: u64;
     steps: u64;
 }
@@ -440,7 +440,7 @@ machine skip_smaller_reviews_loop(
     ri: u64,
     rcount: u64,
     custody_key: u64,
-    has_unexp: bool,
+    has_unexp: bool8,
     unexp_key: u64,
     steps: u64
 ) -> SkipUnexpectedOutcome
@@ -452,7 +452,7 @@ machine skip_smaller_reviews_loop(
             let r: CandidateReviewRow = reviews[ri];
             transition (r.key_id < custody_key) {
                 true -> {
-                    let next_has: bool = true;
+                    let next_has: bool8 = true;
                     let next_key: u64 = select_first_u64(has_unexp, unexp_key, r.key_id);
                     skip_smaller_reviews_loop(reviews, ri + 1u64, rcount, custody_key, next_has, next_key, steps + 1u64)
                 },
@@ -478,7 +478,7 @@ machine skip_smaller_reviews_loop(
 }
 
 machine select_first_u64(
-    keep_first: bool,
+    keep_first: bool8,
     first_val: u64,
     second_val: u64
 ) -> u64 {
@@ -541,7 +541,7 @@ machine merge_custodies_and_reviews_loop(
     reviews: @[CandidateReviewRow],
     ri: u64,
     rcount: u64,
-    has_unexp: bool,
+    has_unexp: bool8,
     unexp_key: u64,
     steps: u64,
     review_sorts: u64,
@@ -686,7 +686,7 @@ public machine validate_candidate_reviews_in_slice(
                             }
                         },
                         false -> {
-                            let first_has_exec: bool = match review_count > 0u64 {
+                            let first_has_exec: bool8 = match review_count > 0u64 {
                                 true -> reviews[0u64].has_exec_profile,
                                 false -> false
                             };

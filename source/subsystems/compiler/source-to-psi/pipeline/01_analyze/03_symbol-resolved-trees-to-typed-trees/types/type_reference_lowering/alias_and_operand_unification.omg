@@ -19,8 +19,8 @@ public const BIND_RESULT_CONFLICTING_TYPE: u32 = 2u32;
 
 public data AliasArgumentCheckRow [copy] {
     parameter_kind: u32;
-    actual_names_value: bool;
-    actual_is_named_with_invalid_symbol: bool;
+    actual_names_value: bool8;
+    actual_is_named_with_invalid_symbol: bool8;
 }
 
 public data ConstrainedDomainEntry [copy] {
@@ -36,7 +36,7 @@ public data UnificationPair [copy] {
 
 public data InferredParameterSlot [copy] {
     parameter_symbol: u32;
-    has_binding: bool;
+    has_binding: bool8;
     bound_type_handle: u32;
     bound_type_identity: u64;
 }

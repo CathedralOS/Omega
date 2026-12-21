@@ -26,14 +26,14 @@ public machine representation_read_authorized_into(
     domain_table: @[|auth|::DomainInfo],
     records: @[|auth|::RecordShapeDesc],
     pending: @mutable [|auth|::ValueDesc],
-    visited: @mutable [bool]
+    visited: @mutable [bool8]
 ) -> u64 {
     |auth|::representation_read_authorized_into(root, domain_table, records, pending, visited)
 }
 
 public machine check_zero_established(
     root: |auth|::ValueDesc,
-    is_establishment: bool,
+    is_establishment: bool8,
     domain_table: @[|auth|::DomainInfo],
     records: @[|auth|::RecordShapeDesc]
 ) -> u64 {
@@ -42,11 +42,11 @@ public machine check_zero_established(
 
 public machine check_zero_established_into(
     root: |auth|::ValueDesc,
-    is_establishment: bool,
+    is_establishment: bool8,
     domain_table: @[|auth|::DomainInfo],
     records: @[|auth|::RecordShapeDesc],
     pending: @mutable [|auth|::ZeroItem],
-    visited: @mutable [bool]
+    visited: @mutable [bool8]
 ) -> u64 {
     |auth|::check_zero_established_into(root, is_establishment, domain_table, records, pending, visited)
 }
@@ -55,7 +55,7 @@ public machine zero_needs_field_construction(
     root: |auth|::ValueDesc,
     domain_table: @[|auth|::DomainInfo],
     records: @[|auth|::RecordShapeDesc]
-) -> bool {
+) -> bool8 {
     |auth|::zero_needs_field_construction(root, domain_table, records)
 }
 
@@ -87,7 +87,7 @@ public machine validate_run_custody_placement(
 
 public machine classify_sealed_boundary_execution(
     intrinsic_kind: u64,
-    has_zeroed_element: bool,
+    has_zeroed_element: bool8,
     zeroed_element_id: u64
 ) -> |bnd|::BoundaryExecutionResult {
     |bnd|::classify_sealed_boundary_execution(intrinsic_kind, has_zeroed_element, zeroed_element_id)
@@ -95,7 +95,7 @@ public machine classify_sealed_boundary_execution(
 
 public machine boundary_execution_suppresses_reference_outputs(
     execution_kind: u64
-) -> bool {
+) -> bool8 {
     |bnd|::boundary_execution_suppresses_reference_outputs(execution_kind)
 }
 
@@ -109,8 +109,8 @@ public machine record_requires_explicit_disposal(
     records: @[|bnd|::RecordDisposalNode],
     child_edges: @[u64],
     target_record_index: u64,
-    visiting: @mutable [bool]
-) -> bool
+    visiting: @mutable [bool8]
+) -> bool8
     requires records.length <= visiting.length {
     |bnd|::record_requires_explicit_disposal(records, child_edges, target_record_index, visiting)
 }

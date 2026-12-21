@@ -2,12 +2,12 @@
 // Version: 0 = Entry, 1 = Current
 // TermKind: 0 = Projection, 1 = Separate
 public data ContentLawSide [copy] {
-    is_projection: bool;
+    is_projection: bool8;
     projection: u64;
     root_place: u64;
     version: u64;
     path_tag: u64;
-    has_case_step: bool;
+    has_case_step: bool8;
 }
 
 public data ContentLaw [copy] {
@@ -17,15 +17,15 @@ public data ContentLaw [copy] {
 }
 
 public data ForwardingSubjects [copy] {
-    ok: bool;
+    ok: bool8;
     code: u64;
     projection: u64;
     entry_place: u64;
     entry_path_tag: u64;
-    entry_has_case: bool;
+    entry_has_case: bool8;
     output_place: u64;
     output_path_tag: u64;
-    output_has_case: bool;
+    output_has_case: bool8;
 }
 
 public machine projection_subjects(
@@ -131,13 +131,13 @@ public machine projection_subjects(
 //   2 = MutatingOrOtherOp
 public data ForwardingOp [copy] {
     kind: u64;
-    has_structural_result: bool;
-    all_structural_args_owned: bool;
+    has_structural_result: bool8;
+    all_structural_args_owned: bool8;
 }
 
 public machine operation_allowed_in_forwarding(
     op: ForwardingOp
-) -> bool {
+) -> bool8 {
     transition (op.kind) {
         0u64 -> true,
         1u64 -> {
@@ -150,7 +150,7 @@ public machine operation_allowed_in_forwarding(
 machine all_ops_allowed_loop(
     ops: @[ForwardingOp],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= ops.length
     terminates by ops.length - idx {
     transition (idx >= ops.length) {
@@ -170,7 +170,7 @@ public data EntryClaimRow [copy] {
     path_tag: u64;
     projection: u64;
     algebra: u64;
-    owned_entry_matches: bool;
+    owned_entry_matches: bool8;
 }
 
 data ClaimLookup [copy] {
@@ -213,13 +213,13 @@ machine find_unique_entry_claim_loop(
 //   2 = OtherTerminator (Return / ReturnUnit / InvokeNoNormal / etc.)
 public data ForwardingBlockTerm [copy] {
     kind: u64;
-    has_invoked_cleanup: bool;
-    has_unique_returned_claim_at_path: bool;
+    has_invoked_cleanup: bool8;
+    has_unique_returned_claim_at_path: bool8;
     returned_single_root_claim: u64;
 }
 
 public data ForwardingOutcome [copy] {
-    ok: bool;
+    ok: bool8;
     code: u64;
     claim: u64;
 }
@@ -228,7 +228,7 @@ machine check_blocks_loop(
     blocks: @[ForwardingBlockTerm],
     expected_claim: u64,
     idx: u64,
-    saw_return: bool
+    saw_return: bool8
 ) -> ForwardingOutcome
     requires idx <=
     blocks.length
@@ -270,7 +270,7 @@ machine check_blocks_loop(
 public machine check_forwarding_body(
     law: ContentLaw,
     result_place: u64,
-    formal_is_owned: bool,
+    formal_is_owned: bool8,
     entry_claims: @[EntryClaimRow],
     ops: @[ForwardingOp],
     blocks: @[ForwardingBlockTerm]
@@ -313,7 +313,7 @@ public machine check_forwarding_body(
 }
 
 public data CalleeGuaranteeRow [copy] {
-    is_conservation: bool;
+    is_conservation: bool8;
     law: ContentLaw;
     proved_claim: u64;
 }
@@ -324,7 +324,7 @@ machine select_call_input_loop(
     wanted_path_tag: u64,
     wanted_projection: u64,
     idx: u64,
-    has_found: bool,
+    has_found: bool8,
     found_claim: u64
 ) -> ForwardingOutcome
     requires idx <= rows.length

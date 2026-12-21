@@ -52,7 +52,7 @@ machine insert_id_index_slot(
     service: u64,
     pos: u64,
     probes_left: u64
-) -> bool
+) -> bool8
     requires entry_index < ids.length && entry_index < MAX_U64
     requires index_slots.length > 0u64
     requires pos < index_slots.length
@@ -88,7 +88,7 @@ machine build_id_index_loop(
     ids: @[u64],
     index_slots: @mutable [u64],
     index: u64
-) -> bool
+) -> bool8
     requires index <= ids.length
     requires ids.length < MAX_U64
     requires index_slots.length > 0u64
@@ -117,7 +117,7 @@ machine build_id_index_loop(
 machine build_id_index(
     ids: @[u64],
     index_slots: @mutable [u64]
-) -> bool {
+) -> bool8 {
     transition {
         ids.length > index_slots.length || ids.length == MAX_U64 -> false,
         ids.length == 0u64 -> {
@@ -221,7 +221,7 @@ machine validate_and_copy_rows(
     index: u64,
     previous: u64,
     first: u64
-) -> bool
+) -> bool8
     requires index <= rows.length
     requires rows.length <= dst_ids.length && rows.length <= dst_services.length
     terminates by rows.length - index {
@@ -353,7 +353,7 @@ machine heapsort_services(
 machine identities_strictly_increasing(
     services: @[|options|::ServiceNode],
     index: u64
-) -> bool
+) -> bool8
     requires index >= 1u64
     requires index <= services.length
     terminates by services.length - index {
@@ -371,7 +371,7 @@ machine resolve_parents(
     parents: @[u64],
     output: @mutable [u64],
     index: u64
-) -> bool
+) -> bool8
     requires index <= parents.length && parents.length <= output.length
     terminates by parents.length - index {
     transition {
@@ -400,7 +400,7 @@ public machine load_into(
     dst_services: @mutable [|options|::ServiceNode],
     dst_parents: @mutable [u64],
     slots: @mutable [u64]
-) -> bool {
+) -> bool8 {
     transition {
         rows.length > dst_ids.length || rows.length > dst_services.length || rows.length > slots.length || parents.length > dst_parents.length -> false,
         !validate_and_copy_rows(rows, parents.length, identity_count, dst_ids, dst_services, 0, 0, 0) -> false,
@@ -420,7 +420,7 @@ public machine load(
     rows: @[|wire|::ServiceDeclarationRow],
     parents: @[u64],
     identity_count: u64
-) -> bool {
+) -> bool8 {
     transition {
         catalog.count != 0 || catalog.parent_count != 0 -> false,
         !load_into(rows, parents, identity_count, @mutable catalog.ids[..], @mutable catalog.services[..], @mutable catalog.parents[..], @mutable catalog.index_slots[..]) ->

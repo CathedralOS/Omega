@@ -44,6 +44,6 @@ public machine pe_claim_projection_cmp(
 // 4. values_and_outputs.omg
 public machine pe_target_has_machine(
     t: |vo|::EvidenceCallableTarget
-) -> bool {
+) -> bool8 {
     |vo|::target_has_machine(t)
 }

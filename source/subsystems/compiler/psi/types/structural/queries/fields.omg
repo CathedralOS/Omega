@@ -56,25 +56,25 @@ public machine carrier_bounded_owned(
 public machine carrier_eq(
     a: ByteSequenceCarrier,
     b: ByteSequenceCarrier
-) -> bool {
+) -> bool8 {
     a.kind == b.kind && a.access == b.access && a.capacity == b.capacity
 }
 
 public machine carrier_is_borrowed(
     c: ByteSequenceCarrier
-) -> bool {
+) -> bool8 {
     c.kind == CARRIER_BORROWED_VIEW || c.kind == CARRIER_BOUNDED_VIEW
 }
 
 public machine carrier_is_shared_readable_view(
     c: ByteSequenceCarrier
-) -> bool {
+) -> bool8 {
     c.kind == CARRIER_BORROWED_VIEW && (c.access == ACCESS_NONE || c.access == ACCESS_SHARED_BORROW)
 }
 
 public machine carrier_is_owned_or_shared(
     c: ByteSequenceCarrier
-) -> bool {
+) -> bool8 {
     c.kind == CARRIER_BOUNDED_OWNED || carrier_is_shared_readable_view(c)
 }
 
@@ -136,7 +136,7 @@ public machine field_type_byte_sequence(
 public machine field_type_eq(
     a: StructuralFieldType,
     b: StructuralFieldType
-) -> bool {
+) -> bool8 {
     a.kind == b.kind && a.scalar_tag == b.scalar_tag && a.structural_id == b.structural_id && carrier_eq(a.carrier, b.carrier) && a.byte_predicates == b.byte_predicates
 }
 
@@ -151,13 +151,13 @@ public machine field_byte_sequence_carrier(
 
 public machine field_has_borrowed_byte_view(
     ft: StructuralFieldType
-) -> bool {
+) -> bool8 {
     carrier_is_borrowed(field_byte_sequence_carrier(ft))
 }
 
 public machine field_has_scalar_type(
     ft: StructuralFieldType
-) -> bool {
+) -> bool8 {
     ft.kind == FIELD_SCALAR || ft.kind == FIELD_ATOMIC || ft.kind == FIELD_ATOMIC_BOUNDED_INT || ft.kind == FIELD_BOUNDED_INT || ft.kind == FIELD_REFINED_SCALAR
         || ft.kind == FIELD_IEEE_FLOAT
 }
@@ -179,9 +179,9 @@ public const SHAPE_BYTE_SEQUENCE: u8 = 12u8;
 public data StructuralFieldDecl [copy] {
     id: u64;
     identity: u32;
-    erased: bool;
+    erased: bool8;
     field_type: StructuralFieldType;
-    has_storage_override: bool;
+    has_storage_override: bool8;
 }
 
 public data StructuralCaseDecl [copy] {
@@ -196,16 +196,16 @@ public data StructuralTypeDecl [copy] {
     identity: u32;
     shape_kind: u8;
     multiplicity: u8;
-    owns_linear_claim: bool;
-    has_erased_lifetimes: bool;
-    has_nominal_cleanup: bool;
-    has_quotient_carrier: bool;
-    has_scalar_restriction: bool;
+    owns_linear_claim: bool8;
+    has_erased_lifetimes: bool8;
+    has_nominal_cleanup: bool8;
+    has_quotient_carrier: bool8;
+    has_scalar_restriction: bool8;
     requires_len: u64;
     scalar_tag: u32;
     carrier: ByteSequenceCarrier;
     referent_or_element: u64;
-    fixed_array_is_zero: bool;
+    fixed_array_is_zero: bool8;
     fields_start: u64;
     fields_len: u64;
     cases_start: u64;
@@ -214,7 +214,7 @@ public data StructuralTypeDecl [copy] {
 
 public machine shape_is_borrowed_descriptor(
     decl: StructuralTypeDecl
-) -> bool {
+) -> bool8 {
     decl.shape_kind == SHAPE_REFERENCE || decl.shape_kind == SHAPE_ELEMENT_VIEW || decl.shape_kind == SHAPE_BORROWING_OPAQUE || (decl.shape_kind == SHAPE_BYTE_SEQUENCE
         && carrier_is_borrowed(decl.carrier))
 }
@@ -222,7 +222,7 @@ public machine shape_is_borrowed_descriptor(
 public machine field_declares_leaf(
     ft: StructuralFieldType,
     decl: StructuralTypeDecl
-) -> bool {
+) -> bool8 {
     match ft.kind == FIELD_STRUCTURAL {
         true -> ft.structural_id == decl.id,
         false ->

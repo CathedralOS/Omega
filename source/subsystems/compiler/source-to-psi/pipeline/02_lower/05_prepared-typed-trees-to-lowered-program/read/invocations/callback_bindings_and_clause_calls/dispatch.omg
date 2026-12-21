@@ -94,13 +94,13 @@ public machine disp_closed_ambiguous(
 public data DispatchStmt [copy] {
     kind: u64;
     target_id: u64;
-    is_ordinary_fallback: bool;
-    is_boolean_pattern: bool;
+    is_ordinary_fallback: bool8;
+    is_boolean_pattern: bool8;
     bool_subject: u64;
-    bool_expected: bool;
-    is_ordinary_when: bool;
+    bool_expected: bool8;
+    is_ordinary_when: bool8;
     guard_expr: u64;
-    is_structural_eligible: bool;
+    is_structural_eligible: bool8;
 }
 
 public data TailClassification [copy] {
@@ -109,14 +109,14 @@ public data TailClassification [copy] {
     tail_start: u64;
     arm_count: u64;
     bool_subject: u64;
-    first_bool: bool;
-    second_bool: bool;
+    first_bool: bool8;
+    second_bool: bool8;
 }
 
 public data GuardedArmInput [copy] {
     target_id: u64;
     guard_decision: u64;
-    is_fallback: bool;
+    is_fallback: bool8;
 }
 
 public data GuardedChainResult [copy] {
@@ -124,17 +124,17 @@ public data GuardedChainResult [copy] {
     emitted_arms: u64;
     prior_negation_count: u64;
     enclosing_pushes: u64;
-    definitely_taken: bool;
+    definitely_taken: bool8;
 }
 
 public data SumArmInput [copy] {
     target_id: u64;
-    is_named_case: bool;
+    is_named_case: bool8;
     case_index: u64;
-    is_fallback: bool;
-    has_guard: bool;
+    is_fallback: bool8;
+    has_guard: bool8;
     guard_decision: u64;
-    has_extra_cond: bool;
+    has_extra_cond: bool8;
 }
 
 public data SumDispatchResult [copy] {
@@ -146,15 +146,15 @@ public data SumDispatchResult [copy] {
 
 public data RecordArmInput [copy] {
     target_id: u64;
-    is_unconditional: bool;
-    has_guard: bool;
+    is_unconditional: bool8;
+    has_guard: bool8;
     guard_decision: u64;
 }
 
 public data RecordDispatchResult [copy] {
     status: u64;
     emitted_arms: u64;
-    exhaustive: bool;
+    exhaustive: bool8;
     enclosing_pushes: u64;
 }
 
@@ -179,7 +179,7 @@ public machine all_ordinary_when_loop(
     stmts: @[DispatchStmt],
     start: u64,
     end: u64
-) -> bool
+) -> bool8
     requires start <= stmts.length
     terminates by stmts.length - start {
     match start >= end || start >= stmts.length {
@@ -198,7 +198,7 @@ public machine all_structural_eligible_loop(
     stmts: @[DispatchStmt],
     start: u64,
     end: u64
-) -> bool
+) -> bool8
     requires start <= stmts.length
     terminates by stmts.length - start {
     match start >= end || start >= stmts.length {
@@ -296,7 +296,7 @@ public machine classify_dispatch_tail(
                             },
                         false -> {
                             // Single-pass Boolean pair check when tail_len == 2.
-                            let is_bool_pair: bool = match (tail_len == 2u64) && (split + 1u64 < stmts.length) {
+                            let is_bool_pair: bool8 = match (tail_len == 2u64) && (split + 1u64 < stmts.length) {
                                 true -> {
                                     let second: DispatchStmt = stmts[split + 1u64];
                                     (first.kind == stmt_transition()) && (second.kind == stmt_transition()) && first.is_boolean_pattern && second.is_boolean_pattern
@@ -320,7 +320,7 @@ public machine classify_dispatch_tail(
                                 false -> {
                                     let last_idx: u64 = count - 1u64;
                                     let last: DispatchStmt = stmts[last_idx];
-                                    let is_guarded: bool = (last.kind == stmt_transition()) && last.is_ordinary_fallback && all_ordinary_when_loop(
+                                    let is_guarded: bool8 = (last.kind == stmt_transition()) && last.is_ordinary_fallback && all_ordinary_when_loop(
                                         stmts,
                                         split,
                                         last_idx
@@ -374,11 +374,11 @@ public machine eval_guarded_chain_loop(
     arms: @[GuardedArmInput],
     arm_count: u64,
     index: u64,
-    closed_only: bool,
+    closed_only: bool8,
     emitted: @mutable u64,
     prior_negs: @mutable u64,
     enclosing_pushes: @mutable u64,
-    definitely_taken: @mutable bool
+    definitely_taken: @mutable bool8
 ) -> u64
     requires index <= arms.length
     terminates by arms.length - index {
@@ -472,12 +472,12 @@ public machine eval_guarded_chain_loop(
 public machine evaluate_guarded_chain(
     arms: @[GuardedArmInput],
     arm_count: u64,
-    closed_only: bool
+    closed_only: bool8
 ) -> GuardedChainResult {
     mutable emitted: u64 = 0u64;
     mutable prior_negs: u64 = 0u64;
     mutable enclosing_pushes: u64 = 0u64;
-    mutable definitely_taken: bool = false;
+    mutable definitely_taken: bool8 = false;
     let status: u64 = eval_guarded_chain_loop(
         arms,
         arm_count,
@@ -501,8 +501,8 @@ public machine apply_sum_fallback_cases_loop(
     arm: SumArmInput,
     case_count: u64,
     case_idx: u64,
-    closed_only: bool,
-    covered: @mutable [bool],
+    closed_only: bool8,
+    covered: @mutable [bool8],
     case_failures: @mutable [u64],
     emitted: @mutable u64,
     enclosing_pushes: @mutable u64
@@ -516,7 +516,7 @@ public machine apply_sum_fallback_cases_loop(
             match covered[case_idx] {
                 true -> apply_sum_fallback_cases_loop(arm, case_count, case_idx + 1u64, closed_only, covered, case_failures, emitted, enclosing_pushes),
                 false -> {
-                    let skip_case: bool = match arm.has_guard {
+                    let skip_case: bool8 = match arm.has_guard {
                         true -> {
                             let cur_p: u64 = $enclosing_pushes;
                             match cur_p < 1000000u64 {
@@ -587,8 +587,8 @@ public machine eval_sum_arms_loop(
     arm_count: u64,
     case_count: u64,
     index: u64,
-    closed_only: bool,
-    covered: @mutable [bool],
+    closed_only: bool8,
+    covered: @mutable [bool8],
     case_failures: @mutable [u64],
     emitted: @mutable u64,
     enclosing_pushes: @mutable u64
@@ -619,7 +619,7 @@ public machine eval_sum_arms_loop(
                                 },
                                 false -> {}
                             };
-                            let extra_skip: bool = arm.has_extra_cond && (arm.guard_decision == guard_false());
+                            let extra_skip: bool8 = arm.has_extra_cond && (arm.guard_decision == guard_false());
                             match extra_skip {
                                 true ->
                                     eval_sum_arms_loop(
@@ -644,7 +644,7 @@ public machine eval_sum_arms_loop(
                                                 },
                                                 false -> {}
                                             };
-                                            let unconditional_case: bool = !arm.has_extra_cond || (arm.guard_decision == guard_true());
+                                            let unconditional_case: bool8 = !arm.has_extra_cond || (arm.guard_decision == guard_true());
                                             match unconditional_case {
                                                 true -> {
                                                     covered[arm.case_index] = true;
@@ -702,7 +702,7 @@ public machine eval_sum_arms_loop(
 }
 
 public machine count_covered_cases_loop(
-    covered: @[bool],
+    covered: @[bool8],
     case_count: u64,
     index: u64,
     acc: u64
@@ -725,9 +725,9 @@ public machine evaluate_sum_structural_dispatch(
     arms: @[SumArmInput],
     arm_count: u64,
     case_count: u64,
-    closed_only: bool
+    closed_only: bool8
 ) -> SumDispatchResult {
-    mutable covered: [bool; 8];
+    mutable covered: [bool8; 8];
     mutable case_failures: [u64; 8];
     mutable emitted: u64 = 0u64;
     mutable enclosing_pushes: u64 = 0u64;
@@ -763,11 +763,11 @@ public machine eval_record_arms_loop(
     arms: @[RecordArmInput],
     arm_count: u64,
     index: u64,
-    closed_only: bool,
+    closed_only: bool8,
     prior_negs: @mutable u64,
     emitted: @mutable u64,
     enclosing_pushes: @mutable u64,
-    exhaustive: @mutable bool
+    exhaustive: @mutable bool8
 ) -> u64
     requires index <= arms.length
     terminates by arms.length - index {
@@ -860,12 +860,12 @@ public machine eval_record_arms_loop(
 public machine evaluate_record_structural_dispatch(
     arms: @[RecordArmInput],
     arm_count: u64,
-    closed_only: bool
+    closed_only: bool8
 ) -> RecordDispatchResult {
     mutable prior_negs: u64 = 0u64;
     mutable emitted: u64 = 0u64;
     mutable enclosing_pushes: u64 = 0u64;
-    mutable exhaustive: bool = false;
+    mutable exhaustive: bool8 = false;
     let rc: u64 = eval_record_arms_loop(
         arms,
         arm_count,

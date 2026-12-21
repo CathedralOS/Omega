@@ -1115,7 +1115,7 @@ machine run_body_worklist_loop(
                                 false -> {},
                                 true -> {
                                     let destructure: |demanded|::DestructurePatternRecord = destructure_patterns[pattern_position];
-                                    let opens_value: bool = destructure.has_fields || destructure.head_expr != |demanded|::INVALID_HANDLE || destructure.guard_expr != |demanded|::INVALID_HANDLE
+                                    let opens_value: bool8 = destructure.has_fields || destructure.head_expr != |demanded|::INVALID_HANDLE || destructure.guard_expr != |demanded|::INVALID_HANDLE
                                         || destructure.condition_expr != |demanded|::INVALID_HANDLE;
                                     match opens_value && destructure.application_type != |demanded|::INVALID_HANDLE {
                                         true -> {
@@ -1264,7 +1264,7 @@ machine run_body_worklist_loop(
                                                             );
                                                         },
                                                         false -> {
-                                                            let needs_plan: bool = stmt.local_is_mutable || stmt.local_has_pattern_fields;
+                                                            let needs_plan: bool8 = stmt.local_is_mutable || stmt.local_has_pattern_fields;
                                                             |demanded|::scan_type_domains(
                                                                 symbol_metas,
                                                                 static_args,

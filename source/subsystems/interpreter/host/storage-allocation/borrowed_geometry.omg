@@ -37,13 +37,13 @@ public data ExpandResult [copy] {
 public data DiscriminatorRecord [copy] {
     path_start: u64;
     path_len: u64;
-    is_case: bool;
+    is_case: bool8;
     active_case: u64;
 }
 
 public data ActiveCheckResult [copy] {
     err: u8;
-    active: bool;
+    active: bool8;
 }
 
 machine copy_segments_loop(
@@ -66,7 +66,7 @@ public const MAX_REPETITION_DIMS: u64 = 16u64;
 
 data ValidateDimsResult [copy] {
     err: u8;
-    has_zero_dim: bool;
+    has_zero_dim: bool8;
 }
 
 machine has_duplicate_path_position(
@@ -74,7 +74,7 @@ machine has_duplicate_path_position(
     limit: u64,
     cursor: u64,
     target_position: u64
-) -> bool
+) -> bool8
     requires limit <= dims.length && cursor <= limit
     terminates by limit - cursor {
     transition cursor < limit {
@@ -189,7 +189,7 @@ machine advance_odometer(
     dims: @[StorageRepetition],
     indices: @mutable [u64],
     dim_plus_one: u64
-) -> bool
+) -> bool8
     terminates by dim_plus_one {
     transition dim_plus_one == 0u64 {
         true -> false,
@@ -265,7 +265,7 @@ machine odometer_expand_loop(
                     };
                     let next_cells: u64 = cell_count + 1u64;
                     let next_pool: u64 = pool_len + path.length;
-                    let has_more: bool = advance_odometer(path, dims, indices, dims.length);
+                    let has_more: bool8 = advance_odometer(path, dims, indices, dims.length);
                     transition has_more {
                         false -> ExpandResult {
                                 err: GEOM_OK,

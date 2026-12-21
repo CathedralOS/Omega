@@ -14,7 +14,7 @@ public const DECL_FIXED_BYTE_ARRAY: u8 = 2u8;
 public const DECL_RECORD_OR_MIXED: u8 = 3u8;
 
 public data BytePredicateEqResult [copy] {
-    valid: bool;
+    valid: bool8;
     root_place: u64;
     predicate_id: u64;
     result_value_id: u64;
@@ -22,7 +22,7 @@ public data BytePredicateEqResult [copy] {
 }
 
 public machine byte_predicate_equation(
-    is_byte_predicate_obs: bool,
+    is_byte_predicate_obs: bool8,
     operand_kind: u8,
     root_place: u64,
     static_path_len: u64,

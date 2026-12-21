@@ -13,12 +13,12 @@ public machine sites(
 public machine all_roots_returned(
     publication: @|driver|::Publication,
     count: u64
-) -> bool {
+) -> bool8 {
     |driver|::all_roots_returned(publication, count)
 }
 
 public machine is_entry_field_description(
     query: |driver|::Query
-) -> bool {
+) -> bool8 {
     |driver|::is_entry_field_description(query)
 }

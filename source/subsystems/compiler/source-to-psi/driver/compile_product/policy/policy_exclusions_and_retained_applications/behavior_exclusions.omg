@@ -34,9 +34,9 @@ public data EnumExclusionOccurrenceKey [copy] {
 }
 
 public data ExecutedEnumExclusionEvent [copy] {
-    has_valid_author: bool;
+    has_valid_author: bool8;
     author_symbol_id: u64;
-    author_in_build_scope: bool;
+    author_in_build_scope: bool8;
     source_id: u64;
     span_start: u64;
     span_end: u64;
@@ -44,31 +44,31 @@ public data ExecutedEnumExclusionEvent [copy] {
     case_code: u64;
     exact_toolchain_enum_count: u64;
     exact_variant_count: u64;
-    variant_parent_matches: bool;
+    variant_parent_matches: bool8;
     variant_payload_field_count: u64;
     case_symbol_id: u64;
 }
 
 public data ServiceExclusionCandidate [copy] {
-    shape_valid: bool;
+    shape_valid: bool8;
     operand_count: u64;
-    has_application_argument: bool;
-    resolved_visible_trait: bool;
-    is_boundary_trait: bool;
+    has_application_argument: bool8;
+    resolved_visible_trait: bool8;
+    is_boundary_trait: bool8;
     lifetime_parameter_count: u64;
     type_parameter_count: u64;
-    has_complete_portable_identity: bool;
+    has_complete_portable_identity: bool8;
     service_symbol_id: u64;
     service_identity_id: u64;
 }
 
 public data ExecutedServiceExclusionEvent [copy] {
-    has_target_argument: bool;
-    has_composition_argument: bool;
-    has_valid_activation: bool;
-    has_valid_author: bool;
+    has_target_argument: bool8;
+    has_composition_argument: bool8;
+    has_valid_activation: bool8;
+    has_valid_author: bool8;
     author_symbol_id: u64;
-    has_matching_occurrence: bool;
+    has_matching_occurrence: bool8;
     resolved_candidate_index: u64;
     source_id: u64;
     span_start: u64;
@@ -94,7 +94,7 @@ public data BehaviorExclusionSet [copy] {
 public machine enum_exclusion_occurrence_key_equal(
     left: EnumExclusionOccurrenceKey,
     right: EnumExclusionOccurrenceKey
-) -> bool
+) -> bool8
     reaches none {
     left.author_symbol_id == right.author_symbol_id && left.source_id == right.source_id && left.span_start == right.span_start && left.span_end == right.span_end
         && left.vocabulary_tag == right.vocabulary_tag
@@ -103,7 +103,7 @@ public machine enum_exclusion_occurrence_key_equal(
 public machine enum_exclusion_occurrence_key_less(
     left: EnumExclusionOccurrenceKey,
     right: EnumExclusionOccurrenceKey
-) -> bool
+) -> bool8
     reaches none {
     match left.author_symbol_id != right.author_symbol_id {
         true -> left.author_symbol_id < right.author_symbol_id,
@@ -126,7 +126,7 @@ public machine enum_exclusion_occurrence_key_less(
 public machine has_enum_exclusion_occurrence(
     sorted_occurrences: @[EnumExclusionOccurrenceKey],
     target_key: EnumExclusionOccurrenceKey
-) -> bool
+) -> bool8
     reaches none {
     search(sorted_occurrences, 0u64, sorted_occurrences.length, target_key)
 
@@ -135,7 +135,7 @@ public machine has_enum_exclusion_occurrence(
         low_index: u64,
         high_index: u64,
         target_key: EnumExclusionOccurrenceKey
-    ) -> bool
+    ) -> bool8
         reaches none
         requires high_index <= sorted_occurrences.length
         requires low_index <= high_index
@@ -200,7 +200,7 @@ public machine validate_service_exclusion_candidate(
 public machine admitted_exclusion_equal(
     left: AdmittedBehaviorExclusion,
     right: AdmittedBehaviorExclusion
-) -> bool
+) -> bool8
     reaches none {
     left.kind == right.kind && left.value_code == right.value_code && left.subject_symbol_id == right.subject_symbol_id && left.selecting_machine_id == right.selecting_machine_id
         && left.source_id == right.source_id && left.span_start == right.span_start && left.span_end == right.span_end
@@ -210,7 +210,7 @@ machine contains_admitted_exclusion_in_slice(
     entries: @[AdmittedBehaviorExclusion],
     count: u64,
     target_entry: AdmittedBehaviorExclusion
-) -> bool
+) -> bool8
     reaches none {
     let bounded_count: u64 = match count <= entries.length {
         true -> count,
@@ -223,7 +223,7 @@ machine contains_admitted_exclusion_in_slice(
         target_entry: AdmittedBehaviorExclusion,
         entry_index: u64,
         bounded_count: u64
-    ) -> bool
+    ) -> bool8
         reaches none
         requires bounded_count <= entries.length
         requires entry_index <= bounded_count
@@ -378,7 +378,7 @@ public machine admit_service_exclusions(
 }
 
 public machine admit_enum_exclusions_into(
-    has_valid_build_activation: bool,
+    has_valid_build_activation: bool8,
     sorted_occurrences: @[EnumExclusionOccurrenceKey],
     executed_enum_events: @[ExecutedEnumExclusionEvent],
     out_entries: @mutable [AdmittedBehaviorExclusion],
@@ -456,7 +456,7 @@ public machine admit_enum_exclusions_into(
 }
 
 public machine admit_enum_exclusions(
-    has_valid_build_activation: bool,
+    has_valid_build_activation: bool8,
     sorted_occurrences: @[EnumExclusionOccurrenceKey],
     executed_enum_events: @[ExecutedEnumExclusionEvent],
     result_set: @mutable BehaviorExclusionSet

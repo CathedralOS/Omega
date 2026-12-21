@@ -150,7 +150,7 @@ machine bind_indices(
         pool: @|types|::TypePool,
         first: u64,
         count: u64
-    ) -> bool
+    ) -> bool8
         terminates by count {
         transition {
             count == 0 -> false,
@@ -180,7 +180,7 @@ machine bind_indices(
                 let bound: u32 = match |types|::type_kind(@typed.pool, original) == |types|::TY_KIND_INPUT_INDEX {
                     false -> original,
                     true -> {
-                        let field: bool = |type_declarations|::lookup_symbol_kind(resolved, symbol) == |symbols|::KIND_FIELD;
+                        let field: bool8 = |type_declarations|::lookup_symbol_kind(resolved, symbol) == |symbols|::KIND_FIELD;
                         let captured: |types|::IndexValue = match source {
                             Source::Call { operands } -> {
                                 let handle: u64 = (operands.start.arena_index as u64) + (position as u64);
@@ -259,7 +259,7 @@ public machine unused_input(
     caller: u32,
     callee: u32,
     position: u32
-) -> bool {
+) -> bool8 {
     let owner: u64 = caller as u64;
     let target: u64 = callee as u64;
     transition {
@@ -284,7 +284,7 @@ public machine unused_input(
         bindings: @[u32],
         parameter: u32,
         remaining: u64
-    ) -> bool
+    ) -> bool8
         requires remaining <= bindings.length
         terminates by remaining {
         transition {

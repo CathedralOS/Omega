@@ -29,7 +29,7 @@ public machine iap_count_prior_parameters_of_kind(
 public machine iap_contains_sorted_boundary_id(
     ids: @[u64],
     target: u64
-) -> bool {
+) -> bool8 {
     |iap_cb|::contains_sorted_boundary_id(ids, target)
 }
 
@@ -62,15 +62,15 @@ public machine iap_program_has_provider(
     candidates: @[|iap_fac|::ProviderCandidateEntry],
     count: u64,
     boundary_id: u64
-) -> bool {
+) -> bool8 {
     |iap_fac|::program_has_provider(candidates, count, boundary_id)
 }
 
 public machine iap_admit_observation_root(
-    instance_closed: bool,
+    instance_closed: bool8,
     root_kind: u32,
     execution_result_kind: u32,
-    has_unparked_host_call: bool,
+    has_unparked_host_call: bool8,
     borrowed_indices: @[u32],
     argument_index: u32
 ) -> |iap_obs|::ObservationRootAdmitResult {

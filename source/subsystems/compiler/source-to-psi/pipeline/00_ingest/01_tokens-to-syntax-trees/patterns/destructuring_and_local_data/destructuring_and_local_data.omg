@@ -27,18 +27,18 @@ public const LET_FORM_RETIRED_PROOF_PACKAGE: u8 = 6u8;
 public const LET_FORM_RETIRED_LET_MUTABLE: u8 = 7u8;
 
 public data CallDescriptor [copy] {
-    is_call: bool;
-    target_is_static: bool;
-    receiver_valid: bool;
-    target_is_bind: bool;
-    receiver_is_roots_member: bool;
+    is_call: bool8;
+    target_is_static: bool8;
+    receiver_valid: bool8;
+    target_is_bind: bool8;
+    receiver_is_roots_member: bool8;
 }
 
 // Only a semicolon after zero or one name opens a proof-output binding.
 public machine opens_proof_output_binding(
     kinds: @[u8],
     opening: u64
-) -> bool {
+) -> bool8 {
     let first: u64 = |cm|::following(kinds, opening);
     let separator: u64 = match |cm|::compact_is_identifier_for_parser(|cm|::code_at(kinds, first)) {
         true -> |cm|::following(kinds, first),
@@ -51,7 +51,7 @@ public machine opens_proof_output_binding(
 public machine names_pattern_head(
     kinds: @[u8],
     start: u64
-) -> bool
+) -> bool8
     requires start <= kinds.length {
     match |cm|::code_at(kinds, start) == PUNCT_PIPE {
         false -> scan(kinds, start, true),
@@ -69,8 +69,8 @@ public machine names_pattern_head(
     machine scan(
         kinds: @[u8],
         index: u64,
-        expect_member: bool
-    ) -> bool
+        expect_member: bool8
+    ) -> bool8
         requires index <= kinds.length
         terminates by kinds.length - index {
         transition index < kinds.length {
@@ -94,7 +94,7 @@ machine is_binding_mutability(
     stream: @|cm|::CompactTokenStream,
     kinds: @[u8],
     index: u64
-) -> bool {
+) -> bool8 {
     let next: u8 = |cm|::code_at(kinds, |cm|::following(kinds, index));
     match |cm|::code_at(kinds, index) == |cm|::KIND_IDENTIFIER && (next == |cm|::KIND_IDENTIFIER || |cm|::compact_is_keyword(next) || next == PUNCT_AT) {
         false -> false,
@@ -146,6 +146,6 @@ public machine classify_let_statement_head(
 // Mirrors `reject_retired_root_receiver` cheap-first predicate ordering.
 public machine is_retired_root_receiver_call(
     call: CallDescriptor
-) -> bool {
+) -> bool8 {
     call.is_call && !call.target_is_static && call.receiver_valid && call.target_is_bind && call.receiver_is_roots_member
 }

@@ -52,7 +52,7 @@ public machine starts_named_transition_target(
     source: @[u8],
     stream: @|tokens|::CompactTokenStream,
     cursor: |input|::ParserCursor
-) -> bool
+) -> bool8
     requires stream.finished && cursor.pos < cursor.end && cursor.end <= stream.token_len && stream.token_len <= |tokens|::COMPACT_MAX_TOKENS {
     let prefix: |classifier|::UnaryPrefixResult = |classifier|::classify_unary_prefix(source, stream, cursor.pos, cursor.end, false);
     prefix.status == |classifier|::PREFIX_OK && prefix.next_index <= cursor.end && |classifier|::starts_named_transition_target(
@@ -65,7 +65,7 @@ public machine take_unary_prefix(
     source: @[u8],
     stream: @|tokens|::CompactTokenStream,
     cursor: |input|::ParserCursor,
-    allows_type_expression: bool
+    allows_type_expression: bool8
 ) -> Take {
     transition stream.finished && cursor.pos < cursor.end && cursor.end <= stream.token_len && stream.token_len <= |tokens|::COMPACT_MAX_TOKENS {
         false -> Take::Absent,

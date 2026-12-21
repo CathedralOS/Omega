@@ -21,7 +21,7 @@ public trait EvidenceExtraTests {
 }
 
 machine assert_true(
-    condition: bool
+    condition: bool8
 )
     ensures condition
     crashes? Trap {
@@ -76,7 +76,7 @@ machine copy_into_pool(
 machine bytes_match(
     left_bytes: @[u8],
     right_bytes: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     match left_bytes.length != right_bytes.length {
         true -> false,
@@ -87,7 +87,7 @@ machine bytes_match(
         left_slice: @[u8],
         right_slice: @[u8],
         byte_index: u64
-    ) -> bool
+    ) -> bool8
         requires left_slice.length == right_slice.length && byte_index <= left_slice.length
         terminates by left_slice.length - byte_index
         reaches none {
@@ -899,7 +899,7 @@ machine init_deep_scalar_dag_loop(
     transition (idx >= nodes.length) {
         true -> {},
         false -> {
-            let is_leaf: bool = idx + 1u64 == nodes.length;
+            let is_leaf: bool8 = idx + 1u64 == nodes.length;
             let next_idx: u64 = match is_leaf {
                 true -> 0u64,
                 false -> idx + 1u64
@@ -934,7 +934,7 @@ machine init_deep_bool_dag_loop(
     transition (idx >= nodes.length) {
         true -> {},
         false -> {
-            let is_leaf: bool = idx + 1u64 == nodes.length;
+            let is_leaf: bool8 = idx + 1u64 == nodes.length;
             let next_idx: u64 = match is_leaf {
                 true -> 0u64,
                 false -> idx + 1u64

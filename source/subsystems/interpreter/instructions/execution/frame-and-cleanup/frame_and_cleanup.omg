@@ -12,7 +12,7 @@ use scalar_spills.omg as sp;
 public machine delta_contains(
     st: |cd|::CleanupDeltaState,
     id: u64
-) -> bool
+) -> bool8
     requires id <= 62u64 {
     |cd|::delta_contains(st, id)
 }
@@ -34,8 +34,8 @@ public machine delta_discard(
 }
 
 public machine classify_home_retirement(
-    has_structural: bool,
-    has_packed_array: bool
+    has_structural: bool8,
+    has_packed_array: bool8
 ) -> u8 {
     |cd|::classify_home_retirement(has_structural, has_packed_array)
 }

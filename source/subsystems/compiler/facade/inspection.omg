@@ -14,7 +14,7 @@ public data InspectionSubject [copy] {
 }
 
 public data InspectionArtifact [copy] {
-    ok: bool;
+    ok: bool8;
     written: u64;
     fingerprint: [u8; 32];
 }
@@ -85,6 +85,6 @@ public machine pack_display_names(
     bytes: @mutable [u8],
     starts: @mutable [u64],
     lengths: @mutable [u64]
-) -> bool {
+) -> bool8 {
     |driver|::pack_display_names(checked, bytes, starts, lengths)
 }

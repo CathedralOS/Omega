@@ -9,7 +9,7 @@ public trait LinuxArgumentsTests {
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition cond {
@@ -30,7 +30,7 @@ machine slice_eq(
     a: @[u8],
     b: @[u8],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= a.length
     terminates by a.length - idx {
     transition a.length != b.length {

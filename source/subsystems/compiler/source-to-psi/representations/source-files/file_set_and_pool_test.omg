@@ -28,7 +28,7 @@ public machine with_file_set_and_pool_bufs<const Test: FileSetAndPoolTestFn>()
 }
 
 machine require_true(
-    ok: bool
+    ok: bool8
 )
     crashes? Trap
     ensures ok {
@@ -44,7 +44,7 @@ machine bytes_equal(
     backing: @[u8],
     span: |pool|::PoolByteSpan,
     expected: @[u8]
-) -> bool {
+) -> bool8 {
     match span.len == expected.length && span.start <= backing.length && span.len <= backing.length - span.start {
         true -> cmp_loop(backing, span.start, expected, 0u64),
         _ -> false
@@ -55,7 +55,7 @@ machine bytes_equal(
         start: u64,
         expected: @[u8],
         byte_index: u64
-    ) -> bool
+    ) -> bool8
         requires start <= backing.length && expected.length <= backing.length - start && byte_index <= expected.length
         terminates by expected.length - byte_index {
         transition byte_index < expected.length {

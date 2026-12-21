@@ -116,8 +116,8 @@ public data AnalyzeScratch {
     // External and intrinsic roots each contribute at most one entry per type.
     // A visited record adds its edges once. Single-child nodes reuse their slot.
     pending_scratch: [u64; MAX_FIELDS + MAX_TYPES + MAX_TYPES];
-    visited_scratch: [bool; 256];
-    constrained_scratch: [bool; 16384];
+    visited_scratch: [bool8; 256];
+    constrained_scratch: [bool8; 16384];
     order_work: [u32; MAX_FIELDS];
     dp_work: [|ordering|::SubsetBest; 4096];
     // Decoded wire slots and the shared graph query's packed cycle spans.
@@ -200,7 +200,7 @@ machine write_stdout_chunked(
 machine bytes_starts_with(
     haystack: @[u8],
     prefix_bytes: @[u8]
-) -> bool {
+) -> bool8 {
     match haystack.length < prefix_bytes.length {
         true -> false,
         false -> |tokens|::bytes_equal(@haystack[0..prefix_bytes.length], prefix_bytes)
@@ -244,7 +244,7 @@ machine identity_is_toolchain_contract(
     semantic: @[u8],
     identities: @[|prefix|::IdentitySlot],
     id_idx: u32
-) -> bool {
+) -> bool8 {
     let idx: u64 = id_idx as u64;
     match idx < identities.length {
         false -> false,
@@ -289,8 +289,8 @@ machine append_u64_text(
 // ============================================================================
 
 data ExtractState [copy] {
-    padding: bool;
-    failed: bool;
+    padding: bool8;
+    failed: bool8;
     text_used: u32;
     field_count: u64;
     constraint_count: u64;
@@ -430,7 +430,7 @@ machine build_decl_specs_loop(
             let tag: u8 = row.header.shape.shape_tag;
             let shape_kind: u8 = shape_kind_from_tag(tag);
             // Record display name
-            let id_slot_ok: bool = (row.header.identity as u64) < id_count && (row.header.identity as u64) < scratch.identities.length;
+            let id_slot_ok: bool8 = (row.header.identity as u64) < id_count && (row.header.identity as u64) < scratch.identities.length;
             let record_name: |model|::TextSlice = match id_slot_ok {
                 true -> {
                     let identity: |prefix|::IdentitySlot = scratch.identities[row.header.identity as u64];
@@ -470,8 +470,8 @@ machine build_decl_specs_loop(
             let fields_start: u64 = extraction.field_count;
             let constraints_start: u64 = extraction.constraint_count;
             extract_declaration_fields(row, semantic, id_count, type_count, scratch, extraction);
-            let has_decl_id: bool = row.header.declaration_identity != 0u32;
-            let toolchain_contract: bool = identity_is_toolchain_contract(semantic, @scratch.identities[..id_count], row.header.declaration_identity);
+            let has_decl_id: bool8 = row.header.declaration_identity != 0u32;
+            let toolchain_contract: bool8 = identity_is_toolchain_contract(semantic, @scratch.identities[..id_count], row.header.declaration_identity);
             scratch.declarations[idx] = |layout|::RecordDeclSpec {
                 type_id: row.header.type_id,
                 name: record_name,
@@ -524,7 +524,7 @@ machine extract_record_fields_scratch(
                     extraction.failed = true;
                 },
                 false -> {
-                    let is_erased: bool = |layout_reader|::erased_field(@field);
+                    let is_erased: bool8 = |layout_reader|::erased_field(@field);
                     let structural_type: u64 = add_field_constraint(@field, scratch, extraction);
                     match extraction.field_count < MAX_FIELDS && ordinal <= 4294967295u64 {
                         true -> {
@@ -694,7 +694,7 @@ data TermEdgeResult [copy] {
 machine read_terminator_targets(
     reader: @mutable |wire|::WireReader,
     semantic: @[u8],
-    structural: bool,
+    structural: bool8,
     remaining: u64,
     targets: @mutable [u64],
     next: u64
@@ -767,7 +767,7 @@ data MachineGraphResult [copy] {
     block_count: u64;
     edge_count: u64;
     entry_index: u64;
-    entry_jump_only: bool;
+    entry_jump_only: bool8;
     entry_jump_target: u64;
     block1_offset: u64;
 }
@@ -803,7 +803,7 @@ machine scan_machine_blocks_loop(
     bcount: u64,
     ecount: u64,
     entry_idx: u64,
-    ej_only: bool,
+    ej_only: bool8,
     ej_target: u64,
     b1_off: u64,
     scratch: @mutable AnalyzeScratch
@@ -832,7 +832,7 @@ machine scan_machine_blocks_loop(
                     scratch.blk_ids[idx] = bid.value;
                     scratch.blk_offsets[idx] = blk_off;
                     scratch.edge_offsets[idx] = ecount;
-                    let is_entry: bool = bid.value == entry_block;
+                    let is_entry: bool8 = bid.value == entry_block;
                     let next_entry: u64 = match is_entry {
                         true -> idx,
                         false -> entry_idx
@@ -883,9 +883,9 @@ machine scan_machine_blocks_loop(
                                         true -> |mbody|::skip_optional_assembly_exit_pub(reader, semantic),
                                         false -> terminator.status
                                     };
-                                    let is_entry_jump: bool = idx == 0u64 && is_entry && operation_count.value == 0u64 && terminator_tag.value == 14u8
+                                    let is_entry_jump: bool8 = idx == 0u64 && is_entry && operation_count.value == 0u64 && terminator_tag.value == 14u8
                                         && terminator.next_edge > ecount && ecount < MAX_EDGES;
-                                    let next_ej_only: bool = match is_entry_jump {
+                                    let next_ej_only: bool8 = match is_entry_jump {
                                         true -> true,
                                         false -> ej_only
                                     };
@@ -925,7 +925,7 @@ machine scan_machine_blocks_loop(
 // ============================================================================
 
 data ClaimPayloadRead [copy] {
-    ok: bool;
+    ok: bool8;
     bound: u64;
     committed: u64;
     established_case: u64;
@@ -1065,7 +1065,7 @@ data ClaimIndex [copy] {
 
 machine index_activation_claims(
     trace: @mutable |timings|::Trace,
-    enabled: bool,
+    enabled: bool8,
     machine_count: u64,
     semantic: @[u8],
     scratch: @mutable AnalyzeScratch
@@ -1132,21 +1132,21 @@ machine collect_all_activation_claims_loop(
 data DirectCall [copy] {
     // A zero callee means this operation has no readable direct call.
     callee_id: u64;
-    is_boundary: bool;
+    is_boundary: bool8;
     scalar_arguments: |call_arguments|::ScalarArguments;
     structural_count: u64;
 }
 
 machine local_call_has_structural_list(
     tag: u8
-) -> bool {
+) -> bool8 {
     tag == |operation_tags|::OP_CALL_UNIT || tag == |operation_tags|::OP_CALL_STRUCTURAL_SCALAR || tag == |operation_tags|::OP_CALL_STRUCTURAL
         || tag == |operation_tags|::OP_CALL_STRUCTURAL_WITH_SCALARS
 }
 
 machine is_direct_call(
     tag: u8
-) -> bool {
+) -> bool8 {
     tag == |operation_tags|::OP_CALL_SCALAR || tag == |operation_tags|::OP_BOUNDARY_CALL || local_call_has_structural_list(tag)
 }
 
@@ -1217,7 +1217,7 @@ machine structural_argument_count(
 
 machine resolve_call_declared_path(
     semantic: @[u8],
-    is_boundary: bool,
+    is_boundary: bool8,
     callee_id: u64,
     machine_count: u64,
     boundary_count: u64,
@@ -1820,7 +1820,7 @@ machine type_is_borrowed_descriptor(
     types: @[|structural|::StructuralRow],
     type_count: u64,
     type_id: u64
-) -> bool
+) -> bool8
     requires type_count <= types.length {
     let position: u64 = |structural|::structural_type_position(@types[..type_count], type_id);
     transition position >= type_count {
@@ -2016,11 +2016,11 @@ machine resolve_collection_element_from_wire(
 }
 
 data PathSegRead [copy] {
-    ok: bool;
+    ok: bool8;
     start: u64;
     count: u64;
     next_seg: u64;
-    has_other_segment: bool;
+    has_other_segment: bool8;
 }
 
 machine read_path_segs_loop(
@@ -2029,7 +2029,7 @@ machine read_path_segs_loop(
     rem: u64,
     segs: @mutable [|access_rule|::PathSegment],
     used: u64,
-    has_other: bool
+    has_other: bool8
 ) -> PathSegRead
     requires used <= 2048u64, segs.length >= 2048u64
     ensures result.next_seg <= 2048u64
@@ -2063,8 +2063,8 @@ machine read_path_segs_loop(
                                 has_other_segment: has_other
                             },
                         false -> {
-                            let is_known: bool = tag.value == |places|::SEG_FIELD || tag.value == |places|::SEG_RUNTIME_INDEX || tag.value == |places|::SEG_FIXED_INDEX;
-                            let next_other: bool = has_other || !is_known;
+                            let is_known: bool8 = tag.value == |places|::SEG_FIELD || tag.value == |places|::SEG_RUNTIME_INDEX || tag.value == |places|::SEG_FIXED_INDEX;
+                            let next_other: bool8 = has_other || !is_known;
                             let next_u: u64 = match used < 2048u64 {
                                 true -> {
                                     let skind: u8 = match {
@@ -2154,7 +2154,7 @@ machine find_first_idx_seg_rel(
 
 machine is_pure_sparse_op_tag(
     tag: u8
-) -> bool {
+) -> bool8 {
     (tag >= 1u8 && tag <= 33u8) || tag == 36u8 || tag == 37u8 || tag == 40u8 || tag == 42u8 || tag == 44u8 || tag == 45u8 || tag == 64u8 || tag == 65u8
         || tag == 91u8 || tag == 94u8 || tag == 99u8 || tag == 101u8 || tag == 102u8 || tag == 103u8 || tag == 117u8 || tag == 119u8 || tag == 122u8
         || tag == 126u8 || tag == 132u8 || tag == 135u8 || tag == 137u8 || tag == 138u8 || tag == 150u8 || tag == 155u8 || tag == 159u8
@@ -2165,7 +2165,7 @@ machine is_pure_sparse_op_tag(
 machine is_unit_increment(
     operation: |rows|::Operation,
     semantic: @[u8]
-) -> bool {
+) -> bool8 {
     transition operation.scalar.scalar_type.tag == |places|::SCALAR_INTEGER {
         false -> false,
         true -> {
@@ -2179,7 +2179,7 @@ machine record_fields_has_structural_loop(
     reader: @mutable |wire|::WireReader,
     semantic: @[u8],
     rem: u64
-) -> bool
+) -> bool8
     terminates by rem {
     transition rem == 0u64 {
         true -> false,
@@ -2211,7 +2211,7 @@ machine establish_record_uses_storage(
     semantic: @[u8],
     op_tag: u8,
     payload_off: u64
-) -> bool {
+) -> bool8 {
     mutable r: |wire|::WireReader = |wire|::WireReader { offset: payload_off };
     let s0: u8 = match op_tag == 83u8 {
         true -> |wire|::read_id(@mutable r, semantic).status,
@@ -2228,7 +2228,7 @@ machine establish_record_uses_storage(
 }
 
 data SparseExtractState [copy] {
-    ok: bool;
+    ok: bool8;
     blk_count: u64;
     op_count: u64;
     seg_count: u64;
@@ -2240,7 +2240,7 @@ machine empty_cycle_access_op(
     op_id: u64,
     blk_id: u64,
     kind: u8,
-    uses_storage: bool
+    uses_storage: bool8
 ) -> |access_rule|::CycleAccessOp {
     |access_rule|::CycleAccessOp {
         operation_id: op_id,
@@ -2268,7 +2268,7 @@ machine empty_cycle_access_op(
 // The first field after an index selects the element field. A scalar
 // store can carry an explicit field ID instead when its path ends there.
 data CollectionField [copy] {
-    is_record: bool;
+    is_record: bool8;
     field_id: u64;
 }
 
@@ -2341,7 +2341,7 @@ machine decode_sparse_access_op(
                 true -> lookup_place_type_loop(@scratch.place_ids[..], @scratch.place_types[..], 0u64, pcount, pid.value),
                 false -> 0u64
             };
-            let is_bd: bool = match pty != 0u64 {
+            let is_bd: bool8 = match pty != 0u64 {
                 true -> type_is_borrowed_descriptor(semantic, @scratch.tables.structural_types[..], tcount, pty),
                 false -> false
             };
@@ -2533,7 +2533,7 @@ machine decode_sparse_access_op(
         },
         tag == 89u8 || tag == 90u8 || tag == 116u8 || tag == 46u8 || tag == 75u8 -> {
             // Projected PrimitiveScalarRead (89), WriteOnlyPrimitiveStore (90,116), StructuralScalarFieldStore (46,75)
-            let is_field_store: bool = tag == 46u8 || tag == 75u8;
+            let is_field_store: bool8 = tag == 46u8 || tag == 75u8;
             let kind: u8 = match {
                 tag == 89u8 -> |access_rule|::ACCESS_OP_PRIMITIVE_SCALAR_READ,
                 is_field_store -> |access_rule|::ACCESS_OP_STRUCTURAL_SCALAR_FIELD_STORE,
@@ -2659,7 +2659,7 @@ machine decode_sparse_access_op(
         _ -> {
             // A call or record may carry storage through its operands.
             // Other operations have a fixed classification by tag.
-            let uses_storage: bool = match {
+            let uses_storage: bool8 = match {
                 local_call_has_structural_list(tag) -> {
                     let direct_call: DirectCall = read_direct_call(semantic, operation);
                     direct_call.callee_id == 0 || direct_call.structural_count > 0
@@ -2776,14 +2776,14 @@ machine extract_sparse_block_ops_loop(
 
 data StructArgsNonemptyCheck [copy] {
     status: u8;
-    has_nonempty: bool;
+    has_nonempty: bool8;
 }
 
 machine check_struct_args_nonempty_loop(
     reader: @mutable |wire|::WireReader,
     semantic: @[u8],
     rem: u64,
-    found_nonempty: bool
+    found_nonempty: bool8
 ) -> StructArgsNonemptyCheck
     terminates by rem {
     transition rem == 0u64 {
@@ -2811,8 +2811,8 @@ machine check_struct_args_nonempty_loop(
 }
 
 data EdgeSparseOutcome [copy] {
-    ok: bool;
-    has_nonempty_transfer: bool;
+    ok: bool8;
+    has_nonempty_transfer: bool8;
     next_pf: u64;
 }
 
@@ -3075,7 +3075,7 @@ data CyclePassState [copy] {
     text_used: u32;
     sparse_fields_used: u32;
     failed_machine: u64;
-    literal_failure: bool;
+    literal_failure: bool8;
     failure: |control_cycles|::Outcome;
 }
 
@@ -3407,7 +3407,7 @@ machine analyze_all_machine_cycles_loop(
 // ============================================================================
 
 data ArgReadResult [copy] {
-    ok: bool;
+    ok: bool8;
     len: u64;
 }
 
@@ -3481,7 +3481,7 @@ machine inspect_and_analyze(
     trace: @mutable |timings|::Trace,
     req: |args|::AnalyzeRequest,
     target_profile: u8,
-    has_source_lines: bool,
+    has_source_lines: bool8,
     source_lines: u64,
     artifact_bytes: @[u8],
     scratch: @mutable AnalyzeScratch
@@ -3685,7 +3685,7 @@ machine run_analysis_on_module(
     trace: @mutable |timings|::Trace,
     req: |args|::AnalyzeRequest,
     target_profile: u8,
-    has_source_lines: bool,
+    has_source_lines: bool8,
     source_lines: u64,
     summary: |mi|::ModuleSummary,
     artifact_bytes: @[u8],
@@ -3878,7 +3878,7 @@ machine run_analysis_on_module(
                                 },
                                 false -> {
                                     // 7. Optional --wire <new-file> (round-trip verified before printing stdout)
-                                    let wire_ok: bool = match req.has_wire {
+                                    let wire_ok: bool8 = match req.has_wire {
                                         false -> true,
                                         true -> blocks? emit_wire_report(trace, req.wire_arg_index, header, scratch)
                                     };
@@ -3914,7 +3914,7 @@ machine emit_wire_report(
     wire_arg_index: u64,
     header: |model|::ReportHeader,
     scratch: @mutable AnalyzeScratch
-) -> bool
+) -> bool8
     reaches |time_host|::TimeHost + |process|::ProcessArguments + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
     blocks?
     terminates? {
@@ -4274,7 +4274,7 @@ machine analyze_build_with_slabs(
                 @mutable slabs.child,
                 @mutable slabs.query
             );
-            let ready: bool = blocks? |project|::prepare_application(
+            let ready: bool8 = blocks? |project|::prepare_application(
                 command,
                 display_path,
                 logical_path,

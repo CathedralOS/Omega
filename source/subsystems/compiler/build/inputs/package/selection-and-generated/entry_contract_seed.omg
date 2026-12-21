@@ -28,7 +28,7 @@ public data EntryContractSeeds {
 machine required(
     mask: u16,
     index: u64
-) -> bool {
+) -> bool8 {
     let firmware: u16 = |selection|::contract_bit(|selection|::CONTRACT_UEFI_X64);
     transition {
         index < |installed|::ENTRY_PKG_COUNT -> (mask & |selection|::contract_bit(index as u8)) != 0,
@@ -51,8 +51,7 @@ public machine selected_file_count(
         total: u64
     ) -> u64
         requires total <= index && index <= |installed|::CONTRACT_SOURCE_COUNT
-        terminates by |installed|::CONTRACT_SOURCE_COUNT - index
-    {
+        terminates by |installed|::CONTRACT_SOURCE_COUNT - index {
         transition {
             index == |installed|::CONTRACT_SOURCE_COUNT -> total,
             required(mask, index) -> count(mask, index + 1, total + 1),
@@ -120,10 +119,9 @@ machine append_files(
     bytes: @mutable [u8],
     output: @mutable EntryContractSeeds,
     index: u64
-) -> bool
+) -> bool8
     requires index <= |installed|::CONTRACT_SOURCE_COUNT
-    terminates by |installed|::CONTRACT_SOURCE_COUNT - index
-{
+    terminates by |installed|::CONTRACT_SOURCE_COUNT - index {
     transition {
         index == |installed|::CONTRACT_SOURCE_COUNT -> true,
         !required(mask, index) -> append_files(mask, root_id, first_source_id, bytes, output, index + 1),
@@ -138,7 +136,7 @@ machine append_file(
     first_source_id: u64,
     bytes: @mutable [u8],
     output: @mutable EntryContractSeeds
-) -> bool {
+) -> bool8 {
     let row: u64 = output.file_count;
     let start: u64 = output.byte_count;
     let path: @[u8] = |installed|::contract_source(index);
@@ -203,7 +201,7 @@ public machine project_installed_contract(
     seeds: @EntryContractSeeds,
     profile: u8,
     target: @mutable |driver|::SourceTargetProfile
-) -> bool {
+) -> bool8 {
     let slot: |targets|::EntrySlotInfo = |targets|::profile_program_entry_slot(profile);
     let package: u64 = slot.physical_contract_package as u64;
     transition {
@@ -279,8 +277,7 @@ machine shared_index(
     found: u64
 ) -> u64
     requires index <= files.length
-    terminates by files.length - index
-{
+    terminates by files.length - index {
     transition {
         index == files.length -> found,
         !files[index].is_selected || files[index].package_root_id != root_id || !|views|::view_bytes_equal(input, files[index].relative_source, |installed|::contract_source(route)) ->
@@ -295,10 +292,9 @@ machine distinct_id(
     owner: u64,
     id: u64,
     index: u64
-) -> bool
+) -> bool8
     requires index <= files.length
-    terminates by files.length - index
-{
+    terminates by files.length - index {
     transition {
         index == files.length -> true,
         index != owner && files[index].is_selected && files[index].source_id == id -> false,

@@ -262,7 +262,7 @@ machine read_blocks(
     let index: u64 = table.statements.assembly.used.blocks as u64;
     let active: u64 = open.arena_index as u64;
     let word: @[u8] = |text|::spelling(source, |tokens|::stream_span(stream, cursor.pos));
-    let closing: bool = |input|::cursor_code(stream, cursor) == |input|::PUNCT_RIGHT_BRACE;
+    let closing: bool8 = |input|::cursor_code(stream, cursor) == |input|::PUNCT_RIGHT_BRACE;
     transition {
         remaining == 0 || active > index || index > table.statements.assembly.blocks.length -> Result::Incomplete,
         active > 0 && closing -> {
@@ -275,7 +275,7 @@ machine read_blocks(
         },
         index == table.statements.assembly.blocks.length -> Result::Incomplete,
         _ -> {
-            let child: bool = active > 0 && |keywords|::lexeme_equals(word, "asm");
+            let child: bool8 = active > 0 && |keywords|::lexeme_equals(word, "asm");
             let parent: |spans|::PageHandle = match child {
                 true -> open,
                 false -> |spans|::PageHandle { .. }
@@ -366,7 +366,7 @@ machine starts_label(
     source: @[u8],
     stream: @|tokens|::CompactTokenStream,
     cursor: |input|::ParserCursor
-) -> bool {
+) -> bool8 {
     let after: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
     let word: @[u8] = |text|::spelling(source, |tokens|::stream_span(stream, after.pos));
     let next: u32 = match {
@@ -381,7 +381,7 @@ machine starts_label(
 machine instruction_end(
     stream: @|tokens|::CompactTokenStream,
     cursor: |input|::ParserCursor
-) -> bool {
+) -> bool8 {
     let code: u8 = |input|::cursor_code(stream, cursor);
     code == |input|::PUNCT_SEMICOLON || code == |input|::PUNCT_RIGHT_BRACE
 }
@@ -470,11 +470,11 @@ machine read_operands(
     word: @[u8],
     item: @mutable |ir|::Instruction
 ) -> Result {
-    let single_name: bool = |tokens|::compact_is_identifier_for_parser(|input|::cursor_code(stream, cursor)) && instruction_end(
+    let single_name: bool8 = |tokens|::compact_is_identifier_for_parser(|input|::cursor_code(stream, cursor)) && instruction_end(
         stream,
         |input|::cursor_advance(stream, cursor)
     );
-    let end: bool = instruction_end(stream, cursor);
+    let end: bool8 = instruction_end(stream, cursor);
     let transfer: u32 = |rules|::classify_assembly_transfer_operands(word, single_name, end);
     transition {
         end -> Result::Parsed { rest: cursor },
@@ -602,7 +602,7 @@ machine descending_view(
     source: @[u8],
     table: @|trees|::SyntaxTreeTables,
     path: |spans|::PageHandleSpan
-) -> bool {
+) -> bool8 {
     let last: u64 = (path.start.arena_index as u64) + (path.count as u64);
     transition path.start.arena_index > 0 && path.count >= 2 && last >= 3 && last - 3 < table.expressions.path_members.length && last - 2 < table.expressions.path_members.length {
         false -> false,

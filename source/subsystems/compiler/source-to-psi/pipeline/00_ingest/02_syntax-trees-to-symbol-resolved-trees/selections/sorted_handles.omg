@@ -22,7 +22,7 @@ public data SortedExpressionHandles [copy] {
 
 public machine ehk_is_valid(
     key: ExprHandleKey
-) -> bool
+) -> bool8
     reaches none {
     key.generation != 0u32
 }
@@ -30,7 +30,7 @@ public machine ehk_is_valid(
 public machine ehk_lt(
     a: ExprHandleKey,
     b: ExprHandleKey
-) -> bool
+) -> bool8
     reaches none {
     a.arena_index < b.arena_index || (a.arena_index == b.arena_index && a.generation < b.generation)
 }
@@ -38,7 +38,7 @@ public machine ehk_lt(
 public machine ehk_eq(
     a: ExprHandleKey,
     b: ExprHandleKey
-) -> bool
+) -> bool8
     reaches none {
     a.arena_index == b.arena_index && a.generation == b.generation
 }
@@ -53,7 +53,7 @@ public machine seh_reset(
 public machine seh_push_raw(
     set: @mutable SortedExpressionHandles,
     key: ExprHandleKey
-) -> bool
+) -> bool8
     reaches none {
     transition ehk_is_valid(key) {
         true -> {
@@ -75,13 +75,13 @@ machine seh_is_strictly_sorted(
     set: @SortedExpressionHandles,
     i: u64,
     len: u64
-) -> bool
+) -> bool8
     requires len <= SEH_MAX_KEYS && i <= len
     reaches none
     terminates by len - i {
     transition i + 1u64 < len {
         true -> {
-            let ordered: bool = ehk_lt(set.keys[i], set.keys[i + 1u64]);
+            let ordered: bool8 = ehk_lt(set.keys[i], set.keys[i + 1u64]);
             transition ordered {
                 true -> seh_is_strictly_sorted(set, i + 1u64, len),
                 _ -> false
@@ -235,7 +235,7 @@ machine seh_bsearch(
     low_index: u64,
     remaining_span: u64,
     key: ExprHandleKey
-) -> bool
+) -> bool8
     requires limit <= SEH_MAX_KEYS && low_index <= limit && remaining_span <= limit - low_index
     reaches none
     terminates by remaining_span {
@@ -266,7 +266,7 @@ machine seh_bsearch(
 public machine seh_contains(
     set: @SortedExpressionHandles,
     key: ExprHandleKey
-) -> bool
+) -> bool8
     reaches none {
     let len: u64 = set.len;
     transition len > 0u64 && len <= SEH_MAX_KEYS && ehk_is_valid(key) {

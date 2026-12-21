@@ -6,7 +6,7 @@ public trait PropositionsFloatMeaningTests {
 }
 
 machine require_true(
-    ok: bool
+    ok: bool8
 )
     crashes? Trap
     ensures ok {
@@ -528,7 +528,7 @@ public machine test_float_egraph_unbounded_slices()
     require_true(|pfm|::egraph_slice_root(@h, @nodes[..], neg_pos) == |pfm|::egraph_slice_root(@h, @nodes[..], lit_neg));
 
     // 4. Timestamped 47-hop proof path (> old 32-step cap) from node 0 to node 47.
-    mutable vis: [bool; 64] = zero_value::<[bool; 64]>();
+    mutable vis: [bool8; 64] = zero_value::<[bool8; 64]>();
     mutable pnode: [u32; 64] = zero_value::<[u32; 64]>();
     mutable pedge: [u32; 64] = zero_value::<[u32; 64]>();
     mutable bfs_q: [u32; 64] = zero_value::<[u32; 64]>();

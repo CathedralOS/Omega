@@ -15,12 +15,12 @@ public const BUILD_SOURCE_AUTHORED: u8 = 0u8;
 public const BUILD_SOURCE_COMPILER_DEFAULT: u8 = 1u8;
 
 public data CanonicalFileModeResult [copy] {
-    ok: bool;
-    executable: bool;
+    ok: bool8;
+    executable: bool8;
 }
 
 public data SymlinkByteAccountResult [copy] {
-    ok: bool;
+    ok: bool8;
     next_aggregate_bytes: u64;
 }
 
@@ -35,7 +35,7 @@ public data BuildSourceSelection [copy] {
 public machine require_canonical_mode(
     raw_mode: u32,
     expected_mode: u32
-) -> bool {
+) -> bool8 {
     (raw_mode & CANONICAL_MODE_MASK) == expected_mode
 }
 
@@ -73,7 +73,7 @@ public machine account_symlink_target_bytes(
 public machine check_metadata_row_ceiling(
     rows: u64,
     depth: u64
-) -> bool {
+) -> bool8 {
     transition rows >= CANONICAL_FILESYSTEM_METADATA_ROW_LIMIT {
         true -> false,
         _ -> {
@@ -113,7 +113,7 @@ public machine build_source_compiler_default(
 
 public machine build_source_is_default(
     selection: BuildSourceSelection
-) -> bool {
+) -> bool8 {
     selection.kind == BUILD_SOURCE_COMPILER_DEFAULT
 }
 

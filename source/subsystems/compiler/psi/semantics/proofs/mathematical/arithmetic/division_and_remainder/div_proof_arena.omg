@@ -92,7 +92,7 @@ public data ProofTermNode [copy] {
 public data ProofDeclaration [copy] {
     level_arity: u32;
     type_term: u32;
-    has_body: bool;
+    has_body: bool8;
     body_term: u32;
     kind: u8;
     layer_tag: u8;
@@ -199,11 +199,11 @@ public data IntegerDivLaws [copy] {
 
 // Lazily-emitted division theory state plus checked prefix metadata.
 public data DivisionTheoryState [copy] {
-    has_base: bool;
+    has_base: bool8;
     base: DivBaseHandles;
-    has_div_ops: bool;
+    has_div_ops: bool8;
     div_ops: IntegerDivOps;
-    has_div_laws: bool;
+    has_div_laws: bool8;
     div_laws: IntegerDivLaws;
     tier: u8;
 }
@@ -214,21 +214,21 @@ public data CheckedPrefixSeal [copy] {
     prefix_id: u64;
     frozen_term_count: u64;
     frozen_declaration_count: u64;
-    assumption_free_closed: bool;
-    has_core: bool;
-    has_order: bool;
-    has_mul: bool;
-    has_div: bool;
-    has_wrap: bool;
-    has_floor_div: bool;
-    has_bitwise: bool;
-    has_ieee_order: bool;
-    has_ieee_arith: bool;
-    has_ieee_div_sqrt: bool;
+    assumption_free_closed: bool8;
+    has_core: bool8;
+    has_order: bool8;
+    has_mul: bool8;
+    has_div: bool8;
+    has_wrap: bool8;
+    has_floor_div: bool8;
+    has_bitwise: bool8;
+    has_ieee_order: bool8;
+    has_ieee_arith: bool8;
+    has_ieee_div_sqrt: bool8;
 }
 
 public data PiStripResult [copy] {
-    valid: bool;
+    valid: bool8;
     binder_count: u8;
     conclusion_term: u32;
 }
@@ -238,7 +238,7 @@ public data DivVerificationReport [copy] {
     checked_declarations: u64;
     assumption_count: u64;
     failing_declaration: u32;
-    used_fast_prefix_path: bool;
+    used_fast_prefix_path: bool8;
     steps_spent: u64;
 }
 
@@ -1089,13 +1089,13 @@ machine mark_reachable_from_term_loop(
     arena: @DivProofArena,
     prefix_term_cutoff: u64,
     prefix_decl_cutoff: u64,
-    visited_decls: @mutable [bool],
+    visited_decls: @mutable [bool8],
     decl_queue: @mutable [u32],
     decl_queue_len: @mutable u64,
     term_stack: @mutable [u32],
     stack_length: u64,
     remaining_steps: u64
-) -> bool
+) -> bool8
     requires term_stack.length >= 4u64
     terminates by remaining_steps {
     transition stack_length == 0u64 {
@@ -1208,7 +1208,7 @@ machine mark_reachable_from_term_loop(
                                                     match decl_u64 >= arena.declaration_count || decl_u64 >= visited_decls.length {
                                                         true -> false,
                                                         false -> {
-                                                            let enqueue_ok: bool = match decl_u64 >= prefix_decl_cutoff {
+                                                            let enqueue_ok: bool8 = match decl_u64 >= prefix_decl_cutoff {
                                                                 true ->
                                                                     match visited_decls[decl_u64] {
                                                                         true -> true,
@@ -1481,7 +1481,7 @@ machine mark_reachable_from_term_loop(
 }
 
 machine zero_bool_prefix(
-    buf: @mutable [bool],
+    buf: @mutable [bool8],
     limit: u64,
     idx: u64
 )
@@ -1500,7 +1500,7 @@ machine walk_assumption_queue_step(
     arena: @DivProofArena,
     prefix_term_cutoff: u64,
     prefix_decl_cutoff: u64,
-    visited_decls: @mutable [bool],
+    visited_decls: @mutable [bool8],
     decl_queue: @mutable [u32],
     decl_queue_len: @mutable u64,
     term_stack: @mutable [u32],
@@ -1531,7 +1531,7 @@ machine walk_assumption_queue_step(
                         },
                         false -> 1u64
                     };
-                    let ok: bool = mark_reachable_from_term_loop(
+                    let ok: bool8 = mark_reachable_from_term_loop(
                         arena,
                         prefix_term_cutoff,
                         prefix_decl_cutoff,
@@ -1569,7 +1569,7 @@ public machine count_reachable_assumptions_from_decl_into(
     root_declaration: u32,
     prefix_term_cutoff: u64,
     prefix_decl_cutoff: u64,
-    visited_decls: @mutable [bool],
+    visited_decls: @mutable [bool8],
     decl_queue: @mutable [u32],
     term_stack: @mutable [u32],
     term_step_budget: u64,
@@ -1618,7 +1618,7 @@ public machine count_reachable_assumptions_from_decl(
     prefix_term_cutoff: u64,
     prefix_decl_cutoff: u64
 ) -> u64 {
-    mutable visited_decls: [bool; 256];
+    mutable visited_decls: [bool8; 256];
     mutable decl_queue: [u32; 256];
     mutable term_stack: [u32; 128];
     count_reachable_assumptions_from_decl_into(
@@ -1639,18 +1639,18 @@ public machine seal_checked_prefix(
     arena: @mutable DivProofArena,
     tier: u8,
     prefix_identity: u64,
-    assumption_free_closed: bool
+    assumption_free_closed: bool8
 ) -> CheckedPrefixSeal {
     arena.prefix_id = prefix_identity;
     arena.frozen_term_count = arena.term_count;
     arena.frozen_declaration_count = arena.declaration_count;
 
-    let has_order_tier: bool = tier >= TIER_ORDER;
-    let has_mul_tier: bool = tier >= TIER_STANDARD;
-    let has_div_tier: bool = tier == TIER_DIV || tier == TIER_DIV_BITWISE || tier == TIER_IEEE_DIV_SQRT;
-    let has_bitwise_tier: bool = tier == TIER_BITWISE || tier == TIER_DIV_BITWISE || tier == TIER_IEEE_DIV_SQRT;
-    let has_ieee_arith_tier: bool = tier == TIER_IEEE_ARITH || tier == TIER_IEEE_DIV_SQRT;
-    let has_ieee_div_sqrt_tier: bool = tier == TIER_IEEE_DIV_SQRT;
+    let has_order_tier: bool8 = tier >= TIER_ORDER;
+    let has_mul_tier: bool8 = tier >= TIER_STANDARD;
+    let has_div_tier: bool8 = tier == TIER_DIV || tier == TIER_DIV_BITWISE || tier == TIER_IEEE_DIV_SQRT;
+    let has_bitwise_tier: bool8 = tier == TIER_BITWISE || tier == TIER_DIV_BITWISE || tier == TIER_IEEE_DIV_SQRT;
+    let has_ieee_arith_tier: bool8 = tier == TIER_IEEE_ARITH || tier == TIER_IEEE_DIV_SQRT;
+    let has_ieee_div_sqrt_tier: bool8 = tier == TIER_IEEE_DIV_SQRT;
 
     CheckedPrefixSeal {
         tier: tier,

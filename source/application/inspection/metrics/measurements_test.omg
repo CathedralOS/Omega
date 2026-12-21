@@ -7,7 +7,7 @@ public trait ComplexityMeasurementsTests {
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     match cond {
@@ -23,7 +23,7 @@ machine matches_at_loop(
     needle: @[u8],
     start: u64,
     offset: u64
-) -> bool
+) -> bool8
     requires start <= haystack.length
     requires needle.length <= haystack.length - start
     requires offset <= needle.length
@@ -42,7 +42,7 @@ machine contains_loop(
     haystack: @[u8],
     needle: @[u8],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= haystack.length
     terminates by haystack.length - idx {
     match needle.length == 0u64 {
@@ -62,14 +62,14 @@ machine contains_loop(
 machine contains(
     haystack: @[u8],
     needle: @[u8]
-) -> bool {
+) -> bool8 {
     contains_loop(haystack, needle, 0u64)
 }
 
 machine err_is(
     actual: |meas|::MeasurementErrorKind,
     expected: |meas|::MeasurementErrorKind
-) -> bool {
+) -> bool8 {
     match actual {
         |meas|::MeasurementErrorKind::LegacyPairHeader ->
             match expected {
@@ -493,7 +493,7 @@ machine all_byte_loop(
     buf: @[u8],
     expected: u8,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= buf.length
     terminates by buf.length - idx {
     match idx < buf.length {

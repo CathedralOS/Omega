@@ -13,7 +13,7 @@ machine complete_ordered_return(
     paths: @[|partial_core|::PathSlice],
     bindings: @[ReturnBinding],
     index: u64
-) -> bool
+) -> bool8
     requires paths.length == bindings.length
     requires index <= bindings.length
     terminates by bindings.length - index {
@@ -51,7 +51,7 @@ machine mark_bindings(
     bindings: @[ReturnBinding],
     seen: @mutable [u8],
     index: u64
-) -> bool
+) -> bool8
     requires paths.length <= seen.length
     requires index <= bindings.length
     terminates by bindings.length - index {
@@ -75,7 +75,7 @@ machine mark_bindings(
 machine contains_case(
     pool: @[|partial_core|::PathSeg],
     index: u64
-) -> bool
+) -> bool8
     requires index <= pool.length
     terminates by pool.length - index {
     transition {
@@ -90,7 +90,7 @@ machine required_paths_seen(
     paths: @[|partial_core|::PathSlice],
     seen: @[u8],
     index: u64
-) -> bool
+) -> bool8
     requires paths.length <= seen.length
     requires index <= paths.length
     terminates by paths.length - index {

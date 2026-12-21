@@ -6,7 +6,7 @@ public trait ActivationProgressTests {
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition cond {
@@ -61,9 +61,9 @@ public machine test_fixed_point_and_cfg_cycle_progress()
     let ops_park: [|ap|::OpRow; 1] = [|ap|::OpRow { kind: |ap|::OP_PARK_BOUNDARY, target_or_start: 0u64, target_len: 0u64 }];
     let succs_park: [u64; 3] = [1u64, 2u64, 0u64];
 
-    mutable may_ret: [bool; 4] = [false, false, false, false];
-    mutable stops: [bool; 8] = [false, false, false, false, false, false, false, false];
-    mutable vis: [bool; 8] = [false, false, false, false, false, false, false, false];
+    mutable may_ret: [bool8; 4] = [false, false, false, false];
+    mutable stops: [bool8; 8] = [false, false, false, false, false, false, false, false];
+    mutable vis: [bool8; 8] = [false, false, false, false, false, false, false, false];
     mutable color: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
     mutable stack: [u64; 16] = [
         0u64,
@@ -84,7 +84,7 @@ public machine test_fixed_point_and_cfg_cycle_progress()
         0u64
     ];
     mutable cstack: [|ap|::DfsCursor; 8] = [zcur, zcur, zcur, zcur, zcur, zcur, zcur, zcur];
-    mutable mat: [bool; 16] = [
+    mutable mat: [bool8; 16] = [
         false,
         false,
         false,
@@ -228,9 +228,9 @@ public machine test_inter_machine_unranked_call_cycle()
     let empty_succs: [u64; 0] = [];
     let zcur: |ap|::DfsCursor = |ap|::DfsCursor { node: 0u64, edge_off: 0u64 };
 
-    mutable may_ret: [bool; 4] = [false, false, false, false];
-    mutable stops: [bool; 8] = [false, false, false, false, false, false, false, false];
-    mutable vis: [bool; 8] = [false, false, false, false, false, false, false, false];
+    mutable may_ret: [bool8; 4] = [false, false, false, false];
+    mutable stops: [bool8; 8] = [false, false, false, false, false, false, false, false];
+    mutable vis: [bool8; 8] = [false, false, false, false, false, false, false, false];
     mutable color: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
     mutable stack: [u64; 16] = [
         0u64,
@@ -251,7 +251,7 @@ public machine test_inter_machine_unranked_call_cycle()
         0u64
     ];
     mutable cstack: [|ap|::DfsCursor; 8] = [zcur, zcur, zcur, zcur, zcur, zcur, zcur, zcur];
-    mutable mat: [bool; 16] = [
+    mutable mat: [bool8; 16] = [
         false,
         false,
         false,
@@ -421,18 +421,18 @@ public machine test_tarjan_unranked_call_cycle_scc()
     // 0 (ranked) <-> 1 (ranked) -> 2 (unranked) -> 3 (ranked) -> 4 (unranked)
     let offsets: [u64; 6] = [0u64, 1u64, 3u64, 4u64, 5u64, 5u64];
     let targets: [u64; 5] = [1u64, 0u64, 2u64, 3u64, 4u64];
-    let unranked_ok: [bool; 5] = [false, false, true, false, true];
+    let unranked_ok: [bool8; 5] = [false, false, true, false, true];
     require_true(!|ap|::has_unranked_call_cycle_scc(@unranked_ok[..], @offsets[..], @targets[..]));
 
     // Making node 1 unranked turns 0 <-> 1 into an unranked call cycle.
-    let unranked_bad: [bool; 5] = [false, true, true, false, true];
+    let unranked_bad: [bool8; 5] = [false, true, true, false, true];
     require_true(|ap|::has_unranked_call_cycle_scc(@unranked_bad[..], @offsets[..], @targets[..]));
 
     // Self-loop on unranked node 2 is detected; self-loop on ranked node 2 is allowed.
     let self_offsets: [u64; 4] = [0u64, 1u64, 2u64, 3u64];
     let self_targets: [u64; 3] = [1u64, 2u64, 2u64];
-    let self_unranked: [bool; 3] = [false, false, true];
-    let self_ranked: [bool; 3] = [false, false, false];
+    let self_unranked: [bool8; 3] = [false, false, true];
+    let self_ranked: [bool8; 3] = [false, false, false];
     require_true(|ap|::has_unranked_call_cycle_scc(@self_unranked[..], @self_offsets[..], @self_targets[..]));
     require_true(!|ap|::has_unranked_call_cycle_scc(@self_ranked[..], @self_offsets[..], @self_targets[..]));
 }
@@ -444,9 +444,9 @@ public machine test_scc_unranked_call_cycle_semantics()
     let empty_succs: [u64; 0] = [];
     let zcur: |ap|::DfsCursor = |ap|::DfsCursor { node: 0u64, edge_off: 0u64 };
 
-    mutable may_ret: [bool; 4] = [false, false, false, false];
-    mutable stops: [bool; 8] = [false, false, false, false, false, false, false, false];
-    mutable vis: [bool; 8] = [false, false, false, false, false, false, false, false];
+    mutable may_ret: [bool8; 4] = [false, false, false, false];
+    mutable stops: [bool8; 8] = [false, false, false, false, false, false, false, false];
+    mutable vis: [bool8; 8] = [false, false, false, false, false, false, false, false];
     mutable color: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
     mutable stack: [u64; 16] = [
         0u64,
@@ -467,7 +467,7 @@ public machine test_scc_unranked_call_cycle_semantics()
         0u64
     ];
     mutable cstack: [|ap|::DfsCursor; 8] = [zcur, zcur, zcur, zcur, zcur, zcur, zcur, zcur];
-    mutable mat: [bool; 16] = [
+    mutable mat: [bool8; 16] = [
         false,
         false,
         false,
@@ -717,17 +717,17 @@ public machine test_scc_unranked_call_cycle_semantics()
     // Negative twin 4: OOB CSR edge_offsets in has_unranked_call_cycle_scc fail closed (return true).
     let bad_offsets: [u64; 2] = [0u64, 99u64];
     let bad_targets: [u64; 1] = [0u64];
-    let bad_unranked: [bool; 1] = [true];
+    let bad_unranked: [bool8; 1] = [true];
     require_true(|ap|::has_unranked_call_cycle_scc(@bad_unranked[..], @bad_offsets[..], @bad_targets[..]));
 }
 
 data DeepTarjanScratch {
-    unranked: [bool; 80];
+    unranked: [bool8; 80];
     edge_offsets: [u64; 81];
     edge_targets: [u64; 80];
     disc: [u64; 80];
     low: [u64; 80];
-    on_stack: [bool; 80];
+    on_stack: [bool8; 80];
     tarjan_stack: [u64; 80];
     dfs_node: [u64; 80];
     dfs_edge_cursor: [u64; 80];
@@ -738,7 +738,7 @@ machine fill_deep_tarjan_chain(
     targets: @mutable [u64],
     disc: @mutable [u64],
     low: @mutable [u64],
-    on_stack: @mutable [bool],
+    on_stack: @mutable [bool8],
     node_cursor: u64,
     node_count: u64
 )

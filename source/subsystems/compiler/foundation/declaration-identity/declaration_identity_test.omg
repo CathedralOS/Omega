@@ -13,7 +13,7 @@ public trait DeclIdTests {
 }
 
 machine require_true(
-    ok: bool
+    ok: bool8
 )
     crashes? Trap {
     transition ok {
@@ -28,7 +28,7 @@ machine require_true(
 machine slice_eq(
     a: @[u8],
     b: @[u8]
-) -> bool {
+) -> bool8 {
     transition a.length == b.length {
         true -> walk(a, b, 0u64),
         _ -> false
@@ -38,7 +38,7 @@ machine slice_eq(
         a: @[u8],
         b: @[u8],
         byte_index: u64
-    ) -> bool
+    ) -> bool8
         requires a.length == b.length, byte_index <= a.length
         terminates by a.length - byte_index {
         transition byte_index < a.length {
@@ -56,8 +56,8 @@ machine slice_eq(
 public machine decimal_boolean_spellings_are_reserved_before_width_validation()
     satisfies DeclIdTests::run
     crashes? Trap {
-    let bool8: bool = |bi|::atom_is_builtin_type_spelling("bool8");
-    require_true(bool8 && |bi|::atom_is_builtin_type_spelling("bool") && |bi|::atom_is_builtin_type_spelling("bool1"));
+    let byte_boolean: bool8 = |bi|::atom_is_builtin_type_spelling("bool8");
+    require_true(byte_boolean && |bi|::atom_is_builtin_type_spelling("bool") && |bi|::atom_is_builtin_type_spelling("bool1"));
     require_true(|bi|::atom_is_builtin_type_spelling("bool013") && |bi|::atom_is_builtin_type_spelling("bool0"));
     require_true(|bi|::atom_is_builtin_type_spelling("bool18446744073709551616"));
     require_true(!|bi|::atom_is_builtin_type_spelling("boo") && !|bi|::atom_is_builtin_type_spelling("book8") && !|bi|::atom_is_builtin_type_spelling("Bool8"));
@@ -72,27 +72,27 @@ public machine decl_id_builtin_roster_and_integer_carriers()
 
     mutable s_buf: [u8; 32];
     let u64_len: u64 = |bi|::atom_symbol_name(|bi|::atom_u64(), @mutable s_buf[..]);
-    let u64_ok: bool = u64_len == 3u64 && slice_eq(@s_buf[0..3], "u64");
+    let u64_ok: bool8 = u64_len == 3u64 && slice_eq(@s_buf[0..3], "u64");
     let u8_len: u64 = |bi|::atom_symbol_name(|bi|::atom_u8(), @mutable s_buf[..]);
-    let u8_ok: bool = u8_len == 2u64 && slice_eq(@s_buf[0..2], "u8");
+    let u8_ok: bool8 = u8_len == 2u64 && slice_eq(@s_buf[0..2], "u8");
 
     // Odd width `u13` is a fixed integer outside the 28-entry root roster.
     let odd: |bi|::BuiltinTypeAtom = |bi|::atom_integer(|bi|::fixed_int_unsigned(13u16));
     let odd_ord: |bi|::OrdinalResult = |bi|::atom_roster_ordinal(odd);
     let odd_sym_len: u64 = |bi|::atom_symbol_name(odd, @mutable s_buf[..]);
-    let odd_sym_ok: bool = odd_sym_len == 3u64 && slice_eq(@s_buf[0..3], "u13");
+    let odd_sym_ok: bool8 = odd_sym_len == 3u64 && slice_eq(@s_buf[0..3], "u13");
     let odd_id_len: u64 = |bi|::atom_identity(odd, @mutable s_buf[..]);
-    let odd_id_ok: bool = odd_id_len == 3u64 && slice_eq(@s_buf[0..3], "u13");
+    let odd_id_ok: bool8 = odd_id_len == 3u64 && slice_eq(@s_buf[0..3], "u13");
 
     let ord_i32: |bi|::OrdinalResult = |bi|::atom_roster_ordinal(|bi|::atom_integer(|bi|::fixed_int_signed(32u16)));
     let ord_u32: |bi|::OrdinalResult = |bi|::atom_roster_ordinal(|bi|::atom_integer(|bi|::fixed_int_unsigned(32u16)));
 
     // Address, UInt, Int are NOT fixed integers.
-    let non_fixed_ok: bool = !|bi|::atom_fixed_integer(|bi|::atom_simple(|bi|::ATOM_ADDRESS)).found && !|bi|::atom_fixed_integer(|bi|::atom_simple(|bi|::ATOM_UINT)).found
+    let non_fixed_ok: bool8 = !|bi|::atom_fixed_integer(|bi|::atom_simple(|bi|::ATOM_ADDRESS)).found && !|bi|::atom_fixed_integer(|bi|::atom_simple(|bi|::ATOM_UINT)).found
         && !|bi|::atom_fixed_integer(|bi|::atom_simple(|bi|::ATOM_INT)).found;
 
     // Spelling recognition positive and negative twins.
-    let spell_ok: bool = |bi|::atom_is_builtin_type_spelling("bool") && |bi|::atom_is_builtin_type_spelling("u64") && |bi|::atom_is_builtin_type_spelling("i13")
+    let spell_ok: bool8 = |bi|::atom_is_builtin_type_spelling("bool") && |bi|::atom_is_builtin_type_spelling("u64") && |bi|::atom_is_builtin_type_spelling("i13")
         && |bi|::atom_is_builtin_type_spelling("u") && |bi|::atom_is_builtin_type_spelling("AtomicU32") && |bi|::atom_is_builtin_type_spelling("AtomicU128")
         && |bi|::atom_is_builtin_type_spelling("Atomic") && |bi|::atom_is_builtin_type_spelling("SyscallResult") && !|bi|::atom_is_builtin_type_spelling("")
         && !|bi|::atom_is_builtin_type_spelling("AtomicCustom") && !|bi|::atom_is_builtin_type_spelling("u64x") && !|bi|::atom_is_builtin_type_spelling("Result");
@@ -104,10 +104,10 @@ public machine decl_id_builtin_roster_and_integer_carriers()
     let res_atomic_param: |bi|::AtomResult = |bi|::atom_atomic_shorthand_resident(|bi|::atom_simple(|bi|::ATOM_ATOMIC));
     let ord_au128: |bi|::OrdinalResult = |bi|::atom_roster_ordinal(|bi|::atom_simple(|bi|::ATOM_ATOMIC_U128));
     let au128_sym_len: u64 = |bi|::atom_symbol_name(|bi|::atom_simple(|bi|::ATOM_ATOMIC_U128), @mutable s_buf[..]);
-    let au128_sym_ok: bool = au128_sym_len == 10u64 && slice_eq(@s_buf[0..10], "AtomicU128");
+    let au128_sym_ok: bool8 = au128_sym_len == 10u64 && slice_eq(@s_buf[0..10], "AtomicU128");
     let au128_id_len: u64 = |bi|::atom_identity(|bi|::atom_simple(|bi|::ATOM_ATOMIC_U128), @mutable s_buf[..]);
-    let au128_id_ok: bool = au128_id_len == 11u64 && slice_eq(@s_buf[0..11], "atomic-u128");
-    let atomic_ok: bool = |bi|::atom_is_atomic(|bi|::atom_simple(|bi|::ATOM_ATOMIC_U32)) && |bi|::atom_is_atomic(|bi|::atom_simple(|bi|::ATOM_ATOMIC_U128))
+    let au128_id_ok: bool8 = au128_id_len == 11u64 && slice_eq(@s_buf[0..11], "atomic-u128");
+    let atomic_ok: bool8 = |bi|::atom_is_atomic(|bi|::atom_simple(|bi|::ATOM_ATOMIC_U32)) && |bi|::atom_is_atomic(|bi|::atom_simple(|bi|::ATOM_ATOMIC_U128))
         && |bi|::atom_is_atomic(|bi|::atom_simple(|bi|::ATOM_ATOMIC)) && !|bi|::atom_is_atomic(|bi|::atom_u64()) && res_au32.found && |bi|::atom_same(
         res_au32.atom,
         |bi|::atom_integer(|bi|::fixed_int_unsigned(32u16))
@@ -116,7 +116,7 @@ public machine decl_id_builtin_roster_and_integer_carriers()
 
     // Out-of-bounds ordinal returns not found, and `atom_same` distinguishes unbounded signedness.
     let oob: |bi|::AtomResult = |bi|::atom_from_ordinal(|bi|::BUILTIN_TYPE_COUNT);
-    let same_ok: bool = |bi|::atom_same(|bi|::atom_unbounded_integer(true), |bi|::atom_unbounded_integer(true)) && !|bi|::atom_same(
+    let same_ok: bool8 = |bi|::atom_same(|bi|::atom_unbounded_integer(true), |bi|::atom_unbounded_integer(true)) && !|bi|::atom_same(
         |bi|::atom_unbounded_integer(true),
         |bi|::atom_unbounded_integer(false)
     ) && |bi|::atom_same(|bi|::atom_simple(|bi|::ATOM_BOOL), |bi|::atom_simple(|bi|::ATOM_BOOL)) && !|bi|::atom_same(
@@ -128,7 +128,7 @@ public machine decl_id_builtin_roster_and_integer_carriers()
     let p_u1: |bi|::ParseFixedInt = |bi|::fixed_int_from_decimal_spelling("u1");
     let p_i65535: |bi|::ParseFixedInt = |bi|::fixed_int_from_decimal_spelling("i65535");
     let i65535_len: u64 = |bi|::fixed_int_format_spelling(|bi|::fixed_int_signed(65535u16), @mutable s_buf[..]);
-    let fixed_bounds_ok: bool = p_u1.found && !p_u1.carrier.signed && p_u1.carrier.width == 1u16 && p_i65535.found && p_i65535.carrier.signed
+    let fixed_bounds_ok: bool8 = p_u1.found && !p_u1.carrier.signed && p_u1.carrier.width == 1u16 && p_i65535.found && p_i65535.carrier.signed
         && p_i65535.carrier.width == 65535u16 && i65535_len == 6u64 && slice_eq(@s_buf[0..6], "i65535") && !|bi|::fixed_int_from_decimal_spelling("u0").found
         && !|bi|::fixed_int_from_decimal_spelling("u08").found && !|bi|::fixed_int_from_decimal_spelling("u65536").found && !|bi|::fixed_int_from_decimal_spelling("u100000").found;
 
@@ -198,7 +198,7 @@ public machine decl_id_primitive_projections_and_sizes()
 
     mutable nbuf: [u8; 16];
     let sel_len: u64 = |pr|::prim_format_name(psel, @mutable nbuf[..]);
-    let sel_ok: bool = sel_len == 8u64 && slice_eq(@nbuf[0..8], "selector");
+    let sel_ok: bool8 = sel_len == 8u64 && slice_eq(@nbuf[0..8], "selector");
 
     require_true(|pr|::prim_is_signed_integer(pi8) && |pr|::prim_is_signed_integer(punb_s) && !|pr|::prim_is_signed_integer(pu8) && !|pr|::prim_is_signed_integer(pbool)
         && !|pr|::prim_is_signed_integer(pf32) && !|pr|::prim_is_signed_integer(pf64) && !|pr|::prim_is_signed_integer(paddr) && !|pr|::prim_is_signed_integer(psel)
@@ -221,7 +221,7 @@ public machine decl_id_core_decls_and_retained_symbol_names()
     let ord_i: |bi|::OrdinalResult = |bi|::builtin_type_ordinal(bt_i);
 
     // FixedCoreDeclaration roundtrips.
-    let core_ok: bool = |bi|::core_decl_from_foundation_member("Level") == |bi|::CORE_LEVEL && |bi|::core_decl_from_foundation_member("Type") == |bi|::CORE_TYPE
+    let core_ok: bool8 = |bi|::core_decl_from_foundation_member("Level") == |bi|::CORE_LEVEL && |bi|::core_decl_from_foundation_member("Type") == |bi|::CORE_TYPE
         && |bi|::core_decl_from_foundation_member("Strict") == |bi|::CORE_STRICT && |bi|::core_decl_from_foundation_member("Squash") == |bi|::CORE_SQUASH
         && |bi|::core_decl_from_foundation_member("Identity") == |bi|::CORE_IDENTITY && |bi|::core_decl_from_foundation_member("Box") == |bi|::CORE_BOX
         && |bi|::core_decl_from_foundation_member("Missing") == |bi|::CORE_DECL_NONE && |bi|::core_decl_from_ordinal(4u64) == |bi|::CORE_IDENTITY
@@ -300,7 +300,7 @@ public machine decl_id_fnv_span_decl_hash_table()
         table: @mutable |fnv|::SpanDeclHashTable,
         idx: u32,
         limit: u32
-    ) -> bool
+    ) -> bool8
         requires idx <= limit && limit <= 601u32
         terminates by limit - idx {
         transition idx == limit {
@@ -320,7 +320,7 @@ public machine decl_id_fnv_span_decl_hash_table()
         table: @|fnv|::SpanDeclHashTable,
         idx: u32,
         limit: u32
-    ) -> bool
+    ) -> bool8
         requires idx <= limit && limit <= 601u32
         terminates by limit - idx {
         transition idx == limit {
@@ -340,7 +340,7 @@ public machine decl_id_fnv_span_decl_hash_table()
         table: @mutable |fnv|::SpanDeclHashTable,
         cycle: u32,
         offset: u32
-    ) -> bool
+    ) -> bool8
         requires cycle < 8u32 && offset <= 25u32
         terminates by 25u32 - offset {
         transition offset > 24u32 {
@@ -360,8 +360,8 @@ public machine decl_id_fnv_span_decl_hash_table()
         table: @|fnv|::SpanDeclHashTable,
         cycle: u32,
         offset: u32,
-        expect_found: bool
-    ) -> bool
+        expect_found: bool8
+    ) -> bool8
         requires cycle < 8u32 && offset <= 25u32
         terminates by 25u32 - offset {
         transition offset > 24u32 {
@@ -369,7 +369,7 @@ public machine decl_id_fnv_span_decl_hash_table()
             false -> {
                 let key: |fnv|::SpanDeclKey = |fnv|::span_decl_key_new(cycle * 1000u32 + offset * 4u32, 4u32, cycle);
                 let got: |fnv|::SpanDeclLookup = |fnv|::span_decl_table_get(table, key);
-                let ok: bool = match expect_found {
+                let ok: bool8 = match expect_found {
                     true -> got.found && got.value == offset,
                     false -> !got.found
                 };
@@ -385,17 +385,17 @@ public machine decl_id_fnv_span_decl_hash_table()
         table: @mutable |fnv|::SpanDeclHashTable,
         cycle: u32,
         total: u32
-    ) -> bool
+    ) -> bool8
         requires cycle <= total && total <= 8u32
         terminates by total - cycle {
         transition cycle == total {
             true -> true,
             false -> {
-                let ok_ins: bool = insert_cycle(table, cycle, 1u32);
-                let ok_counts: bool = ok_ins && table.occupied_count == 24u64 && table.dirty_count == 24u64;
-                let ok_found: bool = ok_counts && check_cycle(table, cycle, 1u32, true);
+                let ok_ins: bool8 = insert_cycle(table, cycle, 1u32);
+                let ok_counts: bool8 = ok_ins && table.occupied_count == 24u64 && table.dirty_count == 24u64;
+                let ok_found: bool8 = ok_counts && check_cycle(table, cycle, 1u32, true);
                 |fnv|::span_decl_table_reset(table);
-                let ok_cleared: bool = ok_found && table.occupied_count == 0u64 && table.dirty_count == 0u64 && table.capacity == 1024u64 && check_cycle(
+                let ok_cleared: bool8 = ok_found && table.occupied_count == 0u64 && table.dirty_count == 0u64 && table.capacity == 1024u64 && check_cycle(
                     table,
                     cycle,
                     1u32,

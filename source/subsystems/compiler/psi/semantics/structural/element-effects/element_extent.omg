@@ -40,25 +40,25 @@ public data ElemTypeRow [copy] {
     scalar_kind: u8;
     restriction: u8;
     child_type: u32;
-    has_literal_len: bool;
+    has_literal_len: bool8;
     literal_len: u64;
-    is_fixed_byte_array: bool;
+    is_fixed_byte_array: bool8;
     fields_start: u64;
     fields_len: u64;
 }
 
 public data ElemFieldRow [copy] {
     identity: u32;
-    erased: bool;
+    erased: bool8;
     field_kind: u8;
     scalar_kind: u8;
     child_type: u32;
 }
 
 public data ElemLeafResult [copy] {
-    valid: bool;
+    valid: bool8;
     scalar_kind: u8;
-    has_restriction: bool;
+    has_restriction: bool8;
 }
 
 machine find_elem_type_step(
@@ -104,8 +104,8 @@ machine check_allowed_segs_step(
     path: @[ElemPathSeg],
     idx: u64,
     len: u64,
-    allow_runtime: bool
-) -> bool
+    allow_runtime: bool8
+) -> bool8
     requires idx <= len
     requires len <= path.length
     terminates by len - idx {
@@ -113,7 +113,7 @@ machine check_allowed_segs_step(
         true -> true,
         false -> {
             let k: u8 = path[idx].kind;
-            let ok: bool = k == EE_SEG_FIELD || k == EE_SEG_FIXED_INDEX || (allow_runtime && k == EE_SEG_RUNTIME_INDEX);
+            let ok: bool8 = k == EE_SEG_FIELD || k == EE_SEG_FIXED_INDEX || (allow_runtime && k == EE_SEG_RUNTIME_INDEX);
             transition ok {
                 false -> false,
                 true -> check_allowed_segs_step(path, idx + 1u64, len, allow_runtime)
@@ -206,8 +206,8 @@ machine walk_prefix_step(
                             }
                         },
                         false -> {
-                            let fixed_ok: bool = seg.kind == EE_SEG_FIXED_INDEX && ty.shape == EE_SHAPE_FIXED_ARRAY && ty.has_literal_len && seg.id_or_index < ty.literal_len;
-                            let rt_ok: bool = seg.kind == EE_SEG_RUNTIME_INDEX && ty.shape == EE_SHAPE_FIXED_ARRAY;
+                            let fixed_ok: bool8 = seg.kind == EE_SEG_FIXED_INDEX && ty.shape == EE_SHAPE_FIXED_ARRAY && ty.has_literal_len && seg.id_or_index < ty.literal_len;
+                            let rt_ok: bool8 = seg.kind == EE_SEG_RUNTIME_INDEX && ty.shape == EE_SHAPE_FIXED_ARRAY;
                             transition fixed_ok || rt_ok {
                                 false -> types.length,
                                 true -> walk_prefix_step(types, fields, ty.child_type, path, idx + 1u64, prefix_len)
@@ -316,9 +316,9 @@ public machine element_view_leaf(
                                     }
                                 },
                                 false -> {
-                                    let fixed_ok: bool = last.kind == EE_SEG_FIXED_INDEX && parent.shape == EE_SHAPE_FIXED_ARRAY && parent.has_literal_len
+                                    let fixed_ok: bool8 = last.kind == EE_SEG_FIXED_INDEX && parent.shape == EE_SHAPE_FIXED_ARRAY && parent.has_literal_len
                                         && last.id_or_index < parent.literal_len;
-                                    let rt_ok: bool = last.kind == EE_SEG_RUNTIME_INDEX && parent.shape == EE_SHAPE_FIXED_ARRAY;
+                                    let rt_ok: bool8 = last.kind == EE_SEG_RUNTIME_INDEX && parent.shape == EE_SHAPE_FIXED_ARRAY;
                                     transition fixed_ok || rt_ok {
                                         true -> resolve_primitive_leaf(types, parent.child_type),
                                         false -> ElemLeafResult {
@@ -360,7 +360,7 @@ public machine element_view_read_scalar(
 public machine byte_predicate_whole_admitted(
     types: @[ElemTypeRow],
     tip_type: u32
-) -> bool {
+) -> bool8 {
     let pos: u64 = find_elem_type_step(types, 0u64, tip_type);
     transition pos < types.length {
         false -> false,

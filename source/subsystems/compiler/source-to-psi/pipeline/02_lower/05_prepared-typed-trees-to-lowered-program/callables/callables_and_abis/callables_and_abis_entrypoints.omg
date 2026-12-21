@@ -2,10 +2,10 @@ use callables.omg as cb;
 use calling_abis.omg as abi;
 
 public machine require_closed_callable(
-    axes_closed: bool,
-    has_authored_reach_ceiling: bool,
+    axes_closed: bool8,
+    has_authored_reach_ceiling: bool8,
     crash_axis: u64,
-    has_crash_routes: bool
+    has_crash_routes: bool8
 ) -> u64 {
     |cb|::require_closed_callable(axes_closed, has_authored_reach_ceiling, crash_axis, has_crash_routes)
 }
@@ -39,17 +39,17 @@ public machine keeps_witness_body(
     bodies: @[u64],
     count: u64,
     body_id: u64
-) -> bool
+) -> bool8
     requires count <= bodies.length {
     |abi|::keeps_witness_body(bodies, count, body_id)
 }
 
 public machine validate_generic_calling_policy_args(
     conformance_param_count: u64,
-    has_generic_type_ref: bool,
+    has_generic_type_ref: bool8,
     explicit_arg_count: u64,
-    all_const_args_evaluated: bool,
-    has_unsupported_param_kind: bool
+    all_const_args_evaluated: bool8,
+    has_unsupported_param_kind: bool8
 ) -> u64 {
     |abi|::validate_generic_calling_policy_args(
         conformance_param_count,

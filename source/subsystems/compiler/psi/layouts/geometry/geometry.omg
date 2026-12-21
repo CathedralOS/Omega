@@ -54,12 +54,12 @@ public data U64SliceRange [copy] {
 }
 
 public data CheckedU64 [copy] {
-    ok: bool;
+    ok: bool8;
     value: u64;
 }
 
 public data TagLookupResult [copy] {
-    found: bool;
+    found: bool8;
     value: u64;
 }
 
@@ -76,7 +76,7 @@ public data ConventionalSumHeader [copy] {
     payload_byte_offset: u64;
     case_count: u64;
     discriminant: u8;
-    has_case_tag_values: bool;
+    has_case_tag_values: bool8;
 }
 
 public machine storage_geometry(
@@ -99,25 +99,25 @@ public machine layout_property_summary(
 
 public machine layout_property_flags_has_borrowed_storage(
     flags: u8
-) -> bool {
+) -> bool8 {
     (flags & TYF_HAS_BORROWED_STORAGE) != 0u8
 }
 
 public machine layout_property_flags_no_padding(
     flags: u8
-) -> bool {
+) -> bool8 {
     (flags & TYF_NO_PADDING) != 0u8
 }
 
 public machine layout_property_flags_all_bits_valid(
     flags: u8
-) -> bool {
+) -> bool8 {
     (flags & TYF_ALL_BITS_VALID) != 0u8
 }
 
 public machine layout_property_flags_pod_bytes(
     flags: u8
-) -> bool {
+) -> bool8 {
     (flags & TYF_ALL_KNOWN_FLAGS) == TYF_POD_BYTES
 }
 
@@ -140,9 +140,9 @@ public machine derive_array_layout_properties(
                     let flags: u8 = match element_count == 0u64 {
                         true -> TYF_POD_BYTES,
                         false -> {
-                            let has_borrowed: bool = layout_property_flags_has_borrowed_storage(element.flags);
-                            let no_padding: bool = stride.value == element.geometry.byte_size && layout_property_flags_no_padding(element.flags);
-                            let all_bits_valid: bool = no_padding && layout_property_flags_all_bits_valid(element.flags) && !has_borrowed;
+                            let has_borrowed: bool8 = layout_property_flags_has_borrowed_storage(element.flags);
+                            let no_padding: bool8 = stride.value == element.geometry.byte_size && layout_property_flags_no_padding(element.flags);
+                            let all_bits_valid: bool8 = no_padding && layout_property_flags_all_bits_valid(element.flags) && !has_borrowed;
                             let pad_bit: u8 = match no_padding {
                                 true -> TYF_NO_PADDING,
                                 false -> TYF_NONE
@@ -186,8 +186,8 @@ public machine derive_array_layout_properties(
 public machine derive_record_layout_properties(
     record_geometry: StorageGeometry,
     fields: @[LayoutPropertySummary],
-    has_data_invariant: bool,
-    has_bit_gaps: bool
+    has_data_invariant: bool8,
+    has_bit_gaps: bool8
 ) -> u8 {
     scan_fields(fields, 0u64, 0u64, !has_bit_gaps, !has_data_invariant, false, record_geometry.byte_size)
 
@@ -195,17 +195,17 @@ public machine derive_record_layout_properties(
         items: @[LayoutPropertySummary],
         field_index: u64,
         sum_bytes: u64,
-        no_pad: bool,
-        all_valid: bool,
-        any_borrowed: bool,
+        no_pad: bool8,
+        all_valid: bool8,
+        any_borrowed: bool8,
         record_size: u64
     ) -> u8
         requires field_index <= items.length
         terminates by items.length - field_index {
         transition field_index < items.length {
             false -> {
-                let final_no_pad: bool = no_pad && sum_bytes == record_size;
-                let final_all_valid: bool = final_no_pad && all_valid && !any_borrowed;
+                let final_no_pad: bool8 = no_pad && sum_bytes == record_size;
+                let final_all_valid: bool8 = final_no_pad && all_valid && !any_borrowed;
                 let pad_bit: u8 = match final_no_pad {
                     true -> TYF_NO_PADDING,
                     false -> TYF_NONE
@@ -222,7 +222,7 @@ public machine derive_record_layout_properties(
             },
             true -> {
                 let field: LayoutPropertySummary = items[field_index];
-                let next_borrowed: bool = any_borrowed || layout_property_flags_has_borrowed_storage(field.flags);
+                let next_borrowed: bool8 = any_borrowed || layout_property_flags_has_borrowed_storage(field.flags);
                 let added: CheckedU64 = checked_add_u64(sum_bytes, field.geometry.byte_size);
                 match added.ok {
                     false ->
@@ -231,8 +231,8 @@ public machine derive_record_layout_properties(
                             false -> TYF_NONE
                         },
                     true -> {
-                        let next_no_pad: bool = no_pad && layout_property_flags_no_padding(field.flags);
-                        let next_all_valid: bool = all_valid && layout_property_flags_all_bits_valid(field.flags);
+                        let next_no_pad: bool8 = no_pad && layout_property_flags_no_padding(field.flags);
+                        let next_all_valid: bool8 = all_valid && layout_property_flags_all_bits_valid(field.flags);
                         scan_fields(items, field_index + 1u64, added.value, next_no_pad, next_all_valid, next_borrowed, record_size)
                     }
                 }
@@ -251,9 +251,9 @@ public machine derive_sum_layout_properties(
 public machine derive_zero_sentinel_sum_layout_properties(
     payload: LayoutPropertySummary
 ) -> u8 {
-    let has_borrowed: bool = layout_property_flags_has_borrowed_storage(payload.flags);
-    let no_pad: bool = layout_property_flags_no_padding(payload.flags);
-    let all_valid: bool = no_pad && layout_property_flags_all_bits_valid(payload.flags) && !has_borrowed;
+    let has_borrowed: bool8 = layout_property_flags_has_borrowed_storage(payload.flags);
+    let no_pad: bool8 = layout_property_flags_no_padding(payload.flags);
+    let all_valid: bool8 = no_pad && layout_property_flags_all_bits_valid(payload.flags) && !has_borrowed;
     let pad_bit: u8 = match no_pad {
         true -> TYF_NO_PADDING,
         false -> TYF_NONE
@@ -273,8 +273,8 @@ public machine derive_zero_sentinel_sum_layout_properties(
 public machine recast_shared_flags_ok(
     source_flags: u8,
     target_flags: u8,
-    same_type: bool
-) -> bool {
+    same_type: bool8
+) -> bool8 {
     same_type || (layout_property_flags_no_padding(source_flags) && !layout_property_flags_has_borrowed_storage(source_flags) && layout_property_flags_all_bits_valid(target_flags)
         && !layout_property_flags_has_borrowed_storage(target_flags))
 }
@@ -282,28 +282,28 @@ public machine recast_shared_flags_ok(
 public machine recast_mutable_flags_ok(
     source_flags: u8,
     target_flags: u8,
-    has_domain_predicates: bool
-) -> bool {
+    has_domain_predicates: bool8
+) -> bool8 {
     !has_domain_predicates && layout_property_flags_pod_bytes(source_flags) && layout_property_flags_pod_bytes(target_flags)
 }
 
 public machine byte_view_shared_flags_ok(
     source_flags: u8
-) -> bool {
+) -> bool8 {
     layout_property_flags_no_padding(source_flags) && !layout_property_flags_has_borrowed_storage(source_flags)
 }
 
 public machine byte_view_mutable_flags_ok(
     source_flags: u8,
-    has_domain_predicates: bool
-) -> bool {
+    has_domain_predicates: bool8
+) -> bool8 {
     !has_domain_predicates && layout_property_flags_pod_bytes(source_flags)
 }
 
 public machine whole_representation_view_ok(
     source: LayoutPropertySummary,
     target: LayoutPropertySummary
-) -> bool {
+) -> bool8 {
     layout_property_flags_pod_bytes(source.flags) && layout_property_flags_pod_bytes(target.flags) && target.geometry.byte_size > 0u64 && (source.geometry.byte_size % target.geometry.byte_size) == 0u64
         && target.geometry.byte_alignment > 0u64 && target.geometry.byte_alignment <= source.geometry.byte_alignment
 }
@@ -317,7 +317,7 @@ public machine slice_range(
 
 public machine is_power_of_two_u64(
     value: u64
-) -> bool
+) -> bool8
     ensures !result || value > 0u64 {
     match value == 0u64 {
         true -> false,
@@ -328,7 +328,7 @@ public machine is_power_of_two_u64(
 public machine is_aligned_pow2(
     value: u64,
     alignment: u64
-) -> bool
+) -> bool8
     ensures !result || alignment > 0u64 {
     match is_power_of_two_u64(alignment) {
         true -> (value & (alignment - 1u64)) == 0u64,
@@ -399,7 +399,7 @@ public machine checked_mul_u64(
 public machine tag_fits_width(
     tag: u64,
     tag_bytes: u64
-) -> bool
+) -> bool8
     requires tag_bytes >= 1u64, tag_bytes <= 8u64 {
     tag_bytes == 8u64 || tag <= |bit_ranges|::bit_width_mask_u64(tag_bytes * 8u64)
 }
@@ -449,7 +449,7 @@ public machine case_for_tag(
 }
 
 machine tag_byte_shift(
-    little_endian: bool,
+    little_endian: bool8,
     width: u64,
     byte_index: u64
 ) -> u64
@@ -485,7 +485,7 @@ public machine read_tag(
         image: @[u8],
         offset: u64,
         width: u64,
-        little_endian: bool,
+        little_endian: bool8,
         byte_index: u64,
         accumulator: u64
     ) -> u64
@@ -531,7 +531,7 @@ public machine write_tag(
         image: @mutable [u8],
         offset: u64,
         width: u64,
-        little_endian: bool,
+        little_endian: bool8,
         byte_index: u64
     )
         requires width <= 8u64, offset <= image.length, width <= image.length - offset, byte_index <= width

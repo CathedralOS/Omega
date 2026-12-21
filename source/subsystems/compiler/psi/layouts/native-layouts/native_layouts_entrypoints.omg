@@ -14,7 +14,7 @@ public machine native_layouts_resolve_foreign_opaque_carrier(
     opaque_ids: @[u64],
     len: u64,
     decl_id: u64,
-    has_quotient_carrier: bool
+    has_quotient_carrier: bool8
 ) -> |rs|::OpaqueCarrierResult
     requires len <= opaque_ids.length {
     |rs|::resolve_foreign_opaque_carrier(opaque_ids, len, decl_id, has_quotient_carrier)

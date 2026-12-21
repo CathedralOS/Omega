@@ -76,14 +76,14 @@ public machine add_calling(
 public machine add_executable_entry(
     input: @mutable |canon|::CanonicalPublishInput,
     target: @[u8]
-) -> bool {
+) -> bool8 {
     add_schema(input);
     // The default schema has no requirements. Bind the two ABI names
     // to the root receiver in the same order as the physical and storage arrivals.
     let surface: [u8; 93] = "\x02\0\0\0\x04\0\0\0\x03\0\0\0App\x05\0\0\0Entry\x0B\0\0\0Entry::call\x0C\0\0\0Entry::store\0\x01\0\0\0\x01\0\0\0\x02\0\0\0\0\0\0\0\0\0\0\0\0\x02\0\0\0\x03\0\0\0\x04\0\0\0\0\0\0\0";
     let methods: |ssw|::ByteSpan = text(input, @surface[..]);
     input.interfaces.schemas[0].surface = methods;
-    let added: bool = |canon|::append_program_entry(input, target, 0, sample_digest(7));
+    let added: bool8 = |canon|::append_program_entry(input, target, 0, sample_digest(7));
     add_calling(input);
     // Keep the ABI from the fixture and supply a second distinct ABI.
     let requirement: |ssw|::ByteSpan = text(input, "Entry::store");
@@ -106,7 +106,7 @@ public machine add_executable_entry(
 // Only the executable policy is supplied by this two-target fixture.
 public machine add_installed_calling(
     input: @mutable |canon|::CanonicalPublishInput
-) -> bool {
+) -> bool8 {
     transition input.interfaces.schema_count == 2 && |canon|::publish_entry_abis(input, 64u16) {
         false -> false,
         true -> {

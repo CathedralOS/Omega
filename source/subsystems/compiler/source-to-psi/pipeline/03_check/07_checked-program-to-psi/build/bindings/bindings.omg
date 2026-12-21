@@ -55,7 +55,7 @@ public data BuildProviderDeclaration [copy] {
 }
 
 public data ProducedBuildProvider [copy] {
-    has_artifact: bool;
+    has_artifact: bool8;
     package_lo: u64;
     package_hi: u64;
     path_hash: u64;
@@ -67,7 +67,7 @@ public data ProducedBuildProvider [copy] {
 public machine custody_matches(
     owner_identity: CustodyIdentity,
     artifact_identity: CustodyIdentity
-) -> bool {
+) -> bool8 {
     owner_identity.lo == artifact_identity.lo && owner_identity.hi == artifact_identity.hi
 }
 
@@ -90,20 +90,20 @@ public machine query_declaration_operation(
 
 public machine query_requires_named_source(
     query_operation: u64
-) -> bool {
+) -> bool8 {
     query_declaration_operation(query_operation) != DECL_OP_NONE
 }
 
 public machine request_configures_test_group(
     request_operation: u64
-) -> bool {
+) -> bool8 {
     request_operation == REQ_CONFIGURE_TEST_FIXTURE || request_operation == REQ_CONFIGURE_TEST_ENGINE || request_operation == REQ_CONFIGURE_TEST_TAG
 }
 
 public machine provider_declaration_matches(
     declaration: BuildProviderDeclaration,
     provider: ProducedBuildProvider
-) -> bool {
+) -> bool8 {
     declaration.package_lo == provider.package_lo && declaration.package_hi == provider.package_hi && declaration.path_hash == provider.path_hash
         && declaration.identity_hash == provider.declaration_hash
 }
@@ -113,11 +113,10 @@ machine distribution_contains_declaration_loop(
     candidate_count: u64,
     candidate_index: u64,
     expected_declaration_hash: u64
-) -> bool
+) -> bool8
     requires candidate_count <= candidate_declaration_hashes.length
     requires candidate_index <= candidate_count
-    terminates by candidate_count - candidate_index
-{
+    terminates by candidate_count - candidate_index {
     match candidate_index < candidate_count {
         false -> false,
         true ->
@@ -133,9 +132,8 @@ public machine distribution_supplies_declaration(
     candidate_declaration_hashes: @[u64],
     candidate_count: u64,
     expected_declaration_hash: u64
-) -> bool
-    requires candidate_count <= candidate_declaration_hashes.length
-{
+) -> bool8
+    requires candidate_count <= candidate_declaration_hashes.length {
     distribution_contains_declaration_loop(candidate_declaration_hashes, candidate_count, 0u64, expected_declaration_hash)
 }
 
@@ -176,8 +174,7 @@ machine sift_down_call_sites(
 )
     requires heap_length <= sites.length
     requires root_index < heap_length
-    terminates by heap_length - root_index
-{
+    terminates by heap_length - root_index {
     let remaining_after_root: u64 = (heap_length - root_index) - 1u64;
     match root_index < remaining_after_root {
         false -> {},
@@ -218,8 +215,7 @@ machine build_call_sites_heap(
 )
     requires heap_length <= sites.length
     requires next_root <= heap_length
-    terminates by next_root
-{
+    terminates by next_root {
     match next_root == 0u64 {
         true -> {},
         false -> {
@@ -235,8 +231,7 @@ machine extract_call_sites_heap(
     heap_length: u64
 )
     requires heap_length <= sites.length
-    terminates by heap_length
-{
+    terminates by heap_length {
     match heap_length <= 1u64 {
         true -> {},
         false -> {
@@ -254,8 +249,7 @@ machine sort_call_sites_heapsort(
     sites: @mutable [BuildCallSite],
     site_count: u64
 )
-    requires site_count <= sites.length
-{
+    requires site_count <= sites.length {
     match site_count <= 1u64 {
         true -> {},
         false -> {
@@ -269,12 +263,11 @@ machine is_sorted_call_sites_loop(
     sites: @[BuildCallSite],
     site_count: u64,
     current_index: u64
-) -> bool
+) -> bool8
     requires site_count <= sites.length
     requires current_index > 0u64
     requires current_index <= site_count
-    terminates by site_count - current_index
-{
+    terminates by site_count - current_index {
     match current_index < site_count {
         false -> true,
         true ->
@@ -289,8 +282,7 @@ machine sort_call_sites_guarded(
     sites: @mutable [BuildCallSite],
     site_count: u64
 )
-    requires site_count <= sites.length
-{
+    requires site_count <= sites.length {
     match site_count <= 1u64 {
         true -> {},
         false ->
@@ -305,12 +297,11 @@ machine has_duplicate_machine_op_loop(
     sorted_sites: @[BuildCallSite],
     site_count: u64,
     current_index: u64
-) -> bool
+) -> bool8
     requires site_count <= sorted_sites.length
     requires current_index > 0u64
     requires current_index <= site_count
-    terminates by site_count - current_index
-{
+    terminates by site_count - current_index {
     match current_index < site_count {
         false -> false,
         true -> {
@@ -333,8 +324,7 @@ machine advance_emitted_to_site_loop(
     requires emitted_count <= sorted_emitted.length
     requires emitted_index <= emitted_count
     ensures result <= emitted_count
-    terminates by emitted_count - emitted_index
-{
+    terminates by emitted_count - emitted_index {
     match emitted_index < emitted_count {
         false -> emitted_index,
         true ->
@@ -352,13 +342,12 @@ machine merge_verify_sites_loop(
     sorted_sites: @[BuildCallSite],
     site_count: u64,
     site_index: u64
-) -> bool
+) -> bool8
     requires emitted_count <= sorted_emitted.length
     requires emitted_index <= emitted_count
     requires site_count <= sorted_sites.length
     requires site_index <= site_count
-    terminates by site_count - site_index
-{
+    terminates by site_count - site_index {
     match site_index < site_count {
         false -> true,
         true -> {
@@ -383,14 +372,13 @@ public machine validate_companion_sites(
     site_count: u64
 ) -> u64
     requires emitted_count <= emitted.length
-    requires site_count <= sites.length
-{
+    requires site_count <= sites.length {
     match site_count == 0u64 {
         true -> VALIDATE_OK,
         false -> {
             sort_call_sites_guarded(emitted, emitted_count);
             sort_call_sites_guarded(sites, site_count);
-            let has_duplicate: bool = match site_count <= 1u64 {
+            let has_duplicate: bool8 = match site_count <= 1u64 {
                 true -> false,
                 false -> has_duplicate_machine_op_loop(sites, site_count, 1u64)
             };

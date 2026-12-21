@@ -12,16 +12,16 @@ public data ErasedProofFormal [copy] {
 }
 
 public data ProofFormalsDecodeResult [copy] {
-    ok: bool;
+    ok: bool8;
     count: u64;
     next_offset: u64;
 }
 
 public data BinderArgumentHeader [copy] {
-    ok: bool;
+    ok: bool8;
     // 1 = Type, 2 = Const, 3 = Machine
     kind: u8;
-    has_projection: bool;
+    has_projection: bool8;
     identity: u32;
     next_offset: u64;
 }
@@ -31,7 +31,7 @@ machine validate_formals_step(
     pos: u64,
     count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= count
     terminates by count - idx {
     match idx == count {
@@ -202,24 +202,24 @@ public machine decode_binder_argument_header(
 
 public machine is_valid_proposition_binder_kind(
     tag: u8
-) -> bool {
+) -> bool8 {
     tag >= 1u8 && tag <= 3u8
 }
 
 public machine is_valid_proposition_evidence_tag(
     tag: u8
-) -> bool {
+) -> bool8 {
     tag == 1u8 || tag == 2u8
 }
 
 public machine is_valid_callable_invocation_tag(
     tag: u8
-) -> bool {
+) -> bool8 {
     tag >= 1u8 && tag <= 3u8
 }
 
 public machine is_valid_callable_termination_tag(
     tag: u8
-) -> bool {
+) -> bool8 {
     tag <= 1u8
 }

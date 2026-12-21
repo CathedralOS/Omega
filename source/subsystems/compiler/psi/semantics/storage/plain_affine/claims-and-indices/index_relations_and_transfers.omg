@@ -7,21 +7,21 @@ use claims_state_and_bindings.omg as csb;
 //   is_literal == true => integer literal `val`
 //   is_literal == false => runtime ValueId `val`
 public data Atom [copy] {
-    is_literal: bool;
+    is_literal: bool8;
     val: u64;
 }
 
 public machine atom_eq(
     a: Atom,
     b: Atom
-) -> bool {
+) -> bool8 {
     a.is_literal == b.is_literal && a.val == b.val
 }
 
 public machine atom_preferred_rep(
     a: Atom,
     b: Atom
-) -> bool {
+) -> bool8 {
     transition (a.is_literal && (!b.is_literal)) {
         true -> true,
         false -> {
@@ -89,7 +89,7 @@ machine pair_slice_contains_loop(
     a: Atom,
     b: Atom,
     pair_index: u64
-) -> bool
+) -> bool8
     requires len <= arr.length
     requires pair_index <= len
     terminates by len - pair_index {
@@ -109,7 +109,7 @@ public machine bounds_has_pair_slice(
     len: u64,
     x: Atom,
     y: Atom
-) -> bool {
+) -> bool8 {
     match len <= pairs.length {
         true -> pair_slice_contains_loop(pairs, len, x, y, 0u64),
         false -> false
@@ -120,7 +120,7 @@ public machine bounds_has_weak(
     b: BoundsTable,
     x: Atom,
     y: Atom
-) -> bool
+) -> bool8
     requires b.weak_len <= 16u64 {
     pair_slice_contains_loop(@b.weak[..], b.weak_len, x, y, 0u64)
 }
@@ -129,7 +129,7 @@ public machine bounds_has_strict(
     b: BoundsTable,
     x: Atom,
     y: Atom
-) -> bool
+) -> bool8
     requires b.strict_len <= 16u64 {
     pair_slice_contains_loop(@b.strict[..], b.strict_len, x, y, 0u64)
 }
@@ -199,7 +199,7 @@ public machine add_equal_into(
     counts: @mutable BoundsCounts,
     x: Atom,
     y: Atom
-) -> bool {
+) -> bool8 {
     match counts.eq_len <= eqs.length {
         false -> false,
         true -> {
@@ -265,7 +265,7 @@ public machine add_weak_into(
     counts: @mutable BoundsCounts,
     x: Atom,
     y: Atom
-) -> bool {
+) -> bool8 {
     match counts.eq_len <= eqs.length && counts.weak_len <= weak.length {
         false -> false,
         true ->
@@ -328,7 +328,7 @@ public machine add_weak(
 }
 
 data PairPushResult [copy] {
-    ok: bool;
+    ok: bool8;
     new_len: u64;
 }
 
@@ -363,8 +363,8 @@ public machine add_strict_into(
     counts: @mutable BoundsCounts,
     x: Atom,
     y: Atom
-) -> bool {
-    let ok_w: bool = add_weak_into(eqs, weak, counts, x, y);
+) -> bool8 {
+    let ok_w: bool8 = add_weak_into(eqs, weak, counts, x, y);
     let ps: PairPushResult = push_pair_into(strict, counts.strict_len, x, y);
     counts.strict_len = ps.new_len;
     let pn: PairPushResult = push_pair_into(ne, counts.ne_len, x, y);
@@ -417,7 +417,7 @@ public data TermPair [copy] {
 data CsrRoundState [copy] {
     weak_len: u64;
     strict_len: u64;
-    changed: bool;
+    changed: bool8;
 }
 
 machine atom_cmp(
@@ -474,7 +474,7 @@ machine atoms_strictly_sorted(
     items: @[Atom],
     count: u64,
     atom_index: u64
-) -> bool
+) -> bool8
     requires count <= items.length && atom_index >= 1u64 && atom_index <= count
     terminates by count - atom_index {
     match atom_index < count {
@@ -684,7 +684,7 @@ machine term_pairs_strictly_sorted(
     items: @[TermPair],
     count: u64,
     pair_index: u64
-) -> bool
+) -> bool8
     requires count <= items.length && pair_index >= 1u64 && pair_index <= count
     terminates by count - pair_index {
     match pair_index < count {
@@ -1103,7 +1103,7 @@ machine csr_contains(
     term_count: u64,
     source_id: u32,
     target_id: u32
-) -> bool
+) -> bool8
     requires pair_len <= pairs.length
     requires term_count < out_offsets.length {
     let src: u64 = source_id as u64;
@@ -1124,7 +1124,7 @@ machine csr_contains(
         low_index: u64,
         remaining_span: u64,
         target: u32
-    ) -> bool
+    ) -> bool8
         requires low_index <= edges.length
         requires remaining_span <= edges.length - low_index
         terminates by remaining_span {
@@ -1222,7 +1222,7 @@ machine collect_weak_transitivity_for_edge(
 
 data WeakScanOutcome [copy] {
     pending_len: u64;
-    eq_added: bool;
+    eq_added: bool8;
 }
 
 machine step_weak_edge(
@@ -1275,7 +1275,7 @@ machine scan_weak_round(
     edge_index: u64,
     pending_weak: @mutable [TermPair],
     pending_len: u64,
-    eq_added: bool
+    eq_added: bool8
 ) -> WeakScanOutcome
     requires term_count <= atoms.length
     requires term_count < weak_out_offsets.length
@@ -1305,7 +1305,7 @@ machine scan_weak_round(
                 },
                 false -> {}
             };
-            let next_eq_added: bool = eq_added || counts.eq_len != prev_eq_len;
+            let next_eq_added: bool8 = eq_added || counts.eq_len != prev_eq_len;
             let next_pending: u64 = step_weak_edge(weak_pairs, weak_len, weak_out_offsets, term_count, edge.left_id, right_slot, pending_weak, pending_len);
             scan_weak_round(
                 eqs,
@@ -1777,7 +1777,7 @@ machine close_csr_rounds(
             let strict_after: u64 = merge_pending_pairs(strict_pairs, state.strict_len, strict_cap, @pending_strict[..], pending_strict_len, 0u64);
             let weak_after_strict: u64 = merge_pending_pairs(weak_pairs, weak_after_weak, weak_cap, @pending_strict[..], pending_strict_len, 0u64);
             record_strict_ne_pairs_into(ne, counts, atoms, term_count, @pending_strict[..], pending_strict_len, 0u64);
-            let any_changed: bool = weak_outcome.eq_added || weak_after_strict != state.weak_len || strict_after != state.strict_len;
+            let any_changed: bool8 = weak_outcome.eq_added || weak_after_strict != state.weak_len || strict_after != state.strict_len;
             close_csr_rounds(
                 eqs,
                 ne,
@@ -1827,7 +1827,7 @@ public machine close_bounds_into(
     pending_weak: @mutable [TermPair],
     pending_strict: @mutable [TermPair],
     max_rounds: u64
-) -> bool {
+) -> bool8 {
     match counts.eq_len <= eqs.length && counts.weak_len <= weak.length && counts.strict_len <= strict.length && counts.ne_len <= ne.length {
         false -> false,
         true ->
@@ -1841,8 +1841,9 @@ public machine close_bounds_into(
                     let strict_cap: u64 = min_u64(min_u64(strict.length, strict_pairs.length), 4294967295u64);
                     let atom_cap: u64 = min_u64(unique_atoms.length, 4294967295u64);
                     let half_atoms: u64 = atom_cap / 2u64;
-                    let enough_pairs: bool = counts.weak_len <= weak_cap && counts.strict_len <= strict_cap && counts.weak_len <= half_atoms && counts.strict_len <= half_atoms - counts.weak_len
-                        && pending_weak.length > 0u64 && pending_weak.length <= 4294967295u64 && pending_strict.length > 0u64 && pending_strict.length <= 4294967295u64;
+                    let enough_pairs: bool8 = counts.weak_len <= weak_cap && counts.strict_len <= strict_cap && counts.weak_len <= half_atoms
+                        && counts.strict_len <= half_atoms - counts.weak_len && pending_weak.length > 0u64 && pending_weak.length <= 4294967295u64
+                        && pending_strict.length > 0u64 && pending_strict.length <= 4294967295u64;
                     match enough_pairs {
                         false -> false,
                         true -> {
@@ -1971,7 +1972,7 @@ machine ne_matches_slice_loop(
     na: Atom,
     nb: Atom,
     pair_index: u64
-) -> bool
+) -> bool8
     requires eq_len <= eqs.length
     requires ne_len <= ne.length
     requires pair_index <= ne_len
@@ -2048,7 +2049,7 @@ public data MoveSiteRow [copy] {
     op_pos: u64;
     place: u64;
     path: |csb|::InlinePath;
-    stays_moved_after: bool;
+    stays_moved_after: bool8;
 }
 
 public data DomEdge [copy] {
@@ -2061,7 +2062,7 @@ machine dominates_loop(
     a: u64,
     b: u64,
     dom_index: u64
-) -> bool
+) -> bool8
     requires dom_index <= doms.length
     terminates by doms.length - dom_index {
     transition (dom_index >= doms.length) {
@@ -2079,7 +2080,7 @@ machine move_before(
     doms: @[DomEdge],
     earlier: MoveSiteRow,
     later: MoveSiteRow
-) -> bool {
+) -> bool8 {
     transition (earlier.block_id == later.block_id) {
         true -> {
             earlier.op_pos < later.op_pos
@@ -2093,7 +2094,7 @@ machine has_earlier_conflicting_move_loop(
     doms: @[DomEdge],
     later: MoveSiteRow,
     move_index: u64
-) -> bool
+) -> bool8
     requires move_index <= moves.length
     terminates by moves.length - move_index {
     transition (move_index >= moves.length) {
@@ -2109,7 +2110,7 @@ machine has_earlier_conflicting_move_loop(
 }
 
 public data SecondMoveResult [copy] {
-    found: bool;
+    found: bool8;
     failing_op: u64;
     place: u64;
 }
@@ -2147,7 +2148,7 @@ public machine find_second_explicit_move(
 public data RawBlockEdgeFact [copy] {
     block_slot: u32;
     fact_id: u32;
-    truth: bool;
+    truth: bool8;
 }
 
 // 1:1 port of flat CSR block-edge fact bucketing in `index_relations.rs`:
@@ -2290,7 +2291,7 @@ public data ValueIndexEntry [copy] {
 }
 
 public data ValueIndexLookup [copy] {
-    found: bool;
+    found: bool8;
     payload: u64;
 }
 
@@ -2298,7 +2299,7 @@ public data ValueIndexMap [copy] {
     entries: [ValueIndexEntry; 64];
     entry_count: u64;
     slots: [u16; 128];
-    promoted: bool;
+    promoted: bool8;
 }
 
 public data AtomRepMap [copy] {
@@ -2306,7 +2307,7 @@ public data AtomRepMap [copy] {
     entries: [AtomPair; 64];
     entry_count: u64;
     slots: [u16; 128];
-    promoted: bool;
+    promoted: bool8;
 }
 
 public machine value_index_map_new(
@@ -2459,8 +2460,8 @@ public machine value_index_map_put(
     map: @mutable ValueIndexMap,
     value_id: u64,
     payload: u64,
-    overwrite: bool
-) -> bool {
+    overwrite: bool8
+) -> bool8 {
     match map.entry_count > INDEX_OPEN_MAX_ENTRIES {
         true -> false,
         false ->
@@ -2667,7 +2668,7 @@ public machine atom_rep_map_record_equal(
     map: @mutable AtomRepMap,
     left_atom: Atom,
     right_atom: Atom
-) -> bool {
+) -> bool8 {
     match map.entry_count > INDEX_OPEN_MAX_ENTRIES {
         true -> false,
         false -> {
@@ -2766,7 +2767,7 @@ public data AtomPairOpenSet {
     hashes: [u64; 64];
     entries: [AtomPair; 64];
     entry_count: u64;
-    promoted: bool;
+    promoted: bool8;
     slots: [u16; 128];
 }
 
@@ -2870,7 +2871,7 @@ public machine atom_pair_set_contains(
     set: @AtomPairOpenSet,
     left: Atom,
     right: Atom
-) -> bool {
+) -> bool8 {
     match set.entry_count <= INDEX_OPEN_MAX_ENTRIES {
         false -> false,
         true -> {
@@ -2900,7 +2901,7 @@ public machine atom_pair_set_insert(
     set: @mutable AtomPairOpenSet,
     left: Atom,
     right: Atom
-) -> bool {
+) -> bool8 {
     match set.entry_count <= INDEX_OPEN_MAX_ENTRIES {
         false -> false,
         true -> {

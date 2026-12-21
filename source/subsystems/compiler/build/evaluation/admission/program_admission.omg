@@ -13,16 +13,16 @@ public const PROGRAM_ADMISSION_MISSING_SUPERVISOR: u8 = 4u8;
 public const PROGRAM_ADMISSION_INVALID_ACTION: u8 = 5u8;
 
 public data ProgramCallSummary [copy] {
-    is_imported: bool;
+    is_imported: bool8;
     action: u8;
     result_shape_identity: u64;
 }
 
 public data ProgramAdmissionResult [copy] {
     status: u8;
-    reaches_launch: bool;
-    delegates_programs: bool;
-    has_result_shape: bool;
+    reaches_launch: bool8;
+    delegates_programs: bool8;
+    has_result_shape: bool8;
     result_shape_identity: u64;
 }
 
@@ -30,16 +30,15 @@ machine scan_program_calls(
     calls: @[ProgramCallSummary],
     call_count: u64,
     call_index: u64,
-    allow_program_launch: bool,
-    reaches_launch: bool,
-    delegates_programs: bool,
-    has_result_shape: bool,
+    allow_program_launch: bool8,
+    reaches_launch: bool8,
+    delegates_programs: bool8,
+    has_result_shape: bool8,
     result_shape_identity: u64
 ) -> ProgramAdmissionResult
     requires call_count <= calls.length
     requires call_index <= call_count
-    terminates by call_count - call_index
-{
+    terminates by call_count - call_index {
     match call_index < call_count {
         true -> {
             let call: ProgramCallSummary = calls[call_index];
@@ -143,13 +142,12 @@ machine scan_program_calls(
 public machine admit_program_installation(
     calls: @[ProgramCallSummary],
     call_count: u64,
-    allow_program_launch: bool,
+    allow_program_launch: bool8,
     binding_count: u64,
     table_count: u64,
-    has_supervisor_worker: bool
+    has_supervisor_worker: bool8
 ) -> ProgramAdmissionResult
-    requires call_count <= calls.length
-{
+    requires call_count <= calls.length {
     let scanned: ProgramAdmissionResult = scan_program_calls(calls, call_count, 0u64, allow_program_launch, false, false, false, 0u64);
     match scanned.status != PROGRAM_ADMISSION_OK {
         true -> scanned,

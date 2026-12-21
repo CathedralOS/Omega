@@ -55,13 +55,13 @@ data Frame [copy] {
 
 machine is_token_byte(
     b: u8
-) -> bool {
+) -> bool8 {
     (b >= 97u8 && b <= 122u8) || b == 45u8 || b == 95u8
 }
 
 machine is_hex_lower(
     b: u8
-) -> bool {
+) -> bool8 {
     (b >= 48u8 && b <= 57u8) || (b >= 97u8 && b <= 102u8)
 }
 
@@ -100,7 +100,7 @@ machine slice_eq(
     b: @[u8],
     b_start: u64,
     b_end: u64
-) -> bool
+) -> bool8
     requires a_start <= a_end
     requires a_end <= a.length
     requires b_start <= b_end
@@ -119,7 +119,7 @@ machine slice_eq(
         b: @[u8],
         b_idx: u64,
         b_end: u64
-    ) -> bool
+    ) -> bool8
         requires a_idx <= a_end
         requires a_end <= a.length
         requires b_idx <= b_end
@@ -141,7 +141,7 @@ machine token_eq(
     start: u64,
     end: u64,
     pat: @[u8]
-) -> bool
+) -> bool8
     requires start <= end
     requires end <= text.length {
     slice_eq(text, start, end, pat, 0u64, pat.length)
@@ -328,7 +328,7 @@ machine validate_byte_atom(
         text: @[u8],
         idx: u64,
         end: u64
-    ) -> bool
+    ) -> bool8
         requires idx <= end
         requires end <= text.length
         terminates by end - idx {
@@ -347,7 +347,7 @@ machine is_arithmetic_domain(
     text: @[u8],
     start: u64,
     end: u64
-) -> bool
+) -> bool8
     requires start <= end
     requires end <= text.length {
     token_eq(text, start, end, "wrapping") || token_eq(text, start, end, "saturating") || token_eq(text, start, end, "trapping") || token_eq(
@@ -363,7 +363,7 @@ machine is_fixed_integer_spelling(
     text: @[u8],
     start: u64,
     end: u64
-) -> bool
+) -> bool8
     requires start <= end
     requires end <= text.length {
     token_eq(text, start, end, "u8") || token_eq(text, start, end, "u16") || token_eq(text, start, end, "u32") || token_eq(text, start, end, "u64")
@@ -375,7 +375,7 @@ machine is_unary_op(
     text: @[u8],
     start: u64,
     end: u64
-) -> bool
+) -> bool8
     requires start <= end
     requires end <= text.length {
     token_eq(text, start, end, "bitwise-not") || token_eq(text, start, end, "logical-not") || token_eq(text, start, end, "deref") || token_eq(
@@ -390,7 +390,7 @@ machine is_domain_arith_op(
     text: @[u8],
     start: u64,
     end: u64
-) -> bool
+) -> bool8
     requires start <= end
     requires end <= text.length {
     token_eq(text, start, end, "add") || token_eq(text, start, end, "subtract") || token_eq(text, start, end, "multiply") || token_eq(
@@ -405,7 +405,7 @@ machine is_binary_op(
     text: @[u8],
     start: u64,
     end: u64
-) -> bool
+) -> bool8
     requires start <= end
     requires end <= text.length {
     is_domain_arith_op(text, start, end) || token_eq(text, start, end, "and") || token_eq(text, start, end, "bitwise-and") || token_eq(
@@ -469,7 +469,7 @@ machine parse_proof_selectors_group(
     machine sel_loop(
         text: @[u8],
         p: u64,
-        first: bool
+        first: bool8
     ) -> ParseResult
         requires p <= text.length
         ensures result.position <= text.length
@@ -1099,7 +1099,7 @@ machine run_index_parser(
                                                                                                                                                     t1.next_pos + 1u64,
                                                                                                                                                     "type"
                                                                                                                                                 );
-                                                                                                                                                let is_shift: bool = token_eq(
+                                                                                                                                                let is_shift: bool8 = token_eq(
                                                                                                                                                     text,
                                                                                                                                                     pos,
                                                                                                                                                     tok_end,
@@ -1111,7 +1111,7 @@ machine run_index_parser(
                                                                                                                                                     tok_end,
                                                                                                                                                     "shift-right"
                                                                                                                                                 );
-                                                                                                                                                let same_carrier: bool = slice_eq(
+                                                                                                                                                let same_carrier: bool8 = slice_eq(
                                                                                                                                                     text,
                                                                                                                                                     t1.start,
                                                                                                                                                     t1.end,

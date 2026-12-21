@@ -91,7 +91,7 @@ machine append_fields(
     input: @mutable |codec|::CanonicalPublishInput,
     first: u64,
     i: u64
-) -> bool
+) -> bool8
     requires i <= fields.count
     terminates by fields.count - i {
     let source: u64 = fields.source +| i;
@@ -123,7 +123,7 @@ machine matches_domain(
     typed: @|types|::TypedSyntaxSideTable,
     symbol: u64,
     value: |ir|::LoweredInst
-) -> bool {
+) -> bool8 {
     transition {
         symbol == 0 || symbol > typed.byte_field_domains.length -> false,
         _ -> {
@@ -139,7 +139,7 @@ machine append_value(
     value: u64,
     place: u64,
     target: u64
-) -> bool
+) -> bool8
     requires target < input.record_field_inits.length {
     let arg: u64 = input.struct_arg_count;
     transition {

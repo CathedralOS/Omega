@@ -11,7 +11,7 @@ public trait InterpreterEmbeddingBoundaryValuesTests {
 }
 
 machine require_true(
-    condition: bool
+    condition: bool8
 )
     crashes? Trap
     ensures condition {
@@ -245,7 +245,7 @@ public machine test_entry_result_request_merge_and_lifecycle()
         empty_slot,
         empty_slot
     ];
-    mutable matched: [bool; 8] = [false, false, false, false, false, false, false, false];
+    mutable matched: [bool8; 8] = [false, false, false, false, false, false, false, false];
 
     let explicit_requests: [|rcer|::EntryResultCarrier; 2] = [
         |rcer|::EntryResultCarrier { value_id: 10u32, scalar_carrier_tag: 2u32 },
@@ -308,7 +308,7 @@ public machine test_entry_result_request_merge_and_lifecycle()
 
     // Carrier disagreement between explicit request and scalar check must fail.
     let disagree_checks: [|rcer|::EntryResultCarrier; 1] = [|rcer|::EntryResultCarrier { value_id: 10u32, scalar_carrier_tag: 99u32 }];
-    mutable matched_2: [bool; 8] = [false, false, false, false, false, false, false, false];
+    mutable matched_2: [bool8; 8] = [false, false, false, false, false, false, false, false];
     let disagreed: |rcer|::EntryTableBuildResult = |rcer|::build_entry_result_table_single_pass(
         true,
         false,
@@ -1370,7 +1370,7 @@ public machine test_aggregate_plans_unbounded_stacks_with_scratch()
     mutable nodes: [|ap|::AggregatePlanNode; 64] = zero_value::<[|ap|::AggregatePlanNode; 64]>();
     mutable table: |ap|::IdentityNodeTable = |ap|::identity_node_table_empty();
     mutable pending_decl: [u64; 200] = zero_value::<[u64; 200]>();
-    mutable pending_finish: [bool; 200] = zero_value::<[bool; 200]>();
+    mutable pending_finish: [bool8; 200] = zero_value::<[bool8; 200]>();
     mutable active_ids: [u64; 80] = zero_value::<[u64; 80]>();
     let deep_plan: |ap|::AggregatePlanResult = |bvep|::bv_build_aggregate_plan_with_scratch(
         @deep_decls[..],
@@ -1569,7 +1569,7 @@ public machine test_boundary_values_atomicity_scratch_reuse_and_enum_hardening()
     //    (c) build_entry_result_table_single_pass clears reused matched_flags scratch across calls!
     let empty_slot: |rcer|::EntryResultSlot = zero_value::<|rcer|::EntryResultSlot>();
     mutable slots_reuse: [|rcer|::EntryResultSlot; 4] = [empty_slot, empty_slot, empty_slot, empty_slot];
-    mutable dirty_matched: [bool; 4] = [true, true, true, true];
+    mutable dirty_matched: [bool8; 4] = [true, true, true, true];
     let req1: [|rcer|::EntryResultCarrier; 1] = [|rcer|::EntryResultCarrier { value_id: 5u32, scalar_carrier_tag: 2u32 }];
     let ops1: [|rcer|::EntryResultCarrier; 1] = [|rcer|::EntryResultCarrier { value_id: 5u32, scalar_carrier_tag: 2u32 }];
     let empty_checks: [|rcer|::EntryResultCarrier; 0] = [];

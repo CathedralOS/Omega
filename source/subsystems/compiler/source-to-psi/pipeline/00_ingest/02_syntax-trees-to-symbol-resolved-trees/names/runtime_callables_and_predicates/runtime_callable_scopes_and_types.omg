@@ -32,7 +32,7 @@ public const DECL_KIND_UNKNOWN: u32 = 14u32;
 
 public data CallableScopeRow [copy] {
     parent_scope_index: u32;
-    has_owner: bool;
+    has_owner: bool8;
     owner_symbol: u32;
 }
 
@@ -167,7 +167,7 @@ public machine bind_runtime_callable_scopes(
 
 data ParamAppendResult [copy] {
     output_count: u64;
-    overflow: bool;
+    overflow: bool8;
 }
 
 machine append_unique_parameters(
@@ -185,7 +185,7 @@ machine append_unique_parameters(
                 true -> ParamAppendResult { output_count: output_count, overflow: true },
                 false -> {
                     let candidate: u32 = source_parameters[source_index];
-                    let already_present: bool = contains_parameter(output_parameters, 0u64, output_count, candidate);
+                    let already_present: bool8 = contains_parameter(output_parameters, 0u64, output_count, candidate);
                     match already_present {
                         true -> append_unique_parameters(source_parameters, source_index + 1u64, source_remaining - 1u64, output_parameters, output_count),
                         false ->
@@ -212,7 +212,7 @@ machine append_unique_parameters(
         scan_index: u64,
         scan_end: u64,
         target: u32
-    ) -> bool
+    ) -> bool8
         requires scan_index <= scan_end
         terminates by scan_end - scan_index {
         transition scan_index >= scan_end || scan_index >= table.length {
@@ -331,7 +331,7 @@ public machine collect_callable_inherited_parameters(
                                                     collected_parameter_count: 0u32
                                                 },
                                             false -> {
-                                                let is_cycle: bool = (visited[word_index] & bit_mask) != 0u64;
+                                                let is_cycle: bool8 = (visited[word_index] & bit_mask) != 0u64;
                                                 match is_cycle {
                                                     true -> OwnerParameterWalkResult { status: OWNER_WALK_CYCLE, collected_parameter_count: 0u32 },
                                                     false -> {
@@ -450,7 +450,7 @@ public machine collect_callable_inherited_parameters(
                                                                         }
                                                                     },
                                                                     false -> {
-                                                                        let is_terminal_declaration: bool = node.declaration_kind == DECL_KIND_DATA
+                                                                        let is_terminal_declaration: bool8 = node.declaration_kind == DECL_KIND_DATA
                                                                             || node.declaration_kind == DECL_KIND_TYPE_ALIAS || node.declaration_kind == DECL_KIND_DOMAIN
                                                                             || node.declaration_kind == DECL_KIND_TRAIT || node.declaration_kind == DECL_KIND_CONFORMANCE
                                                                             || node.declaration_kind == DECL_KIND_MATHEMATICAL || node.declaration_kind == DECL_KIND_PROPOSITION;
@@ -484,7 +484,7 @@ public machine collect_callable_inherited_parameters(
                                                                                             collected_parameter_count: clamp_u64_to_u32(collected_count)
                                                                                         },
                                                                                     false -> {
-                                                                                        let is_climbing_scope: bool = node.declaration_kind == DECL_KIND_TRAIT_STATE
+                                                                                        let is_climbing_scope: bool8 = node.declaration_kind == DECL_KIND_TRAIT_STATE
                                                                                             || node.declaration_kind == DECL_KIND_PARAMETER_CONTRACT
                                                                                             || node.declaration_kind == DECL_KIND_STATE_OR_PARAM_PASSTHROUGH;
                                                                                         match !is_climbing_scope {

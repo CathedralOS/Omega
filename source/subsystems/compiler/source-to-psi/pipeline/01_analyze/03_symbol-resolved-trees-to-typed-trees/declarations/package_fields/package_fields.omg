@@ -29,7 +29,7 @@ public data StorageBinding [copy] {
 }
 
 public data DomainConstraintArgument [copy] {
-    is_resident_domain: bool;
+    is_resident_domain: bool8;
     argument_index: u64;
     argument_storage: u8;
 }
@@ -42,20 +42,20 @@ public data CompletedEntry [copy] {
 }
 
 public data CompletedLookup [copy] {
-    found: bool;
+    found: bool8;
     usage: u8;
 }
 
 public data CompletedTableState [copy] {
     entry_count: u64;
     pool_length: u64;
-    inserted_or_updated: bool;
+    inserted_or_updated: bool8;
 }
 
 machine symbols_equal(
     left: SymbolKey,
     right: SymbolKey
-) -> bool {
+) -> bool8 {
     left.arena_index == right.arena_index && left.generation == right.generation
 }
 
@@ -115,7 +115,7 @@ public machine fixed_array_storage(
 // Only a linear package can take custody of hidden state.
 public machine classify_package_field_violation(
     field_storage: u8,
-    is_linear_package: bool
+    is_linear_package: bool8
 ) -> u8 {
     match {
         field_storage == STORAGE_INLINE -> FIELD_VIOLATION_INLINE_LAYOUT,
@@ -254,7 +254,7 @@ machine slices_equal_loop(
     pool_start: u64,
     argument_storages: @[u8],
     argument_index: u64
-) -> bool
+) -> bool8
     requires argument_index <= argument_storages.length, pool_start <= storage_pool.length, argument_storages.length <= storage_pool.length - pool_start
     terminates by (argument_storages.length - argument_index) {
     transition argument_index < argument_storages.length {
@@ -273,7 +273,7 @@ machine entry_matches_key(
     pool_length: u64,
     symbol: SymbolKey,
     argument_storages: @[u8]
-) -> bool
+) -> bool8
     requires pool_length <= storage_pool.length {
     let start: u64 = entry.pool_start as u64;
     let count: u64 = entry.argument_count as u64;
@@ -428,7 +428,7 @@ machine insert_completed_loop(
                             },
                         true -> {
                             let existing_entry: CompletedEntry = entries[entry_position];
-                            let matches: bool = entry_matches_key(existing_entry, storage_pool, pool_length, symbol, argument_storages);
+                            let matches: bool8 = entry_matches_key(existing_entry, storage_pool, pool_length, symbol, argument_storages);
                             match matches {
                                 true -> {
                                     entries[entry_position] = CompletedEntry {

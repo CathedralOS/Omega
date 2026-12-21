@@ -22,26 +22,26 @@ public const MAX_GRANT_TARGETS: u64 = 16u64;
 
 public data RootGrantSubjectInput [copy] {
     kind: u8;
-    has_application: bool;
-    has_generic_parameters: bool;
-    has_complete_callable_identity: bool;
+    has_application: bool8;
+    has_generic_parameters: bool8;
+    has_complete_callable_identity: bool8;
 }
 
 public data ProviderSelectionTargetRow [copy] {
     provider_symbol_id: u64;
-    has_target: bool;
+    has_target: bool8;
     target_id: u64;
 }
 
 public data GrantSelectedTargets [copy] {
     count: u64;
-    overflowed: bool;
+    overflowed: bool8;
     target_ids: [u64; 16];
 }
 
 public data GrantTargetCollectOutcome [copy] {
     count: u64;
-    overflowed: bool;
+    overflowed: bool8;
 }
 
 public machine classify_root_grant_subject(
@@ -249,7 +249,7 @@ public machine collect_grant_selected_targets_into(
         selection_index: u64,
         out_ids: @mutable [u64],
         count: u64,
-        strictly_sorted: bool
+        strictly_sorted: bool8
     ) -> GrantTargetCollectOutcome
         reaches none
         requires selection_index <= selections.length
@@ -278,7 +278,7 @@ public machine collect_grant_selected_targets_into(
                                     false ->
                                         match count < out_ids.length {
                                             true -> {
-                                                let next_sorted: bool = strictly_sorted && (count == 0u64 || out_ids[count - 1u64] < row.target_id);
+                                                let next_sorted: bool8 = strictly_sorted && (count == 0u64 || out_ids[count - 1u64] < row.target_id);
                                                 out_ids[count] = row.target_id;
                                                 walk(provider_declaration_id, selections, selection_index + 1u64, out_ids, count + 1u64, next_sorted)
                                             },
@@ -296,7 +296,7 @@ public machine collect_grant_selected_targets_into(
                                                             false ->
                                                                 match compacted <= out_ids.length / 2u64 {
                                                                     true -> {
-                                                                        let next_sorted: bool = compacted == 0u64 || out_ids[compacted - 1u64] < row.target_id;
+                                                                        let next_sorted: bool8 = compacted == 0u64 || out_ids[compacted - 1u64] < row.target_id;
                                                                         out_ids[compacted] = row.target_id;
                                                                         walk(
                                                                             provider_declaration_id,

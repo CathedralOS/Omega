@@ -43,7 +43,7 @@ public data TraitGraphNode [copy] {
 public data TraitGraphRequirement [copy] {
     requirement_symbol: u32;
     name_hash: u64;
-    is_visible_from_use: bool;
+    is_visible_from_use: bool8;
 }
 
 public data TypeParameterRequirementRow [copy] {
@@ -68,7 +68,7 @@ public data ConformanceArgumentRow [copy] {
     symbol: u32;
     symbol_kind: u32;
     symbol_parent_kind: u32;
-    is_visible_from_use: bool;
+    is_visible_from_use: bool8;
     path_segment_count: u32;
     trait_lookup_kind: u32;
     unique_trait_index: u32;
@@ -98,12 +98,12 @@ public data RequirementNormalizationResult [copy] {
 data RequirementSearchState [copy] {
     candidate_count: u32;
     first_requirement_symbol: u32;
-    incomplete: bool;
+    incomplete: bool8;
 }
 
 data PushParentsResult [copy] {
     stack_depth: u64;
-    overflow: bool;
+    overflow: bool8;
 }
 
 const VISIT_ABSENT: u8 = 0u8;
@@ -580,7 +580,7 @@ machine is_forwarded_callable_info_binder(
     enclosing_start: u64,
     enclosing_remaining: u64,
     target_symbol: u32
-) -> bool
+) -> bool8
     terminates by enclosing_remaining {
     transition target_symbol == PARAMETER_REQUIREMENT_ABSENT || enclosing_remaining == 0u64 || enclosing_start >= type_parameters.length {
         true -> false,
@@ -708,7 +708,7 @@ public machine normalize_trait_machine_requirement_arguments(
                         let enclosing_count: u64 = conformance_row.enclosing_parameter_count as u64;
                         transition parameter.parameter_kind == TYPE_PARAM_KIND_CONST_CALLABLE_INFO {
                             true -> {
-                                let valid_callable_info: bool = match argument.argument_kind == CONFORMANCE_ARG_CONST_CALL_REFLECTION_CALLABLE {
+                                let valid_callable_info: bool8 = match argument.argument_kind == CONFORMANCE_ARG_CONST_CALL_REFLECTION_CALLABLE {
                                     true -> true,
                                     false ->
                                         match argument.argument_kind == CONFORMANCE_ARG_CONST_FORWARDED_BINDER || argument.argument_kind == CONFORMANCE_ARG_NAMED {
@@ -787,7 +787,7 @@ public machine normalize_trait_machine_requirement_arguments(
                                             false -> {
                                                 // O(1) parent-kind check replaces O(T * R) trait scan:
                                                 // a visible free-machine state is never a trait requirement.
-                                                let is_free_machine_state: bool = argument.symbol != PARAMETER_REQUIREMENT_ABSENT && argument.symbol_kind == SYMBOL_KIND_STATE
+                                                let is_free_machine_state: bool8 = argument.symbol != PARAMETER_REQUIREMENT_ABSENT && argument.symbol_kind == SYMBOL_KIND_STATE
                                                     && argument.is_visible_from_use && argument.symbol_parent_kind != SYMBOL_KIND_TRAIT;
                                                 let exact_result: RequirementNormalizationResult = match is_free_machine_state {
                                                     true ->

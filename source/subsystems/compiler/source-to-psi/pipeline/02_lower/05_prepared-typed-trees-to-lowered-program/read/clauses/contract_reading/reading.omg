@@ -31,8 +31,8 @@ public data ClauseExpr [copy] {
     op: u64;
     left: u64;
     right: u64;
-    guarded_false: bool;
-    static_true: bool;
+    guarded_false: bool8;
+    static_true: bool8;
 }
 
 public data AppliedArgBinding [copy] {
@@ -42,13 +42,13 @@ public data AppliedArgBinding [copy] {
 }
 
 public data ArgLookupResult [copy] {
-    found: bool;
+    found: bool8;
     frame: u64;
     arg_expr: u64;
 }
 
 public data FlattenResult [copy] {
-    ok: bool;
+    ok: bool8;
     out_len: u64;
 }
 
@@ -59,16 +59,16 @@ public data DisjunctivePlanResult [copy] {
 }
 
 public data ConjunctivePlanResult [copy] {
-    folded: bool;
-    folded_truth: bool;
+    folded: bool8;
+    folded_truth: bool8;
     folded_expr: u64;
-    left_reused: bool;
+    left_reused: bool8;
 }
 
 public data FoundationCheckResult [copy] {
     status: u64;
     inner_expected_sort: u64;
-    emits_boxed: bool;
+    emits_boxed: bool8;
 }
 
 public data OwnerResult [copy] {
@@ -79,10 +79,10 @@ public data OwnerResult [copy] {
 // Mirrors reading.rs::contract_operator_owner.
 public machine contract_operator_owner(
     scope_owner: u64,
-    has_subject: bool,
-    bare_fields: bool,
-    subject_is_record: bool,
-    record_decl_valid: bool,
+    has_subject: bool8,
+    bare_fields: bool8,
+    subject_is_record: bool8,
+    record_decl_valid: bool8,
     record_decl: u64
 ) -> OwnerResult {
     match has_subject && bare_fields {
@@ -96,8 +96,8 @@ public machine contract_operator_owner(
 }
 
 public data PredicateScanResult [copy] {
-    ok: bool;
-    matched: bool;
+    ok: bool8;
+    matched: bool8;
 }
 
 machine is_clause_predicate_loop(
@@ -351,8 +351,8 @@ public machine plan_disjunctive_clause(
 public machine plan_conjunctive_clause(
     exprs: @[ClauseExpr],
     root: u64,
-    has_subject: bool,
-    left_is_conjunction: bool
+    has_subject: bool8,
+    left_is_conjunction: bool8
 ) -> ConjunctivePlanResult {
     match root < exprs.length {
         false -> ConjunctivePlanResult {
@@ -431,7 +431,7 @@ public machine check_foundation_type_clause(
     constructor: u64,
     expected_sort: u64,
     arg_count: u64,
-    has_const_expr: bool
+    has_const_expr: bool8
 ) -> FoundationCheckResult {
     match constructor == FOUNDATION_BOX || constructor == FOUNDATION_SQUASH {
         true -> {

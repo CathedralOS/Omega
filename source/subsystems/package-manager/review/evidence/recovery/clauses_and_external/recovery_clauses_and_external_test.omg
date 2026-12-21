@@ -6,7 +6,7 @@ public trait RecoveryClausesAndExternalTests {
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     match cond {
@@ -170,7 +170,7 @@ machine verify_clause_records_200(
     buf: @[u8],
     pos: @mutable u64,
     idx: u64
-) -> bool
+) -> bool8
     requires buf.length == 200u64 && $pos <= buf.length && idx <= 10u64
     ensures $pos <= buf.length
     terminates by 10u64 - idx {
@@ -186,7 +186,7 @@ machine verify_clause_records_200(
             let pb: |rce|::TagDecodeResult = |rce|::decode_proposition_body_tag_slice(buf, pos);
             let op: |rce|::TagDecodeResult = |rce|::decode_operator_spelling_tag_slice(buf, pos);
             let p1: |rce|::PrimitiveDecodeResult = |rce|::decode_primitive_type_slice(buf, pos);
-            let ok: bool = p0.status == |rce|::REC_OK && p0.tag == |rce|::PRIM_INTEGER && p0.is_signed && p0.bit_width == 64u64 + idx && b0.status == |rce|::REC_OK
+            let ok: bool8 = p0.status == |rce|::REC_OK && p0.tag == |rce|::PRIM_INTEGER && p0.is_signed && p0.bit_width == 64u64 + idx && b0.status == |rce|::REC_OK
                 && b0.tag == (idx as u8) && e0.status == |rce|::REC_OK && e0.tag == |rce|::BIND_NORMALIZED_SYSCALL && l0.status == |rce|::REC_OK
                 && l0.tag == |rce|::LOC_WASM_IMPORT && f0.status == |rce|::REC_OK && f0.tag == 0u8 && a0.status == |rce|::REC_OK && a0.kind == 1u8
                 && a0.value_tag == 2u8 && pb.status == |rce|::REC_OK && pb.tag == 0u8 && op.status == |rce|::REC_OK && op.tag == (idx as u8) && p1.status == |rce|::REC_OK

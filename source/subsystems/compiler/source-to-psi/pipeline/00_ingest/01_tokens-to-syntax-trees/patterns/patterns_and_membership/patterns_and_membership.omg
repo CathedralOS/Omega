@@ -12,11 +12,11 @@ use pattern_row_and_bindings.omg as pattern_bindings;
 public machine patterns_membership_call_needs_rewrite_allocation(
     old_callee: u32,
     new_callee: u32,
-    target_is_static: bool,
+    target_is_static: bool8,
     old_receiver: u32,
     new_receiver: u32,
-    args_changed: bool
-) -> bool {
+    args_changed: bool8
+) -> bool8 {
     |binding_rewrite|::call_needs_rewrite_allocation(old_callee, new_callee, target_is_static, old_receiver, new_receiver, args_changed)
 }
 
@@ -28,6 +28,6 @@ public machine patterns_membership_connector(
 
 public machine patterns_membership_is_static_argument_terminator(
     code: u8
-) -> bool {
+) -> bool8 {
     |pattern_bindings|::is_static_argument_terminator(code)
 }

@@ -17,7 +17,7 @@ public const RC_OP_RELOCATE: u8 = 3u8;
 public data RcTypeRow [copy] {
     type_id: u32;
     shape: u8;
-    owns_linear_claim: bool;
+    owns_linear_claim: bool8;
     referent: u32;
     ref_access: u8;
     items_start: u64;
@@ -32,14 +32,14 @@ public data RcCaseRow [copy] {
 
 public data RcFieldRow [copy] {
     field_id: u32;
-    is_erased: bool;
-    is_structural: bool;
+    is_erased: bool8;
+    is_structural: bool8;
     structural_type: u32;
-    is_u64_scalar: bool;
+    is_u64_scalar: bool8;
 }
 
 public data ViewRefSlotResult [copy] {
-    found: bool;
+    found: bool8;
     case_id: u32;
     field_id: u32;
     referent: u32;
@@ -90,7 +90,7 @@ machine bsearch_rc_type(
 machine rc_types_strictly_sorted_loop(
     types: @[RcTypeRow],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= types.length
     terminates by types.length - idx {
     transition idx >= types.length {
@@ -152,7 +152,7 @@ public machine access_view_reference_slot(
                                                                         false -> none,
                                                                         true -> {
                                                                             let rrow: RcTypeRow = types[rpos];
-                                                                            let is_read_ref: bool = rrow.shape == RC_SHAPE_REF && (rrow.ref_access == RC_ACCESS_SHARED_BORROW
+                                                                            let is_read_ref: bool8 = rrow.shape == RC_SHAPE_REF && (rrow.ref_access == RC_ACCESS_SHARED_BORROW
                                                                                 || rrow.ref_access == RC_ACCESS_MUTABLE_BORROW);
                                                                             transition is_read_ref {
                                                                                 false -> none,
@@ -187,7 +187,7 @@ public machine access_view_reference_slot(
 machine u64_pair_case_ok(
     c: RcCaseRow,
     fields: @[RcFieldRow]
-) -> bool {
+) -> bool8 {
     transition c.fields_len == 2u64 {
         false -> false,
         true -> {
@@ -215,7 +215,7 @@ public machine validate_failure_cases(
     cases: @[RcCaseRow],
     fields: @[RcFieldRow],
     reason_type: u32
-) -> bool {
+) -> bool8 {
     transition rc_types_strictly_sorted_loop(types, 0u64) {
         false -> false,
         true -> {
@@ -256,7 +256,7 @@ public machine validate_storage_qualifications(
     descendants_len: u64,
     granted: u32,
     content: u32
-) -> bool {
+) -> bool8 {
     transition quals.length == 2u64 && descendants_len == 0u64 {
         false -> false,
         true -> {
@@ -270,18 +270,18 @@ public machine validate_storage_qualifications(
 // Mirrors structural case/field/ownership shape checks of `access_result_contract`.
 public machine validate_result_contract_shape(
     op: u8,
-    multiplicity_is_affine: bool,
-    root_quals_empty: bool,
+    multiplicity_is_affine: bool8,
+    root_quals_empty: bool8,
     case_count: u64,
     ready_field_count: u64,
     rejected_field_count: u64,
     ready_ref_access: u8,
     storage_access: u8,
-    returned_empty_non_linear: bool,
-    projected_quals_empty: bool,
-    failures_ok: bool,
-    is_run_owner: bool
-) -> bool {
+    returned_empty_non_linear: bool8,
+    projected_quals_empty: bool8,
+    failures_ok: bool8,
+    is_run_owner: bool8
+) -> bool8 {
     transition !multiplicity_is_affine || !root_quals_empty {
         true -> false,
         false -> {

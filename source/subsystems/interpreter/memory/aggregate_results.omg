@@ -15,7 +15,7 @@ use record_requests.omg as requests;
 
 public data Value [copy] {
     case Word(value: u64);
-    case Boolean(value: bool);
+    case Boolean(value: bool8);
     case Bytes(offset: u64, length: u64);
 }
 
@@ -54,7 +54,7 @@ machine bind(
     cells: @[Field],
     bytes: @[u8],
     vm: @mutable |storage|::InterpreterState
-) -> bool {
+) -> bool8 {
     let found: |storage|::IndexLookupResult = shape(rows, call.result_type);
     transition {
         !found.found || found.index >= rows.length || call.result_place == 0 || |storage|::frame_get_place(vm, call.result_place).found -> false,
@@ -107,7 +107,7 @@ machine write_fields(
     root: u64,
     index: u64,
     vm: @mutable |storage|::InterpreterState
-) -> bool
+) -> bool8
     requires index <= cells.length
     terminates by cells.length - index {
     mutable field: |fields|::FieldDeclaration;
@@ -126,7 +126,7 @@ machine write_field(
     bytes: @[u8],
     root: u64,
     vm: @mutable |storage|::InterpreterState
-) -> bool {
+) -> bool8 {
     let path: |storage|::PathKey = |storage|::path_append(|storage|::empty_path(), |storage|::SEG_KIND_FIELD, field.header.identity as u64);
     transition field.field_type {
         |fields|::FieldType::Scalar { value as kind } -> {

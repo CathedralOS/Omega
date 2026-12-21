@@ -19,9 +19,9 @@ use {system}/virtual_memory/virtual_memory.omg as vm;
 use {omega_source}/source.omg as src;
 
 public data Captured {
-    product: bool;
+    product: bool8;
     files: [|custody|::SourceFile; |authored|::LOCAL_PATH_CAPACITY];
-    executable: [bool; |authored|::LOCAL_PATH_CAPACITY];
+    executable: [bool8; |authored|::LOCAL_PATH_CAPACITY];
     used: u64;
 }
 
@@ -36,7 +36,7 @@ public data Stored [copy] {
 // before opening any newly selected Product member beneath it.
 public machine canonical(
     root: @[u8]
-) -> bool
+) -> bool8
     reaches |auth|::FilesystemMetadataQuery
     blocks? {
     transition |bytes|::no_nul(root) {
@@ -47,7 +47,7 @@ public machine canonical(
 
 machine checked_canonical(
     root: @[u8]
-) -> bool
+) -> bool8
     reaches |auth|::FilesystemMetadataQuery
     blocks?
     requires |bytes|::no_nul(root) {
@@ -71,7 +71,7 @@ public machine read_member<'library>(
     pool: @mutable [u8],
     captured: @mutable Captured,
     slot: u64
-) -> bool
+) -> bool8
     requires slot < captured.files.length && captured.used <= pool.length
     reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
     blocks?
@@ -86,7 +86,7 @@ public machine read_member<'library>(
         _ -> {
             let root: @[u8] = @graph.paths[start..start + length];
             let key: |provenance|::PackageKeyIdentity = |packages|::identity(graph, owner);
-            let stored: bool = match location.root {
+            let stored: bool8 = match location.root {
                 |packages|::Root::Snapshot { .. } -> false,
                 |packages|::Root::Path -> blocks? read_local(root, name, pool, captured, slot),
                 |packages|::Root::Bundled { directory } ->
@@ -138,7 +138,7 @@ machine read_local(
     pool: @mutable [u8],
     captured: @mutable Captured,
     slot: u64
-) -> bool
+) -> bool8
     requires slot < captured.files.length && captured.used <= pool.length
     reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
     blocks?
@@ -152,7 +152,7 @@ machine read_local(
         !blocks? canonical(root) -> false,
         |src|::append_bytes(@mutable prefix[..], 0, root) != length -> false,
         _ -> {
-            let windows: bool = root[0] != 47u8;
+            let windows: bool8 = root[0] != 47u8;
             prefix[length] = match windows {
                 true -> 92u8,
                 false -> 47u8
@@ -223,7 +223,7 @@ machine load(
     terminates?
     crashes? Trap
     crashes? Abort {
-    mutable executable: bool = false;
+    mutable executable: bool8 = false;
     let loaded: |input|::Result = blocks? |input|::read_source(path, @mutable executable);
     transition loaded {
         |input|::Result::Failed { kind as _ } -> Stored::Unavailable,

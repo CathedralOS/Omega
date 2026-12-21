@@ -33,7 +33,7 @@ public machine named(
 public machine builtin_type(
     reference: |syntax|::PageHandle,
     generation: u32,
-    qualified: bool,
+    qualified: bool8,
     tables: @|trees|::SyntaxTreeTables,
     product: @|symbols|::ResolvedSyntaxSideTable,
     typed: @|typing|::TypedSyntaxSideTable,
@@ -87,7 +87,7 @@ machine imported(
     importer: u64,
     scope: u32,
     index: u64
-) -> bool
+) -> bool8
     requires index <= aliases.length
     terminates by aliases.length - index {
     transition {
@@ -121,7 +121,7 @@ public machine parameter(
     file: @|custody|::SourceFile,
     reference: |syntax|::PageHandle,
     generation: u32,
-    qualified: bool,
+    qualified: bool8,
     tables: @|trees|::SyntaxTreeTables,
     product: @|symbols|::ResolvedSyntaxSideTable,
     typed: @|typing|::TypedSyntaxSideTable,

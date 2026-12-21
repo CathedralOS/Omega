@@ -34,7 +34,7 @@ public machine with_edit_bufs<const Test: TestFn>()
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition cond {
@@ -49,7 +49,7 @@ machine slice_eq_loop(
     a: @[u8],
     b: @[u8],
     idx: u64
-) -> bool
+) -> bool8
     requires a.length == b.length
     requires idx <= a.length
     terminates by a.length - idx {
@@ -66,7 +66,7 @@ machine slice_eq_loop(
 machine slice_eq(
     a: @[u8],
     b: @[u8]
-) -> bool {
+) -> bool8 {
     match a.length == b.length {
         true -> slice_eq_loop(a, b, 0u64),
         false -> false
@@ -478,14 +478,14 @@ public machine test_ocreq_structured_lineage_and_phase3_ordering(
     let gh_c1: u64 = append_u8_test(@mutable lin_buf, 0u64, 0u8);
     let gh_c2: u64 = append_framed_test(@mutable lin_buf, gh_c1, "example");
     let gh_len: u64 = append_framed_test(@mutable lin_buf, gh_c2, "pkg");
-    let ok_gh: bool = |id|::package_key_identity_from_ocreq_lineage(@mutable bufs.hasher, @name[..], @lin_buf[0u64..gh_len], @mutable wire_key);
+    let ok_gh: bool8 = |id|::package_key_identity_from_ocreq_lineage(@mutable bufs.hasher, @name[..], @lin_buf[0u64..gh_len], @mutable wire_key);
     let dir_gh: [u8; 32] = |id|::package_key_identity_github(@mutable bufs.hasher, @name[..], "example", "pkg");
     require_true(ok_gh && slice_eq(@wire_key[..], @dir_gh[..]));
 
     // 2. GitLab (tag 1): matches direct helper.
     let gl_c1: u64 = append_u8_test(@mutable lin_buf, 0u64, 1u8);
     let gl_len: u64 = append_framed_test(@mutable lin_buf, gl_c1, "org/pkg");
-    let ok_gl: bool = |id|::package_key_identity_from_ocreq_lineage(@mutable bufs.hasher, @name[..], @lin_buf[0u64..gl_len], @mutable wire_key);
+    let ok_gl: bool8 = |id|::package_key_identity_from_ocreq_lineage(@mutable bufs.hasher, @name[..], @lin_buf[0u64..gl_len], @mutable wire_key);
     let dir_gl: [u8; 32] = |id|::package_key_identity_gitlab(@mutable bufs.hasher, @name[..], "org/pkg");
     require_true(ok_gl && slice_eq(@wire_key[..], @dir_gl[..]));
 
@@ -499,7 +499,7 @@ public machine test_ocreq_structured_lineage_and_phase3_ordering(
     let gs_c7: u64 = append_u8_test(@mutable lin_buf, gs_c6, 174u8);
     let gs_c8: u64 = append_u8_test(@mutable lin_buf, gs_c7, 8u8);
     let gs_len: u64 = append_framed_test(@mutable lin_buf, gs_c8, "org/pkg");
-    let ok_gs: bool = |id|::package_key_identity_from_ocreq_lineage(@mutable bufs.hasher, @name[..], @lin_buf[0u64..gs_len], @mutable wire_key);
+    let ok_gs: bool8 = |id|::package_key_identity_from_ocreq_lineage(@mutable bufs.hasher, @name[..], @lin_buf[0u64..gs_len], @mutable wire_key);
     let dir_gs: [u8; 32] = |id|::package_key_identity_git(@mutable bufs.hasher, @name[..], "ssh-url", true, "git", "git.example", true, "2222", "org/pkg");
     require_true(ok_gs && slice_eq(@wire_key[..], @dir_gs[..]));
 
@@ -541,21 +541,21 @@ public machine test_ocreq_structured_lineage_and_phase3_ordering(
     let ws_c1: u64 = append_u8_test(@mutable lin_buf, 0u64, 3u8);
     let ws_c2: u64 = append_raw_loop_test(@mutable lin_buf, ws_c1, @raw_digest[..], 0u64);
     let ws_len: u64 = append_framed_test(@mutable lin_buf, ws_c2, "member");
-    let ok_ws: bool = |id|::package_key_identity_from_ocreq_lineage(@mutable bufs.hasher, @name[..], @lin_buf[0u64..ws_len], @mutable wire_key);
+    let ok_ws: bool8 = |id|::package_key_identity_from_ocreq_lineage(@mutable bufs.hasher, @name[..], @lin_buf[0u64..ws_len], @mutable wire_key);
     let dir_ws: [u8; 32] = |id|::package_key_identity_workspace(@mutable bufs.hasher, @name[..], raw_digest, "member");
     require_true(ok_ws && slice_eq(@wire_key[..], @dir_ws[..]));
 
     let ex_c1: u64 = append_u8_test(@mutable lin_buf, 0u64, 4u8);
     let ex_c2: u64 = append_raw_loop_test(@mutable lin_buf, ex_c1, @raw_digest[..], 0u64);
     let ex_len: u64 = append_framed_test(@mutable lin_buf, ex_c2, "/example/pkg");
-    let ok_ex: bool = |id|::package_key_identity_from_ocreq_lineage(@mutable bufs.hasher, @name[..], @lin_buf[0u64..ex_len], @mutable wire_key);
+    let ok_ex: bool8 = |id|::package_key_identity_from_ocreq_lineage(@mutable bufs.hasher, @name[..], @lin_buf[0u64..ex_len], @mutable wire_key);
     let dir_ex: [u8; 32] = |id|::package_key_identity_external_local(@mutable bufs.hasher, @name[..], @raw_digest[..], "/example/pkg");
     require_true(ok_ex && slice_eq(@wire_key[..], @dir_ex[..]));
 
     let bn_c1: u64 = append_u8_test(@mutable lin_buf, 0u64, 5u8);
     let bn_c2: u64 = append_raw_loop_test(@mutable lin_buf, bn_c1, @raw_digest[..], 0u64);
     let bn_len: u64 = append_framed_test(@mutable lin_buf, bn_c2, "system");
-    let ok_bn: bool = |id|::package_key_identity_from_ocreq_lineage(@mutable bufs.hasher, @name[..], @lin_buf[0u64..bn_len], @mutable wire_key);
+    let ok_bn: bool8 = |id|::package_key_identity_from_ocreq_lineage(@mutable bufs.hasher, @name[..], @lin_buf[0u64..bn_len], @mutable wire_key);
     let dir_bn: [u8; 32] = |id|::package_key_identity_bundled(@mutable bufs.hasher, @name[..], raw_digest, "system");
     require_true(ok_bn && slice_eq(@wire_key[..], @dir_bn[..]));
 
@@ -637,7 +637,7 @@ machine all_edit_bytes_eq(
     buf: @[u8],
     expected: u8,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= buf.length
     terminates by buf.length - idx {
     transition idx < buf.length {

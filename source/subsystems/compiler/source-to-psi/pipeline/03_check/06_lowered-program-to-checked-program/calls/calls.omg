@@ -18,7 +18,7 @@ use nominal_calls.omg as c_nom;
 public machine arrival_block_exists_in_dense_table(
     block_count: u64,
     query_block_id: u64
-) -> bool {
+) -> bool8 {
     mutable spec: |c_arrivals|::InvariantSpec;
     spec.block_count = block_count;
     spec.block_ids[0u64] = 1u64;
@@ -28,8 +28,8 @@ public machine arrival_block_exists_in_dense_table(
 }
 
 public machine callable_witness_status(
-    input_err: bool,
-    discharge_err: bool
+    input_err: bool8,
+    discharge_err: bool8
 ) -> u64 {
     mutable witness: |c_callable|::ArrivalWitnessSpec = |c_callable|::empty_witness();
     witness.input_err = input_err;
@@ -39,10 +39,10 @@ public machine callable_witness_status(
 }
 
 public machine captured_header_status(
-    has_provider_boundary: bool,
+    has_provider_boundary: bool8,
     result_place: u64,
     captured_count: u64,
-    is_machine_impl: bool
+    is_machine_impl: bool8
 ) -> u64 {
     mutable spec: |c_captured|::CapturedHeaderSpec;
     spec.has_provider_boundary = has_provider_boundary;

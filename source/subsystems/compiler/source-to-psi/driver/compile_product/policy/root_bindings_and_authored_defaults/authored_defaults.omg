@@ -19,15 +19,15 @@ public const DEFAULT_CAPACITY_EXCEEDED: u8 = 7u8;
 public const MAX_HARVESTED_DEFAULTS: u64 = 16u64;
 
 public data AuthoredDefaultStatement [copy] {
-    is_call_statement: bool;
-    target_is_select_provider: bool;
-    target_resolved_to_machine: bool;
+    is_call_statement: bool8;
+    target_is_select_provider: bool8;
+    target_resolved_to_machine: bool8;
     static_argument_count: u64;
     value_argument_count: u64;
-    slot_has_application: bool;
-    provider_has_application: bool;
-    slot_resolved: bool;
-    provider_resolved: bool;
+    slot_has_application: bool8;
+    provider_has_application: bool8;
+    slot_resolved: bool8;
+    provider_resolved: bool8;
     subject_declaration_id: u64;
     provider_symbol_id: u64;
 }
@@ -86,7 +86,7 @@ public machine harvest_authored_defaults_into(
         remaining: u64,
         subject_declaration_id: u64,
         provider_symbol_id: u64
-    ) -> bool
+    ) -> bool8
         reaches none
         requires remaining <= rows.length
         terminates by remaining {

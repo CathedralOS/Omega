@@ -22,18 +22,18 @@ public data SolveResult [copy] {
 }
 
 public data EvalResult [copy] {
-    ok: bool;
+    ok: bool8;
     value: i64;
 }
 
 public data Disjunct3Encoding [copy] {
     outer_tag: u64;
-    has_inner_tag: bool;
+    has_inner_tag: bool8;
     inner_tag: u64;
 }
 
 public data EvidenceLenResult [copy] {
-    ok: bool;
+    ok: bool8;
     len: u64;
 }
 
@@ -41,7 +41,7 @@ const I64_MIN_128: i128 = -9223372036854775808i128;
 const I64_MAX_128: i128 = 9223372036854775807i128;
 
 machine select_u64(
-    cond: bool,
+    cond: bool8,
     when_true: u64,
     when_false: u64
 ) -> u64 {
@@ -52,7 +52,7 @@ machine select_u64(
 }
 
 machine count_evidence_slice_loop(
-    has_literal: @[bool],
+    has_literal: @[bool8],
     idx: u64,
     acc: u64
 ) -> EvidenceLenResult
@@ -72,14 +72,14 @@ machine count_evidence_slice_loop(
 
 // Unbounded slice-backed `correlated_forbidden_roots_evidence` expected `ax_ev` count pre-check.
 public machine expected_branch_evidence_len_slice(
-    has_literal: @[bool]
+    has_literal: @[bool8]
 ) -> EvidenceLenResult {
     count_evidence_slice_loop(has_literal, 0u64, 0u64)
 }
 
 // 1:1 with `correlated_forbidden_roots_evidence` expected `ax_ev` count pre-check.
 public machine expected_branch_evidence_len(
-    has_literal: [bool; 8],
+    has_literal: [bool8; 8],
     step_count: u64
 ) -> u64 {
     let clamped: u64 = match step_count <= 8u64 {
@@ -298,10 +298,10 @@ public machine classify_forbidden_root_branches(
     hi: i64,
     carrier_min: i64,
     carrier_max: i64,
-    dividend_at_m1_ok: bool,
+    dividend_at_m1_ok: bool8,
     dividend_at_m1: i64
 ) -> u64 {
-    let zero_safe: bool = zero_solve.kind == SOLVE_REFUTED || (zero_solve.kind == SOLVE_ROOT && (zero_solve.root_val < lo || zero_solve.root_val > hi));
+    let zero_safe: bool8 = zero_solve.kind == SOLVE_REFUTED || (zero_solve.kind == SOLVE_ROOT && (zero_solve.root_val < lo || zero_solve.root_val > hi));
     transition !zero_safe {
         true -> VERDICT_REJECT,
         false -> {

@@ -16,7 +16,7 @@ public trait InterfaceWireTests {
 }
 
 machine require_true(
-    ok: bool
+    ok: bool8
 )
     crashes? Trap
     ensures ok {
@@ -164,7 +164,7 @@ data StoreScratch {
 machine load(
     enc: @mutable |de|::DomainDigestEncoder,
     key: [u8; 32],
-    trusted: bool,
+    trusted: bool8,
     bytes: @[u8],
     scratch: @mutable StoreScratch
 ) -> |store|::VerifiedEnvelopeSlice {

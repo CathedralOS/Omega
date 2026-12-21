@@ -22,7 +22,7 @@ public data Preparation [copy] {
 public machine prepare(
     parts: |project|::StagedEntry,
     entry: @[u8],
-    windows: bool,
+    windows: bool8,
     storage: @mutable [u8]
 ) -> Preparation
     reaches |auth|::FilesystemMetadataQuery
@@ -55,7 +55,7 @@ machine terminated_length(
 machine resolve(
     parent: @[u8],
     name: @[u8],
-    windows: bool,
+    windows: bool8,
     storage: @mutable [u8]
 ) -> Preparation
     reaches |auth|::FilesystemMetadataQuery
@@ -70,7 +70,7 @@ machine resolve(
 machine resolve_parent(
     parent: @[u8],
     name: @[u8],
-    windows: bool,
+    windows: bool8,
     storage: @mutable [u8]
 ) -> Preparation
     reaches |auth|::FilesystemMetadataQuery
@@ -98,7 +98,7 @@ machine select_entry(
     storage: @mutable [u8],
     root_end: u64,
     name: @[u8],
-    windows: bool
+    windows: bool8
 ) -> Preparation
     reaches |auth|::FilesystemMetadataQuery
     blocks?
@@ -222,7 +222,7 @@ machine inspect_ancestors(
             0
         },
         _ -> {
-            let windows: bool = root != 1;
+            let windows: bool8 = root != 1;
             let suffix: @[u8] = match {
                 directory[end - 1] == 47 || (windows && directory[end - 1] == 92) -> "build.omg",
                 windows -> "\\build.omg",
@@ -263,7 +263,7 @@ machine observe(
     path: @[u8],
     entries: @mutable |project|::CheckEntries,
     selected: @mutable [u8]
-) -> bool
+) -> bool8
     reaches |auth|::FilesystemMetadataQuery + |process|::StandardError
     blocks?
     terminates? {
@@ -278,7 +278,7 @@ machine observe(
                 }
             },
         |fs|::MetadataResult::Ok { meta } -> {
-            let valid: bool = |fs|::metadata_is_file(@meta) || |fs|::metadata_is_symlink(@meta);
+            let valid: bool8 = |fs|::metadata_is_file(@meta) || |fs|::metadata_is_symlink(@meta);
             let prior: u64 = entries.selected_length;
             transition |project|::observe_check_entry(entries, path.length, valid) {
                 |project|::CheckObservation::Selected -> {

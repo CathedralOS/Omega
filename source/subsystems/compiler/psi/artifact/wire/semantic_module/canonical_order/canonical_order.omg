@@ -37,20 +37,20 @@ public data TripleKey [copy] {
 
 public data CallbackAppItem [copy] {
     application_index: u64;
-    has_boundary: bool;
-    boundary_identity_matches: bool;
-    entry_admitted: bool;
-    requirement_nonempty: bool;
-    owner_app_nonempty: bool;
-    published_contract_nonzero: bool;
-    body_contract_nonzero: bool;
+    has_boundary: bool8;
+    boundary_identity_matches: bool8;
+    entry_admitted: bool8;
+    requirement_nonempty: bool8;
+    owner_app_nonempty: bool8;
+    published_contract_nonzero: bool8;
+    body_contract_nonzero: bool8;
 }
 
 public data BoundaryAppArg [copy] {
     binder_ordinal: u32;
-    is_const: bool;
-    const_type_nonempty: bool;
-    const_encoding_nonempty: bool;
+    is_const: bool8;
+    const_type_nonempty: bool8;
+    const_encoding_nonempty: bool8;
 }
 
 public data FloatEqualityItem [copy] {
@@ -61,14 +61,14 @@ public data FloatEqualityItem [copy] {
 
 public data FloatProjectionItem [copy] {
     result_id: u32;
-    is_transitional_input: bool;
+    is_transitional_input: bool8;
     source_id: u32;
 }
 
 public data ObsQualItem [copy] {
     sort_key: u64;
     domain_id: u64;
-    is_whole_root: bool;
+    is_whole_root: bool8;
 }
 
 public data ParamOrderItem [copy] {
@@ -85,7 +85,7 @@ public data IdentityReshuffleItem [copy] {
     claim_id: u64;
     output_key: u64;
     output_case_tag: u64;
-    output_has_case_prefix: bool;
+    output_has_case_prefix: bool8;
     input_key: u64;
     projections_key: u64;
     proj_start: u64;
@@ -93,7 +93,7 @@ public data IdentityReshuffleItem [copy] {
 }
 
 public data CleanupDiscardItem [copy] {
-    is_discard_residual: bool;
+    is_discard_residual: bool8;
     home_id: u64;
     route_key: u64;
 }
@@ -104,9 +104,9 @@ machine strictly_increasing_u64_loop(
     items: @[u64],
     start: u64,
     rem: u64,
-    has_prev: bool,
+    has_prev: bool8,
     prev: u64
-) -> bool
+) -> bool8
     terminates by rem {
     match rem == 0u64 {
         true -> true,
@@ -130,14 +130,14 @@ machine strictly_increasing_u64_loop(
 
 public machine strictly_increasing_u64(
     items: @[u64]
-) -> bool {
+) -> bool8 {
     strictly_increasing_u64_loop(items, 0u64, items.length, false, 0u64)
 }
 
 machine pair_lt(
     a: PairKey,
     b: PairKey
-) -> bool {
+) -> bool8 {
     match a.first < b.first {
         true -> true,
         false ->
@@ -152,7 +152,7 @@ machine strictly_increasing_pair_loop(
     items: @[PairKey],
     idx: u64,
     prev: PairKey
-) -> bool
+) -> bool8
     requires idx <= items.length
     terminates by items.length - idx {
     match idx >= items.length {
@@ -167,7 +167,7 @@ machine strictly_increasing_pair_loop(
 
 public machine strictly_increasing_pair(
     items: @[PairKey]
-) -> bool {
+) -> bool8 {
     match items.length <= 1u64 {
         true -> true,
         false -> strictly_increasing_pair_loop(items, 1u64, items[0u64])
@@ -177,7 +177,7 @@ public machine strictly_increasing_pair(
 machine triple_lt(
     a: TripleKey,
     b: TripleKey
-) -> bool {
+) -> bool8 {
     match a.first < b.first {
         true -> true,
         false ->
@@ -200,7 +200,7 @@ machine strictly_increasing_triple_loop(
     items: @[TripleKey],
     idx: u64,
     prev: TripleKey
-) -> bool
+) -> bool8
     requires idx <= items.length
     terminates by items.length - idx {
     match idx >= items.length {
@@ -215,7 +215,7 @@ machine strictly_increasing_triple_loop(
 
 public machine strictly_increasing_triple(
     items: @[TripleKey]
-) -> bool {
+) -> bool8 {
     match items.length <= 1u64 {
         true -> true,
         false -> strictly_increasing_triple_loop(items, 1u64, items[0u64])
@@ -227,7 +227,7 @@ public machine strictly_increasing_triple(
 machine validate_callbacks_loop(
     apps: @[CallbackAppItem],
     idx: u64,
-    has_prev: bool,
+    has_prev: bool8,
     prev_idx: u64
 ) -> u32
     requires idx <= apps.length
@@ -236,21 +236,21 @@ machine validate_callbacks_loop(
         true -> OK,
         false -> {
             let app: CallbackAppItem = apps[idx];
-            let order_ok: bool = match has_prev {
+            let order_ok: bool8 = match has_prev {
                 false -> true,
                 true -> app.application_index > prev_idx
             };
             match order_ok {
                 false -> ERR_NONCANONICAL_ORDER,
                 true -> {
-                    let inbound_ok: bool = match app.has_boundary {
+                    let inbound_ok: bool8 = match app.has_boundary {
                         true -> app.boundary_identity_matches,
                         false -> !app.entry_admitted
                     };
                     match inbound_ok {
                         false -> ERR_CALLBACK_INBOUND,
                         true -> {
-                            let contract_ok: bool = app.requirement_nonempty && app.owner_app_nonempty && app.published_contract_nonzero && app.body_contract_nonzero;
+                            let contract_ok: bool8 = app.requirement_nonempty && app.owner_app_nonempty && app.published_contract_nonzero && app.body_contract_nonzero;
                             match contract_ok {
                                 false -> ERR_CALLBACK_CONTRACT,
                                 true -> validate_callbacks_loop(apps, idx + 1u64, true, app.application_index)
@@ -377,9 +377,9 @@ machine obs_strictly_increasing(
     items: @[ObsQualItem],
     start: u64,
     rem: u64,
-    has_prev: bool,
+    has_prev: bool8,
     prev_key: u64
-) -> bool
+) -> bool8
     terminates by rem {
     match rem == 0u64 {
         true -> true,
@@ -406,7 +406,7 @@ machine slice_contains_u64(
     start: u64,
     rem: u64,
     needle: u64
-) -> bool
+) -> bool8
     terminates by rem {
     match rem == 0u64 {
         true -> false,
@@ -428,7 +428,7 @@ machine slice_contains_obs(
     rem: u64,
     key: u64,
     domain: u64
-) -> bool
+) -> bool8
     terminates by rem {
     match rem == 0u64 {
         true -> false,
@@ -456,7 +456,7 @@ machine check_obs_subset(
     obs: @[ObsQualItem],
     o_start: u64,
     o_rem: u64
-) -> bool
+) -> bool8
     terminates by o_rem {
     match o_rem == 0u64 {
         true -> true,
@@ -465,7 +465,7 @@ machine check_obs_subset(
                 true -> false,
                 false -> {
                     let row: ObsQualItem = obs[o_start];
-                    let ok: bool = match row.is_whole_root {
+                    let ok: bool8 = match row.is_whole_root {
                         true -> slice_contains_u64(whole, w_start, w_count, row.domain_id),
                         false -> slice_contains_obs(proj, p_start, p_count, row.sort_key, row.domain_id)
                     };
@@ -567,7 +567,7 @@ public machine validate_parameter_order(
 machine reshuffle_lt(
     a: IdentityReshuffleItem,
     b: IdentityReshuffleItem
-) -> bool {
+) -> bool8 {
     match a.claim_id < b.claim_id {
         true -> true,
         false ->
@@ -581,7 +581,7 @@ machine reshuffle_lt(
 machine is_case_alternative(
     a: IdentityReshuffleItem,
     b: IdentityReshuffleItem
-) -> bool {
+) -> bool8 {
     a.output_has_case_prefix && b.output_has_case_prefix && a.output_case_tag != b.output_case_tag
 }
 
@@ -590,7 +590,7 @@ machine check_claim_run_compatible(
     run_idx: u64,
     pos: u64,
     row: IdentityReshuffleItem
-) -> bool
+) -> bool8
     requires run_idx <= pos
     requires pos <= rows.length
     terminates by pos - run_idx {
@@ -598,7 +598,7 @@ machine check_claim_run_compatible(
         true -> true,
         false -> {
             let prev: IdentityReshuffleItem = rows[run_idx];
-            let ok: bool = prev.input_key == row.input_key && prev.projections_key == row.projections_key && is_case_alternative(prev, row);
+            let ok: bool8 = prev.input_key == row.input_key && prev.projections_key == row.projections_key && is_case_alternative(prev, row);
             match ok {
                 false -> false,
                 true -> check_claim_run_compatible(rows, run_idx + 1u64, pos, row)
@@ -665,7 +665,7 @@ machine tail_has_duplicate_discard(
     home_id: u64,
     route_key: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= actions.length
     terminates by actions.length - idx {
     match idx >= actions.length {

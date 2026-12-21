@@ -127,9 +127,9 @@ public machine lookup_machine_index_slices(
 public machine compute_block_retires_structural_slices(
     blocks: @[|vm|::BlockStructuralSummary],
     block_count: u64,
-    dominates_matrix: @[bool],
+    dominates_matrix: @[bool8],
     struct_indices_scratch: @mutable [u64],
-    out_retires: @mutable [bool]
+    out_retires: @mutable [bool8]
 ) -> |vm|::StructuralRetirementSliceResult {
     |vm|::compute_block_retires_structural_slices(blocks, block_count, dominates_matrix, struct_indices_scratch, out_retires)
 }
@@ -139,25 +139,25 @@ public machine compute_block_retires_structural_mask_slices(
     block_count: u64,
     dom_masks: @[u64],
     struct_indices_scratch: @mutable [u64],
-    out_retires: @mutable [bool]
+    out_retires: @mutable [bool8]
 ) -> |vm|::StructuralRetirementSliceResult {
     |vm|::compute_block_retires_structural_mask_slices(blocks, block_count, dom_masks, struct_indices_scratch, out_retires)
 }
 
 public machine execute_fast_u64_binop_slice(
-    present: @mutable [bool],
+    present: @mutable [bool8],
     values: @mutable [u64],
     operation_kind: u64,
     destination_slot: u64,
     left_slot: u64,
     right_slot: u64,
-    has_obligation: bool
+    has_obligation: bool8
 ) -> u64 {
     |vm|::execute_fast_u64_binop_slice(present, values, operation_kind, destination_slot, left_slot, right_slot, has_obligation)
 }
 
 public machine execute_fast_u64_cmp_slice(
-    present: @mutable [bool],
+    present: @mutable [bool8],
     values: @mutable [u64],
     operation_kind: u64,
     destination_slot: u64,
@@ -171,18 +171,18 @@ public machine compute_edge_has_self_rebind_slice(
     arg_slots: @[u64],
     param_slots: @[u64],
     arg_count: u64
-) -> bool {
+) -> bool8 {
     |vm|::compute_edge_has_self_rebind_slice(arg_slots, param_slots, arg_count)
 }
 
 public machine execute_fast_edge_binding_slices(
-    present: @mutable [bool],
+    present: @mutable [bool8],
     values: @mutable [u64],
     arg_slots: @[u64],
     param_slots: @[u64],
     arg_count: u64,
-    has_self_rebind: bool,
-    has_live_frontier_or_claims: bool,
+    has_self_rebind: bool8,
+    has_live_frontier_or_claims: bool8,
     staged_values: @mutable [u64]
 ) -> u64 {
     |vm|::execute_fast_edge_binding_slices(present, values, arg_slots, param_slots, arg_count, has_self_rebind, has_live_frontier_or_claims, staged_values)
@@ -191,7 +191,7 @@ public machine execute_fast_edge_binding_slices(
 public machine fast_array_table_set_slices(
     state: |vm|::FastArrayTableState,
     descriptors: @mutable [|vm|::FastArraySlotDescriptor],
-    present_pool: @mutable [bool],
+    present_pool: @mutable [bool8],
     value_pool: @mutable [u64],
     version: u64,
     opaque_identity: u64,
@@ -217,7 +217,7 @@ public machine fast_array_table_set_slices(
 public machine fast_array_table_get_slices(
     state: |vm|::FastArrayTableState,
     descriptors: @[|vm|::FastArraySlotDescriptor],
-    present_pool: @[bool],
+    present_pool: @[bool8],
     value_pool: @[u64],
     version: u64,
     opaque_identity: u64,

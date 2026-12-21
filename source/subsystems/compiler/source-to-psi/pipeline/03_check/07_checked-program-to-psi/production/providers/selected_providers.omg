@@ -81,13 +81,13 @@ machine arguments(
     names: @[|syntax|::SyntaxSpan],
     work: @mutable |surface|::Declaration,
     index: u64
-) -> bool
+) -> bool8
     requires index <= args.length
     terminates by args.length - index {
     transition {
         index == args.length -> true,
         _ -> {
-            let added: bool = match index < names.length {
+            let added: bool8 = match index < names.length {
                 true -> |surface|::append_parameter(work, declared(pool, names[index])),
                 false -> |surface|::append_parameter(work, spelling(args[index]))
             };
@@ -105,7 +105,7 @@ machine method(
     member: u32,
     owner: u32,
     work: @mutable Workspace
-) -> bool {
+) -> bool8 {
     let signature: u32 = |types|::boundary_signature(typed, member);
     let slot: u64 = (member as u64) -| 1;
     let offset: u64 = |types|::type_data_a(@typed.pool, signature) as u64;
@@ -196,7 +196,7 @@ machine has_called_member(
     boundaries: @[u32],
     member: u32,
     remaining: u32
-) -> bool
+) -> bool8
     terminates by remaining {
     let slot: u64 = (member as u64) -| 1;
     transition {
@@ -217,7 +217,7 @@ machine members(
     work: @mutable Workspace,
     member: u32,
     remaining: u32
-) -> bool
+) -> bool8
     terminates by remaining {
     let slot: u64 = (member as u64) -| 1;
     transition {
@@ -241,7 +241,7 @@ machine publish_one(
     key: [u8; 32],
     work: @mutable Workspace,
     input: @mutable |codec|::CanonicalPublishInput
-) -> bool {
+) -> bool8 {
     let slot: u64 = (provider as u64) -| 1;
     |surface|::reset(@mutable work.declaration);
     transition {
@@ -284,8 +284,8 @@ public machine publish(
     key: [u8; 32],
     work: @mutable Workspace,
     input: @mutable |codec|::CanonicalPublishInput
-) -> bool {
-    mutable seen: [bool; |symbols|::MAX_SYMBOLS];
+) -> bool8 {
+    mutable seen: [bool8; |symbols|::MAX_SYMBOLS];
     transition {
         target > 255 || program.boundary_provider_selection_count > program.boundary_provider_selections.length -> false,
         _ -> {
@@ -320,9 +320,9 @@ public machine publish(
         key: [u8; 32],
         work: @mutable Workspace,
         input: @mutable |codec|::CanonicalPublishInput,
-        seen: @mutable [bool],
+        seen: @mutable [bool8],
         index: u64
-    ) -> bool
+    ) -> bool8
         requires index <= rows.length
         terminates by rows.length - index {
         transition {
@@ -341,7 +341,7 @@ public machine publish(
                             owner == 0 || slot >= seen.length || slot >= resolved.symbol_is_boundary_trait.length || !resolved.symbol_is_boundary_trait[slot] ->
                                 false,
                             _ -> {
-                                let ok: bool = seen[slot] || publish_one(
+                                let ok: bool8 = seen[slot] || publish_one(
                                     program,
                                     resolved,
                                     typed,

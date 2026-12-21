@@ -631,7 +631,7 @@ public machine test_bundled_test_group_header()
         a: @[u8],
         b: @[u8],
         i: u64
-    ) -> bool
+    ) -> bool8
         requires i <= a.length && a.length == b.length
         terminates by a.length - i {
         transition i < a.length {
@@ -645,7 +645,7 @@ public machine test_bundled_test_group_header()
     }
 
     machine require_ok(
-        ok: bool
+        ok: bool8
     )
         crashes? Trap {
         transition ok {

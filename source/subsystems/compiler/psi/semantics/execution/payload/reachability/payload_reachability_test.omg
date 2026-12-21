@@ -9,7 +9,7 @@ public trait PayloadReachabilityTests {
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition cond {
@@ -350,7 +350,7 @@ public machine test_reaches_entry_dense_and_pending_homes()
             bindings_len: 0u64
         }
     ];
-    mutable known: [bool; 5];
+    mutable known: [bool8; 5];
     // Querying 1 reaches entry 0 and marks known[1] = true
     let r1: |er|::EntryReachOutcome = |er|::reaches_entry_dense(@edges[..], 5u64, 0u64, 1u64, @mutable known[..]);
     require_true(r1.valid && r1.reaches && known[1u64]);
@@ -714,7 +714,7 @@ public machine test_wired_all_payload_reachability_entrypoints()
     satisfies PayloadReachabilityTests::run
     crashes? Trap {
     let no_edges: [|pr|::FlowEdgeDesc; 0] = [];
-    mutable known: [bool; 2] = [false, false];
+    mutable known: [bool8; 2] = [false, false];
     let res: |er|::EntryReachOutcome = |entry|::payload_reachability_reaches_entry_dense(@no_edges[..], 2u64, 0u64, 0u64, @mutable known[..]);
     require_true(res.valid && res.reaches);
 
@@ -847,8 +847,8 @@ public machine test_unbounded_payload_reachability_past_legacy_caps()
     ).valid);
 
     // 2. Entry reachability past ER_MAX_POSITIONS=16 (70 nodes).
-    mutable known70: [bool; 70];
-    mutable vis70: [bool; 70];
+    mutable known70: [bool8; 70];
+    mutable vis70: [bool8; 70];
     mutable q70: [u64; 70];
     // Legacy wrapper refuses 70 > 16.
     require_true(!|er|::reaches_entry_dense(@edges[..], 70u64, 0u64, 69u64, @mutable known70[..]).valid);
@@ -889,7 +889,7 @@ public machine test_unbounded_payload_reachability_past_legacy_caps()
     mutable right_pos: [u64; 2];
     mutable right_edges: [u64; 2];
     mutable conds70: [|pr|::BoolConds; 70];
-    mutable in_q70: [bool; 70];
+    mutable in_q70: [bool8; 70];
     require_true(|entry|::payload_reachability_predecessors_backward_slices(
         @positions[..],
         @edges[..],

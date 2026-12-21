@@ -13,19 +13,19 @@ data PoolWrite [copy] {
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> ok(),
         _ -> fail()
     }
+
     machine ok() {
     }
+
     machine fail()
-        crashes? Trap
-    {
+        crashes? Trap {
         crash Trap;
     }
 }
@@ -37,8 +37,7 @@ machine append_literal(
 ) -> PoolWrite
     requires pool_len <= pool.length
     ensures result.next_len <= pool.length
-    crashes? Trap
-{
+    crashes? Trap {
     transition text.length <= pool.length - pool_len {
         false -> {
             crash Trap;
@@ -60,8 +59,7 @@ machine copy_literal(
     requires dst <= pool.length
     requires src.length <= pool.length - dst
     requires idx <= src.length
-    terminates by src.length - idx
-{
+    terminates by src.length - idx {
     transition idx == src.length {
         true -> {},
         false -> {
@@ -73,8 +71,7 @@ machine copy_literal(
 
 public machine test_required_outputs_and_scope_policy()
     satisfies FilesystemScopeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable pool: [u8; 512];
     let p0: PoolWrite = append_literal(@mutable pool[..], 0u64, "dir/z.bin");
     let p1: PoolWrite = append_literal(@mutable pool[..], p0.next_len, "dir-a");
@@ -228,8 +225,7 @@ public machine test_required_outputs_and_scope_policy()
 
 public machine test_delegated_memory_tree_and_successor_freeze()
     satisfies FilesystemScopeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable pool: [u8; 512];
     let p_a_one: PoolWrite = append_literal(@mutable pool[..], 0u64, "a/one.txt");
     let p_first: PoolWrite = append_literal(@mutable pool[..], p_a_one.next_len, "first");
@@ -486,8 +482,7 @@ public machine test_delegated_memory_tree_and_successor_freeze()
 
 public machine test_wired_filesystem_scope_entrypoints()
     satisfies FilesystemScopeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let pool: [u8; 3] = [115u8, 114u8, 99u8];
     let sp_ok: |core|::TextSpan = |core|::TextSpan { offset: 0u64, len: 3u64 };
     let sp_bad: |core|::TextSpan = |core|::TextSpan { offset: 2u64, len: 3u64 };
@@ -504,14 +499,13 @@ machine append_indexed_path(
     pool: @mutable [u8],
     pool_len: u64,
     path_number: u64,
-    with_child_segment: bool
+    with_child_segment: bool8
 ) -> PoolWrite
     requires pool.length <= 4096u64
     requires pool_len <= pool.length
     requires path_number < 100u64
     ensures result.next_len <= pool.length
-    crashes? Trap
-{
+    crashes? Trap {
     transition pool_len + 11u64 <= pool.length {
         false -> {
             crash Trap;
@@ -562,8 +556,7 @@ machine fill_reverse_indexed_paths(
     requires index <= count
     ensures result <= pool.length
     terminates by count - index
-    crashes? Trap
-{
+    crashes? Trap {
     transition index == count {
         true -> pool_len,
         false -> {
@@ -587,8 +580,7 @@ machine verify_roster_matches_expected(
     requires count <= expected.length
     requires index <= count
     terminates by count - index
-    crashes? Trap
-{
+    crashes? Trap {
     transition index == count {
         true -> {},
         false -> {
@@ -600,8 +592,7 @@ machine verify_roster_matches_expected(
 
 public machine test_canonicalize_required_outputs_large_reverse_and_collisions()
     satisfies FilesystemScopeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable pool: [u8; 2048];
     mutable inputs: [|core|::TextSpan; 68];
     mutable expected_sorted: [|core|::TextSpan; 64];

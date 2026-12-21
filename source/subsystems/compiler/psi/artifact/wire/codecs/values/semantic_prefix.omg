@@ -49,7 +49,7 @@ public machine has_text(
     bytes: @[u8],
     names: @[IdentitySlot],
     id: u32
-) -> bool {
+) -> bool8 {
     let i: u64 = id as u64;
     i != 0 && i < names.length && names[i].start < names[i].end && names[i].end <= bytes.length
 }
@@ -79,7 +79,7 @@ machine write_entry(
     out: @mutable [u8],
     writer: @mutable |records|::WireWriter,
     entry: CallableEntry
-) -> bool {
+) -> bool8 {
     match entry {
         CallableEntry::None -> (|records|::write_u8(writer, out, 0) == |err|::CODEC_OK),
         CallableEntry::Machine { id } -> write_callable(out, writer, 1, id),
@@ -92,7 +92,7 @@ machine write_callable(
     writer: @mutable |records|::WireWriter,
     tag: u8,
     id: u64
-) -> bool {
+) -> bool8 {
     id != 0 && |records|::write_u8(writer, out, 1) == |err|::CODEC_OK && |records|::write_u8(writer, out, tag) == |err|::CODEC_OK && |records|::write_id(
         writer,
         out,
@@ -106,7 +106,7 @@ machine write_identities(
     identity_text: @[u8],
     live_identities: @[IdentitySlot],
     identity_index: u64
-) -> bool
+) -> bool8
     requires identity_index <= live_identities.length
     terminates by live_identities.length - identity_index {
     transition identity_index < live_identities.length {
@@ -221,7 +221,7 @@ machine read_callable(
 machine charge(
     work: @mutable |loading|::LoadAccount,
     units: u64
-) -> bool {
+) -> bool8 {
     let res: |loading|::LoadChargeResult = |loading|::load_account_charge($work, units);
     $work = res.account;
     res.status == |loading|::LOAD_OK
@@ -375,7 +375,7 @@ machine insert(
         !charge(work, 1) -> InsertResult::Exhausted,
         _ -> {
             let cell: u64 = slots.length - (pair + 1);
-            let first: bool = bucket % 2 == 0;
+            let first: bool8 = bucket % 2 == 0;
             let prior_index: u64 = match first {
                 true -> slots[cell].start,
                 false -> slots[cell].end
@@ -402,7 +402,7 @@ machine insert(
                             InsertResult::Exhausted,
                         _ -> {
                             let len: u64 = current.end - current.start;
-                            let same_len: bool = prior.end - prior.start == len;
+                            let same_len: bool8 = prior.end - prior.start == len;
                             transition {
                                 same_len && !charge(work, len) -> InsertResult::Exhausted,
                                 same_len && same_bytes(@encoded[current.start..current.end], @encoded[prior.start..prior.end], 0) -> InsertResult::Duplicate,
@@ -426,7 +426,7 @@ machine same_bytes(
     a: @[u8],
     b: @[u8],
     byte_index: u64
-) -> bool
+) -> bool8
     requires byte_index <= a.length && byte_index <= b.length
     terminates by a.length - byte_index {
     transition byte_index < a.length && byte_index < b.length {

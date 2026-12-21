@@ -56,7 +56,7 @@ public data OffsetFieldEntry [copy] {
     field_id: u64;
     element_index: u64;
     bit_width: u16;
-    has_element_index: bool;
+    has_element_index: bool8;
 }
 
 public data OffsetReferenceEntry [copy] {
@@ -67,8 +67,8 @@ public data OffsetReferenceEntry [copy] {
 public data ProviderLeaseLedger [copy] {
     active_lease_count: u64;
     released_queue_count: u64;
-    has_sponsor_failure: bool;
-    has_live_process: bool;
+    has_sponsor_failure: bool8;
+    has_live_process: bool8;
 }
 
 public data RepetitionDimension [copy] {
@@ -85,7 +85,7 @@ public data ScalarOffsetResult [copy] {
 public data ReferenceDependency [copy] {
     argument_index: u64;
     anchor_prefix_length: u64;
-    is_stored: bool;
+    is_stored: bool8;
     dependency_access: u8;
 }
 
@@ -94,7 +94,7 @@ machine verify_public_intervals_loop(
     interval_index: u64,
     interval_count: u64,
     record_byte_size: u64,
-    has_prior_non_empty: bool,
+    has_prior_non_empty: bool8,
     prior_end_offset: u64
 ) -> u8
     requires interval_count <= intervals.length
@@ -173,7 +173,7 @@ machine find_completed_schema_loop(
                     match entry.structural_type_id == structural_type_id && entry.public_shape_id == public_shape_id {
                         true -> entry.node_index,
                         false -> {
-                            let is_less: bool = (entry.structural_type_id < structural_type_id) || (entry.structural_type_id == structural_type_id
+                            let is_less: bool8 = (entry.structural_type_id < structural_type_id) || (entry.structural_type_id == structural_type_id
                                 && entry.public_shape_id < public_shape_id);
                             match is_less {
                                 true -> find_completed_schema_loop(entries, count, mid_index + 1u64, span_minus_one - half, structural_type_id, public_shape_id),
@@ -200,7 +200,7 @@ public machine find_completed_schema_node(
             match first.structural_type_id == structural_type_id && first.public_shape_id == public_shape_id {
                 true -> first.node_index,
                 false -> {
-                    let target_before_first: bool = (structural_type_id < first.structural_type_id) || (structural_type_id == first.structural_type_id
+                    let target_before_first: bool8 = (structural_type_id < first.structural_type_id) || (structural_type_id == first.structural_type_id
                         && public_shape_id < first.public_shape_id);
                     match target_before_first {
                         true -> SCHEMA_NODE_NOT_FOUND,
@@ -213,7 +213,7 @@ public machine find_completed_schema_node(
                                     match last.structural_type_id == structural_type_id && last.public_shape_id == public_shape_id {
                                         true -> last.node_index,
                                         false -> {
-                                            let target_after_last: bool = (structural_type_id > last.structural_type_id) || (structural_type_id == last.structural_type_id
+                                            let target_after_last: bool8 = (structural_type_id > last.structural_type_id) || (structural_type_id == last.structural_type_id
                                                 && public_shape_id > last.public_shape_id);
                                             match target_after_last || last_index <= 1u64 {
                                                 true -> SCHEMA_NODE_NOT_FOUND,
@@ -387,13 +387,13 @@ machine match_array_elements_loop(
     field_count: u64,
     start_field_index: u64,
     expected_field_id: u64,
-    is_array: bool,
+    is_array: bool8,
     element_index: u64,
     element_count: u64,
     current_offset: u64,
     element_bytes: u64,
     bit_width: u16
-) -> bool
+) -> bool8
     requires field_count <= fields_by_offset.length
     requires element_index <= element_count
     requires start_field_index <= field_count
@@ -409,7 +409,7 @@ machine match_array_elements_loop(
                 true -> false,
                 false -> {
                     let entry: OffsetFieldEntry = fields_by_offset[slot_index];
-                    let path_matches: bool = (entry.field_id == expected_field_id) && (entry.has_element_index == is_array) && (!is_array || entry.element_index == element_index)
+                    let path_matches: bool8 = (entry.field_id == expected_field_id) && (entry.has_element_index == is_array) && (!is_array || entry.element_index == element_index)
                         && (entry.bit_width == bit_width);
                     match path_matches {
                         false -> false,
@@ -438,7 +438,7 @@ machine match_array_elements_loop(
 }
 
 data CheckedU64 [copy] {
-    ok: bool;
+    ok: bool8;
     value: u64;
 }
 
@@ -473,7 +473,7 @@ machine checked_mul_u64_loop(
     match right == 0u64 {
         true -> CheckedU64 { ok: true, value: accumulator },
         false -> {
-            let is_odd: bool = (right % 2u64) == 1u64;
+            let is_odd: bool8 = (right % 2u64) == 1u64;
             let remaining_after_acc: u64 = 18446744073709551615u64 - accumulator;
             match is_odd && left > remaining_after_acc {
                 true -> CheckedU64 { ok: false, value: 0u64 },
@@ -530,7 +530,7 @@ machine match_integer_record_loop(
             match contract.contract_kind == CONTRACT_KIND_REFERENCE {
                 true -> {
                     let ref_slot: u64 = find_reference_index_by_offset(references_by_offset, reference_count, matched_references, current_offset);
-                    let valid_ref: bool = (ref_slot != SCHEMA_NODE_NOT_FOUND) && ((current_offset % 8u64) == 0u64) && (codec_alignment >= 8u64)
+                    let valid_ref: bool8 = (ref_slot != SCHEMA_NODE_NOT_FOUND) && ((current_offset % 8u64) == 0u64) && (codec_alignment >= 8u64)
                         && (current_offset <= (18446744073709551615u64 - 8u64)) && (matched_references < 18446744073709551615u64);
                     match valid_ref {
                         false -> INTEGER_RECORD_MATCH_MISSING_OR_MISMATCHED_SLOT,
@@ -558,13 +558,13 @@ machine match_integer_record_loop(
                     }
                 },
                 false -> {
-                    let is_array: bool = contract.contract_kind == CONTRACT_KIND_FIXED_ARRAY;
-                    let is_scalar: bool = contract.contract_kind == CONTRACT_KIND_SCALAR;
+                    let is_array: bool8 = contract.contract_kind == CONTRACT_KIND_FIXED_ARRAY;
+                    let is_scalar: bool8 = contract.contract_kind == CONTRACT_KIND_SCALAR;
                     let element_count: u64 = match is_scalar {
                         true -> 1u64,
                         false -> contract.element_count
                     };
-                    let valid_contract: bool = (is_scalar || is_array) && (contract.bit_width > 0u16) && ((contract.bit_width % 8u16) == 0u16)
+                    let valid_contract: bool8 = (is_scalar || is_array) && (contract.bit_width > 0u16) && ((contract.bit_width % 8u16) == 0u16)
                         && (element_count > 0u64);
                     match valid_contract {
                         false -> INTEGER_RECORD_MATCH_INVALID_CONTRACT,
@@ -578,7 +578,7 @@ machine match_integer_record_loop(
                                         true -> INTEGER_RECORD_MATCH_MISSING_OR_MISMATCHED_SLOT,
                                         false -> {
                                             let first_entry: OffsetFieldEntry = fields_by_offset[first_slot];
-                                            let elements_ok: bool = match is_scalar {
+                                            let elements_ok: bool8 = match is_scalar {
                                                 true -> !first_entry.has_element_index && (first_entry.bit_width == contract.bit_width),
                                                 false ->
                                                     match_array_elements_loop(
@@ -598,7 +598,7 @@ machine match_integer_record_loop(
                                                 true -> CheckedU64 { ok: true, value: element_bytes },
                                                 false -> checked_mul_u64_loop(element_bytes, element_count, 0u64)
                                             };
-                                            let can_advance: bool = elements_ok && span_bytes.ok && (current_offset <= (18446744073709551615u64 - span_bytes.value))
+                                            let can_advance: bool8 = elements_ok && span_bytes.ok && (current_offset <= (18446744073709551615u64 - span_bytes.value))
                                                 && (matched_leaves <= (18446744073709551615u64 - element_count));
                                             match can_advance {
                                                 false -> INTEGER_RECORD_MATCH_MISSING_OR_MISMATCHED_SLOT,
@@ -735,7 +735,7 @@ machine dimension_position_seen_before(
     scan_index: u64,
     limit_index: u64,
     target_position: u64
-) -> bool
+) -> bool8
     requires limit_index <= dimensions.length
     requires scan_index <= limit_index
     terminates by limit_index - scan_index {
@@ -754,7 +754,7 @@ machine validate_scalar_dimensions_loop(
     dimension_index: u64,
     dimension_count: u64,
     segment_count: u64
-) -> bool
+) -> bool8
     requires dimension_count <= dimensions.length
     requires dimension_index <= dimension_count
     terminates by dimension_count - dimension_index {
@@ -793,7 +793,7 @@ machine resolve_scalar_repetition_loop(
     terminates by segment_count - segment_index {
     match segment_index == segment_count {
         true -> {
-            let fits: bool = (current_offset <= allocation_byte_size) && (scalar_byte_extent <= (allocation_byte_size - current_offset));
+            let fits: bool8 = (current_offset <= allocation_byte_size) && (scalar_byte_extent <= (allocation_byte_size - current_offset));
             match fits {
                 true -> ScalarOffsetResult { status: SCALAR_OFFSET_OK, byte_offset: current_offset },
                 false -> ScalarOffsetResult { status: SCALAR_OFFSET_OVERFLOW_OR_BOUNDS, byte_offset: 0u64 }
@@ -886,9 +886,9 @@ public machine verify_original_loan_geometry(
     view_alignment: u64,
     home_extent: u64,
     home_alignment: u64
-) -> bool {
-    let view_pow2: bool = view_alignment > 0u64 && (view_alignment & (view_alignment - 1u64)) == 0u64;
-    let home_pow2: bool = home_alignment > 0u64 && (home_alignment & (home_alignment - 1u64)) == 0u64;
+) -> bool8 {
+    let view_pow2: bool8 = view_alignment > 0u64 && (view_alignment & (view_alignment - 1u64)) == 0u64;
+    let home_pow2: bool8 = home_alignment > 0u64 && (home_alignment & (home_alignment - 1u64)) == 0u64;
     match view_pow2 && home_pow2 {
         false -> false,
         true ->
@@ -899,7 +899,7 @@ public machine verify_original_loan_geometry(
 public machine access_admits_referent(
     required_access: u8,
     available_access: u8
-) -> bool {
+) -> bool8 {
     match required_access == ACCESS_SHARED {
         true -> (available_access == ACCESS_SHARED) || (available_access == ACCESS_MUTABLE),
         false -> (required_access == ACCESS_MUTABLE) && (available_access == ACCESS_MUTABLE)
@@ -910,10 +910,10 @@ public machine capture_satisfies_reference_dependency(
     dependency: ReferenceDependency,
     output_access: u8,
     capture_argument_index: u64,
-    has_referent_segment: bool,
+    has_referent_segment: bool8,
     last_referent_position: u64
-) -> bool {
-    let header_matches: bool = (dependency.argument_index == capture_argument_index) && access_admits_referent(output_access, dependency.dependency_access);
+) -> bool8 {
+    let header_matches: bool8 = (dependency.argument_index == capture_argument_index) && access_admits_referent(output_access, dependency.dependency_access);
     match header_matches {
         false -> false,
         true ->
@@ -939,13 +939,13 @@ public data CompletedShapeEntry [copy] {
 
 public data CompletedShapeTable [copy] {
     entry_count: u64;
-    use_slots: bool;
+    use_slots: bool8;
     entries: [CompletedShapeEntry; 64];
     slots: [u16; 128];
 }
 
 public data CompletedShapeLookup [copy] {
-    found: bool;
+    found: bool8;
     node_index: u64;
 }
 
@@ -1086,7 +1086,7 @@ public machine completed_shape_table_insert(
     semantic_type_id: u64,
     public_shape_id: u16,
     node_index: u64
-) -> bool {
+) -> bool8 {
     let existing: u64 = match table.use_slots {
         false -> completed_shape_linear_find(table, semantic_type_id, public_shape_id, 0u64),
         true -> completed_shape_probe_find(table, semantic_type_id, public_shape_id, completed_shape_hash_slot(semantic_type_id, public_shape_id), 0u64)
@@ -1130,7 +1130,7 @@ public machine completed_shape_table_insert(
 
 public data CompletedShapeTableHeader [copy] {
     entry_count: u64;
-    use_slots: bool;
+    use_slots: bool8;
 }
 
 public machine completed_shape_table_header_empty(
@@ -1307,7 +1307,7 @@ public machine completed_shape_table_insert_slice(
     semantic_type_id: u64,
     public_shape_id: u16,
     node_index: u64
-) -> bool {
+) -> bool8 {
     match hdr.entry_count <= entries.length {
         false -> false,
         true -> {

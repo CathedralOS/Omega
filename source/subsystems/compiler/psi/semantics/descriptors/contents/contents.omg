@@ -18,8 +18,8 @@ public data ContentsStep [copy] {
     seg_kind: u8;
     id_or_element: u64;
     selector_id: u64;
-    is_inline: bool;
-    container_is_nonzero_fixed_array: bool;
+    is_inline: bool8;
+    container_is_nonzero_fixed_array: bool8;
 }
 
 public data PathSegment [copy] {
@@ -30,25 +30,25 @@ public data PathSegment [copy] {
 public data TransferCheckInput [copy] {
     slot_count: u64;
     unknown_count: u64;
-    unknown_all_value_packets: bool;
-    source_selected_matches: bool;
-    dest_selected_matches: bool;
-    source_is_exact: bool;
-    dest_is_exact: bool;
-    source_can_identify: bool;
-    dest_can_identify: bool;
-    removes_source: bool;
+    unknown_all_value_packets: bool8;
+    source_selected_matches: bool8;
+    dest_selected_matches: bool8;
+    source_is_exact: bool8;
+    dest_is_exact: bool8;
+    source_can_identify: bool8;
+    dest_can_identify: bool8;
+    removes_source: bool8;
 }
 
 public data TransferPlanResult [copy] {
-    valid: bool;
+    valid: bool8;
     transfer_count: u64;
 }
 
 public machine step_may_match_segment(
     step: ContentsStep,
     segment: PathSegment
-) -> bool {
+) -> bool8 {
     transition (step.kind == STEP_ADDRESS) {
         true -> {
             step.seg_kind == segment.seg_kind && step.id_or_element == segment.id
@@ -62,7 +62,7 @@ public machine step_may_match_segment(
 machine all_address_steps(
     steps: @[ContentsStep],
     step_index: u64
-) -> bool
+) -> bool8
     requires step_index <= steps.length
     terminates by steps.length - step_index {
     transition (step_index == steps.length) {
@@ -78,15 +78,15 @@ machine all_address_steps(
 
 public machine is_exact_location(
     steps: @[ContentsStep]
-) -> bool {
+) -> bool8 {
     all_address_steps(steps, 0u64)
 }
 
 machine scan_symbolic_steps(
     steps: @[ContentsStep],
     step_index: u64,
-    saw_selector: bool
-) -> bool
+    saw_selector: bool8
+) -> bool8
     requires step_index <= steps.length
     terminates by steps.length - step_index {
     transition (step_index == steps.length) {
@@ -103,7 +103,7 @@ machine scan_symbolic_steps(
 
 public machine is_symbolic_location(
     steps: @[ContentsStep]
-) -> bool {
+) -> bool8 {
     scan_symbolic_steps(steps, 0u64, false)
 }
 
@@ -111,8 +111,8 @@ machine matches_symbolic_slot(
     steps: @[ContentsStep],
     path: @[PathSegment],
     step_index: u64,
-    saw_selector: bool
-) -> bool
+    saw_selector: bool8
+) -> bool8
     requires steps.length == path.length
     requires step_index <= steps.length
     terminates by steps.length - step_index {
@@ -133,7 +133,7 @@ public machine selects_inline_slot(
     steps: @[ContentsStep],
     location_root: u64,
     location_path: @[PathSegment]
-) -> bool {
+) -> bool8 {
     transition (query_root != location_root || steps.length != location_path.length) {
         true -> false,
         false -> matches_symbolic_slot(steps, location_path, 0u64, false)
@@ -186,11 +186,11 @@ public machine without_selectors(
 machine scan_packet_storage(
     steps: @[ContentsStep],
     step_index: u64,
-    saw_wildcard: bool,
-    all_inline: bool,
-    all_addresses: bool,
-    saw_selector: bool
-) -> bool
+    saw_wildcard: bool8,
+    all_inline: bool8,
+    all_addresses: bool8,
+    saw_selector: bool8
+) -> bool8
     requires step_index <= steps.length
     terminates by steps.length - step_index {
     transition (step_index == steps.length) {
@@ -199,9 +199,9 @@ machine scan_packet_storage(
         },
         false -> {
             let step: ContentsStep = steps[step_index];
-            let wildcard: bool = step.kind == STEP_ELEMENT_ANY;
-            let needs_enumeration: bool = saw_wildcard || wildcard;
-            let still_inline: bool = all_inline && step.is_inline;
+            let wildcard: bool8 = step.kind == STEP_ELEMENT_ANY;
+            let needs_enumeration: bool8 = saw_wildcard || wildcard;
+            let still_inline: bool8 = all_inline && step.is_inline;
             transition ((needs_enumeration && !still_inline) || (wildcard && !step.container_is_nonzero_fixed_array)) {
                 true -> false,
                 false ->
@@ -220,7 +220,7 @@ machine scan_packet_storage(
 
 public machine can_identify_packet_storage(
     steps: @[ContentsStep]
-) -> bool {
+) -> bool8 {
     scan_packet_storage(steps, 0u64, false, true, true, false)
 }
 

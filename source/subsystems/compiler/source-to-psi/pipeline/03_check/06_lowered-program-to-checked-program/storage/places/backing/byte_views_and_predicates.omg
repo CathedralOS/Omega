@@ -25,32 +25,32 @@ public const BYTE_READ_U8_BOUNDS: u64 = 2u64;
 
 public data ByteReadBoundsOutcome [copy] {
     status: u64;
-    has_upper_bound: bool;
+    has_upper_bound: bool8;
     upper_bound: u64;
-    has_lower_bound: bool;
+    has_lower_bound: bool8;
     lower_bound: u64;
 }
 
 // Mirrors `byte_views.rs::is_plain_byte_element`.
 public machine is_plain_byte_element(
-    has_requires: bool,
-    has_scalar_restriction: bool,
-    is_primitive_int: bool,
-    is_unsigned: bool,
-    is_address: bool,
+    has_requires: bool8,
+    has_scalar_restriction: bool8,
+    is_primitive_int: bool8,
+    is_unsigned: bool8,
+    is_address: bool8,
     bits: u64
-) -> bool {
+) -> bool8 {
     !has_requires && !has_scalar_restriction && is_primitive_int && is_unsigned && !is_address && bits == 8u64
 }
 
 // Mirrors `byte_views.rs::stable_byte_predicate_equation` stability check.
 public machine stable_byte_predicate_equation_allowed(
-    is_literal_bool: bool,
-    is_predicate_term: bool,
-    predicate_path_empty: bool,
-    root_is_formal: bool,
+    is_literal_bool: bool8,
+    is_predicate_term: bool8,
+    predicate_path_empty: bool8,
+    root_is_formal: bool8,
     formal_access: u64
-) -> bool {
+) -> bool8 {
     match is_literal_bool {
         true -> true,
         false -> is_predicate_term && predicate_path_empty && root_is_formal && formal_access == ACCESS_SHARED
@@ -60,16 +60,16 @@ public machine stable_byte_predicate_equation_allowed(
 // Mirrors `byte_views.rs::byte_read_predicate_premises`.
 // AsciiOnly implies byte <= 127; NoNul implies byte >= 1; Utf8 alone implies no per-byte bound.
 public machine byte_read_predicate_bounds(
-    is_byte_sequence_read: bool,
-    result_is_unsigned_int: bool,
-    result_is_address: bool,
+    is_byte_sequence_read: bool8,
+    result_is_unsigned_int: bool8,
+    result_is_address: bool8,
     result_bits: u64,
     known: |predicates|::ByteSequencePredicateSet
 ) -> ByteReadBoundsOutcome {
     match result_is_unsigned_int && !result_is_address && result_bits == 8u64 {
         true -> {
-            let has_ascii: bool = (known.bits & |predicates|::BP_ASCII_ONLY) != 0u8;
-            let has_no_nul: bool = (known.bits & |predicates|::BP_NO_NUL) != 0u8;
+            let has_ascii: bool8 = (known.bits & |predicates|::BP_ASCII_ONLY) != 0u8;
+            let has_no_nul: bool8 = (known.bits & |predicates|::BP_NO_NUL) != 0u8;
             ByteReadBoundsOutcome {
                 status: BYTE_READ_U8_BOUNDS,
                 has_upper_bound: has_ascii,
@@ -108,8 +108,8 @@ public machine byte_read_predicate_bounds(
 
 // Mirrors `byte_predicates.rs::SavedBytePredicate` classification.
 public machine classify_saved_byte_predicate(
-    has_dominating_eval: bool,
-    overlapping_write_or_rebind_on_some_path: bool
+    has_dominating_eval: bool8,
+    overlapping_write_or_rebind_on_some_path: bool8
 ) -> u64 {
     match has_dominating_eval {
         false -> SAVED_ABSENT,

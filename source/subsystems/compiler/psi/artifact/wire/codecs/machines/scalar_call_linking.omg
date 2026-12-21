@@ -20,7 +20,7 @@ public machine forwards_result(
     ops: @[|scalar|::ScalarOperation],
     op: |scalar|::ScalarOperation,
     index: u64
-) -> bool {
+) -> bool8 {
     let end: u64 = block.first_op +| block.op_count;
     let next: u64 = index +| 1u64;
     transition {
@@ -40,7 +40,7 @@ public machine forwards_result(
         ops: @[|scalar|::ScalarOperation],
         cursor: u64,
         end: u64
-    ) -> bool
+    ) -> bool8
         requires cursor <= end && end <= ops.length
         terminates by end - cursor {
         transition {
@@ -56,7 +56,7 @@ public machine forwards_result(
 machine call_result(
     op: |scalar|::ScalarOperation,
     callee: @|scalar|::ScalarBodyResult
-) -> bool {
+) -> bool8 {
     transition {
         op.invoke_no_normal ->
             callee.declared_must_crash && callee.record_result.storage == 0 && op.kind == |scalar|::UNIT_CALL && op.result.id == 0 && |scalar|::same_qualified_type(
@@ -77,9 +77,9 @@ machine projected_loans(
     callee: @|scalar|::ScalarBodyResult,
     table: @|inputs|::Table,
     actual: |inputs|::Span,
-    recursive: bool,
+    recursive: bool8,
     remaining: u64
-) -> bool
+) -> bool8
     terminates by remaining {
     let index: u64 = (actual.first as u64) +| (remaining -| 1);
     transition {
@@ -161,12 +161,12 @@ machine call_route(
     arguments: @[u64],
     first: u64,
     block: u64
-) -> bool {
+) -> bool8 {
     let permission: |crash_routes|::RoutePredicate = match cause == 1 {
         true -> caller.routes.trap,
         false -> caller.routes.abort
     };
-    let covered: bool = |crash_guards|::declared_crash(callee.crash_mask, cause) && block < table.rows.length && |crash_guards|::route_permits(
+    let covered: bool8 = |crash_guards|::declared_crash(callee.crash_mask, cause) && block < table.rows.length && |crash_guards|::route_permits(
         table,
         caller,
         prior,
@@ -247,8 +247,8 @@ public machine call_at(
     expected: @[|scalar|::ScalarValue],
     arguments: @[u64],
     op_index: u64,
-    recursive: bool
-) -> bool {
+    recursive: bool8
+) -> bool8 {
     mutable none: [|prelude|::Coercion; 0];
     let block: u64 = |scalar|::operation_block(table, @caller, op_index, caller.block_count);
     transition {
@@ -310,7 +310,7 @@ machine matching_record_results(
     actual: |inputs|::RecordResult,
     callee: @|scalar|::FieldLayout,
     expected: |inputs|::RecordResult
-) -> bool {
+) -> bool8 {
     transition {
         actual.storage != expected.storage || actual.count != expected.count || actual.reference != expected.reference -> false,
         actual.storage == 0 -> actual.count == 0 && actual.place == 0 && expected.place == 0,
@@ -324,7 +324,7 @@ machine matching_record_results(
         actual: @[|scalar|::ScalarType],
         expected: @[|scalar|::ScalarType],
         count: u64
-    ) -> bool
+    ) -> bool8
         terminates by count {
         transition {
             count == 0 -> true,
@@ -347,7 +347,7 @@ public machine argument_types(
     arguments: @[u64],
     count: u64,
     arg_index: u64
-) -> bool
+) -> bool8
     requires arg_index <= count
     terminates by count - arg_index {
     transition {
@@ -381,11 +381,11 @@ public machine satisfies_range(
     params: @[|scalar|::ScalarValue],
     prior: @[|scalar|::ScalarOperation],
     goal: |conditions|::Comparison
-) -> bool {
+) -> bool8 {
     let ty: |scalar|::ScalarType = goal.ty;
     let left: |ranges|::ScalarInterval = |range_evidence|::term_range(goal.left, ty, table, caller, arguments, params, prior);
     let right: |ranges|::ScalarInterval = |range_evidence|::term_range(goal.right, ty, table, caller, arguments, params, prior);
-    let same: bool = |conditions|::same(goal.left, goal.right);
+    let same: bool8 = |conditions|::same(goal.left, goal.right);
     transition {
         !|scalar|::same_type(left.ty, ty) || !|scalar|::same_type(right.ty, ty) -> false,
         |ranges|::satisfy(left, right, same, goal.relation) -> true,
@@ -504,7 +504,7 @@ machine proves_call(
     args: @[u64],
     ops: @[|scalar|::ScalarOperation],
     at: u64
-) -> bool
+) -> bool8
     terminates by count {
     transition {
         count == 0 -> true,
@@ -516,7 +516,7 @@ machine proves_call(
             goal.left = actual(goal.left, table, caller, block, arguments, span, params, args, prior);
             goal.right = actual(goal.right, table, caller, block, arguments, span, params, args, prior);
             // A syntactically identical expression can still overflow.
-            let arithmetic: bool = goal.left in |conditions|::Term::Additive || goal.right in |conditions|::Term::Additive;
+            let arithmetic: bool8 = goal.left in |conditions|::Term::Additive || goal.right in |conditions|::Term::Additive;
             transition (!arithmetic && |conditions|::proved(@caller.requirements, goal)) || satisfies_range(
                     table,
                     caller,

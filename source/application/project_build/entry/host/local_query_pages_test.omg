@@ -10,7 +10,7 @@ public trait LocalQueryPageTests {
 }
 
 machine check(
-    ok: bool
+    ok: bool8
 )
     crashes? Trap {
     transition ok {
@@ -54,8 +54,8 @@ public machine test_local_query_relocates_the_issuing_file_without_replacing_the
             check(build.package_identity.digest[0] == 246 && build.package_identity.digest[31] == 31);
             check(build.source_id.index == 3 && member.source_id.index == 0);
             check(build.path.start == 25 && build.source.start == 34 && member.path.start == 0 && member.source.start == 9);
-            check(|custody|::text_span_eq(build.source, @pool[..], author.source, inputs));
-            check(|custody|::text_span_eq(member.source, @pool[..], page.source, "entry.omgpublic data X {}"));
+            check(|custody|::text_span_eq(build.source, @pool[..], author.source, inputs) == true);
+            check(|custody|::text_span_eq(member.source, @pool[..], page.source, "entry.omgpublic data X {}") == true);
             page = member;
         },
         _ -> {

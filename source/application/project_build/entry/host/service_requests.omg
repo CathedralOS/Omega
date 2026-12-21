@@ -27,7 +27,7 @@ public machine install(
     tables: @|catalog|::ModuleCatalogTables,
     semantic: @[u8],
     names: @[|prefix|::IdentitySlot]
-) -> bool {
+) -> bool8 {
     let services: u64 = summary.counts.service_count;
     let parents: u64 = summary.counts.service_parent_count;
     let first: u64 = host.count;
@@ -59,7 +59,7 @@ machine retain_names(
     semantic: @[u8],
     names: @[|prefix|::IdentitySlot],
     slot: u64
-) -> bool
+) -> bool8
     requires slot <= host.catalog.names.length
     terminates by host.catalog.names.length - slot {
     transition {
@@ -80,7 +80,7 @@ machine retain_name(
     semantic: @[u8],
     span: |prefix|::IdentitySlot,
     slot: u64
-) -> bool
+) -> bool8
     requires slot < host.catalog.names.length {
     let start: u64 = host.service_bytes;
     transition {
@@ -116,16 +116,16 @@ machine pair(
     index: u64,
     prepared: u64,
     committed: u64
-) -> bool
+) -> bool8
     requires index <= calls.length
     terminates by calls.length - index {
     transition index == calls.length {
         true -> prepared == committed,
         false -> {
             let row: |source|::Call = calls[index];
-            let prepare: bool = (row.request in |source|::Request::PrepareService) || (row.request in |source|::Request::PrepareProductService)
+            let prepare: bool8 = (row.request in |source|::Request::PrepareService) || (row.request in |source|::Request::PrepareProductService)
                 || (row.request in |source|::Request::PrepareUnsafe);
-            let commit: bool = (row.request in |source|::Request::DescribeService) || (row.request in |source|::Request::DescribeProductService)
+            let commit: bool8 = (row.request in |source|::Request::DescribeService) || (row.request in |source|::Request::DescribeProductService)
                 || (row.request in |source|::Request::EnableUnsafe);
             transition {
                 prepare && prepared >= host.pairs.length -> false,
@@ -143,7 +143,7 @@ machine install_pair(
     calls: @[|source|::Call],
     names: @|symbols|::NamePool,
     row: |source|::Call
-) -> bool {
+) -> bool8 {
     let prepare: |tickets|::Site = preparation(calls, row, 0, |tickets|::Site { .. });
     transition row.request {
         |source|::Request::DescribeService { occurrence, service } -> |tickets|::install_service(host, prepare, site(row), occurrence, service),
@@ -181,7 +181,7 @@ machine install_pair(
 machine same_subject(
     first: |types|::ProductOperands,
     second: |types|::ProductOperands
-) -> bool {
+) -> bool8 {
     first.source_span.source_id == second.source_span.source_id && first.source_span.span.start == second.source_span.span.start && first.source_span.span.end == second.source_span.span.end
         && first.subject.name == second.subject.name && first.subject.written.start == second.subject.written.start && first.subject.written.end == second.subject.written.end
         && first.subject.applied == second.subject.applied && first.provider.name == 0 && second.provider.name == 0
@@ -223,7 +223,7 @@ machine preparation(
 machine same_selection(
     first: |source|::Request,
     last: |source|::Request
-) -> bool {
+) -> bool8 {
     transition first {
         |source|::Request::PrepareService { service,.. } ->
             match last {

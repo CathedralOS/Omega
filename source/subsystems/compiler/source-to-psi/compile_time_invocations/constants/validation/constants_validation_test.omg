@@ -6,7 +6,7 @@ public trait CompileTimeConstantsValidationTests {
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap
     ensures cond {
@@ -148,8 +148,8 @@ public machine test_reached_providers_transitive_closure()
             has_provider: true
         }
     ];
-    mutable ov_used: [bool; 1];
-    mutable def_used: [bool; 2];
+    mutable ov_used: [bool8; 1];
+    mutable def_used: [bool8; 2];
     mutable symbols: [|cv|::SymbolKey; 16];
     symbols[0u64] = req1;
     mutable reached: [|cv|::SymbolKey; 16];
@@ -196,8 +196,8 @@ public machine test_rejects_unknown_subject_kind_and_malformed_coord_span()
     let overrides: [|cv|::ProviderSelectionRow; 1] = [|cv|::ProviderSelectionRow { subject_kind: 99u8, coord_start: 0u64, coord_len: 1u64, provider_symbol: prov1, head_symbol: prov1, has_provider: true }];
     // Wrapping/out-of-range coord span (u64::MAX + 1 wrapping to 0) must not match coords[0].
     let defaults: [|cv|::ProviderSelectionRow; 1] = [|cv|::ProviderSelectionRow { subject_kind: |cv|::SUBJECT_BOUNDARY_TRAIT, coord_start: 18446744073709551615u64, coord_len: 2u64, provider_symbol: prov2, head_symbol: prov2, has_provider: true }];
-    mutable ov_used: [bool; 1];
-    mutable def_used: [bool; 1];
+    mutable ov_used: [bool8; 1];
+    mutable def_used: [bool8; 1];
     mutable symbols: [|cv|::SymbolKey; 8];
     symbols[0u64] = req1;
     mutable reached: [|cv|::SymbolKey; 8];
@@ -248,8 +248,8 @@ public machine test_reached_providers_exceeds_legacy_256_dfs_cap()
     let overrides: [|cv|::ProviderSelectionRow; 1] = [|cv|::ProviderSelectionRow { subject_kind: |cv|::SUBJECT_BOUNDARY_TRAIT, coord_start: 0u64, coord_len: 1u64, provider_symbol: prov_start, head_symbol: prov_start, has_provider: true }];
     let defaults: [|cv|::ProviderSelectionRow; 1] = [|cv|::ProviderSelectionRow { subject_kind: |cv|::SUBJECT_BOUNDARY_TRAIT, coord_start: 1u64, coord_len: 1u64, provider_symbol: prov_end, head_symbol: prov_end, has_provider: true }];
 
-    mutable ov_used: [bool; 1];
-    mutable def_used: [bool; 1];
+    mutable ov_used: [bool8; 1];
+    mutable def_used: [bool8; 1];
     mutable symbols: [|cv|::SymbolKey; 320];
     symbols[0u64] = req_start;
     mutable reached: [|cv|::SymbolKey; 320];
@@ -401,8 +401,8 @@ public machine test_heapsort_receipt_validation_and_unsorted_fallback()
     let coords: [|cv|::SymbolKey; 2] = [tr_a, tr_b];
     let overrides: [|cv|::ProviderSelectionRow; 1] = [|cv|::ProviderSelectionRow { subject_kind: |cv|::SUBJECT_BOUNDARY_TRAIT, coord_start: 0u64, coord_len: 1u64, provider_symbol: pr_a, head_symbol: pr_a, has_provider: true }];
     let defaults: [|cv|::ProviderSelectionRow; 1] = [|cv|::ProviderSelectionRow { subject_kind: |cv|::SUBJECT_BOUNDARY_TRAIT, coord_start: 1u64, coord_len: 1u64, provider_symbol: pr_b, head_symbol: pr_b, has_provider: true }];
-    mutable ov_used: [bool; 1];
-    mutable def_used: [bool; 1];
+    mutable ov_used: [bool8; 1];
+    mutable def_used: [bool8; 1];
     mutable symbols: [|cv|::SymbolKey; 16];
     symbols[0u64] = req_a;
     mutable reached: [|cv|::SymbolKey; 16];
@@ -516,10 +516,10 @@ public machine test_constant_issuance_crash_freedom_and_demand_cycles()
     require_true(|cv|::validate_constant_domain_issuance(@restricted_element_policies[..], 2u64) == |cv|::CONST_VAL_ERR_RESTRICTED_ISSUANCE);
 
     // Crash-free evaluation twins.
-    let pure_reached: [bool; 3] = [false, false, false];
+    let pure_reached: [bool8; 3] = [false, false, false];
     require_true(|cv|::validate_constant_evaluation_crash_freedom(@pure_reached[..], 3u64) == |cv|::CONST_VAL_OK);
 
-    let crashing_reached: [bool; 3] = [false, true, false];
+    let crashing_reached: [bool8; 3] = [false, true, false];
     require_true(|cv|::validate_constant_evaluation_crash_freedom(@crashing_reached[..], 3u64) == |cv|::CONST_VAL_ERR_CRASHING_EVALUATION);
 
     // Cross-demand cycle detection twins (DAG passes; 3-node cycle fails with cycle entry).

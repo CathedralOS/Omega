@@ -8,13 +8,13 @@ use codecs/layout/record_inputs.omg as inputs;
 use codecs/layout/place_set.omg as sets;
 
 public data Frame [copy] {
-    writable: bool;
-    precise: bool;
+    writable: bool8;
+    precise: bool8;
     fields: u64;
     // Callback substitution distinguishes a whole formal from a set
     // of field paths even if the flattened leaves happen to coincide.
     roots: u64;
-    has_paths: bool;
+    has_paths: bool8;
 }
 
 machine range_mask(
@@ -33,7 +33,7 @@ public machine read(
     pos: @mutable |cursor|::Cursor,
     locals: @|homes|::Locals,
     frame: @mutable Frame
-) -> bool {
+) -> bool8 {
     let tag: |cursor|::ReadU8Result = |cursor|::cursor_byte(bytes, pos);
     frame.writable = !|sets|::empty(locals.writable_parameters);
     frame.precise = tag.value == 1;
@@ -56,7 +56,7 @@ machine read_paths(
     locals: @|homes|::Locals,
     frame: @mutable Frame,
     remaining: u64
-) -> bool
+) -> bool8
     terminates by remaining {
     transition remaining == 0 {
         true -> true,
@@ -129,7 +129,7 @@ public machine covers_call(
     caller: Frame,
     callee: Frame,
     starts: @[u16]
-) -> bool {
+) -> bool8 {
     !caller.precise || !caller.writable || !callee.writable || walk(table, actual.first as u64, parameters, caller, callee, starts, 0, actual.count as u64)
 
     machine walk(
@@ -141,7 +141,7 @@ public machine covers_call(
         starts: @[u16],
         first: u64,
         remaining: u64
-    ) -> bool
+    ) -> bool8
         terminates by remaining {
         transition {
             remaining == 0 -> true,
@@ -165,7 +165,7 @@ public machine covers_call(
         callee: Frame,
         first: u64,
         starts: @[u16]
-    ) -> bool {
+    ) -> bool8 {
         let place: u64 = row.place;
         let slot: u64 = (parameters.first as u64) +| (place -| 1);
         transition {
@@ -182,7 +182,7 @@ public machine covers_call(
         first: u64,
         start: u64,
         count: u64
-    ) -> bool {
+    ) -> bool8 {
         let mask: u64 = range_mask(0, count);
         transition {
             mask == 0 || first >= 64 || start >= 64 || count > 64 -| start -> false,

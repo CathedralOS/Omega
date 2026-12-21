@@ -25,7 +25,7 @@ public machine install(
     host: @mutable |tickets|::Activation,
     index: u64,
     row: @|providers|::Binding
-) -> bool {
+) -> bool8 {
     transition {
         row.group_referent != 0 && (!row.targeted || row.option.target || row.option.storage != 0) -> false,
         row.targeted && (row.option.target || (row.option.storage == 0 && row.group_referent == 0)) -> false,

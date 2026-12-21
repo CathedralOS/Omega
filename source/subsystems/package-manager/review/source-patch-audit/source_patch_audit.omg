@@ -161,7 +161,7 @@ public machine bounded_out_push_hex32(
 
 machine is_clean_printable(
     b: u8
-) -> bool {
+) -> bool8 {
     b >= 32u8 && b <= 126u8 && b != 92u8
 }
 
@@ -236,7 +236,7 @@ machine escaped_fits_loop(
     bytes: @[u8],
     idx: u64,
     rem: u64
-) -> bool
+) -> bool8
     requires idx <= bytes.length
     terminates by bytes.length - idx {
     transition idx < bytes.length {
@@ -287,7 +287,7 @@ public machine bounded_out_push_escaped(
 public data SourceLineSpan [copy] {
     start: u64;
     len: u64;
-    has_lf: bool;
+    has_lf: bool8;
 }
 
 machine count_lf_loop(
@@ -325,7 +325,7 @@ public machine source_line_count(
 
 public data SplitLinesResult [copy] {
     count: u64;
-    capacity_exceeded: bool;
+    capacity_exceeded: bool8;
 }
 
 machine split_lines_slice_loop(
@@ -388,8 +388,8 @@ public machine split_lines(
 // ASCII-subset model text check (rejects NUL bytes; UTF-8 multi-byte valid flag passed for non-ASCII).
 public machine is_model_text(
     bytes: @[u8],
-    valid_utf8: bool
-) -> bool {
+    valid_utf8: bool8
+) -> bool8 {
     transition !valid_utf8 {
         true -> false,
         false -> !has_nul_loop(bytes, 0u64)
@@ -399,7 +399,7 @@ public machine is_model_text(
 machine has_nul_loop(
     bytes: @[u8],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= bytes.length
     terminates by bytes.length - idx {
     transition idx < bytes.length {
@@ -431,13 +431,13 @@ public machine file_content_commitment(
 public data SnapshotEntrySummary [copy] {
     path_id: u64;
     kind_and_content_hash: u64;
-    requires_standalone_audit: bool;
+    requires_standalone_audit: bool8;
 }
 
 public data MergeDiffSummary [copy] {
     changed_count: u64;
     incomplete_count: u64;
-    capacity_exceeded: bool;
+    capacity_exceeded: bool8;
 }
 
 machine merge_snapshots_loop(
@@ -449,7 +449,7 @@ machine merge_snapshots_loop(
     ci: u64,
     changed: u64,
     incomplete: u64,
-    overflowed: bool
+    overflowed: bool8
 ) -> MergeDiffSummary
     requires base_len <= base.length, bi <= base_len, base_len <= 1000000u64
     requires cand_len <= cand.length, ci <= cand_len, cand_len <= 1000000u64
@@ -458,7 +458,7 @@ machine merge_snapshots_loop(
         true -> {
             let b: SnapshotEntrySummary = base[bi];
             let c: SnapshotEntrySummary = cand[ci];
-            let changed_ov: bool = changed >= 1000000u64;
+            let changed_ov: bool8 = changed >= 1000000u64;
             let nc: u64 = match changed < 1000000u64 {
                 true -> {
                     changed + 1u64
@@ -467,7 +467,7 @@ machine merge_snapshots_loop(
             };
             match b.path_id < c.path_id {
                 true -> {
-                    let inc_ov: bool = b.requires_standalone_audit && incomplete >= 1000000u64;
+                    let inc_ov: bool8 = b.requires_standalone_audit && incomplete >= 1000000u64;
                     let ni: u64 = match b.requires_standalone_audit && incomplete < 1000000u64 {
                         true -> {
                             incomplete + 1u64
@@ -479,7 +479,7 @@ machine merge_snapshots_loop(
                 false -> {
                     match b.path_id > c.path_id {
                         true -> {
-                            let inc_ov: bool = c.requires_standalone_audit && incomplete >= 1000000u64;
+                            let inc_ov: bool8 = c.requires_standalone_audit && incomplete >= 1000000u64;
                             let ni: u64 = match c.requires_standalone_audit && incomplete < 1000000u64 {
                                 true -> {
                                     incomplete + 1u64
@@ -491,8 +491,8 @@ machine merge_snapshots_loop(
                         false -> {
                             match b.kind_and_content_hash != c.kind_and_content_hash {
                                 true -> {
-                                    let needs_sa: bool = b.requires_standalone_audit || c.requires_standalone_audit;
-                                    let inc_ov: bool = needs_sa && incomplete >= 1000000u64;
+                                    let needs_sa: bool8 = b.requires_standalone_audit || c.requires_standalone_audit;
+                                    let inc_ov: bool8 = needs_sa && incomplete >= 1000000u64;
                                     let ni: u64 = match needs_sa && incomplete < 1000000u64 {
                                         true -> {
                                             incomplete + 1u64
@@ -512,14 +512,14 @@ machine merge_snapshots_loop(
             transition bi < base_len {
                 true -> {
                     let b: SnapshotEntrySummary = base[bi];
-                    let changed_ov: bool = changed >= 1000000u64;
+                    let changed_ov: bool8 = changed >= 1000000u64;
                     let nc: u64 = match changed < 1000000u64 {
                         true -> {
                             changed + 1u64
                         },
                         false -> changed
                     };
-                    let inc_ov: bool = b.requires_standalone_audit && incomplete >= 1000000u64;
+                    let inc_ov: bool8 = b.requires_standalone_audit && incomplete >= 1000000u64;
                     let ni: u64 = match b.requires_standalone_audit && incomplete < 1000000u64 {
                         true -> {
                             incomplete + 1u64
@@ -532,14 +532,14 @@ machine merge_snapshots_loop(
                     transition ci < cand_len {
                         true -> {
                             let c: SnapshotEntrySummary = cand[ci];
-                            let changed_ov: bool = changed >= 1000000u64;
+                            let changed_ov: bool8 = changed >= 1000000u64;
                             let nc: u64 = match changed < 1000000u64 {
                                 true -> {
                                     changed + 1u64
                                 },
                                 false -> changed
                             };
-                            let inc_ov: bool = c.requires_standalone_audit && incomplete >= 1000000u64;
+                            let inc_ov: bool8 = c.requires_standalone_audit && incomplete >= 1000000u64;
                             let ni: u64 = match c.requires_standalone_audit && incomplete < 1000000u64 {
                                 true -> {
                                     incomplete + 1u64
@@ -564,7 +564,7 @@ machine snapshots_strictly_ascending_loop(
     entries: @[SnapshotEntrySummary],
     len: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires len <= entries.length, idx <= len
     terminates by len - idx {
     transition len > 1u64 && idx < len - 1u64 {
@@ -615,7 +615,7 @@ public data HunkRange [copy] {
 
 public data CoalesceHunksResult [copy] {
     count: u64;
-    capacity_exceeded: bool;
+    capacity_exceeded: bool8;
 }
 
 machine edits_valid_and_fit_slice_loop(
@@ -624,7 +624,7 @@ machine edits_valid_and_fit_slice_loop(
     idx: u64,
     hunk_count: u64,
     last_end: u64
-) -> bool
+) -> bool8
     requires edits.length <= 1073741824u64, idx <= edits.length, hunk_count <= max_hunks
     terminates by edits.length - idx {
     transition idx < edits.length {
@@ -740,7 +740,7 @@ machine eq_bytes_loop(
     a: @[u8],
     b: @[u8],
     idx: u64
-) -> bool
+) -> bool8
     requires a.length == b.length, idx <= a.length
     terminates by a.length - idx {
     transition idx < a.length {
@@ -757,7 +757,7 @@ machine eq_bytes_loop(
 machine eq_bytes(
     a: @[u8],
     b: @[u8]
-) -> bool {
+) -> bool8 {
     transition a.length == b.length {
         true -> eq_bytes_loop(a, b, 0u64),
         false -> false
@@ -781,7 +781,7 @@ public machine parse_source_adapter(
 machine all_ascii_ws_loop(
     s: @[u8],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= s.length
     terminates by s.length - idx {
     transition idx < s.length {
@@ -800,7 +800,7 @@ machine starts_with_loop(
     s: @[u8],
     prefix: @[u8],
     idx: u64
-) -> bool
+) -> bool8
     requires prefix.length <= s.length, idx <= prefix.length
     terminates by prefix.length - idx {
     transition idx < prefix.length {
@@ -823,12 +823,12 @@ public data LocalRequestParseResult [copy] {
 // EmptySourceLocator -> UnsupportedFileUrl -> LocalSourceCannotUseRevision -> OK.
 public machine parse_local_source_request(
     locator: @[u8],
-    has_rev: bool
+    has_rev: bool8
 ) -> LocalRequestParseResult {
     transition all_ascii_ws_loop(locator, 0u64) {
         true -> LocalRequestParseResult { err: ERR_EMPTY_LOCATOR, path_offset: 0 },
         false -> {
-            let is_file_url: bool = match locator.length >= 7u64 {
+            let is_file_url: bool8 = match locator.length >= 7u64 {
                 true -> starts_with_loop(locator, "file://", 0u64),
                 false -> false
             };
@@ -867,7 +867,7 @@ public data PathDepthScanResult [copy] {
 machine count_path_components_loop(
     path_bytes: @[u8],
     byte_index: u64,
-    in_component: bool,
+    in_component: bool8,
     component_count: u64
 ) -> u64
     requires byte_index <= path_bytes.length
@@ -877,7 +877,7 @@ machine count_path_components_loop(
         false -> component_count,
         true -> {
             let current_byte: u8 = path_bytes[byte_index];
-            let is_separator: bool = current_byte == 47u8 || current_byte == 92u8;
+            let is_separator: bool8 = current_byte == 47u8 || current_byte == 92u8;
             transition is_separator {
                 true -> {
                     count_path_components_loop(path_bytes, byte_index + 1u64, false, component_count)
@@ -900,7 +900,7 @@ machine count_path_components_loop(
 // `snapshot.rs::capture_borrowed_entries` (directories keep full depth; files/symlinks subtract 1).
 public machine scan_relative_path_depth(
     path_bytes: @[u8],
-    is_directory: bool
+    is_directory: bool8
 ) -> PathDepthScanResult {
     let component_count: u64 = count_path_components_loop(path_bytes, 0u64, false, 0u64);
     let directory_depth: u64 = match is_directory || component_count == 0u64 {
@@ -948,7 +948,7 @@ machine snapshots_non_decreasing_loop(
     entries: @[SnapshotEntrySummary],
     len: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires len <= entries.length, idx <= len
     terminates by len - idx {
     transition len > 1u64 && idx < len - 1u64 {

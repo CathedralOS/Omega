@@ -56,7 +56,7 @@ public machine plan(
             match |src|::validate_source_encoding(source) {
                 |src|::SourceEncoding::Invalid { diagnostic as _ } -> Outcome::Refused { reason: Refusal::Encoding },
                 |src|::SourceEncoding::Valid -> {
-                    let scanned: bool = |rw_tokens|::scan_code_tokens(source, @mutable workspace.tokens);
+                    let scanned: bool8 = |rw_tokens|::scan_code_tokens(source, @mutable workspace.tokens);
                     let token_count: u64 = workspace.tokens.token_count;
                     transition !scanned || token_count > workspace.tokens.tokens.length {
                         true -> Outcome::Refused { reason: Refusal::TokenCapacity },
@@ -130,8 +130,8 @@ machine plan_candidates(
 
 data EdgeScanResult [copy] {
     edge_count: u64;
-    incomplete: bool;
-    may_invoke: bool;
+    incomplete: bool8;
+    may_invoke: bool8;
     crash_mask: u64;
 }
 
@@ -190,7 +190,7 @@ machine build_effect_nodes(
                 // waiting axis can be ruled out.
                 may_suspend: true,
                 may_block: true,
-                all_crashes: scanned.incomplete,
+                all_crashes: scanned.incomplete == true,
                 crash_mask: scanned.crash_mask,
                 all_invokes: scanned.incomplete || scanned.may_invoke,
                 service_mask: 0u64
@@ -224,7 +224,7 @@ machine direct_call_may_invoke(
     program: @|lowered_ir|::LoweredProgram,
     caller: u64,
     callee: u64
-) -> bool {
+) -> bool8 {
     match {
         callee >= program.machines.length || callee >= program.entries.counts.length || caller >= program.callback_symbols.length -> true,
         program.entries.authored[callee] || program.entries.counts[callee] != 0 -> true,
@@ -306,7 +306,7 @@ machine scan_machine_blocks(
                 false -> {
                     let block_row: |lowered_ir|::LoweredBlock = program.blocks[block_index];
                     let kind: u8 = block_row.terminator_kind;
-                    let crashes: bool = kind == |lowered_ir|::TERM_CRASH;
+                    let crashes: bool8 = kind == |lowered_ir|::TERM_CRASH;
                     let cause: u64 = match crashes {
                         true -> crash_bit(block_row.term_val_a),
                         false -> 0
@@ -350,7 +350,7 @@ machine clause_candidate(
 machine redundant_crash(
     kind: |machines|::ClauseKind,
     node: |rw_analysis|::MachineEffectNode
-) -> bool {
+) -> bool8 {
     match kind {
         |machines|::ClauseKind::Crashes { cause, modality } -> {
             let bit: u64 = crash_bit(cause);
@@ -367,13 +367,13 @@ machine append_clause(
     rule_mask: u8,
     candidates: @mutable [|rw_plan|::RewriteCandidateRow],
     candidate_count: u64
-) -> bool
+) -> bool8
     requires candidate_count < candidates.length {
     let keyword: |rw_plan|::ByteSpan = |rw_plan|::ByteSpan {
         start: clause.keyword.span.start,
         end: clause.keyword.span.end
     };
-    let effects: bool = (rule_mask & |src|::REWRITE_MASK_EFFECT_CLAUSES) != 0;
+    let effects: bool8 = (rule_mask & |src|::REWRITE_MASK_EFFECT_CLAUSES) != 0;
     transition {
         clause.keyword.source_id != 0 || keyword.start >= keyword.end -> false,
         clause.kind in |machines|::ClauseKind::TerminatesQuestion && (rule_mask & |src|::REWRITE_MASK_TERMINATES) != 0 && !node.may_diverge -> {
@@ -419,7 +419,7 @@ machine collect_clauses(
         true -> candidate_count,
         false -> {
             let clause: |machines|::OperationalClause = clauses[offset];
-            let added: bool = append_clause(clause, header, node, rule_mask, candidates, candidate_count);
+            let added: bool8 = append_clause(clause, header, node, rule_mask, candidates, candidate_count);
             let next: u64 = match added {
                 true -> candidate_count + 1,
                 false -> candidate_count

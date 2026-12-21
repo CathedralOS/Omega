@@ -87,17 +87,17 @@ public data ProviderRowSummary [copy] {
     binding_syscall_number: i64;
     binding_adapter_pkg: u64;
     requirement_owner_kind: u8;
-    has_realization: bool;
+    has_realization: bool8;
     realization_owner_kind: u8;
-    has_native_build: bool;
-    has_intrinsic_exec: bool;
-    has_lifetime_partition: bool;
-    has_installation_reach: bool;
+    has_native_build: bool8;
+    has_intrinsic_exec: bool8;
+    has_lifetime_partition: bool8;
+    has_installation_reach: bool8;
     binding_kind: u8;
     binding_target: u8;
-    binding_has_evaluated: bool;
-    binding_nonempty: bool;
-    binding_adapter_has_pkg: bool;
+    binding_has_evaluated: bool8;
+    binding_nonempty: bool8;
+    binding_adapter_has_pkg: bool8;
 }
 
 public data ProviderPlanSummary [copy] {
@@ -110,12 +110,12 @@ public data ProviderPlanSummary [copy] {
     method_len: u64;
     row_start: u64;
     row_len: u64;
-    has_realizing_pkg: bool;
-    has_provider_decl: bool;
-    has_provider_app: bool;
+    has_realizing_pkg: bool8;
+    has_provider_decl: bool8;
+    has_provider_app: bool8;
     schema_decl_owner_kind: u8;
     target: u8;
-    plan_name_nonempty: bool;
+    plan_name_nonempty: bool8;
 }
 
 public data ProviderFamilyCoordinateSummary [copy] {
@@ -166,16 +166,16 @@ public data BoundaryRealizationSummary [copy] {
     intrinsic_exec_id: u64;
     selected_plan_index: u32;
     operator_owner_kind: u8;
-    has_empty_application: bool;
+    has_empty_application: bool8;
     kind: u8;
-    callable_owner_matches: bool;
+    callable_owner_matches: bool8;
 }
 
 machine bytes_valid_nonempty_no_nul(
     pool: @[u8],
     start: u64,
     len: u64
-) -> bool
+) -> bool8
     reaches none {
     match len == 0u64 || start > pool.length || len > pool.length - start {
         true -> false,
@@ -187,7 +187,7 @@ machine bytes_valid_nonempty_no_nul(
         start: u64,
         len: u64,
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires start <= pool.length && len <= pool.length - start && idx <= len
         terminates by len - idx {
         transition idx < len {
@@ -208,11 +208,11 @@ public machine validate_foreign_locator(
     bytes: @[u8]
 ) -> u8
     reaches none {
-    let is_pe: bool = target == TARGET_WINDOWS_X64 || target == TARGET_WINDOWS_ARM64;
-    let is_linux: bool = target == TARGET_LINUX_X64 || target == TARGET_LINUX_ARM64;
-    let is_macos: bool = target == TARGET_MACOS_X64 || target == TARGET_MACOS_ARM64;
-    let is_wasm: bool = target == TARGET_WASM32;
-    let ok: bool = match loc.kind {
+    let is_pe: bool8 = target == TARGET_WINDOWS_X64 || target == TARGET_WINDOWS_ARM64;
+    let is_linux: bool8 = target == TARGET_LINUX_X64 || target == TARGET_LINUX_ARM64;
+    let is_macos: bool8 = target == TARGET_MACOS_X64 || target == TARGET_MACOS_ARM64;
+    let is_wasm: bool8 = target == TARGET_WASM32;
+    let ok: bool8 = match loc.kind {
         0u8 ->
             is_pe && bytes_valid_nonempty_no_nul(bytes, loc.field1_start, loc.field1_len) && bytes_valid_nonempty_no_nul(
                 bytes,
@@ -250,9 +250,9 @@ public machine validate_foreign_locator(
 public machine matches_owner(
     owner_kind: u8,
     owner_pkg: u64,
-    has_expected_pkg: bool,
+    has_expected_pkg: bool8,
     expected_pkg: u64
-) -> bool
+) -> bool8
     reaches none {
     match has_expected_pkg {
         true -> owner_kind == |bv|::OWNER_KIND_PACKAGE && owner_pkg == expected_pkg,
@@ -281,8 +281,8 @@ public machine validate_provider_row_binding(
                         false -> PROV_ERR_BINDING_INVALID
                     },
                 2u8 -> {
-                    let fits_u32: bool = row.binding_syscall_number >= 0i64 && row.binding_syscall_number <= 4294967295i64;
-                    let is_linux: bool = target == TARGET_LINUX_X64 || target == TARGET_LINUX_ARM64;
+                    let fits_u32: bool8 = row.binding_syscall_number >= 0i64 && row.binding_syscall_number <= 4294967295i64;
+                    let is_linux: bool8 = target == TARGET_LINUX_X64 || target == TARGET_LINUX_ARM64;
                     match !fits_u32 {
                         true -> PROV_ERR_BINDING_INVALID,
                         false ->
@@ -432,7 +432,7 @@ public machine validate_selected_providers(
     coords: @[ProviderFamilyCoordinateSummary]
 ) -> u8
     reaches none {
-    let p_ord: bool = match plans.length <= 1u64 {
+    let p_ord: bool8 = match plans.length <= 1u64 {
         true -> true,
         false -> plans_ordered(plans, 1u64)
     };
@@ -450,7 +450,7 @@ public machine validate_selected_providers(
     machine plans_ordered(
         plans: @[ProviderPlanSummary],
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires idx >= 1u64 && idx <= plans.length
         terminates by plans.length - idx {
         transition idx < plans.length {
@@ -468,7 +468,7 @@ public machine validate_selected_providers(
         start: u64,
         len: u64,
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires start <= rows.length && len <= rows.length - start && idx >= 1u64 && idx <= len
         terminates by len - idx {
         transition idx < len {
@@ -516,7 +516,7 @@ public machine validate_selected_providers(
         res_start: u64,
         res_len: u64,
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires res_start <= service_pool.length && res_len <= service_pool.length - res_start && idx <= res_len
         terminates by res_len - idx {
         transition idx < res_len {
@@ -544,7 +544,7 @@ public machine validate_selected_providers(
             false -> PROV_OK,
             true -> {
                 let r: ProviderRowSummary = rows[r_start + idx];
-                let owner_ok: bool = match r.has_realization {
+                let owner_ok: bool8 = match r.has_realization {
                     true -> matches_owner(r.realization_owner_kind, r.realization_owner_pkg, plan.has_realizing_pkg, plan.realizing_pkg),
                     false ->
                         match r.has_native_build {
@@ -555,11 +555,11 @@ public machine validate_selected_providers(
                 match !owner_ok {
                     true -> PROV_ERR_ROW_OWNER_MISMATCH,
                     false -> {
-                        let nb_bad: bool = r.has_native_build && (r.has_realization || r.has_intrinsic_exec || r.has_lifetime_partition);
+                        let nb_bad: bool8 = r.has_native_build && (r.has_realization || r.has_intrinsic_exec || r.has_lifetime_partition);
                         match nb_bad {
                             true -> PROV_ERR_NATIVE_BUILD_MIXED,
                             false -> {
-                                let reach_ok: bool = match r.has_installation_reach {
+                                let reach_ok: bool8 = match r.has_installation_reach {
                                     false -> true,
                                     true ->
                                         match r.reach_resolved_start <= service_pool.length && r.reach_resolved_len <= service_pool.length - r.reach_resolved_start {
@@ -607,13 +607,13 @@ public machine validate_selected_providers(
             false -> PROV_OK,
             true -> {
                 let p: ProviderPlanSummary = plans[idx];
-                let bad_header: bool = !p.plan_name_nonempty || p.target != target || p.method_len == 0u64 || p.method_len != p.row_len || (!p.has_provider_decl
+                let bad_header: bool8 = !p.plan_name_nonempty || p.target != target || p.method_len == 0u64 || p.method_len != p.row_len || (!p.has_provider_decl
                     && p.has_provider_app) || p.method_start > methods.length || p.method_len > methods.length - p.method_start || p.row_start > rows.length
                     || p.row_len > rows.length - p.row_start;
                 match bad_header {
                     true -> PROV_ERR_PLAN_HEADER,
                     false -> {
-                        let r_ord: bool = match p.row_len <= 1u64 {
+                        let r_ord: bool8 = match p.row_len <= 1u64 {
                             true -> true,
                             false -> rows_ordered(rows, p.row_start, p.row_len, 1u64)
                         };
@@ -642,7 +642,7 @@ public machine validate_selected_providers(
     machine families_ordered(
         families: @[ProviderFamilySummary],
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires idx >= 1u64 && idx <= families.length
         terminates by families.length - idx {
         transition idx < families.length {
@@ -660,7 +660,7 @@ public machine validate_selected_providers(
         start: u64,
         len: u64,
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires start <= coords.length && len <= coords.length - start && idx >= 1u64 && idx <= len
         terminates by len - idx {
         transition idx < len {
@@ -697,7 +697,7 @@ public machine validate_selected_providers(
                     false -> {
                         let p: ProviderPlanSummary = plans[pi];
                         let ri: u64 = find_provider_row_in_plan(rows, p.row_start, p.row_len, c.requirement_id);
-                        let linked: bool = p.has_provider_decl && p.provider_decl_id == fam.provider_decl_id && p.schema_decl_id == c.operator_decl_id
+                        let linked: bool8 = p.has_provider_decl && p.provider_decl_id == fam.provider_decl_id && p.schema_decl_id == c.operator_decl_id
                             && c.operator_decl_id == fam.family_decl_id && ri < rows.length && rows[ri].requirement_owner_kind == c.operator_decl_owner_kind
                             && rows[ri].requirement_owner_pkg == c.operator_decl_owner_pkg;
                         match !linked {
@@ -748,7 +748,7 @@ public machine validate_selected_providers(
             false -> PROV_OK,
             true -> {
                 let p: ProviderPlanSummary = plans[pi];
-                let matches_fam: bool = p.schema_decl_id == fam.family_decl_id && p.has_provider_decl && p.provider_decl_id == fam.provider_decl_id;
+                let matches_fam: bool8 = p.schema_decl_id == fam.family_decl_id && p.has_provider_decl && p.provider_decl_id == fam.provider_decl_id;
                 match !matches_fam {
                     true -> check_family_plan_coverage(fam, plans, rows, coords, pi + 1u64),
                     false ->
@@ -775,7 +775,7 @@ public machine validate_selected_providers(
         coords: @[ProviderFamilyCoordinateSummary]
     ) -> u8
         reaches none {
-        let f_ord: bool = match families.length <= 1u64 {
+        let f_ord: bool8 = match families.length <= 1u64 {
             true -> true,
             false -> families_ordered(families, 1u64)
         };
@@ -801,7 +801,7 @@ public machine validate_selected_providers(
                     match f.target != target || f.coord_len == 0u64 || f.coord_start > coords.length || f.coord_len > coords.length - f.coord_start {
                         true -> PROV_ERR_FAMILY_INVALID,
                         false -> {
-                            let c_ord: bool = match f.coord_len <= 1u64 {
+                            let c_ord: bool8 = match f.coord_len <= 1u64 {
                                 true -> true,
                                 false -> coords_ordered(coords, f.coord_start, f.coord_len, 1u64)
                             };
@@ -836,7 +836,7 @@ public machine validate_terminal_permissions(
     perms: @[TerminalPermissionSummary]
 ) -> u8
     reaches none {
-    let s_ord: bool = match services.length <= 1u64 {
+    let s_ord: bool8 = match services.length <= 1u64 {
         true -> true,
         false -> services_ordered(services, 1u64)
     };
@@ -848,7 +848,7 @@ public machine validate_terminal_permissions(
     machine services_ordered(
         services: @[TerminalServiceSummary],
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires idx >= 1u64 && idx <= services.length
         terminates by services.length - idx {
         transition idx < services.length {
@@ -866,7 +866,7 @@ public machine validate_terminal_permissions(
         start: u64,
         len: u64,
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires start <= perms.length && len <= perms.length - start && idx >= 1u64 && idx <= len
         terminates by len - idx {
         transition idx < len {
@@ -885,7 +885,7 @@ public machine validate_terminal_permissions(
         len: u64,
         req_id: u64,
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires start <= method_req_ids.length && len <= method_req_ids.length - start && idx <= len
         terminates by len - idx {
         transition idx < len {
@@ -939,7 +939,7 @@ public machine validate_terminal_permissions(
                         || s.method_len > method_req_ids.length - s.method_start {
                     true -> PROV_ERR_TERM_EMPTY_PERMS,
                     false -> {
-                        let p_ord: bool = match s.perm_len <= 1u64 {
+                        let p_ord: bool8 = match s.perm_len <= 1u64 {
                             true -> true,
                             false -> perms_ordered(perms, s.perm_start, s.perm_len, 1u64)
                         };
@@ -976,11 +976,11 @@ public machine validate_boundary_applications(
     match providers_package_id != package_id || providers_target != target {
         true -> PROV_ERR_BOUNDARY_PKG_OR_TARGET,
         false -> {
-            let d_ord: bool = match demands.length <= 1u64 {
+            let d_ord: bool8 = match demands.length <= 1u64 {
                 true -> true,
                 false -> demands_ordered(demands, 1u64)
             };
-            let r_ord: bool = match realizations.length <= 1u64 {
+            let r_ord: bool8 = match realizations.length <= 1u64 {
                 true -> true,
                 false -> realizations_ordered(realizations, 1u64)
             };
@@ -1000,7 +1000,7 @@ public machine validate_boundary_applications(
     machine demands_ordered(
         demands: @[BoundaryDemandSummary],
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires idx >= 1u64 && idx <= demands.length
         terminates by demands.length - idx {
         transition idx < demands.length {
@@ -1016,7 +1016,7 @@ public machine validate_boundary_applications(
     machine realizations_ordered(
         realizations: @[BoundaryRealizationSummary],
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires idx >= 1u64 && idx <= realizations.length
         terminates by realizations.length - idx {
         transition idx < realizations.length {
@@ -1034,7 +1034,7 @@ public machine validate_boundary_applications(
         start: u64,
         len: u64,
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires start <= ordinals.length && len <= ordinals.length - start && idx <= len
         terminates by len - idx {
         transition idx < len {
@@ -1097,7 +1097,7 @@ public machine validate_boundary_applications(
                                     true -> PROV_ERR_BOUNDARY_REALIZATION_ROW,
                                     false -> {
                                         let row: ProviderRowSummary = rows[ri];
-                                        let shape_ok: bool = match rz.kind {
+                                        let shape_ok: bool8 = match rz.kind {
                                             0u8 ->
                                                 rz.has_empty_application && rz.callable_owner_matches && row.has_realization && row.realization_id == rz.declaration_id,
                                             1u8 ->

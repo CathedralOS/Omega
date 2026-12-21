@@ -72,7 +72,7 @@ public data WasiFilestat [copy] {
 public data LinuxOpenatTranslation [copy] {
     flags: u64;
     mode: u64;
-    needs_write: bool;
+    needs_write: bool8;
 }
 
 public data LinuxGetdentsEntry [copy] {
@@ -85,13 +85,13 @@ public data LinuxGetdentsEntry [copy] {
 
 public data WasiReaddirPackResult [copy] {
     new_length: u64;
-    truncated: bool;
+    truncated: bool8;
 }
 
 public data WasiArgvSizes [copy] {
     argument_count: u64;
     total_bytes: u64;
-    overflowed: bool;
+    overflowed: bool8;
 }
 
 machine read_little_endian_u16_window(
@@ -257,16 +257,16 @@ public machine encode_wasi_filestat(
 // Mirrors `fs.rs::path_open` Linux `openat` flag & mode translation.
 public machine translate_wasi_open_flags_to_linux(
     wasi_oflags: u16,
-    read_access: bool,
-    write_access: bool,
-    append_mode: bool
+    read_access: bool8,
+    write_access: bool8,
+    append_mode: bool8
 ) -> LinuxOpenatTranslation
     reaches none {
-    let wants_create: bool = (wasi_oflags & 1u16) != 0u16;
-    let wants_directory: bool = (wasi_oflags & 2u16) != 0u16;
-    let wants_exclusive: bool = (wasi_oflags & 4u16) != 0u16;
-    let wants_truncate: bool = (wasi_oflags & 8u16) != 0u16;
-    let needs_write: bool = write_access || append_mode || wants_create || wants_truncate;
+    let wants_create: bool8 = (wasi_oflags & 1u16) != 0u16;
+    let wants_directory: bool8 = (wasi_oflags & 2u16) != 0u16;
+    let wants_exclusive: bool8 = (wasi_oflags & 4u16) != 0u16;
+    let wants_truncate: bool8 = (wasi_oflags & 8u16) != 0u16;
+    let needs_write: bool8 = write_access || append_mode || wants_create || wants_truncate;
 
     let access_flags: u64 = match needs_write {
         false -> LINUX_O_RDONLY,
@@ -393,8 +393,8 @@ public machine parse_linux_getdents64_entry(
                         true -> name_start + name_length,
                         false -> record_end
                     };
-                    let is_dot: bool = entry_name.length == 1u64 && entry_name[0u64] == 46u8;
-                    let is_dot_dot: bool = entry_name.length == 2u64 && entry_name[0u64] == 46u8 && entry_name[1u64] == 46u8;
+                    let is_dot: bool8 = entry_name.length == 1u64 && entry_name[0u64] == 46u8;
+                    let is_dot_dot: bool8 = entry_name.length == 2u64 && entry_name[0u64] == 46u8 && entry_name[1u64] == 46u8;
                     match is_dot || is_dot_dot {
                         true ->
                             LinuxGetdentsEntry {
@@ -607,16 +607,16 @@ public const IO_ERROR_DIRECTORY_NOT_EMPTY: u8 = 8u8;
 public const IO_ERROR_OTHER: u8 = 9u8;
 
 public data WasmImportAdmitResult [copy] {
-    matched: bool;
+    matched: bool8;
     import_kind: u8;
     op: u8;
     synchronization: u8;
 }
 
 public data WasiP1OpenRights [copy] {
-    read: bool;
-    write: bool;
-    append: bool;
+    read: bool8;
+    write: bool8;
+    append: bool8;
 }
 
 public data WasiP1Iovec [copy] {
@@ -628,11 +628,11 @@ public data WasiP1PollSubscription [copy] {
     tag: u8;
     clock_id: u32;
     timeout: u64;
-    is_abstime: bool;
+    is_abstime: bool8;
 }
 
 public data WasiP1FdValidation [copy] {
-    ok: bool;
+    ok: bool8;
     fd: u32;
     errno: i32;
 }
@@ -643,7 +643,7 @@ public data WasiPathNormalizeResult [copy] {
 }
 
 public data WasmHandleSlotResult [copy] {
-    valid: bool;
+    valid: bool8;
     slot: u64;
 }
 
@@ -651,7 +651,7 @@ machine p1_bytes_equal_loop(
     left: @[u8],
     right: @[u8],
     idx: u64
-) -> bool
+) -> bool8
     requires left.length == right.length
     requires idx <= left.length
     terminates by left.length - idx {
@@ -668,7 +668,7 @@ machine p1_bytes_equal_loop(
 machine p1_bytes_equal(
     left: @[u8],
     right: @[u8]
-) -> bool {
+) -> bool8 {
     match left.length == right.length {
         true -> p1_bytes_equal_loop(left, right, 0u64),
         false -> false
@@ -836,7 +836,7 @@ public machine classify_wasm_import_synchronization(
             match op == |wp2|::WASI_P2_OP_POLLABLE_BLOCK {
                 true -> WASM_SYNC_TIMER,
                 false -> {
-                    let is_p2_local: bool = op == |wp2|::WASI_P2_OP_CABI_READ_U32 || op == |wp2|::WASI_P2_OP_CABI_COPY_BYTES || op == |wp2|::WASI_P2_OP_CLI_GET_STDOUT
+                    let is_p2_local: bool8 = op == |wp2|::WASI_P2_OP_CABI_READ_U32 || op == |wp2|::WASI_P2_OP_CABI_COPY_BYTES || op == |wp2|::WASI_P2_OP_CLI_GET_STDOUT
                         || op == |wp2|::WASI_P2_OP_CLI_GET_STDERR || op == |wp2|::WASI_P2_OP_CLI_GET_STDIN || op == |wp2|::WASI_P2_OP_CLI_GET_ARGUMENTS
                         || op == |wp2|::WASI_P2_OP_STREAM_DROP_OUTPUT || op == |wp2|::WASI_P2_OP_STREAM_DROP_INPUT || op == |wp2|::WASI_P2_OP_ERROR_DROP
                         || op == |wp2|::WASI_P2_OP_MONOTONIC_NOW || op == |wp2|::WASI_P2_OP_MONOTONIC_SUBSCRIBE_DURATION || op == |wp2|::WASI_P2_OP_WALL_NOW
@@ -852,8 +852,8 @@ public machine classify_wasm_import_synchronization(
 
 // Mirrors `WasmImportAdapter::admit`.
 public machine admit_wasm_import_locator(
-    is_wasm_target: bool,
-    is_wasm_import_locator: bool,
+    is_wasm_target: bool8,
+    is_wasm_import_locator: bool8,
     module_name: @[u8],
     symbol_name: @[u8]
 ) -> WasmImportAdmitResult {
@@ -909,12 +909,12 @@ public machine admit_wasm_import_locator(
 
 // Mirrors `WasmImportAdapter::serves_contained_execution`.
 public machine wasm_import_serves_contained_execution(
-    has_output_limits: bool,
-    alloc_charged: bool,
-    has_clock: bool,
-    clock_serves_contained: bool,
-    has_host_directory: bool
-) -> bool {
+    has_output_limits: bool8,
+    alloc_charged: bool8,
+    has_clock: bool8,
+    clock_serves_contained: bool8,
+    has_host_directory: bool8
+) -> bool8 {
     has_output_limits && alloc_charged && (!has_clock || clock_serves_contained) && !has_host_directory
 }
 
@@ -957,7 +957,7 @@ public machine decode_wasi_p1_poll_subscription(
 
 // Mirrors `PollOneoff` relative vs absolute timeout computation.
 public machine compute_wasi_p1_poll_wait_ns(
-    is_abstime: bool,
+    is_abstime: bool8,
     timeout: u64,
     clock_id: u32,
     monotonic_ns: u64,
@@ -1117,7 +1117,7 @@ machine commit_rel_path_segment(
     raw: @[u8],
     seg_start: u64,
     seg_end: u64,
-    has_colon: bool,
+    has_colon: bool8,
     segments: @mutable [PathSegmentSpan],
     count: u64
 ) -> CollectSegmentsResult
@@ -1127,11 +1127,11 @@ machine commit_rel_path_segment(
     match seg_len == 0u64 {
         true -> CollectSegmentsResult { errno: WASI_P1_ESUCCESS, count: count },
         false -> {
-            let is_dot: bool = match seg_len == 1u64 && seg_start < raw.length {
+            let is_dot: bool8 = match seg_len == 1u64 && seg_start < raw.length {
                 true -> raw[seg_start] == 46u8,
                 false -> false
             };
-            let is_dotdot: bool = match seg_len == 2u64 && seg_start < raw.length && 1u64 < raw.length - seg_start {
+            let is_dotdot: bool8 = match seg_len == 2u64 && seg_start < raw.length && 1u64 < raw.length - seg_start {
                 true -> raw[seg_start] == 46u8 && raw[seg_start + 1u64] == 46u8,
                 false -> false
             };
@@ -1165,9 +1165,9 @@ machine commit_rel_path_segment(
 machine collect_rel_path_segments_loop(
     raw: @[u8],
     cursor: u64,
-    in_seg: bool,
+    in_seg: bool8,
     seg_start: u64,
-    has_colon: bool,
+    has_colon: bool8,
     segments: @mutable [PathSegmentSpan],
     count: u64
 ) -> CollectSegmentsResult
@@ -1201,12 +1201,12 @@ machine collect_rel_path_segments_loop(
                     }
                 },
                 false -> {
-                    let is_colon: bool = byte == 58u8;
+                    let is_colon: bool8 = byte == 58u8;
                     let next_start: u64 = match in_seg {
                         true -> seg_start,
                         false -> cursor
                     };
-                    let next_colon: bool = match in_seg {
+                    let next_colon: bool8 = match in_seg {
                         true -> has_colon || is_colon,
                         false -> is_colon
                     };
@@ -1278,7 +1278,7 @@ machine path_contains_byte_loop(
     raw: @[u8],
     needle: u8,
     cursor: u64
-) -> bool
+) -> bool8
     requires cursor <= raw.length
     terminates by raw.length - cursor {
     transition (cursor >= raw.length) {

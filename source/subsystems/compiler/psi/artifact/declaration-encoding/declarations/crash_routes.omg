@@ -37,7 +37,7 @@ public data CrashRouteTable {
 machine cr_guard_lt(
     left: CrashGuardSpec,
     right: CrashGuardSpec
-) -> bool
+) -> bool8
     reaches none {
     transition left.tag != right.tag {
         true -> {
@@ -53,16 +53,16 @@ machine cr_guards_strictly_inc(
     tbl: @CrashRouteTable,
     guard_index: u64,
     guard_end: u64,
-    has_previous: bool,
+    has_previous: bool8,
     previous: CrashGuardSpec
-) -> bool
+) -> bool8
     requires guard_index <= guard_end && guard_end <= CR_MAX_GUARDS
     reaches none
     terminates by guard_end - guard_index {
     transition guard_index < guard_end {
         true -> {
             let current: CrashGuardSpec = tbl.guards[guard_index];
-            let valid_tag: bool = current.tag == GUARD_TRUTH || current.tag == GUARD_PREDICATE;
+            let valid_tag: bool8 = current.tag == GUARD_TRUTH || current.tag == GUARD_PREDICATE;
             transition !valid_tag || (has_previous && !cr_guard_lt(previous, current)) {
                 true -> false,
                 _ -> cr_guards_strictly_inc(tbl, guard_index + 1u64, guard_end, true, current)
@@ -76,16 +76,16 @@ machine cr_check_buckets(
     tbl: @CrashRouteTable,
     bucket_count: u64,
     bucket_index: u64,
-    has_previous: bool,
+    has_previous: bool8,
     previous_cause: u8
-) -> bool
+) -> bool8
     requires bucket_count <= CR_MAX_BUCKETS && tbl.guards_len <= CR_MAX_GUARDS && bucket_index <= bucket_count
     reaches none
     terminates by bucket_count - bucket_index {
     transition bucket_index < bucket_count {
         true -> {
             let bucket: CrashBucketSpec = tbl.buckets[bucket_index];
-            let valid_cause: bool = bucket.cause == CRASH_CAUSE_TRAP || bucket.cause == CRASH_CAUSE_ABORT;
+            let valid_cause: bool8 = bucket.cause == CRASH_CAUSE_TRAP || bucket.cause == CRASH_CAUSE_ABORT;
             let guard_start: u64 = bucket.guards_start as u64;
             let guard_count: u64 = bucket.guards_len as u64;
             let guard_end: u64 = guard_start + guard_count;
@@ -94,7 +94,7 @@ machine cr_check_buckets(
                 true -> false,
                 _ -> {
                     let first_guard: CrashGuardSpec = tbl.guards[guard_start];
-                    let truth_rule_ok: bool = first_guard.tag != GUARD_TRUTH || guard_count == 1u64;
+                    let truth_rule_ok: bool8 = first_guard.tag != GUARD_TRUTH || guard_count == 1u64;
                     transition truth_rule_ok && cr_guards_strictly_inc(tbl, guard_start, guard_end, false, first_guard) {
                         true -> cr_check_buckets(tbl, bucket_count, bucket_index + 1u64, true, bucket.cause),
                         _ -> false
@@ -108,7 +108,7 @@ machine cr_check_buckets(
 
 public machine crash_routes_are_canonical(
     tbl: @CrashRouteTable
-) -> bool
+) -> bool8
     reaches none {
     transition tbl.buckets_len > CR_MAX_BUCKETS || tbl.guards_len > CR_MAX_GUARDS {
         true -> false,

@@ -31,7 +31,7 @@ public data OptimizationPhaseSelections [copy] {
 }
 
 public data OptimizationPhaseRequireResult [copy] {
-    ok: bool;
+    ok: bool8;
     expected: u8;
     actual: u8;
     selected: OptimizationSelections;
@@ -72,21 +72,21 @@ public machine opt_selections_empty(
 
 public machine opt_selections_is_empty(
     sel: OptimizationSelections
-) -> bool {
+) -> bool8 {
     sel.mask == 0u128
 }
 
 public machine opt_selections_eq(
     a: OptimizationSelections,
     b: OptimizationSelections
-) -> bool {
+) -> bool8 {
     a.mask == b.mask
 }
 
 public machine opt_selections_contains(
     sel: OptimizationSelections,
     tag: u8
-) -> bool {
+) -> bool8 {
     match tag >= 1u8 && tag <= 77u8 {
         true -> (sel.mask & |cat|::opt_bit(tag)) != 0u128,
         _ -> false

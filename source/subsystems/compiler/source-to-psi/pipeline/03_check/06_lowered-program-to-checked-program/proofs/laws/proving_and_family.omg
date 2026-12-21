@@ -111,7 +111,7 @@ public data LawTermNode [copy] {
 public data TermWriteResult [copy] {
     handle: u64;
     next_length: u64;
-    ok: bool;
+    ok: bool8;
 }
 
 public data TermWalkFrame [copy] {
@@ -135,7 +135,7 @@ public data EqWorkItem [copy] {
 public data SpineResult [copy] {
     head_handle: u64;
     argument_count: u64;
-    ok: bool;
+    ok: bool8;
 }
 
 public data WhnfRewriteRule [copy] {
@@ -146,7 +146,7 @@ public data WhnfRewriteRule [copy] {
 public data WhnfResult [copy] {
     term_handle: u64;
     steps_used: u64;
-    budget_exhausted: bool;
+    budget_exhausted: bool8;
 }
 
 public data TermTypeBinding [copy] {
@@ -159,7 +159,7 @@ public data PremiseSearchEntry [copy] {
     proof_handle: u64;
     search_error_kind: u8;
     budget_kind: u8;
-    proved: bool;
+    proved: bool8;
 }
 
 public data IntegerPositionsSpec [copy] {
@@ -194,7 +194,7 @@ public data SourceIntegerPositionsSpec [copy] {
 
 public data HypothesisPartitionResult [copy] {
     about_count: u64;
-    all_integer: bool;
+    all_integer: bool8;
 }
 
 public data FamilyCaseSpec [copy] {
@@ -211,13 +211,13 @@ public data FamilyCaseSpec [copy] {
     child_start: u64;
     child_length: u64;
     source_span: u64;
-    has_source: bool;
+    has_source: bool8;
 }
 
 public data FamilyChildSpec [copy] {
     index_argument_start: u64;
     index_argument_length: u64;
-    cited: bool;
+    cited: bool8;
 }
 
 public data FamilyProofInput [copy] {
@@ -231,15 +231,15 @@ public data FamilyProofInput [copy] {
     local_declaration_count: u64;
     case_start: u64;
     case_length: u64;
-    has_integers: bool;
+    has_integers: bool8;
 }
 
 public data FamilyCaseOracleRow [copy] {
     goal_proof_term: u64;
     conversion_steps: u64;
-    owed_ok: bool;
-    descent_ok: bool;
-    goal_ok: bool;
+    owed_ok: bool8;
+    descent_ok: bool8;
+    goal_ok: bool8;
 }
 
 public data FamilyProofOutcome [copy] {
@@ -248,8 +248,8 @@ public data FamilyProofOutcome [copy] {
     conversion_steps: u64;
     arena_length: u64;
     failure: |judg|::LawFailure;
-    ok: bool;
-    has_theorem: bool;
+    ok: bool8;
+    has_theorem: bool8;
 }
 
 public data IntegerGoalOutcome [copy] {
@@ -260,7 +260,7 @@ public data IntegerGoalOutcome [copy] {
     conversion_steps: u64;
     arena_length: u64;
     failure: |judg|::LawFailure;
-    ok: bool;
+    ok: bool8;
 }
 
 public data LawFrameSummary [copy] {
@@ -269,14 +269,14 @@ public data LawFrameSummary [copy] {
     telescope_length: u64;
     names_length: u64;
     evidence_length: u64;
-    ok: bool;
+    ok: bool8;
 }
 
 public data ArrowBindersResult [copy] {
     found: u64;
     steps_used: u64;
-    ok: bool;
-    budget_exhausted: bool;
+    ok: bool8;
+    budget_exhausted: bool8;
 }
 
 public data PointwiseWrapper [copy] {
@@ -295,12 +295,12 @@ public data PointwiseResult [copy] {
     applied_premise_count: u64;
     search_error_kind: u8;
     budget_kind: u8;
-    ok: bool;
+    ok: bool8;
 }
 
 public data DeclaredEquivalenceResult [copy] {
-    agrees: bool;
-    budget_exhausted: bool;
+    agrees: bool8;
+    budget_exhausted: bool8;
 }
 
 public data StatementKindResult [copy] {
@@ -308,7 +308,7 @@ public data StatementKindResult [copy] {
     substituted_goal: u64;
     arena_length: u64;
     template_kind: u8;
-    has_case_name: bool;
+    has_case_name: bool8;
 }
 
 public data ExtendedEntrySpec [copy] {
@@ -325,7 +325,7 @@ public data ExtendedEntrySpec [copy] {
     quotient_law_symmetric: u64;
     quotient_law_transitive: u64;
     entry_kind: u8;
-    data_has_set_proof: bool;
+    data_has_set_proof: bool8;
 }
 
 public data ConstructorCaseShape [copy] {
@@ -341,7 +341,7 @@ public data ConstructorCaseShape [copy] {
 public data HeldCollectionResult [copy] {
     evidence_count: u64;
     arena_length: u64;
-    ok: bool;
+    ok: bool8;
 }
 
 public data ProjectedRepResult [copy] {
@@ -349,13 +349,13 @@ public data ProjectedRepResult [copy] {
     relation_term: u64;
     left_representative: u64;
     right_representative: u64;
-    found: bool;
+    found: bool8;
 }
 
 public data LiftPointsResult [copy] {
     point_count: u64;
     arena_length: u64;
-    ok: bool;
+    ok: bool8;
 }
 
 public data FallbackProofResult [copy] {
@@ -364,7 +364,7 @@ public data FallbackProofResult [copy] {
     rule_kind: u8;
     search_error_kind: u8;
     budget_kind: u8;
-    found: bool;
+    found: bool8;
 }
 
 public data SplitValuePlanResult [copy] {
@@ -375,7 +375,7 @@ public data SplitValuePlanResult [copy] {
     inner_place: u64;
     inner_telescope_length: u64;
     inner_evidence_length: u64;
-    ok: bool;
+    ok: bool8;
 }
 
 public data SplitMotiveResult [copy] {
@@ -383,7 +383,7 @@ public data SplitMotiveResult [copy] {
     motive_handle: u64;
     others_count: u64;
     subject_variable_index: u64;
-    ok: bool;
+    ok: bool8;
 }
 
 public data GuardPlanResult [copy] {
@@ -391,7 +391,7 @@ public data GuardPlanResult [copy] {
     monus_value_handle: u64;
     zero_case_count: u64;
     nonzero_case_count: u64;
-    ok: bool;
+    ok: bool8;
 }
 
 public data MutualMemberSpec [copy] {
@@ -401,7 +401,7 @@ public data MutualMemberSpec [copy] {
     telescope_length: u64;
     goal_handle: u64;
     case_count: u64;
-    has_law: bool;
+    has_law: bool8;
 }
 
 public data MutualInductionResult [copy] {
@@ -410,14 +410,14 @@ public data MutualInductionResult [copy] {
     motive_count: u64;
     branch_count: u64;
     failure: |judg|::LawFailure;
-    ok: bool;
+    ok: bool8;
 }
 
 public data SignatureCheckInput [copy] {
     declaration_count: u64;
     default_conversion_steps: u64;
     refused_declaration_index: u64;
-    signature_check_ok: bool;
+    signature_check_ok: bool8;
 }
 
 public data JudgeSignatureResult [copy] {
@@ -426,9 +426,9 @@ public data JudgeSignatureResult [copy] {
     proved_count: u64;
     theorem_count: u64;
     unproved_count: u64;
-    ok: bool;
-    signature_refused: bool;
-    carrier_refused: bool;
+    ok: bool8;
+    signature_refused: bool8;
+    carrier_refused: bool8;
 }
 
 // ============================================================================
@@ -693,7 +693,7 @@ machine reverse_u64_slice_step(
     values: @mutable [u64],
     left_index: u64,
     right_index: u64
-) -> bool
+) -> bool8
     requires right_index < values.length
     requires left_index <= right_index
     terminates by right_index - left_index {
@@ -774,7 +774,7 @@ public machine arena_spine(
             let unwound: SpineResult = arena_spine_step(nodes, arena_length, term_handle, arguments_out, 0u64, 128u64);
             match unwound.ok && unwound.argument_count > 1u64 && unwound.argument_count <= arguments_out.length {
                 true -> {
-                    let _reversed: bool = reverse_u64_slice_step(arguments_out, 0u64, unwound.argument_count - 1u64);
+                    let _reversed: bool8 = reverse_u64_slice_step(arguments_out, 0u64, unwound.argument_count - 1u64);
                     unwound
                 },
                 false -> unwound
@@ -803,7 +803,7 @@ machine node_child_arity(
 
 machine node_binds_right_child(
     node_kind: u8
-) -> bool {
+) -> bool8 {
     match node_kind == TERM_LAMBDA || node_kind == TERM_PI {
         true -> true,
         false -> node_kind == TERM_SIGMA
@@ -815,7 +815,7 @@ machine leaf_nodes_equal_shifted(
     right_node: LawTermNode,
     shift_delta: u64,
     local_binders: u64
-) -> bool {
+) -> bool8 {
     match left_node.kind != right_node.kind {
         true -> false,
         false ->
@@ -847,7 +847,7 @@ machine arena_terms_equal_shifted_step(
     work_stack: @mutable [EqWorkItem],
     stack_length: u64,
     remaining_steps: u64
-) -> bool
+) -> bool8
     requires arena_length <= nodes.length
     requires stack_length <= work_stack.length
     terminates by remaining_steps {
@@ -983,7 +983,7 @@ public machine arena_terms_equal_shifted(
     right_handle: u64,
     shift_delta: u64,
     work_stack: @mutable [EqWorkItem]
-) -> bool {
+) -> bool8 {
     match arena_length <= nodes.length && work_stack.length > 0u64 {
         false -> false,
         true -> {
@@ -1003,7 +1003,7 @@ public machine arena_terms_equal(
     left_handle: u64,
     right_handle: u64,
     work_stack: @mutable [EqWorkItem]
-) -> bool {
+) -> bool8 {
     arena_terms_equal_shifted(nodes, arena_length, left_handle, right_handle, 0u64, work_stack)
 }
 
@@ -1030,7 +1030,7 @@ machine children_unchanged(
     rebuilt_aux: u64,
     rebuilt_left: u64,
     rebuilt_right: u64
-) -> bool {
+) -> bool8 {
     match arity == 1u8 {
         true -> original_node.left == rebuilt_left,
         false ->
@@ -1092,7 +1092,7 @@ machine term_walk_step(
                             let arity: u8 = node_child_arity(current_node.kind);
                             transition frame.stage == 0u8 {
                                 true -> {
-                                    let abstract_matched: bool = match frame.mode == WALK_MODE_ABSTRACT {
+                                    let abstract_matched: bool8 = match frame.mode == WALK_MODE_ABSTRACT {
                                         true -> arena_terms_equal_shifted(nodes, arena_length, frame.term_handle, focus_handle, frame.binder_depth, eq_scratch),
                                         false -> false
                                     };
@@ -1735,10 +1735,10 @@ public machine proposition_is_over_data(
     nodes: @[LawTermNode],
     arena_length: u64,
     proposition_handle: u64,
-    has_integer: bool,
+    has_integer: bool8,
     integer_handle: u64,
     eq_scratch: @mutable [EqWorkItem]
-) -> bool {
+) -> bool8 {
     match arena_length <= nodes.length && proposition_handle < arena_length {
         false -> false,
         true -> {
@@ -1761,7 +1761,7 @@ machine partition_integer_hypotheses_step(
     hypotheses: @[u64],
     hypothesis_count: u64,
     hypothesis_index: u64,
-    has_integer: bool,
+    has_integer: bool8,
     integer_handle: u64,
     about_indices_out: @mutable [u64],
     about_count: u64,
@@ -1778,7 +1778,7 @@ machine partition_integer_hypotheses_step(
             },
         true -> {
             let hypothesis_handle: u64 = hypotheses[hypothesis_index];
-            let is_data_hypothesis: bool = proposition_is_over_data(nodes, arena_length, hypothesis_handle, has_integer, integer_handle, eq_scratch);
+            let is_data_hypothesis: bool8 = proposition_is_over_data(nodes, arena_length, hypothesis_handle, has_integer, integer_handle, eq_scratch);
             transition !is_data_hypothesis && about_count < about_indices_out.length {
                 true -> {
                     about_indices_out[about_count] = hypothesis_index;
@@ -1818,7 +1818,7 @@ public machine partition_integer_hypotheses(
     arena_length: u64,
     hypotheses: @[u64],
     hypothesis_count: u64,
-    has_integer: bool,
+    has_integer: bool8,
     integer_handle: u64,
     about_indices_out: @mutable [u64],
     eq_scratch: @mutable [EqWorkItem]
@@ -2161,7 +2161,7 @@ machine copy_u64_slice_step(
     copy_count: u64,
     copy_index: u64,
     destination: @mutable [u64]
-) -> bool
+) -> bool8
     requires copy_count <= source.length
     requires copy_count <= destination.length
     requires copy_index <= copy_count
@@ -2283,7 +2283,7 @@ public machine build_law_frame(
                 ok: false
             },
         true -> {
-            let _copied: bool = copy_u64_slice_step(formals, formal_count, 0u64, telescope_out);
+            let _copied: bool8 = copy_u64_slice_step(formals, formal_count, 0u64, telescope_out);
             let with_premises: TermWriteResult = append_shifted_premises_step(
                 nodes,
                 arena_length,
@@ -2907,7 +2907,7 @@ machine instantiate_child_theorems_step(
 }
 
 machine make_law_failure(
-    has_case: bool,
+    has_case: bool8,
     case_index: u64,
     cause: u8
 ) -> |judg|::LawFailure {
@@ -2924,7 +2924,7 @@ machine make_family_failure(
     lemma_count: u64,
     conversion_steps: u64,
     arena_length: u64,
-    has_case: bool,
+    has_case: bool8,
     case_index: u64,
     cause: u8
 ) -> FamilyProofOutcome {
@@ -3212,13 +3212,13 @@ machine make_integer_goal_failure(
 public machine prove_integers_goal(
     nodes: @mutable [LawTermNode],
     arena_length: u64,
-    has_integers: bool,
+    has_integers: bool8,
     local_declaration_count: u64,
     formal_count: u64,
     premises: @[u64],
     premise_count: u64,
     law_goal: u64,
-    oracle_proved: bool,
+    oracle_proved: bool8,
     oracle_proof_term: u64,
     oracle_conversion_steps: u64,
     unknowns_scratch: @mutable [u64],
@@ -3463,7 +3463,7 @@ data StrictHypothesisMatch [copy] {
     found_type_handle: u64;
     inner_type_handle: u64;
     found_kind: u8;
-    found: bool;
+    found: bool8;
 }
 
 machine find_first_strict_hypothesis_step(
@@ -3940,7 +3940,7 @@ machine pointwise_apply_premises_step(
         false -> {
             let row_type: u64 = infer_context_type(nodes, arena_length, context_domains, context_length, type_bindings, whnf_rules, current_row);
             let row_type_whnf: WhnfResult = whnf_term(whnf_rules, row_type, 32u64);
-            let is_pi: bool = match row_type_whnf.term_handle < arena_length {
+            let is_pi: bool8 = match row_type_whnf.term_handle < arena_length {
                 true -> nodes[row_type_whnf.term_handle].kind == TERM_PI,
                 false -> false
             };
@@ -4573,8 +4573,8 @@ public machine pointwise_lift(
 
 data ConvertibleStepResult [copy] {
     steps_remaining: u64;
-    equal: bool;
-    budget_exhausted: bool;
+    equal: bool8;
+    budget_exhausted: bool8;
 }
 
 machine terms_convertible_with_budget(
@@ -4602,7 +4602,7 @@ machine terms_convertible_with_budget(
                         true -> after_left - right_whnf.steps_used,
                         false -> 0u64
                     };
-                    let equal: bool = arena_terms_equal(nodes, arena_length, left_whnf.term_handle, right_whnf.term_handle, eq_scratch);
+                    let equal: bool8 = arena_terms_equal(nodes, arena_length, left_whnf.term_handle, right_whnf.term_handle, eq_scratch);
                     ConvertibleStepResult {
                         steps_remaining: after_right,
                         equal: equal,
@@ -4617,8 +4617,8 @@ machine terms_convertible_with_budget(
 data PremiseMatchLookup [copy] {
     matched_index: u64;
     steps_remaining: u64;
-    found: bool;
-    budget_exhausted: bool;
+    found: bool8;
+    budget_exhausted: bool8;
 }
 
 machine find_matching_unmatched_premise_step(
@@ -4778,7 +4778,7 @@ public machine check_declared_statement_equivalence(
                     match goal_comparison.equal {
                         false -> DeclaredEquivalenceResult { agrees: false, budget_exhausted: false },
                         true -> {
-                            let _copied: bool = copy_u64_slice_step(law_premises, law_premise_count, 0u64, unmatched_scratch);
+                            let _copied: bool8 = copy_u64_slice_step(law_premises, law_premise_count, 0u64, unmatched_scratch);
                             match_declared_premises_step(
                                 nodes,
                                 arena_length,
@@ -4802,14 +4802,14 @@ machine quotient_contains_statement_step(
     entries: @[ExtendedEntrySpec],
     entry_index: u64,
     statement_row: u64
-) -> bool
+) -> bool8
     requires entry_index <= entries.length
     terminates by entries.length - entry_index {
     transition entry_index < entries.length {
         false -> false,
         true -> {
             let entry: ExtendedEntrySpec = entries[entry_index];
-            let matched: bool = entry.entry_kind == |judg|::ENTRY_QUOTIENT && (entry.quotient_law_propositional == statement_row || entry.quotient_law_reflexive == statement_row
+            let matched: bool8 = entry.entry_kind == |judg|::ENTRY_QUOTIENT && (entry.quotient_law_propositional == statement_row || entry.quotient_law_reflexive == statement_row
                 || entry.quotient_law_symmetric == statement_row || entry.quotient_law_transitive == statement_row);
             transition matched {
                 true -> true,
@@ -4823,10 +4823,10 @@ machine quotient_contains_statement_step(
 public machine law_retains_theorem(
     entries: @[ExtendedEntrySpec],
     statement_row: u64,
-    has_declared: bool
-) -> bool {
-    let selected_row: bool = has_declared && quotient_contains_statement_step(entries, 0u64, statement_row);
-    let body_guarantee: bool = match statement_row < entries.length {
+    has_declared: bool8
+) -> bool8 {
+    let selected_row: bool8 = has_declared && quotient_contains_statement_step(entries, 0u64, statement_row);
+    let body_guarantee: bool8 = match statement_row < entries.length {
         true -> entries[statement_row].entry_kind == ENTRY_BODY_GUARANTEE,
         false -> false
     };
@@ -4841,7 +4841,7 @@ machine peel_under_premises_domains_step(
     telescope_out: @mutable [u64],
     telescope_length: u64,
     slot_index: u64
-) -> bool
+) -> bool8
     requires arena_length <= nodes.length
     requires telescope_length <= telescope_out.length
     requires slot_index <= telescope_length
@@ -4871,7 +4871,7 @@ public machine peel_under_premises_domains(
     statement_handle: u64,
     telescope_out: @mutable [u64],
     telescope_length: u64
-) -> bool {
+) -> bool8 {
     match arena_length <= nodes.length && telescope_length <= telescope_out.length {
         false -> false,
         true -> peel_under_premises_domains_step(nodes, arena_length, statement_handle, telescope_out, telescope_length, 0u64)
@@ -4940,7 +4940,7 @@ public machine build_fuel_actuals(
 }
 
 public machine effective_index_expansion_terms(
-    floor_only: bool,
+    floor_only: bool8,
     policy_index_expansion_terms: u64
 ) -> u64 {
     match floor_only {
@@ -5015,8 +5015,8 @@ public machine classify_failure_statement(
     nodes: @mutable [LawTermNode],
     arena_length: u64,
     proof_kind: u8,
-    has_law_text: bool,
-    has_case: bool,
+    has_law_text: bool8,
+    has_case: bool8,
     formal_count: u64,
     dispatched_formal: u64,
     case_constructor_declaration: u64,
@@ -5364,7 +5364,7 @@ public machine collect_held_evidence(
     match arena_length <= nodes.length && telescope_length <= telescope.length && base_evidence_length <= base_evidence.length && base_evidence_length <= evidence_out.length {
         false -> HeldCollectionResult { evidence_count: 0u64, arena_length: arena_length, ok: false },
         true -> {
-            let _copied: bool = copy_u64_slice_step(base_evidence, base_evidence_length, 0u64, evidence_out);
+            let _copied: bool8 = copy_u64_slice_step(base_evidence, base_evidence_length, 0u64, evidence_out);
             collect_held_records_step(nodes, arena_length, entries, telescope, telescope_length, 0u64, evidence_out, base_evidence_length)
         }
     }
@@ -5373,7 +5373,7 @@ public machine collect_held_evidence(
 machine signature_has_quotient_step(
     entries: @[ExtendedEntrySpec],
     entry_index: u64
-) -> bool
+) -> bool8
     requires entry_index <= entries.length
     terminates by entries.length - entry_index {
     transition entry_index < entries.length {
@@ -5429,7 +5429,7 @@ public machine projected_representatives_in_arena(
                                     let left_over: u64 = spine_scratch[0u64];
                                     let left_by: u64 = spine_scratch[1u64];
                                     let left_representative: u64 = spine_scratch[2u64];
-                                    let left_ok: bool = left_head.kind == TERM_CONST && left_head.left == DECL_QUOTIENT_PROJECT && arena_terms_equal(
+                                    let left_ok: bool8 = left_head.kind == TERM_CONST && left_head.left == DECL_QUOTIENT_PROJECT && arena_terms_equal(
                                         nodes,
                                         arena_length,
                                         left_over,
@@ -5449,7 +5449,7 @@ public machine projected_representatives_in_arena(
                                                     let right_over: u64 = spine_scratch[0u64];
                                                     let right_by: u64 = spine_scratch[1u64];
                                                     let right_representative: u64 = spine_scratch[2u64];
-                                                    let right_ok: bool = right_head.kind == TERM_CONST && right_head.left == DECL_QUOTIENT_PROJECT
+                                                    let right_ok: bool8 = right_head.kind == TERM_CONST && right_head.left == DECL_QUOTIENT_PROJECT
                                                         && arena_terms_equal(nodes, arena_length, right_over, entry.quotient_carrier_term, eq_scratch)
                                                         && arena_terms_equal(nodes, arena_length, right_by, entry.quotient_relation_term, eq_scratch);
                                                     ProjectedRepResult {
@@ -5573,7 +5573,7 @@ machine collect_lift_points_step(
                         true -> {
                             let current_node: LawTermNode = nodes[current_term];
                             let lift_spine: SpineResult = arena_spine(nodes, arena_length, current_term, lift_spine_scratch);
-                            let is_lift_call: bool = match lift_spine.ok && lift_spine.argument_count == 7u64 && lift_spine.head_handle < arena_length
+                            let is_lift_call: bool8 = match lift_spine.ok && lift_spine.argument_count == 7u64 && lift_spine.head_handle < arena_length
                                     && 7u64 <= lift_spine_scratch.length {
                                 true -> nodes[lift_spine.head_handle].kind == TERM_CONST && nodes[lift_spine.head_handle].left == DECL_QUOTIENT_LIFT,
                                 false -> false
@@ -5605,7 +5605,7 @@ machine collect_lift_points_step(
                                     let respect_proof: u64 = lift_spine_scratch[5u64];
                                     let class_argument: u64 = lift_spine_scratch[6u64];
                                     let projection_spine: SpineResult = arena_spine(nodes, arena_length, class_argument, projection_spine_scratch);
-                                    let is_projection: bool = match projection_spine.ok && projection_spine.argument_count == 3u64 && projection_spine.head_handle < arena_length
+                                    let is_projection: bool8 = match projection_spine.ok && projection_spine.argument_count == 3u64 && projection_spine.head_handle < arena_length
                                             && 3u64 <= projection_spine_scratch.length {
                                         true ->
                                             nodes[projection_spine.head_handle].kind == TERM_CONST && nodes[projection_spine.head_handle].left == DECL_QUOTIENT_PROJECT,
@@ -5632,7 +5632,7 @@ machine collect_lift_points_step(
                                             let over_carrier: u64 = projection_spine_scratch[0u64];
                                             let by_relation: u64 = projection_spine_scratch[1u64];
                                             let representative: u64 = projection_spine_scratch[2u64];
-                                            let carrier_matches: bool = arena_terms_equal(nodes, arena_length, over_carrier, carrier, eq_scratch)
+                                            let carrier_matches: bool8 = arena_terms_equal(nodes, arena_length, over_carrier, carrier, eq_scratch)
                                                 && arena_terms_equal(nodes, arena_length, by_relation, relation, eq_scratch);
                                             transition carrier_matches && point_count < points_out.length {
                                                 false -> {
@@ -5811,7 +5811,7 @@ public machine try_prove_is_mere(
     type_bindings: @[TermTypeBinding],
     whnf_rules: @[WhnfRewriteRule],
     goal_handle: u64,
-    has_integer_set_proof: bool,
+    has_integer_set_proof: bool8,
     integer_carrier_declaration: u64,
     integer_set_proof_declaration: u64,
     eq_scratch: @mutable [EqWorkItem]
@@ -5835,12 +5835,12 @@ public machine try_prove_is_mere(
                                 true -> {
                                     let first_proof_variable: LawTermNode = nodes[equality_node.left];
                                     let second_proof_variable: LawTermNode = nodes[equality_node.right];
-                                    let variables_match: bool = first_proof_variable.kind == TERM_VAR && first_proof_variable.left == 1u64 && second_proof_variable.kind == TERM_VAR
+                                    let variables_match: bool8 = first_proof_variable.kind == TERM_VAR && first_proof_variable.left == 1u64 && second_proof_variable.kind == TERM_VAR
                                         && second_proof_variable.left == 0u64;
                                     match variables_match {
                                         false -> no_fallback_result(arena_length),
                                         true -> {
-                                            let shifts_match: bool = arena_terms_equal_shifted(
+                                            let shifts_match: bool8 = arena_terms_equal_shifted(
                                                 nodes,
                                                 arena_length,
                                                 shifted_proposition_one,
@@ -5912,7 +5912,7 @@ public machine try_prove_is_mere(
                                                                                 false -> no_fallback_result(arena_length),
                                                                                 true -> {
                                                                                     let declaration_id: u64 = identity_type_node.left;
-                                                                                    let is_plain_data_set: bool = match declaration_id < entries.length {
+                                                                                    let is_plain_data_set: bool8 = match declaration_id < entries.length {
                                                                                         true ->
                                                                                             entries[declaration_id].entry_kind == |judg|::ENTRY_DATA
                                                                                                 && entries[declaration_id].data_has_set_proof,
@@ -5959,7 +5959,7 @@ public machine try_prove_is_mere(
                                                                                                 proposition_node.aux,
                                                                                                 32u64
                                                                                             );
-                                                                                            let is_integer_carrier: bool = match has_integer_set_proof
+                                                                                            let is_integer_carrier: bool8 = match has_integer_set_proof
                                                                                                     && !carrier_whnf.budget_exhausted && carrier_whnf.term_handle < arena_length {
                                                                                                 true ->
                                                                                                     nodes[carrier_whnf.term_handle].kind == TERM_CONST
@@ -6273,7 +6273,7 @@ machine try_prove_effective_step(
         true -> {
             let item: u64 = evidence[evidence_index];
             let item_type: u64 = infer_context_type(nodes, arena_length, context_domains, context_length, type_bindings, whnf_rules, item);
-            let is_identity_item: bool = match item_type < arena_length {
+            let is_identity_item: bool8 = match item_type < arena_length {
                 true -> nodes[item_type].kind == TERM_ID,
                 false -> false
             };
@@ -6525,7 +6525,7 @@ public machine resolve_case_fallbacks(
     evidence_count: u64,
     initial_search_error_kind: u8,
     initial_budget_kind: u8,
-    has_integer_set_proof: bool,
+    has_integer_set_proof: bool8,
     integer_carrier_declaration: u64,
     integer_set_proof_declaration: u64,
     spine_scratch: @mutable [u64],
@@ -6755,7 +6755,7 @@ public machine prepare_split_value(
                                         eq_scratch
                                     );
                                     let evidence_variable_zero: TermWriteResult = arena_push_node(nodes, shifted_evidence.next_length, make_variable_node(0u64));
-                                    let all_ok: bool = normalized_goal.ok && subject_constant.ok && stated.ok && lifted_value.ok && variable_zero_equation.ok
+                                    let all_ok: bool8 = normalized_goal.ok && subject_constant.ok && stated.ok && lifted_value.ok && variable_zero_equation.ok
                                         && equation_term.ok && inner_goal_term.ok && shifted_names.ok && shifted_evidence.ok && evidence_variable_zero.ok;
                                     match all_ok {
                                         false -> failed_split_value_plan(evidence_variable_zero.next_length, telescope_length, evidence_length),
@@ -6861,7 +6861,7 @@ public machine plan_fuel_guard(
     names_length: u64,
     rest_handle: u64
 ) -> GuardPlanResult {
-    let is_data: bool = match data_declaration < entries.length {
+    let is_data: bool8 = match data_declaration < entries.length {
         true -> entries[data_declaration].entry_kind == |judg|::ENTRY_DATA,
         false -> false
     };
@@ -7065,7 +7065,7 @@ public machine build_split_motive_slice(
                 ok: false
             },
         true -> {
-            let is_induction: bool = split_mode == SPLIT_INDUCTION || split_mode == SPLIT_FUEL;
+            let is_induction: bool8 = split_mode == SPLIT_INDUCTION || split_mode == SPLIT_FUEL;
             let kept_start: u64 = match is_induction {
                 true -> 0u64,
                 false -> place
@@ -7390,7 +7390,7 @@ public machine plan_mutual_induction(
     walk_stack: @mutable [TermWalkFrame],
     eq_scratch: @mutable [EqWorkItem]
 ) -> MutualInductionResult {
-    let is_valid_data: bool = match data_declaration < entries.length {
+    let is_valid_data: bool8 = match data_declaration < entries.length {
         true -> entries[data_declaration].entry_kind == |judg|::ENTRY_DATA,
         false -> false
     };
@@ -7399,7 +7399,7 @@ public machine plan_mutual_induction(
         true -> {
             let data_entry: ExtendedEntrySpec = entries[data_declaration];
             let own_index: u64 = data_entry.data_member_index;
-            let own_matches: bool = match member_count == data_entry.data_member_count && own_index < member_count {
+            let own_matches: bool8 = match member_count == data_entry.data_member_count && own_index < member_count {
                 true -> members[own_index].has_law && members[own_index].machine_symbol == own_machine_symbol,
                 false -> false
             };
@@ -7497,7 +7497,7 @@ public machine plan_mutual_induction(
                                                         actuals_scratch,
                                                         others_count
                                                     );
-                                                    let all_ok: bool = induction_head.ok && with_motives.ok && subject_variable.ok && with_subject.ok
+                                                    let all_ok: bool8 = induction_head.ok && with_motives.ok && subject_variable.ok && with_subject.ok
                                                         && other_arguments.ok && final_term.ok;
                                                     MutualInductionResult {
                                                         arena_length: final_term.next_length,
@@ -7681,14 +7681,14 @@ public machine judge_signature_laws(
 // pointwise statement directly under the strict goal only when the entire
 // script is a single non-recursive statement-evidence citation with no split.
 public machine can_check_standalone_pointwise_under_strict_goal(
-    has_split: bool,
+    has_split: bool8,
     citation_count: u64,
-    citation_has_descent: bool,
-    citation_is_statement_evidence: bool,
+    citation_has_descent: bool8,
+    citation_is_statement_evidence: bool8,
     nodes: @[LawTermNode],
     arena_length: u64,
     goal_handle: u64
-) -> bool {
+) -> bool8 {
     match !has_split && citation_count == 1u64 && !citation_has_descent && citation_is_statement_evidence && goal_handle < arena_length && goal_handle < nodes.length {
         false -> false,
         true -> {

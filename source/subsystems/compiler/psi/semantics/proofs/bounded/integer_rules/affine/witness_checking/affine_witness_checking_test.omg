@@ -6,7 +6,7 @@ public trait BoundedAffineWitnessCheckingTests {
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition cond {
@@ -56,7 +56,7 @@ public machine test_canonical_order_and_affine_chain_fold()
     satisfies BoundedAffineWitnessCheckingTests::run
     crashes? Trap {
     let defs: [u64; 8] = [1u64, 3u64, 5u64, 0u64, 0u64, 0u64, 0u64, 0u64];
-    let lits_ok_present: [bool; 8] = [true, false, true, false, false, false, false, false];
+    let lits_ok_present: [bool8; 8] = [true, false, true, false, false, false, false, false];
     let lits_ok_idx: [u64; 8] = [0u64, 0u64, 2u64, 0u64, 0u64, 0u64, 0u64, 0u64];
     assert_true(|awc|::check_definition_chain_order(defs, lits_ok_present, lits_ok_idx, 3u64, 3u64) == |awc|::ORDER_OK);
     assert_true(|awc|::check_definition_chain_order(defs, lits_ok_present, lits_ok_idx, 3u64, 2u64) == |awc|::ORDER_LITERAL_COUNT_MISMATCH);
@@ -110,7 +110,7 @@ public machine test_canonical_order_and_affine_chain_fold()
 
     // Negative twins: count > 8 and unknown step kind fail closed.
     let eight_defs: [u64; 8] = [1u64, 2u64, 3u64, 4u64, 5u64, 6u64, 7u64, 8u64];
-    let no_lits: [bool; 8] = [false, false, false, false, false, false, false, false];
+    let no_lits: [bool8; 8] = [false, false, false, false, false, false, false, false];
     assert_true(|awc|::check_definition_chain_order(eight_defs, no_lits, lits_ok_idx, 9u64, 9u64) == |awc|::ORDER_NON_CANONICAL);
     assert_true(|awc|::evaluate_affine_chain(steps, lits, 9u64).status == |awc|::CHAIN_OVERFLOW);
     let bad_steps: [u64; 8] = [99u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
@@ -122,7 +122,7 @@ public machine test_unbounded_order_and_full_i64_affine_fold()
     crashes? Trap {
     // 1. Canonical definition chain order past legacy 8-step cap (14 definitions).
     mutable defs14: [u64; 14];
-    mutable pres14: [bool; 14];
+    mutable pres14: [bool8; 14];
     mutable lits14: [u64; 14];
     init_defs_14(@mutable defs14[..], @mutable pres14[..], @mutable lits14[..], 0u64);
     assert_true(|awc|::check_definition_chain_order_slices(@defs14[..], @pres14[..], @lits14[..]) == |awc|::ORDER_OK);
@@ -179,7 +179,7 @@ public machine test_unbounded_order_and_full_i64_affine_fold()
 
     machine init_defs_14(
         defs: @mutable [u64],
-        pres: @mutable [bool],
+        pres: @mutable [bool8],
         lits: @mutable [u64],
         idx: u64
     )

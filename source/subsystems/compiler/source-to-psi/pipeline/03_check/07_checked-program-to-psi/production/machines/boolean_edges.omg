@@ -22,7 +22,7 @@ public machine block_id(
 
 public machine logical(
     opcode: u8
-) -> bool {
+) -> bool8 {
     opcode == |ir|::OP_LOG_AND || opcode == |ir|::OP_LOG_OR
 }
 
@@ -39,7 +39,7 @@ public machine plan(
             // Short-circuit lowering can allocate continuations before
             // their predecessors. Emit acyclic bodies in stable dependency
             // order so all incoming ownership facts precede their uses.
-            let forward: bool = dependencies(program, first, count, count, @mutable incoming[..], layout, true);
+            let forward: bool8 = dependencies(program, first, count, count, @mutable incoming[..], layout, true);
             match !forward && !schedule(program, first, count, 0, @mutable incoming[..], layout) {
                 // Cycles use the original order and checked backedges.
                 true -> original(layout, count),
@@ -71,8 +71,8 @@ public machine plan(
         left: u64,
         incoming: @mutable [u64],
         layout: @mutable Layout,
-        forward: bool
-    ) -> bool
+        forward: bool8
+    ) -> bool8
         requires left <= layout.order.length, first <= program.
         blocks.length, left <= program.
         blocks.length - first
@@ -83,7 +83,7 @@ public machine plan(
                 let source: u64 = first + left - 1;
                 layout.order[left - 1] = left - 1;
                 let block: |ir|::LoweredBlock = program.blocks[source];
-                let ordered: bool = successors(block, first, count, source, incoming, true);
+                let ordered: bool8 = successors(block, first, count, source, incoming, true);
                 dependencies(program, first, count, left - 1, incoming, layout, forward && ordered)
             }
         }
@@ -96,7 +96,7 @@ public machine plan(
         offset: u64,
         incoming: @mutable [u64],
         layout: @mutable Layout
-    ) -> bool
+    ) -> bool8
         requires offset <= count
         terminates by count - offset {
         transition {
@@ -110,7 +110,7 @@ public machine plan(
                         layout.order[offset] = next;
                         incoming[next] = |scalar|::MAX_BLOCKS + 1;
                         let block: |ir|::LoweredBlock = program.blocks[first + next];
-                        let _ordered: bool = successors(block, first, count, first + next, incoming, false);
+                        let _ordered: bool8 = successors(block, first, count, first + next, incoming, false);
                         schedule(program, first, count, offset + 1, incoming, layout)
                     }
                 }
@@ -137,11 +137,11 @@ public machine plan(
         count: u64,
         source: u64,
         incoming: @mutable [u64],
-        add: bool
-    ) -> bool {
-        let branch: bool = block.terminator_kind == |ir|::TERM_BRANCH;
-        let yes: bool = !(branch || block.terminator_kind == |ir|::TERM_JUMP) || adjust(incoming, first, count, source, block.term_target_true as u64, add);
-        let no: bool = !branch || adjust(incoming, first, count, source, block.term_target_false as u64, add);
+        add: bool8
+    ) -> bool8 {
+        let branch: bool8 = block.terminator_kind == |ir|::TERM_BRANCH;
+        let yes: bool8 = !(branch || block.terminator_kind == |ir|::TERM_JUMP) || adjust(incoming, first, count, source, block.term_target_true as u64, add);
+        let no: bool8 = !branch || adjust(incoming, first, count, source, block.term_target_false as u64, add);
         yes && no
     }
 
@@ -151,8 +151,8 @@ public machine plan(
         count: u64,
         source: u64,
         target: u64,
-        add: bool
-    ) -> bool {
+        add: bool8
+    ) -> bool8 {
         let index: u64 = target -| first -| 1;
         transition {
             target <= first || index >= count || index >= incoming.length -> false,

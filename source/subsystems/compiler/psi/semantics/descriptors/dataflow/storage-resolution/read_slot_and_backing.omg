@@ -15,18 +15,18 @@ public data SlotReadMode [copy] {
 }
 
 public data ReadSlotInput [copy] {
-    ends_with_unknown_contents: bool;
-    path_is_empty: bool;
-    is_borrowed_arrival: bool;
-    is_descriptor_root: bool;
-    is_slot_root: bool;
-    has_referent_carrier: bool;
+    ends_with_unknown_contents: bool8;
+    path_is_empty: bool8;
+    is_borrowed_arrival: bool8;
+    is_descriptor_root: bool8;
+    is_slot_root: bool8;
+    has_referent_carrier: bool8;
     entry: SlotEntry;
     mode: SlotReadMode;
-    external_pointee: bool;
-    path_contains_referent: bool;
-    endpoint_is_slot: bool;
-    has_unknown_ancestor: bool;
+    external_pointee: bool8;
+    path_contains_referent: bool8;
+    endpoint_is_slot: bool8;
+    has_unknown_ancestor: bool8;
 }
 
 public data SlotReadPath [copy] {
@@ -105,17 +105,17 @@ machine project_root(
 
 // Mirrors `resolve_storage_branch` aliasing predicates for a root place.
 public data RootAliasing [copy] {
-    aliases_backing: bool;
-    borrowed_arrival: bool;
+    aliases_backing: bool8;
+    borrowed_arrival: bool8;
 }
 
 public machine classify_root_aliasing(
-    is_borrowed_arrival_def: bool,
-    is_reference_root: bool,
-    is_descriptor_root: bool
+    is_borrowed_arrival_def: bool8,
+    is_reference_root: bool8,
+    is_descriptor_root: bool8
 ) -> RootAliasing {
-    let aliases: bool = is_borrowed_arrival_def || is_reference_root || is_descriptor_root;
-    let borrowed: bool = is_borrowed_arrival_def && !is_descriptor_root;
+    let aliases: bool8 = is_borrowed_arrival_def || is_reference_root || is_descriptor_root;
+    let borrowed: bool8 = is_borrowed_arrival_def && !is_descriptor_root;
     RootAliasing { aliases_backing: aliases, borrowed_arrival: borrowed }
 }
 
@@ -129,7 +129,7 @@ public data BackingOrigin [copy] {
 
 public data BackingPartition [copy] {
     captured_count: u64;
-    has_external: bool;
+    has_external: bool8;
 }
 
 public machine partition_descriptor_backing(
@@ -143,7 +143,7 @@ public machine partition_descriptor_backing(
         origins: @[BackingOrigin],
         index: u64,
         captured_count: u64,
-        has_external: bool
+        has_external: bool8
     ) -> BackingPartition
         reaches none
         requires captured_count <= index && index <= origins.length

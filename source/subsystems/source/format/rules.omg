@@ -19,7 +19,7 @@ public data FormatRules [copy] {
     control_braces: u8;
     decl_braces: u8;
     param_layout: u8;
-    break_empty_params_before_return: bool;
+    break_empty_params_before_return: bool8;
     trailing_comma: u8;
     redundant_import_alias: u8;
 }

@@ -152,7 +152,7 @@ machine copy_reach(
     transition {
         index == count -> |children|::Result::Retained,
         _ -> {
-            let pending: bool = index >= declared.length;
+            let pending: bool8 = index >= declared.length;
             let name: |paths|::PathSpan = match {
                 index < declared.length -> |ceilings|::declared_name(host, declared[index]),
                 index >= declared.length && index - declared.length < deferred.length -> deferred[index - declared.length],

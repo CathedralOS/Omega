@@ -69,11 +69,11 @@ public data ServiceTerminalAuthorityPermission [copy] {
 
 public data TraitDeclarationRecord [copy] {
     symbol_id: u64;
-    is_boundary: bool;
-    in_product_scope: bool;
+    is_boundary: bool8;
+    in_product_scope: bool8;
     display_path: TextSpan;
     core_vocabulary: u8;
-    has_package_identity: bool;
+    has_package_identity: bool8;
     package_identity: Digest32;
 }
 
@@ -82,10 +82,10 @@ public data TraitDeclarationRecord [copy] {
 public data ReviewedServiceCandidate [copy] {
     service_id: u64;
     declaration_path: TextSpan;
-    is_boundary: bool;
-    in_product_scope: bool;
-    is_process_exit_service: bool;
-    has_package_identity: bool;
+    is_boundary: bool8;
+    in_product_scope: bool8;
+    is_process_exit_service: bool8;
+    has_package_identity: bool8;
     package_identity: Digest32;
 }
 
@@ -113,19 +113,19 @@ public data AcceptedSemanticBindingSlice [copy] {
 }
 
 public data ReviewedServiceDeclarationResult [copy] {
-    ok: bool;
+    ok: bool8;
     symbol_id: u64;
     diagnostic: |outcome|::DiagnosticRecord;
 }
 
 public data SymbolCustodyRecord [copy] {
-    symbol_valid: bool;
-    has_package_identity: bool;
+    symbol_valid: bool8;
+    has_package_identity: bool8;
     package_identity: Digest32;
-    has_toolchain_source: bool;
-    toolchain_digest_ok: bool;
+    has_toolchain_source: bool8;
+    toolchain_digest_ok: bool8;
     toolchain_digest: Digest32;
-    authored_path_ok: bool;
+    authored_path_ok: bool8;
     authored_path: TextSpan;
 }
 
@@ -136,7 +136,7 @@ public data PackageReviewNominalIdentity [copy] {
 }
 
 public data ReviewedNominalIdentityResult [copy] {
-    ok: bool;
+    ok: bool8;
     identity: PackageReviewNominalIdentity;
     diagnostic: |outcome|::DiagnosticRecord;
 }
@@ -153,12 +153,12 @@ public data RealizedServicePermissions {
 }
 
 public data RealizedPermissionLookup [copy] {
-    found: bool;
+    found: bool8;
     permitted: TerminalAuthorityDisposition;
 }
 
 public data SuppliedRequirementResult [copy] {
-    ok: bool;
+    ok: bool8;
     error_code: u32;
     requirement_text: TextSpan;
 }
@@ -167,7 +167,7 @@ public data ComponentAssumptionInput [copy] {
     component: Digest32;
     assumption_id: u64;
     bound_rows_hash: u64;
-    valid: bool;
+    valid: bool8;
 }
 
 public data PackagePolicyComponentAssumption [copy] {
@@ -189,8 +189,8 @@ public data RuntimeServiceRequirementRow [copy] {
 public data RuntimeServiceDeclarationRecord [copy] {
     declaration_path: TextSpan;
     package_identity: Digest32;
-    is_process_exit_service: bool;
-    has_service_identity: bool;
+    is_process_exit_service: bool8;
+    has_service_identity: bool8;
     service_identity: PackageReviewNominalIdentity;
     requirement_count: u64;
     requirements: [RuntimeServiceRequirementRow; 8];
@@ -202,8 +202,8 @@ public data RuntimeServiceDeclarationRecord [copy] {
 public data RuntimeServiceDeclarationSlice [copy] {
     declaration_path: TextSpan;
     package_identity: Digest32;
-    is_process_exit_service: bool;
-    has_service_identity: bool;
+    is_process_exit_service: bool8;
+    has_service_identity: bool8;
     service_identity: PackageReviewNominalIdentity;
     requirement_start: u64;
     requirement_count: u64;
@@ -236,7 +236,7 @@ public data TerminalPermissionAcceptance {
 }
 
 public data ConsentComparisonResult [copy] {
-    ok: bool;
+    ok: bool8;
     matched_permission_count: u64;
     matched_assumption_count: u64;
     diagnostic: |outcome|::DiagnosticRecord;
@@ -327,14 +327,14 @@ public machine digest32_filled(
 
 public machine digest32_is_zero(
     digest: Digest32
-) -> bool
+) -> bool8
     reaches none {
     check_zero(digest, 0u64)
 
     machine check_zero(
         candidate: Digest32,
         byte_index: u64
-    ) -> bool
+    ) -> bool8
         reaches none
         requires byte_index <= 32u64
         terminates by 32u64 - byte_index {
@@ -385,7 +385,7 @@ public machine compare_digest32(
 public machine digest32_equals(
     left: Digest32,
     right: Digest32
-) -> bool
+) -> bool8
     reaches none {
     compare_digest32(left, right) == ORDERING_EQUAL
 }
@@ -401,8 +401,8 @@ public machine compare_text_spans(
     let left_length: u64 = left_span.length as u64;
     let right_offset: u64 = right_span.offset as u64;
     let right_length: u64 = right_span.length as u64;
-    let left_valid: bool = left_offset <= left_pool.length && left_length <= left_pool.length - left_offset;
-    let right_valid: bool = right_offset <= right_pool.length && right_length <= right_pool.length - right_offset;
+    let left_valid: bool8 = left_offset <= left_pool.length && left_length <= left_pool.length - left_offset;
+    let right_valid: bool8 = right_offset <= right_pool.length && right_length <= right_pool.length - right_offset;
     match left_valid && right_valid {
         false ->
             match left_valid == right_valid {
@@ -471,7 +471,7 @@ public machine text_spans_equal(
     left_span: TextSpan,
     right_pool: @[u8],
     right_span: TextSpan
-) -> bool
+) -> bool8
     reaches none {
     compare_text_spans(left_pool, left_span, right_pool, right_span) == ORDERING_EQUAL
 }
@@ -498,7 +498,7 @@ public machine nominal_identity_equals(
     left_pool: @[u8],
     right: PackageReviewNominalIdentity,
     right_pool: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     left.owner_kind == right.owner_kind && digest32_equals(left.owner_digest, right.owner_digest) && text_spans_equal(
         left_pool,
@@ -548,11 +548,11 @@ public machine reviewed_service_declaration_from(
                 },
             true -> {
                 let candidate: ReviewedServiceCandidate = entries[candidate_index];
-                let identity_matches: bool = match target_binding.role == BINDING_ROLE_PROCESS_EXIT_EXIT_PROCESS_I32 {
+                let identity_matches: bool8 = match target_binding.role == BINDING_ROLE_PROCESS_EXIT_EXIT_PROCESS_I32 {
                     true -> candidate.is_process_exit_service,
                     false -> candidate.has_package_identity && digest32_equals(candidate.package_identity, target_binding.package_identity)
                 };
-                let service_matches: bool = candidate.is_boundary && candidate.in_product_scope && text_spans_equal(
+                let service_matches: bool8 = candidate.is_boundary && candidate.in_product_scope && text_spans_equal(
                     candidate_pool,
                     candidate.declaration_path,
                     binding_pool,
@@ -584,7 +584,7 @@ public machine reviewed_nominal_identity_from(
     authored_path: TextSpan
 ) -> ReviewedNominalIdentityResult
     reaches none {
-    let valid_owner: bool = owner_kind == NOMINAL_OWNER_PACKAGE || owner_kind == NOMINAL_OWNER_TOOLCHAIN_SOURCE;
+    let valid_owner: bool8 = owner_kind == NOMINAL_OWNER_PACKAGE || owner_kind == NOMINAL_OWNER_TOOLCHAIN_SOURCE;
     match valid_owner {
         false ->
             ReviewedNominalIdentityResult {
@@ -654,11 +654,11 @@ public machine reviewed_service_declaration(
                 },
             true -> {
                 let service: TraitDeclarationRecord = entries[trait_index];
-                let identity_matches: bool = match target_binding.role == BINDING_ROLE_PROCESS_EXIT_EXIT_PROCESS_I32 {
+                let identity_matches: bool8 = match target_binding.role == BINDING_ROLE_PROCESS_EXIT_EXIT_PROCESS_I32 {
                     true -> service.core_vocabulary == CORE_VOCABULARY_PROCESS_EXIT_SERVICE,
                     false -> service.has_package_identity && digest32_equals(service.package_identity, target_binding.package_identity)
                 };
-                let service_matches: bool = service.is_boundary && service.in_product_scope && text_spans_equal(
+                let service_matches: bool8 = service.is_boundary && service.in_product_scope && text_spans_equal(
                     source_pool,
                     service.display_path,
                     binding_pool,
@@ -728,7 +728,7 @@ public machine reviewed_nominal_identity(
     machine finalize_nominal_identity(
         owner_kind: u8,
         owner_digest: Digest32,
-        authored_path_ok: bool,
+        authored_path_ok: bool8,
         authored_path: TextSpan
     ) -> ReviewedNominalIdentityResult
         reaches none {
@@ -1427,7 +1427,7 @@ public machine verify_selected_provider_grants(
     selected_grants: @[RootProviderGrantRow],
     authored_grants: @[RootProviderGrantRow],
     target_profile_id: u64
-) -> bool
+) -> bool8
     reaches none {
     check_authored(selected_grants, authored_grants, target_profile_id, 0u64)
 
@@ -1436,7 +1436,7 @@ public machine verify_selected_provider_grants(
         authored: @[RootProviderGrantRow],
         profile_id: u64,
         authored_index: u64
-    ) -> bool
+    ) -> bool8
         reaches none
         requires authored_index <= authored.length
         terminates by authored.length - authored_index {
@@ -1456,7 +1456,7 @@ public machine verify_selected_provider_grants(
         selected: @[RootProviderGrantRow],
         expected: RootProviderGrantRow,
         selected_index: u64
-    ) -> bool
+    ) -> bool8
         reaches none
         requires selected_index <= selected.length
         terminates by selected.length - selected_index {
@@ -1464,7 +1464,7 @@ public machine verify_selected_provider_grants(
             false -> false,
             true -> {
                 let candidate: RootProviderGrantRow = selected[selected_index];
-                let matches_grant: bool = candidate.target_profile_id == expected.target_profile_id && digest32_equals(
+                let matches_grant: bool8 = candidate.target_profile_id == expected.target_profile_id && digest32_equals(
                     candidate.provider_package,
                     expected.provider_package
                 ) && digest32_equals(candidate.provider_plan_digest, expected.provider_plan_digest);
@@ -1503,13 +1503,13 @@ machine verify_lock_match_slices(
     actual_assumptions: @[PackagePolicyComponentAssumption]
 ) -> ConsentComparisonResult
     reaches none {
-    let header_ok: bool = digest32_equals(lock_expected_package, package_id) && lock_expected_target_profile_id == profile_id && lock_permissions.length == actual_permission_count
+    let header_ok: bool8 = digest32_equals(lock_expected_package, package_id) && lock_expected_target_profile_id == profile_id && lock_permissions.length == actual_permission_count
         && actual_permission_count <= actual_permissions.length && lock_assumptions.length == actual_assumptions.length;
     match header_ok {
         false -> consent_comparison_failure(CONSENT_ERROR_ACCEPTED_LOCK_MISMATCH),
         true -> {
-            let permissions_match: bool = match_all_permissions(lock_permissions, lock_pool, actual_permissions, actual_pool, 0u64, actual_permission_count);
-            let assumptions_match: bool = match_all_assumptions(lock_assumptions, actual_assumptions, 0u64, actual_assumptions.length);
+            let permissions_match: bool8 = match_all_permissions(lock_permissions, lock_pool, actual_permissions, actual_pool, 0u64, actual_permission_count);
+            let assumptions_match: bool8 = match_all_assumptions(lock_assumptions, actual_assumptions, 0u64, actual_assumptions.length);
             match permissions_match && assumptions_match {
                 false -> consent_comparison_failure(CONSENT_ERROR_ACCEPTED_LOCK_MISMATCH),
                 true ->
@@ -1530,7 +1530,7 @@ machine verify_lock_match_slices(
         actual_pool: @[u8],
         permission_index: u64,
         total_permissions: u64
-    ) -> bool
+    ) -> bool8
         reaches none
         requires permission_index <= total_permissions
         requires total_permissions <= lock_rows.length
@@ -1541,7 +1541,7 @@ machine verify_lock_match_slices(
             true -> {
                 let actual_row: RuntimeServicePermission = actual_rows[permission_index];
                 let expected_row: RuntimeServicePermission = lock_rows[permission_index];
-                let row_equal: bool = nominal_identity_equals(actual_row.service_identity, actual_pool, expected_row.service_identity, lock_pool)
+                let row_equal: bool8 = nominal_identity_equals(actual_row.service_identity, actual_pool, expected_row.service_identity, lock_pool)
                     && nominal_identity_equals(actual_row.requirement_identity, actual_pool, expected_row.requirement_identity, lock_pool) && actual_row.permitted.authority_mask == expected_row.permitted.authority_mask;
                 match row_equal {
                     false -> false,
@@ -1556,7 +1556,7 @@ machine verify_lock_match_slices(
         actual_rows: @[PackagePolicyComponentAssumption],
         assumption_index: u64,
         total_assumptions: u64
-    ) -> bool
+    ) -> bool8
         reaches none
         requires assumption_index <= total_assumptions
         requires total_assumptions <= lock_rows.length
@@ -1586,7 +1586,7 @@ public machine compare_runtime_consent_slices(
     accepted_permissions: @[RuntimeServicePermission],
     accepted_assumptions: @[PackagePolicyComponentAssumption],
     accepted_text_pool: @[u8],
-    has_product_package: bool,
+    has_product_package: bool8,
     product_package: Digest32,
     target_profile_id: u64,
     selected_grants: @[RootProviderGrantRow],
@@ -1676,8 +1676,8 @@ public machine compare_runtime_consent_slices(
             false -> declarations.length,
             true -> {
                 let candidate: RuntimeServiceDeclarationSlice = declarations[declaration_index];
-                let path_matches: bool = text_spans_equal(declaration_pool, candidate.declaration_path, binding_pool, binding.declaration_path);
-                let owner_matches: bool = match binding.role == BINDING_ROLE_PROCESS_EXIT_EXIT_PROCESS_I32 {
+                let path_matches: bool8 = text_spans_equal(declaration_pool, candidate.declaration_path, binding_pool, binding.declaration_path);
+                let owner_matches: bool8 = match binding.role == BINDING_ROLE_PROCESS_EXIT_EXIT_PROCESS_I32 {
                     true -> candidate.is_process_exit_service,
                     false -> digest32_equals(candidate.package_identity, binding.package_identity)
                 };
@@ -1897,7 +1897,7 @@ public machine compare_runtime_consent_slices(
 public machine compare_runtime_consent(
     accepted: @TerminalPermissionAcceptance,
     accepted_text_pool: @[u8],
-    has_product_package: bool,
+    has_product_package: bool8,
     product_package: Digest32,
     target_profile_id: u64,
     selected_grants: @[RootProviderGrantRow],
@@ -1979,8 +1979,8 @@ public machine compare_runtime_consent(
             false -> declarations.length,
             true -> {
                 let candidate: RuntimeServiceDeclarationRecord = declarations[declaration_index];
-                let path_matches: bool = text_spans_equal(declaration_pool, candidate.declaration_path, binding_pool, binding.declaration_path);
-                let owner_matches: bool = match binding.role == BINDING_ROLE_PROCESS_EXIT_EXIT_PROCESS_I32 {
+                let path_matches: bool8 = text_spans_equal(declaration_pool, candidate.declaration_path, binding_pool, binding.declaration_path);
+                let owner_matches: bool8 = match binding.role == BINDING_ROLE_PROCESS_EXIT_EXIT_PROCESS_I32 {
                     true -> candidate.is_process_exit_service,
                     false -> digest32_equals(candidate.package_identity, binding.package_identity)
                 };

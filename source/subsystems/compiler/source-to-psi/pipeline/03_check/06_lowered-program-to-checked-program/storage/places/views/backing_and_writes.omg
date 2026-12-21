@@ -128,50 +128,50 @@ public data BackingSegment [copy] {
 }
 
 public data ViewWindowProjection [copy] {
-    has_window: bool;
+    has_window: bool8;
     window_start_value: u64;
     window_end_value: u64;
-    window_repeated: bool;
-    has_captured_position: bool;
+    window_repeated: bool8;
+    has_captured_position: bool8;
     captured_block_id: u64;
     captured_operation_ordinal: u64;
-    has_collection_formation: bool;
+    has_collection_formation: bool8;
     formation_block_id: u64;
     formation_operation_ordinal: u64;
     base_segment_offset: u64;
     base_segment_count: u64;
-    projection_indirect: bool;
-    projection_native_enclosing: bool;
-    projection_within_region_enclosing: bool;
-    projection_resident_extent_view: bool;
+    projection_indirect: bool8;
+    projection_native_enclosing: bool8;
+    projection_within_region_enclosing: bool8;
+    projection_resident_extent_view: bool8;
 }
 
 public data CapturedStorageRegion [copy] {
     root_place: u64;
     segment_offset: u64;
     segment_count: u64;
-    place_is_exact: bool;
-    native_storage: bool;
+    place_is_exact: bool8;
+    native_storage: bool8;
     origin_kind: u64;
     origin_source_place: u64;
     origin_machine_id: u64;
     origin_operation_id: u64;
     origin_identity: u64;
-    origin_indirect: bool;
-    origin_native_enclosing_storage: bool;
-    origin_within_region_enclosing: bool;
-    origin_resident_extent_view: bool;
+    origin_indirect: bool8;
+    origin_native_enclosing_storage: bool8;
+    origin_within_region_enclosing: bool8;
+    origin_resident_extent_view: bool8;
     origin_address_segment_offset: u64;
     origin_address_segment_count: u64;
-    has_origin_window: bool;
+    has_origin_window: bool8;
     origin_window_start_value: u64;
     origin_window_end_value: u64;
-    origin_window_repeated: bool;
-    has_origin_captured_position: bool;
+    origin_window_repeated: bool8;
+    has_origin_captured_position: bool8;
     origin_captured_block_id: u64;
     origin_captured_ordinal: u64;
     window_projection: ViewWindowProjection;
-    index_can_change_on_reentry: bool;
+    index_can_change_on_reentry: bool8;
 }
 
 public data StorageBacking [copy] {
@@ -180,9 +180,9 @@ public data StorageBacking [copy] {
     logical_segment_count: u64;
     region_offset: u64;
     region_count: u64;
-    has_native_operand: bool;
+    has_native_operand: bool8;
     native_operand_value: u64;
-    has_subject: bool;
+    has_subject: bool8;
     subject_owner_block: u64;
     subject_root_place: u64;
     subject_segment_offset: u64;
@@ -195,7 +195,7 @@ public data BackingConstructionResult [copy] {
 }
 
 public data CompetingIndicesMatch [copy] {
-    found: bool;
+    found: bool8;
     difference_position: u64;
     left_selector_kind: u64;
     left_selector_payload: u64;
@@ -204,180 +204,180 @@ public data CompetingIndicesMatch [copy] {
 }
 
 public data CompetingWindowsMatch [copy] {
-    found: bool;
+    found: bool8;
     left_start_value: u64;
     left_end_value: u64;
     right_start_value: u64;
     right_end_value: u64;
-    left_has_captured_position: bool;
+    left_has_captured_position: bool8;
     left_captured_block_id: u64;
     left_captured_ordinal: u64;
-    right_has_captured_position: bool;
+    right_has_captured_position: bool8;
     right_captured_block_id: u64;
     right_captured_ordinal: u64;
 }
 
 public data RelativeSuffixResult [copy] {
-    found: bool;
+    found: bool8;
     suffix_offset: u64;
     suffix_count: u64;
 }
 
 public data OptionalBackingRouteInput [copy] {
-    is_borrowed_arrival: bool;
-    has_referent_segment: bool;
-    suffix_has_referent_segment: bool;
-    selected_elements_expandable: bool;
+    is_borrowed_arrival: bool8;
+    has_referent_segment: bool8;
+    suffix_has_referent_segment: bool8;
+    selected_elements_expandable: bool8;
     observed_family_status: u64;
-    observed_has_native_or_access_origin: bool;
-    has_local_native_slice: bool;
-    has_native_referent_fallback: bool;
-    is_call_write: bool;
-    has_local_call_write_origins: bool;
-    has_provider_write_footprint: bool;
-    is_block_parameter_root: bool;
+    observed_has_native_or_access_origin: bool8;
+    has_local_native_slice: bool8;
+    has_native_referent_fallback: bool8;
+    is_call_write: bool8;
+    has_local_call_write_origins: bool8;
+    has_provider_write_footprint: bool8;
+    is_block_parameter_root: bool8;
     block_parameter_owner: u64;
-    leading_referent_only: bool;
-    has_later_non_vacated_root_write_in_block: bool;
+    leading_referent_only: bool8;
+    has_later_non_vacated_root_write_in_block: bool8;
     query_block_id: u64;
 }
 
 public data OptionalBackingRouteResult [copy] {
     route_kind: u64;
-    has_subject_owner: bool;
+    has_subject_owner: bool8;
     subject_owner_block: u64;
 }
 
 public data CapturedRegionBuildInput [copy] {
-    origin_is_argument: bool;
-    retained_path_valid: bool;
-    retained_path_error_fatal: bool;
-    has_fixed_array_cell: bool;
-    has_enclosing_storage: bool;
-    has_stripped_reference_origin_path: bool;
-    any_index_capture_in_cycle_non_parameter: bool;
+    origin_is_argument: bool8;
+    retained_path_valid: bool8;
+    retained_path_error_fatal: bool8;
+    has_fixed_array_cell: bool8;
+    has_enclosing_storage: bool8;
+    has_stripped_reference_origin_path: bool8;
+    any_index_capture_in_cycle_non_parameter: bool8;
 }
 
 public data CapturedRegionBuildResult [copy] {
     classification: u64;
-    place_is_exact: bool;
-    index_can_change_on_reentry: bool;
+    place_is_exact: bool8;
+    index_can_change_on_reentry: bool8;
 }
 
 public data BorrowedTransferDepthInput [copy] {
-    has_subject: bool;
+    has_subject: bool8;
     subject_owner_block: u64;
     query_block_id: u64;
-    subject_matches_original: bool;
-    original_matches_backing_place: bool;
+    subject_matches_original: bool8;
+    original_matches_backing_place: bool8;
     region_count: u64;
-    region_place_is_exact: bool;
-    original_root_is_readable_borrow: bool;
-    origin_is_direct_unwindowed_root_argument: bool;
-    copied_and_destination_same_typed_shape: bool;
-    prefix_is_static_inline: bool;
-    logical_and_physical_owner_same_typed_shape: bool;
-    leaf_shape_is_scalar_over_fixed_arrays: bool;
-    all_runtime_selectors_defined_at_current_block: bool;
+    region_place_is_exact: bool8;
+    original_root_is_readable_borrow: bool8;
+    origin_is_direct_unwindowed_root_argument: bool8;
+    copied_and_destination_same_typed_shape: bool8;
+    prefix_is_static_inline: bool8;
+    logical_and_physical_owner_same_typed_shape: bool8;
+    leaf_shape_is_scalar_over_fixed_arrays: bool8;
+    all_runtime_selectors_defined_at_current_block: bool8;
     original_segment_count: u64;
 }
 
 public data SelectedPayloadCellFamilyInput [copy] {
     parent_region_count: u64;
     child_region_count: u64;
-    parent_place_is_exact: bool;
-    child_place_is_exact: bool;
-    child_ends_with_case_and_field: bool;
-    selected_case_matches: bool;
-    same_root: bool;
-    same_cell_prefix_length: bool;
-    origins_compatible_static_direct: bool;
-    segments_match_with_at_least_one_index: bool;
-    parent_and_child_same_sum_type: bool;
-    sum_case_contains_scalar_field: bool;
+    parent_place_is_exact: bool8;
+    child_place_is_exact: bool8;
+    child_ends_with_case_and_field: bool8;
+    selected_case_matches: bool8;
+    same_root: bool8;
+    same_cell_prefix_length: bool8;
+    origins_compatible_static_direct: bool8;
+    segments_match_with_at_least_one_index: bool8;
+    parent_and_child_same_sum_type: bool8;
+    sum_case_contains_scalar_field: bool8;
 }
 
 public data StoredScalarSuffixInput [copy] {
-    stored_is_value: bool;
+    stored_is_value: bool8;
     parent_region_count: u64;
     child_region_count: u64;
-    parent_place_is_exact: bool;
-    child_place_is_exact: bool;
-    same_root: bool;
-    child_starts_with_parent: bool;
-    parent_has_runtime_index: bool;
-    origins_compatible: bool;
-    compares_capture_to_direct: bool;
-    has_trace_used_point: bool;
-    all_owners_dominate_store_and_use: bool;
-    all_owners_uncrossed: bool;
-    any_owner_in_cycle: bool;
+    parent_place_is_exact: bool8;
+    child_place_is_exact: bool8;
+    same_root: bool8;
+    child_starts_with_parent: bool8;
+    parent_has_runtime_index: bool8;
+    origins_compatible: bool8;
+    compares_capture_to_direct: bool8;
+    has_trace_used_point: bool8;
+    all_owners_dominate_store_and_use: bool8;
+    all_owners_uncrossed: bool8;
+    any_owner_in_cycle: bool8;
 }
 
 public data ArrayWindowAndElementInput [copy] {
     written_region_count: u64;
     watched_region_count: u64;
-    written_has_native_operand: bool;
-    watched_has_native_operand: bool;
-    written_native_storage: bool;
-    watched_native_storage: bool;
-    watched_place_is_exact: bool;
-    written_index_can_change_on_reentry: bool;
-    watched_index_can_change_on_reentry: bool;
+    written_has_native_operand: bool8;
+    watched_has_native_operand: bool8;
+    written_native_storage: bool8;
+    watched_native_storage: bool8;
+    watched_place_is_exact: bool8;
+    written_index_can_change_on_reentry: bool8;
+    watched_index_can_change_on_reentry: bool8;
     written_referent_count: u64;
-    watched_tail_is_index_selector: bool;
-    watched_prefix_is_static_inline: bool;
-    uses_collection_formation_window: bool;
-    same_root_and_prefix: bool;
-    has_bounds_and_capture: bool;
-    formation_point_equals_query_point: bool;
-    captured_block_in_cycle: bool;
-    captured_point_dominates_comparison: bool;
+    watched_tail_is_index_selector: bool8;
+    watched_prefix_is_static_inline: bool8;
+    uses_collection_formation_window: bool8;
+    same_root_and_prefix: bool8;
+    has_bounds_and_capture: bool8;
+    formation_point_equals_query_point: bool8;
+    captured_block_in_cycle: bool8;
+    captured_point_dominates_comparison: bool8;
 }
 
 public data ArrayWindowAndElementResult [copy] {
-    matched: bool;
-    compare_at_capture_point: bool;
+    matched: bool8;
+    compare_at_capture_point: bool8;
 }
 
 public data IncomingViewBackingInput [copy] {
-    query_succeeded: bool;
-    query_has_exact_location: bool;
-    descriptor_path_valid: bool;
-    generalized_shape_valid: bool;
+    query_succeeded: bool8;
+    query_has_exact_location: bool8;
+    descriptor_path_valid: bool8;
+    generalized_shape_valid: bool8;
     origin_kind: u64;
-    root_is_parameter: bool;
-    fallback_tip_is_reference: bool;
+    root_is_parameter: bool8;
+    fallback_tip_is_reference: bool8;
 }
 
 public data PayloadOriginNode [copy] {
     origin_kind: u64;
-    has_enclosing_storage: bool;
+    has_enclosing_storage: bool8;
     enclosing_place_id: u64;
-    backing_shape_is_typed: bool;
-    backing_is_view_descriptor: bool;
-    backing_is_bounded_owned_bytes: bool;
+    backing_shape_is_typed: bool8;
+    backing_is_view_descriptor: bool8;
+    backing_is_bounded_owned_bytes: bool8;
     resolved_region_start: u64;
     resolved_region_count: u64;
     incoming_view_place_id: u64;
-    provider_is_access_view: bool;
+    provider_is_access_view: bool8;
     provider_debt_start: u64;
     provider_debt_count: u64;
-    access_formation_same_machine: bool;
-    access_formation_local_non_resident: bool;
-    access_formation_has_source_backing: bool;
+    access_formation_same_machine: bool8;
+    access_formation_local_non_resident: bool8;
+    access_formation_has_source_backing: bool8;
 }
 
 public data PayloadRegionDescriptor [copy] {
     place_id: u64;
-    shape_is_typed: bool;
-    is_view_descriptor: bool;
-    is_bounded_owned_bytes: bool;
+    shape_is_typed: bool8;
+    is_view_descriptor: bool8;
+    is_bounded_owned_bytes: bool8;
 }
 
 public data PayloadWorkItem [copy] {
     origin_index: u64;
-    from_access_view: bool;
+    from_access_view: bool8;
 }
 
 public data ResolvedPayloadBacking [copy] {
@@ -392,39 +392,39 @@ public data PayloadBackingResolutionResult [copy] {
 
 public data ViewWriteOperationInput [copy] {
     operation: |view_cells|::IndexedViewOperation;
-    obligation_is_operation_safety: bool;
-    has_captured_access_cell: bool;
-    is_call_operation: bool;
+    obligation_is_operation_safety: bool8;
+    has_captured_access_cell: bool8;
+    is_call_operation: bool8;
 }
 
 public data ElementViewReferentInput [copy] {
     shape_kind: u64;
-    is_element_view_with_access: bool;
+    is_element_view_with_access: bool8;
     view_access: u64;
-    may_upgrade: bool;
-    carried_referents_known: bool;
-    carried_referents_empty: bool;
+    may_upgrade: bool8;
+    carried_referents_known: bool8;
+    carried_referents_empty: bool8;
 }
 
 public data CarriedReferentDispatchInput [copy] {
-    carries_referents: bool;
+    carries_referents: bool8;
     payload_backing_kind: u64;
-    backing_shape_is_typed: bool;
-    has_carried_writable_referents: bool;
-    has_descriptor_location: bool;
-    any_exact_referent_path_missing: bool;
-    any_inner_view_path_missing: bool;
+    backing_shape_is_typed: bool8;
+    has_carried_writable_referents: bool8;
+    has_descriptor_location: bool8;
+    any_exact_referent_path_missing: bool8;
+    any_inner_view_path_missing: bool8;
 }
 
 public data CarriedReferentDispatchResult [copy] {
-    emit_exact_referents: bool;
-    enqueue_inner_element_views: bool;
-    emit_fallback_aliases: bool;
+    emit_exact_referents: bool8;
+    enqueue_inner_element_views: bool8;
+    emit_fallback_aliases: bool8;
 }
 
 public data EscapingFlowEdge [copy] {
     target_flow_index: u64;
-    missing_target_is_pending_target: bool;
+    missing_target_is_pending_target: bool8;
 }
 
 public data ExposedAliasWrite [copy] {
@@ -479,7 +479,7 @@ machine segments_equal_step(
     right_offset: u64,
     segment_count: u64,
     step_index: u64
-) -> bool
+) -> bool8
     requires left_offset <= segment_pool.length && segment_count <= segment_pool.length - left_offset
     requires right_offset <= segment_pool.length && segment_count <= segment_pool.length - right_offset
     requires step_index <= segment_count
@@ -503,7 +503,7 @@ public machine segments_equal(
     left_count: u64,
     right_offset: u64,
     right_count: u64
-) -> bool {
+) -> bool8 {
     match left_count == right_count && left_offset <= segment_pool.length && left_count <= segment_pool.length - left_offset && right_offset <= segment_pool.length
             && right_count <= segment_pool.length - right_offset {
         false -> false,
@@ -517,7 +517,7 @@ public machine segments_starts_with(
     child_count: u64,
     parent_offset: u64,
     parent_count: u64
-) -> bool {
+) -> bool8 {
     match parent_count <= child_count && child_offset <= segment_pool.length && child_count <= segment_pool.length - child_offset && parent_count <= segment_pool.length - child_offset
             && parent_offset <= segment_pool.length && parent_count <= segment_pool.length - parent_offset {
         false -> false,
@@ -531,7 +531,7 @@ machine segments_contains_kind_step(
     segment_count: u64,
     target_kind: u64,
     step_index: u64
-) -> bool
+) -> bool8
     requires segment_offset <= segment_pool.length && segment_count <= segment_pool.length - segment_offset
     requires step_index <= segment_count
     terminates by segment_count - step_index {
@@ -550,7 +550,7 @@ public machine segments_contains_kind(
     segment_offset: u64,
     segment_count: u64,
     target_kind: u64
-) -> bool {
+) -> bool8 {
     match segment_offset <= segment_pool.length && segment_count <= segment_pool.length - segment_offset {
         false -> false,
         true -> segments_contains_kind_step(segment_pool, segment_offset, segment_count, target_kind, 0u64)
@@ -641,10 +641,10 @@ public machine captured_storage_backing_summary(
     subject_root_place: u64,
     subject_segment_offset: u64,
     subject_segment_count: u64,
-    has_owner: bool,
+    has_owner: bool8,
     owner_block: u64
 ) -> BackingConstructionResult {
-    let valid_slice: bool = region_count > 0u64 && region_offset < regions.length && region_count <= regions.length - region_offset;
+    let valid_slice: bool8 = region_count > 0u64 && region_offset < regions.length && region_count <= regions.length - region_offset;
     match valid_slice {
         false ->
             BackingConstructionResult {
@@ -666,7 +666,7 @@ public machine captured_storage_backing_summary(
             },
         true -> {
             let first_region: CapturedStorageRegion = regions[region_offset];
-            let use_first_place: bool = region_count == 1u64 && first_region.place_is_exact;
+            let use_first_place: bool8 = region_count == 1u64 && first_region.place_is_exact;
             BackingConstructionResult {
                 status: PAYLOAD_STATUS_OK,
                 backing: StorageBacking {
@@ -714,10 +714,10 @@ public machine single_inline_pair_matches(
     segment_pool: @[BackingSegment],
     left_region: CapturedStorageRegion,
     right_region: CapturedStorageRegion
-) -> bool {
-    let spans_valid: bool = left_region.segment_offset <= segment_pool.length && left_region.segment_count <= segment_pool.length - left_region.segment_offset
+) -> bool8 {
+    let spans_valid: bool8 = left_region.segment_offset <= segment_pool.length && left_region.segment_count <= segment_pool.length - left_region.segment_offset
         && right_region.segment_offset <= segment_pool.length && right_region.segment_count <= segment_pool.length - right_region.segment_offset;
-    let same_origin: bool = left_region.origin_kind == right_region.origin_kind && (left_region.origin_kind == CALL_ORIGIN_NONE || left_region.origin_identity == right_region.origin_identity);
+    let same_origin: bool8 = left_region.origin_kind == right_region.origin_kind && (left_region.origin_kind == CALL_ORIGIN_NONE || left_region.origin_identity == right_region.origin_identity);
     spans_valid && left_region.place_is_exact && right_region.place_is_exact && left_region.root_place == right_region.root_place && same_origin
         && !segments_contains_kind(segment_pool, left_region.segment_offset, left_region.segment_count, SEGMENT_REFERENT) && !segments_contains_kind(
         segment_pool,
@@ -769,7 +769,7 @@ machine all_field_or_fixed_index_step(
     segment_offset: u64,
     limit_count: u64,
     step_index: u64
-) -> bool
+) -> bool8
     requires segment_offset <= segment_pool.length && limit_count <= segment_pool.length - segment_offset
     requires step_index <= limit_count
     terminates by limit_count - step_index {
@@ -790,7 +790,7 @@ machine all_fields_from_step(
     segment_offset: u64,
     start_index: u64,
     segment_count: u64
-) -> bool
+) -> bool8
     requires segment_offset <= segment_pool.length && segment_count <= segment_pool.length - segment_offset
     requires start_index <= segment_count
     terminates by segment_count - start_index {
@@ -809,8 +809,8 @@ public machine competing_indices_between(
     segment_pool: @[BackingSegment],
     left_region: CapturedStorageRegion,
     right_region: CapturedStorageRegion,
-    left_has_native_operand: bool,
-    right_has_native_operand: bool
+    left_has_native_operand: bool8,
+    right_has_native_operand: bool8
 ) -> CompetingIndicesMatch {
     let empty_match: CompetingIndicesMatch = CompetingIndicesMatch {
         found: false,
@@ -820,7 +820,7 @@ public machine competing_indices_between(
         right_selector_kind: INDEX_SELECTOR_NONE,
         right_selector_payload: 0u64
     };
-    let guards_ok: bool = left_region.place_is_exact && right_region.place_is_exact && !left_region.native_storage && !right_region.native_storage
+    let guards_ok: bool8 = left_region.place_is_exact && right_region.place_is_exact && !left_region.native_storage && !right_region.native_storage
         && !left_region.index_can_change_on_reentry && !right_region.index_can_change_on_reentry && left_region.root_place == right_region.root_place
         && !left_has_native_operand && !right_has_native_operand && left_region.segment_offset <= segment_pool.length && left_region.segment_count <= segment_pool.length - left_region.segment_offset
         && right_region.segment_offset <= segment_pool.length && right_region.segment_count <= segment_pool.length - right_region.segment_offset;
@@ -843,7 +843,7 @@ public machine competing_indices_between(
                             let right_segment: BackingSegment = segment_pool[right_region.segment_offset + difference_index];
                             let left_selector_kind: u64 = selector_kind_of_segment(left_segment.segment_kind);
                             let right_selector_kind: u64 = selector_kind_of_segment(right_segment.segment_kind);
-                            let selectors_valid: bool = left_selector_kind != INDEX_SELECTOR_NONE && right_selector_kind != INDEX_SELECTOR_NONE
+                            let selectors_valid: bool8 = left_selector_kind != INDEX_SELECTOR_NONE && right_selector_kind != INDEX_SELECTOR_NONE
                                 && all_field_or_fixed_index_step(segment_pool, left_region.segment_offset, difference_index, 0u64) && all_fields_from_step(
                                 segment_pool,
                                 left_region.segment_offset,
@@ -906,7 +906,7 @@ machine all_deterministic_base_step(
     segment_offset: u64,
     segment_count: u64,
     step_index: u64
-) -> bool
+) -> bool8
     requires segment_offset <= segment_pool.length && segment_count <= segment_pool.length - segment_offset
     requires step_index <= segment_count
     terminates by segment_count - step_index {
@@ -927,8 +927,8 @@ public machine competing_windows_between(
     segment_pool: @[BackingSegment],
     left_region: CapturedStorageRegion,
     right_region: CapturedStorageRegion,
-    left_has_native_operand: bool,
-    right_has_native_operand: bool
+    left_has_native_operand: bool8,
+    right_has_native_operand: bool8
 ) -> CompetingWindowsMatch {
     let empty_match: CompetingWindowsMatch = CompetingWindowsMatch {
         found: false,
@@ -943,7 +943,7 @@ public machine competing_windows_between(
         right_captured_block_id: 0u64,
         right_captured_ordinal: 0u64
     };
-    let regions_ok: bool = !left_region.native_storage && !right_region.native_storage && !left_region.index_can_change_on_reentry && !right_region.index_can_change_on_reentry
+    let regions_ok: bool8 = !left_region.native_storage && !right_region.native_storage && !left_region.index_can_change_on_reentry && !right_region.index_can_change_on_reentry
         && left_region.root_place == right_region.root_place && !left_has_native_operand && !right_has_native_operand && left_region.segment_offset <= segment_pool.length
         && left_region.segment_count <= segment_pool.length - left_region.segment_offset && right_region.segment_offset <= segment_pool.length
         && right_region.segment_count <= segment_pool.length - right_region.segment_offset && !segments_contains_kind(
@@ -957,7 +957,7 @@ public machine competing_windows_between(
         true -> {
             let left_window: ViewWindowProjection = effective_window_projection(left_region);
             let right_window: ViewWindowProjection = effective_window_projection(right_region);
-            let projections_ok: bool = left_window.has_window && right_window.has_window && !left_window.window_repeated && !right_window.window_repeated
+            let projections_ok: bool8 = left_window.has_window && right_window.has_window && !left_window.window_repeated && !right_window.window_repeated
                 && !left_window.projection_indirect && !right_window.projection_indirect && !left_window.projection_native_enclosing && !right_window.projection_native_enclosing
                 && !left_window.projection_within_region_enclosing && !right_window.projection_within_region_enclosing && !left_window.projection_resident_extent_view
                 && !right_window.projection_resident_extent_view && segments_equal(
@@ -997,14 +997,14 @@ public machine narrow_region_window(
     end_value: u64,
     captured_block_id: u64,
     captured_operation_ordinal: u64,
-    has_collection_source: bool,
+    has_collection_source: bool8,
     collection_source_root: u64,
     collection_source_offset: u64,
     collection_source_count: u64,
     formation_block_id: u64,
     formation_operation_ordinal: u64
 ) -> CapturedStorageRegion {
-    let record_formation: bool = has_collection_source && region.place_is_exact && !region.window_projection.has_window && collection_source_root == region.root_place
+    let record_formation: bool8 = has_collection_source && region.place_is_exact && !region.window_projection.has_window && collection_source_root == region.root_place
         && segments_equal(segment_pool, collection_source_offset, collection_source_count, region.segment_offset, region.segment_count);
     let base_window: ViewWindowProjection = effective_window_projection(region);
     let next_window: ViewWindowProjection = ViewWindowProjection {
@@ -1066,7 +1066,7 @@ machine backing_has_runtime_index_step(
     region_offset: u64,
     region_count: u64,
     step_index: u64
-) -> bool
+) -> bool8
     requires region_offset <= regions.length && region_count <= regions.length - region_offset
     requires step_index <= region_count
     terminates by region_count - step_index {
@@ -1087,7 +1087,7 @@ public machine backing_has_runtime_index(
     segment_pool: @[BackingSegment],
     regions: @[CapturedStorageRegion],
     backing: StorageBacking
-) -> bool {
+) -> bool8 {
     match backing.region_offset <= regions.length && backing.region_count <= regions.length - backing.region_offset {
         false -> false,
         true -> backing_has_runtime_index_step(segment_pool, regions, backing.region_offset, backing.region_count, 0u64)
@@ -1099,7 +1099,7 @@ machine all_direct_captured_arguments_step(
     region_offset: u64,
     region_count: u64,
     step_index: u64
-) -> bool
+) -> bool8
     requires region_offset <= regions.length && region_count <= regions.length - region_offset
     requires step_index <= region_count
     terminates by region_count - step_index {
@@ -1119,7 +1119,7 @@ machine all_direct_captured_arguments_step(
 public machine backing_all_direct_captured_arguments(
     regions: @[CapturedStorageRegion],
     backing: StorageBacking
-) -> bool {
+) -> bool8 {
     match backing.region_count > 0u64 && backing.region_offset <= regions.length && backing.region_count <= regions.length - backing.region_offset {
         false -> false,
         true -> all_direct_captured_arguments_step(regions, backing.region_offset, backing.region_count, 0u64)
@@ -1135,7 +1135,7 @@ machine covers_native_address_bound_step(
     bound_address_offset: u64,
     bound_address_count: u64,
     step_index: u64
-) -> bool
+) -> bool8
     requires region_offset <= regions.length && region_count <= regions.length - region_offset
     requires step_index <= region_count
     terminates by region_count - step_index {
@@ -1143,7 +1143,7 @@ machine covers_native_address_bound_step(
         false -> false,
         true -> {
             let current_region: CapturedStorageRegion = regions[region_offset + step_index];
-            let matches_bound: bool = current_region.origin_kind == CALL_ORIGIN_ARGUMENT && current_region.origin_source_place == bound_source_place
+            let matches_bound: bool8 = current_region.origin_kind == CALL_ORIGIN_ARGUMENT && current_region.origin_source_place == bound_source_place
                 && segments_equal(
                 segment_pool,
                 current_region.origin_address_segment_offset,
@@ -1176,11 +1176,11 @@ public machine covers_native_address_bound(
     backing: StorageBacking,
     bound_origin_kind: u64,
     bound_source_place: u64,
-    bound_is_native_enclosing_storage: bool,
+    bound_is_native_enclosing_storage: bool8,
     bound_address_offset: u64,
     bound_address_count: u64
-) -> bool {
-    let valid_call: bool = bound_origin_kind == CALL_ORIGIN_ARGUMENT && backing.has_native_operand && bound_is_native_enclosing_storage && backing.region_offset <= regions.length
+) -> bool8 {
+    let valid_call: bool8 = bound_origin_kind == CALL_ORIGIN_ARGUMENT && backing.has_native_operand && bound_is_native_enclosing_storage && backing.region_offset <= regions.length
         && backing.region_count <= regions.length - backing.region_offset;
     match valid_call {
         false -> false,
@@ -1206,7 +1206,7 @@ public machine inline_borrowed_input_owner(
     actual_segment_offset: u64,
     actual_segment_count: u64
 ) -> u64 {
-    let matches_inline: bool = backing.has_subject && backing.subject_root_place == actual_root_place && segments_equal(
+    let matches_inline: bool8 = backing.has_subject && backing.subject_root_place == actual_root_place && segments_equal(
         segment_pool,
         backing.subject_segment_offset,
         backing.subject_segment_count,
@@ -1224,7 +1224,7 @@ machine no_runtime_or_referent_from_step(
     segment_offset: u64,
     start_index: u64,
     segment_count: u64
-) -> bool
+) -> bool8
     requires segment_offset <= segment_pool.length && segment_count <= segment_pool.length - segment_offset
     requires start_index <= segment_count
     terminates by segment_count - start_index {
@@ -1245,9 +1245,9 @@ public machine current_subject_contains(
     segment_pool: @[BackingSegment],
     parent_backing: StorageBacking,
     child_backing: StorageBacking,
-    crossed_entries: @[bool]
-) -> bool {
-    let subjects_match: bool = parent_backing.has_subject && child_backing.has_subject && parent_backing.subject_owner_block == child_backing.subject_owner_block
+    crossed_entries: @[bool8]
+) -> bool8 {
+    let subjects_match: bool8 = parent_backing.has_subject && child_backing.has_subject && parent_backing.subject_owner_block == child_backing.subject_owner_block
         && parent_backing.subject_owner_block < crossed_entries.length && parent_backing.subject_root_place == child_backing.subject_root_place
         && parent_backing.subject_segment_offset <= segment_pool.length && parent_backing.subject_segment_count <= segment_pool.length - parent_backing.subject_segment_offset
         && child_backing.subject_segment_offset <= segment_pool.length && child_backing.subject_segment_count <= segment_pool.length - child_backing.subject_segment_offset;
@@ -1291,8 +1291,8 @@ public machine current_subject_strictly_contains(
     segment_pool: @[BackingSegment],
     parent_backing: StorageBacking,
     child_backing: StorageBacking,
-    crossed_entries: @[bool]
-) -> bool {
+    crossed_entries: @[bool8]
+) -> bool8 {
     current_subject_contains(segment_pool, parent_backing, child_backing, crossed_entries) && parent_backing.subject_segment_count < child_backing.subject_segment_count
 }
 
@@ -1324,7 +1324,7 @@ machine retains_runtime_indices_step(
     physical_offset: u64,
     physical_count: u64,
     physical_cursor: u64
-) -> bool
+) -> bool8
     requires address_offset <= segment_pool.length && address_count <= segment_pool.length - address_offset
     requires physical_offset <= segment_pool.length && physical_count <= segment_pool.length - physical_offset
     requires address_cursor <= address_count && physical_cursor <= physical_count
@@ -1361,8 +1361,8 @@ machine retains_runtime_indices_step(
 public machine region_retains_runtime_indices(
     segment_pool: @[BackingSegment],
     region: CapturedStorageRegion
-) -> bool {
-    let bounds_ok: bool = region.origin_kind == CALL_ORIGIN_ARGUMENT && region.origin_address_segment_offset <= segment_pool.length && region.origin_address_segment_count <= segment_pool.length - region.origin_address_segment_offset
+) -> bool8 {
+    let bounds_ok: bool8 = region.origin_kind == CALL_ORIGIN_ARGUMENT && region.origin_address_segment_offset <= segment_pool.length && region.origin_address_segment_count <= segment_pool.length - region.origin_address_segment_offset
         && region.segment_offset <= segment_pool.length && region.segment_count <= segment_pool.length - region.segment_offset;
     match bounds_ok {
         false -> false,
@@ -1382,7 +1382,7 @@ public machine region_retains_runtime_indices(
 machine region_needs_index_capture(
     segment_pool: @[BackingSegment],
     region: CapturedStorageRegion
-) -> bool {
+) -> bool8 {
     region.place_is_exact && !region.native_storage && !region.window_projection.has_window && region.origin_kind == CALL_ORIGIN_ARGUMENT && !region.origin_indirect
         && !region_retains_runtime_indices(segment_pool, region)
 }
@@ -1393,7 +1393,7 @@ machine backing_needs_index_capture_step(
     region_offset: u64,
     region_count: u64,
     step_index: u64
-) -> bool
+) -> bool8
     requires region_offset <= regions.length
     requires region_count <= regions.length - region_offset
     requires step_index <= region_count
@@ -1416,7 +1416,7 @@ public machine backing_needs_index_capture(
     segment_pool: @[BackingSegment],
     regions: @[CapturedStorageRegion],
     backing: StorageBacking
-) -> bool {
+) -> bool8 {
     match backing.region_count == 0u64 || backing.region_offset > regions.length {
         true -> false,
         false ->
@@ -1433,7 +1433,7 @@ public machine captured_region_contains(
     parent_region: CapturedStorageRegion,
     child_region: CapturedStorageRegion,
     comparison_mode: u64
-) -> bool {
+) -> bool8 {
     match comparison_mode == CAPTURE_COMPARE_INDEPENDENT || comparison_mode == CAPTURE_COMPARE_CHECKED_REBORROW {
         false -> false,
         true ->
@@ -1448,7 +1448,7 @@ public machine captured_region_contains(
                         child_region.segment_count
                     ) && parent_region.origin_kind != CALL_ORIGIN_NONE && parent_region.origin_kind == child_region.origin_kind && parent_region.origin_identity == child_region.origin_identity,
                 false -> {
-                    let prefix_ok: bool = !(comparison_mode == CAPTURE_COMPARE_INDEPENDENT && !child_region.place_is_exact) && child_region.native_storage == parent_region.native_storage
+                    let prefix_ok: bool8 = !(comparison_mode == CAPTURE_COMPARE_INDEPENDENT && !child_region.place_is_exact) && child_region.native_storage == parent_region.native_storage
                         && child_region.root_place == parent_region.root_place && segments_starts_with(
                         segment_pool,
                         child_region.segment_offset,
@@ -1510,15 +1510,15 @@ public machine same_single_region(
     regions: @[CapturedStorageRegion],
     left_backing: StorageBacking,
     right_backing: StorageBacking
-) -> bool {
-    let valid_singles: bool = left_backing.region_count == 1u64 && right_backing.region_count == 1u64 && left_backing.region_offset < regions.length
+) -> bool8 {
+    let valid_singles: bool8 = left_backing.region_count == 1u64 && right_backing.region_count == 1u64 && left_backing.region_offset < regions.length
         && right_backing.region_offset < regions.length;
     match valid_singles {
         false -> false,
         true -> {
             let left_region: CapturedStorageRegion = regions[left_backing.region_offset];
             let right_region: CapturedStorageRegion = regions[right_backing.region_offset];
-            let same_place: bool = left_region.place_is_exact && right_region.place_is_exact && left_region.native_storage == right_region.native_storage
+            let same_place: bool8 = left_region.place_is_exact && right_region.place_is_exact && left_region.native_storage == right_region.native_storage
                 && left_region.root_place == right_region.root_place && segments_equal(
                 segment_pool,
                 left_region.segment_offset,
@@ -1545,7 +1545,7 @@ machine any_region_non_exact_step(
     region_offset: u64,
     region_count: u64,
     step_index: u64
-) -> bool
+) -> bool8
     requires region_offset <= regions.length && region_count <= regions.length - region_offset
     requires step_index <= region_count
     terminates by region_count - step_index {
@@ -1567,7 +1567,7 @@ machine all_pairs_region_contains_children_step(
     child_count: u64,
     comparison_mode: u64,
     child_index: u64
-) -> bool
+) -> bool8
     requires child_offset <= regions.length && child_count <= regions.length - child_offset
     requires child_index <= child_count
     terminates by child_count - child_index {
@@ -1599,7 +1599,7 @@ machine all_pairs_region_contains_parents_step(
     child_count: u64,
     comparison_mode: u64,
     parent_index: u64
-) -> bool
+) -> bool8
     requires parent_offset <= regions.length && parent_count <= regions.length - parent_offset
     requires child_offset <= regions.length && child_count <= regions.length - child_offset
     requires parent_index <= parent_count
@@ -1661,9 +1661,9 @@ machine all_parents_prefix_of_deepest_step(
     parent_offset: u64,
     parent_count: u64,
     deepest_region: CapturedStorageRegion,
-    is_multi_family: bool,
+    is_multi_family: bool8,
     step_index: u64
-) -> bool
+) -> bool8
     requires parent_offset <= regions.length && parent_count <= regions.length - parent_offset
     requires step_index <= parent_count
     terminates by parent_count - step_index {
@@ -1671,7 +1671,7 @@ machine all_parents_prefix_of_deepest_step(
         false -> true,
         true -> {
             let parent_region: CapturedStorageRegion = regions[parent_offset + step_index];
-            let parent_ok: bool = parent_region.native_storage == deepest_region.native_storage && parent_region.root_place == deepest_region.root_place
+            let parent_ok: bool8 = parent_region.native_storage == deepest_region.native_storage && parent_region.root_place == deepest_region.root_place
                 && segments_starts_with(
                 segment_pool,
                 deepest_region.segment_offset,
@@ -1695,7 +1695,7 @@ machine all_children_under_deepest_step(
     child_count: u64,
     deepest_region: CapturedStorageRegion,
     step_index: u64
-) -> bool
+) -> bool8
     requires child_offset <= regions.length && child_count <= regions.length - child_offset
     requires step_index <= child_count
     terminates by child_count - step_index {
@@ -1703,7 +1703,7 @@ machine all_children_under_deepest_step(
         false -> true,
         true -> {
             let child_region: CapturedStorageRegion = regions[child_offset + step_index];
-            let child_ok: bool = deepest_region.native_storage == child_region.native_storage && deepest_region.root_place == child_region.root_place
+            let child_ok: bool8 = deepest_region.native_storage == child_region.native_storage && deepest_region.root_place == child_region.root_place
                 && segments_starts_with(
                 segment_pool,
                 child_region.segment_offset,
@@ -1726,14 +1726,14 @@ public machine backing_contains_regions(
     parent_backing: StorageBacking,
     selected_backing: StorageBacking,
     comparison_mode: u64
-) -> bool {
-    let bounds_ok: bool = (comparison_mode == CAPTURE_COMPARE_INDEPENDENT || comparison_mode == CAPTURE_COMPARE_CHECKED_REBORROW) && parent_backing.region_count > 0u64
+) -> bool8 {
+    let bounds_ok: bool8 = (comparison_mode == CAPTURE_COMPARE_INDEPENDENT || comparison_mode == CAPTURE_COMPARE_CHECKED_REBORROW) && parent_backing.region_count > 0u64
         && selected_backing.region_count > 0u64 && parent_backing.region_offset < regions.length && parent_backing.region_count <= regions.length - parent_backing.region_offset
         && selected_backing.region_offset < regions.length && selected_backing.region_count <= regions.length - selected_backing.region_offset;
     match bounds_ok {
         false -> false,
         true -> {
-            let has_non_exact: bool = any_region_non_exact_step(regions, parent_backing.region_offset, parent_backing.region_count, 0u64) || any_region_non_exact_step(
+            let has_non_exact: bool8 = any_region_non_exact_step(regions, parent_backing.region_offset, parent_backing.region_count, 0u64) || any_region_non_exact_step(
                 regions,
                 selected_backing.region_offset,
                 selected_backing.region_count,
@@ -1754,8 +1754,8 @@ public machine backing_contains_regions(
                 false -> {
                     let deepest_index: u64 = deepest_region_index_step(regions, parent_backing.region_offset, parent_backing.region_count, 0u64, 0u64);
                     let deepest_region: CapturedStorageRegion = regions[parent_backing.region_offset + deepest_index];
-                    let is_multi_family: bool = parent_backing.region_count > 1u64 || selected_backing.region_count > 1u64;
-                    let structural_ok: bool = all_parents_prefix_of_deepest_step(
+                    let is_multi_family: bool8 = parent_backing.region_count > 1u64 || selected_backing.region_count > 1u64;
+                    let structural_ok: bool8 = all_parents_prefix_of_deepest_step(
                         segment_pool,
                         regions,
                         parent_backing.region_offset,
@@ -1801,7 +1801,7 @@ public machine backing_definitely_contains(
     regions: @[CapturedStorageRegion],
     parent_backing: StorageBacking,
     selected_backing: StorageBacking
-) -> bool {
+) -> bool8 {
     backing_contains_regions(segment_pool, regions, parent_backing, selected_backing, CAPTURE_COMPARE_INDEPENDENT)
 }
 
@@ -1857,8 +1857,8 @@ public machine backing_strictly_contains(
     regions: @[CapturedStorageRegion],
     parent_backing: StorageBacking,
     selected_backing: StorageBacking
-) -> bool {
-    let valid_bounds: bool = parent_backing.region_count > 0u64 && selected_backing.region_count > 0u64 && parent_backing.region_offset <= regions.length
+) -> bool8 {
+    let valid_bounds: bool8 = parent_backing.region_count > 0u64 && selected_backing.region_count > 0u64 && parent_backing.region_offset <= regions.length
         && parent_backing.region_count <= regions.length - parent_backing.region_offset && selected_backing.region_offset <= regions.length && selected_backing.region_count <= regions.length - selected_backing.region_offset;
     match valid_bounds && backing_definitely_contains(segment_pool, regions, parent_backing, selected_backing) {
         false -> false,
@@ -1877,7 +1877,7 @@ machine covers_whole_children_step(
     child_offset: u64,
     child_count: u64,
     step_index: u64
-) -> bool
+) -> bool8
     requires child_offset <= regions.length && child_count <= regions.length - child_offset
     requires step_index <= child_count
     terminates by child_count - step_index {
@@ -1885,7 +1885,7 @@ machine covers_whole_children_step(
         false -> true,
         true -> {
             let child_region: CapturedStorageRegion = regions[child_offset + step_index];
-            let child_ok: bool = !child_region.native_storage && child_region.root_place == parent_region.root_place && segments_starts_with(
+            let child_ok: bool8 = !child_region.native_storage && child_region.root_place == parent_region.root_place && segments_starts_with(
                 segment_pool,
                 child_region.segment_offset,
                 child_region.segment_count,
@@ -1908,7 +1908,7 @@ machine covers_whole_parents_step(
     child_offset: u64,
     child_count: u64,
     step_index: u64
-) -> bool
+) -> bool8
     requires parent_offset <= regions.length && parent_count <= regions.length - parent_offset
     requires child_offset <= regions.length && child_count <= regions.length - child_offset
     requires step_index <= parent_count
@@ -1917,7 +1917,7 @@ machine covers_whole_parents_step(
         false -> true,
         true -> {
             let parent_region: CapturedStorageRegion = regions[parent_offset + step_index];
-            let parent_ok: bool = parent_region.place_is_exact && !parent_region.native_storage && parent_region.segment_offset <= segment_pool.length
+            let parent_ok: bool8 = parent_region.place_is_exact && !parent_region.native_storage && parent_region.segment_offset <= segment_pool.length
                 && parent_region.segment_count <= segment_pool.length - parent_region.segment_offset && no_runtime_or_referent_from_step(
                 segment_pool,
                 parent_region.segment_offset,
@@ -1938,11 +1938,11 @@ public machine backing_covers_whole_storage(
     regions: @[CapturedStorageRegion],
     parent_backing: StorageBacking,
     selected_backing: StorageBacking
-) -> bool {
+) -> bool8 {
     match backing_definitely_contains(segment_pool, regions, parent_backing, selected_backing) {
         true -> true,
         false -> {
-            let bounds_ok: bool = parent_backing.region_count > 0u64 && selected_backing.region_count > 0u64 && parent_backing.region_offset <= regions.length
+            let bounds_ok: bool8 = parent_backing.region_count > 0u64 && selected_backing.region_count > 0u64 && parent_backing.region_offset <= regions.length
                 && parent_backing.region_count <= regions.length - parent_backing.region_offset && selected_backing.region_offset <= regions.length
                 && selected_backing.region_count <= regions.length - selected_backing.region_offset;
             match bounds_ok {
@@ -1968,7 +1968,7 @@ machine expanded_segment_match_step(
     child_offset: u64,
     segment_count: u64,
     step_index: u64
-) -> bool
+) -> bool8
     requires parent_offset <= segment_pool.length && segment_count <= segment_pool.length - parent_offset
     requires child_offset <= segment_pool.length && segment_count <= segment_pool.length - child_offset
     requires step_index <= segment_count
@@ -1978,10 +1978,10 @@ machine expanded_segment_match_step(
         true -> {
             let parent_segment: BackingSegment = segment_pool[parent_offset + step_index];
             let child_segment: BackingSegment = segment_pool[child_offset + step_index];
-            let exact_match: bool = parent_segment.segment_kind == child_segment.segment_kind && parent_segment.payload == child_segment.payload;
-            let refined_runtime: bool = parent_segment.segment_kind == SEGMENT_RUNTIME_INDEX && (child_segment.segment_kind == SEGMENT_FIXED_INDEX
+            let exact_match: bool8 = parent_segment.segment_kind == child_segment.segment_kind && parent_segment.payload == child_segment.payload;
+            let refined_runtime: bool8 = parent_segment.segment_kind == SEGMENT_RUNTIME_INDEX && (child_segment.segment_kind == SEGMENT_FIXED_INDEX
                 || child_segment.segment_kind == SEGMENT_ANY_ELEMENT);
-            let refined_any_element: bool = parent_segment.segment_kind == SEGMENT_ANY_ELEMENT && (child_segment.segment_kind == SEGMENT_RUNTIME_INDEX
+            let refined_any_element: bool8 = parent_segment.segment_kind == SEGMENT_ANY_ELEMENT && (child_segment.segment_kind == SEGMENT_RUNTIME_INDEX
                 || child_segment.segment_kind == SEGMENT_FIXED_INDEX);
             match exact_match || refined_runtime || refined_any_element {
                 false -> false,
@@ -1995,8 +1995,8 @@ machine expanded_indexed_child_matches(
     segment_pool: @[BackingSegment],
     parent_region: CapturedStorageRegion,
     child_region: CapturedStorageRegion
-) -> bool {
-    let basic_ok: bool = parent_region.place_is_exact && (segments_contains_kind(
+) -> bool8 {
+    let basic_ok: bool8 = parent_region.place_is_exact && (segments_contains_kind(
         segment_pool,
         parent_region.segment_offset,
         parent_region.segment_count,
@@ -2018,7 +2018,7 @@ machine expanded_indexed_children_step(
     child_offset: u64,
     child_count: u64,
     step_index: u64
-) -> bool
+) -> bool8
     requires child_offset <= regions.length && child_count <= regions.length - child_offset
     requires step_index <= child_count
     terminates by child_count - step_index {
@@ -2038,8 +2038,8 @@ public machine backing_contains_expanded_indexed_reborrow(
     regions: @[CapturedStorageRegion],
     parent_backing: StorageBacking,
     child_backing: StorageBacking
-) -> bool {
-    let valid_bounds: bool = parent_backing.region_count == 1u64 && child_backing.region_count > 0u64 && parent_backing.region_offset < regions.length
+) -> bool8 {
+    let valid_bounds: bool8 = parent_backing.region_count == 1u64 && child_backing.region_count > 0u64 && parent_backing.region_offset < regions.length
         && child_backing.region_offset <= regions.length && child_backing.region_count <= regions.length - child_backing.region_offset;
     match valid_bounds {
         false -> false,
@@ -2062,7 +2062,7 @@ machine any_owner_region_contains_child_step(
     owner_count: u64,
     child_region: CapturedStorageRegion,
     step_index: u64
-) -> bool
+) -> bool8
     requires owner_offset <= regions.length && owner_count <= regions.length - owner_offset
     requires step_index <= owner_count
     terminates by owner_count - step_index {
@@ -2081,8 +2081,8 @@ machine owner_projects_child_region(
     regions: @[CapturedStorageRegion],
     owner_backing: StorageBacking,
     child_region: CapturedStorageRegion
-) -> bool {
-    let valid_owner: bool = owner_backing.region_offset <= regions.length && owner_backing.region_count <= regions.length - owner_backing.region_offset;
+) -> bool8 {
+    let valid_owner: bool8 = owner_backing.region_offset <= regions.length && owner_backing.region_count <= regions.length - owner_backing.region_offset;
     match valid_owner {
         false -> false,
         true ->
@@ -2106,7 +2106,7 @@ machine some_owner_projects_child_step(
     owners: @[StorageBacking],
     child_region: CapturedStorageRegion,
     owner_index: u64
-) -> bool
+) -> bool8
     requires owner_index <= owners.length
     terminates by owners.length - owner_index {
     match owner_index < owners.length {
@@ -2126,7 +2126,7 @@ machine all_children_projected_from_owners_step(
     child_offset: u64,
     child_count: u64,
     child_index: u64
-) -> bool
+) -> bool8
     requires child_offset <= regions.length && child_count <= regions.length - child_offset
     requires child_index <= child_count
     terminates by child_count - child_index {
@@ -2147,7 +2147,7 @@ machine owner_projects_some_child_step(
     child_offset: u64,
     child_count: u64,
     child_index: u64
-) -> bool
+) -> bool8
     requires child_offset <= regions.length && child_count <= regions.length - child_offset
     requires child_index <= child_count
     terminates by child_count - child_index {
@@ -2168,7 +2168,7 @@ machine all_owners_project_some_child_step(
     child_offset: u64,
     child_count: u64,
     owner_index: u64
-) -> bool
+) -> bool8
     requires child_offset <= regions.length && child_count <= regions.length - child_offset
     requires owner_index <= owners.length
     terminates by owners.length - owner_index {
@@ -2188,8 +2188,8 @@ public machine backing_projections_from_owners(
     regions: @[CapturedStorageRegion],
     child_backing: StorageBacking,
     owners: @[StorageBacking]
-) -> bool {
-    let bounds_ok: bool = child_backing.region_count > 0u64 && owners.length > 0u64 && child_backing.region_offset <= regions.length && child_backing.region_count <= regions.length - child_backing.region_offset;
+) -> bool8 {
+    let bounds_ok: bool8 = child_backing.region_count > 0u64 && owners.length > 0u64 && child_backing.region_offset <= regions.length && child_backing.region_count <= regions.length - child_backing.region_offset;
     match bounds_ok {
         false -> false,
         true ->
@@ -2204,7 +2204,7 @@ public machine backing_contains_reborrow(
     regions: @[CapturedStorageRegion],
     parent_backing: StorageBacking,
     child_backing: StorageBacking
-) -> bool {
+) -> bool8 {
     match backing_contains_regions(segment_pool, regions, parent_backing, child_backing, CAPTURE_COMPARE_CHECKED_REBORROW) {
         true -> true,
         false ->
@@ -2285,7 +2285,7 @@ machine covers_complete_fixed_array_children_step(
     child_count: u64,
     child_fixed_array_lengths: @[u64],
     child_index: u64
-) -> bool
+) -> bool8
     requires parent_offset <= regions.length && parent_count <= regions.length - parent_offset
     requires child_offset <= regions.length && child_count <= regions.length - child_offset
     requires child_count <= child_fixed_array_lengths.length
@@ -2309,7 +2309,7 @@ machine covers_complete_fixed_array_children_step(
                     ),
                 false -> {
                     let array_length: u64 = child_fixed_array_lengths[child_index];
-                    let eligible_array: bool = array_length > 0u64 && array_length <= MAX_EXPANDED_FIXED_ARRAY_ELEMENTS && parent_count >= array_length
+                    let eligible_array: bool8 = array_length > 0u64 && array_length <= MAX_EXPANDED_FIXED_ARRAY_ELEMENTS && parent_count >= array_length
                         && child_region.segment_offset <= segment_pool.length && child_region.segment_count <= segment_pool.length - child_region.segment_offset
                         && !segments_contains_kind(segment_pool, child_region.segment_offset, child_region.segment_count, SEGMENT_RUNTIME_INDEX);
                     match eligible_array {
@@ -2365,8 +2365,8 @@ public machine covers_complete_fixed_array_reborrow(
     parent_backing: StorageBacking,
     child_backing: StorageBacking,
     child_fixed_array_lengths: @[u64]
-) -> bool {
-    let bounds_ok: bool = parent_backing.region_count > 0u64 && child_backing.region_count > 0u64 && parent_backing.region_offset <= regions.length
+) -> bool8 {
+    let bounds_ok: bool8 = parent_backing.region_count > 0u64 && child_backing.region_count > 0u64 && parent_backing.region_offset <= regions.length
         && parent_backing.region_count <= regions.length - parent_backing.region_offset && child_backing.region_offset <= regions.length && child_backing.region_count <= regions.length - child_backing.region_offset
         && child_backing.region_count <= child_fixed_array_lengths.length;
     match bounds_ok {
@@ -2392,7 +2392,7 @@ machine all_access_formation_step(
     machine_id: u64,
     operation_id: u64,
     step_index: u64
-) -> bool
+) -> bool8
     requires region_offset <= regions.length && region_count <= regions.length - region_offset
     requires step_index <= region_count
     terminates by region_count - step_index {
@@ -2414,7 +2414,7 @@ public machine is_access_formation_of(
     backing: StorageBacking,
     machine_id: u64,
     operation_id: u64
-) -> bool {
+) -> bool8 {
     match backing.region_count > 0u64 && backing.region_offset <= regions.length && backing.region_count <= regions.length - backing.region_offset {
         false -> false,
         true -> all_access_formation_step(regions, backing.region_offset, backing.region_count, machine_id, operation_id, 0u64)
@@ -2427,7 +2427,7 @@ public machine relative_suffix_range(
     regions: @[CapturedStorageRegion],
     parent_backing: StorageBacking,
     selected_backing: StorageBacking,
-    crossed_entries: @[bool]
+    crossed_entries: @[bool8]
 ) -> RelativeSuffixResult {
     let empty_suffix: RelativeSuffixResult = RelativeSuffixResult { found: false, suffix_offset: 0u64, suffix_count: 0u64 };
     match current_subject_contains(segment_pool, parent_backing, selected_backing, crossed_entries) {
@@ -2470,7 +2470,7 @@ public machine only_carrier_above_referent_pair(
     carrier_count: u64,
     target_offset: u64,
     target_count: u64
-) -> bool {
+) -> bool8 {
     match carrier_count < target_count && carrier_offset <= segment_pool.length && carrier_count <= segment_pool.length - carrier_offset && target_offset <= segment_pool.length
             && target_count <= segment_pool.length - target_offset {
         false -> false,
@@ -2546,7 +2546,7 @@ public machine resolve_optional_backing_route(
                                                     }
                                             },
                                         false -> {
-                                            let resolved_via_call_write_fallback: bool = input.observed_family_status == 2u64 && input.is_call_write
+                                            let resolved_via_call_write_fallback: bool8 = input.observed_family_status == 2u64 && input.is_call_write
                                                 && (input.has_local_call_write_origins || input.has_provider_write_footprint);
                                             match input.observed_family_status == 2u64 && !resolved_via_call_write_fallback {
                                                 true ->
@@ -2565,8 +2565,8 @@ public machine resolve_optional_backing_route(
                                                             }
                                                     },
                                                 false -> {
-                                                    let borrowed_owner: bool = input.is_borrowed_arrival && !input.has_referent_segment && input.is_block_parameter_root;
-                                                    let leading_referent_owner: bool = !borrowed_owner && input.leading_referent_only && !input.has_later_non_vacated_root_write_in_block;
+                                                    let borrowed_owner: bool8 = input.is_borrowed_arrival && !input.has_referent_segment && input.is_block_parameter_root;
+                                                    let leading_referent_owner: bool8 = !borrowed_owner && input.leading_referent_only && !input.has_later_non_vacated_root_write_in_block;
                                                     let route_kind: u64 = match resolved_via_call_write_fallback {
                                                         true -> BACKING_ROUTE_CALL_WRITE_FALLBACK,
                                                         false -> BACKING_ROUTE_CAPTURED_FAMILY
@@ -2652,7 +2652,7 @@ public machine classify_captured_backing_region(
 public machine resolve_borrowed_transfer_depth(
     input: BorrowedTransferDepthInput
 ) -> u64 {
-    let eligible: bool = input.has_subject && input.region_count == 1u64 && input.region_place_is_exact && input.subject_owner_block == input.query_block_id
+    let eligible: bool8 = input.has_subject && input.region_count == 1u64 && input.region_place_is_exact && input.subject_owner_block == input.query_block_id
         && input.subject_matches_original && input.original_root_is_readable_borrow && !input.original_matches_backing_place && input.origin_is_direct_unwindowed_root_argument
         && input.copied_and_destination_same_typed_shape && input.prefix_is_static_inline && input.logical_and_physical_owner_same_typed_shape
         && input.leaf_shape_is_scalar_over_fixed_arrays && input.all_runtime_selectors_defined_at_current_block;
@@ -2665,7 +2665,7 @@ public machine resolve_borrowed_transfer_depth(
 // 1:1 port of `backing.rs::Storage::selected_payload_cell_family`.
 public machine selected_payload_cell_family_matches(
     input: SelectedPayloadCellFamilyInput
-) -> bool {
+) -> bool8 {
     input.parent_region_count == 1u64 && input.child_region_count == 1u64 && input.parent_place_is_exact && input.child_place_is_exact && input.child_ends_with_case_and_field
         && input.selected_case_matches && input.same_root && input.same_cell_prefix_length && input.origins_compatible_static_direct && input.segments_match_with_at_least_one_index
         && input.parent_and_child_same_sum_type && input.sum_case_contains_scalar_field
@@ -2674,7 +2674,7 @@ public machine selected_payload_cell_family_matches(
 // 1:1 port of `backing.rs::Storage::stored_scalar_suffix`.
 public machine stored_scalar_suffix_admitted(
     input: StoredScalarSuffixInput
-) -> bool {
+) -> bool8 {
     input.stored_is_value && input.parent_region_count == 1u64 && input.child_region_count == 1u64 && input.parent_place_is_exact && input.child_place_is_exact
         && input.same_root && input.child_starts_with_parent && input.parent_has_runtime_index && input.origins_compatible && input.has_trace_used_point
         && input.all_owners_dominate_store_and_use && input.all_owners_uncrossed && !(input.compares_capture_to_direct && input.any_owner_in_cycle)
@@ -2684,7 +2684,7 @@ public machine stored_scalar_suffix_admitted(
 public machine resolve_array_window_and_element(
     input: ArrayWindowAndElementInput
 ) -> ArrayWindowAndElementResult {
-    let guards_ok: bool = input.written_region_count == 1u64 && input.watched_region_count == 1u64 && !input.written_has_native_operand && !input.watched_has_native_operand
+    let guards_ok: bool8 = input.written_region_count == 1u64 && input.watched_region_count == 1u64 && !input.written_has_native_operand && !input.watched_has_native_operand
         && !input.written_native_storage && !input.watched_native_storage && input.watched_place_is_exact && !input.written_index_can_change_on_reentry
         && !input.watched_index_can_change_on_reentry && input.written_referent_count <= 1u64 && input.watched_tail_is_index_selector && input.watched_prefix_is_static_inline
         && input.same_root_and_prefix && input.has_bounds_and_capture && (!input.captured_block_in_cycle || input.captured_point_dominates_comparison);
@@ -2700,14 +2700,14 @@ public machine resolve_array_window_and_element(
 
 // 1:1 port of `backing.rs::Storage::fixed_array_cell` admission predicate.
 public machine fixed_array_cell_admitted(
-    is_native_enclosing_storage: bool,
-    has_fixed_storage_path: bool,
-    tail_is_fixed_index: bool,
-    prefix_is_static_inline: bool,
-    array_is_literal_fixed_array: bool,
+    is_native_enclosing_storage: bool8,
+    has_fixed_storage_path: bool8,
+    tail_is_fixed_index: bool8,
+    prefix_is_static_inline: bool8,
+    array_is_literal_fixed_array: bool8,
     element_position: u64,
     array_length: u64
-) -> bool {
+) -> bool8 {
     !is_native_enclosing_storage && has_fixed_storage_path && tail_is_fixed_index && prefix_is_static_inline && array_is_literal_fixed_array && element_position < array_length
 }
 
@@ -2716,8 +2716,8 @@ public machine fixed_array_expansion_within_cap(
     existing_expanded_count: u64,
     pending_count: u64,
     array_length: u64
-) -> bool {
-    let valid_array: bool = array_length > 0u64 && array_length <= MAX_EXPANDED_FIXED_ARRAY_ELEMENTS;
+) -> bool8 {
+    let valid_array: bool8 = array_length > 0u64 && array_length <= MAX_EXPANDED_FIXED_ARRAY_ELEMENTS;
     match valid_array {
         false -> false,
         true -> {
@@ -2751,7 +2751,7 @@ public machine classify_incoming_view_backing(
             },
         false -> {
             // A slot carries its location directly. Contents must resolve an exact query.
-            let has_slot_fallback: bool = input.origin_kind == PAYLOAD_ORIGIN_INCOMING_SLOT || (input.origin_kind == PAYLOAD_ORIGIN_INCOMING_CONTENTS
+            let has_slot_fallback: bool8 = input.origin_kind == PAYLOAD_ORIGIN_INCOMING_SLOT || (input.origin_kind == PAYLOAD_ORIGIN_INCOMING_CONTENTS
                 && input.query_has_exact_location);
             match has_slot_fallback && input.root_is_parameter && input.descriptor_path_valid && input.fallback_tip_is_reference {
                 true -> INCOMING_VIEW_RESULT_PARAMETER_REFERENCE_FALLBACK,
@@ -2763,10 +2763,10 @@ public machine classify_incoming_view_backing(
 
 // 1:1 port of `view_payloads.rs::push_backing` kind classification.
 public machine classify_payload_backing_kind(
-    from_access_view: bool,
-    shape_is_typed: bool,
-    is_view_descriptor: bool,
-    is_bounded_owned_bytes: bool
+    from_access_view: bool8,
+    shape_is_typed: bool8,
+    is_view_descriptor: bool8,
+    is_bounded_owned_bytes: bool8
 ) -> u64 {
     match from_access_view {
         true -> PAYLOAD_BACKING_INCOMING_VIEW,
@@ -2784,7 +2784,7 @@ machine payload_backing_exists_step(
     backing_kind: u64,
     place_id: u64,
     step_index: u64
-) -> bool
+) -> bool8
     requires written_count <= output_backings.length && step_index <= written_count
     terminates by written_count - step_index {
     match step_index < written_count {
@@ -2835,7 +2835,7 @@ machine append_region_backings_step(
     region_start: u64,
     region_count: u64,
     step_index: u64,
-    from_access_view: bool,
+    from_access_view: bool8,
     output_backings: @mutable [ResolvedPayloadBacking],
     written_count: u64
 ) -> PayloadBackingResolutionResult
@@ -2877,7 +2877,7 @@ machine enqueue_provider_debts_step(
     debt_count: u64,
     step_index: u64,
     origin_node_count: u64,
-    next_access_view: bool,
+    next_access_view: bool8,
     worklist: @mutable [PayloadWorkItem],
     worklist_count: u64
 ) -> PayloadBackingResolutionResult
@@ -3011,7 +3011,7 @@ machine payload_backings_worklist_step(
                                                     match origin_node.provider_debt_start <= debt_origin_indices.length && origin_node.provider_debt_count <= debt_origin_indices.length - origin_node.provider_debt_start {
                                                         false -> PayloadBackingResolutionResult { status: PAYLOAD_STATUS_FOREIGN, backing_count: written_count },
                                                         true -> {
-                                                            let next_access_view: bool = current_item.from_access_view || origin_node.provider_is_access_view;
+                                                            let next_access_view: bool8 = current_item.from_access_view || origin_node.provider_is_access_view;
                                                             let enqueued: PayloadBackingResolutionResult = enqueue_provider_debts_step(
                                                                 debt_origin_indices,
                                                                 origin_node.provider_debt_start,
@@ -3228,7 +3228,7 @@ machine payload_backings_worklist_step(
 
 // 1:1 port of `view_payloads.rs::Storage::payload_backings`.
 public machine resolve_payload_backings(
-    has_exact_descriptor_locations: bool,
+    has_exact_descriptor_locations: bool8,
     descriptor_place_id: u64,
     initial_origin_indices: @[u64],
     origin_nodes: @[PayloadOriginNode],
@@ -3280,7 +3280,7 @@ public machine classify_view_write_operation(
     let access: |view_cells|::ViewAccess = |view_cells|::indexed_view_access(input.operation);
     match access.stored_value != 0 {
         true -> {
-            let is_wide_byte_write: bool = input.operation.kind == |view_cells|::OP_BYTE_SEQ_WRITE && input.obligation_is_operation_safety;
+            let is_wide_byte_write: bool8 = input.operation.kind == |view_cells|::OP_BYTE_SEQ_WRITE && input.obligation_is_operation_safety;
             match !is_wide_byte_write && input.has_captured_access_cell {
                 true -> WRITE_ROUTE_CAPTURED_CELL_DIRECT,
                 false -> WRITE_ROUTE_PAYLOAD_INVALIDATION
@@ -3297,19 +3297,19 @@ public machine classify_view_write_operation(
 // 1:1 port of `view_writes.rs::record_view_writes` call argument mutability filter.
 public machine call_argument_may_mutate_view_payload(
     argument_access: u64,
-    may_upgrade: bool
-) -> bool {
+    may_upgrade: bool8
+) -> bool8 {
     (may_upgrade || argument_access != |view_cells|::ACCESS_SHARED_BORROW) && argument_access != |view_cells|::ACCESS_WRITE_ONLY_BORROW
 }
 
 // 1:1 port of `view_writes.rs::record_view_writes` call write-region descriptor filter.
 public machine descriptor_affected_by_call_write_regions(
-    has_write_regions: bool,
+    has_write_regions: bool8,
     write_region_count: u64,
-    home_overlaps_affected: bool,
-    any_payload_backing_overlaps_affected: bool,
-    descriptor_lineage_overlaps_affected: bool
-) -> bool {
+    home_overlaps_affected: bool8,
+    any_payload_backing_overlaps_affected: bool8,
+    descriptor_lineage_overlaps_affected: bool8
+) -> bool8 {
     match !has_write_regions {
         true -> true,
         false -> write_region_count > 0u64 && (home_overlaps_affected || any_payload_backing_overlaps_affected) && descriptor_lineage_overlaps_affected
@@ -3318,10 +3318,10 @@ public machine descriptor_affected_by_call_write_regions(
 
 // 1:1 port of `view_writes.rs::record_view_writes` call write-region unknown-carrier filter.
 public machine unknown_carrier_affected_by_call_write_regions(
-    has_write_regions: bool,
+    has_write_regions: bool8,
     write_region_count: u64,
-    carrier_overlaps_affected: bool
-) -> bool {
+    carrier_overlaps_affected: bool8
+) -> bool8 {
     match !has_write_regions {
         true -> true,
         false -> write_region_count > 0u64 && carrier_overlaps_affected
@@ -3331,8 +3331,8 @@ public machine unknown_carrier_affected_by_call_write_regions(
 // 1:1 port of `view_writes.rs::Storage::element_view_carries_writable_referents`.
 public machine element_view_carries_writable_referents(
     input: ElementViewReferentInput
-) -> bool {
-    let writable_view: bool = input.shape_kind == |alignment_and_arrivals|::SHAPE_TYPED && input.is_element_view_with_access && (input.may_upgrade
+) -> bool8 {
+    let writable_view: bool8 = input.shape_kind == |alignment_and_arrivals|::SHAPE_TYPED && input.is_element_view_with_access && (input.may_upgrade
         || input.view_access == |view_cells|::ACCESS_MUTABLE_BORROW);
     match writable_view {
         false -> false,
@@ -3342,9 +3342,9 @@ public machine element_view_carries_writable_referents(
 
 machine path_crosses_shared_reference_step(
     path_segments: @[BackingSegment],
-    prefix_is_shared_reference: @[bool],
+    prefix_is_shared_reference: @[bool8],
     step_index: u64
-) -> bool
+) -> bool8
     requires path_segments.length == prefix_is_shared_reference.length && step_index <= path_segments.length
     terminates by path_segments.length - step_index {
     match step_index < path_segments.length {
@@ -3360,8 +3360,8 @@ machine path_crosses_shared_reference_step(
 // 1:1 port of `view_writes.rs::Storage::beneath_shared_reference`.
 public machine path_crosses_shared_reference(
     path_segments: @[BackingSegment],
-    prefix_is_shared_reference: @[bool]
-) -> bool {
+    prefix_is_shared_reference: @[bool8]
+) -> bool8 {
     match path_segments.length == prefix_is_shared_reference.length {
         false -> true,
         true -> path_crosses_shared_reference_step(path_segments, prefix_is_shared_reference, 0u64)
@@ -3371,20 +3371,20 @@ public machine path_crosses_shared_reference(
 // 1:1 port of `view_writes.rs::Storage::payload_descriptors` slot view-writability filter.
 public machine descriptor_slot_is_writable_view(
     carrier_kind: u64,
-    has_access: bool,
+    has_access: bool8,
     access_kind: u64,
-    may_upgrade: bool
-) -> bool {
-    let is_view_carrier: bool = carrier_kind == VIEW_CARRIER_BORROWED_BYTE_VIEW || carrier_kind == VIEW_CARRIER_BOUNDED_BYTE_VIEW || carrier_kind == VIEW_CARRIER_ELEMENT_VIEW;
+    may_upgrade: bool8
+) -> bool8 {
+    let is_view_carrier: bool8 = carrier_kind == VIEW_CARRIER_BORROWED_BYTE_VIEW || carrier_kind == VIEW_CARRIER_BOUNDED_BYTE_VIEW || carrier_kind == VIEW_CARRIER_ELEMENT_VIEW;
     is_view_carrier && (may_upgrade || !has_access || access_kind == |view_cells|::ACCESS_MUTABLE_BORROW)
 }
 
 // 1:1 port of `view_writes.rs::Storage::payload_descriptors` shape dispatch.
 public machine classify_payload_inventory_route(
     shape_kind: u64,
-    type_exists_in_index: bool,
-    has_complete_inventory: bool,
-    inventory_non_empty: bool
+    type_exists_in_index: bool8,
+    has_complete_inventory: bool8,
+    inventory_non_empty: bool8
 ) -> u64 {
     match shape_kind == |alignment_and_arrivals|::SHAPE_VIEW {
         true -> INVENTORY_ROUTE_DIRECT_VIEW,
@@ -3433,7 +3433,7 @@ public machine evaluate_carried_referent_dispatch(
                 emit_fallback_aliases: false
             },
         false -> {
-            let inline_resolvable: bool = input.payload_backing_kind == PAYLOAD_BACKING_INLINE && input.backing_shape_is_typed && input.has_carried_writable_referents
+            let inline_resolvable: bool8 = input.payload_backing_kind == PAYLOAD_BACKING_INLINE && input.backing_shape_is_typed && input.has_carried_writable_referents
                 && input.has_descriptor_location;
             match inline_resolvable {
                 false -> CarriedReferentDispatchResult {
@@ -3454,29 +3454,29 @@ public machine evaluate_carried_referent_dispatch(
 
 // 1:1 port of `view_writes.rs::escaping_payload_backings` inline storage exposure guard.
 public machine call_argument_exposes_inline_storage(
-    argument_path_empty: bool,
-    in_invocation_addresses: bool,
+    argument_path_empty: bool8,
+    in_invocation_addresses: bool8,
     formal_access: u64,
-    borrowed_resource_is_storage: bool,
-    has_provider_referent: bool
-) -> bool {
-    let scoped_address: bool = argument_path_empty && in_invocation_addresses;
+    borrowed_resource_is_storage: bool8,
+    has_provider_referent: bool8
+) -> bool8 {
+    let scoped_address: bool8 = argument_path_empty && in_invocation_addresses;
     !scoped_address && formal_access != |view_cells|::ACCESS_OWNED && borrowed_resource_is_storage && !has_provider_referent
 }
 
 // 1:1 port of `view_writes.rs::escaping_payload_backings` observed-input carrier guard.
 public machine escaping_input_carrier_eligible(
-    path_has_unknown_contents: bool,
-    is_pointer: bool,
-    in_invocation_addresses: bool
-) -> bool {
+    path_has_unknown_contents: bool8,
+    is_pointer: bool8,
+    in_invocation_addresses: bool8
+) -> bool8 {
     !path_has_unknown_contents && (is_pointer || !in_invocation_addresses)
 }
 
 // 1:1 port of `view_writes.rs::escaping_payload_backings` escaping pointer refusal check.
 public machine validate_escaping_pointer_origins(
-    is_pointer: bool,
-    has_origins: bool,
+    is_pointer: bool8,
+    has_origins: bool8,
     origin_count: u64
 ) -> u64 {
     match is_pointer && (!has_origins || origin_count == 0u64) {
@@ -3486,7 +3486,7 @@ public machine validate_escaping_pointer_origins(
 }
 
 machine zero_bool_slice_step(
-    flags: @mutable [bool],
+    flags: @mutable [bool8],
     limit_count: u64,
     step_index: u64
 ) -> u64
@@ -3502,7 +3502,7 @@ machine zero_bool_slice_step(
 }
 
 data FlowPushResult [copy] {
-    ok: bool;
+    ok: bool8;
     len: u64;
 }
 
@@ -3510,7 +3510,7 @@ machine seed_relevant_indices_step(
     seed_indices: @[u64],
     flow_count: u64,
     step_index: u64,
-    relevant: @mutable [bool],
+    relevant: @mutable [bool8],
     pending_stack: @mutable [u64],
     pending_count: u64
 ) -> FlowPushResult
@@ -3547,7 +3547,7 @@ machine push_predecessor_neighbors_step(
     edge_end: u64,
     edge_cursor: u64,
     flow_count: u64,
-    relevant: @mutable [bool],
+    relevant: @mutable [bool8],
     pending_stack: @mutable [u64],
     pending_count: u64
 ) -> FlowPushResult
@@ -3602,7 +3602,7 @@ machine mark_relevant_backward_step(
     flow_count: u64,
     predecessor_offsets: @[u64],
     predecessor_sources: @[u64],
-    relevant: @mutable [bool],
+    relevant: @mutable [bool8],
     pending_stack: @mutable [u64],
     pending_count: u64,
     steps_remaining: u64
@@ -3662,7 +3662,7 @@ public machine mark_relevant_flow_positions(
     predecessor_sources: @[u64],
     target_flow_indices: @[u64],
     missing_target_predecessors: @[u64],
-    relevant: @mutable [bool],
+    relevant: @mutable [bool8],
     pending_stack: @mutable [u64]
 ) -> u64
     requires flow_count <= relevant.length && flow_count < predecessor_offsets.length {
@@ -3728,7 +3728,7 @@ machine push_successor_edges_step(
     edge_end: u64,
     edge_cursor: u64,
     flow_count: u64,
-    relevant: @[bool],
+    relevant: @[bool8],
     visited_stamp: @[u64],
     current_stamp: u64,
     pending_stack: @mutable [u64],
@@ -3834,7 +3834,7 @@ machine propagate_exposed_backing_step(
     flow_count: u64,
     successor_offsets: @[u64],
     successor_edges: @[EscapingFlowEdge],
-    relevant: @[bool],
+    relevant: @[bool8],
     target_slots: @[u64],
     lineage_id: u64,
     current_stamp: u64,
@@ -3951,7 +3951,7 @@ public machine propagate_exposed_backing_to_targets(
     flow_count: u64,
     successor_offsets: @[u64],
     successor_edges: @[EscapingFlowEdge],
-    relevant: @[bool],
+    relevant: @[bool8],
     target_slots: @[u64],
     seed_positions: @[u64],
     lineage_id: u64,

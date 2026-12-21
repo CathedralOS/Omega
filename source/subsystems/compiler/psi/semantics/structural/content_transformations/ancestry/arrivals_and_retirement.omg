@@ -7,7 +7,7 @@ machine slice_eq_range_loop(
     part: @[u64],
     part_len: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires part_len <= part.length
     requires full_offset <= full.length
     requires part_len <= full.length - full_offset
@@ -31,7 +31,7 @@ public machine path_matches_prefix_and_suffix(
     prefix_len: u64,
     suffix: @[u64],
     suffix_len: u64
-) -> bool
+) -> bool8
     requires full_len <= full.length
     requires prefix_len <= prefix.length
     requires suffix_len <= suffix.length {
@@ -48,14 +48,14 @@ public machine path_matches_prefix_and_suffix(
 // and requires every non-self predecessor to agree on the exact root mask.
 public data IncomingArrival [copy] {
     source_claim: u64;
-    is_owned: bool;
+    is_owned: bool8;
     roots_mask: u64;
 }
 
 public data ArrivalResult [copy] {
     // 0 = Ok, 1 = AccessChanged, 2 = ConflictingRoots, 3 = NoPredecessor
     status: u64;
-    has_roots: bool;
+    has_roots: bool8;
     roots_mask: u64;
 }
 
@@ -64,7 +64,7 @@ machine arrival_roots_loop(
     len: u64,
     idx: u64,
     dest_claim: u64,
-    has_roots: bool,
+    has_roots: bool8,
     acc_roots: u64
 ) -> ArrivalResult
     requires len <= edges.length
@@ -113,10 +113,10 @@ public machine validate_arrival_roots(
 // ActionKind: 0 = InvokeOwned, 1 = DiscardRootOrRetireHome, 2 = DiscardResidual
 public machine disposal_action_admitted(
     action_kind: u64,
-    claim_place_matches: bool,
-    claim_path_overlaps: bool,
-    cleanup_retires_claim: bool
-) -> bool {
+    claim_place_matches: bool8,
+    claim_path_overlaps: bool8,
+    cleanup_retires_claim: bool8
+) -> bool8 {
     transition (action_kind) {
         0u64 -> {
             !claim_place_matches || cleanup_retires_claim
@@ -135,7 +135,7 @@ public machine normal_return_retires_frontier(
     frontier_mask: u64,
     returned_claims_mask: u64,
     disposed_mask: u64
-) -> bool {
+) -> bool8 {
     transition ((frontier_mask & returned_claims_mask) != 0u64) {
         true -> false,
         false -> {
@@ -164,13 +164,13 @@ public data TraversalTableEntry [copy] {
 
 public data TraversalTable [copy] {
     entry_count: u64;
-    use_slots: bool;
+    use_slots: bool8;
     entries: [TraversalTableEntry; 64];
     slots: [u16; 128];
 }
 
 public data TraversalLookup [copy] {
-    found: bool;
+    found: bool8;
     value: u64;
 }
 
@@ -315,7 +315,7 @@ public machine traversal_table_insert_if_absent(
     key_high: u64,
     key_low: u64,
     value: u64
-) -> bool {
+) -> bool8 {
     let existing: u64 = traversal_find_entry(table, key_high, key_low);
     match existing < TRAVERSAL_MAX_ENTRIES {
         true -> false,
@@ -373,7 +373,7 @@ public const TRAVERSAL_SLICE_MAX_U32_INDEX: u64 = 4294967294u64;
 
 public data TraversalSliceHeader [copy] {
     entry_count: u64;
-    use_slots: bool;
+    use_slots: bool8;
 }
 
 public machine traversal_slice_header_empty(
@@ -505,7 +505,7 @@ machine traversal_place_slot_slice(
     entry_index: u64,
     slot_position: u64,
     probe_step: u64
-) -> bool
+) -> bool8
     requires entry_index <= TRAVERSAL_SLICE_MAX_U32_INDEX
     requires slots.length > 0u64
     requires slot_position < slots.length
@@ -537,7 +537,7 @@ machine traversal_rebuild_slots_slice(
     entry_count: u64,
     slots: @mutable [u32],
     entry_index: u64
-) -> bool
+) -> bool8
     requires entry_count <= entries.length
     requires entry_index <= entry_count
     requires slots.length > 0u64
@@ -584,7 +584,7 @@ public machine traversal_slice_insert_if_absent(
     key_high: u64,
     key_low: u64,
     value: u64
-) -> bool {
+) -> bool8 {
     match header.entry_count <= entries.length {
         false -> false,
         true -> {

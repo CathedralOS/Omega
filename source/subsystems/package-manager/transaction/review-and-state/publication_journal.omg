@@ -40,7 +40,7 @@ public data RecoveredJournalView [copy] {
     digest_offset: u64;
     before_build: JournalByteSpan;
     after_build: JournalByteSpan;
-    has_before_lock: bool;
+    has_before_lock: bool8;
     before_lock: JournalByteSpan;
     after_lock: JournalByteSpan;
 }
@@ -211,7 +211,7 @@ machine matches_prefix_loop(
     offset: u64,
     prefix: @[u8],
     prefix_index: u64
-) -> bool
+) -> bool8
     requires input.length <= MAX_SAFE_BUFFER_BYTES
     requires offset <= input.length && prefix.length <= input.length - offset
     requires prefix_index <= prefix.length
@@ -230,7 +230,7 @@ machine has_prefix_at(
     input: @[u8],
     offset: u64,
     prefix: @[u8]
-) -> bool {
+) -> bool8 {
     match input.length <= MAX_SAFE_BUFFER_BYTES && offset <= input.length && prefix.length <= input.length - offset {
         false -> false,
         true -> matches_prefix_loop(input, offset, prefix, 0u64)
@@ -239,7 +239,7 @@ machine has_prefix_at(
 
 machine is_lowercase_hex_byte(
     byte_value: u8
-) -> bool {
+) -> bool8 {
     (byte_value >= ASCII_ZERO && byte_value <= ASCII_NINE) || (byte_value >= ASCII_LOWER_A && byte_value <= ASCII_LOWER_F)
 }
 
@@ -247,7 +247,7 @@ machine verify_hex_digest_loop(
     input: @[u8],
     offset: u64,
     hex_index: u64
-) -> bool
+) -> bool8
     requires input.length <= MAX_SAFE_BUFFER_BYTES
     requires offset <= input.length && 64u64 <= input.length - offset
     requires hex_index <= 64u64
@@ -401,8 +401,8 @@ public machine recover_publication_journal(
                 false -> {
                     let install_prefix: [u8; 8] = install_prefix_bytes();
                     let update_prefix: [u8; 7] = update_prefix_bytes();
-                    let is_install: bool = has_prefix_at(input, 28u64, @install_prefix[..]);
-                    let is_update: bool = !is_install && has_prefix_at(input, 28u64, @update_prefix[..]);
+                    let is_install: bool8 = has_prefix_at(input, 28u64, @install_prefix[..]);
+                    let is_update: bool8 = !is_install && has_prefix_at(input, 28u64, @update_prefix[..]);
                     match !is_install && !is_update {
                         true -> invalid_recovered_journal(JOURNAL_ERR_UNEXPECTED_ROW),
                         false -> {
@@ -458,7 +458,7 @@ public machine recover_publication_journal(
                                                                                         false -> {
                                                                                             let before_lock_value_offset: u64 = after_build_row.next_offset + 12u64;
                                                                                             let absent_line: [u8; 7] = absent_line_bytes();
-                                                                                            let before_lock_absent: bool = has_prefix_at(
+                                                                                            let before_lock_absent: bool8 = has_prefix_at(
                                                                                                 input,
                                                                                                 before_lock_value_offset,
                                                                                                 @absent_line[..]
@@ -622,7 +622,7 @@ machine append_payload_row(
 }
 
 data JournalBudget [copy] {
-    fits: bool;
+    fits: bool8;
     remaining: u64;
 }
 
@@ -660,7 +660,7 @@ machine measure_journal_within_limit(
     command_length: u64,
     before_build_len: u64,
     after_build_len: u64,
-    has_before_lock: bool,
+    has_before_lock: bool8,
     before_lock_len: u64,
     after_lock_len: u64
 ) -> JournalBudget
@@ -706,7 +706,7 @@ public machine encode_publication_journal(
     proposal_digest_hex: @[u8],
     before_build: @[u8],
     after_build: @[u8],
-    has_before_lock: bool,
+    has_before_lock: bool8,
     before_lock: @[u8],
     after_lock: @[u8],
     maximum_file_bytes: u64,

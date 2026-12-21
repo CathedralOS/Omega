@@ -10,7 +10,7 @@ public data OperationalModality [copy] {
 }
 
 public data ModalityMeetResult [copy] {
-    compatible: bool;
+    compatible: bool8;
     modality: OperationalModality;
 }
 
@@ -26,28 +26,28 @@ public data CrashAxisKind [copy] {
 }
 
 public data StructuralAxisSummary [copy] {
-    terminates_guarantee: bool;
-    suspends: bool;
-    blocks: bool;
+    terminates_guarantee: bool8;
+    suspends: bool8;
+    blocks: bool8;
     suspend_modality: OperationalModality;
     block_modality: OperationalModality;
     admitted_same_stack_bytes: u64;
     reaches: ReachAxisKind;
-    service_reach_installation_bound: bool;
+    service_reach_installation_bound: bool8;
     crashes: CrashAxisKind;
 }
 
 public data CombineAxesOutcome [copy] {
-    compatible: bool;
-    changed: bool;
+    compatible: bool8;
+    changed: bool8;
     combined: StructuralAxisSummary;
     common_service_count: u64;
     common_crash_count: u64;
 }
 
 public data PreconditionMergeOutcome [copy] {
-    compatible: bool;
-    changed: bool;
+    compatible: bool8;
+    changed: bool8;
     kept_count: u64;
 }
 
@@ -57,7 +57,7 @@ public data PostconditionClause [copy] {
 }
 
 public data PostconditionMergeOutcome [copy] {
-    changed: bool;
+    changed: bool8;
     total_count: u64;
 }
 
@@ -116,7 +116,7 @@ public machine meet_operational_modality(
 public machine modalities_equal(
     left: OperationalModality,
     right: OperationalModality
-) -> bool {
+) -> bool8 {
     match left {
         OperationalModality::May -> {
             match right {
@@ -163,7 +163,7 @@ machine contains_u32_step(
     values: @[u32],
     target: u32,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= values.length
     terminates by values.length - idx {
     match idx >= values.length {
@@ -246,7 +246,7 @@ public machine combine_structural_axes(
 ) -> CombineAxesOutcome {
     let suspend_meet: ModalityMeetResult = meet_operational_modality(existing.suspend_modality, incoming.suspend_modality);
     let block_meet: ModalityMeetResult = meet_operational_modality(existing.block_modality, incoming.block_modality);
-    let modalities_ok: bool = match suspend_meet.compatible {
+    let modalities_ok: bool8 = match suspend_meet.compatible {
         true -> block_meet.compatible,
         false -> false
     };
@@ -259,47 +259,47 @@ public machine combine_structural_axes(
                 common_crash_count: 0u64
             },
         true -> {
-            let next_term: bool = match existing.terminates_guarantee {
+            let next_term: bool8 = match existing.terminates_guarantee {
                 true -> true,
                 false -> incoming.terminates_guarantee
             };
-            let next_suspends: bool = match existing.suspends {
+            let next_suspends: bool8 = match existing.suspends {
                 false -> false,
                 true -> incoming.suspends
             };
-            let next_blocks: bool = match existing.blocks {
+            let next_blocks: bool8 = match existing.blocks {
                 false -> false,
                 true -> incoming.blocks
             };
             let next_stack: u64 = meet_same_stack_bytes(existing.admitted_same_stack_bytes, incoming.admitted_same_stack_bytes);
 
-            let c0: bool = next_term != existing.terminates_guarantee;
-            let c1: bool = match c0 {
+            let c0: bool8 = next_term != existing.terminates_guarantee;
+            let c1: bool8 = match c0 {
                 true -> true,
                 false -> next_suspends != existing.suspends
             };
-            let c2: bool = match c1 {
+            let c2: bool8 = match c1 {
                 true -> true,
                 false -> next_blocks != existing.blocks
             };
-            let c3: bool = match c2 {
+            let c3: bool8 = match c2 {
                 true -> true,
                 false -> !modalities_equal(suspend_meet.modality, existing.suspend_modality)
             };
-            let c4: bool = match c3 {
+            let c4: bool8 = match c3 {
                 true -> true,
                 false -> !modalities_equal(block_meet.modality, existing.block_modality)
             };
-            let c5: bool = match c4 {
+            let c5: bool8 = match c4 {
                 true -> true,
                 false -> next_stack != existing.admitted_same_stack_bytes
             };
 
-            let existing_reach_closed: bool = match existing.reaches {
+            let existing_reach_closed: bool8 = match existing.reaches {
                 ReachAxisKind::Closed -> true,
                 ReachAxisKind::Open -> false
             };
-            let incoming_reach_closed: bool = match incoming.reaches {
+            let incoming_reach_closed: bool8 = match incoming.reaches {
                 ReachAxisKind::Closed -> true,
                 ReachAxisKind::Open -> false
             };
@@ -313,7 +313,7 @@ public machine combine_structural_axes(
                     }
                 }
             };
-            let next_install_bound: bool = match existing_reach_closed {
+            let next_install_bound: bool8 = match existing_reach_closed {
                 false -> {
                     match incoming_reach_closed {
                         true -> incoming.service_reach_installation_bound,
@@ -346,13 +346,13 @@ public machine combine_structural_axes(
                     }
                 }
             };
-            let reach_changed: bool = match existing_reach_closed {
+            let reach_changed: bool8 = match existing_reach_closed {
                 false -> incoming_reach_closed,
                 true -> {
                     match incoming_reach_closed {
                         false -> false,
                         true -> {
-                            let shrunk: bool = common_services != existing_services.length;
+                            let shrunk: bool8 = common_services != existing_services.length;
                             match shrunk {
                                 true -> true,
                                 false -> next_install_bound != existing.service_reach_installation_bound
@@ -362,11 +362,11 @@ public machine combine_structural_axes(
                 }
             };
 
-            let existing_crash_open: bool = match existing.crashes {
+            let existing_crash_open: bool8 = match existing.crashes {
                 CrashAxisKind::Open -> true,
                 _ -> false
             };
-            let incoming_crash_open: bool = match incoming.crashes {
+            let incoming_crash_open: bool8 = match incoming.crashes {
                 CrashAxisKind::Open -> true,
                 _ -> false
             };
@@ -398,7 +398,7 @@ public machine combine_structural_axes(
                     }
                 }
             };
-            let crash_axis_same: bool = match existing.crashes {
+            let crash_axis_same: bool8 = match existing.crashes {
                 CrashAxisKind::Open -> {
                     match next_crashes {
                         CrashAxisKind::Open -> true,
@@ -418,13 +418,13 @@ public machine combine_structural_axes(
                     }
                 }
             };
-            let crash_changed: bool = match existing_crash_open {
+            let crash_changed: bool8 = match existing_crash_open {
                 true -> !incoming_crash_open,
                 false -> {
                     match incoming_crash_open {
                         true -> false,
                         false -> {
-                            let shrunk: bool = common_crashes != existing_crashes.length;
+                            let shrunk: bool8 = common_crashes != existing_crashes.length;
                             match shrunk {
                                 true -> true,
                                 false -> !crash_axis_same
@@ -434,11 +434,11 @@ public machine combine_structural_axes(
                 }
             };
 
-            let c6: bool = match c5 {
+            let c6: bool8 = match c5 {
                 true -> true,
                 false -> reach_changed
             };
-            let any_changed: bool = match c6 {
+            let any_changed: bool8 = match c6 {
                 true -> true,
                 false -> crash_changed
             };
@@ -468,7 +468,7 @@ machine slices_u64_equal_step(
     left: @[u64],
     right: @[u64],
     idx: u64
-) -> bool
+) -> bool8
     requires left.length == right.length && idx <= left.length
     terminates by left.length - idx {
     match idx >= left.length {
@@ -520,14 +520,14 @@ machine contains_postcondition_step(
     len: u64,
     target: PostconditionClause,
     idx: u64
-) -> bool
+) -> bool8
     requires len <= clauses.length && idx <= len
     terminates by len - idx {
     match idx >= len {
         true -> false,
         false -> {
             let item: PostconditionClause = clauses[idx];
-            let same: bool = match item.kind_tag == target.kind_tag {
+            let same: bool8 = match item.kind_tag == target.kind_tag {
                 true -> item.fact_hash == target.fact_hash,
                 false -> false
             };
@@ -544,7 +544,7 @@ machine append_unique_postconditions_step(
     out: @mutable [PostconditionClause],
     idx: u64,
     out_len: u64,
-    changed: bool
+    changed: bool8
 ) -> PostconditionMergeOutcome
     requires idx <= incoming.length && out_len <= out.length
     terminates by incoming.length - idx {
@@ -606,7 +606,7 @@ machine binders_kinds_match_step(
     left: @[BinderEntry],
     right: @[BinderEntry],
     idx: u64
-) -> bool
+) -> bool8
     requires left.length == right.length && idx <= left.length
     terminates by left.length - idx {
     match idx >= left.length {
@@ -628,7 +628,7 @@ machine binders_pair_matches_step(
     left_sym: u32,
     right_sym: u32,
     idx: u64
-) -> bool
+) -> bool8
     requires left.length == right.length && idx <= left.length
     terminates by left.length - idx {
     match idx >= left.length {
@@ -636,7 +636,7 @@ machine binders_pair_matches_step(
         false -> {
             let l: BinderEntry = left[idx];
             let r: BinderEntry = right[idx];
-            let pair_ok: bool = match l.symbol == left_sym {
+            let pair_ok: bool8 = match l.symbol == left_sym {
                 true -> r.symbol == right_sym,
                 false -> false
             };
@@ -660,7 +660,7 @@ machine peel_alias_step(
         true -> index,
         false -> {
             let entry: TypeRefEntry = arena[index];
-            let is_alias: bool = match entry.kind {
+            let is_alias: bool8 = match entry.kind {
                 TypeRefKind::AliasUse -> true,
                 _ -> false
             };
@@ -697,15 +697,15 @@ machine compare_type_ref_step(
             match l.owner_decl != r.owner_decl {
                 true -> TypeCompareOutcome::DeferredOrUnsupported,
                 false -> {
-                    let l_deferred: bool = match l.kind {
+                    let l_deferred: bool8 = match l.kind {
                         TypeRefKind::Deferred -> true,
                         _ -> false
                     };
-                    let r_deferred: bool = match r.kind {
+                    let r_deferred: bool8 = match r.kind {
                         TypeRefKind::Deferred -> true,
                         _ -> false
                     };
-                    let any_deferred: bool = match l_deferred {
+                    let any_deferred: bool8 = match l_deferred {
                         true -> true,
                         false -> r_deferred
                     };

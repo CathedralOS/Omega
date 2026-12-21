@@ -28,7 +28,7 @@ public machine with_propositions_arena_bufs<const Test: PropositionsArenaTestFn>
 }
 
 machine assert_ok(
-    cond: bool
+    cond: bool8
 )
     ensures cond
     crashes? Trap {

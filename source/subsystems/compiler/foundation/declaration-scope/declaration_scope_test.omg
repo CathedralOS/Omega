@@ -31,7 +31,7 @@ public machine with_scope_bufs<const Test: ScopeTestFn>()
 }
 
 machine require_true(
-    ok: bool
+    ok: bool8
 )
     crashes? Trap {
     transition ok {
@@ -75,7 +75,7 @@ machine fill_pkg(
 machine bytes_eq(
     a: @[u8],
     b: @[u8]
-) -> bool {
+) -> bool8 {
     match a.length == b.length {
         true -> loop_eq(a, b, 0u64),
         _ -> false
@@ -85,7 +85,7 @@ machine bytes_eq(
         a: @[u8],
         b: @[u8],
         byte_index: u64
-    ) -> bool
+    ) -> bool8
         requires byte_index <= a.length && a.length == b.length
         terminates by a.length - byte_index {
         transition byte_index < a.length {

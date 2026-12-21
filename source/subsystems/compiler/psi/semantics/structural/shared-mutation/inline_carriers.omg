@@ -19,25 +19,25 @@ public data InlineCarrierTypeRow [copy] {
     type_id: u32;
     shape: u8;
     payload_tag: u64;
-    has_scalar_restriction: bool;
+    has_scalar_restriction: bool8;
     restriction_min: i64;
     restriction_max: i64;
 }
 
 public data InlineCarrierFieldRow [copy] {
     field_id: u32;
-    has_inline_carrier: bool;
+    has_inline_carrier: bool8;
     carrier_type_id: u32;
-    is_erased: bool;
+    is_erased: bool8;
     kind: u8;
     payload_tag: u64;
-    has_bounds: bool;
+    has_bounds: bool8;
     bound_min: i64;
     bound_max: i64;
 }
 
 public data InlineCarrierLookup [copy] {
-    found: bool;
+    found: bool8;
     carrier_index: u64;
 }
 
@@ -47,7 +47,7 @@ public data InlineCarrierValidation [copy] {
 }
 
 data UniqueRow [copy] {
-    unique: bool;
+    unique: bool8;
     index: u64;
 }
 
@@ -81,7 +81,7 @@ machine find_unique_carrier_step(
 machine scalar_entails(
     field: InlineCarrierFieldRow,
     carrier: InlineCarrierTypeRow
-) -> bool {
+) -> bool8 {
     transition field.payload_tag != carrier.payload_tag {
         true -> false,
         false -> {
@@ -99,8 +99,8 @@ machine scalar_entails(
 machine carrier_compatible(
     field: InlineCarrierFieldRow,
     carrier: InlineCarrierTypeRow,
-    check_entails: bool
-) -> bool {
+    check_entails: bool8
+) -> bool8 {
     transition field.kind == IC_FIELD_SCALAR && carrier.shape == IC_SHAPE_PRIMITIVE_SCALAR {
         true -> {
             transition check_entails {

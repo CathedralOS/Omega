@@ -16,8 +16,8 @@ public data MachineInputRow [copy] {
     branches_start: u64;
     branches_count: u64;
     carried_index: u64;
-    has_carried: bool;
-    is_requirement: bool;
+    has_carried: bool8;
+    is_requirement: bool8;
 }
 
 public data MachineInputLookup [copy] {

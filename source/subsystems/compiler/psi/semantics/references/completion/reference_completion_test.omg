@@ -8,7 +8,7 @@ public trait ReferenceCompletionTests {
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition cond {
@@ -30,7 +30,7 @@ machine completion_status(
     parents: @[u64]
 ) -> u64 {
     mutable visited: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
-    mutable closing: [bool; 4] = [false, false, false, false];
+    mutable closing: [bool8; 4] = [false, false, false, false];
     mutable stack: [|rc|::DfsFrame; 8];
     |rc|::validate_reference_result_completion(occurrences, parents, @mutable visited[..], @mutable closing[..], @mutable stack[..], 32u64)
 }
@@ -71,7 +71,7 @@ public machine test_completion_graph_and_cleanup_disposal()
     let parents_ok: [u64; 2] = [10u64, 20u64];
     // A successful traversal must not hide a missing parent on the next call.
     mutable visited: [u64; 4] = [0u64, 0u64, 0u64, 77u64];
-    mutable closing: [bool; 4] = [false, false, false, true];
+    mutable closing: [bool8; 4] = [false, false, false, true];
     mutable stack: [|rc|::DfsFrame; 8];
     require_true(|rc|::validate_reference_result_completion(
         @occs_ok[..],
@@ -179,7 +179,7 @@ public machine test_return_disposal_reuses_scratch_across_parallel_edges()
     mutable edges: [|rc|::EdgeDisposalRow; 4] = [to_join, to_join, to_join, to_join];
     edges[2].target_block = 0;
     edges[3].target_block = 2;
-    mutable visited: [bool; 3];
+    mutable visited: [bool8; 3];
     mutable pending: [u64; 1];
     require_true(|rc|::disposed_reference_on_return(false, false, true, 0, 2, true, @blocks[..], @edges[..], @mutable visited[..], @mutable pending[..], 0));
     require_true(|rc|::disposed_reference_on_return(false, false, true, 0, 2, true, @blocks[..], @edges[..], @mutable visited[..], @mutable pending[..], 0));
@@ -219,12 +219,12 @@ public machine test_return_disposal_and_call_lifetime_helpers()
             closes_all_and_clears_transport: false
         }
     ];
-    mutable vis1: [bool; 4] = [false, false, false, false];
+    mutable vis1: [bool8; 4] = [false, false, false, false];
     mutable pend: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
     require_true(|rc|::disposed_reference_on_return(false, false, true, 0u64, 2u64, true, @blocks[..], @edges[..], @mutable vis1[..], @mutable pend[..], 16u64));
 
     // If block 2 has NOT ended at return, disposal fails.
-    mutable vis2: [bool; 4] = [false, false, false, false];
+    mutable vis2: [bool8; 4] = [false, false, false, false];
     require_true(!|rc|::disposed_reference_on_return(
         false,
         false,
@@ -404,11 +404,11 @@ public machine test_flat_occurrence_index_and_surviving_child()
     require_true(pos20.found && pos20.position == 3u64);
 
     // Indexed surviving-child check: position 3 (id 20) is closing, child 40 (pos 1) is live -> true.
-    let closing_yes: [bool; 4] = [false, false, false, true];
+    let closing_yes: [bool8; 4] = [false, false, false, true];
     require_true(|fci|::has_surviving_child_indexed(@unsorted_occs[..], @parents[..], @idx_buf[..], @closing_yes[..]));
 
     // When no parent is closing -> false.
-    let closing_no: [bool; 4] = [false, false, false, false];
+    let closing_no: [bool8; 4] = [false, false, false, false];
     require_true(!|fci|::has_surviving_child_indexed(@unsorted_occs[..], @parents[..], @idx_buf[..], @closing_no[..]));
 
     // Negative: duplicate occurrence identity rejected (`ok == false`).
@@ -460,7 +460,7 @@ public machine test_flat_occurrence_index_heapsort_48()
     mutable occs: [|rc|::OccurrenceRow; 48];
     mutable idx_buf: [|fci|::OccurrenceIndexRow; 48];
     mutable parents: [u64; 48];
-    mutable closing: [bool; 48];
+    mutable closing: [bool8; 48];
 
     // Fill 48 unsorted occurrences using a bijection on 0..48 (29 is coprime to 48).
     // Each occurrence i has identity = 100 + ((i * 29 + 7) % 48) * 10.
@@ -494,7 +494,7 @@ public machine test_flat_occurrence_index_heapsort_48()
     machine fill_unsorted(
         occs: @mutable [|rc|::OccurrenceRow],
         parents: @mutable [u64],
-        closing: @mutable [bool],
+        closing: @mutable [bool8],
         i: u64
     )
         requires occs.length == 48u64 && parents.length == 48u64 && closing.length == 48u64 && i <= 48u64
@@ -507,7 +507,7 @@ public machine test_flat_occurrence_index_heapsort_48()
                 let parent17_perm: u64 = (17u64 * 29u64 + 7u64) % 48u64;
                 parents[i] = 100u64 + parent17_perm * 10u64;
                 closing[i] = false;
-                let is_child0: bool = i == 0u64;
+                let is_child0: bool8 = i == 0u64;
                 occs[i] = |rc|::OccurrenceRow {
                     identity: id,
                     parent_start: 0u64,

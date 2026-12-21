@@ -22,7 +22,7 @@ public machine with_module_path_scope_workspace<const Test: ModulePathScopeTestF
 }
 
 machine require_true(
-    condition: bool
+    condition: bool8
 )
     crashes? Trap {
     match condition {

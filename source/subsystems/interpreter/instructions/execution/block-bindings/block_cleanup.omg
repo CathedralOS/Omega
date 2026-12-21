@@ -21,7 +21,7 @@ public data ClaimEntry [copy] {
     place: u64;
     path_tag: u64;
     multiplicity: u64;
-    kept: bool;
+    kept: bool8;
 }
 
 public data ClaimTable [copy] {
@@ -33,7 +33,7 @@ public data EntryClaimSpec [copy] {
     claim_id: u64;
     path_tag: u64;
     expected_multiplicity: u64;
-    active: bool;
+    active: bool8;
 }
 
 public data EntryClaimList [copy] {
@@ -79,7 +79,7 @@ machine lower_bound_place(
 public machine frontier_has_place_slice(
     entries: @[FrontierEntry],
     place: u64
-) -> bool {
+) -> bool8 {
     let start: u64 = lower_bound_place(entries, place);
     start < entries.length && entries[start].place == place
 }
@@ -87,7 +87,7 @@ public machine frontier_has_place_slice(
 public machine frontier_has_place(
     table: @FrontierTable,
     place: u64
-) -> bool
+) -> bool8
     requires table.len <= 8u64 {
     frontier_has_place_slice(@table.entries[..table.len], place)
 }
@@ -97,7 +97,7 @@ machine scan_projected_from(
     entries: @[FrontierEntry],
     place: u64,
     index: u64
-) -> bool
+) -> bool8
     requires index <= entries.length
     terminates by entries.length - index {
     transition {
@@ -110,7 +110,7 @@ machine scan_projected_from(
 public machine frontier_has_projected_place_slice(
     entries: @[FrontierEntry],
     place: u64
-) -> bool {
+) -> bool8 {
     let start: u64 = lower_bound_place(entries, place);
     start < entries.length && scan_projected_from(entries, place, start)
 }
@@ -118,7 +118,7 @@ public machine frontier_has_projected_place_slice(
 public machine frontier_has_projected_place(
     table: @FrontierTable,
     place: u64
-) -> bool
+) -> bool8
     requires table.len <= 8u64 {
     frontier_has_projected_place_slice(@table.entries[..table.len], place)
 }
@@ -159,7 +159,7 @@ machine match_entry_claims_step(
     remaining: u64,
     param_place: u64,
     index: u64
-) -> bool
+) -> bool8
     requires index <= arrived.length && specs.length <= 64u64
     terminates by arrived.length - index {
     transition {
@@ -179,7 +179,7 @@ machine match_entry_claims_step(
 
 machine init_active_scratch_loop(
     specs: @[EntryClaimSpec],
-    active_scratch: @mutable [bool],
+    active_scratch: @mutable [bool8],
     index: u64,
     active_count: u64
 ) -> u64
@@ -203,7 +203,7 @@ machine init_active_scratch_loop(
 
 machine find_matching_spec_scratch(
     specs: @[EntryClaimSpec],
-    active_scratch: @[bool],
+    active_scratch: @[bool8],
     path_tag: u64,
     index: u64
 ) -> u64
@@ -220,11 +220,11 @@ machine find_matching_spec_scratch(
 machine match_entry_claims_scratch_step(
     arrived: @[ClaimEntry],
     specs: @[EntryClaimSpec],
-    active_scratch: @mutable [bool],
+    active_scratch: @mutable [bool8],
     remaining_count: u64,
     param_place: u64,
     index: u64
-) -> bool
+) -> bool8
     requires specs.length <= active_scratch.length
     requires index <= arrived.length
     terminates by arrived.length - index {
@@ -251,7 +251,7 @@ public machine check_block_entry_claims_slice(
     arrived: @[ClaimEntry],
     specs: @[EntryClaimSpec],
     param_place: u64
-) -> bool
+) -> bool8
     requires specs.length <= 64u64 {
     match specs.length == 0u64 {
         true -> true,
@@ -268,8 +268,8 @@ public machine check_block_entry_claims_with_scratch(
     arrived: @[ClaimEntry],
     specs: @[EntryClaimSpec],
     param_place: u64,
-    active_scratch: @mutable [bool]
-) -> bool {
+    active_scratch: @mutable [bool8]
+) -> bool8 {
     transition {
         specs.length == 0u64 -> true,
         specs.length <= 64u64 -> check_block_entry_claims_slice(arrived, specs, param_place),
@@ -287,7 +287,7 @@ public machine check_block_entry_claims(
     arrived: @ClaimTable,
     specs: @EntryClaimList,
     param_place: u64
-) -> bool
+) -> bool8
     requires arrived.len <= 8u64
     requires specs.len <= 8u64 {
     check_block_entry_claims_slice(@arrived.entries[..arrived.len], @specs.specs[..specs.len], param_place)
@@ -297,7 +297,7 @@ machine unsettled_frontier_step(
     entries: @[FrontierEntry],
     returned_place: u64,
     index: u64
-) -> bool
+) -> bool8
     requires index <= entries.length
     terminates by entries.length - index {
     transition {
@@ -309,10 +309,10 @@ machine unsettled_frontier_step(
 
 machine unsettled_claims_step(
     claims: @[ClaimEntry],
-    has_returned: bool,
+    has_returned: bool8,
     returned_place: u64,
     index: u64
-) -> bool
+) -> bool8
     requires index <= claims.length
     terminates by claims.length - index {
     transition {
@@ -328,8 +328,8 @@ public machine check_cleanup_exit_settled_slice(
     returned_place: u64,
     frontier: @[FrontierEntry],
     claims: @[ClaimEntry]
-) -> bool {
-    let has_returned: bool = exit_kind == EXIT_RETURN_STRUCTURAL;
+) -> bool8 {
+    let has_returned: bool8 = exit_kind == EXIT_RETURN_STRUCTURAL;
     transition {
         exit_kind > EXIT_RETURN_STRUCTURAL -> false,
         exit_kind == EXIT_SUCCESSOR -> true,
@@ -345,7 +345,7 @@ public machine check_cleanup_exit_settled(
     returned_place: u64,
     frontier: @FrontierTable,
     claims: @ClaimTable
-) -> bool
+) -> bool8
     requires frontier.len <= 8u64
     requires claims.len <= 8u64 {
     check_cleanup_exit_settled_slice(exit_kind, returned_place, @frontier.entries[..frontier.len], @claims.entries[..claims.len])

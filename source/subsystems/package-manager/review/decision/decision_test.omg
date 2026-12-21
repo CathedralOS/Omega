@@ -30,7 +30,7 @@ public machine with_review_decision_bufs<const Test: ReviewDecisionTestFn>()
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition cond {
@@ -537,7 +537,7 @@ public machine test_wired_review_decision_subpackages(
 machine test_bytes_eq(
     left: @[u8],
     right: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     transition left.length == right.length {
         true -> step(left, right, 0u64),
@@ -548,7 +548,7 @@ machine test_bytes_eq(
         a: @[u8],
         b: @[u8],
         byte_index: u64
-    ) -> bool
+    ) -> bool8
         requires a.length == b.length && byte_index <= a.length
         reaches none
         terminates by a.length - byte_index {
@@ -567,7 +567,7 @@ machine test_bytes_eq(
 machine test_contains_subslice(
     haystack: @[u8],
     needle: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     scan(haystack, needle, 0u64)
 
@@ -575,7 +575,7 @@ machine test_contains_subslice(
         haystack: @[u8],
         needle: @[u8],
         offset: u64
-    ) -> bool
+    ) -> bool8
         requires offset <= haystack.length
         reaches none
         terminates by haystack.length - offset {
@@ -641,7 +641,7 @@ machine replace_pending_in_doc(
     transition src_pos < src.length {
         false -> dst_pos,
         true -> {
-            let is_pending: bool = src.length - src_pos >= 9u64 && test_bytes_eq(@src[src_pos..src_pos + 9u64], " pending\n");
+            let is_pending: bool8 = src.length - src_pos >= 9u64 && test_bytes_eq(@src[src_pos..src_pos + 9u64], " pending\n");
             transition is_pending {
                 true -> {
                     match occurrence_index {
@@ -2101,7 +2101,7 @@ public machine test_decision_heapsort_scaling_and_indexed_bindings_facade(
                     false -> (220u64 - idx * 2u64) as u8
                 };
                 let subj: |dec|::PackagePolicyDecisionSubject = |dec|::PackagePolicyDecisionSubject { kind: kind, digest: make_digest(seed) };
-                let req: bool = idx < 63u64 || idx == 95u64;
+                let req: bool8 = idx < 63u64 || idx == 95u64;
                 specs[idx] = |dec|::PackagePolicyChangeSubjectSpec { subject: subj, requires_decision: req };
                 match idx < 63u64 {
                     true -> {
@@ -2124,7 +2124,7 @@ public machine test_decision_heapsort_scaling_and_indexed_bindings_facade(
     machine verify_sorted_decs(
         decs: @[|dec|::PackagePolicyDecision],
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires idx <= decs.length
         terminates by decs.length - idx {
         transition idx < decs.length {
@@ -2147,7 +2147,7 @@ public machine test_decision_heapsort_scaling_and_indexed_bindings_facade(
         a: @[|dec|::PackagePolicyDecision],
         b: @[|dec|::PackagePolicyDecision],
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires a.length == b.length && idx <= a.length
         terminates by a.length - idx {
         transition idx < a.length {

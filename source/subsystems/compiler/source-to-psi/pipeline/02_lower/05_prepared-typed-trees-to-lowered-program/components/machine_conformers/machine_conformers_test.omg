@@ -10,7 +10,7 @@ public trait Stage05MachineConformersTests {
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     match cond {
@@ -307,7 +307,7 @@ machine fill_eq_chain(
     transition idx < count {
         false -> {},
         true -> {
-            let has_dep: bool = idx + 1u64 < count;
+            let has_dep: bool8 = idx + 1u64 < count;
             let dep_len: u64 = match has_dep {
                 true -> 1u64,
                 false -> 0u64
@@ -373,7 +373,7 @@ public machine test_unbounded_const_scope_and_type_equation_topo()
     mutable rigid_indices: [u64; 24];
     mutable states: [u64; 24];
     mutable stack_node: [u64; 48];
-    mutable stack_fin: [bool; 48];
+    mutable stack_fin: [bool8; 48];
     mutable order: [u64; 24];
     // Pre-dirty `states` to verify scratch clearing.
     dirty_u64_slice(@mutable states[..], 2u64, 0u64);

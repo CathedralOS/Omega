@@ -40,22 +40,22 @@ public const RETIRE_MULT_LINEAR: u8 = 2u8;
 
 public data BoundaryCompletionInput [copy] {
     returned_kind: u8;
-    is_provider_reference: bool;
-    has_invocation_owned_region: bool;
-    has_capture_candidate: bool;
-    reference_result_expected: bool;
+    is_provider_reference: bool8;
+    has_invocation_owned_region: bool8;
+    has_capture_candidate: bool8;
+    reference_result_expected: bool8;
 }
 
 public data PureScalarCalleeCheck [copy] {
     structural_parameter_count: u64;
     entry_claim_count: u64;
     content_entry_claim_count: u64;
-    result_is_scalar: bool;
+    result_is_scalar: bool8;
 }
 
 public machine select_boundary_effect_dispatch(
-    is_layout_snapshot: bool,
-    uses_wasm_guest_memory: bool
+    is_layout_snapshot: bool8,
+    uses_wasm_guest_memory: bool8
 ) -> u8 {
     match is_layout_snapshot {
         true -> EFFECT_DISPATCH_LAYOUT_SNAPSHOT,
@@ -98,7 +98,7 @@ public machine classify_boundary_effect_completion(
 
 public machine classify_component_invoke_flow(
     invoke_status: u8,
-    has_suspension_crossing: bool
+    has_suspension_crossing: bool8
 ) -> u8 {
     match invoke_status == COMPONENT_INVOKE_COMPLETED {
         true -> COMPONENT_FLOW_CONTINUE,
@@ -119,22 +119,22 @@ public machine classify_component_invoke_flow(
 }
 
 public machine should_retire_boundary_root_argument(
-    argument_path_is_empty: bool,
+    argument_path_is_empty: bool8,
     parameter_access: u8,
     parameter_multiplicity: u8
-) -> bool {
+) -> bool8 {
     argument_path_is_empty && parameter_access == RETIRE_ACCESS_OWNED && (parameter_multiplicity == RETIRE_MULT_AFFINE || parameter_multiplicity == RETIRE_MULT_LINEAR)
 }
 
 public machine pure_scalar_callee_admitted(
     callee_check: PureScalarCalleeCheck
-) -> bool {
+) -> bool8 {
     callee_check.structural_parameter_count == 0u64 && callee_check.entry_claim_count == 0u64 && callee_check.content_entry_claim_count == 0u64
         && callee_check.result_is_scalar
 }
 
 public machine should_record_boundary_effect(
-    is_layout_snapshot: bool
-) -> bool {
+    is_layout_snapshot: bool8
+) -> bool8 {
     !is_layout_snapshot
 }

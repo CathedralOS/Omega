@@ -18,7 +18,7 @@ public machine merge_reference_access(
 
 public machine is_mutable_reference(
     access: u64
-) -> bool {
+) -> bool8 {
     |inp|::is_mutable_reference(access)
 }
 
@@ -27,9 +27,9 @@ public machine resolve_formal_operand(
     slot_count: u64,
     symbol: u64,
     expected_type: u64,
-    expected_is_rigid: bool,
-    expected_is_callable: bool,
-    require_borrowed: bool
+    expected_is_rigid: bool8,
+    expected_is_callable: bool8,
+    require_borrowed: bool8
 ) -> |op|::FormalResolveResult {
     |op|::resolve_formal_operand(slots, slot_count, symbol, expected_type, expected_is_rigid, expected_is_callable, require_borrowed)
 }
@@ -37,6 +37,6 @@ public machine resolve_formal_operand(
 public machine applied_op_eq(
     a: |op|::AppliedOpRecord,
     b: |op|::AppliedOpRecord
-) -> bool {
+) -> bool8 {
     |op|::applied_op_eq(a, b)
 }

@@ -66,7 +66,7 @@ machine is_deps_already_sorted(
     deps: @[DependencySelectionRecord],
     n: u64,
     entry_index: u64
-) -> bool
+) -> bool8
     requires n <= deps.length && entry_index <= n
     terminates by n - entry_index {
     transition entry_index < n && entry_index > 0u64 {
@@ -83,7 +83,7 @@ machine dep_idx_lt(
     deps: @[DependencySelectionRecord],
     a_idx: u32,
     b_idx: u32
-) -> bool {
+) -> bool8 {
     let au: u64 = a_idx as u64;
     let bu: u64 = b_idx as u64;
     match au < deps.length && bu < deps.length {
@@ -204,7 +204,7 @@ machine sort_dep_indices_u32(
 machine deps_valid(
     deps: @[DependencySelectionRecord],
     i: u64
-) -> bool
+) -> bool8
     requires i <= deps.length
     terminates by deps.length - i {
     transition i < deps.length {
@@ -223,7 +223,7 @@ machine prepare_dep_order_u32(
     ord: @mutable [u32]
 ) -> u8
     requires deps.length <= MAX_U32_DEPS && deps.length <= ord.length {
-    let sorted: bool = deps.length <= 1u64 || is_deps_already_sorted(deps, deps.length, 1u64);
+    let sorted: bool8 = deps.length <= 1u64 || is_deps_already_sorted(deps, deps.length, 1u64);
     match sorted {
         true -> {
             init_identity_u32(ord, deps.length, 0u64);
@@ -263,7 +263,7 @@ machine prepare_dep_order_u32(
 // skipping sort budget charges on already-sorted inputs (matching Rust's
 // `OrderedBindings::Borrowed` vs `Sorted { indices: Vec<u32> }`).
 public machine compare_replacements_unbounded(
-    has_baseline: bool,
+    has_baseline: bool8,
     old_root: [u8; 32],
     new_root: [u8; 32],
     old_deps: @[DependencySelectionRecord],
@@ -284,8 +284,8 @@ public machine compare_replacements_unbounded(
                     match !deps_valid(old_deps, 0u64) || !deps_valid(new_deps, 0u64) {
                         true -> ReplacementsResult { status: |lim|::CMP_ERR_INVALID_INPUT, count: 0u64 },
                         _ -> {
-                            let root_replaced: bool = digest32_cmp(@old_root, @new_root) != 0i8;
-                            let has_shared_edges: bool = old_deps.length > 0u64 && new_deps.length > 0u64;
+                            let root_replaced: bool8 = digest32_cmp(@old_root, @new_root) != 0i8;
+                            let has_shared_edges: bool8 = old_deps.length > 0u64 && new_deps.length > 0u64;
                             match !root_replaced && !has_shared_edges {
                                 true -> ReplacementsResult { status: |lim|::CMP_OK, count: 0u64 },
                                 _ -> {
@@ -512,7 +512,7 @@ public machine compare_replacements_unbounded(
 
 // Fixed-buffer convenience wrapper over `compare_replacements_unbounded` for <= 64 deps.
 public machine compare_replacements(
-    has_baseline: bool,
+    has_baseline: bool8,
     old_root: [u8; 32],
     new_root: [u8; 32],
     old_deps: @[DependencySelectionRecord],

@@ -39,7 +39,7 @@ public data RetainedRegion [copy] {
 }
 
 public data SuffixMatch [copy] {
-    matched: bool;
+    matched: bool8;
     remaining_len: u64;
     first_remaining: OriginProjection;
 }
@@ -47,7 +47,7 @@ public data SuffixMatch [copy] {
 machine seg_eq(
     a: PathSegment,
     b: PathSegment
-) -> bool {
+) -> bool8 {
     a.kind == b.kind && a.value == b.value
 }
 
@@ -56,7 +56,7 @@ machine prefix_matches_slice_loop(
     full: @[PathSegment],
     prefix_len: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires prefix_len <= prefix.length
     requires prefix_len <= full.length
     requires idx <= prefix_len
@@ -75,7 +75,7 @@ machine prefix_matches_slice_loop(
 machine proj_matches_seg(
     proj: OriginProjection,
     actual: PathSegment
-) -> bool {
+) -> bool8 {
     transition (proj.kind == PROJ_EXACT) {
         true -> seg_eq(proj.seg, actual),
         false -> {
@@ -133,14 +133,14 @@ machine region_header_valid(
     kind: u64,
     window_start: u64,
     window_end: u64
-) -> bool {
+) -> bool8 {
     kind <= REGION_ELEMENTS && (kind != REGION_ELEMENTS || window_start <= window_end)
 }
 
 machine all_proj_kinds_valid_loop(
     proj: @[OriginProjection],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= proj.length
     terminates by proj.length - idx {
     transition (idx >= proj.length) {
@@ -171,14 +171,14 @@ public machine region_selected_suffix_slice(
         remaining_len: 0u64,
         first_remaining: zero_proj()
     };
-    let valid_region: bool = region_header_valid(region_kind, window_start, window_end) && (region_kind == REGION_SUBTREE || all_proj_kinds_valid_loop(
+    let valid_region: bool8 = region_header_valid(region_kind, window_start, window_end) && (region_kind == REGION_SUBTREE || all_proj_kinds_valid_loop(
         proj,
         0u64
     ));
     transition (!valid_region || place_identity != root_identity || place_segments.length < root_segments.length) {
         true -> no_match,
         false -> {
-            let pre_ok: bool = prefix_matches_slice_loop(root_segments, place_segments, root_segments.length, 0u64);
+            let pre_ok: bool8 = prefix_matches_slice_loop(root_segments, place_segments, root_segments.length, 0u64);
             transition (!pre_ok) {
                 true -> no_match,
                 false -> {
@@ -199,7 +199,7 @@ public machine region_selected_suffix_slice(
                                                 true -> no_match,
                                                 false -> {
                                                     let first_seg: PathSegment = place_segments[root_segments.length];
-                                                    let in_win: bool = first_seg.kind == SEG_FIXED_INDEX && first_seg.value >= window_start && first_seg.value < window_end;
+                                                    let in_win: bool8 = first_seg.kind == SEG_FIXED_INDEX && first_seg.value >= window_start && first_seg.value < window_end;
                                                     transition (!in_win) {
                                                         true -> no_match,
                                                         false -> match_projection_slice_loop(proj, 0u64, place_segments, root_segments.length + 1u64)
@@ -248,15 +248,15 @@ public machine region_may_retain_field_parent_slice(
     proj: @[OriginProjection],
     parent_identity: u64,
     parent_segments: @[PathSegment]
-) -> bool {
-    let valid_region: bool = region_header_valid(region_kind, window_start, window_end) && (region_kind == REGION_SUBTREE || all_proj_kinds_valid_loop(
+) -> bool8 {
+    let valid_region: bool8 = region_header_valid(region_kind, window_start, window_end) && (region_kind == REGION_SUBTREE || all_proj_kinds_valid_loop(
         proj,
         0u64
     ));
     transition (!valid_region || root_identity != parent_identity) {
         true -> false,
         false -> {
-            let root_under_parent: bool = match parent_segments.length <= root_segments.length {
+            let root_under_parent: bool8 = match parent_segments.length <= root_segments.length {
                 false -> false,
                 true -> prefix_matches_slice_loop(parent_segments, root_segments, parent_segments.length, 0u64)
             };
@@ -273,7 +273,7 @@ public machine region_may_retain_field_parent_slice(
 public machine region_may_retain_field_parent(
     region: RetainedRegion,
     parent: RuntimePlace
-) -> bool
+) -> bool8
     requires region.root.len <= 8u64
     requires region.proj_len <= 8u64
     requires parent.len <= 8u64 {
@@ -299,7 +299,7 @@ public machine region_retains_reference_slice(
     proj: @[OriginProjection],
     place_identity: u64,
     place_segments: @[PathSegment]
-) -> bool {
+) -> bool8 {
     let m: SuffixMatch = region_selected_suffix_slice(region_kind, root_identity, root_segments, window_start, window_end, proj, place_identity, place_segments);
     m.matched && m.remaining_len == 0u64
 }
@@ -308,7 +308,7 @@ public machine region_retains_reference_slice(
 public machine region_retains_reference(
     region: RetainedRegion,
     place: RuntimePlace
-) -> bool
+) -> bool8
     requires region.root.len <= 8u64
     requires region.proj_len <= 8u64
     requires place.len <= 8u64 {
@@ -334,7 +334,7 @@ public machine region_retains_view_slice(
     proj: @[OriginProjection],
     place_identity: u64,
     place_segments: @[PathSegment]
-) -> bool {
+) -> bool8 {
     let m: SuffixMatch = region_selected_suffix_slice(region_kind, root_identity, root_segments, window_start, window_end, proj, place_identity, place_segments);
     transition (!m.matched) {
         true -> false,
@@ -351,7 +351,7 @@ public machine region_retains_view_slice(
 public machine region_retains_view(
     region: RetainedRegion,
     place: RuntimePlace
-) -> bool
+) -> bool8
     requires region.root.len <= 8u64
     requires region.proj_len <= 8u64
     requires place.len <= 8u64 {
@@ -379,7 +379,7 @@ public const RETAINED_MALFORMED: u8 = 4u8;
 // Uses an intrusive singly-linked chain over `next_in_bucket` instead of heap vectors.
 public data IdentityBucket [copy] {
     opaque_identity: u64;
-    whole_identity: bool;
+    whole_identity: bool8;
     head_region: u64;
 }
 
@@ -389,7 +389,7 @@ public data RetainedIndexState [copy] {
 }
 
 public data BucketLookup [copy] {
-    found: bool;
+    found: bool8;
     index: u64;
 }
 
@@ -401,14 +401,14 @@ public data RetainedInsertResult [copy] {
 // Mirrors `Region::is_whole_identity`.
 public machine region_is_whole_identity(
     region: RetainedRegion
-) -> bool {
+) -> bool8 {
     region.kind == REGION_SUBTREE && region.root.len == 0u64
 }
 
 machine proj_eq(
     a: OriginProjection,
     b: OriginProjection
-) -> bool {
+) -> bool8 {
     a.kind == b.kind && (a.kind != PROJ_EXACT || seg_eq(a.seg, b.seg))
 }
 
@@ -417,7 +417,7 @@ machine proj_prefix_eq_slice_loop(
     b: @[OriginProjection],
     len: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires len <= a.length
     requires len <= b.length
     requires idx <= len
@@ -446,8 +446,8 @@ public machine retained_region_eq_slice(
     b_window_start: u64,
     b_window_end: u64,
     b_proj: @[OriginProjection]
-) -> bool {
-    let valid_kinds: bool = region_header_valid(a_kind, a_window_start, a_window_end) && region_header_valid(b_kind, b_window_start, b_window_end);
+) -> bool8 {
+    let valid_kinds: bool8 = region_header_valid(a_kind, a_window_start, a_window_end) && region_header_valid(b_kind, b_window_start, b_window_end);
     transition (!valid_kinds || a_kind != b_kind || a_identity != b_identity || a_root.length != b_root.length) {
         true -> false,
         false -> {
@@ -472,7 +472,7 @@ public machine retained_region_eq_slice(
 public machine retained_region_eq(
     a: RetainedRegion,
     b: RetainedRegion
-) -> bool
+) -> bool8
     requires a.root.len <= 8u64
     requires b.root.len <= 8u64
     requires a.proj_len <= 8u64
@@ -551,7 +551,7 @@ public machine retained_index_retains_identity(
     buckets: @[IdentityBucket],
     state: RetainedIndexState,
     opaque_identity: u64
-) -> bool {
+) -> bool8 {
     retained_index_find_bucket(buckets, state.bucket_count, opaque_identity).found
 }
 
@@ -560,7 +560,7 @@ public machine retained_index_is_whole_identity(
     buckets: @[IdentityBucket],
     state: RetainedIndexState,
     opaque_identity: u64
-) -> bool {
+) -> bool8 {
     transition (state.bucket_count > buckets.length) {
         true -> false,
         false -> {
@@ -575,7 +575,7 @@ public machine retained_index_should_skip_queued(
     buckets: @[IdentityBucket],
     state: RetainedIndexState,
     region: RetainedRegion
-) -> bool {
+) -> bool8 {
     !region_is_whole_identity(region) && retained_index_is_whole_identity(buckets, state, region.root.opaque_identity)
 }
 
@@ -586,7 +586,7 @@ machine chain_contains_region(
     cursor: u64,
     remaining: u64,
     target: RetainedRegion
-) -> bool
+) -> bool8
     requires region_count <= regions.length
     requires region_count <= next_in_bucket.length
     requires target.root.len <= 8u64
@@ -596,7 +596,7 @@ machine chain_contains_region(
         true -> false,
         false -> {
             let existing: RetainedRegion = regions[cursor];
-            let valid_existing: bool = existing.root.len <= 8u64 && existing.proj_len <= 8u64;
+            let valid_existing: bool8 = existing.root.len <= 8u64 && existing.proj_len <= 8u64;
             transition (valid_existing && retained_region_eq(existing, target)) {
                 true -> true,
                 false -> chain_contains_region(regions, next_in_bucket, region_count, next_in_bucket[cursor], remaining - 1u64, target)
@@ -631,17 +631,17 @@ public machine retained_index_insert(
     state: RetainedIndexState,
     region: RetainedRegion
 ) -> RetainedInsertResult {
-    let invalid_bounds: bool = region.root.len > 8u64 || region.proj_len > 8u64 || state.region_count > regions.length || state.region_count > next_in_bucket.length
+    let invalid_bounds: bool8 = region.root.len > 8u64 || region.proj_len > 8u64 || state.region_count > regions.length || state.region_count > next_in_bucket.length
         || state.bucket_count > buckets.length || !region_header_valid(region.kind, region.window_start, region.window_end);
     transition (invalid_bounds) {
         true -> RetainedInsertResult { status: RETAINED_MALFORMED, state: state },
         false -> {
-            let proj_valid: bool = region.kind == REGION_SUBTREE || all_proj_kinds_valid_loop(@region.proj[0u64..region.proj_len], 0u64);
+            let proj_valid: bool8 = region.kind == REGION_SUBTREE || all_proj_kinds_valid_loop(@region.proj[0u64..region.proj_len], 0u64);
             transition (!proj_valid) {
                 true -> RetainedInsertResult { status: RETAINED_MALFORMED, state: state },
                 false -> {
                     let id: u64 = region.root.opaque_identity;
-                    let whole: bool = region_is_whole_identity(region);
+                    let whole: bool8 = region_is_whole_identity(region);
                     let hit: BucketLookup = retained_index_find_bucket(@buckets[..], state.bucket_count, id);
                     transition (hit.found && hit.index < buckets.length) {
                         true -> {
@@ -746,8 +746,8 @@ machine chain_retains_place(
     cursor: u64,
     remaining: u64,
     place: RuntimePlace,
-    as_view: bool
-) -> bool
+    as_view: bool8
+) -> bool8
     requires region_count <= regions.length
     requires region_count <= next_in_bucket.length
     requires place.len <= 8u64
@@ -756,8 +756,8 @@ machine chain_retains_place(
         true -> false,
         false -> {
             let r: RetainedRegion = regions[cursor];
-            let valid_r: bool = r.root.len <= 8u64 && r.proj_len <= 8u64;
-            let hit: bool = match valid_r {
+            let valid_r: bool8 = r.root.len <= 8u64 && r.proj_len <= 8u64;
+            let hit: bool8 = match valid_r {
                 false -> false,
                 true ->
                     match as_view {
@@ -781,7 +781,7 @@ public machine retained_index_reference_is_retained(
     buckets: @[IdentityBucket],
     state: RetainedIndexState,
     place: RuntimePlace
-) -> bool {
+) -> bool8 {
     transition (place.len > 8u64 || state.region_count > regions.length || state.region_count > next_in_bucket.length || state.bucket_count > buckets.length) {
         true -> false,
         false -> {
@@ -808,7 +808,7 @@ public machine retained_index_view_is_retained(
     buckets: @[IdentityBucket],
     state: RetainedIndexState,
     place: RuntimePlace
-) -> bool {
+) -> bool8 {
     transition (place.len > 8u64 || state.region_count > regions.length || state.region_count > next_in_bucket.length || state.bucket_count > buckets.length) {
         true -> false,
         false -> {
@@ -916,7 +916,7 @@ machine chain_contains_region_csr(
     target_window_start: u64,
     target_window_end: u64,
     target_proj: @[OriginProjection]
-) -> bool
+) -> bool8
     requires region_count <= regions.length
     requires region_count <= next_in_bucket.length
     terminates by remaining {
@@ -962,7 +962,7 @@ machine chain_contains_region_csr(
                                 target_proj
                             ),
                         false -> {
-                            let same: bool = retained_region_eq_slice(
+                            let same: bool8 = retained_region_eq_slice(
                                 hdr.kind,
                                 hdr.opaque_identity,
                                 @root_tail[0u64..hdr.root_len],
@@ -1018,13 +1018,13 @@ public machine retained_index_csr_insert(
     window_end: u64,
     new_proj: @[OriginProjection]
 ) -> RetainedInsertCsrResult {
-    let bad_state: bool = state.region_count > regions.length || state.region_count > next_in_bucket.length || state.bucket_count > buckets.length
+    let bad_state: bool8 = state.region_count > regions.length || state.region_count > next_in_bucket.length || state.bucket_count > buckets.length
         || state.root_segment_count > root_segments.length || state.proj_count > projections.length || !region_header_valid(kind, window_start, window_end)
         || (kind != REGION_SUBTREE && !all_proj_kinds_valid_loop(new_proj, 0u64));
     transition (bad_state) {
         true -> RetainedInsertCsrResult { status: RETAINED_MALFORMED, state: state },
         false -> {
-            let whole: bool = kind == REGION_SUBTREE && new_root.length == 0u64;
+            let whole: bool8 = kind == REGION_SUBTREE && new_root.length == 0u64;
             let hit: BucketLookup = retained_index_find_bucket(@buckets[..], state.bucket_count, opaque_identity);
             let rem_root: u64 = root_segments.length - state.root_segment_count;
             let rem_proj: u64 = projections.length - state.proj_count;
@@ -1186,8 +1186,8 @@ machine chain_retains_place_csr(
     remaining: u64,
     place_identity: u64,
     place_segments: @[PathSegment],
-    as_view: bool
-) -> bool
+    as_view: bool8
+) -> bool8
     requires region_count <= regions.length
     requires region_count <= next_in_bucket.length
     terminates by remaining {
@@ -1227,7 +1227,7 @@ machine chain_retains_place_csr(
                                 as_view
                             ),
                         false -> {
-                            let hit: bool = match as_view {
+                            let hit: bool8 = match as_view {
                                 true ->
                                     region_retains_view_slice(
                                         hdr.kind,
@@ -1284,7 +1284,7 @@ public machine retained_index_csr_reference_is_retained(
     state: RetainedIndexCsrState,
     place_identity: u64,
     place_segments: @[PathSegment]
-) -> bool {
+) -> bool8 {
     transition (state.region_count > regions.length || state.region_count > next_in_bucket.length || state.bucket_count > buckets.length) {
         true -> false,
         false -> {
@@ -1324,7 +1324,7 @@ public machine retained_index_csr_view_is_retained(
     state: RetainedIndexCsrState,
     place_identity: u64,
     place_segments: @[PathSegment]
-) -> bool {
+) -> bool8 {
     transition (state.region_count > regions.length || state.region_count > next_in_bucket.length || state.bucket_count > buckets.length) {
         true -> false,
         false -> {

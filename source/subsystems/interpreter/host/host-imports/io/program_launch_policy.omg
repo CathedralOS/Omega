@@ -33,7 +33,7 @@ public data StagingBudget [copy] {
 }
 
 public data TimeoutValidationResult [copy] {
-    is_valid: bool;
+    is_valid: bool8;
     timeout_milliseconds: u64;
 }
 
@@ -56,15 +56,15 @@ machine u32_from_le_bytes(
 machine verify_pe_coff_header(
     pe_header: @[u8],
     expected_machine: u16
-) -> bool {
+) -> bool8 {
     match pe_header.length < 24u64 {
         true -> false,
         false -> {
-            let has_pe: bool = (pe_header[0u64] == 80u8) && (pe_header[1u64] == 69u8) && (pe_header[2u64] == 0u8) && (pe_header[3u64] == 0u8);
+            let has_pe: bool8 = (pe_header[0u64] == 80u8) && (pe_header[1u64] == 69u8) && (pe_header[2u64] == 0u8) && (pe_header[3u64] == 0u8);
             let machine_code: u16 = u16_from_le_bytes(pe_header[4u64], pe_header[5u64]);
             let characteristics: u16 = u16_from_le_bytes(pe_header[22u64], pe_header[23u64]);
-            let is_exe: bool = (characteristics & PE_CHARACTERISTIC_EXECUTABLE) != 0u16;
-            let is_dll: bool = (characteristics & PE_CHARACTERISTIC_DLL) != 0u16;
+            let is_exe: bool8 = (characteristics & PE_CHARACTERISTIC_EXECUTABLE) != 0u16;
+            let is_dll: bool8 = (characteristics & PE_CHARACTERISTIC_DLL) != 0u16;
             has_pe && (machine_code == expected_machine) && is_exe && !is_dll
         }
     }
@@ -73,7 +73,7 @@ machine verify_pe_coff_header(
 public machine verify_executable_image_header(
     image_format: u8,
     header: @[u8]
-) -> bool {
+) -> bool8 {
     match image_format == IMAGE_FORMAT_ELF {
         true ->
             match header.length < 4u64 {
@@ -98,7 +98,7 @@ public machine verify_executable_image_header(
                             match header.length < 64u64 {
                                 true -> false,
                                 false -> {
-                                    let has_mz: bool = (header[0u64] == 77u8) && (header[1u64] == 90u8);
+                                    let has_mz: bool8 = (header[0u64] == 77u8) && (header[1u64] == 90u8);
                                     match has_mz {
                                         false -> false,
                                         true -> {
@@ -128,9 +128,9 @@ machine validate_segments_loop(
     byte_index: u64,
     byte_count: u64,
     segment_length: u64,
-    all_dots_in_segment: bool,
-    reject_colon: bool
-) -> bool
+    all_dots_in_segment: bool8,
+    reject_colon: bool8
+) -> bool8
     requires byte_count <= path.length
     requires byte_index <= byte_count
     terminates by byte_count - byte_index {
@@ -148,7 +148,7 @@ machine validate_segments_loop(
                                 false -> validate_segments_loop(path, byte_index + 1u64, byte_count, 0u64, true, reject_colon)
                             },
                         false -> {
-                            let is_dot: bool = byte_value == 46u8;
+                            let is_dot: bool8 = byte_value == 46u8;
                             let next_length: u64 = match segment_length < 18446744073709551615u64 {
                                 true -> segment_length + 1u64,
                                 false -> segment_length
@@ -163,8 +163,8 @@ machine validate_segments_loop(
 
 public machine validate_logical_program_path(
     path: @[u8],
-    reject_colon: bool
-) -> bool {
+    reject_colon: bool8
+) -> bool8 {
     match path.length < 2u64 {
         true -> false,
         false ->
@@ -177,8 +177,8 @@ public machine validate_logical_program_path(
 
 public machine validate_relative_resource_path(
     path: @[u8],
-    reject_colon: bool
-) -> bool {
+    reject_colon: bool8
+) -> bool8 {
     match path.length == 0u64 {
         true -> false,
         false ->
@@ -190,7 +190,7 @@ public machine validate_relative_resource_path(
 }
 
 public machine validate_grant_timeout_ms(
-    has_timeout: bool,
+    has_timeout: bool8,
     requested_timeout_ms: u64
 ) -> TimeoutValidationResult {
     let candidate_ms: u64 = match has_timeout {
@@ -257,7 +257,7 @@ public machine charge_staging_file(
 public machine check_argument_limits(
     argument_count: u64,
     total_argument_bytes: u64
-) -> bool {
+) -> bool8 {
     (argument_count <= MAX_ARGUMENTS) && (total_argument_bytes <= MAX_ARGUMENT_BYTES)
 }
 
@@ -300,26 +300,26 @@ public data GrantPathSlice [copy] {
 }
 
 public data GrantSearchResult [copy] {
-    found: bool;
+    found: bool8;
     index: u64;
 }
 
 public data WritebackOutputSpec [copy] {
-    exists: bool;
-    is_symlink: bool;
-    is_regular_file: bool;
+    exists: bool8;
+    is_symlink: bool8;
+    is_regular_file: bool8;
     byte_length: u64;
-    mapping_is_read_write: bool;
+    mapping_is_read_write: bool8;
 }
 
 public data LaunchOutcomeInput [copy] {
     run_status: u8;
-    limits_reached_empty: bool;
-    abnormal_termination: bool;
-    has_exit_code: bool;
+    limits_reached_empty: bool8;
+    abnormal_termination: bool8;
+    has_exit_code: bool8;
     exit_code: u32;
-    stdout_truncated: bool;
-    stderr_truncated: bool;
+    stdout_truncated: bool8;
+    stderr_truncated: bool8;
     effective_timeout_ms: u64;
     observed_elapsed_ns: u64;
 }
@@ -327,26 +327,26 @@ public data LaunchOutcomeInput [copy] {
 public data LaunchOutcomeSummary [copy] {
     outcome: u8;
     exit_code: u32;
-    stdout_truncated: bool;
-    stderr_truncated: bool;
+    stdout_truncated: bool8;
+    stderr_truncated: bool8;
     elapsed_ns: u64;
 }
 
 public data BorrowedArgArraySpec [copy] {
     storage_count: u64;
-    is_structural: bool;
+    is_structural: bool8;
     argument_index: u64;
     expected_argument_index: u64;
-    is_shared_borrow: bool;
+    is_shared_borrow: bool8;
     retained_value_count: u64;
-    outer_is_elements: bool;
-    outer_path_empty: bool;
+    outer_is_elements: bool8;
+    outer_path_empty: bool8;
     declared_length: u64;
 }
 
 public data BorrowedArgElement [copy] {
-    is_bytes: bool;
-    path_matches_fixed_index: bool;
+    is_bytes: bool8;
+    path_matches_fixed_index: bool8;
     byte_length: u64;
 }
 
@@ -502,7 +502,7 @@ public machine search_grant_path(
 // Mirrors `program_launch.rs::RuntimeProgramGrant::verify_pinned_before_launch`:
 // requires regular file, exact 128-bit OS file identity, and exact 32-byte BLAKE3 digest.
 public machine verify_pinned_executable_before_launch(
-    is_regular_file: bool,
+    is_regular_file: bool8,
     pinned_dev: u64,
     pinned_ino: u64,
     live_dev: u64,
@@ -530,7 +530,7 @@ public machine verify_pinned_executable_before_launch(
         a: @[u8],
         b: @[u8],
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires a.length == 32u64 && b.length == 32u64 && idx <= 32u64
         terminates by 32u64 - idx {
         transition idx < 32u64 {
@@ -660,7 +660,7 @@ public machine validate_borrowed_argument_array(
     elements: @[BorrowedArgElement]
 ) -> u8
     reaches none {
-    let header_ok: bool = spec.storage_count == 1u64 && spec.is_structural && spec.argument_index == spec.expected_argument_index && spec.is_shared_borrow
+    let header_ok: bool8 = spec.storage_count == 1u64 && spec.is_structural && spec.argument_index == spec.expected_argument_index && spec.is_shared_borrow
         && spec.retained_value_count == 1u64 && spec.outer_is_elements && spec.outer_path_empty && spec.declared_length == elements.length;
     match !header_ok {
         true -> ARG_ARRAY_ERR_MALFORMED,
@@ -716,7 +716,7 @@ public data FlatBytePathsSummary [copy] {
 data FlatValidateOutcome [copy] {
     status: u8;
     total_bytes: u64;
-    already_sorted: bool;
+    already_sorted: bool8;
     offending_index: u64;
 }
 
@@ -844,7 +844,7 @@ machine copy_slice_bytes(
 public machine build_flat_byte_paths(
     raw_bytes: @[u8],
     raw_ranges: @[GrantPathSlice],
-    reject_colon: bool,
+    reject_colon: bool8,
     sorted_scratch: @mutable [GrantPathSlice],
     out_bytes: @mutable [u8],
     out_offsets: @mutable [u64]
@@ -930,11 +930,11 @@ public machine build_flat_byte_paths(
     machine validate_and_stage(
         bytes: @[u8],
         ranges: @[GrantPathSlice],
-        reject_col: bool,
+        reject_col: bool8,
         scratch: @mutable [GrantPathSlice],
         idx: u64,
         total: u64,
-        sorted_so_far: bool
+        sorted_so_far: bool8
     ) -> FlatValidateOutcome
         requires ranges.length <= scratch.length
         requires idx <= ranges.length
@@ -975,7 +975,7 @@ public machine build_flat_byte_paths(
                                         },
                                     false -> {
                                         scratch[idx] = r;
-                                        let still_sorted: bool = match sorted_so_far && idx > 0u64 {
+                                        let still_sorted: bool8 = match sorted_so_far && idx > 0u64 {
                                             true -> compare_two_pool_slices(bytes, scratch[idx - 1u64], r) != 2u8,
                                             false -> sorted_so_far
                                         };
@@ -1038,7 +1038,7 @@ public machine build_flat_byte_paths(
 // Mirrors `FlatBytePaths::is_empty`.
 public machine flat_byte_paths_is_empty(
     offset_count: u64
-) -> bool
+) -> bool8
     reaches none {
     offset_count <= 1u64
 }
@@ -1070,7 +1070,7 @@ public machine flat_byte_paths_contains(
     offsets: @[u64],
     offset_count: u64,
     needle: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     match offset_count <= 1u64 || offset_count > offsets.length {
         true -> false,
@@ -1084,7 +1084,7 @@ public machine flat_byte_paths_contains(
         target: @[u8],
         lo: u64,
         hi: u64
-    ) -> bool
+    ) -> bool8
         requires count < offs.length
         requires lo <= hi && hi <= count
         terminates by hi - lo {

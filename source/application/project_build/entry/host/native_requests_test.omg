@@ -34,7 +34,7 @@ public trait NativeRequestTests {
 }
 
 machine check(
-    ok: bool
+    ok: bool8
 )
     crashes? Trap {
     transition ok {
@@ -150,7 +150,7 @@ machine stage(
 machine commit(
     f: @mutable Fixture,
     vm: @|storage|::InterpreterState
-) -> bool {
+) -> bool8 {
     let result: |tickets|::Result = |adapter|::commit(
         @mutable f.host,
         f.owner,

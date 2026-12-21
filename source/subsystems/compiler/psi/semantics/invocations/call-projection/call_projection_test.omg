@@ -8,7 +8,7 @@ public trait PsiSemanticsCallProjectionTests {
 }
 
 machine expect(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition cond {

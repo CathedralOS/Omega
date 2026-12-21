@@ -76,7 +76,7 @@ public machine validate_dll_import_shape(
     w0: u64,
     w1: u64,
     w2: u64
-) -> bool
+) -> bool8
     requires variant_len <= variants.length {
     |loc|::validate_dll_import_shape(variants, variant_len, fields, w0, w1, w2)
 }
@@ -88,7 +88,7 @@ public machine validate_foreign_export_shape(
     w0: u64,
     w1: u64,
     w2: u64
-) -> bool
+) -> bool8
     requires variant_len <= variants.length {
     |loc|::validate_foreign_export_shape(variants, variant_len, fields, w0, w1, w2)
 }
@@ -96,10 +96,10 @@ public machine validate_foreign_export_shape(
 public machine validate_function_field_binding_shape(
     fields: @[|loc|::FunctionFieldBindingField],
     field_len: u64,
-    is_public: bool,
-    is_checked_shape: bool,
-    has_generic_instance: bool
-) -> bool
+    is_public: bool8,
+    is_checked_shape: bool8,
+    has_generic_instance: bool8
+) -> bool8
     requires field_len <= fields.length {
     |loc|::validate_function_field_binding_shape(fields, field_len, is_public, is_checked_shape, has_generic_instance)
 }

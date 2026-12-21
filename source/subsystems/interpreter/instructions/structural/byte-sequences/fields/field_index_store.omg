@@ -20,11 +20,11 @@ public data StructuralByteFieldBuffer [copy] {
     field_id: u64;
     bytes: [u8; 64];
     byte_length: u64;
-    has_capacity: bool;
+    has_capacity: bool8;
     capacity_bytes: u64;
-    is_writable: bool;
-    provenance_valid: bool;
-    present: bool;
+    is_writable: bool8;
+    provenance_valid: bool8;
+    present: bool8;
 }
 
 public data FieldLengthOutcome [copy] {
@@ -40,9 +40,9 @@ public data FieldByteReadOutcome [copy] {
 public machine structural_byte_field_buffer_new(
     parent_place_id: u64,
     field_id: u64,
-    has_capacity: bool,
+    has_capacity: bool8,
     capacity_bytes: u64,
-    is_writable: bool
+    is_writable: bool8
 ) -> StructuralByteFieldBuffer {
     mutable buffer: StructuralByteFieldBuffer;
     buffer.parent_place_id = parent_place_id;
@@ -150,20 +150,20 @@ public data StructuralByteFieldHeader [copy] {
     parent_place_id: u64;
     field_id: u64;
     byte_length: u64;
-    has_capacity: bool;
+    has_capacity: bool8;
     capacity_bytes: u64;
-    is_writable: bool;
-    provenance_valid: bool;
-    present: bool;
+    is_writable: bool8;
+    provenance_valid: bool8;
+    present: bool8;
 }
 
 public machine structural_byte_field_header_new(
     parent_place_id: u64,
     field_id: u64,
     byte_length: u64,
-    has_capacity: bool,
+    has_capacity: bool8,
     capacity_bytes: u64,
-    is_writable: bool
+    is_writable: bool8
 ) -> StructuralByteFieldHeader {
     StructuralByteFieldHeader {
         parent_place_id: parent_place_id,

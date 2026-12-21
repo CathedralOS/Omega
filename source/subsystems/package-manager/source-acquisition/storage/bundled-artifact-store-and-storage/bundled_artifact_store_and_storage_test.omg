@@ -32,7 +32,7 @@ machine assert_eq_u8(
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition (cond) {
@@ -581,7 +581,7 @@ public machine test_private_missing_base_directory_mode_and_ancestry()
 
 machine populate_70_lru_entries(
     entries: @mutable [|store|::LruEntry],
-    dirty_flags: @mutable [bool],
+    dirty_flags: @mutable [bool8],
     entry_cursor: u64,
     entry_count: u64
 )
@@ -612,7 +612,7 @@ public machine test_lru_eviction_unbounded_with_scratch()
     crashes? Trap {
     mutable entries: [|store|::LruEntry; 70];
     mutable candidates: [|store|::LruCandidate; 70];
-    mutable evicted_flags: [bool; 70];
+    mutable evicted_flags: [bool8; 70];
     populate_70_lru_entries(@mutable entries[..], @mutable evicted_flags[..], 0u64, 70u64);
 
     // Total = 70,000 bytes; max_bytes = 60,000 -> high water target = 45,000 (3/4 of 60,000).

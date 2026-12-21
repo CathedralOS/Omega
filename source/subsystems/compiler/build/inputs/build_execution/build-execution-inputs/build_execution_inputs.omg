@@ -90,7 +90,7 @@ public machine bei_select_import_slices(
     packages: @[|graph|::PackageKeyDigest],
     edges: @[|graph|::PackageDependencyEdge],
     aliases: @[u8]
-) -> bool {
+) -> bool8 {
     |bei_imp|::select_import_slices(
         source,
         source_id,
@@ -116,10 +116,10 @@ public machine bei_select_slices(
     entry_edges: @[|bei_imp|::Occurrence],
     entry_package_capacity: u64,
     selection_header: @mutable |bei_imp|::SelectionHeader,
-    selection_active: @mutable [bool],
+    selection_active: @mutable [bool8],
     selection_edges: @mutable [|bei_imp|::Occurrence],
-    expanded: @mutable [bool]
-) -> bool {
+    expanded: @mutable [bool8]
+) -> bool8 {
     |bei_imp|::select_slices(entry_header, entry_edges, entry_package_capacity, selection_header, selection_active, selection_edges, expanded)
 }
 
@@ -128,11 +128,11 @@ public machine bei_closure_slices(
     entry_edges: @[|bei_imp|::Occurrence],
     entry_package_capacity: u64,
     selection_header: @mutable |bei_imp|::SelectionHeader,
-    selection_active: @mutable [bool],
+    selection_active: @mutable [bool8],
     selection_edges: @mutable [|bei_imp|::Occurrence],
-    expanded: @mutable [bool],
-    product: bool
-) -> bool {
+    expanded: @mutable [bool8],
+    product: bool8
+) -> bool8 {
     |bei_imp|::closure_slices(entry_header, entry_edges, entry_package_capacity, selection_header, selection_active, selection_edges, expanded, product)
 }
 
@@ -152,7 +152,7 @@ public machine bei_leaf_build_commitment(
 
 public machine bei_network_is_granted(
     net: |bei_es|::BuildNetworkState
-) -> bool {
+) -> bool8 {
     |bei_es|::network_is_granted(net)
 }
 
@@ -187,7 +187,7 @@ public machine bei_installed_wire_bytes(
 public machine bei_local_sources_begin(
     path: @[u8],
     imports: @mutable |bei_imp|::EntryImports
-) -> bool {
+) -> bool8 {
     |bei_loc|::begin(path, imports)
 }
 
@@ -195,7 +195,7 @@ public machine bei_local_sources_begin_slices(
     path: @[u8],
     header: @mutable |bei_imp|::EntryImportsHeader,
     paths: @mutable [u8]
-) -> bool {
+) -> bool8 {
     |bei_loc|::begin_slices(path, header, paths)
 }
 
@@ -212,7 +212,7 @@ public machine bei_local_sources_request_slices(
     local_paths: @mutable [|custody|::TextSpan],
     owners: @mutable [u64],
     packages_buf: @mutable [|bei_imp|::PendingPackage]
-) -> bool {
+) -> bool8 {
     |bei_loc|::request_slices(source, source_id, generation, root, members, ordinal, header, edges_buf, paths, local_paths, owners, packages_buf)
 }
 
@@ -226,7 +226,7 @@ public machine bei_local_sources_prepare_slices(
     bytes: @[u8],
     imports_out: @mutable [|sources|::SourceImportBinding],
     output: @mutable |bei_ps|::PreparedSourcesHeader
-) -> bool {
+) -> bool8 {
     |bei_loc|::prepare_slices(requests, request_edges, request_local_paths, request_owners, request_paths, files, bytes, imports_out, output)
 }
 
@@ -241,12 +241,12 @@ public machine bei_local_sources_assemble_slices(
     count: u64,
     bytes: @mutable [u8],
     used: u64,
-    selection_active: @mutable [bool],
+    selection_active: @mutable [bool8],
     selection_edges: @mutable [|bei_imp|::Occurrence],
-    expanded: @mutable [bool],
+    expanded: @mutable [bool8],
     imports_out: @mutable [|sources|::SourceImportBinding],
     output: @mutable |bei_ps|::PreparedSourcesHeader
-) -> bool {
+) -> bool8 {
     |bei_loc|::assemble_slices(
         requests,
         request_edges,
@@ -278,12 +278,12 @@ public machine bei_local_sources_assemble_package_slices(
     count: u64,
     bytes: @mutable [u8],
     used: u64,
-    selection_active: @mutable [bool],
+    selection_active: @mutable [bool8],
     selection_edges: @mutable [|bei_imp|::Occurrence],
-    expanded: @mutable [bool],
+    expanded: @mutable [bool8],
     imports_out: @mutable [|sources|::SourceImportBinding],
     output: @mutable |bei_ps|::PreparedSourcesHeader
-) -> bool {
+) -> bool8 {
     |bei_loc|::assemble_package_slices(
         key,
         requests,
@@ -317,12 +317,12 @@ public machine bei_local_sources_assemble_product_slices(
     count: u64,
     bytes: @mutable [u8],
     used: u64,
-    selection_active: @mutable [bool],
+    selection_active: @mutable [bool8],
     selection_edges: @mutable [|bei_imp|::Occurrence],
-    expanded: @mutable [bool],
+    expanded: @mutable [bool8],
     imports_out: @mutable [|sources|::SourceImportBinding],
     output: @mutable |bei_ps|::PreparedSourcesHeader
-) -> bool {
+) -> bool8 {
     |bei_loc|::assemble_product_slices(
         root,
         packages,
@@ -354,12 +354,12 @@ public machine bei_local_sources_assemble_member_slices(
     files: @mutable [|custody|::SourceFile],
     bytes: @mutable [u8],
     used: u64,
-    selection_active: @mutable [bool],
+    selection_active: @mutable [bool8],
     selection_edges: @mutable [|bei_imp|::Occurrence],
-    expanded: @mutable [bool],
+    expanded: @mutable [bool8],
     imports_out: @mutable [|sources|::SourceImportBinding],
     output: @mutable |bei_ps|::PreparedSourcesHeader
-) -> bool {
+) -> bool8 {
     |bei_loc|::assemble_member_slices(
         requests,
         request_edges,
@@ -395,9 +395,9 @@ public machine bei_bind_prelude(
 public machine bei_prelude_selected_slices(
     units: @|bei_ps|::PreludeSources,
     selection_kind: u8,
-    selection_flags: @[bool],
+    selection_flags: @[bool8],
     selection_flag_len: u64
-) -> bool {
+) -> bool8 {
     |bei_ps|::prelude_selected_slices(units, selection_kind, selection_flags, selection_flag_len)
 }
 
@@ -407,9 +407,9 @@ public machine bei_install_prelude_slices(
     files: @[|custody|::SourceFile],
     bytes: @[u8],
     selection_kind: u8,
-    selection_flags: @mutable [bool],
+    selection_flags: @mutable [bool8],
     selection_flag_len: u64,
-    scratch_flags: @mutable [bool]
+    scratch_flags: @mutable [bool8]
 ) -> |bei_ps|::PreludeSources {
     |bei_ps|::install_prelude_slices(decision, entry_source_id, files, bytes, selection_kind, selection_flags, selection_flag_len, scratch_flags)
 }
@@ -419,7 +419,7 @@ public machine bei_retain_supplied_core_slices(
     requests: |bei_imp|::EntryImportsHeader,
     request_edges: @[|bei_imp|::Occurrence],
     selection_kind: u8,
-    selection_flags: @[bool],
+    selection_flags: @[bool8],
     selection_flag_len: u64,
     imports_buf: @mutable [|sources|::SourceImportBinding],
     prepared: @mutable |bei_ps|::PreparedSourcesHeader
@@ -438,13 +438,13 @@ public machine bei_prepare_sources_slices(
     bytes: @mutable [u8],
     byte_count: u64,
     selection_kind: u8,
-    selection_flags: @mutable [bool],
+    selection_flags: @mutable [bool8],
     selection_flag_len: @mutable u64,
-    pending_flags: @mutable [bool],
-    scratch_flags: @mutable [bool],
-    selection_active: @mutable [bool],
+    pending_flags: @mutable [bool8],
+    scratch_flags: @mutable [bool8],
+    selection_active: @mutable [bool8],
     selection_edges: @mutable [|bei_imp|::Occurrence],
-    expanded: @mutable [bool],
+    expanded: @mutable [bool8],
     selected_buf: @mutable [|bindings|::SelectedSourceEntry],
     requests_buf: @mutable [|bindings|::ResolvedImportRow],
     retained_buf: @mutable [|bindings|::RetainedImportBinding],
@@ -477,7 +477,7 @@ public machine bei_prepare_sources_slices(
 
 public machine bei_classify_grant_root(
     row: |bei_rr|::FilesystemGrantRootRow,
-    has_scope_captured: bool,
+    has_scope_captured: bool8,
     scope_captured_id: u64
 ) -> |bei_rr|::RestrictedGrantRow {
     |bei_rr|::classify_grant_root(row, has_scope_captured, scope_captured_id)
@@ -486,7 +486,7 @@ public machine bei_classify_grant_root(
 public machine bei_select_successor(
     path: @[u8],
     slot: u64,
-    entries_flags: @[bool],
+    entries_flags: @[bool8],
     files: @[|custody|::SourceFile],
     pool: @[u8],
     request_count: u64,
@@ -498,11 +498,11 @@ public machine bei_select_successor(
 public machine bei_select_successor_slices(
     path: @[u8],
     slot: u64,
-    entries_flags: @[bool],
+    entries_flags: @[bool8],
     files: @[|custody|::SourceFile],
     pool: @[u8],
     request_count: u64,
-    visited: @mutable [bool]
+    visited: @mutable [bool8]
 ) -> |bei_ss|::Selection {
     |bei_ss|::select_slices(path, slot, entries_flags, files, pool, request_count, visited)
 }

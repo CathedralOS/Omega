@@ -42,7 +42,7 @@ public data TraitImplAppRow [copy] {
     id: u32;
     source_owner: u32;
     supplying_owner: u32;
-    has_scope: bool;
+    has_scope: bool8;
     scope_arg_owner: u32;
     scope_app_sig: u64;
 }
@@ -92,7 +92,7 @@ machine lr_contains_u32(
     idx: u64,
     len: u64,
     target: u32
-) -> bool
+) -> bool8
     requires idx <= len && len <= arr.length
     reaches none
     terminates by len - idx {
@@ -131,7 +131,7 @@ machine lr_owner_removed_steps_slice(
     removed_symbols: @[u32],
     owner: u32,
     steps_left: u64
-) -> bool
+) -> bool8
     reaches none
     terminates by steps_left {
     transition owner == LR_INVALID_SYM || steps_left == 0u64 {
@@ -153,7 +153,7 @@ machine lr_capture_has_live_machine_slice(
     live_machines: @[u32],
     idx: u64,
     end: u64
-) -> bool
+) -> bool8
     requires idx <= end && end <= capture_instances.length
     reaches none
     terminates by end - idx {
@@ -172,7 +172,7 @@ machine lr_capture_has_live_machine_slice(
 machine lr_supply_lt(
     a: SupplyPair,
     b: SupplyPair
-) -> bool
+) -> bool8
     reaches none {
     match a.supplying_application < b.supplying_application {
         true -> true,
@@ -183,7 +183,7 @@ machine lr_supply_lt(
 machine lr_supply_eq(
     a: SupplyPair,
     b: SupplyPair
-) -> bool
+) -> bool8
     reaches none {
     a.supplying_application == b.supplying_application && a.conformance_app_sig == b.conformance_app_sig
 }
@@ -192,7 +192,7 @@ machine lr_supply_strictly_sorted(
     arr: @[SupplyPair],
     idx: u64,
     count: u64
-) -> bool
+) -> bool8
     requires count <= arr.length && idx >= 1u64 && idx <= count
     reaches none
     terminates by count - idx {
@@ -332,7 +332,7 @@ machine lr_supply_contains_sorted(
     low_index: u64,
     remaining_span: u64,
     target: SupplyPair
-) -> bool
+) -> bool8
     requires low_index <= arr.length && remaining_span <= arr.length - low_index
     reaches none
     terminates by remaining_span {
@@ -371,7 +371,7 @@ public machine lr_has_captured_supply_slice(
     len: u64,
     supply_app: u32,
     app_sig: u64
-) -> bool
+) -> bool8
     reaches none {
     let lim: u64 = match len <= captured_supplies.length {
         true -> len,
@@ -384,7 +384,7 @@ public machine lr_has_captured_supply(
     res: @RetentionResult,
     supply_app: u32,
     app_sig: u64
-) -> bool
+) -> bool8
     reaches none {
     match res.captured_supplies_len <= LR_MAX_ITEMS {
         true -> lr_has_captured_supply_slice(@res.captured_supplies[..], res.captured_supplies_len, supply_app, app_sig),
@@ -455,7 +455,7 @@ machine lr_collect_captures_slice_loop(
             match start <= capture_instances.length && count <= capture_instances.length - start {
                 false -> PushSupplyResult { status: LR_ERR_OVERFLOW, len: written_len },
                 true -> {
-                    let is_live: bool = lr_capture_has_live_machine_slice(capture_instances, live_machines, start, start + count);
+                    let is_live: bool8 = lr_capture_has_live_machine_slice(capture_instances, live_machines, start, start + count);
                     match is_live {
                         false -> lr_collect_captures_slice_loop(captures, capture_instances, live_machines, idx + 1u64, captured_supplies_out, written_len),
                         true -> {
@@ -504,8 +504,8 @@ machine lr_retain_data_slice_loop(
         false -> RetainIdsResult { status: LR_OK, len: out_len },
         true -> {
             let row: DataImplAppRow = data_apps[idx];
-            let rem: bool = lr_owner_removed_steps_slice(parents, removed_symbols, row.lexical_owner, step_limit);
-            let keep: bool = !rem || lr_has_captured_supply_slice(captured_supplies, captured_len, row.supplying_application, row.conformance_app_sig);
+            let rem: bool8 = lr_owner_removed_steps_slice(parents, removed_symbols, row.lexical_owner, step_limit);
+            let keep: bool8 = !rem || lr_has_captured_supply_slice(captured_supplies, captured_len, row.supplying_application, row.conformance_app_sig);
             match keep {
                 false ->
                     lr_retain_data_slice_loop(
@@ -547,7 +547,7 @@ machine lr_matches_applied_root_slice(
     idx: u64,
     arg_owner: u32,
     app_sig: u64
-) -> bool
+) -> bool8
     requires idx <= applied_roots.length
     reaches none
     terminates by applied_roots.length - idx {
@@ -581,10 +581,10 @@ machine lr_retain_trait_slice_loop(
         false -> RetainIdsResult { status: LR_OK, len: out_len },
         true -> {
             let row: TraitImplAppRow = trait_apps[idx];
-            let src_rem: bool = lr_owner_removed_steps_slice(parents, removed_symbols, row.source_owner, step_limit);
-            let sup_rem: bool = lr_owner_removed_steps_slice(parents, removed_symbols, row.supplying_owner, step_limit);
-            let known_live: bool = !(src_rem && sup_rem);
-            let keep: bool = match known_live {
+            let src_rem: bool8 = lr_owner_removed_steps_slice(parents, removed_symbols, row.source_owner, step_limit);
+            let sup_rem: bool8 = lr_owner_removed_steps_slice(parents, removed_symbols, row.supplying_owner, step_limit);
+            let known_live: bool8 = !(src_rem && sup_rem);
+            let keep: bool8 = match known_live {
                 true ->
                     match row.has_scope {
                         true -> lr_matches_applied_root_slice(applied_roots, 0u64, row.scope_arg_owner, row.scope_app_sig),

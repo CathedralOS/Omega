@@ -15,7 +15,7 @@ public const TRANSPORT_ERR_CAPACITY: u64 = 3u64;
 public data RecordTransportMeta [copy] {
     record_id: u64;
     declaration_id: u64;
-    has_application: bool;
+    has_application: bool8;
     sub_start: u64;
     sub_len: u64;
     shape_fingerprint: u64;
@@ -26,10 +26,10 @@ public data RecordTransportMeta [copy] {
 
 public data SubArgRow [copy] {
     binder_symbol: u64;
-    is_const_or_value: bool;
-    has_index_identity: bool;
+    is_const_or_value: bool8;
+    has_index_identity: bool8;
     index_identity: u64;
-    can_lower_term: bool;
+    can_lower_term: bool8;
     lowered_term_id: u64;
 }
 
@@ -41,7 +41,7 @@ public data IndexObligationOut [copy] {
 public data RecordTransportOutcome [copy] {
     status: u64;
     obligation_count: u64;
-    cloned_regions: bool;
+    cloned_regions: bool8;
 }
 
 machine check_substitutions_loop(
@@ -51,7 +51,7 @@ machine check_substitutions_loop(
     dst_start: u64,
     len: u64,
     offset: u64,
-    cloned_regions: bool,
+    cloned_regions: bool8,
     out_obligations: @mutable [IndexObligationOut],
     ob_len: u64
 ) -> RecordTransportOutcome
@@ -86,7 +86,7 @@ machine check_substitutions_loop(
                         cloned_regions: cloned_regions
                     },
                 true -> {
-                    let identical_idx: bool = left.has_index_identity && right.has_index_identity && left.index_identity == right.index_identity;
+                    let identical_idx: bool8 = left.has_index_identity && right.has_index_identity && left.index_identity == right.index_identity;
                     match identical_idx {
                         true -> check_substitutions_loop(src_subs, src_start, dst_subs, dst_start, len, offset + 1u64, cloned_regions, out_obligations, ob_len),
                         false ->
@@ -150,12 +150,12 @@ machine check_substitutions_loop(
 public machine admit_same_family_record_transport(
     src: RecordTransportMeta,
     dst: RecordTransportMeta,
-    regions_unifiable: bool,
+    regions_unifiable: bool8,
     src_subs: @[SubArgRow],
     dst_subs: @[SubArgRow],
     out_obligations: @mutable [IndexObligationOut]
 ) -> RecordTransportOutcome {
-    let basic_compatible: bool = src.record_id != dst.record_id && src.policy_id == dst.policy_id && src.domain_mask == dst.domain_mask && src.declaration_id == dst.declaration_id
+    let basic_compatible: bool8 = src.record_id != dst.record_id && src.policy_id == dst.policy_id && src.domain_mask == dst.domain_mask && src.declaration_id == dst.declaration_id
         && src.has_application && dst.has_application && src.sub_len > 0u64 && src.sub_len == dst.sub_len && src.shape_fingerprint == dst.shape_fingerprint
         && src.sub_start <= src_subs.length && src.sub_len <= src_subs.length - src.sub_start && dst.sub_start <= dst_subs.length && dst.sub_len <= dst_subs.length - dst.sub_start;
     match basic_compatible {
@@ -165,7 +165,7 @@ public machine admit_same_family_record_transport(
                 cloned_regions: false
             },
         true -> {
-            let need_region_snapshot: bool = src.region_id != dst.region_id;
+            let need_region_snapshot: bool8 = src.region_id != dst.region_id;
             match need_region_snapshot && !regions_unifiable {
                 true -> RecordTransportOutcome {
                         status: TRANSPORT_REJECTED,

@@ -120,14 +120,14 @@ public machine project_boundary(
     roots: @|parser|::ParsedRootItems,
     table: @mutable |symbols|::ResolvedSyntaxSideTable,
     surface: @mutable LocalSurface
-) -> bool {
+) -> bool8 {
     let definition: |declarations|::TraitDefinition = boundary(roots, table, symbol as u64);
     transition !definition.is_boundary {
         true -> false,
         false -> {
             surface.scopes[0] = local_scope(symbol);
             surface.scope_count = 1;
-            let collected: bool = collect(source, roots, table, surface, symbol, generation, definition.parents, 0);
+            let collected: bool8 = collect(source, roots, table, surface, symbol, generation, definition.parents, 0);
             let scope_count: u64 = surface.scope_count;
             transition collected && index_scopes(source, roots, table, surface, generation, scope_count) {
                 false -> false,
@@ -189,7 +189,7 @@ machine collect(
     generation: u32,
     parents: |rel|::PageHandleSpan,
     ordinal: u32
-) -> bool
+) -> bool8
     requires ordinal <= parents.count
     terminates by parents.count - ordinal {
     let first: u64 = parents.start.arena_index as u64;
@@ -208,12 +208,12 @@ machine collect(
                         false -> false,
                         true -> {
                             let syntax: |types|::TypeReferenceNode = roots.tables.type_references.nodes[node - 1];
-                            let imported: bool = match syntax {
+                            let imported: bool8 = match syntax {
                                 |types|::TypeReferenceNode::Named { name } -> name.qualifier.kind != |ids|::IDENT_KIND_MISSING,
                                 |types|::TypeReferenceNode::Generic { base_name,.. } -> base_name.qualifier.kind != |ids|::IDENT_KIND_MISSING,
                                 _ -> false
                             };
-                            let recorded: bool = match imported {
+                            let recorded: bool8 = match imported {
                                 true -> {
                                     let position: u64 = surface.import_count;
                                     match position < surface.imports.length {
@@ -248,7 +248,7 @@ machine local_parent(
     surface: @mutable LocalSurface,
     root: u32,
     reference: |rel|::PageHandle
-) -> bool {
+) -> bool8 {
     let parent: u32 = |resolve|::resolve_type_reference(source, @roots.tables, @roots.signatures, @roots.parameters, reference, root, table);
     let definition: |declarations|::TraitDefinition = boundary(roots, table, parent as u64);
     let active: [u64; 1] = [root as u64];
@@ -282,7 +282,7 @@ machine index_scopes(
     surface: @mutable LocalSurface,
     generation: u32,
     remaining: u64
-) -> bool
+) -> bool8
     terminates by remaining {
     transition {
         remaining == 0 -> true,
@@ -307,7 +307,7 @@ machine index_requirements(
     owner: u32,
     signatures: |rel|::PageHandleSpan,
     index: u32
-) -> bool
+) -> bool8
     requires index <= signatures.count
     terminates by signatures.count - index {
     let position: u64 = surface.requirement_count;
@@ -366,7 +366,7 @@ machine type_signatures(
     table: @|symbols|::ResolvedSyntaxSideTable,
     surface: @mutable LocalSurface,
     index: u64
-) -> bool
+) -> bool8
     requires index <= surface.requirements.length
     terminates by surface.requirements.length - index {
     transition {
@@ -407,7 +407,7 @@ public machine type_arrival_record(
     roots: @|parser|::ParsedRootItems,
     table: @mutable |symbols|::ResolvedSyntaxSideTable,
     surface: @mutable LocalSurface
-) -> bool {
+) -> bool8 {
     let owner: u32 = match surface.requirement_count == 1 {
         true -> storage_owner(@surface.types.pool, surface.requirements[0].machine_type),
         false -> 0
@@ -459,7 +459,7 @@ machine type_record(
     owner: u32,
     table: @mutable |symbols|::ResolvedSyntaxSideTable,
     types: @mutable |typed|::TypedSyntaxSideTable
-) -> bool {
+) -> bool8 {
     transition item {
         |records|::DataItem::Definition { definition } -> {
             |resolve|::resolve_data_types(source, @roots.tables, @roots.signatures, @roots.parameters, @roots.clauses, definition, owner, table);
@@ -484,7 +484,7 @@ machine arrival_layout(
     owner: u32,
     table: @|symbols|::ResolvedSyntaxSideTable,
     types: @|typed|::TypedSyntaxSideTable
-) -> bool {
+) -> bool8 {
     let first: u64 = definition.members.start.arena_index as u64;
     transition {
         !definition.is_public || definition.properties.multiplicity != |semantics|::MULTIPLICITY_LINEAR -> false,
@@ -510,7 +510,7 @@ machine arrival_layout(
         index: u64,
         name: @[u8],
         expected: u32
-    ) -> bool {
+    ) -> bool8 {
         let symbol: u64 = |symbols|::find_child_by_name_and_kind(table, owner, |symbols|::lookup_name_id(@table.names, name), |symbols|::KIND_FIELD) as u64;
         transition {
             symbol == 0 || symbol > types.sym_types.length || symbol > table.symbol_decl_index.length -> false,

@@ -16,7 +16,7 @@ machine scalar_payload(
     bytes: @[u8],
     start: u64,
     end: u64
-) -> bool {
+) -> bool8 {
     mutable reader: |wire|::WireReader = |wire|::WireReader { offset: start };
     let value: |wire|::ReadU64Result = |wire|::read_id(@mutable reader, bytes);
     let contract: |wire|::ReadU64Result = |wire|::read_id(@mutable reader, bytes);
@@ -36,7 +36,7 @@ machine scalar_payload(
         bytes: @[u8],
         end: u64,
         remaining: u64
-    ) -> bool
+    ) -> bool8
         terminates by remaining {
         transition remaining == 0 {
             true -> reader.offset == end,
@@ -73,10 +73,10 @@ machine accepts(
     rows: @[|callable|::CallableContractRow],
     contract: u64,
     count: u64,
-    scalar: bool,
+    scalar: bool8,
     index: u64,
-    found: bool
-) -> bool
+    found: bool8
+) -> bool8
     requires index <= rows.length
     terminates by rows.length - index {
     transition {
@@ -100,7 +100,7 @@ machine resolve(
     value: |vals|::ScalarVal,
     contract: u64,
     count: u64,
-    scalar: bool,
+    scalar: bool8,
     counts: @|catalog|::ModuleSectionCounts,
     tables: @|catalog|::ModuleCatalogTables
 ) -> u64 {
@@ -138,7 +138,7 @@ machine target(
     counts: @|catalog|::ModuleSectionCounts,
     tables: @|catalog|::ModuleCatalogTables,
     vm: @|st|::InterpreterState,
-    scalar: bool
+    scalar: bool8
 ) -> |wire|::ReadU64Result {
     let operand: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
     let contract: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);

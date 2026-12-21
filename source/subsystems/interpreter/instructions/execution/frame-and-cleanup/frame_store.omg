@@ -8,7 +8,7 @@ public const NO_SLOT: u64 = 8u64;
 
 public data FrameSlot [copy] {
     caller: u64;
-    has_saved: bool;
+    has_saved: bool8;
     saved_tag: u64;
 }
 
@@ -25,13 +25,13 @@ public data FrameStore [copy] {
 }
 
 public data PopResult [copy] {
-    ok: bool;
+    ok: bool8;
     saved_tag: u64;
     store: FrameStore;
 }
 
 public data ParkResult [copy] {
-    ok: bool;
+    ok: bool8;
     outer_tag: u64;
     parked: ParkedFrames;
     store: FrameStore;
@@ -64,7 +64,7 @@ public machine new_frame_store(
 }
 
 machine pick_slot(
-    cond: bool,
+    cond: bool8,
     a: FrameSlot,
     b: FrameSlot
 ) -> FrameSlot {
@@ -186,7 +186,7 @@ public machine pop_frame(
         true -> PopResult { ok: false, saved_tag: 0u64, store: st },
         false -> {
             let caller: u64 = st.slots[cur].caller;
-            let vacant_bad: bool = st.vacant != NO_SLOT && (st.vacant >= len || st.vacant == cur || st.vacant == caller);
+            let vacant_bad: bool8 = st.vacant != NO_SLOT && (st.vacant >= len || st.vacant == cur || st.vacant == caller);
             transition (caller >= len || caller == cur || st.slots[cur].has_saved || vacant_bad) {
                 true -> PopResult { ok: false, saved_tag: 0u64, store: st },
                 false -> {
@@ -217,7 +217,7 @@ machine chain_contains_loop(
     cursor: u64,
     target: u64,
     fuel: u64
-) -> bool
+) -> bool8
     requires len <= MAX_FRAMES
     terminates by fuel {
     transition (fuel == 0u64 || cursor >= len) {
@@ -238,7 +238,7 @@ machine chain_prefix_contains_loop(
     stop_at: u64,
     target: u64,
     fuel: u64
-) -> bool
+) -> bool8
     requires len <= MAX_FRAMES
     terminates by fuel {
     transition (fuel == 0u64 || cursor >= len) {
@@ -334,9 +334,9 @@ public machine enter_parked_frames(
         false -> {
             let rslot: FrameSlot = st.slots[root];
             let lslot: FrameSlot = st.slots[leaf];
-            let vacant_ok: bool = st.vacant == NO_SLOT || (st.vacant < len && !chain_contains_loop(st.slots, len, st.vacant, root, MAX_FRAMES)
+            let vacant_ok: bool8 = st.vacant == NO_SLOT || (st.vacant < len && !chain_contains_loop(st.slots, len, st.vacant, root, MAX_FRAMES)
                 && !chain_contains_loop(st.slots, len, st.vacant, leaf, MAX_FRAMES));
-            let chain_ok: bool = !st.slots[cur].has_saved && vacant_ok && chain_contains_loop(st.slots, len, leaf, root, MAX_FRAMES) && !chain_contains_loop(
+            let chain_ok: bool8 = !st.slots[cur].has_saved && vacant_ok && chain_contains_loop(st.slots, len, leaf, root, MAX_FRAMES) && !chain_contains_loop(
                 st.slots,
                 len,
                 leaf,
@@ -376,18 +376,18 @@ public data FrameStoreState [copy] {
 }
 
 public data PushSliceResult [copy] {
-    ok: bool;
+    ok: bool8;
     state: FrameStoreState;
 }
 
 public data PopSliceResult [copy] {
-    ok: bool;
+    ok: bool8;
     saved_tag: u64;
     state: FrameStoreState;
 }
 
 public data ParkSliceResult [copy] {
-    ok: bool;
+    ok: bool8;
     outer_tag: u64;
     parked: ParkedFrames;
     state: FrameStoreState;
@@ -522,7 +522,7 @@ public machine pop_frame_slice(
         true -> PopSliceResult { ok: false, saved_tag: 0u64, state: state },
         false -> {
             let caller_slot: u64 = slots[current_slot].caller;
-            let vacant_bad: bool = state.vacant != NO_FRAME_SLOT && (state.vacant >= active_len || state.vacant == current_slot || state.vacant == caller_slot);
+            let vacant_bad: bool8 = state.vacant != NO_FRAME_SLOT && (state.vacant >= active_len || state.vacant == current_slot || state.vacant == caller_slot);
             transition (caller_slot >= active_len || caller_slot == current_slot || slots[current_slot].has_saved || vacant_bad) {
                 true -> PopSliceResult { ok: false, saved_tag: 0u64, state: state },
                 false -> {
@@ -555,7 +555,7 @@ machine chain_contains_slice_loop(
     cursor: u64,
     target: u64,
     remaining_steps: u64
-) -> bool
+) -> bool8
     requires active_len <= slots.length
     terminates by remaining_steps {
     transition (remaining_steps == 0u64 || cursor >= active_len) {
@@ -576,7 +576,7 @@ machine chain_prefix_contains_slice_loop(
     stop_at: u64,
     target: u64,
     remaining_steps: u64
-) -> bool
+) -> bool8
     requires active_len <= slots.length
     terminates by remaining_steps {
     transition (remaining_steps == 0u64 || cursor >= active_len) {
@@ -681,14 +681,14 @@ public machine enter_parked_frames_slice(
         false -> {
             let root_entry: FrameSlot = slots[root];
             let leaf_entry: FrameSlot = slots[leaf];
-            let vacant_valid: bool = state.vacant == NO_FRAME_SLOT || (state.vacant < active_len && !chain_contains_slice_loop(
+            let vacant_valid: bool8 = state.vacant == NO_FRAME_SLOT || (state.vacant < active_len && !chain_contains_slice_loop(
                 @slots[..],
                 active_len,
                 state.vacant,
                 root,
                 active_len
             ) && !chain_contains_slice_loop(@slots[..], active_len, state.vacant, leaf, active_len));
-            let chain_valid: bool = !slots[current_slot].has_saved && vacant_valid && chain_contains_slice_loop(@slots[..], active_len, leaf, root, active_len)
+            let chain_valid: bool8 = !slots[current_slot].has_saved && vacant_valid && chain_contains_slice_loop(@slots[..], active_len, leaf, root, active_len)
                 && !chain_contains_slice_loop(@slots[..], active_len, leaf, current_slot, active_len) && !chain_contains_slice_loop(
                 @slots[..],
                 active_len,

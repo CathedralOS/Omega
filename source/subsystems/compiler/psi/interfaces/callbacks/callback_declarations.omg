@@ -2,13 +2,13 @@
 // `callback_application.rs`, and `installed_interrupt.rs`.
 
 public data CallbackRequirementDeclaration [copy] {
-    has_owner: bool;
+    has_owner: bool8;
     owner_identity: u64;
-    has_member: bool;
+    has_member: bool8;
     member_identity: u64;
-    has_callable: bool;
+    has_callable: bool8;
     callable_identity: u64;
-    is_boundary: bool;
+    is_boundary: bool8;
 }
 
 public data CallbackContractEnvelope [copy] {
@@ -23,9 +23,9 @@ public data CallbackContractRefinement [copy] {
 }
 
 public data CallbackEntryResources [copy] {
-    has_machine: bool;
+    has_machine: bool8;
     machine_identity: u64;
-    has_entry: bool;
+    has_entry: bool8;
     entry_identity: u64;
     contract: CallbackContractEnvelope;
     stack_report_fingerprint: u64;
@@ -37,25 +37,25 @@ public data CallbackEntryResources [copy] {
 public data CallbackUseDeclaration [copy] {
     application_index: u32;
     static_machine_ordinal: u32;
-    has_registration: bool;
+    has_registration: bool8;
     registration_id: u64;
-    has_registration_declaration: bool;
+    has_registration_declaration: bool8;
     requirement_index: u64;
     requirement_overload_identity: u64;
     published: CallbackContractEnvelope;
     actual: CallbackContractEnvelope;
     refinement: CallbackContractRefinement;
-    has_entry: bool;
-    has_selected_declaration: bool;
-    has_selected_entry: bool;
+    has_entry: bool8;
+    has_selected_declaration: bool8;
+    has_selected_entry: bool8;
 }
 
 public data CallbackDeclarationView [copy] {
-    valid: bool;
-    has_registration: bool;
+    valid: bool8;
+    has_registration: bool8;
     registration_id: u64;
-    satisfaction_is_boundary: bool;
-    has_checked_entry: bool;
+    satisfaction_is_boundary: bool8;
+    has_checked_entry: bool8;
     requirement_overload_identity: u64;
 }
 
@@ -66,10 +66,10 @@ public data TerminalCallbackApplication [copy] {
     static_machine_ordinal: u32;
     requirement_identity: u64;
     calling_owner_application: u64;
-    has_boundary: bool;
+    has_boundary: bool8;
     boundary_id: u64;
     published_contract_lo: u64;
-    entry_admitted: bool;
+    entry_admitted: bool8;
     body_machine: u64;
 }
 
@@ -110,7 +110,7 @@ public machine default_callback_envelope(
 
 public machine callback_requirement_is_complete(
     req: CallbackRequirementDeclaration
-) -> bool {
+) -> bool8 {
     req.has_owner && req.has_member && req.has_callable
 }
 
@@ -148,7 +148,7 @@ public machine roster_callback_declaration(
 
 public machine callback_application_is_admitted_boundary(
     app: TerminalCallbackApplication
-) -> bool {
+) -> bool8 {
     app.entry_admitted && app.has_boundary
 }
 

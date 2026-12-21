@@ -19,7 +19,7 @@ public trait MathProofSlotsTests {
 }
 
 machine assert_ok(
-    cond: bool
+    cond: bool8
 )
     ensures cond
     crashes? Trap {
@@ -168,7 +168,7 @@ public machine test_identity_table_and_term_row_interner()
 machine fill_term_rows(
     interner: @mutable |mp|::MpTermRowInterner,
     row_index: u64
-) -> bool
+) -> bool8
     requires row_index <= 31u64
     terminates by 31u64 - row_index {
     transition row_index < 31u64 {
@@ -287,7 +287,7 @@ public machine test_indexed_theorem_roots_carriers_and_grants()
         }
     ];
     mutable expected_rows: [|mp|::MpIndexedTheoremRow; 2] = [actual_rows[0u64], actual_rows[1u64]];
-    mutable matched: [bool; 2] = [false, false];
+    mutable matched: [bool8; 2] = [false, false];
     assert_ok(|mp|::mp_verify_indexed_theorems(@actual_rows[..], @mutable expected_rows[..], @mutable matched[..]) == |mp|::MP_OK);
 
     // Negative: carrier key mismatch -> MP_ERR_KERNEL_CARRIER.
@@ -402,7 +402,7 @@ public machine test_math_proof_slots_unbounded_slices()
     mutable u64_buf2: [u64; 40] = zero_value::<[u64; 40]>();
     mutable actual_slots: [|mp|::MpSlotRecord; 40] = zero_value::<[|mp|::MpSlotRecord; 40]>();
     mutable expected_slots: [|mp|::MpSlotRecord; 40] = zero_value::<[|mp|::MpSlotRecord; 40]>();
-    mutable matched: [bool; 40] = zero_value::<[bool; 40]>();
+    mutable matched: [bool8; 40] = zero_value::<[bool8; 40]>();
 
     let ok_res: |mp|::MpBindModulesResult = |mp|::mp_collect_and_bind_modules_slice(
         @ids48[..41u64],
@@ -509,7 +509,7 @@ public machine test_math_proof_slots_unbounded_slices()
         previous: @mutable [u64],
         buckets: @mutable [u64],
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires idx <= 50u64
         terminates by 50u64 - idx {
         match idx >= 50u64 {

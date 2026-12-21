@@ -26,7 +26,7 @@ machine u64_asc_is_sorted_loop(
     values: @[u64],
     count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= count && count <= values.length
     terminates by count - idx {
     transition idx >= count {
@@ -134,7 +134,7 @@ machine contains_u64_step(
     count: u64,
     target_value: u64,
     current_index: u64
-) -> bool
+) -> bool8
     requires current_index <= count && count <= values.length
     terminates by count - current_index {
     match current_index < count {
@@ -272,7 +272,7 @@ public const SUBJECT_THIS_USE: u8 = 1u8;
 public const SUBJECT_IMPLICIT_RETURN: u8 = 2u8;
 
 public data SourceSpan [copy] {
-    has_span: bool;
+    has_span: bool8;
     source_id: u64;
     start_offset: u64;
     end_offset: u64;
@@ -288,7 +288,7 @@ public data LocatedRefusal [copy] {
     construct_kind: u8;
     payload_tag: u8;
     span: SourceSpan;
-    has_machine_name: bool;
+    has_machine_name: bool8;
     machine_name_id: u64;
 }
 
@@ -303,13 +303,13 @@ public data ConstructOriginRow [copy] {
 public data MachineRosterRow [copy] {
     machine: u64;
 
-    has_name: bool;
+    has_name: bool8;
     machine_name_id: u64;
     declared_span: SourceSpan;
 }
 
 public data SourceLookupResult [copy] {
-    found: bool;
+    found: bool8;
     origin: SourceOrigin;
     defect_refusal: |vd|::Refusal;
 }
@@ -328,7 +328,7 @@ public data DiagnosticRecord [copy] {
 
 public data DiagnosticPair [copy] {
     primary: DiagnosticRecord;
-    has_secondary: bool;
+    has_secondary: bool8;
     secondary: DiagnosticRecord;
 }
 
@@ -347,11 +347,11 @@ public data UnprovedDetail [copy] {
     published_target: u64;
     site: SourceOrigin;
     cause: u8;
-    has_consumed: bool;
+    has_consumed: bool8;
     consumed_construct_kind: u8;
     consumed_construct_id: u64;
     consumed_site: SourceOrigin;
-    has_counterexample: bool;
+    has_counterexample: bool8;
     detail_code: u64;
 }
 
@@ -360,24 +360,24 @@ public data UnestablishedDetail [copy] {
 
     construct_kind: u8;
     construct_id: u64;
-    has_site: bool;
+    has_site: bool8;
     site: SourceOrigin;
-    has_declared: bool;
+    has_declared: bool8;
     declared: SourceOrigin;
     detail_code: u64;
-    has_local_name: bool;
+    has_local_name: bool8;
     local_name_id: u64;
 }
 
 public data ConflictDetail [copy] {
     machine: u64;
 
-    has_loan: bool;
+    has_loan: bool8;
     loan_obligation: u64;
     conflict_kind: u8;
     site: SourceOrigin;
     statement_kind: u8;
-    has_earlier_local_borrow: bool;
+    has_earlier_local_borrow: bool8;
     earlier_borrow_name_id: u64;
 }
 
@@ -388,7 +388,7 @@ public data ExceededReachDetail [copy] {
 
     construct_kind: u8;
     construct_id: u64;
-    has_site: bool;
+    has_site: bool8;
     site: SourceOrigin;
     contributor_kind: u8;
     contributor_id: u64;
@@ -397,11 +397,11 @@ public data ExceededReachDetail [copy] {
 
 public data ConflictStatementResult [copy] {
     statement_kind: u8;
-    append_earlier_local_borrow: bool;
+    append_earlier_local_borrow: bool8;
 }
 
 public data LocalNameResult [copy] {
-    found: bool;
+    found: bool8;
     local_name_id: u64;
 }
 
@@ -468,14 +468,14 @@ machine origin_authored_span(
 machine span_equals(
     left_span: SourceSpan,
     right_span: SourceSpan
-) -> bool {
+) -> bool8 {
     left_span.has_span == right_span.has_span && left_span.source_id == right_span.source_id && left_span.start_offset == right_span.start_offset
         && left_span.end_offset == right_span.end_offset
 }
 
 public machine unproved_cause_is_incomplete(
     cause: u8
-) -> bool {
+) -> bool8 {
     cause == UNPROVED_CAUSE_NO_RULE_FOR_GOAL_FORM || cause == UNPROVED_CAUSE_GOAL_STEPS_EXHAUSTED || cause == UNPROVED_CAUSE_INDEX_EXPANSION_EXHAUSTED
         || cause == UNPROVED_CAUSE_BUDGET_EXHAUSTED
 }
@@ -722,7 +722,7 @@ machine classify_machine_refusal(
 
 machine is_locatable_construct(
     construct_kind: u8
-) -> bool {
+) -> bool8 {
     construct_kind == CONSTRUCT_OPERATION || construct_kind == CONSTRUCT_EDGE || construct_kind == CONSTRUCT_BLOCK || construct_kind == CONSTRUCT_OBLIGATION
 }
 
@@ -828,7 +828,7 @@ public machine locate_refusal(
 
             let roster_row: MachineRosterRow = find_roster_row_step(roster, machine, 0u64);
             let resolved_span: SourceSpan = resolve_located_span(located, origins, roster_row);
-            let has_name: bool = roster_row.
+            let has_name: bool8 = roster_row.
 
             machine == machine && roster_row.has_name;
 
@@ -875,9 +875,9 @@ machine resolve_located_span(
 
 // 1:1 port of `diagnostics.rs::owned_local_name`.
 public machine resolve_owned_local_name(
-    is_establish_structural_local: bool,
-    has_operation_span: bool,
-    binder_is_local: bool,
+    is_establish_structural_local: bool8,
+    has_operation_span: bool8,
+    binder_is_local: bool8,
     local_name_id: u64
 ) -> LocalNameResult {
     match is_establish_structural_local && has_operation_span && binder_is_local {
@@ -889,13 +889,13 @@ public machine resolve_owned_local_name(
 // 1:1 port of `diagnostics.rs::conflict_statement` & `retained_access_conflict`.
 public machine classify_conflict_statement(
     conflict_kind: u8,
-    has_callee_name: bool,
-    has_lender_name: bool,
-    has_retained_access: bool,
-    has_holder_name: bool,
-    has_target_name: bool,
-    is_move_operation: bool,
-    has_earlier_local_borrow: bool
+    has_callee_name: bool8,
+    has_lender_name: bool8,
+    has_retained_access: bool8,
+    has_holder_name: bool8,
+    has_target_name: bool8,
+    is_move_operation: bool8,
+    has_earlier_local_borrow: bool8
 ) -> ConflictStatementResult {
     match conflict_kind == LOAN_CONFLICT_RELEASE_BEFORE_CHILDREN {
         true -> ConflictStatementResult {
@@ -922,9 +922,9 @@ public machine classify_conflict_statement(
 }
 
 machine classify_observe_conflict(
-    has_retained_access: bool,
-    has_holder_name: bool,
-    has_target_name: bool
+    has_retained_access: bool8,
+    has_holder_name: bool8,
+    has_target_name: bool8
 ) -> ConflictStatementResult {
     match has_retained_access && has_holder_name && has_target_name {
         true -> ConflictStatementResult {
@@ -939,10 +939,10 @@ machine classify_observe_conflict(
 }
 
 machine classify_change_conflict(
-    has_retained_access: bool,
-    has_holder_name: bool,
-    has_target_name: bool,
-    is_move_operation: bool
+    has_retained_access: bool8,
+    has_holder_name: bool8,
+    has_target_name: bool8,
+    is_move_operation: bool8
 ) -> ConflictStatementResult {
     match has_retained_access && has_holder_name {
         false -> ConflictStatementResult {
@@ -971,8 +971,8 @@ machine classify_change_conflict(
 }
 
 machine call_loan_statement_shape(
-    has_callee_name: bool,
-    has_lender_name: bool
+    has_callee_name: bool8,
+    has_lender_name: bool8
 ) -> u8 {
     match has_callee_name {
         true ->
@@ -989,9 +989,9 @@ machine call_loan_statement_shape(
 }
 
 machine classify_call_loan_conflict(
-    has_callee_name: bool,
-    has_lender_name: bool,
-    has_earlier_local_borrow: bool
+    has_callee_name: bool8,
+    has_lender_name: bool8,
+    has_earlier_local_borrow: bool8
 ) -> ConflictStatementResult {
     ConflictStatementResult {
         statement_kind: call_loan_statement_shape(has_callee_name, has_lender_name),
@@ -1161,11 +1161,11 @@ public data ReferenceEndError [copy] {
     machine: u64;
 
     error_kind: u8;
-    has_edge: bool;
+    has_edge: bool8;
     edge_id: u64;
-    has_operation: bool;
+    has_operation: bool8;
     operation_id: u64;
-    has_block: bool;
+    has_block: bool8;
     block_id: u64;
     detail_code: u64;
 }
@@ -1176,7 +1176,7 @@ public data AffineUnavailableRow [copy] {
     site_kind: u8;
     site_id: u64;
     reason_kind: u8;
-    has_owned_local_name: bool;
+    has_owned_local_name: bool8;
     owned_local_name_id: u64;
     detail_code: u64;
 }
@@ -1185,17 +1185,17 @@ public data AffineMachinePlanRow [copy] {
     machine: u64;
 
     status: u8;
-    has_candidates: bool;
+    has_candidates: bool8;
     remaining_reference_ends: u64;
     unavailable_start: u64;
     unavailable_count: u64;
     borrowed_header_ends_count: u64;
-    has_sources: bool;
+    has_sources: bool8;
     refusal: LocatedRefusal;
 }
 
 public data AffineCheckResult [copy] {
-    ok: bool;
+    ok: bool8;
     verdict: |vd|::VerdictSummary;
     first_unsupported: |vd|::Refusal;
     further_count: u64;
@@ -1209,7 +1209,7 @@ public machine no_shared_analyses_verdict(
     roster: @[MachineRosterRow],
     origins: @[ConstructOriginRow],
     machine: u64,
-    has_operation: bool,
+    has_operation: bool8,
     operation_id: u64,
     detail_code: u64
 ) -> RefusalClassification {
@@ -1346,14 +1346,14 @@ machine maybe_prefer_operation_span(
 // 1:1 port of `affine.rs::AffineRefusal::decides`.
 public machine affine_refusal_decides(
     plan_status: u8
-) -> bool {
+) -> bool8 {
     plan_status == AFFINE_PLAN_REFUSED || plan_status == AFFINE_PLAN_DECIDED_DEFECT
 }
 
 // 1:1 port of `affine.rs::affine_plan` disposition checks.
 public machine evaluate_single_affine_plan(
     machine: u64,
-    has_candidates: bool,
+    has_candidates: bool8,
     candidate_count: u64,
     remaining_reference_ends: u64,
     walk_status: u8,
@@ -1361,7 +1361,7 @@ public machine evaluate_single_affine_plan(
     unavailable_start: u64,
     unavailable_count: u64,
     borrowed_header_ends_count: u64,
-    has_sources: bool
+    has_sources: bool8
 ) -> AffineMachinePlanRow {
     match has_candidates {
         false ->
@@ -1448,7 +1448,7 @@ public machine evaluate_single_affine_plan(
 }
 
 data UnavailableCollectResult [copy] {
-    ok: bool;
+    ok: bool8;
     written_count: u64;
     defect_machine: u64;
 }
@@ -1482,7 +1482,7 @@ machine collect_machine_unavailable_step(
                         defect_machine: machine
                     },
                 true -> {
-                    let attach_name: bool = item.reason_kind == UNAVAILABLE_REASON_USE && item.has_owned_local_name;
+                    let attach_name: bool8 = item.reason_kind == UNAVAILABLE_REASON_USE && item.has_owned_local_name;
                     let name_id: u64 = match attach_name {
                         true -> item.owned_local_name_id,
                         false -> 0u64
@@ -1647,7 +1647,7 @@ machine check_affine_plans_step(
                                             match plan.has_sources {
                                                 false -> affine_defect_result(plan.machine, unestablished_count, borrow_ends_count, claims_count),
                                                 true -> {
-                                                    let record_borrow_end: bool = plan.unavailable_count == 0u64 && plan.borrowed_header_ends_count > 0u64;
+                                                    let record_borrow_end: bool8 = plan.unavailable_count == 0u64 && plan.borrowed_header_ends_count > 0u64;
                                                     match claims_count < claim_machines_out.length && (!record_borrow_end || borrow_ends_count < borrow_end_machines_out.length) {
                                                         false -> affine_defect_result(plan.machine, unestablished_count, borrow_ends_count, claims_count),
                                                         true -> {
@@ -1728,7 +1728,7 @@ machine append_u64_slot(
 }
 
 machine maybe_append_u64_slot(
-    should_append: bool,
+    should_append: bool8,
     buffer: @mutable [u64],
     count: u64,
     value: u64
@@ -1871,32 +1871,32 @@ public const REF_TARGET_LOST_DECL: u8 = 1u8;
 public const REF_TARGET_VIOLATION: u8 = 2u8;
 
 public data PrecheckInput [copy] {
-    elaboration_ok: bool;
+    elaboration_ok: bool8;
     elaboration_refusal: LocatedRefusal;
-    opaque_storage_ok: bool;
-    has_target_sum: bool;
+    opaque_storage_ok: bool8;
+    has_target_sum: bool8;
     target_sum_status: u8;
     target_sum_machine: u64;
     target_sum_operation: u64;
     target_sum_detail: u64;
     generic_templates_count: u64;
     conformance_witnesses_count: u64;
-    generic_storage_ok: bool;
+    generic_storage_ok: bool8;
     generic_storage_refusal: LocatedRefusal;
-    nominal_calls_ok: bool;
+    nominal_calls_ok: bool8;
     nominal_calls_refusal: LocatedRefusal;
-    static_reach_ok: bool;
+    static_reach_ok: bool8;
     static_reach_refusal: LocatedRefusal;
-    fx_control_ok: bool;
+    fx_control_ok: bool8;
     fx_control_refusal: LocatedRefusal;
-    gs_regime_ok: bool;
+    gs_regime_ok: bool8;
     gs_regime_refusal: LocatedRefusal;
-    owned_cleanup_ok: bool;
+    owned_cleanup_ok: bool8;
     owned_cleanup_refusal: LocatedRefusal;
 }
 
 public data PrecheckResult [copy] {
-    passed: bool;
+    passed: bool8;
     summary: |vd|::VerdictSummary;
     refusal_kind: u8;
     span: SourceSpan;
@@ -1915,7 +1915,7 @@ public data ProviderBindingRow [copy] {
 
 public data BoundaryExecutionRow [copy] {
     boundary_slot: u64;
-    is_provider_execution: bool;
+    is_provider_execution: bool8;
 }
 
 public data SelectedCallResult [copy] {
@@ -1936,23 +1936,23 @@ public data MachineObligationVerdictRow [copy] {
     machine: u64;
 
     obligation_id: u64;
-    ok: bool;
+    ok: bool8;
     refusal: LocatedRefusal;
     cause: u8;
     obligation_kind: u8;
     published_target: u64;
     proposition_kind: u8;
-    has_claim_span: bool;
+    has_claim_span: bool8;
     claim_span: SourceSpan;
-    has_counterexample: bool;
-    starts_with_premises_prefix: bool;
+    has_counterexample: bool8;
+    starts_with_premises_prefix: bool8;
 }
 
 public data MachineWindowRow [copy] {
     machine: u64;
 
     opened_by: u64;
-    ok: bool;
+    ok: bool8;
     refusal: LocatedRefusal;
     cause: u8;
     obligation_kind: u8;
@@ -1968,7 +1968,7 @@ public data MachineConflictRow [copy] {
     at_construct_kind: u8;
     at_construct_id: u64;
     statement_kind: u8;
-    has_earlier_local_borrow: bool;
+    has_earlier_local_borrow: bool8;
     earlier_borrow_name_id: u64;
 }
 
@@ -1977,18 +1977,18 @@ public data MachineUseRow [copy] {
 
     at_construct_kind: u8;
     at_construct_id: u64;
-    ok: bool;
+    ok: bool8;
     refusal: LocatedRefusal;
-    has_opening_obligation: bool;
+    has_opening_obligation: bool8;
     opening_obligation: u64;
 }
 
 public data MachineDischargeHeader [copy] {
     machine: u64;
 
-    is_requirement: bool;
-    has_tables: bool;
-    has_sources: bool;
+    is_requirement: bool8;
+    has_tables: bool8;
+    has_sources: bool8;
     expected_obligations: u64;
     verdicts_start: u64;
     verdicts_count: u64;
@@ -2001,28 +2001,28 @@ public data MachineDischargeHeader [copy] {
 }
 
 public data PublicationGateInput [copy] {
-    ceilings_ok: bool;
+    ceilings_ok: bool8;
     ceilings_refusal: LocatedRefusal;
     exceeded_count: u64;
-    external_providers_ok: bool;
+    external_providers_ok: bool8;
     external_providers_refusal: LocatedRefusal;
-    static_contracts_ok: bool;
+    static_contracts_ok: bool8;
     static_contracts_refusal: LocatedRefusal;
-    all_target_conditions_have_decl_owner: bool;
-    all_array_extent_conditions_have_decl_owner: bool;
-    proof_callables_ok: bool;
+    all_target_conditions_have_decl_owner: bool8;
+    all_array_extent_conditions_have_decl_owner: bool8;
+    proof_callables_ok: bool8;
     proof_callables_refusal: LocatedRefusal;
     generic_binders_count: u64;
-    seals_ok: bool;
+    seals_ok: bool8;
     seals_refusal: LocatedRefusal;
-    opaque_storage_restore_ok: bool;
+    opaque_storage_restore_ok: bool8;
 }
 
 public data ConcludeResult [copy] {
     summary: |vd|::VerdictSummary;
     first_unsupported: |vd|::Refusal;
     further_count: u64;
-    emit_operation_seals: bool;
+    emit_operation_seals: bool8;
     kept_unproved_count: u64;
     unestablished_count: u64;
     conflicts_count: u64;
@@ -2167,10 +2167,10 @@ public machine located_discharge_refusal(
     roster: @[MachineRosterRow],
     origins: @[ConstructOriginRow],
     refused: LocatedRefusal,
-    is_published_content_conservation: bool,
-    guarantee_obligation_matches: bool
+    is_published_content_conservation: bool8,
+    guarantee_obligation_matches: bool8
 ) -> RefusalClassification {
-    let matches_content_conservation: bool = refused.refusal.reason == REASON_UNPROVED && refused.payload_tag == UNPROVED_CAUSE_NO_DERIVATION
+    let matches_content_conservation: bool8 = refused.refusal.reason == REASON_UNPROVED && refused.payload_tag == UNPROVED_CAUSE_NO_DERIVATION
         && refused.refusal.site_kind == |vd|::SITE_MACHINE && refused.construct_kind == CONSTRUCT_OBLIGATION && is_published_content_conservation
         && guarantee_obligation_matches;
     match matches_content_conservation {
@@ -2296,8 +2296,8 @@ public machine fold_discharge_refusals(
     roster: @[MachineRosterRow],
     origins: @[ConstructOriginRow],
     primary: LocatedRefusal,
-    primary_is_content_conservation: bool,
-    primary_guarantee_matches: bool,
+    primary_is_content_conservation: bool8,
+    primary_guarantee_matches: bool8,
     extras: @[LocatedRefusal],
     affine_unavailable_count: u64,
     further_out: @mutable [|vd|::Refusal]
@@ -2384,7 +2384,7 @@ machine boundary_has_provider_execution_step(
     boundary_rows: @[BoundaryExecutionRow],
     slot: u64,
     row_index: u64
-) -> bool
+) -> bool8
     requires row_index <= boundary_rows.length
     terminates by boundary_rows.length - row_index {
     match row_index < boundary_rows.length {
@@ -2413,7 +2413,7 @@ public machine resolve_sync_boundary(
             match matched.boundary_slot == slot {
                 true -> {
                     let next_index: u64 = first_index + 1u64;
-                    let is_unique: bool = match next_index < providers.length {
+                    let is_unique: bool8 = match next_index < providers.length {
                         true -> providers[next_index].boundary_slot != slot,
                         false -> true
                     };
@@ -2455,7 +2455,7 @@ public machine progress_scope_for_purpose(
 public machine should_emit_operation_seals(
     subject_kind: u8,
     generic_binders_count: u64
-) -> bool {
+) -> bool8 {
     subject_kind == SUBJECT_SELECTED_CLOSURE && generic_binders_count == 0u64
 }
 
@@ -2464,7 +2464,7 @@ machine conflict_matches_loan_step(
     row_index: u64,
     end_index: u64,
     obligation_id: u64
-) -> bool
+) -> bool8
     requires row_index <= end_index && end_index <= conflicts.length
     terminates by end_index - row_index {
     match row_index < end_index {
@@ -2491,7 +2491,7 @@ machine summary_obligation_kind(
 }
 
 data ConcludeMachineState [copy] {
-    stopped: bool;
+    stopped: bool8;
     stop_summary: |vd|::VerdictSummary;
     stop_refusal_kind: u8;
     unproved_count: u64;
@@ -2596,7 +2596,7 @@ machine conclude_verdicts_step(
                         unsupported_count
                     ),
                 false -> {
-                    let is_listed_conflict: bool = row.refusal.refusal.reason == |vd|::REASON_CONFLICT && conflict_matches_loan_step(
+                    let is_listed_conflict: bool8 = row.refusal.refusal.reason == |vd|::REASON_CONFLICT && conflict_matches_loan_step(
                         conflict_rows,
                         conflicts_start,
                         conflicts_end,
@@ -3056,7 +3056,7 @@ machine conclude_uses_step(
                                 },
                                 true -> {
                                     let site_lookup: SourceLookupResult = source_of_checked(origins, machine, row.at_construct_kind, row.at_construct_id);
-                                    let opening_ok: bool = match row.has_opening_obligation {
+                                    let opening_ok: bool8 = match row.has_opening_obligation {
                                         false -> true,
                                         true -> source_of_checked(origins, machine, CONSTRUCT_OBLIGATION, row.opening_obligation).found
                                     };
@@ -3334,7 +3334,7 @@ machine conclude_callable_and_seal_gates(
     match gates.proof_callables_ok {
         false -> conclude_from_classification(classify_refusal_full(locate_refusal(roster, origins, gates.proof_callables_refusal))),
         true -> {
-            let emit_seals: bool = should_emit_operation_seals(subject_kind, gates.generic_binders_count);
+            let emit_seals: bool8 = should_emit_operation_seals(subject_kind, gates.generic_binders_count);
             match emit_seals && !gates.seals_ok {
                 true -> conclude_from_classification(classify_refusal_full(locate_refusal(roster, origins, gates.seals_refusal))),
                 false ->
@@ -3498,7 +3498,7 @@ machine conclude_after_machines(
     match gates.ceilings_ok {
         false -> conclude_from_classification(classify_refusal_full(locate_refusal(roster, origins, gates.ceilings_refusal))),
         true -> {
-            let has_structural: bool = machine_state.unestablished_count > 0u64 || machine_state.conflicts_count > 0u64 || gates.exceeded_count > 0u64;
+            let has_structural: bool8 = machine_state.unestablished_count > 0u64 || machine_state.conflicts_count > 0u64 || gates.exceeded_count > 0u64;
             match has_structural {
                 true -> {
                     let summary: |vd|::VerdictSummary = |vd|::conclude_verdict(
@@ -3543,7 +3543,7 @@ machine conclude_after_machines(
 }
 
 machine maybe_append_unproved_obligation(
-    should_append: bool,
+    should_append: bool8,
     buffer: @mutable [|vd|::UnprovedObligation],
     count: u64,
     entry: |vd|::UnprovedObligation
@@ -3587,7 +3587,7 @@ machine conclude_sync_and_unproved(
             conclude_from_classification(classify_refusal_full(locate_refusal(roster, origins, violation)))
         },
         false -> {
-            let add_sync_unproved: bool = subject_kind == SUBJECT_SELECTED_CLOSURE && sync_failure.cause != PROGRESS_OK;
+            let add_sync_unproved: bool8 = subject_kind == SUBJECT_SELECTED_CLOSURE && sync_failure.cause != PROGRESS_OK;
             match add_sync_unproved && unproved_count >= unproved_scratch.length {
                 true ->
                     ConcludeResult {
@@ -3779,20 +3779,20 @@ public data ProofCallableBodyAssoc [copy] {
 
 public data ProofCallableHeaderRow [copy] {
     declaration_id: u64;
-    supplies_checked_body: bool;
-    callable_matches_accepted: bool;
-    saved_declaration_matches: bool;
-    local_terminates: bool;
-    has_compiler_evaluation: bool;
+    supplies_checked_body: bool8;
+    callable_matches_accepted: bool8;
+    saved_declaration_matches: bool8;
+    local_terminates: bool8;
+    has_compiler_evaluation: bool8;
 }
 
 public data ProofMachineBodyInfo [copy] {
     machine_id: u64;
-    has_declaration: bool;
-    is_discharged: bool;
-    terminates: bool;
-    has_ranked_scc: bool;
-    has_rank_decrease_establishment: bool;
+    has_declaration: bool8;
+    is_discharged: bool8;
+    terminates: bool8;
+    has_ranked_scc: bool8;
+    has_rank_decrease_establishment: bool8;
 }
 
 public data ProofCallEdgeRow [copy] {
@@ -3813,16 +3813,16 @@ public data ProofCheckedRecursiveCall [copy] {
 }
 
 public data AcceptProofCallablesResult [copy] {
-    ok: bool;
+    ok: bool8;
     error_code: u8;
     updated_headers_count: u64;
     fresh_non_tail_ranked_count: u64;
     recorded_calls_count: u64;
-    created_recursive_component: bool;
+    created_recursive_component: bool8;
 }
 
 data ImpossibleLookup [copy] {
-    found: bool;
+    found: bool8;
     impossible_index: u64;
     premise_count: u64;
 }
@@ -3855,7 +3855,7 @@ machine contains_span_step(
     count: u64,
     target_span: SourceSpan,
     row_index: u64
-) -> bool
+) -> bool8
     requires row_index <= count && count <= spans.length
     terminates by count - row_index {
     match row_index < count {
@@ -3885,7 +3885,7 @@ machine append_unique_span(
 }
 
 machine maybe_append_unique_span(
-    should_append: bool,
+    should_append: bool8,
     spans: @mutable [SourceSpan],
     count: u64,
     candidate: SourceSpan
@@ -3942,7 +3942,7 @@ machine emit_impossible_arms_step(
                 false -> emit_impossible_arms_step(branches, impossible, branch_index + 1u64, excluded_scratch, excluded_count, emitted_out, counts),
                 true -> {
                     let arm_span: SourceSpan = origin_authored_span(branch.arm_origin);
-                    let already_excluded: bool = arm_span.has_span && contains_span_step(excluded_scratch, excluded_count, arm_span, 0u64);
+                    let already_excluded: bool8 = arm_span.has_span && contains_span_step(excluded_scratch, excluded_count, arm_span, 0u64);
                     match already_excluded {
                         true -> emit_impossible_arms_step(branches, impossible, branch_index + 1u64, excluded_scratch, excluded_count, emitted_out, counts),
                         false -> {
@@ -4182,7 +4182,7 @@ machine body_decl_duplicate_inner(
     bodies: @[ProofCallableBodyAssoc],
     target_decl: u64,
     scan_index: u64
-) -> bool
+) -> bool8
     requires scan_index <= bodies.length
     terminates by bodies.length - scan_index {
     match scan_index < bodies.length {
@@ -4198,7 +4198,7 @@ machine body_decl_duplicate_inner(
 machine has_duplicate_body_decl_step(
     bodies: @[ProofCallableBodyAssoc],
     row_index: u64
-) -> bool
+) -> bool8
     requires row_index <= bodies.length
     terminates by bodies.length - row_index {
     match row_index < bodies.length {
@@ -4215,7 +4215,7 @@ machine header_decl_duplicate_inner(
     headers: @[ProofCallableHeaderRow],
     target_decl: u64,
     scan_index: u64
-) -> bool
+) -> bool8
     requires scan_index <= headers.length
     terminates by headers.length - scan_index {
     match scan_index < headers.length {
@@ -4231,7 +4231,7 @@ machine header_decl_duplicate_inner(
 machine has_duplicate_header_decl_step(
     headers: @[ProofCallableHeaderRow],
     row_index: u64
-) -> bool
+) -> bool8
     requires row_index <= headers.length
     terminates by headers.length - row_index {
     match row_index < headers.length {
@@ -4248,7 +4248,7 @@ machine all_bodies_have_headers_step(
     bodies: @[ProofCallableBodyAssoc],
     headers: @[ProofCallableHeaderRow],
     body_index: u64
-) -> bool
+) -> bool8
     requires body_index <= bodies.length
     terminates by bodies.length - body_index {
     match body_index < bodies.length {
@@ -4262,7 +4262,7 @@ machine all_bodies_have_headers_step(
 }
 
 data BodyAssocLookup [copy] {
-    found: bool;
+    found: bool8;
     machine_id: u64;
 }
 
@@ -4286,7 +4286,7 @@ machine find_body_assoc_step(
 }
 
 data MachineInfoLookup [copy] {
-    found: bool;
+    found: bool8;
     info: ProofMachineBodyInfo;
 }
 
@@ -4334,7 +4334,7 @@ machine callable_error_result(
 }
 
 data HeadersUpdateState [copy] {
-    ok: bool;
+    ok: bool8;
     error_code: u8;
     updated_count: u64;
     fresh_count: u64;
@@ -4413,8 +4413,8 @@ machine accept_headers_step(
                                                         fresh_count: fresh_count
                                                     },
                                                 true -> {
-                                                    let has_non_tail_rank: bool = body_lookup.info.terminates && body_lookup.info.has_rank_decrease_establishment;
-                                                    let next_local_terminates: bool = match header.has_compiler_evaluation {
+                                                    let has_non_tail_rank: bool8 = body_lookup.info.terminates && body_lookup.info.has_rank_decrease_establishment;
+                                                    let next_local_terminates: bool8 = match header.has_compiler_evaluation {
                                                         true -> header.local_terminates || body_lookup.info.has_ranked_scc || has_non_tail_rank,
                                                         false -> header.local_terminates
                                                     };
@@ -4427,7 +4427,7 @@ machine accept_headers_step(
                                                         has_compiler_evaluation: header.has_compiler_evaluation
                                                     };
                                                     let recorded_member_count: u64 = already_recorded_members.length;
-                                                    let should_record_fresh: bool = has_non_tail_rank && !contains_u64_step(
+                                                    let should_record_fresh: bool8 = has_non_tail_rank && !contains_u64_step(
                                                         already_recorded_members,
                                                         recorded_member_count,
                                                         header.declaration_id,
@@ -4461,7 +4461,7 @@ machine accept_headers_step(
 }
 
 data CalleeDeclLookup [copy] {
-    found: bool;
+    found: bool8;
     machine_decl: u64;
 }
 
@@ -4502,7 +4502,7 @@ machine collect_fresh_recursive_calls_step(
         false -> recorded_count,
         true -> {
             let edge: ProofCallEdgeRow = call_edges[edge_index];
-            let caller_is_fresh: bool = contains_u64_step(fresh_decls, fresh_count, edge.caller_decl, 0u64);
+            let caller_is_fresh: bool8 = contains_u64_step(fresh_decls, fresh_count, edge.caller_decl, 0u64);
             match caller_is_fresh {
                 false ->
                     collect_fresh_recursive_calls_step(
@@ -4516,7 +4516,7 @@ machine collect_fresh_recursive_calls_step(
                     ),
                 true -> {
                     let resolved: CalleeDeclLookup = resolve_plan_symbol_step(plan_symbols, edge.callee_symbol, 0u64);
-                    let callee_is_fresh: bool = resolved.found && contains_u64_step(fresh_decls, fresh_count, resolved.machine_decl, 0u64);
+                    let callee_is_fresh: bool8 = resolved.found && contains_u64_step(fresh_decls, fresh_count, resolved.machine_decl, 0u64);
                     match callee_is_fresh && recorded_count < recorded_calls_out.length {
                         true -> {
                             recorded_calls_out[recorded_count] = ProofCheckedRecursiveCall {
@@ -4651,12 +4651,12 @@ public data FormVerdictEntry [copy] {
 }
 
 public data ArrivalsCheckResult [copy] {
-    has_terminal: bool;
+    has_terminal: bool8;
     verdict: CompilationVerdictRow;
 }
 
 public data PropositionDigestRow [copy] {
-    valid: bool;
+    valid: bool8;
     digest: u64;
 }
 
@@ -4665,12 +4665,12 @@ public data RootWitnessCalleeLink [copy] {
     requirement_machine: u64;
     body_machine: u64;
     header_blocks_count: u64;
-    header_has_published_writes: bool;
-    header_is_requirement: bool;
+    header_has_published_writes: bool8;
+    header_is_requirement: bool8;
     concrete_blocks_count: u64;
-    concrete_is_requirement: bool;
-    symbol_matches_and_valid: bool;
-    decl_identity_matches: bool;
+    concrete_is_requirement: bool8;
+    symbol_matches_and_valid: bool8;
+    decl_identity_matches: bool8;
     header_requires_start: u64;
     header_requires_count: u64;
     concrete_requires_start: u64;
@@ -4682,7 +4682,7 @@ public data RootWitnessCalleeLink [copy] {
 }
 
 public data RootCalleeCheckResult [copy] {
-    ok: bool;
+    ok: bool8;
     refusal_detail_code: u64;
 }
 
@@ -4690,14 +4690,14 @@ public data CompilationJudgmentResult [copy] {
     total_verdicts: u64;
     witness_start: u64;
     witness_count: u64;
-    short_circuited: bool;
+    short_circuited: bool8;
 }
 
 machine all_unproved_incomplete_step(
     unproved: @[|vd|::UnprovedObligation],
     count: u64,
     row_index: u64
-) -> bool
+) -> bool8
     requires row_index <= count && count <= unproved.length
     terminates by count - row_index {
     match row_index < count {
@@ -4773,7 +4773,7 @@ public machine check_compilation_arrivals_verdict(
                         }
                     },
                 false -> {
-                    let is_incomplete: bool = all_unproved_incomplete_step(unproved, unproved_count, 0u64);
+                    let is_incomplete: bool8 = all_unproved_incomplete_step(unproved, unproved_count, 0u64);
                     let outcome_kind: u8 = match is_incomplete {
                         true -> COMP_VERDICT_INCOMPLETE,
                         false -> COMP_VERDICT_REJECTED
@@ -4796,7 +4796,7 @@ public machine check_compilation_arrivals_verdict(
 machine same_prop_digest(
     witness_prop: PropositionDigestRow,
     root_prop: PropositionDigestRow
-) -> bool {
+) -> bool8 {
     witness_prop.valid && root_prop.valid && witness_prop.digest == root_prop.digest
 }
 
@@ -4807,7 +4807,7 @@ machine requires_digests_match_step(
     root_start: u64,
     offset: u64,
     count: u64
-) -> bool
+) -> bool8
     requires offset <= count
     requires witness_start <= witness_props.length && count <= witness_props.length - witness_start
     requires root_start <= root_props.length && count <= root_props.length - root_start
@@ -4828,7 +4828,7 @@ machine root_ensures_contains_step(
     offset: u64,
     root_count: u64,
     claimed: PropositionDigestRow
-) -> bool
+) -> bool8
     requires offset <= root_count
     requires root_start <= root_props.length && root_count <= root_props.length - root_start
     terminates by root_count - offset {
@@ -4850,7 +4850,7 @@ machine ensures_subset_match_step(
     witness_count: u64,
     root_start: u64,
     root_count: u64
-) -> bool
+) -> bool8
     requires witness_offset <= witness_count
     requires witness_start <= witness_props.length && witness_count <= witness_props.length - witness_start
     requires root_start <= root_props.length && root_count <= root_props.length - root_start
@@ -4871,8 +4871,8 @@ machine root_callee_link_matches(
     link: RootWitnessCalleeLink,
     witness_props: @[PropositionDigestRow],
     root_props: @[PropositionDigestRow]
-) -> bool {
-    let flags_ok: bool = link.header_blocks_count == 0u64 && !link.header_has_published_writes && link.header_is_requirement && link.concrete_blocks_count > 0u64
+) -> bool8 {
+    let flags_ok: bool8 = link.header_blocks_count == 0u64 && !link.header_has_published_writes && link.header_is_requirement && link.concrete_blocks_count > 0u64
         && !link.concrete_is_requirement && link.symbol_matches_and_valid && link.decl_identity_matches;
     match flags_ok && link.header_requires_count == link.concrete_requires_count {
         false -> false,

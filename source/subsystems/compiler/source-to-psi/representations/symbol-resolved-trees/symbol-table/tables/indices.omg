@@ -37,21 +37,21 @@ public data ModuleChildRoster {
 
 public data ImportCandidateFile [copy] {
     source_id: u32;
-    selected: bool;
+    selected: bool8;
     owner_kind: u8;
     package_id: u64;
     dependency_scope: u8;
     logical_name_hash: u64;
-    is_package_root: bool;
+    is_package_root: bool8;
 }
 
 public data ImportSelectResult [copy] {
-    found: bool;
+    found: bool8;
     source_id: u32;
 }
 
 public data ModuleChildRosterCounts [copy] {
-    ok: bool;
+    ok: bool8;
     module_len: u64;
     child_len: u64;
 }
@@ -70,7 +70,7 @@ machine mcr_is_sorted(
     pairs: @[ModuleMemberPair],
     i: u64,
     lim: u64
-) -> bool
+) -> bool8
     requires i >= 1u64 && i <= lim && lim <= pairs.length
     terminates by lim - i {
     transition i < lim {
@@ -566,7 +566,7 @@ machine mcr_build_runs_into(
                 true -> {
                     children_out[child_len] = cur.member_key;
                     let next_child_len: u64 = child_len + 1u64;
-                    let extend_last: bool = match module_len > 0u64 {
+                    let extend_last: bool8 = match module_len > 0u64 {
                         true -> |osr|::owner_key_eq(modules_out[module_len - 1u64].module_key, cur.module_key),
                         false -> false
                     };
@@ -738,7 +738,7 @@ public machine select_file_import_target(
         transition i < n {
             true -> {
                 let f: ImportCandidateFile = fs[i];
-                let owned: bool = match okind == IMPORT_OWNER_PACKAGE {
+                let owned: bool8 = match okind == IMPORT_OWNER_PACKAGE {
                     true -> f.owner_kind == IMPORT_OWNER_PACKAGE && f.package_id == tpkg,
                     _ ->
                         match okind == IMPORT_OWNER_CORE {
@@ -746,7 +746,7 @@ public machine select_file_import_target(
                             _ -> f.package_id == tpkg
                         }
                 };
-                let matched: bool = f.selected && owned && f.logical_name_hash == rhash;
+                let matched: bool8 = f.selected && owned && f.logical_name_hash == rhash;
                 let next_any_state: u8 = match matched {
                     false -> any_state,
                     true ->
@@ -759,7 +759,7 @@ public machine select_file_import_target(
                     true -> f.source_id,
                     _ -> any_id
                 };
-                let same_matched: bool = matched && f.dependency_scope == iscope;
+                let same_matched: bool8 = matched && f.dependency_scope == iscope;
                 let next_same_state: u8 = match same_matched {
                     false -> same_state,
                     true ->

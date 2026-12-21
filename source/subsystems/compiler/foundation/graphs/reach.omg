@@ -72,7 +72,7 @@ public machine reach_add_row(
     ws: @mutable ReachWorkspace,
     fixed: @[u32],
     deps: @[u32]
-) -> bool {
+) -> bool8 {
     match ws.row_count < REACH_MAX_ROWS && ws.in_fixed_len <= REACH_MAX_ITEMS && fixed.length <= REACH_MAX_ITEMS - ws.in_fixed_len && ws.in_deps_len <= REACH_MAX_EDGES
             && deps.length <= REACH_MAX_EDGES - ws.in_deps_len {
         true -> append_row(ws, fixed, deps),
@@ -83,7 +83,7 @@ public machine reach_add_row(
         ws: @mutable ReachWorkspace,
         fixed: @[u32],
         deps: @[u32]
-    ) -> bool
+    ) -> bool8
         requires ws.row_count < 64
         requires ws.in_fixed_len <= 512 && fixed.length <= 512 - ws.in_fixed_len
         requires ws.in_deps_len <= 256 && deps.length <= 256 - ws.in_deps_len {
@@ -145,7 +145,7 @@ machine is_sorted_u32_slice(
     values: @[u32],
     value_count: u64,
     value_index: u64
-) -> bool
+) -> bool8
     requires value_count <= values.length
     requires value_index >= 1u64 && value_index <= value_count
     terminates by value_count - value_index {
@@ -332,7 +332,7 @@ machine dedup_row_deps(
             true -> {
                 let cur: u32 = arr[read_index];
                 let prev: u32 = arr[write_index - 1];
-                let is_dup: bool = cur != REACH_DEP_NONE && cur == prev;
+                let is_dup: bool8 = cur != REACH_DEP_NONE && cur == prev;
                 match is_dup {
                     true -> scan(arr, start, end, read_index + 1, write_index),
                     _ -> {
@@ -530,10 +530,10 @@ public machine reach_resolve(
         requires count <= 64 {
         // Slot zero stays zero. Each degree at row_index + 1 becomes a write
         // cursor that advances from the row's start to its exclusive end.
-        let total_ok: bool = prefix_sum(ws, count, 0, 0);
+        let total_ok: bool8 = prefix_sum(ws, count, 0, 0);
         match total_ok {
             true -> {
-                let fill_ok: bool = fill_csr_rows(ws, count, 0);
+                let fill_ok: bool8 = fill_csr_rows(ws, count, 0);
                 match fill_ok {
                     true -> run_worklist(ws, count, 0),
                     _ -> ReachResult {
@@ -558,7 +558,7 @@ public machine reach_resolve(
         count: u64,
         row_index: u64,
         edge_count: u64
-    ) -> bool
+    ) -> bool8
         requires count <= 64 && row_index <= count && edge_count <= 256
         terminates by count - row_index {
         transition row_index < count {
@@ -578,7 +578,7 @@ public machine reach_resolve(
         ws: @mutable ReachWorkspace,
         count: u64,
         row_index: u64
-    ) -> bool
+    ) -> bool8
         requires count <= 64 && row_index <= count
         terminates by count - row_index {
         transition row_index < count {
@@ -604,7 +604,7 @@ public machine reach_resolve(
         row_index: u64,
         dependency_index: u64,
         end: u64
-    ) -> bool
+    ) -> bool8
         requires count <= 64 && row_index < count && dependency_index <= end && end <= 256
         terminates by end - dependency_index {
         transition dependency_index < end {
@@ -877,7 +877,7 @@ public machine reach_resolve(
         raw_len: u64,
         item_index: u64,
         out_pos: u64,
-        has_prev: bool,
+        has_prev: bool8,
         prev: u32
     ) -> u64
         requires raw_len <= 512 && item_index <= raw_len && out_pos <= 512
@@ -998,7 +998,7 @@ public data ReachCsrResult [copy] {
 }
 
 data CsrLenResult [copy] {
-    ok: bool;
+    ok: bool8;
     len: u64;
 }
 
@@ -1076,7 +1076,7 @@ machine csr_dedup_deps_step(
     read_pos: u64,
     end: u64,
     write_pos: u64,
-    has_prev: bool,
+    has_prev: bool8,
     prev: u32
 ) -> u64
     requires write_pos <= read_pos && read_pos <= end && end <= in_deps.length
@@ -1308,7 +1308,7 @@ machine csr_fill_row_parent_edges_step(
     in_deps: @[u32],
     parent_offsets: @mutable [u32],
     parent_edges: @mutable [u32]
-) -> bool
+) -> bool8
     requires row < row_count && row_count < 4294967295u64
     requires row_count + 1u64 <= parent_offsets.length
     requires dep_end <= in_deps.length && cursor <= dep_end
@@ -1355,7 +1355,7 @@ machine csr_fill_all_parent_edges_step(
     row_dep_end: @[u32],
     parent_offsets: @mutable [u32],
     parent_edges: @mutable [u32]
-) -> bool
+) -> bool8
     requires row_count < 4294967295u64
     requires row <= row_count
     requires row_count <= row_dep_start.length
@@ -1467,7 +1467,7 @@ machine csr_emit_dedup_step(
     raw_len: u64,
     out_items: @mutable [u32],
     out_len: u64,
-    has_prev: bool,
+    has_prev: bool8,
     prev: u32
 ) -> CsrLenResult
     requires cursor <= raw_len && raw_len <= row_acc.length
@@ -1645,7 +1645,7 @@ machine csr_kahn_step(
                             },
                         true -> {
                             // Pass-through row with no fixed items and 1 concrete dependency aliases child output.
-                            let is_passthrough: bool = match f_start == f_end && d_start < d_end && d_start < in_deps.length && d_end - d_start == 1u64 {
+                            let is_passthrough: bool8 = match f_start == f_end && d_start < d_end && d_start < in_deps.length && d_end - d_start == 1u64 {
                                 true -> in_deps[d_start] != REACH_DEP_NONE,
                                 false -> false
                             };

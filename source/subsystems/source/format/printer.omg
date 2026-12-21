@@ -40,7 +40,7 @@ public data PrintFrame [copy] {
 
 public data PrintResult [copy] {
     out_len: u64;
-    ok: bool;
+    ok: bool8;
 }
 
 machine push_frame(
@@ -343,7 +343,7 @@ machine start_machine_declaration(
         true -> right_paren_plus_one,
         _ -> name_end
     };
-    let has_immediate_return: bool = after_params < end && |scan_mod|::tok_kind(tokens, after_params) == |stream|::FK_ARROW;
+    let has_immediate_return: bool8 = after_params < end && |scan_mod|::tok_kind(tokens, after_params) == |stream|::FK_ARROW;
 
     match right_paren_plus_one > 0 {
         true -> {
@@ -392,7 +392,7 @@ machine start_machine_declaration(
         _ -> end
     };
 
-    let has_return_arrow: bool = after_params < header_end && |scan_mod|::tok_kind(tokens, after_params) == |stream|::FK_ARROW;
+    let has_return_arrow: bool8 = after_params < header_end && |scan_mod|::tok_kind(tokens, after_params) == |stream|::FK_ARROW;
     let clauses_start: u64 = match has_return_arrow {
         true -> |scan_mod|::scan_until_clause_start(source_bytes, tokens, generic_close, after_params + 1, header_end),
         _ -> after_params
@@ -479,7 +479,7 @@ machine start_machine_declaration(
     $scratch_top = saved_top;
 
     let asm_span: [u8; 3] = "asm";
-    let is_asm_machine: bool = |printer_emit|::range_has_ident(source_bytes, tokens, start, machine_keyword_index, @asm_span[..]);
+    let is_asm_machine: bool8 = |printer_emit|::range_has_ident(source_bytes, tokens, start, machine_keyword_index, @asm_span[..]);
     let block_open_kind: u8 = match block_open_plus_one > 0 {
         true -> |scan_mod|::tok_kind(tokens, block_open_plus_one - 1),
         _ -> |stream|::FK_NONE
@@ -501,7 +501,7 @@ machine start_machine_declaration(
                         _ -> 0
                     }
             };
-            let break_before_brace: bool = rules.machine_braces == |rules_mod|::BRACE_HYBRID_BY_CLAUSES && clause_span.len > 0;
+            let break_before_brace: bool8 = rules.machine_braces == |rules_mod|::BRACE_HYBRID_BY_CLAUSES && clause_span.len > 0;
             |printer_emit|::emit_header_delimiter(source_bytes, tokens, comments, rules, lbrace, indent, break_before_brace, output_bytes, out_buffer);
             let body_kind: u8 = match is_asm_machine {
                 true -> BLOCK_ASM_BODY,
@@ -622,9 +622,9 @@ machine start_declaration_block_item(
             );
             $scratch_top = saved_top;
 
-            let has_clauses: bool = clauses.len > 0;
-            let follows_comment: bool = lbrace > start && |printer_emit|::has_trailing(tokens, lbrace - 1);
-            let is_empty: bool = lbrace + 1 == rbrace && !follows_comment && !|printer_emit|::has_trailing(tokens, lbrace) && !|printer_emit|::has_leading(
+            let has_clauses: bool8 = clauses.len > 0;
+            let follows_comment: bool8 = lbrace > start && |printer_emit|::has_trailing(tokens, lbrace - 1);
+            let is_empty: bool8 = lbrace + 1 == rbrace && !follows_comment && !|printer_emit|::has_trailing(tokens, lbrace) && !|printer_emit|::has_leading(
                 tokens,
                 rbrace
             ) && !|printer_emit|::has_leading(tokens, lbrace) && !|printer_emit|::has_inline(tokens, lbrace) && !|printer_emit|::has_inline(tokens, rbrace);
@@ -638,7 +638,7 @@ machine start_declaration_block_item(
                     rbrace + 1
                 },
                 _ -> {
-                    let break_before_brace: bool = rules.decl_braces == |rules_mod|::BRACE_HYBRID_BY_CLAUSES && has_clauses;
+                    let break_before_brace: bool8 = rules.decl_braces == |rules_mod|::BRACE_HYBRID_BY_CLAUSES && has_clauses;
                     |printer_emit|::emit_header_delimiter(source_bytes, tokens, comments, rules, lbrace, indent, break_before_brace, output_bytes, out_buffer);
                     let body_ind: u64 = |printer_emit|::add_indent(indent, rules.indent_width);
                     push_frame(
@@ -770,7 +770,7 @@ machine start_bracket_list(
         },
         _ -> {}
     };
-    let is_arr: bool = items.len >= 2 || (items.len == 1 && |printer_emit|::first_item_has_comma(scratch, items.base));
+    let is_arr: bool8 = items.len >= 2 || (items.len == 1 && |printer_emit|::first_item_has_comma(scratch, items.base));
     transition !is_arr {
         true -> {
             $scratch_top = saved_top;
@@ -790,10 +790,10 @@ machine start_bracket_list(
         },
         _ -> {
             let flat: u64 = |scan_mod|::measure_inline_width(source_bytes, tokens, token_count, comments, generic_close, lbracket, rb_next);
-            let has_comments: bool = |scan_mod|::range_has_internal_comments(tokens, lbracket, rb_next);
-            let has_multiline: bool = |scan_mod|::expr_wants_multiline(tokens, comments, lb_next, rbracket);
+            let has_comments: bool8 = |scan_mod|::range_has_internal_comments(tokens, lbracket, rb_next);
+            let has_multiline: bool8 = |scan_mod|::expr_wants_multiline(tokens, comments, lb_next, rbracket);
             let current_column: u64 = |printer_emit|::col(out_buffer);
-            let fits: bool = !has_comments && !has_multiline && flat <= rules.array_width && current_column <= rules.max_width && flat <= rules.max_width - current_column;
+            let fits: bool8 = !has_comments && !has_multiline && flat <= rules.array_width && current_column <= rules.max_width && flat <= rules.max_width - current_column;
             match fits {
                 true -> {
                     |printer_emit|::emit_token_text(source_bytes, tokens, comments, lbracket, output_bytes, out_buffer);
@@ -856,7 +856,7 @@ machine start_record_or_block_brace(
 ) {
     let lb_next: u64 = |printer_emit|::inc_idx(lbrace);
     let rb_next: u64 = |printer_emit|::inc_idx(rbrace);
-    let has_semi: bool = |scan_mod|::find_top_level(tokens, delim_match, lb_next, rbrace, |stream|::FK_SEMI) > 0;
+    let has_semi: bool8 = |scan_mod|::find_top_level(tokens, delim_match, lb_next, rbrace, |stream|::FK_SEMI) > 0;
     transition has_semi {
         true ->
             start_inline_brace_block(
@@ -882,7 +882,7 @@ machine start_record_or_block_brace(
                 },
                 _ -> {}
             };
-            let has_comments: bool = |scan_mod|::range_has_internal_comments(tokens, lbrace, rb_next);
+            let has_comments: bool8 = |scan_mod|::range_has_internal_comments(tokens, lbrace, rb_next);
             transition items.len == 0 && !has_comments {
                 true -> {
                     $scratch_top = saved_top;
@@ -891,9 +891,9 @@ machine start_record_or_block_brace(
                 },
                 _ -> {
                     let flat: u64 = |scan_mod|::measure_inline_width(source_bytes, tokens, token_count, comments, generic_close, lbrace, rb_next);
-                    let has_multiline: bool = |scan_mod|::expr_wants_multiline(tokens, comments, lb_next, rbrace);
+                    let has_multiline: bool8 = |scan_mod|::expr_wants_multiline(tokens, comments, lb_next, rbrace);
                     let current_column: u64 = |printer_emit|::col(out_buffer);
-                    let fits: bool = !has_comments && !has_multiline && flat <= rules.array_width && current_column <= rules.max_width && flat <= rules.max_width - current_column;
+                    let fits: bool8 = !has_comments && !has_multiline && flat <= rules.array_width && current_column <= rules.max_width && flat <= rules.max_width - current_column;
                     match fits {
                         true -> {
                             |printer_emit|::emit_token_text(source_bytes, tokens, comments, lbrace, output_bytes, out_buffer);
@@ -969,10 +969,10 @@ machine start_parenthesized_expression(
         _ -> {}
     };
     let flat: u64 = |scan_mod|::measure_inline_width(source_bytes, tokens, token_count, comments, generic_close, lparen, rp_next);
-    let has_comments: bool = |scan_mod|::range_has_internal_comments(tokens, lparen, rp_next);
-    let has_multiline: bool = |scan_mod|::expr_wants_multiline(tokens, comments, lp_next, rparen);
+    let has_comments: bool8 = |scan_mod|::range_has_internal_comments(tokens, lparen, rp_next);
+    let has_multiline: bool8 = |scan_mod|::expr_wants_multiline(tokens, comments, lp_next, rparen);
     let current_column: u64 = |printer_emit|::col(out_buffer);
-    let fits: bool = !has_comments && !has_multiline && current_column <= rules.max_width && flat <= rules.max_width - current_column;
+    let fits: bool8 = !has_comments && !has_multiline && current_column <= rules.max_width && flat <= rules.max_width - current_column;
     match {
         fits -> {
             |printer_emit|::emit_token_text(source_bytes, tokens, comments, lparen, output_bytes, out_buffer);
@@ -1387,8 +1387,8 @@ public machine print(
         let block_end: u64 = frame.b;
         let block_kind: u8 = frame.subkind;
         let indent: u64 = frame.indent;
-        let first_item: bool = (frame.flags & 1u8) != 0;
-        let prev_was_machine: bool = (frame.flags & 2u8) != 0;
+        let first_item: bool8 = (frame.flags & 1u8) != 0;
+        let prev_was_machine: bool8 = (frame.flags & 2u8) != 0;
         transition {
             item_position >= block_end -> {},
             _ -> {
@@ -1634,7 +1634,7 @@ public machine print(
             _ -> {
                 let token_kind: u8 = |scan_mod|::tok_kind(tokens, cursor_index);
                 let cont_ind: u64 = |printer_emit|::add_indent(indent, rules.indent_width);
-                let is_transition: bool = (token_kind == |stream|::FK_KW_TRANSITION || token_kind == |stream|::FK_KW_MATCH) && |scan_mod|::find_top_level(
+                let is_transition: bool8 = (token_kind == |stream|::FK_KW_TRANSITION || token_kind == |stream|::FK_KW_MATCH) && |scan_mod|::find_top_level(
                     tokens,
                     delim_match,
                     cursor_index + 1,
@@ -1653,7 +1653,7 @@ public machine print(
                     true -> |scan_mod|::find_matching_delim(delim_match, cursor_index, range_end),
                     _ -> 0
                 };
-                let chain_break: bool = token_kind == |stream|::FK_DOT && |printer_emit|::col(out_buffer) > |printer_emit|::add_indent(
+                let chain_break: bool8 = token_kind == |stream|::FK_DOT && |printer_emit|::col(out_buffer) > |printer_emit|::add_indent(
                     indent,
                     rules.chain_width
                 ) && range_end >= 3 && cursor_index <= range_end - 3 && |scan_mod|::tok_kind(tokens, cursor_index + 1) == |stream|::FK_IDENT && (|scan_mod|::tok_kind(
@@ -1664,7 +1664,7 @@ public machine print(
                     true -> rules.max_width - 20,
                     _ -> 0
                 };
-                let bin_break: bool = cursor_index > range_start && (token_kind == |stream|::FK_AMP2 || token_kind == |stream|::FK_PIPE2) && |printer_emit|::col(out_buffer) > max_sub20;
+                let bin_break: bool8 = cursor_index > range_start && (token_kind == |stream|::FK_AMP2 || token_kind == |stream|::FK_PIPE2) && |printer_emit|::col(out_buffer) > max_sub20;
 
                 match {
                     is_transition -> {
@@ -2085,7 +2085,7 @@ public machine print(
                 let arm_start: u64 = current_item.start as u64;
                 let arm_end: u64 = current_item.end as u64;
                 let comma1: u64 = current_item.comma as u64;
-                let is_last: bool = arm_index + 1 == arm_count;
+                let is_last: bool8 = arm_index + 1 == arm_count;
 
                 |printer_emit|::emit_leading_comments_and_blank(
                     source_bytes,
@@ -2186,12 +2186,12 @@ public machine print(
                                     rhs_start,
                                     arm_end
                                 );
-                                let rhs_is_block: bool = |scan_mod|::tok_kind(tokens, rhs_start) == |stream|::FK_LBRACE;
-                                let rhs_is_multiline: bool = |scan_mod|::expr_wants_multiline(tokens, comments, rhs_start, arm_end);
-                                let arrow_trailing: bool = |printer_emit|::has_trailing(tokens, arrow);
-                                let rhs_ld: bool = |printer_emit|::has_leading(tokens, rhs_start);
+                                let rhs_is_block: bool8 = |scan_mod|::tok_kind(tokens, rhs_start) == |stream|::FK_LBRACE;
+                                let rhs_is_multiline: bool8 = |scan_mod|::expr_wants_multiline(tokens, comments, rhs_start, arm_end);
+                                let arrow_trailing: bool8 = |printer_emit|::has_trailing(tokens, arrow);
+                                let rhs_ld: bool8 = |printer_emit|::has_leading(tokens, rhs_start);
                                 let current_column: u64 = |printer_emit|::col(out_buffer);
-                                let fits: bool = rules.max_width > 0 && current_column <= rules.max_width - 1 && flat_rhs <= (rules.max_width - 1) - current_column;
+                                let fits: bool8 = rules.max_width > 0 && current_column <= rules.max_width - 1 && flat_rhs <= (rules.max_width - 1) - current_column;
                                 let rhs_ind: u64 = |printer_emit|::add_indent(indent, rules.indent_width);
                                 match {
                                     rhs_is_block && !arrow_trailing && !rhs_ld -> {
@@ -2372,7 +2372,7 @@ public machine print(
                 let current_item: |scan_mod|::ListItem = scratch[base + item_index];
                 let span_start: u64 = current_item.start as u64;
                 let range_end: u64 = current_item.end as u64;
-                let is_last: bool = item_index + 1 == item_count;
+                let is_last: bool8 = item_index + 1 == item_count;
                 |printer_emit|::emit_leading_comments_and_blank(
                     source_bytes,
                     tokens,
@@ -2514,14 +2514,14 @@ public machine print(
         match semicolon_plus_one > 0 {
             true -> {
                 let span_start: u64 = semicolon_plus_one - 1;
-                let brace_open_index: bool = match statement_end_index > start && |printer_emit|::has_trailing(tokens, statement_end_index - 1) {
+                let brace_open_index: bool8 = match statement_end_index > start && |printer_emit|::has_trailing(tokens, statement_end_index - 1) {
                     true -> {
                         |printer_emit|::emit_trailing_comment(source_bytes, tokens, comments, statement_end_index - 1, output_bytes, out_buffer);
                         true
                     },
                     _ -> false
                 };
-                let brace_close_index: bool = match |printer_emit|::has_leading(tokens, span_start) {
+                let brace_close_index: bool8 = match |printer_emit|::has_leading(tokens, span_start) {
                     true -> {
                         |printer_emit|::emit_leading_comments_and_blank(
                             source_bytes,
@@ -2578,14 +2578,14 @@ public machine print(
         let indent: u64 = frame.indent;
         match next < end && |scan_mod|::tok_kind(tokens, next) == |stream|::FK_SEMI {
             true -> {
-                let brace_open_index: bool = match next > start && |printer_emit|::has_trailing(tokens, next - 1) {
+                let brace_open_index: bool8 = match next > start && |printer_emit|::has_trailing(tokens, next - 1) {
                     true -> {
                         |printer_emit|::emit_trailing_comment(source_bytes, tokens, comments, next - 1, output_bytes, out_buffer);
                         true
                     },
                     _ -> false
                 };
-                let brace_close_index: bool = match |printer_emit|::has_leading(tokens, next) {
+                let brace_close_index: bool8 = match |printer_emit|::has_leading(tokens, next) {
                     true -> {
                         |printer_emit|::emit_leading_comments_and_blank(source_bytes, tokens, comments, rules, next, indent, false, output_bytes, out_buffer);
                         true

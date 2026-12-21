@@ -41,7 +41,7 @@ public data PlanLaidSchemaField [copy] {
     schema_field_slot: u32;
     key: u64;
     declaration_position: u32;
-    has_identity: bool;
+    has_identity: bool8;
     identity: u64;
     byte_size: u64;
     byte_alignment: u64;
@@ -50,7 +50,7 @@ public data PlanLaidSchemaField [copy] {
 }
 
 public data LayoutPlacementEntry [copy] {
-    has_member_identity: bool;
+    has_member_identity: bool8;
     member_identity: u64;
     field_name_id: u32;
     placement_kind: u8;
@@ -69,14 +69,14 @@ public data RecordStorageResolution [copy] {
 }
 
 public data StorageGeometry [copy] {
-    known: bool;
+    known: bool8;
     byte_size: u64;
     byte_alignment: u64;
 }
 
 public data FixedStoragePlanHeader [copy] {
     kind: u8;
-    has_size: bool;
+    has_size: bool8;
     byte_size: u64;
     byte_alignment: u64;
     overlay_member_count: u64;
@@ -88,9 +88,9 @@ machine entry_matches_field(
     field: PlanLaidSchemaField,
     field_name_id: u32,
     entry: LayoutPlacementEntry
-) -> bool
+) -> bool8
     reaches none {
-    let same_identity: bool = field.has_identity == entry.has_member_identity && (!field.has_identity || field.identity == entry.member_identity);
+    let same_identity: bool8 = field.has_identity == entry.has_member_identity && (!field.has_identity || field.identity == entry.member_identity);
     same_identity && (field.has_identity || entry.field_name_id == field_name_id)
 }
 
@@ -111,7 +111,7 @@ public machine resolve_plan_laid_record_storage(
         field_name_id: u32,
         entries: @[LayoutPlacementEntry],
         entry_index: u64,
-        has_direct: bool,
+        has_direct: bool8,
         direct_offset: u64,
         fragment_count: u64
     ) -> RecordStorageResolution

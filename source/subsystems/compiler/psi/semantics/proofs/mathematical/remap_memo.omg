@@ -22,7 +22,7 @@ public data RemapOverflowEntry [copy] {
 }
 
 public data RemapLookup [copy] {
-    found: bool;
+    found: bool8;
     result: |it|::GenHandle;
 }
 

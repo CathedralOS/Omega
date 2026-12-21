@@ -28,7 +28,7 @@ public data SharedPsi {
     bytes: [u8; MAX_ARTIFACT_BYTES];
     length: u64;
     manifest: [u8; 32];
-    disagree: bool;
+    disagree: bool8;
 }
 
 public data Workspace {
@@ -66,7 +66,7 @@ public data Outcome [copy] {
 machine admits_slot(
     checked: @|frontend|::Stage06Workspace,
     slot: |targets|::EntrySlotInfo
-) -> bool {
+) -> bool8 {
     slot.exists && slot.slot_kind == |targets|::ENTRY_SLOT_KIND_PRIMARY && slot.schema == |targets|::ENTRY_SCHEMA_HOSTED_APP && slot.visible_param_count == 0
         && !|frontend|::has_free_machine(checked, "build") && |frontend|::has_free_machine(checked, "main")
 }
@@ -75,7 +75,7 @@ machine admits_slot(
 public machine check_default_application(
     checked: @|frontend|::Stage06Workspace,
     slot: |targets|::EntrySlotInfo
-) -> bool {
+) -> bool8 {
     admits_slot(checked, slot) && |frontend|::has_checked_application_entry(checked, "main")
 }
 
@@ -85,7 +85,7 @@ public machine verify_checked_default_application(
     checked: @|frontend|::Stage06Workspace,
     slot: |targets|::EntrySlotInfo,
     workspace: @mutable Workspace
-) -> bool
+) -> bool8
     crashes? Trap {
     transition {
         !check_default_application(checked, slot) -> false,
@@ -109,7 +109,7 @@ public machine verify_checked_bound_application(
     name: @[u8],
     expected: u64,
     workspace: @mutable Workspace
-) -> bool
+) -> bool8
     crashes? Trap {
     let published: |frontend|::ApplicationPublication = publish_bound_application(
         checked,
@@ -126,7 +126,7 @@ machine verify_checked_publication(
     published: |frontend|::ApplicationPublication,
     target: u8,
     workspace: @mutable Workspace
-) -> bool {
+) -> bool8 {
     transition {
         !published.ok || published.written == 0 || published.written > workspace.artifact.length -> false,
         _ -> {
@@ -145,7 +145,7 @@ machine verify_checked_publication(
 public machine emit_default_application(
     checked: @|frontend|::Stage06Workspace,
     slot: |targets|::EntrySlotInfo,
-    portable: bool,
+    portable: bool8,
     installed_policy: @mutable |entry_candidates|::InstalledProjection,
     workspace: @mutable Workspace,
     image: @mutable [u8]
@@ -195,7 +195,7 @@ public machine emit_bound_application(
     slot: |targets|::EntrySlotInfo,
     name: @[u8],
     expected: u64,
-    portable: bool,
+    portable: bool8,
     installed_policy: @mutable |entry_candidates|::InstalledProjection,
     workspace: @mutable Workspace,
     image: @mutable [u8]
@@ -215,7 +215,7 @@ public machine emit_bound_application(
 machine finish_application(
     published: |frontend|::ApplicationPublication,
     slot: |targets|::EntrySlotInfo,
-    portable: bool,
+    portable: bool8,
     installed_policy: @mutable |entry_candidates|::InstalledProjection,
     workspace: @mutable Workspace,
     image: @mutable [u8]
@@ -349,7 +349,7 @@ public machine verify_saved_for_execution(
     artifact: @[u8],
     limits: |closed|::PsiLoadLimits,
     target: u8,
-    contained: bool,
+    contained: bool8,
     ids: @mutable [|prefix|::IdentitySlot],
     scratch: @mutable SavedVerifyScratch
 ) -> SavedExecutionCheck {
@@ -521,7 +521,7 @@ public machine retain_portable(
     workspace: @Workspace,
     length: u64,
     manifest: [u8; 32]
-) -> bool {
+) -> bool8 {
     transition {
         length == 0 || length > workspace.artifact.length || length > retained.bytes.length -> false,
         retained.length == 0 -> {

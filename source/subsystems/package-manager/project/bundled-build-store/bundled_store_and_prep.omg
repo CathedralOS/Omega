@@ -78,30 +78,30 @@ public machine format_entry_file_name(
 // =========================================================================
 
 public data BackingSummary [copy] {
-    has_frozen: bool;
-    programs_empty: bool;
-    directories_empty: bool;
-    has_delegated_fs: bool;
-    has_network: bool;
+    has_frozen: bool8;
+    programs_empty: bool8;
+    directories_empty: bool8;
+    has_delegated_fs: bool8;
+    has_network: bool8;
 }
 
 public data BundledChildInfo [copy] {
-    is_bundled_request: bool;
-    is_bundled_lineage: bool;
-    is_bundled_resolution: bool;
-    has_successor_capture: bool;
+    is_bundled_request: bool8;
+    is_bundled_lineage: bool8;
+    is_bundled_resolution: bool8;
+    has_successor_capture: bool8;
     backing: BackingSummary;
 }
 
 public machine backing_is_empty(
     b: BackingSummary
-) -> bool {
+) -> bool8 {
     !b.has_frozen && b.programs_empty && b.directories_empty && !b.has_delegated_fs && !b.has_network
 }
 
 public machine is_eligible_bundled_child(
     info: BundledChildInfo
-) -> bool {
+) -> bool8 {
     info.is_bundled_request && info.is_bundled_lineage && info.is_bundled_resolution && !info.has_successor_capture && backing_is_empty(info.backing)
 }
 
@@ -110,7 +110,7 @@ machine targets_strictly_sorted_loop(
     targets: @[u32],
     len: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires len <= targets.length, len >= 2u64, idx <= len - 1u64
     terminates by len - idx {
     transition idx < len - 1u64 {
@@ -127,7 +127,7 @@ machine targets_strictly_sorted_loop(
 public machine targets_already_canonical(
     targets: @[u32],
     len: u64
-) -> bool
+) -> bool8
     requires len <= targets.length {
     transition len <= 1u64 {
         true -> true,
@@ -136,7 +136,7 @@ public machine targets_already_canonical(
 }
 
 public data StoreCountResult [copy] {
-    ok: bool;
+    ok: bool8;
     len: u64;
 }
 
@@ -147,7 +147,7 @@ public data RetainedEntry [copy] {
 }
 
 public data RetainedLookup [copy] {
-    found: bool;
+    found: bool8;
     revision: u64;
 }
 
@@ -310,7 +310,7 @@ public machine retain_in_memory(
 
 public data TargetPrepRow [copy] {
     target_id: u32;
-    accepted_ok: bool;
+    accepted_ok: bool8;
 }
 
 machine target_in_lock_with_compiler_loop(
@@ -320,7 +320,7 @@ machine target_in_lock_with_compiler_loop(
     target_id: u32,
     current_compiler: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires lock_len <= lock_targets.length, lock_len <= lock_compilers.length, idx <= lock_len
     terminates by lock_len - idx {
     transition idx < lock_len {
@@ -338,7 +338,7 @@ machine target_in_lock_with_compiler_loop(
 
 machine prepare_target_rows_slice_loop(
     req_targets: @[u32],
-    has_lock: bool,
+    has_lock: bool8,
     lock_targets: @[u32],
     lock_compilers: @[u64],
     current_compiler: u64,
@@ -350,7 +350,7 @@ machine prepare_target_rows_slice_loop(
     transition idx < req_targets.length {
         true -> {
             let tid: u32 = req_targets[idx];
-            let ok: bool = match has_lock {
+            let ok: bool8 = match has_lock {
                 false -> true,
                 true -> target_in_lock_with_compiler_loop(lock_targets, lock_compilers, lock_targets.length, tid, current_compiler, 0u64)
             };
@@ -365,7 +365,7 @@ machine prepare_target_rows_slice_loop(
 // multi-target request retains per-target status so sibling targets still compile.
 public machine begin_preparation_targets_into(
     req_targets: @[u32],
-    has_lock: bool,
+    has_lock: bool8,
     lock_targets: @[u32],
     lock_compilers: @[u64],
     current_compiler: u64,
@@ -393,7 +393,7 @@ machine any_row_ok_loop(
     rows: @[TargetPrepRow],
     len: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires len <= rows.length, idx <= len
     terminates by len - idx {
     transition idx < len {
@@ -408,8 +408,8 @@ machine any_row_ok_loop(
 }
 
 public machine check_source_acquisitions_policy(
-    has_lock_source: bool,
-    lock_root_matches: bool,
+    has_lock_source: bool8,
+    lock_root_matches: bool8,
     rows: @[TargetPrepRow],
     row_len: u64
 ) -> u8
@@ -426,10 +426,10 @@ public machine check_source_acquisitions_policy(
 }
 
 public machine check_complete_preparation(
-    closure_root_matches: bool,
-    build_unchanged: bool,
-    lock_unchanged: bool,
-    has_root_custody: bool
+    closure_root_matches: bool8,
+    build_unchanged: bool8,
+    lock_unchanged: bool8,
+    has_root_custody: bool8
 ) -> u8 {
     transition !closure_root_matches {
         true -> ERR_ROOT_REQUEST_MISMATCH,
@@ -458,7 +458,7 @@ machine target_in_slice_loop(
     len: u64,
     target_id: u32,
     idx: u64
-) -> bool
+) -> bool8
     requires len <= buf.length, idx <= len
     terminates by len - idx {
     transition idx < len {
@@ -501,7 +501,7 @@ machine append_extra_lock_targets_slice_loop(
         false -> StoreCountResult { ok: true, len: out_len },
         true -> {
             let tid: u32 = lock_targets[idx];
-            let dup: bool = target_in_slice_loop(@out[..], out_len, tid, 0u64);
+            let dup: bool8 = target_in_slice_loop(@out[..], out_len, tid, 0u64);
             match dup {
                 true -> append_extra_lock_targets_slice_loop(lock_targets, idx + 1u64, out_len, out),
                 false -> {
@@ -543,8 +543,8 @@ public data BundledCatalogRow [copy] {
 }
 
 public data BundledCatalogCheckResult [copy] {
-    is_valid: bool;
-    names_strictly_ascending: bool;
+    is_valid: bool8;
+    names_strictly_ascending: bool8;
     conflicting_row_number: u64;
 }
 
@@ -552,9 +552,9 @@ machine catalog_prefix_conflicts(
     rows: @[BundledCatalogRow],
     prefix_count: u64,
     target: BundledCatalogRow,
-    check_name_conflict: bool,
+    check_name_conflict: bool8,
     probe_index: u64
-) -> bool
+) -> bool8
     requires prefix_count <= rows.length
     requires probe_index <= prefix_count
     terminates by prefix_count - probe_index {
@@ -562,8 +562,8 @@ machine catalog_prefix_conflicts(
         false -> false,
         true -> {
             let prior: BundledCatalogRow = rows[probe_index];
-            let dir_conflict: bool = prior.directory_identifier == target.directory_identifier;
-            let name_conflict: bool = check_name_conflict && prior.name_identifier == target.name_identifier;
+            let dir_conflict: bool8 = prior.directory_identifier == target.directory_identifier;
+            let name_conflict: bool8 = check_name_conflict && prior.name_identifier == target.name_identifier;
             transition dir_conflict || name_conflict {
                 true -> true,
                 false -> catalog_prefix_conflicts(rows, prefix_count, target, check_name_conflict, probe_index + 1u64)
@@ -576,7 +576,7 @@ machine scan_bundled_catalog_rows(
     rows: @[BundledCatalogRow],
     row_count: u64,
     row_index: u64,
-    names_strictly_ascending: bool
+    names_strictly_ascending: bool8
 ) -> BundledCatalogCheckResult
     requires row_count <= rows.length
     requires row_index >= 1u64
@@ -593,7 +593,7 @@ machine scan_bundled_catalog_rows(
         true -> {
             let previous: BundledCatalogRow = rows[row_index - 1u64];
             let current: BundledCatalogRow = rows[row_index];
-            let name_still_ascending: bool = names_strictly_ascending && previous.name_identifier < current.name_identifier;
+            let name_still_ascending: bool8 = names_strictly_ascending && previous.name_identifier < current.name_identifier;
             transition !name_still_ascending && previous.name_identifier == current.name_identifier {
                 true -> {
                     BundledCatalogCheckResult {
@@ -657,11 +657,11 @@ public const CAPTURE_MODE_ENTIRE_TREE: u8 = 1;
 // source IDs. Workspace discovery, Build dependencies, live-kept builds, and
 // ineligible sources keep the caller's source catalogue.
 public machine should_isolate_bundled_product_catalogue(
-    has_dependency: bool,
+    has_dependency: bool8,
     purpose: u8,
-    keep_live_bundled_builds: bool,
+    keep_live_bundled_builds: bool8,
     child: BundledChildInfo
-) -> bool {
+) -> bool8 {
     has_dependency && purpose == PURPOSE_PRODUCT && !keep_live_bundled_builds && is_eligible_bundled_child(child)
 }
 
@@ -674,7 +674,7 @@ public data CapturedTreeEntry [copy] {
     path_start: u64;
     path_len: u64;
     node_kind: u8;
-    executable: bool;
+    executable: bool8;
     data_start: u64;
     data_len: u64;
 }
@@ -789,7 +789,7 @@ machine bytes_match_at(
     needle: @[u8],
     hay_idx: u64,
     needle_idx: u64
-) -> bool
+) -> bool8
     requires hay_idx <= haystack.length
     requires needle_idx <= needle.length
     terminates by needle.length - needle_idx {
@@ -814,7 +814,7 @@ machine bytes_contains_loop(
     needle: @[u8],
     pos: u64,
     max_pos: u64
-) -> bool
+) -> bool8
     requires max_pos <= haystack.length
     requires pos <= max_pos
     terminates by max_pos - pos {
@@ -832,7 +832,7 @@ machine bytes_contains_loop(
 machine bytes_contains(
     haystack: @[u8],
     needle: @[u8]
-) -> bool {
+) -> bool8 {
     transition needle.length <= haystack.length {
         false -> false,
         true -> bytes_contains_loop(haystack, needle, 0u64, haystack.length - needle.length)
@@ -845,14 +845,14 @@ machine bytes_contains(
 // import-scoped capture with `--check`/`build`.
 public machine entry_declares_full_tree_product(
     entry_text: @[u8]
-) -> bool {
+) -> bool8 {
     bytes_contains(entry_text, "BuildProduct::Package") || bytes_contains(entry_text, "BuildProduct::Workspace")
 }
 
 public machine select_package_command_capture_mode(
-    has_entry_text: bool,
-    declares_full_tree_product: bool,
-    entry_path_is_canonical: bool
+    has_entry_text: bool8,
+    declares_full_tree_product: bool8,
+    entry_path_is_canonical: bool8
 ) -> u8 {
     match has_entry_text && declares_full_tree_product {
         true -> CAPTURE_MODE_ENTIRE_TREE,

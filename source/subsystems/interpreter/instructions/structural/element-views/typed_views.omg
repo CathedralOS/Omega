@@ -7,13 +7,13 @@ public const U64_MAX_VAL: u64 = 18446744073709551615u64;
 public data TypedLeaf [copy] {
     path_tag: u64;
     scalar_type_tag: u64;
-    has_bounds: bool;
+    has_bounds: bool8;
     min_value: u64;
     max_value: u64;
 }
 
 public data TypedSelectionResult [copy] {
-    ok: bool;
+    ok: bool8;
     position: u64;
     source_leaf: TypedLeaf;
     target_leaf: TypedLeaf;
@@ -44,9 +44,9 @@ machine fail_typed_selection(
 public machine checked_typed_value(
     value_scalar_tag: u64,
     value_num: u64,
-    belongs_to_type: bool,
+    belongs_to_type: bool8,
     leaf: TypedLeaf
-) -> bool {
+) -> bool8 {
     transition (value_scalar_tag != leaf.scalar_type_tag || !belongs_to_type) {
         true -> false,
         false -> {

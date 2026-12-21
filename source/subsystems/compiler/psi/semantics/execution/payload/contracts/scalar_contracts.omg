@@ -2,12 +2,12 @@
 
 public data ValueTypeEntry [copy] {
     value_id: u32;
-    is_unique: bool;
+    is_unique: bool8;
     scalar_type: u32;
 }
 
 public data UniqueTypeLookup [copy] {
-    found: bool;
+    found: bool8;
     scalar_type: u32;
 }
 
@@ -56,7 +56,7 @@ machine bsearch_value_type_step(
 machine value_types_strictly_sorted_step(
     entries: @[ValueTypeEntry],
     idx: u64
-) -> bool
+) -> bool8
     requires 1u64 <= idx && idx <= entries.length
     terminates by entries.length - idx {
     transition idx < entries.length {
@@ -71,7 +71,7 @@ machine value_types_strictly_sorted_step(
 
 machine value_types_strictly_sorted(
     entries: @[ValueTypeEntry]
-) -> bool {
+) -> bool8 {
     match entries.length <= 1u64 {
         true -> true,
         false -> value_types_strictly_sorted_step(entries, 1u64)
@@ -105,7 +105,7 @@ machine ids_has_dup_inner(
     ids: @[u32],
     i: u64,
     j: u64
-) -> bool
+) -> bool8
     requires i < ids.length
     requires j <= ids.length
     terminates by ids.length - j {
@@ -123,7 +123,7 @@ machine ids_has_dup_inner(
 machine ids_has_dup_outer(
     ids: @[u32],
     i: u64
-) -> bool
+) -> bool8
     requires i <= ids.length
     terminates by ids.length - i {
     transition i == ids.length {
@@ -140,7 +140,7 @@ machine ids_has_dup_outer(
 // Mirrors `substitutions.len() == bindings.len()` uniqueness check.
 public machine binding_ids_are_unique(
     ids: @[u32]
-) -> bool {
+) -> bool8 {
     transition ids.length <= 1u64 {
         true -> true,
         false -> {
@@ -156,30 +156,30 @@ public machine postconditions_header_eligible(
     params_len: u64,
     sargs_len: u64,
     sparams_len: u64,
-    erased_scalar_empty: bool,
-    erased_proof_empty: bool
-) -> bool {
+    erased_scalar_empty: bool8,
+    erased_proof_empty: bool8
+) -> bool8 {
     ensures_len > 0u64 && args_len == params_len && sargs_len == sparams_len && erased_scalar_empty && erased_proof_empty
 }
 
 // Mirrors stored postcondition admission in `terminal_postconditions`.
 public machine can_record_stored_postcondition(
-    storage_matched: bool,
-    subject_is_current_scalar_field: bool,
-    scalar_types_match: bool,
-    value_immutable: bool,
-    value_all_bound: bool,
-    canonical_location_valid: bool,
-    obs_type_matches: bool
-) -> bool {
+    storage_matched: bool8,
+    subject_is_current_scalar_field: bool8,
+    scalar_types_match: bool8,
+    value_immutable: bool8,
+    value_all_bound: bool8,
+    canonical_location_valid: bool8,
+    obs_type_matches: bool8
+) -> bool8 {
     storage_matched && subject_is_current_scalar_field && scalar_types_match && value_immutable && value_all_bound && canonical_location_valid
         && obs_type_matches
 }
 
 // Mirrors `case_payload_scalar_types_in` field relevance & scalar requirement.
 public machine case_payload_field_is_valid_scalar(
-    is_erased: bool,
-    is_scalar: bool
-) -> bool {
+    is_erased: bool8,
+    is_scalar: bool8
+) -> bool8 {
     !is_erased && is_scalar
 }

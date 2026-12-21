@@ -8,7 +8,7 @@ public trait ValueIdentityTests {
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition cond {
@@ -583,8 +583,8 @@ public machine test_unbounded_value_identity_and_csr_beyond_64_nodes()
         bind_dst_loc: 0u64
     };
 
-    mutable rel_nodes: [bool; 72];
-    mutable rel_edges: [bool; 72];
+    mutable rel_nodes: [bool8; 72];
+    mutable rel_edges: [bool8; 72];
     fill_bool(@mutable rel_nodes[..], true, 0u64);
     fill_bool(@mutable rel_edges[..], true, 0u64);
     rel_edges[71u64] = false; // disable backedge for acyclic case
@@ -596,7 +596,7 @@ public machine test_unbounded_value_identity_and_csr_beyond_64_nodes()
     mutable edge_targets: [u64; 72];
     mutable worklist: [u64; 72];
     mutable before_masks: [u64; 72];
-    mutable initialized: [bool; 72];
+    mutable initialized: [bool8; 72];
 
     // 1. Legacy 16-node / 32-edge wrappers fail closed on 72 nodes.
     require_true(|vi|::require_acyclic_relevant(72u64, 0u64, 1u64, @edges[..], 1u64) == |vi|::ACYCLIC_CROSSES_CYCLE);
@@ -815,8 +815,8 @@ public machine test_unbounded_value_identity_and_csr_beyond_64_nodes()
     }
 
     machine fill_bool(
-        buf: @mutable [bool],
-        val: bool,
+        buf: @mutable [bool8],
+        val: bool8,
         idx: u64
     )
         requires idx <= buf.length

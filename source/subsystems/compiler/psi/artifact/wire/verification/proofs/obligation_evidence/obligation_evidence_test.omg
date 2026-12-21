@@ -14,7 +14,7 @@ public machine run_obligation_evidence_test<const Test: ObligationEvidenceTestFn
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap
     reaches none {

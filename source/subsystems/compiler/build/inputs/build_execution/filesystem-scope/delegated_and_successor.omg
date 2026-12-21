@@ -55,7 +55,7 @@ public data MemoryReadResult [copy] {
 public data DelegatedFilesystemHeader [copy] {
     id: u64;
     backing_kind: u8;
-    memory_writable: bool;
+    memory_writable: bool8;
     directory_handle: u64;
     directory_access: u8;
     directory_provider: u8;
@@ -65,7 +65,7 @@ public data SuccessorSourceEntry [copy] {
     name: |core|::TextSpan;
     entry_kind: u8;
     payload: |core|::TextSpan;
-    executable: bool;
+    executable: bool8;
 }
 
 public data SuccessorFreezeOutcome [copy] {
@@ -90,8 +90,7 @@ machine lower_bound_dirs(
     requires lo <= hi
     requires hi <= dirs.length
     ensures result <= hi
-    terminates by hi - lo
-{
+    terminates by hi - lo {
     transition lo < hi {
         false -> lo,
         true -> {
@@ -131,8 +130,7 @@ machine lower_bound_files(
     requires lo <= hi
     requires hi <= files.length
     ensures result <= hi
-    terminates by hi - lo
-{
+    terminates by hi - lo {
     transition lo < hi {
         false -> lo,
         true -> {
@@ -167,11 +165,10 @@ machine dirs_strictly_sorted_loop(
     dirs: @[|core|::TextSpan],
     dir_count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires dir_count <= dirs.length
     requires idx >= 1u64 && idx <= dir_count
-    terminates by dir_count - idx
-{
+    terminates by dir_count - idx {
     transition idx >= dir_count {
         true -> true,
         false -> {
@@ -187,9 +184,8 @@ machine dirs_strictly_sorted(
     pool: @[u8],
     dirs: @[|core|::TextSpan],
     dir_count: u64
-) -> bool
-    requires dir_count <= dirs.length
-{
+) -> bool8
+    requires dir_count <= dirs.length {
     transition dir_count == 0u64 {
         true -> true,
         false -> {
@@ -211,11 +207,10 @@ machine files_strictly_sorted_loop(
     files: @[MemoryFileEntry],
     file_count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires file_count <= files.length
     requires idx >= 1u64 && idx <= file_count
-    terminates by file_count - idx
-{
+    terminates by file_count - idx {
     transition idx >= file_count {
         true -> true,
         false -> {
@@ -231,9 +226,8 @@ machine files_strictly_sorted(
     pool: @[u8],
     files: @[MemoryFileEntry],
     file_count: u64
-) -> bool
-    requires file_count <= files.length
-{
+) -> bool8
+    requires file_count <= files.length {
     transition file_count == 0u64 {
         true -> true,
         false -> {
@@ -255,9 +249,8 @@ public machine memory_contains_dir(
     dirs: @[|core|::TextSpan],
     dir_count: u64,
     target: |core|::TextSpan
-) -> bool
-    requires dir_count <= dirs.length
-{
+) -> bool8
+    requires dir_count <= dirs.length {
     transition dirs_strictly_sorted(pool, dirs, dir_count) {
         false -> false,
         true -> {
@@ -275,9 +268,8 @@ public machine memory_contains_file(
     files: @[MemoryFileEntry],
     file_count: u64,
     target: |core|::TextSpan
-) -> bool
-    requires file_count <= files.length
-{
+) -> bool8
+    requires file_count <= files.length {
     transition files_strictly_sorted(pool, files, file_count) {
         false -> false,
         true -> {
@@ -296,13 +288,12 @@ machine has_file_ancestor(
     file_count: u64,
     name: |core|::TextSpan,
     cursor: u64
-) -> bool
+) -> bool8
     requires file_count <= files.length
     requires name.offset <= pool.length
     requires name.len <= pool.length - name.offset
     requires cursor <= name.len
-    terminates by name.len - cursor
-{
+    terminates by name.len - cursor {
     transition cursor == name.len {
         true -> false,
         false -> {
@@ -327,13 +318,12 @@ machine parent_dirs_fit(
     name: |core|::TextSpan,
     cursor: u64,
     rem: u64
-) -> bool
+) -> bool8
     requires dir_count <= dirs.length
     requires name.offset <= pool.length
     requires name.len <= pool.length - name.offset
     requires cursor <= name.len
-    terminates by name.len - cursor
-{
+    terminates by name.len - cursor {
     transition cursor == name.len {
         true -> true,
         false -> {
@@ -363,8 +353,7 @@ machine shift_dirs_right(
 )
     requires insert_at <= cursor
     requires cursor < dirs.length
-    terminates by cursor - insert_at
-{
+    terminates by cursor - insert_at {
     transition cursor == insert_at {
         true -> {},
         false -> {
@@ -381,8 +370,7 @@ machine shift_files_right(
 )
     requires insert_at <= cursor
     requires cursor < files.length
-    terminates by cursor - insert_at
-{
+    terminates by cursor - insert_at {
     transition cursor == insert_at {
         true -> {},
         false -> {
@@ -399,8 +387,7 @@ machine insert_dir_sorted(
     target: |core|::TextSpan
 ) -> MemoryTreeCounts
     requires dir_count <= dirs.length
-    ensures result.dir_count <= dirs.length
-{
+    ensures result.dir_count <= dirs.length {
     let pos: u64 = lower_bound_dirs(pool, dirs, 0u64, dir_count, target);
     transition pos < dir_count {
         true -> {
@@ -450,8 +437,7 @@ machine insert_parent_dirs(
     requires name.len <= pool.length - name.offset
     requires cursor <= name.len
     ensures result.dir_count <= dirs.length
-    terminates by name.len - cursor
-{
+    terminates by name.len - cursor {
     transition cursor == name.len {
         true -> MemoryTreeCounts { status: FS_OK, file_count: 0u64, dir_count: dir_count },
         false -> {
@@ -483,8 +469,7 @@ public machine memory_write_file(
     requires file_count <= files.length
     requires dir_count <= dirs.length
     ensures result.file_count <= files.length
-    ensures result.dir_count <= dirs.length
-{
+    ensures result.dir_count <= dirs.length {
     transition !|core|::relative_name_is_canonical(pool, name, false) || !|core|::span_valid(content, pool.length) || !files_strictly_sorted(
             pool,
             files,
@@ -517,13 +502,13 @@ public machine memory_write_file(
                                         dir_count: dir_count
                                     },
                                 false -> {
-                                    let file_exists: bool = memory_contains_file(pool, files, file_count, name);
+                                    let file_exists: bool8 = memory_contains_file(pool, files, file_count, name);
                                     let need_file_slot: u64 = match file_exists {
                                         true -> 0u64,
                                         false -> 1u64
                                     };
                                     let dirs_rem: u64 = dirs.length - dir_count;
-                                    let dirs_fit: bool = parent_dirs_fit(pool, dirs, dir_count, name, 0u64, dirs_rem);
+                                    let dirs_fit: bool8 = parent_dirs_fit(pool, dirs, dir_count, name, 0u64, dirs_rem);
                                     transition need_file_slot > files.length - file_count || !dirs_fit {
                                         true -> MemoryTreeCounts {
                                                 status: FS_ERR_CAPACITY,
@@ -562,8 +547,7 @@ machine insert_or_replace_file(
 ) -> MemoryTreeCounts
     requires file_count <= files.length
     ensures result.file_count <= files.length
-    ensures result.dir_count == next_dirs
-{
+    ensures result.dir_count == next_dirs {
     let pos: u64 = lower_bound_files(pool, files, 0u64, file_count, name);
     transition pos < file_count {
         true -> {
@@ -624,8 +608,7 @@ public machine memory_create_dir(
     requires file_count <= files.length
     requires dir_count <= dirs.length
     ensures result.file_count == file_count
-    ensures result.dir_count <= dirs.length
-{
+    ensures result.dir_count <= dirs.length {
     transition !|core|::relative_name_is_canonical(pool, name, false) {
         true -> MemoryTreeCounts {
                 status: FS_ERR_INVALID_INPUT,
@@ -680,8 +663,7 @@ public machine memory_read_file(
     name: |core|::TextSpan
 ) -> MemoryReadResult
     requires file_count <= files.length
-    requires dir_count <= dirs.length
-{
+    requires dir_count <= dirs.length {
     let empty: |core|::TextSpan = |core|::TextSpan { offset: 0u64, len: 0u64 };
     transition !|core|::relative_name_is_canonical(pool, name, false) {
         true -> MemoryReadResult { status: FS_ERR_INVALID_INPUT, content: empty },
@@ -707,7 +689,7 @@ public machine memory_read_file(
 
 public machine delegated_is_writable(
     header: DelegatedFilesystemHeader
-) -> bool {
+) -> bool8 {
     match header.backing_kind == DELEGATED_MEMORY {
         true -> header.memory_writable,
         _ -> header.directory_access == DIR_ACCESS_READ_WRITE
@@ -726,7 +708,7 @@ public machine delegated_provider(
 public machine delegated_equals(
     a: DelegatedFilesystemHeader,
     b: DelegatedFilesystemHeader
-) -> bool {
+) -> bool8 {
     transition a.id == b.id {
         true -> true,
         false -> {
@@ -798,8 +780,7 @@ public machine join_directory_prefix(
     relative: |core|::TextSpan
 ) -> JoinPrefixOutcome
     requires pool_len <= pool.length
-    ensures result.next_pool_len <= pool.length
-{
+    ensures result.next_pool_len <= pool.length {
     let empty: |core|::TextSpan = |core|::TextSpan { offset: 0u64, len: 0u64 };
     transition prefix.offset <= pool_len && relative.offset <= pool_len {
         false -> JoinPrefixOutcome {
@@ -878,8 +859,7 @@ machine finish_join(
     requires relative.offset <= pool.length
     requires relative.len <= pool.length - relative.offset
     requires relative.len <= pool.length - after_sep
-    ensures result.next_pool_len <= pool.length
-{
+    ensures result.next_pool_len <= pool.length {
     let end_pos: u64 = after_sep + relative.len;
     let total_len: u64 = end_pos - pool_len;
     copy_bytes(pool, prefix.offset, pool_len, prefix.len, 0u64);
@@ -904,8 +884,7 @@ machine copy_bytes(
     requires dst <= pool.length
     requires len <= pool.length - dst
     requires idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition idx == len {
         true -> {},
         false -> {
@@ -925,8 +904,7 @@ public machine successor_select_captured_entries(
     relative: |core|::TextSpan,
     out_entries: @mutable [SuccessorSourceEntry]
 ) -> SuccessorFreezeOutcome
-    requires entry_count <= entries.length
-{
+    requires entry_count <= entries.length {
     transition !|core|::span_valid(relative, pool.length) {
         true -> SuccessorFreezeOutcome { status: FS_ERR_INVALID_INPUT, selected_count: 0u64 },
         false -> {
@@ -949,11 +927,10 @@ machine has_captured_directory(
     entry_count: u64,
     relative: |core|::TextSpan,
     idx: u64
-) -> bool
+) -> bool8
     requires entry_count <= entries.length
     requires idx <= entry_count
-    terminates by entry_count - idx
-{
+    terminates by entry_count - idx {
     transition idx == entry_count {
         true -> false,
         false -> {
@@ -974,8 +951,7 @@ machine copy_all_successor_entries(
 ) -> SuccessorFreezeOutcome
     requires entry_count <= entries.length
     requires idx <= entry_count
-    terminates by entry_count - idx
-{
+    terminates by entry_count - idx {
     transition idx == entry_count {
         true -> SuccessorFreezeOutcome { status: FS_OK, selected_count: entry_count },
         false -> {
@@ -1002,8 +978,7 @@ machine filter_successor_children(
     requires entry_count <= entries.length
     requires idx <= entry_count
     requires written <= out_entries.length
-    terminates by entry_count - idx
-{
+    terminates by entry_count - idx {
     transition idx == entry_count {
         true -> SuccessorFreezeOutcome { status: FS_OK, selected_count: written },
         false -> {

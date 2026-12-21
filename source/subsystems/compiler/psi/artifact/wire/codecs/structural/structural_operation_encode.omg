@@ -146,7 +146,7 @@ public data RecordFieldInitializerWire [copy] {
     field: u64;
     value_tag: u8;
     scalar_value: u64;
-    has_range_obligation: bool;
+    has_range_obligation: bool8;
     range_obligation: u64;
     structural_arg: |operands|::StructuralArgument;
 }
@@ -187,7 +187,7 @@ machine has_capacity(
     offset: u64,
     buf_len: u64,
     needed: u64
-) -> bool {
+) -> bool8 {
     offset <= buf_len && needed <= buf_len - offset
 }
 
@@ -249,7 +249,7 @@ machine validate_operand_segment_size(
 
 machine validate_operand_path_size(
     path: @|places|::StructuralPathList,
-    require_nonempty: bool
+    require_nonempty: bool8
 ) -> SizeCheck {
     match {
         path.len > |places|::PL_MAX_SEGMENTS -> size_err(|codec|::CODEC_ERR_COLLECTION_TOO_LONG),
@@ -839,7 +839,7 @@ machine encode_full_call_op(
     claim_transfers: @[|operands|::ClaimTransfer],
     requirement_obligations: @[u64],
     crash_causes: @[u8],
-    has_selected_evidence: bool
+    has_selected_evidence: bool8
 ) -> u8 {
     match callee == 0u64 {
         true -> |codec|::CODEC_ERR_ZERO_IDENTITY,
@@ -1333,7 +1333,7 @@ public machine encode_trapping_integer(
     op: TrappingIntegerWire
 ) -> u8 {
     let row: |scalar|::ProofBearingRow = |scalar|::trapping_row(op.primitive);
-    let unary: bool = row.operands == |scalar|::OPERANDS_EXACT_CAST;
+    let unary: bool8 = row.operands == |scalar|::OPERANDS_EXACT_CAST;
     let size: u64 = match unary {
         true -> 10,
         false -> 18
@@ -1411,7 +1411,7 @@ public machine encode_integer_bit_op(
 public machine encode_structural_scalar_field_read(
     writer: @mutable |wire|::WireWriter,
     buf: @mutable [u8],
-    is_boolean: bool,
+    is_boolean: bool8,
     source: u64,
     path: @[|fields|::CanonicalStructuralSegment],
     field: u64
@@ -1468,7 +1468,7 @@ public machine encode_structural_scalar_field_store(
     path: @|places|::StructuralPathList,
     field: u64,
     value: u64,
-    has_range_obligation: bool,
+    has_range_obligation: bool8,
     range_obligation: u64
 ) -> u8 {
     let tag: u8 = match has_range_obligation {
@@ -1504,7 +1504,7 @@ machine encode_field_store(
     value: u64,
     range_obligation: u64
 ) -> u8 {
-    let has_range_obligation: bool = opcode == OP_STRUCTURAL_SCALAR_FIELD_STORE_RANGED;
+    let has_range_obligation: bool8 = opcode == OP_STRUCTURAL_SCALAR_FIELD_STORE_RANGED;
     match destination == 0u64 || field == 0u64 || value == 0u64 || (has_range_obligation && range_obligation == 0u64) {
         true -> |codec|::CODEC_ERR_ZERO_IDENTITY,
         false -> {
@@ -1564,7 +1564,7 @@ public machine encode_establish_array(
     operation: u8,
     elements: @[u64]
 ) -> u8 {
-    let structural: bool = operation == OP_ESTABLISH_STRUCTURAL_ARRAY;
+    let structural: bool8 = operation == OP_ESTABLISH_STRUCTURAL_ARRAY;
     let payload: SizeCheck = validate_ids_size(elements);
     // A structural operand adds an access tag and a zero segment count.
     let extra: u64 = match structural {
@@ -1798,7 +1798,7 @@ public machine encode_move_structural_value(
 
 public machine is_structural_measure(
     opcode: u8
-) -> bool {
+) -> bool8 {
     opcode == OP_ELEMENT_VIEW_LENGTH || opcode == OP_BYTE_SEQUENCE_LENGTH || opcode == OP_FIXED_ARRAY_LENGTH || opcode == OP_STORAGE_ALIGNMENT
         || opcode == OP_STORAGE_ADDRESS
 }
@@ -2033,7 +2033,7 @@ public machine encode_establish_primitive_local(
     writer: @mutable |wire|::WireWriter,
     buf: @mutable [u8],
     value: u64,
-    has_range_obligation: bool,
+    has_range_obligation: bool8,
     range_obligation: u64
 ) -> u8 {
     let needed: u64 = match has_range_obligation {
@@ -2183,7 +2183,7 @@ public machine encode_write_only_primitive_store(
     destination: u64,
     path: @|places|::StructuralPathList,
     value: u64,
-    has_range_obligation: bool,
+    has_range_obligation: bool8,
     range_obligation: u64
 ) -> u8 {
     match destination == 0u64 || value == 0u64 || (has_range_obligation && range_obligation == 0u64) {
@@ -2268,7 +2268,7 @@ public machine encode_write_only_primitive_store(
 public machine encode_establish_element_view(
     writer: @mutable |wire|::WireWriter,
     buf: @mutable [u8],
-    is_mutable: bool,
+    is_mutable: bool8,
     destination: u64,
     source: @|operands|::StructuralArgument,
     element_type: u64,
@@ -2433,7 +2433,7 @@ public machine encode_element_view_write(
 public machine encode_subslice(
     writer: @mutable |wire|::WireWriter,
     buf: @mutable [u8],
-    is_element_view: bool,
+    is_element_view: bool8,
     source: @|operands|::StructuralArgument,
     start: u64,
     end: u64,
@@ -2475,7 +2475,7 @@ machine encode_measured_access(
     length: u64,
     obligation: u64
 ) -> u8 {
-    let range: bool = opcode != OP_BYTE_SEQUENCE_READ;
+    let range: bool8 = opcode != OP_BYTE_SEQUENCE_READ;
     let fixed: u64 = match range {
         true -> 33,
         false -> 25

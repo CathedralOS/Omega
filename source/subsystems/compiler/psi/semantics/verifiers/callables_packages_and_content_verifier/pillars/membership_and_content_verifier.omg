@@ -32,25 +32,25 @@ public data MembershipClusterScalarConfig [copy] {
     state_referent_location: |membership_state|::LocPath;
     state_written_location: |membership_state|::LocPath;
     state_fact_entry: |membership_state|::FactEntry;
-    state_unknown_writes: bool;
+    state_unknown_writes: bool8;
     validation_target_domain_id: u64;
 }
 
 public data ContentQuotientsForwardingScalarConfig [copy] {
     quotient_rep_check: |quotient_reps|::QuotientRepCheck;
-    quotient_carrier_owns_linear: bool;
+    quotient_carrier_owns_linear: bool8;
     quotient_carrier_kind: u64;
-    quotient_carrier_has_custody_field: bool;
+    quotient_carrier_has_custody_field: bool8;
     opacity_source_id: u64;
     opacity_segment_kind: u8;
     opacity_view_target_id: u64;
     opacity_window_tip_id: u64;
     opacity_op_spec: |quotient_opacity|::OpOpacityCheckSpec;
-    opacity_case_has_tip: bool;
-    opacity_case_tip_is_opaque: bool;
+    opacity_case_has_tip: bool8;
+    opacity_case_tip_is_opaque: bool8;
     forwarding_law: |content_forwarding|::ContentLaw;
     forwarding_result_place: u64;
-    forwarding_formal_is_owned: bool;
+    forwarding_formal_is_owned: bool8;
     shape_source_operand: |content_shape|::OperandArg;
     shape_result_place: u64;
 }
@@ -58,7 +58,7 @@ public data ContentQuotientsForwardingScalarConfig [copy] {
 public data ClosedConformancesPredicatesReachScalarConfig [copy] {
     conformance_schema_kind: u8;
     conformance_lifetime_param_count: u32;
-    conformance_has_closure: bool;
+    conformance_has_closure: bool8;
     conformance_schema_id: u32;
     conformance_expected_realization: u64;
     conformance_clause_purity: |closed_conformances|::ClausePurityFlags;
@@ -137,7 +137,7 @@ public machine verify_membership_cluster(
                     transition contract_mutable_pairs.length > 0u64 && restored_count == 0u64 {
                         true -> |refusals|::refused(|refusals|::REFUSAL_MEMBERSHIP_MUTABLE_RESTORE_EMPTY, 0u64),
                         false -> {
-                            let issuer_establishes: bool = |membership_promises|::exact_issuer_establishes_result(
+                            let issuer_establishes: bool8 = |membership_promises|::exact_issuer_establishes_result(
                                 promise_domains,
                                 config.promise_machine_id,
                                 config.promise_result_spec,
@@ -178,7 +178,7 @@ public machine verify_membership_cluster(
                                                                 config.state_location.root as u64
                                                             ),
                                                         false -> {
-                                                            let own_carrier_ok: bool = |membership_state|::rewrites_only_own_carrier(
+                                                            let own_carrier_ok: bool8 = |membership_state|::rewrites_only_own_carrier(
                                                                 config.state_destination_location,
                                                                 config.state_referent_location,
                                                                 config.state_written_location
@@ -190,7 +190,7 @@ public machine verify_membership_cluster(
                                                                         config.state_written_location.root as u64
                                                                     ),
                                                                 false -> {
-                                                                    let transfer_survives: bool = |membership_state|::accept_transfer_survives(
+                                                                    let transfer_survives: bool8 = |membership_state|::accept_transfer_survives(
                                                                         config.state_destination_location,
                                                                         config.state_fact_entry.deps_known,
                                                                         config.state_fact_entry.deps_mask,
@@ -198,7 +198,7 @@ public machine verify_membership_cluster(
                                                                         !config.state_unknown_writes,
                                                                         state_writes
                                                                     );
-                                                                    let fact_survives: bool = |membership_state|::fact_survives_invalidation(
+                                                                    let fact_survives: bool8 = |membership_state|::fact_survives_invalidation(
                                                                         config.state_fact_entry,
                                                                         state_dep_pool,
                                                                         config.state_unknown_writes,
@@ -211,7 +211,7 @@ public machine verify_membership_cluster(
                                                                                 config.state_fact_entry.domain_id as u64
                                                                             ),
                                                                         false -> {
-                                                                            let roster_ok: bool = |membership_validation|::validate_roster_canonical(validation_roster);
+                                                                            let roster_ok: bool8 = |membership_validation|::validate_roster_canonical(validation_roster);
                                                                             transition !roster_ok {
                                                                                 true ->
                                                                                     |refusals|::refused(
@@ -219,7 +219,7 @@ public machine verify_membership_cluster(
                                                                                         validation_roster.length
                                                                                     ),
                                                                                 false -> {
-                                                                                    let domains_dense: bool = |membership_validation|::structural_domains_are_dense(validation_domains);
+                                                                                    let domains_dense: bool8 = |membership_validation|::structural_domains_are_dense(validation_domains);
                                                                                     transition !domains_dense {
                                                                                         true ->
                                                                                             |refusals|::refused(
@@ -272,7 +272,7 @@ public machine verify_content_quotients_and_forwarding(
     interval_outputs: @[|content_intervals|::HalfOpenInterval],
     opacity_nodes: @[|quotient_opacity|::QuotientTypeNode],
     opacity_edges: @[u64],
-    opacity_visited_scratch: @mutable [bool],
+    opacity_visited_scratch: @mutable [bool8],
     opacity_stack_scratch: @mutable [u64],
     forwarding_entry_claims: @[|content_forwarding|::EntryClaimRow],
     forwarding_ops: @[|content_forwarding|::ForwardingOp],
@@ -285,19 +285,19 @@ public machine verify_content_quotients_and_forwarding(
     transition opacity_nodes.length == 0u64 || opacity_visited_scratch.length < opacity_nodes.length || opacity_stack_scratch.length < opacity_nodes.length {
         true -> |refusals|::refused(|refusals|::REFUSAL_CONTENT_CAPACITY_EXCEEDED, 2u64),
         false -> {
-            let disjoint_ok: bool = |content_intervals|::intervals_pairwise_disjoint(interval_outputs);
+            let disjoint_ok: bool8 = |content_intervals|::intervals_pairwise_disjoint(interval_outputs);
             transition !disjoint_ok {
                 true -> |refusals|::refused(|refusals|::REFUSAL_CONTENT_INTERVALS_OVERLAP, interval_outputs.length),
                 false -> {
-                    let conserved_ok: bool = |content_intervals|::interval_partition_conserved(interval_inputs, interval_outputs);
+                    let conserved_ok: bool8 = |content_intervals|::interval_partition_conserved(interval_inputs, interval_outputs);
                     transition !conserved_ok {
                         true -> |refusals|::refused(|refusals|::REFUSAL_CONTENT_PARTITION_UNCONSERVED, interval_outputs.length),
                         false -> {
-                            let rep_ok: bool = |quotient_reps|::validate_quotient_rep_row(config.quotient_rep_check);
+                            let rep_ok: bool8 = |quotient_reps|::validate_quotient_rep_row(config.quotient_rep_check);
                             transition !rep_ok {
                                 true -> |refusals|::refused(|refusals|::REFUSAL_CONTENT_QUOTIENT_REP_INVALID, config.quotient_rep_check.quotient_id),
                                 false -> {
-                                    let carrier_ok: bool = |quotient_reps|::validate_quotient_carrier_node(
+                                    let carrier_ok: bool8 = |quotient_reps|::validate_quotient_carrier_node(
                                         config.quotient_carrier_owns_linear,
                                         config.quotient_carrier_kind,
                                         config.quotient_carrier_has_custody_field
@@ -305,7 +305,7 @@ public machine verify_content_quotients_and_forwarding(
                                     transition !carrier_ok {
                                         true -> |refusals|::refused(|refusals|::REFUSAL_CONTENT_QUOTIENT_CARRIER_INVALID, config.quotient_carrier_kind),
                                         false -> {
-                                            let seg_allowed: bool = |quotient_opacity|::quotient_projection_segment_allowed(
+                                            let seg_allowed: bool8 = |quotient_opacity|::quotient_projection_segment_allowed(
                                                 opacity_nodes,
                                                 opacity_edges,
                                                 true,
@@ -318,7 +318,7 @@ public machine verify_content_quotients_and_forwarding(
                                             transition !seg_allowed {
                                                 true -> |refusals|::refused(|refusals|::REFUSAL_CONTENT_QUOTIENT_PROJECTION_LEAK, config.opacity_source_id),
                                                 false -> {
-                                                    let window_ok: bool = |quotient_opacity|::quotient_window_valid(
+                                                    let window_ok: bool8 = |quotient_opacity|::quotient_window_valid(
                                                         opacity_nodes,
                                                         true,
                                                         config.opacity_window_tip_id
@@ -360,7 +360,7 @@ public machine verify_content_quotients_and_forwarding(
                                                                                         forwarding_outcome.code
                                                                                     ),
                                                                                 false -> {
-                                                                                    let disjoint_operands: bool = |content_shape|::validate_disjoint_owned_operands(
+                                                                                    let disjoint_operands: bool8 = |content_shape|::validate_disjoint_owned_operands(
                                                                                         config.shape_source_operand,
                                                                                         shape_parent_operands,
                                                                                         config.shape_result_place
@@ -372,7 +372,7 @@ public machine verify_content_quotients_and_forwarding(
                                                                                                 config.shape_source_operand.place
                                                                                             ),
                                                                                         false -> {
-                                                                                            let memberships_ok: bool = |content_shape|::validate_result_memberships(
+                                                                                            let memberships_ok: bool8 = |content_shape|::validate_result_memberships(
                                                                                                 shape_inherited_memberships,
                                                                                                 shape_derived_memberships,
                                                                                                 shape_declared_memberships
@@ -470,7 +470,7 @@ public machine verify_closed_conformances_predicates_and_reach(
                                         true -> |refusals|::refused(|refusals|::REFUSAL_CLOSED_EFFECTS_MISMATCH, effects_status as u64),
                                         false -> {
                                             mutable budget: |predicate_budget|::PredicateBudget = |predicate_budget|::budget_new();
-                                            let budget_ok: bool = |predicate_budget|::budget_charge_proposition(
+                                            let budget_ok: bool8 = |predicate_budget|::budget_charge_proposition(
                                                 @mutable budget,
                                                 predicate_props,
                                                 predicate_prop_children,

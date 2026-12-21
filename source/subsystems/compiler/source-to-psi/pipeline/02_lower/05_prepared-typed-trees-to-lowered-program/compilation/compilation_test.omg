@@ -10,7 +10,7 @@ public trait Stage05CompilationTests {
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     match cond {
@@ -969,8 +969,8 @@ public machine test_wired_compilation_sibling_modules()
 }
 
 machine fill_bool_slice_step(
-    dst: @mutable [bool],
-    val: bool,
+    dst: @mutable [bool8],
+    val: bool8,
     idx: u64
 )
     requires idx <= dst.length
@@ -1211,12 +1211,12 @@ public machine test_identity_tables_unbounded_slice_flattening_and_mentions()
     init_scalar_chain_step(@mutable nodes[..], @mutable node_args[..], decl_step, 140u64, 0u64);
 
     mutable m_stack: [u64; 140];
-    mutable m_visited: [bool; 140];
+    mutable m_visited: [bool8; 140];
     fill_bool_slice_step(@mutable m_visited[..], true, 0u64);
     require_true(!|comp_ep|::mentions_value_slice(@nodes[..], @node_args[..], 139u64, @mutable m_stack[..], @mutable m_visited[..]));
 
     // Fail-closed negative twin: undersized visited scratch must return true.
-    mutable small_visited: [bool; 100];
+    mutable small_visited: [bool8; 100];
     require_true(|comp_ep|::mentions_value_slice(@nodes[..], @node_args[..], 139u64, @mutable m_stack[..], @mutable small_visited[..]));
 
     // Flip leaf to SCALAR_VALUE -> must report true even with dirty visited scratch.
@@ -1238,7 +1238,7 @@ public machine test_identity_tables_unbounded_slice_flattening_and_mentions()
 
     mutable out_values: [|idt|::ClauseValue; 160];
     mutable out_args: [u64; 160];
-    mutable remap_present: [bool; 80];
+    mutable remap_present: [bool8; 80];
     mutable remap_pos: [u64; 80];
     mutable frame_slot: [u64; 80];
     mutable frame_next_arg: [u64; 80];
@@ -1280,7 +1280,7 @@ public machine test_identity_tables_unbounded_slice_flattening_and_mentions()
     require_true(flat_big.right == 0u64);
 
     // Fail-closed negative twin: undersized remap_present rejects 72-slot span.
-    mutable small_remap_present: [bool; 64];
+    mutable small_remap_present: [bool8; 64];
     let flat_too_small: |idt|::FlattenResult = |comp_ep|::flatten_identity_slice(
         @in_values[..],
         @in_args[..],
@@ -1386,12 +1386,12 @@ public machine test_identity_tables_unbounded_slice_laws_and_table()
         ensures_count: 0u64
     };
     mutable out_formals: [|idt|::ClauseCarrier; 80];
-    mutable mentioned_flags: [bool; 72];
+    mutable mentioned_flags: [bool8; 72];
     mutable named_scalars: [u64; 40];
-    mutable formal_present: [bool; 80];
+    mutable formal_present: [bool8; 80];
     mutable formal_carriers: [|idt|::ClauseCarrier; 80];
     mutable mentions_stack: [u64; 80];
-    mutable mentions_visited: [bool; 80];
+    mutable mentions_visited: [bool8; 80];
 
     // Fail-closed negative twin: undersized named_scalars (35 < 36) must fail closed without dropping.
     mutable small_named: [u64; 35];
@@ -1509,7 +1509,7 @@ public machine test_identity_tables_unbounded_slice_laws_and_table()
     mutable out_law_args: [u64; 80];
 
     mutable pairs: [|idt|::InstanceSupplierPair; 72];
-    mutable remap_present: [bool; 8];
+    mutable remap_present: [bool8; 8];
     mutable remap_pos: [u64; 8];
     mutable frame_slot: [u64; 8];
     mutable frame_next_arg: [u64; 8];
@@ -1688,9 +1688,9 @@ public machine test_mathematics_unbounded_closure_and_capacity_twins()
     mutable out_read: [u64; 16];
     mutable out_confs: [|math|::ConformanceKey; 16];
     mutable out_lemmas: [u64; 16];
-    mutable visited_80: [bool; 80];
+    mutable visited_80: [bool8; 80];
     mutable missing_80: [u64; 80];
-    mutable used_sources_80: [bool; 80];
+    mutable used_sources_80: [bool8; 80];
 
     // Pre-dirty boolean slices to confirm entry zeroing.
     fill_bool_slice_step(@mutable visited_80[..], true, 0u64);
@@ -1725,7 +1725,7 @@ public machine test_mathematics_unbounded_closure_and_capacity_twins()
     check_u64_at(@out_read[..], 4u64, 71u64);
 
     // Negative twin 1: undersized visited scratch fails closed.
-    mutable visited_64: [bool; 64];
+    mutable visited_64: [bool8; 64];
     let short_visited: |math|::MathClosureResult = |comp_ep|::collect_demanded_mathematics_into(
         @machines[..],
         @deps[..],
@@ -1743,7 +1743,7 @@ public machine test_mathematics_unbounded_closure_and_capacity_twins()
     require_true(!short_visited.capacity_ok && !short_visited.has_signature);
 
     // Negative twin 2: undersized used_sources scratch fails closed for source_id 75.
-    mutable used_sources_64: [bool; 64];
+    mutable used_sources_64: [bool8; 64];
     let short_sources: |math|::MathClosureResult = |comp_ep|::collect_demanded_mathematics_into(
         @machines[..],
         @deps[..],

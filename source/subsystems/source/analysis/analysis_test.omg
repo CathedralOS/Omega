@@ -26,7 +26,7 @@ public trait SourceAnalysisTests {
 }
 
 machine require_true(
-    condition: bool
+    condition: bool8
 )
     crashes? Trap {
     transition condition {
@@ -75,7 +75,7 @@ machine count_substring_occurrences(
                     transition needle.length <= haystack_len - cursor {
                         false -> found_count,
                         true -> {
-                            let matches: bool = slice_matches_at(haystack, cursor, haystack_len, needle, 0u64);
+                            let matches: bool8 = slice_matches_at(haystack, cursor, haystack_len, needle, 0u64);
                             let next_count: u64 = match matches {
                                 true -> found_count +% 1u64,
                                 _ -> found_count
@@ -95,7 +95,7 @@ machine slice_matches_at(
     end_limit: u64,
     needle: @[u8],
     offset: u64
-) -> bool
+) -> bool8
     requires end_limit <= haystack.length
     requires start <= end_limit
     requires needle.length <= end_limit - start
@@ -117,7 +117,7 @@ machine bytes_equal_len(
     right: @[u8],
     cursor: u64,
     length: u64
-) -> bool
+) -> bool8
     requires length <= left.length
     requires length <= right.length
     requires cursor <= length
@@ -137,7 +137,7 @@ machine verify_all_prefix_cuts_rejected(
     encoded: @[u8],
     cut_length: u64,
     full_length: u64
-) -> bool
+) -> bool8
     requires full_length <= encoded.length
     requires cut_length <= full_length
     terminates by full_length - cut_length {
@@ -715,7 +715,7 @@ public machine test_wire_codec_round_trip_and_golden_layout()
                                                 |model|::LIFETIME_UNKNOWN,
                                                 |model|::LIFETIME_UNKNOWN
                                             ];
-                                            let has_vias: [bool; 8] = [false, false, true, false, true, true, true, true];
+                                            let has_vias: [bool8; 8] = [false, false, true, false, true, true, true, true];
                                             verify_allocation_wire_matrix(
                                                 0u64,
                                                 @kinds[..],
@@ -742,7 +742,7 @@ machine verify_allocation_wire_matrix(
     index: u64,
     kinds: @[u8],
     lifetimes: @[u8],
-    has_vias: @[bool],
+    has_vias: @[bool8],
     target: |model|::TextSlice,
     subject: |model|::TextSlice,
     via_text: |model|::TextSlice,
@@ -759,7 +759,7 @@ machine verify_allocation_wire_matrix(
         false -> {
             let kind: u8 = kinds[index];
             let life: u8 = lifetimes[index];
-            let has_via: bool = has_vias[index];
+            let has_via: bool8 = has_vias[index];
             mutable finding: |model|::Finding = |model|::Finding {
                 subject_id: 1u64,
                 subject: subject,
@@ -943,7 +943,7 @@ machine sweep_all_four_field_shapes(
     choice_sizes: @[u32],
     choice_aligns: @[u32],
     dp_scratch: @mutable [|ordering|::SubsetBest]
-) -> bool
+) -> bool8
     requires choice_sizes.length == 5u64
     requires choice_aligns.length == 5u64
     requires code <= total_codes
@@ -1011,7 +1011,7 @@ machine sweep_all_four_field_shapes(
             );
             let exact_min: u32 = brute_force_min_pack_four(@fields[..], rec_align);
             let packed_cand: |ordering|::CheckedU32 = |ordering|::pack_order_size(@fields[..], @order_out[..], 4u64, rec_align);
-            let agrees: bool = lb.ok && cand.ok && cand.size == exact_min && packed_cand.ok && packed_cand.value == cand.size;
+            let agrees: bool8 = lb.ok && cand.ok && cand.size == exact_min && packed_cand.ok && packed_cand.value == cand.size;
             transition !agrees {
                 true -> false,
                 false -> sweep_all_four_field_shapes(code + 1u64, total_codes, choice_sizes, choice_aligns, dp_scratch)
@@ -1067,8 +1067,8 @@ public machine test_sparse_layout_constraints()
     let fields: [|constraints|::ConstraintFieldRef; 1] = [|constraints|::ConstraintFieldRef { has_structural_type: true, structural_type_id: 5 }];
     let seeds: [u64; 2] = [200, 100];
     mutable pending: [u64; 3];
-    mutable visited: [bool; 5];
-    mutable constrained: [bool; 6];
+    mutable visited: [bool8; 5];
+    mutable constrained: [bool8; 6];
     let result: |constraints|::ConstraintsOutcome = |constraints|::collect_constrained_declarations(
         @nodes[..],
         4,
@@ -1223,7 +1223,7 @@ public machine test_padding_skips_impossible_interior()
     placements[7].offset = 24;
     mutable config: |model|::Config = |model|::config_default();
     config.min_padding = 8;
-    mutable constrained: [bool; 3];
+    mutable constrained: [bool8; 3];
     mutable order: [u32; 4];
     mutable subsets: [|ordering|::SubsetBest; 16];
     mutable findings: [|model|::Finding; 2];
@@ -1391,8 +1391,8 @@ public machine test_layout_ordering_constraints_and_standalone_padding()
     mutable rec_scratch: [|layout|::MeasuredRecord; 4];
     mutable plc_scratch: [|ordering|::Placement; 16];
     mutable pend_scratch: [u64; 8];
-    mutable vis_scratch: [bool; 4];
-    mutable con_scratch: [bool; 8];
+    mutable vis_scratch: [bool8; 4];
+    mutable con_scratch: [bool8; 8];
     mutable ord_work: [u32; 16];
     mutable findings_out: [|model|::Finding; 4];
     mutable pad_fields_out: [|model|::Field; 16];
@@ -1636,7 +1636,7 @@ machine direct_forward_exists(
     edge_count: u64,
     from_id: u64,
     to_id: u64
-) -> bool
+) -> bool8
     requires edge_count <= edges.length
     requires cursor <= edge_count
     terminates by edge_count - cursor {
@@ -1657,7 +1657,7 @@ machine forwarded_three_vertex(
     edge_count: u64,
     from_id: u64,
     to_id: u64
-) -> bool
+) -> bool8
     requires edge_count <= edges.length {
     from_id == to_id || direct_forward_exists(edges, 0u64, edge_count, from_id, to_id) || (direct_forward_exists(edges, 0u64, edge_count, from_id, 1u64)
         && direct_forward_exists(edges, 0u64, edge_count, 1u64, to_id)) || (direct_forward_exists(edges, 0u64, edge_count, from_id, 2u64) && direct_forward_exists(
@@ -1674,7 +1674,7 @@ machine witness_exists_three_vertex(
     cursor: u64,
     edge_count: u64,
     index_id: u64
-) -> bool
+) -> bool8
     requires edge_count <= edges.length
     requires cursor <= edge_count
     terminates by edge_count - cursor {
@@ -1699,7 +1699,7 @@ machine check_three_vertex_graph_sweep(
     step_index: u64,
     total_samples: u64,
     stride: u64
-) -> bool
+) -> bool8
     requires step_index <= total_samples
     terminates by total_samples - step_index {
     transition step_index == total_samples {
@@ -1832,19 +1832,19 @@ machine check_three_vertex_graph_sweep(
             transition edge_count <= 9u64 {
                 false -> false,
                 true -> {
-                    let ok1: bool = |induction|::transfers_steps(@edges[..], edge_count, 1u64, @mutable pending[..], @mutable seen[..], 0u64).found == witness_exists_three_vertex(
+                    let ok1: bool8 = |induction|::transfers_steps(@edges[..], edge_count, 1u64, @mutable pending[..], @mutable seen[..], 0u64).found == witness_exists_three_vertex(
                         @edges[..],
                         0u64,
                         edge_count,
                         1u64
                     );
-                    let ok2: bool = |induction|::transfers_steps(@edges[..], edge_count, 2u64, @mutable pending[..], @mutable seen[..], 0u64).found == witness_exists_three_vertex(
+                    let ok2: bool8 = |induction|::transfers_steps(@edges[..], edge_count, 2u64, @mutable pending[..], @mutable seen[..], 0u64).found == witness_exists_three_vertex(
                         @edges[..],
                         0u64,
                         edge_count,
                         2u64
                     );
-                    let ok3: bool = |induction|::transfers_steps(@edges[..], edge_count, 3u64, @mutable pending[..], @mutable seen[..], 0u64).found == witness_exists_three_vertex(
+                    let ok3: bool8 = |induction|::transfers_steps(@edges[..], edge_count, 3u64, @mutable pending[..], @mutable seen[..], 0u64).found == witness_exists_three_vertex(
                         @edges[..],
                         0u64,
                         edge_count,
@@ -3042,7 +3042,7 @@ machine all_u8_equal_loop(
     buf: @[u8],
     value: u8,
     cursor: u64
-) -> bool
+) -> bool8
     requires cursor <= buf.length
     terminates by buf.length - cursor {
     transition cursor == buf.length {
@@ -3598,8 +3598,8 @@ public machine test_analysis_constraints_layout_allocation_and_model_hardening()
     mutable rec_scratch: [|layout|::MeasuredRecord; 4];
     mutable plc_scratch: [|ordering|::Placement; 8];
     mutable pend_scratch: [u64; 4];
-    mutable vis_scratch: [bool; 4];
-    mutable con_scratch: [bool; 8];
+    mutable vis_scratch: [bool8; 4];
+    mutable con_scratch: [bool8; 8];
     mutable ord_work: [u32; 8];
     mutable dp_work: [|ordering|::SubsetBest; 32];
     mutable findings_out: [|model|::Finding; 4];
@@ -3694,7 +3694,7 @@ public machine test_analysis_constraints_layout_allocation_and_model_hardening()
     require_true(exact_built.status == |layout|::LAYOUT_OK && exact_built.record_count == 1u64 && exact_built.placement_count == 4u64);
 
     // 3. `collect_padding_findings` fails closed when `declaration_identity` >= `constrained_count` or >= `constrained.length`.
-    mutable all_false: [bool; 8];
+    mutable all_false: [bool8; 8];
     let oob_prefix: |layout|::PaddingCollectOutcome = |layout|::collect_padding_findings(
         @decls[..],
         @field_specs[..],

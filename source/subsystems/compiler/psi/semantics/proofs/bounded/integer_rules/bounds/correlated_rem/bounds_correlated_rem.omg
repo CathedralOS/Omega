@@ -54,7 +54,7 @@ machine bit_at_u64(
 }
 
 machine select_i64(
-    cond: bool,
+    cond: bool8,
     when_true: i64,
     when_false: i64
 ) -> i64 {
@@ -71,7 +71,7 @@ public machine bit_length_u64(
     transition value == 0u64 {
         true -> 0u64,
         false -> {
-            let hi32: bool = (value & 0xffffffff00000000u64) != 0u64;
+            let hi32: bool8 = (value & 0xffffffff00000000u64) != 0u64;
             let m1: u64 = match hi32 {
                 true -> value >> 32u64,
                 false -> value
@@ -80,7 +80,7 @@ public machine bit_length_u64(
                 true -> 32u64,
                 false -> 0u64
             };
-            let hi16: bool = (m1 & 0xffff0000u64) != 0u64;
+            let hi16: bool8 = (m1 & 0xffff0000u64) != 0u64;
             let m2: u64 = match hi16 {
                 true -> m1 >> 16u64,
                 false -> m1
@@ -89,7 +89,7 @@ public machine bit_length_u64(
                 true -> b1 + 16u64,
                 false -> b1
             };
-            let hi8: bool = (m2 & 0xff00u64) != 0u64;
+            let hi8: bool8 = (m2 & 0xff00u64) != 0u64;
             let m3: u64 = match hi8 {
                 true -> m2 >> 8u64,
                 false -> m2
@@ -98,7 +98,7 @@ public machine bit_length_u64(
                 true -> b2 + 8u64,
                 false -> b2
             };
-            let hi4: bool = (m3 & 0xf0u64) != 0u64;
+            let hi4: bool8 = (m3 & 0xf0u64) != 0u64;
             let m4: u64 = match hi4 {
                 true -> m3 >> 4u64,
                 false -> m3
@@ -107,7 +107,7 @@ public machine bit_length_u64(
                 true -> b3 + 4u64,
                 false -> b3
             };
-            let hi2: bool = (m4 & 0xcu64) != 0u64;
+            let hi2: bool8 = (m4 & 0xcu64) != 0u64;
             let m5: u64 = match hi2 {
                 true -> m4 >> 2u64,
                 false -> m4
@@ -133,7 +133,7 @@ public machine trailing_ones_u64(
     transition inv == 0u64 {
         true -> 64u64,
         false -> {
-            let z32: bool = (inv & 0xffffffffu64) == 0u64;
+            let z32: bool8 = (inv & 0xffffffffu64) == 0u64;
             let m1: u64 = match z32 {
                 true -> inv >> 32u64,
                 false -> inv
@@ -142,7 +142,7 @@ public machine trailing_ones_u64(
                 true -> 32u64,
                 false -> 0u64
             };
-            let z16: bool = (m1 & 0xffffu64) == 0u64;
+            let z16: bool8 = (m1 & 0xffffu64) == 0u64;
             let m2: u64 = match z16 {
                 true -> m1 >> 16u64,
                 false -> m1
@@ -151,7 +151,7 @@ public machine trailing_ones_u64(
                 true -> b1 + 16u64,
                 false -> b1
             };
-            let z8: bool = (m2 & 0xffu64) == 0u64;
+            let z8: bool8 = (m2 & 0xffu64) == 0u64;
             let m3: u64 = match z8 {
                 true -> m2 >> 8u64,
                 false -> m2
@@ -160,7 +160,7 @@ public machine trailing_ones_u64(
                 true -> b2 + 8u64,
                 false -> b2
             };
-            let z4: bool = (m3 & 0xfu64) == 0u64;
+            let z4: bool8 = (m3 & 0xfu64) == 0u64;
             let m4: u64 = match z4 {
                 true -> m3 >> 4u64,
                 false -> m3
@@ -169,7 +169,7 @@ public machine trailing_ones_u64(
                 true -> b3 + 4u64,
                 false -> b3
             };
-            let z2: bool = (m4 & 0x3u64) == 0u64;
+            let z2: bool8 = (m4 & 0x3u64) == 0u64;
             let m5: u64 = match z2 {
                 true -> m4 >> 2u64,
                 false -> m4
@@ -224,14 +224,14 @@ public machine naf_weight_u64(
 }
 
 public machine correlated_add_sub_route(
-    is_add: bool,
-    computational: bool,
-    lower: bool,
-    closed_bd: bool,
-    closed_em: bool,
+    is_add: bool8,
+    computational: bool8,
+    lower: bool8,
+    closed_bd: bool8,
+    closed_em: bool8,
     bd_val: i64,
     em_val: i64,
-    premise_matches: bool
+    premise_matches: bool8
 ) -> u64 {
     transition computational {
         false -> ADD_SUB_REJECTED,
@@ -277,24 +277,24 @@ public machine correlated_add_sub_route(
 }
 
 public machine correlated_mul_plan(
-    computational: bool,
-    is_signed: bool,
-    lower: bool,
-    bd_matches_endpoint: bool,
-    sign_is_ge_one: bool,
-    sign_is_le_neg_two: bool,
-    root_premise_lower: bool,
-    root_premise_matches: bool
+    computational: bool8,
+    is_signed: bool8,
+    lower: bool8,
+    bd_matches_endpoint: bool8,
+    sign_is_ge_one: bool8,
+    sign_is_le_neg_two: bool8,
+    root_premise_lower: bool8,
+    root_premise_matches: bool8
 ) -> u64 {
     transition computational && bd_matches_endpoint && root_premise_matches {
         false -> MUL_PLAN_REJECTED,
         true -> {
-            let positive: bool = sign_is_ge_one;
-            let negative: bool = is_signed && sign_is_le_neg_two;
+            let positive: bool8 = sign_is_ge_one;
+            let negative: bool8 = is_signed && sign_is_le_neg_two;
             transition (!positive && !negative) || (positive && negative) {
                 true -> MUL_PLAN_REJECTED,
                 false -> {
-                    let expected_root_lower: bool = lower == positive;
+                    let expected_root_lower: bool8 = lower == positive;
                     transition root_premise_lower == expected_root_lower {
                         false -> MUL_PLAN_REJECTED,
                         true -> {
@@ -321,9 +321,9 @@ public machine correlated_mul_plan(
 }
 
 public machine quotient_at_most_dividend_route(
-    shape_matches: bool,
-    strict_goal: bool,
-    lower_eq_zero: bool,
+    shape_matches: bool8,
+    strict_goal: bool8,
+    lower_eq_zero: bool8,
     lower_val: i64
 ) -> u64 {
     transition shape_matches {
@@ -343,8 +343,8 @@ public machine quotient_at_most_dividend_route(
 }
 
 public machine remainder_within_dividend_route(
-    is_upper: bool,
-    bound_eq_goal: bool,
+    is_upper: bool8,
+    bound_eq_goal: bool8,
     bound_val: i64,
     goal_val: i64
 ) -> u64 {
@@ -365,9 +365,9 @@ public machine remainder_within_dividend_route(
 }
 
 public machine correlated_remainder_divisor_valid(
-    divisor_strict: bool,
+    divisor_strict: bool8,
     lower_val: i64
-) -> bool {
+) -> bool8 {
     transition divisor_strict {
         true -> {
             lower_val >= 0i64
@@ -379,15 +379,15 @@ public machine correlated_remainder_divisor_valid(
 }
 
 public machine direct_remainder_subcase(
-    lower: bool,
+    lower: bool8,
     left_lo: i64,
     left_hi: i64,
     right_lo: i64,
     right_hi: i64,
     goal_val: i64
 ) -> u64 {
-    let right_pos: bool = right_lo > 0i64;
-    let right_neg: bool = right_hi < 0i64;
+    let right_pos: bool8 = right_lo > 0i64;
+    let right_neg: bool8 = right_hi < 0i64;
     transition !right_pos && !right_neg {
         true -> DIRECT_REM_REJECTED,
         false -> {
@@ -522,7 +522,7 @@ public machine add_applied_steps(
 public machine mul_step_plan(
     a: u64,
     b: u64,
-    can_swap: bool
+    can_swap: bool8
 ) -> u64 {
     transition a == 0u64 {
         true -> MUL_STEP_ZERO_LEFT,
@@ -540,7 +540,7 @@ public machine mul_step_plan(
                                     let wb: u64 = naf_weight_u64(b);
                                     let ba: u64 = bit_length_u64(a);
                                     let bb: u64 = bit_length_u64(b);
-                                    let should_swap: bool = can_swap && (wa > wb || (wa == wb && ba > bb));
+                                    let should_swap: bool8 = can_swap && (wa > wb || (wa == wb && ba > bb));
                                     transition should_swap {
                                         true -> MUL_STEP_SWAP,
                                         false -> {

@@ -19,7 +19,7 @@ public data ActivationClaimBranchSpan [copy] {
 }
 
 public data ClaimBoundRow [copy] {
-    has_bound: bool;
+    has_bound: bool8;
     bound: u64;
     alignment: u64;
     branch: ActivationClaimBranchSpan;
@@ -38,7 +38,7 @@ public machine branch_trunk(
 public machine branch_span_valid(
     pool_len: u64,
     span: ActivationClaimBranchSpan
-) -> bool {
+) -> bool8 {
     span.start <= pool_len && span.len <= pool_len - span.start
 }
 
@@ -47,7 +47,7 @@ public machine branch_covers(
     pool: @[u32],
     a: ActivationClaimBranchSpan,
     b: ActivationClaimBranchSpan
-) -> bool {
+) -> bool8 {
     let a_st: u64 = a.start;
     let a_ln: u64 = a.len;
     let b_st: u64 = b.start;
@@ -64,7 +64,7 @@ public machine branch_covers(
     machine prefix_eq(
         xs: @[u32],
         ys: @[u32]
-    ) -> bool {
+    ) -> bool8 {
         match xs.length > ys.length {
             true -> false,
             _ -> eq_loop(xs, ys, 0u64)
@@ -74,7 +74,7 @@ public machine branch_covers(
             xs: @[u32],
             ys: @[u32],
             i: u64
-        ) -> bool
+        ) -> bool8
             requires xs.length <= ys.length && i <= xs.length
             terminates by xs.length - i {
             transition i < xs.length {
@@ -93,7 +93,7 @@ public machine branch_mutually_exclusive(
     pool: @[u32],
     a: ActivationClaimBranchSpan,
     b: ActivationClaimBranchSpan
-) -> bool {
+) -> bool8 {
     branch_span_valid(pool.length, a) && branch_span_valid(pool.length, b) && !branch_covers(pool, a, b) && !branch_covers(pool, b, a)
 }
 
@@ -126,7 +126,7 @@ public machine validate_committed_within_bound(
 data PreparedClaims [copy] {
     status: u8;
     trunk_sum: u64;
-    trunk_overflow: bool;
+    trunk_overflow: bool8;
     non_trunk_count: u64;
     last_non_trunk_idx: u64;
 }
@@ -177,7 +177,7 @@ public machine compose_claim_bounds(
         rows: @[ClaimBoundRow],
         i: u64,
         trunk_sum: u64,
-        trunk_overflow: bool
+        trunk_overflow: bool8
     ) -> u8
         requires i <= rows.length
         terminates by rows.length - i {
@@ -221,7 +221,7 @@ public machine compose_claim_bounds(
         aligned: @mutable [u64],
         i: u64,
         trunk_sum: u64,
-        trunk_overflow: bool,
+        trunk_overflow: bool8,
         non_trunk_count: u64,
         last_non_trunk_idx: u64
     ) -> PreparedClaims

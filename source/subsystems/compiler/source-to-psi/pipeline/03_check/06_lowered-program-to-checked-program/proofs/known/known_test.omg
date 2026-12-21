@@ -10,7 +10,7 @@ public trait KnownTests {
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     ensures cond
     crashes? Trap {
@@ -348,7 +348,7 @@ machine verify_overflow_range_step(
     overflow_keys: @[u64],
     overflow_vals: @[u64],
     overflow_slots: @[u64]
-) -> bool
+) -> bool8
     requires base_value_id <= 1000u64
     requires count <= 50u64
     requires offset <= count
@@ -603,7 +603,7 @@ machine verify_sorted_members_step(
     members: @[u64],
     count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= count
     requires count <= members.length
     requires count <= 64u64

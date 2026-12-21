@@ -8,19 +8,19 @@ public trait CompletedOutputsTests {
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> ok(),
         _ -> fail()
     }
+
     machine ok() {
     }
+
     machine fail()
-        crashes? Trap
-    {
+        crashes? Trap {
         crash Trap;
     }
 }
@@ -36,8 +36,7 @@ machine push_str(
     src: @[u8]
 ) -> PoolWrite
     requires offset <= pool.length
-    ensures result.next_offset <= pool.length
-{
+    ensures result.next_offset <= pool.length {
     let n: u64 = src.length;
     transition n <= pool.length - offset {
         false -> PoolWrite {
@@ -52,6 +51,7 @@ machine push_str(
             }
         }
     }
+
     machine copy(
         pool: @mutable [u8],
         offset: u64,
@@ -63,8 +63,7 @@ machine push_str(
         requires n <= src.length
         requires n <= pool.length - offset
         requires idx <= n
-        terminates by n - idx
-    {
+        terminates by n - idx {
         transition idx == n {
             true -> {},
             _ -> {
@@ -87,16 +86,16 @@ machine make_digest(
 machine digests_equal(
     a: @[u8; 32],
     b: @[u8; 32]
-) -> bool {
+) -> bool8 {
     walk(a, b, 0u64)
+
     machine walk(
         a: @[u8; 32],
         b: @[u8; 32],
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires idx <= 32u64
-        terminates by 32u64 - idx
-    {
+        terminates by 32u64 - idx {
         transition idx == 32u64 {
             true -> true,
             _ -> {
@@ -111,8 +110,7 @@ machine digests_equal(
 
 public machine test_completed_manifest_framing_and_identity()
     satisfies CompletedOutputsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable pool: [u8; 128];
     let w_dir: PoolWrite = push_str(@mutable pool[..], 0u64, "bin");
     let w_file: PoolWrite = push_str(@mutable pool[..], w_dir.next_offset, "bin/app");
@@ -181,8 +179,7 @@ public machine test_completed_manifest_framing_and_identity()
 
 public machine test_expected_entry_table_and_file_verification()
     satisfies CompletedOutputsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable pool: [u8; 128];
     let w_files: PoolWrite = push_str(@mutable pool[..], 0u64, "files");
     let w_a: PoolWrite = push_str(@mutable pool[..], w_files.next_offset, "files/a.txt");
@@ -315,13 +312,12 @@ public machine test_expected_entry_table_and_file_verification()
 
 public machine test_wired_completed_outputs_entrypoints()
     satisfies CompletedOutputsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let a: [u8; 2] = [1u8, 2u8];
     let b: [u8; 2] = [1u8, 3u8];
     let da: [u8; 32] = |entrypoints|::content_identity(@a[..]);
     let db: [u8; 32] = |entrypoints|::content_identity(@b[..]);
-    let differs: bool = da[0u64] != db[0u64] || da[1u64] != db[1u64] || da[2u64] != db[2u64] || da[3u64] != db[3u64];
+    let differs: bool8 = da[0u64] != db[0u64] || da[1u64] != db[1u64] || da[2u64] != db[2u64] || da[3u64] != db[3u64];
     require_true(differs);
 
     let pool: [u8; 4] = [97u8, 98u8, 97u8, 99u8];

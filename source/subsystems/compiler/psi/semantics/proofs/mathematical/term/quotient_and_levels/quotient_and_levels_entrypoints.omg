@@ -62,7 +62,7 @@ public machine quotient_and_levels_levels_equal_slice(
     right_buf: @mutable [|levels_arity|::NormalLevelEntry],
     stack: @mutable [|levels_arity|::LevelWorkItem],
     max_steps: u64
-) -> bool {
+) -> bool8 {
     |levels_arity|::levels_equal_slice(nodes, left_root, right_root, left_buf, right_buf, stack, max_steps)
 }
 
@@ -74,6 +74,6 @@ public machine quotient_and_levels_level_leq_slice(
     right_buf: @mutable [|levels_arity|::NormalLevelEntry],
     stack: @mutable [|levels_arity|::LevelWorkItem],
     max_steps: u64
-) -> bool {
+) -> bool8 {
     |levels_arity|::level_leq_slice(nodes, left_root, right_root, left_buf, right_buf, stack, max_steps)
 }

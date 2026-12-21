@@ -8,8 +8,8 @@ use {stage05_machine_shape_and_components}/components.omg as mach_shape;
 
 public machine components_inherit_requires_for_clause(
     clause_kind: u64,
-    has_keyword_span: bool
-) -> bool {
+    has_keyword_span: bool8
+) -> bool8 {
     let clauses: [|mach_conf|::ContractClauseRow; 1] = [|mach_conf|::ContractClauseRow { kind: clause_kind, has_keyword_span: has_keyword_span }];
     let flags: |mach_conf|::AuthoredContractFlags = |mach_conf|::scan_authored_contracts(@clauses[..]);
     flags.inherit_requires
@@ -17,17 +17,17 @@ public machine components_inherit_requires_for_clause(
 
 public machine components_has_builtin_scalar_storage(
     scalar_kind: u64,
-    width_is_parameter: bool
-) -> bool {
+    width_is_parameter: bool8
+) -> bool8 {
     |mach_ctr|::has_builtin_scalar_storage(scalar_kind, width_is_parameter)
 }
 
 public machine components_witness_signatures_ok(
-    signatures_equal: bool,
-    same_forward_with_free: bool,
-    same_backward_with_free: bool,
-    equal_after_renaming: bool
-) -> bool {
+    signatures_equal: bool8,
+    same_forward_with_free: bool8,
+    same_backward_with_free: bool8,
+    equal_after_renaming: bool8
+) -> bool8 {
     let compared: |mach_wit|::SignatureCompareResult = |mach_wit|::compare_witness_signatures(
         signatures_equal,
         same_forward_with_free,
@@ -38,10 +38,10 @@ public machine components_witness_signatures_ok(
 }
 
 public machine components_is_unapplied_map_body(
-    has_owner: bool,
+    has_owner: bool8,
     type_param_count: u64,
     lifetime_param_count: u64
-) -> bool {
+) -> bool8 {
     let owner: |mach_shape|::ConformanceMapRow = |mach_shape|::ConformanceMapRow {
         owner_symbol: 1u64,
         type_param_count: type_param_count,
@@ -51,9 +51,9 @@ public machine components_is_unapplied_map_body(
 }
 
 public machine components_should_run_cycle_const_discovery(
-    has_cyclic_component: bool,
-    has_cyclic_static_slots: bool
-) -> bool {
+    has_cyclic_component: bool8,
+    has_cyclic_static_slots: bool8
+) -> bool8 {
     |ci|::should_run_cycle_const_discovery(has_cyclic_component, has_cyclic_static_slots)
 }
 
@@ -74,7 +74,7 @@ public machine components_verify_cycle_invariant_const_csr(
     static_slot_pool: @[u32],
     selected: @mutable [u32],
     worklist: @mutable [|ci|::PendingSlot]
-) -> bool
+) -> bool8
     requires count <= |gr|::MAX_COMPONENT_NODES && edge_count <= |gr|::MAX_COMPONENT_EDGES
     requires first_member < count && candidate_slot != |ci|::UNSELECTED_SLOT
     requires member_start <= |gr|::MAX_COMPONENT_NODES && member_len <= |gr|::MAX_COMPONENT_NODES && member_start + member_len <= members.length
@@ -106,6 +106,6 @@ public machine components_verify_cycle_invariant_const_csr(
 
 public machine components_can_forward_entry(
     entry: u8
-) -> bool {
+) -> bool8 {
     |gr|::can_forward_entry(entry)
 }

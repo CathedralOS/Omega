@@ -11,10 +11,9 @@ public trait Stage07BuildBindingsTests {
 }
 
 machine require_true(
-    condition: bool
+    condition: bool8
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match condition {
         true -> {},
         false -> {
@@ -25,8 +24,7 @@ machine require_true(
 
 public machine test_custody_and_operation_classification()
     satisfies Stage07BuildBindingsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let owner: |bnd|::CustodyIdentity = |bnd|::CustodyIdentity { lo: 11u64, hi: 22u64 };
     let same: |bnd|::CustodyIdentity = |bnd|::CustodyIdentity { lo: 11u64, hi: 22u64 };
     let other: |bnd|::CustodyIdentity = |bnd|::CustodyIdentity { lo: 11u64, hi: 23u64 };
@@ -49,8 +47,7 @@ public machine test_custody_and_operation_classification()
 
 public machine test_provider_declaration_and_distribution_match()
     satisfies Stage07BuildBindingsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let decl: |bnd|::BuildProviderDeclaration = |bnd|::BuildProviderDeclaration {
         package_lo: 100u64,
         package_hi: 200u64,
@@ -85,8 +82,7 @@ public machine test_provider_declaration_and_distribution_match()
 
 public machine test_validate_companion_sites_accepts_unsorted_valid()
     satisfies Stage07BuildBindingsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable emitted: [|bnd|::BuildCallSite; 3] = [
         |bnd|::BuildCallSite { machine_id: 2u64, operation_id: 5u64, boundary_id: 10u64 },
         |bnd|::BuildCallSite { machine_id: 1u64, operation_id: 2u64, boundary_id: 8u64 },
@@ -102,8 +98,7 @@ public machine test_validate_companion_sites_accepts_unsorted_valid()
 
 public machine test_validate_companion_sites_refuses_duplicate_and_missing()
     satisfies Stage07BuildBindingsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable emitted: [|bnd|::BuildCallSite; 2] = [
         |bnd|::BuildCallSite { machine_id: 1u64, operation_id: 2u64, boundary_id: 8u64 },
         |bnd|::BuildCallSite { machine_id: 1u64, operation_id: 3u64, boundary_id: 9u64 }

@@ -22,7 +22,7 @@ public trait ImportedCallsTests {
 }
 
 machine check(
-    ok: bool
+    ok: bool8
 )
     crashes? Trap
     ensures ok {
@@ -343,7 +343,7 @@ public machine test_prepare_selected_imports_and_earlier_helpers()
 machine call(
     bytes: @[u8],
     split: u64,
-    external: bool
+    external: bool8
 ) -> Result
     requires split <= bytes.length
     crashes? Trap {
@@ -353,8 +353,8 @@ machine call(
 machine inspect(
     bytes: @[u8],
     split: u64,
-    external: bool,
-    demand: bool
+    external: bool8,
+    demand: bool8
 ) -> Result
     requires split <= bytes.length
     crashes? Trap {
@@ -368,7 +368,7 @@ machine inspect(
 machine run_import(
     bytes: @[u8],
     split: u64,
-    external: bool,
+    external: bool8,
     policy: |sources|::DeferredBodies,
     expected: u32,
     helper: u64

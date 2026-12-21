@@ -137,7 +137,7 @@ public machine owner_merge_into(
     left: @SyntaxTextOwner,
     right: @SyntaxTextOwner,
     out: @mutable SyntaxTextOwner
-) -> bool {
+) -> bool8 {
     let left_count: u64 = left.count;
     let right_count: u64 = right.count;
     transition {
@@ -212,7 +212,7 @@ public machine owner_merge_into(
 public machine validate_strict_generations(
     gens: @[u32],
     count: u64
-) -> bool
+) -> bool8
     requires count <= gens.length {
     check(gens, 0u64, count, 0u32)
 
@@ -221,7 +221,7 @@ public machine validate_strict_generations(
         generation_index: u64,
         count: u64,
         previous_generation: u32
-    ) -> bool
+    ) -> bool8
         requires generation_index <= count && count <= gens.length
         terminates by count - generation_index {
         transition generation_index < count {

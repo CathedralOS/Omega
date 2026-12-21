@@ -7,7 +7,7 @@ public trait FoundationValidationTests {
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap
     ensures cond {
@@ -40,7 +40,7 @@ public machine test_identities_demands_and_registrars()
     require_true(|fv|::order_unique_identities(@mutable ids[..]) == |fv|::ERR_IDENTITY_ABSENT);
 
     // Boundary application operations
-    mutable flags: [bool; 4];
+    mutable flags: [bool8; 4];
     let demands: [u64; 3] = [10u64, 20u64, 30u64];
     let ops_ok: [|fv|::OpEntry; 6] = [
         |fv|::OpEntry { machine_id: 1u64, op_id: 5u64, is_boundary_call: false },

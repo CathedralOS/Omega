@@ -10,19 +10,19 @@ use block_cleanup.omg as bc;
 public machine access_covers(
     source_access: u64,
     requested: u64
-) -> bool {
+) -> bool8 {
     |am|::access_covers(source_access, requested)
 }
 
 public machine borrowed_argument_source_check(
-    is_block_source: bool,
+    is_block_source: bool8,
     source_access: u64,
     source_multiplicity: u64,
     requested_access: u64,
-    has_frontier_at_place: bool,
-    carrier_access_valid: bool,
+    has_frontier_at_place: bool8,
+    carrier_access_valid: bool8,
     carrier_access: u64
-) -> bool {
+) -> bool8 {
     |am|::borrowed_argument_source_check(
         is_block_source,
         source_access,
@@ -37,7 +37,7 @@ public machine borrowed_argument_source_check(
 public machine frontier_has_place(
     table: @|bc|::FrontierTable,
     place: u64
-) -> bool
+) -> bool8
     requires table.len <= 8u64 {
     |bc|::frontier_has_place(table, place)
 }
@@ -46,7 +46,7 @@ public machine check_block_entry_claims(
     arrived: @|bc|::ClaimTable,
     specs: @|bc|::EntryClaimList,
     param_place: u64
-) -> bool
+) -> bool8
     requires arrived.len <= 8u64
     requires specs.len <= 8u64 {
     |bc|::check_block_entry_claims(arrived, specs, param_place)
@@ -69,14 +69,14 @@ public machine present_arrival_memberships_slice(
 public machine frontier_has_place_slice(
     entries: @[|bc|::FrontierEntry],
     place: u64
-) -> bool {
+) -> bool8 {
     |bc|::frontier_has_place_slice(entries, place)
 }
 
 public machine frontier_has_projected_place_slice(
     entries: @[|bc|::FrontierEntry],
     place: u64
-) -> bool {
+) -> bool8 {
     |bc|::frontier_has_projected_place_slice(entries, place)
 }
 
@@ -84,8 +84,8 @@ public machine check_block_entry_claims_with_scratch(
     arrived: @[|bc|::ClaimEntry],
     specs: @[|bc|::EntryClaimSpec],
     param_place: u64,
-    active_scratch: @mutable [bool]
-) -> bool {
+    active_scratch: @mutable [bool8]
+) -> bool8 {
     |bc|::check_block_entry_claims_with_scratch(arrived, specs, param_place, active_scratch)
 }
 
@@ -94,6 +94,6 @@ public machine check_cleanup_exit_settled_slice(
     returned_place: u64,
     frontier: @[|bc|::FrontierEntry],
     claims: @[|bc|::ClaimEntry]
-) -> bool {
+) -> bool8 {
     |bc|::check_cleanup_exit_settled_slice(exit_kind, returned_place, frontier, claims)
 }

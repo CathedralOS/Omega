@@ -39,8 +39,8 @@ public machine compute_type_storage_usage(
         typed: @|tside|::TypedSyntaxSideTable,
         current: u32,
         remaining: u32,
-        outer_reference: bool,
-        has_slice: bool
+        outer_reference: bool8,
+        has_slice: bool8
     ) -> u8
         terminates by remaining {
         // No valid chain visits more rows than the type pool contains.
@@ -82,7 +82,7 @@ public machine compute_type_storage_usage(
 public machine validate_and_merge_package_field_storage(
     owner_symbol: u32,
     field_storage: u8,
-    is_linear_package: bool,
+    is_linear_package: bool8,
     span_start: u64,
     span_end: u64,
     typed: @mutable |tside|::TypedSyntaxSideTable
@@ -112,9 +112,9 @@ public machine validate_and_merge_package_field_storage(
 // `access_borrow_factory`, failing closed with `TYPE_REFUSAL_BORROW_TARGET`.
 public machine validate_borrow_target_and_factory(
     gate_input: |borrow_fac|::TargetLookupGateInput,
-    check_factory: bool,
+    check_factory: bool8,
     prototype: |borrow_fac|::PrototypeDescriptor,
-    is_extent_base: bool,
+    is_extent_base: bool8,
     extent_symbol: |borrow_fac|::SymbolKey,
     placement_formal: |borrow_fac|::SymbolKey,
     schema_formal: |borrow_fac|::SymbolKey,
@@ -154,11 +154,11 @@ public machine validate_borrow_target_and_factory(
 // Fails closed with `TYPE_REFUSAL_PACKAGE_OPENING`.
 public machine validate_package_openings_and_reborrow(
     sorted_openings: @[|pkg_open|::SortedNamedOpeningRow],
-    is_spared_by_reborrow: bool,
-    has_written_place: bool,
-    write_replaces_subject: bool,
-    write_replaces_index_binding: bool,
-    require_survival: bool,
+    is_spared_by_reborrow: bool8,
+    has_written_place: bool8,
+    write_replaces_subject: bool8,
+    write_replaces_index_binding: bool8,
+    require_survival: bool8,
     authority_summary: |pkg_reborrow|::CallableAuthoritySummary,
     reborrow_arguments: @[|pkg_reborrow|::CallArgumentReborrowRow],
     span_start: u64,
@@ -166,14 +166,14 @@ public machine validate_package_openings_and_reborrow(
     typed: @mutable |tside|::TypedSyntaxSideTable
 ) -> u32 {
     typed.metrics.package_safety_checks = bump_metric_u32(typed.metrics.package_safety_checks);
-    let has_conflict: bool = |pkg_open|::has_conflicting_named_openings(sorted_openings);
+    let has_conflict: bool8 = |pkg_open|::has_conflicting_named_openings(sorted_openings);
     transition has_conflict {
         true -> {
             |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_PACKAGE_OPENING, span_start, span_end, 1u32, 0u32);
             |pkg_reborrow|::REBORROW_ABSENT
         },
         false -> {
-            let survives: bool = |pkg_open|::opening_survives_invalidation(
+            let survives: bool8 = |pkg_open|::opening_survives_invalidation(
                 is_spared_by_reborrow,
                 has_written_place,
                 write_replaces_subject,
@@ -185,7 +185,7 @@ public machine validate_package_openings_and_reborrow(
                     |pkg_reborrow|::REBORROW_ABSENT
                 },
                 false -> {
-                    let is_closed: bool = |pkg_reborrow|::is_closed_call_signature(authority_summary);
+                    let is_closed: bool8 = |pkg_reborrow|::is_closed_call_signature(authority_summary);
                     match !is_closed && reborrow_arguments.length > 0u64 {
                         true -> |pkg_reborrow|::select_reborrowed_opening(reborrow_arguments),
                         false -> |pkg_reborrow|::select_reborrowed_opening(reborrow_arguments)
@@ -202,14 +202,14 @@ public machine validate_package_openings_and_reborrow(
 public machine validate_witness_bindings_and_escapes(
     left_bindings: @[|pkg_esc|::WitnessBinding],
     right_bindings: @[|pkg_esc|::WitnessBinding],
-    invalidate_after_merge: bool,
+    invalidate_after_merge: bool8,
     queried_witness: |pkg_esc|::SymbolKey,
     sorted_state_openings: @[|pkg_esc|::StateOpeningRow],
     state_symbol: |pkg_esc|::SymbolKey,
     span_start: u64,
     span_end: u64,
     typed: @mutable |tside|::TypedSyntaxSideTable
-) -> bool {
+) -> bool8 {
     mutable merged: [|pkg_esc|::WitnessBinding; WITNESS_TABLE_CAPACITY];
     validate_witness_bindings_and_escapes_into(
         left_bindings,
@@ -231,7 +231,7 @@ public machine validate_witness_bindings_and_escapes(
 public machine validate_witness_bindings_and_escapes_into(
     left_bindings: @[|pkg_esc|::WitnessBinding],
     right_bindings: @[|pkg_esc|::WitnessBinding],
-    invalidate_after_merge: bool,
+    invalidate_after_merge: bool8,
     queried_witness: |pkg_esc|::SymbolKey,
     sorted_state_openings: @[|pkg_esc|::StateOpeningRow],
     state_symbol: |pkg_esc|::SymbolKey,
@@ -239,11 +239,11 @@ public machine validate_witness_bindings_and_escapes_into(
     span_end: u64,
     merged: @mutable [|pkg_esc|::WitnessBinding],
     typed: @mutable |tside|::TypedSyntaxSideTable
-) -> bool {
+) -> bool8 {
     typed.metrics.package_safety_checks = bump_metric_u32(typed.metrics.package_safety_checks);
     let envelope: |pkg_esc|::StateEnvelope = |pkg_esc|::build_state_opening_envelope(sorted_state_openings, sorted_state_openings.length);
     let opening_range: |pkg_esc|::StateOpeningRange = |pkg_esc|::find_state_openings(sorted_state_openings, envelope, state_symbol);
-    let has_state_openings: bool = opening_range.row_count > 0u64;
+    let has_state_openings: bool8 = opening_range.row_count > 0u64;
     match has_state_openings {
         true -> {},
         false -> {}

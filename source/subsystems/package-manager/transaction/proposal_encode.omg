@@ -68,7 +68,7 @@ public data ProposalEncodeError [copy] {
 }
 
 public data ProposalBuildInput [copy] {
-    is_required: bool;
+    is_required: bool8;
     path: |views|::FieldSpan;
 }
 
@@ -80,22 +80,22 @@ public data ProposalBuildRequest [copy] {
 public data ProposalEncodeHeader [copy] {
     command_kind: u8;
     before_build: [u8; 32];
-    has_before_lock: bool;
+    has_before_lock: bool8;
     before_lock: [u8; 32];
     original_content: [u8; 32];
-    has_refresh_selection: bool;
-    has_build_inputs: bool;
-    has_source: bool;
+    has_refresh_selection: bool8;
+    has_build_inputs: bool8;
+    has_source: bool8;
 }
 
 public data ProposalEncodeOutcome [copy] {
-    ok: bool;
+    ok: bool8;
     error: ProposalEncodeError;
     written: u64;
 }
 
 data PrefixCheckOutcome [copy] {
-    nested: bool;
+    nested: bool8;
     next_depth: u64;
 }
 
@@ -147,7 +147,7 @@ public machine parse_target_profile_id(
 
 machine is_known_target_id(
     profile_id: u64
-) -> bool {
+) -> bool8 {
     profile_id >= 1u64 && profile_id <= 15u64
 }
 
@@ -155,7 +155,7 @@ machine digest_less_than_loop(
     left: @[u8; 32],
     right: @[u8; 32],
     byte_index: u64
-) -> bool
+) -> bool8
     requires byte_index <= 32u64
     terminates by 32u64 - byte_index {
     transition byte_index < 32u64 {
@@ -176,7 +176,7 @@ machine bytes_start_with_loop(
     text: @[u8],
     prefix: @[u8],
     byte_index: u64
-) -> bool
+) -> bool8
     requires prefix.length <= text.length
     requires byte_index <= prefix.length
     terminates by prefix.length - byte_index {
@@ -195,7 +195,7 @@ machine bytes_strictly_less_loop(
     right: @[u8],
     shared_limit: u64,
     byte_index: u64
-) -> bool
+) -> bool8
     requires shared_limit <= left.length && shared_limit <= right.length
     requires byte_index <= shared_limit
     terminates by shared_limit - byte_index {
@@ -216,7 +216,7 @@ machine bytes_strictly_less_loop(
 machine bytes_strictly_less(
     left: @[u8],
     right: @[u8]
-) -> bool {
+) -> bool8 {
     let shared_limit: u64 = match left.length < right.length {
         true -> left.length,
         false -> right.length
@@ -270,7 +270,7 @@ machine parse_source_closure_header_target(
 machine validate_targets_loop(
     target_ids: @[u64],
     target_index: u64,
-    has_previous: bool,
+    has_previous: bool8,
     previous_id: u64
 ) -> ProposalEncodeError
     requires target_index <= target_ids.length
@@ -350,7 +350,7 @@ machine validate_build_inputs_loop(
     path_pool: @[u8],
     entry_index: u64,
     remaining_path_bytes: u64,
-    has_previous: bool,
+    has_previous: bool8,
     previous_span: |views|::FieldSpan,
     prefix_stack: @mutable [|views|::FieldSpan],
     stack_depth: u64
@@ -369,7 +369,7 @@ machine validate_build_inputs_loop(
                         false -> ProposalEncodeError::BuildInputPathLimit,
                         true -> {
                             let current_path: @[u8] = @path_pool[current_span.offset..current_span.offset + current_span.length];
-                            let ordered_ok: bool = match has_previous {
+                            let ordered_ok: bool8 = match has_previous {
                                 false -> true,
                                 true ->
                                     previous_span.offset <= path_pool.length && previous_span.length <= path_pool.length - previous_span.offset
@@ -424,7 +424,7 @@ machine validate_build_requests_loop(
         false -> ProposalEncodeError::None,
         true -> {
             let desc_span: |views|::FieldSpan = requests[request_index].description;
-            let ordered_ok: bool = match request_index == 0u64 {
+            let ordered_ok: bool8 = match request_index == 0u64 {
                 true -> true,
                 false -> digest_less_than_loop(@requests[request_index - 1u64].key, @requests[request_index].key, 0u64)
             };
@@ -444,7 +444,7 @@ machine write_row_str(
     output: @mutable [u8],
     label: @[u8],
     value: @[u8]
-) -> bool {
+) -> bool8 {
     |review_render|::writer_push(writer, output, label) == |review_render|::RENDER_OK && |review_render|::writer_push_byte(writer, output, SPACE_BYTE) == |review_render|::RENDER_OK
         && |review_render|::writer_push(writer, output, value) == |review_render|::RENDER_OK && |review_render|::writer_push_byte(writer, output, NEWLINE_BYTE) == |review_render|::RENDER_OK
 }
@@ -454,7 +454,7 @@ machine write_row_u64(
     output: @mutable [u8],
     label: @[u8],
     value: u64
-) -> bool {
+) -> bool8 {
     |review_render|::writer_push(writer, output, label) == |review_render|::RENDER_OK && |review_render|::writer_push_byte(writer, output, SPACE_BYTE) == |review_render|::RENDER_OK
         && |review_render|::writer_push_u64(writer, output, value) == |review_render|::RENDER_OK && |review_render|::writer_push_byte(
         writer,
@@ -468,7 +468,7 @@ machine write_row_hex(
     output: @mutable [u8],
     label: @[u8],
     digest: @[u8; 32]
-) -> bool {
+) -> bool8 {
     |review_render|::writer_push(writer, output, label) == |review_render|::RENDER_OK && |review_render|::writer_push_byte(writer, output, SPACE_BYTE) == |review_render|::RENDER_OK
         && |review_render|::writer_push_hex(writer, output, @digest[..]) == |review_render|::RENDER_OK && |review_render|::writer_push_byte(
         writer,
@@ -482,7 +482,7 @@ machine write_section(
     output: @mutable [u8],
     label: @[u8],
     payload: @[u8]
-) -> bool {
+) -> bool8 {
     write_row_u64(writer, output, label, payload.length) && |review_render|::writer_push(writer, output, payload) == |review_render|::RENDER_OK
         && |review_render|::writer_push_byte(writer, output, NEWLINE_BYTE) == |review_render|::RENDER_OK
 }
@@ -492,7 +492,7 @@ machine write_targets_loop(
     output: @mutable [u8],
     target_ids: @[u64],
     target_index: u64
-) -> bool
+) -> bool8
     requires target_index <= target_ids.length
     terminates by target_ids.length - target_index {
     transition target_index < target_ids.length {
@@ -510,7 +510,7 @@ machine write_refresh_keys_loop(
     output: @mutable [u8],
     refresh_keys: @[[u8; 32]],
     key_index: u64
-) -> bool
+) -> bool8
     requires key_index <= refresh_keys.length
     terminates by refresh_keys.length - key_index {
     transition key_index < refresh_keys.length {
@@ -529,7 +529,7 @@ machine write_build_inputs_loop(
     build_inputs: @[ProposalBuildInput],
     path_pool: @[u8],
     entry_index: u64
-) -> bool
+) -> bool8
     requires entry_index <= build_inputs.length
     terminates by build_inputs.length - entry_index {
     transition entry_index < build_inputs.length {
@@ -560,7 +560,7 @@ machine write_build_requests_loop(
     requests: @[ProposalBuildRequest],
     description_pool: @[u8],
     request_index: u64
-) -> bool
+) -> bool8
     requires request_index <= requests.length
     terminates by requests.length - request_index {
     transition request_index < requests.length {
@@ -676,7 +676,7 @@ machine write_proposal_header_section(
     output: @mutable [u8],
     header: @ProposalEncodeHeader,
     target_ids: @[u64]
-) -> bool {
+) -> bool8 {
     let kind_str: @[u8] = match header.command_kind == COMMAND_INSTALL {
         true -> "install",
         false -> "update"
@@ -690,7 +690,7 @@ machine write_proposal_header_section(
                     transition write_row_hex(writer, output, "before-build", @header.before_build) {
                         false -> false,
                         true -> {
-                            let lock_row_ok: bool = match header.has_before_lock {
+                            let lock_row_ok: bool8 = match header.has_before_lock {
                                 true -> write_row_hex(writer, output, "before-lock", @header.before_lock),
                                 false -> write_row_str(writer, output, "before-lock", "absent")
                             };
@@ -723,8 +723,8 @@ machine write_proposal_refresh_and_inputs(
     refresh_keys: @[[u8; 32]],
     build_inputs: @[ProposalBuildInput],
     build_input_pool: @[u8]
-) -> bool {
-    let refresh_ok: bool = match header.has_refresh_selection {
+) -> bool8 {
+    let refresh_ok: bool8 = match header.has_refresh_selection {
         false -> write_row_str(writer, output, "refresh", "all"),
         true ->
             match write_row_str(writer, output, "refresh", "selected") {
@@ -762,7 +762,7 @@ machine write_proposal_payload_section(
     build_requests: @[ProposalBuildRequest],
     build_request_pool: @[u8],
     source_text: @[u8]
-) -> bool {
+) -> bool8 {
     transition write_section(writer, output, "proposed-build", proposed_build) {
         false -> false,
         true -> {
@@ -789,7 +789,7 @@ machine write_proposal_payload_section(
 }
 
 data ProposalBudget [copy] {
-    fits: bool;
+    fits: bool8;
     remaining: u64;
 }
 
@@ -1216,7 +1216,7 @@ public machine encode_proposal_with_scratch(
                                         false -> failed_encode(ProposalEncodeError::BufferTooSmall),
                                         true -> {
                                             mutable writer: |review_render|::TextWriter = |review_render|::TextWriter { len: 0u64 };
-                                            let wrote_ok: bool = match write_proposal_header_section(@mutable writer, output, header, target_ids) {
+                                            let wrote_ok: bool8 = match write_proposal_header_section(@mutable writer, output, header, target_ids) {
                                                 false -> false,
                                                 true ->
                                                     match write_proposal_refresh_and_inputs(

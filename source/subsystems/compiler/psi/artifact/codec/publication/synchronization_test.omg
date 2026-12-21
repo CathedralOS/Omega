@@ -10,7 +10,7 @@ public trait SynchronizationTests {
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition cond {
@@ -234,7 +234,7 @@ public machine test_sync_publication_and_calling_policy_review()
         registrations_ok: true,
         has_calling_policy_requests: true
     };
-    mutable seen: [bool; 4] = [false, false, false, false];
+    mutable seen: [bool8; 4] = [false, false, false, false];
     mutable queue: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
 
     // 1. Positive (`#19349`): declared policy root (20) is admitted on a published program.
@@ -576,7 +576,7 @@ public machine test_sync_build_waits_and_callback_registrations()
         has_installed_interrupts: false,
         has_invocation_scope: true
     };
-    mutable covered: [bool; 4] = [false, false, false, false];
+    mutable covered: [bool8; 4] = [false, false, false, false];
 
     // Positive: exact emitted wait site + matching suspension plan/site passes.
     let ok_res: |sync|::SyncReviewResult = |sync|::review_build_waits(
@@ -711,7 +711,7 @@ public machine test_sync_build_waits_and_callback_registrations()
     let inbounds: [|sync|::CallbackInboundBoundaryRow; 1] = [inb];
     let bodies: [|sync|::CallbackBodyDeclRow; 1] = [body];
     let candidates: [|sync|::CallbackProviderCandidateRow; 1] = [cand];
-    mutable matched: [bool; 2] = [false, false];
+    mutable matched: [bool8; 2] = [false, false];
 
     // Positive: exact bijective match passes.
     require_true(|sync|::review_callback_registrations(@binders[..], @apps[..], @inbounds[..], @bodies[..], @candidates[..], @mutable matched[..]) == |sync|::CALLBACK_REVIEW_OK);
@@ -865,7 +865,7 @@ public machine test_sync_static_interrupt_scope_review()
             contract_digest: c5
         }
     ];
-    mutable matched: [bool; 4] = [false, false, false, false];
+    mutable matched: [bool8; 4] = [false, false, false, false];
 
     // 1. Positive: full static interrupt scope passes cleanly.
     require_true(|sync|::review_static_interrupt_scope(
@@ -1004,7 +1004,7 @@ public machine test_portable_provider_calls_publication_review()
     let op_checks_ok: [|sync|::PortableTransferOpCheck; 1] = [|sync|::PortableTransferOpCheck { may_suspend_known: true, call_may_suspend: true, frontier_plan_matches: true, frontier_site_matches: true }];
     let plans: [|sync|::SuspensionCallPlanRow; 1] = [|sync|::SuspensionCallPlanRow { operation_id: 5u64, crossing_id: 1u64, target_kind: |sync|::SUSP_TARGET_BOUNDARY, target_id: 200u64 }];
     let sites: [|sync|::SuspensionCallSiteRow; 1] = [|sync|::SuspensionCallSiteRow { operation_id: 5u64, crossing_id: 1u64, target_kind: |sync|::SUSP_TARGET_BOUNDARY, target_id: 200u64 }];
-    mutable covered: [bool; 2];
+    mutable covered: [bool8; 2];
 
     // 1. Positive: valid portable provider crossing admits Publication even with TAG_SUSPENSION.
     require_true(|sync|::portable_provider_calls_valid(
@@ -1162,7 +1162,7 @@ public machine test_package_policies_heapsort_dedup_and_exact_capacity_compactio
     };
 
     mutable roots_exact: [u64; 24] = zero_value::<[u64; 24]>();
-    mutable seen: [bool; 32] = zero_value::<[bool; 32]>();
+    mutable seen: [bool8; 32] = zero_value::<[bool8; 32]>();
     mutable queue: [u64; 32] = zero_value::<[u64; 32]>();
 
     let res: |sync|::PolicyReviewResult = |sync|::package_policies(
@@ -1482,8 +1482,8 @@ public machine test_dormant_portable_provider_calls_admission()
     let empty_catalog: [u64; 0] = [];
     let plans: [|sync|::SuspensionCallPlanRow; 1] = [|sync|::SuspensionCallPlanRow { operation_id: 5u64, crossing_id: 11u64, target_kind: |sync|::SUSP_TARGET_BOUNDARY, target_id: 200u64 }];
     let sites: [|sync|::SuspensionCallSiteRow; 1] = [|sync|::SuspensionCallSiteRow { operation_id: 5u64, crossing_id: 11u64, target_kind: |sync|::SUSP_TARGET_BOUNDARY, target_id: 200u64 }];
-    mutable covered: [bool; 1];
-    mutable live: [bool; 2];
+    mutable covered: [bool8; 1];
+    mutable live: [bool8; 2];
     mutable worklist: [u64; 2];
 
     // 1. Positive: unreachable suspending provider crossing is admitted for both Psi and Native.

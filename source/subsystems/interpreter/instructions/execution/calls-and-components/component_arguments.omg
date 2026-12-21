@@ -52,7 +52,7 @@ public const MAX_AFFINE_FRONTIER: u64 = 16u64;
 
 public data ComponentCallScope [copy] {
     float_evaluation_policy: u8;
-    has_namespace: bool;
+    has_namespace: bool8;
     exposure_namespace: u64;
     machine_id: u64;
     block_id: u64;
@@ -60,18 +60,18 @@ public data ComponentCallScope [copy] {
 }
 
 public data ComponentByteRange [copy] {
-    has_range: bool;
+    has_range: bool8;
     namespace_id: u64;
     root_place: u64;
     start_offset: u64;
     end_offset: u64;
-    is_mutable: bool;
+    is_mutable: bool8;
 }
 
 public data ComponentByteInputRecord [copy] {
     argument_index: u64;
     input_kind: u8;
-    has_address: bool;
+    has_address: bool8;
     namespace_id: u64;
     root_place: u64;
     offset: u64;
@@ -84,11 +84,11 @@ public data ComponentParameterSpec [copy] {
     identity_hash: u64;
     access: u8;
     multiplicity: u8;
-    owns_linear_claim: bool;
-    no_code_affine_cleanup: bool;
+    owns_linear_claim: bool8;
+    no_code_affine_cleanup: bool8;
     projected_qualification_count: u64;
     shape_kind: u8;
-    byte_view_has_access: bool;
+    byte_view_has_access: bool8;
     byte_view_access: u8;
 }
 
@@ -97,22 +97,22 @@ public data ComponentArgumentInput [copy] {
     opaque_identity: u64;
     access: u8;
     path_hash: u64;
-    has_live_loan: bool;
+    has_live_loan: bool8;
     projected_qualification_count: u64;
-    has_byte_view: bool;
+    has_byte_view: bool8;
     byte_view_access: u8;
-    byte_view_has_address: bool;
+    byte_view_has_address: bool8;
     byte_view_namespace: u64;
     byte_view_root: u64;
     byte_view_offset: u64;
     byte_view_length: u64;
-    has_primitive_storage_cells: bool;
-    has_scalar_field_cells: bool;
-    has_zeroed_array_elements: bool;
-    is_empty_record: bool;
-    has_host_atom: bool;
-    has_materialized_carrier: bool;
-    has_unsupported_loan_carrier: bool;
+    has_primitive_storage_cells: bool8;
+    has_scalar_field_cells: bool8;
+    has_zeroed_array_elements: bool8;
+    is_empty_record: bool8;
+    has_host_atom: bool8;
+    has_materialized_carrier: bool8;
+    has_unsupported_loan_carrier: bool8;
     qualifications: [u64; 4];
     qualification_count: u64;
 }
@@ -122,37 +122,37 @@ public data ComponentArgumentSliceInput [copy] {
     opaque_identity: u64;
     access: u8;
     path_hash: u64;
-    has_live_loan: bool;
+    has_live_loan: bool8;
     projected_qualification_count: u64;
-    has_byte_view: bool;
+    has_byte_view: bool8;
     byte_view_access: u8;
-    byte_view_has_address: bool;
+    byte_view_has_address: bool8;
     byte_view_namespace: u64;
     byte_view_root: u64;
     byte_view_offset: u64;
     byte_view_length: u64;
-    has_primitive_storage_cells: bool;
-    has_scalar_field_cells: bool;
-    has_zeroed_array_elements: bool;
-    is_empty_record: bool;
-    has_host_atom: bool;
-    has_materialized_carrier: bool;
-    has_unsupported_loan_carrier: bool;
+    has_primitive_storage_cells: bool8;
+    has_scalar_field_cells: bool8;
+    has_zeroed_array_elements: bool8;
+    is_empty_record: bool8;
+    has_host_atom: bool8;
+    has_materialized_carrier: bool8;
+    has_unsupported_loan_carrier: bool8;
     qualification_start: u64;
     qualification_count: u64;
 }
 
 public data EntryClaimRecord [copy] {
     input_place: u64;
-    path_is_empty: bool;
-    active: bool;
+    path_is_empty: bool8;
+    active: bool8;
 }
 
 public data CompletionReceiptRecord [copy] {
     argument_index: u64;
     claim_id: u64;
-    path_is_empty: bool;
-    active: bool;
+    path_is_empty: bool8;
+    active: bool8;
 }
 
 public data LiveClaimRecord [copy] {
@@ -160,14 +160,14 @@ public data LiveClaimRecord [copy] {
     place_id: u64;
     path_hash: u64;
     multiplicity: u8;
-    active: bool;
+    active: bool8;
 }
 
 public data QualificationMembershipMap [copy] {
     argument_index: u64;
     source_domain: u64;
     destination_domain: u64;
-    active: bool;
+    active: bool8;
 }
 
 public data ComponentPreparationRequest [copy] {
@@ -199,9 +199,9 @@ public data PreparedComponentArgument [copy] {
     opaque_identity: u64;
     qualifications: [u64; 4];
     qualification_count: u64;
-    mutates_borrowed_home: bool;
+    mutates_borrowed_home: bool8;
     consumed_claim_id: u64;
-    has_consumed_claim: bool;
+    has_consumed_claim: bool8;
 }
 
 public data PreparedComponentArgumentSlice [copy] {
@@ -211,16 +211,16 @@ public data PreparedComponentArgumentSlice [copy] {
     opaque_identity: u64;
     qualification_start: u64;
     qualification_count: u64;
-    mutates_borrowed_home: bool;
+    mutates_borrowed_home: bool8;
     consumed_claim_id: u64;
-    has_consumed_claim: bool;
+    has_consumed_claim: bool8;
 }
 
 public data PreparedComponentArgumentsSummary [copy] {
     status: u8;
     failing_argument_index: u64;
-    lending: bool;
-    needs_scalar_scope: bool;
+    lending: bool8;
+    needs_scalar_scope: bool8;
     prepared_count: u64;
     qualification_used_count: u64;
     byte_input_count: u64;
@@ -236,8 +236,8 @@ public data PreparedComponentArgumentsSummary [copy] {
 public data PreparedComponentArguments [copy] {
     status: u8;
     failing_argument_index: u64;
-    lending: bool;
-    needs_scalar_scope: bool;
+    lending: bool8;
+    needs_scalar_scope: bool8;
     prepared_arguments: [PreparedComponentArgument; 8];
     prepared_count: u64;
     byte_inputs: [ComponentByteInputRecord; 8];
@@ -267,7 +267,7 @@ public data ChildComponentBindingsSummary [copy] {
 
 public data ChildComponentBindings [copy] {
     bound_byte_places: [u64; 8];
-    bound_byte_mutable: [bool; 8];
+    bound_byte_mutable: [bool8; 8];
     bound_byte_count: u64;
     lent_host_atom_places: [u64; 8];
     lent_host_atom_identities: [u64; 8];
@@ -290,20 +290,20 @@ public machine child_component_bindings_new(
 
 public machine access_is_reading_borrow(
     access: u8
-) -> bool {
+) -> bool8 {
     access == ACCESS_SHARED_BORROW || access == ACCESS_MUTABLE_BORROW
 }
 
 // Mirrors `TerminalExecution::component_borrows_scalar_cells`.
 public machine component_borrows_scalar_cells(
     argument: @ComponentArgumentInput
-) -> bool {
+) -> bool8 {
     argument.has_primitive_storage_cells || argument.has_scalar_field_cells || (argument.has_zeroed_array_elements && !argument.is_empty_record)
 }
 
 public machine component_slice_borrows_scalar_cells(
     argument: @ComponentArgumentSliceInput
-) -> bool {
+) -> bool8 {
     argument.has_primitive_storage_cells || argument.has_scalar_field_cells || (argument.has_zeroed_array_elements && !argument.is_empty_record)
 }
 
@@ -348,7 +348,7 @@ public machine component_byte_input_range(
 public machine byte_ranges_overlap(
     left_range: ComponentByteRange,
     right_range: ComponentByteRange
-) -> bool {
+) -> bool8 {
     left_range.has_range && right_range.has_range && left_range.namespace_id == right_range.namespace_id && left_range.root_place == right_range.root_place
         && left_range.start_offset < right_range.end_offset && right_range.start_offset < left_range.end_offset
 }
@@ -383,7 +383,7 @@ machine any_lending_argument_slice_loop(
     arguments: @[ComponentArgumentSliceInput],
     argument_count: u64,
     scan_index: u64
-) -> bool
+) -> bool8
     requires scan_index <= argument_count
     requires argument_count <= arguments.length
     terminates by argument_count - scan_index {
@@ -401,7 +401,7 @@ machine any_lending_legacy_argument_loop(
     arguments: @[ComponentArgumentInput],
     argument_count: u64,
     scan_index: u64
-) -> bool
+) -> bool8
     requires scan_index <= argument_count
     requires argument_count <= arguments.length
     terminates by argument_count - scan_index {
@@ -418,13 +418,13 @@ machine any_lending_legacy_argument_loop(
 machine parameter_admits_byte_view(
     parameter: @ComponentParameterSpec,
     required_access: u8
-) -> bool {
+) -> bool8 {
     parameter.shape_kind == SHAPE_BORROWED_BYTE_VIEW && (!parameter.byte_view_has_access || parameter.byte_view_access == required_access)
 }
 
 data ClaimMatchSummary [copy] {
     match_count: u64;
-    first_empty_path: bool;
+    first_empty_path: bool8;
     first_claim_id: u64;
 }
 
@@ -529,10 +529,10 @@ machine has_overlapping_other_live_claim_slice(
     live_claim_count: u64,
     place_id: u64,
     path_hash: u64,
-    has_carried_claim: bool,
+    has_carried_claim: bool8,
     carried_claim_id: u64,
     scan_index: u64
-) -> bool
+) -> bool8
     requires scan_index <= live_claim_count
     requires live_claim_count <= live_claims.length
     terminates by live_claim_count - scan_index {
@@ -540,8 +540,8 @@ machine has_overlapping_other_live_claim_slice(
         false -> false,
         true -> {
             let live: LiveClaimRecord = live_claims[scan_index];
-            let is_carried: bool = has_carried_claim && live.claim_id == carried_claim_id;
-            let overlaps: bool = live.active && live.place_id == place_id && (live.path_hash == 0u64 || path_hash == 0u64 || live.path_hash == path_hash)
+            let is_carried: bool8 = has_carried_claim && live.claim_id == carried_claim_id;
+            let overlaps: bool8 = live.active && live.place_id == place_id && (live.path_hash == 0u64 || path_hash == 0u64 || live.path_hash == path_hash)
                 && !is_carried;
             match overlaps {
                 true -> true,
@@ -583,7 +583,7 @@ machine find_membership_destination_slice(
 }
 
 data SortedInsertSliceOutcome [copy] {
-    ok: bool;
+    ok: bool8;
     count: u64;
 }
 
@@ -759,7 +759,7 @@ machine claim_already_consumed_slice_loop(
     prepared_count: u64,
     claim_id: u64,
     scan_index: u64
-) -> bool
+) -> bool8
     requires scan_index <= prepared_count
     requires prepared_count <= prepared_arguments.length
     terminates by prepared_count - scan_index {
@@ -780,7 +780,7 @@ machine claim_already_consumed_legacy_loop(
     prepared_count: u64,
     claim_id: u64,
     scan_index: u64
-) -> bool
+) -> bool8
     requires scan_index <= prepared_count
     requires prepared_count <= prepared_arguments.length
     terminates by prepared_count - scan_index {
@@ -823,7 +823,7 @@ machine check_prior_byte_overlap_slice_loop(
     current_range: ComponentByteRange,
     prior_count: u64,
     scan_index: u64
-) -> bool
+) -> bool8
     requires scan_index <= prior_count
     requires prior_count <= byte_inputs.length
     terminates by prior_count - scan_index {
@@ -832,7 +832,7 @@ machine check_prior_byte_overlap_slice_loop(
         true -> {
             let prior_input: ComponentByteInputRecord = byte_inputs[scan_index];
             let prior_range: ComponentByteRange = component_byte_input_range(@prior_input);
-            let exclusive_conflict: bool = (current_range.is_mutable || prior_range.is_mutable) && byte_ranges_overlap(current_range, prior_range);
+            let exclusive_conflict: bool8 = (current_range.is_mutable || prior_range.is_mutable) && byte_ranges_overlap(current_range, prior_range);
             match exclusive_conflict {
                 true -> true,
                 false -> check_prior_byte_overlap_slice_loop(byte_inputs, current_range, prior_count, scan_index + 1u64)
@@ -845,7 +845,7 @@ machine validate_byte_input_overlaps_slice_loop(
     byte_inputs: @[ComponentByteInputRecord],
     byte_input_count: u64,
     scan_index: u64
-) -> bool
+) -> bool8
     requires scan_index <= byte_input_count
     requires byte_input_count <= byte_inputs.length
     terminates by byte_input_count - scan_index {
@@ -853,9 +853,9 @@ machine validate_byte_input_overlaps_slice_loop(
         false -> true,
         true -> {
             let input: ComponentByteInputRecord = byte_inputs[scan_index];
-            let invalid_kind: bool = input.input_kind > BYTE_INPUT_MUTABLE;
+            let invalid_kind: bool8 = input.input_kind > BYTE_INPUT_MUTABLE;
             let current_range: ComponentByteRange = component_byte_input_range(@input);
-            let range_overflowed: bool = input.has_address && !current_range.has_range;
+            let range_overflowed: bool8 = input.has_address && !current_range.has_range;
             match invalid_kind || range_overflowed || (current_range.has_range && check_prior_byte_overlap_slice_loop(
                     byte_inputs,
                     current_range,
@@ -874,7 +874,7 @@ machine place_already_bound_slice_loop(
     bound_count: u64,
     target_place: u64,
     scan_index: u64
-) -> bool
+) -> bool8
     requires scan_index <= bound_count
     requires bound_count <= places.length
     terminates by bound_count - scan_index {
@@ -937,9 +937,9 @@ machine prepare_component_arguments_slice_loop(
             let required: ComponentParameterSpec = receiver_parameters[argument_index];
             let supplied: ComponentParameterSpec = supplied_parameters[argument_index];
             let formal: ComponentParameterSpec = entry_parameters[argument_index];
-            let is_linear: bool = required.multiplicity == MULTIPLICITY_LINEAR;
-            let is_owned: bool = argument.access == ACCESS_OWNED;
-            let is_lent: bool = access_is_reading_borrow(argument.access);
+            let is_linear: bool8 = required.multiplicity == MULTIPLICITY_LINEAR;
+            let is_owned: bool8 = argument.access == ACCESS_OWNED;
+            let is_lent: bool8 = access_is_reading_borrow(argument.access);
 
             match argument.access != required.access || required.access != supplied.access || (!is_owned && !is_lent) {
                 true -> {
@@ -960,7 +960,7 @@ machine prepare_component_arguments_slice_loop(
                                     summary.failing_argument_index = argument_index;
                                 },
                                 false -> {
-                                    let byte_view_incompatible: bool = argument.has_byte_view && (!is_lent || argument.byte_view_access != required.access
+                                    let byte_view_incompatible: bool8 = argument.has_byte_view && (!is_lent || argument.byte_view_access != required.access
                                         || !parameter_admits_byte_view(@required, required.access) || !parameter_admits_byte_view(@supplied, required.access));
                                     match byte_view_incompatible {
                                         true -> {
@@ -1022,7 +1022,7 @@ machine prepare_component_arguments_slice_loop(
                                                                                     ),
                                                                                 false -> live_claims.length
                                                                             };
-                                                                            let linear_valid: bool = match !is_linear {
+                                                                            let linear_valid: bool8 = match !is_linear {
                                                                                 true -> true,
                                                                                 false ->
                                                                                     match live_slot >= live_claims.length {
@@ -1080,13 +1080,13 @@ machine prepare_component_arguments_slice_loop(
                                                                                                                     summary.failing_argument_index = argument_index;
                                                                                                                 },
                                                                                                                 false -> {
-                                                                                                                    let borrows_scalars: bool = is_lent
+                                                                                                                    let borrows_scalars: bool8 = is_lent
                                                                                                                         && component_slice_borrows_scalar_cells(@argument);
-                                                                                                                    let is_shared_empty: bool = !argument.has_byte_view
+                                                                                                                    let is_shared_empty: bool8 = !argument.has_byte_view
                                                                                                                         && !borrows_scalars && !argument.has_host_atom
                                                                                                                         && required.access == ACCESS_SHARED_BORROW
                                                                                                                         && argument.is_empty_record;
-                                                                                                                    let needs_opaque_host: bool = !argument.has_byte_view
+                                                                                                                    let needs_opaque_host: bool8 = !argument.has_byte_view
                                                                                                                         && !borrows_scalars && !argument.has_host_atom
                                                                                                                         && !is_shared_empty && !is_owned;
                                                                                                                     match needs_opaque_host {
@@ -1160,7 +1160,7 @@ machine prepare_component_arguments_slice_loop(
                                                                                                                                                                     }
                                                                                                                                                             }
                                                                                                                                                     };
-                                                                                                                                                    let mutates_home: bool = (routed_kind == ARG_KIND_SCALAR_LENT
+                                                                                                                                                    let mutates_home: bool8 = (routed_kind == ARG_KIND_SCALAR_LENT
                                                                                                                                                         || routed_kind == ARG_KIND_BYTE_VIEW)
                                                                                                                                                         && required.access == ACCESS_MUTABLE_BORROW;
                                                                                                                                                     out_prepared[argument_index] = PreparedComponentArgumentSlice {
@@ -1399,7 +1399,7 @@ public machine prepare_component_arguments_slices(
     out_remaining_affine_places: @mutable [u64]
 ) -> PreparedComponentArgumentsSummary {
     mutable summary: PreparedComponentArgumentsSummary;
-    let slice_bounds_invalid: bool = receiver_parameter_count > receiver_parameters.length || supplied_parameter_count > supplied_parameters.length
+    let slice_bounds_invalid: bool8 = receiver_parameter_count > receiver_parameters.length || supplied_parameter_count > supplied_parameters.length
         || entry_parameter_count > entry_parameters.length || argument_count > arguments.length || entry_claim_count > entry_claims.length || completion_receipt_count > completion_receipts.length
         || live_claim_count > live_claims.length || membership_map_count > membership_maps.length || live_affine_count > live_affine_places.length;
     match slice_bounds_invalid {
@@ -1410,7 +1410,7 @@ public machine prepare_component_arguments_slices(
         false -> {
             let linear_count: u64 = count_linear_parameters_slice_loop(supplied_parameters, supplied_parameter_count, 0u64, 0u64);
             let active_entry_claim_count: u64 = count_active_entry_claims_slice_loop(entry_claims, entry_claim_count, 0u64, 0u64);
-            let arity_invalid: bool = receiver_parameter_count != supplied_parameter_count || argument_count != receiver_parameter_count || entry_parameter_count != argument_count
+            let arity_invalid: bool8 = receiver_parameter_count != supplied_parameter_count || argument_count != receiver_parameter_count || entry_parameter_count != argument_count
                 || content_entry_claim_count != 0u64 || entry_claim_count != linear_count || active_entry_claim_count != linear_count;
             match arity_invalid {
                 true -> {
@@ -1483,7 +1483,7 @@ machine install_byte_inputs_slice_loop(
     entry_parameters: @[ComponentParameterSpec],
     entry_parameter_count: u64,
     out_bound_byte_places: @mutable [u64],
-    out_bound_byte_mutable: @mutable [bool],
+    out_bound_byte_mutable: @mutable [bool8],
     summary: @mutable ChildComponentBindingsSummary,
     scan_index: u64
 ) -> u8
@@ -1601,7 +1601,7 @@ machine byte_input_has_prior_place_loop(
     target_place: u64,
     prior_count: u64,
     scan_index: u64
-) -> bool
+) -> bool8
     requires scan_index <= prior_count
     requires prior_count <= byte_inputs.length
     requires entry_parameter_count <= entry_parameters.length
@@ -1673,7 +1673,7 @@ machine opaque_input_has_prior_place_loop(
     target_place: u64,
     prior_count: u64,
     scan_index: u64
-) -> bool
+) -> bool8
     requires scan_index <= prior_count
     requires prior_count <= opaque_argument_indices.length
     requires entry_parameter_count <= entry_parameters.length
@@ -1759,7 +1759,7 @@ public machine establish_lent_inputs_slices(
     entry_parameters: @[ComponentParameterSpec],
     entry_parameter_count: u64,
     out_bound_byte_places: @mutable [u64],
-    out_bound_byte_mutable: @mutable [bool],
+    out_bound_byte_mutable: @mutable [bool8],
     out_lent_host_atom_places: @mutable [u64],
     out_lent_host_atom_identities: @mutable [u64]
 ) -> ChildComponentBindingsSummary {
@@ -1902,9 +1902,9 @@ machine prepare_component_arguments_legacy_loop(
             let required: ComponentParameterSpec = request.receiver_parameters[argument_index];
             let supplied: ComponentParameterSpec = request.supplied_parameters[argument_index];
             let formal: ComponentParameterSpec = request.entry_parameters[argument_index];
-            let is_linear: bool = required.multiplicity == MULTIPLICITY_LINEAR;
-            let is_owned: bool = argument.access == ACCESS_OWNED;
-            let is_lent: bool = access_is_reading_borrow(argument.access);
+            let is_linear: bool8 = required.multiplicity == MULTIPLICITY_LINEAR;
+            let is_owned: bool8 = argument.access == ACCESS_OWNED;
+            let is_lent: bool8 = access_is_reading_borrow(argument.access);
 
             match argument.access != required.access || required.access != supplied.access || (!is_owned && !is_lent) {
                 true -> {
@@ -1925,7 +1925,7 @@ machine prepare_component_arguments_legacy_loop(
                                     result.failing_argument_index = argument_index;
                                 },
                                 false -> {
-                                    let byte_view_incompatible: bool = argument.has_byte_view && (!is_lent || argument.byte_view_access != required.access
+                                    let byte_view_incompatible: bool8 = argument.has_byte_view && (!is_lent || argument.byte_view_access != required.access
                                         || !parameter_admits_byte_view(@required, required.access) || !parameter_admits_byte_view(@supplied, required.access));
                                     match byte_view_incompatible {
                                         true -> {
@@ -1987,7 +1987,7 @@ machine prepare_component_arguments_legacy_loop(
                                                                                     ),
                                                                                 false -> MAX_LIVE_CLAIMS
                                                                             };
-                                                                            let linear_valid: bool = match !is_linear {
+                                                                            let linear_valid: bool8 = match !is_linear {
                                                                                 true -> true,
                                                                                 false ->
                                                                                     match live_slot >= MAX_LIVE_CLAIMS {
@@ -2045,13 +2045,13 @@ machine prepare_component_arguments_legacy_loop(
                                                                                                                     result.failing_argument_index = argument_index;
                                                                                                                 },
                                                                                                                 false -> {
-                                                                                                                    let borrows_scalars: bool = is_lent
+                                                                                                                    let borrows_scalars: bool8 = is_lent
                                                                                                                         && component_borrows_scalar_cells(@argument);
-                                                                                                                    let is_shared_empty: bool = !argument.has_byte_view
+                                                                                                                    let is_shared_empty: bool8 = !argument.has_byte_view
                                                                                                                         && !borrows_scalars && !argument.has_host_atom
                                                                                                                         && required.access == ACCESS_SHARED_BORROW
                                                                                                                         && argument.is_empty_record;
-                                                                                                                    let needs_opaque_host: bool = !argument.has_byte_view
+                                                                                                                    let needs_opaque_host: bool8 = !argument.has_byte_view
                                                                                                                         && !borrows_scalars && !argument.has_host_atom
                                                                                                                         && !is_shared_empty && !is_owned;
                                                                                                                     match needs_opaque_host {
@@ -2111,7 +2111,7 @@ machine prepare_component_arguments_legacy_loop(
                                                                                                                                                             }
                                                                                                                                                     }
                                                                                                                                             };
-                                                                                                                                            let mutates_home: bool = (routed_kind == ARG_KIND_SCALAR_LENT
+                                                                                                                                            let mutates_home: bool8 = (routed_kind == ARG_KIND_SCALAR_LENT
                                                                                                                                                 || routed_kind == ARG_KIND_BYTE_VIEW)
                                                                                                                                                 && required.access == ACCESS_MUTABLE_BORROW;
                                                                                                                                             result.prepared_arguments[argument_index] = PreparedComponentArgument {
@@ -2257,7 +2257,7 @@ public machine prepare_component_arguments(
     request: @ComponentPreparationRequest
 ) -> PreparedComponentArguments {
     mutable result: PreparedComponentArguments;
-    let counts_invalid: bool = request.supplied_parameter_count > MAX_COMPONENT_ARGUMENTS || request.receiver_parameter_count > MAX_COMPONENT_ARGUMENTS
+    let counts_invalid: bool8 = request.supplied_parameter_count > MAX_COMPONENT_ARGUMENTS || request.receiver_parameter_count > MAX_COMPONENT_ARGUMENTS
         || request.entry_parameter_count > MAX_COMPONENT_ARGUMENTS || request.argument_count > MAX_COMPONENT_ARGUMENTS || request.entry_claim_count > MAX_ENTRY_CLAIMS
         || request.completion_receipt_count > MAX_ENTRY_CLAIMS || request.live_claim_count > MAX_LIVE_CLAIMS || request.membership_map_count > MAX_MEMBERSHIP_MAPS
         || request.live_affine_count > MAX_AFFINE_FRONTIER;
@@ -2269,7 +2269,7 @@ public machine prepare_component_arguments(
         false -> {
             let linear_count: u64 = count_linear_parameters_slice_loop(@request.supplied_parameters[..], request.supplied_parameter_count, 0u64, 0u64);
             let active_entry_claim_count: u64 = count_active_entry_claims_slice_loop(@request.entry_claims[..], request.entry_claim_count, 0u64, 0u64);
-            let arity_invalid: bool = request.receiver_parameter_count != request.supplied_parameter_count || request.argument_count != request.receiver_parameter_count
+            let arity_invalid: bool8 = request.receiver_parameter_count != request.supplied_parameter_count || request.argument_count != request.receiver_parameter_count
                 || request.entry_parameter_count != request.argument_count || request.content_entry_claim_count != 0u64 || request.entry_claim_count != linear_count
                 || active_entry_claim_count != linear_count;
             match arity_invalid {

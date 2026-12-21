@@ -80,14 +80,14 @@ public data AlphaCompileWorkspace {
 }
 
 public data StandaloneDispatchOutcome [copy] {
-    encoded: bool;
+    encoded: bool8;
     response_length: u64;
     exit_code: i32;
 }
 
 public data RequestReadOutcome [copy] {
-    ok: bool;
-    truncated: bool;
+    ok: bool8;
+    truncated: bool8;
     bytes_read: u64;
 }
 
@@ -110,7 +110,7 @@ data SnapshotCollectResult [copy] {
     entry: |member|::EntryPath;
     root_file_count: u64;
     first_root_file: u64;
-    has_root_main: bool;
+    has_root_main: bool8;
     root_main_file: u64;
     error_offset: u64;
 }
@@ -130,7 +130,7 @@ data PreviousDependency [copy] {
 public machine equal_bytes(
     left: @[u8],
     right: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     byte_order(left, right) in ByteOrder::Equal
 }
@@ -174,7 +174,7 @@ public machine matches_supplier(
     bytes: @[u8],
     owner: BuildRange,
     declared: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     transition owner.origin {
         |standalone|::PackageOrigin::Named { name, name_end,.. } ->
@@ -188,7 +188,7 @@ machine valid_snapshot_path(
     previous: |standalone|::SnapshotRow,
     kind: u32,
     path: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     transition {
         path.length == 0u64 -> !previous.complete && kind == |standalone|::SNAPSHOT_DIRECTORY,
@@ -202,7 +202,7 @@ machine valid_snapshot_path(
         path: @[u8],
         start: u64,
         cursor: u64
-    ) -> bool
+    ) -> bool8
         requires start <= cursor && cursor <= path.length
         reaches none
         terminates by path.length - cursor {
@@ -217,7 +217,7 @@ machine valid_snapshot_path(
 
     machine component(
         name: @[u8]
-    ) -> bool
+    ) -> bool8
         reaches none {
         name.length > 0u64 && !(byte_order(name, ".") in ByteOrder::Equal) && !(byte_order(name, "..") in ByteOrder::Equal)
     }
@@ -225,7 +225,7 @@ machine valid_snapshot_path(
 
 machine is_omega_source_path(
     path: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     transition path.length > 4u64 {
         false -> false,
@@ -235,21 +235,21 @@ machine is_omega_source_path(
 
 machine is_ident_start_byte(
     byte_value: u8
-) -> bool
+) -> bool8
     reaches none {
     (byte_value >= 65u8 && byte_value <= 90u8) || (byte_value >= 97u8 && byte_value <= 122u8) || byte_value == 95u8
 }
 
 machine is_ident_continue_byte(
     byte_value: u8
-) -> bool
+) -> bool8
     reaches none {
     is_ident_start_byte(byte_value) || (byte_value >= 48u8 && byte_value <= 57u8)
 }
 
 machine is_valid_omega_identifier(
     ident_bytes: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     transition {
         ident_bytes.length == 0u64 -> false,
@@ -260,7 +260,7 @@ machine is_valid_omega_identifier(
     machine check_rest(
         ident_bytes: @[u8],
         byte_index: u64
-    ) -> bool
+    ) -> bool8
         requires byte_index <= ident_bytes.length
         reaches none
         terminates by ident_bytes.length - byte_index {
@@ -275,8 +275,8 @@ machine is_valid_omega_identifier(
 machine collect_package_snapshots(
     bytes: @[u8],
     package_index: u32,
-    is_root_package: bool,
-    authored: bool,
+    is_root_package: bool8,
+    authored: bool8,
     limit: u64,
     remaining_rows: u64,
     catalog_files: @mutable [|compiler|::SourceFile],
@@ -303,8 +303,8 @@ machine collect_package_snapshots(
 machine collect_snapshot(
     bytes: @[u8],
     package_index: u32,
-    is_root_package: bool,
-    authored: bool,
+    is_root_package: bool8,
+    authored: bool8,
     limit: u64,
     catalog_files: @mutable [|compiler|::SourceFile],
     members: @mutable [|member|::Entry],
@@ -316,8 +316,8 @@ machine collect_snapshot(
     reaches none {
     let row: |standalone|::SnapshotRow = |standalone|::read_snapshot_row(bytes, current.cursor, limit);
     let path: @[u8] = @bytes[row.path_start..row.path_end];
-    let manifest: bool = byte_order(path, "build.omg") in ByteOrder::Equal;
-    let source: bool = row.kind == |standalone|::SNAPSHOT_REGULAR_FILE && is_omega_source_path(path);
+    let manifest: bool8 = byte_order(path, "build.omg") in ByteOrder::Equal;
+    let source: bool8 = row.kind == |standalone|::SNAPSHOT_REGULAR_FILE && is_omega_source_path(path);
     transition {
         !row.complete -> snapshot_failure(current, EXTRACT_MALFORMED, row.malformed_offset),
         !valid_snapshot_path(bytes, current.previous, row.kind, path) -> snapshot_failure(current, EXTRACT_REJECT_SUBJECT, row.path_start),
@@ -369,7 +369,7 @@ machine collect_snapshot(
                         true -> current.file_count,
                         false -> current.first_root_file
                     };
-                    let is_main: bool = is_root_package && (byte_order(path, "main.omg") in ByteOrder::Equal);
+                    let is_main: bool8 = is_root_package && (byte_order(path, "main.omg") in ByteOrder::Equal);
                     advanced.has_root_main = current.has_root_main || is_main;
                     advanced.root_main_file = match is_main {
                         true -> current.file_count,
@@ -406,7 +406,7 @@ machine collect_all_packages(
         true -> current,
         false -> {
             let header: |standalone|::PackageHeader = |standalone|::read_package_header(bytes, current.cursor, limit);
-            let is_root: bool = package_index == root_package;
+            let is_root: bool8 = package_index == root_package;
             let revision: |installed|::Check = |installed|::check(bytes, header);
             let expected_role: u32 = match is_root {
                 true -> expected_root_role,
@@ -489,7 +489,7 @@ machine follows_dependency(
     bytes: @[u8],
     previous: PreviousDependency,
     edge: |standalone|::DependencyEdge
-) -> bool
+) -> bool8
     reaches none {
     match previous {
         PreviousDependency::First -> true,
@@ -555,7 +555,7 @@ machine order_dependencies(
     order: @mutable [u32],
     head: u64,
     ready: u64
-) -> bool
+) -> bool8
     requires head <= order.length
     reaches none
     terminates by order.length - head {
@@ -807,7 +807,7 @@ machine extract_ocreq_subject(
                     // An authored owner requires activation, including when
                     // the root itself uses the default Build. No candidate
                     // Product file can stand in for a checked binding.
-                    let needs_activation: bool = snapshots.member_count > 0u64;
+                    let needs_activation: bool8 = snapshots.member_count > 0u64;
                     let candidate: u64 = match {
                         needs_activation -> snapshots.file_count,
                         snapshots.root_file_count == 1u64 -> snapshots.first_root_file,
@@ -1031,7 +1031,7 @@ public machine unsupported_request(
 machine supports_invocation(
     bytes: @[u8],
     structure: |standalone|::RequestStructureResult
-) -> bool
+) -> bool8
     reaches none {
     let start: u64 = structure.target_start;
     let end: u64 = structure.target_end;
@@ -1062,7 +1062,7 @@ machine malformed_request(
 
 public machine dispatch(
     request_bytes: @[u8],
-    truncated: bool,
+    truncated: bool8,
     workspace: @mutable AlphaCompileWorkspace,
     response_output: @mutable [u8]
 ) -> Dispatch

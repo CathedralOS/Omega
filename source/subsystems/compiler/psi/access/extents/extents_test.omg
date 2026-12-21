@@ -33,7 +33,7 @@ public machine with_extents_bufs<const Test: ExtentsTestFn>()
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition cond {

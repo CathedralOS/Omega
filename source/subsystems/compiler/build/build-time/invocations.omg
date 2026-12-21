@@ -33,7 +33,7 @@ machine matches_layout(
     profiles: @[u8],
     selected: @|layouts|::LayoutTargetFacts,
     issued: @|layouts|::LayoutTargetFacts
-) -> bool {
+) -> bool8 {
     let selected_start: u64 = selected.profile_start;
     let issued_start: u64 = issued.profile_start;
     let length: u64 = spec.target_length;
@@ -89,8 +89,7 @@ public machine validate_invocation_bind(
         count: u64
     ) -> InvocationBinding
         requires index <= input_layout_handles.length, count <= index
-        terminates by input_layout_handles.length - index
-    {
+        terminates by input_layout_handles.length - index {
         transition index < input_layout_handles.length {
             false -> {
                 transition {
@@ -120,8 +119,7 @@ public machine validate_invocation_bind(
         count: u64
     ) -> u64
         requires index <= input_layout_handles.length, count <= positions.length
-        terminates by input_layout_handles.length - index
-    {
+        terminates by input_layout_handles.length - index {
         transition index < input_layout_handles.length {
             false -> count,
             true -> {
@@ -138,11 +136,11 @@ public machine validate_invocation_bind(
 }
 
 public machine same_account(
-    expected_present: bool,
+    expected_present: bool8,
     expected_id: u64,
-    actual_present: bool,
+    actual_present: bool8,
     actual_id: u64
-) -> bool {
+) -> bool8 {
     match expected_present == actual_present {
         true ->
             match expected_present {
@@ -154,11 +152,11 @@ public machine same_account(
 }
 
 public machine validate_receipt_inputs(
-    arguments_same: bool,
-    inputs_same: bool,
-    expected_account_present: bool,
+    arguments_same: bool8,
+    inputs_same: bool8,
+    expected_account_present: bool8,
     expected_account_id: u64,
-    actual_account_present: bool,
+    actual_account_present: bool8,
     actual_account_id: u64
 ) -> u8 {
     match !arguments_same || !inputs_same || !same_account(expected_account_present, expected_account_id, actual_account_present, actual_account_id) {

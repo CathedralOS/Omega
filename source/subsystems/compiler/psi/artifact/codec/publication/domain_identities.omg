@@ -9,7 +9,7 @@ machine has_duplicate_domain_carrier_semantic(
     carrier: u64,
     semantic_domain: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= limit, limit <= |canon|::CANONICAL_MAX_STRUCTURAL_DOMAINS
     terminates by limit - idx {
     transition idx == limit {
@@ -52,7 +52,7 @@ machine validate_domain_prereq_slice(
     count: u64,
     offset: u64,
     prev_req: u64
-) -> bool
+) -> bool8
     requires offset <= count, first <= input.domain_prereq_count, count <= input.domain_prereq_count - first, input.domain_prereq_count <= |canon|::CANONICAL_MAX_DOMAIN_PREREQS, input.structural_domain_count <= |canon|::CANONICAL_MAX_STRUCTURAL_DOMAINS
     terminates by count - offset {
     transition offset == count {
@@ -73,11 +73,11 @@ machine validate_domain_route_slice(
     first: u64,
     count: u64,
     offset: u64,
-    has_prev: bool,
+    has_prev: bool8,
     prev_tag: u8,
     prev_decl: u32,
     prev_target: u32
-) -> bool
+) -> bool8
     requires offset <= count, first <= input.domain_route_count, count <= input.domain_route_count - first, input.domain_route_count <= |canon|::CANONICAL_MAX_DOMAIN_ROUTES, input.name_len <= |canon|::CANONICAL_MAX_NAMES
     terminates by count - offset {
     transition offset == count {
@@ -85,7 +85,7 @@ machine validate_domain_route_slice(
         _ -> {
             let idx: u64 = first + offset;
             let r: |canon|::PublishedStructuralDomainRoute = input.domain_routes[idx];
-            let tag_ok: bool = r.tag == |sdomain|::ROUTE_CHECKED_REQUIREMENT || r.tag == |sdomain|::ROUTE_EXACT_MACHINE || r.tag == |sdomain|::ROUTE_BOUNDARY_REQUIREMENT;
+            let tag_ok: bool8 = r.tag == |sdomain|::ROUTE_CHECKED_REQUIREMENT || r.tag == |sdomain|::ROUTE_EXACT_MACHINE || r.tag == |sdomain|::ROUTE_BOUNDARY_REQUIREMENT;
             let ds: u64 = r.decl_name_start;
             let dl: u64 = r.decl_name_len;
             let ts: u64 = r.target_name_start;
@@ -97,7 +97,7 @@ machine validate_domain_route_slice(
                     let target_idx: u32 = |identity_table|::intern_identity(scratch, @input.name_pool[ts..ts + tl]);
                     scratch.domain_route_decl_idx[idx] = decl_idx;
                     scratch.domain_route_target_idx[idx] = target_idx;
-                    let ordered: bool = !has_prev || r.tag > prev_tag || (r.tag == prev_tag && (decl_idx > prev_decl || (decl_idx == prev_decl
+                    let ordered: bool8 = !has_prev || r.tag > prev_tag || (r.tag == prev_tag && (decl_idx > prev_decl || (decl_idx == prev_decl
                         && target_idx > prev_target)));
                     transition decl_idx != 0u32 && target_idx != 0u32 && ordered {
                         true -> validate_domain_route_slice(input, scratch, first, count, offset + 1u64, true, r.tag, decl_idx, target_idx),
@@ -114,7 +114,7 @@ machine walk_structural_domains(
     scratch: @mutable |canon|::CanonicalPublishScratch,
     domain_index: u64,
     prev_id: u64
-) -> bool
+) -> bool8
     requires domain_index <= input.structural_domain_count, input.structural_domain_count <= |canon|::CANONICAL_MAX_STRUCTURAL_DOMAINS, input.domain_prereq_count <= |canon|::CANONICAL_MAX_DOMAIN_PREREQS, input.domain_route_count <= |canon|::CANONICAL_MAX_DOMAIN_ROUTES, input.structural_type_count <= |canon|::CANONICAL_MAX_STRUCTURAL_TYPES, input.name_len <= |canon|::CANONICAL_MAX_NAMES
     terminates by input.structural_domain_count - domain_index {
     transition domain_index == input.structural_domain_count {
@@ -123,10 +123,10 @@ machine walk_structural_domains(
             let spec: |canon|::PublishedStructuralDomainSpec = input.structural_domains[domain_index];
             let ns: u64 = spec.name_start;
             let nl: u64 = spec.name_len;
-            let mask_ok: bool = spec.byte_predicate_mask == |sdomain|::BYTE_PREDICATE_NONE || spec.byte_predicate_mask == |sdomain|::BYTE_PREDICATE_VALID_UTF8
+            let mask_ok: bool8 = spec.byte_predicate_mask == |sdomain|::BYTE_PREDICATE_NONE || spec.byte_predicate_mask == |sdomain|::BYTE_PREDICATE_VALID_UTF8
                 || spec.byte_predicate_mask == |sdomain|::BYTE_PREDICATE_NO_NUL || spec.byte_predicate_mask == |sdomain|::BYTE_PREDICATE_ASCII_ONLY
                 || spec.byte_predicate_mask == |sdomain|::BYTE_PREDICATE_NON_EMPTY;
-            let subj_bounds_ok: bool = !spec.has_subject_identity || (spec.subject_name_len > 0u64 && spec.subject_name_start <= input.name_len
+            let subj_bounds_ok: bool8 = !spec.has_subject_identity || (spec.subject_name_len > 0u64 && spec.subject_name_start <= input.name_len
                 && spec.subject_name_len <= input.name_len - spec.subject_name_start);
             transition spec.id > prev_id && spec.semantic_domain != 0u64 && nl > 0u64 && ns <= input.name_len && nl <= input.name_len - ns && |structural_identities|::has_structural_type_id(
                     input,
@@ -137,7 +137,7 @@ machine walk_structural_domains(
                 _ -> {
                     let name: @[u8] = @input.name_pool[ns..ns + nl];
                     let name_id: u32 = |identity_table|::intern_identity(scratch, name);
-                    let dup: bool = |structural_identities|::has_duplicate_u32(@scratch.structural_domain_id_idx[..], 0u64, domain_index, name_id);
+                    let dup: bool8 = |structural_identities|::has_duplicate_u32(@scratch.structural_domain_id_idx[..], 0u64, domain_index, name_id);
                     scratch.structural_domain_id_idx[domain_index] = name_id;
                     let subj_id: u32 = match spec.has_subject_identity {
                         false -> 0u32,
@@ -152,7 +152,7 @@ machine walk_structural_domains(
                             }
                     };
                     scratch.structural_domain_subject_idx[domain_index] = subj_id;
-                    let prereqs_ok: bool = match spec.has_required_memberships {
+                    let prereqs_ok: bool8 = match spec.has_required_memberships {
                         false -> true,
                         true ->
                             match spec.first_prereq <= input.domain_prereq_count && spec.prereq_count <= input.domain_prereq_count - spec.first_prereq {
@@ -160,7 +160,7 @@ machine walk_structural_domains(
                                 false -> false
                             }
                     };
-                    let routes_ok: bool = match spec.has_establishment_routes {
+                    let routes_ok: bool8 = match spec.has_establishment_routes {
                         false -> true,
                         true ->
                             match spec.first_route <= input.domain_route_count && spec.route_count <= input.domain_route_count - spec.first_route {
@@ -195,7 +195,7 @@ machine clear_dfs_visits(
 
 machine validate_domain_prereq_acyclic(
     input: @|canon|::CanonicalPublishInput
-) -> bool
+) -> bool8
     requires input.structural_domain_count <= |canon|::CANONICAL_MAX_STRUCTURAL_DOMAINS, input.domain_prereq_count <= |canon|::CANONICAL_MAX_DOMAIN_PREREQS {
     mutable visits: [|canon|::DfsVisit; 32];
     clear_dfs_visits(@mutable visits[..], input.structural_domain_count);
@@ -205,13 +205,13 @@ machine validate_domain_prereq_acyclic(
         input: @|canon|::CanonicalPublishInput,
         visits: @mutable [|canon|::DfsVisit],
         slot: u64
-    ) -> bool
+    ) -> bool8
         requires slot <= input.structural_domain_count, input.structural_domain_count <= |canon|::CANONICAL_MAX_STRUCTURAL_DOMAINS, input.domain_prereq_count <= |canon|::CANONICAL_MAX_DOMAIN_PREREQS, input.structural_domain_count <= visits.length
         terminates by input.structural_domain_count - slot {
         transition slot == input.structural_domain_count {
             true -> true,
             _ -> {
-                let ok: bool = match visits[slot].color == 0u8 {
+                let ok: bool8 = match visits[slot].color == 0u8 {
                     false -> true,
                     true -> {
                         visits[slot] = |canon|::DfsVisit {
@@ -235,7 +235,7 @@ machine validate_domain_prereq_acyclic(
         visits: @mutable [|canon|::DfsVisit],
         slot: u64,
         remaining: u64
-    ) -> bool
+    ) -> bool8
         requires input.structural_domain_count <= |canon|::CANONICAL_MAX_STRUCTURAL_DOMAINS, input.domain_prereq_count <= |canon|::CANONICAL_MAX_DOMAIN_PREREQS, input.structural_domain_count <= visits.length
         terminates by remaining {
         transition {

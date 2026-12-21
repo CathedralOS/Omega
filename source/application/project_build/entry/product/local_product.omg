@@ -38,7 +38,7 @@ public data ArityMismatch [copy] {
 
 public data Selection [copy] {
     case Unknown(index: u64);
-    case WrongArguments(name: |rel|::SyntaxSpan, index: u64, actual: u32, mode: bool);
+    case WrongArguments(name: |rel|::SyntaxSpan, index: u64, actual: u32, mode: bool8);
     case WrongArity(problem: ArityMismatch);
     case UnexpectedResult(name: |rel|::SyntaxSpan, index: u64);
     case Refused;
@@ -52,13 +52,13 @@ public const ENTRY_CAPACITY: u64 = |bindings|::MAX_ROOT_BINDINGS;
 
 public data Parameters {
     count: u64;
-    restricted: [bool; |syntax_types|::TYPE_NODE_CAPACITY];
+    restricted: [bool8; |syntax_types|::TYPE_NODE_CAPACITY];
 }
 
 public machine capture_modes(
     items: @[|machines|::StateParameterNode],
     output: @mutable Parameters
-) -> bool {
+) -> bool8 {
     output.count = 0;
     transition {
         items.length > output.restricted.length -> false,
@@ -72,7 +72,7 @@ public machine capture_modes(
 
 machine modes(
     items: @[|machines|::StateParameterNode],
-    output: @mutable [bool],
+    output: @mutable [bool8],
     i: u64
 )
     requires i <= items.length && items.length == output.length
@@ -437,12 +437,12 @@ public machine admit(
     selected.names.count = 0;
     transition invocation {
         |receiver|::Invocation::Completed { receiver_type, root_id, proof, destination,.. } -> {
-            let ordinary: bool = match
+            let ordinary: bool8 = match
             proof {
                 |receiver|::ProofLimit::Absent -> true, |receiver|::ProofLimit::Terms { value } -> value == |settings|::DEFAULT_PROOF_INDEX_EXPANSION_TERMS
             }
             ;
-            let named: bool = match destination {
+            let named: bool8 = match destination {
                 |product|::Destination::Named { variant, length } -> variant == |role|::PRODUCT_VARIANT_APPLICATION && length > 0 && length <= text.length,
                 _ -> false
             };
@@ -451,7 +451,7 @@ public machine admit(
                 fingerprint: companion.fingerprint
             };
             let roots: @|tickets|::Activation = @session.host.roots;
-            let local: bool = |installed|::pending(session) == 0;
+            let local: bool8 = |installed|::pending(session) == 0;
             transition {
                 !named -> Admission::NotApplication,
                 !ordinary -> Admission::UnsupportedProofLimit,
@@ -526,7 +526,7 @@ public machine after_packages(
         events: @[|tickets|::Provider],
         rows: @[|providers|::Selection],
         index: u64
-    ) -> bool
+    ) -> bool8
         requires index <= events.length
         terminates by events.length - index {
         transition {
@@ -627,7 +627,7 @@ machine bind(
     expressions: @|values|::ExpressionTable,
     manifest: @mutable |planner|::ParsedBuildManifest,
     index: u64
-) -> bool
+) -> bool8
     requires index <= roots.count
     terminates by roots.count - index {
     transition {

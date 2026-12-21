@@ -37,7 +37,7 @@ public data AtomicAccessEvent [copy] {
     ordering: u8;
     failure_ordering: u8;
     custody_observation: u8;
-    has_custody: bool;
+    has_custody: bool8;
     op0: u64;
     op1: u64;
 }
@@ -49,26 +49,26 @@ public data OperandList2 [copy] {
 }
 
 public data OptionalValue [copy] {
-    present: bool;
+    present: bool8;
     value: u64;
 }
 
 public machine ordering_valid_for_load(
     ordering: u8
-) -> bool {
+) -> bool8 {
     ordering == ORDER_NO_ORDERING || ordering == ORDER_RECEIVE || ordering == ORDER_GLOBAL_ORDER
 }
 
 public machine ordering_valid_for_store(
     ordering: u8
-) -> bool {
+) -> bool8 {
     ordering == ORDER_NO_ORDERING || ordering == ORDER_PUBLISH || ordering == ORDER_GLOBAL_ORDER
 }
 
 public machine ordering_valid_cmpxchg_failure(
     failure: u8,
     success: u8
-) -> bool {
+) -> bool8 {
     transition success == ORDER_NO_ORDERING || success == ORDER_PUBLISH {
         true -> {
             failure == ORDER_NO_ORDERING
@@ -93,7 +93,7 @@ public machine ordering_valid_cmpxchg_failure(
 
 public machine atomic_ordering_is_legal(
     ev: AtomicAccessEvent
-) -> bool {
+) -> bool8 {
     transition ev.kind == ATOMIC_LOAD {
         true -> ordering_valid_for_load(ev.ordering),
         false -> {
@@ -170,13 +170,13 @@ machine rmw_access_op(
 
 public machine atomic_observes_resident(
     ev: AtomicAccessEvent
-) -> bool {
+) -> bool8 {
     ev.kind != ATOMIC_STORE
 }
 
 public machine atomic_modifies_resident(
     ev: AtomicAccessEvent
-) -> bool {
+) -> bool8 {
     ev.kind != ATOMIC_LOAD
 }
 

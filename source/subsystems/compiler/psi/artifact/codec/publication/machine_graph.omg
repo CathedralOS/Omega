@@ -153,7 +153,7 @@ machine find_block_ext_for_slot(
 
 machine is_struct_direct_call_tag(
     tag: u8
-) -> bool {
+) -> bool8 {
     tag == |sop_enc|::OP_CALL_SCALAR || tag == |sop_enc|::OP_CALL_UNIT || tag == |sop_enc|::OP_CALL_STRUCTURAL_SCALAR || tag == |sop_enc|::OP_CALL_STRUCTURAL
         || tag == |sop_enc|::OP_CALL_STRUCTURAL_WITH_SCALARS
 }
@@ -178,7 +178,7 @@ machine has_block_obligations(
     input: @|canon|::CanonicalPublishInput,
     spec: |canon|::PublishedMachineSpec,
     remaining: u64
-) -> bool
+) -> bool8
     terminates by remaining {
     transition {
         remaining == 0 || spec.first_block >= |scalar|::MAX_BLOCKS || remaining > |scalar|::MAX_BLOCKS - spec.first_block -> false,
@@ -198,8 +198,8 @@ machine has_block_obligations(
 // structural operation only requires the former. A call with requirements, a crashing call or
 // proof-bearing integer establishes both, regardless of its block offset.
 data BlockRequirements [copy] {
-    extended: bool;
-    obligations: bool;
+    extended: bool8;
+    obligations: bool8;
 }
 
 machine block_requirements(
@@ -207,7 +207,7 @@ machine block_requirements(
     first_op: u64,
     count: u64,
     offset: u64,
-    extended: bool
+    extended: bool8
 ) -> BlockRequirements
     requires offset <= count, first_op <= |canon|::CANONICAL_MAX_OPS, count <= |canon|::CANONICAL_MAX_OPS - first_op
     terminates by count - offset {
@@ -215,8 +215,8 @@ machine block_requirements(
         false -> BlockRequirements { extended: extended, obligations: false },
         true -> {
             let op: |scalar|::ScalarOperation = input.ops[first_op + offset];
-            let structural: bool = op.kind == |canon|::OP_STRUCTURAL_DISPATCH;
-            let owes: bool = match structural && op.constant < input.struct_op_count && op.constant < input.struct_ops.length {
+            let structural: bool8 = op.kind == |canon|::OP_STRUCTURAL_DISPATCH;
+            let owes: bool8 = match structural && op.constant < input.struct_op_count && op.constant < input.struct_ops.length {
                 true -> {
                     let row: |canon|::PublishedStructOp = input.struct_ops[op.constant];
                     let tag: u8 = row.op_tag;
@@ -240,7 +240,7 @@ machine block_requirements(
     // Fixed-array projections carry it in the runtime path segment.
     machine measured_access(
         tag: u8
-    ) -> bool {
+    ) -> bool8 {
         tag == |sop_enc|::OP_BYTE_SEQUENCE_READ || tag == |storage_ops|::OP_ELEMENT_VIEW_READ || tag == |storage_ops|::OP_ELEMENT_VIEW_READ_PROJECTED
             || tag == |sop_enc|::OP_ELEMENT_VIEW_WRITE || tag == |sop_enc|::OP_BYTE_SEQUENCE_SUBSLICE || tag == |sop_enc|::OP_ELEMENT_VIEW_SUBSLICE
     }
@@ -249,7 +249,7 @@ machine block_requirements(
         input: @|canon|::CanonicalPublishInput,
         first: u64,
         remaining: u64
-    ) -> bool
+    ) -> bool8
         terminates by remaining {
         transition {
             remaining == 0 || first >= input.path_segs.length || remaining > input.path_segs.length - first -> false,
@@ -265,7 +265,7 @@ machine has_loan(
     input: @|canon|::CanonicalPublishInput,
     first: u64,
     remaining: u64
-) -> bool
+) -> bool8
     terminates by remaining {
     let index: u64 = first +| (remaining -| 1);
     transition {
@@ -278,7 +278,7 @@ machine has_loan(
 machine scalar_call_obligations(
     input: @|canon|::CanonicalPublishInput,
     op: |scalar|::ScalarOperation
-) -> bool {
+) -> bool8 {
     let id: u64 = op.callee;
     |scalar|::direct_call(op.kind) && id > 0 && id <= input.machine_count && id <= input.machines.length && (op.requirements.count != 0 || input.machines[id - 1].promises.crash_mask != 0)
 }
@@ -411,18 +411,18 @@ machine classify_machine_cfg(
                     && input.case_succ_count <= |canon|::CANONICAL_MAX_CASE_SUCCS {
                 false -> invalid,
                 true -> {
-                    let ids_ok: bool = check_unique_block_ids(input, spec.first_block, spec.block_count, 0u64);
+                    let ids_ok: bool8 = check_unique_block_ids(input, spec.first_block, spec.block_count, 0u64);
                     let entry_slot: u64 = find_machine_block_by_id_top(input, spec.first_block, spec.block_count, spec.entry_block, 0u64);
                     transition ids_ok && entry_slot < spec.block_count {
                         false -> invalid,
                         true -> {
                             mutable indeg: [u16; |scalar|::MAX_BLOCKS_PER_MACHINE];
-                            mutable peeled: [bool; |scalar|::MAX_BLOCKS_PER_MACHINE];
+                            mutable peeled: [bool8; |scalar|::MAX_BLOCKS_PER_MACHINE];
                             init_arrays(@mutable indeg[..], @mutable peeled[..], spec.block_count);
                             match build_cfg_indegrees(input, spec, @mutable indeg[..], 0u64) {
                                 false -> invalid,
                                 true -> {
-                                    let acyclic: bool = peel_cfg(input, spec, @mutable indeg[..], @mutable peeled[..], spec.block_count);
+                                    let acyclic: bool8 = peel_cfg(input, spec, @mutable indeg[..], @mutable peeled[..], spec.block_count);
                                     |scalar|::ControlFlow { valid: true, cyclic: !acyclic }
                                 }
                             }
@@ -438,7 +438,7 @@ machine classify_machine_cfg(
         first_block: u64,
         block_count: u64,
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires idx <= block_count, first_block <= input.
         blocks.count, block_count <= input.
         blocks.count - first_block
@@ -459,7 +459,7 @@ machine classify_machine_cfg(
 
     machine init_arrays(
         indeg: @mutable [u16],
-        peeled: @mutable [bool],
+        peeled: @mutable [bool8],
         count: u64
     )
         requires count <= indeg.length, count <= peeled.length
@@ -479,7 +479,7 @@ machine classify_machine_cfg(
         spec: |canon|::PublishedMachineSpec,
         indeg: @mutable [u16],
         dst: u64
-    ) -> bool
+    ) -> bool8
         requires spec.first_block <= input.
         blocks.count, spec.block_count <= input.
         blocks.count - spec.first_block
@@ -502,7 +502,7 @@ machine classify_machine_cfg(
         first_cs: u64,
         cnt_cs: u64,
         offset: u64
-    ) -> bool
+    ) -> bool8
         requires offset <= cnt_cs, first_cs <= input.case_succ_count, cnt_cs <= input.case_succ_count - first_cs
         requires input.case_succ_count <= |canon|::CANONICAL_MAX_CASE_SUCCS
         requires spec.first_block <= input.
@@ -528,7 +528,7 @@ machine classify_machine_cfg(
         spec: |canon|::PublishedMachineSpec,
         indeg: @mutable [u16],
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires idx <= spec.block_count, spec.first_block <= input.
         blocks.count, spec.block_count <= input.
         blocks.count - spec.first_block
@@ -542,7 +542,7 @@ machine classify_machine_cfg(
                 let bslot: u64 = spec.first_block + idx;
                 let row: |scalar|::ScalarBlock = input.blocks.rows[bslot];
                 let ext_idx: u64 = find_block_ext_for_slot(input, spec, bslot);
-                let ok: bool = match ext_idx < input.block_ext_count && input.block_exts[ext_idx].term_kind != 0u8 {
+                let ok: bool8 = match ext_idx < input.block_ext_count && input.block_exts[ext_idx].term_kind != 0u8 {
                     true -> {
                         let ext: |canon|::PublishedBlockExt = input.block_exts[ext_idx];
                         match {
@@ -622,7 +622,7 @@ machine classify_machine_cfg(
 
     machine find_zero(
         indeg: @[u16],
-        peeled: @[bool],
+        peeled: @[bool8],
         count: u64,
         idx: u64
     ) -> u64
@@ -640,9 +640,9 @@ machine classify_machine_cfg(
         input: @|canon|::CanonicalPublishInput,
         spec: |canon|::PublishedMachineSpec,
         indeg: @mutable [u16],
-        peeled: @mutable [bool],
+        peeled: @mutable [bool8],
         remaining: u64
-    ) -> bool
+    ) -> bool8
         requires remaining <= spec.block_count, spec.first_block <= input.
         blocks.count, spec.block_count <= input.
         blocks.count - spec.first_block

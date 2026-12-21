@@ -22,7 +22,7 @@ data Method [copy] {
     requirement: u32;
     parameters: [u32; |methods|::MAX_ENTRY_PARAMETERS];
     result: u32;
-    ok: bool;
+    ok: bool8;
 }
 
 machine intern(
@@ -44,7 +44,7 @@ machine collect(
 ) -> Method {
     mutable item: Method = Method { .. };
     item.requirement = intern(table, |text|::text(@row.requirement));
-    let complete: bool = collect_parameters(table, row, @mutable item, 0);
+    let complete: bool8 = collect_parameters(table, row, @mutable item, 0);
     let result: @[u8] = |text|::text(@row.result);
     item.result = intern(table, result);
     item.ok = row.closed && |targets|::bytes_eq(|text|::text(@row.name), "enter") && item.requirement != 0 && complete && (result.length == 0
@@ -57,7 +57,7 @@ machine collect_parameters(
     row: @|methods|::Method,
     item: @mutable Method,
     index: u64
-) -> bool
+) -> bool8
     requires index <= |methods|::MAX_ENTRY_PARAMETERS
     terminates by |methods|::MAX_ENTRY_PARAMETERS - index {
     transition {
@@ -100,7 +100,7 @@ machine before(
     table: @|ids|::ProviderIdentityTable,
     left: u32,
     right: u32
-) -> bool {
+) -> bool8 {
     let a: |ids|::ProviderIdentitySpan = |ids|::provider_table_span(table, |ids|::ProviderIdentityId { raw: left });
     let b: |ids|::ProviderIdentitySpan = |ids|::provider_table_span(table, |ids|::ProviderIdentityId { raw: right });
     transition {
@@ -178,7 +178,7 @@ machine write_header(
         table: @|ids|::ProviderIdentityTable,
         spans: @mutable [|wire|::ByteSpan],
         index: u64
-    ) -> bool
+    ) -> bool8
         requires index <= spans.length
         terminates by spans.length - index {
         transition {
@@ -198,7 +198,7 @@ machine write_receiver(
     row: @|receiver|::Receiver,
     arguments: @[u32],
     requirements: @[u32]
-) -> bool {
+) -> bool8 {
     let next: |wire|::WireCursor = |receiver|::encode(output, cursor.offset, row, arguments, @arguments[..0], requirements);
     cursor.offset = next.offset;
     next.code == |wire|::OK
@@ -209,7 +209,7 @@ machine write_method(
     cursor: @mutable |wire|::WireCursor,
     row: @|methods|::Method,
     item: Method
-) -> bool {
+) -> bool8 {
     let count: u64 = row.parameter_count;
     transition count <= item.parameters.length {
         false -> false,

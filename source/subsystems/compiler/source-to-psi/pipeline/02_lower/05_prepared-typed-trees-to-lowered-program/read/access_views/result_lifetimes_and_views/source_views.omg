@@ -1,18 +1,18 @@
 public data SourceViewInput [copy] {
-    reference_valid: bool;
-    is_slice_application: bool;
+    reference_valid: bool8;
+    is_slice_application: bool8;
     slice_element_ref: u64;
-    is_byte_view: bool;
-    byte_view_error: bool;
+    is_byte_view: bool8;
+    byte_view_error: bool8;
     byte_view_carrier_kind: u64;
-    is_sequence_view: bool;
-    sequence_view_error: bool;
+    is_sequence_view: bool8;
+    sequence_view_error: bool8;
     sequence_element_id: u64;
 }
 
 public data SourceViewResult [copy] {
     status: u64;
-    found: bool;
+    found: bool8;
     kind: u64;
     payload_id: u64;
 }

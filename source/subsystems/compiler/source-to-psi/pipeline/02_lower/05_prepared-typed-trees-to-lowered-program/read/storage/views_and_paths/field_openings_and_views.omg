@@ -39,19 +39,19 @@ public data FieldOpeningRecord [copy] {
 }
 
 public data OpenedWitnessInput [copy] {
-    has_record_carrier: bool;
+    has_record_carrier: bool8;
     record_type_id: u64;
-    has_named_binder: bool;
+    has_named_binder: bool8;
     binder_symbol: u64;
 }
 
 public data FieldOpeningInput [copy] {
-    has_expression_node: bool;
-    has_package_projection: bool;
+    has_expression_node: bool8;
+    has_package_projection: bool8;
     requested_field: u64;
     projection_field: u64;
     opening_id: u64;
-    has_source_member: bool;
+    has_source_member: bool8;
     source_member: u64;
     expression_index: u64;
     expression_generation: u64;
@@ -61,7 +61,7 @@ public data FieldOpeningInput [copy] {
 }
 
 public data FieldOpeningLookup [copy] {
-    found: bool;
+    found: bool8;
     record_index: u64;
     insertion_index: u64;
 }
@@ -69,15 +69,15 @@ public data FieldOpeningLookup [copy] {
 public data FieldOpeningOutcome [copy] {
     status: u64;
     detail: u64;
-    already_recorded: bool;
+    already_recorded: bool8;
     insertion_index: u64;
     witness_count: u64;
     result_type_id: u64;
 }
 
 public data SourceViewInput [copy] {
-    has_slice_reference: bool;
-    is_slice_application: bool;
+    has_slice_reference: bool8;
+    is_slice_application: bool8;
     slice_region_id: u64;
     byte_view_status: u64;
     byte_view_id: u64;
@@ -196,7 +196,7 @@ machine witnesses_match_existing_loop(
     candidate_offset: u64,
     matched_count: u64,
     total_count: u64
-) -> bool
+) -> bool8
     requires existing_offset <= existing_witness_pool.length
         && total_count <= existing_witness_pool.length - existing_offset
         && candidate_offset <= candidate_witnesses.length
@@ -314,7 +314,7 @@ public machine check_opened_field_type(
                                                             match existing.opening_id == input.opening_id && existing.witness_count == input.witness_count
                                                                     && existing.witness_offset <= existing_witness_pool.length && input.witness_count <= existing_witness_pool.length - existing.witness_offset {
                                                                 true -> {
-                                                                    let same_witnesses: bool = witnesses_match_existing_loop(
+                                                                    let same_witnesses: bool8 = witnesses_match_existing_loop(
                                                                         existing_witness_pool,
                                                                         existing.witness_offset,
                                                                         candidate_witnesses,

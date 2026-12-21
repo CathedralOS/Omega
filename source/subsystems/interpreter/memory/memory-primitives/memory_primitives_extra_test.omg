@@ -15,7 +15,7 @@ public trait InterpreterMemoryPrimitivesExtraTests {
 }
 
 machine expect_true(
-    condition: bool
+    condition: bool8
 )
     crashes? Trap {
     match condition {
@@ -1879,7 +1879,7 @@ machine reserve_many_ledger_claims(
     claims: @mutable [|act|::ActivationClaimRecord],
     claim_index: u64,
     total_claims: u64
-) -> bool
+) -> bool8
     requires claim_index <= total_claims
     terminates by total_claims - claim_index {
     match claim_index < total_claims {
@@ -1899,7 +1899,7 @@ machine retire_many_ledger_claims(
     claims: @mutable [|act|::ActivationClaimRecord],
     claim_index: u64,
     total_claims: u64
-) -> bool
+) -> bool8
     requires claim_index <= total_claims
     terminates by total_claims - claim_index {
     match claim_index < total_claims {
@@ -1926,7 +1926,7 @@ machine establish_and_split_many_ledgers(
     out_parent_homes: @mutable [u64],
     ledger_index: u64,
     total_ledgers: u64
-) -> bool
+) -> bool8
     requires ledger_index <= total_ledgers
     requires total_ledgers <= 64u64
     requires total_ledgers <= out_lower_homes.length
@@ -2020,7 +2020,7 @@ machine merge_release_complete_many_ledgers(
     parent_homes: @[u64],
     ledger_index: u64,
     total_ledgers: u64
-) -> bool
+) -> bool8
     requires ledger_index <= total_ledgers
     requires total_ledgers <= 64u64
     requires total_ledgers <= lower_homes.length
@@ -2099,7 +2099,7 @@ machine record_many_loans(
     reference_loans: @mutable [|act|::LiveReferenceLoan],
     loan_index: u64,
     total_loans: u64
-) -> bool
+) -> bool8
     requires loan_index <= total_loans
     requires total_loans <= 64u64
     terminates by total_loans - loan_index {

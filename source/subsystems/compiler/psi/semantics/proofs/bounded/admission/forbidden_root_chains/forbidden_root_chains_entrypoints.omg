@@ -11,7 +11,7 @@ public machine forbidden_root_chains_encode_disjunct_3(
 }
 
 public machine forbidden_root_chains_expected_evidence_len_slice(
-    has_literal: @[bool]
+    has_literal: @[bool8]
 ) -> |chains|::EvidenceLenResult {
     |chains|::expected_branch_evidence_len_slice(has_literal)
 }
@@ -39,7 +39,7 @@ public machine forbidden_root_chains_classify_branches(
     hi: i64,
     carrier_min: i64,
     carrier_max: i64,
-    dividend_at_m1_ok: bool,
+    dividend_at_m1_ok: bool8,
     dividend_at_m1: i64
 ) -> u64 {
     |chains|::classify_forbidden_root_branches(zero_solve, minus_one_solve, lo, hi, carrier_min, carrier_max, dividend_at_m1_ok, dividend_at_m1)
@@ -57,9 +57,9 @@ public machine forbidden_root_chains_solve_divisor(
 public machine forbidden_root_chains_collect_inline_roots(
     lo: i64,
     hi: i64,
-    has_zero_root: bool,
+    has_zero_root: bool8,
     zero_root: i64,
-    has_m1_root: bool,
+    has_m1_root: bool8,
     m1_root: i64,
     dividend_at_m1: i64,
     carrier_min: i64

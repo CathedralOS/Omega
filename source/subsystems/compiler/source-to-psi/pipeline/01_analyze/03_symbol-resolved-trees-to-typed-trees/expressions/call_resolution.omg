@@ -17,7 +17,7 @@ use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as tside;
 data DirectCallQuery [copy] {
     expected_domain: u32;
     argument_base: u64;
-    structural: bool;
+    structural: bool8;
 }
 
 // Like Rust side_table/calls.rs::select_direct_call, inspect the visible
@@ -144,7 +144,7 @@ machine select_direct_call(
         resolved: @|rside|::ResolvedSyntaxSideTable,
         typed: @|tside|::TypedSyntaxSideTable,
         group: u32,
-        public_only: bool,
+        public_only: bool8,
         out: @mutable [|call_select|::OverloadCandidateRow],
         index: u64,
         n: u64,
@@ -167,7 +167,7 @@ machine select_direct_call(
         resolved: @|rside|::ResolvedSyntaxSideTable,
         typed: @|tside|::TypedSyntaxSideTable,
         group: u32,
-        public_only: bool,
+        public_only: bool8,
         out: @mutable [|call_select|::OverloadCandidateRow],
         symbol: u32,
         n: u64,
@@ -199,7 +199,7 @@ machine select_direct_call(
         resolved: @|rside|::ResolvedSyntaxSideTable,
         typed: @|tside|::TypedSyntaxSideTable,
         group: u32,
-        public_only: bool,
+        public_only: bool8,
         out: @mutable [|call_select|::OverloadCandidateRow],
         index: u64,
         n: u64,
@@ -254,7 +254,7 @@ machine select_direct_call(
     machine is_empty_array_literal(
         tables: @|trees|::SyntaxTreeTables,
         handle: |rel|::PageHandle
-    ) -> bool {
+    ) -> bool8 {
         let index: u64 = handle.arena_index as u64;
         match index > 0 && index <= tables.expressions.count && index <= tables.expressions.nodes.length {
             false -> false,
@@ -270,9 +270,9 @@ machine select_direct_call(
         pool: @|tside|::TypePool,
         formal: u32,
         actual: u32,
-        empty_array: bool,
+        empty_array: bool8,
         depth: u64
-    ) -> bool
+    ) -> bool8
         terminates by depth {
         let fk: u8 = |tside|::type_kind(pool, formal);
         let ak: u8 = |tside|::type_kind(pool, actual);
@@ -305,7 +305,7 @@ machine select_direct_call(
         parameters: @[u32],
         query: DirectCallQuery,
         index: u64,
-        used_anonymous: bool
+        used_anonymous: bool8
     ) -> |call_select|::CompatibilityCheck
         requires index <= actuals.length
             && parameters.length == actuals.length
@@ -418,7 +418,7 @@ machine close_widths(
         _ -> {
             let returned: u32 = close_carrier(resolved, result, typed);
             let before: u32 = typed.pool.args_count;
-            let changed: bool = copy_parameters(resolved, first, count, returned != result, typed);
+            let changed: bool8 = copy_parameters(resolved, first, count, returned != result, typed);
             transition {
                 !|tside|::is_ok(typed) || !changed -> {
                     typed.pool.args_count = before;
@@ -433,9 +433,9 @@ machine close_widths(
         resolved: @|rside|::ResolvedSyntaxSideTable,
         slot: u64,
         remaining: u32,
-        changed: bool,
+        changed: bool8,
         typed: @mutable |tside|::TypedSyntaxSideTable
-    ) -> bool
+    ) -> bool8
         terminates by remaining {
         transition {
             remaining == 0 -> changed,
@@ -443,7 +443,7 @@ machine close_widths(
             _ -> {
                 let original: u32 = typed.pool.args[slot];
                 let closed: u32 = close_carrier(resolved, original, typed);
-                let next: bool = changed || original != closed;
+                let next: bool8 = changed || original != closed;
                 match |tside|::append_type_arg(@mutable typed.pool, closed) {
                     false -> {
                         |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CAPACITY, 0, 0, 0, 0);
@@ -467,7 +467,7 @@ machine close_widths(
             _ -> {
                 let family: u32 = |tside|::type_data_a(@typed.pool, original);
                 let sign: u8 = |type_declarations|::integer_family(resolved, family);
-                let boolean: bool = |type_declarations|::boolean_family(resolved, family);
+                let boolean: bool8 = |type_declarations|::boolean_family(resolved, family);
                 let length: |tside|::FixedArrayLength = |tside|::argument_extent(@typed.pool, typed.pool.args[slot]);
                 transition sign == 255 && !boolean {
                     true -> original,
@@ -565,7 +565,7 @@ machine direct_signature(
                 true -> |tside|::TYPE_NONE,
                 false -> |type_declarations|::lower_type_or_application(tables, resolved, |rel|::PageHandle { .. }, symbol, args, typed)
             };
-            let partial: bool = args.count < parameters.count;
+            let partial: bool8 = args.count < parameters.count;
             let receiver: u32 = match partial && |tside|::is_ok(typed) {
                 true -> |inferred_call_types|::complete_arguments(tables, resolved, symbol, parameters, raw, written, destination, call.arguments, typed),
                 false -> written
@@ -609,7 +609,7 @@ machine has_closed_extent(
     typed: @|tside|::TypedSyntaxSideTable,
     first: u64,
     remaining: u64
-) -> bool
+) -> bool8
     terminates by remaining {
     transition first > 0 && first <= resolved.static_syms.length && remaining > 0 {
         false -> false,
@@ -627,7 +627,7 @@ machine has_closed_extent(
         resolved: @|rside|::ResolvedSyntaxSideTable,
         typed: @|tside|::TypedSyntaxSideTable,
         id: u64
-    ) -> bool {
+    ) -> bool8 {
         transition id > 0 && id <= |rside|::MAX_SYMBOLS && id <= typed.index_values.length {
             true -> resolved.symbol_kind[id - 1] == |rside|::KIND_CONSTANT && typed.index_values[id - 1] in |tside|::IndexValue::Literal,
             false -> false
@@ -671,7 +671,7 @@ machine check_call_arguments(
         formal: u32,
         actual: u32,
         depth: u64
-    ) -> bool
+    ) -> bool8
         terminates by depth {
         transition {
             actual == |tside|::TYPE_NONE || formal == |tside|::TYPE_NONE -> false,
@@ -777,7 +777,7 @@ machine check_call_arguments(
 machine check_case_arity(
     variant: u32,
     supplied: u32,
-    zero_omitted: bool,
+    zero_omitted: bool8,
     start: u64,
     end: u64,
     typed: @mutable |tside|::TypedSyntaxSideTable

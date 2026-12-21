@@ -55,9 +55,9 @@ public machine contained_default_limits(
 }
 
 public machine resolve_run_work_budget(
-    has_explicit_budget: bool,
+    has_explicit_budget: bool8,
     explicit_budget: u64,
-    is_contained: bool
+    is_contained: bool8
 ) -> u64 {
     match has_explicit_budget {
         true -> explicit_budget,
@@ -70,7 +70,7 @@ public machine resolve_run_work_budget(
 }
 
 public machine resolve_cases_work_budget(
-    has_explicit_budget: bool,
+    has_explicit_budget: bool8,
     explicit_budget: u64
 ) -> u64 {
     match has_explicit_budget {
@@ -80,15 +80,15 @@ public machine resolve_cases_work_budget(
 }
 
 public machine should_stream_live_output(
-    stream_output: bool,
-    keep_artifacts: bool
-) -> bool {
+    stream_output: bool8,
+    keep_artifacts: bool8
+) -> bool8 {
     stream_output && !keep_artifacts
 }
 
 public machine classify_terminal_outcome(
-    succeeded: bool,
-    unavailable_before_guest_effects: bool
+    succeeded: bool8,
+    unavailable_before_guest_effects: bool8
 ) -> TerminalOutcomeKind {
     match succeeded {
         true -> TerminalOutcomeKind::Completed,
@@ -122,7 +122,7 @@ public machine classify_psi_termination(
 
 public machine is_termination_complete(
     kind: PsiTerminationKind
-) -> bool {
+) -> bool8 {
     match kind {
         PsiTerminationKind::Returned -> true,
         PsiTerminationKind::Exited -> true,
@@ -135,7 +135,7 @@ public machine is_termination_complete(
 
 public machine observation_record_has_detail_column(
     kind: PsiTerminationKind
-) -> bool {
+) -> bool8 {
     match kind {
         PsiTerminationKind::Returned -> false,
         PsiTerminationKind::Exited -> true,
@@ -148,14 +148,14 @@ public machine observation_record_has_detail_column(
 
 public machine is_tsv_control_byte(
     byte: u8
-) -> bool {
+) -> bool8 {
     byte == 9u8 || byte == 10u8 || byte == 13u8
 }
 
 machine contains_tsv_control_loop(
     bytes: @[u8],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= bytes.length
     terminates by bytes.length - idx {
     match idx < bytes.length {
@@ -170,13 +170,13 @@ machine contains_tsv_control_loop(
 
 public machine needs_tsv_field_sanitization(
     bytes: @[u8]
-) -> bool {
+) -> bool8 {
     contains_tsv_control_loop(bytes, 0u64)
 }
 
 public machine is_valid_case_name(
     bytes: @[u8]
-) -> bool {
+) -> bool8 {
     match bytes.length == 0u64 {
         true -> false,
         false -> !contains_tsv_control_loop(bytes, 0u64)
@@ -194,15 +194,15 @@ public machine sanitize_tsv_byte(
 
 public machine contained_limits_consistent(
     limits: ContainedPolicyLimits
-) -> bool {
+) -> bool8 {
     limits.stdout_bytes > 0u64 && limits.stderr_bytes > 0u64 && limits.combined_bytes >= limits.stdout_bytes && limits.combined_bytes >= limits.stderr_bytes
         && limits.live_storage_cells > 0u64 && limits.live_payload_bytes > 0u64 && limits.live_wait_nanoseconds > 0u64
 }
 
 public machine validate_work_budget(
-    has_explicit_budget: bool,
+    has_explicit_budget: bool8,
     explicit_budget: u64
-) -> bool {
+) -> bool8 {
     match has_explicit_budget {
         false -> true,
         true -> explicit_budget > 0u64
@@ -210,8 +210,8 @@ public machine validate_work_budget(
 }
 
 public machine admit_contained_execution(
-    has_explicit_budget: bool,
+    has_explicit_budget: bool8,
     explicit_budget: u64
-) -> bool {
+) -> bool8 {
     validate_work_budget(has_explicit_budget, explicit_budget) && contained_limits_consistent(contained_default_limits())
 }

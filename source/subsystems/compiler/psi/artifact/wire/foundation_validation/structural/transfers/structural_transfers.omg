@@ -28,43 +28,43 @@ public const MULT_AFFINE: u32 = 1u32;
 public const MULT_LINEAR: u32 = 2u32;
 
 public data MoveStructuralSpec [copy] {
-    has_structural_result: bool;
+    has_structural_result: bool8;
     source_slot: u64;
     result_slot: u64;
     source_access: u32;
-    source_path_empty: bool;
+    source_path_empty: bool8;
     result_multiplicity: u32;
-    result_has_empty_path_claim: bool;
-    result_has_establishments: bool;
-    source_is_param: bool;
+    result_has_empty_path_claim: bool8;
+    result_has_establishments: bool8;
+    source_is_param: bool8;
     source_param_access: u32;
-    has_whole_multiplicity: bool;
+    has_whole_multiplicity: bool8;
     whole_multiplicity: u32;
-    has_root: bool;
-    has_static_projection: bool;
+    has_root: bool8;
+    has_static_projection: bool8;
     selected_type: u64;
     result_type: u64;
-    has_projected_override: bool;
+    has_projected_override: bool8;
     projected_override_type: u64;
-    is_fresh_op_result: bool;
-    has_declared_contract: bool;
-    move_preserves_quals: bool;
-    moved_owner_carries: bool;
-    current_source_memberships_ok: bool;
-    byte_transfer_ok: bool;
+    is_fresh_op_result: bool8;
+    has_declared_contract: bool8;
+    move_preserves_quals: bool8;
+    moved_owner_carries: bool8;
+    current_source_memberships_ok: bool8;
+    byte_transfer_ok: bool8;
 }
 
 public data LeafCopySpec [copy] {
-    has_structural_result: bool;
-    is_structural_leaf_copy: bool;
+    has_structural_result: bool8;
+    is_structural_leaf_copy: bool8;
     result_multiplicity: u32;
-    carrier_copyable: bool;
-    result_has_establishments: bool;
-    result_has_claims: bool;
-    result_has_quals: bool;
-    result_has_projected_quals: bool;
-    current_source_memberships_ok: bool;
-    byte_transfer_ok: bool;
+    carrier_copyable: bool8;
+    result_has_establishments: bool8;
+    result_has_claims: bool8;
+    result_has_quals: bool8;
+    result_has_projected_quals: bool8;
+    current_source_memberships_ok: bool8;
+    byte_transfer_ok: bool8;
 }
 
 public machine validate_move_structural_value(
@@ -73,11 +73,11 @@ public machine validate_move_structural_value(
     match !spec.has_structural_result {
         true -> ERR_MOVE_NO_RESULT,
         false -> {
-            let result_mult_owned: bool = spec.result_multiplicity == MULT_AFFINE || spec.result_multiplicity == MULT_LINEAR;
-            let whole_mult_owned: bool = spec.whole_multiplicity == MULT_AFFINE || spec.whole_multiplicity == MULT_LINEAR;
-            let cheap_custody_bad: bool = spec.source_access != ACCESS_OWNED || !result_mult_owned || spec.result_has_establishments || spec.source_slot == spec.result_slot
+            let result_mult_owned: bool8 = spec.result_multiplicity == MULT_AFFINE || spec.result_multiplicity == MULT_LINEAR;
+            let whole_mult_owned: bool8 = spec.whole_multiplicity == MULT_AFFINE || spec.whole_multiplicity == MULT_LINEAR;
+            let cheap_custody_bad: bool8 = spec.source_access != ACCESS_OWNED || !result_mult_owned || spec.result_has_establishments || spec.source_slot == spec.result_slot
                 || (!spec.source_path_empty && spec.result_multiplicity != MULT_LINEAR && spec.result_has_empty_path_claim);
-            let source_custody_bad: bool = (spec.source_is_param && spec.source_param_access != ACCESS_OWNED) || (spec.has_whole_multiplicity
+            let source_custody_bad: bool8 = (spec.source_is_param && spec.source_param_access != ACCESS_OWNED) || (spec.has_whole_multiplicity
                 && !whole_mult_owned) || (spec.source_path_empty && (!spec.has_whole_multiplicity || spec.whole_multiplicity != spec.result_multiplicity));
             match cheap_custody_bad || source_custody_bad {
                 true -> ERR_MOVE_CUSTODY,
@@ -125,7 +125,7 @@ public machine validate_structural_leaf_copy(
     match !spec.has_structural_result {
         true -> ERR_LEAF_COPY_CUSTODY,
         false -> {
-            let mult_ok: bool = spec.result_multiplicity == MULT_UNRESTRICTED || (spec.result_multiplicity == MULT_AFFINE && spec.carrier_copyable);
+            let mult_ok: bool8 = spec.result_multiplicity == MULT_UNRESTRICTED || (spec.result_multiplicity == MULT_AFFINE && spec.carrier_copyable);
             match spec.result_has_establishments || spec.result_has_claims || !mult_ok {
                 true -> ERR_LEAF_COPY_CUSTODY,
                 false ->

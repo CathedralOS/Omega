@@ -22,7 +22,7 @@ public data RequiresProposition [copy] {
     kind: u8;
     subject_id: u64;
     upper_literal: u64;
-    has_unsigned_u64_literal: bool;
+    has_unsigned_u64_literal: bool8;
     child_start: u64;
     child_len: u64;
 }
@@ -34,7 +34,7 @@ public data ClauseSpan [copy] {
 
 public data UpperBoundOutcome [copy] {
     status: u8;
-    found: bool;
+    found: bool8;
     upper_bound: u64;
     remaining_steps: u64;
 }
@@ -42,7 +42,7 @@ public data UpperBoundOutcome [copy] {
 data GroupScanState [copy] {
     status: u8;
     sp: u64;
-    found: bool;
+    found: bool8;
     upper_bound: u64;
 }
 
@@ -75,7 +75,7 @@ public machine prop_conjunction(
 public machine prop_less_or_equal(
     subject_id: u64,
     upper_literal: u64,
-    has_unsigned_u64_literal: bool
+    has_unsigned_u64_literal: bool8
 ) -> RequiresProposition {
     RequiresProposition {
         kind: PROP_LESS_OR_EQUAL,
@@ -90,7 +90,7 @@ public machine prop_less_or_equal(
 public machine prop_equal_left(
     subject_id: u64,
     upper_literal: u64,
-    has_unsigned_u64_literal: bool
+    has_unsigned_u64_literal: bool8
 ) -> RequiresProposition {
     RequiresProposition {
         kind: PROP_EQUAL_LEFT,
@@ -105,7 +105,7 @@ public machine prop_equal_left(
 public machine prop_equal_right(
     subject_id: u64,
     upper_literal: u64,
-    has_unsigned_u64_literal: bool
+    has_unsigned_u64_literal: bool8
 ) -> RequiresProposition {
     RequiresProposition {
         kind: PROP_EQUAL_RIGHT,
@@ -120,7 +120,7 @@ public machine prop_equal_right(
 public machine prop_less_than(
     subject_id: u64,
     upper_literal: u64,
-    has_unsigned_u64_literal: bool
+    has_unsigned_u64_literal: bool8
 ) -> RequiresProposition {
     RequiresProposition {
         kind: PROP_LESS_THAN,
@@ -161,7 +161,7 @@ public machine prop_implication(
 }
 
 machine min_bound(
-    has_current: bool,
+    has_current: bool8,
     current: u64,
     candidate: u64
 ) -> u64 {
@@ -179,7 +179,7 @@ machine scan_group_clauses(
     subject_id: u64,
     pending: @mutable [ClauseSpan],
     stack_depth: u64,
-    found: bool,
+    found: bool8,
     upper_bound: u64
 ) -> GroupScanState
     requires group_start <= clauses.length
@@ -230,7 +230,7 @@ machine scan_group_clauses(
                             }
                     },
                 false -> {
-                    let is_le_or_eq: bool = clause.kind == PROP_LESS_OR_EQUAL || clause.kind == PROP_EQUAL_LEFT || clause.kind == PROP_EQUAL_RIGHT;
+                    let is_le_or_eq: bool8 = clause.kind == PROP_LESS_OR_EQUAL || clause.kind == PROP_EQUAL_LEFT || clause.kind == PROP_EQUAL_RIGHT;
                     match is_le_or_eq && clause.subject_id == subject_id && clause.has_unsigned_u64_literal {
                         true -> {
                             let next_bound: u64 = min_bound(found, upper_bound, clause.upper_literal);
@@ -277,7 +277,7 @@ machine walk_pending_groups(
     subject_id: u64,
     pending: @mutable [ClauseSpan],
     stack_depth: u64,
-    found: bool,
+    found: bool8,
     upper_bound: u64,
     remaining_steps: u64,
     remaining_groups: u64

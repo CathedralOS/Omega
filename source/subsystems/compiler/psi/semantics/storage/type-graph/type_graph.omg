@@ -304,7 +304,7 @@ machine walk_owned_children(
     visits: @mutable [TypeVisit],
     handle: u64,
     remaining: u64,
-    check_cycles: bool
+    check_cycles: bool8
 ) -> GraphCheckResult
     requires num_types <= row_ids.length && num_types < offsets.length && num_types <= visits.length
     terminates by remaining {

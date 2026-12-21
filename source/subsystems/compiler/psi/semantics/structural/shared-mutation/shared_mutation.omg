@@ -26,14 +26,14 @@ public const SM_FIELD_ATOMIC_BOUNDED_INTEGER: u8 = 5u8;
 public data SharedMutTypeRow [copy] {
     type_id: u32;
     shape: u8;
-    array_len_zero: bool;
+    array_len_zero: bool8;
     child_type_id: u32;
     fields_start: u64;
     fields_len: u64;
 }
 
 public data SharedMutFieldRow [copy] {
-    is_erased: bool;
+    is_erased: bool8;
     kind: u8;
     structural_type_id: u32;
 }
@@ -51,17 +51,17 @@ const MUT_MARK_DONE_UNBOUNDED: u8 = 4u8;
 public data MutFrame [copy] {
     type_id: u32;
     type_pos: u64;
-    promote_nonzero: bool;
-    single_child_pending: bool;
+    promote_nonzero: bool8;
+    single_child_pending: bool8;
     single_child_id: u32;
     next_field: u64;
     end_field: u64;
     best: u8;
-    cycle_hit: bool;
+    cycle_hit: bool8;
 }
 
 data PushFrameOutcome [copy] {
-    ok: bool;
+    ok: bool8;
     edges: u64;
 }
 
@@ -252,7 +252,7 @@ machine mut_dfs_step(
     state_marks: @mutable [u8],
     return_phase: u64,
     child_result: u8,
-    child_cycle_hit: bool,
+    child_cycle_hit: bool8,
     remaining_edges: u64,
     remaining_pushes: u64
 ) -> u8
@@ -271,8 +271,8 @@ machine mut_dfs_step(
             transition return_phase == 1u64 {
                 true -> {
                     let merged: u8 = max_mut(top.best, child_result);
-                    let merged_cycle: bool = top.cycle_hit || child_cycle_hit;
-                    let done_early: bool = merged == MUT_UNBOUNDED || (top.promote_nonzero && merged != MUT_NONE);
+                    let merged_cycle: bool8 = top.cycle_hit || child_cycle_hit;
+                    let done_early: bool8 = merged == MUT_UNBOUNDED || (top.promote_nonzero && merged != MUT_NONE);
                     transition done_early {
                         true -> {
                             match top.type_pos < state_marks.length {
@@ -442,7 +442,7 @@ machine mut_dfs_step(
                             transition top.next_field >= top.end_field {
                                 true -> {
                                     let frame_result: u8 = finalize_frame_result(top);
-                                    let propagate_cycle: bool = top.cycle_hit && frame_result != MUT_UNBOUNDED;
+                                    let propagate_cycle: bool8 = top.cycle_hit && frame_result != MUT_UNBOUNDED;
                                     match top.type_pos < state_marks.length {
                                         true -> {
                                             match propagate_cycle {

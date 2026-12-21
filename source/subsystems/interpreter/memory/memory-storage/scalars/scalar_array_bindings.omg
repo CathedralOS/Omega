@@ -19,8 +19,8 @@ public const SAB_INIT_ZEROED_ELEMENTS: u32 = 1u32;
 public const SAB_BINDING_CAP: u64 = 32u64;
 
 public data PackedBindingRow [copy] {
-    occupied: bool;
-    live: bool;
+    occupied: bool8;
+    live: bool8;
     slot_id: u64;
     payload_token: u64;
     cell_count: u64;
@@ -44,22 +44,22 @@ public data ScalarArrayBindingTable [copy] {
 }
 
 public data BindingLookupOutcome [copy] {
-    found: bool;
-    live: bool;
+    found: bool8;
+    live: bool8;
     payload_token: u64;
     cell_count: u64;
 }
 
 public data ArrayInitRow [copy] {
-    alive: bool;
+    alive: bool8;
     home: |sstor|::RefHome;
     structural_type: u64;
-    initialized: bool;
+    initialized: bool8;
     init_kind: u32;
 }
 
 public data ContainingOutcome [copy] {
-    found: bool;
+    found: bool8;
     row_index: u64;
     prefix_len: u32;
 }
@@ -69,17 +69,17 @@ public data ScalarArrayLoanSpec [copy] {
     argument_access: u32;
     source_access: u32;
     parameter_multiplicity: u32;
-    fixed_array_formal: bool;
-    has_literal_length: bool;
+    fixed_array_formal: bool8;
+    has_literal_length: bool8;
     literal_length: u64;
     observed_view_length: u64;
-    param_qualifications_empty: bool;
-    param_projected_empty: bool;
-    value_qualifications_empty: bool;
-    value_projected_empty: bool;
-    descriptor_home_matches: bool;
-    collection_type_matches: bool;
-    memberships_match: bool;
+    param_qualifications_empty: bool8;
+    param_projected_empty: bool8;
+    value_qualifications_empty: bool8;
+    value_projected_empty: bool8;
+    descriptor_home_matches: bool8;
+    collection_type_matches: bool8;
+    memberships_match: bool8;
 }
 
 // =========================================================================
@@ -226,7 +226,7 @@ public machine sab_get_backing(
 }
 
 data CheckedSumOutcome [copy] {
-    ok: bool;
+    ok: bool8;
     total: u64;
 }
 
@@ -324,7 +324,7 @@ public machine sab_remove_slice(
     header: @mutable ScalarArrayBindingHeader,
     rows: @mutable [PackedBindingRow],
     slot_id: u64
-) -> bool {
+) -> bool8 {
     let row_count: u64 = header.row_count;
     match row_count <= rows.length {
         false -> false,
@@ -353,7 +353,7 @@ public machine sab_remove_slice(
 public machine sab_remove(
     table: @mutable ScalarArrayBindingTable,
     slot_id: u64
-) -> bool {
+) -> bool8 {
     mutable hdr: ScalarArrayBindingHeader = ScalarArrayBindingHeader {
         row_count: table.row_count,
         live_count: table.live_count,
@@ -361,20 +361,20 @@ public machine sab_remove(
         live_cells: table.live_cells,
         peak_live_cells: table.peak_live_cells
     };
-    let removed: bool = sab_remove_slice(@mutable hdr, @mutable table.rows[..], slot_id);
+    let removed: bool8 = sab_remove_slice(@mutable hdr, @mutable table.rows[..], slot_id);
     table.live_count = hdr.live_count;
     removed
 }
 
 public machine sab_has_retired_header(
     header: @ScalarArrayBindingHeader
-) -> bool {
+) -> bool8 {
     header.row_count != header.live_count
 }
 
 public machine sab_has_retired(
     table: @ScalarArrayBindingTable
-) -> bool {
+) -> bool8 {
     table.row_count != table.live_count
 }
 
@@ -382,7 +382,7 @@ public machine sab_retains_retired_slice(
     header: @ScalarArrayBindingHeader,
     rows: @[PackedBindingRow],
     slot_id: u64
-) -> bool {
+) -> bool8 {
     let info: BindingLookupOutcome = sab_get_backing_slice(header, rows, slot_id);
     info.found && !info.live
 }
@@ -390,7 +390,7 @@ public machine sab_retains_retired_slice(
 public machine sab_retains_retired(
     table: @ScalarArrayBindingTable,
     slot_id: u64
-) -> bool {
+) -> bool8 {
     let info: BindingLookupOutcome = sab_get_backing(table, slot_id);
     info.found && !info.live
 }
@@ -399,7 +399,7 @@ machine u64_slice_contains_step(
     items: @[u64],
     target: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= items.length
     terminates by items.length - idx {
     match idx == items.length {
@@ -426,7 +426,7 @@ machine sab_collect_compact_step(
         true -> write_idx,
         false -> {
             let r: PackedBindingRow = rows[read_idx];
-            let keep: bool = r.occupied && (r.live || u64_slice_contains_step(retained_slots, r.slot_id, 0u64));
+            let keep: bool8 = r.occupied && (r.live || u64_slice_contains_step(retained_slots, r.slot_id, 0u64));
             match keep && write_idx < rows.length {
                 true -> {
                     rows[write_idx] = r;
@@ -513,7 +513,7 @@ public machine admit_scalar_array_collect(
     max_bytes: u64,
     remaining_cell_budget: u64
 ) -> u32 {
-    let bytes_fit: bool = elem_size_bytes == 0u64 || declared_count <= max_bytes / elem_size_bytes;
+    let bytes_fit: bool8 = elem_size_bytes == 0u64 || declared_count <= max_bytes / elem_size_bytes;
     transition {
         declared_count > remaining_cell_budget -> SAB_ERR_STORAGE_LIMIT,
         !bytes_fit || actual_count != declared_count -> SAB_ERR_MALFORMED,
@@ -575,7 +575,7 @@ machine walk_containing_prefix(
 public machine array_init_containing(
     rows: @[ArrayInitRow],
     home: |sstor|::RefHome,
-    strict: bool
+    strict: bool8
 ) -> ContainingOutcome {
     let miss: ContainingOutcome = ContainingOutcome { found: false, row_index: 0u64, prefix_len: 0u32 };
     match !strict {
@@ -638,10 +638,10 @@ public machine array_init_establish(
     rows: @mutable [ArrayInitRow],
     home: |sstor|::RefHome,
     structural_type: u64,
-    is_zero_leaf_scalar_array: bool,
+    is_zero_leaf_scalar_array: bool8,
     init_kind: u32
 ) -> u32 {
-    let kind_ok: bool = init_kind == SAB_INIT_ZEROED_ELEMENTS || (init_kind == SAB_INIT_EMPTY_ARRAY && is_zero_leaf_scalar_array);
+    let kind_ok: bool8 = init_kind == SAB_INIT_ZEROED_ELEMENTS || (init_kind == SAB_INIT_EMPTY_ARRAY && is_zero_leaf_scalar_array);
     match kind_ok {
         false -> SAB_ERR_MALFORMED,
         true -> {
@@ -668,11 +668,11 @@ public machine array_init_establish(
 public machine array_init_retire(
     rows: @mutable [ArrayInitRow],
     root: |sstor|::RefHome,
-    vacancy_type_resolved: bool,
+    vacancy_type_resolved: bool8,
     vacancy_structural_type: u64
 ) -> u32 {
     let anc: ContainingOutcome = array_init_containing(rows, root, true);
-    let need_vacancy: bool = anc.found && anc.row_index < rows.length && rows[anc.row_index].initialized && vacancy_type_resolved;
+    let need_vacancy: bool8 = anc.found && anc.row_index < rows.length && rows[anc.row_index].initialized && vacancy_type_resolved;
     let anc_kind: u32 = match anc.found && anc.row_index < rows.length {
         true -> rows[anc.row_index].init_kind,
         false -> SAB_INIT_EMPTY_ARRAY
@@ -792,7 +792,7 @@ machine verify_full_coverage_words_step(
     words: @[u64],
     full_words: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires full_words <= words.length && idx <= full_words
     terminates by full_words - idx {
     match idx == full_words {
@@ -832,8 +832,8 @@ public machine array_init_children_covered_with_scratch(
                             match mark_status != SAB_OK {
                                 true -> mark_status,
                                 false -> {
-                                    let full_ok: bool = verify_full_coverage_words_step(@seen_words[..], full_words, 0u64);
-                                    let tail_ok: bool = match tail_bits == 0u64 {
+                                    let full_ok: bool8 = verify_full_coverage_words_step(@seen_words[..], full_words, 0u64);
+                                    let tail_ok: bool8 = match tail_bits == 0u64 {
                                         true -> true,
                                         false ->
                                             match full_words < seen_words.length {
@@ -857,14 +857,14 @@ public machine array_init_children_covered_with_scratch(
 // Mirrors `ArrayInitialization::zero_element_field` Member vs CasePayload admission.
 public machine array_init_zero_field_admit(
     namespace_kind: u32,
-    has_direct_scalar_member: bool,
-    has_zero_case: bool,
+    has_direct_scalar_member: bool8,
+    has_zero_case: bool8,
     zero_case_id: u64,
-    has_written_case: bool,
-    written_owner_matches: bool,
+    has_written_case: bool8,
+    written_owner_matches: bool8,
     written_case_id: u64,
-    zero_case_has_non_erased_scalar_field: bool
-) -> bool {
+    zero_case_has_non_erased_scalar_field: bool8
+) -> bool8 {
     transition {
         namespace_kind == |sstor|::SS_NS_MEMBER -> has_direct_scalar_member,
         namespace_kind == |sstor|::SS_NS_CASE_PAYLOAD ->
@@ -881,7 +881,7 @@ machine all_in_slice_step(
     needles: @[u64],
     haystack: @[u64],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= needles.length
     terminates by needles.length - idx {
     match idx == needles.length {
@@ -902,13 +902,13 @@ public machine borrowed_array_memberships_match(
     parameter_qualifications: @[u64],
     value_projected: @[u64],
     parameter_projected: @[u64]
-) -> bool {
-    let param_in_value: bool = all_in_slice_step(parameter_qualifications, value_qualifications, 0u64) && all_in_slice_step(
+) -> bool8 {
+    let param_in_value: bool8 = all_in_slice_step(parameter_qualifications, value_qualifications, 0u64) && all_in_slice_step(
         parameter_projected,
         value_projected,
         0u64
     );
-    let value_in_param: bool = parameter_access == |bsb|::BSB_ACCESS_SHARED_BORROW || (all_in_slice_step(value_qualifications, parameter_qualifications, 0u64)
+    let value_in_param: bool8 = parameter_access == |bsb|::BSB_ACCESS_SHARED_BORROW || (all_in_slice_step(value_qualifications, parameter_qualifications, 0u64)
         && all_in_slice_step(value_projected, parameter_projected, 0u64));
     param_in_value && value_in_param
 }
@@ -917,9 +917,9 @@ public machine borrowed_array_memberships_match(
 public machine admit_scalar_array_loan(
     spec: ScalarArrayLoanSpec
 ) -> u32 {
-    let supported_memberships: bool = spec.fixed_array_formal || (spec.param_qualifications_empty && spec.param_projected_empty);
-    let preserves_carrier: bool = spec.fixed_array_formal || (spec.value_qualifications_empty && spec.value_projected_empty);
-    let ok: bool = spec.parameter_access != |bsb|::BSB_ACCESS_OWNED && spec.argument_access == spec.parameter_access && spec.parameter_multiplicity == |bsb|::BSB_MULT_UNRESTRICTED
+    let supported_memberships: bool8 = spec.fixed_array_formal || (spec.param_qualifications_empty && spec.param_projected_empty);
+    let preserves_carrier: bool8 = spec.fixed_array_formal || (spec.value_qualifications_empty && spec.value_projected_empty);
+    let ok: bool8 = spec.parameter_access != |bsb|::BSB_ACCESS_OWNED && spec.argument_access == spec.parameter_access && spec.parameter_multiplicity == |bsb|::BSB_MULT_UNRESTRICTED
         && spec.has_literal_length && |evc|::evc_admits_referent(spec.argument_access, spec.source_access) && spec.collection_type_matches && preserves_carrier
         && spec.descriptor_home_matches && spec.observed_view_length == spec.literal_length && supported_memberships && (!spec.fixed_array_formal
         || spec.memberships_match);

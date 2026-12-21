@@ -22,12 +22,12 @@ public data FlatSymbolEntry [copy] {
 }
 
 public data FlatSymbolLookup [copy] {
-    found: bool;
+    found: bool8;
     mapped_value: u64;
 }
 
 public data FlatSymbolInsertOutcome [copy] {
-    inserted: bool;
+    inserted: bool8;
     entry_count: u64;
 }
 
@@ -39,7 +39,7 @@ public machine invalid_symbol_handle(
 
 public machine symbol_handle_is_valid(
     symbol_handle: SymbolHandle
-) -> bool
+) -> bool8
     reaches none {
     symbol_handle.generation != 0u32
 }
@@ -47,7 +47,7 @@ public machine symbol_handle_is_valid(
 public machine symbol_handles_equal(
     left_symbol: SymbolHandle,
     right_symbol: SymbolHandle
-) -> bool
+) -> bool8
     reaches none {
     left_symbol.arena_index == right_symbol.arena_index && left_symbol.generation == right_symbol.generation
 }
@@ -151,7 +151,7 @@ machine probe_insert_loop(
     buckets: @mutable [u32],
     target_symbol: SymbolHandle,
     mapped_value: u64,
-    overwrite_existing: bool,
+    overwrite_existing: bool8,
     bucket_index: u64,
     remaining_probes: u64
 ) -> FlatSymbolInsertOutcome

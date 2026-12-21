@@ -17,7 +17,7 @@ public machine pr_cast_cmp(
 public machine pr_domain_supports_conserved_decomposition(
     d: |part|::DomainDecompInfo,
     expected_carrier: u64
-) -> bool {
+) -> bool8 {
     |part|::domain_supports_conserved_decomposition(d, expected_carrier)
 }
 
@@ -40,7 +40,7 @@ public machine pr_opens_parameter_with_scratch(
     machines: @[|ret|::DisposalMachineRow],
     machine_id: u64,
     place: u64,
-    visited: @mutable [bool]
+    visited: @mutable [bool8]
 ) -> |ret|::OpensResult {
     |ret|::opens_parameter_with_scratch(machines, machine_id, place, visited)
 }
@@ -54,6 +54,6 @@ public machine pr_partition_visited_words_reset(
 public machine pr_partition_visited_words_insert(
     words: @mutable [u64],
     block_id: u64
-) -> bool {
+) -> bool8 {
     |ret|::partition_visited_words_insert(words, block_id)
 }

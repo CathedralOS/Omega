@@ -36,10 +36,10 @@ public data DomainDecl [copy] {
     subject_symbol: u32;
     param_start: u32;
     param_len: u32;
-    has_direct_index_telescope: bool;
-    has_predicate_or_facts: bool;
+    has_direct_index_telescope: bool8;
+    has_predicate_or_facts: bool8;
     semantic_id: u32;
-    has_arithmetic_policy: bool;
+    has_arithmetic_policy: bool8;
     arithmetic_policy: u32;
     facts_signature: u32;
 }
@@ -57,7 +57,7 @@ public data AppliedDomainRow [copy] {
     theory_semantic_id: u32;
     theory_arithmetic_policy: u32;
     theory_param_len: u32;
-    preserved_own_binders: bool;
+    preserved_own_binders: bool8;
 }
 
 public data DomainPrepResult [copy] {
@@ -84,11 +84,11 @@ public machine applied_domain_row_empty(
 public machine domain_needs_self_schema_words(
     declaration: DomainDecl,
     demanded_words: @[u64],
-    has_demand_filter: bool
-) -> bool {
+    has_demand_filter: bool8
+) -> bool8 {
     let sym: u64 = declaration.symbol as u64;
     let word_index: u64 = sym / 64u64;
-    let is_demanded: bool = match has_demand_filter {
+    let is_demanded: bool8 = match has_demand_filter {
         false -> true,
         _ ->
             match word_index < demanded_words.length {
@@ -105,8 +105,8 @@ public machine domain_needs_self_schema_words(
 public machine domain_needs_self_schema(
     declaration: DomainDecl,
     demanded_mask: u64,
-    has_demand_filter: bool
-) -> bool {
+    has_demand_filter: bool8
+) -> bool8 {
     let words: [u64; 1] = [demanded_mask];
     domain_needs_self_schema_words(declaration, @words[..], has_demand_filter)
 }
@@ -121,7 +121,7 @@ public machine arguments_match_own_binders(
     argument_pool: @[u32],
     arg_start: u32,
     count: u32
-) -> bool {
+) -> bool8 {
     check(type_references, parameter_symbols, param_start as u64, argument_pool, arg_start as u64, count as u64, 0u64)
 
     machine check(
@@ -132,7 +132,7 @@ public machine arguments_match_own_binders(
         argument_start: u64,
         count: u64,
         offset: u64
-    ) -> bool
+    ) -> bool8
         requires parameter_start <= 4294967295u64 && argument_start <= 4294967295u64 && count <= 4294967295u64 && offset <= count
         terminates by count - offset {
         transition offset < count {
@@ -243,7 +243,7 @@ machine apply_cleanup_selection(
     lifetime_bindings: @mutable [u64],
     result: @mutable DomainPrepResult,
     applied: @mutable CleanupSelection
-) -> bool {
+) -> bool8 {
     let original: CleanupSelection = declaration.cleanup_selection;
     let operands: |spans|::SpanSlice = original.arguments;
     let bindings: |spans|::SpanSlice = original.lifetime_bindings;
@@ -393,7 +393,7 @@ public machine prepare_pending_domains(
             declarations[index].param_len != row.arg_len -> refused(row, DOMAIN_ERR_INCOMPLETE_TELESCOPE),
             _ -> {
                 let declaration: DomainDecl = declarations[index];
-                let own_binders: bool = arguments_match_own_binders(
+                let own_binders: bool8 = arguments_match_own_binders(
                     type_references,
                     parameters,
                     declaration.param_start,
@@ -402,7 +402,7 @@ public machine prepare_pending_domains(
                     declaration.param_len
                 );
                 mutable cleanup: CleanupSelection = declaration.cleanup_selection;
-                let retained: bool = match own_binders || cleanup.source_application == 0 {
+                let retained: bool8 = match own_binders || cleanup.source_application == 0 {
                     true -> true,
                     false ->
                         apply_cleanup_selection(
@@ -490,19 +490,19 @@ public machine prepare_pending_domains(
 }
 
 public data DomainApplyWorkPlan [copy] {
-    needs_subject_generation: bool;
-    needs_facts_substitution: bool;
-    needs_cleanup_arg_substitution: bool;
-    needs_cleanup_lifetime_copy: bool;
+    needs_subject_generation: bool8;
+    needs_facts_substitution: bool8;
+    needs_cleanup_arg_substitution: bool8;
+    needs_cleanup_lifetime_copy: bool8;
 }
 
 // 1:1 port of Stage 04 `domain_applications.rs` (`apply` + `apply_cleanup_selection`)
 // empty-facts, own-binders, and empty-cleanup-arguments fast-path gating.
 public machine classify_domain_apply_work(
-    own_binders: bool,
-    has_valid_subject: bool,
+    own_binders: bool8,
+    has_valid_subject: bool8,
     facts_len: u32,
-    has_cleanup_selection: bool,
+    has_cleanup_selection: bool8,
     cleanup_arg_len: u32,
     cleanup_lifetime_len: u32
 ) -> DomainApplyWorkPlan {

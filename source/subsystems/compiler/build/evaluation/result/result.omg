@@ -34,7 +34,7 @@ public machine eval_result_failure_from_diagnostics(
 public machine eval_result_computed_config_eq(
     a: |cfg|::ComputedBuildConfigSummary,
     b: |cfg|::ComputedBuildConfigSummary
-) -> bool {
+) -> bool8 {
     |cfg|::computed_config_eq(a, b)
 }
 

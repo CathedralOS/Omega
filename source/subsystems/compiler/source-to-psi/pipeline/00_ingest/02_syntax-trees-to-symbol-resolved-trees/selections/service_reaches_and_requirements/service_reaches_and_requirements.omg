@@ -10,9 +10,9 @@ use service_reaches.omg as sr;
 use signature_free_requirements.omg as sfr;
 
 public machine service_reaches_validate_application(
-    service_is_generic: bool,
-    has_arguments: bool,
-    has_lifetime_arguments: bool
+    service_is_generic: bool8,
+    has_arguments: bool8,
+    has_lifetime_arguments: bool8
 ) -> u32 {
     |sr|::validate_service_application(service_is_generic, has_arguments, has_lifetime_arguments)
 }

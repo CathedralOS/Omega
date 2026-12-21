@@ -40,7 +40,7 @@ public data FlatCasts [copy] {
 public data FlatLostArrivals [copy] {
     rows: [ArrivalKey; 32];
     len: u64;
-    overflowed: bool;
+    overflowed: bool8;
 }
 
 public data OrderPair [copy] {
@@ -137,7 +137,7 @@ machine casts_is_strictly_sorted(
     rows: @[CastEntry],
     len: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires len <= rows.length && idx <= len
     reaches none
     terminates by len - idx {
@@ -159,7 +159,7 @@ machine lost_is_strictly_sorted(
     rows: @[ArrivalKey],
     len: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires len <= rows.length && idx <= len
     reaches none
     terminates by len - idx {
@@ -226,7 +226,7 @@ machine casts_shift_right(
 public machine casts_contains(
     casts: @FlatCasts,
     item: CastEntry
-) -> bool
+) -> bool8
     reaches none {
     let len: u64 = casts.len;
     transition len > 0u64 && len <= PC_MAX_CASTS {
@@ -249,7 +249,7 @@ public machine casts_contains(
 public machine casts_insert(
     casts: @mutable FlatCasts,
     item: CastEntry
-) -> bool
+) -> bool8
     reaches none {
     let len: u64 = casts.len;
     transition len <= PC_MAX_CASTS {
@@ -275,7 +275,7 @@ public machine casts_insert(
                                             },
                                         false -> {
                                             let pos: u64 = casts_lower_bound(@casts.rows[0u64..len], 0u64, len, item);
-                                            let hit: bool = match pos < len {
+                                            let hit: bool8 = match pos < len {
                                                 true -> cast_cmp(casts.rows[pos], item) == 0i8,
                                                 _ -> false
                                             };
@@ -315,7 +315,7 @@ machine casts_copy_slice(
     read_cursor: u64,
     output: @mutable FlatCasts,
     write_cursor: u64
-) -> bool
+) -> bool8
     requires source_len <= PC_MAX_CASTS
     requires read_cursor <= source_len
     requires write_cursor <= PC_MAX_CASTS
@@ -345,7 +345,7 @@ machine casts_merge_fits_loop(
     right_len: u64,
     right_cursor: u64,
     count: u64
-) -> bool
+) -> bool8
     requires left_len <= PC_MAX_CASTS && right_len <= PC_MAX_CASTS
     requires left_cursor <= left_len && right_cursor <= right_len
     requires count <= PC_MAX_CASTS
@@ -384,7 +384,7 @@ machine casts_merge_two_pointer(
     right_cursor: u64,
     output: @mutable FlatCasts,
     write_cursor: u64
-) -> bool
+) -> bool8
     requires left_len <= PC_MAX_CASTS && right_len <= PC_MAX_CASTS
     requires left_cursor <= left_len && right_cursor <= right_len
     requires write_cursor <= PC_MAX_CASTS
@@ -448,7 +448,7 @@ public machine casts_merge(
     left: @FlatCasts,
     right: @FlatCasts,
     output: @mutable FlatCasts
-) -> bool
+) -> bool8
     reaches none {
     let left_len: u64 = left.len;
     let right_len: u64 = right.len;
@@ -538,7 +538,7 @@ machine lost_shift_right(
 public machine lost_contains(
     lost: @FlatLostArrivals,
     key: ArrivalKey
-) -> bool
+) -> bool8
     reaches none {
     let len: u64 = lost.len;
     transition len > 0u64 && len <= PC_MAX_ARRIVALS {
@@ -560,7 +560,7 @@ public machine lost_contains(
 public machine lost_insert(
     lost: @mutable FlatLostArrivals,
     key: ArrivalKey
-) -> bool
+) -> bool8
     reaches none {
     let len: u64 = lost.len;
     transition len <= PC_MAX_ARRIVALS {
@@ -592,7 +592,7 @@ public machine lost_insert(
                                             },
                                         false -> {
                                             let pos: u64 = lost_lower_bound(@lost.rows[0u64..len], 0u64, len, key);
-                                            let hit: bool = match pos < len {
+                                            let hit: bool8 = match pos < len {
                                                 true -> arrival_cmp(lost.rows[pos], key) == 0i8,
                                                 _ -> false
                                             };
@@ -633,7 +633,7 @@ public machine lost_insert(
 }
 
 data OriginDomainLookup [copy] {
-    found: bool;
+    found: bool8;
     domain: u64;
 }
 
@@ -733,7 +733,7 @@ public machine finalize_retained_casts(
     reaches none {
     let len: u64 = retained.len;
     let lost_len: u64 = lost.len;
-    let valid_inputs: bool = !lost.overflowed && len <= PC_MAX_CASTS && lost_len <= PC_MAX_ARRIVALS;
+    let valid_inputs: bool8 = !lost.overflowed && len <= PC_MAX_CASTS && lost_len <= PC_MAX_ARRIVALS;
     match valid_inputs {
         false -> {
             retained.len = 0u64;
@@ -948,7 +948,7 @@ public machine bounds_order(
                 true -> {
                     let rev: OrderPair = OrderPair { lower: upper, upper: lower };
                     let rev_pos: u64 = order_lower_bound(@b.orders[0u64..olen], 0u64, olen, rev);
-                    let has_rev: bool = match rev_pos < olen {
+                    let has_rev: bool8 = match rev_pos < olen {
                         true -> order_pair_cmp(b.orders[rev_pos], rev) == 0i8,
                         _ -> false
                     };
@@ -974,7 +974,7 @@ public machine bounds_order(
                     };
                     let fwd: OrderPair = OrderPair { lower: lower, upper: upper };
                     let pos: u64 = order_lower_bound(@b.orders[0u64..olen], 0u64, olen, fwd);
-                    let dup: bool = match pos < olen {
+                    let dup: bool8 = match pos < olen {
                         true -> order_pair_cmp(b.orders[pos], fwd) == 0i8,
                         _ -> false
                     };

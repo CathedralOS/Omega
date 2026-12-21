@@ -96,7 +96,7 @@ public data PropApplication [copy] {
     id: u64;
     declaration_id: u64;
     binder_hash: u64;
-    has_interface: bool;
+    has_interface: bool8;
     interface_hash: u64;
     arg_start: u64;
     arg_len: u64;
@@ -108,7 +108,7 @@ public data EvidenceLane [copy] {
     lane_kind: u64;
     position: u64;
     term_id: u64;
-    has_output_field: bool;
+    has_output_field: bool8;
     output_field_position: u64;
     subject_start: u64;
     subject_len: u64;
@@ -123,7 +123,7 @@ public data ExpectedEvidenceLane [copy] {
     app_id: u64;
     app_declaration_id: u64;
     app_binder_hash: u64;
-    app_has_interface: bool;
+    app_has_interface: bool8;
     app_interface_hash: u64;
     app_arg_len: u64;
     decl_id: u64;
@@ -150,7 +150,7 @@ public data NormResult [copy] {
 
 public data SameMeaningResult [copy] {
     status: u64;
-    same: bool;
+    same: bool8;
 }
 
 public data PropLookupResult [copy] {
@@ -167,7 +167,7 @@ public data SubstBuildResult [copy] {
 data MonoPushResult [copy] {
     status: u64;
     count: u64;
-    strictly_inc: bool;
+    strictly_inc: bool8;
 }
 
 // =========================================================================
@@ -300,7 +300,7 @@ machine has_dup_pair_loop(
     pairs: @[IdPair],
     count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= count && count <= pairs.length
     terminates by count - idx {
     match count > 1u64 && idx < count - 1u64 {
@@ -430,7 +430,7 @@ machine is_strictly_increasing_u64_loop(
     values: @[u64],
     count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= count && count <= values.length
     terminates by count - idx {
     match count > 1u64 && idx < count - 1u64 {
@@ -488,7 +488,7 @@ machine copy_u64_loop(
 public machine normalize_connective(
     input: @[u64],
     count: u64,
-    is_conjunction: bool,
+    is_conjunction: bool8,
     out: @mutable [u64]
 ) -> NormResult
     requires count <= input.length && count <= out.length {
@@ -532,7 +532,7 @@ machine lookup_lane_prop_loop(
     terms: @[EvidenceTerm],
     term_id: u64,
     idx: u64,
-    found: bool,
+    found: bool8,
     prop_id: u64
 ) -> PropLookupResult
     requires idx <= terms.length
@@ -616,7 +616,7 @@ machine subjects_equal_loop(
     right_start: u64,
     len: u64,
     off: u64
-) -> bool
+) -> bool8
     requires off <= len
     terminates by len - off {
     match off == len {
@@ -725,7 +725,7 @@ public machine same_evidence_meaning(
                                 true -> {
                                     let la: PropApplication = apps[lai];
                                     let ra: PropApplication = apps[rai];
-                                    let same_hdr: bool = la.declaration_id == ra.declaration_id && la.binder_hash == ra.binder_hash && la.has_interface == ra.has_interface
+                                    let same_hdr: bool8 = la.declaration_id == ra.declaration_id && la.binder_hash == ra.binder_hash && la.has_interface == ra.has_interface
                                         && la.interface_hash == ra.interface_hash && la.arg_len == ra.arg_len && la.arg_len == left.subject_len;
                                     match same_hdr {
                                         false -> SameMeaningResult { status: ERR_OK, same: false },
@@ -972,7 +972,7 @@ machine slices_u64_equal_loop(
     a: @[u64],
     b: @[u64],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= a.length && a.length == b.length
     terminates by a.length - idx {
     match idx == a.length {
@@ -988,7 +988,7 @@ machine slices_u64_equal_loop(
 machine result_shapes_compatible(
     req: ResultShape,
     sel: ResultShape
-) -> bool {
+) -> bool8 {
     match req.kind == sel.kind {
         false -> false,
         true ->
@@ -1009,7 +1009,7 @@ machine push_scalar_formals_loop(
     idx: u64,
     out: @mutable [IdPair],
     count: u64,
-    strictly_inc: bool
+    strictly_inc: bool8
 ) -> MonoPushResult
     requires idx <= sel.length && sel.length == req.length && count <= out.length
     ensures result.count <= out.length
@@ -1033,7 +1033,7 @@ machine push_scalar_formals_loop(
                                 strictly_inc: false
                             },
                         true -> {
-                            let next_inc: bool = match count > 0u64 {
+                            let next_inc: bool8 = match count > 0u64 {
                                 true -> strictly_inc && out[count - 1u64].source < s.id,
                                 false -> strictly_inc
                             };
@@ -1052,7 +1052,7 @@ machine push_structural_formals_loop(
     idx: u64,
     out: @mutable [IdPair],
     count: u64,
-    strictly_inc: bool
+    strictly_inc: bool8
 ) -> MonoPushResult
     requires idx <= sel.length && sel.length == req.length && count <= out.length
     ensures result.count <= out.length
@@ -1062,7 +1062,7 @@ machine push_structural_formals_loop(
         false -> {
             let s: StructuralFormal = sel[idx];
             let t: StructuralFormal = req[idx];
-            let ok: bool = s.position == t.position && s.structural_type == t.structural_type && s.access == t.access && s.multiplicity == t.multiplicity;
+            let ok: bool8 = s.position == t.position && s.structural_type == t.structural_type && s.access == t.access && s.multiplicity == t.multiplicity;
             match ok {
                 false -> MonoPushResult {
                         status: ERR_STRUCTURAL_FORMAL_MISMATCH,
@@ -1077,7 +1077,7 @@ machine push_structural_formals_loop(
                                 strictly_inc: false
                             },
                         true -> {
-                            let next_inc: bool = match count > 0u64 {
+                            let next_inc: bool8 = match count > 0u64 {
                                 true -> strictly_inc && out[count - 1u64].source < s.place,
                                 false -> strictly_inc
                             };
@@ -1140,7 +1140,7 @@ public machine build_refinement_substitutions(
                 place_count: 0u64
             },
         false -> {
-            let shapes_ok: bool = req_param_order.length == sel_param_order.length && slices_u64_equal_loop(req_param_order, sel_param_order, 0u64)
+            let shapes_ok: bool8 = req_param_order.length == sel_param_order.length && slices_u64_equal_loop(req_param_order, sel_param_order, 0u64)
                 && req_scalars.length == sel_scalars.length && req_structurals.length == sel_structurals.length && req_erased_scalars.length == sel_erased_scalars.length
                 && req_erased_proofs.length == sel_erased_proofs.length && slices_u64_equal_loop(req_erased_proofs, sel_erased_proofs, 0u64) && result_shapes_compatible(
                 req_result,
@@ -1168,7 +1168,7 @@ public machine build_refinement_substitutions(
                             match v2.status != ERR_OK {
                                 true -> SubstBuildResult { status: v2.status, value_count: 0u64, place_count: 0u64 },
                                 false -> {
-                                    let val_dup: bool = match v2.strictly_inc {
+                                    let val_dup: bool8 = match v2.strictly_inc {
                                         true -> false,
                                         false -> {
                                             match v2.count > 1u64 {
@@ -1198,7 +1198,7 @@ public machine build_refinement_substitutions(
                                             match p1.status != ERR_OK {
                                                 true -> SubstBuildResult { status: p1.status, value_count: 0u64, place_count: 0u64 },
                                                 false -> {
-                                                    let place_dup: bool = match p1.strictly_inc {
+                                                    let place_dup: bool8 = match p1.strictly_inc {
                                                         true -> false,
                                                         false -> {
                                                             match p1.count > 1u64 {
@@ -1273,7 +1273,7 @@ public machine build_refinement_substitutions(
 machine goal_key_lt(
     a: GoalKey,
     b: GoalKey
-) -> bool {
+) -> bool8 {
     match a.kind != b.kind {
         true -> a.kind < b.kind,
         false ->
@@ -1287,7 +1287,7 @@ machine goal_key_lt(
 machine goal_key_eq(
     a: GoalKey,
     b: GoalKey
-) -> bool {
+) -> bool8 {
     a.kind == b.kind && a.guard_or_cause == b.guard_or_cause && a.position == b.position
 }
 
@@ -1381,7 +1381,7 @@ machine has_dup_goal_loop(
     goals: @[GoalKey],
     count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= count && count <= goals.length
     terminates by count - idx {
     match count > 1u64 && idx < count - 1u64 {
@@ -1514,7 +1514,7 @@ public machine collect_refinement_goal_keys(
 machine lane_key_lt(
     a: EvidenceLane,
     b: EvidenceLane
-) -> bool {
+) -> bool8 {
     match a.lane_kind != b.lane_kind {
         true -> a.lane_kind < b.lane_kind,
         false -> a.position < b.position
@@ -1642,7 +1642,7 @@ machine check_roster_subjects_loop(
     start: u64,
     len: u64,
     off: u64
-) -> bool
+) -> bool8
     requires off <= len
     terminates by len - off {
     match off == len {
@@ -1668,8 +1668,8 @@ machine match_unique_decl_loop(
     id: u64,
     body_hash: u64,
     idx: u64,
-    found: bool
-) -> bool
+    found: bool8
+) -> bool8
     requires idx <= decls.length
     terminates by decls.length - idx {
     match idx == decls.length {
@@ -1692,8 +1692,8 @@ machine match_unique_app_loop(
     apps: @[PropApplication],
     exp: ExpectedEvidenceLane,
     idx: u64,
-    found: bool
-) -> bool
+    found: bool8
+) -> bool8
     requires idx <= apps.length
     terminates by apps.length - idx {
     match idx == apps.length {
@@ -1703,7 +1703,7 @@ machine match_unique_app_loop(
             match a.id == exp.app_id {
                 false -> match_unique_app_loop(apps, exp, idx + 1u64, found),
                 true -> {
-                    let same: bool = a.declaration_id == exp.app_declaration_id && a.binder_hash == exp.app_binder_hash && a.has_interface == exp.app_has_interface
+                    let same: bool8 = a.declaration_id == exp.app_declaration_id && a.binder_hash == exp.app_binder_hash && a.has_interface == exp.app_has_interface
                         && a.interface_hash == exp.app_interface_hash && a.arg_len == exp.app_arg_len;
                     match found || !same {
                         true -> false,
@@ -1719,8 +1719,8 @@ machine match_unique_term_loop(
     terms: @[EvidenceTerm],
     exp: ExpectedEvidenceLane,
     idx: u64,
-    found: bool
-) -> bool
+    found: bool8
+) -> bool8
     requires idx <= terms.length
     terminates by terms.length - idx {
     match idx == terms.length {
@@ -1730,7 +1730,7 @@ machine match_unique_term_loop(
             match t.id == exp.term_id {
                 false -> match_unique_term_loop(terms, exp, idx + 1u64, found),
                 true -> {
-                    let same: bool = t.interface_hash == exp.term_interface_hash && t.proposition_id == exp.term_proposition_id;
+                    let same: bool8 = t.interface_hash == exp.term_interface_hash && t.proposition_id == exp.term_proposition_id;
                     match found || !same {
                         true -> false,
                         false -> match_unique_term_loop(terms, exp, idx + 1u64, true)
@@ -1749,7 +1749,7 @@ machine check_roster_lanes_loop(
     terms: @[EvidenceTerm],
     subjects: @[EvidenceSubject],
     idx: u64,
-    has_prev: bool,
+    has_prev: bool8,
     prev_kind: u64,
     prev_pos: u64
 ) -> u64
@@ -1760,7 +1760,7 @@ machine check_roster_lanes_loop(
         false -> {
             let exp: ExpectedEvidenceLane = expected[idx];
             let act: EvidenceLane = actual[idx];
-            let order_ok: bool = match has_prev {
+            let order_ok: bool8 = match has_prev {
                 false -> exp.position == 0u64,
                 true ->
                     match prev_kind == exp.lane_kind {
@@ -1771,11 +1771,11 @@ machine check_roster_lanes_loop(
             match order_ok {
                 false -> ERR_ROSTER_ORDER,
                 true -> {
-                    let output_field_ok: bool = match exp.lane_kind == LANE_ENSURES {
+                    let output_field_ok: bool8 = match exp.lane_kind == LANE_ENSURES {
                         true -> act.has_output_field && act.output_field_position == exp.position,
                         false -> !act.has_output_field
                     };
-                    let meaning_ok: bool = act.lane_kind == exp.lane_kind && act.position == exp.position && act.term_id == exp.term_id && output_field_ok
+                    let meaning_ok: bool8 = act.lane_kind == exp.lane_kind && act.position == exp.position && act.term_id == exp.term_id && output_field_ok
                         && act.subject_len == exp.subject_len && subjects_equal_loop(subjects, act.subject_start, exp.subject_start, exp.subject_len, 0u64)
                         && exp.term_proposition_id == exp.app_id && exp.app_declaration_id == exp.decl_id && exp.app_has_interface && exp.app_interface_hash == exp.term_interface_hash
                         && exp.app_arg_len == exp.subject_len && check_roster_subjects_loop(subjects, exp.subject_start, exp.subject_len, 0u64);
@@ -1867,14 +1867,14 @@ public data AtomCorrespondenceTable [copy] {
     entries: [IdPair; 64];
     entry_count: u64;
     slots: [u16; 128];
-    promoted: bool;
+    promoted: bool8;
 }
 
 public data RetainedObligationSet [copy] {
     entries: [u64; 64];
     entry_count: u64;
     slots: [u16; 128];
-    promoted: bool;
+    promoted: bool8;
 }
 
 public machine atom_correspondence_table_new(
@@ -2083,7 +2083,7 @@ machine retained_obligation_scan_inline(
     entry_count: u64,
     obligation_id: u64,
     position: u64
-) -> bool
+) -> bool8
     requires position <= entry_count && entry_count <= entries.length
     terminates by entry_count - position {
     transition position == entry_count {
@@ -2149,7 +2149,7 @@ machine retained_obligation_promote_loop(
 public machine retained_obligation_set_insert(
     set: @mutable RetainedObligationSet,
     obligation_id: u64
-) -> bool {
+) -> bool8 {
     match set.entry_count > REFINEMENT_TABLE_MAX_ENTRIES {
         true -> false,
         false ->
@@ -2205,7 +2205,7 @@ public const REFINEMENT_SLICE_MAX_ENTRIES: u64 = 4294967294u64;
 
 public data RefinementTableHeader [copy] {
     entry_count: u64;
-    promoted: bool;
+    promoted: bool8;
 }
 
 public machine refinement_table_header_new(
@@ -2496,7 +2496,7 @@ public machine retained_obligation_contains_slice(
     entries: @[u64],
     slots: @[u32],
     obligation_id: u64
-) -> bool {
+) -> bool8 {
     let count: u64 = header.entry_count;
     match count > entries.length || entries.length > REFINEMENT_SLICE_MAX_ENTRIES {
         true -> false,
@@ -2521,7 +2521,7 @@ public machine retained_obligation_insert_slice(
     entries: @mutable [u64],
     slots: @mutable [u32],
     obligation_id: u64
-) -> bool {
+) -> bool8 {
     let count: u64 = header.entry_count;
     match count > entries.length || entries.length > REFINEMENT_SLICE_MAX_ENTRIES {
         true -> false,

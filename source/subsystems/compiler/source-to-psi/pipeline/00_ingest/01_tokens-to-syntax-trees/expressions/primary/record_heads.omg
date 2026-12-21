@@ -53,7 +53,7 @@ public machine is_head(
     table: @|values|::ExpressionTable,
     handle: |rel|::PageHandle,
     start: u64
-) -> bool {
+) -> bool8 {
     let slot: u64 = handle.arena_index as u64;
     transition slot > 0 && slot <= table.count && slot <= table.nodes.length {
         false -> false,

@@ -34,7 +34,7 @@ public data DescriptorTranslateResult [copy] {
 }
 
 public data DescriptorAcquireResult [copy] {
-    ok: bool;
+    ok: bool8;
     guest_fd: i32;
     new_len: u64;
 }
@@ -43,7 +43,7 @@ public machine translate_guest_descriptor(
     slots: @[GuestDescriptorSlot],
     len: u64,
     guest_fd: i32,
-    allow_at_fdcwd: bool
+    allow_at_fdcwd: bool8
 ) -> DescriptorTranslateResult
     requires len <= slots.length {
     transition (guest_fd >= 0i32 && guest_fd <= 2i32) {
@@ -126,7 +126,7 @@ public machine close_guest_descriptor(
     slots: @mutable [GuestDescriptorSlot],
     len: u64,
     guest_fd: i32,
-    succeeded: bool
+    succeeded: bool8
 )
     requires len <= slots.length {
     transition (guest_fd < 3i32) {
@@ -168,7 +168,7 @@ public data OriginalHomeEntry [copy] {
 }
 
 public data IndexLookup [copy] {
-    found: bool;
+    found: bool8;
     index: u64;
 }
 
@@ -373,7 +373,7 @@ public data PathSlotEntry [copy] {
     path_end: u64;
     byte_offset: u64;
     target_home: u64;
-    has_target: bool;
+    has_target: bool8;
 }
 
 public data PathSlotEnsureResult [copy] {

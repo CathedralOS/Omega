@@ -33,7 +33,7 @@ public data RouteVerdict [copy] {
 public machine decide_admission_route(
     class: ObligationClass,
     authorized: AdmissionSite,
-    is_primitive_derivable: bool,
+    is_primitive_derivable: bool8,
     route: EvidenceRouteKind,
     supplied: AdmissionSite
 ) -> RouteVerdict {
@@ -120,8 +120,8 @@ public machine uf_join(
     parents: @mutable [u64],
     sizes: @mutable [u64],
     formats: @[u8],
-    has_literal: @mutable [bool],
-    represented: @mutable [bool],
+    has_literal: @mutable [bool8],
+    represented: @mutable [bool8],
     left_in: u64,
     right_in: u64
 ) -> JoinVerdict {

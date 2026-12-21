@@ -37,9 +37,9 @@ public data LookupFdResult [copy] {
 }
 
 public machine models_standard(
-    modeled_std: @[bool; 3],
+    modeled_std: @[bool8; 3],
     guest: i32
-) -> bool {
+) -> bool8 {
     match guest == 0i32 {
         true -> modeled_std[0u64],
         false ->
@@ -55,7 +55,7 @@ public machine models_standard(
 }
 
 machine find_lowest_free_fd(
-    modeled_std: @[bool; 3],
+    modeled_std: @[bool8; 3],
     slots: @[DescriptorSlot],
     cursor: u64
 ) -> u64
@@ -63,7 +63,7 @@ machine find_lowest_free_fd(
     terminates by slots.length - cursor {
     match cursor < slots.length {
         true -> {
-            let is_std: bool = match cursor < 3u64 {
+            let is_std: bool8 = match cursor < 3u64 {
                 true -> modeled_std[cursor],
                 false -> false
             };
@@ -78,12 +78,12 @@ machine find_lowest_free_fd(
 
 machine is_valid_access(
     access: u8
-) -> bool {
+) -> bool8 {
     access == ACCESS_READ_ONLY || access == ACCESS_READ_WRITE
 }
 
 public machine issue_descriptor(
-    modeled_std: @[bool; 3],
+    modeled_std: @[bool8; 3],
     slots: @mutable [DescriptorSlot],
     native_fd: i32,
     access: u8
@@ -106,7 +106,7 @@ public machine issue_descriptor(
 }
 
 public machine lookup_descriptor(
-    modeled_std: @[bool; 3],
+    modeled_std: @[bool8; 3],
     slots: @[DescriptorSlot],
     guest: i32
 ) -> LookupFdResult {
@@ -161,7 +161,7 @@ public machine lookup_descriptor(
 }
 
 public machine check_write_allowed(
-    modeled_std: @[bool; 3],
+    modeled_std: @[bool8; 3],
     slots: @[DescriptorSlot],
     guest: i32
 ) -> u8 {
@@ -177,10 +177,10 @@ public machine check_write_allowed(
 }
 
 public machine close_descriptor(
-    modeled_std: @mutable [bool; 3],
+    modeled_std: @mutable [bool8; 3],
     slots: @mutable [DescriptorSlot],
     guest: i32,
-    os_close_succeeded: bool
+    os_close_succeeded: bool8
 ) -> u8 {
     match guest == 0i32 && modeled_std[0u64] {
         true -> {

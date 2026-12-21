@@ -12,7 +12,7 @@ machine collect_published_native_bindings(
     output_count: @mutable u64,
     bytes: @mutable [u8],
     used: @mutable u64
-) -> bool {
+) -> bool8 {
     $output_count = 0;
     $used = 0;
     let length: u64 = program.native_binding_bytes_used;
@@ -53,7 +53,7 @@ machine collect_published_native_bindings(
         count: @mutable u64,
         length: u64,
         index: u64
-    ) -> bool
+    ) -> bool8
         requires index <= applications.length
         terminates by applications.length - index {
         transition index == applications.length {
@@ -106,7 +106,7 @@ machine publish_binding(
     signature: u32,
     boundary_id: u64,
     output: @mutable |publisher|::PublishedNativeBinding
-) -> bool {
+) -> bool8 {
     mutable kinds: [u8; 8];
     let count: u64 = match binding.binding_kind == |lowered_ir|::NATIVE_BINDING_INTRINSIC {
         true -> 0u64,

@@ -4,8 +4,8 @@ public data LineageStepSpec [copy] {
     producer_op_bit: u64;
     inputs_mask: u64;
     outputs_mask: u64;
-    inputs_canonical: bool;
-    outputs_canonical: bool;
+    inputs_canonical: bool8;
+    outputs_canonical: bool8;
 }
 
 // Status:
@@ -31,10 +31,10 @@ machine replay_lineage_steps_loop(
         },
         false -> {
             let s: LineageStepSpec = steps[idx];
-            let bad_producer_bit: bool = s.producer_op_bit == 0u64 || (s.producer_op_bit & (s.producer_op_bit - 1u64)) != 0u64;
-            let dup_producer: bool = (seen_producers & s.producer_op_bit) != 0u64;
-            let all_inputs_live: bool = (frontier & s.inputs_mask) == s.inputs_mask;
-            let invalid_step: bool = bad_producer_bit || s.inputs_mask == 0u64 || s.outputs_mask == 0u64 || !s.inputs_canonical || !s.outputs_canonical
+            let bad_producer_bit: bool8 = s.producer_op_bit == 0u64 || (s.producer_op_bit & (s.producer_op_bit - 1u64)) != 0u64;
+            let dup_producer: bool8 = (seen_producers & s.producer_op_bit) != 0u64;
+            let all_inputs_live: bool8 = (frontier & s.inputs_mask) == s.inputs_mask;
+            let invalid_step: bool8 = bad_producer_bit || s.inputs_mask == 0u64 || s.outputs_mask == 0u64 || !s.inputs_canonical || !s.outputs_canonical
                 || dup_producer || !all_inputs_live;
             transition (invalid_step) {
                 true -> 2u64,
@@ -54,7 +54,7 @@ machine replay_lineage_steps_loop(
 // Mirrors ancestry::validate_frontier.
 public machine validate_lineage_frontier(
     roots_mask: u64,
-    roots_canonical: bool,
+    roots_canonical: bool8,
     steps: @[LineageStepSpec],
     steps_len: u64,
     expected_consumed_mask: u64
@@ -72,8 +72,8 @@ public machine producer_precedes_consumer(
     prod_ord: u64,
     cons_block: u64,
     cons_ord: u64,
-    prod_dominates_cons: bool
-) -> bool {
+    prod_dominates_cons: bool8
+) -> bool8 {
     transition (prod_block == cons_block) {
         true -> {
             prod_ord < cons_ord && prod_dominates_cons
@@ -84,7 +84,7 @@ public machine producer_precedes_consumer(
 
 // Mirrors RunPartition Split(0) -> 1, Merge(1) -> 2, and direct 2-claim canonicalization.
 public machine run_partition_expected_inputs(
-    is_merge: bool
+    is_merge: bool8
 ) -> u64 {
     transition (is_merge) {
         true -> 2u64,
@@ -116,7 +116,7 @@ public machine canonicalize_two_claims(
 public machine origin_budget_ok(
     remaining_work: u64,
     active_depth: u64
-) -> bool {
+) -> bool8 {
     remaining_work > 0u64 && active_depth < 128u64
 }
 
@@ -130,7 +130,7 @@ public data ProducerOperationEntry [copy] {
 }
 
 public data ProducerLookupResult [copy] {
-    found: bool;
+    found: bool8;
     entry_index: u64;
     block_id: u64;
     ordinal: u64;
@@ -208,7 +208,7 @@ machine producer_entries_strictly_sorted_step(
     entries: @[ProducerOperationEntry],
     entry_count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires 1u64 <= idx && idx <= entry_count && entry_count <= entries.length
     terminates by entry_count - idx {
     transition idx < entry_count {
@@ -224,7 +224,7 @@ machine producer_entries_strictly_sorted_step(
 machine producer_entries_strictly_sorted(
     entries: @[ProducerOperationEntry],
     entry_count: u64
-) -> bool
+) -> bool8
     requires entry_count <= entries.length {
     match entry_count <= 1u64 {
         true -> true,
@@ -266,7 +266,7 @@ public data RetainClaimOutcome [copy] {
 }
 
 data ClaimSearchResult [copy] {
-    found: bool;
+    found: bool8;
     entry_index: u64;
 }
 
@@ -274,7 +274,7 @@ machine frontier_strictly_sorted_step(
     frontier: @[FrontierClaimEntry],
     frontier_count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires 1u64 <= idx && idx <= frontier_count && frontier_count <= frontier.length
     terminates by frontier_count - idx {
     transition idx < frontier_count {
@@ -290,7 +290,7 @@ machine frontier_strictly_sorted_step(
 machine frontier_strictly_sorted(
     frontier: @[FrontierClaimEntry],
     frontier_count: u64
-) -> bool
+) -> bool8
     requires frontier_count <= frontier.length {
     match frontier_count <= 1u64 {
         true -> true,
@@ -417,7 +417,7 @@ public machine retain_frontier_claim(
                         false -> {
                             transition tail_entry.claim_id == incoming.claim_id {
                                 true -> {
-                                    let same_storage: bool = tail_entry.place_id == incoming.place_id && tail_entry.path_tag == incoming.path_tag;
+                                    let same_storage: bool8 = tail_entry.place_id == incoming.place_id && tail_entry.path_tag == incoming.path_tag;
                                     transition same_storage {
                                         true -> RetainClaimOutcome {
                                                 status: RETAIN_STATUS_OK,
@@ -443,7 +443,7 @@ public machine retain_frontier_claim(
                                     transition lookup.found && lookup.entry_index < frontier_count {
                                         true -> {
                                             let existing: FrontierClaimEntry = frontier[lookup.entry_index];
-                                            let same_storage: bool = existing.place_id == incoming.place_id && existing.path_tag == incoming.path_tag;
+                                            let same_storage: bool8 = existing.place_id == incoming.place_id && existing.path_tag == incoming.path_tag;
                                             transition same_storage {
                                                 true ->
                                                     RetainClaimOutcome {

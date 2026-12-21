@@ -17,7 +17,7 @@ public data NameSpan [copy] {
 
 public data DataCoordinate [copy] {
     name_key: u64;
-    has_identity: bool;
+    has_identity: bool8;
     identity: u64;
 }
 
@@ -81,7 +81,7 @@ machine check_names_nonempty_and_ascending(
     pool: @[u8],
     spans: @[NameSpan],
     idx: u64,
-    ascending: bool
+    ascending: bool8
 ) -> u8
     requires idx <= spans.length
     terminates by spans.length - idx {
@@ -103,7 +103,7 @@ machine check_names_nonempty_and_ascending(
                             match prev.offset <= pool.length && prev.length <= pool.length - prev.offset {
                                 false -> 1u8,
                                 true -> {
-                                    let next_asc: bool = ascending && cmp_name_span(pool, prev, cur) < 0i8;
+                                    let next_asc: bool8 = ascending && cmp_name_span(pool, prev, cur) < 0i8;
                                     check_names_nonempty_and_ascending(pool, spans, idx + 1u64, next_asc)
                                 }
                             }
@@ -119,7 +119,7 @@ machine has_dup_name_inner(
     spans: @[NameSpan],
     target: NameSpan,
     idx: u64
-) -> bool
+) -> bool8
     requires target.offset <= pool.length && target.length <= pool.length - target.offset && idx <= spans.length
     terminates by spans.length - idx {
     transition (idx < spans.length) {
@@ -142,7 +142,7 @@ machine has_dup_name_outer(
     pool: @[u8],
     spans: @[NameSpan],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= spans.length
     terminates by spans.length - idx {
     transition (idx < spans.length) {
@@ -190,7 +190,7 @@ machine name_idx_less(
     spans: @[NameSpan],
     a_idx: u64,
     b_idx: u64
-) -> bool {
+) -> bool8 {
     transition (a_idx < spans.length && b_idx < spans.length) {
         false -> a_idx < b_idx,
         true -> {
@@ -295,7 +295,7 @@ machine sorted_name_order_has_dup_loop(
     order: @[u64],
     count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires count <= order.length && idx <= count
     terminates by count - idx {
     transition (idx < count) {
@@ -434,23 +434,23 @@ public machine collect_omitted_callback_ordinals(
 machine coords_strictly_ascending_loop(
     coords: @[DataCoordinate],
     idx: u64,
-    has_prev_name: bool,
+    has_prev_name: bool8,
     prev_name: u64,
-    has_prev_id: bool,
+    has_prev_id: bool8,
     prev_id: u64
-) -> bool
+) -> bool8
     requires idx <= coords.length
     terminates by coords.length - idx {
     transition (idx < coords.length) {
         false -> true,
         true -> {
             let c: DataCoordinate = coords[idx];
-            let name_ok: bool = !has_prev_name || prev_name < c.name_key;
-            let id_ok: bool = !c.has_identity || !has_prev_id || prev_id < c.identity;
+            let name_ok: bool8 = !has_prev_name || prev_name < c.name_key;
+            let id_ok: bool8 = !c.has_identity || !has_prev_id || prev_id < c.identity;
             match name_ok && id_ok {
                 false -> false,
                 true -> {
-                    let next_has_id: bool = has_prev_id || c.has_identity;
+                    let next_has_id: bool8 = has_prev_id || c.has_identity;
                     let next_id: u64 = match c.has_identity {
                         true -> c.identity,
                         false -> prev_id
@@ -467,15 +467,15 @@ machine matches_prior_coord(
     cur: DataCoordinate,
     prior_idx: u64,
     limit: u64
-) -> bool
+) -> bool8
     requires limit <= coords.length && prior_idx <= limit
     terminates by limit - prior_idx {
     transition (prior_idx < limit) {
         false -> false,
         true -> {
             let p: DataCoordinate = coords[prior_idx];
-            let same_name: bool = p.name_key == cur.name_key;
-            let same_id: bool = cur.has_identity && p.has_identity && p.identity == cur.identity;
+            let same_name: bool8 = p.name_key == cur.name_key;
+            let same_id: bool8 = cur.has_identity && p.has_identity && p.identity == cur.identity;
             match same_name || same_id {
                 true -> true,
                 false -> matches_prior_coord(coords, cur, prior_idx + 1u64, limit)
@@ -502,10 +502,10 @@ machine find_earliest_dup_coord_loop(
 
 machine coord_key_less(
     coords: @[DataCoordinate],
-    by_identity: bool,
+    by_identity: bool8,
     a_idx: u64,
     b_idx: u64
-) -> bool {
+) -> bool8 {
     transition (a_idx < coords.length && b_idx < coords.length) {
         false -> a_idx < b_idx,
         true -> {
@@ -524,7 +524,7 @@ machine coord_key_less(
 
 machine sift_down_coord_order(
     coords: @[DataCoordinate],
-    by_identity: bool,
+    by_identity: bool8,
     order: @mutable [u64],
     end: u64,
     root: u64
@@ -562,7 +562,7 @@ machine sift_down_coord_order(
 
 machine build_coord_heap_loop(
     coords: @[DataCoordinate],
-    by_identity: bool,
+    by_identity: bool8,
     order: @mutable [u64],
     count: u64,
     next_root: u64
@@ -581,7 +581,7 @@ machine build_coord_heap_loop(
 
 machine extract_coord_heap_loop(
     coords: @[DataCoordinate],
-    by_identity: bool,
+    by_identity: bool8,
     order: @mutable [u64],
     end: u64
 )
@@ -626,7 +626,7 @@ machine collect_identity_indices_loop(
 
 machine min_dup_in_sorted_coord_order_loop(
     coords: @[DataCoordinate],
-    by_identity: bool,
+    by_identity: bool8,
     order: @[u64],
     count: u64,
     idx: u64,
@@ -755,7 +755,7 @@ machine plan_keys_sorted_loop(
     keys: @[ProviderPlanKey],
     count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires count <= keys.length && idx <= count
     terminates by count - idx {
     transition (idx < count) {
@@ -777,7 +777,7 @@ machine plan_keys_sorted_loop(
 public machine plan_keys_are_sorted(
     keys: @[ProviderPlanKey],
     count: u64
-) -> bool
+) -> bool8
     requires count <= keys.length {
     match count <= 1u64 {
         true -> true,
@@ -791,7 +791,7 @@ machine bsearch_plan_key_loop(
     provider_id: u64,
     lo: u64,
     span: u64
-) -> bool
+) -> bool8
     requires lo <= keys.length && span <= keys.length - lo
     terminates by span {
     transition (span > 0u64) {
@@ -807,7 +807,7 @@ machine bsearch_plan_key_loop(
                     match entry.schema_id == schema_id && entry.provider_id == provider_id {
                         true -> true,
                         false -> {
-                            let less: bool = entry.schema_id < schema_id || (entry.schema_id == schema_id && entry.provider_id < provider_id);
+                            let less: bool8 = entry.schema_id < schema_id || (entry.schema_id == schema_id && entry.provider_id < provider_id);
                             match less {
                                 true -> bsearch_plan_key_loop(keys, schema_id, provider_id, mid + 1u64, span_m1 - half),
                                 false -> bsearch_plan_key_loop(keys, schema_id, provider_id, lo, half)
@@ -827,7 +827,7 @@ public machine has_provider_plan_sorted(
     count: u64,
     schema_id: u64,
     provider_id: u64
-) -> bool
+) -> bool8
     requires count <= keys.length {
     match plan_keys_are_sorted(keys, count) {
         false -> false,

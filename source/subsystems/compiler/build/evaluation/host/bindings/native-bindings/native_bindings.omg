@@ -10,7 +10,7 @@ use snapshot_reader.omg;
 public machine decode_foreign_export_locator(
     export_kind: u8,
     widths: |locator_decoder|::LocatorWidths,
-    ordinal_negative: bool,
+    ordinal_negative: bool8,
     ordinal_value: u64,
     pool: @[u8],
     symbol: |locator_decoder|::LocatorSpan,
@@ -23,6 +23,6 @@ public machine decode_foreign_export_locator(
 public machine snapshot_is_strictly_ordered(
     cells: @[|snapshot_reader|::SnapshotCell],
     count: u64
-) -> bool {
+) -> bool8 {
     |snapshot_reader|::snapshot_is_strictly_ordered(cells, count)
 }

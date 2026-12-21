@@ -55,7 +55,7 @@ public data CaseDiscriminatorCheck [copy] {
     expected_case_id: u64;
     // StructuralCaseId is nonzero. Zero means the storage has no tag.
     stored_case_id: u64;
-    stored_case_is_declared: bool;
+    stored_case_is_declared: bool8;
 }
 
 public data StoragePathStep [copy] {
@@ -72,12 +72,12 @@ public data HostHomeRange [copy] {
 
 public data ProjectedHostAtomCheck [copy] {
     parameter_access: u8;
-    atom_path_is_empty: bool;
-    structural_type_matches: bool;
-    qualifications_match: bool;
-    projected_qualifications_match: bool;
-    overlaps_owned_home: bool;
-    overlaps_existing_host_atom: bool;
+    atom_path_is_empty: bool8;
+    structural_type_matches: bool8;
+    qualifications_match: bool8;
+    projected_qualifications_match: bool8;
+    overlaps_owned_home: bool8;
+    overlaps_existing_host_atom: bool8;
 }
 
 // Mirrors `case_membership.rs::case_projection_with_checked_membership_is_active`:
@@ -116,7 +116,7 @@ public machine evaluate_case_projection_discriminators(
 public machine validate_actual_storage_path_steps(
     root_opaque_identity: u64,
     target_opaque_identity: u64,
-    target_starts_with_root: bool,
+    target_starts_with_root: bool8,
     suffix_steps: @[StoragePathStep]
 ) -> u8
     reaches none {
@@ -128,7 +128,7 @@ public machine validate_actual_storage_path_steps(
     machine walk_steps(
         steps: @[StoragePathStep],
         step_index: u64,
-        has_pending_case: bool
+        has_pending_case: bool8
     ) -> u8
         requires step_index <= steps.length
         terminates by steps.length - step_index {
@@ -175,7 +175,7 @@ public machine host_homes_overlap(
     path_segments: @[u32],
     left_home: HostHomeRange,
     right_home: HostHomeRange
-) -> bool
+) -> bool8
     requires left_home.path_start <= path_segments.length
         && left_home.path_length <= path_segments.length - left_home.path_start
         && right_home.path_start <= path_segments.length
@@ -199,7 +199,7 @@ public machine host_homes_overlap(
         right: @[u32],
         segment_index: u64,
         compare_length: u64
-    ) -> bool
+    ) -> bool8
         requires compare_length <= left.length && compare_length <= right.length && segment_index <= compare_length
         terminates by compare_length - segment_index {
         transition segment_index < compare_length {
@@ -224,7 +224,7 @@ public machine validate_projected_host_atom_binding(
             match check.parameter_access == ATOM_ACCESS_SHARED_BORROW || check.parameter_access == ATOM_ACCESS_MUTABLE_BORROW {
                 false -> HOST_ATOM_ERR_METADATA_MISMATCH,
                 true -> {
-                    let metadata_matches: bool = check.atom_path_is_empty && check.structural_type_matches && check.qualifications_match && check.projected_qualifications_match;
+                    let metadata_matches: bool8 = check.atom_path_is_empty && check.structural_type_matches && check.qualifications_match && check.projected_qualifications_match;
                     match !metadata_matches {
                         true -> HOST_ATOM_ERR_METADATA_MISMATCH,
                         false ->
@@ -250,30 +250,30 @@ public data ActiveQualificationFilterResult [copy] {
 }
 
 public data ReferenceStorageOwnerCandidate [copy] {
-    projection_active: bool;
+    projection_active: bool8;
     access: u8;
-    projection_resolved: bool;
+    projection_resolved: bool8;
     candidate_opaque_identity: u64;
-    target_starts_with_candidate_path: bool;
+    target_starts_with_candidate_path: bool8;
     candidate_path_length: u64;
-    has_placed: bool;
-    has_byte_region: bool;
-    has_aggregate_view: bool;
-    has_encoded_primitive_loan: bool;
-    projection_matches_candidate: bool;
+    has_placed: bool8;
+    has_byte_region: bool8;
+    has_aggregate_view: bool8;
+    has_encoded_primitive_loan: bool8;
+    projection_matches_candidate: bool8;
     actual_storage_type_id: u64;
 }
 
 public data ReferenceOwnerSelection [copy] {
     status: u8;
-    found: bool;
+    found: bool8;
     selected_index: u64;
     actual_storage_type_id: u64;
 }
 
 public data DirectStorageOwnerCandidate [copy] {
     opaque_identity: u64;
-    target_starts_with_owner_path: bool;
+    target_starts_with_owner_path: bool8;
     actual_storage_type_id: u64;
 }
 
@@ -284,18 +284,18 @@ public data ActualStorageTypeResult [copy] {
 
 public data CasePayloadPathStep [copy] {
     segment_kind: u8;
-    projection_resolved: bool;
-    is_sum_type: bool;
-    active_case_present: bool;
-    active_case_type_matches: bool;
+    projection_resolved: bool8;
+    is_sum_type: bool8;
+    active_case_present: bool8;
+    active_case_type_matches: bool8;
     active_case_id: u64;
     expected_case_id: u64;
-    case_declared: bool;
-    is_record_or_mixed_shape: bool;
-    field_found: bool;
-    field_is_erased: bool;
-    field_is_structural: bool;
-    is_fixed_array: bool;
+    case_declared: bool8;
+    is_record_or_mixed_shape: bool8;
+    field_found: bool8;
+    field_is_erased: bool8;
+    field_is_structural: bool8;
+    is_fixed_array: bool8;
     fixed_index: u64;
     declared_array_length: u64;
 }
@@ -414,7 +414,7 @@ public machine select_live_reference_storage_owner(
         candidates: @[ReferenceStorageOwnerCandidate],
         target_opaque_identity: u64,
         index: u64,
-        has_selected: bool,
+        has_selected: bool8,
         selected_index: u64,
         selected_path_length: u64,
         consensus_type_id: u64
@@ -431,13 +431,13 @@ public machine select_live_reference_storage_owner(
                 },
             true -> {
                 let cand: ReferenceStorageOwnerCandidate = candidates[index];
-                let reading_borrow: bool = cand.access == ATOM_ACCESS_SHARED_BORROW || cand.access == ATOM_ACCESS_MUTABLE_BORROW;
-                let covers_target: bool = cand.projection_active && reading_borrow && cand.projection_resolved && cand.candidate_opaque_identity == target_opaque_identity
+                let reading_borrow: bool8 = cand.access == ATOM_ACCESS_SHARED_BORROW || cand.access == ATOM_ACCESS_MUTABLE_BORROW;
+                let covers_target: bool8 = cand.projection_active && reading_borrow && cand.projection_resolved && cand.candidate_opaque_identity == target_opaque_identity
                     && cand.target_starts_with_candidate_path;
                 match !covers_target {
                     true -> scan(candidates, target_opaque_identity, index + 1u64, has_selected, selected_index, selected_path_length, consensus_type_id),
                     false -> {
-                        let invalid_backing: bool = cand.has_placed || cand.has_byte_region || cand.has_aggregate_view || cand.has_encoded_primitive_loan
+                        let invalid_backing: bool8 = cand.has_placed || cand.has_byte_region || cand.has_aggregate_view || cand.has_encoded_primitive_loan
                             || !cand.projection_matches_candidate;
                         match invalid_backing {
                             true ->
@@ -492,7 +492,7 @@ public machine select_live_reference_storage_owner(
 // checks activation-owner fast path, enforces consensus across direct owners,
 // and falls back to `select_live_reference_storage_owner`.
 public machine resolve_actual_storage_type_from_owners(
-    has_activation_owner: bool,
+    has_activation_owner: bool8,
     activation_owner_type_id: u64,
     direct_owners: @[DirectStorageOwnerCandidate],
     reference_candidates: @[ReferenceStorageOwnerCandidate],
@@ -530,7 +530,7 @@ public machine resolve_actual_storage_type_from_owners(
         owners: @[DirectStorageOwnerCandidate],
         target_opaque_identity: u64,
         index: u64,
-        has_actual: bool,
+        has_actual: bool8,
         actual_type_id: u64
     ) -> ActualStorageTypeResult
         requires index <= owners.length
@@ -566,8 +566,8 @@ public machine validate_case_payload_projection_steps(
     machine walk(
         steps: @[CasePayloadPathStep],
         index: u64,
-        has_pending_case: bool,
-        saw_case: bool
+        has_pending_case: bool8,
+        saw_case: bool8
     ) -> u8
         requires index <= steps.length
         terminates by steps.length - index {
@@ -624,14 +624,14 @@ public machine validate_case_payload_projection_steps(
 
 // Mirrors `case_membership.rs:84-106` (`active_field_declarations`).
 public machine validate_active_field_declarations(
-    has_case: bool,
-    is_sum_type: bool,
-    has_direct_fields: bool,
-    stored_case_present: bool,
-    stored_case_type_matches: bool,
+    has_case: bool8,
+    is_sum_type: bool8,
+    has_direct_fields: bool8,
+    stored_case_present: bool8,
+    stored_case_type_matches: bool8,
     stored_case_id: u64,
     expected_case_id: u64,
-    case_declared: bool
+    case_declared: bool8
 ) -> ActiveFieldDeclOutcome
     reaches none {
     match has_case {
@@ -659,10 +659,10 @@ public machine validate_active_field_declarations(
 
 // Mirrors `case_membership.rs:503-524` (`observe_structural_case`).
 public machine observe_structural_case_value(
-    place_exists: bool,
-    projection_resolved: bool,
-    case_present: bool,
-    case_type_matches: bool,
+    place_exists: bool8,
+    projection_resolved: bool8,
+    case_present: bool8,
+    case_type_matches: bool8,
     case_id: u64
 ) -> ObserveCaseOutcome
     reaches none {

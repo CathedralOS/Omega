@@ -15,7 +15,7 @@ public data ProofScopeDeclarationRow [copy] {
 }
 
 public data ProofCallableAssociationRow [copy] {
-    present: bool;
+    present: bool8;
     declaration_id: u32;
     target_kind: u8;
     target_id: u64;
@@ -23,13 +23,13 @@ public data ProofCallableAssociationRow [copy] {
 
 public data ProofCallableHeaderRow [copy] {
     declaration_id: u32;
-    has_callable: bool;
+    has_callable: bool8;
     callable_identity: u64;
-    product_eligible: bool;
-    supplies_checked_body: bool;
+    product_eligible: bool8;
+    supplies_checked_body: bool8;
     type_parameter_count: u64;
-    has_compiler_evaluation: bool;
-    has_synchronous_invocations: bool;
+    has_compiler_evaluation: bool8;
+    has_synchronous_invocations: bool8;
 }
 
 public data ProofCheckedRecursiveCall [copy] {
@@ -39,12 +39,12 @@ public data ProofCheckedRecursiveCall [copy] {
 }
 
 public data ProofDeclarationLookup [copy] {
-    found: bool;
+    found: bool8;
     declaration_id: u32;
 }
 
 public data ScopeDeclarationLookup [copy] {
-    found: bool;
+    found: bool8;
     decl: ProofScopeDeclarationRow;
 }
 
@@ -54,7 +54,7 @@ machine find_callable_decl_step(
     len: u64,
     target_kind: u8,
     target_id: u64,
-    found_any: bool,
+    found_any: bool8,
     matched_declaration_id: u32
 ) -> ProofDeclarationLookup
     requires row_index <= len
@@ -86,7 +86,7 @@ public machine scope_callable_declaration(
     target_id: u64
 ) -> ProofDeclarationLookup
     requires len <= callables.length {
-    let valid_target: bool = (target_kind == CALLABLE_TARGET_MACHINE || target_kind == CALLABLE_TARGET_BOUNDARY) && target_id != 0u64;
+    let valid_target: bool8 = (target_kind == CALLABLE_TARGET_MACHINE || target_kind == CALLABLE_TARGET_BOUNDARY) && target_id != 0u64;
     transition !valid_target {
         true -> ProofDeclarationLookup { found: false, declaration_id: 0u32 },
         false -> find_callable_decl_step(callables, 0u64, len, target_kind, target_id, false, 0u32)
@@ -124,6 +124,6 @@ public machine scope_declaration(
 
 public machine callable_header_is_ready(
     header: ProofCallableHeaderRow
-) -> bool {
+) -> bool8 {
     header.has_callable && header.has_compiler_evaluation && header.has_synchronous_invocations
 }

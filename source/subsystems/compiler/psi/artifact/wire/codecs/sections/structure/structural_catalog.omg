@@ -348,7 +348,7 @@ public machine read_case(
         reader: @mutable |wire|::WireReader,
         bytes: @[u8],
         remaining: u64
-    ) -> bool
+    ) -> bool8
         terminates by remaining {
         mutable field: |fields|::FieldDeclaration;
         transition {
@@ -420,7 +420,7 @@ public machine decode_structural_catalog(
 machine remember_type(
     slots: @mutable [u64],
     type_id: u64
-) -> bool {
+) -> bool8 {
     let count: u64 = slots.length;
     transition {
         count == 0 || type_id == 0 -> false,
@@ -432,7 +432,7 @@ machine remember_type(
         type_id: u64,
         index: u64,
         remaining: u64
-    ) -> bool
+    ) -> bool8
         terminates by remaining {
         transition {
             remaining == 0 || index >= slots.length -> false,
@@ -547,7 +547,7 @@ machine read_row(
 
 machine valid_custody(
     header: @|types|::DeclarationHeader
-) -> bool {
+) -> bool8 {
     let tag: u8 = header.shape.shape_tag;
     transition {
         header.owns_linear_claim && header.multiplicity != |tags|::MULTIPLICITY_LINEAR -> false,
@@ -633,8 +633,8 @@ machine valid_field_type(
     shape_tag: u8,
     identity_count: u64,
     type_ids: @mutable [u64]
-) -> bool {
-    let erased: bool = field.header.relevance == |fields|::TAG_RELEVANCE_ERASED;
+) -> bool8 {
+    let erased: bool8 = field.header.relevance == |fields|::TAG_RELEVANCE_ERASED;
     transition {
         shape_tag == |types|::TAG_FINITE_FAMILY -> {
             match field.field_type {
@@ -645,7 +645,7 @@ machine valid_field_type(
         _ -> {
             // Only records can carry provider-backed attachment storage. The
             // specialization check needs the provider tables later in the module.
-            let allows_opaque: bool = erased || |types|::is_ordinary_record_storage_tag(shape_tag);
+            let allows_opaque: bool8 = erased || |types|::is_ordinary_record_storage_tag(shape_tag);
             match field.field_type {
                 |fields|::FieldType::Erased { identity } -> allows_opaque && identity != 0 && (identity as u64) < identity_count,
                 |fields|::FieldType::ErasedScalar { identity, value } -> allows_opaque && identity != 0 && (identity as u64) < identity_count,
@@ -700,7 +700,7 @@ machine atomic_resident(
         scalar: |places|::ScalarTypeWire
     ) -> |places|::ScalarTypeWire {
         let bits: u16 = scalar.width_bits;
-        let fixed: bool = scalar.sub_tag == |places|::INT_WIRE_SIGNED || scalar.sub_tag == |places|::INT_WIRE_UNSIGNED;
+        let fixed: bool8 = scalar.sub_tag == |places|::INT_WIRE_SIGNED || scalar.sub_tag == |places|::INT_WIRE_UNSIGNED;
         match scalar.tag == |places|::SCALAR_INTEGER && fixed && (bits == 8 || bits == 16 || bits == 32 || bits == 64) {
             true -> scalar,
             false -> |places|::ScalarTypeWire { .. }
@@ -714,7 +714,7 @@ machine reference(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
     row: @mutable StructuralRow,
-    optional: bool
+    optional: bool8
 ) -> u8 {
     let referent: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
     let present: |wire|::ReadBoolResult = match referent.status == |codec|::CODEC_OK && optional {
@@ -869,7 +869,7 @@ machine valid_fragments(
     storage: @|types|::FieldStorageDecoded,
     source_width: u64,
     size: u64
-) -> bool {
+) -> bool8 {
     transition {
         source_width == 0 || source_width > 4096 || storage.fragment_count > source_width -> false,
         storage.fragment_count * 40 > storage.offset || storage.offset > bytes.length -> false,
@@ -889,7 +889,7 @@ machine valid_fragments(
         size: u64,
         remaining: u64,
         uncovered: u64
-    ) -> bool
+    ) -> bool8
         terminates by remaining {
         transition remaining == 0 {
             true -> uncovered == 0,
@@ -915,7 +915,7 @@ machine valid_fragments(
         seen: @mutable [u64],
         start: u64,
         width: u64
-    ) -> bool
+    ) -> bool8
         terminates by width {
         let word: u64 = start / 64;
         let shift: u64 = start % 64;
@@ -947,7 +947,7 @@ public machine valid_target_storage(
     field: @|fields|::FieldDeclaration,
     storage: @|types|::FieldStorageDecoded,
     size: u64
-) -> bool {
+) -> bool8 {
     valid_storage(bytes, storage, field_footprint(field), size)
 }
 
@@ -956,7 +956,7 @@ machine valid_storage(
     storage: @|types|::FieldStorageDecoded,
     footprint: u64,
     size: u64
-) -> bool {
+) -> bool8 {
     mutable field: |foundation|::FieldDeclSpec;
     field.is_erased_relevance = footprint == ERASED_FIELD;
     field.has_storage = storage.tag != |types|::FIELD_STORAGE_NONE;
@@ -972,7 +972,7 @@ machine valid_extent(
     storage: @|types|::FieldStorageDecoded,
     descriptor: u64,
     size: u64
-) -> bool {
+) -> bool8 {
     let footprint: u64 = descriptor & BYTE_FOOTPRINT_MASK;
     let width: u64 = footprint & WIDTH_MASK;
     transition {
@@ -1021,7 +1021,7 @@ machine storage_list(
         row: @StructuralRow,
         storage: @|types|::FieldStorageDecoded,
         footprint: u64
-    ) -> bool {
+    ) -> bool8 {
         let tag: u8 = row.header.shape.shape_tag;
         transition {
             tag == |types|::TAG_RECORD_ACCESS_VIEW -> true,

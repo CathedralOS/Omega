@@ -33,12 +33,12 @@ public const FETCH_INVALID_MODE: u64 = 5u64;
 public data BackendOpenResult [copy] {
     err: u64;
     outside_root_passes: u64;
-    canonical_recheck_skipped: bool;
+    canonical_recheck_skipped: bool8;
 }
 
 public data ExactFetchDecision [copy] {
     outcome: u64;
-    cloned_tree_string: bool;
+    cloned_tree_string: bool8;
 }
 
 machine scan_unix_canonical_slice_loop(
@@ -46,7 +46,7 @@ machine scan_unix_canonical_slice_loop(
     pos: u64,
     seg_len: u64,
     dot_count: u64
-) -> bool
+) -> bool8
     requires pos <= buf.length
     requires seg_len <= pos
     requires dot_count <= seg_len
@@ -63,7 +63,7 @@ machine scan_unix_canonical_slice_loop(
                 false -> {
                     transition (b == 47u8) {
                         true -> {
-                            let bad_seg: bool = seg_len == 0u64 || (seg_len == 1u64 && dot_count == 1u64) || (seg_len == 2u64 && dot_count == 2u64);
+                            let bad_seg: bool8 = seg_len == 0u64 || (seg_len == 1u64 && dot_count == 1u64) || (seg_len == 2u64 && dot_count == 2u64);
                             transition (bad_seg) {
                                 true -> false,
                                 false -> scan_unix_canonical_slice_loop(buf, pos + 1u64, 0u64, 0u64)
@@ -85,7 +85,7 @@ machine scan_unix_canonical_slice_loop(
 
 public machine is_lexically_canonical_unix_bytes_slice(
     buf: @[u8]
-) -> bool {
+) -> bool8 {
     transition (buf.length == 0u64) {
         true -> true,
         false -> {
@@ -111,7 +111,7 @@ public machine is_lexically_canonical_unix_bytes_slice(
 public machine is_lexically_canonical_unix_bytes(
     buf: @[u8; 64],
     len: u64
-) -> bool {
+) -> bool8 {
     transition (len > 64u64) {
         true -> false,
         false -> is_lexically_canonical_unix_bytes_slice(@buf[0u64..len])
@@ -138,13 +138,13 @@ public machine phase_root_kind(
 }
 
 public machine open_resolver_backend_plan(
-    is_absolute: bool,
-    raw_canonical: bool,
-    raw_outside: bool,
-    regular_file: bool,
-    canonical_equals_raw: bool,
-    target_canonical: bool,
-    target_outside: bool
+    is_absolute: bool8,
+    raw_canonical: bool8,
+    raw_outside: bool8,
+    regular_file: bool8,
+    canonical_equals_raw: bool8,
+    target_canonical: bool8,
+    target_outside: bool8
 ) -> BackendOpenResult {
     transition (!is_absolute) {
         true -> BackendOpenResult {
@@ -217,12 +217,12 @@ public machine open_resolver_backend_plan(
 }
 
 public machine exact_revision_fetch_decision(
-    repo_format_matches: bool,
-    commit_present: bool,
-    commit_kind_ok: bool,
-    has_tree_to_probe: bool,
-    tree_present: bool,
-    tree_kind_ok: bool,
+    repo_format_matches: bool8,
+    commit_present: bool8,
+    commit_kind_ok: bool8,
+    has_tree_to_probe: bool8,
+    tree_present: bool8,
+    tree_kind_ok: bool8,
     acquisition_mode: u64
 ) -> ExactFetchDecision {
     transition (acquisition_mode != ACQ_OFFLINE && acquisition_mode != ACQ_ALLOW_FETCH) {

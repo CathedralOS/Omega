@@ -18,8 +18,8 @@ use staged_output_tree.omg as sot;
 // 1. captured_source.omg
 public machine trees_snapshot_path_is_canonical(
     path: @[u8],
-    allow_empty: bool
-) -> bool {
+    allow_empty: bool8
+) -> bool8 {
     |cs|::snapshot_path_is_canonical(path, allow_empty)
 }
 
@@ -33,8 +33,7 @@ public machine trees_admit_namespace_entry(
 ) -> |nmt|::NamespaceInsertResult
     requires len <= rows.length
     requires path.start <= pool.length
-    requires path.len <= pool.length - path.start
-{
+    requires path.len <= pool.length - path.start {
     |nmt|::admit_namespace_entry(pool, rows, len, path, kind)
 }
 
@@ -52,10 +51,9 @@ public machine trees_all_required_outputs_produced(
     req_len: u64,
     completed_sorted: @[|nmt|::PathSpan],
     comp_len: u64
-) -> bool
+) -> bool8
     requires req_len <= required.length
-    requires comp_len <= completed_sorted.length
-{
+    requires comp_len <= completed_sorted.length {
     |ror|::all_required_outputs_produced(pool, required, req_len, completed_sorted, comp_len)
 }
 

@@ -22,9 +22,9 @@ public data Method [copy] {
     first: u64;
     count: u64;
     result: |commitment|::TextSpan;
-    may_suspend: bool;
-    may_block: bool;
-    terminates_guarantee: bool;
+    may_suspend: bool8;
+    may_block: bool8;
+    terminates_guarantee: bool8;
 }
 
 // A provider declaration owns its spellings until the schema is emitted.
@@ -54,7 +54,7 @@ public machine begin_method(
     label: @[u8],
     contract: Method,
     result: @[u8]
-) -> bool {
+) -> bool8 {
     let index: u64 = work.count;
     let start: u64 = work.used;
     transition {
@@ -89,7 +89,7 @@ public machine begin_method(
 public machine append_parameter(
     work: @mutable Declaration,
     spelling: @[u8]
-) -> bool {
+) -> bool8 {
     let index: u64 = work.arity;
     let start: u64 = work.used;
     let count: u64 = work.count;
@@ -119,7 +119,7 @@ public machine publish_fused(
     provider: @[u8],
     work: @mutable Declaration,
     encoded: @mutable [u8]
-) -> bool {
+) -> bool8 {
     transition {
         work.arity > work.parameters.length || work.arity > work.indices.length || work.used > work.text.length || work.count > work.methods.length -> false,
         _ -> {
@@ -155,7 +155,7 @@ machine retain_sources(
     parameters: @[|commitment|::TextSpan],
     methods: @[Method],
     index: u64
-) -> bool
+) -> bool8
     requires index <= methods.length
     terminates by methods.length - index {
     transition {
@@ -169,7 +169,7 @@ machine retain_sources(
         text: @[u8],
         parameters: @[|commitment|::TextSpan],
         row: Method
-    ) -> bool {
+    ) -> bool8 {
         let slot: u64 = row.boundary -| 1;
         transition {
             row.boundary == 0 -> true,
@@ -194,7 +194,7 @@ machine retain_sources(
         row: Method,
         slot: u64,
         source: |canon|::PublishedBoundarySource
-    ) -> bool {
+    ) -> bool8 {
         let requirement: |wire|::ByteSpan = save(input, view(text, row.requirement));
         let name: @[u8] = match row.result.len == 0 {
             true -> "unit",
@@ -237,7 +237,7 @@ machine retain_sources(
         text: @[u8],
         types: @[|commitment|::TextSpan],
         i: u64
-    ) -> bool
+    ) -> bool8
         requires i <= types.length
         terminates by types.length - i {
         transition i == types.length {
@@ -287,7 +287,7 @@ machine insert(
     order: @mutable [u32],
     index: u64,
     id: u32
-) -> bool
+) -> bool8
     terminates by index {
     transition {
         index >= order.length || id == 0 -> false,
@@ -309,7 +309,7 @@ machine collect(
     parameter_ids: @mutable [u32],
     table: @mutable |ids|::ProviderIdentityTable,
     index: u64
-) -> bool
+) -> bool8
     requires index <= parameters.length
     terminates by parameters.length - index {
     transition {
@@ -335,7 +335,7 @@ machine intern(
     table: @mutable |ids|::ProviderIdentityTable,
     order: @mutable [u32],
     index: u64
-) -> bool
+) -> bool8
     requires index <= methods.length
     terminates by methods.length - index {
     transition {
@@ -485,7 +485,7 @@ public machine encode(
         !intern(text, parameters, parameter_ids, methods, @mutable table, @mutable order[..], 0) -> 0,
         table.count > spans.length || table.pool_len > table.pool.length || !fill(@table, @mutable spans[..table.count], 0) -> 0,
         _ -> {
-            let present: bool = |wire|::package_has_identity(@package_key);
+            let present: bool8 = |wire|::package_has_identity(@package_key);
             let header: |schema|::Header = |schema|::Header {
                 trait_name: name.raw,
                 has_trait_package: present,
@@ -520,7 +520,7 @@ machine fill(
     table: @|ids|::ProviderIdentityTable,
     spans: @mutable [|wire|::ByteSpan],
     index: u64
-) -> bool
+) -> bool8
     requires index <= spans.length
     terminates by spans.length - index {
     transition {

@@ -2,15 +2,15 @@
 // zero-allocation lifetime partition matching, and conformance bound validation.
 
 public data ScopeFrame [copy] {
-    has_outer: bool;
+    has_outer: bool8;
     outer_idx: u64;
     static_offset: u64;
     first_binder: u64;
     binder_count: u64;
     lifetimes: u64;
     parameters: u64;
-    has_result: bool;
-    domain_subject: bool;
+    has_result: bool8;
+    domain_subject: bool8;
 }
 
 public data NativeCallbackParam [copy] {
@@ -21,7 +21,7 @@ public data NativeCallbackParam [copy] {
 
 public data ConformanceBoundRow [copy] {
     binder_ordinal: u32;
-    trait_resolved: bool;
+    trait_resolved: bool8;
     first_lifetime: u64;
     lifetime_count: u64;
 }
@@ -32,7 +32,7 @@ public data ConformanceBoundRow [copy] {
 public machine matches_normalized_lifetime_partition(
     arguments: @[u32],
     partition: @[u32]
-) -> bool {
+) -> bool8 {
     match arguments.length != partition.length {
         true -> false,
         false -> {
@@ -80,7 +80,7 @@ public machine matches_normalized_lifetime_partition(
         first_seen: @mutable [u32; 32],
         next_fresh: u64,
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires arguments.length == partition.length
         requires idx <= arguments.length
         terminates by arguments.length - idx {
@@ -91,7 +91,7 @@ public machine matches_normalized_lifetime_partition(
                 let class: u64 = partition[idx] as u64;
                 match class == next_fresh {
                     true -> {
-                        let dup: bool = match next_fresh <= 32u64 {
+                        let dup: bool8 = match next_fresh <= 32u64 {
                             true -> contains_u32(first_seen, arg, next_fresh),
                             false -> contains_prefix_u32(arguments, arg, idx)
                         };
@@ -137,7 +137,7 @@ public machine matches_normalized_lifetime_partition(
         table: @[u32; 32],
         needle: u32,
         len: u64
-    ) -> bool
+    ) -> bool8
         requires len <= 32u64
         terminates by len {
         transition len > 0u64 {
@@ -156,7 +156,7 @@ public machine matches_normalized_lifetime_partition(
         slice: @[u32],
         needle: u32,
         len: u64
-    ) -> bool
+    ) -> bool8
         requires len <= slice.length
         terminates by len {
         transition len > 0u64 {
@@ -177,7 +177,7 @@ public machine matches_normalized_lifetime_partition(
         class: u64,
         arg: u32,
         prefix_len: u64
-    ) -> bool
+    ) -> bool8
         requires arguments.length == partition.length
         requires prefix_len <= arguments.length {
         scan(arguments, partition, class, arg, prefix_len, 0u64)
@@ -189,7 +189,7 @@ public machine matches_normalized_lifetime_partition(
             arg: u32,
             prefix_len: u64,
             pos: u64
-        ) -> bool
+        ) -> bool8
             requires arguments.length == partition.length
             requires prefix_len <= arguments.length
             requires pos <= prefix_len
@@ -270,14 +270,14 @@ public machine lookup_static_kind(
 public machine validate_lifetimes(
     ordinals: @[u32],
     scope_lifetimes: u64
-) -> bool {
+) -> bool8 {
     walk(ordinals, scope_lifetimes, 0u64)
 
     machine walk(
         ordinals: @[u32],
         scope_lifetimes: u64,
         pos: u64
-    ) -> bool
+    ) -> bool8
         requires pos <= ordinals.length
         terminates by ordinals.length - pos {
         transition pos < ordinals.length {
@@ -294,7 +294,7 @@ public machine validate_lifetimes(
 // Validate native callback parameter names and ordinals against formal parameters and earlier callbacks.
 // Status: 0=ok, 1=non-boundary role, 2=empty name/binder, 3=ordinal out of bounds, 4=duplicate name/ordinal.
 public machine validate_native_callback_parameters(
-    is_boundary_role: bool,
+    is_boundary_role: bool8,
     formal_name_ids: @[u32],
     callbacks: @[NativeCallbackParam]
 ) -> u8 {
@@ -351,7 +351,7 @@ public machine validate_native_callback_parameters(
         names: @[u32],
         needle: u32,
         len: u64
-    ) -> bool
+    ) -> bool8
         requires len <= names.length
         terminates by len {
         transition len > 0u64 {
@@ -371,7 +371,7 @@ public machine validate_native_callback_parameters(
         name_id: u32,
         ordinal: u32,
         len: u64
-    ) -> bool
+    ) -> bool8
         requires len <= callbacks.length
         terminates by len {
         transition len > 0u64 {
@@ -454,7 +454,7 @@ public machine validate_evidence_parameters(
         start: u64,
         count: u64,
         scope_lifetimes: u64
-    ) -> bool {
+    ) -> bool8 {
         match start > pool.length || pool.length - start < count {
             true -> false,
             false -> scan(pool, start, start + count, scope_lifetimes)
@@ -465,7 +465,7 @@ public machine validate_evidence_parameters(
             cur: u64,
             end: u64,
             scope_lifetimes: u64
-        ) -> bool
+        ) -> bool8
             requires cur <= end
             requires end <= pool.length
             terminates by end - cur {

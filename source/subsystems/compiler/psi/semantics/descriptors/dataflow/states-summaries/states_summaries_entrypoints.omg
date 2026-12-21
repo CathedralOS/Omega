@@ -37,14 +37,14 @@ public machine edge_is_passthrough(
     param_count: u64,
     def_count: u64,
     binding_count: u64
-) -> bool {
+) -> bool8 {
     |pre|::edge_is_passthrough(param_count, def_count, binding_count)
 }
 
 public machine record_boolean_input(
     words: @mutable [|ss|::BooleanWord],
     position: u64,
-    value: bool
+    value: bool8
 )
     requires position / 64u64 < words.length {
     |ss|::record_boolean_input(words, position, value)
@@ -64,13 +64,13 @@ public machine specialization_narrows_result(
     checked_unknown_count: u64,
     declared: @[|ss|::ResultSlotMask],
     selected: @[|ss|::ResultSlotMask]
-) -> bool {
+) -> bool8 {
     |ss|::specialization_narrows_result(checked_unknown_count, declared, selected)
 }
 
 public machine exported_argument_access_allowed(
     access: u64,
-    has_external_backing: bool
-) -> bool {
+    has_external_backing: bool8
+) -> bool8 {
     |ss|::exported_argument_access_allowed(access, has_external_backing)
 }

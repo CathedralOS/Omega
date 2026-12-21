@@ -9,7 +9,7 @@ public trait DescriptorLifetimesTransportTests {
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition (cond) {
@@ -385,7 +385,7 @@ public machine test_unbounded_transport_interner_overflow_and_captures_past_16()
         hashes: @mutable [u64],
         len: u64,
         buckets: @mutable [u64],
-        active: bool,
+        active: bool8,
         step: u64,
         limit: u64
     ) -> |fio|::LocInternSliceResult

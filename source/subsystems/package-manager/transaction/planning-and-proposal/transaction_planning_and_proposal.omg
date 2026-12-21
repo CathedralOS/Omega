@@ -64,12 +64,12 @@ public data SelectResult [copy] {
 }
 
 public data LookupResult [copy] {
-    found: bool;
+    found: bool8;
     index: u64;
 }
 
 public data ResumeMatchResult [copy] {
-    ok: bool;
+    ok: bool8;
     matched_len: u64;
 }
 
@@ -88,7 +88,7 @@ machine to_ascii_lower(
 
 machine starts_with_file_scheme(
     s: @[u8]
-) -> bool {
+) -> bool8 {
     transition s.length >= 7 {
         true -> {
             to_ascii_lower(s[0]) == 102 && to_ascii_lower(s[1]) == 105 && to_ascii_lower(s[2]) == 108 && to_ascii_lower(s[3]) == 101 && s[4] == 58
@@ -101,7 +101,7 @@ machine starts_with_file_scheme(
 machine contains_scheme_sep_loop(
     s: @[u8],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= s.length
     terminates by s.length - idx {
     transition s.length >= 3 && idx <= s.length - 3 {
@@ -119,7 +119,7 @@ machine contains_byte_from(
     s: @[u8],
     needle: u8,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= s.length
     terminates by s.length - idx {
     transition idx < s.length {
@@ -136,7 +136,7 @@ machine contains_byte_from(
 machine has_at_then_colon_loop(
     s: @[u8],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= s.length
     terminates by s.length - idx {
     transition idx < s.length {
@@ -152,8 +152,8 @@ machine has_at_then_colon_loop(
 
 public machine is_network_source(
     source: @[u8]
-) -> bool {
-    let has_non_file_scheme: bool = contains_scheme_sep_loop(source, 0) && !starts_with_file_scheme(source);
+) -> bool8 {
+    let has_non_file_scheme: bool8 = contains_scheme_sep_loop(source, 0) && !starts_with_file_scheme(source);
     has_non_file_scheme || has_at_then_colon_loop(source, 0)
 }
 
@@ -166,7 +166,7 @@ machine contains_u64_prefix(
     len: u64,
     target: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires len <= items.length, idx <= len
     terminates by len - idx {
     transition idx < len {
@@ -416,7 +416,7 @@ machine scan_matching_package_name_run(
 machine packages_sorted_by_name_step(
     packages: @[ClosurePackage],
     idx: u64
-) -> bool
+) -> bool8
     requires idx >= 1
     requires idx <= packages.length
     terminates by packages.length - idx {
@@ -433,7 +433,7 @@ machine packages_sorted_by_name_step(
 
 machine packages_sorted_by_name(
     packages: @[ClosurePackage]
-) -> bool {
+) -> bool8 {
     transition packages.length <= 1 {
         true -> true,
         false -> packages_sorted_by_name_step(packages, 1)
@@ -471,7 +471,7 @@ machine scan_all_matching_package_names(
 machine find_non_root_by_name(
     root_pkg_id: u64,
     packages: @[ClosurePackage],
-    packages_sorted: bool,
+    packages_sorted: bool8,
     name_id: u64
 ) -> NameMatch {
     match packages_sorted {
@@ -487,7 +487,7 @@ machine has_root_edge_for_alias(
     root_edges: @[RootDepEdge],
     alias_id: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= root_edges.length
     terminates by root_edges.length - idx {
     transition idx < root_edges.length {
@@ -505,7 +505,7 @@ machine has_root_edge_for_alias_and_pkg(
     alias_id: u64,
     target_pkg: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= root_edges.length
     terminates by root_edges.length - idx {
     transition idx < root_edges.length {
@@ -522,18 +522,18 @@ machine prior_names_select_pkg(
     root_pkg_id: u64,
     root_edges: @[RootDepEdge],
     packages: @[ClosurePackage],
-    packages_sorted: bool,
+    packages_sorted: bool8,
     names: @[u64],
     prev_idx: u64,
     limit_idx: u64,
     target_pkg: u64
-) -> bool
+) -> bool8
     requires prev_idx <= limit_idx, limit_idx <= names.length
     terminates by limit_idx - prev_idx {
     transition prev_idx < limit_idx {
         true -> {
             let prev_name: u64 = names[prev_idx];
-            let produced: bool = match has_root_edge_for_alias(root_edges, prev_name, 0) {
+            let produced: bool8 = match has_root_edge_for_alias(root_edges, prev_name, 0) {
                 true -> has_root_edge_for_alias_and_pkg(root_edges, prev_name, target_pkg, 0),
                 false -> {
                     let nm: NameMatch = find_non_root_by_name(root_pkg_id, packages, packages_sorted, prev_name);
@@ -553,13 +553,13 @@ machine any_scratch_pkg_in_prior_names(
     root_pkg_id: u64,
     root_edges: @[RootDepEdge],
     packages: @[ClosurePackage],
-    packages_sorted: bool,
+    packages_sorted: bool8,
     names: @[u64],
     limit_idx: u64,
     scratch: @[u64],
     scratch_idx: u64,
     scratch_len: u64
-) -> bool
+) -> bool8
     requires limit_idx <= names.length, scratch_idx <= scratch_len, scratch_len <= scratch.length
     terminates by scratch_len - scratch_idx {
     transition scratch_idx < scratch_len {
@@ -577,7 +577,7 @@ machine validate_select_update_packages_loop(
     root_pkg_id: u64,
     root_edges: @[RootDepEdge],
     packages: @[ClosurePackage],
-    packages_sorted: bool,
+    packages_sorted: bool8,
     names: @[u64],
     idx: u64,
     scratch: @mutable [u64],
@@ -667,7 +667,7 @@ machine select_update_packages_loop(
     root_pkg_id: u64,
     root_edges: @[RootDepEdge],
     packages: @[ClosurePackage],
-    packages_sorted: bool,
+    packages_sorted: bool8,
     names: @[u64],
     idx: u64,
     scratch: @mutable [u64],
@@ -750,7 +750,7 @@ public machine select_update_packages(
     scratch: @mutable [u64],
     out: @mutable [u64]
 ) -> SelectResult {
-    let packages_sorted: bool = packages_sorted_by_name(packages);
+    let packages_sorted: bool8 = packages_sorted_by_name(packages);
     let validation: SelectResult = validate_select_update_packages_loop(root_pkg_id, root_edges, packages, packages_sorted, names, 0, scratch, out.length, 0);
     match validation.status != SELECT_OK {
         true -> validation,
@@ -759,9 +759,9 @@ public machine select_update_packages(
 }
 
 public machine validate_update_revision_request(
-    has_revision: bool,
+    has_revision: bool8,
     requested_count: u64,
-    has_accepted_lock: bool,
+    has_accepted_lock: bool8,
     matching_root_git_edges: u64
 ) -> u8 {
     match has_revision && requested_count != 1 {
@@ -785,7 +785,7 @@ public machine validate_update_revision_request(
 machine strictly_ascending_u64(
     items: @[u64],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= items.length
     terminates by items.length - idx {
     transition items.length > 0 && idx < items.length - 1 {
@@ -819,7 +819,7 @@ public machine validate_proposal_targets(
 }
 
 public machine validate_proposal_envelope(
-    has_source: bool,
+    has_source: bool8,
     build_requests_len: u64,
     refresh_mode: u8
 ) -> u8 {
@@ -879,7 +879,7 @@ machine validate_resume_loop(
     requested_sorted: @[u64],
     idx: u64,
     matched: u64
-) -> bool
+) -> bool8
     requires idx <= accepted_digests.length, matched <= requested_sorted.length
     terminates by accepted_digests.length - idx {
     transition idx < accepted_digests.length {
@@ -977,6 +977,6 @@ public machine find_baseline_package(
 public machine can_append_source_diff(
     current_len: u64,
     additional_len: u64
-) -> bool {
+) -> bool8 {
     current_len <= MAXIMUM_SOURCE_DIFF_BYTES && additional_len <= MAXIMUM_SOURCE_DIFF_BYTES - current_len
 }

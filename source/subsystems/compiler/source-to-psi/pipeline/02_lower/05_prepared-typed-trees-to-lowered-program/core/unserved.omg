@@ -31,7 +31,7 @@ public data CallbackWitness [copy] {
     parameter: u32;
     application: u32;
     lexical_owner: u32;
-    has_requirement_target: bool;
+    has_requirement_target: bool8;
     requirement_target: u32;
 }
 
@@ -47,7 +47,7 @@ public data RefusalRecord [copy] {
     construct: u8;
     family: u8;
     detail_code: u32;
-    has_span: bool;
+    has_span: bool8;
     span: SourceSpan;
 }
 
@@ -60,7 +60,7 @@ public machine callback_witness(
     parameter: u32,
     application: u32,
     lexical_owner: u32,
-    has_requirement_target: bool,
+    has_requirement_target: bool8,
     requirement_target: u32
 ) -> CallbackWitness {
     CallbackWitness {
@@ -95,7 +95,7 @@ public machine refuse(
 // route publishes it as a rejection of the program.
 public machine reject(
     machine_id: u32,
-    has_span: bool,
+    has_span: bool8,
     span: SourceSpan,
     rule_code: u32
 ) -> RefusalRecord {
@@ -112,18 +112,18 @@ public machine reject(
 
 public machine is_unsupported(
     record: RefusalRecord
-) -> bool {
+) -> bool8 {
     record.reason == REASON_UNSUPPORTED
 }
 
 public machine is_violation(
     record: RefusalRecord
-) -> bool {
+) -> bool8 {
     record.reason == REASON_VIOLATION
 }
 
 public machine is_valid_family(
     family: u8
-) -> bool {
+) -> bool8 {
     family <= FAMILY_DECLARATION
 }

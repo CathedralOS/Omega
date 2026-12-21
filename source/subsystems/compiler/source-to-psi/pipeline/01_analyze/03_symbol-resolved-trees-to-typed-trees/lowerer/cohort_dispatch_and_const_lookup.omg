@@ -11,13 +11,13 @@ public const SHADOW_ERR_MISSING_DECL: u8 = 1u8;
 public const SHADOW_ERR_CONFLICT: u8 = 2u8;
 
 public data ConstLookupOutcome [copy] {
-    found: bool;
+    found: bool8;
     handle_index: u64;
-    used_ordinal_fast_path: bool;
+    used_ordinal_fast_path: bool8;
 }
 
 public data CohortMachineDispatchPlan [copy] {
-    skipped_retained_scan: bool;
+    skipped_retained_scan: bool8;
     retained_to_complete: u64;
     new_machines_to_lower: u64;
 }
@@ -110,7 +110,7 @@ machine count_erased_before_loop(
         false -> acc,
         true -> {
             let row: ProofOutputCallRow = proof_calls[cursor];
-            let erased: bool = row.machine_symbol == machine_symbol && row.state_symbol == state_symbol && row.source_statement_index < statement_index;
+            let erased: bool8 = row.machine_symbol == machine_symbol && row.state_symbol == state_symbol && row.source_statement_index < statement_index;
             let next_acc: u64 = match erased {
                 true -> acc + 1u64,
                 false -> acc
@@ -140,9 +140,9 @@ public machine compute_evidence_forwarding_index(
 // Mirrors `check_static_value_shadowing`: refuses missing declarations and
 // non-sort `const`/`value` generic parameters shadowed by a binding.
 public machine check_static_value_shadowing_overlap(
-    has_parameter_decl: bool,
-    is_const_or_value_param: bool,
-    bound_is_universe_sort: bool
+    has_parameter_decl: bool8,
+    is_const_or_value_param: bool8,
+    bound_is_universe_sort: bool8
 ) -> u8 {
     transition !has_parameter_decl {
         true -> SHADOW_ERR_MISSING_DECL,
@@ -168,7 +168,7 @@ public const CONST_CALL_PROBE_MACHINE: u8 = 2u8;
 // Mirrors `constant_initializers::infer_expression_type` SymbolKind pre-checks
 // for `ExpressionNode::Call` return-type fallback.
 public machine classify_const_call_target_probe(
-    target_is_valid: bool,
+    target_is_valid: bool8,
     symbol_kind: u8
 ) -> u8 {
     transition !target_is_valid {
@@ -186,20 +186,20 @@ public machine classify_const_call_target_probe(
 }
 
 public data TypeJoinEntry [copy] {
-    present: bool;
+    present: bool8;
     type_handle: u32;
     normalized_identity: u64;
 }
 
 public data TypeJoinOutcome [copy] {
-    agreed: bool;
+    agreed: bool8;
     chosen_type_handle: u32;
     identity_queries: u64;
 }
 
 machine scan_type_join_entries(
     entries: @[TypeJoinEntry],
-    require_all_present: bool,
+    require_all_present: bool8,
     cursor: u64,
     chosen: TypeJoinEntry,
     identity_queries: u64
@@ -243,7 +243,7 @@ machine scan_type_join_entries(
 // chosen element/arm identity lazily on the first distinct handle.
 public machine join_constant_expression_types(
     entries: @[TypeJoinEntry],
-    require_all_present: bool
+    require_all_present: bool8
 ) -> TypeJoinOutcome {
     scan_type_join_entries(entries, require_all_present, 0u64, TypeJoinEntry { .. }, 0u64)
 }

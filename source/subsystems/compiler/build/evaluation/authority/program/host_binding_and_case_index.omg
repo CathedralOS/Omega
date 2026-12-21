@@ -39,7 +39,7 @@ public data RecordBindingResult [copy] {
 }
 
 public data LookupBindingResult [copy] {
-    found: bool;
+    found: bool8;
     kind: u8;
 }
 
@@ -48,8 +48,7 @@ machine scan_case_name_bytes(
     idx: u64
 ) -> u8
     requires idx <= name.length
-    terminates by name.length - idx
-{
+    terminates by name.length - idx {
     match idx < name.length {
         true -> {
             let b: u8 = name[idx];
@@ -83,8 +82,7 @@ machine compare_bytes_at(
     requires b.len <= pool.length - b.start
     requires offset <= a.len
     requires offset <= b.len
-    terminates by a.len - offset
-{
+    terminates by a.len - offset {
     match offset < a.len && offset < b.len {
         true -> {
             let ba: u8 = pool[a.start + offset];
@@ -111,8 +109,8 @@ machine compare_bytes_at(
 }
 
 data CaseSearchResult [copy] {
-    invalid_span: bool;
-    found: bool;
+    invalid_span: bool8;
+    found: bool8;
     index: u64;
 }
 
@@ -120,10 +118,9 @@ machine seen_spans_valid(
     pool_len: u64,
     seen: @[CaseNameSpan],
     i: u64
-) -> bool
+) -> bool8
     requires i <= seen.length
-    terminates by seen.length - i
-{
+    terminates by seen.length - i {
     transition i < seen.length {
         false -> true,
         true -> {
@@ -147,8 +144,7 @@ machine search_case_name(
     requires target.len <= pool.length - target.start
     requires lo <= seen.length
     requires len <= seen.length - lo
-    terminates by len
-{
+    terminates by len {
     match len == 0u64 {
         true -> CaseSearchResult { invalid_span: false, found: false, index: lo },
         false -> {
@@ -190,8 +186,7 @@ machine search_case_name_tail_first(
     target: CaseNameSpan
 ) -> CaseSearchResult
     requires target.start <= pool.length
-    requires target.len <= pool.length - target.start
-{
+    requires target.len <= pool.length - target.start {
     match seen.length == 0u64 {
         true -> CaseSearchResult { invalid_span: false, found: false, index: 0u64 },
         false -> {
@@ -246,8 +241,7 @@ machine shift_case_spans_right(
 )
     requires insert_at <= cursor
     requires cursor < seen.length
-    terminates by cursor - insert_at
-{
+    terminates by cursor - insert_at {
     match cursor > insert_at {
         true -> {
             let prev: u64 = cursor - 1u64;
@@ -266,8 +260,7 @@ public machine register_case_name(
 ) -> RegisterCaseResult
     requires seen_len <= seen.length
     requires target.start <= pool.length
-    requires target.len <= pool.length - target.start
-{
+    requires target.len <= pool.length - target.start {
     let validity: u8 = validate_case_name_bytes(@pool[target.start..target.start + target.len]);
     match validity != CASE_OK {
         true -> RegisterCaseResult { status: validity, new_len: seen_len },
@@ -301,7 +294,7 @@ public machine register_case_name(
 }
 
 data BindingSearchResult [copy] {
-    found: bool;
+    found: bool8;
     index: u64;
 }
 
@@ -313,8 +306,7 @@ machine search_host_binding(
 ) -> BindingSearchResult
     requires lo <= entries.length
     requires len <= entries.length - lo
-    terminates by len
-{
+    terminates by len {
     match len == 0u64 {
         true -> BindingSearchResult { found: false, index: lo },
         false -> {
@@ -430,8 +422,7 @@ machine shift_bindings_right(
 )
     requires insert_at <= cursor
     requires cursor < entries.length
-    terminates by cursor - insert_at
-{
+    terminates by cursor - insert_at {
     match cursor > insert_at {
         true -> {
             let prev: u64 = cursor - 1u64;
@@ -448,8 +439,7 @@ public machine record_host_binding(
     boundary: u32,
     kind: u8
 ) -> RecordBindingResult
-    requires len <= entries.length
-{
+    requires len <= entries.length {
     match kind != BINDING_REQUEST && kind != BINDING_BINDING && kind != BINDING_FILESYSTEM {
         true -> RecordBindingResult { status: HOST_BINDING_INVALID_KIND, new_len: len },
         false -> {
@@ -486,8 +476,7 @@ public machine lookup_host_binding(
     len: u64,
     boundary: u32
 ) -> LookupBindingResult
-    requires len <= entries.length
-{
+    requires len <= entries.length {
     let search: BindingSearchResult = search_host_binding_fast(@entries[0u64..len], boundary);
     match search.found && search.index < len {
         true -> LookupBindingResult { found: true, kind: entries[search.index].kind },

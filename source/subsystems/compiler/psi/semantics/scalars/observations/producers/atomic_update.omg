@@ -9,15 +9,15 @@ public const ATOMIC_FETCH_XOR: u8 = 4u8;
 const MAX_U64: u64 = 18446744073709551615u64;
 
 public data AtomicScalarValue [copy] {
-    is_integer: bool;
-    is_address: bool;
-    is_signed: bool;
+    is_integer: bool8;
+    is_address: bool8;
+    is_signed: bool8;
     bit_width: u8;
     bits: u64;
 }
 
 public data AtomicUpdateResult [copy] {
-    ok: bool;
+    ok: bool8;
     value: AtomicScalarValue;
 }
 
@@ -56,7 +56,7 @@ machine width_mask(
 
 machine is_supported_width(
     bit_width: u8
-) -> bool {
+) -> bool8 {
     bit_width == 8u8 || bit_width == 16u8 || bit_width == 32u8 || bit_width == 64u8
 }
 
@@ -140,10 +140,10 @@ public machine atomic_read_modify_write(
     prior: AtomicScalarValue,
     operand: AtomicScalarValue
 ) -> AtomicUpdateResult {
-    let both_int: bool = prior.is_integer && operand.is_integer;
-    let same_type: bool = prior.is_address == operand.is_address && prior.is_signed == operand.is_signed && prior.bit_width == operand.bit_width;
-    let valid_op: bool = op <= ATOMIC_FETCH_XOR;
-    let valid_width: bool = is_supported_width(prior.bit_width);
+    let both_int: bool8 = prior.is_integer && operand.is_integer;
+    let same_type: bool8 = prior.is_address == operand.is_address && prior.is_signed == operand.is_signed && prior.bit_width == operand.bit_width;
+    let valid_op: bool8 = op <= ATOMIC_FETCH_XOR;
+    let valid_width: bool8 = is_supported_width(prior.bit_width);
     transition both_int && same_type && !prior.is_address && valid_op && valid_width {
         false -> invalid_result(),
         true -> {

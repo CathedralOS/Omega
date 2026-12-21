@@ -10,7 +10,7 @@ public trait EstablishReferenceTests {
 }
 
 machine assert_true(
-    ok: bool
+    ok: bool8
 )
     crashes? Trap {
     match ok {
@@ -47,7 +47,7 @@ machine matches_export(
     expected: @[u8],
     output: @[u8],
     count: u64
-) -> bool
+) -> bool8
     requires count <= expected.length && count <= output.length
     terminates by count {
     transition {
@@ -123,7 +123,7 @@ public machine test_reference_refusals()
     machine reject(
         bytes: @[u8],
         expected: u8
-    ) -> bool {
+    ) -> bool8 {
         mutable cursor: |wire|::WireReader = |wire|::WireReader { offset: 1 };
         mutable operation: |refs|::EstablishReference;
         operation.source.place = 17;
@@ -135,7 +135,7 @@ public machine test_reference_refusals()
     machine truncated(
         bytes: @[u8],
         length: u64
-    ) -> bool
+    ) -> bool8
         requires length <= bytes.length
         terminates by length {
         transition {

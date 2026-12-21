@@ -37,7 +37,7 @@ public machine verify_provider_grants_for_target(
     selected: @[|consent|::RootProviderGrantRow],
     authored: @[|consent|::RootProviderGrantRow],
     target_profile_id: u64
-) -> bool
+) -> bool8
     reaches none {
     |consent|::verify_selected_provider_grants(selected, authored, target_profile_id)
 }
@@ -55,7 +55,7 @@ public machine resolve_reviewed_service_declaration(
 public machine compare_runtime_consent_lock(
     accepted: @|consent|::TerminalPermissionAcceptance,
     accepted_text_pool: @[u8],
-    has_product_package: bool,
+    has_product_package: bool8,
     product_package: |consent|::Digest32,
     target_profile_id: u64,
     selected_grants: @[|consent|::RootProviderGrantRow],
@@ -93,7 +93,7 @@ public machine compare_runtime_consent_lock(
 
 public machine admit_deployment_target_name(
     requested_target_name: @[u8],
-    require_native_executable: bool
+    require_native_executable: bool8
 ) -> |facade|::TargetAdmissionResult {
     |facade|::admit_target_profile_name(requested_target_name, require_native_executable)
 }
@@ -121,7 +121,7 @@ public machine verify_runtime_consent_slices(
     accepted_permissions: @[|consent|::RuntimeServicePermission],
     accepted_assumptions: @[|consent|::PackagePolicyComponentAssumption],
     accepted_text_pool: @[u8],
-    has_subject: bool,
+    has_subject: bool8,
     subject: |consent|::Digest32,
     target_profile_id: u64,
     component_inputs: @[|consent|::ComponentAssumptionInput],
@@ -229,7 +229,7 @@ public machine compare_runtime_consent_slices(
     accepted_permissions: @[|consent|::RuntimeServicePermission],
     accepted_assumptions: @[|consent|::PackagePolicyComponentAssumption],
     accepted_text_pool: @[u8],
-    has_product_package: bool,
+    has_product_package: bool8,
     product_package: |consent|::Digest32,
     target_profile_id: u64,
     selected_grants: @[|consent|::RootProviderGrantRow],

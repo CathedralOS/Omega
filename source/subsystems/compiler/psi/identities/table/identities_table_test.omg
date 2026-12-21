@@ -24,7 +24,7 @@ public machine with_bufs<const Test: TestFn>()
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition cond {
@@ -254,8 +254,8 @@ machine intern_many_portable_loop(
     scratch: @mutable [u8],
     idx: u64,
     count: u64,
-    reverse: bool
-) -> bool
+    reverse: bool8
+) -> bool8
     requires scratch.length >= 10u64
     requires idx <= count
     reaches none
@@ -286,8 +286,8 @@ machine intern_many_local_loop(
     scratch: @mutable [u8],
     idx: u64,
     count: u64,
-    reverse: bool
-) -> bool
+    reverse: bool8
+) -> bool8
     requires scratch.length >= 10u64
     requires idx <= count
     reaches none

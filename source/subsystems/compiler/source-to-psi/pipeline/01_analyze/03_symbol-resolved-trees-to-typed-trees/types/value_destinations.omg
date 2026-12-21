@@ -60,7 +60,7 @@ machine case_destination_type(
                 arity == 0 && resolved.data_lifetime_count[owner - 1] == 0 -> actual,
                 arity > 0 && !empty_case(typed, variant, expected) -> actual,
                 _ -> {
-                    let implicit: bool = match tables.expressions.nodes[index - 1] {
+                    let implicit: bool8 = match tables.expressions.nodes[index - 1] {
                         |exprs|::ExpressionNode::Name { members, application,.. } ->
                             members.count > 1 && application.member.arena_index == 0 && !|exprs|::has_application(application) && empty_case(
                                 typed,
@@ -91,7 +91,7 @@ machine case_destination_type(
         typed: @|tside|::TypedSyntaxSideTable,
         variant: u32,
         expected: u32
-    ) -> bool {
+    ) -> bool8 {
         let index: u64 = variant as u64;
         transition index > 0 && index <= typed.variant_arity.length {
             true -> typed.variant_arity[index - 1] == 0 && |tside|::case_matches_subject(typed, variant, expected),
@@ -240,7 +240,7 @@ machine reject_destination(
                 expected,
                 actual
             );
-            let explicit: bool = match expressions.nodes[row] {
+            let explicit: bool8 = match expressions.nodes[row] {
                 |exprs|::ExpressionNode::Integer { value,.. } -> value.has_landing,
                 _ -> false
             };
@@ -266,7 +266,7 @@ machine array_destination_type(
 ) -> u32
     requires slot < typed.expr_types.length {
     let expected_kind: u8 = |tside|::type_kind(@typed.pool, expected);
-    let is_slice: bool = expected_kind == |tside|::TY_KIND_SLICE;
+    let is_slice: bool8 = expected_kind == |tside|::TY_KIND_SLICE;
     let element: u32 = |tside|::type_data_a(@typed.pool, expected);
     let count: u64 = elements.count as u64;
     let first: u64 = elements.start.arena_index as u64;
@@ -322,7 +322,7 @@ machine array_destination_type(
         offset: u64,
         element: u32,
         integer: |carrier|::FixedInteger,
-        publish: bool,
+        publish: bool8,
         typed: @mutable |tside|::TypedSyntaxSideTable
     )
         requires offset <= count && base <= tables.expressions.expression_handles.length && count <= tables.expressions.expression_handles.length - base
@@ -345,7 +345,7 @@ machine array_destination_type(
                             false -> {
                                 let actual: u32 = case_destination_type(tables, resolved, tables.expressions.expression_handles[base + offset], element, typed);
                                 let node: |exprs|::ExpressionNode = tables.expressions.nodes[row];
-                                let valid: bool = match node {
+                                let valid: bool8 = match node {
                                     |exprs|::ExpressionNode::Integer { value,.. } -> {
                                         let literal: |numbers|::IntegerLiteral = value;
                                         |tside|::type_kind(@typed.pool, element) == |tside|::TY_KIND_INT && integer.width > 0 && (actual == element
@@ -398,7 +398,7 @@ machine integer_carrier(
 machine integer_fits(
     value: |numbers|::IntegerLiteral,
     integer: |carrier|::FixedInteger
-) -> bool {
+) -> bool8 {
     transition {
         value.is_large -> false,
         !value.negative -> |carrier|::fixed_int_admits_u64(integer, value.magnitude),
@@ -486,7 +486,7 @@ machine borrow_referent(
     machine is_range(
         expressions: @|exprs|::ExpressionTable,
         selector: |rel|::PageHandle
-    ) -> bool {
+    ) -> bool8 {
         let id: u64 = selector.arena_index as u64;
         transition id > 0 && id <= expressions.count && id <= expressions.nodes.length {
             true -> expressions.nodes[id - 1] in |exprs|::ExpressionNode::Range,
@@ -569,7 +569,7 @@ machine indexed_type(
             _ -> {
                 let slot: u64 = id - 1;
                 let actual: u32 = typed.expr_types[slot];
-                let valid: bool = match tables.expressions.nodes[slot] {
+                let valid: bool8 = match tables.expressions.nodes[slot] {
                     |exprs|::ExpressionNode::Integer { value,.. } ->
                         !value.negative && !value.is_large && (actual == |tside|::TYPE_U64 || (actual == |tside|::TYPE_UNTYPED_INT && !value.has_landing)),
                     _ ->

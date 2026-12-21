@@ -27,7 +27,7 @@ public data ActivationFrameSpec [copy] {
     identity: u64;
     machine_callable_identity: u32;
     entry: u32;
-    may_suspend: bool;
+    may_suspend: bool8;
     states_start: u32;
     states_len: u32;
     calls_start: u32;
@@ -45,7 +45,7 @@ public data ActivationUnresolvedCall [copy] {
 public data ActivationLiveCarry [copy] {
     place: u32;
     value_type: u32;
-    has_zero_claim: bool;
+    has_zero_claim: bool8;
 }
 
 public data ActivationCrossingSpec [copy] {
@@ -55,17 +55,17 @@ public data ActivationCrossingSpec [copy] {
 }
 
 public data ActivationDemandSpec [copy] {
-    is_caller_origin: bool;
+    is_caller_origin: bool8;
     preparation: u32;
     machine_callable_identity: u32;
     entry: u32;
-    may_suspend: bool;
+    may_suspend: bool8;
     root_frame: u64;
     report_fingerprint: u64;
     entry_report_fingerprint: u64;
     contract_report_fingerprint: u64;
     specialization_report_fingerprint: u64;
-    commitment_nonzero: bool;
+    commitment_nonzero: bool8;
     frames_start: u32;
     frames_len: u32;
     crossings_start: u32;
@@ -91,7 +91,7 @@ public data TaskActivationModule [copy] {
 
 public data FrameKeyEntry [copy] {
     identity: u64;
-    may_suspend: bool;
+    may_suspend: bool8;
 }
 
 public data TaskActivationScratch [copy] {
@@ -236,7 +236,7 @@ machine ta_u32_contains(
     arr: @[u32],
     len: u64,
     val: u32
-) -> bool
+) -> bool8
     requires len <= arr.length
     reaches none {
     let pos: u64 = ta_u32_lb(arr, 0u64, len, val);
@@ -455,7 +455,7 @@ machine ta_check_calls_slice(
     calls: @[u64],
     frame_keys: @[FrameKeyEntry],
     flen: u64,
-    caller_may_suspend: bool,
+    caller_may_suspend: bool8,
     i: u64,
     end: u64
 ) -> u8
@@ -489,7 +489,7 @@ machine ta_check_calls_slice(
 machine ta_coord_eq(
     a: ActivationUnresolvedCall,
     b: ActivationUnresolvedCall
-) -> bool
+) -> bool8
     reaches none {
     a.state == b.state && a.statement_index == b.statement_index && a.call_ordinal == b.call_ordinal
 }
@@ -497,7 +497,7 @@ machine ta_coord_eq(
 machine ta_coord_lt(
     a: ActivationUnresolvedCall,
     b: ActivationUnresolvedCall
-) -> bool
+) -> bool8
     reaches none {
     a.state < b.state || (a.state == b.state && (a.statement_index < b.statement_index || (a.statement_index == b.statement_index && a.call_ordinal < b.call_ordinal)))
 }

@@ -163,24 +163,24 @@ public data TokenModelMeta [copy] {
     eof_inline_len: u32;
     err_pos: u64;
     err_code: u8;
-    ok: bool;
+    ok: bool8;
 }
 
 public machine is_keyword(
     token_kind: u8
-) -> bool {
+) -> bool8 {
     token_kind >= FK_KW_AS && token_kind <= FK_KW_WHILE
 }
 
 public machine is_punct(
     token_kind: u8
-) -> bool {
+) -> bool8 {
     token_kind >= FK_PLUS && token_kind <= FK_TILDE
 }
 
 public machine is_numeric(
     token_kind: u8
-) -> bool {
+) -> bool8 {
     token_kind == FK_INT || token_kind == FK_FLOAT
 }
 
@@ -189,7 +189,7 @@ public machine span_eq_bytes(
     start: u64,
     span_length: u64,
     literal_bytes: @[u8]
-) -> bool {
+) -> bool8 {
     |keywords_mod|::span_eq_bytes(source_bytes, start, span_length, literal_bytes)
 }
 
@@ -200,7 +200,7 @@ public machine spans_eq(
     right_span: @[u8],
     right_start: u64,
     right_length: u64
-) -> bool {
+) -> bool8 {
     transition left_length == right_length && left_start <= left_span.length && left_length <= left_span.length - left_start && right_start <= right_span.length
             && right_length <= right_span.length - right_start {
         true ->
@@ -216,13 +216,13 @@ public machine spans_eq(
 
 machine is_hex_digit(
     current_byte: u8
-) -> bool {
+) -> bool8 {
     |identifiers|::is_digit(current_byte) || (current_byte >= 97 && current_byte <= 102) || (current_byte >= 65 && current_byte <= 70)
 }
 
 machine is_whitespace_byte(
     current_byte: u8
-) -> bool {
+) -> bool8 {
     current_byte == 32 || current_byte == 9 || current_byte == 13 || current_byte == 10
 }
 
@@ -230,7 +230,7 @@ data ScanStep [copy] {
     next_pos: u64;
     err_pos: u64;
     kind: u8;
-    ok: bool;
+    ok: bool8;
 }
 
 machine fail_step(
@@ -279,7 +279,7 @@ machine scan_block_comment(
     transition byte_position < source_bytes.length {
         true -> {
             let current_byte: u8 = source_bytes[byte_position];
-            let has_next: bool = source_bytes.length >= 2 && byte_position <= source_bytes.length - 2;
+            let has_next: bool8 = source_bytes.length >= 2 && byte_position <= source_bytes.length - 2;
             transition {
                 current_byte == 47 && has_next -> {
                     transition source_bytes[byte_position + 1] == 42 {
@@ -357,7 +357,7 @@ machine scan_string(
 machine is_raw_quote_start(
     source_bytes: @[u8],
     byte_position: u64
-) -> bool
+) -> bool8
     requires byte_position <= source_bytes.length
     terminates by source_bytes.length - byte_position {
     transition byte_position < source_bytes.length {
@@ -379,12 +379,12 @@ machine scan_punctuation(
     first_byte: u8
 ) -> ScanStep
     requires start < source_bytes.length {
-    let has_second_byte: bool = start + 1 < source_bytes.length;
+    let has_second_byte: bool8 = start + 1 < source_bytes.length;
     let second_byte: u8 = match has_second_byte {
         true -> peek_next_byte(source_bytes, start + 1),
         _ -> 0
     };
-    let has_third_byte: bool = source_bytes.length >= 3 && start <= source_bytes.length - 3;
+    let has_third_byte: bool8 = source_bytes.length >= 3 && start <= source_bytes.length - 3;
     let third_byte: u8 = match has_third_byte {
         true -> peek_next_byte(source_bytes, start + 2),
         _ -> 0
@@ -580,9 +580,9 @@ data ModelState [copy] {
     pend_lead_len: u32;
     pend_inl_start: u32;
     pend_inl_len: u32;
-    saw_trivia: bool;
+    saw_trivia: bool8;
     err_code: u8;
-    ok: bool;
+    ok: bool8;
 }
 
 // Single-pass scanner that builds the flat `CodeToken[]` + `Comment[]` model
@@ -687,7 +687,7 @@ public machine build_token_model(
         requires model_state.pos < source_bytes.length {
         let byte_position: u64 = model_state.pos;
         let first_byte: u8 = source_bytes[byte_position];
-        let has_second_byte: bool = byte_position + 1 < source_bytes.length;
+        let has_second_byte: bool8 = byte_position + 1 < source_bytes.length;
         let second_byte: u8 = match has_second_byte {
             true -> peek_at(source_bytes, byte_position + 1),
             _ -> 0
@@ -817,7 +817,7 @@ public machine build_token_model(
         requires model_state.cmt_cnt < comments.length, model_state.cmt_cnt < 4294967294u64, model_state.pend_lead_len < 65535u32, model_state.pend_inl_len < 65535u32, comment_start <= 4294967295u64, stored_end >= comment_start, stored_end - comment_start <= 4294967295u64 {
         let token_count: u64 = model_state.tok_cnt;
         let comment_count: u64 = model_state.cmt_cnt;
-        let can_attach_trailing: bool = model_state.nl_prev_code == 0 && model_state.pend_inl_len == 0 && model_state.pend_lead_len == 0 && token_count > 0
+        let can_attach_trailing: bool8 = model_state.nl_prev_code == 0 && model_state.pend_inl_len == 0 && model_state.pend_lead_len == 0 && token_count > 0
             && token_count <= tokens.length && comment_kind == COMMENT_LINE && has_no_trailing(tokens, token_count - 1);
         transition {
             can_attach_trailing -> {
@@ -884,7 +884,7 @@ public machine build_token_model(
                 };
                 // Promote any preceding same-line block comments into the leading slice
                 // so comments always stay strictly ordered in the emitted output.
-                let promoted_inline: bool = model_state.pend_inl_len > 0;
+                let promoted_inline: bool8 = model_state.pend_inl_len > 0;
                 let n_lead_s: u32 = match promoted_inline {
                     true -> model_state.pend_inl_start,
                     false ->
@@ -919,7 +919,7 @@ public machine build_token_model(
     machine has_no_trailing(
         tokens: @[CodeToken],
         token_index: u64
-    ) -> bool
+    ) -> bool8
         requires token_index < tokens.length {
         tokens[token_index].trailing_idx == 0
     }
@@ -968,8 +968,8 @@ public machine build_token_model(
     ) -> ModelState
         requires model_state.tok_cnt < tokens.length, model_state.pend_lead_len <= 65535u32, model_state.pend_inl_len <= 65535u32, token_start <= 4294967295u64, token_end >= token_start, token_end - token_start <= 4294967295u64 {
         let token_count: u64 = model_state.tok_cnt;
-        let touched: bool = token_count > 0 && !model_state.saw_trivia;
-        let blank_before: bool = match model_state.pend_lead_len == 0 {
+        let touched: bool8 = token_count > 0 && !model_state.saw_trivia;
+        let blank_before: bool8 = match model_state.pend_lead_len == 0 {
             true -> token_count > 0 && model_state.nl_prev_code >= 2,
             _ -> model_state.nl_last_trivia >= 2
         };

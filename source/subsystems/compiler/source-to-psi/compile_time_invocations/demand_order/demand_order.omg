@@ -49,7 +49,7 @@ public data Round [copy] {
 machine sym_key_eq(
     a: SymbolKey,
     b: SymbolKey
-) -> bool
+) -> bool8
     reaches none {
     a.arena_index == b.arena_index && a.generation == b.generation
 }
@@ -57,7 +57,7 @@ machine sym_key_eq(
 machine sym_key_lt(
     a: SymbolKey,
     b: SymbolKey
-) -> bool
+) -> bool8
     reaches none {
     match a.arena_index < b.arena_index {
         true -> true,
@@ -68,7 +68,7 @@ machine sym_key_lt(
 machine holder_entry_lt(
     a: HolderEntry,
     b: HolderEntry
-) -> bool
+) -> bool8
     reaches none {
     match sym_key_lt(a.key, b.key) {
         true -> true,
@@ -79,7 +79,7 @@ machine holder_entry_lt(
 machine holder_entry_eq(
     a: HolderEntry,
     b: HolderEntry
-) -> bool
+) -> bool8
     reaches none {
     sym_key_eq(a.key, b.key) && a.value == b.value
 }
@@ -205,7 +205,7 @@ machine dedup_holders_loop(
 }
 
 data BuildLenResult [copy] {
-    ok: bool;
+    ok: bool8;
     len: u64;
 }
 
@@ -426,7 +426,7 @@ machine append_matching_holders_loop(
     pos: u64,
     target: SymbolKey,
     reader: u64,
-    waits_self: bool,
+    waits_self: bool8,
     needs: @mutable [u32],
     needs_len: u64
 ) -> BuildLenResult
@@ -465,7 +465,7 @@ machine scan_reader_reads_loop(
     held: @[HolderEntry],
     held_len: u64,
     reader: u64,
-    waits_self: bool,
+    waits_self: bool8,
     needs: @mutable [u32],
     needs_len: u64
 ) -> BuildLenResult
@@ -478,7 +478,7 @@ machine scan_reader_reads_loop(
         false -> {
             let cur_idx: u64 = start + off;
             let sym: SymbolKey = read_syms[cur_idx];
-            let is_dup: bool = match off > 0u64 {
+            let is_dup: bool8 = match off > 0u64 {
                 true -> sym_key_eq(read_syms[cur_idx - 1u64], sym),
                 false -> false
             };
@@ -536,7 +536,7 @@ machine bump_reader_counts_loop(
 machine build_needs_rows_loop(
     read_spans: @[SliceSpan],
     read_syms: @[SymbolKey],
-    waits_for_itself: @[bool],
+    waits_for_itself: @[bool8],
     held: @[HolderEntry],
     held_len: u64,
     reader: u64,
@@ -766,7 +766,7 @@ machine clear_order_slices_loop(
     waiting_for: @mutable [u32],
     need_starts: @mutable [u32],
     reader_starts: @mutable [u32],
-    settled: @mutable [bool],
+    settled: @mutable [bool8],
     ready: @mutable [u32],
     reader_counts: @mutable [u32]
 )
@@ -804,19 +804,19 @@ public machine demand_order_build(
     holder_syms: @[SymbolKey],
     read_spans: @[SliceSpan],
     read_syms: @[SymbolKey],
-    waits_for_itself: @[bool],
+    waits_for_itself: @[bool8],
     header: @mutable DemandOrderHeader,
     waiting_for: @mutable [u32],
     need_starts: @mutable [u32],
     needs: @mutable [u32],
     reader_starts: @mutable [u32],
     readers: @mutable [u32],
-    settled: @mutable [bool],
+    settled: @mutable [bool8],
     ready: @mutable [u32],
     held_scratch: @mutable [HolderEntry],
     reader_counts_scratch: @mutable [u32],
     next_cursor_scratch: @mutable [u32]
-) -> bool
+) -> bool8
     reaches none {
     let count: u64 = holder_spans.length;
     match count > MAX_CSR_VALUES || count != read_spans.length || count != waits_for_itself.length || count > waiting_for.length || count >= need_starts.length
@@ -893,7 +893,7 @@ public machine demand_order_build(
 
 // First unsettled value in position order, or `count` if all settled.
 machine find_first_unsettled_loop(
-    settled: @[bool],
+    settled: @[bool8],
     idx: u64,
     count: u64
 ) -> u64
@@ -914,11 +914,11 @@ machine find_first_unsettled_loop(
 // other than `value` itself when one exists.
 machine find_unsettled_need_loop(
     needs: @[u32],
-    settled: @[bool],
+    settled: @[bool8],
     idx: u64,
     end: u64,
     value: u64,
-    has_self: bool
+    has_self: bool8
 ) -> u64
     requires idx <= end && end <= needs.length
     reaches none
@@ -968,7 +968,7 @@ data CircleWalkResult [copy] {
 machine walk_circle_loop(
     need_starts: @[u32],
     needs: @[u32],
-    settled: @[bool],
+    settled: @[bool8],
     count: u64,
     cur: u64,
     step: @mutable [u64],
@@ -1083,7 +1083,7 @@ public machine demand_order_next_round(
     header: @mutable DemandOrderHeader,
     need_starts: @[u32],
     needs: @[u32],
-    settled: @[bool],
+    settled: @[bool8],
     ready: @mutable [u32],
     step_scratch: @mutable [u64],
     walk_scratch: @mutable [u32],
@@ -1207,10 +1207,10 @@ public machine demand_order_settle(
     reader_starts: @[u32],
     readers: @[u32],
     waiting_for: @mutable [u32],
-    settled: @mutable [bool],
+    settled: @mutable [bool8],
     ready: @mutable [u32],
     value: u64
-) -> bool
+) -> bool8
     reaches none {
     let count: u64 = header.count;
     match count > MAX_CSR_VALUES || value >= count || count >= reader_starts.length || count > waiting_for.length || count > settled.length || count > ready.length

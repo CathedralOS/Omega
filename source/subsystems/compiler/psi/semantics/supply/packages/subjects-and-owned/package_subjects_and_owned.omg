@@ -28,7 +28,7 @@ public const ACCESS_MUTABLE: u64 = 1u64;
 public const ACCESS_OWNED: u64 = 2u64;
 
 public data Observation [copy] {
-    valid: bool;
+    valid: bool8;
     home_id: u64;
     at_site: u64;
     // Storage home kind for non-dominating branch-local common-origin fallback.
@@ -36,29 +36,29 @@ public data Observation [copy] {
     // Bitmask of sites `s` (0..31) reachable with unchanged home from `at_site` -> `s`.
     unchanged_to_mask: u64;
     // Whether `at_site` still sees the entry/producer value unchanged.
-    unchanged_from_origin: bool;
+    unchanged_from_origin: bool8;
     // Optional copy-source node index in the observation table (16 => none).
     copied_from_idx: u64;
 }
 
 public data OwnedWriteSpec [copy] {
     op_kind: u64;
-    is_owner_opening_producer: bool;
+    is_owner_opening_producer: bool8;
     opening_index: u64;
     producer_op: u64;
     // For CallMachine: mutable borrow & empty path
-    call_mut_whole_place: bool;
+    call_mut_whole_place: bool8;
     call_arg_place: u64;
     // For Move / Store:
     dest_place: u64;
     dest_type: u64;
-    dest_is_established_local: bool;
-    store_has_field: bool;
-    store_path_empty: bool;
+    dest_is_established_local: bool8;
+    store_has_field: bool8;
+    store_path_empty: bool8;
     input_place: u64;
     input_type: u64;
     input_access: u64;
-    input_path_empty: bool;
+    input_path_empty: bool8;
 }
 
 public data WriteSource [copy] {
@@ -79,7 +79,7 @@ public data ReachLink [copy] {
 }
 
 public data OwnedOriginResult [copy] {
-    found: bool;
+    found: bool8;
     opening_index: u64;
     producer_op: u64;
     steps: u64;
@@ -88,7 +88,7 @@ public data OwnedOriginResult [copy] {
 machine mask_has(
     mask: u64,
     idx: u64
-) -> bool {
+) -> bool8 {
     transition (idx < 64u64) {
         true -> {
             (mask & (1u64 << idx)) != 0u64
@@ -99,15 +99,15 @@ machine mask_has(
 
 public machine same_storage_at(
     anchor_place: u64,
-    anchor_same_path: bool,
-    anchor_has_rt_index: bool,
+    anchor_same_path: bool8,
+    anchor_has_rt_index: bool8,
     cand_place: u64,
-    cand_has_rt_index: bool,
-    anchor_obs_valid: bool,
+    cand_has_rt_index: bool8,
+    anchor_obs_valid: bool8,
     anchor_home: u64,
-    cand_obs_valid: bool,
+    cand_obs_valid: bool8,
     cand_home: u64
-) -> bool {
+) -> bool8 {
     transition (anchor_place == cand_place && anchor_same_path) {
         true -> true,
         false -> {
@@ -125,18 +125,18 @@ public machine same_storage_at(
 public machine same_observed_value(
     a: Observation,
     b: Observation
-) -> bool {
+) -> bool8 {
     transition (!a.valid || !b.valid || a.home_id != b.home_id) {
         true -> false,
         false -> {
             transition (a.at_site == b.at_site) {
                 true -> true,
                 false -> {
-                    let direct_unchanged: bool = mask_has(a.unchanged_to_mask, b.at_site) || mask_has(b.unchanged_to_mask, a.at_site);
+                    let direct_unchanged: bool8 = mask_has(a.unchanged_to_mask, b.at_site) || mask_has(b.unchanged_to_mask, a.at_site);
                     transition (direct_unchanged) {
                         true -> true,
                         false -> {
-                            let origin_eligible: bool = a.home_kind == PLACE_PARAM || a.home_kind == PLACE_OP_RESULT;
+                            let origin_eligible: bool8 = a.home_kind == PLACE_PARAM || a.home_kind == PLACE_OP_RESULT;
                             origin_eligible && a.unchanged_from_origin && b.unchanged_from_origin
                         }
                     }
@@ -152,7 +152,7 @@ machine chain_contains(
     len: u64,
     cand_idx: u64,
     pos: u64
-) -> bool
+) -> bool8
     requires pos <= chain.length
     terminates by chain.length - pos {
     transition (pos < len && pos < chain.length && cand_idx < obs.length) {
@@ -176,7 +176,7 @@ machine chain_contains(
 
 data AncestryBuildResult [copy] {
     len: u64;
-    truncated: bool;
+    truncated: bool8;
 }
 
 machine build_ancestry_loop(
@@ -219,7 +219,7 @@ machine any_pair_inner(
     right: @[u64],
     right_len: u64,
     rj: u64
-) -> bool
+) -> bool8
     requires rj <= right.length
     terminates by right.length - rj {
     transition (rj < right_len && rj < right.length) {
@@ -246,7 +246,7 @@ machine any_pair_outer(
     right: @[u64],
     right_len: u64,
     li: u64
-) -> bool
+) -> bool8
     requires li <= left.length
     terminates by left.length - li {
     transition (li < left_len && li < left.length) {
@@ -270,15 +270,15 @@ machine any_pair_outer(
 // Fails closed (`false`) if either chain exceeds its scratch slice without terminating.
 public machine ancestry_related_with_scratch(
     obs: @[Observation],
-    is_unrestricted_record: bool,
-    left_has_rt_index: bool,
-    right_has_rt_index: bool,
+    is_unrestricted_record: bool8,
+    left_has_rt_index: bool8,
+    right_has_rt_index: bool8,
     left_start_idx: u64,
     right_start_idx: u64,
-    requires_copy: bool,
+    requires_copy: bool8,
     left_chain: @mutable [u64],
     right_chain: @mutable [u64]
-) -> bool {
+) -> bool8 {
     transition (!is_unrestricted_record || left_has_rt_index || right_has_rt_index) {
         true -> false,
         false -> {
@@ -296,7 +296,7 @@ public machine ancestry_related_with_scratch(
                             transition (l0_idx < obs.length && r0_idx < obs.length) {
                                 false -> false,
                                 true -> {
-                                    let same_home_blocked: bool = requires_copy && obs[l0_idx].home_id == obs[r0_idx].home_id;
+                                    let same_home_blocked: bool8 = requires_copy && obs[l0_idx].home_id == obs[r0_idx].home_id;
                                     transition (same_home_blocked) {
                                         true -> false,
                                         false -> {
@@ -315,13 +315,13 @@ public machine ancestry_related_with_scratch(
 
 public machine ancestry_related(
     obs: @[Observation],
-    is_unrestricted_record: bool,
-    left_has_rt_index: bool,
-    right_has_rt_index: bool,
+    is_unrestricted_record: bool8,
+    left_has_rt_index: bool8,
+    right_has_rt_index: bool8,
     left_start_idx: u64,
     right_start_idx: u64,
-    requires_copy: bool
-) -> bool {
+    requires_copy: bool8
+) -> bool8 {
     mutable left_chain: [u64; 8];
     mutable right_chain: [u64; 8];
     ancestry_related_with_scratch(
@@ -361,14 +361,14 @@ public machine classify_owned_write(
                     }
                 },
                 false -> {
-                    let valid_move_or_store: bool = spec.op_kind == OP_MOVE_VALUE || (spec.op_kind == OP_STORE_FIELD && !spec.store_has_field
+                    let valid_move_or_store: bool8 = spec.op_kind == OP_MOVE_VALUE || (spec.op_kind == OP_STORE_FIELD && !spec.store_has_field
                         && spec.store_path_empty && spec.dest_is_established_local);
                     transition (!valid_move_or_store) {
                         true -> {
                             WriteSource { kind: WRITE_NONE, a: 0u64, b: 0u64 }
                         },
                         false -> {
-                            let input_ok: bool = spec.input_access == ACCESS_OWNED && spec.input_path_empty && spec.dest_type == spec.input_type;
+                            let input_ok: bool8 = spec.input_access == ACCESS_OWNED && spec.input_path_empty && spec.dest_type == spec.input_type;
                             transition (input_ok) {
                                 true -> {
                                     WriteSource { kind: WRITE_MOVE, a: spec.input_place, b: 0u64 }
@@ -386,7 +386,7 @@ public machine classify_owned_write(
 }
 
 machine clear_seen_prefix(
-    seen: @mutable [bool],
+    seen: @mutable [bool8],
     len: u64,
     idx: u64
 )
@@ -410,7 +410,7 @@ machine trace_origin_slice_loop(
     place: u64,
     cut: u64,
     steps: u64,
-    seen: @mutable [bool]
+    seen: @mutable [bool8]
 ) -> OwnedOriginResult
     requires place_count <= 4294967295u64
     requires cut_count <= 4294967295u64
@@ -483,7 +483,7 @@ machine trace_origin_slice_loop(
                                                     }
                                                 },
                                                 true -> {
-                                                    let is_cycle: bool = next_slot == slot || seen[next_slot];
+                                                    let is_cycle: bool8 = next_slot == slot || seen[next_slot];
                                                     transition (is_cycle) {
                                                         true -> {
                                                             OwnedOriginResult {
@@ -516,13 +516,13 @@ machine trace_origin_slice_loop(
 // `place_count * cut_count` link grid (`slot = place * cut_count + cut`).
 // Fails closed if dimensions are empty, overflow, or exceed `seen.length`.
 public machine trace_owned_origin_with_scratch(
-    origins_non_empty: bool,
+    origins_non_empty: bool8,
     links: @[ReachLink],
     place_count: u64,
     cut_count: u64,
     start_place: u64,
     start_cut: u64,
-    seen: @mutable [bool]
+    seen: @mutable [bool8]
 ) -> OwnedOriginResult {
     // Empty-origins fast path matching Rust backport.
     transition (!origins_non_empty || place_count == 0u64 || cut_count == 0u64 || place_count > 4294967295u64 || cut_count > 4294967295u64) {
@@ -555,11 +555,11 @@ public machine trace_owned_origin_with_scratch(
 }
 
 public machine trace_owned_origin(
-    origins_non_empty: bool,
+    origins_non_empty: bool8,
     links: @[ReachLink],
     start_place: u64,
     start_cut: u64
 ) -> OwnedOriginResult {
-    mutable seen: [bool; 16];
+    mutable seen: [bool8; 16];
     trace_owned_origin_with_scratch(origins_non_empty, links, 4u64, 4u64, start_place, start_cut, @mutable seen[..])
 }

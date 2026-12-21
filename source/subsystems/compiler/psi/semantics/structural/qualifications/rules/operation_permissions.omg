@@ -17,8 +17,8 @@ public data AnswerKey [copy] {
     block_id: u64;
     op_index: u64;
     source_tag: u64;
-    granted: bool;
-    encountered: bool;
+    granted: bool8;
+    encountered: bool8;
 }
 
 public data AnswerEntry [copy] {
@@ -37,7 +37,7 @@ public data FlowEdge [copy] {
 }
 
 data SearchResult [copy] {
-    found: bool;
+    found: bool8;
     index: u64;
 }
 
@@ -56,8 +56,8 @@ machine cmp_u64(
 }
 
 machine cmp_bool(
-    left: bool,
-    right: bool
+    left: bool8,
+    right: bool8
 ) -> u8 {
     match left == right {
         true -> CMP_EQ,
@@ -161,7 +161,7 @@ machine answer_table_strictly_sorted_loop(
     entries: @[AnswerEntry],
     count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires count <= entries.length && idx >= 1u64 && idx <= count
     terminates by count - idx {
     match idx >= count {
@@ -177,7 +177,7 @@ machine answer_table_strictly_sorted_loop(
 machine answer_table_strictly_sorted(
     entries: @[AnswerEntry],
     count: u64
-) -> bool
+) -> bool8
     requires count <= entries.length {
     match count <= 1u64 {
         true -> true,
@@ -197,7 +197,7 @@ machine sanitize_judgment_state(
 public const OP_PERM_TRAVERSAL_STRIDE: u64 = 268435456u64;
 
 public data RetainUnexposedResult [copy] {
-    ok: bool;
+    ok: bool8;
     count: u64;
 }
 
@@ -267,7 +267,7 @@ public machine answer_table_upsert_presorted(
     count: @mutable u64,
     key: AnswerKey,
     state: u8
-) -> bool {
+) -> bool8 {
     let cur_count: u64 = $count;
     match cur_count <= entries.length && state <= JUDGMENT_DENIED {
         false -> false,
@@ -367,7 +367,7 @@ public machine answer_table_upsert(
     count: @mutable u64,
     key: AnswerKey,
     state: u8
-) -> bool {
+) -> bool8 {
     let cur_count: u64 = $count;
     match cur_count <= entries.length && state <= JUDGMENT_DENIED {
         false -> false,
@@ -447,7 +447,7 @@ machine position_set_strictly_sorted_loop(
     positions: @[FlowPosition],
     count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires count <= positions.length && idx >= 1u64 && idx <= count
     terminates by count - idx {
     match idx >= count {
@@ -463,7 +463,7 @@ machine position_set_strictly_sorted_loop(
 machine position_set_strictly_sorted(
     positions: @[FlowPosition],
     count: u64
-) -> bool
+) -> bool8
     requires count <= positions.length {
     match count <= 1u64 {
         true -> true,
@@ -476,7 +476,7 @@ public machine position_set_contains_presorted(
     positions: @[FlowPosition],
     count: u64,
     target: FlowPosition
-) -> bool {
+) -> bool8 {
     match count == 0u64 || count > positions.length {
         true -> false,
         false -> {
@@ -516,7 +516,7 @@ public machine position_set_contains(
     positions: @[FlowPosition],
     count: u64,
     target: FlowPosition
-) -> bool {
+) -> bool8 {
     match count == 0u64 || count > positions.length {
         true -> false,
         false ->
@@ -532,7 +532,7 @@ public machine position_set_insert_presorted(
     positions: @mutable [FlowPosition],
     count: @mutable u64,
     target: FlowPosition
-) -> bool {
+) -> bool8 {
     let cur_count: u64 = $count;
     match cur_count <= positions.length {
         false -> false,
@@ -622,7 +622,7 @@ public machine position_set_insert(
     positions: @mutable [FlowPosition],
     count: @mutable u64,
     target: FlowPosition
-) -> bool {
+) -> bool8 {
     let cur_count: u64 = $count;
     match cur_count <= positions.length {
         false -> false,
@@ -640,7 +640,7 @@ machine push_successors_loop(
     edge_idx: u64,
     worklist: @mutable [FlowPosition],
     work_len: @mutable u64
-) -> bool
+) -> bool8
     requires edge_idx <= edges.length
     terminates by edges.length - edge_idx {
     match edge_idx >= edges.length {
@@ -668,7 +668,7 @@ machine push_successors_loop(
 machine edges_sorted_by_from_loop(
     edges: @[FlowEdge],
     idx: u64
-) -> bool
+) -> bool8
     requires idx >= 1u64 && idx <= edges.length
     terminates by edges.length - idx {
     transition idx == edges.length {
@@ -683,7 +683,7 @@ machine edges_sorted_by_from_loop(
 
 machine edges_sorted_by_from(
     edges: @[FlowEdge]
-) -> bool {
+) -> bool8 {
     match edges.length <= 1u64 {
         true -> true,
         false -> edges_sorted_by_from_loop(edges, 1u64)
@@ -721,7 +721,7 @@ machine push_sorted_successors_run(
     edge_idx: u64,
     worklist: @mutable [FlowPosition],
     work_len: @mutable u64
-) -> bool
+) -> bool8
     requires edge_idx <= edges.length
     terminates by edges.length - edge_idx {
     transition edge_idx == edges.length {
@@ -751,7 +751,7 @@ machine seed_worklist_loop(
     idx: u64,
     worklist: @mutable [FlowPosition],
     work_len: @mutable u64
-) -> bool
+) -> bool8
     requires idx <= seeds.length
     terminates by seeds.length - idx {
     match idx >= seeds.length {
@@ -772,14 +772,14 @@ machine seed_worklist_loop(
 
 machine collect_exposed_loop(
     edges: @[FlowEdge],
-    edges_are_sorted: bool,
+    edges_are_sorted: bool8,
     exposed: @mutable [FlowPosition],
     exposed_count: @mutable u64,
     worklist: @mutable [FlowPosition],
     work_len: @mutable u64,
     wl: u64,
     rem_slots: u64
-) -> bool
+) -> bool8
     requires worklist.length < OP_PERM_TRAVERSAL_STRIDE && wl <= worklist.length && rem_slots < OP_PERM_TRAVERSAL_STRIDE
     terminates by OP_PERM_TRAVERSAL_STRIDE * rem_slots + wl {
     match wl == 0u64 {
@@ -788,18 +788,18 @@ machine collect_exposed_loop(
             let top_idx: u64 = wl - 1u64;
             let pos: FlowPosition = worklist[top_idx];
             $work_len = top_idx;
-            let already: bool = position_set_contains_presorted(exposed, $exposed_count, pos);
+            let already: bool8 = position_set_contains_presorted(exposed, $exposed_count, pos);
             match already {
                 true -> collect_exposed_loop(edges, edges_are_sorted, exposed, exposed_count, worklist, work_len, top_idx, rem_slots),
                 false ->
                     match rem_slots == 0u64 {
                         true -> false,
                         false -> {
-                            let inserted: bool = position_set_insert_presorted(exposed, exposed_count, pos);
+                            let inserted: bool8 = position_set_insert_presorted(exposed, exposed_count, pos);
                             match inserted {
                                 false -> false,
                                 true -> {
-                                    let pushed: bool = match edges_are_sorted {
+                                    let pushed: bool8 = match edges_are_sorted {
                                         true -> {
                                             let first_edge: u64 = edge_lower_bound(edges, pos, 0u64, edges.length);
                                             push_sorted_successors_run(edges, pos, first_edge, worklist, work_len)
@@ -834,10 +834,10 @@ public machine collect_exposed_positions(
     exposed_count: @mutable u64,
     worklist: @mutable [FlowPosition],
     fuel: u64
-) -> bool {
+) -> bool8 {
     $exposed_count = 0u64;
     mutable work_len: u64 = 0u64;
-    let seeded: bool = seed_worklist_loop(seeds, 0u64, worklist, @mutable work_len);
+    let seeded: bool8 = seed_worklist_loop(seeds, 0u64, worklist, @mutable work_len);
     match seeded {
         false -> false,
         true -> {
@@ -863,13 +863,13 @@ public machine collect_exposed_positions_sorted_edges(
     exposed: @mutable [FlowPosition],
     exposed_count: @mutable u64,
     worklist: @mutable [FlowPosition]
-) -> bool {
+) -> bool8 {
     $exposed_count = 0u64;
     match edges_sorted_by_from(edges) {
         false -> false,
         true -> {
             mutable work_len: u64 = 0u64;
-            let seeded: bool = seed_worklist_loop(seeds, 0u64, worklist, @mutable work_len);
+            let seeded: bool8 = seed_worklist_loop(seeds, 0u64, worklist, @mutable work_len);
             match seeded {
                 false -> false,
                 true -> {

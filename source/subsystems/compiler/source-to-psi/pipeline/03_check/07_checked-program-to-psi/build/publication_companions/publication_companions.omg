@@ -52,7 +52,7 @@ public machine verify_native_action_agreement(
 }
 
 public machine verify_provider_option_operand(
-    targeted: bool,
+    targeted: bool8,
     signature: |pc|::BoundaryOperandSignature,
     records: @[|pc|::RecordOwnerRow],
     sum_cases: @[|pc|::ProviderOptionCaseRow]

@@ -38,7 +38,7 @@ public data SubjectBinding [copy] {
 }
 
 public data BindResultOut [copy] {
-    ok: bool;
+    ok: bool8;
     binding: SubjectBinding;
 }
 
@@ -57,7 +57,7 @@ public data DomainCarrier [copy] {
 }
 
 public data BoundFactOut [copy] {
-    ok: bool;
+    ok: bool8;
     subject_kind: u8;
     subject_id: u64;
     path_len: u64;
@@ -101,7 +101,7 @@ public data MutableParamPair [copy] {
 public machine is_result_subject(
     result: SubjectBinding,
     row: ContractRow
-) -> bool {
+) -> bool8 {
     match result.kind == BIND_SCALAR && row.kind == ROW_SCALAR_VALUE {
         true -> result.formal_id == row.root_id,
         _ ->
@@ -210,7 +210,7 @@ public machine bind_membership_fact(
                         false -> invalid,
                         _ -> {
                             let declared_carrier: u64 = domains[didx].carrier_id;
-                            let carrier_ok: bool = match row.kind == ROW_SCALAR_FIELD {
+                            let carrier_ok: bool8 = match row.kind == ROW_SCALAR_FIELD {
                                 true -> declared_carrier == row.subject_carrier_id && resolved_tip_carrier == row.subject_carrier_id,
                                 _ -> resolved_tip_carrier == declared_carrier
                             };
@@ -307,7 +307,7 @@ machine has_all_elements(
     pool: @[PathSeg],
     cur: u64,
     end: u64
-) -> bool
+) -> bool8
     requires cur <= end && end <= pool.length
     terminates by end - cur {
     match cur >= end {
@@ -362,12 +362,12 @@ machine emit_projected_loop(
         true -> count,
         _ -> {
             let p: ProjectedQual = projected[idx];
-            let range_ok: bool = p.path_start <= path_pool.length && p.path_len <= path_pool.length - p.path_start;
+            let range_ok: bool8 = p.path_start <= path_pool.length && p.path_len <= path_pool.length - p.path_start;
             match range_ok {
                 false -> emit_projected_loop(root_place, projected, path_pool, out, idx + 1u64, count),
                 _ -> {
                     let end: u64 = p.path_start + p.path_len;
-                    let skip: bool = has_all_elements(path_pool, p.path_start, end);
+                    let skip: bool8 = has_all_elements(path_pool, p.path_start, end);
                     match !skip && count < out.length {
                         true -> {
                             let first_v: u64 = match p.path_len > 0u64 && p.path_start < path_pool.length {
@@ -410,7 +410,7 @@ machine restore_pair_loop(
         true -> count,
         _ -> {
             let pair: MutableParamPair = pairs[idx];
-            let eligible: bool = pair.formal_access == ACCESS_MUTABLE && pair.actual_access == ACCESS_MUTABLE && (pair.whole_len > 0u64 || pair.proj_len > 0u64);
+            let eligible: bool8 = pair.formal_access == ACCESS_MUTABLE && pair.actual_access == ACCESS_MUTABLE && (pair.whole_len > 0u64 || pair.proj_len > 0u64);
             match eligible {
                 false -> restore_pair_loop(pairs, whole_pool, proj_pool, path_pool, out, idx + 1u64, count),
                 _ -> {
@@ -442,8 +442,8 @@ machine restore_whole_range(
     match off >= pair.whole_len {
         true -> count,
         _ -> {
-            let w_ok: bool = pair.whole_start <= whole_pool.length && off < whole_pool.length - pair.whole_start;
-            let p_ok: bool = pair.actual_path_start <= path_pool.length && pair.actual_path_len <= path_pool.length - pair.actual_path_start;
+            let w_ok: bool8 = pair.whole_start <= whole_pool.length && off < whole_pool.length - pair.whole_start;
+            let p_ok: bool8 = pair.actual_path_start <= path_pool.length && pair.actual_path_len <= path_pool.length - pair.actual_path_start;
             match w_ok && p_ok && count < out.length {
                 true -> {
                     let first_v: u64 = match pair.actual_path_len > 0u64 && pair.actual_path_start < path_pool.length {
@@ -482,7 +482,7 @@ machine restore_proj_range(
     match off >= pair.proj_len {
         true -> count,
         _ -> {
-            let r_ok: bool = pair.proj_start <= proj_pool.length && off < proj_pool.length - pair.proj_start;
+            let r_ok: bool8 = pair.proj_start <= proj_pool.length && off < proj_pool.length - pair.proj_start;
             match r_ok {
                 false -> restore_proj_range(pair, proj_pool, path_pool, out, off + 1u64, count),
                 _ -> {
@@ -494,7 +494,7 @@ machine restore_proj_range(
                                 false -> restore_proj_range(pair, proj_pool, path_pool, out, off + 1u64, count),
                                 _ -> {
                                     let end: u64 = p.path_start + p.path_len;
-                                    let skip: bool = has_all_elements(path_pool, p.path_start, end);
+                                    let skip: bool8 = has_all_elements(path_pool, p.path_start, end);
                                     match !skip && count < out.length && p.path_len <= 1000000u64 && pair.actual_path_len <= 1000000u64 {
                                         true -> {
                                             let first_v: u64 = match pair.actual_path_len > 0u64 && pair.actual_path_start < path_pool.length {

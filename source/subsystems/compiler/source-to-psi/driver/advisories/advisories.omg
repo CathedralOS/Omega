@@ -15,18 +15,18 @@ public data AdvisoryKey [copy] {
 public data AdvisoryEntry [copy] {
     key: AdvisoryKey;
     alias_id: u64;
-    flag_satisfied: bool;
+    flag_satisfied: bool8;
 }
 
 public data AdvisoryUpdate [copy] {
-    accepted: bool;
+    accepted: bool8;
     next_entry_count: u64;
 }
 
 public machine advisory_key_equal(
     left: AdvisoryKey,
     right: AdvisoryKey
-) -> bool
+) -> bool8
     reaches none {
     left.path_rank == right.path_rank && left.byte_offset == right.byte_offset && left.source_rank == right.source_rank
 }
@@ -34,7 +34,7 @@ public machine advisory_key_equal(
 public machine advisory_key_less(
     left: AdvisoryKey,
     right: AdvisoryKey
-) -> bool
+) -> bool8
     reaches none {
     match left.path_rank != right.path_rank {
         true -> left.path_rank < right.path_rank,
@@ -116,7 +116,7 @@ public machine upsert_sorted_ref(
     entry_count: u64,
     key: AdvisoryKey,
     alias_id: u64,
-    flag_value: bool
+    flag_value: bool8
 ) -> AdvisoryUpdate
     reaches none
     requires entry_count <= entries.length
@@ -125,7 +125,7 @@ public machine upsert_sorted_ref(
         true -> entry_count,
         false -> find_insert_slot(@entries[..], entry_count, key)
     };
-    let hit_existing: bool = match slot_index < entry_count {
+    let hit_existing: bool8 = match slot_index < entry_count {
         true -> advisory_key_equal(entries[slot_index].key, key),
         _ -> false
     };
@@ -245,14 +245,14 @@ public machine merge_sorted_advisories(
 // Classify one authored declaration in the fused single pass of
 // `DeclarationUsageAdvisories::observe`.
 public machine classify_declaration_usage_role(
-    is_valid_authored: bool,
-    in_subject: bool,
-    has_visibility: bool,
-    is_public: bool,
-    is_conformance: bool,
-    is_top_level: bool,
-    is_provider_defaults: bool,
-    is_trackable_kind: bool
+    is_valid_authored: bool8,
+    in_subject: bool8,
+    has_visibility: bool8,
+    is_public: bool8,
+    is_conformance: bool8,
+    is_top_level: bool8,
+    is_provider_defaults: bool8,
+    is_trackable_kind: bool8
 ) -> u8
     reaches none {
     match !is_valid_authored || !in_subject {
@@ -272,7 +272,7 @@ public machine classify_declaration_usage_role(
 machine sorted_contains_u64(
     sorted_values: @[u64],
     target_value: u64
-) -> bool
+) -> bool8
     reaches none {
     walk(sorted_values, 0u64, sorted_values.length, target_value)
 
@@ -281,7 +281,7 @@ machine sorted_contains_u64(
         low_index: u64,
         high_index: u64,
         target_value: u64
-    ) -> bool
+    ) -> bool8
         reaches none
         requires high_index <= sorted_values.length
         requires low_index <= high_index

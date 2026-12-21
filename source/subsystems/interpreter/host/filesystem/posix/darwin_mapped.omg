@@ -60,49 +60,49 @@ public const DARWIN_OPEN_MODE_THREE_ARG: u8 = 1u8;
 public const DARWIN_OPEN_MODE_CREATE_ONLY: u8 = 2u8;
 
 public data DarwinMappedSelection [copy] {
-    matched: bool;
+    matched: bool8;
     operation: u8;
-    is_errno_reference: bool;
+    is_errno_reference: bool8;
     expected_scalar_count: u64;
     expected_structural_count: u64;
     captured_count: u64;
-    result_is_unsigned: bool;
+    result_is_unsigned: bool8;
     result_bits: u16;
 }
 
 public data DarwinMappedAdmissionResult [copy] {
     status: u8;
     operation: u8;
-    accepts_reference_results: bool;
+    accepts_reference_results: bool8;
     captured_count: u64;
     authority_status: u8;
-    confined: bool;
+    confined: bool8;
 }
 
 public data DarwinMappedOutcome [copy] {
     returned_status: i64;
-    updated_errno: bool;
+    updated_errno: bool8;
     errno_value: i32;
 }
 
 public data DarwinMappedRealpathOutcome [copy] {
     returned_pointer_flag: u64;
     staged_byte_count: u64;
-    updated_errno: bool;
+    updated_errno: bool8;
     errno_value: i32;
 }
 
 public data DarwinMappedGetdirentriesOutcome [copy] {
     returned_status: i64;
-    updated_position: bool;
+    updated_position: bool8;
     next_position: i64;
-    updated_errno: bool;
+    updated_errno: bool8;
     errno_value: i32;
 }
 
 public data DarwinMappedOpenRequest [copy] {
-    valid: bool;
-    is_create_only: bool;
+    valid: bool8;
+    is_create_only: bool8;
     open_flags: i32;
     open_mode: u16;
 }
@@ -110,7 +110,7 @@ public data DarwinMappedOpenRequest [copy] {
 machine bytes_equal(
     left_bytes: @[u8],
     right_bytes: @[u8]
-) -> bool {
+) -> bool8 {
     match left_bytes.length == right_bytes.length {
         false -> false,
         true -> compare_loop(left_bytes, right_bytes, 0u64)
@@ -120,7 +120,7 @@ machine bytes_equal(
         first_slice: @[u8],
         second_slice: @[u8],
         byte_index: u64
-    ) -> bool
+    ) -> bool8
         requires first_slice.length == second_slice.length && byte_index <= first_slice.length
         terminates by first_slice.length - byte_index {
         transition byte_index < first_slice.length {
@@ -137,7 +137,7 @@ machine bytes_equal(
 machine bytes_equal_after_underscore(
     prefixed_symbol: @[u8],
     expected_unprefixed: @[u8]
-) -> bool {
+) -> bool8 {
     match prefixed_symbol.length >= 1u64 && prefixed_symbol.length - 1u64 == expected_unprefixed.length {
         false -> false,
         true ->
@@ -151,7 +151,7 @@ machine bytes_equal_after_underscore(
         full_symbol: @[u8],
         expected_tail: @[u8],
         tail_index: u64
-    ) -> bool
+    ) -> bool8
         requires full_symbol.length >= 1u64 && full_symbol.length - 1u64 == expected_tail.length && tail_index <= expected_tail.length
         terminates by expected_tail.length - tail_index {
         transition tail_index < expected_tail.length {
@@ -181,11 +181,11 @@ machine no_darwin_mapped_selection(
 
 machine make_darwin_mapped_selection(
     operation: u8,
-    is_errno_reference: bool,
+    is_errno_reference: bool8,
     expected_scalar_count: u64,
     expected_structural_count: u64,
     captured_count: u64,
-    result_is_unsigned: bool,
+    result_is_unsigned: bool8,
     result_bits: u16
 ) -> DarwinMappedSelection {
     DarwinMappedSelection {
@@ -202,13 +202,13 @@ machine make_darwin_mapped_selection(
 
 // Mirrors `DarwinFilesystemImport::admit` host/target/dylib/symbol selection.
 public machine select_darwin_mapped_import(
-    has_darwin_mapped: bool,
+    has_darwin_mapped: bool8,
     target_profile: u8,
     host_profile: u8,
     install_name: @[u8],
     symbol_name: @[u8]
 ) -> DarwinMappedSelection {
-    let is_darwin_target: bool = target_profile == |fs_core|::TARGET_MACOS_ARM64 || target_profile == |fs_core|::TARGET_MACOS_X64;
+    let is_darwin_target: bool8 = target_profile == |fs_core|::TARGET_MACOS_ARM64 || target_profile == |fs_core|::TARGET_MACOS_X64;
     let libsystem: [u8; 26] = "/usr/lib/libSystem.B.dylib";
     match !has_darwin_mapped || !is_darwin_target || target_profile != host_profile || !bytes_equal(install_name, @libsystem[..]) {
         true -> no_darwin_mapped_selection(),
@@ -505,9 +505,9 @@ public machine admit_darwin_mapped_import(
     selection: DarwinMappedSelection,
     scalar_parameter_count: u64,
     structural_parameter_count: u64,
-    result_is_shared_i32_reference: bool,
-    filesystem_signature_matches: bool,
-    captured_layouts_present: bool,
+    result_is_shared_i32_reference: bool8,
+    filesystem_signature_matches: bool8,
+    captured_layouts_present: bool8,
     service_admission_status: u8
 ) -> DarwinMappedAdmissionResult {
     match !selection.matched {
@@ -582,7 +582,7 @@ public machine admit_darwin_mapped_import(
 
 // Mirrors `DarwinFilesystemImport::finish_result`.
 public machine finish_darwin_mapped_result(
-    succeeded: bool,
+    succeeded: bool8,
     value: i64,
     error_errno: i32
 ) -> DarwinMappedOutcome {
@@ -602,7 +602,7 @@ public machine finish_darwin_mapped_result(
 
 // Mirrors `DarwinOp::Realpath` output sizing and ENAMETOOLONG / errno update.
 public machine evaluate_darwin_mapped_realpath(
-    succeeded: bool,
+    succeeded: bool8,
     resolved_byte_length: u64,
     output_buffer_capacity: u64,
     error_errno: i32
@@ -636,7 +636,7 @@ public machine evaluate_darwin_mapped_realpath(
 
 // Mirrors `DarwinOp::Getdirentries64` position writeback vs errno cell update.
 public machine evaluate_darwin_mapped_getdirentries64(
-    succeeded: bool,
+    succeeded: bool8,
     written_bytes: i64,
     updated_position_value: i64,
     error_errno: i32

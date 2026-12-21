@@ -22,14 +22,14 @@ public data PlacePath [copy] {
 machine valid_projections(
     projections: @[Projection],
     position: u64
-) -> bool
+) -> bool8
     requires position <= projections.length
     terminates by projections.length - position {
     match position < projections.length {
         false -> true,
         true -> {
             let projection: Projection = projections[position];
-            let valid: bool = match projection.kind {
+            let valid: bool8 = match projection.kind {
                 0u64 -> projection.lower == projection.upper,
                 1u64 -> projection.lower <= projection.upper,
                 2u64 -> projection.lower == 0u64 && projection.upper == 0u64,
@@ -46,7 +46,7 @@ machine valid_projections(
 machine valid_path(
     path: PlacePath,
     projections: @[Projection]
-) -> bool {
+) -> bool8 {
     path.start <= projections.length && path.length <= projections.length - path.start
 }
 
@@ -54,9 +54,9 @@ machine compare_paths(
     left: PlacePath,
     right: PlacePath,
     projections: @[Projection],
-    exact: bool,
+    exact: bool8,
     depth: u64
-) -> bool
+) -> bool8
     requires depth <= left.length && depth <= right.length
     terminates by left.length - depth {
     match depth == left.length || depth == right.length {
@@ -88,7 +88,7 @@ public machine may_overlap(
     left: PlacePath,
     right: PlacePath,
     projections: @[Projection]
-) -> bool {
+) -> bool8 {
     left.root == UNKNOWN_ROOT || right.root == UNKNOWN_ROOT || !valid_path(left, projections) || !valid_path(right, projections) || (left.root == right.root
         && compare_paths(left, right, projections, false, 0u64))
 }
@@ -97,7 +97,7 @@ public machine must_equal(
     left: PlacePath,
     right: PlacePath,
     projections: @[Projection]
-) -> bool {
+) -> bool8 {
     left.root != UNKNOWN_ROOT && left.root == right.root && valid_path(left, projections) && valid_path(right, projections) && compare_paths(
         left,
         right,
@@ -145,7 +145,7 @@ public machine held_role_of_kind(
 public machine is_opposite_channel_wait(
     kind: u64,
     target_role: u64
-) -> bool {
+) -> bool8 {
     (kind == CHANNEL_SENDER && target_role == TARGET_ROLE_CHANNEL_RECEIVER) || (kind == CHANNEL_RECEIVER && target_role == TARGET_ROLE_CHANNEL_SENDER)
 }
 
@@ -156,16 +156,16 @@ public data LiveToken [copy] {
     point: u64;
     kind: u64;
     held: PlacePath;
-    recoverable_crash: bool;
-    unranked_back_edge: bool;
-    stored_shared: bool;
-    passed_foreign: bool;
-    may_block: bool;
-    may_suspend: bool;
-    internal_wait: bool;
+    recoverable_crash: bool8;
+    unranked_back_edge: bool8;
+    stored_shared: bool8;
+    passed_foreign: bool8;
+    may_block: bool8;
+    may_suspend: bool8;
+    internal_wait: bool8;
     target: PlacePath;
     target_role: u64;
-    paired_channel_endpoint: bool;
+    paired_channel_endpoint: bool8;
 }
 
 machine local_rule(
@@ -197,7 +197,7 @@ machine masked(
     tokens: @[LiveToken],
     point: u64,
     position: u64
-) -> bool
+) -> bool8
     requires position <= tokens.length
     terminates by tokens.length - position {
     match position < tokens.length {
@@ -218,7 +218,7 @@ public data WaitEdge [copy] {
     target_role: u64;
     target: PlacePath;
     incoming: u64;
-    removed: bool;
+    removed: bool8;
 }
 
 machine append_wait(
@@ -266,7 +266,7 @@ machine append_interrupts(
 machine roles_match(
     target_role: u64,
     held_role: u64
-) -> bool {
+) -> bool8 {
     target_role == TARGET_ROLE_ANY || held_role == TARGET_ROLE_ANY || target_role == held_role
 }
 
@@ -274,8 +274,8 @@ machine connected(
     previous: WaitEdge,
     following: WaitEdge,
     projections: @[Projection],
-    exact: bool
-) -> bool {
+    exact: bool8
+) -> bool8 {
     match roles_match(previous.target_role, following.held_role) {
         false -> false,
         true ->
@@ -289,7 +289,7 @@ machine connected(
 machine count_incoming(
     edges: @[WaitEdge],
     projections: @[Projection],
-    exact: bool,
+    exact: bool8,
     target: WaitEdge,
     position: u64,
     incoming: u64
@@ -312,7 +312,7 @@ machine count_incoming(
 machine initialize(
     edges: @mutable [WaitEdge],
     projections: @[Projection],
-    exact: bool,
+    exact: bool8,
     position: u64
 )
     requires position <= edges.length
@@ -348,7 +348,7 @@ machine source_position(
 machine remove_outgoing(
     edges: @mutable [WaitEdge],
     projections: @[Projection],
-    exact: bool,
+    exact: bool8,
     source: WaitEdge,
     position: u64
 )
@@ -373,9 +373,9 @@ machine remove_outgoing(
 machine eliminate(
     edges: @mutable [WaitEdge],
     projections: @[Projection],
-    exact: bool,
+    exact: bool8,
     remaining: u64
-) -> bool
+) -> bool8
     terminates by remaining {
     match remaining > 0u64 {
         false -> true,
@@ -402,7 +402,7 @@ machine verify_token_wait_dag(
     requires passes <= 1u64
     ensures result == PROVED || result == WAIT_CYCLE || result == UNPROVED
     terminates by passes {
-    let exact: bool = passes == 0u64;
+    let exact: bool8 = passes == 0u64;
     initialize(edges, projections, exact, 0u64);
     match eliminate(edges, projections, exact, edges.length) {
         true ->
@@ -454,7 +454,7 @@ machine collect(
                             match !valid_path(token.held, projections) || (token.internal_wait && (!valid_path(token.target, projections) || count >= edges.length)) {
                                 true -> UNPROVED,
                                 false -> {
-                                    let paired: bool = is_opposite_channel_wait(token.kind, token.target_role) && (token.paired_channel_endpoint
+                                    let paired: bool8 = is_opposite_channel_wait(token.kind, token.target_role) && (token.paired_channel_endpoint
                                         || must_equal(token.held, token.target, projections));
                                     let after_wait: u64 = match token.internal_wait && !paired && count < edges.length {
                                         false -> count,

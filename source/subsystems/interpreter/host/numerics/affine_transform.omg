@@ -24,8 +24,8 @@ public const AFFINE_ERR_HOST_UNAVAILABLE: u8 = 5u8;
 public data AffineTransformAdmissionInput [copy] {
     locator_kind: u8;
     target_profile: u8;
-    host_supplies_target: bool;
-    c_word_record_admitted: bool;
+    host_supplies_target: bool8;
+    c_word_record_admitted: bool8;
     structural_type_id: u64;
     result_signature_digest: u64;
     field_ids: [u64; 6];
@@ -52,7 +52,7 @@ public data AffineEffectInput [copy] {
     arguments: [AffineScalarArgument; 6];
     structural_argument_count: u64;
     result_signature_digest: u64;
-    host_available: bool;
+    host_available: bool8;
 }
 
 public data AffineAggregateField [copy] {
@@ -91,7 +91,7 @@ public machine empty_affine_fields(
 machine bytes_equal(
     left_bytes: @[u8],
     right_bytes: @[u8]
-) -> bool {
+) -> bool8 {
     match left_bytes.length != right_bytes.length {
         true -> false,
         false -> compare_loop(left_bytes, right_bytes, 0u64)
@@ -101,7 +101,7 @@ machine bytes_equal(
         first_slice: @[u8],
         second_slice: @[u8],
         byte_index: u64
-    ) -> bool
+    ) -> bool8
         requires first_slice.length == second_slice.length
         requires byte_index <= first_slice.length
         terminates by first_slice.length - byte_index {
@@ -121,7 +121,7 @@ machine bytes_equal(
 public machine matches_core_graphics_affine_symbol(
     install_name: @[u8],
     symbol_name: @[u8]
-) -> bool {
+) -> bool8 {
     let expected_install_name: [u8; 74] = [
         47u8,
         83u8,
@@ -231,7 +231,7 @@ public machine admit_affine_transform(
     install_name: @[u8],
     symbol_name: @[u8]
 ) -> AffineTransformAdmissionOutcome {
-    let target_is_macos: bool = admission_input.target_profile == TARGET_PROFILE_MACOS_ARM64 || admission_input.target_profile == TARGET_PROFILE_MACOS_X64;
+    let target_is_macos: bool8 = admission_input.target_profile == TARGET_PROFILE_MACOS_ARM64 || admission_input.target_profile == TARGET_PROFILE_MACOS_X64;
     match admission_input.locator_kind != LOCATOR_KIND_MACHO_DYLIB_SYMBOL || !target_is_macos || !admission_input.host_supplies_target {
         true -> AffineTransformAdmissionOutcome {
                 status: AFFINE_STATUS_NOT_APPLICABLE,
@@ -268,7 +268,7 @@ public machine handle_affine_transform_effect(
     adapter: AffineTransformImport,
     effect_input: AffineEffectInput
 ) -> AffineEffectOutcome {
-    let operands_valid: bool = effect_input.argument_count == 6u64 && effect_input.structural_argument_count == 0u64 && effect_input.result_signature_digest == adapter.result_signature_digest
+    let operands_valid: bool8 = effect_input.argument_count == 6u64 && effect_input.structural_argument_count == 0u64 && effect_input.result_signature_digest == adapter.result_signature_digest
         && effect_input.arguments[0u64].scalar_kind == SCALAR_KIND_BINARY64 && effect_input.arguments[1u64].scalar_kind == SCALAR_KIND_BINARY64
         && effect_input.arguments[2u64].scalar_kind == SCALAR_KIND_BINARY64 && effect_input.arguments[3u64].scalar_kind == SCALAR_KIND_BINARY64
         && effect_input.arguments[4u64].scalar_kind == SCALAR_KIND_BINARY64 && effect_input.arguments[5u64].scalar_kind == SCALAR_KIND_BINARY64;

@@ -5,7 +5,7 @@ public const TARGET_BOUNDARY: u8 = 2u8;
 
 public data DeclarationContractRow [copy] {
     id: u64;
-    has_selected_application: bool;
+    has_selected_application: bool8;
     selected_realization: u64;
     requires_start: u64;
     requires_len: u64;
@@ -32,7 +32,7 @@ public data BoundaryContractSummary [copy] {
 }
 
 public data SpanLookup [copy] {
-    found: bool;
+    found: bool8;
     start: u64;
     len: u64;
 }
@@ -173,8 +173,8 @@ machine find_boundary_summary_step(
 }
 
 public data MachineContractLookup [copy] {
-    found: bool;
-    is_declaration_contract: bool;
+    found: bool8;
+    is_declaration_contract: bool8;
     index: u64;
 }
 
@@ -185,7 +185,7 @@ public machine invocation_machine_contract(
     decl_contracts: @[DeclarationContractRow],
     decl_len: u64,
     callee: u64,
-    has_required: bool,
+    has_required: bool8,
     required_id: u64
 ) -> MachineContractLookup
     requires machines_len <= machines.length
@@ -232,7 +232,7 @@ public machine invocation_requires_span(
     decl_len: u64,
     target_kind: u8,
     target_id: u64,
-    has_required: bool,
+    has_required: bool8,
     required_id: u64
 ) -> SpanLookup
     requires machines_len <= machines.length
@@ -370,7 +370,7 @@ public machine invocation_structural_params_span(
     decl_len: u64,
     target_kind: u8,
     target_id: u64,
-    has_required: bool,
+    has_required: bool8,
     required_id: u64
 ) -> SpanLookup
     requires machines_len <= machines.length

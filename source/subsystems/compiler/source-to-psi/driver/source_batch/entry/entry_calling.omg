@@ -19,7 +19,7 @@ public data Policy [copy] {
 public machine valid_for(
     policy: Policy,
     generation: u32
-) -> bool {
+) -> bool8 {
     match policy {
         Policy::Absent -> true,
         Policy::Invalid -> false,
@@ -100,7 +100,7 @@ machine provider(
         index >= roots.items.length -> roots.count,
         _ -> {
             let root: |parser|::Root = roots.items[index];
-            let same: bool = match root {
+            let same: bool8 = match root {
                 |parser|::Root::Conformance { declaration } -> |keywords|::lexeme_equals(text(source, declaration.alias), alias),
                 _ -> false
             };
@@ -119,7 +119,7 @@ public machine qualified(
     reference: |rel|::PageHandle,
     qualifier: @[u8],
     name: @[u8]
-) -> bool {
+) -> bool8 {
     let path: |types|::StaticName = named(@roots.tables.type_references, reference);
     |keywords|::lexeme_equals(text(source, path.qualifier), qualifier) && |keywords|::lexeme_equals(
         text(source, leaf(@roots.tables.type_references, path)),
@@ -132,7 +132,7 @@ machine plan(
     roots: @|parser|::ParsedRootItems,
     index: u64,
     qualifier: @[u8]
-) -> bool {
+) -> bool8 {
     transition index < roots.conformances.used as u64 && index < roots.conformances.items.length {
         false -> false,
         true ->

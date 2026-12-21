@@ -23,14 +23,14 @@ public data EmittedCallRow [copy] {
     site: u64;
     callee: u64;
     callee_symbol: u64;
-    is_private_callback: bool;
+    is_private_callback: bool8;
 }
 
 public data SourceCallRow [copy] {
     caller: u64;
     site: u64;
     target_parent_symbol: u64;
-    is_sealed_private_decl: bool;
+    is_sealed_private_decl: bool8;
     slot_symbol: u64;
 }
 
@@ -47,7 +47,7 @@ public data MatchSitesOutcome [copy] {
 }
 
 public data RawFieldPlanInput [copy] {
-    is_int_offset: bool;
+    is_int_offset: bool8;
     variant_kind: u8;
     payload_len: u64;
     v0: i64;
@@ -76,7 +76,7 @@ public data ReceiptRow [copy] {
     slot_generation: u64;
     layout_identity: u64;
     semantic_identity: u64;
-    has_closed_override: bool;
+    has_closed_override: bool8;
     plan: FieldLayoutPlan;
 }
 
@@ -104,7 +104,7 @@ machine site_key_lt(
     a_site: u64,
     b_caller: u64,
     b_site: u64
-) -> bool {
+) -> bool8 {
     a_caller < b_caller || (a_caller == b_caller && a_site < b_site)
 }
 
@@ -113,14 +113,14 @@ machine site_key_le(
     a_site: u64,
     b_caller: u64,
     b_site: u64
-) -> bool {
+) -> bool8 {
     a_caller < b_caller || (a_caller == b_caller && a_site <= b_site)
 }
 
 data CollectEmittedResult [copy] {
     count: u64;
-    already_sorted: bool;
-    overflow: bool;
+    already_sorted: bool8;
+    overflow: bool8;
 }
 
 machine collect_emitted_callbacks_loop(
@@ -128,8 +128,8 @@ machine collect_emitted_callbacks_loop(
     idx: u64,
     out: @mutable [EmittedCallRow],
     out_len: u64,
-    already_sorted: bool,
-    has_prev: bool,
+    already_sorted: bool8,
+    has_prev: bool8,
     prev_caller: u64,
     prev_site: u64
 ) -> CollectEmittedResult
@@ -155,7 +155,7 @@ machine collect_emitted_callbacks_loop(
                             },
                         true -> {
                             out[out_len] = e;
-                            let next_sorted: bool = already_sorted && (!has_prev || site_key_le(prev_caller, prev_site, e.caller, e.site));
+                            let next_sorted: bool8 = already_sorted && (!has_prev || site_key_le(prev_caller, prev_site, e.caller, e.site));
                             collect_emitted_callbacks_loop(emitted, idx + 1u64, out, out_len + 1u64, next_sorted, true, e.caller, e.site)
                         }
                     }
@@ -383,7 +383,7 @@ machine has_dup_site_loop(
     arr: @[MatchedSiteRow],
     len: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires len <= arr.length && idx <= len
     terminates by len - idx {
     match len == 0u64 {
@@ -406,7 +406,7 @@ machine has_dup_site_loop(
 data MatchSourceLoopResult [copy] {
     error: u8;
     count: u64;
-    already_sorted: bool;
+    already_sorted: bool8;
 }
 
 machine match_source_calls_loop(
@@ -416,8 +416,8 @@ machine match_source_calls_loop(
     idx: u64,
     out_sites: @mutable [MatchedSiteRow],
     out_len: u64,
-    already_sorted: bool,
-    has_prev: bool,
+    already_sorted: bool8,
+    has_prev: bool8,
     prev_caller: u64,
     prev_site: u64
 ) -> MatchSourceLoopResult
@@ -469,7 +469,7 @@ machine match_source_calls_loop(
                                                 callee: em.callee,
                                                 slot_symbol: sc.slot_symbol
                                             };
-                                            let next_sorted: bool = already_sorted && (!has_prev || site_key_le(prev_caller, prev_site, sc.caller, sc.site));
+                                            let next_sorted: bool8 = already_sorted && (!has_prev || site_key_le(prev_caller, prev_site, sc.caller, sc.site));
                                             match_source_calls_loop(
                                                 source_calls,
                                                 emitted,
@@ -643,7 +643,7 @@ public machine decode_field_plan(
 machine plan_lt(
     a: FieldLayoutPlan,
     b: FieldLayoutPlan
-) -> bool {
+) -> bool8 {
     a.kind < b.kind || (a.kind == b.kind && (a.offset_or_container < b.offset_or_container || (a.offset_or_container == b.offset_or_container
         && (a.container_width < b.container_width || (a.container_width == b.container_width && (a.destination_lsb < b.destination_lsb || (a.destination_lsb == b.destination_lsb
         && (a.source_lsb < b.source_lsb || (a.source_lsb == b.source_lsb && a.width < b.width)))))))))
@@ -652,7 +652,7 @@ machine plan_lt(
 machine receipt_key_lt(
     a: ReceiptRow,
     b: ReceiptRow
-) -> bool {
+) -> bool8 {
     a.slot_symbol < b.slot_symbol || (a.slot_symbol == b.slot_symbol && a.slot_generation < b.slot_generation)
 }
 
@@ -1064,7 +1064,7 @@ public machine validate_bit_fragment_container(
 machine span_lt(
     a: BitSpanRow,
     b: BitSpanRow
-) -> bool {
+) -> bool8 {
     a.start_bit < b.start_bit || (a.start_bit == b.start_bit && a.end_bit < b.end_bit)
 }
 
@@ -1179,7 +1179,7 @@ machine is_spans_sorted_loop(
     arr: @[BitSpanRow],
     len: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires len <= arr.length && idx <= len
     terminates by len - idx {
     match len == 0u64 {

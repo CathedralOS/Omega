@@ -34,7 +34,7 @@ public machine inspection_package_needs_disambiguation(
     len: u64,
     name_id: u64,
     owner_identity: u64
-) -> bool
+) -> bool8
     requires len <= pkgs.length {
     |rdr|::package_name_needs_disambiguation(pkgs, len, name_id, owner_identity)
 }
@@ -42,7 +42,7 @@ public machine inspection_package_needs_disambiguation(
 public machine inspection_reviews_sorted_by_key(
     review_keys: @[u64],
     review_count: u64
-) -> bool
+) -> bool8
     requires review_count <= review_keys.length {
     |rdr|::reviews_sorted_by_key(review_keys, review_count)
 }
@@ -245,7 +245,7 @@ public machine inspect_render_contracts(
 public machine inspect_contains_sorted_digest32(
     digests: @[[u8; 32]],
     target: @[u8; 32]
-) -> bool
+) -> bool8
     reaches none {
     |pbr|::contains_sorted_digest32(digests, target)
 }
@@ -355,9 +355,9 @@ public machine inspect_render_policy_baseline(
 
 public machine inspect_select_targets(
     requested: @[|ipkg|::TargetIdentityEntry],
-    has_accepted_lock: bool,
+    has_accepted_lock: bool8,
     accepted_targets: @[|ipkg|::TargetIdentityEntry],
-    has_host_target: bool,
+    has_host_target: bool8,
     host_target: |ipkg|::TargetIdentityEntry,
     pool: @[u8],
     out_targets: @mutable [|ipkg|::TargetIdentityEntry; 16]
@@ -368,9 +368,9 @@ public machine inspect_select_targets(
 
 public machine inspect_select_targets_into(
     requested: @[|ipkg|::TargetIdentityEntry],
-    has_accepted_lock: bool,
+    has_accepted_lock: bool8,
     accepted_targets: @[|ipkg|::TargetIdentityEntry],
-    has_host_target: bool,
+    has_host_target: bool8,
     host_target: |ipkg|::TargetIdentityEntry,
     pool: @[u8],
     out_targets: @mutable [|ipkg|::TargetIdentityEntry]
@@ -382,19 +382,19 @@ public machine inspect_select_targets_into(
 
 public machine inspect_begin_prepared_with_targets(
     inspection_identity_token: u64,
-    details: bool,
-    offline: bool,
+    details: bool8,
+    offline: bool8,
     before_build_digest: @[u8; 32],
-    has_before_lock: bool,
+    has_before_lock: bool8,
     before_lock_digest: @[u8; 32],
     requested: @[|ipkg|::TargetIdentityEntry],
-    has_accepted_lock: bool,
+    has_accepted_lock: bool8,
     accepted_targets: @[|ipkg|::TargetIdentityEntry],
-    has_accepted_root_source: bool,
+    has_accepted_root_source: bool8,
     accepted_root_req: @|ipkg|::RootSourceRequestSummary,
     project_root: |ren|::TextSpan,
     expected_context: @[u8; 32],
-    has_host_target: bool,
+    has_host_target: bool8,
     host_target: |ipkg|::TargetIdentityEntry,
     max_report_bytes: u64,
     pool: @[u8],
@@ -467,7 +467,7 @@ public machine inspect_review_target_with_targets(
 public machine inspect_finish_header(
     header: @|ipkg|::PreparedInspectionHeader,
     after_build_digest: @[u8; 32],
-    has_after_lock: bool,
+    has_after_lock: bool8,
     after_lock_digest: @[u8; 32]
 ) -> |ipkg|::PackageInspectionOutcome
     reaches none {
@@ -476,19 +476,19 @@ public machine inspect_finish_header(
 
 public machine inspect_begin_prepared(
     inspection_identity_token: u64,
-    details: bool,
-    offline: bool,
+    details: bool8,
+    offline: bool8,
     before_build_digest: @[u8; 32],
-    has_before_lock: bool,
+    has_before_lock: bool8,
     before_lock_digest: @[u8; 32],
     requested: @[|ipkg|::TargetIdentityEntry],
-    has_accepted_lock: bool,
+    has_accepted_lock: bool8,
     accepted_targets: @[|ipkg|::TargetIdentityEntry],
-    has_accepted_root_source: bool,
+    has_accepted_root_source: bool8,
     accepted_root_req: @|ipkg|::RootSourceRequestSummary,
     project_root: |ren|::TextSpan,
     expected_context: @[u8; 32],
-    has_host_target: bool,
+    has_host_target: bool8,
     host_target: |ipkg|::TargetIdentityEntry,
     max_report_bytes: u64,
     pool: @[u8],
@@ -567,7 +567,7 @@ public machine inspect_review_target(
 public machine inspect_finish(
     state: @|ipkg|::PreparedInspectionState,
     after_build_digest: @[u8; 32],
-    has_after_lock: bool,
+    has_after_lock: bool8,
     after_lock_digest: @[u8; 32]
 ) -> |ipkg|::PackageInspectionOutcome
     reaches none {
@@ -587,7 +587,7 @@ public machine inspect_render_reach_line(
     bo: @mutable |prep|::BoundedOutput,
     buf: @mutable [u8],
     label: @[u8],
-    present: bool,
+    present: bool8,
     services: @[|ren|::TextSpan],
     absent: @[u8],
     pool: @[u8]
@@ -597,12 +597,12 @@ public machine inspect_render_reach_line(
 
 // 3. restricted_build_grants.omg
 public machine inspect_admits_across_deployments(
-    phase_admits: bool,
+    phase_admits: bool8,
     deployments: @[|rbg|::DeploymentGrantSlice],
     accepted_rows: @[|ren|::TextSpan],
     pool: @[u8],
     requested_meaning: @[u8]
-) -> bool {
+) -> bool8 {
     |rbg|::admits_across_deployments(phase_admits, deployments, accepted_rows, pool, requested_meaning)
 }
 

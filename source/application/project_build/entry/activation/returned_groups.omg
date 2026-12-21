@@ -15,8 +15,8 @@ public data Registration [copy] {
     engines: |group_engines|::Settings;
     selecting_machine: |syntax|::SyntaxSourceSpan;
     request: |types|::ProductOperands;
-    disabled: bool;
-    private_filesystem: bool;
+    disabled: bool8;
+    private_filesystem: bool8;
 }
 
 public data Executed {
@@ -47,7 +47,7 @@ public machine retain(
     root: u64,
     receiver: u64,
     output: @mutable Executed
-) -> bool {
+) -> bool8 {
     clear(output);
     let owner: |tickets|::Owner = |tickets|::Owner { invocation: invocation, fingerprint: companion.fingerprint };
     let count: u64 = host.group_count;
@@ -78,7 +78,7 @@ machine collect(
     executed: @[|tickets|::Group],
     output: @mutable Executed,
     cursor: u64
-) -> bool
+) -> bool8
     requires cursor <= executed.length
     terminates by executed.length - cursor {
     transition {

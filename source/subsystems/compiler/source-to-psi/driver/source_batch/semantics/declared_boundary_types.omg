@@ -26,7 +26,7 @@ public machine retain(
     transition {
         member == 0 || slot >= pool.methods.length -> {},
         _ -> {
-            let result: bool = declaration.return_type.arena_index == 0 || render(source, roots, declaration.return_type, pool);
+            let result: bool8 = declaration.return_type.arena_index == 0 || render(source, roots, declaration.return_type, pool);
             let end: u64 = pool.used;
             transition {
                 !result || first > pool.parameters.length || count > pool.parameters.length - first || !parameters(source, roots, pool, at, count) -> {
@@ -54,7 +54,7 @@ machine parameters(
     pool: @mutable |types|::BoundaryTypes,
     at: u64,
     remaining: u64
-) -> bool
+) -> bool8
     terminates by remaining {
     let index: u64 = pool.count;
     let start: u64 = pool.used;
@@ -73,14 +73,14 @@ machine parameters(
 machine append(
     pool: @mutable |types|::BoundaryTypes,
     text: @[u8]
-) -> bool {
+) -> bool8 {
     write(pool, text, 0)
 
     machine write(
         pool: @mutable |types|::BoundaryTypes,
         text: @[u8],
         index: u64
-    ) -> bool
+    ) -> bool8
         requires index <= text.length
         terminates by text.length - index {
         let at: u64 = pool.used;
@@ -100,7 +100,7 @@ machine identifier(
     source: @[u8],
     id: |ids|::Identifier,
     pool: @mutable |types|::BoundaryTypes
-) -> bool {
+) -> bool8 {
     let span: |rel|::SyntaxSpan = id.source_span.span;
     transition {
         id.kind != |ids|::IDENT_KIND_SOURCE_BACKED || span.start >= span.end || span.end > source.length -> false,
@@ -113,7 +113,7 @@ machine name(
     page: @|refs|::TypeReferenceTable,
     path: |refs|::StaticName,
     pool: @mutable |types|::BoundaryTypes
-) -> bool {
+) -> bool8 {
     let first: u64 = path.path.start.arena_index as u64;
     let count: u64 = path.path.count as u64;
     transition {
@@ -128,7 +128,7 @@ machine name(
         pool: @mutable |types|::BoundaryTypes,
         index: u64,
         remaining: u64
-    ) -> bool
+    ) -> bool8
         terminates by remaining {
         transition {
             index >= page.names.length || !identifier(source, page.names[index], pool) -> false,
@@ -142,7 +142,7 @@ machine name(
 machine integer(
     pool: @mutable |types|::BoundaryTypes,
     value: |numbers|::IntegerLiteral
-) -> bool {
+) -> bool8 {
     mutable buffer: [u8; |numbers|::INLINE_INTEGER_CAPACITY];
     let length: u64 = |numbers|::int_lit_inline_spelling(value, @mutable buffer[..]);
     transition length > 0 && length <= buffer.length {
@@ -161,7 +161,7 @@ machine render(
     roots: @|parser|::ParsedRootItems,
     node: |rel|::PageHandle,
     pool: @mutable |types|::BoundaryTypes
-) -> bool {
+) -> bool8 {
     mutable stack: [Frame; |refs|::TYPE_NODE_CAPACITY];
     stack[0] = Frame { node: node, .. };
     visit(source, roots, pool, @mutable stack[..], 1, 2 * |refs|::TYPE_NODE_CAPACITY)
@@ -173,7 +173,7 @@ machine render(
         stack: @mutable [Frame],
         depth: u64,
         remaining: u64
-    ) -> bool
+    ) -> bool8
         terminates by remaining {
         transition {
             depth == 0 -> true,
@@ -187,8 +187,8 @@ machine render(
                     _ -> {
                         let item: |refs|::TypeReferenceNode = roots.tables.type_references.nodes[at - 1];
                         mutable child: |rel|::PageHandle;
-                        let first: bool = frame.next == 0;
-                        let ok: bool = match item {
+                        let first: bool8 = frame.next == 0;
+                        let ok: bool8 = match item {
                             |refs|::TypeReferenceNode::Named { name as path } -> name(source, @roots.tables.type_references, path, pool),
                             |refs|::TypeReferenceNode::Unit -> append(pool, "unit"),
                             |refs|::TypeReferenceNode::Slice { element_type } ->
@@ -245,7 +245,7 @@ machine argument(
     index: u64,
     child: @mutable |rel|::PageHandle,
     pool: @mutable |types|::BoundaryTypes
-) -> bool {
+) -> bool8 {
     let at: u64 = ((span.start.arena_index as u64) -| 1) +| index;
     transition {
         index == (span.count as u64) -> append(pool, ">"),
@@ -261,7 +261,7 @@ machine argument(
 machine mode(
     access: u8,
     pool: @mutable |types|::BoundaryTypes
-) -> bool {
+) -> bool8 {
     transition access {
         |semantics|::REF_SHARED -> true,
         |semantics|::REF_MUTABLE -> append(pool, "mutable "),
@@ -274,7 +274,7 @@ machine extent(
     source: @[u8],
     length: |refs|::FixedArrayLength,
     pool: @mutable |types|::BoundaryTypes
-) -> bool {
+) -> bool8 {
     transition length {
         |refs|::FixedArrayLength::Literal { value } -> integer(pool, |numbers|::IntegerLiteral { magnitude: value, radix: |numbers|::RADIX_DECIMAL,.. }),
         |refs|::FixedArrayLength::ConstParameter { name } -> identifier(source, name, pool),
@@ -287,7 +287,7 @@ machine literal(
     expressions: @|exprs|::ExpressionTable,
     expression: |rel|::PageHandle,
     pool: @mutable |types|::BoundaryTypes
-) -> bool {
+) -> bool8 {
     let at: u64 = expression.arena_index as u64;
     transition {
         at == 0 || at > expressions.count || at > expressions.nodes.length -> false,
@@ -311,7 +311,7 @@ machine literal(
         start: u64,
         end: u64,
         pool: @mutable |types|::BoundaryTypes
-    ) -> bool {
+    ) -> bool8 {
         transition start < end && end <= source.length {
             true -> append(pool, @source[start..end]),
             false -> false

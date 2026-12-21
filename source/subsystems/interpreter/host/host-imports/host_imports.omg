@@ -47,7 +47,7 @@ public machine hi_admit_hosted_entry_schema(
 public machine hi_validate_descriptor_transfer_count(
     abi: u8,
     byte_count: u64
-) -> bool {
+) -> bool8 {
     |dip|::validate_descriptor_transfer_count(abi, byte_count)
 }
 
@@ -86,7 +86,7 @@ public machine hi_acquire_guest_descriptor(
 public machine hi_macos_bytes_equal(
     left: @[u8],
     right: @[u8]
-) -> bool {
+) -> bool8 {
     |mgui|::macos_bytes_equal(left, right)
 }
 
@@ -98,16 +98,16 @@ public machine hi_closed_scalar_storage_extent(
 
 public machine hi_validate_logical_program_path(
     path: @[u8],
-    reject_colon: bool
-) -> bool {
+    reject_colon: bool8
+) -> bool8 {
     |plp|::validate_logical_program_path(path, reject_colon)
 }
 
 public machine hi_classify_c_word_scalar(
     scalar_kind: u8,
-    has_known_width: bool,
+    has_known_width: bool8,
     bit_width: u16,
-    is_address: bool
+    is_address: bool8
 ) -> u8 {
     |srna|::classify_c_word_scalar(scalar_kind, has_known_width, bit_width, is_address)
 }
@@ -124,7 +124,7 @@ public machine hi_translate_windows_guest_handle(
 public machine hi_windows_bytes_equal(
     left: @[u8],
     right: @[u8]
-) -> bool {
+) -> bool8 {
     |wng|::bytes_equal(left, right)
 }
 
@@ -146,8 +146,8 @@ public machine hi_verify_sorted_storage_intervals_disjoint(
 }
 
 public machine hi_classify_host_address_argument(
-    carrier_is_host_address: bool,
-    value_is_host_provenance: bool,
+    carrier_is_host_address: bool8,
+    value_is_host_provenance: bool8,
     raw_address: u64
 ) -> |npoh|::HostAddressCheck {
     |npoh|::classify_host_address_argument(carrier_is_host_address, value_is_host_provenance, raw_address)
@@ -156,7 +156,7 @@ public machine hi_classify_host_address_argument(
 public machine hi_access_admits_referent(
     required_access: u8,
     captured_access: u8
-) -> bool {
+) -> bool8 {
     |npro|::access_admits_referent(required_access, captured_access)
 }
 
@@ -169,10 +169,10 @@ public machine hi_verify_public_record_child_intervals(
 }
 
 public machine hi_serial_resolution_valid(
-    is_exit: bool,
+    is_exit: bool8,
     fact: u8,
     target: u64
-) -> bool {
+) -> bool8 {
     |ssyn|::resolution_valid(is_exit, fact, target)
 }
 
@@ -230,7 +230,7 @@ public machine hi_original_home_table_insert_slice(
     namespace_id: u64,
     allocation_id: u64,
     home_index: u64
-) -> bool {
+) -> bool8 {
     |npoh|::original_home_table_insert_slice(hdr, entries, slots, namespace_id, allocation_id, home_index)
 }
 
@@ -251,6 +251,6 @@ public machine hi_completed_shape_table_insert_slice(
     semantic_type_id: u64,
     public_shape_id: u16,
     node_index: u64
-) -> bool {
+) -> bool8 {
     |nps|::completed_shape_table_insert_slice(hdr, entries, slots, semantic_type_id, public_shape_id, node_index)
 }

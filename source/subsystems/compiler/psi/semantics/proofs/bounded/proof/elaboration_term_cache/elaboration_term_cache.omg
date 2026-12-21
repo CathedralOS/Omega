@@ -20,7 +20,7 @@ public data ScopedTermEntry [copy] {
     scope_id: u64;
     node_identity: u64;
     term_handle: u32;
-    uses_local: bool;
+    uses_local: bool8;
 }
 
 public data AmbientTermEntry [copy] {
@@ -32,17 +32,17 @@ public data AmbientTermEntry [copy] {
 public data CachedTermLookup [copy] {
     outcome: u8;
     term_handle: u32;
-    uses_local: bool;
+    uses_local: bool8;
     shift_amount: u32;
 }
 
 public data CacheCountOutcome [copy] {
-    inserted: bool;
+    inserted: bool8;
     entry_count: u64;
 }
 
 public data CacheRecordOutcome [copy] {
-    recorded: bool;
+    recorded: bool8;
     scoped_entry_count: u64;
     ambient_entry_count: u64;
 }
@@ -305,7 +305,7 @@ machine probe_scoped_insert_loop(
     scope_id: u64,
     node_identity: u64,
     term_handle: u32,
-    uses_local: bool,
+    uses_local: bool8,
     bucket_index: u64,
     remaining_probes: u64
 ) -> CacheCountOutcome
@@ -453,7 +453,7 @@ public machine elaboration_term_cache_insert_scoped(
     scope_id: u64,
     node_identity: u64,
     term_handle: u32,
-    uses_local: bool
+    uses_local: bool8
 ) -> CacheCountOutcome
     requires scoped_entry_count <= scoped_entries.length
     ensures result.entry_count <= scoped_entries.length
@@ -492,7 +492,7 @@ public machine elaboration_term_cache_record(
     node_identity: u64,
     binder_depth: u32,
     term_handle: u32,
-    uses_local: bool
+    uses_local: bool8
 ) -> CacheRecordOutcome
     requires scoped_entry_count <= scoped_entries.length && ambient_entry_count <= ambient_entries.length
     ensures result.scoped_entry_count <= scoped_entries.length && result.ambient_entry_count <= ambient_entries.length

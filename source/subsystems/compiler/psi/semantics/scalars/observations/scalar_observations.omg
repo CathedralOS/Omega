@@ -71,8 +71,8 @@ public const ERR_CARRIER_MISMATCH: u8 = 2u8;
 public data ScalarType [copy] {
     kind: u8;
     bits: u64;
-    is_signed: bool;
-    is_address: bool;
+    is_signed: bool8;
+    is_address: bool8;
 }
 
 public data ScalarApplicationEntry [copy] {
@@ -83,8 +83,8 @@ public data ScalarApplicationEntry [copy] {
 }
 
 public data ReadEquationResult [copy] {
-    ok: bool;
-    has_equation: bool;
+    ok: bool8;
+    has_equation: bool8;
     value_id: u64;
     application_id: u64;
     carrier: ScalarType;
@@ -92,9 +92,9 @@ public data ReadEquationResult [copy] {
 }
 
 public data AlignmentBoundFact [copy] {
-    has_fact: bool;
+    has_fact: bool8;
     minimum: u64;
-    has_maximum: bool;
+    has_maximum: bool8;
     maximum: u64;
 }
 
@@ -102,7 +102,7 @@ public data FieldDecl [copy] {
     owner_type_id: u64;
     case_id: u64;
     field_id: u64;
-    is_erased: bool;
+    is_erased: bool8;
     kind: u8;
     scalar: ScalarType;
     child_type_id: u64;
@@ -116,27 +116,27 @@ public data TypeDecl [copy] {
     shape: u8;
     scalar: ScalarType;
     element_type_id: u64;
-    has_literal_length: bool;
+    has_literal_length: bool8;
     array_length: u64;
     access: u8;
     byte_carrier: u8;
     byte_capacity: u64;
     inline_alignment: u64;
-    has_alignment_cap: bool;
+    has_alignment_cap: bool8;
     alignment_cap: u64;
 }
 
 public data ReadProjection [copy] {
     kind: u8;
     target_id: u64;
-    index_is_valid_integer: bool;
-    index_is_address: bool;
+    index_is_valid_integer: bool8;
+    index_is_address: bool8;
 }
 
 public data ReadEndpointResult [copy] {
-    found: bool;
+    found: bool8;
     scalar: ScalarType;
-    has_primitive_decl: bool;
+    has_primitive_decl: bool8;
     primitive_decl_id: u64;
     indexed_count: u64;
     fixed_indexed_count: u64;
@@ -151,8 +151,8 @@ public data PlaceProducer [copy] {
     kind: u8;
     source_place_id: u64;
     source_path_len: u64;
-    is_immutable: bool;
-    stays_inline: bool;
+    is_immutable: bool8;
+    stays_inline: bool8;
     base_alignment: u64;
     region_alignment: u64;
     cap_alignment: u64;
@@ -161,26 +161,26 @@ public data PlaceProducer [copy] {
 public data PathStep [copy] {
     kind: u8;
     value: u64;
-    has_const_u64: bool;
+    has_const_u64: bool8;
     const_u64: u64;
 }
 
 public data InlineAlignmentResult [copy] {
-    found: bool;
+    found: bool8;
     min_align: u64;
     max_align: u64;
 }
 
 data WalkState [copy] {
-    ok: bool;
-    done_early: bool;
+    ok: bool8;
+    done_early: bool8;
     target_kind: u8;
     decl_id: u64;
     byte_carrier: u8;
     byte_access: u8;
     byte_capacity: u64;
     scalar: ScalarType;
-    has_case: bool;
+    has_case: bool8;
     active_case_id: u64;
     indexed_count: u64;
     fixed_indexed_count: u64;
@@ -222,19 +222,19 @@ public machine bool_scalar(
 public machine scalar_type_eq(
     a: ScalarType,
     b: ScalarType
-) -> bool {
+) -> bool8 {
     a.kind == b.kind && a.bits == b.bits && a.is_signed == b.is_signed && a.is_address == b.is_address
 }
 
 public machine is_u64_count(
     ty: ScalarType
-) -> bool {
+) -> bool8 {
     scalar_type_eq(ty, u64_scalar())
 }
 
 public machine access_is_readable_borrow(
     access: u8
-) -> bool {
+) -> bool8 {
     access == ACCESS_SHARED_BORROW || access == ACCESS_MUTABLE_BORROW
 }
 
@@ -268,10 +268,10 @@ machine find_application_slice_loop(
 // an unbounded slice of catalog entries.
 public machine scalar_application_read_equation_slice(
     entries: @[ScalarApplicationEntry],
-    is_read_op: bool,
+    is_read_op: bool8,
     application_id: u64,
     result_value_id: u64,
-    result_has_scalar: bool,
+    result_has_scalar: bool8,
     result_carrier: ScalarType
 ) -> ReadEquationResult {
     transition (!is_read_op) {
@@ -331,10 +331,10 @@ public machine scalar_application_read_equation_slice(
 public machine scalar_application_read_equation(
     entries: [ScalarApplicationEntry; 8],
     entry_count: u64,
-    is_read_op: bool,
+    is_read_op: bool8,
     application_id: u64,
     result_value_id: u64,
-    result_has_scalar: bool,
+    result_has_scalar: bool8,
     result_carrier: ScalarType
 ) -> ReadEquationResult
     requires entry_count <= 8u64 {
@@ -398,7 +398,7 @@ public machine layout_observation_bound(
 public machine storage_alignment_proposition(
     subject_carrier: ScalarType,
     minimum: u64,
-    has_cap: bool,
+    has_cap: bool8,
     cap: u64
 ) -> AlignmentBoundFact {
     transition (!is_u64_count(subject_carrier)) {
@@ -584,7 +584,7 @@ machine fresh_inline_chain_slice_loop(
                         false -> {
                             transition (prod.kind == PRODUCER_ELEMENT_VIEW_WHOLE) {
                                 true -> {
-                                    let is_fixed: bool = lead_step.kind == STEP_FIXED_INDEX || (lead_step.kind == STEP_RUNTIME_INDEX && lead_step.has_const_u64);
+                                    let is_fixed: bool8 = lead_step.kind == STEP_FIXED_INDEX || (lead_step.kind == STEP_RUNTIME_INDEX && lead_step.has_const_u64);
                                     transition (path_len == 0u64 || !is_fixed || !prod.is_immutable) {
                                         true -> {
                                             no_inline_align()
@@ -758,7 +758,7 @@ machine has_case_slice_loop(
     idx: u64,
     owner_type_id: u64,
     case_id: u64
-) -> bool
+) -> bool8
     requires idx <= fields.length
     terminates by fields.length - idx {
     transition (idx == fields.length) {
@@ -804,7 +804,7 @@ machine fail_walk(
 machine step_alignment(
     types: @[TypeDecl],
     st: WalkState,
-    is_last: bool
+    is_last: bool8
 ) -> WalkState {
     transition (!is_last || st.has_case) {
         true -> {
@@ -868,7 +868,7 @@ machine step_extent_bytes(
     carrier: u8,
     access: u8
 ) -> WalkState {
-    let is_view: bool = carrier == CARRIER_BORROWED_VIEW || carrier == CARRIER_BOUNDED_VIEW;
+    let is_view: bool8 = carrier == CARRIER_BORROWED_VIEW || carrier == CARRIER_BOUNDED_VIEW;
     transition (is_view && access == ACCESS_WRITE_ONLY_BORROW) {
         true -> {
             fail_walk(st)
@@ -898,7 +898,7 @@ machine step_extent_bytes(
 machine step_extent(
     types: @[TypeDecl],
     st: WalkState,
-    is_last: bool
+    is_last: bool8
 ) -> WalkState {
     transition (!is_last || st.has_case || st.target_kind == TARGET_SCALAR) {
         true -> {
@@ -1028,7 +1028,7 @@ machine step_case(
                 },
                 false -> {
                     let decl: TypeDecl = types[idx];
-                    let is_sum: bool = decl.shape == SHAPE_SUM || decl.shape == SHAPE_MIXED || decl.shape == SHAPE_TARGET_SUM;
+                    let is_sum: bool8 = decl.shape == SHAPE_SUM || decl.shape == SHAPE_MIXED || decl.shape == SHAPE_TARGET_SUM;
                     transition (!is_sum || !has_case_slice_loop(fields, 0u64, st.decl_id, case_id)) {
                         true -> {
                             fail_walk(st)
@@ -1064,7 +1064,7 @@ machine resolve_field_row(
     st: WalkState,
     case_id: u64,
     field_id: u64,
-    is_last: bool
+    is_last: bool8
 ) -> WalkState {
     let fidx: u64 = find_unique_field_slice_loop(fields, 0u64, st.decl_id, case_id, field_id, fields.length, 0u64);
     transition (fidx >= fields.length) {
@@ -1182,7 +1182,7 @@ machine step_field(
     fields: @[FieldDecl],
     st: WalkState,
     field_id: u64,
-    is_last: bool
+    is_last: bool8
 ) -> WalkState {
     transition (st.target_kind != TARGET_DECL) {
         true -> {
@@ -1201,7 +1201,7 @@ machine step_field(
                         },
                         false -> {
                             let decl: TypeDecl = types[idx];
-                            let is_rec: bool = decl.shape == SHAPE_RECORD || decl.shape == SHAPE_MIXED || decl.shape == SHAPE_TARGET_SUM;
+                            let is_rec: bool8 = decl.shape == SHAPE_RECORD || decl.shape == SHAPE_MIXED || decl.shape == SHAPE_TARGET_SUM;
                             transition (!is_rec) {
                                 true -> {
                                     fail_walk(st)
@@ -1223,11 +1223,11 @@ machine step_index_bytes(
     carrier: u8,
     access: u8,
     capacity: u64,
-    is_fixed: bool,
+    is_fixed: bool8,
     fixed_index: u64
 ) -> WalkState {
-    let is_view: bool = carrier == CARRIER_BORROWED_VIEW || carrier == CARRIER_BOUNDED_VIEW;
-    let is_bounded: bool = carrier == CARRIER_BOUNDED_VIEW || carrier == CARRIER_BOUNDED_OWNED;
+    let is_view: bool8 = carrier == CARRIER_BORROWED_VIEW || carrier == CARRIER_BOUNDED_VIEW;
+    let is_bounded: bool8 = carrier == CARRIER_BOUNDED_VIEW || carrier == CARRIER_BOUNDED_OWNED;
     transition ((is_view && access == ACCESS_WRITE_ONLY_BORROW) || (is_bounded && is_fixed && fixed_index >= capacity)) {
         true -> {
             fail_walk(st)
@@ -1259,7 +1259,7 @@ machine step_index(
     types: @[TypeDecl],
     st: WalkState,
     proj: ReadProjection,
-    is_fixed: bool
+    is_fixed: bool8
 ) -> WalkState {
     transition (st.has_case || (!is_fixed && (!proj.index_is_valid_integer || proj.index_is_address)) || st.target_kind == TARGET_SCALAR) {
         true -> {
@@ -1372,7 +1372,7 @@ machine walk_read_path(
         },
         false -> {
             let proj: ReadProjection = path[pos];
-            let is_last: bool = pos + 1u64 == path.length;
+            let is_last: bool8 = pos + 1u64 == path.length;
             let next: WalkState = dispatch_projection(types, fields, st, proj, is_last);
             walk_read_path(types, fields, path, pos + 1u64, next)
         }
@@ -1384,7 +1384,7 @@ machine dispatch_projection(
     fields: @[FieldDecl],
     st: WalkState,
     proj: ReadProjection,
-    is_last: bool
+    is_last: bool8
 ) -> WalkState {
     transition (proj.kind == PROJ_STATIC_REFERENT) {
         true -> {
@@ -1416,7 +1416,7 @@ machine dispatch_projection(
                                                     step_field(types, fields, st, proj.target_id, is_last)
                                                 },
                                                 false -> {
-                                                    let is_fixed: bool = proj.kind == PROJ_STATIC_FIXED_INDEX;
+                                                    let is_fixed: bool8 = proj.kind == PROJ_STATIC_FIXED_INDEX;
                                                     step_index(types, st, proj, is_fixed)
                                                 }
                                             }

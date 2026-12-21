@@ -7,19 +7,19 @@ use scalar_qualifications.omg as sq;
 
 public machine scalar_qualifications_field_requires_evidence(
     field_kind: u8
-) -> bool {
+) -> bool8 {
     |sfr|::scalar_field_requires_evidence(field_kind)
 }
 
 public machine scalar_qualifications_is_reading_borrow(
     access: u8
-) -> bool {
+) -> bool8 {
     |so|::is_reading_borrow(access)
 }
 
 public machine scalar_qualifications_scalar_type_eq(
     left: |sq|::ScalarTypeTag,
     right: |sq|::ScalarTypeTag
-) -> bool {
+) -> bool8 {
     |sq|::scalar_type_eq(left, right)
 }

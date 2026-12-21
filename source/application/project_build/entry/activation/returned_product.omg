@@ -88,7 +88,7 @@ machine empty_directories(
     identities: @[|prefix|::IdentitySlot],
     records: @[|catalog|::StructuralRow],
     receiver: u64
-) -> bool {
+) -> bool8 {
     transition |catalog|::find_field(semantic, identities, records, receiver, "directories") {
         |catalog|::NamedField::Found { value } ->
             match value.field_type {
@@ -102,7 +102,7 @@ machine empty_directories(
         rows: @[|catalog|::StructuralRow],
         id: u64,
         index: u64
-    ) -> bool
+    ) -> bool8
         requires index <= rows.length
         terminates by rows.length - index {
         transition {
@@ -213,7 +213,7 @@ machine decode(
 
 machine shared_view(
     field: @|fields|::FieldDeclaration
-) -> bool {
+) -> bool8 {
     field.header.relevance == |fields|::TAG_RELEVANCE_RELEVANT && field.header.has_inline_carrier && match field.field_type {
         |fields|::FieldType::ByteSequence { carrier } ->
             carrier.tag == |fields|::TAG_CARRIER_BORROWED_VIEW && carrier.access == |fields|::TAG_ACCESS_SHARED_BORROW,
@@ -229,7 +229,7 @@ machine retain(
 ) -> Destination {
     let start: u64 = binding.offset;
     let length: u64 = binding.len;
-    let successor: bool = variant == |project|::PRODUCT_VARIANT_INTERPRETED_BUILD;
+    let successor: bool8 = variant == |project|::PRODUCT_VARIANT_INTERPRETED_BUILD;
     transition {
         length > binding.cap || start > backing.length || length > backing.length - start -> Destination::InvalidPayload,
         _ -> {

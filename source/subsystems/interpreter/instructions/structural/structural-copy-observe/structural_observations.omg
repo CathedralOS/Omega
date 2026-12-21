@@ -20,8 +20,8 @@ public data OwnerStorageRow [copy] {
     depth: u64;
     stored_type: u64;
     remapped_field: u64;
-    present: bool;
-    ambiguous: bool;
+    present: bool8;
+    ambiguous: bool8;
 }
 
 public data OwnerRemapResult [copy] {
@@ -89,7 +89,7 @@ public machine resolve_package_owner_member_slice(
             false -> nearest,
             true -> {
                 let row: OwnerStorageRow = owners[row_index];
-                let same_root: bool = row.present && row.opaque_identity == identity;
+                let same_root: bool8 = row.present && row.opaque_identity == identity;
                 transition {
                     same_root && row.depth == path_depth -> row_index,
                     same_root && row.depth < path_depth && (nearest >= owners.length || row.depth > owners[nearest].depth) ->
@@ -104,10 +104,10 @@ public machine resolve_package_owner_member_slice(
 // Mirrors the observation routing in `read_observed_field`, skipping
 // `reference_byte_region_access` when both referent and backing tables are empty.
 public machine select_observation_route(
-    path_has_referent: bool,
-    has_aggregate_view: bool,
-    has_any_referents: bool,
-    has_any_arg_backings: bool
+    path_has_referent: bool8,
+    has_aggregate_view: bool8,
+    has_any_referents: bool8,
+    has_any_arg_backings: bool8
 ) -> u64 {
     transition (path_has_referent) {
         true -> ROUTE_REFERENT_PATH,

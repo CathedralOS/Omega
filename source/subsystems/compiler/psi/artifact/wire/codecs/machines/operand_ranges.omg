@@ -18,11 +18,11 @@ data BlockParameter [copy] {
 data RangeInputs {
     ids: [u64; |scalar|::MAX_BLOCK_PARAMS];
     count: u64;
-    forward: bool;
-    covered: bool;
+    forward: bool8;
+    covered: bool8;
     ty: |scalar|::ScalarType;
     bounds: |ranges|::ScalarInterval;
-    check_result: bool;
+    check_result: bool8;
 }
 
 // A block parameter is an SSA value in its own right. Include the
@@ -49,7 +49,7 @@ public machine matching(
     params: @[|scalar|::ScalarValue],
     prior: @[|scalar|::ScalarOperation],
     id: u64,
-    check_result: bool
+    check_result: bool8
 ) -> |ranges|::ScalarInterval {
     let known: |ranges|::ScalarInterval = |scalar|::direct_range(@body.requirements, params, prior, id);
     transition {
@@ -81,7 +81,7 @@ public machine matching(
         prior: @[|scalar|::ScalarOperation],
         pending: @mutable RangeInputs,
         index: u64
-    ) -> bool
+    ) -> bool8
         requires index <= |scalar|::MAX_BLOCK_PARAMS
         terminates by |scalar|::MAX_BLOCK_PARAMS - index {
         transition {
@@ -109,7 +109,7 @@ public machine matching(
         pending: @mutable RangeInputs,
         id: u64,
         remaining: u64
-    ) -> bool
+    ) -> bool8
         terminates by remaining {
         let end: u64 = pending.count;
         transition {
@@ -164,19 +164,19 @@ public machine matching(
         formal: BlockParameter,
         count: u64,
         pending: @mutable RangeInputs
-    ) -> bool
+    ) -> bool8
         terminates by count {
         transition {
             count == 0 -> true,
             count > blocks.length -> false,
             _ -> {
                 let block: |scalar|::ScalarBlock = blocks[count - 1];
-                let ok: bool = match block.exit {
+                let ok: bool8 = match block.exit {
                     |scalar|::ScalarExit::StructuralCase { dispatch } -> payloads(@table.cases, dispatch.first, dispatch.count, formal, pending),
                     |scalar|::ScalarExit::Jump { successor } -> include(body, table, block.id, arguments, params, prior, formal, successor, pending),
                     |scalar|::ScalarExit::Conditional { condition, when_true, when_false } -> {
                         let guard: |ranges|::ScalarInterval = |scalar|::direct_range(@body.requirements, params, prior, condition);
-                        let yes: bool = decided(guard, 0) || include(body, table, block.id, arguments, params, prior, formal, when_true, pending);
+                        let yes: bool8 = decided(guard, 0) || include(body, table, block.id, arguments, params, prior, formal, when_true, pending);
                         yes && (decided(guard, 1) || include(body, table, block.id, arguments, params, prior, formal, when_false, pending))
                     },
                     |scalar|::ScalarExit::Return { .. } -> true,
@@ -203,7 +203,7 @@ public machine matching(
         formal: BlockParameter,
         edge: |scalar|::ScalarSuccessor,
         pending: @mutable RangeInputs
-    ) -> bool {
+    ) -> bool8 {
         let index: u64 = edge.argument_start +| formal.position;
         transition {
             edge.target != formal.block || excluded(body, table, params, prior, source, body.block_count) -> true,
@@ -233,7 +233,7 @@ public machine matching(
         count: u64,
         formal: BlockParameter,
         pending: @mutable RangeInputs
-    ) -> bool
+    ) -> bool8
         terminates by count {
         transition {
             count == 0 -> true,
@@ -255,7 +255,7 @@ public machine matching(
         formal: BlockParameter,
         value: |ranges|::ScalarInterval,
         pending: @mutable RangeInputs
-    ) -> bool {
+    ) -> bool8 {
         transition {
             !value.valid || value.lo > value.hi || !|scalar|::same_type(formal.ty, value.ty) -> false,
             _ -> {
@@ -273,7 +273,7 @@ public machine matching(
 machine decided(
     guard: |ranges|::ScalarInterval,
     value: i128
-) -> bool {
+) -> bool8 {
     guard.valid && |scalar|::is_boolean(guard.ty) && guard.lo == value && guard.hi == value
 }
 
@@ -287,7 +287,7 @@ machine excluded(
     prior: @[|scalar|::ScalarOperation],
     target: u64,
     remaining: u64
-) -> bool
+) -> bool8
     terminates by remaining {
     transition {
         remaining == 0 || target == body.entry_block || body.cyclic -> false,
@@ -313,7 +313,7 @@ machine blocked(
     prior: @[|scalar|::ScalarOperation],
     source: |scalar|::ScalarBlock,
     target: u64
-) -> bool {
+) -> bool8 {
     match source.exit {
         |scalar|::ScalarExit::Conditional { condition, when_true, when_false } -> {
             let guard: |ranges|::ScalarInterval = |scalar|::direct_range(@body.requirements, params, prior, condition);

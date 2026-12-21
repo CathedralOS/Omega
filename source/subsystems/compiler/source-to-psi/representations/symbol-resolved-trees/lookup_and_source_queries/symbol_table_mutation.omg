@@ -16,35 +16,35 @@ public const OWNER_ERR_AMBIGUOUS_OWNER: u8 = 2u8;
 
 public data OwnerRecordDecision [copy] {
     error: u8;
-    needs_write: bool;
+    needs_write: bool8;
 }
 
 public data ExtensionPrefixMeta [copy] {
     symbols_len: u64;
     names_len: u64;
     root: u32;
-    sources_equal: bool;
-    bindings_equal: bool;
-    modules_equal: bool;
-    source_module_index_equal: bool;
-    inherited_equal: bool;
+    sources_equal: bool8;
+    bindings_equal: bool8;
+    modules_equal: bool8;
+    source_module_index_equal: bool8;
+    inherited_equal: bool8;
 }
 
 public data GeneratedSymbolCheck [copy] {
     handle_index: u32;
     handle_generation: u32;
-    origin_valid: bool;
+    origin_valid: bool8;
     origin_index: u32;
     origin_generation: u32;
     origin_kind: u8;
     symbol_kind: u8;
-    declaration_owner_valid: bool;
-    name_valid: bool;
-    name_has_source_span: bool;
-    parent_valid: bool;
+    declaration_owner_valid: bool8;
+    name_valid: bool8;
+    name_has_source_span: bool8;
+    parent_valid: bool8;
     parent_index: u32;
     parent_generation: u32;
-    in_primary_children: bool;
+    in_primary_children: bool8;
     supplemental_count: u64;
 }
 
@@ -55,8 +55,8 @@ public data GeneratedSymbolCheck [copy] {
     CoW page sharing.
 */
 public machine validate_record_declaration_owner(
-    declaration_valid: bool,
-    owner_valid: bool,
+    declaration_valid: bool8,
+    owner_valid: bool8,
     declaration_kind: u8,
     owner_kind: u8,
     previous_owner: u32,
@@ -80,7 +80,7 @@ public machine validate_record_declaration_owner(
 */
 public machine clear_declaration_owner_needs_write(
     previous_owner: u32
-) -> bool {
+) -> bool8 {
     previous_owner != INVALID_HANDLE
 }
 
@@ -89,8 +89,8 @@ public machine clear_declaration_owner_needs_write(
     `SymbolTable::rename` when the target spelling is unchanged.
 */
 public machine rename_needs_rebuild(
-    spelling_unchanged: bool
-) -> bool {
+    spelling_unchanged: bool8
+) -> bool8 {
     !spelling_unchanged
 }
 
@@ -100,10 +100,10 @@ public machine rename_needs_rebuild(
     stale module handle.
 */
 public machine should_clear_source_module_slot(
-    next_selected: bool,
-    previous_selected: bool,
+    next_selected: bool8,
+    previous_selected: bool8,
     current_module: u32
-) -> bool {
+) -> bool8 {
     next_selected && !previous_selected && current_module != INVALID_HANDLE
 }
 
@@ -116,7 +116,7 @@ public machine is_generated_extension_meta_compatible(
     base_symbols_len: u64,
     base_names_len: u64,
     base_root: u32
-) -> bool {
+) -> bool8 {
     current.symbols_len >= base_symbols_len && current.names_len >= base_names_len && current.root == base_root && current.sources_equal && current.bindings_equal
         && current.modules_equal && current.source_module_index_equal && current.inherited_equal
 }
@@ -127,13 +127,13 @@ public machine is_generated_extension_meta_compatible(
 */
 public machine generated_symbol_entry_valid(
     entry: GeneratedSymbolCheck
-) -> bool {
-    let origin_ok: bool = entry.origin_valid && !entry.declaration_owner_valid && entry.origin_generation == entry.handle_generation && entry.origin_index < entry.handle_index
+) -> bool8 {
+    let origin_ok: bool8 = entry.origin_valid && !entry.declaration_owner_valid && entry.origin_generation == entry.handle_generation && entry.origin_index < entry.handle_index
         && entry.origin_kind != SYM_KIND_UNKNOWN && entry.symbol_kind != SYM_KIND_UNKNOWN && entry.name_valid && !entry.name_has_source_span;
-    let parent_ok: bool = match entry.parent_valid {
+    let parent_ok: bool8 = match entry.parent_valid {
         false -> true,
         true -> {
-            let unique_child: bool = match entry.in_primary_children {
+            let unique_child: bool8 = match entry.in_primary_children {
                 true -> entry.supplemental_count == 0u64,
                 false -> entry.supplemental_count == 1u64
             };

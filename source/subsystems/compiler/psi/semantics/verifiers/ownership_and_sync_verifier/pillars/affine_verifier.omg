@@ -16,46 +16,46 @@ use {psi_semantics_affine_schedule_and_prepared_owner}/affine_schedule_and_trans
 use refusals.omg;
 
 public data AffineFencesAndPermissionsScalarConfig [copy] {
-    fence_has_checked_and_envelope: bool;
-    fence_has_invocations: bool;
-    fence_has_published_entries: bool;
-    fence_has_service_reach: bool;
-    fence_has_fixed_service: bool;
-    fence_has_published_ceiling: bool;
-    fence_envelope_suspends: bool;
-    fence_published_may_suspend: bool;
-    allow_nonzero_fence: bool;
+    fence_has_checked_and_envelope: bool8;
+    fence_has_invocations: bool8;
+    fence_has_published_entries: bool8;
+    fence_has_service_reach: bool8;
+    fence_has_fixed_service: bool8;
+    fence_has_published_ceiling: bool8;
+    fence_envelope_suspends: bool8;
+    fence_published_may_suspend: bool8;
+    allow_nonzero_fence: bool8;
 }
 
 public data AffineMovesAndAccessScalarConfig [copy] {
     dom_block_count: u64;
     def_info: |transferred_moves|::PlaceDefInfo;
-    terminator_borrows_root: bool;
+    terminator_borrows_root: bool8;
     borrowed_block_end: u32;
-    borrowed_has_last_use: bool;
+    borrowed_has_last_use: bool8;
     borrowed_last_use_pos: u32;
     borrowed_query_pos: u32;
-    require_borrowed_address_live: bool;
-    transfer_consume: bool;
-    transfer_affine: bool;
-    transfer_access_owned: bool;
-    transfer_root_owned: bool;
-    transfer_lends_window: bool;
-    transfer_path_empty: bool;
-    transfer_region_contains_partition: bool;
-    transfer_nominal_ancestors_partitioned: bool;
-    successor_arity_matches: bool;
+    require_borrowed_address_live: bool8;
+    transfer_consume: bool8;
+    transfer_affine: bool8;
+    transfer_access_owned: bool8;
+    transfer_root_owned: bool8;
+    transfer_lends_window: bool8;
+    transfer_path_empty: bool8;
+    transfer_region_contains_partition: bool8;
+    transfer_nominal_ancestors_partitioned: bool8;
+    successor_arity_matches: bool8;
     successor_arg_access: u64;
     successor_param_access: u64;
     successor_source_access: u64;
-    successor_projection_accessible: bool;
+    successor_projection_accessible: bool8;
 }
 
 public data AffinePartialAndShapeScalarConfig [copy] {
     partial_query_region: |partial_core|::PathSlice;
-    partial_allow_empty: bool;
+    partial_allow_empty: bool8;
     shape_root_id: u64;
-    shape_shared_byte_slots: bool;
+    shape_shared_byte_slots: bool8;
 }
 
 public data AffineClaimCatalogScalarConfig [copy] {
@@ -76,15 +76,15 @@ public data AffineCleanupAndScheduleScalarConfig [copy] {
 machine verify_partial_paths_syntax(
     segments: @[|partial_core|::PathSeg],
     paths: @[|partial_core|::PathSlice],
-    allow_empty: bool,
+    allow_empty: bool8,
     path_index: u64
-) -> bool
+) -> bool8
     requires path_index <= paths.length
     terminates by paths.length - path_index {
     transition path_index == paths.length {
         true -> true,
         false -> {
-            let syntax_ok: bool = |partial_core|::is_partial_affine_path_syntax(segments, paths[path_index], allow_empty);
+            let syntax_ok: bool8 = |partial_core|::is_partial_affine_path_syntax(segments, paths[path_index], allow_empty);
             transition !syntax_ok {
                 true -> false,
                 false -> verify_partial_paths_syntax(segments, paths, allow_empty, path_index + 1u64)
@@ -131,12 +131,12 @@ public machine verify_affine_fences_and_permissions_slices(
 // region argument transfer, and successor access narrowing over caller-owned slices.
 public machine verify_affine_moves_and_access_slices(
     config: @AffineMovesAndAccessScalarConfig,
-    dom_matrix: @[bool],
+    dom_matrix: @[bool8],
     op_events: @[|transferred_moves|::OpEventRow],
     moves: @[|transferred_moves|::MoveRow],
     move_paths: @[u64]
 ) -> |refusals|::PillarVerifyOutcome {
-    let dom_fits: bool = match config.dom_block_count <= 4294967295u64 {
+    let dom_fits: bool8 = match config.dom_block_count <= 4294967295u64 {
         false -> false,
         true -> config.dom_block_count * config.dom_block_count <= dom_matrix.length
     };
@@ -161,7 +161,7 @@ public machine verify_affine_moves_and_access_slices(
                 config.borrowed_last_use_pos,
                 config.borrowed_query_pos
             );
-            let borrow_live_failed: bool = config.require_borrowed_address_live && borrow_live_state != 2u32;
+            let borrow_live_failed: bool8 = config.require_borrowed_address_live && borrow_live_state != 2u32;
             transition second_move.found || borrow_live_failed {
                 true ->
                     |refusals|::PillarVerifyOutcome::Refused {
@@ -228,19 +228,19 @@ public machine verify_affine_partial_and_shapes_slices(
     claim_closure_scratch: @mutable [u64],
     out_routed_domains: @mutable [u64]
 ) -> |refusals|::PillarVerifyOutcome {
-    let syntax_ok: bool = verify_partial_paths_syntax(partial_segments, partial_missing_paths, config.partial_allow_empty, 0u64) && |partial_core|::is_partial_affine_path_syntax(
+    let syntax_ok: bool8 = verify_partial_paths_syntax(partial_segments, partial_missing_paths, config.partial_allow_empty, 0u64) && |partial_core|::is_partial_affine_path_syntax(
         partial_segments,
         config.partial_query_region,
         true
     );
-    let sorted_prefix_free: bool = |partial_vacancy|::is_strictly_sorted_prefix_free(partial_segments, partial_missing_paths);
+    let sorted_prefix_free: bool8 = |partial_vacancy|::is_strictly_sorted_prefix_free(partial_segments, partial_missing_paths);
     let vacancy_result: u32 = |partial_vacancy|::check_region_vacancy_preflight(partial_segments, partial_missing_paths, config.partial_query_region);
     transition !syntax_ok || !sorted_prefix_free || vacancy_result == |partial_vacancy|::VACANCY_REFUSED_OVERLAP {
         true -> |refusals|::PillarVerifyOutcome::Refused {
                 reason: |refusals|::SemanticVerifyRefusal::PartialAffineAccessInvalid { code: vacancy_result }
             },
         false -> {
-            let shape_ok: bool = |shape_transfers|::check_owned_shape_with_scratch(
+            let shape_ok: bool8 = |shape_transfers|::check_owned_shape_with_scratch(
                 shape_types,
                 shape_fields,
                 config.shape_root_id,

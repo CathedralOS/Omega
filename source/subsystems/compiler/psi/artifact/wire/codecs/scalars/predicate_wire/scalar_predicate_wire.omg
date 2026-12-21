@@ -40,7 +40,7 @@ public data PredicateNodeRec [copy] {
     tag: u8;
     op: u8;
     value_i64: u64;
-    value_bool: bool;
+    value_bool: bool8;
     left_idx: u32;
     right_idx: u32;
 }
@@ -430,7 +430,7 @@ machine decode_and_check_nodes_loop(
                                                                                                 false -> {
                                                                                                     let lk: u8 = kinds[l_u64];
                                                                                                     let rk: u8 = kinds[r_u64];
-                                                                                                    let operands_ok: bool = match op == OP_AND
+                                                                                                    let operands_ok: bool8 = match op == OP_AND
                                                                                                             || op == OP_OR {
                                                                                                         true -> lk == KIND_BOOLEAN && rk == KIND_BOOLEAN,
                                                                                                         false ->

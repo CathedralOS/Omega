@@ -29,7 +29,7 @@ public data FlatSpanPositions [copy] {
 machine fsp_span_eq(
     a: |st|::SourceSpan,
     b: |st|::SourceSpan
-) -> bool
+) -> bool8
     reaches none {
     a.source_id.index == b.source_id.index && a.span.start == b.span.start && a.span.end == b.span.end
 }
@@ -37,7 +37,7 @@ machine fsp_span_eq(
 machine fsp_valid_bucket_count_for(
     n: u64,
     cap: u64
-) -> bool
+) -> bool8
     reaches none {
     n >= 16u64 && n <= cap && (n & (n - 1u64)) == 0u64
 }
@@ -63,7 +63,7 @@ public machine fsp_reset(
 
 public machine fsp_is_hashed(
     map: @FlatSpanPositions
-) -> bool
+) -> bool8
     reaches none {
     map.bucket_count > 0u64
 }
@@ -91,7 +91,7 @@ machine fsp_place_bucket_slice(
     slot: u64,
     bucket_count: u64,
     remaining: u64
-) -> bool
+) -> bool8
     requires bucket_count > 0u64 && bucket_count <= buckets.length && slot < bucket_count
     reaches none
     terminates by remaining {
@@ -121,7 +121,7 @@ machine fsp_reinsert_entries_slice(
     idx: u64,
     len: u64,
     bucket_count: u64
-) -> bool
+) -> bool8
     requires len <= entries.length && len <= 4294967295u64 && idx <= len && bucket_count > 0u64 && bucket_count <= buckets.length
     reaches none
     terminates by len - idx {
@@ -142,7 +142,7 @@ machine fsp_rebuild_buckets_slice(
     len: u64,
     buckets: @mutable [u32],
     new_bucket_count: u64
-) -> bool
+) -> bool8
     requires len <= entries.length && len <= 4294967295u64 && new_bucket_count > 0u64 && new_bucket_count <= buckets.length
     reaches none {
     fsp_clear_buckets_slice(buckets, 0u64, new_bucket_count);
@@ -243,7 +243,7 @@ machine fsp_append_overflow_slice(
     overflow_len: @mutable u64,
     entry_idx: u64,
     position: u32
-) -> bool
+) -> bool8
     requires entry_idx < entries.length && entry_idx < 4294967295u64
     reaches none {
     let olen: u64 = $overflow_len;
@@ -267,7 +267,7 @@ machine fsp_insert_new_entry_slice(
     span: |st|::SourceSpan,
     position: u32,
     len: u64
-) -> bool
+) -> bool8
     requires len < entries.length && len < 4294967295u64
     reaches none {
     let next_len: u64 = len + 1u64;
@@ -302,7 +302,7 @@ machine fsp_insert_new_entry_slice(
             transition bc > 0u64 && bc <= buckets.length && fsp_valid_bucket_count_for(bc, buckets.length) {
                 true -> {
                     // Grow at > 70% load factor (next_len * 10 > bc * 7) while doubling fits in `buckets`.
-                    let should_grow: bool = next_len <= 1844674407370955161u64 && bc <= 1844674407370955161u64 && next_len * 10u64 > bc * 7u64
+                    let should_grow: bool8 = next_len <= 1844674407370955161u64 && bc <= 1844674407370955161u64 && next_len * 10u64 > bc * 7u64
                         && bc <= buckets.length / 2u64;
                     transition should_grow && bc <= buckets.length / 2u64 {
                         true -> {
@@ -352,7 +352,7 @@ public machine fsp_push_position_slices(
     bucket_count: @mutable u64,
     span: |st|::SourceSpan,
     position: u32
-) -> bool
+) -> bool8
     reaches none {
     let n: u64 = $len;
     let bc: u64 = $bucket_count;
@@ -378,12 +378,12 @@ public machine fsp_push_position(
     map: @mutable FlatSpanPositions,
     span: |st|::SourceSpan,
     position: u32
-) -> bool
+) -> bool8
     reaches none {
     mutable len: u64 = map.len;
     mutable olen: u64 = map.overflow_len;
     mutable bc: u64 = map.bucket_count;
-    let ok: bool = fsp_push_position_slices(
+    let ok: bool8 = fsp_push_position_slices(
         @mutable map.entries[..],
         @mutable len,
         @mutable map.overflow[..],

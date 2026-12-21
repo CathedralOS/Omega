@@ -48,7 +48,7 @@ public machine with_package_review_bufs<const Test: PackageReviewTestFn>()
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition cond {
@@ -116,7 +116,7 @@ public machine test_critical_authority_classes_and_hosted_suppliers(
     require_true(|ar|::critical_class(|cv|::core_vocabulary_new(|cv|::CV_NETWORK_SERVICE, |cv|::NET_SVC_SERVE)) == |ar|::DANGEROUS_CLASS_NONE);
     require_true(|ar|::critical_class(|cv|::core_vocabulary_new(|cv|::CV_NETWORK_SERVICE, |cv|::NET_SVC_SEND)) == |ar|::DANGEROUS_CLASS_NONE);
     require_true(|ar|::critical_class(|cv|::core_vocabulary_new(|cv|::CV_NETWORK_SERVICE, |cv|::NET_SVC_RECEIVE)) == |ar|::DANGEROUS_CLASS_NONE);
-    require_true(|ar|::critical_class(|cv|::core_vocabulary_new(|cv|::CV_CONTENT, 0u8)) == |ar|::DANGEROUS_CLASS_NONE);
+    require_true(|ar|::critical_class(|cv|::core_vocabulary_new(|cv|::CV_MEASURE, 0u8)) == |ar|::DANGEROUS_CLASS_NONE);
     require_true(|ar|::critical_class(|cv|::core_vocabulary_new(|cv|::CV_FILESYSTEM_SERVICE, 0u8)) == |ar|::DANGEROUS_CLASS_FILESYSTEM);
     require_true(|ar|::critical_class(|cv|::core_vocabulary_new(|cv|::CV_STANDARD_INPUT_SERVICE, 0u8)) == |ar|::DANGEROUS_CLASS_PROCESS);
     require_true(|ar|::critical_class(|cv|::core_vocabulary_new(|cv|::CV_STANDARD_OUTPUT_SERVICE, 0u8)) == |ar|::DANGEROUS_CLASS_PROCESS);
@@ -1617,7 +1617,7 @@ public machine test_terminal_permissions_and_contract_expression_review(
             termination_premise_count: 0u32
         }
     ];
-    mutable used_flags: [bool; 4];
+    mutable used_flags: [bool8; 4];
     require_true(|tp|::validate_service_method_inventory(@sigs[..], @methods_ok[..], @mutable used_flags[..]) == |tp|::TP_OK);
 
     // Duplicate method target rejected via used_flags bijection check.
@@ -2608,7 +2608,7 @@ public machine test_wired_all_package_review_entrypoints(
     require_true(!|pre|::validate_reviewed_native_binding_producer(20u64, 99u64, @closure[..], 2u64));
     require_true(|pre|::review_provider_machine_state_mask(0xFFFFu16) == |pre|::review_provider_machine_state_mask(0xFFFFu16));
     require_true(|pre|::review_provider_structural_access(0u8) == 1u8 || |pre|::review_provider_structural_access(255u8) != 1u8);
-    let proj_ok: bool = |pre|::review_provider_boundary_callable_policy(false, 0u64, false, false, 0u8).unresolved_installation_reach_count == 0u64;
+    let proj_ok: bool8 = |pre|::review_provider_boundary_callable_policy(false, 0u64, false, false, 0u8).unresolved_installation_reach_count == 0u64;
     require_true(proj_ok);
 
     // 2. policy_and_preparations
@@ -3775,7 +3775,7 @@ machine fill_crash_routes_40(
                 true -> |dc|::REVIEW_CRASH_TRAP,
                 false -> |dc|::REVIEW_CRASH_ABORT
             };
-            let has_truth: bool = (bucket % 2u64) == 1u64;
+            let has_truth: bool8 = (bucket % 2u64) == 1u64;
             checked[cursor_index] = |dc|::CrashRouteSummary {
                 cause: cause,
                 is_truth_only: false,
@@ -3900,8 +3900,8 @@ machine poison_u64_slice_pr(
 }
 
 machine poison_bool_slice_pr(
-    buf: @mutable [bool],
-    val: bool,
+    buf: @mutable [bool8],
+    val: bool8,
     idx: u64
 )
     requires idx <= buf.length
@@ -4035,7 +4035,7 @@ public machine test_expand_service_reach_and_merge_scopes_indexed(
 
     // 1a. Poisoned prime hash table (389 slots) + poisoned visited/pending/staged scratch.
     mutable slots_prime: [u64; 389];
-    mutable visited_300: [bool; 300];
+    mutable visited_300: [bool8; 300];
     mutable pending_300: [u64; 300];
     mutable staged_300: [u32; 300];
     mutable out_300: [u32; 300];

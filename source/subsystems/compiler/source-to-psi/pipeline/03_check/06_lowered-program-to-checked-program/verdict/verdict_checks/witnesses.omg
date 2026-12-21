@@ -34,7 +34,7 @@ public data SelectionRow [copy] {
 }
 
 public data SpecEntry [copy] {
-    has_template: bool;
+    has_template: bool8;
     template_id: u64;
 }
 
@@ -46,7 +46,7 @@ public data WitnessedRow [copy] {
 machine witness_before(
     a: WitnessItem,
     b: WitnessItem
-) -> bool {
+) -> bool8 {
     match a.blocks != b.blocks {
         true -> a.blocks > b.blocks,
         false -> a.orig_index < b.orig_index
@@ -57,7 +57,7 @@ machine witnesses_is_sorted_loop(
     arr: @[WitnessItem],
     count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= count && count <= arr.length
     terminates by count - idx {
     transition idx >= count {
@@ -229,7 +229,7 @@ public machine has_examined_form(
     forms: @[GenericFormRow],
     template_id: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= forms.length
     terminates by forms.length - idx {
     match idx < forms.length {
@@ -249,7 +249,7 @@ machine collect_witnessed_step(
     forms: @[GenericFormRow],
     specializations: @[SpecEntry],
     links: @[SelectionWitnessLink],
-    examined_ok: @[bool],
+    examined_ok: @[bool8],
     idx: u64,
     out: @mutable [WitnessedRow],
     written: u64
@@ -261,7 +261,7 @@ machine collect_witnessed_step(
         false -> written,
         true -> {
             let link: SelectionWitnessLink = links[idx];
-            let valid: bool = match link.selection_idx < selections.length && link.witness_idx < examined_ok.length {
+            let valid: bool8 = match link.selection_idx < selections.length && link.witness_idx < examined_ok.length {
                 false -> false,
                 true -> {
                     let caller: u64 = selections[link.selection_idx].caller_machine;
@@ -294,7 +294,7 @@ public machine collect_witnessed_selections(
     forms: @[GenericFormRow],
     specializations: @[SpecEntry],
     links: @[SelectionWitnessLink],
-    examined_ok: @[bool],
+    examined_ok: @[bool8],
     out: @mutable [WitnessedRow]
 ) -> u64
     ensures result <= out.length {

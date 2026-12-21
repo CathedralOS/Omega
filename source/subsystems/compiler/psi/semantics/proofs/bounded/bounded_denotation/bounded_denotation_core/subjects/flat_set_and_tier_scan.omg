@@ -10,20 +10,20 @@ public const FLAT_U64_BUCKET_CAP: u64 = 256u64;
 
 public data FlatU64SetHeader [copy] {
     len: u64;
-    spilled: bool;
+    spilled: bool8;
 }
 
 public data FlatU64InsertSliceResult [copy] {
-    ok: bool;
-    inserted: bool;
+    ok: bool8;
+    inserted: bool8;
     len: u64;
-    spilled: bool;
+    spilled: bool8;
 }
 
 public data FlatU64Set {
     table_keys: [u64; 128];
     table_len: u64;
-    spilled: bool;
+    spilled: bool8;
     buckets: [u64; 256];
 }
 
@@ -41,19 +41,19 @@ public data IntegerTheoryTier [copy] {
 
 public data TierNeeds [copy] {
     base: IntegerTheoryTier;
-    div: bool;
-    bitwise: bool;
-    ieee_arith: bool;
-    ieee_div_sqrt: bool;
+    div: bool8;
+    bitwise: bool8;
+    ieee_arith: bool8;
+    ieee_div_sqrt: bool8;
 }
 
 public data ProofDagNode [copy] {
     node_id: u64;
     tier: IntegerTheoryTier;
     child_a: u64;
-    has_child_a: bool;
+    has_child_a: bool8;
     child_b: u64;
-    has_child_b: bool;
+    has_child_b: bool8;
 }
 
 public data DagScanResult [copy] {
@@ -62,7 +62,7 @@ public data DagScanResult [copy] {
 }
 
 public data DagScanSliceResult [copy] {
-    ok: bool;
+    ok: bool8;
     tier: IntegerTheoryTier;
     visited_count: u64;
 }
@@ -74,16 +74,16 @@ public data IdentityEdge [copy] {
 }
 
 public data PathSearchResult [copy] {
-    found: bool;
+    found: bool8;
     hops: u64;
-    cached_failure: bool;
+    cached_failure: bool8;
 }
 
 public data PathSearchSliceResult [copy] {
-    ok: bool;
-    found: bool;
+    ok: bool8;
+    found: bool8;
     hops: u64;
-    cached_failure: bool;
+    cached_failure: bool8;
 }
 
 public machine flat_u64_set_header_empty(
@@ -143,7 +143,7 @@ machine inline_contains_loop(
     len: u64,
     key: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires len <= keys.length && idx <= len
     terminates by len - idx {
     match idx == len {
@@ -163,7 +163,7 @@ machine table_probe_contains_slice(
     key: u64,
     slot: u64,
     rem: u64
-) -> bool
+) -> bool8
     requires len <= keys.length && slot < buckets.length
     terminates by rem {
     match rem == 0u64 {
@@ -189,7 +189,7 @@ public machine flat_u64_set_contains_slices(
     buckets: @[u64],
     hdr: FlatU64SetHeader,
     key: u64
-) -> bool {
+) -> bool8 {
     match hdr.len > keys.length {
         true -> false,
         false ->
@@ -210,7 +210,7 @@ public machine flat_u64_set_contains_slices(
 public machine flat_u64_set_contains(
     set: @FlatU64Set,
     key: u64
-) -> bool {
+) -> bool8 {
     flat_u64_set_contains_slices(@set.table_keys[..], @set.buckets[..], FlatU64SetHeader { len: set.table_len, spilled: set.spilled }, key)
 }
 
@@ -219,7 +219,7 @@ machine bucket_insert_entry_slice(
     entry_index_plus_one: u64,
     slot: u64,
     rem: u64
-) -> bool
+) -> bool8
     requires slot < buckets.length
     terminates by rem {
     match rem == 0u64 {
@@ -240,7 +240,7 @@ machine spill_populate_buckets_loop(
     len: u64,
     buckets: @mutable [u64],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= len && len <= keys.length && len < 18446744073709551615u64 && buckets.length > 0u64
     terminates by len - idx {
     match idx == len {
@@ -350,7 +350,7 @@ public machine flat_u64_set_insert_slices(
 public machine flat_u64_set_insert(
     set: @mutable FlatU64Set,
     key: u64
-) -> bool {
+) -> bool8 {
     let res: FlatU64InsertSliceResult = flat_u64_set_insert_slices(
         @mutable set.table_keys[..],
         @mutable set.buckets[..],
@@ -386,7 +386,7 @@ public machine tier_rank(
 public machine tier_eq(
     a: IntegerTheoryTier,
     b: IntegerTheoryTier
-) -> bool {
+) -> bool8 {
     tier_rank(a) == tier_rank(b)
 }
 
@@ -709,7 +709,7 @@ public machine scan_proof_dag_tier(
 }
 
 data BfsExpandResult [copy] {
-    ok: bool;
+    ok: bool8;
     tail: u64;
 }
 

@@ -11,13 +11,13 @@ public data KnownBits [copy] {
 }
 
 public data OptUnsignedBounds [copy] {
-    some: bool;
+    some: bool8;
     low: u64;
     high: u64;
 }
 
 public data OptSignedBounds [copy] {
-    some: bool;
+    some: bool8;
     low: i64;
     high: i64;
 }
@@ -174,7 +174,7 @@ public machine unsigned_bitwise_bounds(
 public machine signed_admits(
     width: u64,
     v: i64
-) -> bool
+) -> bool8
     requires width >= 1u64 && width <= 64u64 {
     match width == 64u64 {
         true -> true,
@@ -223,8 +223,8 @@ public machine signed_bitwise_bounds(
         right_high: i64
     ) -> OptSignedBounds
         requires width >= 1u64 && width <= 64u64 {
-        let ok_l: bool = signed_admits(width, left_low) && signed_admits(width, left_high) && left_low <= left_high;
-        let ok_r: bool = signed_admits(width, right_low) && signed_admits(width, right_high) && right_low <= right_high;
+        let ok_l: bool8 = signed_admits(width, left_low) && signed_admits(width, left_high) && left_low <= left_high;
+        let ok_r: bool8 = signed_admits(width, right_low) && signed_admits(width, right_high) && right_low <= right_high;
         match ok_l && ok_r {
             false -> OptSignedBounds { some: false, low: 0i64, high: 0i64 },
             true -> {
@@ -239,7 +239,7 @@ public machine signed_bitwise_bounds(
                 };
                 let kb: KnownBits = transfer_known_bits(op, kl, kr);
                 let sign_bit: u64 = bit_at_pos(width - 1u64);
-                let sign_unknown: bool = ((kb.ones | kb.zeros) & sign_bit) == 0u64;
+                let sign_unknown: bool8 = ((kb.ones | kb.zeros) & sign_bit) == 0u64;
                 let low_bits: u64 = match sign_unknown {
                     true -> kb.ones | sign_bit,
                     _ -> kb.ones

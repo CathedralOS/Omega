@@ -34,26 +34,26 @@ public const MULT_LINEAR: u32 = 2u32;
 
 public data CatalogContractSpec [copy] {
     id: u64;
-    has_requirement: bool;
-    requirement_nonempty: bool;
-    identity_nonempty: bool;
+    has_requirement: bool8;
+    requirement_nonempty: bool8;
+    identity_nonempty: bool8;
 }
 
 public data MachineEnvelopeSpec [copy] {
-    present: bool;
+    present: bool8;
     machine_id: u64;
-    machine_has_declaration: bool;
+    machine_has_declaration: bool8;
 }
 
 public data BoundaryDeclSpec [copy] {
     id: u64;
-    has_declaration: bool;
+    has_declaration: bool8;
     published_service_ceiling_hash: u64;
     sync_entries_start: u64;
     sync_entries_len: u64;
-    published_may_suspend: bool;
-    published_may_block: bool;
-    unconditional_termination: bool;
+    published_may_suspend: bool8;
+    published_may_block: bool8;
+    unconditional_termination: bool8;
 }
 
 public data InvocationEntry [copy] {
@@ -62,40 +62,40 @@ public data InvocationEntry [copy] {
 }
 
 public data BoundaryEnvelopeSpec [copy] {
-    present: bool;
+    present: bool8;
     boundary_id: u64;
     service_reach_hash: u64;
     invocations_start: u64;
     invocations_len: u64;
-    suspends: bool;
-    blocks: bool;
-    unconditional_termination: bool;
+    suspends: bool8;
+    blocks: bool8;
+    unconditional_termination: bool8;
 }
 
 public data EffectCeilingSpec [copy] {
-    has_declared_reach: bool;
+    has_declared_reach: bool8;
     declared_reach_hash: u64;
     published_reach_hash: u64;
-    has_declared_sync: bool;
+    has_declared_sync: bool8;
     declared_sync_hash: u64;
     published_sync_hash: u64;
-    crash_routes_match: bool;
-    has_fixed_suspend: bool;
-    fixed_suspend: bool;
-    published_may_suspend: bool;
-    has_fixed_block: bool;
-    fixed_block: bool;
-    published_may_block: bool;
+    crash_routes_match: bool8;
+    has_fixed_suspend: bool8;
+    fixed_suspend: bool8;
+    published_may_suspend: bool8;
+    has_fixed_block: bool8;
+    fixed_block: bool8;
+    published_may_block: bool8;
 }
 
 public data DeclContractSpec [copy] {
     id: u64;
-    has_declaration: bool;
-    commitment_nonzero: bool;
-    decl_may_suspend: bool;
-    decl_may_block: bool;
-    contract_may_suspend: bool;
-    contract_may_block: bool;
+    has_declaration: bool8;
+    commitment_nonzero: bool8;
+    decl_may_suspend: bool8;
+    decl_may_block: bool8;
+    contract_may_suspend: bool8;
+    contract_may_block: bool8;
     decl_param_type_count: u64;
     parameter_order_len: u64;
     erased_scalar_len: u64;
@@ -115,14 +115,14 @@ public data StructuralParamSpec [copy] {
 public machine valid_contract(
     row: CatalogContractSpec,
     index: u64
-) -> bool {
+) -> bool8 {
     row.id != 0 && row.id - 1 == index && row.identity_nonempty && (!row.has_requirement || row.requirement_nonempty)
 }
 
 public machine valid_machine_envelope(
     row: MachineEnvelopeSpec,
     index: u64
-) -> bool {
+) -> bool8 {
     !row.present || (row.machine_id != 0 && row.machine_id - 1 == index && row.machine_has_declaration)
 }
 
@@ -143,7 +143,7 @@ public machine validate_callable_catalog_and_envelopes(
             match m_err != ERR_OK {
                 true -> m_err,
                 false -> {
-                    let is_strict: bool = match boundaries.length < 2u64 {
+                    let is_strict: bool8 = match boundaries.length < 2u64 {
                         true -> true,
                         false -> boundaries_strictly_increasing(boundaries, 1u64)
                     };
@@ -214,7 +214,7 @@ public machine validate_callable_catalog_and_envelopes(
     machine boundaries_strictly_increasing(
         bs: @[BoundaryDeclSpec],
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires idx >= 1u64
         requires idx <= bs.length
         terminates by bs.length - idx {
@@ -273,7 +273,7 @@ public machine validate_callable_catalog_and_envelopes(
             arr: @[BoundaryDeclSpec],
             count: u64,
             idx: u64
-        ) -> bool
+        ) -> bool8
             requires count <= arr.length && idx >= 1u64 && idx <= count
             terminates by count - idx {
             transition idx < count {
@@ -829,7 +829,7 @@ public machine validate_callable_catalog_and_envelopes(
         sync_pool: @[u64],
         sync_idx: u64,
         sync_end: u64
-    ) -> bool
+    ) -> bool8
         requires inv_idx <= inv_end
         requires inv_end <= inv_pool.length
         requires sync_idx <= sync_end
@@ -888,7 +888,7 @@ public machine validate_callable_catalog_and_envelopes(
                                                         && b.sync_entries_start <= sync_pool.length && b.sync_entries_len <= sync_pool.length - b.sync_entries_start {
                                                     false -> ERR_ENVELOPE_DIFFERS,
                                                     true -> {
-                                                        let entries_ok: bool = service_entries_match(
+                                                        let entries_ok: bool8 = service_entries_match(
                                                             inv_pool,
                                                             row.invocations_start,
                                                             row.invocations_start + row.invocations_len,
@@ -946,7 +946,7 @@ public machine validate_callable_catalog_and_envelopes(
 // 1:1 with `validate_callable_contracts` body-selection check & body/decl contract ID disjointness.
 public machine validate_body_decl_contract_disjointness(
     body_contract_ids: @[u64],
-    body_has_selected_app: @[bool],
+    body_has_selected_app: @[bool8],
     decl_contract_ids: @[u64],
     scratch_sorted_body: @mutable [u64]
 ) -> u32 {
@@ -956,7 +956,7 @@ public machine validate_body_decl_contract_disjointness(
             match decl_contract_ids.length == 0u64 || body_contract_ids.length == 0u64 {
                 true -> ERR_OK,
                 false -> {
-                    let already_sorted: bool = match body_contract_ids.length < 2u64 {
+                    let already_sorted: bool8 = match body_contract_ids.length < 2u64 {
                         true -> true,
                         false -> ids_nondecreasing(body_contract_ids, 1u64)
                     };
@@ -977,9 +977,9 @@ public machine validate_body_decl_contract_disjointness(
     }
 
     machine any_selected(
-        flags: @[bool],
+        flags: @[bool8],
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires idx <= flags.length
         terminates by flags.length - idx {
         match idx >= flags.length {
@@ -995,7 +995,7 @@ public machine validate_body_decl_contract_disjointness(
     machine ids_nondecreasing(
         ids: @[u64],
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires idx >= 1u64
         requires idx <= ids.length
         terminates by ids.length - idx {
@@ -1116,7 +1116,7 @@ public machine validate_body_decl_contract_disjointness(
         sorted: @[u64],
         len: u64,
         needle: u64
-    ) -> bool
+    ) -> bool8
         requires len <= sorted.length {
         bsearch(sorted, len, needle, 0u64, len)
 
@@ -1126,7 +1126,7 @@ public machine validate_body_decl_contract_disjointness(
             needle: u64,
             lo: u64,
             hi: u64
-        ) -> bool
+        ) -> bool8
             requires len <= sorted.length
             requires lo <= hi
             terminates by hi - lo {

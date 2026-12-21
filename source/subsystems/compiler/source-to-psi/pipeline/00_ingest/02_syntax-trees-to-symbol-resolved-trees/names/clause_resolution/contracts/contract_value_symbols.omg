@@ -52,8 +52,8 @@ public const UNRESOLVED_EMPTY_OTHER: u8 = 3u8;
 // references without a supplied operand owner skip resolution and cloning.
 public machine type_reference_needs_value_resolution(
     type_ref_kind: u8,
-    has_valid_supplied_operand_owner: bool
-) -> bool {
+    has_valid_supplied_operand_owner: bool8
+) -> bool8 {
     match type_ref_kind == TYPE_REF_UNIT || type_ref_kind == TYPE_REF_CALLABLE {
         true -> false,
         false ->
@@ -70,9 +70,9 @@ public machine should_skip_callable_value_symbols(
     evidence_bound_count: u64,
     sig_type_param_count: u64,
     param_count: u64,
-    has_return_type: bool,
+    has_return_type: bool8,
     contract_count: u64
-) -> bool {
+) -> bool8 {
     evidence_bound_count == 0u64 && sig_type_param_count == 0u64 && param_count == 0u64 && !has_return_type && contract_count == 0u64
 }
 
@@ -81,7 +81,7 @@ public machine should_skip_callable_value_symbols(
 public machine should_resolve_contract_result_data(
     contract_count: u64,
     evidence_bound_count: u64
-) -> bool {
+) -> bool8 {
     contract_count > 0u64 || evidence_bound_count > 0u64
 }
 
@@ -142,9 +142,9 @@ public machine classify_contract_expr_action(
 // Decide unresolved-call diagnostic retention for a contract call: valid
 // targets clear the unresolved slot directly without cloning the call node.
 public machine classify_unresolved_contract_call(
-    target_symbol_valid: bool,
-    receiver_valid: bool,
-    receiver_is_name_path: bool
+    target_symbol_valid: bool8,
+    receiver_valid: bool8,
+    receiver_is_name_path: bool8
 ) -> u8 {
     match target_symbol_valid {
         true -> UNRESOLVED_CLEAR,
@@ -164,8 +164,8 @@ public machine classify_unresolved_contract_call(
 // result only when no formal parameter shadows `result`.
 public machine should_mark_reserved_result(
     member_count: u64,
-    first_is_result_spelling: bool,
-    params_reserve_result: bool
-) -> bool {
+    first_is_result_spelling: bool8,
+    params_reserve_result: bool8
+) -> bool8 {
     member_count == 1u64 && first_is_result_spelling && params_reserve_result
 }

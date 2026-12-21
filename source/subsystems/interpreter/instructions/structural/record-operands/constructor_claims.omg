@@ -15,14 +15,14 @@ public const CLAIM_MISMATCH: u64 = 1u64;
 public data ClaimBindingSpec [copy] {
     claim_id: u64;
     path_tag: u64;
-    is_active: bool;
-    already_live: bool;
+    is_active: bool8;
+    already_live: bool8;
 }
 
 public data TransportedClaim [copy] {
     claim_id: u64;
     path_tag: u64;
-    consumed: bool;
+    consumed: bool8;
 }
 
 public data BoundClaimResult [copy] {
@@ -32,7 +32,7 @@ public data BoundClaimResult [copy] {
 }
 
 machine pick_u64(
-    cond: bool,
+    cond: bool8,
     a: u64,
     b: u64
 ) -> u64 {
@@ -43,7 +43,7 @@ machine pick_u64(
 }
 
 machine pick_trans(
-    cond: bool,
+    cond: bool8,
     a: TransportedClaim,
     b: TransportedClaim
 ) -> TransportedClaim {
@@ -134,7 +134,7 @@ machine contains_bound_id(
     idx: u64,
     len: u64,
     claim_id: u64
-) -> bool
+) -> bool8
     requires idx <= MAX_OP_CLAIMS
     terminates by MAX_OP_CLAIMS - idx {
     transition (idx >= len || idx >= MAX_OP_CLAIMS) {
@@ -153,7 +153,7 @@ machine has_duplicate_unconsumed_transported_inner(
     claim_id: u64,
     scan_index: u64,
     transported_count: u64
-) -> bool
+) -> bool8
     requires scan_index <= MAX_OP_CLAIMS
     terminates by MAX_OP_CLAIMS - scan_index {
     transition (scan_index >= transported_count || scan_index >= MAX_OP_CLAIMS) {
@@ -172,7 +172,7 @@ machine has_duplicate_unconsumed_transported(
     trans: [TransportedClaim; 8],
     claim_index: u64,
     transported_count: u64
-) -> bool
+) -> bool8
     requires claim_index <= MAX_OP_CLAIMS
     terminates by MAX_OP_CLAIMS - claim_index {
     transition (claim_index >= transported_count || claim_index >= MAX_OP_CLAIMS) {
@@ -190,7 +190,7 @@ machine has_duplicate_unconsumed_transported(
 // Mirrors `bind_constructor_claims`.
 public machine bind_constructor_claims(
     origin: u64,
-    has_nominal_root: bool,
+    has_nominal_root: bool8,
     nominal_root_id: u64,
     bindings: [ClaimBindingSpec; 8],
     binding_count: u64,
@@ -209,7 +209,7 @@ public machine bind_constructor_claims(
 }
 
 machine bind_loop(
-    has_nominal_root: bool,
+    has_nominal_root: bool8,
     nominal_root_id: u64,
     bindings: [ClaimBindingSpec; 8],
     idx: u64,
@@ -380,7 +380,7 @@ machine contains_bound_id_slice(
     entry_index: u64,
     bound_count: u64,
     claim_id: u64
-) -> bool
+) -> bool8
     requires bound_count <= bound_ids.length
     requires entry_index <= bound_count
     terminates by bound_count - entry_index {
@@ -396,7 +396,7 @@ machine contains_bound_id_slice(
 }
 
 machine bind_claims_slice_loop(
-    has_nominal_root: bool,
+    has_nominal_root: bool8,
     nominal_root_id: u64,
     bindings: @[ClaimBindingSpec],
     binding_index: u64,
@@ -510,7 +510,7 @@ machine has_duplicate_unconsumed_transported_slice_inner(
     claim_id: u64,
     scan_index: u64,
     transported_count: u64
-) -> bool
+) -> bool8
     requires transported_count <= transported.length
     requires scan_index <= transported_count
     terminates by transported_count - scan_index {
@@ -530,7 +530,7 @@ machine has_duplicate_unconsumed_transported_slice(
     transported: @[TransportedClaim],
     claim_index: u64,
     transported_count: u64
-) -> bool
+) -> bool8
     requires transported_count <= transported.length
     requires claim_index <= transported_count
     terminates by transported_count - claim_index {
@@ -551,7 +551,7 @@ machine has_prior_active_binding_id_slice(
     prior_count: u64,
     claim_id: u64,
     scan_index: u64
-) -> bool
+) -> bool8
     requires prior_count <= bindings.length
     requires scan_index <= prior_count
     terminates by prior_count - scan_index {
@@ -568,7 +568,7 @@ machine has_prior_active_binding_id_slice(
 }
 
 machine preflight_bind_claims_slice_loop(
-    has_nominal_root: bool,
+    has_nominal_root: bool8,
     nominal_root_id: u64,
     bindings: @[ClaimBindingSpec],
     binding_index: u64,
@@ -578,7 +578,7 @@ machine preflight_bind_claims_slice_loop(
     remaining_unconsumed: u64,
     out_bound_capacity: u64,
     bound_count: u64
-) -> bool
+) -> bool8
     requires binding_count <= bindings.length
     requires binding_index <= binding_count
     requires transported_count <= transported.length
@@ -589,10 +589,10 @@ machine preflight_bind_claims_slice_loop(
         false -> {
             let spec: ClaimBindingSpec = bindings[binding_index];
             let match_index: u64 = find_transported_slice(transported, 0u64, transported_count, spec.claim_id);
-            let prior_active: bool = has_prior_active_binding_id_slice(bindings, binding_index, spec.claim_id, 0u64);
+            let prior_active: bool8 = has_prior_active_binding_id_slice(bindings, binding_index, spec.claim_id, 0u64);
             transition (!spec.is_active) {
                 true -> {
-                    let unconsumed_match: bool = match_index < transported_count && !prior_active;
+                    let unconsumed_match: bool8 = match_index < transported_count && !prior_active;
                     transition (unconsumed_match || spec.already_live) {
                         true -> false,
                         false ->
@@ -668,7 +668,7 @@ machine preflight_bind_claims_slice_loop(
 
 public machine bind_constructor_claims_slices(
     origin: u64,
-    has_nominal_root: bool,
+    has_nominal_root: bool8,
     nominal_root_id: u64,
     bindings: @[ClaimBindingSpec],
     binding_count: u64,

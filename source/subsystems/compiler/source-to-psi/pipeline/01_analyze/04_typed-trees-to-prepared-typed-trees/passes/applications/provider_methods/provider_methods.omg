@@ -3,7 +3,7 @@
 // `passes/specialization/conformances/provider_methods.rs`.
 
 public data SymbolKey [copy] {
-    valid: bool;
+    valid: bool8;
     arena_index: u32;
     generation: u32;
 }
@@ -33,35 +33,35 @@ public data PreparedPair [copy] {
 }
 
 public data PreparedPairSlot [copy] {
-    occupied: bool;
+    occupied: bool8;
     pair: PreparedPair;
 }
 
 public data PreparedPairSet [copy] {
     inline_entries: [PreparedPair; 16];
     inline_count: u64;
-    spilled: bool;
+    spilled: bool8;
     occupied_count: u64;
 }
 
 machine symbol_less(
     left_key: SymbolKey,
     right_key: SymbolKey
-) -> bool {
+) -> bool8 {
     left_key.arena_index < right_key.arena_index || (left_key.arena_index == right_key.arena_index && left_key.generation < right_key.generation)
 }
 
 machine symbol_equal(
     left_key: SymbolKey,
     right_key: SymbolKey
-) -> bool {
+) -> bool8 {
     left_key.arena_index == right_key.arena_index && left_key.generation == right_key.generation
 }
 
 machine provider_row_less(
     left_row: ProviderRow,
     right_row: ProviderRow
-) -> bool {
+) -> bool8 {
     match {
         symbol_less(left_row.requirement, right_row.requirement) -> true,
         !symbol_equal(left_row.requirement, right_row.requirement) -> false,
@@ -74,7 +74,7 @@ machine provider_row_less(
 machine provider_row_equal(
     left_row: ProviderRow,
     right_row: ProviderRow
-) -> bool {
+) -> bool8 {
     symbol_equal(left_row.requirement, right_row.requirement) && symbol_equal(left_row.provider, right_row.provider) && symbol_equal(
         left_row.member,
         right_row.member
@@ -84,7 +84,7 @@ machine provider_row_equal(
 machine prepared_pair_equal(
     left_pair: PreparedPair,
     right_pair: PreparedPair
-) -> bool {
+) -> bool8 {
     symbol_equal(left_pair.member, right_pair.member) && symbol_equal(left_pair.signature_symbol, right_pair.signature_symbol)
 }
 
@@ -103,7 +103,7 @@ machine is_providers_strictly_sorted_loop(
     rows: @[ProviderRow],
     check_index: u64,
     last_index: u64
-) -> bool
+) -> bool8
     requires check_index <= last_index, last_index < rows.length
     terminates by last_index - check_index {
     transition check_index < last_index {
@@ -245,7 +245,7 @@ public machine prepare_provider_rows(
             let unique_count: u64 = match raw_count == 1u64 {
                 true -> 1u64,
                 false -> {
-                    let already_sorted: bool = is_providers_strictly_sorted_loop(rows, 0u64, raw_count - 1u64);
+                    let already_sorted: bool8 = is_providers_strictly_sorted_loop(rows, 0u64, raw_count - 1u64);
                     match already_sorted {
                         true -> raw_count,
                         false -> {
@@ -376,7 +376,7 @@ machine find_inline_prepared_pair_loop(
     count: u64,
     pair: PreparedPair,
     entry_index: u64
-) -> bool
+) -> bool8
     requires count <= entries.length && entry_index <= count
     terminates by count - entry_index {
     match entry_index < count {
@@ -394,7 +394,7 @@ machine lookup_open_prepared_pair_loop(
     pair: PreparedPair,
     slot_index: u64,
     remaining_probes: u64
-) -> bool
+) -> bool8
     requires slots.length > 0u64 && slot_index < slots.length
     terminates by remaining_probes {
     match remaining_probes == 0u64 {
@@ -423,7 +423,7 @@ public machine prepared_pair_set_contains(
     set: @PreparedPairSet,
     overflow_slots: @[PreparedPairSlot],
     pair: PreparedPair
-) -> bool {
+) -> bool8 {
     match set.spilled {
         false -> {
             let current_inline: u64 = match set.inline_count <= INLINE_PREPARED_PAIR_LIMIT {
@@ -512,7 +512,7 @@ machine spill_inline_prepared_pairs_loop(
     count: u64,
     slots: @mutable [PreparedPairSlot],
     entry_index: u64
-) -> bool
+) -> bool8
     requires slots.length > 0u64 && count <= entries.length && entry_index <= count
     terminates by count - entry_index {
     match entry_index < count {
@@ -551,7 +551,7 @@ machine copy_occupied_prepared_pair_slots_loop(
     old_slots: @[PreparedPairSlot],
     new_slots: @mutable [PreparedPairSlot],
     slot_index: u64
-) -> bool
+) -> bool8
     requires new_slots.length > 0u64 && slot_index <= old_slots.length
     terminates by old_slots.length - slot_index {
     transition slot_index < old_slots.length {
@@ -580,7 +580,7 @@ public machine prepared_pair_set_rehash_into(
     set: @PreparedPairSet,
     old_slots: @[PreparedPairSlot],
     new_slots: @mutable [PreparedPairSlot]
-) -> bool {
+) -> bool8 {
     match set.spilled {
         false -> true,
         true -> {
@@ -629,7 +629,7 @@ public machine prepared_pair_set_insert(
                                 true -> PREPARED_PAIR_INSERT_FULL,
                                 false -> {
                                     clear_prepared_pair_slots_loop(overflow_slots, 0u64);
-                                    let spilled_ok: bool = spill_inline_prepared_pairs_loop(@set.inline_entries[..], current_inline, overflow_slots, 0u64);
+                                    let spilled_ok: bool8 = spill_inline_prepared_pairs_loop(@set.inline_entries[..], current_inline, overflow_slots, 0u64);
                                     match spilled_ok {
                                         false -> PREPARED_PAIR_INSERT_FULL,
                                         true -> {
@@ -677,7 +677,7 @@ public machine prepared_pair_set_insert(
 }
 
 public data ProviderScanCache [copy] {
-    has_scanned_revision: bool;
+    has_scanned_revision: bool8;
     last_applied_signatures_revision: u64;
 }
 
@@ -686,10 +686,10 @@ public data ProviderScanCache [copy] {
 // applied callable signatures changed since the last scan.
 public machine should_rescan_provider_applications(
     provider_count: u64,
-    providers_grew: bool,
+    providers_grew: bool8,
     cache: ProviderScanCache,
     current_applied_signatures_revision: u64
-) -> bool {
+) -> bool8 {
     match provider_count == 0u64 {
         true -> false,
         false -> providers_grew || !cache.has_scanned_revision || cache.last_applied_signatures_revision != current_applied_signatures_revision

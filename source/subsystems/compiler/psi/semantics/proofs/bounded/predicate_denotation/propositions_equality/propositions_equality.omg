@@ -117,7 +117,7 @@ machine header_to_arena(
 machine eq_term_equal(
     left_term: EqTerm,
     right_term: EqTerm
-) -> bool
+) -> bool8
     reaches none {
     left_term.kind == right_term.kind && left_term.a == right_term.a && left_term.b == right_term.b && left_term.c == right_term.c && left_term.val == right_term.val
 }
@@ -143,7 +143,7 @@ machine find_interned_term(
 
 machine eq_term_children_valid(
     term: EqTerm
-) -> bool
+) -> bool8
     reaches none {
     match term.kind {
         0u8 -> true,
@@ -223,7 +223,7 @@ public machine eq_intern(
 public machine eq_arena_header_init(
     header: @mutable EqArenaHeader,
     terms: @mutable [EqTerm]
-) -> bool
+) -> bool8
     reaches none {
     header.count = 0u32;
     header.two = eq_intern_slice(header, terms, EqTerm { kind: TK_TWO, a: 0u32, b: 0u32, c: 0u32, val: 0i64 });
@@ -239,7 +239,7 @@ public machine eq_arena_init(
 )
     reaches none {
     mutable header: EqArenaHeader = arena_to_header(arena);
-    let _initialized: bool = eq_arena_header_init(@mutable header, @mutable arena.terms[..]);
+    let _initialized: bool8 = eq_arena_header_init(@mutable header, @mutable arena.terms[..]);
     header_to_arena(arena, header);
 }
 
@@ -661,12 +661,12 @@ data IdGraphHeader [copy] {
     vert_count: u32;
     term_map_len: u32;
     edge_count: u32;
-    overflow: bool;
+    overflow: bool8;
 }
 
 data BfsState [copy] {
     q_len: u32;
-    overflow: bool;
+    overflow: bool8;
 }
 
 machine empty_equation(
@@ -716,8 +716,8 @@ machine fill_u8_slice(
 }
 
 machine fill_bool_slice(
-    values: @mutable [bool],
-    fill_value: bool,
+    values: @mutable [bool8],
+    fill_value: bool8,
     slot_index: u64
 )
     requires slot_index <= values.length
@@ -1251,15 +1251,15 @@ public machine order_transitivity_evidence_slice(
     let first_term: EqTerm = get_term_slice(header, terms, first_type);
     let second_term: EqTerm = get_term_slice(header, terms, second_type);
     let goal_term: EqTerm = get_term_slice(header, terms, goal_type);
-    let first_is_order: bool = first_term.kind == 9u8 || first_term.kind == 10u8;
-    let second_is_order: bool = second_term.kind == 9u8 || second_term.kind == 10u8;
-    let goal_is_order: bool = goal_term.kind == 9u8 || goal_term.kind == 10u8;
+    let first_is_order: bool8 = first_term.kind == 9u8 || first_term.kind == 10u8;
+    let second_is_order: bool8 = second_term.kind == 9u8 || second_term.kind == 10u8;
+    let goal_is_order: bool8 = goal_term.kind == 9u8 || goal_term.kind == 10u8;
     match first_is_order && second_is_order && goal_is_order {
         false -> INVALID_U32,
         _ -> {
-            let first_is_strict: bool = first_term.kind == 9u8;
-            let second_is_strict: bool = second_term.kind == 9u8;
-            let goal_is_strict: bool = goal_term.kind == 9u8;
+            let first_is_strict: bool8 = first_term.kind == 9u8;
+            let second_is_strict: bool8 = second_term.kind == 9u8;
+            let goal_is_strict: bool8 = goal_term.kind == 9u8;
             match goal_is_strict == (first_is_strict || second_is_strict) && first_term.b == second_term.a && first_term.a == goal_term.a && second_term.b == goal_term.b {
                 false -> INVALID_U32,
                 _ -> {
@@ -1318,9 +1318,9 @@ public machine order_substitution_evidence_slice(
     match (relation_term.kind == 9u8 || relation_term.kind == 10u8) && goal_term.kind == relation_term.kind && equation_term.kind == 8u8 && equation_term.a == int_type {
         false -> INVALID_U32,
         _ -> {
-            let strict: bool = relation_term.kind == 9u8;
-            let left_ok: bool = endpoint_side == 0u8 && relation_term.b == goal_term.b;
-            let right_ok: bool = endpoint_side == 1u8 && relation_term.a == goal_term.a;
+            let strict: bool8 = relation_term.kind == 9u8;
+            let left_ok: bool8 = endpoint_side == 0u8 && relation_term.b == goal_term.b;
+            let right_ok: bool8 = endpoint_side == 1u8 && relation_term.a == goal_term.a;
             match left_ok || right_ok {
                 false -> INVALID_U32,
                 _ -> {
@@ -1446,7 +1446,7 @@ public machine closed_atomic_inhabitant(
 public machine order_contradiction_slice(
     header: @mutable EqArenaHeader,
     terms: @mutable [EqTerm],
-    strict: bool,
+    strict: bool8,
     left_term: u32,
     right_term: u32,
     left_value: i64,
@@ -1470,7 +1470,7 @@ public machine order_contradiction_slice(
 
 public machine order_contradiction(
     arena: @mutable EqArena,
-    strict: bool,
+    strict: bool8,
     left_term: u32,
     right_term: u32,
     left_value: i64,
@@ -1511,8 +1511,8 @@ machine closed_relation_refutation_core_slice(
         8u8 ->
             match premise_term.a == two_type {
                 true -> {
-                    let is_10: bool = premise_term.b == two_one && premise_term.c == two_zero;
-                    let is_01: bool = premise_term.b == two_zero && premise_term.c == two_one;
+                    let is_10: bool8 = premise_term.b == two_one && premise_term.c == two_zero;
+                    let is_01: bool8 = premise_term.b == two_zero && premise_term.c == two_one;
                     match is_10 || is_01 {
                         true ->
                             eq_intern_slice(
@@ -2185,7 +2185,7 @@ machine memo_contains_key(
     memo_count: u64,
     key: u64,
     memo_index: u64
-) -> bool
+) -> bool8
     requires memo_index <= memo.length
     reaches none
     terminates by memo.length - memo_index {
@@ -2235,7 +2235,7 @@ machine search_conjunction_refutation(
     premise_stack: @mutable [u32],
     evidence_stack: @mutable [u32],
     stack_depth: u64,
-    visited: @mutable [bool],
+    visited: @mutable [bool8],
     remaining_unvisited: u64,
     inh_stack: @mutable [InhFrame],
     term_state: @mutable [u8],
@@ -2345,7 +2345,7 @@ machine leaf_may_be_refutable(
     header: @EqArenaHeader,
     terms: @[EqTerm],
     premise_term_id: u32
-) -> bool
+) -> bool8
     reaches none {
     let premise_term: EqTerm = get_term_slice(header, terms, premise_term_id);
     match premise_term.kind {
@@ -2384,9 +2384,9 @@ machine conjunction_has_refutable_leaf(
     terms: @[EqTerm],
     premise_stack: @mutable [u32],
     stack_depth: u64,
-    visited: @mutable [bool],
+    visited: @mutable [bool8],
     remaining_unvisited: u64
-) -> bool
+) -> bool8
     requires stack_depth <= premise_stack.length && stack_depth <= 1000000u64 && remaining_unvisited <= 1000000u64
     reaches none
     terminates by 2u64 * remaining_unvisited + stack_depth {
@@ -2435,7 +2435,7 @@ public machine refute_conjunction_slice(
     goal: u32,
     premise_stack: @mutable [u32],
     evidence_stack: @mutable [u32],
-    visited: @mutable [bool],
+    visited: @mutable [bool8],
     inh_stack: @mutable [InhFrame],
     term_state: @mutable [u8],
     term_val: @mutable [u32]
@@ -2492,7 +2492,7 @@ machine run_coercion_search(
     header: @mutable EqArenaHeader,
     terms: @mutable [EqTerm],
     work: CoerceWork,
-    descending: bool,
+    descending: bool8,
     current_result: u32,
     remaining_budget: u32,
     frames: @mutable [CoerceFrame],
@@ -2505,7 +2505,7 @@ machine run_coercion_search(
     term_val: @mutable [u32],
     ref_p_stack: @mutable [u32],
     ref_e_stack: @mutable [u32],
-    ref_visited: @mutable [bool]
+    ref_visited: @mutable [bool8]
 ) -> CoercionResult
     requires remaining_budget <= 4000000u32
         && (stack_depth as u64) <= frames.length
@@ -3827,7 +3827,7 @@ public machine oriented_coercion_slice(
     term_val: @mutable [u32],
     ref_p_stack: @mutable [u32],
     ref_e_stack: @mutable [u32],
-    ref_visited: @mutable [bool]
+    ref_visited: @mutable [bool8]
 ) -> CoercionResult
     reaches none {
     mutable memo_len: [u32; 1];
@@ -3873,7 +3873,7 @@ public machine oriented_coercion(
     mutable term_val: [u32; 128] = zero_value::<[u32; 128]>();
     mutable ref_p_stack: [u32; 64];
     mutable ref_e_stack: [u32; 64];
-    mutable ref_visited: [bool; 128] = zero_value::<[bool; 128]>();
+    mutable ref_visited: [bool8; 128] = zero_value::<[bool8; 128]>();
     let coercion_result: CoercionResult = oriented_coercion_slice(
         @mutable header,
         @mutable arena.terms[..],

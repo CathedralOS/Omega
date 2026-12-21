@@ -97,30 +97,30 @@ public data LinuxKernelCallSpec [copy] {
 }
 
 public data LinuxFilesystemWriteConfig [copy] {
-    admitted: bool;
-    is_darwin: bool;
-    confined: bool;
+    admitted: bool8;
+    is_darwin: bool8;
+    confined: bool8;
     authority_status: u8;
-    standard_streams_only: bool;
-    is_private: bool;
-    has_darwin_mapped: bool;
+    standard_streams_only: bool8;
+    is_private: bool8;
+    has_darwin_mapped: bool8;
 }
 
 public data LinuxIoDispatchDecision [copy] {
     route: u8;
     immediate_status: i64;
-    sets_darwin_errno: bool;
+    sets_darwin_errno: bool8;
 }
 
 public data LinuxImportAdmissionResult [copy] {
     status: u8;
     operation: u8;
-    is_arm64: bool;
+    is_arm64: bool8;
     effect: u8;
     captured_count: u64;
     metadata_extent: u64;
     authority_status: u8;
-    confined: bool;
+    confined: bool8;
 }
 
 // Mirrors `target::LinuxFilesystemOperation::from_syscall`.
@@ -204,7 +204,7 @@ public machine resolve_linux_filesystem_syscall(
 
 // Mirrors `linux.rs::metadata_extent`.
 public machine linux_metadata_extent(
-    is_arm64: bool
+    is_arm64: bool8
 ) -> u64 {
     match is_arm64 {
         true -> LINUX_STAT_BYTES_ARM64,
@@ -215,7 +215,7 @@ public machine linux_metadata_extent(
 // Mirrors `linux.rs::Operand::structural`.
 public machine linux_operand_is_structural(
     operand_kind: u8
-) -> bool {
+) -> bool8 {
     operand_kind == LINUX_OPERAND_PATH || operand_kind == LINUX_OPERAND_INPUT_32 || operand_kind == LINUX_OPERAND_METADATA || operand_kind == LINUX_OPERAND_INPUT_VIEW
         || operand_kind == LINUX_OPERAND_OUTPUT_VIEW
 }
@@ -223,7 +223,7 @@ public machine linux_operand_is_structural(
 // Mirrors `linux.rs::Operand::captured`.
 public machine linux_operand_is_captured(
     operand_kind: u8
-) -> bool {
+) -> bool8 {
     operand_kind == LINUX_OPERAND_PATH || operand_kind == LINUX_OPERAND_INPUT_32 || operand_kind == LINUX_OPERAND_METADATA
 }
 
@@ -244,7 +244,7 @@ public machine linux_operand_native_bytes(
 // Mirrors `linux.rs::Operand::formal`.
 public machine linux_operand_formal(
     operand_kind: u8,
-    is_arm64: bool
+    is_arm64: bool8
 ) -> |fs_core|::FormalParameter {
     match operand_kind == LINUX_OPERAND_DIRECTORY || operand_kind == LINUX_OPERAND_DESCRIPTOR || operand_kind == LINUX_OPERAND_VALUE_I32 {
         true ->
@@ -698,11 +698,11 @@ public machine count_linux_captured_operands(
 // Mirrors `linux.rs::matching_host`.
 public machine matching_linux_kernel_host(
     policy: |fs_core|::FilesystemContextPolicy,
-    is_system_call: bool,
+    is_system_call: bool8,
     target_profile: u8,
     host_profile: u8
-) -> bool {
-    let is_linux_target: bool = target_profile == |fs_core|::TARGET_LINUX_X64 || target_profile == |fs_core|::TARGET_LINUX_ARM64;
+) -> bool8 {
+    let is_linux_target: bool8 = target_profile == |fs_core|::TARGET_LINUX_X64 || target_profile == |fs_core|::TARGET_LINUX_ARM64;
     is_system_call && is_linux_target && (policy.is_private || target_profile == host_profile)
 }
 
@@ -721,16 +721,16 @@ public machine check_linux_filesystem_authority(
 // Mirrors `LinuxFilesystemWrite::admit`.
 public machine admit_linux_filesystem_write(
     policy: |fs_core|::FilesystemContextPolicy,
-    has_darwin_mapped: bool,
-    is_system_call: bool,
-    is_darwin_descriptor_import: bool,
+    has_darwin_mapped: bool8,
+    is_system_call: bool8,
+    is_darwin_descriptor_import: bool8,
     target_profile: u8,
     host_profile: u8,
     service_admission_status: u8
 ) -> LinuxFilesystemWriteConfig {
     let auth_status: u8 = check_linux_filesystem_authority(policy, service_admission_status);
-    let confined: bool = |fs_core|::is_context_confined(policy);
-    let darwin_private: bool = policy.is_private && is_darwin_descriptor_import;
+    let confined: bool8 = |fs_core|::is_context_confined(policy);
+    let darwin_private: bool8 = policy.is_private && is_darwin_descriptor_import;
     match darwin_private {
         true ->
             LinuxFilesystemWriteConfig {
@@ -743,7 +743,7 @@ public machine admit_linux_filesystem_write(
                 has_darwin_mapped: has_darwin_mapped
             },
         false -> {
-            let darwin_mapped_match: bool = has_darwin_mapped && is_darwin_descriptor_import && target_profile == host_profile;
+            let darwin_mapped_match: bool8 = has_darwin_mapped && is_darwin_descriptor_import && target_profile == host_profile;
             match darwin_mapped_match {
                 true ->
                     LinuxFilesystemWriteConfig {
@@ -756,9 +756,9 @@ public machine admit_linux_filesystem_write(
                         has_darwin_mapped: has_darwin_mapped
                     },
                 false -> {
-                    let is_linux_syscall: bool = is_system_call && (target_profile == |fs_core|::TARGET_LINUX_X64 || target_profile == |fs_core|::TARGET_LINUX_ARM64);
-                    let streams_match: bool = policy.standard_streams_only && is_linux_syscall;
-                    let host_match: bool = matching_linux_kernel_host(policy, is_system_call, target_profile, host_profile);
+                    let is_linux_syscall: bool8 = is_system_call && (target_profile == |fs_core|::TARGET_LINUX_X64 || target_profile == |fs_core|::TARGET_LINUX_ARM64);
+                    let streams_match: bool8 = policy.standard_streams_only && is_linux_syscall;
+                    let host_match: bool8 = matching_linux_kernel_host(policy, is_system_call, target_profile, host_profile);
                     LinuxFilesystemWriteConfig {
                         admitted: streams_match || host_match,
                         is_darwin: false,
@@ -838,16 +838,16 @@ public machine evaluate_linux_io_dispatch(
 // A status-only (`i32`) call may discard its result (`Unit`); a count or offset (`i64`) may not.
 public machine admit_linux_filesystem_import(
     policy: |fs_core|::FilesystemContextPolicy,
-    is_system_call: bool,
+    is_system_call: bool8,
     target_profile: u8,
     host_profile: u8,
     syscall_number: i64,
-    parameters_match: bool,
-    result_is_unit: bool,
-    result_is_signed_scalar: bool,
+    parameters_match: bool8,
+    result_is_unit: bool8,
+    result_is_signed_scalar: bool8,
     result_scalar_bits: u16,
-    exact_foreign_call_admitted: bool,
-    captured_layouts_valid: bool,
+    exact_foreign_call_admitted: bool8,
+    captured_layouts_valid: bool8,
     service_admission_status: u8
 ) -> LinuxImportAdmissionResult {
     let empty_result: LinuxImportAdmissionResult = LinuxImportAdmissionResult {
@@ -867,9 +867,9 @@ public machine admit_linux_filesystem_import(
             match operation == LINUX_FS_OP_NONE {
                 true -> empty_result,
                 false -> {
-                    let is_arm64: bool = target_profile == |fs_core|::TARGET_LINUX_ARM64;
+                    let is_arm64: bool8 = target_profile == |fs_core|::TARGET_LINUX_ARM64;
                     let spec: LinuxKernelCallSpec = describe_linux_kernel_call(operation);
-                    let result_matches: bool = match result_is_signed_scalar {
+                    let result_matches: bool8 = match result_is_signed_scalar {
                         true -> result_scalar_bits == spec.result_bits,
                         false -> result_is_unit && spec.result_bits == 32u16
                     };
@@ -961,7 +961,7 @@ public machine validate_linux_scalar_operand(
 
 // Mirrors `LinuxFilesystemImport::result` signed carrier bounds check.
 public machine validate_linux_result_carrier(
-    result_is_unit: bool,
+    result_is_unit: bool8,
     carrier_bits: u16,
     kernel_status: i64
 ) -> u8 {

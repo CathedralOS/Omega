@@ -60,32 +60,32 @@ public const SCALAR_REC_ERR_OUTPUT_BUFFER_CAPACITY: u8 = 24u8;
 
 public data WordScalarSpec [copy] {
     kind: u8;
-    has_known_width: bool;
+    has_known_width: bool8;
     bit_width: u16;
-    is_signed: bool;
-    is_address: bool;
+    is_signed: bool8;
+    is_address: bool8;
 }
 
 public data AuthoredScalarFieldStorage [copy] {
     kind: u8;
     byte_offset: u64;
-    has_stored_scalar: bool;
+    has_stored_scalar: bool8;
     stored_scalar: WordScalarSpec;
 }
 
 public data RecordFieldDecl [copy] {
     field_id: u64;
-    is_erased: bool;
-    is_scalar_or_ieee_float: bool;
+    is_erased: bool8;
+    is_scalar_or_ieee_float: bool8;
     field_scalar: WordScalarSpec;
     storage: AuthoredScalarFieldStorage;
 }
 
 public data NativeParamEntry [copy] {
     native_ordinal: u32;
-    origin_is_semantic_formal: bool;
+    origin_is_semantic_formal: bool8;
     formal_ordinal: u32;
-    shape_is_semantic: bool;
+    shape_is_semantic: bool8;
     semantic_shape_root: u16;
 }
 
@@ -103,28 +103,28 @@ public data ValueGraphField [copy] {
 }
 
 public data ScalarRecordAdmissionInput [copy] {
-    result_is_structural: bool;
+    result_is_structural: bool8;
     result_structural_type_id: u64;
     result_multiplicity: u8;
     result_qualification_count: u64;
     result_projected_qualification_count: u64;
     decl_structural_parameter_count: u64;
-    parameter_order_all_scalar_matching_count: bool;
-    result_type_found: bool;
-    result_shape_is_record: bool;
-    result_has_quotient_carrier: bool;
+    parameter_order_all_scalar_matching_count: bool8;
+    result_type_found: bool8;
+    result_shape_is_record: bool8;
+    result_has_quotient_carrier: bool8;
     record_storage_kind: u8;
-    has_application: bool;
-    application_plan_matches_binding: bool;
-    application_commitment_nonzero: bool;
-    binding_has_locator: bool;
-    application_target_matches_locator: bool;
+    has_application: bool8;
+    application_plan_matches_binding: bool8;
+    application_commitment_nonzero: bool8;
+    binding_has_locator: bool8;
+    application_target_matches_locator: bool8;
     application_opaque_count: u64;
-    native_parameters_present: bool;
-    application_has_result: bool;
+    native_parameters_present: bool8;
+    application_has_result: bool8;
     application_result_root: u16;
-    abi_classification_succeeded: bool;
-    exact_foreign_call_admitted: bool;
+    abi_classification_succeeded: bool8;
+    exact_foreign_call_admitted: bool8;
 }
 
 public data ScalarRecordAdmissionOutcome [copy] {
@@ -136,7 +136,7 @@ public data ScalarRecordAdmissionOutcome [copy] {
 public machine word_scalars_equal(
     left: WordScalarSpec,
     right: WordScalarSpec
-) -> bool
+) -> bool8
     reaches none {
     left.kind == right.kind && left.has_known_width == right.has_known_width && left.bit_width == right.bit_width && left.is_signed == right.is_signed
         && left.is_address == right.is_address
@@ -166,7 +166,7 @@ public machine has_authored_c_scalar_storage(
     storage: AuthoredScalarFieldStorage,
     expected_offset: u64,
     expected_scalar: WordScalarSpec
-) -> bool
+) -> bool8
     reaches none {
     match storage.kind == FIELD_STORAGE_NONE {
         true -> true,
@@ -193,7 +193,7 @@ machine scalar_params_equal_loop(
     decl_params: @[WordScalarSpec],
     expected_params: @[WordScalarSpec],
     index: u64
-) -> bool
+) -> bool8
     requires decl_params.length == expected_params.length
     requires index <= decl_params.length
     terminates by decl_params.length - index
@@ -212,7 +212,7 @@ machine validate_record_fields_loop(
     fields: @[RecordFieldDecl],
     expected_field_types: @[WordScalarSpec],
     ordinal: u64
-) -> bool
+) -> bool8
     requires fields.length == expected_field_types.length
     requires ordinal <= fields.length
     terminates by fields.length - ordinal
@@ -226,7 +226,7 @@ machine validate_record_fields_loop(
                     let field: RecordFieldDecl = fields[ordinal];
                     let expected: WordScalarSpec = expected_field_types[ordinal];
                     let expected_offset: u64 = ordinal * 8u64;
-                    let field_ok: bool = !field.is_erased && field.is_scalar_or_ieee_float && word_scalars_equal(field.field_scalar, expected)
+                    let field_ok: bool8 = !field.is_erased && field.is_scalar_or_ieee_float && word_scalars_equal(field.field_scalar, expected)
                         && has_authored_c_scalar_storage(field.storage, expected_offset, expected);
                     match field_ok {
                         false -> false,
@@ -241,7 +241,7 @@ machine validate_native_parameters_loop(
     native_parameters: @[NativeParamEntry],
     app_param_roots: @[u16],
     ordinal: u64
-) -> bool
+) -> bool8
     requires native_parameters.length == app_param_roots.length
     requires ordinal <= native_parameters.length
     terminates by native_parameters.length - ordinal
@@ -254,7 +254,7 @@ machine validate_native_parameters_loop(
                 true -> {
                     let param: NativeParamEntry = native_parameters[ordinal];
                     let ord32: u32 = ordinal as u32;
-                    let ok: bool = param.native_ordinal == ord32 && param.origin_is_semantic_formal && param.formal_ordinal == ord32 && param.shape_is_semantic
+                    let ok: bool8 = param.native_ordinal == ord32 && param.origin_is_semantic_formal && param.formal_ordinal == ord32 && param.shape_is_semantic
                         && param.semantic_shape_root == app_param_roots[ordinal];
                     match ok {
                         false -> false,
@@ -374,13 +374,13 @@ public machine admit_c_word_record(
     match !input.result_is_structural {
         true -> fail_admission(SCALAR_REC_ERR_NOT_STRUCTURAL_RESULT),
         false -> {
-            let params_match: bool = decl_scalar_params.length == expected_scalar_params.length && scalar_params_equal_loop(
+            let params_match: bool8 = decl_scalar_params.length == expected_scalar_params.length && scalar_params_equal_loop(
                 decl_scalar_params,
                 expected_scalar_params,
                 0u64
             );
-            let mult_ok: bool = input.result_multiplicity == MULTIPLICITY_UNRESTRICTED || input.result_multiplicity == MULTIPLICITY_AFFINE;
-            let sig_ok: bool = params_match && input.decl_structural_parameter_count == 0u64 && input.parameter_order_all_scalar_matching_count
+            let mult_ok: bool8 = input.result_multiplicity == MULTIPLICITY_UNRESTRICTED || input.result_multiplicity == MULTIPLICITY_AFFINE;
+            let sig_ok: bool8 = params_match && input.decl_structural_parameter_count == 0u64 && input.parameter_order_all_scalar_matching_count
                 && mult_ok && input.result_qualification_count == 0u64 && input.result_projected_qualification_count == 0u64;
             match !sig_ok {
                 true -> fail_admission(SCALAR_REC_ERR_SIGNATURE_CONTRACT),
@@ -394,8 +394,8 @@ public machine admit_c_word_record(
                                     match input.record_storage_kind == RECORD_STORAGE_TARGET_LAYOUT {
                                         true -> fail_admission(SCALAR_REC_ERR_UNRESOLVED_TARGET_LAYOUT),
                                         false -> {
-                                            let forbidden_storage: bool = input.record_storage_kind == RECORD_STORAGE_ACCESS_VIEW || input.record_storage_kind == RECORD_STORAGE_ACCESSOR;
-                                            let fields_ok: bool = !input.result_has_quotient_carrier && !forbidden_storage && record_fields.length == expected_field_types.length
+                                            let forbidden_storage: bool8 = input.record_storage_kind == RECORD_STORAGE_ACCESS_VIEW || input.record_storage_kind == RECORD_STORAGE_ACCESSOR;
+                                            let fields_ok: bool8 = !input.result_has_quotient_carrier && !forbidden_storage && record_fields.length == expected_field_types.length
                                                 && validate_record_fields_loop(record_fields, expected_field_types, 0u64);
                                             match !fields_ok {
                                                 true -> fail_admission(SCALAR_REC_ERR_FIELDS_OR_STORAGE),
@@ -403,7 +403,7 @@ public machine admit_c_word_record(
                                                     match !input.has_application {
                                                         true -> fail_admission(SCALAR_REC_ERR_MISSING_APPLICATION),
                                                         false -> {
-                                                            let app_ok: bool = app_param_roots.length == expected_scalar_params.length && input.application_plan_matches_binding
+                                                            let app_ok: bool8 = app_param_roots.length == expected_scalar_params.length && input.application_plan_matches_binding
                                                                 && input.application_commitment_nonzero && input.binding_has_locator && input.application_target_matches_locator
                                                                 && input.application_opaque_count == 0u64;
                                                             match !app_ok {
@@ -412,7 +412,7 @@ public machine admit_c_word_record(
                                                                     match !input.native_parameters_present {
                                                                         true -> fail_admission(SCALAR_REC_ERR_NATIVE_PARAMS_ABSENT),
                                                                         false -> {
-                                                                            let native_params_ok: bool = native_parameters.length == expected_scalar_params.length
+                                                                            let native_params_ok: bool8 = native_parameters.length == expected_scalar_params.length
                                                                                 && validate_native_parameters_loop(native_parameters, app_param_roots, 0u64);
                                                                             match !native_params_ok {
                                                                                 true -> fail_admission(SCALAR_REC_ERR_NATIVE_PARAM_ORDER),

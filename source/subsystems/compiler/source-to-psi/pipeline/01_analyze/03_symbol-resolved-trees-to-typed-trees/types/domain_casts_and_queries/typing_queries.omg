@@ -2,21 +2,21 @@
 // Mirrors `03_symbol-resolved-trees-to-typed-trees/src/types/typing_queries/expression_types.rs`.
 
 public data MatchArmType [copy] {
-    is_anonymous_numeric: bool;
-    has_type: bool;
+    is_anonymous_numeric: bool8;
+    has_type: bool8;
     type_id: u32;
-    is_numeric_builtin: bool;
+    is_numeric_builtin: bool8;
 }
 
 public data TypeJoinResult [copy] {
-    valid: bool;
+    valid: bool8;
     type_id: u32;
 }
 
 // OperandKind codes: 0 = Other, 1 = BuiltinType, 2 = TypeParameter
 public data BinaryOperandInfo [copy] {
-    is_anonymous: bool;
-    has_type: bool;
+    is_anonymous: bool8;
+    has_type: bool8;
     symbol_id: u32;
     type_id: u32;
     kind: u8;
@@ -33,8 +33,8 @@ public machine join_match_arm_types(
         arms: @[MatchArmType],
         index: u64,
         declared: TypeJoinResult,
-        declared_is_numeric: bool,
-        has_anonymous: bool
+        declared_is_numeric: bool8,
+        has_anonymous: bool8
     ) -> TypeJoinResult
         requires index <= arms.length
         terminates by arms.length - index {
@@ -58,8 +58,8 @@ public machine join_match_arm_types(
 }
 
 public machine resolve_arithmetic_binary_type(
-    is_shift: bool,
-    is_bitwise_or_non_exact_policy: bool,
+    is_shift: bool8,
+    is_bitwise_or_non_exact_policy: bool8,
     left: BinaryOperandInfo,
     right: BinaryOperandInfo
 ) -> TypeJoinResult {
@@ -69,16 +69,16 @@ public machine resolve_arithmetic_binary_type(
         false ->
             match is_shift {
                 true -> {
-                    let left_ok: bool = !left.is_anonymous && (left.kind == 1u8 || left.kind == 2u8);
-                    let right_ok: bool = right.is_anonymous || right.kind == 1u8 || right.kind == 2u8;
+                    let left_ok: bool8 = !left.is_anonymous && (left.kind == 1u8 || left.kind == 2u8);
+                    let right_ok: bool8 = right.is_anonymous || right.kind == 1u8 || right.kind == 2u8;
                     match left_ok && right_ok {
                         true -> TypeJoinResult { valid: true, type_id: left.type_id },
                         false -> invalid
                     }
                 },
                 false -> {
-                    let left_valid: bool = left.is_anonymous || left.kind == 1u8 || (is_bitwise_or_non_exact_policy && left.kind == 2u8);
-                    let right_valid: bool = right.is_anonymous || right.kind == 1u8 || (is_bitwise_or_non_exact_policy && right.kind == 2u8);
+                    let left_valid: bool8 = left.is_anonymous || left.kind == 1u8 || (is_bitwise_or_non_exact_policy && left.kind == 2u8);
+                    let right_valid: bool8 = right.is_anonymous || right.kind == 1u8 || (is_bitwise_or_non_exact_policy && right.kind == 2u8);
                     match !left_valid || !right_valid {
                         true -> invalid,
                         false ->

@@ -22,7 +22,7 @@ machine local(
     pool: @[u8],
     scope: u8,
     owner: |provenance|::PackageKeyIdentity
-) -> bool {
+) -> bool8 {
     let path: |custody|::TextSpan = file.path;
     let source: |custody|::TextSpan = file.source;
     transition {

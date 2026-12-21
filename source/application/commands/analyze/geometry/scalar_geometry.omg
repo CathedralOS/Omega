@@ -7,7 +7,7 @@ use {psi_declaration_encoding}/declarations/places.omg;
 use {psi_wire_structural_field_wire}/structural_field_wire.omg as fields;
 
 public data Shape [copy] {
-    ok: bool;
+    ok: bool8;
     size: u32;
     alignment: u32;
 }
@@ -27,7 +27,7 @@ machine measured(
 
 machine fixed_integer(
     scalar: |places|::ScalarTypeWire
-) -> bool {
+) -> bool8 {
     scalar.tag == |places|::SCALAR_INTEGER && (scalar.sub_tag == |places|::INT_WIRE_SIGNED || scalar.sub_tag == |places|::INT_WIRE_UNSIGNED)
 }
 
@@ -71,12 +71,12 @@ machine from_native(
 
 public machine has_storage_codec(
     scalar: |places|::ScalarTypeWire
-) -> bool {
+) -> bool8 {
     |terminal|::scalar_storage_codec_ok(scalar_spec(scalar))
 }
 
 public machine reference(
-    carries_codec: bool
+    carries_codec: bool8
 ) -> Shape {
     from_native(|terminal|::reference_shape(carries_codec))
 }

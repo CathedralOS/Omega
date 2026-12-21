@@ -10,11 +10,11 @@ public const GOAL_UNSIGNED_DIVISOR: u8 = 2u8;
 public const GOAL_SHIFT_COUNT: u8 = 3u8;
 
 public data RangeRequirement [copy] {
-    applicable: bool;
-    is_address_model: bool;
+    applicable: bool8;
+    is_address_model: bool8;
     min_val: u64;
     max_val: u64;
-    zero_admitted: bool;
+    zero_admitted: bool8;
 }
 
 public data Interval [copy] {
@@ -23,7 +23,7 @@ public data Interval [copy] {
 }
 
 public data EvalIntervalResult [copy] {
-    ok: bool;
+    ok: bool8;
     interval: Interval;
 }
 
@@ -51,7 +51,7 @@ machine max_u64(
 // in `target_scalar_ranges_from`.
 public machine classify_unsigned_goal_requirement(
     goal_kind: u8,
-    is_address: bool,
+    is_address: bool8,
     carrier_bits: u64,
     carrier_max: u64
 ) -> RangeRequirement {
@@ -237,7 +237,7 @@ public machine proves_fixed_unsigned_range(
     stack: @mutable [Interval],
     min_req: u64,
     max_req: u64
-) -> bool
+) -> bool8
     requires step_len <= steps.length {
     let res: EvalIntervalResult = eval_rpn_loop(steps, step_len, 0u64, stack, 0u64);
     res.ok && res.interval.low >= min_req && res.interval.high <= max_req

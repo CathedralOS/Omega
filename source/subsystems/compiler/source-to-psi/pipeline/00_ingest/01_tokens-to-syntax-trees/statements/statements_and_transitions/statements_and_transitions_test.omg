@@ -26,7 +26,7 @@ public trait Stage01StatementsAndTransitionsTests {
 }
 
 machine assert_true(
-    condition: bool
+    condition: bool8
 )
     crashes? Trap {
     transition condition {
@@ -254,7 +254,7 @@ machine expression_frame(
     step: |subjects|::SubjectStep,
     pos: u64,
     end: u64,
-    list: bool
+    list: bool8
 ) -> |subjects|::SubjectFrame
     crashes? Trap {
     match step {

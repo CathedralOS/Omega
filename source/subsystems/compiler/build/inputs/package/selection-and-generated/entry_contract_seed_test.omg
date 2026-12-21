@@ -28,7 +28,7 @@ public machine with_storage<const Test: ContractTest>()
 }
 
 machine require_true(
-    condition: bool
+    condition: bool8
 )
     crashes? Trap {
     match condition {
@@ -93,15 +93,15 @@ public machine default_product_contracts(
                 let slot: |targets|::EntrySlotInfo = |targets|::profile_program_entry_slot(profile);
                 let package: u8 = slot.physical_contract_package;
                 mutable projection: |driver|::SourceTargetProfile;
-                let found: bool = |seed|::project_installed_contract(@storage.sources, profile, @mutable projection);
-                require_true(found == (package != 0) && projection.has_entry_contract == found);
+                let found: bool8 = |seed|::project_installed_contract(@storage.sources, profile, @mutable projection);
+                require_true(found == (package != 0) && projection.has_entry_contract == (found == true));
                 match found && package > 0 && (package as u64) <= |selection|::CONTRACT_COUNT {
                     true -> {
                         let expected: |blake3|::Hash = |blake3|::Hash { bytes: rust_commitment(package) };
                         let actual: |blake3|::Hash = |blake3|::Hash { bytes: projection.entry_contract.source_digest };
                         require_true(|blake3|::hash_eq(@expected, @actual));
                         let source: |driver|::EntryContractSourceFile = storage.sources.files[(package - 1) as u64];
-                        require_true(|driver|::entry_contract_owns_file(projection.entry_contract, source, @storage.bytes[..]));
+                        require_true(|driver|::entry_contract_owns_file(projection.entry_contract, source, @storage.bytes[..]) == true);
                     },
                     false -> {}
                 };

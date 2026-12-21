@@ -145,7 +145,7 @@ public data CallableConformanceHeader [copy] {
     partition_count: u64;
     trait_lifetime_count: u64;
     argument_count: u64;
-    has_alias: bool;
+    has_alias: bool8;
     alias_start: u64;
     alias_length: u64;
 }
@@ -244,7 +244,7 @@ public machine writer_push_u8(
 public machine writer_push_bool(
     writer: @mutable PolicyBinaryWriter,
     output_buffer: @mutable [u8],
-    flag: bool
+    flag: bool8
 ) -> u8
     reaches none {
     let encoded_byte: u8 = match flag {
@@ -518,7 +518,7 @@ public machine encode_crash_summary_header(
     output_buffer: @mutable [u8],
     interface_tag: u8,
     published_route_count: u64,
-    has_structural_requirements: bool,
+    has_structural_requirements: bool8,
     inferred_tag: u8,
     inferred_causes: @[u8]
 ) -> u8

@@ -31,14 +31,14 @@ public machine rewrite_rule_mask(
 
 public machine valid_rewrite_selection(
     selected: u8
-) -> bool {
+) -> bool8 {
     let registered: u8 = REWRITE_MASK_CALL_MARKERS | REWRITE_MASK_TERMINATES | REWRITE_MASK_EFFECT_CLAUSES | REWRITE_MASK_INVOKES;
     selected != 0u8 && (selected & registered) == selected
 }
 
 public machine rewrite_rule_is_valid(
     rule: u8
-) -> bool
+) -> bool8
     reaches none {
     (rule as u64) < RULE_COUNT
 }
@@ -87,7 +87,7 @@ public machine rewrite_rule_from_name(
             true -> {
                 let rule: u8 = index as u8;
                 let registered: @[u8] = rewrite_rule_name(rule);
-                let exact: bool = |source_text|::source_bytes_eq(
+                let exact: bool8 = |source_text|::source_bytes_eq(
                     name,
                     |source_text|::SourceByteRange { start: 0u64, end: name.length },
                     registered,
@@ -103,7 +103,7 @@ public machine rewrite_rule_from_name(
 }
 
 public data RuleWriteResult [copy] {
-    ok: bool;
+    ok: bool8;
     written_length: u64;
 }
 

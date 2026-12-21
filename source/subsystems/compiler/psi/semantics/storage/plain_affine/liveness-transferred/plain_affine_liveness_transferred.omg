@@ -27,10 +27,10 @@ public data OpEventRow [copy] {
     block_id: u64;
     ordinal: u64;
     op_id: u64;
-    defines_root: bool;
+    defines_root: bool8;
     kind: u64;
-    store_value_is_root: bool;
-    uses_root_non_owned: bool;
+    store_value_is_root: bool8;
+    uses_root_non_owned: bool8;
 }
 
 public data MoveRow [copy] {
@@ -43,7 +43,7 @@ public data MoveRow [copy] {
 }
 
 public data SecondMoveResult [copy] {
-    found: bool;
+    found: bool8;
     operation_id: u64;
     root_place: u64;
 }
@@ -63,11 +63,11 @@ public data LastUseRow [copy] {
 // --- Transferred-input second-move detection (transferred_inputs.rs) ---
 
 public machine dominates(
-    dom_matrix: @[bool],
+    dom_matrix: @[bool8],
     block_count: u64,
     a: u64,
     b: u64
-) -> bool {
+) -> bool8 {
     match a < block_count && b < block_count && block_count <= 4294967295u64 {
         false -> false,
         true -> {
@@ -81,13 +81,13 @@ public machine dominates(
 }
 
 public machine position_before(
-    dom_matrix: @[bool],
+    dom_matrix: @[bool8],
     block_count: u64,
     earlier_blk: u64,
     earlier_ord: u64,
     later_blk: u64,
     later_ord: u64
-) -> bool {
+) -> bool8 {
     match earlier_blk == later_blk {
         true -> earlier_ord < later_ord,
         false -> dominates(dom_matrix, block_count, earlier_blk, later_blk)
@@ -95,23 +95,23 @@ public machine position_before(
 }
 
 machine stays_moved_ops_loop(
-    dom_matrix: @[bool],
+    dom_matrix: @[bool8],
     block_count: u64,
     ops: @[OpEventRow],
     idx: u64,
-    has_producer_def: bool,
+    has_producer_def: bool8,
     producer_op: u64,
     first_blk: u64,
     first_ord: u64,
-    defined: bool
-) -> bool
+    defined: bool8
+) -> bool8
     requires idx <= ops.length
     terminates by ops.length - idx {
     match idx < ops.length {
         false -> defined,
         true -> {
             let op: OpEventRow = ops[idx];
-            let def_ok: bool = match op.defines_root {
+            let def_ok: bool8 = match op.defines_root {
                 false -> true,
                 true ->
                     !defined && has_producer_def && op.op_id == producer_op && position_before(
@@ -126,8 +126,8 @@ machine stays_moved_ops_loop(
             match def_ok {
                 false -> false,
                 true -> {
-                    let next_defined: bool = defined || op.defines_root;
-                    let safe_kind: bool = op.kind == OP_READ || op.kind == OP_OWNED_MOVE || (op.kind == OP_FIELD_STORE && !op.store_value_is_root
+                    let next_defined: bool8 = defined || op.defines_root;
+                    let safe_kind: bool8 = op.kind == OP_READ || op.kind == OP_OWNED_MOVE || (op.kind == OP_FIELD_STORE && !op.store_value_is_root
                         && position_before(dom_matrix, block_count, op.block_id, op.ordinal, first_blk, first_ord));
                     match !safe_kind && op.uses_root_non_owned {
                         true -> false,
@@ -141,14 +141,14 @@ machine stays_moved_ops_loop(
 }
 
 public machine stays_moved(
-    dom_matrix: @[bool],
+    dom_matrix: @[bool8],
     block_count: u64,
     def_info: PlaceDefInfo,
     ops: @[OpEventRow],
-    terminator_borrows_root: bool,
+    terminator_borrows_root: bool8,
     first_blk: u64,
     first_ord: u64
-) -> bool {
+) -> bool8 {
     match terminator_borrows_root {
         true -> false,
         false ->
@@ -171,7 +171,7 @@ machine path_is_prefix_loop(
     b_start: u64,
     len: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= len && a_start <= paths.length && len <= paths.length - a_start && b_start <= paths.length && len <= paths.length - b_start
     terminates by len - idx {
     match idx < len {
@@ -190,7 +190,7 @@ public machine paths_prefix_overlap(
     a_len: u64,
     b_start: u64,
     b_len: u64
-) -> bool {
+) -> bool8 {
     let min_len: u64 = match a_len <= b_len {
         true -> a_len,
         false -> b_len
@@ -202,23 +202,23 @@ public machine paths_prefix_overlap(
 }
 
 machine find_earlier_move_loop(
-    dom_matrix: @[bool],
+    dom_matrix: @[bool8],
     block_count: u64,
     def_info: PlaceDefInfo,
     ops: @[OpEventRow],
-    terminator_borrows_root: bool,
+    terminator_borrows_root: bool8,
     moves: @[MoveRow],
     paths: @[u64],
     later: MoveRow,
     first_idx: u64
-) -> bool
+) -> bool8
     requires first_idx <= moves.length
     terminates by moves.length - first_idx {
     match first_idx < moves.length {
         false -> false,
         true -> {
             let first: MoveRow = moves[first_idx];
-            let hit: bool = first.root_place == later.root_place && paths_prefix_overlap(
+            let hit: bool8 = first.root_place == later.root_place && paths_prefix_overlap(
                 paths,
                 first.path_start,
                 first.path_len,
@@ -242,11 +242,11 @@ machine find_earlier_move_loop(
 }
 
 machine find_second_move_loop(
-    dom_matrix: @[bool],
+    dom_matrix: @[bool8],
     block_count: u64,
     def_info: PlaceDefInfo,
     ops: @[OpEventRow],
-    terminator_borrows_root: bool,
+    terminator_borrows_root: bool8,
     moves: @[MoveRow],
     paths: @[u64],
     later_idx: u64
@@ -270,11 +270,11 @@ machine find_second_move_loop(
 }
 
 public machine find_second_transferred_move(
-    dom_matrix: @[bool],
+    dom_matrix: @[bool8],
     block_count: u64,
     def_info: PlaceDefInfo,
     ops: @[OpEventRow],
-    terminator_borrows_root: bool,
+    terminator_borrows_root: bool8,
     moves: @[MoveRow],
     paths: @[u64]
 ) -> SecondMoveResult {
@@ -305,12 +305,12 @@ machine fill_u64_loop(
 
 data UnionSuccsResult [copy] {
     mask: u64;
-    ok: bool;
+    ok: bool8;
 }
 
 data SweepStepResult [copy] {
-    changed: bool;
-    ok: bool;
+    changed: bool8;
+    ok: bool8;
 }
 
 machine union_succs_loop(
@@ -340,7 +340,7 @@ machine liveness_sweep_loop(
     succs: @[u64],
     live: @mutable [u64],
     idx: u64,
-    changed: bool
+    changed: bool8
 ) -> SweepStepResult
     requires idx <= transfers.length && transfers.length == live.length
     terminates by transfers.length - idx {
@@ -380,7 +380,7 @@ machine liveness_fixpoint_loop(
     live: @mutable [u64],
     steps: u64,
     max_steps: u64
-) -> bool
+) -> bool8
     requires transfers.length == live.length
     requires steps <= max_steps
     terminates by max_steps - steps {
@@ -405,7 +405,7 @@ public machine live_entries_fixpoint(
     succs: @[u64],
     live_out: @mutable [u64],
     fuel: u64
-) -> bool {
+) -> bool8 {
     let live_len: u64 = live_out.length;
     match transfers.length == live_len {
         false -> {
@@ -414,7 +414,7 @@ public machine live_entries_fixpoint(
         },
         true -> {
             fill_u64_loop(live_out, 0u64, live_len, 0u64);
-            let ok: bool = liveness_fixpoint_loop(transfers, succs, live_out, 0u64, fuel);
+            let ok: bool8 = liveness_fixpoint_loop(transfers, succs, live_out, 0u64, fuel);
             match ok {
                 true -> true,
                 false -> {
@@ -479,13 +479,13 @@ public machine borrowed_address_is_live(
 
 data EnqueuePredsResult [copy] {
     length: u64;
-    ok: bool;
+    ok: bool8;
 }
 
 machine seed_liveness_worklist_loop(
     block_count: u64,
     live_out: @mutable [u64],
-    queued: @mutable [bool],
+    queued: @mutable [bool8],
     worklist: @mutable [u64],
     block_index: u64
 )
@@ -511,7 +511,7 @@ machine enqueue_predecessors_loop(
     block_count: u64,
     edge_cursor: u64,
     edge_end: u64,
-    queued: @mutable [bool],
+    queued: @mutable [bool8],
     worklist: @mutable [u64],
     worklist_length: u64
 ) -> EnqueuePredsResult
@@ -563,11 +563,11 @@ machine liveness_worklist_drain_loop(
     incoming_slots: @[u64],
     block_count: u64,
     live_out: @mutable [u64],
-    queued: @mutable [bool],
+    queued: @mutable [bool8],
     worklist: @mutable [u64],
     worklist_length: u64,
     remaining_steps: u64
-) -> bool
+) -> bool8
     requires block_count <= transfers.length
     requires block_count < incoming_offsets.length
     requires block_count <= live_out.length
@@ -667,17 +667,17 @@ public machine live_entries_worklist(
     incoming_slots: @[u64],
     block_count: u64,
     live_out: @mutable [u64],
-    queued: @mutable [bool],
+    queued: @mutable [bool8],
     worklist: @mutable [u64],
     step_budget: u64
-) -> bool
+) -> bool8
     requires block_count <= transfers.length
     requires block_count < incoming_offsets.length
     requires block_count <= live_out.length
     requires block_count <= queued.length
     requires block_count <= worklist.length {
     seed_liveness_worklist_loop(block_count, live_out, queued, worklist, 0u64);
-    let ok: bool = liveness_worklist_drain_loop(
+    let ok: bool8 = liveness_worklist_drain_loop(
         transfers,
         succs,
         incoming_offsets,
@@ -707,7 +707,7 @@ public machine live_entries_worklist(
 public const MOVE_BUCKET_EMPTY: u32 = 4294967295u32;
 
 public data MoveBucketsOutcome [copy] {
-    ok: bool;
+    ok: bool8;
     multi_count: u64;
 }
 

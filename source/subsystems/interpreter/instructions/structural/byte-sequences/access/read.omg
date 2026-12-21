@@ -6,12 +6,12 @@
 use access/storage.omg as st;
 
 public data ScalarByteCell [copy] {
-    is_unsigned_u8: bool;
+    is_unsigned_u8: bool8;
     value: u64;
 }
 
 public data ByteGetResult [copy] {
-    ok: bool;
+    ok: bool8;
     byte: u8;
 }
 
@@ -21,7 +21,7 @@ machine validate_cells_loop(
     cells: @[ScalarByteCell],
     idx: u64,
     end: u64
-) -> bool
+) -> bool8
     requires idx <= end
     terminates by end - idx {
     transition (idx >= end || idx >= cells.length) {
@@ -40,7 +40,7 @@ public machine validate_cells_window(
     cells: @[ScalarByteCell],
     start: u64,
     end: u64
-) -> bool {
+) -> bool8 {
     transition (start > end || end > cells.length) {
         true -> false,
         false -> validate_cells_loop(cells, start, end)
@@ -54,7 +54,7 @@ public machine contiguous_bytes_equal_loop(
     right_start: u64,
     len: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= len
     terminates by len - idx {
     transition (idx >= len) {
@@ -88,7 +88,7 @@ public machine contiguous_equals_cells_loop(
     cells_start: u64,
     len: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= len
     terminates by len - idx {
     transition (idx >= len) {
@@ -174,7 +174,7 @@ public machine validate_component_loan_window(
     base: u64,
     offset: u64,
     length: u64
-) -> bool {
+) -> bool8 {
     transition (base > |st|::U64_MAX_VALUE - offset) {
         true -> false,
         false -> {
@@ -236,7 +236,7 @@ public machine zeroed_copy_to(
 public machine zeroed_equals_zeroed(
     left: ZeroedByteRead,
     right: ZeroedByteRead
-) -> bool {
+) -> bool8 {
     left.length == right.length
 }
 
@@ -245,7 +245,7 @@ machine all_contiguous_bytes_zero_loop(
     start: u64,
     byte_length: u64,
     offset: u64
-) -> bool
+) -> bool8
     requires offset <= byte_length
     terminates by byte_length - offset {
     transition (offset >= byte_length) {
@@ -275,7 +275,7 @@ public machine zeroed_equals_contiguous(
     bytes: @[u8],
     start: u64,
     byte_length: u64
-) -> bool {
+) -> bool8 {
     transition (view.length != byte_length || start > |st|::U64_MAX_VALUE - byte_length || start + byte_length > bytes.length) {
         true -> false,
         false -> all_contiguous_bytes_zero_loop(bytes, start, byte_length, 0u64)
@@ -287,7 +287,7 @@ machine all_cells_zero_loop(
     start: u64,
     cell_length: u64,
     offset: u64
-) -> bool
+) -> bool8
     requires offset <= cell_length
     terminates by cell_length - offset {
     transition (offset >= cell_length) {
@@ -318,7 +318,7 @@ public machine zeroed_equals_cells(
     cells: @[ScalarByteCell],
     start: u64,
     cell_length: u64
-) -> bool {
+) -> bool8 {
     transition (view.length != cell_length || start > |st|::U64_MAX_VALUE - cell_length || start + cell_length > cells.length) {
         true -> false,
         false -> all_cells_zero_loop(cells, start, cell_length, 0u64)

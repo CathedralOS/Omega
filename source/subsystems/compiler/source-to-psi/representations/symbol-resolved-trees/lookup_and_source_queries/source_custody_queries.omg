@@ -26,29 +26,29 @@ public data DeclarationCustody [copy] {
 public data ProvenanceSymbolRow [copy] {
     parent: u32;
     generated_from: u32;
-    has_source_span: bool;
+    has_source_span: bool8;
     source_id: u32;
     origin: u8;
-    has_package_id: bool;
+    has_package_id: bool8;
     package_id: u32;
-    is_builtin_atom: bool;
-    is_explicit_import_core_file: bool;
+    is_builtin_atom: bool8;
+    is_explicit_import_core_file: bool8;
 }
 
 public data ProductCandidate [copy] {
     symbol: u32;
-    authorized: bool;
-    exact_path: bool;
-    short_name_matches: bool;
-    is_operator: bool;
-    is_token_bound_machine: bool;
+    authorized: bool8;
+    exact_path: bool8;
+    short_name_matches: bool8;
+    is_operator: bool8;
+    is_token_bound_machine: bool8;
     path_id: u32;
     package_id: u32;
     source_package_id: u32;
 }
 
 public data ProductSelection [copy] {
-    found: bool;
+    found: bool8;
     symbol: u32;
 }
 
@@ -133,7 +133,7 @@ public machine provenance_owner(
 }
 
 machine fallback_custody(
-    is_builtin: bool
+    is_builtin: bool8
 ) -> DeclarationCustody {
     match is_builtin {
         true -> DeclarationCustody { tag: CUSTODY_TOOLCHAIN, package_id: 0u32 },
@@ -182,7 +182,7 @@ public machine declaration_custody(
 public machine is_ambient_toolchain_symbol(
     rows: @[ProvenanceSymbolRow],
     symbol: u32
-) -> bool {
+) -> bool8 {
     let owner: u32 = provenance_owner(rows, symbol);
     match owner == INVALID_SYMBOL {
         true -> true,
@@ -209,20 +209,20 @@ public machine is_ambient_toolchain_symbol(
 machine same_product_family(
     left: ProductCandidate,
     right: ProductCandidate
-) -> bool {
-    let compatible_kind: bool = (left.is_operator && right.is_operator) || (left.is_token_bound_machine && right.is_token_bound_machine);
+) -> bool8 {
+    let compatible_kind: bool8 = (left.is_operator && right.is_operator) || (left.is_token_bound_machine && right.is_token_bound_machine);
     compatible_kind && left.path_id == right.path_id && left.package_id == right.package_id && left.source_package_id == right.source_package_id
 }
 
 machine find_product_declaration_loop(
     candidates: @[ProductCandidate],
     len: u64,
-    allow_short_name: bool,
+    allow_short_name: bool8,
     idx: u64,
-    has_selected: bool,
+    has_selected: bool8,
     selected_idx: u64,
-    selected_exact: bool,
-    ambiguous: bool
+    selected_exact: bool8,
+    ambiguous: bool8
 ) -> ProductSelection
     requires len <= candidates.length
     requires idx <= len
@@ -239,7 +239,7 @@ machine find_product_declaration_loop(
                 true -> ProductSelection { found: false, symbol: 0u32 },
                 false -> {
                     let cand: ProductCandidate = candidates[idx];
-                    let eligible: bool = cand.authorized && (cand.exact_path || (allow_short_name && cand.short_name_matches));
+                    let eligible: bool8 = cand.authorized && (cand.exact_path || (allow_short_name && cand.short_name_matches));
                     match eligible {
                         false ->
                             find_product_declaration_loop(candidates, len, allow_short_name, idx + 1u64, has_selected, selected_idx, selected_exact, ambiguous),
@@ -250,7 +250,7 @@ machine find_product_declaration_loop(
                                     match cand.exact_path == selected_exact && selected_idx < candidates.length {
                                         true -> {
                                             let prev: ProductCandidate = candidates[selected_idx];
-                                            let next_ambiguous: bool = match !ambiguous && prev.symbol != cand.symbol {
+                                            let next_ambiguous: bool8 = match !ambiguous && prev.symbol != cand.symbol {
                                                 true -> !same_product_family(prev, cand),
                                                 false -> ambiguous
                                             };
@@ -287,7 +287,7 @@ machine find_product_declaration_loop(
 public machine find_product_declaration(
     candidates: @[ProductCandidate],
     len: u64,
-    allow_short_name: bool
+    allow_short_name: bool8
 ) -> ProductSelection
     requires len <= candidates.length {
     find_product_declaration_loop(candidates, len, allow_short_name, 0u64, false, 0u64, false, false)

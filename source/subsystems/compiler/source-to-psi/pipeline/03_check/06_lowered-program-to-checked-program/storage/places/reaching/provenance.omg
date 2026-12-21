@@ -36,7 +36,7 @@ public data SelectorStability [copy] {
     selector: u64;
     from_block: u64;
     to_block: u64;
-    same_eval: bool;
+    same_eval: bool8;
 }
 
 // Pairwise index relation at a given block between two index selectors
@@ -49,7 +49,7 @@ public data IndexRelationFact [copy] {
 }
 
 public data IndexSuffixResult [copy] {
-    matched: bool;
+    matched: bool8;
     suffix_offset: u64;
     suffix_len: u64;
 }
@@ -109,7 +109,7 @@ public machine named_case_lookup(
 machine segment_eq(
     a: BackingSegment,
     b: BackingSegment
-) -> bool {
+) -> bool8 {
     a.kind == b.kind && a.value == b.value
 }
 
@@ -131,7 +131,7 @@ machine has_runtime_index_step(
     offset: u64,
     len: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires offset <= segments.length
     requires len <= segments.length - offset
     requires idx <= len
@@ -152,7 +152,7 @@ machine lookup_same_evaluation_step(
     from_block: u64,
     to_block: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= stabilities.length
     terminates by stabilities.length - idx {
     match idx < stabilities.length {
@@ -180,7 +180,7 @@ machine lookup_index_relation_step(
         false -> INDEX_REL_UNKNOWN,
         true -> {
             let f: IndexRelationFact = relations[idx];
-            let matched: bool = f.block_id == block_id && ((f.left_selector == left_sel && f.right_selector == right_sel) || (f.left_selector == right_sel
+            let matched: bool8 = f.block_id == block_id && ((f.left_selector == left_sel && f.right_selector == right_sel) || (f.left_selector == right_sel
                 && f.right_selector == left_sel));
             match matched {
                 true -> f.relation,
@@ -198,7 +198,7 @@ machine all_runtime_selectors_stable_step(
     to_block: u64,
     stabilities: @[SelectorStability],
     idx: u64
-) -> bool
+) -> bool8
     requires offset <= segments.length
     requires len <= segments.length - offset
     requires idx <= len
@@ -227,7 +227,7 @@ machine disjoint_segments_step(
     use_block: u64,
     relations: @[IndexRelationFact],
     idx: u64
-) -> bool
+) -> bool8
     requires left_offset <= segments.length
     requires common_len <= segments.length - left_offset
     requires right_offset <= segments.length
@@ -266,12 +266,12 @@ public machine row_disjoint_from_watched(
     use_block: u64,
     stabilities: @[SelectorStability],
     relations: @[IndexRelationFact]
-) -> bool {
+) -> bool8 {
     match row_path.root_id == watched_path.root_id && row_path.seg_offset <= segments.length && row_path.seg_len <= segments.length - row_path.seg_offset
             && watched_path.seg_offset <= segments.length && watched_path.seg_len <= segments.length - watched_path.seg_offset {
         false -> false,
         true -> {
-            let any_runtime: bool = has_runtime_index_step(segments, row_path.seg_offset, row_path.seg_len, 0u64) || has_runtime_index_step(
+            let any_runtime: bool8 = has_runtime_index_step(segments, row_path.seg_offset, row_path.seg_len, 0u64) || has_runtime_index_step(
                 segments,
                 watched_path.seg_offset,
                 watched_path.seg_len,
@@ -280,7 +280,7 @@ public machine row_disjoint_from_watched(
             match any_runtime {
                 false -> false,
                 true -> {
-                    let stable: bool = all_runtime_selectors_stable_step(
+                    let stable: bool8 = all_runtime_selectors_stable_step(
                         segments,
                         row_path.seg_offset,
                         row_path.seg_len,
@@ -313,7 +313,7 @@ machine equal_prefix_segments_step(
     relation_block: u64,
     relations: @[IndexRelationFact],
     idx: u64
-) -> bool
+) -> bool8
     requires written_offset <= segments.length
     requires prefix_len <= segments.length - written_offset
     requires goal_offset <= segments.length
@@ -356,7 +356,7 @@ public machine proved_index_suffix(
         false -> IndexSuffixResult { matched: false, suffix_offset: 0u64, suffix_len: 0u64 },
         true -> {
             let prefix_len: u64 = written_path.seg_len;
-            let any_runtime: bool = has_runtime_index_step(segments, written_path.seg_offset, prefix_len, 0u64) || has_runtime_index_step(
+            let any_runtime: bool8 = has_runtime_index_step(segments, written_path.seg_offset, prefix_len, 0u64) || has_runtime_index_step(
                 segments,
                 goal_path.seg_offset,
                 prefix_len,
@@ -365,8 +365,15 @@ public machine proved_index_suffix(
             match any_runtime {
                 false -> IndexSuffixResult { matched: false, suffix_offset: 0u64, suffix_len: 0u64 },
                 true -> {
-                    let stable: bool = all_runtime_selectors_stable_step(segments, written_path.seg_offset, prefix_len, row_block, use_block, stabilities, 0u64)
-                        && all_runtime_selectors_stable_step(segments, goal_path.seg_offset, prefix_len, use_block, use_block, stabilities, 0u64);
+                    let stable: bool8 = all_runtime_selectors_stable_step(
+                        segments,
+                        written_path.seg_offset,
+                        prefix_len,
+                        row_block,
+                        use_block,
+                        stabilities,
+                        0u64
+                    ) && all_runtime_selectors_stable_step(segments, goal_path.seg_offset, prefix_len, use_block, use_block, stabilities, 0u64);
                     match stable && equal_prefix_segments_step(segments, written_path.seg_offset, goal_path.seg_offset, prefix_len, use_block, relations, 0u64) {
                         true ->
                             IndexSuffixResult {
@@ -391,14 +398,14 @@ public machine row_covers_window_at(
     target_block: u64,
     stabilities: @[SelectorStability],
     relations: @[IndexRelationFact]
-) -> bool {
+) -> bool8 {
     match written_path.root_id == target_path.root_id && written_path.seg_len <= target_path.seg_len && written_path.seg_offset <= segments.length
             && written_path.seg_len <= segments.length - written_path.seg_offset && target_path.seg_offset <= segments.length && target_path.seg_len <= segments.length - target_path.seg_offset
             && written_path.seg_len <= segments.length - target_path.seg_offset {
         false -> false,
         true -> {
             let prefix_len: u64 = written_path.seg_len;
-            let any_runtime: bool = has_runtime_index_step(segments, written_path.seg_offset, prefix_len, 0u64) || has_runtime_index_step(
+            let any_runtime: bool8 = has_runtime_index_step(segments, written_path.seg_offset, prefix_len, 0u64) || has_runtime_index_step(
                 segments,
                 target_path.seg_offset,
                 prefix_len,
@@ -407,7 +414,7 @@ public machine row_covers_window_at(
             match any_runtime {
                 false -> false,
                 true -> {
-                    let stable: bool = all_runtime_selectors_stable_step(
+                    let stable: bool8 = all_runtime_selectors_stable_step(
                         segments,
                         target_path.seg_offset,
                         prefix_len,
@@ -426,8 +433,8 @@ public machine row_covers_window_at(
 // Mirrors provenance.rs::current_extent lines 307-314.
 public machine current_extent(
     producer_owner_block: u64,
-    crossed_entries: @[bool]
-) -> bool {
+    crossed_entries: @[bool8]
+) -> bool8 {
     match producer_owner_block < crossed_entries.length {
         false -> false,
         true -> !crossed_entries[producer_owner_block]

@@ -9,7 +9,7 @@ public data BinPosNode [copy] {
 }
 
 public data BinPosBuildResult [copy] {
-    ok: bool;
+    ok: bool8;
     root: u32;
     next_slot: u64;
 }
@@ -33,13 +33,13 @@ public machine cmp3_flip(
 
 public machine cmp3_is_lt(
     c: u8
-) -> bool {
+) -> bool8 {
     c == 0u8
 }
 
 public machine cmp3_is_eq(
     c: u8
-) -> bool {
+) -> bool8 {
     c == 1u8
 }
 

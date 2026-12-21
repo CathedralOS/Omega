@@ -9,7 +9,7 @@ use {psi_closed_predicates}/evaluators/budget.omg as predicate_budget;
 public data VerifierScratch {
     // Cluster 1 scratch buffers.
     reachable_selected_masks: [u64; 8];
-    reachable_unresolved_flags: [bool; 8];
+    reachable_unresolved_flags: [bool8; 8];
     refinement_value_pairs: [|callable_refinement|::IdPair; 8];
     refinement_place_pairs: [|callable_refinement|::IdPair; 8];
     refinement_actual_lanes: [|callable_refinement|::EvidenceLane; 8];
@@ -31,7 +31,7 @@ public data VerifierScratch {
     // Cluster 3 scratch buffers.
     membership_bound_path: [u64; 8];
     membership_restored_facts: [|membership_contracts|::EmittedFact; 8];
-    quotient_visited: [bool; 8];
+    quotient_visited: [bool8; 8];
     quotient_stack: [u64; 8];
     predicate_work_stack: [|predicate_budget|::BudgetWorkItem; 64];
     predicate_val_stack: [|bignum|::BigInt; 136];

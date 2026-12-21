@@ -11,7 +11,7 @@ public data TypeNode [copy] {
 
 public data Parameter [copy] {
     name: |ids|::Identifier;
-    erased: bool;
+    erased: bool8;
     annotation: |spans|::PageHandle;
 }
 
@@ -23,7 +23,7 @@ public data Body [copy] {
 
 public data Definition [copy] {
     name: |ids|::Identifier;
-    is_public: bool;
+    is_public: bool8;
     type_parameters: |spans|::PageHandleSpan;
     parameters: |spans|::PageHandleSpan;
     result: |spans|::PageHandle;

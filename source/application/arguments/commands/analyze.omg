@@ -16,12 +16,12 @@ data Step [copy] {
 
 data AnalyzeParseState {
     result: |request|::AnalyzeRequest;
-    all: bool;
-    has_min_padding: bool;
-    has_min_padding_percent: bool;
-    has_min_element_size: bool;
-    has_max_access_percent: bool;
-    has_min_allocation: bool;
+    all: bool8;
+    has_min_padding: bool8;
+    has_min_padding_percent: bool8;
+    has_min_element_size: bool8;
+    has_max_access_percent: bool8;
+    has_min_allocation: bool8;
 }
 
 machine option_error(
@@ -33,7 +33,7 @@ machine option_error(
 }
 
 machine set_flag(
-    flag: @mutable bool
+    flag: @mutable bool8
 ) -> Step {
     transition $flag {
         true -> option_error(|request|::OptionIssue::DuplicateFlag),
@@ -64,7 +64,7 @@ machine take_index(
 machine take_number(
     args: @mutable |cursor|::Arguments,
     scratch: @mutable [u8],
-    present: @mutable bool,
+    present: @mutable bool8,
     slot: @mutable u64,
     invalid: |request|::AnalyzeUsageReason
 ) -> Step
@@ -84,7 +84,7 @@ machine take_number(
 machine take_threshold(
     args: @mutable |cursor|::Arguments,
     scratch: @mutable [u8],
-    present: @mutable bool,
+    present: @mutable bool8,
     slot: @mutable u32
 ) -> Step
     reaches |process|::ProcessArguments {
@@ -188,10 +188,10 @@ machine take_argument(
 
 machine finish(
     result: @mutable |request|::AnalyzeRequest,
-    all: bool,
-    verbose: bool
+    all: bool8,
+    verbose: bool8
 ) -> |request|::Invocation {
-    let individual: bool = result.padding || result.sparse || result.allocations;
+    let individual: bool8 = result.padding || result.sparse || result.allocations;
     result.verbose = verbose;
     result.has_wire = result.wire_arg_index != 0;
     result.has_target = result.target_arg_index != 0;

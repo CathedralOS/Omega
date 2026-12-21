@@ -30,7 +30,7 @@ public machine with_format_workspace<const Test: FormatTestFn>()
 }
 
 machine require_true(
-    ok: bool
+    ok: bool8
 )
     crashes? Trap {
     transition ok {
@@ -51,7 +51,7 @@ machine check_format_exact(
     bufs: @mutable FormatTestBufs,
     input: @[u8],
     expected: @[u8]
-) -> bool {
+) -> bool8 {
     let r1: |fmt|::FormatResult = |fmt|::format_text(input, @mutable bufs.ws, @mutable bufs.out1[..]);
     transition r1.ok && r1.out_len <= 4096 && |st|::spans_eq(@bufs.out1[..], 0, r1.out_len, expected, 0, expected.length) {
         true -> check_idem(bufs, r1.out_len, expected),
@@ -62,7 +62,7 @@ machine check_format_exact(
         bufs: @mutable FormatTestBufs,
         len1: u64,
         expected: @[u8]
-    ) -> bool
+    ) -> bool8
         requires len1 <= 4096 {
         let r2: |fmt|::FormatResult = |fmt|::format_text(@bufs.out1[0..len1], @mutable bufs.ws, @mutable bufs.out2[..]);
         r2.ok && !r2.changed && r2.out_len == len1 && |st|::spans_eq(@bufs.out2[..], 0, r2.out_len, expected, 0, expected.length)
@@ -73,7 +73,7 @@ machine contains_bytes(
     hay: @[u8],
     hay_len: u64,
     needle: @[u8]
-) -> bool {
+) -> bool8 {
     transition needle.length == 0 {
         true -> true,
         _ ->
@@ -88,7 +88,7 @@ machine contains_bytes(
         max_i: u64,
         needle: @[u8],
         i: u64
-    ) -> bool
+    ) -> bool8
         requires i <= max_i, max_i < hay.length
         terminates by max_i - i {
         transition |st|::spans_eq(hay, i, needle.length, needle, 0, needle.length) {
@@ -129,8 +129,8 @@ public machine fmt_machine_vertical_params_clauses_hybrid_braces(
 )
     satisfies FormatTests::run
     crashes? Trap {
-    let input: [u8; 261] = "machine has_duplicate(entries: @[|types|::Import; 4], i: u64, contract: u64, prior: u64) -> bool requires i < 4u64 terminates by prior -> |nat|::Nat::IncreasingTo(4u64) {\n    transition prior < i { true -> compare(entries, i, contract, prior), _ -> (false) }\n}\n";
-    let expected: [u8; 307] = "machine has_duplicate(\n    entries: @[|types|::Import; 4],\n    i: u64,\n    contract: u64,\n    prior: u64\n) -> bool\n    requires i < 4u64\n    terminates by prior -> |nat|::Nat::IncreasingTo(4u64) {\n    transition prior < i {\n        true -> compare(entries, i, contract, prior),\n        _ -> (false)\n    }\n}\n";
+    let input: [u8; 262] = "machine has_duplicate(entries: @[|types|::Import; 4], i: u64, contract: u64, prior: u64) -> bool8 requires i < 4u64 terminates by prior -> |nat|::Nat::IncreasingTo(4u64) {\n    transition prior < i { true -> compare(entries, i, contract, prior), _ -> (false) }\n}\n";
+    let expected: [u8; 308] = "machine has_duplicate(\n    entries: @[|types|::Import; 4],\n    i: u64,\n    contract: u64,\n    prior: u64\n) -> bool8\n    requires i < 4u64\n    terminates by prior -> |nat|::Nat::IncreasingTo(4u64) {\n    transition prior < i {\n        true -> compare(entries, i, contract, prior),\n        _ -> (false)\n    }\n}\n";
     require_true(check_format_exact(bufs, @input[..], @expected[..]));
 }
 
@@ -140,8 +140,8 @@ public machine fmt_compact_empty_transition_and_match_arms(
 )
     satisfies FormatTests::run
     crashes? Trap {
-    let input: [u8; 260] = "machine update(ready: bool) {\n    match ready { true -> {\n    }, false -> { apply(); } };\n    match ready { true -> { /* unchanged */ }, false -> { // nothing to do\n    } };\n    transition ready { true -> {\n        // Deliberately idle.\n    }, false -> {} }\n}\n";
-    let expected: [u8; 353] = "machine update(\n    ready: bool\n) {\n    match ready {\n        true -> {},\n        false -> {\n            apply();\n        }\n    };\n    match ready {\n        true -> { /* unchanged */ },\n        false -> { // nothing to do\n        }\n    };\n    transition ready {\n        true -> {\n            // Deliberately idle.\n        },\n        false -> {}\n    }\n}\n";
+    let input: [u8; 261] = "machine update(ready: bool8) {\n    match ready { true -> {\n    }, false -> { apply(); } };\n    match ready { true -> { /* unchanged */ }, false -> { // nothing to do\n    } };\n    transition ready { true -> {\n        // Deliberately idle.\n    }, false -> {} }\n}\n";
+    let expected: [u8; 354] = "machine update(\n    ready: bool8\n) {\n    match ready {\n        true -> {},\n        false -> {\n            apply();\n        }\n    };\n    match ready {\n        true -> { /* unchanged */ },\n        false -> { // nothing to do\n        }\n    };\n    transition ready {\n        true -> {\n            // Deliberately idle.\n        },\n        false -> {}\n    }\n}\n";
     require_true(check_format_exact(bufs, @input[..], @expected[..]));
 }
 
@@ -151,8 +151,8 @@ public machine fmt_zero_arg_and_single_arg_machines(
 )
     satisfies FormatTests::run
     crashes? Trap {
-    let input: [u8; 209] = "machine asdf() {}\nmachine with_ret() -> bool { true }\nmachine with_ret_clause() -> bool reaches none { true }\nmachine mark_tile(context: @mutable |context|::UiContext) -> bool { context.changed = true; true }\n";
-    let expected: [u8; 241] = "machine asdf() {\n}\n\nmachine with_ret(\n) -> bool {\n    true\n}\n\nmachine with_ret_clause(\n) -> bool\n    reaches none {\n    true\n}\n\nmachine mark_tile(\n    context: @mutable |context|::UiContext\n) -> bool {\n    context.changed = true;\n    true\n}\n";
+    let input: [u8; 212] = "machine asdf() {}\nmachine with_ret() -> bool8 { true }\nmachine with_ret_clause() -> bool8 reaches none { true }\nmachine mark_tile(context: @mutable |context|::UiContext) -> bool8 { context.changed = true; true }\n";
+    let expected: [u8; 244] = "machine asdf() {\n}\n\nmachine with_ret(\n) -> bool8 {\n    true\n}\n\nmachine with_ret_clause(\n) -> bool8\n    reaches none {\n    true\n}\n\nmachine mark_tile(\n    context: @mutable |context|::UiContext\n) -> bool8 {\n    context.changed = true;\n    true\n}\n";
     require_true(check_format_exact(bufs, @input[..], @expected[..]));
 }
 
@@ -182,7 +182,7 @@ public machine fmt_preserves_comments_literals_and_right_shifts(
     let n5: [u8; 9] = "x >> 8u64";
     let n6: [u8; 10] = "0x00ff_u64";
     let n7: [u8; 10] = "a >>% 1u64";
-    let ok1: bool = r1.ok && r1.out_len <= 4096 && contains_bytes(@bufs.out1[..], r1.out_len, @n0[..]) && contains_bytes(@bufs.out1[..], r1.out_len, @n1[..])
+    let ok1: bool8 = r1.ok && r1.out_len <= 4096 && contains_bytes(@bufs.out1[..], r1.out_len, @n0[..]) && contains_bytes(@bufs.out1[..], r1.out_len, @n1[..])
         && contains_bytes(@bufs.out1[..], r1.out_len, @n2[..]) && contains_bytes(@bufs.out1[..], r1.out_len, @n3[..]) && contains_bytes(
         @bufs.out1[..],
         r1.out_len,
@@ -192,7 +192,7 @@ public machine fmt_preserves_comments_literals_and_right_shifts(
         r1.out_len,
         @n7[..]
     );
-    let ok2: bool = match ok1 && r1.out_len <= 4096 {
+    let ok2: bool8 = match ok1 && r1.out_len <= 4096 {
         true -> check_idem(bufs, r1.out_len),
         _ -> false
     };
@@ -201,7 +201,7 @@ public machine fmt_preserves_comments_literals_and_right_shifts(
     machine check_idem(
         bufs: @mutable FormatTestBufs,
         len1: u64
-    ) -> bool
+    ) -> bool8
         requires len1 <= 4096 {
         let r2: |fmt|::FormatResult = |fmt|::format_text(@bufs.out1[0..len1], @mutable bufs.ws, @mutable bufs.out2[..]);
         r2.ok && !r2.changed && r2.out_len == len1 && |st|::spans_eq(@bufs.out2[..], 0, r2.out_len, @bufs.out1[..], 0, len1)
@@ -257,8 +257,8 @@ public machine fmt_generics_lifetimes_and_no_punct_glue(
 )
     satisfies FormatTests::run
     crashes? Trap {
-    let input: [u8; 142] = "public data BootMemory {}\nmachine f<'a, T>(x: @'a T) -> bool {\n    let a: i64 = 1 - |m|::v();\n    let b: u64 = 10 / $p;\n    a == 0 && b > 0\n}\n";
-    let expected: [u8; 149] = "public data BootMemory {}\n\nmachine f<'a, T>(\n    x: @'a T\n) -> bool {\n    let a: i64 = 1 - |m|::v();\n    let b: u64 = 10 / $p;\n    a == 0 && b > 0\n}\n";
+    let input: [u8; 143] = "public data BootMemory {}\nmachine f<'a, T>(x: @'a T) -> bool8 {\n    let a: i64 = 1 - |m|::v();\n    let b: u64 = 10 / $p;\n    a == 0 && b > 0\n}\n";
+    let expected: [u8; 150] = "public data BootMemory {}\n\nmachine f<'a, T>(\n    x: @'a T\n) -> bool8 {\n    let a: i64 = 1 - |m|::v();\n    let b: u64 = 10 / $p;\n    a == 0 && b > 0\n}\n";
     require_true(check_format_exact(bufs, @input[..], @expected[..]));
 
     // Generic arguments containing `[u8; 4]` exercise the O(1) delim_match jump in compute_generic_brackets.
@@ -445,6 +445,6 @@ public machine fmt_hardened_outbuf_overflow_numeric_lex_and_delim_bounds(
     let sample: @[u8] = "machine f() { 1u64 }\n";
     let meta: |st|::TokenModelMeta = |st|::build_token_model(sample, @mutable bufs.ws.tokens[..], @mutable bufs.ws.comments[..]);
     mutable short_delim: [u32; 2];
-    let short_ok: bool = |sc|::compute_delim_match(@bufs.ws.tokens[..], meta.token_count, @mutable short_delim[..], @mutable bufs.ws.delim_stack[..]);
+    let short_ok: bool8 = |sc|::compute_delim_match(@bufs.ws.tokens[..], meta.token_count, @mutable short_delim[..], @mutable bufs.ws.delim_stack[..]);
     require_true(meta.ok && meta.token_count > 2u64 && !short_ok);
 }

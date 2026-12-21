@@ -22,7 +22,7 @@ public data CheckSiteRendered {
 }
 
 public data CheckSiteFormatOutcome [copy] {
-    ok: bool;
+    ok: bool8;
     written: u64;
     required: u64;
 }
@@ -54,7 +54,7 @@ machine equal_file_bytes(
     b: @[u8],
     byte_index: u64,
     n: u64
-) -> bool
+) -> bool8
     requires byte_index <= n && n <= a.length && n <= b.length
     terminates by n - byte_index {
     transition byte_index < n {
@@ -148,7 +148,7 @@ public machine check_site_equals_slices(
     b_file: @[u8],
     b_line: u32,
     b_column: u32
-) -> bool {
+) -> bool8 {
     transition a_line != b_line || a_column != b_column || a_file.length != b_file.length {
         true -> false,
         _ -> equal_file_bytes(a_file, b_file, 0u64, a_file.length)
@@ -162,7 +162,7 @@ public machine check_site_equals_slices(
 public machine check_site_format_slice(
     file: @[u8],
     line: u32,
-    reveal_sites: bool,
+    reveal_sites: bool8,
     out: @mutable [u8]
 ) -> CheckSiteFormatOutcome
     ensures result.written <= out.length {
@@ -187,7 +187,7 @@ public machine check_site_format_slice(
             };
             let suffix_len: u64 = 1u64 + digit_count;
             let max_u64: u64 = 18446744073709551615u64;
-            let req_overflow: bool = file.length > max_u64 - suffix_len;
+            let req_overflow: bool8 = file.length > max_u64 - suffix_len;
             let required: u64 = match req_overflow {
                 true -> max_u64,
                 false -> file.length + suffix_len
@@ -228,7 +228,7 @@ public machine check_site_init(
 public machine check_site_equals(
     a: @CompilerCheckSite,
     b: @CompilerCheckSite
-) -> bool {
+) -> bool8 {
     let a_len: u64 = a.file_len;
     let b_len: u64 = b.file_len;
     transition a_len <= CHECK_SITE_MAX_FILE_BYTES && b_len <= CHECK_SITE_MAX_FILE_BYTES {
@@ -242,7 +242,7 @@ public machine check_site_equals(
 // - `true`: `"<file>:<line>"`
 public machine check_site_format(
     site: @CompilerCheckSite,
-    reveal_sites: bool,
+    reveal_sites: bool8,
     out: @mutable CheckSiteRendered
 ) {
     let n: u64 = match site.file_len <= CHECK_SITE_MAX_FILE_BYTES {

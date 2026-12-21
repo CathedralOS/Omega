@@ -92,8 +92,8 @@ public data CallableSummary [copy] {
     requirement_hash: u64;
     role: u8;
     supply: u8;
-    has_declared_reach: bool;
-    has_realized_reach: bool;
+    has_declared_reach: bool8;
+    has_realized_reach: bool8;
 }
 
 public data DangerousAuthorityRow [copy] {
@@ -116,7 +116,7 @@ public data ExternalSupplySummary [copy] {
     signature_hash: u64;
     requirement_hash: u64;
     owner_kind: u8;
-    has_binding_target: bool;
+    has_binding_target: bool8;
 }
 
 public data SemanticDependencyRow [copy] {
@@ -146,7 +146,7 @@ public data SymbolicDemandArg [copy] {
 
 public data BoundaryOperatorSummary [copy] {
     operator_id: u64;
-    is_boundary: bool;
+    is_boundary: bool8;
     type_param_start: u64;
     type_param_len: u64;
 }
@@ -168,7 +168,7 @@ public machine binary_search_u64_slice(
     start: u64,
     len: u64,
     needle: u64
-) -> bool
+) -> bool8
     reaches none {
     match start <= pool.length && len <= pool.length - start {
         false -> false,
@@ -180,7 +180,7 @@ public machine binary_search_u64_slice(
         needle: u64,
         lo: u64,
         span: u64
-    ) -> bool
+    ) -> bool8
         terminates by span {
         transition span > 0u64 {
             false -> false,
@@ -268,7 +268,7 @@ public machine find_dangerous_authority(
     authorities: @[DangerousAuthorityRow],
     class: u8,
     service_id: u64
-) -> bool
+) -> bool8
     reaches none {
     search(authorities, class, service_id, 0u64, authorities.length)
 
@@ -278,7 +278,7 @@ public machine find_dangerous_authority(
         service_id: u64,
         lo: u64,
         span: u64
-    ) -> bool
+    ) -> bool8
         terminates by span {
         transition span > 0u64 {
             false -> false,
@@ -317,7 +317,7 @@ public machine find_dangerous_authority(
 public machine find_external_supply_by_callable(
     supplies: @[ExternalSupplySummary],
     callable_id: u64
-) -> bool
+) -> bool8
     reaches none {
     search(supplies, callable_id, 0u64, supplies.length)
 
@@ -326,7 +326,7 @@ public machine find_external_supply_by_callable(
         callable_id: u64,
         lo: u64,
         span: u64
-    ) -> bool
+    ) -> bool8
         terminates by span {
         transition span > 0u64 {
             false -> false,
@@ -416,17 +416,17 @@ public machine callable_exposes_service(
     c: CallableSummary,
     service_pool: @[u64],
     service_id: u64
-) -> bool
+) -> bool8
     reaches none {
-    let in_declared: bool = match c.has_declared_reach {
+    let in_declared: bool8 = match c.has_declared_reach {
         true -> binary_search_u64_slice(service_pool, c.declared_reach_start, c.declared_reach_len, service_id),
         false -> false
     };
-    let in_realized: bool = match c.has_realized_reach {
+    let in_realized: bool8 = match c.has_realized_reach {
         true -> binary_search_u64_slice(service_pool, c.realized_reach_start, c.realized_reach_len, service_id),
         false -> false
     };
-    let in_concrete: bool = binary_search_u64_slice(service_pool, c.concrete_reach_start, c.concrete_reach_len, service_id);
+    let in_concrete: bool8 = binary_search_u64_slice(service_pool, c.concrete_reach_start, c.concrete_reach_len, service_id);
     in_declared || in_realized || in_concrete
 }
 
@@ -435,7 +435,7 @@ machine any_callable_exposes(
     service_pool: @[u64],
     service_id: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= callables.length
     terminates by callables.length - idx {
     transition idx < callables.length {
@@ -452,7 +452,7 @@ machine u64_slice_strictly_ordered(
     values: @[u64],
     start: u64,
     len: u64
-) -> bool
+) -> bool8
     reaches none {
     match start <= values.length && len <= values.length - start {
         false -> false,
@@ -468,7 +468,7 @@ machine u64_slice_strictly_ordered(
         start: u64,
         len: u64,
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires start <= values.length && len <= values.length - start && idx >= 1u64 && idx <= len
         terminates by len - idx {
         transition idx < len {
@@ -554,7 +554,7 @@ public machine validate_external_associations(
                                             true -> BASELINE_ERR_MISSING_CALLABLE,
                                             false -> {
                                                 let c: CallableSummary = callables[ci];
-                                                let ok_role: bool = c.role == CALLABLE_ROLE_PUBLIC || c.role == CALLABLE_ROLE_PRIVATE_EXTERNAL;
+                                                let ok_role: bool8 = c.role == CALLABLE_ROLE_PUBLIC || c.role == CALLABLE_ROLE_PRIVATE_EXTERNAL;
                                                 match c.supply != CALLABLE_SUPPLY_EXTERNAL_REALIZATION || !ok_role {
                                                     true -> BASELINE_ERR_EXTERNAL_SURFACE,
                                                     false ->
@@ -617,11 +617,11 @@ public machine validate_dangerous_capabilities_and_slack(
     match !u64_slice_strictly_ordered(service_audits, 0u64, service_audits.length) {
         true -> BASELINE_ERR_UNORDERED,
         false -> {
-            let d_ord: bool = match dangerous.length <= 1u64 {
+            let d_ord: bool8 = match dangerous.length <= 1u64 {
                 true -> true,
                 false -> dangerous_ordered(dangerous, 1u64)
             };
-            let s_ord: bool = match slack.length <= 1u64 {
+            let s_ord: bool8 = match slack.length <= 1u64 {
                 true -> true,
                 false -> slack_ordered(slack, 1u64)
             };
@@ -641,7 +641,7 @@ public machine validate_dangerous_capabilities_and_slack(
     machine dangerous_ordered(
         rows: @[DangerousAuthorityRow],
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires idx >= 1u64 && idx <= rows.length
         terminates by rows.length - idx {
         transition idx < rows.length {
@@ -660,7 +660,7 @@ public machine validate_dangerous_capabilities_and_slack(
     machine slack_ordered(
         rows: @[DangerousAuthoritySlackRow],
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires idx >= 1u64 && idx <= rows.length
         terminates by rows.length - idx {
         transition idx < rows.length {
@@ -668,7 +668,7 @@ public machine validate_dangerous_capabilities_and_slack(
             true -> {
                 let a: DangerousAuthoritySlackRow = rows[idx - 1u64];
                 let b: DangerousAuthoritySlackRow = rows[idx];
-                let lt: bool = a.class < b.class || (a.class == b.class && a.callable_id < b.callable_id) || (a.class == b.class && a.callable_id == b.callable_id
+                let lt: bool8 = a.class < b.class || (a.class == b.class && a.callable_id < b.callable_id) || (a.class == b.class && a.callable_id == b.callable_id
                     && a.service_id < b.service_id);
                 match lt {
                     false -> false,
@@ -691,7 +691,7 @@ public machine validate_dangerous_capabilities_and_slack(
             false -> BASELINE_OK,
             true -> {
                 let row: DangerousAuthorityRow = dangerous[idx];
-                let missing_audit: bool = row.class == DANGEROUS_CLASS_CONSUMER_AUDIT && !binary_search_u64_slice(
+                let missing_audit: bool8 = row.class == DANGEROUS_CLASS_CONSUMER_AUDIT && !binary_search_u64_slice(
                     service_audits,
                     0u64,
                     service_audits.length,
@@ -727,11 +727,11 @@ public machine validate_dangerous_capabilities_and_slack(
                     true -> BASELINE_ERR_MISSING_CALLABLE,
                     false -> {
                         let c: CallableSummary = callables[ci];
-                        let in_ceiling: bool = match c.has_declared_reach {
+                        let in_ceiling: bool8 = match c.has_declared_reach {
                             true -> binary_search_u64_slice(service_pool, c.declared_reach_start, c.declared_reach_len, row.service_id),
                             false -> false
                         };
-                        let absent_realized: bool = match c.has_realized_reach {
+                        let absent_realized: bool8 = match c.has_realized_reach {
                             true -> !binary_search_u64_slice(service_pool, c.realized_reach_start, c.realized_reach_len, row.service_id),
                             false -> false
                         };
@@ -768,7 +768,7 @@ public machine validate_semantic_dependencies(
         callables: @[CallableSummary],
         deps: @[SemanticDependencyRow],
         idx: u64,
-        has_prev_carried: bool,
+        has_prev_carried: bool8,
         prev_owner_pkg: u64,
         prev_dep_id: u64,
         prev_commitment: u64
@@ -791,9 +791,9 @@ public machine validate_semantic_dependencies(
                                             true -> BASELINE_ERR_MISSING_CALLABLE,
                                             false -> {
                                                 let consumer: CallableSummary = callables[ci];
-                                                let is_private_callable: bool = consumer.role == CALLABLE_ROLE_PRIVATE_ASSUMPTION || consumer.role == CALLABLE_ROLE_PRIVATE_EXTERNAL
+                                                let is_private_callable: bool8 = consumer.role == CALLABLE_ROLE_PRIVATE_ASSUMPTION || consumer.role == CALLABLE_ROLE_PRIVATE_EXTERNAL
                                                     || consumer.role == CALLABLE_ROLE_PRIVATE_CHECKED;
-                                                let exposure_valid: bool = d.exposure == EXPOSURE_PUBLIC || d.exposure == EXPOSURE_PRIVATE_IMPL;
+                                                let exposure_valid: bool8 = d.exposure == EXPOSURE_PUBLIC || d.exposure == EXPOSURE_PRIVATE_IMPL;
                                                 match !exposure_valid || (is_private_callable && d.exposure != EXPOSURE_PRIVATE_IMPL) {
                                                     true -> BASELINE_ERR_PRIVATE_CONSUMER_PUBLIC_EXPOSURE,
                                                     false ->
@@ -823,7 +823,7 @@ public machine validate_semantic_dependencies(
                                 match d.dep_owner_kind != OWNER_KIND_PACKAGE || d.dep_owner_pkg_id == package_id {
                                     true -> BASELINE_ERR_CARRIED_TYPE_OWNER,
                                     false -> {
-                                        let bad_prev: bool = has_prev_carried && ((prev_owner_pkg == d.dep_owner_pkg_id && prev_dep_id == d.dep_id)
+                                        let bad_prev: bool8 = has_prev_carried && ((prev_owner_pkg == d.dep_owner_pkg_id && prev_dep_id == d.dep_id)
                                             || (prev_owner_pkg == d.dep_owner_pkg_id && prev_commitment != d.supplier_commitment_id));
                                         match bad_prev {
                                             true -> BASELINE_ERR_CARRIED_TYPE_SUPPLIER_MISMATCH,
@@ -1013,7 +1013,7 @@ public machine validate_component_assumptions(
     bound_row_ids: @[u64]
 ) -> u8
     reaches none {
-    let a_ord: bool = match assumptions.length <= 1u64 {
+    let a_ord: bool8 = match assumptions.length <= 1u64 {
         true -> true,
         false -> assumptions_ordered(assumptions, 1u64)
     };
@@ -1025,7 +1025,7 @@ public machine validate_component_assumptions(
     machine assumptions_ordered(
         rows: @[ComponentAssumptionRow],
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires idx >= 1u64 && idx <= rows.length
         terminates by rows.length - idx {
         transition idx < rows.length {
@@ -1147,11 +1147,11 @@ public machine apply_service_audit_policy(
             false -> s_len,
             true -> {
                 let c: CallableSummary = callables[ci];
-                let in_ceiling: bool = match c.has_declared_reach {
+                let in_ceiling: bool8 = match c.has_declared_reach {
                     true -> binary_search_u64_slice(service_pool, c.declared_reach_start, c.declared_reach_len, service_id),
                     false -> false
                 };
-                let absent_realized: bool = match c.has_realized_reach {
+                let absent_realized: bool8 = match c.has_realized_reach {
                     true -> !binary_search_u64_slice(service_pool, c.realized_reach_start, c.realized_reach_len, service_id),
                     false -> false
                 };
@@ -1187,7 +1187,7 @@ public machine apply_service_audit_policy(
             false -> AuditApplyResult { dangerous_count: d_len, slack_count: s_len },
             true -> {
                 let svc: u64 = audit_services_sorted[idx];
-                let is_dup: bool = idx > 0u64 && audit_services_sorted[idx - 1u64] == svc;
+                let is_dup: bool8 = idx > 0u64 && audit_services_sorted[idx - 1u64] == svc;
                 match is_dup || !any_callable_exposes(callables, service_pool, svc, 0u64) {
                     true -> apply_audits(callables, service_pool, audit_services_sorted, dangerous, d_len, slack, s_len, idx + 1u64),
                     false -> {

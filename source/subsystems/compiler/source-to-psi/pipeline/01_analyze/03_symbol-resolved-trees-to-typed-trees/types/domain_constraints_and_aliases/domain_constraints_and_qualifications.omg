@@ -4,16 +4,16 @@
 // SelectionStatus codes:
 // 0 = Selected, 1 = ArityMismatch, 2 = Ambiguous, 3 = CarrierIncompatible, 4 = NoVisibleDomain
 public data ConstraintEntry [copy] {
-    is_domain: bool;
-    is_declared: bool;
-    has_arguments: bool;
+    is_domain: bool8;
+    is_declared: bool8;
+    has_arguments: bool8;
     policy_id: u8;
 }
 
 public data DomainCandidate [copy] {
     symbol: u32;
     expected_arity: u32;
-    accepts_carrier: bool;
+    accepts_carrier: bool8;
     requires_policy: u8;
     requires_domain: u32;
 }
@@ -26,13 +26,13 @@ public data CandidateSelection [copy] {
 
 public machine span_has_domain_constraint(
     entries: @[ConstraintEntry]
-) -> bool {
+) -> bool8 {
     walk(entries, entries.length)
 
     machine walk(
         entries: @[ConstraintEntry],
         remaining: u64
-    ) -> bool
+    ) -> bool8
         requires remaining <= entries.length
         terminates by remaining {
         transition remaining > 0u64 {
@@ -50,13 +50,13 @@ public machine span_has_domain_constraint(
 
 public machine span_has_parameterized_domain(
     entries: @[ConstraintEntry]
-) -> bool {
+) -> bool8 {
     walk(entries, entries.length)
 
     machine walk(
         entries: @[ConstraintEntry],
         remaining: u64
-    ) -> bool
+    ) -> bool8
         requires remaining <= entries.length
         terminates by remaining {
         transition remaining > 0u64 {
@@ -76,14 +76,14 @@ public machine span_has_parameterized_domain(
 machine contains_policy(
     policies: @[u8],
     target: u8
-) -> bool {
+) -> bool8 {
     walk(policies, target, policies.length)
 
     machine walk(
         policies: @[u8],
         target: u8,
         remaining: u64
-    ) -> bool
+    ) -> bool8
         requires remaining <= policies.length
         terminates by remaining {
         transition remaining > 0u64 {
@@ -102,14 +102,14 @@ machine contains_policy(
 machine contains_domain_sym(
     domains: @[u32],
     target: u32
-) -> bool {
+) -> bool8 {
     walk(domains, target, domains.length)
 
     machine walk(
         domains: @[u32],
         target: u32,
         remaining: u64
-    ) -> bool
+    ) -> bool8
         requires remaining <= domains.length
         terminates by remaining {
         transition remaining > 0u64 {
@@ -234,8 +234,8 @@ public machine select_written_domain_candidate(
             true -> {
                 let idx: u64 = visible.length - remaining;
                 let c: DomainCandidate = visible[idx];
-                let pol_ok: bool = c.requires_policy == 0u8 || contains_policy(available_policies, c.requires_policy);
-                let dom_ok: bool = c.requires_domain == 0u32 || contains_domain_sym(available_domains, c.requires_domain);
+                let pol_ok: bool8 = c.requires_policy == 0u8 || contains_policy(available_policies, c.requires_policy);
+                let dom_ok: bool8 = c.requires_domain == 0u32 || contains_domain_sym(available_domains, c.requires_domain);
                 match c.accepts_carrier && pol_ok && dom_ok {
                     true -> {
                         let next_kept: u64 = match kept < visible.length {
@@ -279,10 +279,10 @@ public const SYM_KIND_DOMAIN: u8 = 4u8;
 
 public data ClosedCarrierCandidate [copy] {
     symbol: u32;
-    arity_matches: bool;
-    index_args_closed: bool;
-    target_owner_resolved: bool;
-    target_owner_undeclared: bool;
+    arity_matches: bool8;
+    index_args_closed: bool8;
+    target_owner_resolved: bool8;
+    target_owner_undeclared: bool8;
     undeclared_owner_name: u32;
 }
 
@@ -295,14 +295,14 @@ public data WrittenDomainMismatchDiagnosis [copy] {
 public data SymbolRow [copy] {
     symbol: u32;
     kind: u8;
-    has_parent: bool;
+    has_parent: bool8;
     parent_index: u32;
 }
 
 public data UndeclaredTypeRefEntry [copy] {
     symbol_index: u32;
-    is_plain_unresolved: bool;
-    names_any_visible_decl: bool;
+    is_plain_unresolved: bool8;
+    names_any_visible_decl: bool8;
     name_id: u32;
 }
 
@@ -312,7 +312,7 @@ public data DeferredUndeclaredRefusal [copy] {
 }
 
 public data CollectUndeclaredResult [copy] {
-    ok: bool;
+    ok: bool8;
     count: u64;
 }
 
@@ -322,18 +322,18 @@ public data CollectUndeclaredResult [copy] {
 // the declaration target either has a resolved owner or names an undeclared
 // plain type.
 public machine domain_candidate_is_closed(
-    carrier_owner_resolved: bool,
+    carrier_owner_resolved: bool8,
     candidate: ClosedCarrierCandidate
-) -> bool
+) -> bool8
     reaches none {
     carrier_owner_resolved && candidate.arity_matches && candidate.index_args_closed && (candidate.target_owner_resolved || candidate.target_owner_undeclared)
 }
 
 machine all_candidates_closed(
-    carrier_owner_resolved: bool,
+    carrier_owner_resolved: bool8,
     visible: @[ClosedCarrierCandidate],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= visible.length
     terminates by visible.length - idx
     reaches none {
@@ -352,8 +352,8 @@ machine all_candidates_closed(
 // against the carrier; reports the undeclared owner name specifically when a
 // single visible domain family targets an undeclared plain type.
 public machine diagnose_written_domain_mismatch(
-    has_source_span: bool,
-    carrier_owner_resolved: bool,
+    has_source_span: bool8,
+    carrier_owner_resolved: bool8,
     visible: @[ClosedCarrierCandidate]
 ) -> WrittenDomainMismatchDiagnosis
     reaches none {
@@ -383,16 +383,16 @@ public machine diagnose_written_domain_mismatch(
 
 // Mirrors `undeclared_type_names.rs::undeclared_type_name`.
 public machine is_undeclared_plain_type_name(
-    is_plain_unresolved: bool,
-    names_any_visible_decl: bool
-) -> bool
+    is_plain_unresolved: bool8,
+    names_any_visible_decl: bool8
+) -> bool8
     reaches none {
     is_plain_unresolved && !names_any_visible_decl
 }
 
 machine is_declaration_owner_kind(
     kind: u8
-) -> bool
+) -> bool8
     reaches none {
     kind == SYM_KIND_STATE || kind == SYM_KIND_MACHINE || kind == SYM_KIND_DATA || kind == SYM_KIND_DOMAIN
 }

@@ -31,24 +31,24 @@ public data ConformanceMemberCatalogRow [copy] {
     member_name_hash: u64;
     realization_machine_symbol: u32;
     realization_entry_symbol: u32;
-    is_complete: bool;
-    is_ambiguous: bool;
-    is_visible_from_use: bool;
+    is_complete: bool8;
+    is_ambiguous: bool8;
+    is_visible_from_use: bool8;
 }
 
 public data ConformanceMemberLookupResult [copy] {
     status: u32;
     realization_machine_symbol: u32;
     realization_entry_symbol: u32;
-    is_visible_from_use: bool;
+    is_visible_from_use: bool8;
 }
 
 public data StaticOperandNode [copy] {
     existing_symbol: u32;
-    has_type_or_const_or_projection: bool;
+    has_type_or_const_or_projection: bool8;
     owner_conformance_symbol: u32;
     member_name_hash: u64;
-    is_source_backed: bool;
+    is_source_backed: bool8;
     applied_member_node: u32;
 }
 
@@ -146,11 +146,11 @@ public machine lookup_conformance_member(
                         transition middle < rows.length {
                             true -> {
                                 let row: ConformanceMemberCatalogRow = rows[middle];
-                                let is_less: bool = row.owner_symbol < target_owner || (row.owner_symbol == target_owner && row.member_name_hash < target_name_hash);
+                                let is_less: bool8 = row.owner_symbol < target_owner || (row.owner_symbol == target_owner && row.member_name_hash < target_name_hash);
                                 transition is_less {
                                     true -> binary_search_loop(rows, target_owner, target_name_hash, middle + 1u64, remaining_after_mid - half_span),
                                     false -> {
-                                        let is_equal: bool = row.owner_symbol == target_owner && row.member_name_hash == target_name_hash;
+                                        let is_equal: bool8 = row.owner_symbol == target_owner && row.member_name_hash == target_name_hash;
                                         transition !is_equal {
                                             true -> binary_search_loop(rows, target_owner, target_name_hash, low_index, half_span),
                                             false -> {
@@ -259,7 +259,7 @@ public machine bind_static_operand_chain(
                                     resolved_source_backed_count: 0u32
                                 },
                             false -> {
-                                let is_cycle: bool = (active[word_index] & bit_mask) != 0u64;
+                                let is_cycle: bool8 = (active[word_index] & bit_mask) != 0u64;
                                 match is_cycle || remaining_hops == 0u64 {
                                     true ->
                                         StaticArgumentBindResult {
@@ -372,7 +372,7 @@ public machine bind_static_operand_chain(
 }
 
 data PushNestedOutcome [copy] {
-    ok: bool;
+    ok: bool8;
     depth: u64;
 }
 
@@ -448,7 +448,7 @@ public machine infer_callable_parameters(
         root_parameter: u32,
         visited: @mutable [u64],
         stack: @mutable [u32]
-    ) -> bool {
+    ) -> bool8 {
         clear_bitmap(visited, 0u64);
         transition stack.length == 0u64 {
             true -> true,
@@ -466,7 +466,7 @@ public machine infer_callable_parameters(
             work: @mutable [u32],
             stack_depth: u64,
             remaining_steps: u64
-        ) -> bool
+        ) -> bool8
             requires stack_depth <= work.length
             terminates by remaining_steps {
             match stack_depth == 0u64 {
@@ -555,7 +555,7 @@ public machine infer_callable_parameters(
                 transition receiving_slot >= parameter_table.length || forwarded_slot >= parameter_table.length {
                     true -> run_use_pass(parameter_table, nested, use_table, use_index + 1u64, visited, stack, resolved_in_pass),
                     false -> {
-                        let receiving_pending: bool = has_pending_contract_parameter(parameter_table, nested, usage.receiving_parameter_index, visited, stack);
+                        let receiving_pending: bool8 = has_pending_contract_parameter(parameter_table, nested, usage.receiving_parameter_index, visited, stack);
                         transition receiving_pending {
                             true -> run_use_pass(parameter_table, nested, use_table, use_index + 1u64, visited, stack, resolved_in_pass),
                             false -> {
@@ -591,7 +591,7 @@ public machine infer_callable_parameters(
                                                             resolved_in_pass: 0u64
                                                         },
                                                     false -> {
-                                                        let nominal_conflict: bool = destination.contract_kind == CONTRACT_KIND_NOMINAL && (destination.nominal_trait_symbol != receiving.nominal_trait_symbol
+                                                        let nominal_conflict: bool8 = destination.contract_kind == CONTRACT_KIND_NOMINAL && (destination.nominal_trait_symbol != receiving.nominal_trait_symbol
                                                             || destination.nominal_requirement_symbol != receiving.nominal_requirement_symbol
                                                             || destination.nominal_arguments_hash != usage.substituted_arguments_hash);
                                                         transition nominal_conflict {

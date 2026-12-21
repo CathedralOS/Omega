@@ -33,7 +33,7 @@ public data ScalarReqRow [copy] {
 }
 
 public data BoundaryScalarSpec [copy] {
-    has_scalar_result: bool;
+    has_scalar_result: bool8;
     result_scalar_type: u64;
     result_qual_set: u64;
     param_start: u64;
@@ -282,7 +282,7 @@ public machine validate_arguments(
         count: u64,
         needle: u64,
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires start <= pool.length
         requires count <= pool.length - start
         requires idx <= count
@@ -363,7 +363,7 @@ public machine validate_provider(
         arg_idx: u64,
         domain_id: u64,
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires idx <= reqs.length
         terminates by reqs.length - idx {
         match idx >= reqs.length {

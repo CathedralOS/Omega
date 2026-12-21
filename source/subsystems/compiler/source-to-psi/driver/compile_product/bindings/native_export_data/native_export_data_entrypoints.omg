@@ -10,7 +10,7 @@ public machine write_unsigned_bytes_into(
     bytes: @mutable [u8],
     offset: u64,
     byte_width: u64,
-    little_endian: bool,
+    little_endian: bool8,
     value: u64
 ) -> u8
     reaches none {
@@ -21,7 +21,7 @@ public machine write_unsigned_bytes(
     buffer: @mutable |encoder_mod|::ExportedByteBuffer,
     offset: u64,
     byte_width: u64,
-    little_endian: bool,
+    little_endian: bool8,
     value: u64
 ) -> u8
     reaches none {
@@ -32,7 +32,7 @@ public machine write_bitfield_value_into(
     bytes: @mutable [u8],
     container_offset: u64,
     container_width: u64,
-    little_endian: bool,
+    little_endian: bool8,
     destination_lsb: u64,
     source_lsb: u64,
     width: u64,
@@ -46,7 +46,7 @@ public machine write_bitfield_value(
     buffer: @mutable |encoder_mod|::ExportedByteBuffer,
     container_offset: u64,
     container_width: u64,
-    little_endian: bool,
+    little_endian: bool8,
     destination_lsb: u64,
     source_lsb: u64,
     width: u64,
@@ -66,10 +66,10 @@ public machine validate_exported_data_const(
 }
 
 public machine needs_data_only_shared_library_anchor(
-    export_machines_empty: bool,
+    export_machines_empty: bool8,
     export_constant_count: u64,
     callback_binding_count: u64
-) -> bool
+) -> bool8
     reaches none {
     |contracts_mod|::needs_data_only_shared_library_anchor(export_machines_empty, export_constant_count, callback_binding_count)
 }

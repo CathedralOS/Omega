@@ -47,8 +47,8 @@ public data LevelExpr [copy] {
 
 public data MathTermNode [copy] {
     kind: u64;
-    is_address_bound: bool;
-    is_math_call_or_def: bool;
+    is_address_bound: bool8;
+    is_math_call_or_def: bool8;
     child0: u64;
     child1: u64;
 }
@@ -59,7 +59,7 @@ public data ElisionResult [copy] {
 }
 
 public data MathFieldEntry [copy] {
-    is_witness: bool;
+    is_witness: bool8;
     record_id: u64;
 }
 
@@ -102,7 +102,7 @@ machine zero_u64_slice(
 }
 
 machine zero_bool_slice(
-    buf: @mutable [bool],
+    buf: @mutable [bool8],
     count: u64,
     idx: u64
 )
@@ -127,7 +127,7 @@ machine eval_level_stack(
     vals: @mutable [LevelValue],
     state: @mutable [u64],
     rem_unvisited: u64
-) -> bool
+) -> bool8
     requires work_idx.length <= MAX_MATH_WORKSTACK
     requires work_idx.length == work_phase.length
     requires sp <= work_idx.length
@@ -269,7 +269,7 @@ machine eval_level_stack(
 public machine sort_level_into(
     exprs: @[LevelExpr],
     binders: @[u64],
-    is_named_arg: bool,
+    is_named_arg: bool8,
     arg_symbol_or_expr: u64,
     work_idx: @mutable [u64],
     work_phase: @mutable [u64],
@@ -288,7 +288,7 @@ public machine sort_level_into(
                     zero_u64_slice(state, exprs.length, 0u64);
                     work_idx[0u64] = arg_symbol_or_expr;
                     work_phase[0u64] = 0u64;
-                    let ok: bool = eval_level_stack(exprs, binders, work_idx, work_phase, 1u64, vals, state, exprs.length);
+                    let ok: bool8 = eval_level_stack(exprs, binders, work_idx, work_phase, 1u64, vals, state, exprs.length);
                     match ok {
                         true -> vals[arg_symbol_or_expr],
                         false -> LevelValue { kind: LEVEL_INVALID, value: 0u64 }
@@ -302,7 +302,7 @@ public machine sort_level_into(
 public machine sort_level(
     exprs: @[LevelExpr],
     binders: @[u64],
-    is_named_arg: bool,
+    is_named_arg: bool8,
     arg_symbol_or_expr: u64,
     work_idx: @mutable [u64],
     work_phase: @mutable [u64],
@@ -320,7 +320,7 @@ public machine type_reference_sort_with_levels_into(
     exprs: @[LevelExpr],
     level_binders: @[u64],
     sort_kind: u64,
-    is_named_arg: bool,
+    is_named_arg: bool8,
     arg_symbol_or_expr: u64,
     work_idx: @mutable [u64],
     work_phase: @mutable [u64],
@@ -357,7 +357,7 @@ public machine type_reference_sort_with_levels(
     exprs: @[LevelExpr],
     level_binders: @[u64],
     sort_kind: u64,
-    is_named_arg: bool,
+    is_named_arg: bool8,
     arg_symbol_or_expr: u64,
     work_idx: @mutable [u64],
     work_phase: @mutable [u64],
@@ -374,9 +374,9 @@ machine is_math_term_loop(
     nodes: @[MathTermNode],
     stack: @mutable [u64],
     sp: u64,
-    visited: @mutable [bool],
+    visited: @mutable [bool8],
     rem_unvisited: u64
-) -> bool
+) -> bool8
     requires stack.length <= MAX_MATH_WORKSTACK
     requires sp <= stack.length
     requires nodes.length <= MAX_MATH_NODES
@@ -453,8 +453,8 @@ public machine is_mathematical_term_into(
     nodes: @[MathTermNode],
     root: u64,
     stack: @mutable [u64],
-    visited: @mutable [bool]
-) -> bool {
+    visited: @mutable [bool8]
+) -> bool8 {
     match root < nodes.length && stack.length > 0u64 && stack.length <= MAX_MATH_WORKSTACK && nodes.length <= MAX_MATH_NODES && nodes.length <= visited.length {
         false -> false,
         true -> {
@@ -470,9 +470,9 @@ public machine is_mathematical_term(
     nodes: @[MathTermNode],
     root: u64,
     stack: @mutable [u64]
-) -> bool
+) -> bool8
     requires stack.length <= 64u64 {
-    mutable visited: [bool; 128];
+    mutable visited: [bool8; 128];
     is_mathematical_term_into(nodes, root, stack, @mutable visited[..])
 }
 
@@ -513,16 +513,16 @@ public machine elide_leading_levels(
 
 // Mirrors applied_definition's level argument check without heap string conversion.
 public machine check_level_argument(
-    has_const_literal: bool,
-    is_negative: bool,
+    has_const_literal: bool8,
+    is_negative: bool8,
     const_val_u64: u64,
-    is_type_param_sym: bool,
+    is_type_param_sym: bool8,
     resolved_level: LevelValue
 ) -> u64 {
     match has_const_literal && is_negative {
         true -> MATH_REJECT,
         false -> {
-            let valid: bool = (has_const_literal && const_val_u64 == 0u64) || is_type_param_sym || (resolved_level.kind == LEVEL_CONSTANT && resolved_level.value == 0u64)
+            let valid: bool8 = (has_const_literal && const_val_u64 == 0u64) || is_type_param_sym || (resolved_level.kind == LEVEL_CONSTANT && resolved_level.value == 0u64)
                 || resolved_level.kind == LEVEL_PARAMETER;
             match valid {
                 true -> MATH_OK,
@@ -536,7 +536,7 @@ machine witness_record_loop(
     entries: @[MathFieldEntry],
     record_id: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= entries.length
     terminates by entries.length - idx {
     match idx < entries.length {
@@ -555,7 +555,7 @@ machine witness_record_loop(
 public machine record_depends_on_type_field(
     entries: @[MathFieldEntry],
     record_id: u64
-) -> bool {
+) -> bool8 {
     witness_record_loop(entries, record_id, 0u64)
 }
 
@@ -564,7 +564,7 @@ public machine record_depends_on_type_field(
 // Mirrors `#24539` `contracts/math_and_types.rs::lower_integer_math_term`:
 // `address::Bound` equals `1 << target_address_bits` (defaulting to 64 when absent).
 public machine address_bound_shift_bits(
-    has_target_address_bits: bool,
+    has_target_address_bits: bool8,
     target_address_bits: u8
 ) -> u8 {
     match has_target_address_bits {
@@ -585,7 +585,7 @@ machine pow2_u128_loop(
 }
 
 public machine address_bound_value_u128(
-    has_target_address_bits: bool,
+    has_target_address_bits: bool8,
     target_address_bits: u8
 ) -> u128 {
     let shift_bits: u8 = address_bound_shift_bits(has_target_address_bits, target_address_bits);
@@ -617,13 +617,13 @@ public const RAT_NODE_OTHER: u8 = 4u8;
 public const RAT_NODE_BOUND_PARAMETER: u8 = 5u8;
 
 public data RationalMarkerResult [copy] {
-    valid: bool;
-    is_rational: bool;
+    valid: bool8;
+    is_rational: bool8;
 }
 
 public data RationalCompareOutcome [copy] {
     status: u8;
-    holds: bool;
+    holds: bool8;
 }
 
 // Mirrors `#24540` `flip_comparison_operator` when multiplying by a negative denominator product.
@@ -669,18 +669,18 @@ public machine combine_anonymous_rational_marker(
 }
 
 public machine should_lower_as_rational_comparison(
-    left_is_integer_math: bool,
-    right_is_integer_math: bool,
+    left_is_integer_math: bool8,
+    right_is_integer_math: bool8,
     left_marker: RationalMarkerResult,
     right_marker: RationalMarkerResult
-) -> bool {
+) -> bool8 {
     left_is_integer_math || right_is_integer_math || (left_marker.valid && right_marker.valid && (left_marker.is_rational || right_marker.is_rational))
 }
 
 // Reduced denominators are positive. Only a reduced unit denominator
 // permits an exact anonymous rational to participate in integer arithmetic.
 public machine admit_rational_integer_op(
-    is_integer_only_op: bool,
+    is_integer_only_op: bool8,
     left_reduced_denominator: u64,
     right_reduced_denominator: u64
 ) -> u8 {
@@ -706,7 +706,7 @@ public machine compare_exact_rationals(
         false -> {
             let lhs: i128 = (left_numerator as i128) * (right_denominator as i128);
             let rhs: i128 = (right_numerator as i128) * (left_denominator as i128);
-            let sign_negative: bool = (left_denominator < 0i64) != (right_denominator < 0i64);
+            let sign_negative: bool8 = (left_denominator < 0i64) != (right_denominator < 0i64);
             let effective_op: u8 = match sign_negative {
                 true -> flip_comparison_operator(operator),
                 false -> operator
@@ -730,8 +730,8 @@ public const DIVISOR_PRIOR_PREMISES: u8 = 1u8;
 public const DIVISOR_POSTCONDITION: u8 = 2u8;
 
 public machine divisor_obligation(
-    in_requires: bool,
-    collects_clause_calls: bool
+    in_requires: bool8,
+    collects_clause_calls: bool8
 ) -> u8 {
     match in_requires {
         false -> DIVISOR_POSTCONDITION,
@@ -744,9 +744,9 @@ public machine divisor_obligation(
 }
 
 public machine fixed_width_integer_carrier(
-    is_address: bool,
-    has_bit_width: bool
-) -> bool {
+    is_address: bool8,
+    has_bit_width: bool8
+) -> bool8 {
     !is_address && has_bit_width
 }
 
@@ -754,14 +754,14 @@ public machine fixed_width_integer_carrier(
 // Nullary and polymorphic laws remain proof-only.
 public machine callable_scalar_predicate(
     generic_parameter_count: u64,
-    resolved_scalar_parameters: @[bool]
-) -> bool {
+    resolved_scalar_parameters: @[bool8]
+) -> bool8 {
     generic_parameter_count == 0u64 && resolved_scalar_parameters.length > 0u64 && all_scalar(resolved_scalar_parameters, 0u64)
 
     machine all_scalar(
-        parameters: @[bool],
+        parameters: @[bool8],
         index: u64
-    ) -> bool
+    ) -> bool8
         requires index <= parameters.length
         terminates by parameters.length - index {
         transition index < parameters.length {
@@ -780,8 +780,8 @@ public machine callable_scalar_predicate(
 // the sign of the exact integer. Preserve an already inferred carrier.
 public machine contract_literal_carrier(
     inferred_bits: u64,
-    inferred_signed: bool,
-    negative: bool
+    inferred_signed: bool8,
+    negative: bool8
 ) -> LiteralCarrier {
     match inferred_bits == 0u64 {
         true -> LiteralCarrier { bits: 64u64, is_signed: negative },
@@ -791,5 +791,5 @@ public machine contract_literal_carrier(
 
 public data LiteralCarrier [copy] {
     bits: u64;
-    is_signed: bool;
+    is_signed: bool8;
 }

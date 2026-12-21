@@ -12,7 +12,7 @@ public trait QualifiedPatternTests {
 }
 
 machine check(
-    ok: bool
+    ok: bool8
 )
     crashes? Trap
     ensures ok {
@@ -40,7 +40,7 @@ machine contains(
     entries: @[u32],
     symbol: u32,
     index: u64
-) -> bool
+) -> bool8
     requires index <= entries.length
     terminates by entries.length - index {
     transition {
@@ -55,8 +55,8 @@ machine contains(
 machine fixture(
     bytes: @[u8],
     split: u64,
-    same_scope: bool,
-    accepted: bool
+    same_scope: bool8,
+    accepted: bool8
 )
     requires split <= bytes.length
     crashes? Trap {

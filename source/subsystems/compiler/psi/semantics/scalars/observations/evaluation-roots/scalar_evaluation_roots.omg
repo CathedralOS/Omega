@@ -53,7 +53,7 @@ public data AppDependency [copy] {
 }
 
 public data EvalEntry [copy] {
-    is_boundary: bool;
+    is_boundary: bool8;
     id: u64;
 }
 
@@ -64,7 +64,7 @@ public data ClosureResult [copy] {
 }
 
 data QueueLenOut [copy] {
-    ok: bool;
+    ok: bool8;
     len: u64;
 }
 
@@ -111,7 +111,7 @@ public machine lookup_boundary_machine(
 
 machine enqueue_app(
     app_idx: u64,
-    discovered: @mutable [bool],
+    discovered: @mutable [bool8],
     pending: @mutable [u64],
     pending_len: u64
 ) -> QueueLenOut
@@ -139,7 +139,7 @@ machine enqueue_type_array_apps_loop(
     extents: @[TypeArrayExtentApp],
     type_idx: u64,
     idx: u64,
-    discovered: @mutable [bool],
+    discovered: @mutable [bool8],
     pending: @mutable [u64],
     pending_len: u64
 ) -> QueueLenOut
@@ -169,7 +169,7 @@ machine push_type_neighbors_loop(
     type_edges: @[TypeEdge],
     from_type: u64,
     idx: u64,
-    visited_types: @[bool],
+    visited_types: @[bool8],
     wl: @mutable [u64],
     wl_len: u64
 ) -> QueueLenOut
@@ -207,10 +207,10 @@ machine push_type_neighbors_loop(
 machine visit_storage_types_loop(
     type_edges: @[TypeEdge],
     extents: @[TypeArrayExtentApp],
-    visited_types: @mutable [bool],
+    visited_types: @mutable [bool8],
     type_wl: @mutable [u64],
     wl_len: u64,
-    discovered: @mutable [bool],
+    discovered: @mutable [bool8],
     pending: @mutable [u64],
     pending_len: u64,
     budget: u64
@@ -309,7 +309,7 @@ machine collect_machine_reads_loop(
     reads: @[MachineAppRead],
     machine_idx: u64,
     idx: u64,
-    discovered: @mutable [bool],
+    discovered: @mutable [bool8],
     pending: @mutable [u64],
     pending_len: u64
 ) -> QueueLenOut
@@ -339,7 +339,7 @@ machine enqueue_app_deps_loop(
     deps: @[AppDependency],
     from_app: u64,
     idx: u64,
-    discovered: @mutable [bool],
+    discovered: @mutable [bool8],
     pending: @mutable [u64],
     pending_len: u64
 ) -> QueueLenOut
@@ -368,7 +368,7 @@ machine enqueue_app_deps_loop(
 machine entry_lt(
     a: EvalEntry,
     b: EvalEntry
-) -> bool {
+) -> bool8 {
     match a.is_boundary == b.is_boundary {
         true -> a.id < b.id,
         false -> !a.is_boundary && b.is_boundary
@@ -378,7 +378,7 @@ machine entry_lt(
 machine entry_eq(
     a: EvalEntry,
     b: EvalEntry
-) -> bool {
+) -> bool8 {
     a.is_boundary == b.is_boundary && a.id == b.id
 }
 
@@ -386,7 +386,7 @@ machine eval_entries_strictly_sorted(
     entries: @[EvalEntry],
     idx: u64,
     count: u64
-) -> bool
+) -> bool8
     requires count <= entries.length && idx >= 1u64 && idx <= count
     terminates by count - idx {
     transition idx < count {
@@ -520,7 +520,7 @@ machine eval_entries_contains_sorted(
     low_index: u64,
     remaining_span: u64,
     target: EvalEntry
-) -> bool
+) -> bool8
     requires low_index <= entries.length && remaining_span <= entries.length - low_index
     terminates by remaining_span {
     transition remaining_span > 0u64 {
@@ -554,7 +554,7 @@ machine eval_entries_contains_sorted(
 }
 
 data BufferEvalResult [copy] {
-    ok: bool;
+    ok: bool8;
     evaluated_len: u64;
 }
 
@@ -599,7 +599,7 @@ machine buffer_eval_entry(
 }
 
 data RoundCallablesOut [copy] {
-    ok: bool;
+    ok: bool8;
     callable_len: u64;
     proof_walks_run: u64;
 }
@@ -609,7 +609,7 @@ machine collect_round_callables_loop(
     idx: u64,
     batch_end: u64,
     bindings: @[BoundaryBinding],
-    has_invocation_conditions: bool,
+    has_invocation_conditions: bool8,
     next_callables: @mutable [u64],
     callable_len: u64,
     proof_walks_run: u64
@@ -653,7 +653,7 @@ machine collect_round_callables_loop(
                     },
                 false -> {
                     let resolved: u64 = lookup_boundary_machine(bindings, entry.id);
-                    let has_machine: bool = resolved != 18446744073709551615u64;
+                    let has_machine: bool8 = resolved != 18446744073709551615u64;
                     match !has_machine {
                         true ->
                             collect_round_callables_loop(
@@ -701,7 +701,7 @@ machine collect_round_callables_loop(
 machine seed_module_apps_loop(
     module_apps: @[u64],
     idx: u64,
-    discovered: @mutable [bool],
+    discovered: @mutable [bool8],
     pending: @mutable [u64],
     pending_len: u64
 ) -> QueueLenOut
@@ -725,14 +725,14 @@ machine drain_callables_loop(
     callables: @[u64],
     c_len: u64,
     idx: u64,
-    visited_machines: @mutable [bool],
+    visited_machines: @mutable [bool8],
     machine_types: @[MachineTypeUse],
     machine_reads: @[MachineAppRead],
     type_edges: @[TypeEdge],
     extents: @[TypeArrayExtentApp],
-    visited_types: @mutable [bool],
+    visited_types: @mutable [bool8],
     type_wl: @mutable [u64],
-    discovered: @mutable [bool],
+    discovered: @mutable [bool8],
     pending: @mutable [u64],
     pending_len: u64
 ) -> QueueLenOut
@@ -851,9 +851,9 @@ machine drain_current_apps_loop(
     deps: @[AppDependency],
     type_edges: @[TypeEdge],
     extents: @[TypeArrayExtentApp],
-    visited_types: @mutable [bool],
+    visited_types: @mutable [bool8],
     type_wl: @mutable [u64],
-    discovered: @mutable [bool],
+    discovered: @mutable [bool8],
     pending: @mutable [u64],
     pending_len: u64,
     evaluated: @mutable [EvalEntry],
@@ -1039,15 +1039,15 @@ machine fixed_point_loop(
     decls: @[ScalarAppDecl],
     deps: @[AppDependency],
     bindings: @[BoundaryBinding],
-    has_invocation_conditions: bool,
+    has_invocation_conditions: bool8,
     machine_types: @[MachineTypeUse],
     machine_reads: @[MachineAppRead],
     type_edges: @[TypeEdge],
     extents: @[TypeArrayExtentApp],
-    visited_machines: @mutable [bool],
-    visited_types: @mutable [bool],
+    visited_machines: @mutable [bool8],
+    visited_types: @mutable [bool8],
     type_wl: @mutable [u64],
-    discovered: @mutable [bool],
+    discovered: @mutable [bool8],
     pending: @mutable [u64],
     current: @mutable [u64],
     pending_len: u64,
@@ -1224,16 +1224,16 @@ public machine collect_scalar_evaluation_roots(
     module_apps: @[u64],
     deps: @[AppDependency],
     bindings: @[BoundaryBinding],
-    has_invocation_conditions: bool,
+    has_invocation_conditions: bool8,
     root_machines: @[u64],
     machine_types: @[MachineTypeUse],
     machine_reads: @[MachineAppRead],
     type_edges: @[TypeEdge],
     extents: @[TypeArrayExtentApp],
-    visited_machines: @mutable [bool],
-    visited_types: @mutable [bool],
+    visited_machines: @mutable [bool8],
+    visited_types: @mutable [bool8],
     type_wl: @mutable [u64],
-    discovered: @mutable [bool],
+    discovered: @mutable [bool8],
     pending: @mutable [u64],
     current: @mutable [u64],
     callable_roots: @mutable [u64],

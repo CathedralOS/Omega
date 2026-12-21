@@ -25,7 +25,7 @@ public machine with_review_build_session_bufs<const Test: ReviewBuildSessionTest
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     match cond {
@@ -222,7 +222,7 @@ public machine test_unbounded_build_session_order_and_bindings_slices(
     fill_unbounded_dag(@mutable nodes80[..], @mutable edges80[..], 1u64);
 
     mutable sorted_edges: [u64; 80];
-    mutable visited: [bool; 80];
+    mutable visited: [bool8; 80];
     visited[0u64] = true;
     visited[79u64] = true;
     mutable stack_node: [u64; 80];
@@ -247,7 +247,7 @@ public machine test_unbounded_build_session_order_and_bindings_slices(
     assert_true(out_keys[79u64] == 9999u64);
 
     // Negative twin 1: undersized visited scratch fails closed with ORDER_ERR_CAPACITY.
-    mutable short_visited: [bool; 32];
+    mutable short_visited: [bool8; 32];
     let bad_vis: |ord|::PackageOrderStats = |ep|::build_session_dependency_first_package_order_with_scratch(
         @nodes80[..],
         @edges80[..],
@@ -305,7 +305,7 @@ machine fill_star_children(
     nodes: @mutable [|ord|::PackageGraphNode],
     edges: @mutable [u64],
     slot_index: u64,
-    reverse_edges: bool
+    reverse_edges: bool8
 )
     requires nodes.length == 81u64 && edges.length == 80u64 && slot_index <= 80u64
     terminates by 80u64 - slot_index {
@@ -332,7 +332,7 @@ machine check_ascending_tens(
     keys: @[u64],
     count: u64,
     slot_index: u64
-) -> bool
+) -> bool8
     requires count <= keys.length && count <= 1000u64 && slot_index <= count
     terminates by count - slot_index {
     transition slot_index < count {
@@ -357,7 +357,7 @@ public machine test_order_heapsort_large_fanout_and_presorted_fast_path(
     fill_star_children(@mutable nodes[..], @mutable edges[..], 0u64, true);
 
     mutable sorted_edges: [u64; 80];
-    mutable visited: [bool; 81];
+    mutable visited: [bool8; 81];
     mutable stack_node: [u64; 81];
     mutable stack_child: [u64; 81];
     mutable out_keys: [u64; 81];
@@ -401,7 +401,7 @@ public machine test_dependency_first_package_order_atomic_output_on_errors(
     mutable nodes: [|ord|::PackageGraphNode; 3];
     mutable edges: [u64; 2];
     mutable sorted_edges: [u64; 2];
-    mutable visited: [bool; 3];
+    mutable visited: [bool8; 3];
     mutable stack_node: [u64; 3];
     mutable stack_child: [u64; 3];
 

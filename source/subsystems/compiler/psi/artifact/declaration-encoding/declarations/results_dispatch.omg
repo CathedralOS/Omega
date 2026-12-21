@@ -44,7 +44,7 @@ public data FamilyScalarWire [copy] {
     tag: u8;
     int_lo: u64;
     int_hi: u64;
-    bool_val: bool;
+    bool_val: bool8;
 }
 
 public data ReadFamilyScalarResult [copy] {

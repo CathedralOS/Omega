@@ -31,15 +31,15 @@ public data TemplateBinderSpec [copy] {
 }
 
 public data EmbeddedTypeExpr [copy] {
-    contract_expression: bool;
-    has_static_operand: bool;
+    contract_expression: bool8;
+    has_static_operand: bool8;
 }
 
 public data TemplatePartSpec [copy] {
     machine_symbol: u32;
-    is_root: bool;
-    plain_interface: bool;
-    witness_custody_matches: bool;
+    is_root: bool8;
+    plain_interface: bool8;
+    witness_custody_matches: bool8;
     binder_start: u32;
     binder_len: u32;
     embedded_start: u32;
@@ -56,7 +56,7 @@ public data CopyOperandSpec [copy] {
     parameter_symbol: u32;
     kind: u8;
     declaration_symbol: u32;
-    has_declaration: bool;
+    has_declaration: bool8;
 }
 
 public data RebindingPlanResult [copy] {
@@ -64,7 +64,7 @@ public data RebindingPlanResult [copy] {
     remaining_param_count: u64;
     promoted_runtime_count: u64;
     conformance_arg_count: u64;
-    has_machine_operand: bool;
+    has_machine_operand: bool8;
     unique_coord_count: u64;
 }
 
@@ -74,7 +74,7 @@ machine sorted_contains_u32(
     target: u32,
     low_index: u64,
     remaining_span: u64
-) -> bool
+) -> bool8
     requires low_index <= sorted.length
     requires remaining_span <= sorted.length - low_index
     terminates by remaining_span {
@@ -106,7 +106,7 @@ machine sorted_contains_u32(
 public machine is_bound_parameter(
     sorted_bound_params: @[u32],
     symbol: u32
-) -> bool
+) -> bool8
     requires sorted_bound_params.length <= 1048576u64 {
     let len: u64 = sorted_bound_params.length;
     transition len == 0u64 {
@@ -126,7 +126,7 @@ public machine is_bound_parameter(
 machine check_sorted_unique_u32(
     sorted: @[u32],
     cursor: u64
-) -> bool
+) -> bool8
     requires sorted.length <= 1048576u64
     requires cursor <= sorted.length
     terminates by sorted.length - cursor {
@@ -147,7 +147,7 @@ machine scan_embedded_unserved(
     start: u64,
     len: u64,
     cursor: u64
-) -> bool
+) -> bool8
     requires embedded.length <= 1048576u64
     requires start <= embedded.length
     requires len <= embedded.length - start
@@ -173,7 +173,7 @@ machine check_child_binders(
     start: u64,
     len: u64,
     cursor: u64
-) -> bool
+) -> bool8
     requires root_binders_sorted.length <= 1048576u64
     requires all_binders.length <= 1048576u64
     requires start <= all_binders.length
@@ -184,7 +184,7 @@ machine check_child_binders(
         true -> true,
         false -> {
             let b: TemplateBinderSpec = all_binders[start + cursor];
-            let in_root: bool = is_bound_parameter(root_binders_sorted, b.symbol);
+            let in_root: bool8 = is_bound_parameter(root_binders_sorted, b.symbol);
             transition !in_root && b.kind != COPY_PARAM_TYPE {
                 true -> false,
                 false -> check_child_binders(root_binders_sorted, all_binders, start, len, cursor + 1u64)
@@ -229,7 +229,7 @@ machine validate_parts_loop(
                         true -> {
                             let b_start: u64 = part.binder_start as u64;
                             let b_len: u64 = part.binder_len as u64;
-                            let b_ok: bool = match part.is_root {
+                            let b_ok: bool8 = match part.is_root {
                                 true -> true,
                                 false ->
                                     match b_start <= all_binders.length && b_len <= all_binders.length - b_start {
@@ -246,7 +246,7 @@ machine validate_parts_loop(
                                 true -> {
                                     let e_start: u64 = part.embedded_start as u64;
                                     let e_len: u64 = part.embedded_len as u64;
-                                    let unserved: bool = match e_start <= all_embedded.length && e_len <= all_embedded.length - e_start {
+                                    let unserved: bool8 = match e_start <= all_embedded.length && e_len <= all_embedded.length - e_start {
                                         true -> scan_embedded_unserved(all_embedded, e_start, e_len, 0u64),
                                         false -> true
                                     };
@@ -279,7 +279,7 @@ public machine validate_template_tree(
     requires root_binders_sorted.length <= 1048576u64
     requires all_binders.length <= 1048576u64
     requires all_embedded.length <= 1048576u64 {
-    let unique_root: bool = check_sorted_unique_u32(root_binders_sorted, 0u64);
+    let unique_root: bool8 = check_sorted_unique_u32(root_binders_sorted, 0u64);
     transition unique_root {
         false -> TemplateValidationResult {
                 err_kind: COPY_ERR_REPEATED_BINDER,
@@ -293,7 +293,7 @@ public machine validate_template_tree(
 data OperandPartitionResult [copy] {
     promoted_count: u64;
     conformance_count: u64;
-    has_machine: bool;
+    has_machine: bool8;
 }
 
 machine partition_copy_operands(
@@ -301,7 +301,7 @@ machine partition_copy_operands(
     cursor: u64,
     promoted: u64,
     confs: u64,
-    has_machine: bool
+    has_machine: bool8
 ) -> OperandPartitionResult
     requires cursor <= operands.length
     requires promoted <= cursor
@@ -323,7 +323,7 @@ machine partition_copy_operands(
                 true -> confs + 1u64,
                 false -> confs
             };
-            let next_mach: bool = has_machine || op.kind == OPERAND_KIND_MACHINE;
+            let next_mach: bool8 = has_machine || op.kind == OPERAND_KIND_MACHINE;
             partition_copy_operands(operands, cursor + 1u64, next_promoted, next_confs, next_mach)
         }
     }
@@ -345,7 +345,7 @@ machine filter_remaining_type_params(
         false -> write_cursor,
         true -> {
             let sym: u32 = source_type_params[cursor];
-            let bound: bool = is_bound_parameter(sorted_bound_params, sym);
+            let bound: bool8 = is_bound_parameter(sorted_bound_params, sym);
             transition bound {
                 true -> filter_remaining_type_params(sorted_bound_params, source_type_params, remaining_out, write_cursor, cursor + 1u64),
                 false -> {
@@ -362,7 +362,7 @@ machine slice_contains_prefix(
     len: u64,
     target: u32,
     cursor: u64
-) -> bool
+) -> bool8
     requires len <= buf.length
     requires cursor <= len
     terminates by len - cursor {
@@ -399,7 +399,7 @@ machine record_unique_source_coords(
         false -> RecordCoordsResult { err_kind: COPY_ERR_NONE, recorded_count: seen_len },
         true -> {
             let coord: u32 = source_coords[cursor];
-            let dup: bool = slice_contains_prefix(@seen_out[..], seen_len, coord, 0u64);
+            let dup: bool8 = slice_contains_prefix(@seen_out[..], seen_len, coord, 0u64);
             transition dup {
                 true -> RecordCoordsResult { err_kind: COPY_ERR_DUPLICATE_COORD, recorded_count: seen_len },
                 false -> {
@@ -423,7 +423,7 @@ public machine plan_copied_symbol_rebinding(
     seen_coords_out: @mutable [u32]
 ) -> RebindingPlanResult
     requires sorted_bound_params.length <= 1048576u64 {
-    let fits: bool = source_type_params.length <= remaining_out.length && source_coords.length <= seen_coords_out.length;
+    let fits: bool8 = source_type_params.length <= remaining_out.length && source_coords.length <= seen_coords_out.length;
     transition fits {
         false ->
             RebindingPlanResult {
@@ -480,21 +480,21 @@ public data TypeRefNodeSpec [copy] {
 public data TypeExprPrefilterSummary [copy] {
     needs_staging_count: u64;
     skipped_leaf_count: u64;
-    any_needs_staging: bool;
+    any_needs_staging: bool8;
 }
 
 public data BatchedStateCopyPlan [copy] {
     total_state_params: u64;
     promoted_prefix_len: u64;
-    move_originals_directly: bool;
-    clone_lifetimes_for_generalize: bool;
+    move_originals_directly: bool8;
+    clone_lifetimes_for_generalize: bool8;
 }
 
 machine type_ref_may_contain_embedded_expr(
     nodes: @[TypeRefNodeSpec],
     index: u64,
     depth: u64
-) -> bool
+) -> bool8
     requires depth <= nodes.length
     terminates by nodes.length - depth {
     transition depth == nodes.length {
@@ -543,7 +543,7 @@ machine prefilter_type_refs_loop(
             },
         true -> {
             let r: u32 = refs[cursor];
-            let may_have: bool = match r == TY_CHILD_NONE {
+            let may_have: bool8 = match r == TY_CHILD_NONE {
                 true -> false,
                 false -> type_ref_may_contain_embedded_expr(nodes, r as u64, 0u64)
             };
@@ -570,11 +570,11 @@ public machine classify_type_ref_embedded_expr_scan(
 // mode (`generate` moves `parts` without re-cloning `Machine`/`State`;
 // `copy_declarations` retains `originals` and skips lifetime generalization).
 public machine plan_batched_state_parameters_copy(
-    is_root: bool,
+    is_root: bool8,
     promoted_runtime_count: u64,
     source_param_count: u64,
-    has_specialization_application: bool,
-    retain_originals: bool
+    has_specialization_application: bool8,
+    retain_originals: bool8
 ) -> BatchedStateCopyPlan
     requires promoted_runtime_count <= 18446744073709551615u64 - source_param_count {
     let prefix: u64 = match is_root {

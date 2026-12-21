@@ -165,7 +165,7 @@ machine walk_dfs_loop(
 }
 
 data RangeBudget [copy] {
-    valid: bool;
+    valid: bool8;
     total_edges: u64;
 }
 

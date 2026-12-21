@@ -34,36 +34,36 @@ public data PathBytes [copy] {
 
 public data CargoOutputProbe [copy] {
     relative_depth: u64;
-    matches_dedicated: bool;
-    matches_profile: bool;
-    under_target_root: bool;
-    is_rustc_info_json: bool;
-    has_cargo_lock_file: bool;
-    has_build_dir: bool;
+    matches_dedicated: bool8;
+    matches_profile: bool8;
+    under_target_root: bool8;
+    is_rustc_info_json: bool8;
+    has_cargo_lock_file: bool8;
+    has_build_dir: bool8;
 }
 
 public data InputEntryProbe [copy] {
     tree: u8;
-    parent_is_cargo_package: bool;
+    parent_is_cargo_package: bool8;
     kind: u8;
-    is_git_name: bool;
-    is_recycling_name: bool;
-    is_tests_name: bool;
-    is_rs_extension: bool;
-    in_cargo_outputs: bool;
+    is_git_name: bool8;
+    is_recycling_name: bool8;
+    is_tests_name: bool8;
+    is_rs_extension: bool8;
+    in_cargo_outputs: bool8;
 }
 
 public machine compiler_identity_equals(
     a: @CompilerIdentity,
     b: @CompilerIdentity
-) -> bool {
+) -> bool8 {
     cmp_bytes(@a.bytes, @b.bytes, 0u64)
 
     machine cmp_bytes(
         x: @[u8; 32],
         y: @[u8; 32],
         byte_index: u64
-    ) -> bool
+    ) -> bool8
         requires byte_index <= COMPILER_IDENTITY_BYTES
         terminates by COMPILER_IDENTITY_BYTES - byte_index {
         transition byte_index < COMPILER_IDENTITY_BYTES {
@@ -80,13 +80,13 @@ public machine compiler_identity_equals(
 
 public machine compiler_identity_is_zero(
     id: @CompilerIdentity
-) -> bool {
+) -> bool8 {
     all_zero(@id.bytes, 0u64)
 
     machine all_zero(
         x: @[u8; 32],
         byte_index: u64
-    ) -> bool
+    ) -> bool8
         requires byte_index <= COMPILER_IDENTITY_BYTES
         terminates by COMPILER_IDENTITY_BYTES - byte_index {
         transition byte_index < COMPILER_IDENTITY_BYTES {
@@ -147,7 +147,7 @@ public machine normalize_relative_path_separators(
 // while keeping neighboring authored source files in the fingerprint.
 public machine cargo_outputs_contains(
     probe: CargoOutputProbe
-) -> bool {
+) -> bool8 {
     match probe.matches_dedicated || probe.matches_profile {
         true -> true,
         _ ->
@@ -166,7 +166,7 @@ public machine cargo_outputs_contains(
 public machine classify_compiler_input_entry(
     probe: InputEntryProbe
 ) -> u8 {
-    let skip_recycling: bool = probe.tree != INPUT_TREE_OTHER && probe.kind == ENTRY_KIND_DIR && probe.is_recycling_name;
+    let skip_recycling: bool8 = probe.tree != INPUT_TREE_OTHER && probe.kind == ENTRY_KIND_DIR && probe.is_recycling_name;
     match probe.is_git_name || skip_recycling || probe.in_cargo_outputs {
         true -> ENTRY_ACTION_SKIP,
         _ ->
@@ -202,10 +202,10 @@ public machine classify_compiler_input_entry(
 // environment variable name slice with no fixed length cap.
 public machine is_tracked_cargo_env_prefix_slice(
     name: @[u8]
-) -> bool {
-    let is_cfg: bool = name.length >= 10u64 && name[0u64] == 67u8 && name[1u64] == 65u8 && name[2u64] == 82u8 && name[3u64] == 71u8 && name[4u64] == 79u8
+) -> bool8 {
+    let is_cfg: bool8 = name.length >= 10u64 && name[0u64] == 67u8 && name[1u64] == 65u8 && name[2u64] == 82u8 && name[3u64] == 71u8 && name[4u64] == 79u8
         && name[5u64] == 95u8 && name[6u64] == 67u8 && name[7u64] == 70u8 && name[8u64] == 71u8 && name[9u64] == 95u8;
-    let is_feature: bool = name.length >= 14u64 && name[0u64] == 67u8 && name[1u64] == 65u8 && name[2u64] == 82u8 && name[3u64] == 71u8 && name[4u64] == 79u8
+    let is_feature: bool8 = name.length >= 14u64 && name[0u64] == 67u8 && name[1u64] == 65u8 && name[2u64] == 82u8 && name[3u64] == 71u8 && name[4u64] == 79u8
         && name[5u64] == 95u8 && name[6u64] == 70u8 && name[7u64] == 69u8 && name[8u64] == 65u8 && name[9u64] == 84u8 && name[10u64] == 85u8 && name[11u64] == 82u8
         && name[12u64] == 69u8 && name[13u64] == 95u8;
     is_cfg || is_feature
@@ -214,7 +214,7 @@ public machine is_tracked_cargo_env_prefix_slice(
 // Mirrors `build.rs` environment variable selection for Cargo cfg/feature flags.
 public machine is_tracked_cargo_env_prefix(
     name: @PathBytes
-) -> bool {
+) -> bool8 {
     match name.len <= MAX_PATH_BYTES {
         true -> is_tracked_cargo_env_prefix_slice(@name.bytes[0u64..name.len]),
         _ -> false

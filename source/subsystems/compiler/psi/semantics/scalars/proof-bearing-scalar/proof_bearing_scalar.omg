@@ -34,13 +34,13 @@ public const TRAP_SHR: u8 = 7u8;
 public const TRAP_CONVERT: u8 = 8u8;
 
 public data PolicyBinding [copy] {
-    has_binding: bool;
+    has_binding: bool8;
     primitive: u8;
     policy: u8;
 }
 
 public data ProofBearingRow [copy] {
-    valid: bool;
+    valid: bool8;
     tag: u8;
     operands: u8;
     goal_shape: u8;
@@ -64,7 +64,7 @@ machine integer_row(
 ) -> ProofBearingRow {
     let formation: u8 = |policy|::integer_policy_bridge(primitive, domain).formation_mask;
     let goal: u8 = formation_goal(formation);
-    let shift: bool = primitive == |policy|::PRIM_SHIFT_LEFT || primitive == |policy|::PRIM_SHIFT_RIGHT;
+    let shift: bool8 = primitive == |policy|::PRIM_SHIFT_LEFT || primitive == |policy|::PRIM_SHIFT_RIGHT;
     ProofBearingRow {
         valid: goal != NO_GOAL,
         tag: tag,
@@ -92,8 +92,8 @@ machine formation_goal(
 
 public data IntegerOperand [copy] {
     width: u16;
-    signed: bool;
-    is_address: bool;
+    signed: bool8;
+    is_address: bool8;
 }
 
 // Offsets, distances and casts can change carrier between an operand
@@ -103,7 +103,7 @@ public machine admits_address_operands(
     result: IntegerOperand,
     first: IntegerOperand,
     last: IntegerOperand
-) -> bool {
+) -> bool8 {
     let output: |integers|::OptIntegerType = concrete(result);
     let left: |integers|::OptIntegerType = concrete(first);
     let right: |integers|::OptIntegerType = concrete(last);
@@ -162,7 +162,7 @@ public machine row_for_tag(
 
 public machine validate_cohort_tag(
     tag: u8
-) -> bool {
+) -> bool8 {
     row_for_tag(tag).valid
 }
 

@@ -17,7 +17,7 @@ public data RawDesignationInput [copy] {
     expression_handle: u32;
     request_handle: u32;
     argument_ordinal: u32;
-    has_resolved_target: bool;
+    has_resolved_target: bool8;
     resolved_target_symbol: u32;
 }
 
@@ -27,7 +27,7 @@ public data RawSelectionQuestion [copy] {
     role: u8;
     target_kind: u8;
     target_symbol: u32;
-    has_designation: bool;
+    has_designation: bool8;
     designation: RawDesignationInput;
 }
 
@@ -52,7 +52,7 @@ public data RawSelectionQuestions [copy] {
 }
 
 public data SymbolCustodyEntry [copy] {
-    valid: bool;
+    valid: bool8;
     custody_code: u32;
 }
 
@@ -77,7 +77,7 @@ public machine questions_for_declarations(
 /// Source custody is a question input, never a package permission or proof.
 public machine declaration_custody(
     table: @[SymbolCustodyEntry],
-    symbol_valid: bool,
+    symbol_valid: bool8,
     symbol_index: u32
 ) -> CustodyOutcome {
     let idx: u64 = symbol_index as u64;

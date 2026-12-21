@@ -34,13 +34,13 @@ public machine math_cmp3_flip(
 
 public machine math_pos_to_int_ok(
     positive_magnitude: u64
-) -> bool {
+) -> bool8 {
     |bin_bridge|::eval_pos_to_int(positive_magnitude).ok
 }
 
 public machine math_checked_i64_neg_ok(
     operand: i64
-) -> bool {
+) -> bool8 {
     |div_rem|::checked_i64_neg(operand).ok
 }
 
@@ -52,7 +52,7 @@ public machine math_u64_bit_len(
 
 public machine math_u128_is_zero_from_u64(
     value: u64
-) -> bool {
+) -> bool8 {
     |ieee_ord|::u128_is_zero(|ieee_ord|::u128_from_u64(value))
 }
 
@@ -64,7 +64,7 @@ public machine math_proof_term_child_count(
 
 public machine math_quotient_law_valid(
     declaration: u32
-) -> bool {
+) -> bool8 {
     |quot_laws|::quotient_law_spec(declaration).valid
 }
 
@@ -72,7 +72,7 @@ public machine math_plain_field_is_recursive(
     kind: u8,
     member_or_param: u32,
     type_handle: u32
-) -> bool {
+) -> bool8 {
     |plain_idx|::plain_field_is_recursive(|plain_idx|::PlainFieldSpec { kind: kind, member_or_param: member_or_param, type_handle: type_handle })
 }
 
@@ -99,7 +99,7 @@ public machine math_whnf_has_focus(
     b: u32,
     c: u32,
     d: u32
-) -> bool {
+) -> bool8 {
     |whnf_bf|::weak_head_focus(|whnf_bf|::TermNode { tag: tag, a: a, b: b, c: c, d: d }).has_focus
 }
 
@@ -119,7 +119,7 @@ public machine math_level_parameter_arity(
 public machine math_term_summary_skip_shift(
     req_bind: u32,
     cutoff: u32
-) -> bool {
+) -> bool8 {
     let empty: |dsc|::TermSummary = |dsc|::term_summary_empty();
     let summary: |dsc|::TermSummary = |dsc|::TermSummary {
         req_bind: req_bind,
@@ -183,8 +183,8 @@ public machine math_st_assumption_closure_beyond_prefix_slice(
     root_term: u32,
     prefix_terms: u32,
     prefix_decls: u32,
-    seen_terms: @mutable [bool],
-    visited_decls: @mutable [bool],
+    seen_terms: @mutable [bool8],
+    visited_decls: @mutable [bool8],
     term_stack: @mutable [u32],
     decl_stack: @mutable [u32],
     assumptions: @mutable [u32]
@@ -208,9 +208,9 @@ public machine math_st_contains_any_inductive_slice(
     root_term: u32,
     base: u32,
     num_mutual: u32,
-    seen_terms: @mutable [bool],
+    seen_terms: @mutable [bool8],
     term_stack: @mutable [u32]
-) -> bool {
+) -> bool8 {
     |sig_tbl|::st_contains_any_inductive_slice(terms, root_term, base, num_mutual, seen_terms, term_stack)
 }
 
@@ -230,7 +230,7 @@ public machine math_share_term_in_place_into(
     canonical: @mutable [u32],
     postorder: @mutable [u32],
     stack_h: @mutable [u32],
-    stack_leave: @mutable [bool],
+    stack_leave: @mutable [bool8],
     seen_handles: @mutable [u32],
     max_steps: u64
 ) -> |batch_abs|::ShareInPlaceResult {
@@ -246,7 +246,7 @@ public machine math_import_term_into_arena_into(
     visited: @mutable [u8],
     mapped: @mutable [u32],
     stack_h: @mutable [u32],
-    stack_leave: @mutable [bool],
+    stack_leave: @mutable [bool8],
     max_steps: u64
 ) -> |batch_abs|::BatchImportResult {
     |batch_abs|::import_term_into_arena_into(src, src_len, root, dst, dst_len, visited, mapped, stack_h, stack_leave, max_steps)
@@ -260,10 +260,10 @@ public machine math_plan_abstraction_bindings_into(
     out_bindings: @mutable [|batch_abs|::AbsBinding],
     sel_kind: @mutable [u8],
     sel_ord: @mutable [u32],
-    dep_decls: @mutable [bool],
+    dep_decls: @mutable [bool8],
     term_deps: @mutable [u8],
     stack_h: @mutable [u32],
-    stack_leave: @mutable [bool],
+    stack_leave: @mutable [bool8],
     max_steps: u64
 ) -> |batch_abs|::BindingPlanResult {
     |batch_abs|::plan_abstraction_bindings_into(
@@ -323,7 +323,7 @@ public machine math_seq_payloads_equal(
     rn: |tw|::TermNode,
     depth: u32,
     inserted_binders: u32
-) -> bool {
+) -> bool8 {
     |seq_eq|::seq_payloads_equal(levels, level_len, ln, rn, depth, inserted_binders)
 }
 
@@ -337,7 +337,7 @@ public machine math_seq_structurally_equal_dag_slice(
     pending: @mutable [|seq_eq|::PendingEntry],
     complete: @mutable [|seq_eq|::ShiftedKey],
     max_steps: u64
-) -> bool {
+) -> bool8 {
     |seq_eq|::seq_structurally_equal_dag_slice(terms, term_len, levels, level_len, left, right, pending, complete, max_steps)
 }
 
@@ -353,7 +353,7 @@ public machine math_seq_structurally_equal_shifted_slice(
     active: @mutable [|seq_eq|::PairKey],
     complete: @mutable [|seq_eq|::ShiftedKey],
     max_steps: u64
-) -> bool {
+) -> bool8 {
     |seq_eq|::seq_structurally_equal_shifted_slice(terms, term_len, levels, level_len, source, shifted, inserted_binders, pending, active, complete, max_steps)
 }
 
@@ -368,14 +368,14 @@ public machine math_seq_structurally_equal_slice(
     active: @mutable [|seq_eq|::PairKey],
     complete: @mutable [|seq_eq|::ShiftedKey],
     max_steps: u64
-) -> bool {
+) -> bool8 {
     |seq_eq|::seq_structurally_equal_slice(terms, term_len, levels, level_len, left, right, pending, active, complete, max_steps)
 }
 
 public machine math_tst_nodes_eq(
     a: |tw|::TermNode,
     b: |tw|::TermNode
-) -> bool {
+) -> bool8 {
     |tst|::tst_nodes_eq(a, b)
 }
 
@@ -391,9 +391,9 @@ public machine math_contains_any_inductive_into(
     root: u32,
     base: u32,
     num_mutual: u32,
-    seen: @mutable [bool],
+    seen: @mutable [bool8],
     pending: @mutable [u32]
-) -> bool {
+) -> bool8 {
     |ind|::contains_any_inductive_into(arena, arena_len, root, base, num_mutual, seen, pending)
 }
 
@@ -403,14 +403,14 @@ public machine math_check_inductive_head_shape_into(
     term: u32,
     base: u32,
     num_mutual: u32,
-    has_expected_target: bool,
+    has_expected_target: bool8,
     expected_target: u32,
     index_counts: @[u32],
     num_params: u32,
     depth_after_params: u32,
     out_indices: @mutable [u32],
     scratch_args: @mutable [u32],
-    scratch_seen: @mutable [bool],
+    scratch_seen: @mutable [bool8],
     scratch_pending: @mutable [u32]
 ) -> |ind|::HeadCheckResult {
     |ind|::check_inductive_head_shape_into(
@@ -445,7 +445,7 @@ public machine math_context_independent_into(
     budget: |tw|::Budget,
     free_vars: @mutable [u32],
     stack_h: @mutable [u32],
-    stack_fin: @mutable [bool]
+    stack_fin: @mutable [bool8]
 ) -> |sc|::ContextIndepResult {
     |sc|::context_independent_into(arena, arena_len, root, budget, free_vars, stack_h, stack_fin)
 }
@@ -460,7 +460,7 @@ public machine math_strict_proof_evidence_lift_into(
     budget: |tw|::Budget,
     free_vars: @mutable [u32],
     stack_h: @mutable [u32],
-    stack_fin: @mutable [bool]
+    stack_fin: @mutable [bool8]
 ) -> |sc|::StrictLiftResult {
     |sc|::strict_proof_evidence_lift_into(arena, arena_len, context, term, expected, out_context, budget, free_vars, stack_h, stack_fin)
 }
@@ -471,7 +471,7 @@ public machine math_remap_memo_roundtrip_ok(
     store_scope: u32,
     query_scope: u32,
     mapped: |it|::GenHandle
-) -> bool {
+) -> bool8 {
     mutable memo: |rm|::RemapMemo;
     |rm|::rm_init(@mutable memo);
     |rm|::rm_begin(@mutable memo);
@@ -914,7 +914,7 @@ public machine math_terms_structurally_equal_slice(
     stack_r: @mutable [u32],
     seen_l: @mutable [u32],
     seen_r: @mutable [u32]
-) -> bool {
+) -> bool8 {
     |tc|::terms_structurally_equal_slice(terms, term_len, levels, level_len, left, right, stack_l, stack_r, seen_l, seen_r)
 }
 

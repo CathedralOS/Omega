@@ -31,7 +31,7 @@ machine digests_equal_loop(
     left_digest: @[u8; 32],
     right_digest: @[u8; 32],
     byte_index: u64
-) -> bool
+) -> bool8
     requires byte_index <= DIGEST_BYTE_COUNT
     terminates by DIGEST_BYTE_COUNT - byte_index {
     transition byte_index < DIGEST_BYTE_COUNT {
@@ -45,9 +45,9 @@ machine digests_equal_loop(
 }
 
 machine validate_pending_proposal(
-    is_update: bool,
+    is_update: bool8,
     declaration: @[u8],
-    has_lock: bool,
+    has_lock: bool8,
     lock: @[u8],
     proposal: @[u8]
 ) -> ReviewState {
@@ -63,8 +63,8 @@ machine validate_pending_proposal(
                 true -> ReviewState::ProposalOtherCommand,
                 false -> {
                     let current_build_hash: |blake3|::Hash = |blake3|::hash(declaration);
-                    let build_matches: bool = digests_equal_loop(@recovered.before_build, @current_build_hash.bytes, 0u64);
-                    let lock_matches: bool = match has_lock {
+                    let build_matches: bool8 = digests_equal_loop(@recovered.before_build, @current_build_hash.bytes, 0u64);
+                    let lock_matches: bool8 = match has_lock {
                         false -> !recovered.has_before_lock,
                         true -> {
                             let current_lock_hash: |blake3|::Hash = |blake3|::hash(lock);
@@ -101,13 +101,13 @@ machine validate_pending_proposal(
 }
 
 public machine inspect(
-    resume: bool,
-    is_update: bool,
-    has_build: bool,
+    resume: bool8,
+    is_update: bool8,
+    has_build: bool8,
     declaration: @[u8],
-    has_lock: bool,
+    has_lock: bool8,
     lock: @[u8],
-    has_proposal: bool,
+    has_proposal: bool8,
     proposal: @[u8]
 ) -> ReviewState {
     transition {
@@ -126,7 +126,7 @@ public machine inspect(
 
 machine valid_lock(
     lock: @[u8]
-) -> bool {
+) -> bool8 {
     let summary: |package_driver|::LockfileInspectionSummary = |package_driver|::inspect_lockfile_v4(lock, |package_driver|::default_lockfile_limits());
     |package_driver|::is_lockfile_valid(summary.status)
 }

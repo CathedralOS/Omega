@@ -36,7 +36,7 @@ public machine borrowed_array_memberships_match(
     param_proj: u64,
     value_whole: u64,
     value_proj: u64
-) -> bool {
+) -> bool8 {
     |al|::borrowed_array_memberships_match(param_access, param_whole, param_proj, value_whole, value_proj)
 }
 
@@ -60,46 +60,46 @@ public machine single_to_half_bits(
 
 public machine binary32_is_nan(
     single_bits: u32
-) -> bool {
+) -> bool8 {
     |f16|::binary32_is_nan(single_bits)
 }
 
 public machine classify_scalar_array_snapshot_route(
     snapshot_check: |snapshots|::DirectSnapshotCheck,
     binding_element_scalar_types: @[u64],
-    resolved_path_type_matches: bool,
-    empty_array_initialized: bool
+    resolved_path_type_matches: bool8,
+    empty_array_initialized: bool8
 ) -> u64 {
     |snapshots|::classify_scalar_array_snapshot_route(snapshot_check, binding_element_scalar_types, resolved_path_type_matches, empty_array_initialized)
 }
 
 public machine resident_install_admitted(
     install_check: |snapshots|::ResidentInstallCheck
-) -> bool {
+) -> bool8 {
     |snapshots|::resident_install_admitted(install_check)
 }
 
 public machine empty_scalar_array_leaf_admitted(
-    has_selected_path: bool,
-    selected_path_matches_current: bool,
-    is_scalar_array: bool,
+    has_selected_path: bool8,
+    selected_path_matches_current: bool8,
+    is_scalar_array: bool8,
     leaf_count: u64
-) -> bool {
+) -> bool8 {
     |snapshots|::empty_scalar_array_leaf_admitted(has_selected_path, selected_path_matches_current, is_scalar_array, leaf_count)
 }
 
 public machine classify_packed_input_read_route(
     read_check: |snapshots|::PackedInputReadCheck,
     binding_element_scalar_types: @[u64],
-    resolved_path_type_matches: bool,
-    empty_array_initialized: bool
+    resolved_path_type_matches: bool8,
+    empty_array_initialized: bool8
 ) -> u64 {
     |snapshots|::classify_packed_input_read_route(read_check, binding_element_scalar_types, resolved_path_type_matches, empty_array_initialized)
 }
 
 public machine publish_packed_output_admitted(
     publish_check: |snapshots|::PackedOutputPublishCheck
-) -> bool {
+) -> bool8 {
     |snapshots|::publish_packed_output_admitted(publish_check)
 }
 
@@ -121,7 +121,7 @@ public machine resolve_zero_byte_array_csr(
     home_identity: u64,
     home_segments: @[u64],
     element_structural_type: u64,
-    is_byte_array: bool,
+    is_byte_array: bool8,
     declared_byte_length: u64
 ) -> |ai|::ZeroByteArrayResult
     requires row_count <= rows.length {
@@ -134,10 +134,10 @@ public machine zero_primitive_allowed_csr(
     row_segments: @[u64],
     home_identity: u64,
     home_segments: @[u64],
-    last_segment_is_fixed_index: bool,
-    parent_is_byte_array: bool,
+    last_segment_is_fixed_index: bool8,
+    parent_is_byte_array: bool8,
     parent_byte_length: u64
-) -> bool
+) -> bool8
     requires row_count <= rows.length {
     |ai|::zero_primitive_allowed_csr(
         rows,
@@ -155,7 +155,7 @@ public machine fixed_array_indices_cover_extent_with_scratch(
     observed_indices: @[u64],
     entry_count: u64,
     array_length: u64,
-    seen: @mutable [bool]
+    seen: @mutable [bool8]
 ) -> |ai|::FixedArrayIndexCoverage
     requires entry_count <= observed_indices.length {
     |ai|::fixed_array_indices_cover_extent_with_scratch(observed_indices, entry_count, array_length, seen)
@@ -166,7 +166,7 @@ public machine find_containing_row_slice(
     row_count: u64,
     home_identity: u64,
     home_segments: @[u64],
-    strict: bool
+    strict: bool8
 ) -> |ai|::ContainingMatch
     requires row_count <= rows.length {
     |ai|::find_containing_row_slice(rows, row_count, home_identity, home_segments, strict)
@@ -178,7 +178,7 @@ public machine find_containing_row_csr(
     row_segments: @[u64],
     home_identity: u64,
     home_segments: @[u64],
-    strict: bool
+    strict: bool8
 ) -> |ai|::ContainingMatch
     requires row_count <= rows.length {
     |ai|::find_containing_row_csr(rows, row_count, row_segments, home_identity, home_segments, strict)
@@ -190,7 +190,7 @@ public machine is_zeroed_element_csr(
     row_segments: @[u64],
     home_identity: u64,
     home_segments: @[u64]
-) -> bool
+) -> bool8
     requires row_count <= rows.length {
     |ai|::is_zeroed_element_csr(rows, row_count, row_segments, home_identity, home_segments)
 }

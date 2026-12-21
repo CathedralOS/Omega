@@ -82,7 +82,7 @@ machine order_result(
     first: |kernel|::BinaryRelation,
     last: |kernel|::BinaryRelation,
     result: |kernel|::BinaryRelation,
-    weakening: bool
+    weakening: bool8
 ) -> |kernel|::BinaryRelation {
     transition {
         result.kind == |kernel|::PROP_MATH_LE && first.is_integer_carrier && |normalize|::matches_order(bytes, left, right, conclusion, false) ->
@@ -108,7 +108,7 @@ machine order_result(
 public machine checks(
     tag: u8,
     index: u64
-) -> bool {
+) -> bool8 {
     (tag == |rule|::RULE_PRIMITIVE && index == (|rule|::PRIM_JUDGMENT_REFLEXIVE_EQ as u64)) || tag == |rule|::RULE_EQUALITY_SYMMETRY || tag == |rule|::RULE_ORDER_WEAKENING
         || tag == |rule|::RULE_ORDER_ANTISYMMETRY || tag == |rule|::RULE_LE_TRANSITIVITY || tag == |rule|::RULE_STRICT_ORDER_TRANSITIVITY
 }
@@ -119,7 +119,7 @@ public machine conclusions_match(
     index: u64,
     premises: @[|prop|::Statement],
     conclusion: |prop|::Statement
-) -> bool {
+) -> bool8 {
     mutable terms: Terms;
     transition {
         tag == |rule|::RULE_PRIMITIVE && index == (|rule|::PRIM_JUDGMENT_REFLEXIVE_EQ as u64) ->

@@ -38,7 +38,7 @@ public data Request [copy] {
 machine same_request(
     left: Request,
     right: Request
-) -> bool {
+) -> bool8 {
     left.source_id == right.source_id && left.start == right.start && left.end == right.end && left.slot == right.slot && left.implementation == right.implementation
 }
 
@@ -109,8 +109,8 @@ public data Group [copy] {
     engines: |group_engines|::Settings;
     settings_root: u64;
     index: u64;
-    disabled: bool;
-    private_filesystem: bool;
+    disabled: bool8;
+    private_filesystem: bool8;
 }
 
 public data Selection [copy] {
@@ -137,8 +137,8 @@ const SITE_SLOTS: u64 = 8192;
 public data Activation {
     owner: Owner;
     original: Receiver;
-    active: bool;
-    returned: bool;
+    active: bool8;
+    returned: bool8;
     pairs: [Pair; MAX_BINDING_PAIRS];
     // A slot holds a one-based pair index. At most half the slots are used.
     sites: [u16; SITE_SLOTS];
@@ -246,14 +246,14 @@ public machine begin(
 machine same_operation(
     left: Site,
     right: Site
-) -> bool {
+) -> bool8 {
     left.machine_id == right.machine_id && left.operation_id == right.operation_id
 }
 
 machine matches(
     left: Site,
     right: Site
-) -> bool {
+) -> bool8 {
     same_operation(left, right) && left.boundary_id == right.boundary_id
 }
 
@@ -294,7 +294,7 @@ machine locate(
 machine register(
     host: @mutable Activation,
     pair: Pair
-) -> bool {
+) -> bool8 {
     let index: u64 = host.count;
     let first: Site = pair.prepare;
     let last: Site = pair.commit;
@@ -363,7 +363,7 @@ public machine discard_unissued_pairs(
 public machine install(
     host: @mutable Activation,
     binding: Binding
-) -> bool {
+) -> bool8 {
     let index: u64 = host.root_count;
     transition {
         index >= host.roots.length || binding.root_index != index -> false,
@@ -385,7 +385,7 @@ public machine install_service(
     describe: Site,
     occurrence: u32,
     service: u64
-) -> bool {
+) -> bool8 {
     let identity: u32 = |reflection|::identity(@host.catalog, service);
     occurrence != 0 && identity != 0 && register(
         host,
@@ -406,7 +406,7 @@ public machine install_product_service(
     describe: Site,
     occurrence: u32,
     path: @[u8]
-) -> bool {
+) -> bool8 {
     let start: u64 = host.service_bytes;
     let span: |paths|::PathSpan = |paths|::PathSpan { offset: start, len: path.length };
     transition {
@@ -443,7 +443,7 @@ public machine install_unsafe(
     enable: Site,
     occurrence: u32,
     atom: u8
-) -> bool {
+) -> bool8 {
     occurrence != 0 && (atom as u64) < |vocabulary|::UNSAFE_ATOM_COUNT && register(
         host,
         Pair {
@@ -460,7 +460,7 @@ public machine install_provider(
     select: Site,
     index: u64,
     form: ProviderForm
-) -> bool {
+) -> bool8 {
     transition {
         index != host.provider_sites || index >= host.providers.length -> false,
         !register(host, Pair { prepare: prepare, commit: select, selection: Selection::Provider { index: index, form: form } }) -> false,
@@ -477,7 +477,7 @@ public machine install_native(
     commit_site: Site,
     index: u64,
     kind: u8
-) -> bool {
+) -> bool8 {
     transition {
         index != host.native_sites || index >= host.pairs.length || prepare.operation_id >= commit_site.operation_id -> false,
         kind != |vocabulary|::EXT_BIND_FOREIGN && kind != |vocabulary|::EXT_BIND_FUNCTION_FIELD && kind != |vocabulary|::EXT_BIND_FOREIGN_EXPORT -> false,
@@ -495,7 +495,7 @@ public machine install_group(
     registration: Site,
     index: u64,
     layout: GroupLayout
-) -> bool {
+) -> bool8 {
     transition {
         index != host.group_sites || index >= host.groups.length -> false,
         layout.tests_field == 0 || layout.tests_type == 0 || layout.settings_reference == 0 -> false,
@@ -514,7 +514,7 @@ machine accepts_receiver(
     host: @Activation,
     selection: Selection,
     arguments: Arguments
-) -> bool {
+) -> bool8 {
     match arguments {
         Arguments::Tests { root, field, structural_type } ->
             (selection in Selection::Group) && root == host.original.root && field == host.group_layout.tests_field && structural_type == host.group_layout.tests_type,
@@ -528,7 +528,7 @@ machine same_fingerprint(
     left: @[u8; 32],
     right: @[u8; 32],
     end: u64
-) -> bool
+) -> bool8
     requires end <= 32
     terminates by end {
     transition {
@@ -541,7 +541,7 @@ machine same_fingerprint(
 machine matches_owner(
     host: @Activation,
     owner: Owner
-) -> bool {
+) -> bool8 {
     host.owner.invocation == owner.invocation && same_fingerprint(@host.owner.fingerprint, @owner.fingerprint, 32)
 }
 
@@ -854,7 +854,7 @@ machine select_provider(
         Arguments::TargetedGroup { settings_root,.. } -> issued_group(host, settings_root, host.group_count),
         _ -> ProviderScope::Product
     };
-    let accepted: bool = match form {
+    let accepted: bool8 = match form {
         ProviderForm::Plain -> arguments in Arguments::Unsigned,
         ProviderForm::Target -> (arguments in Arguments::Target) && target != |catalog|::TARGET_NONE,
         ProviderForm::Mode -> arguments in Arguments::Mode,
@@ -882,9 +882,9 @@ public data Completion [copy] {
 public machine finish(
     host: @mutable Activation,
     owner: Owner,
-    complete: bool
+    complete: bool8
 ) -> Completion {
-    let accepted: bool = complete && host.active && matches_owner(host, owner) && host.issued == host.consumed;
+    let accepted: bool8 = complete && host.active && matches_owner(host, owner) && host.issued == host.consumed;
     host.active = false;
     host.returned = accepted;
     transition accepted {
@@ -912,7 +912,7 @@ public machine finish(
 public machine returned_to(
     host: @Activation,
     owner: Owner
-) -> bool {
+) -> bool8 {
     host.returned && !host.active && host.issued == host.consumed && host.committed <= host.consumed && host.provider_count <= host.consumed -| host.committed
         && host.group_count <= host.consumed -| host.committed -| host.provider_count && host.native_count <= host.consumed -| host.committed -| host.provider_count -| host.group_count
         && matches_owner(host, owner)

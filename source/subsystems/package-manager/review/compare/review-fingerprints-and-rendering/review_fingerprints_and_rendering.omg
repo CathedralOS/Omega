@@ -23,7 +23,7 @@ public machine review_fingerprints_package_context_slice(
     candidate: |fp|::CandidateReviewInput,
     candidate_rows: @[|fp|::AcceptanceRowInput],
     candidate_count: u64,
-    timings_enabled: bool
+    timings_enabled: bool8
 ) -> |fp|::PackageContextMetrics {
     |fp|::package_context_slice(state, key_id, baseline_ctx, baseline_rows, baseline_count, candidate, candidate_rows, candidate_count, timings_enabled)
 }
@@ -31,15 +31,15 @@ public machine review_fingerprints_package_context_slice(
 public machine review_fingerprints_finish_package_with_scratch(
     context_fp: u64,
     key_id: u64,
-    has_base_path: bool,
+    has_base_path: bool8,
     base_path_fp: u64,
-    has_cand_path: bool,
+    has_cand_path: bool8,
     cand_path_fp: u64,
     base_ctx_digest: u64,
     cand_ctx_digest: u64,
-    source_changed: bool,
-    assoc_changed: bool,
-    audit_recommended: bool,
+    source_changed: bool8,
+    assoc_changed: bool8,
+    audit_recommended: bool8,
     rows: @[|fp|::RowDeltaInput],
     row_count: u64,
     row_fingerprints_out: @mutable [u64]

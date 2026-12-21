@@ -17,7 +17,7 @@ public const RESIDENT_STATUS_PLAN_NOT_UNIQUE: u8 = 7u8;
 
 public data ResidentFieldSpec [copy] {
     field_id: u64;
-    is_erased: bool;
+    is_erased: bool8;
     scalar_kind: u8;
 }
 
@@ -30,8 +30,8 @@ public data ResidentReferenceSource [copy] {
 
 public data ResidentOwner [copy] {
     id: u64;
-    is_record: bool;
-    owns_linear_claim: bool;
+    is_record: bool8;
+    owns_linear_claim: bool8;
 }
 
 public data ResidentDomainRow [copy] {
@@ -54,7 +54,7 @@ public data ResidentPlanValidationOutcome [copy] {
 public machine resident_access_admitted(
     source_access: |caps|::StructuralAccess,
     requested_access: |caps|::StructuralAccess
-) -> bool
+) -> bool8
     reaches none {
     |caps|::is_reading_borrow(source_access) && |caps|::is_reading_borrow(requested_access) && |caps|::access_admits(requested_access, source_access)
 }
@@ -86,8 +86,8 @@ public machine validate_resident_owner_fields(
             false -> RESIDENT_STATUS_INVALID_FIELD_TYPES,
             true -> {
                 let field: ResidentFieldSpec = fields[index];
-                let is_base: bool = pending_base != 0u64 && field.field_id == pending_base;
-                let is_length: bool = pending_length != 0u64 && field.field_id == pending_length;
+                let is_base: bool8 = pending_base != 0u64 && field.field_id == pending_base;
+                let is_length: bool8 = pending_length != 0u64 && field.field_id == pending_length;
                 transition {
                     field.is_erased || (!is_base && !is_length) -> walk_fields(fields, index + 1u64, pending_base, pending_length),
                     is_base && field.scalar_kind != FIELD_SCALAR_ADDRESS -> RESIDENT_STATUS_INVALID_FIELD_TYPES,
@@ -106,7 +106,7 @@ machine valid_domain_roles(
     carrier: u64,
     granted: u64,
     resident: u64
-) -> bool
+) -> bool8
     reaches none {
     transition {
         granted == 0u64 || resident == 0u64 || granted == resident -> false,
@@ -119,7 +119,7 @@ machine valid_domain_roles(
         carrier: u64,
         pending_granted: u64,
         pending_resident: u64
-    ) -> bool
+    ) -> bool8
         reaches none
         requires index <= domains.length
         terminates by domains.length - index {

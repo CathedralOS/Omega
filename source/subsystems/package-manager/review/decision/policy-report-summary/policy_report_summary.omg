@@ -67,13 +67,13 @@ public data Digest32 [copy] {
 public data DomainUseSite [copy] {
     position: u8;
     owner_id: u64;
-    at_boundary_or_service: bool;
+    at_boundary_or_service: bool8;
 }
 
 public data DomainFindings [copy] {
     boundary_or_service_uses: u64;
-    unrestricted_at_boundary: bool;
-    restriction_removed: bool;
+    unrestricted_at_boundary: bool8;
+    restriction_removed: bool8;
 }
 
 public data CallableServiceExposure [copy] {
@@ -87,7 +87,7 @@ public data DangerousExposurePair [copy] {
 }
 
 public data DangerousExposureCollectResult [copy] {
-    ok: bool;
+    ok: bool8;
     count: u64;
 }
 
@@ -129,7 +129,7 @@ machine binary_search_digest(
     sorted_digests: @[Digest32],
     lo: u64,
     span: u64
-) -> bool
+) -> bool8
     requires lo <= sorted_digests.length && span <= sorted_digests.length - lo
     terminates by span {
     transition span == 0 {
@@ -159,7 +159,7 @@ machine binary_search_digest(
 public machine is_accepted_restricted_domain(
     domain_digest: Digest32,
     accepted_restricted_digests: @[Digest32]
-) -> bool {
+) -> bool8 {
     match accepted_restricted_digests.length == 0 {
         true -> false,
         false -> {
@@ -212,8 +212,8 @@ machine count_boundary_uses(
 }
 
 public machine classify_domain_findings(
-    has_restricted_issuance: bool,
-    was_restricted: bool,
+    has_restricted_issuance: bool8,
+    was_restricted: bool8,
     uses: @[DomainUseSite]
 ) -> DomainFindings {
     let boundary_uses: u64 = count_boundary_uses(uses, 0, 0);
@@ -234,7 +234,7 @@ machine u64_binary_search(
     target: u64,
     lo: u64,
     span: u64
-) -> bool
+) -> bool8
     requires count <= items.length && lo <= count && span <= count - lo
     terminates by span {
     transition span == 0 {
@@ -265,7 +265,7 @@ machine u64_contains_sorted(
     items: @[u64],
     count: u64,
     target: u64
-) -> bool
+) -> bool8
     requires count <= items.length {
     match count == 0 {
         true -> false,
@@ -365,7 +365,7 @@ machine collect_unique_sorted_services_loop(
                             match svc == last_service {
                                 true -> collect_unique_sorted_services_loop(raw_services, idx + 1, out, out_len),
                                 false -> {
-                                    let present: bool = u64_contains_sorted(out, out_len, svc);
+                                    let present: bool8 = u64_contains_sorted(out, out_len, svc);
                                     match present {
                                         true -> collect_unique_sorted_services_loop(raw_services, idx + 1, out, out_len),
                                         false -> {
@@ -391,7 +391,7 @@ machine collect_unique_sorted_services_loop(
 machine pair_less(
     a: DangerousExposurePair,
     b: DangerousExposurePair
-) -> bool {
+) -> bool8 {
     match a.service_id < b.service_id {
         true -> true,
         false -> a.service_id == b.service_id && a.callable_id < b.callable_id
@@ -401,7 +401,7 @@ machine pair_less(
 machine pair_eq(
     a: DangerousExposurePair,
     b: DangerousExposurePair
-) -> bool {
+) -> bool8 {
     a.service_id == b.service_id && a.callable_id == b.callable_id
 }
 
@@ -411,7 +411,7 @@ machine pair_binary_search(
     target: DangerousExposurePair,
     lo: u64,
     span: u64
-) -> bool
+) -> bool8
     requires count <= items.length && lo <= count && span <= count - lo
     terminates by span {
     transition span == 0 {
@@ -442,7 +442,7 @@ machine pair_contains_sorted(
     items: @[DangerousExposurePair],
     count: u64,
     target: DangerousExposurePair
-) -> bool
+) -> bool8
     requires count <= items.length {
     match count == 0 {
         true -> false,
@@ -518,7 +518,7 @@ machine map_dangerous_exposures_loop(
     transition idx < exposures.length {
         true -> {
             let ex: CallableServiceExposure = exposures[idx];
-            let is_danger: bool = u64_contains_sorted(sorted_danger_services, danger_count, ex.service_id);
+            let is_danger: bool8 = u64_contains_sorted(sorted_danger_services, danger_count, ex.service_id);
             match is_danger {
                 true -> {
                     let pair: DangerousExposurePair = DangerousExposurePair { service_id: ex.service_id, callable_id: ex.callable_id };
@@ -548,7 +548,7 @@ machine map_dangerous_exposures_loop(
                                     match pair_eq(last_pair, pair) {
                                         true -> map_dangerous_exposures_loop(sorted_danger_services, danger_count, exposures, idx + 1, out_pairs, out_len),
                                         false -> {
-                                            let dup: bool = pair_contains_sorted(out_pairs, out_len, pair);
+                                            let dup: bool8 = pair_contains_sorted(out_pairs, out_len, pair);
                                             match dup {
                                                 true ->
                                                     map_dangerous_exposures_loop(sorted_danger_services, danger_count, exposures, idx + 1, out_pairs, out_len),
@@ -606,8 +606,8 @@ public machine collect_dangerous_service_exposures(
 // =========================================================================
 
 public machine classify_native_execution(
-    loads_native_image: bool,
-    executes_foreign_code: bool
+    loads_native_image: bool8,
+    executes_foreign_code: bool8
 ) -> u8 {
     match loads_native_image {
         true ->
@@ -627,7 +627,7 @@ public machine validate_native_binding(
     app_kind: u8,
     calling_plan_count: u64,
     binding_kind: u8,
-    has_producer: bool
+    has_producer: bool8
 ) -> u8 {
     match app_kind > NATIVE_APP_UNUSED_GENERIC {
         true -> NATIVE_ERR_INVALID_APP_KIND,
@@ -687,7 +687,7 @@ public machine unsafe_authority_is_empty(
     uses_len: u64,
     enabled_len: u64,
     dependencies_len: u64
-) -> bool {
+) -> bool8 {
     uses_len == 0 && enabled_len == 0 && dependencies_len == 0
 }
 
@@ -695,7 +695,7 @@ machine contains_u64(
     items: @[u64],
     target: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= items.length
     terminates by items.length - idx {
     transition idx < items.length {
@@ -712,7 +712,7 @@ machine contains_u64(
 machine is_u64_non_decreasing(
     items: @[u64],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= items.length
     terminates by items.length - idx {
     transition items.length > 0 && idx < items.length - 1 {
@@ -728,14 +728,14 @@ machine is_u64_non_decreasing(
 machine all_targets_in_closure_loop(
     edge_targets: @[u64],
     closure_packages: @[u64],
-    closure_sorted: bool,
+    closure_sorted: bool8,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= edge_targets.length
     terminates by edge_targets.length - idx {
     transition idx < edge_targets.length {
         true -> {
-            let hit: bool = match closure_sorted {
+            let hit: bool8 = match closure_sorted {
                 true -> u64_contains_sorted(closure_packages, closure_packages.length, edge_targets[idx]),
                 false -> contains_u64(closure_packages, edge_targets[idx], 0)
             };
@@ -751,8 +751,8 @@ machine all_targets_in_closure_loop(
 public machine validate_unsafe_dependency_edges(
     edge_targets: @[u64],
     closure_packages: @[u64]
-) -> bool {
-    let sorted: bool = is_u64_non_decreasing(closure_packages, 0);
+) -> bool8 {
+    let sorted: bool8 = is_u64_non_decreasing(closure_packages, 0);
     all_targets_in_closure_loop(edge_targets, closure_packages, sorted, 0)
 }
 
@@ -880,7 +880,7 @@ machine has_adjacent_duplicate_u64(
     items: @[u64],
     len: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires len <= items.length, idx <= len
     terminates by len - idx {
     transition len > 0 && idx < len - 1 {
@@ -898,14 +898,14 @@ machine all_present_in_accepted(
     selected: @[u64],
     len: u64,
     accepted: @[u64],
-    accepted_sorted: bool,
+    accepted_sorted: bool8,
     idx: u64
-) -> bool
+) -> bool8
     requires len <= selected.length, idx <= len
     terminates by len - idx {
     transition idx < len {
         true -> {
-            let hit: bool = match accepted_sorted {
+            let hit: bool8 = match accepted_sorted {
                 true -> u64_contains_sorted(accepted, accepted.length, selected[idx]),
                 false -> contains_u64(accepted, selected[idx], 0)
             };
@@ -934,9 +934,9 @@ machine heapsort_u64(
 
 public machine select_inspection_targets(
     requested: @[u64],
-    has_accepted_lock: bool,
+    has_accepted_lock: bool8,
     accepted_targets: @[u64],
-    has_supported_host: bool,
+    has_supported_host: bool8,
     host_target: u64,
     out_targets: @mutable [u64]
 ) -> TargetSelectionResult {
@@ -973,7 +973,7 @@ public machine select_inspection_targets(
                 true -> {
                     let _copied: u64 = copy_u64_slice(requested, out_targets, 0);
                     let len: u64 = requested.length;
-                    let has_dup: bool = match len > 1 {
+                    let has_dup: bool8 = match len > 1 {
                         true -> {
                             let order_kind: u8 = classify_u64_order(out_targets, len, 0);
                             match order_kind == TARGET_ORDER_STRICTLY_ASCENDING {
@@ -995,7 +995,7 @@ public machine select_inspection_targets(
                         false ->
                             match has_accepted_lock {
                                 true -> {
-                                    let acc_sorted: bool = is_u64_non_decreasing(accepted_targets, 0);
+                                    let acc_sorted: bool8 = is_u64_non_decreasing(accepted_targets, 0);
                                     match all_present_in_accepted(out_targets, len, accepted_targets, acc_sorted, 0) {
                                         true -> TargetSelectionResult { status: TARGET_SEL_OK, selected_len: len },
                                         false -> TargetSelectionResult { status: TARGET_SEL_MISSING_FROM_LOCK, selected_len: 0 }
@@ -1015,7 +1015,7 @@ public machine check_next_inspection_target(
     admitted_targets: @[u64],
     completed_targets: u64,
     next_target: u64
-) -> bool {
+) -> bool8 {
     transition completed_targets < admitted_targets.length {
         true -> {
             admitted_targets[completed_targets] == next_target
@@ -1027,7 +1027,7 @@ public machine check_next_inspection_target(
 public machine check_inspection_finish(
     completed_targets: u64,
     admitted_len: u64,
-    files_unchanged: bool
+    files_unchanged: bool8
 ) -> u8 {
     match completed_targets != admitted_len {
         true -> FINISH_MISSING_TARGETS,

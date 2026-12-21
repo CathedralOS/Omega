@@ -20,7 +20,7 @@ public trait MachineBodyCatalogTests {
 }
 
 machine require_true(
-    condition: bool
+    condition: bool8
 )
     ensures condition
     crashes? Trap {
@@ -135,7 +135,7 @@ public machine test_trapping_integer_inputs()
         crashes? Trap {
         mutable buf: [u8; 19];
         mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0, role: |wire|::ROLE_CLOSED_PUBLICATION };
-        let unary: bool = primitive == 8;
+        let unary: bool8 = primitive == 8;
         let second: u64 = match unary {
             true -> 0,
             false -> 43
@@ -170,7 +170,7 @@ machine check_completion(
     bytes: @[u8],
     start: u64,
     end: u64,
-    expected: bool
+    expected: bool8
 )
     crashes? Trap {
     mutable stats: |catalog|::MachineSyncScanState = |catalog|::zero_machine_sync_scan_state();
@@ -853,7 +853,7 @@ machine check_candidate_match(
     owner: u64,
     obligation: u64,
     expected: u64,
-    ambiguous: bool
+    ambiguous: bool8
 )
     crashes? Trap {
     mutable sites: |evidence|::SiteMatches;

@@ -62,10 +62,10 @@ public data CheckedBoundaryExecution [copy] {
 
 public data BoundaryMachineDeclaration [copy] {
     id: u64;
-    has_declaration: bool;
+    has_declaration: bool8;
     execution: CheckedBoundaryExecution;
     role: BoundaryDeclarationRole;
-    unconditional_termination: bool;
+    unconditional_termination: bool8;
     identity: u64;
     param_order_start: u64;
     param_order_len: u64;
@@ -74,8 +74,8 @@ public data BoundaryMachineDeclaration [copy] {
     result: BoundaryMachineResult;
     fixed_reach_start: u64;
     fixed_reach_len: u64;
-    service_reach_is_installation_bound: bool;
-    has_owning_service: bool;
+    service_reach_is_installation_bound: bool8;
+    has_owning_service: bool8;
     owning_service: u64;
     published_ceiling_start: u64;
     published_ceiling_len: u64;
@@ -83,7 +83,7 @@ public data BoundaryMachineDeclaration [copy] {
 
 public machine result_is_unit(
     result: BoundaryMachineResult
-) -> bool {
+) -> bool8 {
     match result {
         BoundaryMachineResult::Unit -> true,
         BoundaryMachineResult::Scalar { scalar_type as _s, domain_id as _d } -> false,
@@ -93,7 +93,7 @@ public machine result_is_unit(
 
 public machine result_has_scalar(
     result: BoundaryMachineResult
-) -> bool {
+) -> bool8 {
     match result {
         BoundaryMachineResult::Scalar { scalar_type as _s, domain_id as _d } -> true,
         BoundaryMachineResult::Unit -> false,
@@ -113,7 +113,7 @@ public machine result_scalar_type(
 
 public machine result_has_structural(
     result: BoundaryMachineResult
-) -> bool {
+) -> bool8 {
     match result {
         BoundaryMachineResult::Structural { desc as _desc } -> true,
         BoundaryMachineResult::Unit -> false,
@@ -138,7 +138,7 @@ machine u64_slices_equal_step(
     right_start: u64,
     element_index: u64,
     length: u64
-) -> bool
+) -> bool8
     requires left_start <= left.length
     requires right_start <= right.length
     requires length <= left.length - left_start
@@ -187,7 +187,7 @@ public machine result_matches_structural(
     actual: StructuralResultDescriptor,
     quals: @[u64],
     proj_quals: @[u64]
-) -> bool {
+) -> bool8 {
     transition result_has_structural(expected) {
         false -> false,
         true -> {
@@ -203,7 +203,7 @@ public machine result_matches_structural(
                                     && exp.proj_len <= proj_quals.length - exp.proj_start && actual.proj_len <= proj_quals.length - actual.proj_start {
                                 false -> false,
                                 true -> {
-                                    let q_ok: bool = u64_slices_equal_step(quals, exp.quals_start, quals, actual.quals_start, 0u64, exp.quals_len);
+                                    let q_ok: bool8 = u64_slices_equal_step(quals, exp.quals_start, quals, actual.quals_start, 0u64, exp.quals_len);
                                     transition q_ok {
                                         false -> false,
                                         true -> u64_slices_equal_step(proj_quals, exp.proj_start, proj_quals, actual.proj_start, 0u64, exp.proj_len)
@@ -246,7 +246,7 @@ public machine static_interrupt_operation(
 
 public machine execution_compiler_owned(
     exec: CheckedBoundaryExecution
-) -> bool {
+) -> bool8 {
     match exec {
         CheckedBoundaryExecution::Provider -> false,
         CheckedBoundaryExecution::NumericPrimitive -> true,
@@ -335,7 +335,7 @@ public machine external_completion_requirement(
 
 machine is_scalar_param(
     kind: BoundaryParameterKind
-) -> bool {
+) -> bool8 {
     match kind {
         BoundaryParameterKind::Scalar -> true,
         BoundaryParameterKind::Structural -> false
@@ -347,7 +347,7 @@ machine is_scalar_param(
 public machine has_valid_parameter_order(
     decl: BoundaryMachineDeclaration,
     order: @[BoundaryParameterKind]
-) -> bool {
+) -> bool8 {
     let first: u64 = decl.param_order_start;
     let size: u64 = decl.param_order_len;
     transition {
@@ -360,14 +360,14 @@ public machine has_valid_parameter_order(
         order: @[BoundaryParameterKind],
         remaining: u64,
         scalars: u64
-    ) -> bool
+    ) -> bool8
         requires remaining <= order.length
         terminates by remaining {
         transition {
             scalars > remaining -> false,
             remaining == 0 -> true,
             _ -> {
-                let scalar: bool = is_scalar_param(order[remaining - 1]);
+                let scalar: bool8 = is_scalar_param(order[remaining - 1]);
                 transition {
                     !scalar -> check(order, remaining - 1, scalars),
                     scalars == 0 -> false,
@@ -405,7 +405,7 @@ public machine scalar_contract_result_value(
 // On insufficient storage count gives the required length. No prefix is
 // published. Invalid source spans fail with a zero count.
 public data ReachCollection [copy] {
-    ok: bool;
+    ok: bool8;
     count: u64;
 }
 

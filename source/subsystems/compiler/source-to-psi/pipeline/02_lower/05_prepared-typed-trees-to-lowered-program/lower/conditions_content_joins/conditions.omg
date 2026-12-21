@@ -5,7 +5,7 @@
 public machine complements(
     first: u8,
     second: u8
-) -> bool {
+) -> bool8 {
     (first == 1 && second == 2) || (first == 2 && second == 1)
 }
 
@@ -17,7 +17,7 @@ public data DecisionArms [copy] {
 // The caller has already found the selected and remaining destinations.
 // The required literal determines which edge reaches each block.
 public machine decision_arms(
-    required: bool,
+    required: bool8,
     selected: u32,
     remaining: u32
 ) -> DecisionArms {
@@ -30,7 +30,7 @@ public machine decision_arms(
 // branch_condition_chain only enters the right operand if the left
 // does not already decide the result. These are actual block IDs.
 public machine left_edges(
-    conjunction: bool,
+    conjunction: bool8,
     right: u32,
     selected: u32,
     remaining: u32

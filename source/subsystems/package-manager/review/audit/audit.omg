@@ -40,7 +40,7 @@ const HEX_DIGITS: [u8; 16] = "0123456789abcdef";
 public data SourceLine [copy] {
     start: u64;
     len: u64;
-    has_lf: bool;
+    has_lf: bool8;
 }
 
 public data Edit [copy] {
@@ -71,7 +71,7 @@ public data BoundedOutputState [copy] {
     maximum_bytes: u64;
     len: u64;
     required_at_least: u64;
-    measure_only: bool;
+    measure_only: bool8;
 }
 
 public data MyersScratch {
@@ -90,7 +90,7 @@ data SnakeOut [copy] {
 
 data DiagResult [copy] {
     status: u8;
-    reached: bool;
+    reached: bool8;
 }
 
 data LineNums [copy] {
@@ -327,7 +327,7 @@ public machine bounded_output_push_u64(
 }
 
 data EscapedMeasure [copy] {
-    overflow: bool;
+    overflow: bool8;
     bytes: u64;
 }
 
@@ -434,19 +434,19 @@ public machine bounded_output_push_escaped(
 // Mirrors `snapshot.rs::is_model_text`: no NUL byte and valid RFC-3629 UTF-8.
 public machine is_model_text(
     bytes: @[u8]
-) -> bool {
+) -> bool8 {
     scan(bytes, 0u64)
 
     machine is_cont(
         b: u8
-    ) -> bool {
+    ) -> bool8 {
         (b & 192u8) == 128u8
     }
 
     machine scan(
         bytes: @[u8],
         i: u64
-    ) -> bool
+    ) -> bool8
         requires i <= bytes.length
         terminates by bytes.length - i {
         transition i < bytes.length {
@@ -479,7 +479,7 @@ public machine is_model_text(
                                                         let i2: u64 = i1 + 1u64;
                                                         let b1: u8 = bytes[i1];
                                                         let b2: u8 = bytes[i2];
-                                                        let ok_b1: bool = match b0 == 224u8 {
+                                                        let ok_b1: bool8 = match b0 == 224u8 {
                                                             true -> b1 >= 160u8 && b1 <= 191u8,
                                                             _ ->
                                                                 match b0 == 237u8 {
@@ -505,7 +505,7 @@ public machine is_model_text(
                                                                 let b1: u8 = bytes[i1];
                                                                 let b2: u8 = bytes[i2];
                                                                 let b3: u8 = bytes[i3];
-                                                                let ok_b1: bool = match b0 == 240u8 {
+                                                                let ok_b1: bool8 = match b0 == 240u8 {
                                                                     true -> b1 >= 144u8 && b1 <= 191u8,
                                                                     _ ->
                                                                         match b0 == 244u8 {
@@ -621,7 +621,7 @@ public machine split_lines(
 public machine bytes_equal(
     a: @[u8],
     b: @[u8]
-) -> bool {
+) -> bool8 {
     match a.length == b.length {
         false -> false,
         _ -> scan(a, b, 0u64)
@@ -631,7 +631,7 @@ public machine bytes_equal(
         a: @[u8],
         b: @[u8],
         i: u64
-    ) -> bool
+    ) -> bool8
         requires a.length == b.length && i <= a.length
         terminates by a.length - i {
         transition i < a.length {
@@ -650,7 +650,7 @@ machine source_line_equal(
     a: SourceLine,
     cand_bytes: @[u8],
     b: SourceLine
-) -> bool {
+) -> bool8 {
     match a.has_lf == b.has_lf && a.len == b.len && a.start <= base_bytes.length && a.len <= base_bytes.length - a.start && b.start <= cand_bytes.length
             && b.len <= cand_bytes.length - b.start {
         true -> bytes_equal(@base_bytes[a.start..a.start + a.len], @cand_bytes[b.start..b.start + b.len]),
@@ -843,7 +843,7 @@ public machine myers_diff_into(
                         match idx < frontier.length {
                             false -> DiagResult { status: AUDIT_ERR_CAPACITY, reached: false },
                             _ -> {
-                                let move_down: bool = match step == 0u64 {
+                                let move_down: bool8 = match step == 0u64 {
                                     true -> true,
                                     _ ->
                                         match step == d {
@@ -873,7 +873,7 @@ public machine myers_diff_into(
                                     },
                                     _ -> read_prev(@frontier[..], idx)
                                 };
-                                let ok_coords: bool = x0 <= base_n && x0 + maximum >= idx && (x0 + maximum - idx) <= cand_n;
+                                let ok_coords: bool8 = x0 <= base_n && x0 + maximum >= idx && (x0 + maximum - idx) <= cand_n;
                                 match ok_coords {
                                     false -> {
                                         let next_v: u64 = match x0 < 18446744073709551615u64 {
@@ -1142,7 +1142,7 @@ public machine myers_diff_into(
                     _ -> {
                         let prior_slice: @[u64] = @trace[prior_row..prior_row + prior_len];
                         let idx: u64 = x + maximum - y;
-                        let is_down: bool = match idx + d == maximum {
+                        let is_down: bool8 = match idx + d == maximum {
                             true -> true,
                             _ ->
                                 match idx == maximum + d {
@@ -1167,7 +1167,7 @@ public machine myers_diff_into(
                                         }
                                 }
                         };
-                        let prior_idx_ok: bool = match is_down {
+                        let prior_idx_ok: bool8 = match is_down {
                             true -> idx + 1u64 < width && idx + 1u64 >= prior_frontier_start && (idx + 1u64 - prior_frontier_start) < prior_slice.length,
                             _ -> idx > 0u64 && idx - 1u64 >= prior_frontier_start && (idx - 1u64 - prior_frontier_start) < prior_slice.length
                         };
@@ -1780,16 +1780,16 @@ public machine render_hunks(
 
 public machine review_audit_is_model_text(
     bytes: @[u8]
-) -> bool {
+) -> bool8 {
     is_model_text(bytes)
 }
 
 public machine review_audit_classify_file_content_review(
     base_pool: @[u8],
-    has_base: bool,
+    has_base: bool8,
     base_e: |sn|::SnapshotEntry,
     cand_pool: @[u8],
-    has_cand: bool,
+    has_cand: bool8,
     cand_e: |sn|::SnapshotEntry
 ) -> u8 {
     |sn|::classify_file_content_review(base_pool, has_base, base_e, cand_pool, has_cand, cand_e)
@@ -1856,10 +1856,10 @@ public machine review_audit_render_entry_into(
     budget: @mutable DiffBudget,
     path: @[u8],
     base_pool: @[u8],
-    has_base: bool,
+    has_base: bool8,
     base_e: |sn|::SnapshotEntry,
     cand_pool: @[u8],
-    has_cand: bool,
+    has_cand: bool8,
     cand_e: |sn|::SnapshotEntry,
     base_lines: @mutable [SourceLine],
     cand_lines: @mutable [SourceLine],

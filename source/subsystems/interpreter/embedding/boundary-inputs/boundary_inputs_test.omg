@@ -14,7 +14,7 @@ public trait InterpreterEmbeddingBoundaryInputsTests {
 }
 
 machine require_true(
-    condition: bool
+    condition: bool8
 )
     crashes? Trap
     ensures condition {
@@ -2307,7 +2307,7 @@ machine check_prefix_cursor_row(
                 |sc|::ContentsPathSegment { kind: |sc|::CONTENTS_PATH_FIXED_INDEX, value: row },
                 |sc|::ContentsPathSegment { kind: |sc|::CONTENTS_PATH_FIXED_INDEX, value: col }
             ];
-            let hit: bool = |sc|::advance_byte_array_prefix_cursor(
+            let hit: bool8 = |sc|::advance_byte_array_prefix_cursor(
                 state,
                 leaves,
                 leaf_count,
@@ -2315,7 +2315,7 @@ machine check_prefix_cursor_row(
                 @query_segs[..],
                 |sc|::ContentsPathSpan { start: 0u64, len: 2u64 }
             );
-            let expected: bool = row == 1u64 || row == 3u64;
+            let expected: bool8 = row == 1u64 || row == 3u64;
             require_true(hit == expected);
             require_true(state.count <= |sc|::BYTE_ARRAY_PREFIX_CURSOR_CAPACITY && state.cursor <= state.count);
             check_prefix_cursor_row(state, leaves, leaf_count, leaf_segs, row, col + 1u64)

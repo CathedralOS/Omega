@@ -34,7 +34,7 @@ public data DecisionsEncodeResult [copy] {
 
 public data DecisionsTextRecoveryResult [copy] {
     status: u64;
-    has_baseline: bool;
+    has_baseline: bool8;
     baseline: [u8; 32];
     comparison: [u8; 32];
     decision_count: u64;
@@ -42,28 +42,28 @@ public data DecisionsTextRecoveryResult [copy] {
 }
 
 data WriteCursor [copy] {
-    ok: bool;
+    ok: bool8;
     pos: u64;
 }
 
 data LineSplit [copy] {
-    found: bool;
+    found: bool8;
     line_end: u64;
     next_offset: u64;
 }
 
 data SpaceSplit [copy] {
-    found: bool;
+    found: bool8;
     space_pos: u64;
 }
 
 data HexDigestParseResult [copy] {
-    ok: bool;
+    ok: bool8;
     digest: [u8; 32];
 }
 
 data DecisionLineParseResult [copy] {
-    ok: bool;
+    ok: bool8;
     record: CanonicalDecisionRecord;
 }
 
@@ -104,7 +104,7 @@ machine bytes_equal_loop(
     left: @[u8],
     right: @[u8],
     byte_index: u64
-) -> bool
+) -> bool8
     requires left.length == right.length
     requires byte_index <= left.length
     terminates by left.length - byte_index {
@@ -121,7 +121,7 @@ machine bytes_equal_loop(
 machine bytes_equal(
     left: @[u8],
     right: @[u8]
-) -> bool {
+) -> bool8 {
     transition left.length == right.length {
         false -> false,
         true -> bytes_equal_loop(left, right, 0u64)
@@ -132,7 +132,7 @@ machine digests_equal_loop(
     left: @[u8; 32],
     right: @[u8; 32],
     byte_index: u64
-) -> bool
+) -> bool8
     requires byte_index <= DIGEST_BYTES
     terminates by DIGEST_BYTES - byte_index {
     transition byte_index < DIGEST_BYTES {
@@ -148,7 +148,7 @@ machine digests_equal_loop(
 public machine digests_equal(
     left: @[u8; 32],
     right: @[u8; 32]
-) -> bool {
+) -> bool8 {
     digests_equal_loop(left, right, 0u64)
 }
 
@@ -156,7 +156,7 @@ machine digests_lt_loop(
     left: @[u8; 32],
     right: @[u8; 32],
     byte_index: u64
-) -> bool
+) -> bool8
     requires byte_index <= DIGEST_BYTES
     terminates by DIGEST_BYTES - byte_index {
     transition byte_index < DIGEST_BYTES {
@@ -173,7 +173,7 @@ machine digests_lt_loop(
 public machine canonical_decision_subject_lt(
     left: @CanonicalDecisionRecord,
     right: @CanonicalDecisionRecord
-) -> bool {
+) -> bool8 {
     match {
         left.subject_kind < right.subject_kind -> true,
         left.subject_kind > right.subject_kind -> false,
@@ -184,7 +184,7 @@ public machine canonical_decision_subject_lt(
 
 machine record_valid(
     record: @CanonicalDecisionRecord
-) -> bool {
+) -> bool8 {
     record.subject_kind <= |hd|::SUBJ_ROW && record.disposition <= |hd|::DISP_REJECT
 }
 
@@ -225,8 +225,8 @@ machine measure_records_loop(
             }
         },
         true -> {
-            let current_valid: bool = record_valid(@decisions[row_index]);
-            let order_ok: bool = match row_index == 0u64 {
+            let current_valid: bool8 = record_valid(@decisions[row_index]);
+            let order_ok: bool8 = match row_index == 0u64 {
                 true -> current_valid,
                 false -> current_valid && canonical_decision_subject_lt(@decisions[row_index - 1u64], @decisions[row_index])
             };
@@ -253,7 +253,7 @@ machine measure_records_loop(
 public machine measure_canonical_decisions_bytes(
     source_subject: @[u8; 32],
     expected_source_subject: @[u8; 32],
-    has_baseline: bool,
+    has_baseline: bool8,
     decisions: @[CanonicalDecisionRecord],
     decision_count: u64,
     limits: |hd|::PolicyLimits
@@ -421,7 +421,7 @@ machine encode_decisions_loop(
 public machine encode_decisions_text(
     source_subject: @[u8; 32],
     expected_source_subject: @[u8; 32],
-    has_baseline: bool,
+    has_baseline: bool8,
     baseline: @[u8; 32],
     comparison: @[u8; 32],
     decisions: @[CanonicalDecisionRecord],
@@ -527,7 +527,7 @@ machine decode_hex_digest_loop(
     hex: @[u8],
     byte_index: u64,
     out: @mutable [u8; 32]
-) -> bool
+) -> bool8
     requires hex.length == HEX_DIGEST_BYTES
     requires byte_index <= DIGEST_BYTES
     terminates by DIGEST_BYTES - byte_index {
@@ -555,7 +555,7 @@ machine parse_hex_digest(
     transition hex.length == HEX_DIGEST_BYTES {
         false -> HexDigestParseResult { ok: false, digest: digest },
         true -> {
-            let ok: bool = decode_hex_digest_loop(hex, 0u64, @mutable digest);
+            let ok: bool8 = decode_hex_digest_loop(hex, 0u64, @mutable digest);
             HexDigestParseResult { ok: ok, digest: digest }
         }
     }
@@ -718,7 +718,7 @@ machine verify_decisions_loop(
     offset: u64,
     row_index: u64,
     decision_count: u64,
-    has_prev: bool,
+    has_prev: bool8,
     prev_record: CanonicalDecisionRecord
 ) -> DecisionLoopResult
     requires offset <= text.length
@@ -737,7 +737,7 @@ machine verify_decisions_loop(
                     transition !parsed.ok {
                         true -> DecisionLoopResult { status: |hd|::ERR_INVALID_FRAMING, next_offset: offset },
                         false -> {
-                            let order_ok: bool = match has_prev {
+                            let order_ok: bool8 = match has_prev {
                                 false -> true,
                                 true -> canonical_decision_subject_lt(@prev_record, @parsed.record)
                             };
@@ -780,7 +780,7 @@ machine recover_decisions_loop(
                     transition !parsed.ok {
                         true -> DecisionLoopResult { status: |hd|::ERR_INVALID_FRAMING, next_offset: offset },
                         false -> {
-                            let order_ok: bool = match row_index == 0u64 {
+                            let order_ok: bool8 = match row_index == 0u64 {
                                 true -> true,
                                 false -> canonical_decision_subject_lt(@decisions_out[row_index - 1u64], @parsed.record)
                             };
@@ -909,7 +909,7 @@ public machine recover_decisions_text(
                                                 true -> recovery_error(|hd|::ERR_INVALID_FRAMING),
                                                 false -> {
                                                     let base_val: @[u8] = field_value_slice(text, base_start, base_line.line_end, 8u64);
-                                                    let base_is_none: bool = bytes_equal(base_val, "none");
+                                                    let base_is_none: bool8 = bytes_equal(base_val, "none");
                                                     let parsed_base: HexDigestParseResult = match base_is_none {
                                                         true -> HexDigestParseResult { ok: true, digest: zero_value::<[u8; 32]>() },
                                                         false -> parse_hex_digest(base_val)

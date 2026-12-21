@@ -81,7 +81,7 @@ public trait TypeSyntaxTests {
 }
 
 machine require_ok(
-    condition: bool
+    condition: bool8
 )
     ensures condition
     crashes? Trap {
@@ -791,7 +791,7 @@ public machine test_stored_applications_share_only_closed_children_and_keep_firs
         pool: @|tside|::TypePool,
         receiver: u32,
         closure: @mutable |tside|::StoredArgumentClosure,
-        expected: bool
+        expected: bool8
     )
         crashes? Trap {
         require_ok(receiver != |tside|::TYPE_NONE);
@@ -1319,7 +1319,7 @@ public machine test_comparisons_keep_distinct_fixed_integer_operands()
         operator: |exprs|::BinaryOperator,
         lhs: u32,
         rhs: u32,
-        accepted: bool
+        accepted: bool8
     )
         crashes? Trap {
         tables.expressions.nodes[2] = |exprs|::ExpressionNode::Binary {
@@ -1396,7 +1396,7 @@ public machine test_recast_preserves_the_shared_scalar_view()
         owner: u32,
         operand: u32,
         form: |semantics|::CastForm,
-        accepted: bool
+        accepted: bool8
     )
         crashes? Trap {
         tables.expressions.nodes[1] = |exprs|::ExpressionNode::Cast {
@@ -2195,7 +2195,7 @@ public machine test_domains_casts_exhaustiveness_and_patterns_twins()
     require_ok(typed.refusal.kind == |tside|::TYPE_REFUSAL_ARITY_MISMATCH);
 
     // 2. `domain_casts_and_queries`: competing arithmetic policies & byte literal length mismatch fail closed.
-    let carried: [bool; 2] = [true, false];
+    let carried: [bool8; 2] = [true, false];
     let cast_sites: [|cast_acct|::CastSite; 2] = [
         |cast_acct|::CastSite {
             expr_id: 1u32,
@@ -2215,7 +2215,7 @@ public machine test_domains_casts_exhaustiveness_and_patterns_twins()
         }
     ];
     let entry_kinds: [u8; 2] = [|cast_view|::ENTRY_KIND_ADD, |cast_view|::ENTRY_KIND_ADD];
-    let policy_flags: [bool; 2] = [true, true];
+    let policy_flags: [bool8; 2] = [true, true];
     let empty_nodes: [|cast_view|::CastTypeNode; 0] = [];
     |tside|::init_typed_side_table(@mutable typed);
     _ = |dom_pat|::validate_domain_cast_run(
@@ -2551,7 +2551,7 @@ public machine test_predicate_reads_only_a_guarded_unique_payload()
         b: u32,
         subject: u32,
         field: u32,
-        accepted: bool
+        accepted: bool8
     )
         crashes? Trap {
         mutable typed: |tside|::TypedSyntaxSideTable;
@@ -2560,7 +2560,7 @@ public machine test_predicate_reads_only_a_guarded_unique_payload()
         |type_declarations|::set_sym_type(@mutable typed, a, ty);
         |type_declarations|::set_sym_type(@mutable typed, b, ty);
         |type_declarations|::set_sym_type(@mutable typed, subject, ty);
-        let embedded: bool = tables.expressions.nodes[4] in |exprs|::ExpressionNode::Call;
+        let embedded: bool8 = tables.expressions.nodes[4] in |exprs|::ExpressionNode::Call;
         |type_declarations|::set_sym_type(
             @mutable typed,
             field,
@@ -2733,7 +2733,7 @@ machine mark_boundary_trait(
 
 machine seed_minimal_build_prelude_resolved(
     resolved: @mutable |rside|::ResolvedSyntaxSideTable,
-    build_scope: bool
+    build_scope: bool8
 ) {
     |rside|::init_side_table(resolved);
     resolved.has_file_selection = build_scope;
@@ -2951,8 +2951,8 @@ public machine test_build_prelude_variant_constructor_typing_twins()
         app_variant: u32,
         field_start: u64,
         field_end: u64,
-        string_value: bool,
-        expect_ok: bool,
+        string_value: bool8,
+        expect_ok: bool8,
         expected_refusal: u8
     )
         crashes? Trap {
@@ -3020,7 +3020,7 @@ public machine test_build_prelude_build_bind_typing_twins()
         source: @[u8],
         resolved: @mutable |rside|::ResolvedSyntaxSideTable,
         builder_sym: u32,
-        valid_builder: bool
+        valid_builder: bool8
     )
         crashes? Trap {
         mutable tables: |trees|::SyntaxTreeTables;

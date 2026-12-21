@@ -16,19 +16,19 @@ data PoolWrite [copy] {
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> ok(),
         _ -> fail()
     }
+
     machine ok() {
     }
+
     machine fail()
-        crashes? Trap
-    {
+        crashes? Trap {
         crash Trap;
     }
 }
@@ -40,8 +40,7 @@ machine append_literal(
 ) -> PoolWrite
     requires pool_len <= pool.length
     ensures result.next_len <= pool.length
-    crashes? Trap
-{
+    crashes? Trap {
     transition text.length <= pool.length - pool_len {
         false -> {
             crash Trap;
@@ -63,8 +62,7 @@ machine copy_literal(
     requires dst <= pool.length
     requires src.length <= pool.length - dst
     requires idx <= src.length
-    terminates by src.length - idx
-{
+    terminates by src.length - idx {
     transition idx == src.length {
         true -> {},
         false -> {
@@ -76,8 +74,7 @@ machine copy_literal(
 
 public machine test_package_selection_contracts_and_product_operand()
     satisfies PackageSelectionAndGeneratedTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. ReconciledPackageImportRequest validation.
     let foreign_req: |sel|::ReconciledPackageImportRequest = |sel|::ReconciledPackageImportRequest { package_id: 10u64, dependency_build_forbidden: true };
     require_true(|sel|::validate_reconciled_import_file(foreign_req, false, true, 10u64, true, false, true, 10u64, false) == |sel|::IMPORT_OK);
@@ -181,8 +178,7 @@ public machine test_package_selection_contracts_and_product_operand()
 
 public machine test_generated_files_mount_and_build_libraries()
     satisfies PackageSelectionAndGeneratedTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable pool: [u8; 256];
     let p_a: PoolWrite = append_literal(@mutable pool[..], 0u64, "pkg/.generated/a.omg");
     let p_b: PoolWrite = append_literal(@mutable pool[..], p_a.next_len, "pkg/.generated/b.omg");
@@ -436,8 +432,7 @@ public machine test_generated_files_mount_and_build_libraries()
 
 public machine test_wired_all_selection_and_generated_entrypoints()
     satisfies PackageSelectionAndGeneratedTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. entry_contract_seed.omg (fail-closed zeroed seeds with unknown profile)
     mutable seeds: |ecs|::EntryContractSeeds;
     mutable profile_out: |driver|::SourceTargetProfile;
@@ -462,8 +457,7 @@ public machine test_wired_all_selection_and_generated_entrypoints()
 
 public machine test_finalize_captured_entries_with_scratch_last_wins()
     satisfies PackageSelectionAndGeneratedTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let z: |sel|::CapturedEntryKeyed = |sel|::CapturedEntryKeyed { key: 0u64, node_kind: 0u8, payload_id: 0u64 };
     mutable entries: [|sel|::CapturedEntryKeyed; 8] = [
         |sel|::CapturedEntryKeyed { key: 30u64, node_kind: 1u8, payload_id: 101u64 },

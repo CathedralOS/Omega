@@ -40,7 +40,7 @@ public data SyntaxSourceSpan [copy] {
 public machine same_source_span(
     left: SyntaxSourceSpan,
     right: SyntaxSourceSpan
-) -> bool {
+) -> bool8 {
     left.source_id == right.source_id && left.span.start == right.span.start && left.span.end == right.span.end
 }
 

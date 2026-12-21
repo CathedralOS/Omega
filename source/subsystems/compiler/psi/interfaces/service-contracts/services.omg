@@ -65,7 +65,7 @@ public machine service_has_unique_declaration(
     services: @[ServiceDeclaration],
     len: u64,
     id: u64
-) -> bool
+) -> bool8
     requires len <= services.length {
     let first: u64 = find_service_step(services, 0u64, len, id);
     transition first < len {

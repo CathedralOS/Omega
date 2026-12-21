@@ -28,18 +28,18 @@ public data CallableRefinementSolverScalarConfig [copy] {
     solver_root_def_index: u64;
     solver_contract_root_type: u64;
     solver_expected_contract: u64;
-    terminal_has_boundary: bool;
-    terminal_boundary_declared: bool;
+    terminal_has_boundary: bool8;
+    terminal_boundary_declared: bool8;
     terminal_target_kind: u64;
-    terminal_unresolved_ceiling: bool;
-    terminal_ceiling_contract_found: bool;
-    terminal_ceiling_envelope_nonempty: bool;
+    terminal_unresolved_ceiling: bool8;
+    terminal_ceiling_contract_found: bool8;
+    terminal_ceiling_envelope_nonempty: bool8;
     terminal_invocation_op_kind: u64;
-    terminal_cleanup_retained_found: bool;
-    terminal_cleanup_callee_matches: bool;
-    terminal_cleanup_scalars_empty: bool;
-    terminal_cleanup_struct_args_match: bool;
-    terminal_cleanup_owned_type_matches: bool;
+    terminal_cleanup_retained_found: bool8;
+    terminal_cleanup_callee_matches: bool8;
+    terminal_cleanup_scalars_empty: bool8;
+    terminal_cleanup_struct_args_match: bool8;
+    terminal_cleanup_owned_type_matches: bool8;
 }
 
 public data CallableCallerAndLayoutScalarConfig [copy] {
@@ -50,62 +50,62 @@ public data CallableCallerAndLayoutScalarConfig [copy] {
     caller_closure_fuel: u64;
     layout_arg_access: u64;
     layout_expected_access: u64;
-    layout_expected_has_projected_quals: bool;
-    layout_path_empty: bool;
-    layout_expected_is_shared_byte_view: bool;
+    layout_expected_has_projected_quals: bool8;
+    layout_path_empty: bool8;
+    layout_expected_is_shared_byte_view: bool8;
     layout_field_carrier: u64;
-    layout_sealed_decl_matches: bool;
-    layout_pure_contract_matches: bool;
-    layout_single_structural_param: bool;
-    layout_input_is_shared_opaque_target: bool;
-    layout_result_is_copyable_packed_4_fields: bool;
-    layout_all_fields_relevant_and_typed: bool;
+    layout_sealed_decl_matches: bool8;
+    layout_pure_contract_matches: bool8;
+    layout_single_structural_param: bool8;
+    layout_input_is_shared_opaque_target: bool8;
+    layout_result_is_copyable_packed_4_fields: bool8;
+    layout_all_fields_relevant_and_typed: bool8;
 }
 
 public data CallableBoundaryGatesScalarConfig [copy] {
     boundary_formal_access: u64;
     boundary_arg_shape_kind: u64;
-    boundary_has_shared_mutation: bool;
+    boundary_has_shared_mutation: bool8;
     boundary_inline_root: u64;
     boundary_witness_formal_place: u64;
-    boundary_witness_formal_owned: bool;
-    boundary_witness_actual_owned: bool;
+    boundary_witness_formal_owned: bool8;
+    boundary_witness_actual_owned: bool8;
     boundary_witness_actual_place: u64;
-    boundary_witness_actual_path_empty: bool;
+    boundary_witness_actual_path_empty: bool8;
     boundary_witness_root: u64;
     boundary_witness_forward_op_id: u64;
-    boundary_witness_other_terminator_uses_root: bool;
-    invocation_ref_outputs_empty: bool;
-    invocation_arity_matches: bool;
-    invocation_is_pure_run_custody: bool;
-    invocation_service_ceiling_empty: bool;
-    invocation_all_owned: bool;
-    invocation_is_planned_access_lifecycle: bool;
-    invocation_all_owned_or_shared: bool;
-    invocation_has_completion_receipts: bool;
-    invocation_has_native_write_reach: bool;
+    boundary_witness_other_terminator_uses_root: bool8;
+    invocation_ref_outputs_empty: bool8;
+    invocation_arity_matches: bool8;
+    invocation_is_pure_run_custody: bool8;
+    invocation_service_ceiling_empty: bool8;
+    invocation_all_owned: bool8;
+    invocation_is_planned_access_lifecycle: bool8;
+    invocation_all_owned_or_shared: bool8;
+    invocation_has_completion_receipts: bool8;
+    invocation_has_native_write_reach: bool8;
     invocation_accessor_kind: u8;
-    invocation_accessor_read_shared_only: bool;
-    invocation_plain_read_only_ok: bool;
-    invocation_allow_checked_provider: bool;
-    invocation_has_checked_provider: bool;
-    invocation_closed_provider: bool;
-    result_is_lease_get_mut: bool;
-    result_covers_writable: bool;
-    result_has_regions: bool;
-    result_has_declared_lifetimes: bool;
-    result_is_structural: bool;
-    result_has_borrowed_storage: bool;
+    invocation_accessor_read_shared_only: bool8;
+    invocation_plain_read_only_ok: bool8;
+    invocation_allow_checked_provider: bool8;
+    invocation_has_checked_provider: bool8;
+    invocation_closed_provider: bool8;
+    result_is_lease_get_mut: bool8;
+    result_covers_writable: bool8;
+    result_has_regions: bool8;
+    result_has_declared_lifetimes: bool8;
+    result_is_structural: bool8;
+    result_has_borrowed_storage: bool8;
     result_group_count: u64;
-    result_keeps_input: bool;
-    result_preserves_storage: bool;
+    result_keeps_input: bool8;
+    result_preserves_storage: bool8;
     result_output_access: u64;
 }
 
 machine has_unresolved_site(
-    unresolved_flags: @[bool],
+    unresolved_flags: @[bool8],
     site_index: u64
-) -> bool
+) -> bool8
     requires site_index <= unresolved_flags.length
     terminates by unresolved_flags.length - site_index {
     transition site_index < unresolved_flags.length {
@@ -143,11 +143,11 @@ public machine verify_envelope_and_reach(
     envelope_selected_premise_paths: @[|callable_envelopes|::PathStep],
     reachable_sites: @[|callable_reachable|::CallSiteDesc],
     reachable_selected_masks: @mutable [u64],
-    reachable_unresolved_flags: @mutable [bool],
+    reachable_unresolved_flags: @mutable [bool8],
     formal_desc_scratch: @mutable [u64],
     formal_inputs_scratch: @mutable [u64],
-    formal_active_scratch: @mutable [bool],
-    formal_ceiling_scratch: @mutable [bool]
+    formal_active_scratch: @mutable [bool8],
+    formal_ceiling_scratch: @mutable [bool8]
 ) -> |refusals|::Verification {
     let envelope_status: u32 = |callable_envelopes|::validate_envelope(
         envelope_types,
@@ -168,7 +168,7 @@ public machine verify_envelope_and_reach(
     transition envelope_status != |callable_envelopes|::ENV_OK {
         true -> |refusals|::refused(|refusals|::REFUSAL_CALLABLE_ENVELOPE_INVALID, envelope_status as u64),
         false -> {
-            let published_match: bool = |callable_envelopes|::published_services_match(envelope_selected_invocations, envelope_selected_services);
+            let published_match: bool8 = |callable_envelopes|::published_services_match(envelope_selected_invocations, envelope_selected_services);
             transition !published_match {
                 true -> |refusals|::refused(|refusals|::REFUSAL_CALLABLE_PUBLISHED_SERVICES_MISMATCH, 1u64),
                 false -> {
@@ -203,8 +203,8 @@ public machine verify_envelope_and_reach(
                             transition !reach_res.ok || reachable_sites.length > reachable_unresolved_flags.length {
                                 true -> |refusals|::refused(|refusals|::REFUSAL_CALLABLE_CAPACITY_EXCEEDED, 1u64),
                                 false -> {
-                                    let any_unresolved: bool = has_unresolved_site(@reachable_unresolved_flags[..reachable_sites.length], 0u64);
-                                    let expected_reached: bool = (reach_res.summary.reached_mask & config.reachable_expected_mask) == config.reachable_expected_mask;
+                                    let any_unresolved: bool8 = has_unresolved_site(@reachable_unresolved_flags[..reachable_sites.length], 0u64);
+                                    let expected_reached: bool8 = (reach_res.summary.reached_mask & config.reachable_expected_mask) == config.reachable_expected_mask;
                                     transition any_unresolved || !expected_reached {
                                         true -> |refusals|::refused(|refusals|::REFUSAL_CALLABLE_REACH_UNRESOLVED, reach_res.summary.reached_mask),
                                         false -> |refusals|::Verification::Admitted
@@ -328,7 +328,7 @@ public machine verify_refinement_solver_and_terminal(
                                             transition row_status != |terminal_projection|::REACH_ROW_OK || invocation_shape.target_kind == |terminal_projection|::INV_TARGET_NONE {
                                                 true -> |refusals|::refused(|refusals|::REFUSAL_CALLABLE_TERMINAL_PROJECTION, row_status),
                                                 false -> {
-                                                    let cleanup_ok: bool = |terminal_projection|::verify_retained_cleanup_call(
+                                                    let cleanup_ok: bool8 = |terminal_projection|::verify_retained_cleanup_call(
                                                         config.terminal_cleanup_retained_found,
                                                         config.terminal_cleanup_callee_matches,
                                                         config.terminal_cleanup_scalars_empty,
@@ -366,7 +366,7 @@ public machine verify_caller_and_layout(
     caller_required_closure_scratch: @mutable [u64],
     caller_delivered_closure_scratch: @mutable [u64]
 ) -> |refusals|::Verification {
-    let nominal_ok: bool = |caller_matching|::caller_nominal_matches(
+    let nominal_ok: bool8 = |caller_matching|::caller_nominal_matches(
         config.caller_actual_nominal,
         config.caller_declared_nominal,
         config.caller_revision_digest
@@ -390,7 +390,7 @@ public machine verify_caller_and_layout(
                     transition unauthorized.found {
                         true -> |refusals|::refused(|refusals|::REFUSAL_CALLER_UNAUTHORIZED_DOMAIN, unauthorized.value),
                         false -> {
-                            let presentation_ok: bool = |call_layout_target|::allows_stored_view_field_presentation(
+                            let presentation_ok: bool8 = |call_layout_target|::allows_stored_view_field_presentation(
                                 config.layout_arg_access,
                                 config.layout_expected_access,
                                 config.layout_expected_has_projected_quals,
@@ -447,7 +447,7 @@ public machine verify_boundary_gates(
     transition !classified.ok {
         true -> |refusals|::refused(|refusals|::REFUSAL_BOUNDARY_ACCESS_DENIED, config.boundary_formal_access),
         false -> {
-            let inline_pure: bool = |boundary_access|::inline_data_with_scratch(
+            let inline_pure: bool8 = |boundary_access|::inline_data_with_scratch(
                 boundary_inline_decls,
                 config.boundary_inline_root,
                 boundary_inline_scheduled_scratch
@@ -455,7 +455,7 @@ public machine verify_boundary_gates(
             transition !inline_pure {
                 true -> |refusals|::refused(|refusals|::REFUSAL_BOUNDARY_INLINE_DATA_IMPURE, config.boundary_inline_root),
                 false -> {
-                    let witness_root_ok: bool = |boundary_access|::witness_supplies_root_check(
+                    let witness_root_ok: bool8 = |boundary_access|::witness_supplies_root_check(
                         config.boundary_witness_formal_place,
                         config.boundary_witness_formal_owned,
                         config.boundary_witness_actual_owned,
@@ -493,7 +493,7 @@ public machine verify_boundary_gates(
                             transition write_effect == |boundary_invocations|::EFFECT_OPAQUE {
                                 true -> |refusals|::refused(|refusals|::REFUSAL_BOUNDARY_WRITE_EFFECT_DENIED, write_effect as u64),
                                 false -> {
-                                    let preserves_storage: bool = |boundary_invocations|::boundary_completion_preserves_storage(
+                                    let preserves_storage: bool8 = |boundary_invocations|::boundary_completion_preserves_storage(
                                         config.invocation_has_completion_receipts,
                                         config.invocation_arity_matches,
                                         false,

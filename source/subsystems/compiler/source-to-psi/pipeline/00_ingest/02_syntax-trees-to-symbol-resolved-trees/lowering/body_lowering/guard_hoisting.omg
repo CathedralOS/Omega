@@ -37,15 +37,15 @@ public data GuardCmpNode [copy] {
     kind: u8;
     operator: u8;
     left: u32;
-    right_is_bool: bool;
-    syntax_is_binary: bool;
+    right_is_bool: bool8;
+    syntax_is_binary: bool8;
 }
 
 // Only a Binary root guard hoists runtime-indexed operands; Membership roots
 // are left for the shared-subject match rewrite so all arms share one temp.
 public machine guard_hoists_operands(
     root_kind: u8
-) -> bool {
+) -> bool8 {
     root_kind == GUARD_NODE_BINARY
 }
 
@@ -53,21 +53,21 @@ public machine guard_hoists_operands(
 // across variant-dispatch arms.
 public machine should_hoist_membership_match_subject(
     guard_kind: u8,
-    subject_is_runtime_indexed: bool,
-    syntax_is_when_membership: bool
-) -> bool {
+    subject_is_runtime_indexed: bool8,
+    syntax_is_when_membership: bool8
+) -> bool8 {
     guard_kind == GUARD_NODE_MEMBERSHIP && subject_is_runtime_indexed && syntax_is_when_membership
 }
 
 public machine is_equality_operator(
     op: u8
-) -> bool {
+) -> bool8 {
     op == BIN_OP_EQUAL || op == BIN_OP_NOT_EQUAL
 }
 
 public machine is_comparison_operator(
     op: u8
-) -> bool {
+) -> bool8 {
     op == BIN_OP_EQUAL || op == BIN_OP_NOT_EQUAL || op == BIN_OP_GREATER || op == BIN_OP_GREATER_OR_EQUAL || op == BIN_OP_LESS || op == BIN_OP_LESS_OR_EQUAL
 }
 
@@ -79,7 +79,7 @@ machine subject_contains_hoistable_loop(
     worklist: @mutable [u32],
     depth: u64,
     remaining_budget: u32
-) -> bool
+) -> bool8
     terminates by remaining_budget {
     match remaining_budget == 0u32 || depth == 0u64 {
         true -> false,
@@ -132,7 +132,7 @@ public machine subject_contains_hoistable(
     nodes: @[SubjectExprNode],
     root: u32,
     worklist: @mutable [u32]
-) -> bool {
+) -> bool8 {
     match worklist.length == 0u64 {
         true -> false,
         false -> {
@@ -147,11 +147,11 @@ public machine subject_contains_hoistable(
 public machine should_hoist_comparison_match_subject(
     outer_kind: u8,
     outer_op: u8,
-    right_is_bool: bool,
-    left_is_comparison: bool,
-    left_contains_hoistable: bool,
-    syntax_is_when_binary: bool
-) -> bool {
+    right_is_bool: bool8,
+    left_is_comparison: bool8,
+    left_contains_hoistable: bool8,
+    syntax_is_when_binary: bool8
+) -> bool8 {
     outer_kind == GUARD_NODE_BINARY && is_equality_operator(outer_op) && right_is_bool && left_is_comparison && left_contains_hoistable && syntax_is_when_binary
 }
 
@@ -194,10 +194,10 @@ public machine unwrap_boolean_guard_wrapper(
 // the call is on the right side (preserving left-to-right evaluation order).
 public machine select_scalar_value_call_hoist_side(
     op: u8,
-    left_is_user_call: bool,
-    right_is_user_call: bool,
-    other_side_contains_call: bool,
-    left_is_pure_literal: bool
+    left_is_user_call: bool8,
+    right_is_user_call: bool8,
+    other_side_contains_call: bool8,
+    left_is_pure_literal: bool8
 ) -> u8 {
     match !is_comparison_operator(op) || left_is_user_call == right_is_user_call || other_side_contains_call {
         true -> CALL_SIDE_NONE,

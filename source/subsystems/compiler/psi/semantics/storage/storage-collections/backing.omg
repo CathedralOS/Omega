@@ -36,11 +36,11 @@ public data CollectionTypeDecl [copy] {
     element_id: u64;
     extent_value: u64;
     extent_owner: u64;
-    has_scalar_restriction: bool;
+    has_scalar_restriction: bool8;
 }
 
 public data CollectionBacking [copy] {
-    found: bool;
+    found: bool8;
     extent_kind: u8;
     extent_value: u64;
     extent_owner: u64;
@@ -120,8 +120,8 @@ public machine collection_view_descriptor(
     extent_kind: u8,
     extent_value: u64,
     region: u8,
-    last_segment_is_fixed_range: bool,
-    element_is_unrestricted_u8: bool
+    last_segment_is_fixed_range: bool8,
+    element_is_unrestricted_u8: bool8
 ) -> ViewDescriptorResult {
     transition (shape_kind == SHAPE_ELEMENT_VIEW || shape_kind == SHAPE_BYTES_BORROWED_VIEW) {
         true -> ViewDescriptorResult { kind: VIEW_DESC_STORED_LENGTH, declared_length: 0u64 },
@@ -247,7 +247,7 @@ public machine collection_view_preserves_coordinates(
     collection_id: u64,
     element_id: u64,
     region: u8
-) -> bool {
+) -> bool8 {
     transition (region != REGION_WHOLE_COLLECTION) {
         true -> false,
         false -> collection_backing(types, collection_id, element_id).found

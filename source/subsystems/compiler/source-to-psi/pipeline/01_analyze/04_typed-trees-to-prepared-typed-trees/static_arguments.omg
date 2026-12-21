@@ -49,7 +49,7 @@ public machine enclosing_generic_owner(
         transition remaining_steps == 0u64 || symbol_id == 0u64 || symbol_id > |rside|::MAX_SYMBOLS || symbol_id >(resolved.symbol_count as u64) {
             true -> |rside|::SYMBOL_NONE,
             false -> {
-                let has_own_generics: bool = symbol_id <= resolved.type_parameters.length && resolved.type_parameters[symbol_id - 1u64].count > 0u32;
+                let has_own_generics: bool8 = symbol_id <= resolved.type_parameters.length && resolved.type_parameters[symbol_id - 1u64].count > 0u32;
                 transition has_own_generics {
                     true -> current_symbol,
                     false ->
@@ -67,7 +67,7 @@ public machine caller_binder(
     resolved: @|rside|::ResolvedSyntaxSideTable,
     caller: u32,
     symbol: u32
-) -> bool {
+) -> bool8 {
     let id: u64 = symbol as u64;
     transition id > 0 && id <= |rside|::MAX_SYMBOLS && id <= (resolved.symbol_count as u64) {
         true -> {
@@ -134,7 +134,7 @@ public machine extract_inferred_arguments(
         count: u64,
         result_symbols: @mutable [u32],
         structures: @mutable [u32]
-    ) -> bool
+    ) -> bool8
         requires offset <= count && count <= MAX_SPEC_TYPE_ARGS && count <= result_symbols.length && count <= structures.length
         terminates by count - offset {
         let index: u64 = (base as u64) + offset;
@@ -157,10 +157,10 @@ public machine extract_inferred_arguments(
 }
 
 data InferredStaticArg [copy] {
-    found: bool;
+    found: bool8;
     symbol: u32;
     structure: u32;
-    has_const: bool;
+    has_const: bool8;
     const_val: u64;
 }
 
@@ -315,7 +315,7 @@ data InferenceCursor [copy] {
     formal_type: u32;
     actual_type: u32;
     next_child: u64;
-    present: bool;
+    present: bool8;
 }
 
 machine match_generic_param(
@@ -526,7 +526,7 @@ public machine infer_trailing_static_arguments(
     expected_count: u64,
     type_args_out: @mutable [u32],
     structures_out: @mutable [u32],
-    has_consts_out: @mutable [bool],
+    has_consts_out: @mutable [bool8],
     const_vals_out: @mutable [u64]
 ) -> u64
     requires start_offset <= expected_count {
@@ -580,7 +580,7 @@ public machine infer_trailing_static_arguments(
         expected_count: u64,
         type_args_out: @mutable [u32],
         structures_out: @mutable [u32],
-        has_consts_out: @mutable [bool],
+        has_consts_out: @mutable [bool8],
         const_vals_out: @mutable [u64]
     ) -> u64
         requires offset <= expected_count

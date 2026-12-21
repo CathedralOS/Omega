@@ -6,7 +6,7 @@ use fields.omg as fld;
 // --- Nonzero Normalized Identities ------------------------------------------
 
 public data NonZeroIdentity [copy] {
-    valid: bool;
+    valid: bool8;
     id: u64;
 }
 
@@ -35,12 +35,12 @@ public machine resource_profile_receipt_id_new(
 public machine reach_contains(
     sorted_services: @[u64],
     service: u64
-) -> bool
+) -> bool8
     reaches none {
     match sorted_services.length == 0u64 {
         true -> false,
         false -> {
-            let dense_hit: bool = match service > 0u64 {
+            let dense_hit: bool8 = match service > 0u64 {
                 true -> {
                     let probe: u64 = service - 1u64;
                     match probe < sorted_services.length {
@@ -79,7 +79,7 @@ public machine reach_contains(
         target: u64,
         lo: u64,
         span: u64
-    ) -> bool
+    ) -> bool8
         requires lo <= s.length && span <= s.length - lo
         reaches none
         terminates by span {
@@ -111,7 +111,7 @@ public machine reach_contains(
 public machine reach_contains_all(
     granted: @[u64],
     required: @[u64]
-) -> bool
+) -> bool8
     reaches none {
     match required.length == 0u64 {
         true -> true,
@@ -150,7 +150,7 @@ public machine reach_contains_all(
         required: @[u64],
         gi: u64,
         ri: u64
-    ) -> bool
+    ) -> bool8
         requires gi <= granted.length && ri <= required.length
         reaches none
         terminates by required.length - ri {
@@ -247,16 +247,16 @@ public const STABLE_CAP_READ_WRITE: u8 = 3u8;
 
 public machine stable_cap_permits(
     cap: u8,
-    read: bool,
-    write: bool
-) -> bool
+    read: bool8,
+    write: bool8
+) -> bool8
     reaches none {
     (!read || cap == STABLE_CAP_READ || cap == STABLE_CAP_READ_WRITE) && (!write || cap == STABLE_CAP_WRITE || cap == STABLE_CAP_READ_WRITE)
 }
 
 public machine stable_cap_any(
     cap: u8
-) -> bool
+) -> bool8
     reaches none {
     cap != STABLE_CAP_NONE
 }

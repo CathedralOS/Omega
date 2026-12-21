@@ -27,7 +27,7 @@ public data Result [copy] {
 data Walk {
     first: [u64; |ir|::MAX_LOWERED_MACHINES];
     next: [u64; |checked|::MAX_CALL_EDGES];
-    seen: [bool; |ir|::MAX_LOWERED_MACHINES];
+    seen: [bool8; |ir|::MAX_LOWERED_MACHINES];
     queue: [u64; |ir|::MAX_LOWERED_MACHINES];
     length: u64;
     owners: [|symbols|::FileOwner; |ir|::MAX_LOWERED_MACHINES];
@@ -36,7 +36,7 @@ data Walk {
 // Installed service edges and sealed operations both depend on the selected
 // Product. A call with intrinsic backing still has to satisfy every grant.
 public data Selection [copy] {
-    registered: bool;
+    registered: bool8;
     target: u8;
 }
 
@@ -90,7 +90,7 @@ machine index_calls(
     count: u64,
     walk: @mutable Walk,
     remaining: u64
-) -> bool
+) -> bool8
     requires remaining <= calls.length
     terminates by remaining {
     transition {
@@ -118,7 +118,7 @@ machine visit(
     walk: @mutable Walk,
     scratch: @mutable |canonical|::CanonicalPublishInput,
     index: u64
-) -> bool
+) -> bool8
     requires index <= walk.queue.length
     terminates by walk.queue.length - index {
     transition {
@@ -147,7 +147,7 @@ machine visit(
         walk: @mutable Walk,
         edge: u64,
         remaining: u64
-    ) -> bool
+    ) -> bool8
         terminates by remaining {
         transition {
             edge == 0 -> true,
@@ -354,8 +354,8 @@ machine bindings(
                         let id: u64 = |ir|::requirement_id(program, member);
                         let position: u64 = (member as u64) -| 1;
                         let service: u32 = |primitives|::owner(@resolved.primitives, member);
-                        let stream: bool = member == resolved.primitives.read_byte.primitive || member == resolved.primitives.write_byte.primitive;
-                        let supplied: bool = |ir|::has_native_binding(program, member) || selected(program, member, 0);
+                        let stream: bool8 = member == resolved.primitives.read_byte.primitive || member == resolved.primitives.write_byte.primitive;
+                        let supplied: bool8 = |ir|::has_native_binding(program, member) || selected(program, member, 0);
                         match {
                             member == 0 || member > resolved.symbol_count -> Result::Unresolved,
                             stream && (service == 0 || position >= typed.boundary_owner.length || typed.boundary_owner[position] != service) ->
@@ -399,7 +399,7 @@ machine bindings(
         program: @|ir|::LoweredProgram,
         member: u32,
         index: u64
-    ) -> bool
+    ) -> bool8
         requires index <= program.boundary_provider_selection_count
         terminates by program.boundary_provider_selection_count - index {
         transition {
@@ -432,7 +432,7 @@ machine check_edges(
     issuer: @|graph|::PackageKeyDigest,
     target: @|graph|::PackageKeyDigest,
     index: u64,
-    found: bool
+    found: bool8
 ) -> Result
     requires index <= closure.length
     terminates by closure.length - index {
@@ -504,7 +504,7 @@ machine services(
 machine resolved_ceilings(
     closure: @|packages|::Closure,
     index: u64
-) -> bool
+) -> bool8
     requires index <= closure.ceilings.count
     terminates by closure.ceilings.count - index {
     transition {
@@ -529,14 +529,14 @@ machine permits(
     owner: u32,
     service: @[u8],
     index: u64
-) -> bool
+) -> bool8
     requires index <= closure.ceilings.count
     terminates by closure.ceilings.count - index {
     transition {
         index == closure.ceilings.count || index >= closure.ceilings.services.length -> false,
         _ -> {
             let row: |ceilings|::Service = closure.ceilings.services[index];
-            let same: bool = match row.identity {
+            let same: bool8 = match row.identity {
                 |ceilings|::Identity::Reflected -> |views|::view_bytes_equal(@closure.ceilings.names[..], row.name, service),
                 |ceilings|::Identity::Resolved { symbol } -> symbol == owner,
                 _ -> false

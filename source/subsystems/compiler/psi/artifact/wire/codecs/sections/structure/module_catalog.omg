@@ -92,7 +92,7 @@ public data ModuleSectionCounts [copy] {
     quotient_representation_count: u64;
     quotient_operation_count: u64;
     quotient_adaptation_count: u64;
-    folded_constant_has_target: bool;
+    folded_constant_has_target: bool8;
     folded_constant_dependency_count: u64;
     scalar_application_count: u64;
     scalar_range_condition_count: u64;
@@ -430,7 +430,7 @@ machine decode_machines_loop(
     out_machines: @mutable [MachineEntryRow],
     machine_index: u64,
     machine_count: u64,
-    has_previous: bool,
+    has_previous: bool8,
     previous_machine_id: u64,
     scope: |machine_body|::CallableScope,
     formals: @[|callable_contract|::CallableContractRow],
@@ -884,7 +884,7 @@ machine structural_reference_error(
     type_count: u64,
     referent_count: u64
 ) -> u8 {
-    mutable used: [bool; 256];
+    mutable used: [bool8; 256];
     transition {
         type_count > tables.structural_types.length -> SECTION_STRUCTURAL_TYPES,
         referent_count > tables.structural_referents.length || referent_count > used.length -> SECTION_STRUCTURAL_REFERENTS,
@@ -896,9 +896,9 @@ machine structural_reference_error(
     machine references(
         tables: @ModuleCatalogTables,
         type_count: u64,
-        used: @mutable [bool],
+        used: @mutable [bool8],
         index: u64
-    ) -> bool
+    ) -> bool8
         requires index <= type_count && type_count <= tables.structural_types.length
         terminates by type_count - index {
         transition {
@@ -926,9 +926,9 @@ machine structural_reference_error(
     }
 
     machine all_used(
-        used: @[bool],
+        used: @[bool8],
         index: u64
-    ) -> bool
+    ) -> bool8
         requires index <= used.length
         terminates by used.length - index {
         transition {
@@ -942,7 +942,7 @@ machine structural_reference_error(
     // first, so an overlapping identity-only declaration stays unmarked.
     machine find(
         tables: @ModuleCatalogTables,
-        identity_only: bool,
+        identity_only: bool8,
         target: u64,
         start: u64,
         remaining: u64
@@ -984,7 +984,7 @@ machine valid_declaration_names(
     count: u64,
     identity_count: u64,
     scratch: @mutable [u64]
-) -> bool {
+) -> bool8 {
     mutable names: [u64; 256];
     count <= names.length && collect(tables, section, @mutable names[..count], identity_count, 0) && |foundation|::require_unique_nonempty_identities(
         @names[..count],
@@ -997,7 +997,7 @@ machine valid_declaration_names(
         names: @mutable [u64],
         identity_count: u64,
         i: u64
-    ) -> bool
+    ) -> bool8
         requires i <= names.length
         terminates by names.length - i {
         transition {
@@ -1250,14 +1250,14 @@ public machine valid_portable_entry(
     entry: |prefix|::CallableEntry,
     counts: @ModuleSectionCounts,
     tables: @ModuleCatalogTables
-) -> bool {
+) -> bool8 {
     let count: u64 = counts.machine_count;
-    let empty_reach: bool = counts.concrete_reach_count == 0 && counts.reach_dependency_count == 0;
-    let retained: bool = match entry {
+    let empty_reach: bool8 = counts.concrete_reach_count == 0 && counts.reach_dependency_count == 0;
+    let retained: bool8 = match entry {
         |prefix|::CallableEntry::Machine { id } -> count <= tables.machines.length && retained_machine_index(@tables.machines[..count], id) < count,
         _ -> false
     };
-    let present: bool = match entry {
+    let present: bool8 = match entry {
         |prefix|::CallableEntry::None -> false,
         _ -> true
     };

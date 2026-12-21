@@ -32,8 +32,7 @@ machine copy_bytes(
 )
     requires src.length <= dst.length
     requires i <= src.length
-    terminates by src.length - i
-{
+    terminates by src.length - i {
     transition i < src.length {
         true -> {
             dst[i] = src[i];
@@ -41,6 +40,7 @@ machine copy_bytes(
         },
         _ -> done()
     }
+
     machine done() {
     }
 }
@@ -105,7 +105,7 @@ public machine check_owner_record(
 public machine same_object(
     first: ObjectIdentity,
     second: ObjectIdentity
-) -> bool {
+) -> bool8 {
     match first {
         ObjectIdentity::Known { dev, ino } ->
             match second {
@@ -128,7 +128,7 @@ public machine confirm_admitted(
     admitted: ObjectIdentity,
     observed_path: @[u8],
     observed: ObjectIdentity
-) -> bool {
+) -> bool8 {
     same_object(admitted, observed) && |cw|::bytes_eq(admitted_path, observed_path)
 }
 
@@ -159,8 +159,7 @@ machine write_u64_decimal(
     ) -> u64
         requires buf.length == 20u64
         requires n <= 20u64
-        terminates by 20u64 - n
-    {
+        terminates by 20u64 - n {
         transition n == 0u64 || (v > 0u64 && n < 20u64) {
             true -> {
                 let d: u64 = v % 10u64;
@@ -182,8 +181,7 @@ machine write_u64_decimal(
         requires base <= dst.length
         requires count <= dst.length - base
         requires i <= count
-        terminates by count - i
-    {
+        terminates by count - i {
         transition i < count {
             true -> {
                 let src_idx: u64 = (count - 1u64) - i;
@@ -192,6 +190,7 @@ machine write_u64_decimal(
             },
             _ -> done()
         }
+
         machine done() {
         }
     }
@@ -265,8 +264,7 @@ public machine format_occupant_detail(
     ) -> u64
         requires i <= s.length
         ensures result <= s.length
-        terminates by s.length - i
-    {
+        terminates by s.length - i {
         transition i < s.length {
             true ->
                 match s[i] == 10u8 {
@@ -281,11 +279,10 @@ public machine format_occupant_detail(
         rem: @[u8],
         dst: @mutable [u8],
         pos: u64,
-        wrote_any: bool
+        wrote_any: bool8
     ) -> |cw|::WriteNameResult
         requires pos <= dst.length
-        terminates by rem.length
-    {
+        terminates by rem.length {
         transition rem.length > 0u64 {
             true -> {
                 let nl_pos: u64 = find_nl(rem, 0u64);
@@ -325,7 +322,7 @@ public machine build_directory_path(
     parent: @[u8],
     requested: @[u8],
     target: @[u8],
-    windows: bool,
+    windows: bool8,
     out: @mutable [u8]
 ) -> |cw|::WriteNameResult {
     let base: |cw|::WriteNameResult = match requested.length > 0 {
@@ -342,7 +339,7 @@ machine append_component(
     out: @mutable [u8],
     base: |cw|::WriteNameResult,
     component: @[u8],
-    windows: bool
+    windows: bool8
 ) -> |cw|::WriteNameResult {
     let pos: u64 = base.len;
     transition {

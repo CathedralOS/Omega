@@ -19,7 +19,7 @@ public machine pkg_sel_project_installed_contract(
     seeds: @|ecs|::EntryContractSeeds,
     profile: u8,
     target: @mutable |driver|::SourceTargetProfile
-) -> bool {
+) -> bool8 {
     |ecs|::project_installed_contract(seeds, profile, target)
 }
 

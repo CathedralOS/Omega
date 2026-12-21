@@ -26,16 +26,16 @@ public data ScalarDomainRow [copy] {
     id: u64;
     semantic_domain: u64;
     carrier: u64;
-    has_predicate: bool;
-    has_establishment_routes: bool;
+    has_predicate: bool8;
+    has_establishment_routes: bool8;
 }
 
 public data StructuralDomainRow [copy] {
     id: u64;
     semantic_domain: u64;
     carrier: u64;
-    has_establishment_routes: bool;
-    has_content_projection: bool;
+    has_establishment_routes: bool8;
+    has_content_projection: bool8;
 }
 
 public data ScalarSetRow [copy] {
@@ -83,7 +83,7 @@ public data StructuralEstablishmentOut [copy] {
 }
 
 public data FoundIdx [copy] {
-    found: bool;
+    found: bool8;
     index: u64;
 }
 
@@ -100,7 +100,7 @@ public data EstablishmentsOutcome [copy] {
 public data InternSetOutcome [copy] {
     status: u64;
     set_id: u64;
-    is_new: bool;
+    is_new: bool8;
 }
 
 machine bsearch_scalar_domain_loop(
@@ -259,7 +259,7 @@ machine slice_contains_u64_loop(
     len: u64,
     offset: u64,
     target: u64
-) -> bool
+) -> bool8
     requires start <= members.length
     requires len <= members.length - start
     requires offset <= len
@@ -320,7 +320,7 @@ machine emit_coercion_domains_loop(
         true -> CompleteOutcome { status: QUAL_OK, emitted_count: out_len },
         false -> {
             let dom_id: u64 = set_members[after_start + offset];
-            let already_had: bool = slice_contains_u64_loop(set_members, before_start, before_len, 0u64, dom_id);
+            let already_had: bool8 = slice_contains_u64_loop(set_members, before_start, before_len, 0u64, dom_id);
             match already_had {
                 true ->
                     emit_coercion_domains_loop(
@@ -404,7 +404,7 @@ machine emit_coercion_domains_loop(
 }
 
 data SetSliceLookup [copy] {
-    found: bool;
+    found: bool8;
     start: u64;
     len: u64;
 }
@@ -547,7 +547,7 @@ machine emit_normal_exit_domains_loop(
         false -> {
             let dom_id: u64 = set_members[start + offset];
             let d_lookup: FoundIdx = find_scalar_domain_idx(domains, dom_id);
-            let is_routed: bool = match d_lookup.found {
+            let is_routed: bool8 = match d_lookup.found {
                 false -> false,
                 true -> domains[d_lookup.index].has_establishment_routes
             };
@@ -584,7 +584,7 @@ machine emit_normal_exit_domains_loop(
 public machine complete_machine_qualifications(
     machine_id: u64,
     coercions: @[CoercionRow],
-    has_scalar_result: bool,
+    has_scalar_result: bool8,
     result_val_id: u64,
     result_set_id: u64,
     return_edges: @[ReturnEdgeRow],
@@ -644,7 +644,7 @@ machine resolve_establishments_loop(
         false -> {
             let dom_id: u64 = added[pos];
             let d_lookup: FoundIdx = find_structural_domain_idx(structural_domains, dom_id);
-            let can_issue: bool = match d_lookup.found {
+            let can_issue: bool8 = match d_lookup.found {
                 false -> false,
                 true -> {
                     let d: StructuralDomainRow = structural_domains[d_lookup.index];
@@ -781,7 +781,7 @@ machine slices_equal_loop(
     right_start: u64,
     len: u64,
     offset: u64
-) -> bool
+) -> bool8
     requires len <= left.length
     requires right_start <= right.length
     requires len <= right.length - right_start
@@ -829,7 +829,7 @@ machine is_sorted_u64_loop(
     buf: @[u64],
     count: u64,
     pos: u64
-) -> bool
+) -> bool8
     requires count <= buf.length
     requires pos <= count
     terminates by count - pos {
@@ -850,8 +850,8 @@ machine is_sorted_u64_loop(
 // Interns a sorted scalar qualification domain set (returning ZERO when empty,
 // reusing an existing set ID when present, or minting `set_count + 1`).
 public machine intern_scalar_set(
-    is_integer_carrier: bool,
-    has_policy: bool,
+    is_integer_carrier: bool8,
+    has_policy: bool8,
     candidate_ids: @mutable [u64],
     cand_len: u64,
     sets: @[ScalarSetRow],
@@ -870,7 +870,7 @@ public machine intern_scalar_set(
                         is_new: false
                     },
                 false -> {
-                    let already_sorted: bool = match cand_len > 1u64 {
+                    let already_sorted: bool8 = match cand_len > 1u64 {
                         true -> is_sorted_u64_loop(@candidate_ids[..], cand_len, 1u64),
                         false -> true
                     };
@@ -899,7 +899,7 @@ public data ScalarDomainBinding [copy] {
 
 public data ScalarSetsDifferOutcome [copy] {
     status: u64;
-    differs: bool;
+    differs: bool8;
 }
 
 machine find_bound_scalar_domain_loop(
@@ -959,8 +959,8 @@ machine resolve_scalar_domains_loop(
 
 machine resolve_scalar_domains_into(
     carrier: u64,
-    is_integer_carrier: bool,
-    has_policy: bool,
+    is_integer_carrier: bool8,
+    has_policy: bool8,
     symbols: @[u64],
     count: u64,
     bindings: @[ScalarDomainBinding],
@@ -979,7 +979,7 @@ machine resolve_scalar_domains_into(
                     match has_policy && !is_integer_carrier {
                         true -> QUAL_ERR_POLICY_NONINTEGER,
                         false -> {
-                            let already_sorted: bool = match count > 1u64 {
+                            let already_sorted: bool8 = match count > 1u64 {
                                 true -> is_sorted_u64_loop(@out_ids[..], count, 1u64),
                                 false -> true
                             };
@@ -999,7 +999,7 @@ machine resolve_scalar_domains_into(
 // validating once when identical and short-circuiting without heap allocation.
 public machine scalar_sets_differ(
     carrier: u64,
-    is_integer_carrier: bool,
+    is_integer_carrier: bool8,
     orig_policy: u64,
     orig_symbols: @[u64],
     orig_count: u64,
@@ -1015,7 +1015,7 @@ public machine scalar_sets_differ(
     requires orig_count <= before_buf.length
     requires upd_count <= upd_symbols.length
     requires upd_count <= after_buf.length {
-    let same_raw: bool = orig_policy == upd_policy && orig_count == upd_count && slices_equal_loop(orig_symbols, upd_symbols, 0u64, orig_count, 0u64);
+    let same_raw: bool8 = orig_policy == upd_policy && orig_count == upd_count && slices_equal_loop(orig_symbols, upd_symbols, 0u64, orig_count, 0u64);
     let orig_status: u64 = resolve_scalar_domains_into(
         carrier,
         is_integer_carrier,
@@ -1045,7 +1045,7 @@ public machine scalar_sets_differ(
                     match upd_status == QUAL_OK {
                         false -> ScalarSetsDifferOutcome { status: upd_status, differs: false },
                         true -> {
-                            let same_resolved: bool = orig_policy == upd_policy && orig_count == upd_count && slices_equal_loop(
+                            let same_resolved: bool8 = orig_policy == upd_policy && orig_count == upd_count && slices_equal_loop(
                                 @before_buf[..],
                                 @after_buf[..],
                                 0u64,
@@ -1074,7 +1074,7 @@ public data StructuralDomainBinding [copy] {
 
 public data QualificationOpenIndex [copy] {
     entry_count: u64;
-    using_open_slots: bool;
+    using_open_slots: bool8;
 }
 
 public machine new_qualification_open_index(
@@ -1141,7 +1141,7 @@ machine place_qualification_slot_step(
     slot_count: u64,
     entry_index: u64,
     slots: @mutable [u64]
-) -> bool
+) -> bool8
     requires slot_count > 0u64
     requires slot_count <= slots.length
     requires slot_index < slot_count
@@ -1194,7 +1194,7 @@ public machine push_scalar_domain_binding(
     slots: @mutable [u64],
     symbol_id: u64,
     domain_id: u64
-) -> bool {
+) -> bool8 {
     let entry_index: u64 = index_state.entry_count;
     match entry_index < bindings.length {
         false -> false,
@@ -1331,7 +1331,7 @@ public machine push_structural_domain_binding(
     symbol_id: u64,
     carrier: u64,
     domain_id: u64
-) -> bool {
+) -> bool8 {
     let entry_index: u64 = index_state.entry_count;
     match entry_index < bindings.length {
         false -> false,
@@ -1484,7 +1484,7 @@ public machine push_issuer_binding(
     machine_id: u64,
     domain_id: u64,
     route_ordinal: u64
-) -> bool {
+) -> bool8 {
     let entry_index: u64 = index_state.entry_count;
     match entry_index < issuers.length {
         false -> false,
@@ -1637,7 +1637,7 @@ public machine index_scalar_set_row(
     sets: @[ScalarSetRow],
     set_members: @[u64],
     slots: @mutable [u64]
-) -> bool {
+) -> bool8 {
     let entry_index: u64 = index_state.entry_count;
     match entry_index < sets.length {
         false -> false,
@@ -1700,7 +1700,7 @@ machine find_existing_set_open_step(
                         false -> FoundIdx { found: false, index: 0u64 },
                         true -> {
                             let row: ScalarSetRow = sets[stored_entry_index];
-                            let is_match: bool = match row.len == cand_len && row.start <= set_members.length && row.len <= set_members.length - row.start {
+                            let is_match: bool8 = match row.len == cand_len && row.start <= set_members.length && row.len <= set_members.length - row.start {
                                 false -> false,
                                 true -> slices_equal_loop(candidate, set_members, row.start, cand_len, 0u64)
                             };

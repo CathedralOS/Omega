@@ -53,11 +53,11 @@ public data VmScalarDispatchRequest [copy] {
     left_operand: u64;
     right_operand: u64;
     binop_kind: u64;
-    has_arithmetic_obligation: bool;
+    has_arithmetic_obligation: bool8;
     cmp_kind: u64;
-    has_live_frontier_or_claims: bool;
-    supports_interrupt_control: bool;
-    enable_interrupts: bool;
+    has_live_frontier_or_claims: bool8;
+    supports_interrupt_control: bool8;
+    enable_interrupts: bool8;
     cr0_value: u64;
 }
 
@@ -72,7 +72,7 @@ public data VmScalarDispatchOutcome [copy] {
 
 public data CallFrameLifecycleRequest [copy] {
     push_count: u64;
-    pop_after_push: bool;
+    pop_after_push: bool8;
     caller_tag: u64;
     cleanup_place_id: u64;
     arg_binding: |cframes|::CallArgBinding;
@@ -80,7 +80,7 @@ public data CallFrameLifecycleRequest [copy] {
     callee_type: u64;
     result_multiplicity: u64;
     callee_multiplicity: u64;
-    dest_occupied: bool;
+    dest_occupied: bool8;
     cleanup_target: |ccleanup|::OwnedCleanupTargetCheck;
     spill_kind: u8;
     spill_width_bits: u64;
@@ -91,7 +91,7 @@ public data CallFrameLifecycleOutcome [copy] {
     status: u8;
     frame_depth_after: u64;
     popped_tag: u64;
-    cleanup_delta_active: bool;
+    cleanup_delta_active: bool8;
     retired_argument_count: u64;
     spill_decoded_bits: u64;
 }
@@ -100,8 +100,8 @@ public data BlockAndTerminatorRequest [copy] {
     source_access: u64;
     source_multiplicity: u64;
     requested_access: u64;
-    has_frontier_at_place: bool;
-    carrier_access_valid: bool;
+    has_frontier_at_place: bool8;
+    carrier_access_valid: bool8;
     carrier_access: u64;
     value_membership_mask: u64;
     param_membership_mask: u64;
@@ -115,7 +115,7 @@ public data BlockAndTerminatorRequest [copy] {
     live_claims_count: u64;
     concrete_type: u64;
     public_owner_type: u64;
-    dest_already_occupied: bool;
+    dest_already_occupied: bool8;
     linear_place_id: u64;
     structural_place_id: u64;
 }
@@ -125,15 +125,15 @@ public data BlockAndTerminatorOutcome [copy] {
     arrival_mask: u64;
     return_status: u64;
     installed_type: u64;
-    homes_disjoint: bool;
+    homes_disjoint: bool8;
 }
 
 public data CallAndComponentDispatchRequest [copy] {
     call_role: u64;
     operation_result_role: u64;
-    wait_ready: bool;
-    wait_computed: bool;
-    has_suspension_crossing: bool;
+    wait_ready: bool8;
+    wait_computed: bool8;
+    has_suspension_crossing: bool8;
     completion_input: |calls_comp|::BoundaryCompletionInput;
     component_result: |comp_disp|::ComponentResultInput;
     component_prep: |comp_args|::ComponentPreparationRequest;
@@ -322,7 +322,7 @@ public machine push_and_validate_call_frame(
                     };
                     let delta_start: |fdelta|::CleanupDeltaState = |fdelta|::CleanupDeltaState { base_mask: 0u64, added_mask: 0u64, removed_mask: 0u64 };
                     let delta_added: |fdelta|::DeltaEditResult = |fdelta|::delta_add(delta_start, cleanup_place);
-                    let delta_active: bool = |fdelta|::delta_contains(delta_added.state, cleanup_place);
+                    let delta_active: bool8 = |fdelta|::delta_contains(delta_added.state, cleanup_place);
                     let empty_binding: |cframes|::CallArgBinding = |cframes|::CallArgBinding {
                         source_place: 0u64,
                         arg_access: |cframes|::ACCESS_SHARED,
@@ -362,7 +362,7 @@ public machine push_and_validate_call_frame(
                                 request.dest_occupied,
                                 false
                             );
-                            let carrier_ok: bool = |cargs|::call_access_covers(|cargs|::ARG_ACCESS_MUTABLE_BORROW, |cargs|::ARG_ACCESS_SHARED_BORROW);
+                            let carrier_ok: bool8 = |cargs|::call_access_covers(|cargs|::ARG_ACCESS_MUTABLE_BORROW, |cargs|::ARG_ACCESS_SHARED_BORROW);
                             match call_contract != |cframes|::FRAME_OK || !carrier_ok {
                                 true ->
                                     CallFrameLifecycleOutcome {
@@ -464,7 +464,7 @@ public machine transition_block_and_terminate(
         request.value_membership_mask,
         request.param_membership_mask
     );
-    let source_ok: bool = |bbind_arr|::borrowed_argument_source_check(
+    let source_ok: bool8 = |bbind_arr|::borrowed_argument_source_check(
         true,
         request.source_access,
         request.source_multiplicity,
@@ -493,7 +493,7 @@ public machine transition_block_and_terminate(
                         homes_disjoint: false
                     },
                 false -> {
-                    let cleanup_settled: bool = |bbind_clean|::check_cleanup_exit_settled(
+                    let cleanup_settled: bool8 = |bbind_clean|::check_cleanup_exit_settled(
                         request.exit_kind,
                         request.returned_place,
                         @request.frontier_table,
@@ -532,10 +532,10 @@ public machine transition_block_and_terminate(
                                 zero_row,
                                 zero_row
                             ];
-                            let dest_vacant: bool = |term_sret|::destination_frontier_is_vacant(@ret_rows, 0u64, request.returned_place);
+                            let dest_vacant: bool8 = |term_sret|::destination_frontier_is_vacant(@ret_rows, 0u64, request.returned_place);
                             let linear_places: [u64; 1] = [request.linear_place_id];
                             let structural_places: [u64; 1] = [request.structural_place_id];
-                            let homes_disjoint: bool = |term_delta|::verify_homes_disjoint(@linear_places[..], @structural_places[..]);
+                            let homes_disjoint: bool8 = |term_delta|::verify_homes_disjoint(@linear_places[..], @structural_places[..]);
                             match successor_sel.capacity_exceeded || !dest_vacant || !homes_disjoint {
                                 true ->
                                     BlockAndTerminatorOutcome {

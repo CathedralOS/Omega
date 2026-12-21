@@ -36,10 +36,10 @@ public data VerdictRow [copy] {
 }
 
 public data JudgmentOutcome [copy] {
-    accepted: bool;
+    accepted: bool8;
     additional_count: u64;
     signature_count: u64;
-    non_witness_failed: bool;
+    non_witness_failed: bool8;
     failing_witness_count: u64;
     defect_count: u64;
 }
@@ -67,20 +67,20 @@ machine classify_judgment_loop(
     witness_end: u64,
     failing_witnesses: @mutable [u64],
     pos: u64,
-    has_root: bool,
+    has_root: bool8,
     additional_count: u64,
     signature_count: u64,
-    non_witness_failed: bool,
+    non_witness_failed: bool8,
     failing_count: u64,
     defect_count: u64,
-    any_diagnostic: bool
+    any_diagnostic: bool8
 ) -> JudgmentOutcome
     requires pos <= limit, limit <= verdicts.length, failing_count <= failing_witnesses.length
     terminates by limit - pos {
     transition pos < limit {
         true -> {
             let row: VerdictRow = verdicts[pos];
-            let next_has_root: bool = match row.kind == VERDICT_ACCEPTED && pos == 0u64 {
+            let next_has_root: bool8 = match row.kind == VERDICT_ACCEPTED && pos == 0u64 {
                 true -> true,
                 _ -> has_root
             };
@@ -88,24 +88,24 @@ machine classify_judgment_loop(
                 true -> additional_count + 1u64,
                 _ -> additional_count
             };
-            let duplicate_sig: bool = row.kind == VERDICT_LAWS && signature_count > 0u64;
+            let duplicate_sig: bool8 = row.kind == VERDICT_LAWS && signature_count > 0u64;
             let next_sig: u64 = match row.kind == VERDICT_LAWS && signature_count < limit {
                 true -> signature_count + 1u64,
                 _ -> signature_count
             };
-            let unknown_kind_defect: bool = row.kind > VERDICT_DEFECT;
-            let empty_failure_defect: bool = (row.kind == VERDICT_REJECTED || row.kind == VERDICT_INCOMPLETE || row.kind == VERDICT_UNPROVED_LAWS)
+            let unknown_kind_defect: bool8 = row.kind > VERDICT_DEFECT;
+            let empty_failure_defect: bool8 = (row.kind == VERDICT_REJECTED || row.kind == VERDICT_INCOMPLETE || row.kind == VERDICT_UNPROVED_LAWS)
                 && row.emitted_diagnostics == 0u64;
-            let added_defect: bool = duplicate_sig || empty_failure_defect || unknown_kind_defect;
+            let added_defect: bool8 = duplicate_sig || empty_failure_defect || unknown_kind_defect;
             let next_defects: u64 = match added_defect && defect_count < limit {
                 true -> defect_count + 1u64,
                 _ -> defect_count
             };
-            let always_emits: bool = row.kind == VERDICT_FALLBACK || row.kind == VERDICT_ELAB_UNPROVED || row.kind == VERDICT_ELAB_CONFLICT || row.kind == VERDICT_DEFECT;
-            let emitted_any: bool = row.emitted_diagnostics > 0u64 || added_defect || always_emits;
-            let in_witness_range: bool = pos >= witness_start && pos < witness_end;
-            let next_any_diag: bool = any_diagnostic || emitted_any;
-            let next_non_witness: bool = non_witness_failed || (emitted_any && !in_witness_range);
+            let always_emits: bool8 = row.kind == VERDICT_FALLBACK || row.kind == VERDICT_ELAB_UNPROVED || row.kind == VERDICT_ELAB_CONFLICT || row.kind == VERDICT_DEFECT;
+            let emitted_any: bool8 = row.emitted_diagnostics > 0u64 || added_defect || always_emits;
+            let in_witness_range: bool8 = pos >= witness_start && pos < witness_end;
+            let next_any_diag: bool8 = any_diagnostic || emitted_any;
+            let next_non_witness: bool8 = non_witness_failed || (emitted_any && !in_witness_range);
             let next_failing: u64 = match emitted_any && in_witness_range {
                 true -> record_failing_witness(failing_witnesses, failing_count, pos - witness_start),
                 _ -> failing_count
@@ -201,7 +201,7 @@ public machine classify_compilation_judgment(
 }
 
 public data SpanDiagnostic [copy] {
-    has_span: bool;
+    has_span: bool8;
     source_id: u64;
     span_start: u64;
     span_end: u64;
@@ -211,7 +211,7 @@ public data SpanDiagnostic [copy] {
 machine span_diag_eq(
     left: SpanDiagnostic,
     right: SpanDiagnostic
-) -> bool {
+) -> bool8 {
     left.source_id == right.source_id && left.span_start == right.span_start && left.span_end == right.span_end && left.message_id == right.message_id
 }
 
@@ -220,7 +220,7 @@ machine span_diag_seen(
     write: u64,
     candidate: SpanDiagnostic,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= write, write <= diagnostics.length
     terminates by write - idx {
     transition idx < write {
@@ -246,7 +246,7 @@ machine dedup_span_loop(
     transition read < limit {
         true -> {
             let candidate: SpanDiagnostic = diagnostics[read];
-            let dup: bool = match candidate.has_span {
+            let dup: bool8 = match candidate.has_span {
                 true -> span_diag_seen(@diagnostics[..], write, candidate, 0u64),
                 _ -> false
             };
@@ -283,7 +283,7 @@ public machine dedup_span_diagnostics(
 // 36 = ProofGoalForm, 37 = ProofGoalSteps, 38 = ProofIndexExpansionTerms, 0 = none.
 public machine goal_form_provision_code(
     cause: u8,
-    has_obligation: bool
+    has_obligation: bool8
 ) -> u64 {
     transition has_obligation {
         true -> {
@@ -301,10 +301,10 @@ public machine goal_form_provision_code(
 // Mirrors `optimization_recheck_errors`: non-errors, exceeded-provision findings,
 // and incomplete proof findings are preserved; other recheck errors become CheckerDefect.
 public machine optimization_recheck_becomes_defect(
-    is_error: bool,
-    has_exceeded_provision: bool,
+    is_error: bool8,
+    has_exceeded_provision: bool8,
     kind: u8
-) -> bool {
+) -> bool8 {
     transition {
         !is_error || has_exceeded_provision -> false,
         kind == RECHECK_INCOMPLETE_PROOF || kind == RECHECK_INCOMPLETE_LAW_PROOF -> false,
@@ -315,7 +315,7 @@ public machine optimization_recheck_becomes_defect(
 // --- Advisories (`advisories.rs`) ---
 
 public data AdvisoryEntry [copy] {
-    is_note: bool;
+    is_note: bool8;
     message_id: u64;
     span_key: u64;
 }
@@ -323,7 +323,7 @@ public data AdvisoryEntry [copy] {
 machine advisory_entry_eq(
     left: AdvisoryEntry,
     right: AdvisoryEntry
-) -> bool {
+) -> bool8 {
     left.is_note == right.is_note && left.message_id == right.message_id && left.span_key == right.span_key
 }
 
@@ -333,7 +333,7 @@ machine advisory_window_eq(
     part: @[AdvisoryEntry],
     r_idx: u64,
     remaining: u64
-) -> bool
+) -> bool8
     terminates by remaining {
     transition remaining > 0u64 {
         true -> {
@@ -358,7 +358,7 @@ machine slice_contains_advisory_loop(
     group_len: u64,
     base: u64,
     max_base: u64
-) -> bool
+) -> bool8
     requires base <= max_base
     terminates by max_base - base {
     transition advisory_window_eq(listed, base, part, start, group_len) {
@@ -473,16 +473,16 @@ public data MathCarrierRow [copy] {
 }
 
 public data MathPublishResult [copy] {
-    ok: bool;
+    ok: bool8;
     row_count: u64;
-    sorted_needed: bool;
+    sorted_needed: bool8;
 }
 
 machine carriers_sorted_loop(
     rows: @[MathCarrierRow],
     limit: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx >= 1u64, idx <= limit, limit <= rows.length
     terminates by limit - idx {
     transition idx < limit {
@@ -620,7 +620,7 @@ machine publish_carriers_loop(
     incoming: @[MathCarrierRow],
     in_limit: u64,
     pos: u64,
-    added: bool
+    added: bool8
 ) -> MathPublishResult
     requires pos <= in_limit, in_limit <= incoming.length, count <= rows.length
     terminates by in_limit - pos {

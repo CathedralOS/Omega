@@ -10,7 +10,7 @@ public trait PsiSemanticsPayloadRetirementTests {
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition cond {
@@ -232,7 +232,7 @@ public machine retirement_and_scalar_observation_test()
     satisfies PsiSemanticsPayloadRetirementTests::run
     crashes? Trap {
     let ci: [u64; 2] = [100u64, 300u64];
-    let obs_overlaps: [bool; 3] = [true, false, false];
+    let obs_overlaps: [bool8; 3] = [true, false, false];
     mutable quals: [u64; 3] = [100u64, 200u64, 300u64];
     mutable proj: [|ret|::ProjectedQualRow; 3] = [
         |ret|::ProjectedQualRow {

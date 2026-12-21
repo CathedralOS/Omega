@@ -9,7 +9,7 @@ public trait BorrowedStorageWriteFramesTests {
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition (cond) {
@@ -736,7 +736,7 @@ public machine test_forwarded_arg_targets_csr_sort_dedup_and_fail_closed()
 data DeepClaimsAliasScratch {
     cat_entries: [|cat|::CatalogueEntry; 36];
     bindings: [|cat|::ReturnBindingRow; 32];
-    seen: [bool; 36];
+    seen: [bool8; 36];
     alias_entries: [|cat|::AliasExpandKey; 36];
     alias_slots: [u64; 72];
 }
@@ -745,10 +745,10 @@ machine register_catalogue_range(
     state: @mutable |cat|::CatalogueSliceState,
     entries: @mutable [|cat|::CatalogueEntry],
     bindings: @mutable [|cat|::ReturnBindingRow],
-    seen: @mutable [bool],
+    seen: @mutable [bool8],
     item_cursor: u64,
     item_count: u64
-) -> bool
+) -> bool8
     requires item_cursor <= item_count && item_count <= bindings.length && item_count <= seen.length && item_count <= 1000u64
     terminates by item_count - item_cursor {
     transition item_cursor == item_count {
@@ -756,7 +756,7 @@ machine register_catalogue_range(
         false -> {
             // Register in reverse order so binary search + right-shift runs on every insert.
             let path_id: u64 = 1000u64 - item_cursor;
-            let ok: bool = |ep|::catalogue_register_into(state, entries, path_id, item_cursor < 24u64);
+            let ok: bool8 = |ep|::catalogue_register_into(state, entries, path_id, item_cursor < 24u64);
             bindings[item_cursor] = |cat|::ReturnBindingRow { claim_id: item_cursor + 1u64, path_id: path_id };
             seen[item_cursor] = true;
             match ok {
@@ -773,7 +773,7 @@ machine insert_alias_range(
     slots: @mutable [u64],
     item_cursor: u64,
     item_count: u64
-) -> bool
+) -> bool8
     requires item_cursor <= item_count && item_count <= 1000u64
     terminates by item_count - item_cursor {
     transition item_cursor == item_count {
@@ -893,7 +893,7 @@ public machine test_structural_locals_and_referents_unbounded_slices()
     assert_true(!tight_res.finite);
 
     // Unbounded slice `type_may_reach_sum_slice` with dirty `seen` buffer pre-filled with true.
-    mutable seen: [bool; 75] = zero_value::<[bool; 75]>();
+    mutable seen: [bool8; 75] = zero_value::<[bool8; 75]>();
     fill_bools_true(@mutable seen[..], 0u64);
     mutable worklist: [u64; 75] = zero_value::<[u64; 75]>();
     assert_true(!|ep|::type_may_reach_sum_slice(@decls[..], 1u64, @mutable seen[..], @mutable worklist[..]));
@@ -933,7 +933,7 @@ public machine test_structural_locals_and_referents_unbounded_slices()
     }
 
     machine fill_bools_true(
-        buf: @mutable [bool],
+        buf: @mutable [bool8],
         idx: u64
     )
         requires idx <= buf.length

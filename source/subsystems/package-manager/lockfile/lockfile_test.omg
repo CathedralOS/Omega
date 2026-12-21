@@ -20,7 +20,7 @@ public trait LockfilePrimitivesTests {
 }
 
 machine require_true(
-    ok: bool
+    ok: bool8
 )
     crashes? Trap
     ensures ok {
@@ -167,7 +167,7 @@ public machine test_policy_source_membership_and_owner_validation()
 
     // Fast path on empty baselines
     let v_empty: |pm|::MembershipVerdict = |pm|::validate_policy_source_membership(@pkgs[..], 3u64, @valid_baselines[..], 0u64);
-    let ok_empty: bool = match v_empty {
+    let ok_empty: bool8 = match v_empty {
         |pm|::MembershipVerdict::Valid -> true,
         _ -> false
     };
@@ -175,7 +175,7 @@ public machine test_policy_source_membership_and_owner_validation()
 
     // Valid membership + matching owner context
     let v_ok: |pm|::MembershipVerdict = |pm|::validate_policy_source_membership(@pkgs[..], 3u64, @valid_baselines[..], 3u64);
-    let is_ok: bool = match v_ok {
+    let is_ok: bool8 = match v_ok {
         |pm|::MembershipVerdict::Valid -> true,
         _ -> false
     };
@@ -184,7 +184,7 @@ public machine test_policy_source_membership_and_owner_validation()
     // Missing source package reference (99 not in pkgs)
     let missing_ref: [|pm|::PolicyBaselineRow; 1] = [|pm|::PolicyBaselineRow { package_id: 10u64, context_id: 1u32, referenced_pkg: 99u64, has_boundary_owner: false, owner_pkg: 0u64 }];
     let v_missing: |pm|::MembershipVerdict = |pm|::validate_policy_source_membership(@pkgs[..], 3u64, @missing_ref[..], 1u64);
-    let is_missing: bool = match v_missing {
+    let is_missing: bool8 = match v_missing {
         |pm|::MembershipVerdict::MissingSourcePackage -> true,
         _ -> false
     };
@@ -208,7 +208,7 @@ public machine test_policy_source_membership_and_owner_validation()
         }
     ];
     let v_mismatch: |pm|::MembershipVerdict = |pm|::validate_policy_source_membership(@pkgs[..], 3u64, @wrong_ctx[..], 2u64);
-    let is_mismatch: bool = match v_mismatch {
+    let is_mismatch: bool8 = match v_mismatch {
         |pm|::MembershipVerdict::BoundaryApplicationMismatch -> true,
         _ -> false
     };
@@ -225,7 +225,7 @@ public machine test_policy_source_membership_and_owner_validation()
         1u64,
         0u64
     );
-    let single_ok: bool = match s_single.verdict {
+    let single_ok: bool8 = match s_single.verdict {
         |pm|::MembershipVerdict::Valid -> true,
         _ -> false
     };
@@ -256,7 +256,7 @@ public machine test_policy_source_membership_and_owner_validation()
         2u64,
         100u64
     );
-    let is_oom: bool = match s_oom.verdict {
+    let is_oom: bool8 = match s_oom.verdict {
         |pm|::MembershipVerdict::AllocationLimitExceeded -> true,
         _ -> false
     };
@@ -264,13 +264,13 @@ public machine test_policy_source_membership_and_owner_validation()
 
     // Oversized pkg_count or baseline_count fails closed in both unbudgeted and budgeted validators.
     let v_oob_pkg: |pm|::MembershipVerdict = |pm|::validate_policy_source_membership(@pkgs[..], 4u64, @valid_baselines[..], 3u64);
-    let is_oob_pkg: bool = match v_oob_pkg {
+    let is_oob_pkg: bool8 = match v_oob_pkg {
         |pm|::MembershipVerdict::AllocationLimitExceeded -> true,
         _ -> false
     };
     require_true(is_oob_pkg);
     let v_oob_base: |pm|::MembershipVerdict = |pm|::validate_policy_source_membership(@pkgs[..], 3u64, @valid_baselines[..], 4u64);
-    let is_oob_base: bool = match v_oob_base {
+    let is_oob_base: bool8 = match v_oob_base {
         |pm|::MembershipVerdict::AllocationLimitExceeded -> true,
         _ -> false
     };
@@ -282,7 +282,7 @@ public machine test_policy_source_membership_and_owner_validation()
         5u64,
         4096u64
     );
-    let is_s_oob: bool = match s_oob.verdict {
+    let is_s_oob: bool8 = match s_oob.verdict {
         |pm|::MembershipVerdict::AllocationLimitExceeded -> true,
         _ -> false
     };
@@ -296,7 +296,7 @@ public machine test_policy_source_membership_and_owner_validation()
         2u64,
         200u64
     );
-    let unsorted_ok: bool = match s_unsorted.verdict {
+    let unsorted_ok: bool8 = match s_unsorted.verdict {
         |pm|::MembershipVerdict::Valid -> true,
         _ -> false
     };
@@ -309,7 +309,7 @@ public machine test_policy_source_membership_and_owner_validation()
         2u64,
         200u64
     );
-    let sorted_ok: bool = match s_sorted.verdict {
+    let sorted_ok: bool8 = match s_sorted.verdict {
         |pm|::MembershipVerdict::Valid -> true,
         _ -> false
     };
@@ -346,7 +346,7 @@ public machine test_occurrence_roster_derivation_and_lock_target_validation()
     ];
     mutable masks: [u8; 16];
     let derived: |oros|::OccurrenceRosterVerdict = |oros|::derive_occurrence_purpose_masks(@package_keys[..], 4u64, 10u64, @requests[..], 4u64, @mutable masks);
-    let derived_ok: bool = match derived {
+    let derived_ok: bool8 = match derived {
         |oros|::OccurrenceRosterVerdict::Ok -> true,
         _ -> false
     };
@@ -366,7 +366,7 @@ public machine test_occurrence_roster_derivation_and_lock_target_validation()
         4u64,
         @mutable masks
     );
-    let is_unreachable: bool = match orphan_verdict {
+    let is_unreachable: bool8 = match orphan_verdict {
         |oros|::OccurrenceRosterVerdict::UnreachablePackage -> true,
         _ -> false
     };
@@ -381,7 +381,7 @@ public machine test_occurrence_roster_derivation_and_lock_target_validation()
         4u64,
         @mutable masks
     );
-    let is_unknown: bool = match unknown_root {
+    let is_unknown: bool8 = match unknown_root {
         |oros|::OccurrenceRosterVerdict::UnknownPackage -> true,
         _ -> false
     };
@@ -460,7 +460,7 @@ public machine test_occurrence_roster_derivation_and_lock_target_validation()
         555u64,
         555u64
     );
-    let is_valid: bool = match valid_verdict {
+    let is_valid: bool8 = match valid_verdict {
         |oros|::LockTargetVerdict::Valid -> true,
         _ -> false
     };
@@ -483,7 +483,7 @@ public machine test_occurrence_roster_derivation_and_lock_target_validation()
         555u64,
         556u64
     );
-    let is_decision_err: bool = match decision_mismatch {
+    let is_decision_err: bool8 = match decision_mismatch {
         |oros|::LockTargetVerdict::DecisionSourceMismatch -> true,
         _ -> false
     };
@@ -507,7 +507,7 @@ public machine test_occurrence_roster_derivation_and_lock_target_validation()
         555u64,
         555u64
     );
-    let is_source_cov_err: bool = match source_cov_err {
+    let is_source_cov_err: bool8 = match source_cov_err {
         |oros|::LockTargetVerdict::SourceCoverage -> true,
         _ -> false
     };
@@ -532,7 +532,7 @@ public machine test_occurrence_roster_derivation_and_lock_target_validation()
         555u64,
         555u64
     );
-    let is_target_err: bool = match target_err {
+    let is_target_err: bool8 = match target_err {
         |oros|::LockTargetVerdict::TargetMismatch -> true,
         _ -> false
     };
@@ -2051,7 +2051,7 @@ machine check_masks_range_step(
     end: u64,
     masks: @[u8],
     expected: u8
-) -> bool
+) -> bool8
     requires end <= masks.length && idx <= end
     terminates by end - idx {
     transition idx == end {
@@ -2115,7 +2115,7 @@ public machine test_occurrence_roster_unbounded_u32_csr_and_fail_closed()
         @mutable pending[..],
         @mutable purpose_masks[..]
     );
-    let is_ok: bool = match verdict {
+    let is_ok: bool8 = match verdict {
         |oros|::OccurrenceRosterVerdict::Ok -> true,
         _ -> false
     };
@@ -2137,7 +2137,7 @@ public machine test_occurrence_roster_unbounded_u32_csr_and_fail_closed()
         @mutable pending[..],
         @mutable purpose_masks[..]
     );
-    let is_unreach: bool = match unreach_verdict {
+    let is_unreach: bool8 = match unreach_verdict {
         |oros|::OccurrenceRosterVerdict::UnreachablePackage -> true,
         _ -> false
     };
@@ -2161,7 +2161,7 @@ public machine test_occurrence_roster_unbounded_u32_csr_and_fail_closed()
         @mutable pending[..],
         @mutable purpose_masks[..]
     );
-    let is_unk: bool = match unk_verdict {
+    let is_unk: bool8 = match unk_verdict {
         |oros|::OccurrenceRosterVerdict::UnknownPackage -> true,
         _ -> false
     };
@@ -2181,7 +2181,7 @@ public machine test_occurrence_roster_unbounded_u32_csr_and_fail_closed()
         @mutable tiny_pending[..],
         @mutable purpose_masks[..]
     );
-    let is_cap_unk: bool = match cap_verdict {
+    let is_cap_unk: bool8 = match cap_verdict {
         |oros|::OccurrenceRosterVerdict::UnknownPackage -> true,
         _ -> false
     };
@@ -2212,7 +2212,7 @@ public machine test_wired_lockfile_entrypoints()
     mutable reqs: [|oros|::DependencyRequestEdge; 1];
     mutable masks: [u8; 16];
     let verdict: |oros|::OccurrenceRosterVerdict = |lf|::lockfile_derive_occurrence_purpose_masks(@pkg_ids[..], 1u64, 10u64, @reqs[..], 0u64, @mutable masks);
-    let is_ok: bool = match verdict {
+    let is_ok: bool8 = match verdict {
         |oros|::OccurrenceRosterVerdict::Ok -> true,
         _ -> false
     };
@@ -2225,7 +2225,7 @@ public machine test_wired_lockfile_entrypoints()
         0u64,
         @mutable masks
     );
-    let is_unk: bool = match bad_verdict {
+    let is_unk: bool8 = match bad_verdict {
         |oros|::OccurrenceRosterVerdict::UnknownPackage -> true,
         _ -> false
     };

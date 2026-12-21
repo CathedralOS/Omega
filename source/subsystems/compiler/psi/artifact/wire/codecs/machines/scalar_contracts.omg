@@ -33,8 +33,8 @@ machine service_list(
     bytes: @[u8],
     pos: @mutable |cursor|::Cursor,
     start: u64,
-    optional: bool
-) -> bool {
+    optional: bool8
+) -> bool8 {
     let tag: |cursor|::ReadU8Result = match optional {
         true -> |cursor|::cursor_byte(bytes, pos),
         false -> |cursor|::ReadU8Result { ok: true, value: 1 }
@@ -55,7 +55,7 @@ machine service_list(
         pos: @mutable |cursor|::Cursor,
         expected: @mutable |cursor|::Cursor,
         left: u64
-    ) -> bool
+    ) -> bool8
         terminates by left {
         transition left == 0 {
             true -> true,
@@ -76,8 +76,8 @@ machine published_writes(
     pos: @mutable |cursor|::Cursor,
     locals: @|local_records|::Locals,
     body: @mutable |scalar|::ScalarBodyResult
-) -> bool {
-    let ok: bool = |frames|::read(bytes, pos, locals, @mutable body.frame);
+) -> bool8 {
+    let ok: bool8 = |frames|::read(bytes, pos, locals, @mutable body.frame);
     body.has_empty_write_frame = ok && body.frame.precise && body.frame.fields == 0;
     ok
 }
@@ -86,7 +86,7 @@ machine termination_promise(
     bytes: @[u8],
     pos: @mutable |cursor|::Cursor,
     body: @mutable |scalar|::ScalarBodyResult
-) -> bool {
+) -> bool8 {
     let tag: |cursor|::ReadU8Result = |cursor|::cursor_byte(bytes, pos);
     body.termination_guaranteed = tag.ok && tag.value == |contract|::TERMINATION_TERMINATES;
     tag.ok && (tag.value == |contract|::TERMINATION_TERMINATES || tag.value == |contract|::TERMINATION_NO_GUARANTEE)
@@ -96,7 +96,7 @@ machine crash_promise(
     bytes: @[u8],
     pos: @mutable |cursor|::Cursor,
     body: @mutable |scalar|::ScalarBodyResult
-) -> bool {
+) -> bool8 {
     let flag: |cursor|::ReadU8Result = |cursor|::cursor_byte(bytes, pos);
     body.declared_must_crash = flag.ok && flag.value == 1;
     flag.ok && flag.value <= 1
@@ -107,7 +107,7 @@ machine typed(
     n: u64,
     term: |conditions|::Term,
     ty: |scalar|::ScalarType
-) -> bool {
+) -> bool8 {
     match term {
         |conditions|::Term::Additive { left, right,.. } -> valid(params, n, left, ty) && valid(params, n, right, ty),
         _ -> {
@@ -121,7 +121,7 @@ machine typed(
         n: u64,
         operand: |conditions|::Operand,
         ty: |scalar|::ScalarType
-    ) -> bool {
+    ) -> bool8 {
         match operand {
             |conditions|::Operand::Value { id } -> id != 0 && |scalar|::same_type(|value_checks|::parameter_type(params, n, id), ty),
             |conditions|::Operand::Constant { bits } -> |range_evidence|::literal_range(bits, ty).valid,
@@ -138,7 +138,7 @@ public machine begin_clauses(
     bytes: @[u8],
     pos: @mutable |cursor|::Cursor,
     bound: @mutable |scalar|::ResultBound
-) -> bool {
+) -> bool8 {
     let clauses: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, pos);
     bound.count = clauses.value as u64;
     bound.present = clauses.value != 0;
@@ -154,7 +154,7 @@ public machine normal_clauses(
     bytes: @[u8],
     pos: @mutable |cursor|::Cursor,
     body: @mutable |scalar|::ScalarBodyResult
-) -> bool {
+) -> bool8 {
     let count: u64 = body.result_bound.count;
     let result: |scalar|::ScalarValue = body.result;
     let full: |ranges|::ScalarInterval = |ranges|::full_range(result.scalar_type);
@@ -192,11 +192,11 @@ public machine normal_clauses(
         pos: @mutable |cursor|::Cursor,
         locals: @|local_records|::Locals,
         result: |scalar|::ScalarValue,
-        no_return: bool,
+        no_return: bool8,
         alternatives: @mutable |choices|::Table,
         bound: @mutable |scalar|::ResultBound,
         remaining: u64
-    ) -> bool
+    ) -> bool8
         terminates by remaining {
         transition remaining == 0 {
             true -> true,
@@ -218,7 +218,7 @@ public machine normal_clauses(
     machine output_operand(
         locals: @|local_records|::Locals,
         term: |conditions|::Term
-    ) -> bool {
+    ) -> bool8 {
         match term {
             |conditions|::Term::Field { place, slot } ->
                 place > 0 && place <= locals.slots.length && slot == 0 && locals.slots[place - 1].primitive && |sets|::contains (
@@ -235,7 +235,7 @@ public machine normal_clauses(
         term: |conditions|::Term,
         result: |scalar|::ScalarValue,
         carrier: |scalar|::ScalarType
-    ) -> bool {
+    ) -> bool8 {
         match term {
             |conditions|::Term::Widened { id, width } -> id == result.id && |scalar|::same_type(|scalar|::unsigned_type(width), result.scalar_type),
             _ -> |conditions|::value_id(term) == result.id && |scalar|::same_type(carrier, result.scalar_type)
@@ -247,19 +247,19 @@ public machine normal_clauses(
         row: |proposition|::Statement,
         locals: @|local_records|::Locals,
         result: |scalar|::ScalarValue,
-        no_return: bool,
+        no_return: bool8,
         bound: @mutable |scalar|::ResultBound
-    ) -> bool {
+    ) -> bool8 {
         // prepare_flow checked every terminal edge before normal clauses.
         let prop: |conditions|::Comparison = |conditions|::comparison(bytes, locals, locals.count, row);
         // Field roots and scalar result IDs occupy separate namespaces.
-        let upper: bool = result_binder(prop.left, result, prop.ty);
+        let upper: bool8 = result_binder(prop.left, result, prop.ty);
         let other: |conditions|::Term = match upper {
             true -> prop.right,
             false -> prop.left
         };
-        let ordered: bool = prop.relation == |proposition|::LESS || prop.relation == |proposition|::LESS_OR_EQUAL;
-        let relative: bool = ordered && result.id != 0 && other in |conditions|::Term::Value && (upper || result_binder(prop.right, result, prop.ty))
+        let ordered: bool8 = prop.relation == |proposition|::LESS || prop.relation == |proposition|::LESS_OR_EQUAL;
+        let relative: bool8 = ordered && result.id != 0 && other in |conditions|::Term::Value && (upper || result_binder(prop.right, result, prop.ty))
             && |scalar|::same_type(prop.ty, result.scalar_type);
         transition {
             row.rows == 1 && (row.tag == |proposition|::FALSEHOOD || row.tag == |proposition|::TRUTH) -> no_return,
@@ -315,8 +315,8 @@ machine structural_returns(
     body: @mutable |scalar|::ScalarBodyResult,
     start: u64,
     slot: u64,
-    witnessed: bool
-) -> bool
+    witnessed: bool8
+) -> bool8
     requires slot <= body.block_count
     terminates by body.block_count - slot {
     transition {
@@ -340,7 +340,7 @@ machine structural_returns(
                     };
                     pos.offset = start;
                     let stop: u64 = row.first_op +| row.op_count;
-                    let proved: bool = match {
+                    let proved: bool8 = match {
                         source == 0 || source > locals.slots.length || stop > ops.length -> false,
                         locals.slots[source - 1].case_count != 0 -> |guarantees|::proves(bytes, pos, locals, edge, body.result_bound.count),
                         _ -> {
@@ -383,7 +383,7 @@ machine result_operand(
         ops[slot].kind == |scalar|::INTEGER_CONSTANT -> |conditions|::Operand::Constant { bits: ops[slot].constant },
         _ -> {
             let op: |scalar|::ScalarOperation = ops[slot];
-            let cast: bool = op.kind == |scalar|::INTEGER_WIDEN || |leaf_checks|::normal_return_kind(@op) == |structural|::OP_INTEGER_EXACT_CAST;
+            let cast: bool8 = op.kind == |scalar|::INTEGER_WIDEN || |leaf_checks|::normal_return_kind(@op) == |structural|::OP_INTEGER_EXACT_CAST;
             let source: u64 = match cast {
                 true -> |crash_guards|::producer(ops, slot, op.left),
                 false -> slot
@@ -411,7 +411,7 @@ machine returns_affine(
     width: u16,
     scale: u64,
     offset: u64
-) -> bool
+) -> bool8
     terminates by slot {
     let ty: |scalar|::ScalarType = |scalar|::unsigned_type(width);
     transition {
@@ -439,7 +439,7 @@ machine returns_affine(
         end: u64,
         value: u64,
         bits: u64
-    ) -> bool {
+    ) -> bool8 {
         let i: u64 = |crash_guards|::producer(ops, end, value);
         i < end && i < ops.length && ops[i].kind == |scalar|::INTEGER_CONSTANT && ops[i].constant == bits
     }
@@ -453,7 +453,7 @@ public machine matches_result(
     ops: @[|scalar|::ScalarOperation],
     value: u64,
     interval: |ranges|::ScalarInterval
-) -> bool {
+) -> bool8 {
     transition {
         !matches_expression(bound.expression, ops, value) -> false,
         bound.choices.count == 0 -> true,
@@ -472,7 +472,7 @@ machine matches_expression(
     expected: |conditions|::Term,
     ops: @[|scalar|::ScalarOperation],
     value: u64
-) -> bool {
+) -> bool8 {
     transition {
         expected in |conditions|::Term::Invalid -> true,
         |conditions|::value_id(expected) == value -> true,
@@ -513,7 +513,7 @@ public machine proves_normal_bound(
     params: @[|scalar|::ScalarValue],
     ops: @[|scalar|::ScalarOperation],
     arguments: @[u64]
-) -> bool {
+) -> bool8 {
     transition {
         !body.result_bound.present -> true,
         // The body reader discharged structural guarantees with the local
@@ -535,8 +535,8 @@ public machine proves_normal_bound(
         params: @[|scalar|::ScalarValue],
         ops: @[|scalar|::ScalarOperation],
         slot: u64,
-        witnessed: bool
-    ) -> bool
+        witnessed: bool8
+    ) -> bool8
         requires body.first_block <= table.rows.length && body.block_count <= table.rows.length - body.first_block && slot <= body.block_count
         terminates by body.block_count - slot {
         transition slot == body.block_count {
@@ -544,9 +544,9 @@ public machine proves_normal_bound(
             false -> {
                 let block: u64 = body.first_block + slot;
                 let row: |scalar|::ScalarBlock = table.rows[block];
-                let normal: bool = row.exit in |scalar|::ScalarExit::Return || row.exit in |scalar|::ScalarExit::ReturnUnit;
+                let normal: bool8 = row.exit in |scalar|::ScalarExit::Return || row.exit in |scalar|::ScalarExit::ReturnUnit;
                 let end: u64 = row.first_op +| row.op_count;
-                let checked: bool = !normal || body.result_bound.exit_conditions.count == 0 || (end <= ops.length && check_exit_conditions(
+                let checked: bool8 = !normal || body.result_bound.exit_conditions.count == 0 || (end <= ops.length && check_exit_conditions(
                     table,
                     body,
                     arguments,
@@ -597,7 +597,7 @@ public machine proves_normal_bound(
         prior: @[|scalar|::ScalarOperation],
         block: u64,
         count: u64
-    ) -> bool
+    ) -> bool8
         terminates by count {
         transition {
             count == 0 -> true,
@@ -649,7 +649,7 @@ public machine entry_requirements(
     span: |inputs|::RequirementSpan,
     locals: @mutable |local_records|::Locals,
     body: @mutable |scalar|::ScalarBodyResult
-) -> bool {
+) -> bool8 {
     mutable pos: |cursor|::Cursor = |cursor|::Cursor { offset: span.start };
     let size: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, @mutable pos);
     let count: u64 = size.value as u64;
@@ -673,7 +673,7 @@ public machine entry_requirements(
         index: u64,
         remaining: u64,
         previous: u64
-    ) -> bool
+    ) -> bool8
         terminates by remaining {
         transition {
             remaining == 0 -> true,
@@ -701,7 +701,7 @@ machine requirements(
     pos: @mutable |cursor|::Cursor,
     params: @[|scalar|::ScalarValue],
     body: @|scalar|::ScalarBodyResult
-) -> bool {
+) -> bool8 {
     transition {
         span.start == 0 -> |row_fields|::count_is(bytes, pos, 0),
         pos.offset != span.start || !check(params, body.parameter_count, @body.requirements, body.requirements.count) -> false,
@@ -716,7 +716,7 @@ machine requirements(
         n: u64,
         clauses: @|conditions|::Conditions,
         count: u64
-    ) -> bool
+    ) -> bool8
         terminates by count {
         transition {
             count == 0 -> true,
@@ -736,9 +736,9 @@ machine valid_route(
     body: @|scalar|::ScalarBodyResult,
     params: @[|scalar|::ScalarValue],
     test: |crash_routes|::RoutePredicate
-) -> bool {
+) -> bool8 {
     let ty: |scalar|::ScalarType = |crash_routes|::carrier(test);
-    let valid: bool = match test.subject {
+    let valid: bool8 = match test.subject {
         |conditions|::Term::Indexed { place,.. } -> place != 0 && place <= (body.layout.parameters.span.count as u64),
         |conditions|::Term::Value { .. } -> true,
         _ -> false
@@ -759,7 +759,7 @@ public machine contract_tail(
     params: @[|scalar|::ScalarValue],
     locals: @|local_records|::Locals,
     body: @mutable |scalar|::ScalarBodyResult
-) -> bool {
+) -> bool8 {
     mutable effects: |callbacks|::Effects;
     body.semantic_declaration = header.semantic_declaration;
     body.contract = header.contract;

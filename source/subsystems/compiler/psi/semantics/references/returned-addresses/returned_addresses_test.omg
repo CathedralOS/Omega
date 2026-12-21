@@ -15,7 +15,7 @@ public machine run_returned_addresses_test<const Test: ReturnedAddressesTestFn>(
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap
     reaches none {
@@ -358,11 +358,11 @@ public machine test_unbounded_returned_addresses_slices()
     mutable header: |ra|::SummaryTableHeader;
     mutable summaries: [|ra|::SummaryEntry; 48];
     mutable slots: [u64; 96];
-    mutable active: [bool; 42];
+    mutable active: [bool8; 42];
     mutable active_slots: [u64; 42];
     mutable edges: [|ra|::AddressCallEdge; 48];
     mutable discover: [u64; 48];
-    mutable in_work: [bool; 42];
+    mutable in_work: [bool8; 42];
     mutable queue: [u64; 1024];
 
     mutable call_chain: |ra|::AddressCall;
@@ -452,7 +452,7 @@ public machine test_unbounded_returned_addresses_slices()
 
     // (c) Undersized active slice (10 < 42) fails closed to opaque.
     mutable act_header: |ra|::SummaryTableHeader;
-    mutable short_active: [bool; 10];
+    mutable short_active: [bool8; 10];
     let r_short_act: |ra|::ReturnedActuals = |ra|::resolve_returned_actuals_slice(
         @mutable act_header,
         @mutable summaries[..],

@@ -9,7 +9,7 @@ public data StorageGeometry [copy] {
 }
 
 public data OptionalGeometry [copy] {
-    present: bool;
+    present: bool8;
     geometry: StorageGeometry;
 }
 

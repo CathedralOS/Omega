@@ -10,7 +10,7 @@ machine readable(
     semantic: @[u8],
     vm: @|storage|::InterpreterState,
     view: |storage|::PlaceBinding
-) -> bool {
+) -> bool8 {
     transition {
         view.access != |tags|::ACCESS_SHARED_BORROW || view.layout.writable -> false,
         view.kind == |storage|::PLACE_BYTES_SEMANTIC -> view.offset <= semantic.length && view.len <= semantic.length - view.offset,
@@ -47,7 +47,7 @@ machine equals(
     vm: @|storage|::InterpreterState,
     view: |storage|::PlaceBinding,
     retained: @[u8]
-) -> bool {
+) -> bool8 {
     view.len == retained.length && readable(semantic, vm, view) && compare(semantic, vm, view, retained, 0)
 
     machine compare(
@@ -56,7 +56,7 @@ machine equals(
         view: |storage|::PlaceBinding,
         retained: @[u8],
         index: u64
-    ) -> bool
+    ) -> bool8
         requires index <= retained.length
         terminates by retained.length - index {
         transition {
@@ -69,7 +69,7 @@ machine equals(
     machine matches(
         byte: Byte,
         expected: u8
-    ) -> bool {
+    ) -> bool8 {
         match byte {
             Byte::Invalid -> false,
             Byte::Read { value } -> value == expected
@@ -83,7 +83,7 @@ machine retain(
     view: |storage|::PlaceBinding,
     output: @mutable [u8],
     start: u64
-) -> bool {
+) -> bool8 {
     transition {
         start > output.length || view.len > output.length - start -> false,
         _ -> {
@@ -98,7 +98,7 @@ machine snapshot(
     vm: @|storage|::InterpreterState,
     view: |storage|::PlaceBinding,
     output: @mutable [u8]
-) -> bool {
+) -> bool8 {
     output.length == view.len && readable(semantic, vm, view) && copy(semantic, vm, view, output, 0)
 
     machine copy(
@@ -107,7 +107,7 @@ machine snapshot(
         view: |storage|::PlaceBinding,
         output: @mutable [u8],
         index: u64
-    ) -> bool
+    ) -> bool8
         requires index <= output.length
         terminates by output.length - index {
         transition index == output.length {

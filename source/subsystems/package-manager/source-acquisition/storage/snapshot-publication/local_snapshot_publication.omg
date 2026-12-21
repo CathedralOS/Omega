@@ -51,7 +51,7 @@ public data SourceIdentitySummary [copy] {
 
 public data TopologyOutcome [copy] {
     status: u64;
-    joined_collection_path: bool;
+    joined_collection_path: bool8;
 }
 
 public data FinalizeOutcome [copy] {
@@ -67,22 +67,22 @@ public data StageAllocationPlan [copy] {
 
 public data PublicationOutcome [copy] {
     status: u64;
-    published: bool;
-    rebased_to_publication: bool;
-    cleanup_on_drop: bool;
+    published: bool8;
+    rebased_to_publication: bool8;
+    cleanup_on_drop: bool8;
 }
 
 public machine same_source_identity(
     left: SourceIdentitySummary,
     right: SourceIdentitySummary
-) -> bool {
+) -> bool8 {
     left.file_count == right.file_count && left.byte_count == right.byte_count && left.content_digest == right.content_digest
 }
 
 public machine validate_snapshot_topology(
-    store_under_live: bool,
-    live_under_store: bool,
-    live_under_snapshots: bool
+    store_under_live: bool8,
+    live_under_store: bool8,
+    live_under_snapshots: bool8
 ) -> TopologyOutcome {
     transition (store_under_live) {
         true -> TopologyOutcome { status: TOPOLOGY_ERR_OVERLAP, joined_collection_path: false },
@@ -106,9 +106,9 @@ public machine validate_snapshot_topology(
 }
 
 public machine plan_finalize_local_tree(
-    outer_custody_ok: bool,
-    requested_root_ok: bool,
-    cache_custody_ok: bool,
+    outer_custody_ok: bool8,
+    requested_root_ok: bool8,
+    cache_custody_ok: bool8,
     expected_snapshot: SourceIdentitySummary,
     proposed_source: SourceIdentitySummary
 ) -> FinalizeOutcome {
@@ -139,8 +139,8 @@ public machine plan_finalize_local_tree(
 machine stage_alloc_slice_loop(
     outcomes: @[u64],
     idx: u64,
-    classified_is_dir: bool,
-    identity_matches: bool
+    classified_is_dir: bool8,
+    identity_matches: bool8
 ) -> StageAllocationPlan
     requires idx <=
     outcomes.length
@@ -195,8 +195,8 @@ machine stage_alloc_slice_loop(
 
 public machine plan_pending_stage_allocation_slice(
     outcomes: @[u64],
-    classified_is_dir: bool,
-    identity_matches: bool
+    classified_is_dir: bool8,
+    identity_matches: bool8
 ) -> StageAllocationPlan {
     stage_alloc_slice_loop(outcomes, 0u64, classified_is_dir, identity_matches)
 }
@@ -204,8 +204,8 @@ public machine plan_pending_stage_allocation_slice(
 public machine plan_pending_stage_allocation(
     outcomes: @[u64; 8],
     count: u64,
-    classified_is_dir: bool,
-    identity_matches: bool
+    classified_is_dir: bool8,
+    identity_matches: bool8
 ) -> StageAllocationPlan {
     transition (count > 8u64) {
         true -> StageAllocationPlan {
@@ -218,12 +218,12 @@ public machine plan_pending_stage_allocation(
 }
 
 public machine plan_snapshot_publication(
-    retained_matches_named: bool,
-    child_name_valid: bool,
-    rename_succeeded: bool,
-    is_windows: bool,
-    post_modes_ok: bool,
-    post_identity_matches: bool
+    retained_matches_named: bool8,
+    child_name_valid: bool8,
+    rename_succeeded: bool8,
+    is_windows: bool8,
+    post_modes_ok: bool8,
+    post_identity_matches: bool8
 ) -> PublicationOutcome {
     transition (retained_matches_named) {
         false -> PublicationOutcome {
@@ -295,12 +295,12 @@ public machine plan_snapshot_publication(
 }
 
 public machine plan_local_snapshot_flow(
-    topology_ok: bool,
+    topology_ok: bool8,
     existing_kind: u64,
-    verify_ok: bool,
-    staged_matches_captured: bool,
-    live_unchanged: bool,
-    publish_ok: bool
+    verify_ok: bool8,
+    staged_matches_captured: bool8,
+    live_unchanged: bool8,
+    publish_ok: bool8
 ) -> u64 {
     transition (topology_ok) {
         false -> FLOW_ERR_TOPOLOGY,

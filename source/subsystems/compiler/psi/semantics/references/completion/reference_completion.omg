@@ -35,18 +35,18 @@ public data OccurrenceRow [copy] {
     identity: u64;
     parent_start: u64;
     parent_len: u64;
-    returned: bool;
-    in_caller_storage: bool;
-    disposed: bool;
+    returned: bool8;
+    in_caller_storage: bool8;
+    disposed: bool8;
 }
 
 public data DfsFrame [copy] {
     position: u64;
-    completed: bool;
+    completed: bool8;
 }
 
 public data LookupU64 [copy] {
-    found: bool;
+    found: bool8;
     value: u64;
 }
 
@@ -64,23 +64,23 @@ public data CleanupActionRow [copy] {
 }
 
 public data BlockDisposalRow [copy] {
-    ended_at_terminator: bool;
+    ended_at_terminator: bool8;
     edge_start: u64;
     edge_len: u64;
 }
 
 public data EdgeDisposalRow [copy] {
     target_block: u64;
-    has_flow_edge: bool;
-    closes_all_and_clears_transport: bool;
+    has_flow_edge: bool8;
+    closes_all_and_clears_transport: bool8;
 }
 
 public data ParamShapeRow [copy] {
     shape: u64;
-    has_access: bool;
+    has_access: bool8;
     inner_access: u64;
-    inner_has_borrowed_storage: bool;
-    self_has_borrowed_storage: bool;
+    inner_has_borrowed_storage: bool8;
+    self_has_borrowed_storage: bool8;
 }
 
 // =========================================================================
@@ -117,7 +117,7 @@ machine find_occurrence(
         true -> {
             // Scan the unordered suffix from the back before narrowing the
             // ordered prefix. A binary-search miss cannot rule out the suffix.
-            let in_suffix: bool = begin + span > ordered_count;
+            let in_suffix: bool8 = begin + span > ordered_count;
             let last: u64 = span - 1u64;
             let offset: u64 = match in_suffix {
                 true -> last,
@@ -144,7 +144,7 @@ machine unique_suffix(
     occurrences: @[OccurrenceRow],
     ordered_count: u64,
     position: u64
-) -> bool
+) -> bool8
     requires position <= occurrences.length
     terminates by occurrences.length - position {
     transition position < occurrences.length {
@@ -169,8 +169,8 @@ machine push_parents_loop(
     ordered_count: u64,
     parents: @[u64],
     rem: u64,
-    closing: @mutable [bool],
-    any_closing: @mutable [bool],
+    closing: @mutable [bool8],
+    any_closing: @mutable [bool8],
     stack: @mutable [DfsFrame],
     sp: u64
 ) -> PushParentsResult
@@ -191,7 +191,7 @@ machine push_parents_loop(
                     match !parent.in_caller_storage && (!parent.disposed || parent.returned) {
                         true -> PushParentsResult { status: ERR_UNDISPOSED_PARENT, sp: sp },
                         false -> {
-                            let marks_closing: bool = !parent.in_caller_storage;
+                            let marks_closing: bool8 = !parent.in_caller_storage;
                             closing[parent_pos] = marks_closing;
                             match marks_closing {
                                 true -> {
@@ -219,8 +219,8 @@ machine completion_dfs_loop(
     ordered_count: u64,
     parents: @[u64],
     visited: @mutable [u64],
-    closing: @mutable [bool],
-    any_closing: @mutable [bool],
+    closing: @mutable [bool8],
+    any_closing: @mutable [bool8],
     stack: @mutable [DfsFrame],
     sp: u64,
     rem_unvisited: u64
@@ -307,8 +307,8 @@ machine walk_roots_loop(
     ordered_count: u64,
     parents: @[u64],
     visited: @mutable [u64],
-    closing: @mutable [bool],
-    any_closing: @mutable [bool],
+    closing: @mutable [bool8],
+    any_closing: @mutable [bool8],
     stack: @mutable [DfsFrame],
     idx: u64
 ) -> u64
@@ -348,7 +348,7 @@ machine parents_contains_loop(
     len: u64,
     target: u64,
     off: u64
-) -> bool
+) -> bool8
     requires start <= parents.length && len <= parents.length - start && off <= len
     terminates by len - off {
     match off < len {
@@ -394,7 +394,7 @@ machine check_surviving_child_loop(
 machine check_closing_children_loop(
     occs: @[OccurrenceRow],
     parents: @[u64],
-    closing: @[bool],
+    closing: @[bool8],
     idx: u64
 ) -> u64
     requires idx <= occs.length && occs.length <= closing.length
@@ -419,7 +419,7 @@ machine check_closing_children_loop(
 // Completed visits from a previous graph must never suppress a parent check.
 machine clear_completion_marks(
     visited: @mutable [u64],
-    closing: @mutable [bool],
+    closing: @mutable [bool8],
     index: u64
 )
     requires index <= visited.length && visited.length == closing.length
@@ -438,7 +438,7 @@ public machine validate_reference_result_completion(
     occs: @[OccurrenceRow],
     parents: @[u64],
     visited: @mutable [u64],
-    closing: @mutable [bool],
+    closing: @mutable [bool8],
     stack: @mutable [DfsFrame],
     fuel: u64
 ) -> u64 {
@@ -449,7 +449,7 @@ public machine validate_reference_result_completion(
         occs.length > visited.length || occs.length > closing.length -> ERR_CAPACITY,
         _ -> {
             clear_completion_marks(@mutable visited[..occs.length], @mutable closing[..occs.length], 0u64);
-            mutable any_closing: [bool; 1] = [false];
+            mutable any_closing: [bool8; 1] = [false];
             let st: u64 = walk_roots_loop(occs, ordered_count, parents, visited, closing, @mutable any_closing[..], stack, 0u64);
             match st == ERR_OK {
                 false -> st,
@@ -472,7 +472,7 @@ machine slice_contains_referent_loop(
     start: u64,
     len: u64,
     off: u64
-) -> bool
+) -> bool8
     requires start <= segs.length && len <= segs.length - start && off <= len
     terminates by len - off {
     match off < len {
@@ -493,7 +493,7 @@ machine slice_starts_with_loop(
     prefix_start: u64,
     prefix_len: u64,
     off: u64
-) -> bool
+) -> bool8
     requires path_start <= segs.length && prefix_len <= segs.length - path_start
     requires prefix_start <= segs.length && prefix_len <= segs.length - prefix_start
     requires off <= prefix_len
@@ -520,14 +520,14 @@ machine cleanup_disposes_loop(
     path_start: u64,
     path_len: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires path_start <= segs.length && path_len <= segs.length - path_start && idx <= actions.length
     terminates by actions.length - idx {
     match idx < actions.length {
         false -> false,
         true -> {
             let act: CleanupActionRow = actions[idx];
-            let matches_act: bool = match act.kind == CLEANUP_DISCARD_ROOT {
+            let matches_act: bool8 = match act.kind == CLEANUP_DISCARD_ROOT {
                 true -> act.carrier == carrier,
                 false ->
                     match act.kind == CLEANUP_DISCARD_RESIDUAL {
@@ -575,7 +575,7 @@ public machine cleanup_disposes_reference(
     carrier: u64,
     path_start: u64,
     path_len: u64
-) -> bool {
+) -> bool8 {
     match path_start <= segs.length && path_len <= segs.length - path_start {
         false -> false,
         true ->
@@ -591,13 +591,13 @@ public machine cleanup_disposes_reference(
 // =========================================================================
 
 data DisposalProgress [copy] {
-    valid: bool;
+    valid: bool8;
     pending_count: u64;
-    found_end: bool;
+    found_end: bool8;
 }
 
 machine clear_disposal_marks(
-    visited: @mutable [bool],
+    visited: @mutable [bool8],
     index: u64
 )
     requires index <= visited.length
@@ -616,10 +616,10 @@ machine clear_disposal_marks(
 machine schedule_open_edges(
     edges: @[EdgeDisposalRow],
     index: u64,
-    visited: @mutable [bool],
+    visited: @mutable [bool8],
     pending: @mutable [u64],
     pending_count: u64,
-    found_end: bool
+    found_end: bool8
 ) -> DisposalProgress
     requires index <= edges.length && pending_count <= pending.length
     ensures result.pending_count <= pending.length
@@ -653,10 +653,10 @@ machine schedule_open_edges(
 machine schedule_block_edges(
     block: BlockDisposalRow,
     edges: @[EdgeDisposalRow],
-    visited: @mutable [bool],
+    visited: @mutable [bool8],
     pending: @mutable [u64],
     count: u64,
-    found_end: bool
+    found_end: bool8
 ) -> DisposalProgress
     requires count <= pending.length
     ensures result.pending_count <= pending.length {
@@ -672,13 +672,13 @@ machine walk_disposal_blocks(
     blocks: @[BlockDisposalRow],
     edges: @[EdgeDisposalRow],
     at_block: u64,
-    ended_at_return: bool,
-    visited: @mutable [bool],
+    ended_at_return: bool8,
+    visited: @mutable [bool8],
     pending: @mutable [u64],
     pending_count: u64,
-    found_end: bool,
+    found_end: bool8,
     remaining: u64
-) -> bool
+) -> bool8
     requires pending_count <= pending.length
     terminates by remaining {
     match {
@@ -716,18 +716,18 @@ machine walk_disposal_blocks(
 }
 
 public machine disposed_reference_on_return(
-    surviving_at_return: bool,
-    closes_names_at_return: bool,
-    has_flow: bool,
+    surviving_at_return: bool8,
+    closes_names_at_return: bool8,
+    has_flow: bool8,
     formed_in: u64,
     at_block: u64,
-    ended_at_return: bool,
+    ended_at_return: bool8,
     blocks: @[BlockDisposalRow],
     edges: @[EdgeDisposalRow],
-    visited: @mutable [bool],
+    visited: @mutable [bool8],
     pending: @mutable [u64],
     fuel: u64
-) -> bool {
+) -> bool8 {
     let _ignored_fuel: u64 = fuel;
     match {
         surviving_at_return -> closes_names_at_return,
@@ -791,12 +791,12 @@ public machine retained_call_path_len(
 public machine parameter_accepts_stored_references(
     param_access: u64,
     shape: ParamShapeRow
-) -> bool {
+) -> bool8 {
     match param_access <= ACCESS_WRITE_ONLY {
         false -> false,
         true -> {
-            let mutable_root: bool = param_access == ACCESS_MUTABLE || param_access == ACCESS_WRITE_ONLY;
-            let inner_exclusive: bool = shape.has_access && (shape.inner_access == ACCESS_MUTABLE || shape.inner_access == ACCESS_WRITE_ONLY);
+            let mutable_root: bool8 = param_access == ACCESS_MUTABLE || param_access == ACCESS_WRITE_ONLY;
+            let inner_exclusive: bool8 = shape.has_access && (shape.inner_access == ACCESS_MUTABLE || shape.inner_access == ACCESS_WRITE_ONLY);
             match shape.shape == SHAPE_BYTE_SEQUENCE {
                 true -> false,
                 false ->

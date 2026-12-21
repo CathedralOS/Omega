@@ -4,8 +4,7 @@ use test_groups.omg as entrypoints;
 
 public machine test_group_tag_accepts_only_nonempty_utf8_without_nul()
     satisfies BuildEvaluationHostTestGroupsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     require_true(|test_groups|::valid_test_group_tag("unit") && !|test_groups|::valid_test_group_tag(""));
     let invalid_utf8: [u8; 1] = [255u8];
     let nul: [u8; 1] = [0u8];
@@ -18,11 +17,10 @@ public trait BuildEvaluationHostTestGroupsTests {
 }
 
 machine require_true(
-    condition: bool
+    condition: bool8
 )
     crashes? Trap
-    ensures condition
-{
+    ensures condition {
     match condition {
         true -> {},
         false -> {
@@ -33,8 +31,7 @@ machine require_true(
 
 public machine test_fixture_validation_and_sorted_upsert()
     satisfies BuildEvaluationHostTestGroupsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     require_true(|test_fixtures|::validate_fixture_request(0u64, 0u64, false, 0u64, 12u64) == |test_fixtures|::FIXTURE_STATUS_OK);
     require_true(|test_fixtures|::validate_fixture_request(1u64, 4u64, true, 4u64, 0u64) == |test_fixtures|::FIXTURE_STATUS_STREAM_CANNOT_NAME_FILE);
     require_true(|test_fixtures|::validate_fixture_request(3u64, 12u64, true, 8u64, 20u64) == |test_fixtures|::FIXTURE_STATUS_OK);
@@ -103,8 +100,7 @@ public machine test_fixture_validation_and_sorted_upsert()
 
 public machine test_engine_config_decoding_and_sorted_upsert()
     satisfies BuildEvaluationHostTestGroupsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let decoded_psi: |test_groups|::DecodedEngineConfig = |test_groups|::decode_test_engine_config(2u64, true, 0u64, 1u64);
     require_true(decoded_psi.status == |test_groups|::ENGINE_CONFIG_OK && !decoded_psi.is_native && decoded_psi.policy == |test_groups|::ENGINE_POLICY_REQUIRED);
 
@@ -173,8 +169,7 @@ public machine test_engine_config_decoding_and_sorted_upsert()
 
 public machine test_fail_closed_fixture_and_engine_upserts()
     satisfies BuildEvaluationHostTestGroupsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Empty file path or zero segment length rejects with FIXTURE_STATUS_INVALID_PATH.
     require_true(|test_fixtures|::validate_fixture_request(3u64, 0u64, true, 4u64, 0u64) == |test_fixtures|::FIXTURE_STATUS_INVALID_PATH);
     require_true(|test_fixtures|::validate_fixture_request(3u64, 8u64, true, 0u64, 0u64) == |test_fixtures|::FIXTURE_STATUS_INVALID_PATH);
@@ -232,8 +227,7 @@ public machine test_fail_closed_fixture_and_engine_upserts()
 
 public machine test_wired_all_test_groups_entrypoints()
     satisfies BuildEvaluationHostTestGroupsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     require_true(|entrypoints|::test_groups_validate_fixture_request(99u64, 0u64, true, 0u64, 0u64) == |test_fixtures|::FIXTURE_STATUS_UNKNOWN_SETTING);
     require_true(|entrypoints|::test_groups_validate_fixture_request(0u64, 0u64, true, 0u64, 4u64) == |test_fixtures|::FIXTURE_STATUS_OK);
     require_true(|entrypoints|::test_groups_valid_group_tag("unit"));
@@ -242,8 +236,7 @@ public machine test_wired_all_test_groups_entrypoints()
 
 public machine test_full_tables_allow_replacement_and_refuse_insertions()
     satisfies BuildEvaluationHostTestGroupsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable rows: [|test_groups|::TestTargetEngineRow; 3] = [
         |test_groups|::TestTargetEngineRow { target_code: 2, .. },
         |test_groups|::TestTargetEngineRow {

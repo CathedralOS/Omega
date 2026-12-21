@@ -32,20 +32,20 @@ public data ZeroFoldExpressionNode [copy] {
     node_kind: u32;
     symbol: u32;
     integer_value: i64;
-    boolean_value: bool;
+    boolean_value: bool8;
     binary_operator: u32;
     left_expression: u32;
     right_expression: u32;
 }
 
 public data ZeroFoldValue [copy] {
-    is_known: bool;
+    is_known: bool8;
     value: i64;
 }
 
 public data DeclarationFactSummary [copy] {
-    has_membership_fact: bool;
-    all_memberships_admit_zero: bool;
+    has_membership_fact: bool8;
+    all_memberships_admit_zero: bool8;
     expression_fact_start: u32;
     expression_fact_count: u32;
     first_variant_fact_start: u32;
@@ -64,7 +64,7 @@ public data VariantPayloadFieldRow [copy] {
 }
 
 public data GuardedCaseMemberResult [copy] {
-    matched: bool;
+    matched: bool8;
     variant_symbol: u32;
     field_symbol: u32;
 }
@@ -83,7 +83,7 @@ machine field_symbol_belongs_to_data(
     field_symbols: @[u32],
     target_symbol: u32,
     field_index: u64
-) -> bool
+) -> bool8
     requires field_index <= field_symbols.length
     terminates by field_symbols.length - field_index {
     transition field_index >= field_symbols.length {
@@ -137,7 +137,7 @@ machine checked_subtract_i64(
 }
 
 machine bool_to_i64(
-    flag: bool
+    flag: bool8
 ) -> i64 {
     match flag {
         true -> 1i64,
@@ -264,7 +264,7 @@ public machine zero_fold_expression_with_scratch(
                                                         transition value_depth >= value_stack.length {
                                                             true -> ZeroFoldValue { is_known: false, value: 0i64 },
                                                             false -> {
-                                                                let is_field: bool = node.symbol != CLAUSE_ABSENT && field_symbol_belongs_to_data(
+                                                                let is_field: bool8 = node.symbol != CLAUSE_ABSENT && field_symbol_belongs_to_data(
                                                                     data_field_symbols,
                                                                     node.symbol,
                                                                     0u64
@@ -424,7 +424,7 @@ public machine zero_fold_expression_with_scratch(
 public machine fact_expression_is_constant_false(
     nodes: @[ZeroFoldExpressionNode],
     expression_index: u32
-) -> bool {
+) -> bool8 {
     match (expression_index as u64) < nodes.length {
         false -> false,
         true -> {
@@ -447,7 +447,7 @@ machine any_expression_gates_zero(
     work_stack: @mutable [FoldWorkFrame],
     value_stack: @mutable [ZeroFoldValue],
     step_budget: u32
-) -> bool
+) -> bool8
     terminates by remaining_count {
     transition remaining_count == 0u64 {
         true -> false,
@@ -487,7 +487,7 @@ machine any_variant_fact_is_constant_false(
     fact_expression_indices: @[u32],
     fact_offset: u64,
     remaining_count: u64
-) -> bool
+) -> bool8
     terminates by remaining_count {
     transition remaining_count == 0u64 {
         true -> false,
@@ -515,12 +515,12 @@ public machine evaluate_data_zero_gate_with_scratch(
     work_stack: @mutable [FoldWorkFrame],
     value_stack: @mutable [ZeroFoldValue],
     step_budget: u32
-) -> bool {
-    let membership_gates: bool = summary.has_membership_fact && (summary.all_memberships_admit_zero == false);
+) -> bool8 {
+    let membership_gates: bool8 = summary.has_membership_fact && (summary.all_memberships_admit_zero == false);
     transition membership_gates {
         true -> true,
         false -> {
-            let expression_gates: bool = any_expression_gates_zero(
+            let expression_gates: bool8 = any_expression_gates_zero(
                 nodes,
                 data_field_symbols,
                 fact_expression_indices,
@@ -551,7 +551,7 @@ public machine evaluate_data_zero_gate(
     nodes: @[ZeroFoldExpressionNode],
     data_field_symbols: @[u32],
     fact_expression_indices: @[u32]
-) -> bool {
+) -> bool8 {
     mutable work_stack: [FoldWorkFrame; 32];
     mutable value_stack: [ZeroFoldValue; 32];
     evaluate_data_zero_gate_with_scratch(summary, nodes, data_field_symbols, fact_expression_indices, @mutable work_stack[..], @mutable value_stack[..], 32u32)
@@ -626,7 +626,7 @@ public machine resolve_guarded_case_member(
             true -> matched_field,
             false -> {
                 let row: VariantPayloadFieldRow = variant_fields[field_index];
-                let matches: bool = row.variant_symbol == variant_symbol && row.field_name_hash == member_name_hash;
+                let matches: bool8 = row.variant_symbol == variant_symbol && row.field_name_hash == member_name_hash;
                 match matches {
                     false -> find_unique_variant_field(variant_fields, variant_symbol, member_name_hash, field_index + 1u64, matched_field),
                     true ->

@@ -47,7 +47,7 @@ public machine atomic_perms_from_mask(
 
 public machine atomic_perms_any(
     perms: AtomicPermissions
-) -> bool
+) -> bool8
     reaches none {
     (perms.mask & AP_ALL_BITS_MASK) != 0u16
 }
@@ -55,7 +55,7 @@ public machine atomic_perms_any(
 public machine atomic_perms_contains(
     granted: AtomicPermissions,
     required: AtomicPermissions
-) -> bool
+) -> bool8
     reaches none {
     let g: u16 = granted.mask & AP_ALL_BITS_MASK;
     let r: u16 = required.mask & AP_ALL_BITS_MASK;
@@ -96,15 +96,15 @@ public machine atomic_perms_cmp(
 // --- StablePermissions ------------------------------------------------------
 
 public data StablePermissions [copy] {
-    read: bool;
-    take: bool;
-    write: bool;
-    swap: bool;
+    read: bool8;
+    take: bool8;
+    write: bool8;
+    swap: bool8;
 }
 
 public data SupplyRequirements [copy] {
-    needs_read: bool;
-    needs_write: bool;
+    needs_read: bool8;
+    needs_write: bool8;
 }
 
 public data StoredStableFlags [copy] {
@@ -113,7 +113,7 @@ public data StoredStableFlags [copy] {
 }
 
 public data StablePermissionsResult [copy] {
-    valid: bool;
+    valid: bool8;
     perms: StablePermissions;
 }
 
@@ -127,7 +127,7 @@ public machine stable_perms_supply_requirements(
     perms: StablePermissions
 ) -> SupplyRequirements
     reaches none {
-    let transfer: bool = perms.take || perms.swap;
+    let transfer: bool8 = perms.take || perms.swap;
     SupplyRequirements {
         needs_read: perms.read || transfer,
         needs_write: perms.write || transfer
@@ -203,15 +203,15 @@ public machine stable_perms_operation_count(
 // --- AccessPermissions ------------------------------------------------------
 
 public data AccessPermissions [copy] {
-    read: bool;
-    take: bool;
-    write: bool;
-    swap: bool;
+    read: bool8;
+    take: bool8;
+    write: bool8;
+    swap: bool8;
     atomic: AtomicPermissions;
 }
 
 public data AccessPermissionsResult [copy] {
-    valid: bool;
+    valid: bool8;
     perms: AccessPermissions;
 }
 
@@ -229,7 +229,7 @@ public machine access_perms_empty(
 
 public machine access_perms_any(
     perms: AccessPermissions
-) -> bool
+) -> bool8
     reaches none {
     perms.read || perms.take || perms.write || perms.swap || atomic_perms_any(perms.atomic)
 }
@@ -247,8 +247,8 @@ public machine access_perms_ordinary(
 }
 
 public machine access_perms_from_region_flags(
-    read: bool,
-    take: bool,
+    read: bool8,
+    take: bool8,
     writes: u8
 ) -> AccessPermissionsResult
     reaches none {

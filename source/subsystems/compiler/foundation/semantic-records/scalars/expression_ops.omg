@@ -36,8 +36,8 @@ public data ExprWorkScratch {
     steps: [ExprPairStep; 64];
     hash_stack: [u16; 64];
     remap_nodes: [u16; 32];
-    mapped_flags: [bool; 32];
-    overflowed: bool;
+    mapped_flags: [bool8; 32];
+    overflowed: bool8;
 }
 
 // ---------------------------------------------------------------------------
@@ -47,7 +47,7 @@ public data ExprWorkScratch {
 // Mirrors `is_integer_math_leaf` in `expression_ops.rs`.
 public machine integer_math_is_leaf(
     kind: u8
-) -> bool {
+) -> bool8 {
     kind == |scalar_terms|::MATH_KIND_LITERAL || kind == |scalar_terms|::MATH_KIND_VALUE || kind == |scalar_terms|::MATH_KIND_EMBED
 }
 
@@ -74,7 +74,7 @@ public machine scalar_read_projection_rank(
 // Mirrors `is_scalar_term_leaf` in `expression_ops.rs`.
 public machine scalar_term_is_leaf(
     kind: u8
-) -> bool {
+) -> bool8 {
     |scalar_terms|::full_scalar_is_leaf_kind(kind)
 }
 
@@ -177,47 +177,47 @@ public machine scalar_term_arity(
 
 public machine scalar_term_is_comparison(
     kind: u8
-) -> bool {
+) -> bool8 {
     kind == |scalar_terms|::SCALAR_KIND_BOOLEAN_EQUAL || kind == |scalar_terms|::SCALAR_KIND_INTEGER_EQUAL || kind == |scalar_terms|::SCALAR_KIND_INTEGER_LESS_THAN
         || kind == |scalar_terms|::SCALAR_KIND_INTEGER_LESS_OR_EQUAL
 }
 
 public machine scalar_term_is_bitwise(
     kind: u8
-) -> bool {
+) -> bool8 {
     kind == |scalar_terms|::SCALAR_KIND_INTEGER_BITWISE_AND || kind == |scalar_terms|::SCALAR_KIND_INTEGER_BITWISE_NOT || kind == |scalar_terms|::SCALAR_KIND_INTEGER_BITWISE_OR
         || kind == |scalar_terms|::SCALAR_KIND_INTEGER_BITWISE_XOR
 }
 
 public machine scalar_term_is_shift(
     kind: u8
-) -> bool {
+) -> bool8 {
     |scalar_terms|::full_scalar_is_shift_kind(kind)
 }
 
 public machine scalar_term_is_exact_arithmetic(
     kind: u8
-) -> bool {
+) -> bool8 {
     kind >= |scalar_terms|::SCALAR_KIND_EXACT_ADD && kind <= |scalar_terms|::SCALAR_KIND_EXACT_REMAINDER
 }
 
 public machine scalar_term_is_wrapping_arithmetic(
     kind: u8
-) -> bool {
+) -> bool8 {
     kind == |scalar_terms|::SCALAR_KIND_WRAPPING_ADD || kind == |scalar_terms|::SCALAR_KIND_WRAPPING_SUBTRACT || kind == |scalar_terms|::SCALAR_KIND_WRAPPING_MULTIPLY
         || kind == |scalar_terms|::SCALAR_KIND_WRAPPING_DIVIDE || kind == |scalar_terms|::SCALAR_KIND_WRAPPING_REMAINDER
 }
 
 public machine scalar_term_is_saturating_arithmetic(
     kind: u8
-) -> bool {
+) -> bool8 {
     kind == |scalar_terms|::SCALAR_KIND_SATURATING_ADD || kind == |scalar_terms|::SCALAR_KIND_SATURATING_SUBTRACT || kind == |scalar_terms|::SCALAR_KIND_SATURATING_MULTIPLY
         || kind == |scalar_terms|::SCALAR_KIND_SATURATING_DIVIDE || kind == |scalar_terms|::SCALAR_KIND_SATURATING_REMAINDER
 }
 
 public machine scalar_term_is_field_observation(
     kind: u8
-) -> bool {
+) -> bool8 {
     kind == |scalar_terms|::SCALAR_KIND_BOOLEAN_FIELD || kind == |scalar_terms|::SCALAR_KIND_INTEGER_FIELD || kind == |scalar_terms|::SCALAR_KIND_IEEE_FLOAT_FIELD
         || kind == |scalar_terms|::SCALAR_KIND_VIEW_EXTENT || kind == |scalar_terms|::SCALAR_KIND_BYTE_SEQUENCE_PREDICATE
 }
@@ -255,8 +255,8 @@ public machine cmp_i64(
 }
 
 public machine cmp_bool(
-    left_value: bool,
-    right_value: bool
+    left_value: bool8,
+    right_value: bool8
 ) -> u8 {
     match left_value == right_value {
         true -> EXPR_CMP_EQ,
@@ -534,7 +534,7 @@ public machine hash_path_slice_range(
 
 machine push_step_slice(
     steps: @mutable [ExprPairStep],
-    overflowed: @mutable bool,
+    overflowed: @mutable bool8,
     stack_len: u64,
     step: ExprPairStep
 ) -> u64
@@ -570,7 +570,7 @@ public machine scalar_term_cmp_into(
     right_root: u16,
     step_budget: u64,
     steps: @mutable [ExprPairStep],
-    overflowed: @mutable bool
+    overflowed: @mutable bool8
 ) -> u8 {
     $overflowed = false;
     match steps.length == 0u64 {
@@ -616,7 +616,7 @@ public machine scalar_term_cmp_into(
         right_arguments: @[u16],
         right_limbs: @[u64],
         steps: @mutable [ExprPairStep],
-        overflowed: @mutable bool,
+        overflowed: @mutable bool8,
         stack_len: u64,
         remaining_steps: u64
     ) -> u8
@@ -702,7 +702,7 @@ public machine scalar_term_cmp_into(
         right_limbs: @[u64],
         right_idx: u64,
         steps: @mutable [ExprPairStep],
-        overflowed: @mutable bool,
+        overflowed: @mutable bool8,
         stack_len: u64,
         next_steps: u64
     ) -> u8
@@ -750,7 +750,7 @@ public machine scalar_term_cmp_into(
         right_idx: u64,
         kind: u8,
         steps: @mutable [ExprPairStep],
-        overflowed: @mutable bool,
+        overflowed: @mutable bool8,
         stack_len: u64,
         next_steps: u64
     ) -> u8
@@ -1119,7 +1119,7 @@ public machine scalar_term_cmp_into(
         right_idx: u64,
         kind: u8,
         steps: @mutable [ExprPairStep],
-        overflowed: @mutable bool,
+        overflowed: @mutable bool8,
         stack_len: u64,
         next_steps: u64
     ) -> u8
@@ -1190,7 +1190,7 @@ public machine scalar_term_cmp_into(
         right_start: u64,
         remaining: u64,
         steps: @mutable [ExprPairStep],
-        overflowed: @mutable bool,
+        overflowed: @mutable bool8,
         stack_len: u64
     ) -> u64
         requires left_start <= 65535u64 && right_start <= 65535u64 && remaining <= 65535u64 && stack_len <= steps.length
@@ -1230,7 +1230,7 @@ public machine scalar_term_cmp_into(
         right_start: u64,
         remaining: u64,
         steps: @mutable [ExprPairStep],
-        overflowed: @mutable bool,
+        overflowed: @mutable bool8,
         stack_len: u64
     ) -> u64
         requires left_start <= 65535u64 && right_start <= 65535u64 && remaining <= 65535u64 && stack_len <= steps.length
@@ -1327,8 +1327,8 @@ public machine scalar_term_eq_into(
     right_root: u16,
     step_budget: u64,
     steps: @mutable [ExprPairStep],
-    overflowed: @mutable bool
-) -> bool {
+    overflowed: @mutable bool8
+) -> bool8 {
     scalar_term_cmp_into(
         left_nodes,
         left_projections,
@@ -1354,7 +1354,7 @@ public machine scalar_term_eq(
     right_arena: @|scalar_terms|::FullScalarArena,
     right_root: u16,
     scratch: @mutable ExprWorkScratch
-) -> bool {
+) -> bool8 {
     scalar_term_cmp(left_arena, left_root, right_arena, right_root, scratch) == EXPR_CMP_EQ
 }
 
@@ -1364,7 +1364,7 @@ public machine scalar_term_eq(
 
 machine push_hash_node_slice(
     hash_stack: @mutable [u16],
-    overflowed: @mutable bool,
+    overflowed: @mutable bool8,
     stack_len: u64,
     node_index: u16
 ) -> u64
@@ -1391,7 +1391,7 @@ public machine scalar_term_hash_into_slice(
     root: u16,
     step_budget: u64,
     hash_stack: @mutable [u16],
-    overflowed: @mutable bool
+    overflowed: @mutable bool8
 ) -> u64 {
     $overflowed = false;
     match hash_stack.length == 0u64 {
@@ -1413,7 +1413,7 @@ public machine scalar_term_hash_into_slice(
         arguments: @[u16],
         limbs: @[u64],
         hash_stack: @mutable [u16],
-        overflowed: @mutable bool,
+        overflowed: @mutable bool8,
         stack_len: u64,
         remaining_steps: u64
     ) -> u64
@@ -1466,7 +1466,7 @@ public machine scalar_term_hash_into_slice(
         limbs: @[u64],
         node_idx: u64,
         hash_stack: @mutable [u16],
-        overflowed: @mutable bool,
+        overflowed: @mutable bool8,
         stack_len: u64,
         next_steps: u64
     ) -> u64
@@ -1641,7 +1641,7 @@ public machine scalar_term_hash_into_slice(
         node_idx: u64,
         kind: u8,
         hash_stack: @mutable [u16],
-        overflowed: @mutable bool,
+        overflowed: @mutable bool8,
         stack_len: u64,
         next_steps: u64
     ) -> u64
@@ -1667,7 +1667,7 @@ public machine scalar_term_hash_into_slice(
         start: u64,
         remaining: u64,
         hash_stack: @mutable [u16],
-        overflowed: @mutable bool,
+        overflowed: @mutable bool8,
         stack_len: u64
     ) -> u64
         requires start <= 65535u64 && remaining <= 65535u64 && stack_len <= hash_stack.length
@@ -1728,7 +1728,7 @@ public machine scalar_term_hash_into_slice(
         start: u64,
         remaining: u64,
         hash_stack: @mutable [u16],
-        overflowed: @mutable bool,
+        overflowed: @mutable bool8,
         stack_len: u64
     ) -> u64
         requires start <= 65535u64 && remaining <= 65535u64 && stack_len <= hash_stack.length
@@ -1789,7 +1789,7 @@ public machine scalar_term_hash_slice(
     root: u16,
     step_budget: u64,
     hash_stack: @mutable [u16],
-    overflowed: @mutable bool
+    overflowed: @mutable bool8
 ) -> u64 {
     scalar_term_hash_into_slice(HASH_OFFSET_BASIS, nodes, projections, path_segments, arguments, limbs, root, step_budget, hash_stack, overflowed)
 }
@@ -1824,7 +1824,7 @@ public machine integer_math_cmp_into(
     step_budget: u64,
     math_steps: @mutable [ExprPairStep],
     scalar_steps: @mutable [ExprPairStep],
-    overflowed: @mutable bool
+    overflowed: @mutable bool8
 ) -> u8 {
     $overflowed = false;
     match math_steps.length == 0u64 {
@@ -1878,7 +1878,7 @@ public machine integer_math_cmp_into(
         scalar_step_budget: u64,
         math_steps: @mutable [ExprPairStep],
         scalar_steps: @mutable [ExprPairStep],
-        overflowed: @mutable bool,
+        overflowed: @mutable bool8,
         stack_len: u64,
         remaining_steps: u64
     ) -> u8
@@ -1946,7 +1946,7 @@ public machine integer_math_cmp_into(
         scalar_step_budget: u64,
         math_steps: @mutable [ExprPairStep],
         scalar_steps: @mutable [ExprPairStep],
-        overflowed: @mutable bool,
+        overflowed: @mutable bool8,
         stack_len: u64,
         next_steps: u64
     ) -> u8
@@ -2017,7 +2017,7 @@ public machine integer_math_cmp_into(
                         }
                     },
                     2u8 -> {
-                        mutable sc_ovf: bool = false;
+                        mutable sc_ovf: bool8 = false;
                         let ord: u8 = scalar_term_cmp_into(
                             left_scalar_nodes,
                             left_scalar_projections,
@@ -2178,8 +2178,8 @@ public machine integer_math_eq_into(
     step_budget: u64,
     math_steps: @mutable [ExprPairStep],
     scalar_steps: @mutable [ExprPairStep],
-    overflowed: @mutable bool
-) -> bool {
+    overflowed: @mutable bool8
+) -> bool8 {
     integer_math_cmp_into(
         left_math_nodes,
         left_scalar_nodes,
@@ -2211,7 +2211,7 @@ public machine integer_math_eq(
     right_root: u16,
     math_scratch: @mutable ExprWorkScratch,
     scalar_scratch: @mutable ExprWorkScratch
-) -> bool {
+) -> bool8 {
     integer_math_cmp(left_math, left_scalars, left_root, right_math, right_scalars, right_root, math_scratch, scalar_scratch) == EXPR_CMP_EQ
 }
 
@@ -2227,7 +2227,7 @@ public machine integer_math_hash_into_slice(
     step_budget: u64,
     math_hash_stack: @mutable [u16],
     scalar_hash_stack: @mutable [u16],
-    overflowed: @mutable bool
+    overflowed: @mutable bool8
 ) -> u64 {
     $overflowed = false;
     match math_hash_stack.length == 0u64 {
@@ -2266,7 +2266,7 @@ public machine integer_math_hash_into_slice(
         scalar_step_budget: u64,
         math_hash_stack: @mutable [u16],
         scalar_hash_stack: @mutable [u16],
-        overflowed: @mutable bool,
+        overflowed: @mutable bool8,
         stack_len: u64,
         remaining_steps: u64
     ) -> u64
@@ -2328,7 +2328,7 @@ public machine integer_math_hash_into_slice(
         scalar_step_budget: u64,
         math_hash_stack: @mutable [u16],
         scalar_hash_stack: @mutable [u16],
-        overflowed: @mutable bool,
+        overflowed: @mutable bool8,
         stack_len: u64,
         next_steps: u64
     ) -> u64
@@ -2369,7 +2369,7 @@ public machine integer_math_hash_into_slice(
                     next_steps
                 ),
             2u8 -> {
-                mutable sc_ovf: bool = false;
+                mutable sc_ovf: bool8 = false;
                 let hashed: u64 = scalar_term_hash_into_slice(
                     with_kind,
                     scalar_nodes,
@@ -2468,7 +2468,7 @@ public machine integer_math_hash_slice(
     step_budget: u64,
     math_hash_stack: @mutable [u16],
     scalar_hash_stack: @mutable [u16],
-    overflowed: @mutable bool
+    overflowed: @mutable bool8
 ) -> u64 {
     integer_math_hash_into_slice(
         HASH_OFFSET_BASIS,
@@ -2521,8 +2521,8 @@ public machine clone_or_substitute_scalar_arena_into(
     dst_limbs: @mutable [u64],
     dst_limb_len: @mutable u64,
     remap_nodes: @mutable [u16],
-    mapped_flags: @mutable [bool],
-    enable_substitute: bool,
+    mapped_flags: @mutable [bool8],
+    enable_substitute: bool8,
     replace_value_id: u64,
     replacement_dest_node: u16
 ) -> u8 {
@@ -2573,8 +2573,8 @@ public machine clone_or_substitute_scalar_arena_into(
         dst_limbs: @mutable [u64],
         dst_limb_len: @mutable u64,
         remap_nodes: @mutable [u16],
-        mapped_flags: @mutable [bool],
-        enable_substitute: bool,
+        mapped_flags: @mutable [bool8],
+        enable_substitute: bool8,
         replace_value_id: u64,
         replacement_dest_node: u16,
         node_index: u64,
@@ -2657,8 +2657,8 @@ public machine clone_or_substitute_scalar_arena_into(
         dst_limbs: @mutable [u64],
         dst_limb_len: @mutable u64,
         remap_nodes: @mutable [u16],
-        mapped_flags: @mutable [bool],
-        enable_substitute: bool,
+        mapped_flags: @mutable [bool8],
+        enable_substitute: bool8,
         replace_value_id: u64,
         replacement_dest_node: u16,
         node_index: u64
@@ -2727,7 +2727,7 @@ public machine clone_or_substitute_scalar_arena_into(
 
     machine record_rebuilt(
         remap_nodes: @mutable [u16],
-        mapped_flags: @mutable [bool],
+        mapped_flags: @mutable [bool8],
         node_index: u64,
         rebuilt: |scalar_terms|::ScalarBuildResult
     ) -> u8
@@ -2744,7 +2744,7 @@ public machine clone_or_substitute_scalar_arena_into(
 
     machine remap_child(
         remap_nodes: @[u16],
-        mapped_flags: @[bool],
+        mapped_flags: @[bool8],
         child_node: u16,
         parent_index: u64
     ) -> u16 {
@@ -2768,7 +2768,7 @@ public machine clone_or_substitute_scalar_arena_into(
         dst_arguments: @mutable [u16],
         dst_argument_len: @mutable u64,
         remap_nodes: @mutable [u16],
-        mapped_flags: @mutable [bool],
+        mapped_flags: @mutable [bool8],
         original: |scalar_terms|::FullScalarNode,
         node_index: u64
     ) -> u8
@@ -2833,7 +2833,7 @@ public machine clone_or_substitute_scalar_arena_into(
         dst_arguments: @mutable [u16],
         dst_argument_len: @mutable u64,
         remap_nodes: @[u16],
-        mapped_flags: @[bool],
+        mapped_flags: @[bool8],
         copied: @mutable |scalar_terms|::FullScalarNode,
         node_index: u64
     ) -> u8 {
@@ -2909,7 +2909,7 @@ public machine clone_or_substitute_scalar_arena_into(
         src: @[u16],
         dst: @mutable [u16],
         remap_nodes: @[u16],
-        mapped_flags: @[bool],
+        mapped_flags: @[bool8],
         offset: u64,
         parent_index: u64
     )
@@ -2928,7 +2928,7 @@ public machine clone_or_substitute_scalar_arena_into(
         src: @[|scalar_terms|::ScalarReadProjectionEntry],
         dst: @mutable [|scalar_terms|::ScalarReadProjectionEntry],
         remap_nodes: @[u16],
-        mapped_flags: @[bool],
+        mapped_flags: @[bool8],
         offset: u64,
         parent_index: u64
     )
@@ -2971,7 +2971,7 @@ public machine clone_or_substitute_scalar_arena(
     source: @|scalar_terms|::FullScalarArena,
     destination: @mutable |scalar_terms|::FullScalarArena,
     scratch: @mutable ExprWorkScratch,
-    enable_substitute: bool,
+    enable_substitute: bool8,
     replace_value_id: u64,
     replacement_dest_node: u16
 ) -> u8 {
@@ -3024,7 +3024,7 @@ public machine normalize_scalar_arena_into(
     tmp_scratch: @mutable [u64],
     step_budget: u64,
     steps: @mutable [ExprPairStep],
-    overflowed: @mutable bool
+    overflowed: @mutable bool8
 ) -> u64 {
     $overflowed = false;
     let cur_limb_len: u64 = $limb_len;
@@ -3085,7 +3085,7 @@ public machine normalize_scalar_arena_into(
         eval_limb_len: u64,
         step_budget: u64,
         steps: @mutable [ExprPairStep],
-        overflowed: @mutable bool,
+        overflowed: @mutable bool8,
         node_index: u64,
         limit: u64,
         folded_count: u64
@@ -3101,7 +3101,7 @@ public machine normalize_scalar_arena_into(
             false -> folded_count,
             true -> {
                 let kind: u8 = nodes[node_index].kind;
-                let changed: bool = simplify_node(
+                let changed: bool8 = simplify_node(
                     nodes,
                     limit,
                     projections,
@@ -3162,10 +3162,10 @@ public machine normalize_scalar_arena_into(
         eval_limb_len: u64,
         step_budget: u64,
         steps: @mutable [ExprPairStep],
-        overflowed: @mutable bool,
+        overflowed: @mutable bool8,
         node_index: u64,
         kind: u8
-    ) -> bool
+    ) -> bool8
         requires node_index < limit
             && limit <= nodes.length
             && node_index < eval_integers.length
@@ -3231,14 +3231,14 @@ public machine normalize_scalar_arena_into(
         limb_len: u64,
         step_budget: u64,
         steps: @mutable [ExprPairStep],
-        overflowed: @mutable bool,
+        overflowed: @mutable bool8,
         node_index: u64
-    ) -> bool
+    ) -> bool8
         requires node_index < limit && limit <= nodes.length {
         let left_node: u16 = nodes[node_index].left_node;
         let right_node: u16 = nodes[node_index].right_node;
         let llen: u64 = clamp_u64(limb_len, limbs.length);
-        mutable cmp_ovf: bool = false;
+        mutable cmp_ovf: bool8 = false;
         let ord: u8 = scalar_term_cmp_into(
             @nodes[0u64..limit],
             projections,

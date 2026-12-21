@@ -3,14 +3,14 @@
 use applications/applications.omg as app;
 
 public data ScopedDemandsHeader [copy] {
-    ok: bool;
+    ok: bool8;
     terminal_psi_lo: u64;
     terminal_psi_hi: u64;
     len: u64;
 }
 
 public data ScopedDemandsResult [copy] {
-    ok: bool;
+    ok: bool8;
     terminal_psi_lo: u64;
     terminal_psi_hi: u64;
     len: u64;
@@ -127,7 +127,7 @@ public machine build_scoped_demands_into(
             },
         true -> {
             copy_sorted_step(input, 0u64, length, output);
-            let ok: bool = match |app|::demands_catalog_strictly_ordered(input, length) {
+            let ok: bool8 = match |app|::demands_catalog_strictly_ordered(input, length) {
                 true -> true,
                 false -> {
                     match length > 1u64 {
@@ -177,7 +177,7 @@ public machine validate_header_for_terminal(
     demands: ScopedDemandsHeader,
     terminal_psi_lo: u64,
     terminal_psi_hi: u64
-) -> bool {
+) -> bool8 {
     demands.ok && demands.terminal_psi_lo == terminal_psi_lo && demands.terminal_psi_hi == terminal_psi_hi
 }
 
@@ -185,6 +185,6 @@ public machine validate_for_terminal(
     demands: ScopedDemandsResult,
     terminal_psi_lo: u64,
     terminal_psi_hi: u64
-) -> bool {
+) -> bool8 {
     demands.ok && demands.terminal_psi_lo == terminal_psi_lo && demands.terminal_psi_hi == terminal_psi_hi
 }

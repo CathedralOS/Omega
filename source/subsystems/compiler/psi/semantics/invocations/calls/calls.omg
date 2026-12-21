@@ -23,7 +23,7 @@ public data FoldedNominalEdge [copy] {
     caller: u64;
     actual: u64;
     expected: u64;
-    validated: bool;
+    validated: bool8;
 }
 
 public data CallFieldDesc [copy] {
@@ -34,8 +34,8 @@ public data CallFieldDesc [copy] {
     relevance: u32;
     storage: u32;
     leaf_tag: u32;
-    is_structural: bool;
-    has_inline_carrier: bool;
+    is_structural: bool8;
+    has_inline_carrier: bool8;
 }
 
 public data CallCaseDesc [copy] {
@@ -63,19 +63,19 @@ public data CallTypeDesc [copy] {
     access: u32;
     extent_kind: u32;
     record_storage: u32;
-    owns_linear_claim: bool;
-    no_code_affine_cleanup: bool;
-    descriptor_cleanup: bool;
-    has_nominal_cleanup: bool;
-    has_quotient: bool;
-    has_restriction: bool;
-    abstract_opaque: bool;
+    owns_linear_claim: bool8;
+    no_code_affine_cleanup: bool8;
+    descriptor_cleanup: bool8;
+    has_nominal_cleanup: bool8;
+    has_quotient: bool8;
+    has_restriction: bool8;
+    abstract_opaque: bool8;
 }
 
 public data ParamBinding [copy] {
     callee_param_id: u64;
     actual_value_id: u64;
-    has_literal_const: bool;
+    has_literal_const: bool8;
     literal_const: u64;
     folded_match_owner: u64;
     folded_match_param_id: u64;
@@ -88,7 +88,7 @@ public data PairSlot [copy] {
     actual: u64;
     expected: u64;
     next: u64;
-    occupied: bool;
+    occupied: bool8;
 }
 
 machine clear(
@@ -111,7 +111,7 @@ machine push(
     head: @mutable u64,
     actual: u64,
     expected: u64
-) -> bool {
+) -> bool8 {
     let hash: u64 = actual ^ (expected <<% 17u64) ^ (expected >> 47u64);
     transition {
         pairs.length == 0u64 -> false,
@@ -125,7 +125,7 @@ machine push(
         expected: u64,
         index: u64,
         remaining: u64
-    ) -> bool
+    ) -> bool8
         terminates by remaining {
         transition {
             remaining == 0u64 || index >= pairs.length -> false,
@@ -159,7 +159,7 @@ public machine folded_nominal_types_match(
     from: u64,
     to: u64,
     pairs: @mutable [PairSlot]
-) -> bool {
+) -> bool8 {
     transition {
         from == to -> true,
         edges.length == 0u64 -> false,
@@ -179,7 +179,7 @@ public machine folded_nominal_types_match(
         pairs: @mutable [PairSlot],
         head: u64,
         remaining: u64
-    ) -> bool
+    ) -> bool8
         terminates by remaining {
         transition {
             head >= pairs.length || remaining == 0u64 -> false,
@@ -202,7 +202,7 @@ public machine folded_nominal_types_match(
         pairs: @mutable [PairSlot],
         head: @mutable u64,
         index: u64
-    ) -> bool
+    ) -> bool8
         requires index <= edges.length
         terminates by edges.length - index {
         transition index < edges.length {
@@ -223,7 +223,7 @@ public machine element_view_access_admits(
     actual_access: u32,
     expected_access: u32,
     formal_access: u32
-) -> bool {
+) -> bool8 {
     match actual_access == expected_access {
         true -> true,
         _ ->
@@ -295,9 +295,9 @@ machine find_binding(
 public data CallContext [copy] {
     caller_id: u64;
     callee_id: u64;
-    has_const_args: bool;
+    has_const_args: bool8;
     formal_access: u32;
-    same_family_transport: bool;
+    same_family_transport: bool8;
 }
 
 // One slot per distinct ordered pair. Each push marks a new pair before
@@ -311,7 +311,7 @@ public machine dependent_argument_matches(
     actual_root: u64,
     expected_root: u64,
     pairs: @mutable [PairSlot]
-) -> bool {
+) -> bool8 {
     mutable head: u64 = pairs.length;
     clear(pairs, 0u64);
     transition push(pairs, @mutable head, actual_root, expected_root) {
@@ -328,7 +328,7 @@ public machine dependent_argument_matches(
         pairs: @mutable [PairSlot],
         head: u64,
         remaining: u64
-    ) -> bool
+    ) -> bool8
         terminates by remaining {
         transition {
             head == pairs.length -> true,
@@ -357,10 +357,10 @@ machine compare(
     bindings: @[ParamBinding],
     pairs: @mutable [PairSlot],
     head: @mutable u64
-) -> bool {
+) -> bool8 {
     // Identity still requires substituting array extents nested anywhere
     // inside the type, including restriction, quotient and inline carriers.
-    let identical: bool = a.id == e.id;
+    let identical: bool8 = a.id == e.id;
     transition {
         identical && e.abstract_opaque -> true,
         identical && e.has_quotient && !push(pairs, head, e.quotient_carrier, e.quotient_carrier) -> false,
@@ -379,7 +379,7 @@ machine metadata_matches(
     a: CallTypeDesc,
     e: CallTypeDesc,
     context: CallContext
-) -> bool {
+) -> bool8 {
     a.shape == e.shape && a.decl_identity == e.decl_identity && a.owns_linear_claim == e.owns_linear_claim && a.multiplicity == e.multiplicity
         && a.no_code_affine_cleanup == e.no_code_affine_cleanup && a.descriptor_cleanup == e.descriptor_cleanup && !a.has_nominal_cleanup && !e.has_nominal_cleanup
         && !a.has_quotient && !e.has_quotient && !a.has_restriction && !e.has_restriction && a.requires_len == e.requires_len && (context.same_family_transport
@@ -391,7 +391,7 @@ machine extent_matches(
     e: CallTypeDesc,
     context: CallContext,
     bindings: @[ParamBinding]
-) -> bool {
+) -> bool8 {
     transition {
         e.extent_kind != EXTENT_PARAMETER ->
             a.extent_kind == e.extent_kind && a.extent_owner == e.extent_owner && a.extent_value_or_len == e.extent_value_or_len,
@@ -419,8 +419,8 @@ machine aggregate_matches(
     a: CallTypeDesc,
     e: CallTypeDesc,
     cases: @[CallCaseDesc]
-) -> bool {
-    let stored: bool = e.shape == SHAPE_RECORD || e.shape == SHAPE_TARGET_SUM;
+) -> bool8 {
+    let stored: bool8 = e.shape == SHAPE_RECORD || e.shape == SHAPE_TARGET_SUM;
     transition {
         a.decl_identity == 0u32 || a.cases_len != e.cases_len || a.fields_len != e.fields_len -> false,
         stored && a.record_storage != e.record_storage -> false,
@@ -435,7 +435,7 @@ machine cases_match(
     right: u64,
     len: u64,
     offset: u64
-) -> bool
+) -> bool8
     requires offset <= len
     terminates by len - offset {
     transition {
@@ -461,7 +461,7 @@ machine push_fields(
     pairs: @mutable [PairSlot],
     head: @mutable u64,
     offset: u64
-) -> bool
+) -> bool8
     requires offset <= len
     terminates by len - offset {
     transition {

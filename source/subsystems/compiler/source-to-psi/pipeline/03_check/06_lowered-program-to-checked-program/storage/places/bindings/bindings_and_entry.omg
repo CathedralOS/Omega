@@ -91,19 +91,19 @@ public data ReadProjection [copy] {
     kind: u64;
     static_seg_kind: u64;
     payload: u64;
-    is_negative_literal: bool;
+    is_negative_literal: bool8;
 }
 
 public data ScalarTypeDesc [copy] {
     kind: u64;
     bits: u64;
-    is_address: bool;
+    is_address: bool8;
 }
 
 public data ValueRow [copy] {
     value_id: u64;
     origin_kind: u64;
-    is_rigid: bool;
+    is_rigid: bool8;
     scalar_type: ScalarTypeDesc;
 }
 
@@ -122,20 +122,20 @@ public data CaseProbeResult [copy] {
     reached_kind: u64;
     selected_case: u64;
     named_place: u64;
-    named_after_valid: bool;
+    named_after_valid: bool8;
     named_after_op: u64;
 }
 
 public data ObservationOutcome [copy] {
     status: u64;
     value_id: u64;
-    needs_exact_cast: bool;
+    needs_exact_cast: bool8;
     cast_from_bits: u64;
     cast_to_bits: u64;
 }
 
 public data FixedSegmentsResult [copy] {
-    valid: bool;
+    valid: bool8;
     written: u64;
 }
 
@@ -147,20 +147,20 @@ public data ExtendedLineageResult [copy] {
 public machine scalar_types_equal(
     a: ScalarTypeDesc,
     b: ScalarTypeDesc
-) -> bool {
+) -> bool8 {
     a.kind == b.kind && a.bits == b.bits && a.is_address == b.is_address
 }
 
 public machine is_canonical_segment_kind(
     kind: u64
-) -> bool {
+) -> bool8 {
     kind == SEG_FIELD || kind == SEG_CASE || kind == SEG_FIXED_INDEX || kind == SEG_REFERENT
 }
 
 // Mirrors `bindings.rs::canonical_segment`.
 public machine canonical_segment(
     seg: PathSegment
-) -> bool {
+) -> bool8 {
     is_canonical_segment_kind(seg.kind)
 }
 
@@ -338,8 +338,8 @@ machine clause_input_step(
 // Mirrors `entry.rs::AtEntry::observation`.
 public machine at_entry_observation(
     root_kind: u64,
-    is_scalar_shape: bool,
-    has_interned_entry: bool,
+    is_scalar_shape: bool8,
+    has_interned_entry: bool8,
     entry_value_id: u64,
     entry_value_type: ScalarTypeDesc,
     expected_type: ScalarTypeDesc
@@ -387,11 +387,11 @@ public machine at_entry_observation(
 public machine at_entry_structural_read_policy(
     path: @[ReadProjection],
     indexed_status: u64,
-    captured: bool,
-    over_shared_inputs: bool,
-    has_entry_read: bool
+    captured: bool8,
+    over_shared_inputs: bool8,
+    has_entry_read: bool8
 ) -> u64 {
-    let ends_with_alignment: bool = match path.length > 0u64 {
+    let ends_with_alignment: bool8 = match path.length > 0u64 {
         false -> false,
         true -> path[path.length - 1u64].kind == PROJ_ALIGNMENT
     };
@@ -463,7 +463,7 @@ public machine held_case_at(
     fallback_no_case_edges: CaseProbeResult,
     declared_cases: @[u64],
     target_case: u64,
-    target_excluded: bool,
+    target_excluded: bool8,
     other_excluded_mask: u64,
     boundary_names: @[EntryCaseName]
 ) -> CaseAnswer {
@@ -485,7 +485,7 @@ machine held_case_exclusion(
     fallback_no_case_edges: CaseProbeResult,
     declared_cases: @[u64],
     target_case: u64,
-    target_excluded: bool,
+    target_excluded: bool8,
     other_excluded_mask: u64,
     boundary_names: @[EntryCaseName]
 ) -> CaseAnswer {
@@ -513,7 +513,7 @@ machine all_other_cases_excluded(
     target_case: u64,
     excluded_mask: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= declared_cases.length
     terminates by declared_cases.length - idx {
     match idx < declared_cases.length {
@@ -532,12 +532,12 @@ machine all_other_cases_excluded(
 
 // Mirrors `held.rs::Held::observation` scalar carrier compatibility & exact-cast rule.
 public machine held_observation_recast_check(
-    declared_shape_matches: bool,
-    has_reached_value: bool,
+    declared_shape_matches: bool8,
+    has_reached_value: bool8,
     held_value_id: u64,
     held_type: ScalarTypeDesc,
     expected_type: ScalarTypeDesc,
-    allow_recast_bounds: bool
+    allow_recast_bounds: bool8
 ) -> ObservationOutcome {
     match declared_shape_matches {
         false -> ObservationOutcome {
@@ -567,7 +567,7 @@ public machine held_observation_recast_check(
                                 cast_to_bits: 0u64
                             },
                         false -> {
-                            let both_non_addr_same_width_int: bool = allow_recast_bounds && (held_type.kind == SCALAR_INT_UNSIGNED || held_type.kind == SCALAR_INT_SIGNED)
+                            let both_non_addr_same_width_int: bool8 = allow_recast_bounds && (held_type.kind == SCALAR_INT_UNSIGNED || held_type.kind == SCALAR_INT_SIGNED)
                                 && (expected_type.kind == SCALAR_INT_UNSIGNED || expected_type.kind == SCALAR_INT_SIGNED) && !held_type.is_address
                                 && !expected_type.is_address && held_type.bits > 0u64 && held_type.bits == expected_type.bits;
                             match both_non_addr_same_width_int {

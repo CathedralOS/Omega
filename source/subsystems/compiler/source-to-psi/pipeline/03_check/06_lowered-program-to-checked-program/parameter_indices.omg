@@ -17,12 +17,12 @@ machine param_index_bound_holds(
     arg_val: u32,
     idx_arg_val: u32,
     bound: |lpir|::ParameterFieldBound
-) -> bool {
+) -> bool8 {
     transition !bound.has_index || bound.depth > bound.offsets.length {
         true -> false,
         false -> {
             let idx_slot: u64 = (idx_arg_val as u64) -| 1u64;
-            let has_const_idx: bool = bound.index_param == 0u32 || (idx_arg_val > 0u32 && idx_slot < verdict.ranges.length && verdict.ranges[idx_slot].known
+            let has_const_idx: bool8 = bound.index_param == 0u32 || (idx_arg_val > 0u32 && idx_slot < verdict.ranges.length && verdict.ranges[idx_slot].known
                 && verdict.ranges[idx_slot].minimum == verdict.ranges[idx_slot].maximum && verdict.ranges[idx_slot].minimum >= 0i128 && verdict.ranges[idx_slot].minimum <= 18446744073709551615i128);
             let const_idx: u64 = match bound.index_param == 0u32 {
                 true -> bound.index_const,
@@ -48,7 +48,7 @@ machine param_index_bound_holds(
                 endpoint: bound.endpoint,
                 ..
             };
-            let via_ctor: bool = match arr_val != |lpir|::VALUE_NONE && arr_slot < program.insts.length {
+            let via_ctor: bool8 = match arr_val != |lpir|::VALUE_NONE && arr_slot < program.insts.length {
                 false -> false,
                 true -> {
                     let array: |lpir|::LoweredInst = program.insts[arr_slot];
@@ -97,7 +97,7 @@ machine param_index_bound_holds(
                 true -> |field_bounds|::root_param_local_of_val(program, idx_arg_val),
                 false -> 0u32
             };
-            let via_caller: bool = match !via_ctor && caller_idx > 0u32 && caller_root != 0u32 && program.param_field_bound_count <= program.param_field_bounds.length {
+            let via_caller: bool8 = match !via_ctor && caller_idx > 0u32 && caller_root != 0u32 && program.param_field_bound_count <= program.param_field_bounds.length {
                 true ->
                     scan_caller_idx_bounds(
                         program,
@@ -111,7 +111,7 @@ machine param_index_bound_holds(
                     ),
                 false -> false
             };
-            let via_call_ensures: bool = match !via_ctor && !via_caller && has_const_idx && bound.depth > 0u64 {
+            let via_call_ensures: bool8 = match !via_ctor && !via_caller && has_const_idx && bound.depth > 0u64 {
                 true -> |call_guarantees|::param_index_bound_via_call_ensures(program, block_idx, root, @bound.offsets, bound.depth, const_idx, fb),
                 false -> false
             };
@@ -161,11 +161,11 @@ machine param_index_bound_holds(
         caller_owner: u64,
         caller_param: u32,
         caller_idx_param: u32,
-        has_const_idx: bool,
+        has_const_idx: bool8,
         const_idx: u64,
         req: |lpir|::ParameterFieldBound,
         remaining: u64
-    ) -> bool
+    ) -> bool8
         requires remaining <= program.param_field_bounds.length {
         match remaining == program.param_field_bound_count && |lpir|::param_field_bound_index_ready(program) {
             true ->
@@ -188,22 +188,22 @@ machine param_index_bound_holds(
             caller_owner: u64,
             caller_param: u32,
             caller_idx_param: u32,
-            has_const_idx: bool,
+            has_const_idx: bool8,
             const_idx: u64,
             req: |lpir|::ParameterFieldBound,
             slot_one_based: u64,
             budget: u64
-        ) -> bool
+        ) -> bool8
             terminates by budget {
             transition slot_one_based == 0u64 || budget == 0u64 || slot_one_based > program.param_field_bounds.length {
                 true -> false,
                 false -> {
                     let cand: |lpir|::ParameterFieldBound = program.param_field_bounds[slot_one_based - 1u64];
-                    let idx_matches: bool = match cand.index_param != 0u32 {
+                    let idx_matches: bool8 = match cand.index_param != 0u32 {
                         true -> req.index_param != 0u32 && cand.index_param == caller_idx_param,
                         false -> has_const_idx && cand.index_const == const_idx
                     };
-                    let ok: bool = cand.has_index && cand.owner == caller_owner && cand.param_local == caller_param && cand.depth == req.depth
+                    let ok: bool8 = cand.has_index && cand.owner == caller_owner && cand.param_local == caller_param && cand.depth == req.depth
                         && idx_matches && |field_bounds|::same_field_offsets(@cand.offsets, @req.offsets, req.depth) && |field_bounds|::field_bound_implies(
                         cand.lower,
                         cand.upper,
@@ -238,22 +238,22 @@ machine param_index_bound_holds(
             caller_owner: u64,
             caller_param: u32,
             caller_idx_param: u32,
-            has_const_idx: bool,
+            has_const_idx: bool8,
             const_idx: u64,
             req: |lpir|::ParameterFieldBound,
             remaining: u64
-        ) -> bool
+        ) -> bool8
             requires remaining <= program.param_field_bounds.length
             terminates by remaining {
             transition remaining == 0u64 {
                 true -> false,
                 false -> {
                     let cand: |lpir|::ParameterFieldBound = program.param_field_bounds[remaining - 1u64];
-                    let idx_matches: bool = match cand.index_param != 0u32 {
+                    let idx_matches: bool8 = match cand.index_param != 0u32 {
                         true -> req.index_param != 0u32 && cand.index_param == caller_idx_param,
                         false -> has_const_idx && cand.index_const == const_idx
                     };
-                    let ok: bool = cand.has_index && cand.owner == caller_owner && cand.param_local == caller_param && cand.depth == req.depth
+                    let ok: bool8 = cand.has_index && cand.owner == caller_owner && cand.param_local == caller_param && cand.depth == req.depth
                         && idx_matches && |field_bounds|::same_field_offsets(@cand.offsets, @req.offsets, req.depth) && |field_bounds|::field_bound_implies(
                         cand.lower,
                         cand.upper,
@@ -331,7 +331,7 @@ machine apply_param_index_bounds(
         current_val: u32,
         bound: |lpir|::ParameterFieldBound,
         step: u64
-    ) -> bool
+    ) -> bool8
         requires step <= bound.depth && bound.depth <= bound.offsets.length
         terminates by bound.depth - step {
         transition step == bound.depth {
@@ -358,13 +358,13 @@ machine apply_param_index_bounds(
         bound: |lpir|::ParameterFieldBound
     ) -> |cverdict|::Interval {
         let idx_slot: u64 = (index_val as u64) -| 1u64;
-        let idx_ok: bool = match bound.index_param != 0u32 {
+        let idx_ok: bool8 = match bound.index_param != 0u32 {
             true -> |field_bounds|::root_param_local_of_val(program, index_val) == bound.index_param,
             false ->
                 index_val > 0u32 && idx_slot < verdict.ranges.length && verdict.ranges[idx_slot].known && verdict.ranges[idx_slot].minimum == (bound.index_const as i128)
                     && verdict.ranges[idx_slot].maximum == (bound.index_const as i128)
         };
-        let matches_idx: bool = bound.has_index && bound.owner == owner && bound.depth >= 1u64 && bound.depth <= bound.offsets.length && (bound.lower
+        let matches_idx: bool8 = bound.has_index && bound.owner == owner && bound.depth >= 1u64 && bound.depth <= bound.offsets.length && (bound.lower
             || bound.upper) && idx_ok && walk_collection(program, block_idx, collection_val, bound, 0u64);
         match matches_idx {
             false -> acc,

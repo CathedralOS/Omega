@@ -20,45 +20,45 @@ public data ScalarFieldSpec [copy] {
     carrier_tag: u32;
     min_val: i64;
     max_val: i64;
-    refined_admits_zero: bool;
+    refined_admits_zero: bool8;
 }
 
 public data ScalarDomainZeroSpec [copy] {
     carrier_kind: u8;
-    has_establishment_routes: bool;
-    has_predicate: bool;
-    predicate_holds_at_zero: bool;
+    has_establishment_routes: bool8;
+    has_predicate: bool8;
+    predicate_holds_at_zero: bool8;
 }
 
 // Mirrors `scalar_field_requires_evidence`.
 public machine scalar_field_requires_evidence(
     field: ScalarFieldSpec
-) -> bool {
+) -> bool8 {
     field.kind == SF_BOUNDED_INTEGER || field.kind == SF_REFINED_SCALAR
 }
 
 // Mirrors `scalar_field_requires_initialization_evidence`.
 public machine scalar_field_requires_initialization_evidence(
     field: ScalarFieldSpec
-) -> bool {
+) -> bool8 {
     scalar_field_requires_evidence(field) || field.kind == SF_ATOMIC_BOUNDED_INTEGER
 }
 
 machine is_valid_scalar_field_kind(
     kind: u8
-) -> bool {
+) -> bool8 {
     kind == SF_SCALAR || kind == SF_BOUNDED_INTEGER || kind == SF_REFINED_SCALAR || kind == SF_IEEE_FLOAT || kind == SF_ATOMIC || kind == SF_ATOMIC_BOUNDED_INTEGER
 }
 
 machine is_valid_value_carrier(
     carrier_kind: u8
-) -> bool {
+) -> bool8 {
     carrier_kind == CARRIER_BOOL || carrier_kind == CARRIER_INT || carrier_kind == CARRIER_FLOAT
 }
 
 machine is_valid_scalar_carrier(
     carrier_kind: u8
-) -> bool {
+) -> bool8 {
     is_valid_value_carrier(carrier_kind) || carrier_kind == CARRIER_CALLABLE
 }
 
@@ -68,9 +68,9 @@ public machine scalar_field_accepts_literal(
     lit_carrier_kind: u8,
     lit_carrier_tag: u32,
     lit_value: i64
-) -> bool {
-    let valid_lit: bool = is_valid_value_carrier(lit_carrier_kind);
-    let same_carrier: bool = field.carrier_kind == lit_carrier_kind && field.carrier_tag == lit_carrier_tag;
+) -> bool8 {
+    let valid_lit: bool8 = is_valid_value_carrier(lit_carrier_kind);
+    let same_carrier: bool8 = field.carrier_kind == lit_carrier_kind && field.carrier_tag == lit_carrier_tag;
     transition !valid_lit || !same_carrier || !is_valid_scalar_field_kind(field.kind) {
         true -> false,
         false -> {
@@ -94,7 +94,7 @@ public machine scalar_field_accepts_literal(
 // Mirrors `scalar_field_accepts_zero` with the unconstrained fast-path.
 public machine scalar_field_accepts_zero(
     field: ScalarFieldSpec
-) -> bool {
+) -> bool8 {
     transition !is_valid_scalar_field_kind(field.kind) || !is_valid_value_carrier(field.carrier_kind) {
         true -> false,
         false -> {
@@ -110,9 +110,9 @@ public machine scalar_field_accepts_zero(
 public machine scalar_field_entails(
     established: ScalarFieldSpec,
     required: ScalarFieldSpec
-) -> bool {
-    let valid_kinds: bool = is_valid_scalar_field_kind(established.kind) && is_valid_scalar_field_kind(required.kind);
-    let same_carrier: bool = is_valid_scalar_carrier(established.carrier_kind) && established.carrier_kind == required.carrier_kind && established.carrier_tag == required.carrier_tag;
+) -> bool8 {
+    let valid_kinds: bool8 = is_valid_scalar_field_kind(established.kind) && is_valid_scalar_field_kind(required.kind);
+    let same_carrier: bool8 = is_valid_scalar_carrier(established.carrier_kind) && established.carrier_kind == required.carrier_kind && established.carrier_tag == required.carrier_tag;
     transition !valid_kinds || !same_carrier {
         true -> false,
         false -> {
@@ -145,7 +145,7 @@ public machine scalar_field_entails(
 // Mirrors `scalar_domain_admits_zero`.
 public machine scalar_domain_admits_zero(
     domain: ScalarDomainZeroSpec
-) -> bool {
+) -> bool8 {
     transition domain.has_establishment_routes || !is_valid_scalar_carrier(domain.carrier_kind) {
         true -> false,
         false -> {

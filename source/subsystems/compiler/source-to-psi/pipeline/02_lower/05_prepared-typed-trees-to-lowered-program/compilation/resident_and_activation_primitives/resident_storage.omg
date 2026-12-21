@@ -13,23 +13,23 @@ use resident_index.omg as ridx;
 
 public data ResidentStorageCall [copy] {
     authored_arg_count: u64;
-    is_specialized: bool;
-    auth_error: bool;
-    is_resident_init_or_moveout: bool;
-    visible_ok: bool;
-    direct_selection_ok: bool;
-    has_evidence_args: bool;
-    conflicting_metadata: bool;
-    runtime_receiver: bool;
-    has_bodyless_sig: bool;
-    owns_call_args: bool;
+    is_specialized: bool8;
+    auth_error: bool8;
+    is_resident_init_or_moveout: bool8;
+    visible_ok: bool8;
+    direct_selection_ok: bool8;
+    has_evidence_args: bool8;
+    conflicting_metadata: bool8;
+    runtime_receiver: bool8;
+    has_bodyless_sig: bool8;
+    owns_call_args: bool8;
     binder_count: u64;
-    has_schema_and_storage: bool;
-    has_layout_storage: bool;
-    storage_is_ordinary_type: bool;
+    has_schema_and_storage: bool8;
+    has_layout_storage: bool8;
+    storage_is_ordinary_type: bool8;
     stored_identity: u64;
     supplied_identity: u64;
-    has_placement: bool;
+    has_placement: bool8;
     placement_ref: u64;
     schema_ref: u64;
 }

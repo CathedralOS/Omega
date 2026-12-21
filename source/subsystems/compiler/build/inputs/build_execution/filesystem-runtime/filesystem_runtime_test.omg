@@ -14,19 +14,19 @@ data PoolWrite [copy] {
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> ok(),
         _ -> fail()
     }
+
     machine ok() {
     }
+
     machine fail()
-        crashes? Trap
-    {
+        crashes? Trap {
         crash Trap;
     }
 }
@@ -38,8 +38,7 @@ machine append_literal(
 ) -> PoolWrite
     requires pool_len <= pool.length
     ensures result.next_len <= pool.length
-    crashes? Trap
-{
+    crashes? Trap {
     transition text.length <= pool.length - pool_len {
         false -> {
             crash Trap;
@@ -61,8 +60,7 @@ machine copy_literal(
     requires dst <= pool.length
     requires src.length <= pool.length - dst
     requires idx <= src.length
-    terminates by src.length - idx
-{
+    terminates by src.length - idx {
     transition idx == src.length {
         true -> {},
         false -> {
@@ -74,8 +72,7 @@ machine copy_literal(
 
 public machine test_obligations_completion_failure_and_custody()
     satisfies FilesystemRuntimeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable pool: [u8; 256];
     let p_out_a: PoolWrite = append_literal(@mutable pool[..], 0u64, "out/a.bin");
     let p_out: PoolWrite = append_literal(@mutable pool[..], p_out_a.next_len, "out");
@@ -183,8 +180,7 @@ public machine test_obligations_completion_failure_and_custody()
 
 public machine test_descriptors_mapped_readers_and_staging()
     satisfies FilesystemRuntimeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable pool: [u8; 256];
     let p_src: PoolWrite = append_literal(@mutable pool[..], 0u64, "src/lib.omg");
     let p_sealed: PoolWrite = append_literal(@mutable pool[..], p_src.next_len, "gen/sealed.omg");
@@ -256,8 +252,7 @@ public machine test_descriptors_mapped_readers_and_staging()
 
 public machine test_runtime_ledger_resolution_forwarding_and_attempts()
     satisfies FilesystemRuntimeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable pool: [u8; 512];
     let p_good: PoolWrite = append_literal(@mutable pool[..], 0u64, "src/lib.omg");
     let p_empty: PoolWrite = append_literal(@mutable pool[..], p_good.next_len, "");
@@ -435,8 +430,7 @@ public machine test_runtime_ledger_resolution_forwarding_and_attempts()
 
 public machine test_fail_closed_spans_flags_tags_and_attempt_lifecycle()
     satisfies FilesystemRuntimeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable pool: [u8; 64];
     let p_a: PoolWrite = append_literal(@mutable pool[..], 0u64, "out/a.bin");
     let p_b: PoolWrite = append_literal(@mutable pool[..], p_a.next_len, "out/b.bin");
@@ -533,8 +527,7 @@ public machine test_fail_closed_spans_flags_tags_and_attempt_lifecycle()
 
 public machine test_wired_filesystem_runtime_entrypoints()
     satisfies FilesystemRuntimeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     require_true(|entrypoints|::classify_open_flags(0i32, false) == |dms|::OPEN_FLAGS_READ_OK);
     require_true(|entrypoints|::classify_open_flags(0i32, true) == |dms|::OPEN_FLAGS_REFUSE_WRITE);
 

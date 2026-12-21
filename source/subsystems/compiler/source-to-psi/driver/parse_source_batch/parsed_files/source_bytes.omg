@@ -30,7 +30,7 @@ public machine matches_source(
     sources: @[u8],
     start: u64,
     source: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     match start <= sources.length {
         false -> false,

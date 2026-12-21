@@ -107,7 +107,7 @@ public machine intern_array(
 public machine append_type_arg(
     pool: @mutable |facts|::TypePool,
     argument: u32
-) -> bool {
+) -> bool8 {
     let index: u64 = pool.args_count as u64;
     transition index < pool.args.length {
         false -> false,

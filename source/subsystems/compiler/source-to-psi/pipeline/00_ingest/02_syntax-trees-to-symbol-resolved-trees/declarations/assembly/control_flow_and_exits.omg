@@ -28,18 +28,18 @@ public data AsmBlockSummary [copy] {
     parent_index: u32;
     exit_kind: u8;
     jump_target_label_id: u32;
-    has_no_local_post_state: bool;
-    has_ensures: bool;
+    has_no_local_post_state: bool8;
+    has_ensures: bool8;
 }
 
 public machine validate_asm_block_adjacent_and_exit(
     block_index: u32,
     block_parent: u32,
     block_exit: u8,
-    has_adjacent: bool,
+    has_adjacent: bool8,
     adjacent_target_label: u32,
-    has_next_block: bool,
-    next_has_label: bool,
+    has_next_block: bool8,
+    next_has_label: bool8,
     next_label: u32,
     next_parent: u32
 ) -> u8 {
@@ -48,7 +48,7 @@ public machine validate_asm_block_adjacent_and_exit(
             match block_exit == ASM_EXIT_FALLTHROUGH || block_exit == ASM_EXIT_ZERO_FLAG {
                 false -> ASM_CFG_ERR_TRANSITION_AFTER_TERMINATOR,
                 true -> {
-                    let next_visible: bool = has_next_block && next_has_label && next_label == adjacent_target_label && (next_parent == block_index
+                    let next_visible: bool8 = has_next_block && next_has_label && next_label == adjacent_target_label && (next_parent == block_index
                         || next_parent == block_parent);
                     match next_visible {
                         false -> ASM_CFG_ERR_MISSING_ADJACENT_BLOCK,
@@ -65,10 +65,10 @@ public machine validate_asm_block_adjacent_and_exit(
 }
 
 public machine validate_asm_flags_and_scratch_policy(
-    target_is_aarch64: bool,
-    flags_observes: bool,
-    uses_scratch: bool,
-    flags_restores: bool
+    target_is_aarch64: bool8,
+    flags_observes: bool8,
+    uses_scratch: bool8,
+    flags_restores: bool8
 ) -> u8 {
     match target_is_aarch64 && flags_observes {
         true -> ASM_CFG_ERR_AARCH64_FLAGS_OBSERVE,
@@ -81,9 +81,9 @@ public machine validate_asm_flags_and_scratch_policy(
 }
 
 public machine validate_asm_body_ensures_exit(
-    has_body_ensures: bool,
+    has_body_ensures: bool8,
     last_block_exit: u8,
-    last_has_no_local_post_state: bool
+    last_has_no_local_post_state: bool8
 ) -> u8 {
     match has_body_ensures && (last_block_exit != ASM_EXIT_FALLTHROUGH || last_has_no_local_post_state) {
         true -> ASM_CFG_ERR_BODY_ENSURES_EXIT,
@@ -97,14 +97,14 @@ machine has_duplicate_prior_label(
     limit: u64,
     label_id: u32,
     parent_index: u32
-) -> bool
+) -> bool8
     requires prior_idx <= limit
     terminates by limit - prior_idx {
     match prior_idx < limit && prior_idx < blocks.length {
         false -> false,
         true -> {
             let prior: AsmBlockSummary = blocks[prior_idx];
-            let dup: bool = prior.label_id == label_id && prior.parent_index == parent_index;
+            let dup: bool8 = prior.label_id == label_id && prior.parent_index == parent_index;
             match dup {
                 true -> true,
                 false -> has_duplicate_prior_label(blocks, prior_idx + 1u64, limit, label_id, parent_index)
@@ -117,7 +117,7 @@ machine has_declared_label(
     blocks: @[AsmBlockSummary],
     idx: u64,
     target_label_id: u32
-) -> bool
+) -> bool8
     requires idx <=
     blocks.length
     terminates by
@@ -150,7 +150,7 @@ machine validate_blocks_loop(
                     match has_duplicate_prior_label(blocks, 0u64, index, block.label_id, block.parent_index) {
                         true -> ASM_CFG_ERR_DUPLICATE_LABEL,
                         false -> {
-                            let is_jump: bool = block.exit_kind == ASM_EXIT_JUMP || block.exit_kind == ASM_EXIT_ZERO_FLAG;
+                            let is_jump: bool8 = block.exit_kind == ASM_EXIT_JUMP || block.exit_kind == ASM_EXIT_ZERO_FLAG;
                             match is_jump && !has_declared_label(blocks, 0u64, block.jump_target_label_id) {
                                 true -> ASM_CFG_ERR_UNDECLARED_JUMP_LABEL,
                                 false -> validate_blocks_loop(blocks, index + 1u64)
@@ -169,7 +169,7 @@ public machine validate_asm_block_labels_and_jumps(
 }
 
 public data AsmBlockValidationIndexedResult [copy] {
-    served: bool;
+    served: bool8;
     status: u8;
 }
 
@@ -230,7 +230,7 @@ machine asm_insert_label_probe(
     label_id: u32,
     slot_idx: u64,
     probes: u64
-) -> bool
+) -> bool8
     requires block_idx <
     blocks.length && label_slots.length > 0u64
     requires slot_idx < label_slots.length && probes <= label_slots.length
@@ -261,7 +261,7 @@ machine asm_populate_label_index(
     blocks: @[AsmBlockSummary],
     label_slots: @mutable [u64],
     idx: u64
-) -> bool
+) -> bool8
     requires label_slots.length > 0u64 && idx <=
     blocks.length
     reaches none
@@ -286,7 +286,7 @@ machine asm_contains_label_probe(
     target_label: u32,
     slot_idx: u64,
     probes: u64
-) -> bool
+) -> bool8
     requires label_slots.length > 0u64 && slot_idx < label_slots.length && probes <= label_slots.length
     reaches none
     terminates by label_slots.length - probes {
@@ -381,7 +381,7 @@ machine validate_blocks_indexed_loop(
                             match pair_status == ASM_PAIR_FULL {
                                 true -> AsmBlockValidationIndexedResult { served: false, status: ASM_CFG_OK },
                                 false -> {
-                                    let is_jump: bool = block.exit_kind == ASM_EXIT_JUMP || block.exit_kind == ASM_EXIT_ZERO_FLAG;
+                                    let is_jump: bool8 = block.exit_kind == ASM_EXIT_JUMP || block.exit_kind == ASM_EXIT_ZERO_FLAG;
                                     match is_jump {
                                         true -> {
                                             let target_slot: u64 = asm_hash_label(block.jump_target_label_id) % label_slots.length;

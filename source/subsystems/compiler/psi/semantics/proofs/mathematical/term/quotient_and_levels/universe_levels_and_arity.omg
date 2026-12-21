@@ -11,14 +11,14 @@ public data NormalLevelEntry [copy] {
 }
 
 public data NormalLevel [copy] {
-    ok: bool;
+    ok: bool8;
     constant: u64;
     max_param_offset: u64;
     param_count: u64;
 }
 
 public data TermArityNode [copy] {
-    has_level_params: bool;
+    has_level_params: bool8;
     own_arity: u32;
     first_child: u64;
     child_count: u64;
@@ -64,7 +64,7 @@ machine max_u64(
 }
 
 data CheckedU64 [copy] {
-    ok: bool;
+    ok: bool8;
     value: u64;
 }
 
@@ -536,7 +536,7 @@ machine entries_equal(
     b: @[NormalLevelEntry],
     count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires count <= a.length
     requires count <= b.length
     requires idx <= count
@@ -562,7 +562,7 @@ public machine levels_equal_slice(
     right_buf: @mutable [NormalLevelEntry],
     stack: @mutable [LevelWorkItem],
     max_steps: u64
-) -> bool {
+) -> bool8 {
     let peeled: PeelResult = peel_successors(nodes, left_root, right_root);
     let l64: u64 = peeled.left as u64;
     let r64: u64 = peeled.right as u64;
@@ -604,7 +604,7 @@ public machine levels_equal(
     right_root: u32,
     left_buf: @mutable [NormalLevelEntry],
     right_buf: @mutable [NormalLevelEntry]
-) -> bool {
+) -> bool8 {
     mutable stack: [LevelWorkItem; 64];
     levels_equal_slice(nodes, left_root, right_root, left_buf, right_buf, @mutable stack[..], 4096u64)
 }
@@ -616,7 +616,7 @@ machine check_param_leq(
     rbuf: @[NormalLevelEntry],
     rcount: u64,
     ri: u64
-) -> bool
+) -> bool8
     requires lcount <= lbuf.length
     requires rcount <= rbuf.length
     requires li <= lcount
@@ -651,7 +651,7 @@ public machine level_leq_slice(
     right_buf: @mutable [NormalLevelEntry],
     stack: @mutable [LevelWorkItem],
     max_steps: u64
-) -> bool {
+) -> bool8 {
     let peeled: PeelResult = peel_successors(nodes, left_root, right_root);
     let l64: u64 = peeled.left as u64;
     let r64: u64 = peeled.right as u64;
@@ -709,18 +709,18 @@ public machine level_leq(
     right_root: u32,
     left_buf: @mutable [NormalLevelEntry],
     right_buf: @mutable [NormalLevelEntry]
-) -> bool {
+) -> bool8 {
     mutable stack: [LevelWorkItem; 64];
     level_leq_slice(nodes, left_root, right_root, left_buf, right_buf, @mutable stack[..], 4096u64)
 }
 
 public data ArityResult [copy] {
-    ok: bool;
+    ok: bool8;
     arity: u32;
 }
 
 data PushResult [copy] {
-    ok: bool;
+    ok: bool8;
     sp: u64;
 }
 

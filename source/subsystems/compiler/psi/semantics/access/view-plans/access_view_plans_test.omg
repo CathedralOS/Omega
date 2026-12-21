@@ -9,7 +9,7 @@ machine scalar_leaf(
     result: |avp|::FieldLeafResult,
     expected: u32,
     expected_accessor: u64
-) -> bool {
+) -> bool8 {
     match result {
         |avp|::FieldLeafResult::Leaf { value, accessor } ->
             match value {
@@ -21,7 +21,7 @@ machine scalar_leaf(
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition cond {
@@ -163,7 +163,7 @@ public machine test_lifecycle_and_field_leaf()
     };
     let types: [|avp|::TypeDecl; 6] = [mut_t1, t2, t3, t4, t5, t6];
 
-    mutable visited: [bool; 6];
+    mutable visited: [bool8; 6];
     let r_ok: |avp|::FieldLeafResult = |avp|::access_field_leaf(@types[..], |avp|::FieldType::Structural { id: 2u64 }, 4u64, @mutable visited[..]);
     require_true(scalar_leaf(r_ok, 7, 3));
 
@@ -368,9 +368,9 @@ public machine test_signatures_order_and_carrier_reach()
     require_true(!|avp|::validate_input_order(@dup[..]));
 
     // contains_access_carrier reachability.
-    mutable carriers: [bool; 6];
+    mutable carriers: [bool8; 6];
     mutable stack: [u64; 6];
-    mutable visited: [bool; 6];
+    mutable visited: [bool8; 6];
     require_true(!|avp|::contains_access_carrier(@types[..], @children[..], @carriers[..], 1u64, @mutable stack[..], @mutable visited[..]));
     require_true(|avp|::contains_access_carrier(@types[..], @children[..], @carriers[..], 3u64, @mutable stack[..], @mutable visited[..]));
     require_true(|avp|::contains_access_carrier(@types[..], @children[..], @carriers[..], 4u64, @mutable stack[..], @mutable visited[..]));
@@ -453,7 +453,7 @@ public machine test_signatures_order_and_carrier_reach()
 
 machine fill_unbounded_type_catalog80(
     types: @mutable [|avp|::TypeDecl],
-    plan_carriers: @mutable [bool],
+    plan_carriers: @mutable [bool8],
     idx: u64
 )
     requires types.length == 80u64 && plan_carriers.length == 80u64 && idx <= 80u64
@@ -500,7 +500,7 @@ public machine test_unbounded_access_view_plans_past_64_types()
     crashes? Trap {
     // 80-type catalog.
     mutable types80: [|avp|::TypeDecl; 80];
-    mutable plan_carriers80: [bool; 80];
+    mutable plan_carriers80: [bool8; 80];
     fill_unbounded_type_catalog80(@mutable types80[..], @mutable plan_carriers80[..], 0u64);
 
     // Type 75 (index 74): FixedArray<len=4> -> Type 76 (index 75): FixedArray<len=3> -> Type 77 (scalar tag 11).
@@ -527,7 +527,7 @@ public machine test_unbounded_access_view_plans_past_64_types()
     types80[79u64].storage = |avp|::STORAGE_ACCESSOR;
     types80[79u64].fields_empty = true;
 
-    mutable visited80: [bool; 80];
+    mutable visited80: [bool8; 80];
     let leaf: |avp|::FieldLeafResult = |avp|::access_field_leaf(@types80[..], |avp|::FieldType::Structural { id: 75u64 }, 78u64, @mutable visited80[..]);
     require_true(scalar_leaf(leaf, 11, 80));
     require_true(|avp|::check_accessor_chain(@types80[..], 78u64, |avp|::AccessorQuery::Contains { leaf: 80u64 }));
@@ -581,7 +581,7 @@ public machine test_unbounded_access_view_plans_past_64_types()
     require_true(|avp|::contains_access_carrier(@types80[..], @children70[..], @plan_carriers80[..], 72u64, @mutable stack69[..], @mutable visited80[..]));
 
     // Negative twin: undersized visited slice fails closed (returns true).
-    mutable visited79: [bool; 79];
+    mutable visited79: [bool8; 79];
     require_true(|avp|::contains_access_carrier(@types80[..], @children70[..], @plan_carriers80[..], 72u64, @mutable stack80[..], @mutable visited79[..]));
 }
 
@@ -657,9 +657,9 @@ public machine test_target_sum_access_carrier_reach()
         unknown_shape
     ];
     let children: [u64; 2] = [1u64, 2u64];
-    mutable carriers: [bool; 6];
+    mutable carriers: [bool8; 6];
     mutable stack: [u64; 6];
-    mutable visited: [bool; 6];
+    mutable visited: [bool8; 6];
 
     require_true(!|avp|::contains_access_carrier(@types[..], @children[..], @carriers[..], 3u64, @mutable stack[..], @mutable visited[..]));
     require_true(|avp|::contains_access_carrier(@types[..], @children[..], @carriers[..], 4u64, @mutable stack[..], @mutable visited[..]));

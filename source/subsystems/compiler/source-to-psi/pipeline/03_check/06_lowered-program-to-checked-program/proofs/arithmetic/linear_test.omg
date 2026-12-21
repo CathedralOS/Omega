@@ -14,7 +14,7 @@ public trait LinearArithmeticTests {
 }
 
 machine assert_condition(
-    condition: bool
+    condition: bool8
 )
     ensures condition
     crashes? Trap {
@@ -28,7 +28,7 @@ machine assert_condition(
 
 machine make_literal_node(
     literal_value: i64,
-    is_scalar: bool
+    is_scalar: bool8
 ) -> |linear_prover|::LinearExprNode {
     |linear_prover|::LinearExprNode {
         kind: |linear_prover|::LINEAR_EXPR_LITERAL,
@@ -48,7 +48,7 @@ machine make_atom_node(
     atom_symbol: u64,
     carrier_kind: u8,
     bit_width: u64,
-    is_scalar: bool
+    is_scalar: bool8
 ) -> |linear_prover|::LinearExprNode {
     |linear_prover|::LinearExprNode {
         kind: |linear_prover|::LINEAR_EXPR_ATOM,
@@ -69,7 +69,7 @@ machine make_binary_node(
     carrier_kind: u8,
     left_child: u64,
     right_child: u64,
-    is_scalar: bool
+    is_scalar: bool8
 ) -> |linear_prover|::LinearExprNode {
     |linear_prover|::LinearExprNode {
         kind: kind,
@@ -129,7 +129,7 @@ machine make_embed_node(
 machine make_opaque_node(
     carrier_kind: u8,
     opaque_symbol: u64,
-    is_scalar: bool
+    is_scalar: bool8
 ) -> |linear_prover|::LinearExprNode {
     |linear_prover|::LinearExprNode {
         kind: |linear_prover|::LINEAR_EXPR_OPAQUE,
@@ -148,7 +148,7 @@ machine make_opaque_node(
 machine make_value_atom_desc(
     symbol_id: u64,
     carrier_kind: u8,
-    known_nonnegative: bool
+    known_nonnegative: bool8
 ) -> |linear_prover|::AtomDescriptor {
     |linear_prover|::AtomDescriptor {
         atom_kind: |linear_prover|::ATOM_KIND_VALUE,
@@ -999,7 +999,7 @@ machine build_deep_add_chain(
     one_index: u64,
     depth: u64,
     idx: u64,
-    is_scalar: bool
+    is_scalar: bool8
 )
     requires depth <= nodes.length
     requires 2u64 <= depth

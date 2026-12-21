@@ -31,7 +31,7 @@ public machine with_handoff_bufs<const Test: TestFn>()
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition cond {
@@ -580,7 +580,7 @@ machine insert_ids32(
 machine verify_seq32(
     buf: @[u64],
     idx: u64
-) -> bool
+) -> bool8
     requires buf.length == 32u64 && idx <= 32u64
     terminates by 32u64 - idx {
     transition idx < 32u64 {

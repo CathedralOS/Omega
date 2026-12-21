@@ -12,7 +12,7 @@ public machine publication_receipt_new(
     program_fingerprint: [u8; 32],
     terminal_entry: u64,
     out: @mutable |cpe|::CheckedProgramEntryTerminalReceipt
-) -> bool {
+) -> bool8 {
     |cpe|::receipt_new(source_signature_identity, source_machine_name, declaration, program_fingerprint, terminal_entry, out)
 }
 

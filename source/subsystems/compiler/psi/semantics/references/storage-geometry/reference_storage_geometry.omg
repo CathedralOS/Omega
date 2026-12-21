@@ -29,7 +29,7 @@ public const GEOM_ERR_OVERFLOW: u64 = 3u64;
 public const GEOM_ERR_UNRESOLVED: u64 = 4u64;
 
 public data U64Option [copy] {
-    valid: bool;
+    valid: bool8;
     value: u64;
 }
 
@@ -64,7 +64,7 @@ public data TypeNodeRow [copy] {
     // For FixedArray: element node index, length, and whether length is symbolic parameter.
     element_node: u64;
     array_length: u64;
-    symbolic_length: bool;
+    symbolic_length: bool8;
     // For PackedRecord / Sum: range of child field edges.
     edge_start: u64;
     edge_len: u64;
@@ -72,8 +72,8 @@ public data TypeNodeRow [copy] {
 
 public data TypeEdgeRow [copy] {
     child_node: u64;
-    is_erased: bool;
-    is_symbolic_scalar: bool;
+    is_erased: bool8;
+    is_symbolic_scalar: bool8;
 }
 
 public data GeometryResult [copy] {
@@ -84,7 +84,7 @@ public data GeometryResult [copy] {
 
 public machine is_power_of_two(
     x: u64
-) -> bool {
+) -> bool8 {
     x > 0u64 && (x & (x - 1u64)) == 0u64
 }
 
@@ -207,7 +207,7 @@ public machine region_alignment_at(
 public machine byte_window_covers(
     outer: ReferenceByteWindow,
     proved: ReferenceByteWindow
-) -> bool {
+) -> bool8 {
     match outer.target_alignment > 0u64 {
         false -> false,
         true ->
@@ -220,14 +220,14 @@ public machine byte_window_accepts(
     win: ReferenceByteWindow,
     start: u64,
     end: u64
-) -> bool {
+) -> bool8 {
     end <= win.extent && end >= start && end - start == win.target_size && win.target_alignment > 0u64 && start % win.target_alignment == win.start_residue
 }
 
 public machine carrier_geometry_valid(
     size: u64,
     alignment: u64
-) -> bool {
+) -> bool8 {
     match alignment > 0u64 {
         false -> false,
         true -> size > 0u64 && is_power_of_two(alignment) && size % alignment == 0u64
@@ -292,7 +292,7 @@ public machine authored_field_extent(
 machine span_less(
     a: ByteSpanRow,
     b: ByteSpanRow
-) -> bool {
+) -> bool8 {
     a.start < b.start || (a.start == b.start && a.end < b.end)
 }
 
@@ -316,7 +316,7 @@ machine spans_non_decreasing_loop(
     spans: @[ByteSpanRow],
     len: u64,
     index: u64
-) -> bool
+) -> bool8
     requires len <= spans.length && index <= len
     terminates by len - index {
     match index < len {
@@ -425,7 +425,7 @@ machine sum_spans_cover_storage(
     payload: u64,
     cursor: u64,
     storage_size: u64
-) -> bool
+) -> bool8
     requires shared <= shared_len && shared_len <= payload && payload <= spans.length
     terminates by spans.length - (payload - (shared_len - shared)) {
     match {
@@ -454,7 +454,7 @@ machine sum_cases_initialized_loop(
     cases: @[CaseSpanSliceRow],
     case_index: u64,
     scratch: @mutable [ByteSpanRow]
-) -> bool
+) -> bool8
     requires case_index <= cases.length && shared_len <= scratch.length
     terminates by cases.length - case_index {
     match case_index == cases.length {
@@ -485,7 +485,7 @@ public machine sum_bytes_are_initialized(
     case_spans: @[ByteSpanRow],
     cases: @[CaseSpanSliceRow],
     scratch: @mutable [ByteSpanRow]
-) -> bool {
+) -> bool8 {
     match {
         cases.length == 0u64 -> true,
         shared_spans.length > scratch.length -> false,
@@ -505,7 +505,7 @@ public machine record_spans_tightly_cover_storage(
     storage_size: u64,
     field_spans: @[ByteSpanRow],
     scratch: @mutable [ByteSpanRow]
-) -> bool {
+) -> bool8 {
     match field_spans.length > scratch.length {
         true -> false,
         false -> {
@@ -523,13 +523,13 @@ public machine readable_record_byte_recast_allowed(
     storage_align: u64,
     target_size: u64,
     target_align: u64,
-    is_readable_bytes: bool,
-    is_fragmented: bool,
-    is_readable_sum: bool,
+    is_readable_bytes: bool8,
+    is_fragmented: bool8,
+    is_readable_sum: bool8,
     field_spans: @[ByteSpanRow],
     scratch: @mutable [ByteSpanRow]
-) -> bool {
-    let geometry_ok: bool = target_size > 0u64 && target_align > 0u64 && storage_size == target_size && (storage_align % target_align == 0u64);
+) -> bool8 {
+    let geometry_ok: bool8 = target_size > 0u64 && target_align > 0u64 && storage_size == target_size && (storage_align % target_align == 0u64);
     match geometry_ok {
         false -> false,
         true ->
@@ -560,7 +560,7 @@ machine clear_u64_loop(
 // Each frame resumes after its last child. A zero child handle means
 // traversal of the frame is complete. Catalog slot zero is a valid child.
 data LayoutStep [copy] {
-    symbolic: bool;
+    symbolic: bool8;
     child_handle: u64;
     resume_at: u64;
 }
@@ -634,7 +634,7 @@ machine walk_symbolic_layout(
     stack_cursor: @mutable [u64],
     depth: u64,
     remaining: u64
-) -> bool
+) -> bool8
     requires stack_node.length == stack_cursor.length && depth <= stack_node.length
     terminates by remaining {
     match {
@@ -676,7 +676,7 @@ public machine layout_is_symbolic(
     state: @mutable [u64],
     stack_node: @mutable [u64],
     stack_cursor: @mutable [u64]
-) -> bool
+) -> bool8
     requires stack_node.length == stack_cursor.length {
     match root < nodes.length && root < state.length && stack_node.length > 0u64 && nodes.length <= U64_MAX / 2u64 {
         false -> true,

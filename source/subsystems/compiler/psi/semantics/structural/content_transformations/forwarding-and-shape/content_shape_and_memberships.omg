@@ -7,13 +7,13 @@ public data ClaimBindingRow [copy] {
     projection: u64;
     place: u64;
     path_tag: u64;
-    is_current: bool;
+    is_current: bool8;
 }
 
 machine all_current_loop(
     bindings: @[ClaimBindingRow],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= bindings.length
     terminates by bindings.length - idx {
     transition (idx >= bindings.length) {
@@ -31,7 +31,7 @@ machine has_dup_projection_inner(
     bindings: @[ClaimBindingRow],
     idx: u64,
     prior: u64
-) -> bool
+) -> bool8
     requires idx < bindings.length
     requires prior <= idx
     terminates by idx - prior {
@@ -51,7 +51,7 @@ machine has_dup_projection_inner(
 machine has_dup_projection_loop(
     bindings: @[ClaimBindingRow],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= bindings.length
     terminates by bindings.length - idx {
     transition (idx >= bindings.length) {
@@ -69,7 +69,7 @@ machine has_dup_projection_loop(
 // multi-binding requires distinct projections.
 public machine claim_term_is_valid(
     bindings: @[ClaimBindingRow]
-) -> bool {
+) -> bool8 {
     transition (bindings.length == 0u64) {
         true -> false,
         false -> {
@@ -92,7 +92,7 @@ public machine claim_term_is_valid(
 // len == 0 => whole place; len == 1 => [seg0]; len == 2 => [seg0, seg1].
 public data OperandArg [copy] {
     place: u64;
-    access_owned: bool;
+    access_owned: bool8;
     path_len: u64;
     seg0: u64;
     seg1: u64;
@@ -101,7 +101,7 @@ public data OperandArg [copy] {
 public machine paths_may_overlap(
     a: OperandArg,
     b: OperandArg
-) -> bool {
+) -> bool8 {
     transition (a.path_len == 0u64 || b.path_len == 0u64) {
         true -> true,
         false -> {
@@ -124,7 +124,7 @@ machine arg_conflicts_with_prior(
     parents: @[OperandArg],
     idx: u64,
     prior: u64
-) -> bool
+) -> bool8
     requires idx < parents.length
     requires prior <= idx
     terminates by idx - prior {
@@ -146,14 +146,14 @@ machine check_parents_disjoint_loop(
     parents: @[OperandArg],
     result_place: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= parents.length
     terminates by parents.length - idx {
     transition (idx >= parents.length) {
         true -> true,
         false -> {
             let cur: OperandArg = parents[idx];
-            let source_overlap: bool = source.place == cur.place && paths_may_overlap(source, cur);
+            let source_overlap: bool8 = source.place == cur.place && paths_may_overlap(source, cur);
             transition ((!cur.access_owned) || cur.place == result_place || source_overlap || arg_conflicts_with_prior(parents, idx, 0u64)) {
                 true -> false,
                 false -> check_parents_disjoint_loop(source, parents, result_place, idx + 1u64)
@@ -167,7 +167,7 @@ public machine validate_disjoint_owned_operands(
     source: OperandArg,
     parents: @[OperandArg],
     result_place: u64
-) -> bool {
+) -> bool8 {
     transition (parents.length == 0u64 || (!source.access_owned) || source.place == result_place) {
         true -> false,
         false -> check_parents_disjoint_loop(source, parents, result_place, 0u64)
@@ -177,7 +177,7 @@ public machine validate_disjoint_owned_operands(
 machine strictly_ascending_keys_loop(
     keys: @[u64],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= keys.length
     terminates by keys.length - idx {
     transition (keys.length <= 1u64 || idx >= keys.length - 1u64) {
@@ -193,7 +193,7 @@ machine strictly_ascending_keys_loop(
 
 public machine roster_is_strictly_canonical(
     keys: @[u64]
-) -> bool {
+) -> bool8 {
     strictly_ascending_keys_loop(keys, 0u64)
 }
 
@@ -206,7 +206,7 @@ machine contains_membership_loop(
     rows: @[PathMembership],
     target: PathMembership,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= rows.length
     terminates by rows.length - idx {
     transition (idx >= rows.length) {
@@ -224,7 +224,7 @@ machine derived_no_overlap_with_inherited_loop(
     inherited: @[PathMembership],
     derived: @[PathMembership],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= derived.length
     terminates by derived.length - idx {
     transition (idx >= derived.length) {
@@ -242,7 +242,7 @@ machine derived_has_dup_inner(
     derived: @[PathMembership],
     idx: u64,
     prior: u64
-) -> bool
+) -> bool8
     requires idx < derived.length
     requires prior <= idx
     terminates by idx - prior {
@@ -260,7 +260,7 @@ machine derived_has_dup_inner(
 machine derived_has_dup_loop(
     derived: @[PathMembership],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= derived.length
     terminates by derived.length - idx {
     transition (idx >= derived.length) {
@@ -278,7 +278,7 @@ machine all_in_declared_loop(
     items: @[PathMembership],
     declared: @[PathMembership],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= items.length
     terminates by items.length - idx {
     transition (idx >= items.length) {
@@ -295,7 +295,7 @@ machine all_in_declared_loop(
 machine declared_strictly_sorted_loop(
     declared: @[PathMembership],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= declared.length
     terminates by declared.length - idx {
     transition (declared.length <= 1u64 || idx >= declared.length - 1u64) {
@@ -303,7 +303,7 @@ machine declared_strictly_sorted_loop(
         false -> {
             let a: PathMembership = declared[idx];
             let b: PathMembership = declared[idx + 1u64];
-            let lt: bool = a.path_tag < b.path_tag || (a.path_tag == b.path_tag && a.domain < b.domain);
+            let lt: bool8 = a.path_tag < b.path_tag || (a.path_tag == b.path_tag && a.domain < b.domain);
             transition (lt) {
                 true -> declared_strictly_sorted_loop(declared, idx + 1u64),
                 false -> false
@@ -318,7 +318,7 @@ public machine validate_result_memberships(
     inherited: @[PathMembership],
     derived: @[PathMembership],
     declared: @[PathMembership]
-) -> bool {
+) -> bool8 {
     transition (derived_no_overlap_with_inherited_loop(inherited, derived, 0u64) && (!derived_has_dup_loop(derived, 0u64))) {
         false -> false,
         true -> {

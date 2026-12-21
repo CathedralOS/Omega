@@ -2,7 +2,7 @@
 // `translate_storage_location`, `translate_native_formal`, `validate_write_frames`.
 
 public data FormalOrdinalResult [copy] {
-    ok: bool;
+    ok: bool8;
     code: u64;
     ordinal: u64;
 }
@@ -41,7 +41,7 @@ machine find_structural_formal_loop(
 machine all_field_segments_loop(
     segment_kinds: @[u64],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= segment_kinds.length
     terminates by segment_kinds.length - idx {
     transition (idx >= segment_kinds.length) {
@@ -116,9 +116,9 @@ public machine translate_native_formal(
 
 public data MachineWriteFrameCheckRow [copy] {
     machine_id: u64;
-    has_published_writes: bool;
+    has_published_writes: bool8;
     published_fingerprint: u64;
-    has_inferred_writes: bool;
+    has_inferred_writes: bool8;
     inferred_fingerprint: u64;
 }
 
@@ -128,7 +128,7 @@ public data MachineWriteFrameCheckRow [copy] {
 //   2 = CannotInferPublishedBodyWrites
 //   3 = PublishedDiffersFromInferred
 public data WriteFrameValidationResult [copy] {
-    ok: bool;
+    ok: bool8;
     code: u64;
     failing_machine: u64;
 }
@@ -163,7 +163,7 @@ machine check_machines_frames_loop(
 
 // Mirrors `write_frames::validate_write_frames`.
 public machine validate_write_frames_summary(
-    any_bodyless_has_published_writes: bool,
+    any_bodyless_has_published_writes: bool8,
     machines: @[MachineWriteFrameCheckRow]
 ) -> WriteFrameValidationResult {
     transition (any_bodyless_has_published_writes) {
@@ -183,7 +183,7 @@ public const WRITE_FRAMES_U64_MAX: u64 = 18446744073709551615u64;
 public const PACK_SCALAR_SPANS_FAILED: u64 = 18446744073709551615u64;
 
 data SccPrefixSumOutcome [copy] {
-    ok: bool;
+    ok: bool8;
     total: u64;
 }
 
@@ -196,15 +196,15 @@ public machine build_scc_callers_csr(
     scc_caller_values: @mutable [u64],
     remaining_callees: @mutable [u64],
     write_cursors: @mutable [u64]
-) -> bool {
-    let valid_buffers: bool = edge_count <= dep_callee_sccs.length && edge_count <= dep_caller_sccs.length && edge_count <= scc_caller_values.length
+) -> bool8 {
+    let valid_buffers: bool8 = edge_count <= dep_callee_sccs.length && edge_count <= dep_caller_sccs.length && edge_count <= scc_caller_values.length
         && scc_count < scc_caller_offsets.length && scc_count <= remaining_callees.length && scc_count <= write_cursors.length;
     transition valid_buffers {
         false -> false,
         true -> {
             _ = zero_slice(scc_caller_offsets, scc_count + 1u64, 0u64);
             _ = zero_slice(remaining_callees, scc_count, 0u64);
-            let counts_ok: bool = count_edges(scc_count, dep_callee_sccs, dep_caller_sccs, edge_count, scc_caller_offsets, remaining_callees, 0u64);
+            let counts_ok: bool8 = count_edges(scc_count, dep_callee_sccs, dep_caller_sccs, edge_count, scc_caller_offsets, remaining_callees, 0u64);
             transition counts_ok {
                 false -> false,
                 true -> {
@@ -242,7 +242,7 @@ public machine build_scc_callers_csr(
         scc_caller_offsets: @mutable [u64],
         remaining_callees: @mutable [u64],
         edge_cursor: u64
-    ) -> bool
+    ) -> bool8
         requires edge_count <= dep_callee_sccs.length && edge_count <= dep_caller_sccs.length
         requires scc_count < scc_caller_offsets.length && scc_count <= remaining_callees.length
         requires edge_cursor <= edge_count
@@ -321,7 +321,7 @@ public machine build_scc_callers_csr(
         write_cursors: @mutable [u64],
         scc_caller_values: @mutable [u64],
         edge_cursor: u64
-    ) -> bool
+    ) -> bool8
         requires edge_count <= dep_callee_sccs.length && edge_count <= dep_caller_sccs.length
         requires edge_count <= scc_caller_values.length && scc_count <= write_cursors.length
         requires edge_cursor <= edge_count
@@ -401,7 +401,7 @@ machine validate_callee_scalar_spans_loop(
     flat_capacity: u64,
     site_cursor: u64,
     planned_total: u64
-) -> bool
+) -> bool8
     requires site_cursor <= site_callee_indices.length
     requires planned_total <= flat_capacity
     terminates by site_callee_indices.length - site_cursor {
@@ -563,21 +563,21 @@ public data ForwardedArgSlotSpan [copy] {
 public machine arg_target_eq(
     left: ForwardedArgTarget,
     right: ForwardedArgTarget
-) -> bool {
+) -> bool8 {
     left.kind == right.kind && left.formal == right.formal && left.field_path_id == right.field_path_id
 }
 
 public machine arg_target_less(
     left: ForwardedArgTarget,
     right: ForwardedArgTarget
-) -> bool {
+) -> bool8 {
     left.kind < right.kind || (left.kind == right.kind && (left.formal < right.formal || (left.formal == right.formal && left.field_path_id < right.field_path_id)))
 }
 
 public machine forwarded_arg_targets_init(
     cursor: @mutable ForwardedArgTargetsCursor,
     offsets: @mutable [u32]
-) -> bool {
+) -> bool8 {
     transition offsets.length >= 1u64 {
         false -> false,
         true -> {
@@ -593,7 +593,7 @@ public machine forwarded_arg_targets_push(
     cursor: @mutable ForwardedArgTargetsCursor,
     targets: @mutable [ForwardedArgTarget],
     target: ForwardedArgTarget
-) -> bool {
+) -> bool8 {
     let idx: u64 = cursor.target_count;
     transition target.kind <= ARG_TARGET_OPAQUE && idx < targets.length && idx < ARG_TARGET_U32_MAX {
         false -> false,
@@ -609,7 +609,7 @@ public machine forwarded_arg_targets_finish_slot(
     cursor: @mutable ForwardedArgTargetsCursor,
     offsets: @mutable [u32],
     targets: @mutable [ForwardedArgTarget]
-) -> bool {
+) -> bool8 {
     let slot_idx: u64 = cursor.slot_count;
     let total: u64 = cursor.target_count;
     transition slot_idx < offsets.length && slot_idx + 1u64 < offsets.length && total <= targets.length && total <= ARG_TARGET_U32_MAX {
@@ -643,7 +643,7 @@ public machine forwarded_arg_targets_finish_slot(
         targets: @[ForwardedArgTarget],
         pos: u64,
         end: u64
-    ) -> bool
+    ) -> bool8
         requires pos > 0u64 && pos <= end && end <= targets.length
         terminates by end - pos {
         transition pos < end {
@@ -661,7 +661,7 @@ public machine forwarded_arg_targets_finish_slot(
         targets: @[ForwardedArgTarget],
         pos: u64,
         end: u64
-    ) -> bool
+    ) -> bool8
         requires pos > 0u64 && pos <= end && end <= targets.length
         terminates by end - pos {
         transition pos < end {

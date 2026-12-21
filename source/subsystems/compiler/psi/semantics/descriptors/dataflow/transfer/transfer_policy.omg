@@ -4,27 +4,27 @@
 // and cleanup invocation sequence validation.
 
 public data ProjectionFlags [copy] {
-    exact: bool;
-    upgraded_mutability: bool;
-    is_native_enclosing_storage: bool;
-    is_resident_extent_view: bool;
-    indirect: bool;
-    has_window: bool;
-    has_captured_at: bool;
+    exact: bool8;
+    upgraded_mutability: bool8;
+    is_native_enclosing_storage: bool8;
+    is_resident_extent_view: bool8;
+    indirect: bool8;
+    has_window: bool8;
+    has_captured_at: bool8;
 }
 
 public machine can_keep_exact_storage(
     flags: ProjectionFlags
-) -> bool {
+) -> bool8 {
     flags.exact && (!flags.upgraded_mutability) && (!flags.is_native_enclosing_storage) && (!flags.is_resident_extent_view) && (!flags.indirect)
         && (!flags.has_window) && (!flags.has_captured_at)
 }
 
 public machine is_initialized_parameter(
-    is_parameter: bool,
-    is_write_only_borrow: bool,
-    is_descriptor: bool
-) -> bool {
+    is_parameter: bool8,
+    is_write_only_borrow: bool8,
+    is_descriptor: bool8
+) -> bool8 {
     transition (is_parameter) {
         false -> false,
         true -> {
@@ -72,10 +72,10 @@ public machine substitution_key_kind(
 }
 
 public machine should_invalidate_unknown_contents(
-    value_is_known: bool,
-    ends_with_unknown_contents: bool,
-    actual_contains_location: bool
-) -> bool {
+    value_is_known: bool8,
+    ends_with_unknown_contents: bool8,
+    actual_contains_location: bool8
+) -> bool8 {
     value_is_known && ends_with_unknown_contents && actual_contains_location
 }
 
@@ -83,11 +83,11 @@ public data CleanupCallMeta [copy] {
     // Zero denotes a call without a cleanup owner.
     cleanup_edge: u64;
     action_ordinal: u64;
-    has_missing_argument_contents: bool;
+    has_missing_argument_contents: bool8;
 }
 
 public data CleanupValidationResult [copy] {
-    valid: bool;
+    valid: bool8;
     applied_count: u64;
 }
 

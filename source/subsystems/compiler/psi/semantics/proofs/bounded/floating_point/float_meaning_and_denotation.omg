@@ -64,7 +64,7 @@ public data ValueDefEq [copy] {
 
 public data DenoteEvalResult [copy] {
     status: u8;
-    is_closed: bool;
+    is_closed: bool8;
     value: i64;
     steps_used: u32;
 }
@@ -132,7 +132,7 @@ public machine integer_magnitude_exact(
     magnitude: u64,
     precision: u64,
     maximum_exponent: u64
-) -> bool {
+) -> bool8 {
     match magnitude == 0u64 {
         true -> true,
         _ -> {
@@ -150,11 +150,11 @@ public machine integer_magnitude_exact(
 // Mirrors `floating_point/integer_conversion/integer_conversion.rs::check_integer_float_exact`.
 public machine check_integer_to_float_exact(
     carrier_width: u16,
-    signed: bool,
-    is_literal: bool,
+    signed: bool8,
+    is_literal: bool8,
     literal_magnitude: u64,
     target_fmt: u8
-) -> bool {
+) -> bool8 {
     match target_fmt != FMT_F32 && target_fmt != FMT_F64 {
         true -> false,
         _ -> {
@@ -174,7 +174,7 @@ public machine check_integer_to_float_exact(
                         _ -> 0u64
                     };
                     let w: u64 = carrier_width as u64;
-                    let all_values: bool = (w - sign_bit) <= precision && (w - 1u64) <= max_exp;
+                    let all_values: bool8 = (w - sign_bit) <= precision && (w - 1u64) <= max_exp;
                     match all_values {
                         true -> true,
                         _ ->
@@ -192,7 +192,7 @@ public machine check_integer_to_float_exact(
 // Finite nonzero checks for IEEE equality transport (rejects NaN, Inf, +0.0, -0.0).
 public machine is_finite_nonzero_f32(
     bits: u32
-) -> bool {
+) -> bool8 {
     let exp: u32 = (bits >> 23u32) & 255u32;
     let mag: u32 = bits & 2147483647u32;
     exp != 255u32 && mag != 0u32
@@ -200,7 +200,7 @@ public machine is_finite_nonzero_f32(
 
 public machine is_finite_nonzero_f64(
     bits: u64
-) -> bool {
+) -> bool8 {
     let exp: u64 = (bits >> 52u32) & 2047u64;
     let mag: u64 = bits & 9223372036854775807u64;
     exp != 2047u64 && mag != 0u64
@@ -240,8 +240,8 @@ public machine check_f32_bits_to_integer_exact(
     bits: u32,
     target_min: i64,
     target_max: i64
-) -> bool {
-    let neg: bool = (bits >> 31u32) != 0u32;
+) -> bool8 {
+    let neg: bool8 = (bits >> 31u32) != 0u32;
     let exp_raw: u32 = (bits >> 23u32) & 255u32;
     let frac: u32 = bits & 8388607u32;
     match exp_raw == 255u32 {
@@ -303,8 +303,8 @@ public machine check_f64_bits_to_integer_exact(
     bits: u64,
     target_min: i64,
     target_max: i64
-) -> bool {
-    let neg: bool = (bits >> 63u32) != 0u64;
+) -> bool8 {
+    let neg: bool8 = (bits >> 63u32) != 0u64;
     let exp_raw: u64 = (bits >> 52u32) & 2047u64;
     let frac: u64 = bits & 4503599627370495u64;
     match exp_raw == 2047u64 {
@@ -362,14 +362,14 @@ public machine check_f64_bits_to_integer_exact(
 
 data PassResult [copy] {
     status: u8;
-    changed: bool;
+    changed: bool8;
     nlen: u64;
 }
 
 public data MeaningClass [copy] {
     parent_id: u16;
     size: u16;
-    represented: bool;
+    represented: bool8;
 }
 
 // Float-meaning congruence closure with format preservation, widening
@@ -417,13 +417,13 @@ public machine check_float_meaning_congruence(
     machine nodes_valid(
         src: @[FloatMeaningNode],
         i: u64
-    ) -> bool
+    ) -> bool8
         requires i <= src.length
         terminates by src.length - i {
         transition i < src.length {
             true -> {
                 let n: FloatMeaningNode = src[i];
-                let ok: bool = match n.kind > FM_VAL_APP || n.fmt > FMT_F64 {
+                let ok: bool8 = match n.kind > FM_VAL_APP || n.fmt > FMT_F64 {
                     true -> false,
                     _ ->
                         match n.kind == FM_VAL_APP {
@@ -596,7 +596,7 @@ public machine check_float_meaning_congruence(
         b: FloatMeaningNode,
         cap: u64,
         classes: @mutable [MeaningClass]
-    ) -> bool
+    ) -> bool8
         requires cap >= 1u64 && cap <= 65535u64 && classes.length >= cap {
         match a.kind != FM_VAL_APP || b.kind != FM_VAL_APP || a.fmt != b.fmt || a.op != b.op {
             true -> false,
@@ -661,7 +661,7 @@ public machine check_float_meaning_congruence(
         classes: @mutable [MeaningClass],
         i: u64,
         j: u64,
-        changed: bool
+        changed: bool8
     ) -> PassResult
         requires cap >= 1u64 && cap <= 65535u64 && nodes.length == cap
         requires classes.length >= cap
@@ -692,7 +692,7 @@ public machine check_float_meaning_congruence(
         cap: u64,
         classes: @mutable [MeaningClass],
         i: u64,
-        changed: bool
+        changed: bool8
     ) -> PassResult
         requires cap >= 1u64 && cap <= 65535u64 && nodes.length == cap
         requires classes.length >= cap
@@ -729,7 +729,7 @@ public machine check_float_meaning_congruence(
                                                     true -> nlen + 1u64,
                                                     _ -> nlen
                                                 };
-                                                let before_eq: bool = uf_root(classes, cap, inv_idx as u16, 0u64) == src_root;
+                                                let before_eq: bool8 = uf_root(classes, cap, inv_idx as u16, 0u64) == src_root;
                                                 let st: u8 = uf_join(nodes, cap, classes, inv_idx as u16, src_root);
                                                 match st != FM_OK {
                                                     true -> PassResult { status: st, changed: true, nlen: next_nlen },
@@ -778,7 +778,7 @@ public machine check_float_meaning_congruence(
                                                             true -> nlen1 + 1u64,
                                                             _ -> nlen1
                                                         };
-                                                        let before_eq: bool = uf_root(classes, cap, i as u16, 0u64) == uf_root(
+                                                        let before_eq: bool8 = uf_root(classes, cap, i as u16, 0u64) == uf_root(
                                                             classes,
                                                             cap,
                                                             add_idx as u16,
@@ -837,13 +837,13 @@ public machine check_float_meaning_congruence(
 
 public data SubstitutionMemo [copy] {
     phase: u8;
-    is_closed: bool;
+    is_closed: bool8;
     value: i64;
 }
 
 public data SubstitutionStep [copy] {
     node: u16;
-    leaving: bool;
+    leaving: bool8;
 }
 
 // Budgeted acyclic value-equality substitution with dense first-wins roster
@@ -917,7 +917,7 @@ public machine evaluate_value_equality_substitution(
         nlen: u64,
         def_rhs: @mutable [u16],
         i: u64
-    ) -> bool
+    ) -> bool8
         requires i <= defs.length
         terminates by defs.length - i {
         transition i < defs.length {
@@ -968,7 +968,7 @@ public machine evaluate_value_equality_substitution(
                         let next_steps: u32 = steps + 1u32;
                         let idx: u64 = top - 1u64;
                         let h: u16 = stack[idx].node;
-                        let leaving: bool = stack[idx].leaving;
+                        let leaving: bool8 = stack[idx].leaving;
                         let slot: u64 = h as u64;
                         match slot >= nodes.length {
                             true -> DenoteEvalResult {

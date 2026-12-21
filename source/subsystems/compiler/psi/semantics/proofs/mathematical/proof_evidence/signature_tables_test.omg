@@ -18,7 +18,7 @@ public trait SignatureTablesTests {
 }
 
 machine assert_check(
-    cond: bool
+    cond: bool8
 )
     ensures cond
     crashes? Trap {
@@ -324,8 +324,8 @@ public machine test_signature_tables_and_closure_slices_beyond_64()
     mutable decls: [|st|::SimpleDeclRow; 80] = zero_value::<[|st|::SimpleDeclRow; 80]>();
     fill_80_graph(@mutable terms[..], @mutable decls[..], 0u64);
 
-    mutable seen_terms: [bool; 80] = zero_value::<[bool; 80]>();
-    mutable visited_decls: [bool; 80] = zero_value::<[bool; 80]>();
+    mutable seen_terms: [bool8; 80] = zero_value::<[bool8; 80]>();
+    mutable visited_decls: [bool8; 80] = zero_value::<[bool8; 80]>();
     mutable term_stack: [u32; 80] = zero_value::<[u32; 80]>();
     mutable decl_stack: [u32; 80] = zero_value::<[u32; 80]>();
     mutable assumptions: [u32; 80] = zero_value::<[u32; 80]>();
@@ -453,7 +453,7 @@ public machine test_signature_tables_and_closure_slices_beyond_64()
                     child_b: 0u32,
                     has_b: false
                 };
-                let is_assump: bool = (i % 2u64) == 0u64;
+                let is_assump: bool8 = (i % 2u64) == 0u64;
                 let prev_t: u32 = match i == 0u64 {
                     true -> 0u32,
                     _ -> (i - 1u64) as u32

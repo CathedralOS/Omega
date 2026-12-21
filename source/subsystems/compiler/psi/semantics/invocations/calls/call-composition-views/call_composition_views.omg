@@ -30,13 +30,13 @@ public data TypeShapeSpec [copy] {
     type_id: u32;
     shape_kind: u8;
     capacity_or_len: u64;
-    has_literal_len: bool;
+    has_literal_len: bool8;
     element_type_id: u32;
-    element_is_u8: bool;
+    element_is_u8: bool8;
 }
 
 public data ExtentResult [copy] {
-    found: bool;
+    found: bool8;
     extent: u64;
 }
 
@@ -65,7 +65,7 @@ public data ReferentPresentationResult [copy] {
 public machine borrowed_referent_presentation(
     actual: TypeShapeSpec,
     expected: TypeShapeSpec,
-    descriptor_geometry_matches: bool
+    descriptor_geometry_matches: bool8
 ) -> ReferentPresentationResult {
     match actual.type_id == expected.type_id || descriptor_geometry_matches {
         true -> ReferentPresentationResult { kind: PRES_UNCHANGED, byte_count: 0u64 },
@@ -106,16 +106,16 @@ public data LoanParamsSpec [copy] {
 // 1:1 port of `readable_collection_loan`.
 public machine readable_collection_loan(
     p: LoanParamsSpec
-) -> bool {
-    let mutating_actual: bool = p.actual_access == ACCESS_OWNED || p.actual_access == ACCESS_MUTABLE_BORROW;
-    let reading_arg: bool = p.arg_access == ACCESS_SHARED_BORROW || p.arg_access == ACCESS_MUTABLE_BORROW;
-    let access_ok: bool = (mutating_actual && reading_arg) || (p.actual_access == ACCESS_SHARED_BORROW && p.arg_access == ACCESS_SHARED_BORROW);
-    let nonlinear_actual: bool = p.actual_multiplicity == MULT_UNRESTRICTED || p.actual_multiplicity == MULT_AFFINE;
+) -> bool8 {
+    let mutating_actual: bool8 = p.actual_access == ACCESS_OWNED || p.actual_access == ACCESS_MUTABLE_BORROW;
+    let reading_arg: bool8 = p.arg_access == ACCESS_SHARED_BORROW || p.arg_access == ACCESS_MUTABLE_BORROW;
+    let access_ok: bool8 = (mutating_actual && reading_arg) || (p.actual_access == ACCESS_SHARED_BORROW && p.arg_access == ACCESS_SHARED_BORROW);
+    let nonlinear_actual: bool8 = p.actual_multiplicity == MULT_UNRESTRICTED || p.actual_multiplicity == MULT_AFFINE;
     p.actual_place == p.arg_place && p.arg_access == p.expected_access && access_ok && nonlinear_actual && p.expected_multiplicity == MULT_UNRESTRICTED
 }
 
 public data FixedWindowResult [copy] {
-    ok: bool;
+    ok: bool8;
     backing_length: u64;
     offset: u64;
     length: u64;
@@ -124,7 +124,7 @@ public data FixedWindowResult [copy] {
 // 1:1 port of `fixed_collection_storage_window`.
 public machine fixed_collection_storage_window(
     backing_decl: TypeShapeSpec,
-    has_range: bool,
+    has_range: bool8,
     range_start: u64,
     range_end: u64
 ) -> FixedWindowResult {
@@ -159,7 +159,7 @@ public machine fixed_collection_storage_window(
 // 1:1 port of `fixed_byte_storage_window` (single-walk version).
 public machine fixed_byte_storage_window(
     backing_decl: TypeShapeSpec,
-    has_range: bool,
+    has_range: bool8,
     range_start: u64,
     range_end: u64
 ) -> FixedWindowResult {
@@ -168,7 +168,7 @@ public machine fixed_byte_storage_window(
         false -> win,
         true -> {
             // An erased empty fixed array has no backing to lend.
-            let empty_fixed_array: bool = backing_decl.shape_kind == SHAPE_FIXED_ARRAY && backing_decl.has_literal_len && backing_decl.capacity_or_len == 0u64;
+            let empty_fixed_array: bool8 = backing_decl.shape_kind == SHAPE_FIXED_ARRAY && backing_decl.has_literal_len && backing_decl.capacity_or_len == 0u64;
             let byte_ext: ExtentResult = fixed_byte_extent(backing_decl);
             match !empty_fixed_array && byte_ext.found && byte_ext.extent == win.backing_length {
                 true -> win,
@@ -183,15 +183,15 @@ public machine fixed_byte_array_window(
     loan: LoanParamsSpec,
     expected_decl: TypeShapeSpec,
     backing_decl: TypeShapeSpec,
-    has_range: bool,
+    has_range: bool8,
     range_start: u64,
     range_end: u64
 ) -> FixedWindowResult {
     match readable_collection_loan(loan) {
         false -> FixedWindowResult { ok: false, backing_length: 0u64, offset: 0u64, length: 0u64 },
         true -> {
-            let is_bounded: bool = expected_decl.shape_kind == SHAPE_BOUNDED_VIEW;
-            let is_view: bool = is_bounded || expected_decl.shape_kind == SHAPE_BORROWED_VIEW;
+            let is_bounded: bool8 = expected_decl.shape_kind == SHAPE_BOUNDED_VIEW;
+            let is_view: bool8 = is_bounded || expected_decl.shape_kind == SHAPE_BORROWED_VIEW;
             match !is_view || (is_bounded && has_range) {
                 true -> FixedWindowResult { ok: false, backing_length: 0u64, offset: 0u64, length: 0u64 },
                 false -> {
@@ -211,10 +211,10 @@ public machine fixed_byte_array_loan(
     loan: LoanParamsSpec,
     expected_decl: TypeShapeSpec,
     backing_decl: TypeShapeSpec,
-    backing_path_empty: bool,
-    actual_has_whole_quals: bool,
-    selected_has_projected_quals: bool,
-    has_range: bool,
+    backing_path_empty: bool8,
+    actual_has_whole_quals: bool8,
+    selected_has_projected_quals: bool8,
+    has_range: bool8,
     range_start: u64,
     range_end: u64,
     original_predicates: |predicates|::ByteSequencePredicateSet,
@@ -242,12 +242,12 @@ public machine fixed_byte_array_loan(
 // 1:1 port of `fixed_element_array_extent`.
 public machine fixed_element_array_extent(
     loan: LoanParamsSpec,
-    has_any_quals: bool,
-    path_all_fields: bool,
+    has_any_quals: bool8,
+    path_all_fields: bool8,
     expected_decl: TypeShapeSpec,
     actual_tip_decl: TypeShapeSpec
 ) -> ExtentResult {
-    let ok: bool = readable_collection_loan(loan) && !has_any_quals && path_all_fields && expected_decl.shape_kind == SHAPE_ELEMENT_VIEW && actual_tip_decl.shape_kind == SHAPE_FIXED_ARRAY
+    let ok: bool8 = readable_collection_loan(loan) && !has_any_quals && path_all_fields && expected_decl.shape_kind == SHAPE_ELEMENT_VIEW && actual_tip_decl.shape_kind == SHAPE_FIXED_ARRAY
         && actual_tip_decl.has_literal_len && actual_tip_decl.element_type_id == expected_decl.element_type_id;
     match ok {
         true -> ExtentResult { found: true, extent: actual_tip_decl.capacity_or_len },
@@ -258,18 +258,18 @@ public machine fixed_element_array_extent(
 // 1:1 port of `bounded_byte_owner_capacity_in` (cheap-first capacity & qualification checks).
 public machine bounded_byte_owner_capacity(
     loan: LoanParamsSpec,
-    path_empty: bool,
-    actual_has_quals: bool,
-    projection_accessible: bool,
+    path_empty: bool8,
+    actual_has_quals: bool8,
+    projection_accessible: bool8,
     expected_decl: TypeShapeSpec,
-    actual_decl_or_field_is_bounded_owned: bool,
+    actual_decl_or_field_is_bounded_owned: bool8,
     actual_capacity: u64,
     actual_predicates: |predicates|::ByteSequencePredicateSet,
     required_predicates: |predicates|::ByteSequencePredicateSet
 ) -> ExtentResult {
-    let nonlinear_actual: bool = loan.actual_multiplicity == MULT_UNRESTRICTED || loan.actual_multiplicity == MULT_AFFINE;
-    let borrowed_arg: bool = loan.arg_access == ACCESS_SHARED_BORROW || loan.arg_access == ACCESS_MUTABLE_BORROW || loan.arg_access == ACCESS_WRITE_ONLY_BORROW;
-    let basic_ok: bool = loan.actual_place == loan.arg_place && loan.arg_access == loan.expected_access && loan.expected_multiplicity == MULT_UNRESTRICTED
+    let nonlinear_actual: bool8 = loan.actual_multiplicity == MULT_UNRESTRICTED || loan.actual_multiplicity == MULT_AFFINE;
+    let borrowed_arg: bool8 = loan.arg_access == ACCESS_SHARED_BORROW || loan.arg_access == ACCESS_MUTABLE_BORROW || loan.arg_access == ACCESS_WRITE_ONLY_BORROW;
+    let basic_ok: bool8 = loan.actual_place == loan.arg_place && loan.arg_access == loan.expected_access && loan.expected_multiplicity == MULT_UNRESTRICTED
         && nonlinear_actual && borrowed_arg && (path_empty || !actual_has_quals) && expected_decl.shape_kind == SHAPE_BOUNDED_OWNED && actual_decl_or_field_is_bounded_owned
         && actual_capacity == expected_decl.capacity_or_len && projection_accessible;
     match basic_ok {

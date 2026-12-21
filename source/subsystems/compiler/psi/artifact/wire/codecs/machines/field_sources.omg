@@ -78,7 +78,7 @@ public machine indexed(
         owner: u64,
         slot: u64,
         remaining: u64
-    ) -> bool
+    ) -> bool8
         terminates by remaining {
         transition remaining <= 1 {
             true -> true,
@@ -213,7 +213,7 @@ machine parameter(
     span: |inputs|::Span,
     place: u64,
     field: u64,
-    descriptor: bool
+    descriptor: bool8
 ) -> |conditions|::Term {
     let slot: u64 = (span.first as u64) +| (place -| 1);
     transition {

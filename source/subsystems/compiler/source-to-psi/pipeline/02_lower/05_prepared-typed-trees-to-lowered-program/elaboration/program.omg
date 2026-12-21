@@ -84,17 +84,17 @@ public data PublishForwardedResult [copy] {
 }
 
 public data PropMentionsResult [copy] {
-    ok: bool;
-    mentions: bool;
+    ok: bool8;
+    mentions: bool8;
 }
 
 public data PropRemapResult [copy] {
-    ok: bool;
+    ok: bool8;
     remapped_count: u64;
 }
 
 public data PublishForwardedSliceResult [copy] {
-    ok: bool;
+    ok: bool8;
     applied_count: u64;
     skipped_unmatched_clauses: u64;
 }
@@ -120,7 +120,7 @@ machine u64s_is_sorted_loop(
     items: @[u64],
     len: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires len <= items.length && idx <= len
     terminates by len - idx {
     transition idx >= len {
@@ -251,7 +251,7 @@ machine has_adjacent_dup_step(
     items: @[u64],
     count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= count
     terminates by count - idx {
     match idx == count || idx + 1u64 >= count {
@@ -358,7 +358,7 @@ machine find_remap_target_step(
 }
 
 data BuildRemapResult [copy] {
-    ok: bool;
+    ok: bool8;
     remap_count: u64;
 }
 
@@ -404,7 +404,7 @@ machine build_app_remap_step(
 }
 
 data PushChildrenResult [copy] {
-    ok: bool;
+    ok: bool8;
     next_sp: u64;
 }
 
@@ -456,7 +456,7 @@ machine any_decl_in_remap_step(
     offset: u64,
     remap: @[DeclRemapPair],
     remap_count: u64
-) -> bool
+) -> bool8
     requires offset <= count
     terminates by count - offset {
     match offset == count {
@@ -673,7 +673,7 @@ public machine proposition_mentions_remap(
     root_idx: u64,
     remap: @[DeclRemapPair],
     remap_count: u64
-) -> bool {
+) -> bool8 {
     mutable stack: [u64; 64];
     mutable visited: [u64; 16];
     let res: PropMentionsResult = proposition_mentions_remap_slice(
@@ -1204,7 +1204,7 @@ public machine publish_forwarded_callback_relations(
 // `requirements` is already strictly ascending (both unique and binary-searchable).
 public machine requirements_strictly_ascending(
     requirements: @[u64]
-) -> bool {
+) -> bool8 {
     match requirements.length <= 1u64 {
         true -> true,
         false -> check_step(requirements, 1u64)
@@ -1213,7 +1213,7 @@ public machine requirements_strictly_ascending(
     machine check_step(
         requirements: @[u64],
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires idx >= 1u64
         requires idx <= requirements.length
         terminates by requirements.length - idx {
@@ -1232,9 +1232,9 @@ public machine requirements_strictly_ascending(
 // ascending and length > 8, otherwise linear scan.
 public machine is_requirement_member(
     requirements: @[u64],
-    strictly_ascending: bool,
+    strictly_ascending: bool8,
     target: u64
-) -> bool {
+) -> bool8 {
     match strictly_ascending && (requirements.length > 8u64) {
         true -> binary_probe(requirements, 0u64, requirements.length, target),
         false -> linear_probe(requirements, 0u64, target)
@@ -1244,7 +1244,7 @@ public machine is_requirement_member(
         requirements: @[u64],
         idx: u64,
         target: u64
-    ) -> bool
+    ) -> bool8
         requires idx <= requirements.length
         terminates by requirements.length - idx {
         match idx >= requirements.length {
@@ -1262,7 +1262,7 @@ public machine is_requirement_member(
         low: u64,
         high: u64,
         target: u64
-    ) -> bool
+    ) -> bool8
         requires low <= high
         requires high <= requirements.length
         terminates by high - low {
@@ -1308,14 +1308,14 @@ public const SUMMARY_INSERT_FULL: u8 = 4u8;
 
 public data CalleeSummaryRow [copy] {
     key: u64;
-    present: bool;
-    completes_normally: bool;
-    fixed_inputs: bool;
+    present: bool8;
+    completes_normally: bool8;
+    fixed_inputs: bool8;
 }
 
 public data CalleeSummaryTable [copy] {
     row_count: u64;
-    using_open_slots: bool;
+    using_open_slots: bool8;
 }
 
 public data CalleeSummaryInsertResult [copy] {
@@ -1324,10 +1324,10 @@ public data CalleeSummaryInsertResult [copy] {
 }
 
 public data CalleeSummaryLookup [copy] {
-    found: bool;
-    present: bool;
-    completes_normally: bool;
-    fixed_inputs: bool;
+    found: bool8;
+    present: bool8;
+    completes_normally: bool8;
+    fixed_inputs: bool8;
 }
 
 public machine new_callee_summary_table(
@@ -1412,7 +1412,7 @@ machine place_summary_slot_step(
     slot_count: u64,
     row_index: u64,
     slots: @mutable [u64]
-) -> bool
+) -> bool8
     requires slot_count > 0u64
     requires slot_count <= slots.length
     requires slot_index < slot_count

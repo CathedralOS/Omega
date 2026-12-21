@@ -16,10 +16,10 @@ public data NativeLayoutFieldIdentity [copy] {
 }
 
 public data NativeLayoutRealization [copy] {
-    has_target: bool;
+    has_target: bool8;
     target_tag: u64;
     schema_report_fingerprint: u64;
-    has_size: bool;
+    has_size: bool8;
     size: u64;
     align: u64;
 }
@@ -72,7 +72,7 @@ public machine find_native_record(
 machine realization_matches_target(
     r: NativeLayoutRealization,
     target_tag: u64
-) -> bool {
+) -> bool8 {
     !r.has_target || r.target_tag == target_tag
 }
 

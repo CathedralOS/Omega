@@ -15,7 +15,7 @@ public trait InterpreterMemoryCustodyTests {
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition (cond) {
@@ -1210,7 +1210,7 @@ public machine test_intrusive_unbounded_claim_transfer_matching()
     mutable expected_head: [u32; 20];
     mutable expected_tail: [u32; 20];
     mutable expected_nodes: [|cu|::ExpectedEntryNode; 24];
-    mutable expected_matched: [bool; 24];
+    mutable expected_matched: [bool8; 24];
     mutable out_callee: [|cu|::LiveClaimRow; 24];
 
     // 1. Positive: 23 active claims across 20 arguments + 1 inactive transfer match cleanly.
@@ -1839,7 +1839,7 @@ public machine test_custody_claim_tables_and_lifecycle_unbounded_slices()
         20u64
     );
     mutable caller_claims: [|cu|::LiveClaimRow; 24];
-    mutable consumed_flags: [bool; 20];
+    mutable consumed_flags: [bool8; 20];
     let rebind_outcome: |cu|::ClaimSliceOutcome = |mce|::custody_rebind_structural_result_claims_slice(
         @mutable caller_claims[..],
         0u64,
@@ -1892,7 +1892,7 @@ machine fill_transfer_fixture_20(
     caller_entries: @mutable [|cu|::LiveClaimRow],
     transfers: @mutable [|cu|::ClaimTransferSpec],
     callee_entry_claims: @mutable [|cu|::EntryClaimSpec],
-    dirty_matched: @mutable [bool],
+    dirty_matched: @mutable [bool8],
     claim_cursor: u64,
     claim_count: u64
 )
@@ -1936,7 +1936,7 @@ public machine test_custody_transfer_claims_unbounded_slices()
     mutable caller_entries: [|cu|::LiveClaimRow; 24];
     mutable transfers: [|cu|::ClaimTransferSpec; 20];
     mutable callee_entry_claims: [|cu|::EntryClaimSpec; 20];
-    mutable matched_flags: [bool; 20];
+    mutable matched_flags: [bool8; 20];
     fill_transfer_fixture_20(@mutable caller_entries[..], @mutable transfers[..], @mutable callee_entry_claims[..], @mutable matched_flags[..], 0u64, 20u64);
     caller_entries[20u64] = |cu|::live_claim_at(9999u64, 77u64, |af|::empty_path(), |af|::MULT_LINEAR);
 
@@ -2138,7 +2138,7 @@ public machine test_custody_slice_atomicity_and_field_store_capacity()
         |cu|::ResultClaimBindingSpec { claim_id: 15u64, path: path_f0 },
         |cu|::ResultClaimBindingSpec { claim_id: 20u64, path: path_f1 }
     ];
-    mutable consumed_flags: [bool; 2] = zero_value::<[bool; 2]>();
+    mutable consumed_flags: [bool8; 2] = zero_value::<[bool8; 2]>();
     let bad_rebind: |cu|::ClaimSliceOutcome = |cu|::rebind_structural_result_claims_slice(
         @mutable rebind_caller[..],
         1u64,

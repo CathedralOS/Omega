@@ -196,14 +196,14 @@ machine execute(
             |usage|::help(false);
         },
         |args|::Invocation::Build { request } -> {
-            let success: bool = blocks? |compile_cmd|::run_build(request, @work.names, @work.inputs, @mutable work.argument[..]);
+            let success: bool8 = blocks? |compile_cmd|::run_build(request, @work.names, @work.inputs, @mutable work.argument[..]);
             match success {
                 true -> {},
                 false -> |process_exit|::ProcessExit::exit_process(1)
             };
         },
         |args|::Invocation::ListProfiles { root_arg_index } -> {
-            let success: bool = blocks? |compile_cmd|::list_profiles(root_arg_index, @mutable work.argument[..]);
+            let success: bool8 = blocks? |compile_cmd|::list_profiles(root_arg_index, @mutable work.argument[..]);
             match success {
                 true -> {},
                 false -> |process_exit|::ProcessExit::exit_process(1)
@@ -535,7 +535,7 @@ machine execute(
             }
         },
         |args|::Invocation::ParseSource { length } -> {
-            let success: bool = match length <= work.argument.length {
+            let success: bool8 = match length <= work.argument.length {
                 true -> blocks? |parse_cmd|::run(@work.argument[0..length]),
                 false -> {
                     |err|::ErrorConsole::write_line("omega: invalid source path length");

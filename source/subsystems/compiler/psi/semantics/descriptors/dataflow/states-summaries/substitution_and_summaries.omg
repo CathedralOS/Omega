@@ -18,7 +18,7 @@ public data BooleanInput [copy] {
 public machine record_boolean_input(
     words: @mutable [BooleanWord],
     position: u64,
-    value: bool
+    value: bool8
 )
     requires position / 64u64 < words.length {
     let index: u64 = position / 64u64;
@@ -99,7 +99,7 @@ public machine append_exported_result(
     origins: @mutable [u64],
     origin: ResultOrigin,
     depth: u64
-) -> bool {
+) -> bool8 {
     let handle: u64 = match origin {
         ResultOrigin::Invalid -> 0u64,
         ResultOrigin::Direct { handle as direct } -> direct,
@@ -164,7 +164,7 @@ public machine separate_unknown_results(
         requires unknown_paths.length >= slots.length
         ensures result <= slots.length && result <= unknown_paths.length
         terminates by slots.length - position {
-        transition position == slots.length {
+        transition position >= slots.length {
             true -> unknown_count,
             false -> {
                 let word: u64 = position / 64u64;
@@ -191,7 +191,7 @@ public machine specialization_narrows_result(
     checked_unknown_count: u64,
     declared: @[ResultSlotMask],
     selected: @[ResultSlotMask]
-) -> bool {
+) -> bool8 {
     transition checked_unknown_count == 0u64 && declared.length == selected.length {
         false -> false,
         true -> scan(declared, selected, 0u64, false)
@@ -201,8 +201,8 @@ public machine specialization_narrows_result(
         declared: @[ResultSlotMask],
         selected: @[ResultSlotMask],
         index: u64,
-        narrowed: bool
-    ) -> bool
+        narrowed: bool8
+    ) -> bool8
         requires index <= declared.length && declared.length == selected.length
         terminates by declared.length - index {
         transition index == declared.length {
@@ -245,7 +245,7 @@ public machine classify_summary_adoption(
     callee_count: u64,
     snapshot: SnapshotState
 ) -> SummaryAdoption {
-    let exceeds_budget: bool = match summary_height {
+    let exceeds_budget: bool8 = match summary_height {
         SummaryHeight::NoStates -> false,
         SummaryHeight::Computed { height as nested_calls } -> depth >= 128u64 || nested_calls >= 128u64 - depth
     };
@@ -271,8 +271,8 @@ public machine classify_summary_adoption(
 // access: 0 = Owned, 1 = SharedBorrow, 2 = MutableBorrow, 3 = WriteOnlyBorrow.
 public machine exported_argument_access_allowed(
     access: u64,
-    has_external_backing: bool
-) -> bool {
+    has_external_backing: bool8
+) -> bool8 {
     access == 1u64 || access == 2u64 || access == 3u64 || (access == 0u64 && has_external_backing)
 }
 

@@ -37,13 +37,13 @@ public machine type_slot_handle(
 
 public machine type_slot_has_first(
     slot: TypeSlot
-) -> bool {
+) -> bool8 {
     type_slot_handle(slot) != 0u64
 }
 
 public machine type_slot_is_unique(
     slot: TypeSlot
-) -> bool {
+) -> bool8 {
     slot.bits != 0u64 && slot.bits < DUPLICATE_FLAG
 }
 
@@ -51,7 +51,7 @@ public machine type_slot_is_unique(
 public machine use_dense_type_table(
     type_count: u64,
     max_id: u64
-) -> bool
+) -> bool8
     requires type_count <= 1000000u64 {
     let dense_limit: u64 = (type_count * 4u64) + 64u64;
     max_id <= dense_limit
@@ -63,7 +63,7 @@ public machine use_shifted_dense_type_table(
     type_count: u64,
     min_id: u64,
     max_id: u64
-) -> bool
+) -> bool8
     requires type_count <= 1000000u64 {
     let dense_limit: u64 = (type_count * 4u64) + 64u64;
     type_count > 0u64 && min_id <= max_id && (max_id - min_id) <= dense_limit
@@ -100,7 +100,7 @@ public data SparseTypeTable [copy] {
 machine preflight_sorted_type_slots(
     rows: @[SparseTypeSlot],
     position: u64
-) -> bool
+) -> bool8
     requires position <= rows.length
     terminates by rows.length - position {
     transition position == rows.length {
@@ -127,7 +127,7 @@ machine preflight_sorted_type_slots(
 machine sparse_slots_strictly_ascending(
     rows: @[SparseTypeSlot],
     position: u64
-) -> bool
+) -> bool8
     requires position <= rows.length
     terminates by rows.length - position {
     transition position == rows.length {
@@ -255,14 +255,14 @@ public machine slot_inventory_cell_index(
 public machine borrow_flag_is_known(
     bits: u64,
     known_bit: u64
-) -> bool {
+) -> bool8 {
     (bits & known_bit) != 0u64
 }
 
 public machine borrow_flag_value(
     bits: u64,
     value_bit: u64
-) -> bool {
+) -> bool8 {
     (bits & value_bit) != 0u64
 }
 
@@ -270,7 +270,7 @@ public machine borrow_flag_record(
     bits: u64,
     known_bit: u64,
     value_bit: u64,
-    value: bool
+    value: bool8
 ) -> u64 {
     transition (value) {
         true -> {
@@ -288,7 +288,7 @@ public machine valid_fixed_element_interval(
     start: u64,
     end: u64,
     length: u64
-) -> bool {
+) -> bool8 {
     start < end && end <= length && (end - start) <= 4096u64
 }
 
@@ -312,7 +312,7 @@ public data ViewPrefixResult [copy] {
 
 public machine view_element_descriptor_prefix(
     path: @[ViewPathStep],
-    allow_chained_captures: bool
+    allow_chained_captures: bool8
 ) -> ViewPrefixResult {
     scan(path, allow_chained_captures, 0u64, 0u64)
 
@@ -320,7 +320,7 @@ public machine view_element_descriptor_prefix(
     // at the root therefore survives as a valid zero-based prefix.
     machine scan(
         path: @[ViewPathStep],
-        allow_chained_captures: bool,
+        allow_chained_captures: bool8,
         position: u64,
         capture_end: u64
     ) -> ViewPrefixResult

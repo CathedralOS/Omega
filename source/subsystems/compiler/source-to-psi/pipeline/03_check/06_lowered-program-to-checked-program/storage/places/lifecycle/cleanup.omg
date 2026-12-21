@@ -57,7 +57,7 @@ public data CleanupWriteRow [copy] {
     action_ordinal: u64;
     backing: BackingPlace;
     content: u64;
-    only_carrier_above_referent: bool;
+    only_carrier_above_referent: bool8;
 }
 
 public data CleanupPoint [copy] {
@@ -79,7 +79,7 @@ public data SuccessorEdgeRow [copy] {
 machine seg_eq(
     left: PathSeg,
     right: PathSeg
-) -> bool {
+) -> bool8 {
     left.kind == right.kind && left.value == right.value
 }
 
@@ -90,7 +90,7 @@ machine paths_overlap_step(
     rstart: u64,
     rlen: u64,
     offset: u64
-) -> bool
+) -> bool8
     requires lstart <= segments.length
     requires llen <= segments.length - lstart
     requires rstart <= segments.length
@@ -103,7 +103,7 @@ machine paths_overlap_step(
         true -> {
             let ls: PathSeg = segments[lstart + offset];
             let rs: PathSeg = segments[rstart + offset];
-            let disjoint: bool = (ls.kind == SEG_FIELD && rs.kind == SEG_FIELD && ls.value != rs.value) || (ls.kind == SEG_FIXED_INDEX && rs.kind == SEG_FIXED_INDEX
+            let disjoint: bool8 = (ls.kind == SEG_FIELD && rs.kind == SEG_FIELD && ls.value != rs.value) || (ls.kind == SEG_FIXED_INDEX && rs.kind == SEG_FIXED_INDEX
                 && ls.value != rs.value) || (ls.kind == SEG_CASE && rs.kind == SEG_CASE && ls.value != rs.value);
             match disjoint {
                 true -> false,
@@ -117,7 +117,7 @@ public machine backings_overlap(
     left: BackingPlace,
     right: BackingPlace,
     segments: @[PathSeg]
-) -> bool {
+) -> bool8 {
     match left.root == right.root {
         false -> false,
         true ->
@@ -140,7 +140,7 @@ machine definitely_contains_step(
     olen: u64,
     istart: u64,
     offset: u64
-) -> bool
+) -> bool8
     requires ostart <= segments.length
     requires olen <= segments.length - ostart
     requires istart <= segments.length
@@ -164,7 +164,7 @@ public machine backing_definitely_contains(
     outer: BackingPlace,
     inner: BackingPlace,
     segments: @[PathSeg]
-) -> bool {
+) -> bool8 {
     match outer.root == inner.root && outer.path_len <= inner.path_len {
         false -> false,
         true ->
@@ -185,7 +185,7 @@ public machine cleanup_write_ends(
     watched: BackingPlace,
     written: BackingPlace,
     segments: @[PathSeg]
-) -> bool {
+) -> bool8 {
     match asked == ASKED_CONTENTS {
         true -> true,
         false ->
@@ -212,7 +212,7 @@ machine cleanup_untouched_step(
     edge: u64,
     ordinal: u64,
     segments: @[PathSeg]
-) -> bool
+) -> bool8
     requires write_count <= writes.length
     requires idx <= write_count
     terminates by write_count - idx {
@@ -220,7 +220,7 @@ machine cleanup_untouched_step(
         false -> true,
         true -> {
             let w: CleanupWriteRow = writes[idx];
-            let prior: bool = w.edge == edge && w.action_ordinal < ordinal;
+            let prior: bool8 = w.edge == edge && w.action_ordinal < ordinal;
             match prior && backings_overlap(watched, w.backing, segments) {
                 true -> false,
                 false -> cleanup_untouched_step(writes, write_count, idx + 1u64, watched, edge, ordinal, segments)
@@ -236,7 +236,7 @@ public machine cleanup_untouched(
     edge: u64,
     ordinal: u64,
     segments: @[PathSeg]
-) -> bool
+) -> bool8
     requires write_count <= writes.length {
     cleanup_untouched_step(writes, write_count, 0u64, watched, edge, ordinal, segments)
 }
@@ -249,7 +249,7 @@ machine cleanup_at_point_step(
     watched: BackingPlace,
     point: CleanupPoint,
     segments: @[PathSeg],
-    changed: bool
+    changed: bool8
 ) -> u64
     requires write_count <= writes.length
     requires idx <= write_count
@@ -266,7 +266,7 @@ machine cleanup_at_point_step(
             },
         true -> {
             let w: CleanupWriteRow = writes[idx];
-            let in_scope: bool = w.edge == point.edge && match point.kind == POINT_EDGE {
+            let in_scope: bool8 = w.edge == point.edge && match point.kind == POINT_EDGE {
                 true -> true,
                 false ->
                     match point.kind == POINT_AFTER_CLEANUP {
@@ -277,14 +277,14 @@ machine cleanup_at_point_step(
             match !in_scope {
                 true -> cleanup_at_point_step(writes, write_count, idx + 1u64, asked, watched, point, segments, changed),
                 false -> {
-                    let overlaps: bool = backings_overlap(watched, w.backing, segments);
-                    let unknown_content: bool = w.content != CONTENT_ESTABLISHED && w.content != CONTENT_VACATED;
-                    let skip: bool = !overlaps || (!unknown_content && w.content == CONTENT_VACATED && w.only_carrier_above_referent);
+                    let overlaps: bool8 = backings_overlap(watched, w.backing, segments);
+                    let unknown_content: bool8 = w.content != CONTENT_ESTABLISHED && w.content != CONTENT_VACATED;
+                    let skip: bool8 = !overlaps || (!unknown_content && w.content == CONTENT_VACATED && w.only_carrier_above_referent);
                     match skip {
                         true -> cleanup_at_point_step(writes, write_count, idx + 1u64, asked, watched, point, segments, changed),
                         false -> {
-                            let ends: bool = cleanup_write_ends(asked, watched, w.backing, segments);
-                            let unestablished: bool = unknown_content || (w.content == CONTENT_VACATED && (asked != ASKED_CASE || ends));
+                            let ends: bool8 = cleanup_write_ends(asked, watched, w.backing, segments);
+                            let unestablished: bool8 = unknown_content || (w.content == CONTENT_VACATED && (asked != ASKED_CASE || ends));
                             match unestablished {
                                 true -> REACHED_UNESTABLISHED,
                                 false -> cleanup_at_point_step(writes, write_count, idx + 1u64, asked, watched, point, segments, changed || ends)
@@ -307,7 +307,7 @@ public machine cleanup_at_point(
     segments: @[PathSeg]
 ) -> u64
     requires write_count <= writes.length {
-    let is_cleanup_point: bool = point.kind == POINT_BEFORE_CLEANUP || point.kind == POINT_AFTER_CLEANUP || point.kind == POINT_EDGE;
+    let is_cleanup_point: bool8 = point.kind == POINT_BEFORE_CLEANUP || point.kind == POINT_AFTER_CLEANUP || point.kind == POINT_EDGE;
     match write_count > 0u64 && is_cleanup_point && point.block_id == block_id {
         false -> REACHED_NONE,
         true -> cleanup_at_point_step(writes, write_count, 0u64, asked, watched, point, segments, false)
@@ -342,7 +342,7 @@ machine edge_targets_block_idx(
 }
 
 machine zero_bool_slice(
-    buf: @mutable [bool],
+    buf: @mutable [bool8],
     count: u64,
     idx: u64
 ) -> u64
@@ -364,7 +364,7 @@ machine mark_matching_target_edges(
     idx: u64,
     edge_id: u64,
     target_block: u64,
-    restored: @mutable [bool]
+    restored: @mutable [bool8]
 ) -> u64
     requires edge_count <= edges.length
     requires edge_count <= restored.length
@@ -391,9 +391,9 @@ machine all_target_edges_restored(
     edge_count: u64,
     idx: u64,
     target_block: u64,
-    restored: @[bool],
-    saw_any: bool
-) -> bool
+    restored: @[bool8],
+    saw_any: bool8
+) -> bool8
     requires edge_count <= edges.length
     requires edge_count <= restored.length
     requires idx <= edge_count
@@ -424,8 +424,8 @@ machine cleanup_arrival_step(
     edge_count: u64,
     target_block: u64,
     segments: @[PathSeg],
-    restored: @mutable [bool],
-    changed: bool
+    restored: @mutable [bool8],
+    changed: bool8
 ) -> u64
     requires write_count <= writes.length
     requires idx <= write_count
@@ -456,9 +456,9 @@ machine cleanup_arrival_step(
                         false ->
                             cleanup_arrival_step(writes, write_count, idx + 1u64, asked, watched, edges, edge_count, target_block, segments, restored, changed),
                         true -> {
-                            let overlaps: bool = backings_overlap(watched, w.backing, segments);
-                            let unknown_content: bool = w.content != CONTENT_ESTABLISHED && w.content != CONTENT_VACATED;
-                            let skip: bool = !overlaps || (!unknown_content && w.content == CONTENT_VACATED && w.only_carrier_above_referent);
+                            let overlaps: bool8 = backings_overlap(watched, w.backing, segments);
+                            let unknown_content: bool8 = w.content != CONTENT_ESTABLISHED && w.content != CONTENT_VACATED;
+                            let skip: bool8 = !overlaps || (!unknown_content && w.content == CONTENT_VACATED && w.only_carrier_above_referent);
                             match skip {
                                 true ->
                                     cleanup_arrival_step(
@@ -475,8 +475,8 @@ machine cleanup_arrival_step(
                                         changed
                                     ),
                                 false -> {
-                                    let ends: bool = cleanup_write_ends(asked, watched, w.backing, segments);
-                                    let unestablished: bool = unknown_content || (w.content == CONTENT_VACATED && (asked != ASKED_CASE || ends));
+                                    let ends: bool8 = cleanup_write_ends(asked, watched, w.backing, segments);
+                                    let unestablished: bool8 = unknown_content || (w.content == CONTENT_VACATED && (asked != ASKED_CASE || ends));
                                     match unestablished {
                                         true -> REACHED_UNESTABLISHED,
                                         false -> {
@@ -518,7 +518,7 @@ public machine cleanup_arrival(
     edge_count: u64,
     target_block: u64,
     segments: @[PathSeg],
-    restored_scratch: @mutable [bool]
+    restored_scratch: @mutable [bool8]
 ) -> u64
     requires write_count <= writes.length
     requires edge_count <= edges.length
@@ -541,7 +541,7 @@ public machine cleanup_arrival(
 
 public data CleanupTypeDecl [copy] {
     type_id: u64;
-    has_owned_cleanup: bool;
+    has_owned_cleanup: bool8;
     cleanup_machine_id: u64;
 }
 
@@ -707,7 +707,7 @@ machine upper_bound_edge_step(
 machine ordinal_bound_step(
     writes: @[CleanupWriteRow],
     action_ordinal: u64,
-    inclusive: bool,
+    inclusive: bool8,
     low_index: u64,
     upper_bound: u64,
     remaining_span: u64
@@ -725,7 +725,7 @@ machine ordinal_bound_step(
                 false -> low_index,
                 true -> {
                     let mid: u64 = low_index + half_span;
-                    let take_right: bool = match inclusive {
+                    let take_right: bool8 = match inclusive {
                         true -> writes[mid].action_ordinal <= action_ordinal,
                         false -> writes[mid].action_ordinal < action_ordinal
                     };
@@ -764,7 +764,7 @@ public machine cleanup_write_span_on_edge_up_to(
     write_count: u64,
     edge: u64,
     action_ordinal: u64,
-    inclusive: bool
+    inclusive: bool8
 ) -> CleanupWriteSpan
     requires write_count <= writes.length {
     let edge_span: CleanupWriteSpan = cleanup_write_span_for_edge(writes, write_count, edge);
@@ -785,8 +785,8 @@ public machine cleanup_write_span_on_edge_up_to(
 }
 
 data EdgeArrivalEval [copy] {
-    unestablished: bool;
-    ended: bool;
+    unestablished: bool8;
+    ended: bool8;
 }
 
 machine eval_edge_writes_span(
@@ -796,7 +796,7 @@ machine eval_edge_writes_span(
     asked: u64,
     watched: BackingPlace,
     segments: @[PathSeg],
-    ended_so_far: bool
+    ended_so_far: bool8
 ) -> EdgeArrivalEval
     requires end_index <= writes.length
     requires cursor <= end_index
@@ -805,14 +805,14 @@ machine eval_edge_writes_span(
         false -> EdgeArrivalEval { unestablished: false, ended: ended_so_far },
         true -> {
             let w: CleanupWriteRow = writes[cursor];
-            let overlaps: bool = backings_overlap(watched, w.backing, segments);
-            let unknown_content: bool = w.content != CONTENT_ESTABLISHED && w.content != CONTENT_VACATED;
-            let skip: bool = !overlaps || (!unknown_content && w.content == CONTENT_VACATED && w.only_carrier_above_referent);
+            let overlaps: bool8 = backings_overlap(watched, w.backing, segments);
+            let unknown_content: bool8 = w.content != CONTENT_ESTABLISHED && w.content != CONTENT_VACATED;
+            let skip: bool8 = !overlaps || (!unknown_content && w.content == CONTENT_VACATED && w.only_carrier_above_referent);
             match skip {
                 true -> eval_edge_writes_span(writes, end_index, cursor + 1u64, asked, watched, segments, ended_so_far),
                 false -> {
-                    let ends: bool = cleanup_write_ends(asked, watched, w.backing, segments);
-                    let unestablished: bool = unknown_content || (w.content == CONTENT_VACATED && (asked != ASKED_CASE || ends));
+                    let ends: bool8 = cleanup_write_ends(asked, watched, w.backing, segments);
+                    let unestablished: bool8 = unknown_content || (w.content == CONTENT_VACATED && (asked != ASKED_CASE || ends));
                     match unestablished {
                         true -> EdgeArrivalEval { unestablished: true, ended: true },
                         false -> eval_edge_writes_span(writes, end_index, cursor + 1u64, asked, watched, segments, ended_so_far || ends)
@@ -848,9 +848,9 @@ public machine cleanup_arrival_indexed(
         edge_index: u64,
         target_block: u64,
         segments: @[PathSeg],
-        saw_target_edge: bool,
-        any_ended: bool,
-        all_edges_restored: bool
+        saw_target_edge: bool8,
+        any_ended: bool8,
+        all_edges_restored: bool8
     ) -> u64
         requires write_count <= writes.length
         requires edge_count <= edges.length
@@ -938,21 +938,21 @@ public data RecastUsePair [copy] {
 }
 
 public data RecastUseCsrOutcome [copy] {
-    ok: bool;
+    ok: bool8;
     total_points: u64;
 }
 
 machine recast_location_lt(
     left: RecastLocation,
     right: RecastLocation
-) -> bool {
+) -> bool8 {
     left.block_id < right.block_id || (left.block_id == right.block_id && left.position < right.position)
 }
 
 machine recast_location_eq(
     left: RecastLocation,
     right: RecastLocation
-) -> bool {
+) -> bool8 {
     left.block_id == right.block_id && left.position == right.position
 }
 
@@ -972,7 +972,7 @@ public machine build_recast_use_csr(
         true -> RecastUseCsrOutcome { ok: false, total_points: 0u64 },
         false -> {
             zero_u32(offsets_out, 0u64, recast_count + 1u64);
-            let counted_ok: bool = count_pass(recast_count, pairs, pair_count, offsets_out, 0u64);
+            let counted_ok: bool8 = count_pass(recast_count, pairs, pair_count, offsets_out, 0u64);
             transition !counted_ok {
                 true -> RecastUseCsrOutcome { ok: false, total_points: 0u64 },
                 false -> {
@@ -1008,7 +1008,7 @@ public machine build_recast_use_csr(
         pair_count: u64,
         offsets: @mutable [u32],
         i: u64
-    ) -> bool
+    ) -> bool8
         requires pair_count <= pairs.length && pair_count <= 4294967295u64
         requires recast_count <= 4294967295u64 && recast_count < offsets.length && i <= pair_count
         terminates by pair_count - i {
@@ -1103,7 +1103,7 @@ public machine build_recast_use_csr(
     machine bucket_is_nondecreasing(
         slice: @[RecastLocation],
         i: u64
-    ) -> bool
+    ) -> bool8
         requires i >= 1u64 && i <= slice.length
         terminates by slice.length - i {
         transition i < slice.length {
@@ -1221,7 +1221,7 @@ public machine build_recast_use_csr(
             false -> write_pos,
             true -> {
                 let item: RecastLocation = points[read_pos];
-                let is_dup: bool = write_pos > bucket_start && recast_location_eq(points[write_pos - 1u64], item);
+                let is_dup: bool8 = write_pos > bucket_start && recast_location_eq(points[write_pos - 1u64], item);
                 match is_dup {
                     true -> dedup_sorted_bucket(points, bucket_start, write_pos, read_pos + 1u64, orig_end),
                     false -> {

@@ -5,10 +5,10 @@ use domain_issuance_and_conservation.omg as issuance;
 use package_requirements_and_owned.omg as requirements;
 
 public machine supply_packages_excludes_machine(
-    has_checked_declaration: bool,
+    has_checked_declaration: bool8,
     routes: @[|issuance|::IssuerRouteCheck],
     len: u64
-) -> bool
+) -> bool8
     requires len <= routes.length {
     |issuance|::excludes_machine(has_checked_declaration, routes, len)
 }
@@ -29,7 +29,7 @@ public machine supply_packages_fields_are_identical(
     pub_len: u64,
     supplied_fields: @[u64],
     sup_len: u64
-) -> bool
+) -> bool8
     requires pub_len <= public_fields.length
     requires sup_len <= supplied_fields.length {
     |requirements|::fields_are_identical(public_fields, pub_len, supplied_fields, sup_len)
@@ -57,8 +57,8 @@ public machine supply_packages_requirements_same_with_scratch(
     pub_flen: u64,
     supplied_fields: @[u64],
     sup_flen: u64,
-    used: @mutable [bool]
-) -> bool
+    used: @mutable [bool8]
+) -> bool8
     requires pub_clen <= public_clauses.length
     requires act_clen <= actual_clauses.length
     requires pub_flen <= public_fields.length
@@ -70,7 +70,7 @@ public machine supply_packages_follow_owned_origin_with_scratch(
     nodes: @[|requirements|::OwnedOriginNode],
     len: u64,
     start_place: u64,
-    seen: @mutable [bool]
+    seen: @mutable [bool8]
 ) -> |requirements|::OwnedOriginResult
     requires len <= nodes.length {
     |requirements|::follow_owned_origin_with_scratch(nodes, len, start_place, seen)
@@ -79,7 +79,7 @@ public machine supply_packages_follow_owned_origin_with_scratch(
 public machine supply_packages_lender_interner_intern_slices(
     entries: @mutable [|requirements|::LenderKey],
     len: u64,
-    using_open_slots: bool,
+    using_open_slots: bool8,
     slots: @mutable [u64],
     key: |requirements|::LenderKey
 ) -> |requirements|::LenderInternSliceOutcome {

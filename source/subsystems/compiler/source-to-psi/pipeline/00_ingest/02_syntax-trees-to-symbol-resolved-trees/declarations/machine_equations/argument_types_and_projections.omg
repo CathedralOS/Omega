@@ -21,8 +21,8 @@ public const ALEN_OPEN_BINDER: u8 = 2u8;
 
 public data ArgTypeNode [copy] {
     kind: u8;
-    is_open_binder: bool;
-    is_nominal_data: bool;
+    is_open_binder: bool8;
+    is_nominal_data: bool8;
     symbol_id: u32;
     child: u32;
     array_len_kind: u8;
@@ -57,7 +57,7 @@ machine is_type_closed_step(
     worklist: @mutable [u32],
     top: u64,
     budget: u64
-) -> bool
+) -> bool8
     terminates by budget {
     match top == 0u64 {
         true -> true,
@@ -143,7 +143,7 @@ public machine is_type_closed_iterative(
     extra_children: @[u32],
     root: u32,
     worklist: @mutable [u32]
-) -> bool {
+) -> bool8 {
     match worklist.length == 0u64 {
         true -> false,
         false -> {
@@ -158,7 +158,7 @@ public machine is_type_closed_iterative(
 }
 
 public data NominalOwnerOutcome [copy] {
-    found: bool;
+    found: bool8;
     owner_symbol: u32;
 }
 
@@ -215,10 +215,10 @@ public const PROJ_ROUTE_NAMED_FIELD: u8 = 2u8;
 public const PROJ_ROUTE_GENERIC_EQUATION_FIELD: u8 = 3u8;
 
 public machine classify_member_projection_route(
-    has_direct_member_declared_type: bool,
-    has_case_variant: bool,
-    receiver_resolved_field: bool,
-    receiver_is_generic_application: bool
+    has_direct_member_declared_type: bool8,
+    has_case_variant: bool8,
+    receiver_resolved_field: bool8,
+    receiver_is_generic_application: bool8
 ) -> u8 {
     match has_direct_member_declared_type {
         true -> PROJ_ROUTE_DIRECT_MEMBER_SYMBOL,

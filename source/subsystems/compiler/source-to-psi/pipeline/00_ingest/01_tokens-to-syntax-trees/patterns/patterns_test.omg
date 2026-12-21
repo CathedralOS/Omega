@@ -32,7 +32,7 @@ public machine with_patterns_bufs<const Test: PatternsTestFn>()
 }
 
 machine require_true(
-    ok: bool
+    ok: bool8
 )
     crashes? Trap {
     transition ok {

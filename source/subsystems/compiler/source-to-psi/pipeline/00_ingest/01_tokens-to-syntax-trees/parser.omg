@@ -198,9 +198,9 @@ machine parse_definition(
     stream: @|tokens|::CompactTokenStream,
     cursor: |input|::ParserCursor,
     generation: u32,
-    visible: bool,
+    visible: bool8,
     word: u32,
-    boundary_let: bool,
+    boundary_let: bool8,
     roots: @mutable ParsedRootItems,
     ref_stack: @mutable |refs|::Stack
 ) -> DefinitionResult
@@ -291,7 +291,7 @@ machine has_target_machine_prefix_after(
     stream: @|tokens|::CompactTokenStream,
     after: |input|::ParserCursor,
     next_word: @[u8]
-) -> bool {
+) -> bool8 {
     let head: |input|::ParserCursor = match |keywords|::lexeme_equals(next_word, "boundary") {
         true -> |input|::cursor_advance(stream, after),
         false -> after
@@ -315,12 +315,12 @@ machine parse_input_items(
     crashes? Trap {
     roots.count = slot;
     let used: u32 = roots.used;
-    let has_public: bool = |input|::cursor_code(stream, cursor) == |tokens|::KEYWORD_BASE + |keywords|::KW_PUBLIC;
+    let has_public: bool8 = |input|::cursor_code(stream, cursor) == |tokens|::KEYWORD_BASE + |keywords|::KW_PUBLIC;
     let keyword: |input|::ParserCursor = match has_public {
         true -> |input|::cursor_advance(stream, cursor),
         false -> cursor
     };
-    let duplicate_public: bool = has_public && |input|::cursor_code(stream, keyword) == |tokens|::KEYWORD_BASE + |keywords|::KW_PUBLIC;
+    let duplicate_public: bool8 = has_public && |input|::cursor_code(stream, keyword) == |tokens|::KEYWORD_BASE + |keywords|::KW_PUBLIC;
     let span: |tokens|::TokenSpan = |tokens|::stream_span(stream, keyword.pos);
     let spelling: @[u8] = |text|::spelling(source, span);
     transition {
@@ -334,21 +334,21 @@ machine parse_input_items(
         _ -> {
             let start: u64 = span.start as u64;
             let end: u64 = span.end as u64;
-            let visible: bool = keyword.pos != cursor.pos;
+            let visible: bool8 = keyword.pos != cursor.pos;
             let code: u8 = |input|::cursor_code(stream, keyword);
             let word: u32 = |items|::classify_top_level_item_word(code, spelling);
             let after: |input|::ParserCursor = |input|::cursor_advance(stream, keyword);
-            let boundary: bool = word == |items|::ITEM_WORD_BOUNDARY;
-            let is_name: bool = code == |tokens|::KIND_IDENTIFIER && (word == |items|::ITEM_WORD_OTHER || word == |items|::ITEM_WORD_ASM || word == |items|::ITEM_WORD_RETIRED_SATISFIES
+            let boundary: bool8 = word == |items|::ITEM_WORD_BOUNDARY;
+            let is_name: bool8 = code == |tokens|::KIND_IDENTIFIER && (word == |items|::ITEM_WORD_OTHER || word == |items|::ITEM_WORD_ASM || word == |items|::ITEM_WORD_RETIRED_SATISFIES
                 || word == |items|::ITEM_WORD_RETIRED_MODULE);
             let next_span: |tokens|::TokenSpan = |tokens|::stream_span(stream, after.pos);
             let next_word: @[u8] = |text|::spelling(source, next_span);
             let kind: u32 = |items|::classify_boundary_item_word(|input|::cursor_code(stream, after), next_word);
-            let boundary_trait: bool = boundary && kind == |items|::BOUNDARY_ITEM_TRAIT && |keywords|::lexeme_equals(next_word, "trait");
-            let boundary_machine: bool = boundary && kind == |items|::BOUNDARY_ITEM_MACHINE;
-            let assembly_machine: bool = word == |items|::ITEM_WORD_ASM && kind == |items|::BOUNDARY_ITEM_MACHINE;
-            let boundary_let: bool = boundary && kind == |items|::BOUNDARY_ITEM_LET;
-            let boundary_data: bool = boundary && kind == |items|::BOUNDARY_ITEM_DATA;
+            let boundary_trait: bool8 = boundary && kind == |items|::BOUNDARY_ITEM_TRAIT && |keywords|::lexeme_equals(next_word, "trait");
+            let boundary_machine: bool8 = boundary && kind == |items|::BOUNDARY_ITEM_MACHINE;
+            let assembly_machine: bool8 = word == |items|::ITEM_WORD_ASM && kind == |items|::BOUNDARY_ITEM_MACHINE;
+            let boundary_let: bool8 = boundary && kind == |items|::BOUNDARY_ITEM_LET;
+            let boundary_data: bool8 = boundary && kind == |items|::BOUNDARY_ITEM_DATA;
             let head: |input|::ParserCursor = match boundary || assembly_machine {
                 true -> |input|::cursor_advance(stream, after),
                 false -> after
@@ -551,7 +551,7 @@ machine resolve_root_operands(
             match needed.needs_root_operand_traits {
                 false -> {},
                 true -> {
-                    let named: bool = record(source, @roots.items[..count], "Build", true, 0);
+                    let named: bool8 = record(source, @roots.items[..count], "Build", true, 0);
                     resolve(source, @roots.items[..count], @roots.tables, named, @mutable pending.rows[..used], 0);
                 }
             };
@@ -563,16 +563,16 @@ machine resolve_root_operands(
         source: @[u8],
         items: @[Root],
         name: @[u8],
-        include_alias: bool,
+        include_alias: bool8,
         i: u64
-    ) -> bool
+    ) -> bool8
         requires i <= items.length
         terminates by items.length - i {
         transition i == items.length {
             true -> false,
             false -> {
                 let item: Root = items[i];
-                let found: bool = match item {
+                let found: bool8 = match item {
                     Root::Trait { declaration } -> |root_operands|::named(source, declaration.name, name),
                     Root::Conformance { declaration } -> include_alias && |root_operands|::named(source, declaration.alias, name),
                     _ -> false
@@ -589,7 +589,7 @@ machine resolve_root_operands(
         source: @[u8],
         items: @[Root],
         tables: @|trees|::SyntaxTreeTables,
-        named: bool,
+        named: bool8,
         rows: @mutable [|uses|::Occurrence],
         i: u64
     )
@@ -604,7 +604,7 @@ machine resolve_root_operands(
                         let name: |ids|::Identifier = |root_operands|::schema_name(tables, schema);
                         let start: u64 = name.source_span.span.start;
                         let end: u64 = name.source_span.span.end;
-                        let local: bool = start < end && end <= source.length && record(source, items, @source[start..end], false, 0);
+                        let local: bool8 = start < end && end <= source.length && record(source, items, @source[start..end], false, 0);
                         match named || local {
                             true -> {
                                 rows[i].role = |uses|::QualifierUse::Host;
@@ -625,7 +625,7 @@ machine retain_spellings(
     stream: @|tokens|::CompactTokenStream,
     index: u64,
     pool: @mutable |string_pool|::StringPool
-) -> bool
+) -> bool8
     requires index <= |tokens|::COMPACT_MAX_TOKENS
     terminates by |tokens|::COMPACT_MAX_TOKENS - index {
     transition {
@@ -665,7 +665,7 @@ machine retain_spellings(
 // Paths split by trivia use the parser's owned identifier storage.
 machine path_token(
     code: u8
-) -> bool {
+) -> bool8 {
     code == |tokens|::KIND_IDENTIFIER || |tokens|::compact_is_keyword(code) || code == |input|::PUNCT_PIPE || code == |input|::PUNCT_COLON_COLON
 }
 

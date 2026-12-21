@@ -3,7 +3,7 @@ use scope.omg as sc;
 
 public machine joins_propagate_edge_view_root(
     source_root: |inf|::ViewRootState,
-    edge_exact: bool
+    edge_exact: bool8
 ) -> |inf|::ViewRootState {
     |inf|::propagate_edge_view_root(source_root, edge_exact)
 }
@@ -12,9 +12,9 @@ public machine joins_solve_forwarded_view_roots_worklist(
     place_count: u64,
     edge_offsets: @[u32],
     edge_targets: @[u32],
-    edge_exacts: @[bool],
+    edge_exacts: @[bool8],
     roots: @mutable [|inf|::ViewRootState],
-    in_worklist: @mutable [bool],
+    in_worklist: @mutable [bool8],
     worklist: @mutable [u32]
 ) -> u64
     requires place_count <= 4294967295u64
@@ -31,7 +31,7 @@ public machine joins_solve_monotone_bound_drops_worklist(
     dep_targets: @[u32],
     dep_preserve_masks: @[u8],
     bound_masks: @mutable [u8],
-    in_worklist: @mutable [bool],
+    in_worklist: @mutable [bool8],
     worklist: @mutable [u32]
 ) -> u64
     requires value_count <= 4294967295u64
@@ -76,7 +76,7 @@ public machine joins_collect_dominating_rows_intrusive_csr(
 public machine joins_dom_dominates(
     a: |sc|::DomInterval,
     b: |sc|::DomInterval
-) -> bool {
+) -> bool8 {
     |sc|::dom_dominates(a, b)
 }
 
@@ -84,14 +84,14 @@ public machine joins_in_scope_into(
     places: @[|sc|::PlaceRootInfo],
     values: @[|sc|::ValueRowInfo],
     doms: @[|sc|::DomInterval],
-    has_doms: bool,
+    has_doms: bool8,
     block: u64,
     entry_reads: @[u64],
     nodes: @[|sc|::PropNode],
     children: @[u64],
     root_node: u64,
     stack: @mutable [u64]
-) -> bool {
+) -> bool8 {
     |sc|::in_scope_into(places, values, doms, has_doms, block, entry_reads, nodes, children, root_node, stack)
 }
 
@@ -99,7 +99,7 @@ public machine joins_normalize_connective_into(
     nodes: @[|sc|::PropNode],
     children: @[u64],
     parts: @[u64],
-    conjunction: bool,
+    conjunction: bool8,
     flat_out: @mutable [u64],
     stack: @mutable [u64]
 ) -> |sc|::ConnectiveResult

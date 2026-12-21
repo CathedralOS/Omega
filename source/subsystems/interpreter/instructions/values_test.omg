@@ -9,7 +9,7 @@ public trait ValueTests {
 }
 
 machine require_ok(
-    condition: bool
+    condition: bool8
 )
     crashes? Trap {
     transition condition {

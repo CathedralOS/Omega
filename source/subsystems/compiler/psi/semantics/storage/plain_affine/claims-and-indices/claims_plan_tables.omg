@@ -41,14 +41,14 @@ public data FrontierRow [copy] {
 }
 
 public data FrontierHit [copy] {
-    found: bool;
+    found: bool8;
     claim_count: u64;
     first_claim_id: u64;
 }
 
 public data PlanTableSliceState [copy] {
     len: u64;
-    using_open_slots: bool;
+    using_open_slots: bool8;
 }
 
 public data AssignedClaimRosterSliceState [copy] {
@@ -60,11 +60,11 @@ public data AssignedClaimRosterSliceState [copy] {
 public data ClaimsPlanSiteTables [copy] {
     frontiers: [FrontierRow; 32];
     frontier_len: u64;
-    frontier_using_open_slots: bool;
+    frontier_using_open_slots: bool8;
     frontier_slots: [u64; 64];
     unreachable: [InvocationSiteKey; 32];
     unreachable_len: u64;
-    unreachable_using_open_slots: bool;
+    unreachable_using_open_slots: bool8;
     unreachable_slots: [u64; 64];
 }
 
@@ -264,7 +264,7 @@ machine frontier_find_open_slice(
 }
 
 machine frontier_find_row_slice(
-    using_open_slots: bool,
+    using_open_slots: bool8,
     frontiers: @[FrontierRow],
     slots: @[u64],
     row_count: u64,
@@ -295,7 +295,7 @@ public machine plan_record_frontier_slice(
     site: InvocationSiteKey,
     claim_count: u64,
     first_claim_id: u64
-) -> bool
+) -> bool8
     reaches none {
     let row_count: u64 = state.len;
     match row_count <= frontiers.length && (!state.using_open_slots || slots.length > 0u64) {
@@ -316,7 +316,7 @@ public machine plan_record_frontier_slice(
                         false -> false,
                         true -> {
                             let next_count: u64 = row_count + 1u64;
-                            let needs_open: bool = state.using_open_slots || next_count > PLAN_INLINE_LIMIT;
+                            let needs_open: bool8 = state.using_open_slots || next_count > PLAN_INLINE_LIMIT;
                             match needs_open && slots.length <= next_count {
                                 true -> false,
                                 false -> {
@@ -357,13 +357,13 @@ public machine plan_record_frontier(
     site: InvocationSiteKey,
     claim_count: u64,
     first_claim_id: u64
-) -> bool
+) -> bool8
     reaches none {
     mutable state: PlanTableSliceState = PlanTableSliceState {
         len: plan.frontier_len,
         using_open_slots: plan.frontier_using_open_slots
     };
-    let ok: bool = plan_record_frontier_slice(@mutable state, @mutable plan.frontiers[..], @mutable plan.frontier_slots[..], site, claim_count, first_claim_id);
+    let ok: bool8 = plan_record_frontier_slice(@mutable state, @mutable plan.frontiers[..], @mutable plan.frontier_slots[..], site, claim_count, first_claim_id);
     plan.frontier_len = state.len;
     plan.frontier_using_open_slots = state.using_open_slots;
     ok
@@ -436,7 +436,7 @@ machine unreachable_find_linear_slice(
     row_position: u64,
     row_count: u64,
     site: InvocationSiteKey
-) -> bool
+) -> bool8
     requires row_count <= unreachable.length
     requires row_position <= row_count
     reaches none
@@ -458,7 +458,7 @@ machine unreachable_find_open_slice(
     slot_index: u64,
     row_count: u64,
     site: InvocationSiteKey
-) -> bool
+) -> bool8
     requires row_count <= unreachable.length
     requires slots.length > 0u64
     requires slot_index < slots.length
@@ -490,7 +490,7 @@ public machine plan_call_is_unreachable_slice(
     unreachable: @[InvocationSiteKey],
     slots: @[u64],
     site: InvocationSiteKey
-) -> bool
+) -> bool8
     reaches none {
     let row_count: u64 = state.len;
     match row_count > 0u64 && row_count <= unreachable.length && (!state.using_open_slots || slots.length > 0u64) {
@@ -510,7 +510,7 @@ public machine plan_call_is_unreachable_slice(
 public machine plan_call_is_unreachable(
     plan: @ClaimsPlanSiteTables,
     site: InvocationSiteKey
-) -> bool
+) -> bool8
     reaches none {
     let state: PlanTableSliceState = PlanTableSliceState {
         len: plan.unreachable_len,
@@ -525,7 +525,7 @@ public machine plan_mark_unreachable_slice(
     unreachable: @mutable [InvocationSiteKey],
     slots: @mutable [u64],
     site: InvocationSiteKey
-) -> bool
+) -> bool8
     reaches none {
     let row_count: u64 = state.len;
     match row_count <= unreachable.length && (!state.using_open_slots || slots.length > 0u64) {
@@ -539,7 +539,7 @@ public machine plan_mark_unreachable_slice(
                         false -> false,
                         true -> {
                             let next_count: u64 = row_count + 1u64;
-                            let needs_open: bool = state.using_open_slots || next_count > PLAN_INLINE_LIMIT;
+                            let needs_open: bool8 = state.using_open_slots || next_count > PLAN_INLINE_LIMIT;
                             match needs_open && slots.length <= next_count {
                                 true -> false,
                                 false -> {
@@ -574,13 +574,13 @@ public machine plan_mark_unreachable_slice(
 public machine plan_mark_unreachable(
     plan: @mutable ClaimsPlanSiteTables,
     site: InvocationSiteKey
-) -> bool
+) -> bool8
     reaches none {
     mutable state: PlanTableSliceState = PlanTableSliceState {
         len: plan.unreachable_len,
         using_open_slots: plan.unreachable_using_open_slots
     };
-    let ok: bool = plan_mark_unreachable_slice(@mutable state, @mutable plan.unreachable[..], @mutable plan.unreachable_slots[..], site);
+    let ok: bool8 = plan_mark_unreachable_slice(@mutable state, @mutable plan.unreachable[..], @mutable plan.unreachable_slots[..], site);
     plan.unreachable_len = state.len;
     plan.unreachable_using_open_slots = state.using_open_slots;
     ok
@@ -685,7 +685,7 @@ public machine roster_contains_slice(
     dense_words: @[u64],
     sparse_slots: @[u64],
     id: u64
-) -> bool
+) -> bool8
     reaches none {
     match id == 0u64 {
         true -> false,
@@ -717,7 +717,7 @@ public machine roster_contains_slice(
 public machine roster_contains(
     roster: @AssignedClaimRoster,
     id: u64
-) -> bool
+) -> bool8
     reaches none {
     roster_contains_slice(@roster.dense_words[..], @roster.sparse_slots[..], id)
 }
@@ -842,7 +842,7 @@ public data SiteRowsSummary [copy] {
 }
 
 public data SiteRowsHit [copy] {
-    found: bool;
+    found: bool8;
     row_count: u64;
     first_claim_id: u64;
     first_arg_index: u32;
@@ -853,7 +853,7 @@ public data SiteRowsHit [copy] {
 public data ClaimsPlanSiteRows [copy] {
     rows: [SiteRowsSummary; 32];
     len: u64;
-    using_open_slots: bool;
+    using_open_slots: bool8;
     slots: [u64; 64];
 }
 
@@ -942,7 +942,7 @@ machine site_rows_find_open_slice(
 }
 
 machine site_rows_find_row_slice(
-    using_open_slots: bool,
+    using_open_slots: bool8,
     rows: @[SiteRowsSummary],
     slots: @[u64],
     row_count: u64,
@@ -973,7 +973,7 @@ public machine site_rows_record_slice(
     row_count: u64,
     first_claim_id: u64,
     first_arg_index: u32
-) -> bool
+) -> bool8
     reaches none {
     let current_len: u64 = state.len;
     match current_len <= rows.length && (!state.using_open_slots || slots.length > 0u64) {
@@ -996,7 +996,7 @@ public machine site_rows_record_slice(
                         false -> false,
                         true -> {
                             let next_len: u64 = current_len + 1u64;
-                            let needs_open: bool = state.using_open_slots || next_len > PLAN_INLINE_LIMIT;
+                            let needs_open: bool8 = state.using_open_slots || next_len > PLAN_INLINE_LIMIT;
                             match needs_open && slots.length <= next_len {
                                 true -> false,
                                 false -> {
@@ -1034,10 +1034,10 @@ public machine site_rows_record(
     row_count: u64,
     first_claim_id: u64,
     first_arg_index: u32
-) -> bool
+) -> bool8
     reaches none {
     mutable state: PlanTableSliceState = PlanTableSliceState { len: table.len, using_open_slots: table.using_open_slots };
-    let ok: bool = site_rows_record_slice(@mutable state, @mutable table.rows[..], @mutable table.slots[..], site, row_count, first_claim_id, first_arg_index);
+    let ok: bool8 = site_rows_record_slice(@mutable state, @mutable table.rows[..], @mutable table.slots[..], site, row_count, first_claim_id, first_arg_index);
     table.len = state.len;
     table.using_open_slots = state.using_open_slots;
     ok
@@ -1093,7 +1093,7 @@ public machine site_rows_at(
 }
 
 public data ReleasedClaimHit [copy] {
-    found: bool;
+    found: bool8;
     claim_id: u64;
 }
 
@@ -1104,7 +1104,7 @@ public machine released_claim_record_slice(
     slots: @mutable [u64],
     operation_id: u64,
     claim_id: u64
-) -> bool
+) -> bool8
     reaches none {
     let site: InvocationSiteKey = InvocationSiteKey {
         kind: SITE_OPERATION,
@@ -1119,7 +1119,7 @@ public machine released_claim_record(
     table: @mutable ClaimsPlanSiteRows,
     operation_id: u64,
     claim_id: u64
-) -> bool
+) -> bool8
     reaches none {
     let site: InvocationSiteKey = InvocationSiteKey {
         kind: SITE_OPERATION,

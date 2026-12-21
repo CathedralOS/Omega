@@ -51,15 +51,15 @@ public data LiveOwnerEntry [copy] {
 }
 
 public data DirectWalkerEligibility [copy] {
-    eligible: bool;
-    root_has_byte_storage: bool;
+    eligible: bool8;
+    root_has_byte_storage: bool8;
 }
 
 public data ArrayDimensionStep [copy] {
     index_value: u64;
     dimension_length: u64;
-    segment_is_fixed_index: bool;
-    shape_is_literal_fixed_array: bool;
+    segment_is_fixed_index: bool8;
+    shape_is_literal_fixed_array: bool8;
 }
 
 public data ArrayOffsetResult [copy] {
@@ -114,10 +114,10 @@ machine borrowed_entry_handle(
 }
 
 public machine admit_observation_root(
-    instance_closed: bool,
+    instance_closed: bool8,
     root_kind: u32,
     execution_result_kind: u32,
-    has_unparked_host_call: bool,
+    has_unparked_host_call: bool8,
     borrowed_indices: @[u32],
     argument_index: u32
 ) -> ObservationRootAdmitResult {
@@ -172,8 +172,8 @@ machine verify_live_owners_for_walker(
     target_opaque_identity: u64,
     target_path_fingerprint: u64,
     target_structural_type_id: u64,
-    found_match: bool
-) -> bool
+    found_match: bool8
+) -> bool8
     requires owner_index <= owner_count
     terminates by owner_count - owner_index {
     match owner_index == owner_count || owner_index >= live_owners.length {
@@ -215,7 +215,7 @@ machine any_byte_storage_for_identity(
     entry_index: u64,
     entry_count: u64,
     target_opaque_identity: u64
-) -> bool
+) -> bool8
     requires entry_index <= entry_count
     terminates by entry_count - entry_index {
     match entry_index == entry_count || entry_index >= byte_storage_identities.length {
@@ -231,9 +231,9 @@ machine any_byte_storage_for_identity(
 public machine evaluate_direct_walker_eligibility(
     value_structural_type_id: u64,
     expected_root_type_id: u64,
-    has_byte_region_overlays: bool,
-    is_backed_owner: bool,
-    has_conflicting_activation_owner: bool,
+    has_byte_region_overlays: bool8,
+    is_backed_owner: bool8,
+    has_conflicting_activation_owner: bool8,
     value_opaque_identity: u64,
     value_path_fingerprint: u64,
     live_owners: @[LiveOwnerEntry],
@@ -261,21 +261,21 @@ public machine evaluate_direct_walker_eligibility(
 public machine evaluate_direct_walker_eligibility_with_zeroed(
     value_structural_type_id: u64,
     expected_root_type_id: u64,
-    has_byte_region_overlays: bool,
-    is_backed_owner: bool,
-    has_conflicting_activation_owner: bool,
+    has_byte_region_overlays: bool8,
+    is_backed_owner: bool8,
+    has_conflicting_activation_owner: bool8,
     value_opaque_identity: u64,
     value_path_fingerprint: u64,
     live_owners: @[LiveOwnerEntry],
     live_owner_count: u64,
     byte_storage_identities: @[u64],
     byte_storage_count: u64,
-    has_zeroed_elements: bool
+    has_zeroed_elements: bool8
 ) -> DirectWalkerEligibility {
     match value_structural_type_id != expected_root_type_id || has_byte_region_overlays || live_owner_count > live_owners.length || byte_storage_count > byte_storage_identities.length {
         true -> DirectWalkerEligibility { eligible: false, root_has_byte_storage: false },
         false -> {
-            let owners_valid: bool = match is_backed_owner {
+            let owners_valid: bool8 = match is_backed_owner {
                 true -> true,
                 false ->
                     !has_conflicting_activation_owner && verify_live_owners_for_walker(
@@ -307,18 +307,18 @@ public machine evaluate_direct_walker_eligibility_with_zeroed(
 
 public data ByteLeafObservationOutcome [copy] {
     status: u32;
-    is_zeroed_view: bool;
+    is_zeroed_view: bool8;
     byte_length: u64;
 }
 
 // Mirrors `observe_leaf_with_root` for `StorageLeafKind::ByteArray`:
 // returns materialized bytes, else O(1) zeroed view from `RepeatedZeroedElement`, else `OpaqueContents`.
 public machine observe_byte_array_leaf_storage(
-    has_materialized_storage: bool,
+    has_materialized_storage: bool8,
     materialized_length: u64,
-    has_zeroed_byte_array: bool,
+    has_zeroed_byte_array: bool8,
     zeroed_length: u64,
-    is_initialized_empty: bool
+    is_initialized_empty: bool8
 ) -> ByteLeafObservationOutcome {
     match is_initialized_empty {
         true -> ByteLeafObservationOutcome { status: OBS_OK, is_zeroed_view: false, byte_length: 0u64 },
@@ -368,13 +368,13 @@ machine count_matching_field_ids_capped(
 }
 
 public machine validate_walker_scalar_field_observation(
-    field_is_erased: bool,
+    field_is_erased: bool8,
     field_kind: u32,
-    storage_is_fragmented: bool,
+    storage_is_fragmented: bool8,
     field_ids: @[u64],
     field_count: u64,
     target_field_id: u64,
-    value_satisfies_field: bool
+    value_satisfies_field: bool8
 ) -> u32 {
     match field_is_erased || field_kind == OBS_FIELD_ERASED || field_kind == OBS_FIELD_ATOMIC || field_kind == OBS_FIELD_ATOMIC_BOUNDED_INT {
         true -> OBS_ERR_UNKNOWN_PATH,
@@ -391,15 +391,15 @@ public machine validate_walker_scalar_field_observation(
 }
 
 public machine validate_byte_view_descriptor_home(
-    has_stored_descriptor: bool,
-    stored_home_present: bool,
-    home_type_matches: bool,
-    home_identity_matches: bool,
-    home_path_matches: bool,
-    binding_matches_shared_home: bool,
-    has_returned_root: bool,
-    path_is_empty: bool,
-    has_returned_byte_sequence: bool
+    has_stored_descriptor: bool8,
+    stored_home_present: bool8,
+    home_type_matches: bool8,
+    home_identity_matches: bool8,
+    home_path_matches: bool8,
+    binding_matches_shared_home: bool8,
+    has_returned_root: bool8,
+    path_is_empty: bool8,
+    has_returned_byte_sequence: bool8
 ) -> u32 {
     match has_stored_descriptor {
         true ->
@@ -417,14 +417,14 @@ public machine validate_byte_view_descriptor_home(
 }
 
 public machine validate_case_observation_path(
-    has_selected_case: bool,
+    has_selected_case: bool8,
     selected_case_id: u32,
     path_length: u64,
-    path_is_case_then_field: bool,
+    path_is_case_then_field: bool8,
     requested_case_id: u32,
-    field_found: bool,
-    contents_is_scalar: bool,
-    stored_scalar_matches: bool
+    field_found: bool8,
+    contents_is_scalar: bool8,
+    stored_scalar_matches: bool8
 ) -> u32 {
     match !has_selected_case {
         true -> OBS_ERR_MALFORMED,
@@ -508,8 +508,8 @@ public machine compute_scalar_array_observation_offset(
     total_elements: u64,
     steps: @[ArrayDimensionStep],
     step_count: u64,
-    terminal_is_primitive_scalar: bool,
-    element_scalar_type_matches: bool
+    terminal_is_primitive_scalar: bool8,
+    element_scalar_type_matches: bool8
 ) -> ArrayOffsetResult {
     match step_count > steps.length {
         true -> ArrayOffsetResult { status: OBS_ERR_MALFORMED, linear_offset: 0u64 },
@@ -580,7 +580,7 @@ public data HostAtomPathStep [copy] {
     segment_kind: u32;
     case_id: u32;
     carrier_type_id: u64;
-    has_case_tag: bool;
+    has_case_tag: bool8;
     tag_structural_type_id: u64;
     tag_case_id: u32;
 }
@@ -591,29 +591,29 @@ public data BorrowedEntryHostAtomResult [copy] {
 }
 
 public data LeafObservationInput [copy] {
-    leaf_found: bool;
+    leaf_found: bool8;
     leaf_kind: u32;
     declaration_shape_kind: u32;
-    destination_matches_selected_prefix: bool;
-    forward_host_atom_ok: bool;
-    selected_differs_from_root: bool;
-    penultimate_segment_is_case: bool;
-    is_zero_len_byte_array: bool;
-    initialized_empty_array: bool;
-    has_byte_storage_entry: bool;
+    destination_matches_selected_prefix: bool8;
+    forward_host_atom_ok: bool8;
+    selected_differs_from_root: bool8;
+    penultimate_segment_is_case: bool8;
+    is_zero_len_byte_array: bool8;
+    initialized_empty_array: bool8;
+    has_byte_storage_entry: bool8;
 }
 
 public data LeafObservationPlan [copy] {
     status: u32;
     value_kind: u32;
-    use_retained_source_owner: bool;
+    use_retained_source_owner: bool8;
     byte_field_namespace: u32;
-    pass_returned_root_to_byte_view: bool;
+    pass_returned_root_to_byte_view: bool8;
 }
 
 // Mirrors `TerminalStorageWalker::observe_sum_case`.
 public machine validate_walker_sum_case_observation(
-    has_case_contents: bool,
+    has_case_contents: bool8,
     contents_structural_type_id: u64,
     expected_structural_type_id: u64
 ) -> u32 {
@@ -627,13 +627,13 @@ public machine validate_walker_sum_case_observation(
 // byte-storage overlap / prefix guards.
 public machine resolve_walker_primitive_scalar_endpoint(
     last_segment_kind: u32,
-    has_byte_storage: bool,
-    parent_has_byte_storage: bool,
-    scalar_is_u8: bool,
+    has_byte_storage: bool8,
+    parent_has_byte_storage: bool8,
+    scalar_is_u8: bool8,
     index_value: u64,
     parent_byte_storage_len: u64,
-    has_conflicting_primitive_storage: bool,
-    has_byte_storage_prefix: bool
+    has_conflicting_primitive_storage: bool8,
+    has_byte_storage_prefix: bool8
 ) -> PrimitiveScalarEndpointResult {
     transition {
         last_segment_kind > PATH_SEG_FIXED_INDEX -> PrimitiveScalarEndpointResult {
@@ -679,8 +679,8 @@ public machine resolve_walker_primitive_scalar_endpoint(
 
 // Mirrors `declaration.scalar_restriction` check in `TerminalStorageWalker::observe_primitive_scalar`.
 public machine validate_walker_primitive_scalar_restriction(
-    has_scalar_restriction: bool,
-    value_satisfies_restriction: bool
+    has_scalar_restriction: bool8,
+    value_satisfies_restriction: bool8
 ) -> u32 {
     match has_scalar_restriction && !value_satisfies_restriction {
         true -> OBS_ERR_MALFORMED,
@@ -691,10 +691,10 @@ public machine validate_walker_primitive_scalar_restriction(
 // Mirrors `TerminalStorageCursor::sequence_length` admission and view validation.
 public machine validate_cursor_sequence_length(
     cursor_target_kind: u32,
-    leaf_found: bool,
+    leaf_found: bool8,
     leaf_kind: u32,
     declaration_shape_kind: u32,
-    has_resolved_view: bool
+    has_resolved_view: bool8
 ) -> u32 {
     transition {
         cursor_target_kind != CURSOR_TARGET_BORROWED_ARGUMENT && cursor_target_kind != CURSOR_TARGET_STRUCTURAL_RESULT -> OBS_ERR_NOT_STRUCTURAL_RESULT,
@@ -707,13 +707,13 @@ public machine validate_cursor_sequence_length(
 // Mirrors `TerminalStorageCursor::descend_element` bounds and projected tip type checks.
 public machine validate_cursor_descend_element(
     cursor_target_kind: u32,
-    leaf_found: bool,
+    leaf_found: bool8,
     leaf_kind: u32,
     declaration_shape_kind: u32,
-    has_resolved_view: bool,
+    has_resolved_view: bool8,
     index: u64,
     view_length: u64,
-    has_projected_tip: bool,
+    has_projected_tip: bool8,
     projected_tip_type_id: u64,
     expected_element_type_id: u64
 ) -> u32 {
@@ -729,7 +729,7 @@ machine walk_host_atom_path(
     steps: @[HostAtomPathStep],
     step_index: u64,
     step_count: u64
-) -> bool
+) -> bool8
     requires step_index <= step_count
     terminates by step_count - step_index {
     match step_index == step_count || step_index >= steps.length {
@@ -750,15 +750,15 @@ machine walk_host_atom_path(
 
 // Mirrors `TerminalInstance::borrowed_entry_host_atom` lifecycle, path, and payload checks.
 public machine validate_borrowed_entry_host_atom(
-    instance_closed: bool,
-    has_normal_return: bool,
+    instance_closed: bool8,
+    has_normal_return: bool8,
     borrowed_indices: @[u32],
     argument_index: u32,
     steps: @[HostAtomPathStep],
     step_count: u64,
-    inline_empty_host_value_ok: bool,
+    inline_empty_host_value_ok: bool8,
     atom_payload_kind: u32,
-    forward_host_atom_ok: bool
+    forward_host_atom_ok: bool8
 ) -> BorrowedEntryHostAtomResult {
     transition {
         instance_closed -> BorrowedEntryHostAtomResult { outcome: HOST_ATOM_OUTCOME_ERR, status: OBS_ERR_MALFORMED },

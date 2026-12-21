@@ -21,28 +21,28 @@ public const INVOCATION_RESULT_BOUND_SERVICE: u32 = 1u32;
 
 public data BoundaryServiceDescriptor [copy] {
     service_id: u32;
-    has_type_or_lifetime_parameters: bool;
+    has_type_or_lifetime_parameters: bool8;
     parent_edge_start: u32;
     parent_edge_count: u32;
 }
 
 public data AuthoredReachReference [copy] {
     resolved_service_id: u32;
-    has_arguments: bool;
-    has_lifetime_arguments: bool;
+    has_arguments: bool8;
+    has_lifetime_arguments: bool8;
 }
 
 public data ServiceReachResolutionOutcome [copy] {
     status: u32;
-    has_authored_row: bool;
+    has_authored_row: bool8;
     closure_member_count: u64;
 }
 
 public data InvocationReferenceInput [copy] {
     name_hash: u64;
     resolved_service_id: u32;
-    has_arguments: bool;
-    has_lifetime_arguments: bool;
+    has_arguments: bool8;
+    has_lifetime_arguments: bool8;
 }
 
 public data InvocationBindingOutcome [copy] {
@@ -80,11 +80,11 @@ public data EvidenceForwardingRow [copy] {
 
 // Mirrors service_reaches.rs::resolve_application arity/generic validation.
 public machine validate_service_application(
-    service_is_generic: bool,
-    has_arguments: bool,
-    has_lifetime_arguments: bool
+    service_is_generic: bool8,
+    has_arguments: bool8,
+    has_lifetime_arguments: bool8
 ) -> u32 {
-    let is_applied: bool = has_arguments || has_lifetime_arguments;
+    let is_applied: bool8 = has_arguments || has_lifetime_arguments;
     match is_applied && service_is_generic == false {
         true -> REACH_ERR_APPLIED_NON_GENERIC_SERVICE,
         false ->
@@ -98,7 +98,7 @@ public machine validate_service_application(
 machine bitmap_is_set(
     bitmap: @[u64],
     service_id: u32
-) -> bool {
+) -> bool8 {
     let word_index: u64 = (service_id / 64u32) as u64;
     let bit_offset: u64 = (service_id % 64u32) as u64;
     match word_index < bitmap.length {
@@ -146,7 +146,7 @@ machine expand_service_closure(
             false -> {
                 let parent_service_id: u32 = edges[edge_index];
                 let parent_slot: u64 = parent_service_id as u64;
-                let already_seen: bool = bitmap_is_set(visited, parent_service_id);
+                let already_seen: bool8 = bitmap_is_set(visited, parent_service_id);
                 let next_tail: u64 = match already_seen == false && parent_slot < service_table.length && queue_tail < queue.length {
                     true -> {
                         bitmap_mark(visited, parent_service_id);
@@ -207,8 +207,8 @@ machine expand_service_closure(
 
 // Mirrors service_reaches.rs::validate_machine_service_reaches + resolve_authored_service_reach fused into a single pass.
 public machine resolve_authored_service_reaches_single_pass(
-    is_external_realization_leaf: bool,
-    has_keyword_span: bool,
+    is_external_realization_leaf: bool8,
+    has_keyword_span: bool8,
     authored_references: @[AuthoredReachReference],
     services: @[BoundaryServiceDescriptor],
     parent_edges: @[u32],
@@ -287,7 +287,7 @@ public machine resolve_authored_service_reaches_single_pass(
                                     closure_member_count: 0u64
                                 },
                             false -> {
-                                let already_seen: bool = bitmap_is_set(visited, reference.resolved_service_id);
+                                let already_seen: bool8 = bitmap_is_set(visited, reference.resolved_service_id);
                                 let next_seeded: u64 = match already_seen == false && seeded_count < queue.length {
                                     true -> {
                                         bitmap_mark(visited, reference.resolved_service_id);
@@ -309,14 +309,14 @@ public machine resolve_authored_service_reaches_single_pass(
 machine name_hash_in_slice(
     hashes: @[u64],
     target_hash: u64
-) -> bool {
+) -> bool8 {
     scan_loop(hashes, target_hash, 0u64)
 
     machine scan_loop(
         values: @[u64],
         target: u64,
         item_index: u64
-    ) -> bool
+    ) -> bool8
         requires item_index <= values.length
         terminates by values.length - item_index {
         transition item_index == values.length {
@@ -337,8 +337,8 @@ public machine resolve_invocation_reference(
     services: @[BoundaryServiceDescriptor],
     invocation: InvocationReferenceInput
 ) -> InvocationBindingOutcome {
-    let is_parameter: bool = name_hash_in_slice(parameter_name_hashes, invocation.name_hash);
-    let is_applied: bool = invocation.has_arguments || invocation.has_lifetime_arguments;
+    let is_parameter: bool8 = name_hash_in_slice(parameter_name_hashes, invocation.name_hash);
+    let is_applied: bool8 = invocation.has_arguments || invocation.has_lifetime_arguments;
     transition is_parameter {
         true -> {
             transition is_applied {
@@ -434,7 +434,7 @@ machine has_requires_binding_in_range(
     start_index: u64,
     remaining_count: u64,
     target_source_hash: u64
-) -> bool {
+) -> bool8 {
     scan_requires(requires_binding_hashes, start_index, remaining_count, target_source_hash)
 
     machine scan_requires(
@@ -442,7 +442,7 @@ machine has_requires_binding_in_range(
         binding_index: u64,
         remaining: u64,
         target_hash: u64
-    ) -> bool
+    ) -> bool8
         terminates by remaining {
         transition remaining == 0u64 || binding_index >= hashes.length {
             true -> false,
@@ -530,7 +530,7 @@ public machine bind_evidence_forwarding_owners(
             false -> {
                 let forwarding: EvidenceForwardingRow = rows[forwarding_index];
                 let root_slot: u64 = forwarding.machine_root_index as u64;
-                let has_machine: bool = root_slot < machine_table.length;
+                let has_machine: bool8 = root_slot < machine_table.length;
                 let matched_state: u32 = match has_machine {
                     false -> STAGE02_ABSENT,
                     true -> {
@@ -546,7 +546,7 @@ public machine bind_evidence_forwarding_owners(
                     true -> matched_state,
                     false -> forwarding.state_symbol
                 };
-                let is_incoming: bool = match has_machine {
+                let is_incoming: bool8 = match has_machine {
                     false -> false,
                     true -> {
                         let machine_row: MachineRootSummary = machine_table[root_slot];

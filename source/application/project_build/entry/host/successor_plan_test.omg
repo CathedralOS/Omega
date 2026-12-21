@@ -47,7 +47,7 @@ public trait SuccessorPlanTests {
 }
 
 machine check(
-    accepted: bool
+    accepted: bool8
 )
     crashes? Trap {
     transition accepted {
@@ -800,7 +800,7 @@ machine request(
     end: u64,
     ordinal: u64,
     imports: @mutable |authored|::EntryImports
-) -> bool {
+) -> bool8 {
     let part: [|ids|::Identifier; 1] = [name(7 +| length, end)];
     |authored|::request(source, 25, 26, name(5, 5 +| length), @part[..], ordinal, imports)
 
@@ -1157,7 +1157,7 @@ public machine test_child_provider_and_native_requests_require_returned_accounti
 // identifier after the second slash names the service module.
 machine capture_time_import(
     table: @mutable |ceilings|::Table
-) -> bool {
+) -> bool8 {
     let src: @[u8] = "use {system}/time/time_host.omg;";
     let members: [|ids|::Identifier; 2] = [name(13, 17), name(18, 27)];
     let items: [|imports|::UseItem; 1] = [|imports|::UseItem { root: name(5, 11), components: |rel|::page_handle_span(0, 2, 1), alias: members[1], span: |rel|::SyntaxSourceSpan { source_id: 0, span: |rel|::SyntaxSpan { start: 0, end: src.length } },.. }];

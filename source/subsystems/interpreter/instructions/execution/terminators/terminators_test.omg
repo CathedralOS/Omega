@@ -14,7 +14,7 @@ public trait InterpreterTerminatorsTests {
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition (cond) {
@@ -736,7 +736,7 @@ machine fill_reverse_dup_exit_sites(
 machine verify_16_sorted_demands(
     demands: @[|td|::ExternalCompletionDemand],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= 16u64 && demands.length >= 16u64
     terminates by 16u64 - idx {
     match idx < 16u64 {

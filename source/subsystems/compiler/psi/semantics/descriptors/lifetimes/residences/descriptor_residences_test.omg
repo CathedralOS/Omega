@@ -10,7 +10,7 @@ public trait PsiSemanticsDescriptorResidencesTests {
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition cond {
@@ -234,7 +234,7 @@ public machine compact_reachable_flow_subgraph_test()
     // Birth at node 2: reachable sorted order is [1, 2, 3] -> local [0, 1, 2].
     let global_offsets: [u64; 5] = [0u64, 1u64, 1u64, 3u64, 4u64];
     let global_targets: [u64; 4] = [1u64, 3u64, 1u64, 1u64];
-    mutable seen: [bool; 4] = [false, false, false, false];
+    mutable seen: [bool8; 4] = [false, false, false, false];
     mutable stack: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
     mutable reachable_nodes: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
     mutable remap: [u64; 4] = [0u64, 0u64, 0u64, 0u64];

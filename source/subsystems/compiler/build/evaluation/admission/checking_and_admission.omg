@@ -45,9 +45,9 @@ public const RECEIVER_ERR_NOT_TOOLCHAIN_BUILD_PLAN: u8 = 6u8;
 // ---------------------------------------------------------------------------
 
 public data ConstantReadRow [copy] {
-    has_declaration: bool;
-    origin_is_toolchain: bool;
-    has_value: bool;
+    has_declaration: bool8;
+    origin_is_toolchain: bool8;
+    has_value: bool8;
     path_key: u64;
     span_start: u64;
     span_end: u64;
@@ -71,12 +71,12 @@ public data ResolvedConstantValue [copy] {
 public data SettlePrecheckOutcome [copy] {
     status: u8;
     refusal_count: u64;
-    check_subject: bool;
+    check_subject: bool8;
 }
 
 // Mirrors `checking.rs::settle_rejoined_build_slice` pre-checks.
 public machine precheck_rejoined_build_slice(
-    folded_under_providers: bool,
+    folded_under_providers: bool8,
     subject_validation: u8,
     reads: @[ConstantReadRow]
 ) -> SettlePrecheckOutcome {
@@ -126,8 +126,7 @@ public machine precheck_rejoined_build_slice(
         acc: u64
     ) -> u64
         requires idx <= rs.length && acc <= idx
-        terminates by rs.length - idx
-    {
+        terminates by rs.length - idx {
         transition idx < rs.length {
             true -> {
                 let r: ConstantReadRow = rs[idx];
@@ -179,13 +178,12 @@ machine partition_family(
     path_key: u64,
     span_start: u64,
     span_end: u64,
-    strict: bool,
+    strict: bool8,
     lo: u64,
     span: u64
 ) -> u64
     requires lo <= family.length && span <= family.length - lo
-    terminates by span
-{
+    terminates by span {
     transition span > 0u64 {
         true -> {
             let half: u64 = span / 2u64;
@@ -196,7 +194,7 @@ machine partition_family(
                         true -> {
                             let mid: u64 = lo + half;
                             let c: i8 = family_key_cmp(family[mid], path_key, span_start, span_end);
-                            let go_right: bool = match strict {
+                            let go_right: bool8 = match strict {
                                 true -> c < 0i8,
                                 _ -> c <= 0i8
                             };
@@ -218,7 +216,7 @@ machine partition_family(
 machine resolved_key_less(
     a: ResolvedConstantValue,
     b: ResolvedConstantValue
-) -> bool {
+) -> bool8 {
     match a.symbol_index < b.symbol_index {
         true -> true,
         _ ->
@@ -240,7 +238,7 @@ machine resolved_key_less(
 machine resolved_eq(
     a: ResolvedConstantValue,
     b: ResolvedConstantValue
-) -> bool {
+) -> bool8 {
     a.symbol_index == b.symbol_index && a.symbol_gen == b.symbol_gen && a.value_hash == b.value_hash
 }
 
@@ -248,8 +246,7 @@ machine sort_resolved(
     values: @mutable [ResolvedConstantValue],
     count: u64
 )
-    requires count <= values.length
-{
+    requires count <= values.length {
     transition count <= 1u64 {
         true -> {},
         false -> {
@@ -265,8 +262,7 @@ machine sort_resolved(
         root_index: u64
     )
         requires heap_size <= heap.length && root_index < heap_size
-        terminates by heap_size - root_index
-    {
+        terminates by heap_size - root_index {
         let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
         transition root_index < remaining_after_root {
             false -> {},
@@ -302,8 +298,7 @@ machine sort_resolved(
         parent_index: u64
     )
         requires heap_size <= heap.length && parent_index < heap_size
-        terminates by parent_index
-    {
+        terminates by parent_index {
         sift_down(heap, heap_size, parent_index);
         transition parent_index > 0u64 {
             false -> {},
@@ -316,8 +311,7 @@ machine sort_resolved(
         heap_size: u64
     )
         requires heap_size <= heap.length && heap_size >= 1u64
-        terminates by heap_size
-    {
+        terminates by heap_size {
         transition heap_size > 1u64 {
             false -> {},
             true -> {
@@ -340,8 +334,7 @@ machine dedup_resolved(
 ) -> u64
     requires n <= rows.length && read_idx <= n && write_len <= read_idx
     ensures result <= rows.length
-    terminates by n - read_idx
-{
+    terminates by n - read_idx {
     transition read_idx < n {
         true -> {
             let cur: ResolvedConstantValue = rows[read_idx];
@@ -376,12 +369,11 @@ machine resolve_reads_slice(
     reads: @[ConstantReadRow],
     out: @mutable [ResolvedConstantValue]
 ) -> ResolveSliceOutcome
-    ensures result.count <= out.length
-{
+    ensures result.count <= out.length {
     match reads.length > out.length {
         true -> ResolveSliceOutcome { status: CHECK_ERR_CAPACITY, count: 0u64 },
         _ -> {
-            let fam_sorted: bool = family_is_sorted(family, 0u64);
+            let fam_sorted: bool8 = family_is_sorted(family, 0u64);
             let st: u8 = walk(family, fam_sorted, reads, out, 0u64);
             match st != CHECK_OK {
                 true -> ResolveSliceOutcome { status: st, count: 0u64 },
@@ -397,10 +389,9 @@ machine resolve_reads_slice(
     machine family_is_sorted(
         fam: @[ConstDeclFamilyRow],
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires idx <= fam.length
-        terminates by fam.length - idx
-    {
+        terminates by fam.length - idx {
         transition fam.length > 1u64 && idx < fam.length - 1u64 {
             false -> true,
             true -> {
@@ -423,8 +414,7 @@ machine resolve_reads_slice(
     ) -> u64
         requires idx <= fam.length && found_idx <= fam.length
         ensures result <= fam.length
-        terminates by fam.length - idx
-    {
+        terminates by fam.length - idx {
         transition idx < fam.length {
             false -> found_idx,
             true ->
@@ -441,14 +431,13 @@ machine resolve_reads_slice(
 
     machine walk(
         fam: @[ConstDeclFamilyRow],
-        fam_sorted: bool,
+        fam_sorted: bool8,
         rs: @[ConstantReadRow],
         dst: @mutable [ResolvedConstantValue],
         idx: u64
     ) -> u8
         requires idx <= rs.length && rs.length <= dst.length
-        terminates by rs.length - idx
-    {
+        terminates by rs.length - idx {
         transition idx < rs.length {
             true -> {
                 let r: ConstantReadRow = rs[idx];
@@ -495,10 +484,9 @@ machine resolved_slices_equal(
     b: @[ResolvedConstantValue],
     n: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= n && n <= a.length && n <= b.length
-    terminates by n - idx
-{
+    terminates by n - idx {
     transition idx < n {
         true ->
             match resolved_eq(a[idx], b[idx]) {
@@ -552,12 +540,12 @@ public data SourceRejoinEdge [copy] {
 public data SourceIdentityRow [copy] {
     source_id: u32;
     content_hash: u64;
-    has_package_owner: bool;
+    has_package_owner: bool8;
     package_owner_id: u64;
 }
 
 data RejoinLookup [copy] {
-    found: bool;
+    found: bool8;
     original_id: u32;
 }
 
@@ -567,8 +555,7 @@ machine find_rejoined_original(
     idx: u64
 ) -> RejoinLookup
     requires idx <= rejoins.length
-    terminates by rejoins.length - idx
-{
+    terminates by rejoins.length - idx {
     transition idx < rejoins.length {
         true ->
             match rejoins[idx].selected_id == selected_id {
@@ -585,8 +572,7 @@ machine find_source_row(
     idx: u64
 ) -> u64
     requires idx <= sources.length
-    terminates by sources.length - idx
-{
+    terminates by sources.length - idx {
     transition idx < sources.length {
         true ->
             match sources[idx].source_id == source_id {
@@ -601,7 +587,7 @@ machine find_source_row(
 // constant read back onto the unowned executed source, allowing ONLY the
 // provisional owner (and rejoined source_id when identical) to differ.
 public machine check_unbind_provisional_owner(
-    has_declaration: bool,
+    has_declaration: bool8,
     checked_source: SourceIdentityRow,
     rejoins: @[SourceRejoinEdge],
     check_only_sources: @[SourceIdentityRow],
@@ -612,7 +598,7 @@ public machine check_unbind_provisional_owner(
         true -> CHECK_OK,
         _ -> {
             let orig: RejoinLookup = find_rejoined_original(rejoins, checked_source.source_id, 0u64);
-            let rejoined: bool = orig.found;
+            let rejoined: bool8 = orig.found;
             let target_id: u32 = match rejoined {
                 true -> orig.original_id,
                 _ -> checked_source.source_id
@@ -622,15 +608,15 @@ public machine check_unbind_provisional_owner(
                 true -> {
                     let unowned: SourceIdentityRow = unowned_sources[uidx];
                     let check_orig_idx: u64 = find_source_row(check_only_sources, target_id, 0u64);
-                    let check_orig_matches: bool = check_orig_idx < check_only_sources.length && check_only_sources[check_orig_idx].source_id == unowned.source_id
+                    let check_orig_matches: bool8 = check_orig_idx < check_only_sources.length && check_only_sources[check_orig_idx].source_id == unowned.source_id
                         && check_only_sources[check_orig_idx].content_hash == unowned.content_hash && check_only_sources[check_orig_idx].has_package_owner == unowned.has_package_owner
                         && check_only_sources[check_orig_idx].package_owner_id == unowned.package_owner_id;
                     let eff_source_id: u32 = match rejoined && check_orig_matches {
                         true -> unowned.source_id,
                         _ -> checked_source.source_id
                     };
-                    let strip_owner: bool = checked_source.has_package_owner && checked_source.package_owner_id == provisional_owner_id && !unowned.has_package_owner;
-                    let eff_has_owner: bool = match strip_owner {
+                    let strip_owner: bool8 = checked_source.has_package_owner && checked_source.package_owner_id == provisional_owner_id && !unowned.has_package_owner;
+                    let eff_has_owner: bool8 = match strip_owner {
                         true -> false,
                         _ -> checked_source.has_package_owner
                     };
@@ -638,7 +624,7 @@ public machine check_unbind_provisional_owner(
                         true -> 0u64,
                         _ -> checked_source.package_owner_id
                     };
-                    let equal: bool = unowned.source_id == eff_source_id && unowned.content_hash == checked_source.content_hash && unowned.has_package_owner == eff_has_owner
+                    let equal: bool8 = unowned.source_id == eff_source_id && unowned.content_hash == checked_source.content_hash && unowned.has_package_owner == eff_has_owner
                         && unowned.package_owner_id == eff_owner_id;
                     match equal {
                         true -> CHECK_OK,
@@ -653,20 +639,20 @@ public machine check_unbind_provisional_owner(
 
 public data PrepareScopeVerdict [copy] {
     status: u8;
-    has_owner: bool;
+    has_owner: bool8;
     owner_id: u64;
-    has_subject: bool;
+    has_subject: bool8;
 }
 
 // Mirrors `checking.rs::prepare_admitted_build` custody & owner resolution.
 public machine validate_prepare_admitted_build_scope(
-    has_packages: bool,
+    has_packages: bool8,
     packages_root_id: u64,
-    has_anonymous_source: bool,
-    anonymous_acquired_for_typed: bool,
-    anonymous_has_owner: bool,
+    has_anonymous_source: bool8,
+    anonymous_acquired_for_typed: bool8,
+    anonymous_has_owner: bool8,
     anonymous_owner_id: u64,
-    check_subject: bool
+    check_subject: bool8
 ) -> PrepareScopeVerdict {
     match has_packages && has_anonymous_source {
         true -> PrepareScopeVerdict {
@@ -684,7 +670,7 @@ public machine validate_prepare_admitted_build_scope(
                         has_subject: check_subject
                     },
                 _ -> {
-                    let anon_ok: bool = has_anonymous_source && anonymous_acquired_for_typed && anonymous_has_owner;
+                    let anon_ok: bool8 = has_anonymous_source && anonymous_acquired_for_typed && anonymous_has_owner;
                     PrepareScopeVerdict {
                         status: CHECK_OK,
                         has_owner: anon_ok,
@@ -701,14 +687,14 @@ public machine validate_prepare_admitted_build_scope(
 
 // Mirrors `admission.rs::admit_build_program` entry, selection, and artifact_only checks.
 public machine validate_admit_build_program_guards(
-    has_entry_span: bool,
+    has_entry_span: bool8,
     entry_span_source_id: u64,
     selected_source_id: u64,
-    has_source_selections: bool,
-    selections_admitted: bool,
-    artifact_only: bool,
+    has_source_selections: bool8,
+    selections_admitted: bool8,
+    artifact_only: bool8,
     required_output_count: u64,
-    has_executable_roots_or_providers: bool
+    has_executable_roots_or_providers: bool8
 ) -> u8 {
     match !has_entry_span || entry_span_source_id != selected_source_id {
         true -> CHECK_ERR_ENTRY_SOURCE_MISMATCH,
@@ -737,25 +723,25 @@ public machine validate_admit_build_program_guards(
 // =========================================================================
 
 public data BuildReceiverParameterFact [copy] {
-    is_const: bool;
-    is_erased: bool;
+    is_const: bool8;
+    is_erased: bool8;
     reference_access: u8;
-    has_referee_symbol: bool;
+    has_referee_symbol: bool8;
     referee_symbol_id: u64;
-    referee_is_data: bool;
-    referee_name_is_build_plan: bool;
-    referee_is_toolchain_build_prelude: bool;
+    referee_is_data: bool8;
+    referee_name_is_build_plan: bool8;
+    referee_is_toolchain_build_prelude: bool8;
 }
 
 public data BuildReceiverSourceRow [copy] {
     source_id: u32;
-    is_toolchain_origin: bool;
-    is_build_prelude_path: bool;
+    is_toolchain_origin: bool8;
+    is_build_prelude_path: bool8;
 }
 
 public data BuildReceiverValidationResult [copy] {
     status: u8;
-    has_build_plan_symbol: bool;
+    has_build_plan_symbol: bool8;
     build_plan_symbol_id: u64;
 }
 
@@ -764,10 +750,9 @@ machine bytes_match_literal(
     offset: u64,
     lit: @[u8],
     idx: u64
-) -> bool
+) -> bool8
     requires offset <= bytes.length && lit.length <= bytes.length - offset && idx <= lit.length
-    terminates by lit.length - idx
-{
+    terminates by lit.length - idx {
     transition idx >= lit.length {
         true -> true,
         false ->
@@ -780,7 +765,7 @@ machine bytes_match_literal(
 
 machine is_ascii_ident_byte(
     b: u8
-) -> bool {
+) -> bool8 {
     (b >= 48u8 && b <= 57u8) || (b >= 65u8 && b <= 90u8) || (b >= 97u8 && b <= 122u8) || b == 95u8
 }
 
@@ -788,7 +773,7 @@ machine is_ascii_ident_byte(
 // accepts `<build-prelude>` or `<build-prelude>/<ascii_ident>/mod.omg`.
 public machine is_build_prelude_source_path(
     path: @[u8]
-) -> bool {
+) -> bool8 {
     // "<build-prelude>" = 15 bytes
     let prefix: [u8; 15] = [
         60u8,
@@ -823,7 +808,7 @@ public machine is_build_prelude_source_path(
                                 true -> false,
                                 false -> {
                                     let ns_end: u64 = path.length - 8u64;
-                                    let tail_ok: bool = (path[ns_end] == 47u8 || path[ns_end] == 92u8) && bytes_match_literal(
+                                    let tail_ok: bool8 = (path[ns_end] == 47u8 || path[ns_end] == 92u8) && bytes_match_literal(
                                         path,
                                         ns_end + 1u64,
                                         @suffix[1u64..8u64],
@@ -843,10 +828,9 @@ public machine is_build_prelude_source_path(
         path: @[u8],
         pos: u64,
         end: u64
-    ) -> bool
+    ) -> bool8
         requires pos <= end && end <= path.length
-        terminates by end - pos
-    {
+        terminates by end - pos {
         transition pos >= end {
             true -> true,
             false ->
@@ -860,7 +844,7 @@ public machine is_build_prelude_source_path(
 
 public machine is_build_plan_type_name(
     name: @[u8]
-) -> bool {
+) -> bool8 {
     // "BuildPlan" = 9 bytes
     let expected: [u8; 9] = [66u8, 117u8, 105u8, 108u8, 100u8, 80u8, 108u8, 97u8, 110u8];
     match name.length != 9u64 {
@@ -883,8 +867,8 @@ machine receiver_err(
 public machine validate_side_table_build_receiver(
     selected_symbol_id: u64,
     context_selected_symbol_id: u64,
-    is_free_root_machine: bool,
-    has_entry_state: bool,
+    is_free_root_machine: bool8,
+    has_entry_state: bool8,
     entry_parameters: @[BuildReceiverParameterFact]
 ) -> BuildReceiverValidationResult {
     match selected_symbol_id != context_selected_symbol_id {
@@ -924,10 +908,9 @@ machine source_is_toolchain_build_prelude(
     sources: @[BuildReceiverSourceRow],
     source_id: u32,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= sources.length
-    terminates by sources.length - idx
-{
+    terminates by sources.length - idx {
     transition idx >= sources.length {
         true -> false,
         false -> {
@@ -946,10 +929,10 @@ machine source_is_toolchain_build_prelude(
 public machine validate_side_table_build_receiver_with_sources(
     selected_symbol_id: u64,
     context_selected_symbol_id: u64,
-    is_free_root_machine: bool,
-    has_entry_state: bool,
+    is_free_root_machine: bool8,
+    has_entry_state: bool8,
     entry_parameters: @[BuildReceiverParameterFact],
-    referee_has_source_id: bool,
+    referee_has_source_id: bool8,
     referee_source_id: u32,
     sources: @[BuildReceiverSourceRow]
 ) -> BuildReceiverValidationResult {
@@ -974,15 +957,15 @@ public machine validate_side_table_build_receiver_with_sources(
 // receiver validation, invocation scope presence, and `validate_admit_build_program_guards`.
 public machine validate_admit_build_program_with_receiver(
     receiver_result: BuildReceiverValidationResult,
-    has_invocation_scope: bool,
-    has_entry_span: bool,
+    has_invocation_scope: bool8,
+    has_entry_span: bool8,
     entry_span_source_id: u64,
     selected_source_id: u64,
-    has_source_selections: bool,
-    selections_admitted: bool,
-    artifact_only: bool,
+    has_source_selections: bool8,
+    selections_admitted: bool8,
+    artifact_only: bool8,
     required_output_count: u64,
-    has_executable_roots_or_providers: bool
+    has_executable_roots_or_providers: bool8
 ) -> u8 {
     match receiver_result.status != RECEIVER_OK || !receiver_result.has_build_plan_symbol || !has_invocation_scope {
         true -> CHECK_ERR_INVALID_BUILD_RECEIVER,
@@ -1003,7 +986,7 @@ public machine validate_admit_build_program_with_receiver(
 public data SideTableSliceSettlement [copy] {
     status: u8;
     refusal_count: u64;
-    used_noop_fast_path: bool;
+    used_noop_fast_path: bool8;
 }
 
 // Mirrors `checking.rs::settle_rejoined_build_slice_from_side_tables`
@@ -1011,7 +994,7 @@ public data SideTableSliceSettlement [copy] {
 // `SideTableBuildInvocation`'s `rejoinable_constants` and `evaluated_constants`
 // without constructing legacy `TypedTrees`.
 public machine settle_rejoined_build_slice_from_side_tables(
-    folded_under_providers: bool,
+    folded_under_providers: bool8,
     subject_validation: u8,
     rejoinable_family: @[ConstDeclFamilyRow],
     original_reads: @[ConstantReadRow],

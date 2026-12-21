@@ -8,26 +8,26 @@ public data SortedMapEntry [copy] {
 }
 
 public data LookupResult [copy] {
-    found: bool;
+    found: bool8;
     index: u64;
     value: u64;
 }
 
 public data InsertMapResult [copy] {
     new_len: u64;
-    replaced: bool;
+    replaced: bool8;
     previous: u64;
 }
 
 public data RemoveMapResult [copy] {
     new_len: u64;
-    removed: bool;
+    removed: bool8;
     previous: u64;
 }
 
 public data InsertSetResult [copy] {
     new_len: u64;
-    inserted: bool;
+    inserted: bool8;
 }
 
 machine sorted_map_bsearch_inner(
@@ -367,7 +367,7 @@ public machine sorted_set_contains(
     rows: @[u64],
     len: u64,
     key: u64
-) -> bool
+) -> bool8
     requires len <= rows.length {
     sorted_set_get(rows, len, key).found
 }

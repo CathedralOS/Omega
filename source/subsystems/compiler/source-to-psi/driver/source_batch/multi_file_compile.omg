@@ -97,8 +97,8 @@ data DemandLoadOutcome [copy] {
 }
 
 data TargetLookup [copy] {
-    found: bool;
-    ambiguous: bool;
+    found: bool8;
+    ambiguous: bool8;
     catalog_index: u64;
 }
 
@@ -150,7 +150,7 @@ machine bytes_equal(
     left: @[u8],
     right: @[u8],
     byte_index: u64
-) -> bool
+) -> bool8
     requires byte_index <= left.length
     reaches none
     terminates by left.length - byte_index {
@@ -182,7 +182,7 @@ machine find_product_edge_target(
             },
         false -> {
             let edge: MultiFileProductEdge = product_edges[edge_index];
-            let matches_requester: bool = edge.requester_package == requester_package && edge.alias_start <= source_arena.length && edge.alias_len <= source_arena.length - edge.alias_start
+            let matches_requester: bool8 = edge.requester_package == requester_package && edge.alias_start <= source_arena.length && edge.alias_len <= source_arena.length - edge.alias_start
                 && bytes_equal(@source_arena[edge.alias_start..edge.alias_start + edge.alias_len], alias, 0u64);
             transition matches_requester {
                 true ->
@@ -222,7 +222,7 @@ machine find_file_in_package(
             },
         false -> {
             let candidate: MultiFileEntry = files[file_index];
-            let candidate_matches: bool = candidate.package_index == target_package && candidate.path_start <= source_arena.length && candidate.path_len <= source_arena.length - candidate.path_start
+            let candidate_matches: bool8 = candidate.package_index == target_package && candidate.path_start <= source_arena.length && candidate.path_len <= source_arena.length - candidate.path_start
                 && |import_path|::exact_path_matches_components(
                 @source_arena[candidate.path_start..candidate.path_start + candidate.path_len],
                 importer_source,
@@ -487,7 +487,7 @@ machine demand_load_additional_worklist(
 }
 
 data RootImportHeader [copy] {
-    valid: bool;
+    valid: bool8;
     import_count: u64;
 }
 
@@ -916,8 +916,8 @@ machine run_stages_03_to_07(
 }
 
 data RootEntrySelection [copy] {
-    found: bool;
-    ambiguous: bool;
+    found: bool8;
+    ambiguous: bool8;
     machine_id: u32;
     machine_symbol: u32;
 }
@@ -962,7 +962,7 @@ machine find_root_nullary_entry(
             false -> {
                 let row: |ir|::LoweredMachine = lowered.machines[slot];
                 let sym_id: u32 = row.sym_id;
-                let matches_here: bool = match sym_id == 0u32 || row.param_count != 0u32 || row.block_count == 0u32 || slot >= 4294967295u64 {
+                let matches_here: bool8 = match sym_id == 0u32 || row.param_count != 0u32 || row.block_count == 0u32 || slot >= 4294967295u64 {
                     true -> false,
                     false -> {
                         let sym_slot: u64 = (sym_id - 1u32) as u64;

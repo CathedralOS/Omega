@@ -19,12 +19,12 @@ public const EST_OK: u64 = 0u64;
 public const EST_MALFORMED: u64 = 1u64;
 
 public data PlaceOccupancy [copy] {
-    structural_values: [bool; 8];
-    linear_homes: [bool; 8];
-    scalar_arrays: [bool; 8];
-    live_claims: [bool; 8];
-    affine_frontier: [bool; 8];
-    is_literal: [bool; 8];
+    structural_values: [bool8; 8];
+    linear_homes: [bool8; 8];
+    scalar_arrays: [bool8; 8];
+    live_claims: [bool8; 8];
+    affine_frontier: [bool8; 8];
+    is_literal: [bool8; 8];
     literal_digest: [u64; 8];
     literal_type: [u64; 8];
 }
@@ -32,7 +32,7 @@ public data PlaceOccupancy [copy] {
 public data EstablishOutcome [copy] {
     status: u64;
     state: PlaceOccupancy;
-    routed_to_linear_home: bool;
+    routed_to_linear_home: bool8;
 }
 
 public data HostReferenceNode [copy] {
@@ -42,16 +42,16 @@ public data HostReferenceNode [copy] {
 }
 
 public data ScalarCellLookup [copy] {
-    found: bool;
+    found: bool8;
     value: u64;
-    from_zero_fallback: bool;
+    from_zero_fallback: bool8;
 }
 
 machine pick_bool(
-    cond: bool,
-    a: bool,
-    b: bool
-) -> bool {
+    cond: bool8,
+    a: bool8,
+    b: bool8
+) -> bool8 {
     transition (cond) {
         true -> a,
         false -> b
@@ -59,7 +59,7 @@ machine pick_bool(
 }
 
 machine pick_u64(
-    cond: bool,
+    cond: bool8,
     a: u64,
     b: u64
 ) -> u64 {
@@ -70,10 +70,10 @@ machine pick_u64(
 }
 
 machine set_bool_8(
-    arr: [bool; 8],
+    arr: [bool8; 8],
     idx: u64,
-    val: bool
-) -> [bool; 8] {
+    val: bool8
+) -> [bool8; 8] {
     [
         pick_bool(idx == 0u64, val, arr[0u64]),
         pick_bool(idx == 1u64, val, arr[1u64]),
@@ -105,7 +105,7 @@ machine set_u64_8(
 
 public machine empty_occupancy(
 ) -> PlaceOccupancy {
-    let f: [bool; 8] = [false, false, false, false, false, false, false, false];
+    let f: [bool8; 8] = [false, false, false, false, false, false, false, false];
     let z: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
     PlaceOccupancy {
         structural_values: f,
@@ -122,7 +122,7 @@ public machine empty_occupancy(
 public machine result_place_in_use(
     st: PlaceOccupancy,
     place: u64
-) -> bool {
+) -> bool8 {
     transition (place >= MAX_PLACES) {
         true -> true,
         false -> {
@@ -132,11 +132,11 @@ public machine result_place_in_use(
 }
 
 machine maybe_set_bool_8(
-    cond: bool,
-    arr: [bool; 8],
+    cond: bool8,
+    arr: [bool8; 8],
     idx: u64,
-    val: bool
-) -> [bool; 8] {
+    val: bool8
+) -> [bool8; 8] {
     transition (cond) {
         true -> set_bool_8(arr, idx, val),
         false -> arr
@@ -150,7 +150,7 @@ public machine establish_structural_local(
     place: u64,
     multiplicity: u64
 ) -> EstablishOutcome {
-    let bad_mult: bool = multiplicity != MULT_UNRESTRICTED && multiplicity != MULT_AFFINE && multiplicity != MULT_LINEAR;
+    let bad_mult: bool8 = multiplicity != MULT_UNRESTRICTED && multiplicity != MULT_AFFINE && multiplicity != MULT_LINEAR;
     transition (place >= MAX_PLACES || bad_mult || result_place_in_use(st, place)) {
         true -> EstablishOutcome {
                 status: EST_MALFORMED,
@@ -158,11 +158,11 @@ public machine establish_structural_local(
                 routed_to_linear_home: false
             },
         false -> {
-            let is_linear: bool = multiplicity == MULT_LINEAR;
-            let is_affine: bool = multiplicity == MULT_AFFINE;
-            let next_sv: [bool; 8] = maybe_set_bool_8(!is_linear, st.structural_values, place, true);
-            let next_lh: [bool; 8] = maybe_set_bool_8(is_linear, st.linear_homes, place, true);
-            let next_af: [bool; 8] = maybe_set_bool_8(is_affine, st.affine_frontier, place, true);
+            let is_linear: bool8 = multiplicity == MULT_LINEAR;
+            let is_affine: bool8 = multiplicity == MULT_AFFINE;
+            let next_sv: [bool8; 8] = maybe_set_bool_8(!is_linear, st.structural_values, place, true);
+            let next_lh: [bool8; 8] = maybe_set_bool_8(is_linear, st.linear_homes, place, true);
+            let next_af: [bool8; 8] = maybe_set_bool_8(is_affine, st.affine_frontier, place, true);
             EstablishOutcome {
                 status: EST_OK,
                 state: PlaceOccupancy {
@@ -188,7 +188,7 @@ public machine establish_byte_sequence_literal(
     place: u64,
     structural_type: u64,
     digest: u64,
-    qualifications_hold: bool
+    qualifications_hold: bool8
 ) -> EstablishOutcome {
     transition (place >= MAX_PLACES || !qualifications_hold) {
         true -> EstablishOutcome {
@@ -197,7 +197,7 @@ public machine establish_byte_sequence_literal(
                 routed_to_linear_home: false
             },
         false -> {
-            let other_occupancy: bool = st.linear_homes[place] || st.scalar_arrays[place] || st.live_claims[place] || st.affine_frontier[place];
+            let other_occupancy: bool8 = st.linear_homes[place] || st.scalar_arrays[place] || st.live_claims[place] || st.affine_frontier[place];
             transition (other_occupancy) {
                 true -> EstablishOutcome {
                         status: EST_MALFORMED,
@@ -207,7 +207,7 @@ public machine establish_byte_sequence_literal(
                 false -> {
                     transition (st.structural_values[place]) {
                         true -> {
-                            let same: bool = st.is_literal[place] && st.literal_type[place] == structural_type && st.literal_digest[place] == digest;
+                            let same: bool8 = st.is_literal[place] && st.literal_type[place] == structural_type && st.literal_digest[place] == digest;
                             transition (same) {
                                 true -> EstablishOutcome { status: EST_OK, state: st, routed_to_linear_home: false },
                                 false -> EstablishOutcome {
@@ -249,7 +249,7 @@ public machine validate_host_reference_tree(
         true -> EST_MALFORMED,
         false -> {
             let root_kind: u64 = nodes[0u64].payload_kind;
-            let root_valid: bool = root_kind == PAYLOAD_AGGREGATE || root_kind == PAYLOAD_RESIDENT || root_kind == PAYLOAD_ZEROED;
+            let root_valid: bool8 = root_kind == PAYLOAD_AGGREGATE || root_kind == PAYLOAD_RESIDENT || root_kind == PAYLOAD_ZEROED;
             transition (!root_valid) {
                 true -> EST_MALFORMED,
                 false -> check_nested_non_resident(nodes, 1u64, node_count)
@@ -269,7 +269,7 @@ machine check_nested_non_resident(
         true -> EST_OK,
         false -> {
             let kind: u64 = nodes[idx].payload_kind;
-            let nested_valid: bool = kind == PAYLOAD_AGGREGATE || kind == PAYLOAD_ZEROED;
+            let nested_valid: bool8 = kind == PAYLOAD_AGGREGATE || kind == PAYLOAD_ZEROED;
             transition (!nested_valid) {
                 true -> EST_MALFORMED,
                 false -> check_nested_non_resident(nodes, idx + 1u64, count)
@@ -281,9 +281,9 @@ machine check_nested_non_resident(
 // Mirrors `scalar_field_contents`: direct read from `stored_values` without
 // intermediate cell cloning, falling back to `zero_fallback` when absent.
 public machine lookup_scalar_field_contents(
-    stored_present: [bool; 8],
+    stored_present: [bool8; 8],
     stored_values: [u64; 8],
-    zero_fallback_present: [bool; 8],
+    zero_fallback_present: [bool8; 8],
     slot: u64
 ) -> ScalarCellLookup {
     transition (slot >= MAX_PLACES) {
@@ -312,25 +312,25 @@ public machine lookup_scalar_field_contents(
 // =========================================================================
 
 public data PlaceOccupancySlot [copy] {
-    has_structural_value: bool;
-    has_linear_home: bool;
-    has_scalar_array: bool;
-    has_live_claim: bool;
-    in_affine_frontier: bool;
-    is_literal: bool;
+    has_structural_value: bool8;
+    has_linear_home: bool8;
+    has_scalar_array: bool8;
+    has_live_claim: bool8;
+    in_affine_frontier: bool8;
+    is_literal: bool8;
     literal_digest: u64;
     literal_type: u64;
 }
 
 public data EstablishSliceOutcome [copy] {
     status: u64;
-    routed_to_linear_home: bool;
+    routed_to_linear_home: bool8;
 }
 
 public machine result_place_in_use_slice(
     places: @[PlaceOccupancySlot],
     place_index: u64
-) -> bool {
+) -> bool8 {
     transition (place_index >= places.length) {
         true -> true,
         false -> {
@@ -345,17 +345,17 @@ public machine establish_structural_local_slice(
     place_index: u64,
     multiplicity: u64
 ) -> EstablishSliceOutcome {
-    let invalid_multiplicity: bool = multiplicity != MULT_UNRESTRICTED && multiplicity != MULT_AFFINE && multiplicity != MULT_LINEAR;
+    let invalid_multiplicity: bool8 = multiplicity != MULT_UNRESTRICTED && multiplicity != MULT_AFFINE && multiplicity != MULT_LINEAR;
     transition (place_index >= places.length || invalid_multiplicity) {
         true -> EstablishSliceOutcome { status: EST_MALFORMED, routed_to_linear_home: false },
         false -> {
             let slot: PlaceOccupancySlot = places[place_index];
-            let in_use: bool = slot.has_structural_value || slot.has_linear_home || slot.has_scalar_array || slot.has_live_claim || slot.in_affine_frontier;
+            let in_use: bool8 = slot.has_structural_value || slot.has_linear_home || slot.has_scalar_array || slot.has_live_claim || slot.in_affine_frontier;
             transition (in_use) {
                 true -> EstablishSliceOutcome { status: EST_MALFORMED, routed_to_linear_home: false },
                 false -> {
-                    let is_linear: bool = multiplicity == MULT_LINEAR;
-                    let is_affine: bool = multiplicity == MULT_AFFINE;
+                    let is_linear: bool8 = multiplicity == MULT_LINEAR;
+                    let is_affine: bool8 = multiplicity == MULT_AFFINE;
                     places[place_index] = PlaceOccupancySlot {
                         has_structural_value: !is_linear,
                         has_linear_home: is_linear,
@@ -378,19 +378,19 @@ public machine establish_byte_sequence_literal_slice(
     place_index: u64,
     structural_type: u64,
     digest: u64,
-    qualifications_hold: bool
+    qualifications_hold: bool8
 ) -> EstablishSliceOutcome {
     transition (place_index >= places.length || !qualifications_hold) {
         true -> EstablishSliceOutcome { status: EST_MALFORMED, routed_to_linear_home: false },
         false -> {
             let slot: PlaceOccupancySlot = places[place_index];
-            let other_occupancy: bool = slot.has_linear_home || slot.has_scalar_array || slot.has_live_claim || slot.in_affine_frontier;
+            let other_occupancy: bool8 = slot.has_linear_home || slot.has_scalar_array || slot.has_live_claim || slot.in_affine_frontier;
             transition (other_occupancy) {
                 true -> EstablishSliceOutcome { status: EST_MALFORMED, routed_to_linear_home: false },
                 false -> {
                     transition (slot.has_structural_value) {
                         true -> {
-                            let same_literal: bool = slot.is_literal && slot.literal_type == structural_type && slot.literal_digest == digest;
+                            let same_literal: bool8 = slot.is_literal && slot.literal_type == structural_type && slot.literal_digest == digest;
                             transition (same_literal) {
                                 true -> EstablishSliceOutcome { status: EST_OK, routed_to_linear_home: false },
                                 false -> EstablishSliceOutcome { status: EST_MALFORMED, routed_to_linear_home: false }
@@ -428,7 +428,7 @@ machine check_nested_non_resident_slice(
         true -> EST_OK,
         false -> {
             let payload_kind: u64 = nodes[node_index].payload_kind;
-            let nested_valid: bool = payload_kind == PAYLOAD_AGGREGATE || payload_kind == PAYLOAD_ZEROED;
+            let nested_valid: bool8 = payload_kind == PAYLOAD_AGGREGATE || payload_kind == PAYLOAD_ZEROED;
             transition (!nested_valid) {
                 true -> EST_MALFORMED,
                 false -> check_nested_non_resident_slice(nodes, node_index + 1u64, node_count)
@@ -445,7 +445,7 @@ public machine validate_host_reference_tree_slice(
         true -> EST_MALFORMED,
         false -> {
             let root_kind: u64 = nodes[0u64].payload_kind;
-            let root_valid: bool = root_kind == PAYLOAD_AGGREGATE || root_kind == PAYLOAD_RESIDENT || root_kind == PAYLOAD_ZEROED;
+            let root_valid: bool8 = root_kind == PAYLOAD_AGGREGATE || root_kind == PAYLOAD_RESIDENT || root_kind == PAYLOAD_ZEROED;
             transition (!root_valid) {
                 true -> EST_MALFORMED,
                 false -> check_nested_non_resident_slice(nodes, 1u64, node_count)
@@ -455,9 +455,9 @@ public machine validate_host_reference_tree_slice(
 }
 
 public machine lookup_scalar_field_contents_slices(
-    stored_present: @[bool],
+    stored_present: @[bool8],
     stored_values: @[u64],
-    zero_fallback_present: @[bool],
+    zero_fallback_present: @[bool8],
     slot_index: u64
 ) -> ScalarCellLookup {
     transition (slot_index >= stored_present.length || slot_index >= stored_values.length || slot_index >= zero_fallback_present.length) {

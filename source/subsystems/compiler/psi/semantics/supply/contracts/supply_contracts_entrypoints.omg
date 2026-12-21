@@ -39,7 +39,7 @@ public machine issuer_route_authorizes(
     conformance_count: u64,
     candidates: @[|di|::ProviderCandidateRow],
     candidate_count: u64
-) -> bool
+) -> bool8
     requires conformance_count <= conformances.length
     requires candidate_count <= candidates.length {
     |di|::issuer_route_authorizes(declaration, route, conformances, conformance_count, candidates, candidate_count)
@@ -53,7 +53,7 @@ public machine excludes_machine(
     confs_len: u64,
     cands: @[|di|::ProviderCandidateRow],
     cands_len: u64
-) -> bool
+) -> bool8
     requires routes_len <= routes.length
     requires confs_len <= confs.length
     requires cands_len <= cands.length {
@@ -76,9 +76,9 @@ public machine received_value(
 }
 
 public machine validate_external_completion_machine(
-    has_ext_requirement: bool,
+    has_ext_requirement: bool8,
     expected_kind: u8,
-    has_struct_params: bool,
+    has_struct_params: bool8,
     formals: @[u32],
     formals_len: u64,
     blocks: @[|ec|::ExtBlockRow],
@@ -120,9 +120,9 @@ public machine received_value_with_scratch(
 }
 
 public machine validate_external_completion_machine_with_scratch(
-    has_ext_requirement: bool,
+    has_ext_requirement: bool8,
     expected_kind: u8,
-    has_struct_params: bool,
+    has_struct_params: bool8,
     formals: @[u32],
     formals_len: u64,
     blocks: @[|ec|::ExtBlockRow],

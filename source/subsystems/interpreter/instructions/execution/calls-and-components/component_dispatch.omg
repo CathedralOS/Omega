@@ -13,44 +13,44 @@ public const EMPTY_ARG_OK: u64 = 1u64;
 public const EMPTY_ARG_CONFLICT: u64 = 2u64;
 
 public data ComponentResultInput [copy] {
-    provider_matches: bool;
-    candidate_matches: bool;
-    same_instance_namespace: bool;
-    type_and_identity_match: bool;
-    owns_linear_claim: bool;
-    receiver_is_linear: bool;
-    provider_owns_linear: bool;
-    both_no_code_affine_cleanup: bool;
-    result_place_occupied: bool;
-    result_place_claimed: bool;
-    result_place_in_affine_frontier: bool;
+    provider_matches: bool8;
+    candidate_matches: bool8;
+    same_instance_namespace: bool8;
+    type_and_identity_match: bool8;
+    owns_linear_claim: bool8;
+    receiver_is_linear: bool8;
+    provider_owns_linear: bool8;
+    both_no_code_affine_cleanup: bool8;
+    result_place_occupied: bool8;
+    result_place_claimed: bool8;
+    result_place_in_affine_frontier: bool8;
     returned_claim_count: u64;
-    returned_claim_is_whole: bool;
-    returned_claim_matches_value: bool;
+    returned_claim_is_whole: bool8;
+    returned_claim_matches_value: bool8;
     op_result_claim_count: u64;
-    op_result_claim_is_whole: bool;
+    op_result_claim_is_whole: bool8;
 }
 
 // Mirrors structural component completion checks in `execute_component_call`.
 public machine component_result_custody_check(
     input: ComponentResultInput
 ) -> u64 {
-    let isolation_ok: bool = input.provider_matches && input.candidate_matches && !input.same_instance_namespace;
+    let isolation_ok: bool8 = input.provider_matches && input.candidate_matches && !input.same_instance_namespace;
     transition (!isolation_ok) {
         true -> COMP_ISOLATION_REJECT,
         false -> {
-            let linear_parity: bool = input.owns_linear_claim == input.receiver_is_linear && input.provider_owns_linear == input.owns_linear_claim;
-            let inert_ok: bool = input.owns_linear_claim || input.both_no_code_affine_cleanup;
+            let linear_parity: bool8 = input.owns_linear_claim == input.receiver_is_linear && input.provider_owns_linear == input.owns_linear_claim;
+            let inert_ok: bool8 = input.owns_linear_claim || input.both_no_code_affine_cleanup;
             transition (!(input.type_and_identity_match && linear_parity && inert_ok)) {
                 true -> COMP_TYPE_OR_INERT_REJECT,
                 false -> {
-                    let place_busy: bool = input.result_place_occupied || input.result_place_claimed || input.result_place_in_affine_frontier;
+                    let place_busy: bool8 = input.result_place_occupied || input.result_place_claimed || input.result_place_in_affine_frontier;
                     transition (place_busy) {
                         true -> COMP_PLACE_BUSY_REJECT,
                         false -> {
                             transition (input.owns_linear_claim) {
                                 true -> {
-                                    let linear_claims_ok: bool = input.returned_claim_count == 1u64 && input.returned_claim_is_whole && input.returned_claim_matches_value
+                                    let linear_claims_ok: bool8 = input.returned_claim_count == 1u64 && input.returned_claim_is_whole && input.returned_claim_matches_value
                                         && input.op_result_claim_count == 1u64 && input.op_result_claim_is_whole;
                                     transition (linear_claims_ok) {
                                         true -> COMP_OK,
@@ -58,7 +58,7 @@ public machine component_result_custody_check(
                                     }
                                 },
                                 false -> {
-                                    let no_claims: bool = input.returned_claim_count == 0u64 && input.op_result_claim_count == 0u64;
+                                    let no_claims: bool8 = input.returned_claim_count == 0u64 && input.op_result_claim_count == 0u64;
                                     transition (no_claims) {
                                         true -> COMP_OK,
                                         false -> COMP_CLAIMS_REJECT
@@ -75,9 +75,9 @@ public machine component_result_custody_check(
 
 // Mirrors `prepare_shared_empty_argument` + `SharedEmptyArgument::establish`.
 public machine shared_empty_argument_prepare(
-    is_empty_record: bool,
-    owns_allocated_owner: bool,
-    has_borrowed_address: bool
+    is_empty_record: bool8,
+    owns_allocated_owner: bool8,
+    has_borrowed_address: bool8
 ) -> u64 {
     transition (!is_empty_record) {
         true -> EMPTY_ARG_SKIP,
@@ -91,9 +91,9 @@ public machine shared_empty_argument_prepare(
 }
 
 public machine shared_empty_argument_establish(
-    is_shared_borrow: bool,
-    is_empty_record: bool,
-    has_existing_borrowed: bool,
+    is_shared_borrow: bool8,
+    is_empty_record: bool8,
+    has_existing_borrowed: bool8,
     existing_address: u64,
     original_address: u64
 ) -> u64 {

@@ -142,7 +142,7 @@ machine members(
 machine complete(
     schema: Members,
     item: CaseMembers
-) -> bool {
+) -> bool8 {
     schema.fields.identity != 0 && schema.order != 0 && schema.count != 0 && schema.retired != 0 && schema.retired_count != 0 && schema.cases.identity != 0
         && schema.case_count != 0 && schema.retired_cases != 0 && schema.retired_case_count != 0 && item.key != 0 && item.identity != 0 && item.none != 0
         && item.some.id != 0 && item.some.payload != 0 && item.payload.identity != 0 && item.payload.element == schema.fields.element && item.count != 0
@@ -155,7 +155,7 @@ machine scalar(
     parent: |storage|::PathKey,
     identity: u64,
     value: u64
-) -> bool {
+) -> bool8 {
     |storage|::append_initial_scalar(vm, root, |fields|::member(parent, identity), |values|::u64_val(value))
 }
 
@@ -165,7 +165,7 @@ machine write_words(
     path: |storage|::PathKey,
     input: @[u64],
     index: u64
-) -> bool
+) -> bool8
     requires index <= input.length
     terminates by input.length - index {
     transition {
@@ -183,7 +183,7 @@ machine write_cases(
     binding: |fields|::Binding,
     input: @[|layout|::SchemaCase],
     index: u64
-) -> bool
+) -> bool8
     requires index <= input.length
     terminates by input.length - index {
     transition {
@@ -200,7 +200,7 @@ machine populate(
     item: CaseMembers,
     binding: |fields|::Binding,
     input: @|layout|::Schema
-) -> bool {
+) -> bool8 {
     let home: |storage|::PathKey = |storage|::empty_path();
     scalar(vm, root, home, schema.count, input.field_count) && scalar(vm, root, home, schema.retired_count, input.retired_field_identity_count)
         && scalar(vm, root, home, schema.case_count, input.case_count) && scalar(vm, root, home, schema.retired_case_count, input.retired_case_identity_count)
@@ -260,7 +260,7 @@ machine write_case(
     item: CaseMembers,
     binding: |fields|::Binding,
     value: @|layout|::SchemaCase
-) -> bool {
+) -> bool8 {
     scalar(vm, root, path, item.key, value.key) && |fields|::write_optional(
         vm,
         root,

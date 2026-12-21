@@ -441,25 +441,25 @@ public machine packed_float_unary_shuffle_f32x4(
 // Tag validity checks.
 public machine scalar_bit_op_tag_is_valid(
     tag: u8
-) -> bool {
+) -> bool8 {
     tag <= SCALAR_BIT_MAX_TAG
 }
 
 public machine packed_int_ternary_tag_is_valid(
     tag: u8
-) -> bool {
+) -> bool8 {
     tag <= PACKED_INT_TERNARY_MAX_TAG
 }
 
 public machine packed_float_binary_tag_is_valid(
     tag: u8
-) -> bool {
+) -> bool8 {
     tag <= PACKED_FLOAT_BINARY_MAX_TAG && tag != 3u8 && tag != 7u8
 }
 
 public machine packed_float_ternary_tag_is_valid(
     tag: u8
-) -> bool {
+) -> bool8 {
     tag == PACKED_FLOAT_TERNARY_FMA_F32X4 || tag == PACKED_FLOAT_TERNARY_FMA_F32X8 || tag == PACKED_FLOAT_TERNARY_FMA_F64X2 || tag == PACKED_FLOAT_TERNARY_BIT_SELECT_F32X4
         || tag == PACKED_FLOAT_TERNARY_FMA_F32X16
 }
@@ -481,7 +481,7 @@ public machine packed_int_binary_payload_bytes(
 machine shuffle_lanes_are_valid(
     lanes: @[u8],
     lane_index: u64
-) -> bool
+) -> bool8
     requires lane_index <= lanes.length
     terminates by lanes.length - lane_index {
     transition lane_index < lanes.length {

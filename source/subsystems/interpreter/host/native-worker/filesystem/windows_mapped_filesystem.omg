@@ -63,13 +63,13 @@ public data WindowsPathNormResult [copy] {
 
 public data WindowsCreateFilePolicyResult [copy] {
     error_code: u32;
-    requests_write: bool;
-    allow_reparse_metadata: bool;
+    requests_write: bool8;
+    allow_reparse_metadata: bool8;
 }
 
 public machine is_windows_path_separator(
     byte_value: u8
-) -> bool {
+) -> bool8 {
     byte_value == 47u8 || byte_value == 92u8
 }
 
@@ -94,7 +94,7 @@ machine contains_colon_loop(
     raw_bytes: @[u8],
     effective_length: u64,
     byte_index: u64
-) -> bool
+) -> bool8
     requires effective_length <= raw_bytes.length
     requires byte_index <= effective_length
     terminates by effective_length - byte_index {
@@ -154,7 +154,7 @@ machine validate_windows_components_loop(
     trimmed_end: u64,
     component_start: u64,
     remaining_capacity: u64,
-    has_written_component: bool
+    has_written_component: bool8
 ) -> u32
     requires trimmed_end <= raw_bytes.length
     requires component_start <= trimmed_end
@@ -164,8 +164,8 @@ machine validate_windows_components_loop(
     match component_start >= component_end {
         true -> WIN32_ERROR_INVALID_NAME,
         false -> {
-            let is_dot: bool = component_length == 1u64 && raw_bytes[component_start] == 46u8;
-            let is_dot_dot: bool = component_length == 2u64 && component_start + 1u64 < component_end && raw_bytes[component_start] == 46u8 && raw_bytes[component_start + 1u64] == 46u8;
+            let is_dot: bool8 = component_length == 1u64 && raw_bytes[component_start] == 46u8;
+            let is_dot_dot: bool8 = component_length == 2u64 && component_start + 1u64 < component_end && raw_bytes[component_start] == 46u8 && raw_bytes[component_start + 1u64] == 46u8;
             match is_dot_dot {
                 true -> WIN32_ERROR_ACCESS_DENIED,
                 false ->
@@ -223,8 +223,8 @@ machine normalize_windows_components_loop(
     match component_start >= component_end {
         true -> WindowsPathNormResult { error_code: WIN32_ERROR_INVALID_NAME, output_length: 0u64 },
         false -> {
-            let is_dot: bool = component_length == 1u64 && raw_bytes[component_start] == 46u8;
-            let is_dot_dot: bool = component_length == 2u64 && component_start + 1u64 < component_end && raw_bytes[component_start] == 46u8 && raw_bytes[component_start + 1u64] == 46u8;
+            let is_dot: bool8 = component_length == 1u64 && raw_bytes[component_start] == 46u8;
+            let is_dot_dot: bool8 = component_length == 2u64 && component_start + 1u64 < component_end && raw_bytes[component_start] == 46u8 && raw_bytes[component_start + 1u64] == 46u8;
             match is_dot_dot {
                 true -> WindowsPathNormResult { error_code: WIN32_ERROR_ACCESS_DENIED, output_length: 0u64 },
                 false ->
@@ -284,7 +284,7 @@ public machine normalize_windows_guest_path(
     match effective_length == 0u64 {
         true -> WindowsPathNormResult { error_code: WIN32_ERROR_PATH_NOT_FOUND, output_length: 0u64 },
         false -> {
-            let starts_with_double_sep: bool = effective_length >= 2u64 && is_windows_path_separator(raw_bytes[0u64]) && is_windows_path_separator(raw_bytes[1u64]);
+            let starts_with_double_sep: bool8 = effective_length >= 2u64 && is_windows_path_separator(raw_bytes[0u64]) && is_windows_path_separator(raw_bytes[1u64]);
             match starts_with_double_sep || contains_colon_loop(raw_bytes, effective_length, 0u64) {
                 true -> WindowsPathNormResult { error_code: WIN32_ERROR_ACCESS_DENIED, output_length: 0u64 },
                 false -> {
@@ -375,8 +375,8 @@ public machine evaluate_windows_create_file_policy(
     desired_access: u32,
     creation_disposition: u32,
     flags_and_attributes: u32,
-    is_read_only_mount: bool,
-    is_mount_root: bool
+    is_read_only_mount: bool8,
+    is_mount_root: bool8
 ) -> WindowsCreateFilePolicyResult {
     match (flags_and_attributes & FILE_FLAG_OVERLAPPED_BIT) != 0u32 {
         true -> WindowsCreateFilePolicyResult {
@@ -385,7 +385,7 @@ public machine evaluate_windows_create_file_policy(
                 allow_reparse_metadata: false
             },
         false -> {
-            let requests_write: bool = (desired_access & WRITE_ACCESS_MASK) != 0u32 || creation_disposition != OPEN_EXISTING_DISPOSITION || (flags_and_attributes & FILE_FLAG_DELETE_ON_CLOSE_BIT) != 0u32;
+            let requests_write: bool8 = (desired_access & WRITE_ACCESS_MASK) != 0u32 || creation_disposition != OPEN_EXISTING_DISPOSITION || (flags_and_attributes & FILE_FLAG_DELETE_ON_CLOSE_BIT) != 0u32;
             match requests_write && is_read_only_mount {
                 true -> WindowsCreateFilePolicyResult {
                         error_code: WIN32_ERROR_ACCESS_DENIED,
@@ -401,7 +401,7 @@ public machine evaluate_windows_create_file_policy(
                                 allow_reparse_metadata: false
                             },
                         false -> {
-                            let allow_reparse_metadata: bool = desired_access == FILE_READ_ATTRIBUTES && creation_disposition == OPEN_EXISTING_DISPOSITION
+                            let allow_reparse_metadata: bool8 = desired_access == FILE_READ_ATTRIBUTES && creation_disposition == OPEN_EXISTING_DISPOSITION
                                 && (flags_and_attributes & FILE_FLAG_OPEN_REPARSE_POINT_BIT) != 0u32;
                             WindowsCreateFilePolicyResult {
                                 error_code: WIN32_ERROR_NONE,
@@ -466,13 +466,13 @@ public data WindowsCreateFileNtParams [copy] {
     nt_access: u32;
     file_attributes: u32;
     create_options: u32;
-    allow_reparse_metadata: bool;
+    allow_reparse_metadata: bool8;
 }
 
 public data WindowsHandleSlot [copy] {
     state: u8;
-    is_read_write: bool;
-    is_mount_root: bool;
+    is_read_write: bool8;
+    is_mount_root: bool8;
 }
 
 public data WindowsHandleTableState [copy] {
@@ -489,12 +489,12 @@ public data WindowsHandleIssueResult [copy] {
 public data WindowsHandleLookupResult [copy] {
     error_code: u32;
     slot_index: u64;
-    is_read_write: bool;
-    is_mount_root: bool;
+    is_read_write: bool8;
+    is_mount_root: bool8;
 }
 
 public data WindowsHandleCloseResult [copy] {
-    ok: bool;
+    ok: bool8;
     error_code: u32;
     table_state: WindowsHandleTableState;
 }
@@ -505,8 +505,8 @@ public machine build_windows_create_file_nt_params(
     desired_access: u32,
     creation_disposition: u32,
     flags_and_attributes: u32,
-    is_read_only_mount: bool,
-    is_mount_root: bool
+    is_read_only_mount: bool8,
+    is_mount_root: bool8
 ) -> WindowsCreateFileNtParams {
     let policy: WindowsCreateFilePolicyResult = evaluate_windows_create_file_policy(
         desired_access,
@@ -525,7 +525,7 @@ public machine build_windows_create_file_nt_params(
                 allow_reparse_metadata: false
             },
         false -> {
-            let valid_disp: bool = creation_disposition == CREATE_NEW_DISPOSITION || creation_disposition == CREATE_ALWAYS_DISPOSITION || creation_disposition == OPEN_EXISTING_DISPOSITION
+            let valid_disp: bool8 = creation_disposition == CREATE_NEW_DISPOSITION || creation_disposition == CREATE_ALWAYS_DISPOSITION || creation_disposition == OPEN_EXISTING_DISPOSITION
                 || creation_disposition == OPEN_ALWAYS_DISPOSITION || creation_disposition == TRUNCATE_EXISTING_DISPOSITION;
             match !valid_disp {
                 true ->
@@ -604,8 +604,8 @@ machine find_free_win_handle_loop(
 public machine issue_windows_guest_handle(
     slots: @mutable [WindowsHandleSlot],
     table_state: WindowsHandleTableState,
-    is_read_write: bool,
-    is_mount_root: bool
+    is_read_write: bool8,
+    is_mount_root: bool8
 ) -> WindowsHandleIssueResult
     requires table_state.active_length <= slots.length
     requires table_state.first_free_slot <= table_state.active_length
@@ -666,7 +666,7 @@ public machine lookup_windows_guest_handle(
     slots: @[WindowsHandleSlot],
     active_length: u64,
     guest_handle: i64,
-    require_writable: bool
+    require_writable: bool8
 ) -> WindowsHandleLookupResult
     requires active_length <= slots.length {
     match guest_handle < FIRST_WINDOWS_GUEST_HANDLE {
@@ -724,7 +724,7 @@ public machine close_windows_guest_handle(
     slots: @mutable [WindowsHandleSlot],
     table_state: WindowsHandleTableState,
     guest_handle: i64,
-    os_close_succeeded: bool
+    os_close_succeeded: bool8
 ) -> WindowsHandleCloseResult
     requires table_state.active_length <= slots.length
     requires table_state.first_free_slot <= table_state.active_length
@@ -807,7 +807,7 @@ public machine validate_windows_duplicate_handle_request(
 
 // Mirrors `WindowsFilesystem::reopen_file` read-only confinement check.
 public machine validate_windows_reopen_file_request(
-    handle_is_read_write: bool,
+    handle_is_read_write: bool8,
     desired_access: u32
 ) -> u32 {
     match (desired_access & WRITE_ACCESS_MASK) != 0u32 && !handle_is_read_write {
@@ -818,8 +818,8 @@ public machine validate_windows_reopen_file_request(
 
 // Mirrors `WindowsFilesystem::set_file_information_by_handle` root-deletion and length checks.
 public machine validate_windows_set_file_info_request(
-    handle_is_read_write: bool,
-    handle_is_mount_root: bool,
+    handle_is_read_write: bool8,
+    handle_is_mount_root: bool8,
     info_class: u32,
     input_byte_len: u64
 ) -> u32 {
@@ -840,7 +840,7 @@ public machine validate_windows_set_file_info_request(
 machine child_name_has_forbidden_char_loop(
     child_bytes: @[u8],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= child_bytes.length
     terminates by child_bytes.length - idx {
     match idx >= child_bytes.length {
@@ -858,13 +858,13 @@ machine child_name_has_forbidden_char_loop(
 // Mirrors `WindowsFilesystem::nt_open_file_relative` confinement checks.
 public machine validate_windows_nt_open_relative_child(
     child_bytes: @[u8],
-    target_is_root: bool,
+    target_is_root: bool8,
     access: u32,
-    target_is_read_write: bool,
-    parent_identity_matches: bool
+    target_is_read_write: bool8,
+    parent_identity_matches: bool8
 ) -> i32 {
-    let is_dot: bool = child_bytes.length == 1u64 && child_bytes[0u64] == 46u8;
-    let is_dotdot: bool = child_bytes.length == 2u64 && child_bytes[0u64] == 46u8 && child_bytes[1u64] == 46u8;
+    let is_dot: bool8 = child_bytes.length == 1u64 && child_bytes[0u64] == 46u8;
+    let is_dotdot: bool8 = child_bytes.length == 2u64 && child_bytes[0u64] == 46u8 && child_bytes[1u64] == 46u8;
     match child_bytes.length == 0u64 || is_dot || is_dotdot || child_name_has_forbidden_char_loop(child_bytes, 0u64) {
         true -> NT_STATUS_ACCESS_DENIED,
         false ->
@@ -877,13 +877,13 @@ public machine validate_windows_nt_open_relative_child(
 
 // Mirrors `WindowsFilesystem::move_or_link_inner` flags, writable-name, and same-mount guards.
 public machine validate_windows_move_or_link_request(
-    is_hard_link: bool,
+    is_hard_link: bool8,
     flags: u32,
-    from_is_read_write: bool,
-    from_is_root: bool,
-    to_is_read_write: bool,
-    to_is_root: bool,
-    same_mapping: bool
+    from_is_read_write: bool8,
+    from_is_root: bool8,
+    to_is_read_write: bool8,
+    to_is_root: bool8,
+    same_mapping: bool8
 ) -> u32 {
     let disallowed_flags: u32 = flags & (4294967295u32 - ALLOWED_MOVE_FLAGS_MASK);
     match !is_hard_link && disallowed_flags != 0u32 {
@@ -904,9 +904,9 @@ public machine validate_windows_move_or_link_request(
 // unless explicit metadata-only inspection was admitted.
 public machine verify_windows_opened_object(
     file_type: u32,
-    tag_query_succeeded: bool,
+    tag_query_succeeded: bool8,
     file_attributes: u32,
-    allow_reparse_metadata: bool
+    allow_reparse_metadata: bool8
 ) -> u32 {
     match file_type != FILE_TYPE_DISK_KIND || !tag_query_succeeded {
         true -> WIN32_ERROR_ACCESS_DENIED,
@@ -951,7 +951,7 @@ public machine encode_windows_file_basic_info_attributes(
 
 // Mirrors `move_or_link_inner` 64-bit `FILE_RENAME_INFORMATION` / `FILE_LINK_INFORMATION` 20-byte header.
 public machine encode_windows_rename_or_link_info_header(
-    replace_if_exists: bool,
+    replace_if_exists: bool8,
     root_dir_handle: u64,
     leaf_utf16_units: u64,
     out_header: @mutable [u8; 20]
@@ -984,10 +984,10 @@ public machine encode_windows_rename_or_link_info_header(
 
 // Mirrors `io_error_to_win32` and `parent_io_to_win32` (including ERROR_STOPPED_ON_SYMLINK -> ERROR_ACCESS_DENIED).
 public machine map_windows_io_error_to_win32(
-    has_raw_os_error: bool,
+    has_raw_os_error: bool8,
     raw_os_error: i32,
     io_error_kind: u8,
-    is_parent_lookup: bool
+    is_parent_lookup: bool8
 ) -> u32 {
     match is_parent_lookup && io_error_kind == WIN_IO_ERR_NOT_FOUND {
         true -> WIN32_ERROR_PATH_NOT_FOUND,

@@ -76,7 +76,7 @@ public machine refusal_with_detail(
 
 public machine refusal_is_ok(
     refusal: CtiRefusal
-) -> bool
+) -> bool8
     reaches none {
     refusal.code == CTI_OK
 }

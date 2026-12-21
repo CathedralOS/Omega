@@ -127,7 +127,7 @@ public machine named_implementation_prefix(
     stream: @|tokens|::CompactTokenStream,
     start: u64,
     end: u64
-) -> bool
+) -> bool8
     requires stream.finished && start <= end && end <= stream.token_len && stream.token_len <= |tokens|::COMPACT_MAX_TOKENS {
     let kinds: @[u8] = @stream.kinds[0u64..end];
     let name: u64 = |tokens|::next_semantic(kinds, start);

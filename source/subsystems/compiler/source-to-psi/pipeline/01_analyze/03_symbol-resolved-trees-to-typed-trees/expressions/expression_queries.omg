@@ -54,7 +54,7 @@ machine make_binary_operand_info(
     type_id: u32
 ) -> |dom_queries|::BinaryOperandInfo {
     let type_kind: u8 = |tside|::type_kind(pool, type_id);
-    let is_anonymous: bool = type_kind == |tside|::TY_KIND_UNTYPED_INT || type_kind == |tside|::TY_KIND_UNTYPED_FLOAT;
+    let is_anonymous: bool8 = type_kind == |tside|::TY_KIND_UNTYPED_INT || type_kind == |tside|::TY_KIND_UNTYPED_FLOAT;
     let operand_kind: u8 = match {
         type_kind == |tside|::TY_KIND_INT || type_kind == |tside|::TY_KIND_FLOAT -> 1u8,
         type_kind == |tside|::TY_KIND_GENERIC_PARAM -> 2u8,
@@ -132,7 +132,7 @@ machine boolean_carrier(
     resolved: @|rside|::ResolvedSyntaxSideTable,
     pool: @|tside|::TypePool,
     carrier: u32
-) -> bool {
+) -> bool8 {
     let kind: u8 = |tside|::type_kind(pool, carrier);
     kind == |tside|::TY_KIND_BOOL || (kind == |tside|::TY_KIND_GENERIC_INSTANCE && |type_declarations|::boolean_family(
         resolved,
@@ -142,7 +142,7 @@ machine boolean_carrier(
 
 machine comparison_operator(
     operator: |exprs|::BinaryOperator
-) -> bool {
+) -> bool8 {
     let spelling: u8 = |exprs|::binary_spelling(operator);
     spelling >= |semantics|::OP_EQUAL && spelling <= |semantics|::OP_GREATER_EQUAL
 }
@@ -154,7 +154,7 @@ machine fresh_truth(
     resolved: @|rside|::ResolvedSyntaxSideTable,
     handle: |rel|::PageHandle,
     typed: @|tside|::TypedSyntaxSideTable
-) -> bool {
+) -> bool8 {
     let index: u64 = handle.arena_index as u64;
     transition {
         index == 0 || index > tables.expressions.count || index > tables.expressions.nodes.length || index > resolved.expr_syms.length || index > typed.call_targets.length ->

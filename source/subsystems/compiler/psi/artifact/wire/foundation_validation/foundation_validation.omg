@@ -30,7 +30,7 @@ public const ERR_SERVICE_PARENT: u32 = 17u32;
 public data OpEntry [copy] {
     machine_id: u64;
     op_id: u64;
-    is_boundary_call: bool;
+    is_boundary_call: bool8;
 }
 
 public data RegistrarPair [copy] {
@@ -39,23 +39,23 @@ public data RegistrarPair [copy] {
 }
 
 public data ProviderObligationRow [copy] {
-    template_nonempty: bool;
-    has_selecting_declaration: bool;
-    selecting_owner_nonempty: bool;
-    source_candidate_absent: bool;
-    source_candidate_nonempty: bool;
+    template_nonempty: bool8;
+    has_selecting_declaration: bool8;
+    selecting_owner_nonempty: bool8;
+    source_candidate_absent: bool8;
+    source_candidate_nonempty: bool8;
 }
 
 public data ProviderInstanceSpec [copy] {
-    requirement_nonempty: bool;
-    candidate_absent: bool;
-    candidate_nonempty: bool;
-    receiving_app_absent: bool;
-    receiving_app_nonempty: bool;
-    decl_app_absent: bool;
-    decl_app_nonempty: bool;
+    requirement_nonempty: bool8;
+    candidate_absent: bool8;
+    candidate_nonempty: bool8;
+    receiving_app_absent: bool8;
+    receiving_app_nonempty: bool8;
+    decl_app_absent: bool8;
+    decl_app_nonempty: bool8;
     region_count: u64;
-    all_regions_nonempty: bool;
+    all_regions_nonempty: bool8;
 }
 
 machine sift_down_u64(
@@ -292,7 +292,7 @@ public machine bsearch_u64(
 public machine validate_boundary_application_operations(
     sorted_demand_ops: @[u64],
     ops: @[OpEntry],
-    found_scratch: @mutable [bool]
+    found_scratch: @mutable [bool8]
 ) -> u32 {
     match sorted_demand_ops.length == 0u64 {
         true -> ERR_OK,
@@ -311,7 +311,7 @@ public machine validate_boundary_application_operations(
     }
 
     machine clear_flags(
-        flags: @mutable [bool],
+        flags: @mutable [bool8],
         len: u64,
         idx: u64
     )
@@ -366,7 +366,7 @@ public machine validate_boundary_application_operations(
     machine scan_ops(
         sorted_demand_ops: @[u64],
         ops: @[OpEntry],
-        found_scratch: @mutable [bool],
+        found_scratch: @mutable [bool8],
         idx: u64
     ) -> u32
         requires sorted_demand_ops.length <= found_scratch.length
@@ -393,7 +393,7 @@ public machine validate_boundary_application_operations(
     }
 
     machine all_found(
-        flags: @mutable [bool],
+        flags: @mutable [bool8],
         len: u64,
         idx: u64
     ) -> u32
@@ -416,7 +416,7 @@ public machine validate_boundary_application_operations(
 public machine validate_callback_registrars(
     sorted_unique_registrars: @[RegistrarPair],
     ops: @[OpEntry],
-    matched_scratch: @mutable [bool]
+    matched_scratch: @mutable [bool8]
 ) -> u32 {
     match sorted_unique_registrars.length == 0u64 {
         true -> ERR_OK,
@@ -431,7 +431,7 @@ public machine validate_callback_registrars(
     }
 
     machine clear_flags(
-        flags: @mutable [bool],
+        flags: @mutable [bool8],
         len: u64,
         idx: u64
     )
@@ -450,7 +450,7 @@ public machine validate_callback_registrars(
     machine pair_lt(
         a: RegistrarPair,
         b: RegistrarPair
-    ) -> bool {
+    ) -> bool8 {
         match a.machine_id < b.machine_id {
             true -> true,
             false -> a.machine_id == b.machine_id && a.op_id < b.op_id
@@ -491,7 +491,7 @@ public machine validate_callback_registrars(
     machine pair_eq(
         a: RegistrarPair,
         b: RegistrarPair
-    ) -> bool {
+    ) -> bool8 {
         a.machine_id == b.machine_id && a.op_id == b.op_id
     }
 
@@ -534,7 +534,7 @@ public machine validate_callback_registrars(
     machine scan_ops(
         registrars: @[RegistrarPair],
         ops: @[OpEntry],
-        matched: @mutable [bool],
+        matched: @mutable [bool8],
         idx: u64,
         remaining: u64
     ) -> u32
@@ -582,7 +582,7 @@ public data ServiceVisit [copy] {
 
 data ServiceGraph [copy] {
     status: u32;
-    descending: bool;
+    descending: bool8;
     steps: u64;
 }
 
@@ -617,7 +617,7 @@ public machine validate_service_parent_graph(
         pool: @[u64],
         slot: u64,
         steps: u64,
-        descending: bool
+        descending: bool8
     ) -> ServiceGraph
         requires slot <= services.length
         terminates by services.length - slot {
@@ -648,7 +648,7 @@ public machine validate_service_parent_graph(
         id: u64,
         start: u64,
         end: u64,
-        descending: bool,
+        descending: bool8,
         steps: u64
     ) -> ServiceGraph
         requires start <= end && end <= pool.length
@@ -822,7 +822,7 @@ public machine validate_service_parent_graph(
         count: u64,
         target: u64,
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires start <= pool.length
         requires count <= pool.length - start
         requires idx <= count
@@ -844,7 +844,7 @@ public machine validate_service_parent_graph(
         par_start: u64,
         par_count: u64,
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires decl_start <= pool.length
         requires decl_count <= pool.length - decl_start
         requires par_start <= pool.length
@@ -932,7 +932,7 @@ public machine validate_provider_instance_obligation(
             match !all_req_nonempty(instances, 0u64) {
                 true -> ERR_PROVIDER_OBLIGATION_IDENTITY,
                 false -> {
-                    let owner_ok: bool = match row.has_selecting_declaration {
+                    let owner_ok: bool8 = match row.has_selecting_declaration {
                         true -> row.selecting_owner_nonempty && row.source_candidate_nonempty,
                         false -> row.source_candidate_absent
                     };
@@ -947,7 +947,7 @@ public machine validate_provider_instance_obligation(
     machine all_req_nonempty(
         instances: @[ProviderInstanceSpec],
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires idx <= instances.length
         terminates by instances.length - idx {
         match idx >= instances.length {
@@ -961,7 +961,7 @@ public machine validate_provider_instance_obligation(
     }
 
     machine check_instances(
-        has_selecting: bool,
+        has_selecting: bool8,
         instances: @[ProviderInstanceSpec],
         idx: u64
     ) -> u32
@@ -971,15 +971,15 @@ public machine validate_provider_instance_obligation(
             true -> ERR_OK,
             false -> {
                 let inst: ProviderInstanceSpec = instances[idx];
-                let cand_ok: bool = match has_selecting {
+                let cand_ok: bool8 = match has_selecting {
                     true -> inst.candidate_nonempty,
                     false -> inst.candidate_absent
                 };
                 match !cand_ok {
                     true -> ERR_PROVIDER_OBLIGATION_REALIZATION,
                     false -> {
-                        let bad_present: bool = !inst.receiving_app_absent && (!inst.decl_app_nonempty || !inst.receiving_app_nonempty);
-                        let bad_absent: bool = inst.receiving_app_absent && (!inst.decl_app_absent || inst.region_count > 0u64);
+                        let bad_present: bool8 = !inst.receiving_app_absent && (!inst.decl_app_nonempty || !inst.receiving_app_nonempty);
+                        let bad_absent: bool8 = inst.receiving_app_absent && (!inst.decl_app_absent || inst.region_count > 0u64);
                         match bad_present || !inst.all_regions_nonempty || bad_absent {
                             true -> ERR_PROVIDER_OBLIGATION_RECEIVING,
                             false -> check_instances(has_selecting, instances, idx + 1u64)
@@ -992,9 +992,9 @@ public machine validate_provider_instance_obligation(
 }
 
 public machine validate_portable_entry(
-    has_entry: bool,
-    entry_is_retained_machine: bool,
-    root_service_reach_is_default: bool
+    has_entry: bool8,
+    entry_is_retained_machine: bool8,
+    root_service_reach_is_default: bool8
 ) -> u32 {
     match has_entry {
         false ->

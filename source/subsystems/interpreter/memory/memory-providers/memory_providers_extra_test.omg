@@ -39,7 +39,7 @@ machine profile_capture_request(
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition (cond) {
@@ -2204,7 +2204,7 @@ machine verify_sorted_domains(
     domains: @[u64],
     count: u64,
     domain_index: u64
-) -> bool
+) -> bool8
     requires count <= 256u64 && count <= domains.length && domain_index <= count
     terminates by count - domain_index {
     transition domain_index == count {

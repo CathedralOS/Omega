@@ -49,32 +49,32 @@ public data CIntegerWordAdmissionInput [copy] {
     locator_kind: u8;
     result_kind: u8;
     scalar_parameter_count: u64;
-    scalar_parameter_is_i32: bool;
+    scalar_parameter_is_i32: bool8;
     structural_parameter_count: u64;
-    parameter_order_is_single_scalar: bool;
-    parameter_order_is_single_structural: bool;
+    parameter_order_is_single_scalar: bool8;
+    parameter_order_is_single_structural: bool8;
     structural_parameter_access: u8;
     structural_parameter_type_id: u64;
-    payload_path_valid: bool;
+    payload_path_valid: bool8;
     payload_path_digest: u64;
-    has_calling_application: bool;
-    application_plan_matches: bool;
-    application_commitment_nonzero: bool;
+    has_calling_application: bool8;
+    application_plan_matches: bool8;
+    application_commitment_nonzero: bool8;
     opaque_application_count: u64;
     application_parameter_count: u64;
-    application_has_result: bool;
+    application_has_result: bool8;
     parameter_envelope_byte_size: u16;
     parameter_envelope_alignment: u16;
     result_envelope_byte_size: u16;
     result_envelope_alignment: u16;
-    result_envelope_contains_record: bool;
-    exact_foreign_call_admitted: bool;
+    result_envelope_contains_record: bool8;
+    exact_foreign_call_admitted: bool8;
 }
 
 public data CIntegerWordImport [copy] {
     function_kind: u8;
-    result_is_unit: bool;
-    has_payload_envelope: bool;
+    result_is_unit: bool8;
+    has_payload_envelope: bool8;
     structural_parameter_type_id: u64;
     payload_path_digest: u64;
 }
@@ -85,21 +85,21 @@ public data CIntegerWordAdmissionOutcome [copy] {
 }
 
 public data CIntegerWordEffectInput [copy] {
-    result_is_unit: bool;
+    result_is_unit: bool8;
     byte_buffer_count: u64;
     scalar_argument_count: u64;
-    scalar_argument_is_signed_i32: bool;
+    scalar_argument_is_signed_i32: bool8;
     scalar_argument_value: i64;
     structural_argument_count: u64;
     structural_argument_type_id: u64;
     storage_buffer_count: u64;
-    storage_is_structural: bool;
+    storage_is_structural: bool8;
     storage_cell_count: u64;
     storage_argument_index: u64;
     storage_access: u8;
     storage_structural_type_id: u64;
     storage_cell_path_digest: u64;
-    storage_cell_is_signed_i32: bool;
+    storage_cell_is_signed_i32: bool8;
     storage_cell_value: i64;
 }
 
@@ -122,7 +122,7 @@ public machine empty_c_integer_word_import(
 machine bytes_match(
     left_bytes: @[u8],
     right_bytes: @[u8]
-) -> bool {
+) -> bool8 {
     match left_bytes.length != right_bytes.length {
         true -> false,
         false -> scan_bytes(left_bytes, right_bytes, 0u64)
@@ -132,7 +132,7 @@ machine bytes_match(
         first_slice: @[u8],
         second_slice: @[u8],
         byte_index: u64
-    ) -> bool
+    ) -> bool8
         requires first_slice.length == second_slice.length
         requires byte_index <= first_slice.length
         terminates by first_slice.length - byte_index {
@@ -159,7 +159,7 @@ machine ascii_lowercase_byte(
 machine bytes_match_ascii_case_insensitive(
     left_bytes: @[u8],
     right_bytes: @[u8]
-) -> bool {
+) -> bool8 {
     match left_bytes.length != right_bytes.length {
         true -> false,
         false -> scan_folded(left_bytes, right_bytes, 0u64)
@@ -169,7 +169,7 @@ machine bytes_match_ascii_case_insensitive(
         first_slice: @[u8],
         second_slice: @[u8],
         byte_index: u64
-    ) -> bool
+    ) -> bool8
         requires first_slice.length == second_slice.length
         requires byte_index <= first_slice.length
         terminates by first_slice.length - byte_index {
@@ -269,7 +269,7 @@ public machine matches_c_integer_word_locator(
         false ->
             match locator_kind == PLATFORM_LOCATOR_MACHO_DYLIB {
                 true -> {
-                    let lib_ok: bool = bytes_match(library_name, @lib_system_full[..]) || bytes_match(library_name, @lib_system_short[..]);
+                    let lib_ok: bool8 = bytes_match(library_name, @lib_system_full[..]) || bytes_match(library_name, @lib_system_short[..]);
                     match !lib_ok {
                         true -> C_INT_FUNC_NONE,
                         false ->
@@ -306,7 +306,7 @@ public machine matches_c_integer_word_locator(
 
 public machine signed_i32_admits(
     candidate_value: i64
-) -> bool {
+) -> bool8 {
     candidate_value >= I32_MIN_VALUE && candidate_value <= I32_MAX_VALUE
 }
 
@@ -366,8 +366,8 @@ public machine admit_c_integer_word(
                         admitted: empty_c_integer_word_import()
                     },
                 false -> {
-                    let result_is_unit: bool = admission_input.result_kind == RESULT_KIND_UNIT;
-                    let is_direct_scalar_lane: bool = admission_input.scalar_parameter_count == 1u64 && admission_input.scalar_parameter_is_i32
+                    let result_is_unit: bool8 = admission_input.result_kind == RESULT_KIND_UNIT;
+                    let is_direct_scalar_lane: bool8 = admission_input.scalar_parameter_count == 1u64 && admission_input.scalar_parameter_is_i32
                         && admission_input.structural_parameter_count == 0u64 && admission_input.parameter_order_is_single_scalar;
                     let parameter_error: u8 = match is_direct_scalar_lane {
                         true -> C_INT_STATUS_ADMITTED,
@@ -398,8 +398,8 @@ public machine admit_c_integer_word(
                                         admitted: empty_c_integer_word_import()
                                     },
                                 false -> {
-                                    let expected_has_result: bool = !result_is_unit;
-                                    let application_ok: bool = admission_input.application_plan_matches && admission_input.application_commitment_nonzero
+                                    let expected_has_result: bool8 = !result_is_unit;
+                                    let application_ok: bool8 = admission_input.application_plan_matches && admission_input.application_commitment_nonzero
                                         && admission_input.opaque_application_count == 0u64 && admission_input.application_parameter_count == 1u64
                                         && admission_input.application_has_result == expected_has_result;
                                     match !application_ok {
@@ -415,7 +415,7 @@ public machine admit_c_integer_word(
                                                         admitted: empty_c_integer_word_import()
                                                     },
                                                 false -> {
-                                                    let result_envelope_bad: bool = expected_has_result && (admission_input.result_envelope_byte_size != 4u16
+                                                    let result_envelope_bad: bool8 = expected_has_result && (admission_input.result_envelope_byte_size != 4u16
                                                         || admission_input.result_envelope_alignment != 4u16 || admission_input.result_envelope_contains_record);
                                                     match result_envelope_bad {
                                                         true ->
@@ -457,7 +457,7 @@ public machine admit_c_integer_word(
 // Mirrors `CIntegerWordImport::storage_requirements` (`c_integer_word.rs:187-196`).
 public machine c_integer_word_requires_argument_zero_storage(
     adapter: CIntegerWordImport
-) -> bool {
+) -> bool8 {
     adapter.has_payload_envelope
 }
 
@@ -472,7 +472,7 @@ public machine handle_c_integer_word_effect(
                 scalar_value: 0i64
             },
         false -> {
-            let operands_ok: bool = match adapter.has_payload_envelope {
+            let operands_ok: bool8 = match adapter.has_payload_envelope {
                 true ->
                     effect_input.storage_buffer_count == 1u64 && effect_input.storage_is_structural && effect_input.structural_argument_count == 1u64
                         && effect_input.storage_cell_count == 1u64 && effect_input.scalar_argument_count == 0u64 && effect_input.storage_argument_index == 0u64

@@ -15,19 +15,19 @@ public data BitInterval [copy] {
 }
 
 public data DestIntervals [copy] {
-    ok: bool;
+    ok: bool8;
     count: u64;
     items: [BitInterval; 3];
 }
 
 public data ByteEnvelope [copy] {
-    ok: bool;
+    ok: bool8;
     start: u64;
     len: u64;
 }
 
 public data SplitResult [copy] {
-    ok: bool;
+    ok: bool8;
     written: u64;
 }
 
@@ -52,7 +52,7 @@ machine invalid_dest_intervals(
 
 // Returns `(first_logical_byte, last_logical_byte)` or `ok=false` when invalid.
 data OptByteSpan [copy] {
-    ok: bool;
+    ok: bool8;
     first: u64;
     last: u64;
 }
@@ -71,14 +71,14 @@ machine fragment_destination_bytes(
 }
 
 data OptU64 [copy] {
-    ok: bool;
+    ok: bool8;
     value: u64;
 }
 
 machine fragment_physical_byte(
     f: AuthoredBitFragment,
     logical: u64,
-    little_endian: bool
+    little_endian: bool8
 ) -> OptU64 {
     let container_bytes: u64 = f.container_width_bits / 8u64;
     match little_endian {
@@ -114,7 +114,7 @@ machine checked_mul8_u64(
 // Two partial end bytes and their interior cover any fragment (1 to 3 intervals).
 public machine fragment_destination_intervals(
     f: AuthoredBitFragment,
-    little_endian: bool
+    little_endian: bool8
 ) -> DestIntervals {
     let span: OptByteSpan = fragment_destination_bytes(f);
     match span.ok {
@@ -126,7 +126,7 @@ public machine fragment_destination_intervals(
         f: AuthoredBitFragment,
         first: u64,
         last: u64,
-        little_endian: bool
+        little_endian: bool8
     ) -> DestIntervals {
         let p_first: OptU64 = fragment_physical_byte(f, first, little_endian);
         let p_last: OptU64 = fragment_physical_byte(f, last, little_endian);
@@ -140,7 +140,7 @@ public machine fragment_destination_intervals(
         f: AuthoredBitFragment,
         first: u64,
         last: u64,
-        little_endian: bool,
+        little_endian: bool8,
         fb: OptU64,
         lb: OptU64
     ) -> DestIntervals {
@@ -154,7 +154,7 @@ public machine fragment_destination_intervals(
         f: AuthoredBitFragment,
         first: u64,
         last: u64,
-        little_endian: bool,
+        little_endian: bool8,
         first_byte: u64,
         last_byte: u64
     ) -> DestIntervals {
@@ -362,7 +362,7 @@ public machine validate_authored_bit_fragments(
     fragments: @[AuthoredBitFragment],
     source_width: u64,
     record_size: u64
-) -> bool {
+) -> bool8 {
     match fragments.length > MAX_VALIDATED_FRAGMENTS {
         true -> false,
         _ -> {
@@ -384,7 +384,7 @@ public machine validate_authored_bit_fragments_with_scratch(
     record_size: u64,
     starts: @mutable [u64],
     ends: @mutable [u64]
-) -> bool {
+) -> bool8 {
     match fragments.length == 0u64 || fragments.length > MAX_SCRATCH_VALIDATED_FRAGMENTS || fragments.length > starts.length || fragments.length > ends.length {
         true -> false,
         _ -> check_and_tile(fragments, source_width, record_size, starts, ends)
@@ -396,7 +396,7 @@ public machine validate_authored_bit_fragments_with_scratch(
         record_size: u64,
         starts: @mutable [u64],
         ends: @mutable [u64]
-    ) -> bool
+    ) -> bool8
         requires fragments.length > 0u64 && fragments.length <= starts.length && fragments.length <= ends.length {
         let count: u64 = fragments.length;
         match collect(fragments, 0u64, source_width, record_size, starts, ends) {
@@ -412,7 +412,7 @@ public machine validate_authored_bit_fragments_with_scratch(
         record_size: u64,
         starts: @mutable [u64],
         ends: @mutable [u64]
-    ) -> bool
+    ) -> bool8
         requires fragment_index <= fragments.length && fragments.length <= starts.length && fragments.length <= ends.length
         terminates by fragments.length - fragment_index {
         transition fragment_index < fragments.length {
@@ -421,7 +421,7 @@ public machine validate_authored_bit_fragments_with_scratch(
                 let c_end: OptU64 = checked_add_u64(f.container_byte_offset, f.container_width_bits / 8u64);
                 let d_end: OptU64 = checked_add_u64(f.destination_lsb, f.width);
                 let s_end: OptU64 = checked_add_u64(f.source_lsb, f.width);
-                let valid: bool = f.container_width_bits > 0u64 && (f.container_width_bits % 8u64) == 0u64 && f.width > 0u64 && c_end.ok && c_end.value <= record_size
+                let valid: bool8 = f.container_width_bits > 0u64 && (f.container_width_bits % 8u64) == 0u64 && f.width > 0u64 && c_end.ok && c_end.value <= record_size
                     && d_end.ok && d_end.value <= f.container_width_bits && s_end.ok && s_end.value <= source_width;
                 match valid {
                     false -> false,
@@ -442,7 +442,7 @@ public machine validate_authored_bit_fragments_with_scratch(
         ends: @mutable [u64],
         count: u64,
         source_width: u64
-    ) -> bool
+    ) -> bool8
         requires count > 0u64 && count <= starts.length && count <= ends.length {
         sort_intervals_heapsort(starts, ends, count);
         verify_tile(@starts[..], @ends[..], count, 0u64, 0u64, source_width)
@@ -453,7 +453,7 @@ public machine validate_authored_bit_fragments_with_scratch(
         left_end: u64,
         right_start: u64,
         right_end: u64
-    ) -> bool {
+    ) -> bool8 {
         left_start < right_start || (left_start == right_start && left_end < right_end)
     }
 
@@ -462,7 +462,7 @@ public machine validate_authored_bit_fragments_with_scratch(
         ends: @[u64],
         count: u64,
         item_index: u64
-    ) -> bool
+    ) -> bool8
         requires count <= starts.length && count <= ends.length && item_index >= 1u64 && item_index <= count
         terminates by count - item_index {
         match item_index < count {
@@ -591,7 +591,7 @@ public machine validate_authored_bit_fragments_with_scratch(
         item_index: u64,
         cursor: u64,
         source_width: u64
-    ) -> bool
+    ) -> bool8
         requires count <= starts.length && count <= ends.length && item_index <= count
         terminates by count - item_index {
         transition item_index < count {

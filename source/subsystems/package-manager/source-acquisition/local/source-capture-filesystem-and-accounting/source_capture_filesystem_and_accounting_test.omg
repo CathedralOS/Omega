@@ -19,7 +19,7 @@ machine assert_eq_u64(
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition cond {
@@ -363,8 +363,8 @@ public machine test_sorted_capture_join_merge_and_atomic_conflict_refusal()
 }
 
 machine assert_bool_eq(
-    actual: bool,
-    expected: bool
+    actual: bool8,
+    expected: bool8
 )
     crashes? Trap {
     transition actual == expected {

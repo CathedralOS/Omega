@@ -103,8 +103,8 @@ public machine outcome_halt_code(
 
 public machine should_isolate_scratch_build_dir(
     mode: ProjectBuildModeKind,
-    has_explicit_build_dir: bool
-) -> bool {
+    has_explicit_build_dir: bool8
+) -> bool8 {
     match has_explicit_build_dir {
         true -> false,
         false ->
@@ -117,9 +117,9 @@ public machine should_isolate_scratch_build_dir(
 }
 
 public machine select_prepared_product_kind(
-    artifact_only: bool,
+    artifact_only: bool8,
     mode: ProjectBuildModeKind,
-    is_package_product: bool
+    is_package_product: bool8
 ) -> PreparedProductKind {
     match artifact_only {
         true -> PreparedProductKind::BuildOutputs,
@@ -137,33 +137,33 @@ public machine select_prepared_product_kind(
 }
 
 public machine build_snapshot_needed(
-    has_capture_selection: bool,
-    has_directories: bool
-) -> bool {
+    has_capture_selection: bool8,
+    has_directories: bool8
+) -> bool8 {
     has_capture_selection || has_directories
 }
 
 public machine assumption_file_within_limit(
     byte_len: u64
-) -> bool {
+) -> bool8 {
     byte_len <= MAX_INSTALLATION_ASSUMPTION_BYTES
 }
 
 public machine validate_compile_flag_combinations(
-    no_opt: bool,
-    has_disabled_opts: bool,
-    check_only: bool,
-    has_assumptions: bool,
-    floor_only: bool,
-    verify: bool,
-    compare_tests: bool,
-    has_emit_psi: bool,
-    is_saved_psi: bool,
-    has_max_psi_out: bool,
-    has_max_psi_in: bool,
-    has_trusted_artifact: bool,
-    has_saved_disallowed_flags: bool,
-    has_build_dir: bool
+    no_opt: bool8,
+    has_disabled_opts: bool8,
+    check_only: bool8,
+    has_assumptions: bool8,
+    floor_only: bool8,
+    verify: bool8,
+    compare_tests: bool8,
+    has_emit_psi: bool8,
+    is_saved_psi: bool8,
+    has_max_psi_out: bool8,
+    has_max_psi_in: bool8,
+    has_trusted_artifact: bool8,
+    has_saved_disallowed_flags: bool8,
+    has_build_dir: bool8
 ) -> CompileFlagValidation {
     match no_opt && has_disabled_opts {
         true -> CompileFlagValidation::NoOptWithDisableOptimization,
@@ -222,56 +222,56 @@ public machine validate_compile_flag_combinations(
 // presence separate because zero is a valid, inclusive limit.
 public data PsiOutput [copy] {
     path_index: u64;
-    limited: bool;
+    limited: bool8;
     limit: u64;
 }
 
 public data PsiInput [copy] {
-    saved: bool;
-    trusted: bool;
+    saved: bool8;
+    trusted: bool8;
     identity: [u8; 32];
-    limited: bool;
+    limited: bool8;
     limit: u64;
 }
 
 public data BuildGrantState [copy] {
-    allow_network: bool;
-    allow_program_launch: bool;
-    has_peer: bool;
+    allow_network: bool8;
+    allow_program_launch: bool8;
+    has_peer: bool8;
     peer_arg_index: u64;
-    has_max_datagram: bool;
+    has_max_datagram: bool8;
     max_datagram: u64;
     program_count: u64;
-    has_program_timeout: bool;
+    has_program_timeout: bool8;
 }
 
 public data BuildOptions {
     // The explicit build subcommand rejects --check. Bare compilation
     // requires a check, a portable output or a trusted saved artifact.
-    bare: bool;
+    bare: bool8;
     psi: PsiOutput;
-    help: bool;
-    verbose: bool;
-    offline: bool;
-    check_only: bool;
-    floor_only: bool;
-    verify: bool;
-    tests: bool;
-    compare_tests: bool;
-    timings: bool;
-    timings_tsv: bool;
-    stats: bool;
-    no_opt: bool;
+    help: bool8;
+    verbose: bool8;
+    offline: bool8;
+    check_only: bool8;
+    floor_only: bool8;
+    verify: bool8;
+    tests: bool8;
+    compare_tests: bool8;
+    timings: bool8;
+    timings_tsv: bool8;
+    stats: bool8;
+    no_opt: bool8;
     disabled_opt_count: u64;
-    dump_psi: bool;
-    dump_checked: bool;
-    dump_psi_opt: bool;
-    dump_published: bool;
+    dump_psi: bool8;
+    dump_checked: bool8;
+    dump_psi_opt: bool8;
+    dump_published: bool8;
     validator_mask: u8;
-    every_validator: bool;
+    every_validator: bool8;
     profile_arg_index: u64;
-    has_test_selectors: bool;
-    has_psi_work_budget: bool;
+    has_test_selectors: bool8;
+    has_psi_work_budget: bool8;
     psi_work_budget: u64;
     build_dir_mapping_count: u64;
     grants: BuildGrantState;
@@ -365,12 +365,12 @@ public machine validator_flag_bit(
 public machine finish_build_arguments(
     options: @BuildOptions
 ) -> BuildDecision {
-    let has_disabled_opts: bool = options.disabled_opt_count > 0;
-    let has_assumptions: bool = options.bootstrap_assumptions_arg_index != 0 || options.interrupt_delivery_assumptions_arg_index != 0;
-    let has_validators: bool = options.validator_mask != 0u8 || options.every_validator;
-    let has_grants: bool = options.grants.allow_network || options.grants.allow_program_launch || options.grants.has_peer || options.grants.has_max_datagram
+    let has_disabled_opts: bool8 = options.disabled_opt_count > 0;
+    let has_assumptions: bool8 = options.bootstrap_assumptions_arg_index != 0 || options.interrupt_delivery_assumptions_arg_index != 0;
+    let has_validators: bool8 = options.validator_mask != 0u8 || options.every_validator;
+    let has_grants: bool8 = options.grants.allow_network || options.grants.allow_program_launch || options.grants.has_peer || options.grants.has_max_datagram
         || options.grants.program_count > 0;
-    let has_saved_disallowed: bool = options.offline || options.check_only || options.floor_only || options.verify || options.psi.path_index != 0
+    let has_saved_disallowed: bool8 = options.offline || options.check_only || options.floor_only || options.verify || options.psi.path_index != 0
         || options.report_arg_index != 0 || options.timings || options.timings_tsv || options.stats || options.no_opt || has_disabled_opts || options.dump_psi
         || options.dump_checked || options.dump_psi_opt || options.dump_published || has_validators || options.profile_arg_index != 0 || options.build_dir_mapping_count > 0
         || has_assumptions || has_grants;
@@ -480,30 +480,30 @@ public data ProjectBuildRequest [copy] {
     discovered_length: u64;
     directory_arg_index: u64;
     report_arg_index: u64;
-    offline: bool;
-    floor_only: bool;
-    verify: bool;
-    tests: bool;
-    compare_tests: bool;
-    timings: bool;
-    timings_tsv: bool;
-    stats: bool;
-    no_opt: bool;
+    offline: bool8;
+    floor_only: bool8;
+    verify: bool8;
+    tests: bool8;
+    compare_tests: bool8;
+    timings: bool8;
+    timings_tsv: bool8;
+    stats: bool8;
+    no_opt: bool8;
     disabled_opt_count: u64;
-    dump_psi: bool;
-    dump_checked: bool;
-    dump_psi_opt: bool;
-    dump_published: bool;
+    dump_psi: bool8;
+    dump_checked: bool8;
+    dump_psi_opt: bool8;
+    dump_published: bool8;
     validator_mask: u8;
-    every_validator: bool;
+    every_validator: bool8;
     profile_arg_index: u64;
-    has_psi_work_budget: bool;
+    has_psi_work_budget: bool8;
     psi_work_budget: u64;
     build_dir_mapping_count: u64;
     grants: BuildGrantState;
     bootstrap_assumptions_arg_index: u64;
     interrupt_delivery_assumptions_arg_index: u64;
-    verbose: bool;
+    verbose: bool8;
 }
 
 // Caller-owned storage keeps the name bytes out of every recursive parse
@@ -513,7 +513,7 @@ public data TargetNames {
     bytes: [u8; 16384];
     count: u64;
     used: u64;
-    exhausted: bool;
+    exhausted: bool8;
 }
 
 public machine add_target(
@@ -545,7 +545,7 @@ public machine add_target(
         names: @TargetNames,
         name: @[u8],
         index: u64
-    ) -> bool
+    ) -> bool8
         requires index <= names.ranges.length
         terminates by names.ranges.length - index {
         transition {
@@ -617,8 +617,8 @@ public machine exact_targets(
 // message byte limit. A complete process argument occupies at most 4096 bytes.
 public machine render_target_refusal(
     name: @[u8],
-    wildcard: bool,
-    verbose: bool,
+    wildcard: bool8,
+    verbose: bool8,
     output: @mutable [u8]
 ) -> u64 {
     mutable message: [u8; 4608];
@@ -643,7 +643,7 @@ public machine render_target_refusal(
 // Project preparation uses the same escaping and message limits as target selection.
 public machine render_build_error(
     message: @[u8],
-    verbose: bool,
+    verbose: bool8,
     output: @mutable [u8]
 ) -> u64 {
     let diagnostic: |diag|::Diagnostic = |diag|::diagnostic_error(|st|::span_new(0, message.length));

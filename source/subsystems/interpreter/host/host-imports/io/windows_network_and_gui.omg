@@ -49,7 +49,7 @@ public const RESULT_SCALAR_I64: u8 = 3u8;
 public data StructuralLayoutRequirement [copy] {
     minimum_byte_size: u64;
     access: u8;
-    requires_exact_size: bool;
+    requires_exact_size: bool8;
 }
 
 public data StructuralArgumentObservation [copy] {
@@ -60,7 +60,7 @@ public data StructuralArgumentObservation [copy] {
 public data WindowsContractShape [copy] {
     scalar_parameter_count: u64;
     structural_parameter_count: u64;
-    is_valid: bool;
+    is_valid: bool8;
     result_scalar_kind: u8;
 }
 
@@ -68,7 +68,7 @@ machine bytes_equal_loop(
     left: @[u8],
     right: @[u8],
     byte_index: u64
-) -> bool
+) -> bool8
     requires left.length == right.length
     requires byte_index <= left.length
     terminates by left.length - byte_index {
@@ -85,7 +85,7 @@ machine bytes_equal_loop(
 public machine bytes_equal(
     left: @[u8],
     right: @[u8]
-) -> bool {
+) -> bool8 {
     match left.length == right.length {
         true -> bytes_equal_loop(left, right, 0u64),
         false -> false
@@ -93,7 +93,7 @@ public machine bytes_equal(
 }
 
 public machine select_windows_network_operation(
-    is_windows_target: bool,
+    is_windows_target: bool8,
     library_name: @[u8],
     export_name: @[u8]
 ) -> u8 {
@@ -533,7 +533,7 @@ public machine windows_gui_contract_shape(
 public machine satisfies_structural_layout_requirement(
     requirement: StructuralLayoutRequirement,
     observed: StructuralArgumentObservation
-) -> bool {
+) -> bool8 {
     observed.access == requirement.access && observed.byte_size >= requirement.minimum_byte_size && (!requirement.requires_exact_size || observed.byte_size == requirement.minimum_byte_size)
 }
 
@@ -541,7 +541,7 @@ machine verify_layout_requirements_loop(
     requirements: @[StructuralLayoutRequirement],
     observations: @[StructuralArgumentObservation],
     argument_index: u64
-) -> bool
+) -> bool8
     requires requirements.length == observations.length
     requires argument_index <= requirements.length
     terminates by requirements.length - argument_index {
@@ -558,7 +558,7 @@ machine verify_layout_requirements_loop(
 public machine verify_structural_layout_requirements(
     requirements: @[StructuralLayoutRequirement],
     observations: @[StructuralArgumentObservation]
-) -> bool {
+) -> bool8 {
     match requirements.length == observations.length {
         true -> verify_layout_requirements_loop(requirements, observations, 0u64),
         false -> false
@@ -589,10 +589,10 @@ public const STORAGE_SLOT_DUPLICATE: u8 = 2u8;
 public data WindowsImportAdmitInput [copy] {
     target_profile: u8;
     host_profile: u8;
-    is_pe_by_name: bool;
-    is_normal_return: bool;
-    has_root_introductions: bool;
-    has_valid_entry_mechanism: bool;
+    is_pe_by_name: bool8;
+    is_normal_return: bool8;
+    has_root_introductions: bool8;
+    has_valid_entry_mechanism: bool8;
     result_scalar_kind: u8;
 }
 
@@ -609,7 +609,7 @@ public data StorageSlotLookupResult [copy] {
 
 // Mirrors `WindowsGuiOp::select` in `windows_gui.rs`.
 public machine select_windows_gui_operation(
-    is_windows_target: bool,
+    is_windows_target: bool8,
     library_name: @[u8],
     export_name: @[u8]
 ) -> u8 {
@@ -1027,7 +1027,7 @@ machine verify_network_scalars_loop(
     operation: u8,
     scalars: @[u8],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= scalars.length
     terminates by scalars.length - idx {
     match idx >= scalars.length {
@@ -1044,7 +1044,7 @@ machine verify_network_layouts_loop(
     operation: u8,
     observations: @[StructuralArgumentObservation],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= observations.length
     terminates by observations.length - idx {
     match idx >= observations.length {
@@ -1063,7 +1063,7 @@ machine verify_gui_scalars_loop(
     operation: u8,
     scalars: @[u8],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= scalars.length
     terminates by scalars.length - idx {
     match idx >= scalars.length {
@@ -1080,7 +1080,7 @@ machine verify_gui_layouts_loop(
     operation: u8,
     observations: @[StructuralArgumentObservation],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= observations.length
     terminates by observations.length - idx {
     match idx >= observations.length {
@@ -1103,7 +1103,7 @@ public machine admit_windows_network_import(
     scalar_params: @[u8],
     structural_observations: @[StructuralArgumentObservation]
 ) -> WindowsImportAdmitResult {
-    let is_win_target: bool = input.target_profile == WINDOWS_TARGET_X64 || input.target_profile == WINDOWS_TARGET_ARM64;
+    let is_win_target: bool8 = input.target_profile == WINDOWS_TARGET_X64 || input.target_profile == WINDOWS_TARGET_ARM64;
     let op: u8 = match input.is_pe_by_name {
         true -> select_windows_network_operation(is_win_target, library_name, export_name),
         false -> WINDOWS_NET_OP_NONE
@@ -1130,7 +1130,7 @@ public machine admit_windows_network_import(
                             },
                         false -> {
                             let shape: WindowsContractShape = windows_network_contract_shape(op);
-                            let matches_shape: bool = shape.is_valid && scalar_params.length == shape.scalar_parameter_count && structural_observations.length == shape.structural_parameter_count
+                            let matches_shape: bool8 = shape.is_valid && scalar_params.length == shape.scalar_parameter_count && structural_observations.length == shape.structural_parameter_count
                                 && input.result_scalar_kind == shape.result_scalar_kind;
                             match matches_shape && verify_network_scalars_loop(op, scalar_params, 0u64) && verify_network_layouts_loop(
                                     op,
@@ -1163,7 +1163,7 @@ public machine admit_windows_gui_import(
     scalar_params: @[u8],
     structural_observations: @[StructuralArgumentObservation]
 ) -> WindowsImportAdmitResult {
-    let is_win_target: bool = input.target_profile == WINDOWS_TARGET_X64 || input.target_profile == WINDOWS_TARGET_ARM64;
+    let is_win_target: bool8 = input.target_profile == WINDOWS_TARGET_X64 || input.target_profile == WINDOWS_TARGET_ARM64;
     let op: u8 = match input.is_pe_by_name {
         true -> select_windows_gui_operation(is_win_target, library_name, export_name),
         false -> WINDOWS_GUI_OP_NONE
@@ -1190,7 +1190,7 @@ public machine admit_windows_gui_import(
                             },
                         false -> {
                             let shape: WindowsContractShape = windows_gui_contract_shape(op);
-                            let matches_shape: bool = shape.is_valid && scalar_params.length == shape.scalar_parameter_count && structural_observations.length == shape.structural_parameter_count
+                            let matches_shape: bool8 = shape.is_valid && scalar_params.length == shape.scalar_parameter_count && structural_observations.length == shape.structural_parameter_count
                                 && input.result_scalar_kind == shape.result_scalar_kind;
                             match matches_shape && verify_gui_scalars_loop(op, scalar_params, 0u64) && verify_gui_layouts_loop(
                                     op,
@@ -1219,7 +1219,7 @@ machine find_unique_storage_slot_loop(
     argument_indices: @[u64],
     target_argument: u64,
     idx: u64,
-    found: bool,
+    found: bool8,
     found_slot: u64
 ) -> StorageSlotLookupResult
     requires idx <= argument_indices.length

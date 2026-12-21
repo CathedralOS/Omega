@@ -20,7 +20,7 @@ public machine prepare(
     registrations: @|returned|::Executed,
     operands: @[u8],
     output: @mutable Catalog
-) -> bool {
+) -> bool8 {
     output.used = 0;
     output.count = 0;
     output.tag_count = 0;
@@ -59,7 +59,7 @@ public machine prepare(
 machine copy_text(
     input: @[u8],
     output: @mutable [u8]
-) -> bool {
+) -> bool8 {
     |views|::view_copy_slice(input, |views|::FieldSpan { offset: 0, length: input.length }, output).ok
 }
 
@@ -69,7 +69,7 @@ machine count_tags(
     rows: @[|tickets|::GroupTag],
     sizes: @mutable [u64],
     i: u64
-) -> bool
+) -> bool8
     requires i <= rows.length
     terminates by rows.length - i {
     transition {
@@ -90,7 +90,7 @@ machine index_groups(
     groups: @mutable [|selection|::Group],
     i: u64,
     first: u64
-) -> bool
+) -> bool8
     requires i <= groups.length
     terminates by groups.length - i {
     transition {
@@ -160,7 +160,7 @@ machine index_tags(
     groups: @mutable [|selection|::Group],
     tags: @mutable [|selection|::Text],
     i: u64
-) -> bool
+) -> bool8
     requires i <= rows.length
     terminates by rows.length - i {
     transition {

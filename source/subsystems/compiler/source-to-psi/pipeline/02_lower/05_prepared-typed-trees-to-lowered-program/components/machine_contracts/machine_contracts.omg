@@ -11,22 +11,22 @@ use machine.omg as mc;
 
 public machine resolve_crash_ceiling(
     declarer_kind: u64,
-    is_public_or_boundary: bool,
-    declares_none: bool,
-    has_crash_clauses: bool
+    is_public_or_boundary: bool8,
+    declares_none: bool8,
+    has_crash_clauses: bool8
 ) -> |ct|::CrashCeilingResult {
     |ct|::resolve_crash_ceiling(declarer_kind, is_public_or_boundary, declares_none, has_crash_clauses)
 }
 
 public machine has_builtin_scalar_storage(
     scalar_kind: u64,
-    width_is_parameter: bool
-) -> bool {
+    width_is_parameter: bool8
+) -> bool8 {
     |ct|::has_builtin_scalar_storage(scalar_kind, width_is_parameter)
 }
 
 public machine check_published_premises(
-    is_published_terminates: bool,
+    is_published_terminates: bool8,
     declared_premises: u64,
     read_premises: u64
 ) -> u64 {
@@ -35,15 +35,15 @@ public machine check_published_premises(
 
 public machine prepared_formal_values_match(
     prepared: @[|mc|::PreparedFormalRow],
-    prepared_result_declared: bool,
+    prepared_result_declared: bool8,
     sig: @[|mc|::PreparedFormalRow],
-    sig_result_declared: bool
-) -> bool {
+    sig_result_declared: bool8
+) -> bool8 {
     |mc|::prepared_formal_values_match(prepared, prepared_result_declared, sig, sig_result_declared)
 }
 
 public machine validate_open_binder_slices(
-    prepared_has_value: @[bool],
+    prepared_has_value: @[bool8],
     width_count: u64,
     extent_count: u64
 ) -> |mc|::OpenBinderSliceResult {

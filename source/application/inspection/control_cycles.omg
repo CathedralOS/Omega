@@ -85,7 +85,7 @@ public machine classify(
 machine unique_blocks(
     index: @[|graph|::MachineBlockIndexEntry],
     slot: u64
-) -> bool
+) -> bool8
     requires slot <= index.length
     terminates by index.length - slot {
     transition {
@@ -114,7 +114,7 @@ machine resolve_targets(
     count: u64,
     targets: @mutable [u64],
     edge: u64
-) -> bool
+) -> bool8
     requires count <= MAX_BLOCKS && edge <= targets.length
     terminates by targets.length - edge {
     transition edge == targets.length {
@@ -241,7 +241,7 @@ machine scatter_members(
     regions: @mutable Regions,
     count: u64,
     position: u64
-) -> bool
+) -> bool8
     requires position <= count && count <= MAX_BLOCKS
     terminates by count - position {
     transition position == count {

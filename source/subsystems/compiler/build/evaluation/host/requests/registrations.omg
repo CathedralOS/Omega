@@ -17,7 +17,7 @@ public data Dependency [copy] {
 public data Registration [copy] {
     marker: |handles|::MintedMarker;
     dependency: Dependency;
-    prepared: bool;
+    prepared: bool8;
 }
 
 public data Registrations [copy] {
@@ -69,7 +69,7 @@ public machine issue(
 
 public data Lookup [copy] {
     case Unknown;
-    case Registered(slot: u64, dependency: Dependency, prepared: bool);
+    case Registered(slot: u64, dependency: Dependency, prepared: bool8);
 }
 
 public machine lookup(
@@ -125,7 +125,7 @@ public machine prepare(
 public machine dependency_prepared(
     state: @mutable Registrations,
     issued: @mutable [Registration]
-) -> bool {
+) -> bool8 {
     let slot: u64 = state.awaiting.slot;
     transition {
         !state.awaiting.found || state.count > issued.length || slot >= state.count -> false,

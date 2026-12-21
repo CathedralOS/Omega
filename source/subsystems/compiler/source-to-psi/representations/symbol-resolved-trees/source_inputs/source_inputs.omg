@@ -23,7 +23,7 @@ public data SourceFileMeta [copy] {
     dependency_scope: u8;
     origin: u8;
     resolution_stratum: u8;
-    has_package_identity: bool;
+    has_package_identity: bool8;
     package_identity: u64;
     package_root_id: u64;
 }
@@ -34,7 +34,7 @@ public data SourceRejoin [copy] {
 }
 
 public data RejoinLookup [copy] {
-    found: bool;
+    found: bool8;
     source_id: u64;
 }
 
@@ -49,16 +49,16 @@ public data RootPair [copy] {
 }
 
 public data BijectionUpdate [copy] {
-    compatible: bool;
+    compatible: bool8;
     new_len: u64;
 }
 
 public machine source_is_selected(
     file_count: u64,
-    select_all: bool,
-    explicit_flags: @[bool],
+    select_all: bool8,
+    explicit_flags: @[bool8],
     source_id: u64
-) -> bool {
+) -> bool8 {
     match source_id < file_count {
         false -> false,
         true ->
@@ -76,7 +76,7 @@ public machine source_is_selected(
 public machine same_package_files(
     left: SourceFileMeta,
     right: SourceFileMeta
-) -> bool {
+) -> bool8 {
     match left.source_id == right.source_id {
         true -> true,
         false ->
@@ -91,7 +91,7 @@ public machine same_package_files(
 public machine same_checked_instance_files(
     left: SourceFileMeta,
     right: SourceFileMeta
-) -> bool {
+) -> bool8 {
     match left.source_id == right.source_id {
         true -> true,
         false -> left.dependency_scope == right.dependency_scope && same_package_files(left, right)
@@ -101,7 +101,7 @@ public machine same_checked_instance_files(
 public machine reference_can_see_stratum_at(
     reference_scope: u8,
     declaration_stratum: u8
-) -> bool {
+) -> bool8 {
     match declaration_stratum {
         0u8 -> true,
         1u8 -> reference_scope == SCOPE_PRODUCT,
@@ -111,8 +111,8 @@ public machine reference_can_see_stratum_at(
 }
 
 public data FileVisibility [copy] {
-    visible: bool;
-    same_instance: bool;
+    visible: bool8;
+    same_instance: bool8;
 }
 
 // SourceMap::reference_can_see_declaration and same_checked_instance for
@@ -124,7 +124,7 @@ public machine file_visibility(
     bytes: @[u8]
 ) -> FileVisibility {
     let scope: u8 = reference.dependency_scope;
-    let valid: bool = (scope == |provenance|::DEP_SCOPE_PRODUCT || scope == |provenance|::DEP_SCOPE_BUILD) && scope == declaration.dependency_scope
+    let valid: bool8 = (scope == |provenance|::DEP_SCOPE_PRODUCT || scope == |provenance|::DEP_SCOPE_BUILD) && scope == declaration.dependency_scope
         && declaration.resolution_stratum <= |custody|::STRATUM_DEP_ACTIVATION_EXT;
     transition valid {
         false -> FileVisibility { .. },
@@ -133,7 +133,7 @@ public machine file_visibility(
                 true -> SCOPE_PRODUCT,
                 false -> SCOPE_BUILD
             };
-            let same: bool = match {
+            let same: bool8 = match {
                 reference.has_package_identity != declaration.has_package_identity -> false,
                 reference.has_package_identity -> |provenance|::package_key_eq(reference.package_identity, declaration.package_identity),
                 _ -> reference.origin == declaration.origin && |custody|::text_span_eq(reference.package_root, bytes, declaration.package_root, bytes)
@@ -148,13 +148,13 @@ public machine file_visibility(
 
 public machine reference_can_see_declaration(
     files: @[SourceFileMeta],
-    select_all: bool,
-    explicit_flags: @[bool],
+    select_all: bool8,
+    explicit_flags: @[bool8],
     reference_source_id: u64,
-    reference_span_nonempty: bool,
+    reference_span_nonempty: bool8,
     declaration_source_id: u64
-) -> bool {
-    let selection_ok: bool = match select_all {
+) -> bool8 {
+    let selection_ok: bool8 = match select_all {
         true -> true,
         false ->
             source_is_selected(files.length, false, explicit_flags, declaration_source_id) && (!reference_span_nonempty || source_is_selected(
@@ -190,7 +190,7 @@ machine contains_u64_loop(
     len: u64,
     target: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires len <= values.length
     requires idx <= len
     terminates by len - idx {
@@ -207,18 +207,18 @@ machine contains_u64_loop(
 public machine product_description_visible(
     supplier: u64,
     declaration: SourceFileMeta,
-    declaration_selected: bool,
-    is_public: bool,
+    declaration_selected: bool8,
+    is_public: bool8,
     supplier_dependency_targets: @[u64],
     target_count: u64
-) -> bool
+) -> bool8
     requires target_count <= supplier_dependency_targets.length {
     match declaration.dependency_scope == SCOPE_PRODUCT && declaration_selected {
         false -> false,
         true -> {
-            let own_package: bool = declaration.has_package_identity && declaration.package_identity == supplier;
-            let public_toolchain: bool = is_public && declaration.origin == ORIGIN_TOOLCHAIN && declaration.resolution_stratum == STRATUM_BASE;
-            let public_dependency: bool = is_public && declaration.has_package_identity && contains_u64_loop(
+            let own_package: bool8 = declaration.has_package_identity && declaration.package_identity == supplier;
+            let public_toolchain: bool8 = is_public && declaration.origin == ORIGIN_TOOLCHAIN && declaration.resolution_stratum == STRATUM_BASE;
+            let public_dependency: bool8 = is_public && declaration.has_package_identity && contains_u64_loop(
                 supplier_dependency_targets,
                 target_count,
                 declaration.package_identity,
@@ -233,8 +233,8 @@ machine lookup_rejoin_loop(
     rejoins: @[SourceRejoin],
     len: u64,
     file_count: u64,
-    select_all: bool,
-    explicit_flags: @[bool],
+    select_all: bool8,
+    explicit_flags: @[bool8],
     original: u64,
     idx: u64
 ) -> RejoinLookup
@@ -255,8 +255,8 @@ machine lookup_rejoin_loop(
 
 public machine rejoined_source_id(
     file_count: u64,
-    select_all: bool,
-    explicit_flags: @[bool],
+    select_all: bool8,
+    explicit_flags: @[bool8],
     rejoins: @[SourceRejoin],
     rejoin_len: u64,
     original: u64
@@ -334,7 +334,7 @@ public machine insert_selected_toolchain_identity(
     requires len < entries.length
     ensures result <= len + 1u64
     ensures result <= entries.length {
-    let append_at_end: bool = match len == 0u64 {
+    let append_at_end: bool8 = match len == 0u64 {
         true -> true,
         false -> entries[len - 1u64].source_id < row.source_id
     };
@@ -426,7 +426,7 @@ public data PackageDependencyRow [copy] {
 
 machine collect_kept_packages_loop(
     files: @[SourceFileMeta],
-    selected_flags: @[bool],
+    selected_flags: @[bool8],
     file_index: u64,
     packages_out: @mutable [u64],
     collected_count: u64
@@ -440,11 +440,11 @@ machine collect_kept_packages_loop(
         false -> collected_count,
         true -> {
             let file: SourceFileMeta = files[file_index];
-            let keep: bool = selected_flags[file_index] && file.has_package_identity;
+            let keep: bool8 = selected_flags[file_index] && file.has_package_identity;
             match keep {
                 false -> collect_kept_packages_loop(files, selected_flags, file_index + 1u64, packages_out, collected_count),
                 true -> {
-                    let adjacent_duplicate: bool = match collected_count > 0u64 {
+                    let adjacent_duplicate: bool8 = match collected_count > 0u64 {
                         true -> packages_out[collected_count - 1u64] == file.package_identity,
                         false -> false
                     };
@@ -465,7 +465,7 @@ machine is_strictly_ascending_u64_loop(
     values: @[u64],
     count: u64,
     entry_index: u64
-) -> bool
+) -> bool8
     requires count <= values.length
     requires entry_index <= count
     terminates by count - entry_index {
@@ -583,7 +583,7 @@ machine dedup_sorted_u64_loop(
         false -> write_index,
         true -> {
             let current: u64 = values[read_index];
-            let duplicate: bool = match write_index > 0u64 {
+            let duplicate: bool8 = match write_index > 0u64 {
                 true -> values[write_index - 1u64] == current,
                 false -> false
             };
@@ -600,7 +600,7 @@ machine dedup_sorted_u64_loop(
 
 public machine finalize_kept_packages(
     files: @[SourceFileMeta],
-    selected_flags: @[bool],
+    selected_flags: @[bool8],
     packages_out: @mutable [u64]
 ) -> u64
     requires files.length == selected_flags.length
@@ -656,7 +656,7 @@ machine filter_dependencies_two_pointer_loop(
         true -> {
             let row: PackageDependencyRow = dependencies[dep_index];
             let next_cursor: u64 = advance_sorted_cursor_loop(sorted_packages, package_count, kept_cursor, row.package_identity);
-            let matched: bool = next_cursor < package_count && sorted_packages[next_cursor] == row.package_identity;
+            let matched: bool8 = next_cursor < package_count && sorted_packages[next_cursor] == row.package_identity;
             match matched && out_count < out_rows.length {
                 true -> {
                     out_rows[out_count] = row;
@@ -693,7 +693,7 @@ public machine filter_product_dependencies_two_pointer(
     `symbol-table/source_inputs.rs` (#19457).
 */
 public data CatalogueWatermark [copy] {
-    valid: bool;
+    valid: bool8;
     catalogue_id: u64;
     prefix_len: u64;
 }
@@ -702,7 +702,7 @@ public data CheckedInstanceKey [copy] {
     dependency_scope: u8;
     origin: u8;
     resolution_stratum: u8;
-    has_package_identity: bool;
+    has_package_identity: bool8;
     package_identity: u64;
     path_hash: u64;
     package_root_hash: u64;
@@ -711,7 +711,7 @@ public data CheckedInstanceKey [copy] {
 }
 
 public data CheckedInstanceLookup [copy] {
-    found: bool;
+    found: bool8;
     source_id: u64;
     bucket: u64;
 }
@@ -720,12 +720,12 @@ public machine catalogue_watermark_matches(
     watermark: CatalogueWatermark,
     catalogue_id: u64,
     selection_file_count: u64
-) -> bool {
+) -> bool8 {
     watermark.valid && watermark.catalogue_id == catalogue_id && watermark.prefix_len == selection_file_count
 }
 
 machine build_selected_ids_loop(
-    explicit_flags: @[bool],
+    explicit_flags: @[bool8],
     idx: u64,
     out_ids: @mutable [u64],
     written: u64
@@ -748,7 +748,7 @@ machine build_selected_ids_loop(
 }
 
 public machine build_selected_ids(
-    explicit_flags: @[bool],
+    explicit_flags: @[bool8],
     out_ids: @mutable [u64]
 ) -> u64
     ensures result <= out_ids.length {
@@ -817,7 +817,7 @@ public machine insert_selected_id_sorted(
     requires len < ids.length
     ensures result <= len + 1u64
     ensures result <= ids.length {
-    let append_at_end: bool = match len == 0u64 {
+    let append_at_end: bool8 = match len == 0u64 {
         true -> true,
         false -> ids[len - 1u64] < id
     };
@@ -864,7 +864,7 @@ machine collect_kept_packages_selected_loop(
                     match file.has_package_identity {
                         false -> collect_kept_packages_selected_loop(files, selected_ids, selected_count, sel_index + 1u64, packages_out, collected_count),
                         true -> {
-                            let adjacent_duplicate: bool = match collected_count > 0u64 {
+                            let adjacent_duplicate: bool8 = match collected_count > 0u64 {
                                 true -> packages_out[collected_count - 1u64] == file.package_identity,
                                 false -> false
                             };
@@ -917,7 +917,7 @@ public machine finalize_kept_packages_selected(
 public machine checked_instance_key_eq(
     left: CheckedInstanceKey,
     right: CheckedInstanceKey
-) -> bool {
+) -> bool8 {
     left.dependency_scope == right.dependency_scope && left.origin == right.origin && left.resolution_stratum == right.resolution_stratum && left.has_package_identity == right.has_package_identity
         && (!left.has_package_identity || left.package_identity == right.package_identity) && left.source_len == right.source_len && left.path_hash == right.path_hash
         && left.package_root_hash == right.package_root_hash && left.source_digest_tag == right.source_digest_tag
@@ -975,7 +975,7 @@ machine probe_checked_instance_loop(
                 true -> CheckedInstanceLookup { found: false, source_id: 0u64, bucket: bucket },
                 false -> {
                     let slot: u64 = (handle as u64) - 1u64;
-                    let matched: bool = match slot < files.length && slot < hashes.length {
+                    let matched: bool8 = match slot < files.length && slot < hashes.length {
                         true -> hashes[slot] == query_hash && checked_instance_key_eq(files[slot], query),
                         false -> false
                     };
@@ -1016,7 +1016,7 @@ public machine checked_instance_record(
     hashes: @mutable [u64],
     buckets: @mutable [u32],
     source_id: u64
-) -> bool {
+) -> bool8 {
     match buckets.length == 0u64 || source_id >= files.length || source_id >= hashes.length || source_id >= 4294967295u64 {
         true -> false,
         false -> {
@@ -1057,7 +1057,7 @@ machine rebuild_checked_index_loop(
     hashes: @mutable [u64],
     buckets: @mutable [u32],
     idx: u64
-) -> bool
+) -> bool8
     requires count <= files.length
     requires idx <= count
     terminates by count - idx {
@@ -1076,7 +1076,7 @@ public machine checked_instance_rebuild(
     count: u64,
     hashes: @mutable [u64],
     buckets: @mutable [u32]
-) -> bool
+) -> bool8
     requires count <= files.length {
     zero_buckets_loop(buckets, 0u64);
     rebuild_checked_index_loop(files, count, hashes, buckets, 0u64)
@@ -1106,10 +1106,10 @@ public data ToolchainIdentityMatchResult [copy] {
 machine collect_matching_toolchain_identities_loop(
     files: @[SourceFileMeta],
     digests: @[AdmittedToolchainDigest],
-    select_all: bool,
-    explicit_flags: @[bool],
-    use_keep_flags: bool,
-    keep_flags: @[bool],
+    select_all: bool8,
+    explicit_flags: @[bool8],
+    use_keep_flags: bool8,
+    keep_flags: @[bool8],
     excluded_root_id: u64,
     idx: u64,
     out: @mutable [ToolchainIdentityRow],
@@ -1128,8 +1128,8 @@ machine collect_matching_toolchain_identities_loop(
             },
         true -> {
             let file: SourceFileMeta = files[idx];
-            let selected: bool = source_is_selected(files.length, select_all, explicit_flags, file.source_id);
-            let keep: bool = match use_keep_flags {
+            let selected: bool8 = source_is_selected(files.length, select_all, explicit_flags, file.source_id);
+            let keep: bool8 = match use_keep_flags {
                 true -> keep_flags[idx],
                 false -> file.package_root_id != excluded_root_id
             };
@@ -1218,9 +1218,9 @@ machine collect_matching_toolchain_identities_loop(
 public machine toolchain_source_identities_matching(
     files: @[SourceFileMeta],
     digests: @[AdmittedToolchainDigest],
-    select_all: bool,
-    explicit_flags: @[bool],
-    keep_flags: @[bool],
+    select_all: bool8,
+    explicit_flags: @[bool8],
+    keep_flags: @[bool8],
     out: @mutable [ToolchainIdentityRow]
 ) -> ToolchainIdentityMatchResult
     requires files.length == digests.length
@@ -1235,12 +1235,12 @@ public machine toolchain_source_identities_matching(
 public machine toolchain_source_identities_excluding_root(
     files: @[SourceFileMeta],
     digests: @[AdmittedToolchainDigest],
-    select_all: bool,
-    explicit_flags: @[bool],
+    select_all: bool8,
+    explicit_flags: @[bool8],
     excluded_root_id: u64,
     out: @mutable [ToolchainIdentityRow]
 ) -> ToolchainIdentityMatchResult
     requires files.length == digests.length {
-    let empty_flags: [bool; 0] = [];
+    let empty_flags: [bool8; 0] = [];
     collect_matching_toolchain_identities_loop(files, digests, select_all, explicit_flags, false, @empty_flags[..], excluded_root_id, 0u64, out, 0u64)
 }

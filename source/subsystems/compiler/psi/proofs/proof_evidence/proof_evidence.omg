@@ -10,7 +10,7 @@ public const PROOF_SYSTEM_MARKER_CURRENT: u16 = 11u16;
 
 public machine proof_system_marker_valid(
     raw: u16
-) -> bool {
+) -> bool8 {
     raw == PROOF_SYSTEM_MARKER_CURRENT
 }
 
@@ -103,7 +103,7 @@ public data ProofNode [copy] {
 
 public machine is_leaf_rule(
     rule_kind: u8
-) -> bool {
+) -> bool8 {
     rule_kind == RULE_INT_FLOAT_EXACT || rule_kind == RULE_STRUCTURAL_CASE_EXHAUSTION || rule_kind == RULE_PRIMITIVE || rule_kind == RULE_SEMANTIC_AXIOM
         || rule_kind == RULE_ASSUMPTION || rule_kind == RULE_INT_CORRELATED_FORBIDDEN_ROOTS
 }

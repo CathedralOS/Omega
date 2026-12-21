@@ -48,7 +48,7 @@ public data LoanWrite [copy] {
 
 public data ArgPathSeg [copy] {
     kind: u8;
-    prefix_is_view: bool;
+    prefix_is_view: bool8;
 }
 
 public data ArgOriginOut [copy] {
@@ -89,7 +89,7 @@ public data LoanRecord [copy] {
 machine path_kinds_valid(
     path: @[ArgPathSeg],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= path.length
     terminates by path.length - idx {
     match idx >= path.length {
@@ -105,7 +105,7 @@ machine path_kinds_valid(
 machine births_valid(
     births: @[BirthNode],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= births.length
     terminates by births.length - idx {
     match idx >= births.length {
@@ -124,7 +124,7 @@ machine surviving_valid(
     surviving: @[SurvivingEntry],
     num_births: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= surviving.length
     terminates by surviving.length - idx {
     match idx >= surviving.length {
@@ -147,8 +147,8 @@ public machine classify_argument_origin(
     place_id: u64,
     place_kind: u8,
     place_access: u8,
-    is_byte_literal: bool,
-    tip_is_descriptor: bool,
+    is_byte_literal: bool8,
+    tip_is_descriptor: bool8,
     tip_access: u8,
     path: @[ArgPathSeg]
 ) -> ArgOriginOut {
@@ -233,7 +233,7 @@ public machine retain_backing_roots(
     at_pos: u64,
     query_loc: u64,
     out_roots: @mutable [u64],
-    visited: @mutable [bool],
+    visited: @mutable [bool8],
     stack: @mutable [u64]
 ) -> LoanWrite {
     match visited.length < births.length || stack.length < births.length || !births_valid(births, 0) || !surviving_valid(surviving, births.length, 0) {
@@ -282,7 +282,7 @@ public machine compute_common_backing(
 data ParentScan [copy] {
     emitted_count: u64;
     unemitted_count: u64;
-    overflow: bool;
+    overflow: bool8;
 }
 
 /// Resolve each birth once. Surviving births must have a handle before
@@ -292,7 +292,7 @@ public machine materialize_all_births(
     surviving: @[SurvivingEntry],
     loans_out: @mutable [LoanRecord],
     birth_handle_out: @mutable [u64],
-    birth_emitted_out: @mutable [bool],
+    birth_emitted_out: @mutable [bool8],
     parent_handles: @mutable [u64]
 ) -> LoanWrite {
     let n: u64 = births.length;
@@ -323,7 +323,7 @@ machine materialize_passes(
     surviving: @[SurvivingEntry],
     loans_out: @mutable [LoanRecord],
     birth_handle_out: @mutable [u64],
-    birth_emitted_out: @mutable [bool],
+    birth_emitted_out: @mutable [bool8],
     parent_handles: @mutable [u64],
     loan_count: u64
 ) -> LoanWrite
@@ -376,11 +376,11 @@ machine materialize_one_pass(
     surviving: @[SurvivingEntry],
     loans_out: @mutable [LoanRecord],
     birth_handle_out: @mutable [u64],
-    birth_emitted_out: @mutable [bool],
+    birth_emitted_out: @mutable [bool8],
     parent_handles: @mutable [u64],
     idx: u64,
     loan_count: u64,
-    break_one_cycle: bool
+    break_one_cycle: bool8
 ) -> LoanWrite
     requires idx <= births.length
         && birth_handle_out.length >= births.length
@@ -561,7 +561,7 @@ machine collect_parent_status(
     at_pos: u64,
     loc: u64,
     exclude_idx: u64,
-    emitted: @[bool],
+    emitted: @[bool8],
     handles: @[u64],
     out: @mutable [u64],
     s_idx: u64,
@@ -650,7 +650,7 @@ machine all_same_backing(
     handles: @[u64],
     cand: BackingVal,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= handles.length
     terminates by handles.length - idx {
     match idx >= handles.length {
@@ -674,13 +674,13 @@ machine all_same_backing(
 data PushSurvivingOutcome [copy] {
     sp: u64;
     rem_unvisited: u64;
-    overflow: bool;
+    overflow: bool8;
 }
 
 machine backing_dfs(
     births: @[BirthNode],
     surviving: @[SurvivingEntry],
-    visited: @mutable [bool],
+    visited: @mutable [bool8],
     stack: @mutable [u64],
     sp: u64,
     rem_pops: u64,
@@ -746,9 +746,9 @@ machine push_surviving(
     surviving: @[SurvivingEntry],
     at_pos: u64,
     loc: u64,
-    has_exclude: bool,
+    has_exclude: bool8,
     exclude: u64,
-    visited: @mutable [bool],
+    visited: @mutable [bool8],
     stack: @mutable [u64],
     sp: u64,
     rem_unvisited: u64,
@@ -840,7 +840,7 @@ machine contains_u64(
     len: u64,
     target: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires len <= arr.length && idx <= len
     terminates by len - idx {
     match idx >= len {
@@ -854,7 +854,7 @@ machine contains_u64(
 }
 
 machine init_bools(
-    arr: @mutable [bool],
+    arr: @mutable [bool8],
     len: u64,
     idx: u64
 ) -> u64

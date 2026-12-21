@@ -42,7 +42,7 @@ machine collect_contracts(
         rows: @mutable [|s6_crash|::CrashRouteRow],
         slot_one_based: u64,
         count: u64,
-        guaranteed: bool
+        guaranteed: bool8
     ) -> |check_workspace|::CrashContract
         requires count <= rows.length
         terminates by rows.length - count {
@@ -71,7 +71,7 @@ machine collect_contracts(
         rows: @mutable [|s6_crash|::CrashRouteRow],
         index: u64,
         count: u64,
-        guaranteed: bool,
+        guaranteed: bool8,
         verdict: @mutable |cverdict|::CheckedProgramVerdict
     ) -> |check_workspace|::CrashContract
         requires count <= index

@@ -6,7 +6,7 @@ public trait OperationalDependenciesTests {
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition cond {
@@ -143,7 +143,7 @@ public machine test_ceilings_crash_routes_and_forwarded_deps()
     };
 
     // Axis 0 (suspension): should normalize to sorted [1, 2], concrete = false.
-    mutable out_conc: [bool; 1] = [false];
+    mutable out_conc: [bool8; 1] = [false];
     mutable out_params: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
     mutable out_len: [u64; 1] = [0u64];
     let st_susp: u64 = |od|::compute_axis_dependency(
@@ -507,7 +507,7 @@ public machine test_aggregate_proof_matching()
         published_trap: false,
         published_abort: false
     };
-    mutable out_conc: [bool; 1] = [false];
+    mutable out_conc: [bool8; 1] = [false];
     mutable out_params: [u64; 1] = [0u64];
     mutable out_len: [u64; 1] = [0u64];
     require_true(|od|::compute_axis_dependency(

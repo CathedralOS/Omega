@@ -4,7 +4,7 @@
 // Mirrors: `source-rust/subsystems/compiler/psi/identities/applications/src/type_identity/callable_display.rs`
 
 public data CallBoundsResult [copy] {
-    ok: bool;
+    ok: bool8;
     tag_len: u64;
     inner_start: u64;
     inner_end: u64;
@@ -28,7 +28,7 @@ public machine parse_call_bounds(
 
     machine is_tag_byte(
         b: u8
-    ) -> bool {
+    ) -> bool8 {
         (b >= 97u8 && b <= 122u8) || (b >= 65u8 && b <= 90u8) || (b >= 48u8 && b <= 57u8) || b == 45u8 || b == 95u8
     }
 
@@ -75,7 +75,7 @@ public machine parse_call_bounds(
         cur: u64,
         end: u64,
         depth: u64
-    ) -> bool
+    ) -> bool8
         requires cur <= end && end <= bytes.length
         terminates by end - cur {
         transition cur < end {
@@ -116,18 +116,18 @@ public machine parse_call_bounds(
 }
 
 public data TopLevelPartResult [copy] {
-    has_part: bool;
+    has_part: bool8;
     part_start: u64;
     part_end: u64;
     next_offset: u64;
-    next_done: bool;
+    next_done: bool8;
 }
 
 // Streaming zero-allocation top-level comma splitter mirroring `TopLevelParts::next`.
 public machine next_top_level_part(
     bytes: @[u8],
     offset: u64,
-    done: bool
+    done: bool8
 ) -> TopLevelPartResult {
     match done || offset > bytes.length {
         true -> TopLevelPartResult {
@@ -211,10 +211,10 @@ public machine next_top_level_part(
 }
 
 public data AtomPayloadScan [copy] {
-    ok: bool;
+    ok: bool8;
     payload_len: u64;
     consumed: u64;
-    saw_escape: bool;
+    saw_escape: bool8;
 }
 
 // Scan up to the first unescaped `)`, recording whether any escape was seen
@@ -227,7 +227,7 @@ public machine scan_atom_payload(
     machine walk(
         bytes: @[u8],
         cur: u64,
-        saw_escape: bool
+        saw_escape: bool8
     ) -> AtomPayloadScan
         requires cur <= bytes.length
         terminates by bytes.length - cur {

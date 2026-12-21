@@ -14,7 +14,7 @@ public trait CompileTimeFixedLayoutsValidationTests {
 }
 
 machine require_true(
-    ok: bool
+    ok: bool8
 )
     crashes? Trap
     ensures ok {
@@ -255,7 +255,7 @@ public machine test_unbounded_fixed_layout_validation_slices()
     entries82[81u64] = |fv|::returned_record_overlay(1000u64 + 79u64, 9u64);
 
     mutable key_index_scratch: [|fv|::KeyIndex; 80];
-    mutable has_group_scratch: [bool; 80];
+    mutable has_group_scratch: [bool8; 80];
     mutable groups_scratch: [u64; 80];
     mutable field_entries_scratch: [|fv|::FieldEntryRow; 560];
     mutable spans_scratch: [|ov|::FieldBits; 560];
@@ -407,7 +407,7 @@ public machine test_unbounded_fixed_layout_validation_slices()
     }
 
     machine dirty_overlay_scratch(
-        has_group: @mutable [bool],
+        has_group: @mutable [bool8],
         groups: @mutable [u64],
         idx: u64
     )
@@ -494,11 +494,11 @@ public machine test_wide_fragment_coverage_and_physical_order()
         schema: @[|fv|::RecordSchemaField],
         entries: @[|fv|::ReturnedRecordEntry],
         placements: @mutable [|fv|::FieldEntryRow],
-        little: bool,
+        little: bool8,
         size: u64
     ) -> |fv|::RecordPlanOutcome {
         mutable index: [|fv|::KeyIndex; 1];
-        mutable grouped: [bool; 1];
+        mutable grouped: [bool8; 1];
         mutable groups: [u64; 1];
         mutable spans: [|ov|::FieldBits; 9];
         mutable offsets: [u64; 1];
@@ -535,7 +535,7 @@ data RecordInput {
 machine try_plan(
     plans: @mutable |records|::Plans,
     input: @RecordInput,
-    dynamic: bool,
+    dynamic: bool8,
     length: u64,
     spans: @mutable [|ov|::FieldBits]
 ) -> |retain|::Outcome

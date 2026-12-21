@@ -6,7 +6,7 @@ public trait ZeroedStructuralTests {
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition cond {
@@ -388,11 +388,11 @@ public machine test_zeroed_structural_unbounded_slices()
     mutable state: [u32; 72] = zero_value::<[u32; 72]>();
     mutable stack_kind: [u32; 160] = zero_value::<[u32; 160]>();
     mutable stack_val: [u64; 160] = zero_value::<[u64; 160]>();
-    mutable done: [bool; 72] = zero_value::<[bool; 72]>();
-    mutable ok_buf: [bool; 72] = zero_value::<[bool; 72]>();
+    mutable done: [bool8; 72] = zero_value::<[bool8; 72]>();
+    mutable ok_buf: [bool8; 72] = zero_value::<[bool8; 72]>();
     mutable cells_arr: [u64; 72] = zero_value::<[u64; 72]>();
     mutable leaves_arr: [u64; 72] = zero_value::<[u64; 72]>();
-    mutable sel_arr: [bool; 72] = zero_value::<[bool; 72]>();
+    mutable sel_arr: [bool8; 72] = zero_value::<[bool8; 72]>();
 
     require_true(|zs|::types_are_dense(@types[..]));
 
@@ -470,7 +470,7 @@ public machine test_zeroed_structural_unbounded_slices()
     );
     require_true(!bad_stack.ok && !bad_stack.valid);
 
-    mutable tiny_done: [bool; 32] = zero_value::<[bool; 32]>();
+    mutable tiny_done: [bool8; 32] = zero_value::<[bool8; 32]>();
     let bad_sum: |zs|::ZeroedSumSummaryResult = |zs|::zeroed_sum_summary_into(
         @types[..],
         @fields[..],

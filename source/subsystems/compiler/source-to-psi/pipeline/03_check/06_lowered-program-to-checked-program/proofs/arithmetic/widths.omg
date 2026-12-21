@@ -30,8 +30,8 @@ public data WidthTermNode [copy] {
     value_id: u64;
     lit_val: i64;
     carrier_kind: u8;
-    is_param_width: bool;
-    is_width_binder: bool;
+    is_param_width: bool8;
+    is_width_binder: bool8;
     bit_width: u64;
     left: u64;
     right: u64;
@@ -46,16 +46,16 @@ public data WidthExprView [copy] {
 // Symbolic bound `power_coeff * 2^(N - half) + const_offset` where `half = 1`
 // if `power_is_half` (signed `i<N>` endpoint) else `0` (unsigned `u<N>` endpoint).
 public data WidthLinearBound [copy] {
-    ok: bool;
+    ok: bool8;
     power_coeff: i64;
-    power_is_half: bool;
+    power_is_half: bool8;
     width_param: u64;
     const_offset: i64;
 }
 
 public data OffsetIsolationResult [copy] {
-    found: bool;
-    has_zero_offset: bool;
+    found: bool8;
+    has_zero_offset: bool8;
     offset_root: u64;
     next_len: u64;
 }
@@ -71,9 +71,9 @@ public machine flip_direction(
 
 public machine has_width_power_endpoint(
     carrier_kind: u8,
-    is_param_width: bool,
+    is_param_width: bool8,
     bit_width: u64
-) -> bool {
+) -> bool8 {
     carrier_kind == CARRIER_FIXED && (is_param_width || bit_width > 128u64)
 }
 
@@ -81,7 +81,7 @@ machine is_width_binder_id_step(
     binders: @[u64],
     pos: u64,
     id: u64
-) -> bool
+) -> bool8
     requires pos <= binders.length
     terminates by binders.length - pos {
     match pos < binders.length {
@@ -125,7 +125,7 @@ public machine width_exponent(
 }
 
 machine clear_bool_slice_loop(
-    buf: @mutable [bool],
+    buf: @mutable [bool8],
     idx: u64,
     count: u64
 )
@@ -145,7 +145,7 @@ machine push_unvisited_width_node(
     child: u64,
     stack: @mutable [u64],
     sp: u64,
-    visited: @mutable [bool]
+    visited: @mutable [bool8]
 ) -> u64
     requires len <= visited.length && sp <= stack.length
     ensures result <= stack.length {
@@ -168,9 +168,9 @@ machine mentions_parameter_width_step(
     binders: @[u64],
     stack: @mutable [u64],
     sp: u64,
-    visited: @mutable [bool],
+    visited: @mutable [bool8],
     steps_remaining: u64
-) -> bool
+) -> bool8
     requires len <= nodes.length
     requires len <= visited.length
     requires sp <= stack.length
@@ -237,8 +237,8 @@ public machine mentions_parameter_width_with_scratch(
     root: u64,
     binders: @[u64],
     stack: @mutable [u64],
-    visited: @mutable [bool]
-) -> bool
+    visited: @mutable [bool8]
+) -> bool8
     requires len <= nodes.length {
     match root < len && stack.length >= 1u64 && len <= visited.length {
         false -> false,
@@ -256,10 +256,10 @@ public machine mentions_parameter_width(
     len: u64,
     root: u64,
     binders: @[u64]
-) -> bool
+) -> bool8
     requires len <= nodes.length {
     mutable stack: [u64; 64];
-    mutable visited: [bool; 128];
+    mutable visited: [bool8; 128];
     mentions_parameter_width_with_scratch(nodes, len, root, binders, @mutable stack[..], @mutable visited[..])
 }
 
@@ -267,7 +267,7 @@ machine is_leaf_node(
     nodes: @[WidthTermNode],
     len: u64,
     handle: u64
-) -> bool
+) -> bool8
     requires len <= nodes.length {
     match handle < len {
         false -> false,
@@ -313,11 +313,11 @@ public machine width_goal_covered_with_scratch(
     right: u64,
     binders: @[u64],
     stack: @mutable [u64],
-    visited: @mutable [bool]
-) -> bool
+    visited: @mutable [bool8]
+) -> bool8
     requires len <= nodes.length {
-    let mentions_left: bool = mentions_parameter_width_with_scratch(nodes, len, left, binders, stack, visited);
-    let mentions: bool = match mentions_left {
+    let mentions_left: bool8 = mentions_parameter_width_with_scratch(nodes, len, left, binders, stack, visited);
+    let mentions: bool8 = match mentions_left {
         true -> true,
         false -> mentions_parameter_width_with_scratch(nodes, len, right, binders, stack, visited)
     };
@@ -332,9 +332,9 @@ public machine width_goal_covered(
     left: u64,
     right: u64,
     binders: @[u64]
-) -> bool
+) -> bool8
     requires len <= nodes.length {
-    let mentions: bool = mentions_parameter_width(nodes, len, left, binders) || mentions_parameter_width(nodes, len, right, binders);
+    let mentions: bool8 = mentions_parameter_width(nodes, len, left, binders) || mentions_parameter_width(nodes, len, right, binders);
     let left_expr: WidthExprView = classify_width_expr(nodes, len, left);
     let right_expr: WidthExprView = classify_width_expr(nodes, len, right);
     mentions && (left_expr.kind != EXPR_NONE || right_expr.kind != EXPR_NONE)
@@ -344,7 +344,7 @@ public machine width_goal_covered(
 // - `u<N>`: `[0, 2^N - 1]`
 // - `i<N>`: `[-2^(N-1), 2^(N-1) - 1]`
 public machine carrier_endpoint_bound(
-    is_signed: bool,
+    is_signed: bool8,
     width_param: u64,
     direction: u8
 ) -> WidthLinearBound {
@@ -536,7 +536,7 @@ public machine width_linear_le(
     low: WidthLinearBound,
     high: WidthLinearBound,
     min_width: u64
-) -> bool {
+) -> bool8 {
     let diff: WidthLinearBound = combine_sub_bounds(high, low);
     let dp: i64 = diff.power_coeff;
     let dc: i64 = diff.const_offset;
@@ -575,7 +575,7 @@ const STEP_SUB: u8 = 1u8;
 public data FindOffsetFrame [copy] {
     node: u64;
     depth: u64;
-    tried_right: bool;
+    tried_right: bool8;
 }
 
 // Rebuilds the collected offset steps from bottom to top into `nodes`.
@@ -693,7 +693,7 @@ machine find_offset_step(
     stack: @mutable [FindOffsetFrame],
     sp: u64,
     steps: @mutable [OffsetStep],
-    visited: @mutable [bool],
+    visited: @mutable [bool8],
     steps_remaining: u64
 ) -> OffsetIsolationResult
     requires len <= nodes.length
@@ -806,7 +806,7 @@ public machine isolate_offset_from_with_scratch(
     subject: u64,
     stack: @mutable [FindOffsetFrame],
     steps: @mutable [OffsetStep],
-    visited: @mutable [bool]
+    visited: @mutable [bool8]
 ) -> OffsetIsolationResult
     requires len <= nodes.length {
     match stack.length >= 1u64 && len <= visited.length {
@@ -834,6 +834,6 @@ public machine isolate_offset_from(
     requires len <= nodes.length {
     mutable stack: [FindOffsetFrame; 32];
     mutable steps: [OffsetStep; 32];
-    mutable visited: [bool; 128];
+    mutable visited: [bool8; 128];
     isolate_offset_from_with_scratch(nodes, len, term, subject, @mutable stack[..], @mutable steps[..], @mutable visited[..])
 }

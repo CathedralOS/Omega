@@ -85,7 +85,7 @@ public const ACT_MERGE: u8 = 3u8;
 public data RouteStep [copy] {
     kind: u8;
     id_or_index: u64;
-    view_valid: bool;
+    view_valid: bool8;
     view_target_type: u64;
 }
 
@@ -93,9 +93,9 @@ public data TypeNode [copy] {
     id: u64;
     shape: u8;
     referent_or_element: u64;
-    has_literal_length: bool;
+    has_literal_length: bool8;
     literal_length: u64;
-    contains_access_carrier: bool;
+    contains_access_carrier: bool8;
     field_start: u64;
     field_count: u64;
     case_start: u64;
@@ -104,8 +104,8 @@ public data TypeNode [copy] {
 
 public data FieldEntry [copy] {
     identity: u64;
-    is_erased: bool;
-    has_custody_type: bool;
+    is_erased: bool8;
+    has_custody_type: bool8;
     next_type: u64;
 }
 
@@ -128,8 +128,8 @@ public data DomainCarrier [copy] {
 public data ProjectedQualEntry [copy] {
     sort_key: u64;
     domain_id: u64;
-    has_child_step: bool;
-    has_resolved_carrier: bool;
+    has_child_step: bool8;
+    has_resolved_carrier: bool8;
     resolved_carrier: u64;
 }
 
@@ -144,17 +144,17 @@ public data ParamDeclItem [copy] {
 }
 
 public data AtomicAccessSpec [copy] {
-    ordering_legal: bool;
-    cell_found: bool;
+    ordering_legal: bool8;
+    cell_found: bool8;
     resident_scalar_type: u64;
-    cell_bounded: bool;
-    modifies_resident: bool;
-    has_resident_obligation: bool;
-    observes_resident: bool;
-    is_compare_exchange_once: bool;
+    cell_bounded: bool8;
+    modifies_resident: bool8;
+    has_resident_obligation: bool8;
+    observes_resident: bool8;
+    is_compare_exchange_once: bool8;
     result_kind: u8;
     result_scalar_type: u64;
-    once_result_plain_and_valid: bool;
+    once_result_plain_and_valid: bool8;
 }
 
 public data ClaimActionEntry [copy] {
@@ -163,15 +163,15 @@ public data ClaimActionEntry [copy] {
 }
 
 public data PayloadlessReturnBlock [copy] {
-    is_return_structural: bool;
-    returned_claims_empty: bool;
-    producer_matches_plain_empty_case: bool;
+    is_return_structural: bool8;
+    returned_claims_empty: bool8;
+    producer_matches_plain_empty_case: bool8;
 }
 
 // --- Structural route traversal ---
 
 data TypeLookup [copy] {
-    found: bool;
+    found: bool8;
     index: u64;
 }
 
@@ -237,7 +237,7 @@ machine find_field(
 machine has_repr_view_step(
     steps: @[RouteStep],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= steps.length
     terminates by steps.length - idx {
     match idx >= steps.length {
@@ -257,7 +257,7 @@ machine walk_route_loop(
     steps: @[RouteStep],
     idx: u64,
     current_type: u64,
-    in_case_payload: bool,
+    in_case_payload: bool8,
     payload_field_start: u64,
     payload_field_count: u64
 ) -> RouteOutcome
@@ -375,7 +375,7 @@ machine walk_route_loop(
                                                                                                 false ->
                                                                                                     match step.kind == SEG_FIELD {
                                                                                                         true -> {
-                                                                                                            let can_field: bool = in_case_payload
+                                                                                                            let can_field: bool8 = in_case_payload
                                                                                                                 || decl.shape == SHAPE_RECORD;
                                                                                                             match can_field {
                                                                                                                 false ->
@@ -590,9 +590,9 @@ machine whole_strictly_increasing(
     whole: @[u64],
     start: u64,
     rem: u64,
-    has_prev: bool,
+    has_prev: bool8,
     prev: u64
-) -> bool
+) -> bool8
     terminates by rem {
     match rem == 0u64 {
         true -> true,
@@ -618,9 +618,9 @@ machine proj_strictly_increasing(
     proj: @[ProjectedQualEntry],
     start: u64,
     rem: u64,
-    has_prev: bool,
+    has_prev: bool8,
     prev: u64
-) -> bool
+) -> bool8
     terminates by rem {
     match rem == 0u64 {
         true -> true,
@@ -757,7 +757,7 @@ machine prefix_has_home(
     home_id: u64,
     limit: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= limit
     requires limit <= params.length
     terminates by limit - idx {
@@ -838,7 +838,7 @@ machine all_operands_match_scalar(
     operand_types: @[u64],
     expected: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= operand_types.length
     terminates by operand_types.length - idx {
     match idx >= operand_types.length {
@@ -867,7 +867,7 @@ public machine validate_atomic_access(
                             match all_operands_match_scalar(operand_types, spec.resident_scalar_type, 0u64) {
                                 false -> ERR_ATOMIC_OPERAND_TYPE,
                                 true -> {
-                                    let shape_ok: bool = match spec.result_kind == RESULT_SCALAR {
+                                    let shape_ok: bool8 = match spec.result_kind == RESULT_SCALAR {
                                         true -> !spec.is_compare_exchange_once && spec.observes_resident && spec.result_scalar_type == spec.resident_scalar_type,
                                         false ->
                                             match spec.result_kind == RESULT_UNIT {
@@ -891,8 +891,8 @@ public machine validate_activation_op(
     result_kind: u8,
     first_access: u8,
     second_access: u8,
-    scalar_is_fixed_u64: bool,
-    claim_shape_valid: bool
+    scalar_is_fixed_u64: bool8,
+    claim_shape_valid: bool8
 ) -> u32 {
     match kind == ACT_ESTABLISH {
         true ->
@@ -925,10 +925,10 @@ public machine validate_activation_op(
 }
 
 public machine validate_element_view_write(
-    result_is_unit: bool,
-    root_found: bool,
-    root_quals_empty: bool,
-    memberships_disjoint: bool
+    result_is_unit: bool8,
+    root_found: bool8,
+    root_quals_empty: bool8,
+    memberships_disjoint: bool8
 ) -> u32 {
     match result_is_unit {
         false -> ERR_ELEM_VIEW_WRITE_RESULT,
@@ -949,10 +949,10 @@ public machine validate_element_view_write(
 }
 
 public machine validate_decompose_structural(
-    result_is_unit: bool,
+    result_is_unit: bool8,
     subject_access: u8,
-    subject_has_referent: bool,
-    decomposition_valid: bool
+    subject_has_referent: bool8,
+    decomposition_valid: bool8
 ) -> u32 {
     match result_is_unit && subject_access == ACCESS_OWNED && !subject_has_referent && decomposition_valid {
         false -> ERR_DECOMPOSE_INVALID,
@@ -965,8 +965,8 @@ public machine validate_decompose_structural(
 machine check_payloadless_blocks(
     blocks: @[PayloadlessReturnBlock],
     idx: u64,
-    seen_return: bool
-) -> bool
+    seen_return: bool8
+) -> bool8
     requires idx <=
     blocks.length
     terminates by
@@ -988,10 +988,10 @@ machine check_payloadless_blocks(
 }
 
 public machine callee_exact_payloadless_return(
-    has_structural_result: bool,
+    has_structural_result: bool8,
     blocks: @[PayloadlessReturnBlock],
-    callee_has_any_call: bool
-) -> bool {
+    callee_has_any_call: bool8
+) -> bool8 {
     match has_structural_result {
         false -> false,
         true ->
@@ -1003,12 +1003,12 @@ public machine callee_exact_payloadless_return(
 }
 
 public machine is_owned_cleanup_operation_result(
-    unique_home_found: bool,
-    is_op_result_kind: bool,
-    unique_producer_found: bool,
-    result_matches_home_and_type: bool,
+    unique_home_found: bool8,
+    is_op_result_kind: bool8,
+    unique_producer_found: bool8,
+    result_matches_home_and_type: bool8,
     multiplicity: u8
-) -> bool {
+) -> bool8 {
     unique_home_found && is_op_result_kind && unique_producer_found && result_matches_home_and_type && (multiplicity == MULT_AFFINE || multiplicity == MULT_LINEAR)
 }
 
@@ -1016,7 +1016,7 @@ machine contains_u64(
     items: @[u64],
     needle: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= items.length
     terminates by items.length - idx {
     match idx >= items.length {
@@ -1034,7 +1034,7 @@ machine prefix_has_claim(
     claim_id: u64,
     limit: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= limit
     requires limit <= actions.length
     terminates by limit - idx {

@@ -27,7 +27,7 @@ public data TypeOperand [copy] {
     selection: Selection;
     list: ArgumentList;
     cursor: |input|::ParserCursor;
-    as_value: bool;
+    as_value: bool8;
 }
 
 // A suspended argument can belong to a later member of a selection.
@@ -51,7 +51,7 @@ public data Result [copy] {
 public machine at_expression_arguments(
     stream: @|tokens|::CompactTokenStream,
     cursor: |input|::ParserCursor
-) -> bool {
+) -> bool8 {
     |input|::cursor_code(stream, cursor) == |input|::PUNCT_COLON_COLON && |input|::cursor_code(stream, |input|::cursor_advance(stream, cursor)) == LESS
 }
 
@@ -87,7 +87,7 @@ public machine try_applied_requirement_head(
 
 data PathEnd [copy] {
     case Invalid;
-    case Found(rest: |input|::ParserCursor, single_member: bool);
+    case Found(rest: |input|::ParserCursor, single_member: bool8);
 }
 
 // token_input/cursor.rs::after_static_path. The parser that owns the
@@ -105,7 +105,7 @@ machine after_static_path(
     machine after_members(
         stream: @|tokens|::CompactTokenStream,
         cursor: |input|::ParserCursor,
-        single_member: bool,
+        single_member: bool8,
         remaining: u64
     ) -> PathEnd
         terminates by remaining {
@@ -212,7 +212,7 @@ public machine parse_application(
     table: @mutable |values|::ExpressionTable,
     position: SelectionPosition
 ) -> Result {
-    let declaration: bool = position in SelectionPosition::Declaration;
+    let declaration: bool8 = position in SelectionPosition::Declaration;
     transition declaration && |input|::cursor_code(stream, separator) != LESS {
         true -> Result::Uninvoked {
                 application: |values|::StaticSymbolApplication { .. },
@@ -238,7 +238,7 @@ machine parse_static_argument_list(
     pending: @mutable Pending,
     table: @mutable |values|::ExpressionTable,
     position: SelectionPosition,
-    allows_selection: bool
+    allows_selection: bool8
 ) -> Result {
     let less: |input|::ParserCursor = match position {
         SelectionPosition::Expression -> |input|::cursor_advance(stream, separator),
@@ -249,7 +249,7 @@ machine parse_static_argument_list(
         |input|::StaticArgumentEnd::Closed { rest,.. } -> {
             // Only names can carry an application without a call. Check
             // their arguments too, so malformed selections remain errors.
-            let invoked: bool = position in SelectionPosition::Expression && |input|::cursor_code(stream, rest) == |input|::PUNCT_LEFT_PAREN;
+            let invoked: bool8 = position in SelectionPosition::Expression && |input|::cursor_code(stream, rest) == |input|::PUNCT_LEFT_PAREN;
             transition invoked || allows_selection {
                 false -> Result::Invalid,
                 true -> {
@@ -305,7 +305,7 @@ machine finish_selection(
             Result::TypeArgument { operand: suspended }
         },
         Result::Uninvoked { application, end, after } -> {
-            let first: bool = selection.path.count == 0;
+            let first: bool8 = selection.path.count == 0;
             mutable root: |values|::StaticSymbolApplication = match first {
                 true -> application,
                 false -> selection.root
@@ -330,7 +330,7 @@ machine finish_selection(
                         |paths|::PathResult::Expected { .. } -> Result::Invalid,
                         |paths|::PathResult::Full -> Result::Incomplete,
                         |paths|::PathResult::Parsed { name, members, rest } -> {
-                            let applied: bool = match position {
+                            let applied: bool8 = match position {
                                 SelectionPosition::Type -> |input|::cursor_code(stream, rest) == LESS,
                                 _ -> at_expression_arguments(stream, rest)
                             };
@@ -364,7 +364,7 @@ machine attach_member(
     root: @mutable |values|::StaticSymbolApplication,
     parent: |rel|::PageHandle,
     member: |rel|::PageHandle
-) -> bool {
+) -> bool8 {
     let index: u64 = parent.arena_index as u64;
     transition {
         index == 0 -> {
@@ -401,7 +401,7 @@ machine application_starts_value(
     closing: u64,
     after: |input|::ParserCursor,
     generation: u32
-) -> bool {
+) -> bool8 {
     transition |input|::cursor_code(stream, after) == |input|::PUNCT_LEFT_PAREN {
         true -> true,
         false -> {
@@ -461,7 +461,7 @@ public machine rejected_operand_site(
     operand: TypeOperand,
     original: |input|::ParserCursor
 ) -> |input|::ParserCursor {
-    let retried: bool = operand.as_value || |input|::cursor_code(stream, operand.cursor) == |input|::PUNCT_LEFT_BRACKET;
+    let retried: bool8 = operand.as_value || |input|::cursor_code(stream, operand.cursor) == |input|::PUNCT_LEFT_BRACKET;
     mutable site: |input|::ParserCursor = original;
     match retried && operand.selection.path.count != 0 {
         true -> {
@@ -474,7 +474,7 @@ public machine rejected_operand_site(
 
 public machine is_expression_selection(
     operand: TypeOperand
-) -> bool {
+) -> bool8 {
     operand.list.site in ListSite::Expression
 }
 
@@ -505,7 +505,7 @@ machine finish_list(
     stream: @|tokens|::CompactTokenStream,
     closing: |input|::ParserCursor,
     after: |input|::ParserCursor,
-    invoked: bool,
+    invoked: bool8,
     arguments: |rel|::PageHandleSpan,
     lifetimes: |rel|::PageHandleSpan
 ) -> Result {
@@ -632,7 +632,7 @@ machine read_argument(
     let head: u8 = |input|::cursor_code(stream, cursor);
     // A selected path member must stay a name. Its own argument list
     // starts a new scope and can suspend for a type or value as usual.
-    let can_suspend: bool = list.owner_count == 0;
+    let can_suspend: bool8 = list.owner_count == 0;
     transition {
         head == APOSTROPHE -> read_lifetime(stream, cursor, generation, table, pending, list),
         head >= |tokens|::INT_BASE && head < |tokens|::FLOAT_BASE -> {
@@ -714,7 +714,7 @@ machine read_lifetime(
             transition |input|::take_identifier(stream, |input|::cursor_advance(stream, cursor), generation) {
                 |input|::IdentifierResult::Refused { .. } -> ArgumentStep::Stop { result: Result::Invalid },
                 |input|::IdentifierResult::Taken { member, rest } -> {
-                    let comma: bool = |input|::cursor_code(stream, rest) == |input|::PUNCT_COMMA;
+                    let comma: bool8 = |input|::cursor_code(stream, rest) == |input|::PUNCT_COMMA;
                     let next: |input|::ParserCursor = match comma {
                         true -> |input|::cursor_advance(stream, rest),
                         false -> rest
@@ -750,7 +750,7 @@ machine store_argument(
         Taken::Value { item, rest } -> {
             // At a delimiter only selected members still need linking.
             // Keep the final operand out of the pending sibling prefix.
-            let comma: bool = list.owner_count == 0 && |input|::cursor_code(stream, rest) == |input|::PUNCT_COMMA;
+            let comma: bool8 = list.owner_count == 0 && |input|::cursor_code(stream, rest) == |input|::PUNCT_COMMA;
             let next: |input|::ParserCursor = match comma {
                 true -> |input|::cursor_advance(stream, rest),
                 false -> rest
@@ -780,7 +780,7 @@ machine link_members(
     generation: u32,
     owner_count: u64,
     count: u64
-) -> bool
+) -> bool8
     terminates by count {
     transition {
         owner_count == 0 || count == owner_count -> true,
@@ -821,7 +821,7 @@ machine extend_argument(
         _ -> {
             transition pending.items[count - 1] {
                 |values|::StaticMachineArgument::Name { application,.. } -> {
-                    let applied: bool = |values|::has_application(application);
+                    let applied: bool8 = |values|::has_application(application);
                     let head: u8 = |input|::cursor_code(stream, after);
                     transition {
                         |input|::at_path_member(stream, cursor) -> {

@@ -15,7 +15,7 @@ public machine arithmetic_operand_hint(
     op: u64,
     peer_carrier: u64,
     expected_carrier: u64,
-    right_operand: bool
+    right_operand: bool8
 ) -> u64 {
     |bin|::arithmetic_operand_hint(op, peer_carrier, expected_carrier, right_operand)
 }
@@ -33,8 +33,8 @@ public machine select_binary_operator(
     op: u64,
     left: |bin|::OperandType,
     right: |bin|::OperandType,
-    left_anon: bool,
-    right_anon: bool,
+    left_anon: bool8,
+    right_anon: bool8,
     suffix: u64
 ) -> |bin|::BinarySelectionResult {
     |bin|::select_binary_operator(op, left, right, left_anon, right_anon, suffix)
@@ -44,9 +44,9 @@ public machine select_binary_operator(
 
 public machine lookup_slot_reverse(
     slots: @[|expr|::ExprSlot],
-    reserved_result_valid: bool,
-    has_resolved_symbol: bool,
-    static_app_valid: bool,
+    reserved_result_valid: bool8,
+    has_resolved_symbol: bool8,
+    static_app_valid: bool8,
     resolved_symbol: u64,
     member_count: u64,
     missing_sym_class: u64
@@ -71,8 +71,8 @@ public machine erased_term_operands_formed(
 }
 
 public machine classify_erased_binary_landing(
-    wholly_anonymous: bool,
-    expected_is_float: bool
+    wholly_anonymous: bool8,
+    expected_is_float: bool8
 ) -> u64 {
     |expr|::classify_erased_binary_landing(wholly_anonymous, expected_is_float)
 }

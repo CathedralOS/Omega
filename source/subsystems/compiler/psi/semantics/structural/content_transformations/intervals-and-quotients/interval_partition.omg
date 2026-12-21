@@ -26,7 +26,7 @@ machine disjoint_against_prefix_loop(
     cur: HalfOpenInterval,
     j: u64,
     limit: u64
-) -> bool
+) -> bool8
     requires limit <= ivs.length
     requires j <= limit
     terminates by limit - j {
@@ -37,7 +37,7 @@ machine disjoint_against_prefix_loop(
             transition (other.start == other.end) {
                 true -> disjoint_against_prefix_loop(ivs, cur, j + 1u64, limit),
                 false -> {
-                    let sep: bool = cur.end <= other.start || other.end <= cur.start;
+                    let sep: bool8 = cur.end <= other.start || other.end <= cur.start;
                     transition (sep) {
                         true -> disjoint_against_prefix_loop(ivs, cur, j + 1u64, limit),
                         false -> false
@@ -51,7 +51,7 @@ machine disjoint_against_prefix_loop(
 machine pairwise_disjoint_loop(
     ivs: @[HalfOpenInterval],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= ivs.length
     terminates by ivs.length - idx {
     transition (idx >= ivs.length) {
@@ -73,7 +73,7 @@ machine pairwise_disjoint_loop(
 
 public machine intervals_pairwise_disjoint(
     ivs: @[HalfOpenInterval]
-) -> bool {
+) -> bool8 {
     pairwise_disjoint_loop(ivs, 0)
 }
 
@@ -102,7 +102,7 @@ machine balanced(
     side: @[HalfOpenInterval],
     other: @[HalfOpenInterval],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= side.length
     terminates by side.length - idx {
     transition idx < side.length {
@@ -125,6 +125,6 @@ machine balanced(
 public machine interval_partition_conserved(
     inputs: @[HalfOpenInterval],
     outputs: @[HalfOpenInterval]
-) -> bool {
+) -> bool8 {
     (intervals_pairwise_disjoint(inputs) || intervals_pairwise_disjoint(outputs)) && balanced(inputs, outputs, 0) && balanced(outputs, inputs, 0)
 }

@@ -41,12 +41,12 @@ public const RELABEL_STRUCT_AND_FIELDS: u8 = 7u8;
 
 public machine classify_constructor_relabel_action(
     expr_kind: u8,
-    has_path_application: bool,
-    captured_by_frontier: bool,
-    expected_is_fixed_array: bool,
-    has_instance: bool,
-    has_alias: bool,
-    has_case: bool,
+    has_path_application: bool8,
+    captured_by_frontier: bool8,
+    expected_is_fixed_array: bool8,
+    has_instance: bool8,
+    has_alias: bool8,
+    has_case: bool8,
     struct_field_count: u32
 ) -> u8 {
     match expr_kind {
@@ -93,7 +93,7 @@ public data TypeWrapNode [copy] {
 }
 
 public data PeelTypeOutcome [copy] {
-    valid: bool;
+    valid: bool8;
     resolved: u32;
 }
 
@@ -136,7 +136,7 @@ machine any_destructure_pattern_step(
     patterns: @[u8],
     cursor: u64,
     remaining: u64
-) -> bool
+) -> bool8
     terminates by remaining {
     match remaining == 0u64 {
         true -> false,
@@ -154,7 +154,7 @@ machine any_destructure_pattern_step(
 
 public machine match_needs_destructure_relabel(
     arm_pattern_kinds: @[u8]
-) -> bool {
+) -> bool8 {
     any_destructure_pattern_step(arm_pattern_kinds, 0u64, arm_pattern_kinds.length)
 }
 
@@ -163,10 +163,10 @@ public const EXPECTED_SOURCE_PATTERN_APP: u8 = 1u8;
 public const EXPECTED_SOURCE_SUBJECT: u8 = 2u8;
 
 public machine select_pattern_expected_type_source(
-    is_structural: bool,
-    captured_by_frontier: bool,
-    pattern_has_app_type: bool,
-    subject_has_type: bool
+    is_structural: bool8,
+    captured_by_frontier: bool8,
+    pattern_has_app_type: bool8,
+    subject_has_type: bool8
 ) -> u8 {
     match !is_structural && captured_by_frontier {
         true -> EXPECTED_SOURCE_NONE,
@@ -185,6 +185,6 @@ public machine select_pattern_expected_type_source(
 public machine transition_pattern_needs_writeback(
     old_application_type: u32,
     new_application_type: u32
-) -> bool {
+) -> bool8 {
     old_application_type != new_application_type
 }

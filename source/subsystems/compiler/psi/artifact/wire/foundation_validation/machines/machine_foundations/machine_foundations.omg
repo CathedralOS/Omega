@@ -80,7 +80,7 @@ public data StructuralSlotSpec [copy] {
 
 public data BlockEntryClaimSpec [copy] {
     input_slot: u64;
-    is_static_owned: bool;
+    is_static_owned: bool8;
     step_start: u64;
     step_count: u64;
 }
@@ -88,15 +88,15 @@ public data BlockEntryClaimSpec [copy] {
 public data CompletionStepSpec [copy] {
     kind: u32;
     id: u64;
-    parent_is_inline_owned: bool;
+    parent_is_inline_owned: bool8;
 }
 
 public data OpProducerSpec [copy] {
     op_id: u64;
-    has_structural_result: bool;
+    has_structural_result: bool8;
     result_slot: u64;
     result_type: u64;
-    is_structural_call: bool;
+    is_structural_call: bool8;
 }
 
 public data CleanupActionSpec [copy] {
@@ -104,16 +104,16 @@ public data CleanupActionSpec [copy] {
     slot_id: u64;
     leaf_type: u64;
     resolved_leaf_type: u64;
-    is_owned_cleanup_op_result: bool;
+    is_owned_cleanup_op_result: bool8;
 }
 
 public machine validate_privilege_exit(
-    has_machine_control: bool,
-    has_interrupt_control: bool,
+    has_machine_control: bool8,
+    has_interrupt_control: bool8,
     expected_input_count: u64,
-    operand_is_u64: @[bool],
-    restores_register_block: bool,
-    has_restored_registers: bool,
+    operand_is_u64: @[bool8],
+    restores_register_block: bool8,
+    has_restored_registers: bool8,
     restored_access: u32
 ) -> u32 {
     match !has_machine_control || !has_interrupt_control {
@@ -146,9 +146,9 @@ public machine validate_privilege_exit(
     }
 
     machine all_u64(
-        flags: @[bool],
+        flags: @[bool8],
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires idx <= flags.length
         terminates by flags.length - idx {
         match idx >= flags.length {
@@ -183,7 +183,7 @@ public machine validate_block_parameters(
         block_id: u64,
         position: u32,
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires idx <= slots.length
         terminates by slots.length - idx {
         match idx >= slots.length {
@@ -287,7 +287,7 @@ public machine validate_block_parameter_slots(
         block_id: u64,
         position: u32,
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires idx <= block_params.length
         terminates by block_params.length - idx {
         match idx >= block_params.length {
@@ -364,7 +364,7 @@ public machine validate_block_entry_claims(
         b_start: u64,
         b_len: u64,
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires a_start <= steps.length
         requires a_len <= steps.length - a_start
         requires b_start <= steps.length
@@ -391,7 +391,7 @@ public machine validate_block_entry_claims(
         cur: BlockEntryClaimSpec,
         limit: u64,
         prev_idx: u64
-    ) -> bool
+    ) -> bool8
         requires limit <= claims.length
         requires prev_idx <= limit
         terminates by limit - prev_idx {
@@ -402,7 +402,7 @@ public machine validate_block_entry_claims(
                 match prev.input_slot != cur.input_slot {
                     true -> check_prior(claims, steps, cur, limit, prev_idx + 1u64),
                     false -> {
-                        let conflict: bool = match prev.step_start > steps.length || cur.step_start > steps.length {
+                        let conflict: bool8 = match prev.step_start > steps.length || cur.step_start > steps.length {
                             true -> true,
                             false ->
                                 match prev.step_count > steps.length - prev.step_start {
@@ -484,7 +484,7 @@ public machine validate_owned_completion_steps(
         start: u64,
         count: u64,
         idx: u64,
-        has_fixed: bool
+        has_fixed: bool8
     ) -> u32
         requires start <= steps.length
         requires count <= steps.length - start
@@ -625,7 +625,7 @@ public machine validate_operation_result_slots(
                                 match op.op_id != s.owner_id {
                                     true -> ERR_OP_RESULT_NO_PRODUCER,
                                     false -> {
-                                        let has_dup: bool = match pos + 1u64 >= sorted_ops.length {
+                                        let has_dup: bool8 = match pos + 1u64 >= sorted_ops.length {
                                             true -> false,
                                             false -> sorted_ops[pos + 1u64].op_id == s.owner_id
                                         };
@@ -691,7 +691,7 @@ public machine validate_partial_affine_discard_actions(
         actions: @[CleanupActionSpec],
         slot_id: u64,
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires idx <= actions.length
         terminates by actions.length - idx {
         match idx >= actions.length {
@@ -722,7 +722,7 @@ public machine validate_partial_affine_discard_actions(
                     true -> walk(sig_params, block_params, actions, idx + 1u64),
                     false -> {
                         let sig_res: u32 = is_supported_param(sig_params, a.slot_id, 0u64);
-                        let supported: bool = match sig_res == 1u32 {
+                        let supported: bool8 = match sig_res == 1u32 {
                             true -> true,
                             false ->
                                 match sig_res == 2u32 {

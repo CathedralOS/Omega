@@ -6,7 +6,7 @@ public trait AccessReferentTests {
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition cond {
@@ -380,12 +380,12 @@ public machine test_unbounded_ram_resident_depth_and_cycle_rejection()
     let r_unbounded: |ar|::ResidentResolution = |ar|::resolve_ram_region_resident(@decls25[..], 1u64, false);
     require_true(r_unbounded.kind == |ar|::RESIDENT_SCALAR && r_unbounded.leaf_type == 25u64 && r_unbounded.depth == 24u64);
 
-    mutable visited25: [bool; 25];
+    mutable visited25: [bool8; 25];
     let r_scratch: |ar|::ResidentResolution = |ar|::resolve_ram_region_resident_with_scratch(@decls25[..], 1u64, false, @mutable visited25[..]);
     require_true(r_scratch.kind == |ar|::RESIDENT_SCALAR && r_scratch.leaf_type == 25u64 && r_scratch.depth == 24u64);
 
     // Negative twin: undersized visited scratch fails closed.
-    mutable visited24: [bool; 24];
+    mutable visited24: [bool8; 24];
     let r_short: |ar|::ResidentResolution = |ar|::resolve_ram_region_resident_with_scratch(@decls25[..], 1u64, false, @mutable visited24[..]);
     require_true(r_short.kind == |ar|::RESIDENT_INVALID);
 

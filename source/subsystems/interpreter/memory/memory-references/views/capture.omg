@@ -53,24 +53,24 @@ public data PathQualificationRow [copy] {
     segment_1: u64;
     segment_2: u64;
     segment_3: u64;
-    first_is_referent: bool;
+    first_is_referent: bool8;
 }
 
 public data StructuralDomainRecord [copy] {
     domain_id: u64;
     carrier_type: u64;
-    has_content_projection: bool;
-    has_establishment_routes: bool;
-    has_required_memberships: bool;
-    has_predicate: bool;
-    predicate_is_closed: bool;
-    is_byte_predicate_carrier: bool;
-    has_byte_qualification_predicates: bool;
-    is_pure_predicate: bool;
+    has_content_projection: bool8;
+    has_establishment_routes: bool8;
+    has_required_memberships: bool8;
+    has_predicate: bool8;
+    predicate_is_closed: bool8;
+    is_byte_predicate_carrier: bool8;
+    has_byte_qualification_predicates: bool8;
+    is_pure_predicate: bool8;
 }
 
 public data DomainLookupResult [copy] {
-    found: bool;
+    found: bool8;
     index: u64;
     record: StructuralDomainRecord;
 }
@@ -92,32 +92,32 @@ public data LiveClaimRecord [copy] {
     segment_1: u64;
     segment_2: u64;
     segment_3: u64;
-    has_place: bool;
+    has_place: bool8;
     multiplicity: u8;
 }
 
 public data CarrierAccessResult [copy] {
-    ok: bool;
+    ok: bool8;
     access: u8;
     error_code: u8;
 }
 
 public data ReferenceContractResult [copy] {
-    ok: bool;
+    ok: bool8;
     referent_type: u64;
     access: u8;
     error_code: u8;
 }
 
 public data ScalarRangeNormalizationResult [copy] {
-    ok: bool;
+    ok: bool8;
     first_index: u64;
-    set_stored_scalar: bool;
+    set_stored_scalar: bool8;
     error_code: u8;
 }
 
 public data AggregateStorageViewCheck [copy] {
-    ok: bool;
+    ok: bool8;
     effective_byte_offset: u64;
     error_code: u8;
 }
@@ -129,30 +129,30 @@ public data ResidentPlace [copy] {
 }
 
 public data ResidentArrayRegionCheck [copy] {
-    ok: bool;
+    ok: bool8;
     effective_byte_offset: u64;
     error_code: u8;
 }
 
 public data CaptureContractCheck [copy] {
-    ok: bool;
+    ok: bool8;
     error_code: u8;
 }
 
 public data InstallFormedReferenceCheck [copy] {
-    ok: bool;
-    track_affine_frontier: bool;
+    ok: bool8;
+    track_affine_frontier: bool8;
     error_code: u8;
 }
 
 public data ReleaseReferencePlan [copy] {
-    ok: bool;
+    ok: bool8;
     error_code: u8;
-    prune_view_subtree: bool;
-    remove_inline_byte_cell: bool;
-    retire_home_companions: bool;
-    record_retired_home: bool;
-    mark_retired_storage_dirty: bool;
+    prune_view_subtree: bool8;
+    remove_inline_byte_cell: bool8;
+    retire_home_companions: bool8;
+    record_retired_home: bool8;
+    mark_retired_storage_dirty: bool8;
 }
 
 public machine empty_path_segment(
@@ -303,7 +303,7 @@ machine binary_search_qualification_slice_loop(
     lower_bound: u64,
     span: u64,
     target: @PathQualificationRow
-) -> bool
+) -> bool8
     requires count <= projected.length
     requires lower_bound <= count
     requires span <= count - lower_bound
@@ -337,7 +337,7 @@ public machine contains_sorted_qualification_slice(
     projected: @[PathQualificationRow],
     count: u64,
     target: @PathQualificationRow
-) -> bool
+) -> bool8
     requires count <= projected.length {
     transition (count == 0u64) {
         true -> false,
@@ -362,7 +362,7 @@ public machine contains_sorted_qualification(
     projected: @[PathQualificationRow; 8],
     count: u64,
     target: @PathQualificationRow
-) -> bool
+) -> bool8
     requires count <= CAPTURE_MAX_QUALIFICATIONS {
     contains_sorted_qualification_slice(@projected[..], count, target)
 }
@@ -482,7 +482,7 @@ public machine domain_is_observable_for_shared_borrow_slice(
     domains: @[StructuralDomainRecord],
     count: u64,
     domain_identity: u64
-) -> bool
+) -> bool8
     requires count <= domains.length {
     let lookup: DomainLookupResult = lookup_structural_domain_slice(domains, count, domain_identity);
     transition (!lookup.found) {
@@ -508,24 +508,24 @@ public machine domain_is_observable_for_shared_borrow(
     domains: @[StructuralDomainRecord; 8],
     count: u64,
     domain_identity: u64
-) -> bool
+) -> bool8
     requires count <= CAPTURE_MAX_DOMAINS {
     domain_is_observable_for_shared_borrow_slice(@domains[..], count, domain_identity)
 }
 
 // Mirrors `owns_unrestricted_carrier`.
 public machine owns_unrestricted_carrier(
-    has_parameter: bool,
+    has_parameter: bool8,
     parameter_structural_type: u64,
     parameter_multiplicity: u8,
     parameter_access: u8,
-    has_producing_operation: bool,
+    has_producing_operation: bool8,
     producer_declared_type: u64,
-    producer_result_place_matches: bool,
+    producer_result_place_matches: bool8,
     producer_result_type: u64,
     producer_result_multiplicity: u8,
     requested_structural_type: u64
-) -> bool {
+) -> bool8 {
     transition (has_parameter) {
         true -> {
             parameter_structural_type == requested_structural_type && parameter_multiplicity == MULTIPLICITY_UNRESTRICTED && parameter_access == |origin_backings|::ACCESS_OWNED
@@ -588,7 +588,7 @@ machine prefix_starts_with_segments_slice_loop(
     segment_2: u64,
     segment_3: u64,
     segment_index: u64
-) -> bool
+) -> bool8
     requires prefix_length <= path.length
     requires candidate_length <= prefix_length
     requires segment_index <= candidate_length
@@ -623,7 +623,7 @@ machine frontier_covers_prefix_slice_loop(
     structural_type: u64,
     path: @[PathSegmentEntry],
     prefix_length: u64
-) -> bool
+) -> bool8
     requires frontier_count <= frontier.length
     requires entry_index <= frontier_count
     requires prefix_length <= path.length
@@ -662,7 +662,7 @@ machine claims_cover_prefix_slice_loop(
     place_id: u64,
     path: @[PathSegmentEntry],
     prefix_length: u64
-) -> bool
+) -> bool8
     requires claim_count <= claims.length
     requires claim_index <= claim_count
     requires prefix_length <= path.length
@@ -700,26 +700,26 @@ public machine storage_carrier_access_slice(
     structural_type: u64,
     path: @[PathSegmentEntry],
     path_length: u64,
-    has_parameter: bool,
+    has_parameter: bool8,
     parameter_structural_type: u64,
     parameter_multiplicity: u8,
     parameter_access: u8,
-    has_producing_operation: bool,
+    has_producing_operation: bool8,
     producer_declared_type: u64,
-    producer_result_place_matches: bool,
+    producer_result_place_matches: bool8,
     producer_result_type: u64,
     producer_result_multiplicity: u8,
     frontier: @[FrontierEntryRecord],
     frontier_count: u64,
     claims: @[LiveClaimRecord],
     claim_count: u64,
-    resident_storage_region_covered: bool
+    resident_storage_region_covered: bool8
 ) -> CarrierAccessResult
     requires path_length <= path.length
     requires frontier_count <= frontier.length
     requires claim_count <= claims.length {
-    let borrowed: bool = has_parameter && parameter_access != |origin_backings|::ACCESS_OWNED;
-    let valid_access: bool = parameter_access == |origin_backings|::ACCESS_SHARED_BORROW || parameter_access == |origin_backings|::ACCESS_MUTABLE_BORROW
+    let borrowed: bool8 = has_parameter && parameter_access != |origin_backings|::ACCESS_OWNED;
+    let valid_access: bool8 = parameter_access == |origin_backings|::ACCESS_SHARED_BORROW || parameter_access == |origin_backings|::ACCESS_MUTABLE_BORROW
         || parameter_access == |origin_backings|::ACCESS_WRITE_ONLY_BORROW;
     transition borrowed && (parameter_structural_type != structural_type || parameter_multiplicity == MULTIPLICITY_LINEAR || !valid_access) {
         true -> CarrierAccessResult { ok: false, access: 0u8, error_code: CAPTURE_ERR_MALFORMED },
@@ -728,7 +728,7 @@ public machine storage_carrier_access_slice(
                 true -> parameter_access,
                 false -> |origin_backings|::ACCESS_OWNED
             };
-            let unrestricted: bool = match borrowed {
+            let unrestricted: bool8 = match borrowed {
                 true -> parameter_multiplicity == MULTIPLICITY_UNRESTRICTED,
                 false ->
                     owns_unrestricted_carrier(
@@ -744,7 +744,7 @@ public machine storage_carrier_access_slice(
                         structural_type
                     )
             };
-            let covered: bool = match unrestricted {
+            let covered: bool8 = match unrestricted {
                 true -> true,
                 false -> {
                     let prefix_length: u64 = path_prefix_before_referent_slice_loop(path, path_length, 0u64);
@@ -771,20 +771,20 @@ public machine storage_carrier_access(
     structural_type: u64,
     path: @[PathSegmentEntry; 4],
     path_length: u64,
-    has_parameter: bool,
+    has_parameter: bool8,
     parameter_structural_type: u64,
     parameter_multiplicity: u8,
     parameter_access: u8,
-    has_producing_operation: bool,
+    has_producing_operation: bool8,
     producer_declared_type: u64,
-    producer_result_place_matches: bool,
+    producer_result_place_matches: bool8,
     producer_result_type: u64,
     producer_result_multiplicity: u8,
     frontier: @[FrontierEntryRecord; 8],
     frontier_count: u64,
     claims: @[LiveClaimRecord; 8],
     claim_count: u64,
-    resident_storage_region_covered: bool
+    resident_storage_region_covered: bool8
 ) -> CarrierAccessResult
     requires path_length <= CAPTURE_MAX_PATH_SEGMENTS
     requires frontier_count <= CAPTURE_MAX_FRONTIER_ENTRIES
@@ -826,15 +826,15 @@ public machine validate_descriptor_borrow(
     source_access: u8,
     requested_access: u8,
     root_structural_type: u64,
-    has_owned_block_source: bool,
+    has_owned_block_source: bool8,
     block_param_type: u64,
     block_param_access: u8,
     block_param_multiplicity: u8,
     place_kind: u8,
-    producer_is_unrestricted: bool,
-    carrier_access_ok: bool
+    producer_is_unrestricted: bool8,
+    carrier_access_ok: bool8
 ) -> u8 {
-    let valid_requested: bool = requested_access == |origin_backings|::ACCESS_SHARED_BORROW || requested_access == |origin_backings|::ACCESS_MUTABLE_BORROW;
+    let valid_requested: bool8 = requested_access == |origin_backings|::ACCESS_SHARED_BORROW || requested_access == |origin_backings|::ACCESS_MUTABLE_BORROW;
     transition (!valid_requested || !|origin_backings|::access_covers(source_access, requested_access)) {
         true -> CAPTURE_ERR_MALFORMED,
         false -> {
@@ -869,7 +869,7 @@ public machine validate_descriptor_borrow(
                     }
                 },
                 false -> {
-                    let unrestricted_shared: bool = requested_access == |origin_backings|::ACCESS_SHARED_BORROW && (place_kind == PLACE_KIND_BYTE_SEQUENCE_LITERAL
+                    let unrestricted_shared: bool8 = requested_access == |origin_backings|::ACCESS_SHARED_BORROW && (place_kind == PLACE_KIND_BYTE_SEQUENCE_LITERAL
                         || (place_kind == PLACE_KIND_OPERATION_RESULT && producer_is_unrestricted));
                     transition (unrestricted_shared || carrier_access_ok) {
                         true -> CAPTURE_ERR_OK,
@@ -883,9 +883,9 @@ public machine validate_descriptor_borrow(
 
 // Mirrors `reference_contract`.
 public machine validate_reference_contract(
-    is_reference_shape: bool,
+    is_reference_shape: bool8,
     referent_type: u64,
-    referent_exists: bool,
+    referent_exists: bool8,
     access: u8
 ) -> ReferenceContractResult {
     transition (!is_reference_shape || !referent_exists || access == |origin_backings|::ACCESS_OWNED || access > |origin_backings|::ACCESS_WRITE_ONLY_BORROW) {
@@ -906,10 +906,10 @@ public machine validate_reference_contract(
 
 // Mirrors runtime byte-window endpoint validation in `capture_reference`.
 public machine validate_byte_window_endpoints(
-    start_is_unsigned_u64: bool,
-    start_is_address: bool,
-    end_is_unsigned_u64: bool,
-    end_is_address: bool,
+    start_is_unsigned_u64: bool8,
+    start_is_address: bool8,
+    end_is_unsigned_u64: bool8,
+    end_is_address: bool8,
     start_offset: u64,
     end_offset: u64,
     window_byte_length: u64
@@ -927,9 +927,9 @@ public machine validate_byte_window_endpoints(
 
 // Mirrors fixed-range scalar codec normalization in `capture_reference`.
 public machine normalize_fixed_range_scalar_view(
-    has_window_end: bool,
-    window_accepts_range: bool,
-    byte_offset_is_zero: bool,
+    has_window_end: bool8,
+    window_accepts_range: bool8,
+    byte_offset_is_zero: bool8,
     range_start: u64
 ) -> ScalarRangeNormalizationResult {
     transition (has_window_end) {
@@ -960,24 +960,24 @@ public machine normalize_fixed_range_scalar_view(
 
 // Mirrors aggregate storage view offset and containment validation in `capture_reference`.
 public machine validate_aggregate_storage_view(
-    has_stored_scalar: bool,
-    offset_is_unsigned: bool,
-    offset_is_address: bool,
-    view_source_compatible: bool,
-    has_closed_geometry: bool,
+    has_stored_scalar: bool8,
+    offset_is_unsigned: bool8,
+    offset_is_address: bool8,
+    view_source_compatible: bool8,
+    has_closed_geometry: bool8,
     referent_byte_length: u64,
-    has_window_end: bool,
+    has_window_end: bool8,
     raw_byte_offset: u64,
     array_window_offset: u64,
-    has_captured_byte_region: bool,
+    has_captured_byte_region: bool8,
     captured_region_byte_length: u64,
-    is_byte_endpoint: bool,
-    source_length_matches_referent: bool,
-    has_projected_aggregate_view: bool,
-    projected_backing_matches: bool,
+    is_byte_endpoint: bool8,
+    source_length_matches_referent: bool8,
+    has_projected_aggregate_view: bool8,
+    projected_backing_matches: bool8,
     projected_view_offset: u64,
     projected_view_length: u64,
-    original_layout_matches_view: bool
+    original_layout_matches_view: bool8
 ) -> AggregateStorageViewCheck {
     transition (has_stored_scalar) {
         true -> AggregateStorageViewCheck {
@@ -1093,13 +1093,13 @@ machine path_prefix_matches_slice(
     right: @[PathSegmentEntry],
     length: u64,
     position: u64
-) -> bool
+) -> bool8
     requires position <= length && length <= left.length && length <= right.length
     terminates by length - position {
     transition (position == length) {
         true -> true,
         false -> {
-            let same: bool = left[position].kind == right[position].kind && left[position].value == right[position].value && left[position].range_end == right[position].range_end;
+            let same: bool8 = left[position].kind == right[position].kind && left[position].value == right[position].value && left[position].range_end == right[position].range_end;
             transition (same) {
                 true -> path_prefix_matches_slice(left, right, length, position + 1u64),
                 false -> false
@@ -1116,7 +1116,7 @@ public machine resident_array_cell_matches_slice(
     cell_path: @[PathSegmentEntry],
     referent_identity: u64,
     referent_path: @[PathSegmentEntry]
-) -> bool {
+) -> bool8 {
     transition (backing_identity == cell_identity && cell_identity == referent_identity && backing_path.length < CAPTURE_U64_MAX && cell_path.length == backing_path.length + 1u64
             && cell_path.length == referent_path.length) {
         false -> false,
@@ -1135,7 +1135,7 @@ public machine resident_array_cell_matches(
     element_index: u64,
     cell: @ResidentPlace,
     referent: @ResidentPlace
-) -> bool {
+) -> bool8 {
     transition (backing.path_length < CAPTURE_MAX_PATH_SEGMENTS && cell.path_length <= CAPTURE_MAX_PATH_SEGMENTS && referent.path_length <= CAPTURE_MAX_PATH_SEGMENTS) {
         false -> false,
         true ->
@@ -1153,15 +1153,15 @@ public machine resident_array_cell_matches(
 
 // Mirrors `capture_resident_array_region` bounds and cell ownership checks.
 public machine validate_resident_array_region(
-    element_matches_u8: bool,
-    selected_cell_matches_loan: bool,
+    element_matches_u8: bool8,
+    selected_cell_matches_loan: bool8,
     element_index: u64,
     array_literal_length: u64,
     loan_length: u64,
     byte_offset: u64,
     byte_length: u64,
     region_byte_length: u64,
-    backing_has_prior_byte_region: bool
+    backing_has_prior_byte_region: bool8
 ) -> ResidentArrayRegionCheck {
     transition (!element_matches_u8) {
         true -> ResidentArrayRegionCheck {
@@ -1185,7 +1185,7 @@ public machine validate_resident_array_region(
                             },
                         false -> {
                             let effective_offset: u64 = element_index + byte_offset;
-                            let out_of_bounds: bool = element_index >= array_literal_length || loan_length != array_literal_length || region_byte_length != byte_length
+                            let out_of_bounds: bool8 = element_index >= array_literal_length || loan_length != array_literal_length || region_byte_length != byte_length
                                 || effective_offset > CAPTURE_U64_MAX - region_byte_length || effective_offset + region_byte_length > array_literal_length
                                 || backing_has_prior_byte_region;
                             transition (out_of_bounds) {
@@ -1212,7 +1212,7 @@ machine all_requested_start_with_referent_slice_loop(
     requested: @[PathQualificationRow],
     requested_count: u64,
     row_index: u64
-) -> bool
+) -> bool8
     requires requested_count <= requested.length && row_index <= requested_count
     terminates by requested_count - row_index {
     transition (row_index == requested_count) {
@@ -1232,7 +1232,7 @@ machine all_required_in_observed_slice_loop(
     row_index: u64,
     observed_rows: @[PathQualificationRow],
     observed_count: u64
-) -> bool
+) -> bool8
     requires required_count <= required_rows.length && row_index <= required_count
     requires observed_count <= observed_rows.length
     terminates by required_count - row_index {
@@ -1249,14 +1249,14 @@ machine all_required_in_observed_slice_loop(
 
 machine extra_observed_are_pure_predicates_slice_loop(
     observed_rows: @[PathQualificationRow],
-    observed_carrier_matches: @[bool],
+    observed_carrier_matches: @[bool8],
     observed_count: u64,
     row_index: u64,
     required_rows: @[PathQualificationRow],
     required_count: u64,
     domains: @[StructuralDomainRecord],
     domain_count: u64
-) -> bool
+) -> bool8
     requires observed_count <= observed_rows.length && observed_count <= observed_carrier_matches.length && row_index <= observed_count
     requires required_count <= required_rows.length
     requires domain_count <= domains.length
@@ -1308,19 +1308,19 @@ public machine validate_captured_reference_contract_slice(
     required_rows: @[PathQualificationRow],
     required_count: u64,
     observed_rows: @[PathQualificationRow],
-    observed_carrier_matches: @[bool],
+    observed_carrier_matches: @[bool8],
     observed_count: u64,
     domains: @[StructuralDomainRecord],
     domain_count: u64,
-    has_aggregate_view: bool,
-    field_compatible: bool,
-    source_compatible: bool
+    has_aggregate_view: bool8,
+    field_compatible: bool8,
+    source_compatible: bool8
 ) -> CaptureContractCheck
     requires requested_count <= requested_rows.length
     requires required_count <= required_rows.length
     requires observed_count <= observed_rows.length && observed_count <= observed_carrier_matches.length
     requires domain_count <= domains.length {
-    let base_ok: bool = |origin_backings|::access_covers(source_access, reference_access) && all_requested_start_with_referent_slice_loop(
+    let base_ok: bool8 = |origin_backings|::access_covers(source_access, reference_access) && all_requested_start_with_referent_slice_loop(
         requested_rows,
         requested_count,
         0u64
@@ -1359,13 +1359,13 @@ public machine validate_captured_reference_contract(
     required_rows: @[PathQualificationRow; 8],
     required_count: u64,
     observed_rows: @[PathQualificationRow; 8],
-    observed_carrier_matches: @[bool; 8],
+    observed_carrier_matches: @[bool8; 8],
     observed_count: u64,
     domains: @[StructuralDomainRecord; 8],
     domain_count: u64,
-    has_aggregate_view: bool,
-    field_compatible: bool,
-    source_compatible: bool
+    has_aggregate_view: bool8,
+    field_compatible: bool8,
+    source_compatible: bool8
 ) -> CaptureContractCheck
     requires requested_count <= CAPTURE_MAX_QUALIFICATIONS
     requires required_count <= CAPTURE_MAX_QUALIFICATIONS
@@ -1391,17 +1391,17 @@ public machine validate_captured_reference_contract(
 
 // Mirrors `upgrade_mutability` contract checks.
 public machine validate_upgrade_mutability(
-    projected_qualifications_subset: bool,
+    projected_qualifications_subset: bool8,
     source_access: u8,
     input_referent_type: u64,
     result_referent_type: u64,
     input_access: u8,
     result_access: u8,
-    has_placed: bool,
-    placed_backing_valid: bool,
+    has_placed: bool8,
+    placed_backing_valid: bool8,
     placed_access: u8
 ) -> u8 {
-    let valid_upgrade: bool = projected_qualifications_subset && source_access == |origin_backings|::ACCESS_SHARED_BORROW && input_referent_type == result_referent_type
+    let valid_upgrade: bool8 = projected_qualifications_subset && source_access == |origin_backings|::ACCESS_SHARED_BORROW && input_referent_type == result_referent_type
         && input_access == |origin_backings|::ACCESS_SHARED_BORROW && result_access == |origin_backings|::ACCESS_MUTABLE_BORROW;
     transition (!valid_upgrade) {
         true -> CAPTURE_ERR_MALFORMED,
@@ -1427,20 +1427,20 @@ public machine validate_upgrade_mutability(
 // Mirrors `upgrade_view_descriptor` contract checks.
 public machine validate_upgrade_view_descriptor(
     source_access: u8,
-    shapes_match: bool,
+    shapes_match: bool8,
     result_multiplicity: u8,
-    result_has_qualifications: bool,
-    result_has_claims: bool,
-    result_place_occupied: bool,
-    result_has_affine_discard: bool,
-    result_producer_matches: bool,
-    descriptor_borrow_valid: bool,
-    is_borrowed_byte_carrier: bool,
-    is_bounded_byte_view_output: bool,
+    result_has_qualifications: bool8,
+    result_has_claims: bool8,
+    result_place_occupied: bool8,
+    result_has_affine_discard: bool8,
+    result_producer_matches: bool8,
+    descriptor_borrow_valid: bool8,
+    is_borrowed_byte_carrier: bool8,
+    is_bounded_byte_view_output: bool8,
     byte_descriptor_length: u64,
     bounded_view_capacity: u64
 ) -> u8 {
-    let header_ok: bool = source_access == |origin_backings|::ACCESS_SHARED_BORROW && shapes_match && result_multiplicity == MULTIPLICITY_AFFINE
+    let header_ok: bool8 = source_access == |origin_backings|::ACCESS_SHARED_BORROW && shapes_match && result_multiplicity == MULTIPLICITY_AFFINE
         && !result_has_qualifications && !result_has_claims && !result_place_occupied && !result_has_affine_discard && result_producer_matches
         && descriptor_borrow_valid;
     transition (!header_ok) {
@@ -1456,15 +1456,15 @@ public machine validate_upgrade_view_descriptor(
 
 // Mirrors `install_formed_reference` contract checks.
 public machine validate_install_formed_reference(
-    reference_contract_ok: bool,
+    reference_contract_ok: bool8,
     result_multiplicity: u8,
     declared_multiplicity: u8,
-    result_has_qualifications: bool,
-    result_has_claims: bool,
-    result_place_occupied: bool,
-    result_has_affine_discard: bool
+    result_has_qualifications: bool8,
+    result_has_claims: bool8,
+    result_place_occupied: bool8,
+    result_has_affine_discard: bool8
 ) -> InstallFormedReferenceCheck {
-    let valid_install: bool = reference_contract_ok && result_multiplicity == declared_multiplicity && !result_has_qualifications && !result_has_claims
+    let valid_install: bool8 = reference_contract_ok && result_multiplicity == declared_multiplicity && !result_has_qualifications && !result_has_claims
         && !result_place_occupied && !result_has_affine_discard;
     transition (!valid_install) {
         true -> InstallFormedReferenceCheck {
@@ -1482,24 +1482,24 @@ public machine validate_install_formed_reference(
 
 // Mirrors `release_reference` authorization and disposal planning.
 public machine plan_release_reference(
-    operation_result_is_unit: bool,
-    is_view_descriptor: bool,
-    is_borrowed_byte_carrier: bool,
-    carrier_backing_present: bool,
-    has_placed: bool,
-    placed_backing_valid: bool,
-    has_released_byte_cell: bool,
-    path_is_empty: bool,
-    path_is_single_field: bool,
-    is_shared_readable_byte_view: bool,
-    owns_linear_claim: bool,
-    is_copyable_carrier: bool,
-    has_live_linear_claim_on_source: bool,
-    producer_is_linear_owner: bool,
-    consumed_affine_projection: bool,
-    owns_unrestricted: bool,
-    has_retired_descriptor_homes: bool,
-    has_structural_value_at_source: bool
+    operation_result_is_unit: bool8,
+    is_view_descriptor: bool8,
+    is_borrowed_byte_carrier: bool8,
+    carrier_backing_present: bool8,
+    has_placed: bool8,
+    placed_backing_valid: bool8,
+    has_released_byte_cell: bool8,
+    path_is_empty: bool8,
+    path_is_single_field: bool8,
+    is_shared_readable_byte_view: bool8,
+    owns_linear_claim: bool8,
+    is_copyable_carrier: bool8,
+    has_live_linear_claim_on_source: bool8,
+    producer_is_linear_owner: bool8,
+    consumed_affine_projection: bool8,
+    owns_unrestricted: bool8,
+    has_retired_descriptor_homes: bool8,
+    has_structural_value_at_source: bool8
 ) -> ReleaseReferencePlan {
     transition (!operation_result_is_unit || !carrier_backing_present || (has_placed && !placed_backing_valid)) {
         true ->
@@ -1513,7 +1513,7 @@ public machine plan_release_reference(
                 mark_retired_storage_dirty: false
             },
         false -> {
-            let owned_shared_field: bool = has_released_byte_cell && path_is_single_field && is_shared_readable_byte_view && !owns_linear_claim
+            let owned_shared_field: bool8 = has_released_byte_cell && path_is_single_field && is_shared_readable_byte_view && !owns_linear_claim
                 && is_copyable_carrier && has_live_linear_claim_on_source && producer_is_linear_owner;
             transition (!consumed_affine_projection && !owned_shared_field && !owns_unrestricted) {
                 true ->

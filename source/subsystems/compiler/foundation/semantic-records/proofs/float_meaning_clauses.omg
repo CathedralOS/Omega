@@ -41,7 +41,7 @@ public data FloatMeaningValue [copy] {
     operands: [FloatMeaningOperand; 4];
     kind: u8;
     format: u8;
-    has_format_param: bool;
+    has_format_param: bool8;
     operand_count: u8;
 }
 
@@ -53,7 +53,7 @@ public data FloatMeaningClause [copy] {
 }
 
 public data FloatMeaningScratch [copy] {
-    reached: [bool; 16];
+    reached: [bool8; 16];
     pending: [u32; 32];
     pending_len: u64;
     slots: [u32; 16];
@@ -76,7 +76,7 @@ machine fm_operands_eq(
     b: @FloatMeaningValue,
     operand_index: u64,
     n: u64
-) -> bool
+) -> bool8
     requires n <= FM_MAX_OPERANDS && operand_index <= n
     reaches none
     terminates by n - operand_index {
@@ -96,7 +96,7 @@ machine fm_operands_eq(
 public machine fm_value_eq(
     a: @FloatMeaningValue,
     b: @FloatMeaningValue
-) -> bool
+) -> bool8
     reaches none {
     let n: u64 = a.operand_count as u64;
     transition a.kind == b.kind && a.contract_id == b.contract_id && a.format == b.format && a.source_id == b.source_id && a.has_format_param == b.has_format_param
@@ -235,7 +235,7 @@ machine fm_validate_values_slice_loop(
 }
 
 machine fm_clear_reached_slice(
-    reached: @mutable [bool],
+    reached: @mutable [bool8],
     slot_index: u64,
     n: u64
 )
@@ -258,7 +258,7 @@ data FmPushResult [copy] {
 
 machine fm_push_meaning_operands_slice(
     val: @FloatMeaningValue,
-    reached: @mutable [bool],
+    reached: @mutable [bool8],
     pending: @mutable [u32],
     n: u64,
     operand_index: u64,
@@ -303,7 +303,7 @@ machine fm_push_meaning_operands_slice(
 
 machine fm_mark_reachable_slice(
     values: @[FloatMeaningValue],
-    reached: @mutable [bool],
+    reached: @mutable [bool8],
     pending: @mutable [u32],
     rem_pops: u64,
     sp: u64
@@ -345,10 +345,10 @@ machine fm_mark_reachable_slice(
 }
 
 machine fm_all_reached_slice(
-    reached: @[bool],
+    reached: @[bool8],
     slot_index: u64,
     n: u64
-) -> bool
+) -> bool8
     requires n <= reached.length && slot_index <= n
     reaches none
     terminates by n - slot_index {
@@ -367,7 +367,7 @@ public machine fm_validate_slice(
     values: @[FloatMeaningValue],
     left: u32,
     right: u32,
-    reached: @mutable [bool],
+    reached: @mutable [bool8],
     pending: @mutable [u32]
 ) -> u8
     reaches none {
@@ -590,7 +590,7 @@ public machine fm_intern_substituted_slice(
     src_left: u32,
     src_right: u32,
     dst_values: @mutable [FloatMeaningValue],
-    reached: @mutable [bool],
+    reached: @mutable [bool8],
     pending: @mutable [u32],
     slots: @mutable [u32],
     remap_from: u32,

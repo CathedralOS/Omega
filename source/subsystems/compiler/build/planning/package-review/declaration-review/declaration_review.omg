@@ -77,8 +77,7 @@ machine find_supplier_slice(
     supplier_count: u64
 ) -> u64
     requires supplier_index <= supplier_count && supplier_count <= suppliers.length
-    terminates by supplier_count - supplier_index
-{
+    terminates by supplier_count - supplier_index {
     transition supplier_index < supplier_count {
         true ->
             match |ar|::bytes_eq(@suppliers[supplier_index].package_digest[..], package_digest) {
@@ -97,8 +96,7 @@ machine find_use_slice(
     use_count: u64
 ) -> u64
     requires use_index <= use_count && use_count <= uses.length
-    terminates by use_count - use_index
-{
+    terminates by use_count - use_index {
     transition use_index < use_count {
         true ->
             match |ar|::bytes_eq(@uses[use_index].owner_package[..], owner_package) && |ar|::bytes_eq(@uses[use_index].declaration_hash[..], declaration_hash) {
@@ -118,8 +116,7 @@ public machine carried_add_supplier_slices(
     package_digest: [u8; 32],
     source_commitment: [u8; 32]
 ) -> CarriedAddSupplierOutcome
-    ensures result.status != CARRIED_OK || result.supplier_count <= suppliers.length
-{
+    ensures result.status != CARRIED_OK || result.supplier_count <= suppliers.length {
     match handoff_target != target_profile {
         true -> CarriedAddSupplierOutcome {
                 status: CARRIED_ERR_TARGET_MISMATCH,
@@ -160,8 +157,7 @@ public machine carried_retain_slices(
     declaration_hash: [u8; 32],
     exposure: u8
 ) -> CarriedRetainOutcome
-    ensures result.status != CARRIED_OK || result.use_count <= uses.length
-{
+    ensures result.status != CARRIED_OK || result.use_count <= uses.length {
     match exposure != EXPOSURE_PRIVATE_IMPLEMENTATION && exposure != EXPOSURE_PUBLIC_INTERFACE {
         true -> CarriedRetainOutcome { status: CARRIED_ERR_INVALID_EXPOSURE, use_count: use_count },
         _ ->
@@ -266,8 +262,7 @@ public machine arena_visited_init_slice(
         slot_index: u64
     )
         requires slot_index <= slots.length
-        terminates by slots.length - slot_index
-    {
+        terminates by slots.length - slot_index {
         transition slot_index < slots.length {
             true -> {
                 slots[slot_index] = 0u64;
@@ -327,7 +322,7 @@ public data ServiceDeclRow [copy] {
 }
 
 public data UniqueJoinResult [copy] {
-    found_unique: bool;
+    found_unique: bool8;
     owner_symbol: u32;
 }
 
@@ -363,7 +358,7 @@ public machine unique_declaration_by_key(
         true ->
             match rows[start].key_id == key_id {
                 true -> {
-                    let has_dup: bool = match start + 1u64 < rows.length {
+                    let has_dup: bool8 = match start + 1u64 < rows.length {
                         true -> rows[start + 1u64].key_id == key_id,
                         _ -> false
                     };
@@ -384,8 +379,7 @@ public machine unique_declaration_by_key(
         span: u64
     ) -> u64
         requires lo <= rs.length && span <= rs.length - lo
-        terminates by span
-    {
+        terminates by span {
         transition span > 0u64 {
             true -> {
                 let half: u64 = span / 2u64;
@@ -414,11 +408,11 @@ public machine unique_declaration_by_key(
 public data ReviewedServiceRow [copy] {
     service_id: u32;
     owner_symbol: u32;
-    is_applied: bool;
+    is_applied: bool8;
 }
 
 public data ReviewedServiceLookup [copy] {
-    found: bool;
+    found: bool8;
     slot: u64;
 }
 
@@ -469,8 +463,7 @@ public machine reviewed_service_lookup(
         span: u64
     ) -> ReviewedServiceLookup
         requires lo <= rs.length && span <= rs.length - lo
-        terminates by span
-    {
+        terminates by span {
         transition span > 0u64 {
             true -> {
                 let half: u64 = span / 2u64;
@@ -518,20 +511,20 @@ public const SERVICE_JOIN_ERR_CAPACITY: u8 = 8u8;
 public data ReviewedServiceDeclarationSummary [copy] {
     exact_identity_key: u64;
     owner_symbol: u32;
-    is_applied: bool;
+    is_applied: bool8;
 }
 
 public data ServiceSchemaSurfaceRow [copy] {
     application_id: u64;
-    has_declaration_text: bool;
+    has_declaration_text: bool8;
     declaration_key_id: u64;
-    root_application_matches: bool;
+    root_application_matches: bool8;
 }
 
 public data ExportedServiceRow [copy] {
     service_id: u32;
     identity_application_id: u64;
-    has_application_text: bool;
+    has_application_text: bool8;
 }
 
 public data ServiceIdentitiesJoinResult [copy] {
@@ -548,10 +541,9 @@ data ServiceDeclMatch [copy] {
 machine service_decls_are_sorted(
     decls: @[ReviewedServiceDeclarationSummary],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= decls.length
-    terminates by decls.length - idx
-{
+    terminates by decls.length - idx {
     match decls.length > 1u64 && idx < decls.length - 1u64 {
         false -> true,
         true ->
@@ -570,8 +562,7 @@ machine service_decl_lower_bound(
 ) -> u64
     requires lo <= decls.length && span <= decls.length - lo
     ensures result <= decls.length
-    terminates by span
-{
+    terminates by span {
     transition span > 0u64 {
         false -> lo,
         true -> {
@@ -604,7 +595,7 @@ machine lookup_service_decl_by_key(
     match pos < decls.length && decls[pos].exact_identity_key == key {
         false -> ServiceDeclMatch { kind: 0u8, decl_index: 0u64 },
         true -> {
-            let has_dup: bool = match pos + 1u64 < decls.length {
+            let has_dup: bool8 = match pos + 1u64 < decls.length {
                 true -> decls[pos + 1u64].exact_identity_key == key,
                 false -> false
             };
@@ -622,11 +613,10 @@ machine prior_matched_schema_has_app(
     limit: u64,
     app_id: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires limit <= schemas.length
     requires idx <= limit
-    terminates by limit - idx
-{
+    terminates by limit - idx {
     match idx < limit {
         false -> false,
         true -> {
@@ -646,8 +636,7 @@ machine validate_schemas_loop(
     idx: u64
 ) -> u8
     requires idx <= schemas.length
-    terminates by schemas.length - idx
-{
+    terminates by schemas.length - idx {
     transition idx < schemas.length {
         false -> SERVICE_JOIN_OK,
         true -> {
@@ -667,8 +656,8 @@ machine validate_schemas_loop(
 }
 
 data MatchedSurfaceLookup [copy] {
-    found: bool;
-    root_application_matches: bool;
+    found: bool8;
+    root_application_matches: bool8;
     decl_kind: u8;
     decl_index: u64;
 }
@@ -680,8 +669,7 @@ machine find_matched_surface_loop(
     idx: u64
 ) -> MatchedSurfaceLookup
     requires idx <= schemas.length
-    terminates by schemas.length - idx
-{
+    terminates by schemas.length - idx {
     transition idx < schemas.length {
         false -> MatchedSurfaceLookup {
                 found: false,
@@ -713,8 +701,7 @@ machine validate_services_loop(
     idx: u64
 ) -> u8
     requires idx <= services.length
-    terminates by services.length - idx
-{
+    terminates by services.length - idx {
     transition idx < services.length {
         false -> SERVICE_JOIN_OK,
         true -> {
@@ -752,8 +739,7 @@ machine write_joined_services_loop(
 )
     requires services.length <= out.length
     requires idx <= services.length
-    terminates by services.length - idx
-{
+    terminates by services.length - idx {
     transition idx < services.length {
         false -> {},
         true -> {

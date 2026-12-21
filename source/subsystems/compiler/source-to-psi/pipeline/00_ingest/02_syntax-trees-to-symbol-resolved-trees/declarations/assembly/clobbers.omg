@@ -62,8 +62,8 @@ machine cs_cmp_reg(
     let la: u64 = a.len as u64;
     let sb: u64 = b.start as u64;
     let lb: u64 = b.len as u64;
-    let a_ok: bool = sa <= pool.length && la <= pool.length - sa;
-    let b_ok: bool = sb <= pool.length && lb <= pool.length - sb;
+    let a_ok: bool8 = sa <= pool.length && la <= pool.length - sa;
+    let b_ok: bool8 = sb <= pool.length && lb <= pool.length - sb;
     transition a_ok && b_ok {
         true -> cs_bytes_cmp(pool, sa, sa + la, pool, sb, sb + lb),
         _ -> 0i8
@@ -78,13 +78,13 @@ public machine clobber_reset(
 }
 
 public data ClobberInsertResult [copy] {
-    inserted: bool;
+    inserted: bool8;
     new_len: u64;
-    full: bool;
+    full: bool8;
 }
 
 public data ClobberUnionResult [copy] {
-    ok: bool;
+    ok: bool8;
     len: u64;
 }
 
@@ -177,7 +177,7 @@ public machine clobber_insert_slice(
                         true -> ClobberInsertResult { inserted: false, new_len: len, full: false },
                         false -> {
                             let pos: u64 = cs_lower_bound_slice(@regs[..], len, pool, 0u64, len, reg);
-                            let dup: bool = match pos < len {
+                            let dup: bool8 = match pos < len {
                                 true -> cs_cmp_reg(regs[pos], reg, pool) == 0i8,
                                 false -> false
                             };
@@ -210,7 +210,7 @@ machine cs_emit_merged_reg(
     requires out_len <= out.length
     ensures result.len <= out.length
     reaches none {
-    let is_dup: bool = match out_len > 0u64 {
+    let is_dup: bool8 = match out_len > 0u64 {
         true -> cs_cmp_reg(out[out_len - 1u64], reg, pool) == 0i8,
         false -> false
     };
@@ -332,7 +332,7 @@ public machine clobber_insert(
     set: @mutable ClobberSet,
     pool: @[u8],
     reg: RegSlice
-) -> bool
+) -> bool8
     reaches none {
     let len: u64 = set.len;
     transition len <= ASM_MAX_CLOBBERS {

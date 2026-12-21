@@ -12,27 +12,27 @@ public const TF_CLOSED: u64 = 2u64;
 public const NO_DECL: u64 = 18446744073709551615u64;
 
 public data FieldEdgeRow [copy] {
-    is_erased: bool;
-    is_universe: bool;
+    is_erased: bool8;
+    is_universe: bool8;
     target_decl: u64;
 }
 
 public data DataDeclRow [copy] {
     edge_start: u64;
     edge_len: u64;
-    is_checked_shape: bool;
-    has_machine_binder: bool;
+    is_checked_shape: bool8;
+    has_machine_binder: bool8;
     quotient_carrier_decl: u64;
 }
 
 public data TemplateFieldSpec [copy] {
-    is_erased: bool;
-    is_param_ref: bool;
+    is_erased: bool8;
+    is_param_ref: bool8;
     param_pos: u64;
-    names_self: bool;
-    is_generic_self: bool;
-    args_match_own_params: bool;
-    mentions_any_param: bool;
+    names_self: bool8;
+    is_generic_self: bool8;
+    args_match_own_params: bool8;
+    mentions_any_param: bool8;
 }
 
 public data TemplateFieldResult [copy] {
@@ -42,15 +42,15 @@ public data TemplateFieldResult [copy] {
 }
 
 public data MachineStratumSpec [copy] {
-    has_entry: bool;
-    return_valid: bool;
-    return_is_proof: bool;
-    is_named_law: bool;
-    has_non_erased_proof_formal: bool;
-    all_formals_erased: bool;
-    any_formal_proof: bool;
-    formals_empty: bool;
-    states_identity_of_proof: bool;
+    has_entry: bool8;
+    return_valid: bool8;
+    return_is_proof: bool8;
+    is_named_law: bool8;
+    has_non_erased_proof_formal: bool8;
+    all_formals_erased: bool8;
+    any_formal_proof: bool8;
+    formals_empty: bool8;
+    states_identity_of_proof: bool8;
     enclosing_machine_idx: u64;
 }
 
@@ -60,7 +60,7 @@ public machine contains_itself_directly_loop(
     cur: u64,
     end: u64,
     self_decl: u64
-) -> bool
+) -> bool8
     requires cur <= end
     requires end <= edges.length
     terminates by end - cur {
@@ -78,7 +78,7 @@ public machine contains_itself_directly(
     decls: @[DataDeclRow],
     edges: @[FieldEdgeRow],
     decl_idx: u64
-) -> bool {
+) -> bool8 {
     match decl_idx >= decls.length {
         true -> false,
         false -> {
@@ -96,7 +96,7 @@ public machine visited_has_loop(
     count: u64,
     needle: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires count <= visited.length
     requires idx <= count
     terminates by count - idx {
@@ -111,7 +111,7 @@ public machine visited_has_loop(
 }
 
 public data ReachPushResult [copy] {
-    found_target: bool;
+    found_target: bool8;
     visited_count: u64;
     sp: u64;
 }
@@ -166,7 +166,7 @@ public machine reaches_dfs_loop(
     stack: @mutable [u64],
     sp: u64,
     steps: u64
-) -> bool
+) -> bool8
     requires visited_count <= visited.length
     requires sp <= stack.length
     terminates by steps {
@@ -211,7 +211,7 @@ public machine contains_itself(
     decls: @[DataDeclRow],
     edges: @[FieldEdgeRow],
     decl_idx: u64
-) -> bool {
+) -> bool8 {
     match decl_idx >= decls.length {
         true -> false,
         false -> {
@@ -322,7 +322,7 @@ public machine mathematical_data_dfs_loop(
     stack: @mutable [u64],
     sp: u64,
     steps: u64
-) -> bool
+) -> bool8
     requires visited_count <= visited.length
     requires sp <= stack.length
     terminates by steps {
@@ -382,7 +382,7 @@ public machine is_mathematical_data(
     decls: @[DataDeclRow],
     edges: @[FieldEdgeRow],
     decl_idx: u64
-) -> bool {
+) -> bool8 {
     match decl_idx >= decls.length {
         true -> false,
         false -> {
@@ -474,13 +474,13 @@ public machine is_proof_machine_loop(
     machines: @[MachineStratumSpec],
     idx: u64,
     steps: u64
-) -> bool
+) -> bool8
     terminates by steps {
     match steps == 0u64 || idx >= machines.length {
         true -> false,
         false -> {
             let m: MachineStratumSpec = machines[idx];
-            let own: bool = m.has_entry && (m.return_is_proof || m.is_named_law || m.has_non_erased_proof_formal || (!m.return_valid && m.all_formals_erased
+            let own: bool8 = m.has_entry && (m.return_is_proof || m.is_named_law || m.has_non_erased_proof_formal || (!m.return_valid && m.all_formals_erased
                 && m.any_formal_proof) || (!m.return_valid && m.formals_empty && m.states_identity_of_proof));
             match own {
                 true -> true,
@@ -497,12 +497,12 @@ public machine is_proof_machine_loop(
 public machine is_proof_machine(
     machines: @[MachineStratumSpec],
     idx: u64
-) -> bool {
+) -> bool8 {
     is_proof_machine_loop(machines, idx, machines.length)
 }
 
 machine clear_visited_flags_loop(
-    visited: @mutable [bool],
+    visited: @mutable [bool8],
     idx: u64,
     count: u64
 )
@@ -518,7 +518,7 @@ machine clear_visited_flags_loop(
 }
 
 data IndexedPushResult [copy] {
-    hit: bool;
+    hit: bool8;
     sp: u64;
 }
 
@@ -529,9 +529,9 @@ public machine contains_itself_with_scratch(
     decls: @[DataDeclRow],
     edges: @[FieldEdgeRow],
     decl_idx: u64,
-    visited: @mutable [bool],
+    visited: @mutable [bool8],
     stack: @mutable [u64]
-) -> bool {
+) -> bool8 {
     match decl_idx >= decls.length {
         true -> false,
         false ->
@@ -552,7 +552,7 @@ public machine contains_itself_with_scratch(
         cur: u64,
         end: u64,
         target: u64,
-        visited: @mutable [bool],
+        visited: @mutable [bool8],
         stack: @mutable [u64],
         sp: u64
     ) -> IndexedPushResult
@@ -596,11 +596,11 @@ public machine contains_itself_with_scratch(
         decls: @[DataDeclRow],
         edges: @[FieldEdgeRow],
         target: u64,
-        visited: @mutable [bool],
+        visited: @mutable [bool8],
         stack: @mutable [u64],
         sp: u64,
         steps_remaining: u64
-    ) -> bool
+    ) -> bool8
         requires decls.length <= visited.length && decls.length <= stack.length && sp <= stack.length
         terminates by steps_remaining {
         match sp == 0u64 {
@@ -649,11 +649,11 @@ public machine is_mathematical_data_with_scratch(
     decls: @[DataDeclRow],
     edges: @[FieldEdgeRow],
     decl_idx: u64,
-    outer_visited: @mutable [bool],
+    outer_visited: @mutable [bool8],
     outer_stack: @mutable [u64],
-    cycle_visited: @mutable [bool],
+    cycle_visited: @mutable [bool8],
     cycle_stack: @mutable [u64]
-) -> bool {
+) -> bool8 {
     match decl_idx >= decls.length {
         true -> false,
         false ->
@@ -673,7 +673,7 @@ public machine is_mathematical_data_with_scratch(
         edges: @[FieldEdgeRow],
         cur: u64,
         end: u64,
-        visited: @mutable [bool],
+        visited: @mutable [bool8],
         stack: @mutable [u64],
         sp: u64
     ) -> IndexedPushResult
@@ -716,13 +716,13 @@ public machine is_mathematical_data_with_scratch(
     machine dfs(
         decls: @[DataDeclRow],
         edges: @[FieldEdgeRow],
-        outer_visited: @mutable [bool],
+        outer_visited: @mutable [bool8],
         outer_stack: @mutable [u64],
-        cycle_visited: @mutable [bool],
+        cycle_visited: @mutable [bool8],
         cycle_stack: @mutable [u64],
         sp: u64,
         steps_remaining: u64
-    ) -> bool
+    ) -> bool8
         requires decls.length <= outer_visited.length && decls.length <= outer_stack.length
         requires decls.length <= cycle_visited.length && decls.length <= cycle_stack.length
         requires sp <= outer_stack.length

@@ -87,23 +87,23 @@ public machine pat_err_sum_literal_no_case(
 }
 
 public data RosterFieldSpec [copy] {
-    component_is_fields: bool;
-    symbol_valid: bool;
+    component_is_fields: bool8;
+    symbol_valid: bool8;
     symbol_id: u64;
-    is_waive: bool;
+    is_waive: bool8;
 }
 
 public data RecordPatternInput [copy] {
-    subject_valid: bool;
-    subject_is_place: bool;
-    is_record: bool;
-    is_owned: bool;
-    is_nominal_cleanup: bool;
-    is_copyable: bool;
+    subject_valid: bool8;
+    subject_is_place: bool8;
+    is_record: bool8;
+    is_owned: bool8;
+    is_nominal_cleanup: bool8;
+    is_copyable: bool8;
     declaration_symbol: u64;
     pattern_subject: u64;
-    is_sum: bool;
-    matching_case_found: bool;
+    is_sum: bool8;
+    matching_case_found: bool8;
     field_count: u64;
     field_symbols: [u64; 4];
     erased_count: u64;
@@ -114,28 +114,28 @@ public data RecordPatternInput [copy] {
 
 public data RecordPatternResult [copy] {
     status: u64;
-    emits_prove_case: bool;
-    emits_decompose: bool;
-    skipped_erased_scan: bool;
+    emits_prove_case: bool8;
+    emits_decompose: bool8;
+    skipped_erased_scan: bool8;
 }
 
 public data RecordLiteralInput [copy] {
-    type_symbol_valid: bool;
-    has_case_symbol: bool;
-    case_symbol_valid: bool;
-    case_name_present: bool;
-    is_sum: bool;
-    zero_omitted_fields: bool;
-    mutable_destination: bool;
+    type_symbol_valid: bool8;
+    has_case_symbol: bool8;
+    case_symbol_valid: bool8;
+    case_name_present: bool8;
+    is_sum: bool8;
+    zero_omitted_fields: bool8;
+    mutable_destination: bool8;
     substitution_count: u64;
     field_count: u64;
     field_symbols: [u64; 4];
-    field_has_zero: [bool; 4];
+    field_has_zero: [bool8; 4];
     erased_count: u64;
     erased_symbols: [u64; 4];
-    erased_determined: [bool; 4];
+    erased_determined: [bool8; 4];
     authored_count: u64;
-    authored_symbol_valid: [bool; 4];
+    authored_symbol_valid: [bool8; 4];
     authored_symbols: [u64; 4];
 }
 
@@ -143,16 +143,16 @@ public data RecordLiteralResult [copy] {
     status: u64;
     runtime_fields_written: u64;
     omitted_zero_fields: u64;
-    skipped_name_clone: bool;
-    skipped_sibling_scan: bool;
-    skipped_sub_alloc: bool;
+    skipped_name_clone: bool8;
+    skipped_sibling_scan: bool8;
+    skipped_sub_alloc: bool8;
 }
 
 public data ScalarDomainArmInput [copy] {
-    has_proof_selectors: bool;
-    has_destructure_fields: bool;
-    has_condition: bool;
-    condition_is_bool: bool;
+    has_proof_selectors: bool8;
+    has_destructure_fields: bool8;
+    has_condition: bool8;
+    condition_is_bool: bool8;
 }
 
 machine find_u64_4_loop(
@@ -174,10 +174,10 @@ machine find_u64_4_loop(
 }
 
 machine any_false_4_loop(
-    flags: @[bool],
+    flags: @[bool8],
     count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= flags.length
     terminates by flags.length - idx {
     match idx < count && idx < flags.length {
@@ -193,10 +193,10 @@ machine any_false_4_loop(
 machine step_pattern_roster(
     input: @RecordPatternInput,
     cur: u64,
-    seen: @mutable [bool],
-    erased_seen: @mutable [bool],
+    seen: @mutable [bool8],
+    erased_seen: @mutable [bool8],
     status: @mutable u64
-) -> bool {
+) -> bool8 {
     match cur < 4u64 {
         false -> false,
         true -> {
@@ -259,11 +259,11 @@ machine step_pattern_roster(
 
 machine pattern_roster_loop(
     input: @RecordPatternInput,
-    seen: @mutable [bool],
-    erased_seen: @mutable [bool],
+    seen: @mutable [bool8],
+    erased_seen: @mutable [bool8],
     status: @mutable u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= 4u64
     terminates by 4u64 - idx {
     match idx < input.roster_count && idx < 4u64 {
@@ -280,8 +280,8 @@ machine pattern_roster_loop(
 public machine lower_record_pattern(
     input: @RecordPatternInput
 ) -> RecordPatternResult {
-    let skipped_erased: bool = input.erased_count == 0u64;
-    let should_decompose: bool = input.is_owned && (input.is_nominal_cleanup || !input.is_copyable);
+    let skipped_erased: bool8 = input.erased_count == 0u64;
+    let should_decompose: bool8 = input.is_owned && (input.is_nominal_cleanup || !input.is_copyable);
     match input.subject_valid {
         false -> RecordPatternResult {
                 status: pat_err_invalid_subject(),
@@ -308,7 +308,7 @@ public machine lower_record_pattern(
                                 skipped_erased_scan: skipped_erased
                             },
                         true -> {
-                            let is_case_pat: bool = input.declaration_symbol != input.pattern_subject;
+                            let is_case_pat: bool8 = input.declaration_symbol != input.pattern_subject;
                             match is_case_pat && !input.matching_case_found {
                                 true ->
                                     RecordPatternResult {
@@ -327,8 +327,8 @@ public machine lower_record_pattern(
                                                 skipped_erased_scan: skipped_erased
                                             },
                                         false -> {
-                                            mutable seen: [bool; 4];
-                                            mutable erased_seen: [bool; 4];
+                                            mutable seen: [bool8; 4];
+                                            mutable erased_seen: [bool8; 4];
                                             mutable status: u64 = pat_ok();
                                             _ = pattern_roster_loop(input, @mutable seen[..], @mutable erased_seen[..], @mutable status, 0u64);
                                             match status == pat_ok() {
@@ -373,11 +373,11 @@ public machine lower_record_pattern(
 machine step_literal_authored(
     input: @RecordLiteralInput,
     cur: u64,
-    seen: @mutable [bool],
-    erased_seen: @mutable [bool],
+    seen: @mutable [bool8],
+    erased_seen: @mutable [bool8],
     written: @mutable u64,
     status: @mutable u64
-) -> bool {
+) -> bool8 {
     match cur < 4u64 {
         false -> false,
         true ->
@@ -439,12 +439,12 @@ machine step_literal_authored(
 
 machine literal_authored_loop(
     input: @RecordLiteralInput,
-    seen: @mutable [bool],
-    erased_seen: @mutable [bool],
+    seen: @mutable [bool8],
+    erased_seen: @mutable [bool8],
     written: @mutable u64,
     status: @mutable u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= 4u64
     terminates by 4u64 - idx {
     match idx < input.authored_count && idx < 4u64 {
@@ -458,11 +458,11 @@ machine literal_authored_loop(
 }
 
 machine fill_determined_erased_loop(
-    determined: @[bool],
+    determined: @[bool8],
     erased_count: u64,
-    erased_seen: @mutable [bool],
+    erased_seen: @mutable [bool8],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= determined.length
     terminates by determined.length - idx {
     match idx < erased_count && idx < determined.length && idx < erased_seen.length {
@@ -480,10 +480,10 @@ machine fill_determined_erased_loop(
 }
 
 machine count_omitted_zero_loop(
-    seen: @[bool],
-    has_zero: @[bool],
+    seen: @[bool8],
+    has_zero: @[bool8],
     field_count: u64,
-    mutable_omission: bool,
+    mutable_omission: bool8,
     idx: u64,
     acc: u64
 ) -> u64
@@ -491,7 +491,7 @@ machine count_omitted_zero_loop(
     terminates by seen.length - idx {
     match idx < field_count && idx < seen.length && idx < has_zero.length {
         true -> {
-            let add_one: bool = !seen[idx] && (!mutable_omission || has_zero[idx]);
+            let add_one: bool8 = !seen[idx] && (!mutable_omission || has_zero[idx]);
             let next_acc: u64 = match add_one && acc < 100u64 {
                 true -> acc + 1u64,
                 false -> acc
@@ -509,9 +509,9 @@ machine count_omitted_zero_loop(
 public machine validate_record_literal(
     input: @RecordLiteralInput
 ) -> RecordLiteralResult {
-    let skipped_sibling: bool = input.erased_count == 0u64;
-    let skipped_sub: bool = input.substitution_count == 0u64;
-    let bad_case_sym: bool = (input.has_case_symbol && !input.case_symbol_valid) || (!input.has_case_symbol && input.case_name_present);
+    let skipped_sibling: bool8 = input.erased_count == 0u64;
+    let skipped_sub: bool8 = input.substitution_count == 0u64;
+    let bad_case_sym: bool8 = (input.has_case_symbol && !input.case_symbol_valid) || (!input.has_case_symbol && input.case_name_present);
     match !input.type_symbol_valid || bad_case_sym {
         true ->
             RecordLiteralResult {
@@ -534,8 +534,8 @@ public machine validate_record_literal(
                         skipped_sub_alloc: skipped_sub
                     },
                 false -> {
-                    mutable seen: [bool; 4];
-                    mutable erased_seen: [bool; 4];
+                    mutable seen: [bool8; 4];
+                    mutable erased_seen: [bool8; 4];
                     mutable written: u64 = 0u64;
                     mutable status: u64 = pat_ok();
                     _ = literal_authored_loop(input, @mutable seen[..], @mutable erased_seen[..], @mutable written, @mutable status, 0u64);
@@ -562,7 +562,7 @@ public machine validate_record_literal(
                                         skipped_sub_alloc: skipped_sub
                                     },
                                 false -> {
-                                    let has_omissions: bool = any_false_4_loop(@seen[..], input.field_count, 0u64);
+                                    let has_omissions: bool8 = any_false_4_loop(@seen[..], input.field_count, 0u64);
                                     match has_omissions {
                                         false ->
                                             RecordLiteralResult {
@@ -585,7 +585,7 @@ public machine validate_record_literal(
                                                         skipped_sub_alloc: skipped_sub
                                                     },
                                                 true -> {
-                                                    let mut_omission: bool = input.mutable_destination;
+                                                    let mut_omission: bool8 = input.mutable_destination;
                                                     let zeros: u64 = count_omitted_zero_loop(
                                                         @seen[..],
                                                         @input.field_has_zero[..],

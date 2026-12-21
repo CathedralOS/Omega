@@ -35,14 +35,14 @@ public data Workspace {
     length: u64;
     rows: [|sp|::ConsumedSourceUnitRow; CAPACITY];
     count: u64;
-    active: bool;
+    active: bool8;
     owner: |provenance|::PackageKeyIdentity;
     entry: |entries|::PackageBuildEntryRow;
     // Count a helper shared by Build and Product once, in its first batch.
     build_files: u64;
     product_files: u64;
     toolchain_files: u64;
-    additional: [bool; |imports|::FILE_COUNT];
+    additional: [bool8; |imports|::FILE_COUNT];
 }
 
 public data Seed [copy] {
@@ -54,7 +54,7 @@ public data Seed [copy] {
 machine equal(
     left: @[u8],
     right: @[u8]
-) -> bool {
+) -> bool8 {
     |views|::view_bytes_equal(left, |views|::FieldSpan { offset: 0, length: left.length }, right)
 }
 
@@ -66,7 +66,7 @@ machine insert(
     row: |sp|::ConsumedSourceUnitRow,
     names: @[u8],
     segments: @[|sp|::SegmentSpan]
-) -> bool
+) -> bool8
     requires at < rows.length
     terminates by at {
     transition at == 0 {
@@ -98,11 +98,11 @@ machine append(
     body: @[u8],
     kind: u8,
     key: [u8; 32]
-) -> bool {
+) -> bool8 {
     let base: u64 = work.used;
     let start: u64 = work.length;
     let count: u64 = work.count;
-    let owned: bool = kind == |sp|::UNIT_KIND_TOOLCHAIN_OWNED;
+    let owned: bool8 = kind == |sp|::UNIT_KIND_TOOLCHAIN_OWNED;
     let skip: u64 = match owned {
         true -> 14,
         false -> 0
@@ -164,7 +164,7 @@ machine append(
         lengths: @[u64],
         count: u64,
         pos: u64
-    ) -> bool
+    ) -> bool8
         requires pos <= count
         terminates by count - pos {
         transition {
@@ -184,7 +184,7 @@ machine installed_pages(
     units: @|prelude|::PreludeSources,
     work: @mutable Workspace,
     slot: u64
-) -> bool
+) -> bool8
     requires slot <= units.source_ids.length
     terminates by units.source_ids.length - slot {
     transition slot == units.source_ids.length {
@@ -226,7 +226,7 @@ public machine finish(
     members: @[|member|::Entry],
     work: @mutable Workspace
 ) -> Seed {
-    let active: bool = work.active;
+    let active: bool8 = work.active;
     work.active = false;
     let key: [u8; 32] = work.owner.digest;
     let original: |entries|::PackageBuildEntryRow = work.entry;
@@ -327,7 +327,7 @@ public machine begin(
     work.build_files = 0;
     work.product_files = 0;
     work.toolchain_files = 0;
-    mutable empty: [bool; |imports|::FILE_COUNT];
+    mutable empty: [bool8; |imports|::FILE_COUNT];
     work.additional = empty;
     work.owner = |provenance|::PackageKeyIdentity { digest: key };
     work.used = 0;
@@ -368,7 +368,7 @@ public machine begin(
                                     Start::Invalid,
                                 _ -> {
                                     work.toolchain_files = |prelude|::PRELUDE_UNIT_COUNT;
-                                    mutable seen: [bool; SEGMENTS];
+                                    mutable seen: [bool8; SEGMENTS];
                                     transition build_suffix(
                                             files,
                                             pool,
@@ -401,11 +401,11 @@ public machine absorb(
     product: @[|custody|::SourceFile],
     pool: @[u8],
     work: @mutable Workspace
-) -> bool {
+) -> bool8 {
     let owner: |provenance|::PackageKeyIdentity = work.owner;
-    let active: bool = work.active;
+    let active: bool8 = work.active;
     work.active = false;
-    mutable seen: [bool; SEGMENTS];
+    mutable seen: [bool8; SEGMENTS];
     transition {
         !active || product.length == 0 || product.length > |sources|::SRC_MAX_FILES -> false,
         work.count > work.rows.length || work.used > work.names.length || work.length > work.segments.length -> false,
@@ -424,7 +424,7 @@ machine product_pages(
     files: @[|custody|::SourceFile],
     pool: @[u8],
     work: @mutable Workspace,
-    seen: @mutable [bool],
+    seen: @mutable [bool8],
     index: u64
 ) -> u64
     requires index <= files.length
@@ -432,7 +432,7 @@ machine product_pages(
     transition {
         index == files.length -> index,
         files[index].origin == |custody|::SOURCE_ORIGIN_TOOLCHAIN -> {
-            mutable slots: [bool; |imports|::FILE_COUNT];
+            mutable slots: [bool8; |imports|::FILE_COUNT];
             match index != 0 && product_core(files, pool, @mutable slots[..], work, index) {
                 true -> index,
                 false -> 0
@@ -451,10 +451,10 @@ machine authored_page(
     page: |custody|::SourceFile,
     pool: @[u8],
     work: @mutable Workspace,
-    seen: @mutable [bool],
+    seen: @mutable [bool8],
     index: u64,
     scope: u8
-) -> bool {
+) -> bool8 {
     let name: |custody|::TextSpan = page.path;
     let body: |custody|::TextSpan = page.source;
     let count: u64 = work.count;
@@ -525,12 +525,12 @@ machine authored_name(
 // commitment. Look up the coordinate before charging any new storage.
 machine merge_authored(
     work: @mutable Workspace,
-    seen: @mutable [bool],
+    seen: @mutable [bool8],
     path: @[u8],
     text: @[u8],
     key: [u8; 32],
     index: u64
-) -> bool
+) -> bool8
     requires index <= CAPACITY
     terminates by CAPACITY - index {
     transition {
@@ -568,7 +568,7 @@ machine pinned(
     members: @[|member|::Entry],
     work: @mutable Workspace,
     index: u64
-) -> bool
+) -> bool8
     requires index <= CAPACITY
     terminates by CAPACITY - index {
     transition {
@@ -612,10 +612,10 @@ machine build_suffix(
     pool: @[u8],
     selection: @|sources|::SourceSelection,
     work: @mutable Workspace,
-    seen: @mutable [bool],
+    seen: @mutable [bool8],
     index: u64,
     minimum: u64
-) -> bool
+) -> bool8
     requires index <= |sources|::SRC_MAX_FILES
     terminates by |sources|::SRC_MAX_FILES - index {
     transition {
@@ -670,10 +670,10 @@ machine checked_core(
 machine product_core(
     files: @[|custody|::SourceFile],
     pool: @[u8],
-    seen: @mutable [bool],
+    seen: @mutable [bool8],
     work: @mutable Workspace,
     index: u64
-) -> bool
+) -> bool8
     requires index <= files.length
     terminates by files.length - index {
     transition index == files.length {
@@ -694,7 +694,7 @@ machine product_core(
 machine retain_core(
     slot: u64,
     work: @mutable Workspace
-) -> bool {
+) -> bool8 {
     mutable absent: [u8; 32];
     transition {
         slot >= work.additional.length -> false,
@@ -724,7 +724,7 @@ machine core_slot(
 machine matches_entry(
     entry: |entries|::PackageBuildEntryRow,
     body: @[u8]
-) -> bool {
+) -> bool8 {
     let actual: [u8; 32] = |digest|::content_identity(body);
     equal(@entry.content_digest[..], @actual[..])
 }

@@ -22,7 +22,7 @@ public const SCOPE_BUILD: u8 = 1u8;
 
 public data CanonicalExecutableResult [copy] {
     status: u8;
-    executable: bool;
+    executable: bool8;
 }
 
 public data SymlinkAccountingResult [copy] {
@@ -36,13 +36,13 @@ public data LineColumn [copy] {
 }
 
 public data DiagnosticRecord [copy] {
-    has_resolved_location: bool;
-    has_source_span: bool;
-    is_default_span: bool;
+    has_resolved_location: bool8;
+    has_source_span: bool8;
+    is_default_span: bool8;
     source_id: u64;
     span_start: u64;
     resolved_package_id: u64;
-    resolved_has_package: bool;
+    resolved_has_package: bool8;
     resolved_file_id: u64;
     resolved_line: u32;
     resolved_column: u32;
@@ -51,7 +51,7 @@ public data DiagnosticRecord [copy] {
 public data AdmittedSourceFile [copy] {
     source_id: u64;
     file_id: u64;
-    has_package: bool;
+    has_package: bool8;
     package_id: u64;
     text_offset: u64;
     text_len: u64;
@@ -60,7 +60,7 @@ public data AdmittedSourceFile [copy] {
 public data FrontierRequest [copy] {
     path_id: u64;
     scope: u8;
-    readable: bool;
+    readable: bool8;
     byte_len: u64;
 }
 
@@ -91,7 +91,7 @@ public machine require_canonical_mode(
 
 // Mirrors `canonical_fs::canonical_file_executable`.
 public machine canonical_file_executable(
-    is_unix: bool,
+    is_unix: bool8,
     raw_mode: u32
 ) -> CanonicalExecutableResult {
     transition !is_unix {
@@ -220,7 +220,7 @@ public machine attribute_diagnostics(
     diag_count: u64,
     files: @[AdmittedSourceFile],
     file_count: u64,
-    has_package_inputs: bool
+    has_package_inputs: bool8
 )
     requires diag_count <= diagnostics.length
     requires file_count <= files.length {
@@ -255,7 +255,7 @@ machine attribute_loop(
     idx: u64,
     files: @[AdmittedSourceFile],
     file_count: u64,
-    has_package_inputs: bool
+    has_package_inputs: bool8
 )
     requires diag_count <= diagnostics.length
     requires file_count <= files.length
@@ -274,7 +274,7 @@ machine attribute_loop(
                         true -> {
                             let f: AdmittedSourceFile = files[f_idx];
                             let pos: LineColumn = compute_line_column(pool, f.text_offset, f.text_len, d.span_start);
-                            let attach_pkg: bool = has_package_inputs && f.has_package;
+                            let attach_pkg: bool8 = has_package_inputs && f.has_package;
                             let pkg_id: u64 = match attach_pkg {
                                 true -> f.package_id,
                                 _ -> 0u64
@@ -346,7 +346,7 @@ machine validate_frontier_loop(
             },
         false -> {
             let r: FrontierRequest = requests[idx];
-            let valid_scope: bool = r.scope == SCOPE_PRODUCT || r.scope == SCOPE_BUILD;
+            let valid_scope: bool8 = r.scope == SCOPE_PRODUCT || r.scope == SCOPE_BUILD;
             transition !r.readable || !valid_scope {
                 true -> LoadFrontierOutcome {
                         status: LOAD_ERR_UNREADABLE,

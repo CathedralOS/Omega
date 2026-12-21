@@ -115,7 +115,7 @@ public machine progress(
     machine is_integer_literal(
         tables: @|trees|::SyntaxTreeTables,
         handle: |rel|::PageHandle
-    ) -> bool {
+    ) -> bool8 {
         let id: u64 = handle.arena_index as u64;
         match id > 0 && id <= tables.expressions.nodes.length {
             false -> false,
@@ -259,14 +259,14 @@ public machine progress(
         first_local: u32,
         cursor: |rel|::PageHandle,
         upper: |rel|::PageHandle,
-        bounded: bool,
+        bounded: bool8,
         scale: u64,
         offset: u64
     ) -> |lpir|::MachineProgress {
         let left_id: u64 = upper.arena_index as u64;
         let right_id: u64 = cursor.arena_index as u64;
         let left_slot: u64 = left_id -| 1u64;
-        let upper_is_length: bool = left_id > 0u64 && left_slot < tables.expressions.nodes.length && left_slot < typed.member_fields.length && left_slot < typed.expr_types.length
+        let upper_is_length: bool8 = left_id > 0u64 && left_slot < tables.expressions.nodes.length && left_slot < typed.member_fields.length && left_slot < typed.expr_types.length
             && typed.member_fields[left_slot] == 0 && typed.expr_types[left_slot] == |tside|::TYPE_U64 && (tables.expressions.nodes[left_slot] in |exprs|::ExpressionNode::Member);
         let upper_name_id: u64 = match upper_is_length && left_id > 0u64 && left_slot < tables.expressions.nodes.length {
             true ->
@@ -300,7 +300,7 @@ public machine progress(
 // reinterpret a selected, ambiguous or stale declaration as a built-in.
 machine standalone_view(
     source: @|spelling_pool|::StringPool,
-    qualified: bool,
+    qualified: bool8,
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|rside|::ResolvedSyntaxSideTable,
     owner: u32,
@@ -338,7 +338,7 @@ machine standalone_view(
 
     machine supplied(
         spelling: @[u8],
-        qualified: bool,
+        qualified: bool8,
         resolved: @|rside|::ResolvedSyntaxSideTable,
         owner: u32
     ) -> u32 {
@@ -365,8 +365,8 @@ machine standalone_view(
 
 public machine refusal(
     source: @|spelling_pool|::StringPool,
-    implicit: bool,
-    qualified: bool,
+    implicit: bool8,
+    qualified: bool8,
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|rside|::ResolvedSyntaxSideTable,
     typed: @|tside|::TypedSyntaxSideTable,
@@ -380,7 +380,7 @@ public machine refusal(
             let rank: |tside|::RankingExpressionCustody = typed.ranking_expression_custody[owner - 1];
             let generation: u32 = tables.text.sources[0].generation;
             let bounds: |rel|::PageHandle = rank.rank_range;
-            let written: bool = declaration.ranking_view.count != 0;
+            let written: bool8 = declaration.ranking_view.count != 0;
             let selected: |rside|::RankingViewSelection = match implicit && written && (rank.view in |rside|::RankingViewSelection::Unresolved)
                     && (resolved.ranking_views[owner - 1] in |rside|::RankingViewSelection::Unresolved) {
                 true ->
@@ -430,7 +430,7 @@ machine same_span(
     stored: |rel|::PageHandleSpan,
     declared: |rel|::PageHandleSpan,
     generation: u32
-) -> bool {
+) -> bool8 {
     stored.count == declared.count && (stored.count == 0 || (stored.start.arena_index == declared.start.arena_index && stored.start.generation == generation
         && declared.start.generation == generation))
 }
@@ -446,7 +446,7 @@ machine catalog_view(
     target: u32
 ) -> u32 {
     let id: u64 = target as u64;
-    let selected: bool = match selection {
+    let selected: bool8 = match selection {
         |rside|::RankingViewSelection::Declaration { symbol } -> symbol == target,
         _ -> false
     };
@@ -471,7 +471,7 @@ machine catalog_view(
         pool: @|tside|::TypePool,
         at: u64,
         remaining: u64
-    ) -> bool
+    ) -> bool8
         terminates by remaining {
         transition {
             remaining == 0 -> true,
@@ -484,7 +484,7 @@ machine catalog_view(
 data Operand [copy] {
     handle: |rel|::PageHandle;
     ty: u32;
-    anonymous: bool;
+    anonymous: bool8;
 }
 
 machine operand(
@@ -557,7 +557,7 @@ machine distance(
 machine catalog_natural(
     pool: @|tside|::TypePool,
     ty: u32
-) -> bool {
+) -> bool8 {
     let width: u32 = |tside|::type_data_b(pool, ty);
     |tside|::type_kind(pool, ty) == |tside|::TY_KIND_INT && ty != |tside|::TYPE_ADDRESS && |tside|::type_data_a(pool, ty) == 0 && width > 0 && width <= 64
 }
@@ -608,8 +608,8 @@ data Step [copy] {
     children: u8;
     first: Pending;
     second: Pending;
-    cast_source: bool;
-    referent: bool;
+    cast_source: bool8;
+    referent: bool8;
 }
 
 machine inspect(
@@ -617,8 +617,8 @@ machine inspect(
     typed: @|tside|::TypedSyntaxSideTable,
     prepared: @|pside|::PreparedSyntaxSideTable,
     item: Pending,
-    referent: bool,
-    cast_source: bool
+    referent: bool8,
+    cast_source: bool8
 ) -> Step {
     let index: u64 = item.handle.arena_index as u64;
     let invalid: Step = Step { error: |lpir|::LOWER_REFUSAL_INVALID_HANDLE, .. };
@@ -645,7 +645,7 @@ machine inspect(
                                 false -> unsupported
                             },
                         |exprs|::ExpressionNode::Binary { expression } -> {
-                            let admitted: bool = match expression.operator {
+                            let admitted: bool8 = match expression.operator {
                                 |exprs|::BinaryOperator::Add -> true,
                                 |exprs|::BinaryOperator::Subtract -> true,
                                 |exprs|::BinaryOperator::Multiply -> true,
@@ -727,7 +727,7 @@ machine fits(
     pool: @|tside|::TypePool,
     value: |numbers|::IntegerLiteral,
     expected: u32
-) -> bool {
+) -> bool8 {
     let width: u64 = |tside|::type_data_b(pool, expected) as u64;
     let sign: u8 = match |tside|::type_data_a(pool, expected) == 1 {
         true -> |carrier|::SIGN_SIGNED,
@@ -753,7 +753,7 @@ machine check_input(
     prepared: @|pside|::PreparedSyntaxSideTable,
     handle: |rel|::PageHandle,
     expected: u32,
-    subject: bool
+    subject: bool8
 ) -> u8 {
     let root: Step = inspect(tables, typed, prepared, Pending { handle: handle, expected: expected }, subject, false);
     transition {
@@ -802,11 +802,11 @@ machine admits(
     kind: u8,
     view: |rside|::RankingViewSelection,
     supplied: u32,
-    written: bool,
-    bounded: bool
-) -> bool {
-    let collection: bool = kind == |tside|::TY_KIND_SLICE || kind == |tside|::TY_KIND_ARRAY;
-    let integer: bool = kind == |tside|::TY_KIND_INT && (ty == |tside|::TYPE_ADDRESS || ty == |tside|::TYPE_ISIZE || |rankings|::is_supported_rank_integer(
+    written: bool8,
+    bounded: bool8
+) -> bool8 {
+    let collection: bool8 = kind == |tside|::TY_KIND_SLICE || kind == |tside|::TY_KIND_ARRAY;
+    let integer: bool8 = kind == |tside|::TY_KIND_INT && (ty == |tside|::TYPE_ADDRESS || ty == |tside|::TYPE_ISIZE || |rankings|::is_supported_rank_integer(
         |rankings|::WIDTH_BITS,
         |tside|::type_data_b(pool, ty) as u64
     ));

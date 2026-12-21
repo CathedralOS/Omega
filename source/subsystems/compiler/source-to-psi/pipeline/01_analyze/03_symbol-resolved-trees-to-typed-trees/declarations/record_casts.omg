@@ -73,7 +73,7 @@ public machine byte_operand(
 machine quoted(
     table: @|exprs|::ExpressionTable,
     at: u64
-) -> bool {
+) -> bool8 {
     at > 0 && at <= table.nodes.length && table.nodes[at - 1] in |exprs|::ExpressionNode::String
 }
 
@@ -84,7 +84,7 @@ public machine byte_field(
     expected: u32,
     outer: |spans|::PageHandle,
     typed: @mutable |types|::TypedSyntaxSideTable
-) -> bool {
+) -> bool8 {
     let id: u64 = outer.arena_index as u64;
     let base: |spans|::PageHandle = byte_operand(@tables.expressions, outer);
     let value: u64 = base.arena_index as u64;
@@ -121,7 +121,7 @@ machine land_target(
     typed: @mutable |types|::TypedSyntaxSideTable,
     target: u64,
     expected: u32
-) -> bool {
+) -> bool8 {
     transition target > 0 && target <= typed.type_ref_types.length {
         false -> false,
         true -> {
@@ -140,7 +140,7 @@ machine typed_domain_entry_cast(
     generation: u32,
     expected_domain: u32,
     typed: @|types|::TypedSyntaxSideTable
-) -> bool {
+) -> bool8 {
     transition id == 0 || id > tables.expressions.count || id > tables.expressions.nodes.length || id > typed.membership_domains.length || expected_domain == 0
             || typed.membership_domains[id - 1] != expected_domain {
         true -> false,
@@ -159,7 +159,7 @@ machine typed_domain_entry_cast(
 machine local_data(
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     symbol: u32
-) -> bool {
+) -> bool8 {
     transition symbol > 0 && (symbol as u64) <= |symbols|::MAX_SYMBOLS {
         false -> false,
         true -> {
@@ -214,7 +214,7 @@ machine qualification(
 machine placeholder(
     page: @|refs|::TypeReferenceTable,
     index: u64
-) -> bool {
+) -> bool8 {
     transition index > 0 && index <= page.count && index <= page.nodes.length {
         false -> false,
         true -> page.nodes[index - 1] in |refs|::TypeReferenceNode::Unit
@@ -275,7 +275,7 @@ machine domain_handle(
             _ -> {
                 let item: |symbols|::MembershipDomain = resolved.domains[remaining - 1];
                 let sym: u32 = item.symbol;
-                let applies: bool = item.leaf_name == leaf && sym > 0 && (sym as u64) <= |symbols|::MAX_SYMBOLS && resolved.symbol_parent[(sym - 1) as u64] == resolved.active_module
+                let applies: bool8 = item.leaf_name == leaf && sym > 0 && (sym as u64) <= |symbols|::MAX_SYMBOLS && resolved.symbol_parent[(sym - 1) as u64] == resolved.active_module
                     && |declared|::get_sym_type(typed, sym) == carrier;
                 match {
                     !applies -> select(resolved, leaf, carrier, arity, typed, remaining - 1, found),
@@ -291,8 +291,8 @@ machine domain_handle(
 // cover the domain table, independent of unrelated symbols in scope.
 data RecordCastRun {
     sites: [|accounting|::CastSite; |refs|::DOMAIN_CONSTRAINT_CAPACITY];
-    seen: [bool; |symbols|::MAX_DOMAINS];
-    result: [bool; |symbols|::MAX_DOMAINS];
+    seen: [bool8; |symbols|::MAX_DOMAINS];
+    result: [bool8; |symbols|::MAX_DOMAINS];
 }
 
 public machine account(
@@ -304,7 +304,7 @@ public machine account(
     outer: |spans|::PageHandle,
     base: |spans|::PageHandle,
     typed: @mutable |types|::TypedSyntaxSideTable
-) -> bool {
+) -> bool8 {
     mutable run: RecordCastRun = RecordCastRun { .. };
     let domains: u64 = resolved.domain_count;
     let id: u64 = base.arena_index as u64;
@@ -326,7 +326,7 @@ public machine account(
         !collect(source, tables, resolved, carrier, outer, base, typed, @mutable run.sites[..count], count) -> false,
         _ -> {
             // A direct record literal has no carried atoms.
-            let carried: [bool; 0] = [];
+            let carried: [bool8; 0] = [];
             let plan: |accounting|::CastAccountResult = |accounting|::account_domain_cast_run(
                 @carried[..],
                 @run.sites[..count],
@@ -352,7 +352,7 @@ machine collect(
     typed: @|types|::TypedSyntaxSideTable,
     sites: @mutable [|accounting|::CastSite],
     remaining: u64
-) -> bool
+) -> bool8
     requires remaining <= sites.length
     terminates by remaining {
     let id: u64 = current.arena_index as u64;
@@ -400,8 +400,8 @@ machine matches_destination(
     first: u64,
     remaining: u64,
     typed: @|types|::TypedSyntaxSideTable,
-    result: @mutable [bool]
-) -> bool
+    result: @mutable [bool8]
+) -> bool8
     terminates by remaining {
     transition {
         remaining == 0 -> true,
@@ -427,7 +427,7 @@ machine publish(
     carrier: u32,
     typed: @mutable |types|::TypedSyntaxSideTable,
     offset: u64
-) -> bool
+) -> bool8
     requires offset <= sites.length
     terminates by sites.length - offset {
     transition offset == sites.length {

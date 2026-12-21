@@ -10,7 +10,7 @@ use registered_tests.omg as tests;
 
 public machine provider_applies_to_interpreter(
     entry: |handoff|::RetainedProviderEntry
-) -> bool
+) -> bool8
     reaches none {
     |handoff|::provider_applies_to_interpreter(entry)
 }

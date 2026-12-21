@@ -56,7 +56,7 @@ public data RequireObligationOutcome [copy] {
 
 public data CanCompleteOutcome [copy] {
     status: u8;
-    can_complete: bool;
+    can_complete: bool8;
 }
 
 public data CompleteOutputOutcome [copy] {
@@ -75,7 +75,7 @@ public machine spans_equal(
     pool: @[u8],
     a: TextSpan,
     b: TextSpan
-) -> bool {
+) -> bool8 {
     transition a.len == b.len && a.offset <= pool.length && b.offset <= pool.length {
         false -> false,
         true -> {
@@ -95,14 +95,13 @@ machine spans_equal_loop(
     b_off: u64,
     len: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires a_off <= pool.length
     requires len <= pool.length - a_off
     requires b_off <= pool.length
     requires len <= pool.length - b_off
     requires idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition idx == len {
         true -> true,
         false -> {
@@ -119,7 +118,7 @@ public machine is_descendant(
     pool: @[u8],
     full: TextSpan,
     parent: TextSpan
-) -> bool {
+) -> bool8 {
     transition full.offset <= pool.length && parent.offset <= pool.length {
         false -> false,
         true -> {
@@ -143,7 +142,7 @@ public machine is_descendant(
 machine span_nonempty_in_bounds(
     pool: @[u8],
     span: TextSpan
-) -> bool {
+) -> bool8 {
     span.len > 0u64 && span.offset <= pool.length && span.len <= pool.length - span.offset
 }
 
@@ -153,11 +152,10 @@ machine obligations_collide(
     count: u64,
     idx: u64,
     candidate: TextSpan
-) -> bool
+) -> bool8
     requires count <= obligations.length
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx == count {
         true -> false,
         false -> {
@@ -180,8 +178,7 @@ public machine require_output_obligation(
     candidate: TextSpan
 ) -> RequireObligationOutcome
     requires count <= obligations.length
-    ensures result.next_count <= obligations.length
-{
+    ensures result.next_count <= obligations.length {
     transition count >= MAX_BUILD_OUTPUT_OBLIGATIONS {
         true -> RequireObligationOutcome {
                 status: RT_ERR_LIMIT_EXHAUSTED,
@@ -231,8 +228,7 @@ public machine check_pending_obligation(
     count: u64,
     obligation_id: u64
 ) -> u8
-    requires count <= obligations.length
-{
+    requires count <= obligations.length {
     transition obligation_id < count && obligation_id < obligations.length {
         false -> RT_ERR_UNKNOWN_OBLIGATION,
         true -> {
@@ -254,8 +250,7 @@ machine find_sealed_index(
     requires sealed_count <= sealed.length
     requires idx <= sealed_count
     ensures result <= sealed_count
-    terminates by sealed_count - idx
-{
+    terminates by sealed_count - idx {
     transition idx == sealed_count {
         true -> sealed_count,
         false -> {
@@ -278,8 +273,7 @@ public machine can_complete_obligation(
     target: TextSpan
 ) -> CanCompleteOutcome
     requires obligation_count <= obligations.length
-    requires sealed_count <= sealed.length
-{
+    requires sealed_count <= sealed.length {
     let st: u8 = check_pending_obligation(obligations, obligation_count, obligation_id);
     transition st != RT_OK {
         true -> CanCompleteOutcome { status: st, can_complete: false },
@@ -315,8 +309,7 @@ public machine complete_output_obligation(
     requires obligation_count <= obligations.length
     requires sealed_count <= sealed.length
     requires receipt_count <= receipts.length
-    ensures result.next_receipt_count <= receipts.length
-{
+    ensures result.next_receipt_count <= receipts.length {
     transition obligation_id < obligation_count && obligation_id < obligations.length {
         false -> CompleteOutputOutcome {
                 status: RT_ERR_UNKNOWN_OBLIGATION,
@@ -395,8 +388,7 @@ public machine fail_output_obligation(
     attempt_count: u64,
     obligation_id: u64
 ) -> u8
-    requires obligation_count <= obligations.length
-{
+    requires obligation_count <= obligations.length {
     transition obligation_id < obligation_count && obligation_id < obligations.length {
         false -> RT_ERR_UNKNOWN_OBLIGATION,
         true -> {
@@ -422,8 +414,8 @@ public machine fail_output_obligation(
 
 // Mirrors `BuildFilesystemRuntime::finish` custody accounting.
 public machine finish_runtime_custody(
-    is_refused: bool,
-    has_incomplete_attempt: bool,
+    is_refused: bool8,
+    has_incomplete_attempt: bool8,
     attempt_count: u64,
     attempt_payload_bytes: u64,
     obligations: @[OutputObligationRow],
@@ -432,8 +424,7 @@ public machine finish_runtime_custody(
     receipt_count: u64
 ) -> CustodyTotalsOutcome
     requires obligation_count <= obligations.length
-    requires receipt_count <= receipts.length
-{
+    requires receipt_count <= receipts.length {
     transition is_refused {
         true -> CustodyTotalsOutcome { status: RT_ERR_REFUSED, total_rows: 0u64, total_bytes: 0u64 },
         false -> {
@@ -464,8 +455,7 @@ machine accumulate_obligations(
 ) -> CustodyTotalsOutcome
     requires count <= obligations.length
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx == count {
         true -> CustodyTotalsOutcome { status: RT_OK, total_rows: rows, total_bytes: bytes },
         false -> {
@@ -488,8 +478,7 @@ machine accumulate_receipts(
 ) -> CustodyTotalsOutcome
     requires count <= receipts.length
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx == count {
         true -> CustodyTotalsOutcome { status: RT_OK, total_rows: rows, total_bytes: bytes },
         false -> {

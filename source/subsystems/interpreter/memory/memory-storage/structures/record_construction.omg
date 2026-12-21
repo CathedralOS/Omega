@@ -30,8 +30,8 @@ public data TransportedClaim [copy] {
 public data ResultClaimSpec [copy] {
     claim_id: u64;
     seg: |sstor|::SegChain3;
-    active: bool;
-    already_live: bool;
+    active: bool8;
+    already_live: bool8;
 }
 
 public data BoundClaimRow [copy] {
@@ -42,7 +42,7 @@ public data BoundClaimRow [copy] {
 }
 
 public data ClaimLookupOutcome [copy] {
-    found: bool;
+    found: bool8;
     index: u64;
 }
 
@@ -53,43 +53,43 @@ public data BindClaimsOutcome [copy] {
 
 public data StageOperandOutcome [copy] {
     status: u32;
-    transfers_custody: bool;
+    transfers_custody: bool8;
 }
 
 public data ConstructorByteFieldSpec [copy] {
-    is_access_child: bool;
+    is_access_child: bool8;
     arg_access: u32;
-    arg_seg_empty: bool;
+    arg_seg_empty: bool8;
     carrier_kind: u32;
     carrier_access: u32;
     carrier_capacity: u64;
-    child_is_shared_readable_view: bool;
-    literal_quals_hold: bool;
-    field_byte_predicates_hold: bool;
-    binding_is_immutable: bool;
-    binding_is_representation: bool;
-    child_seg_empty: bool;
+    child_is_shared_readable_view: bool8;
+    literal_quals_hold: bool8;
+    field_byte_predicates_hold: bool8;
+    binding_is_immutable: bool8;
+    binding_is_representation: bool8;
+    child_seg_empty: bool8;
     byte_length: u64;
-    child_shape_matches_carrier: bool;
-    has_live_affine_discard: bool;
-    predicates_imply_field: bool;
-    declared_type_matches_actual: bool;
-    descriptor_transfer_matches: bool;
-    child_projected_empty: bool;
-    mutable_referent_valid: bool;
-    operand_staged_ok: bool;
-    operand_transferred: bool;
+    child_shape_matches_carrier: bool8;
+    has_live_affine_discard: bool8;
+    predicates_imply_field: bool8;
+    declared_type_matches_actual: bool8;
+    descriptor_transfer_matches: bool8;
+    child_projected_empty: bool8;
+    mutable_referent_valid: bool8;
+    operand_staged_ok: bool8;
+    operand_transferred: bool8;
 }
 
 public data StageOwnedMoveSpec [copy] {
     source_access: u32;
-    child_type_matches: bool;
-    has_operation: bool;
-    result_type_matches: bool;
-    moved_owner_carries: bool;
-    has_live_loan: bool;
-    has_claims: bool;
-    frontier_hits_source: bool;
+    child_type_matches: bool8;
+    has_operation: bool8;
+    result_type_matches: bool8;
+    moved_owner_carries: bool8;
+    has_live_loan: bool8;
+    has_claims: bool8;
+    frontier_hits_source: bool8;
     multiplicity: u32;
 }
 
@@ -105,21 +105,21 @@ public data PackedSliceOutcome [copy] {
 }
 
 public data RelocateHomeOutcome [copy] {
-    ok: bool;
+    ok: bool8;
     home: |sstor|::RefHome;
 }
 
 public data StageResidentPartSpec [copy] {
-    owner_writes_empty: bool;
-    transfers_custody: bool;
-    all_references_shared: bool;
-    all_required_refs_present: bool;
-    has_provider_descriptors: bool;
-    all_providers_live: bool;
-    has_activation_descriptors: bool;
-    has_activation_host_atoms: bool;
-    all_byte_descriptors_immutable: bool;
-    decoded_cases_agree: bool;
+    owner_writes_empty: bool8;
+    transfers_custody: bool8;
+    all_references_shared: bool8;
+    all_required_refs_present: bool8;
+    has_provider_descriptors: bool8;
+    all_providers_live: bool8;
+    has_activation_descriptors: bool8;
+    has_activation_host_atoms: bool8;
+    all_byte_descriptors_immutable: bool8;
+    decoded_cases_agree: bool8;
 }
 
 // =========================================================================
@@ -193,7 +193,7 @@ public machine lookup_transported_claim(
 machine claims_strictly_increasing_step(
     transported: @[TransportedClaim],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= transported.length
     terminates by transported.length - idx {
     match transported.length == 0u64 || idx >= transported.length - 1u64 {
@@ -211,7 +211,7 @@ machine bound_contains_id_step(
     count: u64,
     claim_id: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires count <= bound.length && idx <= count
     terminates by count - idx {
     match idx == count {
@@ -227,9 +227,9 @@ machine bound_contains_id_step(
 machine bind_claims_loop(
     result_slot: u64,
     transported: @[TransportedClaim],
-    consumed: @mutable [bool],
+    consumed: @mutable [bool8],
     result_claims: @[ResultClaimSpec],
-    has_nominal_root: bool,
+    has_nominal_root: bool8,
     nominal_root_id: u64,
     out_bound: @mutable [BoundClaimRow],
     idx: u64,
@@ -250,7 +250,7 @@ machine bind_claims_loop(
         false -> {
             let spec: ResultClaimSpec = result_claims[idx];
             let hit: ClaimLookupOutcome = lookup_transported_claim(transported, spec.claim_id);
-            let avail: bool = hit.found && hit.index < consumed.length && !consumed[hit.index];
+            let avail: bool8 = hit.found && hit.index < consumed.length && !consumed[hit.index];
             match !spec.active {
                 true ->
                     match avail || spec.already_live {
@@ -270,7 +270,7 @@ machine bind_claims_loop(
                             )
                     },
                 false -> {
-                    let dup_bound: bool = bound_contains_id_step(out_bound, bound_count, spec.claim_id, 0u64);
+                    let dup_bound: bool8 = bound_contains_id_step(out_bound, bound_count, spec.claim_id, 0u64);
                     match dup_bound || bound_count >= out_bound.length {
                         true -> BindClaimsOutcome { status: RC_ERR_CLAIM_TRANSFER_MISMATCH, bound_count: 0u64 },
                         false ->
@@ -329,7 +329,7 @@ machine bind_claims_loop(
 }
 
 machine clear_consumed_scratch(
-    consumed_scratch: @mutable [bool],
+    consumed_scratch: @mutable [bool8],
     claim_count: u64,
     claim_cursor: u64
 )
@@ -353,7 +353,7 @@ machine active_result_claim_seen_step(
     limit: u64,
     claim_id: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires limit <= result_claims.length && idx <= limit
     terminates by limit - idx {
     match idx == limit {
@@ -368,15 +368,15 @@ machine active_result_claim_seen_step(
 
 machine validate_bind_claims_loop(
     transported: @[TransportedClaim],
-    consumed: @mutable [bool],
+    consumed: @mutable [bool8],
     result_claims: @[ResultClaimSpec],
-    has_nominal_root: bool,
+    has_nominal_root: bool8,
     nominal_root_id: u64,
     out_capacity: u64,
     idx: u64,
     remaining_transported: u64,
     bound_count: u64
-) -> bool
+) -> bool8
     requires transported.length == consumed.length && idx <= result_claims.length && remaining_transported <= transported.length && bound_count <= out_capacity
     terminates by result_claims.length - idx {
     match idx == result_claims.length {
@@ -384,7 +384,7 @@ machine validate_bind_claims_loop(
         false -> {
             let spec: ResultClaimSpec = result_claims[idx];
             let hit: ClaimLookupOutcome = lookup_transported_claim(transported, spec.claim_id);
-            let avail: bool = hit.found && hit.index < consumed.length && !consumed[hit.index];
+            let avail: bool8 = hit.found && hit.index < consumed.length && !consumed[hit.index];
             match !spec.active {
                 true ->
                     match avail || spec.already_live {
@@ -403,7 +403,7 @@ machine validate_bind_claims_loop(
                             )
                     },
                 false -> {
-                    let dup_bound: bool = active_result_claim_seen_step(result_claims, idx, spec.claim_id, 0u64);
+                    let dup_bound: bool8 = active_result_claim_seen_step(result_claims, idx, spec.claim_id, 0u64);
                     match dup_bound || bound_count >= out_capacity {
                         true -> false,
                         false ->
@@ -451,13 +451,13 @@ public machine bind_constructor_claims_with_scratch(
     result_slot: u64,
     transported: @[TransportedClaim],
     result_claims: @[ResultClaimSpec],
-    has_nominal_root: bool,
+    has_nominal_root: bool8,
     nominal_root_id: u64,
     out_bound: @mutable [BoundClaimRow],
-    consumed_scratch: @mutable [bool]
+    consumed_scratch: @mutable [bool8]
 ) -> BindClaimsOutcome {
     let fail: BindClaimsOutcome = BindClaimsOutcome { status: RC_ERR_CLAIM_TRANSFER_MISMATCH, bound_count: 0u64 };
-    let valid_origin: bool = origin == RC_CLAIM_ORIGIN_CONSTRUCTION || origin == RC_CLAIM_ORIGIN_TRANSFER;
+    let valid_origin: bool8 = origin == RC_CLAIM_ORIGIN_CONSTRUCTION || origin == RC_CLAIM_ORIGIN_TRANSFER;
     match !valid_origin || (origin == RC_CLAIM_ORIGIN_TRANSFER && has_nominal_root) || consumed_scratch.length < transported.length || !claims_strictly_increasing_step(
             transported,
             0u64
@@ -503,14 +503,14 @@ public machine bind_constructor_claims(
     result_slot: u64,
     transported: @[TransportedClaim],
     result_claims: @[ResultClaimSpec],
-    has_nominal_root: bool,
+    has_nominal_root: bool8,
     nominal_root_id: u64,
     out_bound: @mutable [BoundClaimRow]
 ) -> BindClaimsOutcome {
     match transported.length > 16u64 {
         true -> BindClaimsOutcome { status: RC_ERR_CLAIM_TRANSFER_MISMATCH, bound_count: 0u64 },
         false -> {
-            mutable consumed: [bool; 16];
+            mutable consumed: [bool8; 16];
             bind_constructor_claims_with_scratch(
                 origin,
                 result_slot,
@@ -527,17 +527,17 @@ public machine bind_constructor_claims(
 
 // Mirrors `operands.rs::stage_constructor_operand`.
 public machine admit_stage_constructor_operand(
-    owned_claims_ok: bool,
-    affine_hit: bool,
-    arg_seg_empty: bool,
+    owned_claims_ok: bool8,
+    affine_hit: bool8,
+    arg_seg_empty: bool8,
     removed_frontier_count: u64,
-    projected_affine_consumed: bool,
-    claimed_hit: bool,
-    prev_consumed_conflicts: bool
+    projected_affine_consumed: bool8,
+    claimed_hit: bool8,
+    prev_consumed_conflicts: bool8
 ) -> StageOperandOutcome {
-    let affine_ok: bool = !affine_hit || match arg_seg_empty {
+    let affine_ok: bool8 = !affine_hit || match arg_seg_empty {
         true -> removed_frontier_count > 0u64,
-        false -> projected_affine_consumed
+        false -> projected_affine_consumed == true
     };
     transition {
         !owned_claims_ok -> StageOperandOutcome {
@@ -568,10 +568,10 @@ public machine admit_stage_constructor_operand(
 public machine admit_constructor_byte_field(
     spec: ConstructorByteFieldSpec
 ) -> u32 {
-    let base_ok: bool = spec.is_access_child && spec.arg_access == |bsb|::BSB_ACCESS_OWNED && spec.arg_seg_empty;
-    let is_shared_view: bool = |bso|::carrier_is_shared_readable_view(spec.carrier_kind, spec.carrier_access);
-    let is_bounded_owned: bool = spec.carrier_kind == |bso|::BSO_CARRIER_BOUNDED_OWNED;
-    let is_borrowed_carrier: bool = spec.carrier_kind == |bso|::BSO_CARRIER_BORROWED_VIEW || spec.carrier_kind == |bso|::BSO_CARRIER_BOUNDED_VIEW;
+    let base_ok: bool8 = spec.is_access_child && spec.arg_access == |bsb|::BSB_ACCESS_OWNED && spec.arg_seg_empty;
+    let is_shared_view: bool8 = |bso|::carrier_is_shared_readable_view(spec.carrier_kind, spec.carrier_access);
+    let is_bounded_owned: bool8 = spec.carrier_kind == |bso|::BSO_CARRIER_BOUNDED_OWNED;
+    let is_borrowed_carrier: bool8 = spec.carrier_kind == |bso|::BSO_CARRIER_BORROWED_VIEW || spec.carrier_kind == |bso|::BSO_CARRIER_BOUNDED_VIEW;
     match base_ok {
         false -> RC_ERR_MALFORMED,
         true -> {
@@ -588,7 +588,7 @@ public machine admit_constructor_byte_field(
                         false -> RC_ERR_MALFORMED
                     },
                 is_borrowed_carrier -> {
-                    let bounded_view_len_ok: bool = spec.carrier_kind != |bso|::BSO_CARRIER_BOUNDED_VIEW || spec.byte_length == spec.carrier_capacity;
+                    let bounded_view_len_ok: bool8 = spec.carrier_kind != |bso|::BSO_CARRIER_BOUNDED_VIEW || spec.byte_length == spec.carrier_capacity;
                     match spec.declared_type_matches_actual && spec.descriptor_transfer_matches && !spec.binding_is_immutable && !spec.binding_is_representation
                             && spec.child_projected_empty && spec.predicates_imply_field && spec.mutable_referent_valid && bounded_view_len_ok
                             && spec.operand_staged_ok && spec.operand_transferred {
@@ -610,8 +610,8 @@ public machine admit_constructor_byte_field(
 public machine admit_stage_owned_value_move(
     spec: StageOwnedMoveSpec
 ) -> StageOperandOutcome {
-    let type_ok: bool = spec.child_type_matches || (spec.has_operation && spec.result_type_matches && spec.moved_owner_carries);
-    let transfers: bool = spec.has_claims || spec.frontier_hits_source;
+    let type_ok: bool8 = spec.child_type_matches || (spec.has_operation && spec.result_type_matches && spec.moved_owner_carries);
+    let transfers: bool8 = spec.has_claims || spec.frontier_hits_source;
     transition {
         spec.source_access != |bsb|::BSB_ACCESS_OWNED -> StageOperandOutcome {
                 status: RC_ERR_CLAIM_TRANSFER_MISMATCH,
@@ -637,15 +637,15 @@ public machine admit_stage_owned_value_move(
 
 // Mirrors `structural_array.rs::establish_immutable_elements` header checks.
 public machine admit_establish_immutable_elements(
-    result_quals_empty: bool,
-    result_claims_empty: bool,
-    result_establishments_empty: bool,
-    result_in_use: bool,
-    elem_owns_linear_claim: bool,
-    elem_no_code_affine_cleanup: bool,
-    elem_descriptor_cleanup: bool
+    result_quals_empty: bool8,
+    result_claims_empty: bool8,
+    result_establishments_empty: bool8,
+    result_in_use: bool8,
+    elem_owns_linear_claim: bool8,
+    elem_no_code_affine_cleanup: bool8,
+    elem_descriptor_cleanup: bool8
 ) -> u32 {
-    let ok: bool = result_quals_empty && result_claims_empty && result_establishments_empty && !result_in_use && !elem_owns_linear_claim && elem_no_code_affine_cleanup
+    let ok: bool8 = result_quals_empty && result_claims_empty && result_establishments_empty && !result_in_use && !elem_owns_linear_claim && elem_no_code_affine_cleanup
         && elem_descriptor_cleanup;
     match ok {
         true -> RC_OK,
@@ -655,13 +655,13 @@ public machine admit_establish_immutable_elements(
 
 // Mirrors `structural_array.rs::execute_establish_structural_array` routing & header checks.
 public machine admit_establish_structural_array(
-    is_shared_or_unqual_element_view: bool,
-    is_literal_fixed_array: bool,
+    is_shared_or_unqual_element_view: bool8,
+    is_literal_fixed_array: bool8,
     supplied_elements: u64,
     literal_length: u64,
-    result_quals_empty: bool,
-    has_live_affine_discard: bool,
-    result_is_claimed: bool
+    result_quals_empty: bool8,
+    has_live_affine_discard: bool8,
+    result_is_claimed: bool8
 ) -> ArrayEstablishOutcome {
     transition {
         is_shared_or_unqual_element_view -> ArrayEstablishOutcome { status: RC_OK, route_kind: RC_ARR_ROUTE_IMMUTABLE_ELEMENTS },
@@ -673,8 +673,8 @@ public machine admit_establish_structural_array(
 
 // Mirrors `record.rs::establish_record` header, scalar field, and owned value argument checks.
 public machine admit_establish_record_header(
-    result_already_live: bool,
-    shape_is_record: bool,
+    result_already_live: bool8,
+    shape_is_record: bool8,
     supplied_fields: u64,
     non_erased_declared_fields: u64
 ) -> u32 {
@@ -685,14 +685,14 @@ public machine admit_establish_record_header(
 }
 
 public machine admit_record_scalar_field(
-    field_id_matches: bool,
-    field_is_erased: bool,
-    exact_scalar_match: bool,
-    callable_widens: bool,
-    repacked_admitted: bool,
-    scalar_belongs_to_type: bool
+    field_id_matches: bool8,
+    field_is_erased: bool8,
+    exact_scalar_match: bool8,
+    callable_widens: bool8,
+    repacked_admitted: bool8,
+    scalar_belongs_to_type: bool8
 ) -> u32 {
-    let type_ok: bool = exact_scalar_match || callable_widens || repacked_admitted;
+    let type_ok: bool8 = exact_scalar_match || callable_widens || repacked_admitted;
     match field_id_matches && !field_is_erased && type_ok && scalar_belongs_to_type {
         true -> RC_OK,
         false -> RC_ERR_MALFORMED
@@ -702,10 +702,10 @@ public machine admit_record_scalar_field(
 public machine should_stage_owned_value_arg(
     param_access: u32,
     param_multiplicity: u32,
-    is_composite: bool,
-    is_primitive_scalar: bool,
-    is_bounded_owned_bytes: bool
-) -> bool {
+    is_composite: bool8,
+    is_primitive_scalar: bool8,
+    is_bounded_owned_bytes: bool8
+) -> bool8 {
     param_access == |bsb|::BSB_ACCESS_OWNED && param_multiplicity == |bsb|::BSB_MULT_UNRESTRICTED && (is_composite || is_primitive_scalar || is_bounded_owned_bytes)
 }
 

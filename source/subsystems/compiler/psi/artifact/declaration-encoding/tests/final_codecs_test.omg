@@ -26,7 +26,7 @@ public trait FinalCodecsTests {
 }
 
 machine assert_check(
-    cond: bool
+    cond: bool8
 )
     ensures cond
     crashes? Trap {
@@ -257,7 +257,7 @@ public machine test_domain_guards()
         scratch: @mutable FinalCodecsTestBufs,
         bytes: @[u8],
         length: u64
-    ) -> bool
+    ) -> bool8
         requires length <= bytes.length
         terminates by length {
         match length > 0 {
@@ -383,7 +383,7 @@ machine reject(
 machine slices_equal(
     a: @[u8],
     b: @[u8]
-) -> bool {
+) -> bool8 {
     match a.length != b.length {
         true -> false,
         _ -> scan(a, b, 0u64)
@@ -393,7 +393,7 @@ machine slices_equal(
         a: @[u8],
         b: @[u8],
         i: u64
-    ) -> bool
+    ) -> bool8
         requires a.length == b.length && i <= a.length
         terminates by a.length - i {
         transition i < a.length {

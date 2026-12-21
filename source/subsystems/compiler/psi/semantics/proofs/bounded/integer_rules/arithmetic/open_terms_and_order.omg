@@ -33,20 +33,20 @@ public data Monomial [copy] {
 }
 
 public data NormalForm [copy] {
-    ok: bool;
+    ok: bool8;
     count: u64;
     monomials: [Monomial; 16];
     coeffs: [i64; 16];
 }
 
 public data ConstDiffResult [copy] {
-    ok: bool;
-    is_constant: bool;
+    ok: bool8;
+    is_constant: bool8;
     diff: i64;
 }
 
 public data SubjectOffsetResult [copy] {
-    found: bool;
+    found: bool8;
     var_id: u32;
     offset: i64;
 }
@@ -57,12 +57,12 @@ public data MonomialSpan [copy] {
 }
 
 public data MonomialSpanResult [copy] {
-    ok: bool;
+    ok: bool8;
     span: MonomialSpan;
 }
 
 public data PolySliceResult [copy] {
-    ok: bool;
+    ok: bool8;
     term_count: u64;
     factor_len: u64;
 }
@@ -143,7 +143,7 @@ public machine monomial_cmp(
 }
 
 public data MonomialMulResult [copy] {
-    ok: bool;
+    ok: bool8;
     monomial: Monomial;
 }
 
@@ -261,7 +261,7 @@ public machine nf_empty(
 
 machine reduce_coeff(
     value: i64,
-    has_modulus: bool,
+    has_modulus: bool8,
     modulus: i64
 ) -> i64 {
     match has_modulus && modulus > 0i64 && modulus <= COEFF_LIMIT && value >= -2000000000i64 && value <= 2000000000i64 {
@@ -278,7 +278,7 @@ machine reduce_coeff(
 
 public machine nf_constant(
     value: i64,
-    has_modulus: bool,
+    has_modulus: bool8,
     modulus: i64
 ) -> NormalForm {
     mutable f: NormalForm = nf_empty();
@@ -304,7 +304,7 @@ public machine nf_constant(
 
 public machine nf_atom(
     var_id: u32,
-    has_modulus: bool,
+    has_modulus: bool8,
     modulus: i64
 ) -> NormalForm {
     mutable f: NormalForm = nf_empty();
@@ -324,7 +324,7 @@ machine nf_add_term(
     f: @mutable NormalForm,
     m: Monomial,
     coeff: i64,
-    has_modulus: bool,
+    has_modulus: bool8,
     modulus: i64
 ) {
     match !f.ok || f.count > MAX_POLY_TERMS || m.len > MAX_MONOMIAL_VARS || coeff < -COEFF_LIMIT || coeff > COEFF_LIMIT {
@@ -353,7 +353,7 @@ machine nf_add_term(
         f: @mutable NormalForm,
         m: Monomial,
         rc: i64,
-        has_modulus: bool,
+        has_modulus: bool8,
         modulus: i64,
         i: u64,
         n: u64
@@ -467,8 +467,8 @@ machine nf_add_term(
 public machine nf_merge(
     dst: @mutable NormalForm,
     added: NormalForm,
-    negate: bool,
-    has_modulus: bool,
+    negate: bool8,
+    has_modulus: bool8,
     modulus: i64
 ) {
     match !dst.ok || !added.ok || added.count > MAX_POLY_TERMS {
@@ -481,8 +481,8 @@ public machine nf_merge(
     machine loop_add(
         dst: @mutable NormalForm,
         added: NormalForm,
-        negate: bool,
-        has_modulus: bool,
+        negate: bool8,
+        has_modulus: bool8,
         modulus: i64,
         i: u64,
         n: u64
@@ -514,7 +514,7 @@ public machine nf_merge(
 public machine nf_product(
     left: NormalForm,
     right: NormalForm,
-    has_modulus: bool,
+    has_modulus: bool8,
     modulus: i64
 ) -> NormalForm {
     mutable out: NormalForm = nf_empty();
@@ -532,7 +532,7 @@ public machine nf_product(
     machine outer(
         left: NormalForm,
         right: NormalForm,
-        has_modulus: bool,
+        has_modulus: bool8,
         modulus: i64,
         li: u64,
         ln: u64,
@@ -554,7 +554,7 @@ public machine nf_product(
         lm: Monomial,
         lc: i64,
         right: NormalForm,
-        has_modulus: bool,
+        has_modulus: bool8,
         modulus: i64,
         ri: u64,
         rn: u64,
@@ -597,7 +597,7 @@ public machine nf_product(
 public machine nf_eq(
     a: NormalForm,
     b: NormalForm
-) -> bool {
+) -> bool8 {
     match a.ok && b.ok && a.count == b.count && a.count <= MAX_POLY_TERMS {
         true -> check_i(a, b, 0u64, a.count),
         _ -> false
@@ -608,7 +608,7 @@ public machine nf_eq(
         b: NormalForm,
         i: u64,
         n: u64
-    ) -> bool
+    ) -> bool8
         requires i <= n && n <= MAX_POLY_TERMS
         terminates by n - i {
         transition i < n {
@@ -650,8 +650,8 @@ public machine nf_compare_modulo(
     left: NormalForm,
     right: NormalForm,
     modulus: i64,
-    allow_opposite: bool
-) -> bool {
+    allow_opposite: bool8
+) -> bool8 {
     match nf_eq(left, right) {
         true -> true,
         _ ->
@@ -1007,8 +1007,8 @@ public machine nf_merge_into(
     right_coeffs: @[i64],
     right_vars: @[u32],
     right_exps: @[u32],
-    negate: bool,
-    has_modulus: bool,
+    negate: bool8,
+    has_modulus: bool8,
     modulus: i64,
     max_monomials: u64,
     out_terms: @mutable [MonomialSpan],
@@ -1054,8 +1054,8 @@ public machine nf_merge_into(
         right_coeffs: @[i64],
         right_vars: @[u32],
         right_exps: @[u32],
-        negate: bool,
-        has_modulus: bool,
+        negate: bool8,
+        has_modulus: bool8,
         modulus: i64,
         max_monomials: u64,
         out_terms: @mutable [MonomialSpan],
@@ -1518,7 +1518,7 @@ public machine nf_product_into(
     right_coeffs: @[i64],
     right_vars: @[u32],
     right_exps: @[u32],
-    has_modulus: bool,
+    has_modulus: bool8,
     modulus: i64,
     max_monomials: u64,
     out_terms: @mutable [MonomialSpan],
@@ -1695,7 +1695,7 @@ public machine nf_product_into(
         right_coeffs: @[i64],
         right_vars: @[u32],
         right_exps: @[u32],
-        has_modulus: bool,
+        has_modulus: bool8,
         modulus: i64,
         max_monomials: u64,
         out_terms: @mutable [MonomialSpan],
@@ -1875,7 +1875,7 @@ public machine nf_product_into(
         right_coeffs: @[i64],
         right_vars: @[u32],
         right_exps: @[u32],
-        has_modulus: bool,
+        has_modulus: bool8,
         modulus: i64,
         max_monomials: u64,
         out_terms: @mutable [MonomialSpan],
@@ -1953,7 +1953,7 @@ public machine nf_eq_slice(
     b_coeffs: @[i64],
     b_vars: @[u32],
     b_exps: @[u32]
-) -> bool {
+) -> bool8 {
     match a_terms.length == a_coeffs.length && b_terms.length == b_coeffs.length && a_terms.length == b_terms.length && a_vars.length == a_exps.length
             && b_vars.length == b_exps.length {
         false -> false,
@@ -1970,7 +1970,7 @@ public machine nf_eq_slice(
         b_vars: @[u32],
         b_exps: @[u32],
         i: u64
-    ) -> bool
+    ) -> bool8
         requires a_terms.length == a_coeffs.length && b_terms.length == b_coeffs.length && a_terms.length == b_terms.length
         requires a_vars.length == a_exps.length && b_vars.length == b_exps.length
         requires i <= a_terms.length
@@ -2048,13 +2048,13 @@ public machine nf_compare_modulo_into(
     right_vars: @[u32],
     right_exps: @[u32],
     modulus: i64,
-    allow_opposite: bool,
+    allow_opposite: bool8,
     max_monomials: u64,
     out_terms: @mutable [MonomialSpan],
     out_coeffs: @mutable [i64],
     out_vars: @mutable [u32],
     out_exps: @mutable [u32]
-) -> bool {
+) -> bool8 {
     match nf_eq_slice(left_terms, left_coeffs, left_vars, left_exps, right_terms, right_coeffs, right_vars, right_exps) {
         true -> true,
         _ ->
@@ -2127,15 +2127,15 @@ public data UnsignedDiffPremise [copy] {
     minuend_id: u32;
     subtrahend_id: u32;
     scalar_bits: u16;
-    is_unsigned: bool;
-    is_computational: bool;
-    saturated: bool;
+    is_unsigned: bool8;
+    is_computational: bool8;
+    saturated: bool8;
 }
 
 public data OrderRelation [copy] {
     left_id: u32;
     right_id: u32;
-    strict: bool;
+    strict: bool8;
 }
 
 // Mirrors `subtract_antitone.rs::check` for saturating/clamped unsigned differences.
@@ -2144,18 +2144,18 @@ public machine check_subtract_antitone_saturating(
     larger: UnsignedDiffPremise,
     minuend_order: OrderRelation,
     subtrahend_order: OrderRelation,
-    has_positive_premise: bool,
+    has_positive_premise: bool8,
     positive_order: OrderRelation,
     conclusion: OrderRelation
 ) -> u8 {
-    let types_ok: bool = smaller.is_computational && smaller.is_unsigned && larger.is_computational && larger.is_unsigned && smaller.scalar_bits == larger.scalar_bits
+    let types_ok: bool8 = smaller.is_computational && smaller.is_unsigned && larger.is_computational && larger.is_unsigned && smaller.scalar_bits == larger.scalar_bits
         && (smaller.saturated || larger.saturated);
     match !types_ok {
         true -> ANTITONE_ERR_PREMISE_MISMATCH,
         _ -> {
-            let min_ok: bool = minuend_order.left_id == smaller.minuend_id && minuend_order.right_id == larger.minuend_id;
-            let sub_ok: bool = subtrahend_order.left_id == larger.subtrahend_id && subtrahend_order.right_id == smaller.subtrahend_id;
-            let conc_ids: bool = conclusion.left_id == smaller.result_id && conclusion.right_id == larger.result_id;
+            let min_ok: bool8 = minuend_order.left_id == smaller.minuend_id && minuend_order.right_id == larger.minuend_id;
+            let sub_ok: bool8 = subtrahend_order.left_id == larger.subtrahend_id && subtrahend_order.right_id == smaller.subtrahend_id;
+            let conc_ids: bool8 = conclusion.left_id == smaller.result_id && conclusion.right_id == larger.result_id;
             match !min_ok || !sub_ok || !conc_ids {
                 true -> ANTITONE_ERR_PREMISE_MISMATCH,
                 _ ->
@@ -2166,7 +2166,7 @@ public machine check_subtract_antitone_saturating(
                                 _ -> ANTITONE_ERR_PREMISE_MISMATCH
                             },
                         _ -> {
-                            let strictly_above_zero: bool = positive_order.strict && positive_order.left_id == larger.subtrahend_id && positive_order.right_id == larger.minuend_id;
+                            let strictly_above_zero: bool8 = positive_order.strict && positive_order.left_id == larger.subtrahend_id && positive_order.right_id == larger.minuend_id;
                             match (minuend_order.strict || subtrahend_order.strict) && strictly_above_zero && conclusion.strict {
                                 true -> ANTITONE_OK,
                                 _ -> ANTITONE_ERR_PREMISE_MISMATCH
@@ -2185,7 +2185,7 @@ public machine check_subtract_antitone_exact(
     order: OrderRelation,
     conclusion: OrderRelation
 ) -> u8 {
-    let premise_ok: bool = smaller.is_computational && larger.is_computational && !smaller.saturated && !larger.saturated && smaller.scalar_bits == larger.scalar_bits
+    let premise_ok: bool8 = smaller.is_computational && larger.is_computational && !smaller.saturated && !larger.saturated && smaller.scalar_bits == larger.scalar_bits
         && smaller.is_unsigned == larger.is_unsigned && larger.minuend_id == smaller.minuend_id && order.strict && order.left_id == larger.subtrahend_id
         && order.right_id == smaller.subtrahend_id;
     match !premise_ok {

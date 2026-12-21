@@ -24,23 +24,23 @@ public data AlignedPackagePair [copy] {
 }
 
 data FlagPair [copy] {
-    audit_recommended: bool;
-    requires_decision: bool;
+    audit_recommended: bool8;
+    requires_decision: bool8;
 }
 
 public data PackageChangeSummary [copy] {
-    source_changed: bool;
-    source_association_changed: bool;
-    occurrence_contexts_changed: bool;
-    audit_recommended: bool;
-    requires_decision: bool;
+    source_changed: bool8;
+    source_association_changed: bool8;
+    occurrence_contexts_changed: bool8;
+    audit_recommended: bool8;
+    requires_decision: bool8;
 }
 
 public data ChangeSetSummary [copy] {
-    root_changed: bool;
+    root_changed: bool8;
     broken_root_role_contract: u8;
-    requires_decision: bool;
-    audit_recommended: bool;
+    requires_decision: bool8;
+    audit_recommended: bool8;
 }
 
 // Mirrors `compare.rs::role_change` + `root_key_changed` guard:
@@ -48,7 +48,7 @@ public data ChangeSetSummary [copy] {
 // (leaving Package), application activation (leaving Application), or
 // shared-library exports (leaving SharedLibrary).
 public machine detect_root_role_contract_break(
-    has_baseline: bool,
+    has_baseline: bool8,
     old_root_digest: @[u8; 32],
     new_root_digest: @[u8; 32],
     old_role: u8,
@@ -216,17 +216,17 @@ public machine align_sorted_package_union(
 
 // Mirrors `assembly.rs:129-168` and `compare.rs::PackagePolicyPackageChange::requires_decision`.
 public machine classify_package_change(
-    has_accepted_baseline: bool,
-    source_changed: bool,
-    source_association_changed: bool,
-    occurrence_contexts_changed: bool,
-    has_slack_or_repr_demands: bool,
+    has_accepted_baseline: bool8,
+    source_changed: bool8,
+    source_association_changed: bool8,
+    occurrence_contexts_changed: bool8,
+    has_slack_or_repr_demands: bool8,
     candidate_rows: @[|mrg|::AcceptanceRowRecord],
     diff_rows: @[|mrg|::PolicyRowChangeRecord]
 ) -> PackageChangeSummary {
-    let audit_present: bool = has_slack_or_repr_demands || any_candidate_audit(candidate_rows, 0u64);
+    let audit_present: bool8 = has_slack_or_repr_demands || any_candidate_audit(candidate_rows, 0u64);
     let diff_flags: FlagPair = scan_diff_flags(diff_rows, 0u64, false, false);
-    let audit_rec: bool = audit_present || diff_flags.audit_recommended || (has_accepted_baseline && (source_changed || source_association_changed
+    let audit_rec: bool8 = audit_present || diff_flags.audit_recommended || (has_accepted_baseline && (source_changed || source_association_changed
         || occurrence_contexts_changed));
     PackageChangeSummary {
         source_changed: source_changed,
@@ -239,7 +239,7 @@ public machine classify_package_change(
     machine any_candidate_audit(
         rows: @[|mrg|::AcceptanceRowRecord],
         row_index: u64
-    ) -> bool
+    ) -> bool8
         requires row_index <= rows.length
         terminates by rows.length - row_index {
         transition row_index < rows.length {
@@ -255,8 +255,8 @@ public machine classify_package_change(
     machine scan_diff_flags(
         rows: @[|mrg|::PolicyRowChangeRecord],
         row_index: u64,
-        audit_seen: bool,
-        decision_seen: bool
+        audit_seen: bool8,
+        decision_seen: bool8
     ) -> FlagPair
         requires row_index <= rows.length
         terminates by rows.length - row_index {
@@ -273,17 +273,17 @@ public machine classify_package_change(
 // Mirrors `compare.rs::PackagePolicyChangeSet::{requires_decision, audit_recommended}`
 // and root-change / source-subject-change aggregation.
 public machine summarize_change_set(
-    has_baseline: bool,
+    has_baseline: bool8,
     old_root_digest: @[u8; 32],
     new_root_digest: @[u8; 32],
     old_role: u8,
     new_role: u8,
-    source_subject_changed: bool,
+    source_subject_changed: bool8,
     replacement_count: u64,
     packages: @[PackageChangeSummary]
 ) -> ChangeSetSummary {
-    let root_key_changed: bool = has_baseline && |rep|::digest32_cmp(old_root_digest, new_root_digest) != 0i8;
-    let root_changed: bool = root_key_changed || (has_baseline && old_role != new_role);
+    let root_key_changed: bool8 = has_baseline && |rep|::digest32_cmp(old_root_digest, new_root_digest) != 0i8;
+    let root_changed: bool8 = root_key_changed || (has_baseline && old_role != new_role);
     let broken_contract: u8 = detect_root_role_contract_break(has_baseline, old_root_digest, new_root_digest, old_role, new_role);
     let pkg_flags: FlagPair = scan_package_flags(packages, 0u64, false, false);
     ChangeSetSummary {
@@ -296,8 +296,8 @@ public machine summarize_change_set(
     machine scan_package_flags(
         pkgs: @[PackageChangeSummary],
         package_index: u64,
-        audit_seen: bool,
-        decision_seen: bool
+        audit_seen: bool8,
+        decision_seen: bool8
     ) -> FlagPair
         requires package_index <= pkgs.length
         terminates by pkgs.length - package_index {

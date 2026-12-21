@@ -46,7 +46,7 @@ public trait OwnershipAndSyncVerifierTests {
 }
 
 machine require_true(
-    condition: bool
+    condition: bool8
 )
     ensures condition
     crashes? Trap {
@@ -270,7 +270,7 @@ machine test_stage6_7_suspension_slices()
     init_suspension_births_and_surviving(@mutable births[..], @mutable surviving[..], 18u64, 0u64);
     mutable mat_loans: [|suspension_loans|::LoanRecord; 24];
     mutable birth_handles: [u64; 18];
-    mutable birth_emitted: [bool; 18];
+    mutable birth_emitted: [bool8; 18];
     mutable parent_handles: [u64; 18];
     let op_defs: [u64; 10] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
     let op_uses: [u64; 10] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 1u64];
@@ -916,7 +916,7 @@ machine test_affine_stage3_5_moves_access_slices(
 )
     crashes? Trap {
     // 6x6 dominator matrix (36 > 16 legacy cap) with 6 disjoint moves (> 4 legacy cap).
-    mutable dom: [bool; 36];
+    mutable dom: [bool8; 36];
     dom[0u64] = true;
     dom[7u64] = true;
     dom[14u64] = true;

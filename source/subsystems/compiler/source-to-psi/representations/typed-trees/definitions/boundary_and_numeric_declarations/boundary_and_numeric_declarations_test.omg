@@ -8,7 +8,7 @@ public trait BoundaryAndNumericDeclarationsTests {
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap
     reaches none {
@@ -116,10 +116,10 @@ public machine test_boundary_completion_and_calling_vocab()
 public machine test_numeric_conversions_and_owner_walk()
     satisfies BoundaryAndNumericDeclarationsTests::run
     crashes? Trap {
-    let conv_i32_f64: bool = |bnd|::cast_requires_numeric_conversion(|bnd|::CAST_VALUE, true, |bnd|::PRIM_INT_SIGNED, 32u16, |bnd|::PRIM_F64, 64u16);
-    let conv_f32_f32: bool = !|bnd|::cast_requires_numeric_conversion(|bnd|::CAST_VALUE, true, |bnd|::PRIM_F32, 32u16, |bnd|::PRIM_F32, 32u16);
-    let conv_i32_i64: bool = !|bnd|::cast_requires_numeric_conversion(|bnd|::CAST_VALUE, true, |bnd|::PRIM_INT_SIGNED, 32u16, |bnd|::PRIM_INT_SIGNED, 64u16);
-    let conv_with_dom: bool = !|bnd|::cast_requires_numeric_conversion(|bnd|::CAST_VALUE, false, |bnd|::PRIM_INT_SIGNED, 32u16, |bnd|::PRIM_F64, 64u16);
+    let conv_i32_f64: bool8 = |bnd|::cast_requires_numeric_conversion(|bnd|::CAST_VALUE, true, |bnd|::PRIM_INT_SIGNED, 32u16, |bnd|::PRIM_F64, 64u16);
+    let conv_f32_f32: bool8 = !|bnd|::cast_requires_numeric_conversion(|bnd|::CAST_VALUE, true, |bnd|::PRIM_F32, 32u16, |bnd|::PRIM_F32, 32u16);
+    let conv_i32_i64: bool8 = !|bnd|::cast_requires_numeric_conversion(|bnd|::CAST_VALUE, true, |bnd|::PRIM_INT_SIGNED, 32u16, |bnd|::PRIM_INT_SIGNED, 64u16);
+    let conv_with_dom: bool8 = !|bnd|::cast_requires_numeric_conversion(|bnd|::CAST_VALUE, false, |bnd|::PRIM_INT_SIGNED, 32u16, |bnd|::PRIM_F64, 64u16);
 
     // Lifetime declaration owner walk: chain 30 -> 20 -> 10, ambiguous 40, cyclic 50 <-> 51.
     let steps: [|bnd|::TemplateStep; 5] = [

@@ -34,7 +34,7 @@ public data PrefixEntry [copy] {
 }
 
 public data ScopeZeroSlot [copy] {
-    populated: bool;
+    populated: bool8;
     generation: u32;
     ty: GenHandle;
 }
@@ -51,7 +51,7 @@ public data ScopeResult [copy] {
 }
 
 public data TypeLookup [copy] {
-    found: bool;
+    found: bool8;
     ty: GenHandle;
 }
 
@@ -81,7 +81,7 @@ public data InferredTypes {
 public machine handle_eq(
     a: GenHandle,
     b: GenHandle
-) -> bool {
+) -> bool8 {
     a.index == b.index && a.generation == b.generation
 }
 

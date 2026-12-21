@@ -21,7 +21,7 @@ machine matches_core(
     operation: u8,
     declaration: u32,
     record: u32
-) -> bool {
+) -> bool8 {
     let machine_role: |vocabulary|::CoreVocabularyResult = |symbols|::symbol_vocabulary(resolved, declaration);
     let result_role: |vocabulary|::CoreVocabularyResult = |symbols|::symbol_vocabulary(resolved, record);
     transition {

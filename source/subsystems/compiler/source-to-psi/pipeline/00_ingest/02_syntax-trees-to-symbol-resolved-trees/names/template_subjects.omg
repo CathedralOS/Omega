@@ -21,7 +21,7 @@ public data TemplateSubjectTable [copy] {
 }
 
 public data TemplateSubjectLookup [copy] {
-    found: bool;
+    found: bool8;
     subject: |dp|::SymKey;
 }
 
@@ -74,8 +74,8 @@ machine ts_cmp_row_to_slice(
     reaches none {
     let rs: u64 = row.name_start as u64;
     let rl: u64 = row.name_len as u64;
-    let r_ok: bool = rs <= pool.length && rl <= pool.length - rs;
-    let q_ok: bool = q_start <= query.length && q_len <= query.length - q_start;
+    let r_ok: bool8 = rs <= pool.length && rl <= pool.length - rs;
+    let q_ok: bool8 = q_start <= query.length && q_len <= query.length - q_start;
     transition r_ok && q_ok {
         true -> ts_bytes_cmp(pool, rs, rs + rl, query, q_start, q_start + q_len),
         _ -> 0i8
@@ -90,7 +90,7 @@ public machine ts_reset(
 }
 
 public data TemplateSubjectInsertResult [copy] {
-    ok: bool;
+    ok: bool8;
     new_len: u64;
 }
 
@@ -200,7 +200,7 @@ public machine ts_insert_slice(
                         },
                         false -> {
                             let pos: u64 = ts_lower_bound_slice(@rows[..], len, pool, 0u64, len, pool, name_start as u64, name_len as u64);
-                            let hit: bool = match pos < len {
+                            let hit: bool8 = match pos < len {
                                 true -> ts_cmp_row_to_slice(rows[pos], pool, pool, name_start as u64, name_len as u64) == 0i8,
                                 false -> false
                             };
@@ -258,7 +258,7 @@ machine ts_is_strictly_sorted_slice(
     pool: @[u8],
     i: u64,
     len: u64
-) -> bool
+) -> bool8
     requires len <= rows.length && i <= len
     reaches none
     terminates by len - i {
@@ -391,7 +391,7 @@ machine ts_mergesort_rounds(
     pool: @[u8],
     len: u64,
     width: u64,
-    in_b: bool
+    in_b: bool8
 )
     requires len <= a.length && len <= b.length
     requires width > 0u64 && width <= len
@@ -436,7 +436,7 @@ machine ts_dedup_last_wins_slice(
         false -> write_idx,
         true -> {
             let next_idx: u64 = read_idx + 1u64;
-            let eclipsed_by_later: bool = match next_idx < len {
+            let eclipsed_by_later: bool8 = match next_idx < len {
                 true -> ts_cmp_rows(rows[read_idx], rows[next_idx], pool) == 0i8,
                 false -> false
             };
@@ -484,7 +484,7 @@ public machine ts_insert(
     name_start: u32,
     name_len: u32,
     subject: |dp|::SymKey
-) -> bool
+) -> bool8
     reaches none {
     let len: u64 = tbl.len;
     transition len <= TS_MAX_ROWS {

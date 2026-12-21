@@ -24,7 +24,7 @@ public machine select_file(
         length == 0 || length > path.length -> 0,
         !(blocks? metadata(@path[..length]) in PathKind::Directory) -> length,
         _ -> {
-            let slash: bool = path[length - 1] == 47u8;
+            let slash: bool8 = path[length - 1] == 47u8;
             let build: |wire|::WriteResult = |wire|::write_bytes(
                 path,
                 length,
@@ -95,7 +95,7 @@ public machine list(
     path: @[u8],
     source: @[u8],
     page: @|declarations|::Page
-) -> bool
+) -> bool8
     reaches |process|::StandardError + |process|::StandardOutput {
     mutable names: [|discovery|::Name; |declarations|::NAME_CAPACITY];
     transition |profiles|::inspect(|profiles|::Command::List, path, source, page, @mutable names[..]) {
@@ -112,7 +112,7 @@ machine emit(
     names: @[|discovery|::Name],
     index: u64,
     count: u64
-) -> bool
+) -> bool8
     reaches |process|::StandardOutput
     requires index <= count
     terminates by count - index {

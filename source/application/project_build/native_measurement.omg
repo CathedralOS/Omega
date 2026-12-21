@@ -26,7 +26,7 @@ public data Workspace {
 // checked frontier binds both sites of every pair to this invocation.
 machine isolated(
     session: @|installed|::Session
-) -> bool {
+) -> bool8 {
     let count: u64 = session.native.formation_count;
     count != 0 && count <= session.native.formations.length && session.call_count == count +| count && session.host.site_count == 0 && |installed|::pending(session) == 0
         && session.query_length == 0 && session.query_serial == 0 && session.groups.count == 0 && session.providers.count == 0 && session.host.roots.service_count == 0

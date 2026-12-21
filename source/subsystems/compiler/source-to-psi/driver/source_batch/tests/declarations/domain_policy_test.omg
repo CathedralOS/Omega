@@ -15,7 +15,7 @@ public trait DomainPolicyTests {
 }
 
 machine check(
-    ok: bool
+    ok: bool8
 )
     crashes? Trap
     ensures ok {
@@ -42,8 +42,8 @@ machine file(
 machine imported(
     bytes: @[u8],
     split: u64,
-    accepted: bool,
-    generic: bool
+    accepted: bool8,
+    generic: bool8
 )
     requires split <= bytes.length
     crashes? Trap {
@@ -263,8 +263,8 @@ public machine test_cleanup_does_not_guess_a_machine()
 
 machine local_policy(
     bytes: @[u8],
-    accepted: bool,
-    generic: bool
+    accepted: bool8,
+    generic: bool8
 )
     crashes? Trap {
     mutable page: |syntax|::ParsedText;

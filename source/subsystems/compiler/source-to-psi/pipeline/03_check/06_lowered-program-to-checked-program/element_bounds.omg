@@ -8,9 +8,9 @@ use scalar_facts.omg;
 machine domain_element_bound_holds(
     bound: |lpir|::DomainElementBound,
     actual: |cverdict|::Interval
-) -> bool {
-    let min_ok: bool = !bound.lower || actual.minimum > bound.endpoint || (!bound.strict && actual.minimum == bound.endpoint);
-    let max_ok: bool = !bound.upper || actual.maximum < bound.endpoint || (!bound.strict && actual.maximum == bound.endpoint);
+) -> bool8 {
+    let min_ok: bool8 = !bound.lower || actual.minimum > bound.endpoint || (!bound.strict && actual.minimum == bound.endpoint);
+    let max_ok: bool8 = !bound.upper || actual.maximum < bound.endpoint || (!bound.strict && actual.maximum == bound.endpoint);
     actual.known && actual.minimum <= actual.maximum && min_ok && max_ok
 }
 
@@ -141,7 +141,7 @@ machine establishes_domain_element_bounds(
     domain_sym: u32,
     arr_val: u32,
     verdict: @|cverdict|::CheckedProgramVerdict
-) -> bool {
+) -> bool8 {
     let limit: u64 = match program.domain_element_bound_count <= |lpir|::MAX_DOMAIN_ELEMENT_BOUNDS {
         true -> program.domain_element_bound_count,
         false -> |lpir|::MAX_DOMAIN_ELEMENT_BOUNDS
@@ -157,7 +157,7 @@ machine establishes_domain_element_bounds(
         verdict: @|cverdict|::CheckedProgramVerdict,
         index: u64,
         limit: u64
-    ) -> bool
+    ) -> bool8
         requires index <= limit && limit <= |lpir|::MAX_DOMAIN_ELEMENT_BOUNDS
         terminates by limit - index {
         transition index >= limit {

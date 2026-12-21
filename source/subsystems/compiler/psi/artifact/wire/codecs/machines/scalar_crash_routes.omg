@@ -11,9 +11,9 @@ public data RoutePredicate [copy] {
     subject: |conditions|::Term;
     bits: u64;
     width: u16;
-    signed: bool;
+    signed: bool8;
     relation: u8;
-    upper: bool;
+    upper: bool8;
 }
 
 public data RoutePredicates [copy] {
@@ -23,7 +23,7 @@ public data RoutePredicates [copy] {
 
 public machine unconditional(
     routes: RoutePredicates
-) -> bool {
+) -> bool8 {
     routes.trap.subject in |conditions|::Term::Invalid && routes.abort.subject in |conditions|::Term::Invalid
 }
 
@@ -39,7 +39,7 @@ public machine carrier(
 public machine same(
     first: RoutePredicate,
     second: RoutePredicate
-) -> bool {
+) -> bool8 {
     ((first.subject in |conditions|::Term::Invalid && second.subject in |conditions|::Term::Invalid) || |conditions|::same(first.subject, second.subject))
         && first.bits == second.bits && first.width == second.width && first.signed == second.signed && first.relation == second.relation && first.upper == second.upper
 }
@@ -104,12 +104,12 @@ public machine read(
         clause: |conditions|::Comparison,
         locals: @|local_records|::Locals
     ) -> RoutePredicate {
-        let upper: bool = !(clause.left in |conditions|::Term::Constant);
+        let upper: bool8 = !(clause.left in |conditions|::Term::Constant);
         let subject: |conditions|::Term = match upper {
             true -> clause.left,
             false -> clause.right
         };
-        let valid: bool = match subject {
+        let valid: bool8 = match subject {
             |conditions|::Term::Value { id } -> id != 0,
             |conditions|::Term::Indexed { place, first, count,.. } ->
                 place != 0 && place <= locals.slots.length && first == 0 && locals.slots[place - 1].count == 0 && locals.slots[place - 1].extent == count,
@@ -141,7 +141,7 @@ public machine read(
 machine single_guard(
     bytes: @[u8],
     pos: @mutable |cursor|::Cursor
-) -> bool {
+) -> bool8 {
     let count: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, pos);
     count.ok && count.value == 1
 }
