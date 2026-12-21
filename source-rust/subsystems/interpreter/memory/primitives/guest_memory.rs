@@ -205,11 +205,15 @@ const fn align_up_u64(value: u64, align: u64) -> u64 {
     }
 }
 
-fn scalar_size_align(scalar: ScalarType, pointer_bytes: u64) -> (u64, u64) {
+fn scalar_size_align_capped(
+    scalar: ScalarType,
+    pointer_bytes: u64,
+    alignment_cap: u64,
+) -> (u64, u64) {
     match scalar {
         ScalarType::BooleanBits(width) => {
             let bytes = u64::from(width.bytes());
-            (bytes, bytes.next_power_of_two().min(8))
+            (bytes, bytes.next_power_of_two().min(alignment_cap))
         }
         ScalarType::IeeeFloat(IeeeFloatFormat::Binary32) => (4, 4),
         ScalarType::IeeeFloat(IeeeFloatFormat::Binary64) => (8, 8),
@@ -224,11 +228,36 @@ fn scalar_size_align(scalar: ScalarType, pointer_bytes: u64) -> (u64, u64) {
                 (bytes, bytes)
             } else {
                 let bytes = u64::from(integer.bits().unwrap_or(64)).div_ceil(8).max(1);
-                let align = bytes.min(8);
+                let align = if bytes >= alignment_cap {
+                    alignment_cap
+                } else {
+                    bytes.next_power_of_two()
+                };
                 (bytes, align)
             }
         }
     }
+}
+
+fn scalar_size_align(scalar: ScalarType, pointer_bytes: u64) -> (u64, u64) {
+    scalar_size_align_capped(scalar, pointer_bytes, 8)
+}
+
+fn byte_sequence_size_align(carrier: ByteSequenceCarrier, pointer_bytes: u64) -> (u64, u64) {
+    let word = pointer_bytes.max(4);
+    match carrier {
+        ByteSequenceCarrier::BorrowedView { .. } => (word.saturating_mul(2), word),
+        ByteSequenceCarrier::BoundedView { .. } => (word, word),
+        ByteSequenceCarrier::BoundedOwned { capacity } => (capacity.saturating_add(word), word),
+    }
+}
+
+fn field_is_erased(field: &StructuralFieldDeclaration) -> bool {
+    field.relevance.is_erased()
+        || matches!(
+            field.field_type,
+            terminal_psi::StructuralFieldType::Erased { .. }
+        )
 }
 
 fn field_size_align(
@@ -236,8 +265,17 @@ fn field_size_align(
     field_type: &terminal_psi::StructuralFieldType,
     pointer_bytes: u64,
 ) -> (u64, u64) {
+    if let Some(cell) = field_type.atomic_cell_type() {
+        if cell.is_compare_exchange_only() {
+            return (16, 16);
+        }
+        return scalar_size_align_capped(cell.scalar_type(), pointer_bytes, 16);
+    }
     if let Some(scalar) = field_type.scalar_type() {
-        return scalar_size_align(scalar, pointer_bytes);
+        return scalar_size_align_capped(scalar, pointer_bytes, 16);
+    }
+    if let Some(carrier) = field_type.byte_sequence_carrier() {
+        return byte_sequence_size_align(carrier, pointer_bytes);
     }
     if let Some(st) = field_type.as_structural() {
         return type_size_align(types, st, pointer_bytes);
@@ -256,16 +294,17 @@ pub(crate) fn type_size_align(
     match &decl.shape {
         StructuralTypeShape::PrimitiveScalar(s) => scalar_size_align(*s, pointer_bytes),
         StructuralTypeShape::AtomicCell(cell) => {
-            scalar_size_align(cell.scalar_type(), pointer_bytes)
+            if cell.is_compare_exchange_only() {
+                (16, 16)
+            } else {
+                scalar_size_align(cell.scalar_type(), pointer_bytes)
+            }
         }
         StructuralTypeShape::Reference { .. } => (16, 8),
         StructuralTypeShape::ElementView { .. } => (pointer_bytes * 2, pointer_bytes),
-        StructuralTypeShape::ByteSequence(carrier) => match carrier {
-            ByteSequenceCarrier::BorrowedView { .. } | ByteSequenceCarrier::BoundedView { .. } => {
-                (pointer_bytes * 2, pointer_bytes)
-            }
-            ByteSequenceCarrier::BoundedOwned { capacity } => (*capacity, 1),
-        },
+        StructuralTypeShape::ByteSequence(carrier) => {
+            byte_sequence_size_align(*carrier, pointer_bytes)
+        }
         StructuralTypeShape::FixedArray { element, length } => {
             let (elem_size, elem_align) = type_size_align(types, *element, pointer_bytes);
             let count = match length {
@@ -276,10 +315,16 @@ pub(crate) fn type_size_align(
             (stride.saturating_mul(count), elem_align.max(1))
         }
         StructuralTypeShape::Record { fields, storage } => {
-            if let StructuralRecordStorage::Authored(authored) = storage {
+            if let StructuralRecordStorage::Authored(authored)
+            | StructuralRecordStorage::AccessView(authored)
+            | StructuralRecordStorage::Accessor(authored) = storage
+            {
                 let mut max_end = authored.byte_size;
                 let mut max_align = authored.byte_alignment.max(1);
                 for f in fields {
+                    if field_is_erased(f) {
+                        continue;
+                    }
                     let (sz, al) = field_size_align(types, &f.field_type, pointer_bytes);
                     let off = f
                         .storage
@@ -294,7 +339,7 @@ pub(crate) fn type_size_align(
             let mut cursor = 0u64;
             let mut max_align = 1u64;
             for f in fields {
-                if f.relevance.is_erased() {
+                if field_is_erased(f) {
                     continue;
                 }
                 let (sz, al) = field_size_align(types, &f.field_type, pointer_bytes);
@@ -321,9 +366,12 @@ fn record_field_offsets(
     pointer_bytes: u64,
 ) -> Vec<(usize, u64, u64)> {
     let mut out = Vec::with_capacity(fields.len());
-    if let StructuralRecordStorage::Authored(_) = storage {
+    if let StructuralRecordStorage::Authored(_)
+    | StructuralRecordStorage::AccessView(_)
+    | StructuralRecordStorage::Accessor(_) = storage
+    {
         for (idx, f) in fields.iter().enumerate() {
-            if f.relevance.is_erased() {
+            if field_is_erased(f) {
                 continue;
             }
             let (sz, _) = field_size_align(types, &f.field_type, pointer_bytes);
@@ -338,7 +386,7 @@ fn record_field_offsets(
     }
     let mut cursor = 0u64;
     for (idx, f) in fields.iter().enumerate() {
-        if f.relevance.is_erased() {
+        if field_is_erased(f) {
             continue;
         }
         let (sz, al) = field_size_align(types, &f.field_type, pointer_bytes);
@@ -849,7 +897,7 @@ impl TerminalExecution<'_> {
         req_offset: usize,
         out: &mut [u8],
     ) -> Result<(), TerminalInterpretError> {
-        let req_end = req_offset + out.len();
+        let req_end = req_offset.checked_add(out.len()).ok_or_else(malformed)?;
         let types = self.structural_types();
         let Some(decl) = types.get(&structural_type) else {
             return Ok(());
@@ -857,7 +905,8 @@ impl TerminalExecution<'_> {
         match &decl.shape {
             StructuralTypeShape::PrimitiveScalar(scalar) => {
                 let (sz, _) = scalar_size_align(*scalar, pointer_bytes);
-                let node_end = node_offset + sz as usize;
+                let sz = usize::try_from(sz).map_err(|_| malformed())?;
+                let node_end = node_offset.checked_add(sz).ok_or_else(malformed)?;
                 let start = req_offset.max(node_offset);
                 let end = req_end.min(node_end);
                 if start >= end {
@@ -880,7 +929,8 @@ impl TerminalExecution<'_> {
             StructuralTypeShape::AtomicCell(cell) => {
                 let scalar = cell.scalar_type();
                 let (sz, _) = scalar_size_align(scalar, pointer_bytes);
-                let node_end = node_offset + sz as usize;
+                let sz = usize::try_from(sz).map_err(|_| malformed())?;
+                let node_end = node_offset.checked_add(sz).ok_or_else(malformed)?;
                 let start = req_offset.max(node_offset);
                 let end = req_end.min(node_end);
                 if start >= end {
@@ -905,7 +955,9 @@ impl TerminalExecution<'_> {
                     return Ok(());
                 };
                 if let Some(byte_storage) = self.structural_byte_storage.get(place) {
-                    let node_end = node_offset + byte_storage.len();
+                    let node_end = node_offset
+                        .checked_add(byte_storage.len())
+                        .ok_or_else(malformed)?;
                     let start = req_offset.max(node_offset);
                     let end = req_end.min(node_end);
                     for byte_pos in start..end {
@@ -916,7 +968,7 @@ impl TerminalExecution<'_> {
                 if let Some((_, byte_length)) =
                     self.array_initialization.zero_byte_array(&types, place)?
                 {
-                    let node_end = node_offset + byte_length;
+                    let node_end = node_offset.checked_add(byte_length).ok_or_else(malformed)?;
                     let start = req_offset.max(node_offset);
                     let end = req_end.min(node_end);
                     if start < end {
@@ -925,11 +977,12 @@ impl TerminalExecution<'_> {
                     return Ok(());
                 }
                 let (elem_size, elem_align) = type_size_align(&types, *element, pointer_bytes);
-                let stride = align_up_u64(elem_size, elem_align.max(1)) as usize;
+                let stride = usize::try_from(align_up_u64(elem_size, elem_align.max(1)))
+                    .map_err(|_| malformed())?;
                 if stride == 0 {
                     return Ok(());
                 }
-                let count_usize = *count as usize;
+                let count_usize = usize::try_from(*count).map_err(|_| malformed())?;
                 let first = req_offset.saturating_sub(node_offset) / stride;
                 let last = req_end
                     .saturating_sub(node_offset)
@@ -940,11 +993,15 @@ impl TerminalExecution<'_> {
                     child_place
                         .path
                         .push(StructuralPathSegment::FixedIndex(idx as u64));
+                    let child_offset = idx
+                        .checked_mul(stride)
+                        .and_then(|delta| node_offset.checked_add(delta))
+                        .ok_or_else(malformed)?;
                     self.read_structural_range(
                         &child_place,
                         *element,
                         pointer_bytes,
-                        node_offset + idx * stride,
+                        child_offset,
                         req_offset,
                         out,
                     )?;
@@ -954,8 +1011,10 @@ impl TerminalExecution<'_> {
             StructuralTypeShape::Record { fields, storage } => {
                 let layout = record_field_offsets(&types, fields, storage, pointer_bytes);
                 for (field_idx, rel_off, sz) in layout {
-                    let field_off = node_offset + rel_off as usize;
-                    let field_end = field_off + sz as usize;
+                    let rel_off = usize::try_from(rel_off).map_err(|_| malformed())?;
+                    let sz = usize::try_from(sz).map_err(|_| malformed())?;
+                    let field_off = node_offset.checked_add(rel_off).ok_or_else(malformed)?;
+                    let field_end = field_off.checked_add(sz).ok_or_else(malformed)?;
                     if field_end <= req_offset || field_off >= req_end {
                         continue;
                     }
@@ -1391,6 +1450,241 @@ mod tests {
         assert!(matches!(
             execution.structural_host_atoms.get(&place),
             Some(HostStructuralPayload::Modified)
+        ));
+    }
+
+    fn make_type_decl(
+        id: StructuralTypeId,
+        shape: StructuralTypeShape,
+    ) -> StructuralTypeDeclaration {
+        StructuralTypeDeclaration {
+            declaration_identity: Default::default(),
+            id,
+            identity: Default::default(),
+            quotient_carrier: None,
+            owns_linear_claim: false,
+            multiplicity: StructuralMultiplicity::Unrestricted,
+            no_code_affine_cleanup: true,
+            descriptor_cleanup: true,
+            has_erased_lifetimes: false,
+            nominal_cleanup: None,
+            shape,
+            scalar_restriction: None,
+            requires: Vec::new(),
+        }
+    }
+
+    fn make_field(
+        id: u64,
+        relevance: terminal_psi::BindingRelevance,
+        field_type: terminal_psi::StructuralFieldType,
+        storage: Option<semantic_vocabulary::AuthoredFieldStorage>,
+    ) -> StructuralFieldDeclaration {
+        StructuralFieldDeclaration {
+            declaration_identity: Default::default(),
+            inline_carrier: None,
+            id: semantic_vocabulary::StructuralFieldId::new(id).unwrap(),
+            identity: Default::default(),
+            relevance,
+            field_type,
+            storage,
+        }
+    }
+
+    #[test]
+    fn layout_handles_atomic_128_odd_integers_byte_sequences_and_authored_views() {
+        use semantic_vocabulary::{AtomicCellType, AuthoredFieldStorage, AuthoredRecordStorage};
+        use terminal_psi::{BindingRelevance, StructuralAccess, StructuralFieldType};
+
+        let u8_ty = IntegerType::new(IntegerSign::Unsigned, 8).unwrap();
+        let u24_ty = IntegerType::new(IntegerSign::Unsigned, 24).unwrap();
+        let u32_ty = IntegerType::new(IntegerSign::Unsigned, 32).unwrap();
+        let u128_ty = IntegerType::new(IntegerSign::Unsigned, 128).unwrap();
+
+        assert_eq!(scalar_size_align(ScalarType::Integer(u24_ty), 8), (3, 4));
+
+        let atomic_128_id = StructuralTypeId::new(1).unwrap();
+        let packed_atomic_rec_id = StructuralTypeId::new(2).unwrap();
+        let packed_bytes_rec_id = StructuralTypeId::new(3).unwrap();
+        let access_view_rec_id = StructuralTypeId::new(4).unwrap();
+        let accessor_rec_id = StructuralTypeId::new(5).unwrap();
+        let bounded_owned_id = StructuralTypeId::new(6).unwrap();
+
+        let mut program = empty_program();
+        let module = Arc::get_mut(&mut program).unwrap().fixture_module_mut();
+        module.types.structural_types.push(make_type_decl(
+            atomic_128_id,
+            StructuralTypeShape::AtomicCell(AtomicCellType::Integer(u128_ty)),
+        ));
+        module.types.structural_types.push(make_type_decl(
+            packed_atomic_rec_id,
+            StructuralTypeShape::Record {
+                fields: vec![
+                    make_field(
+                        1,
+                        BindingRelevance::Relevant,
+                        StructuralFieldType::Scalar(ScalarType::Integer(u8_ty)),
+                        None,
+                    ),
+                    make_field(
+                        2,
+                        BindingRelevance::Relevant,
+                        StructuralFieldType::Atomic(ScalarType::Integer(u128_ty)),
+                        None,
+                    ),
+                ],
+                storage: StructuralRecordStorage::Packed,
+            },
+        ));
+        module.types.structural_types.push(make_type_decl(
+            packed_bytes_rec_id,
+            StructuralTypeShape::Record {
+                fields: vec![
+                    make_field(
+                        1,
+                        BindingRelevance::Relevant,
+                        StructuralFieldType::ByteSequence(ByteSequenceCarrier::BorrowedView {
+                            access: Some(StructuralAccess::SharedBorrow),
+                        }),
+                        None,
+                    ),
+                    make_field(
+                        2,
+                        BindingRelevance::Relevant,
+                        StructuralFieldType::ByteSequence(ByteSequenceCarrier::BoundedView {
+                            access: Some(StructuralAccess::SharedBorrow),
+                            capacity: 4,
+                        }),
+                        None,
+                    ),
+                    make_field(
+                        3,
+                        BindingRelevance::Relevant,
+                        StructuralFieldType::Scalar(ScalarType::Integer(u32_ty)),
+                        None,
+                    ),
+                ],
+                storage: StructuralRecordStorage::Packed,
+            },
+        ));
+        let authored_view_fields = vec![
+            make_field(
+                1,
+                BindingRelevance::Relevant,
+                StructuralFieldType::Scalar(ScalarType::Integer(u32_ty)),
+                Some(AuthoredFieldStorage::Direct { byte_offset: 8 }),
+            ),
+            make_field(
+                2,
+                BindingRelevance::Erased,
+                StructuralFieldType::Scalar(ScalarType::Integer(u128_ty)),
+                Some(AuthoredFieldStorage::Direct { byte_offset: 64 }),
+            ),
+        ];
+        module.types.structural_types.push(make_type_decl(
+            access_view_rec_id,
+            StructuralTypeShape::Record {
+                fields: authored_view_fields.clone(),
+                storage: StructuralRecordStorage::AccessView(AuthoredRecordStorage {
+                    byte_size: 16,
+                    byte_alignment: 8,
+                }),
+            },
+        ));
+        module.types.structural_types.push(make_type_decl(
+            accessor_rec_id,
+            StructuralTypeShape::Record {
+                fields: authored_view_fields,
+                storage: StructuralRecordStorage::Accessor(AuthoredRecordStorage {
+                    byte_size: 16,
+                    byte_alignment: 8,
+                }),
+            },
+        ));
+        module.types.structural_types.push(make_type_decl(
+            bounded_owned_id,
+            StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BoundedOwned { capacity: 12 }),
+        ));
+
+        let execution = TerminalExecution::start_with_program(
+            program,
+            &[],
+            crate::TerminalStructuralInputs::default(),
+            None,
+            None,
+        )
+        .unwrap();
+        let types = execution.structural_types();
+
+        assert_eq!(type_size_align(&types, atomic_128_id, 8), (16, 16));
+        assert_eq!(type_size_align(&types, packed_atomic_rec_id, 8), (32, 16));
+        let StructuralTypeShape::Record { fields, storage } =
+            &types.get(&packed_atomic_rec_id).unwrap().shape
+        else {
+            unreachable!()
+        };
+        assert_eq!(
+            record_field_offsets(&types, fields, storage, 8),
+            vec![(0, 0, 1), (1, 16, 16)]
+        );
+
+        assert_eq!(type_size_align(&types, packed_bytes_rec_id, 8), (32, 8));
+        let StructuralTypeShape::Record { fields, storage } =
+            &types.get(&packed_bytes_rec_id).unwrap().shape
+        else {
+            unreachable!()
+        };
+        assert_eq!(
+            record_field_offsets(&types, fields, storage, 8),
+            vec![(0, 0, 16), (1, 16, 8), (2, 24, 4)]
+        );
+
+        assert_eq!(type_size_align(&types, bounded_owned_id, 8), (20, 8));
+
+        for rec_id in [access_view_rec_id, accessor_rec_id] {
+            assert_eq!(type_size_align(&types, rec_id, 8), (16, 8));
+            let StructuralTypeShape::Record { fields, storage } =
+                &types.get(&rec_id).unwrap().shape
+            else {
+                unreachable!()
+            };
+            assert_eq!(
+                record_field_offsets(&types, fields, storage, 8),
+                vec![(0, 8, 4)]
+            );
+        }
+    }
+
+    #[test]
+    fn read_structural_range_rejects_arithmetic_overflow() {
+        let u32_ty = IntegerType::new(IntegerSign::Unsigned, 32).unwrap();
+        let scalar_ty = StructuralTypeId::new(1).unwrap();
+        let mut program = empty_program();
+        let module = Arc::get_mut(&mut program).unwrap().fixture_module_mut();
+        module.types.structural_types.push(make_type_decl(
+            scalar_ty,
+            StructuralTypeShape::PrimitiveScalar(ScalarType::Integer(u32_ty)),
+        ));
+        let execution = TerminalExecution::start_with_program(
+            program,
+            &[],
+            crate::TerminalStructuralInputs::default(),
+            None,
+            None,
+        )
+        .unwrap();
+        let place = StructuralRuntimePlace {
+            opaque_identity: 1,
+            path: Vec::new(),
+        };
+        let mut out = [0u8; 4];
+        assert!(matches!(
+            execution.read_structural_range(&place, scalar_ty, 8, 0, usize::MAX - 1, &mut out),
+            Err(TerminalInterpretError::VerifiedOperationMalformed { .. })
+        ));
+        assert!(matches!(
+            execution.read_structural_range(&place, scalar_ty, 8, usize::MAX - 1, 0, &mut out),
+            Err(TerminalInterpretError::VerifiedOperationMalformed { .. })
         ));
     }
 }
