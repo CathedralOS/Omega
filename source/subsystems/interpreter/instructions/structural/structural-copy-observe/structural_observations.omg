@@ -34,9 +34,6 @@ public data ByteSeqReadResult [copy] {
     value: u64;
 }
 
-// Mirrors `TerminalExecution::package_owner_member` walking ancestors from
-// deepest `path_depth` up to `0`. Returns `public_field` immediately when
-// `owner_count == 0`.
 public machine resolve_package_owner_member(
     owners: [OwnerStorageRow; 4],
     owner_count: u64,
@@ -45,68 +42,60 @@ public machine resolve_package_owner_member(
     public_type: u64,
     public_field: u64
 ) -> OwnerRemapResult {
-    transition (owner_count > MAX_OWNERS) {
-        true -> OwnerRemapResult { status: OBS_MALFORMED, field_id: 0u64 },
-        false -> {
-            transition (owner_count == 0u64) {
-                true -> OwnerRemapResult { status: OBS_OK, field_id: public_field },
-                false -> walk_owner_ancestors(owners, owner_count, identity, path_depth, public_type, public_field)
-            }
-        }
-    }
+    resolve_package_owner_member_slice(@owners[..], owner_count, identity, path_depth, public_type, public_field)
 }
 
-machine find_owner_at_depth(
-    owners: [OwnerStorageRow; 4],
+// Rows for this root describe candidate ancestors along the selected path.
+// Resolve the nearest live owner before considering its field mapping.
+public machine resolve_package_owner_member_slice(
+    owners: @[OwnerStorageRow],
     owner_count: u64,
-    pos: u64,
     identity: u64,
-    depth: u64,
+    path_depth: u64,
     public_type: u64,
     public_field: u64
-) -> OwnerRemapResult
-    requires owner_count <= MAX_OWNERS
-    requires pos <= owner_count
-    terminates by owner_count - pos {
-    transition (pos >= owner_count) {
-        true -> OwnerRemapResult { status: OBS_OUT_OF_BOUNDS, field_id: public_field },
-        false -> {
-            let row: OwnerStorageRow = owners[pos];
-            transition (row.present && row.opaque_identity == identity && row.depth == depth) {
+) -> OwnerRemapResult {
+    transition owner_count <= owners.length {
+        false -> OwnerRemapResult { status: OBS_MALFORMED, field_id: 0u64 },
+        true -> {
+            let live: @[OwnerStorageRow] = @owners[..owner_count];
+            let nearest: u64 = nearest_owner(live, identity, path_depth, 0u64, live.length);
+            transition nearest < live.length {
+                false -> OwnerRemapResult { status: OBS_OK, field_id: public_field },
                 true -> {
-                    transition (row.stored_type == public_type) {
-                        true -> OwnerRemapResult { status: OBS_OK, field_id: public_field },
-                        false -> {
-                            transition (row.ambiguous) {
-                                true -> OwnerRemapResult { status: OBS_MALFORMED, field_id: 0u64 },
-                                false -> OwnerRemapResult { status: OBS_OK, field_id: row.remapped_field }
-                            }
-                        }
+                    let owner: OwnerStorageRow = live[nearest];
+                    transition {
+                        owner.stored_type == public_type -> OwnerRemapResult { status: OBS_OK, field_id: public_field },
+                        owner.ambiguous -> OwnerRemapResult { status: OBS_MALFORMED, field_id: 0u64 },
+                        _ -> OwnerRemapResult { status: OBS_OK, field_id: owner.remapped_field }
                     }
-                },
-                false -> find_owner_at_depth(owners, owner_count, pos + 1u64, identity, depth, public_type, public_field)
+                }
             }
         }
     }
-}
 
-machine walk_owner_ancestors(
-    owners: [OwnerStorageRow; 4],
-    owner_count: u64,
-    identity: u64,
-    depth: u64,
-    public_type: u64,
-    public_field: u64
-) -> OwnerRemapResult
-    requires owner_count <= MAX_OWNERS
-    terminates by depth {
-    let hit: OwnerRemapResult = find_owner_at_depth(owners, owner_count, 0u64, identity, depth, public_type, public_field);
-    transition (hit.status != OBS_OUT_OF_BOUNDS) {
-        true -> hit,
-        false -> {
-            transition (depth == 0u64) {
-                true -> OwnerRemapResult { status: OBS_OK, field_id: public_field },
-                false -> walk_owner_ancestors(owners, owner_count, identity, depth - 1u64, public_type, public_field)
+    // The length marks no match. Keep the first row at each depth and
+    // visit each candidate at most once, even for sparse paths.
+    machine nearest_owner(
+        owners: @[OwnerStorageRow],
+        identity: u64,
+        path_depth: u64,
+        row_index: u64,
+        nearest: u64
+    ) -> u64
+        requires row_index <= owners.length
+        terminates by owners.length - row_index {
+        transition row_index < owners.length {
+            false -> nearest,
+            true -> {
+                let row: OwnerStorageRow = owners[row_index];
+                let same_root: bool = row.present && row.opaque_identity == identity;
+                transition {
+                    same_root && row.depth == path_depth -> row_index,
+                    same_root && row.depth < path_depth && (nearest >= owners.length || row.depth > owners[nearest].depth) ->
+                        nearest_owner(owners, identity, path_depth, row_index + 1u64, row_index),
+                    _ -> nearest_owner(owners, identity, path_depth, row_index + 1u64, nearest)
+                }
             }
         }
     }
@@ -187,81 +176,6 @@ public machine execute_byte_sequence_read_slice(
                     true -> ByteSeqReadResult { status: OBS_MALFORMED, value: 0u64 },
                     false -> read_little_endian(window, position + 1u64, value | (byte << (position * 8u64)))
                 }
-            }
-        }
-    }
-}
-
-machine find_owner_at_depth_slice(
-    owners: @[OwnerStorageRow],
-    owner_count: u64,
-    row_index: u64,
-    identity: u64,
-    depth: u64,
-    public_type: u64,
-    public_field: u64
-) -> OwnerRemapResult
-    requires owner_count <= owners.length
-    requires row_index <= owner_count
-    terminates by owner_count - row_index {
-    transition (row_index >= owner_count) {
-        true -> OwnerRemapResult { status: OBS_OUT_OF_BOUNDS, field_id: public_field },
-        false -> {
-            let row: OwnerStorageRow = owners[row_index];
-            transition (row.present && row.opaque_identity == identity && row.depth == depth) {
-                true -> {
-                    transition (row.stored_type == public_type) {
-                        true -> OwnerRemapResult { status: OBS_OK, field_id: public_field },
-                        false -> {
-                            transition (row.ambiguous) {
-                                true -> OwnerRemapResult { status: OBS_MALFORMED, field_id: 0u64 },
-                                false -> OwnerRemapResult { status: OBS_OK, field_id: row.remapped_field }
-                            }
-                        }
-                    }
-                },
-                false -> find_owner_at_depth_slice(owners, owner_count, row_index + 1u64, identity, depth, public_type, public_field)
-            }
-        }
-    }
-}
-
-machine walk_owner_ancestors_slice(
-    owners: @[OwnerStorageRow],
-    owner_count: u64,
-    identity: u64,
-    depth: u64,
-    public_type: u64,
-    public_field: u64
-) -> OwnerRemapResult
-    requires owner_count <= owners.length
-    terminates by depth {
-    let hit: OwnerRemapResult = find_owner_at_depth_slice(owners, owner_count, 0u64, identity, depth, public_type, public_field);
-    transition (hit.status != OBS_OUT_OF_BOUNDS) {
-        true -> hit,
-        false -> {
-            transition (depth == 0u64) {
-                true -> OwnerRemapResult { status: OBS_OK, field_id: public_field },
-                false -> walk_owner_ancestors_slice(owners, owner_count, identity, depth - 1u64, public_type, public_field)
-            }
-        }
-    }
-}
-
-public machine resolve_package_owner_member_slice(
-    owners: @[OwnerStorageRow],
-    owner_count: u64,
-    identity: u64,
-    path_depth: u64,
-    public_type: u64,
-    public_field: u64
-) -> OwnerRemapResult {
-    transition (owner_count > owners.length) {
-        true -> OwnerRemapResult { status: OBS_MALFORMED, field_id: 0u64 },
-        false -> {
-            transition (owner_count == 0u64) {
-                true -> OwnerRemapResult { status: OBS_OK, field_id: public_field },
-                false -> walk_owner_ancestors_slice(owners, owner_count, identity, path_depth, public_type, public_field)
             }
         }
     }

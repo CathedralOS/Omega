@@ -224,7 +224,7 @@ public machine test_structural_observations_and_byte_seq_read()
     let fast: |obs|::OwnerRemapResult = |obs|::resolve_package_owner_member(owners, 0u64, 7u64, 2u64, 10u64, 5u64);
     assert_true(fast.status == |obs|::OBS_OK && fast.field_id == 5u64);
 
-    // Walking up from depth 2 with owner_count == 1 ignores stale_row at slot 1 and hits ancestor at depth 1.
+    // Only the first row is live. Ignore the stale exact match at depth 2.
     let remapped: |obs|::OwnerRemapResult = |obs|::resolve_package_owner_member(owners, 1u64, 7u64, 2u64, 10u64, 5u64);
     assert_true(remapped.status == |obs|::OBS_OK && remapped.field_id == 42u64);
 
@@ -261,6 +261,58 @@ public machine test_structural_observations_and_byte_seq_read()
     assert_true(r16_bad.status == |obs|::OBS_MALFORMED);
     let r_oob: |obs|::ByteSeqReadResult = |obs|::execute_byte_sequence_read(seq, 6u64, 8u64, 32u64);
     assert_true(r_oob.status == |obs|::OBS_MALFORMED);
+}
+
+public machine test_sparse_owners_select_nearest_live_ancestor()
+    satisfies StructuralCopyObserveTests::run
+    crashes? Trap {
+    let maximum_depth: u64 = 18446744073709551615u64;
+    mutable owners: [|obs|::OwnerStorageRow; 4];
+    owners[0u64] = |obs|::OwnerStorageRow {
+        opaque_identity: 7u64,
+        depth: 12u64,
+        stored_type: 99u64,
+        remapped_field: 42u64,
+        present: true,
+        ambiguous: false
+    };
+    owners[1u64] = |obs|::OwnerStorageRow {
+        opaque_identity: 7u64,
+        depth: 2u64,
+        stored_type: 88u64,
+        remapped_field: 73u64,
+        present: true,
+        ambiguous: true
+    };
+    owners[2u64] = |obs|::OwnerStorageRow {
+        opaque_identity: 8u64,
+        depth: maximum_depth,
+        stored_type: 99u64,
+        remapped_field: 17u64,
+        present: true,
+        ambiguous: false
+    };
+    owners[3u64] = |obs|::OwnerStorageRow {
+        opaque_identity: 7u64,
+        depth: 12u64,
+        stored_type: 99u64,
+        remapped_field: 77u64,
+        present: true,
+        ambiguous: true
+    };
+
+    let fixed: |obs|::OwnerRemapResult = |entry|::resolve_package_owner_member(owners, 4u64, 7u64, maximum_depth, 10u64, 5u64);
+    let sliced: |obs|::OwnerRemapResult = |entry|::resolve_package_owner_member_slice(@owners[..], 4u64, 7u64, maximum_depth, 10u64, 5u64);
+    assert_true(fixed.status == |obs|::OBS_OK && fixed.field_id == 42u64);
+    assert_true(sliced.status == fixed.status && sliced.field_id == fixed.field_id);
+
+    let ambiguous: |obs|::OwnerRemapResult = |entry|::resolve_package_owner_member(owners, 4u64, 7u64, 3u64, 10u64, 5u64);
+    assert_true(ambiguous.status == |obs|::OBS_MALFORMED);
+    let same_type: |obs|::OwnerRemapResult = |entry|::resolve_package_owner_member(owners, 4u64, 7u64, 2u64, 88u64, 5u64);
+    assert_true(same_type.status == |obs|::OBS_OK && same_type.field_id == 5u64);
+    owners[1u64].present = false;
+    let missing: |obs|::OwnerRemapResult = |entry|::resolve_package_owner_member(owners, 4u64, 7u64, 3u64, 10u64, 5u64);
+    assert_true(missing.status == |obs|::OBS_OK && missing.field_id == 5u64);
 }
 
 public machine test_byte_reads_validate_only_the_requested_window()

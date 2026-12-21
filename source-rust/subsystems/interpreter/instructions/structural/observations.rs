@@ -65,47 +65,46 @@ impl TerminalExecution<'_> {
         public: semantic_vocabulary::StructuralTypeId,
         field: semantic_vocabulary::StructuralFieldId,
     ) -> Result<semantic_vocabulary::StructuralFieldId, TerminalInterpretError> {
-        if self.package_owner_storage.is_empty() {
+        let Some((owner, &stored)) = StructuralRuntimePlace::nearest_prefix_in(
+            self.package_owner_storage.as_map(),
+            parent.opaque_identity,
+            &parent.path,
+        ) else {
+            return Ok(field);
+        };
+        let suffix = &parent.path[owner.path.len()..];
+        let actual = terminal_semantics::runtime_structural_path_tip(
+            self.structural_types(),
+            stored,
+            suffix,
+        )
+        .ok_or_else(malformed)?;
+        if actual.id == public {
             return Ok(field);
         }
-        let mut ancestor = parent.clone();
-        loop {
-            if let Some(&stored) = self.package_owner_storage.get(&ancestor) {
-                let types = self.structural_types();
-                let suffix = &parent.path[ancestor.path.len()..];
-                let actual = terminal_semantics::runtime_structural_path_tip(types, stored, suffix)
-                    .ok_or_else(malformed)?;
-                if actual.id == public {
-                    return Ok(field);
-                }
-                let expected = self.structural_declaration(public)?;
-                let member = expected
-                    .shape
-                    .fields()
-                    .find(|member| member.id == field)
-                    .ok_or_else(malformed)?;
-                if expected.declaration_identity.is_absent()
-                    || expected.declaration_identity != actual.declaration_identity
-                    || member.declaration_identity.is_absent()
-                {
-                    return Err(malformed());
-                }
-                let mut matches = actual.shape.fields().filter(|candidate| {
-                    candidate.declaration_identity == member.declaration_identity
-                        && candidate.identity == member.identity
-                        && candidate.relevance == member.relevance
-                        && candidate.field_type == member.field_type
-                });
-                return matches
-                    .next()
-                    .map(|member| member.id)
-                    .filter(|_| matches.next().is_none())
-                    .ok_or_else(malformed);
-            }
-            if ancestor.path.pop().is_none() {
-                return Ok(field);
-            }
+        let expected = self.structural_declaration(public)?;
+        let member = expected
+            .shape
+            .fields()
+            .find(|member| member.id == field)
+            .ok_or_else(malformed)?;
+        if expected.declaration_identity.is_absent()
+            || expected.declaration_identity != actual.declaration_identity
+            || member.declaration_identity.is_absent()
+        {
+            return Err(malformed());
         }
+        let mut matches = actual.shape.fields().filter(|candidate| {
+            candidate.declaration_identity == member.declaration_identity
+                && candidate.identity == member.identity
+                && candidate.relevance == member.relevance
+                && candidate.field_type == member.field_type
+        });
+        matches
+            .next()
+            .map(|member| member.id)
+            .filter(|_| matches.next().is_none())
+            .ok_or_else(malformed)
     }
 
     pub(crate) fn execute_boolean_structural_field(

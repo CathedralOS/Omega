@@ -126,31 +126,38 @@ pub(crate) struct StructuralRuntimePlace {
 }
 
 impl StructuralRuntimePlace {
-    /// Match the root, any ancestor, or the exact place. Query the path
-    /// prefixes instead of scanning unrelated arrays in a large workspace.
     pub(crate) fn has_prefix_in<V>(
         rows: &std::collections::BTreeMap<Self, V>,
         opaque_identity: u64,
         path: &[StructuralPathSegment],
     ) -> bool {
-        // When the table is smaller than the path depth, scanning keys avoids
-        // cloning `path` and doing repeated BTree lookups.
+        Self::nearest_prefix_in(rows, opaque_identity, path).is_some()
+    }
+
+    /// Return the exact place or its deepest stored ancestor on the same root.
+    pub(crate) fn nearest_prefix_in<'rows, V>(
+        rows: &'rows std::collections::BTreeMap<Self, V>,
+        opaque_identity: u64,
+        path: &[StructuralPathSegment],
+    ) -> Option<(&'rows Self, &'rows V)> {
+        // Paths sort after their own prefixes. Walking a small map backwards
+        // therefore finds the nearest ancestor first without copying a long path.
         if rows.len() <= path.len() {
-            return rows
-                .keys()
-                .any(|key| key.opaque_identity == opaque_identity && path.starts_with(&key.path));
+            return rows.iter().rev().find(|(key, _)| {
+                key.opaque_identity == opaque_identity && path.starts_with(&key.path)
+            });
         }
+
+        // For larger maps, probe only the possible ancestors.
         let mut prefix = Self {
             opaque_identity,
             path: path.to_vec(),
         };
         loop {
-            if rows.contains_key(&prefix) {
-                return true;
+            if let Some(entry) = rows.get_key_value(&prefix) {
+                return Some(entry);
             }
-            if prefix.path.pop().is_none() {
-                return false;
-            }
+            prefix.path.pop()?;
         }
     }
 }
@@ -311,6 +318,40 @@ mod scalar_aggregate_tests {
         }
         rows.insert(key(8, Vec::new()), ());
         assert!(StructuralRuntimePlace::has_prefix_in(&rows, 8, &path));
+    }
+
+    #[test]
+    fn nearest_prefix_skips_siblings_and_unrelated_roots_in_both_searches() {
+        use StructuralPathSegment::FixedIndex;
+        let place = |opaque_identity, path| StructuralRuntimePlace {
+            opaque_identity,
+            path,
+        };
+        let path = [FixedIndex(2), FixedIndex(3), FixedIndex(4), FixedIndex(5)];
+        let mut rows = std::collections::BTreeMap::from([
+            (place(7, Vec::new()), 10),
+            (place(7, path[..2].to_vec()), 20),
+            (
+                place(7, vec![FixedIndex(2), FixedIndex(3), FixedIndex(6)]),
+                30,
+            ),
+            (place(8, path.to_vec()), 40),
+        ]);
+        for extra_identity in [9, 10] {
+            let (owner, value) =
+                StructuralRuntimePlace::nearest_prefix_in(&rows, 7, &path).unwrap();
+            assert_eq!(owner.path, path[..2]);
+            assert_eq!(*value, 20);
+            rows.insert(place(extra_identity, Vec::new()), 50);
+        }
+        let lookup = |identity, probe: &[StructuralPathSegment]| {
+            StructuralRuntimePlace::nearest_prefix_in(&rows, identity, probe)
+                .map(|(_, value)| *value)
+        };
+        assert_eq!(lookup(7, &path[..1]), Some(10));
+        assert_eq!(lookup(7, &path[..2]), Some(20));
+        assert_eq!(lookup(8, &path), Some(40));
+        assert_eq!(lookup(8, &path[..2]), None);
     }
 
     fn integer() -> IntegerType {
