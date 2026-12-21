@@ -2362,6 +2362,30 @@ machine expect_projected_length(
     };
 }
 
+public machine test_window_difference_bound_survives_publication()
+    satisfies ProjectedLengthTests::run
+    crashes? Trap {
+    mutable work: |envelope|::Stage06Workspace;
+    mutable publication: |envelope|::ApplicationPublicationWorkspace;
+    mutable bytes: [u8; 32768];
+    let text: @[u8] = "machine consume(bytes: @[u8]) {} machine send(bytes: @[u8], start: u64, count: u64, total: u64) requires total == bytes.length, start < total, count > 0, count <= total - start { consume(@bytes[start..start + count]); } machine main() { send(\"abcd\", 1, 3, 4); }";
+    check(|envelope|::parse_through_check_text(text, @mutable work) in |envelope|::ParseThroughCheckResult::Complete);
+    let result: |envelope|::ApplicationPublication = |envelope|::publish_checked_application("main", 1, @work, @mutable publication, @mutable bytes[..]);
+    check(result.ok && result.written > 0 && result.written <= bytes.length);
+    let slot: u64 = prefix(@work, work.lowered.inst_count as u64);
+    check(slot < work.verdict.window_origin.length && slot < work.verdict.window_end.length);
+    let origin: |verdict|::WindowOrigin = work.verdict.window_origin[slot];
+    check(origin.collection != 0 && origin.start != 0 && work.verdict.window_end[slot] != 0);
+    work.verdict.window_origin[slot].collection = 0;
+    check(!|envelope|::publish_checked_application("main", 1, @work, @mutable publication, @mutable bytes[..]).ok);
+    work.verdict.window_origin[slot] = origin;
+    work.verdict.window_origin[slot].start = 0;
+    check(!|envelope|::publish_checked_application("main", 1, @work, @mutable publication, @mutable bytes[..]).ok);
+    work.verdict.window_origin[slot] = origin;
+    work.verdict.window_end[slot] = 0;
+    check(!|envelope|::publish_checked_application("main", 1, @work, @mutable publication, @mutable bytes[..]).ok);
+}
+
 public machine test_prefix_read_uses_the_checked_window_end()
     satisfies ProjectedLengthTests::run
     crashes? Trap {
@@ -2377,17 +2401,17 @@ public machine test_prefix_read_uses_the_checked_window_end()
     work.verdict.window_end[slot] = 0;
     let stale: |envelope|::ApplicationPublication = |envelope|::publish_checked_application("main", 1, @work, @mutable publication, @mutable bytes[..]);
     check(!stale.ok);
+}
 
-    machine prefix(
-        work: @|envelope|::Stage06Workspace,
-        count: u64
-    ) -> u64
-        terminates by count {
-        transition {
-            count == 0 || count > work.lowered.insts.length -> work.verdict.window_end.length,
-            work.lowered.insts[count - 1].op == |ir|::OP_COLLECTION_WINDOW && work.lowered.insts[count - 1].imm_u64 != 0 -> count - 1,
-            _ -> prefix(work, count - 1)
-        }
+machine prefix(
+    work: @|envelope|::Stage06Workspace,
+    count: u64
+) -> u64
+    terminates by count {
+    transition {
+        count == 0 || count > work.lowered.insts.length -> work.verdict.window_end.length,
+        work.lowered.insts[count - 1].op == |ir|::OP_COLLECTION_WINDOW && work.lowered.insts[count - 1].imm_u64 != 0 -> count - 1,
+        _ -> prefix(work, count - 1)
     }
 }
 
