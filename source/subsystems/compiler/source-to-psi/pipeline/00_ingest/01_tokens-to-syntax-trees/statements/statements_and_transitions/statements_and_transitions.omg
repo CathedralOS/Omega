@@ -1,6 +1,6 @@
 // Statement parsing starts in sequence.omg. It dispatches statement forms
-// through statements.omg and delegates inline assembly and compound assignment
-// to assembly.omg and compound_assignment.omg.
+// through statements.omg and compound assignments through compound_assignment.omg.
+// An asm machine enters assembly.omg separately and publishes one graph statement.
 //
 // patterns/ parses let bindings, including proof outputs.
 // transitions/ parses transition blocks and constructs their arms.

@@ -1,3 +1,6 @@
+use pipeline/00_ingest/00_source-files-to-tokens/lexer.omg;
+use {source_parser_token_input}/token_input.omg as input;
+use {stage01_statements_and_transitions}/sequence.omg;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
 use source-syntax/source_syntax.omg as syntax;
 use {syntax_trees_text}/statements/control_flow.omg as flow;
@@ -51,6 +54,41 @@ public machine test_labels_and_block_contracts()
     check(file.roots.tables.statements.assembly.blocks[1].contract.facts.start.arena_index == 3u32);
     check(file.roots.tables.statements.assembly.blocks[1].contract.facts.count == 2u32);
     check(file.roots.tables.statements.assembly.instructions[0].condition.source_span.span.end > 0);
+}
+
+public machine test_rejected_assembly_bodies_leave_previous_operands_intact()
+    satisfies AssemblyTests::run
+    crashes? Trap {
+    mutable file: |syntax|::ParsedText;
+    let complete: @[u8] = "registers eax = count { mov eax, count; ret }";
+    check(parse_body(complete, @mutable file) in |sequence|::Result::Parsed);
+    let expressions: u64 = file.roots.tables.expressions.count;
+    let paths: u32 = file.roots.tables.expressions.path_count;
+    check(expressions > 0 && paths > 0);
+    check(parse_body("registers eax = count, { ret }", @mutable file) in |sequence|::Result::Refused);
+    check(file.roots.tables.expressions.count == expressions && file.roots.tables.expressions.path_count == paths);
+    check(parse_body("registers eax = count { mov eax, count ret }", @mutable file) in |sequence|::Result::Refused);
+    check(file.roots.tables.expressions.count == expressions && file.roots.tables.expressions.path_count == paths);
+    check(file.roots.tables.statements.count == 1 && file.roots.tables.statements.handle_count == 1);
+    check(file.roots.tables.statements.assembly.used.graphs == 1 && file.roots.tables.statements.assembly.used.operands == 2);
+    check(file.roots.tables.statements.assembly.used.registers == 1);
+    match parse_body(complete, @mutable file) {
+        |sequence|::Result::Parsed { handles,.. } -> check(handles.start.arena_index == 2 && handles.count == 1),
+        _ -> check(false)
+    };
+    check(file.roots.tables.statements.assembly.graphs[1].registers.start.arena_index == 2);
+    check(file.roots.tables.statements.assembly.instructions[2].operands.start.arena_index == 3);
+
+    machine parse_body(
+        source: @[u8],
+        file: @mutable |syntax|::ParsedText
+    ) -> |sequence|::Result
+        crashes? Trap {
+        let scan: |lexer|::LexResult = |lexer|::lex_unit_reusing(source, @mutable file.tokens);
+        check(scan.status == |lexer|::OK);
+        let start: |input|::ParserCursor = |input|::cursor_new(@file.tokens, 1u32);
+        |sequence|::parse_assembly_body(source, @file.tokens, start, 1u32, @mutable file.roots.tables)
+    }
 }
 
 public machine test_invalid_assembly_rewinds_file_pages()

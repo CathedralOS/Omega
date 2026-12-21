@@ -5,6 +5,38 @@ use syntax_trees::expression::ExpressionNode;
 use syntax_trees::statement::{AssemblyOperands, StatementNode};
 
 #[test]
+fn rejected_assembly_bodies_leave_previous_operands_intact() {
+    use crate::assembly::parse::parse_machine_body;
+    use crate::frontend_fixture::Lexer;
+    use crate::token_input::cursor::Input;
+    use source_text::SourceId;
+    use syntax_trees::SyntaxTrees;
+
+    let source_id = SourceId(1);
+    let mut trees = SyntaxTrees::new(source_id);
+    let parse = |trees: &mut SyntaxTrees, source: &str| {
+        let tokens = Lexer::new(source).tokenize().unwrap();
+        let input = Input::new(source_id, &tokens, trees);
+        parse_machine_body(trees, input).is_ok()
+    };
+    let complete = "registers eax = count { mov eax, count; ret }";
+    assert!(parse(&mut trees, complete));
+    let expressions = trees.expressions.expression_count();
+    assert!(expressions > 0);
+    for rejected in [
+        "registers eax = count, { ret }",
+        "registers eax = count { mov eax, count ret }",
+    ] {
+        assert!(!parse(&mut trees, rejected));
+        assert_eq!(trees.expressions.expression_count(), expressions);
+        assert_eq!(trees.statements.statement_count(), 1);
+    }
+    assert!(parse(&mut trees, complete));
+    assert_eq!(trees.expressions.expression_count(), 2 * expressions);
+    assert_eq!(trees.statements.statement_count(), 2);
+}
+
+#[test]
 fn preserves_authored_mnemonics_operands_and_facts() {
     let source = r#"
         data Main { port: u16; value: u8; ready: bool; }
