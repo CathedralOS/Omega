@@ -1,0 +1,24 @@
+machine reserve(items: @[u8], enabled: bool, slots: @mutable [u8]) -> u8
+    requires !enabled || (slots.length > 0u64 && items.length <= slots.length / 2u64) {
+    match enabled {
+        true -> {
+            slots[0u64] = 42u8;
+            slots[0u64]
+        },
+        _ -> 1u8
+    }
+}
+
+machine reserve_if_room(items: @[u8], other: @[u8], slots: @mutable [u8]) -> u8 {
+    match slots.length > 0u64 && items.length <= slots.length / 2u64 {
+        true -> reserve(items, true, slots),
+        _ -> reserve(items, false, slots)
+    }
+}
+
+public machine main() -> u8 {
+    mutable items: [u8; 2];
+    mutable slots: [u8; 5];
+    mutable other: [u8; 1];
+    reserve_if_room(@items[..], @other[..], @mutable slots[..])
+}

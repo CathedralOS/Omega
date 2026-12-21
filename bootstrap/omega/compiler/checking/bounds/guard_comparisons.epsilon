@@ -439,7 +439,8 @@ machine OmegaScalarCompiler::predicate_implies_in_scope(
         }
     }
     machine mt_try_right_first(row: OmegaBinaryExpressionSyntax, value: i32) {
-        transition (self.active_scope_proves(row.left, 1 - value, stable_only) == 1) &&
+        transition ((self.active_scope_proves(row.left, 1 - value, stable_only) == 1) ||
+            ((value == 0) && (self.guard_covers_order(goal, row.left) == 1))) &&
             (self.predicate_implies_in_scope(goal, row.right, value, scope, scope_truth, depth, use_active, stable_only) == 1) {
             true -> 1
             _ -> mt_try_left_outer(row, value)
@@ -847,6 +848,8 @@ machine OmegaScalarCompiler::comparison_implies_in_scope(
                 (self.match_equation_term(state, term, OmegaEquationValue::Checked(subject), bindings) == 1)
         OmegaGuardGoal::SliceTerm{state, term, slice, slice_offset, bindings, width, strength} ->
             ((strict >= strength) && (self.guard_slice_term(state, term, slice, slice_offset, bindings, width, subject, other) == 1)) ||
+                ((width == 64) && (slice_offset == 8) && (strict >= strength) &&
+                    (self.guard_doubled_extent(state, term, slice, bindings, subject, other) == 1)) ||
                 ((depth > 0) && (self.guard_slice_term_subject(state, term, bindings, width, subject) == 1) &&
                     (self.transitive_guard_ordered(other, slice, slice_offset, strength, strict, scope, scope_truth, use_active, stable_only) == 1)) ||
                 ((depth > 0) && (self.guard_slice_term_from_diff(state, term, slice, slice_offset, bindings, width, strength,
@@ -6490,5 +6493,94 @@ machine OmegaScalarCompiler::small_unsigned_lit(@mutable self, v: i32) -> i32 {
             true -> self.value_payloads[orig]
             _ -> -1
         }
+    }
+}
+
+// A failed conjunction P && Q splits into !P or !Q. If !Q proves
+// the goal, a live guard that proves P or the goal covers the other
+// alternative too. Check each guard leaf independently, without using
+// the active scope recursively or assuming either disjunct globally.
+machine OmegaScalarCompiler::guard_covers_order(
+    @mutable self, goal: OmegaGuardGoal, condition: i32
+) -> i32 {
+    let state: i32 = self.value_states[condition];
+    transition (state >= 0) && (self.stable_predicate(state, condition) == 1) {
+        true -> kind(state)
+        _ -> 0
+    }
+    machine kind(state: i32) {
+        transition self.value_kinds[condition] {
+            OmegaCheckedValueKind::BooleanBinary -> comparison(state, self.parser.binary_expressions[self.value_payloads[condition]])
+            _ -> 0
+        }
+    }
+    machine comparison(state: i32, row: OmegaBinaryExpressionSyntax) {
+        transition row.operator {
+            OmegaBinaryOperatorKind::Less -> order(state, row.left, row.right, 1)
+            OmegaBinaryOperatorKind::LessEqual -> order(state, row.left, row.right, 0)
+            OmegaBinaryOperatorKind::Greater -> order(state, row.right, row.left, 1)
+            OmegaBinaryOperatorKind::GreaterEqual -> order(state, row.right, row.left, 0)
+            _ -> 0
+        }
+    }
+    machine order(state: i32, lower: i32, upper: i32, strict: i32) {
+        transition (self.immutable_integer_place(state, lower) == 1) &&
+            (self.immutable_integer_place(state, upper) == 1) &&
+            (omega_unsigned_width(self.place_types[lower]) > 0) &&
+            (self.place_types[lower] == self.place_types[upper]) {
+            true -> check(state, OmegaGuardGoal::ValueOrder(state, lower, upper, strict))
+            _ -> 0
+        }
+    }
+    machine check(state: i32, order_goal: OmegaGuardGoal) {
+        transition self.covers_guard_alternatives(state, goal, order_goal, self.value_guard.condition, self.value_guard.truth, 8) {
+            1 -> 1
+            _ -> scan(state, order_goal, self.operand_fact_count)
+        }
+    }
+    machine scan(state: i32, order_goal: OmegaGuardGoal, count: i32) {
+        transition count > self.first_operand_fact {
+            true -> fact(state, order_goal, count - 1)
+            _ -> 0
+        }
+    }
+    machine fact(state: i32, order_goal: OmegaGuardGoal, index: i32) {
+        transition self.covers_guard_alternatives(state, goal, order_goal, self.operand_facts[index].condition, self.operand_facts[index].truth, 8) {
+            1 -> 1
+            _ -> scan(state, order_goal, index)
+        }
+    }
+}
+
+machine OmegaScalarCompiler::covers_guard_alternatives(
+    @mutable self, state: i32, goal: OmegaGuardGoal, order_goal: OmegaGuardGoal,
+    condition: i32, truth: i32, depth: i32
+) -> i32 {
+    transition (depth > 0) && (condition >= 0) && (truth == 1) &&
+        (self.value_states[condition] == state) {
+        true -> kind()
+        _ -> 0
+    }
+    machine kind() {
+        transition self.value_kinds[condition] {
+            OmegaCheckedValueKind::BooleanBinary -> binary(self.parser.binary_expressions[self.value_payloads[condition]])
+            _ -> 0
+        }
+    }
+    machine binary(row: OmegaBinaryExpressionSyntax) {
+        transition row.operator {
+            OmegaBinaryOperatorKind::And ->
+                (self.covers_guard_alternatives(state, goal, order_goal, row.left, 1, depth - 1) == 1) ||
+                (self.covers_guard_alternatives(state, goal, order_goal, row.right, 1, depth - 1) == 1)
+            OmegaBinaryOperatorKind::Or ->
+                (self.covers_guard_alternatives(state, goal, order_goal, row.left, 1, depth - 1) == 1) &&
+                (self.covers_guard_alternatives(state, goal, order_goal, row.right, 1, depth - 1) == 1)
+            _ -> leaf()
+        }
+    }
+    machine leaf() {
+        return (self.stable_predicate(state, condition) == 1) &&
+            ((self.predicate_implies_in_scope(goal, condition, 1, -1, 0, 0, 0, 1) == 1) ||
+             (self.predicate_implies_in_scope(order_goal, condition, 1, -1, 0, 0, 0, 1) == 1));
     }
 }

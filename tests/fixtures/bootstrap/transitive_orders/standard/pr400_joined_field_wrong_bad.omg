@@ -1,0 +1,28 @@
+data Progress [copy] {
+    position: u64;
+    other: u64;
+}
+
+machine bounded(position: u64, limit: u64) -> u64
+    requires position <= limit {
+    position
+}
+
+machine advance(position: u64, limit: u64, other: u64) -> u64
+    requires position <= limit {
+    let next: Progress = match position < limit {
+        true -> {
+            let incremented: u64 = position + 1u64;
+            Progress { position: incremented, other: other }
+        },
+        _ -> Progress { position: position, other: other }
+    };
+    bounded(next.other, limit)
+}
+
+public machine main() -> u8 {
+    match advance(41u64, 42u64, 99u64) == 42u64 && advance(42u64, 42u64, 99u64) == 42u64 {
+        true -> 42u8,
+        _ -> 1u8
+    }
+}
