@@ -10,13 +10,13 @@ use callable_signatures.omg as csig;
 use signatures.omg as msig;
 
 public machine admit_static_requirement(
-    has_type_params: bool,
-    has_conformance_bounds: bool,
-    has_closed_app: bool,
-    conformance_bounds_served: bool,
-    is_boundary: bool,
-    is_default: bool,
-    abstract_schema: bool,
+    has_type_params: bool8,
+    has_conformance_bounds: bool8,
+    has_closed_app: bool8,
+    conformance_bounds_served: bool8,
+    is_boundary: bool8,
+    is_default: bool8,
+    abstract_schema: bool8,
     binder_symbols: @[u64]
 ) -> |csig|::StaticReqCheck {
     |csig|::admit_static_requirement(
@@ -44,9 +44,9 @@ public machine retain_signature_view_insert(
 
 public machine plan_machine_scope(
     reading_kind: u64,
-    is_rigid: bool,
-    has_rigid_params_to_add: bool,
-    has_requires_facts: bool,
+    is_rigid: bool8,
+    has_rigid_params_to_add: bool8,
+    has_requires_facts: bool8,
     source_alt_count: u64
 ) -> |msig|::MachineScopePlan {
     |msig|::plan_machine_scope(reading_kind, is_rigid, has_rigid_params_to_add, has_requires_facts, source_alt_count)
@@ -63,7 +63,7 @@ public machine validate_scope_symbols(
 public machine build_applied_scope(
     params: @[|msig|::MachineParam],
     args: @[|msig|::ScopeBinding],
-    is_rigid: bool,
+    is_rigid: bool8,
     outer_scope: @[|msig|::ScopeBinding],
     out: @mutable [|msig|::ScopeBinding]
 ) -> |msig|::AppliedScopeResult
@@ -74,7 +74,7 @@ public machine build_applied_scope(
 public machine build_applied_scope_indexed(
     params: @[|msig|::MachineParam],
     args: @[|msig|::ScopeBinding],
-    is_rigid: bool,
+    is_rigid: bool8,
     outer_scope: @[|msig|::ScopeBinding],
     out: @mutable [|msig|::ScopeBinding],
     seen_slots: @mutable [u32]

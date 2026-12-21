@@ -78,7 +78,7 @@ public data ResolvedImportedMachine [copy] {
 }
 
 public data ImportedLookupResult [copy] {
-    found: bool;
+    found: bool8;
     index: u64;
 }
 
@@ -123,14 +123,14 @@ public machine bytes32_zero(
 
 public machine bytes32_is_zero(
     digest: [u8; 32]
-) -> bool
+) -> bool8
     reaches none {
     scan_zero(@digest[..], 0u64)
 
     machine scan_zero(
         bytes: @[u8],
         byte_index: u64
-    ) -> bool
+    ) -> bool8
         reaches none
         requires bytes.length == 32u64 && byte_index <= 32u64
         terminates by 32u64 - byte_index {
@@ -147,7 +147,7 @@ public machine bytes32_is_zero(
 
 public machine imported_decl_kind_valid(
     kind: u8
-) -> bool
+) -> bool8
     reaches none {
     kind >= IMPORTED_DECL_KIND_DATA && kind <= IMPORTED_DECL_KIND_PROPOSITION
 }

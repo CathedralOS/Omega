@@ -47,16 +47,16 @@ public data MatchArmCaptureEntry [copy] {
 }
 
 public data SavedSubjectLookup [copy] {
-    found: bool;
+    found: bool8;
     resolved_capture: u32;
     resolved_head: u32;
 }
 
 public data DestructureConditionPlan [copy] {
-    needs_saved_subject: bool;
+    needs_saved_subject: bool8;
     equality_count: u32;
     and_join_count: u32;
-    needs_trivial_true: bool;
+    needs_trivial_true: bool8;
 }
 
 machine find_capture_reverse(
@@ -95,7 +95,7 @@ public machine resolve_saved_subject_capture(
 public machine validate_match_arm_pattern_arity(
     component_count: u32,
     capture_count: u32
-) -> bool {
+) -> bool8 {
     component_count == 0u32 || component_count == capture_count
 }
 
@@ -120,7 +120,7 @@ machine count_equal_field_actions(
 
 public machine plan_destructure_condition(
     field_actions: @[u8],
-    has_guard: bool
+    has_guard: bool8
 ) -> DestructureConditionPlan {
     let eq_count: u32 = count_equal_field_actions(field_actions, 0u64, 0u32);
     let guard_term: u32 = match has_guard {
@@ -145,18 +145,18 @@ public machine plan_destructure_condition(
 }
 
 public machine should_record_projected_alias_expression(
-    has_exposure: bool,
+    has_exposure: bool8,
     expr_kind: u8,
     alias_expansion_depth: u32,
-    in_alias_def_refs: bool
-) -> bool {
+    in_alias_def_refs: bool8
+) -> bool8 {
     match has_exposure {
         true -> false,
         false ->
             match expr_kind == EXPR_KIND_CALL {
                 true -> in_alias_def_refs,
                 false -> {
-                    let is_op: bool = expr_kind == EXPR_KIND_BINARY || expr_kind == EXPR_KIND_UNARY || expr_kind == EXPR_KIND_INDEXED;
+                    let is_op: bool8 = expr_kind == EXPR_KIND_BINARY || expr_kind == EXPR_KIND_UNARY || expr_kind == EXPR_KIND_INDEXED;
                     is_op && alias_expansion_depth > 0u32
                 }
             }
@@ -164,7 +164,7 @@ public machine should_record_projected_alias_expression(
 }
 
 public machine resolve_private_expression_exposure(
-    is_public_constant_extent_probe: bool
+    is_public_constant_extent_probe: bool8
 ) -> u8 {
     match is_public_constant_extent_probe {
         true -> EXPOSURE_PUBLIC_INTERFACE,
@@ -173,10 +173,10 @@ public machine resolve_private_expression_exposure(
 }
 
 public machine validate_atomic_result_custody(
-    custody_valid_for_ordering: bool,
-    has_structural_result: bool,
-    has_result_expr: bool
-) -> bool {
+    custody_valid_for_ordering: bool8,
+    has_structural_result: bool8,
+    has_result_expr: bool8
+) -> bool8 {
     custody_valid_for_ordering && !(has_structural_result && has_result_expr)
 }
 

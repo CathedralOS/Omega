@@ -18,7 +18,7 @@ public machine lookup_byte_observation_declaration(
 
 public machine has_conflicting_clause_call_operation(
     call: |obs|::ByteObservationClauseCall
-) -> bool {
+) -> bool8 {
     |obs|::has_conflicting_clause_call_operation(call)
 }
 
@@ -26,7 +26,7 @@ public machine oracle_holds_for(
     predicate: u64,
     bytes: @[u64],
     byte_len: u64
-) -> bool
+) -> bool8
     requires byte_len <= bytes.length {
     |fb|::oracle_holds_for(predicate, bytes, byte_len)
 }
@@ -48,8 +48,8 @@ public machine eval_prop_into(
     prop_id: u64,
     bytes: @[u64],
     byte_len: u64,
-    vals: @mutable [bool]
-) -> bool
+    vals: @mutable [bool8]
+) -> bool8
     requires byte_len <= bytes.length {
     |fb|::eval_prop_into(nodes, node_count, children, prop_id, bytes, byte_len, vals)
 }

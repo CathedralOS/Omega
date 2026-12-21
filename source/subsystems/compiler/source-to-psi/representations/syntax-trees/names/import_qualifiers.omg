@@ -14,7 +14,7 @@ public data FileQualifierRole [copy] {
 
 public data FileQualifier [copy] {
     declaration: |rel|::SyntaxSpan;
-    in_machine_body: bool;
+    in_machine_body: bool8;
     offset: u64;
     role: FileQualifierRole;
 }
@@ -79,17 +79,17 @@ public machine insert_file_qualifiers(
 // Describing a local Product declaration need not bind its file in Build.
 // A target root makes the same description visible to Build.
 public machine used_in_build(
-    has_target_root: bool,
+    has_target_root: bool8,
     qualifiers: @[FileQualifier]
-) -> bool
+) -> bool8
     reaches none {
     scan(has_target_root, qualifiers, 0u64)
 
     machine scan(
-        has_target_root: bool,
+        has_target_root: bool8,
         qualifiers: @[FileQualifier],
         qualifier_index: u64
-    ) -> bool
+    ) -> bool8
         reaches none
         requires qualifier_index <= qualifiers.length
         terminates by qualifiers.length - qualifier_index {
@@ -97,7 +97,7 @@ public machine used_in_build(
             true -> false,
             false -> {
                 let role: FileQualifierRole = qualifiers[qualifier_index].role;
-                let counts: bool = role in FileQualifierRole::Code || (role in FileQualifierRole::Description && has_target_root);
+                let counts: bool8 = role in FileQualifierRole::Code || (role in FileQualifierRole::Description && has_target_root);
                 match counts {
                     true -> true,
                     false -> scan(has_target_root, qualifiers, qualifier_index + 1u64)

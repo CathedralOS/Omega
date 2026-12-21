@@ -33,25 +33,25 @@ public data SymbolEntry [copy] {
     kind: u8;
     parent: u32;
     declaration_owner: u32;
-    machine_retained: bool;
+    machine_retained: bool8;
     instantiation_template: u32;
 }
 
 public data RetainedHeader [copy] {
     symbol: u32;
     kind: u8;
-    is_public: bool;
+    is_public: bool8;
 }
 
 public machine requires_declaration_visibility(
     kind: u8
-) -> bool {
+) -> bool8 {
     kind >= KIND_DATA && kind <= KIND_WIRE_SCHEMA
 }
 
 machine is_transparent_param_parent(
     kind: u8
-) -> bool {
+) -> bool8 {
     kind == KIND_CONFORMANCE_PARAM || kind == KIND_MACHINE_PARAM || kind == KIND_PROP_MACHINE_PARAM
 }
 
@@ -59,7 +59,7 @@ machine owning_machine_retained_loop(
     symbols: @[SymbolEntry],
     current: u32,
     remaining: u64
-) -> bool
+) -> bool8
     terminates by remaining {
     match current == INVALID_SYM || remaining == 0u64 {
         true -> true,
@@ -82,7 +82,7 @@ machine owning_machine_retained_loop(
 public machine owning_machine_is_retained(
     symbols: @[SymbolEntry],
     symbol: u32
-) -> bool {
+) -> bool8 {
     owning_machine_retained_loop(symbols, symbol, symbols.length)
 }
 
@@ -124,7 +124,7 @@ machine has_retained_measure_loop(
     headers: @[RetainedHeader],
     target_symbol: u32,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= headers.length
     terminates by headers.length - idx {
     match idx == headers.length {
@@ -216,7 +216,7 @@ machine visited_contains_u32_loop(
     len: u64,
     target: u32,
     idx: u64
-) -> bool
+) -> bool8
     requires len <= visited.length
     requires idx <= len
     terminates by len - idx {

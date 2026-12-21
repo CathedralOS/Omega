@@ -68,18 +68,18 @@ public machine term_unformed(
 }
 
 public data IndexTypeSpec [copy] {
-    is_scalar: bool;
-    is_integer: bool;
-    is_fixed_carrier: bool;
-    has_qualification: bool;
+    is_scalar: bool8;
+    is_integer: bool8;
+    is_fixed_carrier: bool8;
+    has_qualification: bool8;
 }
 
 public data UntypedArrayIndexInput [copy] {
-    is_indexed: bool;
-    base_is_untyped_array: bool;
+    is_indexed: bool8;
+    base_is_untyped_array: bool8;
     element_count: u64;
     index_type: IndexTypeSpec;
-    index_is_closed: bool;
+    index_is_closed: bool8;
     index_value: u64;
 }
 
@@ -99,30 +99,30 @@ public data FormationNode [copy] {
 public data FormationResult [copy] {
     status: u64;
     retained_scalars: u64;
-    skipped_stack_alloc: bool;
+    skipped_stack_alloc: bool8;
 }
 
 public data WithinClauseCallInput [copy] {
     type_scope_len: u64;
     type_sources_len: u64;
     actual_places_len: u64;
-    has_ensures: bool;
-    is_storage_description: bool;
-    has_body: bool;
-    admit_result: bool;
+    has_ensures: bool8;
+    is_storage_description: bool8;
+    has_body: bool8;
+    admit_result: bool8;
     requires_count: u64;
-    has_reading_clause_calls: bool;
-    all_requires_in_enclosing: bool;
+    has_reading_clause_calls: bool8;
+    all_requires_in_enclosing: bool8;
     crash_guard_count: u64;
-    crash_guards_false: [bool; 4];
+    crash_guards_false: [bool8; 4];
 }
 
 public data WithinClauseCallResult [copy] {
     status: u64;
-    admits_callee: bool;
-    skipped_scope_clone: bool;
-    skipped_source_scope_alloc: bool;
-    skipped_remap: bool;
+    admits_callee: bool8;
+    skipped_scope_clone: bool8;
+    skipped_source_scope_alloc: bool8;
+    skipped_remap: bool8;
 }
 
 public machine check_plain_fixed_integer_index(
@@ -183,7 +183,7 @@ machine step_formation_stack(
     top: @mutable u64,
     retained: @mutable u64,
     status: @mutable u64
-) -> bool {
+) -> bool8 {
     let cur_top: u64 = $top;
     match cur_top > 0u64 && cur_top <= stack.length {
         false -> false,
@@ -271,7 +271,7 @@ machine formation_stack_loop(
     retained: @mutable u64,
     status: @mutable u64,
     steps_left: u64
-) -> bool
+) -> bool8
     terminates by steps_left {
     let cur_top: u64 = $top;
     match cur_top == 0u64 {
@@ -375,10 +375,10 @@ public machine retain_formation_terms(
 }
 
 machine all_crash_guards_false_loop(
-    guards: @[bool],
+    guards: @[bool8],
     count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires count <= guards.length
     requires idx <= count
     terminates by count - idx {
@@ -396,11 +396,11 @@ machine all_crash_guards_false_loop(
 // when `input.crash_guard_count > crash_guards_false.length`.
 public machine plan_within_clause_call_with_guards(
     input: @WithinClauseCallInput,
-    crash_guards_false: @[bool]
+    crash_guards_false: @[bool8]
 ) -> WithinClauseCallResult {
-    let skipped_source: bool = input.type_sources_len == 0u64;
-    let skipped_remap: bool = input.actual_places_len == 0u64;
-    let unproved_req: bool = input.requires_count > 0u64 && !input.has_reading_clause_calls && !input.all_requires_in_enclosing;
+    let skipped_source: bool8 = input.type_sources_len == 0u64;
+    let skipped_remap: bool8 = input.actual_places_len == 0u64;
+    let unproved_req: bool8 = input.requires_count > 0u64 && !input.has_reading_clause_calls && !input.all_requires_in_enclosing;
     match unproved_req {
         true ->
             WithinClauseCallResult {
@@ -421,8 +421,8 @@ public machine plan_within_clause_call_with_guards(
                         skipped_remap: skipped_remap
                     },
                 true -> {
-                    let admit_closed_ensures: bool = input.has_ensures && !input.is_storage_description && input.type_scope_len == 0u64;
-                    let admits: bool = input.admit_result || admit_closed_ensures || !input.has_body;
+                    let admit_closed_ensures: bool8 = input.has_ensures && !input.is_storage_description && input.type_scope_len == 0u64;
+                    let admits: bool8 = input.admit_result || admit_closed_ensures || !input.has_body;
                     WithinClauseCallResult {
                         status: hlp_ok(),
                         admits_callee: admits,

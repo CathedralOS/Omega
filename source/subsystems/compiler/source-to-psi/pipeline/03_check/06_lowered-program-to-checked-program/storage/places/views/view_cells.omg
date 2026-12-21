@@ -34,18 +34,18 @@ public const BYTE_CARRIER_WIDE_UNSIGNED: u64 = 1u64;
 public const BYTE_CARRIER_INVALID: u64 = 2u64;
 
 public data ElementTypeSpec [copy] {
-    requires_empty: bool;
-    has_scalar_restriction: bool;
-    is_primitive_integer: bool;
-    is_address: bool;
-    is_unsigned: bool;
+    requires_empty: bool8;
+    has_scalar_restriction: bool8;
+    is_primitive_integer: bool8;
+    is_address: bool8;
+    is_unsigned: bool8;
     bits: u64;
 }
 
 // 1:1 port of `byte_views.rs::is_plain_byte_element`.
 public machine is_plain_byte_element(
     elem: ElementTypeSpec
-) -> bool {
+) -> bool8 {
     elem.requires_empty && !elem.has_scalar_restriction && elem.is_primitive_integer && !elem.is_address && elem.is_unsigned && elem.bits == 8u64
 }
 
@@ -55,8 +55,8 @@ public data IndexedViewOperation [copy] {
     index_value: u64;
     bound_obligation: u64;
     stored_value: u64;
-    result_has_scalar: bool;
-    result_is_integer: bool;
+    result_has_scalar: bool8;
+    result_is_integer: bool8;
     result_bits: u64;
 }
 
@@ -67,7 +67,7 @@ public data ViewAccess [copy] {
     index_value: u64;
     bound_obligation: u64;
     stored_value: u64;
-    wide_byte_access: bool;
+    wide_byte_access: bool8;
 }
 
 // Mirrors the operation dispatch in `view_cells.rs::indexed_view_access`.
@@ -75,9 +75,9 @@ public machine indexed_view_access(
     operation: IndexedViewOperation
 ) -> ViewAccess {
     let kind: u64 = operation.kind;
-    let is_read: bool = kind == OP_BYTE_SEQ_READ || kind == OP_STRUCT_BYTE_FIELD_READ || kind == OP_ELEM_VIEW_READ;
-    let is_write: bool = kind == OP_BYTE_SEQ_WRITE || kind == OP_ELEM_VIEW_WRITE;
-    let valid_handles: bool = operation.source_place != 0 && operation.index_value != 0 && operation.bound_obligation != 0;
+    let is_read: bool8 = kind == OP_BYTE_SEQ_READ || kind == OP_STRUCT_BYTE_FIELD_READ || kind == OP_ELEM_VIEW_READ;
+    let is_write: bool8 = kind == OP_BYTE_SEQ_WRITE || kind == OP_ELEM_VIEW_WRITE;
+    let valid_handles: bool8 = operation.source_place != 0 && operation.index_value != 0 && operation.bound_obligation != 0;
     match !valid_handles || (!is_read && !is_write) || (is_write && operation.stored_value == 0) {
         true -> ViewAccess {
                 source_place: 0,
@@ -101,8 +101,8 @@ public machine indexed_view_access(
 }
 
 public data CapturedArrayCellInput [copy] {
-    is_view_descriptor: bool;
-    is_element_view: bool;
+    is_view_descriptor: bool8;
+    is_element_view: bool8;
     viewed_element_type: u64;
     origin_count: u64;
     origin_kind: u64;
@@ -114,7 +114,7 @@ public data CapturedArrayCellInput [copy] {
 // 1:1 port of `view_cells.rs::captured_array_cell`.
 public machine captured_array_cell_admitted(
     input: CapturedArrayCellInput
-) -> bool {
+) -> bool8 {
     transition {
         !input.is_view_descriptor || input.origin_count != 1 || input.origin_kind != SRC_ORIGIN_BACKING_ARG -> false,
         input.resolved_cell_element_type == 0 -> false,
@@ -124,14 +124,14 @@ public machine captured_array_cell_admitted(
 }
 
 public data IncomingViewCellInput [copy] {
-    is_view_shape: bool;
+    is_view_shape: bool8;
     origin_count: u64;
     origin_kind: u64;
-    projection_empty: bool;
-    query_has_exact_location: bool;
-    backing_root_is_view_descriptor: bool;
+    projection_empty: bool8;
+    query_has_exact_location: bool8;
+    backing_root_is_view_descriptor: bool8;
     payload_backing_count: u64;
-    payload_is_incoming_view: bool;
+    payload_is_incoming_view: bool8;
     payload_incoming_place: u64;
     // The exact backing place, or zero for a missing, ambiguous or inexact backing.
     descriptor_single_backing_place: u64;
@@ -140,7 +140,7 @@ public data IncomingViewCellInput [copy] {
 // 1:1 port of `view_cells.rs::captured_incoming_view_cell`.
 public machine incoming_view_cell_admitted(
     input: IncomingViewCellInput
-) -> bool {
+) -> bool8 {
     transition {
         !input.is_view_shape || input.origin_count != 1 -> false,
         input.payload_backing_count != 1 || !input.payload_is_incoming_view -> false,
@@ -157,25 +157,25 @@ public machine incoming_view_cell_admitted(
 // ---------------------------------------------------------------------------
 
 public data BytePredicateSubject [copy] {
-    is_boolean_literal: bool;
-    is_byte_seq_predicate: bool;
-    path_empty: bool;
-    is_formal_parameter: bool;
+    is_boolean_literal: bool8;
+    is_byte_seq_predicate: bool8;
+    path_empty: bool8;
+    is_formal_parameter: bool8;
     formal_access: u64;
 }
 
 // 1:1 port of `byte_views.rs::stable_byte_predicate_equation` stability check.
 public machine stable_byte_predicate_eligible(
     subject: BytePredicateSubject
-) -> bool {
+) -> bool8 {
     subject.is_boolean_literal || (subject.is_byte_seq_predicate && subject.path_empty && subject.is_formal_parameter && subject.formal_access == ACCESS_SHARED_BORROW)
 }
 
 public data ByteReadBounds [copy] {
     carrier_status: u64;
-    has_upper_bound: bool;
+    has_upper_bound: bool8;
     upper_bound: u64;
-    has_lower_bound: bool;
+    has_lower_bound: bool8;
     lower_bound: u64;
 }
 
@@ -184,13 +184,13 @@ public data ByteReadBounds [copy] {
 // bound for `Utf8` alone or for wide unsigned (`u32`/`u64`) byte sequence reads.
 public machine derive_byte_read_predicate_bounds(
     operation_kind: u64,
-    result_is_integer: bool,
-    result_is_unsigned: bool,
-    result_is_address: bool,
+    result_is_integer: bool8,
+    result_is_unsigned: bool8,
+    result_is_address: bool8,
     result_bits: u64,
     known: |predicates|::ByteSequencePredicateSet
 ) -> ByteReadBounds {
-    let is_u8: bool = result_is_integer && result_is_unsigned && !result_is_address && result_bits == 8u64;
+    let is_u8: bool8 = result_is_integer && result_is_unsigned && !result_is_address && result_bits == 8u64;
     match is_u8 {
         true ->
             ByteReadBounds {
@@ -201,7 +201,7 @@ public machine derive_byte_read_predicate_bounds(
                 lower_bound: 1u64
             },
         false -> {
-            let is_wide: bool = operation_kind == OP_BYTE_SEQ_READ && result_is_integer && result_is_unsigned && !result_is_address && (result_bits == 32u64
+            let is_wide: bool8 = operation_kind == OP_BYTE_SEQ_READ && result_is_integer && result_is_unsigned && !result_is_address && (result_bits == 32u64
                 || result_bits == 64u64);
             match is_wide {
                 true ->

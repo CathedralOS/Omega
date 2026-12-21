@@ -17,11 +17,11 @@
 public data AtomicCallInput [copy] {
     operation: u8;
     receiver_handle: u32;
-    receiver_is_atomic: bool;
-    has_machine_arguments: bool;
-    has_evidence_arguments: bool;
-    has_operational_ack: bool;
-    discards_result: bool;
+    receiver_is_atomic: bool8;
+    has_machine_arguments: bool8;
+    has_evidence_arguments: bool8;
+    has_operational_ack: bool8;
+    discards_result: bool8;
     arg_start: u32;
     arg_count: u32;
     call_span: u32;
@@ -64,7 +64,7 @@ public data AtomicPublishOutcome [copy] {
 
 public machine ordering_valid_for_load(
     order: u8
-) -> bool {
+) -> bool8 {
     match order {
         0u8 -> true,
         1u8 -> true,
@@ -75,7 +75,7 @@ public machine ordering_valid_for_load(
 
 public machine ordering_valid_for_store(
     order: u8
-) -> bool {
+) -> bool8 {
     match order {
         0u8 -> true,
         2u8 -> true,
@@ -87,7 +87,7 @@ public machine ordering_valid_for_store(
 public machine ordering_valid_compare_exchange_failure(
     success: u8,
     failure: u8
-) -> bool {
+) -> bool8 {
     match success {
         0u8 -> failure == 0u8,
         1u8 -> failure == 0u8 || failure == 1u8,
@@ -100,7 +100,7 @@ public machine ordering_valid_compare_exchange_failure(
 
 machine is_known_ordering(
     order: u8
-) -> bool {
+) -> bool8 {
     order <= 4u8
 }
 

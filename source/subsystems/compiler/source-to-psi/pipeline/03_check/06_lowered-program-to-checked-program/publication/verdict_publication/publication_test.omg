@@ -11,7 +11,7 @@ public trait Stage06PublicationTests {
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     ensures cond
     crashes? Trap {
@@ -285,13 +285,13 @@ public machine test_dead_scalar_and_loop_param_source_worklists()
     //   v2 = op(v1, v1) (eliminable, duplicate operand -> use_count = 0)
     //   v3 = op(v0) (non-eliminable, use_count = 0)
     // Worklist eliminates v2 -> decrements v1 twice? Wait: v2 uses v1 twice so initial use_count[v1] = 2!
-    let has_op_a: [bool; 4] = [false, true, true, true];
+    let has_op_a: [bool8; 4] = [false, true, true, true];
     let op_a: [u32; 4] = [0u32, 0u32, 1u32, 0u32];
-    let has_op_b: [bool; 4] = [false, false, true, false];
+    let has_op_b: [bool8; 4] = [false, false, true, false];
     let op_b: [u32; 4] = [0u32, 0u32, 1u32, 0u32];
-    let is_elim: [bool; 4] = [false, true, true, false];
+    let is_elim: [bool8; 4] = [false, true, true, false];
     mutable use_counts: [u32; 4] = [3u32, 2u32, 0u32, 0u32];
-    mutable eliminated: [bool; 4] = [false, false, false, false];
+    mutable eliminated: [bool8; 4] = [false, false, false, false];
     mutable dead_worklist: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
 
     let elim_count: u64 = |vp|::eliminate_dead_pure_scalars_worklist(
@@ -323,7 +323,7 @@ public machine test_dead_scalar_and_loop_param_source_worklists()
         |vp|::UniformArgSlot { state: |vp|::UNIFORM_ARG_SINGLE, value_id: 20u64 },
         |vp|::UniformArgSlot { state: |vp|::UNIFORM_ARG_UNSEEN, value_id: 0u64 }
     ];
-    mutable in_worklist: [bool; 5] = [false, false, false, false, false];
+    mutable in_worklist: [bool8; 5] = [false, false, false, false, false];
     mutable param_worklist: [u32; 5] = [0u32, 0u32, 0u32, 0u32, 0u32];
 
     let leftover: u64 = |vp|::solve_loop_param_sources_worklist(
@@ -348,7 +348,7 @@ public machine test_dead_scalar_and_loop_param_source_worklists()
         |vp|::UniformArgSlot { state: |vp|::UNIFORM_ARG_SINGLE, value_id: 10u64 },
         |vp|::UniformArgSlot { state: |vp|::UNIFORM_ARG_UNSEEN, value_id: 0u64 }
     ];
-    mutable bad_in_w: [bool; 2] = [false, false];
+    mutable bad_in_w: [bool8; 2] = [false, false];
     mutable bad_w: [u32; 2] = [0u32, 0u32];
     assert_true(|vp|::solve_loop_param_sources_worklist(
         2u64,
@@ -574,7 +574,7 @@ public machine test_reported_diagnostics_open_dedup_and_sccp_reader_bitset()
         e,
         e
     ];
-    mutable keep_flags: [bool; 25] = [
+    mutable keep_flags: [bool8; 25] = [
         false,
         false,
         false,
@@ -670,18 +670,18 @@ public machine test_verdict_publication_entrypoints_wiring()
 }
 
 data LargePublicationWorklistScratch {
-    has_op_a: [bool; 4200];
+    has_op_a: [bool8; 4200];
     op_a: [u32; 4200];
-    has_op_b: [bool; 4200];
+    has_op_b: [bool8; 4200];
     op_b: [u32; 4200];
-    is_eliminable: [bool; 4200];
+    is_eliminable: [bool8; 4200];
     use_counts: [u32; 4200];
-    eliminated: [bool; 4200];
+    eliminated: [bool8; 4200];
     worklist: [u32; 4200];
     dep_offsets: [u32; 4201];
     dep_targets: [u32; 4199];
     param_slots: [|vp|::UniformArgSlot; 4200];
-    in_worklist: [bool; 4200];
+    in_worklist: [bool8; 4200];
 }
 
 public machine test_lifted_4096_worklist_caps_dead_scalars_and_loop_params()
@@ -770,14 +770,14 @@ public machine test_lifted_4096_worklist_caps_dead_scalars_and_loop_params()
     assert_true(lp_bad != 0u64);
 
     machine fill_dead_chain(
-        has_op_a: @mutable [bool],
+        has_op_a: @mutable [bool8],
         op_a: @mutable [u32],
-        has_op_b: @mutable [bool],
-        is_eliminable: @mutable [bool],
+        has_op_b: @mutable [bool8],
+        is_eliminable: @mutable [bool8],
         use_counts: @mutable [u32],
-        eliminated: @mutable [bool],
+        eliminated: @mutable [bool8],
         idx: u64,
-        tail_eliminable: bool
+        tail_eliminable: bool8
     )
         requires has_op_a.length == 4200u64 && op_a.length == 4200u64 && has_op_b.length == 4200u64
         requires is_eliminable.length == 4200u64 && use_counts.length == 4200u64 && eliminated.length == 4200u64 && idx <= 4200u64
@@ -785,8 +785,8 @@ public machine test_lifted_4096_worklist_caps_dead_scalars_and_loop_params()
         transition idx < 4200u64 {
             false -> {},
             true -> {
-                let is_root: bool = idx == 0u64;
-                let is_tail: bool = idx == 4199u64;
+                let is_root: bool8 = idx == 0u64;
+                let is_tail: bool8 = idx == 4199u64;
                 has_op_a[idx] = !is_root;
                 op_a[idx] = match is_root {
                     true -> 0u32,
@@ -811,7 +811,7 @@ public machine test_lifted_4096_worklist_caps_dead_scalars_and_loop_params()
         dep_offsets: @mutable [u32],
         dep_targets: @mutable [u32],
         param_slots: @mutable [|vp|::UniformArgSlot],
-        in_worklist: @mutable [bool],
+        in_worklist: @mutable [bool8],
         idx: u64
     )
         requires dep_offsets.length == 4201u64 && dep_targets.length == 4199u64

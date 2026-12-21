@@ -29,13 +29,13 @@ public data ProgramRootsResult [copy] {
 public data TargetPolicyProfile [copy] {
     target_id: u64;
     cpu_feature_policy_id: u64;
-    has_address_model: bool;
+    has_address_model: bool8;
     address_bits: u64;
 }
 
 public data TargetPolicySummary [copy] {
     status: u8;
-    has_address_model: bool;
+    has_address_model: bool8;
     address_bits: u64;
     policy_count: u64;
     cpu_feature_policies: [u64; 8];
@@ -49,9 +49,9 @@ public data SelectedFrontierResult [copy] {
 public data InspectionMachineCandidate [copy] {
     symbol: |roots_mod|::EntrySymbolKey;
     leaf_name_id: u64;
-    is_authored_origin: bool;
+    is_authored_origin: bool8;
     full_path_id: u64;
-    in_subject_scope: bool;
+    in_subject_scope: bool8;
 }
 
 public data InspectionRootResult [copy] {
@@ -66,7 +66,7 @@ public data ProgramRootsOutcome [copy] {
 
 public data TargetPolicyOutcome [copy] {
     status: u8;
-    has_address_model: bool;
+    has_address_model: bool8;
     address_bits: u64;
     policy_count: u64;
 }
@@ -79,7 +79,7 @@ public data SelectedFrontierOutcome [copy] {
 machine symbol_key_less_than(
     left: |roots_mod|::EntrySymbolKey,
     right: |roots_mod|::EntrySymbolKey
-) -> bool
+) -> bool8
     reaches none {
     left.arena_index < right.arena_index || (left.arena_index == right.arena_index && left.generation < right.generation)
 }
@@ -88,7 +88,7 @@ machine frontier_contains_in_slice(
     selected: @[|roots_mod|::EntrySymbolKey],
     remaining: u64,
     candidate: |roots_mod|::EntrySymbolKey
-) -> bool
+) -> bool8
     reaches none
     requires remaining <= selected.length
     terminates by remaining {
@@ -108,7 +108,7 @@ machine policy_list_contains_in_slice(
     policies: @[u64],
     remaining: u64,
     candidate: u64
-) -> bool
+) -> bool8
     reaches none
     requires remaining <= policies.length
     terminates by remaining {
@@ -214,7 +214,7 @@ public machine program_roots_with_scratch(
             true -> ProgramRootsOutcome { status: ROSTER_POLICY_OK, count: dedup_count },
             false -> {
                 let current: |roots_mod|::EntrySymbolKey = sorted[read_index];
-                let should_keep: bool = match dedup_count == 0u64 {
+                let should_keep: bool8 = match dedup_count == 0u64 {
                     true -> true,
                     false -> !|roots_mod|::entry_symbol_equals(deduped[dedup_count - 1u64], current)
                 };
@@ -255,7 +255,7 @@ public machine collect_target_policies_and_address_model_into(
     machine walk_profiles(
         profiles: @[TargetPolicyProfile],
         profile_index: u64,
-        has_address_model: bool,
+        has_address_model: bool8,
         address_bits: u64,
         out_policies: @mutable [u64],
         policy_count: u64
@@ -274,7 +274,7 @@ public machine collect_target_policies_and_address_model_into(
                 },
             false -> {
                 let profile: TargetPolicyProfile = profiles[profile_index];
-                let already_present: bool = policy_list_contains_in_slice(@out_policies[..], policy_count, profile.cpu_feature_policy_id);
+                let already_present: bool8 = policy_list_contains_in_slice(@out_policies[..], policy_count, profile.cpu_feature_policy_id);
                 match !already_present && policy_count >= out_policies.length {
                     true ->
                         TargetPolicyOutcome {
@@ -333,7 +333,7 @@ public machine collect_target_policies_and_address_model(
 public machine collect_selected_with_exports_into(
     base_selected: @[|roots_mod|::EntrySymbolKey],
     exported_machines: @[|roots_mod|::EntrySymbolKey],
-    has_inspection_root: bool,
+    has_inspection_root: bool8,
     inspection_root: |roots_mod|::EntrySymbolKey,
     out_selected: @mutable [|roots_mod|::EntrySymbolKey]
 ) -> SelectedFrontierOutcome
@@ -434,7 +434,7 @@ public machine collect_selected_with_exports_into(
 public machine collect_selected_with_exports(
     base_selected: @[|roots_mod|::EntrySymbolKey],
     exported_machines: @[|roots_mod|::EntrySymbolKey],
-    has_inspection_root: bool,
+    has_inspection_root: bool8,
     inspection_root: |roots_mod|::EntrySymbolKey,
     output: @mutable SelectedFrontierResult
 )
@@ -462,7 +462,7 @@ public machine resolve_inspection_root(
         machine_index: u64,
         target_leaf_name_id: u64,
         target_full_path_id: u64,
-        has_match: bool,
+        has_match: bool8,
         matched_symbol: |roots_mod|::EntrySymbolKey
     ) -> InspectionRootResult
         reaches none
@@ -479,7 +479,7 @@ public machine resolve_inspection_root(
                 },
             false -> {
                 let candidate: InspectionMachineCandidate = machines[machine_index];
-                let matches_target: bool = candidate.leaf_name_id == target_leaf_name_id && candidate.is_authored_origin && candidate.full_path_id == target_full_path_id
+                let matches_target: bool8 = candidate.leaf_name_id == target_leaf_name_id && candidate.is_authored_origin && candidate.full_path_id == target_full_path_id
                     && candidate.in_subject_scope;
                 match matches_target {
                     false -> scan_machines(machines, machine_index + 1u64, target_leaf_name_id, target_full_path_id, has_match, matched_symbol),

@@ -11,19 +11,19 @@
 
 public data MembershipRow [copy] {
     root_place: u64;
-    is_current: bool;
+    is_current: bool8;
     domain_id: u64;
-    authorizes_boundary: bool;
+    authorizes_boundary: bool8;
 }
 
 public data ScalarParam [copy] {
     id: u64;
     scalar_type: u64;
-    has_qualifications: bool;
+    has_qualifications: bool8;
 }
 
 public data CapturedHeaderSpec [copy] {
-    has_provider_boundary: bool;
+    has_provider_boundary: bool8;
     result_place: u64;
     memberships: [MembershipRow; 4];
     membership_count: u64;
@@ -32,7 +32,7 @@ public data CapturedHeaderSpec [copy] {
     max_existing_id: u64;
     captured_types: [u64; 4];
     captured_count: u64;
-    is_machine_impl: bool;
+    is_machine_impl: bool8;
     machine_value_param_count: u64;
     selected_scalars: [ScalarParam; 8];
     selected_scalar_count: u64;
@@ -40,7 +40,7 @@ public data CapturedHeaderSpec [copy] {
 
 public data CheckingHeaderResult [copy] {
     status: u64;
-    cloned_header: bool;
+    cloned_header: bool8;
     kept_memberships: u64;
     final_scalar_count: u64;
     appended_ids: [u64; 4];
@@ -51,14 +51,14 @@ public data CheckingHeaderResult [copy] {
 machine is_boundary_established(
     row: MembershipRow,
     result_place: u64
-) -> bool {
+) -> bool8 {
     row.is_current && (row.root_place == result_place) && row.authorizes_boundary
 }
 
 machine any_boundary_established_loop(
     spec: @CapturedHeaderSpec,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= 4u64
     terminates by 4u64 - idx {
     match (idx < spec.membership_count) && (idx < 4u64) {
@@ -77,7 +77,7 @@ machine any_boundary_established_loop(
 
 machine count_kept_memberships_loop(
     spec: @CapturedHeaderSpec,
-    strip: bool,
+    strip: bool8,
     idx: u64,
     kept: u64
 ) -> u64
@@ -86,7 +86,7 @@ machine count_kept_memberships_loop(
     match (idx < spec.membership_count) && (idx < 4u64) {
         false -> kept,
         true -> {
-            let drop_row: bool = strip && is_boundary_established(spec.memberships[idx], spec.result_place);
+            let drop_row: bool8 = strip && is_boundary_established(spec.memberships[idx], spec.result_place);
             let next_kept: u64 = match !drop_row && (kept < 4u64) {
                 true -> kept + 1u64,
                 false -> kept
@@ -103,7 +103,7 @@ machine verify_selected_tail_loop(
     spec: @CapturedHeaderSpec,
     ordinary: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= 4u64
     terminates by 4u64 - idx {
     match (idx < spec.captured_count) && (idx < 4u64) {
@@ -152,7 +152,7 @@ public machine checking_header(
     spec: @CapturedHeaderSpec
 ) -> CheckingHeaderResult {
     let zero_ids: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
-    let counts_ok: bool = spec.membership_count <= 4u64 && spec.required_scalar_count <= 4u64 && spec.captured_count <= 4u64 && spec.selected_scalar_count <= 8u64;
+    let counts_ok: bool8 = spec.membership_count <= 4u64 && spec.required_scalar_count <= 4u64 && spec.captured_count <= 4u64 && spec.selected_scalar_count <= 8u64;
     match counts_ok {
         false ->
             CheckingHeaderResult {
@@ -164,7 +164,7 @@ public machine checking_header(
                 appended_count: 0u64
             },
         true -> {
-            let has_established: bool = spec.has_provider_boundary && (spec.result_place != 0u64) && any_boundary_established_loop(spec, 0u64);
+            let has_established: bool8 = spec.has_provider_boundary && (spec.result_place != 0u64) && any_boundary_established_loop(spec, 0u64);
             match (spec.captured_count == 0u64) && !has_established {
                 true ->
                     CheckingHeaderResult {
@@ -203,7 +203,7 @@ public machine checking_header(
                                 true -> {
                                     let ordinary: u64 = spec.required_scalar_count;
                                     let expected_selected: u64 = ordinary + spec.captured_count;
-                                    let tail_ok: bool = (spec.machine_value_param_count == spec.captured_count) && (spec.selected_scalar_count == expected_selected)
+                                    let tail_ok: bool8 = (spec.machine_value_param_count == spec.captured_count) && (spec.selected_scalar_count == expected_selected)
                                         && verify_selected_tail_loop(spec, ordinary, 0u64);
                                     match tail_ok {
                                         false ->

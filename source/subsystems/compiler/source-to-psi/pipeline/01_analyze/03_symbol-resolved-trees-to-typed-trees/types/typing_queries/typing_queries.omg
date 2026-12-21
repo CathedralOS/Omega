@@ -13,13 +13,13 @@ use result_types.omg as rt;
 
 public machine typing_queries_is_static_namespace_symbol_kind(
     symbol_kind: u32
-) -> bool {
+) -> bool8 {
     |cfq|::is_static_namespace_symbol_kind(symbol_kind)
 }
 
 public machine typing_queries_classify_contract_owner_role(
     owner_kind: u32,
-    has_resolved_entry: bool
+    has_resolved_entry: bool8
 ) -> u32 {
     |psf|::classify_contract_owner_role(owner_kind, has_resolved_entry)
 }
@@ -50,7 +50,7 @@ public machine typing_queries_infer_declared_type_arguments_with_scratch(
     work_stack: @mutable [|rt|::TypePairWork],
     seen_formal: @mutable [u32],
     seen_concrete: @mutable [u32]
-) -> bool
+) -> bool8
     requires param_symbols.length == substitutions.length {
     |rt|::infer_declared_type_arguments_with_scratch(
         nodes,

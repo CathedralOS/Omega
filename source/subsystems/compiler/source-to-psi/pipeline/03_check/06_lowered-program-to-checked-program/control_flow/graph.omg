@@ -35,7 +35,7 @@ public data ProgramPoint [copy] {
 }
 
 public data LocatedPoint [copy] {
-    ok: bool;
+    ok: bool8;
     block_slot: u64;
     pos: u64;
 }
@@ -47,7 +47,7 @@ public data EdgeRow [copy] {
 }
 
 public data OpLocation [copy] {
-    present: bool;
+    present: bool8;
     block_slot: u64;
     pos: u64;
 }
@@ -60,7 +60,7 @@ public data DfsFrame [copy] {
 public machine interval_dominates(
     outer: DominanceInterval,
     inner: DominanceInterval
-) -> bool {
+) -> bool8 {
     match outer.start <= inner.start && inner.end <= outer.end {
         true -> true,
         false -> false
@@ -590,7 +590,7 @@ public machine virtual_entries(
             reachable[entry_slot] = 1u8;
             pending[0u64] = entry_slot;
             mark_reachable_loop(1u64, block_count, succ_offsets, succ_targets, reachable, pending);
-            let all_reached: bool = all_u8_nonzero(reachable, 0u64, block_count);
+            let all_reached: bool8 = all_u8_nonzero(reachable, 0u64, block_count);
             match all_reached {
                 true -> {
                     out_roots[entry_slot] = 1u8;
@@ -711,7 +711,7 @@ machine all_u8_nonzero(
     buf: @[u8],
     idx: u64,
     count: u64
-) -> bool
+) -> bool8
     requires idx <= count
     requires count <= buf.length
     terminates by count - idx {
@@ -1037,8 +1037,8 @@ public machine cyclic_blocks(
         true -> {},
         false -> {
             fill_u64_prefix(component_buf, 0u64, block_count, 0u64);
-            let ranks_ok: bool = fill_rpo_rank(0u64, block_count, ordered, component_buf);
-            let has_backedge: bool = match ranks_ok {
+            let ranks_ok: bool8 = fill_rpo_rank(0u64, block_count, ordered, component_buf);
+            let has_backedge: bool8 = match ranks_ok {
                 false -> true,
                 true -> scan_rpo_backedges(0u64, block_count, succ_offsets, succ_targets, @component_buf[..])
             };
@@ -1070,7 +1070,7 @@ machine fill_rpo_rank(
     block_count: u64,
     ordered: @[u64],
     rank_buf: @mutable [u64]
-) -> bool
+) -> bool8
     requires order_index <= block_count
     requires block_count <= ordered.length
     requires block_count <= rank_buf.length
@@ -1096,7 +1096,7 @@ machine scan_rpo_backedges(
     succ_offsets: @[u64],
     succ_targets: @[u64],
     rank_buf: @[u64]
-) -> bool
+) -> bool8
     requires source_slot <= block_count
     requires succ_offsets.length > 0u64
     requires block_count <= succ_offsets.length - 1u64
@@ -1126,7 +1126,7 @@ machine scan_block_backedges(
     source_rank: u64,
     succ_targets: @[u64],
     rank_buf: @[u64]
-) -> bool
+) -> bool8
     requires edge_index <= edge_end
     requires edge_end <= succ_targets.length
     terminates by edge_end - edge_index {
@@ -1193,7 +1193,7 @@ machine cyclic_blocks_step(
                                 component_buf,
                                 pending
                             );
-                            let has_self_loop: bool = slot_has_edge_to(root, root, succ_offsets, succ_targets);
+                            let has_self_loop: bool8 = slot_has_edge_to(root, root, succ_offsets, succ_targets);
                             match (comp_len > 1u64 || has_self_loop) && comp_len <= component_buf.length {
                                 true -> {
                                     mark_component_cyclic(0u64, comp_len, block_count, component_buf, out_cyclic);
@@ -1349,7 +1349,7 @@ machine slot_has_edge_to(
     dst_slot: u64,
     succ_offsets: @[u64],
     succ_targets: @[u64]
-) -> bool
+) -> bool8
     requires succ_offsets.length > 0u64
     requires src_slot < succ_offsets.length - 1u64 {
     let start: u64 = succ_offsets[src_slot];
@@ -1365,7 +1365,7 @@ machine slice_contains_u64(
     idx: u64,
     end: u64,
     needle: u64
-) -> bool
+) -> bool8
     requires idx <= end
     requires end <= buf.length
     terminates by end - idx {
@@ -1524,7 +1524,7 @@ public machine edge_dominator(
 
 machine is_cleanup_kind(
     kind: u8
-) -> bool {
+) -> bool8 {
     match kind == POINT_BEFORE_CLEANUP || kind == POINT_AFTER_CLEANUP {
         true -> true,
         false -> false
@@ -1534,7 +1534,7 @@ machine is_cleanup_kind(
 machine points_equal(
     a: ProgramPoint,
     b: ProgramPoint
-) -> bool {
+) -> bool8 {
     match a.kind == b.kind && a.primary_id == b.primary_id && a.ordinal == b.ordinal {
         true -> true,
         false -> false
@@ -1634,9 +1634,9 @@ machine dominates_from_cleanup(
     requires block_count <= dominance.length {
     match is_cleanup_kind(used.kind) && available.primary_id == used.primary_id {
         true -> {
-            let avail_after: bool = available.kind == POINT_AFTER_CLEANUP;
-            let used_after: bool = used.kind == POINT_AFTER_CLEANUP;
-            let ordered_ok: bool = match available.ordinal < used.ordinal {
+            let avail_after: bool8 = available.kind == POINT_AFTER_CLEANUP;
+            let used_after: bool8 = used.kind == POINT_AFTER_CLEANUP;
+            let ordered_ok: bool8 = match available.ordinal < used.ordinal {
                 true -> true,
                 false -> {
                     match available.ordinal == used.ordinal {

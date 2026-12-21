@@ -57,33 +57,33 @@ public machine dedup_keep_last_targets_with_scratch(
 // --- templates.omg ---
 
 public machine mathematical_template(
-    mathematical: bool,
+    mathematical: bool8,
     meta: |tmpl|::MachineTemplateMeta,
     tparams: @[|tmpl|::TypeParamRow]
-) -> bool {
+) -> bool8 {
     |tmpl|::mathematical_template(mathematical, meta, tparams)
 }
 
 public machine type_template(
-    mathematical: bool,
+    mathematical: bool8,
     meta: |tmpl|::MachineTemplateMeta,
     tparams: @[|tmpl|::TypeParamRow]
-) -> bool {
+) -> bool8 {
     |tmpl|::type_template(mathematical, meta, tparams)
 }
 
 public machine open_type_template(
-    mathematical: bool,
+    mathematical: bool8,
     meta: |tmpl|::MachineTemplateMeta,
     tparams: @[|tmpl|::TypeParamRow]
-) -> bool {
+) -> bool8 {
     |tmpl|::open_type_template(mathematical, meta, tparams)
 }
 
 public machine callable_parameter(
-    mathematical: bool,
+    mathematical: bool8,
     param_symbol: u64,
-    has_parent_machine: bool,
+    has_parent_machine: bool8,
     parent_machine_idx: u64,
     machines: @[|tmpl|::MachineTemplateMeta],
     tparams: @[|tmpl|::TypeParamRow]
@@ -94,7 +94,7 @@ public machine callable_parameter(
 public machine template_body_requires_lowering(
     machine_idx: u64,
     machines: @[|tmpl|::MachineTemplateMeta]
-) -> bool
+) -> bool8
     requires machine_idx < machines.length {
     |tmpl|::template_body_requires_lowering(machine_idx, machines)
 }

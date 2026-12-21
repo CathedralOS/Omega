@@ -53,7 +53,7 @@ machine integer_suffix_start(
         false -> index,
         true -> {
             let byte: u8 = body[index];
-            let hexadecimal_digit: bool = radix == |numbers|::RADIX_HEXADECIMAL && ((byte >= 65 && byte <= 70) || (byte >= 97 && byte <= 102));
+            let hexadecimal_digit: bool8 = radix == |numbers|::RADIX_HEXADECIMAL && ((byte >= 65 && byte <= 70) || (byte >= 97 && byte <= 102));
             transition byte == 95 || (byte >= 48 && byte <= 57) || hexadecimal_digit {
                 true -> integer_suffix_start(body, radix, index + 1),
                 false -> index
@@ -106,7 +106,7 @@ public machine parse_integer_literal(
                 true -> |numbers|::landed_from_name(@body[end..]),
                 false -> |numbers|::landed_none()
             };
-            let integer_carrier: bool = carrier.kind == |numbers|::LANDED_FIXED || carrier.kind == |numbers|::LANDED_UNBOUNDED_SIGNED || carrier.kind == |numbers|::LANDED_UNBOUNDED_UNSIGNED;
+            let integer_carrier: bool8 = carrier.kind == |numbers|::LANDED_FIXED || carrier.kind == |numbers|::LANDED_UNBOUNDED_SIGNED || carrier.kind == |numbers|::LANDED_UNBOUNDED_UNSIGNED;
             transition kind.has_suffix && !integer_carrier {
                 true -> IntegerResult::UnknownSuffix,
                 false -> {
@@ -150,7 +150,7 @@ public data FloatResult [copy] {
 machine float_suffix_start(
     text: @[u8],
     index: u64,
-    skip_exponent: bool
+    skip_exponent: bool8
 ) -> u64
     requires index <= text.length
     ensures result <= text.length

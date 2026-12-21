@@ -32,12 +32,12 @@ public const PATTERN_REWRITE_DOMAIN: u8 = 2u8;
 public data ReceiverExprNode [copy] {
     kind: u8;
     child: u32;
-    has_static_application: bool;
+    has_static_application: bool8;
     segment_id: u32;
 }
 
 public data ReceiverChainResult [copy] {
-    valid: bool;
+    valid: bool8;
     len: u64;
 }
 
@@ -128,18 +128,18 @@ public machine extract_spelled_receiver_chain(
 // Nested `self`-rooted receiver fallback applies only for chains of length >= 3
 // (`self.p.a` or deeper) when direct call/member lookup did not resolve.
 public machine should_try_nested_receiver_call_fallback(
-    normalized_found: bool,
-    target_valid: bool,
-    needs_declared_projection: bool,
+    normalized_found: bool8,
+    target_valid: bool8,
+    needs_declared_projection: bool8,
     chain_len: u64
-) -> bool {
+) -> bool8 {
     !normalized_found && !target_valid && !needs_declared_projection && chain_len >= 3u64
 }
 
 public machine should_try_nested_receiver_member_fallback(
-    member_valid: bool,
+    member_valid: bool8,
     chain_len_with_leaf: u64
-) -> bool {
+) -> bool8 {
     !member_valid && chain_len_with_leaf >= 3u64
 }
 
@@ -148,10 +148,10 @@ public machine should_try_nested_receiver_member_fallback(
 // reallocating their pattern span in the expression table.
 public machine classify_match_pattern_rewrite(
     pattern_kind: u8,
-    is_payload_free_variant: bool,
-    has_static_application: bool,
-    is_domain_head: bool,
-    already_has_leading_membership: bool
+    is_payload_free_variant: bool8,
+    has_static_application: bool8,
+    is_domain_head: bool8,
+    already_has_leading_membership: bool8
 ) -> u8 {
     match pattern_kind == PATTERN_KIND_WILDCARD {
         true -> PATTERN_REWRITE_KEEP,
@@ -170,8 +170,8 @@ public machine classify_match_pattern_rewrite(
 // Fast-path check for alias declaration-reference scope override.
 public machine should_use_declaration_scope_for_expr(
     declaration_reference_count: u64,
-    span_in_declaration_references: bool
-) -> bool {
+    span_in_declaration_references: bool8
+) -> bool8 {
     declaration_reference_count > 0u64 && span_in_declaration_references
 }
 
@@ -187,10 +187,10 @@ public const MEMBER_ACTION_WRITE_MEMBER_AND_CASE: u8 = 4u8;
     resolved `member_symbol`.
 */
 public machine plan_member_symbol_resolution(
-    already_has_case_variant: bool,
-    has_qualifier: bool,
-    member_symbol_valid: bool,
-    receiver_is_saved_subject_variant: bool
+    already_has_case_variant: bool8,
+    has_qualifier: bool8,
+    member_symbol_valid: bool8,
+    receiver_is_saved_subject_variant: bool8
 ) -> u8 {
     match already_has_case_variant {
         true -> MEMBER_ACTION_KEEP_CASE_VARIANT,
@@ -221,9 +221,9 @@ public const NAME_MEMBERS_DEFER_TO_FALLBACKS: u8 = 3u8;
     paths skip eager member-symbol collection before fallback resolution.
 */
 public machine plan_name_member_symbols(
-    lexical_hit: bool,
+    lexical_hit: bool8,
     member_count: u64,
-    scoped_symbol_valid: bool
+    scoped_symbol_valid: bool8
 ) -> u8 {
     match lexical_hit {
         true ->
@@ -249,14 +249,14 @@ public machine classify_receiver_dispatch_single_pass(
 }
 
 public machine classify_equality_operand_roles(
-    left_is_type: bool,
-    right_is_type: bool
+    left_is_type: bool8,
+    right_is_type: bool8
 ) -> u8 {
     |expression_predicates_and_groups|::classify_equality_operand_roles(left_is_type, right_is_type)
 }
 
 public machine should_run_call_machine_argument_resolution(
     machine_arg_count: u64
-) -> bool {
+) -> bool8 {
     |statement_scope_routing|::should_run_call_machine_argument_resolution(machine_arg_count)
 }

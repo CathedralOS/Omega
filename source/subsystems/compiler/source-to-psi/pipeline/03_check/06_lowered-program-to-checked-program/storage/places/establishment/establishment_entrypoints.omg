@@ -12,15 +12,15 @@ public machine establishment_remap_subject_root(
 }
 
 public machine establishment_unwritten_entry_observation_allowed(
-    cell_admitted: bool,
-    type_matches: bool,
-    read_block_in_cycle: bool,
+    cell_admitted: bool8,
+    type_matches: bool8,
+    read_block_in_cycle: bool8,
     read_block: u64,
     read_pos: u64,
     writes: @[|ec|::WriteDominanceRow],
-    has_interned_entry: bool,
-    entry_type_matches: bool
-) -> bool {
+    has_interned_entry: bool8,
+    entry_type_matches: bool8
+) -> bool8 {
     |ec|::unwritten_entry_observation_allowed(
         cell_admitted,
         type_matches,

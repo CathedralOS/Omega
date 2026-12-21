@@ -9,11 +9,11 @@ use origin_algebra.omg as oa;
 use view_cells.omg as vc;
 
 public machine views_is_borrowed_arrival_param(
-    is_block_param: bool,
-    param_place_matches: bool,
+    is_block_param: bool8,
+    param_place_matches: bool8,
     param_access: u64,
-    param_type_is_descriptor: bool
-) -> bool {
+    param_type_is_descriptor: bool8
+) -> bool8 {
     |aa|::is_borrowed_arrival_param(is_block_param, param_place_matches, param_access, param_type_is_descriptor)
 }
 
@@ -26,17 +26,17 @@ public machine views_enclosing_allocation_prefix_count(
 }
 
 public machine views_is_plain_byte_carrier(
-    is_integer: bool,
-    is_unsigned: bool,
-    is_address: bool,
+    is_integer: bool8,
+    is_unsigned: bool8,
+    is_address: bool8,
     bits: u64
-) -> bool {
+) -> bool8 {
     |bvp|::is_plain_byte_carrier(is_integer, is_unsigned, is_address, bits)
 }
 
 public machine views_is_plain_byte_element(
     elem: |vc|::ElementTypeSpec
-) -> bool {
+) -> bool8 {
     |vc|::is_plain_byte_element(elem)
 }
 
@@ -44,7 +44,7 @@ public machine views_bytes_slice_is_valid_utf8(
     bytes: @[u8],
     start_offset: u64,
     byte_count: u64
-) -> bool {
+) -> bool8 {
     |bvp|::bytes_slice_is_valid_utf8(bytes, start_offset, byte_count)
 }
 
@@ -52,7 +52,7 @@ public machine views_bytes_slice_has_no_nul(
     bytes: @[u8],
     start_offset: u64,
     byte_count: u64
-) -> bool {
+) -> bool8 {
     |bvp|::bytes_slice_has_no_nul(bytes, start_offset, byte_count)
 }
 
@@ -60,7 +60,7 @@ public machine views_bytes_slice_is_ascii_only(
     bytes: @[u8],
     start_offset: u64,
     byte_count: u64
-) -> bool {
+) -> bool8 {
     |bvp|::bytes_slice_is_ascii_only(bytes, start_offset, byte_count)
 }
 
@@ -69,7 +69,7 @@ public machine views_byte_predicate_holds_for_slice(
     bytes: @[u8],
     start_offset: u64,
     byte_count: u64
-) -> bool {
+) -> bool8 {
     |bvp|::byte_predicate_holds_for_slice(predicate_kind, bytes, start_offset, byte_count)
 }
 
@@ -78,7 +78,7 @@ public machine views_predicate_set_holds_for_slice(
     bytes: @[u8],
     start_offset: u64,
     byte_count: u64
-) -> bool {
+) -> bool8 {
     |bvp|::predicate_set_holds_for_slice(predicate_mask, bytes, start_offset, byte_count)
 }
 
@@ -97,7 +97,7 @@ public machine views_origin_set_covered_by(
     parent_atoms: @[|oa|::OriginAtom],
     parent_count: u64,
     parent_steps: @[|oa|::OriginStep],
-    upgrades_shared: bool
+    upgrades_shared: bool8
 ) -> u64
     requires child_count <= child_atoms.length
     requires parent_count <= parent_atoms.length {
@@ -117,28 +117,28 @@ public machine views_check_readable_byte_recast_coverage(
 public machine views_classify_pointwise_byte_element_write(
     predicate_kind: u64,
     byte_value: u64,
-    has_sibling_ascii_requirement: bool,
-    has_overlapping_open_ascii_window: bool
+    has_sibling_ascii_requirement: bool8,
+    has_overlapping_open_ascii_window: bool8
 ) -> u8
     reaches none {
     |bvp|::classify_pointwise_byte_element_write(predicate_kind, byte_value, has_sibling_ascii_requirement, has_overlapping_open_ascii_window)
 }
 
 public machine views_classify_sum_case_vacancy_equalization(
-    has_active_case: bool,
-    vacancy_matches_active_case: bool
+    has_active_case: bool8,
+    vacancy_matches_active_case: bool8
 ) -> u8
     reaches none {
     |bvp|::classify_sum_case_vacancy_equalization(has_active_case, vacancy_matches_active_case)
 }
 
 public machine views_multi_case_sum_is_fully_vacated(
-    has_regions: bool,
+    has_regions: bool8,
     max_residuals: u64,
-    emit_cleanup: bool,
-    all_declared_cases_have_payloads: bool,
+    emit_cleanup: bool8,
+    all_declared_cases_have_payloads: bool8,
     remaining_residual_count: u64
-) -> bool
+) -> bool8
     reaches none {
     |bvp|::multi_case_sum_is_fully_vacated(has_regions, max_residuals, emit_cleanup, all_declared_cases_have_payloads, remaining_residual_count)
 }

@@ -21,20 +21,20 @@ public data TermNode [copy] {
 }
 
 public data BinaryApp [copy] {
-    found: bool;
+    found: bool8;
     op: u64;
     first: u64;
     second: u64;
 }
 
 public data BinaryOperands [copy] {
-    found: bool;
+    found: bool8;
     first: u64;
     second: u64;
 }
 
 public data ArenaWriteResult [copy] {
-    ok: bool;
+    ok: bool8;
     handle: u64;
     next_len: u64;
 }
@@ -108,7 +108,7 @@ machine compute_term_step_budget(
 }
 
 machine clear_visited_flags(
-    visited: @mutable [bool],
+    visited: @mutable [bool8],
     idx: u64,
     count: u64
 )
@@ -188,7 +188,7 @@ machine eq_shifted_step(
     stack: @mutable [EqPair],
     sp: u64,
     steps_remaining: u64
-) -> bool
+) -> bool8
     requires len <= nodes.length
     requires sp <= stack.length
     terminates by steps_remaining {
@@ -293,7 +293,7 @@ public machine structurally_equal_shifted_with_scratch(
     focus: u64,
     depth: u64,
     stack: @mutable [EqPair]
-) -> bool
+) -> bool8
     requires len <= nodes.length {
     match target < len && focus < len && stack.length >= 1u64 {
         false -> false,
@@ -315,7 +315,7 @@ public machine structurally_equal_shifted(
     target: u64,
     focus: u64,
     depth: u64
-) -> bool
+) -> bool8
     requires len <= nodes.length {
     mutable stack: [EqPair; 64];
     structurally_equal_shifted_with_scratch(nodes, len, target, focus, depth, @mutable stack[..])
@@ -418,7 +418,7 @@ machine push_unvisited_term_node(
     child: u64,
     stack: @mutable [DepthNode],
     sp: u64,
-    visited: @mutable [bool]
+    visited: @mutable [bool8]
 ) -> u64
     requires len <= visited.length && sp <= stack.length
     ensures result <= stack.length {
@@ -441,9 +441,9 @@ machine mentions_step(
     stack: @mutable [DepthNode],
     sp: u64,
     eq_stack: @mutable [EqPair],
-    visited: @mutable [bool],
+    visited: @mutable [bool8],
     steps_remaining: u64
-) -> bool
+) -> bool8
     requires len <= nodes.length
     requires len <= visited.length
     requires sp <= stack.length
@@ -482,8 +482,8 @@ public machine mentions_with_scratch(
     root: u64,
     stack: @mutable [DepthNode],
     eq_stack: @mutable [EqPair],
-    visited: @mutable [bool]
-) -> bool
+    visited: @mutable [bool8]
+) -> bool8
     requires len <= nodes.length {
     match root < len && needle < len && stack.length >= 1u64 && len <= visited.length {
         false -> false,
@@ -501,11 +501,11 @@ public machine mentions(
     len: u64,
     needle: u64,
     root: u64
-) -> bool
+) -> bool8
     requires len <= nodes.length {
     mutable stack: [DepthNode; 64];
     mutable eq_stack: [EqPair; 64];
-    mutable visited: [bool; 256];
+    mutable visited: [bool8; 256];
     mentions_with_scratch(nodes, len, needle, root, @mutable stack[..], @mutable eq_stack[..], @mutable visited[..])
 }
 

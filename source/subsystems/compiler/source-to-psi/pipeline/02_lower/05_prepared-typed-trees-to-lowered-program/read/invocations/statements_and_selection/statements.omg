@@ -31,30 +31,30 @@ public const LAYOUT_LOCATION_ALIGNMENT: u64 = 1u64;
 public const LAYOUT_OTHER: u64 = 2u64;
 
 public data CallModeInput [copy] {
-    has_runtime_call: bool;
-    target_valid: bool;
+    has_runtime_call: bool8;
+    target_valid: bool8;
     machine_arg_count: u64;
     evidence_arg_count: u64;
-    has_authored_machine_app: bool;
-    has_installed_interrupt: bool;
-    has_static_req_dispatch: bool;
-    has_static_machine_param: bool;
-    is_expression: bool;
-    expr_receiver_valid: bool;
-    math_application_matched: bool;
+    has_authored_machine_app: bool8;
+    has_installed_interrupt: bool8;
+    has_static_req_dispatch: bool8;
+    has_static_machine_param: bool8;
+    is_expression: bool8;
+    expr_receiver_valid: bool8;
+    math_application_matched: bool8;
 }
 
 public data CallRouteResult [copy] {
     status: u64;
     route: u64;
     boundary_slot: u64;
-    attached_interrupt: bool;
-    designated_build_selection: bool;
+    attached_interrupt: bool8;
+    designated_build_selection: bool8;
 }
 
 public data CallStatementInput [copy] {
-    is_address_of: bool;
-    target_valid: bool;
+    is_address_of: bool8;
+    target_valid: bool8;
     receiver_len: u64;
     receiver_root_symbol: u64;
     receiver_symbol: u64;
@@ -62,63 +62,63 @@ public data CallStatementInput [copy] {
     machine_arg_count: u64;
     runtime_arg_count: u64;
     mode: CallModeInput;
-    has_static_req_dispatch: bool;
-    has_reflected_field_origin: bool;
-    has_installed_interrupt: bool;
-    is_static_interrupt_install: bool;
-    checking_generic_entry: bool;
-    interrupt_prepared: bool;
-    binding_is_generic: bool;
-    has_named_target: bool;
-    names_requirement: bool;
-    lowered_to_boundary: bool;
+    has_static_req_dispatch: bool8;
+    has_reflected_field_origin: bool8;
+    has_installed_interrupt: bool8;
+    is_static_interrupt_install: bool8;
+    checking_generic_entry: bool8;
+    interrupt_prepared: bool8;
+    binding_is_generic: bool8;
+    has_named_target: bool8;
+    names_requirement: bool8;
+    lowered_to_boundary: bool8;
 }
 
 public data CallExpressionInput [copy] {
     layout_query_kind: u64;
-    has_native_code_layout: bool;
-    is_address_of: bool;
-    target_valid: bool;
-    receiver_valid: bool;
+    has_native_code_layout: bool8;
+    is_address_of: bool8;
+    target_valid: bool8;
+    receiver_valid: bool8;
     evidence_arg_count: u64;
     machine_arg_count: u64;
     runtime_arg_count: u64;
-    is_assembly: bool;
-    checking_generic_entry: bool;
-    is_descriptor_control: bool;
+    is_assembly: bool8;
+    checking_generic_entry: bool8;
+    is_descriptor_control: bool8;
     mode: CallModeInput;
-    is_carrier_or_bounds_query: bool;
-    is_declaration_query: bool;
-    is_borrow_factory: bool;
-    has_installed_interrupt: bool;
-    is_static_interrupt_install: bool;
-    interrupt_prepared: bool;
-    has_static_req_dispatch: bool;
-    binding_is_generic: bool;
-    has_named_target: bool;
-    has_private_layout_op: bool;
-    private_layout_is_sealed_core: bool;
-    is_layout_policy_publication: bool;
-    private_placement_owner_ok: bool;
-    has_quotient_op: bool;
-    receiver_is_name_requirement: bool;
+    is_carrier_or_bounds_query: bool8;
+    is_declaration_query: bool8;
+    is_borrow_factory: bool8;
+    has_installed_interrupt: bool8;
+    is_static_interrupt_install: bool8;
+    interrupt_prepared: bool8;
+    has_static_req_dispatch: bool8;
+    binding_is_generic: bool8;
+    has_named_target: bool8;
+    has_private_layout_op: bool8;
+    private_layout_is_sealed_core: bool8;
+    is_layout_policy_publication: bool8;
+    private_placement_owner_ok: bool8;
+    has_quotient_op: bool8;
+    receiver_is_name_requirement: bool8;
     receiver_symbol: u64;
-    no_runtime_receiver_for_target: bool;
-    has_requirement_app: bool;
-    authored_machine_app_valid: bool;
-    applied_req_scope_present: bool;
-    is_rigid_or_alternative: bool;
-    has_closed_req_app: bool;
-    has_build_selection: bool;
-    req_scope_matches_contract: bool;
-    has_exact_coercion_target: bool;
-    lowered_to_boundary: bool;
+    no_runtime_receiver_for_target: bool8;
+    has_requirement_app: bool8;
+    authored_machine_app_valid: bool8;
+    applied_req_scope_present: bool8;
+    is_rigid_or_alternative: bool8;
+    has_closed_req_app: bool8;
+    has_build_selection: bool8;
+    req_scope_matches_contract: bool8;
+    has_exact_coercion_target: bool8;
+    lowered_to_boundary: bool8;
 }
 
 public machine classify_call_mode(
     mode: CallModeInput
 ) -> CallRouteResult {
-    let static_dispatch: bool = mode.has_authored_machine_app || mode.has_installed_interrupt || mode.has_static_req_dispatch || mode.has_static_machine_param;
+    let static_dispatch: bool8 = mode.has_authored_machine_app || mode.has_installed_interrupt || mode.has_static_req_dispatch || mode.has_static_machine_param;
     match mode.has_runtime_call {
         true ->
             match mode.target_valid || mode.machine_arg_count > 0u64 || mode.evidence_arg_count > 0u64 || static_dispatch {
@@ -219,7 +219,7 @@ public machine route_call_statement(
                                     match call.has_installed_interrupt && !call.is_static_interrupt_install {
                                         true -> err_foreign,
                                         false -> {
-                                            let attach_intr: bool = call.has_installed_interrupt && !(call.checking_generic_entry && !call.interrupt_prepared);
+                                            let attach_intr: bool8 = call.has_installed_interrupt && !(call.checking_generic_entry && !call.interrupt_prepared);
                                             match call.binding_is_generic {
                                                 true ->
                                                     CallRouteResult {
@@ -230,7 +230,7 @@ public machine route_call_statement(
                                                         designated_build_selection: false
                                                     },
                                                 false -> {
-                                                    let has_receiver: bool = call.receiver_root_symbol != 0u64 || call.receiver_symbol != 0u64
+                                                    let has_receiver: bool8 = call.receiver_root_symbol != 0u64 || call.receiver_symbol != 0u64
                                                         || call.receiver_len > 0u64;
                                                     // Single boundary-slot computation; skipped when named target is already selected.
                                                     let slot: u64 = match !call.has_named_target && call.receiver_root_symbol == call.receiver_symbol
@@ -238,7 +238,7 @@ public machine route_call_statement(
                                                         true -> call.receiver_symbol,
                                                         false -> 0u64
                                                     };
-                                                    let qualified: bool = call.has_named_target || slot != 0u64;
+                                                    let qualified: bool8 = call.has_named_target || slot != 0u64;
                                                     match has_receiver && !qualified {
                                                         true -> err_violation,
                                                         false ->
@@ -472,11 +472,11 @@ machine route_call_expression_closed(
                                 true -> call.receiver_symbol,
                                 false -> 0u64
                             };
-                            let qualified: bool = call.has_named_target || call.no_runtime_receiver_for_target || boundary_slot != 0u64;
-                            let req_bad_app: bool = call.has_requirement_app && !call.has_named_target && (!call.authored_machine_app_valid || !call.applied_req_scope_present);
-                            let use_abstract_service: bool = call.has_requirement_app && !call.has_named_target && call.is_rigid_or_alternative
+                            let qualified: bool8 = call.has_named_target || call.no_runtime_receiver_for_target || boundary_slot != 0u64;
+                            let req_bad_app: bool8 = call.has_requirement_app && !call.has_named_target && (!call.authored_machine_app_valid || !call.applied_req_scope_present);
+                            let use_abstract_service: bool8 = call.has_requirement_app && !call.has_named_target && call.is_rigid_or_alternative
                                 && call.checking_generic_entry && !call.has_closed_req_app && !call.has_build_selection;
-                            let req_scope_mismatch: bool = call.has_requirement_app && !call.has_named_target && !use_abstract_service && !call.req_scope_matches_contract;
+                            let req_scope_mismatch: bool8 = call.has_requirement_app && !call.has_named_target && !use_abstract_service && !call.req_scope_matches_contract;
                             match req_bad_app || req_scope_mismatch || call.has_exact_coercion_target {
                                 true -> err_foreign,
                                 false ->
@@ -486,7 +486,7 @@ machine route_call_expression_closed(
                                             match call.evidence_arg_count > 0u64 {
                                                 true -> err_unserved,
                                                 false -> {
-                                                    let attach_intr: bool = call.has_installed_interrupt && !(call.checking_generic_entry && !call.interrupt_prepared);
+                                                    let attach_intr: bool8 = call.has_installed_interrupt && !(call.checking_generic_entry && !call.interrupt_prepared);
                                                     match attach_intr && !call.lowered_to_boundary {
                                                         true -> err_foreign,
                                                         false -> {

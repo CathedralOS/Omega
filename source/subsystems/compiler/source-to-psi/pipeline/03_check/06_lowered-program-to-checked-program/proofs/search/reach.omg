@@ -44,17 +44,17 @@ public const SIGN_GREATER: u64 = 3u64;
 // Flat term node in topological order (children always have index < self).
 public data TermDef [copy] {
     op: u64;
-    is_fixed_non_address: bool;
-    is_signed: bool;
+    is_fixed_non_address: bool8;
+    is_signed: bool8;
     // Operand indices into `terms` (`INVALID_VAL` if unused).
     lhs_term: u64;
     rhs_term: u64;
     // Value ID (when `op == OP_VALUE`), or literal u64 value (when `op == OP_LITERAL`).
     value_or_lit: u64;
     // Whether wrapping add/sub/mul is proved non-wrapping within its carrier.
-    wrapping_within_carrier: bool;
+    wrapping_within_carrier: bool8;
     // For div/rem: whether RHS is a fixed literal/landed operand or has constant nonzero sign.
-    rhs_is_fixed: bool;
+    rhs_is_fixed: bool8;
     rhs_lower_sign: u64;
     rhs_upper_sign: u64;
 }
@@ -63,24 +63,24 @@ public data TermDef [copy] {
 public data ValueDefinition [copy] {
     subject_value: u64;
     rhs_term: u64;
-    from_axiom: bool;
+    from_axiom: bool8;
 }
 
 // Per-value metadata known to the prover.
 public data ValueReachInfo [copy] {
-    is_scalar_input: bool;
-    is_landed_literal: bool;
-    is_unreached: bool;
-    is_exposed: bool;
+    is_scalar_input: bool8;
+    is_landed_literal: bool8;
+    is_unreached: bool8;
+    is_exposed: bool8;
     lower_sign: u64;
-    has_upper_bound: bool;
+    has_upper_bound: bool8;
 }
 
 // Summary of one fact's uses of a candidate scalar input (for exact_low_bit_mask / exact_unconstrained_remainder).
 public data FactInputUse [copy] {
     input_value: u64;
     total_uses: u64;
-    is_literal_bound_on_input: bool;
+    is_literal_bound_on_input: bool8;
     // Number of uses that are `input & mask_value` (fixed non-address).
     masked_uses: u64;
     mask_value: u64;
@@ -91,14 +91,14 @@ public data FactInputUse [copy] {
 
 public machine unbounded_operation(
     op: u64
-) -> bool {
+) -> bool8 {
     op >= OP_BIT_AND
 }
 
 // Whether `mask` is a contiguous nonnegative low-bit mask `2^k - 1` (`(mask + 1) & mask == 0`).
 public machine is_contiguous_low_bit_mask(
     mask: u64
-) -> bool {
+) -> bool8 {
     match mask == INVALID_VAL {
         true -> true,
         false -> ((mask + 1u64) & mask) == 0u64
@@ -110,7 +110,7 @@ machine compute_within_rules_pass(
     terms: @[TermDef],
     pos: u64,
     term_count: u64,
-    ok_table: @mutable [bool]
+    ok_table: @mutable [bool8]
 )
     requires term_count <= terms.length
     requires term_count <= ok_table.length
@@ -120,11 +120,11 @@ machine compute_within_rules_pass(
         false -> {},
         true -> {
             let t: TermDef = terms[pos];
-            let lhs_ok: bool = match t.lhs_term < pos {
+            let lhs_ok: bool8 = match t.lhs_term < pos {
                 true -> ok_table[t.lhs_term],
                 false -> t.lhs_term == INVALID_VAL
             };
-            let rhs_ok: bool = match t.rhs_term < pos {
+            let rhs_ok: bool8 = match t.rhs_term < pos {
                 true -> ok_table[t.rhs_term],
                 false -> t.rhs_term == INVALID_VAL
             };
@@ -137,7 +137,7 @@ machine compute_within_rules_pass(
 public machine compute_within_rules(
     terms: @[TermDef],
     term_count: u64,
-    ok_table: @mutable [bool]
+    ok_table: @mutable [bool8]
 )
     requires term_count <= terms.length
     requires term_count <= ok_table.length {
@@ -146,7 +146,7 @@ public machine compute_within_rules(
 
 public machine term_reaches(
     t: TermDef
-) -> bool {
+) -> bool8 {
     match unbounded_operation(t.op) {
         true -> false,
         false ->
@@ -163,7 +163,7 @@ machine all_facts_mask_only(
     pos: u64,
     input_value: u64,
     mask: u64
-) -> bool
+) -> bool8
     requires use_count <= uses.length
     requires pos <= use_count
     terminates by use_count - pos {
@@ -171,7 +171,7 @@ machine all_facts_mask_only(
         false -> true,
         true -> {
             let u: FactInputUse = uses[pos];
-            let ok: bool = match u.input_value != input_value || u.total_uses == 0u64 {
+            let ok: bool8 = match u.input_value != input_value || u.total_uses == 0u64 {
                 true -> true,
                 false -> u.mask_value == mask && u.masked_uses == u.total_uses
             };
@@ -189,7 +189,7 @@ public machine exact_low_bit_mask(
     values: @[ValueReachInfo],
     fact_uses: @[FactInputUse],
     use_count: u64
-) -> bool
+) -> bool8
     requires use_count <= fact_uses.length {
     match term_id < terms.length {
         false -> false,
@@ -200,8 +200,8 @@ public machine exact_low_bit_mask(
                 true -> {
                     let lt: TermDef = terms[t.lhs_term];
                     let rt: TermDef = terms[t.rhs_term];
-                    let matched_lr: bool = lt.op == OP_VALUE && rt.op == OP_LITERAL;
-                    let matched_rl: bool = rt.op == OP_VALUE && lt.op == OP_LITERAL;
+                    let matched_lr: bool8 = lt.op == OP_VALUE && rt.op == OP_LITERAL;
+                    let matched_rl: bool8 = rt.op == OP_VALUE && lt.op == OP_LITERAL;
                     match matched_lr || matched_rl {
                         false -> false,
                         true -> {
@@ -237,7 +237,7 @@ machine all_facts_rem_or_lit_bound(
     pos: u64,
     input_value: u64,
     rhs_term: u64
-) -> bool
+) -> bool8
     requires use_count <= uses.length
     requires pos <= use_count
     terminates by use_count - pos {
@@ -245,7 +245,7 @@ machine all_facts_rem_or_lit_bound(
         false -> true,
         true -> {
             let u: FactInputUse = uses[pos];
-            let ok: bool = match u.input_value != input_value || u.total_uses == 0u64 || u.is_literal_bound_on_input {
+            let ok: bool8 = match u.input_value != input_value || u.total_uses == 0u64 || u.is_literal_bound_on_input {
                 true -> true,
                 false -> u.rem_rhs_term == rhs_term && u.rem_uses == u.total_uses
             };
@@ -263,7 +263,7 @@ public machine exact_unconstrained_remainder(
     values: @[ValueReachInfo],
     fact_uses: @[FactInputUse],
     use_count: u64
-) -> bool
+) -> bool8
     requires use_count <= fact_uses.length {
     match term_id < terms.length {
         false -> false,
@@ -278,9 +278,9 @@ public machine exact_unconstrained_remainder(
                         true -> {
                             let input_id: u64 = lt.value_or_lit;
                             let info: ValueReachInfo = values[input_id];
-                            let input_ok: bool = info.is_scalar_input && !info.is_unreached && !info.is_exposed && info.lower_sign == SIGN_EQUAL
+                            let input_ok: bool8 = info.is_scalar_input && !info.is_unreached && !info.is_exposed && info.lower_sign == SIGN_EQUAL
                                 && info.has_upper_bound;
-                            let div_ok: bool = match t.is_signed {
+                            let div_ok: bool8 = match t.is_signed {
                                 true -> t.rhs_lower_sign == SIGN_GREATER,
                                 false -> true
                             };
@@ -297,7 +297,7 @@ public machine exact_unconstrained_remainder(
 }
 
 data CollectTermResult [copy] {
-    ok: bool;
+    ok: bool8;
     plen: u64;
 }
 
@@ -311,7 +311,7 @@ machine collect_term_values(
     tsp: u64,
     pending: @mutable [u64],
     plen: u64,
-    visited: @mutable [bool],
+    visited: @mutable [bool8],
     rem_unvisited: u64
 ) -> CollectTermResult
     requires term_count <= terms.length
@@ -348,7 +348,7 @@ machine collect_term_values(
                                                 }
                                             },
                                         false -> {
-                                            let lhs_ok: bool = match t.lhs_term == INVALID_VAL {
+                                            let lhs_ok: bool8 = match t.lhs_term == INVALID_VAL {
                                                 true -> true,
                                                 false -> t.lhs_term < term_count && sp1 < tstack.length
                                             };
@@ -362,7 +362,7 @@ machine collect_term_values(
                                                             sp1 + 1u64
                                                         }
                                                     };
-                                                    let rhs_ok: bool = match t.rhs_term == INVALID_VAL {
+                                                    let rhs_ok: bool8 = match t.rhs_term == INVALID_VAL {
                                                         true -> true,
                                                         false -> t.rhs_term < term_count && sp2 < tstack.length
                                                     };
@@ -412,7 +412,7 @@ machine collect_term_values_root(
     term_count: u64,
     root_term: u64,
     tstack: @mutable [u64],
-    term_visited: @mutable [bool],
+    term_visited: @mutable [bool8],
     pending: @mutable [u64],
     plen: u64
 ) -> CollectTermResult
@@ -433,7 +433,7 @@ machine collect_term_values_root(
 }
 
 data DefScanResult [copy] {
-    beyond: bool;
+    beyond: bool8;
     pending_len: u64;
 }
 
@@ -444,12 +444,12 @@ machine scan_value_defs(
     def_count: u64,
     terms: @[TermDef],
     term_count: u64,
-    within_ok: @[bool],
+    within_ok: @[bool8],
     values: @[ValueReachInfo],
     fact_uses: @[FactInputUse],
     use_count: u64,
     tstack: @mutable [u64],
-    term_visited: @mutable [bool],
+    term_visited: @mutable [bool8],
     pending: @mutable [u64],
     plen: u64
 ) -> DefScanResult
@@ -543,14 +543,14 @@ machine scan_value_defs(
                                         },
                                         false -> {
                                             let t: TermDef = terms[d.rhs_term];
-                                            let is_wrap_arith: bool = t.op == OP_WRAP_ADD || t.op == OP_WRAP_SUB || t.op == OP_WRAP_MUL;
-                                            let reached_op: bool = match is_wrap_arith && t.wrapping_within_carrier {
+                                            let is_wrap_arith: bool8 = t.op == OP_WRAP_ADD || t.op == OP_WRAP_SUB || t.op == OP_WRAP_MUL;
+                                            let reached_op: bool8 = match is_wrap_arith && t.wrapping_within_carrier {
                                                 true -> true,
                                                 false -> within_ok[d.rhs_term] && (!d.from_axiom || term_reaches(t))
                                             };
                                             match !reached_op {
                                                 true -> {
-                                                    let landed: bool = match value_id < values.length {
+                                                    let landed: bool8 = match value_id < values.length {
                                                         true -> values[value_id].is_landed_literal,
                                                         false -> false
                                                     };
@@ -617,7 +617,7 @@ machine scan_value_defs(
 }
 
 machine zero_seen(
-    seen: @mutable [bool],
+    seen: @mutable [bool8],
     pos: u64,
     len: u64
 )
@@ -638,17 +638,17 @@ machine beyond_rules_loop(
     def_count: u64,
     terms: @[TermDef],
     term_count: u64,
-    within_ok: @[bool],
+    within_ok: @[bool8],
     values: @[ValueReachInfo],
     fact_uses: @[FactInputUse],
     use_count: u64,
-    seen: @mutable [bool],
+    seen: @mutable [bool8],
     tstack: @mutable [u64],
-    term_visited: @mutable [bool],
+    term_visited: @mutable [bool8],
     pending: @mutable [u64],
     plen: u64,
     rem_unseen: u64
-) -> bool
+) -> bool8
     requires def_count <= defs.length
     requires term_count <= terms.length
     requires term_count <= within_ok.length
@@ -778,12 +778,12 @@ public machine beyond_rules_with_scratch(
     values: @[ValueReachInfo],
     fact_uses: @[FactInputUse],
     use_count: u64,
-    within_ok: @mutable [bool],
-    seen: @mutable [bool],
+    within_ok: @mutable [bool8],
+    seen: @mutable [bool8],
     tstack: @mutable [u64],
-    term_visited: @mutable [bool],
+    term_visited: @mutable [bool8],
     pending: @mutable [u64]
-) -> bool
+) -> bool8
     requires goal_value_count <= goal_values.length
     requires goal_value_count <= pending.length
     requires def_count <= defs.length
@@ -837,11 +837,11 @@ public machine beyond_rules(
     values: @[ValueReachInfo],
     fact_uses: @[FactInputUse],
     use_count: u64,
-    within_ok: @mutable [bool],
-    seen: @mutable [bool],
+    within_ok: @mutable [bool8],
+    seen: @mutable [bool8],
     tstack: @mutable [u64],
     pending: @mutable [u64]
-) -> bool
+) -> bool8
     requires goal_value_count <= goal_values.length
     requires goal_value_count <= pending.length
     requires def_count <= defs.length
@@ -850,7 +850,7 @@ public machine beyond_rules(
     requires values.length <= seen.length
     requires use_count <= fact_uses.length
     requires tstack.length >= 1u64 {
-    mutable term_visited: [bool; 128];
+    mutable term_visited: [bool8; 128];
     beyond_rules_with_scratch(
         goal_values,
         goal_value_count,
@@ -890,7 +890,7 @@ machine copy_u64_slice(
 
 public data AxiomLiteralEquation [copy] {
     subject_id: u64;
-    is_integer_literal: bool;
+    is_integer_literal: bool8;
 }
 
 // 1:1 port of `build_literal_landing_table` in `proofs/prove/arithmetic/ranges.rs`:

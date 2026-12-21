@@ -14,23 +14,23 @@ use scoped_occurrences.omg as so;
 public machine symbol_key_lt(
     left: |ds|::SymbolKey,
     right: |ds|::SymbolKey
-) -> bool {
+) -> bool8 {
     |ds|::symbol_key_lt(left, right)
 }
 
 public machine symbol_key_eq(
     left: |ds|::SymbolKey,
     right: |ds|::SymbolKey
-) -> bool {
+) -> bool8 {
     |ds|::symbol_key_eq(left, right)
 }
 
 public machine selection_contains(
-    excluded: bool,
+    excluded: bool8,
     symbols: @[|ds|::SymbolKey],
     len: u64,
     target: |ds|::SymbolKey
-) -> bool
+) -> bool8
     requires len <= symbols.length {
     |ds|::selection_contains(excluded, symbols, len, target)
 }
@@ -72,10 +72,10 @@ public machine sorted_symbol_difference(
 }
 
 public machine selection_intersect(
-    left_excluded: bool,
+    left_excluded: bool8,
     left: @[|ds|::SymbolKey],
     left_len: u64,
-    right_excluded: bool,
+    right_excluded: bool8,
     right: @[|ds|::SymbolKey],
     right_len: u64,
     out: @mutable [|ds|::SymbolKey]
@@ -85,10 +85,10 @@ public machine selection_intersect(
 }
 
 public machine selection_excluding(
-    left_excluded: bool,
+    left_excluded: bool8,
     left: @[|ds|::SymbolKey],
     left_len: u64,
-    right_excluded: bool,
+    right_excluded: bool8,
     right: @[|ds|::SymbolKey],
     right_len: u64,
     out: @mutable [|ds|::SymbolKey]

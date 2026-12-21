@@ -13,14 +13,14 @@ use primitive_operators.omg as po;
 
 public machine requires_declaration_visibility(
     kind: u8
-) -> bool {
+) -> bool8 {
     |dv|::requires_declaration_visibility(kind)
 }
 
 public machine owning_machine_is_retained(
     symbols: @[|dv|::SymbolEntry],
     symbol: u32
-) -> bool {
+) -> bool8 {
     |dv|::owning_machine_is_retained(symbols, symbol)
 }
 
@@ -45,7 +45,7 @@ public machine authored_selection_visibility(
 
 public machine accepts_integer_literal(
     prim: u8
-) -> bool {
+) -> bool8 {
     |po|::accepts_integer_literal(prim)
 }
 
@@ -60,20 +60,20 @@ public machine builtin_integer_result_carrier(
 public machine integer_peer_operand_carrier(
     operator: u8,
     peer: u8,
-    right_operand: bool
+    right_operand: bool8
 ) -> u8 {
     |po|::integer_peer_operand_carrier(operator, peer, right_operand)
 }
 
 public machine float_operation_returns_boolean(
     operator: u8
-) -> bool {
+) -> bool8 {
     |po|::float_operation_returns_boolean(operator)
 }
 
 public machine primitive_float_binary_format(
-    namespace_is_float: bool,
-    has_matching_spelling: bool,
+    namespace_is_float: bool8,
+    has_matching_spelling: bool8,
     operator: u8,
     left_prim: u8,
     right_prim: u8,
@@ -86,7 +86,7 @@ public machine write_boundary_operator_identity(
     pool: @[u8],
     path_spans: @[|po|::TextSpan],
     param_spans: @[|po|::TextSpan],
-    has_return: bool,
+    has_return: bool8,
     return_span: |po|::TextSpan,
     out: @mutable [u8]
 ) -> u64

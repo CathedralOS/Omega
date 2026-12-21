@@ -31,31 +31,31 @@ public data DomainFormEntry [copy] {
 
 public data DomainDef [copy] {
     symbol: u64;
-    is_public: bool;
-    has_alias: bool;
+    is_public: bool8;
+    has_alias: bool8;
     constituent_start: u64;
     constituent_len: u64;
-    has_cleanup: bool;
+    has_cleanup: bool8;
     obligation_mask: u64;
     type_param_count: u64;
     index_arg_count: u64;
     target_type: u64;
     unconstrained_target_type: u64;
-    judged_where_used: bool;
-    has_generic_carrier: bool;
-    has_index_params: bool;
-    served_ok: bool;
-    value_type_ok: bool;
-    schema_ok: bool;
+    judged_where_used: bool8;
+    has_generic_carrier: bool8;
+    has_index_params: bool8;
+    served_ok: bool8;
+    value_type_ok: bool8;
+    schema_ok: bool8;
 }
 
 public data AliasConstituent [copy] {
     domain_symbol: u64;
     semantic_domain: u64;
-    has_applied_carrier: bool;
+    has_applied_carrier: bool8;
     applied_carrier: u64;
-    carrier_compatible: bool;
-    carriers_known: bool;
+    carrier_compatible: bool8;
+    carriers_known: bool8;
 }
 
 public data DomainSchemaRow [copy] {
@@ -165,7 +165,7 @@ machine bit_for_index(
 public machine is_admitted_index(
     world: @DomainWorld,
     idx: u64
-) -> bool {
+) -> bool8 {
     let mask: u64 = bit_for_index(idx);
     (world.admitted_mask & mask) != 0u64
 }
@@ -292,7 +292,7 @@ machine check_constituent(
                     match domain.is_public && !member.is_public {
                         true -> ConstituentOutcome { status: 10u64, member_index: 8u64 },
                         false -> {
-                            let needs_app: bool = (member.type_param_count > 0u64) || (member.index_arg_count > 0u64);
+                            let needs_app: bool8 = (member.type_param_count > 0u64) || (member.index_arg_count > 0u64);
                             let app_status: u64 = match needs_app {
                                 false -> 0u64,
                                 true ->
@@ -576,7 +576,7 @@ public machine subject_domain_with_slices(
     constituents: @[AliasConstituent],
     schemas: @[DomainSchemaRow],
     forms: @mutable [DomainFormEntry],
-    admitted: @mutable [bool],
+    admitted: @mutable [bool8],
     stack: @mutable [DomainWorkItem],
     counters: @mutable DomainWorldCounters,
     root_symbol: u64
@@ -675,7 +675,7 @@ public machine subject_domain_with_slices(
         domains: @[DomainDef],
         schemas: @[DomainSchemaRow],
         forms: @mutable [DomainFormEntry],
-        admitted: @mutable [bool],
+        admitted: @mutable [bool8],
         counters: @mutable DomainWorldCounters,
         idx: u64
     ) -> u64
@@ -718,7 +718,7 @@ public machine subject_domain_with_slices(
                 match domain.is_public && !member.is_public {
                     true -> ConstituentOutcome { status: 10u64, member_index: domains.length },
                     false -> {
-                        let needs_app: bool = (member.type_param_count > 0u64) || (member.index_arg_count > 0u64);
+                        let needs_app: bool8 = (member.type_param_count > 0u64) || (member.index_arg_count > 0u64);
                         let app_status: u64 = match needs_app {
                             false -> 0u64,
                             true ->
@@ -796,7 +796,7 @@ public machine subject_domain_with_slices(
         constituents: @[AliasConstituent],
         schemas: @[DomainSchemaRow],
         forms: @mutable [DomainFormEntry],
-        admitted: @mutable [bool],
+        admitted: @mutable [bool8],
         stack: @mutable [DomainWorkItem],
         counters: @mutable DomainWorldCounters,
         root_symbol: u64,

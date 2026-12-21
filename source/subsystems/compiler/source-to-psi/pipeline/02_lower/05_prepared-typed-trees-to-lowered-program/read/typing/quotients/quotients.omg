@@ -35,36 +35,36 @@ public data QuotientEntry [copy] {
 
 public data CarrierShapeNode [copy] {
     kind: u64;
-    has_domains: bool;
-    has_borrows: bool;
-    is_unrestricted: bool;
-    has_cleanup: bool;
+    has_domains: bool8;
+    has_borrows: bool8;
+    is_unrestricted: bool8;
+    has_cleanup: bool8;
     child_start: u64;
     child_len: u64;
 }
 
 public data EquivalenceInput [copy] {
-    has_selection: bool;
+    has_selection: bool8;
     selection_relation: u64;
     quotient_relation: u64;
-    conformance_exists: bool;
-    conformance_trait_matches: bool;
-    is_mere_equivalence: bool;
-    type_params_empty: bool;
+    conformance_exists: bool8;
+    conformance_trait_matches: bool8;
+    is_mere_equivalence: bool8;
+    type_params_empty: bool8;
     conformance_arg_count: u64;
-    arg_carrier_matches: bool;
+    arg_carrier_matches: bool8;
     arg_relation_symbol: u64;
 }
 
 public data MachinePurityMeta [copy] {
-    has_crashes: bool;
-    has_reaches: bool;
-    has_invokes: bool;
-    suspends: bool;
-    blocks: bool;
-    has_result: bool;
-    has_erased: bool;
-    has_borrowed: bool;
+    has_crashes: bool8;
+    has_reaches: bool8;
+    has_invokes: bool8;
+    suspends: bool8;
+    blocks: bool8;
+    has_result: bool8;
+    has_erased: bool8;
+    has_borrowed: bool8;
 }
 
 public data CongruenceCheckInput [copy] {
@@ -80,10 +80,10 @@ public data CongruenceCheckInput [copy] {
     cong_requires_count: u64;
     cong_ensures_count: u64;
     ensures_kind: u64;
-    has_result_quotient: bool;
-    ensures_relation_matches: bool;
-    left_side_matches: bool;
-    right_side_matches: bool;
+    has_result_quotient: bool8;
+    ensures_relation_matches: bool8;
+    left_side_matches: bool8;
+    right_side_matches: bool8;
 }
 
 public data QuotientCallPlan [copy] {
@@ -91,7 +91,7 @@ public data QuotientCallPlan [copy] {
     quotient_arg_count: u64;
     expected_cong_params: u64;
     max_cong_requires: u64;
-    wraps_result_record: bool;
+    wraps_result_record: bool8;
 }
 
 machine find_quotient_loop(
@@ -114,9 +114,9 @@ machine find_quotient_loop(
 // O(1) empty-table fast path before searching registered executable quotients.
 public machine lookup_executable_quotient(
     table: @[QuotientEntry],
-    is_record: bool,
-    has_domains: bool,
-    has_borrows: bool,
+    is_record: bool8,
+    has_domains: bool8,
+    has_borrows: bool8,
     record_id: u64
 ) -> u64 {
     match table.length == 0u64 || !is_record || has_domains || has_borrows {
@@ -126,11 +126,11 @@ public machine lookup_executable_quotient(
 }
 
 machine all_children_ok_loop(
-    ok_flags: @[bool],
+    ok_flags: @[bool8],
     start: u64,
     len: u64,
     pos: u64
-) -> bool
+) -> bool8
     requires pos <= len
     requires start <= ok_flags.length
     requires len <= ok_flags.length - start
@@ -150,7 +150,7 @@ machine all_children_ok_loop(
 machine check_carrier_arena_loop(
     nodes: @[CarrierShapeNode],
     pos: u64,
-    out_ok: @mutable [bool]
+    out_ok: @mutable [bool8]
 ) -> u64
     requires pos <= nodes.length
     requires nodes.length <= out_ok.length
@@ -167,7 +167,7 @@ machine check_carrier_arena_loop(
             },
         false -> {
             let n: CarrierShapeNode = nodes[pos];
-            let node_ok: bool = match n.kind == SHAPE_SCALAR {
+            let node_ok: bool8 = match n.kind == SHAPE_SCALAR {
                 true -> !n.has_domains,
                 false ->
                     match n.kind == SHAPE_RECORD || n.kind == SHAPE_SUM || n.kind == SHAPE_FIXED_ARRAY {
@@ -191,7 +191,7 @@ machine check_carrier_arena_loop(
 
 public machine check_custody_free_copy_carrier_arena(
     nodes: @[CarrierShapeNode],
-    out_ok: @mutable [bool]
+    out_ok: @mutable [bool8]
 ) -> u64 {
     match nodes.length == 0u64 || nodes.length > out_ok.length {
         true -> STATUS_FOREIGN_IDENTITY,
@@ -211,12 +211,12 @@ public machine check_quotient_equivalence(
 
 public machine is_pure_terminating(
     sig: MachinePurityMeta
-) -> bool {
+) -> bool8 {
     !sig.has_crashes && !sig.has_reaches && !sig.has_invokes && !sig.suspends && !sig.blocks
 }
 
 machine count_true_loop(
-    flags: @[bool],
+    flags: @[bool8],
     pos: u64,
     acc: u64
 ) -> u64
@@ -240,12 +240,12 @@ machine count_true_loop(
 // using a compact `arg_is_quotient: @[bool]` slice rather than cloning per-argument quotient records.
 public machine plan_executable_quotient_call(
     input: CongruenceCheckInput,
-    arg_is_quotient: @[bool]
+    arg_is_quotient: @[bool8]
 ) -> QuotientCallPlan {
-    let evidence_ok: bool = input.theorem_evidence_count == 1u64 || (input.theorem_evidence_count == 2u64 && input.op_kind == OP_LIFT);
-    let rep_ok: bool = is_pure_terminating(input.rep_purity) && !input.rep_purity.has_erased && !input.rep_purity.has_borrowed;
-    let cong_ok: bool = !input.cong_purity.has_result && is_pure_terminating(input.cong_purity);
-    let transport_ok: bool = input.theorem_evidence_count < 2u64 || (!input.transport_purity.has_result && is_pure_terminating(input.transport_purity));
+    let evidence_ok: bool8 = input.theorem_evidence_count == 1u64 || (input.theorem_evidence_count == 2u64 && input.op_kind == OP_LIFT);
+    let rep_ok: bool8 = is_pure_terminating(input.rep_purity) && !input.rep_purity.has_erased && !input.rep_purity.has_borrowed;
+    let cong_ok: bool8 = !input.cong_purity.has_result && is_pure_terminating(input.cong_purity);
+    let transport_ok: bool8 = input.theorem_evidence_count < 2u64 || (!input.transport_purity.has_result && is_pure_terminating(input.transport_purity));
     match !evidence_ok || !rep_ok || !cong_ok || !transport_ok || input.call_arg_count != input.rep_param_count || arg_is_quotient.length != input.rep_param_count {
         true ->
             QuotientCallPlan {
@@ -269,7 +269,7 @@ public machine plan_executable_quotient_call(
                 true -> {
                     let expected_params: u64 = input.rep_param_count + q_count;
                     let max_reqs: u64 = q_count + (2u64 * input.rep_requires_count);
-                    let ensures_shape_ok: bool = match input.has_result_quotient {
+                    let ensures_shape_ok: bool8 = match input.has_result_quotient {
                         true -> input.ensures_kind == ENSURES_RELATION && input.ensures_relation_matches,
                         false -> input.ensures_kind == ENSURES_BINARY_EQUAL || input.ensures_kind == ENSURES_CORE_IDENTITY
                     };
@@ -305,13 +305,13 @@ public machine plan_executable_quotient_call(
 
 public data QuotientLiftCallInput [copy] {
     op_kind: u64;
-    rep_symbol_valid: bool;
+    rep_symbol_valid: bool8;
     rep_purity: MachinePurityMeta;
     rep_param_count: u64;
     call_arg_count: u64;
     rep_return_type_id: u64;
     expected_return_type_id: u64;
-    has_expected_return_type: bool;
+    has_expected_return_type: bool8;
     carrier_structural_id: u64;
     quotient_structural_id: u64;
 }
@@ -323,10 +323,10 @@ public data QuotientLiftCallResult [copy] {
 }
 
 public data IsMereLoweringInput [copy] {
-    target_valid: bool;
-    target_is_type: bool;
+    target_valid: bool8;
+    target_is_type: bool8;
     carrier_level: u64;
-    has_equality_identity_type: bool;
+    has_equality_identity_type: bool8;
 }
 
 public data IsMereLoweringResult [copy] {
@@ -336,17 +336,17 @@ public data IsMereLoweringResult [copy] {
 }
 
 public data QuotientCastIdentityInput [copy] {
-    source_is_quotient: bool;
-    target_is_quotient: bool;
+    source_is_quotient: bool8;
+    target_is_quotient: bool8;
     source_carrier_id: u64;
     target_carrier_id: u64;
-    quotient_declared_in_signature: bool;
+    quotient_declared_in_signature: bool8;
 }
 
 public data QuotientCastIdentityResult [copy] {
     status: u64;
     preserved_carrier_id: u64;
-    emits_identity_law: bool;
+    emits_identity_law: bool8;
 }
 
 // Validates `Quotient::lift` / `Quotient::define` lowering to a checked call
@@ -354,11 +354,11 @@ public data QuotientCastIdentityResult [copy] {
 public machine validate_quotient_lift_call(
     input: QuotientLiftCallInput
 ) -> QuotientLiftCallResult {
-    let op_valid: bool = input.op_kind == OP_DEFINE || input.op_kind == OP_LIFT;
-    let rep_ok: bool = input.rep_symbol_valid && is_pure_terminating(input.rep_purity) && !input.rep_purity.has_erased && !input.rep_purity.has_borrowed;
-    let arity_ok: bool = input.call_arg_count == input.rep_param_count;
-    let carrier_ok: bool = input.carrier_structural_id != 0u64 && input.quotient_structural_id != 0u64;
-    let return_ok: bool = !input.has_expected_return_type || input.rep_return_type_id == input.expected_return_type_id;
+    let op_valid: bool8 = input.op_kind == OP_DEFINE || input.op_kind == OP_LIFT;
+    let rep_ok: bool8 = input.rep_symbol_valid && is_pure_terminating(input.rep_purity) && !input.rep_purity.has_erased && !input.rep_purity.has_borrowed;
+    let arity_ok: bool8 = input.call_arg_count == input.rep_param_count;
+    let carrier_ok: bool8 = input.carrier_structural_id != 0u64 && input.quotient_structural_id != 0u64;
+    let return_ok: bool8 = !input.has_expected_return_type || input.rep_return_type_id == input.expected_return_type_id;
     match op_valid && rep_ok && arity_ok && carrier_ok && return_ok {
         true -> QuotientLiftCallResult {
                 status: STATUS_OK,
@@ -397,8 +397,8 @@ public machine lower_is_mere_proposition(
 public machine validate_quotient_cast_identity(
     input: QuotientCastIdentityInput
 ) -> QuotientCastIdentityResult {
-    let involves_quotient: bool = input.source_is_quotient || input.target_is_quotient;
-    let carriers_match: bool = input.source_carrier_id != 0u64 && input.source_carrier_id == input.target_carrier_id;
+    let involves_quotient: bool8 = input.source_is_quotient || input.target_is_quotient;
+    let carriers_match: bool8 = input.source_carrier_id != 0u64 && input.source_carrier_id == input.target_carrier_id;
     match involves_quotient && carriers_match && input.quotient_declared_in_signature {
         true -> QuotientCastIdentityResult {
                 status: STATUS_OK,

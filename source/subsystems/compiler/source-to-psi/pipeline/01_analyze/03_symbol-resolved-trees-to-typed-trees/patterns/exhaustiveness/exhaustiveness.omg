@@ -32,8 +32,8 @@ public machine exhaustiveness_first_uncovered_assignment(
 public machine exhaustiveness_classify_shared_read_type(
     types: @[|ss|::SubjectTypeNode],
     start_index: u32,
-    initially_shared: bool
-) -> bool
+    initially_shared: bool8
+) -> bool8
     requires types.length <= 1048576u64 {
     |ss|::classify_shared_read_type(types, start_index, initially_shared)
 }

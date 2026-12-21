@@ -11,7 +11,7 @@ use driver/source_batch/parse_source_batch.omg as batch;
 use driver/source_batch/resolve_source_batch.omg as resolve_batch;
 
 machine check(
-    ok: bool
+    ok: bool8
 )
     crashes? Trap
     ensures ok {

@@ -30,7 +30,7 @@ public const TYPE_GRAPH_BINARY: u8 = 2u8;
 public data DataMemberEntry [copy] {
     kind: u8;
     identity: u32;
-    has_authored_type: bool;
+    has_authored_type: bool8;
 }
 
 public data MemberPartitionSummary [copy] {
@@ -41,7 +41,7 @@ public data MemberPartitionSummary [copy] {
 
 public data TypeParamEntry [copy] {
     kind: u8;
-    has_contract: bool;
+    has_contract: bool8;
 }
 
 public data TypeParamLoweringSummary [copy] {
@@ -55,10 +55,10 @@ public data TypeRefOriginNode [copy] {
     kind: u8;
     child_a: u32;
     child_b: u32;
-    has_authored_origin: bool;
+    has_authored_origin: bool8;
     authored_origin: u32;
-    has_const_norm: bool;
-    authored_expr_valid: bool;
+    has_const_norm: bool8;
+    authored_expr_valid: bool8;
     selection_count: u32;
     operator_count: u32;
 }
@@ -68,7 +68,7 @@ public data DerivedOriginCounts [copy] {
     authored_expr_count: u32;
     selection_origin_count: u32;
     builtin_operator_count: u32;
-    overflow: bool;
+    overflow: bool8;
 }
 
 machine saturating_inc_u32(
@@ -107,7 +107,7 @@ machine write_u32_at(
 machine partition_members_loop(
     members: @[DataMemberEntry],
     index: u64,
-    track_equations: bool,
+    track_equations: bool8,
     out_retired: @mutable [u32],
     active: u32,
     retired: u32,
@@ -142,7 +142,7 @@ machine partition_members_loop(
 
 public machine partition_data_members(
     members: @[DataMemberEntry],
-    track_equations: bool,
+    track_equations: bool8,
     out_retired: @mutable [u32]
 ) -> MemberPartitionSummary {
     partition_members_loop(members, 0u64, track_equations, out_retired, 0u32, 0u32, 0u32)
@@ -172,7 +172,7 @@ machine classify_type_params_loop(
         },
         true -> {
             let param: TypeParamEntry = params[index];
-            let is_machine: bool = param.kind == TYPE_PARAM_MACHINE_INFERRED || param.kind == TYPE_PARAM_MACHINE_REQ_ID || param.kind == TYPE_PARAM_MACHINE_STRUCTURAL
+            let is_machine: bool8 = param.kind == TYPE_PARAM_MACHINE_INFERRED || param.kind == TYPE_PARAM_MACHINE_REQ_ID || param.kind == TYPE_PARAM_MACHINE_STRUCTURAL
                 || param.kind == TYPE_PARAM_MACHINE_NOMINAL;
             match is_machine && !param.has_contract {
                 true ->
@@ -192,7 +192,7 @@ machine classify_type_params_loop(
                                 pending_callable_type_count: 0u32
                             },
                         false -> {
-                            let needs_reach: bool = param.kind == TYPE_PARAM_PROOF || param.kind == TYPE_PARAM_MACHINE_STRUCTURAL;
+                            let needs_reach: bool8 = param.kind == TYPE_PARAM_PROOF || param.kind == TYPE_PARAM_MACHINE_STRUCTURAL;
                             let next_callable: u32 = match param.kind == TYPE_PARAM_MACHINE_INFERRED {
                                 true -> saturating_inc_u32(callable_count),
                                 false -> callable_count
@@ -241,7 +241,7 @@ public machine classify_type_parameters(
 
 data WorklistPushResult [copy] {
     len: u32;
-    overflow: bool;
+    overflow: bool8;
 }
 
 machine mark_origin_overflow(
@@ -387,12 +387,12 @@ public machine collect_derived_const_arg_origins(
 
 public machine classify_data_zero_gated(
     remaining_requires_fact_count: u32
-) -> bool {
+) -> bool8 {
     remaining_requires_fact_count > 0u32
 }
 
 public machine field_uses_unit_default(
-    type_reference_valid: bool
-) -> bool {
+    type_reference_valid: bool8
+) -> bool8 {
     !type_reference_valid
 }

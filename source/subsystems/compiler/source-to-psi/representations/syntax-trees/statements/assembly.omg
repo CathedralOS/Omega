@@ -23,7 +23,7 @@ public data Contract [copy] {
 }
 
 public data Fact [copy] {
-    is_ensures: bool;
+    is_ensures: bool8;
     expression: |rel|::PageHandle;
 }
 

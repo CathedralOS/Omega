@@ -32,7 +32,7 @@ public const KW_WHILE: u8 = 27u8;
 public const KW_COUNT: u8 = 28u8;
 
 public data KeywordMatch [copy] {
-    found: bool;
+    found: bool8;
     kind: u8;
 }
 
@@ -40,7 +40,7 @@ public data KeywordMatch [copy] {
 public machine lexeme_equals(
     lexeme: @[u8],
     word: @[u8]
-) -> bool {
+) -> bool8 {
     match lexeme.length == word.length {
         true -> scan(lexeme, word, 0u64),
         false -> false
@@ -50,7 +50,7 @@ public machine lexeme_equals(
         lexeme: @[u8],
         word: @[u8],
         index: u64
-    ) -> bool
+    ) -> bool8
         requires index <= lexeme.length && lexeme.length == word.length
         terminates by lexeme.length - index {
         transition {

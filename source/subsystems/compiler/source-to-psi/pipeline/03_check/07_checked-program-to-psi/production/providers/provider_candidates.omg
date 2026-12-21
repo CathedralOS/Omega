@@ -20,7 +20,7 @@ public machine publish(
     key: [u8; 32],
     scratch: @mutable |selected|::Workspace,
     input: @mutable |codec|::CanonicalPublishInput
-) -> bool {
+) -> bool8 {
     let count: u64 = program.boundary_provider_selection_count;
     let n: u64 = input.boundary_machine_count;
     transition {
@@ -51,7 +51,7 @@ machine index_selections(
     selections: @[|ir|::BoundaryProviderSelection],
     by_member: @mutable [u32],
     i: u64
-) -> bool
+) -> bool8
     requires i <= selections.length
     terminates by selections.length - i {
     transition i == selections.length {
@@ -85,7 +85,7 @@ machine emit(
     boundaries: @mutable [u32],
     input: @mutable |codec|::CanonicalPublishInput,
     i: u64
-) -> bool
+) -> bool8
     requires i <= applications.length
     terminates by applications.length - i {
     transition i == applications.length {
@@ -128,7 +128,7 @@ machine append(
     boundary: u64,
     candidate: u64,
     input: @mutable |codec|::CanonicalPublishInput
-) -> bool {
+) -> bool8 {
     let index: u64 = input.candidate_count;
     let member: u64 = (app.symbol as u64) -| 1;
     let body: u64 = (implementation as u64) -| 1;
@@ -188,7 +188,7 @@ machine bind_receiver(
     input: @mutable |codec|::CanonicalPublishInput,
     boundary: u64,
     receiver: |storage|::Name
-) -> bool {
+) -> bool8 {
     let slot: u64 = boundary -| 1;
     transition {
         boundary == 0 || boundary > input.boundary_machine_count || slot >= input.boundary_machines.length -> false,
@@ -206,7 +206,7 @@ machine bind_receiver(
         target: @mutable |codec|::PublishedServiceSpec,
         id: u64,
         name: |storage|::Name
-    ) -> bool {
+    ) -> bool8 {
         transition target.id == id {
             false -> false,
             true -> {

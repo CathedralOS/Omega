@@ -24,11 +24,11 @@ public data RequirementCatalogRow [copy] {
     requirement_symbol: |symbol_map|::SymbolHandle;
     requirement_name_id: u32;
     parameter_count: u64;
-    is_default: bool;
+    is_default: bool8;
 }
 
 public data TraitCatalogBuildOutcome [copy] {
-    built: bool;
+    built: bool8;
     trait_entry_count: u64;
     parameter_entry_count: u64;
 }
@@ -41,12 +41,12 @@ public data RequirementRoute [copy] {
 
 public data AuthoredCallSite [copy] {
     target_symbol: |symbol_map|::SymbolHandle;
-    has_requirement_application: bool;
+    has_requirement_application: bool8;
     argument_count: u64;
 }
 
 public data RoutedCallBinding [copy] {
-    matched: bool;
+    matched: bool8;
     selected_state: |symbol_map|::SymbolHandle;
     original_requirement: |symbol_map|::SymbolHandle;
 }
@@ -184,7 +184,7 @@ machine visited_contains_trait(
     visited_count: u64,
     visited_index: u64,
     target_trait: |symbol_map|::SymbolHandle
-) -> bool
+) -> bool8
     requires visited_count <= visited_traits.length && visited_index <= visited_count
     reaches none
     terminates by visited_count - visited_index {
@@ -205,7 +205,7 @@ machine closure_contains_requirement(
     closure_index: u64,
     declaring_trait: |symbol_map|::SymbolHandle,
     requirement_symbol: |symbol_map|::SymbolHandle
-) -> bool
+) -> bool8
     requires closure_count <= closure_rows.length && closure_index <= closure_count
     reaches none
     terminates by closure_count - closure_index {
@@ -238,7 +238,13 @@ machine append_trait_requirements_loop(
     match requirement_index < requirement_end {
         true -> {
             let candidate: RequirementCatalogRow = all_requirements[requirement_index];
-            let already_present: bool = closure_contains_requirement(closure_rows, closure_count, 0u64, candidate.declaring_trait, candidate.requirement_symbol);
+            let already_present: bool8 = closure_contains_requirement(
+                closure_rows,
+                closure_count,
+                0u64,
+                candidate.declaring_trait,
+                candidate.requirement_symbol
+            );
             match already_present {
                 true -> append_trait_requirements_loop(all_requirements, requirement_index + 1u64, requirement_end, closure_rows, closure_count),
                 _ -> {
@@ -309,8 +315,8 @@ machine run_requirement_closure_stack(
         true -> {
             let top_index: u64 = stack_depth - 1u64;
             let trait_symbol: |symbol_map|::SymbolHandle = work_stack[top_index];
-            let valid_symbol: bool = |symbol_map|::symbol_handle_is_valid(trait_symbol);
-            let already_visited: bool = visited_contains_trait(visited_traits, visited_count, 0u64, trait_symbol);
+            let valid_symbol: bool8 = |symbol_map|::symbol_handle_is_valid(trait_symbol);
+            let already_visited: bool8 = visited_contains_trait(visited_traits, visited_count, 0u64, trait_symbol);
             match valid_symbol && !already_visited && visited_count < visited_traits.length {
                 true -> {
                     visited_traits[visited_count] = trait_symbol;
@@ -445,7 +451,7 @@ machine surface_contains_name_id(
     surface_count: u64,
     surface_index: u64,
     target_name_id: u32
-) -> bool
+) -> bool8
     requires surface_count <= surface_rows.length && surface_index <= surface_count
     reaches none
     terminates by surface_count - surface_index {
@@ -465,7 +471,7 @@ machine name_list_contains_id(
     name_count: u64,
     name_index: u64,
     target_name_id: u32
-) -> bool
+) -> bool8
     requires name_count <= name_ids.length && name_index <= name_count
     reaches none
     terminates by name_count - name_index {
@@ -495,8 +501,8 @@ machine collect_hidden_names_loop(
     match name_index < conformance_name_ids.length {
         true -> {
             let candidate_name_id: u32 = conformance_name_ids[name_index];
-            let in_surface: bool = surface_contains_name_id(surface_rows, surface_count, 0u64, candidate_name_id);
-            let already_hidden: bool = name_list_contains_id(hidden_name_ids, hidden_name_count, 0u64, candidate_name_id);
+            let in_surface: bool8 = surface_contains_name_id(surface_rows, surface_count, 0u64, candidate_name_id);
+            let already_hidden: bool8 = name_list_contains_id(hidden_name_ids, hidden_name_count, 0u64, candidate_name_id);
             match !in_surface && !already_hidden && hidden_name_count < hidden_name_ids.length {
                 true -> {
                     hidden_name_ids[hidden_name_count] = candidate_name_id;
@@ -534,8 +540,8 @@ machine find_matching_route_loop(
     match route_index < routes.length {
         true -> {
             let route: RequirementRoute = routes[route_index];
-            let symbol_matches: bool = |symbol_map|::symbol_handles_equal(route.requirement_symbol, call_site.target_symbol);
-            let is_selector_call: bool = call_site.argument_count > route.parameter_count && call_site.argument_count - route.parameter_count == 1u64;
+            let symbol_matches: bool8 = |symbol_map|::symbol_handles_equal(route.requirement_symbol, call_site.target_symbol);
+            let is_selector_call: bool8 = call_site.argument_count > route.parameter_count && call_site.argument_count - route.parameter_count == 1u64;
             match symbol_matches && !is_selector_call {
                 true -> RoutedCallBinding {
                         matched: true,
@@ -578,7 +584,7 @@ machine named_requirement_scan_loop(
     rows: @[NamedImplementationRow],
     row_index: u64,
     member_name_id: u32,
-    found_first: bool,
+    found_first: bool8,
     selected_requirement: |symbol_map|::SymbolHandle
 ) -> NamedRequirementLookup
     requires row_index <= rows.length

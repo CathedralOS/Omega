@@ -27,7 +27,7 @@ public machine validate_inert_carrier_with_scratch(
     root_node_index: u64,
     copy_disposition: u8,
     pending_nodes: @mutable [u64],
-    pending_leaving: @mutable [bool],
+    pending_leaving: @mutable [bool8],
     active_nodes: @mutable [u64],
     checked_nodes: @mutable [u64],
     step_budget: u64
@@ -51,7 +51,7 @@ public machine validate_inert_carrier_csr_with_scratch(
     root_node_index: u64,
     copy_disposition: u8,
     pending_nodes: @mutable [u64],
-    pending_leaving: @mutable [bool],
+    pending_leaving: @mutable [bool8],
     visit_state: @mutable [u8],
     step_budget: u64
 ) -> u8

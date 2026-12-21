@@ -12,7 +12,7 @@ public trait Stage05PublicationTests {
 }
 
 machine fail_if(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     match cond {
@@ -223,7 +223,7 @@ machine init_call_chain(
     transition index < machines.length {
         false -> {},
         true -> {
-            let leaf: bool = index + 1u64 == machines.length;
+            let leaf: bool8 = index + 1u64 == machines.length;
             machines[index] = |rch|::MachineReachInput {
                 has_authored_ceiling: leaf,
                 boundary_start: 0u64,
@@ -972,8 +972,8 @@ machine check_claim_identity(
     first_id: u64,
     callee: u64,
     capacity: u64,
-    first_complete: bool,
-    second_complete: bool
+    first_complete: bool8,
+    second_complete: bool8
 )
     requires capacity <= 2u64
     crashes? Trap {
@@ -1425,7 +1425,7 @@ public machine test_claim_bearing_types_reverse_parent_bfs()
         |clm|::ClaimTypeEdge { child_slot: 6u64, parent_slot: 7u64 },
         |clm|::ClaimTypeEdge { child_slot: 7u64, parent_slot: 6u64 }
     ];
-    mutable needs: [bool; 8] = [false, false, false, false, false, true, false, false];
+    mutable needs: [bool8; 8] = [false, false, false, false, false, true, false, false];
     |clm|::propagate_claim_bearing_types_bfs(8u64, @edges[..], @mutable needs[..]);
     fail_if(!needs[0u64] || !needs[1u64] || !needs[2u64] || !needs[3u64] || !needs[4u64] || !needs[5u64]);
     fail_if(needs[6u64] || needs[7u64]);
@@ -1882,7 +1882,7 @@ public machine test_wired_publication_sibling_modules()
     crashes? Trap {
     // claims.omg
     let edges: [|clm|::ClaimTypeEdge; 1] = [|clm|::ClaimTypeEdge { parent_slot: 0u64, child_slot: 1u64 }];
-    mutable walk_flags: [bool; 3] = [false, true, false];
+    mutable walk_flags: [bool8; 3] = [false, true, false];
     |pub_ep|::publication_propagate_claim_bearing_types_bfs(3u64, @edges[..], @mutable walk_flags[..]);
     fail_if(!walk_flags[0u64] || !walk_flags[1u64] || walk_flags[2u64]);
 
@@ -1912,7 +1912,7 @@ public machine test_closed_call_csr_and_policy_sig_buckets()
     mutable offsets: [u32; 5] = [0u32, 0u32, 0u32, 0u32, 0u32];
     mutable targets: [u32; 3] = [0u32, 0u32, 0u32];
     mutable write_sc: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
-    mutable inactive: [bool; 4] = [false, false, false, false];
+    mutable inactive: [bool8; 4] = [false, false, false, false];
     let csr_ok: |rch|::ClosedCallCsrOutcome = |rch|::build_closed_call_csr(
         4u64,
         @pairs[..],
@@ -2062,7 +2062,7 @@ machine fill_provenance_chain(
     transition idx < count {
         false -> {},
         true -> {
-            let is_root: bool = idx == 0u64;
+            let is_root: bool8 = idx == 0u64;
             let parent: u32 = match is_root {
                 true -> 0u32,
                 false -> (idx - 1u64) as u32
@@ -2079,8 +2079,8 @@ machine fill_provenance_chain(
 }
 
 machine dirty_pub_bools(
-    buf: @mutable [bool],
-    val: bool,
+    buf: @mutable [bool8],
+    val: bool8,
     idx: u64
 )
     requires idx <= buf.length
@@ -2100,7 +2100,7 @@ public machine test_unbounded_claim_bfs_csr_and_ceiling_owner_indexed()
     // 80-type reverse-parent chain 79 -> 78 -> ... -> 0 (> legacy 64-type cap).
     mutable edges: [|clm|::ClaimTypeEdge; 79];
     fill_claim_chain(@mutable edges[..], 0u64, 79u64);
-    mutable flags: [bool; 80];
+    mutable flags: [bool8; 80];
     dirty_pub_bools(@mutable flags[..], false, 0u64);
     flags[79u64] = true;
     mutable offsets: [u64; 81];
@@ -2108,7 +2108,7 @@ public machine test_unbounded_claim_bfs_csr_and_ceiling_owner_indexed()
     mutable parent_targets: [u64; 79];
     mutable worklist: [u64; 80];
 
-    let csr_ok: bool = |pub_ep|::publication_propagate_claim_bearing_types_bfs_csr(
+    let csr_ok: bool8 = |pub_ep|::publication_propagate_claim_bearing_types_bfs_csr(
         80u64,
         @edges[..],
         @mutable flags[..],
@@ -2120,7 +2120,7 @@ public machine test_unbounded_claim_bfs_csr_and_ceiling_owner_indexed()
     fail_if(!csr_ok || !flags[0u64] || !flags[40u64] || !flags[79u64]);
 
     // Negative twin: undersized offsets scratch fails closed (`false`).
-    let csr_bad: bool = |pub_ep|::publication_propagate_claim_bearing_types_bfs_csr(
+    let csr_bad: bool8 = |pub_ep|::publication_propagate_claim_bearing_types_bfs_csr(
         80u64,
         @edges[..],
         @mutable flags[..],
@@ -2134,7 +2134,7 @@ public machine test_unbounded_claim_bfs_csr_and_ceiling_owner_indexed()
     // 32-node specialization provenance chain 31 -> 30 -> ... -> 0 (> legacy 16-hop cap).
     mutable pnodes: [|psc|::ProvenanceNode; 32];
     fill_provenance_chain(@mutable pnodes[..], 0u64, 32u64);
-    mutable pvisited: [bool; 32];
+    mutable pvisited: [bool8; 32];
     dirty_pub_bools(@mutable pvisited[..], true, 0u64);
 
     let owner_ok: |psc|::CeilingOwnerResult = |pub_ep|::publication_authored_ceiling_owner_with_scratch(@pnodes[..], 31u32, @mutable pvisited[..]);
@@ -2252,7 +2252,7 @@ public machine test_reach_heapsort_union_unsorted_closure_and_policy_sig_compact
             true -> {
                 // Service IDs stored in reverse order 131, 130, ..., 100; each points to id - 1 except 100.
                 let id: u64 = 131u64 - i;
-                let has_parent: bool = id > 100u64;
+                let has_parent: bool8 = id > 100u64;
                 parents_buf[i] = match has_parent {
                     true -> id - 1u64,
                     false -> 0u64

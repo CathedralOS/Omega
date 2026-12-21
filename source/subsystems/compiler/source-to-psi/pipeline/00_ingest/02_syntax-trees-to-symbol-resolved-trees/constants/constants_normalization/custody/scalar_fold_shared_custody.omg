@@ -34,7 +34,7 @@ public data CustodyLayoutPlan [copy] {
 machine any_split_custody_loop(
     dep_layouts: @[u8],
     index: u64
-) -> bool
+) -> bool8
     requires index <= dep_layouts.length
     terminates by dep_layouts.length - index {
     match index < dep_layouts.length {
@@ -62,7 +62,7 @@ public machine plan_folded_custody_layout(
 // Direct root classification mirroring `closed_shape` and `evaluate`: leaf
 // integer literals and constant alias names avoid allocating traversal stacks.
 public machine classify_closed_scalar_root(
-    is_integer_carrier: bool,
+    is_integer_carrier: bool8,
     root_node_kind: u8
 ) -> u8 {
     match root_node_kind == ROOT_NODE_NAME {
@@ -87,9 +87,9 @@ public machine classify_closed_scalar_root(
 // referenced by slot ordinal (zero `Closed::clone()`) unless they carry call
 // custodies.
 public machine classify_forest_dependency_source(
-    in_forest: bool,
+    in_forest: bool8,
     fold_state: u8,
-    has_call_custody: bool
+    has_call_custody: bool8
 ) -> u8 {
     match in_forest {
         false -> DEP_DECISION_LOAD_RETAINED,

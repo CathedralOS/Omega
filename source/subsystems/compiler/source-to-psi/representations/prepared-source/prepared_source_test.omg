@@ -26,7 +26,7 @@ public trait PreparedSourceTests {
 }
 
 machine require_ok(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     match cond {
@@ -292,7 +292,7 @@ public machine test_default_specialization_distinguishes_identical_provider_argu
     satisfies PreparedSourceTests::run
     crashes? Trap {
     let actual: [u32; 1] = [12u32];
-    let empty_flags: [bool; 0] = [];
+    let empty_flags: [bool8; 0] = [];
     let empty_values: [u64; 0] = [];
     let left: |pst|::MachineTemplate = |pst|::MachineTemplate { symbol: 7, provider: 8 };
     let right: |pst|::MachineTemplate = |pst|::MachineTemplate { symbol: 7, provider: 9 };
@@ -807,7 +807,7 @@ public machine test_prepared_source_values_and_snapshot_unbounded_slices(
     fill_entries_and_schemas(@mutable entries[..], @mutable schemas[..], 0u64, 40u64, 88u64);
 
     mutable wanted_scratch: [|val|::SymbolKey; 72];
-    mutable found_scratch: [bool; 72];
+    mutable found_scratch: [bool8; 72];
     mutable out_constants: [u32; 72];
     mutable out_entries: [|ps|::EntryBinding; 40];
     mutable out_schemas: [|ps|::DomainSchema; 40];

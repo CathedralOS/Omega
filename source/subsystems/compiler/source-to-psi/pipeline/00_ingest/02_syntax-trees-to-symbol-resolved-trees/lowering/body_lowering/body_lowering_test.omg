@@ -36,8 +36,8 @@ machine assert_equal_u32(
 }
 
 machine assert_equal_bool(
-    actual: bool,
-    expected: bool
+    actual: bool8,
+    expected: bool8
 )
     crashes? Trap {
     transition actual == expected {
@@ -399,7 +399,7 @@ public machine test_comparison_match_subject_hoistability()
     stack[6u64] = 0u32;
     stack[7u64] = 0u32;
 
-    let has_hoistable: bool = |gh|::subject_contains_hoistable(@nodes[..], 0u32, @mutable stack[..]);
+    let has_hoistable: bool8 = |gh|::subject_contains_hoistable(@nodes[..], 0u32, @mutable stack[..]);
     assert_equal_bool(has_hoistable, true);
     assert_equal_bool(|gh|::should_hoist_comparison_match_subject(|gh|::GUARD_NODE_BINARY, |gh|::BIN_OP_EQUAL, true, true, has_hoistable, true), true);
     assert_equal_bool(|gh|::should_hoist_comparison_match_subject(|gh|::GUARD_NODE_BINARY, |gh|::BIN_OP_LESS, true, true, has_hoistable, true), false);
@@ -456,16 +456,16 @@ public machine test_scalar_value_call_comparison_hoisting()
 public machine test_wired_body_lowering_entrypoints()
     satisfies Stage02BodyLoweringTests::run
     crashes? Trap {
-    let arity_ok: bool = |entrypoints|::validate_match_arm_pattern_arity(2u32, 2u32);
-    let arity_bad: bool = |entrypoints|::validate_match_arm_pattern_arity(2u32, 1u32);
-    let eq_ok: bool = |entrypoints|::is_equality_operator(|gh|::BIN_OP_EQUAL);
-    let eq_bad: bool = |entrypoints|::is_equality_operator(|gh|::BIN_OP_GREATER);
-    let hoist_ok: bool = |entrypoints|::binary_hoists_right_operand(false);
-    let hoist_skip: bool = |entrypoints|::binary_hoists_right_operand(true);
+    let arity_ok: bool8 = |entrypoints|::validate_match_arm_pattern_arity(2u32, 2u32);
+    let arity_bad: bool8 = |entrypoints|::validate_match_arm_pattern_arity(2u32, 1u32);
+    let eq_ok: bool8 = |entrypoints|::is_equality_operator(|gh|::BIN_OP_EQUAL);
+    let eq_bad: bool8 = |entrypoints|::is_equality_operator(|gh|::BIN_OP_GREATER);
+    let hoist_ok: bool8 = |entrypoints|::binary_hoists_right_operand(false);
+    let hoist_skip: bool8 = |entrypoints|::binary_hoists_right_operand(true);
     let ev_ids: [u32; 2] = [7u32, 9u32];
-    let fwd_ok: bool = |entrypoints|::detect_evidence_forwarding(@ev_ids[..], true, 7u32, true, 9u32);
-    let fwd_bad: bool = |entrypoints|::detect_evidence_forwarding(@ev_ids[..], true, 1u32, true, 2u32);
-    let all_ok: bool = arity_ok && !arity_bad && eq_ok && !eq_bad && hoist_ok && !hoist_skip && fwd_ok && !fwd_bad;
+    let fwd_ok: bool8 = |entrypoints|::detect_evidence_forwarding(@ev_ids[..], true, 7u32, true, 9u32);
+    let fwd_bad: bool8 = |entrypoints|::detect_evidence_forwarding(@ev_ids[..], true, 1u32, true, 2u32);
+    let all_ok: bool8 = arity_ok && !arity_bad && eq_ok && !eq_bad && hoist_ok && !hoist_skip && fwd_ok && !fwd_bad;
     transition all_ok {
         true -> {},
         false -> {

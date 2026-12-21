@@ -10,7 +10,7 @@ public trait DomainCastsAndQueriesTests {
 }
 
 machine require_true(
-    ok: bool
+    ok: bool8
 )
     crashes? Trap
     ensures ok {
@@ -53,7 +53,7 @@ public machine test_domain_cast_run_extraction_and_accounting()
             is_policy: true
         }
     ];
-    mutable is_inner: [bool; 5] = [false, false, false, false, false];
+    mutable is_inner: [bool8; 5] = [false, false, false, false, false];
     let outer_count: u64 = |dca|::mark_inner_cast_entries(@sites[..], @mutable is_inner[..]);
     require_true(outer_count == 1u64);
     require_true(is_inner[1u64]);
@@ -61,9 +61,9 @@ public machine test_domain_cast_run_extraction_and_accounting()
     require_true(!is_inner[3u64]);
 
     // 2. Valid simultaneous accounting: operand carries atoms {1, 2}; cast does `=1 -2 +3(policy)` -> result {1, 3}.
-    let carried: [bool; 5] = [false, true, true, false, false];
-    mutable seen: [bool; 5] = [false, false, false, false, false];
-    mutable result: [bool; 5] = [false, false, false, false, false];
+    let carried: [bool8; 5] = [false, true, true, false, false];
+    mutable seen: [bool8; 5] = [false, false, false, false, false];
+    mutable result: [bool8; 5] = [false, false, false, false, false];
     let ok: |dca|::CastAccountResult = |dca|::account_domain_cast_run(@carried[..], @sites[..], @mutable seen[..], @mutable result[..]);
     require_true(ok.status == 0u8);
     require_true(ok.result_count == 2u64);
@@ -73,8 +73,8 @@ public machine test_domain_cast_run_extraction_and_accounting()
 
     // 3. Unaccounted carried domain atom 2 fails with status 2.
     let partial_entries: [|dca|::CastSite; 1] = [|dca|::CastSite { expr_id: 1u32, operand_id: 0u32, is_first: true, entry_kind: 0u8, atom_id: 1u32, is_policy: false }];
-    mutable seen2: [bool; 5] = [false, false, false, false, false];
-    mutable result2: [bool; 5] = [false, false, false, false, false];
+    mutable seen2: [bool8; 5] = [false, false, false, false, false];
+    mutable result2: [bool8; 5] = [false, false, false, false, false];
     let unaccounted: |dca|::CastAccountResult = |dca|::account_domain_cast_run(@carried[..], @partial_entries[..], @mutable seen2[..], @mutable result2[..]);
     require_true(unaccounted.status == 2u8);
     require_true(unaccounted.offending_atom == 2u32);
@@ -114,8 +114,8 @@ public machine test_domain_cast_run_extraction_and_accounting()
             is_policy: true
         }
     ];
-    mutable seen3: [bool; 5] = [false, false, false, false, false];
-    mutable result3: [bool; 5] = [false, false, false, false, false];
+    mutable seen3: [bool8; 5] = [false, false, false, false, false];
+    mutable result3: [bool8; 5] = [false, false, false, false, false];
     let pol_err: |dca|::CastAccountResult = |dca|::account_domain_cast_run(@carried[..], @dup_pol[..], @mutable seen3[..], @mutable result3[..]);
     require_true(pol_err.status == 5u8);
     require_true(pol_err.offending_atom == 4u32);
@@ -247,7 +247,7 @@ public machine test_domain_cast_keep_reuse_and_policy_conflict_scan()
 
     // Removing one policy and adding another leaves only 1 surviving policy -> no conflict.
     let swap_kinds: [u8; 2] = [|cov|::ENTRY_KIND_REMOVE, |cov|::ENTRY_KIND_ADD];
-    let both_policy: [bool; 2] = [true, true];
+    let both_policy: [bool8; 2] = [true, true];
     require_true(!|cov|::has_competing_arithmetic_policies(@swap_kinds[..], @both_policy[..]));
 
     // Keeping one policy and adding another leaves 2 surviving policies -> conflict!
@@ -365,7 +365,7 @@ public machine test_wired_all_domain_casts_and_queries_entrypoints()
 
     // 2. domain_cast_accounting.omg (empty cast sites marks 0)
     let empty_sites: [|dca|::CastSite; 0] = [];
-    mutable flags: [bool; 0] = [];
+    mutable flags: [bool8; 0] = [];
     require_true(|dcqe|::dcq_mark_inner_cast_entries(@empty_sites[..], @mutable flags[..]) == 0u64);
 
     // 3. owner_and_step_accounting.omg (exact vs non-exact carried domain)

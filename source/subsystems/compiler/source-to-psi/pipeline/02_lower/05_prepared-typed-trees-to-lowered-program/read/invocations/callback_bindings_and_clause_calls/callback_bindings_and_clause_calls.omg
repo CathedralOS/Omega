@@ -24,10 +24,10 @@ public machine verify_static_argument_selection(
 }
 
 public machine collect_forwarded_machine_binders(
-    has_application: bool,
+    has_application: bool8,
     explicit_entries: @[|cb|::ForwardedInput],
     explicit_count: u64,
-    same_instantiation: bool,
+    same_instantiation: bool8,
     binding_kinds: @[u64],
     binding_count: u64,
     out: @mutable [|cb|::ForwardedPair]
@@ -36,10 +36,10 @@ public machine collect_forwarded_machine_binders(
 }
 
 public machine collect_forwarded_machine_binders_indexed(
-    has_application: bool,
+    has_application: bool8,
     explicit_entries: @[|cb|::ForwardedInput],
     explicit_count: u64,
-    same_instantiation: bool,
+    same_instantiation: bool8,
     binding_kinds: @[u64],
     binding_count: u64,
     callee_slots: @mutable [u64],
@@ -59,7 +59,7 @@ public machine collect_forwarded_machine_binders_indexed(
 }
 
 public machine evaluate_callable_application_arguments(
-    has_callee_context: bool,
+    has_callee_context: bool8,
     args: @[|cb|::CallbackArgEntry],
     arg_count: u64
 ) -> |cb|::ApplicationBindResult {
@@ -67,7 +67,7 @@ public machine evaluate_callable_application_arguments(
 }
 
 public machine evaluate_record_application_arguments(
-    has_callee_context: bool,
+    has_callee_context: bool8,
     members: @[|cb|::RecordMemberEntry],
     member_count: u64
 ) -> |cb|::ApplicationBindResult {
@@ -86,7 +86,7 @@ public machine classify_dispatch_tail(
 public machine evaluate_guarded_chain(
     arms: @[|d|::GuardedArmInput],
     arm_count: u64,
-    closed_only: bool
+    closed_only: bool8
 ) -> |d|::GuardedChainResult {
     |d|::evaluate_guarded_chain(arms, arm_count, closed_only)
 }
@@ -95,7 +95,7 @@ public machine evaluate_sum_structural_dispatch(
     arms: @[|d|::SumArmInput],
     arm_count: u64,
     case_count: u64,
-    closed_only: bool
+    closed_only: bool8
 ) -> |d|::SumDispatchResult {
     |d|::evaluate_sum_structural_dispatch(arms, arm_count, case_count, closed_only)
 }
@@ -103,7 +103,7 @@ public machine evaluate_sum_structural_dispatch(
 public machine evaluate_record_structural_dispatch(
     arms: @[|d|::RecordArmInput],
     arm_count: u64,
-    closed_only: bool
+    closed_only: bool8
 ) -> |d|::RecordDispatchResult {
     |d|::evaluate_record_structural_dispatch(arms, arm_count, closed_only)
 }

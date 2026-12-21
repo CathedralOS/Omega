@@ -25,13 +25,13 @@ public const NO_PARENT: u64 = 18446744073709551615u64;
 public const MAX_DECLARED_DOMAINS: u64 = 4u64;
 
 public data DomainAppMeta [copy] {
-    has_application: bool;
-    is_closed: bool;
-    all_args_admitted_in_scope: bool;
-    all_args_valid_identity: bool;
-    invariant_or_same_identity: bool;
-    has_prepared_definition: bool;
-    has_preparation_error: bool;
+    has_application: bool8;
+    is_closed: bool8;
+    all_args_admitted_in_scope: bool8;
+    all_args_valid_identity: bool8;
+    invariant_or_same_identity: bool8;
+    has_prepared_definition: bool8;
+    has_preparation_error: bool8;
 }
 
 public data DomainSet4 [copy] {
@@ -44,9 +44,9 @@ public data DomainSet4 [copy] {
 
 public data DomainTheoryNode [copy] {
     domain_id: u64;
-    has_theory: bool;
+    has_theory: bool8;
     parent_index: u64;
-    is_core_policy: bool;
+    is_core_policy: bool8;
 }
 
 public data RefinementResult [copy] {
@@ -79,9 +79,9 @@ public machine core_policy_of_vocab(
 // Single-lookup domain theory resolution mirroring `domain_theory_in_scope`.
 public machine resolve_domain_theory(
     meta: DomainAppMeta,
-    has_scope: bool
+    has_scope: bool8
 ) -> u64 {
-    let open_disallowed: bool = meta.has_application && !meta.is_closed && !(has_scope && meta.all_args_valid_identity && meta.all_args_admitted_in_scope
+    let open_disallowed: bool8 = meta.has_application && !meta.is_closed && !(has_scope && meta.all_args_valid_identity && meta.all_args_admitted_in_scope
         && meta.invariant_or_same_identity);
     match open_disallowed {
         true -> STATUS_UNSUPPORTED,
@@ -97,7 +97,7 @@ public machine domain_set_contains_slice(
     domains: @[u64],
     domain_count: u64,
     domain_id: u64
-) -> bool {
+) -> bool8 {
     match domain_count > domains.length {
         true -> false,
         false -> scan(domains, domain_count, domain_id, 0u64)
@@ -108,7 +108,7 @@ public machine domain_set_contains_slice(
         domain_count: u64,
         domain_id: u64,
         domain_index: u64
-    ) -> bool
+    ) -> bool8
         requires domain_count <= domains.length && domain_index <= domain_count
         terminates by domain_count - domain_index {
         transition domain_index < domain_count {
@@ -147,7 +147,7 @@ public machine domain_set_insert_into(
 public machine domain_set_contains(
     set: DomainSet4,
     domain_id: u64
-) -> bool {
+) -> bool8 {
     (set.len >= 1u64 && set.d0 == domain_id) || (set.len >= 2u64 && set.d1 == domain_id) || (set.len >= 3u64 && set.d2 == domain_id) || (set.len >= 4u64
         && set.d3 == domain_id)
 }
@@ -274,7 +274,7 @@ public machine check_scalar_domain_cast_slice(
     before_domains: @[u64],
     before_count: u64,
     after_ids: @[u64],
-    after_is_policy: @[bool]
+    after_is_policy: @[bool8]
 ) -> u64 {
     match before_carrier != after_carrier || before_count > before_domains.length || after_ids.length != after_is_policy.length {
         true -> STATUS_VIOLATION,
@@ -285,7 +285,7 @@ public machine check_scalar_domain_cast_slice(
         before_domains: @[u64],
         before_count: u64,
         after_ids: @[u64],
-        after_is_policy: @[bool],
+        after_is_policy: @[bool8],
         domain_index: u64
     ) -> u64
         requires domain_index <= after_ids.length
@@ -307,7 +307,7 @@ public machine check_scalar_domain_cast(
     after_carrier: u64,
     before_domains: DomainSet4,
     after_ids: @[u64],
-    after_is_policy: @[bool]
+    after_is_policy: @[bool8]
 ) -> u64 {
     let before_buffer: [u64; 4] = [
         before_domains.d0,

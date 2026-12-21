@@ -22,7 +22,7 @@ machine assert_eq_u64(
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     match cond {
@@ -161,8 +161,8 @@ public machine test_refinement_chain_and_scalar_domain_cast()
     // Scalar clause domain cast: adding a core policy marker passes; adding a declared domain refuses.
     let before_dom: |dom|::DomainSet4 = |dom|::DomainSet4 { len: 1u64, d0: 10u64, d1: 0u64, d2: 0u64, d3: 0u64 };
     let after_ids: [u64; 2] = [10u64, 99u64];
-    let after_pol_ok: [bool; 2] = [false, true];
-    let after_pol_bad: [bool; 2] = [false, false];
+    let after_pol_ok: [bool8; 2] = [false, true];
+    let after_pol_bad: [bool8; 2] = [false, false];
     assert_eq_u64(|dom|::check_scalar_domain_cast(1u64, 1u64, before_dom, @after_ids[..], @after_pol_ok[..]), |dom|::STATUS_OK);
     assert_eq_u64(|dom|::check_scalar_domain_cast(1u64, 1u64, before_dom, @after_ids[..], @after_pol_bad[..]), |dom|::STATUS_VIOLATION);
     assert_eq_u64(|dom|::check_scalar_domain_cast(1u64, 2u64, before_dom, @after_ids[..], @after_pol_ok[..]), |dom|::STATUS_VIOLATION);
@@ -385,8 +385,8 @@ public machine test_domains_unbounded_slices_exceed_legacy_cap()
 
     // Scalar domain cast over the 16-domain slice: existing domain + policy passes; undeclared domain or invalid count fails.
     let after_ids: [u64; 3] = [100u64, 115u64, 999u64];
-    let after_pol_ok: [bool; 3] = [false, false, true];
-    let after_pol_bad: [bool; 3] = [false, false, false];
+    let after_pol_ok: [bool8; 3] = [false, false, true];
+    let after_pol_bad: [bool8; 3] = [false, false, false];
     assert_eq_u64(|dom|::check_scalar_domain_cast_slice(1u64, 1u64, @domain_buf[..], closed.count, @after_ids[..], @after_pol_ok[..]), |dom|::STATUS_OK);
     assert_eq_u64(|dom|::check_scalar_domain_cast_slice(1u64, 1u64, @domain_buf[..], closed.count, @after_ids[..], @after_pol_bad[..]), |dom|::STATUS_VIOLATION);
     assert_eq_u64(|dom|::check_scalar_domain_cast_slice(1u64, 1u64, @domain_buf[..], 17u64, @after_ids[..], @after_pol_ok[..]), |dom|::STATUS_VIOLATION);

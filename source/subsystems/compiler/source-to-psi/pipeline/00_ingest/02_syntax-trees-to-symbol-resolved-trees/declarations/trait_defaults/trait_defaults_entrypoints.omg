@@ -2,14 +2,14 @@ use closure_precheck_and_handles.omg as cph;
 use trait_defaults.omg as td;
 
 public machine plan_conformance_synthesis(
-    has_closure_defaults: bool,
+    has_closure_defaults: bool8,
     sealed_kind: |td|::SealedIntrinsicKind
 ) -> |cph|::ConformanceSynthesisPlan {
     |cph|::plan_conformance_synthesis(has_closure_defaults, sealed_kind)
 }
 
 public machine check_refinement_base_application(
-    has_base_trait: bool,
+    has_base_trait: bool8,
     expected_types: u64,
     actual_types: u64,
     expected_lifetimes: u64,
@@ -20,13 +20,13 @@ public machine check_refinement_base_application(
 
 public machine needs_trait_default_synthesis(
     items: @[|td|::RootItemSynthesisKind]
-) -> bool {
+) -> bool8 {
     |td|::needs_trait_default_synthesis(items)
 }
 
 public machine needs_implementation_param_filter(
     roles: @[|td|::TypeParamRoleKind]
-) -> bool {
+) -> bool8 {
     |td|::needs_implementation_param_filter(roles)
 }
 
@@ -35,8 +35,8 @@ public machine trait_closure_has_defaults(
     edges: @[|td|::ParentEdge],
     root_idx: u64,
     stack: @mutable [u64],
-    visited: @mutable [bool]
-) -> bool {
+    visited: @mutable [bool8]
+) -> bool8 {
     |cph|::trait_closure_has_defaults(nodes, edges, root_idx, stack, visited)
 }
 
@@ -45,7 +45,7 @@ public machine collect_requirement_closure_checked(
     edges: @[|td|::ParentEdge],
     root_idx: u64,
     stack: @mutable [u64],
-    visited: @mutable [bool],
+    visited: @mutable [bool8],
     seen: @mutable [|td|::RequirementKey]
 ) -> |td|::ClosureCollectResult
     ensures result.count <= seen.length {

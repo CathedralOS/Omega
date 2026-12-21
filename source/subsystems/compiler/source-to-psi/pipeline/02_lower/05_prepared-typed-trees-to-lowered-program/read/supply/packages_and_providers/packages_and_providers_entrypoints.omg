@@ -13,13 +13,13 @@ public machine sym_key(
 public machine sym_key_eq(
     a: |packages|::SymbolKey,
     b: |packages|::SymbolKey
-) -> bool {
+) -> bool8 {
     |packages|::sym_key_eq(a, b)
 }
 
 public machine selected_member_instance(
-    target_has_closed_req: bool,
-    member_is_generic: bool,
+    target_has_closed_req: bool8,
+    member_is_generic: bool8,
     member: |packages|::SymbolKey,
     requirement: |packages|::SymbolKey,
     target: |packages|::SymbolKey,
@@ -35,10 +35,10 @@ public machine err_method_bodies_capacity(
 }
 
 public machine conformance_method_bodies_into(
-    required_is_generic: bool,
-    has_prepared_header: bool,
+    required_is_generic: bool8,
+    has_prepared_header: bool8,
     prepared_header: |packages|::SymbolKey,
-    keeps_declared_signatures: bool,
+    keeps_declared_signatures: bool8,
     required_symbol: |packages|::SymbolKey,
     supplied_symbol: |packages|::SymbolKey,
     receipts: @[|provider_methods|::SpecializationReceipt],
@@ -68,7 +68,7 @@ public machine empty_provider_row(
 
 public machine has_native_provider_owner(
     machine_info: @|providers|::NativeProviderMachine
-) -> bool {
+) -> bool8 {
     |providers|::has_native_provider_owner(machine_info)
 }
 
@@ -107,7 +107,7 @@ public machine visited_handle_set_contains_slices(
     entries: @[|packages|::SymbolKey],
     slots: @[u32],
     handle_key: |packages|::SymbolKey
-) -> bool {
+) -> bool8 {
     |packages|::visited_handle_set_contains_slices(state, entries, slots, handle_key)
 }
 

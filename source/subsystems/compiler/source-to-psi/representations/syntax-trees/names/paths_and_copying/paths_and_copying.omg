@@ -15,7 +15,7 @@ use static_arg_remap.omg as sar;
 
 // 1. body_copy_rules.omg
 public machine pac_decide_supplied_type_disposition(
-    from_lexical_binder: bool,
+    from_lexical_binder: bool8,
     alias_origin_count: u64
 ) -> |bcr|::SuppliedTypeDisposition {
     |bcr|::decide_supplied_type_disposition(from_lexical_binder, alias_origin_count)

@@ -26,14 +26,14 @@ public machine trace(
     values: @[Place],
     slot: u64,
     path: @mutable Projection
-) -> bool
+) -> bool8
     terminates by slot {
     transition {
         slot >= program.insts.length || slot >= (program.inst_count as u64) -> false,
         _ -> {
             let op: |ir|::LoweredInst = program.insts[slot];
             let base: u64 = op.arg_a as u64;
-            let write: bool = op.op == |ir|::OP_FIELD_WRITE;
+            let write: bool8 = op.op == |ir|::OP_FIELD_WRITE;
             let depth: u64 = path.count;
             transition {
                 // A deferred index carries only its checked segment. Its
@@ -104,7 +104,7 @@ public machine trace(
 public machine nominal(
     pool: @|types|::TypePool,
     ty: u32
-) -> bool {
+) -> bool8 {
     let kind: u8 = |types|::type_kind(pool, ty);
     kind == |types|::TY_KIND_DATA || kind == |types|::TY_KIND_GENERIC_INSTANCE
 }
@@ -114,7 +114,7 @@ public machine nominal(
 public machine owned_call_type(
     pool: @|types|::TypePool,
     ty: u32
-) -> bool {
+) -> bool8 {
     nominal(pool, ty) || |types|::type_kind(pool, ty) == |types|::TY_KIND_ARRAY
 }
 
@@ -167,8 +167,8 @@ public machine append_path(
     path: @Projection,
     input: @mutable |codec|::CanonicalPublishInput,
     remaining: u64,
-    omit_leaf: bool
-) -> bool
+    omit_leaf: bool8
+) -> bool8
     terminates by remaining {
     let at: u64 = input.path_seg_count;
     transition {
@@ -247,7 +247,7 @@ public machine transfer(
     input: @mutable |codec|::CanonicalPublishInput
 ) -> Place {
     mutable path: Projection;
-    let valid: bool = trace(typed, program, map, input, values, slot, @mutable path);
+    let valid: bool8 = trace(typed, program, map, input, values, slot, @mutable path);
     let root: u64 = path.root;
     let invalid: Place = Place { .. };
     transition {
@@ -286,7 +286,7 @@ public machine write_reborrow(
     program: @|ir|::LoweredProgram,
     slot: u64,
     reference: u32
-) -> bool {
+) -> bool8 {
     let next: u64 = slot +| 1;
     transition next < program.insts.length && next < (program.inst_count as u64) {
         false -> false,
@@ -332,7 +332,7 @@ public machine lend(
         _ -> {
             mutable path: Projection;
             let target: u64 = source - 1;
-            let valid: bool = trace(typed, program, map, input, values, target, @mutable path);
+            let valid: bool8 = trace(typed, program, map, input, values, target, @mutable path);
             let root: u64 = path.root;
             let place: u64 = match valid && root < slot && root < values.length {
                 true -> projected_root(input, values[root], @mutable path),
@@ -385,7 +385,7 @@ public machine lend(
         typed: @|types|::TypedSyntaxSideTable,
         local: |ir|::LoweredLocal,
         requested: u32
-    ) -> bool {
+    ) -> bool8 {
         match |types|::type_kind(@typed.pool, local.type_id) == |types|::TY_KIND_REFERENCE {
             true -> |types|::reference_access_forms(|types|::type_data_b(@typed.pool, local.type_id), requested),
             false -> requested == |types|::REF_ACCESS_SHARED || local.is_mutable

@@ -22,19 +22,19 @@ public data ExistingSelectionEntry [copy] {
     compiler_partition: u32;
     target_kind: u8;
     target_symbol: u32;
-    source_is_selected: bool;
+    source_is_selected: bool8;
 }
 
 public data ExistingLookupQuery [copy] {
     source_span_key: u64;
     kind: u8;
-    has_exposure_filter: bool;
+    has_exposure_filter: bool8;
     exposure: u8;
     compiler_partition: u32;
-    candidate_is_resolved: bool;
+    candidate_is_resolved: bool8;
     candidate_symbol: u32;
-    candidate_is_machine_target: bool;
-    candidate_source_is_selected: bool;
+    candidate_is_machine_target: bool8;
+    candidate_source_is_selected: bool8;
 }
 
 public data ExistingLookupResult [copy] {
@@ -45,42 +45,42 @@ public data ExistingLookupResult [copy] {
 public machine machine_ordinal_in_selection_cohort(
     ordinal: u32,
     first_machine: u32,
-    has_seeded_completed: bool,
-    is_in_seeded_completed: bool
-) -> bool {
+    has_seeded_completed: bool8,
+    is_in_seeded_completed: bool8
+) -> bool8 {
     ordinal >= first_machine || !has_seeded_completed || is_in_seeded_completed
 }
 
 public machine call_statement_needs_authored_selection(
-    ack_is_source_origin: bool,
-    is_source_special_form: bool,
-    already_has_selection: bool,
+    ack_is_source_origin: bool8,
+    is_source_special_form: bool8,
+    already_has_selection: bool8,
     span_start: u32,
     span_end: u32
-) -> bool {
+) -> bool8 {
     ack_is_source_origin && !is_source_special_form && !already_has_selection && span_start < span_end
 }
 
 public machine transition_target_needs_authored_selection(
-    is_named_target: bool,
-    already_has_selection: bool,
+    is_named_target: bool8,
+    already_has_selection: bool8,
     span_start: u32,
     span_end: u32
-) -> bool {
+) -> bool8 {
     is_named_target && !already_has_selection && span_start < span_end
 }
 
 public machine call_needs_static_site_collection(
     machine_arg_count: u32,
     existing_selection_count: u32
-) -> bool {
+) -> bool8 {
     machine_arg_count > 0u32 || existing_selection_count > 0u32
 }
 
 public machine validate_conformance_reference_selection(
-    has_authored_span: bool,
-    realization_symbol_valid: bool
-) -> bool {
+    has_authored_span: bool8,
+    realization_symbol_valid: bool8
+) -> bool8 {
     !has_authored_span || realization_symbol_valid
 }
 
@@ -88,7 +88,7 @@ machine lookup_existing_loop(
     entries: @[ExistingSelectionEntry],
     index: u64,
     query: ExistingLookupQuery,
-    has_retained: bool,
+    has_retained: bool8,
     retained_occurrence: u32
 ) -> ExistingLookupResult
     requires index <= entries.length
@@ -104,7 +104,7 @@ machine lookup_existing_loop(
             },
         true -> {
             let row: ExistingSelectionEntry = entries[index];
-            let matches_key: bool = row.source_span_key == query.source_span_key && row.kind == query.kind && row.compiler_partition == query.compiler_partition
+            let matches_key: bool8 = row.source_span_key == query.source_span_key && row.kind == query.kind && row.compiler_partition == query.compiler_partition
                 && (!query.has_exposure_filter || row.exposure == query.exposure);
             match matches_key {
                 false -> lookup_existing_loop(entries, index + 1u64, query, has_retained, retained_occurrence),
@@ -115,7 +115,7 @@ machine lookup_existing_loop(
                                 occurrence_id: row.occurrence_id
                             },
                         false -> {
-                            let is_active_cohort_reclass: bool = query.kind == KIND_CALL && row.target_kind == SEL_TARGET_RESOLVED && query.candidate_is_resolved
+                            let is_active_cohort_reclass: bool8 = query.kind == KIND_CALL && row.target_kind == SEL_TARGET_RESOLVED && query.candidate_is_resolved
                                 && row.target_symbol != query.candidate_symbol && query.candidate_is_machine_target && !row.source_is_selected
                                 && query.candidate_source_is_selected;
                             match is_active_cohort_reclass {
@@ -148,7 +148,7 @@ machine contains_u32_loop(
     index: u64,
     limit: u64,
     target: u32
-) -> bool
+) -> bool8
     requires index <= limit
     terminates by limit - index {
     match index < limit && index < items.length {

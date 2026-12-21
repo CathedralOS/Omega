@@ -46,9 +46,9 @@ public machine natural_order(
 }
 
 public machine validate_within_ranking(
-    has_ranking: bool,
+    has_ranking: bool8,
     measure_count: u64,
-    measure_is_slot: bool,
+    measure_is_slot: bool8,
     measure_slot: u64,
     formal_count: u64
 ) -> |no|::RankingCheckResult {
@@ -104,7 +104,7 @@ public machine source_head_is_readable(
     symbols: @[|vt|::SymbolRow],
     scope: @[|vt|::ScopeEntry],
     handle: u64
-) -> bool {
+) -> bool8 {
     |vt|::source_head_is_readable(refs, symbols, scope, handle)
 }
 
@@ -113,7 +113,7 @@ public machine declared_value_shape(
     symbols: @[|vt|::SymbolRow],
     scope: @[|vt|::ScopeEntry],
     subs: @[|vt|::SubstitutionEntry],
-    reading_schema: bool,
+    reading_schema: bool8,
     handle: u64
 ) -> u64 {
     |vt|::declared_value_shape(refs, symbols, scope, subs, reading_schema, handle)
@@ -131,7 +131,7 @@ public machine storage_carrier_into(
     refs: @[|vt|::TypeRefRow],
     purpose: u64,
     handle: u64,
-    visited: @mutable [bool]
+    visited: @mutable [bool8]
 ) -> |vt|::CarrierResult {
     |vt|::storage_carrier_into(refs, purpose, handle, visited)
 }
@@ -150,7 +150,7 @@ public machine scalar_type(
 public machine domain_set_contains(
     domains: |vt|::DomainSet4,
     domain_id: u64
-) -> bool {
+) -> bool8 {
     |vt|::domain_set_contains(domains, domain_id)
 }
 
@@ -163,8 +163,8 @@ public machine domain_set_push(
 
 public machine type_qualification(
     constraints: @[|vt|::ConstraintRow],
-    is_integer_carrier: bool,
-    is_unbounded_integer: bool,
+    is_integer_carrier: bool8,
+    is_unbounded_integer: bool8,
     initial_policy: u64
 ) -> |vt|::QualificationState {
     |vt|::type_qualification(constraints, is_integer_carrier, is_unbounded_integer, initial_policy)
@@ -173,6 +173,6 @@ public machine type_qualification(
 public machine result_type_is_unit(
     refs: @[|vt|::TypeRefRow],
     handle: u64
-) -> bool {
+) -> bool8 {
     |vt|::result_type_is_unit(refs, handle)
 }

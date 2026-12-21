@@ -9,19 +9,19 @@ use witnesses.omg as wit;
 public machine elaboration_should_build_boundary_lookup_index(
     supplied_count: u64,
     boundary_count: u64
-) -> bool {
+) -> bool8 {
     |prov_sel|::should_build_boundary_lookup_index(supplied_count, boundary_count)
 }
 
 public machine elaboration_should_probe_static_providers(
     static_provider_count: u64
-) -> bool {
+) -> bool8 {
     |prov_sel|::should_probe_static_providers(static_provider_count)
 }
 
 public machine elaboration_requirements_strictly_ascending(
     requirements: @[u64]
-) -> bool {
+) -> bool8 {
     |prg|::requirements_strictly_ascending(requirements)
 }
 
@@ -98,6 +98,6 @@ public machine elaboration_filter_displaced_store_candidates(
 public machine elaboration_sorted_u64_contains(
     sorted_ids: @[u64],
     target_id: u64
-) -> bool {
+) -> bool8 {
     |wit|::sorted_u64_contains(sorted_ids, target_id)
 }

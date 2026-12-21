@@ -23,7 +23,7 @@ public trait DemandedPolicyDomainsTests {
 }
 
 machine assert_true(
-    condition: bool
+    condition: bool8
 )
     crashes? Trap
     ensures condition {
@@ -414,7 +414,7 @@ machine check_candidate_capacity(
     mutable seen_expr_epochs: [u32; 16];
     mutable scratch_worklist: [|demanded|::WorkItem; 32];
     mutable scratch_specs: [|demanded|::SymbolPair; 8];
-    mutable visited_dep_rows: [bool; 8];
+    mutable visited_dep_rows: [bool8; 8];
     mutable seen_unindexed: [|reflection|::SymbolKey; 16];
     mutable output_handles: [u32; 8];
 
@@ -683,7 +683,7 @@ public machine test_zero_init_patterns_statement_arena_and_superseded_copies()
     mutable seen_expr_epochs: [u32; 16];
     mutable scratch_worklist: [|demanded|::WorkItem; 32];
     mutable scratch_specs: [|demanded|::SymbolPair; 8];
-    mutable visited_dep_rows: [bool; 8];
+    mutable visited_dep_rows: [bool8; 8];
     mutable seen_unindexed: [|reflection|::SymbolKey; 16];
     mutable output_handles: [u32; 8];
 
@@ -962,7 +962,7 @@ public machine test_boundary_entry_bindings_only_described_and_alias_error()
     mutable seen_expr_epochs: [u32; 16];
     mutable scratch_worklist: [|demanded|::WorkItem; 32];
     mutable scratch_specs: [|demanded|::SymbolPair; 8];
-    mutable visited_dep_rows: [bool; 8];
+    mutable visited_dep_rows: [bool8; 8];
     mutable seen_unindexed: [|reflection|::SymbolKey; 16];
     mutable output_handles: [u32; 8];
 

@@ -21,14 +21,14 @@ public machine invalid_type_handle(
 
 public machine is_valid_type_handle(
     handle: |idx|::TypeHandle
-) -> bool {
+) -> bool8 {
     |idx|::is_valid_type_handle(handle)
 }
 
 public machine type_handles_equal(
     left_handle: |idx|::TypeHandle,
     right_handle: |idx|::TypeHandle
-) -> bool {
+) -> bool8 {
     |idx|::type_handles_equal(left_handle, right_handle)
 }
 
@@ -95,7 +95,7 @@ public machine instantiate(
 
 public machine is_ok(
     typed: @|side|::TypedSyntaxSideTable
-) -> bool {
+) -> bool8 {
     |side|::is_ok(typed)
 }
 
@@ -123,7 +123,7 @@ public machine intern_type(
 public machine primitive_layout_query(
     pool: @|side|::TypePool,
     subject: u32,
-    alignment: bool
+    alignment: bool8
 ) -> |side|::LayoutQueryResult {
     |side|::primitive_layout_query(pool, subject, alignment)
 }

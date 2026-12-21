@@ -33,7 +33,7 @@ public machine provider_application_id_default(
 
 public machine provider_application_id_is_valid(
     id: ProviderApplicationId
-) -> bool
+) -> bool8
     reaches none {
     id.index != 0u32
 }
@@ -41,7 +41,7 @@ public machine provider_application_id_is_valid(
 public machine provider_application_id_eq(
     a: ProviderApplicationId,
     b: ProviderApplicationId
-) -> bool
+) -> bool8
     reaches none {
     a.index == b.index && a.generation == b.generation
 }
@@ -49,7 +49,7 @@ public machine provider_application_id_eq(
 // --- NativeBindingSelection & NativeBuildSupply -----------------------------
 
 public data NativeBindingSelection [copy] {
-    has_application: bool;
+    has_application: bool8;
     application: ProviderApplicationId;
     subject: |sym|::SymbolHandle;
     requirement: |sym|::SymbolHandle;
@@ -120,10 +120,10 @@ public const OP_FAM_ERR_AMBIGUOUS_COORDINATE: u8 = 3u8;
 public data ProviderSelectionIdentity [copy] {
     symbol: |sym|::SymbolHandle;
     application: ProviderApplicationId;
-    applied: bool;
-    has_application_identity: bool;
+    applied: bool8;
+    has_application_identity: bool8;
     application_identity: |cu|::TextSpan;
-    has_package: bool;
+    has_package: bool8;
     package: |sp|::PackageKeyIdentity;
     canonical_path: |cu|::TextSpan;
     authored_path: |cu|::TextSpan;
@@ -136,7 +136,7 @@ public data ProviderOperatorFamilyCoordinate [copy] {
 }
 
 public data ProviderOperatorFamilySelection [copy] {
-    has_package: bool;
+    has_package: bool8;
     package: |sp|::PackageKeyIdentity;
     canonical_path: |cu|::TextSpan;
     authored_path: |cu|::TextSpan;
@@ -151,7 +151,7 @@ public data ProviderSelectionSubject [copy] {
 }
 
 public data ProviderSelection [copy] {
-    has_target: bool;
+    has_target: bool8;
     target: u8;
     subject: ProviderSelectionSubject;
     provider_type: ProviderSelectionIdentity;
@@ -162,7 +162,7 @@ public data ProviderSelection [copy] {
 }
 
 public data TargetProviderDefaults [copy] {
-    has_target: bool;
+    has_target: bool8;
     target: |cu|::TextSpan;
     machine_start: u64;
     machine_len: u64;
@@ -223,7 +223,7 @@ machine span_eq_in_pool(
     pool: @[u8],
     a: |cu|::TextSpan,
     b: |cu|::TextSpan
-) -> bool
+) -> bool8
     reaches none {
     match a.len == b.len && a.start <= MAX_POOL_LEN && a.len <= MAX_POOL_LEN && a.start + a.len <= pool.length && b.start <= MAX_POOL_LEN && b.len <= MAX_POOL_LEN
             && b.start + b.len <= pool.length {
@@ -257,7 +257,7 @@ public machine build_provider_operator_family_coordinates(
         coords: @[ProviderOperatorFamilyCoordinate],
         pool: @[u8],
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires idx <= coords.length
         reaches none
         terminates by coords.length - idx {
@@ -277,7 +277,7 @@ public machine build_provider_operator_family_coordinates(
         pool: @[u8],
         left: ProviderOperatorFamilyCoordinate,
         right: ProviderOperatorFamilyCoordinate
-    ) -> bool
+    ) -> bool8
         reaches none {
         let ls: |cu|::TextSpan = left.requirement_identity;
         let rs: |cu|::TextSpan = right.requirement_identity;
@@ -407,7 +407,7 @@ public machine build_provider_operator_family_coordinates(
 
 public machine subject_has_package(
     subject: ProviderSelectionSubject
-) -> bool
+) -> bool8
     reaches none {
     match subject.kind == SUBJ_BOUNDARY_OPERATOR_FAMILY {
         true -> subject.family.has_package,
@@ -447,11 +447,11 @@ public machine subject_authored_path(
 
 machine opt_span_eq(
     pool: @[u8],
-    has_a: bool,
+    has_a: bool8,
     a: |cu|::TextSpan,
-    has_b: bool,
+    has_b: bool8,
     b: |cu|::TextSpan
-) -> bool
+) -> bool8
     reaches none {
     match has_a == has_b {
         false -> false,
@@ -464,11 +464,11 @@ machine opt_span_eq(
 }
 
 machine opt_package_eq(
-    has_a: bool,
+    has_a: bool8,
     a: |sp|::PackageKeyIdentity,
-    has_b: bool,
+    has_b: bool8,
     b: |sp|::PackageKeyIdentity
-) -> bool
+) -> bool8
     reaches none {
     match has_a == has_b {
         false -> false,
@@ -484,7 +484,7 @@ public machine subject_same_declaration_as(
     left: ProviderSelectionSubject,
     right: ProviderSelectionSubject,
     text_pool: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     match left.kind == right.kind {
         false -> false,
@@ -528,16 +528,16 @@ public const REQ_ERR_OTHER_CLOSED_REQ: u8 = 5u8;
 public const REQ_ERR_LOST_COMPLETE_APP: u8 = 6u8;
 
 public data RequirementOwnerFacts [copy] {
-    found: bool;
+    found: bool8;
     owner_symbol: |sym|::SymbolHandle;
-    owner_is_boundary: bool;
+    owner_is_boundary: bool8;
     signature_symbol: |sym|::SymbolHandle;
-    has_closed_template: bool;
+    has_closed_template: bool8;
     closed_template: |sym|::SymbolHandle;
-    declaration_in_owner_sigs: bool;
+    declaration_in_owner_sigs: bool8;
     owner_type_param_count: u64;
     owner_lifetime_param_count: u64;
-    has_closed_app: bool;
+    has_closed_app: bool8;
     closed_app_declaring_trait: |sym|::SymbolHandle;
     closed_app_signature_symbol: |sym|::SymbolHandle;
 }

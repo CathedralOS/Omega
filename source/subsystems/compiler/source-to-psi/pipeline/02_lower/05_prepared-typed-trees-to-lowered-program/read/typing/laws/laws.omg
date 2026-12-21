@@ -19,7 +19,7 @@ public machine plan_named_law_header(
 
 public machine build_named_cases(
     domain_count: u64,
-    has_data_definition: bool,
+    has_data_definition: bool8,
     sum_first_decl: u64,
     case_descs: @[|nl|::GenericCaseDesc],
     field_kinds: @[u64],
@@ -75,7 +75,7 @@ public machine translate_integer_scalar(
     vocab: |ti|::IntegerVocabState,
     scalar: |ti|::ScalarTermRow,
     indices: @[u64],
-    has_payload: bool,
+    has_payload: bool8,
     own_case_id: u64,
     payload: @[|ti|::PayloadFieldBinding]
 ) -> |ti|::TermTranslationResult {
@@ -87,7 +87,7 @@ public machine lower_math_arena(
     nodes: @[|ti|::MathNodeRow],
     scalars: @[|ti|::ScalarTermRow],
     indices: @[u64],
-    has_payload: bool,
+    has_payload: bool8,
     own_case_id: u64,
     payload: @[|ti|::PayloadFieldBinding],
     out_terms: @mutable [u64]
@@ -101,7 +101,7 @@ public machine lower_integer_propositions(
     scalars: @[|ti|::ScalarTermRow],
     math_terms: @[u64],
     indices: @[u64],
-    has_payload: bool,
+    has_payload: bool8,
     own_case_id: u64,
     payload: @[|ti|::PayloadFieldBinding],
     out_components: @mutable [u64]

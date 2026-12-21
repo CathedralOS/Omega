@@ -52,11 +52,11 @@ public machine fuel_err_crashing_arm(
 }
 
 public data FuelDataShape [copy] {
-    is_data: bool;
-    is_mutual: bool;
+    is_data: bool8;
+    is_mutual: bool8;
     case_count: u64;
     case_arities: [u64; 4];
-    case_has_recursive: [bool; 4];
+    case_has_recursive: [bool8; 4];
 }
 
 public data FuelShapeCheck [copy] {
@@ -69,48 +69,48 @@ public data FuelPlanInput [copy] {
     callable_count: u64;
     formal_count: u64;
     measure_slot: u64;
-    has_natural_order: bool;
-    has_inhabitant: bool;
+    has_natural_order: bool8;
+    has_inhabitant: bool8;
     shape: FuelDataShape;
 }
 
 public data FuelPlanResult [copy] {
-    bound_is_internal_helper: bool;
+    bound_is_internal_helper: bool8;
     status: u64;
     over_fuel_arity: u64;
     bound_total_formals: u64;
     equation_formal_index: u64;
     zero_case: u64;
     succ_case: u64;
-    skipped_empty_callable_scope: bool;
+    skipped_empty_callable_scope: bool8;
 }
 
 public data UnfoldingArmSpec [copy] {
     case_id: u64;
-    has_condition: bool;
-    is_crash: bool;
-    has_value_expr: bool;
+    has_condition: bool8;
+    is_crash: bool8;
+    has_value_expr: bool8;
 }
 
 public data UnfoldingInput [copy] {
-    has_ranked: bool;
+    has_ranked: bool8;
     ranked_case: u64;
     ranked_arity: u64;
     depth: u64;
     measure_slot: u64;
-    has_dispatch: bool;
+    has_dispatch: bool8;
     dispatch_subject_slot: u64;
-    dispatch_has_default: bool;
+    dispatch_has_default: bool8;
     arm_count: u64;
     arms: [UnfoldingArmSpec; 4];
 }
 
 public data UnfoldingResult [copy] {
     status: u64;
-    matched_ranked_arm: bool;
-    split_general_dispatch: bool;
-    skipped_zero_depth_shift: bool;
-    cites_arm_value: bool;
+    matched_ranked_arm: bool8;
+    split_general_dispatch: bool8;
+    skipped_zero_depth_shift: bool8;
+    cites_arm_value: bool8;
 }
 
 machine find_case_with_arity_loop(
@@ -132,8 +132,8 @@ machine find_case_with_arity_loop(
 }
 
 public machine validate_fuel_shape_slice(
-    is_data: bool,
-    is_mutual: bool,
+    is_data: bool8,
+    is_mutual: bool8,
     case_arities: @[u64]
 ) -> FuelShapeCheck {
     match is_data {
@@ -185,13 +185,13 @@ public machine plan_by_fuel_with_cases(
     callable_count: u64,
     formal_count: u64,
     measure_slot: u64,
-    has_natural_order: bool,
-    has_inhabitant: bool,
-    is_data: bool,
-    is_mutual: bool,
+    has_natural_order: bool8,
+    has_inhabitant: bool8,
+    is_data: bool8,
+    is_mutual: bool8,
     case_arities: @[u64]
 ) -> FuelPlanResult {
-    let skipped_scope: bool = callable_count == 0u64;
+    let skipped_scope: bool8 = callable_count == 0u64;
     match measure_slot < formal_count && formal_count <= 18446744073709551614u64 && callable_count <= 18446744073709551614u64 - formal_count && callable_count <= 18446744073709551614u64 - measure_slot {
         false ->
             FuelPlanResult {
@@ -291,7 +291,7 @@ machine scan_unfolding_arms_loop(
     match_count: @mutable u64,
     matched_idx: @mutable u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= arms.length
     terminates by arms.length - idx {
     match idx < arm_count && idx < arms.length {
@@ -312,18 +312,18 @@ machine scan_unfolding_arms_loop(
 // Plans `unfolding_case` over an unbounded arm slice (lifting the 4-arm cap
 // and 100-match clamp), skipping slot shifts when `depth == 0`.
 public machine plan_unfolding_case_slice(
-    has_ranked: bool,
+    has_ranked: bool8,
     ranked_case: u64,
     ranked_arity: u64,
     depth: u64,
     measure_slot: u64,
-    has_dispatch: bool,
+    has_dispatch: bool8,
     dispatch_subject_slot: u64,
-    dispatch_has_default: bool,
+    dispatch_has_default: bool8,
     arms: @[UnfoldingArmSpec]
 ) -> UnfoldingResult {
-    let skipped_shift: bool = depth == 0u64;
-    let on_ranked: bool = has_ranked && has_dispatch && !dispatch_has_default && dispatch_subject_slot == measure_slot;
+    let skipped_shift: bool8 = depth == 0u64;
+    let on_ranked: bool8 = has_ranked && has_dispatch && !dispatch_has_default && dispatch_subject_slot == measure_slot;
     match has_dispatch {
         false ->
             UnfoldingResult {

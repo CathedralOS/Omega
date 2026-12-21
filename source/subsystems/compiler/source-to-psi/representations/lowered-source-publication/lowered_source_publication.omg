@@ -25,7 +25,7 @@ public data PublicationSource [copy] {
     owner_identity: u64;
     publication_digest: u64;
     correspondence: |corr|::SourceCorrespondence;
-    has_roster: bool;
+    has_roster: bool8;
     roster: |sr|::SourceCompilationRoster;
 }
 
@@ -66,8 +66,8 @@ public const MATH_BODIES_OK: u8 = 0u8;
 public const MATH_BODIES_ERR_CAPACITY: u8 = 1u8;
 
 public data MathSignatureFunctionRow [copy] {
-    is_function: bool;
-    has_body: bool;
+    is_function: bool8;
+    has_body: bool8;
 
     machine: |corr|::SymbolOwnerKey;
 }
@@ -86,7 +86,7 @@ public data MathBodiesOutcome [copy] {
 machine owner_key_less(
     left: |corr|::SymbolOwnerKey,
     right: |corr|::SymbolOwnerKey
-) -> bool {
+) -> bool8 {
     match left.arena_index < right.arena_index {
         true -> true,
         false -> left.arena_index == right.arena_index && left.generation < right.generation
@@ -96,7 +96,7 @@ machine owner_key_less(
 machine owner_key_eq(
     left: |corr|::SymbolOwnerKey,
     right: |corr|::SymbolOwnerKey
-) -> bool {
+) -> bool8 {
     left.arena_index == right.arena_index && left.generation == right.generation
 }
 
@@ -237,7 +237,7 @@ public data SourceFreePublicationSource [copy] {
     owner_identity: u64;
     publication_digest: u64;
     declaration_custody_code: u32;
-    has_roster: bool;
+    has_roster: bool8;
     roster: |sr|::SourceCompilationRoster;
 }
 
@@ -275,7 +275,7 @@ public machine into_source_free_program_and_source(
 
 public machine compilation_purpose_is_build(
     purpose: u8
-) -> bool {
+) -> bool8 {
     purpose == |compilation|::PURPOSE_BUILD
 }
 
@@ -288,13 +288,13 @@ public machine make_symbol_owner_key(
 
 public machine provider_selections_has_choices(
     selections: |provider_selections|::ProviderSelections
-) -> bool {
+) -> bool8 {
     selections.choices_len > 0u64
 }
 
 public machine declaration_custody(
     table: @[|selection_questions|::SymbolCustodyEntry],
-    symbol_valid: bool,
+    symbol_valid: bool8,
     symbol_index: u32
 ) -> |selection_questions|::CustodyOutcome {
     |selection_questions|::declaration_custody(table, symbol_valid, symbol_index)
@@ -302,6 +302,6 @@ public machine declaration_custody(
 
 public machine normalization_is_empty(
     norm: |sr|::SourceNormalizationInputs
-) -> bool {
+) -> bool8 {
     |sr|::normalization_is_empty(norm)
 }

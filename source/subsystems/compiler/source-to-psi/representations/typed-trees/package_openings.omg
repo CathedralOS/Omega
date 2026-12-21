@@ -61,7 +61,7 @@ public data PackageProjectionTable {
 }
 
 public data ProjectionLookup [copy] {
-    found: bool;
+    found: bool8;
     position: u64;
 }
 
@@ -90,7 +90,7 @@ public machine handle_key_cmp(
 public machine opened_field_eq(
     a: OpenedPackageField,
     b: OpenedPackageField
-) -> bool {
+) -> bool8 {
     a.expression.arena_index == b.expression.arena_index && a.expression.generation == b.expression.generation && a.field == b.field && a.opening == b.opening
         && a.result_type == b.result_type
 }
@@ -218,7 +218,7 @@ machine projections_strictly_sorted(
     rows: @[OpenedPackageField],
     count: u64,
     index: u64
-) -> bool
+) -> bool8
     requires count <= rows.length && 1u64 <= index && index <= count
     terminates by count - index {
     transition index < count {

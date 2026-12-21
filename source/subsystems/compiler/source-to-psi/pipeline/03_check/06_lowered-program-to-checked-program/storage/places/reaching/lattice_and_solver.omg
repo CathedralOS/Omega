@@ -62,14 +62,14 @@ public data Supply [copy] {
     value_id: u64;
     source_eq: u64;
     depth: u64;
-    loses_identity: bool;
+    loses_identity: bool8;
 }
 
 public data TransferEdge [copy] {
     source: u64;
     destination: u64;
     depth: u64;
-    loses_identity: bool;
+    loses_identity: bool8;
 }
 
 public data EntryFallback [copy] {
@@ -87,7 +87,7 @@ public data ReachingEquation [copy] {
 
 public data AskedQuery [copy] {
     kind: u64;
-    has_excluded_case: bool;
+    has_excluded_case: bool8;
     excluded_case_id: u64;
     window_by_op: u64;
 }
@@ -95,14 +95,14 @@ public data AskedQuery [copy] {
 public data LoggedEffectContext [copy] {
     operation_id: u64;
     stored_kind: u64;
-    overlaps_watched: bool;
-    view_payload_overlaps_indexed_watched: bool;
-    receiving_contains_watched: bool;
-    only_carrier_above_referent: bool;
-    watched_strictly_contains_row: bool;
-    row_contains_watched: bool;
-    watched_contains_row: bool;
-    is_restored_op: bool;
+    overlaps_watched: bool8;
+    view_payload_overlaps_indexed_watched: bool8;
+    receiving_contains_watched: bool8;
+    only_carrier_above_referent: bool8;
+    watched_strictly_contains_row: bool8;
+    row_contains_watched: bool8;
+    watched_contains_row: bool8;
+    is_restored_op: bool8;
 }
 
 public data SolveOutcome [copy] {
@@ -158,7 +158,7 @@ public machine reached_simple(
 public machine reached_eq(
     left: Reached,
     right: Reached
-) -> bool {
+) -> bool8 {
     left.kind == right.kind && left.primary == right.primary && left.secondary == right.secondary
 }
 
@@ -227,7 +227,7 @@ public machine reached_without_identity(
 
 public machine case_selection(
     selected_case_id: u64,
-    has_excluded: bool,
+    has_excluded: bool8,
     excluded_case_id: u64
 ) -> Reached {
     match has_excluded {
@@ -259,7 +259,7 @@ public machine boundary_local(
 public machine boundary_eq(
     left: BoundaryDepth,
     right: BoundaryDepth
-) -> bool {
+) -> bool8 {
     left.kind == right.kind && left.depth == right.depth
 }
 
@@ -391,7 +391,7 @@ public machine add_seed_supply(
     destination: u64,
     supply: Supply,
     initialization: u64
-) -> bool {
+) -> bool8 {
     match destination < equations.length {
         false -> false,
         true -> {
@@ -483,7 +483,7 @@ machine count_transfer_sources_step(
     eq_count: u64,
     offsets: @mutable [u64],
     index: u64
-) -> bool
+) -> bool8
     requires edge_count <= edges.length
     requires eq_count < offsets.length
     requires index <= edge_count
@@ -559,7 +559,7 @@ machine scatter_transfers_step(
     cursors: @mutable [u64],
     csr_edges: @mutable [TransferEdge],
     index: u64
-) -> bool
+) -> bool8
     requires edge_count <= edges.length
     requires eq_count <= cursors.length
     requires index <= edge_count
@@ -609,7 +609,7 @@ public machine build_transfer_csr(
         },
         true -> {
             _ = zero_u64_step(offsets, eq_count + 1u64, 0u64);
-            let counted_ok: bool = count_transfer_sources_step(edges, edge_count, eq_count, offsets, 0u64);
+            let counted_ok: bool8 = count_transfer_sources_step(edges, edge_count, eq_count, offsets, 0u64);
             match counted_ok {
                 false -> {
                     _ = fill_u64_step(offsets, eq_count + 1u64, NO_ID, 0u64);
@@ -624,7 +624,7 @@ public machine build_transfer_csr(
                         },
                         true -> {
                             _ = copy_u64_step(offsets, cursors, eq_count, 0u64);
-                            let scattered_ok: bool = scatter_transfers_step(edges, edge_count, eq_count, cursors, csr_edges, 0u64);
+                            let scattered_ok: bool8 = scatter_transfers_step(edges, edge_count, eq_count, cursors, csr_edges, 0u64);
                             match scattered_ok {
                                 false -> {
                                     _ = fill_u64_step(offsets, eq_count + 1u64, NO_ID, 0u64);
@@ -643,7 +643,7 @@ public machine build_transfer_csr(
 machine seed_worklist_step(
     equations: @mutable [ReachingEquation],
     eq_count: u64,
-    queued: @mutable [bool],
+    queued: @mutable [bool8],
     pending: @mutable [u64],
     pending_len: u64,
     index: u64
@@ -665,7 +665,7 @@ machine seed_worklist_step(
                 direct: eq.seed,
                 boundary: eq.seed_boundary
             };
-            let active: bool = eq.seed.kind != REACHED_CYCLE || eq.seed_boundary.kind != BOUNDARY_CYCLE;
+            let active: bool8 = eq.seed.kind != REACHED_CYCLE || eq.seed_boundary.kind != BOUNDARY_CYCLE;
             match active {
                 true -> {
                     queued[index] = true;
@@ -682,7 +682,7 @@ machine seed_worklist_step(
 }
 
 data TransferPushResult [copy] {
-    ok: bool;
+    ok: bool8;
     len: u64;
 }
 
@@ -694,7 +694,7 @@ machine propagate_transfers_step(
     edge_end: u64,
     prev_direct: Reached,
     prev_boundary: BoundaryDepth,
-    queued: @mutable [bool],
+    queued: @mutable [bool8],
     pending: @mutable [u64],
     pending_len: u64
 ) -> TransferPushResult
@@ -723,7 +723,7 @@ machine propagate_transfers_step(
                     let dst: ReachingEquation = equations[tr.destination];
                     let merged_r: Reached = reached_merge(dst.direct, next_reached);
                     let merged_b: BoundaryDepth = boundary_merge(dst.boundary, next_boundary);
-                    let changed: bool = !reached_eq(merged_r, dst.direct) || !boundary_eq(merged_b, dst.boundary);
+                    let changed: bool8 = !reached_eq(merged_r, dst.direct) || !boundary_eq(merged_b, dst.boundary);
                     match changed {
                         false ->
                             propagate_transfers_step(
@@ -793,11 +793,11 @@ machine solve_worklist_step(
     eq_count: u64,
     offsets: @[u64],
     csr_edges: @[TransferEdge],
-    queued: @mutable [bool],
+    queued: @mutable [bool8],
     pending: @mutable [u64],
     pending_len: u64,
     steps_left: u64
-) -> bool
+) -> bool8
     requires eq_count <= equations.length
     requires eq_count < offsets.length
     requires eq_count <= queued.length
@@ -847,7 +847,7 @@ machine solve_worklist_step(
 }
 
 data SolveStepResult [copy] {
-    ok: bool;
+    ok: bool8;
     reached: Reached;
 }
 
@@ -856,7 +856,7 @@ machine solve_equations_checked(
     eq_count: u64,
     offsets: @[u64],
     csr_edges: @[TransferEdge],
-    queued: @mutable [bool],
+    queued: @mutable [bool8],
     pending: @mutable [u64],
     root: u64,
     max_steps: u64
@@ -868,7 +868,7 @@ machine solve_equations_checked(
                 false -> SolveStepResult { ok: false, reached: reached_unknown() },
                 true -> {
                     let initial_len: u64 = seed_worklist_step(equations, eq_count, queued, pending, 0u64, 0u64);
-                    let converged: bool = solve_worklist_step(equations, eq_count, offsets, csr_edges, queued, pending, initial_len, max_steps);
+                    let converged: bool8 = solve_worklist_step(equations, eq_count, offsets, csr_edges, queued, pending, initial_len, max_steps);
                     match converged {
                         true -> SolveStepResult { ok: true, reached: equations[root].direct },
                         false -> SolveStepResult { ok: false, reached: reached_unknown() }
@@ -886,7 +886,7 @@ public machine solve_equations(
     eq_count: u64,
     offsets: @[u64],
     csr_edges: @[TransferEdge],
-    queued: @mutable [bool],
+    queued: @mutable [bool8],
     pending: @mutable [u64],
     root: u64,
     max_steps: u64
@@ -899,7 +899,7 @@ machine retire_crossed_observation_seeds_step(
     equations: @mutable [ReachingEquation],
     eq_count: u64,
     value_owner_blocks: @[u64],
-    crossed_entries: @[bool],
+    crossed_entries: @[bool8],
     index: u64
 ) -> u64
     requires eq_count <= equations.length
@@ -911,7 +911,7 @@ machine retire_crossed_observation_seeds_step(
             let eq: ReachingEquation = equations[index];
             match eq.seed.kind == REACHED_VALUE {
                 true -> {
-                    let crossed: bool = match eq.seed.primary < value_owner_blocks.length {
+                    let crossed: bool8 = match eq.seed.primary < value_owner_blocks.length {
                         false -> true,
                         true -> {
                             let owner: u64 = value_owner_blocks[eq.seed.primary];
@@ -942,16 +942,16 @@ machine retire_crossed_observation_seeds_step(
 
 machine any_selector_entry_crossed_step(
     selector_entries: @[u64],
-    crossed_entries: @[bool],
+    crossed_entries: @[bool8],
     index: u64
-) -> bool
+) -> bool8
     requires index <= selector_entries.length
     terminates by selector_entries.length - index {
     match index < selector_entries.length {
         false -> false,
         true -> {
             let owner: u64 = selector_entries[index];
-            let crossed: bool = match owner < crossed_entries.length {
+            let crossed: bool8 = match owner < crossed_entries.length {
                 false -> true,
                 true -> crossed_entries[owner]
             };
@@ -968,11 +968,11 @@ machine apply_fallbacks_reverse_step(
     eq_count: u64,
     offsets: @[u64],
     csr_edges: @[TransferEdge],
-    queued: @mutable [bool],
+    queued: @mutable [bool8],
     pending: @mutable [u64],
     fallbacks: @[EntryFallback],
     extent_owner_blocks: @[u64],
-    crossed_entries: @[bool],
+    crossed_entries: @[bool8],
     root: u64,
     max_steps: u64,
     remaining: u64,
@@ -995,7 +995,7 @@ machine apply_fallbacks_reverse_step(
                 true -> {
                     let up_eq: ReachingEquation = equations[fb.upstream];
                     let up_direct: Reached = up_eq.direct;
-                    let extent_stale: bool = match up_direct.kind == REACHED_EXTENT {
+                    let extent_stale: bool8 = match up_direct.kind == REACHED_EXTENT {
                         false -> false,
                         true ->
                             match up_direct.primary < extent_owner_blocks.length {
@@ -1056,12 +1056,12 @@ public machine finalize_reaching_equations(
     eq_count: u64,
     offsets: @[u64],
     csr_edges: @[TransferEdge],
-    queued: @mutable [bool],
+    queued: @mutable [bool8],
     pending: @mutable [u64],
     fallbacks: @[EntryFallback],
     value_owner_blocks: @[u64],
     extent_owner_blocks: @[u64],
-    crossed_entries: @[bool],
+    crossed_entries: @[bool8],
     selector_entries: @[u64],
     root: u64,
     root_depth: u64,
@@ -1095,7 +1095,7 @@ public machine finalize_reaching_equations(
                         false -> SolveOutcome { reached: reached_unknown(), boundary: boundary_local() },
                         true -> {
                             let raw_boundary: BoundaryDepth = boundary_within(equations[root].boundary, root_depth);
-                            let selector_crossed: bool = any_selector_entry_crossed_step(selector_entries, crossed_entries, 0u64);
+                            let selector_crossed: bool8 = any_selector_entry_crossed_step(selector_entries, crossed_entries, 0u64);
                             let adjusted_reached: Reached = match selector_crossed {
                                 true -> reached_without_identity(fb_solved.reached),
                                 false -> fb_solved.reached
@@ -1141,7 +1141,7 @@ public machine asked_observed_storage(
 public machine asked_ended_by(
     asked: AskedQuery,
     effect: LoggedEffectContext
-) -> bool {
+) -> bool8 {
     match effect.stored_kind <= STORED_MOVED {
         false -> true,
         true ->
@@ -1196,7 +1196,7 @@ public data SolvedInitKey [copy] {
 }
 
 public data SolvedInitEntry [copy] {
-    occupied: bool;
+    occupied: bool8;
     key_hash: u64;
     key: SolvedInitKey;
     reached: Reached;
@@ -1204,7 +1204,7 @@ public data SolvedInitEntry [copy] {
 }
 
 public data SolvedInitLookup [copy] {
-    hit: bool;
+    hit: bool8;
     reached: Reached;
     max_depth: u64;
 }
@@ -1247,7 +1247,7 @@ public machine solved_init_key_hash(
 machine solved_init_key_eq(
     left: SolvedInitKey,
     right: SolvedInitKey
-) -> bool {
+) -> bool8 {
     left.init_mode == right.init_mode && left.block_id == right.block_id && left.position == right.position && left.location_hash == right.location_hash
         && left.query_kind == right.query_kind
 }
@@ -1321,7 +1321,7 @@ public machine solved_init_record(
     key: SolvedInitKey,
     reached: Reached,
     max_depth: u64
-) -> bool {
+) -> bool8 {
     match slots.length == 0u64 {
         true -> false,
         false -> {
@@ -1340,7 +1340,7 @@ public machine solved_init_record(
         max_depth: u64,
         slot_idx: u64,
         steps_left: u64
-    ) -> bool
+    ) -> bool8
         requires slots.length > 0u64 && slot_idx < slots.length
         terminates by steps_left {
         transition steps_left == 0u64 {
@@ -1388,13 +1388,13 @@ public machine solved_init_record(
 public machine can_reuse_solved_initialization(
     init_mode: u64,
     asked_kind: u64,
-    has_cleanup_writes: bool,
-    has_referent_segment: bool,
-    has_runtime_index_segment: bool,
-    is_borrowed_arrival: bool,
-    is_before_cleanup_point: bool,
+    has_cleanup_writes: bool8,
+    has_referent_segment: bool8,
+    has_runtime_index_segment: bool8,
+    is_borrowed_arrival: bool8,
+    is_before_cleanup_point: bool8,
     partial_write_depth: u64
-) -> bool {
+) -> bool8 {
     init_mode != INIT_NOT_ASKED && asked_kind == ASKED_CONTENTS && !has_cleanup_writes && !has_referent_segment && !has_runtime_index_segment
         && !is_borrowed_arrival && !is_before_cleanup_point && partial_write_depth == 0u64
 }
@@ -1403,12 +1403,12 @@ public machine can_reuse_solved_initialization(
 public machine can_record_solved_initialization(
     init_mode: u64,
     asked_kind: u64,
-    has_cleanup_writes: bool,
-    is_before_cleanup_point: bool,
+    has_cleanup_writes: bool8,
+    is_before_cleanup_point: bool8,
     observations_kind: u8,
     partial_write_depth: u64,
-    context_dependent: bool
-) -> bool {
+    context_dependent: bool8
+) -> bool8 {
     init_mode != INIT_NOT_ASKED && asked_kind == ASKED_CONTENTS && !has_cleanup_writes && !is_before_cleanup_point && observations_kind == OBS_NONE
         && partial_write_depth == 0u64 && !context_dependent
 }
@@ -1419,7 +1419,7 @@ public machine block_dominated_by_entry(
     entry_tout: u64,
     block_tin: u64,
     block_tout: u64
-) -> bool {
+) -> bool8 {
     entry_tin <= block_tin && block_tout <= entry_tout
 }
 
@@ -1428,15 +1428,15 @@ public machine can_fast_path_unwritten_parameter(
     init_mode: u64,
     asked_kind: u64,
     observations_kind: u8,
-    has_cleanup_writes: bool,
-    is_before_cleanup_point: bool,
-    has_referent_segment: bool,
-    is_borrowed_arrival: bool,
-    root_is_written: bool,
-    root_is_parameter: bool,
-    block_dominated_by_entry_flag: bool,
-    entry_has_predecessors: bool
-) -> bool {
+    has_cleanup_writes: bool8,
+    is_before_cleanup_point: bool8,
+    has_referent_segment: bool8,
+    is_borrowed_arrival: bool8,
+    root_is_written: bool8,
+    root_is_parameter: bool8,
+    block_dominated_by_entry_flag: bool8,
+    entry_has_predecessors: bool8
+) -> bool8 {
     !has_cleanup_writes && asked_kind == ASKED_CONTENTS && observations_kind != OBS_ALL && !is_before_cleanup_point && !has_referent_segment && !is_borrowed_arrival
         && !root_is_written && root_is_parameter && block_dominated_by_entry_flag && (init_mode != INIT_NOT_ASKED || !entry_has_predecessors)
 }
@@ -1446,9 +1446,9 @@ public machine entry_parameter_fast_supply(
     observations_kind: u8,
     root_id: u64,
     depth: u64,
-    has_interned_exact: bool,
+    has_interned_exact: bool8,
     interned_exact_id: u64,
-    has_entry_boundary_value: bool,
+    has_entry_boundary_value: bool8,
     entry_boundary_value_id: u64
 ) -> Supply {
     match observations_kind == OBS_WHOLE_INPUT && depth == 0u64 {

@@ -27,12 +27,12 @@ public const REJOIN_ROLE_CHANGED: u8 = 5u8;
 
 public data ExecutedProviderRequestRecord [copy] {
     operation: u8;
-    has_applied_operand: bool;
-    authored_selection_present: bool;
-    executed_application_resolved: bool;
-    has_target: bool;
-    has_composition_mode: bool;
-    has_test_group: bool;
+    has_applied_operand: bool8;
+    authored_selection_present: bool8;
+    executed_application_resolved: bool8;
+    has_target: bool8;
+    has_composition_mode: bool8;
+    has_test_group: bool8;
 }
 
 public data OperatorCoordinateSnapshot [copy] {
@@ -41,13 +41,13 @@ public data OperatorCoordinateSnapshot [copy] {
 }
 
 public data RetainedRejoinVerificationInput [copy] {
-    is_default_selection: bool;
-    subject_source_loaded: bool;
+    is_default_selection: bool8;
+    subject_source_loaded: bool8;
     expected_provider_symbol_id: u64;
     actual_provider_symbol_id: u64;
     saved_record_constant_count: u64;
     actual_record_constant_count: u64;
-    saved_is_operator_family: bool;
+    saved_is_operator_family: bool8;
     actual_subject_kind: u8;
     saved_family_path_id: u64;
     actual_family_path_id: u64;
@@ -58,7 +58,7 @@ public machine validate_executed_provider_request(
     event: ExecutedProviderRequestRecord
 ) -> u8
     reaches none {
-    let selection_ready: bool = match event.has_applied_operand {
+    let selection_ready: bool8 = match event.has_applied_operand {
         true -> event.executed_application_resolved,
         false -> event.authored_selection_present
     };

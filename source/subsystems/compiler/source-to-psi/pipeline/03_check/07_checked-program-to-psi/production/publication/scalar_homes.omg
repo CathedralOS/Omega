@@ -95,7 +95,7 @@ machine scalar_home(
         _ -> {
             let home: |projection|::Place = workspace.local_places[local];
             let storage: u64 = |canonical_publish|::scalar_storage_type(@mutable workspace.input, carrier, false, 0);
-            let fresh: bool = home.id == 0;
+            let fresh: bool8 = home.id == 0;
             transition {
                 storage == 0 -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_CAPACITY),
                 !fresh && (home.storage != storage || home.access != |declaration|::ACCESS_OWNED) -> invalid,

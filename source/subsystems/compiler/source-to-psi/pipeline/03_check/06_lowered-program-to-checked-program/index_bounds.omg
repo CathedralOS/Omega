@@ -43,8 +43,8 @@ machine tighten_collection_length(
                         pair.right,
                     _ -> |lpir|::LOCAL_NONE
                 };
-                let is_eq: bool = pair.relation in |lpir|::ParameterRelation::Equal;
-                let is_lt: bool = pair.relation in |lpir|::ParameterRelation::Less;
+                let is_eq: bool8 = pair.relation in |lpir|::ParameterRelation::Equal;
+                let is_lt: bool8 = pair.relation in |lpir|::ParameterRelation::Less;
                 let s_slot: u64 = scalar_local as u64;
                 let next_acc: |cverdict|::Interval = match s_slot > 0u64 && s_slot <= states.ranges.length && states.ranges[s_slot - 1u64].known {
                     false -> acc,
@@ -110,7 +110,7 @@ machine same_collection_source(
     workspace: @|check_workspace|::MachineCheckWorkspace,
     left_val: u32,
     right_val: u32
-) -> bool {
+) -> bool8 {
     let left_stable: u32 = |branch_bounds|::stable_collection_local(program, facts, left_val);
     let right_stable: u32 = |branch_bounds|::stable_collection_local(program, facts, right_val);
     transition {
@@ -184,7 +184,7 @@ machine param_index_below_length(
     machine_idx: u32,
     collection_val: u32,
     index_val: u32
-) -> bool {
+) -> bool8 {
     let idx_local: u32 = count_local(program, facts, index_val);
     let coll_local: u32 = |branch_bounds|::stable_collection_local(program, facts, collection_val);
     let local: u64 = idx_local as u64;
@@ -219,7 +219,7 @@ machine param_index_below_length(
         carrier: u32,
         index: u32,
         collection: u32
-    ) -> bool {
+    ) -> bool8 {
         pair.carrier == carrier && pair.relation in |lpir|::ParameterRelation::Less && !pair.left_length && pair.left == index && pair.right_length
             && (pair.right == collection || has_comparison_le_length(program, pair.owner, |lowered_types|::TYPE_U64, pair.right, true, collection))
     }
@@ -231,7 +231,7 @@ machine param_index_below_length(
         coll_local: u32,
         slot_one_based: u64,
         fuel: u64
-    ) -> bool
+    ) -> bool8
         terminates by fuel {
         transition slot_one_based == 0u64 || fuel == 0u64 || slot_one_based > program.comparisons.length {
             true -> false,
@@ -252,7 +252,7 @@ machine param_index_below_length(
         idx_local: u32,
         coll_local: u32,
         remaining: u64
-    ) -> bool
+    ) -> bool8
         requires remaining <= program.comparisons.length
         terminates by remaining {
         transition remaining == 0u64 {
@@ -278,9 +278,9 @@ machine midpoint_below(
     workspace: @|check_workspace|::MachineCheckWorkspace,
     verdict: @|cverdict|::CheckedProgramVerdict,
     limit_value: u32,
-    limit_is_length: bool,
+    limit_is_length: bool8,
     index_val: u32
-) -> bool {
+) -> bool8 {
     let resolved_idx: u32 = unwrap_identity_cast(program, |value_origins|::resolve_immutable_local_init(program, block_idx, index_val));
     let limit_local: u32 = match limit_is_length {
         true -> |branch_bounds|::stable_collection_local(program, facts, limit_value),
@@ -345,12 +345,12 @@ machine midpoint_below(
         verdict: @|cverdict|::CheckedProgramVerdict,
         carrier: u32,
         limit_value: u32,
-        limit_is_length: bool,
+        limit_is_length: bool8,
         limit_local: u32,
         base_val: u32,
         offset_val: u32,
         comparison_count: u64
-    ) -> bool
+    ) -> bool8
         requires comparison_count <= program.comparisons.length {
         let div_id: u32 = unwrap_identity_cast(program, |value_origins|::resolve_immutable_local_init(program, block_idx, offset_val));
         transition div_id == 0u32 || ((div_id - 1u32) as u64) >= |lpir|::MAX_LOWERED_INSTS || ((div_id - 1u32) as u64) >= |cverdict|::MAX_CHECKED_VALUES {
@@ -383,7 +383,7 @@ machine midpoint_below(
                                             |value_origins|::resolve_immutable_local_init(program, block_idx, end_val)
                                         );
                                         let end_idx: u64 = end_init as u64;
-                                        let end_is_len: bool = limit_is_length && end_idx > 0u64 && end_idx <= program.insts.length && program.insts[end_idx - 1u64].op == |lpir|::OP_COLLECTION_LENGTH
+                                        let end_is_len: bool8 = limit_is_length && end_idx > 0u64 && end_idx <= program.insts.length && program.insts[end_idx - 1u64].op == |lpir|::OP_COLLECTION_LENGTH
                                             && same_collection_source(program, facts, workspace, program.insts[end_idx - 1u64].arg_a, limit_value);
                                         let end_local: u32 = count_local(program, facts, end_val);
                                         match {
@@ -411,18 +411,18 @@ machine midpoint_below(
         owner: u64,
         carrier: u32,
         left_local: u32,
-        left_is_len: bool,
+        left_is_len: bool8,
         right_local: u32,
-        right_is_len: bool,
+        right_is_len: bool8,
         remaining: u64
-    ) -> bool
+    ) -> bool8
         requires remaining <= program.comparisons.length
         terminates by remaining {
         transition remaining == 0u64 {
             true -> false,
             false -> {
                 let pair: |lpir|::ParameterComparison = program.comparisons[remaining - 1u64];
-                let matched: bool = pair.owner == owner && pair.carrier == carrier && match pair.relation {
+                let matched: bool8 = pair.owner == owner && pair.carrier == carrier && match pair.relation {
                     |lpir|::ParameterRelation::Less ->
                         pair.left == left_local && pair.left_length == left_is_len && pair.right == right_local && pair.right_length == right_is_len,
                     |lpir|::ParameterRelation::Equal -> false,
@@ -444,10 +444,10 @@ machine has_comparison_le_length(
     owner: u64,
     carrier: u32,
     value_local: u32,
-    value_is_length: bool,
+    value_is_length: bool8,
     limit_local: u32
-) -> bool {
-    let indexed: bool = |lpir|::comparison_index_ready(program);
+) -> bool8 {
+    let indexed: bool8 = |lpir|::comparison_index_ready(program);
     let first: u64 = match indexed {
         true -> |lpir|::first_comparison_for_owner(program, owner),
         false -> program.comparison_count
@@ -459,19 +459,19 @@ machine has_comparison_le_length(
         owner: u64,
         carrier: u32,
         value_local: u32,
-        value_is_length: bool,
+        value_is_length: bool8,
         limit_local: u32,
-        indexed: bool,
+        indexed: bool8,
         slot: u64,
         remaining: u64
-    ) -> bool
+    ) -> bool8
         terminates by remaining {
         transition slot == 0 || slot > program.comparison_count || slot > program.comparisons.length || remaining == 0 {
             true -> false,
             false -> {
                 let pair: |lpir|::ParameterComparison = program.comparisons[slot - 1];
-                let forward: bool = pair.left == value_local && pair.left_length == value_is_length && pair.right == limit_local && pair.right_length;
-                let matched: bool = pair.owner == owner && pair.carrier == carrier && match pair.relation {
+                let forward: bool8 = pair.left == value_local && pair.left_length == value_is_length && pair.right == limit_local && pair.right_length;
+                let matched: bool8 = pair.owner == owner && pair.carrier == carrier && match pair.relation {
                     |lpir|::ParameterRelation::Equal ->
                         forward || (pair.left == limit_local && pair.left_length && pair.right == value_local && pair.right_length == value_is_length),
                     |lpir|::ParameterRelation::Less -> forward,
@@ -498,7 +498,7 @@ machine index_proved_below_length(
     verdict: @|cverdict|::CheckedProgramVerdict,
     collection_val: u32,
     index_val: u32
-) -> bool {
+) -> bool8 {
     transition index_val == 0u32 || ((index_val - 1u32) as u64) >= |lpir|::MAX_LOWERED_INSTS || ((index_val - 1u32) as u64) >= |cverdict|::MAX_CHECKED_VALUES {
         true -> false,
         false -> {
@@ -540,7 +540,7 @@ machine index_proved_below_length(
         workspace: @|check_workspace|::MachineCheckWorkspace,
         measured: u32,
         indexed: u32
-    ) -> bool {
+    ) -> bool8 {
         let source: u64 = measured as u64;
         let target: u64 = indexed as u64;
         transition {
@@ -716,7 +716,7 @@ machine guarded_read(
     block: u64,
     collection: u32,
     index: u32
-) -> bool
+) -> bool8
     requires block < |check_workspace|::MAX_MACHINE_BLOCKS {
     let a: u64 = collection as u64;
     let b: u64 = index as u64;
@@ -769,9 +769,9 @@ machine guarded_read(
         index_op: |branch_bounds|::Operand,
         field_index: u32,
         target_receiver: u32
-    ) -> bool
+    ) -> bool8
         requires block < |check_workspace|::MAX_MACHINE_BLOCKS {
-        let by_local: bool = match index_op.local != 0u32 {
+        let by_local: bool8 = match index_op.local != 0u32 {
             false -> false,
             true -> {
                 let order: |branch_bounds|::Order = |branch_bounds|::relative(
@@ -785,7 +785,7 @@ machine guarded_read(
             }
         };
         let add_init: u64 = |branch_bounds|::unique_immutable_init(program, raw_index) as u64;
-        let by_sum_diff: bool = match add_init > 0u64 && add_init <= program.insts.length && (add_init - 1u64) < verdict.exact_arithmetic_proved.length
+        let by_sum_diff: bool8 = match add_init > 0u64 && add_init <= program.insts.length && (add_init - 1u64) < verdict.exact_arithmetic_proved.length
                 && verdict.exact_arithmetic_proved[add_init - 1u64] {
             false -> false,
             true -> {
@@ -834,7 +834,7 @@ machine guarded_read(
         field_index: u32,
         receiver: u32,
         remaining: u64
-    ) -> bool
+    ) -> bool8
         requires block < |check_workspace|::MAX_MACHINE_BLOCKS && remaining <= program.comparisons.length
         terminates by remaining {
         transition remaining == 0u64 {
@@ -890,7 +890,7 @@ machine check_index_bounds(
                 false -> {},
                 true -> {
                     let index_slot: u64 = (index_val - 1u32) as u64;
-                    let representable: bool = length.minimum >= 0 && length.minimum <= 18446744073709551615i128;
+                    let representable: bool8 = length.minimum >= 0 && length.minimum <= 18446744073709551615i128;
                     // A narrower interval is evidence at this use. If none
                     // was learned, the declared carrier can still fit in the
                     // collection. Keep that fallback out of the fact table.
@@ -898,15 +898,15 @@ machine check_index_bounds(
                         true -> verdict.ranges[index_slot],
                         false -> |branch_bounds|::operand(program, facts, verdict, index_val).range
                     };
-                    let bounded: bool = representable && |integer_bounds|::within_extent(index, length.minimum as u64);
+                    let bounded: bool8 = representable && |integer_bounds|::within_extent(index, length.minimum as u64);
                     // Retain the exact operands when the contract or arithmetic proves a
                     // relation to the live length beyond its static minimum.
-                    let relative: bool = representable && !bounded && (param_index_below_length(program, facts, machine_idx, collection_val, index_val)
+                    let relative: bool8 = representable && !bounded && (param_index_below_length(program, facts, machine_idx, collection_val, index_val)
                         || midpoint_below(program, facts, machine_idx, block_idx, workspace, verdict, collection_val, true, index_val) || (length.minimum >= 1i128
                         && index_proved_below_length(program, facts, block_idx, workspace, verdict, collection_val, index_val)));
-                    let in_bounds: bool = bounded || relative;
+                    let in_bounds: bool8 = bounded || relative;
                     let site: u64 = inst_id as u64;
-                    let guarded: bool = !in_bounds && length.minimum >= 0 && length.minimum <= 18446744073709551615i128 && site > 0 && site <= program.insts.length
+                    let guarded: bool8 = !in_bounds && length.minimum >= 0 && length.minimum <= 18446744073709551615i128 && site > 0 && site <= program.insts.length
                         && (program.insts[site - 1].op == |lpir|::OP_INDEX_READ || program.insts[site - 1].op == |lpir|::OP_INDEX_WRITE) && guarded_read(
                         program,
                         facts,
@@ -920,7 +920,7 @@ machine check_index_bounds(
                     );
                     match {
                         !in_bounds && !guarded -> {
-                            let first: bool = |cverdict|::is_ok(verdict);
+                            let first: bool8 = |cverdict|::is_ok(verdict);
                             |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS, machine_idx, block_idx, inst_id, index_val);
                             match {
                                 !first || length.minimum != length.maximum || length.minimum < 0 || length.minimum > 18446744073709551615i128 -> {},

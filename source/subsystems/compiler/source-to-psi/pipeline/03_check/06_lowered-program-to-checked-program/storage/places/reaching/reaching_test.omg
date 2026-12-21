@@ -11,7 +11,7 @@ public trait StorageReachingTests {
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     ensures cond
     crashes? Trap {
@@ -109,11 +109,11 @@ public machine test_reaching_equation_fixed_point_cycles_and_entry_fallbacks()
     let total_edges: u64 = |lat|::build_transfer_csr(@raw_edges[..], 2u64, 4u64, @mutable offsets[..], @mutable cursors[..], @mutable csr_edges[..]);
     assert_true(total_edges == 2u64);
 
-    mutable queued: [bool; 4];
+    mutable queued: [bool8; 4];
     mutable pending: [u64; 4];
     let value_owners: [u64; 2] = [0u64, 0u64];
     let extent_owners: [u64; 1] = [1u64];
-    let crossed: [bool; 2] = [false, true];
+    let crossed: [bool8; 2] = [false, true];
     let dummy_sel: [u64; 1] = [0u64];
     let fallbacks: [|lat|::EntryFallback; 1] = [|lat|::EntryFallback { upstream: 1u64, destination: 3u64, value_id: 77u64 }];
     let out1: |lat|::SolveOutcome = |lat|::finalize_reaching_equations(
@@ -169,7 +169,7 @@ public machine test_reaching_equation_fixed_point_cycles_and_entry_fallbacks()
         }
     ];
     _ = |lat|::build_transfer_csr(@cyc_raw[..], 2u64, 2u64, @mutable cyc_off[..], @mutable cyc_cur[..], @mutable cyc_csr[..]);
-    mutable cyc_q: [bool; 2];
+    mutable cyc_q: [bool8; 2];
     mutable cyc_p: [u64; 2];
     let out_contents: |lat|::SolveOutcome = |lat|::finalize_reaching_equations(
         @mutable cyc_eqs[..],
@@ -212,7 +212,7 @@ public machine test_reaching_equation_fixed_point_cycles_and_entry_fallbacks()
     mutable sel_eqs: [|lat|::ReachingEquation; 1] = [|lat|::empty_equation()];
     _ = |lat|::add_seed_supply(@mutable sel_eqs[..], 0u64, |lat|::supply_boundary(0u64, 3u64), |lat|::INIT_NOT_ASKED);
     let sel_off: [u64; 2] = [0u64, 0u64];
-    mutable sel_q: [bool; 1];
+    mutable sel_q: [bool8; 1];
     mutable sel_p: [u64; 1];
     let crossed_sel: [u64; 1] = [1u64];
     let out_sel: |lat|::SolveOutcome = |lat|::finalize_reaching_equations(
@@ -432,7 +432,7 @@ public machine test_provenance_named_case_index_disjointness_suffix_and_window_c
     assert_true(suf.matched && suf.suffix_offset == 7u64 && suf.suffix_len == 1u64);
     assert_true(|prov|::row_covers_window_at(@segs[..], p_row, 1u64, p_eq, 3u64, @stabs[..], @rels[..]));
     assert_true(!|prov|::row_covers_window_at(@segs[..], p_row, 1u64, p_ne, 3u64, @stabs[..], @rels[..]));
-    let crossed: [bool; 3] = [false, true, false];
+    let crossed: [bool8; 3] = [false, true, false];
     assert_true(|prov|::current_extent(0u64, @crossed[..]));
     assert_true(!|prov|::current_extent(1u64, @crossed[..]));
 }
@@ -444,7 +444,7 @@ public machine test_solve_equations_fails_closed_to_unknown_on_budget_and_bad_cs
     _ = |lat|::add_seed_supply(@mutable eqs[..], 0u64, |lat|::supply_direct(|lat|::reached_value(42u64)), |lat|::INIT_NOT_ASKED);
     let good_edges: [|lat|::TransferEdge; 1] = [|lat|::TransferEdge { source: 0u64, destination: 1u64, depth: 0u64, loses_identity: false }];
     let good_offsets: [u64; 3] = [0u64, 1u64, 1u64];
-    mutable queued: [bool; 2];
+    mutable queued: [bool8; 2];
     mutable pending: [u64; 2];
 
     // Step budget exhaustion (max_steps == 0 with active seed) must return REACHED_UNKNOWN, never stale root value.
@@ -496,7 +496,7 @@ public machine test_build_transfer_csr_and_seed_retirement_fail_closed()
     let empty_sel: [u64; 1] = [0u64];
     let value_owners: [u64; 1] = [0u64];
     let extent_owners: [u64; 1] = [0u64];
-    let crossed: [bool; 1] = [false];
+    let crossed: [bool8; 1] = [false];
 
     // 1. Out-of-bounds edge source/destination fails CSR build (NO_ID) and poisons offsets so solver fails closed.
     let bad_raw: [|lat|::TransferEdge; 1] = [|lat|::TransferEdge { source: 0u64, destination: 5u64, depth: 0u64, loses_identity: false }];
@@ -508,7 +508,7 @@ public machine test_build_transfer_csr_and_seed_retirement_fail_closed()
 
     mutable eqs: [|lat|::ReachingEquation; 2] = [|lat|::empty_equation(), |lat|::empty_equation()];
     _ = |lat|::add_seed_supply(@mutable eqs[..], 0u64, |lat|::supply_boundary(0u64, 3u64), |lat|::INIT_NOT_ASKED);
-    mutable queued: [bool; 2];
+    mutable queued: [bool8; 2];
     mutable pending: [u64; 2];
     let poisoned_out: |lat|::SolveOutcome = |lat|::finalize_reaching_equations(
         @mutable eqs[..],
@@ -552,7 +552,7 @@ public machine test_build_transfer_csr_and_seed_retirement_fail_closed()
     mutable oob_seed_eqs: [|lat|::ReachingEquation; 1] = [|lat|::empty_equation()];
     _ = |lat|::add_seed_supply(@mutable oob_seed_eqs[..], 0u64, |lat|::supply_boundary(99u64, 3u64), |lat|::INIT_NOT_ASKED);
     let zero_off: [u64; 2] = [0u64, 0u64];
-    mutable q1: [bool; 1];
+    mutable q1: [bool8; 1];
     mutable p1: [u64; 1];
     let oob_val_out: |lat|::SolveOutcome = |lat|::finalize_reaching_equations(
         @mutable oob_seed_eqs[..],
@@ -809,7 +809,7 @@ public machine test_reaching_entrypoints_wiring()
     let miss: |lat|::Reached = |ep|::reaching_named_case_lookup(@names[..], 99u64, 3u64);
     assert_true(miss.kind == |lat|::REACHED_UNKNOWN);
 
-    let crossed: [bool; 2] = [false, true];
+    let crossed: [bool8; 2] = [false, true];
     assert_true(|ep|::reaching_current_extent(0u64, @crossed[..]));
     assert_true(!|ep|::reaching_current_extent(1u64, @crossed[..]));
 }

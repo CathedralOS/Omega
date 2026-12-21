@@ -42,17 +42,17 @@ public const DOMAIN_CLASSIFICATION_PROGRESS_PROFILE: u32 = 1u32;
 // generic-carrier fast path can reuse `first_segment` without heap allocation.
 public machine should_include_domain_target_label(
     type_parameter_count: u64,
-    is_file_carrier: bool,
-    carrier_matches_type_parameter: bool
-) -> bool {
-    let fixed_name: bool = is_file_carrier || !carrier_matches_type_parameter;
+    is_file_carrier: bool8,
+    carrier_matches_type_parameter: bool8
+) -> bool8 {
+    let fixed_name: bool8 = is_file_carrier || !carrier_matches_type_parameter;
     type_parameter_count == 0u64 || fixed_name
 }
 
 public machine can_reuse_single_domain_segment_identifier(
-    include_target: bool,
+    include_target: bool8,
     extra_segment_count: u64
-) -> bool {
+) -> bool8 {
     !include_target && extra_segment_count == 0u64
 }
 
@@ -70,8 +70,8 @@ public machine classify_domain_classification_word(
 public machine classify_domain_access_tail(
     head_kind: u32,
     body_kind: u32,
-    requires_consumed: bool,
-    at_requires_terminator: bool
+    requires_consumed: bool8,
+    at_requires_terminator: bool8
 ) -> u32 {
     match head_kind {
         0u32 -> DOMAIN_ACCESS_OK_SEMICOLON, // DOMAIN_HEAD_SEMICOLON
@@ -100,7 +100,7 @@ public machine classify_domain_access_tail(
 public machine is_legacy_authored_route(
     stream: @|tokens|::CompactTokenStream,
     cursor: |input|::ParserCursor
-) -> bool {
+) -> bool8 {
     transition |input|::cursor_code(stream, cursor) == |tokens|::KIND_IDENTIFIER {
         false -> false,
         true -> {
@@ -115,8 +115,8 @@ public machine is_legacy_authored_route(
     machine tail(
         stream: @|tokens|::CompactTokenStream,
         cursor: |input|::ParserCursor,
-        has_member: bool
-    ) -> bool
+        has_member: bool8
+    ) -> bool8
         terminates by cursor.end - cursor.pos
         requires cursor.pos <= cursor.end {
         let code: u8 = |input|::cursor_code(stream, cursor);
@@ -138,8 +138,8 @@ public machine is_legacy_authored_route(
 // Mirrors `traits.rs::parse_trait_definition` single-check `requires` gate and
 // `parse_refinement_clause` empty-span guards.
 public machine allows_trait_header_requires(
-    is_refinement: bool,
-    at_requires: bool
-) -> bool {
+    is_refinement: bool8,
+    at_requires: bool8
+) -> bool8 {
     !at_requires || !is_refinement
 }

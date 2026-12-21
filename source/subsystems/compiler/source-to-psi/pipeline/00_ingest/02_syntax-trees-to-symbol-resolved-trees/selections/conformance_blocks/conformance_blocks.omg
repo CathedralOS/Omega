@@ -12,11 +12,11 @@ use conformance_routing.omg;
 use flat_symbol_map.omg;
 
 public machine realizations_are_complete_for_shape_filter(
-    has_provisional_ordinal: bool,
-    has_valid_machine_symbol: bool,
-    has_authored_source_span: bool,
+    has_provisional_ordinal: bool8,
+    has_valid_machine_symbol: bool8,
+    has_authored_source_span: bool8,
     realization_count: u64
-) -> bool {
+) -> bool8 {
     |conformance_normalization|::realizations_are_complete_for_shape_filter(
         has_provisional_ordinal,
         has_valid_machine_symbol,
@@ -44,7 +44,7 @@ public machine invalid_symbol_handle(
 
 public machine symbol_handle_is_valid(
     symbol_handle: |flat_symbol_map|::SymbolHandle
-) -> bool
+) -> bool8
     reaches none {
     |flat_symbol_map|::symbol_handle_is_valid(symbol_handle)
 }

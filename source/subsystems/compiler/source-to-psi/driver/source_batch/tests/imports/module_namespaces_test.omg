@@ -14,7 +14,7 @@ public trait ModuleNamespaceTests {
 }
 
 machine check(
-    ok: bool
+    ok: bool8
 )
     crashes? Trap
     ensures ok {
@@ -156,7 +156,7 @@ public machine test_build_imports_see_prelude_declarations_but_not_entry_names()
 machine check_import(
     bytes: @[u8],
     scope: u8,
-    accepted: bool
+    accepted: bool8
 )
     requires bytes.length >= 116
     crashes? Trap {

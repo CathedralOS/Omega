@@ -16,12 +16,12 @@ public const MEMBERSHIP_SUBJECT_NORMAL_INPUT: u64 = 1u64;
 public const MEMBERSHIP_SUBJECT_NORMAL_RESULT: u64 = 2u64;
 
 public data AuthoredMembershipClauseRow [copy] {
-    is_ensures: bool;
-    has_access_policy: bool;
-    has_content_projection: bool;
-    is_progress_profile: bool;
-    matches_result: bool;
-    has_formal_match: bool;
+    is_ensures: bool8;
+    has_access_policy: bool8;
+    has_content_projection: bool8;
+    is_progress_profile: bool8;
+    matches_result: bool8;
+    has_formal_match: bool8;
     formal_position: u32;
     projection_path_hash: u64;
     domain_identity: u64;
@@ -42,7 +42,7 @@ public data CollectMembershipsResult [copy] {
 public machine membership_lt(
     left: ServiceDomainMembershipRow,
     right: ServiceDomainMembershipRow
-) -> bool {
+) -> bool8 {
     match left.subject_kind < right.subject_kind {
         true -> true,
         false ->
@@ -72,7 +72,7 @@ public machine membership_lt(
 public machine membership_eq(
     left: ServiceDomainMembershipRow,
     right: ServiceDomainMembershipRow
-) -> bool {
+) -> bool8 {
     left.subject_kind == right.subject_kind && left.formal_position == right.formal_position && left.projection_path_hash == right.projection_path_hash
         && left.domain_identity == right.domain_identity
 }
@@ -81,7 +81,7 @@ machine memberships_strictly_sorted(
     rows: @[ServiceDomainMembershipRow],
     idx: u64,
     count: u64
-) -> bool
+) -> bool8
     requires count <= rows.length && idx >= 1u64 && idx <= count
     terminates by count - idx {
     transition idx < count {
@@ -215,7 +215,7 @@ machine memberships_contains_sorted(
     low_index: u64,
     span: u64,
     target: ServiceDomainMembershipRow
-) -> bool
+) -> bool8
     requires low_index <= rows.length && span <= rows.length - low_index
     terminates by span {
     transition span > 0u64 {
@@ -292,13 +292,13 @@ machine collect_clauses_loop(
         },
         true -> {
             let clause: AuthoredMembershipClauseRow = clauses[clause_index];
-            let governed: bool = clause.has_access_policy || clause.has_content_projection;
-            let skip_progress: bool = !clause.is_ensures && clause.is_progress_profile;
+            let governed: bool8 = clause.has_access_policy || clause.has_content_projection;
+            let skip_progress: bool8 = !clause.is_ensures && clause.is_progress_profile;
             match !governed || skip_progress {
                 true -> collect_clauses_loop(clauses, clause_index + 1u64, out_memberships, written_count),
                 false -> {
-                    let is_normal_result: bool = clause.is_ensures && clause.matches_result;
-                    let is_formal: bool = !is_normal_result && clause.has_formal_match;
+                    let is_normal_result: bool8 = clause.is_ensures && clause.matches_result;
+                    let is_formal: bool8 = !is_normal_result && clause.has_formal_match;
                     match !is_normal_result && !is_formal {
                         true -> CollectMembershipsResult {
                                 status: MEMBERSHIP_ERR_UNMATCHED_SUBJECT,

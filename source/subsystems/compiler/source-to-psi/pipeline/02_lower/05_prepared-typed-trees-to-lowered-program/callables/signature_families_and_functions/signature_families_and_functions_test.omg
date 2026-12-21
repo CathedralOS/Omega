@@ -8,7 +8,7 @@ public trait Stage05SignatureFamiliesAndFunctionsTests {
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap
     ensures cond {
@@ -191,10 +191,10 @@ public machine test_evidence_and_family_theorem_laws()
 
     // Family theorem: vocab loaded once across unsigned bounds and cited children.
     mutable thm_cases: [|ifam|::TheoremCaseRead; 4];
-    mutable cited1: [bool; 4];
+    mutable cited1: [bool8; 4];
     cited1[0] = true;
     thm_cases[1] = |ifam|::TheoremCaseRead { require_count: 1u64, cited: cited1 };
-    mutable ens_ok: [bool; 4];
+    mutable ens_ok: [bool8; 4];
     ens_ok[0] = true;
     ens_ok[1] = true;
     let thm: |ifam|::FamilyTheoremSpec = |ifam|::FamilyTheoremSpec {
@@ -327,8 +327,8 @@ machine fill_u64_dirty_fn(
 }
 
 machine fill_bool_dirty_fn(
-    buf: @mutable [bool],
-    val: bool,
+    buf: @mutable [bool8],
+    val: bool8,
     idx: u64
 )
     requires idx <= buf.length
@@ -403,7 +403,7 @@ public machine test_unbounded_mutual_group_and_laws_slices()
 
     mutable queue: [u64; 32];
     mutable reached_ids: [u64; 32];
-    mutable reached_has_member: [bool; 32];
+    mutable reached_has_member: [bool8; 32];
     mutable reached_members: [u64; 32];
     mutable reached_subjects: [u64; 32];
     mutable origin_seen: [u64; 32];

@@ -64,7 +64,7 @@ public data DataError [copy] {
     case FieldDefault(field: |spans|::SyntaxSpan);
     case Mixed;
     case IdentityOverflow;
-    case Numbering(cases: bool, payload: bool, issue: |members|::Verdict);
+    case Numbering(cases: bool8, payload: bool8, issue: |members|::Verdict);
     case Reserved;
     case Version;
     case CasePredicate;
@@ -399,7 +399,7 @@ public machine packed(
 public machine capability_contract(
     stream: @|tokens|::CompactTokenStream,
     cursor: |input|::ParserCursor,
-    retired_boundary: bool
+    retired_boundary: bool8
 ) -> ParseError {
     transition retired_boundary {
         true -> here(stream, cursor, Reason::RetiredCapabilityBoundary),
@@ -464,7 +464,7 @@ public machine operator_spelling(
     stream: @|tokens|::CompactTokenStream,
     site: |input|::ParserCursor,
     symbol_end: u64,
-    policy: bool
+    policy: bool8
 ) -> ParseError {
     let reason: Reason = match policy {
         true -> Reason::PolicyOperator,

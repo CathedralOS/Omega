@@ -20,9 +20,9 @@ public machine classify_rewrite_expression_action(
     active_capture_count: u64,
     node_kind: u8,
     copied_capture: u32,
-    name_has_application: bool,
-    name_matches_binding: bool,
-    binding_is_field_component: bool
+    name_has_application: bool8,
+    name_matches_binding: bool8,
+    binding_is_field_component: bool8
 ) -> u8 {
     match {
         visible_field_count == 0u64 && active_capture_count == 0u64 -> REWRITE_ACTION_IDENTITY,
@@ -45,19 +45,19 @@ public machine classify_rewrite_expression_action(
 public machine call_needs_rewrite_allocation(
     old_callee: u32,
     new_callee: u32,
-    target_is_static: bool,
+    target_is_static: bool8,
     old_receiver: u32,
     new_receiver: u32,
-    args_changed: bool
-) -> bool {
-    let callee_changed: bool = old_callee != new_callee;
-    let receiver_changed: bool = !target_is_static && old_receiver != new_receiver;
+    args_changed: bool8
+) -> bool8 {
+    let callee_changed: bool8 = old_callee != new_callee;
+    let receiver_changed: bool8 = !target_is_static && old_receiver != new_receiver;
     callee_changed || receiver_changed || args_changed
 }
 
 public data BlockLocalShadowStep [copy] {
     remaining_visible: u64;
-    can_stop_rewriting: bool;
+    can_stop_rewriting: bool8;
 }
 
 public machine count_unshadowed_bindings(

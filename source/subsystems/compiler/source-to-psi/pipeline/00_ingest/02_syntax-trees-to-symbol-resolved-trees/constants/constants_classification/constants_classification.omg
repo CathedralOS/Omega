@@ -14,18 +14,18 @@ public machine constants_classification_is_payloadless_case_literal(
     variants: @[|init_eval|::DataVariantSummaryRow],
     type_name_hash: u64,
     case_name_hash: u64
-) -> bool {
+) -> bool8 {
     |init_eval|::is_payloadless_case_literal_single_pass(root_items, variants, type_name_hash, case_name_hash)
 }
 
 public machine constants_classification_is_structural_scalar_carrier(
     builtin_atom: u32
-) -> bool {
+) -> bool8 {
     |scalar_lit|::is_structural_scalar_carrier(builtin_atom)
 }
 
 public machine constants_classification_is_builtin_scalar_carrier(
     builtin_atom: u32
-) -> bool {
+) -> bool8 {
     |scalar_lit|::is_builtin_scalar_carrier(builtin_atom)
 }

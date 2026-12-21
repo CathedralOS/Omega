@@ -18,34 +18,34 @@ public const CAUSE_BOTH: u8 = 3u8;
 public data OperationalCeilings [copy] {
     suspension: u8;
     blocking: u8;
-    must_suspend: bool;
-    must_block: bool;
-    must_crash: bool;
+    must_suspend: bool8;
+    must_block: bool8;
+    must_crash: bool8;
 }
 
 public data PublishedOperational [copy] {
-    suspends: bool;
-    blocks: bool;
+    suspends: bool8;
+    blocks: bool8;
 }
 
 public data FormalDescriptor [copy] {
     value_kind: u8;
-    is_erased: bool;
-    is_borrowed: bool;
+    is_erased: bool8;
+    is_borrowed: bool8;
     proof_field_count: u32;
 }
 
 public machine published_operational(
     ceilings: OperationalCeilings,
-    contributes_suspend: bool,
-    contributes_block: bool
+    contributes_suspend: bool8,
+    contributes_block: bool8
 ) -> PublishedOperational {
-    let suspends: bool = match ceilings.suspension {
+    let suspends: bool8 = match ceilings.suspension {
         1u8 -> false,
         2u8 -> true,
         _ -> contributes_suspend
     };
-    let blocks: bool = match ceilings.blocking {
+    let blocks: bool8 = match ceilings.blocking {
         1u8 -> false,
         2u8 -> true,
         _ -> contributes_block
@@ -55,14 +55,14 @@ public machine published_operational(
 
 public machine formal_is_declared_value(
     formal: FormalDescriptor
-) -> bool {
+) -> bool8 {
     formal.value_kind != VALUE_RECORD
 }
 
 // A shared erased reference denotes proof scalars instead of a place.
 public machine formal_is_place(
     formal: FormalDescriptor
-) -> bool {
+) -> bool8 {
     !formal.is_erased && (formal.is_borrowed || formal.value_kind == VALUE_RECORD)
 }
 
@@ -164,7 +164,7 @@ machine count_places_step(
 public machine structural_result_place(
     formals: @[FormalDescriptor],
     count: u64,
-    result_is_record: bool
+    result_is_record: bool8
 ) -> u64
     requires count <= formals.length
     requires count < 18446744073709551615u64 {
@@ -283,7 +283,7 @@ machine number_runtime_values(
     index: u64,
     assigned: u64,
     first_erased: u64,
-    result_is_declared: bool,
+    result_is_declared: bool8,
     out_value_ids: @mutable [u64]
 ) -> u64
     requires count <= formals.length
@@ -327,7 +327,7 @@ machine number_runtime_values(
 public machine compute_formal_value_columns(
     formals: @[FormalDescriptor],
     count: u64,
-    result_is_declared: bool,
+    result_is_declared: bool8,
     out_value_ids: @mutable [u64]
 ) -> u64
     requires count <= formals.length
@@ -340,8 +340,8 @@ public machine compute_formal_value_columns(
 // Drops a binder-dependent cause when the specialized body cannot reach it.
 public machine relax_crash_cause_mask(
     authored_mask: u8,
-    relax_trap: bool,
-    relax_abort: bool,
+    relax_trap: bool8,
+    relax_abort: bool8,
     reached_mask: u8
 ) -> u8 {
     let keep_trap: u8 = match ((authored_mask & 1u8) != 0u8) && (!relax_trap || ((reached_mask & 1u8) != 0u8)) {

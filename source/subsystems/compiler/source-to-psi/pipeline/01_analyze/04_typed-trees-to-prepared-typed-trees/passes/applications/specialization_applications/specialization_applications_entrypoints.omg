@@ -10,10 +10,10 @@ use width_and_value_substitution.omg as wvs;
 
 // 1. application_dispatch.omg
 public machine spec_app_should_defer_open_application(
-    has_callbacks: bool,
-    has_value_operands: bool,
-    has_type_operands: bool
-) -> bool {
+    has_callbacks: bool8,
+    has_value_operands: bool8,
+    has_type_operands: bool8
+) -> bool8 {
     |ad|::should_defer_open_application(has_callbacks, has_value_operands, has_type_operands)
 }
 
@@ -24,7 +24,7 @@ public machine spec_app_probe_application_key_index(
     query_hash: u64,
     template_slot: u32,
     template_gen: u32,
-    has_req: bool,
+    has_req: bool8,
     req_slot: u32,
     req_gen: u32,
     query_args: @[u64]
@@ -55,7 +55,7 @@ public machine spec_app_plan_value_projection_fold_rounds(
 public machine spec_app_is_bound_parameter(
     sorted_bound_params: @[u32],
     symbol: u32
-) -> bool
+) -> bool8
     requires sorted_bound_params.length <= 1048576u64 {
     |dc|::is_bound_parameter(sorted_bound_params, symbol)
 }
@@ -92,11 +92,11 @@ public machine spec_app_classify_type_ref_embedded_expr_scan(
 }
 
 public machine spec_app_plan_batched_state_parameters_copy(
-    is_root: bool,
+    is_root: bool8,
     promoted_runtime_count: u64,
     source_param_count: u64,
-    has_specialization_application: bool,
-    retain_originals: bool
+    has_specialization_application: bool8,
+    retain_originals: bool8
 ) -> |dc|::BatchedStateCopyPlan
     requires promoted_runtime_count <= 18446744073709551615u64 - source_param_count {
     |dc|::plan_batched_state_parameters_copy(is_root, promoted_runtime_count, source_param_count, has_specialization_application, retain_originals)
@@ -107,7 +107,7 @@ public machine spec_app_is_member_requirement_prepared(
     sorted_prepared: @[|pmd|::PreparedMemberPair],
     member_symbol: u32,
     closed_requirement_symbol: u32
-) -> bool {
+) -> bool8 {
     |pmd|::is_member_requirement_prepared(sorted_prepared, member_symbol, closed_requirement_symbol)
 }
 

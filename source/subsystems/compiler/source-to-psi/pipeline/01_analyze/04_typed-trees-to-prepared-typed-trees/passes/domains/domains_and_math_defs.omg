@@ -16,17 +16,17 @@ public const MATH_BIND_ERR_INVALID_NAMED_TYPE: u8 = 3u8;
 public const MATH_BIND_ERR_BOUNDS_FAILED: u8 = 4u8;
 
 public data DomainArgBinding [copy] {
-    is_named_type: bool;
+    is_named_type: bool8;
     named_symbol: u32;
 }
 
 public data MathBinderArgSpec [copy] {
-    binder_is_type: bool;
-    arg_is_type: bool;
-    has_evidence_projection: bool;
-    named_symbol_valid: bool;
+    binder_is_type: bool8;
+    arg_is_type: bool8;
+    has_evidence_projection: bool8;
+    named_symbol_valid: bool8;
     named_symbol: u32;
-    meets_bounds: bool;
+    meets_bounds: bool8;
 }
 
 public data GeneratedMathDefEntry [copy] {
@@ -35,14 +35,14 @@ public data GeneratedMathDefEntry [copy] {
     arg1_symbol: u32;
     arg_count: u8;
     instance_symbol: u32;
-    has_deferred_formula: bool;
+    has_deferred_formula: bool8;
     formula_expr: u32;
 }
 
 public data GeneratedMathDefLookup [copy] {
-    found: bool;
+    found: bool8;
     instance_symbol: u32;
-    took_formula: bool;
+    took_formula: bool8;
     formula_expr: u32;
 }
 
@@ -50,7 +50,7 @@ machine all_own_binders(
     param_symbols: @[u32],
     args: @[DomainArgBinding],
     cursor: u64
-) -> bool
+) -> bool8
     requires param_symbols.length == args.length
     requires cursor <= param_symbols.length
     terminates by param_symbols.length - cursor {
@@ -69,7 +69,7 @@ machine all_own_binders(
 // Mirrors `domain_applications::apply` preflight before cloning `DomainDefinition`
 // and `own_binders` identity-substitution fast path.
 public machine classify_domain_application_apply(
-    has_direct_index_telescope: bool,
+    has_direct_index_telescope: bool8,
     param_symbols: @[u32],
     args: @[DomainArgBinding]
 ) -> u8 {
@@ -148,12 +148,12 @@ machine lookup_generated_math_loop(
             },
         false -> {
             let entry: GeneratedMathDefEntry = cache[cursor];
-            let key_eq: bool = entry.template_symbol == template_symbol && entry.arg_count == arg_count && entry.arg0_symbol == arg0_symbol && entry.arg1_symbol == arg1_symbol;
+            let key_eq: bool8 = entry.template_symbol == template_symbol && entry.arg_count == arg_count && entry.arg0_symbol == arg0_symbol && entry.arg1_symbol == arg1_symbol;
             transition key_eq {
                 false -> lookup_generated_math_loop(cache, cache_len, template_symbol, arg0_symbol, arg1_symbol, arg_count, cursor + 1u64),
                 true -> {
                     // Consume any deferred formula once (`formula.take()`).
-                    let took: bool = entry.has_deferred_formula;
+                    let took: bool8 = entry.has_deferred_formula;
                     let expr: u32 = match took {
                         true -> entry.formula_expr,
                         false -> 0u32
@@ -198,7 +198,7 @@ machine defer_formula_loop(
     instance_symbol: u32,
     formula_expr: u32,
     cursor: u64
-) -> bool
+) -> bool8
     requires cache_len <= cache.length
     requires cursor <= cache_len
     terminates by cache_len - cursor {
@@ -231,7 +231,7 @@ public machine defer_generated_math_formula(
     cache_len: u64,
     instance_symbol: u32,
     formula_expr: u32
-) -> bool
+) -> bool8
     requires cache_len <= cache.length {
     defer_formula_loop(cache, cache_len, instance_symbol, formula_expr, 0u64)
 }

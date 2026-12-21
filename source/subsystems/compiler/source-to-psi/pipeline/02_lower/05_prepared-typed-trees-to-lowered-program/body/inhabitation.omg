@@ -4,10 +4,10 @@ use {inhabitation}/inhabitation.omg as facts;
 public machine excludes_result(
     meta: |facts|::InhabitationMeta,
     sparse_ids: @[u64],
-    type_empty: @[bool],
-    result_is_record: bool,
+    type_empty: @[bool8],
+    result_is_record: bool8,
     result_type_id: u64
-) -> bool
+) -> bool8
     requires meta.type_count <= type_empty.length {
     match result_is_record {
         false -> false,

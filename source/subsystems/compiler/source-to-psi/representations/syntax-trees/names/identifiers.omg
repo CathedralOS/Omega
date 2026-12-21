@@ -127,7 +127,7 @@ public machine ident_new_owned_with_suffix(
 
 public machine ident_is_source_backed(
     identifier: Identifier
-) -> bool {
+) -> bool8 {
     identifier.source_span.span.start != identifier.source_span.span.end
 }
 
@@ -238,7 +238,7 @@ public machine write_path_fragment(
             index == members.length -> PathWrite::Written { written: cursor },
             _ -> {
                 let member: Identifier = members[index];
-                let owned: bool = member.kind == IDENT_KIND_OWNED;
+                let owned: bool8 = member.kind == IDENT_KIND_OWNED;
                 let span: |rel|::SyntaxSpan = member.source_span.span;
                 let prefix: u64 = match index == 0u64 && cursor == base {
                     true -> 0u64,
@@ -314,7 +314,7 @@ public machine ident_from_path(
         members: @[Identifier],
         index: u64,
         previous_end: u64
-    ) -> bool
+    ) -> bool8
         requires index < members.length
         terminates by members.length - index {
         let member: Identifier = members[index];
@@ -333,7 +333,7 @@ public machine ident_from_path(
         source: @[u8],
         start: u64,
         end: u64
-    ) -> bool {
+    ) -> bool8 {
         start < source.length && start + 1 < source.length && end == start + 2 && source[start] == COLON && source[start + 1] == COLON
     }
 }

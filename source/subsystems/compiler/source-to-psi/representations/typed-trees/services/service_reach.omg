@@ -17,7 +17,7 @@ public const SR_MAX_PARENTS: u64 = 128u64;
 public const SR_MAX_PENDING: u64 = 128u64;
 
 public data ServiceReachRow [copy] {
-    has_application: bool;
+    has_application: bool8;
     symbol_index: u32;
     symbol_gen: u32;
     identity_id: u32;
@@ -32,7 +32,7 @@ public data ServiceParentSpec [copy] {
     parent_symbol_index: u32;
     parent_symbol_gen: u32;
     parent_identity_id: u32;
-    is_boundary: bool;
+    is_boundary: bool8;
 }
 
 public data ServiceCanonicalEntry [copy] {
@@ -49,14 +49,14 @@ public data ServiceReachTable [copy] {
     parents_len: u64;
     known: [ServiceCanonicalEntry; 64];
     known_len: u64;
-    completed: [bool; 64];
+    completed: [bool8; 64];
     pending: [u32; 128];
     pending_head: u64;
     pending_tail: u64;
 }
 
 data CanonicalResult [copy] {
-    ok: bool;
+    ok: bool8;
     canonical_id: u32;
 }
 
@@ -76,11 +76,11 @@ public data CanonicalServiceInsertOutcome [copy] {
     status: u8;
     service_id: u32;
     entry_count: u64;
-    use_slots: bool;
+    use_slots: bool8;
 }
 
 machine sr_clear_completed_slice(
-    completed: @mutable [bool],
+    completed: @mutable [bool8],
     i: u64
 )
     requires i <= completed.length
@@ -110,7 +110,7 @@ public machine sr_reset(
 public machine sr_push_row_slice(
     rows: @mutable [ServiceReachRow],
     rows_len: @mutable u64,
-    has_application: bool,
+    has_application: bool8,
     symbol_index: u32,
     symbol_gen: u32,
     identity_id: u32
@@ -137,7 +137,7 @@ public machine sr_push_row_slice(
 
 public machine sr_push_row(
     tbl: @mutable ServiceReachTable,
-    has_application: bool,
+    has_application: bool8,
     symbol_index: u32,
     symbol_gen: u32,
     identity_id: u32
@@ -156,7 +156,7 @@ machine sr_key_lt(
     b_sym: u32,
     b_gen: u32,
     b_id: u32
-) -> bool
+) -> bool8
     reaches none {
     a_sym < b_sym || (a_sym == b_sym && a_gen < b_gen) || (a_sym == b_sym && a_gen == b_gen && a_id < b_id)
 }
@@ -230,7 +230,7 @@ machine sr_known_get_or_insert_slice(
     let klen: u64 = $known_len;
     transition klen <= known.length {
         true -> {
-            let tail_append: bool = match klen > 0u64 && klen < known.length {
+            let tail_append: bool8 = match klen > 0u64 && klen < known.length {
                 true -> {
                     let last: ServiceCanonicalEntry = known[klen - 1u64];
                     sr_key_lt(last.symbol_index, last.symbol_gen, last.identity_id, sym, generation, identity_id)
@@ -250,7 +250,7 @@ machine sr_known_get_or_insert_slice(
                 },
                 _ -> {
                     let pos: u64 = sr_known_lower_bound_slice(known, 0u64, klen, sym, generation, identity_id);
-                    let hit: bool = match pos < klen {
+                    let hit: bool8 = match pos < klen {
                         true -> {
                             let e: ServiceCanonicalEntry = known[pos];
                             e.symbol_index == sym && e.symbol_gen == generation && e.identity_id == identity_id
@@ -446,7 +446,7 @@ machine sr_drain_pending_slice(
     parents_len: @mutable u64,
     known: @mutable [ServiceCanonicalEntry],
     known_len: @mutable u64,
-    completed: @mutable [bool],
+    completed: @mutable [bool8],
     pending: @mutable [u32],
     pending_head: u64,
     pending_tail: @mutable u64,
@@ -555,7 +555,7 @@ public machine sr_settle_applied_lineage_slices(
     rows_len: u64,
     parents: @mutable [u32],
     known: @mutable [ServiceCanonicalEntry],
-    completed: @mutable [bool],
+    completed: @mutable [bool8],
     pending: @mutable [u32],
     parent_specs: @[ServiceParentSpec]
 ) -> ServiceReachSettleOutcome
@@ -656,7 +656,7 @@ public data CanonicalServiceEntry [copy] {
 
 public data CanonicalServiceTable [copy] {
     entry_count: u64;
-    use_slots: bool;
+    use_slots: bool8;
     entries: [CanonicalServiceEntry; 64];
     slots: [u16; 128];
 }
@@ -789,7 +789,7 @@ machine canonical_service_place_slot_slice(
     entry_index: u64,
     slot_position: u64,
     probe_step: u64
-) -> bool
+) -> bool8
     requires slots.length > 0u64
     requires slot_position < slots.length
     requires probe_step <= slots.length
@@ -821,7 +821,7 @@ machine canonical_service_rebuild_slots_slice(
     entry_count: u64,
     slots: @mutable [u32],
     entry_index: u64
-) -> bool
+) -> bool8
     requires entry_count <= entries.length
     requires entry_index <= entry_count
     requires slots.length > 0u64
@@ -843,7 +843,7 @@ machine canonical_service_rebuild_slots_slice(
 public machine canonical_service_get_or_insert_slices(
     entries: @mutable [CanonicalServiceEntry],
     entry_count: u64,
-    use_slots: bool,
+    use_slots: bool8,
     slots: @mutable [u32],
     symbol_index: u32,
     symbol_generation: u32,

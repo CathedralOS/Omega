@@ -36,19 +36,19 @@ public data OperandLicenseGrant [copy] {
     carrier_decl: u64;
     law_kind: u8;
     over_op: u64;
-    from_left: bool;
-    product_first: bool;
-    left_nested_first: bool;
+    from_left: bool8;
+    product_first: bool8;
+    left_nested_first: bool8;
 }
 
 public data LicenseEntry [copy] {
     operation: u64;
     carrier_decl: u64;
-    has_commutes: bool;
+    has_commutes: bool8;
     commutes_stmt: u64;
-    has_associates: bool;
+    has_associates: bool8;
     associates_stmt: u64;
-    left_nested_first: bool;
+    left_nested_first: bool8;
 }
 
 public data DistributionEntry [copy] {
@@ -56,8 +56,8 @@ public data DistributionEntry [copy] {
     inner_op: u64;
     carrier_decl: u64;
     law_stmt: u64;
-    from_left: bool;
-    product_first: bool;
+    from_left: bool8;
+    product_first: bool8;
 }
 
 public data LicenseCollectionResult [copy] {
@@ -70,7 +70,7 @@ public data CitationSpec [copy] {
     evidence_id: u64;
     premise_start: u64;
     premise_len: u64;
-    has_descent: bool;
+    has_descent: bool8;
     descent_call_span: u64;
 }
 
@@ -87,7 +87,7 @@ public data CitationScheduleResult [copy] {
     evidence_mask: u64;
     rounds: u64;
     descent_call_span: u64;
-    has_budget_limit: bool;
+    has_budget_limit: bool8;
     budget_kind: u8;
 }
 
@@ -97,8 +97,8 @@ machine find_distribution_step(
     pos: u64,
     outer_op: u64,
     inner_op: u64,
-    from_left: bool
-) -> bool
+    from_left: bool8
+) -> bool8
     requires dist_len <= dists.length
     requires pos <= dist_len
     terminates by dist_len - pos {
@@ -179,7 +179,7 @@ machine collect_operand_licenses_step(
                         true ->
                             match grant.law_kind == OPERAND_LAW_DISTRIBUTES {
                                 true -> {
-                                    let exists: bool = find_distribution_step(dists_out, dist_len, 0u64, grant.operation, grant.over_op, grant.from_left);
+                                    let exists: bool8 = find_distribution_step(dists_out, dist_len, 0u64, grant.operation, grant.over_op, grant.from_left);
                                     match !exists && dist_len < dists_out.length {
                                         true -> {
                                             dists_out[dist_len] = DistributionEntry {
@@ -230,7 +230,7 @@ machine collect_operand_licenses_step(
                                     match existing_slot < lic_len {
                                         true -> {
                                             let cur: LicenseEntry = licenses_out[existing_slot];
-                                            let next_has_commutes: bool = match grant.law_kind == OPERAND_LAW_COMMUTES {
+                                            let next_has_commutes: bool8 = match grant.law_kind == OPERAND_LAW_COMMUTES {
                                                 true -> true,
                                                 false -> cur.has_commutes
                                             };
@@ -238,7 +238,7 @@ machine collect_operand_licenses_step(
                                                 true -> grant.statement,
                                                 false -> cur.commutes_stmt
                                             };
-                                            let next_has_associates: bool = match grant.law_kind == OPERAND_LAW_ASSOCIATES {
+                                            let next_has_associates: bool8 = match grant.law_kind == OPERAND_LAW_ASSOCIATES {
                                                 true -> true,
                                                 false -> cur.has_associates
                                             };
@@ -246,7 +246,7 @@ machine collect_operand_licenses_step(
                                                 true -> grant.statement,
                                                 false -> cur.associates_stmt
                                             };
-                                            let next_left_nested: bool = match grant.law_kind == OPERAND_LAW_ASSOCIATES && !cur.has_associates {
+                                            let next_left_nested: bool8 = match grant.law_kind == OPERAND_LAW_ASSOCIATES && !cur.has_associates {
                                                 true -> grant.left_nested_first,
                                                 false -> cur.left_nested_first
                                             };
@@ -286,8 +286,8 @@ machine collect_operand_licenses_step(
                                                         dist_len
                                                     ),
                                                 true -> {
-                                                    let is_comm: bool = grant.law_kind == OPERAND_LAW_COMMUTES;
-                                                    let is_assoc: bool = grant.law_kind == OPERAND_LAW_ASSOCIATES;
+                                                    let is_comm: bool8 = grant.law_kind == OPERAND_LAW_COMMUTES;
+                                                    let is_assoc: bool8 = grant.law_kind == OPERAND_LAW_ASSOCIATES;
                                                     licenses_out[lic_len] = LicenseEntry {
                                                         operation: grant.operation,
                                                         carrier_decl: grant.carrier_decl,
@@ -383,7 +383,7 @@ machine check_citation_premises_step(
         false -> PROVE_OK,
         true -> {
             let row: PremiseOracleRow = premises[pos];
-            let satisfied: bool = (evidence_mask & row.required_evidence_mask) == row.required_evidence_mask && row.fallback_status != PROVE_KERNEL_ERR;
+            let satisfied: bool8 = (evidence_mask & row.required_evidence_mask) == row.required_evidence_mask && row.fallback_status != PROVE_KERNEL_ERR;
             match satisfied {
                 true -> check_citation_premises_step(premises, start, end, pos + 1u64, evidence_mask),
                 false ->
@@ -400,13 +400,13 @@ data InitCitationsState [copy] {
     evidence_count: u64;
     evidence_mask: u64;
     waiting_count: u64;
-    overflow: bool;
+    overflow: bool8;
 }
 
 machine init_citations_step(
     citations: @[CitationSpec],
     pos: u64,
-    has_fuel_hypothesis: bool,
+    has_fuel_hypothesis: bool8,
     evidence_out: @mutable [u64],
     evidence_count: u64,
     evidence_mask: u64,
@@ -484,15 +484,15 @@ machine init_citations_step(
 }
 
 data RoundState [copy] {
-    kernel_error: bool;
+    kernel_error: bool8;
     evidence_count: u64;
     evidence_mask: u64;
     next_waiting_count: u64;
-    has_exhausted: bool;
+    has_exhausted: bool8;
     exhausted_budget_kind: u8;
-    has_refused_descent: bool;
+    has_refused_descent: bool8;
     descent_call_span: u64;
-    descent_has_budget: bool;
+    descent_has_budget: bool8;
     descent_budget_kind: u8;
 }
 
@@ -519,11 +519,11 @@ machine run_waiting_round_step(
     evidence_out: @mutable [u64],
     evidence_count: u64,
     evidence_mask: u64,
-    has_exhausted: bool,
+    has_exhausted: bool8,
     exhausted_budget_kind: u8,
-    has_refused_descent: bool,
+    has_refused_descent: bool8,
     descent_call_span: u64,
-    descent_has_budget: bool,
+    descent_has_budget: bool8,
     descent_budget_kind: u8
 ) -> RoundState
     requires waiting_len <= waiting.length
@@ -623,8 +623,8 @@ machine run_waiting_round_step(
                                 false -> {
                                     waiting[write_pos] = cit_idx;
                                     let spent_kind: u8 = budget_kind_from_prove_status(status);
-                                    let spent_budget: bool = spent_kind != |judg|::BUDGET_NONE;
-                                    let next_has_exhausted: bool = match has_exhausted {
+                                    let spent_budget: bool8 = spent_kind != |judg|::BUDGET_NONE;
+                                    let next_has_exhausted: bool8 = match has_exhausted {
                                         true -> true,
                                         false -> spent_budget
                                     };
@@ -632,8 +632,8 @@ machine run_waiting_round_step(
                                         true -> exhausted_budget_kind,
                                         false -> spent_kind
                                     };
-                                    let record_descent: bool = !has_refused_descent && cit.has_descent;
-                                    let next_has_descent: bool = match has_refused_descent {
+                                    let record_descent: bool8 = !has_refused_descent && cit.has_descent;
+                                    let next_has_descent: bool8 = match has_refused_descent {
                                         true -> true,
                                         false -> cit.has_descent
                                     };
@@ -641,7 +641,7 @@ machine run_waiting_round_step(
                                         true -> cit.descent_call_span,
                                         false -> descent_call_span
                                     };
-                                    let next_descent_has_budget: bool = match record_descent {
+                                    let next_descent_has_budget: bool8 = match record_descent {
                                         true -> spent_budget,
                                         false -> descent_has_budget
                                     };
@@ -801,7 +801,7 @@ public machine schedule_citations(
     citations: @[CitationSpec],
     premises: @[PremiseOracleRow],
     initial_evidence_mask: u64,
-    has_fuel_hypothesis: bool,
+    has_fuel_hypothesis: bool8,
     waiting_scratch: @mutable [u64],
     evidence_out: @mutable [u64]
 ) -> CitationScheduleResult {
@@ -824,12 +824,12 @@ public machine schedule_citations(
 // Mirrors `#24590` `structural_laws.rs::Reader::direct_call` target eligibility:
 // allows citing an unlowered `public` law machine on the same carrier on demand.
 public machine direct_law_citation_target_allowed(
-    is_boundary: bool,
-    void_or_discarded: bool,
-    same_carrier: bool,
-    target_is_public: bool,
-    has_existing_law_statement: bool
-) -> bool
+    is_boundary: bool8,
+    void_or_discarded: bool8,
+    same_carrier: bool8,
+    target_is_public: bool8,
+    has_existing_law_statement: bool8
+) -> bool8
     reaches none {
     is_boundary || (void_or_discarded && same_carrier && (target_is_public || has_existing_law_statement))
 }
@@ -837,11 +837,11 @@ public machine direct_law_citation_target_allowed(
 // Mirrors `#24590` `structural_laws.rs::Reader::direct_call` law filter:
 // requires matching machine, formal arity == operand arity, and non-helper law.
 public machine law_entry_citable_in_direct_call(
-    same_machine: bool,
+    same_machine: bool8,
     formal_count: u64,
     operand_count: u64,
-    is_internal_helper: bool
-) -> bool
+    is_internal_helper: bool8
+) -> bool8
     reaches none {
     same_machine && formal_count == operand_count && !is_internal_helper
 }
@@ -849,10 +849,10 @@ public machine law_entry_citable_in_direct_call(
 // Mirrors `#24590` `structural_laws.rs::find_existing_law_statement`:
 // matches clause 0 on the same machine while excluding internal helper laws.
 public machine law_entry_matches_existing_statement(
-    same_machine: bool,
+    same_machine: bool8,
     clause_index: u64,
-    is_internal_helper: bool
-) -> bool
+    is_internal_helper: bool8
+) -> bool8
     reaches none {
     same_machine && clause_index == 0u64 && !is_internal_helper
 }

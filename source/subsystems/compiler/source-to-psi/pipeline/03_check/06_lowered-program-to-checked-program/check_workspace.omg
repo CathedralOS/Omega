@@ -21,7 +21,7 @@ const MAX_BLOCK_LOCAL_SLOTS: u64 = 16384u64;
 const MAX_ACTIVE_LOANS: u64 = 64u64;
 
 data LocalStateTable {
-    initialized: [bool; |lpir|::MAX_LOWERED_LOCALS];
+    initialized: [bool8; |lpir|::MAX_LOWERED_LOCALS];
     // Numeric observation joined on each edge. For a slice this is
     // the count, never a range for the reference or the elements.
     ranges: [|cverdict|::Interval; |lpir|::MAX_LOWERED_LOCALS];
@@ -33,7 +33,7 @@ data LocalStateTable {
 data CrashContract [copy] {
     trap: |s6_crash|::RouteLookupOut;
     abort: |s6_crash|::RouteLookupOut;
-    guaranteed: bool;
+    guaranteed: bool8;
 }
 
 // Only a closed count discharges an index obligation. An array with a
@@ -62,14 +62,14 @@ data MachineCheckWorkspace {
     pending: [u64; MAX_MACHINE_BLOCKS];
     out_cyclic: [u8; MAX_MACHINE_BLOCKS];
     dominators: [Dominators; MAX_MACHINE_BLOCKS];
-    block_checked: [bool; MAX_MACHINE_BLOCKS];
-    normal_entry: [bool; MAX_MACHINE_BLOCKS];
-    normal_exit: [bool; MAX_MACHINE_BLOCKS];
+    block_checked: [bool8; MAX_MACHINE_BLOCKS];
+    normal_entry: [bool8; MAX_MACHINE_BLOCKS];
+    normal_exit: [bool8; MAX_MACHINE_BLOCKS];
     known_taken: [u32; MAX_MACHINE_BLOCKS];
     branches: [|branch_bounds|::Branch; MAX_MACHINE_BLOCKS];
     history: |projection_bounds|::History;
-    normal_path: bool;
-    exit_init: [bool; MAX_BLOCK_LOCAL_SLOTS];
+    normal_path: bool8;
+    exit_init: [bool8; MAX_BLOCK_LOCAL_SLOTS];
     exit_ranges: [|cverdict|::Interval; MAX_BLOCK_LOCAL_SLOTS];
     exit_kb_mask: [u64; MAX_BLOCK_LOCAL_SLOTS];
     exit_kb_value: [u64; MAX_BLOCK_LOCAL_SLOTS];
@@ -83,9 +83,9 @@ data MachineCheckWorkspace {
     val_origin_local: [u32; |lpir|::MAX_LOWERED_INSTS];
     val_ctor_origin: [u32; |lpir|::MAX_LOWERED_INSTS];
     val_opaque_owner: [u32; |lpir|::MAX_LOWERED_INSTS];
-    val_write_only: [bool; |lpir|::MAX_LOWERED_INSTS];
-    val_projection_writable: [bool; |lpir|::MAX_LOWERED_INSTS];
-    val_origin_has_field: [bool; |lpir|::MAX_LOWERED_INSTS];
+    val_write_only: [bool8; |lpir|::MAX_LOWERED_INSTS];
+    val_projection_writable: [bool8; |lpir|::MAX_LOWERED_INSTS];
+    val_origin_has_field: [bool8; |lpir|::MAX_LOWERED_INSTS];
     val_origin_field_offset: [u64; |lpir|::MAX_LOWERED_INSTS];
     collection_lengths: [|cverdict|::Interval; |lpir|::MAX_LOWERED_INSTS];
     loan_access: [u64; MAX_ACTIVE_LOANS];
@@ -101,9 +101,9 @@ data MachineCheckWorkspace {
     // and can be sparse (including loads retired outside the current span).
     block_dirty_end: u64;
     touched_values: [u32; |lpir|::MAX_LOWERED_INSTS];
-    value_dirty: [bool; |lpir|::MAX_LOWERED_INSTS];
+    value_dirty: [bool8; |lpir|::MAX_LOWERED_INSTS];
     touched_count: u64;
-    val_retired_dirty: bool;
+    val_retired_dirty: bool8;
 }
 
 machine mark_val_dirty(
@@ -175,7 +175,7 @@ machine clear_active_loans(
 machine reset_machine_workspace(
     workspace: @mutable MachineCheckWorkspace,
     block_count: u64
-) -> bool
+) -> bool8
     requires block_count <= MAX_MACHINE_BLOCKS {
     clear_active_loans(workspace);
     workspace.history.latest = 0;
@@ -183,7 +183,7 @@ machine reset_machine_workspace(
     // SCC construction itself initializes out_cyclic for the new CFG.
     let dirty_end: u64 = workspace.block_dirty_end;
     let count: u64 = workspace.touched_count;
-    let clear_retired: bool = workspace.val_retired_dirty;
+    let clear_retired: bool8 = workspace.val_retired_dirty;
     match dirty_end <= MAX_MACHINE_BLOCKS && count <= |lpir|::MAX_LOWERED_INSTS {
         false -> false,
         true -> {
@@ -224,8 +224,8 @@ machine reset_machine_workspace(
     machine clear_values(
         workspace: @mutable MachineCheckWorkspace,
         remaining: u64,
-        clear_retired: bool
-    ) -> bool
+        clear_retired: bool8
+    ) -> bool8
         requires remaining <= |lpir|::MAX_LOWERED_INSTS
         terminates by remaining {
         transition remaining > 0 {

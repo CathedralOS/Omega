@@ -8,7 +8,7 @@ public trait Stage05StorageViewsAndPathsTests {
 }
 
 machine assert_true(
-    condition: bool
+    condition: bool8
 )
     crashes? Trap
     ensures condition {

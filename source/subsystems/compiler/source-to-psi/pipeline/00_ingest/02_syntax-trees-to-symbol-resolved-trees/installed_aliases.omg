@@ -89,7 +89,7 @@ machine application(
     tables: @|trees|::SyntaxTreeTables,
     alias: u32,
     reference: |spans|::PageHandle,
-    provider: bool,
+    provider: bool8,
     resolved: @mutable |symbols|::ResolvedSyntaxSideTable
 ) -> Application {
     let id: u64 = reference.arena_index as u64;
@@ -136,7 +136,7 @@ machine refers(
     reference: |spans|::PageHandle,
     parameter: u32,
     resolved: @mutable |symbols|::ResolvedSyntaxSideTable
-) -> bool {
+) -> bool8 {
     let id: u64 = reference.arena_index as u64;
     transition {
         reference.generation != tables.text.sources[0].generation || id == 0 || id > tables.type_references.count || id > tables.type_references.nodes.length || id > resolved.type_syms.length ->
@@ -158,7 +158,7 @@ public machine select(
     alias: u32,
     expansion: |spans|::PageHandle,
     resolved: @mutable |symbols|::ResolvedSyntaxSideTable
-) -> bool {
+) -> bool8 {
     let id: u64 = alias as u64;
     let scope: u64 = resolved.active_module as u64;
     transition {

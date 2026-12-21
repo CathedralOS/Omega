@@ -11,7 +11,7 @@ public machine declared_types_bound_stack_contains(
     stack: @[u32],
     active_count: u64,
     name_id: u32
-) -> bool
+) -> bool8
     requires active_count <= stack.length {
     |bound_names|::bound_stack_contains(stack, active_count, name_id)
 }
@@ -29,7 +29,7 @@ public machine declared_types_push_bound_scope(
 
 public machine declared_types_constrained_has_domain_args(
     constraints: @[|bound_names|::ConstraintArgRow]
-) -> bool {
+) -> bool8 {
     |bound_names|::constrained_has_domain_args(constraints)
 }
 
@@ -47,7 +47,7 @@ public machine declared_types_plan_trait_const_param_rewrites(
 public machine declared_types_contains_u64(
     values: @[u64],
     target: u64
-) -> bool {
+) -> bool8 {
     |dt|::contains_u64(values, target)
 }
 
@@ -66,7 +66,7 @@ public machine declared_types_mark_header_references_checked(
     root_id: u64,
     pending: @mutable [u64],
     seen: @mutable [u64],
-    marked: @mutable [bool]
+    marked: @mutable [bool8]
 ) -> |dt|::HeaderMarkResult
     ensures result.visited_count <= seen.length {
     |dt|::mark_header_references_checked(nodes, root_id, pending, seen, marked)
@@ -74,7 +74,7 @@ public machine declared_types_mark_header_references_checked(
 
 public machine declared_types_call_needs_static_rewrite(
     arguments: @[|syntax_values|::StaticMachineArgument]
-) -> bool {
+) -> bool8 {
     |static_operands|::call_needs_static_rewrite(arguments)
 }
 
@@ -95,10 +95,10 @@ public machine declared_types_next_applied_transition_pattern(
 }
 
 public machine declared_types_predicate_alias_needs_expansion(
-    has_aliases: bool,
+    has_aliases: bool8,
     path_len: u64,
-    is_bound: bool,
-    is_alias_source: bool
-) -> bool {
+    is_bound: bool8,
+    is_alias_source: bool8
+) -> bool8 {
     |static_operands|::predicate_alias_needs_expansion(has_aliases, path_len, is_bound, is_alias_source)
 }

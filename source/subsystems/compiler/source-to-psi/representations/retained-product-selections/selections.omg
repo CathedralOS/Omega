@@ -42,7 +42,7 @@ public data RetainedProviderSubject [copy] {
     kind: u8;
     declaration: |cu|::RetainedDeclaration;
     identity: |cu|::TextSpan;
-    has_application: bool;
+    has_application: bool8;
     application_idx: u64;
     family: RetainedOperatorFamily;
 }
@@ -53,7 +53,7 @@ public data RetainedProviderSelection [copy] {
     record_const_start: u64;
     record_const_len: u64;
     provider_identity: |cu|::TextSpan;
-    has_provider_application: bool;
+    has_provider_application: bool8;
     provider_application_idx: u64;
     target: u8;
     composition_mode: u8;
@@ -61,13 +61,13 @@ public data RetainedProviderSelection [copy] {
 }
 
 public data CapturedNativeDeclaration [copy] {
-    has_application: bool;
+    has_application: bool8;
     application_idx: u64;
     source: |ds|::NativeBindingSource;
     requirement: |cu|::RetainedDeclaration;
     requirement_identity: |cu|::TextSpan;
     service_declaration: [u8; 32];
-    has_dependency_alias: bool;
+    has_dependency_alias: bool8;
     dependency_alias: |cu|::TextSpan;
 }
 
@@ -84,7 +84,7 @@ public data RetainedProductApplication [copy] {
 
 public machine is_operator_family_member_kind(
     kind: u8
-) -> bool
+) -> bool8
     reaches none {
     kind == |sym|::SYM_MACHINE || kind == |sym|::SYM_OPERATOR || kind == |sym|::SYM_STATE
 }
@@ -93,7 +93,7 @@ public machine is_operator_family_member_kind(
 machine bytes_lex_lt(
     a: @[u8],
     b: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     cmp(a, b, 0u64)
 
@@ -101,7 +101,7 @@ machine bytes_lex_lt(
         a: @[u8],
         b: @[u8],
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires idx <= a.length && idx <= b.length
         reaches none
         terminates by a.length - idx {
@@ -230,7 +230,7 @@ public machine subject_declaration_at(
 
 public machine subject_has_application(
     subject: RetainedProviderSubject
-) -> bool
+) -> bool8
     reaches none {
     subject.kind == SUBJECT_DECLARATION && subject.has_application
 }
@@ -240,7 +240,7 @@ public machine subject_has_application(
 machine source_span_eq(
     a: |st|::SourceSpan,
     b: |st|::SourceSpan
-) -> bool
+) -> bool8
     reaches none {
     a.source_id.index == b.source_id.index && a.span.start == b.span.start && a.span.end == b.span.end
 }
@@ -286,7 +286,7 @@ public machine collect_application_declaration_spans(
     machine operand_matches_written_last(
         names: @[|po|::ProductOperandName],
         op: |po|::ProductStaticOperand
-    ) -> bool
+    ) -> bool8
         reaches none {
         match op.path_len > 0u64 && op.path_start <= MAX_POOL_LEN && op.path_len <= MAX_POOL_LEN {
             true -> {

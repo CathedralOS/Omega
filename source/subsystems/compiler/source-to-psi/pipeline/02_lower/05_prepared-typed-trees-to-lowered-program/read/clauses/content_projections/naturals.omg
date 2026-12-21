@@ -47,16 +47,16 @@ public data NatExprNode [copy] {
     kind: u64;
     a: u64;
     b: u64;
-    flag: bool;
-    extra_flag: bool;
+    flag: bool8;
+    extra_flag: bool8;
 }
 
 public data CastHeaderFlags [copy] {
-    is_value_cast: bool;
-    is_exact_domain: bool;
-    target_is_nat: bool;
-    result_is_nat: bool;
-    has_semantic_domain: bool;
+    is_value_cast: bool8;
+    is_exact_domain: bool8;
+    target_is_nat: bool8;
+    result_is_nat: bool8;
+    has_semantic_domain: bool8;
     value_expr: u64;
 }
 
@@ -71,7 +71,7 @@ public data MathTermNode [copy] {
     kind: u64;
     a: u64;
     b: u64;
-    negative: bool;
+    negative: bool8;
     root_place: u64;
     int_carrier: u64;
     path_start: u64;
@@ -87,7 +87,7 @@ public data CarrierFieldRow [copy] {
     record_id: u64;
     field_id: u64;
     field_identity: u64;
-    is_scalar: bool;
+    is_scalar: bool8;
     next_record_or_carrier: u64;
 }
 
@@ -99,7 +99,7 @@ public data NonnegTermResult [copy] {
 
 public machine is_supported_embed_integer(
     carrier: u64
-) -> bool {
+) -> bool8 {
     carrier == INT_CARRIER_U8 || carrier == INT_CARRIER_U16 || carrier == INT_CARRIER_U32 || carrier == INT_CARRIER_U64 || carrier == INT_CARRIER_ADDRESS
 }
 
@@ -340,7 +340,7 @@ machine peel_peano_nat_loop(
                                                 false ->
                                                     match node.kind == EXPR_CAST_NAT {
                                                         true -> {
-                                                            let cast_ok: bool = cast_flags.is_value_cast && cast_flags.is_exact_domain && cast_flags.target_is_nat
+                                                            let cast_ok: bool8 = cast_flags.is_value_cast && cast_flags.is_exact_domain && cast_flags.target_is_nat
                                                                 && cast_flags.result_is_nat && !cast_flags.has_semantic_domain;
                                                             match !cast_ok {
                                                                 true ->
@@ -445,7 +445,7 @@ machine walk_embed_path_loop(
     start: u64,
     len: u64,
     idx: u64,
-    current_is_scalar: bool,
+    current_is_scalar: bool8,
     current_id: u64,
     expected_int_carrier: u64,
     name_hash: u64

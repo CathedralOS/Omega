@@ -10,7 +10,7 @@ use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
 use {psi_artifact_wire}/codecs/machines/scalar_intervals.omg as ranges;
 
 public data EmittedContract [copy] {
-    ok: bool;
+    ok: bool8;
     first_require: u32;
     require_count: u32;
     first_ensure: u32;
@@ -19,14 +19,14 @@ public data EmittedContract [copy] {
 
 machine is_integer_carrier(
     ty: |scalar|::ScalarType
-) -> bool {
+) -> bool8 {
     |facts|::scalar_carrier_range(ty).valid
 }
 
 machine same_prop(
     left: |facts|::ScalarContractProp,
     right: |facts|::ScalarContractProp
-) -> bool {
+) -> bool8 {
     left.relation_tag == right.relation_tag && left.left_value_id == right.left_value_id && left.right_value_id == right.right_value_id && left.left_literal == right.left_literal
         && left.right_literal == right.right_literal && |scalar|::same_type(left.carrier, right.carrier)
 }
@@ -36,7 +36,7 @@ machine has_require(
     start: u64,
     end: u64,
     prop: |facts|::ScalarContractProp
-) -> bool
+) -> bool8
     requires start <= end, end <= input.contract_requires.length
     terminates by end - start {
     transition {
@@ -50,7 +50,7 @@ machine push_unique_require(
     input: @mutable |codec|::CanonicalPublishInput,
     first_require: u64,
     prop: |facts|::ScalarContractProp
-) -> bool {
+) -> bool8 {
     let end: u64 = input.contract_require_count;
     transition {
         first_require > end || end > input.contract_requires.length -> false,
@@ -65,7 +65,7 @@ machine emit_param_range(
     carrier: |scalar|::ScalarType,
     first_require: u64,
     input: @mutable |codec|::CanonicalPublishInput
-) -> bool {
+) -> bool8 {
     transition entry_range {
         |ir|::EntryRange::Unrestricted -> true,
         |ir|::EntryRange::Bounded { minimum, maximum } -> {
@@ -86,7 +86,7 @@ machine emit_param_range(
                         }
                     ),
                 _ -> {
-                    let lower_ok: bool = match minimum > range.minimum {
+                    let lower_ok: bool8 = match minimum > range.minimum {
                         false -> true,
                         true ->
                             push_unique_require(
@@ -131,7 +131,7 @@ machine emit_param_ranges(
     local_types: @[|scalar|::ScalarType],
     first_require: u64,
     input: @mutable |codec|::CanonicalPublishInput
-) -> bool
+) -> bool8
     requires offset <= param_count
     terminates by param_count - offset {
     transition offset >= param_count {
@@ -143,7 +143,7 @@ machine emit_param_ranges(
                 false -> {
                     let val_id: u64 = local_val[slot];
                     let carrier: |scalar|::ScalarType = local_types[slot];
-                    let ok: bool = match val_id != 0u64 && (is_integer_carrier(carrier) || |scalar|::is_boolean(carrier)) {
+                    let ok: bool8 = match val_id != 0u64 && (is_integer_carrier(carrier) || |scalar|::is_boolean(carrier)) {
                         false -> true,
                         true -> emit_param_range(program.locals[slot].entry_range, val_id, carrier, first_require, input)
                     };
@@ -166,13 +166,13 @@ machine emit_param_comparison(
     local_types: @[|scalar|::ScalarType],
     first_require: u64,
     input: @mutable |codec|::CanonicalPublishInput
-) -> bool {
+) -> bool8 {
     transition cmp.owner != machine_slot || cmp.left_length || cmp.right_length || cmp.left == 0u32 || cmp.right == 0u32 {
         true -> true,
         false -> {
             let left_slot: u64 = (cmp.left as u64) -| 1u64;
             let right_slot: u64 = (cmp.right as u64) -| 1u64;
-            let in_range: bool = left_slot >= param_start && (left_slot -| param_start) < param_count && right_slot >= param_start && (right_slot -| param_start) < param_count
+            let in_range: bool8 = left_slot >= param_start && (left_slot -| param_start) < param_count && right_slot >= param_start && (right_slot -| param_start) < param_count
                 && left_slot < local_val.length && right_slot < local_val.length && left_slot < local_types.length && right_slot < local_types.length;
             transition !in_range {
                 true -> true,
@@ -219,7 +219,7 @@ machine emit_param_comparisons(
     index: u64,
     limit: u64,
     input: @mutable |codec|::CanonicalPublishInput
-) -> bool
+) -> bool8
     requires index <= limit, limit <= program.comparisons.length
     terminates by limit - index {
     transition index == 0u64 && |ir|::comparison_index_ready(program) {
@@ -250,7 +250,7 @@ machine emit_param_comparisons(
         slot_one_based: u64,
         fuel: u64,
         input: @mutable |codec|::CanonicalPublishInput
-    ) -> bool
+    ) -> bool8
         terminates by fuel {
         transition {
             slot_one_based == 0u64 -> true,
@@ -296,7 +296,7 @@ machine emit_param_comparisons(
         index: u64,
         limit: u64,
         input: @mutable |codec|::CanonicalPublishInput
-    ) -> bool
+    ) -> bool8
         requires index <= limit, limit <= program.comparisons.length
         terminates by limit - index {
         transition index >= limit {
@@ -321,9 +321,9 @@ machine emit_param_comparisons(
 }
 
 data ResultBounds [copy] {
-    equal: bool;
-    lower: bool;
-    upper: bool;
+    equal: bool8;
+    lower: bool8;
+    upper: bool8;
 }
 
 machine result_bounds(
@@ -369,7 +369,7 @@ machine emit_result_bounds(
     minimum: i128,
     maximum: i128,
     input: @mutable |codec|::CanonicalPublishInput
-) -> bool {
+) -> bool8 {
     let range: |facts|::CarrierRange = |facts|::scalar_carrier_range(return_scalar_type);
     let shape: ResultBounds = result_bounds(range, minimum, maximum);
     transition {
@@ -387,7 +387,7 @@ machine emit_result_bounds(
                 }
             ),
         _ -> {
-            let lower_ok: bool = match shape.lower {
+            let lower_ok: bool8 = match shape.lower {
                 false -> true,
                 true ->
                     |codec|::push_contract_ensure(
@@ -450,7 +450,7 @@ machine emit_bounded_ensures(
     let invalid: EmittedContract = EmittedContract { .. };
     transition interval {
         |ir|::EntryRange::Bounded { minimum, maximum } -> {
-            let ok: bool = emit_result_bounds(declared_result_id, return_scalar_type, minimum, maximum, input) && input.contract_ensure_count > first_ens;
+            let ok: bool8 = emit_result_bounds(declared_result_id, return_scalar_type, minimum, maximum, input) && input.contract_ensure_count > first_ens;
             transition ok {
                 false -> invalid,
                 true -> make_emitted(first_req, req_count, first_ens, input.contract_ensure_count -| first_ens)
@@ -463,7 +463,7 @@ machine emit_bounded_ensures(
 machine interval_in_carrier_range(
     interval: |ir|::EntryRange,
     return_scalar_type: |scalar|::ScalarType
-) -> bool {
+) -> bool8 {
     transition interval {
         |ir|::EntryRange::Bounded { minimum, maximum } -> {
             let range: |facts|::CarrierRange = |facts|::scalar_carrier_range(return_scalar_type);
@@ -475,7 +475,7 @@ machine interval_in_carrier_range(
 
 machine interval_has_positive_lower_bound(
     interval: |ir|::EntryRange
-) -> bool {
+) -> bool8 {
     transition interval {
         |ir|::EntryRange::Bounded { minimum,.. } -> minimum > 0i128,
         _ -> false
@@ -487,8 +487,8 @@ machine op_in_codec_guarantee_fragment(
     numbering: |machine_order|::Numbering,
     input: @|codec|::CanonicalPublishInput,
     op: |scalar|::ScalarOperation,
-    positive_lower: bool
-) -> bool {
+    positive_lower: bool8
+) -> bool8 {
     transition {
         // A forward call can supply interval evidence only if its own
         // edges are representable. The codec still checks the entire
@@ -538,8 +538,8 @@ machine block_ops_in_codec_guarantee_fragment(
     first_op: u64,
     op_count: u64,
     offset: u64,
-    positive_lower: bool
-) -> bool
+    positive_lower: bool8
+) -> bool8
     requires offset <= op_count
     terminates by op_count - offset {
     let slot: u64 = first_op +| offset;
@@ -555,9 +555,9 @@ machine block_ops_in_codec_guarantee_fragment(
 // Classify the available proof forms once. The wire verifier checks
 // the actual bound, including the guard on each return edge.
 data ReturnSources [copy] {
-    literals: bool;
-    intervals: bool;
-    returned: bool;
+    literals: bool8;
+    intervals: bool8;
+    returned: bool8;
 }
 
 machine return_sources(
@@ -568,7 +568,7 @@ machine return_sources(
     input: @|codec|::CanonicalPublishInput,
     first: u64,
     remaining: u64,
-    positive_lower: bool,
+    positive_lower: bool8,
     sources: ReturnSources
 ) -> ReturnSources
     terminates by remaining {
@@ -578,7 +578,7 @@ machine return_sources(
         !branch_is_open(program, verdict, start +| (remaining - 1)) -> ReturnSources { .. },
         _ -> {
             let row: |scalar|::ScalarBlock = input.blocks.rows[first + remaining - 1];
-            let literal: bool = match row.exit {
+            let literal: bool8 = match row.exit {
                 |scalar|::ScalarExit::Return { value,.. } -> local_source(input, row, value),
                 |scalar|::ScalarExit::Jump { successor } ->
                     successor.argument_count == 0 || (successor.argument_count == 1 && successor.argument_start < input.arg_count && successor.argument_start < input.args.length
@@ -586,8 +586,8 @@ machine return_sources(
                 |scalar|::ScalarExit::Conditional { .. } -> true,
                 _ -> false
             };
-            let returns: bool = row.exit in |scalar|::ScalarExit::Return;
-            let intervals: bool = sources.intervals && row.param_count == 0 && (returns || row.exit in |scalar|::ScalarExit::Conditional) && block_ops_in_codec_guarantee_fragment(
+            let returns: bool8 = row.exit in |scalar|::ScalarExit::Return;
+            let intervals: bool8 = sources.intervals && row.param_count == 0 && (returns || row.exit in |scalar|::ScalarExit::Conditional) && block_ops_in_codec_guarantee_fragment(
                 program,
                 numbering,
                 input,
@@ -620,7 +620,7 @@ machine return_sources(
         program: @|ir|::LoweredProgram,
         verdict: @|checked|::CheckedProgramVerdict,
         slot: u64
-    ) -> bool {
+    ) -> bool8 {
         transition {
             slot >= program.blocks.length -> false,
             program.blocks[slot].terminator_kind != |ir|::TERM_BRANCH -> true,
@@ -638,7 +638,7 @@ machine return_sources(
         input: @|codec|::CanonicalPublishInput,
         row: |scalar|::ScalarBlock,
         value: u64
-    ) -> bool {
+    ) -> bool8 {
         transition {
             value == 0 -> false,
             row.param_count == 1 && row.first_param < input.blocks.param_count && row.first_param < input.blocks.params.length && input.blocks.params[row.first_param].id == value ->
@@ -654,7 +654,7 @@ machine return_sources(
         first: u64,
         remaining: u64,
         value: u64
-    ) -> bool
+    ) -> bool8
         terminates by remaining {
         let index: u64 = first +| (remaining -| 1);
         transition {
@@ -674,7 +674,7 @@ machine boolean_result(
     input: @|codec|::CanonicalPublishInput,
     first_block: u64,
     interval: |ir|::EntryRange
-) -> bool {
+) -> bool8 {
     let expected: u64 = match interval {
         |ir|::EntryRange::Bounded { minimum, maximum } ->
             match {
@@ -732,7 +732,7 @@ machine emit_parameter_identity(
     return_scalar_type: |scalar|::ScalarType,
     first_block: u64,
     input: @mutable |codec|::CanonicalPublishInput
-) -> bool {
+) -> bool8 {
     transition {
         machine_slot >= program.result_embeddings.length || first_block >= input.blocks.count || first_block >= input.blocks.rows.length -> false,
         _ -> {
@@ -768,19 +768,19 @@ machine emit_unsigned_relation(
     result: u64,
     carrier: |scalar|::ScalarType,
     interval: |ir|::EntryRange,
-    upper: bool,
-    strict: bool,
-    equal: bool,
+    upper: bool8,
+    strict: bool8,
+    equal: bool8,
     literal: u64,
     input: @mutable |codec|::CanonicalPublishInput
-) -> bool {
+) -> bool8 {
     let range: |facts|::CarrierRange = |facts|::scalar_carrier_range(carrier);
     let value: i128 = literal as i128;
     let step: i128 = match strict {
         true -> 1,
         false -> 0
     };
-    let consistent: bool = match interval {
+    let consistent: bool8 = match interval {
         |ir|::EntryRange::Bounded { minimum, maximum } ->
             minimum <= maximum && range.valid && value <= range.maximum && match {
                 equal -> upper && !strict && minimum == value && maximum == value,
@@ -827,7 +827,7 @@ public machine emit(
     declared_result_id: u64,
     return_scalar_type: |scalar|::ScalarType,
     declared_mask: u8,
-    guaranteed_crash: bool,
+    guaranteed_crash: bool8,
     first_block: u64,
     block_count: u64,
     block_ext_count: u64,
@@ -844,7 +844,7 @@ public machine emit(
             || machine_slot >= program.residual_ensures.length {
         true -> invalid,
         false -> {
-            let req_ok: bool = emit_param_ranges(program, param_start, 0u64, param_count, local_val, local_types, first_req, input) && emit_param_comparisons(
+            let req_ok: bool8 = emit_param_ranges(program, param_start, 0u64, param_count, local_val, local_types, first_req, input) && emit_param_comparisons(
                 program,
                 machine_slot,
                 param_start,
@@ -862,12 +862,12 @@ public machine emit(
                     let req_count: u64 = input.contract_require_count -| first_req;
                     let clause: |ir|::ScalarGuarantee = program.guarantees[machine_slot];
                     let interval: |ir|::EntryRange = program.result_ranges[machine_slot];
-                    let stage06_proved: bool = verdict.checked_machine_count == program.machine_count && verdict.unproved_obligations == 0u64
+                    let stage06_proved: bool8 = verdict.checked_machine_count == program.machine_count && verdict.unproved_obligations == 0u64
                         && !program.residual_ensures[machine_slot];
-                    let integer_result: bool = declared_result_id != 0u64 && is_integer_carrier(return_scalar_type);
+                    let integer_result: bool8 = declared_result_id != 0u64 && is_integer_carrier(return_scalar_type);
                     // The scalar wire has no ranking hypothesis or disjunctive
                     // entry guards to use when checking an individual edge.
-                    let edge_facts: bool = interval_edges(program, machine_slot);
+                    let edge_facts: bool8 = interval_edges(program, machine_slot);
                     let sources: ReturnSources = match declared_mask == 0 && integer_result && block_ext_count == 0 && machine_slot < program.machines.length
                             && block_count == program.machines[machine_slot].block_count as u64 {
                         true ->
@@ -888,7 +888,7 @@ public machine emit(
                             ),
                         false -> ReturnSources { .. }
                     };
-                    let codec_verifiable: bool = sources.returned && sources.intervals;
+                    let codec_verifiable: bool8 = sources.returned && sources.intervals;
                     transition clause {
                         // A literal false postcondition is represented by
                         // impossible_return. The wire's must-crash check
@@ -963,7 +963,7 @@ public machine emit(
 machine interval_edges(
     program: @|ir|::LoweredProgram,
     machine_slot: u64
-) -> bool {
+) -> bool8 {
     machine_slot < program.progress.length && program.progress[machine_slot].rank_local == 0 && (program.guard_count == 0 || (|ir|::guard_index_ready(program)
         && |ir|::first_guard_for_machine(program, (machine_slot + 1) as u32) == 0))
 }

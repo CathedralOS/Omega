@@ -28,7 +28,7 @@ public machine with_hierarchy_selection_bufs<const Test: HierarchySelectionTestF
 }
 
 machine require_true(
-    ok: bool
+    ok: bool8
 )
     crashes? Trap {
     transition ok {
@@ -48,7 +48,7 @@ machine require_true(
 machine insert_n_nodes(
     tbl: @mutable |stg|::SymbolRowsTable,
     remaining: u32
-) -> bool
+) -> bool8
     terminates by remaining {
     transition remaining == 0u32 {
         true -> true,
@@ -146,14 +146,14 @@ public machine test_source_selection_slices_exceed_legacy_cap_and_fail_closed(
     // 80 backing files and 96 candidate files (> legacy SRC_MAX_FILES = 64 cap).
     mutable back_meta: |sel|::SourceMapSliceMeta = |ste|::symt_source_map_slice_meta_init(|sel|::SEL_ALL);
     mutable back_files: [|sel|::SourceFileRow; 80];
-    mutable back_flags: [bool; 0] = [];
+    mutable back_flags: [bool8; 0] = [];
     fill_files(@mutable back_meta, @mutable back_files[..], @mutable back_flags[..], 0u64, 80u64);
     require_true(back_meta.file_len == 80u64 && back_meta.flag_len == 0u64);
     require_true(|ste|::symt_source_selection_includes_slice(|sel|::SEL_ALL, @back_flags[..], 0u64, 79u32));
 
     mutable cand_meta: |sel|::SourceMapSliceMeta = |ste|::symt_source_map_slice_meta_init(|sel|::SEL_EXPLICIT);
     mutable cand_files: [|sel|::SourceFileRow; 96];
-    mutable cand_flags: [bool; 96];
+    mutable cand_flags: [bool8; 96];
     fill_files(@mutable cand_meta, @mutable cand_files[..], @mutable cand_flags[..], 0u64, 96u64);
     require_true(cand_meta.file_len == 96u64 && cand_meta.flag_len == 96u64);
     require_true(|ste|::symt_source_map_retains_prefix_slices(@back_files[..], back_meta.file_len, @cand_files[..], cand_meta.file_len));
@@ -185,7 +185,7 @@ public machine test_source_selection_slices_exceed_legacy_cap_and_fail_closed(
     // Negative twin: undersized explicit flags slice refuses push atomically without mutating file_len.
     mutable short_meta: |sel|::SourceMapSliceMeta = |ste|::symt_source_map_slice_meta_init(|sel|::SEL_EXPLICIT);
     mutable short_files: [|sel|::SourceFileRow; 4];
-    mutable short_flags: [bool; 1];
+    mutable short_flags: [bool8; 1];
     require_true(|ste|::symt_source_map_push_file_slices(
         @mutable short_meta,
         @mutable short_files[..],
@@ -215,7 +215,7 @@ public machine test_source_selection_slices_exceed_legacy_cap_and_fail_closed(
     machine fill_files(
         m: @mutable |sel|::SourceMapSliceMeta,
         fs: @mutable [|sel|::SourceFileRow],
-        fl: @mutable [bool],
+        fl: @mutable [bool8],
         step: u64,
         limit: u64
     )
@@ -229,7 +229,7 @@ public machine test_source_selection_slices_exceed_legacy_cap_and_fail_closed(
                     true -> |sel|::ORIGIN_TOOLCHAIN,
                     false -> |sel|::ORIGIN_USER
                 };
-                let selected: bool = (step & 3u64) == 0u64;
+                let selected: bool8 = (step & 3u64) == 0u64;
                 require_true(|ste|::symt_source_map_push_file_slices(m, fs, fl, origin, step * 100u64, step * 1000u64 + 7u64, selected));
                 fill_files(m, fs, fl, step + 1u64, limit)
             }

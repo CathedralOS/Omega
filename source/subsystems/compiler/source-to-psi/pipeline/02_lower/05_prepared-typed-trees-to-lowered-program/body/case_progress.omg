@@ -1,7 +1,7 @@
 // Case indices start at zero. The first 64 live in the tracker. Each
 // occupied higher word needs one slot regardless of repeated alternatives.
 public data CaseProgress [copy] {
-    valid: bool;
+    valid: bool8;
     selected: u64;
     closed: u64;
     word_count: u64;
@@ -120,7 +120,7 @@ public machine case_progress_is_closed(
     progress: CaseProgress,
     words: @[CaseWord],
     target: u32
-) -> bool {
+) -> bool8 {
     transition {
         !progress.valid || progress.word_count > words.length -> false,
         target < 64u32 -> {
@@ -143,7 +143,7 @@ public machine case_progress_close(
     progress: @mutable CaseProgress,
     words: @mutable [CaseWord],
     target: u32
-) -> bool {
+) -> bool8 {
     let bit: u64 = case_bit(target);
     transition {
         !progress.valid || progress.word_count > words.length -> false,

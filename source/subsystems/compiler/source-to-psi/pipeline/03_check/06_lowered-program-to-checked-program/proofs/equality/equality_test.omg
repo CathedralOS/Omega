@@ -12,7 +12,7 @@ public trait EqualityTests {
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     ensures cond
     crashes? Trap {
@@ -510,7 +510,7 @@ public machine test_rearrangement_unbounded_scratch_exceeds_legacy_caps()
 }
 
 machine dirty_bool_buf_loop(
-    buf: @mutable [bool],
+    buf: @mutable [bool8],
     idx: u64
 )
     requires idx <= buf.length
@@ -588,7 +588,7 @@ public machine test_unbounded_deep_term_equality_mentions_shift_and_abstraction(
     mutable eq_stack: [|abs|::EqPair; 128];
     mutable walk_stack: [|abs|::WalkFrame; 128];
     mutable walk_results: [u64; 128];
-    mutable visited: [bool; 256];
+    mutable visited: [bool8; 256];
     dirty_bool_buf_loop(@mutable visited[..], 0u64);
 
     // term_size_with_scratch: 50 Apply + 50 Const(f) + 1 Var(0) = 101.

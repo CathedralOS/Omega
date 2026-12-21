@@ -2,10 +2,10 @@ use capture.omg as cap;
 use completed_operators.omg as ops;
 
 public machine classify_selection_target(
-    describing: bool,
-    is_local_kind: bool,
-    symbol_valid: bool,
-    parent_valid: bool,
+    describing: bool8,
+    is_local_kind: bool8,
+    symbol_valid: bool8,
+    parent_valid: bool8,
     symbol_id: u64,
     parent_id: u64
 ) -> |cap|::TargetClassification {
@@ -27,7 +27,7 @@ public machine contains_read(
     owner_id: u64,
     expression_id: u64,
     occurrence: u64
-) -> bool
+) -> bool8
     requires count <= rows.length {
     |ops|::contains_read(rows, count, owner_id, expression_id, occurrence)
 }
@@ -37,7 +37,7 @@ public machine is_vacuous(
     count: u64,
     owner_id: u64,
     expression_id: u64
-) -> bool
+) -> bool8
     requires count <= rows.length {
     |ops|::is_vacuous(rows, count, owner_id, expression_id)
 }

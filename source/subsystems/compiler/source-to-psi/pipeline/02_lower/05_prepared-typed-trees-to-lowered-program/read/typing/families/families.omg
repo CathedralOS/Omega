@@ -12,17 +12,17 @@ use evidence_fields.omg as ef;
 public machine is_family(
     data_decl: |decl|::DataDeclMeta,
     tparams: @[|decl|::DataParamRow]
-) -> bool {
+) -> bool8 {
     |decl|::is_family(data_decl, tparams)
 }
 
 public machine is_family_theorem(
-    has_entry_state: bool,
-    has_return_type: bool,
+    has_entry_state: bool8,
+    has_return_type: bool8,
     param_count: u64,
-    param_is_erased: bool,
-    param_names_family: bool
-) -> bool {
+    param_is_erased: bool8,
+    param_names_family: bool8
+) -> bool8 {
     |decl|::is_family_theorem(has_entry_state, has_return_type, param_count, param_is_erased, param_names_family)
 }
 
@@ -30,7 +30,7 @@ public machine holds_evidence(
     data_decl: |decl|::DataDeclMeta,
     tparams: @[|decl|::DataParamRow],
     fields: @[|ef|::DataFieldRow]
-) -> bool {
+) -> bool8 {
     |ef|::holds_evidence(data_decl, tparams, fields)
 }
 

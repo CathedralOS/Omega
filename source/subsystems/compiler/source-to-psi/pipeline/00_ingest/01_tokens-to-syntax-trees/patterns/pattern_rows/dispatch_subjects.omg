@@ -8,7 +8,7 @@ use {syntax_trees_text}/storage/relocation.omg as rel;
 
 public data SubjectFrame [copy] {
     cursor: |input|::ParserCursor;
-    list: bool;
+    list: bool8;
     count: u64;
 }
 
@@ -25,7 +25,7 @@ public machine begin_dispatch_subjects(
     stream: @|tokens|::CompactTokenStream,
     header: |input|::ParserCursor
 ) -> SubjectStep {
-    let list: bool = |input|::leading_paren_group_has_top_level_comma(stream, header);
+    let list: bool8 = |input|::leading_paren_group_has_top_level_comma(stream, header);
     let cursor: |input|::ParserCursor = match list {
         true -> |input|::cursor_advance(stream, header),
         false -> header
@@ -61,12 +61,12 @@ public machine accept_dispatch_subject(
         _ -> {
             mutable rest: |input|::ParserCursor = frame.cursor;
             rest.pos = next_pos;
-            let comma: bool = next_pos < end && stream.kinds[next_pos] == |input|::PUNCT_COMMA;
+            let comma: bool8 = next_pos < end && stream.kinds[next_pos] == |input|::PUNCT_COMMA;
             let tail: |input|::ParserCursor = match comma {
                 true -> |input|::cursor_advance(stream, rest),
                 false -> rest
             };
-            let closes: bool = tail.pos < end && stream.kinds[tail.pos] == |input|::PUNCT_RIGHT_PAREN;
+            let closes: bool8 = tail.pos < end && stream.kinds[tail.pos] == |input|::PUNCT_RIGHT_PAREN;
             pending[frame.count] = value;
             let count: u64 = frame.count + 1u64;
             transition {

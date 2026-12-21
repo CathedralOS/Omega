@@ -35,15 +35,15 @@ public machine s03l_compute_evidence_forwarding_index(
 }
 
 public machine s03l_check_static_value_shadowing_overlap(
-    has_parameter_decl: bool,
-    is_const_or_value_param: bool,
-    bound_is_universe_sort: bool
+    has_parameter_decl: bool8,
+    is_const_or_value_param: bool8,
+    bound_is_universe_sort: bool8
 ) -> u8 {
     |cdcl|::check_static_value_shadowing_overlap(has_parameter_decl, is_const_or_value_param, bound_is_universe_sort)
 }
 
 public machine s03l_classify_const_call_target_probe(
-    target_is_valid: bool,
+    target_is_valid: bool8,
     symbol_kind: u8
 ) -> u8 {
     |cdcl|::classify_const_call_target_probe(target_is_valid, symbol_kind)
@@ -51,7 +51,7 @@ public machine s03l_classify_const_call_target_probe(
 
 public machine s03l_join_constant_expression_types(
     entries: @[|cdcl|::TypeJoinEntry],
-    require_all_present: bool
+    require_all_present: bool8
 ) -> |cdcl|::TypeJoinOutcome {
     |cdcl|::join_constant_expression_types(entries, require_all_present)
 }
@@ -68,7 +68,7 @@ public machine s03l_lookup_sorted_update(
 // 3. seeded_continuation.omg
 public machine s03l_validate_unique_selected_machines(
     selected: @[|sc|::SymbolHandleKey]
-) -> bool {
+) -> bool8 {
     |sc|::validate_unique_selected_machines(selected)
 }
 

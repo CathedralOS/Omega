@@ -13,7 +13,7 @@ public trait NamespaceTests {
 }
 
 machine check(
-    ok: bool
+    ok: bool8
 )
     crashes? Trap {
     match ok {
@@ -145,7 +145,7 @@ public machine test_missing_members_and_page_capacity()
 
 machine route(
     source: @[u8]
-) -> bool
+) -> bool8
     crashes? Trap {
     mutable stream: |tokens|::CompactTokenStream;
     let head: |input|::ParserCursor = lex(source, @mutable stream);

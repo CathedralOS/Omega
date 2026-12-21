@@ -11,7 +11,7 @@ public trait DirectCallOverloadTests {
 }
 
 machine check(
-    ok: bool
+    ok: bool8
 )
     crashes? Trap
     ensures ok {
@@ -939,7 +939,7 @@ public machine test_standalone_waiting_transfers()
 
     machine expect(
         source: @[u8],
-        admitted: bool,
+        admitted: bool8,
         workspace: @mutable |envelope|::Stage06Workspace
     )
         crashes? Trap {

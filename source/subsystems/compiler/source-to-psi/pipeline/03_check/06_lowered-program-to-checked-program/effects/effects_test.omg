@@ -13,7 +13,7 @@ public trait Stage06EffectsTests {
 }
 
 machine fail_if(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     match cond {

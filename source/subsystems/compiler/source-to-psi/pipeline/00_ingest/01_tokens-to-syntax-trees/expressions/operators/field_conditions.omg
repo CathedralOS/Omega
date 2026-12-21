@@ -10,7 +10,7 @@ public machine build(
     saved: |rel|::PageHandle,
     fields: |rel|::PageHandleSpan,
     result: @mutable |rel|::PageHandle
-) -> bool {
+) -> bool8 {
     let first: u64 = fields.start.arena_index as u64;
     transition {
         fields.count == 0 -> true,
@@ -25,13 +25,13 @@ machine collect(
     slot: u64,
     remaining: u32,
     result: @mutable |rel|::PageHandle
-) -> bool
+) -> bool8
     terminates by remaining {
     transition {
         remaining == 0 -> true,
         slot < table.match_fields.length && remaining > 0 -> {
             let field: |values|::TableMatchField = table.match_fields[slot];
-            let ok: bool = match field.action {
+            let ok: bool8 = match field.action {
                 |values|::MatchFieldAction::Equal { value } -> append(table, saved, field, value, result),
                 _ -> true
             };
@@ -50,7 +50,7 @@ machine append(
     field: |values|::TableMatchField,
     expected: |rel|::PageHandle,
     result: @mutable |rel|::PageHandle
-) -> bool {
+) -> bool8 {
     let span: |rel|::SyntaxSourceSpan = field.member.source_span;
     let projection: |values|::TableMemberExpression = |values|::TableMemberExpression {
         receiver: saved,

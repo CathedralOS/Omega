@@ -74,8 +74,8 @@ public data ConsentQuestionRow [copy] {
     selected_custody: u32;
     selected_purpose: u32;
     selected_span_id: u32;
-    allows_selection_for_pair: bool;
-    allows_supplied_library_for_pair: bool;
+    allows_selection_for_pair: bool8;
+    allows_supplied_library_for_pair: bool8;
 }
 
 public data ConsentCollectionResult [copy] {
@@ -144,7 +144,7 @@ public data SuccessorEdgeRow [copy] {
 }
 
 public data FoldedCallMatchResult [copy] {
-    matched: bool;
+    matched: bool8;
     target_head_block_id: u32;
     original_machine_id: u32;
 }
@@ -152,7 +152,7 @@ public data FoldedCallMatchResult [copy] {
 machine requirement_key_is_less(
     left: RequirementSelectionEntry,
     right: RequirementSelectionEntry
-) -> bool {
+) -> bool8 {
     match left.caller_machine_id < right.caller_machine_id {
         true -> true,
         false ->
@@ -170,7 +170,7 @@ machine requirement_key_is_less(
 machine requirement_key_equals(
     left: RequirementSelectionEntry,
     right: RequirementSelectionEntry
-) -> bool {
+) -> bool8 {
     left.caller_machine_id == right.caller_machine_id && left.required_contract_id == right.required_contract_id && left.implementation_machine_id == right.implementation_machine_id
 }
 
@@ -191,7 +191,7 @@ public machine build_requirement_selections(
         buffer: @[RequirementSelectionEntry],
         count: u64,
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires count <= buffer.length && idx <= count
         terminates by count - idx {
         transition idx >= count {
@@ -420,7 +420,7 @@ machine call_origin_key_is_less(
     left_site: u32,
     right_machine: u32,
     right_site: u32
-) -> bool {
+) -> bool8 {
     match left_machine < right_machine {
         true -> true,
         false -> (left_machine == right_machine && left_site < right_site)
@@ -442,7 +442,7 @@ public machine lookup_call_origin(
             },
         false -> {
             let first: CallOriginRow = sorted_calls[start_index];
-            let first_matches: bool = first.machine_id == machine_id && first.site_id == site_id;
+            let first_matches: bool8 = first.machine_id == machine_id && first.site_id == site_id;
             transition first_matches == false {
                 true -> CallOriginLookupResult {
                         status: QUESTIONS_ERR_CALL_ORIGIN_MISSING,
@@ -451,7 +451,7 @@ public machine lookup_call_origin(
                     },
                 false -> {
                     let next_index: u64 = start_index + 1u64;
-                    let has_second: bool = match next_index < sorted_calls.length {
+                    let has_second: bool8 = match next_index < sorted_calls.length {
                         false -> false,
                         true -> {
                             let second: CallOriginRow = sorted_calls[next_index];
@@ -515,8 +515,8 @@ public machine lookup_call_origin(
 
 // Mirrors questions.rs::Questions::invocation_consent.
 public machine collect_invocation_consent(
-    has_consent_policy: bool,
-    has_invocation_scope: bool,
+    has_consent_policy: bool8,
+    has_invocation_scope: bool8,
     questions: @[ConsentQuestionRow],
     admitted_question_ids_out: @mutable [u32]
 ) -> ConsentCollectionResult {
@@ -545,11 +545,11 @@ public machine collect_invocation_consent(
             true -> ConsentCollectionResult { status: QUESTIONS_OK, admitted_count: admitted_count },
             false -> {
                 let row: ConsentQuestionRow = rows[question_index];
-                let requester_is_unowned_build: bool = row.requester_custody == CUSTODY_UNOWNED_USER && row.requester_purpose == SELECTION_PURPOSE_BUILD;
+                let requester_is_unowned_build: bool8 = row.requester_custody == CUSTODY_UNOWNED_USER && row.requester_purpose == SELECTION_PURPOSE_BUILD;
                 transition requester_is_unowned_build == false {
                     true -> scan_questions(rows, admitted_out, question_index + 1u64, admitted_count),
                     false -> {
-                        let is_admitted: bool = match row.selected_ref_kind == SELECTED_REF_DECLARATION && row.question_purpose == SELECTION_PURPOSE_BUILD {
+                        let is_admitted: bool8 = match row.selected_ref_kind == SELECTED_REF_DECLARATION && row.question_purpose == SELECTION_PURPOSE_BUILD {
                             true ->
                                 match row.selected_custody == CUSTODY_UNOWNED_USER && row.selected_purpose == SELECTION_PURPOSE_BUILD {
                                     true -> row.allows_selection_for_pair,
@@ -604,7 +604,7 @@ machine published_question_key_is_less(
     right_owner: u32,
     right_occurrence: u32,
     right_target: u32
-) -> bool {
+) -> bool8 {
     match left_owner < right_owner {
         true -> true,
         false ->
@@ -637,13 +637,13 @@ machine lookup_unique_cleanup_question(
         true -> QUESTION_ABSENT,
         false -> {
             let first: PublishedQuestionKeyRow = sorted_questions[start_index];
-            let first_matches: bool = first.lexical_owner_id == author_declaration_id && first.authored_occurrence_ordinal == authored_occurrence_ordinal
+            let first_matches: bool8 = first.lexical_owner_id == author_declaration_id && first.authored_occurrence_ordinal == authored_occurrence_ordinal
                 && first.selected_declaration_id == selected_declaration_id;
             transition first_matches == false {
                 true -> QUESTION_ABSENT,
                 false -> {
                     let next_index: u64 = start_index + 1u64;
-                    let has_duplicate: bool = match next_index < sorted_questions.length {
+                    let has_duplicate: bool8 = match next_index < sorted_questions.length {
                         false -> false,
                         true -> {
                             let second: PublishedQuestionKeyRow = sorted_questions[next_index];
@@ -724,7 +724,7 @@ public machine build_cleanup_bindings(
                         },
                         false -> {}
                     };
-                    let duplicate_found: bool = match collected.binding_count > 1u64 && bindings_out.length > 1u64 {
+                    let duplicate_found: bool8 = match collected.binding_count > 1u64 && bindings_out.length > 1u64 {
                         true -> has_duplicate_carrier(bindings_out, collected.binding_count, 1u64),
                         false -> false
                     };
@@ -790,7 +790,7 @@ public machine build_cleanup_bindings(
         buffer: @[CleanupBindingRow],
         count: u64,
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires count <= buffer.length && idx <= count
         terminates by count - idx {
         transition idx >= count {
@@ -902,7 +902,7 @@ public machine build_cleanup_bindings(
         buffer: @[CleanupBindingRow],
         limit: u64,
         pair_index: u64
-    ) -> bool
+    ) -> bool8
         requires pair_index <= buffer.length
         terminates by buffer.length - pair_index {
         transition pair_index == 0u64 || pair_index >= limit || pair_index >= buffer.length {
@@ -980,7 +980,7 @@ public machine verify_cleanup_action(
 machine build_site_key_is_less(
     left: BuildSiteKeyRow,
     right: BuildSiteKeyRow
-) -> bool {
+) -> bool8 {
     match left.owner_arena_index < right.owner_arena_index {
         true -> true,
         false ->
@@ -1007,7 +1007,7 @@ machine build_site_key_is_less(
 machine build_site_key_equals(
     left: BuildSiteKeyRow,
     right: BuildSiteKeyRow
-) -> bool {
+) -> bool8 {
     left.owner_arena_index == right.owner_arena_index && left.owner_generation == right.owner_generation && left.expression_arena_index == right.expression_arena_index
         && left.expression_generation == right.expression_generation
 }
@@ -1032,7 +1032,7 @@ public machine verify_build_sites_unique(
         buffer: @[BuildSiteKeyRow],
         count: u64,
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires count <= buffer.length && idx <= count
         terminates by count - idx {
         transition idx >= count {
@@ -1144,7 +1144,7 @@ public machine verify_build_sites_unique(
         buffer: @[BuildSiteKeyRow],
         limit: u64,
         pair_index: u64
-    ) -> bool
+    ) -> bool8
         requires pair_index <= buffer.length
         terminates by buffer.length - pair_index {
         transition pair_index == 0u64 || pair_index >= limit || pair_index >= buffer.length {
@@ -1203,7 +1203,7 @@ public machine lookup_unique_construction(
             },
         false -> {
             let first: ConstructionOccurrenceRow = sorted_constructions[start_index];
-            let first_matches: bool = first.machine_id == machine_id && first.operation_id == operation_id;
+            let first_matches: bool8 = first.machine_id == machine_id && first.operation_id == operation_id;
             transition first_matches == false {
                 true -> ConstructionLookupResult {
                         status: QUESTIONS_ERR_CONSTRUCTION_MISSING,
@@ -1212,7 +1212,7 @@ public machine lookup_unique_construction(
                     },
                 false -> {
                     let next_index: u64 = start_index + 1u64;
-                    let has_duplicate: bool = match next_index < sorted_constructions.length {
+                    let has_duplicate: bool8 = match next_index < sorted_constructions.length {
                         false -> false,
                         true -> {
                             let second: ConstructionOccurrenceRow = sorted_constructions[next_index];

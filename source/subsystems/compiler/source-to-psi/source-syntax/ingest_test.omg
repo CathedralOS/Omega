@@ -28,7 +28,7 @@ public trait IngestTests {
 }
 
 machine check(
-    ok: bool
+    ok: bool8
 )
     crashes? Trap {
     transition ok {

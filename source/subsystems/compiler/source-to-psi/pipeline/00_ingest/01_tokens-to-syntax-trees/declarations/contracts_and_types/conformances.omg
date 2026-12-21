@@ -32,7 +32,7 @@ machine word(
     stream: @|tokens|::CompactTokenStream,
     cursor: |input|::ParserCursor,
     spelling: @[u8]
-) -> bool {
+) -> bool8 {
     |input|::cursor_code(stream, cursor) == |tokens|::KIND_IDENTIFIER && |keywords|::lexeme_equals(
         |text|::spelling(source, |tokens|::stream_span(stream, cursor.pos)),
         spelling
@@ -45,7 +45,7 @@ public machine starts_after_name(
     source: @[u8],
     stream: @|tokens|::CompactTokenStream,
     after: |input|::ParserCursor
-) -> bool {
+) -> bool8 {
     let code: u8 = |input|::cursor_code(stream, after);
     code == COLON || code == |tokens|::PUNCT_BASE + |punct|::PUNCT_LESS || word(source, stream, after, "satisfies")
 }
@@ -57,7 +57,7 @@ machine close_uses(
     first: |qualifiers|::Start,
     tables: @|trees|::SyntaxTreeTables,
     pending: @mutable |qualifiers|::Pending
-) -> bool
+) -> bool8
     crashes? Trap {
     let region: |input|::SourceSpan = |input|::cursor_source_span_until(stream, start, rest);
     let extent: |spans|::SyntaxSpan = |spans|::SyntaxSpan { start: region.start as u64, end: region.end as u64 };
@@ -68,7 +68,7 @@ public machine parse(
     source: @[u8],
     stream: @|tokens|::CompactTokenStream,
     cursor: |input|::ParserCursor,
-    visible: bool,
+    visible: bool8,
     generation: u32,
     names: @mutable [|ids|::Identifier],
     used: @mutable u32,
@@ -95,7 +95,7 @@ machine header(
     source: @[u8],
     stream: @|tokens|::CompactTokenStream,
     cursor: |input|::ParserCursor,
-    visible: bool,
+    visible: bool8,
     generation: u32,
     tables: @mutable |trees|::SyntaxTreeTables,
     stack: @mutable |refs|::Stack,
@@ -210,13 +210,13 @@ machine members(
         },
         (index as u64) >= page.items.length || index == 4294967295u32 -> Result::Incomplete,
         _ -> {
-            let visible: bool = code == |tokens|::KEYWORD_BASE + |keywords|::KW_PUBLIC;
+            let visible: bool8 = code == |tokens|::KEYWORD_BASE + |keywords|::KW_PUBLIC;
             let marker: |input|::ParserCursor = match visible {
                 true -> |input|::cursor_advance(stream, cursor),
                 false -> cursor
             };
-            let boundary: bool = word(source, stream, marker, "boundary");
-            let assembly_body: bool = word(source, stream, marker, "asm");
+            let boundary: bool8 = word(source, stream, marker, "boundary");
+            let assembly_body: bool8 = word(source, stream, marker, "asm");
             let head: |input|::ParserCursor = match boundary || assembly_body {
                 true -> |input|::cursor_advance(stream, marker),
                 false -> marker

@@ -55,12 +55,12 @@ public const ATOM_KIND_OPAQUE: u8 = 1u8;
 public const ATOM_KIND_NONLINEAR_PRODUCT: u8 = 2u8;
 
 public data OptionalI64 [copy] {
-    present: bool;
+    present: bool8;
     value: i64;
 }
 
 data OptionalU64 [copy] {
-    present: bool;
+    present: bool8;
     value: u64;
 }
 
@@ -74,7 +74,7 @@ public data LinearExprNode [copy] {
     atom_symbol: u64;
     left_child: u64;
     right_child: u64;
-    is_scalar: bool;
+    is_scalar: bool8;
 }
 
 public data AtomDescriptor [copy] {
@@ -83,11 +83,11 @@ public data AtomDescriptor [copy] {
     bit_width: u64;
     symbol_id: u64;
     extra_symbol_id: u64;
-    known_nonnegative: bool;
+    known_nonnegative: bool8;
 }
 
 public data AtomInternResult [copy] {
-    succeeded: bool;
+    succeeded: bool8;
     atom_id: u64;
     next_atom_count: u64;
 }
@@ -107,12 +107,12 @@ public data LinearForm [copy] {
 }
 
 public data LinearFormResult [copy] {
-    succeeded: bool;
+    succeeded: bool8;
     form: LinearForm;
 }
 
 public data ExprNormalizeResult [copy] {
-    succeeded: bool;
+    succeeded: bool8;
     form: LinearForm;
     next_atom_count: u64;
 }
@@ -120,7 +120,7 @@ public data ExprNormalizeResult [copy] {
 // One row in the unimodular row-echelon basis, recording the exact integer
 // combination of input equations that produced `form` (`linear.rs::Row`).
 public data LinearRow [copy] {
-    active: bool;
+    active: bool8;
     pivot_atom: u64;
     form: LinearForm;
     equation_count: u64;
@@ -128,15 +128,15 @@ public data LinearRow [copy] {
 }
 
 public data BasisBuildResult [copy] {
-    succeeded: bool;
+    succeeded: bool8;
     basis_count: u64;
-    has_contradiction: bool;
+    has_contradiction: bool8;
     contradiction_constant: i64;
     contradiction_uses: [i64; 32];
 }
 
 public data TargetReductionResult [copy] {
-    solved: bool;
+    solved: bool8;
     residual: i64;
     used_equation_count: u64;
     coefficients: [i64; 32];
@@ -146,41 +146,41 @@ public data TargetReductionResult [copy] {
 // (`basis_uses[row_index * equation_count .. (row_index + 1) * equation_count]`),
 // lifting the legacy 32-equation inline-array ceiling up to `MAX_EQUATIONS` (256).
 public data LinearBasisRow [copy] {
-    active: bool;
+    active: bool8;
     pivot_atom: u64;
     form: LinearForm;
 }
 
 public data BasisBuildSliceResult [copy] {
-    succeeded: bool;
+    succeeded: bool8;
     basis_count: u64;
-    has_contradiction: bool;
+    has_contradiction: bool8;
     contradiction_constant: i64;
 }
 
 public data TargetReductionSliceResult [copy] {
-    solved: bool;
+    solved: bool8;
     residual: i64;
     used_equation_count: u64;
 }
 
 public data OrderPremise [copy] {
-    active: bool;
-    strict_order: bool;
+    active: bool8;
+    strict_order: bool8;
     fact_index: u64;
     left_form: LinearForm;
     right_form: LinearForm;
-    has_subtract_offset: bool;
+    has_subtract_offset: bool8;
 }
 
 public data OrderPremiseResult [copy] {
-    succeeded: bool;
+    succeeded: bool8;
     premise: OrderPremise;
 }
 
 public data OrderImplicationResult [copy] {
-    proved: bool;
-    used_basis: bool;
+    proved: bool8;
+    used_basis: bool8;
     first_premise_index: u64;
     second_premise_index: u64;
     diff_left: LinearForm;
@@ -188,35 +188,35 @@ public data OrderImplicationResult [copy] {
 }
 
 public data ContradictionResult [copy] {
-    contradictory: bool;
+    contradictory: bool8;
     first_premise_index: u64;
     second_premise_index: u64;
 }
 
 public data UnsignedSubCheckResult [copy] {
-    safe: bool;
-    no_underflow: bool;
-    no_overflow: bool;
+    safe: bool8;
+    no_underflow: bool8;
+    no_overflow: bool8;
 }
 
 public data ValueEqualityDef [copy] {
     fact_index: u64;
     subject_id: u64;
-    is_value_subject: bool;
-    is_integer_subject: bool;
-    is_linear_rhs: bool;
-    is_self_equal: bool;
+    is_value_subject: bool8;
+    is_integer_subject: bool8;
+    is_linear_rhs: bool8;
+    is_self_equal: bool8;
     dep_count: u64;
     deps: [u64; 8];
 }
 
 public data AcyclicFilterResult [copy] {
-    succeeded: bool;
+    succeeded: bool8;
     kept_count: u64;
 }
 
 data AtomSearchResult [copy] {
-    found: bool;
+    found: bool8;
     slot_index: u64;
 }
 
@@ -224,19 +224,19 @@ data AtomSearchResult [copy] {
 
 public machine carrier_is_computational(
     carrier_kind: u8
-) -> bool {
+) -> bool8 {
     carrier_kind == CARRIER_SIGNED_COMPUTATIONAL || carrier_kind == CARRIER_UNSIGNED_COMPUTATIONAL
 }
 
 public machine carrier_is_address(
     carrier_kind: u8
-) -> bool {
+) -> bool8 {
     carrier_kind == CARRIER_ADDRESS
 }
 
 public machine carrier_is_nonnegative(
     carrier_kind: u8
-) -> bool {
+) -> bool8 {
     carrier_kind == CARRIER_UNSIGNED_COMPUTATIONAL || carrier_kind == CARRIER_ADDRESS
 }
 
@@ -246,7 +246,7 @@ public machine can_widen_carrier(
     source_bit_width: u64,
     target_carrier: u8,
     target_bit_width: u64
-) -> bool {
+) -> bool8 {
     match carrier_is_computational(source_carrier) && carrier_is_computational(target_carrier) && source_bit_width > 0u64 && target_bit_width > 0u64 {
         false -> false,
         true ->
@@ -267,9 +267,9 @@ public machine can_exact_cast_carrier(
     source_bit_width: u64,
     target_carrier: u8,
     target_bit_width: u64
-) -> bool {
-    let source_ok: bool = carrier_is_computational(source_carrier) || carrier_is_address(source_carrier);
-    let target_ok: bool = carrier_is_computational(target_carrier) || carrier_is_address(target_carrier);
+) -> bool8 {
+    let source_ok: bool8 = carrier_is_computational(source_carrier) || carrier_is_address(source_carrier);
+    let target_ok: bool8 = carrier_is_computational(target_carrier) || carrier_is_address(target_carrier);
     match source_ok && target_ok && source_bit_width > 0u64 && target_bit_width > 0u64 {
         false -> false,
         true -> source_carrier != target_carrier || source_bit_width != target_bit_width
@@ -380,7 +380,7 @@ machine checked_mul_positive_step(
     match remaining_steps == 0u64 {
         true -> none_i64(),
         false -> {
-            let is_odd: bool = (current_right % 2i64) != 0i64;
+            let is_odd: bool8 = (current_right % 2i64) != 0i64;
             let updated_accumulator: OptionalI64 = match is_odd {
                 true -> checked_add_i64(accumulator, current_left),
                 false -> some_i64(accumulator)
@@ -416,7 +416,7 @@ machine checked_mul_negative_step(
     match remaining_steps == 0u64 {
         true -> none_i64(),
         false -> {
-            let is_odd: bool = (current_right % 2i64) != 0i64;
+            let is_odd: bool8 = (current_right % 2i64) != 0i64;
             let updated_accumulator: OptionalI64 = match is_odd {
                 true -> checked_add_i64(accumulator, current_left),
                 false -> some_i64(accumulator)
@@ -464,7 +464,7 @@ public machine checked_mul_i64(
                                                 false -> {
                                                     let positive_left: OptionalI64 = checked_abs_i64(left_value);
                                                     let positive_right: OptionalI64 = checked_abs_i64(right_value);
-                                                    let negative_product: bool = (left_value < 0i64) != (right_value < 0i64);
+                                                    let negative_product: bool8 = (left_value < 0i64) != (right_value < 0i64);
                                                     match positive_left.present && positive_right.present && positive_left.value >= 1i64 && positive_right.value >= 1i64 {
                                                         false -> none_i64(),
                                                         true ->
@@ -547,7 +547,7 @@ public machine gcd_nonnegative_i64(
 public machine atom_descriptors_equal(
     first_atom: AtomDescriptor,
     second_atom: AtomDescriptor
-) -> bool {
+) -> bool8 {
     first_atom.atom_kind == second_atom.atom_kind && first_atom.carrier_kind == second_atom.carrier_kind && first_atom.bit_width == second_atom.bit_width
         && first_atom.symbol_id == second_atom.symbol_id && first_atom.extra_symbol_id == second_atom.extra_symbol_id
 }
@@ -801,13 +801,13 @@ machine copy_uses_step(
 
 public machine linear_form_is_zero(
     form: @LinearForm
-) -> bool {
+) -> bool8 {
     form.term_count == 0u64 && form.constant == 0i64
 }
 
 public machine linear_form_is_constant(
     form: @LinearForm
-) -> bool {
+) -> bool8 {
     form.term_count == 0u64
 }
 
@@ -815,7 +815,7 @@ machine linear_form_equals_step(
     left_form: @LinearForm,
     right_form: @LinearForm,
     term_index: u64
-) -> bool
+) -> bool8
     requires left_form.term_count <= MAX_FORM_TERMS
     requires right_form.term_count == left_form.term_count
     requires term_index <= left_form.term_count
@@ -836,7 +836,7 @@ machine linear_form_equals_step(
 public machine linear_form_equals(
     left_form: @LinearForm,
     right_form: @LinearForm
-) -> bool {
+) -> bool8 {
     match left_form.term_count <= MAX_FORM_TERMS && right_form.term_count == left_form.term_count && left_form.constant == right_form.constant {
         false -> false,
         true -> linear_form_equals_step(left_form, right_form, 0u64)
@@ -983,7 +983,7 @@ machine linear_form_scale_step(
     active_count: u64,
     term_index: u64,
     factor: i64
-) -> bool
+) -> bool8
     requires active_count <= MAX_FORM_TERMS
     requires source_form.term_count == active_count
     requires term_index <= active_count
@@ -1029,7 +1029,7 @@ public machine linear_form_scale(
                                     mutable output_form: LinearForm = linear_form_zero();
                                     output_form.constant = scaled_constant.value;
                                     let active_count: u64 = form.term_count;
-                                    let scaled_all: bool = linear_form_scale_step(form, @mutable output_form, active_count, 0u64, factor);
+                                    let scaled_all: bool8 = linear_form_scale_step(form, @mutable output_form, active_count, 0u64, factor);
                                     match scaled_all {
                                         false -> linear_form_failed(),
                                         true -> {
@@ -1344,14 +1344,14 @@ const EXPR_FRAME_WAIT_EMBED: u8 = 3u8;
 public data ExprWorkFrame [copy] {
     stage: u8;
     node_index: u64;
-    is_scalar_mode: bool;
+    is_scalar_mode: bool8;
     saved_atom_count: u64;
     left_form: LinearForm;
 }
 
 machine expr_work_frame_eval(
     node_index: u64,
-    is_scalar_mode: bool,
+    is_scalar_mode: bool8,
     saved_atom_count: u64
 ) -> ExprWorkFrame {
     ExprWorkFrame {
@@ -1365,7 +1365,7 @@ machine expr_work_frame_eval(
 
 machine expr_kind_is_binary(
     node_kind: u8
-) -> bool {
+) -> bool8 {
     node_kind == LINEAR_EXPR_ADD || node_kind == LINEAR_EXPR_SUBTRACT || node_kind == LINEAR_EXPR_MULTIPLY
 }
 
@@ -1447,8 +1447,8 @@ machine normalize_expr_workstack_step(
     atom_count: u64,
     frames: @mutable [ExprWorkFrame],
     frame_count: u64,
-    has_result: bool,
-    result_succeeded: bool,
+    has_result: bool8,
+    result_succeeded: bool8,
     result_form: LinearForm,
     remaining_steps: u64
 ) -> ExprNormalizeResult
@@ -1634,7 +1634,7 @@ machine normalize_expr_workstack_step(
                                                     let parent_node: LinearExprNode = nodes[top_frame.node_index];
                                                     let left_form: LinearForm = top_frame.left_form;
                                                     let right_form: LinearForm = result_form;
-                                                    let is_nonlinear_math_product: bool = parent_node.kind == LINEAR_EXPR_MULTIPLY && !top_frame.is_scalar_mode
+                                                    let is_nonlinear_math_product: bool8 = parent_node.kind == LINEAR_EXPR_MULTIPLY && !top_frame.is_scalar_mode
                                                         && left_form.term_count != 0u64 && right_form.term_count != 0u64;
                                                     match is_nonlinear_math_product {
                                                         true -> {
@@ -1717,7 +1717,7 @@ machine normalize_expr_workstack_step(
                                     ),
                                 true -> {
                                     let current_node: LinearExprNode = nodes[current_frame.node_index];
-                                    let effective_scalar: bool = current_frame.is_scalar_mode || current_node.is_scalar;
+                                    let effective_scalar: bool8 = current_frame.is_scalar_mode || current_node.is_scalar;
                                     match effective_scalar {
                                         true ->
                                             match current_node.kind == LINEAR_EXPR_WIDEN {
@@ -2103,8 +2103,8 @@ machine normalize_existing_expr_workstack_step(
     atom_count: u64,
     frames: @mutable [ExprWorkFrame],
     frame_count: u64,
-    has_result: bool,
-    result_succeeded: bool,
+    has_result: bool8,
+    result_succeeded: bool8,
     result_form: LinearForm,
     remaining_steps: u64
 ) -> LinearFormResult
@@ -2332,7 +2332,7 @@ machine normalize_existing_expr_workstack_step(
                                                         true -> {
                                                             let left_form: LinearForm = top_frame.left_form;
                                                             let right_form: LinearForm = result_form;
-                                                            let is_nonlinear_math_product: bool = parent_node.kind == LINEAR_EXPR_MULTIPLY && !top_frame.is_scalar_mode
+                                                            let is_nonlinear_math_product: bool8 = parent_node.kind == LINEAR_EXPR_MULTIPLY && !top_frame.is_scalar_mode
                                                                 && left_form.term_count != 0u64 && right_form.term_count != 0u64;
                                                             match is_nonlinear_math_product {
                                                                 true -> {
@@ -2405,7 +2405,7 @@ machine normalize_existing_expr_workstack_step(
                                     ),
                                 true -> {
                                     let current_node: LinearExprNode = nodes[current_frame.node_index];
-                                    let effective_scalar: bool = current_frame.is_scalar_mode || current_node.is_scalar;
+                                    let effective_scalar: bool8 = current_frame.is_scalar_mode || current_node.is_scalar;
                                     match effective_scalar {
                                         true ->
                                             match current_node.kind == LINEAR_EXPR_WIDEN {
@@ -2743,7 +2743,7 @@ public machine is_linear_scalar_expr_slice(
     scratch_atoms: @mutable [AtomDescriptor],
     frames: @mutable [ExprWorkFrame],
     step_budget: u64
-) -> bool
+) -> bool8
     requires node_count <= nodes.length {
     match frames.length == 0u64 || step_budget == 0u64 {
         true -> false,
@@ -2771,7 +2771,7 @@ public machine is_linear_scalar_expr(
     nodes: @[LinearExprNode],
     node_count: u64,
     root_index: u64
-) -> bool
+) -> bool8
     requires node_count <= nodes.length {
     mutable scratch_atoms: [AtomDescriptor; 64];
     mutable frames: [ExprWorkFrame; 32];
@@ -2784,8 +2784,8 @@ machine atom_is_known_nonnegative(
     atom_id: u64,
     atoms: @[AtomDescriptor],
     atom_count: u64,
-    check_atoms: bool
-) -> bool
+    check_atoms: bool8
+) -> bool8
     requires atom_count <= atoms.length {
     match check_atoms {
         false -> true,
@@ -2807,8 +2807,8 @@ machine diff_is_nonnegative_step(
     nonzero_count: u64,
     atoms: @[AtomDescriptor],
     atom_count: u64,
-    check_atoms: bool
-) -> bool
+    check_atoms: bool8
+) -> bool8
     requires left_count <= MAX_FORM_TERMS
     requires right_count <= MAX_FORM_TERMS
     requires left_form.term_count == left_count
@@ -2983,7 +2983,7 @@ machine diff_is_nonnegative_step(
 public machine diff_is_nonnegative(
     left_form: @LinearForm,
     right_form: @LinearForm
-) -> bool {
+) -> bool8 {
     match left_form.term_count <= MAX_FORM_TERMS && right_form.term_count <= MAX_FORM_TERMS {
         false -> false,
         true -> {
@@ -3017,7 +3017,7 @@ public machine diff_is_nonnegative_with_atoms(
     right_form: @LinearForm,
     atoms: @[AtomDescriptor],
     atom_count: u64
-) -> bool
+) -> bool8
     requires atom_count <= atoms.length {
     match left_form.term_count <= MAX_FORM_TERMS && right_form.term_count <= MAX_FORM_TERMS {
         false -> false,
@@ -3035,7 +3035,7 @@ public machine form_is_nonnegative_with_atoms(
     form: @LinearForm,
     atoms: @[AtomDescriptor],
     atom_count: u64
-) -> bool
+) -> bool8
     requires atom_count <= atoms.length {
     let zero_form: LinearForm = linear_form_zero();
     diff_is_nonnegative_with_atoms(form, @zero_form, atoms, atom_count)
@@ -3081,7 +3081,7 @@ machine row_subtract_scaled_uses_step(
     equation_count: u64,
     equation_index: u64,
     quotient: i64
-) -> bool
+) -> bool8
     requires equation_count <= MAX_BASIS_EQUATIONS
     requires equation_index <= equation_count
     terminates by equation_count - equation_index {
@@ -3114,7 +3114,7 @@ machine row_reduce_with_step(
     pivot_atom: u64,
     equation_count: u64,
     remaining_steps: u64
-) -> bool
+) -> bool8
     requires equation_count <= MAX_BASIS_EQUATIONS
     terminates by remaining_steps {
     let current_coeff: OptionalI64 = linear_form_get_coefficient(@current_row.form, pivot_atom);
@@ -3156,7 +3156,7 @@ machine row_reduce_with_step(
                                                                 false -> false,
                                                                 true -> {
                                                                     current_row.form = reduced_form.form;
-                                                                    let uses_updated: bool = row_subtract_scaled_uses_step(
+                                                                    let uses_updated: bool8 = row_subtract_scaled_uses_step(
                                                                         current_row,
                                                                         previous_row,
                                                                         equation_count,
@@ -3194,7 +3194,7 @@ public machine row_reduce_with(
     current_row: @mutable LinearRow,
     previous_row: @mutable LinearRow,
     pivot_atom: u64
-) -> bool {
+) -> bool8 {
     let equation_count: u64 = current_row.equation_count;
     match equation_count <= MAX_BASIS_EQUATIONS && previous_row.equation_count == equation_count {
         false -> false,
@@ -3208,7 +3208,7 @@ machine reduce_row_against_basis_step(
     basis_count: u64,
     basis_index: u64,
     equation_count: u64
-) -> bool
+) -> bool8
     requires basis_count <= basis.length
     requires basis_index <= basis_count
     requires equation_count <= MAX_BASIS_EQUATIONS
@@ -3218,7 +3218,7 @@ machine reduce_row_against_basis_step(
         true -> {
             mutable basis_row: LinearRow = basis[basis_index];
             let pivot_atom: u64 = basis_row.pivot_atom;
-            let reduced: bool = row_reduce_with_step(working_row, @mutable basis_row, pivot_atom, equation_count, MAX_EUCLIDEAN_STEPS);
+            let reduced: bool8 = row_reduce_with_step(working_row, @mutable basis_row, pivot_atom, equation_count, MAX_EUCLIDEAN_STEPS);
             basis[basis_index] = basis_row;
             match reduced {
                 false -> false,
@@ -3246,7 +3246,7 @@ machine build_linear_basis_step(
     equation_index: u64,
     basis: @mutable [LinearRow],
     basis_count: u64,
-    has_contradiction: bool,
+    has_contradiction: bool8,
     contradiction_constant: i64,
     contradiction_uses: @mutable [i64]
 ) -> BasisBuildResult
@@ -3278,7 +3278,7 @@ machine build_linear_basis_step(
                     working_row.form = input_form;
                     working_row.equation_count = equation_count;
                     working_row.uses[equation_index] = 1i64;
-                    let reduced: bool = reduce_row_against_basis_step(@mutable working_row, basis, basis_count, 0u64, equation_count);
+                    let reduced: bool8 = reduce_row_against_basis_step(@mutable working_row, basis, basis_count, 0u64, equation_count);
                     match reduced {
                         false -> basis_build_failed(),
                         true ->
@@ -3372,7 +3372,7 @@ machine scale_and_subtract_uses_step(
     equation_index: u64,
     scale_factor: i64,
     subtract_factor: i64
-) -> bool
+) -> bool8
     requires equation_count <= uses.length
     requires equation_count <= previous_uses.length
     requires equation_index <= equation_count
@@ -3496,7 +3496,7 @@ machine reduce_target_against_basis_step(
                                                                 false -> none_i64(),
                                                                 true -> {
                                                                     linear_form_assign(working_form, @reduced_form.form);
-                                                                    let uses_ok: bool = scale_and_subtract_uses_step(
+                                                                    let uses_ok: bool8 = scale_and_subtract_uses_step(
                                                                         working_uses,
                                                                         @basis_row.uses[..],
                                                                         equation_count,
@@ -3651,7 +3651,7 @@ public machine solve_linear_order_from_basis(
     equation_count: u64,
     left_form: @LinearForm,
     right_form: @LinearForm,
-    strict_order: bool
+    strict_order: bool8
 ) -> TargetReductionResult
     requires basis_count <= basis.length {
     let target: LinearFormResult = linear_form_subtract(left_form, right_form);
@@ -3659,7 +3659,7 @@ public machine solve_linear_order_from_basis(
         false -> target_reduction_failed(),
         true -> {
             let reduction: TargetReductionResult = reduce_linear_target(basis, basis_count, equation_count, @target.form);
-            let residual_ok: bool = match strict_order {
+            let residual_ok: bool8 = match strict_order {
                 true -> reduction.residual < 0i64,
                 false -> reduction.residual <= 0i64
             };
@@ -3679,7 +3679,7 @@ public machine check_linear_equality_contradiction(
     equation_count: u64,
     left_form: @LinearForm,
     right_form: @LinearForm
-) -> bool
+) -> bool8
     requires basis_count <= basis.length {
     let target: LinearFormResult = linear_form_subtract(left_form, right_form);
     match target.succeeded {
@@ -3741,7 +3741,7 @@ machine subtract_scaled_i64_slices_step(
     count: u64,
     index: u64,
     quotient: i64
-) -> bool
+) -> bool8
     requires count <= current.length
     requires count <= previous.length
     requires index <= count
@@ -3775,7 +3775,7 @@ machine row_reduce_with_slice_step(
     pivot_atom: u64,
     equation_count: u64,
     remaining_steps: u64
-) -> bool
+) -> bool8
     requires equation_count <= current_uses.length
     requires equation_count <= previous_uses.length
     terminates by remaining_steps {
@@ -3830,7 +3830,7 @@ machine row_reduce_with_slice_step(
                                                                 false -> false,
                                                                 true -> {
                                                                     linear_form_assign(current_form, @reduced_form.form);
-                                                                    let uses_updated: bool = subtract_scaled_i64_slices_step(
+                                                                    let uses_updated: bool8 = subtract_scaled_i64_slices_step(
                                                                         current_uses,
                                                                         @previous_uses[..],
                                                                         equation_count,
@@ -3875,7 +3875,7 @@ machine reduce_row_against_basis_slice_step(
     basis_index: u64,
     row_offset: u64,
     equation_count: u64
-) -> bool
+) -> bool8
     requires basis_count <= basis.length
     requires basis_index <= basis_count
     requires equation_count <= working_uses.length
@@ -3890,7 +3890,7 @@ machine reduce_row_against_basis_slice_step(
                     let row_end: u64 = row_offset + equation_count;
                     let basis_row: LinearBasisRow = basis[basis_index];
                     mutable previous_form: LinearForm = basis_row.form;
-                    let reduced: bool = row_reduce_with_slice_step(
+                    let reduced: bool8 = row_reduce_with_slice_step(
                         working_form,
                         working_uses,
                         @mutable previous_form,
@@ -3944,7 +3944,7 @@ machine build_linear_basis_slice_step(
     basis_count: u64,
     basis_uses_offset: u64,
     working_uses: @mutable [i64],
-    has_contradiction: bool,
+    has_contradiction: bool8,
     contradiction_constant: i64,
     contradiction_uses: @mutable [i64]
 ) -> BasisBuildSliceResult
@@ -3973,7 +3973,7 @@ machine build_linear_basis_slice_step(
                     mutable working_form: LinearForm = input_form;
                     zero_i64_prefix_step(working_uses, equation_count, 0u64);
                     working_uses[equation_index] = 1i64;
-                    let reduced: bool = reduce_row_against_basis_slice_step(
+                    let reduced: bool8 = reduce_row_against_basis_slice_step(
                         @mutable working_form,
                         working_uses,
                         basis,
@@ -4196,7 +4196,7 @@ machine reduce_target_against_basis_slice_step(
                                                                         false -> none_i64(),
                                                                         true -> {
                                                                             linear_form_assign(working_form, @reduced_form.form);
-                                                                            let uses_ok: bool = scale_and_subtract_uses_step(
+                                                                            let uses_ok: bool8 = scale_and_subtract_uses_step(
                                                                                 working_uses,
                                                                                 @basis_uses[row_offset..row_end],
                                                                                 equation_count,
@@ -4374,7 +4374,7 @@ public machine solve_linear_order_from_basis_slice(
     equation_count: u64,
     left_form: @LinearForm,
     right_form: @LinearForm,
-    strict_order: bool,
+    strict_order: bool8,
     working_uses: @mutable [i64],
     exact_coefficients: @mutable [i64]
 ) -> TargetReductionSliceResult
@@ -4392,7 +4392,7 @@ public machine solve_linear_order_from_basis_slice(
                 working_uses,
                 exact_coefficients
             );
-            let residual_ok: bool = match strict_order {
+            let residual_ok: bool8 = match strict_order {
                 true -> reduction.residual < 0i64,
                 false -> reduction.residual <= 0i64
             };
@@ -4413,7 +4413,7 @@ public machine check_linear_equality_contradiction_slice(
     right_form: @LinearForm,
     working_uses: @mutable [i64],
     exact_coefficients: @mutable [i64]
-) -> bool
+) -> bool8
     requires basis_count <= basis.length {
     let target: LinearFormResult = linear_form_subtract(left_form, right_form);
     match target.succeeded {
@@ -4454,7 +4454,7 @@ machine empty_order_premise(
 public machine normalize_order_premise(
     left_form: @LinearForm,
     right_form: @LinearForm,
-    strict_order: bool,
+    strict_order: bool8,
     fact_index: u64
 ) -> OrderPremiseResult {
     match left_form.term_count <= MAX_FORM_TERMS && right_form.term_count <= MAX_FORM_TERMS {
@@ -4480,7 +4480,7 @@ public machine normalize_subtract_order_premise(
     left_form: @LinearForm,
     minuend_form: @LinearForm,
     subtrahend_form: @LinearForm,
-    strict_order: bool,
+    strict_order: bool8,
     fact_index: u64
 ) -> OrderPremiseResult {
     match minuend_form.term_count <= MAX_FORM_TERMS {
@@ -4511,7 +4511,7 @@ public machine normalize_subtract_order_premise(
 machine order_slack_form(
     left_form: @LinearForm,
     right_form: @LinearForm,
-    strict_order: bool
+    strict_order: bool8
 ) -> LinearFormResult
     ensures result.form.term_count <= MAX_FORM_TERMS {
     let difference: LinearFormResult = linear_form_subtract(right_form, left_form);
@@ -4548,7 +4548,7 @@ machine prove_order_from_premise_step(
     atom_count: u64,
     goal_left: @LinearForm,
     goal_right: @LinearForm,
-    goal_strict: bool
+    goal_strict: bool8
 ) -> OrderImplicationResult
     requires premise_count <= premises.length
     requires premise_index <= premise_count
@@ -4570,7 +4570,7 @@ machine prove_order_from_premise_step(
                 true -> {
                     let left_bridge: LinearFormResult = linear_form_subtract(@premise.left_form, goal_left);
                     let right_bridge: LinearFormResult = linear_form_subtract(goal_right, @premise.right_form);
-                    let strict_satisfied: bool = match goal_strict {
+                    let strict_satisfied: bool8 = match goal_strict {
                         false -> true,
                         true ->
                             match premise.strict_order {
@@ -4608,7 +4608,7 @@ public machine prove_linear_order_from_premise(
     atom_count: u64,
     goal_left: @LinearForm,
     goal_right: @LinearForm,
-    goal_strict: bool
+    goal_strict: bool8
 ) -> OrderImplicationResult
     requires premise_count <= premises.length
     requires atom_count <= atoms.length {
@@ -4627,7 +4627,7 @@ machine form_proved_nonnegative(
     atoms: @[AtomDescriptor],
     atom_count: u64,
     candidate_form: @LinearForm
-) -> bool
+) -> bool8
     requires basis_count <= basis.length
     requires atom_count <= atoms.length {
     match form_is_nonnegative_with_atoms(candidate_form, atoms, atom_count) {
@@ -4693,8 +4693,8 @@ machine prove_order_single_premise_slack_step(
                             ),
                         true -> {
                             let remainder_form: LinearFormResult = linear_form_subtract(goal_slack, @premise_slack.form);
-                            let direct_ok: bool = remainder_form.succeeded && form_is_nonnegative_with_atoms(@remainder_form.form, atoms, atom_count);
-                            let basis_ok: bool = !direct_ok && remainder_form.succeeded && form_proved_nonnegative(
+                            let direct_ok: bool8 = remainder_form.succeeded && form_is_nonnegative_with_atoms(@remainder_form.form, atoms, atom_count);
+                            let basis_ok: bool8 = !direct_ok && remainder_form.succeeded && form_proved_nonnegative(
                                 basis,
                                 basis_count,
                                 equation_count,
@@ -4786,8 +4786,8 @@ machine prove_order_pair_inner_step(
                             ),
                         true -> {
                             let remainder_form: LinearFormResult = linear_form_subtract(after_first_slack, @second_slack.form);
-                            let direct_ok: bool = remainder_form.succeeded && form_is_nonnegative_with_atoms(@remainder_form.form, atoms, atom_count);
-                            let basis_ok: bool = !direct_ok && remainder_form.succeeded && form_proved_nonnegative(
+                            let direct_ok: bool8 = remainder_form.succeeded && form_is_nonnegative_with_atoms(@remainder_form.form, atoms, atom_count);
+                            let basis_ok: bool8 = !direct_ok && remainder_form.succeeded && form_proved_nonnegative(
                                 basis,
                                 basis_count,
                                 equation_count,
@@ -4934,7 +4934,7 @@ public machine prove_linear_order_implication(
     atom_count: u64,
     goal_left: @LinearForm,
     goal_right: @LinearForm,
-    goal_strict: bool
+    goal_strict: bool8
 ) -> OrderImplicationResult
     requires basis_count <= basis.length
     requires premise_count <= premises.length
@@ -5020,7 +5020,7 @@ machine slack_is_contradictory(
     atoms: @[AtomDescriptor],
     atom_count: u64,
     slack_form: @LinearForm
-) -> bool
+) -> bool8
     requires basis_count <= basis.length
     requires atom_count <= atoms.length {
     let negated_slack: LinearFormResult = linear_form_negate(slack_form);
@@ -5265,7 +5265,7 @@ public machine prove_unsigned_subtraction_no_underflow(
     atom_count: u64,
     minuend_form: @LinearForm,
     subtrahend_form: @LinearForm
-) -> bool
+) -> bool8
     requires basis_count <= basis.length
     requires premise_count <= premises.length
     requires atom_count <= atoms.length {
@@ -5299,8 +5299,8 @@ public machine prove_unsigned_subtraction_upper_bound(
     minuend_form: @LinearForm,
     subtrahend_form: @LinearForm,
     bound_form: @LinearForm,
-    strict_order: bool
-) -> bool
+    strict_order: bool8
+) -> bool8
     requires basis_count <= basis.length
     requires premise_count <= premises.length
     requires atom_count <= atoms.length {
@@ -5341,7 +5341,7 @@ public machine prove_exact_unsigned_subtraction_safe(
     requires basis_count <= basis.length
     requires premise_count <= premises.length
     requires atom_count <= atoms.length {
-    let no_underflow: bool = prove_unsigned_subtraction_no_underflow(
+    let no_underflow: bool8 = prove_unsigned_subtraction_no_underflow(
         basis,
         basis_count,
         equation_count,
@@ -5365,7 +5365,7 @@ public machine prove_exact_unsigned_subtraction_safe(
         subtrahend_form,
         false
     );
-    let no_overflow: bool = nonneg_subtrahend.proved;
+    let no_overflow: bool8 = nonneg_subtrahend.proved;
     UnsignedSubCheckResult {
         safe: no_underflow && no_overflow,
         no_underflow: no_underflow,
@@ -5402,7 +5402,7 @@ machine u64_array64_contains_step(
     entry_count: u64,
     target_value: u64,
     scan_index: u64
-) -> bool
+) -> bool8
     requires entry_count <= entries.length
     requires scan_index <= entry_count
     terminates by entry_count - scan_index {
@@ -5417,8 +5417,8 @@ machine u64_array64_contains_step(
 }
 
 data EnqueueDepsResult [copy] {
-    reaches_subject: bool;
-    overflowed: bool;
+    reaches_subject: bool8;
+    overflowed: bool8;
     next_worklist_count: u64;
     next_seen_count: u64;
 }
@@ -5490,8 +5490,8 @@ machine enqueue_deps_step(
 }
 
 data ReachabilityOutcome [copy] {
-    reaches_subject: bool;
-    overflowed: bool;
+    reaches_subject: bool8;
+    overflowed: bool8;
 }
 
 machine reaches_subject_worklist_step(
@@ -5578,8 +5578,8 @@ machine filter_acyclic_slice_step(
     definitions: @[ValueEqualityDef],
     definition_count: u64,
     definition_index: u64,
-    linear_only: bool,
-    fail_on_overflow: bool,
+    linear_only: bool8,
+    fail_on_overflow: bool8,
     kept_def_indices: @mutable [u64],
     kept_fact_indices: @mutable [u64],
     worklist: @mutable [u64],
@@ -5596,8 +5596,8 @@ machine filter_acyclic_slice_step(
         false -> AcyclicFilterResult { succeeded: true, kept_count: kept_count },
         true -> {
             let candidate: ValueEqualityDef = definitions[definition_index];
-            let already_defined: bool = find_kept_subject_step(definitions, @kept_def_indices[..], kept_count, candidate.subject_id, 0u64) != INVALID_INDEX;
-            let eligible: bool = candidate.is_integer_subject && !candidate.is_self_equal && !already_defined && candidate.dep_count <= MAX_VALUE_DEPS
+            let already_defined: bool8 = find_kept_subject_step(definitions, @kept_def_indices[..], kept_count, candidate.subject_id, 0u64) != INVALID_INDEX;
+            let eligible: bool8 = candidate.is_integer_subject && !candidate.is_self_equal && !already_defined && candidate.dep_count <= MAX_VALUE_DEPS
                 && !(linear_only && candidate.is_value_subject && !candidate.is_linear_rhs);
             match eligible {
                 false ->
@@ -5780,7 +5780,7 @@ machine filter_acyclic_slice_step(
 public machine filter_acyclic_value_equalities_slice(
     definitions: @[ValueEqualityDef],
     definition_count: u64,
-    linear_only: bool,
+    linear_only: bool8,
     kept_def_indices: @mutable [u64],
     worklist: @mutable [u64],
     seen: @mutable [u64],
@@ -5797,7 +5797,7 @@ public machine filter_acyclic_value_equalities_slice(
 public machine filter_acyclic_value_equalities(
     definitions: @[ValueEqualityDef],
     definition_count: u64,
-    linear_only: bool,
+    linear_only: bool8,
     kept_fact_indices: @mutable [u64]
 ) -> u64
     requires definition_count <= definitions.length

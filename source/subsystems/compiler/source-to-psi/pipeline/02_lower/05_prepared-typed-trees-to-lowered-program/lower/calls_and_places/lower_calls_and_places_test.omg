@@ -10,7 +10,7 @@ public trait Stage05LowerCallsAndPlacesTests {
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     match cond {

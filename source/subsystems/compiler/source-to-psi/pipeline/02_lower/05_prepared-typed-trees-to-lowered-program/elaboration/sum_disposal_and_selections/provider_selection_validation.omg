@@ -17,11 +17,11 @@ public data SourceProviderRow [copy] {
     target_slot_identifier: u32;
     schema_declaration_identifier: u32;
     schema_application_identifier: u32;
-    has_valid_provider_identity: bool;
-    has_valid_provider_declaration: bool;
-    has_valid_schema_declaration: bool;
-    surface_matches_schema_application: bool;
-    has_empty_provider_application: bool;
+    has_valid_provider_identity: bool8;
+    has_valid_provider_declaration: bool8;
+    has_valid_schema_declaration: bool8;
+    surface_matches_schema_application: bool8;
+    has_empty_provider_application: bool8;
 }
 
 public data RealizationMachineEntry [copy] {
@@ -42,7 +42,7 @@ public machine validate_provider_selection_rows(
         current_index: u64,
         candidate: SourceProviderRow,
         previous_index: u64
-    ) -> bool
+    ) -> bool8
         requires current_index <= rows.length
         requires previous_index <= current_index
         terminates by current_index - previous_index {
@@ -50,8 +50,8 @@ public machine validate_provider_selection_rows(
             true -> false,
             false -> {
                 let earlier: SourceProviderRow = rows[previous_index];
-                let same_schema: bool = earlier.schema_declaration_identifier == candidate.schema_declaration_identifier && earlier.schema_application_identifier == candidate.schema_application_identifier;
-                let duplicate: bool = match candidate.row_kind == PROVIDER_ROW_KIND_EXPORT {
+                let same_schema: bool8 = earlier.schema_declaration_identifier == candidate.schema_declaration_identifier && earlier.schema_application_identifier == candidate.schema_application_identifier;
+                let duplicate: bool8 = match candidate.row_kind == PROVIDER_ROW_KIND_EXPORT {
                     true -> earlier.row_kind == PROVIDER_ROW_KIND_EXPORT && same_schema,
                     false ->
                         earlier.row_kind == PROVIDER_ROW_KIND_SELECTION && earlier.target_slot_identifier == candidate.target_slot_identifier
@@ -75,7 +75,7 @@ public machine validate_provider_selection_rows(
             true -> PROVIDER_VALIDATION_OK,
             false -> {
                 let row: SourceProviderRow = rows[row_index];
-                let identity_valid: bool = row.has_valid_provider_identity && row.has_valid_provider_declaration && row.has_valid_schema_declaration
+                let identity_valid: bool8 = row.has_valid_provider_identity && row.has_valid_provider_declaration && row.has_valid_schema_declaration
                     && row.surface_matches_schema_application && (row.has_empty_provider_application == false);
                 match identity_valid {
                     false -> PROVIDER_VALIDATION_INVALID_IDENTITY,
@@ -154,7 +154,7 @@ public machine validate_provider_selection_rows_with_scratch(
     machine same_dedup_key(
         a: SourceProviderRow,
         b: SourceProviderRow
-    ) -> bool {
+    ) -> bool8 {
         normalized_kind(a) == normalized_kind(b) && normalized_slot(a) == normalized_slot(b) && a.schema_declaration_identifier == b.schema_declaration_identifier
             && a.schema_application_identifier == b.schema_application_identifier
     }
@@ -163,7 +163,7 @@ public machine validate_provider_selection_rows_with_scratch(
         rs: @[SourceProviderRow],
         idx_a: u64,
         idx_b: u64
-    ) -> bool
+    ) -> bool8
         requires idx_a < rs.length && idx_b < rs.length {
         let a: SourceProviderRow = rs[idx_a];
         let b: SourceProviderRow = rs[idx_b];
@@ -202,7 +202,7 @@ public machine validate_provider_selection_rows_with_scratch(
             true -> i,
             false -> {
                 let row: SourceProviderRow = rs[i];
-                let valid: bool = row.has_valid_provider_identity && row.has_valid_provider_declaration && row.has_valid_schema_declaration && row.surface_matches_schema_application
+                let valid: bool8 = row.has_valid_provider_identity && row.has_valid_provider_declaration && row.has_valid_schema_declaration && row.surface_matches_schema_application
                     && (row.has_empty_provider_application == false);
                 match valid {
                     false -> i,
@@ -373,13 +373,13 @@ public machine lookup_machine_by_realization_symbol(
 public machine should_build_boundary_lookup_index(
     supplied_count: u64,
     boundary_count: u64
-) -> bool {
+) -> bool8 {
     supplied_count > 1u64 && boundary_count > 8u64
 }
 
 // Mirrors the empty `static_providers` skip in `declare/providers.rs::provider_candidates`.
 public machine should_probe_static_providers(
     static_provider_count: u64
-) -> bool {
+) -> bool8 {
     static_provider_count > 0u64
 }

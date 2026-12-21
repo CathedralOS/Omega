@@ -21,7 +21,7 @@ public const ARRIVAL_DESCRIPTION_INSTALLED_SUPPLIED: u8 = 1u8;
 
 public data ArrivalRequirementDescriptor [copy] {
     requirement_id: u64;
-    is_target_physical: bool;
+    is_target_physical: bool8;
     target_name_id: u64;
     schema_symbol_id: u64;
     requirement_symbol_id: u64;
@@ -30,7 +30,7 @@ public data ArrivalRequirementDescriptor [copy] {
 }
 
 public data BoundEntryShapeInput [copy] {
-    is_target_qualified: bool;
+    is_target_qualified: bool8;
     owner_id: u64;
     slot_name_id: u64;
     implementation_symbol_id: u64;
@@ -43,7 +43,7 @@ public data ProjectedEntryShapeHeader [copy] {
     semantic_schema_symbol_id: u64;
     requirement_symbol_id: u64;
     visible_parameter_count: u64;
-    has_address_model: bool;
+    has_address_model: bool8;
     address_model_id: u64;
 }
 
@@ -56,14 +56,14 @@ public data ProjectedEntryShape [copy] {
     visible_parameter_count: u64;
     visible_parameter_ordinals: [u64; 8];
     visible_parameter_symbols: [u64; 8];
-    has_address_model: bool;
+    has_address_model: bool8;
     address_model_id: u64;
 }
 
 machine find_arrival_requirement(
     requirements: @[ArrivalRequirementDescriptor],
     requirement_id: u64,
-    needs_target_physical: bool,
+    needs_target_physical: bool8,
     target_name_id: u64
 ) -> u64
     reaches none
@@ -73,7 +73,7 @@ machine find_arrival_requirement(
     machine scan(
         requirements: @[ArrivalRequirementDescriptor],
         requirement_id: u64,
-        needs_target_physical: bool,
+        needs_target_physical: bool8,
         target_name_id: u64,
         requirement_index: u64
     ) -> u64
@@ -85,8 +85,8 @@ machine find_arrival_requirement(
             true -> requirements.length,
             false -> {
                 let candidate: ArrivalRequirementDescriptor = requirements[requirement_index];
-                let matches_kind: bool = candidate.requirement_id == requirement_id && candidate.is_target_physical == needs_target_physical && (!needs_target_physical
-                    || candidate.target_name_id == target_name_id);
+                let matches_kind: bool8 = candidate.requirement_id == requirement_id && candidate.is_target_physical == needs_target_physical
+                    && (!needs_target_physical || candidate.target_name_id == target_name_id);
                 match matches_kind {
                     true -> requirement_index,
                     false -> scan(requirements, requirement_id, needs_target_physical, target_name_id, requirement_index + 1u64)
@@ -127,7 +127,7 @@ public machine project_bound_entry_shape(
                         },
                         false -> {
                             let slot: |targets|::SourceEntrySlotDescriptor = slot_lookup.slot;
-                            let needs_target_physical: bool = |targets|::entry_schema_uses_target_arrival(slot.schema_kind);
+                            let needs_target_physical: bool8 = |targets|::entry_schema_uses_target_arrival(slot.schema_kind);
                             let req_index: u64 = find_arrival_requirement(
                                 requirements,
                                 slot.semantic_requirement_id,
@@ -275,7 +275,7 @@ public machine project_bound_entry_shape_into(
                         true -> ProjectedEntryShapeHeader { status: SHAPE_UNSUPPORTED_SLOT, .. },
                         false -> {
                             let slot: |targets|::SourceEntrySlotDescriptor = slot_lookup.slot;
-                            let needs_target_physical: bool = |targets|::entry_schema_uses_target_arrival(slot.schema_kind);
+                            let needs_target_physical: bool8 = |targets|::entry_schema_uses_target_arrival(slot.schema_kind);
                             let req_index: u64 = find_arrival_requirement(
                                 requirements,
                                 slot.semantic_requirement_id,

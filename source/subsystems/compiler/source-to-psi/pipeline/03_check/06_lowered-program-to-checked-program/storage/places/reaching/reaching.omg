@@ -33,7 +33,7 @@ public machine reaching_named_case_lookup(
 
 public machine reaching_current_extent(
     producer_owner_block: u64,
-    crossed_entries: @[bool]
-) -> bool {
+    crossed_entries: @[bool8]
+) -> bool8 {
     |prov|::current_extent(producer_owner_block, crossed_entries)
 }

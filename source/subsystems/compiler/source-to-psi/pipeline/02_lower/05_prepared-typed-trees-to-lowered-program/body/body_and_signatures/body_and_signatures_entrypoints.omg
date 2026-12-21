@@ -16,7 +16,7 @@ public machine domain_set_with(
 public machine domain_set_contains(
     set: |b|::DomainSet,
     key: |b|::DomainKey
-) -> bool {
+) -> bool8 {
     |b|::domain_set_contains(set, key)
 }
 
@@ -32,7 +32,7 @@ public machine domain_set_slice_contains(
     keys: @[|b|::DomainKey],
     len: u64,
     target: |b|::DomainKey
-) -> bool {
+) -> bool8 {
     |b|::domain_set_slice_contains(keys, len, target)
 }
 
@@ -41,7 +41,7 @@ public machine domain_set_slice_is_subset_of(
     left_len: u64,
     right: @[|b|::DomainKey],
     right_len: u64
-) -> bool {
+) -> bool8 {
     |b|::domain_set_slice_is_subset_of(left, left_len, right, right_len)
 }
 
@@ -62,17 +62,17 @@ public machine shape_length_op(
 
 public machine operational_published(
     ceilings: |s|::OperationalCeilings,
-    contrib_suspends: bool,
-    contrib_blocks: bool
+    contrib_suspends: bool8,
+    contrib_blocks: bool8
 ) -> |s|::OperationalPair {
     |s|::operational_published(ceilings, contrib_suspends, contrib_blocks)
 }
 
 public machine formal_is_place(
-    is_record: bool,
-    is_borrowed: bool,
-    is_erased: bool
-) -> bool {
+    is_record: bool8,
+    is_borrowed: bool8,
+    is_erased: bool8
+) -> bool8 {
     |s|::formal_is_place(is_record, is_borrowed, is_erased)
 }
 
@@ -86,7 +86,7 @@ public machine sig_source_parameter_position(
 }
 
 public machine compute_formal_positions(
-    param_is_record: @[bool],
+    param_is_record: @[bool8],
     param_count: u64,
     erased: @[u64],
     erased_len: u64,
@@ -100,11 +100,11 @@ public machine compute_formal_positions(
 public machine relax_crash_routes(
     causes: @[u64],
     route_count: u64,
-    has_relax: bool,
-    relax_trap: bool,
-    relax_abort: bool,
-    reached_trap: bool,
-    reached_abort: bool
+    has_relax: bool8,
+    relax_trap: bool8,
+    relax_abort: bool8,
+    reached_trap: bool8,
+    reached_abort: bool8
 ) -> |s|::CrashRelaxResult {
     |s|::relax_crash_routes(causes, route_count, has_relax, relax_trap, relax_abort, reached_trap, reached_abort)
 }

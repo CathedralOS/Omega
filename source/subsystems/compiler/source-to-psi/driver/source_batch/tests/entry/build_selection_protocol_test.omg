@@ -29,7 +29,7 @@ public trait RegisteredGroupOperandsTests {
 }
 
 machine check(
-    ok: bool
+    ok: bool8
 )
     crashes? Trap
     ensures ok {
@@ -170,7 +170,7 @@ public machine test_user_page_cannot_supply_the_protocol()
 
 machine verify(
     entry: @[u8],
-    installed: bool,
+    installed: bool8,
     operation: @[u8],
     error: u8
 )
@@ -205,7 +205,7 @@ public machine test_prepare_cannot_borrow_an_unrelated_plan()
 
 machine verify_protocol(
     entry: @[u8],
-    installed: bool,
+    installed: bool8,
     operation: @[u8],
     error: u8,
     bytes: @[u8]
@@ -383,7 +383,7 @@ machine has_service(
     rows: @[|ir|::ServiceClosure],
     count: u64,
     owner: u64
-) -> bool
+) -> bool8
     terminates by count {
     transition {
         count == 0 || count > rows.length -> false,
@@ -394,12 +394,12 @@ machine has_service(
 
 machine verify_pages(
     entry: @[u8],
-    installed: bool,
+    installed: bool8,
     operation: @[u8],
     error: u8,
     bytes: @[u8],
     start: u64,
-    trusted: bool,
+    trusted: bool8,
     resolution_error: u8
 )
     crashes? Trap {
@@ -700,7 +700,7 @@ machine check_other_operands(
 )
     crashes? Trap {
     let subject: |types|::ProductOperand = row.operands.subject;
-    let binding: bool = row.protocol == |build_ops|::SEL_PROTO_BIND_NATIVE;
+    let binding: bool8 = row.protocol == |build_ops|::SEL_PROTO_BIND_NATIVE;
     transition binding || row.protocol == |build_ops|::SEL_PROTO_EXPORT_NATIVE {
         false -> check(subject.name == 0 && row.operands.provider.name == 0),
         true -> {

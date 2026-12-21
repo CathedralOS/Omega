@@ -33,11 +33,11 @@ public data OpaqueCarrierEntry [copy] {
 
 public data OpaqueTypeDeclRow [copy] {
     type_id: u64;
-    is_opaque_shape: bool;
+    is_opaque_shape: bool8;
     field_start: u64;
     field_count: u64;
     case_count: u64;
-    is_target_layout: bool;
+    is_target_layout: bool8;
     identity_id: u64;
 }
 
@@ -67,7 +67,7 @@ public data PublishOpaqueOutcome [copy] {
 }
 
 data FoundIdx [copy] {
-    found: bool;
+    found: bool8;
     index: u64;
 }
 
@@ -107,7 +107,7 @@ machine bsearch_selection_loop(
 machine record_sources_nondecreasing_loop(
     record_sources: @[RecordSourceRow],
     pos: u64
-) -> bool
+) -> bool8
     requires pos >= 1u64
     requires pos <= record_sources.length
     terminates by record_sources.length - pos {
@@ -174,13 +174,13 @@ machine find_record_source_decl_loop(
 
 machine lookup_record_source_decl(
     record_sources: @[RecordSourceRow],
-    sources_sorted: bool,
+    sources_sorted: bool8,
     type_id: u64
 ) -> FoundIdx {
     match sources_sorted {
         false -> find_record_source_decl_loop(record_sources, type_id, 0u64),
         true -> {
-            let dense_hit: bool = match type_id >= 1u64 && type_id - 1u64 < record_sources.length {
+            let dense_hit: bool8 = match type_id >= 1u64 && type_id - 1u64 < record_sources.length {
                 false -> false,
                 true -> {
                     let d: u64 = type_id - 1u64;
@@ -206,7 +206,7 @@ machine lookup_record_source_decl(
 
 machine prepare_opaque_loop(
     record_sources: @[RecordSourceRow],
-    sources_sorted: bool,
+    sources_sorted: bool8,
     pos: u64,
     selections: @[OpaqueSelectionRow],
     out_carriers: @mutable [OpaqueCarrierEntry],
@@ -226,7 +226,7 @@ machine prepare_opaque_loop(
                 true -> {
                     let sel: OpaqueSelectionRow = selections[sel_lookup.index];
                     let carrier_decl: FoundIdx = lookup_record_source_decl(record_sources, sources_sorted, sel.carrier_type_id);
-                    let owner_ok: bool = carrier_decl.found && carrier_decl.index == sel.carrier_decl_symbol && sel.carrier_type_id != src.structural_type_id;
+                    let owner_ok: bool8 = carrier_decl.found && carrier_decl.index == sel.carrier_decl_symbol && sel.carrier_type_id != src.structural_type_id;
                     match owner_ok {
                         false -> PrepareOpaqueOutcome { status: OPAQUE_ERR_DIFFERENT_OWNER, carrier_count: out_len },
                         true ->
@@ -259,7 +259,7 @@ public machine prepare_opaque_carriers(
     match selections.length == 0u64 {
         true -> PrepareOpaqueOutcome { status: OPAQUE_OK, carrier_count: 0u64 },
         false -> {
-            let sources_sorted: bool = match record_sources.length <= 1u64 {
+            let sources_sorted: bool8 = match record_sources.length <= 1u64 {
                 true -> true,
                 false -> record_sources_nondecreasing_loop(record_sources, 1u64)
             };
@@ -273,7 +273,7 @@ machine bsearch_u64_loop(
     target: u64,
     low_index: u64,
     remaining_span: u64
-) -> bool
+) -> bool8
     requires low_index <= sorted.length
     requires remaining_span <= sorted.length - low_index
     terminates by remaining_span {
@@ -361,7 +361,7 @@ machine mint_fields_and_rebase_loop(
     start: u64,
     count: u64,
     offset: u64,
-    record_rebase: bool,
+    record_rebase: bool8,
     next_field_id: u64,
     rebase_out: @mutable [FieldRebasePair],
     rebase_len: u64
@@ -681,7 +681,7 @@ machine dedup_sorted_opaque_carriers_loop(
         true -> write_count,
         false -> {
             let entry: OpaqueCarrierEntry = carriers[read_index];
-            let is_duplicate: bool = match write_count > 0u64 {
+            let is_duplicate: bool8 = match write_count > 0u64 {
                 true -> carriers[write_count - 1u64].opaque_type_id == entry.opaque_type_id,
                 false -> false
             };
@@ -700,7 +700,7 @@ machine opaque_carriers_nondecreasing_loop(
     carriers: @[OpaqueCarrierEntry],
     count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires count <= carriers.length
     requires idx >= 1u64
     requires idx <= count
@@ -759,7 +759,7 @@ machine opaque_carrier_index_lt(
     carriers: @[OpaqueCarrierEntry],
     a_idx: u64,
     b_idx: u64
-) -> bool
+) -> bool8
     requires a_idx < carriers.length
     requires b_idx < carriers.length {
     let a_id: u64 = carriers[a_idx].opaque_type_id;
@@ -880,7 +880,7 @@ machine gather_dedup_opaque_carriers_loop(
                 false -> write_len,
                 true -> {
                     let entry: OpaqueCarrierEntry = carriers[src_idx];
-                    let is_dup: bool = match write_len > 0u64 {
+                    let is_dup: bool8 = match write_len > 0u64 {
                         true -> scratch[write_len - 1u64].opaque_type_id == entry.opaque_type_id,
                         false -> false
                     };
@@ -951,7 +951,7 @@ machine publish_opaque_with_native_loop(
     pos: u64,
     sorted_demand: @[u64],
     structural_types: @mutable [OpaqueTypeDeclRow],
-    carrier_has_native_layout: @[bool],
+    carrier_has_native_layout: @[bool8],
     carrier_field_ids: @[u64],
     next_field_id: u64,
     next_case_id: u64,
@@ -1005,7 +1005,7 @@ machine publish_opaque_with_native_loop(
                             },
                         true -> {
                             let c_decl: OpaqueTypeDeclRow = structural_types[c_lookup.index];
-                            let needs_rebase: bool = c_decl.is_target_layout || carrier_has_native_layout[c_lookup.index];
+                            let needs_rebase: bool8 = c_decl.is_target_layout || carrier_has_native_layout[c_lookup.index];
                             let o_lookup: FoundIdx = find_type_decl_idx(structural_types, entry.opaque_type_id);
                             match o_lookup.found {
                                 false ->
@@ -1131,7 +1131,7 @@ public machine publish_opaque_carriers_with_native_layouts(
     carriers: @[OpaqueCarrierEntry],
     sorted_demand: @[u64],
     structural_types: @mutable [OpaqueTypeDeclRow],
-    carrier_has_native_layout: @[bool],
+    carrier_has_native_layout: @[bool8],
     carrier_field_ids: @[u64],
     fields_minted: u64,
     cases_minted: u64,

@@ -19,7 +19,7 @@ machine slices_equal_loop(
     incoming: @[u64],
     offset: u64,
     count: u64
-) -> bool
+) -> bool8
     requires offset <= count
     requires previous_start <= arena.length
     requires count <= arena.length - previous_start
@@ -75,7 +75,7 @@ public machine update_span_in_place_or_alloc(
     requires previous.len == incoming_len || incoming_len <= arena.length - arena_len {
     match previous.len == incoming_len {
         true -> {
-            let same: bool = slices_equal_loop(arena, previous.start, incoming, 0u64, incoming_len);
+            let same: bool8 = slices_equal_loop(arena, previous.start, incoming, 0u64, incoming_len);
             match same {
                 true -> SpanUpdateResult { span: previous, arena_len: arena_len, outcome: 0u64 },
                 false -> {

@@ -199,23 +199,23 @@ public data CeilingEntry [copy] {
 
 public data CeilingEnvelope [copy] {
     kind: u8;
-    reach_closed: bool;
+    reach_closed: bool8;
     reach_start: u32;
     reach_end: u32;
-    entries_closed: bool;
+    entries_closed: bool8;
     entries_start: u32;
     entries_end: u32;
-    has_suspension: bool;
-    may_suspend: bool;
-    has_blocking: bool;
-    may_block: bool;
-    may_diverge: bool;
+    has_suspension: bool8;
+    may_suspend: bool8;
+    has_blocking: bool8;
+    may_block: bool8;
+    may_diverge: bool8;
 }
 
 public data OperationalFlags [copy] {
-    may_suspend: bool;
-    may_block: bool;
-    may_diverge: bool;
+    may_suspend: bool8;
+    may_block: bool8;
+    may_diverge: bool8;
 }
 
 public data OperationalStepResult [copy] {
@@ -241,54 +241,54 @@ public data EnvelopeLookupResult [copy] {
 
 public data CheckFormEnvelopeRow [copy] {
     machine_id: u64;
-    has_named_declaration: bool;
-    has_runtime_envelope: bool;
-    is_undeclared: bool;
-    is_requirement: bool;
-    blocks_empty: bool;
+    has_named_declaration: bool8;
+    has_runtime_envelope: bool8;
+    is_undeclared: bool8;
+    is_requirement: bool8;
+    blocks_empty: bool8;
     envelope: CeilingEnvelope;
     published_reach_start: u32;
     published_reach_end: u32;
     published_entries_start: u32;
     published_entries_end: u32;
-    published_may_suspend: bool;
-    published_may_block: bool;
+    published_may_suspend: bool8;
+    published_may_block: bool8;
 }
 
 public data RequirementCeilingRow [copy] {
     machine_id: u64;
-    has_envelope: bool;
-    has_source_declaration: bool;
-    envelope_matches_source: bool;
-    is_in_requirements: bool;
-    blocks_empty: bool;
-    has_named_declaration: bool;
-    has_runtime_envelope: bool;
-    reaches_authored: bool;
+    has_envelope: bool8;
+    has_source_declaration: bool8;
+    envelope_matches_source: bool8;
+    is_in_requirements: bool8;
+    blocks_empty: bool8;
+    has_named_declaration: bool8;
+    has_runtime_envelope: bool8;
+    reaches_authored: bool8;
     reaches_start: u32;
     reaches_end: u32;
-    invokes_authored: bool;
+    invokes_authored: bool8;
     invokes_start: u32;
     invokes_end: u32;
-    has_suspension: bool;
-    may_suspend: bool;
-    has_blocking: bool;
-    may_block: bool;
-    may_diverge: bool;
+    has_suspension: bool8;
+    may_suspend: bool8;
+    has_blocking: bool8;
+    may_block: bool8;
+    may_diverge: bool8;
     envelope: CeilingEnvelope;
     published_reach_start: u32;
     published_reach_end: u32;
     published_entries_start: u32;
     published_entries_end: u32;
-    published_may_suspend: bool;
-    published_may_block: bool;
-    contract_terminates: bool;
+    published_may_suspend: bool8;
+    published_may_block: bool8;
+    contract_terminates: bool8;
 }
 
 public data MachineCeilingRecord [copy] {
     machine_id: u64;
     envelope: CeilingEnvelope;
-    has_declared_service_reach: bool;
+    has_declared_service_reach: bool8;
     declared_reach_start: u32;
     declared_reach_end: u32;
     published_reach_start: u32;
@@ -314,7 +314,7 @@ public data PrivilegeExitRow [copy] {
 
 public data BoundaryCeilingRecord [copy] {
     boundary_id: u64;
-    has_envelope: bool;
+    has_envelope: bool8;
     envelope: CeilingEnvelope;
     published_reach_start: u32;
     published_reach_end: u32;
@@ -322,7 +322,7 @@ public data BoundaryCeilingRecord [copy] {
     published_entries_end: u32;
     fixed_reach_start: u32;
     fixed_reach_end: u32;
-    service_reach_is_installation_bound: bool;
+    service_reach_is_installation_bound: bool8;
 }
 
 public data CeilingAuditResult [copy] {
@@ -333,7 +333,7 @@ public data CeilingAuditResult [copy] {
 public data DescriptorRecord [copy] {
     descriptor_id: u64;
     machine_id: u64;
-    is_requirement: bool;
+    is_requirement: bool8;
     envelope: CeilingEnvelope;
 }
 
@@ -358,18 +358,18 @@ public data CallCeilingSite [copy] {
     construct_id: u64;
     callee_kind: u8;
     callee_id: u64;
-    has_required_contract: bool;
-    checked_callee_body: bool;
-    has_static_applied_reach: bool;
-    static_applied_open: bool;
+    has_required_contract: bool8;
+    checked_callee_body: bool8;
+    has_static_applied_reach: bool8;
+    static_applied_open: bool8;
     static_applied_start: u32;
     static_applied_end: u32;
-    callee_is_static_binder: bool;
-    callee_is_premised_generic: bool;
-    caller_is_premised_generic: bool;
-    has_static_reach_parameters: bool;
-    is_installation_refinement_caller: bool;
-    use_inferred_helper_narrowing: bool;
+    callee_is_static_binder: bool8;
+    callee_is_premised_generic: bool8;
+    caller_is_premised_generic: bool8;
+    has_static_reach_parameters: bool8;
+    is_installation_refinement_caller: bool8;
+    use_inferred_helper_narrowing: bool8;
 }
 
 public data CallJudgeResult [copy] {
@@ -382,8 +382,8 @@ public data CallJudgeResult [copy] {
 
 public data RefinementMachineNode [copy] {
     machine_id: u64;
-    has_declared_service_reach: bool;
-    blocks_empty: bool;
+    has_declared_service_reach: bool8;
+    blocks_empty: bool8;
     published_reach_start: u32;
     published_reach_end: u32;
     direct_service_start: u32;
@@ -395,16 +395,16 @@ public data RefinementMachineNode [copy] {
 public data RefinementCallEdge [copy] {
     target_kind: u8;
     target_index: u32;
-    has_required_contract: bool;
+    has_required_contract: bool8;
     contract_reach_start: u32;
     contract_reach_end: u32;
 }
 
 public data HelperMachineNode [copy] {
     machine_id: u64;
-    has_declared_service_reach: bool;
-    blocks_empty: bool;
-    has_parameter_entry: bool;
+    has_declared_service_reach: bool8;
+    blocks_empty: bool8;
+    has_parameter_entry: bool8;
     published_reach_start: u32;
     published_reach_end: u32;
     direct_service_start: u32;
@@ -416,8 +416,8 @@ public data HelperMachineNode [copy] {
 public data HelperCallEdge [copy] {
     target_kind: u8;
     target_index: u32;
-    has_required_contract: bool;
-    is_forwarded_formal_in_body: bool;
+    has_required_contract: bool8;
+    is_forwarded_formal_in_body: bool8;
     fallback_reach_start: u32;
     fallback_reach_end: u32;
 }
@@ -453,7 +453,7 @@ public data PropBuildResult [copy] {
 }
 
 public data CrashRouteLookupResult [copy] {
-    found: bool;
+    found: bool8;
     root_index: u32;
     node_count: u64;
 }
@@ -483,7 +483,7 @@ public data CrashBlockRow [copy] {
 
 public data CrashOperationRow [copy] {
     operation_id: u64;
-    is_trapping_integer: bool;
+    is_trapping_integer: bool8;
     completes_atom_id: u32;
     invocation_site_id: u64;
 }
@@ -503,9 +503,9 @@ public data CrashCoverageGoalResult [copy] {
 
 public data UndeclaredCrashMachineRow [copy] {
     machine_id: u64;
-    blocks_empty: bool;
-    has_declared_crash_routes: bool;
-    declared_must_crash: bool;
+    blocks_empty: bool8;
+    has_declared_crash_routes: bool8;
+    declared_must_crash: bool8;
     bucket_start: u32;
     bucket_end: u32;
     callee_start: u32;
@@ -515,11 +515,11 @@ public data UndeclaredCrashMachineRow [copy] {
 public data CrashSiteDecisionRow [copy] {
     cause: u8;
     cause_user_id: u32;
-    proved_impossible: bool;
+    proved_impossible: bool8;
 }
 
 public data NarrowedCrashResult [copy] {
-    changed: bool;
+    changed: bool8;
     bucket_count: u64;
     guard_count: u64;
 }
@@ -533,11 +533,11 @@ public data StaticReachParameterRow [copy] {
 
 public data RequirementDeclRow [copy] {
     requirement_machine_id: u64;
-    has_instance: bool;
+    has_instance: bool8;
     header_hash: u64;
     envelope_hash: u64;
     declaration_id: u64;
-    has_nominal_requirement: bool;
+    has_nominal_requirement: bool8;
     nominal_requirement_id: u64;
     member_identity_id: u64;
 }
@@ -581,29 +581,29 @@ public data StaticReachSummaryRow [copy] {
     crash_zero_hash: u64;
     crash_one_hash: u64;
     termination_hash: u64;
-    termination_concrete: bool;
+    termination_concrete: bool8;
 }
 
 public data GenericProjectionRow [copy] {
     parameter_ordinal: u32;
     requirement_machine_id: u64;
     member_identity_id: u64;
-    has_portable_identity: bool;
+    has_portable_identity: bool8;
 }
 
 public data GenericCallableDeclRow [copy] {
     machine_id: u64;
-    has_exact_body: bool;
-    blocks_empty: bool;
-    has_machine_declaration: bool;
-    is_requirement: bool;
-    has_specialization: bool;
-    has_runtime_envelope: bool;
-    decl_published_may_suspend: bool;
-    decl_published_may_block: bool;
-    machine_published_may_suspend: bool;
-    machine_published_may_block: bool;
-    machine_contract_terminates: bool;
+    has_exact_body: bool8;
+    blocks_empty: bool8;
+    has_machine_declaration: bool8;
+    is_requirement: bool8;
+    has_specialization: bool8;
+    has_runtime_envelope: bool8;
+    decl_published_may_suspend: bool8;
+    decl_published_may_block: bool8;
+    machine_published_may_suspend: bool8;
+    machine_published_may_block: bool8;
+    machine_contract_terminates: bool8;
     reach_concrete_start: u32;
     reach_concrete_end: u32;
     reach_param_start: u32;
@@ -620,24 +620,24 @@ public data GenericCallableDeclRow [copy] {
     decl_crash_one_hash: u64;
     expected_termination_hash: u64;
     decl_termination_hash: u64;
-    decl_termination_concrete: bool;
-    checking_invocations_match: bool;
-    checking_may_suspend: bool;
-    checking_may_block: bool;
-    write_frame_matches: bool;
-    commitment_matches: bool;
+    decl_termination_concrete: bool8;
+    checking_invocations_match: bool8;
+    checking_may_suspend: bool8;
+    checking_may_block: bool8;
+    write_frame_matches: bool8;
+    commitment_matches: bool8;
 }
 
 public data StaticMachinePresenceRow [copy] {
     machine_id: u64;
-    has_declaration: bool;
+    has_declaration: bool8;
 }
 
 public data StaticCallReachResult [copy] {
     refusal: CeilingRefusal;
-    has_contribution: bool;
+    has_contribution: bool8;
     service_count: u64;
-    is_open: bool;
+    is_open: bool8;
 }
 
 public data StaticClosureMachineRow [copy] {
@@ -747,7 +747,7 @@ machine push_u32_item(
 }
 
 machine push_u64_if(
-    should_push: bool,
+    should_push: bool8,
     buffer: @mutable [u64],
     current_length: u64,
     item: u64
@@ -798,7 +798,7 @@ machine binary_search_u64_range(
     lower_bound: u64,
     upper_bound: u64,
     target_value: u64
-) -> bool
+) -> bool8
     requires lower_bound <= upper_bound
     requires upper_bound <= values.length
     terminates by upper_bound - lower_bound {
@@ -830,7 +830,7 @@ machine linear_contains_u64_range(
     current_index: u64,
     end_index: u64,
     target_value: u64
-) -> bool
+) -> bool8
     requires current_index <= end_index
     requires end_index <= values.length
     terminates by end_index - current_index {
@@ -849,7 +849,7 @@ machine binary_search_entry_range(
     lower_bound: u64,
     upper_bound: u64,
     target_entry: CeilingEntry
-) -> bool
+) -> bool8
     requires lower_bound <= upper_bound
     requires upper_bound <= entries.length
     terminates by upper_bound - lower_bound {
@@ -913,7 +913,7 @@ machine union_one_u64(
     requires current_count <= output_buffer.length
     ensures result <= output_buffer.length
     ensures result >= current_count {
-    let already_present: bool = binary_search_u64_range(output_buffer, 0u64, current_count, candidate_value);
+    let already_present: bool8 = binary_search_u64_range(output_buffer, 0u64, current_count, candidate_value);
     match already_present {
         true -> current_count,
         false ->
@@ -966,7 +966,7 @@ machine union_u64_subrange_checked(
 }
 
 data UnionU64Result [copy] {
-    ok: bool;
+    ok: bool8;
     count: u64;
 }
 
@@ -977,7 +977,7 @@ machine union_one_u64_strict(
 ) -> UnionU64Result
     requires current_count <= output_buffer.length
     ensures result.count <= output_buffer.length {
-    let already_present: bool = binary_search_u64_range(output_buffer, 0u64, current_count, candidate_value);
+    let already_present: bool8 = binary_search_u64_range(output_buffer, 0u64, current_count, candidate_value);
     match already_present {
         true -> UnionU64Result { ok: true, count: current_count },
         false ->
@@ -1062,7 +1062,7 @@ machine insert_sorted_entry_shift(
 }
 
 data UnionEntryResult [copy] {
-    ok: bool;
+    ok: bool8;
     count: u64;
 }
 
@@ -1073,7 +1073,7 @@ machine union_one_entry_strict(
 ) -> UnionEntryResult
     requires current_count <= output_buffer.length
     ensures result.count <= output_buffer.length {
-    let already_present: bool = binary_search_entry_range(output_buffer, 0u64, current_count, candidate_entry);
+    let already_present: bool8 = binary_search_entry_range(output_buffer, 0u64, current_count, candidate_entry);
     match already_present {
         true -> UnionEntryResult { ok: true, count: current_count },
         false ->
@@ -1094,7 +1094,7 @@ machine u64_ranges_equal_step(
     right_values: @[u64],
     right_index: u64,
     right_end: u64
-) -> bool
+) -> bool8
     requires left_index <= left_end
     requires left_end <= left_values.length
     requires right_index <= right_end
@@ -1123,7 +1123,7 @@ public machine u64_subranges_equal(
     right_values: @[u64],
     right_start: u32,
     right_end: u32
-) -> bool {
+) -> bool8 {
     let left_begin: u64 = left_start as u64;
     let left_finish: u64 = left_end as u64;
     let right_begin: u64 = right_start as u64;
@@ -1145,7 +1145,7 @@ machine is_strictly_increasing_u64_step(
     values: @[u64],
     current_index: u64,
     last_index: u64
-) -> bool
+) -> bool8
     requires last_index < values.length
     requires current_index <= last_index
     terminates by last_index - current_index {
@@ -1163,7 +1163,7 @@ machine is_strictly_increasing_u64_range(
     values: @[u64],
     start_index: u64,
     end_index: u64
-) -> bool
+) -> bool8
     requires start_index <= end_index
     requires end_index <= values.length {
     match end_index == 0u64 {
@@ -1221,7 +1221,7 @@ public machine check_service_row(
     service_decls: @[|operational|::ServiceDeclRow],
     decl_count: u64,
     parent_ids: @[u64],
-    require_parents: bool,
+    require_parents: bool8,
     machine_id: u64,
     construct_kind: u8,
     construct_id: u64
@@ -1260,7 +1260,7 @@ machine check_parents_in_subrange(
     service_pool: @[u64],
     range_start: u64,
     range_end: u64
-) -> bool
+) -> bool8
     requires parent_index <= parent_end
     requires parent_end <= parent_ids.length
     requires range_start <= range_end
@@ -1284,7 +1284,7 @@ machine check_subrange_services_step(
     service_decls: @[|operational|::ServiceDeclRow],
     decl_count: u64,
     parent_ids: @[u64],
-    require_parents: bool
+    require_parents: bool8
 ) -> u8
     requires range_start <= current_index
     requires current_index <= range_end
@@ -1346,7 +1346,7 @@ machine validate_service_subrange(
     service_decls: @[|operational|::ServiceDeclRow],
     decl_count: u64,
     parent_ids: @[u64],
-    require_parents: bool,
+    require_parents: bool8,
     machine_id: u64
 ) -> CeilingRefusal
     requires decl_count <= service_decls.length {
@@ -1383,7 +1383,7 @@ machine services_match_entries_step(
     expected_services: @[u64],
     expected_index: u64,
     expected_end: u64
-) -> bool
+) -> bool8
     requires entry_index <= entry_end
     requires entry_end <= entries.length
     requires expected_index <= expected_end
@@ -1417,7 +1417,7 @@ public machine services_match_entries(
     expected_services: @[u64],
     expected_start: u32,
     expected_end: u32
-) -> bool {
+) -> bool8 {
     let entry_begin: u64 = entry_start as u64;
     let entry_finish: u64 = entry_end as u64;
     let expected_begin: u64 = expected_start as u64;
@@ -1438,12 +1438,12 @@ public machine check_operational_from(
     construct_kind: u8,
     construct_id: u64
 ) -> OperationalStepResult {
-    let checks_operational: bool = (axes_mask & (AXES_SUSPENSION | AXES_BLOCKING | AXES_TERMINATION)) != 0u8;
+    let checks_operational: bool8 = (axes_mask & (AXES_SUSPENSION | AXES_BLOCKING | AXES_TERMINATION)) != 0u8;
     match checks_operational {
         false -> OperationalStepResult { refusal: make_ok_refusal(), flags: current_flags },
         true -> {
-            let open_suspension_conflict: bool = !callee_envelope.has_suspension && caller_ceiling.has_suspension;
-            let open_blocking_conflict: bool = !callee_envelope.has_blocking && caller_ceiling.has_blocking;
+            let open_suspension_conflict: bool8 = !callee_envelope.has_suspension && caller_ceiling.has_suspension;
+            let open_blocking_conflict: bool8 = !callee_envelope.has_blocking && caller_ceiling.has_blocking;
             match open_suspension_conflict || open_blocking_conflict {
                 true ->
                     OperationalStepResult {
@@ -1451,8 +1451,8 @@ public machine check_operational_from(
                         flags: current_flags
                     },
                 false -> {
-                    let added_suspend: bool = callee_envelope.has_suspension && callee_envelope.may_suspend;
-                    let added_block: bool = callee_envelope.has_blocking && callee_envelope.may_block;
+                    let added_suspend: bool8 = callee_envelope.has_suspension && callee_envelope.may_suspend;
+                    let added_block: bool8 = callee_envelope.has_blocking && callee_envelope.may_block;
                     OperationalStepResult {
                         refusal: make_ok_refusal(),
                         flags: OperationalFlags {
@@ -1725,10 +1725,10 @@ machine contain_entries_axis(
 }
 
 machine contain_boolean_axis(
-    axis_enabled: bool,
-    ceiling_known: bool,
-    ceiling_allows: bool,
-    contributed_requires: bool,
+    axis_enabled: bool8,
+    ceiling_known: bool8,
+    ceiling_allows: bool8,
+    contributed_requires: bool8,
     axis_code: u8,
     machine_id: u64,
     construct_kind: u8,
@@ -1858,17 +1858,17 @@ public machine contain_contributions(
 // Mirrors `ceilings::machine_envelope`.
 public machine resolve_machine_envelope(
     machine_id: u64,
-    has_check_form: bool,
+    has_check_form: bool8,
     check_form_envelope: CeilingEnvelope,
-    has_runtime: bool,
+    has_runtime: bool8,
     runtime_envelope: CeilingEnvelope,
-    has_generic: bool,
+    has_generic: bool8,
     generic_envelope: CeilingEnvelope,
-    has_abstract: bool,
+    has_abstract: bool8,
     abstract_envelope: CeilingEnvelope,
-    abstract_has_retained_envelope: bool,
-    has_requirements: bool,
-    callables_tables_empty: bool
+    abstract_has_retained_envelope: bool8,
+    has_requirements: bool8,
+    callables_tables_empty: bool8
 ) -> EnvelopeLookupResult {
     match has_check_form {
         true ->
@@ -1905,7 +1905,7 @@ machine check_form_ordered_step(
     rows: @[CheckFormEnvelopeRow],
     current_index: u64,
     last_index: u64
-) -> bool
+) -> bool8
     requires last_index < rows.length
     requires current_index <= last_index
     terminates by last_index - current_index {
@@ -1942,7 +1942,7 @@ machine validate_check_form_rows_step(
                             match row.is_requirement || row.blocks_empty {
                                 true -> make_foreign_fault(DETAIL_CHECK_FORM_BODYLESS_REQ, row.machine_id, CONSTRUCT_MACHINE, row.machine_id),
                                 false -> {
-                                    let reach_matches: bool = u64_subranges_equal(
+                                    let reach_matches: bool8 = u64_subranges_equal(
                                         service_pool,
                                         row.envelope.reach_start,
                                         row.envelope.reach_end,
@@ -1950,7 +1950,7 @@ machine validate_check_form_rows_step(
                                         row.published_reach_start,
                                         row.published_reach_end
                                     );
-                                    let entries_match: bool = services_match_entries(
+                                    let entries_match: bool8 = services_match_entries(
                                         entry_pool,
                                         row.envelope.entries_start,
                                         row.envelope.entries_end,
@@ -1958,7 +1958,7 @@ machine validate_check_form_rows_step(
                                         row.published_entries_start,
                                         row.published_entries_end
                                     );
-                                    let flags_match: bool = row.envelope.may_suspend == row.published_may_suspend && row.envelope.may_block == row.published_may_block;
+                                    let flags_match: bool8 = row.envelope.may_suspend == row.published_may_suspend && row.envelope.may_block == row.published_may_block;
                                     match reach_matches && entries_match && flags_match {
                                         false -> make_foreign_fault(DETAIL_CHECK_FORM_PROJECTION_MISMATCH, row.machine_id, CONSTRUCT_MACHINE, row.machine_id),
                                         true -> validate_check_form_rows_step(rows, current_index + 1u64, row_count, service_pool, entry_pool)
@@ -1981,7 +1981,7 @@ public machine validate_check_form_envelopes(
     match row_count == 0u64 {
         true -> make_ok_refusal(),
         false -> {
-            let ordered: bool = match row_count == 1u64 {
+            let ordered: bool8 = match row_count == 1u64 {
                 true -> true,
                 false -> check_form_ordered_step(rows, 0u64, row_count - 1u64)
             };
@@ -1997,7 +1997,7 @@ public machine validate_check_form_envelopes(
 machine requirement_reach_consistent(
     row: RequirementCeilingRow,
     service_pool: @[u64]
-) -> bool {
+) -> bool8 {
     match !row.reaches_authored && !row.envelope.reach_closed {
         true -> true,
         false ->
@@ -2023,7 +2023,7 @@ machine validate_single_requirement_row(
             match !row.has_source_declaration {
                 true -> make_foreign_fault(DETAIL_REQ_NO_SOURCE_DECL, row.machine_id, CONSTRUCT_MACHINE, row.machine_id),
                 false -> {
-                    let decl_matches: bool = row.envelope_matches_source && row.has_suspension && row.may_suspend == row.envelope.may_suspend
+                    let decl_matches: bool8 = row.envelope_matches_source && row.has_suspension && row.may_suspend == row.envelope.may_suspend
                         && row.has_blocking && row.may_block == row.envelope.may_block && row.may_diverge == row.envelope.may_diverge;
                     match !decl_matches {
                         true -> make_foreign_fault(DETAIL_REQ_DECL_MISMATCH, row.machine_id, CONSTRUCT_MACHINE, row.machine_id),
@@ -2034,7 +2034,7 @@ machine validate_single_requirement_row(
                                     match !requirement_reach_consistent(row, service_pool) {
                                         true -> make_foreign_fault(DETAIL_REQ_REACH_MISMATCH, row.machine_id, CONSTRUCT_MACHINE, row.machine_id),
                                         false -> {
-                                            let invokes_match: bool = row.invokes_authored && services_match_entries(
+                                            let invokes_match: bool8 = row.invokes_authored && services_match_entries(
                                                 entry_pool,
                                                 row.envelope.entries_start,
                                                 row.envelope.entries_end,
@@ -2042,7 +2042,7 @@ machine validate_single_requirement_row(
                                                 row.invokes_start,
                                                 row.invokes_end
                                             );
-                                            let published_reach_ok: bool = match row.envelope.reach_closed {
+                                            let published_reach_ok: bool8 = match row.envelope.reach_closed {
                                                 false -> true,
                                                 true ->
                                                     u64_subranges_equal(
@@ -2054,7 +2054,7 @@ machine validate_single_requirement_row(
                                                         row.published_reach_end
                                                     )
                                             };
-                                            let published_entries_ok: bool = services_match_entries(
+                                            let published_entries_ok: bool8 = services_match_entries(
                                                 entry_pool,
                                                 row.envelope.entries_start,
                                                 row.envelope.entries_end,
@@ -2062,7 +2062,7 @@ machine validate_single_requirement_row(
                                                 row.published_entries_start,
                                                 row.published_entries_end
                                             );
-                                            let header_ok: bool = invokes_match && published_reach_ok && published_entries_ok && row.envelope.may_suspend == row.published_may_suspend
+                                            let header_ok: bool8 = invokes_match && published_reach_ok && published_entries_ok && row.envelope.may_suspend == row.published_may_suspend
                                                 && row.envelope.may_block == row.published_may_block && row.contract_terminates == !row.envelope.may_diverge;
                                             match header_ok {
                                                 true -> make_ok_refusal(),
@@ -2117,7 +2117,7 @@ machine all_services_in_ceiling(
     ceiling_pool: @[u64],
     ceiling_start: u64,
     ceiling_end: u64
-) -> bool
+) -> bool8
     requires required_index <= required_end
     requires required_end <= required_pool.length
     requires ceiling_start <= ceiling_end
@@ -2181,7 +2181,7 @@ machine check_machine_operation_requirements_step(
                                 excess_count
                             ),
                         false -> {
-                            let envelope_matches_published: bool = machine_record.envelope.reach_closed && u64_subranges_equal(
+                            let envelope_matches_published: bool8 = machine_record.envelope.reach_closed && u64_subranges_equal(
                                 service_pool,
                                 machine_record.envelope.reach_start,
                                 machine_record.envelope.reach_end,
@@ -2267,8 +2267,8 @@ machine check_privilege_exits_step(
         true -> make_ok_refusal(),
         false -> {
             let exit_row: PrivilegeExitRow = privilege_exits[exit_index];
-            let has_machine_control: bool = binary_search_u64_range(service_pool, published_begin, published_finish, exit_row.machine_control_service);
-            let has_interrupt_control: bool = binary_search_u64_range(service_pool, published_begin, published_finish, exit_row.interrupt_control_service);
+            let has_machine_control: bool8 = binary_search_u64_range(service_pool, published_begin, published_finish, exit_row.machine_control_service);
+            let has_interrupt_control: bool8 = binary_search_u64_range(service_pool, published_begin, published_finish, exit_row.interrupt_control_service);
             match has_machine_control && has_interrupt_control {
                 false -> make_foreign_fault(DETAIL_PRIVILEGE_EXIT_EXCEEDS_REACH, machine_id, CONSTRUCT_MACHINE, machine_id),
                 true -> check_privilege_exits_step(machine_id, privilege_exits, exit_index + 1u64, exit_end, service_pool, published_begin, published_finish)
@@ -2382,7 +2382,7 @@ machine validate_single_machine_ceiling(
                                                 excess_count: operation_audit.excess_count
                                             },
                                         false -> {
-                                            let reach_matches: bool = u64_subranges_equal(
+                                            let reach_matches: bool8 = u64_subranges_equal(
                                                 service_pool,
                                                 machine_record.envelope.reach_start,
                                                 machine_record.envelope.reach_end,
@@ -2390,7 +2390,7 @@ machine validate_single_machine_ceiling(
                                                 machine_record.published_reach_start,
                                                 machine_record.published_reach_end
                                             );
-                                            let entries_match: bool = services_match_entries(
+                                            let entries_match: bool8 = services_match_entries(
                                                 entry_pool,
                                                 machine_record.envelope.entries_start,
                                                 machine_record.envelope.entries_end,
@@ -2580,7 +2580,7 @@ machine validate_boundaries_loop(
                             match sync_well_formed.reason != REFUSAL_OK {
                                 true -> sync_well_formed,
                                 false -> {
-                                    let reach_matches: bool = u64_subranges_equal(
+                                    let reach_matches: bool8 = u64_subranges_equal(
                                         service_pool,
                                         boundary.envelope.reach_start,
                                         boundary.envelope.reach_end,
@@ -2588,7 +2588,7 @@ machine validate_boundaries_loop(
                                         boundary.published_reach_start,
                                         boundary.published_reach_end
                                     );
-                                    let entries_match: bool = services_match_entries(
+                                    let entries_match: bool8 = services_match_entries(
                                         entry_pool,
                                         boundary.envelope.entries_start,
                                         boundary.envelope.entries_end,
@@ -2617,7 +2617,7 @@ machine validate_boundaries_loop(
                                                     let fixed_finish: u64 = boundary.fixed_reach_end as u64;
                                                     let envelope_begin: u64 = boundary.envelope.reach_start as u64;
                                                     let envelope_finish: u64 = boundary.envelope.reach_end as u64;
-                                                    let fixed_contained: bool = match fixed_begin <= fixed_finish && fixed_finish <= service_pool.length
+                                                    let fixed_contained: bool8 = match fixed_begin <= fixed_finish && fixed_finish <= service_pool.length
                                                             && envelope_begin <= envelope_finish && envelope_finish <= service_pool.length {
                                                         true ->
                                                             all_services_in_ceiling(
@@ -2678,9 +2678,9 @@ public machine validate_machine_and_boundary_ceilings(
     service_decls: @[|operational|::ServiceDeclRow],
     decl_count: u64,
     parent_ids: @[u64],
-    has_install_refinement_root: bool,
+    has_install_refinement_root: bool8,
     install_refinement_root: u64,
-    has_entry_machine: bool,
+    has_entry_machine: bool8,
     entry_machine_id: u64,
     entry_envelope: CeilingEnvelope,
     root_concrete_start: u32,
@@ -2802,7 +2802,7 @@ public machine validate_machine_and_boundary_ceilings(
                                                                             },
                                                                         true -> {
                                                                             let root_count_u32: u32 = root_union.count as u32;
-                                                                            let root_matches: bool = u64_subranges_equal(
+                                                                            let root_matches: bool8 = u64_subranges_equal(
                                                                                 service_pool,
                                                                                 entry_envelope.reach_start,
                                                                                 entry_envelope.reach_end,
@@ -2853,7 +2853,7 @@ machine collect_envelope_entries_step(
     entry_pool: @[CeilingEntry],
     entry_index: u64,
     entry_end: u64,
-    allow_nested_param: bool,
+    allow_nested_param: bool8,
     caller_machine_id: u64,
     construct_kind: u8,
     construct_id: u64,
@@ -2999,7 +2999,7 @@ machine accumulate_resolved_descriptors_step(
                                 false -> {
                                     let entry_begin: u64 = target_envelope.entries_start as u64;
                                     let entry_finish: u64 = target_envelope.entries_end as u64;
-                                    let allow_nested: bool = !descriptor.is_requirement;
+                                    let allow_nested: bool8 = !descriptor.is_requirement;
                                     let collected_entries: EntryCollectState = match target_envelope.entries_closed {
                                         false -> EntryCollectState { refusal: make_ok_refusal(), entry_count: state.entry_count },
                                         true ->
@@ -3375,7 +3375,7 @@ machine accumulate_resolved_callable(
     let formal_finish: u64 = possibilities.formal_end as u64;
     let unresolved_begin: u64 = possibilities.unresolved_start as u64;
     let unresolved_finish: u64 = possibilities.unresolved_end as u64;
-    let ranges_valid: bool = descriptor_begin <= descriptor_finish && descriptor_finish <= descriptors.length && formal_begin <= formal_finish
+    let ranges_valid: bool8 = descriptor_begin <= descriptor_finish && descriptor_finish <= descriptors.length && formal_begin <= formal_finish
         && formal_finish <= formals.length && unresolved_begin <= unresolved_finish && unresolved_finish <= unresolved_envelopes.length;
     match !ranges_valid {
         true ->
@@ -3562,7 +3562,7 @@ public machine judge_call_contribution(
             }
         },
         false -> {
-            let open_reach_exceeded: bool = (call_site.has_static_applied_reach && call_site.static_applied_open && caller_ceiling.reach_closed)
+            let open_reach_exceeded: bool8 = (call_site.has_static_applied_reach && call_site.static_applied_open && caller_ceiling.reach_closed)
                 || (!call_site.has_static_applied_reach && !call_site.use_inferred_helper_narrowing && !callee_envelope.reach_closed && caller_ceiling.reach_closed);
             match open_reach_exceeded {
                 true ->
@@ -3662,7 +3662,7 @@ public machine judge_call_contribution(
                                                 excess_count: initial_excess_count
                                             },
                                         false -> {
-                                            let has_substituted_params: bool = selected_possibilities.descriptor_start != selected_possibilities.descriptor_end
+                                            let has_substituted_params: bool8 = selected_possibilities.descriptor_start != selected_possibilities.descriptor_end
                                                 || selected_possibilities.formal_start != selected_possibilities.formal_end || selected_possibilities.unresolved_start != selected_possibilities.unresolved_end;
                                             let after_params: ResolvedAccumState = match has_substituted_params {
                                                 true ->
@@ -3724,7 +3724,7 @@ public machine judge_call_contribution(
                                                                 excess_count: initial_excess_count
                                                             },
                                                         false -> {
-                                                            let premise_discharges_diverge: bool = operational_step.flags.may_diverge && !call_site.has_required_contract
+                                                            let premise_discharges_diverge: bool8 = operational_step.flags.may_diverge && !call_site.has_required_contract
                                                                 && call_site.callee_kind == CALLEE_MACHINE && call_site.has_static_reach_parameters
                                                                 && (call_site.callee_is_static_binder || (call_site.callee_is_premised_generic
                                                                 && call_site.caller_is_premised_generic));
@@ -3735,7 +3735,7 @@ public machine judge_call_contribution(
                                                             };
                                                             let ceiling_begin: u64 = caller_ceiling.reach_start as u64;
                                                             let ceiling_finish: u64 = caller_ceiling.reach_end as u64;
-                                                            let exceeded_before_refinement: bool = match call_site.is_installation_refinement_caller
+                                                            let exceeded_before_refinement: bool8 = match call_site.is_installation_refinement_caller
                                                                     && caller_ceiling.reach_closed && ceiling_begin <= ceiling_finish && ceiling_finish <= service_pool.length {
                                                                 true ->
                                                                     !all_services_in_ceiling(
@@ -3822,7 +3822,7 @@ public machine judge_call_contribution(
 // ============================================================================
 
 machine clear_visited_flags(
-    visited: @mutable [bool],
+    visited: @mutable [bool8],
     current_index: u64,
     count: u64
 ) -> u64
@@ -3844,7 +3844,7 @@ data WorklistStepOut [copy] {
 }
 
 data RefinementStepOut [copy] {
-    ok: bool;
+    ok: bool8;
     worklist_length: u64;
     service_count: u64;
 }
@@ -4008,7 +4008,7 @@ machine refinement_reach_worklist_loop(
     boundary_count: u64,
     service_pool: @[u64],
     from_machine_id: u64,
-    visited: @mutable [bool],
+    visited: @mutable [bool8],
     worklist: @mutable [u32],
     output_services: @mutable [u64],
     service_count: u64
@@ -4204,7 +4204,7 @@ public machine compute_fixed_refinement_reach(
     boundary_count: u64,
     service_pool: @[u64],
     from_machine_id: u64,
-    visited: @mutable [bool],
+    visited: @mutable [bool8],
     worklist: @mutable [u32],
     output_services: @mutable [u64]
 ) -> ReachClosureResult
@@ -4416,7 +4416,7 @@ machine helper_direct_reach_loop(
     boundaries: @[BoundaryCeilingRecord],
     boundary_count: u64,
     service_pool: @[u64],
-    visited: @mutable [bool],
+    visited: @mutable [bool8],
     worklist: @mutable [u32],
     output_services: @mutable [u64],
     service_count: u64
@@ -4555,7 +4555,7 @@ public machine compute_direct_reach_excluding_parameters(
     boundaries: @[BoundaryCeilingRecord],
     boundary_count: u64,
     service_pool: @[u64],
-    visited: @mutable [bool],
+    visited: @mutable [bool8],
     worklist: @mutable [u32],
     output_services: @mutable [u64]
 ) -> u64
@@ -4580,7 +4580,7 @@ machine crash_cause_matches(
     left_user_id: u32,
     right_cause: u8,
     right_user_id: u32
-) -> bool {
+) -> bool8 {
     match left_cause != right_cause {
         true -> false,
         false ->
@@ -4622,7 +4622,7 @@ machine bucket_has_truth_step(
     guards: @[CrashRouteGuardRow],
     guard_index: u64,
     guard_end: u64
-) -> bool
+) -> bool8
     requires guard_index <= guard_end
     requires guard_end <= guards.length
     terminates by guard_end - guard_index {
@@ -4875,7 +4875,7 @@ machine compose_path_conjunction(
     path_begin: u64,
     path_finish: u64,
     coverage_root_index: u32,
-    include_coverage: bool,
+    include_coverage: bool8,
     path_atoms: @[u32],
     prop_buffer: @mutable [PropNode],
     node_count: u64
@@ -4927,7 +4927,7 @@ machine compose_path_guard(
     requires node_count <= prop_buffer.length
     ensures result.node_count <= prop_buffer.length {
     let path_length: u64 = path_finish - path_begin;
-    let include_coverage: bool = coverage_kind != PROP_TRUTH;
+    let include_coverage: bool8 = coverage_kind != PROP_TRUTH;
     match include_coverage {
         true ->
             match path_length == 0u64 {
@@ -5028,7 +5028,7 @@ public machine compose_crash_goal(
 // CPU feature fault guard construction from `crashes::operation_site`.
 data CpuGuardBuildResult [copy] {
     refusal: CeilingRefusal;
-    has_requirements: bool;
+    has_requirements: bool8;
     root_index: u32;
     node_count: u64;
 }
@@ -5039,7 +5039,7 @@ data CpuGuardBuildResult [copy] {
 // (or the conjunction of all disabled features at that operation) is formally
 // proved at the operation site.
 public data DisabledCpuGuardResult [copy] {
-    has_guard: bool;
+    has_guard: bool8;
     root_index: u32;
     node_count: u64;
 }
@@ -5051,7 +5051,7 @@ machine build_disabled_cpu_feature_guard_step(
     target_operation_id: u64,
     prop_buffer: @mutable [PropNode],
     node_count: u64,
-    has_accumulated: bool,
+    has_accumulated: bool8,
     accumulated_root: u32
 ) -> DisabledCpuGuardResult
     requires obligation_index <= obligation_count
@@ -5724,7 +5724,7 @@ machine any_bucket_has_truth(
     bucket_index: u64,
     bucket_end: u64,
     guards: @[CrashRouteGuardRow]
-) -> bool
+) -> bool8
     requires bucket_index <= bucket_end
     requires bucket_end <= buckets.length
     terminates by bucket_end - bucket_index {
@@ -5734,7 +5734,7 @@ machine any_bucket_has_truth(
             let bucket: CrashRouteBucketRow = buckets[bucket_index];
             let alternative_begin: u64 = bucket.alternative_start as u64;
             let alternative_finish: u64 = bucket.alternative_end as u64;
-            let has_truth: bool = match alternative_begin <= alternative_finish && alternative_finish <= guards.length {
+            let has_truth: bool8 = match alternative_begin <= alternative_finish && alternative_finish <= guards.length {
                 true -> bucket_has_truth_step(guards, alternative_begin, alternative_finish),
                 false -> false
             };
@@ -5750,7 +5750,7 @@ public machine has_undeclared_unconditional_route(
     machine_row: UndeclaredCrashMachineRow,
     buckets: @[CrashRouteBucketRow],
     guards: @[CrashRouteGuardRow]
-) -> bool {
+) -> bool8 {
     match machine_row.blocks_empty || machine_row.has_declared_crash_routes || machine_row.declared_must_crash {
         true -> false,
         false -> {
@@ -5771,8 +5771,8 @@ machine postorder_dfs_loop(
     machines: @[UndeclaredCrashMachineRow],
     machine_count: u64,
     callee_indices: @[u32],
-    eligible: @[bool],
-    seen: @mutable [bool],
+    eligible: @[bool8],
+    seen: @mutable [bool8],
     stack_nodes: @mutable [u32],
     stack_cursors: @mutable [u32],
     output_order: @mutable [u64],
@@ -5912,8 +5912,8 @@ machine mark_eligible_undeclared_step(
     machine_count: u64,
     buckets: @[CrashRouteBucketRow],
     guards: @[CrashRouteGuardRow],
-    eligible: @mutable [bool],
-    seen: @mutable [bool]
+    eligible: @mutable [bool8],
+    seen: @mutable [bool8]
 ) -> u64
     requires current_index <= machine_count
     requires machine_count <= machines.length
@@ -5935,8 +5935,8 @@ machine callees_first_roots_loop(
     machine_count: u64,
     machines: @[UndeclaredCrashMachineRow],
     callee_indices: @[u32],
-    eligible: @[bool],
-    seen: @mutable [bool],
+    eligible: @[bool8],
+    seen: @mutable [bool8],
     stack_nodes: @mutable [u32],
     stack_cursors: @mutable [u32],
     output_order: @mutable [u64],
@@ -6011,8 +6011,8 @@ public machine compute_callees_first_undeclared(
     callee_indices: @[u32],
     buckets: @[CrashRouteBucketRow],
     guards: @[CrashRouteGuardRow],
-    eligible: @mutable [bool],
-    seen: @mutable [bool],
+    eligible: @mutable [bool8],
+    seen: @mutable [bool8],
     stack_nodes: @mutable [u32],
     stack_cursors: @mutable [u32],
     output_order: @mutable [u64]
@@ -6036,7 +6036,7 @@ machine any_site_not_impossible(
     site_count: u64,
     cause: u8,
     cause_user_id: u32
-) -> bool
+) -> bool8
     requires site_index <= site_count
     requires site_count <= site_decisions.length
     terminates by site_count - site_index {
@@ -6116,7 +6116,7 @@ machine narrow_undeclared_buckets_step(
     source_guards: @[CrashRouteGuardRow],
     site_decisions: @[CrashSiteDecisionRow],
     site_count: u64,
-    has_incoming_callers: bool,
+    has_incoming_callers: bool8,
     falsehood_atom_id: u32,
     output_buckets: @mutable [CrashRouteBucketRow],
     output_guards: @mutable [CrashRouteGuardRow],
@@ -6136,7 +6136,7 @@ machine narrow_undeclared_buckets_step(
             let bucket: CrashRouteBucketRow = source_buckets[bucket_index];
             let alternative_begin: u64 = bucket.alternative_start as u64;
             let alternative_finish: u64 = bucket.alternative_end as u64;
-            let has_truth: bool = match alternative_begin <= alternative_finish && alternative_finish <= source_guards.length {
+            let has_truth: bool8 = match alternative_begin <= alternative_finish && alternative_finish <= source_guards.length {
                 true -> bucket_has_truth_step(source_guards, alternative_begin, alternative_finish),
                 false -> false
             };
@@ -6177,7 +6177,7 @@ machine narrow_undeclared_buckets_step(
                     )
                 },
                 false -> {
-                    let keep_truth: bool = any_site_not_impossible(site_decisions, 0u64, site_count, bucket.cause, bucket.cause_user_id);
+                    let keep_truth: bool8 = any_site_not_impossible(site_decisions, 0u64, site_count, bucket.cause, bucket.cause_user_id);
                     match keep_truth {
                         true -> {
                             let guard_start_u32: u32 = clamp_u64_to_u32(accumulated.guard_count);
@@ -6286,7 +6286,7 @@ public machine narrow_undeclared_crash_routes(
     source_guards: @[CrashRouteGuardRow],
     site_decisions: @[CrashSiteDecisionRow],
     site_count: u64,
-    has_incoming_callers: bool,
+    has_incoming_callers: bool8,
     falsehood_atom_id: u32,
     output_buckets: @mutable [CrashRouteBucketRow],
     output_guards: @mutable [CrashRouteGuardRow]
@@ -6323,7 +6323,7 @@ machine generic_decls_strictly_ordered_step(
     decls: @[GenericCallableDeclRow],
     current_index: u64,
     last_index: u64
-) -> bool
+) -> bool8
     requires last_index < decls.length
     requires current_index <= last_index
     terminates by last_index - current_index {
@@ -6392,9 +6392,9 @@ machine check_generic_bodies_have_contracts_step(
                         generic_decl_count
                     ),
                 false -> {
-                    let is_requirement: bool = linear_contains_u64_range(requirements, 0u64, requirement_count, row.machine_id);
-                    let is_undeclared: bool = linear_contains_u64_range(undeclared_ids, 0u64, undeclared_count, row.machine_id);
-                    let has_generic_decl: bool = find_generic_decl_index(generic_decls, 0u64, generic_decl_count, row.machine_id) < generic_decl_count;
+                    let is_requirement: bool8 = linear_contains_u64_range(requirements, 0u64, requirement_count, row.machine_id);
+                    let is_undeclared: bool8 = linear_contains_u64_range(undeclared_ids, 0u64, undeclared_count, row.machine_id);
+                    let has_generic_decl: bool8 = find_generic_decl_index(generic_decls, 0u64, generic_decl_count, row.machine_id) < generic_decl_count;
                     match is_requirement || is_undeclared || has_generic_decl {
                         false -> make_foreign_fault(DETAIL_STATIC_GENERIC_BODY_LOST_CONTRACT, row.machine_id, CONSTRUCT_MACHINE, row.machine_id),
                         true ->
@@ -6443,7 +6443,7 @@ machine has_static_reach_parameter(
     owner_machine_id: u64,
     parameter_ordinal: u32,
     requirement_machine_id: u64
-) -> bool
+) -> bool8
     requires current_index <= parameter_count
     requires parameter_count <= parameters.length
     terminates by parameter_count - current_index {
@@ -6476,7 +6476,7 @@ machine validate_static_parameters_step(
         false -> {
             let parameter_row: StaticReachParameterRow = parameters[current_index];
             let decl_index: u64 = find_requirement_decl_index(requirement_decls, 0u64, requirement_decl_count, parameter_row.requirement_machine_id);
-            let has_origin: bool = match decl_index < requirement_decl_count {
+            let has_origin: bool8 = match decl_index < requirement_decl_count {
                 true -> requirement_decls[decl_index].has_instance,
                 false -> false
             };
@@ -6493,7 +6493,7 @@ machine parameter_nominal_matches(
     param_requirement_machine_id: u64,
     requirement_decls: @[RequirementDeclRow],
     requirement_decl_count: u64
-) -> bool
+) -> bool8
     requires requirement_decl_count <= requirement_decls.length {
     match !source.has_nominal_requirement {
         true -> true,
@@ -6519,14 +6519,14 @@ machine validate_callback_impl_matches(
     requirement_decl_count: u64,
     parameters: @[StaticReachParameterRow],
     parameter_count: u64
-) -> bool
+) -> bool8
     requires requirement_decl_count <= requirement_decls.length
     requires parameter_count <= parameters.length {
     match question.impl_kind {
         0u8 -> (question.selected_machine_id == argument.selected_machine_id),
         1u8 -> {
-            let nominal_ok: bool = parameter_nominal_matches(source, question.param_requirement_machine_id, requirement_decls, requirement_decl_count);
-            let parameter_exists: bool = has_static_reach_parameter(
+            let nominal_ok: bool8 = parameter_nominal_matches(source, question.param_requirement_machine_id, requirement_decls, requirement_decl_count);
+            let parameter_exists: bool8 = has_static_reach_parameter(
                 parameters,
                 0u64,
                 parameter_count,
@@ -6571,9 +6571,9 @@ machine validate_single_callback_argument(
                                 true -> source.nominal_requirement_id,
                                 false -> source.declaration_id
                             };
-                            let header_ok: bool = question.required_header_hash == source.header_hash && question.envelope_hash == source.envelope_hash
+                            let header_ok: bool8 = question.required_header_hash == source.header_hash && question.envelope_hash == source.envelope_hash
                                 && question.declaration_id == source.declaration_id && question.requirement_id == expected_requirement;
-                            let implementation_ok: bool = validate_callback_impl_matches(
+                            let implementation_ok: bool8 = validate_callback_impl_matches(
                                 caller_machine_id,
                                 argument,
                                 source,
@@ -6597,7 +6597,7 @@ machine validate_single_callback_argument(
 }
 
 data ArgPushResult [copy] {
-    ok: bool;
+    ok: bool8;
     len: u64;
 }
 
@@ -6808,7 +6808,7 @@ machine check_summaries_equal_step(
     summary_count: u64,
     service_pool: @[u64],
     param_pool: @[u64]
-) -> bool
+) -> bool8
     requires current_index <= summary_count
     requires summary_count <= derived.length
     requires summary_count <= published.length
@@ -6818,10 +6818,10 @@ machine check_summaries_equal_step(
         false -> {
             let left_row: StaticReachSummaryRow = derived[current_index];
             let right_row: StaticReachSummaryRow = published[current_index];
-            let scalars_equal: bool = left_row.machine_id == right_row.machine_id && left_row.suspension_hash == right_row.suspension_hash && left_row.blocking_hash == right_row.blocking_hash
+            let scalars_equal: bool8 = left_row.machine_id == right_row.machine_id && left_row.suspension_hash == right_row.suspension_hash && left_row.blocking_hash == right_row.blocking_hash
                 && left_row.crash_zero_hash == right_row.crash_zero_hash && left_row.crash_one_hash == right_row.crash_one_hash && left_row.termination_hash == right_row.termination_hash
                 && left_row.termination_concrete == right_row.termination_concrete;
-            let concrete_equal: bool = u64_subranges_equal(
+            let concrete_equal: bool8 = u64_subranges_equal(
                 service_pool,
                 left_row.concrete_start,
                 left_row.concrete_end,
@@ -6829,7 +6829,7 @@ machine check_summaries_equal_step(
                 right_row.concrete_start,
                 right_row.concrete_end
             );
-            let params_equal: bool = u64_subranges_equal(
+            let params_equal: bool8 = u64_subranges_equal(
                 param_pool,
                 left_row.param_start,
                 left_row.param_end,
@@ -6852,7 +6852,7 @@ machine projections_match_params_step(
     param_pool: @[u64],
     param_index: u64,
     param_end: u64
-) -> bool
+) -> bool8
     requires projection_index <= projection_end
     requires projection_end <= projections.length
     requires param_index <= param_end
@@ -6881,7 +6881,7 @@ machine projections_match_summary_params(
     param_pool: @[u64],
     summary_param_begin: u64,
     summary_param_finish: u64
-) -> bool {
+) -> bool8 {
     match projection_begin <= projection_finish && projection_finish <= projections.length && summary_param_begin <= summary_param_finish && summary_param_finish <= param_pool.length {
         false -> false,
         true -> {
@@ -6919,7 +6919,7 @@ machine validate_generic_projections_step(
                 false -> make_foreign_fault(DETAIL_STATIC_GENERIC_PROJECTION_MISMATCH, owner_machine_id, CONSTRUCT_MACHINE, owner_machine_id),
                 true -> {
                     let origin: RequirementDeclRow = requirement_decls[decl_index];
-                    let in_parameters: bool = has_static_reach_parameter(
+                    let in_parameters: bool8 = has_static_reach_parameter(
                         parameters,
                         0u64,
                         parameter_count,
@@ -6951,7 +6951,7 @@ machine validate_generic_decls_step(
     generic_decls: @[GenericCallableDeclRow],
     decl_index: u64,
     generic_decl_count: u64,
-    has_generic_binders: bool,
+    has_generic_binders: bool8,
     derived_summaries: @[StaticReachSummaryRow],
     derived_summary_count: u64,
     projections: @[GenericProjectionRow],
@@ -6975,12 +6975,12 @@ machine validate_generic_decls_step(
             match !decl.has_exact_body {
                 true -> make_foreign_fault(DETAIL_STATIC_GENERIC_NO_BODY, decl.machine_id, CONSTRUCT_MACHINE, decl.machine_id),
                 false -> {
-                    let overlaps_authority: bool = decl.blocks_empty || decl.has_machine_declaration || !has_generic_binders || decl.is_requirement
+                    let overlaps_authority: bool8 = decl.blocks_empty || decl.has_machine_declaration || !has_generic_binders || decl.is_requirement
                         || decl.has_specialization || decl.has_runtime_envelope;
                     match overlaps_authority {
                         true -> make_foreign_fault(DETAIL_STATIC_GENERIC_OVERLAPS_AUTHORITY, decl.machine_id, CONSTRUCT_MACHINE, decl.machine_id),
                         false -> {
-                            let operational_bounds_match: bool = decl.decl_published_may_suspend == decl.machine_published_may_suspend && decl.decl_published_may_block == decl.machine_published_may_block
+                            let operational_bounds_match: bool8 = decl.decl_published_may_suspend == decl.machine_published_may_suspend && decl.decl_published_may_block == decl.machine_published_may_block
                                 && decl.checking_may_suspend == decl.machine_published_may_suspend && decl.checking_may_block == decl.machine_published_may_block;
                             match !operational_bounds_match {
                                 true -> make_foreign_fault(DETAIL_STATIC_GENERIC_OP_BOUNDS_CHANGED, decl.machine_id, CONSTRUCT_MACHINE, decl.machine_id),
@@ -6990,7 +6990,7 @@ machine validate_generic_decls_step(
                                         false -> make_foreign_fault(DETAIL_STATIC_GENERIC_NO_DERIVED_REACH, decl.machine_id, CONSTRUCT_MACHINE, decl.machine_id),
                                         true -> {
                                             let summary: StaticReachSummaryRow = derived_summaries[summary_index];
-                                            let concrete_matches: bool = u64_subranges_equal(
+                                            let concrete_matches: bool8 = u64_subranges_equal(
                                                 service_pool,
                                                 summary.concrete_start,
                                                 summary.concrete_end,
@@ -6998,7 +6998,7 @@ machine validate_generic_decls_step(
                                                 decl.reach_concrete_start,
                                                 decl.reach_concrete_end
                                             );
-                                            let params_match: bool = u64_subranges_equal(
+                                            let params_match: bool8 = u64_subranges_equal(
                                                 param_pool,
                                                 summary.param_start,
                                                 summary.param_end,
@@ -7010,7 +7010,7 @@ machine validate_generic_decls_step(
                                             let projection_finish: u64 = decl.projection_end as u64;
                                             let summary_param_begin: u64 = summary.param_start as u64;
                                             let summary_param_finish: u64 = summary.param_end as u64;
-                                            let projection_order_matches: bool = projections_match_summary_params(
+                                            let projection_order_matches: bool8 = projections_match_summary_params(
                                                 projections,
                                                 projection_begin,
                                                 projection_finish,
@@ -7027,7 +7027,7 @@ machine validate_generic_decls_step(
                                                         decl.machine_id
                                                     ),
                                                 false -> {
-                                                    let deps_match: bool = decl.decl_suspension_hash == decl.expected_suspension_hash && decl.decl_blocking_hash == decl.expected_blocking_hash
+                                                    let deps_match: bool8 = decl.decl_suspension_hash == decl.expected_suspension_hash && decl.decl_blocking_hash == decl.expected_blocking_hash
                                                         && decl.decl_crash_zero_hash == decl.expected_crash_zero_hash && decl.decl_crash_one_hash == decl.expected_crash_one_hash
                                                         && decl.decl_termination_hash == decl.expected_termination_hash;
                                                     match !deps_match {
@@ -7141,7 +7141,7 @@ machine all_requirements_have_ceilings_step(
     requirement_count: u64,
     requirement_ceiling_machine_ids: @[u64],
     requirement_ceiling_count: u64
-) -> bool
+) -> bool8
     requires requirement_index <= requirement_count
     requires requirement_count <= requirements.length
     requires requirement_ceiling_count <= requirement_ceiling_machine_ids.length
@@ -7211,7 +7211,7 @@ public machine validate_static_reach(
     match generic_binder_count == 0u64 && parameter_count == 0u64 && application_count == 0u64 && published_summary_count == 0u64 && generic_decl_count == 0u64 {
         true -> make_ok_refusal(),
         false -> {
-            let decls_ordered: bool = match generic_decl_count <= 1u64 {
+            let decls_ordered: bool8 = match generic_decl_count <= 1u64 {
                 true -> true,
                 false -> generic_decls_strictly_ordered_step(generic_decls, 0u64, generic_decl_count - 1u64)
             };
@@ -7275,7 +7275,7 @@ public machine validate_static_reach(
                                                         ) {
                                                         true -> make_foreign_fault(DETAIL_STATIC_LOST_REQ_BOUNDS, 1u64, CONSTRUCT_MACHINE, 1u64),
                                                         false -> {
-                                                            let summaries_equal: bool = match derived_summary_count == published_summary_count {
+                                                            let summaries_equal: bool8 = match derived_summary_count == published_summary_count {
                                                                 true ->
                                                                     check_summaries_equal_step(
                                                                         derived_summaries,
@@ -7388,16 +7388,16 @@ machine find_requirement_ceiling_row_index(
 data AppliedParamAccum [copy] {
     refusal: CeilingRefusal;
     service_count: u64;
-    is_open: bool;
+    is_open: bool8;
 }
 
 machine resolve_selected_param_open(
-    has_summary: bool,
+    has_summary: bool8,
     callee_requirement_index: u64,
     requirement_ceilings: @[RequirementCeilingRow],
     requirement_ceiling_count: u64,
-    currently_open: bool
-) -> bool
+    currently_open: bool8
+) -> bool8
     requires requirement_ceiling_count <= requirement_ceilings.length {
     match has_summary {
         true -> currently_open,
@@ -7410,7 +7410,7 @@ machine resolve_selected_param_open(
 }
 
 machine resolve_selected_param_services(
-    has_summary: bool,
+    has_summary: bool8,
     callee_requirement_index: u64,
     requirement_ceilings: @[RequirementCeilingRow],
     requirement_ceiling_count: u64,
@@ -7472,7 +7472,7 @@ machine expand_call_reach_params_step(
                 true -> {
                     let selected_id: u64 = arguments[matched_argument].selected_machine_id;
                     let callee_summary_index: u64 = find_summary_index(summaries, 0u64, summary_count, selected_id);
-                    let has_summary: bool = callee_summary_index < summary_count;
+                    let has_summary: bool8 = callee_summary_index < summary_count;
                     let after_summary: UnionU64Result = match has_summary {
                         true ->
                             union_u64_subrange_strict(
@@ -7498,7 +7498,7 @@ machine expand_call_reach_params_step(
                                 requirement_ceiling_count,
                                 selected_id
                             );
-                            let next_open: bool = resolve_selected_param_open(
+                            let next_open: bool8 = resolve_selected_param_open(
                                 has_summary,
                                 callee_requirement_index,
                                 requirement_ceilings,
@@ -7557,7 +7557,7 @@ machine expand_call_reach_params_step(
                             },
                         true -> {
                             let bounds: RequirementCeilingRow = requirement_ceilings[requirement_row_index];
-                            let next_open: bool = state.is_open || !bounds.reaches_authored;
+                            let next_open: bool8 = state.is_open || !bounds.reaches_authored;
                             let next_services: UnionU64Result = match bounds.reaches_authored {
                                 true -> union_u64_subrange_strict(service_pool, bounds.reaches_start, bounds.reaches_end, output_services, state.service_count),
                                 false -> UnionU64Result { ok: true, count: state.service_count }
@@ -7604,7 +7604,7 @@ public machine apply_static_call_reach(
     site_id: u64,
     callee_kind: u8,
     callee_machine_id: u64,
-    has_required_contract: bool,
+    has_required_contract: bool8,
     applications: @[StaticReachApplicationRow],
     application_count: u64,
     arguments: @[StaticReachArgumentRow],
@@ -7637,7 +7637,7 @@ public machine apply_static_call_reach(
                         is_open: false
                     },
                 false -> {
-                    let application_callee_ok: bool = match application_index < application_count {
+                    let application_callee_ok: bool8 = match application_index < application_count {
                         true -> (applications[application_index].callee_machine_id == callee_machine_id),
                         false -> true
                     };
@@ -7752,7 +7752,7 @@ machine push_closure_edges_step(
     edge_index: u64,
     edge_end: u64,
     machine_count: u64,
-    visited: @mutable [bool],
+    visited: @mutable [bool8],
     worklist: @mutable [u32],
     worklist_length: u64
 ) -> u64
@@ -7795,7 +7795,7 @@ machine static_closure_worklist_loop(
     call_edges: @[u32],
     service_pool: @[u64],
     param_pool: @[u64],
-    visited: @mutable [bool],
+    visited: @mutable [bool8],
     worklist: @mutable [u32],
     output_services: @mutable [u64],
     service_count: u64,
@@ -7874,7 +7874,7 @@ public machine compute_static_reach_closure(
     call_edges: @[u32],
     service_pool: @[u64],
     param_pool: @[u64],
-    visited: @mutable [bool],
+    visited: @mutable [bool8],
     worklist: @mutable [u32],
     output_services: @mutable [u64],
     output_params: @mutable [u64]

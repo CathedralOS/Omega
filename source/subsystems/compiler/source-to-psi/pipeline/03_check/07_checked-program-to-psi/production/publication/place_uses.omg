@@ -15,7 +15,7 @@ machine writable_record_root(
     root: |lowered_ir|::LoweredInst,
     place: u64,
     workspace: @|publisher|::CanonicalPsiPublishWorkspace
-) -> bool {
+) -> bool8 {
     let id: u64 = root.arg_a as u64;
     // Projection tracing can reach a load outside the current machine.
     // Its old place ID must never authorize a write here.
@@ -90,7 +90,7 @@ machine replacement_place(
 
 machine projects_place(
     opcode: u8
-) -> bool {
+) -> bool8 {
     opcode == |lowered_ir|::OP_FIELD_READ || opcode == |lowered_ir|::OP_FIELD_WRITE || opcode == |lowered_ir|::OP_CASE_TEST
 }
 
@@ -100,11 +100,11 @@ machine projects_place(
 machine mark_value_uses(
     typed: @|typed_table|::TypedSyntaxSideTable,
     program: @|lowered_ir|::LoweredProgram,
-    needed: @mutable [bool],
+    needed: @mutable [bool8],
     last_storage_use: @mutable [u32],
     index: u64,
-    has_callback: bool
-) -> bool
+    has_callback: bool8
+) -> bool8
     requires index <= |lowered_ir|::MAX_LOWERED_INSTS
     terminates by |lowered_ir|::MAX_LOWERED_INSTS - index {
     transition {
@@ -173,7 +173,7 @@ machine mark_value_uses(
                 true -> mark(needed, program.blocks[index].term_val_a),
                 false -> {}
             };
-            let selected: bool = index < program.inst_count as u64 && program.insts[index].op == |lowered_ir|::OP_MACHINE_VALUE;
+            let selected: bool8 = index < program.inst_count as u64 && program.insts[index].op == |lowered_ir|::OP_MACHINE_VALUE;
             mark_value_uses(typed, program, needed, last_storage_use, index + 1, has_callback || selected)
         }
     }
@@ -193,7 +193,7 @@ machine mark_value_uses(
     }
 
     machine mark(
-        values: @mutable [bool],
+        values: @mutable [bool8],
         value: u32
     ) {
         let id: u64 = value as u64;
@@ -303,14 +303,14 @@ machine element_value(
 // Reading its contents would lose the location before the query.
 machine storage_query(
     op: u8
-) -> bool {
+) -> bool8 {
     op == |lowered_ir|::OP_STORAGE_ALIGNMENT || op == |lowered_ir|::OP_STORAGE_ADDRESS
 }
 
 machine observes_place(
     program: @|lowered_ir|::LoweredProgram,
     slot: u64
-) -> bool {
+) -> bool8 {
     let next: u64 = slot +| 1;
     let after: u64 = next +| 1;
     transition {
@@ -323,12 +323,12 @@ machine observes_place(
 
 machine calls_machine(
     opcode: u8
-) -> bool {
+) -> bool8 {
     opcode == |lowered_ir|::OP_CALL || opcode == |lowered_ir|::OP_BOUNDARY_CALL
 }
 
 machine establishes_storage(
     op: u8
-) -> bool {
+) -> bool8 {
     op == |lowered_ir|::OP_ESTABLISH_ZEROED_STRUCTURAL || op == |lowered_ir|::OP_CASE_INIT || op == |lowered_ir|::OP_STRUCT_INIT || op == |lowered_ir|::OP_ARRAY_INIT
 }

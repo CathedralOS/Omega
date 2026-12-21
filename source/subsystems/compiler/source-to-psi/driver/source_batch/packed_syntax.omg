@@ -236,7 +236,7 @@ data Split [copy] {
     slot: u64;
     first: u64;
     second: u64;
-    valid: bool;
+    valid: bool8;
 }
 
 machine split(
@@ -275,7 +275,7 @@ machine store_tokens_decoded_bytes_through_roots_conformances_items(
     blocks: @mutable [Block],
     page: @|syntax|::ParsedText,
     entry: @DirectoryEntry
-) -> bool {
+) -> bool8 {
     let tokens_decoded_bytes: Split = split(entry.tokens_decoded_bytes, page.tokens.decoded_bytes.length);
     let spelling_bytes: Split = split(entry.spelling_bytes, page.roots.tables.spellings.bytes.length);
     let spelling_entries: Split = split(entry.spelling_entries, page.roots.tables.spellings.entries.length);
@@ -340,7 +340,7 @@ machine store_roots_clauses_realizations_through_roots_parameters_items(
     blocks: @mutable [Block],
     page: @|syntax|::ParsedText,
     entry: @DirectoryEntry
-) -> bool {
+) -> bool8 {
     let roots_clauses_realizations: Split = split(entry.roots_clauses_realizations, page.roots.clauses.realizations.length);
     let roots_clauses_items: Split = split(entry.roots_clauses_items, page.roots.clauses.items.length);
     let roots_clauses_facts: Split = split(entry.roots_clauses_facts, page.roots.clauses.facts.length);
@@ -393,7 +393,7 @@ machine store_roots_qualifiers_rows_through_trees_mathematics_types(
     blocks: @mutable [Block],
     page: @|syntax|::ParsedText,
     entry: @DirectoryEntry
-) -> bool {
+) -> bool8 {
     let roots_qualifiers_rows: Split = split(entry.roots_qualifiers_rows, page.roots.qualifiers.rows.length);
     let trees_retired_members_values: Split = split(entry.trees_retired_members_values, page.roots.tables.retired_members.values.length);
     let trees_retired_payload_fields_values: Split = split(entry.trees_retired_payload_fields_values, page.roots.tables.retired_payload_fields.values.length);
@@ -446,7 +446,7 @@ machine store_trees_mathematics_parameters_through_trees_capability_members(
     blocks: @mutable [Block],
     page: @|syntax|::ParsedText,
     entry: @DirectoryEntry
-) -> bool {
+) -> bool8 {
     let trees_mathematics_parameters: Split = split(entry.trees_mathematics_parameters, page.roots.tables.mathematics.parameters.length);
     let trees_data_members: Split = split(entry.trees_data_members, page.roots.tables.data_members.length);
     let trees_inline_data_defs: Split = split(entry.trees_inline_data_defs, page.roots.tables.inline_data_defs.length);
@@ -499,7 +499,7 @@ machine store_trees_nested_machines_items_through_expr_qualifiers(
     blocks: @mutable [Block],
     page: @|syntax|::ParsedText,
     entry: @DirectoryEntry
-) -> bool {
+) -> bool8 {
     let trees_nested_machines_items: Split = split(entry.trees_nested_machines_items, page.roots.tables.nested_machines.items.length);
     let expr_subjects: Split = split(entry.expr_subjects, page.roots.tables.expressions.subjects.length);
     let expr_patterns: Split = split(entry.expr_patterns, page.roots.tables.expressions.patterns.length);
@@ -552,7 +552,7 @@ machine store_expr_nodes_through_expr_fields(
     blocks: @mutable [Block],
     page: @|syntax|::ParsedText,
     entry: @DirectoryEntry
-) -> bool {
+) -> bool8 {
     let expr_nodes: Split = split(entry.expr_nodes, page.roots.tables.expressions.nodes.length);
     let expr_spans: Split = split(entry.expr_spans, page.roots.tables.expressions.spans.length);
     let expr_expression_handles: Split = split(entry.expr_expression_handles, page.roots.tables.expressions.expression_handles.length);
@@ -605,7 +605,7 @@ machine store_expr_static_arguments_through_flow_assembly_blocks(
     blocks: @mutable [Block],
     page: @|syntax|::ParsedText,
     entry: @DirectoryEntry
-) -> bool {
+) -> bool8 {
     let expr_static_arguments: Split = split(entry.expr_static_arguments, page.roots.tables.expressions.static_arguments.length);
     let expr_static_argument_ends: Split = split(entry.expr_static_argument_ends, page.roots.tables.expressions.static_argument_ends.length);
     let expr_lifetimes: Split = split(entry.expr_lifetimes, page.roots.tables.expressions.lifetimes.length);
@@ -652,7 +652,7 @@ machine store_flow_assembly_instructions_through_flow_block_statements(
     blocks: @mutable [Block],
     page: @|syntax|::ParsedText,
     entry: @DirectoryEntry
-) -> bool {
+) -> bool8 {
     let flow_assembly_instructions: Split = split(entry.flow_assembly_instructions, page.roots.tables.statements.assembly.instructions.length);
     let flow_assembly_operands: Split = split(entry.flow_assembly_operands, page.roots.tables.statements.assembly.operands.length);
     let flow_assembly_facts: Split = split(entry.flow_assembly_facts, page.roots.tables.statements.assembly.facts.length);
@@ -705,7 +705,7 @@ machine store_flow_dispatches_items_through_flow_statements(
     blocks: @mutable [Block],
     page: @|syntax|::ParsedText,
     entry: @DirectoryEntry
-) -> bool {
+) -> bool8 {
     let flow_dispatches_items: Split = split(entry.flow_dispatches_items, page.roots.tables.statements.dispatches.items.length);
     let flow_dispatches_subjects: Split = split(entry.flow_dispatches_subjects, page.roots.tables.statements.dispatches.subjects.length);
     let flow_dispatches_arms: Split = split(entry.flow_dispatches_arms, page.roots.tables.statements.dispatches.arms.length);
@@ -761,7 +761,7 @@ machine store_flow_targets_through_refs_names(
     blocks: @mutable [Block],
     page: @|syntax|::ParsedText,
     entry: @DirectoryEntry
-) -> bool {
+) -> bool8 {
     let flow_targets: Split = split(entry.flow_targets, page.roots.tables.statements.targets.length);
     let flow_selectors: Split = split(entry.flow_selectors, page.roots.tables.statements.selectors.length);
     let flow_generated_names_owned_bytes: Split = split(entry.flow_generated_names_owned_bytes, page.roots.tables.statements.generated_names.owned_bytes.length);
@@ -817,7 +817,7 @@ machine store_refs_constraints_through_refs_lifetimes(
     blocks: @mutable [Block],
     page: @|syntax|::ParsedText,
     entry: @DirectoryEntry
-) -> bool {
+) -> bool8 {
     let refs_constraints: Split = split(entry.refs_constraints, page.roots.tables.type_references.constraints.length);
     let refs_arguments: Split = split(entry.refs_arguments, page.roots.tables.type_references.arguments.length);
     let refs_lifetimes: Split = split(entry.refs_lifetimes, page.roots.tables.type_references.lifetimes.length);
@@ -852,7 +852,7 @@ machine load_tokens_decoded_bytes_through_roots_conformances_items(
     blocks: @[Block],
     page: @mutable |syntax|::ParsedText,
     entry: @DirectoryEntry
-) -> bool {
+) -> bool8 {
     let tokens_decoded_bytes: Split = split(entry.tokens_decoded_bytes, page.tokens.decoded_bytes.length);
     let spelling_bytes: Split = split(entry.spelling_bytes, page.roots.tables.spellings.bytes.length);
     let spelling_entries: Split = split(entry.spelling_entries, page.roots.tables.spellings.entries.length);
@@ -917,7 +917,7 @@ machine load_roots_clauses_realizations_through_roots_parameters_items(
     blocks: @[Block],
     page: @mutable |syntax|::ParsedText,
     entry: @DirectoryEntry
-) -> bool {
+) -> bool8 {
     let roots_clauses_realizations: Split = split(entry.roots_clauses_realizations, page.roots.clauses.realizations.length);
     let roots_clauses_items: Split = split(entry.roots_clauses_items, page.roots.clauses.items.length);
     let roots_clauses_facts: Split = split(entry.roots_clauses_facts, page.roots.clauses.facts.length);
@@ -970,7 +970,7 @@ machine load_roots_qualifiers_rows_through_trees_mathematics_types(
     blocks: @[Block],
     page: @mutable |syntax|::ParsedText,
     entry: @DirectoryEntry
-) -> bool {
+) -> bool8 {
     let roots_qualifiers_rows: Split = split(entry.roots_qualifiers_rows, page.roots.qualifiers.rows.length);
     let trees_retired_members_values: Split = split(entry.trees_retired_members_values, page.roots.tables.retired_members.values.length);
     let trees_retired_payload_fields_values: Split = split(entry.trees_retired_payload_fields_values, page.roots.tables.retired_payload_fields.values.length);
@@ -1023,7 +1023,7 @@ machine load_trees_mathematics_parameters_through_trees_capability_members(
     blocks: @[Block],
     page: @mutable |syntax|::ParsedText,
     entry: @DirectoryEntry
-) -> bool {
+) -> bool8 {
     let trees_mathematics_parameters: Split = split(entry.trees_mathematics_parameters, page.roots.tables.mathematics.parameters.length);
     let trees_data_members: Split = split(entry.trees_data_members, page.roots.tables.data_members.length);
     let trees_inline_data_defs: Split = split(entry.trees_inline_data_defs, page.roots.tables.inline_data_defs.length);
@@ -1076,7 +1076,7 @@ machine load_trees_nested_machines_items_through_expr_qualifiers(
     blocks: @[Block],
     page: @mutable |syntax|::ParsedText,
     entry: @DirectoryEntry
-) -> bool {
+) -> bool8 {
     let trees_nested_machines_items: Split = split(entry.trees_nested_machines_items, page.roots.tables.nested_machines.items.length);
     let expr_subjects: Split = split(entry.expr_subjects, page.roots.tables.expressions.subjects.length);
     let expr_patterns: Split = split(entry.expr_patterns, page.roots.tables.expressions.patterns.length);
@@ -1129,7 +1129,7 @@ machine load_expr_nodes_through_expr_fields(
     blocks: @[Block],
     page: @mutable |syntax|::ParsedText,
     entry: @DirectoryEntry
-) -> bool {
+) -> bool8 {
     let expr_nodes: Split = split(entry.expr_nodes, page.roots.tables.expressions.nodes.length);
     let expr_spans: Split = split(entry.expr_spans, page.roots.tables.expressions.spans.length);
     let expr_expression_handles: Split = split(entry.expr_expression_handles, page.roots.tables.expressions.expression_handles.length);
@@ -1182,7 +1182,7 @@ machine load_expr_static_arguments_through_flow_assembly_blocks(
     blocks: @[Block],
     page: @mutable |syntax|::ParsedText,
     entry: @DirectoryEntry
-) -> bool {
+) -> bool8 {
     let expr_static_arguments: Split = split(entry.expr_static_arguments, page.roots.tables.expressions.static_arguments.length);
     let expr_static_argument_ends: Split = split(entry.expr_static_argument_ends, page.roots.tables.expressions.static_argument_ends.length);
     let expr_lifetimes: Split = split(entry.expr_lifetimes, page.roots.tables.expressions.lifetimes.length);
@@ -1229,7 +1229,7 @@ machine load_flow_assembly_instructions_through_flow_block_statements(
     blocks: @[Block],
     page: @mutable |syntax|::ParsedText,
     entry: @DirectoryEntry
-) -> bool {
+) -> bool8 {
     let flow_assembly_instructions: Split = split(entry.flow_assembly_instructions, page.roots.tables.statements.assembly.instructions.length);
     let flow_assembly_operands: Split = split(entry.flow_assembly_operands, page.roots.tables.statements.assembly.operands.length);
     let flow_assembly_facts: Split = split(entry.flow_assembly_facts, page.roots.tables.statements.assembly.facts.length);
@@ -1282,7 +1282,7 @@ machine load_flow_dispatches_items_through_flow_statements(
     blocks: @[Block],
     page: @mutable |syntax|::ParsedText,
     entry: @DirectoryEntry
-) -> bool {
+) -> bool8 {
     let flow_dispatches_items: Split = split(entry.flow_dispatches_items, page.roots.tables.statements.dispatches.items.length);
     let flow_dispatches_subjects: Split = split(entry.flow_dispatches_subjects, page.roots.tables.statements.dispatches.subjects.length);
     let flow_dispatches_arms: Split = split(entry.flow_dispatches_arms, page.roots.tables.statements.dispatches.arms.length);
@@ -1338,7 +1338,7 @@ machine load_flow_targets_through_refs_names(
     blocks: @[Block],
     page: @mutable |syntax|::ParsedText,
     entry: @DirectoryEntry
-) -> bool {
+) -> bool8 {
     let flow_targets: Split = split(entry.flow_targets, page.roots.tables.statements.targets.length);
     let flow_selectors: Split = split(entry.flow_selectors, page.roots.tables.statements.selectors.length);
     let flow_generated_names_owned_bytes: Split = split(entry.flow_generated_names_owned_bytes, page.roots.tables.statements.generated_names.owned_bytes.length);
@@ -1394,7 +1394,7 @@ machine load_refs_constraints_through_refs_lifetimes(
     blocks: @[Block],
     page: @mutable |syntax|::ParsedText,
     entry: @DirectoryEntry
-) -> bool {
+) -> bool8 {
     let refs_constraints: Split = split(entry.refs_constraints, page.roots.tables.type_references.constraints.length);
     let refs_arguments: Split = split(entry.refs_arguments, page.roots.tables.type_references.arguments.length);
     let refs_lifetimes: Split = split(entry.refs_lifetimes, page.roots.tables.type_references.lifetimes.length);
@@ -1430,7 +1430,7 @@ public machine append(
     index: u64,
     file: |custody|::SourceFile,
     parsed: @|syntax|::ParsedText
-) -> bool {
+) -> bool8 {
     let block: u64 = index / FILES_PER_BLOCK;
     let slot: u64 = index % FILES_PER_BLOCK;
     let prior: u64 = index -| 1;
@@ -1474,7 +1474,7 @@ public machine read(
     blocks: @[Block],
     index: u64,
     page: @mutable |syntax|::ParsedText
-) -> bool {
+) -> bool8 {
     let block: u64 = index / FILES_PER_BLOCK;
     let slot: u64 = index % FILES_PER_BLOCK;
     transition {
@@ -1499,7 +1499,7 @@ machine restore(
     blocks: @[Block],
     page: @mutable |syntax|::ParsedText,
     entry: @DirectoryEntry
-) -> bool {
+) -> bool8 {
     transition {
         entry.source.generation == 0 -> false,
         entry.roots_members.len > 4294967295u64 -> false,

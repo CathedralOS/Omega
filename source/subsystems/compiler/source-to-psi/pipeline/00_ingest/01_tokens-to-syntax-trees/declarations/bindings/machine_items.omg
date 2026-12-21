@@ -26,9 +26,9 @@ public machine parse(
     source: @[u8],
     stream: @|tokens|::CompactTokenStream,
     head: |input|::ParserCursor,
-    visible: bool,
-    boundary: bool,
-    assembly_body: bool,
+    visible: bool8,
+    boundary: bool8,
+    assembly_body: bool8,
     trait_name: |ids|::Identifier,
     generation: u32,
     members: @mutable [|ids|::Identifier],
@@ -112,9 +112,9 @@ machine parse_prefix(
     source: @[u8],
     stream: @|tokens|::CompactTokenStream,
     head: |input|::ParserCursor,
-    visible: bool,
-    boundary: bool,
-    assembly_body: bool,
+    visible: bool8,
+    boundary: bool8,
+    assembly_body: bool8,
     trait_name: |ids|::Identifier,
     generation: u32,
     members: @mutable [|ids|::Identifier],
@@ -306,7 +306,7 @@ machine parse_children(
         },
         limit >= stack.frames.length -> Result::Incomplete,
         _ -> {
-            let visible: bool = |input|::cursor_code(stream, cursor) == |tokens|::KEYWORD_BASE + |keywords|::KW_PUBLIC;
+            let visible: bool8 = |input|::cursor_code(stream, cursor) == |tokens|::KEYWORD_BASE + |keywords|::KW_PUBLIC;
             let keyword: |input|::ParserCursor = match visible {
                 true -> |input|::cursor_advance(stream, cursor),
                 false -> cursor
@@ -319,8 +319,8 @@ machine parse_children(
                     }
                 },
                 false -> {
-                    let assembly_body: bool = |bodies|::assembly_prefix(source, stream, @stream.kinds[0..cursor.end], keyword.pos);
-                    let boundary: bool = !assembly_body && |input|::cursor_code(stream, keyword) != |tokens|::KEYWORD_BASE + |keywords|::KW_MACHINE;
+                    let assembly_body: bool8 = |bodies|::assembly_prefix(source, stream, @stream.kinds[0..cursor.end], keyword.pos);
+                    let boundary: bool8 = !assembly_body && |input|::cursor_code(stream, keyword) != |tokens|::KEYWORD_BASE + |keywords|::KW_MACHINE;
                     let introducer: |input|::ParserCursor = match boundary || assembly_body {
                         true -> |input|::cursor_advance(stream, keyword),
                         false -> keyword
@@ -402,7 +402,7 @@ machine publish(
     page: @mutable |declarations|::MachinePage,
     children: @[Frame],
     item: @mutable |declarations|::Machine
-) -> bool {
+) -> bool8 {
     let start: u64 = page.used as u64;
     transition {
         children.length == 0 -> true,
@@ -441,7 +441,7 @@ machine publish(
 machine invalid_bound(
     stream: @|tokens|::CompactTokenStream,
     rest: |input|::ParserCursor,
-    boundary: bool
+    boundary: bool8
 ) -> Result {
     let issue: |contracts|::Issue = match boundary {
         true -> |contracts|::Issue::BoundOnBody,

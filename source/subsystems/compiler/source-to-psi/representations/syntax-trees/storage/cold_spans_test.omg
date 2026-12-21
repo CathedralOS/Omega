@@ -24,7 +24,7 @@ public machine with_cold_spans_bufs<const Test: ColdSpansTestFn>()
 }
 
 machine require_true(
-    ok: bool
+    ok: bool8
 )
     crashes? Trap {
     transition ok {

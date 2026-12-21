@@ -42,14 +42,14 @@ public data EntryRootBinding [copy] {
 
 public data EntryApplicationRecord [copy] {
     application_id: u64;
-    belongs_to_source: bool;
+    belongs_to_source: bool8;
     adapter_symbol: EntrySymbolKey;
-    has_specialized_entry: bool;
+    has_specialized_entry: bool8;
     specialized_entry_symbol: EntrySymbolKey;
 }
 
 public data CohortSlotRecord [copy] {
-    is_applied: bool;
+    is_applied: bool8;
     binding: EntryRootBinding;
     application: EntryApplicationRecord;
 }
@@ -83,7 +83,7 @@ public data AppliedCheckRecord [copy] {
 
 public data SpecializedEntriesResult [copy] {
     status: u8;
-    has_specialization: bool;
+    has_specialization: bool8;
     primary_binding: EntryRootBinding;
     applied_check_count: u64;
     applied_checks: [AppliedCheckRecord; 8];
@@ -107,7 +107,7 @@ public data LayoutOriginsOutcome [copy] {
 
 public data SpecializedEntriesOutcome [copy] {
     status: u8;
-    has_specialization: bool;
+    has_specialization: bool8;
     primary_binding: EntryRootBinding;
     applied_check_count: u64;
     cohort_entry_count: u64;
@@ -138,7 +138,7 @@ public machine empty_applied_check(
 public machine entry_symbol_equals(
     left: EntrySymbolKey,
     right: EntrySymbolKey
-) -> bool
+) -> bool8
     reaches none {
     left.arena_index == right.arena_index && left.generation == right.generation
 }
@@ -211,7 +211,7 @@ machine adapter_seen_in_slice(
     adapters: @[EntrySymbolKey],
     remaining: u64,
     candidate: EntrySymbolKey
-) -> bool
+) -> bool8
     reaches none
     requires remaining <= adapters.length
     terminates by remaining {
@@ -457,7 +457,7 @@ public machine specialized_entries_into(
     machine walk_cohort_specialized(
         slots: @[CohortSlotRecord],
         slot_index: u64,
-        has_specialization: bool,
+        has_specialization: bool8,
         primary_binding: EntryRootBinding,
         applied_checks: @mutable [AppliedCheckRecord],
         applied_check_count: u64,
@@ -588,8 +588,8 @@ public machine specialized_entries(
 }
 
 public machine verify_test_invocation_at_entry(
-    application_in_source: bool,
-    selected_machine_present: bool,
+    application_in_source: bool8,
+    selected_machine_present: bool8,
     invocation_verdict: u8
 ) -> TestInvocationOutcome
     reaches none {

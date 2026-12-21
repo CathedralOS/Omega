@@ -43,7 +43,7 @@ machine contains(
     values: @[u64],
     value: u64,
     index: u64
-) -> bool
+) -> bool8
     reaches none
     requires index <= values.length
     terminates by values.length - index {
@@ -61,7 +61,7 @@ machine append(
     output: @mutable [u64],
     list: LayoutList,
     value: u64,
-    unique: bool
+    unique: bool8
 ) -> LayoutList
     reaches none
     requires list.count <= output.length
@@ -101,7 +101,7 @@ public machine layout_target_scopes(
     providers: @[LayoutProvider],
     chosen_defaults: @[LayoutProvider],
     claimed: @[NativeBindingSelection],
-    has_layout: @[bool],
+    has_layout: @[bool8],
     checked: @[u64],
     profiles: @mutable [u64]
 ) -> LayoutList
@@ -142,7 +142,7 @@ public machine layout_target_scopes(
         target_count: u64,
         profiles: @mutable [u64],
         list: LayoutList,
-        allow_untargeted: bool
+        allow_untargeted: bool8
     ) -> LayoutList
         requires index <= rows.length, list.count <= profiles.length
         ensures result.count <= profiles.length
@@ -179,7 +179,7 @@ public machine layout_target_scopes(
     }
 
     machine fallback_profiles(
-        rows: @[bool],
+        rows: @[bool8],
         index: u64,
         profiles: @mutable [u64],
         list: LayoutList
@@ -221,7 +221,7 @@ public machine layout_target_scopes(
 
 public machine collect_profile_entry_declarations(
     profile: u64,
-    checks_subject: bool,
+    checks_subject: bool8,
     bindings: @[RootBinding],
     claimed: @[NativeBindingSelection],
     entries: @mutable [u64]
@@ -234,7 +234,7 @@ public machine collect_profile_entry_declarations(
 
     machine binding_entries(
         profile: u64,
-        checks_subject: bool,
+        checks_subject: bool8,
         bindings: @[RootBinding],
         index: u64,
         entries: @mutable [u64],
@@ -306,7 +306,7 @@ public machine collect_profile_provider_declarations(
     machine collect(
         profile: u64,
         rows: @[LayoutProvider],
-        chosen: bool,
+        chosen: bool8,
         index: u64,
         declarations: @mutable [u64],
         list: LayoutList
@@ -331,11 +331,11 @@ public machine collect_profile_provider_declarations(
 // Mirrors `#24464` `compile_product/execution.rs`: entryless subject-checking
 // scopes with target facts must still settle demanded layout storage plans.
 public machine should_settle_entryless_layout_scope(
-    has_roots: bool,
-    has_entry_spec: bool,
-    checks_subject: bool,
-    has_target_facts: bool
-) -> bool
+    has_roots: bool8,
+    has_entry_spec: bool8,
+    checks_subject: bool8,
+    has_target_facts: bool8
+) -> bool8
     reaches none {
     !has_roots && !has_entry_spec && checks_subject && has_target_facts
 }
@@ -345,9 +345,9 @@ public machine should_settle_entryless_layout_scope(
 // subject package itself.
 public machine should_keep_layout_scope_active(
     root_count: u64,
-    has_entry_spec: bool,
-    checks_subject: bool
-) -> bool
+    has_entry_spec: bool8,
+    checks_subject: bool8
+) -> bool8
     reaches none {
     root_count > 0u64 || has_entry_spec || checks_subject
 }
@@ -356,10 +356,10 @@ public machine should_keep_layout_scope_active(
 // entryless package without executable roots, seed both endpoints of storage
 // recast casts rather than forcing every declared layout in the library.
 public machine should_seed_entryless_recast_endpoints(
-    has_entry_specialization: bool,
+    has_entry_specialization: bool8,
     root_count: u64,
-    is_storage_recast_cast: bool
-) -> bool
+    is_storage_recast_cast: bool8
+) -> bool8
     reaches none {
     !has_entry_specialization && root_count == 0u64 && is_storage_recast_cast
 }

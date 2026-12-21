@@ -28,7 +28,7 @@ public data TraitNodeRow [copy] {
 public data TraitRequirementRow [copy] {
     requirement_symbol: u32;
     name_hash: u64;
-    is_visible_from_use: bool;
+    is_visible_from_use: bool8;
 }
 
 public data SignatureFreeResolutionOutcome [copy] {
@@ -44,13 +44,13 @@ data CandidateScanState [copy] {
     candidate_count: u32;
     first_declaring_trait_symbol: u32;
     first_requirement_symbol: u32;
-    all_share_first_owner: bool;
+    all_share_first_owner: bool8;
 }
 
 machine visited_bitmap_contains(
     bitmap: @[u64],
     trait_index: u32
-) -> bool {
+) -> bool8 {
     let word_index: u64 = (trait_index / 64u32) as u64;
     let bit_offset: u64 = (trait_index % 64u32) as u64;
     match word_index < bitmap.length {
@@ -135,7 +135,7 @@ machine collect_inherited_candidates(
         target_hash: u64,
         requirement_index: u64,
         remaining_count: u64,
-        stop_on_duplicate_same_owner: bool,
+        stop_on_duplicate_same_owner: bool8,
         accumulated: CandidateScanState
     ) -> CandidateScanState
         terminates by remaining_count {
@@ -143,7 +143,7 @@ machine collect_inherited_candidates(
             true -> accumulated,
             false -> {
                 let row: TraitRequirementRow = requirement_table[requirement_index];
-                let matches_requirement: bool = row.name_hash == target_hash && row.is_visible_from_use;
+                let matches_requirement: bool8 = row.name_hash == target_hash && row.is_visible_from_use;
                 let updated: CandidateScanState = match matches_requirement {
                     false -> accumulated,
                     true -> {
@@ -169,7 +169,7 @@ machine collect_inherited_candidates(
                         }
                     }
                 };
-                let ambiguity_decided: bool = updated.candidate_count > 1u32 && (stop_on_duplicate_same_owner || !updated.all_share_first_owner);
+                let ambiguity_decided: bool8 = updated.candidate_count > 1u32 && (stop_on_duplicate_same_owner || !updated.all_share_first_owner);
                 transition ambiguity_decided {
                     true -> updated,
                     false ->

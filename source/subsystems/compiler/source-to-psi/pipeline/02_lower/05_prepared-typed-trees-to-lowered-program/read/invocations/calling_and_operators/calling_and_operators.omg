@@ -12,7 +12,7 @@ use source_operators.omg as sop;
 // calling.omg
 
 public machine select_calling_purpose(
-    nominated: bool,
+    nominated: bool8,
     self_purpose: u64
 ) -> u64 {
     |cl|::select_calling_purpose(nominated, self_purpose)
@@ -73,24 +73,24 @@ public machine check_structural_operand_agreement(
 }
 
 public machine check_qualified_indexed_operator(
-    is_indexed: bool,
-    known_intrinsic: bool,
-    has_collection_operand: bool,
+    is_indexed: bool8,
+    known_intrinsic: bool8,
+    has_collection_operand: bool8,
     resolved_count: u64,
-    any_operand_qualified: bool,
-    has_scoped_meaning: bool
+    any_operand_qualified: bool8,
+    has_scoped_meaning: bool8
 ) -> |sop|::CompleteOpDecision {
     |sop|::check_qualified_indexed_operator(is_indexed, known_intrinsic, has_collection_operand, resolved_count, any_operand_qualified, has_scoped_meaning)
 }
 
 public machine complete_operator_decision(
-    expr_valid: bool,
+    expr_valid: bool8,
     node_kind: u64,
-    owner_valid: bool,
-    suffixed: bool,
-    known_intrinsic: bool,
-    core_int_policy_builtin: bool,
-    has_builtin_spelled_meaning: bool,
+    owner_valid: bool8,
+    suffixed: bool8,
+    known_intrinsic: bool8,
+    core_int_policy_builtin: bool8,
+    has_builtin_spelled_meaning: bool8,
     selections: @[|sop|::AuthoredSelectionRow]
 ) -> |sop|::CompleteOpDecision {
     |sop|::complete_operator_decision(

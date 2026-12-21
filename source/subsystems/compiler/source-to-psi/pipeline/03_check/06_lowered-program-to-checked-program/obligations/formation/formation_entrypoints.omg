@@ -48,16 +48,16 @@ public machine formation_check_expression_depth(
 }
 
 public machine formation_is_valid_embedded_scalar(
-    is_address: bool,
-    is_unsigned: bool,
+    is_address: bool8,
+    is_unsigned: bool8,
     bit_width: u64
-) -> bool {
+) -> bool8 {
     |proj|::is_valid_embedded_scalar(is_address, is_unsigned, bit_width)
 }
 
 public machine formation_validate_embedded_scalar(
-    is_address: bool,
-    is_unsigned: bool,
+    is_address: bool8,
+    is_unsigned: bool8,
     bit_width: u64
 ) -> u64 {
     |proj|::validate_embedded_scalar(is_address, is_unsigned, bit_width)

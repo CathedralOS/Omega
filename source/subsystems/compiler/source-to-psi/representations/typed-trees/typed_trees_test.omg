@@ -27,7 +27,7 @@ public machine with_typed_trees_bufs<const Test: TypedTreesTestFn>()
 }
 
 machine require_true(
-    ok: bool
+    ok: bool8
 )
     crashes? Trap {
     transition ok {

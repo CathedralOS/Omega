@@ -39,20 +39,20 @@ machine init_local_states(
                     let carrier: |cverdict|::Interval = |branch_bounds|::carrier(width, |scalar_facts|::int_type_is_signed(facts, ty));
                     let range: |cverdict|::Interval = |cverdict|::Interval { known: true, minimum: minimum, maximum: maximum };
                     let inner_kind: u8 = |lowered_types|::type_kind(@facts.pool, |lowered_types|::reference_carrier(@facts.pool, ty));
-                    let is_collection: bool = inner_kind == |lowered_types|::TY_KIND_SLICE || inner_kind == |lowered_types|::TY_KIND_ARRAY;
-                    let is_bool: bool = |lowered_types|::type_kind(@facts.pool, ty) == |lowered_types|::TY_KIND_BOOL;
+                    let is_collection: bool8 = inner_kind == |lowered_types|::TY_KIND_SLICE || inner_kind == |lowered_types|::TY_KIND_ARRAY;
+                    let is_bool: bool8 = |lowered_types|::type_kind(@facts.pool, ty) == |lowered_types|::TY_KIND_BOOL;
                     let float_carrier: |cverdict|::Interval = |scalar_facts|::float_carrier_interval(ty);
                     let ref_access: u32 = |lowered_types|::type_data_b(@facts.pool, ty);
                     let ref_inner: u32 = |lowered_types|::reference_carrier(@facts.pool, ty);
                     let ref_width: u32 = |scalar_facts|::int_type_bit_width(facts, ref_inner);
                     let ref_int_carrier: |cverdict|::Interval = |branch_bounds|::carrier(ref_width, |scalar_facts|::int_type_is_signed(facts, ref_inner));
-                    let is_scalar_ref_ok: bool = |lowered_types|::type_kind(@facts.pool, ty) == |lowered_types|::TY_KIND_REFERENCE && (ref_access == |lowered_types|::REF_ACCESS_SHARED
+                    let is_scalar_ref_ok: bool8 = |lowered_types|::type_kind(@facts.pool, ty) == |lowered_types|::TY_KIND_REFERENCE && (ref_access == |lowered_types|::REF_ACCESS_SHARED
                         || ref_access == |lowered_types|::REF_ACCESS_MUTABLE) && ((|lowered_types|::type_kind(@facts.pool, ref_inner) == |lowered_types|::TY_KIND_INT
                         && ref_int_carrier.known && |integer_bounds|::within(range, ref_int_carrier.minimum, ref_int_carrier.maximum)) || (|lowered_types|::type_kind(
                         @facts.pool,
                         ref_inner
                     ) == |lowered_types|::TY_KIND_BOOL && |integer_bounds|::within(range, 0i128, 1i128)));
-                    let valid_entry_range: bool = program.locals[slot].is_param && ((|lowered_types|::type_kind(@facts.pool, ty) == |lowered_types|::TY_KIND_INT
+                    let valid_entry_range: bool8 = program.locals[slot].is_param && ((|lowered_types|::type_kind(@facts.pool, ty) == |lowered_types|::TY_KIND_INT
                         && carrier.known && |integer_bounds|::within(range, carrier.minimum, carrier.maximum)) || (is_bool && |integer_bounds|::within(
                         range,
                         0i128,
@@ -76,7 +76,7 @@ machine init_local_states(
                         true -> {
                             let dom: |lpir|::DomainBounds = |lpir|::domain_bounds(program, dom_sym as u64);
                             let ty: u32 = program.locals[slot].type_id;
-                            let is_bool_dom: bool = ty == |lowered_types|::TYPE_BOOL;
+                            let is_bool_dom: bool8 = ty == |lowered_types|::TYPE_BOOL;
                             let carrier: |cverdict|::Interval = match is_bool_dom {
                                 true -> |cverdict|::Interval { known: true, minimum: 0i128, maximum: 1i128 },
                                 false -> |branch_bounds|::carrier(width, |scalar_facts|::int_type_is_signed(facts, ty))
@@ -164,17 +164,17 @@ machine tighten_param_ranges_from_comparisons(
         states: @mutable |check_workspace|::LocalStateTable
     ) {
         let width: u32 = |scalar_facts|::int_type_bit_width(facts, pair.carrier);
-        let signed: bool = |scalar_facts|::int_type_is_signed(facts, pair.carrier);
+        let signed: bool8 = |scalar_facts|::int_type_is_signed(facts, pair.carrier);
         let carrier: |cverdict|::Interval = |branch_bounds|::carrier(width, signed);
         let left_slot: u64 = pair.left as u64;
         let right_slot: u64 = pair.right as u64;
         match width > 0u32 && width <= 64u32 && carrier.known {
             false -> {},
             true -> {
-                let left_valid: bool = left_slot > 0u64 && left_slot <= program.locals.length && left_slot <= states.ranges.length && program.locals[left_slot - 1u64].is_param;
-                let right_valid: bool = right_slot > 0u64 && right_slot <= program.locals.length && right_slot <= states.ranges.length && program.locals[right_slot - 1u64].is_param;
-                let left_scalar: bool = !pair.left_length && left_valid && program.locals[left_slot - 1u64].type_id == pair.carrier;
-                let right_scalar: bool = !pair.right_length && right_valid && program.locals[right_slot - 1u64].type_id == pair.carrier;
+                let left_valid: bool8 = left_slot > 0u64 && left_slot <= program.locals.length && left_slot <= states.ranges.length && program.locals[left_slot - 1u64].is_param;
+                let right_valid: bool8 = right_slot > 0u64 && right_slot <= program.locals.length && right_slot <= states.ranges.length && program.locals[right_slot - 1u64].is_param;
+                let left_scalar: bool8 = !pair.left_length && left_valid && program.locals[left_slot - 1u64].type_id == pair.carrier;
+                let right_scalar: bool8 = !pair.right_length && right_valid && program.locals[right_slot - 1u64].type_id == pair.carrier;
                 let left_cur: |cverdict|::Interval = match left_valid && states.ranges[left_slot - 1u64].known {
                     true -> states.ranges[left_slot - 1u64],
                     false -> carrier
@@ -183,9 +183,9 @@ machine tighten_param_ranges_from_comparisons(
                     true -> states.ranges[right_slot - 1u64],
                     false -> carrier
                 };
-                let is_lt: bool = pair.relation in |lpir|::ParameterRelation::Less;
-                let is_le: bool = pair.relation in |lpir|::ParameterRelation::LessOrEqual;
-                let is_eq: bool = pair.relation in |lpir|::ParameterRelation::Equal;
+                let is_lt: bool8 = pair.relation in |lpir|::ParameterRelation::Less;
+                let is_le: bool8 = pair.relation in |lpir|::ParameterRelation::LessOrEqual;
+                let is_eq: bool8 = pair.relation in |lpir|::ParameterRelation::Equal;
                 match left_scalar && (is_lt || is_le || is_eq) {
                     true -> {
                         let upper_bound: i128 = match {
@@ -359,7 +359,7 @@ machine merge_predecessor_local_states(
         pred_end: u64,
         workspace: @|check_workspace|::MachineCheckWorkspace,
         states: @mutable |check_workspace|::LocalStateTable
-    ) -> bool
+    ) -> bool8
         requires offset <= local_count && local_start <= |lpir|::MAX_LOWERED_LOCALS && local_count <= |lpir|::MAX_LOWERED_LOCALS - local_start
         requires block_local_slot < |check_workspace|::MAX_MACHINE_BLOCKS
         requires pred_begin <= pred_end && pred_end <= |check_workspace|::MAX_MACHINE_EDGES
@@ -368,7 +368,7 @@ machine merge_predecessor_local_states(
             false -> true,
             true -> {
                 let global_slot: u64 = local_start + offset;
-                let merged: bool = merge_one_local(
+                let merged: bool8 = merge_one_local(
                     program,
                     block_local_slot,
                     pred_begin,
@@ -397,7 +397,7 @@ machine merge_predecessor_local_states(
         edge_index: u64,
         pred_end: u64,
         workspace: @|check_workspace|::MachineCheckWorkspace
-    ) -> bool
+    ) -> bool8
         requires edge_index <= pred_end && pred_end <= |check_workspace|::MAX_MACHINE_EDGES
         terminates by pred_end - edge_index {
         transition edge_index < pred_end {
@@ -419,7 +419,7 @@ machine merge_predecessor_local_states(
         pred_end: u64,
         local_count: u64,
         local_offset: u64,
-        has_seed: bool,
+        has_seed: bool8,
         acc_reached: |s6_reach|::Reached,
         acc_range: |cverdict|::Interval,
         acc_kb_mask: u64,
@@ -428,7 +428,7 @@ machine merge_predecessor_local_states(
         workspace: @|check_workspace|::MachineCheckWorkspace,
         global_slot: u64,
         states: @mutable |check_workspace|::LocalStateTable
-    ) -> bool
+    ) -> bool8
         requires block_local_slot < |check_workspace|::MAX_MACHINE_BLOCKS
         requires edge_index <= pred_end && pred_end <= |check_workspace|::MAX_MACHINE_EDGES
         requires local_offset < local_count && global_slot < |lpir|::MAX_LOWERED_LOCALS
@@ -456,7 +456,7 @@ machine merge_predecessor_local_states(
                     true -> workspace.cfg_edges[edge - 1].target_block,
                     false -> 0
                 };
-                let skip_infeasible: bool = pred_slot < |check_workspace|::MAX_MACHINE_BLOCKS && workspace.normal_entry[block_local_slot] && (!workspace.normal_exit[pred_slot]
+                let skip_infeasible: bool8 = pred_slot < |check_workspace|::MAX_MACHINE_BLOCKS && workspace.normal_entry[block_local_slot] && (!workspace.normal_exit[pred_slot]
                     || (workspace.known_taken[pred_slot] != 0u32 && (workspace.known_taken[pred_slot] as u64) != block_local_slot + 1u64));
                 transition {
                     pred_slot >= |check_workspace|::MAX_MACHINE_BLOCKS -> false,
@@ -485,7 +485,7 @@ machine merge_predecessor_local_states(
                             false -> |s6_reach|::reached_unestablished()
                         };
                         let pred_branch: |branch_bounds|::Branch = workspace.branches[pred_slot];
-                        let has_branch_local: bool = pred_branch.left.local != 0u32 || pred_branch.right.local != 0u32 || pred_branch.alt_valid;
+                        let has_branch_local: bool8 = pred_branch.left.local != 0u32 || pred_branch.right.local != 0u32 || pred_branch.alt_valid;
                         let narrow_local: u64 = match workspace.exit_init[cell_slot] && has_branch_local && !program.locals[global_slot].is_mutable
                                 && !program.locals[global_slot].is_param {
                             true -> |branch_bounds|::canonical_local(program, (global_slot + 1u64) as u32) as u64,

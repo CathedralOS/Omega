@@ -48,12 +48,12 @@ machine settle_round_items_with_scratch(
     reader_starts: @[u32],
     readers: @[u32],
     waiting_for: @mutable [u32],
-    settled: @mutable [bool],
+    settled: @mutable [bool8],
     ready: @mutable [u32],
     items: @[u32],
     item_index: u64,
     item_count: u64
-) -> bool
+) -> bool8
     requires item_index <= item_count && item_count <= items.length
     terminates by item_count - item_index
     reaches none {
@@ -61,7 +61,7 @@ machine settle_round_items_with_scratch(
         false -> true,
         true -> {
             let value_index: u64 = items[item_index] as u64;
-            let settled_ok: bool = |demand_order_pkg|::demand_order_settle(header, reader_starts, readers, waiting_for, settled, ready, value_index);
+            let settled_ok: bool8 = |demand_order_pkg|::demand_order_settle(header, reader_starts, readers, waiting_for, settled, ready, value_index);
             transition settled_ok {
                 false -> false,
                 true -> settle_round_items_with_scratch(header, reader_starts, readers, waiting_for, settled, ready, items, item_index + 1u64, item_count)
@@ -77,7 +77,7 @@ machine run_demand_order_rounds_with_scratch(
     reader_starts: @[u32],
     readers: @[u32],
     waiting_for: @mutable [u32],
-    settled: @mutable [bool],
+    settled: @mutable [bool8],
     ready: @mutable [u32],
     step_scratch: @mutable [u64],
     walk_scratch: @mutable [u32],
@@ -113,7 +113,7 @@ machine run_demand_order_rounds_with_scratch(
                 round_count >= max_rounds -> |ref|::refusal_with_detail(|ref|::CTI_ERR_DEMAND_ROUND_LIMIT, 0u8, round_count),
                 count > round_items.length -> |ref|::refusal_with_detail(|ref|::CTI_ERR_DEMAND_CAPACITY, 0u8, count),
                 _ -> {
-                    let settled_ok: bool = settle_round_items_with_scratch(
+                    let settled_ok: bool8 = settle_round_items_with_scratch(
                         header,
                         reader_starts,
                         readers,
@@ -156,14 +156,14 @@ public machine verify_explicit_demand_schedule(
     holder_symbols: @[|demand_order_pkg|::SymbolKey],
     read_spans: @[|demand_order_pkg|::SliceSpan],
     read_symbols: @[|demand_order_pkg|::SymbolKey],
-    waits_for_itself: @[bool],
+    waits_for_itself: @[bool8],
     max_rounds: u64,
     waiting_for: @mutable [u32],
     need_starts: @mutable [u32],
     needs: @mutable [u32],
     reader_starts: @mutable [u32],
     readers: @mutable [u32],
-    settled: @mutable [bool],
+    settled: @mutable [bool8],
     ready: @mutable [u32],
     held_scratch: @mutable [|demand_order_pkg|::HolderEntry],
     reader_counts_scratch: @mutable [u32],
@@ -174,7 +174,7 @@ public machine verify_explicit_demand_schedule(
 ) -> |ref|::CtiRefusal
     reaches none {
     mutable header: |demand_order_pkg|::DemandOrderHeader = zero_value::<|demand_order_pkg|::DemandOrderHeader>();
-    let built: bool = |demand_order_pkg|::demand_order_build(
+    let built: bool8 = |demand_order_pkg|::demand_order_build(
         holder_spans,
         holder_symbols,
         read_spans,
@@ -250,7 +250,7 @@ public machine orchestrate_demand_and_frontier(
     requested_route_bytes: @[u8],
     reach_pending: @mutable [|demand_order_pkg|::SymbolKey],
     reach_described: @mutable [|demand_order_pkg|::SymbolKey],
-    reach_visited: @mutable [bool],
+    reach_visited: @mutable [bool8],
     reach_source: @mutable [|demand_order_pkg|::SymbolKey],
     reach_executed: @mutable [|demand_order_pkg|::SymbolKey],
     value_slots: @mutable [|demanded_values_pkg|::ValueSlot],
@@ -261,13 +261,13 @@ public machine orchestrate_demand_and_frontier(
     settle_holder_spans: @mutable [|demand_order_pkg|::SliceSpan],
     settle_exec_spans: @mutable [|demand_order_pkg|::SliceSpan],
     settle_exec_buffer: @mutable [|demand_order_pkg|::SymbolKey],
-    settle_waits_self: @mutable [bool],
+    settle_waits_self: @mutable [bool8],
     settle_waiting_for: @mutable [u32],
     settle_need_starts: @mutable [u32],
     settle_needs: @mutable [u32],
     settle_reader_starts: @mutable [u32],
     settle_readers: @mutable [u32],
-    settle_settled: @mutable [bool],
+    settle_settled: @mutable [bool8],
     settle_ready: @mutable [u32],
     settle_held_scratch: @mutable [|demand_order_pkg|::HolderEntry],
     settle_reader_counts_scratch: @mutable [u32],
@@ -524,7 +524,7 @@ machine orchestrate_candidates_and_reflection(
     transition candidate_counts.ok {
         false -> empty_demand_outcome(|ref|::refusal_with_detail(|ref|::CTI_ERR_CANDIDATES_CAPACITY, 1u8, candidate_counts.layout_count)),
         true -> {
-            let _: bool = match candidate_type_refs.length > 0u64 {
+            let _: bool8 = match candidate_type_refs.length > 0u64 {
                 true ->
                     |candidates_pkg|::candidates_may_match(
                         @layout_symbols[..],

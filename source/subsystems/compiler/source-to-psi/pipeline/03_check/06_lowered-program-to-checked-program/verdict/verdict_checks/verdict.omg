@@ -45,7 +45,7 @@ public data UnprovedObligation [copy] {
     kind: u8;
     source_obligation: u64;
     published_target: u64;
-    is_incomplete: bool;
+    is_incomplete: bool8;
 }
 
 public data VerdictSummary [copy] {
@@ -67,7 +67,7 @@ public data UnsupportedEntry [copy] {
 }
 
 public data UnsupportedVerdictResult [copy] {
-    has_verdict: bool;
+    has_verdict: bool8;
     first: Refusal;
     further_count: u64;
 }
@@ -165,7 +165,7 @@ machine is_restated_by_any(
     cand_machine: u64,
     cand_source: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= count && count <= unproved.length
     terminates by count - idx {
     match idx < count {
@@ -183,8 +183,8 @@ machine is_restated_by_any(
 data RestatedSummary [copy] {
     total_kept: u64;
     written: u64;
-    all_incomplete: bool;
-    has_first: bool;
+    all_incomplete: bool8;
+    has_first: bool8;
     first_machine: u64;
 }
 
@@ -195,8 +195,8 @@ machine filter_restated_summary_step(
     out: @mutable [UnprovedObligation],
     total_kept: u64,
     written: u64,
-    all_inc: bool,
-    has_first: bool,
+    all_inc: bool8,
+    has_first: bool8,
     first_machine: u64
 ) -> RestatedSummary
     requires idx <= count && count <= unproved.length
@@ -214,7 +214,7 @@ machine filter_restated_summary_step(
             },
         true -> {
             let cand: UnprovedObligation = unproved[idx];
-            let drop_it: bool = cand.kind == OBL_PUBLISHED_GUARANTEE && is_restated_by_any(unproved, count, cand.machine, cand.source_obligation, 0u64);
+            let drop_it: bool8 = cand.kind == OBL_PUBLISHED_GUARANTEE && is_restated_by_any(unproved, count, cand.machine, cand.source_obligation, 0u64);
             match drop_it {
                 true -> filter_restated_summary_step(unproved, count, idx + 1u64, out, total_kept, written, all_inc, has_first, first_machine),
                 false -> {
@@ -252,8 +252,8 @@ machine copy_unproved_summary_step(
     idx: u64,
     out: @mutable [UnprovedObligation],
     written: u64,
-    all_inc: bool,
-    has_first: bool,
+    all_inc: bool8,
+    has_first: bool8,
     first_machine: u64
 ) -> RestatedSummary
     requires idx <= count && count <= unproved.length
@@ -309,7 +309,7 @@ machine has_obligation_kind(
     count: u64,
     target_kind: u8,
     obligation_index: u64
-) -> bool
+) -> bool8
     requires obligation_index <= count && count <= unproved.length
     terminates by count - obligation_index {
     match obligation_index < count {
@@ -339,7 +339,7 @@ public machine without_restated_clauses(
 // Incomplete applies only when every remaining unproved obligation (after dropping
 // restated published guarantees) is incomplete.
 public machine conclude_verdict(
-    has_unsupported: bool,
+    has_unsupported: bool8,
     unsupported_machine: u64,
     formations_count: u64,
     violations_count: u64,
@@ -366,7 +366,7 @@ public machine conclude_verdict(
             },
         false -> {
             let summary: RestatedSummary = summarize_without_restated(unproved, unproved_count, filtered_out);
-            let has_structural: bool = formations_count > 0u64 || violations_count > 0u64 || unestablished_count > 0u64 || conflicts_count > 0u64
+            let has_structural: bool8 = formations_count > 0u64 || violations_count > 0u64 || unestablished_count > 0u64 || conflicts_count > 0u64
                 || exceeded_count > 0u64;
             match has_structural {
                 true ->
@@ -433,7 +433,7 @@ machine contains_unsupported_machine(
     count: u64,
     machine_id: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= count && count <= entries.length
     terminates by count - idx {
     match idx < count {

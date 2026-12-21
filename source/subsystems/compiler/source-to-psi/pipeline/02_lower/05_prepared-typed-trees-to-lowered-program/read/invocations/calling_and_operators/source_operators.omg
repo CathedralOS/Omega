@@ -24,32 +24,32 @@ public const TGT_CORE_INT: u64 = 2u64;
 public const TGT_CONFLICT: u64 = 3u64;
 
 public data DisjExprNode [copy] {
-    is_or: bool;
-    left_valid: bool;
+    is_or: bool8;
+    left_valid: bool8;
     left: u64;
-    right_valid: bool;
+    right_valid: bool8;
     right: u64;
 }
 
 public data AuthoredSelectionRow [copy] {
     kind: u64;
     target: u64;
-    core_int_valid: bool;
+    core_int_valid: bool8;
 }
 
 public data CompleteOpDecision [copy] {
     status: u64;
-    record_builtin: bool;
-    checked_policy_fallback: bool;
+    record_builtin: bool8;
+    checked_policy_fallback: bool8;
 }
 
 public data OperandAgreementInput [copy] {
-    ref_valid: bool;
-    erased_equal: bool;
-    referent_erased_equal: bool;
-    byte_carrier_matches: bool;
-    element_view_matches: bool;
-    accessor_array_matches: bool;
+    ref_valid: bool8;
+    erased_equal: bool8;
+    referent_erased_equal: bool8;
+    byte_carrier_matches: bool8;
+    element_view_matches: bool8;
+    accessor_array_matches: bool8;
 }
 
 // Fast-path non-`Or` root without touching `work_stack`; iteratively walks
@@ -152,12 +152,12 @@ public machine check_structural_operand_agreement(
 }
 
 public machine check_qualified_indexed_operator(
-    is_indexed: bool,
-    known_intrinsic: bool,
-    has_collection_operand: bool,
+    is_indexed: bool8,
+    known_intrinsic: bool8,
+    has_collection_operand: bool8,
     resolved_count: u64,
-    any_operand_qualified: bool,
-    has_scoped_meaning: bool
+    any_operand_qualified: bool8,
+    has_scoped_meaning: bool8
 ) -> CompleteOpDecision {
     match known_intrinsic || !is_indexed {
         true -> CompleteOpDecision {
@@ -191,15 +191,15 @@ public machine check_qualified_indexed_operator(
 
 data SelectionScanResult [copy] {
     status: u64;
-    saw_operator: bool;
-    pending: bool;
+    saw_operator: bool8;
+    pending: bool8;
 }
 
 machine scan_selections_loop(
     selections: @[AuthoredSelectionRow],
     idx: u64,
-    saw_operator: bool,
-    pending: bool
+    saw_operator: bool8,
+    pending: bool8
 ) -> SelectionScanResult
     requires idx <= selections.length
     terminates by selections.length - idx {
@@ -228,13 +228,13 @@ machine scan_selections_loop(
 }
 
 public machine complete_operator_decision(
-    expr_valid: bool,
+    expr_valid: bool8,
     node_kind: u64,
-    owner_valid: bool,
-    suffixed: bool,
-    known_intrinsic: bool,
-    core_int_policy_builtin: bool,
-    has_builtin_spelled_meaning: bool,
+    owner_valid: bool8,
+    suffixed: bool8,
+    known_intrinsic: bool8,
+    core_int_policy_builtin: bool8,
+    has_builtin_spelled_meaning: bool8,
     selections: @[AuthoredSelectionRow]
 ) -> CompleteOpDecision {
     match !expr_valid {
@@ -251,7 +251,7 @@ public machine complete_operator_decision(
                         checked_policy_fallback: false
                     },
                 false -> {
-                    let has_spelling: bool = node_kind == OP_NODE_BINARY_SPELLED || node_kind == OP_NODE_UNARY_BITNOT || node_kind == OP_NODE_INDEX
+                    let has_spelling: bool8 = node_kind == OP_NODE_BINARY_SPELLED || node_kind == OP_NODE_UNARY_BITNOT || node_kind == OP_NODE_INDEX
                         || node_kind == OP_NODE_RANGE;
                     let scan: SelectionScanResult = scan_selections_loop(selections, 0u64, false, false);
                     match scan.status != OP_OK {

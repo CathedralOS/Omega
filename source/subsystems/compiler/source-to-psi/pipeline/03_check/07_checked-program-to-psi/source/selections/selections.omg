@@ -22,16 +22,16 @@ public machine binary_search_u32(
     sorted_values: @[u32],
     value_count: u64,
     needle: u32
-) -> bool {
+) -> bool8 {
     |sp|::binary_search_u32(sorted_values, value_count, needle)
 }
 
 public machine issue_entry_custody(
     entry_contracts: @[|sp|::EntryContractInput],
     calling_requests: @[|sp|::CallingPolicyRequestInput],
-    owners_present: bool,
-    owners_ok: bool,
-    scratch_seen_entries: @mutable [bool],
+    owners_present: bool8,
+    owners_ok: bool8,
+    scratch_seen_entries: @mutable [bool8],
     out_entry_custody: @mutable [|sp|::IssuedEntryCustodyRow],
     out_calling_declarations: @mutable [u32]
 ) -> |sp|::IssuedEntryMetadataSummary {
@@ -40,11 +40,11 @@ public machine issue_entry_custody(
 
 public machine compute_numeric_review_requirements(
     boundary_rows: @[|sp|::NumericBoundaryRow],
-    roots_empty: bool,
-    has_exact_closure: bool,
-    reached_machine_bitmap: @[bool],
+    roots_empty: bool8,
+    has_exact_closure: bool8,
+    reached_machine_bitmap: @[bool8],
     machine_boundary_calls: @[|sp|::MachineBoundaryCallRow],
-    scratch_numeric_bitmap: @mutable [bool],
+    scratch_numeric_bitmap: @mutable [bool8],
     out_demanded_boundaries: @mutable [u32]
 ) -> u64 {
     |sp|::compute_numeric_review_requirements(
@@ -61,7 +61,7 @@ public machine compute_numeric_review_requirements(
 public machine retain_publication_once(
     state: |sp|::PublicationRetainState,
     requested_optimization_mask: u64,
-    produce_succeeds: bool,
+    produce_succeeds: bool8,
     produced_artifact_id: u32,
     produced_refusal_code: u32
 ) -> |sp|::PublicationRetainOutcome {
@@ -73,19 +73,19 @@ public machine allows_selection_question(
     artifact_custody_id: u64,
     sorted_consent_questions: @[u32],
     question_id: u32
-) -> bool {
+) -> bool8 {
     |sp|::allows_selection_question(selections_custody_id, artifact_custody_id, sorted_consent_questions, question_id)
 }
 
 public machine allows_supplied_library_question(
-    same_packet_owner: bool,
+    same_packet_owner: bool8,
     selections_custody_id: u64,
     artifact_custody_id: u64,
     sorted_consent_questions: @[u32],
     questions: @[|sp|::SelectionQuestionRow],
     declarations: @[|sp|::SelectionDeclarationRow],
     question_id: u32
-) -> bool {
+) -> bool8 {
     |sp|::allows_supplied_library_question(
         same_packet_owner,
         selections_custody_id,
@@ -100,7 +100,7 @@ public machine allows_supplied_library_question(
 public machine admit_captured_execution(
     selections_custody_id: u64,
     artifact_custody_id: u64,
-    has_requested_entry: bool,
+    has_requested_entry: bool8,
     requested_entry_id: u32,
     captured_entry_id: u32,
     module_entry_id: u32,
@@ -131,14 +131,14 @@ public machine admit_captured_execution(
 
 public machine symbol_handle_is_valid(
     symbol: |sr|::SymbolHandleKey
-) -> bool {
+) -> bool8 {
     |sr|::symbol_handle_is_valid(symbol)
 }
 
 public machine symbol_handle_equals(
     left: |sr|::SymbolHandleKey,
     right: |sr|::SymbolHandleKey
-) -> bool {
+) -> bool8 {
     |sr|::symbol_handle_equals(left, right)
 }
 
@@ -162,7 +162,7 @@ public machine declaration_is_emitted(
     rows: @[|sr|::DeclarationIdentityRow],
     row_count: u64,
     symbol: |sr|::SymbolHandleKey
-) -> bool {
+) -> bool8 {
     |sr|::declaration_is_emitted(positions, rows, row_count, symbol)
 }
 
@@ -172,7 +172,7 @@ public machine retain_declaration_identity(
     row_count: u64,
     symbol: |sr|::SymbolHandleKey,
     identity_id: u32,
-    emitted: bool
+    emitted: bool8
 ) -> |sr|::DeclarationIdentityInsertResult {
     |sr|::retain_declaration_identity(positions, rows, row_count, symbol, identity_id, emitted)
 }

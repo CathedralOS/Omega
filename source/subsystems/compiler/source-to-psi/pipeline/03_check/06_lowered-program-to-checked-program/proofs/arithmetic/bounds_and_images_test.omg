@@ -13,7 +13,7 @@ public trait BoundsAndImagesTests {
 }
 
 machine assert_condition(
-    condition: bool
+    condition: bool8
 )
     ensures condition
     crashes? Trap {
@@ -106,7 +106,7 @@ machine make_unary_term(
 
 machine make_relation_fact(
     kind: u8,
-    is_definition_axiom: bool,
+    is_definition_axiom: bool8,
     left_term: u64,
     right_term: u64
 ) -> |bounds_prover|::BoundFact {
@@ -947,8 +947,8 @@ public machine test_unbounded_bounds_and_images_slices()
     }
 
     machine dirty_bool(
-        buf: @mutable [bool],
-        val: bool,
+        buf: @mutable [bool8],
+        val: bool8,
         idx: u64
     )
         requires idx <= buf.length
@@ -1046,7 +1046,7 @@ public machine test_unbounded_bounds_and_images_slices()
 
         // 2. Closed evaluation over 160 nodes (> 128) & depth 45 (> 32) with pre-dirtied scratch.
         assert_condition(!|bounds_prover|::evaluate_closed_term(@nodes[..], 160u64, 117u64).valid);
-        mutable closed_valid: [bool; 200];
+        mutable closed_valid: [bool8; 200];
         mutable closed_values: [|bounds_prover|::ExactInteger; 200];
         dirty_bool(@mutable closed_valid[..], true, 0u64);
         dirty_exact(@mutable closed_values[..], |bounds_prover|::exact_from_u64(999999u64), 0u64);
@@ -1130,7 +1130,7 @@ public machine test_unbounded_bounds_and_images_slices()
         facts[3u64] = make_relation_fact(|bounds_prover|::FACT_LESS_OR_EQUAL, false, 68u64, 69u64);
 
         mutable evaluated: [|bounds_prover|::ExactInterval; 150];
-        mutable closed_valid: [bool; 150];
+        mutable closed_valid: [bool8; 150];
         mutable closed_values: [|bounds_prover|::ExactInteger; 150];
         mutable work_stack: [u64; 64];
         dirty_intervals(@mutable evaluated[..], |bounds_prover|::interval_singleton(|bounds_prover|::exact_from_u64(777777u64)), 0u64);

@@ -12,7 +12,7 @@ public machine path_needs_rebinding(
     segments: @[|ftm|::CanonicalPathSegment],
     sorted_field_map: @[|ftm|::IdentifierMappingEntry],
     sorted_case_map: @[|ftm|::IdentifierMappingEntry]
-) -> bool {
+) -> bool8 {
     |ftm|::path_needs_rebinding(segments, sorted_field_map, sorted_case_map)
 }
 
@@ -55,7 +55,7 @@ public machine identifier_map_insert_open(
     slots: @mutable [|ftm|::IdentifierMapSlot],
     source_identifier: u32,
     target_identifier: u32
-) -> bool
+) -> bool8
     requires slots.length > 0u64 {
     |ftm|::identifier_map_insert_open(id_map, entries, slots, source_identifier, target_identifier)
 }

@@ -174,12 +174,12 @@ public data LoweredMachine [copy] {
 // Default progress requires termination. A direct natural ranking names
 // the immutable parameter local of this particular specialization.
 public data MachineProgress [copy] {
-    may_diverge: bool;
-    derive_termination: bool;
+    may_diverge: bool8;
+    derive_termination: bool8;
     rank_local: u32;
     rank_upper_local: u32;
-    rank_upper_is_length: bool;
-    bounded_distance: bool;
+    rank_upper_is_length: bool8;
+    bounded_distance: bool8;
     fixed_limit: u64;
     rank_scale: u64;
     rank_offset: u64;
@@ -208,8 +208,8 @@ public data ParameterComparison [copy] {
     owner: u64;
     left: u32;
     right: u32;
-    left_length: bool;
-    right_length: bool;
+    left_length: bool8;
+    right_length: bool8;
     carrier: u32;
 }
 
@@ -249,11 +249,11 @@ public data LoweredLocal [copy] {
     // Nonzero divisors require an unsigned parameter with zero remainder.
     entry_multiple: u64;
     // Only a successful store synthesized for an omitted initializer sets this.
-    defaulted: bool;
+    defaulted: bool8;
     sym_id: u32;
     type_id: u32;
-    is_param: bool;
-    is_mutable: bool;
+    is_param: bool8;
+    is_mutable: bool8;
 }
 
 // A written return can forward an existing SSA value. The exit belongs
@@ -286,7 +286,7 @@ public data OperationOrigin [copy] {
     end: u64;
     initializer: u32;
     // A property of the authored call site, independent of the callee's effects.
-    suspension_position: bool;
+    suspension_position: bool8;
 }
 
 public data LoweredInst [copy] {
@@ -296,7 +296,7 @@ public data LoweredInst [copy] {
     op: u8;
     // A call statement without an explicit discard. Only a normal
     // continuation can leave an unused result.
-    implicit_discard: bool;
+    implicit_discard: bool8;
     type_id: u32;
     arg_a: u32;
     arg_b: u32;
@@ -308,20 +308,20 @@ public data LoweredInst [copy] {
 // own semantics and checks.
 public machine needs_exact_arithmetic_proof(
     instruction: LoweredInst
-) -> bool {
+) -> bool8 {
     instruction.imm_u64 == 0 && has_arithmetic_policy(instruction.op)
 }
 
 public machine is_trapping_arithmetic(
     instruction: LoweredInst
-) -> bool {
+) -> bool8 {
     instruction.imm_u64 == 3 && has_arithmetic_policy(instruction.op)
 }
 
 // Only these instructions use the immediate as an arithmetic policy.
 machine has_arithmetic_policy(
     opcode: u8
-) -> bool {
+) -> bool8 {
     opcode == OP_ADD || opcode == OP_SUB || opcode == OP_MUL || opcode == OP_DIV || opcode == OP_MOD || opcode == OP_SHL || opcode == OP_SHR
 }
 
@@ -395,8 +395,8 @@ public data NativeBinding [copy] {
 public data LoweredCrashRoute [copy] {
     machine_id: u32;
     cause: u32;
-    unconditional: bool;
-    guaranteed: bool;
+    unconditional: bool8;
+    guaranteed: bool8;
 }
 
 // A constraint belongs to a data symbol, independently of its source page.
@@ -422,9 +422,9 @@ public data FieldBound [copy] {
     sufficient_case: u32;
     offsets: [u32; 16];
     depth: u64;
-    lower: bool;
-    upper: bool;
-    strict: bool;
+    lower: bool8;
+    upper: bool8;
+    strict: bool8;
     endpoint: u64;
 }
 
@@ -435,8 +435,8 @@ public const MAX_RESULT_LOWER_BOUNDS: u64 = 1024u64;
 public data ResultLowerBound [copy] {
     owner: u64;
     param_local: u32;
-    allow_zero_param: bool;
-    has_zero_or_const: bool;
+    allow_zero_param: bool8;
+    has_zero_or_const: bool8;
     zero_or_const_min: u64;
 }
 
@@ -453,23 +453,23 @@ public data BoundaryRequirementPrecondition [copy] {
     param_index: u32;
     offsets: [u32; 16];
     depth: u64;
-    lower: bool;
-    upper: bool;
-    strict: bool;
+    lower: bool8;
+    upper: bool8;
+    strict: bool8;
     endpoint: i128;
 }
 
 public data ParameterFieldBound [copy] {
     owner: u64;
     param_local: u32;
-    has_index: bool;
+    has_index: bool8;
     index_param: u32;
     index_const: u64;
     offsets: [u32; 16];
     depth: u64;
-    lower: bool;
-    upper: bool;
-    strict: bool;
+    lower: bool8;
+    upper: bool8;
+    strict: bool8;
     endpoint: u64;
 }
 
@@ -479,7 +479,7 @@ public machine field_range_holds(
     bound: FieldBound,
     low: i128,
     high: i128
-) -> bool {
+) -> bool8 {
     bound.multiple == 0 && bound.equal_field == 0 && low >= 0 && low <= high && (!bound.lower || low > bound.endpoint || (!bound.strict && low == bound.endpoint))
         && (!bound.upper || high < bound.endpoint || (!bound.strict && high == bound.endpoint))
 }
@@ -496,7 +496,7 @@ public const MAX_RECORD_CANDIDATES: u64 = 65536u64;
 public data RecordCandidate [copy] {
     application: u32;
     owner: u32;
-    permits_zero: bool;
+    permits_zero: bool8;
 }
 
 public data SourceRecord [copy] {
@@ -512,16 +512,16 @@ public data SourceCase [copy] {
     symbol: u32;
     first: u32;
     count: u32;
-    explicit_identity: bool;
+    explicit_identity: bool8;
     identity: u64;
-    has_retired: bool;
+    has_retired: bool8;
 }
 
 public data SourceField [copy] {
     symbol: u32;
     type_id: u32;
-    erased: bool;
-    explicit_identity: bool;
+    erased: bool8;
+    explicit_identity: bool8;
     identity: u64;
 }
 
@@ -563,7 +563,7 @@ public data BoundaryResultRange [copy] {
 public const MAX_SERVICE_REACH: u64 = 32;
 public const SERVICE_ROW_CAPACITY: u64 = MAX_LOWERED_MACHINES * MAX_SERVICE_REACH;
 public data ServiceRows {
-    authored: [bool; MAX_LOWERED_MACHINES];
+    authored: [bool8; MAX_LOWERED_MACHINES];
     symbols: [u64; SERVICE_ROW_CAPACITY];
     counts: [u64; MAX_LOWERED_MACHINES];
 }
@@ -583,14 +583,14 @@ public data ScalarGuarantee [copy] {
     case Precondition;
     case Pending;
     case Other;
-    case Relation(strict: bool, upper: bool, equal: bool, literal: u64);
+    case Relation(strict: bool8, upper: bool8, equal: bool8, literal: u64);
 }
 
 // Indexed by the resolved domain symbol. A partially read predicate cannot
 // justify a cast even when all its supported conjuncts are satisfied.
 public data DomainBounds [copy] {
     carrier: u32;
-    complete: bool;
+    complete: bool8;
     interval: EntryRange;
 }
 
@@ -610,9 +610,9 @@ public const MAX_DOMAIN_ELEMENT_BOUNDS: u64 = 2048u64;
 public data DomainElementBound [copy] {
     domain_symbol: u32;
     element_index: u64;
-    lower: bool;
-    upper: bool;
-    strict: bool;
+    lower: bool8;
+    upper: bool8;
+    strict: bool8;
     endpoint: i128;
 }
 
@@ -626,16 +626,16 @@ public data EnsuresFieldBound [copy] {
     // Root-to-array (or root-to-leaf if !has_index) field offsets.
     prefix_offsets: [u32; 8];
     prefix_depth: u64;
-    has_index: bool;
+    has_index: bool8;
     index_const: u64;
     // Field offsets after the array index (e.g. `.code` in `result.items[0].code`).
     suffix_offsets: [u32; 8];
     suffix_depth: u64;
     // Nonzero immutable parameter local ID for `== param`; 0 for constant bound.
     value_param: u32;
-    lower: bool;
-    upper: bool;
-    strict: bool;
+    lower: bool8;
+    upper: bool8;
+    strict: bool8;
     endpoint: u64;
 }
 
@@ -652,16 +652,16 @@ public const PRED_KIND_ELEMENT_BOUNDS: u8 = 4u8;
 public data PredicateSummary [copy] {
     machine_symbol: u32;
     kind: u8;
-    expected_bool: bool;
+    expected_bool: bool8;
     conjunct_start: u32;
     conjunct_count: u32;
 }
 
 public data PredicateElementConjunct [copy] {
     element_index: u64;
-    lower: bool;
-    upper: bool;
-    strict: bool;
+    lower: bool8;
+    upper: bool8;
+    strict: bool8;
     endpoint: u64;
 }
 
@@ -675,7 +675,7 @@ public data CallableBound [copy] {
 
 public data LoweredProgram {
     types: |lowered_types|::LoweredTypes;
-    initialized: bool;
+    initialized: bool8;
     callable_bounds: [CallableBound; MAX_RECORD_SYMBOLS];
     domain_bounds: DomainBoundsTable;
     service_closures: [ServiceClosure; MAX_SERVICE_REACH];
@@ -692,7 +692,7 @@ public data LoweredProgram {
     // One-based immutable parameter whose mathematical value must be returned.
     result_embeddings: [u32; MAX_LOWERED_MACHINES];
     // The ownership rule survives release of the declaring syntax page.
-    affine_records: [bool; MAX_RECORD_SYMBOLS];
+    affine_records: [bool8; MAX_RECORD_SYMBOLS];
     records: [SourceRecord; MAX_RECORD_SYMBOLS];
     record_plans: |record_layouts|::Plans;
     cases: [SourceCase; MAX_RECORD_CASES];
@@ -743,7 +743,7 @@ public data LoweredProgram {
     machine_requirement: [u32; MAX_LOWERED_MACHINES];
     // Explicit result lifetime binder on each lowered machine and bitmask of
     // parameter positions carrying that same written lifetime.
-    machine_result_lifetime_binder: [bool; MAX_LOWERED_MACHINES];
+    machine_result_lifetime_binder: [bool8; MAX_LOWERED_MACHINES];
     machine_result_lifetime_params: [u64; MAX_LOWERED_MACHINES];
     // Case-specific type equations recovered from generic data `requires` clauses.
     case_type_equations: [CaseTypeEquation; MAX_LOWERED_MACHINES];
@@ -765,8 +765,8 @@ public data LoweredProgram {
     crash_route_indexed_count: u64;
     crash_route_min_machine_id: u32;
     crash_route_max_machine_id: u32;
-    crash_route_all_valid_causes: bool;
-    crash_route_all_unconditional: bool;
+    crash_route_all_valid_causes: bool8;
+    crash_route_all_unconditional: bool8;
     guards: [EntryGuard; MAX_ENTRY_GUARDS];
     guard_count: u64;
     // Epoch-stamped FIFO per-machine entry-guard chain (`(epoch << 16) | (slot + 1)`).
@@ -813,16 +813,16 @@ public data LoweredProgram {
     // A residual guarantee alone provides no such evidence.
     // Concrete machine supplied to a single const callback parameter.
     callback_symbols: [u32; MAX_LOWERED_MACHINES];
-    impossible_return: [bool; MAX_LOWERED_MACHINES];
-    residual_ensures: [bool; MAX_LOWERED_MACHINES];
-    residual_requires: [bool; MAX_LOWERED_MACHINES];
+    impossible_return: [bool8; MAX_LOWERED_MACHINES];
+    residual_ensures: [bool8; MAX_LOWERED_MACHINES];
+    residual_requires: [bool8; MAX_LOWERED_MACHINES];
     progress: [MachineProgress; MAX_LOWERED_MACHINES];
     // The declaration page owns the default domain. Its field syntax
     // is no longer available when lowering a body from another file.
     record_candidates: [RecordCandidate; MAX_RECORD_CANDIDATES];
     record_candidate_count: u64;
-    empty_records: [bool; MAX_RECORD_SYMBOLS];
-    zeroable_records: [bool; MAX_RECORD_SYMBOLS];
+    empty_records: [bool8; MAX_RECORD_SYMBOLS];
+    zeroable_records: [bool8; MAX_RECORD_SYMBOLS];
     // Exact type ID for a default established by a closed const equality.
     zeroable_applications: [u32; MAX_RECORD_SYMBOLS];
     machines: [LoweredMachine; MAX_LOWERED_MACHINES];
@@ -847,7 +847,7 @@ public data LoweredProgram {
 
 public machine is_ok(
     program: @LoweredProgram
-) -> bool {
+) -> bool8 {
     program.refusal.kind == LOWER_REFUSAL_NONE
 }
 
@@ -1077,7 +1077,7 @@ public machine record_machine_requirement(
 public machine record_machine_result_lifetime(
     program: @mutable LoweredProgram,
     machine_slot_start: u32,
-    has_binder: bool,
+    has_binder: bool8,
     param_mask: u64
 ) {
     let limit: u64 = program.machine_count as u64;
@@ -1159,7 +1159,7 @@ public machine record_boundary_provider_selection(
 public machine has_native_binding(
     program: @LoweredProgram,
     requirement_member: u32
-) -> bool {
+) -> bool8 {
     let limit: u64 = program.native_binding_count;
     transition requirement_member == 0u32 || limit > MAX_NATIVE_BINDINGS {
         true -> false,
@@ -1170,7 +1170,7 @@ public machine has_native_binding(
         rows: @[NativeBinding],
         requirement_member: u32,
         entry_index: u64
-    ) -> bool
+    ) -> bool8
         requires entry_index <= rows.length
         terminates by rows.length - entry_index {
         transition {
@@ -1192,7 +1192,7 @@ public machine record_native_binding(
     object_bytes: @[u8],
     symbol_bytes: @[u8],
     version_bytes: @[u8]
-) -> bool {
+) -> bool8 {
     let count: u64 = program.native_binding_count;
     let used: u64 = program.native_binding_bytes_used;
     transition {
@@ -1265,7 +1265,7 @@ public machine record_native_binding(
 public machine init_lowered_program(
     program: @mutable LoweredProgram
 ) {
-    let was_initialized: bool = program.initialized;
+    let was_initialized: bool8 = program.initialized;
     program.initialized = true;
     program.domain_bounds.count = 0;
     program.record_candidate_count = 0;
@@ -1333,12 +1333,12 @@ public machine init_lowered_program(
     match was_initialized {
         false -> {},
         true -> {
-            program.empty_records = zero_value::<[bool; MAX_RECORD_SYMBOLS]>();
+            program.empty_records = zero_value::<[bool8; MAX_RECORD_SYMBOLS]>();
             program.zeroable_applications = zero_value::<[u32; MAX_RECORD_SYMBOLS]>();
-            program.zeroable_records = zero_value::<[bool; MAX_RECORD_SYMBOLS]>();
-            program.reach.authored = zero_value::<[bool; MAX_LOWERED_MACHINES]>();
+            program.zeroable_records = zero_value::<[bool8; MAX_RECORD_SYMBOLS]>();
+            program.reach.authored = zero_value::<[bool8; MAX_LOWERED_MACHINES]>();
             program.reach.counts = zero_value::<[u64; MAX_LOWERED_MACHINES]>();
-            program.entries.authored = zero_value::<[bool; MAX_LOWERED_MACHINES]>();
+            program.entries.authored = zero_value::<[bool8; MAX_LOWERED_MACHINES]>();
             program.entries.counts = zero_value::<[u64; MAX_LOWERED_MACHINES]>();
             program.result_binary = zero_value::<[ResultBinary; MAX_LOWERED_MACHINES]>();
             program.result_fields = zero_value::<[ResultFieldIdentity; MAX_LOWERED_MACHINES]>();
@@ -1350,14 +1350,14 @@ public machine init_lowered_program(
             program.result_lower_bounds = zero_value::<[ResultLowerBound; MAX_RESULT_LOWER_BOUNDS]>();
             program.deref_ensures = zero_value::<[DerefPostcondition; MAX_LOWERED_MACHINES]>();
             program.callback_symbols = zero_value::<[u32; MAX_LOWERED_MACHINES]>();
-            program.impossible_return = zero_value::<[bool; MAX_LOWERED_MACHINES]>();
-            program.residual_ensures = zero_value::<[bool; MAX_LOWERED_MACHINES]>();
-            program.affine_records = zero_value::<[bool; MAX_RECORD_SYMBOLS]>();
+            program.impossible_return = zero_value::<[bool8; MAX_LOWERED_MACHINES]>();
+            program.residual_ensures = zero_value::<[bool8; MAX_LOWERED_MACHINES]>();
+            program.affine_records = zero_value::<[bool8; MAX_RECORD_SYMBOLS]>();
             program.records = zero_value::<[SourceRecord; MAX_RECORD_SYMBOLS]>();
-            program.residual_requires = zero_value::<[bool; MAX_LOWERED_MACHINES]>();
+            program.residual_requires = zero_value::<[bool8; MAX_LOWERED_MACHINES]>();
             program.progress = zero_value::<[MachineProgress; MAX_LOWERED_MACHINES]>();
             program.machine_requirement = zero_value::<[u32; MAX_LOWERED_MACHINES]>();
-            program.machine_result_lifetime_binder = zero_value::<[bool; MAX_LOWERED_MACHINES]>();
+            program.machine_result_lifetime_binder = zero_value::<[bool8; MAX_LOWERED_MACHINES]>();
             program.machine_result_lifetime_params = zero_value::<[u64; MAX_LOWERED_MACHINES]>();
         }
     };
@@ -1495,7 +1495,7 @@ public machine append_comparison(
     program: @mutable LoweredProgram,
     row: ParameterComparison,
     related_symbol: u32
-) -> bool {
+) -> bool8 {
     let slot: u64 = program.comparison_count;
     transition slot < MAX_PARAMETER_COMPARISONS {
         false -> {
@@ -1515,7 +1515,7 @@ public machine append_ensures_comparison(
     program: @mutable LoweredProgram,
     row: ParameterComparison,
     related_symbol: u32
-) -> bool {
+) -> bool8 {
     let slot: u64 = program.ensures_comparison_count;
     transition slot < MAX_ENSURES_COMPARISONS {
         false -> {
@@ -1533,7 +1533,7 @@ public machine append_ensures_comparison(
 public machine append_domain_element_bound(
     program: @mutable LoweredProgram,
     row: DomainElementBound
-) -> bool {
+) -> bool8 {
     let slot: u64 = program.domain_element_bound_count;
     transition slot < MAX_DOMAIN_ELEMENT_BOUNDS {
         false -> {
@@ -1552,7 +1552,7 @@ public machine append_ensures_field_bound(
     program: @mutable LoweredProgram,
     row: EnsuresFieldBound,
     related_symbol: u32
-) -> bool {
+) -> bool8 {
     let slot: u64 = program.ensures_field_bound_count;
     transition slot < MAX_ENSURES_FIELD_BOUNDS {
         false -> {
@@ -1600,7 +1600,7 @@ public machine find_predicate_summary(
 
 public machine comparison_index_ready(
     program: @LoweredProgram
-) -> bool {
+) -> bool8 {
     program.comparison_epoch != 0u16 && program.comparison_indexed_count == program.comparison_count && program.comparison_count <= MAX_PARAMETER_COMPARISONS
         && (program.comparison_count == 0u64 || program.comparison_max_owner < (program.machine_count as u64))
 }
@@ -1721,7 +1721,7 @@ machine index_appended_field_bound(
 public machine append_field_bound(
     program: @mutable LoweredProgram,
     bound: FieldBound
-) -> bool {
+) -> bool8 {
     let slot: u64 = program.field_bound_count;
     transition slot < MAX_FIELD_BOUNDS {
         false -> {
@@ -1739,7 +1739,7 @@ public machine append_field_bound(
 
 public machine field_bound_index_ready(
     program: @LoweredProgram
-) -> bool {
+) -> bool8 {
     program.field_bound_epoch != 0u16 && program.field_bound_indexed_count == program.field_bound_count && program.field_bound_count <= MAX_FIELD_BOUNDS
 }
 
@@ -1867,7 +1867,7 @@ machine index_appended_param_field_bound(
 public machine append_param_field_bound(
     program: @mutable LoweredProgram,
     bound: ParameterFieldBound
-) -> bool {
+) -> bool8 {
     let slot: u64 = program.param_field_bound_count;
     transition slot < MAX_PARAMETER_FIELD_BOUNDS {
         false -> {
@@ -1885,7 +1885,7 @@ public machine append_param_field_bound(
 
 public machine param_field_bound_index_ready(
     program: @LoweredProgram
-) -> bool {
+) -> bool8 {
     program.param_field_bound_epoch != 0u16 && program.param_field_bound_indexed_count == program.param_field_bound_count && program.param_field_bound_count <= MAX_PARAMETER_FIELD_BOUNDS
         && (program.param_field_bound_count == 0u64 || program.param_field_bound_max_owner < (program.machine_count as u64))
 }
@@ -1935,7 +1935,7 @@ machine link_crash_route_slot(
         false -> {},
         true -> {
             program.crash_route_next[slot] = 0u16;
-            let valid_cause: bool = row.cause == CRASH_TRAP || row.cause == CRASH_ABORT;
+            let valid_cause: bool8 = row.cause == CRASH_TRAP || row.cause == CRASH_ABORT;
             match slot == 0u64 {
                 true -> {
                     program.crash_route_min_machine_id = row.machine_id;
@@ -2051,7 +2051,7 @@ public machine append_crash_route(
     program: @mutable LoweredProgram,
     row: LoweredCrashRoute,
     related_symbol: u32
-) -> bool {
+) -> bool8 {
     let slot: u64 = program.crash_route_count;
     transition slot < MAX_CRASH_ROUTES {
         false -> {
@@ -2070,8 +2070,8 @@ public machine append_crash_route(
 
 public machine crash_route_index_ready(
     program: @LoweredProgram,
-    require_unconditional: bool
-) -> bool {
+    require_unconditional: bool8
+) -> bool8 {
     program.crash_route_epoch != 0u16 && program.crash_route_indexed_count == program.crash_route_count && program.crash_route_count <= MAX_CRASH_ROUTES
         && (program.crash_route_count == 0u64 || (program.crash_route_min_machine_id >= 1u32 && program.crash_route_max_machine_id <= program.machine_count
         && program.crash_route_all_valid_causes && (!require_unconditional || program.crash_route_all_unconditional)))
@@ -2205,7 +2205,7 @@ public machine append_guard(
     program: @mutable LoweredProgram,
     row: EntryGuard,
     related_symbol: u32
-) -> bool {
+) -> bool8 {
     let slot: u64 = program.guard_count;
     transition slot < MAX_ENTRY_GUARDS {
         false -> {
@@ -2223,7 +2223,7 @@ public machine append_guard(
 
 public machine guard_index_ready(
     program: @LoweredProgram
-) -> bool {
+) -> bool8 {
     program.guard_epoch != 0u16 && program.guard_indexed_count == program.guard_count && program.guard_count <= MAX_ENTRY_GUARDS && (program.guard_max_machine_id as u64) <= MAX_LOWERED_MACHINES
 }
 
@@ -2349,7 +2349,7 @@ machine index_appended_boundary_requires(
 public machine append_boundary_requires(
     program: @mutable LoweredProgram,
     row: BoundaryRequirementPrecondition
-) -> bool {
+) -> bool8 {
     let slot: u64 = program.boundary_requires_count;
     transition slot < MAX_BOUNDARY_REQUIRES {
         false -> {
@@ -2367,7 +2367,7 @@ public machine append_boundary_requires(
 
 public machine boundary_requires_index_ready(
     program: @LoweredProgram
-) -> bool {
+) -> bool8 {
     program.boundary_requires_epoch != 0u16 && program.boundary_requires_indexed_count == program.boundary_requires_count && program.boundary_requires_count <= MAX_BOUNDARY_REQUIRES
 }
 
@@ -2483,7 +2483,7 @@ machine index_appended_boundary_crash(
 public machine append_boundary_crash(
     program: @mutable LoweredProgram,
     row: BoundaryCrash
-) -> bool {
+) -> bool8 {
     let slot: u64 = program.boundary_crash_count;
     transition slot < MAX_CRASH_ROUTES {
         false -> {
@@ -2501,7 +2501,7 @@ public machine append_boundary_crash(
 
 public machine boundary_crash_index_ready(
     program: @LoweredProgram
-) -> bool {
+) -> bool8 {
     program.boundary_crash_epoch != 0u16 && program.boundary_crash_indexed_count == program.boundary_crash_count && program.boundary_crash_count <= MAX_CRASH_ROUTES
 }
 
@@ -2609,7 +2609,7 @@ machine index_appended_boundary_result_range(
 public machine append_boundary_result_range(
     program: @mutable LoweredProgram,
     row: BoundaryResultRange
-) -> bool {
+) -> bool8 {
     let slot: u64 = program.boundary_result_range_count;
     transition slot < MAX_BOUNDARY_RESULT_RANGES {
         false -> false,
@@ -2624,7 +2624,7 @@ public machine append_boundary_result_range(
 
 public machine boundary_result_range_index_ready(
     program: @LoweredProgram
-) -> bool {
+) -> bool8 {
     program.boundary_result_range_epoch != 0u16 && program.boundary_result_range_indexed_count == program.boundary_result_range_count && program.boundary_result_range_count <= MAX_BOUNDARY_RESULT_RANGES
 }
 
@@ -2662,7 +2662,7 @@ machine machine_spec_bucket(
 
 machine machine_spec_index_fresh(
     program: @LoweredProgram
-) -> bool {
+) -> bool8 {
     program.machine_spec_epoch != 0u16 && program.machine_spec_indexed_count == program.machine_count
 }
 
@@ -2715,7 +2715,7 @@ machine insert_machine_spec_bucket(
             true -> {},
             false -> {
                 let word: u64 = buckets[bucket];
-                let occupied: bool = (word >> 32u64) == (epoch as u64) && (word & 4294967295u64) != 0u64;
+                let occupied: bool8 = (word >> 32u64) == (epoch as u64) && (word & 4294967295u64) != 0u64;
                 transition occupied {
                     false -> {
                         buckets[bucket] = ((epoch as u64) << 32u64) | (machine_id as u64);
@@ -2840,8 +2840,8 @@ public machine append_local(
     program: @mutable LoweredProgram,
     sym_id: u32,
     type_id: u32,
-    is_param: bool,
-    is_mutable: bool
+    is_param: bool8,
+    is_mutable: bool8
 ) -> u32 {
     let slot: u64 = program.local_count as u64;
     transition slot < MAX_LOWERED_LOCALS {
@@ -3045,7 +3045,7 @@ public machine set_block_terminator(
 public machine append_arg(
     program: @mutable LoweredProgram,
     value_id: u32
-) -> bool {
+) -> bool8 {
     let slot: u64 = program.arg_count as u64;
     transition slot < MAX_LOWERED_ARGS {
         true -> {
@@ -3216,7 +3216,7 @@ public machine find_machine_by_spec(
 public machine can_zero_record(
     program: @LoweredProgram,
     owner: u32
-) -> bool {
+) -> bool8 {
     let id: u64 = owner as u64;
     id > 0 && id <= program.zeroable_records.length && program.zeroable_records[id - 1] && default_fields(program, owner) in SourceRecord::Fields
 }
@@ -3225,7 +3225,7 @@ public machine can_zero_application(
     program: @LoweredProgram,
     owner: u32,
     application: u32
-) -> bool {
+) -> bool8 {
     let id: u64 = owner as u64;
     application != 0 && id > 0 && id <= program.zeroable_applications.length && program.zeroable_applications[id - 1] == application && default_fields(
         program,
@@ -3267,7 +3267,7 @@ public machine default_fields(
         program: @LoweredProgram,
         first: u32,
         count: u32
-    ) -> bool {
+    ) -> bool8 {
         let base: u64 = first as u64;
         let size: u64 = count as u64;
         base <= program.field_count && size <= program.field_count - base && base <= program.fields.length && size <= program.fields.length - base

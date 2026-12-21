@@ -18,7 +18,7 @@ public machine emit_left(
         !|ir|::is_ok(program) -> |ir|::VALUE_NONE,
         |types|::type_kind(@typed.pool, carrier) != |types|::TY_KIND_INT || width == 0 || width > 64 -> refused(program, carrier),
         _ -> {
-            let signed: bool = |types|::type_data_a(@typed.pool, carrier) == 1;
+            let signed: bool8 = |types|::type_data_a(@typed.pool, carrier) == 1;
             mutable nodes: [|policy|::ShiftDagNode; 16];
             let plan: |policy|::SaturatingShiftPlan = |policy|::build_saturating_shift_left_dag(signed, @mutable nodes[..]);
             mutable values: [u32; 18];
@@ -41,7 +41,7 @@ machine emit_nodes(
     program: @mutable |ir|::LoweredProgram,
     block: u32,
     carrier: u32,
-    signed: bool,
+    signed: bool8,
     width: u64,
     nodes: @[|policy|::ShiftDagNode],
     plan: |policy|::SaturatingShiftPlan,

@@ -17,7 +17,7 @@ public machine primitive_expected_arity(
 
 public machine primitive_is_mutable(
     primitive: u64
-) -> bool {
+) -> bool8 {
     |col|::primitive_is_mutable(primitive)
 }
 

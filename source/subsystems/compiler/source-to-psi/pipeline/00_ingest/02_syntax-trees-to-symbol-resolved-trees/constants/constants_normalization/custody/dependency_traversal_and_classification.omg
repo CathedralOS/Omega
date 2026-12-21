@@ -38,17 +38,17 @@ public const DEP_NODE_TYPE_DECL: u8 = 1u8;
 public data CallTargetInput [copy] {
     symbol_kind: u8;
     parent_kind: u8;
-    parent_valid: bool;
-    is_trait_requirement: bool;
-    deferred_mode: bool;
-    follow_dependencies: bool;
+    parent_valid: bool8;
+    is_trait_requirement: bool8;
+    deferred_mode: bool8;
+    follow_dependencies: bool8;
 }
 
 public data CallDispatchAction [copy] {
     action: u8;
-    pending_target_observation: bool;
-    queue_machine_target: bool;
-    use_parent_as_machine: bool;
+    pending_target_observation: bool8;
+    queue_machine_target: bool8;
+    use_parent_as_machine: bool8;
 }
 
 public data OverloadSelectionResult [copy] {
@@ -61,9 +61,9 @@ public data DepWorkNode [copy] {
     symbol_kind: u8;
     child_start: u32;
     child_count: u32;
-    is_fixed_core: bool;
-    is_builtin_member: bool;
-    is_initializer_op: bool;
+    is_fixed_core: bool8;
+    is_builtin_member: bool8;
+    is_initializer_op: bool8;
 }
 
 public data DepClosureSummary [copy] {
@@ -76,7 +76,7 @@ public data DepClosureSummary [copy] {
 public machine classify_constant_call_target(
     input: CallTargetInput
 ) -> CallDispatchAction {
-    let trait_req: bool = input.symbol_kind == SYM_KIND_STATE && input.is_trait_requirement;
+    let trait_req: bool8 = input.symbol_kind == SYM_KIND_STATE && input.is_trait_requirement;
     match trait_req {
         true ->
             CallDispatchAction {
@@ -86,8 +86,8 @@ public machine classify_constant_call_target(
                 use_parent_as_machine: false
             },
         false -> {
-            let bound_req: bool = input.symbol_kind == SYM_KIND_STATE && input.parent_valid && input.parent_kind == SYM_KIND_CONFORMANCE_PARAM;
-            let logical_only: bool = input.symbol_kind == SYM_KIND_OPERATOR || input.symbol_kind == SYM_KIND_MACHINE_PARAM || bound_req;
+            let bound_req: bool8 = input.symbol_kind == SYM_KIND_STATE && input.parent_valid && input.parent_kind == SYM_KIND_CONFORMANCE_PARAM;
+            let logical_only: bool8 = input.symbol_kind == SYM_KIND_OPERATOR || input.symbol_kind == SYM_KIND_MACHINE_PARAM || bound_req;
             match logical_only {
                 true ->
                     CallDispatchAction {
@@ -106,7 +106,7 @@ public machine classify_constant_call_target(
                                 use_parent_as_machine: false
                             },
                         false -> {
-                            let math_or_prop: bool = input.symbol_kind == SYM_KIND_MATH_DEF || input.symbol_kind == SYM_KIND_PROPOSITION;
+                            let math_or_prop: bool8 = input.symbol_kind == SYM_KIND_MATH_DEF || input.symbol_kind == SYM_KIND_PROPOSITION;
                             match math_or_prop && input.deferred_mode {
                                 true ->
                                     CallDispatchAction {
@@ -116,7 +116,7 @@ public machine classify_constant_call_target(
                                         use_parent_as_machine: false
                                     },
                                 false -> {
-                                    let machine_state: bool = input.symbol_kind == SYM_KIND_STATE && input.parent_valid && input.parent_kind == SYM_KIND_MACHINE;
+                                    let machine_state: bool8 = input.symbol_kind == SYM_KIND_STATE && input.parent_valid && input.parent_kind == SYM_KIND_MACHINE;
                                     match machine_state {
                                         true ->
                                             CallDispatchAction {
@@ -154,15 +154,15 @@ public machine classify_constant_call_target(
 
 public machine classify_constant_call_query(
     builtin_kind: u8,
-    has_receiver: bool,
-    is_layout_spelling: bool,
-    deferred_mode: bool
+    has_receiver: bool8,
+    is_layout_spelling: bool8,
+    deferred_mode: bool8
 ) -> u8 {
-    let native_query: bool = builtin_kind == BUILTIN_CODE_LAYOUT && !has_receiver;
+    let native_query: bool8 = builtin_kind == BUILTIN_CODE_LAYOUT && !has_receiver;
     match native_query && !deferred_mode {
         true -> CALL_QUERY_ERROR_CODE_LAYOUT,
         false -> {
-            let address_query: bool = builtin_kind == BUILTIN_ADDRESS_OF && !has_receiver;
+            let address_query: bool8 = builtin_kind == BUILTIN_ADDRESS_OF && !has_receiver;
             match address_query && !deferred_mode {
                 true -> CALL_QUERY_ERROR_ADDRESS_OF,
                 false ->
@@ -326,13 +326,13 @@ machine push_dep_children(
 
 machine should_follow_type_decl(
     node: DepWorkNode,
-    follow_dependencies: bool,
-    declaration_readiness: bool
+    follow_dependencies: bool8,
+    declaration_readiness: bool8
 ) -> u8 {
     match follow_dependencies {
         false -> 0u8,
         true -> {
-            let is_math_or_prop: bool = node.symbol_kind == SYM_KIND_MATH_DEF || node.symbol_kind == SYM_KIND_PROPOSITION;
+            let is_math_or_prop: bool8 = node.symbol_kind == SYM_KIND_MATH_DEF || node.symbol_kind == SYM_KIND_PROPOSITION;
             match is_math_or_prop {
                 true ->
                     match declaration_readiness && !node.is_fixed_core && !node.is_builtin_member {
@@ -340,7 +340,7 @@ machine should_follow_type_decl(
                         false -> 0u8
                     },
                 false -> {
-                    let is_data_or_alias: bool = node.symbol_kind == SYM_KIND_DATA || node.symbol_kind == SYM_KIND_TYPE_ALIAS;
+                    let is_data_or_alias: bool8 = node.symbol_kind == SYM_KIND_DATA || node.symbol_kind == SYM_KIND_TYPE_ALIAS;
                     match is_data_or_alias {
                         true -> 2u8,
                         false -> 0u8
@@ -354,8 +354,8 @@ machine should_follow_type_decl(
 machine traverse_dep_loop(
     nodes: @[DepWorkNode],
     child_edges: @[u32],
-    follow_dependencies: bool,
-    declaration_readiness: bool,
+    follow_dependencies: bool8,
+    declaration_readiness: bool8,
     visited: @mutable [u8],
     work_stack: @mutable [u32],
     top: u64,
@@ -516,8 +516,8 @@ public machine traverse_constant_dependency_closure(
     nodes: @[DepWorkNode],
     child_edges: @[u32],
     root_node: u32,
-    follow_dependencies: bool,
-    declaration_readiness: bool,
+    follow_dependencies: bool8,
+    declaration_readiness: bool8,
     visited: @mutable [u8],
     work_stack: @mutable [u32]
 ) -> DepClosureSummary {

@@ -39,7 +39,7 @@ public data DeferredRefusal [copy] {
 
 public machine deferred_request_is_violation(
     request: u8
-) -> bool {
+) -> bool8 {
     request == REQ_UNDECLARED_CALL_NAME || request == REQ_UNDECLARED_VALUE_NAME || request == REQ_UNDECLARED_TYPE_NAME || request == REQ_CASE_CALLED_AS_MACHINE
         || request == REQ_MACHINE_CALLED_ON_DATA || request == REQ_CALL_RESULT_DOMAIN_MISMATCH || request == REQ_INVALID_STATIC_APPLICATION
 }
@@ -73,7 +73,7 @@ public machine refusal_declaration(
 machine same_declaration(
     left: |storage|::SymbolHandle,
     right: |storage|::SymbolHandle
-) -> bool {
+) -> bool8 {
     left.arena_index == right.arena_index && left.generation == right.generation
 }
 
@@ -81,7 +81,7 @@ machine precedes(
     row: DeferredRefusal,
     declaration: |storage|::SymbolHandle,
     request: u8
-) -> bool {
+) -> bool8 {
     row.declaration.arena_index < declaration.arena_index || (row.declaration.arena_index == declaration.arena_index && (row.declaration.generation < declaration.generation
         || (row.declaration.generation == declaration.generation && row.request < request)))
 }
@@ -177,13 +177,13 @@ machine retain_refusal(
     order: @mutable [u64],
     count: @mutable u64,
     refusal: DeferredRefusal
-) -> bool {
+) -> bool8 {
     let length: u64 = $count;
     match length <= rows.length && length <= order.length {
         false -> false,
         true -> {
             let position: u64 = insertion_position(@rows[..length], @order[..length], refusal.declaration, refusal.request);
-            let duplicate: bool = match position < length {
+            let duplicate: bool8 = match position < length {
                 false -> false,
                 true -> {
                     let index: u64 = row_index(order[position], length);
@@ -217,7 +217,7 @@ public machine record_deferred_refusal(
     rows: @mutable [DeferredRefusal],
     order: @mutable [u64],
     count: @mutable u64
-) -> bool {
+) -> bool8 {
     match request < REQ_KIND_COUNT && (lexical_owner.arena_index == 0u32 || |storage|::live_symbol(lexical_owner, generation, symbols.length)) {
         false -> false,
         true -> {

@@ -26,7 +26,7 @@ public machine with_stage02_tables_bufs<const Test: Stage02TablesTestFn>()
 }
 
 machine require_true(
-    ok: bool
+    ok: bool8
 )
     crashes? Trap {
     transition ok {
@@ -357,7 +357,7 @@ machine insert_spelled_reverse_loop(
 machine verify_spelled_sorted_64_loop(
     carriers: @[|si|::FixedIntCarrier],
     idx: u64
-) -> bool
+) -> bool8
     requires carriers.length == 64u64 && idx <= 64u64
     terminates by 64u64 - idx {
     transition idx == 64u64 {

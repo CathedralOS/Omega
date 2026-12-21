@@ -8,7 +8,7 @@ public trait SourceInputsTests {
 }
 
 machine require_true(
-    ok: bool
+    ok: bool8
 )
     crashes? Trap
     ensures ok {
@@ -52,7 +52,7 @@ public machine test_visibility_and_stratum_rules()
             package_root_id: 1u64
         }
     ];
-    let flags: [bool; 3] = [true, true, false];
+    let flags: [bool8; 3] = [true, true, false];
 
     // Product sees CurrentActivationExtension; Build does not cross dependency scopes.
     require_true(|si|::reference_can_see_declaration(@files[..], true, @flags[..], 0u64, true, 1u64));
@@ -107,7 +107,7 @@ public machine test_package_instance_and_rejoin_rules()
     require_true(|si|::product_description_visible(42u64, dep_pub, true, true, @deps[..], 2u64));
     require_true(!|si|::product_description_visible(42u64, dep_pub, true, false, @deps[..], 2u64));
 
-    let flags: [bool; 3] = [false, true, true];
+    let flags: [bool8; 3] = [false, true, true];
     let rejoins: [|si|::SourceRejoin; 1] = [|si|::SourceRejoin { original: 0u64, selected: 2u64 }];
     let joined: |si|::RejoinLookup = |si|::rejoined_source_id(3u64, false, @flags[..], @rejoins[..], 1u64, 0u64);
     let direct: |si|::RejoinLookup = |si|::rejoined_source_id(3u64, false, @flags[..], @rejoins[..], 1u64, 1u64);
@@ -189,7 +189,7 @@ public machine test_finalize_kept_packages_and_two_pointer_filter()
             package_root_id: 3u64
         }
     ];
-    let selected_flags: [bool; 5] = [true, true, false, true, true];
+    let selected_flags: [bool8; 5] = [true, true, false, true, true];
     mutable kept_packages: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
     let kept_count: u64 = |si|::finalize_kept_packages(@files[..], @selected_flags[..], @mutable kept_packages[..]);
     require_true(kept_count == 2u64);
@@ -224,9 +224,9 @@ public machine test_selected_file_scope_and_stratum_matrix()
 machine compare_visibility(
     importer: u8,
     target: u8,
-    base: bool,
-    current: bool,
-    dependency: bool
+    base: bool8,
+    current: bool8,
+    dependency: bool8
 )
     crashes? Trap {
     let source: |custody|::SourceFile = |custody|::SourceFile { dependency_scope: importer, .. };
@@ -269,7 +269,7 @@ public machine test_selected_ids_watermark_and_sparse_kept_packages()
     satisfies SourceInputsTests::run
     crashes? Trap {
     // Build selected_ids from explicit flags and maintain sorted order with O(1) append + dedup.
-    let flags: [bool; 6] = [false, true, false, true, false, true];
+    let flags: [bool8; 6] = [false, true, false, true, false, true];
     mutable sel_ids: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
     let n0: u64 = |si|::build_selected_ids(@flags[..], @mutable sel_ids[..]);
     require_true(n0 == 3u64 && sel_ids[0u64] == 1u64 && sel_ids[1u64] == 3u64 && sel_ids[2u64] == 5u64);
@@ -477,7 +477,7 @@ public machine test_toolchain_source_identities_matching_and_error_scoping()
         |si|::AdmittedToolchainDigest { state: |si|::TOOLCHAIN_DIGEST_OK, digest_tag: 200u64 },
         |si|::AdmittedToolchainDigest { state: |si|::TOOLCHAIN_DIGEST_ERR, digest_tag: 0u64 }
     ];
-    let empty_sel: [bool; 0] = [];
+    let empty_sel: [bool8; 0] = [];
     mutable out: [|si|::ToolchainIdentityRow; 4] = [
         |si|::ToolchainIdentityRow { source_id: 0u64, digest_tag: 0u64 },
         |si|::ToolchainIdentityRow { source_id: 0u64, digest_tag: 0u64 },
@@ -499,8 +499,8 @@ public machine test_toolchain_source_identities_matching_and_error_scoping()
     require_true(out[1u64].source_id == 3u64 && out[1u64].digest_tag == 300u64);
 
     // Positive 2: explicit selection masks out source_id 4 even when keep_flags is all-true.
-    let all_keep: [bool; 5] = [true, true, true, true, true];
-    let explicit_sel: [bool; 5] = [true, true, true, false, false];
+    let all_keep: [bool8; 5] = [true, true, true, true, true];
+    let explicit_sel: [bool8; 5] = [true, true, true, false, false];
     let masked_res: |si|::ToolchainIdentityMatchResult = |si|::toolchain_source_identities_matching(
         @files[..],
         @digests[..],

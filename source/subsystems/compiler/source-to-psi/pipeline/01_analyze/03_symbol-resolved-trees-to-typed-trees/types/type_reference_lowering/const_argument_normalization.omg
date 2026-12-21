@@ -15,13 +15,13 @@ public const HOLDER_ACTION_RECORD_REFUSALS: u8 = 1u8;
 
 public data IndexSlot [copy] {
     arena_index: u32;
-    needs_admission: bool;
+    needs_admission: bool8;
 }
 
 public data DomainNormalizationPlan [copy] {
     strategy: u8;
-    needs_domain_clone: bool;
-    needs_complete_vec: bool;
+    needs_domain_clone: bool8;
+    needs_complete_vec: bool8;
     admission_count: u64;
 }
 
@@ -33,7 +33,7 @@ public data ArityMismatchDemandPlan [copy] {
 public data HolderDedupSummary [copy] {
     action: u8;
     unique_count: u64;
-    was_already_sorted: bool;
+    was_already_sorted: bool8;
 }
 
 machine count_needing_admission(
@@ -64,7 +64,7 @@ machine count_needing_admission(
 // - generic-carrier domains extract the implicit carrier argument first
 public machine plan_domain_index_normalization(
     indices: @[IndexSlot],
-    has_carrier_binding: bool
+    has_carrier_binding: bool8
 ) -> DomainNormalizationPlan {
     transition indices.length == 0u64 {
         true -> DomainNormalizationPlan {
@@ -119,7 +119,7 @@ machine count_frontier_demanded(
         false -> acc,
         true -> {
             let slot: IndexSlot = arguments[cursor];
-            let demanded: bool = slot.arena_index > frontier && slot.needs_admission;
+            let demanded: bool8 = slot.arena_index > frontier && slot.needs_admission;
             let next_acc: u64 = match demanded {
                 true -> acc + 1u64,
                 false -> acc
@@ -148,9 +148,9 @@ public machine plan_arity_mismatch_demand(
 machine check_sorted_valid_loop(
     raw_holders: @[u32],
     cursor: u64,
-    has_prev: bool,
+    has_prev: bool8,
     prev: u32
-) -> bool
+) -> bool8
     requires cursor <= raw_holders.length
     terminates by raw_holders.length - cursor {
     transition cursor == raw_holders.length {
@@ -303,7 +303,7 @@ machine dedup_sorted_holders_loop(
         false -> write_index,
         true -> {
             let candidate: u32 = out[read_index];
-            let keep: bool = match write_index == 0u64 {
+            let keep: bool8 = match write_index == 0u64 {
                 true -> true,
                 false -> out[write_index - 1u64] != candidate
             };
@@ -326,7 +326,7 @@ public machine dedup_deferred_holders(
     unique_out: @mutable [u32]
 ) -> HolderDedupSummary
     requires raw_holders.length <= unique_out.length {
-    let already_sorted: bool = check_sorted_valid_loop(raw_holders, 0u64, false, 0u32);
+    let already_sorted: bool8 = check_sorted_valid_loop(raw_holders, 0u64, false, 0u32);
     let valid_count: u64 = collect_valid_holders_loop(raw_holders, 0u64, unique_out, 0u64);
     match !already_sorted && valid_count > 1u64 {
         true -> sort_holders_heapsort(unique_out, valid_count),
@@ -369,9 +369,9 @@ public machine classify_application_arg_storage(
 }
 
 machine any_const_or_value_param_step(
-    param_is_const_or_value: @[bool],
+    param_is_const_or_value: @[bool8],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= param_is_const_or_value.length
     terminates by param_is_const_or_value.length - idx {
     match idx >= param_is_const_or_value.length {
@@ -387,8 +387,8 @@ machine any_const_or_value_param_step(
 // Mirrors hoisting the `Const | Value` parameter check once before the
 // per-argument normalization loop in `replacements_in_cohort`.
 public machine should_enter_const_arg_normalization_loop(
-    param_is_const_or_value: @[bool],
+    param_is_const_or_value: @[bool8],
     arg_count: u64
-) -> bool {
+) -> bool8 {
     arg_count > 0u64 && any_const_or_value_param_step(param_is_const_or_value, 0u64)
 }

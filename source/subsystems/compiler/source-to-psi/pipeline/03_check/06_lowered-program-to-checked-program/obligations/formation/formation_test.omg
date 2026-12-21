@@ -12,7 +12,7 @@ public trait Stage06FormationTests {
 }
 
 machine expect_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     match cond {

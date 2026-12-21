@@ -65,7 +65,7 @@ public data CheckRefusal [copy] {
 // Mathematical endpoints for single-word signed and unsigned values.
 // Unknown intervals carry no proof, including at control-flow joins.
 public data Interval [copy] {
-    known: bool;
+    known: bool8;
     minimum: i128;
     maximum: i128;
 }
@@ -127,8 +127,8 @@ public data CheckedCalls {
 }
 
 public data CheckedProgramVerdict {
-    initialized: bool;
-    admitted: bool;
+    initialized: bool8;
+    admitted: bool8;
     checked_machine_count: u32;
     checked_block_count: u32;
     checked_inst_count: u32;
@@ -142,7 +142,7 @@ public data CheckedProgramVerdict {
     // Explicit exclusive endpoint validated against this window's source.
     window_end: [u32; MAX_CHECKED_VALUES];
     // Definedness and a known result range are separate proof facts.
-    exact_arithmetic_proved: [bool; MAX_CHECKED_VALUES];
+    exact_arithmetic_proved: [bool8; MAX_CHECKED_VALUES];
     operand_order: [ValueOrder; MAX_CHECKED_VALUES];
     bounded_sum: [BoundedSum; MAX_CHECKED_VALUES];
     // Indexed by SSA definition. Zero means no transfer. A move names
@@ -162,13 +162,13 @@ public data CheckedProgramVerdict {
 
 public machine is_ok(
     verdict: @CheckedProgramVerdict
-) -> bool {
+) -> bool8 {
     verdict.refusal.kind == CHECK_REFUSAL_NONE
 }
 
 public machine is_admitted(
     verdict: @CheckedProgramVerdict
-) -> bool {
+) -> bool8 {
     verdict.admitted && verdict.refusal.kind == CHECK_REFUSAL_NONE
 }
 
@@ -201,7 +201,7 @@ public machine init_checked_verdict(
 ) {
     // A caller can supply a populated verdict without going through this
     // initializer. Inspect its header before discarding the previous result.
-    let reused: bool = verdict.initialized || verdict.admitted || verdict.refusal.kind != CHECK_REFUSAL_NONE || verdict.checked_machine_count != 0
+    let reused: bool8 = verdict.initialized || verdict.admitted || verdict.refusal.kind != CHECK_REFUSAL_NONE || verdict.checked_machine_count != 0
         || verdict.checked_block_count != 0 || verdict.checked_inst_count != 0 || verdict.discharged_obligations != 0 || verdict.unproved_obligations != 0
         || verdict.calls.count != 0;
     verdict.initialized = true;
@@ -229,7 +229,7 @@ public machine init_checked_verdict(
             verdict.window_end = zero_value::<[u32; MAX_CHECKED_VALUES]>();
             verdict.guarded_index = zero_value::<[GuardedIndex; MAX_CHECKED_VALUES]>();
             verdict.index_minimum_length = zero_value::<[u64; MAX_CHECKED_VALUES]>();
-            verdict.exact_arithmetic_proved = zero_value::<[bool; MAX_CHECKED_VALUES]>();
+            verdict.exact_arithmetic_proved = zero_value::<[bool8; MAX_CHECKED_VALUES]>();
             verdict.operand_order = zero_value::<[ValueOrder; MAX_CHECKED_VALUES]>();
             verdict.bounded_sum = zero_value::<[BoundedSum; MAX_CHECKED_VALUES]>();
             verdict.moved_into_argument = zero_value::<[u32; MAX_CHECKED_VALUES]>();

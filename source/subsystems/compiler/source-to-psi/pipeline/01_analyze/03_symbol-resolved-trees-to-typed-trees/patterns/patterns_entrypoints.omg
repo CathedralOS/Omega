@@ -8,8 +8,8 @@ use equality_and_propositions.omg as eqp;
 public machine subject_type_allows_shared_read(
     types: @[|ex_ss|::SubjectTypeNode],
     start_index: u32,
-    initially_shared: bool
-) -> bool
+    initially_shared: bool8
+) -> bool8
     requires types.length <= 1048576u64 {
     |ex_ss|::classify_shared_read_type(types, start_index, initially_shared)
 }
@@ -17,14 +17,14 @@ public machine subject_type_allows_shared_read(
 public machine subject_type_is_scalar_value(
     types: @[|ex_ss|::SubjectTypeNode],
     start_index: u32
-) -> bool
+) -> bool8
     requires types.length <= 1048576u64 {
     |ex_ss|::classify_scalar_value_type(types, start_index)
 }
 
 // Wires direct module `data_patterns`.
 public machine pattern_check_head_agreement(
-    head_is_variant: bool,
+    head_is_variant: bool8,
     head_symbol: u32,
     head_owner_sum_symbol: u32,
     head_kind: u8,
@@ -38,7 +38,7 @@ public machine pattern_check_head_agreement(
 public machine pattern_is_proposition_call_target(
     symbols: @[|eqp|::StaticSymInfo],
     target_symbol: u32,
-    target_valid: bool
-) -> bool {
+    target_valid: bool8
+) -> bool8 {
     |eqp|::is_proposition_call_target(symbols, target_symbol, target_valid)
 }

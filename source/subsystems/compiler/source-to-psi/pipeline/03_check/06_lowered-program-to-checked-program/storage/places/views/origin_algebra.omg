@@ -86,20 +86,20 @@ public machine empty_origin_atom(
 
 public machine step_kind_is_valid(
     step_kind: u64
-) -> bool {
+) -> bool8 {
     step_kind == STEP_FIELD || step_kind == STEP_FIXED_INDEX || step_kind == STEP_DYNAMIC_INDEX || step_kind == STEP_SUBSLICE || step_kind == STEP_ALL_ELEMENTS
         || step_kind == STEP_REBORROW
 }
 
 public machine permission_is_valid(
     permission: u64
-) -> bool {
+) -> bool8 {
     permission == PERM_OWNED || permission == PERM_SHARED || permission == PERM_MUTABLE || permission == PERM_WRITE_ONLY
 }
 
 public machine permission_is_exclusive(
     permission: u64
-) -> bool {
+) -> bool8 {
     permission == PERM_MUTABLE || permission == PERM_WRITE_ONLY
 }
 
@@ -111,8 +111,8 @@ public machine permission_is_exclusive(
 public machine permission_covers(
     parent_permission: u64,
     child_permission: u64,
-    upgrades_shared: bool
-) -> bool {
+    upgrades_shared: bool8
+) -> bool8 {
     match permission_is_valid(parent_permission) && permission_is_valid(child_permission) {
         false -> false,
         true ->
@@ -136,7 +136,7 @@ public machine permission_covers(
 public machine attenuate_permission(
     base_permission: u64,
     requested_permission: u64,
-    upgrades_shared: bool
+    upgrades_shared: bool8
 ) -> u64 {
     match permission_covers(base_permission, requested_permission, upgrades_shared) {
         true -> requested_permission,
@@ -147,7 +147,7 @@ public machine attenuate_permission(
 public machine origin_step_equal(
     left_step: OriginStep,
     right_step: OriginStep
-) -> bool {
+) -> bool8 {
     left_step.kind == right_step.kind && left_step.selector == right_step.selector && left_step.extent == right_step.extent
 }
 
@@ -155,7 +155,7 @@ public machine origin_step_equal(
 public machine origin_step_covered_by(
     child_step: OriginStep,
     parent_step: OriginStep
-) -> bool {
+) -> bool8 {
     match step_kind_is_valid(child_step.kind) && step_kind_is_valid(parent_step.kind) {
         false -> false,
         true ->
@@ -182,7 +182,7 @@ public machine origin_step_covered_by(
 public machine origin_steps_overlap(
     left_step: OriginStep,
     right_step: OriginStep
-) -> bool {
+) -> bool8 {
     match step_kind_is_valid(left_step.kind) && step_kind_is_valid(right_step.kind) {
         false -> true,
         true ->
@@ -232,7 +232,7 @@ machine steps_prefix_covered_loop(
     parent_start: u64,
     parent_len: u64,
     step_index: u64
-) -> bool
+) -> bool8
     requires child_start <= child_steps.length
     requires parent_start <= parent_steps.length
     requires parent_len <= child_steps.length - child_start
@@ -256,7 +256,7 @@ machine steps_exact_equal_loop(
     right_start: u64,
     step_len: u64,
     step_index: u64
-) -> bool
+) -> bool8
     requires left_start <= left_steps.length
     requires right_start <= right_steps.length
     requires step_len <= left_steps.length - left_start
@@ -278,8 +278,8 @@ public machine origin_atom_equal(
     left_steps: @[OriginStep],
     right_atom: OriginAtom,
     right_steps: @[OriginStep]
-) -> bool {
-    let headers_match: bool = left_atom.root_place == right_atom.root_place && left_atom.root_version == right_atom.root_version && left_atom.step_len == right_atom.step_len
+) -> bool8 {
+    let headers_match: bool8 = left_atom.root_place == right_atom.root_place && left_atom.root_version == right_atom.root_version && left_atom.step_len == right_atom.step_len
         && left_atom.permission == right_atom.permission;
     match headers_match {
         false -> false,
@@ -303,7 +303,7 @@ public machine origin_atom_covered_by(
     child_steps: @[OriginStep],
     parent_atom: OriginAtom,
     parent_steps: @[OriginStep],
-    upgrades_shared: bool
+    upgrades_shared: bool8
 ) -> u64 {
     match child_atom.root_place != parent_atom.root_place {
         true -> ORIGIN_ERR_MISSING_OWNER,
@@ -347,7 +347,7 @@ machine find_covering_parent_loop(
     parent_count: u64,
     parent_steps: @[OriginStep],
     parent_index: u64,
-    upgrades_shared: bool,
+    upgrades_shared: bool8,
     best_error: u64
 ) -> u64
     requires parent_count <= parent_atoms.length
@@ -389,7 +389,7 @@ machine all_children_covered_loop(
     parent_count: u64,
     parent_steps: @[OriginStep],
     child_index: u64,
-    upgrades_shared: bool
+    upgrades_shared: bool8
 ) -> u64
     requires child_count <= child_atoms.length
     requires parent_count <= parent_atoms.length
@@ -435,7 +435,7 @@ public machine origin_set_covered_by(
     parent_atoms: @[OriginAtom],
     parent_count: u64,
     parent_steps: @[OriginStep],
-    upgrades_shared: bool
+    upgrades_shared: bool8
 ) -> u64
     requires child_count <= child_atoms.length
     requires parent_count <= parent_atoms.length {
@@ -452,7 +452,7 @@ machine steps_overlap_loop(
     right_start: u64,
     common_len: u64,
     step_index: u64
-) -> bool
+) -> bool8
     requires left_start <= left_steps.length
     requires right_start <= right_steps.length
     requires common_len <= left_steps.length - left_start
@@ -476,8 +476,8 @@ public machine origin_atoms_conflict(
     right_atom: OriginAtom,
     right_steps: @[OriginStep]
 ) -> u64 {
-    let left_exclusive: bool = permission_is_exclusive(left_atom.permission);
-    let right_exclusive: bool = permission_is_exclusive(right_atom.permission);
+    let left_exclusive: bool8 = permission_is_exclusive(left_atom.permission);
+    let right_exclusive: bool8 = permission_is_exclusive(right_atom.permission);
     match !left_exclusive && !right_exclusive {
         true -> ORIGIN_CONFLICT_NONE,
         false ->
@@ -488,9 +488,9 @@ public machine origin_atoms_conflict(
                         true -> left_atom.step_len,
                         false -> right_atom.step_len
                     };
-                    let bounds_ok: bool = left_atom.step_start <= left_steps.length && common_len <= left_steps.length - left_atom.step_start
+                    let bounds_ok: bool8 = left_atom.step_start <= left_steps.length && common_len <= left_steps.length - left_atom.step_start
                         && right_atom.step_start <= right_steps.length && common_len <= right_steps.length - right_atom.step_start;
-                    let overlaps: bool = match bounds_ok {
+                    let overlaps: bool8 = match bounds_ok {
                         false -> true,
                         true -> steps_overlap_loop(left_steps, left_atom.step_start, right_steps, right_atom.step_start, common_len, 0u64)
                     };
@@ -537,7 +537,7 @@ machine atom_exists_in_range_loop(
     out_count: u64,
     out_steps: @[OriginStep],
     scan_index: u64
-) -> bool
+) -> bool8
     requires out_count <= out_atoms.length
     requires scan_index <= out_count
     terminates by out_count - scan_index {
@@ -555,7 +555,7 @@ machine last_step_is_reborrow(
     steps: @[OriginStep],
     step_start: u64,
     step_len: u64
-) -> bool
+) -> bool8
     requires step_start <= steps.length
     requires step_len <= steps.length - step_start {
     match step_len > 0u64 {
@@ -577,7 +577,7 @@ machine origin_project_loop(
     atom_index: u64,
     projected_step: OriginStep,
     requested_permission: u64,
-    upgrades_shared: bool,
+    upgrades_shared: bool8,
     out_atoms: @mutable [OriginAtom],
     out_atom_count: u64,
     out_steps: @mutable [OriginStep],
@@ -612,7 +612,7 @@ machine origin_project_loop(
                             },
                         true -> {
                             // Normalize consecutive Reborrow steps into one step.
-                            let skip_redundant_reborrow: bool = projected_step.kind == STEP_REBORROW && last_step_is_reborrow(
+                            let skip_redundant_reborrow: bool8 = projected_step.kind == STEP_REBORROW && last_step_is_reborrow(
                                 source_steps,
                                 source_atom.step_start,
                                 source_atom.step_len
@@ -676,7 +676,7 @@ public machine origin_project(
     source_steps: @[OriginStep],
     projected_step: OriginStep,
     requested_permission: u64,
-    upgrades_shared: bool,
+    upgrades_shared: bool8,
     out_atoms: @mutable [OriginAtom],
     out_steps: @mutable [OriginStep]
 ) -> OriginMutationResult
@@ -735,7 +735,7 @@ machine origin_append_unique_loop(
             },
         true -> {
             let candidate: OriginAtom = source_atoms[atom_index];
-            let duplicate: bool = atom_exists_in_range_loop(candidate, source_steps, @out_atoms[..], out_atom_count, @out_steps[..], 0u64);
+            let duplicate: bool8 = atom_exists_in_range_loop(candidate, source_steps, @out_atoms[..], out_atom_count, @out_steps[..], 0u64);
             match duplicate {
                 true ->
                     origin_append_unique_loop(source_atoms, source_count, source_steps, atom_index + 1u64, out_atoms, out_atom_count, out_steps, out_step_count),

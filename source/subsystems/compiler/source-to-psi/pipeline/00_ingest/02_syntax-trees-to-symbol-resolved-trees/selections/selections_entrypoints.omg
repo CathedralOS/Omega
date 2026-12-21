@@ -13,9 +13,9 @@ use member_index.omg as mi;
 use sorted_handles.omg as seh;
 
 public machine sel_validate_conformance_reference_selection(
-    has_authored_span: bool,
-    realization_symbol_valid: bool
-) -> bool {
+    has_authored_span: bool8,
+    realization_symbol_valid: bool8
+) -> bool8 {
     |sel_ledger|::validate_conformance_reference_selection(has_authored_span, realization_symbol_valid)
 }
 
@@ -33,22 +33,22 @@ public machine sel_lookup_single_conformance_member_machine(
 public machine sel_conformance_symbol_handle_valid(
     arena_index: u32,
     generation: u32
-) -> bool {
+) -> bool8 {
     let invalid: |sel_conf|::SymbolHandle = |sel_conf|::invalid_symbol_handle();
     let probe: |sel_conf|::SymbolHandle = |sel_conf|::SymbolHandle { arena_index: arena_index, generation: generation };
     !|sel_conf|::symbol_handles_equal(probe, invalid) && |sel_conf|::symbol_handle_is_valid(probe)
 }
 
 public machine sel_data_needs_carrier_binder_scan(
-    param_is_type: @[bool]
-) -> bool {
+    param_is_type: @[bool8]
+) -> bool8 {
     |sel_dom_ep|::dts_data_needs_carrier_binder_scan(param_is_type)
 }
 
 public machine sel_validate_service_application(
-    service_is_generic: bool,
-    has_arguments: bool,
-    has_lifetime_arguments: bool
+    service_is_generic: bool8,
+    has_arguments: bool8,
+    has_lifetime_arguments: bool8
 ) -> u32 {
     |sel_svc|::validate_service_application(service_is_generic, has_arguments, has_lifetime_arguments)
 }
@@ -72,6 +72,6 @@ public machine sel_member_index_reset(
 
 public machine sel_expr_handle_key_is_valid(
     key: |seh|::ExprHandleKey
-) -> bool {
+) -> bool8 {
     |seh|::ehk_is_valid(key)
 }

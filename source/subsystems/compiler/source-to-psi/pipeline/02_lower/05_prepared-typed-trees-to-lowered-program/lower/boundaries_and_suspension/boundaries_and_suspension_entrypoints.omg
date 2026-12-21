@@ -16,8 +16,8 @@ public machine publish_external_providers(
     existing_external_providers: u64,
     rows: @[|external_providers|::ExternalProviderSpec],
     row_count: u64,
-    has_typed_source: bool,
-    has_toolchain_sources: bool
+    has_typed_source: bool8,
+    has_toolchain_sources: bool8
 ) -> |external_providers|::PublishProvidersResult {
     |external_providers|::publish_external_providers(existing_external_providers, rows, row_count, has_typed_source, has_toolchain_sources)
 }

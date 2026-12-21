@@ -9,7 +9,7 @@ use driver/source_batch/parse_source_batch.omg as batch;
 use driver/source_batch/resolve_source_batch.omg as resolve_batch;
 
 machine check(
-    ok: bool
+    ok: bool8
 )
     crashes? Trap
     ensures ok {
@@ -76,8 +76,8 @@ machine check_value(
 machine application(
     entry: @[u8],
     policy: @[u8],
-    imported: bool,
-    valid: bool
+    imported: bool8,
+    valid: bool8
 )
     crashes? Trap {
     mutable storage: [u8; 512];
@@ -234,7 +234,7 @@ machine check_instance(
 machine imported_alias(
     user: @[u8],
     library: @[u8],
-    installed: bool,
+    installed: bool8,
     expected: AliasResult
 )
     crashes? Trap {

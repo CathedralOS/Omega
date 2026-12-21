@@ -11,7 +11,7 @@ public trait ByteViewsAndPredicatesTests {
 }
 
 machine assert_true(
-    condition: bool
+    condition: bool8
 )
     ensures condition
     crashes? Trap {
@@ -36,7 +36,7 @@ machine make_empty_term(
 }
 
 machine make_bool_term(
-    value: bool
+    value: bool8
 ) -> |byte_views_and_predicates|::BytePredicateTerm {
     |byte_views_and_predicates|::BytePredicateTerm {
         term_kind: |byte_views_and_predicates|::TERM_BOOLEAN_CONST,
@@ -51,7 +51,7 @@ machine make_bool_term(
 machine make_symbolic_term(
     predicate_kind: u64,
     root_place: u64,
-    has_non_empty_path: bool
+    has_non_empty_path: bool8
 ) -> |byte_views_and_predicates|::BytePredicateTerm {
     |byte_views_and_predicates|::BytePredicateTerm {
         term_kind: |byte_views_and_predicates|::TERM_PREDICATE_SYMBOLIC,
@@ -1076,7 +1076,7 @@ public machine test_rank_storage_kept_repeated_extent_and_extent_contents()
     // Predecessors: 0:[], 1:[0, 2], 2:[1], 3:[2].
     let pred_offsets: [u64; 5] = [0u64, 0u64, 2u64, 3u64, 4u64];
     let pred_blocks: [u64; 4] = [0u64, 2u64, 1u64, 2u64];
-    mutable seen: [bool; 4];
+    mutable seen: [bool8; 4];
     mutable stack: [u64; 8];
     assert_true(!|byte_views_and_predicates|::is_repeated_extent_block(0u64, 4u64, @pred_offsets[..], @pred_blocks[..], @mutable seen[..], @mutable stack[..]));
     assert_true(|byte_views_and_predicates|::is_repeated_extent_block(1u64, 4u64, @pred_offsets[..], @pred_blocks[..], @mutable seen[..], @mutable stack[..]));
@@ -1717,7 +1717,7 @@ public machine test_byte_source_resolution_saved_predicates_and_literal_byte_at(
     // is_repeated_extent_block must conservatively return true on stack overflow, invalid CSR spans, or OOB origin block.
     let pred_offsets: [u64; 4] = [0u64, 0u64, 0u64, 2u64];
     let pred_blocks: [u64; 2] = [0u64, 1u64];
-    mutable seen: [bool; 3];
+    mutable seen: [bool8; 3];
     mutable tiny_stack: [u64; 1];
     assert_true(|byte_views_and_predicates|::is_repeated_extent_block(
         2u64,

@@ -7,7 +7,7 @@ public trait Stage06VerdictTests {
 }
 
 machine expect_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition cond {
@@ -149,8 +149,8 @@ public machine test_select_impossible_authored_arms()
     ];
     let sorted_impossible: [u32; 4] = [10u32, 11u32, 12u32, 14u32];
     mutable reachable_spans: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
-    mutable is_impossible: [bool; 5] = [false, false, false, false, false];
-    mutable keep_flags: [bool; 5] = [false, false, false, false, false];
+    mutable is_impossible: [bool8; 5] = [false, false, false, false, false];
+    mutable keep_flags: [bool8; 5] = [false, false, false, false, false];
     let zcand: |vp|::SpannedCandidateRow = |vp|::SpannedCandidateRow { span_key: 0u64, branch_index: 0u64 };
     mutable spanned_cands: [|vp|::SpannedCandidateRow; 5] = [zcand, zcand, zcand, zcand, zcand];
     mutable out_indices: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];

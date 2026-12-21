@@ -34,9 +34,9 @@ public data PlaceRow [copy] {
 }
 
 public data WriteCeiling [copy] {
-    valid: bool;
-    permits_borrow_upgrade: bool;
-    permits_raw_memory_write: bool;
+    valid: bool8;
+    permits_borrow_upgrade: bool8;
+    permits_raw_memory_write: bool8;
 }
 
 public data LogRowSummary [copy] {
@@ -59,7 +59,7 @@ public data RootWriteBucket [copy] {
 }
 
 public data ReachingSlice [copy] {
-    use_single_root: bool;
+    use_single_root: bool8;
     start: u64;
     end: u64;
 }
@@ -69,7 +69,7 @@ machine seg_pair_less_than(
     a_payload: u64,
     b_kind: u64,
     b_payload: u64
-) -> bool {
+) -> bool8 {
     a_kind < b_kind || (a_kind == b_kind && a_payload < b_payload)
 }
 
@@ -94,7 +94,7 @@ machine verify_roots_step(
     roots: @[RootEntry],
     places: @[PlaceRow],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= roots.length
     terminates by roots.length - idx {
     match idx < roots.length {
@@ -116,7 +116,7 @@ machine verify_roots_step(
 }
 
 machine clear_indexed_flags(
-    indexed: @mutable [bool],
+    indexed: @mutable [bool8],
     idx: u64
 )
     requires idx <= indexed.length
@@ -134,11 +134,11 @@ machine verify_children_step(
     place_id: u64,
     places: @[PlaceRow],
     children_pool: @[u64],
-    indexed: @mutable [bool],
+    indexed: @mutable [bool8],
     base_offset: u64,
     child_len: u64,
     offset: u64,
-    has_prev: bool,
+    has_prev: bool8,
     prev_kind: u64,
     prev_payload: u64
 ) -> u64
@@ -156,7 +156,7 @@ machine verify_children_step(
                     match crow.origin_kind == ORIGIN_PROJECTION && crow.origin_root_or_parent == place_id {
                         false -> INTERN_BAD_CHILD_PARENT,
                         true -> {
-                            let ordered: bool = !has_prev || seg_pair_less_than(prev_kind, prev_payload, crow.seg_kind, crow.seg_payload);
+                            let ordered: bool8 = !has_prev || seg_pair_less_than(prev_kind, prev_payload, crow.seg_kind, crow.seg_payload);
                             match ordered {
                                 false -> INTERN_UNSORTED_CHILDREN,
                                 true -> {
@@ -187,7 +187,7 @@ machine verify_places_step(
     roots: @[RootEntry],
     places: @[PlaceRow],
     children_pool: @[u64],
-    indexed: @mutable [bool],
+    indexed: @mutable [bool8],
     place_id: u64
 ) -> u64
     requires places.length <= indexed.length
@@ -197,7 +197,7 @@ machine verify_places_step(
         false -> INTERN_OK,
         true -> {
             let row: PlaceRow = places[place_id];
-            let listed: bool = match row.origin_kind == ORIGIN_ROOT {
+            let listed: bool8 = match row.origin_kind == ORIGIN_ROOT {
                 true -> find_root_place(roots, row.origin_root_or_parent, 0u64) == place_id,
                 false -> row.origin_kind == ORIGIN_PROJECTION && row.origin_root_or_parent < place_id && indexed[place_id]
             };
@@ -235,7 +235,7 @@ public machine places_are_interned(
     roots: @[RootEntry],
     places: @[PlaceRow],
     children_pool: @[u64],
-    indexed_scratch: @mutable [bool]
+    indexed_scratch: @mutable [bool8]
 ) -> u64 {
     match places.length <= indexed_scratch.length {
         false -> INTERN_UNLISTED_PLACE,
@@ -254,7 +254,7 @@ public machine places_are_interned(
 public machine sorted_contains_u64(
     sorted: @[u64],
     needle: u64
-) -> bool {
+) -> bool8 {
     sorted_contains_step(sorted, needle, 0u64, sorted.length)
 }
 
@@ -263,7 +263,7 @@ machine sorted_contains_step(
     needle: u64,
     lo: u64,
     hi: u64
-) -> bool
+) -> bool8
     requires lo <= hi && hi <= sorted.length
     terminates by hi - lo {
     match lo < hi {
@@ -295,11 +295,11 @@ machine sorted_contains_step(
 
 // Mirrors `log.rs::Storage::native_write_ceiling`.
 public machine native_write_ceiling(
-    has_contract: bool,
+    has_contract: bool8,
     service_reach: @[u64],
-    has_upgrade_service: bool,
+    has_upgrade_service: bool8,
     upgrade_service_id: u64,
-    has_raw_write_service: bool,
+    has_raw_write_service: bool8,
     raw_write_service_id: u64
 ) -> WriteCeiling {
     match has_contract {
@@ -316,8 +316,8 @@ public machine native_write_ceiling(
                         permits_raw_memory_write: false
                     },
                 false -> {
-                    let can_upgrade: bool = has_upgrade_service && sorted_contains_u64(service_reach, upgrade_service_id);
-                    let can_raw_write: bool = has_raw_write_service && sorted_contains_u64(service_reach, raw_write_service_id);
+                    let can_upgrade: bool8 = has_upgrade_service && sorted_contains_u64(service_reach, upgrade_service_id);
+                    let can_raw_write: bool8 = has_raw_write_service && sorted_contains_u64(service_reach, raw_write_service_id);
                     WriteCeiling {
                         valid: true,
                         permits_borrow_upgrade: can_upgrade,
@@ -601,7 +601,7 @@ machine clear_written_roots_step(
 machine mark_written_roots_step(
     written_root_ids: @[u64],
     pos: u64,
-    prev_has: bool,
+    prev_has: bool8,
     prev_root: u64,
     words: @mutable [u64]
 ) -> u64
@@ -650,7 +650,7 @@ public machine build_written_roots_bitset(
 public machine written_roots_contains(
     words: @[u64],
     root_id: u64
-) -> bool {
+) -> bool8 {
     match root_id == 0u64 {
         true -> false,
         false -> {

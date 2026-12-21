@@ -50,11 +50,11 @@ public const MATH_TOKEN_ARROW: u32 = 7u32;
 
 // Mirrors `machines.rs::parse_machine` header/clause validation.
 public machine validate_machine_declaration_header(
-    has_operator_spelling: bool,
-    has_satisfies: bool,
-    at_retired_via: bool,
+    has_operator_spelling: bool8,
+    has_satisfies: bool8,
+    at_retired_via: bool8,
     admitted_same_stack_bytes: u64,
-    is_bodyless: bool
+    is_bodyless: bool8
 ) -> u32 {
     match has_operator_spelling && has_satisfies {
         true -> MACHINE_HEADER_ERR_OPERATOR_WITH_SATISFIES,
@@ -74,10 +74,10 @@ public machine validate_machine_declaration_header(
 
 // Mirrors `mathematical_bindings.rs::parse_let_definition` header and body checks.
 public machine validate_mathematical_let_header(
-    has_lifetime_parameters: bool,
-    has_conformance_bounds: bool,
-    is_boundary: bool,
-    at_semicolon_after_type: bool
+    has_lifetime_parameters: bool8,
+    has_conformance_bounds: bool8,
+    is_boundary: bool8,
+    at_semicolon_after_type: bool8
 ) -> u32 {
     match has_lifetime_parameters {
         true -> MATH_LET_ERR_LIFETIMES,
@@ -105,7 +105,7 @@ public machine validate_mathematical_let_header(
 public machine opens_dependent_arrow_binder_prefix(
     tokens: @[u32],
     start_index: u64
-) -> bool
+) -> bool8
     requires start_index <= tokens.length {
     let token_count: u64 = tokens.length;
     transition start_index < token_count {
@@ -248,7 +248,7 @@ public machine machines_math_publish_effects(
     pending: @mutable |effects|::Pending,
     item: @mutable |syntax|::Machine,
     table: @mutable |trees|::SyntaxTreeTables
-) -> bool {
+) -> bool8 {
     |effects|::publish(pending, item, table)
 }
 
@@ -264,7 +264,7 @@ public machine machines_math_facts_assembly_clause(
     source: @[u8],
     stream: @|tokens|::CompactTokenStream,
     cursor: |input|::ParserCursor
-) -> bool {
+) -> bool8 {
     |facts|::assembly_clause(source, stream, cursor)
 }
 
@@ -275,9 +275,9 @@ public machine machines_math_parse_machine_prefix(
     table: @mutable |trees|::SyntaxTreeTables,
     stream: @|tokens|::CompactTokenStream,
     cursor: |input|::ParserCursor,
-    is_public: bool,
-    boundary: bool,
-    assembly_body: bool,
+    is_public: bool8,
+    boundary: bool8,
+    assembly_body: bool8,
     trait_name: |ids|::Identifier,
     generation: u32,
     members: @mutable [|ids|::Identifier],

@@ -31,9 +31,9 @@ public machine ca_resolve_array_literal_destination(
 
 public machine ca_infer_array_literal_carrier(
     element_types: @[u32],
-    has_destination: bool,
-    receiving_valid: bool,
-    receiving_is_slice: bool,
+    has_destination: bool8,
+    receiving_valid: bool8,
+    receiving_is_slice: bool8,
     receiving_element_type: u32
 ) -> |ca_ci|::ArrayCarrierResult {
     |ca_ci|::infer_array_literal_carrier(element_types, has_destination, receiving_valid, receiving_is_slice, receiving_element_type)

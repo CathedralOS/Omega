@@ -73,7 +73,7 @@ public data ParallelLexPool [linear] {
 }
 
 public data ParallelLexSummary [copy] {
-    ok: bool;
+    ok: bool8;
     total_tokens: u64;
     files_processed: u64;
     waves: u64;
@@ -81,7 +81,7 @@ public data ParallelLexSummary [copy] {
     fnv1a_fingerprint: u64;
     err_file: u64;
     err_pos: u64;
-    overflow: bool;
+    overflow: bool8;
 }
 
 data WaveState [copy] {
@@ -277,7 +277,7 @@ public machine execute_lex_slot(
         true -> raw_files,
         _ -> MAX_FILES_PER_SLOT
     };
-    let compute_hash: bool = slot.params[1u64] != 0u64;
+    let compute_hash: bool8 = slot.params[1u64] != 0u64;
     slot.result_len = 0u64;
     slot.status = 0u64;
     slot.params[2u64] = 0u64;
@@ -338,7 +338,7 @@ public machine execute_lex_slot(
     machine run_soa_files(
         slot: @mutable |strip_state|::StripWorkerSlot,
         file_count: u64,
-        compute_hash: bool,
+        compute_hash: bool8,
         f: u64,
         tok_off: u64
     )
@@ -370,7 +370,7 @@ public machine execute_lex_slot(
 
     machine lex_one_soa(
         slot: @mutable |strip_state|::StripWorkerSlot,
-        compute_hash: bool,
+        compute_hash: bool8,
         f: u64,
         tok_off: u64,
         lstart: u64,
@@ -622,7 +622,7 @@ public machine pack_files_into_slot(
     byte_budget: u64,
     max_slot_bytes: u64,
     job_kind: u64,
-    compute_hash: bool
+    compute_hash: bool8
 ) -> u64
     requires file_count <= file_starts.length, file_count <= file_lens.length, next_file <= file_count, max_slot_bytes <= SLOT_IN_CAP
     ensures result >= next_file && result <= file_count
@@ -658,8 +658,8 @@ public machine pack_files_into_slot(
             true -> {
                 let fstart: u64 = file_starts[idx];
                 let flen: u64 = file_lens[idx];
-                let fits_cap: bool = flen <= max_slot_bytes - used_bytes && flen <= SLOT_IN_CAP - used_bytes && fstart <= corpus.length && flen <= corpus.length - fstart;
-                let fits_budget: bool = packed_files == 0u64 || (used_bytes <= byte_budget && flen <= byte_budget - used_bytes);
+                let fits_cap: bool8 = flen <= max_slot_bytes - used_bytes && flen <= SLOT_IN_CAP - used_bytes && fstart <= corpus.length && flen <= corpus.length - fstart;
+                let fits_budget: bool8 = packed_files == 0u64 || (used_bytes <= byte_budget && flen <= byte_budget - used_bytes);
                 transition fits_cap && fits_budget {
                     true -> {
                         copy_bytes_simd(@mutable slot.in_buf[..], used_bytes, corpus, fstart, flen);
@@ -756,7 +756,7 @@ public machine dispatch_staged_wave(
     reaches |core_wait|::WaitWake
     crashes? Trap
     crashes? Abort {
-    let _qos: bool = |thread|::set_current_thread_high_priority();
+    let _qos: bool8 = |thread|::set_current_thread_high_priority();
     let w: u64 = match active_workers > MAX_PARALLEL_WORKERS {
         true -> MAX_PARALLEL_WORKERS,
         _ -> active_workers
@@ -1045,7 +1045,7 @@ public machine lex_corpus_drain_parallel(
         blocks? dispatch_staged_wave(pool, workers);
 
         mutable total_toks: u64 = acc.total_tokens;
-        mutable ok: bool = acc.ok;
+        mutable ok: bool8 = acc.ok;
         mutable err_file: u64 = acc.err_file;
         mutable err_pos: u64 = acc.err_pos;
         gather_drain_all(pool, workers, @w_starts, file_count, out_counts, @mutable total_toks, @mutable ok, @mutable err_file, @mutable err_pos);
@@ -1081,7 +1081,7 @@ public machine lex_corpus_soa_parallel(
     file_lens: @[u64],
     file_count: u64,
     requested_workers: u64,
-    compute_hash: bool,
+    compute_hash: bool8,
     out_counts: @mutable [u64],
     out_hashes: @mutable [u64],
     out_kinds: @mutable [u8],
@@ -1156,7 +1156,7 @@ public machine lex_corpus_soa_parallel(
         file_lens: @[u64],
         file_count: u64,
         workers: u64,
-        compute_hash: bool,
+        compute_hash: bool8,
         out_counts: @mutable [u64],
         out_hashes: @mutable [u64],
         out_kinds: @mutable [u8],
@@ -1243,7 +1243,7 @@ public machine lex_corpus_soa_parallel(
         file_lens: @[u64],
         file_count: u64,
         workers: u64,
-        compute_hash: bool,
+        compute_hash: bool8,
         out_counts: @mutable [u64],
         out_hashes: @mutable [u64],
         out_kinds: @mutable [u8],
@@ -1330,7 +1330,7 @@ public machine lex_corpus_soa_parallel(
         file_lens: @[u64],
         file_count: u64,
         workers: u64,
-        compute_hash: bool,
+        compute_hash: bool8,
         out_counts: @mutable [u64],
         out_hashes: @mutable [u64],
         out_kinds: @mutable [u8],
@@ -1417,7 +1417,7 @@ public machine lex_corpus_soa_parallel(
         file_lens: @[u64],
         file_count: u64,
         workers: u64,
-        compute_hash: bool,
+        compute_hash: bool8,
         out_counts: @mutable [u64],
         out_hashes: @mutable [u64],
         out_kinds: @mutable [u8],
@@ -1461,7 +1461,7 @@ public machine lex_corpus_soa_parallel(
         file_lens: @[u64],
         file_count: u64,
         workers: u64,
-        compute_hash: bool,
+        compute_hash: bool8,
         out_counts: @mutable [u64],
         out_hashes: @mutable [u64],
         out_kinds: @mutable [u8],
@@ -1527,7 +1527,7 @@ public machine lex_corpus_soa_parallel(
         file_lens: @[u64],
         file_count: u64,
         workers: u64,
-        compute_hash: bool,
+        compute_hash: bool8,
         out_counts: @mutable [u64],
         out_hashes: @mutable [u64],
         out_kinds: @mutable [u8],
@@ -1545,8 +1545,8 @@ public machine lex_corpus_soa_parallel(
         crashes? Trap
         crashes? Abort {
         mutable total_toks: u64 = acc.total_tokens;
-        mutable ok: bool = acc.ok;
-        mutable overflow: bool = acc.overflow;
+        mutable ok: bool8 = acc.ok;
+        mutable overflow: bool8 = acc.overflow;
         mutable err_file: u64 = acc.err_file;
         mutable err_pos: u64 = acc.err_pos;
         run_oversized_soa_once(
@@ -1582,7 +1582,7 @@ public machine lex_corpus_soa_parallel(
 
         machine run_oversized_soa_once(
             corpus: @[u8],
-            compute_hash: bool,
+            compute_hash: bool8,
             out_counts: @mutable [u64],
             out_hashes: @mutable [u64],
             out_kinds: @mutable [u8],
@@ -1593,8 +1593,8 @@ public machine lex_corpus_soa_parallel(
             fstart0: u64,
             flen0: u64,
             total_toks: @mutable u64,
-            ok: @mutable bool,
-            overflow: @mutable bool,
+            ok: @mutable bool8,
+            overflow: @mutable bool8,
             err_file: @mutable u64,
             err_pos: @mutable u64
         )
@@ -1627,7 +1627,7 @@ public machine lex_corpus_soa_parallel(
 
             machine do_valid_soa(
                 corpus: @[u8],
-                compute_hash: bool,
+                compute_hash: bool8,
                 out_counts: @mutable [u64],
                 out_hashes: @mutable [u64],
                 out_kinds: @mutable [u8],
@@ -1639,8 +1639,8 @@ public machine lex_corpus_soa_parallel(
                 flen0: u64,
                 cur_t: u64,
                 total_toks: @mutable u64,
-                ok: @mutable bool,
-                overflow: @mutable bool,
+                ok: @mutable bool8,
+                overflow: @mutable bool8,
                 err_file: @mutable u64,
                 err_pos: @mutable u64
             )
@@ -1655,7 +1655,7 @@ public machine lex_corpus_soa_parallel(
                     @mutable out_lens[cur_t..tok_cap]
                 );
                 out_counts[cur_file] = r.count;
-                let fits_out: bool = r.ok && cur_t <= out_kinds.length && r.count <= out_kinds.length - cur_t && cur_t <= out_starts.length && r.count <= out_starts.length - cur_t
+                let fits_out: bool8 = r.ok && cur_t <= out_kinds.length && r.count <= out_kinds.length - cur_t && cur_t <= out_starts.length && r.count <= out_starts.length - cur_t
                     && cur_t <= out_lens.length && r.count <= out_lens.length - cur_t;
                 transition fits_out {
                     true -> {
@@ -1683,7 +1683,7 @@ public machine lex_corpus_soa_parallel(
                 out_counts: @mutable [u64],
                 out_hashes: @mutable [u64],
                 cur_file: u64,
-                ok: @mutable bool,
+                ok: @mutable bool8,
                 err_file: @mutable u64,
                 err_pos: @mutable u64
             )
@@ -1705,7 +1705,7 @@ public machine lex_corpus_soa_parallel(
         file_lens: @[u64],
         file_count: u64,
         workers: u64,
-        compute_hash: bool,
+        compute_hash: bool8,
         out_counts: @mutable [u64],
         out_hashes: @mutable [u64],
         out_kinds: @mutable [u8],
@@ -1741,8 +1741,8 @@ public machine lex_corpus_soa_parallel(
         blocks? dispatch_staged_wave(pool, workers);
 
         mutable total_toks: u64 = acc.total_tokens;
-        mutable ok: bool = acc.ok;
-        mutable overflow: bool = acc.overflow;
+        mutable ok: bool8 = acc.ok;
+        mutable overflow: bool8 = acc.overflow;
         mutable err_file: u64 = acc.err_file;
         mutable err_pos: u64 = acc.err_pos;
         gather_soa_all(
@@ -1801,7 +1801,7 @@ machine stage_all_workers(
     budget: u64,
     max_slot_bytes: u64,
     job_kind: u64,
-    compute_hash: bool,
+    compute_hash: bool8,
     w_starts: @mutable [u64; 16]
 ) -> u64
     requires wid <= MAX_PARALLEL_WORKERS, file_count <= file_starts.length, file_count <= file_lens.length, next_file <= file_count, max_slot_bytes <= SLOT_IN_CAP
@@ -1857,7 +1857,7 @@ machine stage_one(
     budget: u64,
     max_slot_bytes: u64,
     job_kind: u64,
-    compute_hash: bool,
+    compute_hash: bool8,
     w_starts: @mutable [u64; 16]
 ) -> u64
     requires wid < MAX_PARALLEL_WORKERS, file_count <= file_starts.length, file_count <= file_lens.length, next_file <= file_count, max_slot_bytes <= SLOT_IN_CAP
@@ -1880,7 +1880,7 @@ machine stage_one(
         budget: u64,
         max_slot_bytes: u64,
         job_kind: u64,
-        compute_hash: bool
+        compute_hash: bool8
     ) -> u64
         requires wid < MAX_PARALLEL_WORKERS, file_count <= file_starts.length, file_count <= file_lens.length, next_file <= file_count, max_slot_bytes <= SLOT_IN_CAP
         ensures result >= next_file && result <= file_count
@@ -1931,7 +1931,7 @@ machine stage_one(
         budget: u64,
         max_slot_bytes: u64,
         job_kind: u64,
-        compute_hash: bool
+        compute_hash: bool8
     ) -> u64
         requires file_count <= file_starts.length, file_count <= file_lens.length, next_file <= file_count, max_slot_bytes <= SLOT_IN_CAP
         ensures result >= next_file && result <= file_count
@@ -1952,7 +1952,7 @@ machine gather_drain_slot(
     file_count: u64,
     out_counts: @mutable [u64],
     total_toks: @mutable u64,
-    ok: @mutable bool,
+    ok: @mutable bool8,
     err_file: @mutable u64,
     err_pos: @mutable u64
 )
@@ -1969,7 +1969,7 @@ machine gather_drain_slot(
         file_count: u64,
         out_counts: @mutable [u64],
         total_toks: @mutable u64,
-        ok: @mutable bool,
+        ok: @mutable bool8,
         err_file: @mutable u64,
         err_pos: @mutable u64
     )
@@ -1988,12 +1988,12 @@ machine gather_drain_slot(
     machine record_slot_err(
         slot: @|strip_state|::StripWorkerSlot,
         base_file: u64,
-        ok: @mutable bool,
+        ok: @mutable bool8,
         err_file: @mutable u64,
         err_pos: @mutable u64
     )
         reaches none {
-        let was_ok: bool = $ok;
+        let was_ok: bool8 = $ok;
         transition slot.status != 0u64 && was_ok {
             true -> {
                 $ok = false;
@@ -2037,7 +2037,7 @@ machine gather_drain_all(
     file_count: u64,
     out_counts: @mutable [u64],
     total_toks: @mutable u64,
-    ok: @mutable bool,
+    ok: @mutable bool8,
     err_file: @mutable u64,
     err_pos: @mutable u64
 )
@@ -2090,8 +2090,8 @@ machine gather_soa_slot(
     out_lens: @mutable [u32],
     tok_cap: u64,
     total_toks: @mutable u64,
-    ok: @mutable bool,
-    overflow: @mutable bool,
+    ok: @mutable bool8,
+    overflow: @mutable bool8,
     err_file: @mutable u64,
     err_pos: @mutable u64
 )
@@ -2129,8 +2129,8 @@ machine gather_soa_slot(
         out_lens: @mutable [u32],
         tok_cap: u64,
         total_toks: @mutable u64,
-        ok: @mutable bool,
-        overflow: @mutable bool,
+        ok: @mutable bool8,
+        overflow: @mutable bool8,
         err_file: @mutable u64,
         err_pos: @mutable u64
     )
@@ -2147,7 +2147,7 @@ machine gather_soa_slot(
             _ -> SLOT_SOA_TOK_CAP
         };
         let dst_t: u64 = $total_toks;
-        let fits_dst: bool = dst_t <= out_kinds.length && ntok <= out_kinds.length - dst_t && dst_t <= out_starts.length && ntok <= out_starts.length - dst_t
+        let fits_dst: bool8 = dst_t <= out_kinds.length && ntok <= out_kinds.length - dst_t && dst_t <= out_starts.length && ntok <= out_starts.length - dst_t
             && dst_t <= out_lens.length && ntok <= out_lens.length - dst_t;
         transition fits_dst {
             true -> copy_and_unpack(slot, out_kinds, out_starts, out_lens, dst_t, ntok, total_toks),
@@ -2173,13 +2173,13 @@ machine gather_soa_slot(
 
     machine mark_overflow(
         base_file: u64,
-        ok: @mutable bool,
-        overflow: @mutable bool,
+        ok: @mutable bool8,
+        overflow: @mutable bool8,
         err_file: @mutable u64,
         err_pos: @mutable u64
     )
         reaches none {
-        let was_ok: bool = $ok;
+        let was_ok: bool8 = $ok;
         transition was_ok {
             true -> {
                 $ok = false;
@@ -2194,13 +2194,13 @@ machine gather_soa_slot(
     machine record_soa_err(
         slot: @|strip_state|::StripWorkerSlot,
         base_file: u64,
-        ok: @mutable bool,
-        overflow: @mutable bool,
+        ok: @mutable bool8,
+        overflow: @mutable bool8,
         err_file: @mutable u64,
         err_pos: @mutable u64
     )
         reaches none {
-        let was_ok: bool = $ok;
+        let was_ok: bool8 = $ok;
         transition slot.status != 0u64 && was_ok {
             true -> {
                 $ok = false;
@@ -2275,8 +2275,8 @@ machine gather_soa_all(
     out_lens: @mutable [u32],
     tok_cap: u64,
     total_toks: @mutable u64,
-    ok: @mutable bool,
-    overflow: @mutable bool,
+    ok: @mutable bool8,
+    overflow: @mutable bool8,
     err_file: @mutable u64,
     err_pos: @mutable u64
 )
@@ -2598,7 +2598,7 @@ public machine lex_corpus_soa_packed_parallel(
     file_lens: @[u64],
     file_count: u64,
     requested_workers: u64,
-    compute_hash: bool,
+    compute_hash: bool8,
     out_counts: @mutable [u64],
     out_hashes: @mutable [u64],
     out_kinds: @mutable [u8],
@@ -2647,7 +2647,7 @@ public machine lex_corpus_soa_packed_parallel(
         file_lens: @[u64],
         file_count: u64,
         workers: u64,
-        compute_hash: bool,
+        compute_hash: bool8,
         out_counts: @mutable [u64],
         out_hashes: @mutable [u64],
         out_kinds: @mutable [u8],
@@ -2711,7 +2711,7 @@ public machine lex_corpus_soa_packed_parallel(
         file_lens: @[u64],
         file_count: u64,
         workers: u64,
-        compute_hash: bool,
+        compute_hash: bool8,
         out_counts: @mutable [u64],
         out_hashes: @mutable [u64],
         out_kinds: @mutable [u8],
@@ -2775,7 +2775,7 @@ public machine lex_corpus_soa_packed_parallel(
         file_lens: @[u64],
         file_count: u64,
         workers: u64,
-        compute_hash: bool,
+        compute_hash: bool8,
         out_counts: @mutable [u64],
         out_hashes: @mutable [u64],
         out_kinds: @mutable [u8],
@@ -2839,7 +2839,7 @@ public machine lex_corpus_soa_packed_parallel(
         file_lens: @[u64],
         file_count: u64,
         workers: u64,
-        compute_hash: bool,
+        compute_hash: bool8,
         out_counts: @mutable [u64],
         out_hashes: @mutable [u64],
         out_kinds: @mutable [u8],
@@ -2879,7 +2879,7 @@ public machine lex_corpus_soa_packed_parallel(
         file_lens: @[u64],
         file_count: u64,
         workers: u64,
-        compute_hash: bool,
+        compute_hash: bool8,
         out_counts: @mutable [u64],
         out_hashes: @mutable [u64],
         out_kinds: @mutable [u8],
@@ -2913,8 +2913,8 @@ public machine lex_corpus_soa_packed_parallel(
         blocks? dispatch_staged_wave(pool, workers);
 
         mutable total_toks: u64 = acc.total_tokens;
-        mutable ok: bool = acc.ok;
-        mutable overflow: bool = acc.overflow;
+        mutable ok: bool8 = acc.ok;
+        mutable overflow: bool8 = acc.overflow;
         mutable err_file: u64 = acc.err_file;
         mutable err_pos: u64 = acc.err_pos;
         gather_packed_all(
@@ -2962,8 +2962,8 @@ machine gather_packed_slot(
     out_kinds: @mutable [u8],
     out_packed_spans: @mutable [u8],
     total_toks: @mutable u64,
-    ok: @mutable bool,
-    overflow: @mutable bool,
+    ok: @mutable bool8,
+    overflow: @mutable bool8,
     err_file: @mutable u64,
     err_pos: @mutable u64
 )
@@ -2984,8 +2984,8 @@ machine gather_packed_slot(
         out_kinds: @mutable [u8],
         out_packed_spans: @mutable [u8],
         total_toks: @mutable u64,
-        ok: @mutable bool,
-        overflow: @mutable bool,
+        ok: @mutable bool8,
+        overflow: @mutable bool8,
         err_file: @mutable u64,
         err_pos: @mutable u64
     )
@@ -2996,7 +2996,7 @@ machine gather_packed_slot(
             _ -> MAX_FILES_PER_SLOT
         };
         copy_meta(slot, base_file, file_count, out_counts, out_hashes, nf, 0u64);
-        let was_ok: bool = $ok;
+        let was_ok: bool8 = $ok;
         record_err(slot, base_file, was_ok, ok, overflow, err_file, err_pos);
         let ntok: u64 = match slot.result_len <= SLOT_SOA_TOK_CAP {
             true -> slot.result_len,
@@ -3005,7 +3005,7 @@ machine gather_packed_slot(
         let dst_t: u64 = $total_toks;
         let span_bytes: u64 = ntok * 8u64;
         let dst_span_off: u64 = dst_t *% 8u64;
-        let fits: bool = dst_t <= out_kinds.length && ntok <= out_kinds.length - dst_t && dst_span_off <= out_packed_spans.length && span_bytes <= out_packed_spans.length - dst_span_off;
+        let fits: bool8 = dst_t <= out_kinds.length && ntok <= out_kinds.length - dst_t && dst_span_off <= out_packed_spans.length && span_bytes <= out_packed_spans.length - dst_span_off;
         transition fits {
             true -> {
                 copy_bytes_simd(out_kinds, dst_t, @slot.scr_buf[..], 0u64, ntok);
@@ -3042,9 +3042,9 @@ machine gather_packed_slot(
     machine record_err(
         slot: @|strip_state|::StripWorkerSlot,
         base_file: u64,
-        was_ok: bool,
-        ok: @mutable bool,
-        overflow: @mutable bool,
+        was_ok: bool8,
+        ok: @mutable bool8,
+        overflow: @mutable bool8,
         err_file: @mutable u64,
         err_pos: @mutable u64
     )
@@ -3062,13 +3062,13 @@ machine gather_packed_slot(
 
     machine mark_ovf(
         base_file: u64,
-        ok: @mutable bool,
-        overflow: @mutable bool,
+        ok: @mutable bool8,
+        overflow: @mutable bool8,
         err_file: @mutable u64,
         err_pos: @mutable u64
     )
         reaches none {
-        let was_ok: bool = $ok;
+        let was_ok: bool8 = $ok;
         transition was_ok {
             true -> {
                 $ok = false;
@@ -3095,8 +3095,8 @@ machine gather_packed_all(
     out_kinds: @mutable [u8],
     out_packed_spans: @mutable [u8],
     total_toks: @mutable u64,
-    ok: @mutable bool,
-    overflow: @mutable bool,
+    ok: @mutable bool8,
+    overflow: @mutable bool8,
     err_file: @mutable u64,
     err_pos: @mutable u64
 )
@@ -3392,7 +3392,7 @@ public machine stage_wave_from_corpus(
     cur_file: u64,
     requested_workers: u64,
     job_kind: u64,
-    compute_hash: bool
+    compute_hash: bool8
 ) -> u64
     requires file_count <= file_starts.length, file_count <= file_lens.length, cur_file <= file_count
     ensures result >= cur_file && result <= file_count

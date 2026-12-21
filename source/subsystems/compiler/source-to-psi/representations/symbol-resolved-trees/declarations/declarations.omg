@@ -28,7 +28,7 @@ public machine decl_intrinsic_simple(
 // 2. domain_contracts.omg
 public machine decl_domain_semantic_roles_is_empty(
     roles: |dc|::DomainSemanticRoles
-) -> bool
+) -> bool8
     reaches none {
     |dc|::domain_semantic_roles_is_empty(roles)
 }
@@ -50,7 +50,7 @@ public machine decl_fsp_push_position_slices(
     bucket_count: @mutable u64,
     span: |st|::SourceSpan,
     position: u32
-) -> bool
+) -> bool8
     reaches none {
     |fsp|::fsp_push_position_slices(entries, len, overflow, overflow_len, buckets, bucket_count, span, position)
 }
@@ -83,7 +83,7 @@ public machine decl_fsp_lookup_slices(
 // 4. machine_contracts.omg
 public machine decl_machine_supply_is_boundary(
     mode: |mc|::MachineSupplyMode
-) -> bool
+) -> bool8
     reaches none {
     |mc|::machine_supply_is_boundary_declaration(mode)
 }
@@ -110,7 +110,7 @@ public machine decl_suffix_retain_base(
 public machine decl_span_eq(
     a: |st|::SourceSpan,
     b: |st|::SourceSpan
-) -> bool
+) -> bool8
     reaches none {
     |si|::si_span_eq(a, b)
 }
@@ -122,7 +122,7 @@ public machine decl_span_add_slices(
     overflow_len: @mutable u64,
     span: |st|::SourceSpan,
     position: u32
-) -> bool
+) -> bool8
     reaches none {
     |si|::si_add_slices(entries, len, overflow, overflow_len, span, position)
 }

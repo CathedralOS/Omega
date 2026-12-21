@@ -14,13 +14,13 @@ use theorems.omg as thm;
 public machine is_supported_rank_integer(
     width_kind: u64,
     bits: u64
-) -> bool {
+) -> bool8 {
     |rk|::is_supported_rank_integer(width_kind, bits)
 }
 
 public machine plan_distance_operands(
-    lower_anonymous: bool,
-    upper_anonymous: bool
+    lower_anonymous: bool8,
+    upper_anonymous: bool8
 ) -> |rk|::DistanceOrderPlan {
     |rk|::plan_distance_operands(lower_anonymous, upper_anonymous)
 }
@@ -28,7 +28,7 @@ public machine plan_distance_operands(
 public machine measure_owner_prefix_matches(
     measure_segments: @[u64],
     owner_segments: @[u64]
-) -> bool {
+) -> bool8 {
     |rk|::measure_owner_prefix_matches(measure_segments, owner_segments)
 }
 
@@ -75,7 +75,7 @@ public machine resolve_stored_theorem_into(
     member_atom: u64,
     visited: @mutable [u64],
     member_stack: @mutable [u64],
-    seen_exprs: @mutable [bool]
+    seen_exprs: @mutable [bool8]
 ) -> |thm|::TheoremSourceResult
     requires visited.length > 0u64
     requires member_stack.length > 0u64 {
@@ -121,7 +121,7 @@ public machine flatten_record_subject_into(
     root_rec_idx: u64,
     frame_rec: @mutable [u64],
     frame_next_field: @mutable [u64],
-    frame_inv_done: @mutable [bool],
+    frame_inv_done: @mutable [bool8],
     prefix: @mutable [u64],
     path_arena: @mutable [u64],
     out_leaves: @mutable [|thm|::FlattenedLeaf],
@@ -162,7 +162,7 @@ public machine flatten_record_subject(
     root_rec_idx: u64,
     frame_rec: @mutable [u64],
     frame_next_field: @mutable [u64],
-    frame_inv_done: @mutable [bool],
+    frame_inv_done: @mutable [bool8],
     prefix: @mutable [u64],
     path_arena: @mutable [u64],
     out_leaves: @mutable [|thm|::FlattenedLeaf],

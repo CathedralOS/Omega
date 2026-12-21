@@ -15,9 +15,9 @@ public const SUPPLY_COMPILER_PROVIDED: u8 = 6u8;
 
 public data MachineSupplyMode [copy] {
     kind: u8;
-    has_binding: bool;
+    has_binding: bool8;
     binding_id: u32;
-    has_mechanism: bool;
+    has_mechanism: bool8;
     mechanism: u8;
 }
 
@@ -36,7 +36,7 @@ public machine machine_supply_mode_simple(
 
 public machine machine_supply_is_boundary_declaration(
     mode: MachineSupplyMode
-) -> bool
+) -> bool8
     reaches none {
     mode.kind == SUPPLY_TOP_LEVEL_REQUIREMENT || mode.kind == SUPPLY_BOUNDARY || mode.kind == SUPPLY_ADMISSION_CLAIM
 }
@@ -54,7 +54,7 @@ public data TerminationGuarantee [copy] {
 
 public machine termination_promises_termination(
     g: TerminationGuarantee
-) -> bool
+) -> bool8
     reaches none {
     g.kind == TERM_TERMINATES
 }
@@ -69,7 +69,7 @@ public data TerminationInterface [copy] {
 
 public machine termination_interface_is_published(
     iface: TerminationInterface
-) -> bool
+) -> bool8
     reaches none {
     iface.kind == TERM_IFACE_PUBLISHED
 }
@@ -84,6 +84,6 @@ public data ProgressPremise [copy] {
 public data MachineTerminationPlan [copy] {
     interface: TerminationInterface;
     checked_summary: TerminationGuarantee;
-    has_witness: bool;
+    has_witness: bool8;
     witness_index: u32;
 }

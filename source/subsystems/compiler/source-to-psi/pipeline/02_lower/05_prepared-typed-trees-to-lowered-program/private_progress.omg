@@ -9,7 +9,7 @@ const LIMIT: u64 = |ir|::MAX_LOWERED_MACHINES;
 public machine needed(
     progress: @[|ir|::MachineProgress],
     n: u64
-) -> bool
+) -> bool8
     terminates by n {
     transition {
         n == 0 || n > progress.length -> false,
@@ -22,7 +22,7 @@ public machine settle(
     progress: @mutable [|ir|::MachineProgress],
     offsets: @[u32],
     targets: @[u32]
-) -> bool {
+) -> bool8 {
     let n: u64 = progress.length;
     mutable ranks: [|graph|::RankInput; LIMIT];
     transition {
@@ -35,7 +35,7 @@ public machine settle(
             mutable owners: [u32; LIMIT];
             mutable components: [|graph|::ComponentMeta; LIMIT];
             mutable members: [u32; LIMIT];
-            mutable visited: [bool; LIMIT];
+            mutable visited: [bool8; LIMIT];
             mutable finished: [u32; LIMIT];
             mutable stack: [|graph|::DfsFrame; LIMIT];
             mutable work: [u32; LIMIT];
@@ -74,7 +74,7 @@ machine prepare(
     offsets: @[u32],
     ranks: @mutable [|graph|::RankInput],
     n: u64
-) -> bool
+) -> bool8
     requires n < offsets.length && n <= progress.length && n <= ranks.length
     terminates by n {
     transition {

@@ -38,7 +38,7 @@ public data UnifyWorkPair [copy] {
 }
 
 data PushPairsOutcome [copy] {
-    ok: bool;
+    ok: bool8;
     depth: u64;
 }
 
@@ -175,7 +175,7 @@ public machine unify_formal_and_actual_types(
                                                     true -> {
                                                         let previous_node: u32 = inferred_slots[slot];
                                                         let previous_slot: u64 = previous_node as u64;
-                                                        let conflict: bool = previous_node != INFERENCE_ABSENT && previous_slot < type_nodes.length
+                                                        let conflict: bool8 = previous_node != INFERENCE_ABSENT && previous_slot < type_nodes.length
                                                             && type_nodes[previous_slot].normalized_identity != actual_type.normalized_identity;
                                                         match conflict {
                                                             true -> UNIFY_STATUS_CONFLICTING_ARGUMENTS,

@@ -15,7 +15,7 @@ use {lowered_program_names}/lowered_program_ir.omg as lowered_ir;
 machine path_has_fixed_index(
     path: @|projection|::Projection,
     segment_index: u64
-) -> bool
+) -> bool8
     requires segment_index <= path.segments.length
     terminates by path.segments.length - segment_index {
     transition {
@@ -30,7 +30,7 @@ machine can_zero_fixed_array(
     program: @|lowered_ir|::LoweredProgram,
     ty: u32,
     depth: u64
-) -> bool
+) -> bool8
     terminates by depth {
     transition |typed_table|::type_kind(@typed.pool, ty) == |typed_table|::TY_KIND_ARRAY {
         false -> false,
@@ -65,7 +65,7 @@ machine emit_replacement(
 ) -> |block_state|::MachineBlockState
     requires slot < |lowered_ir|::MAX_LOWERED_INSTS {
     let inst: |lowered_ir|::LoweredInst = program.insts[slot];
-    let scalar: bool = (inst.op == |lowered_ir|::OP_INDEX_WRITE || inst.op == |lowered_ir|::OP_FIELD_WRITE) && !|projection|::owned_call_type(
+    let scalar: bool8 = (inst.op == |lowered_ir|::OP_INDEX_WRITE || inst.op == |lowered_ir|::OP_FIELD_WRITE) && !|projection|::owned_call_type(
         @typed.pool,
         inst.type_id
     );

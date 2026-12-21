@@ -24,12 +24,12 @@ public machine declarations_dispatch_classify_boundary_item_word(
 }
 
 public machine declarations_dispatch_validate_trait_method_clauses(
-    is_boundary_trait: bool,
-    has_default_body: bool,
+    is_boundary_trait: bool8,
+    has_default_body: bool8,
     admitted_same_stack_bytes: u64,
     native_callback_count: u32,
-    has_reaches_clause: bool,
-    reaches_is_installation_bound: bool
+    has_reaches_clause: bool8,
+    reaches_is_installation_bound: bool8
 ) -> u32 {
     |traits_conformances|::validate_trait_method_clauses(
         is_boundary_trait,
@@ -42,10 +42,10 @@ public machine declarations_dispatch_validate_trait_method_clauses(
 }
 
 public machine declarations_dispatch_validate_conformance_inline_machine(
-    reaches_is_installation_bound: bool,
-    has_operator_spelling: bool,
-    has_attached_data: bool,
-    has_bare_satisfies_clause: bool
+    reaches_is_installation_bound: bool8,
+    has_operator_spelling: bool8,
+    has_attached_data: bool8,
+    has_bare_satisfies_clause: bool8
 ) -> u32 {
     |traits_conformances|::validate_conformance_inline_machine(
         reaches_is_installation_bound,

@@ -34,7 +34,7 @@ public machine borrow_access(
 public machine scalar_record(
     input: @|canonical_publish|::CanonicalPublishInput,
     id: u64
-) -> bool {
+) -> bool8 {
     transition {
         id == 0 -> false,
         id > input.structural_type_count || id > input.structural_types.length -> false,
@@ -53,7 +53,7 @@ machine scalar_fields(
     input: @|canonical_publish|::CanonicalPublishInput,
     start: u64,
     count: u64
-) -> bool
+) -> bool8
     terminates by count {
     transition {
         input.structural_field_count > input.structural_fields.length || start > input.structural_field_count -> false,
@@ -69,7 +69,7 @@ machine scalar_fields(
 // carrier set. Proof rules can still require a narrower integer width.
 public machine value_scalar(
     carrier: |scalar_body|::ScalarType
-) -> bool {
+) -> bool8 {
     |scalar_body|::is_boolean(carrier) || (carrier.tag == |scalar_body|::unsigned_type(64).tag && carrier.width > 0 && (carrier.width <= 64 || carrier.width == 128))
         || (carrier.tag == 3 && (carrier.width == 32 || carrier.width == 64) && !carrier.signed)
 }
@@ -78,7 +78,7 @@ public machine is_uninhabited(
     typed: @|typed_table|::TypedSyntaxSideTable,
     program: @|lowered_ir|::LoweredProgram,
     type_id: u32
-) -> bool {
+) -> bool8 {
     let kind: u8 = |typed_table|::type_kind(@typed.pool, type_id);
     let owner: u64 = |typed_table|::type_data_a(@typed.pool, type_id) as u64;
     type_id == |typed_table|::TYPE_NEVER || kind == |typed_table|::TY_KIND_NEVER || ((kind == |typed_table|::TY_KIND_DATA || kind == |typed_table|::TY_KIND_GENERIC_INSTANCE)
@@ -93,7 +93,7 @@ public machine matches_field_value(
     receiver: u32,
     symbol: u32,
     actual: u32
-) -> bool {
+) -> bool8 {
     let declared: u32 = |typed_table|::applied_field_type(typed, receiver, symbol);
     let carrier: u32 = |typed_table|::runtime_carrier(typed, declared);
     carrier != |typed_table|::TYPE_NONE && (actual == declared || actual == carrier)
@@ -142,7 +142,7 @@ public machine scalar_type_for_type_id(
                     }
                 },
                 kind == |typed_table|::TY_KIND_INT -> {
-                    let is_signed: bool = |typed_table|::type_data_a(@typed.pool, effective) != 0u32;
+                    let is_signed: bool8 = |typed_table|::type_data_a(@typed.pool, effective) != 0u32;
                     let raw_width: u32 = |typed_table|::type_data_b(@typed.pool, effective);
                     let width_bits: u16 = match raw_width == 0u32 {
                         true -> 64u16,
@@ -179,7 +179,7 @@ public machine fixed_storage_scalar(
 public machine fixed_integer(
     typed: @|typed_table|::TypedSyntaxSideTable,
     ty: u32
-) -> bool {
+) -> bool8 {
     let effective: u32 = unwrap_policy_integer(typed, ty);
     |typed_table|::type_kind(@typed.pool, effective) == |typed_table|::TY_KIND_INT && |typed_table|::type_data_a(@typed.pool, effective) <= 1
         && |typed_table|::type_data_b(@typed.pool, effective) > 0 && value_scalar(scalar_type_for_type_id(typed, effective))
@@ -188,14 +188,14 @@ public machine fixed_integer(
 public machine scalar_referent(
     typed: @|typed_table|::TypedSyntaxSideTable,
     ty: u32
-) -> bool {
+) -> bool8 {
     |scalar_body|::is_boolean(scalar_type_for_type_id(typed, ty)) || fixed_integer(typed, ty)
 }
 
 public machine scalar_field(
     typed: @|typed_table|::TypedSyntaxSideTable,
     ty: u32
-) -> bool {
+) -> bool8 {
     ty == |typed_table|::TYPE_F32 || ty == |typed_table|::TYPE_F64 || scalar_referent(typed, ty)
 }
 
@@ -214,7 +214,7 @@ public machine fixed_cast_scalar(
             match {
                 kind == |typed_table|::TY_KIND_UNTYPED_INT -> |typed_table|::TYPE_U64,
                 kind == |typed_table|::TY_KIND_INT -> {
-                    let is_signed: bool = |typed_table|::type_data_a(@typed.pool, effective) != 0u32;
+                    let is_signed: bool8 = |typed_table|::type_data_a(@typed.pool, effective) != 0u32;
                     let width: u32 = |typed_table|::type_data_b(@typed.pool, effective);
                     match {
                         !is_signed && width == 8u32 -> |typed_table|::TYPE_U8,
@@ -237,9 +237,9 @@ public machine fixed_cast_scalar(
 public data Name [copy] {
     start: u64;
     len: u64;
-    full: bool;
-    product_path: bool;
-    nested: bool;
+    full: bool8;
+    product_path: bool8;
+    nested: bool8;
     owner: |resolved_table|::FileOwner;
 }
 
@@ -337,7 +337,7 @@ public machine push_declaration_path(
             symbol != leaf && resolved.symbol_kind[slot] != |resolved_table|::KIND_MACHINE -> Name { .. },
             _ -> {
                 let parent: u32 = resolved.symbol_parent[slot];
-                let method: bool = resolved.symbol_kind[slot] == |resolved_table|::KIND_MACHINE && named_conformance(resolved, parent);
+                let method: bool8 = resolved.symbol_kind[slot] == |resolved_table|::KIND_MACHINE && named_conformance(resolved, parent);
                 let parent_slot: u64 = (parent as u64) -| 1;
                 let owner: u32 = match method && parent != 0 && parent_slot < resolved.symbol_parent.length {
                     true -> resolved.symbol_parent[parent_slot],
@@ -378,7 +378,7 @@ public machine push_declaration_path(
     machine named_conformance(
         resolved: @|resolved_table|::ResolvedSyntaxSideTable,
         owner: u32
-    ) -> bool {
+    ) -> bool8 {
         let slot: u64 = (owner as u64) -| 1;
         owner != 0 && owner <= resolved.symbol_count && slot < resolved.symbol_kind.length && slot < resolved.symbol_name.length && resolved.symbol_kind[slot] == |resolved_table|::KIND_CONFORMANCE
             && resolved.symbol_name[slot] != 0
@@ -439,13 +439,13 @@ machine application_name(
     input: @mutable |canonical_publish|::CanonicalPublishInput
 ) -> Name {
     let start: u64 = input.name_len;
-    let integers: bool = |constants|::closed(resolved, typed, receiver);
+    let integers: bool8 = |constants|::closed(resolved, typed, receiver);
     let prefix: @[u8] = match argument == 0 && !integers {
         true -> "named(",
         false -> "generic("
     };
     let symbol: u32 = |typed_table|::type_data_a(@typed.pool, argument);
-    let stored: bool = |applications|::stored_argument(@typed.pool, argument);
+    let stored: bool8 = |applications|::stored_argument(@typed.pool, argument);
     transition {
         argument != 0 && !stored && fixed_storage_scalar(argument) == 0 && !|applications|::known_owner(resolved, symbol) -> Name { .. },
         !append(input, prefix) || !nominal(resolved, owner, input) -> Name { full: true, .. },
@@ -460,7 +460,7 @@ machine application_name(
     machine append(
         input: @mutable |canonical_publish|::CanonicalPublishInput,
         text: @[u8]
-    ) -> bool {
+    ) -> bool8 {
         |canonical_publish|::push_name_bytes(input, text) < |canonical_publish|::CANONICAL_MAX_NAMES
     }
 
@@ -470,7 +470,7 @@ machine application_name(
         argument: u32,
         symbol: u32,
         input: @mutable |canonical_publish|::CanonicalPublishInput
-    ) -> bool {
+    ) -> bool8 {
         transition fixed_storage_scalar(argument) != 0 {
             true -> append(input, "name(") && |canonical_publish|::push_scalar_spelling(input, scalar_type_for_type_id(typed, argument)) && append(input, ")"),
             false -> nominal(resolved, symbol, input)
@@ -481,7 +481,7 @@ machine application_name(
         input: @mutable |canonical_publish|::CanonicalPublishInput,
         map: @TypeMap,
         argument: u32
-    ) -> bool {
+    ) -> bool8 {
         let index: u64 = (argument as u64) -| 1;
         transition {
             argument == 0 || index >= map.ids.length -> false,
@@ -512,7 +512,7 @@ machine application_name(
             from: u64,
             to: u64,
             remaining: u64
-        ) -> bool
+        ) -> bool8
             terminates by remaining {
             transition {
                 remaining == 0 -> true,
@@ -529,13 +529,13 @@ machine application_name(
         resolved: @|resolved_table|::ResolvedSyntaxSideTable,
         symbol: u32,
         input: @mutable |canonical_publish|::CanonicalPublishInput
-    ) -> bool {
+    ) -> bool8 {
         let slot: u64 = (symbol as u64) -| 1;
         transition {
             symbol == 0 || slot >= |resolved_table|::MAX_SYMBOLS -> false,
             _ -> {
                 let module_name: @[u8] = |resolved_table|::isa_module_prefix(resolved, resolved.symbol_parent[slot]);
-                let installed: bool = resolved.build_prelude_data[slot] || |applications|::installed_record(resolved, symbol) || module_name.length > 0
+                let installed: bool8 = resolved.build_prelude_data[slot] || |applications|::installed_record(resolved, symbol) || module_name.length > 0
                     || |resolved_table|::contract_module(resolved, resolved.symbol_parent[slot]);
                 transition {
                     !installed && resolved.symbol_parent[slot] != |resolved_table|::ROOT_SYMBOL -> package_name(resolved, symbol, input),
@@ -559,7 +559,7 @@ machine application_name(
         resolved: @|resolved_table|::ResolvedSyntaxSideTable,
         symbol: u32,
         input: @mutable |canonical_publish|::CanonicalPublishInput
-    ) -> bool {
+    ) -> bool8 {
         let path: Name = push_declaration_path(resolved, symbol, input);
         transition path.owner {
             |resolved_table|::FileOwner::Package { key } ->
@@ -621,8 +621,8 @@ machine needs_layout(
     resolved: @|resolved_table|::ResolvedSyntaxSideTable,
     typed: @|typed_table|::TypedSyntaxSideTable,
     ty: u32,
-    reference: bool
-) -> bool {
+    reference: bool8
+) -> bool8 {
     let kind: u8 = |typed_table|::type_kind(@typed.pool, ty);
     let element: u32 = match kind == |typed_table|::TY_KIND_ARRAY || (reference && kind == |typed_table|::TY_KIND_SLICE) {
         true -> |typed_table|::type_data_a(@typed.pool, ty),
@@ -639,7 +639,7 @@ public machine declare(
     typed: @|typed_table|::TypedSyntaxSideTable,
     program: @|lowered_ir|::LoweredProgram,
     ty: u32,
-    reference: bool,
+    reference: bool8,
     map: @mutable TypeMap,
     input: @mutable |canonical_publish|::CanonicalPublishInput
 ) -> Declaration {
@@ -672,10 +672,10 @@ public machine declare(
 machine leaf(
     typed: @|typed_table|::TypedSyntaxSideTable,
     ty: u32,
-    reference: bool,
+    reference: bool8,
     input: @mutable |canonical_publish|::CanonicalPublishInput
 ) -> Declaration {
-    let array: bool = |typed_table|::type_kind(@typed.pool, ty) == |typed_table|::TY_KIND_ARRAY;
+    let array: bool8 = |typed_table|::type_kind(@typed.pool, ty) == |typed_table|::TY_KIND_ARRAY;
     let element: u32 = match array {
         true -> |typed_table|::runtime_carrier(typed, |typed_table|::type_data_a(@typed.pool, ty)),
         false -> ty
@@ -685,7 +685,7 @@ machine leaf(
         |typed_table|::FixedArrayLength::Literal { value } -> value,
         _ -> 0
     };
-    let supported: bool = match array {
+    let supported: bool8 = match array {
         true -> scalar_field(typed, element) && extent in |typed_table|::FixedArrayLength::Literal,
         false -> reference && scalar_referent(typed, element)
     };
@@ -766,8 +766,8 @@ machine visit(
             let ty: u64 = frame.ty as u64;
             let kind: u8 = |typed_table|::type_kind(@typed.pool, frame.ty);
             let schema: u32 = |selected|::schema(@program.record_plans, frame.ty);
-            let slice: bool = kind == |typed_table|::TY_KIND_SLICE;
-            let sequence: bool = slice || kind == |typed_table|::TY_KIND_ARRAY;
+            let slice: bool8 = kind == |typed_table|::TY_KIND_SLICE;
+            let sequence: bool8 = slice || kind == |typed_table|::TY_KIND_ARRAY;
             let owner: u32 = |typed_table|::type_data_a(@typed.pool, frame.ty);
             let index: u64 = (owner as u64) -| 1;
             let row: Layout = match sequence {
@@ -984,8 +984,8 @@ machine visit(
 data StoredApplication {
     receiver: u32;
     owner: u32;
-    witnessed: bool;
-    nested_application: bool;
+    witnessed: bool8;
+    nested_application: bool8;
 }
 
 machine aggregate(
@@ -1013,9 +1013,9 @@ machine aggregate(
                 |semantics|::MULTIPLICITY_LINEAR -> |declaration|::MULTIPLICITY_LINEAR,
                 _ -> 0
             };
-            let linear: bool = multiplicity == |declaration|::MULTIPLICITY_LINEAR;
+            let linear: bool8 = multiplicity == |declaration|::MULTIPLICITY_LINEAR;
             let argument: u32 = |applications|::type_argument(resolved, typed, receiver);
-            let coordinate: bool = resolved.type_parameters[index].count != 0 || resolved.build_prelude_data[index] || resolved.symbol_parent[index] != |resolved_table|::ROOT_SYMBOL
+            let coordinate: bool8 = resolved.type_parameters[index].count != 0 || resolved.build_prelude_data[index] || resolved.symbol_parent[index] != |resolved_table|::ROOT_SYMBOL
                 || |applications|::installed_record(resolved, owner);
             let name: Name = match coordinate {
                 true -> application_name(resolved, typed, owner, argument, receiver, map, input),
@@ -1170,7 +1170,7 @@ machine retains_lifetime(
     typed: @|typed_table|::TypedSyntaxSideTable,
     ty: u32,
     row: |canonical_publish|::PublishedStructuralTypeSpec
-) -> bool {
+) -> bool8 {
     let child: u64 = |typed_table|::type_data_a(@typed.pool, ty) as u64;
     transition {
         |typed_table|::type_kind(@typed.pool, ty) != |typed_table|::TY_KIND_GENERIC_INSTANCE || |typed_table|::type_data_c(@typed.pool, ty) != 0 -> false,
@@ -1202,9 +1202,9 @@ machine members(
             let applied: u32 = |typed_table|::applied_field_type(typed, application.receiver, field.symbol);
             let ty: u64 = applied as u64;
             let index: u64 = symbol -| 1;
-            let view: bool = |typed_table|::type_kind(@typed.pool, applied) == |typed_table|::TY_KIND_REFERENCE;
+            let view: bool8 = |typed_table|::type_kind(@typed.pool, applied) == |typed_table|::TY_KIND_REFERENCE;
             let referent_kind: u8 = |typed_table|::type_kind(@typed.pool, |typed_table|::type_data_a(@typed.pool, applied));
-            let nominal_ref: bool = view && (referent_kind == |typed_table|::TY_KIND_DATA || referent_kind == |typed_table|::TY_KIND_GENERIC_INSTANCE);
+            let nominal_ref: bool8 = view && (referent_kind == |typed_table|::TY_KIND_DATA || referent_kind == |typed_table|::TY_KIND_GENERIC_INSTANCE);
             transition {
                 field.erased || field.explicit_identity || symbol == 0 || symbol >(resolved.symbol_count as u64) || index >= |resolved_table|::MAX_SYMBOLS || ty == 0 || ty > map.ids.length ->
                     Declaration::Unsupported,
@@ -1225,7 +1225,7 @@ machine members(
                         domain != 0 && (!|field_wire|::is_valid_nonempty_predicate_bits(bits) || !|views|::shared_bytes(@typed.pool, applied) || child == 0 || input.structural_types[child - 1].shape_tag != |type_wire|::TAG_BYTE_SEQUENCE) ->
                             Declaration::Unsupported,
                         _ -> {
-                            let inline: bool = view && child > 0 && input.structural_types[child - 1].shape_tag == |type_wire|::TAG_BYTE_SEQUENCE;
+                            let inline: bool8 = view && child > 0 && input.structural_types[child - 1].shape_tag == |type_wire|::TAG_BYTE_SEQUENCE;
                             let value: |field_wire|::FieldType = match child > 0 {
                                 true -> {
                                     let row: |canonical_publish|::PublishedStructuralTypeSpec = input.structural_types[child - 1];

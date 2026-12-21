@@ -94,7 +94,7 @@ public machine si_span_wire_cmp(
 public machine si_span_eq(
     a: |st|::SourceSpan,
     b: |st|::SourceSpan
-) -> bool
+) -> bool8
     reaches none {
     a.source_id.index == b.source_id.index && a.span.start == b.span.start && a.span.end == b.span.end
 }
@@ -105,7 +105,7 @@ public data SpanPositionPair [copy] {
 }
 
 public data SpanIndexBuildOutcome [copy] {
-    ok: bool;
+    ok: bool8;
     entries_len: u64;
     overflow_len: u64;
 }
@@ -202,7 +202,7 @@ machine si_append_overflow_slice(
     overflow_len: @mutable u64,
     slot: u64,
     position: u32
-) -> bool
+) -> bool8
     requires slot < entries.length && slot < 4294967295u64
     reaches none {
     let olen: u64 = $overflow_len;
@@ -228,7 +228,7 @@ public machine si_add_slices(
     overflow_len: @mutable u64,
     span: |st|::SourceSpan,
     position: u32
-) -> bool
+) -> bool8
     reaches none {
     let n: u64 = $len;
     transition n == 0u64 {
@@ -262,7 +262,7 @@ public machine si_add_slices(
                                 true -> si_append_overflow_slice(entries, overflow, overflow_len, n - 1u64, position),
                                 _ -> {
                                     let pos: u64 = si_lower_bound_slice(entries, 0u64, n, span);
-                                    let hit: bool = match pos < n {
+                                    let hit: bool8 = match pos < n {
                                         true -> si_span_eq(entries[pos].span, span),
                                         _ -> false
                                     };
@@ -304,11 +304,11 @@ public machine si_add(
     idx: @mutable SpanIndex,
     span: |st|::SourceSpan,
     position: u32
-) -> bool
+) -> bool8
     reaches none {
     mutable len: u64 = idx.len;
     mutable olen: u64 = idx.overflow_len;
-    let ok: bool = si_add_slices(@mutable idx.entries[..], @mutable len, @mutable idx.overflow[..], @mutable olen, span, position);
+    let ok: bool8 = si_add_slices(@mutable idx.entries[..], @mutable len, @mutable idx.overflow[..], @mutable olen, span, position);
     idx.len = len;
     idx.overflow_len = olen;
     ok
@@ -463,7 +463,7 @@ public machine si_lookup(
 machine si_pair_lt(
     a: SpanPositionPair,
     b: SpanPositionPair
-) -> bool
+) -> bool8
     reaches none {
     let cmp: i8 = si_span_wire_cmp(a.span, b.span);
     cmp < 0i8 || (cmp == 0i8 && a.position < b.position)
@@ -580,7 +580,7 @@ machine si_pack_sorted_pairs(
         false -> SpanIndexBuildOutcome { ok: true, entries_len: e_len, overflow_len: o_len },
         true -> {
             let cur: SpanPositionPair = sorted[i];
-            let same_as_prev: bool = match e_len > 0u64 {
+            let same_as_prev: bool8 = match e_len > 0u64 {
                 true -> si_span_eq(entries_out[e_len - 1u64].span, cur.span),
                 false -> false
             };

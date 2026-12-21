@@ -11,7 +11,7 @@ public trait Stage07AcceptedProductionTests {
 }
 
 machine assert_true(
-    condition: bool
+    condition: bool8
 )
     crashes? Trap {
     match condition {
@@ -271,7 +271,7 @@ public machine test_sparse_strictly_ordered_unsafe_services_twins()
         |accepted|::PublishedServiceRow { service_id: 3u64, identity_digest: 200u64 },
         |accepted|::PublishedServiceRow { service_id: 6u64, identity_digest: 300u64 }
     ];
-    mutable slot_has_atom: [bool; 8];
+    mutable slot_has_atom: [bool8; 8];
     mutable slot_atom_kind: [u64; 8];
 
     // Positive: sparse strictly-ordered IDs [1, 3, 6] populate slots 0, 2, 5 and leave gap slots empty.
@@ -318,7 +318,7 @@ public machine test_sparse_strictly_ordered_unsafe_services_twins()
     assert_true(|accepted|::map_sparse_unsafe_services(@desc_id[..], 2u64, @canonical[..], 2u64, @mutable slot_has_atom[..], @mutable slot_atom_kind[..]).status_code == |accepted|::SPARSE_SERVICES_ERR_UNORDERED_OR_ZERO);
 
     // Negative twin D: max_id exceeding output slice capacity fails closed.
-    mutable tiny_has: [bool; 4];
+    mutable tiny_has: [bool8; 4];
     mutable tiny_kind: [u64; 4];
     assert_true(|accepted|::map_sparse_unsafe_services(@sparse_services[..], 3u64, @canonical[..], 2u64, @mutable tiny_has[..], @mutable tiny_kind[..]).status_code == |accepted|::SPARSE_SERVICES_ERR_CAPACITY);
 }

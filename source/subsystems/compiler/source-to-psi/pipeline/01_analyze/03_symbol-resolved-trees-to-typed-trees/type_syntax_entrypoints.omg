@@ -26,7 +26,7 @@ public machine test_requirement(
     application: |exprs|::StaticSymbolApplication,
     generation: u32,
     index: u64
-) -> bool {
+) -> bool8 {
     |bro|::test_requirement(table, application, generation, index)
 }
 
@@ -40,14 +40,14 @@ public machine complete_stored_fields(
 public machine deferred_provider_alias(
     resolved: @|rside|::ResolvedSyntaxSideTable,
     alias: u32
-) -> bool {
+) -> bool8 {
     |impv|::deferred(resolved, alias)
 }
 
 public machine valid_provider_alias(
     resolved: @|rside|::ResolvedSyntaxSideTable,
     alias: u32
-) -> bool {
+) -> bool8 {
     |impv|::valid_alias(resolved, alias)
 }
 
@@ -88,7 +88,7 @@ public machine compute_type_storage_usage(
 public machine validate_witness_bindings_and_escapes_into(
     left_bindings: @[|pkg_esc|::WitnessBinding],
     right_bindings: @[|pkg_esc|::WitnessBinding],
-    invalidate_after_merge: bool,
+    invalidate_after_merge: bool8,
     queried_witness: |pkg_esc|::SymbolKey,
     sorted_state_openings: @[|pkg_esc|::StateOpeningRow],
     state_symbol: |pkg_esc|::SymbolKey,
@@ -96,7 +96,7 @@ public machine validate_witness_bindings_and_escapes_into(
     span_end: u64,
     merged: @mutable [|pkg_esc|::WitnessBinding],
     typed: @mutable |tside|::TypedSyntaxSideTable
-) -> bool {
+) -> bool8 {
     |pkg_bor|::validate_witness_bindings_and_escapes_into(
         left_bindings,
         right_bindings,
@@ -115,7 +115,7 @@ public machine literals_into(
     tables: @|trees|::SyntaxTreeTables,
     handle: |rel|::PageHandle,
     pending: @mutable [u32]
-) -> bool {
+) -> bool8 {
     |proj_emb|::literals_into(tables, handle, pending)
 }
 
@@ -139,7 +139,7 @@ public machine check_predicate_with_scratch(
     typed: @mutable |tside|::TypedSyntaxSideTable,
     work: @mutable [u32],
     fuel: u64
-) -> bool {
+) -> bool8 {
     |math_pred|::check_predicate_with_scratch(tables, resolved, owner, term, result, typed, work, fuel)
 }
 
@@ -156,7 +156,7 @@ public machine check_matrix_exhaustiveness_with_scratch(
     span_start: u64,
     span_end: u64,
     typed: @mutable |tside|::TypedSyntaxSideTable
-) -> bool {
+) -> bool8 {
     |dom_pat|::check_matrix_exhaustiveness_with_scratch(
         axes,
         arm_ranges,
@@ -176,42 +176,42 @@ public machine check_matrix_exhaustiveness_with_scratch(
 // Wires Wave 5/6 domain-cast rules (`#24323`, `#24336`, `#24345`, `#24349`)
 // from `domain_casts_and_queries` into the live Stage 03 driver facade.
 public machine stage03_domain_target_matches_scalar(
-    target_is_generic_carrier: bool,
+    target_is_generic_carrier: bool8,
     target_scalar_type_id: u64,
     value_scalar_type_id: u64
-) -> bool
+) -> bool8
     reaches none {
     |dcq_mod|::dcq_domain_target_matches_scalar(target_is_generic_carrier, target_scalar_type_id, value_scalar_type_id)
 }
 
 public machine stage03_should_forward_plain_scalar_expected_type(
-    is_entry_cast: bool,
-    expected_is_plain_scalar: bool
-) -> bool
+    is_entry_cast: bool8,
+    expected_is_plain_scalar: bool8
+) -> bool8
     reaches none {
     |dcq_mod|::dcq_should_forward_plain_scalar_expected_type(is_entry_cast, expected_is_plain_scalar)
 }
 
 public machine stage03_validate_slice_element_domain_cast(
-    is_slice_element_cast: bool,
-    removes_cleanup_domain: bool,
-    element_geometry_unchanged: bool
+    is_slice_element_cast: bool8,
+    removes_cleanup_domain: bool8,
+    element_geometry_unchanged: bool8
 ) -> u8
     reaches none {
     |dcq_mod|::dcq_validate_slice_element_domain_cast(is_slice_element_cast, removes_cleanup_domain, element_geometry_unchanged)
 }
 
 public machine stage03_should_preserve_reference_descriptor_in_coercion(
-    expr_is_cast_or_borrow: bool,
-    result_is_reference_descriptor: bool
-) -> bool
+    expr_is_cast_or_borrow: bool8,
+    result_is_reference_descriptor: bool8
+) -> bool8
     reaches none {
     |dcq_mod|::dcq_should_preserve_reference_descriptor_in_coercion(expr_is_cast_or_borrow, result_is_reference_descriptor)
 }
 
 public machine stage03_split_and_merge_scalar_element_qualification(
-    has_arithmetic_policy: bool,
-    has_nominal_or_predicated_domains: bool
+    has_arithmetic_policy: bool8,
+    has_nominal_or_predicated_domains: bool8
 ) -> |dcq_osa|::SplitElementQualification
     reaches none {
     |dcq_mod|::dcq_split_and_merge_scalar_element_qualification(has_arithmetic_policy, has_nominal_or_predicated_domains)

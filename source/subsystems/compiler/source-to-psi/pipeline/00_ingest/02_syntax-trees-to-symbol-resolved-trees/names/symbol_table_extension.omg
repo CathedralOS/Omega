@@ -20,7 +20,7 @@ public const OPENING_ERR_WRONG_OWNER: u8 = 3u8;
 public data MachineChildInsertPlan [copy] {
     parent_symbol: u32;
     reuse_symbol: u32;
-    needs_symbol_writeback: bool;
+    needs_symbol_writeback: bool8;
 }
 
 /*
@@ -29,8 +29,8 @@ public data MachineChildInsertPlan [copy] {
 */
 public machine classify_root_extension_entry(
     kind: u8,
-    has_alias: bool,
-    has_lexical_parent: bool
+    has_alias: bool8,
+    has_lexical_parent: bool8
 ) -> u8 {
     match kind == ROOT_KIND_CONFORMANCE {
         true ->
@@ -56,7 +56,7 @@ public machine classify_root_extension_entry(
     symbol after child insertion, while top-level machines reuse their symbol.
 */
 public machine plan_selected_machine_child_insert(
-    has_lexical_parent: bool,
+    has_lexical_parent: bool8,
     parent_symbol: u32,
     own_symbol: u32
 ) -> MachineChildInsertPlan {
@@ -75,7 +75,7 @@ public machine plan_selected_machine_child_insert(
 }
 
 machine collect_pending_callable_step(
-    contract_has_valid_symbol: @[bool],
+    contract_has_valid_symbol: @[bool8],
     idx: u64,
     out_indices: @mutable [u64],
     written: u64
@@ -102,7 +102,7 @@ machine collect_pending_callable_step(
     that still lack a symbol, avoiding cloning `StateSignature` payloads.
 */
 public machine collect_pending_runtime_callable_handles(
-    contract_has_valid_symbol: @[bool],
+    contract_has_valid_symbol: @[bool8],
     start: u64,
     out_indices: @mutable [u64]
 ) -> u64
@@ -112,9 +112,9 @@ public machine collect_pending_runtime_callable_handles(
 }
 
 machine any_assembly_step(
-    stmt_is_assembly: @[bool],
+    stmt_is_assembly: @[bool8],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= stmt_is_assembly.length
     terminates by stmt_is_assembly.length - idx {
     match idx >= stmt_is_assembly.length {
@@ -131,8 +131,8 @@ machine any_assembly_step(
     Precheck gating assembly graph handle collection inside `append_body_symbols`.
 */
 public machine state_has_assembly_graph(
-    stmt_is_assembly: @[bool]
-) -> bool {
+    stmt_is_assembly: @[bool8]
+) -> bool8 {
     any_assembly_step(stmt_is_assembly, 0u64)
 }
 
@@ -141,7 +141,7 @@ machine contains_opening_hash_step(
     prior_len: u64,
     name_hash: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires prior_len <= prior_name_hashes.length
     requires idx <= prior_len
     terminates by prior_len - idx {
@@ -163,7 +163,7 @@ public machine check_package_opening_binding(
     prior_name_hashes: @[u64],
     prior_len: u64,
     name_hash: u64,
-    has_valid_symbol: bool,
+    has_valid_symbol: bool8,
     symbol_parent: u32,
     owner: u32
 ) -> u8
@@ -195,7 +195,7 @@ public const ASSIGN_PHASE_CALLABLE_OPENINGS: u8 = 5u8;
 public const ASSIGN_PHASE_CLAUSES_AND_SIGNATURES: u8 = 6u8;
 
 public data AssignmentPhaseSchedule [copy] {
-    needs_package_openings: bool;
+    needs_package_openings: bool8;
     borrowed_batches: u8;
     symbol_table_clones: u8;
 }

@@ -7,13 +7,13 @@ public data ScopedOccurrenceRow [copy] {
 }
 
 public data InsertOutcome [copy] {
-    inserted: bool;
+    inserted: bool8;
     rows_len: u64;
 }
 
 data ChainProbe [copy] {
-    found: bool;
-    has_tail: bool;
+    found: bool8;
+    has_tail: bool8;
     tail_idx: u64;
 }
 
@@ -25,7 +25,7 @@ machine probe_chain_loop(
     owner_gen: u32,
     ref_index: u32,
     ref_gen: u32,
-    has_last: bool,
+    has_last: bool8,
     last_idx: u64,
     remaining: u64
 ) -> ChainProbe

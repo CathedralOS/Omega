@@ -162,7 +162,7 @@ machine finish(
     stream: @|tokens|::CompactTokenStream,
     cursor: |input|::ParserCursor,
     generation: u32,
-    boundary: bool,
+    boundary: bool8,
     declaration: |math|::Definition,
     tables: @mutable |trees|::SyntaxTreeTables,
     stack: @mutable |refs|::Stack
@@ -216,7 +216,7 @@ machine signature(
     stream: @|tokens|::CompactTokenStream,
     cursor: |input|::ParserCursor,
     generation: u32,
-    boundary: bool,
+    boundary: bool8,
     declaration: |math|::Definition,
     tables: @mutable |trees|::SyntaxTreeTables,
     stack: @mutable |refs|::Stack
@@ -256,8 +256,8 @@ public machine parse_let_definition(
     stream: @|tokens|::CompactTokenStream,
     cursor: |input|::ParserCursor,
     generation: u32,
-    visible: bool,
-    boundary: bool,
+    visible: bool8,
+    boundary: bool8,
     tables: @mutable |trees|::SyntaxTreeTables,
     stack: @mutable |refs|::Stack
 ) -> Result

@@ -1,50 +1,50 @@
 public data NamedDataInput [copy] {
-    supply_checked_shape: bool;
-    has_predicate_subject: bool;
-    zero_gated: bool;
-    is_generic_instance: bool;
-    has_requires_facts: bool;
-    has_quotient: bool;
-    has_cleanup: bool;
-    has_conformance_bounds: bool;
-    has_lifetimes: bool;
-    has_package_params: bool;
+    supply_checked_shape: bool8;
+    has_predicate_subject: bool8;
+    zero_gated: bool8;
+    is_generic_instance: bool8;
+    has_requires_facts: bool8;
+    has_quotient: bool8;
+    has_cleanup: bool8;
+    has_conformance_bounds: bool8;
+    has_lifetimes: bool8;
+    has_package_params: bool8;
     param_count: u64;
     ref_count: u64;
-    all_params_are_type: bool;
+    all_params_are_type: bool8;
     member_count: u64;
-    all_members_are_fields: bool;
-    default_data_properties: bool;
-    all_param_bounds_default: bool;
-    all_variants_unconstrained: bool;
+    all_members_are_fields: bool8;
+    default_data_properties: bool8;
+    all_param_bounds_default: bool8;
+    all_variants_unconstrained: bool8;
 }
 
 public data NamedCtorInput [copy] {
-    has_expected_sum: bool;
-    has_case_symbol: bool;
-    case_in_family: bool;
-    type_matches_sum: bool;
-    has_package: bool;
-    zero_omitted_fields: bool;
-    has_explicit_app_type: bool;
+    has_expected_sum: bool8;
+    has_case_symbol: bool8;
+    case_in_family: bool8;
+    type_matches_sum: bool8;
+    has_package: bool8;
+    zero_omitted_fields: bool8;
+    has_explicit_app_type: bool8;
     declared_field_count: u64;
     supplied_field_count: u64;
-    all_declared_supplied: bool;
+    all_declared_supplied: bool8;
 }
 
 public data MatchArmDesc [copy] {
-    single_pattern: bool;
-    has_guard: bool;
-    unconditional_or_value: bool;
+    single_pattern: bool8;
+    has_guard: bool8;
+    unconditional_or_value: bool8;
     case_index: u64;
-    all_listed_in_payload: bool;
-    all_payload_once_or_rest: bool;
+    all_listed_in_payload: bool8;
+    all_payload_once_or_rest: bool8;
 }
 
 public data NamedMatchInput [copy] {
-    has_expected_result: bool;
-    single_valid_match_capture: bool;
-    result_is_strict_sort: bool;
+    has_expected_result: bool8;
+    single_valid_match_capture: bool8;
+    result_is_strict_sort: bool8;
     case_count: u64;
     arm_count: u64;
     arms: [MatchArmDesc; 8];
@@ -52,7 +52,7 @@ public data NamedMatchInput [copy] {
 
 public data NamedMatchResult [copy] {
     status: u64;
-    boxed_strict_motive: bool;
+    boxed_strict_motive: bool8;
 }
 
 public machine nd_ok_record(
@@ -153,7 +153,7 @@ public machine nm_err_omitted_arm(
 public machine check_named_data_type(
     input: @NamedDataInput
 ) -> u64 {
-    let basic_bad: bool = !input.supply_checked_shape || input.has_predicate_subject || input.zero_gated || input.is_generic_instance || input.has_requires_facts
+    let basic_bad: bool8 = !input.supply_checked_shape || input.has_predicate_subject || input.zero_gated || input.is_generic_instance || input.has_requires_facts
         || input.has_quotient || input.has_cleanup || input.has_conformance_bounds || input.has_lifetimes || input.has_package_params || input.param_count != input.ref_count
         || !input.all_params_are_type;
     match basic_bad {
@@ -204,7 +204,7 @@ machine check_match_arms_loop(
     arm_count: u64,
     case_count: u64,
     idx: u64,
-    covered: @mutable [bool]
+    covered: @mutable [bool8]
 ) -> u64
     requires idx <= arms.length
     terminates by arms.length - idx {
@@ -240,7 +240,7 @@ machine check_match_arms_loop(
 }
 
 machine zero_bool_prefix(
-    buf: @mutable [bool],
+    buf: @mutable [bool8],
     idx: u64,
     limit: u64
 )
@@ -257,10 +257,10 @@ machine zero_bool_prefix(
 }
 
 machine all_cases_covered_loop(
-    covered: @[bool],
+    covered: @[bool8],
     case_count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= covered.length
     terminates by covered.length - idx {
     match idx < case_count && idx < covered.length {
@@ -276,13 +276,13 @@ machine all_cases_covered_loop(
 // Slice-backed counterpart to `check_named_match` without the 8-case / 8-arm cap.
 // Zeros `covered[0..case_count]` on entry and fails closed on undersized scratch or out-of-bounds arm_count.
 public machine check_named_match_into(
-    has_expected_result: bool,
-    single_valid_match_capture: bool,
-    result_is_strict_sort: bool,
+    has_expected_result: bool8,
+    single_valid_match_capture: bool8,
+    result_is_strict_sort: bool8,
     case_count: u64,
     arms: @[MatchArmDesc],
     arm_count: u64,
-    covered: @mutable [bool]
+    covered: @mutable [bool8]
 ) -> NamedMatchResult {
     match !has_expected_result {
         true -> NamedMatchResult { status: nm_err_no_result(), boxed_strict_motive: false },
@@ -316,7 +316,7 @@ public machine check_named_match_into(
 public machine check_named_match(
     input: @NamedMatchInput
 ) -> NamedMatchResult {
-    mutable covered: [bool; 8];
+    mutable covered: [bool8; 8];
     check_named_match_into(
         input.has_expected_result,
         input.single_valid_match_capture,

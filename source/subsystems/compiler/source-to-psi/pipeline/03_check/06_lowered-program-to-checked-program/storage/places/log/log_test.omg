@@ -12,7 +12,7 @@ public trait StorageLogTests {
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     ensures cond
     crashes? Trap {
@@ -57,7 +57,7 @@ public machine test_places_are_interned_valid_and_refusals()
     ];
     let sorted_children: [u64; 2] = [1u64, 2u64];
     let unsorted_children: [u64; 2] = [2u64, 1u64];
-    mutable scratch: [bool; 4] = [false, false, false, false];
+    mutable scratch: [bool8; 4] = [false, false, false, false];
 
     assert_true(|idx|::places_are_interned(@roots[..], @places[..], @sorted_children[..], @mutable scratch[..]) == |idx|::INTERN_OK);
     assert_true(|idx|::places_are_interned(@roots[..], @places[..], @unsorted_children[..], @mutable scratch[..]) == |idx|::INTERN_UNSORTED_CHILDREN);
@@ -233,7 +233,7 @@ public machine test_pure_value_projection_and_extent_descriptor_safety()
             structural_type: 0u64
         }
     ];
-    mutable visited: [bool; 6] = [false, false, false, false, false, false];
+    mutable visited: [bool8; 6] = [false, false, false, false, false, false];
     mutable stack: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
 
     assert_true(|tp|::type_cannot_mutate_extent_descriptor(4u64, @nodes[..], @edges[..], @mutable visited[..], @mutable stack[..]));
@@ -392,7 +392,7 @@ public machine test_package_field_moves_and_call_identity_transfers()
         }
     ];
     let empty_children: [u64; 1] = [0u64];
-    mutable scratch_bad: [bool; 2] = [false, false];
+    mutable scratch_bad: [bool8; 2] = [false, false];
     assert_true(|idx|::places_are_interned(@roots_bad[..], @places_bad_kind[..], @empty_children[0u64..0u64], @mutable scratch_bad[..]) == |idx|::INTERN_UNLISTED_PLACE);
 }
 

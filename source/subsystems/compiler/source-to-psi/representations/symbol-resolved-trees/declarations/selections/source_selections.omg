@@ -38,10 +38,10 @@ public data AuthoredDeclarationSelection [copy] {
     source_span: |st|::SourceSpan;
     exposure: u8;
     kind: u8;
-    has_compiler_partition: bool;
+    has_compiler_partition: bool8;
     compiler_partition: u64;
     target: |ds|::AuthoredDeclarationSelectionTarget;
-    has_static_arg_position: bool;
+    has_static_arg_position: bool8;
     static_arg_position: u64;
 }
 
@@ -52,7 +52,7 @@ public data OccurrenceResult [copy] {
 }
 
 public data OptionalOccurrence [copy] {
-    found: bool;
+    found: bool8;
     occurrence_id: u64;
 }
 
@@ -125,7 +125,7 @@ public machine ledger_record_resolved_in_partition(
     source_span: |st|::SourceSpan,
     exposure: u8,
     kind: u8,
-    has_partition: bool,
+    has_partition: bool8,
     partition: u64,
     selected_symbol: |sym|::SymbolHandle
 ) -> OccurrenceResult
@@ -187,7 +187,7 @@ public machine ledger_record_late_bound_in_partition(
     source_span: |st|::SourceSpan,
     exposure: u8,
     kind: u8,
-    has_partition: bool,
+    has_partition: bool8,
     partition: u64,
     late_binding: u8
 ) -> OccurrenceResult
@@ -252,10 +252,10 @@ public machine ledger_source_coordinate_occurrence(
         exp: u8,
         k: u8,
         idx: u64,
-        has_sel: bool,
+        has_sel: bool8,
         sel_id: u64,
-        ambiguous: bool,
-        partitioned: bool
+        ambiguous: bool8,
+        partitioned: bool8
     ) -> OccurrenceResult
         requires idx <= len && len <= rows.length
         terminates by len - idx {
@@ -340,8 +340,8 @@ public machine ledger_retain_top_level_static_argument_position(
         false -> FIN_ERR_UNKNOWN_OCCURRENCE,
         true -> {
             let row: AuthoredDeclarationSelection = rows[occurrence];
-            let valid_kind: bool = row.kind == |ds|::SEL_KIND_STATIC_ARGUMENT || row.kind == |ds|::SEL_KIND_CONFORMANCE;
-            let drift: bool = row.has_static_arg_position && row.static_arg_position != position;
+            let valid_kind: bool8 = row.kind == |ds|::SEL_KIND_STATIC_ARGUMENT || row.kind == |ds|::SEL_KIND_CONFORMANCE;
+            let drift: bool8 = row.has_static_arg_position && row.static_arg_position != position;
             match !valid_kind || drift {
                 true -> FIN_ERR_STATIC_ARG_POS_MISMATCH,
                 _ -> {
@@ -483,13 +483,13 @@ public machine ledger_replace_prefix_and_rebase_suffix(
             true -> {
                 let s: AuthoredDeclarationSelection = src[idx];
                 let d: AuthoredDeclarationSelection = dst[idx];
-                let same_id: bool = s.occurrence_id == d.occurrence_id && |st|::source_span_eq(s.source_span, d.source_span) && s.exposure == d.exposure
+                let same_id: bool8 = s.occurrence_id == d.occurrence_id && |st|::source_span_eq(s.source_span, d.source_span) && s.exposure == d.exposure
                     && s.kind == d.kind && s.has_compiler_partition == d.has_compiler_partition && (!s.has_compiler_partition || s.compiler_partition == d.compiler_partition)
                     && s.has_static_arg_position == d.has_static_arg_position && (!s.has_static_arg_position || s.static_arg_position == d.static_arg_position);
                 match same_id {
                     false -> REBASE_ERR_PREFIX_IDENTITY_MISMATCH,
                     true -> {
-                        let compat: bool = |ds|::selection_target_eq(s.target, d.target) || (s.target.kind == |ds|::TARGET_KIND_LATE_BOUND && (d.target.kind == |ds|::TARGET_KIND_RESOLVED
+                        let compat: bool8 = |ds|::selection_target_eq(s.target, d.target) || (s.target.kind == |ds|::TARGET_KIND_LATE_BOUND && (d.target.kind == |ds|::TARGET_KIND_RESOLVED
                             || d.target.kind == |ds|::TARGET_KIND_INTRINSIC));
                         match compat {
                             false -> REBASE_ERR_PREFIX_TARGET_MISMATCH,

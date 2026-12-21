@@ -19,24 +19,24 @@ public data MachineDeclEntry [copy] {
 public data BoundaryDeclEntry [copy] {
     boundary_id: u64;
     proof_decl_id: u32;
-    executable: bool;
+    executable: bool8;
 }
 
 public data MachineDeclLookup [copy] {
-    found: bool;
+    found: bool8;
     proof_decl_id: u32;
 }
 
 public data BoundaryDeclLookup [copy] {
-    found: bool;
+    found: bool8;
     proof_decl_id: u32;
-    executable: bool;
+    executable: bool8;
 }
 
 public data ProvenanceNode [copy] {
-    valid: bool;
-    has_authored_row: bool;
-    has_template: bool;
+    valid: bool8;
+    has_authored_row: bool8;
+    has_template: bool8;
     template_index: u32;
 }
 
@@ -172,7 +172,7 @@ machine bsearch_u64(
     low_index: u64,
     remaining_span: u64,
     target: u64
-) -> bool
+) -> bool8
     requires low_index <= sorted.length, remaining_span <= sorted.length - low_index
     terminates by remaining_span {
     transition remaining_span == 0u64 {
@@ -198,10 +198,10 @@ machine bsearch_u64(
 // 1:1 port of `proof_scope.rs::non_callable_source` classification.
 public machine classify_proof_scope_machine(
     machine_id: u64,
-    has_declaration: bool,
+    has_declaration: bool8,
     logical_requirements_sorted: @[u64],
     logical_req_count: u64,
-    has_check_form_envelope: bool
+    has_check_form_envelope: bool8
 ) -> u8 {
     let lim: u64 = match logical_req_count <= logical_requirements_sorted.length {
         true -> logical_req_count,
@@ -223,7 +223,7 @@ machine seen_u32_contains(
     seen_len: u64,
     target: u32,
     i: u64
-) -> bool
+) -> bool8
     requires i <= seen_len, seen_len <= seen.length
     terminates by seen_len - i {
     transition i < seen_len {
@@ -301,7 +301,7 @@ public machine authored_ceiling_owner(
 public machine authored_ceiling_owner_with_scratch(
     nodes: @[ProvenanceNode],
     start: u32,
-    visited: @mutable [bool]
+    visited: @mutable [bool8]
 ) -> CeilingOwnerResult {
     match nodes.length <= visited.length {
         false -> CeilingOwnerResult { status: CEILING_ERR_CYCLE_OR_STALE, owner_index: 0u32 },
@@ -312,7 +312,7 @@ public machine authored_ceiling_owner_with_scratch(
     }
 
     machine clear_visited(
-        buf: @mutable [bool],
+        buf: @mutable [bool8],
         idx: u64,
         count: u64
     )
@@ -329,7 +329,7 @@ public machine authored_ceiling_owner_with_scratch(
 
     machine walk_indexed(
         nodes: @[ProvenanceNode],
-        visited: @mutable [bool],
+        visited: @mutable [bool8],
         current: u32,
         rem: u64
     ) -> CeilingOwnerResult
@@ -415,7 +415,7 @@ public const VISITED_FULL: u8 = 3u8;
 
 public data VisitedTypeRefSet [copy] {
     entry_count: u64;
-    using_open_slots: bool;
+    using_open_slots: bool8;
 }
 
 public data VisitedInsertResult [copy] {
@@ -459,7 +459,7 @@ machine place_visited_slot_step(
     slot_count: u64,
     entry_index: u64,
     slots: @mutable [u64]
-) -> bool
+) -> bool8
     requires slot_count > 0u64
     requires slot_count <= slots.length
     requires slot_index < slot_count
@@ -511,7 +511,7 @@ machine has_visited_inline_step(
     entry_limit: u64,
     visited: @[u64],
     reference_key: u64
-) -> bool
+) -> bool8
     requires entry_limit <= visited.length
     requires entry_index <= entry_limit
     terminates by entry_limit - entry_index {
@@ -648,30 +648,30 @@ public data ProofCallableHeaderSpec [copy] {
     declaration_id: u32;
     callable_id: u64;
     kind: u8;
-    product_eligible: bool;
-    local_terminates: bool;
-    entry_requires: bool;
-    may_suspend: bool;
-    may_block: bool;
+    product_eligible: bool8;
+    local_terminates: bool8;
+    entry_requires: bool8;
+    may_suspend: bool8;
+    may_block: bool8;
 }
 
 public data MachineHeaderInput [copy] {
-    has_declaration: bool;
+    has_declaration: bool8;
     machine_id: u64;
     callable_id: u64;
-    local_terminates: bool;
-    entry_requires: bool;
-    may_suspend: bool;
-    may_block: bool;
+    local_terminates: bool8;
+    entry_requires: bool8;
+    may_suspend: bool8;
+    may_block: bool8;
 }
 
 public data BoundaryHeaderInput [copy] {
-    has_declaration: bool;
+    has_declaration: bool8;
     boundary_id: u64;
     callable_id: u64;
-    executable: bool;
-    may_suspend: bool;
-    may_block: bool;
+    executable: bool8;
+    may_suspend: bool8;
+    may_block: bool8;
 }
 
 public data EmitHeadersOutcome [copy] {

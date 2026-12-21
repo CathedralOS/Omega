@@ -18,12 +18,12 @@ public data ArrayExtentDesc [copy] {
 
 public data StorageRecordDesc [copy] {
     shape: u64;
-    declaration_valid: bool;
+    declaration_valid: bool8;
     declaration_sym: u64;
     multiplicity: u64;
-    has_requires_or_cleanup: bool;
+    has_requires_or_cleanup: bool8;
     authored_layout: u64;
-    has_erased_lifetimes: bool;
+    has_erased_lifetimes: bool8;
     erased_hash: u64;
     element_id: u64;
     element_qual: u64;
@@ -35,31 +35,31 @@ public data StorageRecordDesc [copy] {
 public data RecordFieldDesc [copy] {
     identity_hash: u64;
     byte_predicates_hash: u64;
-    is_record: bool;
+    is_record: bool8;
     type_id: u64;
     qual_id: u64;
     regions_id: u64;
 }
 
 public data FormalValueSlot [copy] {
-    has_value: bool;
+    has_value: bool8;
     value_id: u64;
 }
 
 public data ParamTypeSlot [copy] {
-    is_record: bool;
+    is_record: bool8;
     record_id: u64;
 }
 
 public data ForwardResult [copy] {
     updated_count: u64;
-    computed_formal_values: bool;
+    computed_formal_values: bool8;
 }
 
 public machine extent_equal(
     a: ArrayExtentDesc,
     b: ArrayExtentDesc
-) -> bool {
+) -> bool8 {
     a.kind == b.kind && a.owner == b.owner && a.value_or_len == b.value_or_len
 }
 
@@ -69,7 +69,7 @@ machine forwarded_pair_loop(
     input_id: u64,
     formal_id: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= req_vals.length
     requires idx <= sup_vals.length
     terminates by req_vals.length - idx {
@@ -93,7 +93,7 @@ public machine forwarded_extent_matches(
     expected: ArrayExtentDesc,
     req_vals: @[FormalValueSlot],
     sup_vals: @[FormalValueSlot]
-) -> bool {
+) -> bool8 {
     match actual.kind == EXTENT_PARAMETER && expected.kind == EXTENT_PARAMETER && actual.owner == caller && expected.owner == callee {
         false -> false,
         true -> forwarded_pair_loop(req_vals, sup_vals, actual.value_or_len, expected.value_or_len, 0u64)
@@ -109,13 +109,13 @@ machine match_record_fields_loop(
     e_start: u64,
     count: u64,
     idx: u64,
-    matched_descendant: bool,
+    matched_descendant: bool8,
     caller: u64,
     callee: u64,
     req_vals: @[FormalValueSlot],
     sup_vals: @[FormalValueSlot],
     depth: u64
-) -> bool
+) -> bool8
     requires a_start <= fields.length
     requires e_start <= fields.length
     requires count <= fields.length - a_start
@@ -131,7 +131,7 @@ machine match_record_fields_loop(
             match af.identity_hash != ef.identity_hash || af.byte_predicates_hash != ef.byte_predicates_hash {
                 true -> false,
                 false -> {
-                    let identical: bool = af.is_record == ef.is_record && af.type_id == ef.type_id && af.qual_id == ef.qual_id && af.regions_id == ef.regions_id;
+                    let identical: bool8 = af.is_record == ef.is_record && af.type_id == ef.type_id && af.qual_id == ef.qual_id && af.regions_id == ef.regions_id;
                     match identical {
                         true ->
                             match_record_fields_loop(
@@ -187,7 +187,7 @@ machine match_array_dimensions_loop(
     req_vals: @[FormalValueSlot],
     sup_vals: @[FormalValueSlot],
     step: u64
-) -> bool
+) -> bool8
     requires step <= records.length
     terminates by records.length - step {
     match actual == expected {
@@ -201,7 +201,7 @@ machine match_array_dimensions_loop(
                     match left.shape == SHAPE_FIXED_ARRAY && right.shape == SHAPE_FIXED_ARRAY {
                         false -> false,
                         true -> {
-                            let ok: bool = left.element_qual == right.element_qual && left.multiplicity == right.multiplicity && !left.has_requires_or_cleanup
+                            let ok: bool8 = left.element_qual == right.element_qual && left.multiplicity == right.multiplicity && !left.has_requires_or_cleanup
                                 && !right.has_requires_or_cleanup && (extent_equal(left.extent, right.extent) || forwarded_extent_matches(
                                 caller,
                                 callee,
@@ -230,7 +230,7 @@ public machine array_argument_storage_matches(
     callee: u64,
     req_vals: @[FormalValueSlot],
     sup_vals: @[FormalValueSlot]
-) -> bool {
+) -> bool8 {
     match actual == expected {
         true -> true,
         false ->
@@ -245,7 +245,7 @@ public machine array_argument_storage_matches(
                             match left.shape == SHAPE_RECORD && right.shape == SHAPE_RECORD {
                                 false -> false,
                                 true -> {
-                                    let hdr_ok: bool = left.declaration_valid && left.declaration_sym == right.declaration_sym && left.multiplicity == right.multiplicity
+                                    let hdr_ok: bool8 = left.declaration_valid && left.declaration_sym == right.declaration_sym && left.multiplicity == right.multiplicity
                                         && !left.has_requires_or_cleanup && !right.has_requires_or_cleanup && left.authored_layout == right.authored_layout
                                         && left.has_erased_lifetimes == right.has_erased_lifetimes && left.erased_hash == right.erased_hash && left.fields_len == right.fields_len
                                         && left.fields_start <= fields.length && right.fields_start <= fields.length && left.fields_len <= fields.length - left.fields_start
@@ -282,7 +282,7 @@ machine has_differing_record_pair_loop(
     required: @[ParamTypeSlot],
     supplied: @[ParamTypeSlot],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= required.length
     requires idx <= supplied.length
     terminates by required.length - idx {
@@ -336,7 +336,7 @@ machine apply_forwarded_loop(
 }
 
 public machine apply_forwarded_array_lengths(
-    rigid: bool,
+    rigid: bool8,
     records: @[StorageRecordDesc],
     fields: @[RecordFieldDesc],
     caller: u64,

@@ -17,14 +17,14 @@ public machine new_qualification_open_index(
 public machine route_lt(
     left: |r|::EstablishmentRouteRow,
     right: |r|::EstablishmentRouteRow
-) -> bool {
+) -> bool8 {
     |r|::route_lt(left, right)
 }
 
 public machine route_eq(
     left: |r|::EstablishmentRouteRow,
     right: |r|::EstablishmentRouteRow
-) -> bool {
+) -> bool8 {
     |r|::route_eq(left, right)
 }
 
@@ -42,17 +42,17 @@ public machine finalize_establishment_routes(
 }
 
 public machine classify_issuer_route_kind(
-    is_requirement: bool,
-    is_boundary_requirement: bool,
-    is_boundary_machine: bool,
-    is_bodyless_machine: bool
+    is_requirement: bool8,
+    is_boundary_requirement: bool8,
+    is_boundary_machine: bool8,
+    is_bodyless_machine: bool8
 ) -> u64 {
     |r|::classify_issuer_route_kind(is_requirement, is_boundary_requirement, is_boundary_machine, is_bodyless_machine)
 }
 
 public machine issuer_route_permits_bound_provider(
     route_kind: u64
-) -> bool {
+) -> bool8 {
     |r|::issuer_route_permits_bound_provider(route_kind)
 }
 

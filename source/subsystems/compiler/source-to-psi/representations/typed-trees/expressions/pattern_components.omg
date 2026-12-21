@@ -29,13 +29,13 @@ public const PC_MAX_VISITED: u64 = 64u64;
 public const PC_MAX_FRAMES: u64 = 64u64;
 
 public data PatternExprNode [copy] {
-    valid: bool;
+    valid: bool8;
     generation: u32;
     kind: u8;
     direct_component: u8;
-    saved_valid: bool;
+    saved_valid: bool8;
     saved_component: u8;
-    local_runtime_binding: bool;
+    local_runtime_binding: bool8;
     target_expr: u32;
     arms_start: u32;
     arms_len: u32;
@@ -75,7 +75,7 @@ public data PatternVisitedTable [copy] {
 }
 
 public data OpenVisitedBeginOutcome [copy] {
-    already_present: bool;
+    already_present: bool8;
     entry_index: u64;
     component: u8;
 }
@@ -104,7 +104,7 @@ public machine pattern_coordinate_slot_hash(
 machine probe_open_visited_begin_loop(
     entries: @mutable [PatternVisitedEntry],
     entry_count: u64,
-    slot_occupied: @mutable [bool],
+    slot_occupied: @mutable [bool8],
     slot_entries: @mutable [u64],
     table_len: u64,
     slot_index: u64,
@@ -144,7 +144,7 @@ machine probe_open_visited_begin_loop(
                     },
                 true -> {
                     let candidate: u64 = slot_entries[slot_index];
-                    let is_match: bool = match candidate < entry_count && candidate < entries.length {
+                    let is_match: bool8 = match candidate < entry_count && candidate < entries.length {
                         false -> false,
                         true -> entries[candidate].arena_index == arena_index && entries[candidate].generation == generation
                     };
@@ -181,7 +181,7 @@ machine probe_open_visited_begin_loop(
 public machine open_visited_begin(
     entries: @mutable [PatternVisitedEntry],
     entry_count: u64,
-    slot_occupied: @mutable [bool],
+    slot_occupied: @mutable [bool8],
     slot_entries: @mutable [u64],
     table_len: u64,
     arena_index: u32,
@@ -214,7 +214,7 @@ public machine open_visited_finish(
 }
 
 machine pc_clear_occupied_slice(
-    slot_occupied: @mutable [bool],
+    slot_occupied: @mutable [bool8],
     i: u64,
     n: u64
 )
@@ -233,7 +233,7 @@ machine pc_clear_occupied_slice(
 machine pc_is_leaf_source_slice(
     nodes: @[PatternExprNode],
     src_idx: u64
-) -> bool
+) -> bool8
     requires src_idx < nodes.length
     reaches none {
     let s: PatternExprNode = nodes[src_idx];
@@ -259,7 +259,7 @@ machine pc_step_slices(
     arms_len: u64,
     visited_entries: @mutable [PatternVisitedEntry],
     visited_count: u64,
-    slot_occupied: @mutable [bool],
+    slot_occupied: @mutable [bool8],
     slot_entries: @mutable [u64],
     table_len: u64,
     frames: @mutable [PatternFrame],
@@ -319,7 +319,7 @@ machine pc_step_slices(
                                 },
                                 _ -> {
                                     // FRAME_MATCH_ARMS: merge arm result `val` with `frame.selected`.
-                                    let conflict: bool = val == PC_NONE || (frame.selected != PC_NONE && frame.selected != val);
+                                    let conflict: bool8 = val == PC_NONE || (frame.selected != PC_NONE && frame.selected != val);
                                     transition conflict {
                                         true -> {
                                             transition frame.visited_entry_index < visited_entries.length {
@@ -810,7 +810,7 @@ public machine pattern_component_query_slices(
     arms: @[u32],
     arms_len: u64,
     visited_entries: @mutable [PatternVisitedEntry],
-    slot_occupied: @mutable [bool],
+    slot_occupied: @mutable [bool8],
     slot_entries: @mutable [u64],
     frames: @mutable [PatternFrame],
     expr_idx: u32
@@ -853,7 +853,7 @@ public machine pattern_component_query(
 ) -> u8
     reaches none {
     pc_visited_reset(visited);
-    mutable slot_occupied: [bool; 128] = zero_value::<[bool; 128]>();
+    mutable slot_occupied: [bool8; 128] = zero_value::<[bool8; 128]>();
     mutable slot_entries: [u64; 128] = zero_value::<[u64; 128]>();
     pattern_component_query_slices(
         @graph.nodes[..],

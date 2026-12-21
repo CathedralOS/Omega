@@ -44,7 +44,7 @@ public data ValueOrigin [copy] {
 public data ValueRow [copy] {
     scalar_type: u8;
     origin: ValueOrigin;
-    is_rigid: bool;
+    is_rigid: bool8;
     rigid_param: u32;
 }
 
@@ -52,7 +52,7 @@ public data Justification [copy] {
     kind: u8;
     primary_id: u64;
     clause_or_selected: u64;
-    holds: bool;
+    holds: bool8;
 }
 
 public data KnowledgeRow [copy] {
@@ -66,7 +66,7 @@ public data KnowledgeRow [copy] {
 // Logical name for what storage holds at a boundary, which no operation evaluates.
 public machine value_origin_is_storage_observation(
     origin: ValueOrigin
-) -> bool {
+) -> bool8 {
     origin.kind == ORIGIN_STORAGE_CONTENT || origin.kind == ORIGIN_STORAGE_CASE
 }
 
@@ -97,7 +97,7 @@ public machine knowledge_row_init(
 public machine knowledge_row_push_premise(
     row: @mutable KnowledgeRow,
     premise_id: u64
-) -> bool {
+) -> bool8 {
     let idx: u64 = row.premise_len;
     match idx < KNOWLEDGE_MAX_PREMISES {
         true -> {
@@ -111,6 +111,6 @@ public machine knowledge_row_push_premise(
 
 public machine knowledge_row_is_assumption(
     row: @KnowledgeRow
-) -> bool {
+) -> bool8 {
     row.justification.kind != JUST_DERIVED
 }

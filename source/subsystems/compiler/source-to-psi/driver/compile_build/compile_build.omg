@@ -27,14 +27,14 @@ public const REF_ACCESS_SHARED: u8 = 1u8;
 public const REF_ACCESS_MUTABLE: u8 = 2u8;
 
 public data BuildReceiverParameterFact [copy] {
-    is_const: bool;
-    is_erased: bool;
+    is_const: bool8;
+    is_erased: bool8;
     reference_access: u8;
-    has_referee_symbol: bool;
+    has_referee_symbol: bool8;
     referee_symbol_id: u64;
-    referee_is_data: bool;
+    referee_is_data: bool8;
     referee_name: |custody|::TextSpan;
-    has_referee_source_id: bool;
+    has_referee_source_id: bool8;
     referee_source_id: u64;
 }
 
@@ -60,12 +60,12 @@ public machine collect_build_subject_files_into(
     bytes: @[u8],
     selection: @|sources|::SourceSelection,
     entry_source_id: u64,
-    check_entry_file: bool,
+    check_entry_file: bool8,
     out_ids: @mutable [u64]
 ) -> BuildIdCollectionOutcome
     reaches none
     ensures result.count <= out_ids.length {
-    let valid: bool = selection.kind == |sources|::SEL_ALL || (selection.kind == |sources|::SEL_EXPLICIT && selection.flag_len <= |sources|::SRC_MAX_FILES);
+    let valid: bool8 = selection.kind == |sources|::SEL_ALL || (selection.kind == |sources|::SEL_EXPLICIT && selection.flag_len <= |sources|::SRC_MAX_FILES);
     transition valid {
         false -> BuildIdCollectionOutcome { status: BUILD_INVOCATION_INVALID_SOURCE, count: 0u64 },
         true -> scan(files, bytes, selection, entry_source_id, check_entry_file, out_ids, 0u64, 0u64)
@@ -76,7 +76,7 @@ public machine collect_build_subject_files_into(
         bytes: @[u8],
         selection: @|sources|::SourceSelection,
         entry_source_id: u64,
-        check_entry_file: bool,
+        check_entry_file: bool8,
         out_ids: @mutable [u64],
         index: u64,
         count: u64
@@ -91,19 +91,19 @@ public machine collect_build_subject_files_into(
             true -> {
                 let file: |custody|::SourceFile = files[index];
                 let id: u64 = file.source_id.index;
-                let selected: bool = match selection.kind == |sources|::SEL_ALL {
+                let selected: bool8 = match selection.kind == |sources|::SEL_ALL {
                     true -> true,
                     false -> id < |sources|::SRC_MAX_FILES && |sources|::source_selection_includes(selection, id as u32)
                 };
-                let in_scope: bool = selected && file.dependency_scope == |provenance|::DEP_SCOPE_BUILD;
-                let toolchain: bool = in_scope && file.origin == |custody|::SOURCE_ORIGIN_TOOLCHAIN;
+                let in_scope: bool8 = selected && file.dependency_scope == |provenance|::DEP_SCOPE_BUILD;
+                let toolchain: bool8 = in_scope && file.origin == |custody|::SOURCE_ORIGIN_TOOLCHAIN;
                 let start: u64 = file.path.start;
                 let length: u64 = file.path.len;
                 transition toolchain && (start > bytes.length || length > bytes.length - start) {
                     true -> BuildIdCollectionOutcome { status: BUILD_INVOCATION_INVALID_SOURCE, count: 0u64 },
                     false -> {
-                        let entry: bool = in_scope && check_entry_file && file.origin == |custody|::SOURCE_ORIGIN_USER && id == entry_source_id;
-                        let prelude: bool = toolchain && start <= bytes.length && length <= bytes.length - start && |custody|::is_build_prelude_path(@bytes[start..start + length]);
+                        let entry: bool8 = in_scope && check_entry_file && file.origin == |custody|::SOURCE_ORIGIN_USER && id == entry_source_id;
+                        let prelude: bool8 = toolchain && start <= bytes.length && length <= bytes.length - start && |custody|::is_build_prelude_path(@bytes[start..start + length]);
                         match entry || prelude {
                             false -> scan(files, bytes, selection, entry_source_id, check_entry_file, out_ids, index + 1u64, count),
                             true ->
@@ -141,7 +141,7 @@ public machine collect_build_provider_conformances_into(
         overrides: @[BuildProviderChoice],
         override_index: u64,
         subject_id: u64
-    ) -> bool
+    ) -> bool8
         reaches none
         requires override_index <= overrides.length
         terminates by overrides.length - override_index {
@@ -195,7 +195,7 @@ public machine collect_build_provider_conformances_into(
             true -> BuildIdCollectionOutcome { status: BUILD_INVOCATION_OK, count: count },
             false -> {
                 let choice: BuildProviderChoice = defaults[default_index];
-                let overridden: bool = overrides.length > 0u64 && overrides_contain_subject(overrides, 0u64, choice.subject_id);
+                let overridden: bool8 = overrides.length > 0u64 && overrides_contain_subject(overrides, 0u64, choice.subject_id);
                 match overridden {
                     true -> push_non_overridden_defaults(overrides, defaults, default_index + 1u64, out_ids, count),
                     false ->
@@ -305,7 +305,7 @@ public machine canonicalize_frontier_build_sources_with_scratch(
             true -> BuildIdCollectionOutcome { status: BUILD_INVOCATION_OK, count: count },
             false -> {
                 let current: u64 = sorted[read_index];
-                let should_keep: bool = match count == 0u64 {
+                let should_keep: bool8 = match count == 0u64 {
                     true -> true,
                     false -> out_ids[count - 1u64] != current
                 };
@@ -327,7 +327,7 @@ public machine canonicalize_frontier_build_sources_with_scratch(
 
 // Mirrors `SideTableBuildInvocation` entry span guard and root assembly.
 public machine collect_build_invocation_roots_into(
-    entry_has_source_span: bool,
+    entry_has_source_span: bool8,
     entry_symbol_id: u64,
     override_providers: @[u64],
     default_providers: @[u64],
@@ -378,7 +378,7 @@ public machine collect_build_invocation_roots_into(
 
 // Mirrors `StageSource::produce_build_provider` pre-checks.
 public machine validate_build_provider_production_inputs(
-    has_subject_package: bool,
+    has_subject_package: bool8,
     calling_targets: @[u64],
     requested_deployment_target: u64
 ) -> u8
@@ -396,7 +396,7 @@ public machine validate_build_provider_production_inputs(
         calling_targets: @[u64],
         target_index: u64,
         requested: u64
-    ) -> bool
+    ) -> bool8
         reaches none
         requires target_index <= calling_targets.length
         terminates by calling_targets.length - target_index {
@@ -414,7 +414,7 @@ public machine validate_build_provider_production_inputs(
 machine bytes_equal_build_plan(
     name_bytes: @[u8],
     span: |custody|::TextSpan
-) -> bool
+) -> bool8
     reaches none {
     match span.start <= name_bytes.length && span.len == 9u64 {
         false -> false,
@@ -434,7 +434,7 @@ machine source_file_is_toolchain_build_prelude(
     files: @[|custody|::SourceFile],
     path_bytes: @[u8],
     target_source_id: u64
-) -> bool
+) -> bool8
     reaches none {
     scan_files(files, path_bytes, target_source_id, 0u64)
 
@@ -443,7 +443,7 @@ machine source_file_is_toolchain_build_prelude(
         path_bytes: @[u8],
         target_source_id: u64,
         index: u64
-    ) -> bool
+    ) -> bool8
         reaches none
         requires index <= files.length
         terminates by files.length - index {
@@ -480,8 +480,8 @@ public machine validate_side_table_build_receiver(
     name_bytes: @[u8],
     requested_selected_symbol: u64,
     context_selected_symbol: u64,
-    is_free_root_machine: bool,
-    has_entry_state: bool,
+    is_free_root_machine: bool8,
+    has_entry_state: bool8,
     entry_parameters: @[BuildReceiverParameterFact]
 ) -> BuildReceiverValidationResult
     reaches none {
@@ -552,16 +552,16 @@ public const PREPARED_CONST_NULLARY_CASE: u8 = 5u8;
 public const PREPARED_CONST_EVALUATED_REF: u8 = 6u8;
 
 public data RootConstItemFact [copy] {
-    is_const_item: bool;
+    is_const_item: bool8;
     source_id: u64;
     span_start: u64;
     span_end: u64;
     name: |custody|::TextSpan;
-    has_symbol: bool;
-    has_prepared_const: bool;
+    has_symbol: bool8;
+    has_prepared_const: bool8;
     const_kind: u8;
     value_bits: u64;
-    has_evaluated_ref_value: bool;
+    has_evaluated_ref_value: bool8;
 }
 
 public data EvaluatedBuildConstantRead [copy] {
@@ -569,7 +569,7 @@ public data EvaluatedBuildConstantRead [copy] {
     span_start: u64;
     span_end: u64;
     name: |custody|::TextSpan;
-    has_value: bool;
+    has_value: bool8;
     value_kind: u8;
     value_bits: u64;
 }
@@ -577,7 +577,7 @@ public data EvaluatedBuildConstantRead [copy] {
 public data EvaluatedConstantsCollectionResult [copy] {
     status: u8;
     count: u64;
-    all_evaluated: bool;
+    all_evaluated: bool8;
 }
 
 machine find_source_file_origin_status(
@@ -607,7 +607,7 @@ machine find_source_file_origin_status(
 
 machine prepared_const_has_value(
     item: RootConstItemFact
-) -> bool
+) -> bool8
     reaches none {
     match !item.has_symbol || !item.has_prepared_const {
         true -> false,
@@ -642,7 +642,7 @@ public machine collect_evaluated_constant_reads(
         idx: u64,
         dst: @mutable [EvaluatedBuildConstantRead],
         written: u64,
-        all_eval: bool
+        all_eval: bool8
     ) -> EvaluatedConstantsCollectionResult
         reaches none
         requires idx <= const_items.length
@@ -670,7 +670,7 @@ public machine collect_evaluated_constant_reads(
                                             all_evaluated: false
                                         },
                                     true -> {
-                                        let has_val: bool = prepared_const_has_value(item);
+                                        let has_val: bool8 = prepared_const_has_value(item);
                                         let kind_out: u8 = match has_val {
                                             true -> item.const_kind,
                                             false -> PREPARED_CONST_NONE
@@ -708,7 +708,7 @@ machine build_protocol_bytes_equal_loop(
     left_bytes: @[u8],
     right_bytes: @[u8],
     byte_index: u64
-) -> bool
+) -> bool8
     reaches none
     requires left_bytes.length == right_bytes.length
     requires byte_index <= left_bytes.length
@@ -726,7 +726,7 @@ machine build_protocol_bytes_equal_loop(
 machine build_protocol_bytes_equal(
     left_bytes: @[u8],
     right_bytes: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     match left_bytes.length == right_bytes.length {
         false -> false,
@@ -739,7 +739,7 @@ machine build_protocol_bytes_equal(
 // all other dependency services whenever `reach_policy.edges` is non-empty.
 public machine is_build_stage_prelude_protocol(
     protocol_name: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     build_protocol_bytes_equal(protocol_name, "BuildRequestOperations") || build_protocol_bytes_equal(protocol_name, "BuildBindingOperations")
         || build_protocol_bytes_equal(protocol_name, "BuildProductOperations")
@@ -748,8 +748,8 @@ public machine is_build_stage_prelude_protocol(
 public machine admit_build_stage_dependency_reach_edge(
     reach_policy_edge_count: u64,
     service_name: @[u8],
-    service_resolved_in_interfaces: bool,
-    authorized_in_policy: bool
+    service_resolved_in_interfaces: bool8,
+    authorized_in_policy: bool8
 ) -> u8
     reaches none {
     match reach_policy_edge_count == 0u64 {

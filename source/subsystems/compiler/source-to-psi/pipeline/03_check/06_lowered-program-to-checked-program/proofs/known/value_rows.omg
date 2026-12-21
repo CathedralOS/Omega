@@ -17,31 +17,31 @@ public data ValueFamilyMeta [copy] {
     ns_start: u64;
     ns_end: u64;
     member_count: u64;
-    is_contiguous: bool;
+    is_contiguous: bool8;
     first_member: u64;
 }
 
 public data LookupU64 [copy] {
-    present: bool;
+    present: bool8;
     value: u64;
 }
 
 public data ValueRowsMeta [copy] {
     family: ValueFamilyMeta;
     overflow_count: u64;
-    using_open_slots: bool;
+    using_open_slots: bool8;
     default_value: u64;
 }
 
 public data SetRowResult [copy] {
-    ok: bool;
+    ok: bool8;
     meta: ValueRowsMeta;
 }
 
 public machine in_namespace(
     fam: ValueFamilyMeta,
     value_id: u64
-) -> bool {
+) -> bool8 {
     value_id >= fam.ns_start && value_id < fam.ns_end
 }
 
@@ -49,7 +49,7 @@ machine u64_slice_is_sorted(
     buf: @[u64],
     len: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires len <= buf.length
     requires idx >= 1u64
     requires idx <= len
@@ -244,7 +244,7 @@ public machine build_value_family(
         false -> {
             let first: u64 = members[0u64];
             let last: u64 = members[unique - 1u64];
-            let contig: bool = last >= first && (last - first) == (unique - 1u64);
+            let contig: bool8 = last >= first && (last - first) == (unique - 1u64);
             ValueFamilyMeta {
                 ns_start: ns_start,
                 ns_end: ns_end,
@@ -394,7 +394,7 @@ machine place_overflow_slot_step(
     slot_count: u64,
     entry_index: u64,
     overflow_slots: @mutable [u64]
-) -> bool
+) -> bool8
     requires slot_count > 0u64
     requires slot_count <= overflow_slots.length
     requires slot_index < slot_count
@@ -425,7 +425,7 @@ machine rebuild_overflow_slots_step(
     slot_count: u64,
     overflow_keys: @[u64],
     overflow_slots: @mutable [u64]
-) -> bool
+) -> bool8
     requires slot_count > 0u64
     requires slot_count <= overflow_slots.length
     requires entry_limit <= overflow_keys.length
@@ -595,7 +595,7 @@ public machine value_rows_set(
                                     overflow_keys[entry_index] = value_id;
                                     overflow_vals[entry_index] = new_val;
                                     let next_count: u64 = entry_index + 1u64;
-                                    let next_using_open: bool = match next_count > OVERFLOW_INLINE_THRESHOLD && overflow_slots.length >= next_count {
+                                    let next_using_open: bool8 = match next_count > OVERFLOW_INLINE_THRESHOLD && overflow_slots.length >= next_count {
                                         false -> false,
                                         true ->
                                             match meta.using_open_slots {

@@ -248,12 +248,12 @@ public data ScalarTypeDesc [copy] {
 }
 
 public data ScalarTypeLookup [copy] {
-    present: bool;
+    present: bool8;
     scalar_type: ScalarTypeDesc;
 }
 
 public data IntegerLiteralValue [copy] {
-    is_signed: bool;
+    is_signed: bool8;
     signed_value: i64;
     unsigned_value: u64;
 }
@@ -261,7 +261,7 @@ public data IntegerLiteralValue [copy] {
 public data TypeArgument [copy] {
     kind: u8;
     scalar_type: ScalarTypeDesc;
-    has_storage: bool;
+    has_storage: bool8;
     storage_type_id: u64;
 }
 
@@ -271,7 +271,7 @@ public data RigidTypeBinding [copy] {
 }
 
 public data BoundValueParameter [copy] {
-    is_bound: bool;
+    is_bound: bool8;
     scalar_type: ScalarTypeDesc;
     literal_value: IntegerLiteralValue;
 }
@@ -296,7 +296,7 @@ public data ValueTableRow [copy] {
     scalar_type: ScalarTypeDesc;
     origin_kind: u8;
     origin_position: u64;
-    has_rigid_type: bool;
+    has_rigid_type: bool8;
     rigid_type_ordinal: u64;
 }
 
@@ -312,10 +312,10 @@ public data StructuralTypeRow [copy] {
     declaration_identity_hash: u64;
     multiplicity: u8;
     metadata_fingerprint: u64;
-    has_quotient_carrier: bool;
-    has_scalar_restriction: bool;
-    has_structural_scalar_restriction: bool;
-    has_nominal_cleanup: bool;
+    has_quotient_carrier: bool8;
+    has_scalar_restriction: bool8;
+    has_structural_scalar_restriction: bool8;
+    has_nominal_cleanup: bool8;
     requires_count: u64;
     shape_kind: u8;
     primitive_scalar: ScalarTypeDesc;
@@ -355,7 +355,7 @@ public data InvocationTableRow [copy] {
     actual_count: u64;
     requirement_start: u64;
     requirement_count: u64;
-    has_result_value: bool;
+    has_result_value: bool8;
     result_value_id: u64;
 }
 
@@ -373,7 +373,7 @@ public data ObligationRow [copy] {
     exit_id: u64;
     clause_index: u64;
     detail_tag: u64;
-    verdict_discharged: bool;
+    verdict_discharged: bool8;
     evidence_index: u64;
 }
 
@@ -383,13 +383,13 @@ public data SelectionRow [copy] {
 }
 
 public data WitnessDescriptor [copy] {
-    valid_machine: bool;
-    checked_verdicts: bool;
+    valid_machine: bool8;
+    checked_verdicts: bool8;
     lowered_parameter_count: u64;
     invocation_count: u64;
     invocation_id: u64;
     invocation_site_kind: u8;
-    has_result_value: bool;
+    has_result_value: bool8;
     result_value_id: u64;
     actual_start: u64;
     actual_count: u64;
@@ -399,7 +399,7 @@ public data WitnessValidationResult [copy] {
     status: u8;
     invocation_id: u64;
     formal_count: u64;
-    has_result_value: bool;
+    has_result_value: bool8;
     result_value_id: u64;
 }
 
@@ -408,7 +408,7 @@ public data ScalarTermNode [copy] {
     value_id: u64;
     scalar_type: ScalarTypeDesc;
     integer_value: IntegerLiteralValue;
-    boolean_value: bool;
+    boolean_value: bool8;
     float_format: u8;
     float_bits: u64;
     left_term: u64;
@@ -432,13 +432,13 @@ public data PropositionNode [copy] {
     float_format: u8;
     target_scalar_type: ScalarTypeDesc;
     operation_identity: u64;
-    is_float_meaning: bool;
+    is_float_meaning: bool8;
     child_start: u64;
     child_count: u64;
 }
 
 public data AffineLiteralAxiomSlot [copy] {
-    present: bool;
+    present: bool8;
     axiom_index: u64;
 }
 
@@ -450,7 +450,7 @@ public data ProofNodeRecord [copy] {
     first_child_proof: u64;
     second_child_proof: u64;
     third_child_proof: u64;
-    has_optional_child: bool;
+    has_optional_child: bool8;
     child_list_start: u64;
     child_list_count: u64;
     math_addend_index: u64;
@@ -480,18 +480,18 @@ public data ExplicitAxiomMapping [copy] {
 
 public data TransportPolicy [copy] {
     mode: u8;
-    override_scalar_type: bool;
+    override_scalar_type: bool8;
     forced_scalar_type: ScalarTypeDesc;
     assumption_index_offset: u64;
     axiom_index_offset: u64;
     witness_formal_count: u64;
-    witness_has_result_value: bool;
+    witness_has_result_value: bool8;
     witness_result_value_id: u64;
-    caller_has_result_value: bool;
+    caller_has_result_value: bool8;
     caller_result_value_id: u64;
     evidence_assumption_count: u64;
     target_assumption_count: u64;
-    forbid_axioms: bool;
+    forbid_axioms: bool8;
 }
 
 public data ArenaCounts [copy] {
@@ -520,7 +520,7 @@ public data ClauseIdentityOperand [copy] {
     arguments_hash: u64;
     scalar_value_id: u64;
     scalar_type: ScalarTypeDesc;
-    boolean_value: bool;
+    boolean_value: bool8;
     integer_value: IntegerLiteralValue;
 }
 
@@ -533,11 +533,11 @@ public data ClauseIdentityDescriptor [copy] {
 
 public data IndexScalarBinding [copy] {
     symbol_id: u64;
-    is_value: bool;
+    is_value: bool8;
     value_id: u64;
     scalar_type: ScalarTypeDesc;
     integer_value: IntegerLiteralValue;
-    boolean_value: bool;
+    boolean_value: bool8;
 }
 
 public data IndexOperationPair [copy] {
@@ -565,7 +565,7 @@ public data MachineContractSummary [copy] {
 
 public data SelectionLookupResult [copy] {
     status: u8;
-    found: bool;
+    found: bool8;
     selection_index: u64;
     witness_index: u64;
 }
@@ -595,7 +595,7 @@ public data FormalActualResult [copy] {
 }
 
 public data CandidateProofMatchInput [copy] {
-    discharged: bool;
+    discharged: bool8;
     transported_status: u8;
     proof_node_index: u64;
 }
@@ -603,7 +603,7 @@ public data CandidateProofMatchInput [copy] {
 public data UniqueProofMatchResult [copy] {
     status: u8;
     matched_proof_node_index: u64;
-    restated: bool;
+    restated: bool8;
     counts: ArenaCounts;
 }
 
@@ -713,7 +713,7 @@ public machine integer_literal_signed(
 public machine scalar_types_equal(
     left_type: ScalarTypeDesc,
     right_type: ScalarTypeDesc
-) -> bool {
+) -> bool8 {
     match left_type.kind == right_type.kind {
         false -> false,
         true ->
@@ -734,13 +734,13 @@ public machine scalar_types_equal(
 public machine integer_literals_equal(
     left_literal: IntegerLiteralValue,
     right_literal: IntegerLiteralValue
-) -> bool {
+) -> bool8 {
     left_literal.is_signed == right_literal.is_signed && left_literal.signed_value == right_literal.signed_value && left_literal.unsigned_value == right_literal.unsigned_value
 }
 
 public machine float_comparison_is_symmetric(
     comparison_kind: u8
-) -> bool {
+) -> bool8 {
     comparison_kind == FLOAT_CMP_EQUAL || comparison_kind == FLOAT_CMP_NOT_EQUAL
 }
 
@@ -748,7 +748,7 @@ public machine float_comparison_is_symmetric(
 public machine integer_literal_fits_type(
     scalar_type: ScalarTypeDesc,
     literal_value: IntegerLiteralValue
-) -> bool {
+) -> bool8 {
     match scalar_type.kind == SCALAR_KIND_INTEGER && scalar_type.width_kind == INT_WIDTH_FIXED {
         false -> false,
         true ->
@@ -825,8 +825,8 @@ machine compare_i64(
 }
 
 machine compare_bool(
-    left_value: bool,
-    right_value: bool
+    left_value: bool8,
+    right_value: bool8
 ) -> u8 {
     match left_value == right_value {
         true -> CMP_EQUAL,
@@ -1091,7 +1091,7 @@ public machine scalar_terms_equal_slice(
     left_stack: @mutable [u64],
     right_stack: @mutable [u64],
     max_steps: u64
-) -> bool {
+) -> bool8 {
     compare_scalar_terms_slice(left_arena, left_root, right_arena, right_root, left_stack, right_stack, max_steps) == CMP_EQUAL
 }
 
@@ -1111,7 +1111,7 @@ public machine scalar_terms_equal(
     left_root: u64,
     right_arena: @[ScalarTermNode],
     right_root: u64
-) -> bool {
+) -> bool8 {
     compare_scalar_terms(left_arena, left_root, right_arena, right_root) == CMP_EQUAL
 }
 
@@ -1231,7 +1231,7 @@ public machine math_terms_equal_slice(
     left_stack: @mutable [u64],
     right_stack: @mutable [u64],
     max_steps: u64
-) -> bool {
+) -> bool8 {
     compare_math_terms_slice(left_arena, left_root, right_arena, right_root, left_stack, right_stack, max_steps) == CMP_EQUAL
 }
 
@@ -1251,7 +1251,7 @@ public machine math_terms_equal(
     left_root: u64,
     right_arena: @[IntegerMathTermNode],
     right_root: u64
-) -> bool {
+) -> bool8 {
     compare_math_terms(left_arena, left_root, right_arena, right_root) == CMP_EQUAL
 }
 
@@ -1267,7 +1267,7 @@ machine scalar_term_list_equal_step(
     left_stack: @mutable [u64],
     right_stack: @mutable [u64],
     max_steps: u64
-) -> bool
+) -> bool8
     requires left_start <= left_children.length
     requires right_start <= right_children.length
     requires child_count <= left_children.length - left_start
@@ -1357,7 +1357,7 @@ machine propositions_equal_step(
     right_stack: @mutable [u64],
     stack_depth: u64,
     remaining_steps: u64
-) -> bool
+) -> bool8
     requires stack_depth <= left_stack.length
     requires stack_depth <= right_stack.length
     terminates by remaining_steps {
@@ -1724,7 +1724,7 @@ public machine propositions_equal_slice(
     left_stack: @mutable [u64],
     right_stack: @mutable [u64],
     max_steps: u64
-) -> bool {
+) -> bool8 {
     match left_stack.length == 0u64 || right_stack.length == 0u64 {
         true -> false,
         false -> {
@@ -1759,7 +1759,7 @@ public machine propositions_equal(
     right_props: @[PropositionNode],
     right_children: @[u64],
     right_root: u64
-) -> bool {
+) -> bool8 {
     mutable left_stack: [u64; 32];
     mutable right_stack: [u64; 32];
     propositions_equal_slice(
@@ -1783,7 +1783,7 @@ public machine propositions_equal(
 // IeeeFloatLiteral leaf terms in fixed structural order; returns `INVALID_INDEX`
 // on unsupported clause or term forms.
 public data LeafCollectResult [copy] {
-    succeeded: bool;
+    succeeded: bool8;
     leaf_count: u64;
 }
 
@@ -1799,7 +1799,7 @@ machine append_leaf_term(
         false -> LeafCollectResult { succeeded: false, leaf_count: leaf_count },
         true -> {
             let term_node: ScalarTermNode = terms[term_id];
-            let is_leaf: bool = term_node.kind == SCALAR_TERM_VALUE || term_node.kind == SCALAR_TERM_INTEGER || term_node.kind == SCALAR_TERM_BOOLEAN
+            let is_leaf: bool8 = term_node.kind == SCALAR_TERM_VALUE || term_node.kind == SCALAR_TERM_INTEGER || term_node.kind == SCALAR_TERM_BOOLEAN
                 || term_node.kind == SCALAR_TERM_IEEE_FLOAT_LITERAL;
             match is_leaf {
                 false -> LeafCollectResult { succeeded: false, leaf_count: leaf_count },
@@ -2119,7 +2119,7 @@ public machine instantiation_bind_type(
     state: @mutable InstantiationState,
     rigid_ordinal: u64,
     argument: TypeArgument
-) -> bool {
+) -> bool8 {
     let binding_count: u64 = state.type_binding_count;
     match binding_count <= MAX_RIGID_TYPE_BINDINGS {
         false -> false,
@@ -2139,12 +2139,12 @@ public machine instantiation_bind_type(
                     let known: TypeArgument = state.type_bindings[existing_slot].argument;
                     match known.kind == TYPE_ARG_SCALAR && argument.kind == TYPE_ARG_SCALAR {
                         true -> {
-                            let types_match: bool = scalar_types_equal(known.scalar_type, argument.scalar_type);
-                            let storage_compatible: bool = !(known.has_storage && argument.has_storage) || known.storage_type_id == argument.storage_type_id;
+                            let types_match: bool8 = scalar_types_equal(known.scalar_type, argument.scalar_type);
+                            let storage_compatible: bool8 = !(known.has_storage && argument.has_storage) || known.storage_type_id == argument.storage_type_id;
                             match types_match && storage_compatible {
                                 false -> false,
                                 true -> {
-                                    let merged_has_storage: bool = known.has_storage || argument.has_storage;
+                                    let merged_has_storage: bool8 = known.has_storage || argument.has_storage;
                                     let merged_storage_id: u64 = match known.has_storage {
                                         true -> known.storage_type_id,
                                         false -> argument.storage_type_id
@@ -2175,7 +2175,7 @@ public machine instantiation_bind_value_parameter(
     value_id: u64,
     scalar_type: ScalarTypeDesc,
     literal_value: IntegerLiteralValue
-) -> bool {
+) -> bool8 {
     match value_id >= 1u64 {
         false -> false,
         true -> {
@@ -2383,7 +2383,7 @@ public machine map_formal_to_actual(
 // Mirrors `carry.rs::ScalarActuals::value` (`carry.rs:790-815`).
 public machine substitute_scalar_actual_value(
     call_actuals: @[u64],
-    has_result_value: bool,
+    has_result_value: bool8,
     result_value_id: u64,
     caller_values: @[ValueTableRow],
     callee_value_id: u64,
@@ -2651,7 +2651,7 @@ machine transport_scalar_term_step(
                                     },
                                 true -> {
                                     let source_node: ScalarTermNode = source_terms[frame.node_index];
-                                    let is_binary: bool = source_node.kind == SCALAR_TERM_EXACT_ADD || source_node.kind == SCALAR_TERM_EXACT_SUBTRACT
+                                    let is_binary: bool8 = source_node.kind == SCALAR_TERM_EXACT_ADD || source_node.kind == SCALAR_TERM_EXACT_SUBTRACT
                                         || source_node.kind == SCALAR_TERM_EXACT_MULTIPLY;
                                     match frame.phase == WORK_PHASE_ENTER && is_binary {
                                         true ->
@@ -2692,7 +2692,7 @@ machine transport_scalar_term_step(
                                                         counts: empty_counts
                                                     },
                                                 true -> {
-                                                    mutable built_ok: bool = false;
+                                                    mutable built_ok: bool8 = false;
                                                     mutable built_node: ScalarTermNode = source_node;
                                                     match source_node.kind == SCALAR_TERM_VALUE {
                                                         true -> {
@@ -3050,7 +3050,7 @@ machine transport_math_term_step(
                                     },
                                 true -> {
                                     let source_node: IntegerMathTermNode = source_maths[frame.node_index];
-                                    let is_binary: bool = source_node.kind == MATH_TERM_ADD || source_node.kind == MATH_TERM_SUBTRACT || source_node.kind == MATH_TERM_MULTIPLY
+                                    let is_binary: bool8 = source_node.kind == MATH_TERM_ADD || source_node.kind == MATH_TERM_SUBTRACT || source_node.kind == MATH_TERM_MULTIPLY
                                         || source_node.kind == MATH_TERM_SHIFT_LEFT || source_node.kind == MATH_TERM_QUOTIENT || source_node.kind == MATH_TERM_REMAINDER;
                                     match frame.phase == WORK_PHASE_ENTER && is_binary {
                                         true ->
@@ -3091,7 +3091,7 @@ machine transport_math_term_step(
                                                         counts: empty_counts
                                                     },
                                                 true -> {
-                                                    mutable built_ok: bool = false;
+                                                    mutable built_ok: bool8 = false;
                                                     mutable built_node: IntegerMathTermNode = source_node;
                                                     match source_node.kind == MATH_TERM_LITERAL {
                                                         true -> {
@@ -4016,7 +4016,7 @@ machine transport_build_proposition_node(
                                                                 true -> {
                                                                     let src_type: ScalarTypeDesc = scalar_term_node_type(dest_terms[moved_src.result_node_index]);
                                                                     let res_type: ScalarTypeDesc = scalar_term_node_type(dest_terms[moved_res.result_node_index]);
-                                                                    let valid_pair: bool = (src_type.kind == SCALAR_KIND_IEEE_FLOAT && res_type.kind == SCALAR_KIND_INTEGER)
+                                                                    let valid_pair: bool8 = (src_type.kind == SCALAR_KIND_IEEE_FLOAT && res_type.kind == SCALAR_KIND_INTEGER)
                                                                         || (src_type.kind == SCALAR_KIND_INTEGER && res_type.kind == SCALAR_KIND_IEEE_FLOAT);
                                                                     match valid_pair {
                                                                         false ->
@@ -4085,7 +4085,7 @@ machine transport_build_proposition_node(
                                                                     },
                                                                 true -> {
                                                                     let src_type: ScalarTypeDesc = scalar_term_node_type(dest_terms[moved_src.result_node_index]);
-                                                                    let src_ok: bool = (source_prop.kind == PROP_IEEE_FLOAT_INT_EXACT && src_type.kind == SCALAR_KIND_IEEE_FLOAT)
+                                                                    let src_ok: bool8 = (source_prop.kind == PROP_IEEE_FLOAT_INT_EXACT && src_type.kind == SCALAR_KIND_IEEE_FLOAT)
                                                                         || (source_prop.kind == PROP_INT_IEEE_FLOAT_EXACT && src_type.kind == SCALAR_KIND_INTEGER);
                                                                     match src_ok {
                                                                         false ->
@@ -4667,13 +4667,13 @@ public machine transport_proposition(
 
 machine proof_rule_is_unsupported(
     rule_kind: u8
-) -> bool {
+) -> bool8 {
     rule_kind == PROOF_RULE_INTEGER_CAST_BOUND || rule_kind == PROOF_RULE_INTEGER_CORRELATED_FORBIDDEN_ROOTS
 }
 
 machine proof_rule_has_first_child(
     rule_kind: u8
-) -> bool {
+) -> bool8 {
     rule_kind == PROOF_RULE_VALUE_EQUALITY_TRANSPORT || rule_kind == PROOF_RULE_PREDICATE_DENOTATION || rule_kind == PROOF_RULE_FLOAT_INTEGER_CONVERSION
         || rule_kind == PROOF_RULE_CONJUNCTION_ELIMINATION || rule_kind == PROOF_RULE_DISJUNCTION_INTRODUCTION || rule_kind == PROOF_RULE_DISJUNCTION_ELIMINATION
         || rule_kind == PROOF_RULE_IMPLICATION_INTRODUCTION || rule_kind == PROOF_RULE_IMPLICATION_ELIMINATION || rule_kind == PROOF_RULE_EQUALITY_TRANSITIVITY
@@ -4687,7 +4687,7 @@ machine proof_rule_has_first_child(
 
 machine proof_rule_has_second_child(
     rule_kind: u8
-) -> bool {
+) -> bool8 {
     rule_kind == PROOF_RULE_IMPLICATION_ELIMINATION || rule_kind == PROOF_RULE_EQUALITY_TRANSITIVITY || rule_kind == PROOF_RULE_INTEGER_MULTIPLY_ORDER
         || rule_kind == PROOF_RULE_INTEGER_ORDER_ANTISYMMETRY || rule_kind == PROOF_RULE_INTEGER_SUBTRACT_ORDER || rule_kind == PROOF_RULE_INTEGER_ADD_ORDER
         || rule_kind == PROOF_RULE_INTEGER_SUBTRACT_ANTITONE || rule_kind == PROOF_RULE_INTEGER_LESS_OR_EQUAL_TRANSITIVITY || rule_kind == PROOF_RULE_INTEGER_STRICT_ORDER_TRANSITIVITY
@@ -4696,13 +4696,13 @@ machine proof_rule_has_second_child(
 
 machine proof_rule_has_third_child(
     rule_kind: u8
-) -> bool {
+) -> bool8 {
     rule_kind == PROOF_RULE_INTEGER_SUBTRACT_ANTITONE
 }
 
 machine proof_rule_has_child_list(
     rule_kind: u8
-) -> bool {
+) -> bool8 {
     rule_kind == PROOF_RULE_VALUE_EQUALITY_TRANSPORT || rule_kind == PROOF_RULE_CONJUNCTION_INTRODUCTION || rule_kind == PROOF_RULE_IEEE_FLOAT_ORDER_CHAIN
         || rule_kind == PROOF_RULE_FLOAT_MEANING_NORMALIZATION || rule_kind == PROOF_RULE_DISJUNCTION_ELIMINATION
 }
@@ -4986,14 +4986,14 @@ data ProofChildResolveResult [copy] {
 
 data BuiltProofNode [copy] {
     status: u8;
-    use_existing_proof: bool;
+    use_existing_proof: bool8;
     existing_proof_id: u64;
     proof: ProofNodeRecord;
     counts: ArenaCounts;
 }
 
 data ProofEmitResult [copy] {
-    ok: bool;
+    ok: bool8;
     proof_id: u64;
     proof_count: u64;
 }
@@ -5206,7 +5206,7 @@ machine transport_remap_proof_rule(
                                     },
                                 true -> {
                                     let replacement_concl: u64 = dest_proofs[substitution.target_index_or_proof_id].conclusion_prop_index;
-                                    let concl_matches: bool = propositions_equal(
+                                    let concl_matches: bool8 = propositions_equal(
                                         @dest_terms[..],
                                         @dest_maths[..],
                                         dest_props,
@@ -5586,7 +5586,7 @@ machine transport_remap_proof_rule(
 }
 
 machine emit_transported_proof_node(
-    use_existing_proof: bool,
+    use_existing_proof: bool8,
     existing_proof_id: u64,
     built_proof: ProofNodeRecord,
     dest_proofs: @mutable [ProofNodeRecord],
@@ -5768,7 +5768,7 @@ machine transport_proof_dag_step(
                                                 true -> {
                                                     work_stack[top_index] = WorkFrame { node_index: frame.node_index, phase: WORK_PHASE_BUILD };
                                                     mutable next_depth: u64 = top_index + 1u64;
-                                                    mutable push_ok: bool = true;
+                                                    mutable push_ok: bool8 = true;
                                                     match proof_rule_has_first_child(source_node.rule_kind) {
                                                         true ->
                                                             match next_depth < work_stack.length {
@@ -6340,7 +6340,7 @@ public data InstantiationBuildResult [copy] {
 }
 
 public data StructuralMatchResult [copy] {
-    matched: bool;
+    matched: bool8;
     next_visited_count: u64;
 }
 
@@ -6386,7 +6386,7 @@ machine visited_contains_pair_step(
     generic_type_id: u64,
     specialization_type_id: u64,
     pair_index: u64
-) -> bool
+) -> bool8
     requires visited_count <= visited.length
     requires pair_index <= visited_count
     terminates by visited_count - pair_index {
@@ -6425,7 +6425,13 @@ machine match_structural_type_step(
                 false -> {
                     let top_index: u64 = work_depth - 1u64;
                     let pair: StructuralTypePair = work_pairs[top_index];
-                    let already_visited: bool = visited_contains_pair_step(@visited[..], visited_count, pair.generic_type_id, pair.specialization_type_id, 0u64);
+                    let already_visited: bool8 = visited_contains_pair_step(
+                        @visited[..],
+                        visited_count,
+                        pair.generic_type_id,
+                        pair.specialization_type_id,
+                        0u64
+                    );
                     match already_visited {
                         true ->
                             match_structural_type_step(
@@ -6461,11 +6467,11 @@ machine match_structural_type_step(
                                                 false -> StructuralMatchResult { matched: false, next_visited_count: next_visited },
                                                 true -> {
                                                     let binding: GenericStorageBinding = generic_storage[binding_slot];
-                                                    let multiplicity_ok: bool = binding.multiplicity == MULTIPLICITY_AFFINE || binding.multiplicity == mine.multiplicity;
+                                                    let multiplicity_ok: bool8 = binding.multiplicity == MULTIPLICITY_AFFINE || binding.multiplicity == mine.multiplicity;
                                                     match mine.shape_kind == STRUCT_SHAPE_TYPE_PARAMETER || !multiplicity_ok {
                                                         true -> StructuralMatchResult { matched: false, next_visited_count: next_visited },
                                                         false -> {
-                                                            let is_plain_scalar: bool = mine.shape_kind == STRUCT_SHAPE_PRIMITIVE_SCALAR && !mine.has_scalar_restriction
+                                                            let is_plain_scalar: bool8 = mine.shape_kind == STRUCT_SHAPE_PRIMITIVE_SCALAR && !mine.has_scalar_restriction
                                                                 && !mine.has_quotient_carrier && mine.requires_count == 0u64;
                                                             let argument: TypeArgument = match is_plain_scalar {
                                                                 true ->
@@ -6506,7 +6512,7 @@ machine match_structural_type_step(
                                             }
                                         },
                                         false -> {
-                                            let header_ok: bool = theirs.declaration_identity_hash == mine.declaration_identity_hash && !theirs.has_quotient_carrier
+                                            let header_ok: bool8 = theirs.declaration_identity_hash == mine.declaration_identity_hash && !theirs.has_quotient_carrier
                                                 && !mine.has_quotient_carrier && !theirs.has_structural_scalar_restriction && !mine.has_structural_scalar_restriction
                                                 && !theirs.has_nominal_cleanup && !mine.has_nominal_cleanup && theirs.multiplicity == mine.multiplicity
                                                 && theirs.metadata_fingerprint == mine.metadata_fingerprint && theirs.has_scalar_restriction == mine.has_scalar_restriction
@@ -6560,7 +6566,7 @@ machine match_structural_type_step(
                                                                 false ->
                                                                     match theirs.shape_kind == STRUCT_SHAPE_FIXED_ARRAY && mine.shape_kind == STRUCT_SHAPE_FIXED_ARRAY {
                                                                         true -> {
-                                                                            mutable length_ok: bool = false;
+                                                                            mutable length_ok: bool8 = false;
                                                                             match theirs.array_extent_kind == ARRAY_EXTENT_PARAMETER && mine.array_extent_kind == ARRAY_EXTENT_LITERAL
                                                                                     && theirs.array_extent_owner_machine_id == generic_machine_id {
                                                                                 true -> {
@@ -6620,7 +6626,7 @@ machine match_structural_type_step(
                                                                             }
                                                                         },
                                                                         false -> {
-                                                                            let is_leaf_opaque: bool = theirs.shape_kind == STRUCT_SHAPE_OPAQUE
+                                                                            let is_leaf_opaque: bool8 = theirs.shape_kind == STRUCT_SHAPE_OPAQUE
                                                                                 || theirs.shape_kind == STRUCT_SHAPE_BYTE_SEQUENCE || theirs.shape_kind == STRUCT_SHAPE_ATOMIC_CELL;
                                                                             match is_leaf_opaque && theirs.shape_kind == mine.shape_kind && theirs.opaque_payload_tag == mine.opaque_payload_tag
                                                                                     && theirs.identity_hash == mine.identity_hash && theirs.declaration_identity_hash == mine.declaration_identity_hash {
@@ -6738,7 +6744,7 @@ machine unify_bind_leaves_step(
     spec_leaves: @[u64],
     leaf_count: u64,
     leaf_index: u64
-) -> bool
+) -> bool8
     requires leaf_count <= generic_leaves.length
     requires leaf_count <= spec_leaves.length
     requires leaf_index <= leaf_count
@@ -6838,7 +6844,7 @@ public machine instantiation_unify_proposition_slice(
     cmp_left_stack: @mutable [u64],
     cmp_right_stack: @mutable [u64],
     max_steps: u64
-) -> bool {
+) -> bool8 {
     let generic_collected: LeafCollectResult = collect_proposition_leaf_terms_slice(
         generic_terms,
         generic_props,
@@ -6949,7 +6955,7 @@ public machine instantiation_unify_proposition(
     spec_props: @[PropositionNode],
     spec_prop_children: @[u64],
     spec_prop_root: u64
-) -> bool {
+) -> bool8 {
     mutable generic_leaves: [u64; 32];
     mutable spec_leaves: [u64; 32];
     mutable scratch_terms: [ScalarTermNode; 32];
@@ -7022,7 +7028,7 @@ machine pair_requires_backtrack_step(
     spec_requires: @[u64],
     spec_requires_start: u64,
     spec_requires_count: u64,
-    taken: @mutable [bool],
+    taken: @mutable [bool8],
     frames: @mutable [RequiresPairFrame],
     depth: u64,
     remaining_steps: u64
@@ -7109,7 +7115,7 @@ machine pair_requires_backtrack_step(
                                     ),
                                 false -> {
                                     copy_bound_params_step(@state.bound_parameters[..], @mutable frames[depth].saved_bound[..], 0u64);
-                                    let unified: bool = instantiation_unify_proposition(
+                                    let unified: bool8 = instantiation_unify_proposition(
                                         state,
                                         specialization_values,
                                         generic_terms,
@@ -7194,7 +7200,7 @@ machine pair_requires_backtrack_step(
 }
 
 machine clear_taken_flags_step(
-    taken: @mutable [bool],
+    taken: @mutable [bool8],
     count: u64,
     idx: u64
 )
@@ -7230,7 +7236,7 @@ public machine instantiation_pair_requires_clauses_slice(
     spec_requires: @[u64],
     spec_requires_start: u64,
     spec_requires_count: u64,
-    taken: @mutable [bool],
+    taken: @mutable [bool8],
     max_steps: u64
 ) -> u8 {
     match generic_requires_count > MAX_REQUIRES_PAIRING_CLAUSES {
@@ -7298,7 +7304,7 @@ public machine instantiation_pair_requires_clauses(
     spec_requires_start: u64,
     spec_requires_count: u64
 ) -> u8 {
-    mutable taken: [bool; 32];
+    mutable taken: [bool8; 32];
     instantiation_pair_requires_clauses_slice(
         state,
         specialization_values,
@@ -7377,7 +7383,7 @@ machine bind_widths_from_values_step(
         false -> STATUS_OK,
         true -> {
             let theirs: ValueTableRow = generic_values[row_index];
-            let has_param_width: bool = theirs.scalar_type.kind == SCALAR_KIND_INTEGER && theirs.scalar_type.width_kind == INT_WIDTH_PARAMETER;
+            let has_param_width: bool8 = theirs.scalar_type.kind == SCALAR_KIND_INTEGER && theirs.scalar_type.width_kind == INT_WIDTH_PARAMETER;
             match has_param_width {
                 false -> bind_widths_from_values_step(state, generic_machine_id, generic_values, specialization_values, row_index + 1u64),
                 true ->
@@ -7402,7 +7408,7 @@ machine bind_widths_from_values_step(
                                                         false -> STATUS_FOREIGN_IDENTITY,
                                                         true -> {
                                                             let actual_type: ScalarTypeDesc = specialization_values[spec_slot].scalar_type;
-                                                            let same_int_shape: bool = actual_type.kind == SCALAR_KIND_INTEGER && actual_type.integer_sign == theirs.scalar_type.integer_sign
+                                                            let same_int_shape: bool8 = actual_type.kind == SCALAR_KIND_INTEGER && actual_type.integer_sign == theirs.scalar_type.integer_sign
                                                                 && actual_type.integer_carrier == theirs.scalar_type.integer_carrier && actual_type.width_kind == INT_WIDTH_FIXED
                                                                 && actual_type.fixed_bits >= 1u64 && actual_type.fixed_bits <= MAXIMUM_FIXED_INTEGER_WIDTH;
                                                             match same_int_shape {
@@ -7529,7 +7535,7 @@ machine unify_ensures_step(
     spec_ensures_start: u64,
     clause_count: u64,
     clause_index: u64
-) -> bool
+) -> bool8
     requires generic_ensures_start <= generic_ensures.length
     requires clause_count <= generic_ensures.length - generic_ensures_start
     requires spec_ensures_start <= spec_ensures.length
@@ -7579,7 +7585,7 @@ machine unify_ensures_step(
 
 // Mirrors `Instantiation::of` (`specialization.rs:309-518`) over caller-owned scratch slices.
 public machine instantiation_build_from_machines_slice(
-    same_module: bool,
+    same_module: bool8,
     generic_summary: MachineContractSummary,
     spec_summary: MachineContractSummary,
     generic_values: @[ValueTableRow],
@@ -7603,7 +7609,7 @@ public machine instantiation_build_from_machines_slice(
     spec_ensures: @[u64],
     visited: @mutable [StructuralTypePair],
     work_pairs: @mutable [StructuralTypePair],
-    taken: @mutable [bool],
+    taken: @mutable [bool8],
     max_structural_steps: u64,
     max_pairing_steps: u64
 ) -> InstantiationBuildResult {
@@ -7653,7 +7659,7 @@ public machine instantiation_build_from_machines_slice(
                                             match params_matched.matched {
                                                 false -> InstantiationBuildResult { status: STATUS_FOREIGN_IDENTITY, state: state },
                                                 true -> {
-                                                    mutable result_ok: bool = false;
+                                                    mutable result_ok: bool8 = false;
                                                     match generic_summary.result_kind == RESULT_KIND_STRUCTURAL && spec_summary.result_kind == RESULT_KIND_STRUCTURAL {
                                                         true ->
                                                             match generic_summary.result_metadata_fingerprint == spec_summary.result_metadata_fingerprint {
@@ -7687,9 +7693,9 @@ public machine instantiation_build_from_machines_slice(
                                                     match result_ok {
                                                         false -> InstantiationBuildResult { status: STATUS_FOREIGN_IDENTITY, state: state },
                                                         true -> {
-                                                            let has_membership: bool = generic_summary.membership_requires_count > 0u64 || spec_summary.membership_requires_count > 0u64
+                                                            let has_membership: bool8 = generic_summary.membership_requires_count > 0u64 || spec_summary.membership_requires_count > 0u64
                                                                 || generic_summary.membership_ensures_count > 0u64 || spec_summary.membership_ensures_count > 0u64;
-                                                            let membership_exact: bool = same_module && generic_summary.membership_requires_count == spec_summary.membership_requires_count
+                                                            let membership_exact: bool8 = same_module && generic_summary.membership_requires_count == spec_summary.membership_requires_count
                                                                 && generic_summary.membership_ensures_count == spec_summary.membership_ensures_count
                                                                 && generic_summary.membership_requires_fingerprint == spec_summary.membership_requires_fingerprint
                                                                 && generic_summary.membership_ensures_fingerprint == spec_summary.membership_ensures_fingerprint;
@@ -7790,7 +7796,7 @@ public machine instantiation_build_from_machines_slice(
 
 // Mirrors `Instantiation::of` (`specialization.rs:309-518`).
 public machine instantiation_build_from_machines(
-    same_module: bool,
+    same_module: bool8,
     generic_summary: MachineContractSummary,
     spec_summary: MachineContractSummary,
     generic_values: @[ValueTableRow],
@@ -7815,7 +7821,7 @@ public machine instantiation_build_from_machines(
 ) -> InstantiationBuildResult {
     mutable visited: [StructuralTypePair; 32];
     mutable work_pairs: [StructuralTypePair; 32];
-    mutable taken: [bool; 32];
+    mutable taken: [bool8; 32];
     instantiation_build_from_machines_slice(
         same_module,
         generic_summary,
@@ -7852,7 +7858,7 @@ machine closed_operations_contains_step(
     required_id: u64,
     selected_id: u64,
     pair_index: u64
-) -> bool
+) -> bool8
     requires pair_index <= operations.length
     terminates by operations.length - pair_index {
     match pair_index < operations.length {
@@ -7870,15 +7876,15 @@ machine closed_scalars_matches_symbol_step(
     symbol_id: u64,
     after: ClauseIdentityOperand,
     scalar_index: u64
-) -> bool
+) -> bool8
     requires scalar_index <= closed_scalars.length
     terminates by closed_scalars.length - scalar_index {
     match scalar_index < closed_scalars.length {
         false -> false,
         true -> {
             let candidate: IndexScalarBinding = closed_scalars[scalar_index];
-            let symbol_matches: bool = candidate.symbol_id == symbol_id;
-            let operand_matches: bool = (after.operand_kind == CLAUSE_OPERAND_SCALAR_VALUE && candidate.is_value && candidate.value_id == after.scalar_value_id
+            let symbol_matches: bool8 = candidate.symbol_id == symbol_id;
+            let operand_matches: bool8 = (after.operand_kind == CLAUSE_OPERAND_SCALAR_VALUE && candidate.is_value && candidate.value_id == after.scalar_value_id
                 && scalar_types_equal(candidate.scalar_type, after.scalar_type)) || (after.operand_kind == CLAUSE_OPERAND_SCALAR_INTEGER && !candidate.is_value
                 && scalar_types_equal(candidate.scalar_type, after.scalar_type) && integer_literals_equal(candidate.integer_value, after.integer_value))
                 || (after.operand_kind == CLAUSE_OPERAND_SCALAR_BOOLEAN && !candidate.is_value && candidate.scalar_type.kind == SCALAR_KIND_BOOLEAN
@@ -7897,14 +7903,14 @@ machine open_scalars_matches_value_step(
     before: ClauseIdentityOperand,
     after: ClauseIdentityOperand,
     scalar_index: u64
-) -> bool
+) -> bool8
     requires scalar_index <= open_scalars.length
     terminates by open_scalars.length - scalar_index {
     match scalar_index < open_scalars.length {
         false -> false,
         true -> {
             let open_entry: IndexScalarBinding = open_scalars[scalar_index];
-            let matches_before: bool = open_entry.is_value && open_entry.value_id == before.scalar_value_id && scalar_types_equal(
+            let matches_before: bool8 = open_entry.is_value && open_entry.value_id == before.scalar_value_id && scalar_types_equal(
                 open_entry.scalar_type,
                 before.scalar_type
             );
@@ -7922,7 +7928,7 @@ machine specialized_index_operand_matches(
     open_scalars: @[IndexScalarBinding],
     closed_scalars: @[IndexScalarBinding],
     closed_operations: @[IndexOperationPair]
-) -> bool {
+) -> bool8 {
     match before.operand_kind == CLAUSE_OPERAND_APPLICATION && after.operand_kind == CLAUSE_OPERAND_APPLICATION {
         true ->
             before.arguments_hash == after.arguments_hash && closed_operations_contains_step(
@@ -7962,7 +7968,7 @@ machine specialized_index_operands_step(
     open_scalars: @[IndexScalarBinding],
     closed_scalars: @[IndexScalarBinding],
     closed_operations: @[IndexOperationPair]
-) -> bool
+) -> bool8
     requires template_start <= template_operands.length
     requires operand_count <= template_operands.length - template_start
     requires goal_start <= goal_operands.length
@@ -7974,7 +7980,7 @@ machine specialized_index_operands_step(
         true -> {
             let before: ClauseIdentityOperand = template_operands[template_start + operand_offset];
             let after: ClauseIdentityOperand = goal_operands[goal_start + operand_offset];
-            let carrier_ok: bool = before.carrier_kind == CLAUSE_CARRIER_SCALAR && after.carrier_kind == CLAUSE_CARRIER_SCALAR && before.carrier_tag == after.carrier_tag;
+            let carrier_ok: bool8 = before.carrier_kind == CLAUSE_CARRIER_SCALAR && after.carrier_kind == CLAUSE_CARRIER_SCALAR && before.carrier_tag == after.carrier_tag;
             match carrier_ok && specialized_index_operand_matches(before, after, open_scalars, closed_scalars, closed_operations) {
                 false -> false,
                 true ->
@@ -8003,7 +8009,7 @@ public machine check_specialized_index_identity(
     open_scalars: @[IndexScalarBinding],
     closed_scalars: @[IndexScalarBinding],
     closed_operations: @[IndexOperationPair]
-) -> bool {
+) -> bool8 {
     match template_clause.left_id == goal_clause.left_id && template_clause.right_id == goal_clause.right_id && template_clause.value_count == goal_clause.value_count
             && template_clause.value_start <= template_operands.length && goal_clause.value_start <= goal_operands.length {
         false -> false,
@@ -8034,7 +8040,7 @@ machine rigid_binding_matches_scalar_step(
     rigid_ordinal: u64,
     target_scalar: ScalarTypeDesc,
     binding_index: u64
-) -> bool
+) -> bool8
     requires binding_count <= MAX_RIGID_TYPE_BINDINGS
     requires binding_index <= binding_count
     terminates by binding_count - binding_index {
@@ -8058,8 +8064,8 @@ public machine carry_same_value_row(
     state: @InstantiationState,
     theirs: ValueTableRow,
     mine: ValueTableRow
-) -> bool {
-    let origin_matches: bool = !mine.has_rigid_type && mine.origin_kind == theirs.origin_kind && mine.origin_position == theirs.origin_position;
+) -> bool8 {
+    let origin_matches: bool8 = !mine.has_rigid_type && mine.origin_kind == theirs.origin_kind && mine.origin_position == theirs.origin_position;
     match origin_matches {
         false -> false,
         true ->
@@ -8080,7 +8086,7 @@ public machine carry_same_value_row(
 machine trailing_storage_observations_only_step(
     specialization_values: @[ValueTableRow],
     row_index: u64
-) -> bool
+) -> bool8
     requires row_index <= specialization_values.length
     terminates by specialization_values.length - row_index {
     match row_index < specialization_values.length {
@@ -8100,7 +8106,7 @@ machine template_values_correspond_step(
     template_values: @[ValueTableRow],
     specialization_values: @[ValueTableRow],
     row_index: u64
-) -> bool
+) -> bool8
     requires row_index <= template_values.length
     terminates by template_values.length - row_index {
     match row_index < template_values.length {
@@ -8138,7 +8144,7 @@ machine invocation_actuals_correspond_step(
     template_start: u64,
     actual_count: u64,
     actual_offset: u64
-) -> bool
+) -> bool8
     requires spec_start <= spec_actuals.length
     requires actual_count <= spec_actuals.length - spec_start
     requires template_start <= template_actuals.length
@@ -8194,7 +8200,7 @@ machine invocations_correspond_step(
     template_actuals: @[InvocationActualRow],
     invocation_count: u64,
     invocation_index: u64
-) -> bool
+) -> bool8
     requires invocation_count <= spec_invocations.length
     requires invocation_count <= template_invocations.length
     requires invocation_index <= invocation_count
@@ -8204,7 +8210,7 @@ machine invocations_correspond_step(
         true -> {
             let mine: InvocationTableRow = spec_invocations[invocation_index];
             let theirs: InvocationTableRow = template_invocations[invocation_index];
-            let site_matches: bool = mine.site_kind == theirs.site_kind && mine.site_operation_id == theirs.site_operation_id && mine.actual_count == theirs.actual_count
+            let site_matches: bool8 = mine.site_kind == theirs.site_kind && mine.site_operation_id == theirs.site_operation_id && mine.actual_count == theirs.actual_count
                 && mine.actual_start <= spec_actuals.length && theirs.actual_start <= template_actuals.length;
             match site_matches {
                 false -> false,
@@ -8256,13 +8262,13 @@ public machine carry_verify_correspondence(
             match specialization_values.length >= matched_count && spec_invocations.length == template_invocations.length {
                 false -> STATUS_FOREIGN_IDENTITY,
                 true -> {
-                    let values_ok: bool = trailing_storage_observations_only_step(specialization_values, matched_count) && template_values_correspond_step(
+                    let values_ok: bool8 = trailing_storage_observations_only_step(specialization_values, matched_count) && template_values_correspond_step(
                         state,
                         template_values,
                         specialization_values,
                         0u64
                     );
-                    let calls_ok: bool = invocations_correspond_step(
+                    let calls_ok: bool8 = invocations_correspond_step(
                         state,
                         spec_invocations,
                         spec_actuals,
@@ -8285,7 +8291,7 @@ machine u64_slice_contains_step(
     items: @[u64],
     target: u64,
     item_index: u64
-) -> bool
+) -> bool8
     requires item_index <= items.length
     terminates by items.length - item_index {
     match item_index < items.length {
@@ -8362,8 +8368,8 @@ public machine carry_find_selection(
             match row.callee_kind == CALLEE_KIND_DECLARED_MACHINE {
                 false -> not_required,
                 true -> {
-                    let is_requirement: bool = u64_slice_contains_step(generic_requirements, row.callee_machine_id, 0u64);
-                    let is_application: bool = u64_slice_contains_step(generic_applications, row.callee_machine_id, 0u64);
+                    let is_requirement: bool8 = u64_slice_contains_step(generic_requirements, row.callee_machine_id, 0u64);
+                    let is_application: bool8 = u64_slice_contains_step(generic_applications, row.callee_machine_id, 0u64);
                     match !is_requirement || is_application {
                         true -> not_required,
                         false -> {
@@ -8387,7 +8393,7 @@ public machine carry_find_selection(
 }
 
 data ForwardCheckResult [copy] {
-    forwards: bool;
+    forwards: bool8;
     scalar_formal_count: u64;
 }
 
@@ -8447,7 +8453,7 @@ public machine carry_validate_witness(
                     match forward_check.forwards && forward_check.scalar_formal_count == witness.lowered_parameter_count {
                         false -> foreign,
                         true -> {
-                            let has_op_result: bool = witness.invocation_site_kind == INVOCATION_SITE_OPERATION && witness.has_result_value;
+                            let has_op_result: bool8 = witness.invocation_site_kind == INVOCATION_SITE_OPERATION && witness.has_result_value;
                             WitnessValidationResult {
                                 status: STATUS_OK,
                                 invocation_id: witness.invocation_id,
@@ -8468,7 +8474,7 @@ public machine carry_validate_witness(
 machine obligation_row_matches_target(
     target: ObligationRow,
     candidate: ObligationRow
-) -> bool {
+) -> bool8 {
     match target.kind == OBLIGATION_NORMAL_GUARANTEE {
         true -> candidate.kind == OBLIGATION_NORMAL_GUARANTEE && candidate.exit_id == target.exit_id && candidate.clause_index == target.clause_index,
         false ->
@@ -8538,7 +8544,7 @@ public machine carry_find_unique_obligation_evidence(
     template_obligations: @[ObligationRow],
     target_obligation: ObligationRow
 ) -> ObligationEvidenceLookup {
-    let supported_kind: bool = target_obligation.kind == OBLIGATION_NORMAL_GUARANTEE || target_obligation.kind == OBLIGATION_OPERATION_SAFETY
+    let supported_kind: bool8 = target_obligation.kind == OBLIGATION_NORMAL_GUARANTEE || target_obligation.kind == OBLIGATION_OPERATION_SAFETY
         || target_obligation.kind == OBLIGATION_ASSEMBLY_CONTRACT || target_obligation.kind == OBLIGATION_COLLECTION_REQUIREMENT || target_obligation.kind == OBLIGATION_DATA_DOMAIN
         || target_obligation.kind == OBLIGATION_RECORD_INDEX_COMPATIBILITY;
     match supported_kind {
@@ -8554,7 +8560,7 @@ public machine carry_find_unique_obligation_evidence(
 machine knowledge_justifications_equal(
     left_row: KnowledgeRow,
     right_row: KnowledgeRow
-) -> bool {
+) -> bool8 {
     left_row.justification_kind == right_row.justification_kind && left_row.justification_invocation_id == right_row.justification_invocation_id
         && left_row.justification_tag == right_row.justification_tag
 }
@@ -8872,8 +8878,9 @@ machine lift_fixed_integer_term_step(
                                     },
                                 true -> {
                                     let node: ScalarTermNode = source_terms[frame.node_index];
-                                    let is_exact_arith: bool = node.kind == SCALAR_TERM_EXACT_ADD || node.kind == SCALAR_TERM_EXACT_SUBTRACT || node.kind == SCALAR_TERM_EXACT_MULTIPLY;
-                                    let is_fixed_int: bool = node.scalar_type.kind == SCALAR_KIND_INTEGER && node.scalar_type.width_kind == INT_WIDTH_FIXED
+                                    let is_exact_arith: bool8 = node.kind == SCALAR_TERM_EXACT_ADD || node.kind == SCALAR_TERM_EXACT_SUBTRACT
+                                        || node.kind == SCALAR_TERM_EXACT_MULTIPLY;
+                                    let is_fixed_int: bool8 = node.scalar_type.kind == SCALAR_KIND_INTEGER && node.scalar_type.width_kind == INT_WIDTH_FIXED
                                         && node.scalar_type.integer_carrier == INT_CARRIER_FIXED;
                                     match is_fixed_int {
                                         false -> NodeTransportResult {
@@ -8916,7 +8923,7 @@ machine lift_fixed_integer_term_step(
                                                                 counts: empty_counts
                                                             },
                                                         true -> {
-                                                            mutable built_ok: bool = false;
+                                                            mutable built_ok: bool8 = false;
                                                             mutable built_math: IntegerMathTermNode;
                                                             match node.kind == SCALAR_TERM_VALUE {
                                                                 true -> {
@@ -9047,7 +9054,7 @@ public machine lift_fixed_integer_relation_slice(
             },
         true -> {
             let prop: PropositionNode = source_props[prop_index];
-            let is_fixed_rel: bool = prop.kind == PROP_EQUAL || prop.kind == PROP_LESS_THAN || prop.kind == PROP_LESS_OR_EQUAL;
+            let is_fixed_rel: bool8 = prop.kind == PROP_EQUAL || prop.kind == PROP_LESS_THAN || prop.kind == PROP_LESS_OR_EQUAL;
             match is_fixed_rel {
                 false -> NodeTransportResult {
                         status: STATUS_UNMAPPED_NODE,
@@ -9225,7 +9232,7 @@ public machine carry_same_relation_slice(
     cmp_left_stack: @mutable [u64],
     cmp_right_stack: @mutable [u64],
     max_steps: u64
-) -> bool {
+) -> bool8 {
     match propositions_equal_slice(
             terms,
             maths,
@@ -9267,7 +9274,7 @@ public machine carry_same_relation_slice(
                 cmp_right_stack,
                 max_steps
             );
-            let left_matches: bool = lifted_left.status == STATUS_OK && propositions_equal_slice(
+            let left_matches: bool8 = lifted_left.status == STATUS_OK && propositions_equal_slice(
                 terms,
                 @scratch_maths[..],
                 @scratch_props[..],
@@ -9327,7 +9334,7 @@ public machine carry_same_relation(
     prop_children: @[u64],
     left_prop: u64,
     right_prop: u64
-) -> bool {
+) -> bool8 {
     mutable scratch_maths: [IntegerMathTermNode; 32];
     mutable scratch_props: [PropositionNode; 4];
     mutable work_stack: [WorkFrame; 32];
@@ -9877,10 +9884,10 @@ machine match_unique_proof_step(
     prop_children: @[u64],
     proofs: @mutable [ProofNodeRecord],
     counts: ArenaCounts,
-    has_matched: bool,
+    has_matched: bool8,
     matched_proof_id: u64,
-    matched_restated: bool,
-    has_refused: bool,
+    matched_restated: bool8,
+    has_refused: bool8,
     refused_status: u8,
     scratch_maths: @mutable [IntegerMathTermNode],
     scratch_props: @mutable [PropositionNode],
@@ -10002,7 +10009,7 @@ machine match_unique_proof_step(
                                     ),
                                 true -> {
                                     let concl_prop: u64 = proofs[candidate.proof_node_index].conclusion_prop_index;
-                                    let exact_match: bool = propositions_equal_slice(
+                                    let exact_match: bool8 = propositions_equal_slice(
                                         terms,
                                         @maths[..],
                                         @props[..],
@@ -10079,7 +10086,7 @@ machine match_unique_proof_step(
                                                 cmp_right_stack,
                                                 max_steps
                                             );
-                                            let lift_matches: bool = lifted.status == STATUS_OK && propositions_equal_slice(
+                                            let lift_matches: bool8 = lifted.status == STATUS_OK && propositions_equal_slice(
                                                 terms,
                                                 @scratch_maths[..],
                                                 @scratch_props[..],
@@ -10288,7 +10295,7 @@ machine find_obligation_discharged_step(
     obligations: @[ObligationRow],
     obligation_id: u64,
     row_index: u64
-) -> bool
+) -> bool8
     requires row_index <= obligations.length
     terminates by obligations.length - row_index {
     match row_index < obligations.length {
@@ -10307,7 +10314,7 @@ machine all_call_requirements_discharged_step(
     req_count: u64,
     req_offset: u64,
     caller_obligations: @[ObligationRow]
-) -> bool
+) -> bool8
     requires req_start <= requirement_ids.length
     requires req_count <= requirement_ids.length - req_start
     requires req_offset <= req_count

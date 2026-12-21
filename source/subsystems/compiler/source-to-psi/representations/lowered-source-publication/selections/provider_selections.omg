@@ -15,7 +15,7 @@ public data ProviderSelectionInput [copy] {
     schema_kind: u8;
     schema_symbol_or_app: u32;
     provider_symbol: u32;
-    has_provider_application: bool;
+    has_provider_application: bool8;
     provider_application_handle: u32;
 }
 

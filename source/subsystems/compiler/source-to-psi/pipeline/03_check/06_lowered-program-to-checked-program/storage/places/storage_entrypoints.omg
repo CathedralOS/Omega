@@ -21,28 +21,28 @@ use projected_callables.omg as pc;
 use bitset.omg as bs;
 
 public machine backing_is_plain_byte_element(
-    has_requires: bool,
-    has_scalar_restriction: bool,
-    is_primitive_int: bool,
-    is_unsigned: bool,
-    is_address: bool,
+    has_requires: bool8,
+    has_scalar_restriction: bool8,
+    is_primitive_int: bool8,
+    is_unsigned: bool8,
+    is_address: bool8,
     bits: u64
-) -> bool {
+) -> bool8 {
     |s_backing|::is_plain_byte_element(has_requires, has_scalar_restriction, is_primitive_int, is_unsigned, is_address, bits)
 }
 
 public machine binding_segment_kind_is_canonical(
     kind: u64
-) -> bool {
+) -> bool8 {
     |s_bindings|::is_canonical_segment_kind(kind)
 }
 
 public machine establishment_is_deferred_recast(
-    is_establish_ref_with_storage: bool,
-    has_structural_result: bool,
-    result_is_reference: bool,
+    is_establish_ref_with_storage: bool8,
+    has_structural_result: bool8,
+    result_is_reference: bool8,
     ref_access: u64
-) -> bool {
+) -> bool8 {
     |s_est|::is_deferred_recast_establishment(is_establish_ref_with_storage, has_structural_result, result_is_reference, ref_access)
 }
 
@@ -63,14 +63,14 @@ public machine loans_lookup_parent_slot(
 public machine log_written_roots_contains(
     words: @[u64],
     root_id: u64
-) -> bool {
+) -> bool8 {
     |s_log|::written_roots_contains(words, root_id)
 }
 
 public machine omission_field_segments_equal(
     left_field_id: u64,
     right_field_id: u64
-) -> bool {
+) -> bool8 {
     |s_omit|::seg_eq(|s_omit|::seg_field(left_field_id), |s_omit|::seg_field(right_field_id))
 }
 
@@ -86,13 +86,13 @@ public machine reaching_named_case_kind(
 }
 
 public machine reads_classify_recordable_source(
-    has_read_leaf: bool,
-    has_indexed_view: bool,
-    view_is_store: bool,
-    view_is_wide_byte: bool,
-    is_provider_referent: bool,
-    view_has_provider_origin: bool,
-    view_has_nonempty_payload_origins: bool
+    has_read_leaf: bool8,
+    has_indexed_view: bool8,
+    view_is_store: bool8,
+    view_is_wide_byte: bool8,
+    is_provider_referent: bool8,
+    view_has_provider_origin: bool8,
+    view_has_nonempty_payload_origins: bool8
 ) -> u64 {
     |s_reads|::classify_recordable_read(|s_reads|::ReadSourceInput {
         has_read_leaf: has_read_leaf,
@@ -108,7 +108,7 @@ public machine reads_classify_recordable_source(
 public machine structure_has_declaration_at_id(
     declared_id: u64,
     query_id: u64
-) -> bool {
+) -> bool8 {
     mutable td: |s_struct|::StructuralTypeDecl = |s_struct|::empty_type_decl();
     td.type_id = declared_id;
     let table: [|s_struct|::StructuralTypeDecl; 1] = [td];
@@ -119,7 +119,7 @@ public machine structure_has_declaration_at_id(
 public machine views_structural_access_covers(
     available_access: u64,
     requested_access: u64
-) -> bool {
+) -> bool8 {
     |s_views|::structural_access_covers(available_access, requested_access)
 }
 
@@ -200,7 +200,7 @@ public machine places_propagate_origin_graph_worklist(
     edge_offsets: @[u32],
     edge_targets: @[u32],
     node_origin_masks: @mutable [u64],
-    in_worklist: @mutable [bool],
+    in_worklist: @mutable [bool8],
     worklist: @mutable [u32]
 ) -> u64
     requires node_count <= 4294967295u64
@@ -282,28 +282,28 @@ public machine places_inline_bitset_new(
 public machine places_classify_pointwise_byte_element_write(
     predicate_kind: u64,
     byte_value: u64,
-    has_sibling_ascii_requirement: bool,
-    has_overlapping_open_ascii_window: bool
+    has_sibling_ascii_requirement: bool8,
+    has_overlapping_open_ascii_window: bool8
 ) -> u8
     reaches none {
     |s_views|::classify_pointwise_byte_element_write(predicate_kind, byte_value, has_sibling_ascii_requirement, has_overlapping_open_ascii_window)
 }
 
 public machine places_classify_sum_case_vacancy_equalization(
-    has_active_case: bool,
-    vacancy_matches_active_case: bool
+    has_active_case: bool8,
+    vacancy_matches_active_case: bool8
 ) -> u8
     reaches none {
     |s_views|::classify_sum_case_vacancy_equalization(has_active_case, vacancy_matches_active_case)
 }
 
 public machine places_multi_case_sum_is_fully_vacated(
-    has_regions: bool,
+    has_regions: bool8,
     max_residuals: u64,
-    emit_cleanup: bool,
-    all_declared_cases_have_payloads: bool,
+    emit_cleanup: bool8,
+    all_declared_cases_have_payloads: bool8,
     remaining_residual_count: u64
-) -> bool
+) -> bool8
     reaches none {
     |s_views|::multi_case_sum_is_fully_vacated(has_regions, max_residuals, emit_cleanup, all_declared_cases_have_payloads, remaining_residual_count)
 }

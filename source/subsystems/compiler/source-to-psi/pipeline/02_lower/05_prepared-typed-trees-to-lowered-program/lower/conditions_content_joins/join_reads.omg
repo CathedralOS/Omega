@@ -8,13 +8,13 @@ public data BeforeArms [copy] {
 }
 
 public data JoinReadsState [copy] {
-    active: bool;
+    active: bool8;
     block_id: u64;
     before: BeforeArms;
     arrival_count: u64;
     arrival_blocks: [u64; 4];
     arrival_jump_arg_counts: [u64; 4];
-    split: bool;
+    split: bool8;
     join_param_count: u64;
     next_block_id: u64;
     next_value_id: u64;
@@ -30,7 +30,7 @@ public machine join_reads_new(
     next_value_id: u64
 ) -> JoinReadsState {
     mutable arg_counts: [u64; 4];
-    let active: bool = (arrival_count > 1u64) && (arrival_count <= 4u64) && (writes_after > before.writes);
+    let active: bool8 = (arrival_count > 1u64) && (arrival_count <= 4u64) && (writes_after > before.writes);
     JoinReadsState {
         active: active,
         block_id: block_id,
@@ -47,13 +47,13 @@ public machine join_reads_new(
 
 // Place table row: is_root == true means PlaceOrigin::Root, else Projection { parent_place }.
 public data PlaceRow [copy] {
-    is_root: bool;
+    is_root: bool8;
     parent_place: u64;
 }
 
 // Step selector: is_dynamic_index == true means Step::Index { selector, fixed: None }.
 public data ReadStep [copy] {
-    is_dynamic_index: bool;
+    is_dynamic_index: bool8;
     selector_value_id: u64;
 }
 
@@ -65,9 +65,9 @@ public data JoinBlockInfo [copy] {
 }
 
 public data IncomingReadResult [copy] {
-    emitted: bool;
+    emitted: bool8;
     value_id: u64;
-    cleared_join_reads: bool;
+    cleared_join_reads: bool8;
     splits_performed: u64;
 }
 
@@ -76,7 +76,7 @@ machine has_post_split_selector(
     step_count: u64,
     before_values: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= steps.length
     terminates by steps.length - idx {
     match (idx < step_count) && (idx < steps.length) {
@@ -94,14 +94,14 @@ machine has_post_split_selector(
 machine block_has_non_constant_op(
     info: @JoinBlockInfo,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= 4u64
     terminates by 4u64 - idx {
     match (idx < info.op_count) && (idx < 4u64) {
         false -> false,
         true -> {
             let k: u64 = info.op_kinds[idx];
-            let is_const: bool = (k == 1u64) || (k == 2u64) || (k == 3u64);
+            let is_const: bool8 = (k == 1u64) || (k == 2u64) || (k == 3u64);
             match !is_const {
                 true -> true,
                 false -> block_has_non_constant_op(info, idx + 1u64)
@@ -116,7 +116,7 @@ machine slice_contains_place(
     end: u64,
     target: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= writes.length
     terminates by writes.length - idx {
     match (idx < end) && (idx < writes.length) && (idx >= start) {
@@ -138,7 +138,7 @@ machine ancestor_written_in_branches(
     writes_total: u64,
     leaf: u64,
     steps: u64
-) -> bool
+) -> bool8
     requires steps <= 8u64
     terminates by 8u64 - steps {
     match (steps < 8u64) && (leaf > 0u64) && (leaf <= place_count) && (leaf <= places.length) {
@@ -161,7 +161,7 @@ machine append_arrival_reads_loop(
     join: @mutable JoinReadsState,
     idx: u64,
     splits_done: @mutable u64
-) -> bool
+) -> bool8
     requires idx <= 4u64
     terminates by 4u64 - idx {
     match (idx < join.arrival_count) && (idx < 4u64) {
@@ -202,7 +202,7 @@ machine append_arrival_reads_loop(
 public machine incoming_read(
     join: @mutable JoinReadsState,
     current_block: u64,
-    is_integer_carrier: bool,
+    is_integer_carrier: bool8,
     root_place: u64,
     leaf_place: u64,
     steps: @[ReadStep],

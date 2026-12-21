@@ -1,5 +1,5 @@
 public data RecordGraphNode [copy] {
-    self_containing: bool;
+    self_containing: bool8;
     edge_count: u64;
     edges: [u64; 4];
 }
@@ -10,20 +10,20 @@ public data BlockResult [copy] {
 }
 
 public data BlockSliceResult [copy] {
-    ok: bool;
+    ok: bool8;
     count: u64;
 }
 
 public data DataFieldInput [copy] {
-    is_record: bool;
+    is_record: bool8;
     record_id: u64;
-    is_callable: bool;
-    callable_mentions_block: bool;
-    callable_param_mentions_block: bool;
-    callable_result_is_record: bool;
+    is_callable: bool8;
+    callable_mentions_block: bool8;
+    callable_param_mentions_block: bool8;
+    callable_result_is_record: bool8;
     callable_result_record: u64;
     callable_param_count: u64;
-    callable_has_erased_or_borrowed: bool;
+    callable_has_erased_or_borrowed: bool8;
 }
 
 public data DataFieldResult [copy] {
@@ -35,7 +35,7 @@ public data DataFieldResult [copy] {
 public data GenericAppField [copy] {
     template_kind: u64;
     template_param_pos: u64;
-    actual_is_record: bool;
+    actual_is_record: bool8;
     actual_record: u64;
     actual_type_id: u64;
 }
@@ -43,7 +43,7 @@ public data GenericAppField [copy] {
 public data GenericAppInput [copy] {
     param_count: u64;
     record_id: u64;
-    case_arity_matches: bool;
+    case_arity_matches: bool8;
     field_count: u64;
     fields: [GenericAppField; 8];
 }
@@ -128,7 +128,7 @@ machine in_list_u64_loop(
     count: u64,
     idx: u64,
     target: u64
-) -> bool
+) -> bool8
     requires idx <= arr.length
     terminates by arr.length - idx {
     match idx < count && idx < arr.length {
@@ -166,14 +166,14 @@ machine push_edges_loop(
     idx: u64,
     reached: @mutable [u64],
     reached_count: @mutable u64
-) -> bool
+) -> bool8
     requires idx <= edges.length
     terminates by edges.length - idx {
     match idx < edge_count && idx < edges.length {
         true -> {
             let dst: u64 = edges[idx];
             let cur: u64 = $reached_count;
-            let self_cont: bool = match dst < graph.length {
+            let self_cont: bool8 = match dst < graph.length {
                 true -> graph[dst].self_containing,
                 false -> false
             };
@@ -200,7 +200,7 @@ machine bfs_reached_loop(
     at: u64,
     reached: @mutable [u64],
     reached_count: @mutable u64
-) -> bool
+) -> bool8
     requires at <= reached.length
     terminates by reached.length - at {
     let cur_cnt: u64 = $reached_count;
@@ -235,7 +235,7 @@ machine insert_u64_sorted_loop(
     arr: @mutable [u64],
     pos: u64,
     val: u64
-) -> bool
+) -> bool8
     terminates by pos {
     match pos == 0u64 {
         true -> {
@@ -275,13 +275,13 @@ machine filter_mutual_block_loop(
     idx: u64,
     block: @mutable [u64],
     block_count: @mutable u64
-) -> bool
+) -> bool8
     requires idx <= reached.length
     terminates by reached.length - idx {
     match idx < reached_count && idx < reached.length {
         true -> {
             let other: u64 = reached[idx];
-            let mutual: bool = match other == record {
+            let mutual: bool8 = match other == record {
                 true -> true,
                 false -> {
                     let back: BlockResult = reached_records(graph, other);
@@ -396,7 +396,7 @@ public machine classify_data_field(
 }
 
 machine zero_bool_prefix_dt(
-    buf: @mutable [bool],
+    buf: @mutable [bool8],
     idx: u64,
     limit: u64
 )
@@ -417,17 +417,17 @@ machine push_edges_into_loop(
     edges: @[u64],
     edge_count: u64,
     idx: u64,
-    visited: @mutable [bool],
+    visited: @mutable [bool8],
     out_reached: @mutable [u64],
     reached_count: @mutable u64
-) -> bool
+) -> bool8
     requires graph.length <= visited.length
     requires idx <= edges.length
     terminates by edges.length - idx {
     match idx < edge_count && idx < edges.length {
         true -> {
             let dst: u64 = edges[idx];
-            let self_cont: bool = match dst < graph.length {
+            let self_cont: bool8 = match dst < graph.length {
                 true -> graph[dst].self_containing,
                 false -> false
             };
@@ -454,10 +454,10 @@ machine push_edges_into_loop(
 machine bfs_reached_into_loop(
     graph: @[RecordGraphNode],
     at: u64,
-    visited: @mutable [bool],
+    visited: @mutable [bool8],
     out_reached: @mutable [u64],
     reached_count: @mutable u64
-) -> bool
+) -> bool8
     requires graph.length <= visited.length
     requires at <= out_reached.length
     terminates by out_reached.length - at {
@@ -466,7 +466,7 @@ machine bfs_reached_into_loop(
         true -> true,
         false -> {
             let node_id: u64 = out_reached[at];
-            let step_ok: bool = match node_id < graph.length {
+            let step_ok: bool8 = match node_id < graph.length {
                 true -> {
                     let node: RecordGraphNode = graph[node_id];
                     match node.edge_count > node.edges.length {
@@ -489,7 +489,7 @@ machine bfs_reached_into_loop(
 public machine reached_records_into(
     graph: @[RecordGraphNode],
     start: u64,
-    visited: @mutable [bool],
+    visited: @mutable [bool8],
     out_reached: @mutable [u64]
 ) -> BlockSliceResult {
     match graph.length <= visited.length && out_reached.length > 0u64 {
@@ -504,7 +504,7 @@ public machine reached_records_into(
                 false -> {}
             };
             mutable cnt: u64 = 1u64;
-            let ok: bool = bfs_reached_into_loop(graph, 0u64, visited, out_reached, @mutable cnt);
+            let ok: bool8 = bfs_reached_into_loop(graph, 0u64, visited, out_reached, @mutable cnt);
             match ok {
                 false -> BlockSliceResult { ok: false, count: 0u64 },
                 true -> BlockSliceResult { ok: true, count: cnt }
@@ -591,11 +591,11 @@ machine filter_mutual_block_into_loop(
     reached: @[u64],
     reached_count: u64,
     idx: u64,
-    visited_back: @mutable [bool],
+    visited_back: @mutable [bool8],
     back_buf: @mutable [u64],
     out_block: @mutable [u64],
     block_count: @mutable u64
-) -> bool
+) -> bool8
     requires graph.length <= visited_back.length
     requires idx <= reached.length
     terminates by reached.length - idx {
@@ -620,7 +620,7 @@ machine filter_mutual_block_into_loop(
                     match !back.ok {
                         true -> false,
                         false -> {
-                            let mutual: bool = record < graph.length && visited_back[record];
+                            let mutual: bool8 = record < graph.length && visited_back[record];
                             match mutual {
                                 false ->
                                     filter_mutual_block_into_loop(
@@ -668,8 +668,8 @@ machine filter_mutual_block_into_loop(
 public machine record_block_into(
     graph: @[RecordGraphNode],
     record: u64,
-    visited_fwd: @mutable [bool],
-    visited_back: @mutable [bool],
+    visited_fwd: @mutable [bool8],
+    visited_back: @mutable [bool8],
     reached_buf: @mutable [u64],
     back_buf: @mutable [u64],
     out_block: @mutable [u64]
@@ -697,7 +697,7 @@ public machine record_block_into(
                             },
                         false -> {
                             mutable bcnt: u64 = 0u64;
-                            let ok: bool = filter_mutual_block_into_loop(
+                            let ok: bool8 = filter_mutual_block_into_loop(
                                 graph,
                                 record,
                                 reached_buf,
@@ -733,7 +733,7 @@ machine check_generic_fields_slice_loop(
     field_count: u64,
     record_id: u64,
     idx: u64,
-    bound_present: @mutable [bool],
+    bound_present: @mutable [bool8],
     bound_type: @mutable [u64]
 ) -> u64
     requires field_count <= fields.length
@@ -774,10 +774,10 @@ machine check_generic_fields_slice_loop(
 }
 
 machine all_params_bound_loop(
-    bound_present: @[bool],
+    bound_present: @[bool8],
     param_count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= bound_present.length
     terminates by bound_present.length - idx {
     match idx < param_count && idx < bound_present.length {
@@ -795,10 +795,10 @@ machine all_params_bound_loop(
 public machine check_generic_application_into(
     param_count: u64,
     record_id: u64,
-    case_arity_matches: bool,
+    case_arity_matches: bool8,
     fields: @[GenericAppField],
     field_count: u64,
-    bound_present: @mutable [bool],
+    bound_present: @mutable [bool8],
     bound_type: @mutable [u64]
 ) -> u64 {
     match !case_arity_matches || field_count > fields.length {
@@ -825,7 +825,7 @@ public machine check_generic_application_into(
 public machine check_generic_application(
     input: @GenericAppInput
 ) -> u64 {
-    mutable bound_present: [bool; 4];
+    mutable bound_present: [bool8; 4];
     mutable bound_type: [u64; 4];
     check_generic_application_into(
         input.param_count,

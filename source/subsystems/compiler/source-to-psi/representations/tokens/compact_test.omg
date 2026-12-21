@@ -24,7 +24,7 @@ public machine with_compact_bufs<const Test: CompactTestFn>()
 }
 
 machine require_true(
-    ok: bool
+    ok: bool8
 )
     crashes? Trap {
     transition ok {
@@ -95,10 +95,10 @@ public machine test_all_120_compact_codes_round_trip_and_classify(
                 let decoded: |cm|::TokenKind = |cm|::compact_decode(code);
                 require_true(!(decoded in |cm|::TokenKind::Invalid));
                 require_true(|cm|::compact_reencode(decoded) == code);
-                let is_trivia: bool = |cm|::compact_is_trivia(code);
-                let is_keyword: bool = |cm|::compact_is_keyword(code);
-                let is_punctuation: bool = |cm|::compact_is_punctuation(code);
-                let is_numeric: bool = |cm|::compact_is_numeric(code);
+                let is_trivia: bool8 = |cm|::compact_is_trivia(code);
+                let is_keyword: bool8 = |cm|::compact_is_keyword(code);
+                let is_punctuation: bool8 = |cm|::compact_is_punctuation(code);
+                let is_numeric: bool8 = |cm|::compact_is_numeric(code);
                 require_true(is_trivia == (code >= 2u8 && code <= 4u8));
                 require_true(is_keyword == (code >= 5u8 && code < 33u8));
                 require_true(is_punctuation == (code >= 33u8 && code < 96u8));

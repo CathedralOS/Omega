@@ -8,7 +8,7 @@ public trait Stage05ResultLifetimesAndViewsTests {
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap
     ensures cond {
@@ -447,7 +447,7 @@ machine check_ref_outputs(
     entries: @[|rl|::RefOutputEntry],
     idx: u64,
     count: u64
-) -> bool
+) -> bool8
     requires count <= entries.length
     requires idx <= count
     terminates by count - idx {

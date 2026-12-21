@@ -40,62 +40,62 @@ public const ESTABLISH_REQUALIFY: u64 = 0u64;
 public const ESTABLISH_WITH_CLAUSES: u64 = 1u64;
 
 public data CarrierCastInput [copy] {
-    has_semantic_domain: bool;
-    target_valid: bool;
+    has_semantic_domain: bool8;
+    target_valid: bool8;
     target_carrier: u64;
     target_type_id: u64;
-    target_has_domain: bool;
+    target_has_domain: bool8;
     named_policy: u64;
-    is_math_quotient: bool;
-    is_exec_quotient: bool;
+    is_math_quotient: bool8;
+    is_exec_quotient: bool8;
     quotient_carrier_id: u64;
-    has_result_type: bool;
-    result_matches_target: bool;
+    has_result_type: bool8;
+    result_matches_target: bool8;
     operand_carrier: u64;
     operand_type_id: u64;
-    operand_has_domain: bool;
-    int_exact_convertible: bool;
+    operand_has_domain: bool8;
+    int_exact_convertible: bool8;
 }
 
 public data CarrierCastPlan [copy] {
     status: u64;
     conversion: u64;
-    needs_establish: bool;
-    needs_requalify: bool;
-    skipped_quotient_lookup: bool;
+    needs_establish: bool8;
+    needs_requalify: bool8;
+    skipped_quotient_lookup: bool8;
 }
 
 public data IssuanceRoute [copy] {
     kind: u64;
     origin_or_req: u64;
-    declares_req: bool;
-    matches_supplied_or_witness: bool;
+    declares_req: bool8;
+    matches_supplied_or_witness: bool8;
 }
 
 public data IssuanceOutcome [copy] {
     status: u64;
-    routed: bool;
-    exact_routes_only: bool;
-    skipped_exact_scan: bool;
+    routed: bool8;
+    exact_routes_only: bool8;
+    skipped_exact_scan: bool8;
 }
 
 public data DomainRemovalInput [copy] {
-    requires_access_retention: bool;
-    has_cleanup_selection: bool;
-    is_exclusive_view: bool;
+    requires_access_retention: bool8;
+    has_cleanup_selection: bool8;
+    is_exclusive_view: bool8;
     issuance_kind: u64;
     machine_symbol: u64;
     template_symbol: u64;
 }
 
 public data DomainTheoryMeta [copy] {
-    has_predicates: bool;
+    has_predicates: bool8;
 }
 
 public data EstablishOutcome [copy] {
     status: u64;
     mode: u64;
-    skipped_theory_scan: bool;
+    skipped_theory_scan: bool8;
 }
 
 public machine plan_carrier_cast(
@@ -121,7 +121,7 @@ public machine plan_carrier_cast(
                         skipped_quotient_lookup: true
                     },
                 false -> {
-                    let skip_quotient: bool = input.named_policy != POLICY_NONE;
+                    let skip_quotient: bool8 = input.named_policy != POLICY_NONE;
                     match !skip_quotient && (input.is_math_quotient || input.is_exec_quotient) {
                         true ->
                             match input.has_result_type && !input.result_matches_target {
@@ -157,8 +157,8 @@ public machine plan_carrier_cast(
                                     }
                             },
                         false -> {
-                            let target_is_scalar: bool = input.target_carrier <= CARRIER_F64;
-                            let policy_valid: bool = input.named_policy == POLICY_NONE || (input.target_carrier == CARRIER_INT_FIXED && !input.target_has_domain);
+                            let target_is_scalar: bool8 = input.target_carrier <= CARRIER_F64;
+                            let policy_valid: bool8 = input.named_policy == POLICY_NONE || (input.target_carrier == CARRIER_INT_FIXED && !input.target_has_domain);
                             match !target_is_scalar || !policy_valid {
                                 true ->
                                     CarrierCastPlan {
@@ -189,7 +189,7 @@ public machine plan_carrier_cast(
                                                         skipped_quotient_lookup: skip_quotient
                                                     },
                                                 false -> {
-                                                    let needs_req: bool = input.named_policy != POLICY_NONE;
+                                                    let needs_req: bool8 = input.named_policy != POLICY_NONE;
                                                     match input.operand_type_id == input.target_type_id && input.operand_carrier == input.target_carrier {
                                                         true ->
                                                             CarrierCastPlan {
@@ -285,14 +285,14 @@ machine is_issuance_route_loop(
     template_symbol: u64,
     routes: @[IssuanceRoute],
     pos: u64
-) -> bool
+) -> bool8
     requires pos <= routes.length
     terminates by routes.length - pos {
     match pos >= routes.length {
         true -> false,
         false -> {
             let r: IssuanceRoute = routes[pos];
-            let matched: bool = match r.kind == ROUTE_EXACT_MACHINE {
+            let matched: bool8 = match r.kind == ROUTE_EXACT_MACHINE {
                 true -> r.origin_or_req == machine_symbol || r.origin_or_req == template_symbol,
                 false ->
                     match r.kind == ROUTE_CHECKED_REQ {
@@ -311,7 +311,7 @@ machine is_issuance_route_loop(
 machine has_boundary_route_loop(
     routes: @[IssuanceRoute],
     pos: u64
-) -> bool
+) -> bool8
     requires pos <= routes.length
     terminates by routes.length - pos {
     match pos >= routes.length {
@@ -348,7 +348,7 @@ public machine check_domain_issuance(
                         skipped_exact_scan: true
                     },
                 false -> {
-                    let routed: bool = is_issuance_route_loop(machine_symbol, template_symbol, routes, 0u64);
+                    let routed: bool8 = is_issuance_route_loop(machine_symbol, template_symbol, routes, 0u64);
                     match routed {
                         true -> IssuanceOutcome {
                                 status: STATUS_OK,
@@ -357,7 +357,7 @@ public machine check_domain_issuance(
                                 skipped_exact_scan: true
                             },
                         false -> {
-                            let exact: bool = !has_boundary_route_loop(routes, 0u64);
+                            let exact: bool8 = !has_boundary_route_loop(routes, 0u64);
                             IssuanceOutcome {
                                 status: STATUS_VIOLATION,
                                 routed: false,
@@ -388,7 +388,7 @@ public machine check_domain_removal(
 machine any_has_predicates_loop(
     added: @[DomainTheoryMeta],
     pos: u64
-) -> bool
+) -> bool8
     requires pos <= added.length
     terminates by added.length - pos {
     match pos >= added.length {
@@ -414,7 +414,7 @@ public machine plan_establish_domains(
                 skipped_theory_scan: true
             },
         false -> {
-            let has_preds: bool = any_has_predicates_loop(added, 0u64);
+            let has_preds: bool8 = any_has_predicates_loop(added, 0u64);
             match !has_preds {
                 true -> EstablishOutcome {
                         status: STATUS_OK,

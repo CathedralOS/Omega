@@ -36,8 +36,8 @@ public data FormalShape [copy] {
 }
 
 public data BoundaryFormalRow [copy] {
-    is_record: bool;
-    expected_structural: bool;
+    is_record: bool8;
+    expected_structural: bool8;
 }
 
 public data BorrowedFormal [copy] {
@@ -60,7 +60,7 @@ public data RecordInstanceRow [copy] {
 }
 
 public data RecordInstanceSelection [copy] {
-    found: bool;
+    found: bool8;
     machine_id: u64;
 }
 
@@ -75,15 +75,15 @@ public data OperandLawResult [copy] {
     kind: u8;
     operation: u32;
     over: u32;
-    from_left: bool;
-    product_first: bool;
+    from_left: bool8;
+    product_first: bool8;
 }
 
 // 1:1 port of `FormalScalars::new`.
 public machine classify_formal_scalar(
-    scalar: bool,
-    erased: bool,
-    has_borrow: bool,
+    scalar: bool8,
+    erased: bool8,
+    has_borrow: bool8,
     borrowed_width: u64
 ) -> FormalShape
     reaches none {
@@ -115,9 +115,9 @@ public machine classify_formal_scalar(
 // On failure the caller must discard the output.
 public machine assign_formal_value_columns(
     shapes: @[FormalShape],
-    value_result: bool,
+    value_result: bool8,
     out: @mutable [u64]
-) -> bool
+) -> bool8
     reaches none {
     match shapes.length == out.length {
         false -> false,
@@ -127,11 +127,11 @@ public machine assign_formal_value_columns(
     machine number_runtime(
         formals: @[FormalShape],
         columns: @mutable [u64],
-        has_result: bool,
+        has_result: bool8,
         index: u64,
         assigned: u64,
         first_erased: u64
-    ) -> bool
+    ) -> bool8
         requires formals.length == columns.length
         requires index <= formals.length
         requires first_erased <= formals.length
@@ -174,7 +174,7 @@ public machine assign_formal_value_columns(
         columns: @mutable [u64],
         index: u64,
         assigned: u64
-    ) -> bool
+    ) -> bool8
         requires formals.length == columns.length
         requires index <= formals.length
         reaches none
@@ -200,11 +200,11 @@ public machine assign_formal_value_columns(
 // 1:1 linear-cursor port of `StaticSignature::validate_boundary_predicates`
 // formal-lane and borrow-access agreement.
 public machine validate_boundary_formal_lanes(
-    erased_empty: bool,
+    erased_empty: bool8,
     rows: @[BoundaryFormalRow],
     borrowed: @[BorrowedFormal],
     structural: @[StructuralFormal]
-) -> bool
+) -> bool8
     reaches none {
     match erased_empty {
         false -> false,
@@ -237,7 +237,7 @@ public machine validate_boundary_formal_lanes(
         pos: u64,
         b_cur: u64,
         lane: u64
-    ) -> bool
+    ) -> bool8
         requires pos <= rs.length
         requires b_cur <= bs.length
         requires lane <= ss.length
@@ -247,9 +247,9 @@ public machine validate_boundary_formal_lanes(
             false -> lane == ss.length,
             true -> {
                 let nb: u64 = advance_borrowed(bs, b_cur, pos);
-                let has_b: bool = nb < bs.length && bs[nb].position == pos;
+                let has_b: bool8 = nb < bs.length && bs[nb].position == pos;
                 let row: BoundaryFormalRow = rs[pos];
-                let is_place: bool = has_b || row.is_record;
+                let is_place: bool8 = has_b || row.is_record;
                 match is_place == row.expected_structural {
                     false -> false,
                     true ->
@@ -264,7 +264,7 @@ public machine validate_boundary_formal_lanes(
                                             true -> bs[nb].access,
                                             false -> ACCESS_OWNED
                                         };
-                                        let ok_lane: bool = formal.position == lane && formal.place_id == lane + 1u64 && formal.access == expected_access;
+                                        let ok_lane: bool8 = formal.position == lane && formal.place_id == lane + 1u64 && formal.access == expected_access;
                                         match ok_lane {
                                             false -> false,
                                             true -> step(rs, bs, ss, pos + 1u64, nb, lane + 1u64)
@@ -297,7 +297,7 @@ public machine select_unique_static_record_instance(
         sig: u32,
         ah: u64,
         idx: u64,
-        found_one: bool,
+        found_one: bool8,
         found_machine: u64
     ) -> RecordInstanceSelection
         requires idx <= rs.length
@@ -311,7 +311,7 @@ public machine select_unique_static_record_instance(
                 },
             true -> {
                 let row: RecordInstanceRow = rs[idx];
-                let hits: bool = row.declaring_trait == dt && row.requirement == req && row.signature == sig && row.arg_hash == ah;
+                let hits: bool8 = row.declaring_trait == dt && row.requirement == req && row.signature == sig && row.arg_hash == ah;
                 match hits {
                     false -> scan(rs, dt, req, sig, ah, idx + 1u64, found_one, found_machine),
                     true ->
@@ -326,7 +326,7 @@ public machine select_unique_static_record_instance(
 }
 
 data AppliedPair [copy] {
-    ok: bool;
+    ok: bool8;
     op: u32;
     first: u64;
     second: u64;
@@ -352,7 +352,7 @@ public machine classify_operand_law(
         ns: @[TermNode],
         idx: u64,
         var_index: u64
-    ) -> bool
+    ) -> bool8
         reaches none {
         match idx < ns.length {
             false -> false,
@@ -397,7 +397,7 @@ public machine classify_operand_law(
         op: u32,
         f1: u64,
         f2: u64
-    ) -> bool
+    ) -> bool8
         reaches none {
         let ap: AppliedPair = match_applied(ns, idx);
         ap.ok && ap.op == op && is_var(ns, ap.first, f1) && is_var(ns, ap.second, f2)
@@ -407,7 +407,7 @@ public machine classify_operand_law(
         ns: @[TermNode],
         product: u64,
         sum: u64,
-        product_first: bool,
+        product_first: bool8,
         none_res: OperandLawResult
     ) -> OperandLawResult
         reaches none {
@@ -457,7 +457,7 @@ public machine classify_operand_law(
                 let ty: u64 = ns[body].a;
                 let left: u64 = ns[body].b;
                 let right: u64 = ns[body].c;
-                let domains_ok: bool = d0 == ty && d1 == ty && (count == 2u64 || d2 == ty);
+                let domains_ok: bool8 = d0 == ty && d1 == ty && (count == 2u64 || d2 == ty);
                 match domains_ok {
                     false -> none_res,
                     true ->
@@ -489,14 +489,14 @@ public machine classify_operand_law(
                                                     false -> none_res,
                                                     true -> {
                                                         let op: u32 = lp.op;
-                                                        let l_left: bool = is_var(ns, lp.second, 0u64) && over_formals(ns, lp.first, op, 2u64, 1u64);
-                                                        let l_right: bool = is_var(ns, lp.first, 2u64) && over_formals(ns, lp.second, op, 1u64, 0u64);
+                                                        let l_left: bool8 = is_var(ns, lp.second, 0u64) && over_formals(ns, lp.first, op, 2u64, 1u64);
+                                                        let l_right: bool8 = is_var(ns, lp.first, 2u64) && over_formals(ns, lp.second, op, 1u64, 0u64);
                                                         let rp: AppliedPair = match_applied(ns, right);
                                                         match rp.ok && rp.op == op {
                                                             false -> none_res,
                                                             true -> {
-                                                                let r_right: bool = is_var(ns, rp.first, 2u64) && over_formals(ns, rp.second, op, 1u64, 0u64);
-                                                                let r_left: bool = is_var(ns, rp.second, 0u64) && over_formals(ns, rp.first, op, 2u64, 1u64);
+                                                                let r_right: bool8 = is_var(ns, rp.first, 2u64) && over_formals(ns, rp.second, op, 1u64, 0u64);
+                                                                let r_left: bool8 = is_var(ns, rp.second, 0u64) && over_formals(ns, rp.first, op, 2u64, 1u64);
                                                                 match l_left && r_right {
                                                                     true ->
                                                                         OperandLawResult {

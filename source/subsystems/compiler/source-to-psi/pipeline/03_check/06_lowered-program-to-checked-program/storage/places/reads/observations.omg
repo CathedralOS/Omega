@@ -12,13 +12,13 @@ public const READ_SRC_PLACE: u64 = 1u64;
 public const READ_SRC_VIEW: u64 = 2u64;
 
 public data ReadSourceInput [copy] {
-    has_read_leaf: bool;
-    has_indexed_view: bool;
-    view_is_store: bool;
-    view_is_wide_byte: bool;
-    is_provider_referent: bool;
-    view_has_provider_origin: bool;
-    view_has_nonempty_payload_origins: bool;
+    has_read_leaf: bool8;
+    has_indexed_view: bool8;
+    view_is_store: bool8;
+    view_is_wide_byte: bool8;
+    is_provider_referent: bool8;
+    view_has_provider_origin: bool8;
+    view_has_nonempty_payload_origins: bool8;
 }
 
 // One logged storage write sorted by (block_id, position) ascending.
@@ -123,7 +123,7 @@ machine upper_bound_block_writes(
 }
 
 data PushPredsResult [copy] {
-    ok: bool;
+    ok: bool8;
     len: u64;
 }
 
@@ -131,7 +131,7 @@ machine scan_writes_rev_overlap_step(
     log: @[WriteLogEntry],
     begin: u64,
     cursor: u64,
-    has_start_exclusive: bool,
+    has_start_exclusive: bool8,
     start_exclusive: u64,
     end_inclusive: u64,
     watched_payload_mask: u64
@@ -173,7 +173,7 @@ public machine find_local_overlapping_write_rev(
 }
 
 machine clear_visited_step(
-    visited: @mutable [bool],
+    visited: @mutable [bool8],
     count: u64,
     idx: u64
 ) -> u64
@@ -194,7 +194,7 @@ machine push_predecessors_step(
     pos: u64,
     end: u64,
     block_count: u64,
-    visited: @mutable [bool],
+    visited: @mutable [bool8],
     pending: @mutable [PendingVisit],
     pending_len: u64
 ) -> PushPredsResult
@@ -233,15 +233,15 @@ machine payloads_unchanged_walk_step(
     pred_offsets: @[u64],
     preds: @[u64],
     block_count: u64,
-    has_producer: bool,
+    has_producer: bool8,
     producer_block: u64,
     producer_pos: u64,
     watched_payload_mask: u64,
-    visited: @mutable [bool],
+    visited: @mutable [bool8],
     pending: @mutable [PendingVisit],
     pending_len: u64,
     steps_left: u64
-) -> bool
+) -> bool8
     requires block_count < pred_offsets.length
     requires block_count <= visited.length
     requires pending_len <= pending.length
@@ -254,7 +254,7 @@ machine payloads_unchanged_walk_step(
                 false -> {
                     let pop_idx: u64 = pending_len - 1u64;
                     let cur: PendingVisit = pending[pop_idx];
-                    let stops_at_producer: bool = has_producer && cur.block_id == producer_block && cur.end_pos >= producer_pos;
+                    let stops_at_producer: bool8 = has_producer && cur.block_id == producer_block && cur.end_pos >= producer_pos;
                     let start_exclusive: u64 = match stops_at_producer {
                         true -> producer_pos,
                         false -> 0u64
@@ -338,16 +338,16 @@ public machine payloads_unchanged_at(
     pred_offsets: @[u64],
     preds: @[u64],
     block_count: u64,
-    has_producer: bool,
+    has_producer: bool8,
     producer_block: u64,
     producer_pos: u64,
     use_block: u64,
     use_pos: u64,
     watched_payload_mask: u64,
-    visited: @mutable [bool],
+    visited: @mutable [bool8],
     pending: @mutable [PendingVisit],
     max_steps: u64
-) -> bool {
+) -> bool8 {
     match watched_payload_mask == 0u64 {
         true -> true,
         false ->
@@ -377,7 +377,7 @@ public machine payloads_unchanged_at(
 
 // Mirrors read_observations.rs::read_is_current lines 141-157.
 public machine read_is_current(
-    read_dominates_use: bool,
+    read_dominates_use: bool8,
     log: @[WriteLogEntry],
     pred_offsets: @[u64],
     preds: @[u64],
@@ -387,10 +387,10 @@ public machine read_is_current(
     use_block: u64,
     use_pos: u64,
     watched_payload_mask: u64,
-    visited: @mutable [bool],
+    visited: @mutable [bool8],
     pending: @mutable [PendingVisit],
     max_steps: u64
-) -> bool {
+) -> bool8 {
     match read_dominates_use {
         false -> false,
         true ->

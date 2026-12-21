@@ -12,7 +12,7 @@ public machine unwrap_constrained(
 }
 
 public machine access_plans_waits_for_itself(
-) -> bool
+) -> bool8
     reaches none {
     |domain_access_plans|::access_plans_waits_for_itself()
 }
@@ -28,7 +28,7 @@ public machine make_symbol_key(
 public machine symbol_key_equal(
     left_symbol: |reflection|::SymbolKey,
     right_symbol: |reflection|::SymbolKey
-) -> bool
+) -> bool8
     reaches none {
     |reflection|::symbol_key_equal(left_symbol, right_symbol)
 }
@@ -37,7 +37,7 @@ public machine byte_span_equals_slice(
     pool: @[u8],
     span: |reflection|::ByteSpan,
     expected_bytes: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     |reflection|::byte_span_equals_slice(pool, span, expected_bytes)
 }
@@ -52,7 +52,7 @@ public machine values_equal_with_scratch(
     left_stack: @mutable [u32],
     right_stack: @mutable [u32],
     remaining_steps: u64
-) -> bool
+) -> bool8
     reaches none {
     |reflection|::values_equal_with_scratch(
         nodes,
@@ -75,7 +75,7 @@ public machine empty_observation_row(
 
 public machine observation_row_has_active_operation(
     row: |returned_plan|::ObservationRow
-) -> bool
+) -> bool8
     reaches none {
     |returned_plan|::observation_row_has_active_operation(row)
 }

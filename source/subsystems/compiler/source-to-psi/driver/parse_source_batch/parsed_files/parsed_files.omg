@@ -7,14 +7,14 @@ public const SCOPE_PRODUCT: u8 = 1u8;
 // Mirrors `SourceImport::requires_build_binding`.
 public machine import_requires_build_binding(
     qualifiers: @[|imports|::FileQualifier]
-) -> bool
+) -> bool8
     reaches none {
     has_code_role(qualifiers, 0u64)
 
     machine has_code_role(
         qualifiers: @[|imports|::FileQualifier],
         qualifier_index: u64
-    ) -> bool
+    ) -> bool8
         reaches none
         requires qualifier_index <= qualifiers.length
         terminates by qualifiers.length - qualifier_index {
@@ -31,10 +31,10 @@ public machine import_requires_build_binding(
 
 // Mirrors `SourceImport::used_in`.
 public machine import_used_in_scope(
-    has_target_root: bool,
+    has_target_root: bool8,
     qualifiers: @[|imports|::FileQualifier],
     scope: u8
-) -> bool
+) -> bool8
     reaches none {
     match scope == SCOPE_PRODUCT {
         true -> qualifiers.length > 0u64,
@@ -44,10 +44,10 @@ public machine import_used_in_scope(
 
 // Mirrors `SourceImport::used_in_declaration_query`.
 public machine import_used_in_declaration_query(
-    has_target_root: bool,
+    has_target_root: bool8,
     qualifiers: @[|imports|::FileQualifier],
     scope: u8
-) -> bool
+) -> bool8
     reaches none {
     match scope == SCOPE_PRODUCT {
         true -> any_outside_machine_body(qualifiers, 0u64),
@@ -57,7 +57,7 @@ public machine import_used_in_declaration_query(
     machine any_outside_machine_body(
         qualifiers: @[|imports|::FileQualifier],
         qualifier_index: u64
-    ) -> bool
+    ) -> bool8
         reaches none
         requires qualifier_index <= qualifiers.length
         terminates by qualifiers.length - qualifier_index {

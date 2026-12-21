@@ -45,7 +45,7 @@ public machine bind(
     program: @mutable |ir|::LoweredProgram,
     subject: u32,
     provider: u32
-) -> bool {
+) -> bool8 {
     bind_status(resolved, typed, program, subject, provider) == MEMBER_BIND_OK
 }
 
@@ -58,7 +58,7 @@ machine requirements(
     subject: u32,
     provider: u32,
     member: u32,
-    seen: bool,
+    seen: bool8,
     remaining: u32
 ) -> u8
     terminates by remaining {
@@ -71,7 +71,7 @@ machine requirements(
             },
         remaining == 0 || member > resolved.symbol_count || slot >= |symbols|::MAX_SYMBOLS || resolved.symbol_parent[slot] != subject -> MEMBER_BIND_ERR_OWNER,
         _ -> {
-            let required: bool = resolved.symbol_kind[slot] == |symbols|::KIND_STATE;
+            let required: bool8 = resolved.symbol_kind[slot] == |symbols|::KIND_STATE;
             transition {
                 required && (slot >= typed.boundary_owner.length || typed.boundary_owner[slot] != subject) -> MEMBER_BIND_ERR_BOUNDARY_OWNER,
                 required -> {

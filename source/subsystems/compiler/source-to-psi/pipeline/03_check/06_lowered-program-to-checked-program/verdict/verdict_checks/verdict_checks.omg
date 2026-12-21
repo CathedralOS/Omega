@@ -20,7 +20,7 @@ public machine verdict_reference_end_refusal_reason(
 public machine verdict_has_examined_form(
     forms: @[|wt|::GenericFormRow],
     template_id: u64
-) -> bool {
+) -> bool8 {
     |wt|::has_examined_form(forms, template_id, 0u64)
 }
 

@@ -99,7 +99,7 @@ public machine record_predicate_summary(
         machine_symbol: u32,
         parameter: u32,
         slot: u64,
-        expected: bool,
+        expected: bool8,
         program: @mutable |ir|::LoweredProgram
     ) {
         transition {
@@ -153,7 +153,7 @@ public machine record_predicate_summary(
                         let start: u64 = program.predicate_conjunct_count;
                         mutable stack: [u64; 16];
                         stack[0] = expr_slot;
-                        let ok: bool = collect_elem_conjuncts(
+                        let ok: bool8 = collect_elem_conjuncts(
                             tables,
                             resolved,
                             typed,
@@ -197,15 +197,15 @@ public machine record_predicate_summary(
         operator: |exprs|::BinaryOperator,
         indexed_slot: u64,
         const_slot: u64,
-        reversed: bool,
+        reversed: bool8,
         program: @mutable |ir|::LoweredProgram
-    ) -> bool {
-        let equal: bool = operator in |exprs|::BinaryOperator::Equal;
-        let less: bool = (operator in |exprs|::BinaryOperator::Less) || (operator in |exprs|::BinaryOperator::LessOrEqual);
-        let greater: bool = (operator in |exprs|::BinaryOperator::Greater) || (operator in |exprs|::BinaryOperator::GreaterOrEqual);
-        let strict: bool = (operator in |exprs|::BinaryOperator::Less) || (operator in |exprs|::BinaryOperator::Greater);
-        let lower: bool = equal || greater != reversed;
-        let upper: bool = equal || less != reversed;
+    ) -> bool8 {
+        let equal: bool8 = operator in |exprs|::BinaryOperator::Equal;
+        let less: bool8 = (operator in |exprs|::BinaryOperator::Less) || (operator in |exprs|::BinaryOperator::LessOrEqual);
+        let greater: bool8 = (operator in |exprs|::BinaryOperator::Greater) || (operator in |exprs|::BinaryOperator::GreaterOrEqual);
+        let strict: bool8 = (operator in |exprs|::BinaryOperator::Less) || (operator in |exprs|::BinaryOperator::Greater);
+        let lower: bool8 = equal || greater != reversed;
+        let upper: bool8 = equal || less != reversed;
         transition {
             !(equal || less || greater) || indexed_slot >= tables.expressions.nodes.length || const_slot >= prepared.expr_const.length -> false,
             prepared.expr_const[const_slot].kind != |pside|::CONST_UINT -> false,
@@ -250,7 +250,7 @@ public machine record_predicate_summary(
         len: u64,
         fuel: u64,
         program: @mutable |ir|::LoweredProgram
-    ) -> bool
+    ) -> bool8
         requires len <= stack.length
         terminates by fuel {
         transition {
@@ -290,7 +290,7 @@ public machine record_predicate_summary(
                                             }
                                         },
                                     _ -> {
-                                        let matched: bool = match_elem_cmp(
+                                        let matched: bool8 = match_elem_cmp(
                                             tables,
                                             resolved,
                                             prepared,

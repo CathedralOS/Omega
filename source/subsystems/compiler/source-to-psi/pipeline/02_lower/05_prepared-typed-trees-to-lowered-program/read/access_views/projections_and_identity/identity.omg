@@ -13,31 +13,31 @@ public const BINDER_TYPE: u64 = 1u64;
 public const BINDER_OTHER: u64 = 2u64;
 
 public data IdentityInputsCheck [copy] {
-    has_receiver_evidence_or_ack: bool;
-    has_special_invocation_flags: bool;
+    has_receiver_evidence_or_ack: bool8;
+    has_special_invocation_flags: bool8;
     machine_arg_count: u64;
-    type_ref_valid: bool;
+    type_ref_valid: bool8;
     type_arg_kind: u64;
-    named_path_non_empty_and_matches: bool;
-    generic_path_empty_and_no_sym: bool;
-    subject_symbol_valid: bool;
-    has_extra_arg_metadata: bool;
-    attached_call: bool;
-    has_written_type: bool;
-    written_within_call_after_head: bool;
-    written_target_matches_subject: bool;
-    parameter_in_scope: bool;
-    supplied_type: bool;
-    has_specialized_type: bool;
-    copied_requirement: bool;
-    realized_requirement: bool;
+    named_path_non_empty_and_matches: bool8;
+    generic_path_empty_and_no_sym: bool8;
+    subject_symbol_valid: bool8;
+    has_extra_arg_metadata: bool8;
+    attached_call: bool8;
+    has_written_type: bool8;
+    written_within_call_after_head: bool8;
+    written_target_matches_subject: bool8;
+    parameter_in_scope: bool8;
+    supplied_type: bool8;
+    has_specialized_type: bool8;
+    copied_requirement: bool8;
+    realized_requirement: bool8;
     value_arg_count: u64;
 }
 
 public data IdentityInputsResult [copy] {
     status: u64;
-    applied: bool;
-    needs_copied_req_scan: bool;
+    applied: bool8;
+    needs_copied_req_scan: bool8;
 }
 
 public data WrappedIdentityResult [copy] {
@@ -49,12 +49,12 @@ public data WrappedIdentityResult [copy] {
 // written_type is present and sits strictly inside the call after the call
 // head, copied_requirement has no effect on acceptance.
 public machine needs_copied_requirement_check(
-    has_written_type: bool,
-    written_within_call_after_head: bool,
-    parameter_in_scope: bool,
-    supplied_type: bool,
-    has_specialized_type: bool
-) -> bool {
+    has_written_type: bool8,
+    written_within_call_after_head: bool8,
+    parameter_in_scope: bool8,
+    supplied_type: bool8,
+    has_specialized_type: bool8
+) -> bool8 {
     !parameter_in_scope && !supplied_type && !has_specialized_type && (!has_written_type || !written_within_call_after_head)
 }
 
@@ -97,8 +97,8 @@ public machine validate_identity_inputs(
                                                 needs_copied_req_scan: false
                                             },
                                         false -> {
-                                            let applied: bool = input.type_arg_kind == TYPE_ARG_GENERIC;
-                                            let shape_ok: bool = match applied {
+                                            let applied: bool8 = input.type_arg_kind == TYPE_ARG_GENERIC;
+                                            let shape_ok: bool8 = match applied {
                                                 true -> input.generic_path_empty_and_no_sym,
                                                 false -> input.named_path_non_empty_and_matches
                                             };
@@ -109,15 +109,15 @@ public machine validate_identity_inputs(
                                                         needs_copied_req_scan: false
                                                     },
                                                 false -> {
-                                                    let needs_copied: bool = needs_copied_requirement_check(
+                                                    let needs_copied: bool8 = needs_copied_requirement_check(
                                                         input.has_written_type,
                                                         input.written_within_call_after_head,
                                                         input.parameter_in_scope,
                                                         input.supplied_type,
                                                         input.has_specialized_type
                                                     );
-                                                    let copied_effective: bool = needs_copied && input.copied_requirement;
-                                                    let written_ok: bool = match input.has_written_type {
+                                                    let copied_effective: bool8 = needs_copied && input.copied_requirement;
+                                                    let written_ok: bool8 = match input.has_written_type {
                                                         true ->
                                                             input.written_target_matches_subject && (copied_effective || input.written_within_call_after_head),
                                                         false ->
@@ -161,7 +161,7 @@ machine all_leading_levels_loop(
     binder_kinds: @[u64],
     count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= count && count <= binder_kinds.length
     terminates by count - idx {
     match idx >= count {
@@ -179,8 +179,8 @@ public machine resolve_wrapped_identity_arg(
     binder_kinds: @[u64],
     target_binder_pos: u64,
     supplied_arg_count: u64,
-    arg_has_const_or_evidence: bool,
-    arg_type_ref_valid: bool
+    arg_has_const_or_evidence: bool8,
+    arg_type_ref_valid: bool8
 ) -> WrappedIdentityResult {
     match target_binder_pos >= binder_kinds.length {
         true -> WrappedIdentityResult { status: |pr|::STATUS_VIOLATION, arg_index: 0u64 },

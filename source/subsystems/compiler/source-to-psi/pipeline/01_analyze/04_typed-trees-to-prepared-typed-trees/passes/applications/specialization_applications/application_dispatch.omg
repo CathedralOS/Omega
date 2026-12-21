@@ -27,33 +27,33 @@ public const BOUND_ERR_MISSING_BINDER: u8 = 4u8;
 public const BOUND_ERR_OPEN_OR_DIFF: u8 = 5u8;
 
 public data ApplicationSiteFacts [copy] {
-    selected_otherwise: bool;
-    application_valid: bool;
-    is_static_machine_contract: bool;
+    selected_otherwise: bool8;
+    application_valid: bool8;
+    is_static_machine_contract: bool8;
     contract_parameter_count: u32;
-    is_closed_requirement: bool;
-    entered_valid: bool;
-    is_bodyless_preparable: bool;
-    specializes_sealed_header: bool;
-    is_trait_requirement: bool;
+    is_closed_requirement: bool8;
+    entered_valid: bool8;
+    is_bodyless_preparable: bool8;
+    specializes_sealed_header: bool8;
+    is_trait_requirement: bool8;
     argument_count: u32;
-    has_owned_proof_parameter: bool;
-    is_generated_copy: bool;
-    has_machine_declaration: bool;
-    is_evidence_requirement: bool;
+    has_owned_proof_parameter: bool8;
+    is_generated_copy: bool8;
+    has_machine_declaration: bool8;
+    is_evidence_requirement: bool8;
     callable_parameter_count: u32;
-    is_declaration_query: bool;
+    is_declaration_query: bool8;
 }
 
 public data BoundArgEntry [copy] {
     parameter_symbol: u32;
-    is_open: bool;
+    is_open: bool8;
     identity: u64;
 }
 
 public data BoundCheckResult [copy] {
     status: u8;
-    used_positional_fast_path: bool;
+    used_positional_fast_path: bool8;
     matched_count: u64;
 }
 
@@ -203,7 +203,7 @@ machine same_binder_symbols(
     source_parameters: @[u32],
     requested: @[BoundArgEntry],
     position: u64
-) -> bool
+) -> bool8
     requires parameters.length == source_parameters.length, requested.length == parameters.length
     requires position <= parameters.length
     terminates by parameters.length - position {
@@ -219,7 +219,7 @@ machine bindings_are_positional(
     parameters: @[u32],
     selected: @[BoundArgEntry],
     position: u64
-) -> bool
+) -> bool8
     requires parameters.length == selected.length
     requires position <= parameters.length
     terminates by parameters.length - position {
@@ -235,7 +235,7 @@ machine bindings_are_positional(
 machine binding_position(
     bindings: @[BoundArgEntry],
     symbol: u32,
-    increasing: bool,
+    increasing: bool8,
     first: u64,
     remaining: u64
 ) -> u64
@@ -266,14 +266,14 @@ machine binding_position(
 }
 
 data BindingOrder [copy] {
-    increasing: bool;
-    repeated: bool;
+    increasing: bool8;
+    repeated: bool8;
 }
 
 machine binding_order(
     bindings: @[BoundArgEntry],
     position: u64,
-    increasing: bool
+    increasing: bool8
 ) -> BindingOrder
     requires position <= bindings.length
     terminates by bindings.length - position {
@@ -281,7 +281,7 @@ machine binding_order(
         false -> BindingOrder { increasing: increasing, repeated: false },
         true -> {
             let symbol: u32 = bindings[position].parameter_symbol;
-            let ordered: bool = increasing && (position == 0 || bindings[position - 1].parameter_symbol < symbol);
+            let ordered: bool8 = increasing && (position == 0 || bindings[position - 1].parameter_symbol < symbol);
             transition !ordered && binding_position(@bindings[..position], symbol, increasing, 0, position) < position {
                 true -> BindingOrder { increasing: false, repeated: true },
                 false -> binding_order(bindings, position + 1, ordered)
@@ -293,8 +293,8 @@ machine binding_order(
 machine check_bound_identities(
     requested: @[BoundArgEntry],
     selected: @[BoundArgEntry],
-    positional: bool,
-    increasing: bool,
+    positional: bool8,
+    increasing: bool8,
     position: u64
 ) -> u8
     requires requested.length == selected.length, position <= requested.length
@@ -328,7 +328,7 @@ public machine match_bound_arguments(
             BoundCheckResult { status: BOUND_ERR_ARITY, .. },
         !same_binder_symbols(param_symbols, source_param_symbols, requested, 0) -> BoundCheckResult { status: BOUND_ERR_BINDER_MISMATCH, .. },
         _ -> {
-            let positional: bool = bindings_are_positional(param_symbols, selected, 0);
+            let positional: bool8 = bindings_are_positional(param_symbols, selected, 0);
             let order: BindingOrder = binding_order(selected, 0, true);
             let status: u8 = match order.repeated || (!positional && binding_order(requested, 0, true).repeated) {
                 true -> BOUND_ERR_DUPLICATE_BINDER,
@@ -368,7 +368,7 @@ public data CopiedBinderSpec [copy] {
 
 public data RemainingTrimResult [copy] {
     status: u8;
-    used_positional_fast_path: bool;
+    used_positional_fast_path: bool8;
     enclosing_count: u64;
     remaining_count: u64;
 }
@@ -377,7 +377,7 @@ public data StoredAppKey [copy] {
     hash: u64;
     template_slot: u32;
     template_gen: u32;
-    has_requirement: bool;
+    has_requirement: bool8;
     req_slot: u32;
     req_gen: u32;
     args_start: u32;
@@ -385,7 +385,7 @@ public data StoredAppKey [copy] {
 }
 
 public data AppProbeResult [copy] {
-    found: bool;
+    found: bool8;
     entry_index: u32;
     probes: u64;
 }
@@ -394,7 +394,7 @@ machine enclosing_matches_prefix(
     enclosing: @[u32],
     original: @[OriginalBinderSpec],
     position: u64
-) -> bool
+) -> bool8
     requires enclosing.length <= original.length, position <= enclosing.length
     terminates by enclosing.length - position {
     transition {
@@ -409,7 +409,7 @@ machine copied_matches_suffix(
     original: @[OriginalBinderSpec],
     prefix_length: u64,
     position: u64
-) -> bool
+) -> bool8
     requires prefix_length <= original.length, copied.length == original.length - prefix_length
     requires position <= copied.length
     terminates by copied.length - position {
@@ -424,7 +424,7 @@ machine copied_matches_suffix(
 machine original_binder_position(
     original: @[OriginalBinderSpec],
     symbol: u32,
-    increasing: bool,
+    increasing: bool8,
     first: u64,
     remaining: u64
 ) -> u64
@@ -456,7 +456,7 @@ machine original_binder_position(
 
 data OriginalBinderOrder [copy] {
     status: u8;
-    increasing: bool;
+    increasing: bool8;
 }
 
 // Increasing declarations are distinct by construction. Search the preceding
@@ -464,7 +464,7 @@ data OriginalBinderOrder [copy] {
 machine original_binder_order(
     original: @[OriginalBinderSpec],
     position: u64,
-    increasing: bool
+    increasing: bool8
 ) -> OriginalBinderOrder
     requires position <= original.length
     terminates by original.length - position {
@@ -473,7 +473,7 @@ machine original_binder_order(
         original[position].symbol == 0 -> OriginalBinderOrder { status: TRIM_ERR_MISSING_BINDER, .. },
         _ -> {
             let symbol: u32 = original[position].symbol;
-            let ordered: bool = increasing && (position == 0 || original[position - 1].symbol < symbol);
+            let ordered: bool8 = increasing && (position == 0 || original[position - 1].symbol < symbol);
             transition !ordered && original_binder_position(@original[..position], symbol, increasing, 0, position) < position {
                 true -> OriginalBinderOrder { status: TRIM_ERR_REPEATED_BINDER, .. },
                 false -> original_binder_order(original, position + 1, ordered)
@@ -485,9 +485,9 @@ machine original_binder_order(
 machine all_enclosing_present(
     enclosing: @[u32],
     original: @[OriginalBinderSpec],
-    increasing: bool,
+    increasing: bool8,
     position: u64
-) -> bool
+) -> bool8
     requires position <= enclosing.length
     terminates by enclosing.length - position {
     transition {
@@ -502,8 +502,8 @@ machine resolve_copied_binders(
     original: @[OriginalBinderSpec],
     positions: @mutable [u32],
     prefix_length: u64,
-    positional: bool,
-    increasing: bool,
+    positional: bool8,
+    increasing: bool8,
     position: u64
 ) -> u8
     requires original.length <= 4294967295
@@ -545,12 +545,12 @@ public machine plan_remaining_arguments_trim(
         enclosing.length > original.length -> RemainingTrimResult { status: TRIM_ERR_MISSING_BINDER, .. },
         _ -> {
             let order: OriginalBinderOrder = original_binder_order(original, 0, true);
-            let prefix: bool = enclosing_matches_prefix(enclosing, original, 0);
+            let prefix: bool8 = enclosing_matches_prefix(enclosing, original, 0);
             transition {
                 order.status != TRIM_OK -> RemainingTrimResult { status: order.status, .. },
                 !prefix && !all_enclosing_present(enclosing, original, order.increasing, 0) -> RemainingTrimResult { status: TRIM_ERR_MISSING_BINDER, .. },
                 _ -> {
-                    let positional: bool = prefix && copied.length == original.length - enclosing.length && copied_matches_suffix(
+                    let positional: bool8 = prefix && copied.length == original.length - enclosing.length && copied_matches_suffix(
                         copied,
                         original,
                         enclosing.length,
@@ -577,7 +577,7 @@ machine args_slice_equal(
     start: u64,
     query_args: @[u64],
     cursor: u64
-) -> bool
+) -> bool8
     requires start <= stored_args.length
     requires query_args.length <= stored_args.length - start
     requires cursor <= query_args.length
@@ -600,7 +600,7 @@ machine probe_app_buckets_loop(
     query_hash: u64,
     template_slot: u32,
     template_gen: u32,
-    has_req: bool,
+    has_req: bool8,
     req_slot: u32,
     req_gen: u32,
     query_args: @[u64],
@@ -645,11 +645,11 @@ machine probe_app_buckets_loop(
                             ),
                         true -> {
                             let e: StoredAppKey = entries[entry_idx];
-                            let req_match: bool = match has_req {
+                            let req_match: bool8 = match has_req {
                                 false -> !e.has_requirement,
                                 true -> e.has_requirement && e.req_slot == req_slot && e.req_gen == req_gen
                             };
-                            let header_match: bool = e.hash == query_hash && e.template_slot == template_slot && e.template_gen == template_gen
+                            let header_match: bool8 = e.hash == query_hash && e.template_slot == template_slot && e.template_gen == template_gen
                                 && req_match && (e.args_len as u64) == query_args.length;
                             transition header_match {
                                 false ->
@@ -726,7 +726,7 @@ public machine probe_application_key_index(
     query_hash: u64,
     template_slot: u32,
     template_gen: u32,
-    has_req: bool,
+    has_req: bool8,
     req_slot: u32,
     req_gen: u32,
     query_args: @[u64]
@@ -758,26 +758,26 @@ public machine probe_application_key_index(
 public machine machine_has_callable_parameters(
     type_parameter_count: u64,
     conformance_bound_count: u64
-) -> bool {
+) -> bool8 {
     type_parameter_count > 0u64 || conformance_bound_count > 0u64
 }
 
 // Mirrors the reordered guard in `application.rs::serve`:
 // only probes `executable_application_template` when the machine exists and has no own callable parameters.
 public machine should_probe_executable_application_template(
-    has_machine: bool,
+    has_machine: bool8,
     type_parameter_count: u64,
     conformance_bound_count: u64
-) -> bool {
+) -> bool8 {
     has_machine && !machine_has_callable_parameters(type_parameter_count, conformance_bound_count)
 }
 
 // Mirrors cheap-first open-application deferral in `application.rs::specialize_application_with_mode`:
 // checks `open_callback` and `any_operand_open` before probing enclosing generic conformances.
 public machine should_defer_open_application(
-    open_callback: bool,
-    any_operand_open: bool,
-    enclosing_conformance_generic: bool
-) -> bool {
+    open_callback: bool8,
+    any_operand_open: bool8,
+    enclosing_conformance_generic: bool8
+) -> bool8 {
     open_callback || any_operand_open || enclosing_conformance_generic
 }

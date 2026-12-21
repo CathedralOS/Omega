@@ -65,13 +65,13 @@ public machine matches(
     typed: @|types|::TypedSyntaxSideTable,
     subject: u32,
     target: u32
-) -> bool {
+) -> bool8 {
     let value: u32 = match |types|::type_kind(@typed.pool, subject) == |types|::TY_KIND_REFERENCE {
         true -> |types|::type_data_a(@typed.pool, subject),
         false -> subject
     };
     let kind: u8 = |types|::type_kind(@typed.pool, value);
-    let record: bool = (kind == |types|::TY_KIND_DATA || kind == |types|::TY_KIND_GENERIC_INSTANCE) && |types|::type_data_a(@typed.pool, value) == target;
+    let record: bool8 = (kind == |types|::TY_KIND_DATA || kind == |types|::TY_KIND_GENERIC_INSTANCE) && |types|::type_data_a(@typed.pool, value) == target;
     target != 0 && (record || |types|::case_matches_subject(typed, target, subject))
 }
 
@@ -157,7 +157,7 @@ public machine select_field(
                     transition slot < |symbols|::MAX_SYMBOLS && slot < (resolved.symbol_count as u64) {
                         false -> 0,
                         true -> {
-                            let field: bool = slot >= min_index && resolved.symbol_kind[slot] == |symbols|::KIND_FIELD;
+                            let field: bool8 = slot >= min_index && resolved.symbol_kind[slot] == |symbols|::KIND_FIELD;
                             transition {
                                 !field -> walk_children(resolved, |symbols|::next_sibling_symbol(resolved, cursor), remaining, min_index, fuel - 1u64),
                                 remaining == 0 -> cursor,
@@ -180,7 +180,7 @@ public machine select_field(
             transition index < |symbols|::MAX_SYMBOLS && index < (resolved.symbol_count as u64) {
                 false -> 0,
                 true -> {
-                    let field: bool = resolved.symbol_parent[index] == owner && resolved.symbol_kind[index] == |symbols|::KIND_FIELD;
+                    let field: bool8 = resolved.symbol_parent[index] == owner && resolved.symbol_kind[index] == |symbols|::KIND_FIELD;
                     transition {
                         !field -> scan(resolved, owner, remaining, index + 1),
                         remaining == 0 -> (index + 1) as u32,
@@ -217,7 +217,7 @@ public machine predicate_field(
         _ -> {
             let expr_sym: u32 = resolved.expr_syms[index];
             let subject: u32 = |symbols|::find_child_by_decl_and_kind(resolved, owner, 0, |symbols|::KIND_PARAMETER);
-            let is_domain_subject: bool = match expr_sym > 0 && expr_sym <= resolved.symbol_count {
+            let is_domain_subject: bool8 = match expr_sym > 0 && expr_sym <= resolved.symbol_count {
                 false -> false,
                 true -> {
                     let sym_idx: u64 = (expr_sym - 1) as u64;
@@ -272,7 +272,7 @@ machine guarded_variant_field(
         false -> found,
         true -> {
             let parent: u64 = resolved.symbol_parent[index] as u64;
-            let matches_field: bool = resolved.symbol_kind[index] == |symbols|::KIND_FIELD && resolved.symbol_name[index] == name && parent > 0
+            let matches_field: bool8 = resolved.symbol_kind[index] == |symbols|::KIND_FIELD && resolved.symbol_name[index] == name && parent > 0
                 && parent <= limit && resolved.symbol_kind[parent - 1] == |symbols|::KIND_VARIANT && resolved.symbol_parent[parent - 1] == owner;
             transition matches_field {
                 false -> guarded_variant_field(table, resolved, typed, predicate, read, owner, subject, name, index + 1, limit, found),
@@ -319,7 +319,7 @@ machine sole_payload_field(
         false -> found,
         true -> {
             let parent: u64 = resolved.symbol_parent[index] as u64;
-            let field: bool = resolved.symbol_kind[index] == |symbols|::KIND_FIELD && resolved.symbol_name[index] == name && parent > 0 && parent <= limit
+            let field: bool8 = resolved.symbol_kind[index] == |symbols|::KIND_FIELD && resolved.symbol_name[index] == name && parent > 0 && parent <= limit
                 && resolved.symbol_kind[parent - 1] == |symbols|::KIND_VARIANT && resolved.symbol_parent[parent - 1] == owner;
             transition {
                 field && found != 0 -> 0,
@@ -331,9 +331,9 @@ machine sole_payload_field(
 }
 
 data Guard [copy] {
-    proves_case: bool;
-    unguarded: bool;
-    guarded: bool;
+    proves_case: bool8;
+    unguarded: bool8;
+    guarded: bool8;
 }
 
 // Syntax indices place both operands before the binary expression.
@@ -347,7 +347,7 @@ machine guarded_read(
     read: |rel|::PageHandle,
     subject: u32,
     variant: u32
-) -> bool {
+) -> bool8 {
     let last: u64 = slot(root, 0);
     transition last < table.count && last < |exprs|::EXPRESSION_CAPACITY {
         false -> false,
@@ -379,7 +379,7 @@ machine guarded_read(
                 match node {
                     |exprs|::ExpressionNode::Membership { expression } -> {
                         let operand: u64 = slot(expression.value, 0);
-                        let same: bool = resolved.expr_syms[index] == variant && typed.expr_types[index] == |types|::TYPE_BOOL && expression.value.generation == read.generation
+                        let same: bool8 = resolved.expr_syms[index] == variant && typed.expr_types[index] == |types|::TYPE_BOOL && expression.value.generation == read.generation
                             && operand < index && operand < resolved.expr_syms.length && resolved.expr_syms[operand] == subject && table.nodes[operand] in |exprs|::ExpressionNode::Name;
                         Guard { proves_case: same, .. }
                     },
@@ -400,10 +400,10 @@ machine guarded_read(
                         match a < index && b < index && expression.left.generation == read.generation && expression.right.generation == read.generation {
                             false -> empty,
                             true -> {
-                                let conjunction: bool = expression.operator in |exprs|::BinaryOperator::And && !expression.negation && resolved.expr_syms[index] == 0;
+                                let conjunction: bool8 = expression.operator in |exprs|::BinaryOperator::And && !expression.negation && resolved.expr_syms[index] == 0;
                                 let left: Guard = rows[a];
                                 let right: Guard = rows[b];
-                                let active: bool = conjunction && left.proves_case;
+                                let active: bool8 = conjunction && left.proves_case;
                                 Guard {
                                     proves_case: conjunction && (left.proves_case || right.proves_case),
                                     unguarded: left.unguarded || (right.unguarded && !active),

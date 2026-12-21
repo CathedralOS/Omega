@@ -104,7 +104,7 @@ machine is_empty_record_type(
     program: @|lpir|::LoweredProgram,
     facts: @|lowered_types|::LoweredTypes,
     ty: u32
-) -> bool {
+) -> bool8 {
     let kind: u8 = |lowered_types|::type_kind(@facts.pool, ty);
     let owner: u64 = |lowered_types|::type_data_a(@facts.pool, ty) as u64;
     (kind == |lowered_types|::TY_KIND_DATA || kind == |lowered_types|::TY_KIND_GENERIC_INSTANCE) && owner > 0u64 && owner <= program.empty_records.length
@@ -119,7 +119,7 @@ machine first_order_arguments(
     facts: @|lowered_types|::LoweredTypes,
     call: |lpir|::LoweredInst,
     remaining: u64
-) -> bool
+) -> bool8
     terminates by remaining {
     let slot: u64 = (call.arg_b as u64) +| (remaining -| 1);
     transition {
@@ -195,8 +195,8 @@ machine check_boundary_preconditions(
             false -> {},
             true -> {
                 let arg_idx: u64 = (inst.arg_b as u64) +| (row.param_index as u64);
-                let has_arg: bool = (row.param_index as u64) < inst.imm_u64 && arg_idx < (program.arg_count as u64) && arg_idx < program.args.length;
-                let holds: bool = match {
+                let has_arg: bool8 = (row.param_index as u64) < inst.imm_u64 && arg_idx < (program.arg_count as u64) && arg_idx < program.args.length;
+                let holds: bool8 = match {
                     row.kind == |lpir|::BOUNDARY_REQ_UNPROVED -> false,
                     !first_order_arguments(program, facts, inst, inst.imm_u64) -> false,
                     !has_arg -> false,
@@ -332,8 +332,8 @@ machine check_boundary_preconditions(
         before_inst: u32,
         arg_val: u32,
         row: |lpir|::BoundaryRequirementPrecondition
-    ) -> bool {
-        let zero_fits: bool = row.depth > 0u64 && (!row.lower || 0i128 > row.endpoint || (!row.strict && 0i128 == row.endpoint)) && (!row.upper
+    ) -> bool8 {
+        let zero_fits: bool8 = row.depth > 0u64 && (!row.lower || 0i128 > row.endpoint || (!row.strict && 0i128 == row.endpoint)) && (!row.upper
             || 0i128 < row.endpoint || (!row.strict && 0i128 == row.endpoint));
         let arg_slot: u64 = (arg_val as u64) -| 1u64;
         transition !zero_fits || arg_val == 0u32 || arg_slot >= program.insts.length {
@@ -377,7 +377,7 @@ machine check_boundary_preconditions(
         cursor: u64,
         local_id: u32,
         self_borrow_id: u32
-    ) -> bool
+    ) -> bool8
         requires start <= cursor && cursor < |lpir|::MAX_LOWERED_INSTS
         terminates by cursor - start {
         let cand: |lpir|::LoweredInst = program.insts[cursor];

@@ -17,13 +17,13 @@ public const CLEANUP_ERR_CAPACITY: u64 = 5u64;
 
 public data CleanupTypeTarget [copy] {
     type_id: u64;
-    has_nominal_cleanup: bool;
+    has_nominal_cleanup: bool8;
     cleanup_machine: u64;
 }
 
 public data CleanupMachineMeta [copy] {
     id: u64;
-    has_erased_formals: bool;
+    has_erased_formals: bool8;
     requires_count: u64;
 }
 
@@ -34,7 +34,7 @@ public data CleanupActionRow [copy] {
     action_ordinal: u64;
     structural_type: u64;
     cleanup_machine: u64;
-    has_req_obligations: bool;
+    has_req_obligations: bool8;
 }
 
 public data ExistingCleanupSite [copy] {
@@ -59,7 +59,7 @@ machine any_invoke_owned_loop(
     actions: @[CleanupActionRow],
     action_count: u64,
     index: u64
-) -> bool
+) -> bool8
     requires action_count <= actions.length
     requires index <= action_count
     terminates by action_count - index {
@@ -98,7 +98,7 @@ machine find_type_target(
     type_id: u64
 ) -> u64
     requires type_count <= types.length {
-    let dense_hit: bool = match type_id > 0u64 && type_id <= type_count {
+    let dense_hit: bool8 = match type_id > 0u64 && type_id <= type_count {
         true -> types[type_id - 1u64].type_id == type_id,
         false -> false
     };
@@ -133,7 +133,7 @@ machine find_machine_meta(
     machine_id: u64
 ) -> u64
     requires machine_count <= machines.length {
-    let dense_hit: bool = match machine_id > 0u64 && machine_id <= machine_count {
+    let dense_hit: bool8 = match machine_id > 0u64 && machine_id <= machine_count {
         true -> machines[machine_id - 1u64].id == machine_id,
         false -> false
     };
@@ -176,7 +176,7 @@ machine already_materialized_site_loop(
     edge_id: u64,
     action_ordinal: u64,
     index: u64
-) -> bool
+) -> bool8
     requires written <= out_rows.length
     requires index <= written
     terminates by written - index {

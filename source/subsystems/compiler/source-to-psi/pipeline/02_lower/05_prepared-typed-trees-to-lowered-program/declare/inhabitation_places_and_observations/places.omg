@@ -6,28 +6,28 @@ public data RecordSourceSpec [copy] {
     fields: [u64; 6];
     field_count: u64;
     erased_symbols: [u64; 4];
-    erased_is_value_index: [bool; 4];
+    erased_is_value_index: [bool8; 4];
     erased_count: u64;
 }
 
 public data RecordMembersResult [copy] {
     members: [u64; 10];
     len: u64;
-    used_fast_path: bool;
+    used_fast_path: bool8;
 }
 
 public data ChosenState [copy] {
-    has_capture: bool;
-    capture_fresh: bool;
+    has_capture: bool8;
+    capture_fresh: bool8;
     capture_root: u64;
     place: u64;
-    has_case: bool;
+    has_case: bool8;
     case_id: u64;
     param_count: u64;
 }
 
 public data ObservedLocation [copy] {
-    is_record: bool;
+    is_record: bool8;
     root: u64;
     place: u64;
     path_len: u64;
@@ -37,7 +37,7 @@ machine copy_fields_loop(
     src: @RecordSourceSpec,
     out: @mutable [u64],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= 6u64 && out.length >= 6u64
     terminates by 6u64 - idx {
     match (idx < src.field_count) && (idx < 6u64) {
@@ -99,7 +99,7 @@ public machine record_members(
 public machine chosen_retain_invalidation(
     cur: @mutable ChosenState,
     incoming: ChosenState
-) -> bool {
+) -> bool8 {
     match incoming.param_count == 0u64 {
         true -> {
             cur.param_count = 0u64;

@@ -31,14 +31,14 @@ public data SourceFileDescriptor [copy] {
     source_id: u64;
     path_id: u64;
     package_root_id: u64;
-    has_package_identity: bool;
+    has_package_identity: bool8;
     package_identity_id: u64;
     dependency_scope: u8;
     origin_kind: u8;
     resolution_stratum: u8;
     source_length: u64;
     source_digest_id: u64;
-    is_selected: bool;
+    is_selected: bool8;
 }
 
 public data AnchorSpan [copy] {
@@ -79,7 +79,7 @@ public data ReopenedAnchorsSummary [copy] {
 
 public machine origin_is_toolchain(
     origin_kind: u8
-) -> bool
+) -> bool8
     reaches none {
     |custody|::source_origin_is_toolchain(origin_kind)
 }
@@ -87,7 +87,7 @@ public machine origin_is_toolchain(
 public machine source_file_matches_ignoring_id(
     left: SourceFileDescriptor,
     right: SourceFileDescriptor
-) -> bool
+) -> bool8
     reaches none {
     left.origin_kind == right.origin_kind && left.resolution_stratum == right.resolution_stratum && left.dependency_scope == right.dependency_scope
         && left.has_package_identity == right.has_package_identity && (!left.has_package_identity || left.package_identity_id == right.package_identity_id)
@@ -109,7 +109,7 @@ public machine continues_capture_in_scope(
     candidate: SourceFileDescriptor,
     original: SourceFileDescriptor,
     expected_scope: u8
-) -> bool
+) -> bool8
     reaches none {
     candidate.dependency_scope == expected_scope && candidate.origin_kind == original.origin_kind && candidate.resolution_stratum == original.resolution_stratum
         && (!original.has_package_identity || (candidate.has_package_identity && candidate.package_identity_id == original.package_identity_id))
@@ -322,7 +322,7 @@ public machine find_receiving_file(
                 },
             false -> {
                 let candidate: SourceFileDescriptor = receiving_files[file_index];
-                let matches_candidate: bool = candidate.is_selected && continues_capture_in_scope(candidate, original, expected_scope);
+                let matches_candidate: bool8 = candidate.is_selected && continues_capture_in_scope(candidate, original, expected_scope);
                 match matches_candidate {
                     true ->
                         match match_count >= 1u64 {

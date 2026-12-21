@@ -42,7 +42,7 @@ const WFRAME_ARRAY: u8 = 4u8;
 
 public data FieldDecl [copy] {
     field_id: u64;
-    erased: bool;
+    erased: bool8;
     kind: u8;
     nested_type: u64;
 }
@@ -54,12 +54,12 @@ public data CaseDecl [copy] {
 }
 
 public data TypeDecl [copy] {
-    owns_linear_claim: bool;
-    has_nominal_cleanup: bool;
-    has_quotient_carrier: bool;
-    is_shared_view: bool;
+    owns_linear_claim: bool8;
+    has_nominal_cleanup: bool8;
+    has_quotient_carrier: bool8;
+    is_shared_view: bool8;
     shape_kind: u8;
-    packed: bool;
+    packed: bool8;
     a: u64;
     b: u64;
     c: u64;
@@ -75,12 +75,12 @@ public data PlaceShape [copy] {
 
 public data InlineCheckResult [copy] {
     status: u8;
-    is_inline: bool;
+    is_inline: bool8;
 }
 
 public data LeafWalkResult [copy] {
     status: u8;
-    matched: bool;
+    matched: bool8;
     visited_count: u64;
 }
 
@@ -110,7 +110,7 @@ machine path_eq(
     t_start: u64,
     t_end: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires path_len <= path.length
     requires t_start <= t_end && t_end <= target.length
     requires idx <= path_len
@@ -136,7 +136,7 @@ machine path_in_table(
     segs: @[|lin|::Segment],
     entry_idx: u64,
     entry_count: u64
-) -> bool
+) -> bool8
     requires path_len <= path.length
     requires entry_idx <= entry_count && entry_count < offsets.length
     terminates by entry_count - entry_idx {
@@ -145,7 +145,7 @@ machine path_in_table(
         true -> {
             let s: u64 = offsets[entry_idx];
             let e: u64 = offsets[entry_idx + 1u64];
-            let hit: bool = match s <= e && e <= segs.length {
+            let hit: bool8 = match s <= e && e <= segs.length {
                 false -> false,
                 true -> path_eq(path, path_len, segs, s, e, 0u64)
             };
@@ -167,10 +167,10 @@ machine inline_dfs_step(
     memo: @mutable [u8],
     stack: @mutable [InlineFrame],
     sp: u64,
-    has_pending: bool,
+    has_pending: bool8,
     pending_type: u64,
-    has_child_res: bool,
-    child_ok: bool,
+    has_child_res: bool8,
+    child_ok: bool8,
     steps_remaining: u64
 ) -> InlineCheckResult
     requires decls.length <= memo.length
@@ -642,7 +642,7 @@ machine visit_leaf(
 ) -> LeafWalkResult
     requires path_len <= path_buf.length
     requires target_count < target_offsets.length {
-    let now_matched: bool = match acc.matched {
+    let now_matched: bool8 = match acc.matched {
         true -> true,
         false -> path_in_table(path_buf, path_len, target_offsets, target_segs, 0u64, target_count)
     };

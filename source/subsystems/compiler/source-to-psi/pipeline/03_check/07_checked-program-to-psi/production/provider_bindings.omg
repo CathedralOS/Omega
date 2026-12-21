@@ -13,14 +13,14 @@ public data Action [copy] {
     case Absent;
     case Prepare;
     case Select;
-    case Option(ty: u32, target: bool, targeted: bool);
+    case Option(ty: u32, target: bool8, targeted: bool8);
 }
 
 public data Binding [copy] {
     prepare: |roots|::Site;
     select: |roots|::Site;
     request: |types|::ProductOperands;
-    targeted: bool;
+    targeted: bool8;
     option: |options|::Shape;
     // For a targeted settings loan, this is the declared referent instead
     // of an owned option. The issuing registration is known only at runtime.
@@ -43,7 +43,7 @@ public machine retain(
     input: @|codec|::CanonicalPublishInput,
     pending: @mutable |roots|::Pending,
     bindings: @mutable Bindings
-) -> bool {
+) -> bool8 {
     transition {
         site.machine_id == 0 || site.operation_id == 0 || site.boundary_id == 0 -> false,
         slot >= program.insts.length || slot >= (program.inst_count as u64) -> false,
@@ -72,7 +72,7 @@ public machine retain(
                                         Action::Option { ty as operand,.. } -> operand,
                                         _ -> 0
                                     };
-                                    let loan: bool = |types|::type_kind(@typed.pool, ty) == |types|::TY_KIND_REFERENCE;
+                                    let loan: bool8 = |types|::type_kind(@typed.pool, ty) == |types|::TY_KIND_REFERENCE;
                                     let referent: u64 = match loan {
                                         true ->
                                             |storage|::boundary_parameter(
@@ -124,7 +124,7 @@ machine prepare(
     site: |roots|::Site,
     pending: @mutable |roots|::Pending,
     bindings: @mutable Bindings
-) -> bool {
+) -> bool8 {
     let at: u64 = bindings.count;
     transition {
         at >= bindings.rows.length || request.source_span.span.start >= request.source_span.span.end -> false,
@@ -151,7 +151,7 @@ machine declared_option(
     boundary: u64,
     map: @|storage|::TypeMap,
     ty: u32,
-    target: bool
+    target: bool8
 ) -> |options|::Shape {
     let id: u64 = |storage|::boundary_parameter(input, boundary, map, ty, |tags|::ACCESS_OWNED);
     |options|::shape(input, id, target)

@@ -23,46 +23,46 @@ public data SemanticRefResult [copy] {
 }
 
 public data StorageLayoutArgs [copy] {
-    present: bool;
+    present: bool8;
     semantic_type: u64;
     semantic_identity: u64;
     application_identity: u64;
 }
 
 public data PlanLayoutInfo [copy] {
-    present: bool;
+    present: bool8;
     semantic_type: u64;
     semantic_identity: u64;
     application_identity: u64;
 }
 
 public data FormalTypeRef [copy] {
-    valid: bool;
+    valid: bool8;
     handle: u64;
     identity: u64;
 }
 
 public data SamplerOperand [copy] {
-    operand_ok: bool;
-    is_const_literal: bool;
-    symbol_valid: bool;
+    operand_ok: bool8;
+    is_const_literal: bool8;
+    symbol_valid: bool8;
     symbol_id: u64;
-    has_type_ref: bool;
-    has_application: bool;
-    has_evidence_projection: bool;
+    has_type_ref: bool8;
+    has_application: bool8;
+    has_evidence_projection: bool8;
     symbol_kind: u64;
-    param_found: bool;
-    param_is_machine: bool;
-    param_is_structural: bool;
-    machine_found: bool;
+    param_found: bool8;
+    param_is_machine: bool8;
+    param_is_structural: bool8;
+    machine_found: bool8;
     machine_symbol: u64;
-    machine_has_type_params: bool;
-    entry_found: bool;
+    machine_has_type_params: bool8;
+    entry_found: bool8;
     entry_symbol: u64;
-    contracts_complete: bool;
+    contracts_complete: bool8;
     machine_contract_count: u64;
     entry_contract_count: u64;
-    has_requires_premise: bool;
+    has_requires_premise: bool8;
     return_ref: FormalTypeRef;
 }
 
@@ -73,23 +73,23 @@ public data SamplerResult [copy] {
 
 public data RecordOpArg [copy] {
     kind: u64;
-    symbol_valid: bool;
+    symbol_valid: bool8;
     symbol_kind: u64;
-    schema_ok: bool;
-    scope_admits: bool;
-    conformance_found: bool;
+    schema_ok: bool8;
+    scope_admits: bool8;
+    conformance_found: bool8;
     conformance_param_count: u64;
     conformance_lifetime_count: u64;
     supplied_arg_count: u64;
     supplied_lifetime_count: u64;
-    has_applied_schema: bool;
-    schema_has_parameters: bool;
-    invocation_ok: bool;
-    same_application: bool;
+    has_applied_schema: bool8;
+    schema_has_parameters: bool8;
+    invocation_ok: bool8;
+    same_application: bool8;
 }
 
 public machine semantic_reference_with_plan(
-    reference_available: bool,
+    reference_available: bool8,
     reference: u64,
     storage: StorageLayoutArgs,
     plan: PlanLayoutInfo
@@ -121,7 +121,7 @@ public machine semantic_reference_with_plan(
 public machine same_formal_type(
     selected: FormalTypeRef,
     declared: FormalTypeRef
-) -> bool {
+) -> bool8 {
     selected.valid && declared.valid && (selected.handle == declared.handle || selected.identity == declared.identity)
 }
 
@@ -129,7 +129,7 @@ public machine formals_match_loop(
     supplied: @[FormalTypeRef],
     declared: @[FormalTypeRef],
     idx: u64
-) -> bool
+) -> bool8
     requires supplied.length == declared.length
     requires idx <= supplied.length
     terminates by supplied.length - idx {
@@ -148,7 +148,7 @@ public machine signature_matches(
     supplied_return: FormalTypeRef,
     declared_formals: @[FormalTypeRef],
     declared_return: FormalTypeRef
-) -> bool {
+) -> bool8 {
     match supplied_formals.length != declared_formals.length {
         true -> false,
         false -> formals_match_loop(supplied_formals, declared_formals, 0u64) && same_formal_type(supplied_return, declared_return)
@@ -305,20 +305,20 @@ public data ExpectedSymbolHandle [copy] {
 }
 
 public data ExpectedSymbolSlot [copy] {
-    occupied: bool;
+    occupied: bool8;
     handle: ExpectedSymbolHandle;
 }
 
 public data ExpectedSymbolSet [copy] {
     inline_handles: [ExpectedSymbolHandle; 16];
     inline_count: u64;
-    using_open_slots: bool;
+    using_open_slots: bool8;
 }
 
 public machine expected_symbol_handle_equal(
     left_handle: ExpectedSymbolHandle,
     right_handle: ExpectedSymbolHandle
-) -> bool {
+) -> bool8 {
     left_handle.arena_index == right_handle.arena_index && left_handle.generation == right_handle.generation
 }
 
@@ -363,7 +363,7 @@ machine inline_handles_contains_loop(
     count: u64,
     target_handle: ExpectedSymbolHandle,
     cursor_index: u64
-) -> bool
+) -> bool8
     requires count <= inline_handles.length
     requires cursor_index <= count
     terminates by count - cursor_index {
@@ -439,7 +439,7 @@ machine spill_inline_handles_loop(
     count: u64,
     open_slots: @mutable [ExpectedSymbolSlot],
     entry_index: u64
-) -> bool
+) -> bool8
     requires count <= inline_handles.length
     requires open_slots.length > 0u64
     requires entry_index <= count
@@ -483,7 +483,7 @@ public machine expected_symbol_set_insert(
                                         true -> EXPECTED_SYMBOL_FULL,
                                         false -> {
                                             clear_expected_symbol_slots_loop(open_slots, 0u64);
-                                            let spilled_ok: bool = spill_inline_handles_loop(@symbol_set.inline_handles[..], count, open_slots, 0u64);
+                                            let spilled_ok: bool8 = spill_inline_handles_loop(@symbol_set.inline_handles[..], count, open_slots, 0u64);
                                             match spilled_ok {
                                                 false -> EXPECTED_SYMBOL_FULL,
                                                 true -> {

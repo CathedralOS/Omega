@@ -221,7 +221,7 @@ machine matches_binder(
     roots: @|parser|::ParsedRootItems,
     reference: |rel|::PageHandle,
     binder: |ids|::Identifier
-) -> bool {
+) -> bool8 {
     let id: u64 = reference.arena_index as u64;
     transition {
         id == 0 || id > roots.tables.type_references.count || id > roots.tables.type_references.nodes.length -> false,
@@ -276,7 +276,7 @@ machine result_lifetime_deps(
         source: @[u8],
         left_id: |ids|::Identifier,
         right_id: |ids|::Identifier
-    ) -> bool {
+    ) -> bool8 {
         let left: |rel|::SyntaxSpan = left_id.source_span.span;
         let right: |rel|::SyntaxSpan = right_id.source_span.span;
         left_id.kind == |ids|::IDENT_KIND_SOURCE_BACKED && right_id.kind == |ids|::IDENT_KIND_SOURCE_BACKED && left_id.source_gen == right_id.source_gen
@@ -292,7 +292,7 @@ machine result_lifetime_deps(
         at: u64,
         remaining: u32,
         target: |ids|::Identifier
-    ) -> bool
+    ) -> bool8
         terminates by remaining {
         transition {
             remaining == 0 || at == 0 || at > roots.tables.generics.lifetime_count as u64 || at > roots.tables.generics.lifetimes.length -> false,
@@ -336,7 +336,7 @@ machine type_signatures(
     root_index: u64,
     limit: u64,
     member_owner: u32,
-    headers_only: bool,
+    headers_only: bool8,
     phase: Pass,
     typed: @mutable |tside|::TypedSyntaxSideTable
 )
@@ -345,9 +345,9 @@ machine type_signatures(
     transition root_index < limit && |tside|::is_ok(typed) {
         true -> {
             let root_entry: |parser|::Root = roots.items[root_index];
-            let member: bool = root_entry in |parser|::Root::Trait || root_entry in |parser|::Root::Conformance;
+            let member: bool8 = root_entry in |parser|::Root::Trait || root_entry in |parser|::Root::Conformance;
             // Identity operands can call a machine declared later, even on another page.
-            let mathematical: bool = root_entry in |parser|::Root::Mathematical;
+            let mathematical: bool8 = root_entry in |parser|::Root::Mathematical;
             match member == (phase in Pass::Members) && mathematical == (phase in Pass::Mathematics) {
                 false -> {},
                 true ->
@@ -448,7 +448,7 @@ machine type_signatures(
         resolved: @|rside|::ResolvedSyntaxSideTable,
         declaration: |machine_decl|::Machine,
         symbol: u32,
-        headers_only: bool,
+        headers_only: bool8,
         typed: @mutable |tside|::TypedSyntaxSideTable
     ) {
         match headers_only {
@@ -463,8 +463,8 @@ machine type_signatures(
         resolved: @|rside|::ResolvedSyntaxSideTable,
         signatures: |rel|::PageHandleSpan,
         owner: u32,
-        boundary: bool,
-        headers_only: bool,
+        boundary: bool8,
+        headers_only: bool8,
         offset: u32,
         typed: @mutable |tside|::TypedSyntaxSideTable
     )
@@ -518,7 +518,7 @@ machine type_signatures(
     machine supported_requirement_crash_mask(
         roots: @|parser|::ParsedRootItems,
         signature: |machine_decl|::Machine,
-        plain_generics: bool
+        plain_generics: bool8
     ) -> u8 {
         let parameters: @|machine_decl|::ParameterPage = @roots.parameters;
         let first: u64 = signature.parameters.start.arena_index as u64;
@@ -610,7 +610,7 @@ machine type_signatures(
         resolved: @|rside|::ResolvedSyntaxSideTable,
         members: |rel|::PageHandleSpan,
         owner: u32,
-        headers_only: bool,
+        headers_only: bool8,
         offset: u32,
         typed: @mutable |tside|::TypedSyntaxSideTable
     )
@@ -650,7 +650,7 @@ machine type_signatures(
         parameters: @[|machine_decl|::StateParameterNode],
         at: u64,
         count: u64
-    ) -> bool
+    ) -> bool8
         terminates by count {
         transition {
             count == 0 -> true,
@@ -710,7 +710,7 @@ machine type_page_bodies(
     resolved: @|rside|::ResolvedSyntaxSideTable,
     root_symbols: @[u32],
     count: u64,
-    headers_only: bool,
+    headers_only: bool8,
     typed: @mutable |tside|::TypedSyntaxSideTable
 )
     requires count <= roots.items.length {
@@ -728,16 +728,16 @@ machine type_page_bodies(
         root: u64,
         count: u64,
         pending: @mutable [|stage03_type|::PendingConstant],
-        found: bool,
+        found: bool8,
         typed: @mutable |tside|::TypedSyntaxSideTable
-    ) -> bool
+    ) -> bool8
         requires root <= count && count <= roots.items.length && count <= pending.length
         terminates by count - root {
         transition root < count && |tside|::is_ok(typed) {
             false -> found,
             true -> {
                 let root_entry: |parser|::Root = roots.items[root];
-                let current: bool = match root_entry {
+                let current: bool8 = match root_entry {
                     |parser|::Root::Constant { declaration } -> {
                         match declaration.type_reference.arena_index == 0 {
                             false -> false,
@@ -768,7 +768,7 @@ machine type_bodies(
     root_syms: @[u32],
     root_index: u64,
     limit: u64,
-    headers_only: bool,
+    headers_only: bool8,
     typed: @mutable |tside|::TypedSyntaxSideTable
 )
     requires root_index <= limit && limit <= roots.items.length
@@ -977,7 +977,7 @@ machine root_symbol(
 public data TypedRange {
     start: u64;
     len: u64;
-    headers_only: bool;
+    headers_only: bool8;
     member_owner: u32;
     source_id: u64;
     generation: u32;
@@ -991,7 +991,7 @@ public data TypedRange {
 
 public data TypedPage {
     ranges: [TypedRange; |batch|::RANGES_PER_BLOCK];
-    headers_only: bool;
+    headers_only: bool8;
     member_owner: u32;
     source_id: u64;
     generation: u32;
@@ -1028,7 +1028,7 @@ data Pass [copy] {
     case Members;
     case Signatures;
     case Mathematics;
-    case Bodies(headers_only: bool);
+    case Bodies(headers_only: bool8);
 }
 
 // Only the active page varies. Declaration identities, signatures and the
@@ -1175,7 +1175,7 @@ machine retain_policy_operators(
 machine has_mathematical_definition(
     roots: @|parser|::ParsedRootItems,
     remaining: u64
-) -> bool
+) -> bool8
     requires remaining <= roots.items.length
     terminates by remaining {
     transition {
@@ -1293,7 +1293,7 @@ machine type_imports(
     resolved: @mutable |rside|::ResolvedSyntaxSideTable,
     typed: @mutable |tside|::TypedSyntaxSideTable,
     output: @mutable [TypedPage],
-    headers_only: bool
+    headers_only: bool8
 ) -> ModuleResult {
     transition {
         entry_binding.headers_only != headers_only || (!headers_only && entry_binding.member_owner != 0) ->
@@ -1376,7 +1376,7 @@ machine type_imports(
                 let id: u64 = |packed|::source_file(additional, index).source_id.index;
                 let prior: PageIdentity = identity(@output[..], index);
                 mutable restored: |batch|::ParsedSource;
-                let loaded: bool = |packed|::read(additional, index, @mutable restored.parsed);
+                let loaded: bool8 = |packed|::read(additional, index, @mutable restored.parsed);
                 let count: u64 = restored.parsed.roots.tables.expressions.count;
                 let start: u64 = |packed|::source_file(additional, index).source.start;
                 let len: u64 = |packed|::source_file(additional, index).source.len;
@@ -1455,11 +1455,11 @@ machine type_imports(
 }
 
 public data PageIdentity [copy] {
-    present: bool;
+    present: bool8;
     source_id: u64;
     generation: u32;
     module_scope: u32;
-    headers_only: bool;
+    headers_only: bool8;
     member_owner: u32;
 }
 
@@ -1507,7 +1507,7 @@ public machine unpack(
     start: u64,
     count: u64,
     page: @mutable TypedPage
-) -> bool {
+) -> bool8 {
     let block: u64 = index / |batch|::RANGES_PER_BLOCK;
     let slot: u64 = index % |batch|::RANGES_PER_BLOCK;
     transition {
@@ -1549,7 +1549,7 @@ machine read_rows(
     start: u64,
     count: u64,
     index: u64
-) -> bool
+) -> bool8
     requires index <= count
     terminates by count - index {
     transition {
@@ -1585,7 +1585,7 @@ machine write_rows(
     start: u64,
     count: u64,
     index: u64
-) -> bool
+) -> bool8
     requires index <= count
     terminates by count - index {
     transition {

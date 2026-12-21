@@ -13,7 +13,7 @@ machine original_parameter(
     local: |ir|::LoweredLocal,
     machine_symbol: u32,
     borrow: u32
-) -> bool {
+) -> bool8 {
     let slot: u64 = (local.sym_id as u64) -| 1;
     transition {
         !local.is_param || local.type_id != borrow || local.sym_id == 0 || local.sym_id > resolved.symbol_count -> false,
@@ -80,7 +80,7 @@ public machine matches_parameter(
     map: @|storage|::TypeMap,
     entry: u64,
     record: u32
-) -> bool {
+) -> bool8 {
     let ty: u64 = record as u64;
     transition {
         entry == 0 || entry > input.machine_count || entry > input.machines.length || ty == 0 || ty > map.ids.length -> false,

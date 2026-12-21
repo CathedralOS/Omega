@@ -156,17 +156,17 @@ public machine suffixed(
 // Whether an operation takes a shift count beside its value operand.
 public machine shifts(
     operation: u8
-) -> bool {
+) -> bool8 {
     operation == STRICT_SHIFT_LEFT || operation == STRICT_SHIFT_RIGHT
 }
 
 // Bitwise complement keeps the exact operand type only for non-address integer
 // scalars without domain qualifications.
 public machine bitwise_not_admitted(
-    is_integer_scalar: bool,
-    is_address: bool,
+    is_integer_scalar: bool8,
+    is_address: bool8,
     domain_count: u32
-) -> bool {
+) -> bool8 {
     is_integer_scalar && !is_address && domain_count == 0u32
 }
 
@@ -201,7 +201,7 @@ public machine total_operation(
 // canonical contract term constructor. Matches `policy::term` 1:1.
 public machine contract_term_kind(
     operation: u8,
-    has_policy: bool,
+    has_policy: bool8,
     policy: u8
 ) -> u8 {
     match has_policy {
@@ -251,7 +251,7 @@ public machine contract_term_kind(
 // Emits the branchless saturating left-shift DAG into `nodes` (needs 16 slots).
 // Exact 1:1 correspondence with `policy::saturating_shift_left`.
 public machine build_saturating_shift_left_dag(
-    is_signed: bool,
+    is_signed: bool8,
     nodes: @mutable [ShiftDagNode]
 ) -> SaturatingShiftPlan
     requires nodes.length >= 16u64 {
@@ -343,7 +343,7 @@ machine arithmetic_shr_width(
 // over a `bits`-wide signed or unsigned carrier (`1 <= bits <= 64`), returning
 // the bit pattern masked to `bits`.
 public machine eval_saturating_shift_left_dag(
-    is_signed: bool,
+    is_signed: bool8,
     bits: u64,
     value_bits: u64,
     count: u64,
@@ -389,7 +389,7 @@ public machine eval_saturating_shift_left_dag(
     step(is_signed, bits, mask, highest, maximum, nodes, @mutable slots[..], 0u64, limit, (plan.result_slot as u64) & 15u64)
 
     machine step(
-        is_signed: bool,
+        is_signed: bool8,
         bits: u64,
         mask: u64,
         highest: u64,

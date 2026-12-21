@@ -13,7 +13,7 @@ use machine_and_data_lowering.omg as mdl;
 
 public machine items_and_atomics_ordering_valid_for_load(
     order: u8
-) -> bool {
+) -> bool8 {
     |ac|::ordering_valid_for_load(order)
 }
 
@@ -24,12 +24,12 @@ public machine items_and_atomics_validate_progress_profile_domain(
 }
 
 public machine items_and_atomics_proof_output_call_requires_execution(
-    is_direct_call: bool,
-    target_found: bool,
-    return_type_is_none: bool,
-    is_checked_body: bool,
+    is_direct_call: bool8,
+    target_found: bool8,
+    return_type_is_none: bool8,
+    is_checked_body: bool8,
     state_count: u32,
     statement_count: u32
-) -> bool {
+) -> bool8 {
     |mdl|::proof_output_call_requires_execution(is_direct_call, target_found, return_type_is_none, is_checked_body, state_count, statement_count)
 }

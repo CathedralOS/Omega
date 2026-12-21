@@ -48,8 +48,8 @@ machine assert_equal_u64(
 }
 
 machine assert_equal_bool(
-    actual: bool,
-    expected: bool
+    actual: bool8,
+    expected: bool8
 )
     crashes? Trap {
     transition actual == expected {
@@ -157,7 +157,7 @@ public machine test_assembly_presence_and_parameter_frontier_fast_paths()
     no_asm[1u64] = |ssr|::STMT_KIND_ASSEMBLY;
     assert_equal_bool(|ssr|::should_run_assembly_scope_routing(@no_asm[..]), true);
 
-    mutable param_flags: [bool; 2];
+    mutable param_flags: [bool8; 2];
     param_flags[0u64] = false;
     param_flags[1u64] = false;
     assert_equal_bool(|ssr|::state_parameter_frontier_needs_copy(false, @param_flags[..]), false);
@@ -415,8 +415,8 @@ public machine test_name_member_symbol_fast_paths()
 public machine test_wired_body_expression_symbols_entrypoints()
     satisfies Stage02BodyExpressionSymbolsTests::run
     crashes? Trap {
-    let fb_ok: bool = |bes|::should_try_nested_receiver_call_fallback(false, false, false, 3u64);
-    let fb_skip: bool = |bes|::should_try_nested_receiver_call_fallback(false, false, false, 2u64);
+    let fb_ok: bool8 = |bes|::should_try_nested_receiver_call_fallback(false, false, false, 3u64);
+    let fb_skip: bool8 = |bes|::should_try_nested_receiver_call_fallback(false, false, false, 2u64);
 
     let nodes: [|epr|::ReceiverPathNode; 1] = [|epr|::ReceiverPathNode { kind: |epr|::PATH_NODE_NAME, child: 0u32, has_case_variant: false, existing_head_symbol: 0u32, existing_symbol: 0u32 }];
     let disp_ord: u8 = |bes|::classify_receiver_dispatch_single_pass(@nodes[..], 0u32);
@@ -429,9 +429,9 @@ public machine test_wired_body_expression_symbols_entrypoints()
     assert_equal_u8(|bes|::classify_equality_operand_roles(true, true), |epg|::EQ_VERDICT_TYPE);
     assert_equal_u8(|bes|::classify_equality_operand_roles(true, false), |epg|::EQ_VERDICT_MIXED_CONFLICT);
 
-    let run_args: bool = |bes|::should_run_call_machine_argument_resolution(1u64);
-    let skip_args: bool = |bes|::should_run_call_machine_argument_resolution(0u64);
-    let ok: bool = fb_ok && !fb_skip && run_args && !skip_args;
+    let run_args: bool8 = |bes|::should_run_call_machine_argument_resolution(1u64);
+    let skip_args: bool8 = |bes|::should_run_call_machine_argument_resolution(0u64);
+    let ok: bool8 = fb_ok && !fb_skip && run_args && !skip_args;
     transition ok {
         true -> {},
         false -> {

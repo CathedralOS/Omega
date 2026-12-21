@@ -35,29 +35,29 @@ public const CRASH_CAUSE_ABORT: u8 = 0u8;
 public const CRASH_CAUSE_TRAP: u8 = 1u8;
 
 public data ExportedDataConstCheck [copy] {
-    has_const_declaration: bool;
-    carrier_valid: bool;
-    is_unrestricted_multiplicity: bool;
-    has_underlying_type: bool;
-    is_layout_storage: bool;
-    has_closed_data_definition: bool;
+    has_const_declaration: bool8;
+    carrier_valid: bool8;
+    is_unrestricted_multiplicity: bool8;
+    has_underlying_type: bool8;
+    is_layout_storage: bool8;
+    has_closed_data_definition: bool8;
     data_type_parameter_count: u64;
 }
 
 public data ForeignCallableCheck [copy] {
-    lowered_machine_present: bool;
-    terminal_machine_present: bool;
-    may_suspend: bool;
+    lowered_machine_present: bool8;
+    terminal_machine_present: bool8;
+    may_suspend: bool8;
 }
 
 public data PrivateCallbackDemandCheck [copy] {
-    has_slot_binding: bool;
-    slot_selection_matches: bool;
+    has_slot_binding: bool8;
+    slot_selection_matches: bool8;
     slot_binding_symbol_id: u64;
-    has_provider_binding: bool;
+    has_provider_binding: bool8;
     provider_binding_symbol_id: u64;
     placement_count: u64;
-    placement_is_at: bool;
+    placement_is_at: bool8;
     placement_offset: u64;
     pointer_size: u64;
     layout_byte_size: u64;
@@ -101,10 +101,10 @@ public machine validate_exported_data_const(
 
 // Mirrors `ensure_data_only_shared_library_anchor` trigger condition.
 public machine needs_data_only_shared_library_anchor(
-    export_machines_empty: bool,
+    export_machines_empty: bool8,
     export_constant_count: u64,
     callback_binding_count: u64
-) -> bool
+) -> bool8
     reaches none {
     export_machines_empty && export_constant_count > 0u64 && callback_binding_count == 0u64
 }
@@ -135,7 +135,7 @@ public machine check_foreign_callable_contract(
     machine has_non_abort_crash(
         crash_causes: @[u8],
         cause_index: u64
-    ) -> bool
+    ) -> bool8
         reaches none
         requires cause_index <= crash_causes.length
         terminates by crash_causes.length - cause_index {
@@ -165,7 +165,7 @@ public machine resolve_private_callback_target(
             match demand.has_slot_binding && demand.has_provider_binding && demand.slot_binding_symbol_id != demand.provider_binding_symbol_id {
                 true -> PrivateCallbackTargetOutcome { status: CALLBACK_COMPETING_BINDINGS, target_symbol_id: 0u64 },
                 false -> {
-                    let has_target: bool = demand.has_slot_binding || demand.has_provider_binding;
+                    let has_target: bool8 = demand.has_slot_binding || demand.has_provider_binding;
                     let target_symbol_id: u64 = match demand.has_slot_binding {
                         true -> demand.slot_binding_symbol_id,
                         false -> demand.provider_binding_symbol_id

@@ -287,7 +287,7 @@ public machine resolve_projection_spine_type(
 // Dispatch contract-value owner kind once so non-machine owners skip unrelated lookups.
 public machine classify_contract_owner_role(
     owner_kind: u32,
-    has_resolved_entry: bool
+    has_resolved_entry: bool8
 ) -> u32 {
     match has_resolved_entry {
         false -> OWNER_ROLE_UNAVAILABLE,

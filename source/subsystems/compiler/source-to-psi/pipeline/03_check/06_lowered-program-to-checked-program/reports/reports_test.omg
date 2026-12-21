@@ -10,7 +10,7 @@ public trait Stage06ReportsTests {
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     ensures cond
     crashes? Trap {
@@ -131,7 +131,7 @@ public machine test_branch_citation_verification()
     let assumption_hashes: [u64; 4] = [901u64, 902u64, 903u64, 904u64];
     let cited_indices: [u64; 3] = [3u64, 1u64, 3u64];
     let cited_hashes: [u64; 3] = [904u64, 902u64, 904u64];
-    mutable used_scratch: [bool; 4] = [false, false, false, false];
+    mutable used_scratch: [bool8; 4] = [false, false, false, false];
     mutable out_rows: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
 
     let res: |bw|::CitationResult = |bw|::verify_and_retain_citations(

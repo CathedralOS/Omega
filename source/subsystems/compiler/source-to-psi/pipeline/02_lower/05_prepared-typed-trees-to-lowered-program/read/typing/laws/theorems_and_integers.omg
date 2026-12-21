@@ -37,14 +37,14 @@ public const PROP_UNSUPPORTED: u64 = 8u64;
 public const SELF_PLACE: u64 = 1u64;
 
 public data TheoremSignature [copy] {
-    present: bool;
-    has_result: bool;
+    present: bool8;
+    has_result: bool8;
 }
 
 public data LawRecord [copy] {
     formal_start: u64;
     formal_len: u64;
-    has_declared: bool;
+    has_declared: bool8;
     declared_premise_start: u64;
     declared_premise_len: u64;
     declared_goal: u64;
@@ -66,7 +66,7 @@ public data ImplicationPlan [copy] {
 }
 
 public data IntegerVocabState [copy] {
-    declared: bool;
+    declared: bool8;
     carrier_decl: u64;
     less_than_decl: u64;
     less_or_equal_decl: u64;
@@ -138,7 +138,7 @@ machine slices_equal_loop(
     b_start: u64,
     len: u64,
     pos: u64
-) -> bool
+) -> bool8
     requires pos <= len
     requires a_start <= a.length
     requires len <= a.length - a_start
@@ -160,7 +160,7 @@ machine contains_law_loop(
     count: u64,
     target: u64,
     pos: u64
-) -> bool
+) -> bool8
     requires pos <= count
     requires count <= pointwise_laws.length
     terminates by count - pos {
@@ -225,7 +225,7 @@ public machine seal_law(
             },
         false -> {
             let stated: LawRecord = laws[law_index];
-            let valid_formal_slice: bool = stated.formal_start <= law_formals_pool.length && stated.formal_len <= law_formals_pool.length - stated.formal_start
+            let valid_formal_slice: bool8 = stated.formal_start <= law_formals_pool.length && stated.formal_len <= law_formals_pool.length - stated.formal_start
                 && binders.length <= law_formals_pool.length - stated.formal_start;
             match !valid_formal_slice || stated.formal_len < binders.length {
                 true ->
@@ -237,7 +237,7 @@ public machine seal_law(
                         declared_premise_cursor: declared_premise_cursor
                     },
                 false -> {
-                    let prefix_ok: bool = slices_equal_loop(law_formals_pool, stated.formal_start, binders, 0u64, binders.length, 0u64);
+                    let prefix_ok: bool8 = slices_equal_loop(law_formals_pool, stated.formal_start, binders, 0u64, binders.length, 0u64);
                     match prefix_ok {
                         false ->
                             SealOutcome {
@@ -251,7 +251,7 @@ public machine seal_law(
                             let extra: u64 = stated.formal_len - binders.length;
                             match extra > 0u64 {
                                 true -> {
-                                    let already: bool = contains_law_loop(pointwise_laws, pointwise_count, law_index, 0u64);
+                                    let already: bool8 = contains_law_loop(pointwise_laws, pointwise_count, law_index, 0u64);
                                     match already {
                                         true ->
                                             SealOutcome {
@@ -287,8 +287,8 @@ public machine seal_law(
                                 false ->
                                     match stated.has_declared {
                                         true -> {
-                                            let valid_decl: bool = stated.declared_premise_start <= declared_premises_pool.length && stated.declared_premise_len <= declared_premises_pool.length - stated.declared_premise_start;
-                                            let same_len_goal: bool = valid_decl && stated.declared_premise_len == premises.length && stated.declared_goal == goal;
+                                            let valid_decl: bool8 = stated.declared_premise_start <= declared_premises_pool.length && stated.declared_premise_len <= declared_premises_pool.length - stated.declared_premise_start;
+                                            let same_len_goal: bool8 = valid_decl && stated.declared_premise_len == premises.length && stated.declared_goal == goal;
                                             match same_len_goal {
                                                 false ->
                                                     SealOutcome {
@@ -299,7 +299,7 @@ public machine seal_law(
                                                         declared_premise_cursor: declared_premise_cursor
                                                     },
                                                 true -> {
-                                                    let same_premises: bool = slices_equal_loop(
+                                                    let same_premises: bool8 = slices_equal_loop(
                                                         declared_premises_pool,
                                                         stated.declared_premise_start,
                                                         premises,
@@ -441,7 +441,7 @@ public machine translate_integer_scalar(
     vocab: IntegerVocabState,
     scalar: ScalarTermRow,
     indices: @[u64],
-    has_payload: bool,
+    has_payload: bool8,
     own_case_id: u64,
     payload: @[PayloadFieldBinding]
 ) -> TermTranslationResult {
@@ -478,7 +478,7 @@ machine lower_math_arena_loop(
     nodes: @[MathNodeRow],
     scalars: @[ScalarTermRow],
     indices: @[u64],
-    has_payload: bool,
+    has_payload: bool8,
     own_case_id: u64,
     payload: @[PayloadFieldBinding],
     pos: u64,
@@ -583,7 +583,7 @@ public machine lower_math_arena(
     nodes: @[MathNodeRow],
     scalars: @[ScalarTermRow],
     indices: @[u64],
-    has_payload: bool,
+    has_payload: bool8,
     own_case_id: u64,
     payload: @[PayloadFieldBinding],
     out_terms: @mutable [u64]
@@ -604,7 +604,7 @@ machine lower_prop_leaf(
     scalars: @[ScalarTermRow],
     math_terms: @[u64],
     indices: @[u64],
-    has_payload: bool,
+    has_payload: bool8,
     own_case_id: u64,
     payload: @[PayloadFieldBinding]
 ) -> TermTranslationResult {
@@ -689,7 +689,7 @@ machine lower_props_range_loop(
     scalars: @[ScalarTermRow],
     math_terms: @[u64],
     indices: @[u64],
-    has_payload: bool,
+    has_payload: bool8,
     own_case_id: u64,
     payload: @[PayloadFieldBinding],
     start_idx: u64,
@@ -759,7 +759,7 @@ public machine lower_integer_propositions(
     scalars: @[ScalarTermRow],
     math_terms: @[u64],
     indices: @[u64],
-    has_payload: bool,
+    has_payload: bool8,
     own_case_id: u64,
     payload: @[PayloadFieldBinding],
     out_components: @mutable [u64]
@@ -770,12 +770,12 @@ public machine lower_integer_propositions(
 // --- #23886 Mathematical evidence citation verification ---
 
 public data EvidenceCitationInput [copy] {
-    initializer_is_machine: bool;
-    is_pure: bool;
-    returns_unit: bool;
-    has_mutable_params: bool;
-    has_premises: bool;
-    establishes_unfolded_proposition: bool;
+    initializer_is_machine: bool8;
+    is_pure: bool8;
+    returns_unit: bool8;
+    has_mutable_params: bool8;
+    has_premises: bool8;
+    establishes_unfolded_proposition: bool8;
 }
 
 // Mirrors `#23886` `bodies/generics_and_consts.rs`: cited mathematical evidence
@@ -784,7 +784,7 @@ public data EvidenceCitationInput [copy] {
 public machine validate_evidence_citation_machine(
     input: EvidenceCitationInput
 ) -> u64 {
-    let valid: bool = input.initializer_is_machine && input.is_pure && input.returns_unit && !input.has_mutable_params && !input.has_premises
+    let valid: bool8 = input.initializer_is_machine && input.is_pure && input.returns_unit && !input.has_mutable_params && !input.has_premises
         && input.establishes_unfolded_proposition;
     match valid {
         true -> STATUS_OK,
@@ -795,17 +795,17 @@ public machine validate_evidence_citation_machine(
 // --- #23997 Strict pointwise premises & selected declaration-product law retention ---
 
 public data PointwisePremiseInput [copy] {
-    carrier_matches: bool;
-    has_citation: bool;
-    predicate_is_strict: bool;
-    premise_is_stored: bool;
+    carrier_matches: bool8;
+    has_citation: bool8;
+    predicate_is_strict: bool8;
+    premise_is_stored: bool8;
 }
 
 public data PointwisePremiseOutcome [copy] {
     status: u64;
-    add_premise: bool;
-    premise_is_squashed: bool;
-    goal_is_squashed: bool;
+    add_premise: bool8;
+    premise_is_squashed: bool8;
+    goal_is_squashed: bool8;
 }
 
 // Mirrors `#23997` `structural_laws/pointwise.rs`: direct pointwise premises
@@ -844,11 +844,11 @@ public machine plan_pointwise_premise_and_goal(
 // an explicitly selected proof law remains an obligation even when imported
 // from another file or classified as a non-entry quotient proof machine.
 public machine should_retain_proof_law(
-    is_imported_proof_machine: bool,
-    is_quotient_proof_machine: bool,
-    is_entry_specialization: bool,
-    is_selected_law: bool
-) -> bool {
+    is_imported_proof_machine: bool8,
+    is_quotient_proof_machine: bool8,
+    is_entry_specialization: bool8,
+    is_selected_law: bool8
+) -> bool8 {
     match is_selected_law {
         true -> true,
         false -> !is_imported_proof_machine && (is_entry_specialization || !is_quotient_proof_machine)
@@ -860,20 +860,20 @@ public machine should_retain_proof_law(
 // Mirrors `#24136` Stage 03 `calls.rs`: skip the `TypeKind::Machine` callback
 // binder check when a static parameter is a theorem value parameter (`const Step: TheoremAlias`).
 public machine should_check_static_param_as_callback_binder(
-    is_machine_type: bool,
-    is_value_param: bool
-) -> bool {
+    is_machine_type: bool8,
+    is_value_param: bool8
+) -> bool8 {
     is_machine_type && !is_value_param
 }
 
 // Mirrors `#24136` Stage 05 `declarations.rs`: exempt indexed theorems and
 // abstract `<T, const Ring: Trait<T>>` trait laws from uninstantiated-generic skips.
 public machine should_lower_uninstantiated_law_item(
-    is_generic: bool,
-    has_specialization: bool,
-    is_indexed_theorem: bool,
-    is_abstract_trait_law: bool
-) -> bool {
+    is_generic: bool8,
+    has_specialization: bool8,
+    is_indexed_theorem: bool8,
+    is_abstract_trait_law: bool8
+) -> bool8 {
     !is_generic || has_specialization || is_indexed_theorem || is_abstract_trait_law
 }
 
@@ -881,7 +881,7 @@ public machine should_lower_uninstantiated_law_item(
 // (`satisfies Trait<Carrier>::law`) publish empty authored text so Stage 06
 // formats inheritance diagnostics cleanly while direct laws retain authored text.
 public machine should_clear_authored_text_for_inherited_trait_law(
-    satisfies_trait_law: bool
-) -> bool {
+    satisfies_trait_law: bool8
+) -> bool8 {
     satisfies_trait_law
 }

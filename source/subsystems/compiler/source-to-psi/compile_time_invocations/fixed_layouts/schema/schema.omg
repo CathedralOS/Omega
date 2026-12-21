@@ -34,7 +34,7 @@ public data InputSchemaField [copy] {
     key: u64;
     byte_size: u64;
     byte_alignment: u64;
-    has_identity: bool;
+    has_identity: bool8;
     identity: u64;
     kind: u8;
     layout_source: u8;
@@ -42,7 +42,7 @@ public data InputSchemaField [copy] {
 
 public data InputSchemaCase [copy] {
     key: u64;
-    has_identity: bool;
+    has_identity: bool8;
     identity: u64;
     fields_start: u64;
     fields_len: u64;
@@ -54,7 +54,7 @@ public data CheckedSchemaField [copy] {
     key: u64;
     size: u64;
     align: u64;
-    has_identity: bool;
+    has_identity: bool8;
     identity: u64;
     kind: u8;
     layout_source: u8;
@@ -62,7 +62,7 @@ public data CheckedSchemaField [copy] {
 
 public data CheckedSchemaCaseHeader [copy] {
     key: u64;
-    has_identity: bool;
+    has_identity: bool8;
     identity: u64;
     payload_field_count: u64;
     retired_payload_identity_count: u64;
@@ -81,16 +81,16 @@ public data TypeRefNode [copy] {
     arena_index: u32;
     generation: u32;
     kind: u8;
-    can_plan_storage: bool;
+    can_plan_storage: bool8;
     storage_id: u64;
     semantic_or_elem_ref: u64;
-    has_closed_data: bool;
+    has_closed_data: bool8;
     members_start: u64;
     members_len: u64;
 }
 
 public data DataMemberRef [copy] {
-    is_erased: bool;
+    is_erased: bool8;
     type_ref: u64;
 }
 
@@ -100,7 +100,7 @@ public data VisitedTypeKey [copy] {
 }
 
 public data RecastStorageOutcome [copy] {
-    ok: bool;
+    ok: bool8;
     count: u64;
 }
 
@@ -422,8 +422,8 @@ public machine build_checked_schema(
                         retired_case_identity_count: 0u64
                     },
                 false -> {
-                    let route_to_fields: bool = fields.length > 0u64 || cases.length == 0u64;
-                    let route_to_cases: bool = cases.length > 0u64;
+                    let route_to_fields: bool8 = fields.length > 0u64 || cases.length == 0u64;
+                    let route_to_cases: bool8 = cases.length > 0u64;
                     let field_ret_len: u64 = match route_to_fields {
                         true -> top_retired.length,
                         false -> 0u64
@@ -530,7 +530,7 @@ machine visited_contains_loop(
     arena_index: u32,
     generation: u32,
     idx: u64
-) -> bool
+) -> bool8
     requires visited_len <= visited.length
     requires idx <= visited_len
     terminates by visited_len - idx {
@@ -547,12 +547,12 @@ machine visited_contains_loop(
 }
 
 data PushMembersOutcome [copy] {
-    ok: bool;
+    ok: bool8;
     pending_len: u64;
 }
 
 data RecastStepBudget [copy] {
-    ok: bool;
+    ok: bool8;
     max_pops: u64;
 }
 
@@ -587,7 +587,7 @@ machine compute_recast_step_budget(
 }
 
 machine clear_visited_flags_loop(
-    flags: @mutable [bool],
+    flags: @mutable [bool8],
     idx: u64,
     count: u64
 )
@@ -667,7 +667,7 @@ machine recast_storage_dfs_loop(
                                 false -> RecastStorageOutcome { ok: false, count: out_len },
                                 true -> {
                                     let node: TypeRefNode = nodes[canonical];
-                                    let seen: bool = visited_contains_loop(@visited[..], visited_len, node.arena_index, node.generation, 0u64);
+                                    let seen: bool8 = visited_contains_loop(@visited[..], visited_len, node.arena_index, node.generation, 0u64);
                                     match seen {
                                         true ->
                                             recast_storage_dfs_loop(
@@ -811,7 +811,7 @@ machine recast_storage_dfs_indexed_loop(
     members: @[DataMemberRef],
     pending: @mutable [u64],
     pending_len: u64,
-    visited_flags: @mutable [bool],
+    visited_flags: @mutable [bool8],
     out_storage_ids: @mutable [u64],
     out_len: u64,
     remaining_steps: u64
@@ -994,7 +994,7 @@ public machine collect_recast_storage_indexed(
     members: @[DataMemberRef],
     root_ref: u64,
     pending_buf: @mutable [u64],
-    visited_flags: @mutable [bool],
+    visited_flags: @mutable [bool8],
     out_storage_ids: @mutable [u64]
 ) -> RecastStorageOutcome {
     match pending_buf.length >= 1u64 && nodes.length <= visited_flags.length {

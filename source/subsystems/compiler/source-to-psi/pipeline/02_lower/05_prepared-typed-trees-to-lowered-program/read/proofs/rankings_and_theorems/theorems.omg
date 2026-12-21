@@ -29,19 +29,19 @@ public const MATH_APPLICATION: u64 = 1u64;
 public const MATH_ARROW: u64 = 2u64;
 
 public data TheoremCitationInput [copy] {
-    has_authored_app: bool;
-    has_app: bool;
-    has_evidence_projection: bool;
-    has_const_literal: bool;
-    symbol_valid: bool;
+    has_authored_app: bool8;
+    has_app: bool8;
+    has_evidence_projection: bool8;
+    has_const_literal: bool8;
+    symbol_valid: bool8;
     symbol: u64;
-    retained_operand_matches: bool;
-    is_proof_formal: bool;
-    has_authored_selection: bool;
-    selection_is_static_arg: bool;
-    selection_matches_symbol: bool;
-    is_entered_machine: bool;
-    target_has_only_proof_params: bool;
+    retained_operand_matches: bool8;
+    is_proof_formal: bool8;
+    has_authored_selection: bool8;
+    selection_is_static_arg: bool8;
+    selection_matches_symbol: bool8;
+    is_entered_machine: bool8;
+    target_has_only_proof_params: bool8;
 }
 
 public data FormalParamRow [copy] {
@@ -58,21 +58,21 @@ public data TheoremSourceResult [copy] {
 
 public data StoredBinding [copy] {
     symbol: u64;
-    is_const_with_value: bool;
-    is_immutable_local: bool;
+    is_const_with_value: bool8;
+    is_immutable_local: bool8;
     init_expr: u64;
 }
 
 public data StoredExpr [copy] {
     kind: u64;
-    is_case_literal: bool;
+    is_case_literal: bool8;
     target_symbol: u64;
     receiver_expr: u64;
     member_atom: u64;
     fields_start: u64;
     fields_len: u64;
-    machine_val_plain: bool;
-    target_has_params: bool;
+    machine_val_plain: bool8;
+    target_has_params: bool8;
 }
 
 public data StoredField [copy] {
@@ -81,17 +81,17 @@ public data StoredField [copy] {
 }
 
 public data ContractHeaderCheck [copy] {
-    has_return_type: bool;
-    has_operational_flags: bool;
-    termination_is_no_guarantee: bool;
-    is_default: bool;
-    has_non_scalar_header: bool;
-    has_mutable_param: bool;
-    has_const_or_erased_param: bool;
-    has_forbidden_contract_clause: bool;
-    has_non_expr_proof_fact: bool;
-    has_exclusive_borrow: bool;
-    has_unserved_signature_items: bool;
+    has_return_type: bool8;
+    has_operational_flags: bool8;
+    termination_is_no_guarantee: bool8;
+    is_default: bool8;
+    has_non_scalar_header: bool8;
+    has_mutable_param: bool8;
+    has_const_or_erased_param: bool8;
+    has_forbidden_contract_clause: bool8;
+    has_non_expr_proof_fact: bool8;
+    has_exclusive_borrow: bool8;
+    has_unserved_signature_items: bool8;
 }
 
 public data FlatFieldDesc [copy] {
@@ -107,7 +107,7 @@ public data FlatRecordDesc [copy] {
     fields_len: u64;
     invariants_start: u64;
     invariants_len: u64;
-    has_erased_payload: bool;
+    has_erased_payload: bool8;
 }
 
 public data FlattenedLeaf [copy] {
@@ -143,7 +143,7 @@ public data FlattenInputsResult [copy] {
 
 public data MathTypeNode [copy] {
     kind: u64;
-    binder_valid: bool;
+    binder_valid: bool8;
     domain_node: u64;
     codomain_node: u64;
     ordinary_shape: u64;
@@ -174,7 +174,7 @@ machine find_formal_count_loop(
     machine_id: u64,
     binder: u64,
     idx: u64,
-    found_one: bool,
+    found_one: bool8,
     first_pos: u64
 ) -> TheoremSourceResult
     requires idx <= formals.length
@@ -301,7 +301,7 @@ machine visited_contains_loop(
     count: u64,
     sym: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires count <= visited.length
     requires idx <= count
     terminates by count - idx {
@@ -338,7 +338,7 @@ machine find_unique_field_loop(
     end_idx: u64,
     atom: u64,
     idx: u64,
-    found_one: bool,
+    found_one: bool8,
     val_expr: u64
 ) -> UniqueFieldMatch
     requires end_idx <= fields.length
@@ -369,13 +369,13 @@ machine resolve_stored_loop(
     bindings: @[StoredBinding],
     exprs: @[StoredExpr],
     fields: @[StoredField],
-    cur_is_sym: bool,
+    cur_is_sym: bool8,
     cur_id: u64,
     visited: @mutable [u64],
     visited_len: u64,
     member_stack: @mutable [u64],
     msp: u64,
-    seen_exprs: @mutable [bool],
+    seen_exprs: @mutable [bool8],
     rem_visited: u64,
     rem_exprs: u64
 ) -> TheoremSourceResult
@@ -536,7 +536,7 @@ machine resolve_stored_loop(
 public const MAX_THEOREM_NODES: u64 = 1048576u64;
 
 machine zero_seen_exprs_loop(
-    seen_exprs: @mutable [bool],
+    seen_exprs: @mutable [bool8],
     limit: u64,
     idx: u64
 )
@@ -559,7 +559,7 @@ public machine resolve_stored_theorem_into(
     member_atom: u64,
     visited: @mutable [u64],
     member_stack: @mutable [u64],
-    seen_exprs: @mutable [bool]
+    seen_exprs: @mutable [bool8]
 ) -> TheoremSourceResult
     requires visited.length > 0u64
     requires member_stack.length > 0u64 {
@@ -588,7 +588,7 @@ public machine resolve_stored_theorem(
 ) -> TheoremSourceResult
     requires visited.length > 0u64
     requires member_stack.length > 0u64 {
-    mutable seen_exprs: [bool; 128];
+    mutable seen_exprs: [bool8; 128];
     let init_vis: u64 = match visited.length <= 1024u64 {
         true -> visited.length,
         false -> 1024u64
@@ -617,7 +617,7 @@ machine validate_sum_fields_loop(
         false -> THM_OK,
         true -> {
             let f: FlatFieldDesc = fields[idx];
-            let valid: bool = f.kind == SHAPE_SCALAR || (f.kind == SHAPE_SUM && f.scalar_or_type_id == sum_type_id);
+            let valid: bool8 = f.kind == SHAPE_SCALAR || (f.kind == SHAPE_SUM && f.scalar_or_type_id == sum_type_id);
             match valid {
                 false -> THM_UNSERVED,
                 true -> validate_sum_fields_loop(fields, end_idx, sum_type_id, idx + 1u64)
@@ -718,7 +718,7 @@ machine copy_prefix_loop(
     arena: @mutable [u64],
     dst: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires prefix_len <= prefix.length
     requires idx <= prefix_len
     requires dst <= arena.length
@@ -769,7 +769,7 @@ machine emit_record_invariants_loop(
                         path_arena_len: arena_len
                     },
                 true -> {
-                    let ok: bool = copy_prefix_loop(prefix, prefix_len, path_arena, arena_len, 0u64);
+                    let ok: bool8 = copy_prefix_loop(prefix, prefix_len, path_arena, arena_len, 0u64);
                     match ok {
                         false -> FlattenRecordResult {
                                 status: THM_FOREIGN,
@@ -884,7 +884,7 @@ machine compute_record_work_loop(
     work: @mutable [u64],
     state: @mutable [u64],
     step_budget: u64
-) -> bool
+) -> bool8
     requires records.length <= MAX_THEOREM_NODES
     requires records.length <= w_rec.length
     requires records.length <= w_off.length
@@ -969,7 +969,7 @@ machine flatten_record_loop(
     invariants: @[u64],
     frame_rec: @mutable [u64],
     frame_next_field: @mutable [u64],
-    frame_inv_done: @mutable [bool],
+    frame_inv_done: @mutable [bool8],
     sp: u64,
     prefix: @mutable [u64],
     prefix_len: u64,
@@ -1129,7 +1129,7 @@ machine flatten_record_loop(
                                                                             },
                                                                         true -> {
                                                                             let full_len: u64 = prefix_len + 1u64;
-                                                                            let ok: bool = copy_prefix_loop(
+                                                                            let ok: bool8 = copy_prefix_loop(
                                                                                 @prefix[..],
                                                                                 prefix_len,
                                                                                 path_arena,
@@ -1247,7 +1247,7 @@ public machine flatten_record_subject_into(
     root_rec_idx: u64,
     frame_rec: @mutable [u64],
     frame_next_field: @mutable [u64],
-    frame_inv_done: @mutable [bool],
+    frame_inv_done: @mutable [bool8],
     prefix: @mutable [u64],
     path_arena: @mutable [u64],
     out_leaves: @mutable [FlattenedLeaf],
@@ -1276,7 +1276,7 @@ public machine flatten_record_subject_into(
             w_off[0u64] = 0u64;
             w_acc[0u64] = 2u64;
             let step_budget: u64 = n * 2u64 + 1u64;
-            let acyclic: bool = compute_record_work_loop(records, fields, w_rec, w_off, w_acc, 1u64, work, state, step_budget);
+            let acyclic: bool8 = compute_record_work_loop(records, fields, w_rec, w_off, w_acc, 1u64, work, state, step_budget);
             match acyclic {
                 false -> FlattenRecordResult {
                         status: THM_FOREIGN,
@@ -1319,7 +1319,7 @@ public machine flatten_record_subject(
     root_rec_idx: u64,
     frame_rec: @mutable [u64],
     frame_next_field: @mutable [u64],
-    frame_inv_done: @mutable [bool],
+    frame_inv_done: @mutable [bool8],
     prefix: @mutable [u64],
     path_arena: @mutable [u64],
     out_leaves: @mutable [FlattenedLeaf],
@@ -1560,8 +1560,8 @@ public const PARAM_KIND_RUNTIME_VALUE: u64 = 0u64;
 public const PARAM_KIND_THEOREM_VALUE: u64 = 1u64;
 
 public data TheoremValueParamInput [copy] {
-    is_value_type_param: bool;
-    annotation_resolves_to_theorem: bool;
+    is_value_type_param: bool8;
+    annotation_resolves_to_theorem: bool8;
     authored_requires_count: u64;
     authored_ensures_count: u64;
     existing_erased_proof_formals: u64;
@@ -1580,7 +1580,7 @@ public data TheoremProofSupplyInput [copy] {
     expected_theorem_param_count: u64;
     supplied_proof_arg_count: u64;
     supply_source_kind: u64;
-    supply_contract_matches: bool;
+    supply_contract_matches: bool8;
     formal_index: u64;
     caller_erased_formal_count: u64;
 }
@@ -1596,13 +1596,13 @@ public data TheoremFormalCallInput [copy] {
     erased_proof_formal_count: u64;
     expected_arg_count: u64;
     actual_arg_count: u64;
-    is_proof_only_math_lemma: bool;
+    is_proof_only_math_lemma: bool8;
 }
 
 public data TheoremFormalCallResult [copy] {
     status: u64;
-    emits_theorem_application: bool;
-    skips_scalar_contract_lowering: bool;
+    emits_theorem_application: bool8;
+    skips_scalar_contract_lowering: bool8;
 }
 
 // Detects theorem-typed `TypeParameterKind::Value` binders (e.g.
@@ -1658,9 +1658,9 @@ public machine classify_theorem_value_parameter(
 public machine bind_theorem_proof_supply_argument(
     input: TheoremProofSupplyInput
 ) -> TheoremProofSupplyResult {
-    let arity_ok: bool = input.expected_theorem_param_count > 0u64 && input.supplied_proof_arg_count == input.expected_theorem_param_count;
-    let formal_in_bounds: bool = input.supply_source_kind != SRC_FORMAL || input.formal_index < input.caller_erased_formal_count;
-    let source_known: bool = input.supply_source_kind == SRC_FORMAL || input.supply_source_kind == SRC_NAMED || input.supply_source_kind == SRC_STORED;
+    let arity_ok: bool8 = input.expected_theorem_param_count > 0u64 && input.supplied_proof_arg_count == input.expected_theorem_param_count;
+    let formal_in_bounds: bool8 = input.supply_source_kind != SRC_FORMAL || input.formal_index < input.caller_erased_formal_count;
+    let source_known: bool8 = input.supply_source_kind == SRC_FORMAL || input.supply_source_kind == SRC_NAMED || input.supply_source_kind == SRC_STORED;
     match arity_ok && source_known && formal_in_bounds && input.supply_contract_matches {
         true -> TheoremProofSupplyResult {
                 status: THM_OK,

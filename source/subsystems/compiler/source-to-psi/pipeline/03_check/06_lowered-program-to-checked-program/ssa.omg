@@ -27,7 +27,7 @@ machine compute_block_dominators(
         edge_index: u64,
         pred_end: u64,
         destination: u64,
-        has_seed: bool,
+        has_seed: bool8,
         intersection: |check_workspace|::Dominators,
         workspace: @|check_workspace|::MachineCheckWorkspace
     ) -> |check_workspace|::Dominators
@@ -92,7 +92,7 @@ machine check_ssa_use(
     current_block_local: u64,
     machine_idx: u32,
     block_idx: u32,
-    place: bool,
+    place: bool8,
     workspace: @mutable |check_workspace|::MachineCheckWorkspace,
     verdict: @mutable |cverdict|::CheckedProgramVerdict
 )
@@ -118,7 +118,7 @@ machine check_ssa_use(
                 true -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE, machine_idx, block_idx, current_inst_id, value_id),
                 false -> {
                     let def_block_local: u64 = (def_tag - 1u32) as u64;
-                    let valid_use: bool = match def_block_local == current_block_local {
+                    let valid_use: bool8 = match def_block_local == current_block_local {
                         true -> value_id < current_inst_id,
                         false ->
                             match def_block_local < |check_workspace|::MAX_MACHINE_BLOCKS {
@@ -156,7 +156,7 @@ machine check_ssa_use_at_terminator(
         true -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE, machine_idx, block_idx, 0u32, value_id),
         false -> {
             let def_tag: u32 = visible_definition(workspace, (value_id - 1u32) as u64, block_idx);
-            let valid_use: bool = match def_tag > 0u32 {
+            let valid_use: bool8 = match def_tag > 0u32 {
                 false -> false,
                 true -> {
                     let def_block_local: u64 = (def_tag - 1u32) as u64;

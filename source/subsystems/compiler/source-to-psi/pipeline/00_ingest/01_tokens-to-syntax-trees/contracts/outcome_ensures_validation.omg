@@ -36,8 +36,8 @@ public machine scan_ambiguous_outcome_ensures_guard(
         token_classes: @[u32],
         token_index: u64,
         nesting_depth: u32,
-        saw_equal_equal: bool,
-        saw_group_open: bool
+        saw_equal_equal: bool8,
+        saw_group_open: bool8
     ) -> u32
         requires token_index <= token_classes.length
         terminates by token_classes.length - token_index {
@@ -123,9 +123,9 @@ public machine scan_ambiguous_outcome_ensures_guard(
 
 // Validate `terminates?` and `terminates by` state transitions against prior clauses.
 public machine validate_terminates_clause_state(
-    is_question_form: bool,
-    already_saw_question: bool,
-    already_saw_ranking: bool
+    is_question_form: bool8,
+    already_saw_question: bool8,
+    already_saw_ranking: bool8
 ) -> u32 {
     match is_question_form {
         true ->

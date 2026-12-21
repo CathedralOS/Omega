@@ -25,13 +25,13 @@ public machine collect_connected_meaning_equations(
     eq_count: u64,
     root_count: u64,
     roots: @[u64],
-    is_literal_subject: @[bool],
+    is_literal_subject: @[bool8],
     subj_eq_offsets: @[u64],
     subj_eqs: @[u64],
     eq_subj_offsets: @[u64],
     eq_subjects: @[u64],
-    visited_subjects: @mutable [bool],
-    selected_eqs: @mutable [bool],
+    visited_subjects: @mutable [bool8],
+    selected_eqs: @mutable [bool8],
     queue: @mutable [u64],
     out_eqs: @mutable [u64]
 ) -> u64
@@ -60,7 +60,7 @@ public machine collect_connected_meaning_equations(
 
 public machine is_f64_nan(
     bits: u64
-) -> bool {
+) -> bool8 {
     |ieee_float_order|::is_f64_nan(bits)
 }
 
@@ -75,7 +75,7 @@ public machine build_meaning_csr_from_incidence(
     eq_count: u64,
     pair_count: u64,
     pairs: @[|float_meaning|::IncidencePair],
-    is_literal_subject: @[bool],
+    is_literal_subject: @[bool8],
     subj_eq_offsets: @mutable [u64],
     subj_cursors: @mutable [u64],
     subj_eqs: @mutable [u64],
@@ -121,11 +121,11 @@ public machine build_order_csr_from_edges(
 public machine prove_order_from_csr(
     start_term: u64,
     target_term: u64,
-    want_strict: bool,
+    want_strict: bool8,
     term_count: u64,
     edge_offsets: @[u64],
     csr_edges: @[|ieee_float_order|::OrderEdge],
-    seen: @mutable [bool],
+    seen: @mutable [bool8],
     reached: @mutable [|ieee_float_order|::BfsNode]
 ) -> |ieee_float_order|::ChainResult
     requires term_count < edge_offsets.length {

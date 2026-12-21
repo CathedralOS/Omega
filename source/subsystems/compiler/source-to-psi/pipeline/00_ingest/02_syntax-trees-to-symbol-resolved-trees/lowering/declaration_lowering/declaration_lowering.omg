@@ -15,17 +15,17 @@ use item_lowering.omg as il;
 
 // 1. auxiliary_declarations.omg
 public machine dl_validate_measure_definition(
-    is_lexicographic: bool,
-    has_parameter: bool,
-    has_return_type: bool
-) -> bool {
+    is_lexicographic: bool8,
+    has_parameter: bool8,
+    has_return_type: bool8
+) -> bool8 {
     |ad|::validate_measure_definition(is_lexicographic, has_parameter, has_return_type)
 }
 
 // 2. data_lowering.omg
 public machine dl_partition_data_members(
     members: @[|dl|::DataMemberEntry],
-    track_equations: bool,
+    track_equations: bool8,
     out_retired: @mutable [u32]
 ) -> |dl|::MemberPartitionSummary {
     |dl|::partition_data_members(members, track_equations, out_retired)
@@ -33,10 +33,10 @@ public machine dl_partition_data_members(
 
 // 3. domain_and_trait_lowering.omg
 public machine dl_classify_domain_identity_plan(
-    has_owner: bool,
-    has_package_identity: bool,
+    has_owner: bool8,
+    has_package_identity: bool8,
     origin: u8,
-    is_build_prelude_path: bool
+    is_build_prelude_path: bool8
 ) -> |dtl|::DomainIdentityPlan {
     |dtl|::classify_domain_identity_plan(has_owner, has_package_identity, origin, is_build_prelude_path)
 }

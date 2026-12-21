@@ -14,7 +14,7 @@ public const INHERITED_UNCHANGED: u64 = 1u64;
 public const INHERITED_DERIVED: u64 = 2u64;
 
 public data ResultRow [copy] {
-    present: bool;
+    present: bool8;
     eq_start: u64;
     eq_end: u64;
     result_fact: u64;
@@ -35,7 +35,7 @@ public data FactSlot [copy] {
 public data InheritedOutcome [copy] {
     kind: u64;
     parent_result_fact: u64;
-    can_share_parent: bool;
+    can_share_parent: bool8;
 }
 
 // Map child declaration index back to parent declaration index (`INVALID_FACT` if none).
@@ -153,8 +153,8 @@ public machine inherit_declared_proofs(
 }
 
 data MatchEqResult [copy] {
-    matched: bool;
-    all_shared: bool;
+    matched: bool8;
+    all_shared: bool8;
 }
 
 machine verify_selected_equations(
@@ -168,7 +168,7 @@ machine verify_selected_equations(
     selected: @[u64],
     pos: u64,
     len: u64,
-    all_shared: bool
+    all_shared: bool8
 ) -> MatchEqResult
     requires eq_start <= parent_eq_facts.length
     requires len <= parent_eq_facts.length - eq_start
@@ -187,12 +187,12 @@ machine verify_selected_equations(
                     match current < child_facts.length && old_eq < parent_facts.length {
                         false -> MatchEqResult { matched: false, all_shared: false },
                         true -> {
-                            let matches_decl: bool = parent_declaration(child_meta, parent_meta, current) == old_eq;
-                            let same_prop: bool = parent_facts[old_eq].prop_id == child_facts[current].prop_id;
+                            let matches_decl: bool8 = parent_declaration(child_meta, parent_meta, current) == old_eq;
+                            let same_prop: bool8 = parent_facts[old_eq].prop_id == child_facts[current].prop_id;
                             match matches_decl || same_prop {
                                 false -> MatchEqResult { matched: false, all_shared: false },
                                 true -> {
-                                    let shared_here: bool = child_facts[current].cache_id == parent_facts[old_eq].cache_id;
+                                    let shared_here: bool8 = child_facts[current].cache_id == parent_facts[old_eq].cache_id;
                                     verify_selected_equations(
                                         child_meta,
                                         parent_meta,
@@ -254,7 +254,7 @@ public machine check_inherited(
                                 can_share_parent: false
                             },
                         false -> {
-                            let root_shared: bool = child_facts[index].cache_id == parent_facts[old].cache_id;
+                            let root_shared: bool8 = child_facts[index].cache_id == parent_facts[old].cache_id;
                             let eq_res: MatchEqResult = verify_selected_equations(
                                 child_meta,
                                 parent_meta,
@@ -298,7 +298,7 @@ public machine check_inherited(
 }
 
 data AppendEqResult [copy] {
-    ok: bool;
+    ok: bool8;
     written: u64;
 }
 

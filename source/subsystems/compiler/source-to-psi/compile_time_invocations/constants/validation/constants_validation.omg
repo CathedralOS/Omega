@@ -27,8 +27,8 @@ public const ISSUANCE_UNRESTRICTED: u8 = 0u8;
 public const ISSUANCE_ONLY: u8 = 1u8;
 
 public data ConstantDomainPolicyRow [copy] {
-    is_carrier_or_element: bool;
-    has_domain: bool;
+    is_carrier_or_element: bool8;
+    has_domain: bool8;
     issuance_policy: u8;
 }
 
@@ -49,14 +49,14 @@ public data SymbolKey [copy] {
 
 public data ConstantDeclRow [copy] {
     symbol: SymbolKey;
-    is_valid_symbol: bool;
-    has_eval_entry: bool;
-    eval_entry_valid: bool;
+    is_valid_symbol: bool8;
+    has_eval_entry: bool8;
+    eval_entry_valid: bool8;
     eval_entry_symbol: SymbolKey;
-    has_eval_expr: bool;
-    has_evaluated_value: bool;
+    has_eval_expr: bool8;
+    has_evaluated_value: bool8;
     evaluated_encoding_hash: u64;
-    materialization_matches: bool;
+    materialization_matches: bool8;
 }
 
 public data EvaluationReceiptRow [copy] {
@@ -64,10 +64,10 @@ public data EvaluationReceiptRow [copy] {
 
     machine: SymbolKey;
 
-    machine_generated_from_wanted: bool;
-    has_constant_input: bool;
+    machine_generated_from_wanted: bool8;
+    has_constant_input: bool8;
     source_owner_id: u64;
-    has_target: bool;
+    has_target: bool8;
     target_id: u64;
     decoded_encoding_hash: u64;
 }
@@ -75,7 +75,7 @@ public data EvaluationReceiptRow [copy] {
 public data ReceiptSlot [copy] {
     constant_index: u64;
     receipt_index: u64;
-    has_target: bool;
+    has_target: bool8;
     target_id: u64;
 }
 
@@ -85,14 +85,14 @@ public data ProviderSelectionRow [copy] {
     coord_len: u64;
     provider_symbol: SymbolKey;
     head_symbol: SymbolKey;
-    has_provider: bool;
+    has_provider: bool8;
 }
 
 public data SymbolOwnerRow [copy] {
     symbol: SymbolKey;
-    has_parent: bool;
+    has_parent: bool8;
     parent: SymbolKey;
-    has_closed_req: bool;
+    has_closed_req: bool8;
     req_template: SymbolKey;
     req_declaring_trait: SymbolKey;
 }
@@ -105,16 +105,16 @@ public data ConformanceRealizationRow [copy] {
 public data MachineRefEdge [copy] {
     machine_symbol: SymbolKey;
     referenced_symbol: SymbolKey;
-    is_call: bool;
+    is_call: bool8;
 }
 
 public data LookupIndex [copy] {
-    found: bool;
+    found: bool8;
     index: u64;
 }
 
 public data ReachedProvidersOutcome [copy] {
-    ok: bool;
+    ok: bool8;
     override_count: u64;
     default_count: u64;
 }
@@ -129,14 +129,14 @@ public machine sym_key(
 public machine sym_eq(
     a: SymbolKey,
     b: SymbolKey
-) -> bool {
+) -> bool8 {
     a.arena_index == b.arena_index && a.generation == b.generation
 }
 
 public machine sym_lt(
     a: SymbolKey,
     b: SymbolKey
-) -> bool {
+) -> bool8 {
     match a.arena_index == b.arena_index {
         true -> a.generation < b.generation,
         false -> a.arena_index < b.arena_index
@@ -210,8 +210,8 @@ machine shift_right_sym_loop(
 }
 
 public data InsertSymOutcome [copy] {
-    inserted: bool;
-    overflow: bool;
+    inserted: bool8;
+    overflow: bool8;
     len: u64;
 }
 
@@ -272,7 +272,7 @@ public machine insert_sorted_symbol(
 machine sym_le(
     a: SymbolKey,
     b: SymbolKey
-) -> bool {
+) -> bool8 {
     !sym_lt(b, a)
 }
 
@@ -280,7 +280,7 @@ machine copy_valid_decl_symbols_loop(
     decls: @[ConstantDeclRow],
     idx: u64,
     out: @mutable [SymbolKey]
-) -> bool
+) -> bool8
     requires decls.length <= out.length
     requires idx <= decls.length
     terminates by decls.length - idx {
@@ -303,7 +303,7 @@ machine syms_sorted_asc_loop(
     buf: @[SymbolKey],
     count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires count <= buf.length
     requires idx >= 1u64
     requires idx <= count
@@ -443,7 +443,7 @@ machine sort_and_dedup_syms(
 machine receipt_slot_lt(
     a: ReceiptSlot,
     b: ReceiptSlot
-) -> bool {
+) -> bool8 {
     match a.constant_index != b.constant_index {
         true -> a.constant_index < b.constant_index,
         false ->
@@ -462,7 +462,7 @@ machine slots_sorted_asc_loop(
     slots: @[ReceiptSlot],
     count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires count <= slots.length
     requires idx >= 1u64
     requires idx <= count
@@ -574,7 +574,7 @@ machine has_sorted_slot_conflict_loop(
     slots: @[ReceiptSlot],
     count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires count <= slots.length
     requires idx >= 1u64
     requires idx <= count
@@ -632,10 +632,10 @@ machine has_conflicting_receipt_loop(
     slots: @[ReceiptSlot],
     slot_len: u64,
     constant_index: u64,
-    has_target: bool,
+    has_target: bool8,
     target_id: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires slot_len <= slots.length
     requires idx <= slot_len
     terminates by slot_len - idx {
@@ -898,7 +898,7 @@ public machine validate_constant_receipts(
                         true -> indexed.status,
                         false -> {
                             let _: u64 = sort_receipt_slots_heapsort(slots_buf, indexed.slot_len);
-                            let conflict: bool = match indexed.slot_len <= 1u64 {
+                            let conflict: bool8 = match indexed.slot_len <= 1u64 {
                                 true -> false,
                                 false -> has_sorted_slot_conflict_loop(@slots_buf[..], indexed.slot_len, 1u64)
                             };
@@ -918,7 +918,7 @@ public machine validate_constant_receipts(
 machine owners_sorted_loop(
     owners: @[SymbolOwnerRow],
     idx: u64
-) -> bool
+) -> bool8
     requires idx >= 1u64
     requires idx <= owners.length
     terminates by owners.length - idx {
@@ -985,7 +985,7 @@ machine find_owner_row_loop(
 
 machine lookup_owner_row(
     owners: @[SymbolOwnerRow],
-    owners_sorted: bool,
+    owners_sorted: bool8,
     target: SymbolKey
 ) -> LookupIndex {
     match owners_sorted {
@@ -1003,7 +1003,7 @@ machine lookup_owner_row(
 machine conformances_sorted_loop(
     conformances: @[ConformanceRealizationRow],
     idx: u64
-) -> bool
+) -> bool8
     requires idx >= 1u64
     requires idx <= conformances.length
     terminates by conformances.length - idx {
@@ -1054,7 +1054,7 @@ machine lower_bound_conformance_row(
 machine edges_sorted_loop(
     edges: @[MachineRefEdge],
     idx: u64
-) -> bool
+) -> bool8
     requires idx >= 1u64
     requires idx <= edges.length
     terminates by edges.length - idx {
@@ -1104,7 +1104,7 @@ machine lower_bound_edge_row(
 
 machine expand_symbol_and_owners(
     owners: @[SymbolOwnerRow],
-    owners_sorted: bool,
+    owners_sorted: bool8,
     symbol: SymbolKey,
     reached: @mutable [SymbolKey],
     reached_len: u64
@@ -1146,7 +1146,7 @@ machine expand_symbol_and_owners(
 
 machine expand_all_symbols_loop(
     owners: @[SymbolOwnerRow],
-    owners_sorted: bool,
+    owners_sorted: bool8,
     symbols: @[SymbolKey],
     idx: u64,
     len: u64,
@@ -1172,15 +1172,15 @@ machine expand_all_symbols_loop(
 
 machine subject_coords_reached_loop(
     owners: @[SymbolOwnerRow],
-    owners_sorted: bool,
+    owners_sorted: bool8,
     reached: @[SymbolKey],
     reached_len: u64,
     coords: @[SymbolKey],
     start: u64,
     len: u64,
     rel: u64,
-    check_parent: bool
-) -> bool
+    check_parent: bool8
+) -> bool8
     requires reached_len <= reached.length
     requires start <= coords.length && len <= coords.length - start && rel <= len
     terminates by len - rel {
@@ -1197,7 +1197,7 @@ machine subject_coords_reached_loop(
                         false -> subject_coords_reached_loop(owners, owners_sorted, reached, reached_len, coords, start, len, rel + 1u64, check_parent),
                         true -> {
                             let olu: LookupIndex = lookup_owner_row(owners, owners_sorted, sym);
-                            let parent_hit: bool = match olu.found && olu.index < owners.length && owners[olu.index].has_parent {
+                            let parent_hit: bool8 = match olu.found && olu.index < owners.length && owners[olu.index].has_parent {
                                 true -> family_position(reached, reached_len, owners[olu.index].parent).found,
                                 false -> false
                             };
@@ -1214,14 +1214,14 @@ machine subject_coords_reached_loop(
 
 machine subject_is_reached(
     owners: @[SymbolOwnerRow],
-    owners_sorted: bool,
+    owners_sorted: bool8,
     reached: @[SymbolKey],
     reached_len: u64,
     coords: @[SymbolKey],
     sel: ProviderSelectionRow
-) -> bool
+) -> bool8
     requires reached_len <= reached.length {
-    let span_ok: bool = sel.coord_start <= coords.length && sel.coord_len <= coords.length - sel.coord_start;
+    let span_ok: bool8 = sel.coord_start <= coords.length && sel.coord_len <= coords.length - sel.coord_start;
     match !span_ok {
         true -> false,
         false ->
@@ -1235,7 +1235,7 @@ machine subject_is_reached(
 }
 
 data PushCallsOutcome [copy] {
-    ok: bool;
+    ok: bool8;
     calls_len: u64;
 }
 
@@ -1302,7 +1302,7 @@ machine push_conformance_run_sorted_loop(
 
 machine enqueue_provider_calls(
     conformances: @[ConformanceRealizationRow],
-    conformances_sorted: bool,
+    conformances_sorted: bool8,
     sel: ProviderSelectionRow,
     calls: @mutable [SymbolKey],
     calls_len: u64
@@ -1358,7 +1358,7 @@ machine enqueue_provider_calls(
 }
 
 data FollowEdgesOutcome [copy] {
-    ok: bool;
+    ok: bool8;
     symbols_len: u64;
     calls_len: u64;
 }
@@ -1452,14 +1452,14 @@ machine visit_machine_edges_sorted_run(
 }
 
 data FollowCallsOutcome [copy] {
-    ok: bool;
+    ok: bool8;
     symbols_len: u64;
     visited_len: u64;
 }
 
 machine follow_calls_dfs_loop(
     edges: @[MachineRefEdge],
-    edges_sorted: bool,
+    edges_sorted: bool8,
     symbols: @mutable [SymbolKey],
     symbols_len: u64,
     visited: @mutable [SymbolKey],
@@ -1514,21 +1514,21 @@ machine follow_calls_dfs_loop(
 }
 
 data MarkProvidersOutcome [copy] {
-    ok: bool;
+    ok: bool8;
     added: u64;
     calls_len: u64;
 }
 
 machine mark_reached_providers_loop(
     owners: @[SymbolOwnerRow],
-    owners_sorted: bool,
+    owners_sorted: bool8,
     conformances: @[ConformanceRealizationRow],
-    conformances_sorted: bool,
+    conformances_sorted: bool8,
     coords: @[SymbolKey],
     reached: @[SymbolKey],
     reached_len: u64,
     selections: @[ProviderSelectionRow],
-    used: @mutable [bool],
+    used: @mutable [bool8],
     idx: u64,
     added: u64,
     calls: @mutable [SymbolKey],
@@ -1608,7 +1608,7 @@ machine mark_reached_providers_loop(
 }
 
 data CheckedU64 [copy] {
-    ok: bool;
+    ok: bool8;
     value: u64;
 }
 
@@ -1625,16 +1625,16 @@ machine checked_add_u64(
 
 machine reached_providers_fixpoint_loop(
     owners: @[SymbolOwnerRow],
-    owners_sorted: bool,
+    owners_sorted: bool8,
     conformances: @[ConformanceRealizationRow],
-    conformances_sorted: bool,
+    conformances_sorted: bool8,
     edges: @[MachineRefEdge],
-    edges_sorted: bool,
+    edges_sorted: bool8,
     coords: @[SymbolKey],
     overrides: @[ProviderSelectionRow],
     defaults: @[ProviderSelectionRow],
-    override_used: @mutable [bool],
-    default_used: @mutable [bool],
+    override_used: @mutable [bool8],
+    default_used: @mutable [bool8],
     symbols: @mutable [SymbolKey],
     symbols_len: u64,
     reached: @mutable [SymbolKey],
@@ -1643,7 +1643,7 @@ machine reached_providers_fixpoint_loop(
     visited_len: u64,
     calls: @mutable [SymbolKey],
     rem_unmatched: u64
-) -> bool
+) -> bool8
     requires overrides.length <= override_used.length
     requires defaults.length <= default_used.length
     requires symbols_len <= symbols.length
@@ -1752,7 +1752,7 @@ machine reached_providers_fixpoint_loop(
 }
 
 machine count_true_loop(
-    flags: @[bool],
+    flags: @[bool8],
     len: u64,
     idx: u64,
     acc: u64
@@ -1783,8 +1783,8 @@ public machine filter_reached_providers(
     coords: @[SymbolKey],
     overrides: @[ProviderSelectionRow],
     defaults: @[ProviderSelectionRow],
-    override_used: @mutable [bool],
-    default_used: @mutable [bool],
+    override_used: @mutable [bool8],
+    default_used: @mutable [bool8],
     symbols: @mutable [SymbolKey],
     symbols_len: u64,
     reached: @mutable [SymbolKey],
@@ -1804,19 +1804,19 @@ public machine filter_reached_providers(
                     match !total_sum.ok {
                         true -> ReachedProvidersOutcome { ok: false, override_count: 0u64, default_count: 0u64 },
                         false -> {
-                            let owners_sorted: bool = match owners.length <= 1u64 {
+                            let owners_sorted: bool8 = match owners.length <= 1u64 {
                                 true -> true,
                                 false -> owners_sorted_loop(owners, 1u64)
                             };
-                            let conformances_sorted: bool = match conformances.length <= 1u64 {
+                            let conformances_sorted: bool8 = match conformances.length <= 1u64 {
                                 true -> true,
                                 false -> conformances_sorted_loop(conformances, 1u64)
                             };
-                            let edges_sorted: bool = match edges.length <= 1u64 {
+                            let edges_sorted: bool8 = match edges.length <= 1u64 {
                                 true -> true,
                                 false -> edges_sorted_loop(edges, 1u64)
                             };
-                            let ok: bool = reached_providers_fixpoint_loop(
+                            let ok: bool8 = reached_providers_fixpoint_loop(
                                 owners,
                                 owners_sorted,
                                 conformances,
@@ -1886,7 +1886,7 @@ public machine validate_constant_domain_issuance(
 }
 
 machine check_crash_free_loop(
-    reached_can_crash: @[bool],
+    reached_can_crash: @[bool8],
     reached_count: u64,
     machine_index: u64
 ) -> u8
@@ -1906,7 +1906,7 @@ machine check_crash_free_loop(
 // Mirrors `#23992` `require_crash_free_evaluation`: build-time constant
 // evaluation refuses any reached machine with a possible crash route.
 public machine validate_constant_evaluation_crash_freedom(
-    reached_can_crash: @[bool],
+    reached_can_crash: @[bool8],
     reached_count: u64
 ) -> u8
     requires reached_count <= reached_can_crash.length {

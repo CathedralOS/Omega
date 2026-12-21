@@ -18,9 +18,9 @@ public data CallEdge [copy] {
 }
 
 public data ModuleReachFlags [copy] {
-    has_callbacks: bool;
-    has_interrupts: bool;
-    has_task_activations: bool;
+    has_callbacks: bool8;
+    has_interrupts: bool8;
+    has_task_activations: bool8;
 }
 
 public data ClosureResult [copy] {
@@ -46,7 +46,7 @@ public data CandidateRef [copy] {
 }
 
 public data CandidateView [copy] {
-    ok: bool;
+    ok: bool8;
     count: u64;
 }
 
@@ -57,7 +57,7 @@ public data BinderEntry [copy] {
 }
 
 public data BinderRenamingResult [copy] {
-    found: bool;
+    found: bool8;
     callee_index: u32;
     callee_generation: u32;
     caller_index: u32;
@@ -66,7 +66,7 @@ public data BinderRenamingResult [copy] {
 
 public machine call_closure_is_analyzable(
     flags: ModuleReachFlags
-) -> bool
+) -> bool8
     reaches none {
     !flags.has_callbacks && !flags.has_interrupts && !flags.has_task_activations
 }
@@ -78,7 +78,7 @@ public machine compute_call_closure(
     flags: ModuleReachFlags,
     roots: @[u64],
     edges: @[CallEdge],
-    visited: @mutable [bool]
+    visited: @mutable [bool8]
 ) -> ClosureResult
     reaches none {
     match call_closure_is_analyzable(flags) {
@@ -105,9 +105,9 @@ public machine compute_call_closure(
 
     machine seed_roots(
         rs: @[u64],
-        vis: @mutable [bool],
+        vis: @mutable [bool8],
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires idx <= rs.length
         reaches none
         terminates by rs.length - idx {
@@ -128,9 +128,9 @@ public machine compute_call_closure(
 
     machine expand_one_pass(
         es: @[CallEdge],
-        vis: @mutable [bool],
+        vis: @mutable [bool8],
         idx: u64,
-        changed: bool
+        changed: bool8
     ) -> u8
         requires idx <= es.length
         reaches none
@@ -172,9 +172,9 @@ public machine compute_call_closure(
 
     machine expand_closure_loop(
         es: @[CallEdge],
-        vis: @mutable [bool],
+        vis: @mutable [bool8],
         remaining: u64
-    ) -> bool
+    ) -> bool8
         reaches none
         terminates by remaining {
         match remaining == 0u64 {
@@ -194,7 +194,7 @@ public machine compute_call_closure(
     }
 
     machine count_visited(
-        vis: @[bool],
+        vis: @[bool8],
         idx: u64,
         acc: u64
     ) -> u64
@@ -219,7 +219,7 @@ public machine compute_call_closure(
 public machine service_display_name_is_unique(
     names: @[u32],
     position: u64
-) -> bool
+) -> bool8
     reaches none {
     match position < names.length {
         false -> false,
@@ -283,7 +283,7 @@ public machine prepare_provider_candidates(
         requirements: @[u32],
         boundary: u32,
         index: u64
-    ) -> bool
+    ) -> bool8
         requires index <= requirements.length
         reaches none
         terminates by requirements.length - index {
@@ -348,7 +348,7 @@ public machine binder_renaming_distinct(
                         true -> {
                             let ce: BinderEntry = entries[callee_pos];
                             let cr: BinderEntry = entries[caller_pos];
-                            let same: bool = ce.binder_index == cr.binder_index && ce.binder_generation == cr.binder_generation;
+                            let same: bool8 = ce.binder_index == cr.binder_index && ce.binder_generation == cr.binder_generation;
                             match same {
                                 true -> none_result,
                                 false ->

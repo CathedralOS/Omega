@@ -41,8 +41,8 @@ public machine mentions_value_slice(
     node_args: @[u64],
     node_idx: u64,
     stack: @mutable [u64],
-    visited: @mutable [bool]
-) -> bool {
+    visited: @mutable [bool8]
+) -> bool8 {
     |idt|::mentions_value_slice(nodes, node_args, node_idx, stack, visited)
 }
 
@@ -56,7 +56,7 @@ public machine flatten_identity_slice(
     out_args: @mutable [u64],
     val_cursor: u64,
     arg_cursor: u64,
-    remap_present: @mutable [bool],
+    remap_present: @mutable [bool8],
     remap_pos: @mutable [u64],
     frame_slot: @mutable [u64],
     frame_next_arg: @mutable [u64],
@@ -96,7 +96,7 @@ public machine identity_from_proposition_slice(
     out_args: @mutable [u64],
     val_cursor: u64,
     arg_cursor: u64,
-    remap_present: @mutable [bool],
+    remap_present: @mutable [bool8],
     remap_pos: @mutable [u64],
     frame_slot: @mutable [u64],
     frame_next_arg: @mutable [u64],
@@ -137,12 +137,12 @@ public machine build_law_over_values_slice(
     val_count: u64,
     out_formals: @mutable [|idt|::ClauseCarrier],
     formal_cursor: u64,
-    mentioned_flags: @mutable [bool],
+    mentioned_flags: @mutable [bool8],
     named_scalars: @mutable [u64],
-    formal_present: @mutable [bool],
+    formal_present: @mutable [bool8],
     formal_carriers: @mutable [|idt|::ClauseCarrier],
     mentions_stack: @mutable [u64],
-    mentions_visited: @mutable [bool]
+    mentions_visited: @mutable [bool8]
 ) -> |idt|::BuildLawOut {
     |idt|::build_law_over_values_slice(
         contract,
@@ -189,7 +189,7 @@ public machine build_identity_table_of_form_slice(
     out_law_values: @mutable [|idt|::ClauseValue],
     out_law_args: @mutable [u64],
     pairs: @mutable [|idt|::InstanceSupplierPair],
-    remap_present: @mutable [bool],
+    remap_present: @mutable [bool8],
     remap_pos: @mutable [u64],
     frame_slot: @mutable [u64],
     frame_next_arg: @mutable [u64],
@@ -197,12 +197,12 @@ public machine build_identity_table_of_form_slice(
     scalar_frame_next_arg: @mutable [u64],
     scalar_frame_buf_base: @mutable [u64],
     scalar_arg_buf: @mutable [u64],
-    mentioned_flags: @mutable [bool],
+    mentioned_flags: @mutable [bool8],
     named_scalars: @mutable [u64],
-    formal_present: @mutable [bool],
+    formal_present: @mutable [bool8],
     formal_carriers: @mutable [|idt|::ClauseCarrier],
     mentions_stack: @mutable [u64],
-    mentions_visited: @mutable [bool],
+    mentions_visited: @mutable [bool8],
     tmp_domains: @mutable [|idt|::ClauseCarrier],
     scratch_values: @mutable [|idt|::ClauseValue]
 ) -> |idt|::TableBuildResult {
@@ -266,9 +266,9 @@ public machine collect_demanded_mathematics_into(
     out_read_indices: @mutable [u64],
     out_conformances: @mutable [|math|::ConformanceKey],
     out_lemma_indices: @mutable [u64],
-    visited: @mutable [bool],
+    visited: @mutable [bool8],
     missing: @mutable [u64],
-    used_sources: @mutable [bool]
+    used_sources: @mutable [bool8]
 ) -> |math|::MathClosureResult {
     |math|::collect_demanded_mathematics_into(
         machines,

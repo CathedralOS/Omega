@@ -15,22 +15,22 @@ public const GENERIC_STORAGE_UNCOVERED_TYPE_PARAM: u64 = 6u64;
 
 public data StructuralTypeMeta [copy] {
     id: u64;
-    is_type_parameter: bool;
+    is_type_parameter: bool8;
     identity: u64;
     declaration_identity: u64;
     multiplicity: u64;
-    owns_linear_claim: bool;
-    no_code_affine_cleanup: bool;
-    descriptor_cleanup: bool;
-    has_nominal_cleanup: bool;
-    has_quotient_carrier: bool;
-    has_scalar_restriction: bool;
-    has_requires: bool;
+    owns_linear_claim: bool8;
+    no_code_affine_cleanup: bool8;
+    descriptor_cleanup: bool8;
+    has_nominal_cleanup: bool8;
+    has_quotient_carrier: bool8;
+    has_scalar_restriction: bool8;
+    has_requires: bool8;
 }
 
 public data GenericStorageSource [copy] {
     storage: u64;
-    parameter_valid: bool;
+    parameter_valid: bool8;
     parameter_id: u64;
     ordinal: u64;
     identity: u64;
@@ -41,7 +41,7 @@ machine types_strictly_ordered_loop(
     types: @[StructuralTypeMeta],
     count: u64,
     index: u64
-) -> bool
+) -> bool8
     requires count <= types.length
     requires index <= count
     terminates by count - index {
@@ -63,7 +63,7 @@ machine any_type_parameter_loop(
     types: @[StructuralTypeMeta],
     count: u64,
     index: u64
-) -> bool
+) -> bool8
     requires count <= types.length
     requires index <= count
     terminates by count - index {
@@ -192,7 +192,7 @@ machine has_dup_u64_loop(
     sorted: @[u64],
     count: u64,
     index: u64
-) -> bool
+) -> bool8
     requires count <= sorted.length
     requires index <= count
     terminates by count - index {
@@ -215,7 +215,7 @@ machine binary_search_u64_loop(
     lo: u64,
     hi: u64,
     target: u64
-) -> bool
+) -> bool8
     requires lo <= hi
     requires hi <= sorted.length
     terminates by hi - lo {
@@ -279,7 +279,7 @@ machine find_type_meta(
     target_id: u64
 ) -> u64
     requires type_count <= types.length {
-    let dense_hit: bool = match target_id > 0u64 && target_id <= type_count {
+    let dense_hit: bool8 = match target_id > 0u64 && target_id <= type_count {
         true -> types[target_id - 1u64].id == target_id,
         false -> false
     };
@@ -313,7 +313,7 @@ machine check_generic_sources_loop(
         false -> GENERIC_STORAGE_OK,
         true -> {
             let src: GenericStorageSource = sources[index];
-            let binder_ok: bool = match src.parameter_valid && src.ordinal < binder_count {
+            let binder_ok: bool8 = match src.parameter_valid && src.ordinal < binder_count {
                 true -> generic_binders[src.ordinal] == src.parameter_id,
                 false -> false
             };
@@ -325,7 +325,7 @@ machine check_generic_sources_loop(
                         false -> GENERIC_STORAGE_LOST_CARRIER,
                         true -> {
                             let row: StructuralTypeMeta = types[slot];
-                            let bound_broken: bool = !row.is_type_parameter || src.identity == 0u64 || row.identity != src.identity || row.declaration_identity != row.identity
+                            let bound_broken: bool8 = !row.is_type_parameter || src.identity == 0u64 || row.identity != src.identity || row.declaration_identity != row.identity
                                 || row.multiplicity != src.multiplicity || row.owns_linear_claim || row.no_code_affine_cleanup || row.descriptor_cleanup
                                 || row.has_nominal_cleanup || row.has_quotient_carrier || row.has_scalar_restriction || row.has_requires;
                             match bound_broken {
@@ -346,7 +346,7 @@ machine check_all_type_params_covered_loop(
     sorted_declared: @[u64],
     declared_count: u64,
     index: u64
-) -> bool
+) -> bool8
     requires type_count <= types.length
     requires declared_count <= sorted_declared.length
     requires index <= type_count
@@ -355,7 +355,7 @@ machine check_all_type_params_covered_loop(
         false -> true,
         true -> {
             let row: StructuralTypeMeta = types[index];
-            let covered: bool = match row.is_type_parameter {
+            let covered: bool8 = match row.is_type_parameter {
                 false -> true,
                 true -> binary_search_u64_loop(sorted_declared, 0u64, declared_count, row.id)
             };

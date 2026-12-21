@@ -44,8 +44,8 @@ public data TypeShapeNode [copy] {
 }
 
 public data EntryOperandRow [copy] {
-    is_mutable: bool;
-    is_const: bool;
+    is_mutable: bool8;
+    is_const: bool8;
     root_type_node: u32;
 }
 
@@ -56,11 +56,11 @@ public data TokenBindingRow [copy] {
     owner_symbol: u32;
     owner_spelling_hash: u64;
     owner_package_id: u32;
-    has_package_identity: bool;
-    is_selected: bool;
-    is_top_level_requirement: bool;
-    is_toolchain_declaration: bool;
-    has_source_origin: bool;
+    has_package_identity: bool8;
+    is_selected: bool8;
+    is_top_level_requirement: bool8;
+    is_toolchain_declaration: bool8;
+    has_source_origin: bool8;
     binder_start: u32;
     binder_count: u32;
     operand_start: u32;
@@ -80,7 +80,7 @@ public data RecordedTokenBinding [copy] {
     owner_symbol: u32;
     owner_spelling_hash: u64;
     owner_package_id: u32;
-    has_shape: bool;
+    has_shape: bool8;
     shape_hash: u64;
 }
 
@@ -103,7 +103,7 @@ public data TokenBindingAuditResult [copy] {
 
 data ShapeHashOutcome [copy] {
     shape_hash: u64;
-    has_dependent_callable_operand: bool;
+    has_dependent_callable_operand: bool8;
 }
 
 public data WorkFrame [copy] {
@@ -140,7 +140,7 @@ machine saturating_inc_u32(
 machine same_binding_owner(
     earlier: RecordedTokenBinding,
     later: TokenBindingRow
-) -> bool {
+) -> bool8 {
     match earlier.owner_kind != later.owner_kind {
         true -> false,
         false ->
@@ -396,7 +396,7 @@ machine query_type_name_positions(
                                                                 )
                                                             },
                                                             false -> {
-                                                                let has_single_child: bool = node.node_kind == TYPE_NODE_ALIAS_USE || node.node_kind == TYPE_NODE_REFERENCE
+                                                                let has_single_child: bool8 = node.node_kind == TYPE_NODE_ALIAS_USE || node.node_kind == TYPE_NODE_REFERENCE
                                                                     || node.node_kind == TYPE_NODE_FIXED_ARRAY || node.node_kind == TYPE_NODE_SLICE;
                                                                 let next_depth: u64 = match has_single_child && node.primary_child_node != TOKEN_BINDING_ABSENT
                                                                         && top_slot < stack.length {
@@ -594,7 +594,7 @@ machine compute_operand_shape_hash(
         stack_depth: u64,
         next_ordinal: u32,
         running_hash: u64,
-        dependent_callable: bool,
+        dependent_callable: bool8,
         remaining_steps: u64
     ) -> ShapeHashOutcome
         terminates by remaining_steps {
@@ -671,7 +671,7 @@ machine compute_operand_shape_hash(
                                         };
                                         let with_symbol: u64 = mix_shape_hash(with_tag, identity_word);
                                         let with_domain: u64 = mix_shape_hash(with_symbol, node.domain_symbol as u64);
-                                        let next_dependent: bool = dependent_callable || (node.node_kind == TYPE_NODE_CONST_EXPRESSION && frame.callable_depth > 0u32);
+                                        let next_dependent: bool8 = dependent_callable || (node.node_kind == TYPE_NODE_CONST_EXPRESSION && frame.callable_depth > 0u32);
                                         let child_callable_depth: u32 = match node.node_kind == TYPE_NODE_CALLABLE {
                                             true -> saturating_inc_u32(frame.callable_depth),
                                             false -> frame.callable_depth
@@ -727,7 +727,7 @@ machine compute_operand_shape_hash(
         stack: @mutable [WorkFrame],
         next_ordinal: u32,
         running_hash: u64,
-        dependent_callable: bool
+        dependent_callable: bool8
     ) -> ShapeHashOutcome
         terminates by operand_remaining {
         transition operand_remaining == 0u64 || operand_index >= operand_table.length {
@@ -839,7 +839,7 @@ public machine reject_duplicate_direct_token_bindings(
         recorded_count: u64,
         recorded_index: u64,
         current: TokenBindingRow,
-        has_shape: bool,
+        has_shape: bool8,
         shape_hash: u64,
         pending_out: @mutable [PendingTokenShapeComparisonRow],
         pending_count: u64,
@@ -854,7 +854,7 @@ public machine reject_duplicate_direct_token_bindings(
                 },
             false -> {
                 let earlier: RecordedTokenBinding = recorded[recorded_index];
-                let matches_bucket: bool = earlier.spelling_code == current.spelling_code && same_binding_owner(earlier, current);
+                let matches_bucket: bool8 = earlier.spelling_code == current.spelling_code && same_binding_owner(earlier, current);
                 let next_pending: u64 = match matches_bucket && (!has_shape || !earlier.has_shape) {
                     true ->
                         match pending_count < pending_out.length {
@@ -939,7 +939,7 @@ public machine reject_duplicate_direct_token_bindings(
                         let operand_start: u64 = current.operand_start as u64;
                         let operand_count: u64 = current.operand_count as u64;
                         // 1. Missing semantic home check.
-                        let missing_home: bool = match current.is_top_level_requirement || current.owner_kind == BINDING_OWNER_MODULE {
+                        let missing_home: bool8 = match current.is_top_level_requirement || current.owner_kind == BINDING_OWNER_MODULE {
                             true -> false,
                             false ->
                                 match current.owner_kind == BINDING_OWNER_ATTACHED_DATA {
@@ -1061,7 +1061,7 @@ public machine reject_duplicate_direct_token_bindings(
                                     },
                                     false -> {
                                         // 3. Primitive family binding check.
-                                        let rejects_primitive_family: bool = match current.owner_kind == BINDING_OWNER_DOMAIN || !current.has_source_origin
+                                        let rejects_primitive_family: bool8 = match current.owner_kind == BINDING_OWNER_DOMAIN || !current.has_source_origin
                                                 || current.is_toolchain_declaration {
                                             true -> false,
                                             false ->
@@ -1120,7 +1120,7 @@ public machine reject_duplicate_direct_token_bindings(
                                                     scratch_binders,
                                                     shape_frames
                                                 );
-                                                let has_shape: bool = !shape_outcome.has_dependent_callable_operand;
+                                                let has_shape: bool8 = !shape_outcome.has_dependent_callable_operand;
                                                 let check_result: PendingTokenShapeComparisonRow = find_duplicate_and_record_pending(
                                                     recorded,
                                                     recorded_count,

@@ -26,7 +26,7 @@ public machine classify(
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     typed: @|types|::TypedSyntaxSideTable,
     ty: u32,
-    exporting: bool
+    exporting: bool8
 ) -> Locator {
     let owner: u32 = |types|::type_data_a(@typed.pool, ty);
     let selected: |vocabulary|::CoreVocabularyResult = |symbols|::symbol_vocabulary(resolved, owner);

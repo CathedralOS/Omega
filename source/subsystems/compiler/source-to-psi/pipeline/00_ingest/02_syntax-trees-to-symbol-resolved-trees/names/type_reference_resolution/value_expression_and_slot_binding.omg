@@ -50,16 +50,16 @@ public data LocalBinderRow [copy] {
 
 public data FormalSlotRow [copy] {
     role: u8;
-    is_requirement_identity: bool;
+    is_requirement_identity: bool8;
 }
 
 public data ActualArgRow [copy] {
     node_kind: u8;
     symbol: u32;
     name_hash: u64;
-    has_qualifier: bool;
-    is_source_backed: bool;
-    is_declaration_ref: bool;
+    has_qualifier: bool8;
+    is_source_backed: bool8;
+    is_declaration_ref: bool8;
     supplied_owner: u32;
     value_lookup_sym: u32;
     static_arg_sym: u32;
@@ -72,7 +72,7 @@ public data IndexSubjectInput [copy] {
     scope_symbol: u32;
     scope_kind: u8;
     head_name_hash: u64;
-    has_suffix: bool;
+    has_suffix: bool8;
     declared_sym: u32;
     declared_kind: u8;
     declared_parent: u32;
@@ -89,7 +89,7 @@ public data IndexSubjectInput [copy] {
 public machine type_reference_needs_value_resolution(
     node_kind: u8,
     supplied_owner: u32
-) -> bool {
+) -> bool8 {
     match supplied_owner != SYM_INVALID {
         true -> true,
         false -> !(node_kind == TYPE_REF_NAMED || node_kind == TYPE_REF_UNIT || node_kind == TYPE_REF_CALLABLE)
@@ -128,7 +128,7 @@ machine find_local_non_value_binder_rev(
         false -> {
             let cur: u64 = idx - 1u64;
             let row: LocalBinderRow = binders[cur];
-            let role_matches: bool = (role == BINDER_ROLE_CALLABLE && (row.kind == PARAM_KIND_MACHINE || row.kind == PARAM_KIND_PROOF)) || (role == BINDER_ROLE_IMPLEMENTATION
+            let role_matches: bool8 = (role == BINDER_ROLE_CALLABLE && (row.kind == PARAM_KIND_MACHINE || row.kind == PARAM_KIND_PROOF)) || (role == BINDER_ROLE_IMPLEMENTATION
                 && (row.kind == PARAM_KIND_IMPLEMENTATION || row.kind == PARAM_KIND_CONST));
             match row.name_hash == name_hash && role_matches {
                 true -> row.symbol,
@@ -145,7 +145,7 @@ public machine resolve_non_value_slot_argument(
     local_binders: @[LocalBinderRow],
     role: u8,
     name_hash: u64,
-    has_qualifier: bool,
+    has_qualifier: bool8,
     static_fallback: u32
 ) -> u32 {
     match has_qualifier {
@@ -211,7 +211,7 @@ machine bind_slots_loop(
                                         actual.has_qualifier,
                                         actual.static_arg_sym
                                     );
-                                    let from_static: bool = raw == actual.static_arg_sym && actual.static_arg_sym != SYM_INVALID;
+                                    let from_static: bool8 = raw == actual.static_arg_sym && actual.static_arg_sym != SYM_INVALID;
                                     let adjusted: u32 = match !formal.is_requirement_identity && from_static {
                                         true ->
                                             machine_declaration_for_type_slot(
@@ -315,7 +315,7 @@ machine find_type_param_by_name(
 
 machine is_namespace_kind(
     kind: u8
-) -> bool {
+) -> bool8 {
     kind == SYM_KIND_MODULE || kind == SYM_KIND_DATA || kind == SYM_KIND_MACHINE || kind == SYM_KIND_TRAIT || kind == SYM_KIND_BUILTIN_TYPE
 }
 
@@ -327,7 +327,7 @@ public machine resolve_index_subject(
     type_params: @[LocalBinderRow],
     input: IndexSubjectInput
 ) -> u32 {
-    let payload_subject: bool = input.scope_kind == SYM_KIND_VARIANT && input.declared_sym != SYM_INVALID && input.declared_kind == SYM_KIND_FIELD
+    let payload_subject: bool8 = input.scope_kind == SYM_KIND_VARIANT && input.declared_sym != SYM_INVALID && input.declared_kind == SYM_KIND_FIELD
         && input.declared_parent == input.scope_symbol;
     let lexical: u32 = match payload_subject {
         true -> input.declared_sym,
@@ -366,6 +366,6 @@ public machine should_bind_trait_named_slot_arguments(
     argument_count: u64,
     target_symbol: u32,
     target_kind: u8
-) -> bool {
+) -> bool8 {
     argument_count > 0u64 && target_symbol != SYM_INVALID && target_kind == SYM_KIND_TRAIT
 }

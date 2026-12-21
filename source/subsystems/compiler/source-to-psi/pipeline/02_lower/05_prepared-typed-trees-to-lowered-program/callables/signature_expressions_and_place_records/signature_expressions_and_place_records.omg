@@ -32,9 +32,9 @@ public machine validate_applied_definition_head(
 }
 
 public machine merge_constant_owner(
-    has_left: bool,
+    has_left: bool8,
     left: u64,
-    has_right: bool,
+    has_right: bool8,
     right: u64
 ) -> |r|::OwnerMergeResult {
     |r|::merge_constant_owner(has_left, left, has_right, right)
@@ -45,7 +45,7 @@ public machine detect_erased_lifetimes(
     own_count: u64,
     used_regions: @[u64],
     used_count: u64
-) -> bool {
+) -> bool8 {
     |r|::detect_erased_lifetimes(own_regions, own_count, used_regions, used_count)
 }
 

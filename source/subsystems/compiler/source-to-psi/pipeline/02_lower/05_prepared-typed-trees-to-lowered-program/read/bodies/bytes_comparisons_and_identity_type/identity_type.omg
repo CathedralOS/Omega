@@ -11,12 +11,12 @@ public const TYREF_UNSUPPORTED: u64 = 2u64;
 public data TypeRefRow [copy] {
     kind: u64;
     symbol: u64;
-    symbol_valid: bool;
-    is_type_param: bool;
-    has_data_def: bool;
+    symbol_valid: bool8;
+    is_type_param: bool8;
+    has_data_def: bool8;
     def_lifetime_count: u64;
     def_type_param_count: u64;
-    def_all_params_are_type: bool;
+    def_all_params_are_type: bool8;
     lifetime_arg_count: u64;
     arg_start: u64;
     arg_len: u64;
@@ -31,20 +31,20 @@ public data SelectionSpanRow [copy] {
 
 public data BindingRow [copy] {
     parameter: u64;
-    is_type_binding: bool;
+    is_type_binding: bool8;
 }
 
 public data IdentityTypeCheckResult [copy] {
     status: u64;
     consumed_selections: u64;
-    used_stack: bool;
+    used_stack: bool8;
 }
 
 machine in_scope_or_bindings_loop(
     scope_syms: @[u64],
     idx: u64,
     sym: u64
-) -> bool
+) -> bool8
     requires idx <= scope_syms.length
     terminates by scope_syms.length - idx {
     match idx >= scope_syms.length {
@@ -61,7 +61,7 @@ machine in_type_bindings_loop(
     bindings: @[BindingRow],
     idx: u64,
     sym: u64
-) -> bool
+) -> bool8
     requires idx <= bindings.length
     terminates by bindings.length - idx {
     match idx >= bindings.length {
@@ -78,7 +78,7 @@ machine in_type_bindings_loop(
 
 data PushArgsResult [copy] {
     sp: u64;
-    overflow: bool;
+    overflow: bool8;
 }
 
 machine push_rev_args_loop(
@@ -220,7 +220,7 @@ machine check_nested_loop(
                                                                                     },
                                                                                 false -> {
                                                                                     let sel: SelectionSpanRow = selections[sel_idx];
-                                                                                    let bad_sel: bool = sel.source_id != call_source_id || sel.start < prev_end
+                                                                                    let bad_sel: bool8 = sel.source_id != call_source_id || sel.start < prev_end
                                                                                         || sel.start >= sel.end || sel.end > call_end || sel.symbol != r.symbol;
                                                                                     match bad_sel {
                                                                                         true ->
@@ -270,7 +270,7 @@ machine check_nested_loop(
                                                 false ->
                                                     match r.is_type_param {
                                                         true -> {
-                                                            let known: bool = in_scope_or_bindings_loop(scope_syms, 0u64, r.symbol) || in_type_bindings_loop(
+                                                            let known: bool8 = in_scope_or_bindings_loop(scope_syms, 0u64, r.symbol) || in_type_bindings_loop(
                                                                 bindings,
                                                                 0u64,
                                                                 r.symbol
@@ -309,7 +309,7 @@ machine check_nested_loop(
                                                                     },
                                                                 false -> {
                                                                     let sel: SelectionSpanRow = selections[sel_idx];
-                                                                    let bad_sel: bool = sel.source_id != call_source_id || sel.start < prev_end
+                                                                    let bad_sel: bool8 = sel.source_id != call_source_id || sel.start < prev_end
                                                                         || sel.start >= sel.end || sel.end > call_end || sel.symbol != r.symbol;
                                                                     match bad_sel {
                                                                         true ->
@@ -488,11 +488,11 @@ public machine check_identity_type_application(
 // Mirrors the !applied early check in Program::identity_in_template before
 // building substitution arrays.
 public machine identity_template_should_substitute(
-    applied: bool,
-    authored_is_named: bool,
+    applied: bool8,
+    authored_is_named: bool8,
     authored_symbol: u64,
     bindings: @[BindingRow]
-) -> bool {
+) -> bool8 {
     match applied {
         true -> true,
         false -> authored_is_named && in_type_bindings_loop(bindings, 0u64, authored_symbol)

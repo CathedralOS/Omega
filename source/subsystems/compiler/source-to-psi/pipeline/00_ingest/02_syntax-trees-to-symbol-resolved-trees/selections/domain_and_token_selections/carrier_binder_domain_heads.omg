@@ -13,9 +13,9 @@ public const CONSTRAINED_HEAD_ERR_BASE_MISMATCH: u32 = 1u32;
 public const CONSTRAINED_HEAD_RECORD: u32 = 2u32;
 
 machine any_type_param_step(
-    param_is_type: @[bool],
+    param_is_type: @[bool8],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= param_is_type.length
     terminates by param_is_type.length - idx {
     match idx >= param_is_type.length {
@@ -33,8 +33,8 @@ machine any_type_param_step(
     non-generic or const/lifetime-only templates) skip member scanning entirely.
 */
 public machine data_needs_carrier_binder_scan(
-    param_is_type: @[bool]
-) -> bool {
+    param_is_type: @[bool8]
+) -> bool8 {
     any_type_param_step(param_is_type, 0u64)
 }
 
@@ -43,7 +43,7 @@ machine contains_hash_step(
     limit: u64,
     needle: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires limit <= items.length
     requires idx <= limit
     terminates by limit - idx {
@@ -91,7 +91,7 @@ public machine classify_alias_constituent_head(
     per-node vector cloning across nested type references and callable scopes.
 */
 public machine classify_constrained_domain_head(
-    has_qualifier: bool,
+    has_qualifier: bool8,
     carrier_hash: u64,
     type_param_hashes: @[u64],
     hidden_stack: @[u64],

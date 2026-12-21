@@ -28,7 +28,7 @@ public trait Stage06WiringTests {
 }
 
 machine require_ok(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     match cond {
@@ -175,7 +175,7 @@ public machine test_wired_stage06_calls_and_effects_check()
     let op_ret_blks: [|s6_eff_op|::OpEffectBlock; 1] = [|s6_eff_op|::OpEffectBlock { is_return: true, body_must_mask: 0u8, edge_must_mask: 0u8, succ_start: 0u32, succ_end: 0u32 }];
     let op_loop_blks: [|s6_eff_op|::OpEffectBlock; 1] = [|s6_eff_op|::OpEffectBlock { is_return: false, body_must_mask: 0u8, edge_must_mask: 0u8, succ_start: 0u32, succ_end: 1u32 }];
     let loop_succs: [u32; 1] = [0u32];
-    mutable reach_buf: [bool; 2];
+    mutable reach_buf: [bool8; 2];
     mutable dfs_stack: [u32; 4];
     require_ok(|s6_entrypoints|::stage06_effects_has_reachable_normal_return(
         1u64,
@@ -335,7 +335,7 @@ public machine test_wired_all_stage06_subpackage_entrypoints()
 
     // storage/places/{loans,reaching} facades
     require_ok(!|s6_entrypoints|::stage06_loans_access_is_exclusive(0u64));
-    let crossed: [bool; 2] = [false, true];
+    let crossed: [bool8; 2] = [false, true];
     require_ok(|s6_entrypoints|::stage06_reaching_current_extent(0u64, @crossed[..]));
     require_ok(!|s6_entrypoints|::stage06_reaching_current_extent(1u64, @crossed[..]));
 

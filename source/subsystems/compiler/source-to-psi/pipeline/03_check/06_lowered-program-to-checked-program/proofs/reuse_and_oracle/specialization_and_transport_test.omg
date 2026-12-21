@@ -12,7 +12,7 @@ public trait SpecializationAndTransportTests {
 }
 
 machine assert_true(
-    condition: bool
+    condition: bool8
 )
     ensures condition
     crashes? Trap {
@@ -2585,8 +2585,8 @@ public machine test_unbounded_slice_term_proposition_and_proof_dag_transport()
 }
 
 machine fill_bool_slice_step(
-    flags: @mutable [bool],
-    val: bool,
+    flags: @mutable [bool8],
+    val: bool8,
     idx: u64
 )
     requires idx <= flags.length
@@ -2777,7 +2777,7 @@ public machine test_unbounded_slice_unify_requires_pairing_lifting_and_unique_pr
     mutable spec_reqs_40: [u64; 40];
     init_spec_requires_40_step(@mutable spec_reqs_40[..], 40u64, 0u64);
     mutable empty_children: [u64; 1];
-    mutable taken_48: [bool; 48];
+    mutable taken_48: [bool8; 48];
     fill_bool_slice_step(@mutable taken_48[..], true, 0u64);
 
     let pair_ok: u8 = |ro_ep|::reuse_instantiation_pair_requires_clauses_slice(

@@ -87,27 +87,27 @@ public machine validate_refinement_invocation_plan(
 // membership domain selections via `contracts_and_signatures`.
 // Fails closed with `TYPE_REFUSAL_CONTRACT_MISMATCH` / `TYPE_REFUSAL_ARITY_MISMATCH`.
 public machine validate_callable_contract_and_lifetimes(
-    is_new_use: bool,
-    existing_binding_valid: bool,
-    previous_assigned_valid: bool,
+    is_new_use: bool8,
+    existing_binding_valid: bool8,
+    previous_assigned_valid: bool8,
     previous_assigned_contract: u32,
     resolved_contract: u32,
     parameter_contract_kind: u32,
     nominal_path_length: u64,
-    check_pinned_lifetimes: bool,
-    target_valid: bool,
+    check_pinned_lifetimes: bool8,
+    target_valid: bool8,
     target_symbol: u32,
-    target_is_state: bool,
+    target_is_state: bool8,
     target_parent_symbol: u32,
-    has_declared_lifetimes: bool,
+    has_declared_lifetimes: bool8,
     declared_lifetime_count: u64,
     written_lifetime_count: u64,
     invocation_input: |inv_doms|::InvocationClassificationInput,
-    check_invocation: bool,
+    check_invocation: bool8,
     span_start: u64,
     span_end: u64,
     typed: @mutable |tside|::TypedSyntaxSideTable
-) -> bool {
+) -> bool8 {
     typed.metrics.callable_contract_checks = bump_metric_u32(typed.metrics.callable_contract_checks);
     let bind_outcome: |call_inv|::BindUseOutcome = |call_inv|::assign_call_use_contract(
         is_new_use,
@@ -129,7 +129,7 @@ public machine validate_callable_contract_and_lifetimes(
                     false
                 },
                 false -> {
-                    let pin_ok: bool = match check_pinned_lifetimes {
+                    let pin_ok: bool8 = match check_pinned_lifetimes {
                         false -> true,
                         true -> {
                             let pin_check: |sig_life|::PinLifetimeCheck = |sig_life|::validate_pinned_call_lifetimes(
@@ -205,7 +205,7 @@ public machine validate_callable_family_and_membership(
     span_start: u64,
     span_end: u64,
     typed: @mutable |tside|::TypedSyntaxSideTable
-) -> bool {
+) -> bool8 {
     typed.metrics.callable_contract_checks = bump_metric_u32(typed.metrics.callable_contract_checks);
     // Without a finite family every machine parameter must already be closed.
     let family_status: u32 = |run_call|::check_finite_callable_family_parameters(static_argument_count, machine_parameters, family_parameters);
@@ -261,13 +261,13 @@ public machine validate_constructor_and_overload_selection(
     formals: @[|call_sel|::FormalParamRow],
     arguments: @[|call_sel|::CallArgumentRow],
     expected_dispatch: u32,
-    explicit_arity_present: bool,
+    explicit_arity_present: bool8,
     explicit_arity: u32,
-    is_trait_receiver: bool,
+    is_trait_receiver: bool8,
     overload_group: @[|call_sel|::OverloadGroupEntry],
     binder_kinds: @[u32],
     written_argument_count: u64,
-    check_package_ctor: bool,
+    check_package_ctor: bool8,
     declaration_symbol: u32,
     active_case_symbol: u32,
     package_fields: @[|pkg_ctor|::PackageFieldOwnerRow],
@@ -305,7 +305,7 @@ public machine validate_constructor_and_overload_selection(
                     0u32
                 },
                 false -> {
-                    let pkg_ok: bool = match check_package_ctor {
+                    let pkg_ok: bool8 = match check_package_ctor {
                         false -> true,
                         true -> {
                             let pkg_status: u32 = |pkg_ctor|::validate_package_construction(
@@ -358,9 +358,9 @@ public machine validate_constructor_and_overload_selection(
 // Infers array literal carrier via `constructor_applications/constructor_inference`.
 public machine infer_array_carrier_canonical(
     element_types: @[u32],
-    has_destination: bool,
-    receiving_valid: bool,
-    receiving_is_slice: bool,
+    has_destination: bool8,
+    receiving_valid: bool8,
+    receiving_is_slice: bool8,
     receiving_element_type: u32
 ) -> |ctor_inf|::ArrayCarrierResult {
     |ctor_inf|::infer_array_literal_carrier(element_types, has_destination, receiving_valid, receiving_is_slice, receiving_element_type)
@@ -374,12 +374,12 @@ public machine validate_cohort_refinement_and_escapes(
     completed_count: u64,
     base_trait_machines: @[|decl_trait|::BaseTraitMachine],
     refinement_clause: |decl_trait|::RefinementClauseInput,
-    check_refinement: bool,
+    check_refinement: bool8,
     escape_events: @[|decl_trait|::EscapeEventRow],
     span_start: u64,
     span_end: u64,
     typed: @mutable |tside|::TypedSyntaxSideTable
-) -> bool
+) -> bool8
     requires machine_frontier <= total_machines {
     typed.metrics.callable_contract_checks = bump_metric_u32(typed.metrics.callable_contract_checks);
     let cohort_plan: |decl_cohort|::CohortMachineDispatchPlan = |decl_cohort|::plan_cohort_machine_dispatch(total_machines, machine_frontier, completed_count);
@@ -389,7 +389,7 @@ public machine validate_cohort_refinement_and_escapes(
         false -> {}
     };
 
-    let refinement_ok: bool = match check_refinement {
+    let refinement_ok: bool8 = match check_refinement {
         false -> true,
         true -> {
             mutable seen_names: [u32; SEEN_REFINEMENT_CAPACITY];
@@ -433,7 +433,7 @@ public machine validate_cohort_refinement_and_escapes(
 // Joins constant expression types via `declarations_and_progress/cohort_dispatch_and_const_lookup`.
 public machine join_const_types_canonical(
     entries: @[|decl_cohort|::TypeJoinEntry],
-    require_all_present: bool
+    require_all_present: bool8
 ) -> |decl_cohort|::TypeJoinOutcome {
     |decl_cohort|::join_constant_expression_types(entries, require_all_present)
 }
@@ -442,12 +442,12 @@ public machine join_const_types_canonical(
 // fields via `stage03_selections`.
 public machine validate_operator_and_equality_selection(
     operator_counts: |sel_op|::OperatorSelectionCounts,
-    check_operator: bool,
+    check_operator: bool8,
     core_binary_input: |sel_op|::CoreBinaryInput,
-    check_synthesized_eq: bool,
+    check_synthesized_eq: bool8,
     application_identity: u64,
-    is_quotient: bool,
-    is_evidence: bool,
+    is_quotient: bool8,
+    is_evidence: bool8,
     visiting_identities: @[u64],
     synthesized_fields: @[|sel_eq|::SynthesizedFieldRow],
     span_start: u64,
@@ -457,7 +457,7 @@ public machine validate_operator_and_equality_selection(
     requires synthesized_fields.length <= 1048576u64 {
     let core_meaning: u32 = |sel_op|::classify_core_binary_meaning(core_binary_input);
 
-    let operator_ok: bool = match check_operator {
+    let operator_ok: bool8 = match check_operator {
         false -> true,
         true -> {
             let outcome: u32 = |sel_op|::classify_operator_selection_outcome(operator_counts);
@@ -508,10 +508,10 @@ public machine validate_operator_and_equality_selection(
 public machine classify_equality_pair_canonical(
     left_type_handle: u32,
     right_type_handle: u32,
-    left_has_data: bool,
-    right_has_data: bool,
-    left_is_implicit_enum: bool,
-    identities_equal: bool
+    left_has_data: bool8,
+    right_has_data: bool8,
+    left_is_implicit_enum: bool8,
+    identities_equal: bool8
 ) -> |sel_eq|::EqualityOperandPairOutcome {
     |sel_eq|::classify_equality_operand_pair(left_type_handle, right_type_handle, left_has_data, right_has_data, left_is_implicit_enum, identities_equal)
 }
@@ -521,20 +521,20 @@ public machine classify_equality_pair_canonical(
 // Fails closed with `TYPE_REFUSAL_INVALID_ATOMIC_ORDERING` / `TYPE_REFUSAL_DOMAIN_CONSTRAINT`
 // / `TYPE_REFUSAL_TYPE_MISMATCH`.
 public machine validate_atomic_call_and_item_rules(
-    check_atomic: bool,
+    check_atomic: bool8,
     atomic_input: |atomics|::AtomicCallInput,
     atomic_args: @[|atomics|::AtomicArgRow],
-    check_domain_header: bool,
+    check_domain_header: bool8,
     domain_header: |item_rules|::DomainHeaderRow,
     asserted_multiplicity: u8,
     actual_multiplicity: u8,
-    check_body_completion: bool,
+    check_body_completion: bool8,
     body_check: |item_mach|::BodyCompletionCheck,
     span_start: u64,
     span_end: u64,
     typed: @mutable |tside|::TypedSyntaxSideTable
-) -> bool {
-    let atomic_ok: bool = match check_atomic {
+) -> bool8 {
+    let atomic_ok: bool8 = match check_atomic {
         false -> true,
         true -> {
             typed.metrics.atomic_checks = bump_metric_u32(typed.metrics.atomic_checks);
@@ -558,7 +558,7 @@ public machine validate_atomic_call_and_item_rules(
     transition !atomic_ok {
         true -> false,
         false -> {
-            let domain_ok: bool = match check_domain_header {
+            let domain_ok: bool8 = match check_domain_header {
                 false -> true,
                 true -> {
                     typed.metrics.domain_checks = bump_metric_u32(typed.metrics.domain_checks);

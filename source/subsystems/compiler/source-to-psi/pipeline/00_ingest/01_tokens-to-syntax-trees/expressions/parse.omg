@@ -153,7 +153,7 @@ public data ExpressionResult [copy] {
 machine delimiter(
     cursor: |input|::ParserCursor,
     code: u8
-) -> bool {
+) -> bool8 {
     // A single colon terminates a complete expression before a label or fact separator.
     let compound: |operators|::Infix = |operators|::compound_operator(code);
     compound.precedence > 0 || cursor.pos >= cursor.end || code == |input|::PUNCT_RIGHT_BRACKET || code == |input|::PUNCT_RIGHT_BRACE || code == |input|::PUNCT_RIGHT_PAREN
@@ -196,7 +196,7 @@ public data Frame [copy] {
     case Prefix(prefix: |unary|::Prefix, location: |rel|::SyntaxSourceSpan);
     case ArrayLiteral(byte_start: u64, value_base: u64);
     case IndexStart(site: IndexSite);
-    case IndexEnd(site: IndexSite, start: |rel|::PageHandle, end_inclusive: bool);
+    case IndexEnd(site: IndexSite, start: |rel|::PageHandle, end_inclusive: bool8);
     case Binary(left: |rel|::PageHandle, infix: |operators|::Infix, span: |rel|::SyntaxSourceSpan);
 }
 
@@ -244,8 +244,8 @@ public data Step [copy] {
 public data Goal [copy] {
     case Expression;
     case ConstInteger;
-    case ProofFact(logical: bool);
-    case NoStructLiteral(logical: bool);
+    case ProofFact(logical: bool8);
+    case NoStructLiteral(logical: bool8);
     case NoStructLiteralOrMembership;
     case PatternComponent;
 }
@@ -254,7 +254,7 @@ public data Goal [copy] {
 // probe and its fallback fact. Nested constant goals do not inherit it.
 machine allows_logical_subject(
     goal: Goal
-) -> bool {
+) -> bool8 {
     match goal {
         Goal::ProofFact { logical } -> logical,
         Goal::NoStructLiteral { logical } -> logical,
@@ -267,7 +267,7 @@ machine allows_logical_subject(
 machine prefixes_complete(
     stack: @ExpressionStack,
     depth: u64
-) -> bool {
+) -> bool8 {
     depth == stack.base || (depth > stack.base && depth <= stack.frames.length && !(stack.frames[depth - 1] in Frame::Prefix))
 }
 
@@ -331,14 +331,14 @@ public machine advance(
             transition result {
                 ExpressionResult::Parsed { handle, rest } -> {
                     let code: u8 = |input|::cursor_code(stream, rest);
-                    let has_arguments: bool = |generic|::at_expression_arguments(stream, rest);
+                    let has_arguments: bool8 = |generic|::at_expression_arguments(stream, rest);
                     // Test the entire name before rewriting references to enclosing bindings.
-                    let pattern: bool = code == |input|::PUNCT_LEFT_BRACE && at_pattern_head(stream, table, handle, stack, depth);
+                    let pattern: bool8 = code == |input|::PUNCT_LEFT_BRACE && at_pattern_head(stream, table, handle, stack, depth);
                     // A call first derives its static target from the written
                     // name. An enclosing group will return the operand again.
                     match stack.matches.bound > 0 && !pattern && !has_arguments && code != |input|::PUNCT_LEFT_PAREN && !(stack.goal in Goal::ConstInteger) {
                         true -> {
-                            let grouped: bool = code == |input|::PUNCT_RIGHT_PAREN && depth > stack.base && depth <= stack.frames.length && (stack.frames[depth - 1] in Frame::Group);
+                            let grouped: bool8 = code == |input|::PUNCT_RIGHT_PAREN && depth > stack.base && depth <= stack.frames.length && (stack.frames[depth - 1] in Frame::Group);
                             match !grouped {
                                 true -> {
                                     |arms|::rewrite_name(source, @stack.matches, table, handle);
@@ -494,7 +494,7 @@ machine refuse(
 machine outer_chain(
     stack: @ExpressionStack,
     depth: u64
-) -> bool
+) -> bool8
     terminates by depth {
     transition {
         depth == stack.base -> true,
@@ -509,8 +509,8 @@ machine outer_chain(
 machine accepts_membership(
     stack: @ExpressionStack,
     depth: u64
-) -> bool {
-    let restricted: bool = (stack.goal in Goal::ProofFact) || (stack.goal in Goal::NoStructLiteralOrMembership) || (stack.goal in Goal::ConstInteger);
+) -> bool8 {
+    let restricted: bool8 = (stack.goal in Goal::ProofFact) || (stack.goal in Goal::NoStructLiteralOrMembership) || (stack.goal in Goal::ConstInteger);
     transition {
         restricted && outer_chain(stack, depth) -> false,
         depth == stack.base -> true,
@@ -536,7 +536,7 @@ machine chain_operand(
     rest: |input|::ParserCursor
 ) -> Step {
     let found: |operators|::Operator = |operators|::next_operator(stream, rest);
-    let stop: bool = (stack.goal in Goal::ConstInteger) && |operators|::ends_static_argument(found.infix) && outer_chain(stack, depth);
+    let stop: bool8 = (stack.goal in Goal::ConstInteger) && |operators|::ends_static_argument(found.infix) && outer_chain(stack, depth);
     let next: |operators|::Operator = match stop {
         true -> |operators|::Operator { rest: rest, .. },
         false -> found
@@ -631,7 +631,7 @@ machine chain_operand(
                         Frame::Binary { left, infix, span } -> {
                             transition {
                                 |operators|::is_comparison(infix) && |operators|::is_comparison(next.infix) -> {
-                                    let call: bool = (infix.operator in |values|::BinaryOperator::Less) && (next.infix.operator in |values|::BinaryOperator::Greater)
+                                    let call: bool8 = (infix.operator in |values|::BinaryOperator::Less) && (next.infix.operator in |values|::BinaryOperator::Greater)
                                         && |input|::cursor_code(stream, next.rest) == |input|::PUNCT_LEFT_PAREN;
                                     transition call {
                                         true -> refuse(ExpressionError::GenericCall, rest),
@@ -654,15 +654,15 @@ machine chain_operand(
         },
         _ -> {
             let index: u64 = right.arena_index as u64;
-            let extra_member: bool = |input|::at_path_member(stream, rest) && index > 0 && index <= table.nodes.length && (table.nodes[index - 1] in |values|::ExpressionNode::Member);
+            let extra_member: bool8 = |input|::at_path_member(stream, rest) && index > 0 && index <= table.nodes.length && (table.nodes[index - 1] in |values|::ExpressionNode::Member);
             // At the outer level the contract parser owns the next word or body.
-            let end_clause: bool = before_body(stack.goal) && (code == |input|::PUNCT_LEFT_BRACE || |tokens|::compact_is_identifier_for_parser(code)
+            let end_clause: bool8 = before_body(stack.goal) && (code == |input|::PUNCT_LEFT_BRACE || |tokens|::compact_is_identifier_for_parser(code)
                 || code == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_ARROW);
             // The statement parser diagnoses a missing semicolon at the
             // next name or consumes a nested declaration after a result.
             // A static argument probe also needs the next word intact
             // so it can reject a missing comma at the original separator.
-            let adjacent: bool = ((stack.goal in Goal::Expression) || (stack.goal in Goal::ConstInteger)) && |tokens|::compact_is_identifier_for_parser(code)
+            let adjacent: bool8 = ((stack.goal in Goal::Expression) || (stack.goal in Goal::ConstInteger)) && |tokens|::compact_is_identifier_for_parser(code)
                 && next.infix.precedence == 0;
             transition depth == stack.base && (adjacent || stop || end_clause || delimiter(rest, code) || |tokens|::compact_is_numeric(code) || code == |tokens|::KIND_STRING_LITERAL
                     || extra_member) {
@@ -1082,7 +1082,7 @@ machine finish_arguments(
 
 machine range_separator(
     code: u8
-) -> bool {
+) -> bool8 {
     code == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_DOT_DOT || code == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_DOT_DOT_EQUAL
 }
 
@@ -1118,7 +1118,7 @@ machine range_end(
     start: |rel|::PageHandle,
     separator: |input|::ParserCursor
 ) -> Step {
-    let inclusive: bool = |input|::cursor_code(stream, separator) == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_DOT_DOT_EQUAL;
+    let inclusive: bool8 = |input|::cursor_code(stream, separator) == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_DOT_DOT_EQUAL;
     let after: |input|::ParserCursor = |input|::cursor_advance(stream, separator);
     transition {
         |input|::cursor_code(stream, after) != |input|::PUNCT_RIGHT_BRACKET ->
@@ -1135,7 +1135,7 @@ machine finish_range(
     site: IndexSite,
     start: |rel|::PageHandle,
     end: |rel|::PageHandle,
-    inclusive: bool,
+    inclusive: bool8,
     closing: |input|::ParserCursor
 ) -> Step {
     let bounds: |values|::TableRangeExpression = |values|::TableRangeExpression { start: start, end: end, end_inclusive: inclusive };
@@ -1349,7 +1349,7 @@ machine append_utf16(
     index: u64,
     prefix: u32,
     remaining: u8
-) -> bool
+) -> bool8
     requires index <= bytes.length
     terminates by bytes.length - index {
     transition index == bytes.length {
@@ -1380,7 +1380,7 @@ machine append_utf16(
         table: @mutable |values|::ExpressionTable,
         generation: u32,
         scalar: u32
-    ) -> bool {
+    ) -> bool8 {
         transition {
             scalar <= 0xFFFFu32 -> |values|::append_integer_element(table, generation, scalar as u16),
             scalar <= 0x10FFFFu32 -> {
@@ -1419,7 +1419,7 @@ public machine push_value(
     lists: @mutable ExpressionLists,
     pending: @mutable [|rel|::PageHandle],
     value: |rel|::PageHandle
-) -> bool {
+) -> bool8 {
     let index: u64 = lists.pending_count;
     transition index < pending.length {
         true -> {
@@ -1535,7 +1535,7 @@ machine equality_operand(
     stack: @ExpressionStack,
     depth: u64,
     rest: |input|::ParserCursor
-) -> bool
+) -> bool8
     terminates by depth {
     let code: u8 = |input|::cursor_code(stream, rest);
     transition {
@@ -1567,7 +1567,7 @@ public machine accepts_type_operand(
     stack: @ExpressionStack,
     depth: u64,
     rest: |input|::ParserCursor
-) -> bool {
+) -> bool8 {
     let code: u8 = |input|::cursor_code(stream, rest);
     transition {
         !equality_operand(stream, stack, depth, rest) -> false,
@@ -1648,7 +1648,7 @@ machine primary_name_value(
             }
         }
     };
-    let candidate: bool = match |input|::after_static_argument_list(stream, opening) {
+    let candidate: bool8 = match |input|::after_static_argument_list(stream, opening) {
         |input|::StaticArgumentEnd::Closed { rest as after,.. } -> accepts_type_operand(source, stream, stack, depth, after),
         _ -> false
     };
@@ -1683,7 +1683,7 @@ machine at_pattern_head(
     handle: |rel|::PageHandle,
     stack: @ExpressionStack,
     depth: u64
-) -> bool {
+) -> bool8 {
     transition {
         depth == stack.base && depth < stack.starts.length && stack.goal in Goal::PatternComponent -> |records|::is_head(table, handle, stack.starts[depth]),
         depth <= stack.base || depth > stack.frames.length -> false,
@@ -1735,7 +1735,7 @@ machine begin_named_pattern(
 
 machine before_body(
     goal: Goal
-) -> bool {
+) -> bool8 {
     (goal in Goal::ProofFact) || (goal in Goal::NoStructLiteral) || (goal in Goal::NoStructLiteralOrMembership) || (goal in Goal::PatternComponent)
 }
 
@@ -1743,7 +1743,7 @@ machine starts_constructor(
     code: u8,
     stack: @ExpressionStack,
     depth: u64
-) -> bool {
+) -> bool8 {
     code == |input|::PUNCT_LEFT_BRACE && allows_constructor(stack, depth)
 }
 
@@ -1875,7 +1875,7 @@ machine constructor_fields(
 machine allows_constructor(
     stack: @ExpressionStack,
     depth: u64
-) -> bool
+) -> bool8
     terminates by depth {
     transition depth > stack.base && depth <= stack.frames.length {
         false -> !before_body(stack.goal),
@@ -2055,7 +2055,7 @@ machine match_arms(
 public machine starts_positional_arm(
     stream: @|tokens|::CompactTokenStream,
     cursor: |input|::ParserCursor
-) -> bool {
+) -> bool8 {
     cursor.pos < cursor.end && cursor.end <= stream.kinds.length && |positional|::starts_positional_arm(@stream.kinds[cursor.pos..cursor.end])
 }
 
@@ -2212,7 +2212,7 @@ machine named_pattern(
     depth: u64,
     frame: |arms|::Frame,
     first: u64,
-    after_field: bool
+    after_field: bool8
 ) -> Step {
     mutable next: |arms|::Frame = frame;
     transition |named_fields|::parse(source, stream, cursor, @mutable stack.match_fields, @mutable next, first, after_field) {

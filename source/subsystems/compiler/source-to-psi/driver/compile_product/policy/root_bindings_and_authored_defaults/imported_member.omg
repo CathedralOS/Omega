@@ -26,9 +26,9 @@ public machine candidates(
             // member of this file. Preserve same-file visibility failures.
             match product.symbol_name[i] == name && product.symbol_kind[i] == |symbols|::KIND_MACHINE && (product.symbol_parent[i] == scope || product.machine_name_spans[i].source_id == source_id) {
                 true -> {
-                    let selected: bool = product.machine_name_spans[i].source_id == source_id && product.machine_name_spans[i].span.start < product.machine_name_spans[i].span.end
+                    let selected: bool8 = product.machine_name_spans[i].source_id == source_id && product.machine_name_spans[i].span.start < product.machine_name_spans[i].span.end
                         && product.machine_name_spans[i].span.end <= length;
-                    let visible: bool = selected && product.symbol_parent[i] == scope && product.symbol_decl_index[i] != |symbols|::NO_ROOT_DECLARATION
+                    let visible: bool8 = selected && product.symbol_parent[i] == scope && product.symbol_decl_index[i] != |symbols|::NO_ROOT_DECLARATION
                         && product.machine_overloads[i].free && !product.installed_machine_header[i] && product.machine_attached_data[i] == |symbols|::SYMBOL_NONE;
                     let row: |bindings|::MachineBindingCandidate = |bindings|::MachineBindingCandidate {
                         symbol_id: i + 1,

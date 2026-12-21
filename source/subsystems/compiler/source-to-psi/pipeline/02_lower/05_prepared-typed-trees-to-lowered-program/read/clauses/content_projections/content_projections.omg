@@ -29,56 +29,56 @@ public const FIELD_NAME_OTHER: u64 = 4u64;
 
 public data ConformanceEdge [copy] {
     trait_vocab: u64;
-    requirement_is_project: bool;
-    requirement_matches_resolved: bool;
-    has_resolved_trait: bool;
-    has_alias: bool;
-    has_via: bool;
-    has_external_binding: bool;
+    requirement_is_project: bool8;
+    requirement_matches_resolved: bool8;
+    has_resolved_trait: bool8;
+    has_alias: bool8;
+    has_via: bool8;
+    has_external_binding: bool8;
     trait_lifetime_arg_count: u64;
     applied_substitution_count: u64;
 }
 
 public data ProjectionHeaderInput [copy] {
-    machine_present: bool;
-    machine_is_entered: bool;
-    served: bool;
+    machine_present: bool8;
+    machine_is_entered: bool8;
+    served: bool8;
     attached_domain_symbol: u64;
     domain_symbol: u64;
     domain_semantic_id: u64;
-    domain_same_package: bool;
+    domain_same_package: bool8;
     domain_type_param_count: u64;
     domain_index_arg_count: u64;
     domain_projection_count: u64;
-    domain_unique_projection_matches: bool;
+    domain_unique_projection_matches: bool8;
     conformance_count: u64;
     first_conformance: ConformanceEdge;
     subject_param_count: u64;
-    subject_is_shared_ref: bool;
-    subject_is_const: bool;
-    subject_is_mutable: bool;
-    subject_is_erased: bool;
-    owner_identity_valid: bool;
+    subject_is_shared_ref: bool8;
+    subject_is_const: bool8;
+    subject_is_mutable: bool8;
+    subject_is_erased: bool8;
+    owner_identity_valid: bool8;
     owner_identity: u64;
-    referee_identity_valid: bool;
+    referee_identity_valid: bool8;
     referee_identity: u64;
-    domain_target_identity_valid: bool;
+    domain_target_identity_valid: bool8;
     domain_target_identity: u64;
-    algebra_identity_valid: bool;
+    algebra_identity_valid: bool8;
     algebra_identity: u64;
-    return_identity_valid: bool;
+    return_identity_valid: bool8;
     return_identity: u64;
-    carrier_is_generic_lifetime_data: bool;
-    carrier_data_matches_base: bool;
+    carrier_is_generic_lifetime_data: bool8;
+    carrier_data_matches_base: bool8;
     carrier_data_type_param_count: u64;
     carrier_data_lifetime_count: u64;
     machine_lifetime_count: u64;
     owner_lifetime_arg_count: u64;
-    algebra_is_generic: bool;
+    algebra_is_generic: bool8;
     algebra_base_vocab: u64;
     algebra_type_arg_count: u64;
     algebra_lifetime_arg_count: u64;
-    algebra_param_identity_valid: bool;
+    algebra_param_identity_valid: bool8;
     algebra_param_identity: u64;
 }
 
@@ -94,42 +94,42 @@ public data ProjectionHeaderResult [copy] {
 public data BodyFieldEntry [copy] {
     written_name: u64;
     declared_name: u64;
-    field_resolved: bool;
+    field_resolved: bool8;
     expr_id: u64;
 }
 
 public data ProjectionBodyInput [copy] {
-    has_termination_premises: bool;
-    has_ranking_witness: bool;
-    supply_is_checked_body: bool;
-    purpose_is_runtime: bool;
-    structural_type_equations_pending: bool;
+    has_termination_premises: bool8;
+    has_ranking_witness: bool8;
+    supply_is_checked_body: bool8;
+    purpose_is_runtime: bool8;
+    structural_type_equations_pending: bool8;
     admitted_same_stack_bytes: u64;
-    body_is_present: bool;
-    body_is_complete: bool;
+    body_is_present: bool8;
+    body_is_complete: bool8;
     type_param_count: u64;
     conformance_bound_count: u64;
     declared_type_equation_count: u64;
-    asm_target_is_any: bool;
+    asm_target_is_any: bool8;
     owned_data_count: u64;
     invoke_count: u64;
     machine_contract_count: u64;
     state_contract_count: u64;
-    suspends: bool;
-    blocks: bool;
-    has_spelling: bool;
-    has_lexical_region_origin: bool;
-    service_reach_is_installation_bound: bool;
-    service_reach_nonempty: bool;
-    has_returned_expr: bool;
-    returned_expr_valid: bool;
-    returned_is_struct_literal: bool;
-    zero_omitted_fields: bool;
-    has_case_symbol_or_name: bool;
-    has_application_type: bool;
-    application_type_identity_valid: bool;
+    suspends: bool8;
+    blocks: bool8;
+    has_spelling: bool8;
+    has_lexical_region_origin: bool8;
+    service_reach_is_installation_bound: bool8;
+    service_reach_nonempty: bool8;
+    has_returned_expr: bool8;
+    returned_expr_valid: bool8;
+    returned_is_struct_literal: bool8;
+    zero_omitted_fields: bool8;
+    has_case_symbol_or_name: bool8;
+    has_application_type: bool8;
+    application_type_identity_valid: bool8;
     application_type_identity: u64;
-    constructor_definition_exists: bool;
+    constructor_definition_exists: bool8;
     subject_param_count: u64;
 }
 
@@ -141,7 +141,7 @@ public data BodyFieldLookup [copy] {
 public data ProjectionBodyResult [copy] {
     status: u64;
     algebra_kind: u64;
-    interval_is_empty: bool;
+    interval_is_empty: bool8;
     first_expr_id: u64;
     second_expr_id: u64;
 }
@@ -164,7 +164,7 @@ machine u64_slice_contains_loop(
     limit: u64,
     needle: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires limit <= items.length
     requires idx <= limit
     terminates by limit - idx {
@@ -183,7 +183,7 @@ machine check_lifetime_args_loop(
     owner_lifetimes: @[u64],
     count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires count <= owner_lifetimes.length
     requires idx <= count
     terminates by count - idx {
@@ -191,8 +191,8 @@ machine check_lifetime_args_loop(
         false -> true,
         true -> {
             let arg: u64 = owner_lifetimes[idx];
-            let bound: bool = u64_slice_contains_loop(machine_lifetimes, machine_lifetimes.length, arg, 0u64);
-            let dup: bool = u64_slice_contains_loop(owner_lifetimes, idx, arg, 0u64);
+            let bound: bool8 = u64_slice_contains_loop(machine_lifetimes, machine_lifetimes.length, arg, 0u64);
+            let dup: bool8 = u64_slice_contains_loop(owner_lifetimes, idx, arg, 0u64);
             match bound && !dup {
                 false -> false,
                 true -> check_lifetime_args_loop(machine_lifetimes, owner_lifetimes, count, idx + 1u64)
@@ -311,7 +311,7 @@ machine check_projection_header_carrier(
         domain_semantic_id: 0u64
     };
 
-    let carrier_ok: bool = match input.carrier_is_generic_lifetime_data {
+    let carrier_ok: bool8 = match input.carrier_is_generic_lifetime_data {
         true ->
             match input.carrier_data_matches_base && input.carrier_data_type_param_count == 0u64 && input.carrier_data_lifetime_count == input.owner_lifetime_arg_count
                     && input.machine_lifetime_count == input.owner_lifetime_arg_count && input.owner_lifetime_arg_count <= owner_lifetimes.length {
@@ -321,7 +321,7 @@ machine check_projection_header_carrier(
         false -> input.machine_lifetime_count == 0u64 && input.domain_target_identity_valid && input.owner_identity == input.domain_target_identity
     };
 
-    let target_missing: bool = !input.carrier_is_generic_lifetime_data && input.machine_lifetime_count == 0u64 && !input.domain_target_identity_valid;
+    let target_missing: bool8 = !input.carrier_is_generic_lifetime_data && input.machine_lifetime_count == 0u64 && !input.domain_target_identity_valid;
     match target_missing {
         true -> err_foreign,
         false ->
@@ -460,7 +460,7 @@ machine find_body_field_loop(
             },
         true -> {
             let entry: BodyFieldEntry = fields[idx];
-            let matches_entry: bool = entry.written_name == target_name && entry.field_resolved && entry.declared_name == target_name;
+            let matches_entry: bool8 = entry.written_name == target_name && entry.field_resolved && entry.declared_name == target_name;
             match matches_entry {
                 false -> find_body_field_loop(fields, target_name, idx + 1u64, found_count, found_expr),
                 true ->
@@ -496,7 +496,7 @@ public machine check_closed_projection_body(
     match body.has_termination_premises || body.has_ranking_witness {
         true -> err_violation,
         false -> {
-            let effect_free: bool = body.supply_is_checked_body && body.purpose_is_runtime && !body.structural_type_equations_pending && body.admitted_same_stack_bytes == 0u64
+            let effect_free: bool8 = body.supply_is_checked_body && body.purpose_is_runtime && !body.structural_type_equations_pending && body.admitted_same_stack_bytes == 0u64
                 && body.body_is_present && body.body_is_complete && body.type_param_count == 0u64 && body.conformance_bound_count == 0u64 && body.declared_type_equation_count == 0u64
                 && body.asm_target_is_any && body.owned_data_count == 0u64 && body.invoke_count == 0u64 && body.machine_contract_count == 0u64
                 && body.state_contract_count == 0u64 && !body.suspends && !body.blocks && !body.has_spelling && !body.has_lexical_region_origin

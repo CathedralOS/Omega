@@ -16,7 +16,7 @@ public machine reports_watch_poll_interval_ms(
 }
 
 public machine reports_effective_threshold_ms(
-    env_valid: bool,
+    env_valid: bool8,
     env_ms: u64,
     timings_active_count: u64
 ) -> |sc|::ThresholdConfig {
@@ -31,7 +31,7 @@ public machine reports_empty_point_refutation(
 public machine reports_resolve_point(
     blocks: @[|bw|::BlockTail],
     block_id: u64,
-    at_end: bool
+    at_end: bool8
 ) -> |bw|::ResolvedPoint {
     |bw|::resolve_point(blocks, block_id, at_end)
 }

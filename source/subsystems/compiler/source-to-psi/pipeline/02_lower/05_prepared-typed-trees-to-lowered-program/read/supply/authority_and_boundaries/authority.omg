@@ -1,14 +1,14 @@
 public data DomainInfo [copy] {
     issuance: u64;
-    route_allowed: bool;
-    has_predicates: bool;
-    has_prerequisites: bool;
-    byte_pred_holds_empty: bool;
+    route_allowed: bool8;
+    has_predicates: bool8;
+    has_prerequisites: bool8;
+    byte_pred_holds_empty: bool8;
 }
 
 public data ValueDesc [copy] {
-    is_record: bool;
-    is_callable: bool;
+    is_record: bool8;
+    is_callable: bool8;
     record_id: u64;
     domain_count: u64;
     domains: [u64; 4];
@@ -16,22 +16,22 @@ public data ValueDesc [copy] {
 
 public data RecordShapeDesc [copy] {
     shape_kind: u64;
-    has_erased_zero_case: bool;
+    has_erased_zero_case: bool8;
     field_count: u64;
     field_values: [ValueDesc; 4];
-    field_byte_pred_holds_empty: [bool; 4];
+    field_byte_pred_holds_empty: [bool8; 4];
     element_value: ValueDesc;
-    array_zero_length: bool;
+    array_zero_length: bool8;
     element_view_access: u64;
-    byte_seq_borrowed: bool;
-    byte_seq_shared_readable: bool;
+    byte_seq_borrowed: bool8;
+    byte_seq_shared_readable: bool8;
     atomic_domain_count: u64;
     atomic_domains: [u64; 4];
 }
 
 public data ZeroItem [copy] {
     value: ValueDesc;
-    contained: bool;
+    contained: bool8;
 }
 
 public machine access_read(
@@ -224,7 +224,7 @@ public const MAX_AUTH_RECORDS: u64 = 1048576u64;
 const AUTH_MEASURE_STRIDE: u64 = 1048577u64;
 
 machine zero_bool_slice(
-    buf: @mutable [bool],
+    buf: @mutable [bool8],
     count: u64,
     idx: u64
 )
@@ -252,7 +252,7 @@ machine authorized_domains_loop(
     match idx < count && idx < domains.length {
         true -> {
             let d: u64 = domains[idx];
-            let planned: bool = match d < domain_table.length {
+            let planned: bool8 = match d < domain_table.length {
                 true -> domain_table[d].issuance == issuance_planned(),
                 false -> false
             };
@@ -291,7 +291,7 @@ machine push_fields_rep_loop(
     idx: u64,
     pending: @mutable [ValueDesc],
     sp: @mutable u64
-) -> bool
+) -> bool8
     requires idx <= fields.length
     terminates by fields.length - idx {
     match idx < count && idx < fields.length {
@@ -359,7 +359,7 @@ machine rep_read_loop(
     pending: @mutable [ValueDesc],
     sp: @mutable u64,
     cur_sp: u64,
-    visited: @mutable [bool],
+    visited: @mutable [bool8],
     rem_unvisited: u64
 ) -> u64
     requires pending.length <= MAX_AUTH_PENDING
@@ -415,7 +415,7 @@ public machine representation_read_authorized_into(
     domain_table: @[DomainInfo],
     records: @[RecordShapeDesc],
     pending: @mutable [ValueDesc],
-    visited: @mutable [bool]
+    visited: @mutable [bool8]
 ) -> u64 {
     // Fast path for non-record values: zero worklist setup.
     match !root.is_record {
@@ -439,7 +439,7 @@ public machine representation_read_authorized(
     records: @[RecordShapeDesc]
 ) -> u64 {
     mutable pending: [ValueDesc; 16];
-    mutable visited: [bool; 16];
+    mutable visited: [bool8; 16];
     representation_read_authorized_into(root, domain_table, records, @mutable pending[..], @mutable visited[..])
 }
 
@@ -447,8 +447,8 @@ machine check_zero_domains_loop(
     domains: @[u64],
     count: u64,
     idx: u64,
-    contained: bool,
-    is_establishment: bool,
+    contained: bool8,
+    is_establishment: bool8,
     domain_table: @[DomainInfo]
 ) -> u64
     requires idx <= domains.length
@@ -488,10 +488,10 @@ machine check_zero_domains_loop(
 }
 
 machine any_field_fails_empty_bytes_loop(
-    flags: @[bool],
+    flags: @[bool8],
     count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= flags.length
     terminates by flags.length - idx {
     match idx < count && idx < flags.length {
@@ -509,13 +509,13 @@ machine any_domain_fails_empty_bytes_loop(
     count: u64,
     idx: u64,
     domain_table: @[DomainInfo]
-) -> bool
+) -> bool8
     requires idx <= domains.length
     terminates by domains.length - idx {
     match idx < count && idx < domains.length {
         true -> {
             let d: u64 = domains[idx];
-            let fail: bool = match d < domain_table.length {
+            let fail: bool8 = match d < domain_table.length {
                 true -> !domain_table[d].byte_pred_holds_empty,
                 false -> false
             };
@@ -534,7 +534,7 @@ machine push_zero_fields_loop(
     idx: u64,
     pending: @mutable [ZeroItem],
     sp: @mutable u64
-) -> bool
+) -> bool8
     requires idx <= fields.length
     terminates by fields.length - idx {
     match idx < count && idx < fields.length {
@@ -636,13 +636,13 @@ machine expand_missing_zero_record(
 }
 
 machine missing_zero_loop(
-    is_establishment: bool,
+    is_establishment: bool8,
     domain_table: @[DomainInfo],
     records: @[RecordShapeDesc],
     pending: @mutable [ZeroItem],
     sp: @mutable u64,
     cur_sp: u64,
-    visited: @mutable [bool],
+    visited: @mutable [bool8],
     rem_unvisited: u64
 ) -> u64
     requires pending.length <= MAX_AUTH_PENDING
@@ -720,11 +720,11 @@ machine missing_zero_loop(
 
 public machine check_zero_established_into(
     root: ValueDesc,
-    is_establishment: bool,
+    is_establishment: bool8,
     domain_table: @[DomainInfo],
     records: @[RecordShapeDesc],
     pending: @mutable [ZeroItem],
-    visited: @mutable [bool]
+    visited: @mutable [bool8]
 ) -> u64 {
     // Fast path for non-record values: no worklist required.
     match !root.is_record {
@@ -754,12 +754,12 @@ public machine check_zero_established_into(
 
 public machine check_zero_established(
     root: ValueDesc,
-    is_establishment: bool,
+    is_establishment: bool8,
     domain_table: @[DomainInfo],
     records: @[RecordShapeDesc]
 ) -> u64 {
     mutable pending: [ZeroItem; 16];
-    mutable visited: [bool; 32];
+    mutable visited: [bool8; 32];
     check_zero_established_into(root, is_establishment, domain_table, records, @mutable pending[..], @mutable visited[..])
 }
 
@@ -767,16 +767,16 @@ machine domain_needs_field_construction_loop(
     domains: @[u64],
     count: u64,
     idx: u64,
-    contained: bool,
-    is_scalar: bool,
+    contained: bool8,
+    is_scalar: bool8,
     domain_table: @[DomainInfo]
-) -> bool
+) -> bool8
     requires idx <= domains.length
     terminates by domains.length - idx {
     match idx < count && idx < domains.length {
         true -> {
             let d: u64 = domains[idx];
-            let needs: bool = match d < domain_table.length {
+            let needs: bool8 = match d < domain_table.length {
                 false -> false,
                 true -> {
                     let info: DomainInfo = domain_table[d];
@@ -796,7 +796,7 @@ public machine zero_needs_field_construction(
     root: ValueDesc,
     domain_table: @[DomainInfo],
     records: @[RecordShapeDesc]
-) -> bool {
+) -> bool8 {
     match domain_needs_field_construction_loop(@root.domains[..], root.domain_count, 0u64, false, !root.is_record, domain_table) {
         true -> true,
         false ->
@@ -831,7 +831,7 @@ machine any_field_needs_construction_loop(
     count: u64,
     idx: u64,
     domain_table: @[DomainInfo]
-) -> bool
+) -> bool8
     requires idx <= fields.length
     terminates by fields.length - idx {
     match idx < count && idx < fields.length {

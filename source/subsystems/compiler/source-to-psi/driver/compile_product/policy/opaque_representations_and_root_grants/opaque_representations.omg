@@ -35,17 +35,17 @@ public const MAX_CHILD_FIELDS: u64 = 4u64;
 public const MAX_DFS_STACK: u64 = 32u64;
 
 public data CarrierTypeNode [copy] {
-    is_valid: bool;
+    is_valid: bool8;
     node_kind: u8;
     // For NODE_CONSTRAINED:
-    domain_is_plain_no_cleanup_no_alias: bool;
+    domain_is_plain_no_cleanup_no_alias: bool8;
     base_type_index: u64;
     // For NODE_FIXED_ARRAY:
-    fixed_array_has_closed_length: bool;
+    fixed_array_has_closed_length: bool8;
     element_type_index: u64;
     // For NODE_DATA_RECORD:
-    is_closed_checked_shape: bool;
-    has_cleanup_selection: bool;
+    is_closed_checked_shape: bool8;
+    has_cleanup_selection: bool8;
     multiplicity: u8;
     runtime_child_count: u64;
     runtime_child_indices: [u64; 4];
@@ -62,7 +62,7 @@ public machine copy_disposition_for_opaque(
 }
 
 data PushChildrenResult [copy] {
-    ok: bool;
+    ok: bool8;
     pending_len: u64;
 }
 
@@ -71,7 +71,7 @@ public machine validate_inert_carrier_with_scratch(
     root_node_index: u64,
     copy_disposition: u8,
     pending_nodes: @mutable [u64],
-    pending_leaving: @mutable [bool],
+    pending_leaving: @mutable [bool8],
     active_nodes: @mutable [u64],
     checked_nodes: @mutable [u64],
     step_budget: u64
@@ -90,7 +90,7 @@ public machine validate_inert_carrier_with_scratch(
         items: @[u64],
         remaining: u64,
         target_value: u64
-    ) -> bool
+    ) -> bool8
         reaches none
         requires remaining <= items.length
         terminates by remaining {
@@ -111,7 +111,7 @@ public machine validate_inert_carrier_with_scratch(
         child_index: u64,
         bounded_children: u64,
         pending_nodes: @mutable [u64],
-        pending_leaving: @mutable [bool],
+        pending_leaving: @mutable [bool8],
         pending_len: u64
     ) -> PushChildrenResult
         reaches none
@@ -140,7 +140,7 @@ public machine validate_inert_carrier_with_scratch(
         nodes: @[CarrierTypeNode],
         copy_disposition: u8,
         pending_nodes: @mutable [u64],
-        pending_leaving: @mutable [bool],
+        pending_leaving: @mutable [bool8],
         pending_len: u64,
         active_nodes: @mutable [u64],
         active_len: u64,
@@ -162,7 +162,7 @@ public machine validate_inert_carrier_with_scratch(
                     false -> {
                         let popped_len: u64 = pending_len - 1u64;
                         let current_index: u64 = pending_nodes[popped_len];
-                        let is_leaving: bool = pending_leaving[popped_len];
+                        let is_leaving: bool8 = pending_leaving[popped_len];
                         match is_leaving {
                             true -> {
                                 let next_active_len: u64 = match active_len > 0u64 {
@@ -352,7 +352,7 @@ public machine validate_inert_carrier(
 ) -> u8
     reaches none {
     mutable pending_nodes: [u64; 32];
-    mutable pending_leaving: [bool; 32];
+    mutable pending_leaving: [bool8; 32];
     mutable active_nodes: [u64; 32];
     mutable checked_nodes: [u64; 32];
     validate_inert_carrier_with_scratch(
@@ -368,14 +368,14 @@ public machine validate_inert_carrier(
 }
 
 public data CarrierTypeCsrNode [copy] {
-    is_valid: bool;
+    is_valid: bool8;
     node_kind: u8;
-    domain_is_plain_no_cleanup_no_alias: bool;
+    domain_is_plain_no_cleanup_no_alias: bool8;
     base_type_index: u64;
-    fixed_array_has_closed_length: bool;
+    fixed_array_has_closed_length: bool8;
     element_type_index: u64;
-    is_closed_checked_shape: bool;
-    has_cleanup_selection: bool;
+    is_closed_checked_shape: bool8;
+    has_cleanup_selection: bool8;
     multiplicity: u8;
     runtime_child_start: u64;
     runtime_child_count: u64;
@@ -395,7 +395,7 @@ public machine validate_inert_carrier_csr_with_scratch(
     root_node_index: u64,
     copy_disposition: u8,
     pending_nodes: @mutable [u64],
-    pending_leaving: @mutable [bool],
+    pending_leaving: @mutable [bool8],
     visit_state: @mutable [u8],
     step_budget: u64
 ) -> u8
@@ -433,7 +433,7 @@ public machine validate_inert_carrier_csr_with_scratch(
         offset: u64,
         count: u64,
         pending_nodes: @mutable [u64],
-        pending_leaving: @mutable [bool],
+        pending_leaving: @mutable [bool8],
         pending_len: u64
     ) -> PushChildrenResult
         reaches none
@@ -464,7 +464,7 @@ public machine validate_inert_carrier_csr_with_scratch(
         child_indices: @[u64],
         copy_disposition: u8,
         pending_nodes: @mutable [u64],
-        pending_leaving: @mutable [bool],
+        pending_leaving: @mutable [bool8],
         pending_len: u64,
         visit_state: @mutable [u8],
         steps_remaining: u64
@@ -482,7 +482,7 @@ public machine validate_inert_carrier_csr_with_scratch(
                     false -> {
                         let popped_len: u64 = pending_len - 1u64;
                         let current_index: u64 = pending_nodes[popped_len];
-                        let is_leaving: bool = pending_leaving[popped_len];
+                        let is_leaving: bool8 = pending_leaving[popped_len];
                         match is_leaving {
                             true ->
                                 match current_index < nodes.length {

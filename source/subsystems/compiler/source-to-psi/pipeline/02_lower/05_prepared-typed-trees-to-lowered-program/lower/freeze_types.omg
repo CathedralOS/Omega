@@ -7,7 +7,7 @@ public machine freeze(
     input: @|tside|::TypedSyntaxSideTable,
     output: @mutable |frozen|::LoweredTypes,
     symbols: u64
-) -> bool {
+) -> bool8 {
     transition {
         output.symbol_count > |frozen|::MAX_SYMBOLS || symbols > |frozen|::MAX_SYMBOLS || symbols > |tside|::MAX_TYPED_SYMBOLS || input.pool.count as u64 > |tside|::MAX_TYPES || input.pool.length_count as u64 > |tside|::MAX_TYPES || input.pool.args_count as u64 > |tside|::MAX_TYPE_ARGS || input.boundary_count > |tside|::MAX_TYPES || input.field_application_count > |tside|::MAX_TYPES || input.selection_count > |tside|::MAX_BUILD_SELECTIONS || input.pool.count as u64 > |frozen|::MAX_TYPES || input.pool.length_count as u64 > |frozen|::MAX_TYPES || input.pool.args_count as u64 > |frozen|::MAX_TYPE_ARGS || input.boundary_count > |frozen|::MAX_TYPES || input.field_application_count > |frozen|::MAX_TYPES || input.selection_count > |frozen|::MAX_BUILD_SELECTIONS ->
             false,

@@ -35,7 +35,7 @@ public const MODE_FLOOR_ONLY: u64 = 1u64;
 
 public data ScalarLeaf [copy] {
     kind: u64;
-    is_integer: bool;
+    is_integer: bool8;
     payload: u64;
     extra: u64;
 }
@@ -49,11 +49,11 @@ public data PropNode [copy] {
     premise_or_start: u64;
     conclusion_or_len: u64;
     // Whether visit_value_ids is complete (false for opaque terms needing fallback).
-    complete_visit: bool;
+    complete_visit: bool8;
 }
 
 public data KeyOrdinal [copy] {
-    has_key: bool;
+    has_key: bool8;
     key: u64;
     ordinal: u64;
 }
@@ -69,20 +69,20 @@ public data BoundFactCursor [copy] {
 }
 
 public data NextBoundResult [copy] {
-    present: bool;
+    present: bool8;
     fact_index: u64;
     cursor: BoundFactCursor;
 }
 
 public data DirectBound [copy] {
-    present: bool;
+    present: bool8;
     value_id: u64;
-    has_lower: bool;
-    has_upper: bool;
+    has_lower: bool8;
+    has_upper: bool8;
 }
 
 public data BoundFactsMeta [copy] {
-    has_mixed_or_shifted_order: bool;
+    has_mixed_or_shifted_order: bool8;
     by_value_total: u64;
     disj_total: u64;
     fallback_count: u64;
@@ -90,12 +90,12 @@ public data BoundFactsMeta [copy] {
 
 public data ProofSearchActivity [copy] {
     mode: u64;
-    has_index_limit: bool;
+    has_index_limit: bool8;
     index_expansion_terms: u64;
     started: u64;
     exhausted_steps: u64;
     stack_depth: u64;
-    on_fresh_stack: bool;
+    on_fresh_stack: bool8;
 }
 
 // Branchless 64-bit wrapping addition: `(a % 2^63 + b % 2^63) ^ ((a ^ b) & 2^63)`.
@@ -122,14 +122,14 @@ public machine mix_u64(
 
 public machine leaf_is_hashable(
     leaf: ScalarLeaf
-) -> bool {
+) -> bool8 {
     leaf.kind == LEAF_VALUE || leaf.kind == LEAF_INT_LIT || leaf.kind == LEAF_BOOL || leaf.kind == LEAF_FLOAT
 }
 
 public machine leaf_equal(
     a: ScalarLeaf,
     b: ScalarLeaf
-) -> bool {
+) -> bool8 {
     a.kind == b.kind && a.is_integer == b.is_integer && a.payload == b.payload && a.extra == b.extra
 }
 
@@ -150,7 +150,7 @@ public machine hash_leaf(
 
 public machine exact_fact_hash_eligible(
     p: PropNode
-) -> bool {
+) -> bool8 {
     match p.kind == PROP_TRUTH || p.kind == PROP_FALSEHOOD {
         true -> true,
         false ->
@@ -210,7 +210,7 @@ public machine implication_conclusion_key(
 machine key_ord_less(
     a: KeyOrdinal,
     b: KeyOrdinal
-) -> bool {
+) -> bool8 {
     match a.has_key != b.has_key {
         true -> !a.has_key,
         false ->
@@ -223,9 +223,9 @@ machine key_ord_less(
 
 machine key_only_less(
     a: KeyOrdinal,
-    has_key: bool,
+    has_key: bool8,
     key: u64
-) -> bool {
+) -> bool8 {
     match a.has_key != has_key {
         true -> !a.has_key,
         false -> a.key < key
@@ -234,9 +234,9 @@ machine key_only_less(
 
 machine key_only_le(
     a: KeyOrdinal,
-    has_key: bool,
+    has_key: bool8,
     key: u64
-) -> bool {
+) -> bool8 {
     match a.has_key != has_key {
         true -> !a.has_key,
         false -> a.key <= key
@@ -342,7 +342,7 @@ machine partition_lower(
     lo: u64,
     hi: u64,
     limit: u64,
-    has_key: bool,
+    has_key: bool8,
     key: u64
 ) -> u64
     requires limit <= table.length
@@ -377,7 +377,7 @@ machine partition_upper(
     lo: u64,
     hi: u64,
     limit: u64,
-    has_key: bool,
+    has_key: bool8,
     key: u64
 ) -> u64
     requires limit <= table.length
@@ -543,7 +543,7 @@ public machine build_exact_facts(
 public machine prop_flat_equal(
     a: PropNode,
     b: PropNode
-) -> bool {
+) -> bool8 {
     a.kind == b.kind && leaf_equal(a.left, b.left) && leaf_equal(a.right, b.right) && a.premise_or_start == b.premise_or_start && a.conclusion_or_len == b.conclusion_or_len
 }
 
@@ -562,7 +562,7 @@ machine scan_exact_bucket(
         false -> INVALID_U64,
         true -> {
             let ord: u64 = table[pos].ordinal;
-            let matched: bool = match ord < fact_nodes.length {
+            let matched: bool8 = match ord < fact_nodes.length {
                 true -> {
                     let nid: u64 = fact_nodes[ord];
                     match nid < nodes.length {
@@ -710,9 +710,9 @@ machine arm_bound_dir_loop(
     target: u64,
     stack: @mutable [u64],
     sp: u64,
-    has_lower: bool,
-    has_upper: bool,
-    visited: @mutable [bool],
+    has_lower: bool8,
+    has_upper: bool8,
+    visited: @mutable [bool8],
     rem_unvisited: u64
 ) -> DirectBound
     requires stack.length <= 1048576u64
@@ -771,11 +771,11 @@ machine arm_bound_dir_loop(
                                         },
                                         false -> {
                                             let db: DirectBound = direct_scalar_bound_value(cur);
-                                            let nl: bool = match db.present && db.value_id == target {
+                                            let nl: bool8 = match db.present && db.value_id == target {
                                                 true -> has_lower || db.has_lower,
                                                 false -> has_lower
                                             };
-                                            let nu: bool = match db.present && db.value_id == target {
+                                            let nu: bool8 = match db.present && db.value_id == target {
                                                 true -> has_upper || db.has_upper,
                                                 false -> has_upper
                                             };
@@ -799,7 +799,7 @@ machine arm_bound_dir_loop(
 }
 
 machine clear_bool_slice(
-    buf: @mutable [bool],
+    buf: @mutable [bool8],
     pos: u64,
     len: u64
 )
@@ -837,7 +837,7 @@ public machine arm_direct_bound_directions_with_scratch(
     arm_id: u64,
     target: u64,
     stack: @mutable [u64],
-    visited: @mutable [bool]
+    visited: @mutable [bool8]
 ) -> DirectBound
     requires stack.length >= 1u64 {
     match stack.length <= 1048576u64 {
@@ -864,7 +864,7 @@ public machine arm_direct_bound_directions(
     stack: @mutable [u64]
 ) -> DirectBound
     requires stack.length >= 1u64 {
-    mutable visited: [bool; 128];
+    mutable visited: [bool8; 128];
     arm_direct_bound_directions_with_scratch(nodes, children, arm_id, target, stack, @mutable visited[..])
 }
 
@@ -894,10 +894,10 @@ machine collect_arm0_candidates(
     stack: @mutable [u64],
     sp: u64,
     cands: @mutable [u64],
-    cand_lower: @mutable [bool],
-    cand_upper: @mutable [bool],
+    cand_lower: @mutable [bool8],
+    cand_upper: @mutable [bool8],
     cand_len: u64,
-    visited: @mutable [bool],
+    visited: @mutable [bool8],
     rem_unvisited: u64
 ) -> u64
     requires stack.length <= 1048576u64
@@ -999,9 +999,9 @@ machine scan_arm_candidates_loop(
     sp: u64,
     cands: @[u64],
     cand_len: u64,
-    arm_lower: @mutable [bool],
-    arm_upper: @mutable [bool],
-    visited: @mutable [bool],
+    arm_lower: @mutable [bool8],
+    arm_upper: @mutable [bool8],
+    visited: @mutable [bool8],
     rem_unvisited: u64
 )
     requires stack.length <= 1048576u64
@@ -1085,10 +1085,10 @@ machine scan_arm_candidates_loop(
 
 machine intersect_and_compact_candidates(
     cands: @mutable [u64],
-    cand_lower: @mutable [bool],
-    cand_upper: @mutable [bool],
-    arm_lower: @[bool],
-    arm_upper: @[bool],
+    cand_lower: @mutable [bool8],
+    cand_upper: @mutable [bool8],
+    arm_lower: @[bool8],
+    arm_upper: @[bool8],
     read_index: u64,
     write_index: u64,
     cand_len: u64
@@ -1108,8 +1108,8 @@ machine intersect_and_compact_candidates(
     match read_index < cand_len {
         false -> write_index,
         true -> {
-            let next_lower: bool = cand_lower[read_index] && arm_lower[read_index];
-            let next_upper: bool = cand_upper[read_index] && arm_upper[read_index];
+            let next_lower: bool8 = cand_lower[read_index] && arm_lower[read_index];
+            let next_upper: bool8 = cand_upper[read_index] && arm_upper[read_index];
             match next_lower || next_upper {
                 true -> {
                     cands[write_index] = cands[read_index];
@@ -1130,11 +1130,11 @@ machine filter_remaining_arms_loop(
     arm_end: u64,
     stack: @mutable [u64],
     cands: @mutable [u64],
-    cand_lower: @mutable [bool],
-    cand_upper: @mutable [bool],
-    arm_lower: @mutable [bool],
-    arm_upper: @mutable [bool],
-    arm_visited: @mutable [bool],
+    cand_lower: @mutable [bool8],
+    cand_upper: @mutable [bool8],
+    arm_lower: @mutable [bool8],
+    arm_upper: @mutable [bool8],
+    arm_visited: @mutable [bool8],
     cand_len: u64
 ) -> u64
     requires arm_end <= children.length
@@ -1208,18 +1208,18 @@ public machine unanimous_disjunction_bound_values_with_scratch(
     arm_end: u64,
     stack: @mutable [u64],
     cands: @mutable [u64],
-    cand_lower: @mutable [bool],
-    cand_upper: @mutable [bool],
-    arm_lower: @mutable [bool],
-    arm_upper: @mutable [bool],
-    visited: @mutable [bool],
+    cand_lower: @mutable [bool8],
+    cand_upper: @mutable [bool8],
+    arm_lower: @mutable [bool8],
+    arm_upper: @mutable [bool8],
+    visited: @mutable [bool8],
     out: @mutable [u64]
 ) -> u64
     requires arm_end <= children.length
     requires arm_start <= arm_end
     requires stack.length >= 1u64
     ensures result <= out.length {
-    let scratch_ok: bool = (arm_start < arm_end) && (stack.length <= 1048576u64) && (cand_lower.length <= arm_lower.length) && (cand_upper.length <= arm_upper.length);
+    let scratch_ok: bool8 = (arm_start < arm_end) && (stack.length <= 1048576u64) && (cand_lower.length <= arm_lower.length) && (cand_upper.length <= arm_upper.length);
     match scratch_ok {
         false -> 0u64,
         true -> {
@@ -1266,11 +1266,11 @@ public machine unanimous_disjunction_bound_values(
     requires arm_start <= arm_end
     requires stack.length >= 1u64
     ensures result <= out.length {
-    mutable cand_lower: [bool; 64];
-    mutable cand_upper: [bool; 64];
-    mutable arm_lower: [bool; 64];
-    mutable arm_upper: [bool; 64];
-    mutable visited: [bool; 128];
+    mutable cand_lower: [bool8; 64];
+    mutable cand_upper: [bool8; 64];
+    mutable arm_lower: [bool8; 64];
+    mutable arm_upper: [bool8; 64];
+    mutable visited: [bool8; 128];
     unanimous_disjunction_bound_values_with_scratch(
         nodes,
         children,
@@ -1342,7 +1342,7 @@ public machine bound_facts_next(
 ) -> NextBoundResult
     requires value_count < by_value_offsets.length
     requires fallback_len <= fallback.length {
-    let has_local_range: bool = value_id < value_count;
+    let has_local_range: bool8 = value_id < value_count;
     let l_start: u64 = match has_local_range {
         true -> by_value_offsets[value_id],
         false -> 0u64
@@ -1351,12 +1351,12 @@ public machine bound_facts_next(
         true -> by_value_offsets[value_id + 1u64],
         false -> 0u64
     };
-    let local_valid: bool = has_local_range && l_start <= l_end && l_end <= by_value_facts.length;
+    let local_valid: bool8 = has_local_range && l_start <= l_end && l_end <= by_value_facts.length;
     let local_len: u64 = match local_valid {
         true -> l_end - l_start,
         false -> 0u64
     };
-    let has_local: bool = local_valid && cursor.value_position < local_len;
+    let has_local: bool8 = local_valid && cursor.value_position < local_len;
     let local_val: u64 = match has_local {
         true ->
             match l_start + cursor.value_position < by_value_facts.length {
@@ -1365,7 +1365,7 @@ public machine bound_facts_next(
             },
         false -> 0u64
     };
-    let has_fb: bool = cursor.fallback_position < fallback_len;
+    let has_fb: bool8 = cursor.fallback_position < fallback_len;
     let fb_val: u64 = match has_fb {
         true -> fallback[cursor.fallback_position],
         false -> 0u64
@@ -1444,7 +1444,7 @@ public machine activity_index_expansion_terms(
 
 public machine activity_has_constant_search_budget(
     act: ProofSearchActivity
-) -> bool {
+) -> bool8 {
     act.exhausted_steps == 0u64 || act.exhausted_steps >= EXHAUSTED_SCOPE_ALLOWANCE
 }
 
@@ -1503,19 +1503,19 @@ public machine activity_merge(
 
 public data FinishContinuationResult [copy] {
     activity: ProofSearchActivity;
-    crossed_threshold: bool;
+    crossed_threshold: bool8;
 }
 
 public machine activity_finish_continuation(
     dst: ProofSearchActivity,
     searched: ProofSearchActivity
 ) -> FinishContinuationResult {
-    let was_full: bool = dst.exhausted_steps < EXHAUSTED_SCOPE_ALLOWANCE;
+    let was_full: bool8 = dst.exhausted_steps < EXHAUSTED_SCOPE_ALLOWANCE;
     let next_exhausted: u64 = match dst.exhausted_steps >= searched.exhausted_steps {
         true -> dst.exhausted_steps,
         false -> searched.exhausted_steps
     };
-    let is_full: bool = next_exhausted < EXHAUSTED_SCOPE_ALLOWANCE;
+    let is_full: bool8 = next_exhausted < EXHAUSTED_SCOPE_ALLOWANCE;
     FinishContinuationResult {
         activity: ProofSearchActivity {
             mode: dst.mode,
@@ -1699,7 +1699,7 @@ public data OverflowCsrSummary [copy] {
 machine value_fact_pair_less(
     left: ValueFactPair,
     right: ValueFactPair
-) -> bool {
+) -> bool8 {
     match left.value_id != right.value_id {
         true -> left.value_id < right.value_id,
         false -> left.fact_index < right.fact_index
@@ -1709,7 +1709,7 @@ machine value_fact_pair_less(
 machine value_fact_pair_equal(
     left: ValueFactPair,
     right: ValueFactPair
-) -> bool {
+) -> bool8 {
     left.value_id == right.value_id && left.fact_index == right.fact_index
 }
 
@@ -1821,7 +1821,7 @@ machine dedup_sorted_value_fact_pairs_loop(
         false -> write_index,
         true -> {
             let current: ValueFactPair = pairs[read_index];
-            let duplicate: bool = match write_index > 0u64 {
+            let duplicate: bool8 = match write_index > 0u64 {
                 true -> value_fact_pair_equal(pairs[write_index - 1u64], current),
                 false -> false
             };
@@ -1862,7 +1862,7 @@ machine pack_sorted_overflow_pairs_loop(
         },
         true -> {
             let pair: ValueFactPair = pairs[pair_index];
-            let same_key: bool = match key_count > 0u64 {
+            let same_key: bool8 = match key_count > 0u64 {
                 true -> overflow_keys[key_count - 1u64] == pair.value_id,
                 false -> false
             };
@@ -2018,8 +2018,8 @@ public data FilteredImplicationSummary [copy] {
 }
 
 public machine should_hash_implication_fact(
-    has_implication_premise: bool
-) -> bool {
+    has_implication_premise: bool8
+) -> bool8 {
     has_implication_premise
 }
 
@@ -2028,9 +2028,9 @@ public machine should_hash_implication_fact(
 // the unambiguous known boolean table (`bool_known[v] && bool_value[v] != b`).
 public machine implication_premise_boolean_refuted(
     premise_node: PropNode,
-    bool_known: @[bool],
-    bool_value: @[bool]
-) -> bool
+    bool_known: @[bool8],
+    bool_value: @[bool8]
+) -> bool8
     requires bool_known.length == bool_value.length {
     match premise_node.kind == PROP_EQUAL {
         false -> false,
@@ -2038,7 +2038,7 @@ public machine implication_premise_boolean_refuted(
             match premise_node.left.kind == LEAF_VALUE && premise_node.right.kind == LEAF_BOOL {
                 true -> {
                     let value_id: u64 = premise_node.left.payload;
-                    let expected_true: bool = premise_node.right.payload != 0u64;
+                    let expected_true: bool8 = premise_node.right.payload != 0u64;
                     match value_id < bool_known.length {
                         true -> bool_known[value_id] && bool_value[value_id] != expected_true,
                         false -> false
@@ -2048,7 +2048,7 @@ public machine implication_premise_boolean_refuted(
                     match premise_node.left.kind == LEAF_BOOL && premise_node.right.kind == LEAF_VALUE {
                         true -> {
                             let value_id: u64 = premise_node.right.payload;
-                            let expected_true: bool = premise_node.left.payload != 0u64;
+                            let expected_true: bool8 = premise_node.left.payload != 0u64;
                             match value_id < bool_known.length {
                                 true -> bool_known[value_id] && bool_value[value_id] != expected_true,
                                 false -> false
@@ -2063,11 +2063,11 @@ public machine implication_premise_boolean_refuted(
 machine filter_implications_loop(
     nodes: @[PropNode],
     fact_nodes: @[u64],
-    fact_discharged: @[bool],
+    fact_discharged: @[bool8],
     fact_count: u64,
-    bool_known: @[bool],
-    bool_value: @[bool],
-    has_implication_premise: bool,
+    bool_known: @[bool8],
+    bool_value: @[bool8],
+    has_implication_premise: bool8,
     fact_index: u64,
     out_kept_facts: @mutable [u64],
     kept_count: u64,
@@ -2131,7 +2131,7 @@ machine filter_implications_loop(
                             ),
                         false -> {
                             let imp_node: PropNode = nodes[node_id];
-                            let refuted: bool = match imp_node.premise_or_start < nodes.length {
+                            let refuted: bool8 = match imp_node.premise_or_start < nodes.length {
                                 true -> implication_premise_boolean_refuted(nodes[imp_node.premise_or_start], bool_known, bool_value),
                                 false -> false
                             };
@@ -2193,11 +2193,11 @@ machine filter_implications_loop(
 public machine filter_active_implications(
     nodes: @[PropNode],
     fact_nodes: @[u64],
-    fact_discharged: @[bool],
+    fact_discharged: @[bool8],
     fact_count: u64,
-    bool_known: @[bool],
-    bool_value: @[bool],
-    has_implication_premise: bool,
+    bool_known: @[bool8],
+    bool_value: @[bool8],
+    has_implication_premise: bool8,
     out_kept_facts: @mutable [u64]
 ) -> FilteredImplicationSummary
     requires fact_count <= fact_nodes.length
@@ -2226,9 +2226,9 @@ public machine filter_active_implications(
 // guard `float_endpoint_has_no_order_edges` on values tracked in the float family
 // so unindexed values inside `prove_under` branches never prune valid float assumptions.
 public machine float_endpoint_has_no_order_edges_guarded(
-    value_is_tracked_in_family: bool,
-    family_has_order_edges: bool
-) -> bool {
+    value_is_tracked_in_family: bool8,
+    family_has_order_edges: bool8
+) -> bool8 {
     value_is_tracked_in_family && !family_has_order_edges
 }
 
@@ -2236,10 +2236,10 @@ public machine float_endpoint_has_no_order_edges_guarded(
 // quote authored `law.text` on unspecialized (`!has_case_specialization`) `Term::Id`
 // goals over abstract `TypeParameter` carriers instead of normalizing to `core\Identity`.
 public machine should_quote_abstract_type_param_id_goal(
-    has_case_specialization: bool,
-    goal_is_identity_term: bool,
-    carrier_is_type_parameter: bool,
-    law_text_non_empty: bool
-) -> bool {
+    has_case_specialization: bool8,
+    goal_is_identity_term: bool8,
+    carrier_is_type_parameter: bool8,
+    law_text_non_empty: bool8
+) -> bool8 {
     !has_case_specialization && goal_is_identity_term && carrier_is_type_parameter && law_text_non_empty
 }

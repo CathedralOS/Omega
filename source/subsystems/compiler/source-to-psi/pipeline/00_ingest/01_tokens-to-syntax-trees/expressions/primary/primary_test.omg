@@ -12,7 +12,7 @@ public trait Stage01PrimaryExpressionsTests {
 }
 
 machine assert_true(
-    condition: bool
+    condition: bool8
 )
     crashes? Trap {
     match condition {
@@ -169,7 +169,7 @@ public machine test_generic_type_operand_delimiters()
 
     machine check_punctuation(
         kind: u8,
-        expected: bool
+        expected: bool8
     )
         crashes? Trap {
         let remaining: [u8; 2] = [

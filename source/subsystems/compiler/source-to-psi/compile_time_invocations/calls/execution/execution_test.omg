@@ -10,7 +10,7 @@ public trait CompileTimeCallsExecutionTests {
 }
 
 machine require_ok(
-    condition: bool
+    condition: bool8
 )
     crashes? Trap
     ensures condition {

@@ -24,13 +24,13 @@ public data ComposedGoal [copy] {
 
 public data CrashRouteRow [copy] {
     cause: u64;
-    is_unconditional: bool;
+    is_unconditional: bool8;
     clause_id: u64;
 }
 
 public data RouteLookupOut [copy] {
-    may_crash: bool;
-    unconditional: bool;
+    may_crash: bool8;
+    unconditional: bool8;
     alternative_count: u64;
 }
 

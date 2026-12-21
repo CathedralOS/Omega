@@ -30,7 +30,7 @@ public machine begin_field(
     table: @mutable |values|::ExpressionTable,
     qualifier: |identifiers|::Identifier,
     name: |identifiers|::Identifier
-) -> bool {
+) -> bool8 {
     let end: u64 = table.pending_fields;
     let capacity: u64 = table.fields.length;
     transition {
@@ -48,7 +48,7 @@ public machine finish_field(
     frame: StructLiteralFrame,
     table: @mutable |values|::ExpressionTable,
     value: |rel|::PageHandle
-) -> bool {
+) -> bool8 {
     let end: u64 = table.pending_fields;
     let capacity: u64 = table.fields.length;
     transition {
@@ -72,7 +72,7 @@ public machine fields(
 ) -> StructLiteralStep
     requires frame.field_base <= table.pending_fields, table.pending_fields <= table.fields.length {
     let first: u64 = |tokens|::next_semantic(kinds, 0u64);
-    let omitted: bool = |tokens|::code_at(kinds, first) == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_DOT_DOT;
+    let omitted: bool8 = |tokens|::code_at(kinds, first) == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_DOT_DOT;
     let closing: u64 = match omitted {
         false -> first,
         true -> {
@@ -114,7 +114,7 @@ machine publish_rows(
     pending: u64,
     base: u64,
     offset: u64
-) -> bool
+) -> bool8
     requires offset <= rows.length
     terminates by rows.length - offset {
     transition |row_publication|::placement(rows.length, published, pending, base, offset) {

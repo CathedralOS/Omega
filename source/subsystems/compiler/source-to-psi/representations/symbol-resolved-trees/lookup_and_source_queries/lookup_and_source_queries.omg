@@ -14,19 +14,19 @@ use symbol_table_mutation.omg;
 public machine symbol_kind_in_mask(
     kind: u8,
     mask: u32
-) -> bool {
+) -> bool8 {
     |lexical_lookup|::symbol_kind_in_mask(kind, mask)
 }
 
 public machine is_ambient_toolchain_symbol(
     rows: @[|source_custody_queries|::ProvenanceSymbolRow],
     symbol: u32
-) -> bool {
+) -> bool8 {
     |source_custody_queries|::is_ambient_toolchain_symbol(rows, symbol)
 }
 
 public machine clear_declaration_owner_needs_write(
     previous_owner: u32
-) -> bool {
+) -> bool8 {
     |symbol_table_mutation|::clear_declaration_owner_needs_write(previous_owner)
 }

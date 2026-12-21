@@ -12,7 +12,7 @@ public trait Stage06ObligationsTests {
 }
 
 machine expect_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     match cond {
@@ -85,7 +85,7 @@ public machine test_batch_cancellation_and_lowest_refusal()
 
     mutable seen: [u8; 5] = [0u8, 0u8, 0u8, 0u8, 0u8];
     mutable ordered: [|batch|::BatchOutcome; 5] = [z, z, z, z, z];
-    let ok_dense: bool = |batch|::restore_identity_order_dense(@outcomes[..], 5u64, @mutable seen[..], @mutable ordered[..]);
+    let ok_dense: bool8 = |batch|::restore_identity_order_dense(@outcomes[..], 5u64, @mutable seen[..], @mutable ordered[..]);
     expect_true(ok_dense);
 
     let summary: |batch|::BatchSummary = |batch|::collect_batch_summary(@ordered[..], 5u64);

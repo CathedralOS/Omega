@@ -35,7 +35,7 @@ public machine with_occurrences_retention_bufs<const Test: OccurrencesRetentionT
 }
 
 machine assert_check(
-    cond: bool
+    cond: bool8
 )
     ensures cond
     crashes? Trap {

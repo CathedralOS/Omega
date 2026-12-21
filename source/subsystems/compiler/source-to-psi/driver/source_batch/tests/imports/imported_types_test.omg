@@ -28,7 +28,7 @@ public trait ImportedTypesTests {
 }
 
 machine check(
-    ok: bool
+    ok: bool8
 )
     crashes? Trap
     ensures ok {
@@ -956,7 +956,7 @@ machine check_empty_cases(
     owner: u32,
     empty_case: u32,
     argument: u32,
-    found: bool
+    found: bool8
 )
     crashes? Trap
     terminates by count {
@@ -967,7 +967,7 @@ machine check_empty_cases(
         },
         _ -> {
             let slot: u64 = count - 1;
-            let selected: bool = empty_case != 0 && bindings.expr_syms[slot] == empty_case;
+            let selected: bool8 = empty_case != 0 && bindings.expr_syms[slot] == empty_case;
             match selected {
                 true -> {
                     let instance: u32 = page.expr_types[slot];
@@ -1146,7 +1146,7 @@ public machine test_const_callback_uses_the_selected_requirement()
 
     machine verify(
         declaration: @[u8],
-        accepted: bool
+        accepted: bool8
     )
         crashes? Trap {
         let entry: @[u8] = "machine entry() {}";

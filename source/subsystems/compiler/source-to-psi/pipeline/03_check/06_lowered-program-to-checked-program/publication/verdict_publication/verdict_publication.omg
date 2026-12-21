@@ -46,13 +46,13 @@ public data RouteVerdictSummary [copy] {
 }
 
 public data PublicationDecision [copy] {
-    accepted: bool;
-    has_root: bool;
+    accepted: bool8;
+    has_root: bool8;
     additional_count: u64;
-    has_signature: bool;
+    has_signature: bool8;
     total_diagnostics: u64;
     defect_count: u64;
-    witness_only_failure: bool;
+    witness_only_failure: bool8;
     failing_witness_count: u64;
 }
 
@@ -73,7 +73,7 @@ machine saturating_add_u64(
 // mirroring `accept_compilation_judgment` in `publication.rs`.
 machine verdict_diagnostic_count(
     v: RouteVerdictSummary,
-    already_has_signature: bool
+    already_has_signature: bool8
 ) -> u64 {
     match v.kind == VERDICT_ACCEPTED {
         true -> 0u64,
@@ -117,8 +117,8 @@ machine verdict_diagnostic_count(
 
 machine verdict_is_defect(
     v: RouteVerdictSummary,
-    already_has_signature: bool
-) -> bool {
+    already_has_signature: bool8
+) -> bool8 {
     (v.kind == VERDICT_LAWS && already_has_signature) || (v.kind == VERDICT_REJECTED && v.definite_failure_count == 0u64) || (v.kind == VERDICT_INCOMPLETE
         && v.incomplete_failure_count == 0u64) || (v.kind == VERDICT_UNPROVED_LAWS && v.unproved_law_count == 0u64) || v.kind >= VERDICT_ELAB_DEFECT
 }
@@ -154,13 +154,13 @@ machine accept_judgment_step(
     pos: u64,
     witness_start: u64,
     witness_end: u64,
-    has_root: bool,
+    has_root: bool8,
     additional_count: u64,
-    has_signature: bool,
+    has_signature: bool8,
     total_diagnostics: u64,
     defect_count: u64,
-    non_witness_failed: bool,
-    any_witness_failed: bool,
+    non_witness_failed: bool8,
+    any_witness_failed: bool8,
     failing_witness_count: u64,
     failing_witnesses_out: @mutable [u64]
 ) -> PublicationDecision
@@ -208,21 +208,21 @@ machine accept_judgment_step(
             },
         true -> {
             let v: RouteVerdictSummary = verdicts[pos];
-            let next_has_root: bool = has_root || (v.kind == VERDICT_ACCEPTED && pos == 0u64);
+            let next_has_root: bool8 = has_root || (v.kind == VERDICT_ACCEPTED && pos == 0u64);
             let next_additional: u64 = match v.kind == VERDICT_ACCEPTED && pos > 0u64 {
                 true -> saturating_add_u64(additional_count, 1u64),
                 false -> additional_count
             };
-            let next_has_sig: bool = has_signature || v.kind == VERDICT_LAWS;
+            let next_has_sig: bool8 = has_signature || v.kind == VERDICT_LAWS;
             let added_diags: u64 = verdict_diagnostic_count(v, has_signature);
             let next_diags: u64 = saturating_add_u64(total_diagnostics, added_diags);
             let next_defects: u64 = match verdict_is_defect(v, has_signature) {
                 true -> saturating_add_u64(defect_count, 1u64),
                 false -> defect_count
             };
-            let is_witness: bool = pos >= witness_start && pos < witness_end;
-            let next_non_witness_failed: bool = non_witness_failed || (added_diags > 0u64 && !is_witness);
-            let next_any_witness_failed: bool = any_witness_failed || (added_diags > 0u64 && is_witness);
+            let is_witness: bool8 = pos >= witness_start && pos < witness_end;
+            let next_non_witness_failed: bool8 = non_witness_failed || (added_diags > 0u64 && !is_witness);
+            let next_any_witness_failed: bool8 = any_witness_failed || (added_diags > 0u64 && is_witness);
             let next_failing_witnesses: u64 = match added_diags > 0u64 && is_witness && failing_witness_count < failing_witnesses_out.length {
                 true -> {
                     failing_witnesses_out[failing_witness_count] = pos - witness_start;
@@ -252,7 +252,7 @@ machine accept_judgment_step(
 // Mirrors `publication.rs::goal_form_provision`.
 public machine classify_goal_form_provision(
     cause: u64,
-    has_obligation: bool
+    has_obligation: bool8
 ) -> u64 {
     match has_obligation {
         false -> PROV_NONE,
@@ -277,7 +277,7 @@ public machine classify_goal_form_provision(
 // optimization-recheck defect.
 public machine reclassifies_as_optimization_recheck_defect(
     diag: |am|::DiagnosticSummary
-) -> bool {
+) -> bool8 {
     diag.severity == |am|::SEV_ERROR && !diag.has_exceeded_provision && diag.refusal_kind != REFUSAL_INCOMPLETE_PROOF && diag.refusal_kind != REFUSAL_INCOMPLETE_LAW_PROOF
 }
 
@@ -295,7 +295,7 @@ public data UniformArgSlot [copy] {
 
 public machine merge_uniform_arg_slot(
     current_slot: UniformArgSlot,
-    has_arg: bool,
+    has_arg: bool8,
     incoming_value_id: u64
 ) -> UniformArgSlot {
     match current_slot.state == UNIFORM_ARG_NON_UNIFORM {
@@ -338,7 +338,7 @@ machine count_dom_children_loop(
     block_count: u64,
     dom_child_offsets: @mutable [u64],
     edge_index: u64
-) -> bool
+) -> bool8
     requires edge_count <= parent_slots.length
     requires block_count < dom_child_offsets.length
     requires edge_index <= edge_count
@@ -371,7 +371,7 @@ machine count_dom_children_loop(
 }
 
 data PrefixSumResult [copy] {
-    ok: bool;
+    ok: bool8;
     total: u64;
 }
 
@@ -412,7 +412,7 @@ machine scatter_dom_children_loop(
     write_cursors: @mutable [u64],
     dom_child_blocks: @mutable [u64],
     edge_index: u64
-) -> bool
+) -> bool8
     requires edge_count <= parent_slots.length && edge_count <= child_blocks.length
     requires block_count <= write_cursors.length
     requires edge_index <= edge_count
@@ -476,9 +476,9 @@ public machine build_dom_children_csr(
 machine seed_dead_scalar_worklist_step(
     value_index: u64,
     value_count: u64,
-    is_eliminable: @[bool],
+    is_eliminable: @[bool8],
     use_counts: @[u32],
-    eliminated: @mutable [bool],
+    eliminated: @mutable [bool8],
     worklist: @mutable [u32],
     worklist_length: u64
 ) -> u64
@@ -504,12 +504,12 @@ machine seed_dead_scalar_worklist_step(
 }
 
 machine decrement_dead_scalar_operand(
-    has_operand: bool,
+    has_operand: bool8,
     operand_value: u64,
     value_count: u64,
-    is_eliminable: @[bool],
+    is_eliminable: @[bool8],
     use_counts: @mutable [u32],
-    eliminated: @[bool],
+    eliminated: @[bool8],
     worklist: @mutable [u32],
     worklist_length: u64
 ) -> u64
@@ -545,13 +545,13 @@ machine dead_scalar_worklist_loop(
     worklist_length: u64,
     eliminated_count: u64,
     value_count: u64,
-    has_operand_a: @[bool],
+    has_operand_a: @[bool8],
     operand_a: @[u32],
-    has_operand_b: @[bool],
+    has_operand_b: @[bool8],
     operand_b: @[u32],
-    is_eliminable: @[bool],
+    is_eliminable: @[bool8],
     use_counts: @mutable [u32],
-    eliminated: @mutable [bool],
+    eliminated: @mutable [bool8],
     worklist: @mutable [u32]
 ) -> u64
     requires value_count <= 4294967295u64
@@ -644,13 +644,13 @@ machine dead_scalar_worklist_loop(
 // scalar chains in O(Ops) via a use-count worklist and returns the eliminated count.
 public machine eliminate_dead_pure_scalars_worklist(
     value_count: u64,
-    has_operand_a: @[bool],
+    has_operand_a: @[bool8],
     operand_a: @[u32],
-    has_operand_b: @[bool],
+    has_operand_b: @[bool8],
     operand_b: @[u32],
-    is_eliminable: @[bool],
+    is_eliminable: @[bool8],
     use_counts: @mutable [u32],
-    eliminated: @mutable [bool],
+    eliminated: @mutable [bool8],
     worklist: @mutable [u32]
 ) -> u64
     requires value_count <= 4294967295u64
@@ -702,7 +702,7 @@ machine join_uniform_arg_slots(
 }
 
 data ParamWorklistPush [copy] {
-    ok: bool;
+    ok: bool8;
     len: u64;
 }
 
@@ -710,7 +710,7 @@ machine seed_loop_param_worklist_step(
     param_index: u64,
     param_count: u64,
     param_slots: @[UniformArgSlot],
-    in_worklist: @mutable [bool],
+    in_worklist: @mutable [bool8],
     worklist: @mutable [u32],
     worklist_length: u64
 ) -> ParamWorklistPush
@@ -748,7 +748,7 @@ machine propagate_loop_param_deps_step(
     source_slot: UniformArgSlot,
     dep_targets: @[u32],
     param_slots: @mutable [UniformArgSlot],
-    in_worklist: @mutable [bool],
+    in_worklist: @mutable [bool8],
     worklist: @mutable [u32],
     worklist_length: u64
 ) -> ParamWorklistPush
@@ -831,7 +831,7 @@ machine loop_param_sources_worklist_loop(
     dep_offsets: @[u32],
     dep_targets: @[u32],
     param_slots: @mutable [UniformArgSlot],
-    in_worklist: @mutable [bool],
+    in_worklist: @mutable [bool8],
     worklist: @mutable [u32]
 ) -> u64
     requires param_count <= 4294967295u64
@@ -896,7 +896,7 @@ public machine solve_loop_param_sources_worklist(
     dep_offsets: @[u32],
     dep_targets: @[u32],
     param_slots: @mutable [UniformArgSlot],
-    in_worklist: @mutable [bool],
+    in_worklist: @mutable [bool8],
     worklist: @mutable [u32]
 ) -> u64
     requires param_count <= 4294967295u64
@@ -920,7 +920,7 @@ public const REPORTED_DIAG_INLINE_LIMIT: u64 = 16u64;
 public const REPORTED_DIAG_EMPTY_SLOT: u64 = 18446744073709551615u64;
 
 public data ReportedDiagnosticItem [copy] {
-    has_span: bool;
+    has_span: bool8;
     source_id: u64;
     span_start: u64;
     span_end: u64;
@@ -937,7 +937,7 @@ public data ReportedDiagnosticEntry [copy] {
 
 public data ReportedDiagnosticsState [copy] {
     entry_count: u64;
-    using_open_slots: bool;
+    using_open_slots: bool8;
 }
 
 public machine new_reported_diagnostics_state(
@@ -987,7 +987,7 @@ machine place_reported_diag_slot_step(
     slot_count: u64,
     entry_index: u64,
     slots: @mutable [u64]
-) -> bool
+) -> bool8
     requires slot_count > 0u64
     requires slot_count <= slots.length
     requires slot_index < slot_count
@@ -1018,7 +1018,7 @@ machine rebuild_reported_diag_slots_step(
     slot_count: u64,
     entries: @[ReportedDiagnosticEntry],
     slots: @mutable [u64]
-) -> bool
+) -> bool8
     requires slot_count > 0u64
     requires slot_count <= slots.length
     requires entry_limit <= entries.length
@@ -1045,7 +1045,7 @@ machine contains_reported_diag_inline_step(
     span_start: u64,
     span_end: u64,
     message_id: u64
-) -> bool
+) -> bool8
     requires entry_limit <= entries.length
     requires entry_index <= entry_limit
     terminates by entry_limit - entry_index {
@@ -1073,7 +1073,7 @@ machine contains_reported_diag_open_step(
     span_start: u64,
     span_end: u64,
     message_id: u64
-) -> bool
+) -> bool8
     requires slot_count > 0u64
     requires slot_count <= slots.length
     requires slot_index < slot_count
@@ -1129,14 +1129,14 @@ public machine insert_reported_diagnostic_key(
     span_start: u64,
     span_end: u64,
     message_id: u64
-) -> bool {
+) -> bool8 {
     let key_hash: u64 = hash_reported_diagnostic_key(source_id, span_start, span_end, message_id);
     let entry_limit: u64 = match
     state.entry_count <= entries.length {
         true -> state.entry_count, false -> entries.length
     }
     ;
-    let already_present: bool = match
+    let already_present: bool8 = match
     state.using_open_slots && slots.length > 0u64 {
         true -> {
             let start_slot: u64 = key_hash % slots.length;
@@ -1211,7 +1211,7 @@ machine deduplicate_reported_step(
     state: @mutable ReportedDiagnosticsState,
     entries: @mutable [ReportedDiagnosticEntry],
     slots: @mutable [u64],
-    keep_flags: @mutable [bool],
+    keep_flags: @mutable [bool8],
     kept_count: u64
 ) -> u64
     requires input_count <= items.length
@@ -1224,7 +1224,7 @@ machine deduplicate_reported_step(
         true -> kept_count,
         false -> {
             let item: ReportedDiagnosticItem = items[cursor];
-            let keep: bool = match item.has_span {
+            let keep: bool8 = match item.has_span {
                 false -> true,
                 true -> insert_reported_diagnostic_key(state, entries, slots, item.source_id, item.span_start, item.span_end, item.message_id)
             };
@@ -1244,7 +1244,7 @@ public machine deduplicate_reported_diagnostics_open(
     state: @mutable ReportedDiagnosticsState,
     entries: @mutable [ReportedDiagnosticEntry],
     slots: @mutable [u64],
-    keep_flags: @mutable [bool]
+    keep_flags: @mutable [bool8]
 ) -> u64
     requires input_count <= items.length
     requires input_count <= keep_flags.length
@@ -1255,7 +1255,7 @@ public machine deduplicate_reported_diagnostics_open(
 public machine mark_sccp_reader_block(
     words: @mutable [u64],
     block_id: u64
-) -> bool {
+) -> bool8 {
     match block_id == 0u64 {
         true -> false,
         false -> {

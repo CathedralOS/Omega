@@ -12,14 +12,14 @@ public data PackageOpeningRow [copy] {
 }
 
 public data WitnessRefRow [copy] {
-    is_named: bool;
+    is_named: bool8;
     symbol: u64;
 }
 
 public data PackageProjectionRow [copy] {
     opening_index: u64;
     result_type_id: u64;
-    is_callable: bool;
+    is_callable: bool8;
     callable_symbol: u64;
 }
 
@@ -32,7 +32,7 @@ public data PackageRepackRow [copy] {
 
 public data RepackFieldRow [copy] {
     field_type_id: u64;
-    is_callable: bool;
+    is_callable: bool8;
     callable_symbol: u64;
 }
 
@@ -63,7 +63,7 @@ machine contains_owner_pair_loop(
     pair_index: u64,
     witness_symbol: u64,
     state_symbol: u64
-) -> bool
+) -> bool8
     requires pair_count <= owner_pairs.length
     requires pair_index <= pair_count
     terminates by pair_count - pair_index {
@@ -150,7 +150,7 @@ machine type_mentions_symbol_loop(
     mention_index: u64,
     type_id: u64,
     symbol: u64
-) -> bool
+) -> bool8
     requires mention_count <= mentions.length
     requires mention_index <= mention_count
     terminates by mention_count - mention_index {
@@ -173,7 +173,7 @@ machine contains_retained_binding_loop(
     callable_symbol: u64,
     state_symbol: u64,
     witness_symbol: u64
-) -> bool
+) -> bool8
     requires binding_count <= bindings.length
     requires binding_index <= binding_count
     terminates by binding_count - binding_index {

@@ -37,7 +37,7 @@ public machine sym_handle_invalid(
 
 public machine sym_handle_is_valid_shape(
     h: SymbolHandle
-) -> bool {
+) -> bool8 {
     h.arena_index > 0u32 && h.generation > 0u32
 }
 
@@ -45,7 +45,7 @@ public machine live_symbol(
     symbol: SymbolHandle,
     generation: u32,
     row_count: u64
-) -> bool {
+) -> bool8 {
     sym_handle_is_valid_shape(symbol) && symbol.generation == generation && (symbol.arena_index as u64) <= row_count
 }
 
@@ -56,7 +56,7 @@ machine walk_lexical_parents(
     current: SymbolHandle,
     declared_owner: SymbolHandle,
     remaining: u64
-) -> bool
+) -> bool8
     terminates by remaining {
     let index: u64 = current.arena_index as u64;
     transition remaining > 0u64 && index > 0u64 && index <= symbols.length && current.generation == declared_owner.generation {
@@ -83,7 +83,7 @@ public machine has_lexical_inheritance_path(
     generation: u32,
     owner: SymbolHandle,
     declared_owner: SymbolHandle
-) -> bool {
+) -> bool8 {
     live_symbol(declared_owner, generation, symbols.length) && walk_lexical_parents(symbols, owner, declared_owner, symbols.length)
 }
 
@@ -102,7 +102,7 @@ public data SymRowsMeta [copy] {
 }
 
 public data SymRowsInsertResult [copy] {
-    ok: bool;
+    ok: bool8;
     handle: SymbolHandle;
     meta: SymRowsMeta;
 }
@@ -117,7 +117,7 @@ public machine sym_rows_is_valid_slice(
     len: u64,
     generation: u32,
     h: SymbolHandle
-) -> bool {
+) -> bool8 {
     let idx: u64 = h.arena_index as u64;
     generation > 0u32 && idx >= 1u64 && idx <= len && len <= rows.length && h.generation == generation
 }
@@ -177,7 +177,7 @@ public machine sym_rows_contains_span_slice(
     len: u64,
     generation: u32,
     span: HandleSpan
-) -> bool {
+) -> bool8 {
     match span.count == 0u32 {
         true -> true,
         false -> {
@@ -209,7 +209,7 @@ public machine sym_rows_get_slice(
     generation: u32,
     h: SymbolHandle,
     out: @mutable SymbolNode
-) -> bool {
+) -> bool8 {
     let h_idx: u64 = h.arena_index as u64;
     match generation > 0u32 && h_idx >= 1u64 && h_idx <= len && len <= rows.length && h.generation == generation {
         true -> {
@@ -234,7 +234,7 @@ public machine sym_rows_init(
 public machine sym_rows_is_valid(
     tbl: @SymbolRowsTable,
     h: SymbolHandle
-) -> bool {
+) -> bool8 {
     sym_rows_is_valid_slice(@tbl.rows[..], tbl.len, tbl.generation, h)
 }
 
@@ -265,7 +265,7 @@ public machine sym_rows_insert(
 public machine sym_rows_contains_span(
     tbl: @SymbolRowsTable,
     span: HandleSpan
-) -> bool {
+) -> bool8 {
     sym_rows_contains_span_slice(@tbl.rows[..], tbl.len, tbl.generation, span)
 }
 
@@ -273,6 +273,6 @@ public machine sym_rows_get(
     tbl: @SymbolRowsTable,
     h: SymbolHandle,
     out: @mutable SymbolNode
-) -> bool {
+) -> bool8 {
     sym_rows_get_slice(@tbl.rows[..], tbl.len, tbl.generation, h, out)
 }

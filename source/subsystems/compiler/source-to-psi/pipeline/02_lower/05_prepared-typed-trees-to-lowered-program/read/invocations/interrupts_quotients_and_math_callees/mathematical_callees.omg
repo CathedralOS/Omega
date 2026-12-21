@@ -10,54 +10,54 @@
 // Receiver expr kind: 0 = Other, 1 = SimpleName, 2 = Call
 
 public data MathFunctionCall [copy] {
-    has_receiver: bool;
+    has_receiver: bool8;
     evidence_arg_count: u64;
-    symbol_valid: bool;
+    symbol_valid: bool8;
     symbol_kind: u64;
     symbol_id: u64;
     parent_symbol: u64;
-    machine_found: bool;
-    machine_args_empty: bool;
-    is_math_template: bool;
-    is_open_type_template: bool;
-    is_proof_machine: bool;
-    entry_has_return_type: bool;
+    machine_found: bool8;
+    machine_args_empty: bool8;
+    is_math_template: bool8;
+    is_open_type_template: bool8;
+    is_proof_machine: bool8;
+    entry_has_return_type: bool8;
 }
 
 public data OpenCalleeCall [copy] {
-    is_open_type_template: bool;
-    acknowledges_suspend: bool;
-    acknowledges_block: bool;
-    invocation_unsupported: bool;
-    direct_selection_ok: bool;
-    visible_ok: bool;
+    is_open_type_template: bool8;
+    acknowledges_suspend: bool8;
+    acknowledges_block: bool8;
+    invocation_unsupported: bool8;
+    direct_selection_ok: bool8;
+    visible_ok: bool8;
     applied_machine_id: u64;
 }
 
 public data OpenCalleeOutcome [copy] {
     status: u64;
     machine_id: u64;
-    built_static_invocation: bool;
+    built_static_invocation: bool8;
 }
 
 public data ClauseReceiverInput [copy] {
     expr_kind: u64;
-    is_simple_single_name: bool;
-    has_prop_arg: bool;
+    is_simple_single_name: bool8;
+    has_prop_arg: bool8;
     prop_arg_type: u64;
-    has_universal_binder: bool;
+    has_universal_binder: bool8;
     universal_binder_type: u64;
-    slot_found: bool;
+    slot_found: bool8;
     slot_type: u64;
-    in_mathematical_mode: bool;
-    math_call_matched: bool;
+    in_mathematical_mode: bool8;
+    math_call_matched: bool8;
     math_call_result_type: u64;
 }
 
 public data DomainTestItem [copy] {
-    has_application: bool;
-    has_plain_definition: bool;
-    carrier_ok: bool;
+    has_application: bool8;
+    has_plain_definition: bool8;
+    carrier_ok: bool8;
 }
 
 public data DomainTestSummary [copy] {
@@ -83,7 +83,7 @@ public machine mathematical_function(
             match machine_sym == 0u64 {
                 true -> 0u64,
                 false -> {
-                    let arg_shape_ok: bool = (call.machine_args_empty != call.is_math_template) || call.is_open_type_template;
+                    let arg_shape_ok: bool8 = (call.machine_args_empty != call.is_math_template) || call.is_open_type_template;
                     match arg_shape_ok && call.is_proof_machine && call.entry_has_return_type {
                         true -> machine_sym,
                         false -> 0u64
@@ -173,7 +173,7 @@ machine domain_tests_loop(
         false -> 0u64,
         true -> {
             let t: DomainTestItem = tests[idx];
-            let has_def: bool = t.has_application || t.has_plain_definition;
+            let has_def: bool8 = t.has_application || t.has_plain_definition;
             match has_def {
                 false -> domain_tests_loop(tests, count, idx + 1u64, summary),
                 true ->

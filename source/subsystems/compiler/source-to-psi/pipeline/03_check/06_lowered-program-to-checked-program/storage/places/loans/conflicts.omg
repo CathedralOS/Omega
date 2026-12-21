@@ -65,7 +65,7 @@ public machine reference_access_of(
 
 public machine access_is_exclusive(
     ref_access: u64
-) -> bool {
+) -> bool8 {
     ref_access == REF_MUTABLE || ref_access == REF_WRITE_ONLY
 }
 
@@ -73,9 +73,9 @@ public machine access_is_exclusive(
 public machine access_permits_child(
     parent_access: u64,
     child_access: u64,
-    upgrades_shared: bool
-) -> bool {
-    let valid_child: bool = child_access == REF_SHARED || child_access == REF_MUTABLE || child_access == REF_WRITE_ONLY;
+    upgrades_shared: bool8
+) -> bool8 {
+    let valid_child: bool8 = child_access == REF_SHARED || child_access == REF_MUTABLE || child_access == REF_WRITE_ONLY;
     match valid_child {
         false -> false,
         true ->
@@ -109,7 +109,7 @@ public data LoanOccurrenceRow [copy] {
 }
 
 public data LoanTakeResult [copy] {
-    found: bool;
+    found: bool8;
     obligation: u64;
     lender_kind: u64;
     lender_loan: u64;
@@ -131,14 +131,14 @@ public machine empty_loan_occurrence(
 machine occ_key_eq(
     left: LoanOccurrenceRow,
     right: LoanOccurrenceRow
-) -> bool {
+) -> bool8 {
     left.point_block == right.point_block && left.point_pos == right.point_pos && left.exact_place == right.exact_place && left.access == right.access
 }
 
 machine occ_key_less(
     left: LoanOccurrenceRow,
     right: LoanOccurrenceRow
-) -> bool {
+) -> bool8 {
     match left.point_block < right.point_block {
         true -> true,
         false ->
@@ -168,7 +168,7 @@ machine occ_key_less(
 machine occ_row_less(
     left: LoanOccurrenceRow,
     right: LoanOccurrenceRow
-) -> bool {
+) -> bool8 {
     match occ_key_less(left, right) {
         true -> true,
         false ->
@@ -183,7 +183,7 @@ machine occ_is_sorted_loop(
     rows: @[LoanOccurrenceRow],
     count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires count <= rows.length
     requires idx <= count
     terminates by count - idx {
@@ -311,7 +311,7 @@ machine occ_rows_sorted(
     rows: @[LoanOccurrenceRow],
     count: u64,
     row_index: u64
-) -> bool
+) -> bool8
     requires count <= rows.length
     requires row_index <= count
     terminates by count - row_index {
@@ -531,7 +531,7 @@ machine paths_overlap_step(
     right_start: u64,
     right_len: u64,
     offset: u64
-) -> bool
+) -> bool8
     requires left_start <= segments.length
     requires left_len <= segments.length - left_start
     requires right_start <= segments.length
@@ -544,7 +544,7 @@ machine paths_overlap_step(
         true -> {
             let lseg: PathSegment = segments[left_start + offset];
             let rseg: PathSegment = segments[right_start + offset];
-            let provably_disjoint: bool = (lseg.kind == SEG_FIELD && rseg.kind == SEG_FIELD && lseg.index_or_field != rseg.index_or_field) || (lseg.kind == SEG_FIXED_INDEX
+            let provably_disjoint: bool8 = (lseg.kind == SEG_FIELD && rseg.kind == SEG_FIELD && lseg.index_or_field != rseg.index_or_field) || (lseg.kind == SEG_FIXED_INDEX
                 && rseg.kind == SEG_FIXED_INDEX && lseg.index_or_field != rseg.index_or_field);
             match provably_disjoint {
                 true -> false,
@@ -558,7 +558,7 @@ public machine storage_regions_overlap(
     left: LoanRegionSpec,
     right: LoanRegionSpec,
     segments: @[PathSegment]
-) -> bool {
+) -> bool8 {
     match left.root_place == right.root_place {
         false -> false,
         true ->
@@ -577,8 +577,8 @@ machine conflict_for_access_pair(
     left_access: u64,
     right_access: u64
 ) -> u64 {
-    let lex: bool = access_is_exclusive(left_access);
-    let rex: bool = access_is_exclusive(right_access);
+    let lex: bool8 = access_is_exclusive(left_access);
+    let rex: bool8 = access_is_exclusive(right_access);
     match lex && rex {
         true -> CONFLICT_TWICE_EXCLUSIVE,
         false ->
@@ -595,9 +595,9 @@ machine competing_provider_only(
     right_access: u64,
     right_region: LoanRegionSpec
 ) -> u64 {
-    let left_exceeds: bool = (left_region.kind == REGION_IMMUTABLE_IMAGE_BYTES || (left_region.kind == REGION_PROVIDER && left_region.provider_access == STRUCT_SHARED_BORROW))
+    let left_exceeds: bool8 = (left_region.kind == REGION_IMMUTABLE_IMAGE_BYTES || (left_region.kind == REGION_PROVIDER && left_region.provider_access == STRUCT_SHARED_BORROW))
         && access_is_exclusive(left_access);
-    let right_exceeds: bool = (right_region.kind == REGION_IMMUTABLE_IMAGE_BYTES || (right_region.kind == REGION_PROVIDER && right_region.provider_access == STRUCT_SHARED_BORROW))
+    let right_exceeds: bool8 = (right_region.kind == REGION_IMMUTABLE_IMAGE_BYTES || (right_region.kind == REGION_PROVIDER && right_region.provider_access == STRUCT_SHARED_BORROW))
         && access_is_exclusive(right_access);
     match left_exceeds || right_exceeds {
         true -> CONFLICT_ACCESS_EXCEEDS_PARENT,
@@ -624,7 +624,7 @@ machine competing_storage_pair(
 
 machine region_has_storage(
     kind: u64
-) -> bool {
+) -> bool8 {
     kind == REGION_STORAGE || kind == REGION_PROVIDER_AND_STORAGE
 }
 
@@ -651,8 +651,8 @@ public machine competing_borrows(
     right_region: LoanRegionSpec,
     segments: @[PathSegment]
 ) -> u64 {
-    let access_valid: bool = left_access >= REF_SHARED && left_access <= REF_WRITE_ONLY && right_access >= REF_SHARED && right_access <= REF_WRITE_ONLY;
-    let region_valid: bool = left_region.kind <= REGION_PROVIDER_AND_STORAGE && right_region.kind <= REGION_PROVIDER_AND_STORAGE;
+    let access_valid: bool8 = left_access >= REF_SHARED && left_access <= REF_WRITE_ONLY && right_access >= REF_SHARED && right_access <= REF_WRITE_ONLY;
+    let region_valid: bool8 = left_region.kind <= REGION_PROVIDER_AND_STORAGE && right_region.kind <= REGION_PROVIDER_AND_STORAGE;
     match access_valid && region_valid {
         false -> CONFLICT_ACCESS_EXCEEDS_PARENT,
         true -> {

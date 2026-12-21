@@ -10,18 +10,18 @@ public data CallbackOwner [copy] {
 }
 
 public data InstalledCallbackSpec [copy] {
-    is_machine_param: bool;
-    has_selected_machine: bool;
-    is_nominal_contract: bool;
+    is_machine_param: bool8;
+    has_selected_machine: bool8;
+    is_nominal_contract: bool8;
     receiving_trait: u64;
     receiving_arg_count: u64;
     trait_definition: u64;
     trait_arg_count: u64;
-    owner_trait_found: bool;
-    owner_scope_ok: bool;
-    owner_is_boundary: bool;
-    parent_contract_ok: bool;
-    calling_owner_app_ok: bool;
+    owner_trait_found: bool8;
+    owner_scope_ok: bool8;
+    owner_is_boundary: bool8;
+    parent_contract_ok: bool8;
+    calling_owner_app_ok: bool8;
     inbound_boundary_id: u64;
     body_machine_id: u64;
 }
@@ -34,27 +34,27 @@ public data InstalledCallbackRow [copy] {
 }
 
 public data InterruptInstallSpec [copy] {
-    is_static_installer: bool;
-    registrar_trait_found: bool;
-    registrar_visible: bool;
-    has_selection: bool;
-    selection_valid: bool;
-    has_prepared: bool;
-    target_visible: bool;
-    timer_slot_valid: bool;
-    receiving_scope_found: bool;
-    receiving_is_boundary: bool;
-    parent_contract_ok: bool;
-    registrar_app_ok: bool;
+    is_static_installer: bool8;
+    registrar_trait_found: bool8;
+    registrar_visible: bool8;
+    has_selection: bool8;
+    selection_valid: bool8;
+    has_prepared: bool8;
+    target_visible: bool8;
+    timer_slot_valid: bool8;
+    receiving_scope_found: bool8;
+    receiving_is_boundary: bool8;
+    parent_contract_ok: bool8;
+    registrar_app_ok: bool8;
     registrar_arg_count: u64;
-    registrar_args_ok: bool;
+    registrar_args_ok: bool8;
     registrar_lifetime_count: u64;
-    registrar_lifetimes_ok: bool;
-    has_closed_requirement: bool;
-    declaring_scope_ok: bool;
-    declaring_app_ok: bool;
+    registrar_lifetimes_ok: bool8;
+    has_closed_requirement: bool8;
+    declaring_scope_ok: bool8;
+    declaring_app_ok: bool8;
     registrar_boundary_id: u64;
-    callbacks_conform: bool;
+    callbacks_conform: bool8;
     spec_count: u64;
 }
 
@@ -300,7 +300,7 @@ public machine read_installed_interrupt(
 
 public machine record_native_callback_boundary(
     reg: @mutable InterruptRegistry,
-    has_closed_requirement: bool,
+    has_closed_requirement: bool8,
     cb_specs: @[InstalledCallbackSpec],
     spec_count: u64
 ) -> u64 {

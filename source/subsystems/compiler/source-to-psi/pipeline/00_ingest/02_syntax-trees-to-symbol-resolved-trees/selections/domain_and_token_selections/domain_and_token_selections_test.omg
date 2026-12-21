@@ -761,10 +761,10 @@ public machine test_alpha_normalized_shape_duplicates_and_pending()
 public machine test_carrier_binder_scan_and_alias_head_rules()
     satisfies Stage02DomainAndTokenSelectionsTests::run
     crashes? Trap {
-    let const_only: [bool; 2] = [false, false];
-    let has_type_param: [bool; 2] = [false, true];
-    let scan_const_only: bool = |cbdh|::data_needs_carrier_binder_scan(@const_only[..]);
-    let scan_with_type: bool = |cbdh|::data_needs_carrier_binder_scan(@has_type_param[..]);
+    let const_only: [bool8; 2] = [false, false];
+    let has_type_param: [bool8; 2] = [false, true];
+    let scan_const_only: bool8 = |cbdh|::data_needs_carrier_binder_scan(@const_only[..]);
+    let scan_with_type: bool8 = |cbdh|::data_needs_carrier_binder_scan(@has_type_param[..]);
     transition scan_const_only == false && scan_with_type == true {
         true -> {
             let type_params: [u64; 2] = [10u64, 20u64];
@@ -830,8 +830,8 @@ public machine test_wired_all_domain_and_token_selections_entrypoints()
     satisfies Stage02DomainAndTokenSelectionsTests::run
     crashes? Trap {
     // 1. carrier_binder_domain_heads.omg
-    let one_type: [bool; 1] = [true];
-    let no_type: [bool; 1] = [false];
+    let one_type: [bool8; 1] = [true];
+    let no_type: [bool8; 1] = [false];
     assert_equal_u32(
         match |dtse|::dts_data_needs_carrier_binder_scan(@one_type[..]) {
             true -> 1u32,

@@ -14,15 +14,15 @@ public const BIND_USE_ASSIGNED: u8 = 1u8;
 public const BIND_USE_CONFLICT: u8 = 2u8;
 
 public data ScopeInsertResult [copy] {
-    inserted: bool;
+    inserted: bool8;
     new_first: u32;
     new_extra_len: u64;
-    used_inline_slot: bool;
+    used_inline_slot: bool8;
 }
 
 public data NamespaceSymbolNode [copy] {
-    valid: bool;
-    is_conformance: bool;
+    valid: bool8;
+    is_conformance: bool8;
     namespace_parent: u32;
 }
 
@@ -191,7 +191,7 @@ machine any_valid_in_prefix(
     members: @[u32],
     cursor: u64,
     limit: u64
-) -> bool
+) -> bool8
     requires limit <= members.length
     requires cursor <= limit
     terminates by limit - cursor {
@@ -284,9 +284,9 @@ public machine verify_named_implementation_namespace_path(
 // pre-frontier uses, assigns a fresh contract, or rejects incompatible contracts
 // shared across lexical scopes.
 public machine assign_call_use_contract(
-    is_new_use: bool,
-    existing_binding_valid: bool,
-    previous_assigned_valid: bool,
+    is_new_use: bool8,
+    existing_binding_valid: bool8,
+    previous_assigned_valid: bool8,
     previous_assigned_contract: u32,
     resolved_contract: u32
 ) -> BindUseOutcome {

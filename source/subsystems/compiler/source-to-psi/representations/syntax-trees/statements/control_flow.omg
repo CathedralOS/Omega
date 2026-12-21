@@ -114,7 +114,7 @@ public data DispatchPage {
 }
 
 public data TransitionPattern [copy] {
-    is_structural: bool;
+    is_structural: bool8;
     subject: |rel|::PageHandle;
     capture: |rel|::PageHandle;
     pattern: |values|::TableDestructurePattern;
@@ -128,7 +128,7 @@ public data TableTransition [copy] {
     proof_selectors: |rel|::PageHandleSpan;
     exit: TransitionExit;
     subject_count: u32;
-    ends_dispatch: bool;
+    ends_dispatch: bool8;
     source_span: |rel|::SyntaxSourceSpan;
 }
 
@@ -137,7 +137,7 @@ public data TableLocalData [copy] {
     name: |ids|::Identifier;
     type_reference: |rel|::PageHandle;
     initial_value: |rel|::PageHandle;
-    is_mutable: bool;
+    is_mutable: bool8;
     relevance: u8;
     pattern_fields: |rel|::PageHandleSpan;
 }
@@ -192,7 +192,7 @@ public data StatementTable {
 public machine ends_in_crash(
     table: @StatementTable,
     block: |values|::TableBlockExpression
-) -> bool {
+) -> bool8 {
     unconditional_crash(table, final_statement(table, block))
 }
 
@@ -201,7 +201,7 @@ public machine ends_in_crash(
 public machine ends_in_dispatch(
     table: @StatementTable,
     block: |values|::TableBlockExpression
-) -> bool {
+) -> bool8 {
     let id: u64 = final_statement(table, block).arena_index as u64;
     id > 0 && id <= table.count as u64 && id <= table.statements.length && table.statements[id - 1] in StatementNode::Dispatch
 }
@@ -228,7 +228,7 @@ public machine final_statement(
 machine unconditional_crash(
     table: @StatementTable,
     handle: |rel|::PageHandle
-) -> bool {
+) -> bool8 {
     let id: u64 = handle.arena_index as u64;
     transition id > 0 && id <= table.count as u64 {
         false -> false,
@@ -253,7 +253,7 @@ machine unconditional_crash(
 public machine insert_proof_output_selector(
     table: @mutable StatementTable,
     selector: TableProofOutputSelector
-) -> bool {
+) -> bool8 {
     let slot: u32 = table.selector_count;
     transition (slot as u64) < table.selectors.length && slot < 4294967295u32 {
         false -> false,
@@ -272,5 +272,5 @@ public data TableAssignment [copy] {
 
 public data TableCall [copy] {
     expression: |rel|::PageHandle;
-    discards_result: bool;
+    discards_result: bool8;
 }

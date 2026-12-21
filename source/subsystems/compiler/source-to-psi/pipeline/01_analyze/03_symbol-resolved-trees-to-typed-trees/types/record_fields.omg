@@ -46,7 +46,7 @@ machine unspecialized_generic_data(
     resolved: @|rside|::ResolvedSyntaxSideTable,
     typed: @|tside|::TypedSyntaxSideTable,
     receiver: u32
-) -> bool {
+) -> bool8 {
     let data_symbol: u64 = |tside|::type_data_a(@typed.pool, receiver) as u64;
     |tside|::type_kind(@typed.pool, receiver) == |tside|::TY_KIND_DATA && data_symbol > 0 && data_symbol <= resolved.type_parameters.length && resolved.type_parameters[data_symbol - 1].count > 0
 }
@@ -129,7 +129,7 @@ machine field_type(
 machine check_field_coverage(
     resolved: @|rside|::ResolvedSyntaxSideTable,
     owner: u32,
-    zero_omitted: bool,
+    zero_omitted: bool8,
     start: u64,
     end: u64,
     slot: u64,
@@ -145,7 +145,7 @@ machine check_field_coverage(
     machine walk_children(
         resolved: @|rside|::ResolvedSyntaxSideTable,
         cursor: u32,
-        zero_omitted: bool,
+        zero_omitted: bool8,
         start: u64,
         end: u64,
         limit: u64,
@@ -177,7 +177,7 @@ machine check_field_coverage(
     machine scan(
         resolved: @|rside|::ResolvedSyntaxSideTable,
         owner: u32,
-        zero_omitted: bool,
+        zero_omitted: bool8,
         start: u64,
         end: u64,
         slot: u64,
@@ -189,7 +189,7 @@ machine check_field_coverage(
         transition slot < limit {
             false -> {},
             true -> {
-                let child: bool = resolved.symbol_parent[slot] == owner;
+                let child: bool8 = resolved.symbol_parent[slot] == owner;
                 transition {
                     child && resolved.symbol_kind[slot] == |rside|::KIND_VARIANT ->
                         |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_UNRESOLVED_SYMBOL, start, end, 0, 0),
@@ -209,7 +209,7 @@ machine check_struct_literal_fields(
     owner: u32,
     receiver: u32,
     fields_span: |rel|::PageHandleSpan,
-    zero_omitted: bool,
+    zero_omitted: bool8,
     start: u64,
     end: u64,
     typed: @mutable |tside|::TypedSyntaxSideTable
@@ -222,7 +222,7 @@ machine check_struct_literal_fields(
         false -> tables.expressions.fields.length
     };
     let count: u64 = fields_span.count as u64;
-    let valid: bool = base <= tables.expressions.fields.length && count <= tables.expressions.fields.length - base;
+    let valid: bool8 = base <= tables.expressions.fields.length && count <= tables.expressions.fields.length - base;
     |tside|::begin_field_selection(@mutable typed.selected_fields);
     match valid {
         true -> collect(source, tables, resolved, owner, base, 0, count, @mutable fields[..], @mutable arguments, typed),
@@ -390,7 +390,7 @@ machine record_destination(
         remaining: u32,
         argument: u64,
         end: u64
-    ) -> bool
+    ) -> bool8
         terminates by remaining {
         transition {
             remaining == 0 -> argument == end,
@@ -414,7 +414,7 @@ machine record_destination(
         typed: @|tside|::TypedSyntaxSideTable,
         parameter: u32,
         argument: u32
-    ) -> bool {
+    ) -> bool8 {
         let carrier: u32 = |type_declarations|::get_sym_type(typed, parameter);
         transition {
             |tside|::type_kind(@typed.pool, carrier) == |tside|::TY_KIND_GENERIC_PARAM -> true,

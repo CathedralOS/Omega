@@ -9,7 +9,7 @@ public trait Stage05LowerConditionsContentJoinsTests {
 }
 
 machine assert_true(
-    cond_val: bool
+    cond_val: bool8
 )
     crashes? Trap {
     match cond_val {

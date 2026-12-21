@@ -44,7 +44,7 @@ public machine classify_signature_clause_word(
 ) -> u32 {
     transition word_bytes.length == 6u64 {
         true -> {
-            let is_blocks: bool = word_bytes[0u64] == 98u8 && word_bytes[1u64] == 108u8 && word_bytes[2u64] == 111u8 && word_bytes[3u64] == 99u8
+            let is_blocks: bool8 = word_bytes[0u64] == 98u8 && word_bytes[1u64] == 108u8 && word_bytes[2u64] == 111u8 && word_bytes[3u64] == 99u8
                 && word_bytes[4u64] == 107u8 && word_bytes[5u64] == 115u8;
             match is_blocks {
                 true -> SIGNATURE_CLAUSE_BLOCKS,
@@ -58,7 +58,7 @@ public machine classify_signature_clause_word(
                         true -> {
                             transition word_bytes[1u64] == 110u8 {
                                 true -> {
-                                    let is_ensures: bool = word_bytes[2u64] == 115u8 && word_bytes[3u64] == 117u8 && word_bytes[4u64] == 114u8
+                                    let is_ensures: bool8 = word_bytes[2u64] == 115u8 && word_bytes[3u64] == 117u8 && word_bytes[4u64] == 114u8
                                         && word_bytes[5u64] == 101u8 && word_bytes[6u64] == 115u8;
                                     match is_ensures {
                                         true -> SIGNATURE_CLAUSE_ENSURES,
@@ -66,7 +66,7 @@ public machine classify_signature_clause_word(
                                     }
                                 },
                                 false -> {
-                                    let is_effects: bool = word_bytes[1u64] == 102u8 && word_bytes[2u64] == 102u8 && word_bytes[3u64] == 101u8
+                                    let is_effects: bool8 = word_bytes[1u64] == 102u8 && word_bytes[2u64] == 102u8 && word_bytes[3u64] == 101u8
                                         && word_bytes[4u64] == 99u8 && word_bytes[5u64] == 116u8 && word_bytes[6u64] == 115u8;
                                     match is_effects {
                                         true -> SIGNATURE_CLAUSE_RETIRED_EFFECTS,
@@ -78,8 +78,8 @@ public machine classify_signature_clause_word(
                         false -> {
                             transition word_bytes[0u64] == 114u8 {
                                 true -> {
-                                    let is_reaches: bool = word_bytes[1u64] == 101u8 && word_bytes[2u64] == 97u8 && word_bytes[3u64] == 99u8 && word_bytes[4u64] == 104u8
-                                        && word_bytes[5u64] == 101u8 && word_bytes[6u64] == 115u8;
+                                    let is_reaches: bool8 = word_bytes[1u64] == 101u8 && word_bytes[2u64] == 97u8 && word_bytes[3u64] == 99u8
+                                        && word_bytes[4u64] == 104u8 && word_bytes[5u64] == 101u8 && word_bytes[6u64] == 115u8;
                                     match is_reaches {
                                         true -> SIGNATURE_CLAUSE_REACHES,
                                         false -> SIGNATURE_CLAUSE_OTHER
@@ -88,7 +88,7 @@ public machine classify_signature_clause_word(
                                 false -> {
                                     transition word_bytes[0u64] == 105u8 {
                                         true -> {
-                                            let is_invokes: bool = word_bytes[1u64] == 110u8 && word_bytes[2u64] == 118u8 && word_bytes[3u64] == 111u8
+                                            let is_invokes: bool8 = word_bytes[1u64] == 110u8 && word_bytes[2u64] == 118u8 && word_bytes[3u64] == 111u8
                                                 && word_bytes[4u64] == 107u8 && word_bytes[5u64] == 101u8 && word_bytes[6u64] == 115u8;
                                             match is_invokes {
                                                 true -> SIGNATURE_CLAUSE_INVOKES,
@@ -96,7 +96,7 @@ public machine classify_signature_clause_word(
                                             }
                                         },
                                         false -> {
-                                            let is_crashes: bool = word_bytes[0u64] == 99u8 && word_bytes[1u64] == 114u8 && word_bytes[2u64] == 97u8
+                                            let is_crashes: bool8 = word_bytes[0u64] == 99u8 && word_bytes[1u64] == 114u8 && word_bytes[2u64] == 97u8
                                                 && word_bytes[3u64] == 115u8 && word_bytes[4u64] == 104u8 && word_bytes[5u64] == 101u8 && word_bytes[6u64] == 115u8;
                                             match is_crashes {
                                                 true -> SIGNATURE_CLAUSE_CRASHES,
@@ -114,7 +114,7 @@ public machine classify_signature_clause_word(
                         true -> {
                             transition word_bytes[0u64] == 114u8 {
                                 true -> {
-                                    let is_requires: bool = word_bytes[1u64] == 101u8 && word_bytes[2u64] == 113u8 && word_bytes[3u64] == 117u8
+                                    let is_requires: bool8 = word_bytes[1u64] == 101u8 && word_bytes[2u64] == 113u8 && word_bytes[3u64] == 117u8
                                         && word_bytes[4u64] == 105u8 && word_bytes[5u64] == 114u8 && word_bytes[6u64] == 101u8 && word_bytes[7u64] == 115u8;
                                     match is_requires {
                                         true -> SIGNATURE_CLAUSE_REQUIRES,
@@ -122,7 +122,7 @@ public machine classify_signature_clause_word(
                                     }
                                 },
                                 false -> {
-                                    let is_suspends: bool = word_bytes[0u64] == 115u8 && word_bytes[1u64] == 117u8 && word_bytes[2u64] == 115u8
+                                    let is_suspends: bool8 = word_bytes[0u64] == 115u8 && word_bytes[1u64] == 117u8 && word_bytes[2u64] == 115u8
                                         && word_bytes[3u64] == 112u8 && word_bytes[4u64] == 101u8 && word_bytes[5u64] == 110u8 && word_bytes[6u64] == 100u8
                                         && word_bytes[7u64] == 115u8;
                                     match is_suspends {
@@ -135,7 +135,7 @@ public machine classify_signature_clause_word(
                         false -> {
                             transition word_bytes.length == 10u64 {
                                 true -> {
-                                    let is_terminates: bool = word_bytes[0u64] == 116u8 && word_bytes[1u64] == 101u8 && word_bytes[2u64] == 114u8
+                                    let is_terminates: bool8 = word_bytes[0u64] == 116u8 && word_bytes[1u64] == 101u8 && word_bytes[2u64] == 114u8
                                         && word_bytes[3u64] == 109u8 && word_bytes[4u64] == 105u8 && word_bytes[5u64] == 110u8 && word_bytes[6u64] == 97u8
                                         && word_bytes[7u64] == 116u8 && word_bytes[8u64] == 101u8 && word_bytes[9u64] == 115u8;
                                     match is_terminates {
@@ -156,8 +156,8 @@ public machine classify_signature_clause_word(
 // Single-lookup boundary predicate for bodyless signature proof-fact lists.
 public machine is_signature_clause_boundary_word(
     clause_word_kind: u32,
-    clause_word_is_operand: bool
-) -> bool {
+    clause_word_is_operand: bool8
+) -> bool8 {
     transition clause_word_kind == SIGNATURE_CLAUSE_REQUIRES || clause_word_kind == SIGNATURE_CLAUSE_ENSURES {
         true -> true,
         false -> {
@@ -173,7 +173,7 @@ public machine is_signature_clause_boundary_word(
 
 // Validate bodyless signature clause multiplicity and named-contract single-proposition rule.
 public machine validate_signature_clauses(
-    has_named_binding: bool,
+    has_named_binding: bool8,
     proposition_count: u32,
     suspends_clause_count: u32,
     blocks_clause_count: u32,
@@ -219,7 +219,7 @@ public machine classify_membership_fact_rhs(
 
     machine finish_domains(
         domain_count: u64,
-        saw_pipe: bool
+        saw_pipe: bool8
     ) -> u32 {
         transition domain_count == 0u64 {
             true -> MEMBERSHIP_FACT_RANGE,
@@ -244,7 +244,7 @@ public machine classify_membership_fact_rhs(
         phase: u32,
         domain_count: u64,
         angle_depth: u64,
-        saw_pipe: bool
+        saw_pipe: bool8
     ) -> u32
         requires token_count == token_kinds.length
         requires token_index <= token_count
@@ -289,7 +289,7 @@ public machine classify_membership_fact_rhs(
                                                         transition current_kind == FACT_TOKEN_PIPE {
                                                             true -> scan_token(token_kinds, token_count, next_index, 0u32, domain_count, 0u64, true),
                                                             false -> {
-                                                                let ends_fact: bool = current_kind == FACT_TOKEN_TERMINATOR || current_kind == FACT_TOKEN_COMMA
+                                                                let ends_fact: bool8 = current_kind == FACT_TOKEN_TERMINATOR || current_kind == FACT_TOKEN_COMMA
                                                                     || current_kind == FACT_TOKEN_SEMICOLON;
                                                                 transition ends_fact {
                                                                     true -> finish_domains(domain_count, saw_pipe),
@@ -352,7 +352,7 @@ public machine classify_membership_fact_rhs(
                                                         transition current_kind == FACT_TOKEN_PIPE {
                                                             true -> scan_token(token_kinds, token_count, next_index, 0u32, domain_count, 0u64, true),
                                                             false -> {
-                                                                let ends_fact: bool = current_kind == FACT_TOKEN_TERMINATOR || current_kind == FACT_TOKEN_COMMA
+                                                                let ends_fact: bool8 = current_kind == FACT_TOKEN_TERMINATOR || current_kind == FACT_TOKEN_COMMA
                                                                     || current_kind == FACT_TOKEN_SEMICOLON;
                                                                 transition ends_fact {
                                                                     true -> finish_domains(domain_count, saw_pipe),

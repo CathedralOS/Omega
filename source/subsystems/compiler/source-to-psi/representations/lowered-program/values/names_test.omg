@@ -6,7 +6,7 @@ public trait NamesTests {
 }
 
 machine require_true(
-    ok: bool
+    ok: bool8
 )
     crashes? Trap
     ensures ok {
@@ -138,7 +138,7 @@ public machine test_large_tables_and_short_output()
     let c47: |nm|::LookupNameResult = |nm|::lookup_span_name(@callees[..], 48u64, site_47);
     let l47: |nm|::LookupNameResult = |nm|::lookup_lender(@loans[..], 48u64, site_47, 47u32);
     let e47: |nm|::LookupU32Result = |nm|::exit_statement(@exits[..], 48u64, 99u32, |nm|::EXIT_ORIGIN_AUTHORED, site_47);
-    let local: bool = match b47 {
+    let local: bool8 = match b47 {
         |nm|::BinderRef::Local { name } -> name.len == 12,
         _ -> false
     };

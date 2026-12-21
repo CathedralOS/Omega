@@ -4,7 +4,7 @@
 // ExpandResult status codes: 0 = Ok, 1 = AliasCycle, 2 = EmptyAlias, 3 = OutputFull
 public data DomainDecl [copy] {
     symbol: u32;
-    is_alias: bool;
+    is_alias: bool8;
     constituent_start: u64;
     constituent_end: u64;
     carrier_type: u32;
@@ -32,7 +32,7 @@ machine contains_u32(
     buf: @[u32],
     len: u64,
     target: u32
-) -> bool {
+) -> bool8 {
     let bound: u64 = match len <= buf.length {
         true -> len,
         false -> buf.length
@@ -44,7 +44,7 @@ machine contains_u32(
         bound: u64,
         target: u32,
         remaining: u64
-    ) -> bool
+    ) -> bool8
         requires bound <= buf.length
         requires remaining <= bound
         terminates by remaining {
@@ -65,7 +65,7 @@ machine frame_stack_contains(
     frames: @[AliasFrame],
     sp: u64,
     target: u32
-) -> bool {
+) -> bool8 {
     let bound: u64 = match sp <= frames.length {
         true -> sp,
         false -> frames.length
@@ -77,7 +77,7 @@ machine frame_stack_contains(
         bound: u64,
         target: u32,
         remaining: u64
-    ) -> bool
+    ) -> bool8
         requires bound <= frames.length
         requires remaining <= bound
         terminates by remaining {
@@ -99,7 +99,7 @@ machine contains_member(
     len: u64,
     sym: u32,
     carrier: u32
-) -> bool {
+) -> bool8 {
     let bound: u64 = match len <= out.length {
         true -> len,
         false -> out.length
@@ -112,7 +112,7 @@ machine contains_member(
         sym: u32,
         carrier: u32,
         remaining: u64
-    ) -> bool
+    ) -> bool8
         requires bound <= out.length
         requires remaining <= bound
         terminates by remaining {
@@ -236,7 +236,7 @@ public machine expand_domain_alias(
                                 },
                             false -> {
                                 let c_idx: u64 = child_sym as u64;
-                                let is_al: bool = match c_idx < decls.length {
+                                let is_al: bool8 = match c_idx < decls.length {
                                     true -> decls[c_idx].is_alias,
                                     false -> false
                                 };
@@ -306,12 +306,12 @@ public machine expand_domain_alias(
 }
 
 public data ExpandedMemberKey [copy] {
-    symbol_valid: bool;
+    symbol_valid: bool8;
     symbol_index: u32;
     symbol_generation: u32;
-    has_application: bool;
+    has_application: bool8;
     application_id: u64;
-    has_carrier: bool;
+    has_carrier: bool8;
     carrier_index: u32;
     carrier_generation: u32;
 }
@@ -324,7 +324,7 @@ public data IndexedMemberKey [copy] {
 machine expanded_key_equal(
     left: ExpandedMemberKey,
     right: ExpandedMemberKey
-) -> bool {
+) -> bool8 {
     left.symbol_index == right.symbol_index && left.symbol_generation == right.symbol_generation && left.has_application == right.has_application
         && left.application_id == right.application_id && left.has_carrier == right.has_carrier && left.carrier_index == right.carrier_index && left.carrier_generation == right.carrier_generation
 }
@@ -332,7 +332,7 @@ machine expanded_key_equal(
 machine expanded_key_less(
     left: ExpandedMemberKey,
     right: ExpandedMemberKey
-) -> bool {
+) -> bool8 {
     match left.symbol_index != right.symbol_index {
         true -> left.symbol_index < right.symbol_index,
         false ->
@@ -362,7 +362,7 @@ machine expanded_key_less(
 machine indexed_member_key_less(
     left: IndexedMemberKey,
     right: IndexedMemberKey
-) -> bool {
+) -> bool8 {
     match expanded_key_less(left.key, right.key) {
         true -> true,
         false -> expanded_key_equal(left.key, right.key) && left.original_index < right.original_index
@@ -373,7 +373,7 @@ machine indexed_member_keys_is_sorted_loop(
     indexed_keys: @[IndexedMemberKey],
     key_count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires key_count <= indexed_keys.length && idx <= key_count
     terminates by key_count - idx {
     transition idx >= key_count {
@@ -478,7 +478,7 @@ machine collect_valid_member_keys(
     member_count: u64,
     valid_count: u64,
     members: @[ExpandedMemberKey],
-    keep: @mutable [bool],
+    keep: @mutable [bool8],
     indexed_keys: @mutable [IndexedMemberKey]
 ) -> u64
     requires member_index <= member_count
@@ -509,7 +509,7 @@ machine mark_duplicate_member_keys(
     key_count: u64,
     member_count: u64,
     indexed_keys: @[IndexedMemberKey],
-    keep: @mutable [bool]
+    keep: @mutable [bool8]
 )
     requires key_index <= key_count && key_count <= indexed_keys.length
     requires member_count <= keep.length
@@ -535,7 +535,7 @@ machine compact_kept_members(
     read_index: u64,
     write_index: u64,
     member_count: u64,
-    keep: @[bool],
+    keep: @[bool8],
     members: @mutable [ExpandedMemberKey]
 ) -> u64
     requires write_index <= read_index && read_index <= member_count
@@ -561,7 +561,7 @@ machine compact_kept_members(
 public machine deduplicate_expanded_members_ordered(
     members: @mutable [ExpandedMemberKey],
     member_count: u64,
-    keep: @mutable [bool],
+    keep: @mutable [bool8],
     indexed_keys: @mutable [IndexedMemberKey]
 ) -> u64
     requires member_count <= members.length

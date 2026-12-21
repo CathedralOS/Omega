@@ -66,23 +66,23 @@ data CollectState [copy] {
     error: u8;
     tag_count: u64;
     offset_count: u64;
-    has_tag_location: bool;
+    has_tag_location: bool8;
     tag_offset: u64;
     tag_bytes: u64;
 }
 
 data DupCheck [copy] {
-    found: bool;
+    found: bool8;
     dup_key: u64;
 }
 
 data UnusedCheck [copy] {
-    found: bool;
+    found: bool8;
     unused_key: u64;
 }
 
 data LookupResult [copy] {
-    found: bool;
+    found: bool8;
     slot: u64;
 }
 
@@ -172,7 +172,7 @@ machine collect_entries_loop(
     tag_count: u64,
     offsets: @mutable [KeyValuePair],
     offset_count: u64,
-    has_tag_location: bool,
+    has_tag_location: bool8,
     tag_offset: u64,
     tag_bytes: u64
 ) -> CollectState
@@ -438,7 +438,7 @@ machine kv_binary_search(
 
 machine find_first_unused_loop(
     arr: @[KeyValuePair],
-    used: @[bool],
+    used: @[bool8],
     idx: u64,
     len: u64
 ) -> UnusedCheck
@@ -477,7 +477,7 @@ machine field_order_lt(
     base: u64,
     left_rel: u64,
     right_rel: u64
-) -> bool
+) -> bool8
     requires base <= fields.length
     reaches none {
     let left_decl_pos: u64 = match left_rel < fields.length - base {
@@ -597,7 +597,7 @@ machine resolve_ordered_fields_loop(
     idx: u64,
     offsets: @[KeyValuePair],
     offset_count: u64,
-    used_offsets: @mutable [bool],
+    used_offsets: @mutable [bool8],
     out_regions: @mutable [|tagged_geom|::FieldRegion],
     out_cursor: u64
 ) -> FieldsOutcome
@@ -671,7 +671,7 @@ machine case_order_lt(
     cases: @[SchemaCaseSpec],
     left_index: u64,
     right_index: u64
-) -> bool
+) -> bool8
     reaches none {
     let left_ordinal: u64 = match left_index < cases.length {
         true -> cases[left_index].ordinal,
@@ -786,10 +786,10 @@ machine resolve_cases_loop(
     case_payload_fields: @[SchemaFieldSpec],
     tags: @[KeyValuePair],
     tag_count: u64,
-    used_tags: @mutable [bool],
+    used_tags: @mutable [bool8],
     offsets: @[KeyValuePair],
     offset_count: u64,
-    used_offsets: @mutable [bool],
+    used_offsets: @mutable [bool8],
     field_order: @mutable [u64],
     out_cases: @mutable [|tagged_geom|::CaseLayoutSlice],
     out_payloads: @mutable [|tagged_geom|::FieldRegion],
@@ -910,7 +910,7 @@ machine resolve_cases_loop(
 }
 
 machine clear_bool_slice_loop(
-    flags: @mutable [bool],
+    flags: @mutable [bool8],
     count: u64,
     idx: u64
 )
@@ -937,8 +937,8 @@ public machine resolve_tagged_sum_layout_slice(
     case_payload_fields: @[SchemaFieldSpec],
     tags_scratch: @mutable [KeyValuePair],
     offsets_scratch: @mutable [KeyValuePair],
-    used_tags_scratch: @mutable [bool],
-    used_offsets_scratch: @mutable [bool],
+    used_tags_scratch: @mutable [bool8],
+    used_offsets_scratch: @mutable [bool8],
     field_order_scratch: @mutable [u64],
     case_order_scratch: @mutable [u64],
     live_scratch: @mutable [|tagged_geom|::ByteRange],
@@ -1093,8 +1093,8 @@ public machine resolve_tagged_sum_layout(
 ) -> TaggedSumOutcome {
     mutable tags: [KeyValuePair; MAX_PLAN_ENTRIES];
     mutable offsets: [KeyValuePair; MAX_PLAN_ENTRIES];
-    mutable used_tags: [bool; 64];
-    mutable used_offsets: [bool; 64];
+    mutable used_tags: [bool8; 64];
+    mutable used_offsets: [bool8; 64];
     mutable field_order: [u64; MAX_SCHEMA_FIELDS];
     mutable case_order: [u64; MAX_SCHEMA_CASES];
     mutable live_scratch: [|tagged_geom|::ByteRange; MAX_CASE_PAYLOAD_FIELDS];

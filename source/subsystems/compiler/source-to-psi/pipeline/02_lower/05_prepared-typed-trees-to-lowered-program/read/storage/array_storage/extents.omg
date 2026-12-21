@@ -32,18 +32,18 @@ public data OpenExtentEntry [copy] {
 }
 
 public data ExtentResolveInput [copy] {
-    is_const_param_not_const: bool;
-    is_named_const: bool;
-    has_declared_literal: bool;
+    is_const_param_not_const: bool8;
+    is_named_const: bool8;
+    has_declared_literal: bool8;
     declared_literal: u64;
-    has_declared_recipe: bool;
+    has_declared_recipe: bool8;
     recipe_context_count: u64;
     recipe_app_id: u64;
-    const_pending_target_obs: bool;
-    const_carrier_valid: bool;
+    const_pending_target_obs: bool8;
+    const_carrier_valid: bool8;
     const_app_id: u64;
-    has_closed_expr_val: bool;
-    closed_expr_fits_u64: bool;
+    has_closed_expr_val: bool8;
+    closed_expr_fits_u64: bool8;
     closed_expr_val: u64;
     ref_identity_hash: u64;
 }
@@ -56,21 +56,21 @@ public data ExtentResolveResult [copy] {
 }
 
 public machine extent_carrier_valid(
-    is_address: bool,
-    is_unsigned: bool,
-    has_bits: bool,
+    is_address: bool8,
+    is_unsigned: bool8,
+    has_bits: bool8,
     bits: u64
-) -> bool {
+) -> bool8 {
     !is_address && is_unsigned && has_bits && bits <= 64u64
 }
 
 public machine validate_template_extent(
-    is_const_expr: bool,
-    is_int: bool,
-    has_qual: bool,
-    is_address: bool,
-    is_unsigned: bool,
-    has_bits: bool,
+    is_const_expr: bool8,
+    is_int: bool8,
+    has_qual: bool8,
+    is_address: bool8,
+    is_unsigned: bool8,
+    has_bits: bool8,
     bits: u64
 ) -> u64 {
     match !is_const_expr {
@@ -88,7 +88,7 @@ machine u64_list_contains(
     count: u64,
     needle: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires count <= list.length
     requires idx <= count
     terminates by count - idx {
@@ -173,7 +173,7 @@ machine collect_open_loop(
     nodes: @[ExtentTypeNode],
     field_refs: @[u64],
     want_kind: u64,
-    cur_valid: bool,
+    cur_valid: bool8,
     cur_ref: u64,
     work: @mutable [u64],
     sp: u64,
@@ -244,7 +244,7 @@ machine collect_open_loop(
                                                 },
                                                 false -> out_len
                                             };
-                                            let peel_child: bool = node.kind == TNODE_OPEN_ARRAY;
+                                            let peel_child: bool8 = node.kind == TNODE_OPEN_ARRAY;
                                             collect_open_loop(
                                                 nodes,
                                                 field_refs,

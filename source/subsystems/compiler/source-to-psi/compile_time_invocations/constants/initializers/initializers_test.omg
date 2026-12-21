@@ -6,7 +6,7 @@ public trait CompileTimeConstantsInitializersTests {
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap
     ensures cond {
@@ -242,7 +242,7 @@ machine fill_csr_scopes_loop(
 }
 
 machine dirty_last_scratch_loop(
-    last_has: @mutable [bool],
+    last_has: @mutable [bool8],
     last_target: @mutable [u64],
     last_facts: @mutable [u64],
     idx: u64
@@ -292,7 +292,7 @@ machine fill_reversed_decls_loop(
         false -> {},
         true -> {
             let rev_rank: u64 = decls.length - idx;
-            let evaluated: bool = (idx % 2u64) == 0u64;
+            let evaluated: bool8 = (idx % 2u64) == 0u64;
             decls[idx] = |init|::ConstDeclRow {
                 handle_id: 100u64 + rev_rank,
                 symbol_key: rev_rank * 10u64,
@@ -350,7 +350,7 @@ public machine test_unbounded_deployment_targets_csr_and_demanded_initializers()
     };
 
     mutable ordered_scratch: [|init|::LayoutScopeCsrRow; 70];
-    mutable last_has: [bool; 80];
+    mutable last_has: [bool8; 80];
     mutable last_target: [u64; 80];
     mutable last_facts: [u64; 80];
     dirty_last_scratch_loop(@mutable last_has[..], @mutable last_target[..], @mutable last_facts[..], 0u64);

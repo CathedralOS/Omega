@@ -16,28 +16,28 @@ use statement_lowering.omg;
 public machine validate_match_arm_pattern_arity(
     component_count: u32,
     capture_count: u32
-) -> bool {
+) -> bool8 {
     |expression_lowering|::validate_match_arm_pattern_arity(component_count, capture_count)
 }
 
 public machine is_equality_operator(
     op: u8
-) -> bool {
+) -> bool8 {
     |guard_hoisting|::is_equality_operator(op)
 }
 
 public machine binary_hoists_right_operand(
-    is_short_circuit_and_or: bool
-) -> bool {
+    is_short_circuit_and_or: bool8
+) -> bool8 {
     |operand_hoisting_and_capture|::binary_hoists_right_operand(is_short_circuit_and_or)
 }
 
 public machine detect_evidence_forwarding(
     evidence_name_ids: @[u32],
-    target_is_bare_name: bool,
+    target_is_bare_name: bool8,
     target_id: u32,
-    source_is_bare_name: bool,
+    source_is_bare_name: bool8,
     source_id: u32
-) -> bool {
+) -> bool8 {
     |statement_lowering|::detect_evidence_forwarding(evidence_name_ids, target_is_bare_name, target_id, source_is_bare_name, source_id)
 }

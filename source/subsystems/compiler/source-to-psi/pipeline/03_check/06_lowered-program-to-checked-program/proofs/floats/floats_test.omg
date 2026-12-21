@@ -11,7 +11,7 @@ public trait Stage06FloatsTests {
 }
 
 machine expect(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     match cond {
@@ -102,7 +102,7 @@ public machine test_ieee_order_chain_and_literal_bridges()
     let ze: |io|::OrderEdge = zero_edge();
     let zb: |io|::BfsNode = zero_bfs();
     mutable edges: [|io|::OrderEdge; 16] = [ze, ze, ze, ze, ze, ze, ze, ze, ze, ze, ze, ze, ze, ze, ze, ze];
-    mutable seen: [bool; 16] = [
+    mutable seen: [bool8; 16] = [
         false,
         false,
         false,
@@ -237,7 +237,7 @@ public machine test_ieee_equality_chain_and_refutations()
         ze,
         ze
     ];
-    mutable seen: [bool; 16] = [
+    mutable seen: [bool8; 16] = [
         false,
         false,
         false,
@@ -380,15 +380,15 @@ public machine test_float_meaning_connected_component_bfs()
     //  eq 2: {a, b}
     //  eq 3: {c, lit}
     // Starting from root [0 (a), 4 (lit)], reachable component is {a, b, c} -> equations [1, 2, 3] sorted!
-    let is_lit: [bool; 5] = [false, false, false, false, true];
+    let is_lit: [bool8; 5] = [false, false, false, false, true];
     let subj_eq_offsets: [u64; 6] = [0u64, 1u64, 3u64, 5u64, 6u64, 8u64];
     let subj_eqs: [u64; 8] = [2u64, 1u64, 2u64, 1u64, 3u64, 0u64, 1u64, 3u64];
     let eq_subj_offsets: [u64; 5] = [0u64, 1u64, 4u64, 6u64, 8u64];
     let eq_subjects: [u64; 8] = [3u64, 1u64, 2u64, 4u64, 0u64, 1u64, 2u64, 4u64];
     let roots: [u64; 2] = [0u64, 4u64];
 
-    mutable visited: [bool; 5] = [false, false, false, false, false];
-    mutable selected: [bool; 4] = [false, false, false, false];
+    mutable visited: [bool8; 5] = [false, false, false, false, false];
+    mutable selected: [bool8; 4] = [false, false, false, false];
     mutable queue: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
     mutable out_eqs: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
 
@@ -415,7 +415,7 @@ public machine test_build_meaning_csr_from_incidence_and_bfs()
     satisfies Stage06FloatsTests::run
     crashes? Trap {
     // Same 5 subjects (0=a, 1=b, 2=c, 3=d, 4=literal) and 4 equations built via CSR builder.
-    let is_lit: [bool; 5] = [false, false, false, false, true];
+    let is_lit: [bool8; 5] = [false, false, false, false, true];
     let pairs: [|fm|::IncidencePair; 8] = [
         |fm|::IncidencePair { subject_index: 3u64, equation_index: 0u64 },
         |fm|::IncidencePair { subject_index: 1u64, equation_index: 1u64 },
@@ -450,8 +450,8 @@ public machine test_build_meaning_csr_from_incidence_and_bfs()
     expect(edge_count == 6u64);
 
     let roots: [u64; 2] = [0u64, 4u64];
-    mutable visited: [bool; 5] = [false, false, false, false, false];
-    mutable selected: [bool; 4] = [false, false, false, false];
+    mutable visited: [bool8; 5] = [false, false, false, false, false];
+    mutable selected: [bool8; 4] = [false, false, false, false];
     mutable queue: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
     mutable out_eqs: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
 
@@ -543,7 +543,7 @@ public machine test_ieee_order_csr_build_and_bfs()
     mutable csr_edges: [|io|::OrderEdge; 16] = [ze, ze, ze, ze, ze, ze, ze, ze, ze, ze, ze, ze, ze, ze, ze, ze];
     mutable edge_offsets: [u64; 6] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
     mutable write_cursors: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
-    mutable seen: [bool; 16] = [
+    mutable seen: [bool8; 16] = [
         false,
         false,
         false,
@@ -868,7 +868,7 @@ public machine test_ieee_order_dual_literal_cycle_and_seen_fail_closed()
     let zb: |io|::BfsNode = zero_bfs();
     mutable order_edges: [|io|::OrderEdge; 16] = [ze, ze, ze, ze, ze, ze, ze, ze, ze, ze, ze, ze, ze, ze, ze, ze];
     mutable eq_edges: [|io|::OrderEdge; 16] = [ze, ze, ze, ze, ze, ze, ze, ze, ze, ze, ze, ze, ze, ze, ze, ze];
-    mutable seen: [bool; 8] = [false, false, false, false, false, false, false, false];
+    mutable seen: [bool8; 8] = [false, false, false, false, false, false, false, false];
     mutable reached: [|io|::BfsNode; 16] = [zb, zb, zb, zb, zb, zb, zb, zb, zb, zb, zb, zb, zb, zb, zb, zb];
 
     let ref_res: |io|::RefuteResult = |io|::refute_ieee_relations(
@@ -895,7 +895,7 @@ public machine test_ieee_order_dual_literal_cycle_and_seen_fail_closed()
         },
         true -> {
             _ = |entrypoints|::build_order_csr_from_edges(3u64, ec, @order_edges[..], @mutable offsets[..], @mutable cursors[..], @mutable csr_edges[..]);
-            mutable tiny_seen: [bool; 4] = [false, false, false, false];
+            mutable tiny_seen: [bool8; 4] = [false, false, false, false];
             let bad_csr: |io|::ChainResult = |entrypoints|::prove_order_from_csr(
                 0u64,
                 1u64,
@@ -922,13 +922,13 @@ public machine test_wired_floats_entrypoints()
     expect(|entrypoints|::find_earliest_fact_by_key(@rows[..], 2u64, 99u64) == |fi|::NO_FACT_INDEX);
 
     let roots: [u64; 1] = [0u64];
-    let is_lit: [bool; 2] = [false, false];
+    let is_lit: [bool8; 2] = [false, false];
     let subj_offs: [u64; 3] = [0u64, 1u64, 2u64];
     let subj_eqs: [u64; 2] = [0u64, 0u64];
     let eq_offs: [u64; 2] = [0u64, 2u64];
     let eq_subjs: [u64; 2] = [0u64, 1u64];
-    mutable visited: [bool; 2] = [false, false];
-    mutable selected: [bool; 1] = [false];
+    mutable visited: [bool8; 2] = [false, false];
+    mutable selected: [bool8; 1] = [false];
     mutable queue: [u64; 2] = [0u64, 0u64];
     mutable out_eqs: [u64; 1] = [0u64];
     let found_eqs: u64 = |entrypoints|::collect_connected_meaning_equations(

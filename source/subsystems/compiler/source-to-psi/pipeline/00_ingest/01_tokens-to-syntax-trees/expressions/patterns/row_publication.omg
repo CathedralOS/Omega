@@ -3,7 +3,7 @@
 public data Placement [copy] {
     case Invalid;
     case Done;
-    case Move(first: u64, last: u64, swap: bool);
+    case Move(first: u64, last: u64, swap: bool8);
 }
 
 public machine placement(

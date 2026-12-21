@@ -19,17 +19,17 @@ public const ENTRY_FORWARD_PRESERVING_RANK: u8 = 5u8;
 public const ENTRY_NON_TAIL_RANKED: u8 = 6u8;
 
 public data RankInput [copy] {
-    witnessed: bool;
-    open_contract: bool;
+    witnessed: bool8;
+    open_contract: bool8;
 }
 
 public data ComponentMeta [copy] {
     member_start: u32;
     member_len: u32;
-    cyclic: bool;
-    unranked: bool;
-    reaches_unranked_cycle: bool;
-    reaches_open_contract: bool;
+    cyclic: bool8;
+    unranked: bool8;
+    reaches_unranked_cycle: bool8;
+    reaches_open_contract: bool8;
 }
 
 public data ReverseCallSite [copy] {
@@ -44,7 +44,7 @@ public data DfsFrame [copy] {
 
 public data DiscoverySummary [copy] {
     component_count: u32;
-    ok: bool;
+    ok: bool8;
 }
 
 public machine empty_component_meta(
@@ -71,13 +71,13 @@ public machine empty_dfs_frame(
 
 public machine can_forward_entry(
     entry: u8
-) -> bool {
+) -> bool8 {
     entry == ENTRY_LOOP_HEAD
 }
 
 public machine retains_full_loop_entry(
     entry: u8
-) -> bool {
+) -> bool8 {
     entry == ENTRY_LOOP_HEAD || entry == ENTRY_RECEIVER
 }
 
@@ -110,7 +110,7 @@ public machine build_reverse_csr(
     caller_offsets: @mutable [u32],
     next_slot: @mutable [u32],
     callers: @mutable [ReverseCallSite]
-) -> bool
+) -> bool8
     requires count <= MAX_COMPONENT_NODES && edge_count <= MAX_COMPONENT_EDGES
     requires call_offsets.length >= count + 1u64
     requires call_callees.length >= edge_count
@@ -118,7 +118,7 @@ public machine build_reverse_csr(
     requires next_slot.length >= count
     requires callers.length >= edge_count {
     zero_offsets(caller_offsets, 0u64, count + 1u64);
-    let counted: bool = count_incoming(count, edge_count, call_callees, caller_offsets, 0u64);
+    let counted: bool8 = count_incoming(count, edge_count, call_callees, caller_offsets, 0u64);
     match counted {
         false -> false,
         true -> {
@@ -149,7 +149,7 @@ public machine build_reverse_csr(
         call_callees: @[u32],
         caller_offsets: @mutable [u32],
         edge: u64
-    ) -> bool
+    ) -> bool8
         requires count <= MAX_COMPONENT_NODES && edge_count <= MAX_COMPONENT_EDGES
         requires call_callees.length >= edge_count && caller_offsets.length >= count + 1u64
         requires edge <= edge_count
@@ -208,7 +208,7 @@ public machine build_reverse_csr(
         call_callees: @[u32],
         next_slot: @mutable [u32],
         callers: @mutable [ReverseCallSite]
-    ) -> bool
+    ) -> bool8
         requires count <= MAX_COMPONENT_NODES && edge_count <= MAX_COMPONENT_EDGES
         requires caller < count && site <= end_site && end_site <= edge_count
         requires call_callees.length >= edge_count && next_slot.length >= count && callers.length >= edge_count
@@ -243,7 +243,7 @@ public machine build_reverse_csr(
         next_slot: @mutable [u32],
         callers: @mutable [ReverseCallSite],
         caller: u64
-    ) -> bool
+    ) -> bool8
         requires count <= MAX_COMPONENT_NODES && edge_count <= MAX_COMPONENT_EDGES
         requires call_offsets.length >= count + 1u64 && call_callees.length >= edge_count
         requires next_slot.length >= count && callers.length >= edge_count
@@ -256,7 +256,7 @@ public machine build_reverse_csr(
                 match start <= end_site && end_site <= edge_count {
                     false -> false,
                     true -> {
-                        let ok: bool = scatter_caller_edges(count, edge_count, caller, start, end_site, call_callees, next_slot, callers);
+                        let ok: bool8 = scatter_caller_edges(count, edge_count, caller, start, end_site, call_callees, next_slot, callers);
                         match ok {
                             false -> false,
                             true -> scatter_callers(count, edge_count, call_offsets, call_callees, next_slot, callers, caller + 1u64)
@@ -281,7 +281,7 @@ public machine discover_components(
     machine_components: @mutable [u32],
     components: @mutable [ComponentMeta],
     members: @mutable [u32],
-    visited: @mutable [bool],
+    visited: @mutable [bool8],
     finished: @mutable [u32],
     dfs_stack: @mutable [DfsFrame],
     work_stack: @mutable [u32],
@@ -293,7 +293,7 @@ public machine discover_components(
     requires machine_components.length >= count && components.length >= count && members.length >= count
     requires visited.length >= count && finished.length >= count
     requires dfs_stack.length >= count && work_stack.length >= count && scratch_slots.length >= count {
-    let rev_ok: bool = build_reverse_csr(count, edge_count, call_offsets, call_callees, caller_offsets, scratch_slots, callers);
+    let rev_ok: bool8 = build_reverse_csr(count, edge_count, call_offsets, call_callees, caller_offsets, scratch_slots, callers);
     match rev_ok {
         false -> DiscoverySummary { component_count: 0u32, ok: false },
         true -> {
@@ -338,7 +338,7 @@ public machine discover_components(
     }
 
     machine init_buffers(
-        visited: @mutable [bool],
+        visited: @mutable [bool8],
         machine_components: @mutable [u32],
         i: u64,
         count: u64
@@ -360,7 +360,7 @@ public machine discover_components(
         edge_count: u64,
         call_offsets: @[u32],
         call_callees: @[u32],
-        visited: @mutable [bool],
+        visited: @mutable [bool8],
         finished: @mutable [u32],
         dfs_stack: @mutable [DfsFrame],
         stack_len: u64,
@@ -457,7 +457,7 @@ public machine discover_components(
         edge_count: u64,
         call_offsets: @[u32],
         call_callees: @[u32],
-        visited: @mutable [bool],
+        visited: @mutable [bool8],
         finished: @mutable [u32],
         dfs_stack: @mutable [DfsFrame],
         root: u64,
@@ -667,7 +667,7 @@ public machine discover_components(
         site: u64,
         end_site: u64,
         call_callees: @[u32]
-    ) -> bool
+    ) -> bool8
         requires site <= end_site && end_site <= call_callees.length
         terminates by end_site - site {
         transition site < end_site {
@@ -767,7 +767,7 @@ public machine rank_components(
     members: @[u32],
     ranks: @[RankInput],
     components: @mutable [ComponentMeta]
-) -> bool
+) -> bool8
     requires ranks.length < call_offsets.length
     requires ranks.length == members.length && ranks.length == machine_components.length {
     sweep(components.length, call_offsets, call_callees, machine_components, members, ranks, components)
@@ -779,7 +779,7 @@ public machine rank_components(
         components: @[ComponentMeta],
         current: u64,
         row: @mutable ComponentMeta
-    ) -> bool
+    ) -> bool8
         requires position <= targets.length
         terminates by targets.length - position {
         transition position == targets.length {
@@ -820,7 +820,7 @@ public machine rank_components(
         components: @[ComponentMeta],
         current: u64,
         row: @mutable ComponentMeta
-    ) -> bool
+    ) -> bool8
         requires ranks.length < offsets.length && ranks.length == owners.length
         requires index <= group_members.length
         terminates by group_members.length - index {
@@ -856,7 +856,7 @@ public machine rank_components(
         members: @[u32],
         ranks: @[RankInput],
         components: @mutable [ComponentMeta]
-    ) -> bool
+    ) -> bool8
         requires ranks.length < offsets.length && ranks.length == owners.length
         requires remaining <= components.length
         terminates by remaining {
@@ -1071,7 +1071,7 @@ public machine push_intrusive_rev_edge_dedup(
         false -> node_count,
         true -> {
             let head_handle: u64 = rev_heads[target_slot] as u64;
-            let already_at_head: bool = match head_handle > 0u64 && head_handle - 1u64 < rev_nodes.length {
+            let already_at_head: bool8 = match head_handle > 0u64 && head_handle - 1u64 < rev_nodes.length {
                 true -> rev_nodes[head_handle - 1u64].predecessor == predecessor_slot,
                 false -> false
             };
@@ -1093,7 +1093,7 @@ public machine push_intrusive_rev_edge_dedup(
 machine traverse_intrusive_rev_list(
     rev_nodes: @[IntrusiveRevEdge],
     handle: u64,
-    reaches: @mutable [bool],
+    reaches: @mutable [bool8],
     worklist: @mutable [u32],
     work_len: u64,
     remaining_steps: u64
@@ -1122,7 +1122,7 @@ machine traverse_intrusive_rev_list(
 machine mark_intrusive_rev_worklist(
     rev_heads: @[u32],
     rev_nodes: @[IntrusiveRevEdge],
-    reaches: @mutable [bool],
+    reaches: @mutable [bool8],
     worklist: @mutable [u32],
     work_len: u64,
     remaining_pops: u64
@@ -1146,7 +1146,7 @@ public machine mark_backward_reachable_intrusive(
     rev_heads: @[u32],
     rev_nodes: @[IntrusiveRevEdge],
     start_slot: u64,
-    reached: @mutable [bool],
+    reached: @mutable [bool8],
     worklist: @mutable [u32]
 ) {
     transition start_slot < reached.length && start_slot < 1000000u64 && worklist.length > 0u64 {

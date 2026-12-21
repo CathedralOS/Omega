@@ -1,16 +1,16 @@
 public data ScalarDesc [copy] {
-    present: bool;
+    present: bool8;
     kind: u64;
     width_bits: u64;
-    signed: bool;
+    signed: bool8;
     policy: u64;
-    has_domains: bool;
+    has_domains: bool8;
 }
 
 public data BinarySelectionResult [copy] {
     status: u64;
-    is_short_circuit: bool;
-    is_conjunction: bool;
+    is_short_circuit: bool8;
+    is_conjunction: bool8;
     strict_op: u64;
     effective_policy: u64;
     result: ScalarDesc;
@@ -316,56 +316,56 @@ public machine scalar_addr(
 
 public machine is_integer_kind(
     k: u64
-) -> bool {
+) -> bool8 {
     k == sk_fixed_int() || k == sk_unbounded_int() || k == sk_address()
 }
 
 public machine is_float_kind(
     k: u64
-) -> bool {
+) -> bool8 {
     k == sk_f32() || k == sk_f64()
 }
 
 public machine same_carrier(
     a: ScalarDesc,
     b: ScalarDesc
-) -> bool {
+) -> bool8 {
     a.kind == b.kind && a.width_bits == b.width_bits && a.signed == b.signed
 }
 
 public machine is_plain_scalar(
     s: ScalarDesc
-) -> bool {
+) -> bool8 {
     s.present && s.kind != sk_none() && s.kind != sk_non_scalar() && s.policy == pol_none() && !s.has_domains
 }
 
 public machine is_comparison_op(
     op: u64
-) -> bool {
+) -> bool8 {
     op >= op_eq() && op <= op_ge()
 }
 
 public machine is_shift_op(
     op: u64
-) -> bool {
+) -> bool8 {
     op == op_shl() || op == op_shr()
 }
 
 public machine is_bitwise_op(
     op: u64
-) -> bool {
+) -> bool8 {
     op == op_bit_and() || op == op_bit_or() || op == op_bit_xor()
 }
 
 public machine is_arith_op(
     op: u64
-) -> bool {
+) -> bool8 {
     op >= op_add() && op <= op_mod()
 }
 
 public machine op_supports_suffix(
     op: u64
-) -> bool {
+) -> bool8 {
     is_arith_op(op) || is_shift_op(op)
 }
 
@@ -373,7 +373,7 @@ public machine arithmetic_operand_hint(
     op: u64,
     peer: ScalarDesc,
     expected: ScalarDesc,
-    right_operand: bool
+    right_operand: bool8
 ) -> HintResult {
     let fallback: ScalarDesc = match peer.present {
         true -> peer,
@@ -418,10 +418,10 @@ public machine address_arithmetic_result(
     match op != op_add() && op != op_sub() {
         true -> fail_bin(err_address_arith()),
         false -> {
-            let l_addr: bool = left.kind == sk_address();
-            let r_addr: bool = right.kind == sk_address();
-            let l_u64: bool = left.kind == sk_fixed_int() && left.width_bits == 64u64 && !left.signed;
-            let r_u64: bool = right.kind == sk_fixed_int() && right.width_bits == 64u64 && !right.signed;
+            let l_addr: bool8 = left.kind == sk_address();
+            let r_addr: bool8 = right.kind == sk_address();
+            let l_u64: bool8 = left.kind == sk_fixed_int() && left.width_bits == 64u64 && !left.signed;
+            let r_u64: bool8 = right.kind == sk_fixed_int() && right.width_bits == 64u64 && !right.signed;
             match op == op_add() {
                 true ->
                     match (l_addr && r_u64) || (l_u64 && r_addr) {
@@ -483,8 +483,8 @@ public machine binary_selection(
     op: u64,
     left: ScalarDesc,
     right: ScalarDesc,
-    left_anon: bool,
-    right_anon: bool,
+    left_anon: bool8,
+    right_anon: bool8,
     suffix: u64
 ) -> BinarySelectionResult {
     let suffix_err: u64 = match suffix == pol_none() {
@@ -555,8 +555,8 @@ machine binary_selection_strict(
     right: ScalarDesc,
     suffix: u64
 ) -> BinarySelectionResult {
-    let shift: bool = is_shift_op(op);
-    let policies_conflict: bool = !shift && left.policy != pol_none() && right.policy != pol_none() && left.policy != right.policy;
+    let shift: bool8 = is_shift_op(op);
+    let policies_conflict: bool8 = !shift && left.policy != pol_none() && right.policy != pol_none() && left.policy != right.policy;
     match policies_conflict {
         true -> fail_bin(err_two_policies()),
         false -> {
@@ -568,7 +568,7 @@ machine binary_selection_strict(
                         false -> right.policy
                     }
             };
-            let mixed_carrier: bool = !shift && (left.policy != pol_none()) != (right.policy != pol_none()) && !same_carrier(left, right);
+            let mixed_carrier: bool8 = !shift && (left.policy != pol_none()) != (right.policy != pol_none()) && !same_carrier(left, right);
             match mixed_carrier {
                 true -> fail_bin(err_mixed_policy_carrier()),
                 false -> {
@@ -576,7 +576,7 @@ machine binary_selection_strict(
                         true -> suffix,
                         false -> operand_policy
                     };
-                    let bit_or_shift: bool = is_bitwise_op(op) || shift;
+                    let bit_or_shift: bool8 = is_bitwise_op(op) || shift;
                     match bit_or_shift && (left.kind == sk_unbounded_int() || right.kind == sk_unbounded_int()) {
                         true -> fail_bin(err_bitwise_unbounded()),
                         false -> binary_selection_result(op, left, right, operand_policy, eff_policy)
@@ -594,9 +594,9 @@ machine binary_selection_result(
     operand_policy: u64,
     eff_policy: u64
 ) -> BinarySelectionResult {
-    let l_int: bool = is_integer_kind(left.kind);
-    let r_int: bool = is_integer_kind(right.kind);
-    let same: bool = same_carrier(left, right);
+    let l_int: bool8 = is_integer_kind(left.kind);
+    let r_int: bool8 = is_integer_kind(right.kind);
+    let same: bool8 = same_carrier(left, right);
     mutable computed: ScalarDesc = left;
     computed.policy = operand_policy;
     computed.has_domains = false;
@@ -653,7 +653,7 @@ machine binary_selection_result(
                                 false -> fail_bin(err_operand_types())
                             },
                         false -> {
-                            let cross_int_ok: bool = l_int && r_int && (same || (left.policy == pol_none() && right.policy == pol_none() && eff_policy == pol_none()
+                            let cross_int_ok: bool8 = l_int && r_int && (same || (left.policy == pol_none() && right.policy == pol_none() && eff_policy == pol_none()
                                 && left.kind != sk_address() && right.kind != sk_address()));
                             match cross_int_ok {
                                 true ->
@@ -697,11 +697,11 @@ public machine binary_expression(
     op: u64,
     left: ScalarDesc,
     right: ScalarDesc,
-    left_anon: bool,
-    right_anon: bool,
+    left_anon: bool8,
+    right_anon: bool8,
     suffix: u64
 ) -> BinarySelectionResult {
-    let any_addr: bool = (left.present && left.kind == sk_address()) || (right.present && right.kind == sk_address());
+    let any_addr: bool8 = (left.present && left.kind == sk_address()) || (right.present && right.kind == sk_address());
     match any_addr && !is_comparison_op(op) {
         true ->
             match suffix != pol_none() || !is_plain_scalar(left) || !is_plain_scalar(right) {

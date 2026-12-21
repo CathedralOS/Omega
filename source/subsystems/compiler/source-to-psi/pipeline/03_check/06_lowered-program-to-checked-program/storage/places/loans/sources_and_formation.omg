@@ -155,13 +155,13 @@ public data LifetimeHolderEntry [copy] {
     block_identifier: u64;
     operation_position: u64;
     holder_place: u64;
-    is_authorized: bool;
-    is_surviving: bool;
+    is_authorized: bool8;
+    is_surviving: bool8;
 }
 
 public data FormedLoanRecord [copy] {
     obligation: u64;
-    has_invocation: bool;
+    has_invocation: bool8;
     invocation_identifier: u64;
     argument_position: u64;
     access: u64;
@@ -170,69 +170,69 @@ public data FormedLoanRecord [copy] {
     region_root_place: u64;
     region_path_start: u64;
     region_path_length: u64;
-    has_single_place: bool;
-    has_runtime_index: bool;
-    has_single_window: bool;
-    has_native_operand: bool;
-    has_parent_access: bool;
+    has_single_place: bool8;
+    has_runtime_index: bool8;
+    has_single_window: bool8;
+    has_native_operand: bool8;
+    has_parent_access: bool8;
     parent_access: u64;
     lender_kind: u64;
     lender_loan: u64;
-    has_from_query: bool;
+    has_from_query: bool8;
     from_root_place: u64;
     from_step_start: u64;
     from_step_count: u64;
-    from_slot_is_view_descriptor: bool;
-    upgrades_shared: bool;
-    permitted: bool;
+    from_slot_is_view_descriptor: bool8;
+    upgrades_shared: bool8;
+    permitted: bool8;
     at_block: u64;
     at_position: u64;
     formed_in_block: u64;
-    has_lifetime: bool;
+    has_lifetime: bool8;
     live_start: u64;
     live_count: u64;
     holder_start: u64;
     holder_count: u64;
-    reborrows_previous: bool;
-    has_returned_by: bool;
+    reborrows_previous: bool8;
+    has_returned_by: bool8;
     returned_by_invocation: u64;
-    has_holder: bool;
+    has_holder: bool8;
     holder_place: u64;
 }
 
 public data StoredViewSlotResult [copy] {
-    found: bool;
+    found: bool8;
     root_place: u64;
     inline_segment_count: u64;
 }
 
 public data ReferenceParentResult [copy] {
     status: u64;
-    found: bool;
+    found: bool8;
     crossing_index: u64;
     parent_access: u64;
     referent_type: u64;
-    has_runtime_selector: bool;
+    has_runtime_selector: bool8;
 }
 
 public data DescriptorSourceOriginRow [copy] {
     origin_kind: u64;
     source_place: u64;
     literal_machine: u64;
-    is_local_native_slice: bool;
-    covered_by_native_bound: bool;
-    has_captured_storage_path: bool;
-    has_indexed_window_backing: bool;
-    is_borrowed_arrival: bool;
-    has_enclosing_storage: bool;
-    query_is_exact_location: bool;
-    is_native_enclosing_storage: bool;
+    is_local_native_slice: bool8;
+    covered_by_native_bound: bool8;
+    has_captured_storage_path: bool8;
+    has_indexed_window_backing: bool8;
+    is_borrowed_arrival: bool8;
+    has_enclosing_storage: bool8;
+    query_is_exact_location: bool8;
+    is_native_enclosing_storage: bool8;
     resolved_region_kind: u64;
     resolved_provider_access: u64;
     resolved_root_place: u64;
     resolved_path_start: u64;
     resolved_path_length: u64;
-    resolved_has_single_place: bool;
+    resolved_has_single_place: bool8;
 }
 
 public data PayloadCaptureResult [copy] {
@@ -242,7 +242,7 @@ public data PayloadCaptureResult [copy] {
     root_place: u64;
     path_start: u64;
     path_length: u64;
-    exact: bool;
+    exact: bool8;
     part_count: u64;
 }
 
@@ -255,33 +255,33 @@ public data ExternalReferentResult [copy] {
 
 public data SourceLenderInput [copy] {
     root_place_kind: u64;
-    root_is_shared_readable_byte_view: bool;
-    has_actual_storage_authority: bool;
-    projection_accessible: bool;
+    root_is_shared_readable_byte_view: bool8;
+    has_actual_storage_authority: bool8;
+    projection_accessible: bool8;
     requested_access: u64;
     borrowed_resource: u64;
-    has_view_projection_authority: bool;
+    has_view_projection_authority: bool8;
     view_projection_authority: u64;
-    has_exact_view_descriptor: bool;
-    has_view_element_prefix: bool;
-    has_view_element_canonical_path: bool;
-    has_view_element_authority: bool;
+    has_exact_view_descriptor: bool8;
+    has_view_element_prefix: bool8;
+    has_view_element_canonical_path: bool8;
+    has_view_element_authority: bool8;
     view_element_authority: u64;
-    has_exact_view_element_descriptor: bool;
-    has_reference_parent: bool;
+    has_exact_view_element_descriptor: bool8;
+    has_reference_parent: bool8;
     reference_parent_access: u64;
-    reference_parent_valid: bool;
+    reference_parent_valid: bool8;
     incoming_access: u64;
 }
 
 public data SourceLenderResult [copy] {
     status: u64;
-    has_expected_lender: bool;
+    has_expected_lender: bool8;
     expected_lender_kind: u64;
-    has_parent_access: bool;
+    has_parent_access: bool8;
     parent_access: u64;
-    has_from_query: bool;
-    permitted: bool;
+    has_from_query: bool8;
+    permitted: bool8;
 }
 
 public data CallLoanArgumentSpec [copy] {
@@ -290,19 +290,19 @@ public data CallLoanArgumentSpec [copy] {
     actual_place: u64;
     argument_access: u64;
     formal_access: u64;
-    lineage_matches_place: bool;
-    byte_array_presentation_valid: bool;
-    is_view_payload_parameter: bool;
+    lineage_matches_place: bool8;
+    byte_array_presentation_valid: bool8;
+    is_view_payload_parameter: bool8;
     argument_root_place: u64;
     argument_path_start: u64;
     argument_path_length: u64;
     lender_status: u64;
-    has_expected_lender: bool;
+    has_expected_lender: bool8;
     expected_lender_kind: u64;
-    has_parent_access: bool;
+    has_parent_access: bool8;
     parent_access: u64;
-    has_from_query: bool;
-    permitted: bool;
+    has_from_query: bool8;
+    permitted: bool8;
     region_kind: u64;
     region_provider_access: u64;
     region_root_place: u64;
@@ -312,18 +312,18 @@ public data CallLoanArgumentSpec [copy] {
 
 public data RetainedCallLoanSpec [copy] {
     structural_position: u64;
-    upgraded_mutability: bool;
-    upgraded_view_descriptor_indexed: bool;
+    upgraded_mutability: bool8;
+    upgraded_view_descriptor_indexed: bool8;
     captured_place: u64;
     path_start: u64;
     path_length: u64;
     lender_status: u64;
-    has_expected_lender: bool;
+    has_expected_lender: bool8;
     expected_lender_kind: u64;
-    has_parent_access: bool;
+    has_parent_access: bool8;
     parent_access: u64;
-    has_from_query: bool;
-    permitted: bool;
+    has_from_query: bool8;
+    permitted: bool8;
     region_kind: u64;
     region_provider_access: u64;
     region_root_place: u64;
@@ -333,7 +333,7 @@ public data RetainedCallLoanSpec [copy] {
     live_count: u64;
     holder_start: u64;
     holder_count: u64;
-    reborrows_previous: bool;
+    reborrows_previous: bool8;
 }
 
 public data CallLoansResult [copy] {
@@ -343,58 +343,58 @@ public data CallLoansResult [copy] {
 
 public data LoanFormationInput [copy] {
     operation_kind: u64;
-    result_is_reference: bool;
+    result_is_reference: bool8;
     declared_access: u64;
     source_access: u64;
     captured_place: u64;
-    has_captured_place: bool;
-    upgrade_geometry_preserved: bool;
-    upgrade_input_is_reference: bool;
-    array_view_valid: bool;
-    source_is_view_or_borrowed_view: bool;
-    is_access_reference: bool;
-    has_resident_plan: bool;
-    access_reference_compatible: bool;
+    has_captured_place: bool8;
+    upgrade_geometry_preserved: bool8;
+    upgrade_input_is_reference: bool8;
+    array_view_valid: bool8;
+    source_is_view_or_borrowed_view: bool8;
+    is_access_reference: bool8;
+    has_resident_plan: bool8;
+    access_reference_compatible: bool8;
     access_correspondence_reason: u64;
-    has_storage_view: bool;
-    storage_view_source_valid: bool;
+    has_storage_view: bool8;
+    storage_view_source_valid: bool8;
     storage_view_source_reason: u64;
-    storage_view_has_window_end: bool;
-    storage_view_window_layout_valid: bool;
+    storage_view_has_window_end: bool8;
+    storage_view_window_layout_valid: bool8;
     storage_view_window_layout_reason: u64;
-    storage_view_has_stored_scalar: bool;
-    storage_view_offset_zero_valid: bool;
-    storage_view_compatible: bool;
+    storage_view_has_stored_scalar: bool8;
+    storage_view_offset_zero_valid: bool8;
+    storage_view_compatible: bool8;
     storage_view_compatible_reason: u64;
-    ordinary_referent_compatible: bool;
+    ordinary_referent_compatible: bool8;
     last_segment_kind: u64;
-    has_element_count: bool;
-    native_slice_is_valid: bool;
+    has_element_count: bool8;
+    native_slice_is_valid: bool8;
     native_slice_access: u64;
-    address_is_address_integer: bool;
-    address_is_unsigned_sixty_four: bool;
-    element_count_is_unsigned_sixty_four: bool;
-    native_origin_expired: bool;
-    native_origin_only_expired: bool;
-    native_receives_expired_address: bool;
-    native_any_source_immutable_image: bool;
-    native_origin_exact: bool;
+    address_is_address_integer: bool8;
+    address_is_unsigned_sixty_four: bool8;
+    element_count_is_unsigned_sixty_four: bool8;
+    native_origin_expired: bool8;
+    native_origin_only_expired: bool8;
+    native_receives_expired_address: bool8;
+    native_any_source_immutable_image: bool8;
+    native_origin_exact: bool8;
     native_source_count: u64;
-    native_tip_matches_referent: bool;
+    native_tip_matches_referent: bool8;
     lender_status: u64;
-    has_expected_lender: bool;
+    has_expected_lender: bool8;
     expected_lender_kind: u64;
-    has_parent_access: bool;
+    has_parent_access: bool8;
     parent_access: u64;
-    has_from_query: bool;
-    permitted: bool;
+    has_from_query: bool8;
+    permitted: bool8;
     region_kind: u64;
     region_provider_access: u64;
     region_root_place: u64;
     region_path_start: u64;
     region_path_length: u64;
-    has_narrowed_window: bool;
-    narrowed_contained_in_array: bool;
+    has_narrowed_window: bool8;
+    narrowed_contained_in_array: bool8;
     narrowed_root_place: u64;
     narrowed_path_start: u64;
     narrowed_path_length: u64;
@@ -409,14 +409,14 @@ public data FormationResult [copy] {
     region_root_place: u64;
     region_path_start: u64;
     region_path_length: u64;
-    has_expected_lender: bool;
+    has_expected_lender: bool8;
     expected_lender_kind: u64;
-    has_parent_access: bool;
+    has_parent_access: bool8;
     parent_access: u64;
-    has_from_query: bool;
-    upgrades_shared: bool;
-    permitted: bool;
-    native_exact: bool;
+    has_from_query: bool8;
+    upgrades_shared: bool8;
+    permitted: bool8;
+    native_exact: bool8;
 }
 
 public data BlockOperationSummary [copy] {
@@ -424,7 +424,7 @@ public data BlockOperationSummary [copy] {
     operation_position: u64;
     operation_kind: u64;
     source_place: u64;
-    source_path_empty: bool;
+    source_path_empty: bool8;
     start_value: u64;
     end_value: u64;
     release_root_place: u64;
@@ -436,11 +436,11 @@ public data FlowUseEntry [copy] {
     block_identifier: u64;
     operation_position: u64;
     used_place: u64;
-    is_whole_place_release: bool;
+    is_whole_place_release: bool8;
 }
 
 public data ImmediateSubsliceResult [copy] {
-    found: bool;
+    found: bool8;
     start_value: u64;
     end_value: u64;
     subslice_position: u64;
@@ -458,9 +458,9 @@ public data ReferenceLoanResult [copy] {
     region_root_place: u64;
     region_path_start: u64;
     region_path_length: u64;
-    upgrades_shared: bool;
-    permitted: bool;
-    narrowed_by_subslice: bool;
+    upgrades_shared: bool8;
+    permitted: bool8;
+    narrowed_by_subslice: bool8;
     subslice_start_value: u64;
     subslice_end_value: u64;
     subslice_position: u64;
@@ -530,8 +530,8 @@ public data ReleaseOpInput [copy] {
     root_place: u64;
     segment_start: u64;
     segment_count: u64;
-    inline_is_descriptor: bool;
-    has_exact_descriptor_identity: bool;
+    inline_is_descriptor: bool8;
+    has_exact_descriptor_identity: bool8;
 }
 
 public data PreparedReleaseOpRecord [copy] {
@@ -561,7 +561,7 @@ public data StorageEffectInput [copy] {
     backing_root_place: u64;
     backing_path_start: u64;
     backing_path_length: u64;
-    has_provider_referent: bool;
+    has_provider_referent: bool8;
     provider_referent_access: u64;
     payload_region_kind: u64;
     payload_provider_access: u64;
@@ -593,20 +593,20 @@ public data CleanupEffectKey [copy] {
     cleaned_root_place: u64;
     cleaned_path_start: u64;
     cleaned_path_length: u64;
-    has_accesses: bool;
+    has_accesses: bool8;
     access_start: u64;
     access_count: u64;
 }
 
 public data CleanupLookupResult [copy] {
-    found: bool;
+    found: bool8;
     entry_index: u64;
 }
 
 public data SiteTouchVerdict [copy] {
     conflict: u64;
-    requires_exclusive_descendant: bool;
-    spared: bool;
+    requires_exclusive_descendant: bool8;
+    spared: bool8;
 }
 
 // ---------------------------------------------------------------------------
@@ -715,7 +715,7 @@ public machine descriptor_position_eq(
     left_position: u64,
     right_block: u64,
     right_position: u64
-) -> bool {
+) -> bool8 {
     left_block == right_block && left_position == right_position
 }
 
@@ -724,7 +724,7 @@ public machine descriptor_position_less(
     left_position: u64,
     right_block: u64,
     right_position: u64
-) -> bool {
+) -> bool8 {
     match left_block < right_block {
         true -> true,
         false ->
@@ -741,7 +741,7 @@ machine segments_equal_step(
     right_start: u64,
     segment_count: u64,
     segment_offset: u64
-) -> bool
+) -> bool8
     requires left_start <= segments.length
     requires segment_count <= segments.length - left_start
     requires right_start <= segments.length
@@ -767,7 +767,7 @@ public machine segments_equal(
     left_count: u64,
     right_start: u64,
     right_count: u64
-) -> bool {
+) -> bool8 {
     match left_count == right_count && left_start <= segments.length && right_start <= segments.length {
         false -> false,
         true ->
@@ -784,7 +784,7 @@ public machine segments_starts_with(
     full_count: u64,
     prefix_start: u64,
     prefix_count: u64
-) -> bool {
+) -> bool8 {
     match prefix_count <= full_count && full_start <= segments.length && prefix_start <= segments.length {
         false -> false,
         true ->
@@ -801,7 +801,7 @@ machine segments_has_kind_step(
     segment_count: u64,
     segment_offset: u64,
     target_kind: u64
-) -> bool
+) -> bool8
     requires segment_start <= segments.length
     requires segment_count <= segments.length - segment_start
     requires segment_offset <= segment_count
@@ -855,9 +855,9 @@ machine holder_authorized_and_surviving_step(
     target_block: u64,
     target_position: u64,
     target_place: u64,
-    seen_authorized: bool,
-    seen_surviving: bool
-) -> bool
+    seen_authorized: bool8,
+    seen_surviving: bool8
+) -> bool8
     requires holder_start <= holders.length
     requires holder_count <= holders.length - holder_start
     requires holder_offset <= holder_count
@@ -869,10 +869,10 @@ machine holder_authorized_and_surviving_step(
                 false -> false,
                 true -> {
                     let holder_entry: LifetimeHolderEntry = holders[holder_start + holder_offset];
-                    let matches_target: bool = holder_entry.block_identifier == target_block && holder_entry.operation_position == target_position
+                    let matches_target: bool8 = holder_entry.block_identifier == target_block && holder_entry.operation_position == target_position
                         && holder_entry.holder_place == target_place;
-                    let next_authorized: bool = seen_authorized || (matches_target && holder_entry.is_authorized);
-                    let next_surviving: bool = seen_surviving || (matches_target && holder_entry.is_surviving);
+                    let next_authorized: bool8 = seen_authorized || (matches_target && holder_entry.is_authorized);
+                    let next_surviving: bool8 = seen_surviving || (matches_target && holder_entry.is_surviving);
                     holder_authorized_and_surviving_step(
                         holders,
                         holder_start,
@@ -896,7 +896,7 @@ public machine loan_holds_whole_place_at(
     target_block: u64,
     target_position: u64,
     target_place: u64
-) -> bool {
+) -> bool8 {
     match loan_record.has_lifetime && loan_record.holder_start <= holders.length {
         false -> false,
         true ->
@@ -920,7 +920,7 @@ public machine loan_holds_whole_place_at(
 
 machine is_inline_slot_step(
     contents_step: DescriptorContentsStep
-) -> bool {
+) -> bool8 {
     contents_step.step_kind == CONTENTS_STEP_ADDRESS && (contents_step.segment_kind == |conflicts_mod|::SEG_FIELD || contents_step.segment_kind == SEG_CASE
         || contents_step.segment_kind == |conflicts_mod|::SEG_FIXED_INDEX)
 }
@@ -953,7 +953,7 @@ machine tail_all_element_steps(
     step_start: u64,
     step_count: u64,
     step_offset: u64
-) -> bool
+) -> bool8
     requires step_start <= contents_steps.length
     requires step_count <= contents_steps.length - step_start
     requires step_offset <= step_count
@@ -1010,9 +1010,9 @@ public machine borrows_stored_input_through(
     parent_place: LineageSlice,
     slot_place: LineageSlice,
     target_place: LineageSlice,
-    parent_strictly_contains_slot: bool
-) -> bool {
-    let basic_eligible: bool = call_loan.has_invocation && !call_loan.has_lifetime && !call_loan.has_returned_by && call_loan.lender_kind == |conflicts_mod|::LENDER_INCOMING
+    parent_strictly_contains_slot: bool8
+) -> bool8 {
+    let basic_eligible: bool8 = call_loan.has_invocation && !call_loan.has_lifetime && !call_loan.has_returned_by && call_loan.lender_kind == |conflicts_mod|::LENDER_INCOMING
         && call_loan.permitted && !carrier_loan.has_invocation && carrier_loan.access == |conflicts_mod|::REF_MUTABLE && carrier_loan.has_lifetime
         && call_loan.has_from_query && call_loan.from_step_count == 2u64 && carrier_loan.region_kind == |conflicts_mod|::REGION_STORAGE && call_loan.region_kind == |conflicts_mod|::REGION_STORAGE
         && carrier_loan.has_single_place && call_loan.has_single_place;
@@ -1025,31 +1025,31 @@ public machine borrows_stored_input_through(
                 true -> {
                     let first_step: DescriptorContentsStep = contents_steps[call_loan.from_step_start];
                     let second_step: DescriptorContentsStep = contents_steps[second_step_index];
-                    let exact_referent_field: bool = first_step.step_kind == CONTENTS_STEP_ADDRESS && first_step.segment_kind == SEG_REFERENT
+                    let exact_referent_field: bool8 = first_step.step_kind == CONTENTS_STEP_ADDRESS && first_step.segment_kind == SEG_REFERENT
                         && second_step.step_kind == CONTENTS_STEP_ADDRESS && second_step.segment_kind == |conflicts_mod|::SEG_FIELD;
                     match exact_referent_field {
                         false -> false,
                         true -> {
-                            let carrier_holds_source: bool = loan_holds_whole_place_at(
+                            let carrier_holds_source: bool8 = loan_holds_whole_place_at(
                                 carrier_loan,
                                 holders,
                                 call_loan.at_block,
                                 call_loan.at_position,
                                 call_loan.from_root_place
                             );
-                            let roots_match: bool = parent_place.root_place == slot_place.root_place && slot_place.root_place == target_place.root_place;
+                            let roots_match: bool8 = parent_place.root_place == slot_place.root_place && slot_place.root_place == target_place.root_place;
                             match carrier_holds_source && roots_match && parent_strictly_contains_slot && parent_place.segment_count < 18446744073709551615u64
                                     && slot_place.segment_count < 18446744073709551615u64 {
                                 false -> false,
                                 true -> {
-                                    let slot_extends_parent: bool = slot_place.segment_count == parent_place.segment_count + 1u64 && segments_starts_with(
+                                    let slot_extends_parent: bool8 = slot_place.segment_count == parent_place.segment_count + 1u64 && segments_starts_with(
                                         segments,
                                         slot_place.segment_start,
                                         slot_place.segment_count,
                                         parent_place.segment_start,
                                         parent_place.segment_count
                                     );
-                                    let target_extends_slot: bool = target_place.segment_count == slot_place.segment_count + 1u64 && segments_starts_with(
+                                    let target_extends_slot: bool8 = target_place.segment_count == slot_place.segment_count + 1u64 && segments_starts_with(
                                         segments,
                                         target_place.segment_start,
                                         target_place.segment_count,
@@ -1092,7 +1092,7 @@ machine borrows_stored_view_reborrow_step(
     by_obligation: @[u64],
     visited: @mutable [u64],
     dfs_stack: @mutable [|ancestry_mod|::DfsFrame]
-) -> bool
+) -> bool8
     requires formed_count <= formed_records.length
     requires formed_count <= formed_nodes.length
     requires formed_count <= visited.length
@@ -1104,7 +1104,7 @@ machine borrows_stored_view_reborrow_step(
         false -> false,
         true -> {
             let reborrow_record: FormedLoanRecord = formed_records[candidate_index];
-            let candidate_holds: bool = !reborrow_record.has_invocation && reborrow_record.access == |conflicts_mod|::REF_MUTABLE && reborrow_record.obligation != payload_loan.obligation
+            let candidate_holds: bool8 = !reborrow_record.has_invocation && reborrow_record.access == |conflicts_mod|::REF_MUTABLE && reborrow_record.obligation != payload_loan.obligation
                 && loan_holds_whole_place_at(reborrow_record, holders, payload_loan.at_block, payload_loan.at_position, slot_root_place);
             match candidate_holds {
                 false ->
@@ -1171,7 +1171,7 @@ public machine borrows_stored_view_through(
     by_obligation: @[u64],
     visited: @mutable [u64],
     dfs_stack: @mutable [|ancestry_mod|::DfsFrame]
-) -> bool
+) -> bool8
     requires formed_count <= formed_records.length
     requires formed_count <= formed_nodes.length
     requires formed_count <= visited.length
@@ -1180,7 +1180,7 @@ public machine borrows_stored_view_through(
     requires dfs_stack.length >= 1u64 {
     let payload_loan: FormedLoanRecord = formed_records[payload_index];
     let carrier_loan: FormedLoanRecord = formed_records[carrier_index];
-    let basic_eligible: bool = !payload_loan.has_invocation && !payload_loan.has_returned_by && payload_loan.lender_kind == |conflicts_mod|::LENDER_INCOMING
+    let basic_eligible: bool8 = !payload_loan.has_invocation && !payload_loan.has_returned_by && payload_loan.lender_kind == |conflicts_mod|::LENDER_INCOMING
         && payload_loan.permitted && !carrier_loan.has_invocation && carrier_loan.access == |conflicts_mod|::REF_MUTABLE && carrier_loan.obligation != payload_loan.obligation;
     match basic_eligible {
         false -> false,
@@ -1219,7 +1219,7 @@ machine slot_steps_start_with_segments_step(
     segment_start: u64,
     prefix_count: u64,
     compare_offset: u64
-) -> bool
+) -> bool8
     requires step_start <= contents_steps.length
     requires prefix_count <= contents_steps.length - step_start
     requires segment_start <= segments.length
@@ -1245,7 +1245,7 @@ public machine replacing_spares_stored_payload(
     contents_steps: @[DescriptorContentsStep],
     replaced_place: LineageSlice,
     segments: @[|conflicts_mod|::PathSegment]
-) -> bool {
+) -> bool8 {
     match !payload_loan.has_invocation && !payload_loan.has_returned_by && payload_loan.permitted {
         false -> false,
         true -> {
@@ -1277,8 +1277,8 @@ public machine write_only_call_spares(
     payload_loan: FormedLoanRecord,
     contents_steps: @[DescriptorContentsStep],
     segments: @[|conflicts_mod|::PathSegment]
-) -> bool {
-    let eligible: bool = call_loan.has_invocation && call_loan.access == |conflicts_mod|::REF_WRITE_ONLY && !call_loan.has_lifetime && call_loan.obligation != payload_loan.obligation
+) -> bool8 {
+    let eligible: bool8 = call_loan.has_invocation && call_loan.access == |conflicts_mod|::REF_WRITE_ONLY && !call_loan.has_lifetime && call_loan.obligation != payload_loan.obligation
         && call_loan.region_kind == |conflicts_mod|::REGION_STORAGE && call_loan.has_single_place;
     match eligible {
         false -> false,
@@ -1301,7 +1301,7 @@ machine releases_view_slot_step(
     target_position: u64,
     target_slot: LineageSlice,
     segments: @[|conflicts_mod|::PathSegment]
-) -> bool
+) -> bool8
     requires operation_count <= block_operations.length
     requires operation_index <= operation_count
     terminates by operation_count - operation_index {
@@ -1309,7 +1309,7 @@ machine releases_view_slot_step(
         false -> false,
         true -> {
             let operation_row: BlockOperationSummary = block_operations[operation_index];
-            let at_target: bool = operation_row.block_identifier == target_block && operation_row.operation_position == target_position;
+            let at_target: bool8 = operation_row.block_identifier == target_block && operation_row.operation_position == target_position;
             match at_target {
                 true ->
                     operation_row.operation_kind == OP_RELEASE_REFERENCE && operation_row.release_root_place == target_slot.root_place && segments_equal(
@@ -1334,14 +1334,14 @@ public machine releases_view_slot(
     target_position: u64,
     target_slot: LineageSlice,
     segments: @[|conflicts_mod|::PathSegment]
-) -> bool
+) -> bool8
     requires operation_count <= block_operations.length {
     releases_view_slot_step(block_operations, operation_count, 0u64, target_block, target_position, target_slot, segments)
 }
 
 // 1:1 port of `sources.rs::borrowed_resource`.
 public machine borrowed_resource_for_parameter(
-    is_view_payload_parameter: bool
+    is_view_payload_parameter: bool8
 ) -> u64 {
     match is_view_payload_parameter {
         true -> RESOURCE_VIEW_PAYLOAD,
@@ -1353,7 +1353,7 @@ public machine borrowed_resource_for_parameter(
 public machine find_reference_parent(
     raw_lineage: LineageSlice,
     segments: @[|conflicts_mod|::PathSegment],
-    parent_shape_is_reference: bool,
+    parent_shape_is_reference: bool8,
     parent_access: u64,
     referent_type: u64
 ) -> ReferenceParentResult {
@@ -1398,7 +1398,7 @@ public machine find_reference_parent(
                                 has_runtime_selector: false
                             },
                         false -> {
-                            let runtime_selected: bool = match crossing <= segments.length - raw_lineage.segment_start {
+                            let runtime_selected: bool8 = match crossing <= segments.length - raw_lineage.segment_start {
                                 true -> segments_has_kind_step(segments, raw_lineage.segment_start, crossing, 0u64, |conflicts_mod|::SEG_RUNTIME_INDEX),
                                 false -> false
                             };
@@ -1422,7 +1422,7 @@ machine all_origins_match_kind_step(
     origin_count: u64,
     origin_index: u64,
     target_kind: u64
-) -> bool
+) -> bool8
     requires origin_count <= origins.length
     requires origin_index <= origin_count
     terminates by origin_count - origin_index {
@@ -1440,13 +1440,13 @@ machine all_origins_match_kind_step(
 
 machine origin_is_native_backing(
     origin_row: DescriptorSourceOriginRow
-) -> bool {
+) -> bool8 {
     origin_row.origin_kind == ORIGIN_BACKING_NATIVE_ADDRESS || origin_row.origin_kind == ORIGIN_BACKING_ACCESS_FORMATION
 }
 
 machine origin_is_native_enclosing_bound(
     origin_row: DescriptorSourceOriginRow
-) -> bool {
+) -> bool8 {
     origin_row.origin_kind == ORIGIN_BACKING_ARGUMENT && origin_row.is_native_enclosing_storage
 }
 
@@ -1454,8 +1454,8 @@ machine check_native_external_origins_step(
     origins: @[DescriptorSourceOriginRow],
     origin_count: u64,
     origin_index: u64,
-    seen_native: bool
-) -> bool
+    seen_native: bool8
+) -> bool8
     requires origin_count <= origins.length
     requires origin_index <= origin_count
     terminates by origin_count - origin_index {
@@ -1463,8 +1463,8 @@ machine check_native_external_origins_step(
         false -> seen_native,
         true -> {
             let origin_row: DescriptorSourceOriginRow = origins[origin_index];
-            let is_native: bool = origin_is_native_backing(origin_row);
-            let is_bound: bool = origin_is_native_enclosing_bound(origin_row);
+            let is_native: bool8 = origin_is_native_backing(origin_row);
+            let is_bound: bool8 = origin_is_native_enclosing_bound(origin_row);
             match is_native || is_bound {
                 false -> false,
                 true -> check_native_external_origins_step(origins, origin_count, origin_index + 1u64, seen_native || is_native)
@@ -1477,12 +1477,12 @@ machine check_native_external_origins_step(
 public machine classify_external_referent(
     raw_lineage: LineageSlice,
     segments: @[|conflicts_mod|::PathSegment],
-    parent_shape_is_reference: bool,
+    parent_shape_is_reference: bool8,
     parent_access: u64,
     referent_type: u64,
     origins: @[DescriptorSourceOriginRow],
     origin_count: u64,
-    provider_permission_valid: bool
+    provider_permission_valid: bool8
 ) -> ExternalReferentResult
     requires origin_count <= origins.length {
     let parent_result: ReferenceParentResult = find_reference_parent(raw_lineage, segments, parent_shape_is_reference, parent_access, referent_type);
@@ -1514,7 +1514,7 @@ public machine classify_external_referent(
                             }
                     },
                 false -> {
-                    let is_reading_borrow: bool = parent_result.parent_access == |conflicts_mod|::STRUCT_SHARED_BORROW || parent_result.parent_access == |conflicts_mod|::STRUCT_MUTABLE_BORROW;
+                    let is_reading_borrow: bool8 = parent_result.parent_access == |conflicts_mod|::STRUCT_SHARED_BORROW || parent_result.parent_access == |conflicts_mod|::STRUCT_MUTABLE_BORROW;
                     match is_reading_borrow && check_native_external_origins_step(origins, origin_count, 0u64, false) {
                         true ->
                             ExternalReferentResult {
@@ -1540,12 +1540,12 @@ public machine classify_external_referent(
 public machine classify_provider_referent(
     raw_lineage: LineageSlice,
     segments: @[|conflicts_mod|::PathSegment],
-    parent_shape_is_reference: bool,
+    parent_shape_is_reference: bool8,
     parent_access: u64,
     referent_type: u64,
     origins: @[DescriptorSourceOriginRow],
     origin_count: u64,
-    provider_permission_valid: bool
+    provider_permission_valid: bool8
 ) -> ExternalReferentResult
     requires origin_count <= origins.length {
     let external_result: ExternalReferentResult = classify_external_referent(
@@ -1576,10 +1576,10 @@ public machine classify_provider_referent(
 
 data CaptureOriginFold [copy] {
     status: u64;
-    exact: bool;
-    has_provider: bool;
+    exact: bool8;
+    has_provider: bool8;
     part_count: u64;
-    single_place_valid: bool;
+    single_place_valid: bool8;
     first_root_place: u64;
     first_path_start: u64;
     first_path_length: u64;
@@ -1593,7 +1593,7 @@ machine count_local_native_slice_origins_step(
     first_root_place: u64,
     first_path_start: u64,
     first_path_length: u64,
-    all_single_place: bool
+    all_single_place: bool8
 ) -> CaptureOriginFold
     requires origin_count <= origins.length
     requires origin_index <= origin_count
@@ -1669,8 +1669,8 @@ machine fold_remaining_capture_origins_step(
         true -> accumulator,
         false -> {
             let origin_row: DescriptorSourceOriginRow = origins[origin_index];
-            let already_local_native: bool = origin_row.origin_kind == ORIGIN_BACKING_NATIVE_ADDRESS && origin_row.is_local_native_slice;
-            let skip_covered_bound: bool = origin_row.covered_by_native_bound && accumulator.part_count > 0u64;
+            let already_local_native: bool8 = origin_row.origin_kind == ORIGIN_BACKING_NATIVE_ADDRESS && origin_row.is_local_native_slice;
+            let skip_covered_bound: bool8 = origin_row.covered_by_native_bound && accumulator.part_count > 0u64;
             match already_local_native || skip_covered_bound {
                 true -> fold_remaining_capture_origins_step(origins, origin_count, origin_index + 1u64, accumulator),
                 false ->
@@ -1717,7 +1717,7 @@ machine fold_remaining_capture_origins_step(
                                             fold_remaining_capture_origins_step(origins, origin_count, origin_index + 1u64, next_acc)
                                         },
                                         false -> {
-                                            let unresolved_argument: bool = origin_row.origin_kind == ORIGIN_BACKING_ARGUMENT && !origin_row.has_captured_storage_path
+                                            let unresolved_argument: bool8 = origin_row.origin_kind == ORIGIN_BACKING_ARGUMENT && !origin_row.has_captured_storage_path
                                                 && !(origin_row.has_indexed_window_backing && !origin_row.is_borrowed_arrival) && !origin_row.has_enclosing_storage;
                                             match unresolved_argument {
                                                 true ->
@@ -1732,7 +1732,7 @@ machine fold_remaining_capture_origins_step(
                                                         first_path_length: accumulator.first_path_length
                                                     },
                                                 false -> {
-                                                    let preserves_exact: bool = match origin_row.origin_kind == ORIGIN_BACKING_ARGUMENT {
+                                                    let preserves_exact: bool8 = match origin_row.origin_kind == ORIGIN_BACKING_ARGUMENT {
                                                         true -> origin_row.has_captured_storage_path,
                                                         false ->
                                                             match origin_row.origin_kind == ORIGIN_INCOMING_SLOT {
@@ -1760,7 +1760,8 @@ machine fold_remaining_capture_origins_step(
                                                         true -> accumulator.part_count + 1u64,
                                                         false -> accumulator.part_count
                                                     };
-                                                    let next_single: bool = accumulator.single_place_valid && accumulator.part_count == 0u64 && origin_row.resolved_has_single_place;
+                                                    let next_single: bool8 = accumulator.single_place_valid && accumulator.part_count == 0u64
+                                                        && origin_row.resolved_has_single_place;
                                                     let next_acc: CaptureOriginFold = CaptureOriginFold {
                                                         status: STATUS_OK,
                                                         exact: accumulator.exact && preserves_exact,
@@ -1791,8 +1792,8 @@ public machine capture_payload_origins(
     origins: @[DescriptorSourceOriginRow],
     origin_count: u64,
     provider_access: u64,
-    provider_permission_valid: bool,
-    descriptor_unestablished: bool
+    provider_permission_valid: bool8,
+    descriptor_unestablished: bool8
 ) -> PayloadCaptureResult
     requires origin_count <= origins.length {
     match descriptor_unestablished {
@@ -1885,7 +1886,7 @@ public machine capture_payload_origins(
                                                 part_count: 0u64
                                             },
                                         false -> {
-                                            let use_fallback: bool = final_fold.part_count == 0u64;
+                                            let use_fallback: bool8 = final_fold.part_count == 0u64;
                                             let effective_parts: u64 = match use_fallback {
                                                 true -> 1u64,
                                                 false -> final_fold.part_count
@@ -1902,7 +1903,7 @@ public machine capture_payload_origins(
                                                 true -> raw_path_length,
                                                 false -> final_fold.first_path_length
                                             };
-                                            let effective_single: bool = match use_fallback {
+                                            let effective_single: bool8 = match use_fallback {
                                                 true -> true,
                                                 false -> final_fold.single_place_valid
                                             };
@@ -1945,8 +1946,8 @@ public machine resolve_storage_loan_region(
     backing_root_place: u64,
     backing_path_start: u64,
     backing_path_length: u64,
-    backing_is_single_place: bool,
-    has_inner_view_element_prefix: bool,
+    backing_is_single_place: bool8,
+    has_inner_view_element_prefix: bool8,
     inner_capture: PayloadCaptureResult
 ) -> PayloadCaptureResult {
     match provider_referent.status != STATUS_OK {
@@ -2019,15 +2020,15 @@ public const BORROW_BACKING_ROUTE_CAPTURE_PAYLOAD: u64 = 3u64;
 
 public data BorrowBackingInput [copy] {
     borrowed_resource: u64;
-    is_view: bool;
-    has_element_prefix: bool;
+    is_view: bool8;
+    has_element_prefix: bool8;
     element_prefix_position: u64;
     path_length: u64;
     raw_segments_length: u64;
-    path_has_runtime_index: bool;
+    path_has_runtime_index: bool8;
     element_prefix_capture: PayloadCaptureResult;
     storage_region: PayloadCaptureResult;
-    storage_backing_needs_index_capture: bool;
+    storage_backing_needs_index_capture: bool8;
 }
 
 public data BorrowBackingRouteResult [copy] {
@@ -2155,17 +2156,17 @@ machine source_lender_error(
 public machine resolve_source_lender(
     input: SourceLenderInput
 ) -> SourceLenderResult {
-    let is_literal: bool = input.root_place_kind == PLACE_KIND_BYTE_SEQUENCE_LITERAL;
+    let is_literal: bool8 = input.root_place_kind == PLACE_KIND_BYTE_SEQUENCE_LITERAL;
     match !is_literal && !input.has_actual_storage_authority {
         true -> source_lender_error(STATUS_FOREIGN_IDENTITY),
         false -> {
-            let permitted: bool = match is_literal {
+            let permitted: bool8 = match is_literal {
                 true -> input.requested_access == |conflicts_mod|::REF_SHARED && input.root_is_shared_readable_byte_view,
                 false -> input.projection_accessible
             };
             match input.borrowed_resource == RESOURCE_VIEW_PAYLOAD {
                 true -> {
-                    let has_authority: bool = is_literal || input.has_view_projection_authority;
+                    let has_authority: bool8 = is_literal || input.has_view_projection_authority;
                     let parent_struct_access: u64 = match is_literal {
                         true -> |conflicts_mod|::STRUCT_SHARED_BORROW,
                         false -> input.view_projection_authority
@@ -2189,7 +2190,7 @@ public machine resolve_source_lender(
                 false ->
                     match input.has_view_element_prefix {
                         true -> {
-                            let has_authority: bool = is_literal || input.has_view_element_authority;
+                            let has_authority: bool8 = is_literal || input.has_view_element_authority;
                             let parent_struct_access: u64 = match is_literal {
                                 true -> |conflicts_mod|::STRUCT_SHARED_BORROW,
                                 false -> input.view_element_authority
@@ -2256,7 +2257,7 @@ public machine resolve_source_lender(
                                             }
                                         },
                                         false -> {
-                                            let owned_supported: bool = input.root_place_kind == PLACE_KIND_PARAMETER || input.root_place_kind == PLACE_KIND_BLOCK_PARAMETER
+                                            let owned_supported: bool8 = input.root_place_kind == PLACE_KIND_PARAMETER || input.root_place_kind == PLACE_KIND_BLOCK_PARAMETER
                                                 || input.root_place_kind == PLACE_KIND_OPERATION_RESULT || input.root_place_kind == PLACE_KIND_TRIVIAL_AFFINE_LOCAL
                                                 || input.root_place_kind == PLACE_KIND_BYTE_SEQUENCE_LITERAL;
                                             match owned_supported {
@@ -2286,12 +2287,12 @@ public machine validate_released_reference(
     root_owner_access: u64,
     raw_lineage: LineageSlice,
     segments: @[|conflicts_mod|::PathSegment],
-    inline_is_descriptor: bool
+    inline_is_descriptor: bool8
 ) -> u64 {
     match raw_lineage.segment_start <= segments.length && raw_lineage.segment_count <= segments.length - raw_lineage.segment_start {
         false -> STATUS_FOREIGN_IDENTITY,
         true -> {
-            let crosses_referent: bool = segments_has_kind_step(segments, raw_lineage.segment_start, raw_lineage.segment_count, 0u64, SEG_REFERENT);
+            let crosses_referent: bool8 = segments_has_kind_step(segments, raw_lineage.segment_start, raw_lineage.segment_count, 0u64, SEG_REFERENT);
             match root_owner_access != |conflicts_mod|::STRUCT_OWNED || crosses_referent || !inline_is_descriptor {
                 true -> STATUS_FOREIGN_IDENTITY,
                 false -> STATUS_OK
@@ -2315,7 +2316,7 @@ machine all_call_arguments_owned_step(
     arguments: @[CallLoanArgumentSpec],
     argument_count: u64,
     argument_index: u64
-) -> bool
+) -> bool8
     requires argument_count <= arguments.length
     requires argument_index <= argument_count
     terminates by argument_count - argument_index {
@@ -2378,7 +2379,7 @@ machine collect_narrower_retained_loans_step(
                         next_formed_count: formed_count
                     },
                 true -> {
-                    let path_within_argument: bool = segments_starts_with(
+                    let path_within_argument: bool8 = segments_starts_with(
                         segments,
                         narrower.path_start,
                         narrower.path_length,
@@ -2406,7 +2407,7 @@ machine collect_narrower_retained_loans_step(
                                 narrower.captured_place,
                                 effective_access
                             );
-                            let lender_mismatch: bool = narrower.has_expected_lender && narrower.expected_lender_kind != claimed_occurrence.lender_kind;
+                            let lender_mismatch: bool8 = narrower.has_expected_lender && narrower.expected_lender_kind != claimed_occurrence.lender_kind;
                             match !claimed_occurrence.found || lender_mismatch {
                                 true ->
                                     NarrowerRetainedStepResult {
@@ -2548,7 +2549,7 @@ machine collect_call_loans_step(
                         formed_count
                     ),
                 false -> {
-                    let metadata_invalid: bool = argument_spec.formal_access != argument_spec.argument_access || !argument_spec.lineage_matches_place
+                    let metadata_invalid: bool8 = argument_spec.formal_access != argument_spec.argument_access || !argument_spec.lineage_matches_place
                         || !argument_spec.byte_array_presentation_valid || argument_spec.lender_status != STATUS_OK;
                     match metadata_invalid {
                         true -> CallLoansResult { status: STATUS_FOREIGN_IDENTITY, formed_count: formed_count },
@@ -2562,14 +2563,14 @@ machine collect_call_loans_step(
                                 argument_spec.actual_place,
                                 ref_access
                             );
-                            let lender_mismatch: bool = argument_spec.has_expected_lender && argument_spec.expected_lender_kind != claimed_occurrence.lender_kind;
+                            let lender_mismatch: bool8 = argument_spec.has_expected_lender && argument_spec.expected_lender_kind != claimed_occurrence.lender_kind;
                             match !claimed_occurrence.found || lender_mismatch {
                                 true -> CallLoansResult { status: STATUS_FOREIGN_IDENTITY, formed_count: formed_count },
                                 false ->
                                     match formed_count < out_formed.length {
                                         false -> CallLoansResult { status: STATUS_BUFFER_TOO_SMALL, formed_count: formed_count },
                                         true -> {
-                                            let whole_retained_matches: bool = match retained_index < retained_count {
+                                            let whole_retained_matches: bool8 = match retained_index < retained_count {
                                                 false -> false,
                                                 true -> {
                                                     let candidate_retained: RetainedCallLoanSpec = retained_loans[retained_index];
@@ -2599,7 +2600,7 @@ machine collect_call_loans_step(
                                                 true -> retained_loans[retained_index].holder_count,
                                                 false -> 0u64
                                             };
-                                            let primary_reborrows: bool = match whole_retained_matches && retained_index < retained_count {
+                                            let primary_reborrows: bool8 = match whole_retained_matches && retained_index < retained_count {
                                                 true -> retained_loans[retained_index].reborrows_previous,
                                                 false -> false
                                             };
@@ -2708,9 +2709,9 @@ machine collect_call_loans_step(
 
 // 1:1 port of `sources.rs::lent`.
 public machine collect_call_loans(
-    has_invocation: bool,
+    has_invocation: bool8,
     invocation_identifier: u64,
-    canonical_arguments_match: bool,
+    canonical_arguments_match: bool8,
     formal_count: u64,
     place_count: u64,
     point_block: u64,
@@ -2781,7 +2782,7 @@ public machine collect_call_loans(
 public machine classify_access_correspondence_refusal(
     reason_code: u64
 ) -> u64 {
-    let is_malformed: bool = reason_code == ACCESS_REASON_INVALID_PLACEMENT_CATALOG || reason_code == ACCESS_REASON_REQUIRES_ORDINARY_REFERENCE
+    let is_malformed: bool8 = reason_code == ACCESS_REASON_INVALID_PLACEMENT_CATALOG || reason_code == ACCESS_REASON_REQUIRES_ORDINARY_REFERENCE
         || reason_code == ACCESS_REASON_CANNOT_ACQUIRE_FROM_RESULT || reason_code == ACCESS_REASON_REQUIRES_EXACT_PLACEMENT || reason_code == ACCESS_REASON_MUST_RETAIN_SOURCE_SCHEMA
         || reason_code == ACCESS_REASON_SOURCE_SCHEMA_MISSING || reason_code == ACCESS_REASON_REQUIRES_EXACT_RECORD_SCHEMA || reason_code == ACCESS_REASON_LOST_EXACT_ACCESS_SLOT
         || reason_code == ACCESS_REASON_LOST_UNIQUE_SOURCE_FIELD || reason_code == ACCESS_REASON_REGION_NOT_STRUCTURAL;
@@ -2795,7 +2796,7 @@ public machine classify_access_correspondence_refusal(
 public machine classify_reference_view_refusal(
     reason_code: u64
 ) -> u64 {
-    let is_author_violation: bool = reason_code == REF_VIEW_REASON_NO_FIXED_INCOMING_WIDTH || reason_code == REF_VIEW_REASON_CHANGES_INCOMING_WIDTH
+    let is_author_violation: bool8 = reason_code == REF_VIEW_REASON_NO_FIXED_INCOMING_WIDTH || reason_code == REF_VIEW_REASON_CHANGES_INCOMING_WIDTH
         || reason_code == REF_VIEW_REASON_WRITABLE_CANNOT_PRESERVE_VALIDITY || reason_code == REF_VIEW_REASON_TARGET_VALIDITY_NOT_ESTABLISHED
         || reason_code == REF_VIEW_REASON_SHARED_UNINITIALIZED_BYTES || reason_code == REF_VIEW_REASON_FRAGMENTED_BIT_COVERAGE || reason_code == REF_VIEW_REASON_WINDOW_SIZE_ALIGNMENT;
     match is_author_violation {
@@ -2831,7 +2832,7 @@ machine formation_error(
 public machine evaluate_raw_address_formation(
     input: LoanFormationInput
 ) -> FormationResult {
-    let shape_valid: bool = match input.has_element_count {
+    let shape_valid: bool8 = match input.has_element_count {
         true -> input.native_slice_is_valid,
         false -> input.result_is_reference
     };
@@ -2850,7 +2851,7 @@ public machine evaluate_raw_address_formation(
                         false -> |conflicts_mod|::REF_NONE
                     }
             };
-            let operands_valid: bool = match input.has_element_count {
+            let operands_valid: bool8 = match input.has_element_count {
                 true -> input.address_is_unsigned_sixty_four && input.element_count_is_unsigned_sixty_four,
                 false -> input.address_is_address_integer
             };
@@ -2863,7 +2864,7 @@ public machine evaluate_raw_address_formation(
                             match input.native_any_source_immutable_image {
                                 true -> formation_error(STATUS_FOREIGN_IDENTITY),
                                 false -> {
-                                    let exact_backing: bool = input.native_origin_exact && input.native_source_count == 1u64 && input.native_tip_matches_referent;
+                                    let exact_backing: bool8 = input.native_origin_exact && input.native_source_count == 1u64 && input.native_tip_matches_referent;
                                     FormationResult {
                                         status: STATUS_OK,
                                         captured_place: input.captured_place,
@@ -2950,16 +2951,16 @@ public machine evaluate_loan_formation(
     match input.operation_kind == OP_BORROW_AT {
         true -> evaluate_raw_address_formation(input),
         false -> {
-            let is_establish_reference: bool = input.operation_kind == OP_ESTABLISH_REFERENCE;
-            let is_access_ref: bool = input.operation_kind == OP_ESTABLISH_ACCESS_REFERENCE;
-            let is_upgrade: bool = input.operation_kind == OP_UPGRADE_MUTABILITY;
-            let is_element_view: bool = input.operation_kind == OP_ESTABLISH_ELEMENT_VIEW || input.operation_kind == OP_ESTABLISH_MUTABLE_ELEMENT_VIEW;
-            let supported_op: bool = is_establish_reference || is_access_ref || is_upgrade || is_element_view;
+            let is_establish_reference: bool8 = input.operation_kind == OP_ESTABLISH_REFERENCE;
+            let is_access_ref: bool8 = input.operation_kind == OP_ESTABLISH_ACCESS_REFERENCE;
+            let is_upgrade: bool8 = input.operation_kind == OP_UPGRADE_MUTABILITY;
+            let is_element_view: bool8 = input.operation_kind == OP_ESTABLISH_ELEMENT_VIEW || input.operation_kind == OP_ESTABLISH_MUTABLE_ELEMENT_VIEW;
+            let supported_op: bool8 = is_establish_reference || is_access_ref || is_upgrade || is_element_view;
             match !supported_op {
                 true -> formation_error(STATUS_FOREIGN_IDENTITY),
                 false -> {
-                    let constructor_invalid: bool = ((is_establish_reference || is_access_ref) && !input.result_is_reference) || (is_upgrade && !input.upgrade_geometry_preserved)
-                        || (is_element_view && !input.array_view_valid);
+                    let constructor_invalid: bool8 = ((is_establish_reference || is_access_ref) && !input.result_is_reference) || (is_upgrade
+                        && !input.upgrade_geometry_preserved) || (is_element_view && !input.array_view_valid);
                     match constructor_invalid {
                         true -> formation_error(STATUS_FOREIGN_IDENTITY),
                         false -> {
@@ -2979,7 +2980,7 @@ public machine evaluate_loan_formation(
                             match effective_source_access != effective_declared_access || ref_access == |conflicts_mod|::REF_NONE {
                                 true -> formation_error(STATUS_FOREIGN_IDENTITY),
                                 false -> {
-                                    let has_referent: bool = is_establish_reference || is_access_ref || (is_upgrade && input.upgrade_input_is_reference);
+                                    let has_referent: bool8 = is_establish_reference || is_access_ref || (is_upgrade && input.upgrade_input_is_reference);
                                     let compat_status: u64 = match has_referent {
                                         true -> check_referent_compatibility(input),
                                         false -> STATUS_OK
@@ -2990,7 +2991,7 @@ public machine evaluate_loan_formation(
                                             match !input.has_captured_place || input.lender_status != STATUS_OK {
                                                 true -> formation_error(STATUS_FOREIGN_IDENTITY),
                                                 false -> {
-                                                    let narrow_storage_window: bool = is_establish_reference && input.has_storage_view && input.storage_view_has_window_end
+                                                    let narrow_storage_window: bool8 = is_establish_reference && input.has_storage_view && input.storage_view_has_window_end
                                                         && input.region_kind == |conflicts_mod|::REGION_STORAGE && input.has_narrowed_window && input.narrowed_contained_in_array;
                                                     let final_root: u64 = match narrow_storage_window {
                                                         true -> input.narrowed_root_place,
@@ -3045,7 +3046,7 @@ machine is_length_op_in_window_step(
     place_identifier: u64,
     query_block: u64,
     query_position: u64
-) -> bool
+) -> bool8
     requires operation_count <= block_operations.length
     requires operation_index <= operation_count
     terminates by operation_count - operation_index {
@@ -3056,8 +3057,9 @@ machine is_length_op_in_window_step(
                 false -> false,
                 true -> {
                     let operation_row: BlockOperationSummary = block_operations[operation_index];
-                    let is_match: bool = operation_row.block_identifier == query_block && operation_row.operation_position == query_position && (operation_row.operation_kind == OP_ELEMENT_VIEW_LENGTH
-                        || operation_row.operation_kind == OP_BYTE_SEQUENCE_LENGTH) && operation_row.source_place == place_identifier && operation_row.source_path_empty;
+                    let is_match: bool8 = operation_row.block_identifier == query_block && operation_row.operation_position == query_position
+                        && (operation_row.operation_kind == OP_ELEMENT_VIEW_LENGTH || operation_row.operation_kind == OP_BYTE_SEQUENCE_LENGTH)
+                        && operation_row.source_place == place_identifier && operation_row.source_path_empty;
                     match is_match {
                         true -> true,
                         false ->
@@ -3088,7 +3090,7 @@ machine flow_uses_place_elsewhere_step(
     subslice_position: u64,
     block_operations: @[BlockOperationSummary],
     operation_count: u64
-) -> bool
+) -> bool8
     requires flow_use_count <= flow_uses.length
     requires use_index <= flow_use_count
     requires operation_count <= block_operations.length
@@ -3097,8 +3099,8 @@ machine flow_uses_place_elsewhere_step(
         false -> false,
         true -> {
             let flow_entry: FlowUseEntry = flow_uses[use_index];
-            let touches_place: bool = flow_entry.used_place == place_identifier;
-            let ignored_position: bool = (flow_entry.block_identifier == formation_block && flow_entry.operation_position == formation_position)
+            let touches_place: bool8 = flow_entry.used_place == place_identifier;
+            let ignored_position: bool8 = (flow_entry.block_identifier == formation_block && flow_entry.operation_position == formation_position)
                 || (flow_entry.block_identifier == formation_block && flow_entry.operation_position == subslice_position) || flow_entry.is_whole_place_release
                 || is_length_op_in_window_step(
                 block_operations,
@@ -3135,7 +3137,7 @@ machine successor_args_use_place_step(
     successor_argument_count: u64,
     argument_index: u64,
     place_identifier: u64
-) -> bool
+) -> bool8
     requires successor_argument_count <= successor_argument_places.length
     requires argument_index <= successor_argument_count
     terminates by successor_argument_count - argument_index {
@@ -3175,7 +3177,7 @@ machine scan_immediate_subslice_step(
             },
         true -> {
             let operation_row: BlockOperationSummary = block_operations[operation_index];
-            let after_formation: bool = operation_row.block_identifier == formation_block && operation_row.operation_position > formation_position;
+            let after_formation: bool8 = operation_row.block_identifier == formation_block && operation_row.operation_position > formation_position;
             match !after_formation {
                 true ->
                     scan_immediate_subslice_step(
@@ -3191,11 +3193,11 @@ machine scan_immediate_subslice_step(
                         successor_argument_count
                     ),
                 false -> {
-                    let is_same_place_length: bool = (operation_row.operation_kind == OP_ELEMENT_VIEW_LENGTH || operation_row.operation_kind == OP_BYTE_SEQUENCE_LENGTH)
+                    let is_same_place_length: bool8 = (operation_row.operation_kind == OP_ELEMENT_VIEW_LENGTH || operation_row.operation_kind == OP_BYTE_SEQUENCE_LENGTH)
                         && operation_row.source_place == place_identifier && operation_row.source_path_empty;
-                    let is_pure_scalar_op: bool = operation_row.operation_kind == OP_INTEGER_ARITHMETIC || operation_row.operation_kind == OP_INTEGER_CONSTANT
+                    let is_pure_scalar_op: bool8 = operation_row.operation_kind == OP_INTEGER_ARITHMETIC || operation_row.operation_kind == OP_INTEGER_CONSTANT
                         || operation_row.operation_kind == OP_BOOLEAN_CONSTANT;
-                    let is_same_place_subslice: bool = (operation_row.operation_kind == OP_ELEMENT_VIEW_SUBSLICE || operation_row.operation_kind == OP_BYTE_SEQUENCE_SUBSLICE)
+                    let is_same_place_subslice: bool8 = (operation_row.operation_kind == OP_ELEMENT_VIEW_SUBSLICE || operation_row.operation_kind == OP_BYTE_SEQUENCE_SUBSLICE)
                         && operation_row.source_place == place_identifier && operation_row.source_path_empty;
                     match is_same_place_length || is_pure_scalar_op {
                         true ->
@@ -3220,7 +3222,7 @@ machine scan_immediate_subslice_step(
                                         subslice_position: 0u64
                                     },
                                 true -> {
-                                    let used_elsewhere: bool = flow_uses_place_elsewhere_step(
+                                    let used_elsewhere: bool8 = flow_uses_place_elsewhere_step(
                                         flow_uses,
                                         flow_use_count,
                                         0u64,
@@ -3311,27 +3313,27 @@ machine reference_loan_error(
 
 machine is_reference_loan_operation(
     operation_kind: u64
-) -> bool {
+) -> bool8 {
     operation_kind == OP_ESTABLISH_REFERENCE || operation_kind == OP_ESTABLISH_ACCESS_REFERENCE || operation_kind == OP_ESTABLISH_ELEMENT_VIEW
         || operation_kind == OP_ESTABLISH_MUTABLE_ELEMENT_VIEW || operation_kind == OP_BORROW_AT || operation_kind == OP_UPGRADE_MUTABILITY
 }
 
 // 1:1 port of `sources.rs::reference_loan`.
 public machine form_reference_loan(
-    has_structural_result: bool,
+    has_structural_result: bool8,
     point_block: u64,
     point_position: u64,
     formation_input: LoanFormationInput,
     occurrence_rows: @[|conflicts_mod|::LoanOccurrenceRow],
     occurrence_next: @mutable [u64],
     occurrence_count: u64,
-    has_descriptor_flow: bool,
-    lifetime_live_at_formation: bool,
-    reborrows_previous: bool,
-    backing_is_single_place: bool,
-    backing_has_runtime_index: bool,
-    backing_has_single_window: bool,
-    backing_has_native_operand: bool,
+    has_descriptor_flow: bool8,
+    lifetime_live_at_formation: bool8,
+    reborrows_previous: bool8,
+    backing_is_single_place: bool8,
+    backing_has_runtime_index: bool8,
+    backing_has_single_window: bool8,
+    backing_has_native_operand: bool8,
     immediate_subslice: ImmediateSubsliceResult
 ) -> ReferenceLoanResult
     requires occurrence_count <= occurrence_rows.length
@@ -3355,13 +3357,13 @@ public machine form_reference_loan(
                                 formed_spec.captured_place,
                                 formed_spec.access
                             );
-                            let lender_mismatch: bool = formed_spec.has_expected_lender && formed_spec.expected_lender_kind != claimed_occurrence.lender_kind;
+                            let lender_mismatch: bool8 = formed_spec.has_expected_lender && formed_spec.expected_lender_kind != claimed_occurrence.lender_kind;
                             match !claimed_occurrence.found || lender_mismatch || !has_descriptor_flow {
                                 true -> reference_loan_error(STATUS_FOREIGN_IDENTITY, |conflicts_mod|::CONFLICT_NONE),
                                 false ->
                                     match lifetime_live_at_formation && !reborrows_previous {
                                         true -> {
-                                            let static_exclusive_self_conflict: bool = |conflicts_mod|::access_is_exclusive(formed_spec.access)
+                                            let static_exclusive_self_conflict: bool8 = |conflicts_mod|::access_is_exclusive(formed_spec.access)
                                                 && formed_spec.region_kind == |conflicts_mod|::REGION_STORAGE && backing_is_single_place && !backing_has_runtime_index
                                                 && !backing_has_single_window && !backing_has_native_operand;
                                             match static_exclusive_self_conflict {
@@ -3370,8 +3372,8 @@ public machine form_reference_loan(
                                             }
                                         },
                                         false -> {
-                                            let is_view_establish: bool = formation_input.operation_kind == OP_ESTABLISH_ELEMENT_VIEW || formation_input.operation_kind == OP_ESTABLISH_MUTABLE_ELEMENT_VIEW;
-                                            let narrow_window: bool = is_view_establish && immediate_subslice.found && formed_spec.region_kind == |conflicts_mod|::REGION_STORAGE;
+                                            let is_view_establish: bool8 = formation_input.operation_kind == OP_ESTABLISH_ELEMENT_VIEW || formation_input.operation_kind == OP_ESTABLISH_MUTABLE_ELEMENT_VIEW;
+                                            let narrow_window: bool8 = is_view_establish && immediate_subslice.found && formed_spec.region_kind == |conflicts_mod|::REGION_STORAGE;
                                             ReferenceLoanResult {
                                                 status: STATUS_OK,
                                                 conflict_kind: |conflicts_mod|::CONFLICT_NONE,
@@ -3412,7 +3414,7 @@ machine live_positions_contains_step(
     position_offset: u64,
     target_block: u64,
     target_position: u64
-) -> bool
+) -> bool8
     requires live_start <= live_positions.length
     requires live_count <= live_positions.length - live_start
     requires position_offset <= live_count
@@ -3436,7 +3438,7 @@ machine holders_surviving_nonempty_step(
     holder_offset: u64,
     target_block: u64,
     target_position: u64
-) -> bool
+) -> bool8
     requires holder_start <= holders.length
     requires holder_count <= holders.length - holder_start
     requires holder_offset <= holder_count
@@ -3460,11 +3462,11 @@ public machine lifetime_holds_at(
     holders: @[LifetimeHolderEntry],
     target_block: u64,
     target_position: u64
-) -> bool {
+) -> bool8 {
     match !loan_record.has_lifetime {
         true -> false,
         false -> {
-            let in_live: bool = match loan_record.live_start <= live_positions.length && loan_record.live_count <= live_positions.length - loan_record.live_start {
+            let in_live: bool8 = match loan_record.live_start <= live_positions.length && loan_record.live_count <= live_positions.length - loan_record.live_start {
                 true -> live_positions_contains_step(live_positions, loan_record.live_start, loan_record.live_count, 0u64, target_block, target_position),
                 false -> false
             };
@@ -3484,7 +3486,7 @@ public machine lifetime_holds_at(
 machine position_loan_pair_less(
     left_pair: PositionLoanPair,
     right_pair: PositionLoanPair
-) -> bool {
+) -> bool8 {
     match descriptor_position_less(left_pair.block_identifier, left_pair.operation_position, right_pair.block_identifier, right_pair.operation_position) {
         true -> true,
         false ->
@@ -3498,7 +3500,7 @@ machine position_loan_pair_less(
 machine position_loan_pair_eq(
     left_pair: PositionLoanPair,
     right_pair: PositionLoanPair
-) -> bool {
+) -> bool8 {
     left_pair.block_identifier == right_pair.block_identifier && left_pair.operation_position == right_pair.operation_position && left_pair.loan_index == right_pair.loan_index
 }
 
@@ -3506,7 +3508,7 @@ machine position_pairs_is_sorted_loop(
     pairs: @[PositionLoanPair],
     pair_count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires pair_count <= pairs.length
     requires idx <= pair_count
     terminates by pair_count - idx {
@@ -3628,7 +3630,7 @@ machine dedup_position_pairs_step(
         false -> write_count,
         true -> {
             let candidate_pair: PositionLoanPair = pairs[read_index];
-            let is_duplicate: bool = match write_count > 0u64 {
+            let is_duplicate: bool8 = match write_count > 0u64 {
                 true -> position_loan_pair_eq(pairs[write_count - 1u64], candidate_pair),
                 false -> false
             };
@@ -3663,7 +3665,7 @@ machine loan_has_any_authorized_holder_step(
     holder_start: u64,
     holder_count: u64,
     holder_offset: u64
-) -> bool
+) -> bool8
     requires holder_start <= holders.length
     requires holder_count <= holders.length - holder_start
     requires holder_offset <= holder_count
@@ -3893,7 +3895,7 @@ machine upper_bound_active_entries(
                 false -> lower_bound,
                 true -> {
                     let entry_pair: PositionLoanPair = active_entries[midpoint];
-                    let less_or_equal: bool = !descriptor_position_less(
+                    let less_or_equal: bool8 = !descriptor_position_less(
                         target_block,
                         target_position,
                         entry_pair.block_identifier,
@@ -4135,7 +4137,7 @@ public machine lookup_position_bucket(
 machine invocation_pair_less(
     left_pair: InvocationLoanPair,
     right_pair: InvocationLoanPair
-) -> bool {
+) -> bool8 {
     match left_pair.invocation_identifier < right_pair.invocation_identifier {
         true -> true,
         false ->
@@ -4150,7 +4152,7 @@ machine invocation_pairs_is_sorted_loop(
     pairs: @[InvocationLoanPair],
     pair_count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires pair_count <= pairs.length
     requires idx <= pair_count
     terminates by pair_count - idx {
@@ -4413,7 +4415,7 @@ machine collect_post_retention_pairs_step(
                         loan_index: loan_index
                     };
                     let next_formed_pair_count: u64 = formed_pair_count + 1u64;
-                    let invocation_overflow: bool = loan_record.has_invocation && invocation_count >= by_invocation.length;
+                    let invocation_overflow: bool8 = loan_record.has_invocation && invocation_count >= by_invocation.length;
                     match invocation_overflow {
                         true ->
                             PostRetentionCollectCounts {
@@ -4855,7 +4857,7 @@ machine u64_is_sorted_loop(
     values: @[u64],
     value_count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires value_count <= values.length
     requires idx <= value_count
     terminates by value_count - idx {
@@ -4977,7 +4979,7 @@ machine dedup_u64_step(
         false -> write_count,
         true -> {
             let candidate_value: u64 = values[read_index];
-            let is_duplicate: bool = match write_count > 0u64 {
+            let is_duplicate: bool8 = match write_count > 0u64 {
                 true -> values[write_count - 1u64] == candidate_value,
                 false -> false
             };
@@ -5121,7 +5123,7 @@ public machine collect_concurrent_earlier_loans(
 public machine loan_check_event_less(
     left_event: LoanCheckEventKey,
     right_event: LoanCheckEventKey
-) -> bool {
+) -> bool8 {
     match left_event.event_kind < right_event.event_kind {
         true -> true,
         false ->
@@ -5282,7 +5284,7 @@ machine collect_prepared_release_ops_step(
 
 // 1:1 port of `PreparedSiteEffects::new` release operation preparation.
 public machine collect_prepared_release_ops(
-    has_retained_loans: bool,
+    has_retained_loans: bool8,
     release_inputs: @[ReleaseOpInput],
     input_count: u64,
     segments: @[|conflicts_mod|::PathSegment],
@@ -5401,7 +5403,7 @@ machine cleanup_key_less(
     left_ordinal: u64,
     right_edge: u64,
     right_ordinal: u64
-) -> bool {
+) -> bool8 {
     match left_edge < right_edge {
         true -> true,
         false ->
@@ -5469,9 +5471,9 @@ public machine classify_site_touch_against_loan(
     touched_region: |conflicts_mod|::LoanRegionSpec,
     contents_steps: @[DescriptorContentsStep],
     segments: @[|conflicts_mod|::PathSegment],
-    proved_distinct_elements: bool,
-    reserved_before_use: bool,
-    releases_slot_here: bool
+    proved_distinct_elements: bool8,
+    reserved_before_use: bool8,
+    releases_slot_here: bool8
 ) -> SiteTouchVerdict {
     let touch_access: u64 = match touch == TOUCH_READ || touch == TOUCH_ATOMIC_CHANGE {
         true -> |conflicts_mod|::REF_SHARED,
@@ -5485,7 +5487,7 @@ public machine classify_site_touch_against_loan(
         loan_record.region_path_length
     );
     let raw_conflict: u64 = |conflicts_mod|::competing_borrows(loan_record.access, loan_region, touch_access, touched_region, segments);
-    let exempt_by_geometry_or_reservation: bool = raw_conflict == |conflicts_mod|::CONFLICT_NONE || (touch != TOUCH_NATIVE_WRITE && proved_distinct_elements)
+    let exempt_by_geometry_or_reservation: bool8 = raw_conflict == |conflicts_mod|::CONFLICT_NONE || (touch != TOUCH_NATIVE_WRITE && proved_distinct_elements)
         || (touch == TOUCH_READ && reserved_before_use);
     match exempt_by_geometry_or_reservation {
         true -> SiteTouchVerdict {
@@ -5494,8 +5496,8 @@ public machine classify_site_touch_against_loan(
                 spared: true
             },
         false -> {
-            let spared_by_replace: bool = touch == TOUCH_REPLACE && replacing_spares_stored_payload(loan_record, contents_steps, touched_place, segments);
-            let spared_by_slot_release: bool = (touch == TOUCH_READ || touch == TOUCH_CHANGE) && loan_record.lender_kind == |conflicts_mod|::LENDER_INCOMING
+            let spared_by_replace: bool8 = touch == TOUCH_REPLACE && replacing_spares_stored_payload(loan_record, contents_steps, touched_place, segments);
+            let spared_by_slot_release: bool8 = (touch == TOUCH_READ || touch == TOUCH_CHANGE) && loan_record.lender_kind == |conflicts_mod|::LENDER_INCOMING
                 && releases_slot_here && replacing_spares_stored_payload(loan_record, contents_steps, touched_place, segments);
             match spared_by_replace || spared_by_slot_release {
                 true -> SiteTouchVerdict {
@@ -5508,7 +5510,7 @@ public machine classify_site_touch_against_loan(
                         true -> |conflicts_mod|::CONFLICT_OBSERVE_WHILE_EXCLUSIVE,
                         false -> |conflicts_mod|::CONFLICT_CHANGE_WHILE_BORROWED
                     };
-                    let needs_exclusive_descendant: bool = (touch == TOUCH_CHANGE || touch == TOUCH_REPLACE) && !|conflicts_mod|::access_is_exclusive(loan_record.access);
+                    let needs_exclusive_descendant: bool8 = (touch == TOUCH_CHANGE || touch == TOUCH_REPLACE) && !|conflicts_mod|::access_is_exclusive(loan_record.access);
                     SiteTouchVerdict {
                         conflict: conflict_kind,
                         requires_exclusive_descendant: needs_exclusive_descendant,

@@ -13,7 +13,7 @@ public trait Stage06EffectsCheckTests {
 }
 
 machine require_true(
-    ok: bool
+    ok: bool8
 )
     crashes? Trap
     ensures ok {
@@ -315,8 +315,8 @@ public machine test_operational_reachable_return_and_must_effect_dataflow()
         }
     ];
     let succs: [u32; 4] = [1u32, 2u32, 3u32, 3u32];
-    mutable reachable: [bool; 4] = [false, false, false, false];
-    mutable in_worklist: [bool; 4] = [false, false, false, false];
+    mutable reachable: [bool8; 4] = [false, false, false, false];
+    mutable in_worklist: [bool8; 4] = [false, false, false, false];
     mutable stack: [u32; 8] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
     mutable in_must: [u8; 4] = [0u8, 0u8, 0u8, 0u8];
 
@@ -378,7 +378,7 @@ public machine test_operational_reachable_return_and_must_effect_dataflow()
 
     // Entry-return fast path returns true without touching reachable scratch.
     let single_return: [|op|::OpEffectBlock; 1] = [|op|::OpEffectBlock { is_return: true, body_must_mask: 0u8, edge_must_mask: 0u8, succ_start: 0u32, succ_end: 0u32 }];
-    mutable sentinel_reach: [bool; 1] = [false];
+    mutable sentinel_reach: [bool8; 1] = [false];
     require_true(|op|::has_reachable_normal_return(1u64, 0u64, @single_return[..], @succs[..], @mutable sentinel_reach[..], @mutable stack[..]));
     require_true(!sentinel_reach[0u64]);
 
@@ -453,7 +453,7 @@ public machine test_inferred_operational_worklist_chains_cycles_and_ceilings()
     let reverse_offsets: [u32; 8] = [0u32, 0u32, 3u32, 4u32, 5u32, 6u32, 7u32, 7u32];
     let reverse_callers: [u32; 7] = [0u32, 4u32, 5u32, 1u32, 2u32, 1u32, 6u32];
     mutable inferred_masks: [u8; 7] = [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
-    mutable in_worklist: [bool; 7] = [false, false, false, false, false, false, false];
+    mutable in_worklist: [bool8; 7] = [false, false, false, false, false, false, false];
     mutable worklist: [u32; 7] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
 
     let leftover: u64 = |op|::propagate_inferred_operational_worklist(
@@ -626,7 +626,7 @@ public machine test_effects_check_fail_closed_on_overflow_and_invalid_spans()
             succ_end: 0u32
         }
     ];
-    mutable op_reach: [bool; 3] = [false, false, false];
+    mutable op_reach: [bool8; 3] = [false, false, false];
     require_true(|op|::has_reachable_normal_return(3u64, 0u64, @op_blocks[..], @gs_succs[..], @mutable op_reach[..], @mutable tiny_wl[..]));
 
     // 4. compute_machine_must: malformed succ_end > succs.length must conservatively return 0 (MUST_NONE).
@@ -646,9 +646,9 @@ public machine test_effects_check_fail_closed_on_overflow_and_invalid_spans()
             succ_end: 0u32
         }
     ];
-    mutable must_reach: [bool; 2] = [false, false];
+    mutable must_reach: [bool8; 2] = [false, false];
     mutable must_in: [u8; 2] = [0u8, 0u8];
-    mutable must_in_wl: [bool; 2] = [false, false];
+    mutable must_in_wl: [bool8; 2] = [false, false];
     mutable must_wl: [u32; 2] = [0u32, 0u32];
     let bad_must: u8 = |op|::compute_machine_must(
         2u64,
@@ -784,11 +784,11 @@ public machine test_wired_all_effects_check_entrypoints()
     // 4. operational.omg
     let empty_blks: [|op|::OpEffectBlock; 0] = [];
     let empty_succs: [u32; 0] = [];
-    mutable empty_reach: [bool; 0] = [];
+    mutable empty_reach: [bool8; 0] = [];
     mutable stk: [u32; 1] = [0u32];
     require_true(|ece|::ec_has_reachable_normal_return(0u64, 0u64, @empty_blks[..], @empty_succs[..], @mutable empty_reach[..], @mutable stk[..]));
     let one_blk: [|op|::OpEffectBlock; 1] = [|op|::OpEffectBlock { is_return: false,.. }];
-    mutable one_reach: [bool; 1] = [false];
+    mutable one_reach: [bool8; 1] = [false];
     require_true(!|ece|::ec_has_reachable_normal_return(1u64, 0u64, @one_blk[..], @empty_succs[..], @mutable one_reach[..], @mutable stk[..]));
 }
 

@@ -35,16 +35,16 @@ machine emit_projection(
 ) -> |block_state|::MachineBlockState
     requires slot < |lowered_ir|::MAX_LOWERED_INSTS {
     let inst: |lowered_ir|::LoweredInst = program.insts[slot];
-    let write: bool = inst.op == |lowered_ir|::OP_FIELD_WRITE;
+    let write: bool8 = inst.op == |lowered_ir|::OP_FIELD_WRITE;
     let invalid: |block_state|::MachineBlockState = |block_state|::block_state_error(|publisher|::CANONICAL_PUB_INVALID_OPERAND);
     mutable path: |projection|::Projection;
-    let membership: bool = inst.op == |lowered_ir|::OP_CASE_TEST;
+    let membership: bool8 = inst.op == |lowered_ir|::OP_CASE_TEST;
     let subject: u64 = (inst.arg_a as u64) -| 1;
     let target_slot: u64 = match membership {
         true -> subject,
         false -> slot
     };
-    let valid: bool = |projection|::trace(typed, program, @workspace.storage_types, @workspace.input, @workspace.value_places[..], target_slot, @mutable path);
+    let valid: bool8 = |projection|::trace(typed, program, @workspace.storage_types, @workspace.input, @workspace.value_places[..], target_slot, @mutable path);
     let root: u64 = path.root;
     transition {
         membership && (inst.arg_a == 0 || subject >= slot || inst.arg_b != 0 || !|scalar_body|::is_boolean(|storage|::scalar_type_for_type_id(typed, inst.type_id))) ->
@@ -54,7 +54,7 @@ machine emit_projection(
             let place: u64 = |projection|::projected_root(@workspace.input, workspace.value_places[root], @mutable path);
             let source: u32 = program.insts[root].type_id;
             let scalar: |scalar_body|::ScalarType = |storage|::scalar_type_for_type_id(typed, inst.type_id);
-            let bytes: bool = |views|::shared_bytes(@typed.pool, inst.type_id);
+            let bytes: bool8 = |views|::shared_bytes(@typed.pool, inst.type_id);
             let stored: u64 = match write && bytes {
                 true -> |place_uses|::byte_view_source(program, workspace, slot, inst),
                 false -> |value_bindings|::lookup_remapped_value(@workspace.val_remap[..], inst.arg_b)
@@ -62,13 +62,13 @@ machine emit_projection(
             let target: u64 = workspace.input.op_count;
             let index: u64 = workspace.input.struct_op_count;
             let first: u64 = workspace.input.path_seg_count;
-            let aggregate: bool = |projection|::owned_call_type(@typed.pool, inst.type_id);
+            let aggregate: bool8 = |projection|::owned_call_type(@typed.pool, inst.type_id);
             let member: u64 = match {
                 membership -> |constructors|::case_identity(typed, program, @workspace.storage_types, @workspace.input, inst),
                 aggregate -> 0,
                 _ -> path.segments[0].u64_a
             };
-            let omit_leaf: bool = !aggregate && !membership;
+            let omit_leaf: bool8 = !aggregate && !membership;
             let count: u64 = match !omit_leaf {
                 true -> path.count,
                 false -> path.count -| 1
@@ -174,7 +174,7 @@ machine emit_projection(
 }
 
 data FixedEndpoint [copy] {
-    ok: bool;
+    ok: bool8;
     value: u64;
 }
 
@@ -216,7 +216,7 @@ machine is_fixed_byte_window_recast(
     typed: @|typed_table|::TypedSyntaxSideTable,
     program: @|lowered_ir|::LoweredProgram,
     slot: u64
-) -> bool {
+) -> bool8 {
     let next_slot: u64 = slot +| 1;
     transition {
         slot >= program.insts.length || next_slot >= program.insts.length || next_slot >= (program.inst_count as u64) -> false,
@@ -270,7 +270,7 @@ machine emit_fixed_byte_window_recast(
             };
             let start_bound: FixedEndpoint = fixed_u64_endpoint(program, verdict, start_id);
             let end_bound: FixedEndpoint = fixed_u64_endpoint(program, verdict, end_id);
-            let writable_ok: bool = access == |declaration|::ACCESS_SHARED_BORROW || source_place.access == |declaration|::ACCESS_MUTABLE_BORROW
+            let writable_ok: bool8 = access == |declaration|::ACCESS_SHARED_BORROW || source_place.access == |declaration|::ACCESS_MUTABLE_BORROW
                 || |place_uses|::writable_record_root(program, program.insts[source_id - 1], source_place.id, workspace);
             transition {
                 extent == 0 || !start_bound.ok || !end_bound.ok || start_bound.value > end_bound.value || end_bound.value > extent -> invalid,
@@ -432,7 +432,7 @@ machine materialize_constructor_references(
 machine recast_resident(
     program: @|lowered_ir|::LoweredProgram,
     source: u32
-) -> bool {
+) -> bool8 {
     let slot: u64 = (source as u64) -| 1;
     transition {
         source == 0 || slot >= program.insts.length -> false,
@@ -463,7 +463,7 @@ machine emit_place(
     let invalid: |block_state|::MachineBlockState = |block_state|::block_state_error(|publisher|::CANONICAL_PUB_INVALID_OPERAND);
     transition {
         |place_uses|::storage_query(inst.op) -> {
-            let address_query: bool = inst.op == |lowered_ir|::OP_STORAGE_ADDRESS;
+            let address_query: bool8 = inst.op == |lowered_ir|::OP_STORAGE_ADDRESS;
             let tag: u8 = match address_query {
                 true -> |structural|::OP_STORAGE_ADDRESS,
                 false -> |structural|::OP_STORAGE_ALIGNMENT
@@ -575,7 +575,7 @@ machine emit_place(
                 _ -> {
                     let source: |projection|::Place = workspace.value_places[a - 1];
                     let original: u32 = program.insts[a - 1].type_id;
-                    let reference: bool = |typed_table|::type_kind(@typed.pool, original) == |typed_table|::TY_KIND_REFERENCE;
+                    let reference: bool8 = |typed_table|::type_kind(@typed.pool, original) == |typed_table|::TY_KIND_REFERENCE;
                     let record: u32 = |typed_table|::reference_carrier(@typed.pool, original);
                     let key: u64 = (record as u64) -| 1;
                     let storage_slot: u64 = source.storage -| 1;
@@ -701,10 +701,10 @@ machine emit_place(
         |place_uses|::establishes_storage(inst.op) -> {
             let ty: u32 = inst.type_id;
             let owner: u32 = |typed_table|::type_data_a(@typed.pool, ty);
-            let zero: bool = inst.op == |lowered_ir|::OP_ESTABLISH_ZEROED_STRUCTURAL;
+            let zero: bool8 = inst.op == |lowered_ir|::OP_ESTABLISH_ZEROED_STRUCTURAL;
             let kind: u8 = |typed_table|::type_kind(@typed.pool, ty);
-            let initialize: bool = inst.op == |lowered_ir|::OP_ARRAY_INIT;
-            let array: bool = kind == |typed_table|::TY_KIND_ARRAY && (initialize || (zero && |place_updates|::can_zero_fixed_array(typed, program, ty, 8u64)));
+            let initialize: bool8 = inst.op == |lowered_ir|::OP_ARRAY_INIT;
+            let array: bool8 = kind == |typed_table|::TY_KIND_ARRAY && (initialize || (zero && |place_updates|::can_zero_fixed_array(typed, program, ty, 8u64)));
             transition {
                 initialize && (!array || inst.imm_u64 != b) -> invalid,
                 !array && !|projection|::nominal(@typed.pool, ty) -> invalid,
@@ -844,10 +844,10 @@ machine emit_place(
                         _ -> {
                             let source: u64 = b - 1;
                             let original: |projection|::Place = workspace.value_places[source];
-                            let record: bool = |projection|::nominal(@typed.pool, local.type_id);
+                            let record: bool8 = |projection|::nominal(@typed.pool, local.type_id);
                             let producer: u8 = program.insts[source].op;
-                            let from_local: bool = record && producer == |lowered_ir|::OP_LOAD_LOCAL;
-                            let fresh: bool = match {
+                            let from_local: bool8 = record && producer == |lowered_ir|::OP_LOAD_LOCAL;
+                            let fresh: bool8 = match {
                                 producer == |lowered_ir|::OP_COLLECTION_WINDOW ->
                                     (original.prefix != 0 || original.resident_source != 0) && b == slot && !local.is_mutable,
                                 record ->
@@ -929,7 +929,7 @@ machine emit_place(
 machine empty_product(
     program: @|lowered_ir|::LoweredProgram,
     owner: u32
-) -> bool {
+) -> bool8 {
     match |lowered_ir|::record_for(program, owner) {
         |lowered_ir|::SourceRecord::Fields { count,.. } -> count == 0,
         |lowered_ir|::SourceRecord::Cases { .. } -> false,

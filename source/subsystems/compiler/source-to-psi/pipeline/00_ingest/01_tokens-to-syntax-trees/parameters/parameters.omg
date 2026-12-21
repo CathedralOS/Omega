@@ -79,7 +79,7 @@ public machine parameters_apply_multiplicity_property(
 
 public machine parameters_validate_structural_machine_contract(
     admitted_same_stack_bytes: u64,
-    service_reach_is_installation_bound: bool
+    service_reach_is_installation_bound: bool8
 ) -> u32 {
     |binding_properties|::validate_structural_machine_contract(admitted_same_stack_bytes, service_reach_is_installation_bound)
 }

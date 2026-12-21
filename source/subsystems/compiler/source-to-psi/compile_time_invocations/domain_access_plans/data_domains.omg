@@ -11,7 +11,7 @@ machine push_data_fields_to_type_stack_loop(
     fields_start: u64,
     fields_length: u64,
     field_offset: u64,
-    include_variant_payloads: bool,
+    include_variant_payloads: bool8,
     pending_types: @mutable [u32],
     stack_length: u64
 ) -> u64
@@ -25,7 +25,7 @@ machine push_data_fields_to_type_stack_loop(
         false -> stack_length,
         true -> {
             let field: |demanded|::DataFieldRecord = data_fields[fields_start + field_offset];
-            let include_field: bool = include_variant_payloads || !field.is_variant_payload;
+            let include_field: bool8 = include_variant_payloads || !field.is_variant_payload;
             let next_stack: u64 = match include_field && field.type_reference != |demanded|::INVALID_HANDLE && stack_length < pending_types.length {
                 true -> {
                     pending_types[stack_length] = field.type_reference;

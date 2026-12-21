@@ -4,7 +4,7 @@
 use {lowered_program_names}/lowered_program_ir.omg as lpir;
 
 data Dependencies {
-    required: [bool; |lpir|::MAX_LOWERED_INSTS];
+    required: [bool8; |lpir|::MAX_LOWERED_INSTS];
     first: u64;
 }
 
@@ -12,7 +12,7 @@ machine require_source(
     deps: @mutable Dependencies,
     before: u64,
     value: u32
-) -> bool {
+) -> bool8 {
     let id: u64 = value as u64;
     transition id > 0 && id < before && id <= deps.required.length {
         false -> false,
@@ -36,7 +36,7 @@ machine call_dependencies(
     deps: @mutable Dependencies,
     before: u64,
     call: |lpir|::LoweredInst
-) -> bool {
+) -> bool8 {
     let id: u64 = |lpir|::find_machine_by_spec(program, call.arg_a) as u64;
     let start: u64 = call.arg_b as u64;
     let end: u64 = start +| call.imm_u64;
@@ -55,7 +55,7 @@ machine call_dependencies(
         before: u64,
         mask: u64,
         index: u64
-    ) -> bool
+    ) -> bool8
         requires index <= args.length
         terminates by args.length - index {
         transition {
@@ -73,7 +73,7 @@ public machine satisfies_binder(
     block_id: u32,
     value_id: u32,
     param_mask: u64
-) -> bool {
+) -> bool8 {
     let id: u64 = value_id as u64;
     let owner: u64 = machine_idx as u64;
     let block: u64 = block_id as u64;
@@ -95,7 +95,7 @@ public machine satisfies_binder(
         start: u64,
         mask: u64,
         id: u64
-    ) -> bool
+    ) -> bool8
         requires id <= program.insts.length && id <= deps.required.length
         terminates by id {
         transition {
@@ -112,7 +112,7 @@ public machine satisfies_binder(
         start: u64,
         mask: u64,
         id: u64
-    ) -> bool
+    ) -> bool8
         requires id > 0 && id <= program.insts.length {
         let inst: |lpir|::LoweredInst = program.insts[id - 1];
         let first: u64 = owner.param_start as u64;

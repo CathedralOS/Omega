@@ -52,7 +52,7 @@ public const SCHEMA_ERR_CLAUSE_FALSE: u8 = 15u8;
 public const SCHEMA_ERR_CAPACITY: u8 = 16u8;
 
 public data IntSpec [copy] {
-    is_signed: bool;
+    is_signed: bool8;
     width_bits: u8;
 }
 
@@ -68,7 +68,7 @@ public data EntryFormalParam [copy] {
 public data SchemaFieldDecl [copy] {
     field_id: u32;
     identity: u64;
-    is_erased: bool;
+    is_erased: bool8;
     field_type_kind: u8;
     structural_type: u32;
     int_spec: IntSpec;
@@ -82,14 +82,14 @@ public data SchemaCaseDecl [copy] {
 
 public data SchemaClause [copy] {
     op: u8;
-    uses_machine_value: bool;
-    uses_case_observation: bool;
+    uses_machine_value: bool8;
+    uses_case_observation: bool8;
     lhs_version: u8;
     lhs_root: u32;
     lhs_seg_count: u8;
     lhs_field_id: u32;
     lhs_int_spec: IntSpec;
-    rhs_is_field: bool;
+    rhs_is_field: bool8;
     rhs_version: u8;
     rhs_root: u32;
     rhs_seg_count: u8;
@@ -100,14 +100,14 @@ public data SchemaClause [copy] {
 
 public data SchemaTypeDecl [copy] {
     identity: u64;
-    has_quotient_carrier: bool;
-    owns_linear_claim: bool;
-    has_nominal_cleanup: bool;
-    no_code_affine_cleanup: bool;
-    has_scalar_restriction: bool;
+    has_quotient_carrier: bool8;
+    owns_linear_claim: bool8;
+    has_nominal_cleanup: bool8;
+    no_code_affine_cleanup: bool8;
+    has_scalar_restriction: bool8;
     shape_kind: u8;
     array_element_type: u32;
-    array_has_literal_len: bool;
+    array_has_literal_len: bool8;
     array_literal_len: u64;
     prim_int_spec: IntSpec;
     field_start: u64;
@@ -142,7 +142,7 @@ public data SchemaAdmitOutcome [copy] {
 public machine integer_admits(
     spec: IntSpec,
     raw_bits: i64
-) -> bool
+) -> bool8
     reaches none {
     match spec.is_signed {
         true ->
@@ -167,7 +167,7 @@ public machine integer_admits(
 machine int_spec_eq(
     a: IntSpec,
     b: IntSpec
-) -> bool
+) -> bool8
     reaches none {
     a.is_signed == b.is_signed && a.width_bits == b.width_bits
 }
@@ -283,10 +283,10 @@ machine resolve_clause_field(
 
 machine eval_cmp(
     op: u8,
-    is_signed: bool,
+    is_signed: bool8,
     lhs: i64,
     rhs: i64
-) -> bool
+) -> bool8
     reaches none {
     match is_signed {
         true ->
@@ -300,8 +300,8 @@ machine eval_cmp(
                 _ -> false
             },
         false -> {
-            let u_lt: bool = (lhs >= 0i64 && rhs < 0i64) || ((lhs >= 0i64) == (rhs >= 0i64) && lhs < rhs);
-            let u_gt: bool = (rhs >= 0i64 && lhs < 0i64) || ((lhs >= 0i64) == (rhs >= 0i64) && lhs > rhs);
+            let u_lt: bool8 = (lhs >= 0i64 && rhs < 0i64) || ((lhs >= 0i64) == (rhs >= 0i64) && lhs < rhs);
+            let u_gt: bool8 = (rhs >= 0i64 && lhs < 0i64) || ((lhs >= 0i64) == (rhs >= 0i64) && lhs > rhs);
             match op {
                 0u8 -> lhs == rhs,
                 1u8 -> lhs != rhs,
@@ -1105,7 +1105,7 @@ machine check_worklist_loop(
     machine checked_for(
         state: Visit,
         required: u32
-    ) -> bool
+    ) -> bool8
         reaches none {
         match state {
             Visit::Checked { type_id } -> type_id == required,

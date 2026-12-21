@@ -8,7 +8,7 @@ public trait Stage05ClauseTermsHelpersAndAppliedTests {
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap
     ensures cond {
@@ -92,7 +92,7 @@ public machine test_untyped_array_index_and_formation_retention()
 public machine test_within_clause_call_planning()
     satisfies Stage05ClauseTermsHelpersAndAppliedTests::run
     crashes? Trap {
-    mutable guards: [bool; 4];
+    mutable guards: [bool8; 4];
     guards[0] = true;
     let call_in: |hlp|::WithinClauseCallInput = |hlp|::WithinClauseCallInput {
         type_scope_len: 0u64,
@@ -319,8 +319,8 @@ public machine test_formation_retention_unbounded_stack_and_crash_guards_twins()
     assert_true(cyc_res.status == |hlp|::hlp_err_capacity());
 
     // Unbounded crash guards (>4) with fail-closed count > slice length check.
-    mutable base_guards: [bool; 4];
-    let guards_8: [bool; 8] = [true, true, true, true, true, true, true, true];
+    mutable base_guards: [bool8; 4];
+    let guards_8: [bool8; 8] = [true, true, true, true, true, true, true, true];
     mutable call_in: |hlp|::WithinClauseCallInput = |hlp|::WithinClauseCallInput {
         type_scope_len: 0u64,
         type_sources_len: 0u64,
@@ -342,7 +342,7 @@ public machine test_formation_retention_unbounded_stack_and_crash_guards_twins()
     let guards_short: |hlp|::WithinClauseCallResult = |entry|::plan_within_clause_call_with_guards(@call_in, @guards_8[..]);
     assert_true(guards_short.status == |hlp|::hlp_err_crash_guard_open());
 
-    let guards_open: [bool; 8] = [true, true, true, true, true, true, false, true];
+    let guards_open: [bool8; 8] = [true, true, true, true, true, true, false, true];
     call_in.crash_guard_count = 8u64;
     let guards_bad: |hlp|::WithinClauseCallResult = |entry|::plan_within_clause_call_with_guards(@call_in, @guards_open[..]);
     assert_true(guards_bad.status == |hlp|::hlp_err_crash_guard_open());

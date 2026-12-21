@@ -35,8 +35,8 @@ machine assert_eq_i64(
 }
 
 machine assert_eq_bool(
-    actual: bool,
-    expected: bool
+    actual: bool8,
+    expected: bool8
 )
     crashes? Trap {
     match actual == expected {
@@ -961,7 +961,7 @@ public machine test_equation_classification_and_cycle_detection()
         |sc|::DepEdge { from_binder: 0u32, to_binder: 1u32 },
         |sc|::DepEdge { from_binder: 1u32, to_binder: 2u32 }
     ];
-    mutable visited: [bool; 4];
+    mutable visited: [bool8; 4];
     mutable stack: [u32; 8];
     assert_eq_bool(|sc|::defined_through_cycle(0u32, @cyclic_edges[..], @mutable visited[..], @mutable stack[..], 16u64), true);
     assert_eq_bool(|sc|::defined_through_cycle(0u32, @acyclic_edges[..], @mutable visited[..], @mutable stack[..], 16u64), false);
@@ -1129,12 +1129,12 @@ public machine test_fixed_point_multi_round_equation_solve()
         int_value: 0i64,
         bool_value: false
     };
-    mutable settled: [bool; 2];
+    mutable settled: [bool8; 2];
     mutable out_types: [|tsm|::TypeNode; 4];
     mutable match_work: [|tsm|::MatchWorkItem; 16];
     mutable construct_steps: [|tsm|::ConstructStep; 16];
     mutable construct_vals: [u32; 16];
-    mutable cycle_visited: [bool; 4];
+    mutable cycle_visited: [bool8; 4];
     mutable cycle_stack: [u32; 8];
 
     let report: |sc|::SolveReport = |sc|::solve_type_equations(
@@ -1343,12 +1343,12 @@ public machine test_disjunctive_constructor_refutation_solve()
         int_value: 0i64,
         bool_value: false
     };
-    mutable settled: [bool; 1];
+    mutable settled: [bool8; 1];
     mutable out_types: [|tsm|::TypeNode; 4];
     mutable match_work: [|tsm|::MatchWorkItem; 16];
     mutable construct_steps: [|tsm|::ConstructStep; 16];
     mutable construct_vals: [u32; 16];
-    mutable cycle_visited: [bool; 4];
+    mutable cycle_visited: [bool8; 4];
     mutable cycle_stack: [u32; 8];
 
     let report: |sc|::SolveReport = |sc|::solve_type_equations(

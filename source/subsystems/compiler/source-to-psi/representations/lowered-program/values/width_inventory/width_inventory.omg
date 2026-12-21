@@ -34,8 +34,8 @@ public data WidthSeed [copy] {
 
 public data ScalarInputCarrier [copy] {
     value_id: u64;
-    is_unsigned: bool;
-    is_address: bool;
+    is_unsigned: bool8;
+    is_address: bool8;
     bits: u16;
 }
 
@@ -135,10 +135,10 @@ public machine lookup_width_type(
 public machine propagate_symbolic_reachability(
     seeds: @[WidthSeed],
     edges: @[TypeEdge],
-    symbolic: @mutable [bool]
-) -> bool
+    symbolic: @mutable [bool8]
+) -> bool8
     reaches none {
-    let seeded: bool = mark_seeds(seeds, symbolic, 0u64, false);
+    let seeded: bool8 = mark_seeds(seeds, symbolic, 0u64, false);
     match seeded {
         false -> false,
         true -> {
@@ -150,10 +150,10 @@ public machine propagate_symbolic_reachability(
 
     machine mark_seeds(
         ss: @[WidthSeed],
-        sym: @mutable [bool],
+        sym: @mutable [bool8],
         idx: u64,
-        any_marked: bool
-    ) -> bool
+        any_marked: bool8
+    ) -> bool8
         requires idx <= ss.length
         reaches none
         terminates by ss.length - idx {
@@ -174,10 +174,10 @@ public machine propagate_symbolic_reachability(
 
     machine one_reverse_pass(
         es: @[TypeEdge],
-        sym: @mutable [bool],
+        sym: @mutable [bool8],
         idx: u64,
-        changed: bool
-    ) -> bool
+        changed: bool8
+    ) -> bool8
         requires idx <= es.length
         reaches none
         terminates by es.length - idx {
@@ -198,7 +198,7 @@ public machine propagate_symbolic_reachability(
 
     machine propagate_loop(
         es: @[TypeEdge],
-        sym: @mutable [bool],
+        sym: @mutable [bool8],
         remaining: u64
     )
         reaches none
@@ -222,10 +222,10 @@ public machine propagate_symbolic_reachability(
 public machine verify_machine_width_inputs(
     machine_id: u64,
     epoch: u64,
-    extents: bool,
+    extents: bool8,
     catalog_ids: @[u64],
     referent_ids: @[u64],
-    symbolic: @[bool],
+    symbolic: @[bool8],
     edges: @[TypeEdge],
     seeds: @[WidthSeed],
     roots: @[u64],
@@ -248,11 +248,11 @@ public machine verify_machine_width_inputs(
         rs: @[u64],
         cat: @[u64],
         refs: @[u64],
-        sym: @[bool],
+        sym: @[bool8],
         vis: @mutable [u64],
         ep: u64,
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires cat.length == sym.length
         requires cat.length == vis.length
         requires idx <= rs.length
@@ -280,12 +280,12 @@ public machine verify_machine_width_inputs(
 
     machine expand_pass(
         es: @[TypeEdge],
-        sym: @[bool],
+        sym: @[bool8],
         vis: @mutable [u64],
         ep: u64,
         idx: u64,
-        changed: bool
-    ) -> bool
+        changed: bool8
+    ) -> bool8
         requires sym.length == vis.length
         requires idx <= es.length
         reaches none
@@ -307,7 +307,7 @@ public machine verify_machine_width_inputs(
 
     machine expand_symbolic(
         es: @[TypeEdge],
-        sym: @[bool],
+        sym: @[bool8],
         vis: @mutable [u64],
         ep: u64,
         remaining: u64
@@ -348,7 +348,7 @@ public machine verify_machine_width_inputs(
         vis: @[u64],
         ep: u64,
         owner: u64,
-        is_extents: bool,
+        is_extents: bool8,
         ins: @[ScalarInputCarrier],
         idx: u64,
         count: u64
@@ -372,7 +372,7 @@ public machine verify_machine_width_inputs(
                                     false -> MachineInventoryResult { status: INVENTORY_UNDECLARED_INPUT, collected_count: 0u64 },
                                     true -> {
                                         let carrier: ScalarInputCarrier = ins[pos];
-                                        let valid: bool = match is_extents {
+                                        let valid: bool8 = match is_extents {
                                             true -> !carrier.is_address && carrier.is_unsigned && carrier.bits <= 64u16,
                                             false -> !carrier.is_address && carrier.is_unsigned && carrier.bits == 64u16
                                         };

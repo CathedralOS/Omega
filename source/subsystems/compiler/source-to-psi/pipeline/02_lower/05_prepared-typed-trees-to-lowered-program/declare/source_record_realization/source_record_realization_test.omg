@@ -10,7 +10,7 @@ public trait Stage05SourceRecordRealizationTests {
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     match cond {
@@ -334,7 +334,7 @@ machine insert_expected_symbol_range(
     open_slots: @mutable [|sr|::ExpectedSymbolSlot],
     current_index: u64,
     end_index: u64
-) -> bool
+) -> bool8
     requires current_index <= end_index && end_index <= 1000u64
     terminates by end_index - current_index {
     match current_index == end_index {

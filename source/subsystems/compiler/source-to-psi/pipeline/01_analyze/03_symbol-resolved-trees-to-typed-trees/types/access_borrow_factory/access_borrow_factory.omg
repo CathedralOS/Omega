@@ -36,7 +36,7 @@ public data DomainDefinitionDescriptor [copy] {
 }
 
 public data ExtentDomainPair [copy] {
-    found_unique: bool;
+    found_unique: bool8;
     granted_symbol: SymbolKey;
     resident_symbol: SymbolKey;
 }
@@ -50,25 +50,25 @@ public data ConstraintDescriptor [copy] {
 
 public data PrototypeDescriptor [copy] {
     symbol_kind: u8;
-    is_live_declaration: bool;
-    is_sealed_resident_view: bool;
-    is_unique_declaration: bool;
-    is_public: bool;
-    has_canonical_clauses: bool;
+    is_live_declaration: bool8;
+    is_sealed_resident_view: bool8;
+    is_unique_declaration: bool8;
+    is_public: bool8;
+    has_canonical_clauses: bool8;
     state_count: u64;
     parameter_count: u64;
     source_access: u8;
-    source_has_lifetime: bool;
-    parameter_is_const: bool;
-    parameter_is_mutable: bool;
-    parameter_is_erased: bool;
-    has_contracts: bool;
-    all_binders_are_type: bool;
+    source_has_lifetime: bool8;
+    parameter_is_const: bool8;
+    parameter_is_mutable: bool8;
+    parameter_is_erased: bool8;
+    has_contracts: bool8;
+    all_binders_are_type: bool8;
     binder_count: u64;
-    source_referee_matches_source_formal: bool;
+    source_referee_matches_source_formal: bool8;
     result_access: u8;
-    result_has_lifetime: bool;
-    result_referee_matches_view_formal: bool;
+    result_has_lifetime: bool8;
+    result_referee_matches_view_formal: bool8;
 }
 
 public data AccessBorrowFactoryResult [copy] {
@@ -86,7 +86,7 @@ machine invalid_symbol(
 machine symbols_equal(
     left: SymbolKey,
     right: SymbolKey
-) -> bool {
+) -> bool8 {
     left.arena_index == right.arena_index && left.generation == right.generation
 }
 
@@ -178,19 +178,19 @@ machine validate_constraints_pair(
     constraints: @[ConstraintDescriptor],
     placement_formal: SymbolKey,
     schema_formal: SymbolKey
-) -> bool {
+) -> bool8 {
     match constraints.length == 2u64 {
         false -> false,
         true -> {
             let first: ConstraintDescriptor = constraints[0u64];
             let second: ConstraintDescriptor = constraints[1u64];
-            let first_is_granted: bool = first.kind == CONSTRAINT_KIND_NAMED_GRANTED || (first.kind == CONSTRAINT_KIND_DOMAIN_GRANTED && first.argument_count == 0u64);
-            let second_is_granted: bool = second.kind == CONSTRAINT_KIND_NAMED_GRANTED || (second.kind == CONSTRAINT_KIND_DOMAIN_GRANTED && second.argument_count == 0u64);
-            let first_is_resident: bool = first.kind == CONSTRAINT_KIND_DOMAIN_RESIDENT && first.argument_count == 2u64 && symbols_equal(
+            let first_is_granted: bool8 = first.kind == CONSTRAINT_KIND_NAMED_GRANTED || (first.kind == CONSTRAINT_KIND_DOMAIN_GRANTED && first.argument_count == 0u64);
+            let second_is_granted: bool8 = second.kind == CONSTRAINT_KIND_NAMED_GRANTED || (second.kind == CONSTRAINT_KIND_DOMAIN_GRANTED && second.argument_count == 0u64);
+            let first_is_resident: bool8 = first.kind == CONSTRAINT_KIND_DOMAIN_RESIDENT && first.argument_count == 2u64 && symbols_equal(
                 first.placement_symbol,
                 placement_formal
             ) && symbols_equal(first.schema_symbol, schema_formal);
-            let second_is_resident: bool = second.kind == CONSTRAINT_KIND_DOMAIN_RESIDENT && second.argument_count == 2u64 && symbols_equal(
+            let second_is_resident: bool8 = second.kind == CONSTRAINT_KIND_DOMAIN_RESIDENT && second.argument_count == 2u64 && symbols_equal(
                 second.placement_symbol,
                 placement_formal
             ) && symbols_equal(second.schema_symbol, schema_formal);
@@ -201,7 +201,7 @@ machine validate_constraints_pair(
 
 // Mirrors `resident_backing`: checks constraint count before scanning domains in a single pass.
 public machine validate_resident_backing(
-    is_extent_base: bool,
+    is_extent_base: bool8,
     extent_symbol: SymbolKey,
     placement_formal: SymbolKey,
     schema_formal: SymbolKey,
@@ -229,7 +229,7 @@ public machine validate_resident_backing(
 // Mirrors `access_borrow_factory` and `access_borrow_factory_of`.
 public machine classify_access_borrow_factory(
     prototype: PrototypeDescriptor,
-    is_extent_base: bool,
+    is_extent_base: bool8,
     extent_symbol: SymbolKey,
     placement_formal: SymbolKey,
     schema_formal: SymbolKey,
@@ -263,11 +263,11 @@ public machine classify_access_borrow_factory(
                                     match prototype.is_public {
                                         false -> not_factory,
                                         true -> {
-                                            let polarity_matches: bool = (prototype.source_access == ACCESS_SHARED || prototype.source_access == ACCESS_MUTABLE)
+                                            let polarity_matches: bool8 = (prototype.source_access == ACCESS_SHARED || prototype.source_access == ACCESS_MUTABLE)
                                                 && !prototype.source_has_lifetime && !prototype.parameter_is_const && prototype.parameter_is_mutable == (prototype.source_access == ACCESS_MUTABLE)
                                                 && !prototype.parameter_is_erased && !prototype.has_contracts && prototype.result_access == prototype.source_access
                                                 && !prototype.result_has_lifetime && prototype.result_referee_matches_view_formal;
-                                            let shape_valid: bool = prototype.has_canonical_clauses && prototype.state_count == 1u64 && prototype.parameter_count == 1u64
+                                            let shape_valid: bool8 = prototype.has_canonical_clauses && prototype.state_count == 1u64 && prototype.parameter_count == 1u64
                                                 && prototype.all_binders_are_type && polarity_matches;
                                             match shape_valid {
                                                 false -> invalid_factory,
@@ -321,9 +321,9 @@ public const TARGET_LOOKUP_SEALED_FALLBACK: u8 = 2u8;
 
 public data TargetLookupGateInput [copy] {
     symbol_kind: u8;
-    target_is_sealed_resident_view: bool;
-    direct_parent_contains_state: bool;
-    direct_parent_is_sealed_resident_view: bool;
+    target_is_sealed_resident_view: bool8;
+    direct_parent_contains_state: bool8;
+    direct_parent_is_sealed_resident_view: bool8;
 }
 
 // Mirrors `access_borrow_factory` fast-reject gates:

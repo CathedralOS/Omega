@@ -29,12 +29,12 @@ public machine classify_scratch_slot_type(
 }
 
 public machine should_materialize_hardware_flags(
-    has_snapshots: bool,
-    restores_flags: bool,
-    has_arithmetic_updates: bool,
-    has_body_requires: bool,
-    any_block_needs_flags: bool
-) -> bool {
+    has_snapshots: bool8,
+    restores_flags: bool8,
+    has_arithmetic_updates: bool8,
+    has_body_requires: bool8,
+    any_block_needs_flags: bool8
+) -> bool8 {
     match !has_snapshots || restores_flags {
         true -> false,
         false -> has_arithmetic_updates || has_body_requires || any_block_needs_flags
@@ -79,7 +79,7 @@ public machine synthesize_arithmetic_flags(
 public data FlagSnapshotOutcome [copy] {
     snapshot_image: u64;
     retained_flags: u64;
-    observed_zf: bool;
+    observed_zf: bool8;
 }
 
 public machine merge_observed_flags_snapshot(

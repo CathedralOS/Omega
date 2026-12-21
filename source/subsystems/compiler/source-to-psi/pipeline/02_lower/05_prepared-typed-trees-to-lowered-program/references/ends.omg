@@ -29,7 +29,7 @@ public const ERR_KIND_NO_LIVE_BACKING: u8 = 3u8;
 public const ERR_KIND_IR_DEFECT: u8 = 4u8;
 
 public data SourceOriginSpec [copy] {
-    is_authored: bool;
+    is_authored: bool8;
     source_id: u64;
     span_start: u64;
     span_end: u64;
@@ -37,11 +37,11 @@ public data SourceOriginSpec [copy] {
 
 public data CandidateErrorSpec [copy] {
     machine_id: u64;
-    has_edge: bool;
+    has_edge: bool8;
     edge_idx: u64;
-    has_operation: bool;
+    has_operation: bool8;
     operation_idx: u64;
-    has_block: bool;
+    has_block: bool8;
     block_idx: u64;
     error_kind: u8;
 }
@@ -51,7 +51,7 @@ public data RefusalRecord [copy] {
     machine_id: u64;
     construct_kind: u8;
     construct_idx: u64;
-    has_span: bool;
+    has_span: bool8;
     source_id: u64;
     span_start: u64;
     span_end: u64;
@@ -107,7 +107,7 @@ public data PlaceNode [copy] {
 }
 
 public data ObligationEntry [copy] {
-    precedes_execution: bool;
+    precedes_execution: bool8;
     created_at: ProgramPoint;
 }
 
@@ -128,7 +128,7 @@ public data InstallEndsResult [copy] {
     place_count: u64;
     relocated_count: u64;
     blocks_rebuilt: u64;
-    dirty: bool;
+    dirty: bool8;
 }
 
 public const ENDS_ERR_NONE: u8 = 0u8;
@@ -139,20 +139,20 @@ public const ENDS_ERR_CAPACITY: u8 = 3u8;
 public machine point_eq(
     a: ProgramPoint,
     b: ProgramPoint
-) -> bool {
+) -> bool8 {
     a.kind == b.kind && a.id == b.id
 }
 
 public machine point_lt(
     a: ProgramPoint,
     b: ProgramPoint
-) -> bool {
+) -> bool8 {
     a.kind < b.kind || (a.kind == b.kind && a.id < b.id)
 }
 
 machine lookup_authored_origin(
     origins: @[SourceOriginSpec],
-    has_idx: bool,
+    has_idx: bool8,
     idx: u64
 ) -> SourceOriginSpec {
     match has_idx && idx < origins.length && origins[idx].is_authored {
@@ -552,7 +552,7 @@ machine rebuild_block_positions_step(
                 relocated_count: relocated_count
             },
         false -> {
-            let needs_reloc: bool = !point_eq(emitted.revised_before, before);
+            let needs_reloc: bool8 = !point_eq(emitted.revised_before, before);
             match needs_reloc && relocated_count >= relocated.length {
                 true ->
                     RebuildBlockOut {
@@ -676,7 +676,7 @@ machine process_blocks_step(
             let block: BlockSpan = blocks[block_idx];
             // Fast path: if the next pending reference end does not target this
             // block, copy the block's operations directly without position walking.
-            let has_end_in_block: bool = end_cursor < ends.length && ends[end_cursor].block_id == block.block_id;
+            let has_end_in_block: bool8 = end_cursor < ends.length && ends[end_cursor].block_id == block.block_id;
             match !has_end_in_block {
                 true ->
                     match block_idx < out_blocks.length && out_op_cursor <= out_ops.length && block.op_count <= out_ops.length - out_op_cursor {
@@ -800,7 +800,7 @@ machine is_relocated_sorted_step(
     relocated: @[RelocationPair],
     count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= count
     terminates by count - idx {
     match idx == count || idx + 1u64 >= count {
@@ -1131,7 +1131,7 @@ public machine install_machine_reference_ends(
 // staging completely when no machine has pending reference-end candidates.
 public machine should_plan_reference_ends(
     active_machine_count: u64
-) -> bool {
+) -> bool8 {
     active_machine_count > 0u64
 }
 
@@ -1168,7 +1168,7 @@ public machine find_unique_formation_loan(
         expected_access: u8,
         root_place: u64,
         path_hash: u64,
-        has_match: bool,
+        has_match: bool8,
         matched_id: u64
     ) -> UniqueLoanMatch
         requires idx <= loans.length
@@ -1211,7 +1211,7 @@ public machine insert_dense_id(
     bitset_state: @mutable DenseIdBitsetState,
     words: @mutable [u64],
     item_id: u64
-) -> bool {
+) -> bool8 {
     match item_id == 0u64 {
         true -> false,
         false -> {
@@ -1223,7 +1223,7 @@ public machine insert_dense_id(
                 true -> {
                     let mask: u64 = 1u64 << bit_index;
                     let existing_word: u64 = words[word_index];
-                    let already_present: bool = (existing_word & mask) != 0u64;
+                    let already_present: bool8 = (existing_word & mask) != 0u64;
                     match already_present {
                         true -> false,
                         false -> {
@@ -1246,7 +1246,7 @@ public machine insert_dense_id(
 public machine contains_dense_id(
     words: @[u64],
     item_id: u64
-) -> bool {
+) -> bool8 {
     match item_id == 0u64 {
         true -> false,
         false -> {
@@ -1262,7 +1262,7 @@ public machine contains_dense_id(
 }
 
 public data DescriptorPosition [copy] {
-    present: bool;
+    present: bool8;
     block_id: u64;
     position: u64;
 }
@@ -1305,7 +1305,7 @@ public machine record_operation_position(
     operation_id: u64,
     block_id: u64,
     after_position: u64
-) -> bool {
+) -> bool8 {
     match operation_id >= 1u64 && operation_id - 1u64 < table_state.dense_limit && operation_id - 1u64 < dense_positions.length {
         true -> {
             let operation_index: u64 = operation_id - 1u64;
@@ -1423,7 +1423,7 @@ machine is_sparse_positions_sorted_step(
     sparse_positions: @[SparseOperationPosition],
     sparse_count: u64,
     cursor_index: u64
-) -> bool
+) -> bool8
     requires sparse_count <= sparse_positions.length
     requires cursor_index <= sparse_count
     terminates by sparse_count - cursor_index {

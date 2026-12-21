@@ -53,8 +53,8 @@ public machine tail_stmt_other(
 public data PrefixStatement [copy] {
     kind: u64;
     slot: u64;
-    states_law: bool;
-    names_result: bool;
+    states_law: bool8;
+    names_result: bool8;
     expr_term: u64;
 }
 
@@ -67,14 +67,14 @@ public data BodyValueResult [copy] {
 }
 
 public data LawRecord [copy] {
-    is_internal_helper: bool;
+    is_internal_helper: bool8;
     owner: u64;
     statement_term: u64;
     entry_id: u64;
 }
 
 public data ObligationResult [copy] {
-    reused: bool;
+    reused: bool8;
     entry_id: u64;
     total_laws: u64;
 }
@@ -87,23 +87,23 @@ public data PremiseCheckResult [copy] {
 }
 
 public data RankingCheckInput [copy] {
-    has_ranking: bool;
+    has_ranking: bool8;
     measure_count: u64;
-    measure_is_slot: bool;
+    measure_is_slot: bool8;
     measure_slot: u64;
     subject_slot: u64;
-    required: bool;
+    required: bool8;
 }
 
 public data NatDescentInput [copy] {
-    is_data: bool;
+    is_data: bool8;
     case_count: u64;
-    zero_case_found: bool;
-    succ_case_found: bool;
-    has_payload: bool;
-    is_mutual: bool;
-    has_valuing: bool;
-    measure_in_bounds: bool;
+    zero_case_found: bool8;
+    succ_case_found: bool8;
+    has_payload: bool8;
+    is_mutual: bool8;
+    has_valuing: bool8;
+    measure_in_bounds: bool8;
 }
 
 public machine step_prefix_statement(
@@ -118,12 +118,12 @@ public machine step_prefix_statement(
     match (stmt.kind != prefix_stmt_eval()) && (stmt.kind != prefix_stmt_bind()) {
         true -> 1u64,
         false -> {
-            let cites: bool = stmt.states_law;
-            let valued: bool = match cites {
+            let cites: bool8 = stmt.states_law;
+            let valued: bool8 = match cites {
                 true -> stmt.names_result,
                 false -> true
             };
-            let has_slot: bool = stmt.kind == prefix_stmt_bind();
+            let has_slot: bool8 = stmt.kind == prefix_stmt_bind();
             match !cites && !has_slot {
                 true -> 1u64,
                 false -> {
@@ -327,7 +327,7 @@ public machine u64_in_slice_loop(
     count: u64,
     index: u64,
     target: u64
-) -> bool
+) -> bool8
     requires index <= items.length
     terminates by items.length - index {
     match index >= count || index >= items.length {
@@ -346,7 +346,7 @@ public machine check_owed_premises_loop(
     index: u64,
     held_premises: @[u64],
     held_count: u64,
-    retained: bool,
+    retained: bool8,
     owner: u64,
     laws: @mutable [LawRecord],
     law_count: @mutable u64,
@@ -354,15 +354,15 @@ public machine check_owed_premises_loop(
     reused_held: @mutable u64,
     new_obligations: @mutable u64,
     proofs: @mutable u64
-) -> bool
+) -> bool8
     requires index <= goals.length
     terminates by goals.length - index {
     match index >= goal_count || index >= goals.length {
         true -> true,
         false -> {
             let goal: u64 = goals[index];
-            let is_held: bool = u64_in_slice_loop(held_premises, held_count, 0u64, goal);
-            let _step: bool = match is_held {
+            let is_held: bool8 = u64_in_slice_loop(held_premises, held_count, 0u64, goal);
+            let _step: bool8 = match is_held {
                 true -> {
                     let cur_h: u64 = $reused_held;
                     match cur_h < 1000000u64 {
@@ -434,14 +434,14 @@ public machine check_owed_premises_loop(
 }
 
 public machine evaluate_owed_premises(
-    has_membership_requires: bool,
+    has_membership_requires: bool8,
     goals: @[u64],
     goal_count: u64,
-    has_valuing: bool,
-    is_unfolding: bool,
+    has_valuing: bool8,
+    is_unfolding: bool8,
     held_premises: @[u64],
     held_count: u64,
-    retained: bool,
+    retained: bool8,
     owner: u64,
     laws: @mutable [LawRecord],
     law_count: @mutable u64,
@@ -484,7 +484,7 @@ public machine evaluate_owed_premises(
                             mutable reused_held: u64 = 0u64;
                             mutable new_obs: u64 = 0u64;
                             mutable proofs: u64 = 0u64;
-                            let _ok: bool = check_owed_premises_loop(
+                            let _ok: bool8 = check_owed_premises_loop(
                                 goals,
                                 goal_count,
                                 0u64,
@@ -578,13 +578,13 @@ public machine applied_head_machine(
 public data AppliedDefinitionInput [copy] {
     head_kind: u64;
     machine_arg_count: u64;
-    has_named_definition: bool;
+    has_named_definition: bool8;
     argument_count: u64;
 }
 
 public data AppliedDefinitionResult [copy] {
     status: u64;
-    applies_named_definition: bool;
+    applies_named_definition: bool8;
     applied_arity: u64;
     error_code: u64;
 }

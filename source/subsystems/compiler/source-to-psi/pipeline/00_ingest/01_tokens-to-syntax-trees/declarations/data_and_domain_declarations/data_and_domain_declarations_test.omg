@@ -15,7 +15,7 @@ public trait Stage01DataAndDomainDeclarationsTests {
 }
 
 machine assert_true(
-    condition: bool
+    condition: bool8
 )
     crashes? Trap {
     transition condition {
@@ -265,7 +265,7 @@ public machine test_wired_all_data_and_domain_declarations_entrypoints()
         numbered: false,
         duplicate: |numbers|::OptU64 { some: false, value: 0u64 }
     };
-    let ok_verdict: bool = match |ep|::validate_data_identity_scope(ok_scope, 0u64) {
+    let ok_verdict: bool8 = match |ep|::validate_data_identity_scope(ok_scope, 0u64) {
         |data_identity_and_members|::Verdict::Valid -> true,
         _ -> false
     };
@@ -281,7 +281,7 @@ public machine test_wired_all_data_and_domain_declarations_entrypoints()
         numbered: false,
         duplicate: |numbers|::OptU64 { some: false, value: 0u64 }
     };
-    let mixed_verdict: bool = match |ep|::validate_data_identity_scope(mixed_scope, 0u64) {
+    let mixed_verdict: bool8 = match |ep|::validate_data_identity_scope(mixed_scope, 0u64) {
         |data_identity_and_members|::Verdict::Mixed -> true,
         _ -> false
     };
@@ -292,17 +292,17 @@ public machine test_wired_all_data_and_domain_declarations_entrypoints()
     let semi_kinds: [u8; 1] = [|tokens|::PUNCT_BASE + |punctuation|::PUNCT_SEMICOLON];
     assert_true(|ep|::domain_requires_terminator(@brace_kinds[..], "", false, false));
     assert_true(!|ep|::domain_requires_terminator(@semi_kinds[..], "", false, false));
-    let access_semi: bool = match |ep|::classify_domain_access_policy(@semi_kinds[..], "", true, false) {
+    let access_semi: bool8 = match |ep|::classify_domain_access_policy(@semi_kinds[..], "", true, false) {
         |rules|::DomainAccess::Semicolon -> true,
         _ -> false
     };
     assert_true(access_semi);
-    let cap_req: bool = match |ep|::classify_capability_contract(|tokens|::KIND_IDENTIFIER, "requires") {
+    let cap_req: bool8 = match |ep|::classify_capability_contract(|tokens|::KIND_IDENTIFIER, "requires") {
         |rules|::CapabilityContractHead::Requires -> true,
         _ -> false
     };
     assert_true(cap_req);
-    let cap_bad: bool = match |ep|::classify_capability_contract(|tokens|::KIND_IDENTIFIER, "bogus") {
+    let cap_bad: bool8 = match |ep|::classify_capability_contract(|tokens|::KIND_IDENTIFIER, "bogus") {
         |rules|::CapabilityContractHead::Unexpected -> true,
         _ -> false
     };

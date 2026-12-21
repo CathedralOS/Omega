@@ -20,7 +20,7 @@ public machine with_invocation_bufs<const Test: InvocationTestFn>()
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition cond {

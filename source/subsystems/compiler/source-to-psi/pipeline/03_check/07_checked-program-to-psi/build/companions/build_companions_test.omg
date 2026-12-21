@@ -11,10 +11,9 @@ public trait Stage07BuildCompanionsTests {
 }
 
 machine assert_true(
-    condition: bool
+    condition: bool8
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match condition {
         true -> {},
         false -> {
@@ -25,8 +24,7 @@ machine assert_true(
 
 public machine test_protocol_actions_and_native_binding_agreement()
     satisfies Stage07BuildCompanionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let param_query: |companions|::ProtocolActionOutcome = |companions|::protocol_action_for_selection(|companions|::PROTOCOL_DESCRIBE_PARAMETER);
     assert_true(!param_query.accepted);
 
@@ -46,8 +44,7 @@ public machine test_protocol_actions_and_native_binding_agreement()
 
 public machine test_designated_operand_consumption_and_leftover_detection()
     satisfies Stage07BuildCompanionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable operands: [|companions|::DesignatedOperandRow; 16];
     operands[0u64] = |companions|::DesignatedOperandRow {
         machine_id: 4u64,
@@ -83,8 +80,7 @@ public machine test_designated_operand_consumption_and_leftover_detection()
 
 public machine test_locator_shapes_probe_cycle_detection_and_native_formations()
     satisfies Stage07BuildCompanionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable shapes: [|companions|::LocatorShapeNode; 16];
     mutable children: [u64; 16];
     children[0u64] = 2u64;

@@ -61,13 +61,13 @@ public const SHAPE_VIEW: u64 = 4u64;
 // ---------------------------------------------------------------------------
 
 public data FxStateAlignmentInput [copy] {
-    has_single_backed_place: bool;
-    has_canonical_static_path: bool;
+    has_single_backed_place: bool8;
+    has_canonical_static_path: bool8;
     bound_minimum: u64;
     layout_minimum: u64;
-    has_known_alignment_term: bool;
-    has_backed_alignment_term: bool;
-    has_actual_alignment_term: bool;
+    has_known_alignment_term: bool8;
+    has_backed_alignment_term: bool8;
+    has_actual_alignment_term: bool8;
 }
 
 public data FxStateAlignmentGoal [copy] {
@@ -118,13 +118,13 @@ public data AlignmentAtCallInput [copy] {
     actual_shape_kind: u64;
     actual_type_id: u64;
     formal_type_id: u64;
-    reads_as_lent_view: bool;
-    formal_is_matching_primitive_scalar: bool;
-    has_observed_path: bool;
-    actual_has_segments: bool;
-    has_actual_cap: bool;
+    reads_as_lent_view: bool8;
+    formal_is_matching_primitive_scalar: bool8;
+    has_observed_path: bool8;
+    actual_has_segments: bool8;
+    has_actual_cap: bool8;
     actual_cap: u64;
-    has_formal_cap: bool;
+    has_formal_cap: bool8;
     formal_cap: u64;
 }
 
@@ -135,7 +135,7 @@ public machine check_alignment_at_call(
     match input.formal_access == |vc|::ACCESS_OWNED || input.formal_access > |vc|::ACCESS_WRITE_ONLY_BORROW {
         true -> ALIGN_CALL_ERR_OWNED_FORMAL,
         false -> {
-            let same_type: bool = match input.actual_shape_kind == SHAPE_TYPED {
+            let same_type: bool8 = match input.actual_shape_kind == SHAPE_TYPED {
                 true -> input.actual_type_id == input.formal_type_id || input.reads_as_lent_view,
                 false -> input.actual_shape_kind == SHAPE_SCALAR && input.formal_is_matching_primitive_scalar
             };
@@ -165,11 +165,11 @@ public machine check_alignment_at_call(
 
 // 1:1 port of `arrivals.rs::is_borrowed_arrival`.
 public machine is_borrowed_arrival_param(
-    is_block_param: bool,
-    param_place_matches: bool,
+    is_block_param: bool8,
+    param_place_matches: bool8,
     param_access: u64,
-    param_type_is_descriptor: bool
-) -> bool {
+    param_type_is_descriptor: bool8
+) -> bool8 {
     is_block_param && param_place_matches && param_access <= |vc|::ACCESS_WRITE_ONLY_BORROW && param_access != |vc|::ACCESS_OWNED && !param_type_is_descriptor
 }
 
@@ -181,7 +181,7 @@ public data ArrivalView [copy] {
 
 public data ArrivalPlaceNode [copy] {
     view: ArrivalView;
-    has_segments: bool;
+    has_segments: bool8;
     root_kind: u64;
     // For PLACE_BLOCK_PARAM: slice into `incoming_edges` CSR table.
     incoming_start: u64;
@@ -192,7 +192,7 @@ public data ArrivalPlaceNode [copy] {
 }
 
 machine zero_bool_buf(
-    buf: @mutable [bool],
+    buf: @mutable [bool8],
     count: u64,
     idx: u64
 ) -> u64
@@ -219,21 +219,21 @@ machine saturating_add_u64(
 }
 
 data IncomingPushResult [copy] {
-    ok: bool;
+    ok: bool8;
     len: u64;
 }
 
 data ArrivalQuery [copy] {
     target_element: u64;
     requested_access: u64;
-    has_nominal_calls: bool;
+    has_nominal_calls: bool8;
 }
 
 machine matching_views(
     selected: ArrivalView,
     incoming: ArrivalView,
-    allow_rename: bool
-) -> bool {
+    allow_rename: bool8
+) -> bool8 {
     match selected {
         ArrivalView::Bytes -> incoming in ArrivalView::Bytes,
         ArrivalView::Elements { id } ->
@@ -251,9 +251,9 @@ machine push_incoming_edges(
     selected: ArrivalView,
     start: u64,
     remaining: u64,
-    allow_rename: bool,
+    allow_rename: bool8,
     incoming_edges: @[u64],
-    seen: @[bool],
+    seen: @[bool8],
     worklist: @mutable [u64],
     work_len: u64
 ) -> IncomingPushResult
@@ -315,7 +315,7 @@ machine follows_view_source(
     node: ArrivalPlaceNode,
     source: ArrivalPlaceNode,
     requested_access: u64
-) -> bool {
+) -> bool8 {
     match {
         node.op_kind == VIEW_OP_WHOLE_REPRESENTATION -> requested_access == |vc|::ACCESS_SHARED_BORROW && source.view in ArrivalView::Elements,
         node.op_kind == VIEW_OP_ESTABLISH_WHOLE || node.op_kind == VIEW_OP_SUBSLICE || node.op_kind == VIEW_OP_LEAF_COPY || node.op_kind == VIEW_OP_CASE_LEAF_COPY ->
@@ -329,12 +329,12 @@ machine view_arrival_dfs_step(
     node_count: u64,
     incoming_edges: @[u64],
     query: ArrivalQuery,
-    seen: @mutable [bool],
+    seen: @mutable [bool8],
     worklist: @mutable [u64],
     work_len: u64,
-    entered: bool,
+    entered: bool8,
     steps_left: u64
-) -> bool
+) -> bool8
     requires node_count <= nodes.length
     requires node_count <= seen.length
     requires work_len <= worklist.length
@@ -351,7 +351,7 @@ machine view_arrival_dfs_step(
                 _ -> {
                     seen[current] = true;
                     let node: ArrivalPlaceNode = nodes[current];
-                    let reached: bool = match node.view {
+                    let reached: bool8 = match node.view {
                         ArrivalView::Elements { id } -> id == query.target_element,
                         _ -> false
                     };
@@ -413,16 +413,16 @@ machine view_arrival_dfs_step(
 // 1:1 port of `arrivals.rs::view_arrives_with_element`.
 // Cycles alone (where `entered` never becomes true) return `false`.
 public machine view_arrives_with_element(
-    has_nominal_calls: bool,
+    has_nominal_calls: bool8,
     requested_access: u64,
     start_node: u64,
     target_element: u64,
     nodes: @[ArrivalPlaceNode],
     node_count: u64,
     incoming_edges: @[u64],
-    seen: @mutable [bool],
+    seen: @mutable [bool8],
     worklist: @mutable [u64]
-) -> bool
+) -> bool8
     requires node_count <= nodes.length
     requires node_count <= seen.length
     requires worklist.length >= 1u64 {
@@ -448,7 +448,7 @@ public machine view_arrives_with_element(
 
 public machine field_shape_of(
     field_kind: u64,
-    atomic_supported: bool
+    atomic_supported: bool8
 ) -> u64 {
     match field_kind == FIELD_ATOMIC {
         true ->

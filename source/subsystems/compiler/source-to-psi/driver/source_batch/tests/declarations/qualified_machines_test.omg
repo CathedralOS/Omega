@@ -15,7 +15,7 @@ public trait QualifiedMachineTests {
 }
 
 machine check(
-    ok: bool
+    ok: bool8
 )
     crashes? Trap
     ensures ok {

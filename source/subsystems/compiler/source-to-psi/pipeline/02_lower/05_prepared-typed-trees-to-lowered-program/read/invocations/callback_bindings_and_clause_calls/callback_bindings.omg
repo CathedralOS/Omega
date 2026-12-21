@@ -99,26 +99,26 @@ public machine static_val_machine(
 }
 
 public data ConformanceSelectionInput [copy] {
-    has_conformance_decl: bool;
-    conformance_is_public: bool;
-    has_selection: bool;
+    has_conformance_decl: bool8;
+    conformance_is_public: bool8;
+    has_selection: bool8;
     selection_kind: u64;
-    selected_valid: bool;
+    selected_valid: bool8;
     selected_symbol: u64;
     argument_symbol: u64;
     expected_symbol: u64;
     expected_generated_from: u64;
-    selected_conformance_exists: bool;
-    selected_conformance_is_public: bool;
+    selected_conformance_exists: bool8;
+    selected_conformance_is_public: bool8;
     selected_symbol_kind: u64;
-    selected_const_exists: bool;
-    selected_const_is_public: bool;
-    has_source_file: bool;
+    selected_const_exists: bool8;
+    selected_const_is_public: bool8;
+    has_source_file: bool8;
     span_start: u64;
     span_end: u64;
     file_len: u64;
-    same_package: bool;
-    is_public_interface_exposure: bool;
+    same_package: bool8;
+    is_public_interface_exposure: bool8;
     occurrence_id: u64;
 }
 
@@ -129,24 +129,24 @@ public data SelectionResult [copy] {
 }
 
 public data ArgumentSelectionInput [copy] {
-    has_selection: bool;
+    has_selection: bool8;
     selection_kind: u64;
-    selected_valid: bool;
+    selected_valid: bool8;
     selected_symbol: u64;
     argument_symbol: u64;
-    instantiates_callable: bool;
+    instantiates_callable: bool8;
     selected_entered_machine: u64;
     argument_entered_machine: u64;
-    has_named_bound_callable: bool;
+    has_named_bound_callable: bool8;
     named_bound_symbol: u64;
     named_bound_entered_machine: u64;
-    has_source_file: bool;
+    has_source_file: bool8;
     span_start: u64;
     span_end: u64;
     file_len: u64;
-    target_is_public: bool;
-    same_package: bool;
-    is_public_interface_exposure: bool;
+    target_is_public: bool8;
+    same_package: bool8;
+    is_public_interface_exposure: bool8;
     occurrence_id: u64;
 }
 
@@ -157,7 +157,7 @@ public data ForwardedPair [copy] {
 
 public data ForwardedInput [copy] {
     callee_pos: u64;
-    has_caller_pos: bool;
+    has_caller_pos: bool8;
     caller_pos: u64;
 }
 
@@ -168,17 +168,17 @@ public data ForwardedResult [copy] {
 public data CallbackArgEntry [copy] {
     parameter: u64;
     argument_symbol: u64;
-    is_machine_param: bool;
-    has_nested_application: bool;
-    has_own_static_params: bool;
+    is_machine_param: bool8;
+    has_nested_application: bool8;
+    has_own_static_params: bool8;
     selected_machine: u64;
 }
 
 public data RecordMemberEntry [copy] {
     requirement: u64;
-    is_forwarded_record: bool;
-    has_matching_caller_req: bool;
-    has_conformance_realization: bool;
+    is_forwarded_record: bool8;
+    has_matching_caller_req: bool8;
+    has_conformance_realization: bool8;
     selected_machine: u64;
 }
 
@@ -208,7 +208,7 @@ public machine verify_static_conformance_selection(
                         occurrence_id: 0u64
                     },
                 false -> {
-                    let kind_ok: bool = (input.selection_kind == sel_kind_conformance()) || (input.selection_kind == sel_kind_static_argument())
+                    let kind_ok: bool8 = (input.selection_kind == sel_kind_conformance()) || (input.selection_kind == sel_kind_static_argument())
                         || (input.selection_kind == sel_kind_installed_static_argument());
                     match !input.selected_valid || !kind_ok {
                         true -> SelectionResult {
@@ -218,10 +218,10 @@ public machine verify_static_conformance_selection(
                             },
                         false -> {
                             // Resolve visibility according to exact, generated_from, or const alias.
-                            let exact_match: bool = input.selected_symbol == input.expected_symbol;
-                            let gen_match: bool = !exact_match && (input.argument_symbol == input.expected_symbol) && (input.expected_generated_from == input.selected_symbol)
+                            let exact_match: bool8 = input.selected_symbol == input.expected_symbol;
+                            let gen_match: bool8 = !exact_match && (input.argument_symbol == input.expected_symbol) && (input.expected_generated_from == input.selected_symbol)
                                 && input.selected_conformance_exists;
-                            let const_match: bool = !exact_match && !gen_match && (input.selected_symbol == input.argument_symbol) && (input.selected_symbol_kind == sym_kind_const())
+                            let const_match: bool8 = !exact_match && !gen_match && (input.selected_symbol == input.argument_symbol) && (input.selected_symbol_kind == sym_kind_const())
                                 && input.selected_const_exists;
                             match !exact_match && !gen_match && !const_match {
                                 true -> SelectionResult {
@@ -230,7 +230,7 @@ public machine verify_static_conformance_selection(
                                         occurrence_id: 0u64
                                     },
                                 false -> {
-                                    let is_public: bool = match exact_match {
+                                    let is_public: bool8 = match exact_match {
                                         true -> input.conformance_is_public,
                                         false ->
                                             match gen_match {
@@ -238,7 +238,7 @@ public machine verify_static_conformance_selection(
                                                 false -> input.selected_const_is_public
                                             }
                                     };
-                                    let span_ok: bool = input.has_source_file && (input.span_start < input.span_end) && (input.span_end <= input.file_len);
+                                    let span_ok: bool8 = input.has_source_file && (input.span_start < input.span_end) && (input.span_end <= input.file_len);
                                     match !span_ok {
                                         true -> SelectionResult {
                                                 status: cb_foreign_identity(),
@@ -295,12 +295,12 @@ public machine verify_static_argument_selection(
                 occurrence_id: 0u64
             },
         false -> {
-            let kind_ok: bool = (input.selection_kind == sel_kind_static_argument()) || (input.selection_kind == sel_kind_installed_static_argument());
+            let kind_ok: bool8 = (input.selection_kind == sel_kind_static_argument()) || (input.selection_kind == sel_kind_installed_static_argument());
             // Compute argument_entered_machine once and reuse across direct & named-bound checks.
             let arg_entered: u64 = input.argument_entered_machine;
-            let direct_ok: bool = (input.selected_symbol == input.argument_symbol) || input.instantiates_callable || ((input.selected_entered_machine != invalid_handle())
+            let direct_ok: bool8 = (input.selected_symbol == input.argument_symbol) || input.instantiates_callable || ((input.selected_entered_machine != invalid_handle())
                 && (input.selected_entered_machine == arg_entered));
-            let named_bound_ok: bool = input.has_named_bound_callable && ((input.named_bound_symbol == input.argument_symbol) || ((input.named_bound_entered_machine != invalid_handle())
+            let named_bound_ok: bool8 = input.has_named_bound_callable && ((input.named_bound_symbol == input.argument_symbol) || ((input.named_bound_entered_machine != invalid_handle())
                 && (input.named_bound_entered_machine == arg_entered)));
             match !kind_ok || !input.selected_valid || (!direct_ok && !named_bound_ok) {
                 true -> SelectionResult {
@@ -309,7 +309,7 @@ public machine verify_static_argument_selection(
                         occurrence_id: 0u64
                     },
                 false -> {
-                    let span_ok: bool = input.has_source_file && (input.span_start < input.span_end) && (input.span_end <= input.file_len);
+                    let span_ok: bool8 = input.has_source_file && (input.span_start < input.span_end) && (input.span_end <= input.file_len);
                     match !span_ok {
                         true -> SelectionResult {
                                 status: cb_foreign_identity(),
@@ -386,7 +386,7 @@ public machine insert_sorted_unique_pair_loop(
     count: @mutable u64,
     pair: ForwardedPair,
     index: u64
-) -> bool
+) -> bool8
     requires index <= out.length {
     let cur: u64 = $count;
     transition cur > out.length || index >= cur {
@@ -418,7 +418,7 @@ public machine insert_sorted_unique_pair_loop(
                         // Deduplicate by callee_pos keeping the first entry.
                         true -> true,
                         false -> {
-                            let shifted: bool = shift_pairs_right_loop(out, cur, pos);
+                            let shifted: bool8 = shift_pairs_right_loop(out, cur, pos);
                             match shifted && cur < out.length && pos < out.length {
                                 true -> {
                                     out[pos] = pair;
@@ -439,7 +439,7 @@ public machine shift_pairs_right_loop(
     out: @mutable [ForwardedPair],
     pos: u64,
     stop: u64
-) -> bool
+) -> bool8
     terminates by pos {
     match pos <= stop || pos >= out.length {
         true -> pos < out.length,
@@ -457,14 +457,14 @@ public machine collect_explicit_forwarded_loop(
     index: u64,
     out: @mutable [ForwardedPair],
     out_count: @mutable u64
-) -> bool
+) -> bool8
     requires index <= entries.length
     terminates by entries.length - index {
     match index >= entry_count || index >= entries.length {
         true -> true,
         false -> {
             let item: ForwardedInput = entries[index];
-            let _ins: bool = match item.has_caller_pos {
+            let _ins: bool8 = match item.has_caller_pos {
                 true -> insert_sorted_unique_pair_loop(out, out_count, ForwardedPair { callee_pos: item.callee_pos, caller_pos: item.caller_pos }, 0u64),
                 false -> true
             };
@@ -479,14 +479,14 @@ public machine collect_same_inst_forwarded_loop(
     index: u64,
     out: @mutable [ForwardedPair],
     out_count: @mutable u64
-) -> bool
+) -> bool8
     requires index <= binding_kinds.length
     terminates by binding_kinds.length - index {
     match index >= binding_count || index >= binding_kinds.length {
         true -> true,
         false -> {
             let cur: u64 = $out_count;
-            let _add: bool = match (binding_kinds[index] == static_val_machine()) && (cur < out.length) {
+            let _add: bool8 = match (binding_kinds[index] == static_val_machine()) && (cur < out.length) {
                 true -> {
                     out[cur] = ForwardedPair { callee_pos: index, caller_pos: index };
                     $out_count = cur + 1u64;
@@ -500,10 +500,10 @@ public machine collect_same_inst_forwarded_loop(
 }
 
 public machine collect_forwarded_machine_binders(
-    has_application: bool,
+    has_application: bool8,
     explicit_entries: @[ForwardedInput],
     explicit_count: u64,
-    same_instantiation: bool,
+    same_instantiation: bool8,
     binding_kinds: @[u64],
     binding_count: u64,
     out: @mutable [ForwardedPair]
@@ -511,13 +511,13 @@ public machine collect_forwarded_machine_binders(
     mutable out_count: u64 = 0u64;
     match has_application && (explicit_count > 0u64) {
         true -> {
-            let _ok: bool = collect_explicit_forwarded_loop(explicit_entries, explicit_count, 0u64, out, @mutable out_count);
+            let _ok: bool8 = collect_explicit_forwarded_loop(explicit_entries, explicit_count, 0u64, out, @mutable out_count);
             ForwardedResult { count: out_count }
         },
         false ->
             match same_instantiation {
                 true -> {
-                    let _ok: bool = collect_same_inst_forwarded_loop(binding_kinds, binding_count, 0u64, out, @mutable out_count);
+                    let _ok: bool8 = collect_same_inst_forwarded_loop(binding_kinds, binding_count, 0u64, out, @mutable out_count);
                     ForwardedResult { count: out_count }
                 },
                 false -> ForwardedResult { count: 0u64 }
@@ -645,13 +645,13 @@ machine heapsort_forwarded_pairs(
 data InsertPairIndexedOutcome [copy] {
     status: u64;
     next_count: u64;
-    is_strictly_asc: bool;
+    is_strictly_asc: bool8;
 }
 
 machine insert_unique_forwarded_indexed(
     out: @mutable [ForwardedPair],
     cur_count: u64,
-    is_asc: bool,
+    is_asc: bool8,
     callee_slots: @mutable [u64],
     pair: ForwardedPair
 ) -> InsertPairIndexedOutcome
@@ -669,7 +669,7 @@ machine insert_unique_forwarded_indexed(
     machine probe(
         out: @mutable [ForwardedPair],
         cur_count: u64,
-        is_asc: bool,
+        is_asc: bool8,
         callee_slots: @mutable [u64],
         pair: ForwardedPair,
         slot: u64,
@@ -695,7 +695,7 @@ machine insert_unique_forwarded_indexed(
                                     is_strictly_asc: is_asc
                                 },
                             true -> {
-                                let next_asc: bool = match is_asc && cur_count > 0u64 {
+                                let next_asc: bool8 = match is_asc && cur_count > 0u64 {
                                     true -> out[cur_count - 1u64].callee_pos < pair.callee_pos,
                                     false -> is_asc
                                 };
@@ -711,7 +711,7 @@ machine insert_unique_forwarded_indexed(
                     },
                     false -> {
                         // Keep the first entry on duplicate callee_pos.
-                        let is_dup: bool = match entry < cur_count {
+                        let is_dup: bool8 = match entry < cur_count {
                             true -> out[entry].callee_pos == pair.callee_pos,
                             false -> false
                         };
@@ -741,7 +741,7 @@ machine collect_explicit_forwarded_indexed_loop(
     limit: u64,
     index: u64,
     cur_count: u64,
-    is_asc: bool,
+    is_asc: bool8,
     callee_slots: @mutable [u64],
     out: @mutable [ForwardedPair]
 ) -> InsertPairIndexedOutcome
@@ -810,10 +810,10 @@ machine collect_same_inst_forwarded_checked_loop(
 // strictly-ascending fast path backed by in-place O(U log U) heapsort. Fails closed with
 // `cb_unserved()` when `callee_slots` or `out` cannot fit another unique forwarded binder.
 public machine collect_forwarded_machine_binders_indexed(
-    has_application: bool,
+    has_application: bool8,
     explicit_entries: @[ForwardedInput],
     explicit_count: u64,
-    same_instantiation: bool,
+    same_instantiation: bool8,
     binding_kinds: @[u64],
     binding_count: u64,
     callee_slots: @mutable [u64],
@@ -912,7 +912,7 @@ public machine bind_callable_args_loop(
 }
 
 public machine evaluate_callable_application_arguments(
-    has_callee_context: bool,
+    has_callee_context: bool8,
     args: @[CallbackArgEntry],
     arg_count: u64
 ) -> ApplicationBindResult {
@@ -962,7 +962,7 @@ public machine step_record_member(
     member: RecordMemberEntry,
     binding_count: @mutable u64
 ) -> u64 {
-    let ok: bool = match member.is_forwarded_record {
+    let ok: bool8 = match member.is_forwarded_record {
         true -> member.has_matching_caller_req,
         false -> member.has_conformance_realization && (member.selected_machine != invalid_handle())
     };
@@ -1002,7 +1002,7 @@ public machine bind_record_members_loop(
 }
 
 public machine evaluate_record_application_arguments(
-    has_callee_context: bool,
+    has_callee_context: bool8,
     members: @[RecordMemberEntry],
     member_count: u64
 ) -> ApplicationBindResult {

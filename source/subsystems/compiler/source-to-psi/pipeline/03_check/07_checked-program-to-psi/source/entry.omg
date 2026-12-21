@@ -20,7 +20,7 @@ public machine issue_entry_metadata(
     owners_state: u8,
     owner_error: @[u8],
     metadata: @mutable |publication|::PublishedEntryMetadata
-) -> bool {
+) -> bool8 {
     let saved_length: u64 = metadata.pool_len;
     let count: u64 = module_view.schema_req_count;
     transition {
@@ -55,7 +55,7 @@ machine issue_calling_status(
     owners_state: u8,
     owner_error: @[u8],
     metadata: @mutable |publication|::PublishedEntryMetadata
-) -> bool {
+) -> bool8 {
     transition owners_state == OWNERS_OK {
         true -> true,
         false -> {
@@ -85,7 +85,7 @@ machine issue_rows(
     owner_error: @[u8],
     metadata: @mutable |publication|::PublishedEntryMetadata,
     index: u64
-) -> bool
+) -> bool8
     requires index <= requests.length
     terminates by requests.length - index {
     transition index < requests.length {
@@ -96,7 +96,7 @@ machine issue_rows(
             let previous: @[|selections|::SchemaRequestInfo] = @requests[..index];
             let start: u64 = request.identity_text.start as u64;
             let size: u64 = request.identity_text.len as u64;
-            let present: bool = declaration != 0 && size != 0 && start <= pool_length && size <= pool_length - start;
+            let present: bool8 = declaration != 0 && size != 0 && start <= pool_length && size <= pool_length - start;
             transition {
                 request.is_entry && !seen(previous, declaration, true, 0) && !issue_owner(artifact, owners, owners_state, owner_error, declaration, present, true, metadata) ->
                     false,
@@ -111,16 +111,16 @@ machine issue_rows(
 machine seen(
     previous: @[|selections|::SchemaRequestInfo],
     declaration: u32,
-    entry: bool,
+    entry: bool8,
     index: u64
-) -> bool
+) -> bool8
     requires index <= previous.length
     terminates by previous.length - index {
     transition index < previous.length {
         false -> false,
         true -> {
             let request: |selections|::SchemaRequestInfo = previous[index];
-            let same_role: bool = match entry {
+            let same_role: bool8 = match entry {
                 true -> request.is_entry,
                 false -> request.is_calling_policy
             };
@@ -138,10 +138,10 @@ machine issue_owner(
     owners_state: u8,
     owner_error: @[u8],
     declaration: u32,
-    present: bool,
-    entry: bool,
+    present: bool8,
+    entry: bool8,
     metadata: @mutable |publication|::PublishedEntryMetadata
-) -> bool {
+) -> bool8 {
     mutable row: |publication|::DeclarationOwnerRow = |publication|::DeclarationOwnerRow {
         declaration: declaration,
         custody: |publication|::custody_simple(|publication|::CUSTODY_MISSING),

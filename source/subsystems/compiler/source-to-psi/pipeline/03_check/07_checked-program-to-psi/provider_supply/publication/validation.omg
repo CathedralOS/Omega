@@ -101,7 +101,7 @@ public data ReachedBoundaryRequirement [copy] {
     boundary_id: u32;
     requirement_symbol: SymbolIdentity;
     slot_symbol: SymbolIdentity;
-    has_application: bool;
+    has_application: bool8;
     template_symbol: SymbolIdentity;
     receiving_trait_application_id: u32;
     callable_application_id: u32;
@@ -121,15 +121,15 @@ public data ProviderSelectionRow [copy] {
 public data BoundaryDeclarationRow [copy] {
     boundary_id: u32;
     identity_id: u32;
-    has_numeric_intrinsic: bool;
+    has_numeric_intrinsic: bool8;
     declaration_role: u8;
-    has_callable_declaration: bool;
+    has_callable_declaration: bool8;
     execution_mode: u8;
 }
 
 public data CallbackApplicationRow [copy] {
-    entry_admitted: bool;
-    has_boundary: bool;
+    entry_admitted: bool8;
+    has_boundary: bool8;
     body_machine_id: u32;
 }
 
@@ -156,7 +156,7 @@ public data NumericCheckResult [copy] {
 public machine symbol_equals(
     left: SymbolIdentity,
     right: SymbolIdentity
-) -> bool {
+) -> bool8 {
     left.arena_index == right.arena_index && left.generation == right.generation
 }
 
@@ -185,7 +185,7 @@ public machine compare_symbol_identity(
 public machine selection_key_equals(
     left: SelectionDeclarationKey,
     right: SelectionDeclarationKey
-) -> bool {
+) -> bool8 {
     left.key_kind == right.key_kind && left.arena_index == right.arena_index && left.generation == right.generation && left.application_id == right.application_id
 }
 
@@ -254,10 +254,10 @@ public machine requirement_selection_key(
 public machine requirement_matches_key(
     requirement: ReachedBoundaryRequirement,
     candidate_key: SelectionDeclarationKey
-) -> bool {
+) -> bool8 {
     let declared_slot: SelectionDeclarationKey = slot_selection_key(requirement.slot_symbol, NO_APPLICATION);
     let declared_requirement: SelectionDeclarationKey = requirement_selection_key(requirement.requirement_symbol, NO_APPLICATION);
-    let matches_declared: bool = selection_key_equals(declared_slot, candidate_key) || selection_key_equals(declared_requirement, candidate_key);
+    let matches_declared: bool8 = selection_key_equals(declared_slot, candidate_key) || selection_key_equals(declared_requirement, candidate_key);
     match matches_declared {
         true -> true,
         false ->
@@ -281,7 +281,7 @@ public machine names_requirement(
     selection: ProviderSelectionRow,
     operator_family_coordinates: @[SymbolIdentity],
     requirement: ReachedBoundaryRequirement
-) -> bool {
+) -> bool8 {
     match selection.subject_kind {
         1u8 -> requirement_matches_key(requirement, slot_selection_key(selection.subject_symbol, selection.subject_application_id)),
         2u8 -> requirement_matches_key(requirement, requirement_selection_key(selection.subject_symbol, selection.subject_application_id)),
@@ -302,7 +302,7 @@ public machine names_requirement(
         family_count: u64,
         offset: u64,
         target_requirement: ReachedBoundaryRequirement
-    ) -> bool
+    ) -> bool8
         requires family_start <= coordinates.length && family_count <= coordinates.length - family_start && offset <= family_count
         terminates by family_count - offset {
         transition offset >= family_count {
@@ -322,7 +322,7 @@ public machine names_requirement(
 public machine selection_applies_to_target(
     selection_target_id: u32,
     requested_target_id: u32
-) -> bool {
+) -> bool8 {
     selection_target_id == ANY_TARGET || (requested_target_id != ANY_TARGET && selection_target_id == requested_target_id)
 }
 
@@ -330,7 +330,7 @@ machine binary_search_selection_key(
     sorted_keys: @[SelectionDeclarationKey],
     key_count: u64,
     needle: SelectionDeclarationKey
-) -> bool {
+) -> bool8 {
     let upper_bound: u64 = match key_count <= sorted_keys.length {
         true -> key_count,
         false -> sorted_keys.length
@@ -343,7 +343,7 @@ machine binary_search_selection_key(
         low_index: u64,
         upper_bound: u64,
         remaining_span: u64
-    ) -> bool
+    ) -> bool8
         requires upper_bound <= keys.length
         requires low_index <= upper_bound
         requires remaining_span <= upper_bound - low_index
@@ -396,7 +396,7 @@ machine sort_selection_keys_in_place(
         buffer: @[SelectionDeclarationKey],
         count: u64,
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires count <= buffer.length && idx <= count
         terminates by count - idx {
         transition idx >= count {
@@ -551,7 +551,7 @@ public machine sort_and_dedup_u32_in_place(
         buffer: @[u32],
         count: u64,
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires count <= buffer.length && idx <= count
         terminates by count - idx {
         transition idx >= count {
@@ -670,7 +670,7 @@ public machine binary_search_u32(
     sorted_values: @[u32],
     value_count: u64,
     needle: u32
-) -> bool {
+) -> bool8 {
     let upper_bound: u64 = match value_count <= sorted_values.length {
         true -> value_count,
         false -> sorted_values.length
@@ -683,7 +683,7 @@ public machine binary_search_u32(
         low_index: u64,
         upper_bound: u64,
         remaining_span: u64
-    ) -> bool
+    ) -> bool8
         requires upper_bound <= values.length
         requires low_index <= upper_bound
         requires remaining_span <= upper_bound - low_index
@@ -831,7 +831,7 @@ public machine explicit_build_requirements(
             true -> written_count,
             false -> {
                 let requirement: ReachedBoundaryRequirement = requirements[requirement_index];
-                let matches_any: bool = requirement_in_sorted_keys(requirement, sorted_keys, key_count);
+                let matches_any: bool8 = requirement_in_sorted_keys(requirement, sorted_keys, key_count);
                 transition matches_any {
                     true -> {
                         out_buffer[written_count] = requirement.boundary_id;
@@ -847,9 +847,9 @@ public machine explicit_build_requirements(
         requirement: ReachedBoundaryRequirement,
         sorted_keys: @[SelectionDeclarationKey],
         key_count: u64
-    ) -> bool {
-        let hit_declared_slot: bool = binary_search_selection_key(sorted_keys, key_count, slot_selection_key(requirement.slot_symbol, NO_APPLICATION));
-        let hit_declared_requirement: bool = binary_search_selection_key(
+    ) -> bool8 {
+        let hit_declared_slot: bool8 = binary_search_selection_key(sorted_keys, key_count, slot_selection_key(requirement.slot_symbol, NO_APPLICATION));
+        let hit_declared_requirement: bool8 = binary_search_selection_key(
             sorted_keys,
             key_count,
             requirement_selection_key(requirement.requirement_symbol, NO_APPLICATION)
@@ -860,12 +860,12 @@ public machine explicit_build_requirements(
                 match requirement.has_application {
                     false -> false,
                     true -> {
-                        let hit_applied_slot: bool = binary_search_selection_key(
+                        let hit_applied_slot: bool8 = binary_search_selection_key(
                             sorted_keys,
                             key_count,
                             slot_selection_key(requirement.slot_symbol, requirement.receiving_trait_application_id)
                         );
-                        let hit_applied_requirement: bool = binary_search_selection_key(
+                        let hit_applied_requirement: bool8 = binary_search_selection_key(
                             sorted_keys,
                             key_count,
                             requirement_selection_key(requirement.template_symbol, requirement.callable_application_id)
@@ -892,7 +892,7 @@ public machine unplanned_demands_mask(
         true -> UNPLANNED_APPLIED_BOUNDARY,
         false -> UNPLANNED_NONE
     };
-    let has_unplanned_callback: bool = summary.installed_interrupt_registration_count > 0u32 || any_unplanned_callback(callbacks, 0u64);
+    let has_unplanned_callback: bool8 = summary.installed_interrupt_registration_count > 0u32 || any_unplanned_callback(callbacks, 0u64);
     let callback_flag: u8 = match has_unplanned_callback {
         true -> UNPLANNED_CALLBACK,
         false -> UNPLANNED_NONE
@@ -906,7 +906,7 @@ public machine unplanned_demands_mask(
     machine any_unplanned_callback(
         rows: @[CallbackApplicationRow],
         callback_index: u64
-    ) -> bool
+    ) -> bool8
         requires callback_index <= rows.length
         terminates by rows.length - callback_index {
         transition callback_index >= rows.length {
@@ -924,7 +924,7 @@ public machine unplanned_demands_mask(
     machine any_runtime_task_activation(
         origins: @[u8],
         origin_index: u64
-    ) -> bool
+    ) -> bool8
         requires origin_index <= origins.length
         terminates by origins.length - origin_index {
         transition origin_index >= origins.length {
@@ -942,7 +942,7 @@ public machine unplanned_demands_mask(
 // Mirrors `unplanned_boundary`: verifies a boundary declaration is an ordinary
 // provider-executed callable requirement.
 public machine check_unplanned_boundary(
-    boundary_present: bool,
+    boundary_present: bool8,
     declaration: BoundaryDeclarationRow
 ) -> u8 {
     match !boundary_present {
@@ -967,7 +967,7 @@ public machine check_unplanned_boundary(
 // primitive boundary execution modes.
 public machine is_direct_compiler_primitive(
     declaration: BoundaryDeclarationRow
-) -> bool {
+) -> bool8 {
     declaration.has_callable_declaration && declaration.execution_mode >= EXECUTION_HOSTED_PRIMITIVE && declaration.execution_mode <= EXECUTION_STATIC_INTERRUPT_ARRIVAL_FRAME
 }
 
@@ -975,13 +975,13 @@ public machine is_direct_compiler_primitive(
 // boundary IDs from `access_view_plans` operation boundary IDs.
 public machine build_generated_accessor_bitmap(
     access_view_operation_boundaries: @[u32],
-    out_bitmap: @mutable [bool]
+    out_bitmap: @mutable [bool8]
 ) {
     clear_bitmap(out_bitmap, 0u64);
     mark_boundaries(access_view_operation_boundaries, 0u64, out_bitmap)
 
     machine clear_bitmap(
-        bitmap: @mutable [bool],
+        bitmap: @mutable [bool8],
         slot_index: u64
     )
         requires slot_index <= bitmap.length
@@ -998,7 +998,7 @@ public machine build_generated_accessor_bitmap(
     machine mark_boundaries(
         boundaries: @[u32],
         operation_index: u64,
-        bitmap: @mutable [bool]
+        bitmap: @mutable [bool8]
     )
         requires operation_index <= boundaries.length
         terminates by boundaries.length - operation_index {
@@ -1019,9 +1019,9 @@ public machine build_generated_accessor_bitmap(
 }
 
 public machine is_generated_accessor_from_bitmap(
-    accessor_bitmap: @[bool],
+    accessor_bitmap: @[bool8],
     boundary_id: u32
-) -> bool {
+) -> bool8 {
     let boundary_slot: u64 = boundary_id as u64;
     match boundary_slot < accessor_bitmap.length {
         true -> accessor_bitmap[boundary_slot],
@@ -1034,7 +1034,7 @@ public machine is_generated_accessor_from_bitmap(
 public machine check_numeric_support(
     declaration: BoundaryDeclarationRow,
     requested_target_id: u32,
-    capabilities_present: bool,
+    capabilities_present: bool8,
     capabilities_target_id: u32,
     capability_entries: @[NumericSupportEntry]
 ) -> NumericCheckResult {

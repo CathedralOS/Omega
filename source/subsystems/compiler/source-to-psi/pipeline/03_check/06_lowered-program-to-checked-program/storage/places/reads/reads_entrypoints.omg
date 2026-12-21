@@ -6,14 +6,14 @@ use observations.omg as obs;
 
 public machine reads_is_single_activation_leaf(
     info: |sel|::ValueOriginInfo
-) -> bool {
+) -> bool8 {
     |sel|::is_single_activation_leaf(info)
 }
 
 public machine reads_coordinate_eq(
     a: |sel|::ReadCoordinate,
     b: |sel|::ReadCoordinate
-) -> bool {
+) -> bool8 {
     |sel|::read_coordinate_eq(a, b)
 }
 

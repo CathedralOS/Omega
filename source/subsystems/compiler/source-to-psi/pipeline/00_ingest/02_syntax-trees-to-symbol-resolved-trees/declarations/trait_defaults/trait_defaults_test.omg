@@ -8,7 +8,7 @@ public trait TraitDefaultsTests {
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap
     ensures cond {
@@ -128,7 +128,7 @@ public machine test_requirement_closure_with_cycle_and_arity()
         0u64,
         0u64
     ];
-    mutable visited: [bool; 5] = [false, false, false, false, false];
+    mutable visited: [bool8; 5] = [false, false, false, false, false];
     mutable seen: [|td|::RequirementKey; 8] = [
         |td|::RequirementKey { trait_id: 0u32, ordinal: 0u32 },
         |td|::RequirementKey { trait_id: 0u32, ordinal: 0u32 },
@@ -272,7 +272,7 @@ public machine test_trait_closure_defaults_precheck_with_cycle_and_arity()
         0u64,
         0u64
     ];
-    mutable visited: [bool; 5] = [false, false, false, false, false];
+    mutable visited: [bool8; 5] = [false, false, false, false, false];
 
     // Root 0 reaches trait 2's default despite cycle 0 <-> 1.
     assert_true(|cph|::trait_closure_has_defaults(@nodes[..], @edges[..], 0u64, @mutable stack[..], @mutable visited[..]));
@@ -292,7 +292,7 @@ public machine test_trait_closure_defaults_precheck_with_cycle_and_arity()
         nodes[2u64],
         nodes[3u64]
     ];
-    mutable visited4: [bool; 4] = [false, false, false, false];
+    mutable visited4: [bool8; 4] = [false, false, false, false];
     assert_true(!|cph|::trait_closure_has_defaults(@single_bad_edge[..], @edges[..], 0u64, @mutable stack[..], @mutable visited4[..]));
 }
 
@@ -411,7 +411,7 @@ public machine test_dense_dag_closure_push_visited_and_heapsort_scaling()
     fill_dense_dag48(@mutable traits48[..], @mutable meta48[..], @mutable edges144[..], 0u64);
 
     // Dirty visited scratch (all true initially) must be cleared internally.
-    mutable visited48: [bool; 48];
+    mutable visited48: [bool8; 48];
     set_all_true(@mutable visited48[..], 0u64);
     mutable stack48: [u64; 48];
     mutable seen96: [|td|::RequirementKey; 96];
@@ -549,7 +549,7 @@ public machine test_dense_dag_closure_push_visited_and_heapsort_scaling()
     }
 
     machine set_all_true(
-        flags: @mutable [bool],
+        flags: @mutable [bool8],
         idx: u64
     )
         requires idx <= flags.length
@@ -566,7 +566,7 @@ public machine test_dense_dag_closure_push_visited_and_heapsort_scaling()
     machine req_keys_strictly_ascending(
         keys: @[|td|::RequirementKey],
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires idx <= keys.length
         terminates by keys.length - idx {
         transition idx < keys.length {
@@ -577,7 +577,7 @@ public machine test_dense_dag_closure_push_visited_and_heapsort_scaling()
                     false -> {
                         let prev: |td|::RequirementKey = keys[idx - 1u64];
                         let cur: |td|::RequirementKey = keys[idx];
-                        let asc: bool = match prev.trait_id != cur.trait_id {
+                        let asc: bool8 = match prev.trait_id != cur.trait_id {
                             true -> prev.trait_id < cur.trait_id,
                             false -> prev.ordinal < cur.ordinal
                         };

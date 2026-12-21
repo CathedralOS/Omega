@@ -15,29 +15,29 @@ public const SCOPE_PRODUCT: u64 = 0u64;
 public const SCOPE_BUILD: u64 = 1u64;
 
 public data AbiParamInput [copy] {
-    ref_valid: bool;
-    is_reference: bool;
+    ref_valid: bool8;
+    is_reference: bool8;
     ref_access: u64;
-    is_slice_referent: bool;
+    is_slice_referent: bool8;
     ordinary_storage_id: u64;
     formal_slice_storage_id: u64;
-    has_record_backing: bool;
+    has_record_backing: bool8;
 }
 
 public data AbiParamResult [copy] {
     status: u64;
     structural_type: u64;
-    has_callback_backing: bool;
+    has_callback_backing: bool8;
     access: u64;
 }
 
 public data AbiProjectionRow [copy] {
     scope: u64;
     formals_hash: u64;
-    default_eligible: bool;
+    default_eligible: bool8;
     physical_owner: u64;
-    telescope_ok: bool;
-    storage_ok: bool;
+    telescope_ok: bool8;
+    storage_ok: bool8;
     storage_param_count: u64;
     telescope_param_count: u64;
     params_hash: u64;
@@ -59,7 +59,7 @@ public data BoundaryCallingRow [copy] {
 public data PublishCallingResult [copy] {
     status: u64;
     published_count: u64;
-    skipped_identity_builder: bool;
+    skipped_identity_builder: bool8;
 }
 
 public machine classify_calling_abi_parameter(
@@ -98,7 +98,7 @@ machine verify_projections_loop(
     rows: @[AbiProjectionRow],
     purpose: u64,
     idx: u64,
-    has_first: bool,
+    has_first: bool8,
     first_idx: u64,
     matched_count: u64
 ) -> ProjectionVerifyResult
@@ -136,7 +136,7 @@ machine verify_projections_loop(
                                 true -> verify_projections_loop(rows, purpose, idx + 1u64, true, idx, matched_count + 1u64),
                                 false -> {
                                     let first: AbiProjectionRow = rows[first_idx];
-                                    let agrees: bool = row.formals_hash == first.formals_hash && row.default_eligible == first.default_eligible
+                                    let agrees: bool8 = row.formals_hash == first.formals_hash && row.default_eligible == first.default_eligible
                                         && row.physical_owner == first.physical_owner && row.params_hash == first.params_hash && row.result_hash == first.result_hash
                                         && row.telescope_hash == first.telescope_hash;
                                     match agrees {
@@ -167,7 +167,7 @@ machine u64_contains_loop(
     count: u64,
     needle: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires count <= items.length
     requires idx <= count
     terminates by count - idx {
@@ -205,7 +205,7 @@ public machine keeps_witness_body(
     bodies: @[u64],
     count: u64,
     body_id: u64
-) -> bool
+) -> bool8
     requires count <= bodies.length {
     u64_contains_loop(bodies, count, body_id, 0u64)
 }
@@ -236,7 +236,7 @@ machine publish_boundaries_loop(
     idx: u64,
     published: @mutable [BoundaryCallingRow],
     pub_count: u64,
-    skipped_identities: bool
+    skipped_identities: bool8
 ) -> PublishCallingResult
     requires idx <= incoming.length
     requires pub_count <= published.length
@@ -294,7 +294,7 @@ public machine publish_boundary_calling_signatures(
     pub_count: u64
 ) -> PublishCallingResult
     requires pub_count <= published.length {
-    let skipped_identities: bool = declaration_count == 0u64;
+    let skipped_identities: bool8 = declaration_count == 0u64;
     publish_boundaries_loop(known_boundaries, incoming, 0u64, published, pub_count, skipped_identities)
 }
 
@@ -355,7 +355,7 @@ machine insert_known_boundary_slot(
                         slots[slot] = known_idx;
                     },
                     false -> {
-                        let already_present: bool = match entry < known_boundaries.length {
+                        let already_present: bool8 = match entry < known_boundaries.length {
                             true -> known_boundaries[entry] == boundary_id,
                             false -> false
                         };
@@ -396,7 +396,7 @@ machine known_boundary_contains_indexed(
     known_boundaries: @[u64],
     slots: @[u64],
     boundary_id: u64
-) -> bool {
+) -> bool8 {
     transition slots.length == 0u64 {
         true -> false,
         false -> probe(known_boundaries, slots, boundary_id, hash_u64_exact(boundary_id) % slots.length, slots.length)
@@ -408,7 +408,7 @@ machine known_boundary_contains_indexed(
         boundary_id: u64,
         slot: u64,
         remaining: u64
-    ) -> bool
+    ) -> bool8
         requires slot < slots.length && remaining <= slots.length
         terminates by remaining {
         transition remaining == 0u64 {
@@ -418,7 +418,7 @@ machine known_boundary_contains_indexed(
                 transition entry == ABI_INDEX_EMPTY_SLOT {
                     true -> false,
                     false -> {
-                        let matched: bool = match entry < known_boundaries.length {
+                        let matched: bool8 = match entry < known_boundaries.length {
                             true -> known_boundaries[entry] == boundary_id,
                             false -> false
                         };
@@ -472,7 +472,7 @@ machine insert_existing_published_slot(
                         slots[slot] = row_idx;
                     },
                     false -> {
-                        let already_present: bool = match entry < pub_count {
+                        let already_present: bool8 = match entry < pub_count {
                             true -> published[entry].boundary_id == boundary_id,
                             false -> false
                         };
@@ -596,7 +596,7 @@ machine publish_boundaries_indexed_loop(
     published: @mutable [BoundaryCallingRow],
     published_slots: @mutable [u64],
     pub_count: u64,
-    skipped_identities: bool
+    skipped_identities: bool8
 ) -> PublishCallingResult
     requires idx <= incoming.length
     requires pub_count <= published.length
@@ -654,7 +654,7 @@ public machine publish_boundary_calling_signatures_indexed(
     published_slots: @mutable [u64]
 ) -> PublishCallingResult
     requires pub_count <= published.length {
-    let skipped_identities: bool = declaration_count == 0u64;
+    let skipped_identities: bool8 = declaration_count == 0u64;
     transition incoming.length == 0u64 {
         true -> PublishCallingResult {
                 status: ABI_OK,
@@ -700,13 +700,13 @@ public const CALLING_POLICY_ERR_UNSUPPORTED_PARAM: u64 = 13u64;
 public const CALLING_POLICY_ERR_MISSING_PROOF_DECL: u64 = 14u64;
 
 public data CallingPolicySelectionRow [copy] {
-    is_selected: bool;
-    has_target_name: bool;
-    has_schema_name: bool;
-    has_provider_name: bool;
+    is_selected: bool8;
+    has_target_name: bool8;
+    has_schema_name: bool8;
+    has_provider_name: bool8;
     schema_declaration_id: u64;
-    has_calling_policy: bool;
-    policy_has_proof_declaration: bool;
+    has_calling_policy: bool8;
+    policy_has_proof_declaration: bool8;
     first_method_index: u64;
     method_count: u64;
 }
@@ -715,8 +715,8 @@ public data InheritedMethodOwnerRow [copy] {
     method_requirement_id: u64;
     requirement_owner_id: u64;
     boundary_id: u64;
-    has_boundary_id: bool;
-    is_calling_trait_parent: bool;
+    has_boundary_id: bool8;
+    is_calling_trait_parent: bool8;
 }
 
 public data CallingPolicyPublishResult [copy] {
@@ -738,10 +738,10 @@ public data CollectReceiversResult [copy] {
 // Mirrors `plan_specialized_calling_policy_members` in `side_table_lowering/declarations.rs`.
 public machine validate_generic_calling_policy_args(
     conformance_param_count: u64,
-    has_generic_type_ref: bool,
+    has_generic_type_ref: bool8,
     explicit_arg_count: u64,
-    all_const_args_evaluated: bool,
-    has_unsupported_param_kind: bool
+    all_const_args_evaluated: bool8,
+    has_unsupported_param_kind: bool8
 ) -> u64 {
     match conformance_param_count == 0u64 {
         true -> ABI_OK,
@@ -812,7 +812,7 @@ machine publish_calling_selections_loop(
             },
         true -> {
             let row: CallingPolicySelectionRow = selections[selection_index];
-            let invalid_row: bool = !row.has_schema_name || !row.has_provider_name || row.method_count == 0u64 || (row.is_selected && !row.has_target_name)
+            let invalid_row: bool8 = !row.has_schema_name || !row.has_provider_name || row.method_count == 0u64 || (row.is_selected && !row.has_target_name)
                 || row.first_method_index > methods.length || row.method_count > methods.length - row.first_method_index;
             match invalid_row {
                 true ->
@@ -851,7 +851,7 @@ machine publish_calling_selections_loop(
                                 true -> published_providers + 1u64,
                                 false -> published_providers
                             };
-                            let emit_policy: bool = row.is_selected && row.has_calling_policy && lowered_boundaries > 0u64;
+                            let emit_policy: bool8 = row.is_selected && row.has_calling_policy && lowered_boundaries > 0u64;
                             let next_abis: u64 = match emit_policy && lowered_boundaries <= 18446744073709551615u64 - published_abis {
                                 true -> published_abis + lowered_boundaries,
                                 false -> published_abis
@@ -997,7 +997,7 @@ machine dedup_sorted_u64_tail(
         false -> write_idx,
         true -> {
             let cur: u64 = values[read_idx];
-            let is_new: bool = match write_idx == 1u64 {
+            let is_new: bool8 = match write_idx == 1u64 {
                 true -> true,
                 false -> values[write_idx - 1u64] != cur
             };
@@ -1014,7 +1014,7 @@ machine dedup_sorted_u64_tail(
 
 data RawReceiversResult [copy] {
     raw_end: u64;
-    is_strictly_asc: bool;
+    is_strictly_asc: bool8;
 }
 
 machine collect_raw_parent_receivers_loop(
@@ -1023,7 +1023,7 @@ machine collect_raw_parent_receivers_loop(
     method_index: u64,
     out_receiver_owners: @mutable [u64],
     raw_end: u64,
-    is_asc: bool
+    is_asc: bool8
 ) -> RawReceiversResult
     requires out_receiver_owners.length >= 1u64
     requires methods.length <= out_receiver_owners.length - 1u64
@@ -1039,7 +1039,7 @@ machine collect_raw_parent_receivers_loop(
             match owner_id == 0u64 || owner_id == trait_owner_id || method.is_calling_trait_parent {
                 true -> collect_raw_parent_receivers_loop(trait_owner_id, methods, method_index + 1u64, out_receiver_owners, raw_end, is_asc),
                 false -> {
-                    let next_asc: bool = match is_asc && raw_end > 1u64 {
+                    let next_asc: bool8 = match is_asc && raw_end > 1u64 {
                         true -> out_receiver_owners[raw_end - 1u64] < owner_id,
                         false -> is_asc
                     };
@@ -1116,7 +1116,7 @@ machine collect_parent_receivers_tight_loop(
                 true -> collect_parent_receivers_tight_loop(trait_owner_id, methods, method_index + 1u64, out_receiver_owners, receiver_count),
                 false -> {
                     // O(1) ascending-append fast path; otherwise O(log R) binary search.
-                    let is_tail_asc: bool = match receiver_count == 1u64 {
+                    let is_tail_asc: bool8 = match receiver_count == 1u64 {
                         true -> true,
                         false -> out_receiver_owners[receiver_count - 1u64] < owner_id
                     };

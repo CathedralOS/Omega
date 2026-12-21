@@ -43,51 +43,51 @@ public machine ao_err_arity_mismatch(
 }
 
 public data RequirementEnvelopeSpec [copy] {
-    reach_closed_empty: bool;
-    invocations_empty: bool;
-    declares_no_crash_route: bool;
-    terminates_no_premises: bool;
-    suspends: bool;
-    blocks: bool;
+    reach_closed_empty: bool8;
+    invocations_empty: bool8;
+    declares_no_crash_route: bool8;
+    terminates_no_premises: bool8;
+    suspends: bool8;
+    blocks: bool8;
 }
 
 public data RealizedMemberInput [copy] {
-    has_static_dispatch: bool;
-    receiver_valid: bool;
-    row_found: bool;
-    row_is_synthesized: bool;
-    conformance_has_type_params: bool;
-    conformance_has_lifetime_params: bool;
-    machine_has_body: bool;
-    requirement_has_signature: bool;
+    has_static_dispatch: bool8;
+    receiver_valid: bool8;
+    row_found: bool8;
+    row_is_synthesized: bool8;
+    conformance_has_type_params: bool8;
+    conformance_has_lifetime_params: bool8;
+    machine_has_body: bool8;
+    requirement_has_signature: bool8;
     envelope: RequirementEnvelopeSpec;
 }
 
 public data AppliedBoolCmpInput [copy] {
-    left_is_call: bool;
-    right_is_call: bool;
-    left_is_bool_lit: bool;
-    right_is_bool_lit: bool;
-    op_is_equal: bool;
-    receiver_valid: bool;
-    receiver_is_impl: bool;
-    term_is_proposition: bool;
-    term_is_bool_scalar: bool;
-    other_is_bool_scalar: bool;
+    left_is_call: bool8;
+    right_is_call: bool8;
+    left_is_bool_lit: bool8;
+    right_is_bool_lit: bool8;
+    op_is_equal: bool8;
+    receiver_valid: bool8;
+    receiver_is_impl: bool8;
+    term_is_proposition: bool8;
+    term_is_bool_scalar: bool8;
+    other_is_bool_scalar: bool8;
 }
 
 public data AppliedBoolCmpResult [copy] {
     status: u64;
-    handled_as_predicate: bool;
-    skipped_receiver_lookup: bool;
+    handled_as_predicate: bool8;
+    skipped_receiver_lookup: bool8;
 }
 
 public data CallbackRelationInput [copy] {
-    is_machine_param: bool;
-    has_erased: bool;
-    has_exclusive_borrow: bool;
+    is_machine_param: bool8;
+    has_erased: bool8;
+    has_exclusive_borrow: bool8;
     param_count: u64;
-    has_result: bool;
+    has_result: bool8;
     formal_count: u64;
     matching_const_scope_count: u64;
     actual_count: u64;
@@ -98,19 +98,19 @@ public data CallbackRelationResult [copy] {
     status: u64;
     enclosing_count: u64;
     expected_count: u64;
-    borrowed_actuals: bool;
+    borrowed_actuals: bool8;
 }
 
 public machine check_requirement_vouches(
     env: @RequirementEnvelopeSpec
-) -> bool {
+) -> bool8 {
     env.reach_closed_empty && env.invocations_empty && env.declares_no_crash_route && env.terminates_no_premises && !env.suspends && !env.blocks
 }
 
 public machine resolve_realized_requirement_member(
     input: @RealizedMemberInput
-) -> bool {
-    let has_source: bool = input.has_static_dispatch || input.receiver_valid;
+) -> bool8 {
+    let has_source: bool8 = input.has_static_dispatch || input.receiver_valid;
     has_source && input.row_found && !input.row_is_synthesized && !input.conformance_has_type_params && !input.conformance_has_lifetime_params
         && input.machine_has_body && input.requirement_has_signature && check_requirement_vouches(@input.envelope)
 }
@@ -120,8 +120,8 @@ public machine resolve_realized_requirement_member(
 public machine check_applied_boolean_comparison(
     input: @AppliedBoolCmpInput
 ) -> AppliedBoolCmpResult {
-    let other_is_literal: bool = (input.left_is_call && input.right_is_bool_lit) || (input.left_is_bool_lit && input.right_is_call);
-    let other_is_expr: bool = !other_is_literal && input.op_is_equal && (input.left_is_call || input.right_is_call);
+    let other_is_literal: bool8 = (input.left_is_call && input.right_is_bool_lit) || (input.left_is_bool_lit && input.right_is_call);
+    let other_is_expr: bool8 = !other_is_literal && input.op_is_equal && (input.left_is_call || input.right_is_call);
     match other_is_literal || other_is_expr {
         false -> AppliedBoolCmpResult {
                 status: ao_none(),
@@ -129,8 +129,8 @@ public machine check_applied_boolean_comparison(
                 skipped_receiver_lookup: true
             },
         true -> {
-            let skipped_recv: bool = !input.receiver_valid;
-            let has_impl: bool = input.receiver_valid && input.receiver_is_impl;
+            let skipped_recv: bool8 = !input.receiver_valid;
+            let has_impl: bool8 = input.receiver_valid && input.receiver_is_impl;
             match has_impl {
                 false ->
                     match other_is_literal {

@@ -23,8 +23,8 @@ machine assert_equal_u32(
 }
 
 machine assert_equal_bool(
-    actual: bool,
-    expected: bool
+    actual: bool8,
+    expected: bool8
 )
     crashes? Trap {
     transition actual == expected {
@@ -518,7 +518,7 @@ public machine test_callable_parameter_worklist_inference_and_conflict_detection
 }
 
 machine assert_bool(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap
     ensures cond {
@@ -892,7 +892,7 @@ public machine test_wired_call_selection_and_inference_entrypoints()
         |structural_signature_combine|::OperationalModality::Never,
         |structural_signature_combine|::OperationalModality::Must
     );
-    let ok: bool = sel_simple == |callable_inference_fast_paths|::SEL_OPERAND_SIMPLE_SYMBOL && sel_applied == |callable_inference_fast_paths|::SEL_OPERAND_UNSUPPORTED_APPLIED
+    let ok: bool8 = sel_simple == |callable_inference_fast_paths|::SEL_OPERAND_SIMPLE_SYMBOL && sel_applied == |callable_inference_fast_paths|::SEL_OPERAND_UNSUPPORTED_APPLIED
         && meet_ok.compatible && !meet_bad.compatible;
     transition ok {
         true -> {},

@@ -76,8 +76,8 @@ public machine check_subject_constant(
 
 public machine selects_callable_arena(
     nodes: @[|cv|::ConstNodeRow],
-    out_flags: @mutable [bool]
-) -> bool {
+    out_flags: @mutable [bool8]
+) -> bool8 {
     |cv|::selects_callable_arena(nodes, out_flags)
 }
 

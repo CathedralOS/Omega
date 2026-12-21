@@ -6,7 +6,7 @@ public trait CompileTimeFixedLayoutsSchemaTests {
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap
     ensures cond {
@@ -500,7 +500,7 @@ public machine test_recast_storage_unbounded_stack_and_indexed_dfs()
 
     mutable pending: [u64; 164];
     mutable visited_keys: [|s|::VisitedTypeKey; 162];
-    mutable visited_flags: [bool; 162];
+    mutable visited_flags: [bool8; 162];
     mutable out_ids_key: [u64; 160];
     mutable out_ids_idx: [u64; 160];
 

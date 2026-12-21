@@ -74,7 +74,7 @@ public data DomainEstablishmentRoute [copy] {
 }
 
 public data CallableDescription [copy] {
-    is_requirement: bool;
+    is_requirement: bool8;
     declaration_identity: ByteSpan;
     applied_callable_identity: ByteSpan;
     source_revision: ByteSpan;
@@ -92,8 +92,8 @@ public data ValueNode [copy] {
     payload_start: u64;
     payload_length: u64;
     int_value: u64;
-    int_overflow: bool;
-    bool_value: bool;
+    int_overflow: bool8;
+    bool_value: bool8;
 }
 
 public data NamedFieldSlot [copy] {
@@ -108,7 +108,7 @@ public data DataDefinitionSummary [copy] {
 
 public data SymbolProvenanceEntry [copy] {
     symbol: SymbolKey;
-    has_source_file: bool;
+    has_source_file: bool8;
     dependency_scope: u8;
 }
 
@@ -121,15 +121,15 @@ public data CallableTargetMachine [copy] {
 
 public data SubjectSchemaInput [copy] {
     domain_symbol: SymbolKey;
-    has_data_application_symbol: bool;
+    has_data_application_symbol: bool8;
     data_application_symbol: SymbolKey;
-    has_fallback_subject: bool;
+    has_fallback_subject: bool8;
     fallback_subject_symbol: SymbolKey;
-    graph_constructed: bool;
+    graph_constructed: bool8;
     runtime_image: ByteSpan;
-    has_revision: bool;
+    has_revision: bool8;
     revision: ByteSpan;
-    has_schema_identity: bool;
+    has_schema_identity: bool8;
     schema_identity: ByteSpan;
     storage_field_name: ByteSpan;
 }
@@ -147,17 +147,17 @@ public data SubjectSchemaOutcome [copy] {
 public data ReflectionExpressionRecord [copy] {
     arena_index: u32;
     generation: u32;
-    is_call: bool;
+    is_call: bool8;
     target_symbol: SymbolKey;
-    has_authored_machine_application: bool;
-    authored_machine_application_valid: bool;
+    has_authored_machine_application: bool8;
+    authored_machine_application_valid: bool8;
     argument_count: u64;
-    operand_valid: bool;
+    operand_valid: bool8;
     selected_symbol: SymbolKey;
     lexical_owner_symbol: SymbolKey;
-    owner_has_source_span: bool;
-    owner_may_select_target: bool;
-    identity_ok: bool;
+    owner_has_source_span: bool8;
+    owner_may_select_target: bool8;
+    identity_ok: bool8;
     callable: CallableDescription;
 }
 
@@ -175,7 +175,7 @@ public data CollectSitesOutcome [copy] {
 public data TraitSignatureOwner [copy] {
     signature_symbol: SymbolKey;
     owner_symbol: SymbolKey;
-    is_boundary: bool;
+    is_boundary: bool8;
 }
 
 public data MachineOrStateOwner [copy] {
@@ -185,7 +185,7 @@ public data MachineOrStateOwner [copy] {
 
 public data DescribeSiteOutcome [copy] {
     status: u8;
-    has_description: bool;
+    has_description: bool8;
     description: Description;
 }
 
@@ -215,7 +215,7 @@ public machine make_symbol_key(
 
 public machine symbol_key_is_valid(
     symbol: SymbolKey
-) -> bool
+) -> bool8
     reaches none {
     symbol.generation != 0u32
 }
@@ -223,7 +223,7 @@ public machine symbol_key_is_valid(
 public machine symbol_key_equal(
     left_symbol: SymbolKey,
     right_symbol: SymbolKey
-) -> bool
+) -> bool8
     reaches none {
     left_symbol.arena_index == right_symbol.arena_index && left_symbol.generation == right_symbol.generation
 }
@@ -231,7 +231,7 @@ public machine symbol_key_equal(
 public machine symbol_key_less(
     left_symbol: SymbolKey,
     right_symbol: SymbolKey
-) -> bool
+) -> bool8
     reaches none {
     match left_symbol.arena_index != right_symbol.arena_index {
         true -> left_symbol.arena_index < right_symbol.arena_index,
@@ -271,7 +271,7 @@ public machine make_byte_span(
 public machine byte_span_in_bounds(
     pool_length: u64,
     span: ByteSpan
-) -> bool
+) -> bool8
     reaches none {
     span.start_offset <= pool_length && span.byte_length <= pool_length - span.start_offset
 }
@@ -282,7 +282,7 @@ machine byte_spans_equal_loop(
     right_pool: @[u8],
     right_span: ByteSpan,
     byte_index: u64
-) -> bool
+) -> bool8
     reaches none
     requires left_span.start_offset <= left_pool.length && left_span.byte_length <= left_pool.length - left_span.start_offset
     requires right_span.start_offset <= right_pool.length && right_span.byte_length <= right_pool.length - right_span.start_offset
@@ -304,7 +304,7 @@ public machine byte_spans_equal(
     left_span: ByteSpan,
     right_pool: @[u8],
     right_span: ByteSpan
-) -> bool
+) -> bool8
     reaches none {
     match left_span.start_offset <= left_pool.length && left_span.byte_length <= left_pool.length - left_span.start_offset && right_span.start_offset <= right_pool.length
             && right_span.byte_length <= right_pool.length - right_span.start_offset {
@@ -380,7 +380,7 @@ public machine byte_span_equals_slice(
     pool: @[u8],
     span: ByteSpan,
     expected_bytes: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     byte_spans_equal(pool, span, expected_bytes, ByteSpan { start_offset: 0u64, byte_length: expected_bytes.length })
 }
@@ -392,7 +392,7 @@ machine is_valid_utf8_loop(
     remaining_continuations: u8,
     min_next_byte: u8,
     max_next_byte: u8
-) -> bool
+) -> bool8
     reaches none
     requires span.start_offset <= pool.length && span.byte_length <= pool.length - span.start_offset
     requires byte_index <= span.byte_length
@@ -450,7 +450,7 @@ machine is_valid_utf8_loop(
 public machine is_valid_utf8(
     pool: @[u8],
     span: ByteSpan
-) -> bool
+) -> bool8
     reaches none {
     match span.start_offset <= pool.length && span.byte_length <= pool.length - span.start_offset {
         false -> false,
@@ -506,7 +506,7 @@ public machine route_exact_machine(
 public machine establishment_routes_equal(
     left_route: DomainEstablishmentRoute,
     right_route: DomainEstablishmentRoute
-) -> bool
+) -> bool8
     reaches none {
     left_route.kind == right_route.kind && symbol_key_equal(left_route.owner_symbol, right_route.owner_symbol) && symbol_key_equal(
         left_route.target_symbol,
@@ -530,7 +530,7 @@ public machine callable_descriptions_equal(
     left_callable: CallableDescription,
     right_pool: @[u8],
     right_callable: CallableDescription
-) -> bool
+) -> bool8
     reaches none {
     left_callable.is_requirement == right_callable.is_requirement && byte_spans_equal(
         left_pool,
@@ -576,7 +576,7 @@ public machine callable_descriptions_compare(
 public machine callable_description_is_well_formed(
     pool: @[u8],
     callable: CallableDescription
-) -> bool
+) -> bool8
     reaches none {
     callable.declaration_identity.byte_length > 0u64 && callable.applied_callable_identity.byte_length > 0u64 && callable.source_revision.byte_length > 0u64
         && byte_span_in_bounds(pool.length, callable.source_revision) && is_valid_utf8(pool, callable.declaration_identity) && is_valid_utf8(
@@ -588,13 +588,13 @@ public machine callable_description_is_well_formed(
 public machine dependency_scope_compatible(
     domain_scope: u8,
     description_scope: u8
-) -> bool
+) -> bool8
     reaches none {
     domain_scope == DEPENDENCY_SCOPE_NONE || description_scope == DEPENDENCY_SCOPE_NONE || description_scope == domain_scope
 }
 
 data PushPairsOutcome [copy] {
-    ok: bool;
+    ok: bool8;
     next_stack_length: u64;
 }
 
@@ -692,7 +692,7 @@ machine values_equal_worklist_loop(
     right_stack: @mutable [u32],
     stack_length: u64,
     remaining_steps: u64
-) -> bool
+) -> bool8
     reaches none
     requires stack_length <= left_stack.length && stack_length <= right_stack.length
     terminates by remaining_steps {
@@ -854,7 +854,7 @@ public machine values_equal(
     left_node_index: u32,
     right_node_index: u32,
     remaining_steps: u64
-) -> bool
+) -> bool8
     reaches none {
     mutable left_stack: [u32; 64];
     mutable right_stack: [u32; 64];
@@ -881,7 +881,7 @@ public machine values_equal_with_scratch(
     left_stack: @mutable [u32],
     right_stack: @mutable [u32],
     remaining_steps: u64
-) -> bool
+) -> bool8
     reaches none {
     transition left_stack.length == 0u64 || right_stack.length == 0u64 {
         true -> false,
@@ -1169,7 +1169,7 @@ machine symbol_list_contains_loop(
     symbol_count: u64,
     target_symbol: SymbolKey,
     entry_index: u64
-) -> bool
+) -> bool8
     reaches none
     requires symbol_count <= symbols.length
     requires entry_index <= symbol_count
@@ -1230,7 +1230,7 @@ machine collect_callable_sites_loop(
                         true -> candidate_next_index,
                         false -> next_expression_index
                     };
-                    let matches_target: bool = record.is_call && symbol_list_contains_loop(callable_targets, callable_target_count, record.target_symbol, 0u64);
+                    let matches_target: bool8 = record.is_call && symbol_list_contains_loop(callable_targets, callable_target_count, record.target_symbol, 0u64);
                     match matches_target {
                         false ->
                             collect_callable_sites_loop(
@@ -1357,7 +1357,7 @@ public machine describe_callable_site(
         route: route_none(),
         callable: empty_callable_description()
     };
-    let should_skip: bool = !record.is_call || (record.has_authored_machine_application && !record.authored_machine_application_valid) || record.argument_count != 1u64
+    let should_skip: bool8 = !record.is_call || (record.has_authored_machine_application && !record.authored_machine_application_valid) || record.argument_count != 1u64
         || !record.operand_valid || !record.identity_ok || !(record.owner_has_source_span && symbol_key_is_valid(record.selected_symbol) && record.owner_may_select_target);
     match should_skip {
         true -> DescribeSiteOutcome {
@@ -1535,7 +1535,7 @@ machine authenticated_route_loop(
     route_callable: CallableDescription,
     route_bytes: @[u8],
     entry_index: u64,
-    has_matched: bool,
+    has_matched: bool8,
     matched_route: DomainEstablishmentRoute
 ) -> AuthenticateRouteOutcome
     reaches none
@@ -1550,7 +1550,7 @@ machine authenticated_route_loop(
             },
         true -> {
             let entry: Description = descriptions[entry_index];
-            let entry_matches: bool = dependency_scope_compatible(domain_scope, entry.scope) && callable_descriptions_equal(
+            let entry_matches: bool8 = dependency_scope_compatible(domain_scope, entry.scope) && callable_descriptions_equal(
                 description_bytes,
                 entry.callable,
                 route_bytes,

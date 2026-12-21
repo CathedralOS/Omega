@@ -54,8 +54,8 @@ public machine parse_data_definition(
     stream: @|tokens|::CompactTokenStream,
     cursor: |input|::ParserCursor,
     generation: u32,
-    is_public: bool,
-    boundary: bool,
+    is_public: bool8,
+    boundary: bool8,
     names: @mutable [|ids|::Identifier],
     used: @mutable u32,
     signatures: @mutable |declarations|::MachinePage,
@@ -118,8 +118,8 @@ machine parse_header(
     stream: @|tokens|::CompactTokenStream,
     cursor: |input|::ParserCursor,
     generation: u32,
-    is_public: bool,
-    boundary: bool,
+    is_public: bool8,
+    boundary: bool8,
     storage: @mutable |trees|::SyntaxTreeTables,
     stack: @mutable |refs|::Stack
 ) -> Header
@@ -160,8 +160,8 @@ machine parse_properties(
     generation: u32,
     name: |ids|::Identifier,
     parameters: |decl|::GenericParameters,
-    is_public: bool,
-    boundary: bool,
+    is_public: bool8,
+    boundary: bool8,
     storage: @mutable |trees|::SyntaxTreeTables,
     stack: @mutable |refs|::Stack
 ) -> Header
@@ -266,7 +266,7 @@ machine has_some(
     page: @|decl|::GenericParameterPage,
     parameters: |spans|::PageHandleSpan,
     at: u32
-) -> bool
+) -> bool8
     terminates by 4294967295u32 - at {
     let start: u64 = parameters.start.arena_index as u64;
     transition at >= parameters.count || start == 0 {
@@ -373,12 +373,12 @@ machine take_head(
     stream: @|tokens|::CompactTokenStream,
     cursor: |input|::ParserCursor,
     generation: u32,
-    payload: bool
+    payload: bool8
 ) -> Head {
     let after: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
     let next: u8 = |input|::cursor_code(stream, after);
     let word: @[u8] = |text|::spelling(source, |tokens|::stream_span(stream, cursor.pos));
-    let retired: bool = next == HASH && |keywords|::lexeme_equals(word, "retired");
+    let retired: bool8 = next == HASH && |keywords|::lexeme_equals(word, "retired");
     transition {
         retired || |input|::cursor_code(stream, cursor) == HASH -> {
             let number: |input|::ParserCursor = match retired {
@@ -426,7 +426,7 @@ machine take_head(
 machine retire(
     page: @mutable |trees|::RetiredIdentities,
     number: u64
-) -> bool {
+) -> bool8 {
     let slot: u64 = page.count;
     transition slot < page.values.length {
         false -> false,
@@ -794,7 +794,7 @@ machine parse_field(
     generation: u32,
     name: |ids|::Identifier,
     identity: |numbers|::OptU64,
-    payload: bool,
+    payload: bool8,
     clauses: @mutable |declarations|::ClausePage,
     table: @mutable |trees|::SyntaxTreeTables,
     stack: @mutable |refs|::Stack
@@ -851,7 +851,7 @@ machine parse_inline_data_field(
     generation: u32,
     field_name: |ids|::Identifier,
     identity: |numbers|::OptU64,
-    erased: bool,
+    erased: bool8,
     clauses: @mutable |declarations|::ClausePage,
     table: @mutable |trees|::SyntaxTreeTables,
     stack: @mutable |refs|::Stack
@@ -1191,7 +1191,7 @@ machine parse_simple_field(
     generation: u32,
     name: |ids|::Identifier,
     identity: |numbers|::OptU64,
-    payload: bool,
+    payload: bool8,
     table: @mutable |trees|::SyntaxTreeTables,
     stack: @mutable |refs|::Stack
 ) -> FieldResult {

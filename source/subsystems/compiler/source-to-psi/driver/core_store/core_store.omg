@@ -9,7 +9,7 @@ public machine format_compiler_binary_identity(
     arch_name: @[u8],
     out: @mutable [u8]
 ) -> |cb|::WriteResult {
-    let fits: bool = out.length >= 66u64 && os_name.length <= out.length - 66u64 && arch_name.length <= (out.length - 66u64) - os_name.length;
+    let fits: bool8 = out.length >= 66u64 && os_name.length <= out.length - 66u64 && arch_name.length <= (out.length - 66u64) - os_name.length;
     transition !fits {
         true -> |cb|::WriteResult { ok: false, next_pos: 0u64 },
         false -> {

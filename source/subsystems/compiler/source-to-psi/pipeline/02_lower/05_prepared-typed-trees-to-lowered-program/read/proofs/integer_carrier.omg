@@ -19,7 +19,7 @@ public machine established(
     caller: |ir|::LoweredMachine,
     slot: u64,
     call: |exprs|::TableCallExpression
-) -> bool {
+) -> bool8 {
     let first: u64 = call.machine_arguments.start.arena_index as u64;
     let generation: u32 = tables.text.sources[0].generation;
     transition {
@@ -67,7 +67,7 @@ machine holds(
     pool: @|types|::TypePool,
     ty: u32,
     query: u8
-) -> bool {
+) -> bool8 {
     let carrier: u32 = match |types|::type_kind(pool, ty) == |types|::TY_KIND_POLICY_INTEGER {
         true -> |types|::type_data_a(pool, ty),
         false -> ty

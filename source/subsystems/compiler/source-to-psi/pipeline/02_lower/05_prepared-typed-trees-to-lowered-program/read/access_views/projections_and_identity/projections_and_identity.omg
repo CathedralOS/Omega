@@ -10,12 +10,12 @@ use identity.omg as id;
 use projections.omg as pr;
 
 public machine needs_copied_requirement_check(
-    has_written_type: bool,
-    written_within_call_after_head: bool,
-    parameter_in_scope: bool,
-    supplied_type: bool,
-    has_specialized_type: bool
-) -> bool {
+    has_written_type: bool8,
+    written_within_call_after_head: bool8,
+    parameter_in_scope: bool8,
+    supplied_type: bool8,
+    has_specialized_type: bool8
+) -> bool8 {
     |id|::needs_copied_requirement_check(has_written_type, written_within_call_after_head, parameter_in_scope, supplied_type, has_specialized_type)
 }
 
@@ -23,14 +23,14 @@ public machine resolve_wrapped_identity_arg(
     binder_kinds: @[u64],
     target_binder_pos: u64,
     supplied_arg_count: u64,
-    arg_has_const_or_evidence: bool,
-    arg_type_ref_valid: bool
+    arg_has_const_or_evidence: bool8,
+    arg_type_ref_valid: bool8
 ) -> |id|::WrappedIdentityResult {
     |id|::resolve_wrapped_identity_arg(binder_kinds, target_binder_pos, supplied_arg_count, arg_has_const_or_evidence, arg_type_ref_valid)
 }
 
 public machine check_stored_shared_referent(
-    is_reference_shape: bool,
+    is_reference_shape: bool8,
     access_kind: u64,
     referent_id: u64
 ) -> |pr|::StoredRefResult {

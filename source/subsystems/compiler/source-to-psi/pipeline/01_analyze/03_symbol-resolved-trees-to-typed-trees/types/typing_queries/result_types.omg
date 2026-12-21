@@ -38,11 +38,11 @@ public const SUBST_INFER_FROM_ARGS: u32 = 2u32;
 
 public data ExprResultFlags [copy] {
     expr_kind: u32;
-    saved_has_pattern_head: bool;
-    saved_is_fields_component: bool;
-    member_is_length_measure: bool;
-    struct_has_type: bool;
-    call_is_layout_query: bool;
+    saved_has_pattern_head: bool8;
+    saved_is_fields_component: bool8;
+    member_is_length_measure: bool8;
+    struct_has_type: bool8;
+    call_is_layout_query: bool8;
 }
 
 public data TraitRequirementRow [copy] {
@@ -58,7 +58,7 @@ public data TraitReqParentEdge [copy] {
 }
 
 public data UniqueRequirementResult [copy] {
-    found_unique: bool;
+    found_unique: bool8;
     requirement_symbol: u32;
     return_type: u32;
 }
@@ -82,7 +82,7 @@ public machine classify_expression_result_route(
 ) -> u32 {
     transition flags.expr_kind == EXPR_KIND_SAVED_SUBJECT {
         true -> {
-            let unwrap: bool = !flags.saved_has_pattern_head && flags.saved_is_fields_component;
+            let unwrap: bool8 = !flags.saved_has_pattern_head && flags.saved_is_fields_component;
             transition unwrap {
                 true -> ROUTE_UNWRAP_SAVED_SUBJECT,
                 false -> ROUTE_NONE
@@ -116,7 +116,7 @@ public machine classify_expression_result_route(
                                             }
                                         },
                                         false -> {
-                                            let is_proj: bool = (flags.expr_kind == EXPR_KIND_NAME) || (flags.expr_kind == EXPR_KIND_INDEXED);
+                                            let is_proj: bool8 = (flags.expr_kind == EXPR_KIND_NAME) || (flags.expr_kind == EXPR_KIND_INDEXED);
                                             transition is_proj {
                                                 true -> ROUTE_PROJECTION_WALK,
                                                 false -> {
@@ -171,7 +171,7 @@ machine u32_in_prefix(
     count: u64,
     target: u32,
     cursor: u64
-) -> bool
+) -> bool8
     requires cursor <= count
     requires count <= values.length
     terminates by count - cursor {
@@ -187,8 +187,8 @@ machine u32_in_prefix(
 }
 
 public data ReqMatchAccum [copy] {
-    ambiguous: bool;
-    has_match: bool;
+    ambiguous: bool8;
+    has_match: bool8;
     req_symbol: u32;
     ret_type: u32;
 }
@@ -206,7 +206,7 @@ machine scan_trait_reqs_for_name(
         true -> acc,
         false -> {
             let row: TraitRequirementRow = requirements[cursor];
-            let matches: bool = (row.trait_symbol == trait_sym) && (row.name_hash == target_name_hash);
+            let matches: bool8 = (row.trait_symbol == trait_sym) && (row.name_hash == target_name_hash);
             transition matches {
                 false -> scan_trait_reqs_for_name(requirements, trait_sym, target_name_hash, cursor + 1u64, acc),
                 true -> {
@@ -239,7 +239,7 @@ machine scan_trait_reqs_for_name(
 
 data EnqueueParentsResult [copy] {
     count: u64;
-    overflow: bool;
+    overflow: bool8;
 }
 
 machine enqueue_trait_parents(
@@ -258,11 +258,11 @@ machine enqueue_trait_parents(
         true -> EnqueueParentsResult { count: visited_count, overflow: false },
         false -> {
             let edge: TraitReqParentEdge = edges[cursor];
-            let matches: bool = (edge.trait_symbol == trait_sym) && (edge.parent_trait_symbol != RESULT_ABSENT);
+            let matches: bool8 = (edge.trait_symbol == trait_sym) && (edge.parent_trait_symbol != RESULT_ABSENT);
             transition matches {
                 false -> enqueue_trait_parents(edges, trait_sym, cursor + 1u64, visited, visited_count),
                 true -> {
-                    let seen: bool = u32_in_prefix(@visited[..], visited_count, edge.parent_trait_symbol, 0u64);
+                    let seen: bool8 = u32_in_prefix(@visited[..], visited_count, edge.parent_trait_symbol, 0u64);
                     transition seen {
                         true -> enqueue_trait_parents(edges, trait_sym, cursor + 1u64, visited, visited_count),
                         false -> {
@@ -295,7 +295,7 @@ machine walk_conformance_traits(
     terminates by visited.length - read_cursor {
     transition read_cursor == visited_count {
         true -> {
-            let ok: bool = acc.has_match && !acc.ambiguous && (acc.ret_type != RESULT_ABSENT);
+            let ok: bool8 = acc.has_match && !acc.ambiguous && (acc.ret_type != RESULT_ABSENT);
             transition ok {
                 true -> UniqueRequirementResult {
                         found_unique: true,
@@ -390,7 +390,7 @@ machine find_param_index(
 
 data PushGenericArgsResult [copy] {
     depth: u64;
-    overflow: bool;
+    overflow: bool8;
 }
 
 // Rust visits zipped arguments from left to right. Push the last pair
@@ -413,7 +413,7 @@ machine push_generic_args(
         false -> {
             let f_rem: u64 = child_args.length - formal_start;
             let c_rem: u64 = child_args.length - concrete_start;
-            let in_bounds: bool = (cursor < f_rem) && (cursor < c_rem);
+            let in_bounds: bool8 = (cursor < f_rem) && (cursor < c_rem);
             transition in_bounds {
                 false -> PushGenericArgsResult { depth: depth, overflow: true },
                 true -> {
@@ -438,7 +438,7 @@ machine pair_already_seen(
     formal: u32,
     concrete: u32,
     idx: u64
-) -> bool
+) -> bool8
     requires seen_len <= seen_formal.length
     requires seen_len <= seen_concrete.length
     requires idx <= seen_len
@@ -464,7 +464,7 @@ machine drain_type_arg_inference(
     seen_concrete: @mutable [u32],
     seen_len: u64,
     depth: u64
-) -> bool
+) -> bool8
     requires param_symbols.length == substitutions.length
     requires stack.length <= 1048576u64
     requires seen_formal.length == seen_concrete.length
@@ -479,7 +479,7 @@ machine drain_type_arg_inference(
             let pair: TypePairWork = stack[top];
             let f_idx: u64 = pair.formal as u64;
             let c_idx: u64 = pair.concrete as u64;
-            let valid: bool = (f_idx < nodes.length) && (c_idx < nodes.length);
+            let valid: bool8 = (f_idx < nodes.length) && (c_idx < nodes.length);
             transition !valid {
                 true -> false,
                 false -> {
@@ -518,7 +518,7 @@ machine drain_type_arg_inference(
                                                             PushGenericArgsResult { depth: top + 1u64, overflow: false }
                                                         },
                                                         false -> {
-                                                            let same_unary_wrap: bool = (f_node.kind == c_node.kind) && ((f_node.kind == TNODE_REFERENCE)
+                                                            let same_unary_wrap: bool8 = (f_node.kind == c_node.kind) && ((f_node.kind == TNODE_REFERENCE)
                                                                 || (f_node.kind == TNODE_SLICE) || (f_node.kind == TNODE_FIXED_ARRAY));
                                                             match same_unary_wrap {
                                                                 true -> {
@@ -526,7 +526,7 @@ machine drain_type_arg_inference(
                                                                     PushGenericArgsResult { depth: top + 1u64, overflow: false }
                                                                 },
                                                                 false -> {
-                                                                    let same_generic: bool = (f_node.kind == TNODE_GENERIC) && (c_node.kind == TNODE_GENERIC)
+                                                                    let same_generic: bool8 = (f_node.kind == TNODE_GENERIC) && (c_node.kind == TNODE_GENERIC)
                                                                         && (f_node.symbol == c_node.symbol);
                                                                     match same_generic {
                                                                         false -> PushGenericArgsResult { depth: top, overflow: false },
@@ -537,7 +537,7 @@ machine drain_type_arg_inference(
                                                                                 true -> f_node.arg_count as u64,
                                                                                 false -> c_node.arg_count as u64
                                                                             };
-                                                                            let starts_ok: bool = (f_start <= child_args.length) && (c_start <= child_args.length);
+                                                                            let starts_ok: bool8 = (f_start <= child_args.length) && (c_start <= child_args.length);
                                                                             match starts_ok {
                                                                                 false -> PushGenericArgsResult { depth: top, overflow: true },
                                                                                 true ->
@@ -600,9 +600,9 @@ public machine infer_declared_type_arguments_with_scratch(
     work_stack: @mutable [TypePairWork],
     seen_formal: @mutable [u32],
     seen_concrete: @mutable [u32]
-) -> bool
+) -> bool8
     requires param_symbols.length == substitutions.length {
-    let bad_caps: bool = (work_stack.length == 0u64) || (work_stack.length > 1048576u64) || (seen_formal.length != seen_concrete.length) || (seen_formal.length > 1048576u64);
+    let bad_caps: bool8 = (work_stack.length == 0u64) || (work_stack.length > 1048576u64) || (seen_formal.length != seen_concrete.length) || (seen_formal.length > 1048576u64);
     transition bad_caps {
         true -> false,
         false -> {
@@ -623,7 +623,7 @@ public machine infer_declared_type_arguments_iterative(
     concrete_root: u32,
     substitutions: @mutable [u32],
     work_stack: @mutable [TypePairWork]
-) -> bool
+) -> bool8
     requires param_symbols.length == substitutions.length {
     mutable seen_formal: [u32; 64];
     mutable seen_concrete: [u32; 64];
@@ -653,7 +653,7 @@ public const SLOT_PROBE_CONST: u32 = 2u32;
 // Mirrors `runtime_callables::reject_runtime_boundary_slot_view` SymbolKind
 // dispatch before probing trait definitions or const declarations.
 public machine classify_boundary_slot_symbol_probe(
-    symbol_is_valid: bool,
+    symbol_is_valid: bool8,
     symbol_kind: u32
 ) -> u32 {
     transition !symbol_is_valid {
@@ -678,13 +678,13 @@ public const CONF_REQ_LEAF_SCAN: u32 = 1u32;
 public const CONF_REQ_GRAPH_SCAN: u32 = 2u32;
 
 public machine plan_static_conformance_requirement_lookup(
-    receiver_is_valid: bool,
+    receiver_is_valid: bool8,
     receiver_kind: u32,
-    owner_is_valid: bool,
+    owner_is_valid: bool8,
     owner_kind: u32,
-    trait_has_supertraits: bool
+    trait_has_supertraits: bool8
 ) -> u32 {
-    let eligible: bool = receiver_is_valid && receiver_kind == RC_SYM_CONFORMANCE_PARAM && owner_is_valid && owner_kind == RC_SYM_STATE;
+    let eligible: bool8 = receiver_is_valid && receiver_kind == RC_SYM_CONFORMANCE_PARAM && owner_is_valid && owner_kind == RC_SYM_STATE;
     transition !eligible {
         true -> CONF_REQ_SKIP,
         false ->

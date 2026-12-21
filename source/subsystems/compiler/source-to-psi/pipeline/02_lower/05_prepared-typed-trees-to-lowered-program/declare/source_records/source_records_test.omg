@@ -23,7 +23,7 @@ machine assert_eq_u64(
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     match cond {
@@ -557,7 +557,7 @@ public machine test_opaque_carrier_sort_dedup_and_native_layout_remap()
             identity_id: 204u64
         }
     ];
-    let has_native_layout: [bool; 4] = [false, true, false, false];
+    let has_native_layout: [bool8; 4] = [false, true, false, false];
     let field_ids: [u64; 3] = [30u64, 31u64, 40u64];
     mutable rebase: [|op|::FieldRebasePair; 4] = [
         |op|::FieldRebasePair { old_field_id: 0u64, new_field_id: 0u64 },

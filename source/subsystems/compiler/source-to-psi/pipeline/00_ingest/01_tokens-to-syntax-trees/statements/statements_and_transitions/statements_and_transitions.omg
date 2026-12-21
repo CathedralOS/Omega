@@ -26,7 +26,7 @@ public machine parse_statements(
     stream: @|tokens|::CompactTokenStream,
     cursor: |input|::ParserCursor,
     generation: u32,
-    requires_result: bool,
+    requires_result: bool8,
     table: @mutable |trees|::SyntaxTreeTables
 ) -> |sequence|::Result
     crashes? Trap {
@@ -42,9 +42,9 @@ public machine classify_statement_word(
 
 public machine classify_transition_arm_target(
     kinds: @[u8],
-    starts_named_target: bool,
-    is_static_call_without_machine_arguments: bool,
-    has_empty_receiver_path: bool
+    starts_named_target: bool8,
+    is_static_call_without_machine_arguments: bool8,
+    has_empty_receiver_path: bool8
 ) -> u8 {
     |transitions|::classify_transition_arm_target(kinds, starts_named_target, is_static_call_without_machine_arguments, has_empty_receiver_path)
 }
@@ -95,7 +95,7 @@ public machine bind_pattern_let(
     head: |spans|::PageHandle,
     initializer: |spans|::PageHandle,
     span: |spans|::SyntaxSourceSpan
-) -> bool {
+) -> bool8 {
     |pat_let|::bind(table, first, end, head, initializer, span)
 }
 

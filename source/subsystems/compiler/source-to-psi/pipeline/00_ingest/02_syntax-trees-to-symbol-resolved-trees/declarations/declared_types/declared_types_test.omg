@@ -12,7 +12,7 @@ public trait DeclaredTypesTests {
 }
 
 machine assert_true(
-    condition: bool
+    condition: bool8
 )
     crashes? Trap
     ensures condition {
@@ -227,7 +227,7 @@ public machine test_header_reference_marking()
         0u64,
         0u64
     ];
-    mutable marked: [bool; 6] = [false, false, false, false, false, false];
+    mutable marked: [bool8; 6] = [false, false, false, false, false, false];
 
     let visited: u64 = |declared_types|::mark_header_references(@nodes[..], 0u64, @mutable pending[..], @mutable seen[..], @mutable marked[..]);
     assert_true(visited == 5u64);
@@ -538,7 +538,7 @@ machine build_half_component_dag_128(
 }
 
 machine dirty_bools_true_loop(
-    buf: @mutable [bool],
+    buf: @mutable [bool8],
     idx: u64
 )
     requires idx <= buf.length
@@ -554,11 +554,11 @@ machine dirty_bools_true_loop(
 
 machine verify_sorted_0_to_n(
     seen: @[u64],
-    marked: @[bool],
+    marked: @[bool8],
     idx: u64,
     reachable_limit: u64,
     total_limit: u64
-) -> bool
+) -> bool8
     requires reachable_limit <= seen.length && total_limit <= marked.length && reachable_limit <= total_limit && idx <= total_limit
     terminates by total_limit - idx {
     transition idx < total_limit {
@@ -589,7 +589,7 @@ public machine test_header_reference_marking_dense_dag_scaling_and_fail_closed()
 
     mutable pending: [u64; 128] = zero_value::<[u64; 128]>();
     mutable seen: [u64; 128] = zero_value::<[u64; 128]>();
-    mutable marked: [bool; 128] = zero_value::<[bool; 128]>();
+    mutable marked: [bool8; 128] = zero_value::<[bool8; 128]>();
     dirty_bools_true_loop(@mutable marked[..], 0u64);
 
     let full_res: |declared_types|::HeaderMarkResult = |entry|::declared_types_mark_header_references_checked(

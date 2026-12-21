@@ -10,7 +10,7 @@ public trait OverloadTests {
 }
 
 machine check(
-    ok: bool
+    ok: bool8
 )
     crashes? Trap
     ensures ok {
@@ -25,7 +25,7 @@ machine check(
 machine declarations(
     path: @[u8],
     source: @[u8],
-    duplicate: bool,
+    duplicate: bool8,
     at: u64
 )
     crashes? Trap {

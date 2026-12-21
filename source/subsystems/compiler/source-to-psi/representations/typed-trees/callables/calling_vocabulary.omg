@@ -28,11 +28,11 @@ public data CallingTraitRow [copy] {
     // For CallingPolicy: unique `plan(BoundarySignature) -> BoundaryPlanResult` check.
     plan_sig_count: u32;
     name_kind: u8;
-    is_boundary: bool;
-    has_refines: bool;
+    is_boundary: bool8;
+    has_refines: bool8;
     binder_kind: u8;
-    conformance_bounds_valid: bool;
-    plan_valid_signature: bool;
+    conformance_bounds_valid: bool8;
+    plan_valid_signature: bool8;
 }
 
 public data CallingFilePair [copy] {
@@ -54,7 +54,7 @@ public data CallingVocabTable [copy] {
 }
 
 public data CallingVocabCollectOutcome [copy] {
-    ok: bool;
+    ok: bool8;
     per_file_len: u64;
     out_len: u64;
 }
@@ -281,9 +281,9 @@ machine cv_make_entry(
 public machine cv_has_calling_interface(
     calling: CallingTraitRow,
     policy: CallingTraitRow
-) -> bool
+) -> bool8
     reaches none {
-    let valid_binder: bool = (calling.binder_kind == CV_BINDER_IMPL || calling.binder_kind == CV_BINDER_CONST) && calling.conformance_bounds_valid
+    let valid_binder: bool8 = (calling.binder_kind == CV_BINDER_IMPL || calling.binder_kind == CV_BINDER_CONST) && calling.conformance_bounds_valid
         && calling.policy_target_symbol == policy.symbol;
     calling.type_param_count == 1u32 && valid_binder && calling.machine_sig_count == 0u32 && policy.type_param_count == 0u32 && policy.plan_sig_count == 1u32
         && policy.plan_valid_signature
@@ -294,7 +294,7 @@ machine cv_scan_traits_slice(
     per_file: @mutable [CallingFilePair],
     per_file_len: u64,
     i: u64,
-    ok_out: @mutable bool
+    ok_out: @mutable bool8
 ) -> u64
     requires per_file_len <= per_file.length && i <= traits.length
     ensures result <= per_file.length
@@ -304,7 +304,7 @@ machine cv_scan_traits_slice(
         false -> per_file_len,
         true -> {
             let row: CallingTraitRow = traits[i];
-            let relevant: bool = !row.is_boundary && !row.has_refines && (row.name_kind == CV_NAME_CALLING || row.name_kind == CV_NAME_CALLING_POLICY);
+            let relevant: bool8 = !row.is_boundary && !row.has_refines && (row.name_kind == CV_NAME_CALLING || row.name_kind == CV_NAME_CALLING_POLICY);
             transition relevant && i < 4294967295u64 {
                 false -> cv_scan_traits_slice(traits, per_file, per_file_len, i + 1u64, ok_out),
                 true -> {
@@ -350,7 +350,7 @@ machine cv_emit_pairs_slice(
     out_len: u64,
     i: u64,
     n: u64,
-    ok_out: @mutable bool
+    ok_out: @mutable bool8
 ) -> u64
     requires n <= per_file.length && i <= n && out_len <= out.length
     ensures result <= out.length
@@ -396,7 +396,7 @@ public machine cv_collect_standard_vocabularies_slices(
     ensures result.per_file_len <= per_file.length
     ensures result.out_len <= out.length
     reaches none {
-    mutable ok: bool = true;
+    mutable ok: bool8 = true;
     let raw_len: u64 = cv_scan_traits_slice(traits, per_file, 0u64, 0u64, @mutable ok);
     let n: u64 = cv_compact_pairs_slice(per_file, raw_len);
     let emitted: u64 = cv_emit_pairs_slice(traits, per_file, out, 0u64, 0u64, n, @mutable ok);

@@ -11,8 +11,8 @@ public const DOMAIN_POLICY_CAPACITY_EXCEEDED: u32 = 4u32;
 
 public data DomainDefinitionRow [copy] {
     domain_symbol: u32;
-    has_alias: bool;
-    has_access_policy: bool;
+    has_alias: bool8;
+    has_access_policy: bool8;
     policy_name_hash: u64;
     selected_policy_symbol: u32;
 }
@@ -21,7 +21,7 @@ public data DomainDefinitionRow [copy] {
 public data ConformanceCandidateRow [copy] {
     name_hash: u64;
     conformance_symbol: u32;
-    is_visible_from_use: bool;
+    is_visible_from_use: bool8;
 }
 
 public data StagedDomainPolicyUpdate [copy] {

@@ -51,10 +51,10 @@ public machine check_identity_type_application_with_scratch(
 }
 
 public machine identity_template_should_substitute(
-    applied: bool,
-    authored_is_named: bool,
+    applied: bool8,
+    authored_is_named: bool8,
     authored_symbol: u64,
     bindings: @[|it|::BindingRow]
-) -> bool {
+) -> bool8 {
     |it|::identity_template_should_substitute(applied, authored_is_named, authored_symbol, bindings)
 }

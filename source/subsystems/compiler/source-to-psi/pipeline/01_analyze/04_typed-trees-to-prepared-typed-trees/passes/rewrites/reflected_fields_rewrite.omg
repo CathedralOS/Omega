@@ -22,8 +22,8 @@ public data MachineVocabEntry [copy] {
     machine_symbol: u32;
     entry_symbol: u32;
     source_file_id: u32;
-    has_source_file: bool;
-    is_reflect_field_vocab: bool;
+    has_source_file: bool8;
+    is_reflect_field_vocab: bool8;
 }
 
 public data FieldQueryLookup [copy] {
@@ -40,17 +40,17 @@ public data RecordClosePlan [copy] {
 
 public data ReplacementStmtSpec [copy] {
     stmt_id: u32;
-    shares_original_operands: bool;
+    shares_original_operands: bool8;
 }
 
 public data SplicedStmtEntry [copy] {
     stmt_id: u32;
-    relocate_captures_from_original: bool;
+    relocate_captures_from_original: bool8;
     source_stmt_id: u32;
 }
 
 public data SplicePlanResult [copy] {
-    ok: bool;
+    ok: bool8;
     total_count: u64;
     relocated_capture_count: u64;
 }
@@ -91,7 +91,7 @@ machine scan_field_queries(
             },
         false -> {
             let m: MachineVocabEntry = machines[cursor];
-            let matched: bool = m.is_reflect_field_vocab && m.has_source_file && m.source_file_id == target_file_id;
+            let matched: bool8 = m.is_reflect_field_vocab && m.has_source_file && m.source_file_id == target_file_id;
             transition matched {
                 false -> scan_field_queries(machines, target_file_id, cursor + 1u64, match_count, found_machine, found_entry),
                 true -> {
@@ -121,12 +121,12 @@ public machine plan_record_close_emission(
     operation: u8,
     static_arg_count: u64,
     value_arg_count: u64,
-    callback_has_own_args: bool,
-    has_lexical_owner: bool,
+    callback_has_own_args: bool8,
+    has_lexical_owner: bool8,
     included_field_count: u64
 ) -> RecordClosePlan
     requires included_field_count <= MAX_INCLUDED_FIELDS {
-    let static_ok: bool = static_arg_count == 2u64 || static_arg_count == 3u64;
+    let static_ok: bool8 = static_arg_count == 2u64 || static_arg_count == 3u64;
     transition static_ok {
         false -> RecordClosePlan {
                 err_kind: CLOSE_ERR_WRONG_STATIC_ARITY,
@@ -179,7 +179,7 @@ public machine plan_record_close_emission(
 }
 
 data EmitReplacementResult [copy] {
-    ok: bool;
+    ok: bool8;
     new_out_len: u64;
     new_reloc_count: u64;
 }
@@ -230,7 +230,7 @@ machine splice_body_loop(
     site_stmt_id: u32,
     replacement: @[ReplacementStmtSpec],
     cursor: u64,
-    spliced_site: bool,
+    spliced_site: bool8,
     out: @mutable [SplicedStmtEntry],
     out_len: u64,
     reloc_count: u64

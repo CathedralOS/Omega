@@ -56,13 +56,13 @@ public data SyntaxTreeTables {
 // Both kinds of dispatch store the same component pattern. A transition
 // keeps its capture beside it, whereas a match owns a span of captures.
 public data PatternEntry [copy] {
-    found: bool;
+    found: bool8;
     pattern: |values|::MatchPattern;
 }
 
 public machine pattern_at(
     tables: @SyntaxTreeTables,
-    terminal: bool,
+    terminal: bool8,
     slot: u64
 ) -> PatternEntry {
     transition terminal {
@@ -84,7 +84,7 @@ public machine pattern_at(
 
 public machine subject_at(
     tables: @SyntaxTreeTables,
-    terminal: bool,
+    terminal: bool8,
     slot: u64
 ) -> |rel|::PageHandle {
     transition terminal {

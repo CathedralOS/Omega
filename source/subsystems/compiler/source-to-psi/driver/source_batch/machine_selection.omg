@@ -20,7 +20,7 @@ public machine pack_display_names(
     bytes: @mutable [u8],
     starts: @mutable [u64],
     lengths: @mutable [u64]
-) -> bool {
+) -> bool8 {
     let count: u64 = program.machine_count as u64;
     transition count <= program.machines.length && count <= starts.length && count <= lengths.length {
         false -> false,
@@ -41,7 +41,7 @@ machine pack(
     count: u64,
     slot: u64,
     cursor: u64
-) -> bool
+) -> bool8
     requires count <= program.machines.length && count <= starts.length && count <= lengths.length
     requires slot <= count && cursor <= bytes.length
     terminates by count - slot {
@@ -118,7 +118,7 @@ machine append_name(
 machine collect(
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     current: u32,
-    product_only: bool,
+    product_only: bool8,
     remaining: u64,
     segments: @mutable [u32],
     count: u64
@@ -158,7 +158,7 @@ machine matches_path(
     segments: @[u32],
     count: u64,
     requested: @[u8]
-) -> bool
+) -> bool8
     requires count <= segments.length
     terminates by count {
     transition count == 0u64 {
@@ -239,7 +239,7 @@ machine scan(
             let row: |lowered|::LoweredMachine = program.machines[slot];
             let symbol: u32 = row.sym_id;
             let index: u64 = (symbol as u64) -| 1u64;
-            let candidate: bool = row.block_count > 0u32 && symbol > 0u32 && symbol <= resolved.symbol_count && index < |symbols|::MAX_SYMBOLS
+            let candidate: bool8 = row.block_count > 0u32 && symbol > 0u32 && symbol <= resolved.symbol_count && index < |symbols|::MAX_SYMBOLS
                 && resolved.symbol_kind[index] == |symbols|::KIND_MACHINE;
             let depth: u64 = match candidate {
                 true -> collect(resolved, symbol, true, |symbols|::MAX_WALK_DEPTH, segments, 0u64),

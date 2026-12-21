@@ -37,14 +37,14 @@ public data OwnerSpan [copy] {
 
 public data StateReturnRow [copy] {
     symbol: u32;
-    has_return_type: bool;
+    has_return_type: bool8;
     return_type: u32;
 }
 
 public data CallReturnLookup [copy] {
-    found: bool;
+    found: bool8;
     return_type: u32;
-    used_parent_fast_path: bool;
+    used_parent_fast_path: bool8;
 }
 
 machine scan_state_span(
@@ -80,7 +80,7 @@ public machine lookup_declared_call_return(
     owner_spans: @[OwnerSpan],
     state_rows: @[StateReturnRow],
     target: u32,
-    target_valid: bool
+    target_valid: bool8
 ) -> CallReturnLookup {
     let tidx: u64 = target as u64;
     match !target_valid || tidx >= symbols.length {
@@ -169,7 +169,7 @@ public data ReceiverExprNode [copy] {
 }
 
 public data ReceiverProbeResult [copy] {
-    rooted_at_call: bool;
+    rooted_at_call: bool8;
     call_target: u32;
     projection_depth: u64;
 }
@@ -242,7 +242,7 @@ public machine probe_computed_receiver_chain(
 // --- Build selection protocol planning (`build_selections.rs`) ---
 
 public data BuildSelectionRequest [copy] {
-    case Entry(description: bool);
+    case Entry(description: bool8);
     case Exclusion;
     case Product(operation: u8);
 }
@@ -256,8 +256,8 @@ public const HELPER_EXCLUSION: u8 = 3u8;
 
 public data BuildSelectionPlan [copy] {
     protocol_op: u8;
-    needs_preparation: bool;
-    uses_tests_facet: bool;
+    needs_preparation: bool8;
+    uses_tests_facet: bool8;
     helper_count: u8;
     helper0_pos: u8;
     helper0_kind: u8;
@@ -296,9 +296,9 @@ public machine plan_build_selection_protocol(
             }
         }
     };
-    let tests: bool = op == |ops|::SEL_PROTO_REGISTER_TEST_GROUP;
-    let describes: bool = op == |ops|::SEL_PROTO_DESCRIBE_PARAMETER || op == |ops|::SEL_PROTO_DESCRIBE_FIELD || op == |ops|::SEL_PROTO_DESCRIBE_CASE;
-    let receiver: bool = op != PROTO_INVALID && !tests && !describes;
+    let tests: bool8 = op == |ops|::SEL_PROTO_REGISTER_TEST_GROUP;
+    let describes: bool8 = op == |ops|::SEL_PROTO_DESCRIBE_PARAMETER || op == |ops|::SEL_PROTO_DESCRIBE_FIELD || op == |ops|::SEL_PROTO_DESCRIBE_CASE;
+    let receiver: bool8 = op != PROTO_INVALID && !tests && !describes;
     let second: u8 = match {
         op == |ops|::SEL_PROTO_EXCLUDE -> HELPER_EXCLUSION,
         |ops|::selection_protocol_uses_target(op) -> HELPER_TARGET,
@@ -331,9 +331,9 @@ public machine plan_build_selection_protocol(
 // `call_and_product_selections::names_replaced_prelude_operation`.
 
 public data AttachedMachinePosition [copy] {
-    present: bool;
+    present: bool8;
     machine_index: u32;
-    has_duplicate: bool;
+    has_duplicate: bool8;
 }
 
 public data AttachedMachineRow [copy] {
@@ -342,9 +342,9 @@ public data AttachedMachineRow [copy] {
 }
 
 public data AttachedMachineLookup [copy] {
-    found: bool;
+    found: bool8;
     machine_index: u32;
-    used_unique_index_fast_path: bool;
+    used_unique_index_fast_path: bool8;
 }
 
 machine fallback_find_attached_machine(
@@ -416,11 +416,11 @@ public machine lookup_attached_method_machine_indexed(
 public machine check_replaced_prelude_operation(
     selected_symbol: u32,
     target_symbol: u32,
-    target_is_prelude: bool,
-    target_parent_is_trait: bool,
-    selected_is_prelude: bool,
-    matches_core_reflection_protocol: bool
-) -> bool {
+    target_is_prelude: bool8,
+    target_parent_is_trait: bool8,
+    selected_is_prelude: bool8,
+    matches_core_reflection_protocol: bool8
+) -> bool8 {
     match selected_symbol == target_symbol || !target_is_prelude || !target_parent_is_trait {
         true -> false,
         false ->
@@ -433,12 +433,12 @@ public machine check_replaced_prelude_operation(
 
 public data MachineEquationRow [copy] {
     machine_symbol: u32;
-    has_structural_type_equations: bool;
+    has_structural_type_equations: bool8;
 }
 
 public data MachineEquationCheck [copy] {
-    has_structural_equations: bool;
-    used_unique_index_fast_path: bool;
+    has_structural_equations: bool8;
+    used_unique_index_fast_path: bool8;
 }
 
 machine fallback_check_machine_equations(
@@ -504,10 +504,10 @@ public machine check_late_selected_receiver_equations(
 
 // Mirrors `product_queries::operation` prelude fast-reject before namespace resolution.
 public machine product_query_prelude_fast_check(
-    declaration_is_build_prelude: bool,
-    qualifier_matches_namespace: bool,
-    namespace_is_build_prelude_module: bool
-) -> bool {
+    declaration_is_build_prelude: bool8,
+    qualifier_matches_namespace: bool8,
+    namespace_is_build_prelude_module: bool8
+) -> bool8 {
     match !declaration_is_build_prelude {
         true -> false,
         false -> qualifier_matches_namespace && namespace_is_build_prelude_module

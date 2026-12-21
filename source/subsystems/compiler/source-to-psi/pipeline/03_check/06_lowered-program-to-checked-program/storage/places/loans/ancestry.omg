@@ -27,7 +27,7 @@ const STATE_CHECKED_TRUE: u64 = 3u64;
 public data FormedLoanNode [copy] {
     obligation: u64;
     access: u64;
-    upgrades_shared: bool;
+    upgrades_shared: bool8;
     lender_kind: u64;
     parent_obligation: u64;
     selected_start: u64;
@@ -40,9 +40,9 @@ public data FormedLoanNode [copy] {
 public data DfsFrame [copy] {
     loan_idx: u64;
     next_edge: u64;
-    relevant: bool;
-    decisive_set: bool;
-    decisive_val: bool;
+    relevant: bool8;
+    decisive_set: bool8;
+    decisive_val: bool8;
 }
 
 public machine empty_dfs_frame(
@@ -131,7 +131,7 @@ public machine lookup_loan_parent(
 machine can_govern_same_use(
     choice: FormedLoanNode,
     target_idx: u64
-) -> bool {
+) -> bool8 {
     match target_idx < 64u64 {
         true -> {
             let bit: u64 = 1u64 << target_idx;
@@ -200,11 +200,11 @@ public machine check_selected_parents_access(
 // Propagates a completed child verdict `child_val` into the parent frame on top of `stack`.
 machine apply_child_verdict(
     frame: DfsFrame,
-    any_mode: bool,
-    child_val: bool
+    any_mode: bool8,
+    child_val: bool8
 ) -> DfsFrame {
-    let next_dec_set: bool = frame.decisive_set || (any_mode && child_val) || (!any_mode && !child_val);
-    let next_dec_val: bool = match frame.decisive_set {
+    let next_dec_set: bool8 = frame.decisive_set || (any_mode && child_val) || (!any_mode && !child_val);
+    let next_dec_val: bool8 = match frame.decisive_set {
         true -> frame.decisive_val,
         false ->
             match any_mode {
@@ -231,7 +231,7 @@ machine ancestry_dfs_step(
     by_obligation: @[u64],
     target_idx: u64,
     target_ob: u64,
-    any_mode: bool,
+    any_mode: bool8,
     visited: @mutable [u64],
     stack: @mutable [DfsFrame],
     depth: u64,
@@ -267,7 +267,7 @@ machine ancestry_dfs_step(
                                     let edge_idx: u64 = frame.next_edge;
                                     match frame.decisive_set || edge_idx >= edge_count {
                                         true -> {
-                                            let verdict: bool = match frame.decisive_set {
+                                            let verdict: bool8 = match frame.decisive_set {
                                                 true -> frame.decisive_val,
                                                 false ->
                                                     match edge_count == 0u64 {
@@ -334,10 +334,8 @@ machine ancestry_dfs_step(
                                                         false -> ANC_ERR_MISSING_PARENT,
                                                         true -> {
                                                             let choice: FormedLoanNode = formed[pslot];
-                                                            let skip_irrelevant: bool = node.lender_kind != |conf|::LENDER_LOAN && !any_mode && !can_govern_same_use(
-                                                                choice,
-                                                                target_idx
-                                                            );
+                                                            let skip_irrelevant: bool8 = node.lender_kind != |conf|::LENDER_LOAN && !any_mode
+                                                                && !can_govern_same_use(choice, target_idx);
                                                             match skip_irrelevant {
                                                                 true ->
                                                                     ancestry_dfs_step(
@@ -379,7 +377,7 @@ machine ancestry_dfs_step(
                                                                                     let st: u64 = visited[pslot];
                                                                                     match st == STATE_CHECKED_TRUE || st == STATE_CHECKED_FALSE {
                                                                                         true -> {
-                                                                                            let cached_val: bool = st == STATE_CHECKED_TRUE;
+                                                                                            let cached_val: bool8 = st == STATE_CHECKED_TRUE;
                                                                                             let updated: DfsFrame = stack[top_idx];
                                                                                             stack[top_idx] = apply_child_verdict(updated, any_mode, cached_val);
                                                                                             ancestry_dfs_step(
@@ -446,7 +444,7 @@ machine ancestry_dfs_step(
 public machine check_loan_ancestry(
     child_idx: u64,
     target_idx: u64,
-    any_mode: bool,
+    any_mode: bool8,
     formed: @[FormedLoanNode],
     formed_count: u64,
     selected_parents: @[u64],
@@ -464,7 +462,7 @@ public machine check_loan_ancestry(
     match child.lender_kind <= |conf|::LENDER_SELECTED {
         false -> ANC_ERR_MISSING_PARENT,
         true -> {
-            let is_root: bool = child.lender_kind == |conf|::LENDER_OWNER || child.lender_kind == |conf|::LENDER_INCOMING || child.lender_kind == |conf|::LENDER_PROVIDER
+            let is_root: bool8 = child.lender_kind == |conf|::LENDER_OWNER || child.lender_kind == |conf|::LENDER_INCOMING || child.lender_kind == |conf|::LENDER_PROVIDER
                 || (child.lender_kind == |conf|::LENDER_SELECTED && child.selected_count == 0u64);
             match is_root {
                 true -> ANC_OK_FALSE,

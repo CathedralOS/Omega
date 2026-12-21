@@ -27,7 +27,7 @@ public machine parse_selected(
     pages: @mutable [ParsedSource]
 ) -> BatchResult
     crashes? Trap {
-    let explicit: bool = selection.kind == |sources|::SEL_EXPLICIT && selection.flag_len == files.length && files.length <= |sources|::SRC_MAX_FILES;
+    let explicit: bool8 = selection.kind == |sources|::SEL_EXPLICIT && selection.flag_len == files.length && files.length <= |sources|::SRC_MAX_FILES;
     transition {
         !explicit && selection.kind != |sources|::SEL_ALL -> BatchResult::InvalidSource,
         first_page == 0u32 -> BatchResult::PageCapacity,

@@ -167,7 +167,7 @@ public data TypeEvidence [copy] {
     case None;
     case ArrayExtent(expected: u64, supplied: u64);
     // Resolved domain symbols. Zero denotes an unqualified carrier.
-    case BindingDomain(expected: u32, supplied: u32, assigned: bool);
+    case BindingDomain(expected: u32, supplied: u32, assigned: bool8);
     // The scalar types are already on TypeRefusal. Retain the receiving
     // position here so consumers never need to reconstruct it from syntax.
     case ExplicitIntegerLiteral;
@@ -214,7 +214,7 @@ public data DomainIndex [copy] {
 
 public data DomainPredicate [copy] {
     indices: |rel|::PageHandleSpan;
-    direct_const_indices: bool;
+    direct_const_indices: bool8;
     // Sealed whole-subject observation retained for an installed byte domain.
     byte_mask: u8;
     arithmetic_policy: u8;
@@ -243,8 +243,8 @@ public data PolicyOperator [copy] {
     owner: u32;
     right_owner: u32;
     spelling: u8;
-    left: bool;
-    right: bool;
+    left: bool8;
+    right: bool8;
 }
 
 // Content and Nat are declaration identities from the selected toolchain
@@ -281,12 +281,12 @@ public data WaitingContract [copy] {
 // Aliases with the same parameter and result types share a pool entry.
 // Keep the original signature symbol when an alias is named on another page.
 public data CallableContract [copy] {
-    may_diverge: bool;
+    may_diverge: bool8;
     signature: u32;
-    service_reach_is_explicit: bool;
+    service_reach_is_explicit: bool8;
     // True only for the closed signature fragment with no additional
     // promises to prove when substituting a named machine.
-    plain_closed: bool;
+    plain_closed: bool8;
 }
 
 // The receiver helper returns the Build loan. Registration borrows
@@ -312,7 +312,7 @@ public data RootBindingRequest [copy] {
 public data ProductOperand [copy] {
     name: u32;
     written: |rel|::SyntaxSpan;
-    applied: bool;
+    applied: bool8;
 }
 
 // Product scope resolves the subject and optional second operand. A
@@ -351,7 +351,7 @@ public data BuildSelection [copy] {
 public machine valid_test_group(
     typed: @TypedSyntaxSideTable,
     row: BuildSelection
-) -> bool {
+) -> bool8 {
     let requirement: ProductOperand = row.operands.subject;
     let adapter: ProductOperand = row.operands.provider;
     let target: |rel|::SyntaxSpan = row.operands.source_span.span;
@@ -382,7 +382,7 @@ public data FieldApplication [copy] {
 }
 
 public data ResultLifetimeDeps [copy] {
-    has_binder: bool;
+    has_binder: bool8;
     param_mask: u64;
 }
 
@@ -396,7 +396,7 @@ public const BOUNDARY_CRASH_GUARANTEED: u8 = 4u8;
 public data DeclaredBoundary [copy] {
     case Absent;
     case Unsupported;
-    case Method(first: u32, count: u32, result: |rel|::SyntaxSpan, terminates_guarantee: bool);
+    case Method(first: u32, count: u32, result: |rel|::SyntaxSpan, terminates_guarantee: bool8);
 }
 
 public data BoundaryTypes {
@@ -434,7 +434,7 @@ public machine begin_field_selection(
 public machine select_field_once(
     selection: @mutable FieldSelection,
     symbol: u32
-) -> bool {
+) -> bool8 {
     let index: u64 = symbol as u64;
     transition index > 0 && index <= MAX_TYPED_SYMBOLS && selection.epoch != 0 {
         false -> false,
@@ -462,7 +462,7 @@ public machine select_field_once(
 public machine field_selected(
     selection: @FieldSelection,
     slot: u64
-) -> bool {
+) -> bool8 {
     let word: u64 = slot / 64;
     slot < MAX_TYPED_SYMBOLS && word < selection.words.length && selection.epoch != 0 && selection.epochs[word] == selection.epoch && (selection.words[word] & (1u64 << ((slot % 64) as u8))) != 0
 }
@@ -508,7 +508,7 @@ public data TypedSyntaxSideTable {
     // belongs to the declaration, independent of the active source page.
     byte_field_domains: [u32; MAX_TYPED_SYMBOLS];
     atomic_domains: [u32; MAX_TYPED_SYMBOLS];
-    numeric_policy_modules: [bool; MAX_TYPED_SYMBOLS];
+    numeric_policy_modules: [bool8; MAX_TYPED_SYMBOLS];
     // Indexed by the exact requirement symbol, including overloaded names.
     // Only ordinary, normally returning boundary signatures can use this lane.
     boundary_types: BoundaryTypes;
@@ -554,14 +554,14 @@ public data TypedSyntaxSideTable {
     empty_data: [u32; MAX_EMPTY_DATA];
     empty_data_count: u64;
     metrics: TypedMetrics;
-    initialized: bool;
+    initialized: bool8;
 }
 
 public machine domain_arity_matches(
     typed: @TypedSyntaxSideTable,
     symbol: u32,
     arity: u32
-) -> bool {
+) -> bool8 {
     symbol > 0 && (symbol as u64) <= MAX_TYPED_SYMBOLS && typed.domain_predicates[(symbol - 1) as u64].indices.count == arity
 }
 
@@ -570,7 +570,7 @@ public machine domain_arity_matches(
 public machine valid_data_application(
     typed: @TypedSyntaxSideTable,
     receiver: u32
-) -> bool {
+) -> bool8 {
     let owner: u64 = type_data_a(@typed.pool, receiver) as u64;
     let first: u64 = type_data_b(@typed.pool, receiver) as u64;
     let count: u64 = type_data_c(@typed.pool, receiver) as u64;
@@ -592,7 +592,7 @@ machine field_application_bucket(
 
 machine field_application_index_fresh(
     typed: @TypedSyntaxSideTable
-) -> bool {
+) -> bool8 {
     typed.field_application_epoch != 0u16 && typed.field_application_indexed_count == typed.field_application_count
 }
 
@@ -683,7 +683,7 @@ public machine append_field_application(
     receiver: u32,
     symbol: u32,
     type_id: u32
-) -> bool {
+) -> bool8 {
     let slot: u64 = typed.field_application_count;
     transition slot < MAX_TYPES {
         false -> false,
@@ -760,7 +760,7 @@ public machine applied_field_type(
 public machine is_variant(
     typed: @TypedSyntaxSideTable,
     symbol: u32
-) -> bool {
+) -> bool8 {
     symbol > 0 && (symbol as u64) <= MAX_TYPED_SYMBOLS && typed.variant_owner[(symbol - 1) as u64] != 0
 }
 
@@ -770,7 +770,7 @@ public machine case_matches_subject(
     typed: @TypedSyntaxSideTable,
     variant: u32,
     subject_type: u32
-) -> bool {
+) -> bool8 {
     transition variant > 0 && (variant as u64) <= MAX_TYPED_SYMBOLS {
         false -> false,
         true -> {
@@ -802,7 +802,7 @@ public machine case_matches_subject(
 
 public machine is_ok(
     typed: @TypedSyntaxSideTable
-) -> bool {
+) -> bool8 {
     typed.refusal.kind == TYPE_REFUSAL_NONE
 }
 
@@ -885,7 +885,7 @@ public machine runtime_types_compatible(
     pool: @TypePool,
     expected: u32,
     actual: u32
-) -> bool {
+) -> bool8 {
     let required: RuntimeType = runtime_type(pool, expected);
     transition type_kind(pool, expected) == TY_KIND_POLICY_INTEGER {
         true -> required.carrier != TYPE_NONE && (actual == expected || actual == required.carrier),
@@ -917,14 +917,14 @@ public machine reference_carrier(
 // The default layout of a standalone scalar is distinct from the placement of
 // a record field. An unknown target or layout policy must stay unresolved.
 public data LayoutQueryResult [copy] {
-    known: bool;
+    known: bool8;
     bytes: u64;
 }
 
 public machine primitive_layout_query(
     pool: @TypePool,
     subject: u32,
-    alignment: bool
+    alignment: bool8
 ) -> LayoutQueryResult {
     match primitive_geometry(pool, subject, false) {
         PrimitiveGeometry::Known { size, align } ->
@@ -947,10 +947,10 @@ public data PrimitiveGeometry [copy] {
 public machine primitive_geometry(
     pool: @TypePool,
     subject: u32,
-    field: bool
+    field: bool8
 ) -> PrimitiveGeometry {
     let wrapper: u8 = type_kind(pool, subject);
-    let wrapped: bool = wrapper == TY_KIND_POLICY_INTEGER || wrapper == TY_KIND_CONST_INTEGER;
+    let wrapped: bool8 = wrapper == TY_KIND_POLICY_INTEGER || wrapper == TY_KIND_CONST_INTEGER;
     let carrier: u32 = match wrapped {
         true -> type_data_a(pool, subject),
         false -> subject
@@ -1052,7 +1052,7 @@ public machine type_data_c(
 public machine boolean_family(
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     symbol: u32
-) -> bool {
+) -> bool8 {
     let index: u64 = symbol as u64;
     index > 0 && index <= resolved.symbol_count as u64 && index <= resolved.symbol_kind.length && resolved.symbol_kind[index - 1] == |symbols|::KIND_BUILTIN_TYPE
         && |symbols|::name_equals(@resolved.names, resolved.symbol_name[index - 1], "bool")
@@ -1086,7 +1086,7 @@ public machine bound_record_layout(
     pool: @TypePool,
     app: |record_layouts|::Application,
     target: u32
-) -> bool {
+) -> bool8 {
     let selected: RecordLayoutSelection = select_record_layout(resolved, pool, app.record_type);
     let names: u32 = resolved.names.count;
     selected.plan_symbol != |symbols|::SYMBOL_NONE && selected.schema_type == app.schema_type && selected.policy_name == app.policy_name && target != 0
@@ -1175,7 +1175,7 @@ public machine boolean_width(
 public machine is_boolean_type(
     pool: @TypePool,
     type_id: u32
-) -> bool {
+) -> bool8 {
     type_id == TYPE_BOOL || boolean_width(pool, type_id) != 0
 }
 
@@ -1188,7 +1188,7 @@ public machine closed_boolean_application(
     reference: u64,
     arguments: u32,
     lifetimes: u32
-) -> bool {
+) -> bool8 {
     transition {
         arguments != 1 || lifetimes != 0 || reference == 0 || reference > resolved.type_syms.length || reference > typed.type_ref_types.length -> false,
         _ -> {
@@ -1205,7 +1205,7 @@ public machine closed_boolean_application(
 public machine is_int_type(
     pool: @TypePool,
     type_id: u32
-) -> bool {
+) -> bool8 {
     let kind: u8 = type_kind(pool, type_id);
     kind == TY_KIND_INT || kind == TY_KIND_UNTYPED_INT
 }
@@ -1213,7 +1213,7 @@ public machine is_int_type(
 public machine is_float_type(
     pool: @TypePool,
     type_id: u32
-) -> bool {
+) -> bool8 {
     let kind: u8 = type_kind(pool, type_id);
     kind == TY_KIND_FLOAT || kind == TY_KIND_UNTYPED_FLOAT
 }
@@ -1221,7 +1221,7 @@ public machine is_float_type(
 public machine is_numeric_type(
     pool: @TypePool,
     type_id: u32
-) -> bool {
+) -> bool8 {
     is_int_type(pool, type_id) || is_float_type(pool, type_id)
 }
 
@@ -1256,7 +1256,7 @@ machine boundary_bucket(
 
 machine boundary_index_fresh(
     typed: @TypedSyntaxSideTable
-) -> bool {
+) -> bool8 {
     typed.boundary_epoch != 0u16 && typed.boundary_indexed_count == typed.boundary_count && typed.boundary_count <= MAX_TYPES
 }
 
@@ -1308,7 +1308,7 @@ machine insert_boundary_bucket(
             true -> {},
             false -> {
                 let word: u32 = buckets[bucket];
-                let occupied: bool = (word >> 16u32) == (epoch as u32) && (word & 65535u32) != 0u32;
+                let occupied: bool8 = (word >> 16u32) == (epoch as u32) && (word & 65535u32) != 0u32;
                 transition occupied {
                     false -> {
                         buckets[bucket] = ((epoch as u32) << 16u32) | (app_id & 65535u32);
@@ -1508,7 +1508,7 @@ public machine applied_boundary_signature(
 
 public machine description_route(
     route: |symbols|::CallRoute
-) -> bool {
+) -> bool8 {
     route.kind == |symbols|::CALL_PRODUCT && (route.operation == |build_ops|::BUILD_OP_PARAMETER_DESCRIPTION || route.operation == |build_ops|::BUILD_OP_FIELD_DESCRIPTION
         || route.operation == |build_ops|::BUILD_OP_CASE_DESCRIPTION)
 }
@@ -1518,7 +1518,7 @@ public machine description_route(
 public machine valid_description(
     typed: @TypedSyntaxSideTable,
     row: BuildSelection
-) -> bool {
+) -> bool8 {
     let recording: |build_ops|::ProductRecordingOperation = |build_ops|::build_op_product_recording_operation(row.route.operation);
     let operand: ProductOperand = row.operands.subject;
     let signature: u32 = applied_boundary_signature(typed, row.commit);
@@ -1551,7 +1551,7 @@ public machine valid_description(
 public machine reference_access_forms(
     parent: u32,
     lent: u32
-) -> bool {
+) -> bool8 {
     parent <= REF_ACCESS_WRITE_ONLY && lent <= REF_ACCESS_WRITE_ONLY && |semantics|::ref_access_forms(parent as u8, lent as u8)
 }
 
@@ -1559,7 +1559,7 @@ public machine accepts_runtime_argument(
     pool: @TypePool,
     formal: u32,
     actual: u32
-) -> bool {
+) -> bool8 {
     runtime_types_compatible(pool, formal, actual) || lends_shared_argument(pool, formal, actual)
 }
 
@@ -1567,7 +1567,7 @@ public machine accepts_call_argument(
     pool: @TypePool,
     formal: u32,
     actual: u32
-) -> bool {
+) -> bool8 {
     types_compatible(pool, formal, actual) || lends_shared_argument(pool, formal, actual)
 }
 
@@ -1577,7 +1577,7 @@ machine lends_shared_argument(
     pool: @TypePool,
     formal: u32,
     actual: u32
-) -> bool {
+) -> bool8 {
     let referent: u32 = type_data_a(pool, formal);
     let access: u32 = type_data_b(pool, actual);
     transition {
@@ -1595,7 +1595,7 @@ machine lends_shared_argument(
 public machine is_empty_data(
     typed: @TypedSyntaxSideTable,
     type_id: u32
-) -> bool {
+) -> bool8 {
     let limit: u64 = match typed.empty_data_count <= MAX_EMPTY_DATA {
         true -> typed.empty_data_count,
         false -> MAX_EMPTY_DATA
@@ -1610,7 +1610,7 @@ public machine is_empty_data(
         type_id: u32,
         offset: u64,
         limit: u64
-    ) -> bool
+    ) -> bool8
         requires offset <= limit && limit <= MAX_EMPTY_DATA && limit <= typed.empty_data.length
         terminates by limit - offset {
         transition offset < limit {
@@ -1627,14 +1627,14 @@ public machine is_empty_data(
 public machine is_never_type(
     typed: @TypedSyntaxSideTable,
     type_id: u32
-) -> bool {
+) -> bool8 {
     type_id == TYPE_NEVER || is_empty_data(typed, type_id)
 }
 
 public machine record_empty_data(
     typed: @mutable TypedSyntaxSideTable,
     type_id: u32
-) -> bool {
+) -> bool8 {
     transition {
         type_id == TYPE_NONE -> false,
         is_empty_data(typed, type_id) -> true,
@@ -1652,7 +1652,7 @@ public machine types_compatible(
     pool: @TypePool,
     expected: u32,
     actual: u32
-) -> bool {
+) -> bool8 {
     transition expected == TYPE_NONE || actual == TYPE_NONE {
         true -> false,
         false -> {
@@ -1728,7 +1728,7 @@ machine same_arguments(
     a: u32,
     b: u32,
     count: u32
-) -> bool {
+) -> bool8 {
     let first: u64 = a as u64;
     let second: u64 = b as u64;
     let size: u64 = count as u64;
@@ -1744,7 +1744,7 @@ machine same_arguments(
         a: @[u32],
         b: @[u32],
         index: u64
-    ) -> bool
+    ) -> bool8
         requires index <= a.length
         terminates by a.length - index {
         transition {
@@ -1762,7 +1762,7 @@ machine same_type(
     a: u32,
     b: u32,
     c: u32
-) -> bool
+) -> bool8
     requires slot < MAX_TYPES {
     transition {
         pool.kind[slot] != kind -> false,
@@ -1790,7 +1790,7 @@ public machine portable_boundary_receiver(
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     pool: @TypePool,
     receiver: u32
-) -> bool {
+) -> bool8 {
     type_kind(pool, receiver) == TY_KIND_GENERIC_INSTANCE && closed_argument(resolved, pool, receiver, true) == receiver
 }
 
@@ -1798,7 +1798,7 @@ public machine portable_boundary_receiver(
 // fields can append more applications, but never changes earlier children.
 public data StoredArgumentClosure {
     checked: u64;
-    closed: [bool; MAX_TYPES];
+    closed: [bool8; MAX_TYPES];
 }
 
 public machine closed_stored_application(
@@ -1806,7 +1806,7 @@ public machine closed_stored_application(
     pool: @TypePool,
     receiver: u32,
     closure: @mutable StoredArgumentClosure
-) -> bool {
+) -> bool8 {
     let limit: u64 = receiver as u64;
     let used: u64 = pool.count as u64;
     transition {
@@ -1842,7 +1842,7 @@ machine closed_argument(
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     pool: @TypePool,
     ty: u32,
-    boundary: bool
+    boundary: bool8
 ) -> u32 {
     let kind: u8 = type_kind(pool, ty);
     let limit: u64 = ty as u64;
@@ -1850,7 +1850,7 @@ machine closed_argument(
         limit == 0 || limit > MAX_TYPES || (kind != TY_KIND_REFERENCE && kind != TY_KIND_SLICE && kind != TY_KIND_ARRAY && kind != TY_KIND_GENERIC_INSTANCE) ->
             TYPE_NONE,
         _ -> {
-            mutable closed: [bool; MAX_TYPES];
+            mutable closed: [bool8; MAX_TYPES];
             scan_closed_argument(resolved, pool, @mutable closed[..], 0, limit, boundary)
         }
     }
@@ -1859,10 +1859,10 @@ machine closed_argument(
 machine scan_closed_argument(
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     pool: @TypePool,
-    closed: @mutable [bool],
+    closed: @mutable [bool8],
     slot: u64,
     limit: u64,
-    boundary: bool
+    boundary: bool8
 ) -> u32
     requires slot < limit && limit <= MAX_TYPES && limit <= closed.length
     terminates by limit - slot {
@@ -1870,12 +1870,12 @@ machine scan_closed_argument(
     let a: u64 = pool.data_a[slot] as u64;
     let b: u32 = pool.data_b[slot];
     let count: u32 = pool.data_c[slot];
-    let child: bool = a > 0 && a <= slot && closed[a - 1];
+    let child: bool8 = a > 0 && a <= slot && closed[a - 1];
     let owner: u8 = match boundary && slot + 1 == limit {
         true -> |symbols|::KIND_TRAIT,
         false -> |symbols|::KIND_DATA
     };
-    let valid: bool = match {
+    let valid: bool8 = match {
         kind == TY_KIND_REFERENCE -> !boundary && child && (b == REF_ACCESS_SHARED || b == REF_ACCESS_MUTABLE),
         kind == TY_KIND_SLICE -> child,
         kind == TY_KIND_CONST_INTEGER -> a == (TYPE_U64 as u64) && slot + 1 < limit,
@@ -1895,10 +1895,10 @@ machine scan_closed_argument(
 
     machine arguments(
         pool: @TypePool,
-        closed: @[bool],
+        closed: @[bool8],
         index: u64,
         remaining: u64
-    ) -> bool
+    ) -> bool8
         terminates by remaining {
         transition {
             remaining == 0 -> true,
@@ -1960,7 +1960,7 @@ public machine scalar_array_extent(
 }
 
 data LengthProbeResult [copy] {
-    found: bool;
+    found: bool8;
     slot: u64;
     bucket: u64;
 }
@@ -2125,7 +2125,7 @@ public machine intern_array(
 machine same_length(
     first: FixedArrayLength,
     second: FixedArrayLength
-) -> bool {
+) -> bool8 {
     match (first, second) {
         (FixedArrayLength::Literal { value as a }, FixedArrayLength::Literal { value as b }) -> a == b,
         (FixedArrayLength::ConstParameter { symbol as a }, FixedArrayLength::ConstParameter { symbol as b }) -> a == b,
@@ -2224,7 +2224,7 @@ machine bump_type_epoch(
 }
 
 data TypeProbeResult [copy] {
-    found: bool;
+    found: bool8;
     type_id: u32;
     bucket: u64;
 }
@@ -2454,7 +2454,7 @@ public machine find_generic_instance(
         pool: @TypePool,
         start: u64,
         args: @[u32]
-    ) -> bool {
+    ) -> bool8 {
         let count: u64 = args.length;
         let used: u64 = pool.args_count as u64;
         transition start <= pool.args.length && count <= pool.args.length - start && start + count <= used {
@@ -2467,7 +2467,7 @@ public machine find_generic_instance(
             start: u64,
             args: @[u32],
             offset: u64
-        ) -> bool
+        ) -> bool8
             requires offset <= args.length && start <= pool.args.length && args.length <= pool.args.length - start
             terminates by args.length - offset {
             transition offset < args.length {
@@ -2538,7 +2538,7 @@ public machine find_generic_instance(
 public machine append_type_arg(
     pool: @mutable TypePool,
     arg_type: u32
-) -> bool {
+) -> bool8 {
     let slot: u64 = pool.args_count as u64;
     transition slot < MAX_TYPE_ARGS {
         true -> {
@@ -2556,7 +2556,7 @@ public machine init_typed_side_table(
     typed.projection = ProjectionSymbols { .. };
     typed.policy_operators = zero_value::<[PolicyOperator; MAX_TYPED_SYMBOLS]>();
     typed.result_lifetime_deps = zero_value::<[ResultLifetimeDeps; MAX_TYPED_SYMBOLS]>();
-    typed.numeric_policy_modules = zero_value::<[bool; MAX_TYPED_SYMBOLS]>();
+    typed.numeric_policy_modules = zero_value::<[bool8; MAX_TYPED_SYMBOLS]>();
     typed.pool.count = 0u32;
     typed.pool.length_count = 0;
     bump_length_epoch(@mutable typed.pool);
@@ -2660,7 +2660,7 @@ public machine accepts_byte_literal(
     pool: @TypePool,
     id: u32,
     length: u64
-) -> bool {
+) -> bool8 {
     let kind: u8 = type_kind(pool, id);
     let inner: u32 = type_data_a(pool, id);
     transition {

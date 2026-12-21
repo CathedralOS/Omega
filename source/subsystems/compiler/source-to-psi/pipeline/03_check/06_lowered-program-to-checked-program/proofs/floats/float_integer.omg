@@ -37,7 +37,7 @@ public data FloatIntCandidatePlan [copy] {
 machine row_precedes(
     left: FloatIntKeyRow,
     right: FloatIntKeyRow
-) -> bool {
+) -> bool8 {
     left.key < right.key || (left.key == right.key && left.fact_index < right.fact_index)
 }
 
@@ -144,7 +144,7 @@ machine dedup_earliest_key_rows(
         true -> write_count,
         false -> {
             let candidate: FloatIntKeyRow = rows[read_index];
-            let keep: bool = match write_count == 0u64 {
+            let keep: bool8 = match write_count == 0u64 {
                 true -> true,
                 false -> rows[write_count - 1u64].key != candidate.key
             };

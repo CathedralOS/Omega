@@ -35,7 +35,7 @@ public data PredicateExpressionRow [copy] {
     right_child: u32;
     symbol: u32;
     symbol_kind: u32;
-    is_single_builtin_spelling: bool;
+    is_single_builtin_spelling: bool8;
 }
 
 public data TypePredicateRetainResult [copy] {
@@ -99,7 +99,7 @@ machine classify_type_role(
                                 match row.symbol == PREDICATE_ABSENT {
                                     true -> ROLE_VALUE,
                                     false -> {
-                                        let is_direct_type: bool = row.symbol_kind == PREDICATE_SYMBOL_BUILTIN_TYPE || row.symbol_kind == PREDICATE_SYMBOL_DATA
+                                        let is_direct_type: bool8 = row.symbol_kind == PREDICATE_SYMBOL_BUILTIN_TYPE || row.symbol_kind == PREDICATE_SYMBOL_DATA
                                             || row.symbol_kind == PREDICATE_SYMBOL_DOMAIN;
                                         match is_direct_type {
                                             true -> ROLE_TYPE,
@@ -113,7 +113,7 @@ machine classify_type_role(
                                 }
                             },
                             false -> {
-                                let is_wrapper: bool = row.expression_kind == EXPR_KIND_BORROW || row.expression_kind == EXPR_KIND_SINGLE_ELEMENT_ARRAY;
+                                let is_wrapper: bool8 = row.expression_kind == EXPR_KIND_BORROW || row.expression_kind == EXPR_KIND_SINGLE_ELEMENT_ARRAY;
                                 transition !is_wrapper {
                                     true -> ROLE_VALUE,
                                     false -> walk_role(expression_table, bitmap, row.left_child, depth + 1u32)
@@ -134,7 +134,7 @@ public machine has_type_role(
     expressions: @[PredicateExpressionRow],
     type_parameter_bitmap: @[u64],
     expression_index: u32
-) -> bool {
+) -> bool8 {
     classify_type_role(expressions, type_parameter_bitmap, expression_index) == ROLE_TYPE
 }
 
@@ -206,7 +206,7 @@ public machine retain_type_predicate_operands(
                         },
                     false -> {
                         let row: PredicateExpressionRow = expression_table[slot];
-                        let is_equality: bool = row.expression_kind == EXPR_KIND_BINARY_EQUAL || row.expression_kind == EXPR_KIND_BINARY_NOT_EQUAL;
+                        let is_equality: bool8 = row.expression_kind == EXPR_KIND_BINARY_EQUAL || row.expression_kind == EXPR_KIND_BINARY_NOT_EQUAL;
                         transition !is_equality {
                             true -> retain_loop(expression_table, candidates, candidate_index + 1u64, bitmap, materialized_count),
                             false -> {
@@ -221,8 +221,8 @@ public machine retain_type_predicate_operands(
                                             materialized_count: 0u32
                                         },
                                     false -> {
-                                        let left_is_type: bool = left_role == ROLE_TYPE;
-                                        let right_is_type: bool = right_role == ROLE_TYPE;
+                                        let left_is_type: bool8 = left_role == ROLE_TYPE;
+                                        let right_is_type: bool8 = right_role == ROLE_TYPE;
                                         transition !left_is_type && !right_is_type {
                                             true -> retain_loop(expression_table, candidates, candidate_index + 1u64, bitmap, materialized_count),
                                             false -> {
@@ -246,7 +246,7 @@ public machine retain_type_predicate_operands(
                                                             false -> row.left_child
                                                         };
                                                         let value_slot: u64 = value_index as u64;
-                                                        let is_shadowed_builtin: bool = value_index != PREDICATE_ABSENT && value_slot < expression_table.length
+                                                        let is_shadowed_builtin: bool8 = value_index != PREDICATE_ABSENT && value_slot < expression_table.length
                                                             && expression_table[value_slot].expression_kind == EXPR_KIND_NAME && expression_table[value_slot].is_single_builtin_spelling
                                                             && expression_table[value_slot].symbol != PREDICATE_ABSENT;
                                                         match is_shadowed_builtin {

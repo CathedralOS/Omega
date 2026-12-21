@@ -44,12 +44,12 @@ public data ApplicationScopePlan [copy] {
     handle spans.
 */
 public machine classify_closed_application_precheck(
-    is_generic: bool,
-    has_base_info: bool,
+    is_generic: bool8,
+    has_base_info: bool8,
     arg_count: u64,
     param_count: u64,
-    has_type_equations: bool,
-    has_pending_const_op: bool
+    has_type_equations: bool8,
+    has_pending_const_op: bool8
 ) -> u8 {
     match is_generic && has_base_info {
         false -> APP_PREP_SKIP_NOT_GENERIC_DATA,
@@ -66,8 +66,8 @@ public machine classify_closed_application_precheck(
 }
 
 machine scan_scope_plan_step(
-    param_is_const: @[bool],
-    arg_is_const_expr: @[bool],
+    param_is_const: @[bool8],
+    arg_is_const_expr: @[bool8],
     limit: u64,
     idx: u64,
     const_count: u64
@@ -110,8 +110,8 @@ machine scan_scope_plan_step(
     refusing `ConstExpression` arguments passed to type parameters.
 */
 public machine plan_application_scope_and_type_args(
-    param_is_const: @[bool],
-    arg_is_const_expr: @[bool]
+    param_is_const: @[bool8],
+    arg_is_const_expr: @[bool8]
 ) -> ApplicationScopePlan {
     match param_is_const.length <= arg_is_const_expr.length {
         true -> scan_scope_plan_step(param_is_const, arg_is_const_expr, param_is_const.length, 0u64, 0u64),
@@ -126,7 +126,7 @@ public machine plan_application_scope_and_type_args(
 public machine classify_const_argument_node(
     node_kind: u8,
     spelling_kind: u8,
-    expected_is_bool: bool
+    expected_is_bool: bool8
 ) -> u8 {
     match node_kind == ARG_NODE_NAMED {
         true ->
@@ -152,7 +152,7 @@ public machine classify_const_argument_node(
 */
 public machine resolve_monomorphizable_cache(
     cached_state: u8,
-    fresh_result: bool
+    fresh_result: bool8
 ) -> u8 {
     match cached_state == MONO_CACHE_UNKNOWN {
         false -> cached_state,

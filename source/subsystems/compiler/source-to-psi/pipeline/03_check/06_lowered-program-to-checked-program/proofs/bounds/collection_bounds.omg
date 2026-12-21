@@ -9,7 +9,7 @@ public machine valid_view(
     facts: @|types|::LoweredTypes,
     base: u32,
     result: u32
-) -> bool {
+) -> bool8 {
     let source: u32 = |types|::reference_carrier(@facts.pool, base);
     let kind: u8 = |types|::type_kind(@facts.pool, source);
     let element: u32 = |types|::type_data_a(@facts.pool, source);
@@ -43,13 +43,13 @@ public machine window(
     let stop: |bounds|::Operand = endpoint(program, facts, verdict, instruction.imm_u64, length);
     // Parameter comparisons distinguish a scalar from a collection's length.
     // Both an omitted stop and an explicit items.length observe a length.
-    let start_length: bool = measures_length(program, instruction.arg_b as u64);
-    let stop_length: bool = instruction.imm_u64 == 0 || measures_length(program, instruction.imm_u64);
+    let start_length: bool8 = measures_length(program, instruction.arg_b as u64);
+    let stop_length: bool8 = instruction.imm_u64 == 0 || measures_length(program, instruction.imm_u64);
     let stop_unwrapped: u64 = match instruction.imm_u64 > 0u64 && instruction.imm_u64 <= program.insts.length {
         true -> |bounds|::unique_immutable_init(program, instruction.imm_u64 as u32) as u64,
         false -> 0u64
     };
-    let stop_is_sum: bool = stop_unwrapped > 0u64 && stop_unwrapped <= program.insts.length && (stop_unwrapped - 1u64) < verdict.exact_arithmetic_proved.length
+    let stop_is_sum: bool8 = stop_unwrapped > 0u64 && stop_unwrapped <= program.insts.length && (stop_unwrapped - 1u64) < verdict.exact_arithmetic_proved.length
         && verdict.exact_arithmetic_proved[stop_unwrapped - 1u64] && program.insts[stop_unwrapped - 1u64].op == |ir|::OP_ADD && program.insts[stop_unwrapped - 1u64].type_id == |types|::TYPE_U64;
     let stop_sum_a: u32 = match stop_is_sum {
         true -> program.insts[stop_unwrapped - 1u64].arg_a,
@@ -99,7 +99,7 @@ public machine window(
             ),
         false -> |bounds|::DifferenceBound { .. }
     };
-    let branch_diff_ok: bool = branch_diff_direct.proved || (branch_diff_any.proved && ((branch_diff_any.upper_local != 0u32 && ordered(parameter_order(
+    let branch_diff_ok: bool8 = branch_diff_direct.proved || (branch_diff_any.proved && ((branch_diff_any.upper_local != 0u32 && ordered(parameter_order(
         program,
         machine_idx,
         branch_diff_any.upper_local,
@@ -107,7 +107,7 @@ public machine window(
         length.local,
         true
     ))) || (branch_diff_any.upper_range.known && extent.known && branch_diff_any.upper_range.maximum <= extent.minimum)));
-    let stop_le_length: bool = instruction.imm_u64 == 0 || ordered(order(program, machine_idx, stop, stop_length, length, true, branches, positive, negative))
+    let stop_le_length: bool8 = instruction.imm_u64 == 0 || ordered(order(program, machine_idx, stop, stop_length, length, true, branches, positive, negative))
         || (sum_upper_local != 0u32 && ordered(parameter_order(program, machine_idx, sum_upper_local, false, length.local, true))) || branch_diff_ok
         || peer_length_bound(program, machine_idx, stop, length, branches, positive, negative);
     let sum_delta: u32 = match stop_is_sum && start.local != 0u32 && start.delta == 0i128 {
@@ -154,7 +154,7 @@ machine peer_length_bound(
     branches: @[|bounds|::Branch],
     positive: @|bounds|::BlockSet,
     negative: @|bounds|::BlockSet
-) -> bool {
+) -> bool8 {
     transition machine_idx == 0u32 || length.local == |ir|::LOCAL_NONE || program.comparison_count == 0u64 || program.comparison_count > program.comparisons.length {
         true -> false,
         false -> scan_peers(program, (machine_idx - 1u32) as u64, stop, length, branches, positive, negative, program.comparison_count)
@@ -169,7 +169,7 @@ machine peer_length_bound(
         positive: @|bounds|::BlockSet,
         negative: @|bounds|::BlockSet,
         remaining: u64
-    ) -> bool
+    ) -> bool8
         requires remaining <= program.comparisons.length
         terminates by remaining {
         transition remaining == 0u64 {
@@ -185,7 +185,7 @@ machine peer_length_bound(
                             _ -> |ir|::LOCAL_NONE
                         }
                 };
-                let peer_ok: bool = peer_local != |ir|::LOCAL_NONE && ordered(|bounds|::relative(
+                let peer_ok: bool8 = peer_local != |ir|::LOCAL_NONE && ordered(|bounds|::relative(
                     branches,
                     positive,
                     negative,
@@ -218,13 +218,13 @@ machine endpoint(
 machine measures_length(
     program: @|ir|::LoweredProgram,
     id: u64
-) -> bool {
+) -> bool8 {
     id > 0 && id <= program.insts.length && id <= program.inst_count as u64 && program.insts[id - 1].op == |ir|::OP_COLLECTION_LENGTH
 }
 
 machine ordered(
     relation: |bounds|::Order
-) -> bool {
+) -> bool8 {
     !relation.greater && (relation.less || relation.equal)
 }
 
@@ -232,9 +232,9 @@ machine order(
     program: @|ir|::LoweredProgram,
     machine_idx: u32,
     left: |bounds|::Operand,
-    left_length: bool,
+    left_length: bool8,
     right: |bounds|::Operand,
-    right_length: bool,
+    right_length: bool8,
     branches: @[|bounds|::Branch],
     positive: @|bounds|::BlockSet,
     negative: @|bounds|::BlockSet
@@ -261,9 +261,9 @@ machine parameter_order(
     program: @|ir|::LoweredProgram,
     machine_idx: u32,
     left_local: u32,
-    left_length: bool,
+    left_length: bool8,
     right_local: u32,
-    right_length: bool
+    right_length: bool8
 ) -> |bounds|::Order {
     transition machine_idx == 0u32 || left_local == |ir|::LOCAL_NONE || right_local == |ir|::LOCAL_NONE || program.comparison_count == 0u64 || program.comparison_count > program.comparisons.length {
         true -> |bounds|::Order { less: true, equal: true, greater: true },
@@ -274,9 +274,9 @@ machine parameter_order(
         program: @|ir|::LoweredProgram,
         owner: u64,
         left_local: u32,
-        left_length: bool,
+        left_length: bool8,
         right_local: u32,
-        right_length: bool,
+        right_length: bool8,
         remaining: u64
     ) -> |bounds|::Order
         requires remaining <= program.comparisons.length
@@ -285,9 +285,9 @@ machine parameter_order(
             true -> |bounds|::Order { less: true, equal: true, greater: true },
             false -> {
                 let pair: |ir|::ParameterComparison = program.comparisons[remaining - 1u64];
-                let direct: bool = pair.owner == owner && pair.carrier == |types|::TYPE_U64 && pair.left == left_local && pair.right == right_local
+                let direct: bool8 = pair.owner == owner && pair.carrier == |types|::TYPE_U64 && pair.left == left_local && pair.right == right_local
                     && pair.left_length == left_length && pair.right_length == right_length;
-                let symmetric_eq: bool = pair.owner == owner && pair.carrier == |types|::TYPE_U64 && pair.relation in |ir|::ParameterRelation::Equal
+                let symmetric_eq: bool8 = pair.owner == owner && pair.carrier == |types|::TYPE_U64 && pair.relation in |ir|::ParameterRelation::Equal
                     && pair.left == right_local && pair.right == left_local && pair.left_length == right_length && pair.right_length == left_length;
                 transition direct || symmetric_eq {
                     true ->

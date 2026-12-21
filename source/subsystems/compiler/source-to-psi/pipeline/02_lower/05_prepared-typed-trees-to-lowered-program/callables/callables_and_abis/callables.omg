@@ -23,18 +23,18 @@ public data CallableContractRow [copy] {
 }
 
 public data CallableTypeInput [copy] {
-    source_valid: bool;
+    source_valid: bool8;
     source_handle: u64;
-    has_cached_contract: bool;
+    has_cached_contract: bool8;
     cached_contract_id: u64;
-    is_resolving: bool;
-    has_open_type_params: bool;
-    refined_ceiling_closed: bool;
-    axes_closed: bool;
-    has_authored_reach_ceiling: bool;
+    is_resolving: bool8;
+    has_open_type_params: bool8;
+    refined_ceiling_closed: bool8;
+    axes_closed: bool8;
+    has_authored_reach_ceiling: bool8;
     crash_axis: u64;
-    has_crash_routes: bool;
-    has_rigid_param_or_result: bool;
+    has_crash_routes: bool8;
+    has_rigid_param_or_result: bool8;
     identity_hash: u64;
     lifetime_count: u64;
     signature_hash: u64;
@@ -45,24 +45,24 @@ public data CallableTypeResult [copy] {
     status: u64;
     contract_id: u64;
     contract_count: u64;
-    needed_lifetime_subst: bool;
+    needed_lifetime_subst: bool8;
 }
 
 public data MachineValueInput [copy] {
-    type_ref_valid: bool;
-    is_callable_type: bool;
+    type_ref_valid: bool8;
+    is_callable_type: bool8;
     contract_id: u64;
-    selected_valid: bool;
+    selected_valid: bool8;
     selected_symbol: u64;
     selected_kind: u64;
     selected_parent: u64;
     entry_symbol: u64;
-    has_const_literal: bool;
-    has_evidence_projection: bool;
-    has_selected_app: bool;
-    value_app_valid: bool;
-    conformance_valid: bool;
-    requirement_valid: bool;
+    has_const_literal: bool8;
+    has_evidence_projection: bool8;
+    has_selected_app: bool8;
+    value_app_valid: bool8;
+    conformance_valid: bool8;
+    requirement_valid: bool8;
     target_machine: u64;
     application_hash: u64;
     conformance_hash: u64;
@@ -73,9 +73,9 @@ public data MachineSelectionRow [copy] {
     contract_id: u64;
     machine_id: u64;
     application_hash: u64;
-    has_conformance: bool;
+    has_conformance: bool8;
     conformance_hash: u64;
-    has_requirement: bool;
+    has_requirement: bool8;
     requirement_hash: u64;
 }
 
@@ -83,14 +83,14 @@ public data MachineValueResult [copy] {
     status: u64;
     descriptor_id: u64;
     descriptor_count: u64;
-    reused_descriptor: bool;
+    reused_descriptor: bool8;
 }
 
 public machine require_closed_callable(
-    axes_closed: bool,
-    has_authored_reach_ceiling: bool,
+    axes_closed: bool8,
+    has_authored_reach_ceiling: bool8,
     crash_axis: u64,
-    has_crash_routes: bool
+    has_crash_routes: bool8
 ) -> u64 {
     match !axes_closed || !has_authored_reach_ceiling {
         true -> CB_REJECT,
@@ -258,7 +258,7 @@ machine find_selection_loop(
         false -> count,
         true -> {
             let row: MachineSelectionRow = descriptors[idx];
-            let eq: bool = row.contract_id == target.contract_id && row.machine_id == target.machine_id && row.application_hash == target.application_hash
+            let eq: bool8 = row.contract_id == target.contract_id && row.machine_id == target.machine_id && row.application_hash == target.application_hash
                 && row.has_conformance == target.has_conformance && (!row.has_conformance || row.conformance_hash == target.conformance_hash)
                 && row.has_requirement == target.has_requirement && (!row.has_requirement || row.requirement_hash == target.requirement_hash);
             match eq {
@@ -275,7 +275,7 @@ public machine lower_machine_value(
     descriptor_count: u64
 ) -> MachineValueResult
     requires descriptor_count <= descriptors.length {
-    let invalid_basic: bool = !input.type_ref_valid || !input.is_callable_type || !input.selected_valid || input.has_const_literal || input.has_evidence_projection
+    let invalid_basic: bool8 = !input.type_ref_valid || !input.is_callable_type || !input.selected_valid || input.has_const_literal || input.has_evidence_projection
         || (input.has_selected_app && !input.value_app_valid) || (input.conformance_valid && !input.requirement_valid);
     match invalid_basic {
         true -> MachineValueResult {
@@ -285,7 +285,7 @@ public machine lower_machine_value(
                 reused_descriptor: false
             },
         false -> {
-            let valid_kind: bool = input.selected_kind == SYM_MACHINE || input.selected_kind == SYM_STATE;
+            let valid_kind: bool8 = input.selected_kind == SYM_MACHINE || input.selected_kind == SYM_STATE;
             match !valid_kind {
                 true -> MachineValueResult {
                         status: CB_FOREIGN,

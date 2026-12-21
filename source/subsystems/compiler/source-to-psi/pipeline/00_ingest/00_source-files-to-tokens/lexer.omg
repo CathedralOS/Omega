@@ -350,7 +350,7 @@ machine push(
     end: u64
 ) -> LexResult
     requires start <= 4294967295u64 {
-    let ok: bool = |tokens_ir|::stream_push_raw(tokens, code, start as u32);
+    let ok: bool8 = |tokens_ir|::stream_push_raw(tokens, code, start as u32);
     LexResult {
         status: match ok {
             true -> OK,
@@ -482,7 +482,7 @@ machine ordinary_token(
         },
         byte_class == 1u8 || (first == 46u8 && position < source.length && |identifiers|::is_digit(source[position])) -> {
             let number: |numbers|::NumericSpan = |numbers|::scan_number(source, start);
-            let suffix: bool = number.suffix_start < number.end_offset;
+            let suffix: bool8 = number.suffix_start < number.end_offset;
             let base: u8 = match number.radix {
                 2u8 -> |tokens_ir|::NUM_BASE_BINARY,
                 8u8 -> |tokens_ir|::NUM_BASE_OCTAL,
@@ -556,8 +556,8 @@ machine nested_comment_end(
     transition position < source.length && position + 1u64 < source.length {
         false -> 0u64,
         true -> {
-            let opens: bool = source[position] == 47u8 && source[position + 1u64] == 42u8;
-            let closes: bool = source[position] == 42u8 && source[position + 1u64] == 47u8;
+            let opens: bool8 = source[position] == 47u8 && source[position + 1u64] == 42u8;
+            let closes: bool8 = source[position] == 42u8 && source[position + 1u64] == 47u8;
             transition {
                 opens -> nested_comment_end(source, position + 2u64, depth + 1u64),
                 closes && depth == 1u64 -> position + 2u64,

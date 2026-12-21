@@ -25,15 +25,15 @@ public const EXTENT_UNSUPPORTED: u8 = 3u8;
 
 public data CarrierNode [copy] {
     kind: u8;
-    has_domains: bool;
-    domains_closed: bool;
+    has_domains: bool8;
+    domains_closed: bool8;
     symbol: u32;
-    is_builtin_int: bool;
-    is_builtin_bool: bool;
-    is_canonical_supported: bool;
-    is_closed_data: bool;
-    has_requires_facts: bool;
-    has_closed_array_len: bool;
+    is_builtin_int: bool8;
+    is_builtin_bool: bool8;
+    is_canonical_supported: bool8;
+    is_closed_data: bool8;
+    has_requires_facts: bool8;
+    has_closed_array_len: bool8;
     element_index: u64;
     field_start: u64;
     field_end: u64;
@@ -44,34 +44,34 @@ public data CarrierSubRow [copy] {
     binding_kind: u8;
     target_ref: u64;
     target_symbol: u32;
-    target_valid_non_tparam: bool;
-    target_is_builtin_int: bool;
-    target_is_builtin_bool: bool;
-    target_has_named_ref: bool;
+    target_valid_non_tparam: bool8;
+    target_is_builtin_int: bool8;
+    target_is_builtin_bool: bool8;
+    target_has_named_ref: bool8;
     target_named_ref: u64;
 }
 
 public data CarrierResolution [copy] {
-    supported: bool;
-    requires_checked_eval: bool;
+    supported: bool8;
+    requires_checked_eval: bool8;
 }
 
 public data PendingArgInfo [copy] {
     argument_id: u64;
-    type_ref_valid: bool;
-    is_unevaluated: bool;
-    is_const_expr_literal: bool;
-    has_materialization_source: bool;
-    is_closed_argument: bool;
-    is_pending_range_endpoint: bool;
-    has_existing_recipe: bool;
+    type_ref_valid: bool8;
+    is_unevaluated: bool8;
+    is_const_expr_literal: bool8;
+    has_materialization_source: bool8;
+    is_closed_argument: bool8;
+    is_pending_range_endpoint: bool8;
+    has_existing_recipe: bool8;
 }
 
 public data ExtentExprNode [copy] {
     kind: u8;
     left_child: u64;
     right_child: u64;
-    has_landing: bool;
+    has_landing: bool8;
     carrier_symbol: u32;
     carrier_domain: u32;
 }
@@ -83,13 +83,13 @@ public data ExtentCarrierResult [copy] {
 }
 
 public data OwnerDeclRow [copy] {
-    is_valid: bool;
+    is_valid: bool8;
     refusal_decl: u32;
-    is_demanded: bool;
+    is_demanded: bool8;
 }
 
 public data OwnerCollectResult [copy] {
-    found_owner: bool;
+    found_owner: bool8;
     owner: u32;
     holder_count: u64;
 }
@@ -122,7 +122,7 @@ public machine carrier_requires_predicate_check_with_scratch(
     root: u64,
     stack: @mutable [u64],
     visited: @mutable [u8]
-) -> bool
+) -> bool8
     reaches none {
     match root >= nodes.length {
         true -> false,
@@ -182,7 +182,7 @@ public machine carrier_requires_predicate_check_with_scratch(
         visited: @mutable [u8],
         sp: u64,
         budget: u64
-    ) -> bool
+    ) -> bool8
         requires nodes.length <= stack.length
         requires nodes.length <= visited.length
         requires sp <= stack.length
@@ -260,7 +260,7 @@ public machine carrier_requires_predicate_check(
     nodes: @[CarrierNode],
     field_refs: @[u64],
     root: u64
-) -> bool
+) -> bool8
     requires nodes.length <= 64u64
     reaches none {
     mutable stack: [u64; 64];
@@ -293,7 +293,7 @@ public machine resolve_const_carrier_with_scratch(
     field_refs: @[u64],
     subs: @[CarrierSubRow],
     carrier: u64,
-    allow_aggregate: bool,
+    allow_aggregate: bool8,
     stack: @mutable [u64],
     visited: @mutable [u8]
 ) -> CarrierResolution
@@ -306,9 +306,9 @@ public machine resolve_const_carrier_with_scratch(
         field_refs: @[u64],
         subs: @[CarrierSubRow],
         cur: u64,
-        allow_agg: bool,
-        acc_requires: bool,
-        use_subs: bool,
+        allow_agg: bool8,
+        acc_requires: bool8,
+        use_subs: bool8,
         rem_hops: u64,
         stack: @mutable [u64],
         visited: @mutable [u8]
@@ -322,7 +322,7 @@ public machine resolve_const_carrier_with_scratch(
                 match n.has_domains && !n.domains_closed {
                     true -> CarrierResolution { supported: false, requires_checked_eval: false },
                     false -> {
-                        let req_here: bool = acc_requires || n.has_domains;
+                        let req_here: bool8 = acc_requires || n.has_domains;
                         match n.kind == CARRIER_NAMED {
                             true -> {
                                 let sub_pos: u64 = match use_subs {
@@ -344,7 +344,7 @@ public machine resolve_const_carrier_with_scratch(
                                                                 match allow_agg && sub.target_has_named_ref && sub.target_named_ref < nodes.length
                                                                         && nodes[sub.target_named_ref].is_canonical_supported {
                                                                     true -> {
-                                                                        let pred: bool = carrier_requires_predicate_check_with_scratch(
+                                                                        let pred: bool8 = carrier_requires_predicate_check_with_scratch(
                                                                             nodes,
                                                                             field_refs,
                                                                             sub.target_named_ref,
@@ -365,7 +365,7 @@ public machine resolve_const_carrier_with_scratch(
                                             false ->
                                                 match allow_agg && n.is_canonical_supported {
                                                     true -> {
-                                                        let pred: bool = carrier_requires_predicate_check_with_scratch(nodes, field_refs, cur, stack, visited);
+                                                        let pred: bool8 = carrier_requires_predicate_check_with_scratch(nodes, field_refs, cur, stack, visited);
                                                         CarrierResolution { supported: true, requires_checked_eval: req_here || pred }
                                                     },
                                                     false -> CarrierResolution { supported: false, requires_checked_eval: false }
@@ -378,7 +378,7 @@ public machine resolve_const_carrier_with_scratch(
                                     true ->
                                         match n.is_canonical_supported {
                                             true -> {
-                                                let pred: bool = carrier_requires_predicate_check_with_scratch(nodes, field_refs, cur, stack, visited);
+                                                let pred: bool8 = carrier_requires_predicate_check_with_scratch(nodes, field_refs, cur, stack, visited);
                                                 CarrierResolution { supported: true, requires_checked_eval: req_here || pred }
                                             },
                                             false -> CarrierResolution { supported: false, requires_checked_eval: false }
@@ -403,7 +403,7 @@ public machine resolve_const_carrier(
     field_refs: @[u64],
     subs: @[CarrierSubRow],
     carrier: u64,
-    allow_aggregate: bool
+    allow_aggregate: bool8
 ) -> CarrierResolution
     requires nodes.length <= 64u64
     reaches none {
@@ -416,7 +416,7 @@ machine contains_u64(
     items: @[u64],
     needle: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= items.length
     reaches none
     terminates by items.length - idx {
@@ -435,12 +435,12 @@ public machine admit_pending_argument(
     info: PendingArgInfo,
     carrier_res: CarrierResolution,
     known_args: @[u64]
-) -> bool
+) -> bool8
     reaches none {
     match !info.type_ref_valid || !carrier_res.supported {
         true -> false,
         false -> {
-            let needs_eval: bool = info.is_unevaluated || (carrier_res.requires_checked_eval && info.is_const_expr_literal && !info.has_materialization_source
+            let needs_eval: bool8 = info.is_unevaluated || (carrier_res.requires_checked_eval && info.is_const_expr_literal && !info.has_materialization_source
                 && info.is_closed_argument);
             match !needs_eval {
                 true -> false,
@@ -455,7 +455,7 @@ public machine admit_pending_argument(
 // and fails closed (`EXTENT_UNSUPPORTED`) if `stack` / `visited` is undersized or
 // any child index is out of bounds.
 public machine infer_array_extent_carrier_with_scratch(
-    has_explicit_carrier: bool,
+    has_explicit_carrier: bool8,
     explicit_symbol: u32,
     explicit_domain: u32,
     exprs: @[ExtentExprNode],
@@ -492,7 +492,7 @@ public machine infer_array_extent_carrier_with_scratch(
         visited: @mutable [u8],
         sp: u64,
         budget: u64,
-        has_carrier: bool,
+        has_carrier: bool8,
         cur_sym: u32,
         cur_dom: u32
     ) -> ExtentCarrierResult
@@ -542,8 +542,8 @@ public machine infer_array_extent_carrier_with_scratch(
                                                     carrier_domain: 0u32
                                                 },
                                             true -> {
-                                                let need_r: bool = visited[node.right_child] == 0u8;
-                                                let need_l: bool = visited[node.left_child] == 0u8 && node.left_child != node.right_child;
+                                                let need_r: bool8 = visited[node.right_child] == 0u8;
+                                                let need_l: bool8 = visited[node.left_child] == 0u8 && node.left_child != node.right_child;
                                                 let needed: u64 = (
                                                     match need_r {
                                                         true -> 1u64,
@@ -636,7 +636,7 @@ public machine infer_array_extent_carrier_with_scratch(
 
 // 1:1 port of `array_extent_carrier` (explicit type fast path or subtree agreement).
 public machine infer_array_extent_carrier(
-    has_explicit_carrier: bool,
+    has_explicit_carrier: bool8,
     explicit_symbol: u32,
     explicit_domain: u32,
     exprs: @[ExtentExprNode],
@@ -653,7 +653,7 @@ machine holders_strictly_sorted(
     arr: @[u32],
     idx: u64,
     count: u64
-) -> bool
+) -> bool8
     requires count <= arr.length && idx >= 1u64 && idx <= count
     reaches none
     terminates by count - idx {
@@ -831,7 +831,7 @@ public machine collect_job_holders_and_owner(
         out_holders: @mutable [u32],
         idx: u64,
         h_len: u64,
-        found_owner: bool,
+        found_owner: bool8,
         owner: u32
     ) -> OwnerCollectResult
         requires idx <= rows.length
@@ -866,10 +866,10 @@ public machine collect_job_holders_and_owner(
 
 // 1:1 port of the array-extent deferral check in `Arguments::evaluate_job`.
 public machine should_defer_array_extent(
-    is_array_extent: bool,
-    uses_target_layout: bool,
-    dispatch_independent: bool
-) -> bool
+    is_array_extent: bool8,
+    uses_target_layout: bool8,
+    dispatch_independent: bool8
+) -> bool8
     reaches none {
     is_array_extent && (uses_target_layout || !dispatch_independent)
 }

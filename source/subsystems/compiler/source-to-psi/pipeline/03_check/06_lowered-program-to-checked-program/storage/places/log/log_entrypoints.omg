@@ -7,20 +7,20 @@ use transfers_and_packages.omg as tp;
 public machine log_sorted_contains_u64(
     sorted: @[u64],
     needle: u64
-) -> bool {
+) -> bool8 {
     |idx|::sorted_contains_u64(sorted, needle)
 }
 
 public machine log_call_identity_transfer_eligible(
-    is_float_meaning: bool,
-    identity_valid: bool,
+    is_float_meaning: bool8,
+    identity_valid: bool8,
     left_root: u64,
     right_root: u64,
     result_formal_place: u64,
     arg_formal_access: u64,
-    dest_pure: bool,
-    source_pure: bool
-) -> bool {
+    dest_pure: bool8,
+    source_pure: bool8
+) -> bool8 {
     |tp|::call_identity_transfer_eligible(
         is_float_meaning,
         identity_valid,

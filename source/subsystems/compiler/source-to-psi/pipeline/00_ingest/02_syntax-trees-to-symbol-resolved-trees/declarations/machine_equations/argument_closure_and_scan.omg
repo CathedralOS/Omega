@@ -46,7 +46,7 @@ public const PLAN_ERR_MENTIONED_NON_EQ: u32 = 4u32;
 public data SymbolEntry [copy] {
     kind: u32;
     binder_closure: u32;
-    has_structural_equations: bool;
+    has_structural_equations: bool8;
 }
 
 public data StaticArgNode [copy] {
@@ -67,20 +67,20 @@ public data ResolvedTypeRefNode [copy] {
 }
 
 public data ClosureWorkItem [copy] {
-    is_type_ref: bool;
+    is_type_ref: bool8;
     handle: u32;
 }
 
 public data MachineParamSpec [copy] {
     kind: u32;
-    mentioned_in_signature_or_eq: bool;
+    mentioned_in_signature_or_eq: bool8;
 }
 
 public data PositionPlanResult [copy] {
     status: u32;
     prefix_count: u64;
     equation_param_count: u64;
-    all_positions_direct: bool;
+    all_positions_direct: bool8;
     offending_index: u32;
 }
 
@@ -108,7 +108,7 @@ public machine join_closure(
 }
 
 data ClosurePushResult [copy] {
-    ok: bool;
+    ok: bool8;
     len: u64;
 }
 
@@ -138,7 +138,7 @@ machine symbol_binder_closure(
 machine push_closure_item(
     worklist: @mutable [ClosureWorkItem],
     work_len: u64,
-    is_type_ref: bool,
+    is_type_ref: bool8,
     handle: u32
 ) -> ClosurePushResult
     requires work_len <= worklist.length
@@ -160,7 +160,7 @@ machine push_span_items(
     handles: @[u32],
     start: u64,
     count: u64,
-    is_type_ref: bool,
+    is_type_ref: bool8,
     worklist: @mutable [ClosureWorkItem],
     work_len: u64
 ) -> ClosurePushResult
@@ -173,7 +173,7 @@ machine push_span_items(
         start: u64,
         count: u64,
         offset: u64,
-        is_type_ref: bool,
+        is_type_ref: bool8,
         worklist: @mutable [ClosureWorkItem],
         work_len: u64
     ) -> ClosurePushResult
@@ -363,7 +363,7 @@ public machine classify_selected_arguments(
                                                             0u32 -> CLOSURE_CLOSED,
                                                             1u32 -> {
                                                                 let li: u64 = tref.length_symbol as u64;
-                                                                let is_const_decl: bool = tref.length_symbol != ME_ABSENT && li < symbols.length
+                                                                let is_const_decl: bool8 = tref.length_symbol != ME_ABSENT && li < symbols.length
                                                                     && symbols[li].kind == SYM_KIND_CONST_DECL;
                                                                 match is_const_decl {
                                                                     true -> CLOSURE_CLOSED,
@@ -469,7 +469,7 @@ public machine classify_selected_arguments(
 // Single-pass call completion decision mirroring CompletionScan::call + completes_call
 // + require_closed_selected_arguments without scanning selected arguments twice.
 public machine decide_call_completion(
-    callee_declares_recovery: bool,
+    callee_declares_recovery: bool8,
     callee_complete_arity: u64,
     callee_params: @[MachineParamSpec],
     root_arg_start: u32,
@@ -482,7 +482,7 @@ public machine decide_call_completion(
     worklist: @mutable [ClosureWorkItem],
     step_budget: u64
 ) -> u32 {
-    let bad_arg: bool = has_unsolved_noncall_machine_arg(callee_params, root_arg_start as u64, root_arg_count as u64, 0u64, arg_handles, args, symbols);
+    let bad_arg: bool8 = has_unsolved_noncall_machine_arg(callee_params, root_arg_start as u64, root_arg_count as u64, 0u64, arg_handles, args, symbols);
     match bad_arg {
         true -> CALL_DECISION_ERR_NONCALL_ARG,
         false ->
@@ -500,7 +500,7 @@ public machine decide_call_completion(
                         worklist,
                         step_budget
                     );
-                    let is_complete: bool = (root_arg_count as u64) == callee_complete_arity;
+                    let is_complete: bool8 = (root_arg_count as u64) == callee_complete_arity;
                     match is_complete && closure == CLOSURE_CONST_BINDER {
                         true -> CALL_DECISION_ERR_OPEN_BINDER,
                         false ->
@@ -525,15 +525,15 @@ public machine decide_call_completion(
         arg_handles: @[u32],
         args: @[StaticArgNode],
         symbols: @[SymbolEntry]
-    ) -> bool
+    ) -> bool8
         requires start <= 4294967295u64 && count <= 4294967295u64 && offset <= count
         terminates by count - offset {
         match offset == count {
             true -> false,
             false -> {
                 let pos: u64 = start + offset;
-                let fills_req: bool = offset < callee_params.length && callee_params[offset].kind == PARAM_KIND_MACHINE;
-                let rejected: bool = match !fills_req && pos < arg_handles.length {
+                let fills_req: bool8 = offset < callee_params.length && callee_params[offset].kind == PARAM_KIND_MACHINE;
+                let rejected: bool8 = match !fills_req && pos < arg_handles.length {
                     true -> {
                         let ai: u64 = arg_handles[pos] as u64;
                         match ai < args.length {
@@ -562,9 +562,9 @@ public machine is_standalone_noncall_machine_selection(
     selected_symbol: u32,
     sorted_call_callees: @[u64],
     symbols: @[SymbolEntry]
-) -> bool {
+) -> bool8 {
     let si: u64 = selected_symbol as u64;
-    let is_eq_machine: bool = selected_symbol != ME_ABSENT && si < symbols.length && symbols[si].kind == SYM_KIND_MACHINE && symbols[si].has_structural_equations;
+    let is_eq_machine: bool8 = selected_symbol != ME_ABSENT && si < symbols.length && symbols[si].kind == SYM_KIND_MACHINE && symbols[si].has_structural_equations;
     match !is_eq_machine {
         true -> false,
         false -> !contains_sorted_u64(sorted_call_callees, expr_key)
@@ -573,7 +573,7 @@ public machine is_standalone_noncall_machine_selection(
     machine contains_sorted_u64(
         sorted: @[u64],
         target: u64
-    ) -> bool {
+    ) -> bool8 {
         bsearch(sorted, target, 0u64, sorted.length)
     }
 
@@ -582,7 +582,7 @@ public machine is_standalone_noncall_machine_selection(
         target: u64,
         low_index: u64,
         remaining_span: u64
-    ) -> bool
+    ) -> bool8
         requires low_index <= sorted.length && remaining_span <= sorted.length - low_index
         terminates by remaining_span {
         match remaining_span == 0u64 {
@@ -662,7 +662,7 @@ public machine plan_equation_positions(
                 },
             false -> {
                 let spec: MachineParamSpec = all_params[idx];
-                let is_eq_param: bool = spec.kind == PARAM_KIND_TYPE || spec.kind == PARAM_KIND_CONST || spec.kind == PARAM_KIND_VALUE;
+                let is_eq_param: bool8 = spec.kind == PARAM_KIND_TYPE || spec.kind == PARAM_KIND_CONST || spec.kind == PARAM_KIND_VALUE;
                 match is_eq_param {
                     true -> {
                         let _written: u64 = match eq_count < out_positions.length {
@@ -708,16 +708,16 @@ public const DECL_VALID_ERR_RECOVERY_DISALLOWED: u8 = 1u8;
 public const DECL_VALID_ERR_INVALID_KIND: u8 = 2u8;
 
 public data StructuralEquationFlags [copy] {
-    defines_structure: bool;
-    requires_argument_recovery: bool;
-    kind_is_valid: bool;
+    defines_structure: bool8;
+    requires_argument_recovery: bool8;
+    kind_is_valid: bool8;
 }
 
 machine validate_structural_step(
     equations: @[StructuralEquationFlags],
-    disallow_recovery: bool,
+    disallow_recovery: bool8,
     idx: u64,
-    saw_invalid_kind: bool
+    saw_invalid_kind: bool8
 ) -> u8
     requires idx <= equations.length
     terminates by equations.length - idx {
@@ -749,7 +749,7 @@ machine validate_structural_step(
 */
 public machine validate_machine_structural_equations_single_pass(
     equations: @[StructuralEquationFlags],
-    is_operator_or_conformance: bool
+    is_operator_or_conformance: bool8
 ) -> u8 {
     validate_structural_step(equations, is_operator_or_conformance, 0u64, false)
 }
@@ -765,9 +765,9 @@ public const CTOR_ARITY_ERR_MISMATCH: u8 = 3u8;
     and rejects mismatched data arities before cloning `TypeParameterKind` rows.
 */
 public machine classify_constructor_application_gate(
-    has_application_lifetimes: bool,
-    is_integer_family: bool,
-    data_has_lifetimes: bool,
+    has_application_lifetimes: bool8,
+    is_integer_family: bool8,
+    data_has_lifetimes: bool8,
     declared_param_count: u64,
     supplied_arg_count: u64
 ) -> u8 {

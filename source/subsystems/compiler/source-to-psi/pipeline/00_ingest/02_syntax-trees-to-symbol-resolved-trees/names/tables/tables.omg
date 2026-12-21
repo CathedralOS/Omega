@@ -12,13 +12,13 @@ use spelled_integers.omg as si;
 public machine tables_hkey_eq(
     a: |hm|::HandleKey,
     b: |hm|::HandleKey
-) -> bool {
+) -> bool8 {
     |hm|::hkey_eq(a, b)
 }
 
 public machine tables_carrier_has_fixed_roster_slot(
     bits: u64
-) -> bool {
+) -> bool8 {
     |si|::carrier_has_fixed_roster_slot(bits)
 }
 
@@ -63,7 +63,7 @@ public machine tables_si_insert_sorted_unique_slice(
 public machine tables_si_record_name_slice(
     carriers: @mutable [|si|::FixedIntCarrier],
     carrier_len: u64,
-    family_heads: bool,
+    family_heads: bool8,
     buf: @[u8],
     len: u64
 ) -> |si|::SpelledIntRecordResult

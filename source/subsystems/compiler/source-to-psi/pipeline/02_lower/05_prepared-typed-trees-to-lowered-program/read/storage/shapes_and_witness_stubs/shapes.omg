@@ -5,7 +5,7 @@ machine insert_u64_down(
     arr: @mutable [u64],
     key: u64,
     pos: u64
-) -> bool
+) -> bool8
     requires arr.length > 0u64
     terminates by pos {
     match (pos > 0u64) && (pos < arr.length) {
@@ -34,7 +34,7 @@ machine sort_u64_8(
     arr: @mutable [u64],
     len: u64,
     i: u64
-) -> bool
+) -> bool8
     requires arr.length > 0u64
     requires i <= arr.length
     terminates by arr.length - i {
@@ -53,7 +53,7 @@ machine copy_u64_8(
     dst: @mutable [u64],
     len: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= src.length
     terminates by src.length - idx {
     match (idx < len) && (idx < src.length) && (idx < dst.length) {
@@ -69,7 +69,7 @@ machine has_adjacent_dup_8(
     arr: @[u64],
     len: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= arr.length
     terminates by arr.length - idx {
     match (arr.length > 1u64) && (idx < arr.length - 1u64) && (len > 1u64) && (idx < len - 1u64) {
@@ -119,7 +119,7 @@ machine mark_roster_loop(
     decl_len: u64,
     roster: @[u64],
     roster_len: u64,
-    used: @mutable [bool],
+    used: @mutable [bool8],
     idx: u64
 ) -> u64
     requires idx <= roster.length
@@ -150,10 +150,10 @@ machine mark_roster_loop(
 }
 
 machine any_unused_8(
-    used: @[bool],
+    used: @[bool8],
     len: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= used.length
     terminates by used.length - idx {
     match (idx < len) && (idx < used.length) {
@@ -172,7 +172,7 @@ public machine record_roster_coverage(
     field_len: u64,
     roster: @[u64],
     roster_len: u64,
-    waives_rest: bool
+    waives_rest: bool8
 ) -> u64 {
     match (field_len == 0u64) && (roster_len == 0u64) {
         true -> 0u64,
@@ -198,7 +198,7 @@ public machine record_roster_coverage(
                                         false -> 0u64
                                     },
                                 false -> {
-                                    mutable used: [bool; 8];
+                                    mutable used: [bool8; 8];
                                     let mark_err: u64 = mark_roster_loop(@declared[..], field_len, roster, roster_len, @mutable used[..], 0u64);
                                     match mark_err != 0u64 {
                                         true -> mark_err,
@@ -217,22 +217,22 @@ public machine record_roster_coverage(
 }
 
 public data DataShapeSpec [copy] {
-    is_boundary_opaque: bool;
-    has_requires_facts: bool;
-    has_type_params: bool;
-    has_generic_instance_or_bounds: bool;
-    has_application: bool;
-    has_quotient: bool;
+    is_boundary_opaque: bool8;
+    has_requires_facts: bool8;
+    has_type_params: bool8;
+    has_generic_instance_or_bounds: bool8;
+    has_application: bool8;
+    has_quotient: bool8;
     field_count: u64;
     variant_count: u64;
-    any_variant_has_requires: bool;
+    any_variant_has_requires: bool8;
 }
 
 // Error codes: 0 = ok, 1 = Violation, 3 = Unsupported
 public machine record_shape_check(
     spec: DataShapeSpec
 ) -> u64 {
-    let member_total_nonzero: bool = (spec.field_count > 0u64) || (spec.variant_count > 0u64);
+    let member_total_nonzero: bool8 = (spec.field_count > 0u64) || (spec.variant_count > 0u64);
     match spec.is_boundary_opaque && (member_total_nonzero || spec.has_requires_facts) {
         true -> 1u64,
         false ->
@@ -252,7 +252,7 @@ machine binder_exists_before(
     limit: u64,
     tag: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= binders.length
     terminates by binders.length - idx {
     match (idx < limit) && (idx < binders.length) {
@@ -301,7 +301,7 @@ public machine lifetime_binders_check(
 
 // RetainedLifetime kind: 0 = Open, 1 = Resolved(tag = retained_tag; 0 means None)
 public data RetainedLifetimeRow [copy] {
-    is_resolved: bool;
+    is_resolved: bool8;
     resolved_tag: u64;
 }
 
@@ -323,7 +323,7 @@ machine check_lifetime_args_loop(
             match tag == 0u64 {
                 true -> 2u64,
                 false -> {
-                    let has_ret: bool = (slot < retained_len) && (slot < retained.length) && retained[slot].is_resolved;
+                    let has_ret: bool8 = (slot < retained_len) && (slot < retained.length) && retained[slot].is_resolved;
                     match has_ret {
                         true ->
                             match retained[slot].resolved_tag != tag {

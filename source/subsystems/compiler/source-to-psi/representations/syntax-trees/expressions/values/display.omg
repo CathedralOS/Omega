@@ -12,7 +12,7 @@ data PendingList [copy] {
     next: u32;
     count: u32;
     member: u32;
-    comma: bool;
+    comma: bool8;
 }
 
 data Spelling {
@@ -20,7 +20,7 @@ data Spelling {
     depth: u64;
     location: |spans|::SyntaxSourceSpan;
     matched: u64;
-    owned: bool;
+    owned: bool8;
 }
 
 public machine display_identifier(
@@ -70,7 +70,7 @@ machine append(
     arena: @mutable |ids|::IdentifierTextArena,
     spelling: @mutable Spelling,
     fragment: @[u8]
-) -> bool {
+) -> bool8 {
     let start: u64 = spelling.location.span.start;
     let end: u64 = spelling.location.span.end;
     let position: u64 = spelling.matched;
@@ -91,7 +91,7 @@ machine append(
         text: @[u8],
         fragment: @[u8],
         index: u64
-    ) -> bool
+    ) -> bool8
         requires index <= fragment.length
         terminates by fragment.length - index {
         transition {
@@ -108,7 +108,7 @@ machine write_identifier(
     arena: @mutable |ids|::IdentifierTextArena,
     spelling: @mutable Spelling,
     identifier: |ids|::Identifier
-) -> bool {
+) -> bool8 {
     let location: |spans|::SyntaxSpan = identifier.source_span.span;
     let start: u64 = identifier.owned_start;
     let length: u64 = identifier.owned_len;
@@ -127,8 +127,8 @@ machine write_identifiers(
     arena: @mutable |ids|::IdentifierTextArena,
     spelling: @mutable Spelling,
     span: |spans|::PageHandleSpan,
-    lifetimes: bool
-) -> bool {
+    lifetimes: bool8
+) -> bool8 {
     let first: u64 = span.start.arena_index as u64;
     let count: u64 = span.count as u64;
     transition {
@@ -153,9 +153,9 @@ machine write_identifiers(
         arena: @mutable |ids|::IdentifierTextArena,
         spelling: @mutable Spelling,
         items: @[|ids|::Identifier],
-        lifetimes: bool,
+        lifetimes: bool8,
         index: u64
-    ) -> bool
+    ) -> bool8
         requires index <= items.length
         terminates by items.length - index {
         let separator: @[u8] = match lifetimes {
@@ -180,7 +180,7 @@ machine write_item(
     arena: @mutable |ids|::IdentifierTextArena,
     spelling: @mutable Spelling,
     item: |values|::StaticMachineArgument
-) -> bool {
+) -> bool8 {
     transition item {
         |values|::StaticMachineArgument::TypeReference { .. } -> append(source, arena, spelling, "<structural type>"),
         |values|::StaticMachineArgument::ConstLiteral { value, digits } -> write_integer(source, arena, spelling, value, digits),
@@ -226,7 +226,7 @@ machine write_path_parts(
     arena: @mutable |ids|::IdentifierTextArena,
     spelling: @mutable Spelling,
     remaining: u64
-) -> bool
+) -> bool8
     terminates by remaining {
     let depth: u64 = spelling.depth;
     transition {
@@ -238,7 +238,7 @@ machine write_path_parts(
                 true -> list.member as u64,
                 false -> list.next as u64
             };
-            let accepted: bool = match list.count == 0 {
+            let accepted: bool8 = match list.count == 0 {
                 true -> {
                     spelling.depth = depth - 1;
                     append(source, arena, spelling, ">") && (slot == 0 || append(source, arena, spelling, "::"))
@@ -265,7 +265,7 @@ machine write_integer(
     spelling: @mutable Spelling,
     value: |numbers|::IntegerLiteral,
     digits: |spans|::SyntaxSpan
-) -> bool {
+) -> bool8 {
     transition {
         !value.is_large -> {
             mutable buffer: [u8; |numbers|::INLINE_INTEGER_CAPACITY];
@@ -293,7 +293,7 @@ machine write_integer(
         spelling: @mutable Spelling,
         raw: @[u8],
         index: u64
-    ) -> bool
+    ) -> bool8
         requires index <= raw.length
         terminates by raw.length - index {
         transition index == raw.length {

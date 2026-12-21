@@ -20,10 +20,10 @@ public machine lookup_field_coordinate(
 }
 
 public machine realize_layout_header(
-    has_schema: bool,
-    has_fields: bool,
-    has_retired: bool,
-    has_extent: bool,
+    has_schema: bool8,
+    has_fields: bool8,
+    has_retired: bool8,
+    has_extent: bool8,
     plan_kind: u64,
     represented_case_count: u64,
     semantic_case_count: u64,
@@ -46,7 +46,7 @@ public machine realize_layout_header(
 public machine same_formal_type(
     selected: |sr|::FormalTypeRef,
     declared: |sr|::FormalTypeRef
-) -> bool {
+) -> bool8 {
     |sr|::same_formal_type(selected, declared)
 }
 

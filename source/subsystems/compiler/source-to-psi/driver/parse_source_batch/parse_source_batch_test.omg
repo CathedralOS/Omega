@@ -14,7 +14,7 @@ public trait CompilerDriverParseSourceBatchTests {
 }
 
 machine require_true(
-    condition: bool
+    condition: bool8
 )
     crashes? Trap
     ensures condition {
@@ -29,7 +29,7 @@ machine require_true(
 public machine test_uniform_pages_follow_the_worker_budget()
     satisfies CompilerDriverParseSourceBatchTests::run
     crashes? Trap {
-    mutable flags: [bool; 1];
+    mutable flags: [bool8; 1];
     mutable scratch: [u64; 1];
     let shared: |paging_mod|::PageEnds = |paging_mod|::page_ends(97, |paging_mod|::Layout::Shared, @flags[0..0], 8, @mutable scratch[0..0]);
     require_true(shared.page_count == 25 && shared.files_per_page == 4);
@@ -58,7 +58,7 @@ public machine test_uniform_pages_follow_the_worker_budget()
 public machine test_adjacent_retained_files_split_fresh_pages()
     satisfies CompilerDriverParseSourceBatchTests::run
     crashes? Trap {
-    mutable flags: [bool; 30];
+    mutable flags: [bool8; 30];
     mutable ends: [u64; 30];
     let fresh: |paging_mod|::PageEnds = |paging_mod|::page_ends(30, |paging_mod|::Layout::Reuse, @flags[..], 1, @mutable ends[..]);
     require_true(fresh.page_count == 4 && fresh.files_per_page == 8);
@@ -76,7 +76,7 @@ public machine test_adjacent_retained_files_split_fresh_pages()
     require_true(|paging_mod|::page_end(all_retained, 29, @ends[..]) == 30);
 
     machine mark_retained(
-        flags: @mutable [bool],
+        flags: @mutable [bool8],
         index: u64,
         end: u64
     )
@@ -292,7 +292,7 @@ machine row(
     offset: u64,
     source: u64,
     alias_id: u64,
-    used: bool
+    used: bool8
 ) -> |advisories|::AdvisoryEntry {
     |advisories|::AdvisoryEntry {
         key: |advisories|::AdvisoryKey { path_rank: path, byte_offset: offset, source_rank: source },

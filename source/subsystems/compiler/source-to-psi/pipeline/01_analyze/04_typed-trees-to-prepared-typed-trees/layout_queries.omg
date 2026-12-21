@@ -14,7 +14,7 @@ public machine fold(
     typed: @|tside|::TypedSyntaxSideTable,
     prepared: @|pside|::PreparedSyntaxSideTable,
     target: |pside|::CallTarget,
-    require_const: bool
+    require_const: bool8
 ) -> |pside|::ConstValue {
     transition target {
         |pside|::CallTarget::Layout { type_argument, alignment } -> {
@@ -49,7 +49,7 @@ machine record_query(
     typed: @|tside|::TypedSyntaxSideTable,
     prepared: @|pside|::PreparedSyntaxSideTable,
     owner: u32,
-    alignment: bool
+    alignment: bool8
 ) -> |pside|::ConstValue {
     let id: u64 = owner as u64;
     transition {
@@ -146,7 +146,7 @@ machine field_geometry(
     prepared: @|pside|::PreparedSyntaxSideTable,
     subject: u32
 ) -> |geom|::StorageGeometry {
-    let array: bool = |tside|::type_kind(pool, subject) == |tside|::TY_KIND_ARRAY;
+    let array: bool8 = |tside|::type_kind(pool, subject) == |tside|::TY_KIND_ARRAY;
     let carrier: u32 = match array {
         true -> |tside|::type_data_a(pool, subject),
         false -> subject

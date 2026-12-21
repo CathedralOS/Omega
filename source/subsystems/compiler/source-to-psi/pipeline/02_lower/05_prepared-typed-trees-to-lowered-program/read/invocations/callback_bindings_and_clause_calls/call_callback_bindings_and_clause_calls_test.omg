@@ -521,7 +521,7 @@ public machine test_forwarded_machine_binders_indexed_scaling_and_parity()
     assert_ok(same_short.status == |cb|::cb_unserved());
 
     machine assert_ok(
-        cond: bool
+        cond: bool8
     )
         crashes? Trap {
         match cond {
@@ -608,7 +608,7 @@ public machine test_forwarded_machine_binders_indexed_scaling_and_parity()
         a: @[|cb|::ForwardedPair],
         b: @[|cb|::ForwardedPair],
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires a.length == b.length && idx <= a.length
         terminates by a.length - idx {
         transition idx < a.length {

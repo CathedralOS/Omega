@@ -17,7 +17,7 @@ public data FamilyDomain [copy] {
 public data FamilyValue [copy] {
     symbol: u64;
     domain: FamilyDomain;
-    has_field: bool;
+    has_field: bool8;
     field_id: u64;
 }
 
@@ -41,7 +41,7 @@ public data FamilyRecord [copy] {
 }
 
 public data TypeLookup [copy] {
-    found: bool;
+    found: bool8;
     symbol: u64;
 }
 
@@ -236,7 +236,7 @@ public machine push_term(
 }
 
 data SubLookup [copy] {
-    found: bool;
+    found: bool8;
     replacement_node: u64;
 }
 

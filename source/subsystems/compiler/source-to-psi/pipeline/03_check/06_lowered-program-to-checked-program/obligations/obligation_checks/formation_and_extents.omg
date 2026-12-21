@@ -48,13 +48,13 @@ public data FormationScopeState [copy] {
 }
 
 public data StaticScalarSuffix [copy] {
-    valid: bool;
+    valid: bool8;
     start_index: u64;
 }
 
 public data StructuralTypeNode [copy] {
     type_id: u64;
-    has_quotient_carrier: bool;
+    has_quotient_carrier: bool8;
     quotient_carrier: u64;
     shape_kind: u64;
     child_type_id: u64;
@@ -62,13 +62,13 @@ public data StructuralTypeNode [copy] {
 
 public data ReferentRow [copy] {
     type_id: u64;
-    abstract_opaque: bool;
+    abstract_opaque: bool8;
 }
 
 public data ExtentClassifyResult [copy] {
-    has_parameter_extent: bool;
+    has_parameter_extent: bool8;
     next_stamp: u64;
-    reused_outcome: bool;
+    reused_outcome: bool8;
 }
 
 public machine empty_formation_scope(
@@ -101,7 +101,7 @@ public machine map_binding_error_to_refusal(
 // Checks alignment observation legality on a contract structural read.
 public machine check_alignment_access(
     root_access: u64,
-    has_case_segment: bool
+    has_case_segment: bool8
 ) -> u64 {
     match root_access > ACCESS_WRITE_ONLY_BORROW {
         true -> ERR_MALFORMED,
@@ -119,13 +119,13 @@ public machine check_alignment_access(
 
 // Resolves Entry vs Current observation version for field/indexed/byte/case reads.
 public machine resolve_observation_version(
-    has_param_position: bool,
-    is_completion: bool,
+    has_param_position: bool8,
+    is_completion: bool8,
     root_access: u64,
-    has_referent_segment: bool,
-    requested_entry: bool
+    has_referent_segment: bool8,
+    requested_entry: bool8
 ) -> u64 {
-    let live: bool = root_access != ACCESS_OWNED || has_referent_segment;
+    let live: bool8 = root_access != ACCESS_OWNED || has_referent_segment;
     match has_param_position && (!is_completion || !live || requested_entry) {
         true -> VERSION_ENTRY,
         false -> VERSION_CURRENT
@@ -200,7 +200,7 @@ public machine record_proved_goal(
 public machine has_proved_goal(
     scope: FormationScopeState,
     goal_id: u64
-) -> bool {
+) -> bool8 {
     let mask_bit: u64 = bit_for_goal(goal_id);
     mask_bit != 0u64 && (scope.proved_goals_mask & mask_bit) != 0u64
 }
@@ -251,7 +251,7 @@ public machine pop_implication_premises(
 // --- Static scalar suffix (`minted.rs::first_static_scalar`) ---
 
 machine count_scalar_tail_step(
-    order_is_scalar: @[bool],
+    order_is_scalar: @[bool8],
     idx: u64,
     acc: u64
 ) -> u64
@@ -271,7 +271,7 @@ machine count_scalar_tail_step(
 
 // Computes the starting index in `parameters` of proof-static scalar inputs.
 public machine first_static_scalar(
-    order_is_scalar: @[bool],
+    order_is_scalar: @[bool8],
     value_binders: u64,
     scalar_params_len: u64
 ) -> StaticScalarSuffix {
@@ -311,7 +311,7 @@ machine is_abstract_opaque_step(
     referents: @[ReferentRow],
     type_id: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= referents.length
     terminates by referents.length - idx {
     match idx < referents.length {
@@ -333,7 +333,7 @@ machine classify_dfs_step(
     pending: @mutable [u64],
     pending_len: u64,
     remaining_steps: u64
-) -> bool
+) -> bool8
     terminates by remaining_steps {
     match pending_len == 0u64 {
         true -> false,
@@ -343,7 +343,7 @@ machine classify_dfs_step(
                 true -> {
                     let pop_len: u64 = pending_len - 1u64;
                     let cur_id: u64 = pending[pop_len];
-                    let has_slot: bool = cur_id > 0u64 && cur_id - 1u64 < outcomes.length && cur_id - 1u64 < visited_stamp.length;
+                    let has_slot: bool8 = cur_id > 0u64 && cur_id - 1u64 < outcomes.length && cur_id - 1u64 < visited_stamp.length;
                     let known: u64 = match has_slot {
                         true -> outcomes[cur_id - 1u64],
                         false -> EXTENT_UNKNOWN
@@ -357,7 +357,7 @@ machine classify_dfs_step(
                                     match known != EXTENT_UNKNOWN {
                                         true -> true,
                                         false -> {
-                                            let already_seen: bool = match has_slot {
+                                            let already_seen: bool8 = match has_slot {
                                                 true -> visited_stamp[cur_id - 1u64] == stamp,
                                                 false -> false
                                             };
@@ -405,7 +405,7 @@ machine classify_dfs_step(
                                                             match decl.shape_kind == SHAPE_FIXED_PARAM || decl.shape_kind > SHAPE_REFERENCE {
                                                                 true -> true,
                                                                 false -> {
-                                                                    let has_child: bool = (decl.shape_kind == SHAPE_FIXED_LITERAL || decl.shape_kind == SHAPE_REFERENCE)
+                                                                    let has_child: bool8 = (decl.shape_kind == SHAPE_FIXED_LITERAL || decl.shape_kind == SHAPE_REFERENCE)
                                                                         && decl.child_type_id > 0u64;
                                                                     match decl.has_quotient_carrier {
                                                                         true -> {
@@ -495,7 +495,7 @@ public machine classify_parameter_extent(
     pending: @mutable [u64],
     root_id: u64
 ) -> ExtentClassifyResult {
-    let has_root_slot: bool = root_id > 0u64 && root_id - 1u64 < outcomes.length;
+    let has_root_slot: bool8 = root_id > 0u64 && root_id - 1u64 < outcomes.length;
     let existing: u64 = match has_root_slot {
         true -> outcomes[root_id - 1u64],
         false -> EXTENT_UNKNOWN
@@ -515,7 +515,7 @@ public machine classify_parameter_extent(
                 true -> (nodes.length * 4u64) + 4u64,
                 false -> 18446744073709551615u64
             };
-            let found: bool = match pending.length > 0u64 {
+            let found: bool8 = match pending.length > 0u64 {
                 false -> true,
                 true -> {
                     pending[0u64] = root_id;
@@ -555,11 +555,11 @@ public data ProvedGoalEntry [copy] {
 
 public data ProvedGoalsState [copy] {
     entry_count: u64;
-    using_open_slots: bool;
+    using_open_slots: bool8;
 }
 
 public data ProvedGoalMatch [copy] {
-    found: bool;
+    found: bool8;
     entry_index: u64;
     slot_position: u64;
 }
@@ -600,7 +600,7 @@ machine place_oblig_slot_step(
     slot_count: u64,
     entry_index: u64,
     slots: @mutable [u64]
-) -> bool
+) -> bool8
     requires slot_count > 0u64
     requires slot_count <= slots.length
     requires slot_index < slot_count
@@ -743,7 +743,7 @@ public machine proved_goals_contains(
     entries: @[ProvedGoalEntry],
     slots: @[u64],
     goal_id: u64
-) -> bool {
+) -> bool8 {
     match state.entry_count == 0u64 {
         true -> false,
         false -> {
@@ -758,7 +758,7 @@ public machine proved_goals_insert(
     entries: @mutable [ProvedGoalEntry],
     slots: @mutable [u64],
     goal_id: u64
-) -> bool {
+) -> bool8 {
     let goal_hash: u64 = hash_goal_id(goal_id);
     let snap: ProvedGoalsState = ProvedGoalsState {
         entry_count: state.entry_count,
@@ -880,7 +880,7 @@ machine relocate_slot_entry_step(
     old_entry_index: u64,
     new_entry_index: u64,
     slots: @mutable [u64]
-) -> bool
+) -> bool8
     requires slot_count > 0u64
     requires slot_count <= slots.length
     requires slot_index < slot_count
@@ -916,7 +916,7 @@ public machine proved_goals_remove(
     entries: @mutable [ProvedGoalEntry],
     slots: @mutable [u64],
     goal_id: u64
-) -> bool {
+) -> bool8 {
     match state.entry_count == 0u64 {
         true -> false,
         false -> {

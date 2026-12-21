@@ -28,10 +28,10 @@ public data CheckedSourceCall [copy] {
     machine_symbol: u32;
     caller_symbol: u32;
     call_expression: u32;
-    has_emitted_site: bool;
+    has_emitted_site: bool8;
     emitted_machine_id: u32;
     emitted_invocation_site: u32;
-    has_template: bool;
+    has_template: bool8;
     template_symbol: u32;
 }
 
@@ -58,10 +58,10 @@ public machine issue_source_invocation(
     issuer: PublicationIssuer,
     program: PublishedInvocationProgram,
     caller_symbol: u32,
-    has_emitted_site: bool,
+    has_emitted_site: bool8,
     emitted_machine_id: u32,
     emitted_invocation_site: u32,
-    has_template: bool,
+    has_template: bool8,
     template_symbol: u32
 ) -> PublishedSourceInvocation {
     let _t: u32 = issuer.token;
@@ -86,7 +86,7 @@ public machine require_invocation_site(
     call: CheckedSourceCall,
     current: SourceInvocationSite
 ) -> u32 {
-    let matches: bool = call.entry_machine_id == current.entry_machine_id && call.requester_symbol == current.requester_symbol && call.machine_symbol == current.machine_symbol
+    let matches: bool8 = call.entry_machine_id == current.entry_machine_id && call.requester_symbol == current.requester_symbol && call.machine_symbol == current.machine_symbol
         && call.call_expression == current.call_expression && call.source_identity == current.source_identity && call.request_source_identity == current.request_source_identity;
     transition (matches) {
         true -> INV_OK,

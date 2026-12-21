@@ -24,7 +24,7 @@ public machine with_workspace<const Test: SelectionTest>()
 }
 
 machine expect(
-    condition: bool
+    condition: bool8
 )
     crashes? Trap {
     transition condition {
@@ -40,7 +40,7 @@ machine selects(
     path: @[u8],
     expected_id: u32,
     expected_symbol: u32
-) -> bool {
+) -> bool8 {
     match |selection|::named(@workspace.resolved, @workspace.program, path) {
         |selection|::Selection::Found { machine_id, symbol } -> machine_id == expected_id && symbol == expected_symbol,
         |selection|::Selection::Ambiguous -> false,

@@ -30,8 +30,8 @@ public data ArrayCarrierResult [copy] {
 
 public data CallResultParamRow [copy] {
     kind: u32;
-    operand_type_valid: bool;
-    const_literal_valid: bool;
+    operand_type_valid: bool8;
+    const_literal_valid: bool8;
 }
 
 public data CallResultDecision [copy] {
@@ -41,8 +41,8 @@ public data CallResultDecision [copy] {
 
 public data LocatorParamRow [copy] {
     symbol: u32;
-    is_const_param: bool;
-    used_in_case_payload: bool;
+    is_const_param: bool8;
+    used_in_case_payload: bool8;
 }
 
 machine scan_array_element_types(
@@ -69,9 +69,9 @@ machine scan_array_element_types(
 // the literal is empty. Without a destination the receiving fields are unused.
 public machine infer_array_literal_carrier(
     element_types: @[u32],
-    has_destination: bool,
-    receiving_valid: bool,
-    receiving_is_slice: bool,
+    has_destination: bool8,
+    receiving_valid: bool8,
+    receiving_is_slice: bool8,
     receiving_element_type: u32
 ) -> ArrayCarrierResult {
     let element_type: u32 = match {
@@ -103,15 +103,15 @@ public machine infer_array_literal_carrier(
 machine scan_call_result_parameters(
     parameters: @[CallResultParamRow],
     parameter_index: u64
-) -> bool
+) -> bool8
     requires parameter_index <= parameters.length
     terminates by parameters.length - parameter_index {
     transition parameter_index == parameters.length {
         true -> true,
         false -> {
             let parameter: CallResultParamRow = parameters[parameter_index];
-            let requires_literal: bool = (parameter.kind == PARAM_KIND_CONST) || (parameter.kind == PARAM_KIND_VALUE);
-            let accepts_argument: bool = (parameter.kind == PARAM_KIND_TYPE) || (requires_literal && parameter.const_literal_valid);
+            let requires_literal: bool8 = (parameter.kind == PARAM_KIND_CONST) || (parameter.kind == PARAM_KIND_VALUE);
+            let accepts_argument: bool8 = (parameter.kind == PARAM_KIND_TYPE) || (requires_literal && parameter.const_literal_valid);
             transition parameter.operand_type_valid && accepts_argument {
                 false -> false,
                 true -> scan_call_result_parameters(parameters, parameter_index + 1u64)
@@ -166,7 +166,7 @@ machine scan_locator_const_defaults(
         false -> {
             let parameter: LocatorParamRow = parameters[parameter_index];
             let inferred_argument: u32 = inferred_slots[parameter_index];
-            let should_fill: bool = (inferred_argument == CTOR_INFER_ABSENT) && parameter.is_const_param && !parameter.used_in_case_payload;
+            let should_fill: bool8 = (inferred_argument == CTOR_INFER_ABSENT) && parameter.is_const_param && !parameter.used_in_case_payload;
             transition should_fill {
                 true -> {
                     inferred_slots[parameter_index] = zero_const_handle;
@@ -182,7 +182,7 @@ machine scan_locator_const_defaults(
 // The selected case shares one zero across all unused lengths.
 // Index zero is a valid reference. An absent default cannot complete a slot.
 public machine fill_locator_inactive_const_defaults(
-    is_external_binding_locator: bool,
+    is_external_binding_locator: bool8,
     parameters: @[LocatorParamRow],
     inferred_slots: @mutable [u32],
     zero_const_handle: u32
@@ -199,22 +199,22 @@ public machine fill_locator_inactive_const_defaults(
 // routes string literals onto FixedArray formals as owned `[u8; len]`, and prevents
 // bare lifetime-bearing data names from binding generic type parameters.
 public machine classify_operand_binding_source(
-    value_valid: bool,
-    formal_valid: bool,
-    value_is_string_literal: bool,
-    formal_carrier_is_fixed_array: bool,
-    inferred_actual_valid: bool,
-    actual_is_bare_lifetime_data: bool
+    value_valid: bool8,
+    formal_valid: bool8,
+    value_is_string_literal: bool8,
+    formal_carrier_is_fixed_array: bool8,
+    inferred_actual_valid: bool8,
+    actual_is_bare_lifetime_data: bool8
 ) -> u32 {
-    let inputs_ok: bool = value_valid && formal_valid;
+    let inputs_ok: bool8 = value_valid && formal_valid;
     transition inputs_ok {
         false -> OPERAND_BIND_SKIP,
         true -> {
-            let string_to_array: bool = value_is_string_literal && formal_carrier_is_fixed_array;
+            let string_to_array: bool8 = value_is_string_literal && formal_carrier_is_fixed_array;
             transition string_to_array {
                 true -> OPERAND_BIND_STRING_FIXED_ARRAY,
                 false -> {
-                    let can_unify: bool = inferred_actual_valid && !actual_is_bare_lifetime_data;
+                    let can_unify: bool8 = inferred_actual_valid && !actual_is_bare_lifetime_data;
                     transition can_unify {
                         true -> OPERAND_BIND_UNIFY_ACTUAL,
                         false -> OPERAND_BIND_SKIP
@@ -237,12 +237,12 @@ public const CALL_TARGET_LOOKUP_TRAIT_ONLY: u32 = 3u32;
 // Mirrors `constructor_applications::prepare_in_cohort` pre-filtering of
 // `TransitionTargetNode::Named` before cloning name/arguments into `terminal_calls`.
 public machine should_collect_terminal_call_target(
-    has_resolved_symbol: bool,
-    has_receiver_symbol: bool,
-    has_static_machine_param: bool,
-    has_evidence_arguments: bool,
-    single_segment_name: bool
-) -> bool {
+    has_resolved_symbol: bool8,
+    has_receiver_symbol: bool8,
+    has_static_machine_param: bool8,
+    has_evidence_arguments: bool8,
+    single_segment_name: bool8
+) -> bool8 {
     !has_resolved_symbol && !has_receiver_symbol && !has_static_machine_param && !has_evidence_arguments && single_segment_name
 }
 
@@ -251,13 +251,13 @@ public machine should_collect_terminal_call_target(
 public machine should_allocate_machine_callable_parameters(
     type_parameter_count: u64,
     conformance_bound_count: u64
-) -> bool {
+) -> bool8 {
     type_parameter_count > 0u64 || conformance_bound_count > 0u64
 }
 
 // Mirrors `inference::call_result` SymbolKind routing after checking target validity.
 public machine classify_call_result_target_lookup(
-    target_is_valid: bool,
+    target_is_valid: bool8,
     symbol_kind: u32
 ) -> u32 {
     transition !target_is_valid {

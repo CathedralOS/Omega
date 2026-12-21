@@ -23,7 +23,7 @@ machine assert_eq_u64(
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     match cond {
@@ -592,7 +592,7 @@ machine populate_open_qualification_tables_step(
     sets: @mutable [|c|::ScalarSetRow],
     set_members: @mutable [u64],
     set_slots: @mutable [u64]
-) -> bool
+) -> bool8
     requires ordinal <= limit
     requires limit <= 1000u64
     requires limit <= sets.length
@@ -606,12 +606,12 @@ machine populate_open_qualification_tables_step(
             let carrier: u64 = 7u64;
             let machine_id: u64 = 1u64 + ordinal;
             let route_ordinal: u64 = 10u64 + ordinal;
-            let ok_scalar: bool = |c|::push_scalar_domain_binding(scalar_index, scalar_bindings, scalar_slots, symbol_id, domain_id);
-            let ok_struct: bool = |c|::push_structural_domain_binding(structural_index, structural_bindings, structural_slots, symbol_id, carrier, domain_id);
-            let ok_issuer: bool = |c|::push_issuer_binding(issuer_index, issuers, issuer_slots, machine_id, domain_id, route_ordinal);
+            let ok_scalar: bool8 = |c|::push_scalar_domain_binding(scalar_index, scalar_bindings, scalar_slots, symbol_id, domain_id);
+            let ok_struct: bool8 = |c|::push_structural_domain_binding(structural_index, structural_bindings, structural_slots, symbol_id, carrier, domain_id);
+            let ok_issuer: bool8 = |c|::push_issuer_binding(issuer_index, issuers, issuer_slots, machine_id, domain_id, route_ordinal);
             set_members[ordinal] = domain_id;
             sets[ordinal] = |c|::ScalarSetRow { id: domain_id, start: ordinal, len: 1u64 };
-            let ok_set: bool = |c|::index_scalar_set_row(set_index, @sets[..], @set_members[..], set_slots);
+            let ok_set: bool8 = |c|::index_scalar_set_row(set_index, @sets[..], @set_members[..], set_slots);
             match ok_scalar && ok_struct && ok_issuer && ok_set {
                 false -> false,
                 true ->
@@ -653,7 +653,7 @@ machine verify_open_qualification_tables_step(
     sets: @[|c|::ScalarSetRow],
     set_members: @[u64],
     set_slots: @[u64]
-) -> bool
+) -> bool8
     requires ordinal <= limit
     requires limit <= 1000u64
     terminates by limit - ordinal {
@@ -670,7 +670,7 @@ machine verify_open_qualification_tables_step(
             let is_hit: |c|::FoundIdx = |c|::find_issuer_route_indexed(issuer_index, issuers, issuer_slots, machine_id, domain_id);
             let candidate: [u64; 1] = [domain_id];
             let set_hit: |c|::FoundIdx = |c|::find_existing_set_indexed(set_index, @candidate[..], 1u64, sets, set_members, set_slots);
-            let all_ok: bool = s_hit.found && s_hit.index == domain_id && st_hit.found && st_hit.index == domain_id && is_hit.found && is_hit.index == route_ordinal
+            let all_ok: bool8 = s_hit.found && s_hit.index == domain_id && st_hit.found && st_hit.index == domain_id && is_hit.found && is_hit.index == route_ordinal
                 && set_hit.found && set_hit.index == domain_id;
             match all_ok {
                 false -> false,
@@ -939,7 +939,7 @@ public machine test_open_addressed_qualification_tables_inline_and_spill()
     ];
 
     // First 16 entries remain in inline mode.
-    let ok_inline: bool = populate_open_qualification_tables_step(
+    let ok_inline: bool8 = populate_open_qualification_tables_step(
         0u64,
         16u64,
         @mutable scalar_index,
@@ -962,7 +962,7 @@ public machine test_open_addressed_qualification_tables_inline_and_spill()
     assert_true(!issuer_index.using_open_slots);
     assert_true(!set_index.using_open_slots);
 
-    let inline_ok: bool = verify_open_qualification_tables_step(
+    let inline_ok: bool8 = verify_open_qualification_tables_step(
         0u64,
         16u64,
         |c|::QualificationOpenIndex {
@@ -994,7 +994,7 @@ public machine test_open_addressed_qualification_tables_inline_and_spill()
     assert_true(inline_ok);
 
     // Entries 16..20 spill all four tables into open-addressed slots.
-    let ok_spill: bool = populate_open_qualification_tables_step(
+    let ok_spill: bool8 = populate_open_qualification_tables_step(
         16u64,
         20u64,
         @mutable scalar_index,
@@ -1017,7 +1017,7 @@ public machine test_open_addressed_qualification_tables_inline_and_spill()
     assert_true(issuer_index.using_open_slots);
     assert_true(set_index.using_open_slots);
 
-    let spill_ok: bool = verify_open_qualification_tables_step(
+    let spill_ok: bool8 = verify_open_qualification_tables_step(
         0u64,
         20u64,
         |c|::QualificationOpenIndex {

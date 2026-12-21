@@ -135,48 +135,48 @@ public data RawCallSite [copy] {
     authored_arg_count: u64;
     authored_arg_hash: u64;
     runtime_arg_count: u64;
-    has_selection: bool;
-    has_binding: bool;
-    has_runtime_call: bool;
-    has_build_selection: bool;
-    has_quotient_op: bool;
-    has_private_layout_op: bool;
-    has_installed_interrupt_op: bool;
-    is_static_interrupt_install: bool;
-    has_layout_query: bool;
-    has_native_code_layout: bool;
-    has_static_req_dispatch: bool;
-    has_req_application: bool;
-    has_exact_coercion: bool;
-    has_reflected_field_origin: bool;
-    has_evidence_arguments: bool;
-    receiver_valid: bool;
+    has_selection: bool8;
+    has_binding: bool8;
+    has_runtime_call: bool8;
+    has_build_selection: bool8;
+    has_quotient_op: bool8;
+    has_private_layout_op: bool8;
+    has_installed_interrupt_op: bool8;
+    is_static_interrupt_install: bool8;
+    has_layout_query: bool8;
+    has_native_code_layout: bool8;
+    has_static_req_dispatch: bool8;
+    has_req_application: bool8;
+    has_exact_coercion: bool8;
+    has_reflected_field_origin: bool8;
+    has_evidence_arguments: bool8;
+    receiver_valid: bool8;
     receiver_symbol: u64;
-    receiver_has_root_or_path: bool;
+    receiver_has_root_or_path: bool8;
 }
 
 public data StaticInvocation [copy] {
     target: u64;
     binder: u64;
-    receiver_valid: bool;
+    receiver_valid: bool8;
     receiver: u64;
     application: u64;
     authored_arg_count: u64;
     authored_arg_hash: u64;
     runtime_arg_count: u64;
-    has_selection: bool;
-    has_binding: bool;
-    unsupported: bool;
-    conflicting_metadata: bool;
-    has_evidence_arguments: bool;
-    runtime_receiver: bool;
+    has_selection: bool8;
+    has_binding: bool8;
+    unsupported: bool8;
+    conflicting_metadata: bool8;
+    has_evidence_arguments: bool8;
+    runtime_receiver: bool8;
 }
 
 public data SymbolMeta [copy] {
     symbol: u64;
     kind: u64;
     parent: u64;
-    static_param_pos_valid: bool;
+    static_param_pos_valid: bool8;
     static_param_pos: u64;
 }
 
@@ -194,13 +194,13 @@ public data StaticAppBinding [copy] {
 
 public data StaticApplication [copy] {
     handle: u64;
-    valid: bool;
+    valid: bool8;
     binding_declaration: u64;
-    has_selected_machine_args: bool;
-    has_input_selections: bool;
-    has_lifetime_bindings: bool;
-    has_conformance_selection: bool;
-    has_callable_contract_source: bool;
+    has_selected_machine_args: bool8;
+    has_input_selections: bool8;
+    has_lifetime_bindings: bool8;
+    has_conformance_selection: bool8;
+    has_callable_contract_source: bool8;
     arg_count: u64;
     arg_hash: u64;
 }
@@ -222,7 +222,7 @@ public data RigidCallResult [copy] {
     error_code: u64;
     source_kind: u64;
     callee_id: u64;
-    has_static_reach_binding: bool;
+    has_static_reach_binding: bool8;
     static_reach_binding: u64;
     scope_depth_restored: u64;
     supplied_type_count: u64;
@@ -232,21 +232,21 @@ public data RigidCallResult [copy] {
 public machine normalize_static_invocation(
     raw: RawCallSite
 ) -> StaticInvocation {
-    let interrupt_conflict: bool = raw.has_installed_interrupt_op && !raw.is_static_interrupt_install;
-    let conflicting_metadata: bool = match raw.form == call_form_expression() {
+    let interrupt_conflict: bool8 = raw.has_installed_interrupt_op && !raw.is_static_interrupt_install;
+    let conflicting_metadata: bool8 = match raw.form == call_form_expression() {
         true ->
             raw.has_runtime_call || raw.has_build_selection || raw.has_quotient_op || raw.has_private_layout_op || interrupt_conflict || raw.has_layout_query
                 || raw.has_native_code_layout || raw.has_static_req_dispatch || raw.has_req_application || raw.has_exact_coercion || (raw.static_machine_parameter != invalid_handle()),
         false ->
             raw.has_runtime_call || interrupt_conflict || raw.has_static_req_dispatch || raw.has_reflected_field_origin || (raw.static_machine_parameter != invalid_handle())
     };
-    let unsupported: bool = conflicting_metadata || raw.has_evidence_arguments;
-    let runtime_receiver: bool = match raw.form == call_form_expression() {
+    let unsupported: bool8 = conflicting_metadata || raw.has_evidence_arguments;
+    let runtime_receiver: bool8 = match raw.form == call_form_expression() {
         true -> raw.receiver_valid,
         false -> raw.receiver_has_root_or_path || (raw.receiver_symbol != invalid_handle())
     };
     // Gate expression receiver resolution on `receiver_valid` instead of probing invalid handles.
-    let resolved_receiver_valid: bool = match raw.form == call_form_expression() {
+    let resolved_receiver_valid: bool8 = match raw.form == call_form_expression() {
         true -> raw.receiver_valid && (raw.receiver_symbol != invalid_handle()),
         false -> raw.receiver_symbol != invalid_handle()
     };
@@ -254,7 +254,7 @@ public machine normalize_static_invocation(
         true -> raw.receiver_symbol,
         false -> invalid_handle()
     };
-    let has_binding: bool = match raw.form == call_form_expression() {
+    let has_binding: bool8 = match raw.form == call_form_expression() {
         true -> raw.has_binding,
         false -> false
     };
@@ -281,7 +281,7 @@ public machine scope_contains_binder_loop(
     count: u64,
     index: u64,
     binder: u64
-) -> bool
+) -> bool8
     requires index <= scope.length
     terminates by scope.length - index {
     match index >= count || index >= scope.length {
@@ -300,14 +300,14 @@ public machine has_unbound_type_param_loop(
     index: u64,
     scope: @[ScopeEntry],
     scope_count: u64
-) -> bool
+) -> bool8
     requires index <= params.length
     terminates by params.length - index {
     match index >= param_count || index >= params.length {
         true -> false,
         false -> {
             let p: StaticParamDecl = params[index];
-            let unbound: bool = (p.kind == param_kind_type()) && !scope_contains_binder_loop(scope, scope_count, 0u64, p.symbol);
+            let unbound: bool8 = (p.kind == param_kind_type()) && !scope_contains_binder_loop(scope, scope_count, 0u64, p.symbol);
             match unbound {
                 true -> true,
                 false -> has_unbound_type_param_loop(params, param_count, index + 1u64, scope, scope_count)
@@ -474,7 +474,7 @@ public machine read_callable_parameter_arguments(
                         value_arg_count: 0u64
                     },
                 false -> {
-                    let has_unserved_feature: bool = app.has_selected_machine_args || app.has_input_selections || app.has_lifetime_bindings || app.has_conformance_selection
+                    let has_unserved_feature: bool8 = app.has_selected_machine_args || app.has_input_selections || app.has_lifetime_bindings || app.has_conformance_selection
                         || app.has_callable_contract_source;
                     match has_unserved_feature {
                         true -> CallableParamArgsResult {
@@ -484,7 +484,7 @@ public machine read_callable_parameter_arguments(
                                 value_arg_count: 0u64
                             },
                         false -> {
-                            let authored_mismatch: bool = (authored_arg_count > 0u64) && ((authored_arg_count != app.arg_count) || (authored_arg_hash != app.arg_hash));
+                            let authored_mismatch: bool8 = (authored_arg_count > 0u64) && ((authored_arg_count != app.arg_count) || (authored_arg_hash != app.arg_hash));
                             match authored_mismatch {
                                 true ->
                                     CallableParamArgsResult {
@@ -582,7 +582,7 @@ public machine find_symbol_meta_loop(
 }
 
 public data ReachResult [copy] {
-    found: bool;
+    found: bool8;
     position: u64;
 }
 
@@ -625,7 +625,7 @@ public machine extend_scope_loop(
     entries: @[ScopeEntry],
     entry_count: u64,
     index: u64
-) -> bool
+) -> bool8
     requires index <= entries.length
     terminates by entries.length - index {
     match index >= entry_count || index >= entries.length {
@@ -645,16 +645,16 @@ public machine extend_scope_loop(
 }
 
 public data RigidLookupContext [copy] {
-    has_record_req: bool;
+    has_record_req: bool8;
     record_callee_id: u64;
-    receiver_is_conformance_param: bool;
-    evidence_bound_ok: bool;
+    receiver_is_conformance_param: bool8;
+    evidence_bound_ok: bool8;
     evidence_callee_id: u64;
-    has_declared_req: bool;
-    declared_req_error: bool;
+    has_declared_req: bool8;
+    declared_req_error: bool8;
     declared_callee_id: u64;
-    in_owner_static_param: bool;
-    retained_static_param: bool;
+    in_owner_static_param: bool8;
+    retained_static_param: bool8;
     static_param_callee_id: u64;
     requirement_symbol: u64;
     default_value_arg_count: u64;
@@ -773,7 +773,7 @@ public machine evaluate_rigid_call(
                                         false -> {
                                             mutable supplied_types: [ScopeEntry; 8];
                                             mutable value_args: [u64; 8];
-                                            let unbound: bool = has_unbound_type_param_loop(params, param_count, 0u64, @scope[..], $scope_count);
+                                            let unbound: bool8 = has_unbound_type_param_loop(params, param_count, 0u64, @scope[..], $scope_count);
                                             let arg_res: CallableParamArgsResult = match unbound {
                                                 true ->
                                                     read_callable_parameter_arguments(
@@ -812,7 +812,7 @@ public machine evaluate_rigid_call(
                                                 false -> {
                                                     let saved_scope: u64 = $scope_count;
                                                     // Extend scope only when supplied types are non-empty, then restore via truncate.
-                                                    let _extended: bool = match arg_res.supplied_type_count > 0u64 {
+                                                    let _extended: bool8 = match arg_res.supplied_type_count > 0u64 {
                                                         true -> extend_scope_loop(scope, scope_count, @supplied_types[..], arg_res.supplied_type_count, 0u64),
                                                         false -> true
                                                     };

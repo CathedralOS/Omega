@@ -41,7 +41,7 @@ machine indirect_args_match(
     arg_start: u64,
     offset: u64,
     count: u64
-) -> bool
+) -> bool8
     requires offset <= count
     terminates by count - offset {
     transition offset == count {
@@ -73,7 +73,7 @@ machine indirect_args_match(
 
 machine valid_atomic_op_shape(
     inst: |lpir|::LoweredInst
-) -> bool {
+) -> bool8 {
     let op_kind: u32 = inst.arg_a;
     let count: u64 = inst.imm_u64;
     match {
@@ -108,7 +108,7 @@ machine literal_argument(
     id: u32,
     arg: |lpir|::LoweredInst,
     formal: u32
-) -> bool {
+) -> bool8 {
     let local: u64 = (arg.arg_a as u64) -| 1;
     let block: u64 = (block_idx as u64) -| 1;
     transition {
@@ -141,7 +141,7 @@ machine valid_record_projection(
     program: @|lpir|::LoweredProgram,
     facts: @|lowered_types|::LoweredTypes,
     inst: |lpir|::LoweredInst
-) -> bool {
+) -> bool8 {
     let receiver: u64 = inst.arg_a as u64;
     transition {
         receiver == 0 || receiver >(program.inst_count as u64) || receiver > program.insts.length -> false,
@@ -158,7 +158,7 @@ machine valid_record_projection(
                             |field_restoration|::case_constructor(program, block_id, inst, inst_id).imm_u64,
                         _ -> 0
                     };
-                    let payload: bool = variant != 0;
+                    let payload: bool8 = variant != 0;
                     let schema: |lpir|::SourceRecord = match {
                         !payload -> |lpir|::record_for(program, owner),
                         variant <= |lowered_types|::MAX_SYMBOLS && |lowered_types|::case_matches_subject(facts, variant as u32, ty) ->
@@ -186,7 +186,7 @@ machine valid_record_projection(
                                         _ -> {
                                             let expected: u32 = |lowered_types|::applied_field_type(facts, ty, field.symbol);
                                             let recv_ty: u32 = program.insts[receiver - 1].type_id;
-                                            let borrowed_read: bool = inst.op == |lpir|::OP_FIELD_READ && |lowered_types|::type_kind(@facts.pool, recv_ty) == |lowered_types|::TY_KIND_REFERENCE
+                                            let borrowed_read: bool8 = inst.op == |lpir|::OP_FIELD_READ && |lowered_types|::type_kind(@facts.pool, recv_ty) == |lowered_types|::TY_KIND_REFERENCE
                                                 && |lowered_types|::type_kind(@facts.pool, inst.type_id) == |lowered_types|::TY_KIND_REFERENCE
                                                 && (|lowered_types|::type_data_b(@facts.pool, inst.type_id) == |lowered_types|::REF_ACCESS_SHARED
                                                 || |lowered_types|::type_data_b(@facts.pool, inst.type_id) == |lowered_types|::type_data_b(@facts.pool, recv_ty))
@@ -212,7 +212,7 @@ machine valid_case_test(
     program: @|lpir|::LoweredProgram,
     facts: @|lowered_types|::LoweredTypes,
     inst: |lpir|::LoweredInst
-) -> bool {
+) -> bool8 {
     let subject: u64 = inst.arg_a as u64;
     transition {
         inst.type_id != |lowered_types|::TYPE_BOOL || inst.arg_b != 0 || inst.imm_u64 == 0 || inst.imm_u64 > |lowered_types|::MAX_SYMBOLS -> false,
@@ -230,7 +230,7 @@ machine valid_window_view(
     facts: @|lowered_types|::LoweredTypes,
     base: u32,
     result: u32
-) -> bool {
+) -> bool8 {
     let access: u32 = |lowered_types|::type_data_b(@facts.pool, result);
     transition |lowered_types|::type_kind(@facts.pool, result) == |lowered_types|::TY_KIND_REFERENCE {
         false -> false,
@@ -238,7 +238,7 @@ machine valid_window_view(
             transition access {
                 |lowered_types|::REF_ACCESS_SHARED -> |collection_bounds|::valid_view(facts, base, result),
                 |lowered_types|::REF_ACCESS_MUTABLE -> {
-                    let base_ok: bool = |lowered_types|::type_kind(@facts.pool, base) != |lowered_types|::TY_KIND_REFERENCE || |lowered_types|::type_data_b(
+                    let base_ok: bool8 = |lowered_types|::type_kind(@facts.pool, base) != |lowered_types|::TY_KIND_REFERENCE || |lowered_types|::type_data_b(
                         @facts.pool,
                         base
                     ) == |lowered_types|::REF_ACCESS_MUTABLE;
@@ -260,7 +260,7 @@ machine can_zero_element_type(
     facts: @|lowered_types|::LoweredTypes,
     ty: u32,
     depth: u32
-) -> bool
+) -> bool8
     terminates by depth {
     let kind: u8 = |lowered_types|::type_kind(@facts.pool, ty);
     transition {
@@ -283,7 +283,7 @@ machine valid_case_init(
     program: @|lpir|::LoweredProgram,
     facts: @|lowered_types|::LoweredTypes,
     inst: |lpir|::LoweredInst
-) -> bool {
+) -> bool8 {
     let variant: u64 = inst.imm_u64;
     let base: u64 = inst.arg_a as u64;
     let count: u64 = inst.arg_b as u64;
@@ -316,7 +316,7 @@ machine valid_selection(
     program: @|lpir|::LoweredProgram,
     facts: @|lowered_types|::LoweredTypes,
     inst: |lpir|::LoweredInst
-) -> bool {
+) -> bool8 {
     let id: u64 = slot(inst.selection);
     let app: u64 = slot(inst.arg_a);
     let first: u64 = inst.arg_b as u64;
@@ -376,7 +376,7 @@ machine valid_selection(
         program: @|lpir|::LoweredProgram,
         call: |lpir|::LoweredInst,
         symbol: u32
-    ) -> bool {
+    ) -> bool8 {
         let called: u64 = slot(|lpir|::find_machine_by_spec(program, call.arg_a));
         call.op == |lpir|::OP_CALL && called < program.machines.length && program.machines[called].sym_id == symbol
     }
@@ -396,7 +396,7 @@ machine valid_boundary_call(
     facts: @|lowered_types|::LoweredTypes,
     inst: |lpir|::LoweredInst,
     signature: u32
-) -> bool {
+) -> bool8 {
     let base: u64 = inst.arg_b as u64;
     let first: u64 = |lowered_types|::type_data_a(@facts.pool, signature) as u64;
     let count: u64 = |lowered_types|::type_data_b(@facts.pool, signature) as u64;
@@ -424,7 +424,7 @@ machine arguments_match(
     expected: ArgumentTypes,
     count: u64,
     offset: u64
-) -> bool
+) -> bool8
     requires offset <= count
     terminates by count - offset {
     transition {
@@ -442,7 +442,7 @@ machine arguments_match(
                     let actual: u32 = program.insts[slot].type_id;
                     // Only a parameter can borrow the argument for the duration
                     // of a call. A constructor stores the supplied field.
-                    let accepted: bool = match expected {
+                    let accepted: bool8 = match expected {
                         ArgumentTypes::Call { first } -> {
                             let at: u64 = first +| offset;
                             at < facts.pool.args.length && |lowered_types|::accepts_call_argument(facts, facts.pool.args[at], actual)
@@ -474,7 +474,7 @@ machine arguments_match(
 machine reference_allows_write(
     facts: @|lowered_types|::LoweredTypes,
     type_id: u32
-) -> bool {
+) -> bool8 {
     |s6_loans|::access_is_exclusive(reference_access(|lowered_types|::type_data_b(@facts.pool, type_id)))
 }
 
@@ -482,7 +482,7 @@ machine valid_literal(
     program: @|lpir|::LoweredProgram,
     facts: @|lowered_types|::LoweredTypes,
     inst: |lpir|::LoweredInst
-) -> bool {
+) -> bool8 {
     let end: u64 = (inst.arg_a as u64) + (inst.arg_b as u64);
     inst.imm_u64 == 0 && end <= program.literal_count && program.literal_count <= program.literal_bytes.length && |lowered_types|::accepts_byte_literal(
         @facts.pool,
@@ -535,7 +535,7 @@ machine byte_field_qualification(
     block_idx: u32,
     inst: |lpir|::LoweredInst,
     slot: u64
-) -> bool {
+) -> bool8 {
     let source: u64 = inst.arg_a as u64;
     let domain: u64 = inst.imm_u64;
     let carrier: u32 = |lowered_types|::reference_carrier(@facts.pool, inst.type_id);
@@ -563,17 +563,19 @@ machine byte_field_qualification(
         facts: @|lowered_types|::LoweredTypes,
         field_inst: |lpir|::LoweredInst,
         max_inst: u64,
-        windowed: bool,
+        windowed: bool8,
         required: |predicates|::ByteSequencePredicateSet
-    ) -> bool {
+    ) -> bool8 {
         let recv_id: u64 = field_inst.arg_a as u64;
         transition recv_id == 0u64 || recv_id >= max_inst || recv_id > program.insts.length {
             true -> false,
             false -> {
                 let recv: |lpir|::LoweredInst = program.insts[recv_id - 1u64];
                 let recv_ty: u32 = recv.type_id;
-                let recv_is_shared: bool = (recv.op == |lpir|::OP_PARAM || recv.op == |lpir|::OP_LOAD_LOCAL) && |lowered_types|::type_kind(@facts.pool, recv_ty) == |lowered_types|::TY_KIND_REFERENCE
-                    && |lowered_types|::type_data_b(@facts.pool, recv_ty) == |lowered_types|::REF_ACCESS_SHARED;
+                let recv_is_shared: bool8 = (recv.op == |lpir|::OP_PARAM || recv.op == |lpir|::OP_LOAD_LOCAL) && |lowered_types|::type_kind(
+                    @facts.pool,
+                    recv_ty
+                ) == |lowered_types|::TY_KIND_REFERENCE && |lowered_types|::type_data_b(@facts.pool, recv_ty) == |lowered_types|::REF_ACCESS_SHARED;
                 let record_ty: u32 = |lowered_types|::type_data_a(@facts.pool, recv_ty);
                 let record_kind: u8 = |lowered_types|::type_kind(@facts.pool, record_ty);
                 let owner: u64 = |lowered_types|::type_data_a(@facts.pool, record_ty) as u64;
@@ -628,10 +630,10 @@ machine byte_field_qualification(
         block_idx: u32,
         current: u64,
         max_inst: u64,
-        windowed: bool,
+        windowed: bool8,
         required: |predicates|::ByteSequencePredicateSet,
         remaining: u32
-    ) -> bool
+    ) -> bool8
         terminates by remaining {
         transition remaining == 0u32 || current == 0u64 || current >= max_inst || current > program.insts.length {
             true -> false,
@@ -675,7 +677,7 @@ machine literal_qualification(
     facts: @|lowered_types|::LoweredTypes,
     inst: |lpir|::LoweredInst,
     slot: u64
-) -> bool {
+) -> bool8 {
     let source: u64 = inst.arg_a as u64;
     let domain: u64 = inst.imm_u64;
     transition {
@@ -691,7 +693,7 @@ machine literal_qualification(
                     let literal: |lpir|::LoweredInst = program.insts[unwrapped - 1];
                     let literal_carrier: u32 = |lowered_types|::reference_carrier(@facts.pool, literal.type_id);
                     let literal_kind: u8 = |lowered_types|::type_kind(@facts.pool, literal_carrier);
-                    let type_ok: bool = match unwrapped == source {
+                    let type_ok: bool8 = match unwrapped == source {
                         true -> literal.type_id == inst.type_id,
                         false ->
                             (literal_kind == |lowered_types|::TY_KIND_SLICE || literal_kind == |lowered_types|::TY_KIND_ARRAY) && |lowered_types|::type_data_a(
@@ -726,7 +728,7 @@ machine literal_qualification(
         count: u64,
         offset: u64,
         buffer: @mutable [u8]
-    ) -> bool
+    ) -> bool8
         requires offset <= count && count <= buffer.length && args_start <= program.args.length && count <= program.args.length - args_start
         terminates by count - offset {
         transition offset == count {
@@ -756,7 +758,7 @@ machine literal_qualification(
         max_inst: u64,
         literal: |lpir|::LoweredInst,
         required: |predicates|::ByteSequencePredicateSet
-    ) -> bool {
+    ) -> bool8 {
         let args_start: u64 = literal.arg_a as u64;
         let count: u64 = literal.arg_b as u64;
         transition count <= 256u64 && args_start <= (program.arg_count as u64) && count <= (program.arg_count as u64) - args_start && args_start <= program.args.length
@@ -780,7 +782,7 @@ machine case_type_equations_satisfied(
     facts: @|lowered_types|::LoweredTypes,
     data_ty: u32,
     case_symbol: u32
-) -> bool {
+) -> bool8 {
     let count: u64 = program.case_type_equation_count;
     transition {
         count == 0u64 || count > program.case_type_equations.length || case_symbol == 0u32 -> true,
@@ -802,14 +804,14 @@ machine case_type_equations_satisfied(
         arg_count: u64,
         index: u64,
         limit: u64
-    ) -> bool
+    ) -> bool8
         requires index <= limit && limit <= program.case_type_equations.length
         terminates by limit - index {
         transition index == limit {
             true -> true,
             false -> {
                 let eq: |lpir|::CaseTypeEquation = program.case_type_equations[index];
-                let ok: bool = match eq.owner == owner && eq.case_symbol == case_symbol {
+                let ok: bool8 = match eq.owner == owner && eq.case_symbol == case_symbol {
                     false -> true,
                     true -> {
                         let pos: u64 = eq.param_position as u64;
@@ -834,7 +836,7 @@ machine only_feasible_case(
     facts: @|lowered_types|::LoweredTypes,
     data_ty: u32,
     case_symbol: u32
-) -> bool {
+) -> bool8 {
     transition {
         program.case_type_equation_count == 0u64 || |lowered_types|::type_kind(@facts.pool, data_ty) != |lowered_types|::TY_KIND_GENERIC_INSTANCE -> false,
         !case_type_equations_satisfied(program, facts, data_ty, case_symbol) -> false,
@@ -864,7 +866,7 @@ machine only_feasible_case(
         base: u64,
         offset: u64,
         count: u64
-    ) -> bool
+    ) -> bool8
         requires offset <= count && base <= program.cases.length && count <= program.cases.length - base
         terminates by count - offset {
         transition offset == count {
@@ -883,7 +885,7 @@ machine only_feasible_case(
 machine closed_symbol(
     facts: @|lowered_types|::LoweredTypes,
     binding: u64
-) -> bool {
+) -> bool8 {
     transition {
         binding == 0 || binding > facts.callable_contracts.length -> false,
         _ -> facts.callable_contracts[binding - 1].plain_closed
@@ -934,7 +936,7 @@ machine valid_machine_value(
     program: @|lpir|::LoweredProgram,
     facts: @|lowered_types|::LoweredTypes,
     inst: |lpir|::LoweredInst
-) -> bool {
+) -> bool8 {
     let id: u64 = |lpir|::find_machine_by_spec(program, inst.arg_a) as u64;
     let symbol: u64 = inst.arg_b as u64;
     let signature: u32 = inst.type_id;
@@ -965,7 +967,7 @@ machine valid_machine_value(
         slot: u64,
         arg: u64,
         remaining: u64
-    ) -> bool
+    ) -> bool8
         terminates by remaining {
         transition {
             remaining == 0 -> true,
@@ -985,7 +987,7 @@ machine valid_stored_contract(
     workspace: @|check_workspace|::MachineCheckWorkspace,
     id: u64,
     operand: u64
-) -> bool {
+) -> bool8 {
     transition {
         id == 0 || id > program.machines.length || id > program.reach.counts.length || operand == 0 || operand > program.insts.length -> false,
         _ -> {
@@ -1018,7 +1020,7 @@ machine valid_stored_contract(
         facts: @|lowered_types|::LoweredTypes,
         local: u64,
         owner: u64
-    ) -> bool {
+    ) -> bool8 {
         transition {
             local == 0 || local > program.locals.length || owner >= program.machines.length -> false,
             _ -> {
@@ -1047,7 +1049,7 @@ machine valid_stored_contract(
         program: @|lpir|::LoweredProgram,
         machine_id: u64,
         remaining: u64
-    ) -> bool {
+    ) -> bool8 {
         match remaining == program.guard_count && machine_id > 0u64 && machine_id <= |lpir|::MAX_LOWERED_MACHINES && |lpir|::guard_index_ready(program) {
             true -> |lpir|::first_guard_for_machine(program, machine_id as u32) == 0u64,
             false -> scan_linear(program, machine_id, remaining)
@@ -1057,7 +1059,7 @@ machine valid_stored_contract(
             program: @|lpir|::LoweredProgram,
             machine_id: u64,
             remaining: u64
-        ) -> bool
+        ) -> bool8
             terminates by remaining {
             transition {
                 remaining == 0 -> true,
@@ -1091,7 +1093,7 @@ machine valid_stored_contract(
     machine exact(
         range: |lpir|::EntryRange,
         limit: u64
-    ) -> bool {
+    ) -> bool8 {
         match range {
             |lpir|::EntryRange::Bounded { minimum, maximum } -> minimum == 0 && maximum == limit as i128,
             _ -> false
@@ -1102,7 +1104,7 @@ machine valid_stored_contract(
         program: @|lpir|::LoweredProgram,
         facts: @|lowered_types|::LoweredTypes,
         local: u64
-    ) -> bool {
+    ) -> bool8 {
         transition {
             local == 0 || local > program.locals.length -> false,
             _ -> closed_symbol(facts, program.locals[local - 1].sym_id as u64)
@@ -1112,7 +1114,7 @@ machine valid_stored_contract(
     machine nonwaiting(
         facts: @|lowered_types|::LoweredTypes,
         symbol: u64
-    ) -> bool {
+    ) -> bool8 {
         transition {
             symbol == 0 || symbol > facts.waiting.length -> false,
             _ ->
@@ -1123,7 +1125,7 @@ machine valid_stored_contract(
     machine scalar(
         facts: @|lowered_types|::LoweredTypes,
         ty: u32
-    ) -> bool {
+    ) -> bool8 {
         ty == |lowered_types|::TYPE_BOOL || |lowered_types|::type_kind(@facts.pool, ty) == |lowered_types|::TY_KIND_INT
     }
 
@@ -1132,7 +1134,7 @@ machine valid_stored_contract(
         facts: @|lowered_types|::LoweredTypes,
         first: u64,
         remaining: u64
-    ) -> bool
+    ) -> bool8
         terminates by remaining {
         transition {
             remaining == 0 -> true,

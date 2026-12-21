@@ -9,7 +9,7 @@ public machine is_synthetic_build_prelude_constant(
     typed: @|tside|::TypedSyntaxSideTable,
     sym: u32,
     expr_ty: u32
-) -> bool {
+) -> bool8 {
     let slot: u64 = (sym -| 1u32) as u64;
     transition {
         !resolved.module_in_build_scope[0] || resolved.build_plan == |rside|::SYMBOL_NONE -> false,
@@ -63,7 +63,7 @@ machine is_synthetic_build_prelude_machine(
     resolved: @|rside|::ResolvedSyntaxSideTable,
     prepared: @|pside|::PreparedSyntaxSideTable,
     sym: u32
-) -> bool {
+) -> bool8 {
     let slot: u64 = (sym -| 1u32) as u64;
     transition {
         !resolved.module_in_build_scope[0] || resolved.build_plan == |rside|::SYMBOL_NONE -> false,
@@ -354,7 +354,7 @@ public machine ensure_called_prelude_machines(
         program: @mutable |lpir|::LoweredProgram
     ) -> u32 {
         let kind: u8 = |tside|::type_kind(@typed.pool, ret_ty);
-        let first_param_matches: bool = param_count > 0u32 && first_param_val != |lpir|::VALUE_NONE && param_base < typed.pool.args.length && typed.pool.args[param_base] == ret_ty;
+        let first_param_matches: bool8 = param_count > 0u32 && first_param_val != |lpir|::VALUE_NONE && param_base < typed.pool.args.length && typed.pool.args[param_base] == ret_ty;
         match {
             ret_ty == |tside|::TYPE_NONE || ret_ty == |tside|::TYPE_UNIT -> |lpir|::VALUE_NONE,
             first_param_matches -> first_param_val,

@@ -29,7 +29,7 @@ public data RecordShapeRow [copy] {
     element_or_referent: u64;
     array_len: u64;
     scalar_tag: u64;
-    is_copy: bool;
+    is_copy: bool8;
 }
 
 public data AccessViewRow [copy] {
@@ -56,14 +56,14 @@ public data DomainSet4 [copy] {
 
 public data PolicySelectResult [copy] {
     status: u64;
-    found: bool;
+    found: bool8;
     policy_domain: u64;
     remaining: DomainSet4;
 }
 
 public data DomainInfoRow [copy] {
     domain_id: u64;
-    requires_observation: bool;
+    requires_observation: bool8;
 }
 
 public data UnwrapShapeResult [copy] {
@@ -121,7 +121,7 @@ public machine is_access_projection_loop(
     accessors: @[AccessorLeafRow],
     record: u64,
     steps: u64
-) -> bool
+) -> bool8
     terminates by steps {
     match steps == 0u64 {
         true -> false,
@@ -149,7 +149,7 @@ public machine is_access_projection_record(
     views: @[AccessViewRow],
     accessors: @[AccessorLeafRow],
     record: u64
-) -> bool {
+) -> bool8 {
     match views.length == 0u64 && accessors.length == 0u64 {
         true -> false,
         false ->
@@ -170,7 +170,7 @@ public machine accessor_array_matches_loop(
     acc_rec: u64,
     decl_rec: u64,
     steps: u64
-) -> bool
+) -> bool8
     terminates by steps {
     match steps == 0u64 || acc_rec >= records.length || decl_rec >= records.length {
         true -> false,
@@ -213,9 +213,9 @@ public machine accessor_array_matches_declared(
     records: @[RecordShapeRow],
     accessors: @[AccessorLeafRow],
     accessor_record: u64,
-    declared_is_record: bool,
+    declared_is_record: bool8,
     declared_record: u64
-) -> bool {
+) -> bool8 {
     match !declared_is_record || accessors.length == 0u64 {
         true -> false,
         false -> accessor_array_matches_loop(records, accessors, accessor_record, declared_record, 16u64)
@@ -225,11 +225,11 @@ public machine accessor_array_matches_declared(
 public machine domain_set_contains(
     domains: DomainSet4,
     domain_id: u64
-) -> bool {
-    let c0: bool = domains.len > 0u64 && domains.d0 == domain_id;
-    let c1: bool = domains.len > 1u64 && domains.d1 == domain_id;
-    let c2: bool = domains.len > 2u64 && domains.d2 == domain_id;
-    let c3: bool = domains.len > 3u64 && domains.d3 == domain_id;
+) -> bool8 {
+    let c0: bool8 = domains.len > 0u64 && domains.d0 == domain_id;
+    let c1: bool8 = domains.len > 1u64 && domains.d1 == domain_id;
+    let c2: bool8 = domains.len > 2u64 && domains.d2 == domain_id;
+    let c3: bool8 = domains.len > 3u64 && domains.d3 == domain_id;
     c0 || c1 || c2 || c3
 }
 
@@ -297,7 +297,7 @@ public machine domain_set_at(
 public machine effective_qualification_domains(
     records: @[RecordShapeRow],
     views: @[AccessViewRow],
-    is_record: bool,
+    is_record: bool8,
     record: u64,
     current: DomainSet4
 ) -> DomainSet4 {
@@ -333,7 +333,7 @@ public machine is_observation_domain_loop(
     infos: @[DomainInfoRow],
     domain_id: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= infos.length
     terminates by infos.length - idx {
     match idx >= infos.length {
@@ -350,7 +350,7 @@ public machine select_observation_policy_loop(
     domains: DomainSet4,
     infos: @[DomainInfoRow],
     idx: u64,
-    found: bool,
+    found: bool8,
     selected: u64,
     remaining: DomainSet4
 ) -> PolicySelectResult
@@ -529,7 +529,7 @@ public machine allowed_contains_caller_loop(
     end: u64,
     caller_sym: u64,
     caller_template: u64
-) -> bool
+) -> bool8
     requires cur <= end
     requires end <= allowed_pool.length
     terminates by end - cur {
@@ -550,7 +550,7 @@ public machine check_caller_rules_loop(
     rules: @[CallerRuleRow],
     allowed_pool: @[u64],
     root_node: u64,
-    has_field_node: bool,
+    has_field_node: bool8,
     field_node: u64,
     caller_sym: u64,
     caller_template: u64,
@@ -611,11 +611,11 @@ public const CAST_OUTCOME_ERR_UNSUPPORTED: u8 = 2u8;
 
 public data AccessPolicyPlanShape [copy] {
     path_segment_count: u64;
-    has_application: bool;
-    has_single_result_body: bool;
-    calls_access_new_plan: bool;
-    schema_shared_borrows_param: bool;
-    issuance_is_only_routes_array: bool;
+    has_application: bool8;
+    has_single_result_body: bool8;
+    calls_access_new_plan: bool8;
+    schema_shared_borrows_param: bool8;
+    issuance_is_only_routes_array: bool8;
     route_count: u64;
 }
 
@@ -624,7 +624,7 @@ public data AccessPolicyPlanShape [copy] {
 // has no accessor rules and permits no source issuer.
 public machine is_empty_issuer_plan(
     shape: AccessPolicyPlanShape
-) -> bool {
+) -> bool8 {
     shape.path_segment_count == 1u64 && !shape.has_application && shape.has_single_result_body && shape.calls_access_new_plan && shape.schema_shared_borrows_param
         && shape.issuance_is_only_routes_array && shape.route_count == 0u64
 }
@@ -632,9 +632,9 @@ public machine is_empty_issuer_plan(
 // Mirrors `views.rs::placed` (`ff80f188a90`): an empty-issuer seal policy is
 // NOT treated as a placed access view, preserving ordinary domain qualification.
 public machine access_policy_is_placed_view(
-    has_policy: bool,
+    has_policy: bool8,
     shape: AccessPolicyPlanShape
-) -> bool {
+) -> bool8 {
     has_policy && !shape.has_application && !is_empty_issuer_plan(shape)
 }
 
@@ -643,8 +643,8 @@ public machine access_policy_is_placed_view(
 // already hold the seal, while preserving/keeping an already-issued seal passes.
 public machine check_domain_cast_entry(
     entry_kind: u8,
-    already_present: bool,
-    domain_has_no_issuers: bool
+    already_present: bool8,
+    domain_has_no_issuers: bool8
 ) -> u8 {
     match entry_kind {
         0u8 -> CAST_OUTCOME_OK,
@@ -707,12 +707,12 @@ public data LayoutFieldOffsetRow [copy] {
 public data FieldAccessPolicy [copy] {
     kind: u8;
     exposure: u8;
-    stable_read: bool;
-    stable_take: bool;
-    stable_write: bool;
-    stable_swap: bool;
+    stable_read: bool8;
+    stable_take: bool8;
+    stable_write: bool8;
+    stable_swap: bool8;
     external_read: u8;
-    external_write: bool;
+    external_write: bool8;
     transfer_width_bits: u16;
 }
 
@@ -723,28 +723,28 @@ public data AccessOpOutcome [copy] {
 }
 
 public data ViewResidentInput [copy] {
-    is_mut: bool;
+    is_mut: bool8;
     runtime_arg_count: u64;
-    arg_is_borrow: bool;
-    arg_is_reference_value: bool;
+    arg_is_borrow: bool8;
+    arg_is_reference_value: bool8;
     borrow_access: u8;
-    expected_is_record: bool;
+    expected_is_record: bool8;
     expected_carrier: u64;
     static_arg_count: u64;
-    placement_is_qualified: bool;
-    placement_carrier_matches_source: bool;
-    extent_resident_matches_placement: bool;
+    placement_is_qualified: bool8;
+    placement_carrier_matches_source: bool8;
+    extent_resident_matches_placement: bool8;
     source_path_len: u64;
-    source_has_application: bool;
-    view_resolves_to_expected: bool;
-    view_carrier_found: bool;
-    domain_target_matches_source: bool;
+    source_has_application: bool8;
+    view_resolves_to_expected: bool8;
+    view_carrier_found: bool8;
+    domain_target_matches_source: bool8;
 }
 
 public data ViewResidentOutcome [copy] {
     status: u64;
     carrier_id: u64;
-    is_mutable_view: bool;
+    is_mutable_view: bool8;
 }
 
 machine find_layout_field_offset_loop(
@@ -889,7 +889,7 @@ public machine authorize_direct_access_view_field_op(
     entries: @[LayoutFieldOffsetRow],
     field_id: u64,
     policy: FieldAccessPolicy,
-    is_write: bool
+    is_write: bool8
 ) -> AccessOpOutcome {
     let operation: u8 = match is_write {
         true -> LAYOUT_OP_WRITE,
@@ -935,9 +935,9 @@ public machine validate_view_resident_call(
         true -> BORROW_MUTABLE,
         false -> BORROW_SHARED
     };
-    let explicit_borrow_ok: bool = input.arg_is_borrow && input.borrow_access == required_borrow;
-    let reference_value_ok: bool = input.arg_is_reference_value && (!input.is_mut || input.borrow_access == BORROW_MUTABLE);
-    let borrow_ok: bool = input.runtime_arg_count == 1u64 && (explicit_borrow_ok || reference_value_ok);
+    let explicit_borrow_ok: bool8 = input.arg_is_borrow && input.borrow_access == required_borrow;
+    let reference_value_ok: bool8 = input.arg_is_reference_value && (!input.is_mut || input.borrow_access == BORROW_MUTABLE);
+    let borrow_ok: bool8 = input.runtime_arg_count == 1u64 && (explicit_borrow_ok || reference_value_ok);
     match !borrow_ok {
         true -> ViewResidentOutcome {
                 status: ACCESS_OP_ERR_INVALID_BORROW,
@@ -945,7 +945,7 @@ public machine validate_view_resident_call(
                 is_mutable_view: false
             },
         false -> {
-            let placement_ok: bool = input.static_arg_count == 3u64 && input.placement_is_qualified && input.placement_carrier_matches_source
+            let placement_ok: bool8 = input.static_arg_count == 3u64 && input.placement_is_qualified && input.placement_carrier_matches_source
                 && input.extent_resident_matches_placement;
             match !placement_ok {
                 true -> ViewResidentOutcome {
@@ -954,7 +954,7 @@ public machine validate_view_resident_call(
                         is_mutable_view: false
                     },
                 false -> {
-                    let static_ok: bool = input.expected_is_record && input.source_path_len == 1u64 && !input.source_has_application && input.view_resolves_to_expected
+                    let static_ok: bool8 = input.expected_is_record && input.source_path_len == 1u64 && !input.source_has_application && input.view_resolves_to_expected
                         && input.view_carrier_found && input.domain_target_matches_source;
                     match static_ok {
                         true -> ViewResidentOutcome {
@@ -990,10 +990,10 @@ public const BORROW_ACCESS_MUTABLE: u8 = 2u8;
 // mutable/unqualified borrowed views so mutable-to-shared adaptation stays intact.
 public machine should_keep_shared_view_subslice_direct(
     carrier_kind: u8,
-    is_borrowed_view: bool,
+    is_borrowed_view: bool8,
     borrow_access: u8
-) -> bool {
-    let is_view_carrier: bool = carrier_kind == VIEW_CARRIER_ELEMENT_VIEW || carrier_kind == VIEW_CARRIER_BYTE_SEQUENCE;
+) -> bool8 {
+    let is_view_carrier: bool8 = carrier_kind == VIEW_CARRIER_ELEMENT_VIEW || carrier_kind == VIEW_CARRIER_BYTE_SEQUENCE;
     is_view_carrier && is_borrowed_view && borrow_access == BORROW_ACCESS_SHARED
 }
 
@@ -1002,8 +1002,8 @@ public machine should_keep_shared_view_subslice_direct(
 // views so borrowed locals keep unwrapped view descriptors instead of being
 // double-wrapped in `StorageShape::Reference`.
 public machine should_keep_borrowed_local_direct_descriptor(
-    is_slice_or_element_view: bool,
-    is_placed_access_view: bool
-) -> bool {
+    is_slice_or_element_view: bool8,
+    is_placed_access_view: bool8
+) -> bool8 {
     is_slice_or_element_view || is_placed_access_view
 }

@@ -30,7 +30,7 @@ public machine with_conformance_blocks_workspace<const Test: ConformanceBlocksTe
 }
 
 machine require_true(
-    condition: bool
+    condition: bool8
 )
     crashes? Trap {
     match condition {
@@ -495,13 +495,13 @@ public machine test_retarget_gate_and_overload_signature_precheck(
     require_true(|norm|::should_retarget_named_implementation_calls(3u64, false, 1u64, false));
     require_true(|norm|::should_retarget_named_implementation_calls(3u64, false, 0u64, true));
 
-    let exp_const: [bool; 2] = [false, true];
+    let exp_const: [bool8; 2] = [false, true];
     let exp_rel: [u8; 2] = [0u8, 1u8];
-    let sup_const_ok: [bool; 2] = [false, true];
+    let sup_const_ok: [bool8; 2] = [false, true];
     let sup_rel_ok: [u8; 2] = [0u8, 1u8];
-    let sup_const_bad: [bool; 2] = [true, true];
+    let sup_const_bad: [bool8; 2] = [true, true];
     let sup_rel_bad: [u8; 2] = [0u8, 2u8];
-    let sup_short_const: [bool; 1] = [false];
+    let sup_short_const: [bool8; 1] = [false];
     let sup_short_rel: [u8; 1] = [0u8];
 
     require_true(|norm|::signature_overload_precheck_matches(@exp_const[..], @exp_rel[..], @sup_const_ok[..], @sup_rel_ok[..]));

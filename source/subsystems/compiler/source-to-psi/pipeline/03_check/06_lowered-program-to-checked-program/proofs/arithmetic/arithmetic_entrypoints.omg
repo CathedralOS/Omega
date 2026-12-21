@@ -14,13 +14,13 @@ public machine arithmetic_exact_zero(
 
 public machine arithmetic_exact_is_zero(
     exact_value: |bi|::ExactInteger
-) -> bool {
+) -> bool8 {
     |bi|::exact_is_zero(exact_value)
 }
 
 public machine arithmetic_carrier_is_computational(
     carrier_kind: u8
-) -> bool {
+) -> bool8 {
     |lin|::carrier_is_computational(carrier_kind)
 }
 
@@ -45,7 +45,7 @@ public machine arithmetic_term_mentions_node_slice(
     subject_term: u64,
     stack: @mutable [u64],
     max_steps: u64
-) -> bool
+) -> bool8
     requires node_count <= nodes.length {
     |bi|::term_mentions_node_slice(nodes, node_count, root_term, subject_term, stack, max_steps)
 }
@@ -57,7 +57,7 @@ public machine arithmetic_below_compound_can_reach_slice(
     subject_term: u64,
     stack: @mutable [u64],
     max_steps: u64
-) -> bool
+) -> bool8
     requires node_count <= nodes.length {
     |bi|::below_compound_can_reach_slice(nodes, node_count, root_term, subject_term, stack, max_steps)
 }
@@ -66,7 +66,7 @@ public machine arithmetic_evaluate_closed_term_slice(
     nodes: @[|bi|::ArithTermNode],
     node_count: u64,
     target_term: u64,
-    closed_valid: @mutable [bool],
+    closed_valid: @mutable [bool8],
     closed_values: @mutable [|bi|::ExactInteger],
     max_passes: u64
 ) -> |bi|::ExactIntegerResult
@@ -80,7 +80,7 @@ public machine arithmetic_exact_constant_offset_slice(
     term_id: u64,
     subject_term: u64,
     carrier: |bi|::IntegerCarrierSpec,
-    closed_valid: @mutable [bool],
+    closed_valid: @mutable [bool8],
     closed_values: @mutable [|bi|::ExactInteger],
     max_depth: u64
 ) -> |bi|::ConstantOffsetResult
@@ -138,7 +138,7 @@ public machine arithmetic_settle_value_bounds_slice(
     slots: @mutable [|bi|::ValueBoundSlot],
     slot_count: u64,
     evaluated: @mutable [|bi|::ExactInterval],
-    closed_valid: @mutable [bool],
+    closed_valid: @mutable [bool8],
     closed_values: @mutable [|bi|::ExactInteger],
     work_stack: @mutable [u64],
     max_expr_depth: u64,
@@ -175,7 +175,7 @@ public machine arithmetic_prove_correlated_subtract_slice(
     left_term: u64,
     right_term: u64,
     evaluated: @mutable [|bi|::ExactInterval],
-    closed_valid: @mutable [bool],
+    closed_valid: @mutable [bool8],
     closed_values: @mutable [|bi|::ExactInteger],
     max_expr_depth: u64
 ) -> |bi|::ImageProofResult
@@ -272,7 +272,7 @@ public machine arithmetic_prove_arithmetic_interval_slice(
     left_term: u64,
     right_term: u64,
     evaluated: @mutable [|bi|::ExactInterval],
-    closed_valid: @mutable [bool],
+    closed_valid: @mutable [bool8],
     closed_values: @mutable [|bi|::ExactInteger],
     max_expr_depth: u64
 ) -> |bi|::ImageProofResult
@@ -335,7 +335,7 @@ public machine arithmetic_is_linear_scalar_expr_slice(
     scratch_atoms: @mutable [|lin|::AtomDescriptor],
     frames: @mutable [|lin|::ExprWorkFrame],
     step_budget: u64
-) -> bool
+) -> bool8
     requires node_count <= nodes.length {
     |lin|::is_linear_scalar_expr_slice(nodes, node_count, root_index, scratch_atoms, frames, step_budget)
 }
@@ -400,7 +400,7 @@ public machine arithmetic_solve_linear_order_from_basis_slice(
     equation_count: u64,
     left_form: @|lin|::LinearForm,
     right_form: @|lin|::LinearForm,
-    strict_order: bool,
+    strict_order: bool8,
     working_uses: @mutable [i64],
     exact_coefficients: @mutable [i64]
 ) -> |lin|::TargetReductionSliceResult
@@ -427,7 +427,7 @@ public machine arithmetic_check_linear_equality_contradiction_slice(
     right_form: @|lin|::LinearForm,
     working_uses: @mutable [i64],
     exact_coefficients: @mutable [i64]
-) -> bool
+) -> bool8
     requires basis_count <= basis.length {
     |lin|::check_linear_equality_contradiction_slice(basis, basis_uses, basis_count, equation_count, left_form, right_form, working_uses, exact_coefficients)
 }
@@ -435,7 +435,7 @@ public machine arithmetic_check_linear_equality_contradiction_slice(
 public machine arithmetic_filter_acyclic_value_equalities_slice(
     definitions: @[|lin|::ValueEqualityDef],
     definition_count: u64,
-    linear_only: bool,
+    linear_only: bool8,
     kept_def_indices: @mutable [u64],
     worklist: @mutable [u64],
     seen: @mutable [u64],
@@ -454,8 +454,8 @@ public machine arithmetic_mentions_parameter_width_with_scratch(
     root: u64,
     binders: @[u64],
     stack: @mutable [u64],
-    visited: @mutable [bool]
-) -> bool
+    visited: @mutable [bool8]
+) -> bool8
     requires len <= nodes.length {
     |wd|::mentions_parameter_width_with_scratch(nodes, len, root, binders, stack, visited)
 }
@@ -467,8 +467,8 @@ public machine arithmetic_width_goal_covered_with_scratch(
     right: u64,
     binders: @[u64],
     stack: @mutable [u64],
-    visited: @mutable [bool]
-) -> bool
+    visited: @mutable [bool8]
+) -> bool8
     requires len <= nodes.length {
     |wd|::width_goal_covered_with_scratch(nodes, len, left, right, binders, stack, visited)
 }
@@ -480,7 +480,7 @@ public machine arithmetic_isolate_offset_from_with_scratch(
     subject: u64,
     stack: @mutable [|wd|::FindOffsetFrame],
     steps: @mutable [|wd|::OffsetStep],
-    visited: @mutable [bool]
+    visited: @mutable [bool8]
 ) -> |wd|::OffsetIsolationResult
     requires len <= nodes.length {
     |wd|::isolate_offset_from_with_scratch(nodes, len, term, subject, stack, steps, visited)

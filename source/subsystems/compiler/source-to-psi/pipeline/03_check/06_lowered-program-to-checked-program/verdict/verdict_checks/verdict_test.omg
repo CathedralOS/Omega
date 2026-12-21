@@ -12,7 +12,7 @@ public trait VerdictTests {
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     ensures cond
     crashes? Trap {
@@ -307,7 +307,7 @@ public machine test_witness_scheduling_and_carried_forms()
         |wt|::SelectionWitnessLink { selection_idx: 1u64, witness_idx: 1u64 },
         |wt|::SelectionWitnessLink { selection_idx: 2u64, witness_idx: 2u64 }
     ];
-    let examined_ok: [bool; 3] = [true, true, false];
+    let examined_ok: [bool8; 3] = [true, true, false];
     mutable witnessed: [|wt|::WitnessedRow; 4];
     let w_count: u64 = |wt|::collect_witnessed_selections(@selections[..], @forms[..], @specs[..], @links[..], @examined_ok[..], @mutable witnessed[..]);
     // Only link 0 passes: caller 1 has Examined template 7 and witness 0 succeeded.

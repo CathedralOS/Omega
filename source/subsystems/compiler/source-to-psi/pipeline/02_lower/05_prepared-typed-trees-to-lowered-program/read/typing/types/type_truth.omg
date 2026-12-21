@@ -27,20 +27,20 @@ public const TT_EXPR_OTHER: u8 = 7u8;
 
 public data StaticTruthBinding [copy] {
     symbol_id: u64;
-    truth: bool;
+    truth: bool8;
 }
 
 public data ScalarTypeDesc [copy] {
     id: u64;
-    is_integer: bool;
-    is_unsigned: bool;
+    is_integer: bool8;
+    is_unsigned: bool8;
     carrier_id: u64;
-    is_parametric_width: bool;
+    is_parametric_width: bool8;
 }
 
 public data TypeTruthNode [copy] {
     kind: u8;
-    bool_val: bool;
+    bool_val: bool8;
     symbol_id: u64;
     left: u64;
     right: u64;
@@ -58,7 +58,7 @@ public machine compare_closed_scalars(
     match a.id == b.id && a.is_parametric_width == b.is_parametric_width {
         true -> TRUTH_KNOWN_TRUE,
         false -> {
-            let same_int_family: bool = a.is_integer && b.is_integer && a.is_unsigned == b.is_unsigned && a.carrier_id == b.carrier_id;
+            let same_int_family: bool8 = a.is_integer && b.is_integer && a.is_unsigned == b.is_unsigned && a.carrier_id == b.carrier_id;
             match same_int_family && (a.is_parametric_width || b.is_parametric_width) {
                 true -> TRUTH_NONE,
                 false -> TRUTH_KNOWN_FALSE
@@ -82,7 +82,7 @@ public machine truth_not(
 
 public machine truth_compare_bool(
     v: u8,
-    b: bool
+    b: bool8
 ) -> u8 {
     match v == TRUTH_KNOWN_TRUE {
         true ->
@@ -230,7 +230,7 @@ machine combine_eq_truth(
                 false ->
                     match right_t == TRUTH_KNOWN_TRUE || right_t == TRUTH_KNOWN_FALSE {
                         true -> {
-                            let rb: bool = right_t == TRUTH_KNOWN_TRUE;
+                            let rb: bool8 = right_t == TRUTH_KNOWN_TRUE;
                             match left_t != TRUTH_NONE {
                                 true -> truth_compare_bool(left_t, rb),
                                 false ->
@@ -408,7 +408,7 @@ machine eval_guarded_false_loop(
         true -> node_count,
         false -> {
             let node: TypeTruthNode = nodes[pos];
-            let is_gf: bool = match clause_truths[pos] == TRUTH_KNOWN_FALSE {
+            let is_gf: bool8 = match clause_truths[pos] == TRUTH_KNOWN_FALSE {
                 true -> true,
                 false ->
                     match node.kind == TT_EXPR_AND && node.left < pos && node.right < pos {

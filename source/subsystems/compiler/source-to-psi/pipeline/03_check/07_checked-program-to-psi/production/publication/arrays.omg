@@ -44,7 +44,7 @@ machine emit_byte_array(
         output: @mutable |canonical_publish|::CanonicalPublishInput,
         constants: @mutable [u64],
         start: u64
-    ) -> bool
+    ) -> bool8
         requires index <= data_bytes.length
         terminates by data_bytes.length - index {
         let op: u64 = output.op_count;
@@ -117,11 +117,11 @@ machine emit_array_elements(
     program: @|lowered_ir|::LoweredProgram,
     element: u32,
     storage: u64,
-    consume: bool,
+    consume: bool8,
     first: u64,
     count: u64,
     workspace: @mutable |publisher|::CanonicalPsiPublishWorkspace
-) -> bool
+) -> bool8
     terminates by count {
     let slot: u64 = workspace.input.struct_id_count;
     transition {

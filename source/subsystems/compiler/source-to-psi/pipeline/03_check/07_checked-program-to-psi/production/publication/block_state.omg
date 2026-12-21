@@ -7,8 +7,8 @@ data MachineBlockState [copy] {
     numbering: |machine_order|::Numbering;
     direct_calls: u64;
     pending_views: u64;
-    entry_block: bool;
-    caller_may_block: bool;
+    entry_block: bool8;
+    caller_may_block: bool8;
     forwarded_return: u32;
     machine_id: u64;
     next_obligation_id: u64;
@@ -17,7 +17,7 @@ data MachineBlockState [copy] {
     first_block: u64;
     segment_op: u64;
     segment_param: u64;
-    has_structural_join: bool;
+    has_structural_join: bool8;
     error_code: u8;
     next_op_id: u64;
     next_value_id: u64;
@@ -32,7 +32,7 @@ machine record_progress(
     program: @|lowered_ir|::LoweredProgram,
     state: MachineBlockState,
     site: |checked_verdict|::ProgressCall
-) -> bool {
+) -> bool8 {
     let numbering: |machine_order|::Numbering = state.numbering;
     let caller: u64 = site.caller as u64;
     let callee: u64 = site.callee as u64;

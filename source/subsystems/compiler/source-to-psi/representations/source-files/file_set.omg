@@ -13,7 +13,7 @@ public data FileSet [copy] {
 }
 
 public data FileSetNextResult [copy] {
-    found: bool;
+    found: bool8;
     file_id: u64;
 }
 
@@ -56,7 +56,7 @@ public machine file_set_insert(
     set: @mutable FileSet,
     spill: @mutable [u64],
     file_id: u64
-) -> bool {
+) -> bool8 {
     let word_index: u64 = file_id / 64u64;
     let bit_offset: u8 = (file_id % 64u64) as u8;
     let bit_mask: u64 = 1u64 << bit_offset;
@@ -115,7 +115,7 @@ public machine file_set_contains(
     set: @FileSet,
     spill: @[u64],
     file_id: u64
-) -> bool {
+) -> bool8 {
     let word_index: u64 = file_id / 64u64;
     let bit_offset: u8 = (file_id % 64u64) as u8;
     let bit_mask: u64 = 1u64 << bit_offset;
@@ -178,7 +178,7 @@ machine popcount_u64(
 public machine file_set_is_empty(
     set: @FileSet,
     spill: @[u64]
-) -> bool {
+) -> bool8 {
     let inline_or: u64 = set.inline_words[0] | set.inline_words[1] | set.inline_words[2] | set.inline_words[3];
     transition inline_or != 0u64 {
         true -> false,
@@ -195,7 +195,7 @@ public machine file_set_is_empty(
         spill: @[u64],
         word_index: u64,
         limit: u64
-    ) -> bool
+    ) -> bool8
         requires limit <= spill.length && word_index <= limit
         terminates by limit - word_index {
         transition word_index < limit {
@@ -247,7 +247,7 @@ public machine file_set_union_into(
     dst_spill: @mutable [u64],
     src: @FileSet,
     src_spill: @[u64]
-) -> bool {
+) -> bool8 {
     let src_active: u64 = match src.spill_word_count <= src_spill.length {
         true -> src.spill_word_count,
         _ -> src_spill.length
@@ -385,8 +385,8 @@ public machine file_set_is_subset_of(
     lhs_spill: @[u64],
     rhs: @FileSet,
     rhs_spill: @[u64]
-) -> bool {
-    let inline_ok: bool = ((lhs.inline_words[0] & (rhs.inline_words[0] ^ U64_ALL_ONES)) | (lhs.inline_words[1] & (rhs.inline_words[1] ^ U64_ALL_ONES)) | (lhs.inline_words[2] & (rhs.inline_words[2] ^ U64_ALL_ONES)) | (lhs.inline_words[3] & (rhs.inline_words[3] ^ U64_ALL_ONES))) == 0u64;
+) -> bool8 {
+    let inline_ok: bool8 = ((lhs.inline_words[0] & (rhs.inline_words[0] ^ U64_ALL_ONES)) | (lhs.inline_words[1] & (rhs.inline_words[1] ^ U64_ALL_ONES)) | (lhs.inline_words[2] & (rhs.inline_words[2] ^ U64_ALL_ONES)) | (lhs.inline_words[3] & (rhs.inline_words[3] ^ U64_ALL_ONES))) == 0u64;
     transition !inline_ok {
         true -> false,
         _ -> {
@@ -408,7 +408,7 @@ public machine file_set_is_subset_of(
         word_index: u64,
         lhs_active: u64,
         rhs_active: u64
-    ) -> bool
+    ) -> bool8
         requires lhs_active <= lhs_spill.length && rhs_active <= rhs_spill.length && word_index <= lhs_active
         terminates by lhs_active - word_index {
         transition word_index < lhs_active {

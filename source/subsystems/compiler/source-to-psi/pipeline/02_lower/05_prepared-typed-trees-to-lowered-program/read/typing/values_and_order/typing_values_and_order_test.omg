@@ -10,7 +10,7 @@ public trait Stage05TypingValuesAndOrderTests {
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     match cond {
@@ -736,13 +736,13 @@ public machine test_storage_carrier_into_beyond_16_hops()
     assert_true(legacy_res.status == |vt|::STATUS_FOREIGN_IDENTITY);
 
     // Slice-backed entrypoint peels all 24 hops cleanly even with dirty visited scratch.
-    mutable visited_dirty: [bool; 25];
+    mutable visited_dirty: [bool8; 25];
     fill_bool_true_vt(@mutable visited_dirty[..], 0u64, 25u64);
     let ok_res: |vt|::CarrierResult = |ep|::storage_carrier_into(@refs[..], |vt|::PURPOSE_STORAGE, 24u64, @mutable visited_dirty[..]);
     assert_true(ok_res.status == |vt|::STATUS_OK_VALUE && ok_res.handle == 0u64);
 
     // Negative twin 1: undersized visited scratch (16 < 25) fails closed.
-    mutable visited_small: [bool; 16];
+    mutable visited_small: [bool8; 16];
     let small_res: |vt|::CarrierResult = |vt|::storage_carrier_into(@refs[..], |vt|::PURPOSE_STORAGE, 24u64, @mutable visited_small[..]);
     assert_true(small_res.status == |vt|::STATUS_FOREIGN_IDENTITY);
 
@@ -781,7 +781,7 @@ public machine test_storage_carrier_into_beyond_16_hops()
     }
 
     machine fill_bool_true_vt(
-        buf: @mutable [bool],
+        buf: @mutable [bool8],
         idx: u64,
         count: u64
     )

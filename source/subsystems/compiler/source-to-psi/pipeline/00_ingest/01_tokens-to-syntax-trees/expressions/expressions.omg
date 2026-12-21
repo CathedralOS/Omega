@@ -21,19 +21,19 @@ use {syntax_trees_text}/storage/relocation.omg as rel;
 
 public machine ctx_allows_struct_literal(
     ctx_val: u8
-) -> bool {
+) -> bool8 {
     |ctx|::ctx_allows_struct_literal(ctx_val)
 }
 
 public machine ctx_allows_membership(
     ctx_val: u8
-) -> bool {
+) -> bool8 {
     |ctx|::ctx_allows_membership(ctx_val)
 }
 
 public machine ctx_allows_type_expression(
     ctx_val: u8
-) -> bool {
+) -> bool8 {
     |ctx|::ctx_allows_type_expression(ctx_val)
 }
 
@@ -45,7 +45,7 @@ public machine ctx_boolean(
 
 public machine ctx_allows_logical_subject(
     ctx_val: u8
-) -> bool {
+) -> bool8 {
     |ctx|::ctx_allows_logical_subject(ctx_val)
 }
 
@@ -91,14 +91,14 @@ public machine push_value(
     lists: @mutable |prs|::ExpressionLists,
     pending: @mutable [|rel|::PageHandle],
     value: |rel|::PageHandle
-) -> bool {
+) -> bool8 {
     |prs|::push_value(lists, pending, value)
 }
 
 public machine starts_positional_arm(
     stream: @|tokens|::CompactTokenStream,
     cursor: |input|::ParserCursor
-) -> bool {
+) -> bool8 {
     |prs|::starts_positional_arm(stream, cursor)
 }
 
@@ -109,7 +109,7 @@ public machine build_field_conditions(
     saved: |rel|::PageHandle,
     fields: |rel|::PageHandleSpan,
     result: @mutable |rel|::PageHandle
-) -> bool {
+) -> bool8 {
     |fc|::build(table, saved, fields, result)
 }
 

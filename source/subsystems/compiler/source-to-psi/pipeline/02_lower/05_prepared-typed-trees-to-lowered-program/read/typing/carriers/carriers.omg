@@ -41,31 +41,31 @@ public data CarrierFacts [copy] {
 }
 
 public data AssumeOutcome [copy] {
-    ok: bool;
+    ok: bool8;
     facts: CarrierFacts;
 }
 
 public data QueryExprRow [copy] {
-    is_member: bool;
+    is_member: bool8;
     member_field_tag: u64;
-    has_case_variant: bool;
-    receiver_is_call: bool;
-    is_carrier_query: bool;
-    is_bounds_query: bool;
-    has_call_receiver: bool;
+    has_case_variant: bool8;
+    receiver_is_call: bool8;
+    is_carrier_query: bool8;
+    is_bounds_query: bool8;
+    has_call_receiver: bool8;
     call_arg_count: u64;
     static_binding_count: u64;
     first_static_arg: u64;
 }
 
 public data QueryMatchOutcome [copy] {
-    matched: bool;
+    matched: bool8;
     tag: u64;
     arg_id: u64;
 }
 
 public machine bool_to_tristate(
-    v: bool
+    v: bool8
 ) -> u64 {
     match v {
         true -> TRISTATE_TRUE,
@@ -94,8 +94,8 @@ public machine carrier_facts_not_integer(
 }
 
 public machine carrier_facts_integer(
-    is_signed: bool,
-    is_fixed_width: bool,
+    is_signed: bool8,
+    is_fixed_width: bool8,
     qualified_state: u64
 ) -> CarrierFacts {
     CarrierFacts {
@@ -168,7 +168,7 @@ public machine carrier_facet(
 public machine carrier_assume(
     facts: CarrierFacts,
     facet: u64,
-    truth: bool
+    truth: bool8
 ) -> AssumeOutcome {
     let desired: u64 = bool_to_tristate(truth);
     let known: u64 = carrier_facet(facts, facet);
@@ -232,9 +232,9 @@ public machine carrier_assume(
 public machine match_carrier_read(
     row: QueryExprRow
 ) -> QueryMatchOutcome {
-    let is_facet_field: bool = row.member_field_tag == FIELD_INTEGER || row.member_field_tag == FIELD_SIGNED || row.member_field_tag == FIELD_FIXED_WIDTH
+    let is_facet_field: bool8 = row.member_field_tag == FIELD_INTEGER || row.member_field_tag == FIELD_SIGNED || row.member_field_tag == FIELD_FIXED_WIDTH
         || row.member_field_tag == FIELD_QUALIFIED;
-    let valid: bool = row.is_member && !row.has_case_variant && is_facet_field && row.receiver_is_call && row.is_carrier_query && !row.has_call_receiver
+    let valid: bool8 = row.is_member && !row.has_case_variant && is_facet_field && row.receiver_is_call && row.is_carrier_query && !row.has_call_receiver
         && row.call_arg_count == 0u64 && row.static_binding_count == 1u64;
     match valid {
         false -> QueryMatchOutcome { matched: false, tag: 0u64, arg_id: 0u64 },
@@ -249,7 +249,7 @@ public machine match_carrier_read(
 public machine match_carrier_width_read(
     row: QueryExprRow
 ) -> QueryMatchOutcome {
-    let valid: bool = row.is_member && !row.has_case_variant && row.member_field_tag == FIELD_WIDTH_BITS && row.receiver_is_call && row.is_carrier_query
+    let valid: bool8 = row.is_member && !row.has_case_variant && row.member_field_tag == FIELD_WIDTH_BITS && row.receiver_is_call && row.is_carrier_query
         && !row.has_call_receiver && row.call_arg_count == 0u64 && row.static_binding_count == 1u64;
     match valid {
         false -> QueryMatchOutcome { matched: false, tag: 0u64, arg_id: 0u64 },
@@ -272,7 +272,7 @@ public machine match_bounds_endpoint_read(
                 false -> 0u64
             }
     };
-    let valid: bool = row.is_member && !row.has_case_variant && endpoint != 0u64 && row.receiver_is_call && row.is_bounds_query && !row.has_call_receiver
+    let valid: bool8 = row.is_member && !row.has_case_variant && endpoint != 0u64 && row.receiver_is_call && row.is_bounds_query && !row.has_call_receiver
         && row.call_arg_count == 0u64 && row.static_binding_count == 1u64;
     match valid {
         false -> QueryMatchOutcome { matched: false, tag: 0u64, arg_id: 0u64 },

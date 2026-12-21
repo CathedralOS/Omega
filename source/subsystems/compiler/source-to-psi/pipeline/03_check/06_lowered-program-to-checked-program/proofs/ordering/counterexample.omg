@@ -32,24 +32,24 @@ public data WeightedTerm [copy] {
     node: u64;
     offset: i64;
     coefficient: i64;
-    on_left: bool;
+    on_left: bool8;
 }
 
 public data EdgePushResult [copy] {
-    ok: bool;
+    ok: bool8;
     edge_count: u64;
 }
 
 public data WeightedFixResult [copy] {
-    ok: bool;
+    ok: bool8;
     edge_count: u64;
     fixed_value: i64;
     goal: OrderAtom;
 }
 
 data RelaxPassResult [copy] {
-    ok: bool;
-    changed: bool;
+    ok: bool8;
+    changed: bool8;
 }
 
 public machine carrier_min_i64(
@@ -139,7 +139,7 @@ public machine add_le_edge(
     node_count: u64,
     left: OrderTerm,
     right: OrderTerm,
-    strict: bool
+    strict: bool8
 ) -> EdgePushResult
     requires edge_count <= edges.length
     ensures result.edge_count <= edges.length {
@@ -223,7 +223,7 @@ machine bellman_ford_pass(
     pos: u64,
     node_count: u64,
     dist: @mutable [i64],
-    changed: bool
+    changed: bool8
 ) -> RelaxPassResult
     requires edge_count <= edges.length
     requires pos <= edge_count
@@ -243,7 +243,7 @@ machine bellman_ford_pass(
                             match cand.present {
                                 false -> RelaxPassResult { ok: false, changed: false },
                                 true -> {
-                                    mutable next_changed: bool = changed;
+                                    mutable next_changed: bool8 = changed;
                                     match cand.value < dist[e.to] {
                                         true -> {
                                             dist[e.to] = cand.value;
@@ -262,8 +262,8 @@ machine bellman_ford_pass(
 }
 
 data BellmanFordResult [copy] {
-    ok: bool;
-    converged: bool;
+    ok: bool8;
+    converged: bool8;
 }
 
 machine bellman_ford_rounds(
@@ -298,7 +298,7 @@ machine check_no_negative_cycle(
     pos: u64,
     node_count: u64,
     dist: @[i64]
-) -> bool
+) -> bool8
     requires edge_count <= edges.length
     requires pos <= edge_count
     requires node_count <= dist.length
@@ -334,7 +334,7 @@ machine normalize_origin(
     pos: u64,
     node_count: u64,
     origin: i64
-) -> bool
+) -> bool8
     requires node_count <= dist.length
     requires pos <= node_count
     terminates by node_count - pos {
@@ -359,7 +359,7 @@ public machine solve_bellman_ford(
     edge_count: u64,
     node_count: u64,
     dist: @mutable [i64]
-) -> bool
+) -> bool8
     requires edge_count <= edges.length
     requires node_count <= dist.length
     requires node_count >= 1u64 {
@@ -368,7 +368,7 @@ public machine solve_bellman_ford(
     match result.ok {
         false -> false,
         true -> {
-            let no_neg_cycle: bool = match result.converged {
+            let no_neg_cycle: bool8 = match result.converged {
                 true -> true,
                 false -> check_no_negative_cycle(edges, edge_count, 0u64, node_count, dist)
             };
@@ -394,7 +394,7 @@ public machine violate_goal(
     node_count: u64,
     goal: OrderAtom,
     dist: @mutable [i64]
-) -> bool
+) -> bool8
     requires edge_count <= edges.length
     requires node_count <= dist.length
     requires node_count >= 1u64 {
@@ -422,7 +422,7 @@ machine init_lower_bounds(
     node_count: u64,
     pos: u64,
     lower: @mutable [i64]
-) -> bool
+) -> bool8
     requires node_count <= carriers.length
     requires node_count <= lower.length
     requires pos <= node_count
@@ -455,7 +455,7 @@ machine propagate_lower_pass(
     pos: u64,
     node_count: u64,
     lower: @mutable [i64],
-    changed: bool
+    changed: bool8
 ) -> RelaxPassResult
     requires edge_count <= edges.length
     requires pos <= edge_count
@@ -475,7 +475,7 @@ machine propagate_lower_pass(
                             match cand.present {
                                 false -> RelaxPassResult { ok: false, changed: false },
                                 true -> {
-                                    mutable next_changed: bool = changed;
+                                    mutable next_changed: bool8 = changed;
                                     match cand.value > lower[e.from] {
                                         true -> {
                                             lower[e.from] = cand.value;
@@ -525,7 +525,7 @@ machine check_no_lower_increase(
     pos: u64,
     node_count: u64,
     lower: @[i64]
-) -> bool
+) -> bool8
     requires edge_count <= edges.length
     requires pos <= edge_count
     requires node_count <= lower.length
@@ -578,7 +578,7 @@ public machine lower_endpoint(
                     match res.ok {
                         false -> |po|::OptI64 { present: false, value: 0i64 },
                         true -> {
-                            let no_cycle: bool = match res.converged {
+                            let no_cycle: bool8 = match res.converged {
                                 true -> true,
                                 false -> check_no_lower_increase(edges, edge_count, 0u64, node_count, lower)
                             };
@@ -672,7 +672,7 @@ public machine fix_weighted_in(
 }
 
 data SpfaRelaxResult [copy] {
-    ok: bool;
+    ok: bool8;
     queue_len: u64;
 }
 
@@ -698,9 +698,9 @@ machine count_diff_edge_degrees(
     edge_count: u64,
     edge_index: u64,
     node_count: u64,
-    by_source: bool,
+    by_source: bool8,
     offsets: @mutable [u64]
-) -> bool
+) -> bool8
     requires node_count <= 256u64
     requires node_count + 1u64 <= offsets.length
     requires edge_count <= edges.length
@@ -738,7 +738,7 @@ machine accumulate_row_ends(
     node_count: u64,
     base: u64,
     edge_count: u64
-) -> bool
+) -> bool8
     requires node_count <= 256u64
     requires node_count + 1u64 <= offsets.length
     requires node <= node_count
@@ -769,10 +769,10 @@ machine scatter_diff_edges(
     edges: @[DiffEdge],
     remaining: u64,
     node_count: u64,
-    by_source: bool,
+    by_source: bool8,
     offsets: @mutable [u64],
     indices: @mutable [u64]
-) -> bool
+) -> bool8
     requires node_count <= offsets.length
     requires remaining <= edges.length
     terminates by remaining {
@@ -808,10 +808,10 @@ machine build_diff_edge_csr(
     edges: @[DiffEdge],
     edge_count: u64,
     node_count: u64,
-    by_source: bool,
+    by_source: bool8,
     offsets: @mutable [u64],
     indices: @mutable [u64]
-) -> bool
+) -> bool8
     requires node_count <= 256u64
     requires node_count + 1u64 <= offsets.length
     requires edge_count <= edges.length
@@ -828,7 +828,7 @@ machine seed_spfa_queue(
     node_index: u64,
     node_count: u64,
     path_lengths: @mutable [u64],
-    in_queue: @mutable [bool],
+    in_queue: @mutable [bool8],
     worklist: @mutable [u64]
 )
     requires node_count <= path_lengths.length
@@ -856,7 +856,7 @@ machine relax_forward_spfa_edges(
     node_count: u64,
     dist: @mutable [i64],
     path_lengths: @mutable [u64],
-    in_queue: @mutable [bool],
+    in_queue: @mutable [bool8],
     worklist: @mutable [u64],
     queue_head: u64,
     queue_len: u64
@@ -971,12 +971,12 @@ machine drain_forward_spfa_worklist(
     node_count: u64,
     dist: @mutable [i64],
     path_lengths: @mutable [u64],
-    in_queue: @mutable [bool],
+    in_queue: @mutable [bool8],
     worklist: @mutable [u64],
     queue_head: u64,
     queue_len: u64,
     pop_fuel: u64
-) -> bool
+) -> bool8
     requires node_count >= 1u64
     requires node_count <= 256u64
     requires node_count + 1u64 <= out_offsets.length
@@ -1057,10 +1057,10 @@ public machine solve_spfa_csr(
     out_offsets: @mutable [u64],
     out_edge_indices: @mutable [u64],
     path_lengths: @mutable [u64],
-    in_queue: @mutable [bool],
+    in_queue: @mutable [bool8],
     worklist: @mutable [u64],
     dist: @mutable [i64]
-) -> bool
+) -> bool8
     requires node_count >= 1u64
     requires node_count <= 256u64
     requires edge_count <= edges.length
@@ -1099,7 +1099,7 @@ machine relax_reverse_lower_edges(
     node_count: u64,
     lower: @mutable [i64],
     path_lengths: @mutable [u64],
-    in_queue: @mutable [bool],
+    in_queue: @mutable [bool8],
     worklist: @mutable [u64],
     queue_head: u64,
     queue_len: u64
@@ -1214,12 +1214,12 @@ machine drain_reverse_lower_worklist(
     node_count: u64,
     lower: @mutable [i64],
     path_lengths: @mutable [u64],
-    in_queue: @mutable [bool],
+    in_queue: @mutable [bool8],
     worklist: @mutable [u64],
     queue_head: u64,
     queue_len: u64,
     pop_fuel: u64
-) -> bool
+) -> bool8
     requires node_count >= 1u64
     requires node_count <= 256u64
     requires node_count + 1u64 <= in_offsets.length
@@ -1302,7 +1302,7 @@ public machine lower_endpoint_spfa_csr(
     in_offsets: @mutable [u64],
     in_edge_indices: @mutable [u64],
     path_lengths: @mutable [u64],
-    in_queue: @mutable [bool],
+    in_queue: @mutable [bool8],
     worklist: @mutable [u64],
     lower: @mutable [i64]
 ) -> |po|::OptI64

@@ -12,7 +12,7 @@ public trait StorageLifecycleTests {
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     ensures cond
     crashes? Trap {
@@ -106,7 +106,7 @@ public machine test_cleanup_arrival_requires_all_edges_for_window_closure_and_re
             only_carrier_above_referent: false
         }
     ];
-    mutable scratch: [bool; 4];
+    mutable scratch: [bool8; 4];
 
     // Only edge 10 restores root_place: Window stays open (REACHED_NONE), Contents becomes REACHED_UNKNOWN.
     assert_true(|cln|::cleanup_arrival(@one_edge_writes[..], 1u64, |cln|::ASKED_WINDOW, root_place, @edges[..], 3u64, 99u64, @segs[..], @mutable scratch[..]) == |cln|::REACHED_NONE);
@@ -175,7 +175,7 @@ public machine test_cleanup_untouched_and_catalog_validate_predecessor_writes_an
 public machine test_operation_touch_and_storage_effect_classification_matches_rust()
     satisfies StorageLifecycleTests::run
     crashes? Trap {
-    let op_inv: [bool; 4] = [false, true, false, false];
+    let op_inv: [bool8; 4] = [false, true, false, false];
     let leaf_touch: |eff|::OperationTouchDecision = |eff|::classify_operation_touch(
         |eff|::OperationTouchInput {
             operation_id: 1u64,
@@ -321,7 +321,7 @@ public machine test_cleanup_fails_closed_on_unknown_asked_and_content_tags()
     assert_true(|cln|::cleanup_at_point(@bad_writes[..], 1u64, |cln|::ASKED_CASE, root_place, 1u64, pt, @segs[..]) == |cln|::REACHED_UNESTABLISHED);
 
     let edges: [|cln|::SuccessorEdgeRow; 1] = [|cln|::SuccessorEdgeRow { edge: 10u64, target_block: 99u64 }];
-    mutable restored: [bool; 1] = [false];
+    mutable restored: [bool8; 1] = [false];
     assert_true(|cln|::cleanup_arrival(@bad_writes[..], 1u64, |cln|::ASKED_CASE, root_place, @edges[..], 1u64, 99u64, @segs[..], @mutable restored[..]) == |cln|::REACHED_UNESTABLISHED);
     assert_true(|cln|::cleanup_arrival_indexed(@bad_writes[..], 1u64, |cln|::ASKED_CASE, root_place, @edges[..], 1u64, 99u64, @segs[..]) == |cln|::REACHED_UNESTABLISHED);
 }
@@ -335,7 +335,7 @@ public machine test_lifecycle_entrypoints_wiring()
     assert_true(!|ep|::lifecycle_cleanup_write_ends(|cln|::ASKED_WINDOW, root_place, field0, @segs[..]));
     assert_true(|ep|::lifecycle_cleanup_write_ends(99u64, root_place, field0, @segs[..]));
 
-    let flags: [bool; 2] = [false, true];
+    let flags: [bool8; 2] = [false, true];
     let touch_pos: |eff|::OperationTouchDecision = |ep|::lifecycle_classify_operation_touch(
         |eff|::OperationTouchInput {
             operation_id: 1u64,

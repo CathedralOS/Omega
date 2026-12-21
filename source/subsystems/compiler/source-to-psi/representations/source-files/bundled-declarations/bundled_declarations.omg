@@ -15,7 +15,7 @@ use {compiler_foundation}/source-provenance/source_provenance.omg as sp;
 machine bytes_eq(
     a: @[u8],
     b: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     transition a.length != b.length {
         true -> false,
@@ -26,7 +26,7 @@ machine bytes_eq(
         a: @[u8],
         b: @[u8],
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires a.length == b.length, idx <= a.length
         reaches none
         terminates by a.length - idx {
@@ -41,7 +41,7 @@ machine bytes_eq(
 machine digest_eq(
     a: [u8; 32],
     b: [u8; 32]
-) -> bool
+) -> bool8
     reaches none {
     cmp(a, b, 0u64)
 
@@ -49,7 +49,7 @@ machine digest_eq(
         a: [u8; 32],
         b: [u8; 32],
         i: u64
-    ) -> bool
+    ) -> bool8
         requires i <= 32u64
         reaches none
         terminates by 32u64 - i {

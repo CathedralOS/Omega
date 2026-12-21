@@ -29,7 +29,7 @@ public data LifetimeIdentityRow [copy] {
 }
 
 public data LifetimeBindResult [copy] {
-    changed: bool;
+    changed: bool8;
     written_count: u64;
 }
 
@@ -40,7 +40,7 @@ public data PinLifetimeCheck [copy] {
 
 public data LexicalMachineNode [copy] {
     machine_symbol: u32;
-    has_lexical_parent: bool;
+    has_lexical_parent: bool8;
     lexical_parent_index: u32;
 }
 
@@ -109,7 +109,7 @@ public machine bind_invocation_lifetime_slots(
         retained: @[LifetimeIdentityRow],
         regions: @mutable [LifetimeIdentityRow],
         slot: u64,
-        changed: bool
+        changed: bool8
     ) -> LifetimeBindResult
         requires parameters.length <= LIFETIME_ORDINAL_COUNT
         requires tags.length <= regions.length
@@ -130,7 +130,7 @@ public machine bind_invocation_lifetime_slots(
                     true -> find_lifetime_parameter_ordinal(parameters, tags[slot], 0),
                     false -> parameters.length
                 };
-                let binds: bool = ordinal < parameters.length;
+                let binds: bool8 = ordinal < parameters.length;
                 match binds && !changed {
                     true -> copy_retained_prefix(retained, regions, slot),
                     false -> {}
@@ -155,12 +155,12 @@ public machine bind_invocation_lifetime_slots(
 
 // Mirrors `lexical_context::pin_call_lifetimes` arity and declaration resolution.
 public machine validate_pinned_call_lifetimes(
-    has_source: bool,
-    target_valid: bool,
+    has_source: bool8,
+    target_valid: bool8,
     target_symbol: u32,
-    target_is_state: bool,
+    target_is_state: bool8,
     target_parent_symbol: u32,
-    has_declared_lifetimes: bool,
+    has_declared_lifetimes: bool8,
     declared_lifetime_count: u64,
     written_lifetime_count: u64
 ) -> PinLifetimeCheck {
@@ -265,10 +265,10 @@ public machine validate_machine_parameter_contract(
 }
 
 public machine validate_relation_family_result(
-    result_is_named: bool,
-    is_foundation_type_declaration: bool
+    result_is_named: bool8,
+    is_foundation_type_declaration: bool8
 ) -> u32 {
-    let ok: bool = result_is_named && is_foundation_type_declaration;
+    let ok: bool8 = result_is_named && is_foundation_type_declaration;
     transition ok {
         true -> CONTRACT_CHECK_OK,
         false -> CONTRACT_CHECK_ERR_RELATION_NOT_TYPE
@@ -276,14 +276,14 @@ public machine validate_relation_family_result(
 }
 
 public data SignatureLoweringPlan [copy] {
-    needs_conformance_bounds: bool;
-    needs_invocations: bool;
-    needs_domain_membership_contracts: bool;
-    needs_invocation_lifetime_bind: bool;
+    needs_conformance_bounds: bool8;
+    needs_invocations: bool8;
+    needs_domain_membership_contracts: bool8;
+    needs_invocation_lifetime_bind: bool8;
 }
 
 public data StaticArgumentLayout [copy] {
-    valid: bool;
+    valid: bool8;
     bound_start: u64;
     authored_start: u64;
     argument_count: u64;
@@ -299,7 +299,7 @@ public machine plan_state_signature_fast_paths(
     lifetime_param_count: u64,
     type_ref_count_before: u64,
     type_ref_count_after: u64,
-    symbol_valid_and_distinct: bool
+    symbol_valid_and_distinct: bool8
 ) -> SignatureLoweringPlan {
     SignatureLoweringPlan {
         needs_conformance_bounds: conformance_bounds_count > 0u64,
@@ -363,6 +363,6 @@ public machine plan_application_arguments(
 public machine call_arguments_needs_type_owner_retention(
     type_ref_count_before: u64,
     type_ref_count_after: u64
-) -> bool {
+) -> bool8 {
     type_ref_count_after > type_ref_count_before
 }

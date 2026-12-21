@@ -18,7 +18,7 @@ public trait Stage01PatternRowsTests {
 }
 
 machine assert_true(
-    condition: bool
+    condition: bool8
 )
     crashes? Trap {
     match condition {

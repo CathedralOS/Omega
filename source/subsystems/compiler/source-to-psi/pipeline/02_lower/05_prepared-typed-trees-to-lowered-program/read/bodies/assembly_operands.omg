@@ -127,7 +127,7 @@ machine is_block_label(
     tables: @|trees|::SyntaxTreeTables,
     graph_blocks: |rel|::PageHandleSpan,
     node: |expressions|::ExpressionNode
-) -> bool {
+) -> bool8 {
     transition node {
         |expressions|::ExpressionNode::Name { members, application,.. } -> {
             let index: u64 = members.start.arena_index as u64;
@@ -158,7 +158,7 @@ machine contains_label(
     graph_blocks: |rel|::PageHandleSpan,
     name: @[u8],
     offset: u32
-) -> bool
+) -> bool8
     requires offset <= graph_blocks.count
     terminates by graph_blocks.count - offset {
     let index: u64 = (graph_blocks.start.arena_index as u64) + (offset as u64);
@@ -169,7 +169,7 @@ machine contains_label(
             let label: |ids|::Identifier = tables.statements.assembly.blocks[index - 1].label;
             let span: |rel|::SyntaxSpan = label.source_span.span;
             let spelling: @[u8] = |strings|::spelling(@tables.spellings, span.start, span.end);
-            let matches: bool = label.kind == |ids|::IDENT_KIND_SOURCE_BACKED && label.source_gen == graph_blocks.start.generation && |source_text|::source_bytes_eq(
+            let matches: bool8 = label.kind == |ids|::IDENT_KIND_SOURCE_BACKED && label.source_gen == graph_blocks.start.generation && |source_text|::source_bytes_eq(
                 name,
                 |source_text|::SourceByteRange { start: 0, end: name.length },
                 spelling,

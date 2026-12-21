@@ -68,14 +68,14 @@ public data TypeParamRoleKind [copy] {
 machine needs_synthesis_step(
     items: @[RootItemSynthesisKind],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= items.length
     terminates by items.length - idx {
     match idx >= items.length {
         true -> false,
         false -> {
             let kind: RootItemSynthesisKind = items[idx];
-            let relevant: bool = match kind {
+            let relevant: bool8 = match kind {
                 RootItemSynthesisKind::Conformance -> true,
                 RootItemSynthesisKind::TraitWithRefinementContracts -> true,
                 _ -> false
@@ -94,7 +94,7 @@ machine needs_synthesis_step(
 */
 public machine needs_trait_default_synthesis(
     items: @[RootItemSynthesisKind]
-) -> bool {
+) -> bool8 {
     needs_synthesis_step(items, 0u64)
 }
 
@@ -155,7 +155,7 @@ public machine upsert_substitution_entry(
 ) -> u64
     requires len <= rows.length
     ensures result <= rows.length {
-    let is_tail_asc: bool = match len == 0u64 {
+    let is_tail_asc: bool8 = match len == 0u64 {
         true -> true,
         false -> rows[len - 1u64].param_hash < param_hash
     };
@@ -207,7 +207,7 @@ public machine upsert_substitution_entry(
 machine req_key_less(
     a: RequirementKey,
     b: RequirementKey
-) -> bool {
+) -> bool8 {
     match a.trait_id < b.trait_id {
         true -> true,
         false -> {
@@ -222,7 +222,7 @@ machine req_key_less(
 machine req_key_equal(
     a: RequirementKey,
     b: RequirementKey
-) -> bool {
+) -> bool8 {
     match a.trait_id == b.trait_id {
         true -> a.ordinal == b.ordinal,
         false -> false
@@ -328,7 +328,7 @@ machine dedup_sorted_req_keys(
         false -> write_idx,
         true -> {
             let cur: RequirementKey = keys[read_idx];
-            let is_new: bool = match write_idx == 0u64 {
+            let is_new: bool8 = match write_idx == 0u64 {
                 true -> true,
                 false -> !req_key_equal(keys[write_idx - 1u64], cur)
             };
@@ -344,7 +344,7 @@ machine dedup_sorted_req_keys(
 }
 
 machine clear_closure_visited_step(
-    visited: @mutable [bool],
+    visited: @mutable [bool8],
     idx: u64
 )
     requires idx <= visited.length
@@ -360,8 +360,8 @@ machine clear_closure_visited_step(
 
 data AppendReqsOutcome [copy] {
     seen_len: u64;
-    is_strictly_asc: bool;
-    overflowed: bool;
+    is_strictly_asc: bool8;
+    overflowed: bool8;
 }
 
 machine append_trait_reqs_step(
@@ -370,7 +370,7 @@ machine append_trait_reqs_step(
     req_count: u64,
     seen: @mutable [RequirementKey],
     seen_len: u64,
-    is_asc: bool
+    is_asc: bool8
 ) -> AppendReqsOutcome
     requires ordinal <= req_count && seen_len <= seen.length
     ensures result.seen_len <= seen.length
@@ -389,7 +389,7 @@ machine append_trait_reqs_step(
             let key: RequirementKey = RequirementKey { trait_id: trait_id, ordinal: ord32 };
             transition seen_len < seen.length {
                 true -> {
-                    let next_asc: bool = match is_asc && seen_len > 0u64 {
+                    let next_asc: bool8 = match is_asc && seen_len > 0u64 {
                         true -> req_key_less(seen[seen_len - 1u64], key),
                         false -> is_asc
                     };
@@ -408,7 +408,7 @@ machine append_trait_reqs_step(
                     transition compacted < seen.length {
                         false -> AppendReqsOutcome { seen_len: compacted, is_strictly_asc: true, overflowed: true },
                         true -> {
-                            let next_asc: bool = match compacted > 0u64 {
+                            let next_asc: bool8 = match compacted > 0u64 {
                                 true -> req_key_less(seen[compacted - 1u64], key),
                                 false -> true
                             };
@@ -424,7 +424,7 @@ machine append_trait_reqs_step(
 
 data PushParentsOutcome [copy] {
     stack_len: u64;
-    overflowed: bool;
+    overflowed: bool8;
 }
 
 machine push_parents_step(
@@ -433,9 +433,9 @@ machine push_parents_step(
     edge_idx: u64,
     edge_end: u64,
     stack: @mutable [u64],
-    visited: @mutable [bool],
+    visited: @mutable [bool8],
     stack_len: u64,
-    overflowed: bool
+    overflowed: bool8
 ) -> PushParentsOutcome
     requires edge_idx <= edge_end && edge_end <= edges.length && stack_len <= stack.length
     ensures result.stack_len <= stack.length
@@ -467,7 +467,7 @@ machine push_parents_step(
 }
 
 public data ClosureCollectResult [copy] {
-    ok: bool;
+    ok: bool8;
     count: u64;
 }
 
@@ -476,11 +476,11 @@ machine closure_worklist_step(
     edges: @[ParentEdge],
     stack: @mutable [u64],
     stack_len: u64,
-    visited: @mutable [bool],
+    visited: @mutable [bool8],
     seen: @mutable [RequirementKey],
     seen_len: u64,
-    is_asc: bool,
-    overflowed: bool,
+    is_asc: bool8,
+    overflowed: bool8,
     budget: u64
 ) -> AppendReqsOutcome
     requires stack_len <= stack.length && seen_len <= seen.length
@@ -554,7 +554,7 @@ public machine collect_requirement_closure_checked(
     edges: @[ParentEdge],
     root_idx: u64,
     stack: @mutable [u64],
-    visited: @mutable [bool],
+    visited: @mutable [bool8],
     seen: @mutable [RequirementKey]
 ) -> ClosureCollectResult
     ensures result.count <= seen.length {
@@ -586,7 +586,7 @@ public machine collect_requirement_closure(
     edges: @[ParentEdge],
     root_idx: u64,
     stack: @mutable [u64],
-    visited: @mutable [bool],
+    visited: @mutable [bool8],
     seen: @mutable [RequirementKey]
 ) -> u64 {
     collect_requirement_closure_checked(traits, edges, root_idx, stack, visited, seen).count
@@ -673,10 +673,10 @@ public machine classify_equality_synthesis(
     sealed_kind: SealedIntrinsicKind,
     sub_count: u64,
     equals_param_count: u64,
-    has_default_body: bool,
-    already_authored_or_synthesized: bool
+    has_default_body: bool8,
+    already_authored_or_synthesized: bool8
 ) -> EqualitySynthesisDecision {
-    let eligible_shape: bool = match sub_count == 1u64 {
+    let eligible_shape: bool8 = match sub_count == 1u64 {
         false -> false,
         true -> {
             match equals_param_count == 2u64 {
@@ -705,14 +705,14 @@ public machine classify_equality_synthesis(
 machine has_impl_param_step(
     roles: @[TypeParamRoleKind],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= roles.length
     terminates by roles.length - idx {
     match idx >= roles.length {
         true -> false,
         false -> {
             let role: TypeParamRoleKind = roles[idx];
-            let is_impl: bool = match role {
+            let is_impl: bool8 = match role {
                 TypeParamRoleKind::ImplementationParam -> true,
                 _ -> false
             };
@@ -731,6 +731,6 @@ machine has_impl_param_step(
 */
 public machine needs_implementation_param_filter(
     roles: @[TypeParamRoleKind]
-) -> bool {
+) -> bool8 {
     has_impl_param_step(roles, 0u64)
 }

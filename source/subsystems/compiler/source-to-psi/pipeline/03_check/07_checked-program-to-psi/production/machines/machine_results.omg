@@ -31,7 +31,7 @@ public machine describe(
     map: @mutable |storage|::TypeMap,
     input: @mutable |codec|::CanonicalPublishInput
 ) -> Shape {
-    let uninhabited: bool = |storage|::is_uninhabited(typed, program, ty);
+    let uninhabited: bool8 = |storage|::is_uninhabited(typed, program, ty);
     let carrier: |scalar|::ScalarType = match uninhabited {
         true -> |scalar|::unit_result_type(),
         false -> |storage|::scalar_type_for_type_id(typed, ty)
@@ -39,9 +39,9 @@ public machine describe(
     let plain: Shape = Shape { source: ty, carrier: carrier, .. };
     let target: u32 = |types|::type_data_a(@typed.pool, ty);
     let key: u64 = (ty as u64) -| 1;
-    let reference: bool = |types|::type_kind(@typed.pool, ty) == |types|::TY_KIND_REFERENCE;
+    let reference: bool8 = |types|::type_kind(@typed.pool, ty) == |types|::TY_KIND_REFERENCE;
     let wire_access: u8 = |storage|::borrow_access(|types|::type_data_b(@typed.pool, ty));
-    let supported_ref_target: bool = |applied|::is_record(resolved, typed, target) || |storage|::scalar_referent(typed, target) || |types|::type_kind(
+    let supported_ref_target: bool8 = |applied|::is_record(resolved, typed, target) || |storage|::scalar_referent(typed, target) || |types|::type_kind(
         @typed.pool,
         target
     ) == |types|::TY_KIND_ARRAY;
@@ -133,7 +133,7 @@ public machine return_place(
     edge: u64,
     producer: u64,
     input: @mutable |codec|::CanonicalPublishInput
-) -> bool {
+) -> bool8 {
     let id: u64 = value as u64;
     transition {
         id == 0 || id > program.insts.length || id >(program.inst_count as u64) || id > places.length -> false,

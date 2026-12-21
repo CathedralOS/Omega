@@ -26,7 +26,7 @@ public machine with_stage02_assembly_bufs<const Test: Stage02AssemblyTestFn>()
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition cond {
@@ -59,10 +59,10 @@ public machine test_assembly_clobber_set_union(
     |cs|::clobber_reset(@mutable bufs.block_b);
     |cs|::clobber_reset(@mutable bufs.realized);
 
-    let ins0: bool = |cs|::clobber_insert(@mutable bufs.block_a, @pool[..], r_edx);
-    let ins1: bool = |cs|::clobber_insert(@mutable bufs.block_a, @pool[..], r_eax);
+    let ins0: bool8 = |cs|::clobber_insert(@mutable bufs.block_a, @pool[..], r_edx);
+    let ins1: bool8 = |cs|::clobber_insert(@mutable bufs.block_a, @pool[..], r_eax);
     // Duplicate insert returns false.
-    let dup: bool = |cs|::clobber_insert(@mutable bufs.block_a, @pool[..], r_eax);
+    let dup: bool8 = |cs|::clobber_insert(@mutable bufs.block_a, @pool[..], r_eax);
 
     _ = |cs|::clobber_insert(@mutable bufs.block_b, @pool[..], r_flags);
     _ = |cs|::clobber_insert(@mutable bufs.block_b, @pool[..], r_edx);
@@ -89,7 +89,7 @@ public machine test_assembly_register_move_control_routing(
     let err_zf: u8 = |ic|::classify_register_move_operands(|ic|::MOV_REG_ZF, |ic|::MOV_REG_ORDINARY);
     let ordinary: u8 = |ic|::classify_register_move_operands(|ic|::MOV_REG_ORDINARY, |ic|::MOV_REG_ORDINARY);
 
-    let ok: bool = write_cr3 == |ic|::MOV_ROUTE_WRITE_CR3 && read_cr2 == |ic|::MOV_ROUTE_READ_CR2 && read_cr3 == |ic|::MOV_ROUTE_READ_CR3 && err_cr2 == |ic|::MOV_ROUTE_ERR_WRITE_CR2
+    let ok: bool8 = write_cr3 == |ic|::MOV_ROUTE_WRITE_CR3 && read_cr2 == |ic|::MOV_ROUTE_READ_CR2 && read_cr3 == |ic|::MOV_ROUTE_READ_CR3 && err_cr2 == |ic|::MOV_ROUTE_ERR_WRITE_CR2
         && err_cr_to_cr == |ic|::MOV_ROUTE_ERR_CR_TO_CR && err_zf == |ic|::MOV_ROUTE_ERR_WRITE_ZF && ordinary == |ic|::MOV_ROUTE_ORDINARY;
     require_true(ok);
 }
@@ -108,13 +108,13 @@ public machine test_assembly_targets_and_arithmetic_immediates(
     let clob_x86: u8 = |ic|::select_compare_clobber_kind(|ic|::TARGET_X86_64);
 
     // AArch64 accepts 12-bit (4095) and shifted 12-bit (4096 = 1 << 12), rejects 4097; x86 accepts 4097, rejects > u32::MAX.
-    let arm_small: bool = |ic|::admits_arithmetic_immediate(4095u64, |ic|::TARGET_AARCH64);
-    let arm_shifted: bool = |ic|::admits_arithmetic_immediate(4096u64, |ic|::TARGET_AARCH64);
-    let arm_unshifted_bad: bool = |ic|::admits_arithmetic_immediate(4097u64, |ic|::TARGET_AARCH64);
-    let x86_mid: bool = |ic|::admits_arithmetic_immediate(4097u64, |ic|::TARGET_X86_64);
-    let x86_overflow: bool = |ic|::admits_arithmetic_immediate(4294967296u64, |ic|::TARGET_X86_64);
+    let arm_small: bool8 = |ic|::admits_arithmetic_immediate(4095u64, |ic|::TARGET_AARCH64);
+    let arm_shifted: bool8 = |ic|::admits_arithmetic_immediate(4096u64, |ic|::TARGET_AARCH64);
+    let arm_unshifted_bad: bool8 = |ic|::admits_arithmetic_immediate(4097u64, |ic|::TARGET_AARCH64);
+    let x86_mid: bool8 = |ic|::admits_arithmetic_immediate(4097u64, |ic|::TARGET_X86_64);
+    let x86_overflow: bool8 = |ic|::admits_arithmetic_immediate(4294967296u64, |ic|::TARGET_X86_64);
 
-    let ok: bool = t_any_x86 == |ic|::TARGET_X86_64 && t_x86_arm == |ic|::TARGET_INCOMPATIBLE && prod_sub3 == |ic|::PRODUCER_SUBTRACT && prod_test == |ic|::PRODUCER_BITWISE_AND
+    let ok: bool8 = t_any_x86 == |ic|::TARGET_X86_64 && t_x86_arm == |ic|::TARGET_INCOMPATIBLE && prod_sub3 == |ic|::PRODUCER_SUBTRACT && prod_test == |ic|::PRODUCER_BITWISE_AND
         && clob_arm == |ic|::CLOBBER_NZCV && clob_x86 == |ic|::CLOBBER_RFLAGS && arm_small && arm_shifted && !arm_unshifted_bad && x86_mid && !x86_overflow;
     require_true(ok);
 }
@@ -125,24 +125,24 @@ public machine test_assembly_privilege_flags_and_packed_contracts(
     satisfies Stage02AssemblyTests::run
     crashes? Trap {
     |cs|::clobber_reset(@mutable bufs.block_a);
-    let iret_5: bool = |ic|::validate_privilege_exit_arity(|ic|::EXIT_INTERRUPT_RETURN, 5u32);
-    let iret_3: bool = |ic|::validate_privilege_exit_arity(|ic|::EXIT_INTERRUPT_RETURN, 3u32);
-    let sysret_4: bool = |ic|::validate_privilege_exit_arity(|ic|::EXIT_SYSTEM_RETURN, 4u32);
-    let sysret_5: bool = |ic|::validate_privilege_exit_arity(|ic|::EXIT_SYSTEM_RETURN, 5u32);
+    let iret_5: bool8 = |ic|::validate_privilege_exit_arity(|ic|::EXIT_INTERRUPT_RETURN, 5u32);
+    let iret_3: bool8 = |ic|::validate_privilege_exit_arity(|ic|::EXIT_INTERRUPT_RETURN, 3u32);
+    let sysret_4: bool8 = |ic|::validate_privilege_exit_arity(|ic|::EXIT_SYSTEM_RETURN, 4u32);
+    let sysret_5: bool8 = |ic|::validate_privilege_exit_arity(|ic|::EXIT_SYSTEM_RETURN, 5u32);
 
-    let place_name: bool = |ic|::is_admitted_flags_restore_place(|ic|::EXPR_KIND_NAME, false, false);
-    let place_applied_name: bool = |ic|::is_admitted_flags_restore_place(|ic|::EXPR_KIND_NAME, true, false);
-    let place_deref: bool = |ic|::is_admitted_flags_restore_place(|ic|::EXPR_KIND_UNARY, false, true);
-    let place_other_unary: bool = |ic|::is_admitted_flags_restore_place(|ic|::EXPR_KIND_UNARY, false, false);
+    let place_name: bool8 = |ic|::is_admitted_flags_restore_place(|ic|::EXPR_KIND_NAME, false, false);
+    let place_applied_name: bool8 = |ic|::is_admitted_flags_restore_place(|ic|::EXPR_KIND_NAME, true, false);
+    let place_deref: bool8 = |ic|::is_admitted_flags_restore_place(|ic|::EXPR_KIND_UNARY, false, true);
+    let place_other_unary: bool8 = |ic|::is_admitted_flags_restore_place(|ic|::EXPR_KIND_UNARY, false, false);
 
-    let load_dst_first: bool = |ic|::memory_transfer_destination_is_first(|ic|::TRANSFER_LOAD);
-    let store_dst_first: bool = |ic|::memory_transfer_destination_is_first(|ic|::TRANSFER_STORE);
+    let load_dst_first: bool8 = |ic|::memory_transfer_destination_is_first(|ic|::TRANSFER_LOAD);
+    let store_dst_first: bool8 = |ic|::memory_transfer_destination_is_first(|ic|::TRANSFER_STORE);
 
     let packed_ok: u8 = |ic|::validate_packed_integer_operand(false, false);
     let packed_brack: u8 = |ic|::validate_packed_integer_operand(true, false);
     let packed_reg: u8 = |ic|::validate_packed_integer_operand(false, true);
 
-    let ok: bool = iret_5 && !iret_3 && sysret_4 && !sysret_5 && place_name && !place_applied_name && place_deref && !place_other_unary && load_dst_first
+    let ok: bool8 = iret_5 && !iret_3 && sysret_4 && !sysret_5 && place_name && !place_applied_name && place_deref && !place_other_unary && load_dst_first
         && !store_dst_first && packed_ok == |ic|::PACKED_OP_OK && packed_brack == |ic|::PACKED_OP_ERR_BRACKETED && packed_reg == |ic|::PACKED_OP_ERR_SCRATCH_REG;
     require_true(ok);
 }
@@ -194,7 +194,7 @@ public machine test_assembly_adjacent_and_machine_exit_validation(
         |cf|::ASM_PARENT_NONE
     );
 
-    let ok: bool = adj_ok == |cf|::ASM_CFG_OK && adj_after_ret == |cf|::ASM_CFG_ERR_TRANSITION_AFTER_TERMINATOR && adj_missing == |cf|::ASM_CFG_ERR_MISSING_ADJACENT_BLOCK
+    let ok: bool8 = adj_ok == |cf|::ASM_CFG_OK && adj_after_ret == |cf|::ASM_CFG_ERR_TRANSITION_AFTER_TERMINATOR && adj_missing == |cf|::ASM_CFG_ERR_MISSING_ADJACENT_BLOCK
         && mach_incomplete == |cf|::ASM_CFG_ERR_INCOMPLETE_MACHINE_TERMINATOR && mach_ret == |cf|::ASM_CFG_OK;
     require_true(ok);
 }
@@ -267,7 +267,7 @@ public machine test_assembly_label_uniqueness_and_jump_targets(
     };
     let bad_ensures: u8 = |cf|::validate_asm_block_labels_and_jumps(@blocks[..]);
 
-    let ok: bool = valid == |cf|::ASM_CFG_OK && bad_jump == |cf|::ASM_CFG_ERR_UNDECLARED_JUMP_LABEL && mach_diff_parent == |cf|::ASM_CFG_OK && sibling_dup == |cf|::ASM_CFG_ERR_DUPLICATE_LABEL
+    let ok: bool8 = valid == |cf|::ASM_CFG_OK && bad_jump == |cf|::ASM_CFG_ERR_UNDECLARED_JUMP_LABEL && mach_diff_parent == |cf|::ASM_CFG_OK && sibling_dup == |cf|::ASM_CFG_ERR_DUPLICATE_LABEL
         && bad_ensures == |cf|::ASM_CFG_ERR_ENSURES_NO_LOCAL_POST_STATE;
     require_true(ok);
 }
@@ -285,7 +285,7 @@ public machine test_assembly_flags_policy_and_body_ensures(
     let body_ens_ok: u8 = |cf|::validate_asm_body_ensures_exit(true, |cf|::ASM_EXIT_FALLTHROUGH, false);
     let body_ens_bad: u8 = |cf|::validate_asm_body_ensures_exit(true, |cf|::ASM_EXIT_RETURN, false);
 
-    let ok: bool = p_ok == |cf|::ASM_CFG_OK && p_arm == |cf|::ASM_CFG_ERR_AARCH64_FLAGS_OBSERVE && p_popfq == |cf|::ASM_CFG_ERR_SCRATCH_WITH_POPFQ
+    let ok: bool8 = p_ok == |cf|::ASM_CFG_OK && p_arm == |cf|::ASM_CFG_ERR_AARCH64_FLAGS_OBSERVE && p_popfq == |cf|::ASM_CFG_ERR_SCRATCH_WITH_POPFQ
         && body_ens_ok == |cf|::ASM_CFG_OK && body_ens_bad == |cf|::ASM_CFG_ERR_BODY_ENSURES_EXIT;
     require_true(ok);
 }
@@ -301,12 +301,12 @@ public machine test_assembly_scratch_typing_and_flag_materialization_gate(
     let zf_slot: u8 = |fs|::classify_scratch_slot_type(14u32, 14u32);
     let gpr_slot: u8 = |fs|::classify_scratch_slot_type(0u32, 14u32);
 
-    let no_snap: bool = |fs|::should_materialize_hardware_flags(false, false, true, true, true);
-    let restores: bool = |fs|::should_materialize_hardware_flags(true, true, true, true, true);
-    let unused: bool = |fs|::should_materialize_hardware_flags(true, false, false, false, false);
-    let needed: bool = |fs|::should_materialize_hardware_flags(true, false, false, false, true);
+    let no_snap: bool8 = |fs|::should_materialize_hardware_flags(false, false, true, true, true);
+    let restores: bool8 = |fs|::should_materialize_hardware_flags(true, true, true, true, true);
+    let unused: bool8 = |fs|::should_materialize_hardware_flags(true, false, false, false, false);
+    let needed: bool8 = |fs|::should_materialize_hardware_flags(true, false, false, false, true);
 
-    let ok: bool = wide_15 == |fs|::SCRATCH_TYPE_U64 && wide_20 == |fs|::SCRATCH_TYPE_U64 && zf_slot == |fs|::SCRATCH_TYPE_BOOL && gpr_slot == |fs|::SCRATCH_TYPE_U32
+    let ok: bool8 = wide_15 == |fs|::SCRATCH_TYPE_U64 && wide_20 == |fs|::SCRATCH_TYPE_U64 && zf_slot == |fs|::SCRATCH_TYPE_BOOL && gpr_slot == |fs|::SCRATCH_TYPE_U32
         && !no_snap && !restores && !unused && needed;
     require_true(ok);
 }
@@ -328,7 +328,7 @@ public machine test_assembly_arithmetic_flag_synthesis_and_snapshot_masking(
     let snap_zf: |fs|::FlagSnapshotOutcome = |fs|::merge_observed_flags_snapshot(0x202u64, sub_zero, |fs|::ARITHMETIC_FLAGS_MASK);
     let snap_nz: |fs|::FlagSnapshotOutcome = |fs|::merge_observed_flags_snapshot(0x202u64, and_sign, |fs|::ARITHMETIC_FLAGS_MASK);
 
-    let ok: bool = sub_zero == 68u64 && add_wrap == 85u64 && and_sign == 132u64 && snap_zf.snapshot_image == (0x202u64 | 68u64) && snap_zf.retained_flags == 68u64
+    let ok: bool8 = sub_zero == 68u64 && add_wrap == 85u64 && and_sign == 132u64 && snap_zf.snapshot_image == (0x202u64 | 68u64) && snap_zf.retained_flags == 68u64
         && snap_zf.observed_zf && snap_nz.retained_flags == 132u64 && !snap_nz.observed_zf;
     require_true(ok);
 }
@@ -431,7 +431,7 @@ machine verify_merged_regs_loop(
     merged: @[|cs|::RegSlice],
     idx: u64,
     count: u64
-) -> bool
+) -> bool8
     requires count <= merged.length && count <= 80u64 && idx <= count
     terminates by count - idx {
     transition idx < count {

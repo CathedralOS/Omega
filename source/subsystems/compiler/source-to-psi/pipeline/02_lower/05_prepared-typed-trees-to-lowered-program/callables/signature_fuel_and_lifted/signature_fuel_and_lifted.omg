@@ -32,8 +32,8 @@ public machine analyze_lift_shape_with_slices(
     formals: @[|lo|::LiftFormalSpec],
     param_entries: @[u64],
     args: @[|lo|::LiftArgSpec],
-    received_scratch: @mutable [bool],
-    class_seen_scratch: @mutable [bool]
+    received_scratch: @mutable [bool8],
+    class_seen_scratch: @mutable [bool8]
 ) -> |lo|::LiftShapeResult {
     |lo|::analyze_lift_shape_with_slices(meta, formals, param_entries, args, received_scratch, class_seen_scratch)
 }
@@ -41,10 +41,10 @@ public machine analyze_lift_shape_with_slices(
 public machine plan_lifted_function_from_shape(
     sr: |lo|::LiftShapeResult,
     private_requires_count: u64,
-    private_has_membership_requires: bool,
-    result_is_data_set: bool,
+    private_has_membership_requires: bool8,
+    result_is_data_set: bool8,
     congruence_law_count: u64,
-    congruence_pointwise: bool,
+    congruence_pointwise: bool8,
     congruence_premise_count: u64
 ) -> |lo|::LiftFunctionResult {
     |lo|::plan_lifted_function_from_shape(
@@ -61,9 +61,9 @@ public machine plan_lifted_function_from_shape(
 public machine plan_lifted_obligations_from_shape(
     sr: |lo|::LiftShapeResult,
     private_requires_count: u64,
-    is_define: bool,
+    is_define: bool8,
     congruence_law_count: u64,
-    has_transport: bool,
+    has_transport: bool8,
     transport_law_count: u64,
     public_requires_count: u64
 ) -> |lo|::LiftFunctionResult {
@@ -85,8 +85,8 @@ public machine validate_fuel_shape(
 }
 
 public machine validate_fuel_shape_slice(
-    is_data: bool,
-    is_mutual: bool,
+    is_data: bool8,
+    is_mutual: bool8,
     case_arities: @[u64]
 ) -> |rf|::FuelShapeCheck {
     |rf|::validate_fuel_shape_slice(is_data, is_mutual, case_arities)
@@ -102,10 +102,10 @@ public machine plan_by_fuel_with_cases(
     callable_count: u64,
     formal_count: u64,
     measure_slot: u64,
-    has_natural_order: bool,
-    has_inhabitant: bool,
-    is_data: bool,
-    is_mutual: bool,
+    has_natural_order: bool8,
+    has_inhabitant: bool8,
+    is_data: bool8,
+    is_mutual: bool8,
     case_arities: @[u64]
 ) -> |rf|::FuelPlanResult {
     |rf|::plan_by_fuel_with_cases(callable_count, formal_count, measure_slot, has_natural_order, has_inhabitant, is_data, is_mutual, case_arities)
@@ -118,14 +118,14 @@ public machine plan_unfolding_case(
 }
 
 public machine plan_unfolding_case_slice(
-    has_ranked: bool,
+    has_ranked: bool8,
     ranked_case: u64,
     ranked_arity: u64,
     depth: u64,
     measure_slot: u64,
-    has_dispatch: bool,
+    has_dispatch: bool8,
     dispatch_subject_slot: u64,
-    dispatch_has_default: bool,
+    dispatch_has_default: bool8,
     arms: @[|rf|::UnfoldingArmSpec]
 ) -> |rf|::UnfoldingResult {
     |rf|::plan_unfolding_case_slice(has_ranked, ranked_case, ranked_arity, depth, measure_slot, has_dispatch, dispatch_subject_slot, dispatch_has_default, arms)

@@ -8,7 +8,7 @@ public trait Stage05LowerMachineOrderAndRankingTests {
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     match cond {
@@ -551,7 +551,7 @@ public machine test_flat_csr_scc_wave_schedule()
     let scc_values: [u64; 4] = [0u64, 1u64, 2u64, 3u64];
     let scc_caller_offsets: [u64; 4] = [0u64, 2u64, 3u64, 3u64];
     let scc_caller_values: [u64; 3] = [1u64, 2u64, 2u64];
-    let is_active: [bool; 4] = [false, true, true, true];
+    let is_active: [bool8; 4] = [false, true, true, true];
     mutable remaining_callees: [u64; 3] = [0u64, 1u64, 2u64];
     mutable frontier: [u64; 3] = [0u64, 0u64, 0u64];
     mutable next_frontier: [u64; 3] = [0u64, 0u64, 0u64];
@@ -642,8 +642,8 @@ public machine test_unbounded_plan_then_apply_into()
     mutable remaining_scratch: [u64; 40];
     mutable wave_scratch: [u64; 40];
     mutable next_scratch: [u64; 40];
-    mutable unapplied_scratch: [bool; 40];
-    mutable mutated_scratch: [bool; 40];
+    mutable unapplied_scratch: [bool8; 40];
+    mutable mutated_scratch: [bool8; 40];
 
     // Positive 1: wave mode (workers = 4) executes all 40 machines in 2 waves with 1 caller-visible mutation and 1 stale replan.
     let wave_res: |order|::PlanApplyIntoResult = |entry|::plan_then_apply_from_advance_outcomes_into(

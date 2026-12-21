@@ -15,7 +15,7 @@ use {symbol_table}/imported_interfaces.omg as imp;
 use {symbol_table}/resolved_syntax_side_table.omg as rside;
 
 public data ImportedInterfaceLoadResult [copy] {
-    ok: bool;
+    ok: bool8;
     refusal_kind: u8;
     interfaces_loaded: u64;
     bindings_written: u64;
@@ -66,7 +66,7 @@ machine machines_canonical(
     cursor: u64,
     range_end: u64,
     previous_decl_id: u64
-) -> bool
+) -> bool8
     reaches none
     requires cursor <= range_end && range_end <= machines.length
     terminates by range_end - cursor {
@@ -74,7 +74,7 @@ machine machines_canonical(
         false -> true,
         true -> {
             let entry: |imp|::ImportedMachineSummary = machines[cursor];
-            let valid: bool = entry.decl_id != 0u64 && entry.decl_id > previous_decl_id && !|imp|::bytes32_is_zero(entry.content_sha256);
+            let valid: bool8 = entry.decl_id != 0u64 && entry.decl_id > previous_decl_id && !|imp|::bytes32_is_zero(entry.content_sha256);
             match valid {
                 false -> false,
                 true -> machines_canonical(machines, cursor + 1u64, range_end, entry.decl_id)
@@ -89,7 +89,7 @@ machine declarations_canonical(
     cursor: u64,
     range_end: u64,
     previous_decl_id: u64
-) -> bool
+) -> bool8
     reaches none
     requires cursor <= range_end && range_end <= declarations.length
     terminates by range_end - cursor {
@@ -97,8 +97,8 @@ machine declarations_canonical(
         false -> true,
         true -> {
             let decl: |imp|::ImportedPublicDeclaration = declarations[cursor];
-            let name_bounds_ok: bool = decl.name_len > 0u64 && decl.name_start <= name_bytes.length && decl.name_len <= name_bytes.length - decl.name_start;
-            let valid: bool = decl.decl_id != 0u64 && decl.decl_id > previous_decl_id && |imp|::imported_decl_kind_valid(decl.kind) && name_bounds_ok;
+            let name_bounds_ok: bool8 = decl.name_len > 0u64 && decl.name_start <= name_bytes.length && decl.name_len <= name_bytes.length - decl.name_start;
+            let valid: bool8 = decl.decl_id != 0u64 && decl.decl_id > previous_decl_id && |imp|::imported_decl_kind_valid(decl.kind) && name_bounds_ok;
             match valid {
                 false -> false,
                 true -> declarations_canonical(declarations, name_bytes, cursor + 1u64, range_end, decl.decl_id)
@@ -108,7 +108,7 @@ machine declarations_canonical(
 }
 
 machine clear_bound_flags(
-    bound_flags: @mutable [bool],
+    bound_flags: @mutable [bool8],
     cursor: u64,
     count: u64
 )
@@ -137,7 +137,7 @@ public machine resolve_imported_interfaces_into_side_table(
     declarations: @[|imp|::ImportedPublicDeclaration],
     name_bytes: @[u8],
     machines: @[|imp|::ImportedMachineSummary],
-    bound_machine_flags: @mutable [bool],
+    bound_machine_flags: @mutable [bool8],
     out_bindings: @mutable [|imp|::ImportedSymbolBinding],
     out_machines: @mutable [|imp|::ResolvedImportedMachine]
 ) -> ImportedInterfaceLoadResult {
@@ -183,7 +183,7 @@ public machine resolve_imported_interfaces_into_side_table(
         machines: @[|imp|::ImportedMachineSummary],
         machine_start: u64,
         machine_end: u64,
-        bound_machine_flags: @mutable [bool],
+        bound_machine_flags: @mutable [bool8],
         out_bindings: @mutable [|imp|::ImportedSymbolBinding],
         out_machines: @mutable [|imp|::ResolvedImportedMachine],
         decl_cursor: u64,
@@ -210,7 +210,7 @@ public machine resolve_imported_interfaces_into_side_table(
                 },
             true -> {
                 let decl: |imp|::ImportedPublicDeclaration = declarations[decl_cursor];
-                let name_bounds_ok: bool = decl.name_len > 0u64 && decl.name_start <= name_bytes.length && decl.name_len <= name_bytes.length - decl.name_start;
+                let name_bounds_ok: bool8 = decl.name_len > 0u64 && decl.name_start <= name_bytes.length && decl.name_len <= name_bytes.length - decl.name_start;
                 transition {
                     !name_bounds_ok -> fail_invalid(resolved, 0u64, bindings_written, machines_written),
                     bindings_written >= out_bindings.length -> fail_capacity(resolved, 0u64, bindings_written, machines_written),
@@ -320,7 +320,7 @@ public machine resolve_imported_interfaces_into_side_table(
         machines: @[|imp|::ImportedMachineSummary],
         machine_start: u64,
         machine_end: u64,
-        bound_machine_flags: @[bool],
+        bound_machine_flags: @[bool8],
         out_machines: @mutable [|imp|::ResolvedImportedMachine],
         machine_cursor: u64,
         bindings_written: u64,
@@ -343,7 +343,7 @@ public machine resolve_imported_interfaces_into_side_table(
                 },
             true -> {
                 let local_slot: u64 = machine_cursor - machine_start;
-                let already_bound: bool = match local_slot < bound_machine_flags.length {
+                let already_bound: bool8 = match local_slot < bound_machine_flags.length {
                     true -> bound_machine_flags[local_slot],
                     false -> true
                 };
@@ -411,7 +411,7 @@ public machine resolve_imported_interfaces_into_side_table(
         declarations: @[|imp|::ImportedPublicDeclaration],
         name_bytes: @[u8],
         machines: @[|imp|::ImportedMachineSummary],
-        bound_machine_flags: @mutable [bool],
+        bound_machine_flags: @mutable [bool8],
         out_bindings: @mutable [|imp|::ImportedSymbolBinding],
         out_machines: @mutable [|imp|::ResolvedImportedMachine],
         interface_cursor: u64,
@@ -435,10 +435,10 @@ public machine resolve_imported_interfaces_into_side_table(
                 },
             true -> {
                 let header: |imp|::ImportedInterfaceHeader = interfaces[interface_cursor];
-                let index_fits_u32: bool = interface_cursor <= 4294967295u64;
-                let commitments_ok: bool = !|imp|::bytes32_is_zero(header.program_fingerprint) && !|imp|::bytes32_is_zero(header.abi_hash) && !|imp|::bytes32_is_zero(header.content_sha256);
-                let decl_span_ok: bool = header.decl_start <= declarations.length && header.decl_count <= declarations.length - header.decl_start;
-                let machine_span_ok: bool = header.machine_start <= machines.length && header.machine_count <= machines.length - header.machine_start;
+                let index_fits_u32: bool8 = interface_cursor <= 4294967295u64;
+                let commitments_ok: bool8 = !|imp|::bytes32_is_zero(header.program_fingerprint) && !|imp|::bytes32_is_zero(header.abi_hash) && !|imp|::bytes32_is_zero(header.content_sha256);
+                let decl_span_ok: bool8 = header.decl_start <= declarations.length && header.decl_count <= declarations.length - header.decl_start;
+                let machine_span_ok: bool8 = header.machine_start <= machines.length && header.machine_count <= machines.length - header.machine_start;
                 transition {
                     !index_fits_u32 || !commitments_ok || !decl_span_ok || !machine_span_ok ->
                         fail_invalid(resolved, loaded_count, bindings_written, machines_written),
@@ -446,8 +446,8 @@ public machine resolve_imported_interfaces_into_side_table(
                     _ -> {
                         let decl_end: u64 = header.decl_start + header.decl_count;
                         let machine_end: u64 = header.machine_start + header.machine_count;
-                        let m_ok: bool = machines_canonical(machines, header.machine_start, machine_end, 0u64);
-                        let d_ok: bool = declarations_canonical(declarations, name_bytes, header.decl_start, decl_end, 0u64);
+                        let m_ok: bool8 = machines_canonical(machines, header.machine_start, machine_end, 0u64);
+                        let d_ok: bool8 = declarations_canonical(declarations, name_bytes, header.decl_start, decl_end, 0u64);
                         transition !m_ok || !d_ok {
                             true -> fail_invalid(resolved, loaded_count, bindings_written, machines_written),
                             false -> {

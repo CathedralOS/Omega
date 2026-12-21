@@ -25,7 +25,7 @@ public data TraitRequirementEntry [copy] {
     requirement_symbol: u32;
     owner_trait_symbol: u32;
     name_hash: u64;
-    source_is_selected: bool;
+    source_is_selected: bool8;
 }
 
 public data RequirementLookupResult [copy] {
@@ -37,7 +37,7 @@ public data AttachedMachineCandidate [copy] {
     owner_data_symbol: u32;
     entry_state_symbol: u32;
     entry_name_hash: u64;
-    is_visible_from_source: bool;
+    is_visible_from_source: bool8;
 }
 
 public data DataFieldTypeRow [copy] {
@@ -59,7 +59,7 @@ machine name_hash_present(
     parameters: @[ScopedTypeParameterRow],
     target_hash: u64,
     parameter_index: u64
-) -> bool
+) -> bool8
     requires parameter_index <= parameters.length
     terminates by parameters.length - parameter_index {
     transition parameter_index >= parameters.length {
@@ -112,7 +112,7 @@ public machine merge_declaration_type_scope(
             true -> write_count,
             false -> {
                 let candidate: ScopedTypeParameterRow = owner_parameters[owner_index];
-                let shadowed: bool = name_hash_present(local_parameters, candidate.name_hash, 0u64);
+                let shadowed: bool8 = name_hash_present(local_parameters, candidate.name_hash, 0u64);
                 let next_write_count: u64 = match shadowed {
                     true -> write_count,
                     false -> {
@@ -128,7 +128,7 @@ public machine merge_declaration_type_scope(
 
 public data ScopeMergeResult [copy] {
     count: u32;
-    overflow: bool;
+    overflow: bool8;
 }
 
 machine clear_u64_slots(
@@ -175,7 +175,7 @@ public machine merge_declaration_type_scope_indexed(
         true -> ScopeMergeResult { count: 0u32, overflow: true },
         false -> {
             clear_u64_slots(local_hash_slots, 0u64);
-            let indexed_ok: bool = copy_and_index_locals(local_parameters, output, local_hash_slots, 0u64);
+            let indexed_ok: bool8 = copy_and_index_locals(local_parameters, output, local_hash_slots, 0u64);
             transition !indexed_ok {
                 true -> ScopeMergeResult { count: 0u32, overflow: true },
                 false -> append_unshadowed_owners_indexed(local_parameters, owner_parameters, output, @local_hash_slots[..], 0u64, l_len)
@@ -189,7 +189,7 @@ public machine merge_declaration_type_scope_indexed(
         slots: @mutable [u64],
         probe: u64,
         probes_left: u64
-    ) -> bool
+    ) -> bool8
         requires local_idx < locals.length && local_idx < 18446744073709551615u64
         requires slots.length > 0u64 && probe < slots.length && probes_left <= slots.length
         terminates by probes_left {
@@ -225,7 +225,7 @@ public machine merge_declaration_type_scope_indexed(
         out: @mutable [ScopedTypeParameterRow],
         slots: @mutable [u64],
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires locals.length <= out.length && locals.length < 18446744073709551615u64 && idx <= locals.length
         requires locals.length == 0u64 || slots.length > 0u64
         terminates by locals.length - idx {
@@ -248,7 +248,7 @@ public machine merge_declaration_type_scope_indexed(
         target_hash: u64,
         probe: u64,
         probes_left: u64
-    ) -> bool
+    ) -> bool8
         requires slots.length > 0u64 && probe < slots.length && probes_left <= slots.length
         terminates by probes_left {
         transition probes_left == 0u64 {
@@ -293,7 +293,7 @@ public machine merge_declaration_type_scope_indexed(
                 },
             true -> {
                 let candidate: ScopedTypeParameterRow = owners[owner_idx];
-                let shadowed: bool = match locals.length == 0u64 {
+                let shadowed: bool8 = match locals.length == 0u64 {
                     true -> false,
                     false -> {
                         let start_slot: u64 = scope_hash_mix(14695981039346656037u64, candidate.name_hash) % slots.length;
@@ -318,7 +318,7 @@ public machine merge_declaration_type_scope_indexed(
 
 public data TraitRequirementCollectionResult [copy] {
     count: u32;
-    overflow: bool;
+    overflow: bool8;
 }
 
 const BITMAP_ABSENT: u8 = 0u8;
@@ -327,12 +327,12 @@ const BITMAP_OOB: u8 = 2u8;
 
 data AppendReqResult [copy] {
     write_count: u64;
-    overflow: bool;
+    overflow: bool8;
 }
 
 data StackPushResult [copy] {
     stack_depth: u64;
-    overflow: bool;
+    overflow: bool8;
 }
 
 machine bitmap_test_and_set(
@@ -346,7 +346,7 @@ machine bitmap_test_and_set(
         false -> BITMAP_OOB,
         true -> {
             let word: u64 = bitmap[word_index];
-            let already_present: bool = (word & bit_mask) != 0u64;
+            let already_present: bool8 = (word & bit_mask) != 0u64;
             match already_present {
                 true -> BITMAP_PRESENT,
                 false -> {
@@ -652,7 +652,7 @@ public machine lookup_trait_lexical_requirement(
                 },
             false -> {
                 let entry: TraitRequirementEntry = entries[entry_index];
-                let matches_name: bool = entry.source_is_selected && entry.name_hash == target_name_hash;
+                let matches_name: bool8 = entry.source_is_selected && entry.name_hash == target_name_hash;
                 match matches_name {
                     false ->
                         scan_entries(
@@ -735,7 +735,7 @@ public machine select_first_visible_attached_call_target(
             true -> SCOPE_ABSENT,
             false -> {
                 let candidate: AttachedMachineCandidate = candidates[candidate_index];
-                let matched: bool = candidate.owner_data_symbol == owner_data_symbol && candidate.entry_state_symbol != SCOPE_ABSENT && candidate.entry_name_hash == target_name_hash
+                let matched: bool8 = candidate.owner_data_symbol == owner_data_symbol && candidate.entry_state_symbol != SCOPE_ABSENT && candidate.entry_name_hash == target_name_hash
                     && candidate.is_visible_from_source;
                 match matched {
                     true -> candidate.entry_state_symbol,
@@ -805,7 +805,7 @@ public machine walk_nested_self_chain_type(
 public machine build_attached_call_target_index(
     candidates: @[AttachedMachineCandidate],
     target_hash_slots: @mutable [u64]
-) -> bool {
+) -> bool8 {
     clear_u64_slots(target_hash_slots, 0u64);
     transition candidates.length >= 18446744073709551615u64 {
         true -> false,
@@ -818,7 +818,7 @@ public machine build_attached_call_target_index(
         slots: @mutable [u64],
         probe: u64,
         probes_left: u64
-    ) -> bool
+    ) -> bool8
         requires cand_idx < cands.length && cand_idx < 18446744073709551615u64
         requires slots.length > 0u64 && probe < slots.length && probes_left <= slots.length
         terminates by probes_left {
@@ -853,7 +853,7 @@ public machine build_attached_call_target_index(
         cands: @[AttachedMachineCandidate],
         slots: @mutable [u64],
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires cands.length < 18446744073709551615u64 && idx <= cands.length
         terminates by cands.length - idx {
         transition idx < cands.length {
@@ -934,7 +934,7 @@ public machine select_first_visible_attached_call_target_with_index(
 public machine build_data_field_type_index(
     fields: @[DataFieldTypeRow],
     field_hash_slots: @mutable [u64]
-) -> bool {
+) -> bool8 {
     clear_u64_slots(field_hash_slots, 0u64);
     transition fields.length >= 18446744073709551615u64 || (fields.length > 0u64 && field_hash_slots.length == 0u64) {
         true -> false,
@@ -947,7 +947,7 @@ public machine build_data_field_type_index(
         slots: @mutable [u64],
         probe: u64,
         probes_left: u64
-    ) -> bool
+    ) -> bool8
         requires field_idx < fields.length && field_idx < 18446744073709551615u64
         requires slots.length > 0u64 && probe < slots.length && probes_left <= slots.length
         terminates by probes_left {
@@ -982,7 +982,7 @@ public machine build_data_field_type_index(
         fields: @[DataFieldTypeRow],
         slots: @mutable [u64],
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires fields.length < 18446744073709551615u64 && idx <= fields.length
         requires fields.length == 0u64 || slots.length > 0u64
         terminates by fields.length - idx {

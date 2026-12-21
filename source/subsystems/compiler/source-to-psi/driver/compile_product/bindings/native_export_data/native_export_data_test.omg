@@ -8,7 +8,7 @@ public trait CompilerDriverNativeExportDataTests {
 }
 
 machine require_true(
-    condition: bool
+    condition: bool8
 )
     crashes? Trap
     ensures condition {

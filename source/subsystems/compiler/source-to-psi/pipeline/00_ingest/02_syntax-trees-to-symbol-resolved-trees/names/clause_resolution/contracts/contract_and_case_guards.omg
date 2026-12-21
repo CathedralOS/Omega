@@ -21,7 +21,7 @@ public data ClauseExprNode [copy] {
     member_symbol: u32;
     case_symbol: u32;
     path_hash: u64;
-    all_members_valid: bool;
+    all_members_valid: bool8;
     left_or_receiver: u64;
     right: u64;
 }
@@ -148,7 +148,7 @@ machine same_case_subject_step(
     left_idx: u64,
     right_idx: u64,
     steps: u64
-) -> bool
+) -> bool8
     terminates by steps {
     match steps == 0u64 {
         true -> false,
@@ -165,15 +165,15 @@ machine same_case_subject_step(
                                 ClauseExprKind::Name -> {
                                     match r.kind {
                                         ClauseExprKind::Name -> {
-                                            let valid_syms: bool = match l.head_symbol != CLAUSE_SYMBOL_INVALID {
+                                            let valid_syms: bool8 = match l.head_symbol != CLAUSE_SYMBOL_INVALID {
                                                 true -> l.resolved_symbol != CLAUSE_SYMBOL_INVALID,
                                                 false -> false
                                             };
-                                            let same_syms: bool = match l.head_symbol == r.head_symbol {
+                                            let same_syms: bool8 = match l.head_symbol == r.head_symbol {
                                                 true -> l.resolved_symbol == r.resolved_symbol,
                                                 false -> false
                                             };
-                                            let same_path: bool = match l.all_members_valid {
+                                            let same_path: bool8 = match l.all_members_valid {
                                                 true -> {
                                                     match r.all_members_valid {
                                                         true -> l.path_hash == r.path_hash,
@@ -198,7 +198,7 @@ machine same_case_subject_step(
                                 ClauseExprKind::Member -> {
                                     match r.kind {
                                         ClauseExprKind::Member -> {
-                                            let valid_member: bool = match l.member_symbol != CLAUSE_SYMBOL_INVALID {
+                                            let valid_member: bool8 = match l.member_symbol != CLAUSE_SYMBOL_INVALID {
                                                 true -> l.member_symbol == r.member_symbol,
                                                 false -> false
                                             };
@@ -228,7 +228,7 @@ public machine same_case_subject(
     exprs: @[ClauseExprNode],
     left_idx: u64,
     right_idx: u64
-) -> bool {
+) -> bool8 {
     same_case_subject_step(exprs, left_idx, right_idx, 64u64)
 }
 
@@ -341,7 +341,7 @@ machine contains_hash_step(
     hashes: @[u64],
     target: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= hashes.length
     terminates by hashes.length - idx {
     match idx >= hashes.length {
@@ -361,7 +361,7 @@ machine contains_hash_step(
     parameter in scope is spelled `result`.
 */
 public machine classify_contract_result_name(
-    is_single_segment_result: bool,
+    is_single_segment_result: bool8,
     parameter_name_hashes: @[u64],
     reserved_result_hash: u64
 ) -> ContractResultDecision {
@@ -385,9 +385,9 @@ public machine callable_needs_value_symbol_pass(
     evidence_bound_count: u64,
     static_type_param_count: u64,
     parameter_count: u64,
-    has_return_type: bool,
+    has_return_type: bool8,
     contract_count: u64
-) -> bool {
+) -> bool8 {
     match evidence_bound_count > 0u64 {
         true -> true,
         false -> {

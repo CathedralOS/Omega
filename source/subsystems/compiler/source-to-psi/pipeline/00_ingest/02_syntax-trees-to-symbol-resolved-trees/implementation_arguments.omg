@@ -85,7 +85,7 @@ machine accepts_subject(
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     symbol: u32
-) -> bool {
+) -> bool8 {
     let id: u64 = symbol as u64;
     transition {
         id == 0 || id > |symbols|::MAX_SYMBOLS -> false,
@@ -208,7 +208,7 @@ public machine argument(
     reference: |spans|::PageHandle,
     scope: u32,
     resolved: @mutable |symbols|::ResolvedSyntaxSideTable
-) -> bool {
+) -> bool8 {
     let owner: u64 = target as u64;
     let index: u64 = reference.arena_index as u64;
     transition {
@@ -267,7 +267,7 @@ machine forwarded(
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     scope: u32,
     name: |symbols|::ImplementationHead
-) -> bool {
+) -> bool8 {
     let target: u32 = resolve(resolved, scope, name, |symbols|::NS_TYPE);
     target > 0 && (target as u64) <= |symbols|::MAX_SYMBOLS && resolved.symbol_kind[(target -1) as u64] == |symbols|::KIND_GENERIC_PARAM
 }

@@ -238,8 +238,8 @@ machine schedule_call(
                 true -> {},
                 false -> |work|::push_expr_handle_span(tables, call.arguments, direct_callee, stack, typed)
             };
-            let contract_embed: bool = contract_embed_symbol != |rside|::SYMBOL_NONE && symbol == contract_embed_symbol;
-            let builtin: bool = |type_declarations|::lookup_symbol_kind(resolved, symbol) == |rside|::KIND_BUILTIN_FUNCTION;
+            let contract_embed: bool8 = contract_embed_symbol != |rside|::SYMBOL_NONE && symbol == contract_embed_symbol;
+            let builtin: bool8 = |type_declarations|::lookup_symbol_kind(resolved, symbol) == |rside|::KIND_BUILTIN_FUNCTION;
             match |rside|::overloaded(resolved, symbol) || contract_embed || |projections|::selected(typed, symbol) || builtin {
                 true -> {},
                 false -> |work|::push_expr_work(stack, |work|::WORK_EXPR_EXPAND, call.callee, 0u32, 0u32, typed)
@@ -734,7 +734,7 @@ machine publish_inferred_type(
         pool: @|tside|::TypePool,
         candidate: u32,
         remaining: u32
-    ) -> bool
+    ) -> bool8
         terminates by remaining {
         let kind: u8 = |tside|::type_kind(pool, candidate);
         transition {

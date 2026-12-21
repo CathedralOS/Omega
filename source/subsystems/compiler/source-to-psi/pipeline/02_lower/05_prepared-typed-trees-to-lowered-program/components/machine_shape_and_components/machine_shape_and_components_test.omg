@@ -8,7 +8,7 @@ public trait Stage05MachineShapeAndComponentsTests {
 }
 
 machine require_ok(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     match cond {

@@ -75,15 +75,15 @@ public data PathStep [copy] {
     kind: u64;
     owner_shape: u64;
     owner_access: u64;
-    owner_copyable: bool;
-    has_fixed_extent: bool;
+    owner_copyable: bool8;
+    has_fixed_extent: bool8;
     case_id: u64;
     field_id: u64;
 }
 
 machine is_write_only_step(
     step: PathStep
-) -> bool {
+) -> bool8 {
     match (step.kind == step_referent()) || (step.kind == step_index()) {
         false -> false,
         true ->
@@ -100,7 +100,7 @@ machine readable_steps_loop(
     steps: @[PathStep],
     step_count: u64,
     pos: u64
-) -> bool
+) -> bool8
     requires pos <= steps.length
     terminates by steps.length - pos {
     match (pos < step_count) && (pos < steps.length) {
@@ -117,7 +117,7 @@ public machine readable_contents(
     root_access: u64,
     steps: @[PathStep],
     step_count: u64
-) -> bool {
+) -> bool8 {
     match root_access == access_write_only() {
         true -> false,
         false -> readable_steps_loop(steps, step_count, 0u64)
@@ -125,9 +125,9 @@ public machine readable_contents(
 }
 
 public data ViewSplit [copy] {
-    found: bool;
+    found: bool8;
     position: u64;
-    has_copyable_referent_suffix: bool;
+    has_copyable_referent_suffix: bool8;
     referent_rel_offset: u64;
 }
 
@@ -181,7 +181,7 @@ machine find_view_split_loop(
             },
         true -> {
             let st: PathStep = steps[pos];
-            let is_view: bool = (st.owner_shape == shape_element_view()) || (st.owner_shape == shape_byte_borrowed_view()) || (st.owner_shape == shape_byte_bounded_view());
+            let is_view: bool8 = (st.owner_shape == shape_element_view()) || (st.owner_shape == shape_byte_borrowed_view()) || (st.owner_shape == shape_byte_bounded_view());
             match (st.kind == step_index()) && is_view {
                 true -> {
                     let suffix_start: u64 = pos + 1u64;
@@ -210,14 +210,14 @@ machine check_element_view_static_suffix_loop(
     steps: @[PathStep],
     pos: u64,
     end: u64
-) -> bool
+) -> bool8
     requires pos <= steps.length
     terminates by steps.length - pos {
     match (pos < end) && (pos < steps.length) {
         false -> true,
         true -> {
             let st: PathStep = steps[pos];
-            let ok: bool = (st.kind == step_field()) || ((st.kind == step_index()) && st.has_fixed_extent);
+            let ok: bool8 = (st.kind == step_field()) || ((st.kind == step_index()) && st.has_fixed_extent);
             match ok {
                 false -> false,
                 true -> check_element_view_static_suffix_loop(steps, pos + 1u64, end)
@@ -230,7 +230,7 @@ public machine check_element_view_static_suffix(
     steps: @[PathStep],
     pos: u64,
     end: u64
-) -> bool {
+) -> bool8 {
     match pos <= steps.length {
         true -> check_element_view_static_suffix_loop(steps, pos, end),
         false -> true
@@ -256,7 +256,7 @@ machine path_has_payload_step(
     steps: @[PathStep],
     step_count: u64,
     pos: u64
-) -> bool
+) -> bool8
     requires pos <= steps.length
     terminates by steps.length - pos {
     match (pos < step_count) && (pos < steps.length) {
@@ -270,7 +270,7 @@ machine path_has_payload_step(
 }
 
 public machine plan_payload_read(
-    has_selected_param: bool,
+    has_selected_param: bool8,
     steps: @[PathStep],
     step_count: u64
 ) -> u64 {
@@ -308,11 +308,11 @@ public data StructuralEqualPlan [copy] {
 
 public machine plan_structural_equal(
     case_count: u64,
-    rhs_payload_free_case: bool,
-    is_copyable: bool,
-    has_cleanup: bool,
-    left_fresh: bool,
-    right_fresh: bool
+    rhs_payload_free_case: bool8,
+    is_copyable: bool8,
+    has_cleanup: bool8,
+    left_fresh: bool8,
+    right_fresh: bool8
 ) -> StructuralEqualPlan {
     match case_count == 0u64 {
         true -> StructuralEqualPlan {
@@ -350,17 +350,17 @@ public machine plan_structural_equal(
 }
 
 public data CollectionLengthPlan [copy] {
-    uses_field_length_op: bool;
+    uses_field_length_op: bool8;
     path_clones: u64;
-    pops_final_segment: bool;
+    pops_final_segment: bool8;
 }
 
 public machine plan_collection_length(
-    is_stored_view: bool,
-    last_is_field_or_payload: bool,
-    need_source_argument: bool
+    is_stored_view: bool8,
+    last_is_field_or_payload: bool8,
+    need_source_argument: bool8
 ) -> CollectionLengthPlan {
-    let field_op: bool = is_stored_view && last_is_field_or_payload;
+    let field_op: bool8 = is_stored_view && last_is_field_or_payload;
     let clones: u64 = match need_source_argument {
         true -> 1u64,
         false -> 0u64
@@ -373,7 +373,7 @@ public machine plan_collection_length(
 }
 
 public data FoundTypeIdx [copy] {
-    found: bool;
+    found: bool8;
     index: u64;
 }
 
@@ -436,7 +436,7 @@ machine calls_are_sorted_loop(
     calls: @[u64],
     count: u64,
     pos: u64
-) -> bool
+) -> bool8
     requires count <= calls.length
     requires pos <= count
     terminates by count - pos {

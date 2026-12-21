@@ -8,7 +8,7 @@ public trait Stage05BodyAndSignaturesTests {
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     match cond {
@@ -141,7 +141,7 @@ public machine test_formal_positions_result_place_and_crash_relaxation()
     // 1: erased record (no borrow) -> col 1..1 (width 0, aggregate proof!)
     // 2: erased borrowed record with 3 proof fields -> col 1..4 (width 3)
     // 3: runtime record -> col 4..5 (place 1!)
-    mutable is_rec: [bool; 16];
+    mutable is_rec: [bool8; 16];
     is_rec[1u64] = true;
     is_rec[2u64] = true;
     is_rec[3u64] = true;
@@ -264,7 +264,7 @@ public machine test_unbounded_signatures_bsearch_and_domain_set_slices()
     assert_true(!|s|::sig_runtime_parameter_position(64u64, @erased[..], 40u64, 1u64).found);
 
     // 2. Formal positions with borrowed proof_field_count > 100 and total columns > 1000 (lifts 100/1000 clamps!).
-    let is_rec: [bool; 3] = [true, true, false];
+    let is_rec: [bool8; 3] = [true, true, false];
     let no_erased: [u64; 0] = [];
     let big_borrowed: [|s|::BorrowedSlot; 2] = [
         |s|::BorrowedSlot { position: 0u64, proof_field_count: 600u64 },

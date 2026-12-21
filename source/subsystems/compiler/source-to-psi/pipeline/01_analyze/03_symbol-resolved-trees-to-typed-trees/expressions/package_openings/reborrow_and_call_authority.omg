@@ -11,16 +11,16 @@ public const ARGUMENT_TYPE_ARRAY_OR_SLICE: u32 = 3u32;
 public const ARGUMENT_TYPE_OTHER: u32 = 4u32;
 
 public data CallableAuthoritySummary [copy] {
-    is_callable_contract: bool;
-    blocks: bool;
-    suspends: bool;
-    reaches_is_open: bool;
-    service_reach_installation_bound: bool;
-    has_valid_reach_row: bool;
-    has_abstract_bound: bool;
-    has_services: bool;
-    has_authored_service_targets: bool;
-    has_invokes: bool;
+    is_callable_contract: bool8;
+    blocks: bool8;
+    suspends: bool8;
+    reaches_is_open: bool8;
+    service_reach_installation_bound: bool8;
+    has_valid_reach_row: bool8;
+    has_abstract_bound: bool8;
+    has_services: bool8;
+    has_authored_service_targets: bool8;
+    has_invokes: bool8;
 }
 
 public data ArgumentTypeNode [copy] {
@@ -29,19 +29,19 @@ public data ArgumentTypeNode [copy] {
 }
 
 public data CallArgumentReborrowRow [copy] {
-    parameter_is_scalar_or_buffer: bool;
-    has_package_projection: bool;
+    parameter_is_scalar_or_buffer: bool8;
+    has_package_projection: bool8;
     opening_handle: u32;
-    opening_is_live: bool;
-    opening_has_index_binding: bool;
-    witness_referent_matches_formal: bool;
+    opening_is_live: bool8;
+    opening_has_index_binding: bool8;
+    witness_referent_matches_formal: bool8;
 }
 
 // Verify that a callee has no external service, suspension, blocking, or invoke
 // authority, so any storage mutation must come solely through its arguments.
 public machine is_closed_call_signature(
     summary: CallableAuthoritySummary
-) -> bool {
+) -> bool8 {
     summary.is_callable_contract && (summary.blocks == false) && (summary.suspends == false) && (summary.reaches_is_open == false) && (summary.service_reach_installation_bound == false)
         && summary.has_valid_reach_row && (summary.has_abstract_bound == false) && (summary.has_services == false) && (summary.has_authored_service_targets == false)
         && (summary.has_invokes == false)
@@ -69,7 +69,7 @@ machine peel_array_or_slice_to_primitive(
     type_nodes: @[ArgumentTypeNode],
     current_node: u32,
     remaining_steps: u32
-) -> bool
+) -> bool8
     terminates by remaining_steps {
     transition remaining_steps == 0u32 {
         true -> false,
@@ -96,7 +96,7 @@ machine peel_array_or_slice_to_primitive(
 public machine is_scalar_or_scalar_buffer_argument(
     type_nodes: @[ArgumentTypeNode],
     root_type_node: u32
-) -> bool {
+) -> bool8 {
     let peeled: u32 = peel_constrained(type_nodes, root_type_node, 16u32);
     let peeled_slot: u64 = peeled as u64;
     transition peeled_slot >= type_nodes.length {
@@ -133,7 +133,7 @@ public machine select_reborrowed_opening(
                 match row.parameter_is_scalar_or_buffer {
                     true -> scan_arguments(arguments, argument_index + 1u64, selected_opening),
                     false -> {
-                        let valid_reborrow: bool = row.has_package_projection && row.opening_is_live && (row.opening_has_index_binding == false)
+                        let valid_reborrow: bool8 = row.has_package_projection && row.opening_is_live && (row.opening_has_index_binding == false)
                             && row.witness_referent_matches_formal && (selected_opening == REBORROW_ABSENT || selected_opening == row.opening_handle);
                         match valid_reborrow {
                             false -> REBORROW_ABSENT,

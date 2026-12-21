@@ -10,7 +10,7 @@ public machine search_mix_u64(
 
 public machine search_is_contiguous_low_bit_mask(
     mask: u64
-) -> bool {
+) -> bool8 {
     |rch|::is_contiguous_low_bit_mask(mask)
 }
 
@@ -20,7 +20,7 @@ public machine search_arm_direct_bound_directions_with_scratch(
     arm_id: u64,
     target: u64,
     stack: @mutable [u64],
-    visited: @mutable [bool]
+    visited: @mutable [bool8]
 ) -> |ft|::DirectBound
     requires stack.length >= 1u64 {
     |ft|::arm_direct_bound_directions_with_scratch(nodes, children, arm_id, target, stack, visited)
@@ -33,11 +33,11 @@ public machine search_unanimous_disjunction_bound_values_with_scratch(
     arm_end: u64,
     stack: @mutable [u64],
     cands: @mutable [u64],
-    cand_lower: @mutable [bool],
-    cand_upper: @mutable [bool],
-    arm_lower: @mutable [bool],
-    arm_upper: @mutable [bool],
-    visited: @mutable [bool],
+    cand_lower: @mutable [bool8],
+    cand_upper: @mutable [bool8],
+    arm_lower: @mutable [bool8],
+    arm_upper: @mutable [bool8],
+    visited: @mutable [bool8],
     out: @mutable [u64]
 ) -> u64
     requires arm_end <= children.length
@@ -99,12 +99,12 @@ public machine search_beyond_rules_with_scratch(
     values: @[|rch|::ValueReachInfo],
     fact_uses: @[|rch|::FactInputUse],
     use_count: u64,
-    within_ok: @mutable [bool],
-    seen: @mutable [bool],
+    within_ok: @mutable [bool8],
+    seen: @mutable [bool8],
     tstack: @mutable [u64],
-    term_visited: @mutable [bool],
+    term_visited: @mutable [bool8],
     pending: @mutable [u64]
-) -> bool
+) -> bool8
     requires goal_value_count <= goal_values.length
     requires goal_value_count <= pending.length
     requires def_count <= defs.length

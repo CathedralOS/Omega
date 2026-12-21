@@ -17,7 +17,7 @@ public machine scalar_u64(
 public machine same_carrier(
     a: |bin|::ScalarDesc,
     b: |bin|::ScalarDesc
-) -> bool {
+) -> bool8 {
     |bin|::same_carrier(a, b)
 }
 
@@ -25,8 +25,8 @@ public machine binary_expression(
     op: u64,
     left: |bin|::ScalarDesc,
     right: |bin|::ScalarDesc,
-    left_anon: bool,
-    right_anon: bool,
+    left_anon: bool8,
+    right_anon: bool8,
     suffix: u64
 ) -> |bin|::BinarySelectionResult {
     |bin|::binary_expression(op, left, right, left_anon, right_anon, suffix)
@@ -35,7 +35,7 @@ public machine binary_expression(
 public machine read_unary_dispatch(
     op: u64,
     operand: |bin|::ScalarDesc,
-    operand_is_ref: bool
+    operand_is_ref: bool8
 ) -> u64 {
     |rd|::read_unary_dispatch(op, operand, operand_is_ref)
 }

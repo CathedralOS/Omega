@@ -10,7 +10,7 @@ use {psi_artifact_wire}/codecs/structural/structural_operation_encode.omg as wir
 public machine safety_operation(
     inst: |ir|::LoweredInst
 ) -> u8 {
-    let remainder: bool = inst.op == |ir|::OP_MOD;
+    let remainder: bool8 = inst.op == |ir|::OP_MOD;
     match {
         inst.op == |ir|::OP_ADD && inst.imm_u64 == 0 -> |wire|::OP_EXACT_INTEGER_ADD,
         inst.op == |ir|::OP_SUB && inst.imm_u64 == 0 -> |wire|::OP_EXACT_INTEGER_SUBTRACT,
@@ -45,7 +45,7 @@ public machine fact(
     operand: u32,
     value: u64,
     input: @|publication|::CanonicalPublishInput,
-    changed_homes: @[bool],
+    changed_homes: @[bool8],
     first: u64
 ) -> |evidence|::OperandFact {
     let id: u64 = operand as u64;
@@ -55,7 +55,7 @@ public machine fact(
         true -> {
             let def: |scalar|::ScalarOperation = producer(@input.ops[first..input.op_count], value, input.op_count - first);
             let range: |checked|::Interval = verdict.ranges[id - 1];
-            let literal: bool = def.kind == |scalar|::INTEGER_CONSTANT;
+            let literal: bool8 = def.kind == |scalar|::INTEGER_CONSTANT;
             let low: i128 = range.minimum;
             let high: i128 = range.maximum;
             transition {
@@ -85,8 +85,8 @@ public machine fact(
     machine current_read(
         input: @|publication|::CanonicalPublishInput,
         index: u64,
-        changed_homes: @[bool]
-    ) -> bool {
+        changed_homes: @[bool8]
+    ) -> bool8 {
         transition {
             index >= input.struct_op_count || index >= input.struct_ops.length -> false,
             input.struct_ops[index].op_tag != |wire|::OP_PRIMITIVE_SCALAR_READ -> true,

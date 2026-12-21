@@ -46,8 +46,8 @@ public const ALIAS_REQUEST_INVALID_CONST_ARGUMENT: u32 = 3u32;
 public data ClosedArgumentRow [copy] {
     arena_index: u32;
     node_kind: u32;
-    needs_admission: bool;
-    has_lifetime_owner: bool;
+    needs_admission: bool8;
+    has_lifetime_owner: bool8;
 }
 
 public data ClosedApplicationWorkPlan [copy] {
@@ -59,7 +59,7 @@ public data ClosedApplicationWorkPlan [copy] {
 public data ParameterCarrierSlot [copy] {
     parameter_symbol: u32;
     parameter_kind: u32;
-    supplied_is_named_valid: bool;
+    supplied_is_named_valid: bool8;
     supplied_builtin_kind: u32;
     supplied_fixed_integer_id: u32;
 }
@@ -72,16 +72,16 @@ public data ResolvedBuiltinCarrier [copy] {
 public data ConstArgumentEvidence [copy] {
     parameter_kind: u32;
     argument_node_kind: u32;
-    needs_admission: bool;
-    named_carrier_matches: bool;
-    named_has_evaluated_value: bool;
+    needs_admission: bool8;
+    named_carrier_matches: bool8;
+    named_has_evaluated_value: bool8;
     carrier_kind: u32;
     carrier_fixed_integer_id: u32;
     expr_kind: u32;
-    literal_has_landing: bool;
+    literal_has_landing: bool8;
     literal_landed_integer_id: u32;
-    literal_is_exact_domain: bool;
-    literal_fits_carrier: bool;
+    literal_is_exact_domain: bool8;
+    literal_fits_carrier: bool8;
     call_return_carrier_kind: u32;
     call_return_fixed_integer_id: u32;
 }
@@ -91,13 +91,13 @@ public data ConstArgumentEvidence [copy] {
 // named const declaration argument.
 public machine domain_constraint_has_const_argument(
     argument_node_kinds: @[u32]
-) -> bool {
+) -> bool8 {
     scan_kinds(argument_node_kinds, 0u64)
 
     machine scan_kinds(
         kinds: @[u32],
         cursor: u64
-    ) -> bool
+    ) -> bool8
         requires cursor <= kinds.length
         terminates by kinds.length - cursor {
         transition cursor >= kinds.length {
@@ -120,11 +120,11 @@ public machine domain_constraint_has_const_argument(
 // - Missing or arity-mismatched declarations defer iff any argument past
 //   `frontier` demands closed admission.
 public machine classify_closed_application_work(
-    is_universe_sort: bool,
+    is_universe_sort: bool8,
     frontier: u32,
-    has_parameter_declarations: bool,
+    has_parameter_declarations: bool8,
     parameter_count: u32,
-    owner_is_valid: bool,
+    owner_is_valid: bool8,
     arguments: @[ClosedArgumentRow]
 ) -> ClosedApplicationWorkPlan
     requires arguments.length <= 1048576u64 {
@@ -147,12 +147,12 @@ public machine classify_closed_application_work(
 
     machine scan_arguments(
         frontier: u32,
-        has_parameter_declarations: bool,
+        has_parameter_declarations: bool8,
         parameter_count: u32,
-        owner_is_valid: bool,
+        owner_is_valid: bool8,
         arguments: @[ClosedArgumentRow],
         cursor: u64,
-        has_past_frontier: bool,
+        has_past_frontier: bool8,
         owner_count: u32,
         demand_count: u32
     ) -> ClosedApplicationWorkPlan
@@ -170,7 +170,7 @@ public machine classify_closed_application_work(
                             demanded_count: 0u32
                         },
                     false -> {
-                        let arity_matches: bool = has_parameter_declarations && (parameter_count as u64) == arguments.length;
+                        let arity_matches: bool8 = has_parameter_declarations && (parameter_count as u64) == arguments.length;
                         match arity_matches {
                             true ->
                                 ClosedApplicationWorkPlan {
@@ -242,7 +242,7 @@ public machine classify_closed_application_work(
 // parameter, either directly or indirectly through an earlier `Type` parameter
 // (`<T, const N: T>` applied at `<u8, 4>`).
 public machine resolve_builtin_const_carrier(
-    carrier_is_named_valid: bool,
+    carrier_is_named_valid: bool8,
     carrier_symbol: u32,
     carrier_builtin_kind: u32,
     carrier_fixed_integer_id: u32,
@@ -290,11 +290,11 @@ public machine resolve_builtin_const_carrier(
 public machine classify_const_argument_admission(
     evidence: ConstArgumentEvidence
 ) -> u32 {
-    let accepts_static: bool = evidence.parameter_kind == PARAM_KIND_CONST || evidence.parameter_kind == PARAM_KIND_VALUE;
+    let accepts_static: bool8 = evidence.parameter_kind == PARAM_KIND_CONST || evidence.parameter_kind == PARAM_KIND_VALUE;
     match !accepts_static {
         true -> CONST_ARG_UNCHANGED,
         false -> {
-            let is_named_const_source: bool = evidence.argument_node_kind == ARG_NODE_NAMED_CONST_DECLARATION || evidence.argument_node_kind == ARG_NODE_NAMED_CONST_PARAMETER;
+            let is_named_const_source: bool8 = evidence.argument_node_kind == ARG_NODE_NAMED_CONST_DECLARATION || evidence.argument_node_kind == ARG_NODE_NAMED_CONST_PARAMETER;
             match is_named_const_source {
                 true ->
                     match !evidence.named_carrier_matches {
@@ -306,7 +306,7 @@ public machine classify_const_argument_admission(
                             }
                     },
                 false -> {
-                    let proceed_to_carrier: bool = (evidence.argument_node_kind == ARG_NODE_CONST_EXPRESSION && evidence.needs_admission) || evidence.argument_node_kind == ARG_NODE_NAMED_OTHER_VALID;
+                    let proceed_to_carrier: bool8 = (evidence.argument_node_kind == ARG_NODE_CONST_EXPRESSION && evidence.needs_admission) || evidence.argument_node_kind == ARG_NODE_NAMED_OTHER_VALID;
                     match !proceed_to_carrier {
                         true ->
                             match evidence.needs_admission {
@@ -348,9 +348,9 @@ public machine classify_const_argument_admission(
                                                             match evidence.call_return_carrier_kind == CARRIER_KIND_NONE {
                                                                 true -> CONST_ARG_UNCHANGED,
                                                                 false -> {
-                                                                    let matches_bool: bool = evidence.call_return_carrier_kind == CARRIER_KIND_BOOL
+                                                                    let matches_bool: bool8 = evidence.call_return_carrier_kind == CARRIER_KIND_BOOL
                                                                         && evidence.carrier_kind == CARRIER_KIND_BOOL;
-                                                                    let matches_int: bool = evidence.call_return_carrier_kind == CARRIER_KIND_INTEGER
+                                                                    let matches_int: bool8 = evidence.call_return_carrier_kind == CARRIER_KIND_INTEGER
                                                                         && evidence.carrier_kind == CARRIER_KIND_INTEGER && evidence.call_return_fixed_integer_id == evidence.carrier_fixed_integer_id;
                                                                     match matches_bool || matches_int {
                                                                         true -> CONST_ARG_UNCHANGED,
@@ -377,8 +377,8 @@ public machine classify_alias_const_argument_request(
     admission_verdict: u32,
     parameter_kind: u32,
     argument_node_kind: u32,
-    needs_admission: bool,
-    has_builtin_carrier: bool
+    needs_admission: bool8,
+    has_builtin_carrier: bool8
 ) -> u32 {
     match admission_verdict == CONST_ARG_CANONICAL {
         true -> ALIAS_REQUEST_NONE,

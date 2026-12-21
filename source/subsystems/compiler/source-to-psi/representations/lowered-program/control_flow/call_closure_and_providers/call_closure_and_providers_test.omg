@@ -8,7 +8,7 @@ public trait CallClosureAndProvidersTests {
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap
     reaches none {
@@ -53,26 +53,26 @@ public machine test_call_closure_traversal_and_fail_closed()
         },
         |ccp|::CallEdge { caller: 2u64, callee: 4u64, kind: |ccp|::EDGE_SELECTED }
     ];
-    mutable visited: [bool; 5] = [false, false, false, false, false];
+    mutable visited: [bool8; 5] = [false, false, false, false, false];
     let res: |ccp|::ClosureResult = |ccp|::compute_call_closure(clean, @roots[..], @edges[..], @mutable visited[..]);
     require_true(res.status == |ccp|::CLOSURE_COMPLETE);
     require_true(res.reached_count == 3u64);
     require_true(visited[0u64] && visited[1u64] && !visited[2u64] && visited[3u64] && !visited[4u64]);
 
     // Module with callback applications fails closed.
-    mutable visited_cb: [bool; 5] = [false, false, false, false, false];
+    mutable visited_cb: [bool8; 5] = [false, false, false, false, false];
     let cb_res: |ccp|::ClosureResult = |ccp|::compute_call_closure(with_callback, @roots[..], @edges[..], @mutable visited_cb[..]);
     require_true(cb_res.status == |ccp|::CLOSURE_UNANALYZABLE);
 
     // Reachable Selected call fails closed (root 2 calls 4 via EDGE_SELECTED).
     let root_sel: [u64; 1] = [2u64];
-    mutable visited_sel: [bool; 5] = [false, false, false, false, false];
+    mutable visited_sel: [bool8; 5] = [false, false, false, false, false];
     let sel_res: |ccp|::ClosureResult = |ccp|::compute_call_closure(clean, @root_sel[..], @edges[..], @mutable visited_sel[..]);
     require_true(sel_res.status == |ccp|::CLOSURE_UNANALYZABLE);
 
     // Missing callee machine fails closed.
     let bad_edges: [|ccp|::CallEdge; 1] = [|ccp|::CallEdge { caller: 0u64, callee: 9u64, kind: |ccp|::EDGE_DECLARED_MACHINE }];
-    mutable visited_bad: [bool; 5] = [false, false, false, false, false];
+    mutable visited_bad: [bool8; 5] = [false, false, false, false, false];
     let bad_res: |ccp|::ClosureResult = |ccp|::compute_call_closure(clean, @roots[..], @bad_edges[..], @mutable visited_bad[..]);
     require_true(bad_res.status == |ccp|::CLOSURE_UNANALYZABLE);
 }

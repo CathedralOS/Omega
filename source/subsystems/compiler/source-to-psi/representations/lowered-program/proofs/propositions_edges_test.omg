@@ -27,7 +27,7 @@ public machine with_prop_edge_bufs<const Test: PropEdgeTestFn>()
 }
 
 machine require_true(
-    ok: bool
+    ok: bool8
 )
     crashes? Trap {
     transition ok {
@@ -178,7 +178,7 @@ machine intern_many_binary_props(
     parts: @mutable [u64],
     count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires count <= parts.length
     requires count <= 1000u64
     requires idx <= count

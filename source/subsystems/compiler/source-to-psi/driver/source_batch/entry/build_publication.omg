@@ -17,7 +17,7 @@ public machine sites(
 public machine all_roots_returned(
     publication: @Publication,
     count: u64
-) -> bool {
+) -> bool8 {
     let published: @Sites = sites(publication);
     !published.refused && count == published.roots.count
 }
@@ -26,6 +26,6 @@ public data Query = |queries|::Query;
 
 public machine is_entry_field_description(
     query: Query
-) -> bool {
+) -> bool8 {
     query.operation == |ops|::BUILD_OP_FIELD_DESCRIPTION && query.selecting_machine.source_id == 0
 }

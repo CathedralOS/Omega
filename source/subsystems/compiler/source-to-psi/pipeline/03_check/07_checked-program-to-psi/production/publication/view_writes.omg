@@ -28,7 +28,7 @@ machine has_projected_scalar_field_use(
     typed: @|typed_table|::TypedSyntaxSideTable,
     program: @|lowered_ir|::LoweredProgram,
     root_slot: u64
-) -> bool
+) -> bool8
     requires root_slot < |lowered_ir|::MAX_LOWERED_INSTS {
     mutable stack: [ProjectedUseFrame; 8];
     let start: ProjectedUseFrame = ProjectedUseFrame {
@@ -46,7 +46,7 @@ machine has_projected_scalar_field_use(
         depth: u64,
         current: ProjectedUseFrame,
         budget: u64
-    ) -> bool
+    ) -> bool8
         requires depth < 8u64 && stack.length == 8u64 && current.root_slot < |lowered_ir|::MAX_LOWERED_INSTS
         terminates by budget {
         let target_id: u32 = (current.root_slot + 1u64) as u32;
@@ -80,7 +80,7 @@ machine has_projected_scalar_field_use(
             budget == 0u64 -> false,
             _ -> {
                 let row: |lowered_ir|::LoweredInst = program.insts[current.scan_slot];
-                let uses_root: bool = row.arg_a == target_id || row.arg_b == target_id;
+                let uses_root: bool8 = row.arg_a == target_id || row.arg_b == target_id;
                 transition !uses_root {
                     true ->
                         walk(
@@ -142,11 +142,11 @@ machine should_defer_record_projection(
     typed: @|typed_table|::TypedSyntaxSideTable,
     program: @|lowered_ir|::LoweredProgram,
     slot: u64,
-    read: bool,
-    projected: bool,
+    read: bool8,
+    projected: bool8,
     record: u64,
     workspace: @|publisher|::CanonicalPsiPublishWorkspace
-) -> bool
+) -> bool8
     requires slot < |lowered_ir|::MAX_LOWERED_INSTS {
     match read && !projected && !workspace.needs_value[slot] && record > 0 && record <= workspace.input.structural_types.length {
         false -> false,

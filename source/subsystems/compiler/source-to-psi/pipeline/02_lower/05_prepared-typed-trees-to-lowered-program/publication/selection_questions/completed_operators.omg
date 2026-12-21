@@ -47,7 +47,7 @@ public data CallRange [copy] {
 machine read_lt(
     a: CompletedOperatorRead,
     b: CompletedOperatorRead
-) -> bool {
+) -> bool8 {
     match a.owner_id != b.owner_id {
         true -> a.owner_id < b.owner_id,
         false ->
@@ -61,7 +61,7 @@ machine read_lt(
 machine read_eq(
     a: CompletedOperatorRead,
     b: CompletedOperatorRead
-) -> bool {
+) -> bool8 {
     a.owner_id == b.owner_id && a.expression_id == b.expression_id && a.occurrence == b.occurrence
 }
 
@@ -78,7 +78,7 @@ machine call_read_of(
 machine call_lt(
     a: CompletedCall,
     b: CompletedCall
-) -> bool {
+) -> bool8 {
     let ar: CompletedOperatorRead = call_read_of(a);
     let br: CompletedOperatorRead = call_read_of(b);
     match read_eq(ar, br) {
@@ -90,14 +90,14 @@ machine call_lt(
 machine call_eq(
     a: CompletedCall,
     b: CompletedCall
-) -> bool {
+) -> bool8 {
     read_eq(call_read_of(a), call_read_of(b)) && a.selected_id == b.selected_id
 }
 
 machine vacuous_lt(
     a: VacuousRow,
     b: VacuousRow
-) -> bool {
+) -> bool8 {
     match a.owner_id != b.owner_id {
         true -> a.owner_id < b.owner_id,
         false -> a.expression_id < b.expression_id
@@ -107,7 +107,7 @@ machine vacuous_lt(
 machine vacuous_eq(
     a: VacuousRow,
     b: VacuousRow
-) -> bool {
+) -> bool8 {
     a.owner_id == b.owner_id && a.expression_id == b.expression_id
 }
 
@@ -116,7 +116,7 @@ machine vacuous_eq(
 machine transition_lt(
     a: TransitionReadRow,
     b: TransitionReadRow
-) -> bool {
+) -> bool8 {
     match a.owner_id != b.owner_id {
         true -> a.owner_id < b.owner_id,
         false ->
@@ -131,7 +131,7 @@ machine transition_loc_lt(
     a: TransitionReadRow,
     owner_id: u64,
     statement_id: u64
-) -> bool {
+) -> bool8 {
     match a.owner_id != owner_id {
         true -> a.owner_id < owner_id,
         false -> a.statement_id < statement_id
@@ -141,7 +141,7 @@ machine transition_loc_lt(
 machine transition_loc_eq(
     a: TransitionReadRow,
     b: TransitionReadRow
-) -> bool {
+) -> bool8 {
     a.owner_id == b.owner_id && a.statement_id == b.statement_id
 }
 
@@ -279,7 +279,7 @@ machine bsearch_read_loop(
     lo: u64,
     hi: u64,
     target: CompletedOperatorRead
-) -> bool
+) -> bool8
     requires lo <= hi
     requires hi <= rows.length
     terminates by hi - lo {
@@ -311,7 +311,7 @@ public machine contains_read(
     owner_id: u64,
     expression_id: u64,
     occurrence: u64
-) -> bool
+) -> bool8
     requires count <= rows.length {
     match count == 0u64 {
         true -> false,
@@ -532,7 +532,7 @@ machine any_non_full_transition_loop(
     rows: @[TransitionReadRow],
     count: u64,
     pos: u64
-) -> bool
+) -> bool8
     requires count <= rows.length
     requires pos <= count
     terminates by count - pos {
@@ -638,7 +638,7 @@ machine compact_transitions_loop(
     count: u64,
     read_pos: u64,
     write_pos: u64,
-    has_prev: bool,
+    has_prev: bool8,
     prev: TransitionReadRow
 ) -> u64
     requires count <= rows.length
@@ -650,7 +650,7 @@ machine compact_transitions_loop(
         true -> write_pos,
         false -> {
             let item: TransitionReadRow = rows[read_pos];
-            let is_dup: bool = has_prev && transition_loc_eq(prev, item);
+            let is_dup: bool8 = has_prev && transition_loc_eq(prev, item);
             match is_dup {
                 true -> compact_transitions_loop(rows, count, read_pos + 1u64, write_pos, true, prev),
                 false ->
@@ -868,7 +868,7 @@ machine bsearch_vacuous_loop(
     lo: u64,
     hi: u64,
     target: VacuousRow
-) -> bool
+) -> bool8
     requires lo <= hi
     requires hi <= rows.length
     terminates by hi - lo {
@@ -899,7 +899,7 @@ public machine is_vacuous(
     count: u64,
     owner_id: u64,
     expression_id: u64
-) -> bool
+) -> bool8
     requires count <= rows.length {
     match count == 0u64 {
         true -> false,

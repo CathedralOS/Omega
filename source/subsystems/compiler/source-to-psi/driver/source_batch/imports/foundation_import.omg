@@ -22,35 +22,35 @@ public machine isa_file(
 public machine is_assembly_model(
     bytes: @[u8],
     file: |custody|::SourceFile
-) -> bool {
+) -> bool8 {
     is_core(bytes, file, |core_files|::BF_CORE_ASSEMBLY_MODEL)
 }
 
 public machine is_foundation(
     bytes: @[u8],
     file: |custody|::SourceFile
-) -> bool {
+) -> bool8 {
     is_core(bytes, file, |core_files|::BF_CORE_FOUNDATION)
 }
 
 public machine is_numeric_policy(
     bytes: @[u8],
     file: |custody|::SourceFile
-) -> bool {
+) -> bool8 {
     is_core(bytes, file, |core_files|::BF_CORE_NUMERIC_POLICY)
 }
 
 public machine is_content(
     bytes: @[u8],
     file: |custody|::SourceFile
-) -> bool {
+) -> bool8 {
     is_core(bytes, file, |core_files|::BF_CORE_MEASURE)
 }
 
 public machine is_nat(
     bytes: @[u8],
     file: |custody|::SourceFile
-) -> bool {
+) -> bool8 {
     is_core(bytes, file, |core_files|::BF_CORE_NAT)
 }
 
@@ -58,7 +58,7 @@ public machine is_core(
     bytes: @[u8],
     file: |custody|::SourceFile,
     expected: u8
-) -> bool {
+) -> bool8 {
     recognize(bytes, file, CoreQuery::File { expected: expected }).found
 }
 
@@ -79,7 +79,7 @@ data CoreQuery [copy] {
 machine requested(
     query: CoreQuery,
     candidate: u8
-) -> bool {
+) -> bool8 {
     match query {
         CoreQuery::File { expected } -> candidate == expected,
         CoreQuery::Vocabulary ->

@@ -17,15 +17,15 @@ public data TypeRefNode [copy] {
     member_start: u32;
     member_count: u32;
     // Layout storage metadata attached to this type reference.
-    has_layout_storage: bool;
-    can_be_planned: bool;
+    has_layout_storage: bool8;
+    can_be_planned: bool8;
     semantic_type: u32;
     storage_id: u32;
 }
 
 public data MemberField [copy] {
     type_ref: u32;
-    is_erased: bool;
+    is_erased: bool8;
 }
 
 public data RecastOutcome [copy] {
@@ -34,8 +34,8 @@ public data RecastOutcome [copy] {
 }
 
 data PushMembersOutcome [copy] {
-    ok: bool;
-    has_current: bool;
+    ok: bool8;
+    has_current: bool8;
     current: u32;
     top: u64;
 }
@@ -43,7 +43,7 @@ data PushMembersOutcome [copy] {
 const MAX_RECAST_WALK_EDGES: u64 = 8388608u64;
 
 data WalkBudget [copy] {
-    ok: bool;
+    ok: bool8;
     steps: u64;
 }
 
@@ -157,7 +157,7 @@ public machine collect_recast_storage(
         idx: u64,
         pending: @mutable [u32],
         top: u64,
-        has_last: bool,
+        has_last: bool8,
         last_ref: u32
     ) -> PushMembersOutcome
         requires end_idx <= members.length && idx <= end_idx && top <= pending.length

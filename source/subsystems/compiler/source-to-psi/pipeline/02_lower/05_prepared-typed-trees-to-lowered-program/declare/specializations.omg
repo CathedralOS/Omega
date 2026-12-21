@@ -3,8 +3,8 @@
 // reverse-caller CSR worklist over concrete + binder-parameter dependencies).
 
 public data StagedOwnerSpec [copy] {
-    has_declared_reach: bool;
-    authored_terminates: bool;
+    has_declared_reach: bool8;
+    authored_terminates: bool8;
     fixed_reach_mask: u64;
     direct_reach_binder_mask: u64;
     // 5-bit masks (bit 0=suspend, 1=block, 2=trap, 3=abort, 4=diverge).
@@ -38,7 +38,7 @@ public data StagedDependencyRow [copy] {
 machine row_equal(
     left_row: StagedDependencyRow,
     right_row: StagedDependencyRow
-) -> bool {
+) -> bool8 {
     left_row.reach_concrete_mask == right_row.reach_concrete_mask && left_row.reach_param_mask == right_row.reach_param_mask && left_row.ops_concrete_mask == right_row.ops_concrete_mask
         && left_row.ops_param_mask == right_row.ops_param_mask
 }
@@ -47,7 +47,7 @@ machine eval_forwarded_calls_step(
     forwarded_index: u64,
     forwarded_end: u64,
     owner_count: u64,
-    has_declared_reach: bool,
+    has_declared_reach: bool8,
     forwarded_calls: @[ForwardedCallSpec],
     rows: @[StagedDependencyRow],
     acc: StagedDependencyRow
@@ -109,7 +109,7 @@ machine eval_forwarded_calls_step(
 machine finalize_owner_row(
     spec: StagedOwnerSpec,
     accumulated: StagedDependencyRow,
-    apply_conservative: bool
+    apply_conservative: bool8
 ) -> StagedDependencyRow {
     let base_ops: u8 = accumulated.ops_concrete_mask | spec.fixed_ops_mask;
     let with_termination: u8 = match !spec.authored_terminates {
@@ -132,7 +132,7 @@ machine finalize_owner_row(
 }
 
 data WorklistPushResult [copy] {
-    ok: bool;
+    ok: bool8;
     len: u64;
 }
 
@@ -141,7 +141,7 @@ machine enqueue_reverse_callers_step(
     caller_edge_end: u64,
     owner_count: u64,
     reverse_callers: @[u32],
-    in_worklist: @mutable [bool],
+    in_worklist: @mutable [bool8],
     worklist: @mutable [u32],
     worklist_length: u64
 ) -> WorklistPushResult
@@ -195,7 +195,7 @@ machine enqueue_reverse_callers_step(
 machine eval_single_owner(
     owner_index: u64,
     owner_count: u64,
-    apply_conservative: bool,
+    apply_conservative: bool8,
     specs: @[StagedOwnerSpec],
     forwarded_calls: @[ForwardedCallSpec],
     rows: @[StagedDependencyRow]
@@ -227,13 +227,13 @@ public const MAX_SPECIALIZATION_OWNERS: u64 = 1048576u64;
 machine initial_round_specializations_step(
     owner_index: u64,
     owner_count: u64,
-    apply_conservative: bool,
+    apply_conservative: bool8,
     specs: @[StagedOwnerSpec],
     forwarded_calls: @[ForwardedCallSpec],
     reverse_offsets: @[u32],
     reverse_callers: @[u32],
     rows: @mutable [StagedDependencyRow],
-    in_worklist: @mutable [bool],
+    in_worklist: @mutable [bool8],
     worklist: @mutable [u32],
     worklist_length: u64
 ) -> WorklistPushResult
@@ -319,13 +319,13 @@ machine specializations_worklist_loop(
     budget: u64,
     worklist_length: u64,
     owner_count: u64,
-    apply_conservative: bool,
+    apply_conservative: bool8,
     specs: @[StagedOwnerSpec],
     forwarded_calls: @[ForwardedCallSpec],
     reverse_offsets: @[u32],
     reverse_callers: @[u32],
     rows: @mutable [StagedDependencyRow],
-    in_worklist: @mutable [bool],
+    in_worklist: @mutable [bool8],
     worklist: @mutable [u32]
 ) -> u64
     requires owner_count <= MAX_SPECIALIZATION_OWNERS
@@ -415,7 +415,7 @@ machine specializations_worklist_loop(
 machine clear_worklist_flags(
     index: u64,
     owner_count: u64,
-    in_worklist: @mutable [bool]
+    in_worklist: @mutable [bool8]
 ) -> u64
     requires owner_count <= in_worklist.length
     requires index <= owner_count
@@ -435,13 +435,13 @@ machine clear_worklist_flags(
 // out-of-bounds indices, or malformed CSR/forwarded-call spans.
 public machine propagate_closed_specializations_worklist(
     owner_count: u64,
-    apply_conservative: bool,
+    apply_conservative: bool8,
     specs: @[StagedOwnerSpec],
     forwarded_calls: @[ForwardedCallSpec],
     reverse_offsets: @[u32],
     reverse_callers: @[u32],
     rows: @mutable [StagedDependencyRow],
-    in_worklist: @mutable [bool],
+    in_worklist: @mutable [bool8],
     worklist: @mutable [u32]
 ) -> u64
     requires owner_count <= MAX_SPECIALIZATION_OWNERS
@@ -506,14 +506,14 @@ public data TemplateCommitmentEntry [copy] {
 }
 
 public data TemplateCommitmentLookup [copy] {
-    found: bool;
+    found: bool8;
     status: u8;
     digest_tag: u64;
 }
 
 public data TemplateCommitmentTable [copy] {
     entry_count: u64;
-    using_open_slots: bool;
+    using_open_slots: bool8;
 }
 
 public machine new_template_commitment_table(
@@ -524,7 +524,7 @@ public machine new_template_commitment_table(
 machine template_commitment_keys_equal(
     left_key: TemplateCommitmentKey,
     right_key: TemplateCommitmentKey
-) -> bool {
+) -> bool8 {
     left_key.arena_index == right_key.arena_index && left_key.generation == right_key.generation
 }
 
@@ -562,7 +562,7 @@ machine insert_slot_entry_step(
     slot_count: u64,
     entry_index: u64,
     slots: @mutable [u64]
-) -> bool
+) -> bool8
     requires slot_count > 0u64
     requires slot_count <= slots.length
     requires slot_index < slot_count
@@ -593,7 +593,7 @@ machine rebuild_commitment_slots_step(
     slot_count: u64,
     entries: @[TemplateCommitmentEntry],
     slots: @mutable [u64]
-) -> bool
+) -> bool8
     requires slot_count > 0u64
     requires slot_count <= slots.length
     requires entry_limit <= entries.length
@@ -740,7 +740,7 @@ public machine template_commitment_insert(
     entries: @mutable [TemplateCommitmentEntry],
     slots: @mutable [u64],
     incoming: TemplateCommitmentEntry
-) -> bool
+) -> bool8
     requires slots.length > 0u64 {
     let entry_limit: u64 = match table.entry_count <= entries.length {
         true -> table.entry_count,
@@ -839,7 +839,7 @@ public machine template_commitment_contains(
     entries: @[TemplateCommitmentEntry],
     slots: @[u64],
     template_key: TemplateCommitmentKey
-) -> bool
+) -> bool8
     requires slots.length > 0u64 {
     template_commitment_lookup(table, entries, slots, template_key).found
 }

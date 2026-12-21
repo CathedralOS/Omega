@@ -28,8 +28,8 @@ public data CapabilityContractHead [copy] {
 machine starts_domain_successor(
     code: u8,
     word: @[u8],
-    named_implementation: bool
-) -> bool {
+    named_implementation: bool8
+) -> bool8 {
     transition {
         code == |tokens|::KEYWORD_BASE + |keywords|::KW_PUBLIC -> true,
         code == |tokens|::KEYWORD_BASE + |keywords|::KW_DATA -> true,
@@ -54,9 +54,9 @@ machine starts_domain_successor(
 public machine domain_requires_terminator(
     kinds: @[u8],
     word: @[u8],
-    after_separator: bool,
-    named_implementation: bool
-) -> bool {
+    after_separator: bool8,
+    named_implementation: bool8
+) -> bool8 {
     let head: u64 = |tokens|::next_semantic(kinds, 0u64);
     let code: u8 = |tokens|::code_at(kinds, head);
     transition {
@@ -68,19 +68,19 @@ public machine domain_requires_terminator(
 
 machine is_domain_clause(
     word: @[u8]
-) -> bool {
+) -> bool8 {
     |keywords|::lexeme_equals(word, "access") || |keywords|::lexeme_equals(word, "satisfies") || |keywords|::lexeme_equals(word, "established")
 }
 
 public machine classify_domain_access_policy(
     kinds: @[u8],
     word: @[u8],
-    requires_consumed: bool,
-    named_implementation: bool
+    requires_consumed: bool8,
+    named_implementation: bool8
 ) -> DomainAccess {
     let head: u64 = |tokens|::next_semantic(kinds, 0u64);
     let code: u8 = |tokens|::code_at(kinds, head);
-    let identifier: bool = code == |tokens|::KIND_IDENTIFIER;
+    let identifier: bool8 = code == |tokens|::KIND_IDENTIFIER;
     transition {
         code == SEMICOLON -> DomainAccess::Semicolon,
         code == |delimiters|::LEFT_BRACE -> DomainAccess::BodyBlock,
@@ -108,15 +108,15 @@ public machine classify_capability_contract(
 machine next_capability_member(
     code: u8,
     word: @[u8]
-) -> bool {
+) -> bool8 {
     code == STATE || (code == |tokens|::KIND_IDENTIFIER && |keywords|::lexeme_equals(word, "entry"))
 }
 
 public machine stops_capability_state(
     kinds: @[u8],
     word: @[u8],
-    braced: bool
-) -> bool {
+    braced: bool8
+) -> bool8 {
     let head: u64 = |tokens|::next_semantic(kinds, 0u64);
     let code: u8 = |tokens|::code_at(kinds, head);
     code == |delimiters|::RIGHT_BRACE || (!braced && (head == kinds.length || next_capability_member(code, word)))
@@ -125,7 +125,7 @@ public machine stops_capability_state(
 public machine capability_contract_terminator(
     kinds: @[u8],
     word: @[u8]
-) -> bool {
+) -> bool8 {
     let head: u64 = |tokens|::next_semantic(kinds, 0u64);
     let code: u8 = |tokens|::code_at(kinds, head);
     transition {

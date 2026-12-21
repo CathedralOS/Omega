@@ -57,7 +57,7 @@ public data InvocationRow {
     site_block: u64;
     site_step: u64;
     callee: Callee;
-    has_required_contract: bool;
+    has_required_contract: bool8;
     required_contract: u64;
     actual_len: u64;
     actuals: [Actual; 16];
@@ -70,7 +70,7 @@ public const DUP_STATUS_DUPLICATE: u8 = 1u8;
 public const DUP_STATUS_CAPACITY_EXCEEDED: u8 = 2u8;
 
 public data PushSliceOutcome [copy] {
-    ok: bool;
+    ok: bool8;
     next_len: u64;
 }
 
@@ -173,7 +173,7 @@ public machine edge_contains_obligation_slice(
     dispositions: @[Disposition],
     disposition_len: u64,
     obligation: u64
-) -> bool {
+) -> bool8 {
     match disposition_len <= dispositions.length {
         false -> false,
         true -> scan(dispositions, 0u64, disposition_len, obligation)
@@ -184,7 +184,7 @@ public machine edge_contains_obligation_slice(
         i: u64,
         limit: u64,
         obligation: u64
-    ) -> bool
+    ) -> bool8
         requires i <= limit && limit <= dispositions.length
         terminates by limit - i {
         transition i < limit {
@@ -251,7 +251,7 @@ public machine edge_dispositions_match_destination_slice(
     destination: Destination,
     dispositions: @[Disposition],
     disposition_len: u64
-) -> bool {
+) -> bool8 {
     match disposition_len <= dispositions.length {
         false -> false,
         true -> check(dispositions, 0u64, disposition_len, destination.kind == DEST_NO_NORMAL)
@@ -261,14 +261,14 @@ public machine edge_dispositions_match_destination_slice(
         dispositions: @[Disposition],
         i: u64,
         limit: u64,
-        is_no_normal: bool
-    ) -> bool
+        is_no_normal: bool8
+    ) -> bool8
         requires i <= limit && limit <= dispositions.length
         terminates by limit - i {
         transition i < limit {
             true -> {
                 let fk: u8 = dispositions[i].fate.kind;
-                let ok: bool = match fk == FATE_ABANDONED {
+                let ok: bool8 = match fk == FATE_ABANDONED {
                     true -> is_no_normal,
                     _ ->
                         match fk == FATE_CONTINUES {
@@ -330,7 +330,7 @@ public machine edge_push_disposition(
     row: @mutable EdgeRow,
     obligation: u64,
     fate: Fate
-) -> bool {
+) -> bool8 {
     let outcome: PushSliceOutcome = edge_push_disposition_slice(@mutable row.dispositions[..], row.disposition_len, obligation, fate);
     match outcome.ok {
         true -> {
@@ -344,7 +344,7 @@ public machine edge_push_disposition(
 public machine edge_contains_obligation(
     row: @EdgeRow,
     obligation: u64
-) -> bool {
+) -> bool8 {
     let limit: u64 = match row.disposition_len <= EDGE_MAX_DISPOSITIONS {
         true -> row.disposition_len,
         _ -> EDGE_MAX_DISPOSITIONS
@@ -354,7 +354,7 @@ public machine edge_contains_obligation(
 
 public machine edge_has_duplicate_obligation(
     row: @EdgeRow
-) -> bool {
+) -> bool8 {
     let limit: u64 = match row.disposition_len <= EDGE_MAX_DISPOSITIONS {
         true -> row.disposition_len,
         _ -> EDGE_MAX_DISPOSITIONS
@@ -365,7 +365,7 @@ public machine edge_has_duplicate_obligation(
 
 public machine edge_dispositions_match_destination(
     row: @EdgeRow
-) -> bool {
+) -> bool8 {
     let limit: u64 = match row.disposition_len <= EDGE_MAX_DISPOSITIONS {
         true -> row.disposition_len,
         _ -> EDGE_MAX_DISPOSITIONS
@@ -378,7 +378,7 @@ public machine invocation_row_init(
     site_block: u64,
     site_step: u64,
     callee: Callee,
-    has_required_contract: bool,
+    has_required_contract: bool8,
     required_contract: u64
 ) {
     row.site_block = site_block;
@@ -393,7 +393,7 @@ public machine invocation_row_init(
 public machine invocation_push_actual(
     row: @mutable InvocationRow,
     actual: Actual
-) -> bool {
+) -> bool8 {
     let outcome: PushSliceOutcome = invocation_push_actual_slice(@mutable row.actuals[..], row.actual_len, actual);
     match outcome.ok {
         true -> {
@@ -407,7 +407,7 @@ public machine invocation_push_actual(
 public machine invocation_push_requirement(
     row: @mutable InvocationRow,
     obligation: u64
-) -> bool {
+) -> bool8 {
     let outcome: PushSliceOutcome = invocation_push_requirement_slice(@mutable row.requirements[..], row.requirement_len, obligation);
     match outcome.ok {
         true -> {

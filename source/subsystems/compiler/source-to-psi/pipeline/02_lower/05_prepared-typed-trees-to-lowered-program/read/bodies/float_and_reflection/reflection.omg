@@ -52,22 +52,22 @@ public const CASE_MACHINE: u64 = 2u64;
 
 public data ReflectionCallFlags [copy] {
     query_kind: u64;
-    has_receiver: bool;
+    has_receiver: bool8;
     evidence_arg_count: u64;
-    has_static_requirement_dispatch: bool;
-    has_build_selection: bool;
-    has_quotient_operation: bool;
-    has_private_layout_operation: bool;
-    has_installed_interrupt_operation: bool;
-    has_layout_query: bool;
-    has_native_code_layout: bool;
-    has_static_machine_parameter: bool;
-    has_requirement_application: bool;
-    has_exact_coercion_target: bool;
-    acknowledges_suspend: bool;
-    acknowledges_block: bool;
-    direct_selection_ok: bool;
-    visible_ok: bool;
+    has_static_requirement_dispatch: bool8;
+    has_build_selection: bool8;
+    has_quotient_operation: bool8;
+    has_private_layout_operation: bool8;
+    has_installed_interrupt_operation: bool8;
+    has_layout_query: bool8;
+    has_native_code_layout: bool8;
+    has_static_machine_parameter: bool8;
+    has_requirement_application: bool8;
+    has_exact_coercion_target: bool8;
+    acknowledges_suspend: bool8;
+    acknowledges_block: bool8;
+    direct_selection_ok: bool8;
+    visible_ok: bool8;
 }
 
 public data QueryDispatchResult [copy] {
@@ -89,21 +89,21 @@ public data FieldSlotMatch [copy] {
 public data SchemaQueryInput [copy] {
     result_kind: u64;
     runtime_arg_count: u64;
-    runtime_arg_is_type_expr: bool;
+    runtime_arg_is_type_expr: bool8;
     static_arg_count: u64;
-    static_arg_valid_type_only: bool;
-    type_ref_valid: bool;
-    is_rigid: bool;
-    index_is_closed: bool;
-    schema_graph_ok: bool;
-    schema_error_is_visibility_or_quotient: bool;
-    result_vocab_matches: bool;
+    static_arg_valid_type_only: bool8;
+    type_ref_valid: bool8;
+    is_rigid: bool8;
+    index_is_closed: bool8;
+    schema_graph_ok: bool8;
+    schema_error_is_visibility_or_quotient: bool8;
+    result_vocab_matches: bool8;
     case_count: u64;
 }
 
 public data SchemaQueryResult [copy] {
     status: u64;
-    emitted_empty_rigid_bytes: bool;
+    emitted_empty_rigid_bytes: bool8;
     storage_field_pos: u64;
 }
 
@@ -116,11 +116,11 @@ public data CaseHeaderRow [copy] {
 public data CallableQueryInput [copy] {
     machine_arg_count: u64;
     runtime_arg_count: u64;
-    operand_valid: bool;
-    author_span_present: bool;
-    selected_in_author_scope: bool;
-    is_requirement: bool;
-    result_vocab_matches: bool;
+    operand_valid: bool8;
+    author_span_present: bool8;
+    selected_in_author_scope: bool8;
+    is_requirement: bool8;
+    result_vocab_matches: bool8;
 }
 
 public data CallableQueryResult [copy] {
@@ -133,7 +133,7 @@ public data CallableQueryResult [copy] {
 
 public machine has_disallowed_reflection_call_feature(
     call: ReflectionCallFlags
-) -> bool {
+) -> bool8 {
     call.has_receiver || call.evidence_arg_count > 0u64 || call.has_static_requirement_dispatch || call.has_build_selection || call.has_quotient_operation
         || call.has_private_layout_operation || call.has_installed_interrupt_operation || call.has_layout_query || call.has_native_code_layout
         || call.has_static_machine_parameter || call.has_requirement_application || call.has_exact_coercion_target || call.acknowledges_suspend
@@ -358,7 +358,7 @@ public machine validate_schema_description(
         emitted_empty_rigid_bytes: false,
         storage_field_pos: 0u64
     };
-    let arg_form_ok: bool = match input.result_kind == RES_TYPE_SCHEMA {
+    let arg_form_ok: bool8 = match input.result_kind == RES_TYPE_SCHEMA {
         true -> input.runtime_arg_count == 0u64 && input.static_arg_count == 1u64 && input.static_arg_valid_type_only,
         false ->
             match input.result_kind == RES_FIELD_COLLECTION {
@@ -369,7 +369,7 @@ public machine validate_schema_description(
     match !arg_form_ok || !input.type_ref_valid {
         true -> err_foreign,
         false -> {
-            let empty_rigid: bool = input.is_rigid && !input.index_is_closed;
+            let empty_rigid: bool8 = input.is_rigid && !input.index_is_closed;
             match !empty_rigid && !input.schema_graph_ok {
                 true ->
                     SchemaQueryResult {

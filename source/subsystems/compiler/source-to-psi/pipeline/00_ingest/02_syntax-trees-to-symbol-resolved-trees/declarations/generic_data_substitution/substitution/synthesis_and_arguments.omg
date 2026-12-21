@@ -15,7 +15,7 @@ public data DataParamKind [copy] {
 
 public data DomainIndexTelescope [copy] {
     index_start: u64;
-    generic_carrier: bool;
+    generic_carrier: bool8;
 }
 
 public data LifetimeCanonOutcome [copy] {
@@ -40,21 +40,21 @@ public data InstanceRewriteAction [copy] {
 public data InstanceSynthesisPlan [copy] {
     action: InstanceRewriteAction;
     prior_index: u64;
-    needs_const_eval_maps: bool;
-    needs_fact_evaluation: bool;
+    needs_const_eval_maps: bool8;
+    needs_fact_evaluation: bool8;
 }
 
 machine has_blocked_param_step(
     params: @[DataParamKind],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= params.length
     terminates by params.length - idx {
     match idx >= params.length {
         true -> false,
         false -> {
             let kind: DataParamKind = params[idx];
-            let blocked: bool = match kind {
+            let blocked: bool8 = match kind {
                 DataParamKind::SomeTypeParam -> true,
                 DataParamKind::MachineParam -> true,
                 _ -> false
@@ -70,14 +70,14 @@ machine has_blocked_param_step(
 machine has_const_or_value_param_step(
     params: @[DataParamKind],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= params.length
     terminates by params.length - idx {
     match idx >= params.length {
         true -> false,
         false -> {
             let kind: DataParamKind = params[idx];
-            let is_const: bool = match kind {
+            let is_const: bool8 = match kind {
                 DataParamKind::ConstParam -> true,
                 DataParamKind::ValueParam -> true,
                 _ -> false
@@ -95,9 +95,9 @@ machine has_const_or_value_param_step(
 */
 public machine is_synthesizable_generic_data(
     params: @[DataParamKind],
-    has_conformance_bounds: bool,
-    is_core_content_builtin_algebra: bool
-) -> bool {
+    has_conformance_bounds: bool8,
+    is_core_content_builtin_algebra: bool8
+) -> bool8 {
     match params.length == 0u64 {
         true -> false,
         false -> {
@@ -121,18 +121,18 @@ public machine is_synthesizable_generic_data(
 public machine classify_domain_index_telescope(
     params: @[DataParamKind],
     first_param_name_hash: u64,
-    target_is_named: bool,
+    target_is_named: bool8,
     target_name_hash: u64
 ) -> DomainIndexTelescope {
     match params.length == 0u64 {
         true -> DomainIndexTelescope { index_start: 0u64, generic_carrier: false },
         false -> {
             let first_kind: DataParamKind = params[0u64];
-            let first_is_type: bool = match first_kind {
+            let first_is_type: bool8 = match first_kind {
                 DataParamKind::TypeParam -> true,
                 _ -> false
             };
-            let matches_carrier: bool = match first_is_type {
+            let matches_carrier: bool8 = match first_is_type {
                 false -> false,
                 true -> {
                     match target_is_named {
@@ -153,7 +153,7 @@ machine lifetimes_equal_step(
     left: @[u64],
     right: @[u64],
     idx: u64
-) -> bool
+) -> bool8
     requires left.length == right.length && idx <= left.length
     terminates by left.length - idx {
     match idx >= left.length {
@@ -174,7 +174,7 @@ machine lifetimes_equal_step(
     redundant arena inserts.
 */
 public machine plan_lifetime_canonicalization(
-    is_synthesized_lifetime_instance: bool,
+    is_synthesized_lifetime_instance: bool8,
     nested_lifetimes: @[u64],
     outer_lifetime_params: @[u64],
     outer_lifetime_args: @[u64]
@@ -218,7 +218,7 @@ machine find_prior_instance_step(
         true -> rows.length,
         false -> {
             let row: SynthesizedInstanceRow = rows[idx];
-            let matched: bool = match row.template_id == template_id {
+            let matched: bool8 = match row.template_id == template_id {
                 true -> row.arg_identity_hash == arg_identity_hash,
                 false -> false
             };
@@ -234,7 +234,7 @@ machine has_display_name_step(
     rows: @[SynthesizedInstanceRow],
     display_name_hash: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= rows.length
     terminates by rows.length - idx {
     match idx >= rows.length {
@@ -259,13 +259,13 @@ public machine plan_closed_instance_rewrite(
     template_id: u32,
     arg_identity_hash: u64,
     display_name_hash: u64,
-    is_storage_position: bool,
+    is_storage_position: bool8,
     template_params: @[DataParamKind],
     requires_fact_count: u64
 ) -> InstanceSynthesisPlan {
     let prior_idx: u64 = find_prior_instance_step(existing, template_id, arg_identity_hash, 0u64);
-    let needs_const: bool = has_const_or_value_param_step(template_params, 0u64);
-    let needs_facts: bool = requires_fact_count > 0u64;
+    let needs_const: bool8 = has_const_or_value_param_step(template_params, 0u64);
+    let needs_facts: bool8 = requires_fact_count > 0u64;
     match prior_idx < existing.length {
         true ->
             InstanceSynthesisPlan {
@@ -307,9 +307,9 @@ public machine plan_closed_instance_rewrite(
 }
 
 public data InstanceMaterializationTables [copy] {
-    build_const_expressions: bool;
-    build_const_eval_maps: bool;
-    build_type_identities_and_variants: bool;
+    build_const_expressions: bool8;
+    build_const_eval_maps: bool8;
+    build_type_identities_and_variants: bool8;
 }
 
 public data RoundStorageDemand [copy] {
@@ -328,11 +328,11 @@ public data RoundStorageDemand [copy] {
       survives.
 */
 public machine plan_instance_const_and_fact_tables(
-    has_const_params: bool,
+    has_const_params: bool8,
     requires_fact_count: u64,
     surviving_expr_fact_count: u64
 ) -> InstanceMaterializationTables {
-    let has_facts: bool = requires_fact_count > 0u64;
+    let has_facts: bool8 = requires_fact_count > 0u64;
     InstanceMaterializationTables {
         build_const_expressions: has_const_params,
         build_const_eval_maps: has_const_params && has_facts,
@@ -347,7 +347,7 @@ public machine plan_instance_const_and_fact_tables(
 */
 public machine classify_round_storage_demand(
     identity_positions_count: u64,
-    has_unseen_application: bool
+    has_unseen_application: bool8
 ) -> RoundStorageDemand {
     match identity_positions_count == 0u64 {
         true -> RoundStorageDemand::BreakEmptyRound,
@@ -360,8 +360,8 @@ public machine classify_round_storage_demand(
 }
 
 public data PostSynthesisRelabelPlan [copy] {
-    run_closed_data_relabel_passes: bool;
-    run_template_const_normalization: bool;
+    run_closed_data_relabel_passes: bool8;
+    run_template_const_normalization: bool8;
 }
 
 /*
@@ -387,6 +387,6 @@ public machine should_scan_copied_type_names(
     type_node_count: u64,
     type_watermark: u64,
     substitution_len: u64
-) -> bool {
+) -> bool8 {
     type_node_count > type_watermark && substitution_len > 0u64
 }

@@ -3,12 +3,12 @@
 
 public data WidthParam [copy] {
     name_tag: u64;
-    is_const_u64: bool;
+    is_const_u64: bool8;
     symbol: u64;
 }
 
 public data WidthSymbolsResult [copy] {
-    valid: bool;
+    valid: bool8;
     w0: u64;
     w1: u64;
     w2: u64;
@@ -16,8 +16,8 @@ public data WidthSymbolsResult [copy] {
 
 public data FieldSpec [copy] {
     name_tag: u64;
-    is_u16: bool;
-    is_u8_array: bool;
+    is_u16: bool8;
+    is_u8_array: bool8;
     width_symbol: u64;
 }
 
@@ -29,7 +29,7 @@ public data VariantSpec [copy] {
 
 public data FunctionFieldBindingField [copy] {
     name_tag: u64;
-    is_erased: bool;
+    is_erased: bool8;
     reflection_role: u64;
 }
 
@@ -47,9 +47,9 @@ public machine validate_named_width_parameters(
             let p0: WidthParam = params[0u64];
             let p1: WidthParam = params[1u64];
             let p2: WidthParam = params[2u64];
-            let ok0: bool = p0.is_const_u64 && p0.name_tag == expected_name0;
-            let ok1: bool = p1.is_const_u64 && p1.name_tag == expected_name1;
-            let ok2: bool = p2.is_const_u64 && p2.name_tag == expected_name2;
+            let ok0: bool8 = p0.is_const_u64 && p0.name_tag == expected_name0;
+            let ok1: bool8 = p1.is_const_u64 && p1.name_tag == expected_name1;
+            let ok2: bool8 = p2.is_const_u64 && p2.name_tag == expected_name2;
             match ok0 && ok1 && ok2 {
                 true -> WidthSymbolsResult { valid: true, w0: p0.symbol, w1: p1.symbol, w2: p2.symbol },
                 false -> WidthSymbolsResult { valid: false, w0: 0u64, w1: 0u64, w2: 0u64 }
@@ -62,7 +62,7 @@ machine check_fixed_bytes_field(
     field: FieldSpec,
     expected_name: u64,
     expected_width: u64
-) -> bool {
+) -> bool8 {
     field.name_tag == expected_name && field.is_u8_array && field.width_symbol == expected_width
 }
 
@@ -71,7 +71,7 @@ machine check_1_bytes(
     start: u64,
     name0: u64,
     width0: u64
-) -> bool {
+) -> bool8 {
     match start < fields.length {
         false -> false,
         true -> check_fixed_bytes_field(fields[start], name0, width0)
@@ -85,7 +85,7 @@ machine check_2_bytes(
     width0: u64,
     name1: u64,
     width1: u64
-) -> bool {
+) -> bool8 {
     match start <= 1000000u64 && start + 1u64 < fields.length {
         false -> false,
         true -> check_fixed_bytes_field(fields[start], name0, width0) && check_fixed_bytes_field(fields[start + 1u64], name1, width1)
@@ -98,7 +98,7 @@ machine check_bytes_u16(
     name0: u64,
     width0: u64,
     name1: u64
-) -> bool {
+) -> bool8 {
     match start <= 1000000u64 && start + 1u64 < fields.length {
         false -> false,
         true -> {
@@ -116,7 +116,7 @@ machine check_u16_2_bytes(
     width1: u64,
     name2: u64,
     width2: u64
-) -> bool {
+) -> bool8 {
     match start <= 1000000u64 && start + 2u64 < fields.length {
         false -> false,
         true -> {
@@ -139,7 +139,7 @@ machine check_3_bytes(
     width1: u64,
     name2: u64,
     width2: u64
-) -> bool {
+) -> bool8 {
     match start <= 1000000u64 && start + 2u64 < fields.length {
         false -> false,
         true ->
@@ -164,7 +164,7 @@ public machine validate_dll_import_shape(
     w0: u64,
     w1: u64,
     w2: u64
-) -> bool
+) -> bool8
     requires variant_len <= variants.length {
     match variant_len == 5u64 {
         false -> false,
@@ -174,7 +174,7 @@ public machine validate_dll_import_shape(
             let v2: VariantSpec = variants[2u64];
             let v3: VariantSpec = variants[3u64];
             let v4: VariantSpec = variants[4u64];
-            let names_ok: bool = v0.name_tag == 100u64 && v0.field_len == 2u64 && v1.name_tag == 101u64 && v1.field_len == 2u64 && v2.name_tag == 102u64
+            let names_ok: bool8 = v0.name_tag == 100u64 && v0.field_len == 2u64 && v1.name_tag == 101u64 && v1.field_len == 2u64 && v2.name_tag == 102u64
                 && v2.field_len == 3u64 && v3.name_tag == 103u64 && v3.field_len == 2u64 && v4.name_tag == 104u64 && v4.field_len == 2u64;
             match names_ok {
                 false -> false,
@@ -206,7 +206,7 @@ public machine validate_foreign_export_shape(
     w0: u64,
     w1: u64,
     w2: u64
-) -> bool
+) -> bool8
     requires variant_len <= variants.length {
     match variant_len == 5u64 {
         false -> false,
@@ -216,7 +216,7 @@ public machine validate_foreign_export_shape(
             let v2: VariantSpec = variants[2u64];
             let v3: VariantSpec = variants[3u64];
             let v4: VariantSpec = variants[4u64];
-            let names_ok: bool = v0.name_tag == 100u64 && v0.field_len == 2u64 && v1.name_tag == 101u64 && v1.field_len == 3u64 && v2.name_tag == 102u64
+            let names_ok: bool8 = v0.name_tag == 100u64 && v0.field_len == 2u64 && v1.name_tag == 101u64 && v1.field_len == 3u64 && v2.name_tag == 102u64
                 && v2.field_len == 3u64 && v3.name_tag == 105u64 && v3.field_len == 2u64 && v4.name_tag == 106u64 && v4.field_len == 1u64;
             match names_ok {
                 false -> false,
@@ -238,10 +238,10 @@ public machine validate_foreign_export_shape(
 public machine validate_function_field_binding_shape(
     fields: @[FunctionFieldBindingField],
     field_len: u64,
-    is_public: bool,
-    is_checked_shape: bool,
-    has_generic_instance: bool
-) -> bool
+    is_public: bool8,
+    is_checked_shape: bool8,
+    has_generic_instance: bool8
+) -> bool8
     requires field_len <= fields.length {
     match is_public && is_checked_shape && !has_generic_instance && field_len == 2u64 {
         false -> false,

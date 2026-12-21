@@ -13,14 +13,14 @@ public const LT_ERR_UNDECLARED_BINDER: u8 = 2u8;
 public const LT_ERR_CAPACITY: u8 = 3u8;
 
 public data SymbolKey [copy] {
-    valid: bool;
+    valid: bool8;
     arena_index: u32;
     generation: u32;
 }
 
 public data LocalTypeRow [copy] {
     symbol: SymbolKey;
-    has_type: bool;
+    has_type: bool8;
     type_ref: u32;
 }
 
@@ -30,27 +30,27 @@ public data DeclareResult [copy] {
 }
 
 public data LookupTypeResult [copy] {
-    found: bool;
+    found: bool8;
     type_ref: u32;
 }
 
 public data MeaningSite [copy] {
     expr_arena_index: u32;
-    is_local: bool;
+    is_local: bool8;
     meaning_kind: u8;
 }
 
 machine sym_lt(
     a: SymbolKey,
     b: SymbolKey
-) -> bool {
+) -> bool8 {
     a.arena_index < b.arena_index || (a.arena_index == b.arena_index && a.generation < b.generation)
 }
 
 machine sym_eq(
     a: SymbolKey,
     b: SymbolKey
-) -> bool {
+) -> bool8 {
     a.arena_index == b.arena_index && a.generation == b.generation
 }
 
@@ -144,7 +144,7 @@ public machine declare_block_local(
                                 sym_eq(last_sym, symbol) -> DeclareResult { status: LT_ERR_REPEATED_BINDER, next_count: count },
                                 _ -> {
                                     let slot: u64 = bsearch_binder(@rows[..], 0u64, count, count, symbol);
-                                    let dup: bool = match slot < count {
+                                    let dup: bool8 = match slot < count {
                                         true -> sym_eq(rows[slot].symbol, symbol),
                                         _ -> false
                                     };
@@ -242,13 +242,13 @@ public machine lookup_local_type(
 public const INLINE_LOCAL_TYPE_LIMIT: u64 = 16u64;
 
 public data LocalTypeSlot [copy] {
-    occupied: bool;
+    occupied: bool8;
     row_index: u64;
 }
 
 public data LocalTypeTable [copy] {
     row_count: u64;
-    spilled: bool;
+    spilled: bool8;
 }
 
 public machine local_symbol_hash(
@@ -341,7 +341,7 @@ machine insert_local_slot_open_loop(
     row_index: u64,
     slot_index: u64,
     remaining_probes: u64
-) -> bool
+) -> bool8
     requires slots.length > 0u64 && slot_index < slots.length
     terminates by remaining_probes {
     match remaining_probes == 0u64 {
@@ -368,7 +368,7 @@ machine spill_local_rows_to_slots_loop(
     row_count: u64,
     slots: @mutable [LocalTypeSlot],
     row_index: u64
-) -> bool
+) -> bool8
     requires row_count <= rows.length && slots.length > 0u64 && row_index <= row_count
     terminates by row_count - row_index {
     match row_index < row_count {
@@ -411,7 +411,7 @@ public machine declare_block_local_open(
                                 false ->
                                     match next_count > INLINE_LOCAL_TYPE_LIMIT {
                                         true -> {
-                                            let spilled_ok: bool = spill_local_rows_to_slots_loop(rows, next_count, slots, 0u64);
+                                            let spilled_ok: bool8 = spill_local_rows_to_slots_loop(rows, next_count, slots, 0u64);
                                             match spilled_ok {
                                                 true -> {
                                                     table.row_count = next_count;
@@ -512,7 +512,7 @@ public machine lookup_local_type_open(
 machine meaning_site_le(
     a: MeaningSite,
     b: MeaningSite
-) -> bool {
+) -> bool8 {
     a.expr_arena_index < b.expr_arena_index || (a.expr_arena_index == b.expr_arena_index && (!a.is_local || b.is_local))
 }
 
@@ -520,7 +520,7 @@ machine check_sites_sorted_loop(
     sites: @[MeaningSite],
     count: u64,
     i: u64
-) -> bool
+) -> bool8
     requires i <= count, count <= sites.length
     terminates by count - i {
     transition i < count {
@@ -543,7 +543,7 @@ machine check_sites_sorted_loop(
 public machine sites_already_sorted(
     sites: @[MeaningSite],
     count: u64
-) -> bool {
+) -> bool8 {
     let lim: u64 = match count <= sites.length {
         true -> count,
         _ -> sites.length
@@ -591,12 +591,12 @@ public const INFER_PROJECTION: u32 = 8u32;
 // invoking `operator_calls::forms` on non-operator expressions.
 public machine classify_expression_meaning_site(
     node_kind: u32,
-    binary_needs_operator: bool,
-    unary_is_not: bool,
-    indexed_has_range: bool,
-    range_is_bounded_exclusive: bool,
-    cast_has_entry: bool,
-    member_is_unresolved: bool
+    binary_needs_operator: bool8,
+    unary_is_not: bool8,
+    indexed_has_range: bool8,
+    range_is_bounded_exclusive: bool8,
+    cast_has_entry: bool8,
+    member_is_unresolved: bool8
 ) -> u32 {
     match node_kind {
         1u32 ->
@@ -635,11 +635,11 @@ public machine classify_expression_meaning_site(
 // Mirrors `result_types.rs::ExpressionTypes::infer` single-match dispatch.
 public machine classify_inferred_result_kind(
     node_kind: u32,
-    saved_is_plain_fields: bool,
-    member_is_collection_length: bool,
-    call_is_layout_query: bool,
-    unary_is_logical_not: bool,
-    binary_result_is_bool: bool
+    saved_is_plain_fields: bool8,
+    member_is_collection_length: bool8,
+    call_is_layout_query: bool8,
+    unary_is_logical_not: bool8,
+    binary_result_is_bool: bool8
 ) -> u32 {
     match node_kind {
         6u32 ->
@@ -693,9 +693,9 @@ public const PROPOSITION_TARGET_TABLE_NONE: u32 = 2u32;
 // check `receiver_is_empty && is_code_layout_builtin` before probing `callee_is_value`,
 // and route runtime value calls once without re-probing `callee_is_value`.
 public machine classify_call_statement_dispatch(
-    receiver_is_empty: bool,
-    is_code_layout_builtin: bool,
-    callee_is_runtime_value: bool
+    receiver_is_empty: bool8,
+    is_code_layout_builtin: bool8,
+    callee_is_runtime_value: bool8
 ) -> u32 {
     match callee_is_runtime_value {
         true -> CALL_STMT_DISPATCH_RUNTIME_VALUE,
@@ -709,15 +709,15 @@ public machine classify_call_statement_dispatch(
 
 // Mirrors Stage 03 `statement.rs::lower_local` empty pattern-field fast path.
 public machine should_allocate_local_pattern_fields(
-    has_placed_record_pattern: bool,
+    has_placed_record_pattern: bool8,
     written_field_count: u64
-) -> bool {
+) -> bool8 {
     has_placed_record_pattern || written_field_count > 0u64
 }
 
 // Mirrors Stage 03 `proposition.rs::lower_proposition_application` SymbolKind dispatch.
 public machine classify_proposition_target_table(
-    symbol_is_valid: bool,
+    symbol_is_valid: bool8,
     symbol_kind: u32
 ) -> u32 {
     match symbol_is_valid {
@@ -740,15 +740,15 @@ public const PATTERN_ERR_POSITIONAL_ARITY: u32 = 3u32;
 public const PATTERN_ERR_BORROW_LIFETIME: u32 = 4u32;
 
 public data RecordPatternHeaderInput [copy] {
-    subject_is_record: bool;
-    subject_is_sum: bool;
-    has_explicit_case_head: bool;
+    subject_is_record: bool8;
+    subject_is_sum: bool8;
+    has_explicit_case_head: bool8;
     pattern_head_symbol: u64;
     subject_owner_symbol: u64;
-    is_positional: bool;
+    is_positional: bool8;
     pattern_field_count: u64;
     declared_field_count: u64;
-    subject_is_borrowed: bool;
+    subject_is_borrowed: bool8;
     declared_lifetime_count: u64;
     supplied_lifetime_count: u64;
 }
@@ -773,9 +773,9 @@ public machine validate_record_pattern_header(
 // record valid `field_type_ref` into `state_binding_type_refs` for non-variant
 // data record field bindings so declared field domains survive destructuring.
 public machine should_record_destructured_field_type_ref(
-    has_variant_name: bool,
-    is_bind_action: bool,
-    field_type_ref_valid: bool
-) -> bool {
+    has_variant_name: bool8,
+    is_bind_action: bool8,
+    field_type_ref_valid: bool8
+) -> bool8 {
     !has_variant_name && is_bind_action && field_type_ref_valid
 }

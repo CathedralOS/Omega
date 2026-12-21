@@ -31,7 +31,7 @@ public machine place(
     slot: u64,
     row: u64,
     remaining: u64
-) -> bool
+) -> bool8
     requires slot < slots.length
     terminates by remaining {
     transition {
@@ -54,7 +54,7 @@ public machine fill_vacancy(
     slots: @mutable [u64],
     row: u64,
     location: Probe
-) -> bool {
+) -> bool8 {
     transition location {
         Probe::Vacant { slot } -> {
             transition slot < slots.length {

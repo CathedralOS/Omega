@@ -14,7 +14,7 @@ use imports.omg as imp;
 public machine classify_data_member_introducer(
     leading_word: u64,
     following_token: u64,
-    after_nested_declaration: bool
+    after_nested_declaration: bool8
 ) -> u64 {
     |dim|::classify_data_member_introducer(leading_word, following_token, after_nested_declaration)
 }
@@ -29,17 +29,17 @@ public machine validate_data_identity_scope(
 public machine domain_requires_terminator(
     kinds: @[u8],
     word: @[u8],
-    after_separator: bool,
-    named_implementation: bool
-) -> bool {
+    after_separator: bool8,
+    named_implementation: bool8
+) -> bool8 {
     |rules|::domain_requires_terminator(kinds, word, after_separator, named_implementation)
 }
 
 public machine classify_domain_access_policy(
     kinds: @[u8],
     word: @[u8],
-    requires_consumed: bool,
-    named_implementation: bool
+    requires_consumed: bool8,
+    named_implementation: bool8
 ) -> |rules|::DomainAccess {
     |rules|::classify_domain_access_policy(kinds, word, requires_consumed, named_implementation)
 }
@@ -54,7 +54,7 @@ public machine classify_capability_contract(
 public machine is_packed_contract_import_path(
     root: @[u8],
     path: @[u8]
-) -> bool {
+) -> bool8 {
     |imp|::is_packed_contract_import_path(root, path)
 }
 

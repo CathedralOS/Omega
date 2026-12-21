@@ -100,12 +100,12 @@ public const SUM_CASE_LINUX_X86_64: u32 = 3u32;
 public const SUM_CASE_WINDOWS_X86_64: u32 = 4u32;
 
 public data BoundaryProtocolInput [copy] {
-    owner_is_boundary: bool;
+    owner_is_boundary: bool8;
     owner_name_code: u32;
     requirement_name_code: u32;
     companion_file_code: u32;
-    has_matching_toolchain_core_root: bool;
-    is_official_build_protocol: bool;
+    has_matching_toolchain_core_root: bool8;
+    is_official_build_protocol: bool8;
 }
 
 public data BoundaryProtocolClassification [copy] {
@@ -118,12 +118,12 @@ public data BoundaryOperandSignature [copy] {
     structural_parameter_count: u32;
     parameter_access: u32;
     parameter_structural_type_id: u32;
-    is_sum_shape: bool;
+    is_sum_shape: bool8;
 }
 
 public data RecordOwnerRow [copy] {
     structural_type_id: u32;
-    is_build_prelude_symbol: bool;
+    is_build_prelude_symbol: bool8;
     prelude_type_code: u32;
 }
 
@@ -144,7 +144,7 @@ public data DesignatedOperandSite [copy] {
     machine_id: u32;
     operation_id: u32;
     request_id: u32;
-    consumed: bool;
+    consumed: bool8;
 }
 
 public data SelectionCallSite [copy] {
@@ -192,7 +192,7 @@ public machine classify_boundary_protocol(
                         action_code: installed_fs
                     },
                 false -> {
-                    let is_launcher: bool = input.owner_name_code == OWNER_NAME_LAUNCHER && input.requirement_name_code == REQ_NAME_LAUNCH_PROGRAM
+                    let is_launcher: bool8 = input.owner_name_code == OWNER_NAME_LAUNCHER && input.requirement_name_code == REQ_NAME_LAUNCH_PROGRAM
                         && input.companion_file_code == COMPANION_FILE_BUILD_PROGRAM;
                     match is_launcher {
                         true ->
@@ -233,7 +233,7 @@ machine classify_installed_filesystem(
                                         false -> ACTION_NONE
                                     }
                             };
-                            let file_authorized: bool = input.companion_file_code == COMPANION_FILE_BUILD_FILESYSTEM || (input.companion_file_code == COMPANION_FILE_SYSTEM_FILESYSTEM
+                            let file_authorized: bool8 = input.companion_file_code == COMPANION_FILE_BUILD_FILESYSTEM || (input.companion_file_code == COMPANION_FILE_SYSTEM_FILESYSTEM
                                 && input.has_matching_toolchain_core_root);
                             match file_authorized {
                                 true -> fs_action,
@@ -248,7 +248,7 @@ machine classify_installed_filesystem(
 machine classify_build_protocol_owner(
     input: BoundaryProtocolInput
 ) -> BoundaryProtocolClassification {
-    let protocol_eligible: bool = input.owner_is_boundary && input.is_official_build_protocol;
+    let protocol_eligible: bool8 = input.owner_is_boundary && input.is_official_build_protocol;
     match protocol_eligible == false {
         true -> BoundaryProtocolClassification {
                 status: COMPANION_OK,
@@ -353,9 +353,9 @@ public machine verify_native_action_agreement(
     binding_action: u32,
     declaration_operation: u32
 ) -> u32 {
-    let is_native_binding: bool = declaration_operation == BUILD_OP_NATIVE_BINDING;
-    let is_native_export: bool = declaration_operation == BUILD_OP_NATIVE_EXPORT;
-    let mismatch: bool = (binding_action == BINDING_ACTION_BIND_NATIVE && is_native_binding == false) || (is_native_binding && binding_action != BINDING_ACTION_PREPARE
+    let is_native_binding: bool8 = declaration_operation == BUILD_OP_NATIVE_BINDING;
+    let is_native_export: bool8 = declaration_operation == BUILD_OP_NATIVE_EXPORT;
+    let mismatch: bool8 = (binding_action == BINDING_ACTION_BIND_NATIVE && is_native_binding == false) || (is_native_binding && binding_action != BINDING_ACTION_PREPARE
         && binding_action != BINDING_ACTION_BIND_NATIVE) || (binding_action == BINDING_ACTION_EXPORT_NATIVE && is_native_export == false) || (is_native_export
         && binding_action != BINDING_ACTION_PREPARE && binding_action != BINDING_ACTION_EXPORT_NATIVE);
     match mismatch {
@@ -379,8 +379,7 @@ machine scan_record_owner(
         accumulated: RecordMatchOutcome
     ) -> RecordMatchOutcome
         requires record_index <= rows.length
-        terminates by rows.length - record_index
-    {
+        terminates by rows.length - record_index {
         transition record_index >= rows.length {
             true -> accumulated,
             false -> {
@@ -407,22 +406,21 @@ machine scan_record_owner(
 machine all_provider_cases_valid(
     prelude_type_code: u32,
     cases: @[ProviderOptionCaseRow]
-) -> bool {
+) -> bool8 {
     check_case(prelude_type_code, cases, 0u64)
 
     machine check_case(
         type_code: u32,
         rows: @[ProviderOptionCaseRow],
         case_index: u64
-    ) -> bool
+    ) -> bool8
         requires case_index <= rows.length
-        terminates by rows.length - case_index
-    {
+        terminates by rows.length - case_index {
         transition case_index >= rows.length {
             true -> true,
             false -> {
                 let case_row: ProviderOptionCaseRow = rows[case_index];
-                let case_valid: bool = case_row.field_count == 0u32 && match type_code == PRELUDE_TYPE_COMPOSITION_MODE {
+                let case_valid: bool8 = case_row.field_count == 0u32 && match type_code == PRELUDE_TYPE_COMPOSITION_MODE {
                     true -> case_row.case_name_code == SUM_CASE_FUSED || case_row.case_name_code == SUM_CASE_INDEPENDENT,
                     false ->
                         match type_code == PRELUDE_TYPE_BUILD_TARGET {
@@ -441,7 +439,7 @@ machine all_provider_cases_valid(
 
 // Mirrors build/companions.rs::provider_option + owned_binding_operand.
 public machine verify_provider_option_operand(
-    targeted: bool,
+    targeted: bool8,
     signature: BoundaryOperandSignature,
     records: @[RecordOwnerRow],
     sum_cases: @[ProviderOptionCaseRow]
@@ -458,7 +456,7 @@ public machine verify_provider_option_operand(
             let record_scan: RecordMatchOutcome = scan_record_owner(records, signature.parameter_structural_type_id);
             transition targeted && signature.parameter_access != ACCESS_OWNED {
                 true -> {
-                    let is_test_group: bool = record_scan.match_count == 1u32 && record_scan.row.is_build_prelude_symbol && record_scan.row.prelude_type_code == PRELUDE_TYPE_TEST_GROUP_SETTINGS;
+                    let is_test_group: bool8 = record_scan.match_count == 1u32 && record_scan.row.is_build_prelude_symbol && record_scan.row.prelude_type_code == PRELUDE_TYPE_TEST_GROUP_SETTINGS;
                     transition is_test_group {
                         true ->
                             ProviderOptionOutcome {
@@ -495,7 +493,7 @@ public machine verify_provider_option_operand(
                                         validated_case_count: 0u64
                                     },
                                 false -> {
-                                    let owner_ok: bool = record_scan.row.is_build_prelude_symbol && (record_scan.row.prelude_type_code == PRELUDE_TYPE_COMPOSITION_MODE
+                                    let owner_ok: bool8 = record_scan.row.is_build_prelude_symbol && (record_scan.row.prelude_type_code == PRELUDE_TYPE_COMPOSITION_MODE
                                         || (targeted == false && record_scan.row.prelude_type_code == PRELUDE_TYPE_BUILD_TARGET));
                                     transition owner_ok == false || signature.is_sum_shape == false {
                                         true ->
@@ -539,7 +537,7 @@ machine site_pair_is_less(
     left_operation: u32,
     right_machine: u32,
     right_operation: u32
-) -> bool {
+) -> bool8 {
     match left_machine < right_machine {
         true -> true,
         false -> (left_machine == right_machine && left_operation < right_operation)
@@ -566,8 +564,7 @@ public machine consume_and_verify_designated_operands(
     ) -> u64
         requires low_index <= operands.length
         requires remaining_span <= operands.length - low_index
-        terminates by remaining_span
-    {
+        terminates by remaining_span {
         transition remaining_span == 0u64 {
             true -> operands.length,
             false -> {
@@ -605,8 +602,7 @@ public machine consume_and_verify_designated_operands(
         call_index: u64
     ) -> u32
         requires call_index <= calls.length
-        terminates by calls.length - call_index
-    {
+        terminates by calls.length - call_index {
         transition call_index >= calls.length {
             true -> COMPANION_OK,
             false -> {
@@ -634,8 +630,7 @@ public machine consume_and_verify_designated_operands(
         operand_index: u64
     ) -> u32
         requires operand_index <= operands.length
-        terminates by operands.length - operand_index
-    {
+        terminates by operands.length - operand_index {
         transition operand_index >= operands.length {
             true -> COMPANION_OK,
             false -> {

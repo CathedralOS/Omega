@@ -76,7 +76,7 @@ public data MissingPrefixSummary [copy] {
 public data ExistingSelectionEntry [copy] {
     occurrence_id: u32;
     selection_kind: u8;
-    target_is_resolved: bool;
+    target_is_resolved: bool8;
     target_symbol_kind: u8;
 }
 
@@ -183,7 +183,7 @@ machine unwrap_unconstrained_loop(
                     },
                 true -> {
                     let node: PayloadTypeRefNode = type_nodes[ref_idx];
-                    let is_wrapper: bool = node.kind == TYPE_REF_CONSTRAINED || node.kind == TYPE_REF_ALIAS_USE;
+                    let is_wrapper: bool8 = node.kind == TYPE_REF_CONSTRAINED || node.kind == TYPE_REF_ALIAS_USE;
                     match is_wrapper {
                         false -> resolved,
                         true ->
@@ -307,7 +307,7 @@ machine slice_contains_u64(
     limit: u64,
     needle: u64,
     index: u64
-) -> bool
+) -> bool8
     requires limit <= values.length
     requires index <= limit
     terminates by limit - index {
@@ -324,7 +324,7 @@ machine slice_contains_u64(
 machine has_duplicate_u64_loop(
     values: @[u64],
     index: u64
-) -> bool
+) -> bool8
     requires index <= values.length
     terminates by values.length - index {
     match index < values.length {
@@ -339,7 +339,7 @@ machine has_duplicate_u64_loop(
 
 public machine has_duplicate_u64(
     values: @[u64]
-) -> bool {
+) -> bool8 {
     has_duplicate_u64_loop(values, 0u64)
 }
 
@@ -347,7 +347,7 @@ machine all_contained_u64_loop(
     lhs: @[u64],
     rhs: @[u64],
     index: u64
-) -> bool
+) -> bool8
     requires index <= lhs.length
     terminates by lhs.length - index {
     match index < lhs.length {
@@ -363,7 +363,7 @@ machine all_contained_u64_loop(
 public machine same_custody_u64_set(
     expected: @[u64],
     actual: @[u64]
-) -> bool {
+) -> bool8 {
     match expected.length == actual.length {
         false -> false,
         true -> all_contained_u64_loop(expected, actual, 0u64) && all_contained_u64_loop(actual, expected, 0u64)
@@ -392,7 +392,7 @@ machine missing_prefix_loop(
                         false -> 4294967295u32
                     };
                     let slot: u64 = written as u64;
-                    let can_write: bool = written < MISSING_PREFIX_CAP && slot < out_prefix.length;
+                    let can_write: bool8 = written < MISSING_PREFIX_CAP && slot < out_prefix.length;
                     let next_written: u32 = match can_write {
                         true -> {
                             out_prefix[slot] = item;
@@ -417,9 +417,9 @@ public machine collect_missing_dependency_prefix(
 
 public machine is_initializer_custody_lane(
     selection_kind: u8,
-    target_is_resolved: bool,
+    target_is_resolved: bool8,
     target_symbol_kind: u8
-) -> bool {
+) -> bool8 {
     selection_kind == SELECTION_KIND_CALL || selection_kind == SELECTION_KIND_OPERATOR || (selection_kind == SELECTION_KIND_STATIC_PATH_SEGMENT
         && target_is_resolved && target_symbol_kind == SYMBOL_KIND_CONST)
 }
@@ -436,7 +436,7 @@ machine keep_non_initializer_lanes(
         false -> written,
         true -> {
             let entry: ExistingSelectionEntry = existing[index];
-            let is_lane: bool = is_initializer_custody_lane(entry.selection_kind, entry.target_is_resolved, entry.target_symbol_kind);
+            let is_lane: bool8 = is_initializer_custody_lane(entry.selection_kind, entry.target_is_resolved, entry.target_symbol_kind);
             match is_lane {
                 true -> keep_non_initializer_lanes(existing, out_ids, index + 1u64, written),
                 false ->

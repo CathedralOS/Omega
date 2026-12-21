@@ -12,7 +12,7 @@ public const REVIEW_ERR_CAPACITY: u8 = 2u8;
 
 public data BoundaryDecl [copy] {
     boundary_id: u32;
-    is_numeric_primitive: bool;
+    is_numeric_primitive: bool8;
 }
 
 public data MachineBoundaryCall [copy] {
@@ -32,7 +32,7 @@ public data CachedRootEntry [copy] {
 }
 
 public data CacheLookupResult [copy] {
-    found: bool;
+    found: bool8;
     slot: u64;
     result_offset: u32;
     result_count: u32;
@@ -134,7 +134,7 @@ machine insert_sorted_unique_u32(
     ) -> u64
         requires count <= buf.length {
         let slot: u64 = find_slot(@buf[..], 0u64, count, count, value);
-        let dup: bool = match slot < count {
+        let dup: bool8 = match slot < count {
             true -> buf[slot] == value,
             _ -> false
         };
@@ -176,7 +176,7 @@ machine collect_bodies_loop(
 
 // 1:1 port of `AcceptedTerminalSource::package_review_roots`.
 public machine normalize_review_roots(
-    has_entry: bool,
+    has_entry: bool8,
     entry_id: u32,
     provider_bodies: @[u32],
     out_roots: @mutable [u32]
@@ -195,7 +195,7 @@ machine contains_u32_sorted(
     sorted: @[u32],
     count: u64,
     target: u32
-) -> bool {
+) -> bool8 {
     let lim: u64 = match count <= sorted.length {
         true -> count,
         _ -> sorted.length
@@ -208,7 +208,7 @@ machine contains_u32_sorted(
         upper_bound: u64,
         remaining_span: u64,
         target: u32
-    ) -> bool
+    ) -> bool8
         requires upper_bound <= items.length
         requires low_index <= upper_bound
         requires remaining_span <= upper_bound - low_index
@@ -282,7 +282,7 @@ machine collect_reached_numeric_loop(
     transition i < calls.length {
         true -> {
             let c: MachineBoundaryCall = calls[i];
-            let relevant: bool = contains_u32_sorted(reached_machines, reached_count, c.machine_id) && contains_u32_sorted(
+            let relevant: bool8 = contains_u32_sorted(reached_machines, reached_count, c.machine_id) && contains_u32_sorted(
                 numeric_set,
                 numeric_count,
                 c.boundary_id
@@ -328,7 +328,7 @@ machine copy_u32_slice(
 public machine compute_numeric_requirements(
     root_count: u64,
     boundaries: @[BoundaryDecl],
-    has_exact_closure: bool,
+    has_exact_closure: bool8,
     reached_machines_sorted: @[u32],
     reached_count: u64,
     calls: @[MachineBoundaryCall],

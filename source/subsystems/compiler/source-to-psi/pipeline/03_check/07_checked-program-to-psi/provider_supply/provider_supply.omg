@@ -29,12 +29,12 @@ public machine sort_demanded_requirements(
 public machine symbol_key_equals(
     left: |val|::SymbolKey,
     right: |val|::SymbolKey
-) -> bool {
+) -> bool8 {
     |val|::symbol_key_equals(left, right)
 }
 
 public machine is_direct_compiler_primitive(
     declaration: |val|::BoundaryDeclarationRow
-) -> bool {
+) -> bool8 {
     |val|::is_direct_compiler_primitive(declaration)
 }

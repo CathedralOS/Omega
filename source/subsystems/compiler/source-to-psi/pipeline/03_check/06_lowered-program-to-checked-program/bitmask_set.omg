@@ -7,7 +7,7 @@
 
 public data InlineBitmaskSet [copy] {
     inline_bits: u64;
-    has_spill: bool;
+    has_spill: bool8;
     spill_word_count: u64;
 }
 
@@ -19,7 +19,7 @@ public machine bitmask_empty(
 public machine bitmask_is_empty(
     set: @InlineBitmaskSet,
     spill: @[u64]
-) -> bool {
+) -> bool8 {
     match set.inline_bits != 0u64 {
         true -> false,
         false ->
@@ -39,7 +39,7 @@ public machine bitmask_is_empty(
         words: @[u64],
         word_index: u64,
         limit: u64
-    ) -> bool
+    ) -> bool8
         requires word_index <= limit && limit <= words.length
         terminates by limit - word_index {
         transition word_index >= limit {
@@ -58,7 +58,7 @@ public machine bitmask_insert(
     set: @mutable InlineBitmaskSet,
     spill: @mutable [u64],
     bit_index: u64
-) -> bool {
+) -> bool8 {
     transition bit_index < 64u64 {
         true -> {
             set.inline_bits = set.inline_bits | (1u64 << bit_index);
@@ -121,7 +121,7 @@ public machine bitmask_contains(
     set: @InlineBitmaskSet,
     spill: @[u64],
     bit_index: u64
-) -> bool {
+) -> bool8 {
     match bit_index < 64u64 {
         true -> (set.inline_bits & (1u64 << bit_index)) != 0u64,
         false ->
@@ -142,7 +142,7 @@ public machine bitmask_overlaps(
     left_spill: @[u64],
     right: @InlineBitmaskSet,
     right_spill: @[u64]
-) -> bool {
+) -> bool8 {
     match (left.inline_bits & right.inline_bits) != 0u64 {
         true -> true,
         false ->
@@ -171,7 +171,7 @@ public machine bitmask_overlaps(
         right_words: @[u64],
         word_index: u64,
         limit: u64
-    ) -> bool
+    ) -> bool8
         requires word_index <= limit && limit <= left_words.length && limit <= right_words.length
         terminates by limit - word_index {
         transition word_index >= limit {
@@ -191,7 +191,7 @@ public machine bitmask_union(
     dest_spill: @mutable [u64],
     src: @InlineBitmaskSet,
     src_spill: @[u64]
-) -> bool {
+) -> bool8 {
     dest.inline_bits = dest.inline_bits | src.inline_bits;
     transition !src.has_spill || src.spill_word_count == 0u64 {
         true -> true,

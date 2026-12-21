@@ -37,11 +37,11 @@ machine sequence(
 public machine scalar_slice(
     pool: @|types|::TypePool,
     ty: u32
-) -> bool {
+) -> bool8 {
     let slice: u32 = |types|::type_data_a(pool, ty);
     let access: u32 = |types|::type_data_b(pool, ty);
     let element: u32 = |types|::type_data_a(pool, slice);
-    let supported_access: bool = |storage|::borrow_access(access) != 0;
+    let supported_access: bool8 = |storage|::borrow_access(access) != 0;
     |types|::type_kind(pool, ty) == |types|::TY_KIND_REFERENCE && supported_access && |types|::type_data_c(pool, ty) == 0 && |types|::type_kind(pool, slice) == |types|::TY_KIND_SLICE
         && (element != |types|::TYPE_U8 || access != |types|::REF_ACCESS_SHARED) && |storage|::fixed_storage_scalar(element) != |types|::TYPE_NONE
 }
@@ -119,7 +119,7 @@ public machine length_tag(
     input: @|codec|::CanonicalPublishInput
 ) -> u8 {
     let tag: u8 = |codec|::collection_length_tag(input, source.storage);
-    let valid: bool = match tag {
+    let valid: bool8 = match tag {
         |operations|::OP_FIXED_ARRAY_LENGTH -> |types|::type_kind(pool, |types|::reference_carrier(pool, ty)) == |types|::TY_KIND_ARRAY,
         |operations|::OP_BYTE_SEQUENCE_LENGTH -> |views|::shared_bytes(pool, ty),
         |operations|::OP_ELEMENT_VIEW_LENGTH -> |views|::shared_byte_list(pool, ty),
@@ -139,7 +139,7 @@ public machine measure(
     tag: u8,
     producer: u64,
     result: |scalar|::ScalarValue
-) -> bool {
+) -> bool8 {
     measure_with_access(input, source, |tags|::ACCESS_SHARED_BORROW, tag, producer, result)
 }
 
@@ -150,7 +150,7 @@ public machine measure_with_access(
     tag: u8,
     producer: u64,
     result: |scalar|::ScalarValue
-) -> bool {
+) -> bool8 {
     let argument: u64 = input.struct_arg_count;
     let item: u64 = input.struct_op_count;
     let target: u64 = input.op_count;
@@ -211,7 +211,7 @@ public machine establish(
     places: @mutable [|projection|::Place],
     map: @mutable |storage|::TypeMap,
     input: @mutable |codec|::CanonicalPublishInput
-) -> bool
+) -> bool8
     requires slot < program.insts.length {
     establish_with_window(typed, program, slot, producer, places, map, input, false)
 }
@@ -224,7 +224,7 @@ public machine establish_for_subslice(
     places: @mutable [|projection|::Place],
     map: @mutable |storage|::TypeMap,
     input: @mutable |codec|::CanonicalPublishInput
-) -> bool
+) -> bool8
     requires slot < program.insts.length {
     establish_with_window(typed, program, slot, producer, places, map, input, true)
 }
@@ -237,15 +237,15 @@ machine establish_with_window(
     places: @mutable [|projection|::Place],
     map: @mutable |storage|::TypeMap,
     input: @mutable |codec|::CanonicalPublishInput,
-    allow_window: bool
-) -> bool
+    allow_window: bool8
+) -> bool8
     requires slot < program.insts.length {
     let inst: |ir|::LoweredInst = program.insts[slot];
     let base: u64 = inst.arg_a as u64;
     let at: u64 = base -| 1;
     let slice: u32 = |types|::type_data_a(@typed.pool, inst.type_id);
     let access_kind: u32 = |types|::type_data_b(@typed.pool, inst.type_id);
-    let mutable_view: bool = access_kind == |types|::REF_ACCESS_MUTABLE;
+    let mutable_view: bool8 = access_kind == |types|::REF_ACCESS_MUTABLE;
     transition {
         base == 0 || base > slot -> false,
         at >= program.insts.length || at >= places.length -> false,
@@ -258,10 +258,10 @@ machine establish_with_window(
             let source: |projection|::Place = places[at];
             let element: u32 = |types|::type_data_a(@typed.pool, slice);
             let index: u64 = (element as u64) -| 1;
-            let shared_byte_seq: bool = !mutable_view && element == |types|::TYPE_U8;
-            let whole_source: bool = |projection|::whole(source) != 0;
+            let shared_byte_seq: bool8 = !mutable_view && element == |types|::TYPE_U8;
+            let whole_source: bool8 = |projection|::whole(source) != 0;
             mutable path: |projection|::Projection;
-            let traced: bool = match whole_source {
+            let traced: bool8 = match whole_source {
                 true -> false,
                 false -> |projection|::trace(typed, program, map, input, @places[..], at, @mutable path)
             };
@@ -280,7 +280,7 @@ machine establish_with_window(
                 array_ty > 0u32 && (array_ty as u64) <= map.ids.length -> map.ids[(array_ty - 1u32) as u64],
                 _ -> 0
             };
-            let source_ok: bool = match mutable_view {
+            let source_ok: bool8 = match mutable_view {
                 true -> root_place.access == |tags|::ACCESS_OWNED || root_place.access == |tags|::ACCESS_MUTABLE_BORROW,
                 false ->
                     root_place.access == |tags|::ACCESS_OWNED || root_place.access == |tags|::ACCESS_SHARED_BORROW || root_place.access == |tags|::ACCESS_MUTABLE_BORROW

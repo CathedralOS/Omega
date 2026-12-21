@@ -41,7 +41,7 @@ machine params_contain_symbol_loop(
     params_length: u64,
     param_offset: u64,
     target_symbol: |reflection|::SymbolKey
-) -> bool
+) -> bool8
     reaches none
     requires params_start <= params.length && params_length <= params.length - params_start
     requires param_offset <= params_length
@@ -65,7 +65,7 @@ machine all_facts_plain_param_membership_loop(
     params: @[|demanded|::ParameterRecord],
     params_start: u64,
     params_length: u64
-) -> bool
+) -> bool8
     reaches none
     requires facts_start <= proof_facts.length && facts_length <= proof_facts.length - facts_start
     requires fact_offset <= facts_length
@@ -111,7 +111,7 @@ machine signature_requires_all_parameters_loop(
     contracts: @[|demanded|::SignatureContractRecord],
     signature: |demanded|::TraitSignatureRecord,
     contract_offset: u64
-) -> bool
+) -> bool8
     reaches none
     requires signature.contracts_start <= contracts.length && signature.contracts_length <= contracts.length - signature.contracts_start
     requires contract_offset <= signature.contracts_length
@@ -123,7 +123,7 @@ machine signature_requires_all_parameters_loop(
             match contract.kind == |demanded|::CONTRACT_KIND_CRASHES {
                 true -> signature_requires_all_parameters_loop(expr_nodes, proof_facts, params, contracts, signature, contract_offset + 1u64),
                 false -> {
-                    let requires_all: bool = match contract.kind != |demanded|::CONTRACT_KIND_REQUIRES || contract.has_binding || contract.facts_length == 0u64 {
+                    let requires_all: bool8 = match contract.kind != |demanded|::CONTRACT_KIND_REQUIRES || contract.has_binding || contract.facts_length == 0u64 {
                         true -> true,
                         false ->
                             match contract.facts_start <= proof_facts.length && contract.facts_length <= proof_facts.length - contract.facts_start

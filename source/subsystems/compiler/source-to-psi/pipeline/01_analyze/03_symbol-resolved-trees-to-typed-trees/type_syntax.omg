@@ -102,7 +102,7 @@ public machine complete_stored_fields(
             true -> {
                 let receiver: u32 = (slot + 1) as u32;
                 let owner: u64 = typed.pool.data_a[slot] as u64;
-                let eligible: bool = slot < limit || (typed.pool.kind[slot] == |tside|::TY_KIND_GENERIC_INSTANCE && typed.pool.data_c[slot] > 0
+                let eligible: bool8 = slot < limit || (typed.pool.kind[slot] == |tside|::TY_KIND_GENERIC_INSTANCE && typed.pool.data_c[slot] > 0
                     && constant_arguments(@typed.pool, typed.pool.data_b[slot] as u64, typed.pool.data_c[slot] as u64));
                 match eligible && owner > 0 && owner <= heads.length && heads[owner - 1] > 0 && |tside|::valid_data_application(typed, receiver)
                         && |tside|::closed_stored_application(resolved, @typed.pool, receiver, closure) {
@@ -120,7 +120,7 @@ public machine complete_stored_fields(
         pool: @|tside|::TypePool,
         first: u64,
         count: u64
-    ) -> bool
+    ) -> bool8
         terminates by count {
         transition {
             count == 0 -> true,
@@ -192,7 +192,7 @@ public machine type_measure_body(
 // Only a single root has a result carrier for an omitted ranking view.
 machine direct_integer_view(
     name: @[u8]
-) -> bool {
+) -> bool8 {
     |members|::bytes_equal(name, "Descending") || |members|::bytes_equal(name, "IncreasingTo") || |members|::bytes_equal(name, "BoundedDistance")
 }
 
@@ -200,7 +200,7 @@ machine direct_integer_ranking(
     source: @|spelling_pool|::StringPool,
     tables: @|trees|::SyntaxTreeTables,
     path: |rel|::PageHandleSpan
-) -> bool {
+) -> bool8 {
     let last: u64 = (path.start.arena_index as u64) + (path.count as u64);
     transition {
         path.count == 0 -> true,
@@ -228,7 +228,7 @@ machine type_ranking_list(
     parameters: @[|machines|::StateParameterNode],
     span: |rel|::PageHandleSpan,
     offset: u32,
-    direct_integer: bool,
+    direct_integer: bool8,
     stack: @mutable |work|::ExprWorkStack,
     typed: @mutable |tside|::TypedSyntaxSideTable
 ) -> u32
@@ -385,7 +385,7 @@ public machine type_const_declaration(
                 true -> {
                     let parameters: [|machines|::StateParameterNode; 0] = [];
                     mutable stack: |work|::ExprWorkStack;
-                    let infer: bool = declaration.type_reference.arena_index == 0 && declared_type == |tside|::TYPE_NONE;
+                    let infer: bool8 = declaration.type_reference.arena_index == 0 && declared_type == |tside|::TYPE_NONE;
                     match !infer {
                         true -> |work|::push_expr_work(@mutable stack, |work|::WORK_CHECK_RETURN, initializer, declared_type, 0, typed),
                         false -> {}

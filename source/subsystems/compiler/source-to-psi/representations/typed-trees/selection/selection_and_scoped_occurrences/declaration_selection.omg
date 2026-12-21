@@ -4,14 +4,14 @@ public data SymbolKey [copy] {
 }
 
 public data SelectionResult [copy] {
-    excluded: bool;
+    excluded: bool8;
     len: u64;
 }
 
 public machine symbol_key_lt(
     left: SymbolKey,
     right: SymbolKey
-) -> bool {
+) -> bool8 {
     match left.arena_index < right.arena_index {
         true -> true,
         false ->
@@ -25,7 +25,7 @@ public machine symbol_key_lt(
 public machine symbol_key_eq(
     left: SymbolKey,
     right: SymbolKey
-) -> bool {
+) -> bool8 {
     left.arena_index == right.arena_index && left.generation == right.generation
 }
 
@@ -67,14 +67,14 @@ machine partition_point_loop(
 }
 
 public machine selection_contains(
-    excluded: bool,
+    excluded: bool8,
     symbols: @[SymbolKey],
     len: u64,
     target: SymbolKey
-) -> bool
+) -> bool8
     requires len <= symbols.length {
     let pos: u64 = partition_point_loop(symbols, 0u64, len, len, target);
-    let in_list: bool = match pos < len {
+    let in_list: bool8 = match pos < len {
         false -> false,
         true -> symbol_key_eq(symbols[pos], target)
     };
@@ -295,10 +295,10 @@ public machine sorted_symbol_difference(
 }
 
 public machine selection_intersect(
-    left_excluded: bool,
+    left_excluded: bool8,
     left: @[SymbolKey],
     left_len: u64,
-    right_excluded: bool,
+    right_excluded: bool8,
     right: @[SymbolKey],
     right_len: u64,
     out: @mutable [SymbolKey]
@@ -331,10 +331,10 @@ public machine selection_intersect(
 }
 
 public machine selection_excluding(
-    left_excluded: bool,
+    left_excluded: bool8,
     left: @[SymbolKey],
     left_len: u64,
-    right_excluded: bool,
+    right_excluded: bool8,
     right: @[SymbolKey],
     right_len: u64,
     out: @mutable [SymbolKey]

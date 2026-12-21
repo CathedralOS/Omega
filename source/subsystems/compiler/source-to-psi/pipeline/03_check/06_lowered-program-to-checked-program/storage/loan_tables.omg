@@ -31,7 +31,7 @@ machine action_key_lt(
     left_ord: u32,
     right_edge: u64,
     right_ord: u32
-) -> bool {
+) -> bool8 {
     left_edge < right_edge || (left_edge == right_edge && left_ord < right_ord)
 }
 
@@ -98,7 +98,7 @@ machine compress_action_csr(
         },
         false -> {
             let cur: ActionCohortRow = sorted_rows[row_index];
-            let starts_new_key: bool = match key_count == 0u64 {
+            let starts_new_key: bool8 = match key_count == 0u64 {
                 true -> true,
                 false -> {
                     let prev_key: ActionCohortKey = action_keys[key_count - 1u64];
@@ -145,7 +145,7 @@ public machine build_action_cohort_csr(
 }
 
 public data ActionCohortCsrResult [copy] {
-    ok: bool;
+    ok: bool8;
     key_count: u64;
 }
 
@@ -153,7 +153,7 @@ machine action_rows_are_sorted_loop(
     rows: @[ActionCohortRow],
     row_count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires row_count <= rows.length
     requires idx > 0u64 && idx <= row_count
     terminates by row_count - idx {
@@ -174,7 +174,7 @@ machine action_order_lt(
     copy_scratch: @[ActionCohortRow],
     left_orig: u64,
     right_orig: u64
-) -> bool {
+) -> bool8 {
     match left_orig < copy_scratch.length && right_orig < copy_scratch.length {
         false -> false,
         true -> {
@@ -301,7 +301,7 @@ machine scatter_action_rows_loop(
     order_scratch: @[u64],
     copy_scratch: @[ActionCohortRow],
     idx: u64
-) -> bool
+) -> bool8
     requires row_count <= rows.length
     requires row_count <= order_scratch.length
     requires row_count <= copy_scratch.length
@@ -342,7 +342,7 @@ machine compress_action_csr_checked(
         },
         false -> {
             let cur: ActionCohortRow = sorted_rows[row_index];
-            let starts_new_key: bool = match key_count == 0u64 {
+            let starts_new_key: bool8 = match key_count == 0u64 {
                 true -> true,
                 false -> {
                     let prev_key: ActionCohortKey = action_keys[key_count - 1u64];
@@ -386,7 +386,7 @@ public machine build_action_cohort_csr_with_scratch(
                     ActionCohortCsrResult { ok: true, key_count: 0u64 }
                 },
                 false -> {
-                    let sort_ok: bool = match row_count <= 1u64 {
+                    let sort_ok: bool8 = match row_count <= 1u64 {
                         true -> true,
                         false ->
                             match action_rows_are_sorted_loop(@rows[..], row_count, 1u64) {
@@ -471,14 +471,14 @@ machine call_arg_key_lt(
     right_block: u64,
     right_op: u32,
     right_arg: u64
-) -> bool {
+) -> bool8 {
     left_block < right_block || (left_block == right_block && left_op < right_op) || (left_block == right_block && left_op == right_op && left_arg < right_arg)
 }
 
 machine call_arg_row_lt(
     left: CallArgLoanRow,
     right: CallArgLoanRow
-) -> bool {
+) -> bool8 {
     call_arg_key_lt(left.block_id, left.op_ordinal, left.arg_position, right.block_id, right.op_ordinal, right.arg_position) || (left.block_id == right.block_id
         && left.op_ordinal == right.op_ordinal && left.arg_position == right.arg_position && left.loan_index < right.loan_index)
 }
@@ -678,7 +678,7 @@ public data TargetRegionEmission [copy] {
 machine seed_precedes(
     left: ExposedRegionSeed,
     right: ExposedRegionSeed
-) -> bool {
+) -> bool8 {
     left.region_id < right.region_id || (left.region_id == right.region_id && left.position_index < right.position_index)
 }
 
@@ -795,12 +795,12 @@ machine find_seed_group_end(
 
 public data ExposedRegionPropagationResult [copy] {
     emitted: u64;
-    overflow: bool;
+    overflow: bool8;
 }
 
 data SeedPushResult [copy] {
     stack_len: u64;
-    overflow: bool;
+    overflow: bool8;
 }
 
 machine push_group_seeds(
@@ -834,7 +834,7 @@ machine push_csr_successors(
     edge_pos: u64,
     edge_end: u64,
     succ_targets: @[u64],
-    relevant: @[bool],
+    relevant: @[bool8],
     visited_stamp: @[u32],
     stamp: u32,
     flow_count: u64,
@@ -883,7 +883,7 @@ machine propagate_one_region_dfs(
     flow_count: u64,
     region_id: u64,
     stamp: u32,
-    relevant: @[bool],
+    relevant: @[bool8],
     target_slot: @[u64],
     succ_offsets: @[u64],
     succ_targets: @[u64],
@@ -1004,7 +1004,7 @@ machine propagate_region_groups_loop(
     flow_count: u64,
     stamp: u32,
     sorted_seeds: @[ExposedRegionSeed],
-    relevant: @[bool],
+    relevant: @[bool8],
     target_slot: @[u64],
     succ_offsets: @[u64],
     succ_targets: @[u64],
@@ -1102,7 +1102,7 @@ public machine propagate_exposed_regions_csr(
     flow_count: u64,
     seeds: @mutable [ExposedRegionSeed],
     seed_count: u64,
-    relevant: @[bool],
+    relevant: @[bool8],
     target_slot: @[u64],
     succ_offsets: @[u64],
     succ_targets: @[u64],
@@ -1151,13 +1151,13 @@ public data BlockWriteRow [copy] {
 public data BlockWriteMeta [copy] {
     root_count: u64;
     write_count: u64;
-    overflow: bool;
+    overflow: bool8;
 }
 
 machine block_write_lt(
     left: BlockWriteRow,
     right: BlockWriteRow
-) -> bool {
+) -> bool8 {
     left.block_slot < right.block_slot || (left.block_slot == right.block_slot && left.root_place < right.root_place) || (left.block_slot == right.block_slot
         && left.root_place == right.root_place && left.log_index < right.log_index)
 }
@@ -1257,7 +1257,7 @@ machine sort_block_writes_heapsort(
 data BlockWriteEmitResult [copy] {
     cursor: u64;
     write_count: u64;
-    overflow: bool;
+    overflow: bool8;
 }
 
 machine emit_block_root_writes(
@@ -1289,7 +1289,7 @@ machine emit_block_root_writes(
                         overflow: false
                     },
                 true -> {
-                    let is_dup: bool = match write_count == 0u64 {
+                    let is_dup: bool8 = match write_count == 0u64 {
                         true -> false,
                         false ->
                             entry_cursor > 0u64 && sorted_rows[entry_cursor - 1u64].block_slot == block_slot && sorted_rows[entry_cursor - 1u64].root_place == root_place
@@ -1320,7 +1320,7 @@ data BlockCompressStep [copy] {
     entry_cursor: u64;
     root_count: u64;
     write_count: u64;
-    overflow: bool;
+    overflow: bool8;
 }
 
 machine compress_one_block_roots(
@@ -1684,7 +1684,7 @@ public machine finalize_block_entry_observations(
 }
 
 public data FinalizeEntryObservationsResult [copy] {
-    ok: bool;
+    ok: bool8;
     count: u64;
 }
 
@@ -1692,7 +1692,7 @@ machine entry_obs_are_sorted_loop(
     rows: @[BlockEntryObservation],
     count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires count <= rows.length
     requires idx > 0u64 && idx <= count
     terminates by count - idx {
@@ -1710,7 +1710,7 @@ machine entry_obs_order_lt(
     copy_scratch: @[BlockEntryObservation],
     left_orig: u64,
     right_orig: u64
-) -> bool {
+) -> bool8 {
     match left_orig < copy_scratch.length && right_orig < copy_scratch.length {
         false -> false,
         true -> {
@@ -1837,7 +1837,7 @@ machine scatter_entry_obs_loop(
     order_scratch: @[u64],
     copy_scratch: @[BlockEntryObservation],
     idx: u64
-) -> bool
+) -> bool8
     requires count <= rows.length
     requires count <= order_scratch.length
     requires count <= copy_scratch.length
@@ -1873,7 +1873,7 @@ public machine finalize_block_entry_observations_with_scratch(
             match count <= 1u64 {
                 true -> FinalizeEntryObservationsResult { ok: true, count: count },
                 false -> {
-                    let sort_ok: bool = match entry_obs_are_sorted_loop(@rows[..], count, 1u64) {
+                    let sort_ok: bool8 = match entry_obs_are_sorted_loop(@rows[..], count, 1u64) {
                         true -> true,
                         false -> {
                             init_entry_obs_scratch_loop(@rows[..], count, order_scratch, copy_scratch, 0u64);
@@ -1956,7 +1956,7 @@ machine pack_read_obs_csr_loop(
         },
         false -> {
             let cell: u64 = rows[row_idx].cell_key;
-            let is_new: bool = match cell_count == 0u64 {
+            let is_new: bool8 = match cell_count == 0u64 {
                 true -> true,
                 false -> out_cells[cell_count - 1u64] != cell
             };
@@ -2000,7 +2000,7 @@ public machine build_block_read_observations_csr(
 }
 
 public data BlockReadObservationCheckedMeta [copy] {
-    ok: bool;
+    ok: bool8;
     cell_count: u64;
     read_count: u64;
 }
@@ -2009,7 +2009,7 @@ machine read_obs_are_sorted_loop(
     rows: @[BlockReadObservationRow],
     count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires count <= rows.length
     requires idx > 0u64 && idx <= count
     terminates by count - idx {
@@ -2027,7 +2027,7 @@ machine read_obs_order_lt(
     copy_scratch: @[BlockReadObservationRow],
     left_orig: u64,
     right_orig: u64
-) -> bool {
+) -> bool8 {
     match left_orig < copy_scratch.length && right_orig < copy_scratch.length {
         false -> false,
         true -> {
@@ -2154,7 +2154,7 @@ machine scatter_read_obs_loop(
     order_scratch: @[u64],
     copy_scratch: @[BlockReadObservationRow],
     idx: u64
-) -> bool
+) -> bool8
     requires count <= rows.length
     requires count <= order_scratch.length
     requires count <= copy_scratch.length
@@ -2196,7 +2196,7 @@ public machine build_block_read_observations_csr_with_scratch(
                     BlockReadObservationCheckedMeta { ok: true, cell_count: 0u64, read_count: 0u64 }
                 },
                 false -> {
-                    let sort_ok: bool = match count <= 1u64 {
+                    let sort_ok: bool8 = match count <= 1u64 {
                         true -> true,
                         false ->
                             match read_obs_are_sorted_loop(@rows[..], count, 1u64) {
@@ -2247,11 +2247,11 @@ public data ReachingKeySummary [copy] {
     point_index: u64;
     root_place: u64;
     query_tag: u64;
-    has_window: bool;
+    has_window: bool8;
 }
 
 public data ReachingKeyLookup [copy] {
-    found: bool;
+    found: bool8;
     equation_address: u64;
 }
 
@@ -2269,7 +2269,7 @@ machine mix_reaching_u64(
 machine reaching_key_summary_equal(
     left: ReachingKeySummary,
     right: ReachingKeySummary
-) -> bool {
+) -> bool8 {
     left.block_id == right.block_id && left.point_index == right.point_index && left.root_place == right.root_place && left.query_tag == right.query_tag
         && left.has_window == right.has_window
 }
@@ -2289,7 +2289,7 @@ public machine reaching_key_summary_hash(
 }
 
 machine probe_reaching_key_lookup_loop(
-    slot_occupied: @[bool],
+    slot_occupied: @[bool8],
     slot_keys: @[ReachingKeySummary],
     slot_addresses: @[u64],
     table_len: u64,
@@ -2325,7 +2325,7 @@ machine probe_reaching_key_lookup_loop(
 
 // Mirrors `reaching/reaching.rs::ReachingKeyTable::lookup`.
 public machine lookup_reaching_equation_open(
-    slot_occupied: @[bool],
+    slot_occupied: @[bool8],
     slot_keys: @[ReachingKeySummary],
     slot_addresses: @[u64],
     table_len: u64,
@@ -2340,7 +2340,7 @@ public machine lookup_reaching_equation_open(
 }
 
 machine insert_reaching_key_open_loop(
-    slot_occupied: @mutable [bool],
+    slot_occupied: @mutable [bool8],
     slot_keys: @mutable [ReachingKeySummary],
     slot_addresses: @mutable [u64],
     table_len: u64,
@@ -2348,7 +2348,7 @@ machine insert_reaching_key_open_loop(
     key: ReachingKeySummary,
     equation_address: u64,
     remaining_probes: u64
-) -> bool
+) -> bool8
     requires table_len > 0u64
     requires table_len <= slot_occupied.length
     requires table_len <= slot_keys.length
@@ -2387,13 +2387,13 @@ machine insert_reaching_key_open_loop(
 
 // Mirrors `reaching/reaching.rs::ReachingKeyTable::insert_with_hash`.
 public machine insert_reaching_equation_open(
-    slot_occupied: @mutable [bool],
+    slot_occupied: @mutable [bool8],
     slot_keys: @mutable [ReachingKeySummary],
     slot_addresses: @mutable [u64],
     table_len: u64,
     key: ReachingKeySummary,
     equation_address: u64
-) -> bool
+) -> bool8
     requires table_len > 0u64
     requires table_len <= slot_occupied.length
     requires table_len <= slot_keys.length
@@ -2423,7 +2423,7 @@ machine position_key_less(
     left_ord: u32,
     right_block: u64,
     right_ord: u32
-) -> bool {
+) -> bool8 {
     match left_block != right_block {
         true -> left_block < right_block,
         false -> left_ord < right_ord
@@ -2433,7 +2433,7 @@ machine position_key_less(
 machine position_pair_less(
     left: PositionBucketPair,
     right: PositionBucketPair
-) -> bool {
+) -> bool8 {
     match left.block_id != right.block_id {
         true -> left.block_id < right.block_id,
         false ->
@@ -2558,7 +2558,7 @@ machine pack_position_bucket_csr_loop(
         },
         false -> {
             let row: PositionBucketPair = pairs[read_idx];
-            let is_dup: bool = match read_idx > 0u64 {
+            let is_dup: bool8 = match read_idx > 0u64 {
                 true -> {
                     let prev: PositionBucketPair = pairs[read_idx - 1u64];
                     prev.block_id == row.block_id && prev.position_ordinal == row.position_ordinal && prev.loan_index == row.loan_index
@@ -2568,7 +2568,7 @@ machine pack_position_bucket_csr_loop(
             match is_dup {
                 true -> pack_position_bucket_csr_loop(read_idx + 1u64, count, pos_count, idx_count, pairs, out_positions, out_offsets, out_indices),
                 false -> {
-                    let is_new_pos: bool = match pos_count == 0u64 {
+                    let is_new_pos: bool8 = match pos_count == 0u64 {
                         true -> true,
                         false -> {
                             let last_pos: PositionBucketKey = out_positions[pos_count - 1u64];
@@ -2707,7 +2707,7 @@ public data ArrivalLineageKey [copy] {
 }
 
 public data ArrivalLineageSlot [copy] {
-    occupied: bool;
+    occupied: bool8;
     key_hash: u64;
     key: ArrivalLineageKey;
 }
@@ -2716,14 +2716,14 @@ public data SeenLineageTable [copy] {
     inline_hashes: [u64; 16];
     inline_keys: [ArrivalLineageKey; 16];
     inline_count: u64;
-    spilled: bool;
+    spilled: bool8;
     occupied_count: u64;
 }
 
 public machine arrival_lineage_key_equal(
     left: ArrivalLineageKey,
     right: ArrivalLineageKey
-) -> bool {
+) -> bool8 {
     left.root_place == right.root_place && left.segment_count == right.segment_count && left.segment_digest == right.segment_digest
 }
 
@@ -2799,7 +2799,7 @@ machine find_inline_lineage_loop(
     key_hash: u64,
     key: ArrivalLineageKey,
     entry_index: u64
-) -> bool
+) -> bool8
     requires count <= hashes.length && count <= keys.length && entry_index <= count
     terminates by count - entry_index {
     match entry_index < count {
@@ -2867,7 +2867,7 @@ machine spill_inline_lineages_loop(
     count: u64,
     slots: @mutable [ArrivalLineageSlot],
     entry_index: u64
-) -> bool
+) -> bool8
     requires slots.length > 0u64 && count <= hashes.length && count <= keys.length && entry_index <= count
     terminates by count - entry_index {
     match entry_index < count {

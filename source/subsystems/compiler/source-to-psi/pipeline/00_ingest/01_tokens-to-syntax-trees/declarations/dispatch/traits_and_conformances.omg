@@ -39,20 +39,20 @@ public machine classify_trait_body_word(
 public machine matches_refinement_qualifier(
     qualifier_bytes: @[u8],
     base_trait_bytes: @[u8]
-) -> bool {
+) -> bool8 {
     |keywords|::lexeme_equals(qualifier_bytes, base_trait_bytes)
 }
 
 // Validate boundary-trait method clauses (`stack N bytes`, native callbacks, explicit `reaches`, `reaches <= Bound`).
 public machine validate_trait_method_clauses(
-    is_boundary_trait: bool,
-    has_default_body: bool,
+    is_boundary_trait: bool8,
+    has_default_body: bool8,
     admitted_same_stack_bytes: u64,
     native_callback_count: u32,
-    has_reaches_clause: bool,
-    reaches_is_installation_bound: bool
+    has_reaches_clause: bool8,
+    reaches_is_installation_bound: bool8
 ) -> u32 {
-    let is_bodyless_boundary: bool = is_boundary_trait && !has_default_body;
+    let is_bodyless_boundary: bool8 = is_boundary_trait && !has_default_body;
     transition admitted_same_stack_bytes != 0u64 && !is_bodyless_boundary {
         true -> TRAIT_METHOD_STACK_REQUIRES_BODYLESS_BOUNDARY,
         false -> {
@@ -76,10 +76,10 @@ public machine validate_trait_method_clauses(
 
 // Validate inline conformance member restrictions and whether its synthetic `entry` state should be renamed.
 public machine validate_conformance_inline_machine(
-    reaches_is_installation_bound: bool,
-    has_operator_spelling: bool,
-    has_attached_data: bool,
-    has_bare_satisfies_clause: bool
+    reaches_is_installation_bound: bool8,
+    has_operator_spelling: bool8,
+    has_attached_data: bool8,
+    has_bare_satisfies_clause: bool8
 ) -> u32 {
     transition reaches_is_installation_bound {
         true -> CONFORMANCE_MEMBER_BOUND_REACHES_REFUSED,
@@ -106,8 +106,8 @@ public machine validate_conformance_inline_machine(
 // to the requirement name without copying its state handle slice.
 public machine should_rename_synthetic_entry_state(
     state_name_bytes: @[u8],
-    is_source_backed: bool
-) -> bool {
+    is_source_backed: bool8
+) -> bool8 {
     transition is_source_backed || state_name_bytes.length != 5u64 {
         true -> false,
         false -> {

@@ -14,7 +14,7 @@ public trait StorageViewsAndStructureTests {
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     ensures cond
     crashes? Trap {
@@ -126,11 +126,11 @@ public machine test_indexed_view_access_and_captured_array_cells()
     assert_true(!array_cell(true, 0, 0, plain_u8));
 
     machine array_cell(
-        element_view: bool,
+        element_view: bool8,
         viewed: u64,
         resolved: u64,
         element: |vc|::ElementTypeSpec
-    ) -> bool {
+    ) -> bool8 {
         |vc|::captured_array_cell_admitted(|vc|::CapturedArrayCellInput {
             is_view_descriptor: true,
             is_element_view: element_view,
@@ -158,11 +158,11 @@ public machine test_incoming_view_needs_one_exact_backing()
 
     machine incoming(
         kind: u64,
-        empty_projection: bool,
-        exact_location: bool,
+        empty_projection: bool8,
+        exact_location: bool8,
         payload: u64,
         descriptor: u64
-    ) -> bool {
+    ) -> bool8 {
         |vc|::incoming_view_cell_admitted(|vc|::IncomingViewCellInput {
             is_view_shape: true,
             origin_count: 1,
@@ -367,7 +367,7 @@ public machine test_view_element_arrival_dfs_and_field_shape_classification()
         }
     ];
     let incoming_edges: [u64; 3] = [1u64, 2u64, 3u64];
-    mutable seen: [bool; 8];
+    mutable seen: [bool8; 8];
     mutable worklist: [u64; 8];
 
     assert_true(|aa|::view_arrives_with_element(
@@ -519,7 +519,7 @@ public machine test_view_arrives_with_element_fails_closed_on_overflow_and_oob_e
         }
     ];
     let incoming_edges: [u64; 4] = [1u64, 2u64, 1u64, 99u64];
-    mutable seen: [bool; 4];
+    mutable seen: [bool8; 4];
     mutable tiny_wl: [u64; 1];
     mutable big_wl: [u64; 4];
 

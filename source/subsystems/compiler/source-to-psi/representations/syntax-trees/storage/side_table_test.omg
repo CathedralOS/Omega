@@ -35,7 +35,7 @@ public machine with_side_table_bufs<const Test: SideTableTestFn>()
 }
 
 machine require_true(
-    ok: bool
+    ok: bool8
 )
     crashes? Trap {
     transition ok {
@@ -55,7 +55,7 @@ machine require_true(
 machine same_handle(
     a: |rel|::PageHandle,
     b: |rel|::PageHandle
-) -> bool
+) -> bool8
     reaches none {
     a.arena_index == b.arena_index && a.generation == b.generation
 }

@@ -26,7 +26,7 @@ public machine entry_targets_project_bound_entry_shape(
 
 public machine entry_targets_schema_uses_target_arrival(
     schema_kind: u8
-) -> bool
+) -> bool8
     reaches none {
     |targets|::entry_schema_uses_target_arrival(schema_kind)
 }
@@ -54,7 +54,7 @@ public machine entry_targets_owns_boundary_schema_in_slice(
     primary_slot: |targets|::SourceEntrySlotDescriptor,
     alternate_slots: @[|targets|::SourceEntrySlotDescriptor],
     schema_id: u64
-) -> bool
+) -> bool8
     reaches none {
     |targets|::target_owns_boundary_schema_in_slice(primary_slot, alternate_slots, schema_id)
 }

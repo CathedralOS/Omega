@@ -9,15 +9,15 @@ public machine classify_suffix(
 
 public machine is_shift_op(
     strict_op: u64
-) -> bool {
+) -> bool8 {
     |pol|::is_shift_op(strict_op)
 }
 
 public machine bitwise_not_allowed(
-    is_integer: bool,
-    is_address: bool,
+    is_integer: bool8,
+    is_address: bool8,
     domain_count: u64
-) -> bool {
+) -> bool8 {
     |pol|::bitwise_not_allowed(is_integer, is_address, domain_count)
 }
 
@@ -37,13 +37,13 @@ public machine activation_exact_positions_mask(
 
 public machine app_has_machine_arg(
     app: @|req|::ReqAppSource
-) -> bool {
+) -> bool8 {
     |req|::app_has_machine_arg(app)
 }
 
 public machine callback_bounds_admits(
     required_mask: u64,
     behavior_bits: u64
-) -> bool {
+) -> bool8 {
     |req|::callback_bounds_admits(required_mask, behavior_bits)
 }

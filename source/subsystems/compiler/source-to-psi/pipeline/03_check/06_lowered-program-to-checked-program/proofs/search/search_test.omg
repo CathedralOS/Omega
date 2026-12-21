@@ -10,7 +10,7 @@ public trait SearchTests {
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     ensures cond
     crashes? Trap {
@@ -414,8 +414,8 @@ public machine test_reach_beyond_rules()
             rem_rhs_term: 5u64
         }
     ];
-    mutable within_ok: [bool; 7];
-    mutable seen: [bool; 6];
+    mutable within_ok: [bool8; 7];
+    mutable seen: [bool8; 6];
     mutable tstack: [u64; 16];
     mutable pending: [u64; 16];
 
@@ -761,8 +761,8 @@ public machine test_reach_beyond_rules_fails_closed_on_overflow_and_oob()
     ];
     let defs: [|rch|::ValueDefinition; 1] = [|rch|::ValueDefinition { subject_value: 2u64, rhs_term: 2u64, from_axiom: false }];
     let empty_uses: [|rch|::FactInputUse; 1] = [|rch|::FactInputUse { input_value: 0u64, total_uses: 0u64, is_literal_bound_on_input: false, masked_uses: 0u64, mask_value: 0u64, rem_uses: 0u64, rem_rhs_term: |rch|::INVALID_VAL }];
-    mutable within_ok: [bool; 3];
-    mutable seen: [bool; 3];
+    mutable within_ok: [bool8; 3];
+    mutable seen: [bool8; 3];
     mutable tstack_ok: [u64; 8];
     mutable pending_ok: [u64; 8];
 
@@ -1018,7 +1018,7 @@ public machine test_scratch_lifted_fact_tables_and_reach_above_128_nodes_and_64_
     fill_deep_conj_chain(@mutable deep_nodes[..], @mutable deep_children[..], 0u64);
     deep_nodes[139u64] = mk_cmp(|ft|::PROP_LESS_OR_EQUAL, mk_lit_leaf(0u64), mk_val_leaf(42u64));
     mutable deep_stack: [u64; 16];
-    mutable deep_visited: [bool; 140];
+    mutable deep_visited: [bool8; 140];
     let deep_ok: |ft|::DirectBound = |ep|::search_arm_direct_bound_directions_with_scratch(
         @deep_nodes[..],
         @deep_children[..],
@@ -1048,11 +1048,11 @@ public machine test_scratch_lifted_fact_tables_and_reach_above_128_nodes_and_64_
     fill_70_arm_disjunction(@mutable disj_nodes[..], @mutable disj_children[..], 0u64);
     mutable disj_stack: [u64; 16];
     mutable disj_cands: [u64; 8];
-    mutable cand_lower: [bool; 8];
-    mutable cand_upper: [bool; 8];
-    mutable arm_lower: [bool; 8];
-    mutable arm_upper: [bool; 8];
-    mutable disj_visited: [bool; 142];
+    mutable cand_lower: [bool8; 8];
+    mutable cand_upper: [bool8; 8];
+    mutable arm_lower: [bool8; 8];
+    mutable arm_upper: [bool8; 8];
+    mutable disj_visited: [bool8; 142];
     mutable disj_out: [u64; 8];
     let unanimous_n: u64 = |ep|::search_unanimous_disjunction_bound_values_with_scratch(
         @disj_nodes[..],
@@ -1111,10 +1111,10 @@ public machine test_scratch_lifted_fact_tables_and_reach_above_128_nodes_and_64_
     let defs: [|rch|::ValueDefinition; 1] = [|rch|::ValueDefinition { subject_value: 1u64, rhs_term: 139u64, from_axiom: true }];
     let goal_v1: [u64; 1] = [1u64];
     let empty_uses: [|rch|::FactInputUse; 1] = [|rch|::FactInputUse { input_value: 0u64, total_uses: 0u64, is_literal_bound_on_input: false, masked_uses: 0u64, mask_value: 0u64, rem_uses: 0u64, rem_rhs_term: |rch|::INVALID_VAL }];
-    mutable within_ok: [bool; 140];
-    mutable seen: [bool; 2];
+    mutable within_ok: [bool8; 140];
+    mutable seen: [bool8; 2];
     mutable tstack: [u64; 256];
-    mutable term_visited: [bool; 140];
+    mutable term_visited: [bool8; 140];
     mutable pending: [u64; 16];
     assert_true(!|ep|::search_beyond_rules_with_scratch(
         @goal_v1[..],
@@ -1216,9 +1216,9 @@ machine fill_sum_implications_loop(
 }
 
 machine fill_bool_slice_loop(
-    buf: @mutable [bool],
+    buf: @mutable [bool8],
     idx: u64,
-    fill_value: bool
+    fill_value: bool8
 )
     requires idx <= buf.length
     terminates by buf.length - idx {
@@ -1241,12 +1241,12 @@ public machine test_large_sum_match_implication_filtering_avoids_cubic_cliff()
     mutable fact_nodes: [u64; 200];
     fill_sum_implications_loop(@mutable nodes[..], @mutable fact_nodes[..], 0u64, 200u64);
 
-    mutable discharged: [bool; 200];
+    mutable discharged: [bool8; 200];
     fill_bool_slice_loop(@mutable discharged[..], 0u64, false);
     discharged[0u64] = true;
-    mutable bool_known: [bool; 200];
+    mutable bool_known: [bool8; 200];
     fill_bool_slice_loop(@mutable bool_known[..], 0u64, true);
-    mutable bool_value: [bool; 200];
+    mutable bool_value: [bool8; 200];
     fill_bool_slice_loop(@mutable bool_value[..], 0u64, false);
     bool_value[0u64] = true;
     mutable kept_facts: [u64; 200];

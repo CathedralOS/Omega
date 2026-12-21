@@ -16,10 +16,10 @@ public const CONST_EXPOSURE_PUBLIC: u8 = 2u8;
 public data SyntaxTypeNode [copy] {
     kind: u8;
     child: u32;
-    has_alias_app: bool;
-    has_const_norm: bool;
-    has_generic_origin: bool;
-    has_pending_const_args: bool;
+    has_alias_app: bool8;
+    has_const_norm: bool8;
+    has_generic_origin: bool8;
+    has_pending_const_args: bool8;
 }
 
 public data PeelSummary [copy] {
@@ -34,8 +34,8 @@ public data ConstSlotMatch [copy] {
 
 public machine is_peelable_plain_wrapper(
     node: SyntaxTypeNode
-) -> bool {
-    let has_metadata: bool = node.has_alias_app || node.has_const_norm || node.has_generic_origin || node.has_pending_const_args;
+) -> bool8 {
+    let has_metadata: bool8 = node.has_alias_app || node.has_const_norm || node.has_generic_origin || node.has_pending_const_args;
     match has_metadata {
         true -> false,
         false -> node.kind == SYNTAX_TYPE_REF || node.kind == SYNTAX_TYPE_CONSTRAINED || node.kind == SYNTAX_TYPE_FIXED_ARRAY || node.kind == SYNTAX_TYPE_SLICE
@@ -89,16 +89,16 @@ public machine peel_plain_type_wrappers(
 }
 
 public machine should_lower_const_arg_authored_expression(
-    authored_valid: bool,
-    is_derived: bool,
-    materialized_valid: bool
-) -> bool {
+    authored_valid: bool8,
+    is_derived: bool8,
+    materialized_valid: bool8
+) -> bool8 {
     authored_valid && (!is_derived || materialized_valid)
 }
 
 public machine classify_const_arg_origin_exposure(
-    is_derived: bool,
-    owned_by_const_init: bool,
+    is_derived: bool8,
+    owned_by_const_init: bool8,
     current_exposure: u8
 ) -> u8 {
     match is_derived {
@@ -116,7 +116,7 @@ public machine classify_const_arg_origin_exposure(
 }
 
 public machine classify_const_arg_operator_exposure(
-    owned_by_const_init: bool,
+    owned_by_const_init: bool8,
     current_exposure: u8
 ) -> u8 {
     match owned_by_const_init {

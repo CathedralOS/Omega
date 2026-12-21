@@ -2,40 +2,40 @@ use packages.omg as pkg;
 
 public data NativeProviderMachine [copy] {
     symbol: |pkg|::SymbolKey;
-    symbol_valid: bool;
-    body_is_present: bool;
+    symbol_valid: bool8;
+    body_is_present: bool8;
     supply_mode: u64;
     binding_id: u64;
-    has_binding_id: bool;
+    has_binding_id: bool8;
     mechanism_id: u64;
-    has_mechanism_id: bool;
+    has_mechanism_id: bool8;
     registry_mechanism_id: u64;
-    registry_has_binding: bool;
+    registry_has_binding: bool8;
     sealed_realization_kind: u64;
     sealed_realization_op: u64;
-    header_closed: bool;
-    single_empty_state: bool;
-    service_reach_is_null: bool;
-    has_provider_owner: bool;
+    header_closed: bool8;
+    single_empty_state: bool8;
+    service_reach_is_null: bool8;
+    has_provider_owner: bool8;
     provider_owner: |pkg|::SymbolKey;
-    callable_identity_non_empty: bool;
+    callable_identity_non_empty: bool8;
     conformance_count: u64;
     conformance_ids: [u64; 4];
     conformance_req_symbols: [|pkg|::SymbolKey; 4];
-    conformance_owner_is_boundary: [bool; 4];
-    conformance_unresolved_app: [bool; 4];
-    conformance_has_via: [bool; 4];
-    conformance_retained_binding_present: [bool; 4];
+    conformance_owner_is_boundary: [bool8; 4];
+    conformance_unresolved_app: [bool8; 4];
+    conformance_has_via: [bool8; 4];
+    conformance_retained_binding_present: [bool8; 4];
     conformance_retained_binding: [u64; 4];
     conformance_req_sealed_kind: [u64; 4];
     conformance_req_sealed_op: [u64; 4];
-    conformance_req_has_authored_ceiling: [bool; 4];
+    conformance_req_has_authored_ceiling: [bool8; 4];
     conformance_req_service_id: [u64; 4];
 }
 
 public data NativeBindingResult [copy] {
     status: u64;
-    is_compiler_intrinsic: bool;
+    is_compiler_intrinsic: bool8;
     binding_id: u64;
     sealed_kind: u64;
     sealed_op: u64;
@@ -45,17 +45,17 @@ public data ExternalProviderRow [copy] {
     source: |pkg|::SymbolKey;
     satisfaction: u64;
     requirement_symbol: |pkg|::SymbolKey;
-    has_boundary: bool;
+    has_boundary: bool8;
     boundary_id: u64;
     owner: |pkg|::SymbolKey;
-    is_fixed_image_target: bool;
+    is_fixed_image_target: bool8;
     service_reach_count: u64;
     service_reach: [u64; 4];
 }
 
 public data BoundaryEntry [copy] {
     id: u64;
-    is_machine_kind: bool;
+    is_machine_kind: bool8;
     source: |pkg|::SymbolKey;
 }
 
@@ -192,7 +192,7 @@ public machine empty_provider_row(
 
 public machine has_native_provider_owner(
     machine_info: @NativeProviderMachine
-) -> bool {
+) -> bool8 {
     match machine_info.body_is_present {
         true -> false,
         false ->
@@ -221,7 +221,7 @@ public machine native_binding(
                 sealed_op: 0u64
             },
         false -> {
-            let retained_present: bool = machine_info.conformance_retained_binding_present[conf_idx];
+            let retained_present: bool8 = machine_info.conformance_retained_binding_present[conf_idx];
             let retained_id: u64 = machine_info.conformance_retained_binding[conf_idx];
             match machine_info.supply_mode == supply_external_realization() && machine_info.has_binding_id && machine_info.has_mechanism_id {
                 true ->
@@ -257,7 +257,7 @@ public machine native_binding(
                 false -> {
                     let req_kind: u64 = machine_info.conformance_req_sealed_kind[conf_idx];
                     let req_op: u64 = machine_info.conformance_req_sealed_op[conf_idx];
-                    let matched_sealed: bool = (machine_info.sealed_realization_kind == sealed_fixed_image() || machine_info.sealed_realization_kind == sealed_wasm())
+                    let matched_sealed: bool8 = (machine_info.sealed_realization_kind == sealed_fixed_image() || machine_info.sealed_realization_kind == sealed_wasm())
                         && machine_info.sealed_realization_kind == req_kind && machine_info.sealed_realization_op == req_op;
                     match matched_sealed && !retained_present {
                         false ->
@@ -288,7 +288,7 @@ machine sym_present_loop(
     count: u64,
     idx: u64,
     target: |pkg|::SymbolKey
-) -> bool
+) -> bool8
     requires idx <= list.length
     terminates by list.length - idx {
     match idx < count && idx < list.length {
@@ -336,7 +336,7 @@ machine insert_u64_unique_loop(
     count: @mutable u64,
     val: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= arr.length
     terminates by arr.length - idx {
     let cur: u64 = $count;
@@ -377,7 +377,7 @@ machine shift_u64_right(
     arr: @mutable [u64],
     idx: u64,
     slot: u64
-) -> bool
+) -> bool8
     terminates by idx {
     match idx > slot && idx < arr.length {
         true -> {
@@ -452,7 +452,7 @@ machine row_exists_loop(
     idx: u64,
     source: |pkg|::SymbolKey,
     satisfaction: u64
-) -> bool
+) -> bool8
     requires idx <= rows.length
     terminates by rows.length - idx {
     match idx < row_count && idx < rows.length {
@@ -470,7 +470,7 @@ machine row_for_source_exists_loop(
     row_count: u64,
     idx: u64,
     source: |pkg|::SymbolKey
-) -> bool
+) -> bool8
     requires idx <= rows.length
     terminates by rows.length - idx {
     match idx < row_count && idx < rows.length {
@@ -561,7 +561,7 @@ machine boundary_demands_req_loop(
     boundary_count: u64,
     idx: u64,
     req: |pkg|::SymbolKey
-) -> bool
+) -> bool8
     requires idx <= boundaries.length
     terminates by boundaries.length - idx {
     match idx < boundary_count && idx < boundaries.length {
@@ -576,7 +576,7 @@ machine boundary_demands_req_loop(
 
 machine prepare_machine_conformances_loop(
     m: @NativeProviderMachine,
-    chosen: bool,
+    chosen: bool8,
     conf_idx: u64,
     boundaries: @[BoundaryEntry],
     boundary_count: u64,
@@ -589,9 +589,9 @@ machine prepare_machine_conformances_loop(
         true -> {
             let req: |pkg|::SymbolKey = m.conformance_req_symbols[conf_idx];
             let sat: u64 = m.conformance_ids[conf_idx];
-            let needed: bool = chosen || boundary_demands_req_loop(boundaries, boundary_count, 0u64, req);
+            let needed: bool8 = chosen || boundary_demands_req_loop(boundaries, boundary_count, 0u64, req);
             let cur_rows: u64 = $row_count;
-            let already: bool = row_exists_loop(@rows[..], cur_rows, 0u64, m.symbol, sat);
+            let already: bool8 = row_exists_loop(@rows[..], cur_rows, 0u64, m.symbol, sat);
             match needed && !already {
                 false -> prepare_machine_conformances_loop(m, chosen, conf_idx + 1u64, boundaries, boundary_count, rows, row_count),
                 true -> {
@@ -645,7 +645,7 @@ machine prepare_machines_loop(
             match has_native_provider_owner(@m) {
                 false -> prepare_machines_loop(machines, machine_count, idx + 1u64, selected, selected_count, boundaries, boundary_count, rows, row_count),
                 true -> {
-                    let chosen: bool = sym_present_loop(selected, selected_count, 0u64, m.symbol);
+                    let chosen: bool8 = sym_present_loop(selected, selected_count, 0u64, m.symbol);
                     let st: u64 = prepare_machine_conformances_loop(@m, chosen, 0u64, boundaries, boundary_count, rows, row_count);
                     match st != prov_ok() {
                         true -> st,
@@ -679,7 +679,7 @@ machine verify_selected_loop(
 }
 
 public machine prepare_external_providers(
-    already_prepared: @mutable bool,
+    already_prepared: @mutable bool8,
     machines: @[NativeProviderMachine],
     machine_count: u64,
     selected: @[|pkg|::SymbolKey],

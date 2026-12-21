@@ -24,9 +24,9 @@ public const PARAM_KIND_VALUE: u8 = 2u8;
 public data GenericTemplate [copy] {
     symbol: u32;
     binder_count: u32;
-    all_binders_are_type: bool;
+    all_binders_are_type: bool8;
     lifetime_count: u32;
-    has_body: bool;
+    has_body: bool8;
     formula_expr: u32;
 }
 
@@ -36,14 +36,14 @@ public data GeneratedSpecEntry [copy] {
     arg0: u32;
     arg1: u32;
     instance: u32;
-    has_deferred_formula: bool;
+    has_deferred_formula: bool8;
     deferred_formula: u32;
 }
 
 public data SelectSpecResult [copy] {
     status: u8;
     instance: u32;
-    returned_formula: bool;
+    returned_formula: bool8;
     formula_expr: u32;
     next_table_len: u64;
     next_gen_sym: u32;
@@ -51,12 +51,12 @@ public data SelectSpecResult [copy] {
 
 public data QuotientDataRow [copy] {
     symbol: u32;
-    has_quotient: bool;
+    has_quotient: bool8;
     type_param_count: u32;
     relation_symbol: u32;
     relation_arg_start: u32;
     relation_arg_len: u32;
-    has_equivalence: bool;
+    has_equivalence: bool8;
     equiv_relation_symbol: u32;
     equiv_rel_arg_start: u32;
     equiv_rel_arg_len: u32;
@@ -75,14 +75,14 @@ public data CloseQuotientsResult [copy] {
 
 public data DefaultParentEdge [copy] {
     parent_symbol: u32;
-    is_trait_default: bool;
+    is_trait_default: bool8;
     declaring_trait: u32;
     requirement: u32;
 }
 
 public data DefaultOwnerResult [copy] {
     status: u8;
-    found: bool;
+    found: bool8;
     machine_symbol: u32;
     requirement: u32;
 }
@@ -155,7 +155,7 @@ public machine select_specialization_instance(
     template_sym: u32,
     arg_start: u32,
     arg_len: u32,
-    defer_formula: bool,
+    defer_formula: bool8,
     table: @mutable [GeneratedSpecEntry],
     table_len: u64,
     next_gen_sym: u32
@@ -244,7 +244,7 @@ public machine select_specialization_instance(
                                                             },
                                                         _ -> {
                                                             let s0: u32 = type_refs[tr0_idx].symbol;
-                                                            let ok1: bool = match arg_len == 1u32 {
+                                                            let ok1: bool8 = match arg_len == 1u32 {
                                                                 true -> true,
                                                                 _ ->
                                                                     a0_pos + 1u64 < arg_pool.length && (arg_pool[a0_pos + 1u64] as u64) < type_refs.length
@@ -277,7 +277,7 @@ public machine select_specialization_instance(
                                                                     match existing < table_len {
                                                                         true -> {
                                                                             let e: GeneratedSpecEntry = table[existing];
-                                                                            let take_f: bool = !defer_formula && e.has_deferred_formula;
+                                                                            let take_f: bool8 = !defer_formula && e.has_deferred_formula;
                                                                             match take_f {
                                                                                 true -> {
                                                                                     table[existing] = GeneratedSpecEntry {
@@ -404,7 +404,7 @@ public machine close_quotients(
         transition pos < row_len {
             true -> {
                 let row: QuotientDataRow = rows[pos];
-                let needs_close: bool = row.has_quotient && row.type_param_count == 0u32 && (row.relation_arg_len > 0u32 || (row.has_equivalence
+                let needs_close: bool8 = row.has_quotient && row.type_param_count == 0u32 && (row.relation_arg_len > 0u32 || (row.has_equivalence
                     && (row.equiv_rel_arg_len > 0u32 || row.equiv_conf_arg_len > 0u32)));
                 match !needs_close {
                     true ->
@@ -638,7 +638,7 @@ public machine resolve_default_owner(
     candidate_owners: @[u32],
     declaring_trait: u32,
     demanded_mask: u64,
-    has_demand_filter: bool
+    has_demand_filter: bool8
 ) -> DefaultOwnerResult {
     scan_owners(parents, candidate_owners, declaring_trait, demanded_mask, has_demand_filter, 0u64, false, 0u32, 0u32)
 
@@ -673,7 +673,7 @@ public machine resolve_default_owner(
         parents: @[DefaultParentEdge],
         cur: u32,
         hare: u32,
-        hare_active: bool,
+        hare_active: bool8,
         declaring_trait: u32,
         remaining_steps: u64
     ) -> DefaultOwnerResult
@@ -716,9 +716,9 @@ public machine resolve_default_owner(
         owners: @[u32],
         declaring_trait: u32,
         demanded_mask: u64,
-        has_demand_filter: bool,
+        has_demand_filter: bool8,
         i: u64,
-        has_sel: bool,
+        has_sel: bool8,
         sel_machine: u32,
         sel_req: u32
     ) -> DefaultOwnerResult
@@ -728,7 +728,7 @@ public machine resolve_default_owner(
             true -> {
                 let start_owner: u32 = owners[i];
                 let enc: DefaultOwnerResult = find_enclosing(parents, start_owner, start_owner, true, declaring_trait, parents.length);
-                let is_demanded: bool = match !has_demand_filter {
+                let is_demanded: bool8 = match !has_demand_filter {
                     true -> true,
                     _ ->
                         match (enc.machine_symbol as u64) < 64u64 {

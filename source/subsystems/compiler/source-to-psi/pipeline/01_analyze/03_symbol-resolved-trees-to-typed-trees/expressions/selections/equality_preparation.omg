@@ -40,27 +40,27 @@ public data EqualitySelectionRow [copy] {
     type_identity: u64;
     conformance_symbol: u32;
     requirement_symbol: u32;
-    is_synthesized: bool;
-    is_public: bool;
-    same_source_package: bool;
-    source_may_select: bool;
+    is_synthesized: bool8;
+    is_public: bool8;
+    same_source_package: bool8;
+    source_may_select: bool8;
 }
 
 public data EqualitySelectionOutcome [copy] {
     status: u32;
     conformance_symbol: u32;
     requirement_symbol: u32;
-    is_synthesized: bool;
+    is_synthesized: bool8;
 }
 
 public data EqualityOperandProfile [copy] {
-    is_quotient: bool;
-    is_primitive: bool;
-    is_text: bool;
-    is_implicit_enum: bool;
-    own_synthesis_matches: bool;
+    is_quotient: bool8;
+    is_primitive: bool8;
+    is_text: bool8;
+    is_implicit_enum: bool8;
+    own_synthesis_matches: bool8;
     selection_status: u32;
-    selection_is_synthesized: bool;
+    selection_is_synthesized: bool8;
     field_count: u32;
     non_erased_field_count: u32;
 }
@@ -68,7 +68,7 @@ public data EqualityOperandProfile [copy] {
 public data SynthesizedFieldRow [copy] {
     field_kind: u32;
     selection_status: u32;
-    selection_is_synthesized: bool;
+    selection_is_synthesized: bool8;
 }
 
 public data EqualityValidationOutcome [copy] {
@@ -78,9 +78,9 @@ public data EqualityValidationOutcome [copy] {
 }
 
 public data ExpandedSelectionRow [copy] {
-    present: bool;
-    is_operator_kind: bool;
-    span_matches: bool;
+    present: bool8;
+    is_operator_kind: bool8;
+    span_matches: bool8;
     target_kind: u32;
 }
 
@@ -103,11 +103,11 @@ public machine select_visible_equality_conformance(
         family: @[EqualitySelectionRow],
         target_identity: u64,
         cursor: u64,
-        saw_declared: bool,
-        saw_visible: bool,
+        saw_declared: bool8,
+        saw_visible: bool8,
         chosen_conformance: u32,
         chosen_requirement: u32,
-        chosen_synthesized: bool
+        chosen_synthesized: bool8
     ) -> EqualitySelectionOutcome
         requires cursor <= family.length
         terminates by family.length - cursor {
@@ -154,7 +154,7 @@ public machine select_visible_equality_conformance(
                             chosen_synthesized
                         ),
                     true -> {
-                        let visible: bool = (row.is_public || row.same_source_package) && row.source_may_select;
+                        let visible: bool8 = (row.is_public || row.same_source_package) && row.source_may_select;
                         match visible {
                             false ->
                                 scan_family(
@@ -238,8 +238,8 @@ public machine classify_equality_operand_strategy(
 // lacking a unique visible Equatable implementation.
 public machine validate_synthesized_equality_fields(
     application_identity: u64,
-    is_quotient: bool,
-    is_evidence: bool,
+    is_quotient: bool8,
+    is_evidence: bool8,
     visiting_identities: @[u64],
     fields: @[SynthesizedFieldRow]
 ) -> EqualityValidationOutcome
@@ -265,7 +265,7 @@ public machine validate_synthesized_equality_fields(
         visiting: @[u64],
         target: u64,
         cursor: u64
-    ) -> bool
+    ) -> bool8
         requires cursor <= visiting.length
         terminates by visiting.length - cursor {
         transition cursor >= visiting.length {
@@ -279,7 +279,7 @@ public machine validate_synthesized_equality_fields(
     }
 
     machine scan_fields(
-        is_evidence: bool,
+        is_evidence: bool8,
         fields: @[SynthesizedFieldRow],
         cursor: u64,
         synthesized_children: u32
@@ -304,7 +304,7 @@ public machine validate_synthesized_equality_fields(
                             synthesized_child_count: synthesized_children
                         },
                     false -> {
-                        let builtin_ok: bool = row.field_kind == EQ_FIELD_KIND_PRIMITIVE_NON_FLOAT || row.field_kind == EQ_FIELD_KIND_FLOAT || row.field_kind == EQ_FIELD_KIND_TEXT
+                        let builtin_ok: bool8 = row.field_kind == EQ_FIELD_KIND_PRIMITIVE_NON_FLOAT || row.field_kind == EQ_FIELD_KIND_FLOAT || row.field_kind == EQ_FIELD_KIND_TEXT
                             || row.field_kind == EQ_FIELD_KIND_IMPLICIT_ENUM;
                         match builtin_ok {
                             true -> scan_fields(is_evidence, fields, cursor + 1u64, synthesized_children),
@@ -417,16 +417,16 @@ public const EQ_OPERAND_PAIR_MISMATCH: u32 = 2u32;
 
 public data EqualityOperandPairOutcome [copy] {
     action: u32;
-    used_same_handle_fast_path: bool;
+    used_same_handle_fast_path: bool8;
 }
 
 public machine classify_equality_operand_pair(
     left_type_handle: u32,
     right_type_handle: u32,
-    left_has_data: bool,
-    right_has_data: bool,
-    left_is_implicit_enum: bool,
-    identities_equal: bool
+    left_has_data: bool8,
+    right_has_data: bool8,
+    left_is_implicit_enum: bool8,
+    identities_equal: bool8
 ) -> EqualityOperandPairOutcome {
     transition left_type_handle == right_type_handle {
         true ->

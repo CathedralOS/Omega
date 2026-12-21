@@ -16,7 +16,7 @@ use {stage05_source_record_realization}/source_records.omg as src_real;
 use {stage05_source_records}/opaque.omg as src_op;
 
 public machine declare_argument_source(
-    arg_is_borrow: bool,
+    arg_is_borrow: bool8,
     arg_span: u64,
     place_span: u64
 ) -> u64 {
@@ -32,10 +32,10 @@ public machine declare_remap_index(
 }
 
 public machine declare_admit_static_requirement_status(
-    has_type_params: bool,
-    is_boundary: bool,
-    is_default: bool,
-    abstract_schema: bool
+    has_type_params: bool8,
+    is_boundary: bool8,
+    is_default: bool8,
+    abstract_schema: bool8
 ) -> u64 {
     let empty_binders: [u64; 0] = [];
     let checked: |mach_sig|::StaticReqCheck = |mach_sig|::admit_static_requirement(
@@ -53,7 +53,7 @@ public machine declare_admit_static_requirement_status(
 
 public machine declare_policy_is_shift_op(
     strict_op: u64
-) -> bool {
+) -> bool8 {
     |req_pol|::is_shift_op(strict_op)
 }
 
@@ -67,13 +67,13 @@ public machine declare_lookup_layout_plan_index(
 }
 
 public machine declare_same_formal_type(
-    selected_valid: bool,
+    selected_valid: bool8,
     selected_handle: u64,
     selected_identity: u64,
-    declared_valid: bool,
+    declared_valid: bool8,
     declared_handle: u64,
     declared_identity: u64
-) -> bool {
+) -> bool8 {
     let selected: |src_real|::FormalTypeRef = |src_real|::FormalTypeRef {
         valid: selected_valid,
         handle: selected_handle,
@@ -111,16 +111,16 @@ public machine declare_prepare_single_opaque_carrier_status(
 }
 
 public machine declare_should_resolve_interrupt_sources(
-    has_static_interrupt_calls: bool,
+    has_static_interrupt_calls: bool8,
     site_count: u64
-) -> bool {
+) -> bool8 {
     |intr|::should_resolve_interrupt_sources(has_static_interrupt_calls, site_count)
 }
 
 public machine declare_key_eq(
     a: |dref|::SymbolKey,
     b: |dref|::SymbolKey
-) -> bool {
+) -> bool8 {
     |dref|::key_eq(a, b)
 }
 
@@ -132,7 +132,7 @@ public machine declare_targets_referenced_outside_into(
     lowered_count: u64,
     lowered_mask: u64,
     target_keys: @mutable [|dref|::SymbolKey],
-    found: @mutable [bool],
+    found: @mutable [bool8],
     out_hits: @mutable [|dref|::SymbolKey]
 ) -> |dref|::ScanTargetsResult {
     |dref|::targets_referenced_outside_into(units, refs, targets, lowered_keys, lowered_count, lowered_mask, target_keys, found, out_hits)
@@ -145,13 +145,13 @@ public machine declare_new_template_commitment_table(
 
 public machine declare_propagate_closed_specializations_worklist(
     owner_count: u64,
-    apply_conservative: bool,
+    apply_conservative: bool8,
     specs: @[|spec|::StagedOwnerSpec],
     forwarded_calls: @[|spec|::ForwardedCallSpec],
     reverse_offsets: @[u32],
     reverse_callers: @[u32],
     rows: @mutable [|spec|::StagedDependencyRow],
-    in_worklist: @mutable [bool],
+    in_worklist: @mutable [bool8],
     worklist: @mutable [u32]
 ) -> u64
     requires owner_count <= |spec|::MAX_SPECIALIZATION_OWNERS
@@ -178,7 +178,7 @@ public machine declare_template_commitment_insert(
     entries: @mutable [|spec|::TemplateCommitmentEntry],
     slots: @mutable [u64],
     incoming: |spec|::TemplateCommitmentEntry
-) -> bool
+) -> bool8
     requires slots.length > 0u64 {
     |spec|::template_commitment_insert(table, entries, slots, incoming)
 }

@@ -91,7 +91,7 @@ public const MEASURE_CAPACITY: u8 = 1u8;
 public const MEASURE_COUNT: u64 = 2u64;
 
 public data CollectionMeasureResult [copy] {
-    found: bool;
+    found: bool8;
     measure: u8;
 }
 
@@ -117,7 +117,7 @@ public data ResolvedAuthoredCallBinding [copy] {
 machine bytes_eq(
     a: @[u8],
     b: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     transition a.length != b.length {
         true -> false,
@@ -128,7 +128,7 @@ machine bytes_eq(
         a: @[u8],
         b: @[u8],
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires a.length == b.length, idx <= a.length
         reaches none
         terminates by a.length - idx {
@@ -150,7 +150,7 @@ public machine intrinsic_simple(
 public machine intrinsic_eq(
     a: AuthoredDeclarationSelectionIntrinsic,
     b: AuthoredDeclarationSelectionIntrinsic
-) -> bool
+) -> bool8
     reaches none {
     a.kind == b.kind && a.sub == b.sub && a.position == b.position && a.role == b.role
 }
@@ -194,7 +194,7 @@ public machine selection_target_intrinsic(
 public machine selection_target_eq(
     a: AuthoredDeclarationSelectionTarget,
     b: AuthoredDeclarationSelectionTarget
-) -> bool
+) -> bool8
     reaches none {
     match a.kind == b.kind {
         true ->
@@ -243,7 +243,7 @@ public machine collection_measure_intrinsic(
 public machine is_unresolved_provider_selection_call(
     target: @[u8],
     target_symbol: |sym|::SymbolHandle
-) -> bool
+) -> bool8
     reaches none {
     let op: |bo|::BuildOperationResult = |bo|::build_op_from_call_target(target);
     op.found && op.op == |bo|::BUILD_OP_PROVIDER_SELECTION && target_symbol.raw == |sym|::HANDLE_INVALID
@@ -288,7 +288,7 @@ public data BuildSelectionOrigin [copy] {
     activation: |cu|::RetainedDeclaration;
     author: |cu|::RetainedDeclaration;
     occurrence: |st|::Span;
-    has_event_ordinal: bool;
+    has_event_ordinal: bool8;
     event_ordinal: u64;
 }
 
@@ -301,7 +301,7 @@ public machine build_selection_origin_from_retained_parts(
     activation: |cu|::RetainedDeclaration,
     author: |cu|::RetainedDeclaration,
     occurrence: |st|::Span,
-    has_event_ordinal: bool,
+    has_event_ordinal: bool8,
     event_ordinal: u64
 ) -> BuildSelectionOriginResult
     reaches none {
@@ -424,9 +424,9 @@ public data NativeBindingFormation [copy] {
     operand_count: u64;
     requirement_path: |cu|::TextSpan;
     author: |st|::SourceSpan;
-    has_author_package: bool;
+    has_author_package: bool8;
     author_package: |sp|::PackageKeyIdentity;
-    root_scope: bool;
+    root_scope: bool8;
     declaration_path: |cu|::TextSpan;
     callable_identity: |cu|::TextSpan;
     source_occurrence_digest: [u8; 32];
@@ -459,7 +459,7 @@ public machine native_binding_formation_seal(
         source_occurrence_digest: formation.source_occurrence_digest,
         resolution_stratum: formation.resolution_stratum
     };
-    let pkg_mismatch: bool = formation.has_author_package && !|sp|::package_key_eq(formation.author_package, package);
+    let pkg_mismatch: bool8 = formation.has_author_package && !|sp|::package_key_eq(formation.author_package, package);
     match pkg_mismatch || !formation.root_scope {
         true -> SealNativeBindingResult { status: SEAL_ERR_CROSS_PACKAGE_SCOPE, source: empty_src },
         _ ->

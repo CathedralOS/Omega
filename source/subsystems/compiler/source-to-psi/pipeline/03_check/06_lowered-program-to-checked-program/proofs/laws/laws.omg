@@ -15,7 +15,7 @@ public machine schedule_citations(
     citation_rows: @[|citations|::CitationSpec],
     premises: @[|citations|::PremiseOracleRow],
     initial_evidence_mask: u64,
-    has_fuel_hypothesis: bool,
+    has_fuel_hypothesis: bool8,
     waiting_scratch: @mutable [u64],
     evidence_out: @mutable [u64]
 ) -> |citations|::CitationScheduleResult {
@@ -24,7 +24,7 @@ public machine schedule_citations(
 
 public machine cause_is_incomplete(
     cause: u8
-) -> bool {
+) -> bool8 {
     |judgment|::cause_is_incomplete(cause)
 }
 
@@ -48,31 +48,31 @@ public machine make_constant_node(
 }
 
 public machine direct_law_citation_target_allowed(
-    is_boundary: bool,
-    void_or_discarded: bool,
-    same_carrier: bool,
-    target_is_public: bool,
-    has_existing_law_statement: bool
-) -> bool
+    is_boundary: bool8,
+    void_or_discarded: bool8,
+    same_carrier: bool8,
+    target_is_public: bool8,
+    has_existing_law_statement: bool8
+) -> bool8
     reaches none {
     |citations|::direct_law_citation_target_allowed(is_boundary, void_or_discarded, same_carrier, target_is_public, has_existing_law_statement)
 }
 
 public machine law_entry_citable_in_direct_call(
-    same_machine: bool,
+    same_machine: bool8,
     formal_count: u64,
     operand_count: u64,
-    is_internal_helper: bool
-) -> bool
+    is_internal_helper: bool8
+) -> bool8
     reaches none {
     |citations|::law_entry_citable_in_direct_call(same_machine, formal_count, operand_count, is_internal_helper)
 }
 
 public machine law_entry_matches_existing_statement(
-    same_machine: bool,
+    same_machine: bool8,
     clause_index: u64,
-    is_internal_helper: bool
-) -> bool
+    is_internal_helper: bool8
+) -> bool8
     reaches none {
     |citations|::law_entry_matches_existing_statement(same_machine, clause_index, is_internal_helper)
 }

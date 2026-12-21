@@ -8,7 +8,7 @@ public trait Stage05CallablesAndAbisTests {
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap
     ensures cond {
@@ -632,7 +632,7 @@ public machine test_calling_abis_indexed_publication_and_heapsorted_receivers()
         a: @[|abi|::BoundaryCallingRow],
         b: @[|abi|::BoundaryCallingRow],
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires a.length == b.length && idx <= a.length
         terminates by a.length - idx {
         transition idx < a.length {
@@ -665,7 +665,7 @@ public machine test_calling_abis_indexed_publication_and_heapsorted_receivers()
                             _ -> 1063u64 - (idx % 64u64)
                         }
                 };
-                let is_calling: bool = idx >= 64u64 && idx % 4u64 == 2u64;
+                let is_calling: bool8 = idx >= 64u64 && idx % 4u64 == 2u64;
                 methods[idx] = |abi|::InheritedMethodOwnerRow {
                     method_requirement_id: idx,
                     requirement_owner_id: owner,
@@ -702,7 +702,7 @@ public machine test_calling_abis_indexed_publication_and_heapsorted_receivers()
     machine is_strictly_ascending_u64(
         values: @[u64],
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires idx <= values.length
         terminates by values.length - idx {
         transition idx < values.length {
@@ -724,7 +724,7 @@ public machine test_calling_abis_indexed_publication_and_heapsorted_receivers()
         a: @[u64],
         b: @[u64],
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires a.length == b.length && idx <= a.length
         terminates by a.length - idx {
         transition idx < a.length {

@@ -24,7 +24,7 @@ public data ConstRootSubtreeRow [copy] {
 
 public data SubtreeCallRow [copy] {
     expression_handle: u64;
-    has_machine_arguments: bool;
+    has_machine_arguments: bool8;
 }
 
 public data TypeOccurrenceRow [copy] {
@@ -44,7 +44,7 @@ public data TypeExpressionScanSummary [copy] {
 }
 
 machine clear_bool_flags_loop(
-    flags: @mutable [bool],
+    flags: @mutable [bool8],
     flag_index: u64
 )
     requires flag_index <= flags.length
@@ -63,7 +63,7 @@ machine subtree_has_generic_call_loop(
     call_offset: u64,
     call_count: u64,
     call_index: u64
-) -> bool
+) -> bool8
     requires call_offset <= subtree_calls.length
     requires call_count <= subtree_calls.length - call_offset
     requires call_index <= call_count
@@ -84,8 +84,8 @@ machine prescan_candidate_roots_loop(
     type_reference_index: u64,
     root_subtrees: @[ConstRootSubtreeRow],
     subtree_calls: @[SubtreeCallRow],
-    checked_roots: @mutable [bool],
-    candidate_roots: @mutable [bool],
+    checked_roots: @mutable [bool8],
+    candidate_roots: @mutable [bool8],
     candidate_count: u64
 ) -> u64
     requires type_reference_index <= type_reference_count, type_reference_count <= type_references.length
@@ -106,7 +106,7 @@ machine prescan_candidate_roots_loop(
                         false -> {
                             checked_roots[root_index] = true;
                             let subtree: ConstRootSubtreeRow = root_subtrees[root_index];
-                            let has_generic: bool = subtree.call_offset <= subtree_calls.length && subtree.call_count <= subtree_calls.length - subtree.call_offset
+                            let has_generic: bool8 = subtree.call_offset <= subtree_calls.length && subtree.call_count <= subtree_calls.length - subtree.call_offset
                                 && subtree_has_generic_call_loop(subtree_calls, subtree.call_offset, subtree.call_count, 0u64);
                             match has_generic {
                                 true -> {
@@ -139,7 +139,7 @@ machine emit_root_generic_calls_loop(
     call_count: u64,
     call_index: u64,
     lexical_owner: u64,
-    seen_calls: @mutable [bool],
+    seen_calls: @mutable [bool8],
     sites_out: @mutable [TypeExpressionCallSite],
     site_count: |output|::OutputCounts
 ) -> |output|::OutputCounts
@@ -185,11 +185,11 @@ machine scan_authored_occurrences_loop(
     type_references: @[TypeReferenceRow],
     root_subtrees: @[ConstRootSubtreeRow],
     subtree_calls: @[SubtreeCallRow],
-    candidate_roots: @[bool],
+    candidate_roots: @[bool8],
     expected_roots: u64,
-    visited_roots: @mutable [bool],
+    visited_roots: @mutable [bool8],
     visited_count: u64,
-    seen_calls: @mutable [bool],
+    seen_calls: @mutable [bool8],
     sites_out: @mutable [TypeExpressionCallSite],
     site_count: |output|::OutputCounts
 ) -> TypeExpressionScanSummary
@@ -316,9 +316,9 @@ public machine collect_type_expression_call_sites(
     subtree_calls: @[SubtreeCallRow],
     occurrences: @[TypeOccurrenceRow],
     occurrence_count: u64,
-    checked_roots: @mutable [bool],
-    candidate_roots: @mutable [bool],
-    seen_calls: @mutable [bool],
+    checked_roots: @mutable [bool8],
+    candidate_roots: @mutable [bool8],
+    seen_calls: @mutable [bool8],
     sites_out: @mutable [TypeExpressionCallSite]
 ) -> TypeExpressionScanSummary
     requires type_reference_count <= type_references.length

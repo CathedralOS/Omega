@@ -45,9 +45,9 @@ public machine ec_has_reachable_normal_return(
     entry_idx: u64,
     blocks: @[|op|::OpEffectBlock],
     succs: @[u32],
-    reachable: @mutable [bool],
+    reachable: @mutable [bool8],
     stack: @mutable [u32]
-) -> bool
+) -> bool8
     requires block_count <=
     blocks.length
     requires block_count <= reachable.length

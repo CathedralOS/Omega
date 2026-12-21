@@ -27,7 +27,7 @@ public data SymbolDeclEntry [copy] {
 }
 
 public data UniqueLookupResult [copy] {
-    found: bool;
+    found: bool8;
     body_id: u64;
     contract_id: u64;
 }
@@ -44,7 +44,7 @@ public data BoundaryCallOpSpec [copy] {
     machine_id: u64;
     op_id: u64;
     boundary_id: u64;
-    checking_generic_entry: bool;
+    checking_generic_entry: bool8;
 }
 
 public data NativeCallbackSpec [copy] {
@@ -57,8 +57,8 @@ public data NativeCallbackSpec [copy] {
 }
 
 public data HelperBindingSpec [copy] {
-    is_machine_binding: bool;
-    is_nominal_contract: bool;
+    is_machine_binding: bool8;
+    is_nominal_contract: bool8;
     requirement_id: u64;
     selected_arena_index: u32;
     selected_generation: u32;
@@ -79,10 +79,10 @@ public data CallbackApplicationRow [copy] {
     registrar_op: u64;
     static_machine_ordinal: u32;
     requirement_id: u64;
-    has_boundary: bool;
+    has_boundary: bool8;
     boundary_id: u64;
     published_contract: u64;
-    entry_admitted: bool;
+    entry_admitted: bool8;
     body_id: u64;
 }
 
@@ -102,7 +102,7 @@ public data PublishInterruptsResult [copy] {
     registration_count: u64;
     reg_callback_count: u64;
     next_application_index: u32;
-    skipped_fast_path: bool;
+    skipped_fast_path: bool8;
 }
 
 machine sym_decl_eq(
@@ -110,7 +110,7 @@ machine sym_decl_eq(
     a_gen: u32,
     b_idx: u32,
     b_gen: u32
-) -> bool {
+) -> bool8 {
     a_idx == b_idx && a_gen == b_gen
 }
 
@@ -119,7 +119,7 @@ machine sym_decl_lt(
     a_gen: u32,
     b_idx: u32,
     b_gen: u32
-) -> bool {
+) -> bool8 {
     a_idx < b_idx || (a_idx == b_idx && a_gen < b_gen)
 }
 
@@ -127,7 +127,7 @@ machine sym_decls_is_sorted_loop(
     decls: @[SymbolDeclEntry],
     len: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires len <= decls.length && idx <= len
     terminates by len - idx {
     transition idx >= len {
@@ -280,8 +280,8 @@ public machine lookup_unique_by_symbol(
         false -> UniqueLookupResult { found: false, body_id: 0u64, contract_id: 0u64 },
         true -> {
             let row: SymbolDeclEntry = sorted_decls[start];
-            let exact: bool = sym_decl_eq(row.arena_index, row.generation, arena_index, generation);
-            let ambiguous: bool = start + 1u64 < count && start + 1u64 < sorted_decls.length && sym_decl_eq(
+            let exact: bool8 = sym_decl_eq(row.arena_index, row.generation, arena_index, generation);
+            let ambiguous: bool8 = start + 1u64 < count && start + 1u64 < sorted_decls.length && sym_decl_eq(
                 sorted_decls[start + 1u64].arena_index,
                 sorted_decls[start + 1u64].generation,
                 arena_index,
@@ -302,7 +302,7 @@ public machine lookup_unique_by_symbol(
 machine any_static_interrupt_boundary_step(
     boundaries: @[BoundaryDeclSpec],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= boundaries.length
     terminates by boundaries.length - idx {
     match idx == boundaries.length {
@@ -353,7 +353,7 @@ machine find_site_step(
 }
 
 data MaxAppIdxOut [copy] {
-    has_any: bool;
+    has_any: bool8;
     max_val: u32;
 }
 
@@ -361,7 +361,7 @@ machine max_app_index_step(
     rows: @[CallbackApplicationRow],
     count: u64,
     idx: u64,
-    has_any: bool,
+    has_any: bool8,
     cur_max: u32
 ) -> MaxAppIdxOut
     requires idx <= count
@@ -387,7 +387,7 @@ data EmitCallbacksOut [copy] {
     status: u8;
     out_count: u64;
     next_app_idx: u32;
-    matched_any: bool;
+    matched_any: bool8;
 }
 
 machine emit_native_callbacks_for_boundary_step(
@@ -399,7 +399,7 @@ machine emit_native_callbacks_for_boundary_step(
     out_callbacks: @mutable [CallbackApplicationRow],
     out_count: u64,
     next_app_idx: u32,
-    matched_any: bool
+    matched_any: bool8
 ) -> EmitCallbacksOut
     requires idx <= native_cbs.length
     terminates by native_cbs.length - idx {
@@ -965,7 +965,7 @@ public machine publish_installed_interrupts(
     out_reg_callbacks: @mutable [CallbackApplicationRow],
     existing_reg_cb_count: u64
 ) -> PublishInterruptsResult {
-    let has_static: bool = any_static_interrupt_boundary_step(boundaries, 0u64);
+    let has_static: bool8 = any_static_interrupt_boundary_step(boundaries, 0u64);
     match !has_static && sites.length == 0u64 && native_cbs.length == 0u64 {
         true ->
             PublishInterruptsResult {
@@ -1020,15 +1020,15 @@ public machine publish_installed_interrupts(
 // Mirrors lazy `machine_declarations` indexing in `declare/installed_interrupts.rs`:
 // native-callback-only modules skip scanning and sorting all module machine declarations.
 public machine should_build_machine_declaration_index(
-    has_static_interrupt_calls: bool
-) -> bool {
+    has_static_interrupt_calls: bool8
+) -> bool8 {
     has_static_interrupt_calls
 }
 
 // Mirrors lazy `toolchain_source_identities` resolution in `declare/installed_interrupts.rs`.
 public machine should_resolve_interrupt_sources(
-    has_static_interrupt_calls: bool,
+    has_static_interrupt_calls: bool8,
     site_count: u64
-) -> bool {
+) -> bool8 {
     has_static_interrupt_calls && site_count > 0u64
 }

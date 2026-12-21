@@ -36,35 +36,35 @@ public data RegisterAppResult [copy] {
 }
 
 public data ConstantEntryMeta [copy] {
-    entry_handle_valid: bool;
-    symbol_valid: bool;
+    entry_handle_valid: bool8;
+    symbol_valid: bool8;
     generated_from: u64;
     const_symbol: u64;
-    actual_matches_retained: bool;
-    unique_entry_state: bool;
-    single_value_transition: bool;
-    return_type_matches: bool;
-    state_params_empty: bool;
-    target_expr_matches: bool;
+    actual_matches_retained: bool8;
+    unique_entry_state: bool8;
+    single_value_transition: bool8;
+    return_type_matches: bool8;
+    state_params_empty: bool8;
+    target_expr_matches: bool8;
 }
 
 public data SubjectConstantInput [copy] {
-    is_named_record_const: bool;
-    eval_entry_valid: bool;
-    eval_expr_valid: bool;
-    pending_target_observation: bool;
-    materialized_eq_authored: bool;
-    named_encoding_matches: bool;
-    carrier_is_rigid: bool;
-    multiplicity_unrestricted: bool;
-    carrier_is_plain_scalar: bool;
-    is_bound_callable: bool;
+    is_named_record_const: bool8;
+    eval_entry_valid: bool8;
+    eval_expr_valid: bool8;
+    pending_target_observation: bool8;
+    materialized_eq_authored: bool8;
+    named_encoding_matches: bool8;
+    carrier_is_rigid: bool8;
+    multiplicity_unrestricted: bool8;
+    carrier_is_plain_scalar: bool8;
+    is_bound_callable: bool8;
     eval_kind: u64;
-    materialized_valid: bool;
-    materialized_carrier_matches: bool;
-    constant_agrees: bool;
-    selects_callable: bool;
-    canonical_callable_matches: bool;
+    materialized_valid: bool8;
+    materialized_carrier_matches: bool8;
+    constant_agrees: bool8;
+    selects_callable: bool8;
+    canonical_callable_matches: bool8;
 }
 
 public data ConstNodeRow [copy] {
@@ -74,14 +74,14 @@ public data ConstNodeRow [copy] {
 }
 
 public data LeafAgreementInput [copy] {
-    qual_is_none: bool;
+    qual_is_none: bool8;
     unwrap_steps: u64;
     decoded_kind: u64;
     expr_kind: u64;
-    type_matches: bool;
-    payload_bits_match: bool;
-    data_has_requires: bool;
-    has_initializer_machine: bool;
+    type_matches: bool8;
+    payload_bits_match: bool8;
+    data_has_requires: bool8;
+    has_initializer_machine: bool8;
 }
 
 machine find_app_loop(
@@ -218,11 +218,11 @@ public machine check_subject_constant(
 // Single-pass bottom-up `selects_callable` over a topologically ordered flat constant arena
 // (children precede parents, root at index `nodes.length - 1`).
 machine any_child_selects_loop(
-    has_callable: @[bool],
+    has_callable: @[bool8],
     start: u64,
     len: u64,
     pos: u64
-) -> bool
+) -> bool8
     requires pos <= len
     requires start <= has_callable.length
     requires len <= has_callable.length - start
@@ -240,8 +240,8 @@ machine any_child_selects_loop(
 machine selects_callable_arena_loop(
     nodes: @[ConstNodeRow],
     pos: u64,
-    out_flags: @mutable [bool]
-) -> bool
+    out_flags: @mutable [bool8]
+) -> bool8
     requires pos <= nodes.length
     requires nodes.length <= out_flags.length
     terminates by nodes.length - pos {
@@ -253,7 +253,7 @@ machine selects_callable_arena_loop(
             },
         false -> {
             let n: ConstNodeRow = nodes[pos];
-            let flag: bool = match n.kind == CONST_STATIC_CALLABLE {
+            let flag: bool8 = match n.kind == CONST_STATIC_CALLABLE {
                 true -> true,
                 false ->
                     match n.kind == CONST_ARRAY || n.kind == CONST_RECORD || n.kind == CONST_VARIANT {
@@ -273,8 +273,8 @@ machine selects_callable_arena_loop(
 
 public machine selects_callable_arena(
     nodes: @[ConstNodeRow],
-    out_flags: @mutable [bool]
-) -> bool {
+    out_flags: @mutable [bool8]
+) -> bool8 {
     match nodes.length == 0u64 || nodes.length > out_flags.length {
         true -> false,
         false -> {

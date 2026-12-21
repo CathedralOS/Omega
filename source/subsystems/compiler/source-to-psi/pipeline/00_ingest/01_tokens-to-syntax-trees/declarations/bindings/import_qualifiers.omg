@@ -44,7 +44,7 @@ public machine close_declaration(
     owner: |spans|::SyntaxSpan,
     body: |spans|::SyntaxSpan,
     head: |ids|::Identifier
-) -> bool {
+) -> bool8 {
     let end: u64 = tables.type_references.count;
     let recorded: u64 = tables.expressions.qualifier_count;
     let used: u64 = tables.type_references.constraint_count;
@@ -71,7 +71,7 @@ public machine close_declaration(
         pending: @mutable Pending,
         rows: @[|values|::ExpressionQualifier],
         index: u64
-    ) -> bool
+    ) -> bool8
         requires index <= rows.length
         terminates by rows.length - index {
         transition index == rows.length {
@@ -91,14 +91,14 @@ public machine close_declaration(
         nodes: @[|types|::TypeReferenceNode],
         domains: @[|types|::DomainConstraint],
         index: u64
-    ) -> bool
+    ) -> bool8
         requires index <= nodes.length
         terminates by nodes.length - index {
         transition index == nodes.length {
             true -> true,
             false -> {
                 let node: |types|::TypeReferenceNode = nodes[index];
-                let accepted: bool = match node {
+                let accepted: bool8 = match node {
                     |types|::TypeReferenceNode::Named { name } -> record_name(pending, name),
                     |types|::TypeReferenceNode::Generic { base_name,.. } -> record_name(pending, base_name),
                     |types|::TypeReferenceNode::Constrained { base_type, constraints } -> {
@@ -123,7 +123,7 @@ public machine close_declaration(
         pending: @mutable Pending,
         domains: @[|types|::DomainConstraint],
         index: u64
-    ) -> bool
+    ) -> bool8
         requires index <= domains.length
         terminates by domains.length - index {
         transition index == domains.length {
@@ -140,7 +140,7 @@ public machine close_declaration(
     machine record_name(
         pending: @mutable Pending,
         name: |types|::StaticName
-    ) -> bool {
+    ) -> bool8 {
         record_qualifier(pending, name.qualifier, name.qualifier_offset)
     }
 
@@ -148,7 +148,7 @@ public machine close_declaration(
         pending: @mutable Pending,
         qualifier: |ids|::Identifier,
         offset: u64
-    ) -> bool {
+    ) -> bool8 {
         let alias: |spans|::SyntaxSpan = qualifier.source_span.span;
         match qualifier.kind == |ids|::IDENT_KIND_SOURCE_BACKED {
             false -> true,
@@ -166,7 +166,7 @@ public machine attach(
     members: @[|ids|::Identifier],
     pending: @Pending,
     output: @mutable QualifierPage
-) -> bool {
+) -> bool8 {
     let count: u64 = pending.count;
     transition count <= pending.rows.length {
         true -> count == 0 || group(source, generation, items, members, @pending.rows[0..count], output, 0),
@@ -182,7 +182,7 @@ machine group(
     rows: @[|uses|::Occurrence],
     output: @mutable QualifierPage,
     index: u64
-) -> bool
+) -> bool8
     requires index <= items.length
     terminates by items.length - index {
     transition index == items.length {
@@ -219,7 +219,7 @@ machine append_matches(
     rows: @[|uses|::Occurrence],
     output: @mutable QualifierPage,
     index: u64
-) -> bool
+) -> bool8
     requires index <= rows.length
     terminates by rows.length - index {
     transition index == rows.length {
@@ -234,7 +234,7 @@ machine append_matches(
                 !|keywords|::lexeme_equals(@source[start..end], alias) -> append_matches(source, alias, items, members, rows, output, index + 1),
                 slot >= output.rows.length -> false,
                 _ -> {
-                    let reflect: bool = match row.role {
+                    let reflect: bool8 = match row.role {
                         |uses|::QualifierUse::Description { api } ->
                             api.start < api.end && api.end <= source.length && reflect_import(source, @source[api.start..api.end], items, members, 0),
                         _ -> false
@@ -256,7 +256,7 @@ machine reflect_import(
     items: @[|imports|::UseItem],
     members: @[|ids|::Identifier],
     index: u64
-) -> bool
+) -> bool8
     requires index <= items.length
     terminates by items.length - index {
     transition index < items.length {
@@ -278,7 +278,7 @@ machine reflect_import(
         source: @[u8],
         identifier: |ids|::Identifier,
         name: @[u8]
-    ) -> bool {
+    ) -> bool8 {
         let span: |spans|::SyntaxSpan = identifier.source_span.span;
         identifier.kind == |ids|::IDENT_KIND_SOURCE_BACKED && span.start < span.end && span.end <= source.length && |keywords|::lexeme_equals(
             @source[span.start..span.end],
@@ -293,7 +293,7 @@ public machine product_only(
     page: @QualifierPage,
     item: |imports|::UseItem,
     generation: u32
-) -> bool {
+) -> bool8 {
     let first: u64 = item.qualifiers.start.arena_index as u64;
     let count: u64 = item.qualifiers.count as u64;
     transition first > 0 && count > 0 && item.qualifiers.start.generation == generation && first - 1 + count <= page.used && page.used <= page.rows.length {
