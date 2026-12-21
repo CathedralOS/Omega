@@ -1,3 +1,4 @@
+use {physical_recipes}/hosted_entry.omg as recipe;
 // Image-address fixups, hosted entry records, fixed activation wrappers,
 // and bound encoding subject contracts.
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/representations/machine-code/src/encoding/{image_addresses.rs,hosted_entry.rs,fixed_activation.rs,program_context.rs}` 1:1.
@@ -19,24 +20,6 @@ public const WINDOWS_OBSERVATION_GENERIC_WRITE: u32 = 1073741824u32;
 public const WINDOWS_OBSERVATION_OPEN_EXISTING: u32 = 3u32;
 public const HOSTED_OBSERVATION_FAILURE_EXIT_CODE: u32 = 200u32;
 public const WINDOWS_RECEIVER_IMPORT_COUNT: u64 = 5u64;
-
-// EntrySymbol tags.
-public const ENTRY_SYM_SCRATCH: u8 = 0u8;
-public const ENTRY_SYM_STACK_TOP: u8 = 1u8;
-public const ENTRY_SYM_PRIVATE_RAM: u8 = 2u8;
-public const ENTRY_SYM_OBSERVATION_HEADER: u8 = 3u8;
-public const ENTRY_SYM_BODY: u8 = 4u8;
-public const ENTRY_SYM_IMPORT: u8 = 5u8;
-
-// EntryFixupKind tags.
-public const ENTRY_FIXUP_X86_REL32: u8 = 0u8;
-public const ENTRY_FIXUP_AARCH64_BRANCH26: u8 = 1u8;
-public const ENTRY_FIXUP_AARCH64_PAGE21: u8 = 2u8;
-public const ENTRY_FIXUP_AARCH64_PAGE_OFFSET12: u8 = 3u8;
-
-// Target profiles for Windows PE target validation.
-public const PROFILE_WINDOWS_X64: u8 = 4u8;
-public const PROFILE_WINDOWS_ARM64: u8 = 5u8;
 
 const U64_MAX: u64 = 18446744073709551615u64;
 
@@ -76,12 +59,18 @@ public data PlacedImageAddress [copy] {
     fields: ImageAddressFields;
 }
 
+public data EntryFixupKind [copy] {
+    case X86Relative32;
+    case Aarch64Branch26;
+    case Aarch64Page21;
+    case Aarch64PageOffset12;
+}
+
 public data EntryFixup [copy] {
     offset: u64;
-    dest_index: u64;
+    destination: |recipe|::EntrySymbol;
     addend: i64;
-    dest_kind: u8;
-    kind: u8;
+    kind: EntryFixupKind;
 }
 
 public data EncodedSplitSwitchStubHeader [copy] {
@@ -259,12 +248,6 @@ public machine placed_image_address_machine_descriptor(
         true -> |lay|::OptIndex { found: true, index: addr.ref_operation_or_descriptor },
         _ -> |lay|::OptIndex { found: false, index: 0u64 }
     }
-}
-
-public machine windows_receiver_import_target_valid(
-    profile: u8
-) -> bool8 {
-    profile == PROFILE_WINDOWS_X64 || profile == PROFILE_WINDOWS_ARM64
 }
 
 // Mirrors `BoundEncodingSubject::from_encoded` root consistency checks.

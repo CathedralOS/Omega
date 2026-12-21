@@ -1,3 +1,4 @@
+use {machine_code_core}/encoding/encoding_records.omg as mc;
 use {backend_target}/target_profile.omg as tp;
 use {physical_recipes}/hosted_entry.omg as recipe;
 use entry_encoders.omg as ee;
@@ -227,24 +228,22 @@ public machine test_encode_hosted_entry_programs()
         |recipe|::HostedEntryOperation::X86Reference {
             reference: |recipe|::X86_REF_STORE_RSP,
             reg: 0,
-            destination: |recipe|::EntrySymbol { kind: |recipe|::SYM_PRIVATE_RAM, index: 1u64 },
+            destination: |recipe|::EntrySymbol::PrivateRam { index: 1u64 },
             addend: 0i64
         },
         |recipe|::HostedEntryOperation::X86Initialize {
-            destination: |recipe|::EntrySymbol { kind: |recipe|::SYM_PRIVATE_RAM, index: 2u64 },
+            destination: |recipe|::EntrySymbol::PrivateRam { index: 2u64 },
             start: 0u64,
             length: 2u64
         },
-        |recipe|::HostedEntryOperation::Call {
-            destination: |recipe|::EntrySymbol { kind: |recipe|::SYM_IMPORT, index: 3u64 }
-        },
+        |recipe|::HostedEntryOperation::Call { destination: |recipe|::EntrySymbol::Import { index: 3u64 } },
         |recipe|::HostedEntryOperation::Failure { condition: 0u8 },
         |recipe|::HostedEntryOperation::X86Fixed { template: |recipe|::X86_TMPL_OBSERVER_SUCCESS },
         |recipe|::HostedEntryOperation::FailureLabel,
         |recipe|::HostedEntryOperation::X86Fixed { template: |recipe|::X86_TMPL_OBSERVER_FAILURE }
     ];
     mutable out: [u8; 128];
-    mutable fixups: [|ee|::EntryFixup; 8];
+    mutable fixups: [|mc|::EntryFixup; 8];
     mutable failures: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
 
     let rx: |ee|::HostedEntryEncodeResult = |ee|::encode_hosted_entry(
@@ -256,13 +255,38 @@ public machine test_encode_hosted_entry_programs()
         @mutable failures[..]
     );
     assert_true(rx.status == |ee|::HOSTED_ENCODE_OK && rx.bytes_written == 45u64 && rx.fixup_count == 4u64);
-    assert_true(fixups[0u64].offset == 7u64 && fixups[0u64].destination.kind == |recipe|::SYM_PRIVATE_RAM && fixups[0u64].destination.index == 1
-        && fixups[0u64].kind == |ee|::ENTRY_FIXUP_X86_REL32);
-    assert_true(fixups[1u64].offset == 13u64 && fixups[1u64].destination.kind == |recipe|::SYM_PRIVATE_RAM && fixups[1u64].destination.index == 2
-        && fixups[1u64].addend == -1i64 && out[17u64] == 72u8);
-    assert_true(fixups[2u64].offset == 20u64 && fixups[2u64].destination.kind == |recipe|::SYM_PRIVATE_RAM && fixups[2u64].destination.index == 2
-        && fixups[2u64].addend == 0i64 && out[24u64] == 105u8);
-    assert_true(fixups[3u64].offset == 26u64 && fixups[3u64].destination.kind == |recipe|::SYM_IMPORT && fixups[3u64].destination.index == 3 && out[25u64] == 0xe8u8);
+    assert_true(
+        fixups[0u64].offset == 7u64 && (
+            match fixups[0u64].destination {
+                |recipe|::EntrySymbol::PrivateRam { index } -> index == 1,
+                _ -> false
+            }
+        ) && fixups[0u64].kind in |mc|::EntryFixupKind::X86Relative32
+    );
+    assert_true(
+        fixups[1u64].offset == 13u64 && (
+            match fixups[1u64].destination {
+                |recipe|::EntrySymbol::PrivateRam { index } -> index == 2,
+                _ -> false
+            }
+        ) && fixups[1u64].addend == -1i64 && out[17u64] == 72u8
+    );
+    assert_true(
+        fixups[2u64].offset == 20u64 && (
+            match fixups[2u64].destination {
+                |recipe|::EntrySymbol::PrivateRam { index } -> index == 2,
+                _ -> false
+            }
+        ) && fixups[2u64].addend == 0i64 && out[24u64] == 105u8
+    );
+    assert_true(
+        fixups[3u64].offset == 26u64 && (
+            match fixups[3u64].destination {
+                |recipe|::EntrySymbol::Import { index } -> index == 3,
+                _ -> false
+            }
+        ) && out[25u64] == 0xe8u8
+    );
     // Failure branch at 30..36 (`0f 84 rel32`), target label at 40 => delta = 40 - 36 = 4.
     assert_true(out[30u64] == 0x0fu8 && out[31u64] == 0x84u8 && out[32u64] == 4u8 && out[33u64] == 0u8);
 
@@ -270,16 +294,14 @@ public machine test_encode_hosted_entry_programs()
     let a64_ops: [|recipe|::HostedEntryOperation; 7] = [
         |recipe|::HostedEntryOperation::A64Address {
             reg: 0u64,
-            destination: |recipe|::EntrySymbol { kind: |recipe|::SYM_PRIVATE_RAM, index: 5u64 }
+            destination: |recipe|::EntrySymbol::PrivateRam { index: 5u64 }
         },
         |recipe|::HostedEntryOperation::A64Initialize {
-            destination: |recipe|::EntrySymbol { kind: |recipe|::SYM_PRIVATE_RAM, index: 6u64 },
+            destination: |recipe|::EntrySymbol::PrivateRam { index: 6u64 },
             start: 2u64,
             length: 1u64
         },
-        |recipe|::HostedEntryOperation::Call {
-            destination: |recipe|::EntrySymbol { kind: |recipe|::SYM_IMPORT, index: 7u64 }
-        },
+        |recipe|::HostedEntryOperation::Call { destination: |recipe|::EntrySymbol::Import { index: 7u64 } },
         |recipe|::HostedEntryOperation::Failure { condition: 1u8 },
         |recipe|::HostedEntryOperation::A64Fixed { template: |recipe|::A64_TMPL_WINDOWS_OBSERVER_SUCCESS },
         |recipe|::HostedEntryOperation::FailureLabel,
@@ -294,8 +316,15 @@ public machine test_encode_hosted_entry_programs()
         @mutable failures[..]
     );
     assert_true(ra.status == |ee|::HOSTED_ENCODE_OK && ra.bytes_written == 52u64 && ra.fixup_count == 5u64);
-    assert_true(fixups[0u64].offset == 0u64 && fixups[0u64].kind == |ee|::ENTRY_FIXUP_A64_PAGE21 && fixups[1u64].offset == 4u64 && fixups[1u64].kind == |ee|::ENTRY_FIXUP_A64_PAGEOFF12);
-    assert_true(fixups[4u64].offset == 28u64 && fixups[4u64].destination.kind == |recipe|::SYM_IMPORT && fixups[4u64].destination.index == 7 && fixups[4u64].kind == |ee|::ENTRY_FIXUP_A64_BRANCH26);
+    assert_true(fixups[0u64].offset == 0u64 && fixups[0u64].kind in |mc|::EntryFixupKind::Aarch64Page21 && fixups[1u64].offset == 4u64 && fixups[1u64].kind in |mc|::EntryFixupKind::Aarch64PageOffset12);
+    assert_true(
+        fixups[4u64].offset == 28u64 && (
+            match fixups[4u64].destination {
+                |recipe|::EntrySymbol::Import { index } -> index == 7,
+                _ -> false
+            }
+        ) && fixups[4u64].kind in |mc|::EntryFixupKind::Aarch64Branch26
+    );
     // Failure branch patch at 36 -> label at 48 => +3 words => 0x14000003.
     assert_true(out[36u64] == 3u8 && out[37u64] == 0u8 && out[38u64] == 0u8 && out[39u64] == 0x14u8);
 

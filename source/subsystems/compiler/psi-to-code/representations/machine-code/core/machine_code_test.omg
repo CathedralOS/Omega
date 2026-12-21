@@ -1,3 +1,4 @@
+use {backend_target}/target_profile.omg as tp;
 use boundary.omg as bnd;
 use encoding/branch_encoding.omg as be;
 use calls.omg as cl;
@@ -462,9 +463,10 @@ public machine test_encoding_records_and_import_program_join(
     require_true(bl_ref.found && bl_ref.value.operation == 7u64 && bl_ref.value.place == 3u64);
     require_true(!|enc|::placed_image_address_machine_descriptor(@placed_bl).found);
 
-    require_true(|enc|::windows_receiver_import_target_valid(|enc|::PROFILE_WINDOWS_X64));
-    require_true(|enc|::windows_receiver_import_target_valid(|enc|::PROFILE_WINDOWS_ARM64));
-    require_true(!|enc|::windows_receiver_import_target_valid(1u8));
+    require_true(|tp|::profile_imports_through_pe(|tp|::PROFILE_WINDOWS_X64));
+    require_true(|tp|::profile_imports_through_pe(|tp|::PROFILE_WINDOWS_ARM64));
+    require_true(!|tp|::profile_imports_through_pe(|tp|::PROFILE_LINUX_ARM64));
+    require_true(!|tp|::profile_imports_through_pe(|tp|::PROFILE_UEFI_X64));
 
     // BoundEncodingSubject root check.
     let bud: |lay|::WorkBudget5 = |lay|::WorkBudget5 {

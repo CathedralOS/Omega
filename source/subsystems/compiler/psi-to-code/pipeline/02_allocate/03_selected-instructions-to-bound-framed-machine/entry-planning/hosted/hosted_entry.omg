@@ -260,7 +260,7 @@ machine plan_loader(
             match r0.status == STATUS_OK {
                 false -> r0,
                 true -> {
-                    let r1: EmitStepResult = push_call(ops, r0.op_count, |recipe|::EntrySymbol { kind: |recipe|::SYM_BODY, index: 0u64 });
+                    let r1: EmitStepResult = push_call(ops, r0.op_count, |recipe|::EntrySymbol::Body);
                     match r1.status == STATUS_OK {
                         false -> r1,
                         true -> {
@@ -270,7 +270,7 @@ machine plan_loader(
                             };
                             match r2.status == STATUS_OK {
                                 false -> r2,
-                                true -> push_call(ops, r2.op_count, |recipe|::EntrySymbol { kind: |recipe|::SYM_IMPORT, index: 0u64 })
+                                true -> push_call(ops, r2.op_count, |recipe|::EntrySymbol::Import { index: 0u64 })
                             }
                         }
                     }
@@ -288,7 +288,7 @@ machine plan_loader(
                     match r0.status == STATUS_OK {
                         false -> r0,
                         true -> {
-                            let r1: EmitStepResult = push_call(ops, r0.op_count, |recipe|::EntrySymbol { kind: |recipe|::SYM_BODY, index: 0u64 });
+                            let r1: EmitStepResult = push_call(ops, r0.op_count, |recipe|::EntrySymbol::Body);
                             match r1.status == STATUS_OK {
                                 false -> r1,
                                 true -> {
@@ -319,7 +319,7 @@ machine plan_loader(
                     match r0.status == STATUS_OK {
                         false -> r0,
                         true -> {
-                            let r1: EmitStepResult = push_call(ops, r0.op_count, |recipe|::EntrySymbol { kind: |recipe|::SYM_BODY, index: 0u64 });
+                            let r1: EmitStepResult = push_call(ops, r0.op_count, |recipe|::EntrySymbol::Body);
                             match r1.status == STATUS_OK {
                                 false -> r1,
                                 true -> {
@@ -370,13 +370,13 @@ machine emit_init_rows_step(
                         match is_a64 {
                             true ->
                                 |recipe|::HostedEntryOperation::A64Initialize {
-                                    destination: |recipe|::EntrySymbol { kind: |recipe|::SYM_PRIVATE_RAM, index: cursor },
+                                    destination: |recipe|::EntrySymbol::PrivateRam { index: cursor },
                                     start: storage[cursor].contents_start,
                                     length: len
                                 },
                             false ->
                                 |recipe|::HostedEntryOperation::X86Initialize {
-                                    destination: |recipe|::EntrySymbol { kind: |recipe|::SYM_PRIVATE_RAM, index: cursor },
+                                    destination: |recipe|::EntrySymbol::PrivateRam { index: cursor },
                                     start: storage[cursor].contents_start,
                                     length: len
                                 }
@@ -405,7 +405,7 @@ machine emit_a64_order_step(
     match cursor < end {
         false -> EmitStepResult { status: STATUS_OK, op_count: op_count },
         true -> {
-            let r: EmitStepResult = push_a64_addr(ops, op_count, cursor, |recipe|::EntrySymbol { kind: |recipe|::SYM_PRIVATE_RAM, index: slots[cursor] });
+            let r: EmitStepResult = push_a64_addr(ops, op_count, cursor, |recipe|::EntrySymbol::PrivateRam { index: slots[cursor] });
             match r.status == STATUS_OK {
                 false -> r,
                 true -> emit_a64_order_step(slots, cursor + 1u64, end, ops, r.op_count)
@@ -496,7 +496,7 @@ machine emit_a64_obs_step(
                         ops,
                         op_count,
                         |recipe|::HostedEntryOperation::A64Initialize {
-                            destination: |recipe|::EntrySymbol { kind: |recipe|::SYM_OBSERVATION_HEADER, index: cursor },
+                            destination: |recipe|::EntrySymbol::ObservationHeader { index: cursor },
                             start: storage[cursor].observation_header_start,
                             length: hdr_len
                         }
@@ -505,7 +505,7 @@ machine emit_a64_obs_step(
                         false -> r0,
                         true -> {
                             let r1: EmitStepResult = emit_a64_obs_write(
-                                |recipe|::EntrySymbol { kind: |recipe|::SYM_OBSERVATION_HEADER, index: cursor },
+                                |recipe|::EntrySymbol::ObservationHeader { index: cursor },
                                 hdr_len,
                                 darwin,
                                 ops,
@@ -515,7 +515,7 @@ machine emit_a64_obs_step(
                                 false -> r1,
                                 true -> {
                                     let r2: EmitStepResult = emit_a64_obs_write(
-                                        |recipe|::EntrySymbol { kind: |recipe|::SYM_PRIVATE_RAM, index: cursor },
+                                        |recipe|::EntrySymbol::PrivateRam { index: cursor },
                                         storage[cursor].extent.contents_bytes,
                                         darwin,
                                         ops,
@@ -547,7 +547,7 @@ machine plan_aarch64(
     match !darwin && target != |tp|::PROFILE_LINUX_ARM64 && storage_count > 0u64 {
         true -> EmitStepResult { status: STATUS_UNSUPPORTED_A64_RECEIVER, op_count: op_count },
         false -> {
-            let r0: EmitStepResult = push_a64_addr(ops, op_count, 9u64, |recipe|::EntrySymbol { kind: |recipe|::SYM_SCRATCH, index: 0u64 });
+            let r0: EmitStepResult = push_a64_addr(ops, op_count, 9u64, |recipe|::EntrySymbol::Scratch);
             match r0.status == STATUS_OK {
                 false -> r0,
                 true -> {
@@ -555,12 +555,7 @@ machine plan_aarch64(
                     match r1.status == STATUS_OK {
                         false -> r1,
                         true -> {
-                            let r2: EmitStepResult = push_a64_addr(
-                                ops,
-                                r1.op_count,
-                                10u64,
-                                |recipe|::EntrySymbol { kind: |recipe|::SYM_STACK_TOP, index: 0u64 }
-                            );
+                            let r2: EmitStepResult = push_a64_addr(ops, r1.op_count, 10u64, |recipe|::EntrySymbol::StackTop);
                             match r2.status == STATUS_OK {
                                 false -> r2,
                                 true -> {
@@ -581,11 +576,7 @@ machine plan_aarch64(
                                                             match r5.status == STATUS_OK {
                                                                 false -> r5,
                                                                 true -> {
-                                                                    let r6: EmitStepResult = push_call(
-                                                                        ops,
-                                                                        r5.op_count,
-                                                                        |recipe|::EntrySymbol { kind: |recipe|::SYM_BODY, index: 0u64 }
-                                                                    );
+                                                                    let r6: EmitStepResult = push_call(ops, r5.op_count, |recipe|::EntrySymbol::Body);
                                                                     match r6.status == STATUS_OK {
                                                                         false -> r6,
                                                                         true -> {
@@ -604,7 +595,7 @@ machine plan_aarch64(
                                                                                         ops,
                                                                                         r7.op_count,
                                                                                         9u64,
-                                                                                        |recipe|::EntrySymbol { kind: |recipe|::SYM_SCRATCH, index: 0u64 }
+                                                                                        |recipe|::EntrySymbol::Scratch
                                                                                     );
                                                                                     match r8.status == STATUS_OK {
                                                                                         false -> r8,
@@ -669,7 +660,7 @@ machine emit_linux_x64_order_step(
                 op_count,
                 |recipe|::X86_REF_ADDRESS,
                 linux_x64_arg_reg(cursor),
-                |recipe|::EntrySymbol { kind: |recipe|::SYM_PRIVATE_RAM, index: slots[cursor] },
+                |recipe|::EntrySymbol::PrivateRam { index: slots[cursor] },
                 0i64
             );
             match r.status == STATUS_OK {
@@ -742,7 +733,7 @@ machine emit_linux_x64_obs_step(
                         ops,
                         op_count,
                         |recipe|::HostedEntryOperation::X86Initialize {
-                            destination: |recipe|::EntrySymbol { kind: |recipe|::SYM_OBSERVATION_HEADER, index: cursor },
+                            destination: |recipe|::EntrySymbol::ObservationHeader { index: cursor },
                             start: storage[cursor].observation_header_start,
                             length: hdr_len
                         }
@@ -751,7 +742,7 @@ machine emit_linux_x64_obs_step(
                         false -> r0,
                         true -> {
                             let r1: EmitStepResult = emit_linux_x64_obs_write(
-                                |recipe|::EntrySymbol { kind: |recipe|::SYM_OBSERVATION_HEADER, index: cursor },
+                                |recipe|::EntrySymbol::ObservationHeader { index: cursor },
                                 hdr_len,
                                 ops,
                                 r0.op_count
@@ -760,7 +751,7 @@ machine emit_linux_x64_obs_step(
                                 false -> r1,
                                 true -> {
                                     let r2: EmitStepResult = emit_linux_x64_obs_write(
-                                        |recipe|::EntrySymbol { kind: |recipe|::SYM_PRIVATE_RAM, index: cursor },
+                                        |recipe|::EntrySymbol::PrivateRam { index: cursor },
                                         storage[cursor].extent.contents_bytes,
                                         ops,
                                         r1.op_count
@@ -786,25 +777,11 @@ machine plan_linux(
     op_count: u64
 ) -> EmitStepResult
     requires storage_count <= storage.length {
-    let r0: EmitStepResult = push_x86_ref(
-        ops,
-        op_count,
-        |recipe|::X86_REF_STORE_RSP,
-        0u64,
-        |recipe|::EntrySymbol { kind: |recipe|::SYM_SCRATCH, index: 0u64 },
-        0i64
-    );
+    let r0: EmitStepResult = push_x86_ref(ops, op_count, |recipe|::X86_REF_STORE_RSP, 0u64, |recipe|::EntrySymbol::Scratch, 0i64);
     match r0.status == STATUS_OK {
         false -> r0,
         true -> {
-            let r1: EmitStepResult = push_x86_ref(
-                ops,
-                r0.op_count,
-                |recipe|::X86_REF_ADDRESS,
-                REG_X86_RSP,
-                |recipe|::EntrySymbol { kind: |recipe|::SYM_STACK_TOP, index: 0u64 },
-                0i64
-            );
+            let r1: EmitStepResult = push_x86_ref(ops, r0.op_count, |recipe|::X86_REF_ADDRESS, REG_X86_RSP, |recipe|::EntrySymbol::StackTop, 0i64);
             match r1.status == STATUS_OK {
                 false -> r1,
                 true -> {
@@ -821,11 +798,7 @@ machine plan_linux(
                                     match r3.status == STATUS_OK {
                                         false -> r3,
                                         true -> {
-                                            let r4: EmitStepResult = push_call(
-                                                ops,
-                                                r3.op_count,
-                                                |recipe|::EntrySymbol { kind: |recipe|::SYM_BODY, index: 0u64 }
-                                            );
+                                            let r4: EmitStepResult = push_call(ops, r3.op_count, |recipe|::EntrySymbol::Body);
                                             match r4.status == STATUS_OK {
                                                 false -> r4,
                                                 true -> {
@@ -858,7 +831,7 @@ machine emit_win_a64_obs_write(
         false -> EmitStepResult { status: STATUS_OBSERVATION_EXCEEDS_U32, op_count: op_count },
         true -> {
             let val: u32 = length as u32;
-            let r0: EmitStepResult = push_a64_addr(ops, op_count, 9u64, |recipe|::EntrySymbol { kind: |recipe|::SYM_SCRATCH, index: 0u64 });
+            let r0: EmitStepResult = push_a64_addr(ops, op_count, 9u64, |recipe|::EntrySymbol::Scratch);
             match r0.status == STATUS_OK {
                 false -> r0,
                 true -> {
@@ -878,11 +851,7 @@ machine emit_win_a64_obs_write(
                                             match r4.status == STATUS_OK {
                                                 false -> r4,
                                                 true -> {
-                                                    let r5: EmitStepResult = push_call(
-                                                        ops,
-                                                        r4.op_count,
-                                                        |recipe|::EntrySymbol { kind: |recipe|::SYM_IMPORT, index: 2u64 }
-                                                    );
+                                                    let r5: EmitStepResult = push_call(ops, r4.op_count, |recipe|::EntrySymbol::Import { index: 2u64 });
                                                     match r5.status == STATUS_OK {
                                                         false -> r5,
                                                         true -> {
@@ -950,7 +919,7 @@ machine emit_win_a64_obs_step(
                         ops,
                         op_count,
                         |recipe|::HostedEntryOperation::A64Initialize {
-                            destination: |recipe|::EntrySymbol { kind: |recipe|::SYM_OBSERVATION_HEADER, index: cursor },
+                            destination: |recipe|::EntrySymbol::ObservationHeader { index: cursor },
                             start: storage[cursor].observation_header_start,
                             length: hdr_len
                         }
@@ -959,7 +928,7 @@ machine emit_win_a64_obs_step(
                         false -> r0,
                         true -> {
                             let r1: EmitStepResult = emit_win_a64_obs_write(
-                                |recipe|::EntrySymbol { kind: |recipe|::SYM_OBSERVATION_HEADER, index: cursor },
+                                |recipe|::EntrySymbol::ObservationHeader { index: cursor },
                                 hdr_len,
                                 ops,
                                 r0.op_count
@@ -968,7 +937,7 @@ machine emit_win_a64_obs_step(
                                 false -> r1,
                                 true -> {
                                     let r2: EmitStepResult = emit_win_a64_obs_write(
-                                        |recipe|::EntrySymbol { kind: |recipe|::SYM_PRIVATE_RAM, index: cursor },
+                                        |recipe|::EntrySymbol::PrivateRam { index: cursor },
                                         storage[cursor].extent.contents_bytes,
                                         ops,
                                         r1.op_count
@@ -992,7 +961,7 @@ machine emit_win_a64_close_one(
     ops: @mutable [|recipe|::HostedEntryOperation],
     op_count: u64
 ) -> EmitStepResult {
-    let r0: EmitStepResult = push_a64_addr(ops, op_count, 9u64, |recipe|::EntrySymbol { kind: |recipe|::SYM_SCRATCH, index: 0u64 });
+    let r0: EmitStepResult = push_a64_addr(ops, op_count, 9u64, |recipe|::EntrySymbol::Scratch);
     match r0.status == STATUS_OK {
         false -> r0,
         true -> {
@@ -1000,7 +969,7 @@ machine emit_win_a64_close_one(
             match r1.status == STATUS_OK {
                 false -> r1,
                 true -> {
-                    let r2: EmitStepResult = push_call(ops, r1.op_count, |recipe|::EntrySymbol { kind: |recipe|::SYM_IMPORT, index: import_index });
+                    let r2: EmitStepResult = push_call(ops, r1.op_count, |recipe|::EntrySymbol::Import { index: import_index });
                     match r2.status == STATUS_OK {
                         false -> r2,
                         true -> {
@@ -1028,7 +997,7 @@ machine plan_windows_aarch64(
     match r0.status == STATUS_OK {
         false -> r0,
         true -> {
-            let r1: EmitStepResult = push_a64_addr(ops, r0.op_count, 9u64, |recipe|::EntrySymbol { kind: |recipe|::SYM_SCRATCH, index: 0u64 });
+            let r1: EmitStepResult = push_a64_addr(ops, r0.op_count, 9u64, |recipe|::EntrySymbol::Scratch);
             match r1.status == STATUS_OK {
                 false -> r1,
                 true -> {
@@ -1040,7 +1009,7 @@ machine plan_windows_aarch64(
                             match r3.status == STATUS_OK {
                                 false -> r3,
                                 true -> {
-                                    let r4: EmitStepResult = push_call(ops, r3.op_count, |recipe|::EntrySymbol { kind: |recipe|::SYM_IMPORT, index: 0u64 });
+                                    let r4: EmitStepResult = push_call(ops, r3.op_count, |recipe|::EntrySymbol::Import { index: 0u64 });
                                     match r4.status == STATUS_OK {
                                         false -> r4,
                                         true -> {
@@ -1075,7 +1044,7 @@ machine plan_windows_aarch64(
                                                                                     let r10: EmitStepResult = push_call(
                                                                                         ops,
                                                                                         r9.op_count,
-                                                                                        |recipe|::EntrySymbol { kind: |recipe|::SYM_IMPORT, index: 1u64 }
+                                                                                        |recipe|::EntrySymbol::Import { index: 1u64 }
                                                                                     );
                                                                                     match r10.status == STATUS_OK {
                                                                                         false -> r10,
@@ -1119,7 +1088,7 @@ machine plan_windows_aarch64_body(
             match r1.status == STATUS_OK {
                 false -> r1,
                 true -> {
-                    let r2: EmitStepResult = push_a64_addr(ops, r1.op_count, 9u64, |recipe|::EntrySymbol { kind: |recipe|::SYM_SCRATCH, index: 0u64 });
+                    let r2: EmitStepResult = push_a64_addr(ops, r1.op_count, 9u64, |recipe|::EntrySymbol::Scratch);
                     match r2.status == STATUS_OK {
                         false -> r2,
                         true -> {
@@ -1127,12 +1096,7 @@ machine plan_windows_aarch64_body(
                             match r3.status == STATUS_OK {
                                 false -> r3,
                                 true -> {
-                                    let r4: EmitStepResult = push_a64_addr(
-                                        ops,
-                                        r3.op_count,
-                                        10u64,
-                                        |recipe|::EntrySymbol { kind: |recipe|::SYM_STACK_TOP, index: 0u64 }
-                                    );
+                                    let r4: EmitStepResult = push_a64_addr(ops, r3.op_count, 10u64, |recipe|::EntrySymbol::StackTop);
                                     match r4.status == STATUS_OK {
                                         false -> r4,
                                         true -> {
@@ -1184,11 +1148,11 @@ machine plan_windows_aarch64_tail(
     op_count: u64
 ) -> EmitStepResult
     requires storage_count <= storage.length {
-    let r0: EmitStepResult = push_call(ops, op_count, |recipe|::EntrySymbol { kind: |recipe|::SYM_BODY, index: 0u64 });
+    let r0: EmitStepResult = push_call(ops, op_count, |recipe|::EntrySymbol::Body);
     match r0.status == STATUS_OK {
         false -> r0,
         true -> {
-            let r1: EmitStepResult = push_a64_addr(ops, r0.op_count, 9u64, |recipe|::EntrySymbol { kind: |recipe|::SYM_SCRATCH, index: 0u64 });
+            let r1: EmitStepResult = push_a64_addr(ops, r0.op_count, 9u64, |recipe|::EntrySymbol::Scratch);
             match r1.status == STATUS_OK {
                 false -> r1,
                 true -> {
@@ -1228,7 +1192,7 @@ machine plan_windows_aarch64_tail(
                                                                                 ops,
                                                                                 r8.op_count,
                                                                                 9u64,
-                                                                                |recipe|::EntrySymbol { kind: |recipe|::SYM_SCRATCH, index: 0u64 }
+                                                                                |recipe|::EntrySymbol::Scratch
                                                                             );
                                                                             match r9.status == STATUS_OK {
                                                                                 false -> r9,
@@ -1289,7 +1253,7 @@ machine emit_win_x64_order_step(
                 op_count,
                 |recipe|::X86_REF_ADDRESS,
                 win_x64_arg_reg(cursor),
-                |recipe|::EntrySymbol { kind: |recipe|::SYM_PRIVATE_RAM, index: slots[cursor] },
+                |recipe|::EntrySymbol::PrivateRam { index: slots[cursor] },
                 0i64
             );
             match r0.status == STATUS_OK {
@@ -1319,14 +1283,7 @@ machine emit_win_x64_obs_write(
         false -> EmitStepResult { status: STATUS_OBSERVATION_EXCEEDS_U32, op_count: op_count },
         true -> {
             let bytes: u32 = length as u32;
-            let r0: EmitStepResult = push_x86_ref(
-                ops,
-                op_count,
-                |recipe|::X86_REF_LOAD_RCX,
-                0u64,
-                |recipe|::EntrySymbol { kind: |recipe|::SYM_SCRATCH, index: 0u64 },
-                8i64
-            );
+            let r0: EmitStepResult = push_x86_ref(ops, op_count, |recipe|::X86_REF_LOAD_RCX, 0u64, |recipe|::EntrySymbol::Scratch, 8i64);
             match r0.status == STATUS_OK {
                 false -> r0,
                 true -> {
@@ -1342,11 +1299,7 @@ machine emit_win_x64_obs_write(
                                     match r3.status == STATUS_OK {
                                         false -> r3,
                                         true -> {
-                                            let r4: EmitStepResult = push_call(
-                                                ops,
-                                                r3.op_count,
-                                                |recipe|::EntrySymbol { kind: |recipe|::SYM_IMPORT, index: 2u64 }
-                                            );
+                                            let r4: EmitStepResult = push_call(ops, r3.op_count, |recipe|::EntrySymbol::Import { index: 2u64 });
                                             match r4.status == STATUS_OK {
                                                 false -> r4,
                                                 true -> {
@@ -1406,7 +1359,7 @@ machine emit_win_x64_obs_step(
                         ops,
                         op_count,
                         |recipe|::HostedEntryOperation::X86Initialize {
-                            destination: |recipe|::EntrySymbol { kind: |recipe|::SYM_OBSERVATION_HEADER, index: cursor },
+                            destination: |recipe|::EntrySymbol::ObservationHeader { index: cursor },
                             start: storage[cursor].observation_header_start,
                             length: hdr_len
                         }
@@ -1415,7 +1368,7 @@ machine emit_win_x64_obs_step(
                         false -> r0,
                         true -> {
                             let r1: EmitStepResult = emit_win_x64_obs_write(
-                                |recipe|::EntrySymbol { kind: |recipe|::SYM_OBSERVATION_HEADER, index: cursor },
+                                |recipe|::EntrySymbol::ObservationHeader { index: cursor },
                                 hdr_len,
                                 ops,
                                 r0.op_count
@@ -1424,7 +1377,7 @@ machine emit_win_x64_obs_step(
                                 false -> r1,
                                 true -> {
                                     let r2: EmitStepResult = emit_win_x64_obs_write(
-                                        |recipe|::EntrySymbol { kind: |recipe|::SYM_PRIVATE_RAM, index: cursor },
+                                        |recipe|::EntrySymbol::PrivateRam { index: cursor },
                                         storage[cursor].extent.contents_bytes,
                                         ops,
                                         r1.op_count
@@ -1448,18 +1401,11 @@ machine emit_win_x64_close_one(
     ops: @mutable [|recipe|::HostedEntryOperation],
     op_count: u64
 ) -> EmitStepResult {
-    let r0: EmitStepResult = push_x86_ref(
-        ops,
-        op_count,
-        |recipe|::X86_REF_LOAD_RCX,
-        0u64,
-        |recipe|::EntrySymbol { kind: |recipe|::SYM_SCRATCH, index: 0u64 },
-        8i64
-    );
+    let r0: EmitStepResult = push_x86_ref(ops, op_count, |recipe|::X86_REF_LOAD_RCX, 0u64, |recipe|::EntrySymbol::Scratch, 8i64);
     match r0.status == STATUS_OK {
         false -> r0,
         true -> {
-            let r1: EmitStepResult = push_call(ops, r0.op_count, |recipe|::EntrySymbol { kind: |recipe|::SYM_IMPORT, index: import_index });
+            let r1: EmitStepResult = push_call(ops, r0.op_count, |recipe|::EntrySymbol::Import { index: import_index });
             match r1.status == STATUS_OK {
                 false -> r1,
                 true -> {
@@ -1490,14 +1436,7 @@ machine plan_windows_x64(
     op_count: u64
 ) -> EmitStepResult
     requires storage_count <= storage.length {
-    let r0: EmitStepResult = push_x86_ref(
-        ops,
-        op_count,
-        |recipe|::X86_REF_STORE_RSP,
-        0u64,
-        |recipe|::EntrySymbol { kind: |recipe|::SYM_SCRATCH, index: 0u64 },
-        0i64
-    );
+    let r0: EmitStepResult = push_x86_ref(ops, op_count, |recipe|::X86_REF_STORE_RSP, 0u64, |recipe|::EntrySymbol::Scratch, 0i64);
     match r0.status == STATUS_OK {
         false -> r0,
         true -> {
@@ -1513,7 +1452,7 @@ machine plan_windows_x64(
                             match r3.status == STATUS_OK {
                                 false -> r3,
                                 true -> {
-                                    let r4: EmitStepResult = push_call(ops, r3.op_count, |recipe|::EntrySymbol { kind: |recipe|::SYM_IMPORT, index: 0u64 });
+                                    let r4: EmitStepResult = push_call(ops, r3.op_count, |recipe|::EntrySymbol::Import { index: 0u64 });
                                     match r4.status == STATUS_OK {
                                         false -> r4,
                                         true -> {
@@ -1579,7 +1518,7 @@ machine plan_windows_x64_open(
                             match r3.status == STATUS_OK {
                                 false -> r3,
                                 true -> {
-                                    let r4: EmitStepResult = push_call(ops, r3.op_count, |recipe|::EntrySymbol { kind: |recipe|::SYM_IMPORT, index: 1u64 });
+                                    let r4: EmitStepResult = push_call(ops, r3.op_count, |recipe|::EntrySymbol::Import { index: 1u64 });
                                     match r4.status == STATUS_OK {
                                         false -> r4,
                                         true -> {
@@ -1596,7 +1535,7 @@ machine plan_windows_x64_open(
                                                                 r6.op_count,
                                                                 |recipe|::X86_REF_STORE_RAX,
                                                                 0u64,
-                                                                |recipe|::EntrySymbol { kind: |recipe|::SYM_SCRATCH, index: 0u64 },
+                                                                |recipe|::EntrySymbol::Scratch,
                                                                 8i64
                                                             );
                                                             match r7.status == STATUS_OK {
@@ -1626,14 +1565,7 @@ machine plan_windows_x64_body(
     op_count: u64
 ) -> EmitStepResult
     requires storage_count <= storage.length {
-    let r0: EmitStepResult = push_x86_ref(
-        ops,
-        op_count,
-        |recipe|::X86_REF_ADDRESS,
-        REG_X86_RSP,
-        |recipe|::EntrySymbol { kind: |recipe|::SYM_STACK_TOP, index: 0u64 },
-        0i64
-    );
+    let r0: EmitStepResult = push_x86_ref(ops, op_count, |recipe|::X86_REF_ADDRESS, REG_X86_RSP, |recipe|::EntrySymbol::StackTop, 0i64);
     match r0.status == STATUS_OK {
         false -> r0,
         true -> {
@@ -1672,18 +1604,11 @@ machine plan_windows_x64_tail(
     op_count: u64
 ) -> EmitStepResult
     requires storage_count <= storage.length {
-    let r0: EmitStepResult = push_call(ops, op_count, |recipe|::EntrySymbol { kind: |recipe|::SYM_BODY, index: 0u64 });
+    let r0: EmitStepResult = push_call(ops, op_count, |recipe|::EntrySymbol::Body);
     match r0.status == STATUS_OK {
         false -> r0,
         true -> {
-            let r1: EmitStepResult = push_x86_ref(
-                ops,
-                r0.op_count,
-                |recipe|::X86_REF_LOAD_RSP,
-                0u64,
-                |recipe|::EntrySymbol { kind: |recipe|::SYM_SCRATCH, index: 0u64 },
-                0i64
-            );
+            let r1: EmitStepResult = push_x86_ref(ops, r0.op_count, |recipe|::X86_REF_LOAD_RSP, 0u64, |recipe|::EntrySymbol::Scratch, 0i64);
             match r1.status == STATUS_OK {
                 false -> r1,
                 true -> {
@@ -1724,7 +1649,7 @@ machine plan_windows_x64_tail(
                                                                                 r8.op_count,
                                                                                 |recipe|::X86_REF_LOAD_RSP,
                                                                                 0u64,
-                                                                                |recipe|::EntrySymbol { kind: |recipe|::SYM_SCRATCH, index: 0u64 },
+                                                                                |recipe|::EntrySymbol::Scratch,
                                                                                 0i64
                                                                             );
                                                                             match r9.status == STATUS_OK {
@@ -2338,25 +2263,11 @@ machine plan_owned_stack_x64(
     ops: @mutable [|recipe|::HostedEntryOperation],
     op_count: u64
 ) -> EmitStepResult {
-    let r0: EmitStepResult = push_x86_ref(
-        ops,
-        op_count,
-        |recipe|::X86_REF_STORE_RSP,
-        0u64,
-        |recipe|::EntrySymbol { kind: |recipe|::SYM_SCRATCH, index: 0u64 },
-        0i64
-    );
+    let r0: EmitStepResult = push_x86_ref(ops, op_count, |recipe|::X86_REF_STORE_RSP, 0u64, |recipe|::EntrySymbol::Scratch, 0i64);
     match r0.status == STATUS_OK {
         false -> r0,
         true -> {
-            let r1: EmitStepResult = push_x86_ref(
-                ops,
-                r0.op_count,
-                |recipe|::X86_REF_ADDRESS,
-                REG_X86_RSP,
-                |recipe|::EntrySymbol { kind: |recipe|::SYM_STACK_TOP, index: 0u64 },
-                0i64
-            );
+            let r1: EmitStepResult = push_x86_ref(ops, r0.op_count, |recipe|::X86_REF_ADDRESS, REG_X86_RSP, |recipe|::EntrySymbol::StackTop, 0i64);
             match r1.status == STATUS_OK {
                 false -> r1,
                 true -> {
@@ -2367,7 +2278,7 @@ machine plan_owned_stack_x64(
                     match r2.status == STATUS_OK {
                         false -> r2,
                         true -> {
-                            let r3: EmitStepResult = push_call(ops, r2.op_count, |recipe|::EntrySymbol { kind: |recipe|::SYM_BODY, index: 0u64 });
+                            let r3: EmitStepResult = push_call(ops, r2.op_count, |recipe|::EntrySymbol::Body);
                             match r3.status == STATUS_OK {
                                 false -> r3,
                                 true -> {
@@ -2376,7 +2287,7 @@ machine plan_owned_stack_x64(
                                         r3.op_count,
                                         |recipe|::X86_REF_LOAD_RSP,
                                         0u64,
-                                        |recipe|::EntrySymbol { kind: |recipe|::SYM_SCRATCH, index: 0u64 },
+                                        |recipe|::EntrySymbol::Scratch,
                                         0i64
                                     );
                                     match r4.status == STATUS_OK {

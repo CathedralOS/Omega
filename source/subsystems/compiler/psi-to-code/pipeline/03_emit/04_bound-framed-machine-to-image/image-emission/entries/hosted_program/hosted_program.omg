@@ -1,3 +1,4 @@
+use {machine_code_core}/encoding/encoding_records.omg as mc;
 use {physical_recipes}/hosted_entry.omg as hosted;
 use {backend_target}/target_profile.omg as tp;
 // Hosted loader entry verification and hosted program entry placement/fixup rules.
@@ -301,16 +302,16 @@ public machine matches_hosted_loader_entry(
 }
 
 public machine is_internal_body_fixup(
-    destination: |hosted|::EntrySymbol,
+    fixup: |mc|::EntryFixup,
     mode: |hosted|::HostedEntryMode,
     profile: u8
 ) -> bool8 {
     let target: |tp|::NativeTarget = |tp|::profile_native_target(profile, |tp|::target_linux_x64());
-    destination.kind == |hosted|::SYM_BODY && destination.index == 0 && select_entry_surface(mode, profile).ok && match mode {
-        |hosted|::HostedEntryMode::Receiver -> target.architecture == |tp|::ARCH_AARCH64,
-        |hosted|::HostedEntryMode::LoaderStack { mapping_bytes } -> true,
-        |hosted|::HostedEntryMode::LinuxArguments { mapping_bytes } -> true,
-        |hosted|::HostedEntryMode::OwnedStack -> true
+    (fixup.destination in |hosted|::EntrySymbol::Body) && select_entry_surface(mode, profile).ok && match fixup.kind {
+        |mc|::EntryFixupKind::X86Relative32 -> target.architecture == |tp|::ARCH_X86_64 && !(mode in |hosted|::HostedEntryMode::Receiver),
+        |mc|::EntryFixupKind::Aarch64Branch26 -> target.architecture == |tp|::ARCH_AARCH64,
+        |mc|::EntryFixupKind::Aarch64Page21 -> false,
+        |mc|::EntryFixupKind::Aarch64PageOffset12 -> false
     }
 }
 
@@ -374,7 +375,7 @@ machine installed_surface(
     let invalid: U64Result = U64Result { ok: false, value: SURFACE_NONE };
     transition {
         !unit.ok -> invalid,
-        receiver && (target == |tp|::PROFILE_WINDOWS_X64 || target == |tp|::PROFILE_WINDOWS_ARM64) -> U64Result { ok: true, value: SURFACE_WINDOWS_RECEIVER },
+        receiver && |tp|::profile_imports_through_pe(target) -> U64Result { ok: true, value: SURFACE_WINDOWS_RECEIVER },
         receiver && target == |tp|::PROFILE_LINUX_X64 -> U64Result { ok: true, value: SURFACE_LINUX_RECEIVER },
         target == |tp|::PROFILE_MACOS_ARM64 || target == |tp|::PROFILE_MACOS_X64 -> U64Result { ok: true, value: SURFACE_DARWIN_RECEIVER },
         target == |tp|::PROFILE_LINUX_ARM64 -> U64Result { ok: true, value: SURFACE_LINUX_ARM64_RECEIVER },
