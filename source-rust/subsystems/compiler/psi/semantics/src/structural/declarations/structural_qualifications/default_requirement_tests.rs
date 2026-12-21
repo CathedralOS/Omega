@@ -306,7 +306,7 @@ fn byte_check_scaling_without_changes() {
     }
 }
 
-fn domain(carrier: StructuralTypeId) -> StructuralDomainDeclaration {
+pub(super) fn domain(carrier: StructuralTypeId) -> StructuralDomainDeclaration {
     let subject = PlaceId::new(9).unwrap();
     StructuralDomainDeclaration {
         required_memberships: Some(Vec::new()),

@@ -624,7 +624,7 @@ impl Permissions<'_, '_> {
             || !header.program_local_root_introductions.is_empty()
             || matches!(&header.result, terminal_psi::BoundaryMachineResult::Structural(result)
                 if !result.qualifications.is_empty() || !result.projected_qualifications.is_empty()
-                    || !has_closed_envelope || type_has_governed_scalar(self.module, result.structural_type) || !inline_data(types, result.structural_type))
+                    || !has_closed_envelope || self.governed_scalars.contains(result.structural_type) || !inline_data(types, result.structural_type))
             || header.structural_parameters.len() != structural_arguments.len()
             || structural_arguments.len() != call.argument_contents.len()
         {
@@ -669,7 +669,7 @@ impl Permissions<'_, '_> {
                             .map(|row| row.domain),
                     )
                     .any(|domain| has_operation_rules(self.module, domain))
-                || type_has_governed_scalar(self.module, formal.structural_type)
+                || self.governed_scalars.contains(formal.structural_type)
             {
                 return None;
             }
@@ -841,7 +841,7 @@ impl Permissions<'_, '_> {
                     .chain(result.projected_qualifications.iter().map(|row| row.domain))
                     .all(|domain| !has_operation_rules(self.module, domain))
                     && (!has_mutable_input || inline_data(types, result.structural_type))
-                    && !type_has_governed_scalar(self.module, result.structural_type)
+                    && !self.governed_scalars.contains(result.structural_type)
                     && crate::borrowed_result_leaves(
                         types,
                         result.structural_type,
@@ -887,7 +887,7 @@ impl Permissions<'_, '_> {
                             .map(|row| row.domain),
                     )
                     .any(|domain| has_operation_rules(self.module, domain))
-                || type_has_governed_scalar(self.module, formal.structural_type)
+                || self.governed_scalars.contains(formal.structural_type)
             {
                 return None;
             }

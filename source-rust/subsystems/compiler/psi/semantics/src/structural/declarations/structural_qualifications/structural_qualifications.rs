@@ -397,32 +397,37 @@ impl<'a> Declared<'a> {
                 "a physical structural root is declared twice",
             );
         }
-        let mut merged = Vec::with_capacity(declared.len() + extra.len());
-        let mut existing = declared.into_iter().peekable();
-        let mut extra = extra.into_iter().peekable();
-        while existing.peek().is_some() || extra.peek().is_some() {
-            match (existing.peek(), extra.peek()) {
-                (Some((left, _, _)), Some((right, _))) if left == right => {
-                    let row = existing.next().expect("declared row");
-                    let physical = extra.next().expect("physical row");
-                    if row.1 != physical.1 {
-                        return malformed(
-                            Some(machine.id),
-                            "a physical root has a different declared carrier",
-                        );
+        let merged = if extra.is_empty() {
+            declared
+        } else {
+            let mut merged = Vec::with_capacity(declared.len() + extra.len());
+            let mut existing = declared.into_iter().peekable();
+            let mut extra = extra.into_iter().peekable();
+            while existing.peek().is_some() || extra.peek().is_some() {
+                match (existing.peek(), extra.peek()) {
+                    (Some((left, _, _)), Some((right, _))) if left == right => {
+                        let row = existing.next().expect("declared row");
+                        let physical = extra.next().expect("physical row");
+                        if row.1 != physical.1 {
+                            return malformed(
+                                Some(machine.id),
+                                "a physical root has a different declared carrier",
+                            );
+                        }
+                        merged.push(row);
                     }
-                    merged.push(row);
-                }
-                (Some((left, _, _)), Some((right, _))) if left < right => {
-                    merged.push(existing.next().expect("declared row"));
-                }
-                (Some(_), None) => merged.push(existing.next().expect("declared row")),
-                _ => {
-                    let (place, ty) = extra.next().expect("physical row");
-                    merged.push((place, ty, Memberships::default()));
+                    (Some((left, _, _)), Some((right, _))) if left < right => {
+                        merged.push(existing.next().expect("declared row"));
+                    }
+                    (Some(_), None) => merged.push(existing.next().expect("declared row")),
+                    _ => {
+                        let (place, ty) = extra.next().expect("physical row");
+                        merged.push((place, ty, Memberships::default()));
+                    }
                 }
             }
-        }
+            merged
+        };
         Ok(Self {
             partition_casts: std::cell::OnceCell::new(),
             machine,
@@ -804,24 +809,68 @@ fn validate_shape_from_facts_all(
 ) -> Result<(), Vec<StructuralQualificationError>> {
     let module = rows.module();
     let mut errors = Vec::new();
+    #[cfg(test)]
+    let declaration_start = std::time::Instant::now();
     #[cfg(feature = "publication-profile")]
     let declarations = crate::publication_profile::DECLARATIONS.start(module.machines.len());
     let changes_index = machine_validation::MachineChangesIndex::new(
         &module.types.structural_qualification_changes,
     );
-    for machine in &module.machines {
-        if let Err(error) = validate_machine(
+    // All machines see the same immutable type contracts. A failed preparation
+    // cannot establish the empty-return exception for any of them.
+    let inhabitation = std::sync::OnceLock::new();
+    let mut permissions = operation_permissions::PermissionRoots::new(module);
+    let check = |machine: &TerminalMachine| {
+        let places = match Declared::new(machine) {
+            Ok(places) => places,
+            Err(error) => {
+                // Permission discovery skips bodyless declarations and
+                // stops at its first malformed inventory. Transfer checking
+                // still reports every machine's error.
+                return if machine.blocks.is_empty() {
+                    Ok((Some(error), None))
+                } else {
+                    Err(error)
+                };
+            }
+        };
+        let root = permissions.select(&places);
+        let error = validate_machine(
             rows,
-            machine,
+            places,
             changes_index.for_machine(machine.id),
             facts,
+            &inhabitation,
             None,
-        ) {
-            errors.push(error);
+        )
+        .err();
+        Ok((error, root))
+    };
+    let results: Vec<_> = if worker_budget::current_workers() > 1 && module.machines.len() >= 2 {
+        use worker_budget::prelude::*;
+        module.machines.par_iter().map(check).collect()
+    } else {
+        module.machines.iter().map(check).collect()
+    };
+    for result in results {
+        match result {
+            Ok((error, root)) => {
+                errors.extend(error);
+                permissions.record(Ok(root));
+            }
+            Err(error) => {
+                errors.push(error.clone());
+                permissions.record(Err(error));
+            }
         }
     }
     #[cfg(feature = "publication-profile")]
     drop(declarations);
+    #[cfg(test)]
+    operation_permissions::qualification_benchmark::DECLARATION_NS.store(
+        declaration_start.elapsed().as_nanos() as usize,
+        std::sync::atomic::Ordering::Relaxed,
+    );
     #[cfg(feature = "publication-profile")]
     let routed = crate::publication_profile::ROUTED.start(module.machines.len());
     if let Err(error) = validate_routed_replacements(rows) {
@@ -830,6 +879,7 @@ fn validate_shape_from_facts_all(
     #[cfg(feature = "publication-profile")]
     drop(routed);
     if let Err(mut permission_errors) = operation_permissions::validate_all(
+        permissions,
         rows,
         static_parameters,
         source_witnesses,
@@ -1041,12 +1091,17 @@ fn validate_from(rows: &DescriptorRowSource<'_, '_>) -> Judged<()> {
     let changes_index = machine_validation::MachineChangesIndex::new(
         &module.types.structural_qualification_changes,
     );
+    let inhabitation = std::sync::OnceLock::new();
+    let mut permissions = operation_permissions::PermissionRoots::new(module);
     for machine in &module.machines {
+        let places = Declared::new(machine)?;
+        permissions.record(Ok(permissions.select(&places)));
         if validate_machine(
             rows,
-            machine,
+            places,
             changes_index.for_machine(machine.id),
             &facts,
+            &inhabitation,
             Some(&mut analysis),
         )?
         .iter()
@@ -1059,7 +1114,7 @@ fn validate_from(rows: &DescriptorRowSource<'_, '_>) -> Judged<()> {
         }
     }
     validate_routed_replacements(rows)?;
-    operation_permissions::validate(rows, &[], &[], &[])?;
+    operation_permissions::validate(permissions, rows, &[], &[], &[])?;
     validate_change_owners(module)
 }
 

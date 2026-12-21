@@ -500,12 +500,14 @@ fn scalar_lookup<'a>(
 
 pub(super) fn validate_machine(
     rows: &DescriptorRowSource<'_, '_>,
-    machine: &TerminalMachine,
+    places: Declared<'_>,
     changes: &[&terminal_psi::StructuralQualificationChange],
     facts: &crate::membership_facts::MembershipFacts,
+    inhabitation: &std::sync::OnceLock<Option<crate::inhabitation::Inhabitation>>,
     mut incoming: Option<&mut crate::descriptor_results::DescriptorAnalysis<'_>>,
 ) -> Judged<Vec<(EdgeId, bool)>> {
     let module = rows.module();
+    let machine = places.machine;
     let field_keeps_domains = |operation: &terminal_psi::Operation,
                                field: Option<StructuralFieldId>,
                                public: &Memberships,
@@ -527,13 +529,13 @@ pub(super) fn validate_machine(
                     })
     };
     let scalar = scalar_lookup(machine);
-    let places = Declared::new(machine)?;
     let types = rows.type_index();
     let id = Some(machine.id);
     validate_declared(module, types, &places)?;
     let mut used = vec![false; changes.len()];
     let mut byte_establishments = Vec::new();
     let mut provisional = Vec::new();
+    let return_sources = std::cell::OnceCell::new();
     for block in &machine.blocks {
         for (edge, target, arguments) in block.terminator.successor_edge_transfers() {
             let Some(target) = machine.block(&target) else {
@@ -626,19 +628,29 @@ pub(super) fn validate_machine(
         {
             let uninhabited_other = machine.structural_place_type(*source)
                 != Some(result.structural_type)
-                && crate::inhabitation::Inhabitation::prepare(
-                    &crate::inhabitation::TerminalContracts::from_slice(
-                        &module.types.structural_types,
-                    ),
-                )
-                .ok()
-                .zip(crate::normal_completion::ReturnSources::new(machine).ok())
-                .and_then(|(inhabitation, sources)| {
-                    sources
-                        .is_uninhabited_return(&block.terminator, &inhabitation)
+                && inhabitation
+                    .get_or_init(|| {
+                        #[cfg(test)]
+                        operation_permissions::qualification_benchmark::PREPARATIONS
+                            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        crate::inhabitation::Inhabitation::prepare(
+                            &crate::inhabitation::TerminalContracts::from_slice(
+                                &module.types.structural_types,
+                            ),
+                        )
                         .ok()
-                })
-                .unwrap_or(false);
+                    })
+                    .as_ref()
+                    .zip(
+                        return_sources
+                            .get_or_init(|| {
+                                crate::normal_completion::ReturnSources::new(machine).ok()
+                            })
+                            .as_ref(),
+                    )
+                    .is_some_and(|(types, sources)| {
+                        sources.is_uninhabited_return(&block.terminator, types) == Ok(true)
+                    });
             if !uninhabited_other {
                 require_exact(
                     &places,
