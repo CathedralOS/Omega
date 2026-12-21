@@ -1,0 +1,18 @@
+data Counts [copy] {
+    used: u64;
+}
+
+machine increment(counts: Counts, index: u64, limit: u64) -> u64
+    requires counts.used <= index {
+    match index <= limit {
+        true -> counts.used + 1u64,
+        false -> 0u64
+    }
+}
+
+public machine main() -> u8 {
+    match increment(Counts { used: 41u64 }, 41u64, 42u64) == 42u64 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}

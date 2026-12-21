@@ -4496,6 +4496,18 @@ machine OmegaScalarCompiler::prove_index_at_length(@mutable self, source: @[u8],
         let literal: i32 = ((raw_lit >= 0) * raw_lit) + ((raw_lit < 0) * self.interval_literal(index));
         transition (literal >= 0) && (literal <= 2147483647 - strict) {
             true -> literal_check(literal)
+            _ -> offset_bound(self.literal_offset_upper(index))
+        }
+    }
+    machine offset_bound(upper: i32) {
+        transition self.position_fits_slice(state_index, before, index, slot, strict) {
+            1 -> 1
+            _ -> literal_offset(upper)
+        }
+    }
+    machine literal_offset(upper: i32) {
+        transition (upper >= 0) && (upper <= 2147483647 - strict) {
+            true -> literal_check(upper)
             _ -> same_length()
         }
     }
@@ -5421,8 +5433,41 @@ machine OmegaScalarCompiler::prove_index_at_length(@mutable self, source: @[u8],
     machine bound_row(cursor: i32, row: OmegaEntryBound) {
         transition row.kind {
             OmegaEntryBoundKind::Interval -> check_minimum(cursor, row)
+            OmegaEntryBoundKind::VariableSum{limit, relation} -> sum_index(cursor, row, limit, relation)
             OmegaEntryBoundKind::SliceExtent{term, relation, fact_width} -> check_extent_minimum(cursor, row, term, relation)
             _ -> next_bound(cursor + 1)
+        }
+    }
+    // For end == start + size the two entry facts share the same
+    // parameter identities. Only the endpoint and descriptor are reread.
+    machine sum_index(cursor: i32, row: OmegaEntryBound, limit: i32, relation: OmegaSumRelation) {
+        transition (omega_sum_entails(relation, OmegaSumRelation::Equal) == 1) &&
+            (self.sum_operand(state_index, self.immutable_value_source(index)) == limit) &&
+            (limit >= 0) && (self.preserve_entry_place(state_index, before, limit, 0) == 1) {
+            true -> sum_extent(cursor, row.root, row.right, 0)
+            _ -> next_bound(cursor + 1)
+        }
+    }
+    machine sum_extent(cursor: i32, left: i32, right: i32, candidate: i32) {
+        transition candidate < self.bound_count[state_index] {
+            true -> extent_row(cursor, left, right, candidate, self.entry_bounds[self.bound_first[state_index] + candidate])
+            _ -> next_bound(cursor + 1)
+        }
+    }
+    machine extent_row(cursor: i32, left: i32, right: i32, candidate: i32, row: OmegaEntryBound) {
+        transition row.kind {
+            OmegaEntryBoundKind::SliceExtent{term, relation, width} ->
+                extent_match(cursor, left, right, candidate, row, term, relation, width)
+            _ -> sum_extent(cursor, left, right, candidate + 1)
+        }
+    }
+    machine extent_match(cursor: i32, left: i32, right: i32, candidate: i32, row: OmegaEntryBound,
+        term: i32, relation: OmegaSumRelation, width: i32) {
+        transition (row.root == slot) && (row.offset == 8) && (width == 64) &&
+            ((strict == 0) || (omega_sum_entails(relation, OmegaSumRelation::Strict) == 1)) &&
+            (self.same_parameter_sum(self.equation_terms[term], left, right) == 1) {
+            true -> 1
+            _ -> sum_extent(cursor, left, right, candidate + 1)
         }
     }
     machine check_extent_minimum(cursor: i32, row: OmegaEntryBound, term: i32, relation: OmegaSumRelation) {
@@ -5508,6 +5553,13 @@ machine OmegaScalarCompiler::prove_index_at_length(@mutable self, source: @[u8],
         }
     }
     machine rf_len_bound(lroot: i32, origin: i32, fld: i32, callee: i32, crow: OmegaCallExpressionSyntax, offset: i32, b: OmegaResultFieldBound) {
+        transition (strict == 0) && (fld == -1) && (b.field == -1) && (b.is_slice_len == 39) &&
+            (b.guard_value == 0) && (self.sum_within_forwarded_slice(callee, crow, b, slot) == 1) {
+            true -> 1
+            _ -> rf_len_direct(lroot, origin, fld, callee, crow, offset, b)
+        }
+    }
+    machine rf_len_direct(lroot: i32, origin: i32, fld: i32, callee: i32, crow: OmegaCallExpressionSyntax, offset: i32, b: OmegaResultFieldBound) {
         transition (b.field == fld) && (b.is_slice_len == 1) &&
             (b.param_offset >= 0) && (b.param_offset < crow.argument_count) &&
             ((b.outer_field < 0) ||
@@ -9322,4 +9374,49 @@ machine OmegaScalarCompiler::stable_subrange_floor(
         (self.stable_predicate(state, start) == 1) && (self.stable_predicate(state, end) == 1) &&
         (((guard >= 0) && (self.guard_implies(goal, guard, truth) == 1)) ||
          (self.statement_arm_stable_goal(state, before, goal) == 1));
+}
+
+// A verified result <= a + b also fits a forwarded slice when the
+// callee required the same two scalar parameters to fit that slice.
+machine OmegaScalarCompiler::sum_within_forwarded_slice(
+    @mutable self, callee: i32, call: OmegaCallExpressionSyntax, bound: OmegaResultFieldBound, slice: i32
+) -> i32 {
+    let first: i32 = self.state_first_parameter(callee);
+    transition (bound.outer_field >= 0) && (bound.outer_field < call.argument_count) &&
+        (bound.param_offset >= 0) && (bound.param_offset < call.argument_count) {
+        true -> scan(first, self.bound_first[callee], self.bound_count[callee])
+        _ -> 0
+    }
+    machine scan(first: i32, cursor: i32, count: i32) {
+        transition count > 0 {
+            true -> inspect(first, cursor, count, self.entry_bounds[cursor])
+            _ -> 0
+        }
+    }
+    machine inspect(first: i32, cursor: i32, count: i32, row: OmegaEntryBound) {
+        transition row.kind {
+            OmegaEntryBoundKind::SliceExtent{term, relation, width} -> extent(first, cursor, count, row, term, width)
+            _ -> scan(first, cursor + 1, count - 1)
+        }
+    }
+    machine extent(first: i32, cursor: i32, count: i32, row: OmegaEntryBound, term: i32, width: i32) {
+        transition (width == 64) && (row.offset == 8) && (row.root >= first) &&
+            (row.root - first < call.argument_count) &&
+            (self.arg_forwards_slice(self.parser.call_arguments[call.first_argument + (row.root - first)], slice) == 1) &&
+            (self.same_parameter_sum(self.equation_terms[term], first + bound.outer_field, first + bound.param_offset) == 1) {
+            true -> 1
+            _ -> scan(first, cursor + 1, count - 1)
+        }
+    }
+}
+
+machine OmegaScalarCompiler::same_parameter_sum(
+    @mutable self, node: OmegaEquationTerm, left: i32, right: i32
+) -> i32 {
+    transition node {
+        OmegaEquationTerm::Addition{first, second} ->
+            ((self.term_is_param_slot(first, left) == 1) && (self.term_is_param_slot(second, right) == 1)) ||
+            ((self.term_is_param_slot(first, right) == 1) && (self.term_is_param_slot(second, left) == 1))
+        _ -> 0
+    }
 }

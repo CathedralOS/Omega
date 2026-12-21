@@ -1,0 +1,15 @@
+use {omega}/language/core/numeric/numeric_policy.omg;
+
+machine rotate(value: u32) -> u32 {
+    let word: u32 in |numeric_policy|::Wrapping = value as + |numeric_policy|::Wrapping;
+    let rotated: u32 in |numeric_policy|::Wrapping = (word << 1) | (word >> 31);
+    let result_bits: u32 in |numeric_policy|::Wrapping = rotated ^ (word & 1u64);
+    result_bits as - |numeric_policy|::Wrapping
+}
+
+machine main() -> u8 {
+    match rotate(2147483669u32) == 42u32 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}

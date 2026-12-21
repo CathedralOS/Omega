@@ -1,0 +1,10 @@
+machine choose(flag: bool) -> u64
+    ensures result == 16384u64 || result == 4096u64 {
+    match flag { true -> 16384u64, false -> 4096u64 }
+}
+machine consume(size: u64) -> u8
+    requires size == 16384u64 || size == 4096u64 { 42u8 }
+public machine main() -> u8 {
+    let size: u64 = choose(true);
+    consume(size)
+}

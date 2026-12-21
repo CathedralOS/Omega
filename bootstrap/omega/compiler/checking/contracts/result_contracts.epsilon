@@ -234,6 +234,24 @@ machine OmegaScalarCompiler::record_result_exit_bounds(@mutable self, source: @[
         }
     }
     machine scalar_eq_hull_order(c1: i32, c2: i32) {
+        // The interval alone admits holes between the two results. Keep
+        // both literals for callers checking a finite entry set.
+        transition self.result_field_bound_total < 16384 {
+            true -> record_choices(c1, c2)
+            _ -> order_choices(c1, c2)
+        }
+    }
+    machine record_choices(first: i32, second: i32) {
+        self.result_field_bounds[self.result_field_bound_total].field = -3;
+        self.result_field_bounds[self.result_field_bound_total].outer_field = -1;
+        self.result_field_bounds[self.result_field_bound_total].param_offset = -1;
+        self.result_field_bounds[self.result_field_bound_total].is_slice_len = 41;
+        self.result_field_bounds[self.result_field_bound_total].strict = first;
+        self.result_field_bounds[self.result_field_bound_total].guard_value = second;
+        self.result_field_bound_total = self.result_field_bound_total + 1;
+        transition true { true -> order_choices(first, second) }
+    }
+    machine order_choices(c1: i32, c2: i32) {
         transition c1 <= c2 {
             true -> scalar_eq_hull_tighten(c1, c2)
             _ -> scalar_eq_hull_tighten(c2, c1)
@@ -973,8 +991,23 @@ machine OmegaScalarCompiler::record_result_exit_bounds(@mutable self, source: @[
         let b_slot: i32 = b_enc / 2;
         let mask: i32 = (a_enc & 1) + ((b_enc & 1) * 2);
         transition (b_enc >= 0) && (a_slot >= first) && (b_slot >= first) {
-            true -> push_nested_field_bound(a_slot - first, -2, b_slot - first, 5, mask)
+            true -> record_sum_equality(kind, a_slot - first, b_slot - first, mask)
             _ -> record_sum_eq_right_const(kind, add, a_enc)
+        }
+    }
+    // Preserve exact equality and expose its inclusive unsigned bound to
+    // the same consumers as a declared result <= left + right contract.
+    machine record_sum_equality(kind: i32, left: i32, right: i32, mask: i32) {
+        self.result_field_bounds[self.result_field_bound_total].outer_field = left;
+        self.result_field_bounds[self.result_field_bound_total].field = -2;
+        self.result_field_bounds[self.result_field_bound_total].param_offset = right;
+        self.result_field_bounds[self.result_field_bound_total].is_slice_len = 5;
+        self.result_field_bounds[self.result_field_bound_total].strict = mask;
+        self.result_field_bounds[self.result_field_bound_total].guard_value = 0;
+        self.result_field_bound_total = self.result_field_bound_total + 1;
+        transition (omega_unsigned_width(kind) > 0) && (self.result_field_bound_total < 16384) {
+            true -> push_cond_field_bound(left, -1, right, 39, 0, mask)
+            _ -> {}
         }
     }
     machine record_sum_eq_right_const(kind: i32, add: OmegaBinaryExpressionSyntax, a_enc: i32) {
@@ -10012,6 +10045,13 @@ machine OmegaScalarCompiler::prove_result_param_sum_eq(
         }
     }
     machine call_const_init(callee: i32, crow: OmegaCallExpressionSyntax) {
+        transition (a_is_slice == 0) && (self.position_offset(value, 0,
+            OmegaPositionGoal::Relative(state_index, before, a_slot, b_slot, 1), 64, 2) >= 0) {
+            true -> 1
+            _ -> call_const_fallback(callee, crow)
+        }
+    }
+    machine call_const_fallback(callee: i32, crow: OmegaCallExpressionSyntax) {
         transition (callee >= 0) && (callee < self.program_state_count()) && (b_slot >= 0) &&
             (self.preserve_entry_place(state_index, before, a_slot, a_is_slice * 8) == 1) {
             true -> call_const_scan(callee, crow, 0)
@@ -11990,6 +12030,13 @@ machine OmegaScalarCompiler::prove_result_param_upper_offset_ex(
         _ -> 0
     }
     machine direct_param() {
+        transition (is_slice_len == 0) && (delta >= strict) && (self.position_offset(value, 0,
+            OmegaPositionGoal::Relative(state_index, before, param, delta - strict, 0), 64, 2) >= 0) {
+            true -> 1
+            _ -> direct_order()
+        }
+    }
+    machine direct_order() {
         transition ((strict == 0) || (delta > 0)) &&
             (self.prove_result_param_upper(source, state_index, before, value, param, is_slice_len, 0, guard, truth, depth) == 1) {
             true -> 1

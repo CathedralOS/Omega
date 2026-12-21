@@ -944,6 +944,20 @@ An unsupported entry predicate points at its authored requirement.
 [Branch checking](checking/bounds/branch_facts.epsilon) ·
 [Production universe-level walk](../../../tests/fixtures/bootstrap/compiler_cases/branch_facts)
 
+For a stable field comparison such as `end == start + 12`, the checker can
+use a bound on the sibling field `start` within the same predicate. It applies
+the literal offset with checked unsigned arithmetic and keeps the existing
+guard depth limit. For successive writes it follows immutable positions back
+to a literal using verified result bounds. For a copy with a known source
+length, it charges the full length against the space guaranteed by the guard.
+An index after the copy needs one more byte than an end position. The
+[guarded offset cases](../../../tests/fixtures/bootstrap/transitive_orders/standard/cases.tsv)
+cover both outcomes in pr450 through pr456 and pr458 through pr466.
+A conditional writer needs a bound in every branch. The largest bound
+controls the next write. A checked prefix fits a reserved span when its
+exact length is at most the reserved size. Repeated signed offsets can establish a guard
+for a cast when their carriers, immutable operands and operations agree.
+
 A requirement such as `start + count <= 4096` binds both unsigned parameters
 to one ceiling. Callers can supply a checked sum guard, forward the same bound,
 or substitute a smaller operand with a proved order. Reassigning either upper
@@ -1255,6 +1269,13 @@ carrier. Both operands evaluate once, left to right, and the result is the
 bare carrier reduced modulo its width. An enclosing Exact operation must
 establish its own bounds. The [wrapping operator gate](../../../tests/fixtures/bootstrap/compiler_cases/wrapping_operators)
 exercises word overflow, narrow underflow, precedence and carrier mismatches.
+
+Binary AND, OR and XOR preserve the policy on supported `u32` and `u64`
+Wrapping and Trapping values. A plain operand of the same width can pair
+with a qualified operand. Both operands must pass their own checks before
+the ordinary Alpha bitwise operation runs. See the
+[policy operand cases](../../../tests/fixtures/bootstrap/transitive_orders/multi_unit/cases.tsv)
+under pr457.
 
 Qualified `u64 in Wrapping` supports addition, subtraction and multiplication
 modulo 2^64. These operations introduce no crash effect and retain the policy

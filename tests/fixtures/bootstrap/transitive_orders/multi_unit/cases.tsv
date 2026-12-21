@@ -22,3 +22,5 @@ wrapping-u32-implicit-drop-refused	refuse	1
 flipped-const-slice-length-short-refused	refuse	2
 terminates-arrow-nondecreasing-pr152	refuse	2	0	bad_arrow(xs, idx)
 formatted-byte-observation-edited-refused-pr197	refuse	1	1	public machine valid_utf8<'input>(
+pr457_policy_bits_ok	exit	42
+pr457_policy_bits_bad	refuse	1	0	& 1u64

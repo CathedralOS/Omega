@@ -1,0 +1,14 @@
+machine within(bytes: @[u8], end: u64) -> u8
+    requires end < bytes.length {
+    42u8
+}
+
+machine check(bytes: @[u8], cursor: u64, size: u64, end: u64) -> u8
+    requires size <= bytes.length && cursor <= bytes.length - size && end == cursor + size {
+    within(bytes, end)
+}
+
+public machine main() -> u8 {
+    mutable bytes: [u8; 8];
+    check(@bytes[..], 3u64, 5u64, 8u64)
+}

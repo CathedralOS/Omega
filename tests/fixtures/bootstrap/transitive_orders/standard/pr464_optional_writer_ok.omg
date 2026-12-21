@@ -1,0 +1,31 @@
+machine advance(position: u64) -> u64
+    requires position <= 100u64
+    ensures result == position + 4u64 {
+    position + 4u64
+}
+
+machine finish(output: @[u8], position: u64) -> u8
+    requires position <= output.length {
+    42u8
+}
+
+machine write(output: @[u8], optional: bool) -> u8 {
+    match output.length < 16u64 {
+        true -> 0u8,
+        false -> {
+            let first: u64 = advance(0u64);
+            let next: u64 = match optional {
+                true -> advance(first),
+                false -> first
+            };
+            let third: u64 = advance(next);
+            let end: u64 = advance(third);
+            finish(output, end)
+        }
+    }
+}
+
+public machine main() -> u8 {
+    mutable output: [u8; 16];
+    write(@output[..], true)
+}
