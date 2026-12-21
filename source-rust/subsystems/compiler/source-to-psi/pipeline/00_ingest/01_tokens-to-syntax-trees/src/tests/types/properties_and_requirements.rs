@@ -166,19 +166,20 @@ fn retired_trailing_boundary_contracts_name_current_boundary_surfaces() {
 }
 
 #[test]
-fn erased_join_type_is_rejected_but_join_names_are_ordinary() {
-    let retired = "machine run(task: Join<i32>) {}";
-    let error = crate::tests::parse_error(retired);
-    let rendered = error.message;
-    assert!(rendered.contains("Join<T>") && rendered.contains("finish()"));
-
-    let ordinary = r#"
-        data Join { value: i32; }
-        machine Join::join(join: @Join) -> i32 {
-            transition { _ -> join.value }
+fn user_defined_generic_and_borrowed_type_names_are_ordinary() {
+    crate::tests::parse_source(
+        r#"
+        data Join<T> { value: T; }
+        data relaxed { value: i32; }
+        machine read(join: @Join<relaxed>, item: @relaxed) -> i32 {
+            item.value
         }
-    "#;
-    crate::tests::parse_source(ordinary);
+    "#,
+    );
+    crate::tests::parse_source(
+        "data Join { value: i32; } machine Join::join(join: @Join) -> i32 { join.value }",
+    );
+    crate::tests::parse_error("machine read(item: @relaxed i32) {}");
 }
 
 #[test]
