@@ -1493,6 +1493,33 @@ public machine test_nested_array_default_preserves_the_element_declaration()
     require_ok(|lowerer|::is_ok(@program) && program.inst_count == 2 && program.arg_count == 1);
     require_ok(program.insts[0].op == |lpir|::OP_ESTABLISH_ZEROED_STRUCTURAL && program.insts[0].type_id == grid);
     require_ok(program.insts[1].op == |lpir|::OP_STRUCT_INIT && program.args[0] == 1);
+
+    // Positive twin: omitted fields defined in another file carry that file's
+    // nonzero generation and still zero-initialize cleanly.
+    tables.data_members[0] = |declarations|::DataMember::Field {
+        value: |declarations|::DataField {
+            type_reference: |rel|::PageHandle { arena_index: 3u32, generation: 2u32 },
+            ..
+        }
+    };
+    |lowerer|::init_lowered_program(@mutable program);
+    |fixtures|::prepare(@mutable tables.spellings, "");
+    |lowerer|::lower_machine("", @tables, @resolved, @typed, @prepared, @parameters, @clauses, declaration, symbol, @mutable program);
+    require_ok(|lowerer|::is_ok(@program) && program.inst_count == 2 && program.arg_count == 1);
+    require_ok(program.insts[0].op == |lpir|::OP_ESTABLISH_ZEROED_STRUCTURAL && program.insts[0].type_id == grid);
+    require_ok(program.insts[1].op == |lpir|::OP_STRUCT_INIT && program.args[0] == 1);
+
+    // Negative twin: a zero-generation field handle fails closed.
+    tables.data_members[0] = |declarations|::DataMember::Field {
+        value: |declarations|::DataField {
+            type_reference: |rel|::PageHandle { arena_index: 3u32, generation: 0u32 },
+            ..
+        }
+    };
+    |lowerer|::init_lowered_program(@mutable program);
+    |fixtures|::prepare(@mutable tables.spellings, "");
+    |lowerer|::lower_machine("", @tables, @resolved, @typed, @prepared, @parameters, @clauses, declaration, symbol, @mutable program);
+    require_ok(!|lowerer|::is_ok(@program));
 }
 
 public machine test_declared_scalar_zero_is_a_local_store()

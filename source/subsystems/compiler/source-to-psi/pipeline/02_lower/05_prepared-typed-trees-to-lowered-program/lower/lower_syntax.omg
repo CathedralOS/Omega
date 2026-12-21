@@ -1109,7 +1109,8 @@ machine emit_literal(
                 },
             _ -> |decl|::DataField { .. }
         };
-        transition !field.is_erased && field.type_reference.generation == tables.text.sources[0].generation && slot < typed.sym_types.length {
+        // Imported record fields retain their defining file's nonzero generation.
+        transition !field.is_erased && field.type_reference.generation != 0 && slot < typed.sym_types.length {
             false -> |lpir|::VALUE_NONE,
             true -> declared_zero(tables, resolved, typed, field.type_reference, typed.sym_types[slot], block, program)
         }

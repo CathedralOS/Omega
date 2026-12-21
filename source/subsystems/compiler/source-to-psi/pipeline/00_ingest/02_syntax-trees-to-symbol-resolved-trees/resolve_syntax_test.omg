@@ -2392,3 +2392,50 @@ public machine test_imported_constructor_accepts_type_aliases()
     require_ok(|declarations|::resolve_named_path(@resolved, |resolver|::ROOT_SYMBOL, path_helper, 0, |declarations|::PathRole::Constructor) == |rside|::SYMBOL_NONE);
     require_ok(|declarations|::resolve_named_path(@resolved, |resolver|::ROOT_SYMBOL, path_missing, 0, |declarations|::PathRole::Constructor) == |rside|::SYMBOL_NONE);
 }
+
+public machine test_select_membership_resolves_file_qualified_variants()
+    satisfies ResolveSyntaxTests::run
+    crashes? Trap {
+    let source: @[u8] = "MissingBinding Accepted";
+    mutable resolved: |resolver|::ResolvedSyntaxSideTable;
+    |resolver|::init_side_table(@mutable resolved);
+    let alias: u32 = |rside|::intern_name(@mutable resolved.names, "product");
+    let data_name: u32 = |rside|::intern_name(@mutable resolved.names, "Admission");
+    let variant_name: u32 = |rside|::intern_name(@mutable resolved.names, "MissingBinding");
+    let helper_name: u32 = |rside|::intern_name(@mutable resolved.names, "admit");
+    let module: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_MODULE, 0, 0, false, 0, 0, 0);
+    let data_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_DATA, module, data_name, true, 0, 0, 0);
+    let variant_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_VARIANT, data_sym, variant_name, true, 0, 0, 0);
+    let helper_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_MACHINE, module, helper_name, true, 0, 0, 0);
+    require_ok(module != 0 && data_sym != 0 && variant_sym != 0 && helper_sym != 0);
+    resolved.has_file_selection = true;
+    resolved.active_module = |resolver|::ROOT_SYMBOL;
+    resolved.file_alias_count = 1;
+    resolved.file_aliases[0] = |rside|::FileAlias { importer: 0, name: alias, scope: module, .. };
+    |rside|::sync_symbol_index(@mutable resolved);
+
+    mutable tables: |trees|::SyntaxTreeTables;
+    |trees|::clear(@mutable tables);
+    let prefix: |ids|::Identifier = |ids|::ident_new_owned(
+        @mutable tables.expressions.path_text,
+        "|product|::Admission",
+        |rel|::SyntaxSourceSpan { source_id: 0, span: |rel|::SyntaxSpan { start: 0, end: 14 } }
+    );
+    tables.expressions.path_members[0] = prefix;
+    tables.expressions.path_members[1] = make_ident(0, 14);
+    tables.expressions.path_members[2] = prefix;
+    tables.expressions.path_members[3] = make_ident(15, 23);
+    let non_variant: |ids|::Identifier = |ids|::ident_new_owned(
+        @mutable tables.expressions.path_text,
+        "|product|::admit",
+        |rel|::SyntaxSourceSpan { source_id: 0, span: |rel|::SyntaxSpan { start: 0, end: 14 } }
+    );
+    tables.expressions.path_members[4] = non_variant;
+    tables.expressions.path_count = 5;
+
+    // Positive twin: file-qualified sum variant resolves to its variant symbol.
+    require_ok(|declarations|::select_membership(source, @tables, make_span(0, 2), @mutable resolved) == variant_sym);
+    // Negative twins: unknown variant and non-variant machine fail closed.
+    require_ok(|declarations|::select_membership(source, @tables, make_span(2, 2), @mutable resolved) == |rside|::SYMBOL_NONE);
+    require_ok(|declarations|::select_membership(source, @tables, make_span(4, 1), @mutable resolved) == |rside|::SYMBOL_NONE);
+}

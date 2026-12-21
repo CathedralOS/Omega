@@ -640,7 +640,15 @@ public machine select_membership(
             let right: |rel|::SyntaxSpan = member.source_span.span;
             transition {
                 // The parser stores a file-qualified prefix as owned text.
-                head.kind == |ids|::IDENT_KIND_OWNED -> |rside|::SYMBOL_NONE,
+                head.kind == |ids|::IDENT_KIND_OWNED -> {
+                    let members: @[|ids|::Identifier] = @tables.expressions.path_members[at - 1..last];
+                    let qualified_name: u32 = declaration_path_name(source, tables, members, resolved);
+                    let found: u32 = resolve_named_path(resolved, resolved.active_module, qualified_name, head.source_span.source_id, PathRole::ValuePattern);
+                    transition found > 0 && (found as u64) <= |rside|::MAX_SYMBOLS && resolved.symbol_kind[(found - 1) as u64] == |rside|::KIND_VARIANT {
+                        true -> found,
+                        false -> |rside|::SYMBOL_NONE
+                    }
+                },
                 _ -> {
                     let leaf: u32 = membership_name(source, right, resolved);
                     let scoped: bool8 = path.count == 2;
