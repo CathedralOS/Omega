@@ -1,0 +1,4 @@
+pr813_policy_range_ok	exit	42
+pr813_forge_policy_bad	refuse	2	177	forge
+pr813_policy_bad_req	refuse	2	74	domain
+pr813_policy_pub_priv_bad	refuse	2	67	domain

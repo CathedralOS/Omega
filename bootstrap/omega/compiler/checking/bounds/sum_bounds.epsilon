@@ -220,12 +220,15 @@ machine OmegaScalarCompiler::store_extent_bound(@mutable self, left: i32, lo: i3
 data OmegaExtentDomain {
     case Absent;
     case Range(owner: i32, base: i32, length: i32);
+    case PolicyRange(owner: i32, base: i32, length: i32);
 }
 
 // An unindexed record marker has the same carrier obligations as a
 // record predicate. Its declaration contributes no range facts.
+// Access-policy-gated domains record PolicyRange so verified_application
+// recognizes already-typed loans while `as +` minting stays refused.
 machine OmegaScalarCompiler::record_domain_candidate(@mutable self, row: OmegaDomainSyntax) -> i32 {
-    transition (row.application < 0) && (row.access_policy < 0) && (row.static_parameter_count == 0) &&
+    transition (row.application < 0) && (row.static_parameter_count == 0) &&
         ((row.requirement_count == 0) || (row.requirement_count == 1)) && (row.carrier >= 0) {
         true -> carrier(self.parser.type_references[row.carrier])
         _ -> 0
@@ -553,6 +556,16 @@ machine OmegaScalarCompiler::record_extent_requirement(@mutable self, source: @[
         }
     }
     machine conditional(base: i32, length: i32) {
+        transition self.parser.domains[self.local_domain_row(self.declaration_unit(OmegaDeclarationKind::Domain, domain), domain)].access_policy >= 0 {
+            true -> policy_range(base, length)
+            _ -> open_range(base, length)
+        }
+    }
+    machine policy_range(base: i32, length: i32) {
+        self.extent_domains[domain] = OmegaExtentDomain::PolicyRange(owner, base, length);
+        return 1;
+    }
+    machine open_range(base: i32, length: i32) {
         self.extent_domains[domain] = OmegaExtentDomain::Range(owner, base, length);
         return 1;
     }

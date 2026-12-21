@@ -1,0 +1,4 @@
+public data Extent [linear] { base: address; length: u64; }
+public domain Extent::Granted requires embed(self.base) + embed(self.length) <= address::Bound access Extent;
+machine forge(e: Extent) -> Extent in Extent::Granted { e as + Extent::Granted }
+machine main() -> u8 { 42 }
