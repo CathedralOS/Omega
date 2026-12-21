@@ -114,20 +114,23 @@ fn invalid_operands() -> TerminalEffectRejection {
     TerminalEffectRejection::new("Windows stdio operands differ from the installed contract")
 }
 
-fn stage_u32(
-    buffers: &mut [TerminalBoundaryStorageBuffer],
+fn capture_u32_slot(
+    buffers: &[TerminalBoundaryStorageBuffer],
     argument: usize,
-    value: u32,
-) -> Result<(), TerminalEffectRejection> {
-    let slot = buffers
+) -> Result<(usize, CapturedStorage<'static>), TerminalEffectRejection> {
+    let mut matching = buffers
         .iter()
-        .position(|buffer| match buffer {
+        .enumerate()
+        .filter(|(_, buffer)| match buffer {
             TerminalBoundaryStorageBuffer::Scalar(s) => s.argument_index() == argument,
             TerminalBoundaryStorageBuffer::Structural(s) => s.argument_index() == argument,
             TerminalBoundaryStorageBuffer::ByteView(s) => s.argument_index() == argument,
-        })
-        .ok_or_else(invalid_operands)?;
-    let mut storage = CapturedStorage::capture(
+        });
+    let (slot, _) = matching.next().ok_or_else(invalid_operands)?;
+    if matching.next().is_some() {
+        return Err(invalid_operands());
+    }
+    let storage = CapturedStorage::capture(
         argument,
         &buffers[slot..=slot],
         StructuralAccess::MutableBorrow,
@@ -135,6 +138,15 @@ fn stage_u32(
         4,
         StorageTransfer::ReplacePrefix,
     )?;
+    Ok((slot, storage))
+}
+
+fn commit_u32_slot(
+    buffers: &mut [TerminalBoundaryStorageBuffer],
+    slot: usize,
+    mut storage: CapturedStorage<'static>,
+    value: u32,
+) -> Result<(), TerminalEffectRejection> {
     storage.bytes[..4].copy_from_slice(&value.to_le_bytes());
     storage.stage(&mut buffers[slot..=slot], 4)
 }
@@ -144,6 +156,7 @@ pub(in crate::execution::host_imports) struct WindowsStdIoImport<'input> {
     boundary: BoundaryMachineId,
     operation: WindowsStdIoOperation,
     i64_type: IntegerType,
+    u64_type: IntegerType,
     i32_type: IntegerType,
     u32_type: IntegerType,
     input: Option<Arc<Mutex<Box<dyn Read + Send + 'input>>>>, // Finite replay stdin; None refuses ReadFile.
@@ -323,6 +336,7 @@ impl<'input> WindowsStdIoImport<'input> {
             boundary: declaration.id,
             operation,
             i64_type,
+            u64_type,
             i32_type,
             u32_type,
             input,
@@ -401,26 +415,37 @@ impl TerminalEffectHandler for WindowsStdIoImport<'_> {
         let invalid =
             super::super::refusal("Windows stdio operands differ from the installed contract");
         let call = super::super::call_operands(effect, invalid)?;
-        if *call.boundary != self.boundary || *call.result != self.signature.result {
+        if *call.boundary != self.boundary
+            || *call.result != self.signature.result
+            || call.arguments.len() != self.signature.scalar_parameters.len()
+            || call.structural_arguments.len() != self.signature.structural_parameters.len()
+            || call.byte_sequence_arguments.len() != call.structural_arguments.len()
+            || call
+                .structural_arguments
+                .iter()
+                .zip(&self.signature.structural_parameters)
+                .any(|(actual, formal)| actual.structural_type != formal.structural_type)
+        {
             return Err(invalid());
         }
         match self.operation {
             WindowsStdIoOperation::GetStdHandle => {
-                if !byte_buffers.is_empty()
-                    || !storage_buffers.is_empty()
-                    || !call.structural_arguments.is_empty()
-                {
+                if !byte_buffers.is_empty() || !storage_buffers.is_empty() {
                     return Err(invalid());
                 }
                 let [
                     TerminalScalarValue::Integer {
+                        scalar_type: code_type,
                         value: IntegerValue::Signed(code),
-                        ..
                     },
                 ] = call.arguments
                 else {
                     return Err(invalid());
                 };
+                if *code_type != self.i32_type || !self.i32_type.admits(IntegerValue::Signed(*code))
+                {
+                    return Err(invalid());
+                }
                 let handle = match i64::try_from(*code).map_err(|_| invalid())? {
                     STD_INPUT_HANDLE => HANDLE_STDIN,
                     STD_OUTPUT_HANDLE => HANDLE_STDOUT,
@@ -440,40 +465,58 @@ impl TerminalEffectHandler for WindowsStdIoImport<'_> {
                 if !byte_buffers.is_empty()
                     || !storage_buffers.is_empty()
                     || !call.arguments.is_empty()
-                    || !call.structural_arguments.is_empty()
                 {
                     return Err(invalid());
                 }
                 self.u32_result(self.last_error.load(Ordering::Relaxed))
             }
             WindowsStdIoOperation::ReadFile => {
+                if storage_buffers.len() != 1 {
+                    return Err(invalid());
+                }
                 let [
                     TerminalScalarValue::Integer {
+                        scalar_type: handle_type,
                         value: IntegerValue::Signed(handle),
-                        ..
                     },
                     TerminalScalarValue::Integer {
+                        scalar_type: overlapped_type,
                         value: IntegerValue::Unsigned(overlapped),
-                        ..
                     },
                 ] = call.arguments
                 else {
                     return Err(invalid());
                 };
+                if *handle_type != self.i64_type
+                    || *overlapped_type != self.u64_type
+                    || !self.i64_type.admits(IntegerValue::Signed(*handle))
+                    || !self.u64_type.admits(IntegerValue::Unsigned(*overlapped))
+                {
+                    return Err(invalid());
+                }
                 if *overlapped != 0 {
                     return Err(TerminalEffectRejection::new(
                         "Windows stdio ReadFile requires synchronous null overlapped",
                     ));
                 }
+                let [Some(presented), None] = call.byte_sequence_arguments else {
+                    return Err(invalid());
+                };
                 let [byte_buffer] = byte_buffers else {
                     return Err(invalid());
                 };
-                if byte_buffer.argument_index() != 0 {
+                if byte_buffer.argument_index() != 0
+                    || byte_buffer.bytes() != presented.as_slice()
+                    || u128::from(byte_buffer.capacity()) != presented.len() as u128
+                {
                     return Err(invalid());
                 }
+                // Validate and capture the `u32` byte-count storage before any
+                // stream read so malformed storage never consumes stdin bytes.
+                let (count_slot, count_storage) = capture_u32_slot(storage_buffers, 1)?;
                 let handle = i64::try_from(*handle).map_err(|_| invalid())?;
                 if handle != HANDLE_STDIN {
-                    stage_u32(storage_buffers, 1, 0)?;
+                    commit_u32_slot(storage_buffers, count_slot, count_storage, 0)?;
                     self.last_error
                         .store(ERROR_INVALID_HANDLE, Ordering::Relaxed);
                     return self.i32_result(0);
@@ -483,7 +526,7 @@ impl TerminalEffectHandler for WindowsStdIoImport<'_> {
                     return Err(invalid());
                 }
                 if max_len == 0 {
-                    stage_u32(storage_buffers, 1, 0)?;
+                    commit_u32_slot(storage_buffers, count_slot, count_storage, 0)?;
                     self.last_error.store(0, Ordering::Relaxed);
                     return self.i32_result(1);
                 }
@@ -497,7 +540,7 @@ impl TerminalEffectHandler for WindowsStdIoImport<'_> {
                     Ok(moved) if moved <= max_len => {
                         let moved_u32 = u32::try_from(moved).map_err(|_| invalid())?;
                         drop(reader);
-                        stage_u32(storage_buffers, 1, moved_u32)?;
+                        commit_u32_slot(storage_buffers, count_slot, count_storage, moved_u32)?;
                         self.last_error.store(0, Ordering::Relaxed);
                         self.i32_result(1)
                     }
@@ -511,52 +554,61 @@ impl TerminalEffectHandler for WindowsStdIoImport<'_> {
                             ERROR_ACCESS_DENIED
                         };
                         drop(reader);
-                        stage_u32(storage_buffers, 1, 0)?;
+                        commit_u32_slot(storage_buffers, count_slot, count_storage, 0)?;
                         self.last_error.store(code, Ordering::Relaxed);
                         self.i32_result(0)
                     }
                 }
             }
             WindowsStdIoOperation::WriteFile => {
+                if !byte_buffers.is_empty() || storage_buffers.len() != 1 {
+                    return Err(invalid());
+                }
                 let [
                     TerminalScalarValue::Integer {
+                        scalar_type: handle_type,
                         value: IntegerValue::Signed(handle),
-                        ..
                     },
                     TerminalScalarValue::Integer {
+                        scalar_type: overlapped_type,
                         value: IntegerValue::Unsigned(overlapped),
-                        ..
                     },
                 ] = call.arguments
                 else {
                     return Err(invalid());
                 };
+                if *handle_type != self.i64_type
+                    || *overlapped_type != self.u64_type
+                    || !self.i64_type.admits(IntegerValue::Signed(*handle))
+                    || !self.u64_type.admits(IntegerValue::Unsigned(*overlapped))
+                {
+                    return Err(invalid());
+                }
                 if *overlapped != 0 {
                     return Err(TerminalEffectRejection::new(
                         "Windows stdio WriteFile requires synchronous null overlapped",
                     ));
                 }
-                if !byte_buffers.is_empty() {
+                let [Some(bytes), None] = call.byte_sequence_arguments else {
                     return Err(invalid());
-                }
-                let bytes = call
-                    .byte_sequence_arguments
-                    .first()
-                    .and_then(|bytes| bytes.as_deref())
-                    .ok_or_else(invalid)?;
+                };
+                // Validate and capture the `u32` byte-count storage before
+                // appending to buffered stdout/stderr so malformed storage
+                // leaves output untouched.
+                let (count_slot, count_storage) = capture_u32_slot(storage_buffers, 1)?;
                 let descriptor = match i64::try_from(*handle).map_err(|_| invalid())? {
                     HANDLE_STDOUT => 1,
                     HANDLE_STDERR => 2,
                     _ => {
-                        stage_u32(storage_buffers, 1, 0)?;
+                        commit_u32_slot(storage_buffers, count_slot, count_storage, 0)?;
                         self.last_error
                             .store(ERROR_INVALID_HANDLE, Ordering::Relaxed);
                         return self.i32_result(0);
                     }
                 };
                 let count_u32 = u32::try_from(bytes.len()).map_err(|_| invalid())?;
-                self.output.append(descriptor, &[bytes])?;
-                stage_u32(storage_buffers, 1, count_u32)?;
+                self.output.append(descriptor, &[bytes.as_slice()])?;
+                commit_u32_slot(storage_buffers, count_slot, count_storage, count_u32)?;
                 self.last_error.store(0, Ordering::Relaxed);
                 self.i32_result(1)
             }
@@ -690,5 +742,111 @@ mod tests {
             !service_is_allowed_stdio(&other_core, service_id(1), &allowed),
             "non-stdio Core service must be refused"
         );
+    }
+
+    #[test]
+    fn write_file_rejects_missing_count_buffer_without_mutating_output() {
+        use super::{HANDLE_STDOUT, WindowsStdIoImport, WindowsStdIoOperation::WriteFile};
+        use semantic_vocabulary::{
+            BlockId, BoundaryMachineId, IntegerSign, IntegerType, MachineId, OperationId,
+            ScalarType, StructuralTypeId,
+        };
+        use std::sync::Arc;
+        use std::sync::atomic::AtomicU32;
+        use terminal_interpreter::{
+            TerminalEffect, TerminalEffectHandler, TerminalEffectWait, TerminalImportSignature,
+            TerminalImportStructuralParameter, TerminalScalarValue, TerminalStructuralValue,
+        };
+        use terminal_psi::{
+            BoundaryCompletion, BoundaryMachineResult, SemanticFingerprint, StructuralAccess,
+            StructuralMultiplicity, TerminalPsiIdentity,
+        };
+
+        let i64_type = IntegerType::new(IntegerSign::Signed, 64).unwrap();
+        let u64_type = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
+        let i32_type = IntegerType::new(IntegerSign::Signed, 32).unwrap();
+        let u32_type = IntegerType::new(IntegerSign::Unsigned, 32).unwrap();
+        let boundary = BoundaryMachineId::new(1).unwrap();
+        let buf_ty = StructuralTypeId::new(1).unwrap();
+        let count_ty = StructuralTypeId::new(2).unwrap();
+        let result = BoundaryMachineResult::Scalar(ScalarType::Integer(i32_type).into());
+        let output = BufferedStreams::new(None);
+        let mut adapter = WindowsStdIoImport {
+            signature: TerminalImportSignature {
+                scalar_parameters: vec![
+                    ScalarType::Integer(i64_type),
+                    ScalarType::Integer(u64_type),
+                ],
+                structural_parameters: vec![
+                    TerminalImportStructuralParameter {
+                        structural_type: buf_ty,
+                        access: StructuralAccess::SharedBorrow,
+                        multiplicity: StructuralMultiplicity::Unrestricted,
+                        qualifications: Vec::new(),
+                        projected_qualifications: Vec::new(),
+                    },
+                    TerminalImportStructuralParameter {
+                        structural_type: count_ty,
+                        access: StructuralAccess::MutableBorrow,
+                        multiplicity: StructuralMultiplicity::Unrestricted,
+                        qualifications: Vec::new(),
+                        projected_qualifications: Vec::new(),
+                    },
+                ],
+                result: result.clone(),
+                completion: BoundaryCompletion::NormalReturn,
+                normal_qualifications: Vec::new(),
+                result_reference_regions: Vec::new(),
+                result_lifetimes: None,
+            },
+            boundary,
+            operation: WriteFile,
+            i64_type,
+            u64_type,
+            i32_type,
+            u32_type,
+            input: None,
+            output: output.clone(),
+            last_error: Arc::new(AtomicU32::new(0)),
+        };
+        let effect = TerminalEffect::BoundaryCall {
+            float_evaluation: terminal_interpreter::float_result_policy::FloatEvaluation::Runtime,
+            site: TerminalEffectWait {
+                program: terminal_codec::TerminalExecutionIdentity::portable(TerminalPsiIdentity {
+                    vocabulary_marker: TerminalModule::for_entry(MachineId::new(1).unwrap())
+                        .vocabulary_marker,
+                    program_fingerprint: SemanticFingerprint::from_bytes([0; 32]),
+                }),
+                machine: MachineId::new(1).unwrap(),
+                block: BlockId::new(1).unwrap(),
+                operation: OperationId::new(1).unwrap(),
+                boundary,
+            },
+            arguments: vec![
+                TerminalScalarValue::Integer {
+                    scalar_type: i64_type,
+                    value: semantic_vocabulary::IntegerValue::Signed(i128::from(HANDLE_STDOUT)),
+                },
+                TerminalScalarValue::Integer {
+                    scalar_type: u64_type,
+                    value: semantic_vocabulary::IntegerValue::Unsigned(0),
+                },
+            ],
+            structural_arguments: vec![
+                TerminalStructuralValue::minted(1, buf_ty, Vec::new()),
+                TerminalStructuralValue::minted(2, count_ty, Vec::new()),
+            ],
+            byte_sequence_arguments: vec![Some(b"never-written".to_vec()), None],
+            completion_receipts: Vec::new(),
+            result,
+        };
+        assert!(
+            adapter
+                .handle_effect_with_buffers(&effect, &mut [], &mut [])
+                .is_err()
+        );
+        let (stdout, stderr) = output.snapshot().unwrap();
+        assert!(stdout.is_empty());
+        assert!(stderr.is_empty());
     }
 }

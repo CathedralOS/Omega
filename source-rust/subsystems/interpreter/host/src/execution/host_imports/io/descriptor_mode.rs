@@ -2,7 +2,7 @@
 // mode table for standard descriptors 0..=2.
 
 use calling_conventions::{CallSignature, ValueShape};
-use semantic_vocabulary::{IntegerSign, IntegerType, IntegerValue, ScalarType};
+use semantic_vocabulary::{BoundaryMachineId, IntegerSign, IntegerType, IntegerValue, ScalarType};
 use target_vocabulary::NormalizedForeignCallBinding;
 use terminal_interpreter::{
     TerminalBoundaryByteBuffer, TerminalBoundaryStorageBuffer, TerminalEffect,
@@ -21,6 +21,7 @@ const O_U8TEXT: i128 = 0x40000;
 
 pub(in crate::execution::host_imports) struct DescriptorModeImport {
     signature: TerminalImportSignature,
+    boundary: BoundaryMachineId,
     result_type: IntegerType,
     modes: [i128; 3], // Per-descriptor modes for fds 0, 1, 2; initialized to `_O_TEXT` (0x4000).
 }
@@ -62,6 +63,7 @@ impl DescriptorModeImport {
         )?;
         Ok(Some(Self {
             signature,
+            boundary: declaration.id,
             result_type: word,
             modes: [O_TEXT; 3],
         }))
@@ -102,7 +104,13 @@ impl TerminalEffectHandler for DescriptorModeImport {
         let invalid =
             super::super::refusal("descriptor-mode operands differ from the installed contract");
         let call = super::super::call_operands(effect, invalid)?;
-        if !byte_buffers.is_empty() || !storage_buffers.is_empty() {
+        if *call.boundary != self.boundary
+            || *call.result != self.signature.result
+            || !call.structural_arguments.is_empty()
+            || !call.byte_sequence_arguments.is_empty()
+            || !byte_buffers.is_empty()
+            || !storage_buffers.is_empty()
+        {
             return Err(invalid());
         }
         let [
@@ -120,6 +128,7 @@ impl TerminalEffectHandler for DescriptorModeImport {
         };
         if *descriptor_type != self.result_type
             || *mode_type != self.result_type
+            || !self.result_type.admits(IntegerValue::Signed(*descriptor))
             || !self.result_type.admits(IntegerValue::Signed(*mode))
         {
             return Err(invalid());
@@ -168,5 +177,83 @@ mod tests {
             assert_eq!(set_mode(&mut modes, 1, unicode), O_TEXT);
             assert_eq!(set_mode(&mut modes, 1, O_TEXT), 0x10000);
         }
+    }
+
+    #[test]
+    fn descriptor_mode_rejects_mismatched_boundary_and_overflowing_descriptor() {
+        use semantic_vocabulary::{BlockId, MachineId, OperationId};
+        use terminal_interpreter::TerminalEffectWait;
+        use terminal_psi::{
+            BoundaryCompletion, BoundaryMachineResult, SemanticFingerprint, TerminalModule,
+            TerminalPsiIdentity,
+        };
+
+        let word = IntegerType::new(IntegerSign::Signed, 32).unwrap();
+        let boundary = BoundaryMachineId::new(1).unwrap();
+        let other_boundary = BoundaryMachineId::new(2).unwrap();
+        let result = BoundaryMachineResult::Scalar(ScalarType::Integer(word).into());
+        let mut adapter = DescriptorModeImport {
+            signature: TerminalImportSignature {
+                scalar_parameters: vec![ScalarType::Integer(word), ScalarType::Integer(word)],
+                structural_parameters: Vec::new(),
+                result: result.clone(),
+                completion: BoundaryCompletion::NormalReturn,
+                normal_qualifications: Vec::new(),
+                result_reference_regions: Vec::new(),
+                result_lifetimes: None,
+            },
+            boundary,
+            result_type: word,
+            modes: [O_TEXT; 3],
+        };
+        let make_effect =
+            |target_boundary: BoundaryMachineId, descriptor: i128| TerminalEffect::BoundaryCall {
+                float_evaluation:
+                    terminal_interpreter::float_result_policy::FloatEvaluation::Runtime,
+                site: TerminalEffectWait {
+                    program: terminal_codec::TerminalExecutionIdentity::portable(
+                        TerminalPsiIdentity {
+                            vocabulary_marker: TerminalModule::for_entry(
+                                MachineId::new(1).unwrap(),
+                            )
+                            .vocabulary_marker,
+                            program_fingerprint: SemanticFingerprint::from_bytes([0; 32]),
+                        },
+                    ),
+                    machine: MachineId::new(1).unwrap(),
+                    block: BlockId::new(1).unwrap(),
+                    operation: OperationId::new(1).unwrap(),
+                    boundary: target_boundary,
+                },
+                arguments: vec![
+                    TerminalScalarValue::Integer {
+                        scalar_type: word,
+                        value: IntegerValue::Signed(descriptor),
+                    },
+                    TerminalScalarValue::Integer {
+                        scalar_type: word,
+                        value: IntegerValue::Signed(O_BINARY),
+                    },
+                ],
+                structural_arguments: Vec::new(),
+                byte_sequence_arguments: Vec::new(),
+                completion_receipts: Vec::new(),
+                result: result.clone(),
+            };
+        let wrong_boundary_effect = make_effect(other_boundary, 1);
+        assert!(
+            adapter
+                .handle_effect_with_buffers(&wrong_boundary_effect, &mut [], &mut [])
+                .is_err()
+        );
+        assert_eq!(adapter.modes, [O_TEXT; 3]);
+
+        let overflowing_descriptor_effect = make_effect(boundary, i128::from(i32::MAX) + 1);
+        assert!(
+            adapter
+                .handle_effect_with_buffers(&overflowing_descriptor_effect, &mut [], &mut [])
+                .is_err()
+        );
+        assert_eq!(adapter.modes, [O_TEXT; 3]);
     }
 }
