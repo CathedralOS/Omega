@@ -1,3 +1,4 @@
+use {omega}/language/core/memory/layout.omg;
 use {prepared_typed_trees_to_lowered_program}/lower/lower_syntax.omg as stage05;
 use {lowered_program_names}/lowered_program_ir.omg as ir;
 use source_to_psi_envelope.omg as envelope;
@@ -923,38 +924,44 @@ machine check_returned_layout(
         policy_name: policy_name,
         plan_name: |side|::intern_name(@mutable work.resolved.names, "Packed::plan")
     };
-    mutable returned: |envelope|::ReturnedRecordLayout;
-    returned.header.size = 16;
-    returned.header.align = 8;
-    returned.header.entry_count = 3;
+    mutable returned: |layout|::LayoutPlan;
+    returned.size_fixed = 16;
+    returned.align = 8;
+    returned.entry_count = 3;
     returned.entries[0].key = schema.fields[2].key;
-    returned.entries[0].kind = |envelope|::LAYOUT_BITS;
-    returned.entries[0].container_width = 8;
-    returned.entries[0].width = 1;
+    returned.entries[0].representation = |layout|::FieldPlan::Bits {
+        container: 0,
+        container_width: 8,
+        destination_lsb: 0,
+        source_lsb: 0,
+        width: 1
+    };
     returned.entries[1].key = schema.fields[1].key;
-    returned.entries[1].kind = |envelope|::LAYOUT_AT;
-    returned.entries[1].offset_or_container = 8;
+    returned.entries[1].representation = |layout|::FieldPlan::At { offset: 8 };
     returned.entries[2].key = schema.fields[0].key;
-    returned.entries[2].kind = |envelope|::LAYOUT_BITS;
-    returned.entries[2].container_width = 8;
-    returned.entries[2].destination_lsb = 1;
-    returned.entries[2].width = 3;
+    returned.entries[2].representation = mode(3);
+    returned.entries[3].representation = |layout|::FieldPlan::Varint { tag: 9 };
     mutable spans: [|envelope|::LayoutBitSpan; 3];
     mutable result: |envelope|::RecordLayoutOutcome = apply(work, app, schema, @returned, @mutable spans[..]);
     check(result.status == |envelope|::LAYOUT_INVALID && work.prepared.record_plans.count == 0);
     check(storage > 0 && storage <= work.resolved.layout_types.length);
     work.resolved.layout_types[storage - 1] = |side|::LAYOUT_STORAGE;
-    returned.entries[2].width = 2;
+    returned.entry_count = 65;
+    check(apply(work, app, schema, @returned, @mutable spans[..]).status == |envelope|::LAYOUT_INVALID);
+    returned.entry_count = 3;
+    returned.entries[2].representation = |layout|::FieldPlan::LengthPrefixed { tag: 1 };
+    check(apply(work, app, schema, @returned, @mutable spans[..]).status == |envelope|::LAYOUT_INVALID);
+    returned.entries[2].representation = mode(2);
     result = apply(work, app, schema, @returned, @mutable spans[..]);
     check(result.status == |envelope|::LAYOUT_INVALID && result.first_key == schema.fields[0].key && work.prepared.record_plans.field_count == 0);
-    returned.entries[2].width = 3;
+    returned.entries[2].representation = mode(3);
     result = apply(work, app, schema, @returned, @mutable spans[..2]);
     check(result.status == |envelope|::LAYOUT_FULL && work.prepared.record_plans.count == 0);
     result = apply(work, app, schema, @returned, @mutable spans[..]);
     check(result.status == |envelope|::LAYOUT_OK && work.prepared.record_plans.count == 1);
     result = apply(work, app, schema, @returned, @mutable spans[..]);
     check(result.status == |envelope|::LAYOUT_INVALID && work.prepared.record_plans.count == 1);
-    returned.entries[2].width = 1;
+    returned.entries[2].representation = mode(1);
     mutable program: |ir|::LoweredProgram;
     |stage05|::begin_prepared_program(@work.resolved, @work.typed, @work.prepared, @mutable program);
     check(|ir|::is_ok(@program) && program.record_plans.count == 1 && program.record_plans.field_count == 3);
@@ -967,6 +974,18 @@ machine check_returned_layout(
             _ -> false
         }
     );
+
+    machine mode(
+        width: u64
+    ) -> |layout|::FieldPlan {
+        |layout|::FieldPlan::Bits {
+            container: 0,
+            container_width: 8,
+            destination_lsb: 1,
+            source_lsb: 0,
+            width: width
+        }
+    }
 
     machine apply(
         work: @mutable |envelope|::Stage04Workspace,

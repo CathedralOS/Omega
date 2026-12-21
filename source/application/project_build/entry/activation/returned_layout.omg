@@ -1,0 +1,224 @@
+// Project the checked Layout.plan return before the interpreter workspace
+// is reused. Geometry, field coverage and target checks belong to preparation.
+use {omega}/language/core/memory/layout.omg;
+use {omega_interpreter}/memory/storage.omg;
+use {omega_interpreter}/instructions/values.omg;
+use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
+use {psi_artifact_wire}/codecs/sections/structure/structural_catalog.omg as catalog;
+use {psi_artifact_wire}/codecs/sections/calling/callable_and_contract_catalog.omg as callable;
+use {psi_declaration_encoding}/declarations/places.omg;
+use {psi_declaration_encoding}/tags.omg;
+use {psi_wire_structural_field_wire}/structural_field_wire.omg as fields;
+use {wire}/record_views.omg as views;
+use activation/returned_product.omg as product;
+
+data Home [copy] {
+    root: u64;
+    type_id: u64;
+    path: |storage|::PathKey;
+}
+
+data Scalar [copy] {
+    present: bool;
+    bits: u64;
+}
+
+machine child(
+    parent: Home,
+    field: |catalog|::NamedField
+) -> Home {
+    let absent: Home = Home { .. };
+    transition field {
+        |catalog|::NamedField::Found { value } -> {
+            transition {
+                value.header.relevance != |fields|::TAG_RELEVANCE_RELEVANT || value.header.has_inline_carrier -> absent,
+                (parent.path.len as u64) >= |storage|::MAX_PATH_DEPTH -> absent,
+                _ ->
+                    match value.field_type {
+                        |fields|::FieldType::Structural { type_id } ->
+                            Home {
+                                root: parent.root,
+                                type_id: type_id,
+                                path: |storage|::path_append(parent.path, |storage|::SEG_KIND_FIELD, value.header.identity as u64)
+                            },
+                        _ -> absent
+                    }
+            }
+        },
+        _ -> absent
+    }
+}
+
+machine scalar(
+    vm: @|storage|::InterpreterState,
+    parent: Home,
+    field: |catalog|::NamedField,
+    payload: bool,
+    boolean: bool
+) -> Scalar {
+    let absent: Scalar = Scalar { .. };
+    transition field {
+        |catalog|::NamedField::Found { value } -> {
+            let declared: bool = match value.field_type {
+                |fields|::FieldType::Scalar { value as carrier } ->
+                    match boolean {
+                        true -> carrier.tag == |places|::SCALAR_BOOLEAN,
+                        false -> carrier.tag == |places|::SCALAR_INTEGER && carrier.sub_tag == |places|::INT_WIRE_UNSIGNED && carrier.width_bits == 64
+                    },
+                _ -> false
+            };
+            transition {
+                !declared || value.header.relevance != |fields|::TAG_RELEVANCE_RELEVANT || (parent.path.len as u64) >= |storage|::MAX_PATH_DEPTH -> absent,
+                _ -> {
+                    let tag: u8 = match payload {
+                        true -> |storage|::SEG_KIND_CASE_FIELD,
+                        false -> |storage|::SEG_KIND_FIELD
+                    };
+                    let path: |storage|::PathKey = |storage|::path_append(parent.path, tag, value.header.identity as u64);
+                    let cell: |storage|::ScalarLookupResult = |storage|::cell_get(vm, parent.root, path);
+                    transition {
+                        // Ordinary zeroed record fields are implicit. The interpreter
+                        // always materializes a selected case's scalar payloads.
+                        !cell.found -> Scalar { present: !payload, bits: 0 },
+                        cell.val.hi != 0 -> absent,
+                        boolean && (cell.val.tag != |values|::VAL_BOOL || cell.val.width_bits != 1 || cell.val.lo > 1) -> absent,
+                        !boolean && (cell.val.tag != |values|::VAL_INT || cell.val.sign != |places|::INT_WIRE_UNSIGNED || cell.val.width_bits != 64) -> absent,
+                        _ -> Scalar { present: true, bits: cell.val.lo }
+                    }
+                }
+            }
+        },
+        _ -> absent
+    }
+}
+
+machine placement(
+    semantic: @[u8],
+    identities: @[|prefix|::IdentitySlot],
+    records: @[|catalog|::StructuralRow],
+    vm: @|storage|::InterpreterState,
+    home: Home,
+    destination: @mutable |layout|::FieldEntry
+) -> bool {
+    let active: |storage|::CaseLookupResult = |storage|::case_get(vm, home.root, home.path);
+    let selected: |catalog|::CaseLookup = |catalog|::find_case(semantic, records, home.type_id, active.case_id);
+    transition selected {
+        |catalog|::CaseLookup::Found { identity, field_count,.. } -> {
+            let label: |views|::FieldSpan = |product|::case_label(semantic, identities, identity as u64);
+            transition {
+                !active.found || active.case_id == 0 -> false,
+                field_count == 1 && |views|::view_bytes_equal(semantic, label, "At") -> {
+                    let offset: Scalar = scalar(vm, home, |catalog|::find_case_field(semantic, identities, selected, "offset"), true, false);
+                    destination.representation = |layout|::FieldPlan::At { offset: offset.bits };
+                    offset.present
+                },
+                field_count == 1 && |views|::view_bytes_equal(semantic, label, "Overlay") -> {
+                    let group: Scalar = scalar(vm, home, |catalog|::find_case_field(semantic, identities, selected, "group"), true, false);
+                    destination.representation = |layout|::FieldPlan::Overlay { group: group.bits };
+                    group.present
+                },
+                field_count == 5 && |views|::view_bytes_equal(semantic, label, "Bits") -> {
+                    let container: Scalar = scalar(vm, home, |catalog|::find_case_field(semantic, identities, selected, "container"), true, false);
+                    let width: Scalar = scalar(vm, home, |catalog|::find_case_field(semantic, identities, selected, "container_width"), true, false);
+                    let destination_lsb: Scalar = scalar(vm, home, |catalog|::find_case_field(semantic, identities, selected, "destination_lsb"), true, false);
+                    let source_lsb: Scalar = scalar(vm, home, |catalog|::find_case_field(semantic, identities, selected, "source_lsb"), true, false);
+                    let fragment: Scalar = scalar(vm, home, |catalog|::find_case_field(semantic, identities, selected, "width"), true, false);
+                    destination.representation = |layout|::FieldPlan::Bits {
+                        container: container.bits,
+                        container_width: width.bits,
+                        destination_lsb: destination_lsb.bits,
+                        source_lsb: source_lsb.bits,
+                        width: fragment.bits
+                    };
+                    container.present && width.present && destination_lsb.present && source_lsb.present && fragment.present
+                },
+                _ -> false
+            }
+        },
+        _ -> false
+    }
+}
+
+machine entries(
+    semantic: @[u8],
+    identities: @[|prefix|::IdentitySlot],
+    records: @[|catalog|::StructuralRow],
+    vm: @|storage|::InterpreterState,
+    array: Home,
+    element: u64,
+    output: @mutable [|layout|::FieldEntry],
+    index: u64
+) -> bool
+    requires index <= output.length
+    terminates by output.length - index {
+    transition index == output.length {
+        true -> true,
+        false -> {
+            let item: Home = Home {
+                root: array.root,
+                type_id: element,
+                path: |storage|::path_append(array.path, |storage|::SEG_KIND_INDEX, index)
+            };
+            let key: Scalar = scalar(vm, item, |catalog|::find_field(semantic, identities, records, element, "key"), false, false);
+            let plan: Home = child(item, |catalog|::find_field(semantic, identities, records, element, "representation"));
+            transition {
+                !key.present || plan.type_id == 0 || !placement(semantic, identities, records, vm, plan, @mutable output[index]) -> false,
+                _ -> {
+                    output[index].key = key.bits;
+                    entries(semantic, identities, records, vm, array, element, output, index + 1)
+                }
+            }
+        }
+    }
+}
+
+// The caller supplies the selected entry's admitted contract and catalog.
+// Publish the count and alignment only after all active entries are readable.
+public machine read(
+    semantic: @[u8],
+    identities: @[|prefix|::IdentitySlot],
+    records: @[|catalog|::StructuralRow],
+    contract: @|callable|::MachineContractSummary,
+    vm: @|storage|::InterpreterState,
+    output: @mutable |layout|::LayoutPlan
+) -> bool {
+    output.entry_count = 0;
+    output.align = 0;
+    transition vm.entry_result {
+        |storage|::EntryResult::Structural { binding } -> {
+            let home: Home = Home {
+                root: binding.root_id,
+                type_id: binding.type_id,
+                path: binding.path
+            };
+            transition {
+                vm.frame_depth != 0 || vm.waiting.call.available || home.root == 0 || home.root > vm.next_root_id -> false,
+                binding.kind != |storage|::PLACE_HOME || binding.access != |tags|::ACCESS_OWNED || home.type_id == 0 -> false,
+                contract.result_tag != |callable|::MACHINE_RESULT_STRUCTURAL || contract.result_structural_type_id != home.type_id -> false,
+                _ -> {
+                    let array: Home = child(home, |catalog|::find_field(semantic, identities, records, home.type_id, "entries"));
+                    let shape: |storage|::ArrayShape = |storage|::lookup_array_shape(vm, array.type_id);
+                    let count: Scalar = scalar(vm, home, |catalog|::find_field(semantic, identities, records, home.type_id, "entry_count"), false, false);
+                    let size: Scalar = scalar(vm, home, |catalog|::find_field(semantic, identities, records, home.type_id, "size_fixed"), false, false);
+                    let dynamic: Scalar = scalar(vm, home, |catalog|::find_field(semantic, identities, records, home.type_id, "size_is_dynamic"), false, true);
+                    let align: Scalar = scalar(vm, home, |catalog|::find_field(semantic, identities, records, home.type_id, "align"), false, false);
+                    let length: u64 = count.bits;
+                    transition {
+                        array.type_id == 0 || (array.path.len as u64) >= |storage|::MAX_PATH_DEPTH || shape.element == 0 || shape.extent != output.entries.length ->
+                            false,
+                        !count.present || !size.present || !dynamic.present || !align.present || length > output.entries.length -> false,
+                        !entries(semantic, identities, records, vm, array, shape.element, @mutable output.entries[..length], 0) -> false,
+                        _ -> {
+                            output.entry_count = length;
+                            output.size_fixed = size.bits;
+                            output.size_is_dynamic = dynamic.bits != 0;
+                            output.align = align.bits;
+                            true
+                        }
+                    }
+                }
+            }
+        },
+        _ -> false
+    }
+}

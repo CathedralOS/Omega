@@ -21,6 +21,7 @@ use host/native_imports_test.omg as imports;
 use host/native_function_fields_test.omg as function_fields;
 use activation/receiver_inputs_test.omg as receiver;
 use activation/returned_product_test.omg as product;
+use activation/returned_layout_test.omg as layouts;
 use host/path_requests_test.omg as paths;
 use host/staged_children_test.omg as staged;
 use host/child_commitment_test.omg as committed;
@@ -170,6 +171,7 @@ machine build(
     _ = builder.tests.group::<|catalog|::GroupCatalogTests::run>();
     _ = builder.tests.group::<|groups|::GroupRequestTests::run, |receiver|::with_buffers>();
     _ = builder.tests.group::<|product|::ReturnedProductTests::run, |receiver|::with_buffers>();
+    _ = builder.tests.group::<|layouts|::ReturnedLayoutTests::run, |receiver|::with_buffers>();
     _ = builder.tests.group::<|paths|::PathRequestTests::run>();
     _ = builder.tests.group::<|staged|::StagedChildrenTests::run, |staged|::with_buffers>();
     _ = builder.tests.group::<|committed|::ChildCommitmentTests::run, |committed|::with_scratch>();
