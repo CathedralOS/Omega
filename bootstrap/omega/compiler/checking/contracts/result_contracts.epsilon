@@ -8617,6 +8617,8 @@ machine OmegaScalarCompiler::prove_result_field_const_upper(
             OmegaCheckedValueKind::Call ->
                 call(self.value_payloads[value], self.parser.call_expressions[self.parser.expressions[value].payload0])
             OmegaCheckedValueKind::MatchExpr -> match_expr(self.parser.expressions[value])
+            OmegaCheckedValueKind::CaseMatch -> case_match_expr(self.parser.expressions[value])
+            OmegaCheckedValueKind::CaseArmBody -> case_arm_expr(self.parser.expressions[value])
             OmegaCheckedValueKind::JoinedMatchValue -> joined_match(self.value_payloads[value])
             OmegaCheckedValueKind::Place -> place_origin()
             OmegaCheckedValueKind::ForwardedReference -> forwarded_ref(self.value_payloads[value])
@@ -8713,6 +8715,55 @@ machine OmegaScalarCompiler::prove_result_field_const_upper(
         transition (len >= 0) && (len <= cap) {
             true -> 1
             _ -> call_scan(callee, row, offset + 1)
+        }
+    }
+    machine case_match_expr(row: OmegaExpressionSyntax) {
+        transition row.payload1 >= 0 {
+            true -> case_match_fallback(row)
+            _ -> case_match_next(row.payload0, 0)
+        }
+    }
+    machine case_match_fallback(row: OmegaExpressionSyntax) {
+        transition self.prove_result_field_const_upper(source, state_index, before, row.payload1,
+            field, maximum, guard, truth, depth - 1) {
+            1 -> case_match_next(row.payload0, 1)
+            _ -> 0
+        }
+    }
+    machine case_match_next(idx: i32, found: i32) {
+        transition idx >= 0 {
+            true -> case_match_arm(self.parser.match_arms[idx])
+            _ -> found
+        }
+    }
+    machine case_match_arm(choice: OmegaValueMatchArm) {
+        transition self.prove_result_field_const_upper(source, state_index, before, choice.value,
+            field, maximum, guard, truth, depth - 1) {
+            1 -> case_match_next(choice.next_arm, 1)
+            _ -> 0
+        }
+    }
+    machine case_arm_expr(row: OmegaExpressionSyntax) {
+        let base: i32 = self.parser.machine_states[self.local_state_row(state_index)].first_statement;
+        transition row.payload2 >= 0 {
+            true -> case_arm_value(row.payload1 - 1 - base, row.payload2)
+            _ -> case_arm_join(row)
+        }
+    }
+    machine case_arm_value(arm_before: i32, arm_val: i32) {
+        let outer: OmegaBranchFact = self.value_guard;
+        let first: i32 = self.first_operand_fact;
+        let count: i32 = self.operand_fact_count;
+        self.expire_volatile_facts(state_index);
+        let ok: i32 = self.prove_result_field_const_upper(source, state_index, arm_before, arm_val,
+            field, maximum, self.value_guard.condition, self.value_guard.truth, depth - 1);
+        self.restore_branch_scope(outer, first, count);
+        return ok;
+    }
+    machine case_arm_join(row: OmegaExpressionSyntax) {
+        transition (row.payload1 - 2 > row.payload0) && (self.is_arm_join_stmt(row.payload1 - 2) == 1) {
+            true -> joined_match(self.parser.statements[row.payload1 - 2].item_index)
+            _ -> 0
         }
     }
     machine match_expr(row: OmegaExpressionSyntax) {

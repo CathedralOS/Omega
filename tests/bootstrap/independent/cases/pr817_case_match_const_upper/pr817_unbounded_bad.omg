@@ -1,0 +1,23 @@
+data BS { pe: [u8; 4]; be: [u8; 4]; members: [u8; 4]; }
+data ECR [copy] { status: u8; edge_count: u64; build_edge_count: u64; }
+data SCR [copy] { status: u8; file_count: u64; member_count: u64; }
+data SE [copy] { status: u8; file_count: u64; member_count: u64; edge_count: u64; build_edge_count: u64; }
+data Binding [copy] { case Mismatch(offset: u64); case Bound; }
+machine get_edges(pe: @mutable [u8], be: @mutable [u8]) -> ECR
+    ensures result.edge_count <= pe.length && result.build_edge_count <= be.length
+    reaches none { ECR { status: 0u8, edge_count: 0u64, build_edge_count: 0u64 } }
+machine get_snaps(cf: @mutable [u8], m: @mutable [u8]) -> SCR
+    ensures result.file_count <= cf.length && result.member_count <= m.length
+    reaches none { SCR { status: 0u8, file_count: 0u64, member_count: 0u64 } }
+machine check_b(flag: bool8) -> Binding reaches none {
+    transition flag { true -> Binding::Bound, false -> Binding::Mismatch { offset: 0u64 } }
+}
+machine f(flag: bool8, x: u64, builds: @mutable BS) -> SE
+    ensures result.member_count <= builds.members.length
+    reaches none {
+    match check_b(flag) {
+        Binding::Mismatch { offset } -> SE { status: 1u8, file_count: 0u64, member_count: 0u64, edge_count: 0u64, build_edge_count: 0u64 },
+        Binding::Bound -> SE { status: 0u8, file_count: 0u64, member_count: x, edge_count: 0u64, build_edge_count: 0u64 }
+    }
+}
+machine main() -> u8 { 42 }
