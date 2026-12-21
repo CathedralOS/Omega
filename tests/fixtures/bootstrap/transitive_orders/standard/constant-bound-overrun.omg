@@ -1,0 +1,10 @@
+const CAP: u64 = 65535u64;
+
+machine link(entry_id: u32) -> u8
+    requires entry_id <= (CAP as u32) {
+    42u8
+}
+
+public machine main() -> u8 {
+    link(65536u32)
+}
