@@ -33,7 +33,7 @@ pub fn rematerialize_selected_runtime_value(
         environment,
         budget,
         dominance,
-        None,
+        0,
     )?;
     let mut transformed = source.selected_plan().clone();
     transformed.functions.function_parts_mut(

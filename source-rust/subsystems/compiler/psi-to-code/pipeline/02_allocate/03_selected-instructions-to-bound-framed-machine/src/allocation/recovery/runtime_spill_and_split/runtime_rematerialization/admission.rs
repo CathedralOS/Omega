@@ -148,7 +148,8 @@ pub(crate) enum Lineage {
 pub(crate) struct Admission<'source> {
     pub function: &'source SelectedFunction,
     pub use_blocks: Vec<usize>, // Strictly ascending block indices that have at least one rewritten use.
-    pub uses: usize,            // Total rewritten use count across `use_blocks` (always >= 1).
+    pub body_use: Option<(usize, usize)>, // Instruction and operand indices, meaningful for a single body use.
+    pub uses: usize, // Total rewritten use count across `use_blocks` (always >= 1).
     pub initializer: Option<SelectedInstructionId>, // Operation-backed store that initializes a local-batch address and must keep the original register.
     pub victim: &'source VirtualRegister,
     pub lineage: Lineage,
@@ -167,6 +168,7 @@ pub(crate) struct BatchAdmitState<'a> {
 }
 
 struct BatchAdmitTarget<'a> {
+    pending_constants: usize,
     context: Option<&'a BatchAdmitContext>,
     uses: Option<&'a mut [BlockUsePositions]>,
 }
@@ -178,7 +180,7 @@ pub(crate) fn admit<'source>(
     environment: &'source ValidatedTargetRegisterEnvironment,
     budget: OptimizationWorkBudget,
     dominance: &BlockDominance,
-    batch_uses: Option<&mut [BlockUsePositions]>,
+    pending_constants: usize,
 ) -> Result<Admission<'source>, RuntimeRematerializationError> {
     admit_inner(
         source,
@@ -189,7 +191,8 @@ pub(crate) fn admit<'source>(
         dominance,
         BatchAdmitTarget {
             context: None,
-            uses: batch_uses,
+            uses: None,
+            pending_constants,
         },
     )
 }
@@ -213,6 +216,7 @@ pub(crate) fn admit_in_batch<'source>(
         BatchAdmitTarget {
             context: Some(batch.context),
             uses: Some(batch.uses),
+            pending_constants: 0,
         },
     )
 }
@@ -229,6 +233,7 @@ fn admit_inner<'source>(
     let BatchAdmitTarget {
         context: batch_ctx,
         uses: batch_uses,
+        pending_constants,
     } = batch;
     let local_batch = batch_uses.is_some();
     let (plan, function) =
@@ -672,6 +677,7 @@ fn admit_inner<'source>(
         return Err(RuntimeRematerializationError::UnsupportedValue);
     }
     let mut defined = false;
+    let mut body_use = None;
     let mut uses = 0usize;
     let mut use_blocks = Vec::new();
     // Where copies go, for the clobber check: before each using
@@ -844,7 +850,7 @@ fn admit_inner<'source>(
         {
             for (offset, instruction) in block.instructions[start_idx..=end_idx].iter().enumerate()
             {
-                for operand in &instruction.operands {
+                for (operand_index, operand) in instruction.operands.iter().enumerate() {
                     if operand.virtual_register != register {
                         continue;
                     }
@@ -879,6 +885,7 @@ fn admit_inner<'source>(
                                 }
                                 continue;
                             }
+                            body_use = Some((start_idx + offset, operand_index));
                             if local_batch && operand.fixed_view.is_some() {
                                 return Err(RuntimeRematerializationError::UnsupportedUse);
                             }
@@ -952,7 +959,11 @@ fn admit_inner<'source>(
         None => crate::allocation::rewrites::rewrite_scan(plan, function)
             .ok_or(RuntimeRematerializationError::IdentityOverflow)?,
     };
+    // Each queued constant adds one instruction to the sequential scan.
+    // The original extent conservatively bounds the growing budget from below.
     let steps = base_scan
+        .checked_add(pending_constants)
+        .ok_or(RuntimeRematerializationError::IdentityOverflow)?
         .checked_add(
             uses.checked_mul(2)
                 .ok_or(RuntimeRematerializationError::IdentityOverflow)?,
@@ -1025,6 +1036,7 @@ fn admit_inner<'source>(
     Ok(Admission {
         function,
         use_blocks,
+        body_use,
         initializer,
         uses,
         victim,

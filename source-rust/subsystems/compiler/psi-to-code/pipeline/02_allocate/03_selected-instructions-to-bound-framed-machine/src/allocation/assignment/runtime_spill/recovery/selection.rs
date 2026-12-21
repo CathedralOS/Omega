@@ -1488,6 +1488,56 @@ pub(super) fn admissible_rematerialization_indexed(
     )>,
     RuntimeSpillAllocationError,
 > {
+    for (_, (function, register)) in
+        ranked_rematerializations(domain, scope, roster, selected, environment)
+    {
+        match rematerialize_selected_runtime_value(
+            selected,
+            function,
+            register,
+            environment,
+            budget,
+            step_dominance(dominance, selected, function)?,
+        ) {
+            Ok(remat) => return Ok(Some(((function, register), remat))),
+            Err(_) => roster.mark_remat_inadmissible(register),
+        }
+    }
+    Ok(None)
+}
+
+pub(super) fn may_split(
+    domain: &FailedDomain<'_>,
+    scope: RewriteScope,
+    roster: &FunctionRoster,
+) -> bool {
+    if roster.remaining_split_candidates == Some(0) {
+        return false;
+    }
+    let mut possible = false;
+    domain.visit_rewrite_candidates(scope, |register, _| {
+        possible |=
+            roster.active_position(register).is_some() && !roster.is_split_inadmissible(register);
+    });
+    possible
+}
+
+type RematerializationRank = (
+    std::cmp::Reverse<usize>,
+    u8,
+    u64,
+    u32,
+    std::cmp::Reverse<u64>,
+    VirtualRegisterId,
+);
+
+pub(super) fn ranked_rematerializations(
+    domain: Option<&FailedDomain<'_>>,
+    scope: RewriteScope,
+    roster: &mut FunctionRoster,
+    selected: &impl ValidatedSelectedAnalysis,
+    environment: &register_environment::ValidatedTargetRegisterEnvironment,
+) -> Vec<(RematerializationRank, (usize, VirtualRegisterId))> {
     // A single x86 MOV (including movabs) or LEA needs no spill store
     // and costs one instruction per use. Give these priority over memory
     // traffic even above the normal frequency caps. Keep the caps for
@@ -1498,25 +1548,15 @@ pub(super) fn admissible_rematerialization_indexed(
     const MAX_PREEMPTIVE_FRAME_ADDR_OCCURRENCES: u32 = 3;
 
     let Some(domain) = domain else {
-        return Ok(None);
+        return Vec::new();
     };
     if domain.function() != roster.function || roster.remaining_remat_candidates == Some(0) {
-        return Ok(None);
+        return Vec::new();
     }
     let Some(body) = selected.selected_plan().functions.get(domain.function()) else {
-        return Ok(None);
+        return Vec::new();
     };
-    let mut ordered: Vec<(
-        (
-            std::cmp::Reverse<usize>,
-            u8,
-            u64,
-            u32,
-            std::cmp::Reverse<u64>,
-            VirtualRegisterId,
-        ),
-        (usize, VirtualRegisterId),
-    )> = Vec::new();
+    let mut ordered = Vec::new();
     // With multiple failures the first pass normally rewrites only failed
     // members, but it can spill any interfering register. Include cheap GPR
     // neighbors in the same decision before committing to a memory spill.
@@ -1580,26 +1620,8 @@ pub(super) fn admissible_rematerialization_indexed(
             (roster.function, reg),
         ));
     });
-    if ordered.is_empty() {
-        return Ok(None);
-    }
     ordered.sort_unstable_by_key(|&(key, _)| key);
-    for (_, (function, register)) in ordered {
-        match rematerialize_selected_runtime_value(
-            selected,
-            function,
-            register,
-            environment,
-            budget,
-            step_dominance(dominance, selected, function)?,
-        ) {
-            Ok(remat) => return Ok(Some(((function, register), remat))),
-            Err(_) => {
-                roster.mark_remat_inadmissible(register);
-            }
-        }
-    }
-    Ok(None)
+    ordered
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]

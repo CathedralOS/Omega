@@ -459,6 +459,8 @@ fn recover_single_function_pass(
     let mut dominance = None;
     let mut cached_topology: Option<std::sync::Arc<candidates::LoopTopology>> = None;
     let mut round_had_single_failure = pending_pressure.is_empty();
+    let mut constants =
+        crate::allocation::rewrites::runtime_rematerialization::constants::ConstantBatch::default();
     let mut batch_spills = 0usize;
     let mut pending_spills: Vec<(
         VirtualRegisterId,
@@ -698,7 +700,50 @@ fn recover_single_function_pass(
         } else {
             None
         };
-        let split = if regional.is_none() && batch.is_none() {
+        // Pending constants do not affect the frozen pressure graph or
+        // candidate ranks. Flush before any other rewrite can inspect uses.
+        let mut completed_constants = None;
+        if regional.is_none()
+            && batch.is_none()
+            && pending_spills.is_empty()
+            && (!pending_pressure.is_empty() || !constants.is_empty())
+            && let Some(pressure) = domain.as_ref()
+            && !pressure.intrinsic
+            && !selection::may_split(pressure, scope, roster)
+            && let Some(&(_, (function, register))) = selection::ranked_rematerializations(
+                domain.as_ref(),
+                scope,
+                roster,
+                &selected,
+                environment,
+            )
+            .first()
+            && constants
+                .try_push(
+                    &selected,
+                    function,
+                    register,
+                    environment,
+                    budget,
+                    step_dominance(&mut dominance, &selected, function)?,
+                )
+                .is_some()
+        {
+            pressure.retain_unrelieved(register, &mut pending_pressure);
+            if let Some(next) = pending_pressure.pop() {
+                roster.remove_register(register);
+                recorded.push(PostAllocationSelectedTransformation::RuntimeRematerialization);
+                failure = next;
+                continue;
+            }
+            completed_constants =
+                Some(((function, register), constants.finish(&selected, function)));
+        } else if !constants.is_empty() {
+            current =
+                RuntimeSpillStepRewrite::Rematerialization(constants.finish(&selected, pressured));
+            continue;
+        }
+        let split = if completed_constants.is_none() && regional.is_none() && batch.is_none() {
             admissible_split_indexed(
                 domain.as_ref(),
                 scope,
@@ -732,20 +777,21 @@ fn recover_single_function_pass(
         } else {
             None
         };
-        let remat =
-            if regional.is_none() && batch.is_none() && split.is_none() && before_use.is_none() {
-                admissible_rematerialization_indexed(
-                    domain.as_ref(),
-                    scope,
-                    roster,
-                    &selected,
-                    environment,
-                    budget,
-                    &mut dominance,
-                )?
-            } else {
-                None
-            };
+        let remat = if let Some(completed) = completed_constants {
+            Some(completed)
+        } else if regional.is_none() && batch.is_none() && split.is_none() && before_use.is_none() {
+            admissible_rematerialization_indexed(
+                domain.as_ref(),
+                scope,
+                roster,
+                &selected,
+                environment,
+                budget,
+                &mut dominance,
+            )?
+        } else {
+            None
+        };
         let cold_split = if regional.is_some() {
             regional
         } else if search.cold_call_split

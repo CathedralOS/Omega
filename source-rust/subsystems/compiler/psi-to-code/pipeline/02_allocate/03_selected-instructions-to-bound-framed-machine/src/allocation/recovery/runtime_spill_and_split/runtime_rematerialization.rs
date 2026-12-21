@@ -16,6 +16,7 @@
 // `FrameAddress`). Values refused here fall through to `runtime_spill`.
 
 pub(crate) mod admission;
+pub(crate) mod constants;
 pub(crate) mod rewrite;
 
 use std::sync::Arc;
