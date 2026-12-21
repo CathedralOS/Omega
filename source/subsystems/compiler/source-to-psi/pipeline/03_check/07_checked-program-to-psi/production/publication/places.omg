@@ -933,6 +933,7 @@ machine empty_product(
     match |lowered_ir|::record_for(program, owner) {
         |lowered_ir|::SourceRecord::Fields { count,.. } -> count == 0,
         |lowered_ir|::SourceRecord::Cases { .. } -> false,
+        |lowered_ir|::SourceRecord::Opaque -> false,
         |lowered_ir|::SourceRecord::Absent -> false
     }
 }

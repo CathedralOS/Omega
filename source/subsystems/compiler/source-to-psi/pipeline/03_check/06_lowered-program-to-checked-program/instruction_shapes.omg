@@ -167,6 +167,7 @@ machine valid_record_projection(
                     };
                     match schema {
                         |lpir|::SourceRecord::Absent -> !payload,
+                        |lpir|::SourceRecord::Opaque -> false,
                         |lpir|::SourceRecord::Cases { .. } -> false,
                         |lpir|::SourceRecord::Fields { first, count } -> {
                             let position: u64 = match inst.op == |lpir|::OP_FIELD_READ {
