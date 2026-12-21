@@ -3,6 +3,9 @@
 // Consumers can inspect the payload without moving the row cursor.
 use {psi_declaration_encoding}/wire.omg;
 use {psi_declaration_encoding}/error.omg as codec;
+use {psi_declaration_encoding}/declarations/places.omg;
+use {psi_declaration_encoding}/terms/integer_values.omg;
+use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
 use {psi_wire_block_wire}/block_wire.omg as blocks;
 use {psi_artifact_wire}/codecs/sections/calling/callable_and_contract_catalog.omg as contracts;
 use {psi_artifact_wire}/codecs/sections/structure/machine_body_catalog.omg as body;
@@ -18,6 +21,45 @@ public data Operation [copy] {
     tag: u8;
     payload_start: u64;
     payload_end: u64;
+}
+
+// Mirrors scalar_operation_literal. The operation carries the exact result
+// identity and type. A zero sign tag means no literal, distinct from false.
+// Preserve both words until the consumer chooses a numeric width.
+public machine scalar_literal(
+    operation: Operation,
+    semantic: @[u8]
+) -> |integer_values|::IntegerValue {
+    let missing: |integer_values|::IntegerValue = |integer_values|::IntegerValue { .. };
+    mutable reader: |wire|::WireReader = |wire|::WireReader { offset: operation.payload_start };
+    let result_type: u8 = operation.scalar.scalar_type.tag;
+    transition {
+        operation.identity == 0 || operation.scalar.identity == 0 || operation.payload_end > semantic.length -> missing,
+        operation.tag == |scalar|::INTEGER_CONSTANT && result_type == |places|::SCALAR_INTEGER -> {
+            mutable literal: |integer_values|::IntegerValue;
+            let status: u8 = |integer_values|::read_value(@mutable reader, @semantic[..operation.payload_end], @mutable literal);
+            match status == |codec|::CODEC_OK && reader.offset == operation.payload_end {
+                true -> literal,
+                false -> missing
+            }
+        },
+        operation.tag == |scalar|::BOOLEAN_CONSTANT && result_type == |places|::SCALAR_BOOLEAN -> {
+            let boolean: |wire|::ReadBoolResult = |wire|::read_bool(@mutable reader, @semantic[..operation.payload_end]);
+            match boolean.status == |codec|::CODEC_OK && reader.offset == operation.payload_end {
+                true ->
+                    |integer_values|::IntegerValue {
+                        sign_tag: 2,
+                        low: match boolean.value {
+                            true -> 1,
+                            false -> 0
+                        },
+                        ..
+                    },
+                false -> missing
+            }
+        },
+        _ -> missing
+    }
 }
 
 public machine read_operation(
