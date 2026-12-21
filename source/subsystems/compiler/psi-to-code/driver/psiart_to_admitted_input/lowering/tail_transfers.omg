@@ -34,8 +34,8 @@ machine discover(
     index: u64,
     operation: u64
 ) -> bool8
-    requires index <= source.functions.length && operation <= source.operations.length
-    terminates by source.functions.length - index + (source.operations.length - operation) {
+    requires index <= |ir|::MAX_ABSTRACT_FUNCTIONS && operation <= |ir|::MAX_ABSTRACT_OPERATIONS
+    terminates by |ir|::MAX_ABSTRACT_FUNCTIONS - index + (|ir|::MAX_ABSTRACT_OPERATIONS - operation) {
     transition {
         index == source.function_count -> operation == source.operation_count,
         index >= source.functions.length || index >= plan.rows.length -> false,
@@ -45,7 +45,7 @@ machine discover(
             plan.rows[index].incoming = plan.rows[index].incoming || function.machine_id == source.entry_machine_id || plan.rows[index].group == 0;
             transition {
                 end == 0 || end > source.blocks.length -> false,
-                operation >= source.blocks[end - 1].operations_start +| source.blocks[end - 1].operations_len -> discover(source, plan, index + 1, operation),
+                operation >= source.blocks[end -| 1].operations_start +| source.blocks[end -| 1].operations_len -> discover(source, plan, index + 1, operation),
                 operation >= source.operations.length -> false,
                 _ -> {
                     let item: |ir|::AdmittedOpInput = source.operations[operation];
@@ -99,7 +99,7 @@ machine label(
     blocks.length - index {
     transition {
         identity == 0 || index >= source.blocks.length || index >= function.blocks_start +| function.blocks_len -> 0,
-        source.blocks[index].block_id == identity -> index + 2,
+        source.blocks[index].block_id == identity -> index +| 2,
         _ -> label(source, function, identity, index + 1)
     }
 }
@@ -326,7 +326,7 @@ machine
                     block.operations_start = output.operation_count;
                     match member.group != 0 {
                         true -> {
-                            block.block_id = index + 2;
+                            block.block_id = index +| 2;
                             block.true_target_block = label(source, function, block.true_target_block, function.blocks_start);
                             block.false_target_block = label(source, function, block.false_target_block, function.blocks_start);
                             block.scalar_param_count = match header {
