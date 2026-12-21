@@ -320,6 +320,7 @@ public machine capture_snapshot(
             transition |build|::load_retained(
                     @workspace.imports,
                     @inputs.successors,
+                    @inputs.packages,
                     |build|::Retained::Bundled { bytes: bytes, entries: entries },
                     @mutable workspace.pool[..],
                     @mutable workspace.files,

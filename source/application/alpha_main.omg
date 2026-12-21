@@ -35,12 +35,17 @@ machine compile_request(
     match step {
         |alpha_entry|::Dispatch::Respond { outcome as ready } -> ready,
         |alpha_entry|::Dispatch::Activate { subject } -> {
-            let selected: |standalone|::Result = |standalone|::activate(request, subject, @workspace.builds, @workspace.activation_order[..]);
+            let selected: |standalone|::Result = |standalone|::activate(
+                request,
+                subject,
+                @workspace.builds,
+                @workspace.activation_order[..],
+                |alpha_entry|::publication_buffer(@mutable workspace.compilation)
+            );
             match selected {
                 |standalone|::Result::MissingEntry -> |alpha_entry|::missing_entry(response),
-                // The selected source still needs checking. Binding and grant
-                // admission must succeed before any tape is exposed.
-                _ -> |alpha_entry|::unsupported_request(response)
+                |standalone|::Result::Published { written } -> |alpha_entry|::emit_published(written, @mutable workspace.compilation, response),
+                |standalone|::Result::Incomplete -> |alpha_entry|::unsupported_request(response)
             }
         }
     }

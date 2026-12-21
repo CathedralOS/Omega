@@ -1,0 +1,198 @@
+// Retain a supplier's completed receiver before its evaluator is reused.
+// Only the verified name span in the immutable request survives as text.
+// Staged children still authenticate the issuing marker and reject repeated
+// aliases before any of this supply reaches planning.
+use {alpha_entry}/alpha_entry.omg as request;
+use {alpha_entry}/suppliers.omg;
+use {build_entry}/activation/receiver_inputs.omg as receiver;
+use {build_entry}/host/dependency_requests.omg as dependencies;
+use {build_entry}/host/path_requests.omg as paths;
+use {build_entry}/host/staged_children.omg as children;
+use {compiler_build_manifest_planner}/manifest_planner.omg as planner;
+
+data Completed [copy] {
+    case Pending;
+    case Package(invocation: |receiver|::Invocation, member: |children|::Member);
+}
+
+public data Returns {
+    owners: [Completed; |request|::ALPHA_MAX_OWNERS];
+}
+
+public machine record(
+    invocation: |receiver|::Invocation,
+    slot: u64,
+    member: |children|::Member,
+    returns: @mutable Returns
+) -> bool8 {
+    transition {
+        slot >= returns.owners.length || !(member in |children|::Member::Snapshot) -> false,
+        !(returns.owners[slot] in Completed::Pending) -> false,
+        _ -> {
+            returns.owners[slot] = Completed::Package { invocation: invocation, member: member };
+            true
+        }
+    }
+}
+
+public machine stage(
+    bytes: @[u8],
+    sources: @|request|::BuildSources,
+    owner: u32,
+    scope: |suppliers|::Scope,
+    returns: @Returns,
+    host: @|dependencies|::Host,
+    work: @mutable |children|::Workspace
+) -> bool8 {
+    |children|::reset(work);
+    let index: u64 = owner as u64;
+    let count: u64 = host.registrations.count;
+    transition {
+        index >= sources.owners.length || host.used > host.text.length -> false,
+        host.registrations.awaiting.found || host.registrations.product_count != count || count > host.dependencies.length || count > host.issued.length ->
+            false,
+        _ -> {
+            let range: |request|::EdgeRange = match scope {
+                |suppliers|::Scope::Build -> sources.owners[index].build,
+                |suppliers|::Scope::Product -> sources.owners[index].product
+            };
+            transition {
+                range.first > range.end || range.end - range.first != count -> false,
+                count == 0 -> true,
+                _ -> {
+                    mutable normalized: [u8; |planner|::MAX_MANIFEST_TEXT_BYTES];
+                    issue(bytes, sources, owner, scope, returns, host, work, @mutable normalized[..], 0, count)
+                }
+            }
+        }
+    }
+}
+
+machine issue(
+    bytes: @[u8],
+    sources: @|request|::BuildSources,
+    owner: u32,
+    scope: |suppliers|::Scope,
+    returns: @Returns,
+    host: @|dependencies|::Host,
+    work: @mutable |children|::Workspace,
+    normalized: @mutable [u8],
+    slot: u64,
+    count: u64
+) -> bool8
+    requires slot <= count
+    terminates by count - slot {
+    transition {
+        slot == count -> true,
+        slot >= host.dependencies.length || slot >= host.issued.length || (owner as u64) >= sources.owners.length -> false,
+        _ -> {
+            let row: |dependencies|::Dependency = host.dependencies[slot];
+            let start: u64 = row.alias.offset;
+            let middle: u64 = row.locator.offset;
+            let end: u64 = middle +| row.locator.length;
+            transition {
+                start > middle || middle >= end || end > host.used || end > host.text.length || middle - start != row.alias.length || end - middle != row.locator.length ->
+                    false,
+                _ -> {
+                    let alias: @[u8] = @host.text[start..middle];
+                    let retained: bool8 = match row.source {
+                        |dependencies|::Source::Bundled ->
+                            retain(bytes, sources, owner, scope, returns, host, work, slot, |suppliers|::Source::Bundled, alias, @host.text[middle..end], ""),
+                        |dependencies|::Source::Path ->
+                            match |suppliers|::directory(bytes, sources.owners[owner as u64]) {
+                                |suppliers|::Directory::Workspace { path, end as limit,.. } ->
+                                    match path <= limit && limit <= bytes.length {
+                                        false -> false,
+                                        true -> {
+                                            let base: @[u8] = @bytes[path..limit];
+                                            let resolved: |paths|::Resolution = |paths|::resolve(
+                                                host,
+                                                host.issued[slot].marker.opaque_identity,
+                                                host.issued[slot].marker.structural_type,
+                                                base,
+                                                normalized
+                                            );
+                                            match resolved {
+                                                |paths|::Resolution::Selected { slot as at, length,.. } ->
+                                                    at == slot && length <= normalized.length && retain(
+                                                        bytes,
+                                                        sources,
+                                                        owner,
+                                                        scope,
+                                                        returns,
+                                                        host,
+                                                        work,
+                                                        slot,
+                                                        |suppliers|::Source::Workspace,
+                                                        alias,
+                                                        @normalized[..length],
+                                                        base
+                                                    ),
+                                                _ -> false
+                                            }
+                                        }
+                                    },
+                                _ -> false
+                            },
+                        _ -> false
+                    };
+                    transition retained {
+                        false -> false,
+                        true -> issue(bytes, sources, owner, scope, returns, host, work, normalized, slot + 1, count)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine retain(
+    bytes: @[u8],
+    sources: @|request|::BuildSources,
+    owner: u32,
+    scope: |suppliers|::Scope,
+    returns: @Returns,
+    host: @|dependencies|::Host,
+    work: @mutable |children|::Workspace,
+    slot: u64,
+    source: |suppliers|::Source,
+    alias: @[u8],
+    locator: @[u8],
+    base: @[u8]
+) -> bool8 {
+    transition |suppliers|::select(bytes, sources, owner, scope, source, locator, alias) {
+        |suppliers|::Selection::Selected { supplier, name, name_end,.. } -> {
+            let index: u64 = supplier as u64;
+            transition {
+                slot >= host.issued.length || slot >= host.dependencies.length || index >= returns.owners.length || index >= sources.owners.length || name >= name_end || name_end > bytes.length ->
+                    false,
+                _ ->
+                    match returns.owners[index] {
+                        Completed::Pending -> false,
+                        Completed::Package { invocation as child, member } -> {
+                            let declared: @[u8] = @bytes[name..name_end];
+                            let result: |children|::Result = match source {
+                                |suppliers|::Source::Workspace ->
+                                    |children|::retain_path(
+                                        host,
+                                        slot,
+                                        host.issued[slot].marker,
+                                        host.dependencies[slot].alias,
+                                        base,
+                                        locator,
+                                        member,
+                                        child,
+                                        0,
+                                        declared,
+                                        work
+                                    ),
+                                |suppliers|::Source::Bundled -> |children|::retain_bundled(slot, host.issued[slot].marker, member, child, 0, declared, work)
+                            };
+                            result in |children|::Result::Retained
+                        }
+                    }
+            }
+        },
+        _ -> false
+    }
+}

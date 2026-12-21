@@ -793,96 +793,136 @@ machine lower_product<'stage, 'library>(
                                 _ -> SourceCheck::InvalidImports
                             },
                         _ -> {
-                            let typed_result: |typing|::ModuleResult = |build_sources|::type_entry(
-                                @workspace.parsed.roots,
-                                inputs,
-                                slabs,
-                                @mutable workspace.resolved,
-                                @mutable workspace.typed
-                            );
-                            transition typed_result {
-                                |typing|::ModuleResult::Complete -> {
-                                    match lower_batch(inputs, slabs, workspace) {
-                                        BatchStep::Failed { reason } -> {
-                                            let problem: |frontend|::ParseThroughCheckResult = match reason {
-                                                BuildInputResult::Preparation { result } -> {
-                                                    match result {
-                                                        |preparation|::ModuleResult::Refused { source_id, refusal } ->
-                                                            report_query_file(
-                                                                SourceCommand::Build { verbose: true },
-                                                                logical_path,
-                                                                inputs,
-                                                                source_id,
-                                                                refusal.span_start,
-                                                                source_check_error(|frontend|::ParseThroughCheckResult::PrepareRefused { refusal: refusal })
-                                                            ),
-                                                        |preparation|::ModuleResult::InvalidPage { source_id } ->
-                                                            report_query_file(
-                                                                SourceCommand::Build { verbose: true },
-                                                                logical_path,
-                                                                inputs,
-                                                                source_id,
-                                                                0,
-                                                                "stage 04 invalid page"
-                                                            ),
-                                                        _ -> {}
-                                                    };
-                                                    |frontend|::ParseThroughCheckResult::PrepareRefused { refusal: workspace.prepared.refusal }
-                                                },
-                                                BuildInputResult::Lowering { result } -> {
-                                                    match result {
-                                                        |lowering|::ModuleResult::Refused { source_id, refusal } ->
-                                                            report_query_file(
-                                                                SourceCommand::Build { verbose: true },
-                                                                logical_path,
-                                                                inputs,
-                                                                source_id,
-                                                                refusal.span_start,
-                                                                source_check_error(|frontend|::ParseThroughCheckResult::LowerRefused { refusal: refusal })
-                                                            ),
-                                                        |lowering|::ModuleResult::InvalidPage { source_id } ->
-                                                            report_query_file(
-                                                                SourceCommand::Build { verbose: true },
-                                                                logical_path,
-                                                                inputs,
-                                                                source_id,
-                                                                0,
-                                                                "stage 05 invalid page"
-                                                            ),
-                                                        _ -> {}
-                                                    };
-                                                    |frontend|::ParseThroughCheckResult::LowerRefused { refusal: workspace.lowered.refusal }
-                                                },
-                                                _ -> |frontend|::ParseThroughCheckResult::LowerRefused { refusal: workspace.lowered.refusal }
+                            transition lower_resolved(inputs, slabs, workspace) {
+                                ProductStep::BatchFailure { reason } -> {
+                                    let problem: |frontend|::ParseThroughCheckResult = match reason {
+                                        BuildInputResult::Preparation { result } -> {
+                                            match result {
+                                                |preparation|::ModuleResult::Refused { source_id, refusal } ->
+                                                    report_query_file(
+                                                        SourceCommand::Build { verbose: true },
+                                                        logical_path,
+                                                        inputs,
+                                                        source_id,
+                                                        refusal.span_start,
+                                                        source_check_error(|frontend|::ParseThroughCheckResult::PrepareRefused { refusal: refusal })
+                                                    ),
+                                                |preparation|::ModuleResult::InvalidPage { source_id } ->
+                                                    report_query_file(
+                                                        SourceCommand::Build { verbose: true },
+                                                        logical_path,
+                                                        inputs,
+                                                        source_id,
+                                                        0,
+                                                        "stage 04 invalid page"
+                                                    ),
+                                                _ -> {}
                                             };
-                                            finished(source, problem, @workspace.lowered)
+                                            |frontend|::ParseThroughCheckResult::PrepareRefused { refusal: workspace.prepared.refusal }
                                         },
-                                        BatchStep::Ready ->
-                                            load_entry_from_slabs(@inputs.entry_binding, @slabs.typed_pages[..], @slabs.prepared_pages[..], workspace)
+                                        BuildInputResult::Lowering { result } -> {
+                                            match result {
+                                                |lowering|::ModuleResult::Refused { source_id, refusal } ->
+                                                    report_query_file(
+                                                        SourceCommand::Build { verbose: true },
+                                                        logical_path,
+                                                        inputs,
+                                                        source_id,
+                                                        refusal.span_start,
+                                                        source_check_error(|frontend|::ParseThroughCheckResult::LowerRefused { refusal: refusal })
+                                                    ),
+                                                |lowering|::ModuleResult::InvalidPage { source_id } ->
+                                                    report_query_file(
+                                                        SourceCommand::Build { verbose: true },
+                                                        logical_path,
+                                                        inputs,
+                                                        source_id,
+                                                        0,
+                                                        "stage 05 invalid page"
+                                                    ),
+                                                _ -> {}
+                                            };
+                                            |frontend|::ParseThroughCheckResult::LowerRefused { refusal: workspace.lowered.refusal }
+                                        },
+                                        _ -> |frontend|::ParseThroughCheckResult::LowerRefused { refusal: workspace.lowered.refusal }
+                                    };
+                                    finished(source, problem, @workspace.lowered)
+                                },
+                                ProductStep::Ready -> load_entry_from_slabs(@inputs.entry_binding, @slabs.typed_pages[..], @slabs.prepared_pages[..], workspace),
+                                ProductStep::TypeFailure { result as typed_result } -> {
+                                    match typed_result {
+                                        |typing|::ModuleResult::Refused { source_id, refusal } -> {
+                                            report_query_file(
+                                                SourceCommand::Build { verbose: true },
+                                                logical_path,
+                                                inputs,
+                                                source_id,
+                                                refusal.span_start,
+                                                source_check_error(|frontend|::ParseThroughCheckResult::TypeRefused { refusal: refusal })
+                                            );
+                                            finished(source, |frontend|::ParseThroughCheckResult::TypeRefused { refusal: refusal }, @workspace.lowered)
+                                        },
+                                        |typing|::ModuleResult::InvalidPage { source_id } -> {
+                                            report_query_file(
+                                                SourceCommand::Build { verbose: true },
+                                                logical_path,
+                                                inputs,
+                                                source_id,
+                                                0,
+                                                "stage 03 invalid page"
+                                            );
+                                            finished(
+                                                source,
+                                                |frontend|::ParseThroughCheckResult::TypeRefused { refusal: workspace.typed.refusal },
+                                                @workspace.lowered
+                                            )
+                                        },
+                                        _ ->
+                                            finished(
+                                                source,
+                                                |frontend|::ParseThroughCheckResult::TypeRefused { refusal: workspace.typed.refusal },
+                                                @workspace.lowered
+                                            )
                                     }
-                                },
-                                |typing|::ModuleResult::Refused { source_id, refusal } -> {
-                                    report_query_file(
-                                        SourceCommand::Build { verbose: true },
-                                        logical_path,
-                                        inputs,
-                                        source_id,
-                                        refusal.span_start,
-                                        source_check_error(|frontend|::ParseThroughCheckResult::TypeRefused { refusal: refusal })
-                                    );
-                                    finished(source, |frontend|::ParseThroughCheckResult::TypeRefused { refusal: refusal }, @workspace.lowered)
-                                },
-                                |typing|::ModuleResult::InvalidPage { source_id } -> {
-                                    report_query_file(SourceCommand::Build { verbose: true }, logical_path, inputs, source_id, 0, "stage 03 invalid page");
-                                    finished(source, |frontend|::ParseThroughCheckResult::TypeRefused { refusal: workspace.typed.refusal }, @workspace.lowered)
-                                },
-                                _ -> finished(source, |frontend|::ParseThroughCheckResult::TypeRefused { refusal: workspace.typed.refusal }, @workspace.lowered)
+                                }
                             }
                         }
                     }
                 }
             }
         }
+    }
+}
+
+// Hosted diagnostics consume the original stage refusal. A snapshot
+// caller can stop at the same boundary without reaching a host stream.
+data ProductStep [copy] {
+    case TypeFailure(result: |typing|::ModuleResult);
+    case BatchFailure(reason: BuildInputResult);
+    case Ready;
+}
+
+machine lower_resolved(
+    inputs: @mutable |build_sources|::Workspace,
+    slabs: @mutable |page_slabs|::PageSlabs,
+    workspace: @mutable |frontend|::Stage06Workspace
+) -> ProductStep
+    terminates?
+    crashes? Trap {
+    let typed_result: |typing|::ModuleResult = |build_sources|::type_entry(
+        @workspace.parsed.roots,
+        inputs,
+        slabs,
+        @mutable workspace.resolved,
+        @mutable workspace.typed
+    );
+    transition typed_result {
+        |typing|::ModuleResult::Complete ->
+            match lower_batch(inputs, slabs, workspace) {
+                BatchStep::Failed { reason } -> ProductStep::BatchFailure { reason: reason },
+                BatchStep::Ready -> ProductStep::Ready
+            },
+        _ -> ProductStep::TypeFailure { result: typed_result }
     }
 }
 
@@ -908,17 +948,29 @@ machine check_lowered_product(
     workspace: @mutable |frontend|::Stage06Workspace
 ) -> SourceCheck
     reaches |process|::StandardError {
+    let checked: SourceCheck = check_product_verdict(loaded, source, workspace);
+    match accepted(checked) && loaded in SourceCheck::Pending {
+        true -> {
+            unused_imports(source, logical_path, @workspace.parsed.roots, 0);
+            warn_pages(inputs, slabs, 1);
+        },
+        false -> {}
+    };
+    checked
+}
+
+machine check_product_verdict(
+    loaded: SourceCheck,
+    source: @[u8],
+    workspace: @mutable |frontend|::Stage06Workspace
+) -> SourceCheck {
     transition {
         !(loaded in SourceCheck::Pending) -> loaded,
         !|ir|::is_ok(@workspace.lowered) ->
             finished(source, |frontend|::ParseThroughCheckResult::LowerRefused { refusal: workspace.lowered.refusal }, @workspace.lowered),
         !|frontend|::check_lowered(@workspace.lowered, @workspace.typed, @mutable workspace.verdict) ->
             finished(source, |frontend|::ParseThroughCheckResult::CheckRefused { refusal: workspace.verdict.refusal }, @workspace.lowered),
-        _ -> {
-            unused_imports(source, logical_path, @workspace.parsed.roots, 0);
-            warn_pages(inputs, slabs, 1);
-            finished(source, |frontend|::ParseThroughCheckResult::Complete, @workspace.lowered)
-        }
+        _ -> finished(source, |frontend|::ParseThroughCheckResult::Complete, @workspace.lowered)
     }
 }
 
@@ -3547,9 +3599,18 @@ machine enclosing_depth(
 ) -> u64 {
     let prefix: u64 = |paths|::check_root_length(root);
     transition dependency_requester() in |acquisition|::Requester::ExternalLocal && prefix > 0 && prefix < root.length {
-        true -> count_components(root, prefix, 0, root[0] != 47),
+        true -> directory_depth(@root[prefix..], root[0] != 47),
         false -> 0
     }
+}
+
+// Count the components of an authenticated directory relative to its
+// workspace. The planner can retain parent locators up to this boundary.
+public machine directory_depth(
+    relative: @[u8],
+    windows: bool8
+) -> u64 {
+    count_components(relative, 0, 0, windows)
 
     machine is_sep(
         byte: u8,
@@ -3564,11 +3625,11 @@ machine enclosing_depth(
         depth: u64,
         windows: bool8
     ) -> u64
-        requires index > 0 && index <= path.length && depth < index
+        requires index <= path.length && depth <= index
         terminates by path.length - index {
         transition {
-            index == path.length -> depth,
-            is_sep(path[index - 1], windows) && !is_sep(path[index], windows) -> count_components(path, index + 1, depth + 1, windows),
+            index == path.length || depth == path.length -> depth,
+            (index == 0 || is_sep(path[index - 1], windows)) && !is_sep(path[index], windows) -> count_components(path, index + 1, depth + 1, windows),
             _ -> count_components(path, index + 1, depth, windows)
         }
     }
@@ -4404,6 +4465,32 @@ machine prepare_after_admission(
 
 // The last child has returned. Reuse its publication scratch to spell
 // service identities exactly as in the Build that reflected them.
+machine product_reach(
+    packages: @|packages|::Closure,
+    registered: bool8,
+    product: @|bound|::Workspace,
+    scratch: @mutable |canonical|::CanonicalPublishInput
+) -> |reach|::Result {
+    |reach|::check(
+        packages,
+        |reach|::Selection { registered: registered, target: product.slot.owner },
+        @product.checked.resolved,
+        @product.checked.typed,
+        @product.checked.lowered,
+        @product.checked.verdict,
+        product.machine_id,
+        scratch
+    )
+}
+
+public machine snapshot_reach(
+    graph: @|packages|::Closure,
+    product: @|bound|::Workspace,
+    scratch: @mutable |canonical|::CanonicalPublishInput
+) -> bool8 {
+    product_reach(graph, |packages|::readable(graph), product, scratch) in |reach|::Result::Admitted
+}
+
 machine admit_reach(
     command: SourceCommand,
     path: @[u8],
@@ -4413,16 +4500,7 @@ machine admit_reach(
     scratch: @mutable |canonical|::CanonicalPublishInput
 ) -> bool8
     reaches |process|::StandardError {
-    let result: |reach|::Result = |reach|::check(
-        packages,
-        |reach|::Selection { registered: registered, target: product.slot.owner },
-        @product.checked.resolved,
-        @product.checked.typed,
-        @product.checked.lowered,
-        @product.checked.verdict,
-        product.machine_id,
-        scratch
-    );
+    let result: |reach|::Result = product_reach(packages, registered, product, scratch);
     transition result {
         |reach|::Result::Admitted -> true,
         |reach|::Result::Unresolved -> fail_child(command, path, "unresolved Product dependency reach"),
@@ -4556,6 +4634,161 @@ machine frozen_entries(
     }
 }
 
+data MemberParse [copy] {
+    case Failed(reason: |bound|::Preparation);
+    case Reused;
+    case Parsed;
+}
+
+machine parse_member(
+    path: |custody|::TextSpan,
+    body: |custody|::TextSpan,
+    used: u64,
+    retained_children: @|child_selections|::Retained,
+    product: @mutable |bound|::Workspace
+) -> MemberParse
+    crashes? Trap {
+    transition {
+        used > product.pool.length || body.start >= used || body.len > used - body.start -> MemberParse::Failed { reason: |bound|::Preparation::InvalidSource },
+        path.len == 0 || path.start > body.start || path.len != body.start - path.start -> MemberParse::Failed { reason: |bound|::Preparation::InvalidSource },
+        product.file_count > product.files.files.length -> MemberParse::Failed { reason: |bound|::Preparation::InvalidSource },
+        _ -> {
+            let source: @[u8] = @product.pool[body.start..body.start + body.len];
+            match {
+                product.checked.verdict.admitted && product.checked.lowered.boundary_provider_selection_count == 0 && product.checked.lowered.native_binding_count == 0 && product.planning.providers.requests.count == 0 && retained_children.provider_count == 0 && retained_children.native_count == 0 ->
+                    MemberParse::Reused,
+                !(|src|::validate_source_encoding(source) in |src|::SourceEncoding::Valid) ->
+                    MemberParse::Failed { reason: |bound|::Preparation::InvalidEncoding },
+                !(|syntax|::parse_page(source, 0, 1, @mutable product.checked.parsed) in |syntax|::ParseResult::Complete) ->
+                    MemberParse::Failed { reason: |bound|::Preparation::ParseFailed },
+                _ -> MemberParse::Parsed
+            }
+        }
+    }
+}
+
+// The Build has returned. Its parsed roots and entry imports stay live,
+// but its additional page storage is now available to the Product.
+public machine check_snapshot(
+    inputs: @|build_sources|::Workspace,
+    roots: @|parser|::ParsedRootItems,
+    bytes: @[u8],
+    entries: @[|member|::Entry],
+    inventory: @[|member|::Entry],
+    target: u8,
+    slabs: @mutable |page_slabs|::PageSlabs,
+    pages: @mutable |build_sources|::Workspace,
+    children: @|child_selections|::Retained,
+    product: @mutable |bound|::Workspace
+) -> |bound|::Preparation
+    terminates?
+    crashes? Trap {
+    let prepared: |bound|::Preparation = prepare_snapshot(inputs, roots, bytes, entries, inventory, slabs, pages, children, product);
+    transition prepared in |bound|::Preparation::Ready {
+        false -> prepared,
+        true -> |bound|::select_entry(inputs, roots, pages, slabs, target, product)
+    }
+}
+
+// Release the captured file views before selecting the checked entry.
+machine prepare_snapshot(
+    inputs: @|build_sources|::Workspace,
+    roots: @|parser|::ParsedRootItems,
+    bytes: @[u8],
+    entries: @[|member|::Entry],
+    inventory: @[|member|::Entry],
+    slabs: @mutable |page_slabs|::PageSlabs,
+    pages: @mutable |build_sources|::Workspace,
+    children: @|child_selections|::Retained,
+    product: @mutable |bound|::Workspace
+) -> |bound|::Preparation
+    terminates?
+    crashes? Trap {
+    let captured: |custody|::SourceFile = |bound|::captured_file(product, product.primary);
+    let path: |custody|::TextSpan = captured.path;
+    let body: |custody|::TextSpan = captured.source;
+    let used: u64 = product.files.used;
+    product.checked.verdict.admitted = false;
+    transition {
+        used > product.pool.length || body.start >= used || body.len > used - body.start -> |bound|::Preparation::InvalidSource,
+        path.len == 0 || path.start > body.start || path.len != body.start - path.start -> |bound|::Preparation::InvalidSource,
+        product.file_count > product.files.files.length -> |bound|::Preparation::InvalidSource,
+        _ -> {
+            transition parse_member(path, body, used, children, product) {
+                MemberParse::Failed { reason } -> reason,
+                MemberParse::Reused -> |bound|::Preparation::InvalidSource,
+                MemberParse::Parsed -> {
+                    let retained: |batch|::BatchResult = retain_bound_snapshot(inputs, bytes, entries, inventory, path, body, used, product, pages, slabs);
+                    transition {
+                        !(retained in |batch|::BatchResult::Complete) -> |bound|::Preparation::InvalidSources,
+                        !(|build_sources|::resolve_entry(@product.checked.parsed.roots, pages, slabs, @mutable product.checked.resolved) in |resolver|::ModuleResult::Complete) ->
+                            |bound|::Preparation::InvalidSources,
+                        !(lower_resolved(pages, slabs, @mutable product.checked) in ProductStep::Ready) -> |bound|::Preparation::InvalidSources,
+                        _ -> {
+                            let loaded: SourceCheck = load_entry_from_slabs(
+                                @pages.entry_binding,
+                                @slabs.typed_pages[..],
+                                @slabs.prepared_pages[..],
+                                @mutable product.checked
+                            );
+                            check_bound_member(loaded, inputs, roots, children, pages, slabs, path, body, used, product)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Retain the file views for ingestion. Resolution and checking can then
+// take the Product workspace exclusively.
+machine retain_bound_snapshot(
+    inputs: @|build_sources|::Workspace,
+    bytes: @[u8],
+    entries: @[|member|::Entry],
+    inventory: @[|member|::Entry],
+    path: |custody|::TextSpan,
+    body: |custody|::TextSpan,
+    used: u64,
+    product: @|bound|::Workspace,
+    pages: @mutable |build_sources|::Workspace,
+    slabs: @mutable |page_slabs|::PageSlabs
+) -> |batch|::BatchResult
+    terminates?
+    crashes? Trap {
+    transition {
+        used > product.pool.length || body.start >= used || body.len > used - body.start -> |batch|::BatchResult::InvalidSource,
+        path.start > body.start || product.file_count > product.files.files.length -> |batch|::BatchResult::InvalidSource,
+        _ -> {
+            let registered: bool8 = |packages|::readable(@pages.packages);
+            let source: @[u8] = @product.pool[body.start..body.start + body.len];
+            let name: @[u8] = @product.pool[path.start..body.start];
+            let origin: |build_sources|::Origin = |build_sources|::Origin::Bound {
+                inputs: inputs,
+                entries: |build_sources|::Entries::Captured {
+                    files: @product.files.files[..product.file_count],
+                    bytes: @product.pool[..used],
+                    primary: product.primary
+                },
+                frozen: true,
+                author: match registered {
+                    true -> |custody|::SourceFile {
+                            has_package_identity: true,
+                            package_identity: |packages|::identity(@pages.packages, 0),
+                            ..
+                        },
+                    false -> inputs.files[0]
+                },
+                access: match registered {
+                    true -> |build_sources|::Access::Request,
+                    false -> |build_sources|::Access::Local
+                }
+            };
+            |build_sources|::retain_snapshot(source, @product.checked.parsed, name, origin, bytes, entries, inventory, pages, slabs)
+        }
+    }
+}
+
 machine prepare_bound_member<'stage, 'library>(
     inputs: @|build_sources|::Workspace,
     roots: @|parser|::ParsedRootItems,
@@ -4581,41 +4814,25 @@ machine prepare_bound_member<'stage, 'library>(
             let path: |custody|::TextSpan = captured.path;
             let body: |custody|::TextSpan = captured.source;
             let used: u64 = product.files.used;
-            transition {
-                used > product.pool.length || body.start >= used || body.len > used - body.start -> |bound|::Preparation::InvalidSource,
-                path.len == 0 || path.start > body.start || path.len != body.start - path.start -> |bound|::Preparation::InvalidSource,
-                product.file_count > product.files.files.length -> |bound|::Preparation::InvalidSource,
-                _ -> {
-                    let source: @[u8] = @product.pool[body.start..body.start + body.len];
-                    let prepared: |bound|::Preparation = match {
-                        product.checked.verdict.admitted && product.checked.lowered.boundary_provider_selection_count == 0 && product.checked.lowered.native_binding_count == 0 && product.planning.providers.requests.count == 0 && retained_children.provider_count == 0 && retained_children.native_count == 0 ->
-                            |bound|::Preparation::Ready,
-                        !(|src|::validate_source_encoding(source) in |src|::SourceEncoding::Valid) -> |bound|::Preparation::InvalidEncoding,
-                        !(|syntax|::parse_page(source, 0, 1, @mutable product.checked.parsed) in |syntax|::ParseResult::Complete) ->
-                            |bound|::Preparation::ParseFailed,
-                        _ -> |bound|::Preparation::InvalidSources
-                    };
-                    transition {
-                        prepared in |bound|::Preparation::Ready -> |bound|::select_entry(inputs, roots, pages, page_slabs, target, product),
-                        !(prepared in |bound|::Preparation::InvalidSources) -> prepared,
-                        _ ->
-                            blocks? prepare_bound_member_with_slabs(
-                                inputs,
-                                roots,
-                                inventory,
-                                prefix,
-                                target,
-                                retained_children,
-                                pages,
-                                page_slabs,
-                                origin,
-                                path,
-                                body,
-                                used,
-                                product
-                            )
-                    }
-                }
+            transition parse_member(path, body, used, retained_children, product) {
+                MemberParse::Reused -> |bound|::select_entry(inputs, roots, pages, page_slabs, target, product),
+                MemberParse::Failed { reason } -> reason,
+                MemberParse::Parsed ->
+                    blocks? prepare_bound_member_with_slabs(
+                        inputs,
+                        roots,
+                        inventory,
+                        prefix,
+                        target,
+                        retained_children,
+                        pages,
+                        page_slabs,
+                        origin,
+                        path,
+                        body,
+                        used,
+                        product
+                    )
             }
         }
     }
@@ -4668,11 +4885,34 @@ machine finish_bound_member(
     product: @mutable |bound|::Workspace
 ) -> |bound|::Preparation
     reaches |process|::StandardError {
+    let result: |bound|::Preparation = check_bound_member(loaded, inputs, roots, retained_children, pages, page_slabs, path, body, used, product);
+    match result in |bound|::Preparation::Ready && loaded in SourceCheck::Pending && used <= product.pool.length && body.start < used && body.len <= used - body.start
+            && path.start <= body.start {
+        true -> {
+            unused_imports(@product.pool[body.start..body.start + body.len], @product.pool[path.start..body.start], @product.checked.parsed.roots, 0);
+            warn_pages(pages, page_slabs, 1);
+        },
+        false -> {}
+    };
+    result
+}
+
+machine check_bound_member(
+    loaded: SourceCheck,
+    inputs: @|build_sources|::Workspace,
+    roots: @|parser|::ParsedRootItems,
+    retained_children: @|child_selections|::Retained,
+    pages: @mutable |build_sources|::Workspace,
+    page_slabs: @|page_slabs|::PageSlabs,
+    path: |custody|::TextSpan,
+    body: |custody|::TextSpan,
+    used: u64,
+    product: @mutable |bound|::Workspace
+) -> |bound|::Preparation {
     transition used > product.pool.length || body.start >= used || body.len > used - body.start || path.len == 0 || path.start > body.start || path.len != body.start - path.start {
         true -> |bound|::Preparation::InvalidSource,
         false -> {
             let source: @[u8] = @product.pool[body.start..body.start + body.len];
-            let logical_path: @[u8] = @product.pool[path.start..body.start];
             let count: u64 = pages.packages.ceilings.count;
             let index: u64 = match loaded in SourceCheck::Pending {
                 true -> bind_services(pages, page_slabs, @product.checked.resolved, 0, count),
@@ -4701,7 +4941,7 @@ machine finish_bound_member(
                         true -> |ir|::record_refusal(@mutable product.checked.lowered, |ir|::LOWER_REFUSAL_MACHINE_SUPPLY, 0, 0, 0),
                         false -> {}
                     };
-                    match check_lowered_product(loaded, source, logical_path, pages, page_slabs, @mutable product.checked) {
+                    match check_product_verdict(loaded, source, @mutable product.checked) {
                         SourceCheck::Finished { outcome,.. } -> {
                             match {
                                 !(outcome in |frontend|::ParseThroughCheckResult::Complete) -> |bound|::Preparation::CheckFailed { outcome: outcome },
