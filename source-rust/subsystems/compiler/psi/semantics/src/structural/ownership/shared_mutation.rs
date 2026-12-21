@@ -68,6 +68,10 @@ fn leaf_type_mutation(shape: &StructuralTypeShape) -> Option<SharedMutation> {
         {
             Some(SharedMutation::Unbounded)
         }
+        StructuralTypeShape::ElementView {
+            access: Some(access),
+            ..
+        } if *access != StructuralAccess::SharedBorrow => Some(SharedMutation::Unbounded),
         StructuralTypeShape::FixedArray { length, .. } if length.literal() == Some(0) => {
             Some(SharedMutation::None)
         }
@@ -153,13 +157,14 @@ fn type_mutation_indexed(
                 SharedMutation::None
             }
         }
-        StructuralTypeShape::ElementView { element, .. } => {
-            if type_mutation_indexed(types, *element, active, &mut local_cycle)
-                == SharedMutation::None
+        StructuralTypeShape::ElementView { element, access } => {
+            if access.is_some_and(|access| access != StructuralAccess::SharedBorrow)
+                || type_mutation_indexed(types, *element, active, &mut local_cycle)
+                    != SharedMutation::None
             {
-                SharedMutation::None
-            } else {
                 SharedMutation::Unbounded
+            } else {
+                SharedMutation::None
             }
         }
         StructuralTypeShape::FixedArray { element, length } => {
@@ -304,11 +309,13 @@ fn type_mutation_declaration<'types>(
                 SharedMutation::None
             }
         }
-        StructuralTypeShape::ElementView { element, .. } => {
-            if type_mutation(declarations.clone(), *element, active) == SharedMutation::None {
-                SharedMutation::None
-            } else {
+        StructuralTypeShape::ElementView { element, access } => {
+            if access.is_some_and(|access| access != StructuralAccess::SharedBorrow)
+                || type_mutation(declarations.clone(), *element, active) != SharedMutation::None
+            {
                 SharedMutation::Unbounded
+            } else {
+                SharedMutation::None
             }
         }
         StructuralTypeShape::FixedArray { element, .. } => {
@@ -384,5 +391,115 @@ fn byte_mutation(carrier: ByteSequenceCarrier) -> SharedMutation {
             ..
         } if access != StructuralAccess::SharedBorrow => SharedMutation::Unbounded,
         _ => SharedMutation::None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use semantic_vocabulary::{
+        AtomicCellType, IntegerSign, IntegerType, ScalarType, StructuralFieldId,
+    };
+    use terminal_psi::{
+        BindingRelevance, StructuralFieldDeclaration, StructuralMultiplicity,
+        StructuralRecordStorage, StructuralTypeDeclaration, TerminalIdentityIndex,
+    };
+
+    fn ty(raw: u64) -> StructuralTypeId {
+        StructuralTypeId::new(raw).unwrap()
+    }
+
+    fn decl(raw: u64, shape: StructuralTypeShape) -> StructuralTypeDeclaration {
+        StructuralTypeDeclaration {
+            declaration_identity: Default::default(),
+            id: ty(raw),
+            identity: TerminalIdentityIndex(raw as u32),
+            quotient_carrier: None,
+            owns_linear_claim: false,
+            multiplicity: StructuralMultiplicity::Unrestricted,
+            no_code_affine_cleanup: true,
+            descriptor_cleanup: false,
+            has_erased_lifetimes: false,
+            nominal_cleanup: None,
+            shape,
+            scalar_restriction: None,
+            requires: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn element_views_with_writable_access_are_unbounded_shared_mutation() {
+        let u32_type = IntegerType::new(IntegerSign::Unsigned, 32).unwrap();
+        let u32_scalar = ScalarType::Integer(u32_type);
+        let types = [
+            decl(1, StructuralTypeShape::PrimitiveScalar(u32_scalar)),
+            decl(
+                2,
+                StructuralTypeShape::AtomicCell(AtomicCellType::Integer(u32_type)),
+            ),
+            decl(
+                3,
+                StructuralTypeShape::ElementView {
+                    element: ty(1),
+                    access: None,
+                },
+            ),
+            decl(
+                4,
+                StructuralTypeShape::ElementView {
+                    element: ty(1),
+                    access: Some(StructuralAccess::SharedBorrow),
+                },
+            ),
+            decl(
+                5,
+                StructuralTypeShape::ElementView {
+                    element: ty(1),
+                    access: Some(StructuralAccess::MutableBorrow),
+                },
+            ),
+            decl(
+                6,
+                StructuralTypeShape::ElementView {
+                    element: ty(1),
+                    access: Some(StructuralAccess::WriteOnlyBorrow),
+                },
+            ),
+            decl(
+                7,
+                StructuralTypeShape::ElementView {
+                    element: ty(2),
+                    access: Some(StructuralAccess::SharedBorrow),
+                },
+            ),
+            decl(
+                8,
+                StructuralTypeShape::Record {
+                    fields: vec![StructuralFieldDeclaration {
+                        declaration_identity: Default::default(),
+                        id: StructuralFieldId::new(1).unwrap(),
+                        identity: TerminalIdentityIndex(10),
+                        field_type: StructuralFieldType::Structural(ty(5)),
+                        storage: None,
+                        inline_carrier: None,
+                        relevance: BindingRelevance::Relevant,
+                    }],
+                    storage: StructuralRecordStorage::Packed,
+                },
+            ),
+        ];
+        let index = crate::descriptors::descriptor_lifetimes::StructuralTypeIndex::new(&types);
+        let expected = [
+            (3, SharedMutation::None),
+            (4, SharedMutation::None),
+            (5, SharedMutation::Unbounded),
+            (6, SharedMutation::Unbounded),
+            (7, SharedMutation::Unbounded),
+            (8, SharedMutation::Unbounded),
+        ];
+        for (raw, want) in expected {
+            assert_eq!(shared_mutation(types.iter(), ty(raw), &[]), want);
+            assert_eq!(shared_mutation_indexed(&index, ty(raw), &[]), want);
+        }
     }
 }
