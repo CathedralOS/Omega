@@ -174,7 +174,7 @@ pub fn writable_candidates<'plan>(
     functions: impl Iterator<Item = &'plan AbstractFunction>,
     types: &[terminal_psi::StructuralTypeDeclaration],
 ) -> Vec<&'plan AbstractFunction> {
-    indexed_candidates(functions,types,&StructuralTypeIndex::new(types))
+    indexed_candidates(functions, types, &StructuralTypeIndex::new(types))
 }
 
 fn indexed_candidates<'plan>(
@@ -365,7 +365,7 @@ pub(super) fn catalog(
     };
     let trace_check_sites = std::env::var_os("OMEGA_COMPILER_CHECK_SITES").is_some();
     let has_access_views = !types.catalog.access_views().is_empty();
-    let candidates = indexed_candidates(functions.values().copied(),types.catalog,&types.index);
+    let candidates = indexed_candidates(functions.values().copied(), types.catalog, &types.index);
     let mut observations_needed = FlatIdSet::new();
     let mut borrow_at_machines = FlatIdSet::new();
     for &function in functions.values() {
