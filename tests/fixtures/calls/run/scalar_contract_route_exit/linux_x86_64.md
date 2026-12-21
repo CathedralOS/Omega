@@ -2,21 +2,40 @@
 
 The source compiler published `linux_x86_64.psi` from this fixture’s ordinary Build entry nomination and the bundled library. Its authenticated entry declaration is `toolchain-contract::targets::linux_x86_64::LinuxX86_64Application`. The native compiler regression reopens the artifact, checks the requested validators and executes the resulting ELF with the status in [expected_native_exit.txt](expected_native_exit.txt).
 
-From this directory, publish the selected Build with the bundled library.
+## Republish the current program
+
+After a wire format or bundled entry change, use the matching release compiler
+and library. From this directory, publish twice and compare the bytes.
 
 ```sh
-omega --emit-psi /tmp/linux_x86_64.psi --target linux_x86_64 --build-input build.omg --build-input main.omg build.omg
+export OMEGA_LIBRARY_ROOT="$(git rev-parse --show-toplevel)/source/library"
+scratch=$(mktemp -d)
+for name in first second
+do
+    omega --emit-psi "$scratch/$name.psi" --target linux_x86_64 \
+        --build-input build.omg --build-input main.omg build.omg </dev/null || exit 1
+done
+cmp "$scratch/first.psi" "$scratch/second.psi"
 ```
 
-The compiler built on base `5a709f41018` published this fixture. Two invocations with `OMEGA_LIBRARY_ROOT` set to `source/library` produced identical bytes from 59 source files.
+If the two files match, replace `linux_x86_64.psi` and update the digests below.
+The [codec round trip](../../../../../source-rust/subsystems/compiler/psi/artifact/codec/codec.rs)
+checks the semantic bytes, program fingerprint, manifest and saved file.
+The [native test](../../../../../source-rust/subsystems/compiler/psi-to-code/tests/saved_linux_program.rs)
+also pins the manifest and checks the executable's exit status.
+Keep the [historical specimen](#historical-wire-specimen) unchanged.
+
+## Current publication
+
+The release compiler built from `5278c99be43` published semantic format 326. Two runs with the bundled library produced identical bytes from 65 source files.
 
 | Input or receipt | Digest (BLAKE3) |
 | --- | --- |
-| Canonical artifact manifest | `be573e4262b7c9febb47f718bb92d6e7947651bd7ffc68d1368a4831552b5a85` |
-| Saved file BLAKE3, 140220 bytes | `28676c0209c20c5b53ab658fe0741494d333ab078408c96b88628ede42ea933f` |
-| main.omg BLAKE3 | `6fea87625108beed0ee0779d213066954fc5a342b2ce1019fe4395de37c29e86` |
+| Canonical artifact manifest | `929a20e70c237a43b37157f091b14affbb457a89b6b77b9d6b413c1537e04aa4` |
+| Saved file BLAKE3, 153245 bytes | `4d54af9ddeaf82bc98a8c2c473fe4829eb174178461115e7dd86dfdba5b8a54b` |
+| main.omg BLAKE3 | `455b6c55a254c9e455e60e0c2f5ad041e886e034bf0d5d161f4fe4aa6b06c25f` |
 | build.omg BLAKE3 | `c6671a79100921271f350cf5f8ff886fc6a4f5d11b0bec872fdb7c2575fd5b1e` |
-| `source/library/system/entry/platforms/linux/x86_64/entry.omg` BLAKE3 | `ed7f4e059228185546c883fa1695d471d3bf166e51d3d5702c54e0cd1bd83d70` |
+| `source/library/system/entry/platforms/linux/x86_64/entry.omg` BLAKE3 | `f1e0b75a97e4615b221e4fce5827950663566d8c2c23e56263f6e155bf44ef57` |
 
 ## Historical wire specimen
 

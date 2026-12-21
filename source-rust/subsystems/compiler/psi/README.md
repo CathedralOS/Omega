@@ -16,7 +16,7 @@
 | `proofs` | [Theorems, evidence, proof outputs and operation obligations](proofs/declarations.rs) |
 | `layouts` | [Target layout applications and native layouts](layouts/declarations.rs) |
 
-[Source publication](../source-to-psi/pipeline/03_check/07_checked-program-to-psi/src/source/publication.rs) produces a program after source checking. [Psi artifacts](artifact/) define its canonical encoding, publication metadata and receiving trust decision. The [shared semantics](semantics/) give operations their meaning. The [execution inputs](execution-inputs/) bind the program's declarations to a particular target and supplied resources.
+[Source publication](../source-to-psi/pipeline/03_check/07_checked-program-to-psi/src/production/accepted.rs) produces a program after source checking. [Psi artifacts](artifact/) define its canonical encoding, publication metadata and receiving trust decision. The [shared semantics](semantics/) give operations their meaning. The [execution inputs](execution-inputs/) bind the program's declarations to a particular target and supplied resources.
 
 [Structural shapes](types/structural/mod.rs) enumerate common fields and case payloads in declaration order, including sums with target-selected storage. [Terminators](machines/terminator.rs) expose each successor's runtime arguments in edge order. A case edge transfers structural arguments only.
 
@@ -35,6 +35,10 @@ consumers and the program that exercises it. Update the
 [wire encoding page](artifact/wire/encoding.md) in the same change as the bytes
 it describes. Keep source behavior, trust
 guarantees and the boundary between Psi and native compilation intact.
+
+When a format change retires a reader, republish the
+[saved Linux program](../../../../tests/fixtures/calls/run/scalar_contract_route_exit/linux_x86_64.md)
+with the new writer. The codec, interpreter and native compiler share those bytes.
 
 Compiler checking and rejection tests continue at the documented
 [verification boundaries](../README.md#verification-placement). Profiling and

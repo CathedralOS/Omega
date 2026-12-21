@@ -8,11 +8,12 @@ hands a program to the [interpreter](../../interpreter/README.md) or
 | If you have… | Start here |
 | --- | --- |
 | A machine or operation | [Machine records](machines/core), [operations](machines/operations) or [calls](machines/calls) |
-| An entry point | [Execution roots](execution/roots.omg), [reachability](execution/static_reach_and_activation.omg) and [execution inputs](execution-inputs) |
+| An entry point | [Execution roots](execution/reach/roots.omg), [reachability](execution/reach/static_reach_and_activation.omg) and [execution inputs](execution-inputs) |
 | A value or reference | [Types](types), [layouts](layouts) and [access](access) |
 | A question about legality | [Semantic checks](semantics/README.md) and the [verifiers](semantics/verifiers) |
 | Publishing an artifact | [Public inputs and entry points](artifact/codec/publication/canonical_publish.omg), [identity tables](artifact/codec/publication/input_identities.omg), [machine validation](artifact/codec/publication/machine_checks.omg) and [section order](artifact/codec/publication/semantic_sections.omg) |
 | Encoding a machine | [Bodies](artifact/codec/publication/machine_bodies.omg), [block traversal](artifact/codec/publication/block_encoding.omg) and [operations](artifact/codec/publication/operation_encoding.omg) |
 | An artifact rejection | [Verification](verify/verify.omg) and [refusal reasons](verify/refusals.omg) |
+| A new wire format marker | [Semantic header](artifact/wire/codecs/values/semantic_prefix.omg) and [republishing the saved Linux program](../../../../tests/fixtures/calls/run/scalar_contract_route_exit/linux_x86_64.md) |
 
 [Compiler](../README.md) · [Rust Psi](../../../../source-rust/subsystems/compiler/psi/README.md)
