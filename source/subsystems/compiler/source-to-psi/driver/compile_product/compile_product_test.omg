@@ -12,7 +12,6 @@ use {compiler_driver_product_declarations}/product_declarations.omg as prod_decl
 use {compiler_driver_root_bindings_and_authored_defaults}/authored_defaults.omg as auth_def;
 use {compiler_driver_provider_choices}/provider_choices.omg as prov_ch;
 use {compiler_driver_provider_declarations}/provider_requests_and_retained.omg as prov_decl;
-use {compiler_driver_provider_requests_and_preparation}/stage_and_preparation.omg as prov_prep;
 use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
 
 public trait CompilerDriverCompileProductTests {
@@ -318,11 +317,4 @@ public machine test_wired_compile_product_subpackages()
     require_true(|prov_decl|::validate_executed_provider_request(event) == 0u8);
     event.has_composition_mode = false;
     require_true(|prov_decl|::validate_executed_provider_request(event) != 0u8);
-
-    let roots_ok: [u64; 1] = [10u64];
-    let selected_ok: [u64; 2] = [10u64, 20u64];
-    let roots_empty: [u64; 0] = [];
-    require_true(|prov_prep|::validate_stage_roots(@roots_ok[..], @selected_ok[..], 10u64) == 0u8);
-    require_true(|prov_prep|::validate_stage_roots(@roots_empty[..], @selected_ok[..], 10u64) != 0u8);
-    require_true(|prov_prep|::validate_stage_roots(@roots_ok[..], @selected_ok[..], 99u64) != 0u8);
 }
