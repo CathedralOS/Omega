@@ -11,5 +11,13 @@ dependency package declaring `D0..D4099`, `C0..C16399`, and `m0..m16399` and
 calling `|data_09|::D4099`, `|const_15|::C16399`, and `|mach_63|::m16399` from
 `main.omg`.
 
-Expected: `pr800_caps_ok` exits 42 on Alpha with empty stdout; `pr800_caps_bad`
-refuses with compiler exit 2 at `machine read_ref`.
+Run the standalone pair from the repository root with a fresh output directory.
+
+```sh
+python3 tests/bootstrap/independent/cases/compiler_cases.py \
+    tests/bootstrap/independent/cases/pr800_capacities "$constructor" "$output"
+```
+
+`pr800_caps_ok` exits 42 on Alpha with empty stdout. The compiler refuses
+`pr800_caps_bad` with status 2 at `bytes[bytes.length]`. The length guard
+allows a read at the last index, but the length itself is one past that index.
