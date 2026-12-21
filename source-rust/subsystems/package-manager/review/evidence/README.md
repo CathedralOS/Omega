@@ -55,7 +55,7 @@ bytes validates structure.
 The external-supply component records a checked machine's external executable
 supplies: full callable signature, requirement, binding, target, and producer
 identity, omitting evaluator accounting and reconstruction receipts. Its
-`OMEGA-EXTERNAL-SUPPLY-POLICY` encoding is version 81. Callable and external
+`OMEGA-EXTERNAL-SUPPLY-POLICY` encoding is version 82. Callable and external
 rows preserve the authored target context across activation changes, with
 family-member handles keeping it even when selection clears target markers.
 Inactive private leaves remain disclosed with bindings normalized for their own
@@ -78,7 +78,7 @@ selection (including unused placement-only and checked-copy choices), and actual
 calling demands. The selecting package owns its choices and demands even for
 foreign opaques and carriers. The controlling build's empty lifetime list stays
 distinct from a called requirement's list; names, spans, and compiler receipts
-stay out of policy identity. `OMEGA-REPRESENTATION-POLICY` version 81 embeds
+stay out of policy identity. `OMEGA-REPRESENTATION-POLICY` version 82 embeds
 full calling and conformance meanings under one budget, checking ownership,
 producer/selection links, and opaque-use coverage. It is inert policy, not
 native evidence or an accepted lock.
@@ -100,7 +100,8 @@ through short borrowed reads of plan-layout rows, schemas, and the matched node,
 rebuilding handle spans only where members change while keeping source links,
 lifetime checks, and full signatures.
 
-`OMEGA-SELECTED-PROVIDER-POLICY` version 81 stores grants inside their
+`OMEGA-SELECTED-PROVIDER-POLICY` version 82 stores executed boundary grants separately
+from selected plans. It keeps plan selectors inside their
 normalized plan and links atomic family coordinates by canonical plan index.
 Recovery checks family coverage and structural links under one shared budget.
 Generic declaration families stay separate from D29 demands and implementation
@@ -112,7 +113,7 @@ full method schema in declaration order (including unpermitted methods), root
 static and lifetime parameter lists, structured signatures, and checked calling
 context if present. Generic declarations stay symbolic rather than inventing a
 closed provider or calling application, and an explicit empty class set differs
-from absence. `OMEGA-TERMINAL-PERMISSION-POLICY` version 81 shares the service
+from absence. `OMEGA-TERMINAL-PERMISSION-POLICY` version 82 shares the service
 codec and recovery budget with nested contracts and calling applications.
 Accepted schema digests remain compiler-matching inputs rather than baseline
 payload (UEFI's semantic schema still excludes its separate calling receipts).
@@ -124,7 +125,7 @@ The callable component records boundary, public, selected-build, private
 admission-claim, and private external-callable APIs for one checked root and
 target. Private external leaves keep their own outer contracts and operational
 promises even when unused; equal requirement and binding do not imply equal leaf
-policy. `OMEGA-CALLABLE-POLICY` version 81 keeps full static and lifetime
+policy. `OMEGA-CALLABLE-POLICY` version 82 keeps full static and lifetime
 signatures, ordered contracts, overload identities, and actual conformance
 lifetime arguments alongside their equality partition. Published reach,
 invocation, suspension, blocking, and termination promises stay separate from
@@ -150,7 +151,7 @@ and requires exact re-encoding without restoring proof tables, granting
 permissions, or certifying assumptions.
 
 `project_checked_package_policy` builds a `PackagePolicyBaseline` for one
-checked root package and target. Its `OMEGA-PACKAGE-POLICY` version 81 envelope
+checked root package and target. Its `OMEGA-PACKAGE-POLICY` version 82 envelope
 combines all public declaration families, the components above, all
 package-owned external supplies (including unused private leaves), dangerous
 permissions and ceiling slack, semantic dependencies, and D29 application links.
@@ -163,7 +164,7 @@ closed intrinsic without specialization state names or execution digests.
 Public and nested signatures distinguish no result from an empty data result,
 keep typed crash guards and full progress routes, and keep lexical static and
 lifetime scopes. Every policy component uses a single current schema version
-(version 81) in `src/encoding/mod.rs`. Structural predicate paths store fixed
+(version 82) in `src/encoding/mod.rs`. Structural predicate paths store fixed
 indexes numerically, distinct from fields and cases. Unknown versions fail
 closed.
 

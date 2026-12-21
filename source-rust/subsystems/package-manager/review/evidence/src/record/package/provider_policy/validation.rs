@@ -43,6 +43,18 @@ impl PackagePolicyProviderPlan {
 impl PackagePolicySelectedProviders {
     pub(crate) fn validate_canonical_structure(&self) -> Result<(), &'static str> {
         ordered_by(&self.plans, PackagePolicyProviderPlan::compare_canonical)?;
+        ordered(&self.boundary_grants)?;
+        for grant in &self.boundary_grants {
+            grant.issuer.validate_resolved()?;
+            grant.subject.validate_resolved()?;
+            if grant.issuer.owner != crate::record::PackageReviewNominalOwner::Package(self.package)
+                || grant.application.as_ref().is_some_and(String::is_empty)
+            {
+                return Err(
+                    "boundary acceptance needs a local Build issuer and complete arguments",
+                );
+            }
+        }
         ordered_by(&self.exports, |left, right| {
             left.service.cmp(&right.service)
         })?;
@@ -112,11 +124,14 @@ impl PackagePolicySelectedProviders {
                 if let crate::record::PackageReviewProviderGrantSelectorKind::ProviderApplication(
                     application,
                 ) = grant
-                    && (plan.provider_type_declaration.is_none()
-                        || application.as_ref().is_some_and(String::is_empty))
+                    && !self.boundary_grants.iter().any(|accepted| {
+                        accepted.kind == crate::record::PackagePolicyBoundaryGrantKind::Provider
+                            && Some(&accepted.subject) == plan.provider_type_declaration.as_ref()
+                            && accepted.application == *application
+                    })
                 {
                     return Err(
-                        "a provider application grant needs its provider declaration and complete arguments",
+                        "a provider application grant needs its exact executed boundary acceptance",
                     );
                 }
             }

@@ -14,6 +14,7 @@ pub struct PackagePolicySelectedProviders {
     pub target: TargetProfile,
     pub plans: Vec<PackagePolicyProviderPlan>, // Strictly sorted by `PackagePolicyProviderPlan::compare_canonical`.
     pub families: Vec<PackagePolicyProviderFamily>, // Strictly sorted by `(family_identity, provider_type_declaration, target, authority, coverage)`.
+    pub boundary_grants: Vec<PackagePolicyBoundaryGrant>,
     pub exports: Vec<PackagePolicyProviderExport>,
 }
 
@@ -21,6 +22,7 @@ impl PackagePolicySelectedProviders {
     field_projection_accessors!(copied package: PackageKeyIdentity, target: TargetProfile);
     field_projection_accessors!(sliced plans: &[PackagePolicyProviderPlan]);
     field_projection_accessors!(sliced families: &[PackagePolicyProviderFamily]);
+    field_projection_accessors!(sliced boundary_grants: &[PackagePolicyBoundaryGrant]);
     field_projection_accessors!(sliced exports: &[PackagePolicyProviderExport]);
 }
 
@@ -74,4 +76,20 @@ pub struct PackagePolicyProviderExport {
     pub provider: PackageReviewNominalIdentity,
     /// Closed requirement identity and the checked implementing callable.
     pub members: Vec<(String, PackageReviewNominalIdentity)>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum PackagePolicyBoundaryGrantKind {
+    Provider,
+    BoundaryRequirement,
+    AcceptedMachine,
+}
+
+/// An executed Build acceptance, independent of target plan publication.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct PackagePolicyBoundaryGrant {
+    pub issuer: PackageReviewNominalIdentity,
+    pub kind: PackagePolicyBoundaryGrantKind,
+    pub subject: PackageReviewNominalIdentity,
+    pub application: Option<String>,
 }

@@ -49,6 +49,19 @@ pub(in crate::encoding::recovery) fn policy(
                 members: reader.sequence(1, |reader| Ok((reader.string()?, nominal(reader)?)))?,
             })
         })?,
+        boundary_grants: reader.sequence(1, |reader| {
+            use crate::record::PackagePolicyBoundaryGrantKind;
+            Ok(crate::record::PackagePolicyBoundaryGrant {
+                issuer: nominal(reader)?,
+                kind: super::tag!(reader => {
+                    0 => PackagePolicyBoundaryGrantKind::Provider,
+                    1 => PackagePolicyBoundaryGrantKind::BoundaryRequirement,
+                    2 => PackagePolicyBoundaryGrantKind::AcceptedMachine,
+                }),
+                subject: nominal(reader)?,
+                application: reader.option(Reader::string)?,
+            })
+        })?,
     })
 }
 

@@ -91,16 +91,16 @@ pub(crate) use package::{
 };
 pub use package::{
     PackagePolicyBoundaryApplicationRealization, PackagePolicyBoundaryApplications,
-    PackagePolicyBoundaryRealization, PackagePolicyCallable, PackagePolicyCallableConformance,
-    PackagePolicyCallableRole, PackagePolicyCallables, PackagePolicyProviderBinding,
-    PackagePolicyProviderEvaluatedSyscall, PackagePolicyProviderExport, PackagePolicyProviderPlan,
-    PackagePolicyProviderRow, PackagePolicyReachMember, PackagePolicySelectedProviders,
-    PackagePolicyServiceAuthority, PackagePolicyServiceMethod, PackagePolicyServiceReachDependency,
-    PackagePolicyServiceSignature, PackagePolicyTerminalPermission,
-    PackagePolicyTerminalPermissions, PackagePolicyTerminalService,
-    PackageReviewBoundaryApplication, PackageReviewCheckedServiceReach,
-    PackageReviewCompilerIntrinsicExecution, PackageReviewProviderGrantSelectorKind,
-    PackageReviewSelectedInstallationReach,
+    PackagePolicyBoundaryGrant, PackagePolicyBoundaryGrantKind, PackagePolicyBoundaryRealization,
+    PackagePolicyCallable, PackagePolicyCallableConformance, PackagePolicyCallableRole,
+    PackagePolicyCallables, PackagePolicyProviderBinding, PackagePolicyProviderEvaluatedSyscall,
+    PackagePolicyProviderExport, PackagePolicyProviderPlan, PackagePolicyProviderRow,
+    PackagePolicyReachMember, PackagePolicySelectedProviders, PackagePolicyServiceAuthority,
+    PackagePolicyServiceMethod, PackagePolicyServiceReachDependency, PackagePolicyServiceSignature,
+    PackagePolicyTerminalPermission, PackagePolicyTerminalPermissions,
+    PackagePolicyTerminalService, PackageReviewBoundaryApplication,
+    PackageReviewCheckedServiceReach, PackageReviewCompilerIntrinsicExecution,
+    PackageReviewProviderGrantSelectorKind, PackageReviewSelectedInstallationReach,
 };
 #[cfg(any(test, feature = "full-policy-recovery"))]
 pub(crate) use package::{

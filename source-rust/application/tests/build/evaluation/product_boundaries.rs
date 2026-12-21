@@ -87,6 +87,46 @@ fn every_native_export_reaches_its_own_dependency_default() {
 }
 
 #[test]
+fn package_review_retains_executed_boundary_grants() {
+    let build = include_str!("../../fixtures/build_boundaries/run/boundary_grant/build.omg");
+    let source = include_str!("../../fixtures/build_boundaries/run/boundary_grant/main.omg");
+    let update = [
+        "packages",
+        "update",
+        "--offline",
+        "--target",
+        "linux_x86_64",
+    ];
+    let audit = ["packages", "audit", "--details", "--target", "linux_x86_64"];
+    for (enabled, expected) in [(true, 1), (false, 0)] {
+        let acceptance = "Build::accept_boundary::<|app|::Writer>(builder);";
+        let build = build.replace(acceptance, if enabled { acceptance } else { "" });
+        let project = project::stage(
+            "boundary-grant",
+            &[("build.omg", &build), ("main.omg", source)],
+        );
+        let (approved, report) = project::status(&project::omega(project.path(), &update));
+        assert!(approved, "{report}");
+        let output = project::omega(project.path(), &audit);
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let details = String::from_utf8(output.stdout).unwrap();
+        let grant = r#"boundary-grant Provider "boundary_grant"::"main.omg::Writer" issued by "boundary_grant"::"build.omg::build""#;
+        assert_eq!(details.matches(grant).count(), expected, "{details}");
+        assert_eq!(
+            details
+                .matches("grants [ProviderApplication(None)]")
+                .count(),
+            expected,
+            "{details}"
+        );
+    }
+}
+
+#[test]
 fn package_review_retains_an_independent_provider_export() {
     let build = include_str!("../../fixtures/build_boundaries/run/provider_export/build.omg");
     let source = include_str!("../../fixtures/build_boundaries/run/provider_export/main.omg");

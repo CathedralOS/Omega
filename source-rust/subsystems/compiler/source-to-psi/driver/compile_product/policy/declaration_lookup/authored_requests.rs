@@ -80,6 +80,13 @@ impl<'request> SideTableAuthoredRequests<'request> {
         &self,
         event: &ExecutedProductSelection,
     ) -> Result<&SideTableDeclaredRequest<'request>, Vec<Diagnostic>> {
+        self.executed_index(event).map(|index| &self.rows[index])
+    }
+
+    pub(super) fn executed_index(
+        &self,
+        event: &ExecutedProductSelection,
+    ) -> Result<usize, Vec<Diagnostic>> {
         let span = event.request.source_span;
         let selected = (span.source_id.0, span.span.start, span.span.end);
         let Ok(index) = self.row_keys.binary_search(&selected) else {
@@ -89,7 +96,7 @@ impl<'request> SideTableAuthoredRequests<'request> {
                 "executed Build request has no matching authored declaration",
             ));
         };
-        Ok(&self.rows[index])
+        Ok(index)
     }
 }
 

@@ -1451,6 +1451,7 @@ mod tests {
                 callables: Vec::new(),
             },
             selected_providers: PackagePolicySelectedProviders {
+                boundary_grants: Vec::new(),
                 exports: Vec::new(),
                 package,
                 target,

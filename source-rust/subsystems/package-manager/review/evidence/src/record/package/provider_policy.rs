@@ -34,7 +34,8 @@ use crate::record::{
 };
 pub use methods::PackagePolicyServiceMethod;
 pub use plans::{
-    PackagePolicyProviderExport, PackagePolicyProviderPlan, PackagePolicySelectedProviders,
+    PackagePolicyBoundaryGrant, PackagePolicyBoundaryGrantKind, PackagePolicyProviderExport,
+    PackagePolicyProviderPlan, PackagePolicySelectedProviders,
 };
 use semantic_vocabulary::PackageKeyIdentity;
 use service_surface::{

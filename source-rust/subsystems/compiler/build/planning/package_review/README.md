@@ -21,3 +21,8 @@ A proved law can have several guarantees and no executable body. An assumed
 law supplies no checked body.
 
 [Preparations](preparations.rs) · [Hosted package review](../../../../../../source/subsystems/compiler/build/planning/package-review/README.md)
+
+An executed `Build::accept_boundary` records a decision by a Build machine.
+Review retains the issuer and exact subject separately from provider plans.
+A private provider may have no published plan, and accepting a single native
+requirement does not accept the other methods of its service.
