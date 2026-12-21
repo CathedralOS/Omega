@@ -500,3 +500,6 @@ fn independent_average_quarters_preserve_all_four_results() {
         ) && row.vreg_defs().next() == Some(result)));
     }
 }
+
+#[path = "verify_simd_lowering.rs"]
+mod verify;

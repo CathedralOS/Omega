@@ -24,6 +24,9 @@
 // focused CFG, chunk-liveness, `VZeroUpper`, and movemask-fusion unit tests
 // live at the bottom of this file.
 
+#[path = "verify_simd_lowering.rs"]
+pub mod simd_lowering_verifier;
+
 use crate::selected_rewrites::structural_rewrites::StructuralRewriteError;
 use operation_evidence::provenance::ValueDefinitionSite;
 use operation_operands::values::ValueBinding;

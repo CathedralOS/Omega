@@ -40,6 +40,8 @@ mod selected_rewrites;
 pub use aegraph::trial::{GraphComparison, GraphReuse, GraphScreen, begin_graph_trial};
 pub use optimization_output::SelectedInstructionOptimizationError;
 pub use selected_rewrites::StructuralRewriteError;
+pub use selected_rewrites::vector_promotion::simd_lowering_verifier;
+use simd_lowering_verifier::SimdLoweringRequest;
 
 use crate::selected_rewrites::structural_rewrites::{is_structural, run_structural_rewrites};
 use crate::selected_rewrites::{
@@ -93,6 +95,14 @@ pub fn loop_feature_probe_diagnostics(
 /// ```
 pub fn optimize_selected_instructions(
     selected: selected_instruction_body::SelectedInstructionBody,
+) -> Result<OptimizedSelection, SelectedInstructionOptimizationError> {
+    optimize_selected_instructions_strict(selected, &[])
+}
+
+/// Validate requested SIMD machines on every publication path, including identity runs.
+pub fn optimize_selected_instructions_strict(
+    selected: selected_instruction_body::SelectedInstructionBody,
+    requests: &[SimdLoweringRequest],
 ) -> Result<OptimizedSelection, SelectedInstructionOptimizationError> {
     let selected_instruction_body::SelectedInstructionParts {
         body,
@@ -148,6 +158,8 @@ pub fn optimize_selected_instructions(
         .map_err(SelectedInstructionOptimizationError::LiveRanges)?;
     let retains_inputs = after_simd.is_some();
     let publish = |facts: selected_body::SelectedFactsParts| {
+        simd_lowering_verifier::verify_plan(&facts.selected.plan, requests)
+            .map_err(SelectedInstructionOptimizationError::SimdLowering)?;
         let loop_feature_probe_diagnostics = if retains_inputs {
             diagnose_loop_feature_probes(&facts.selected.plan)
         } else {
@@ -162,7 +174,7 @@ pub fn optimize_selected_instructions(
                 optimized: std::sync::Arc::clone(&facts.selected.plan),
             })
         });
-        OptimizedSelection {
+        Ok(OptimizedSelection {
             loop_feature_probe_diagnostics,
             program: selected_body::SelectedBody::new(
                 selected_body::issuer::SELECTED_BODY,
@@ -170,13 +182,13 @@ pub fn optimize_selected_instructions(
                 facts,
             ),
             replay,
-        }
+        })
     };
     let selections = ranges.selections();
     if !has_executed_selections(selections) {
         #[cfg(feature = "dag-bytes")]
         census.finish(&verified_input_plan);
-        return Ok(publish(publish_live_ranges(ranges)));
+        return publish(publish_live_ranges(ranges));
     }
     if !compatible_allocation_recovery(selections) {
         return Err(SelectedInstructionOptimizationError::UnsupportedComposition);
@@ -218,7 +230,7 @@ pub fn optimize_selected_instructions(
                     return Err(SelectedInstructionOptimizationError::UnsupportedComposition);
                 }
             }
-            return Ok(publish(facts));
+            return publish(facts);
         }
     };
     let current = match phase {
@@ -249,7 +261,7 @@ pub fn optimize_selected_instructions(
     .map_err(SelectedInstructionOptimizationError::InvariantViolation)?;
     #[cfg(feature = "dag-bytes")]
     census.finish(current.selected().selected_plan());
-    Ok(publish(publish_legality(current)))
+    publish(publish_legality(current))
 }
 
 /// The program a rewrite run ended with and the analyses the run validated

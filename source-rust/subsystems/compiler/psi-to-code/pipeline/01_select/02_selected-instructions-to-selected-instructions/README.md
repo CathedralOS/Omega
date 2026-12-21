@@ -290,5 +290,5 @@ proved features and required width even when selection emitted no packed
 operations. The validator checks reachable instructions before the stage
 publishes its result. A scalar memory cycle, missing machine or insufficient
 packed width stops publication. Only a declared NEON composition permits a
-wide request to use 128-bit parts. Ordinary optimization remains opt-in for
-this check while lowering gaps remain.
+wide request to use 128-bit parts in the same block. The check remains opt-in for
+ordinary optimization while lowering gaps remain.
