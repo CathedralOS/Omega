@@ -637,11 +637,12 @@ public machine test_custody_entry_claims_transfer_rebind_and_completion()
     let p_f1_f2: |af|::PathKey = |af|::PathKey { len: 2u64, seg0: 1u64, seg1: 2u64 };
 
     // 1. bind_result_claim + duplicate refusal + place_is_claimed.
-    let b1: |cu|::ClaimTableOutcome = |cu|::bind_result_claim(|cu|::claim_table_empty(), 10u64, 1u64, p_f1_f2, |af|::MULT_AFFINE);
-    assert_true(b1.status == |cu|::CUSTODY_OK && b1.table.count == 1u64 && |cu|::place_is_claimed(b1.table, 1u64) && !|cu|::place_is_claimed(b1.table, 2u64));
-    // Non-empty path promotes multiplicity to Linear.
-    assert_true(b1.table.entries[0u64].multiplicity == |af|::MULT_LINEAR);
-    assert_true(|cu|::bind_result_claim(b1.table, 10u64, 2u64, p_empty, |af|::MULT_LINEAR).status == |cu|::CUSTODY_ERR_MALFORMED);
+    mutable caller: [|cu|::LiveClaimRow; 2];
+    let first: |cu|::ClaimOutcome = |cu|::bind_result_claim(@mutable caller[..], 0, 10, 1, p_f1_f2, |af|::MULT_AFFINE);
+    assert_true(first.status == |cu|::CUSTODY_OK && first.count == 1);
+    assert_true(|cu|::place_is_claimed(@caller[..], 1, 1) && !|cu|::place_is_claimed(@caller[..], 1, 2));
+    assert_true(caller[0].multiplicity == |af|::MULT_LINEAR);
+    assert_true(|cu|::bind_result_claim(@mutable caller[..], 1, 10, 2, p_empty, |af|::MULT_LINEAR).status == |cu|::CUSTODY_ERR_MALFORMED);
 
     // 2. bind_entry_claims + non-overwriting content claims + sorted lookup.
     let params: [|cu|::StructuralParamSpec; 2] = [
@@ -680,17 +681,16 @@ public machine test_custody_entry_claims_transfer_rebind_and_completion()
         |cu|::ContentEntryClaimSpec { claim_id: 51u64, input_root_place: 100u64 },
         |cu|::ContentEntryClaimSpec { claim_id: 60u64, input_root_place: 999u64 }
     ];
-    let bound: |cu|::ClaimTableOutcome = |cu|::bind_entry_claims(@entry_claims[..], 3u64, @content_claims[..], 2u64, @params[..], 2u64);
-    assert_true(bound.status == |cu|::CUSTODY_OK && bound.table.count == 4u64);
-    assert_true(|cu|::contains_sorted_entry_claim(@entry_claims[..], 3u64, 50u64));
-    assert_true(|cu|::contains_sorted_entry_claim(@entry_claims[..], 3u64, 51u64));
-    assert_true(|cu|::contains_sorted_entry_claim(@entry_claims[..], 3u64, 55u64));
-    assert_true(!|cu|::contains_sorted_entry_claim(@entry_claims[..], 3u64, 52u64));
+    mutable initial: [|cu|::LiveClaimRow; 4];
+    let bound: |cu|::ClaimOutcome = |cu|::bind_entry_claims(@entry_claims[..], @content_claims[..], @params[..], @mutable initial[..]);
+    assert_true(bound.status == |cu|::CUSTODY_OK && bound.count == 4);
+    assert_true(initial[0].claim_id == 50 && initial[1].claim_id == 51 && initial[2].claim_id == 55 && initial[3].claim_id == 60);
+    assert_true(|af|::path_eq(initial[1].path, p_f1) && !initial[3].has_place);
 
     // 3. transfer_claims: caller holds claim 10 at (place 1, [1,2]) + unrelated claim 99 at (place 2, []).
     // Passing arg 0 = (place 1, [1], Owned) transfers claim 10 -> callee entry claim 50 at (place 100, [2]);
     // inactive entry claim 51 is skipped AND content claim 51 is NOT resurrected; content claim 60 IS attached!
-    let b2: |cu|::ClaimTableOutcome = |cu|::bind_result_claim(b1.table, 99u64, 2u64, p_empty, |af|::MULT_AFFINE);
+    let b2: |cu|::ClaimOutcome = |cu|::bind_result_claim(@mutable caller[..], 1, 99u64, 2u64, p_empty, |af|::MULT_AFFINE);
     assert_true(b2.status == |cu|::CUSTODY_OK);
     let caller_args: [|cu|::StructuralArgSpec; 2] = [
         |cu|::StructuralArgSpec { place: 1u64, path: p_f1, access: |af|::ACCESS_OWNED },
@@ -714,49 +714,51 @@ public machine test_custody_entry_claims_transfer_rebind_and_completion()
             is_active: false
         }
     ];
-    let tr_res: |cu|::TransferClaimsOutcome = |cu|::transfer_claims(
-        b2.table,
+    mutable callee: [|cu|::LiveClaimRow; 2];
+    mutable queues: [|cu|::ClaimQueue; 2];
+    mutable links: [|cu|::ClaimLink; 3];
+    let transferred: |cu|::TransferClaimsOutcome = |cu|::transfer_claims(
+        @mutable caller[..],
         @caller_args[..],
-        2u64,
         @transfers[..],
-        2u64,
         @params[..],
-        2u64,
         @entry_claims[..],
-        3u64,
         @content_claims[..],
-        2u64
+        @mutable callee[..],
+        @mutable queues[..],
+        @mutable links[..]
     );
-    assert_true(tr_res.status == |cu|::CUSTODY_OK && tr_res.remaining.count == 1u64 && |cu|::claim_table_find(tr_res.remaining, 99u64).found);
-    assert_true(tr_res.callee_claims.count == 2u64 && |cu|::claim_table_find(tr_res.callee_claims, 50u64).found && |cu|::claim_table_find(
-        tr_res.callee_claims,
-        60u64
-    ).found);
-    assert_true(!|cu|::claim_table_find(tr_res.callee_claims, 51u64).found);
+    assert_true(transferred.status == |cu|::CUSTODY_OK && transferred.remaining_count == 1 && caller[0].claim_id == 99);
+    assert_true(transferred.callee_count == 2 && callee[0].claim_id == 50 && callee[1].claim_id == 60);
+    assert_true(!|cu|::find_claim(@callee[..], 2, 51).found);
 
     // 4. rebind_structural_result_claims: rebind callee claim 50 at (place 100, [2]) -> caller result claim 300 at (place 5, [2]).
     let res_bindings: [|cu|::ResultClaimBindingSpec; 1] = [|cu|::ResultClaimBindingSpec { claim_id: 300u64, path: p_f2 }];
     let returned: [|cu|::ResultClaimBindingSpec; 1] = [|cu|::ResultClaimBindingSpec { claim_id: 50u64, path: p_f2 }];
-    let rebound: |cu|::ClaimTableOutcome = |cu|::rebind_structural_result_claims(
-        tr_res.remaining,
-        tr_res.callee_claims,
-        100u64,
-        5u64,
+    mutable used: [bool8; 1];
+    let rebound: |cu|::ClaimOutcome = |cu|::rebind_structural_result_claims(
+        @mutable caller[..],
+        1,
+        @callee[..],
+        2,
+        100,
+        5,
         |af|::MULT_AFFINE,
         @res_bindings[..],
-        1u64,
+        1,
         @returned[..],
-        1u64
+        1,
+        @mutable used[..]
     );
-    assert_true(rebound.status == |cu|::CUSTODY_OK && rebound.table.count == 2u64 && |cu|::claim_table_find(rebound.table, 300u64).found);
+    assert_true(rebound.status == |cu|::CUSTODY_OK && rebound.count == 2 && |cu|::find_claim(@caller[..], 2, 300).found);
 
     // 5. complete_claims: consume claim 300 via completion receipt on owned arg (place 5, []).
     let comp_args: [|cu|::StructuralArgSpec; 1] = [|cu|::StructuralArgSpec { place: 5u64, path: p_empty, access: |af|::ACCESS_OWNED }];
     let receipts: [|cu|::CompletionReceiptSpec; 1] = [|cu|::CompletionReceiptSpec { claim_id: 300u64, argument_index: 0u64, path: p_f2 }];
-    let completed: |cu|::ClaimTableOutcome = |cu|::complete_claims(rebound.table, @comp_args[..], 1u64, @receipts[..], 1u64);
-    assert_true(completed.status == |cu|::CUSTODY_OK && completed.table.count == 1u64 && !|cu|::claim_table_find(completed.table, 300u64).found);
-    // Missing receipt for live claim on owned arg fails.
-    assert_true(|cu|::complete_claims(rebound.table, @comp_args[..], 1u64, @receipts[..], 0u64).status == |cu|::CUSTODY_ERR_COMPLETION_RECEIPT_MISMATCH);
+    let missing: |cu|::ClaimOutcome = |cu|::complete_claims(@mutable caller[..], 2, @comp_args[..], 1, @receipts[..], 0);
+    assert_true(missing.status == |cu|::CUSTODY_ERR_COMPLETION_RECEIPT_MISMATCH && caller[1].claim_id == 300);
+    let completed: |cu|::ClaimOutcome = |cu|::complete_claims(@mutable caller[..], 2, @comp_args[..], 1, @receipts[..], 1);
+    assert_true(completed.status == |cu|::CUSTODY_OK && completed.count == 1 && caller[0].claim_id == 99);
 }
 
 public machine test_custody_boundary_requirements_home_retirement_and_windows()
@@ -801,16 +803,14 @@ public machine test_custody_boundary_requirements_home_retirement_and_windows()
     assert_true(!|cu|::fixed_index_step(true, 11u64, 4u64, true, 4u64).ok);
 
     // 4. stage_window_store_claims: move claim 1 from (place 10, [1]) into owned destination (place 20, [2]) -> (place 20, [2, 1]).
-    let c0: |cu|::ClaimTableOutcome = |cu|::bind_result_claim(|cu|::claim_table_empty(), 1u64, 10u64, p_f1, |af|::MULT_LINEAR);
-    let moved: |cu|::ClaimTableOutcome = |cu|::stage_window_store_claims(c0.table, true, 20u64, p_f2, 10u64, p_empty);
+    let snapshot: [|cu|::LiveClaimRow; 1] = [|cu|::live_claim_at(1, 10, p_f1, |af|::MULT_LINEAR)];
+    mutable working: [|cu|::LiveClaimRow; 1] = snapshot;
+    let moved: |cu|::ClaimOutcome = |cu|::stage_window_store_claims(@snapshot[..], 1, @mutable working[..], 1, true, 20, p_f2, 10, p_empty);
     let p_f2_f1: |af|::PathKey = |af|::PathKey { len: 2u64, seg0: 2u64, seg1: 1u64 };
-    assert_true(moved.status == |cu|::CUSTODY_OK && moved.table.count == 1u64 && moved.table.entries[0u64].place == 20u64 && |af|::path_eq(
-        moved.table.entries[0u64].path,
-        p_f2_f1
-    ));
-    // Non-owned destination drops the transferred claim cleanly.
-    let dropped: |cu|::ClaimTableOutcome = |cu|::stage_window_store_claims(c0.table, false, 0u64, p_empty, 10u64, p_empty);
-    assert_true(dropped.status == |cu|::CUSTODY_OK && dropped.table.count == 0u64);
+    assert_true(moved.status == |cu|::CUSTODY_OK && moved.count == 1 && working[0].place == 20 && |af|::path_eq(working[0].path, p_f2_f1));
+    working = snapshot;
+    let dropped: |cu|::ClaimOutcome = |cu|::stage_window_store_claims(@snapshot[..], 1, @mutable working[..], 1, false, 0, p_empty, 10, p_empty);
+    assert_true(dropped.status == |cu|::CUSTODY_OK && dropped.count == 0);
 }
 
 public machine test_affine_frontier_bind_split_exclude_consume_and_validate()
@@ -1129,10 +1129,10 @@ machine seed_unbounded_transfer_fixture_loop(
     }
 }
 
-public machine test_intrusive_unbounded_claim_transfer_matching()
+public machine test_transfer_across_twenty_arguments()
     satisfies InterpreterMemoryCustodyTests::run
     crashes? Trap {
-    // 20 arguments and 24 claims (exceeding MAX_CLAIMS = 16):
+    // 20 arguments and 24 claims:
     // args 0..19 each carry a root claim; args 0..3 also carry a projected field claim [seg0 = 1].
     mutable caller_claims: [|cu|::LiveClaimRow; 24];
     mutable caller_args: [|cu|::StructuralArgSpec; 20];
@@ -1205,129 +1205,85 @@ public machine test_intrusive_unbounded_claim_transfer_matching()
         is_active: false
     };
 
-    mutable expected_counts: [u32; 20];
-    mutable actual_counts: [u32; 20];
-    mutable expected_head: [u32; 20];
-    mutable expected_tail: [u32; 20];
-    mutable expected_nodes: [|cu|::ExpectedEntryNode; 24];
-    mutable expected_matched: [bool8; 24];
+    mutable queues: [|cu|::ClaimQueue; 20];
+    mutable links: [|cu|::ClaimLink; 24];
+    mutable no_content: [|cu|::ContentEntryClaimSpec; 1];
+    mutable remaining: [|cu|::LiveClaimRow; 24] = caller_claims;
     mutable out_callee: [|cu|::LiveClaimRow; 24];
 
     // 1. Positive: 23 active claims across 20 arguments + 1 inactive transfer match cleanly.
-    let ok_res: |cu|::IntrusiveTransferMatchOutcome = |cu|::match_transfer_claims_intrusive(
-        @caller_claims[..],
-        23u64,
-        @caller_args[..],
-        20u64,
-        @transfers[..],
-        24u64,
-        @callee_params[..],
-        20u64,
-        @callee_entries[..],
-        24u64,
-        @mutable expected_counts[..],
-        @mutable actual_counts[..],
-        @mutable expected_head[..],
-        @mutable expected_tail[..],
-        @mutable expected_nodes[..],
-        @mutable expected_matched[..],
-        @mutable out_callee[..]
+    let ok_res: |cu|::TransferClaimsOutcome = |cu|::transfer_claims(
+        @mutable remaining[..23u64],
+        @caller_args[..20],
+        @transfers[..24u64],
+        @callee_params[..20],
+        @callee_entries[..24],
+        @no_content[..0],
+        @mutable out_callee[..],
+        @mutable queues[..],
+        @mutable links[..]
     );
-    assert_true(ok_res.status == |cu|::CUSTODY_OK && ok_res.matched_count == 23u64);
-    assert_true(expected_counts[0u64] == 2u32 && actual_counts[0u64] == 2u32);
-    assert_true(expected_counts[3u64] == 1u32 && actual_counts[3u64] == 1u32);
+    assert_true(ok_res.status == |cu|::CUSTODY_OK && ok_res.callee_count == 23u64 && ok_res.remaining_count == 0);
     assert_true(out_callee[0u64].claim_id == 2000u64 && out_callee[0u64].place == 200u64);
     assert_true(out_callee[20u64].claim_id == 2020u64 && out_callee[20u64].place == 200u64 && |af|::path_eq(out_callee[20u64].path, p_f1));
     assert_true(out_callee[22u64].claim_id == 2022u64 && out_callee[22u64].place == 202u64);
 
     // 2. Negative twin: inactive transfer whose claim is STILL held by caller fails closed.
     caller_claims[23u64] = |cu|::live_claim_at(1023u64, 103u64, p_f1, |af|::MULT_LINEAR);
-    let bad_inactive: |cu|::IntrusiveTransferMatchOutcome = |cu|::match_transfer_claims_intrusive(
-        @caller_claims[..],
-        24u64,
-        @caller_args[..],
-        20u64,
-        @transfers[..],
-        24u64,
-        @callee_params[..],
-        20u64,
-        @callee_entries[..],
-        24u64,
-        @mutable expected_counts[..],
-        @mutable actual_counts[..],
-        @mutable expected_head[..],
-        @mutable expected_tail[..],
-        @mutable expected_nodes[..],
-        @mutable expected_matched[..],
-        @mutable out_callee[..]
+    let bad_inactive: |cu|::TransferClaimsOutcome = |cu|::transfer_claims(
+        @mutable caller_claims[..24u64],
+        @caller_args[..20],
+        @transfers[..24u64],
+        @callee_params[..20],
+        @callee_entries[..24],
+        @no_content[..0],
+        @mutable out_callee[..],
+        @mutable queues[..],
+        @mutable links[..]
     );
     assert_true(bad_inactive.status == |cu|::CUSTODY_ERR_CLAIM_TRANSFER_MISMATCH);
 
     // 3. Negative twin: per-argument count mismatch (dropping one transfer) fails closed.
-    let bad_count: |cu|::IntrusiveTransferMatchOutcome = |cu|::match_transfer_claims_intrusive(
-        @caller_claims[..],
-        23u64,
-        @caller_args[..],
-        20u64,
-        @transfers[..],
-        22u64,
-        @callee_params[..],
-        20u64,
-        @callee_entries[..],
-        24u64,
-        @mutable expected_counts[..],
-        @mutable actual_counts[..],
-        @mutable expected_head[..],
-        @mutable expected_tail[..],
-        @mutable expected_nodes[..],
-        @mutable expected_matched[..],
-        @mutable out_callee[..]
+    let bad_count: |cu|::TransferClaimsOutcome = |cu|::transfer_claims(
+        @mutable caller_claims[..23u64],
+        @caller_args[..20],
+        @transfers[..22u64],
+        @callee_params[..20],
+        @callee_entries[..24],
+        @no_content[..0],
+        @mutable out_callee[..],
+        @mutable queues[..],
+        @mutable links[..]
     );
     assert_true(bad_count.status == |cu|::CUSTODY_ERR_CLAIM_TRANSFER_MISMATCH);
 
     // 4. Negative twin: duplicate transfer claim_id fails closed.
     transfers[22u64].claim_id = 1020u64;
-    let bad_dup: |cu|::IntrusiveTransferMatchOutcome = |cu|::match_transfer_claims_intrusive(
-        @caller_claims[..],
-        23u64,
-        @caller_args[..],
-        20u64,
-        @transfers[..],
-        24u64,
-        @callee_params[..],
-        20u64,
-        @callee_entries[..],
-        24u64,
-        @mutable expected_counts[..],
-        @mutable actual_counts[..],
-        @mutable expected_head[..],
-        @mutable expected_tail[..],
-        @mutable expected_nodes[..],
-        @mutable expected_matched[..],
-        @mutable out_callee[..]
+    let bad_dup: |cu|::TransferClaimsOutcome = |cu|::transfer_claims(
+        @mutable caller_claims[..23u64],
+        @caller_args[..20],
+        @transfers[..24u64],
+        @callee_params[..20],
+        @callee_entries[..24],
+        @no_content[..0],
+        @mutable out_callee[..],
+        @mutable queues[..],
+        @mutable links[..]
     );
     assert_true(bad_dup.status == |cu|::CUSTODY_ERR_CLAIM_TRANSFER_MISMATCH);
     transfers[22u64].claim_id = 1022u64;
 
-    // 5. Negative twin: undersized expected_nodes scratch fails closed.
-    let bad_cap: |cu|::IntrusiveTransferMatchOutcome = |cu|::match_transfer_claims_intrusive(
-        @caller_claims[..],
-        23u64,
-        @caller_args[..],
-        20u64,
-        @transfers[..],
-        24u64,
-        @callee_params[..],
-        20u64,
-        @callee_entries[..],
-        24u64,
-        @mutable expected_counts[..],
-        @mutable actual_counts[..],
-        @mutable expected_head[..],
-        @mutable expected_tail[..],
-        @mutable expected_nodes[0u64..10u64],
-        @mutable expected_matched[..],
-        @mutable out_callee[..]
+    // 5. Negative twin: undersized claim link scratch fails closed.
+    let bad_cap: |cu|::TransferClaimsOutcome = |cu|::transfer_claims(
+        @mutable caller_claims[..23u64],
+        @caller_args[..20],
+        @transfers[..24u64],
+        @callee_params[..20],
+        @callee_entries[..24],
+        @no_content[..0],
+        @mutable out_callee[..],
+        @mutable queues[..],
+        @mutable links[0u64..10u64]
     );
     assert_true(bad_cap.status == |cu|::CUSTODY_ERR_CLAIM_TRANSFER_MISMATCH);
 }
@@ -1350,7 +1306,7 @@ public machine test_wired_all_memory_custody_entrypoints()
     assert_true(cp.ok && !cp.has_component);
 
     // 4. custody.omg
-    assert_true(|mce|::custody_live_claim_path_multiplicity(root, |af|::MULT_AFFINE) == |af|::MULT_AFFINE);
+    assert_true(|cu|::live_claim_path_multiplicity(root, |af|::MULT_AFFINE) == |af|::MULT_AFFINE);
 
     // 5. field_stores.omg (non-owned store restores with no-op)
     let rsr: |fs|::RestoreStoreResult = |mce|::custody_restore_store_frontier(@ft, 1u64, false, false, root, 0u64);
@@ -1597,7 +1553,7 @@ public machine test_affine_frontier_complete_values_and_field_stores_unbounded_s
     assert_true(complement_ok.status == |af|::FRONTIER_OK && complement_ok.consumed && complement_ok.count == 8u64);
 
     // 6. Direct facade tests for frontier_place_range_slice, consume_affine_projection[_if_present]_slice,
-    //    split_affine_frontier_at_projection_slice, exclude_linear_regions_slice, and claim_slice_or_insert.
+    //    split_affine_frontier_at_projection_slice and exclude_linear_regions_slice.
     let range_hit: |af|::PlaceRange = |mce|::custody_frontier_place_range_slice(@frontier_16[..], complement_ok.count, 77u64);
     let range_miss: |af|::PlaceRange = |mce|::custody_frontier_place_range_slice(@frontier_16[..], complement_ok.count, 99u64);
     assert_true(range_hit.start == 0u64 && range_hit.end == 8u64 && range_miss.start == range_miss.end);
@@ -1695,19 +1651,6 @@ public machine test_affine_frontier_complete_values_and_field_stores_unbounded_s
         1u64
     );
     assert_true(excl_res.status == |af|::FRONTIER_OK && excl_res.count == 10u64);
-
-    mutable claim_rows: [|cu|::LiveClaimRow; 2];
-    let c0: |cu|::LiveClaimRow = |cu|::LiveClaimRow {
-        claim_id: 700u64,
-        has_place: true,
-        place: 88u64,
-        path: |af|::empty_path(),
-        has_multiplicity: true,
-        multiplicity: |af|::MULT_LINEAR
-    };
-    let or_ins0: |cu|::ClaimSliceInsertOutcome = |mce|::custody_claim_slice_or_insert(@mutable claim_rows[..], 0u64, c0);
-    let or_dup: |cu|::ClaimSliceInsertOutcome = |mce|::custody_claim_slice_or_insert(@mutable claim_rows[..], or_ins0.count, c0);
-    assert_true(or_ins0.ok && !or_ins0.existed && or_ins0.count == 1u64 && or_dup.ok && or_dup.existed && or_dup.count == 1u64);
 }
 
 machine fill_entry_claim_specs_20(
@@ -1724,14 +1667,14 @@ machine fill_entry_claim_specs_20(
     transition (spec_index == total_specs) {
         true -> {},
         false -> {
-            let place_id: u64 = 300u64 + spec_index;
+            let place_id: u64 = 300u64 + (total_specs - 1u64 - spec_index);
             params[spec_index] = |cu|::StructuralParamSpec {
                 place: place_id,
                 multiplicity: |af|::MULT_LINEAR,
                 has_value: true
             };
             entry_specs[spec_index] = |cu|::EntryClaimSpec {
-                claim_id: 2000u64 + (total_specs - 1u64 - spec_index),
+                claim_id: 2000u64 + spec_index,
                 input_place: place_id,
                 path: |af|::PathKey { len: 1u64, seg0: spec_index, seg1: 0u64 },
                 is_active: true
@@ -1793,39 +1736,37 @@ machine copy_live_claim_rows_loop(
 public machine test_custody_claim_tables_and_lifecycle_unbounded_slices()
     satisfies InterpreterMemoryCustodyTests::run
     crashes? Trap {
-    // 1. Bind 20 entry claims (> legacy MAX_CLAIMS = 16) + 1 result claim = 21 live claims.
+    // 1. Bind 20 entry claims + 1 result claim = 21 live claims.
     mutable entry_specs: [|cu|::EntryClaimSpec; 20];
     mutable params: [|cu|::StructuralParamSpec; 20];
     fill_entry_claim_specs_20(@mutable entry_specs[..], @mutable params[..], 0u64, 20u64);
     let empty_content: [|cu|::ContentEntryClaimSpec; 0] = [];
     mutable bound_claims: [|cu|::LiveClaimRow; 24];
 
-    let bound_outcome: |cu|::ClaimSliceOutcome = |mce|::custody_bind_entry_claims_slice(
-        @entry_specs[..],
-        20u64,
-        @empty_content[..],
-        0u64,
-        @params[..],
-        20u64,
-        @mutable bound_claims[..]
-    );
+    // Wire declarations are ordered by ClaimId, independent of place order.
+    entry_specs[19].claim_id = 1900;
+    bound_claims[0].claim_id = 9090;
+    let descending: |cu|::ClaimOutcome = |cu|::bind_entry_claims(@entry_specs[..], @empty_content[..], @params[..], @mutable bound_claims[..]);
+    assert_true(descending.status == |cu|::CUSTODY_ERR_MALFORMED && descending.count == 0 && bound_claims[0].claim_id == 9090);
+    entry_specs[19].claim_id = 2019;
+    let bound_outcome: |cu|::ClaimOutcome = |cu|::bind_entry_claims(@entry_specs[..], @empty_content[..], @params[..], @mutable bound_claims[..]);
     assert_true(bound_outcome.status == |cu|::CUSTODY_OK && bound_outcome.count == 20u64);
-    assert_true(|mce|::custody_place_is_claimed_slice(@bound_claims[..], bound_outcome.count, 319u64));
-    assert_true(!|mce|::custody_place_is_claimed_slice(@bound_claims[..], bound_outcome.count, 999u64));
+    assert_true(|cu|::place_is_claimed(@bound_claims[..], bound_outcome.count, 319u64));
+    assert_true(!|cu|::place_is_claimed(@bound_claims[..], bound_outcome.count, 999u64));
 
-    let result_bound: |cu|::ClaimSliceOutcome = |mce|::custody_bind_result_claim_slice(
+    let result_bound: |cu|::ClaimOutcome = |cu|::bind_result_claim(
         @mutable bound_claims[..],
         bound_outcome.count,
-        3001u64,
+        1001u64,
         700u64,
         |af|::empty_path(),
         |af|::MULT_LINEAR
     );
     assert_true(result_bound.status == |cu|::CUSTODY_OK && result_bound.count == 21u64);
-    let found_result: |cu|::ClaimLookup = |mce|::custody_claim_slice_find(@bound_claims[..], result_bound.count, 3001u64);
-    assert_true(found_result.found);
+    let found_result: |cu|::ClaimLookup = |cu|::find_claim(@bound_claims[..], result_bound.count, 1001u64);
+    assert_true(found_result.found && found_result.index == 0 && bound_claims[20].claim_id == 2019);
 
-    // 2. Rebind 20 structural result claims (> legacy MAX_CLAIMS = 16) into caller_claims.
+    // 2. Rebind 20 structural result claims into caller_claims.
     mutable callee_entries: [|cu|::LiveClaimRow; 20];
     mutable returned_claims: [|cu|::ResultClaimBindingSpec; 20];
     mutable result_bindings: [|cu|::ResultClaimBindingSpec; 20];
@@ -1840,7 +1781,7 @@ public machine test_custody_claim_tables_and_lifecycle_unbounded_slices()
     );
     mutable caller_claims: [|cu|::LiveClaimRow; 24];
     mutable consumed_flags: [bool8; 20];
-    let rebind_outcome: |cu|::ClaimSliceOutcome = |mce|::custody_rebind_structural_result_claims_slice(
+    let rebind_outcome: |cu|::ClaimOutcome = |cu|::rebind_structural_result_claims(
         @mutable caller_claims[..],
         0u64,
         @callee_entries[..],
@@ -1855,12 +1796,12 @@ public machine test_custody_claim_tables_and_lifecycle_unbounded_slices()
         @mutable consumed_flags[..]
     );
     assert_true(rebind_outcome.status == |cu|::CUSTODY_OK && rebind_outcome.count == 20u64);
-    assert_true(|mce|::custody_place_is_claimed_slice(@caller_claims[..], rebind_outcome.count, 99u64));
+    assert_true(|cu|::place_is_claimed(@caller_claims[..], rebind_outcome.count, 99u64));
 
     // 3. Stage window store relocating all 20 claims (> 16) from place 99 to place 199.
     mutable snapshot_claims: [|cu|::LiveClaimRow; 24];
     copy_live_claim_rows_loop(@caller_claims[..], @mutable snapshot_claims[..], rebind_outcome.count, 0u64);
-    let staged_outcome: |cu|::ClaimSliceOutcome = |mce|::custody_stage_window_store_claims_slice(
+    let staged_outcome: |cu|::ClaimOutcome = |cu|::stage_window_store_claims(
         @snapshot_claims[..],
         rebind_outcome.count,
         @mutable caller_claims[..],
@@ -1872,12 +1813,12 @@ public machine test_custody_claim_tables_and_lifecycle_unbounded_slices()
         |af|::empty_path()
     );
     assert_true(staged_outcome.status == |cu|::CUSTODY_OK && staged_outcome.count == 20u64);
-    assert_true(!|mce|::custody_place_is_claimed_slice(@caller_claims[..], staged_outcome.count, 99u64));
-    assert_true(|mce|::custody_place_is_claimed_slice(@caller_claims[..], staged_outcome.count, 199u64));
+    assert_true(!|cu|::place_is_claimed(@caller_claims[..], staged_outcome.count, 99u64));
+    assert_true(|cu|::place_is_claimed(@caller_claims[..], staged_outcome.count, 199u64));
 
     // 4. Complete all 20 claims (> 16) on place 199 via completion receipts.
     let caller_args: [|cu|::StructuralArgSpec; 1] = [|cu|::StructuralArgSpec { place: 199u64, path: |af|::empty_path(), access: |af|::ACCESS_OWNED }];
-    let completed_outcome: |cu|::ClaimSliceOutcome = |mce|::custody_complete_claims_slice(
+    let completed_outcome: |cu|::ClaimOutcome = |cu|::complete_claims(
         @mutable caller_claims[..],
         staged_outcome.count,
         @caller_args[..],
@@ -1892,7 +1833,7 @@ machine fill_transfer_fixture_20(
     caller_entries: @mutable [|cu|::LiveClaimRow],
     transfers: @mutable [|cu|::ClaimTransferSpec],
     callee_entry_claims: @mutable [|cu|::EntryClaimSpec],
-    dirty_matched: @mutable [bool8],
+    dirty_links: @mutable [|cu|::ClaimLink],
     claim_cursor: u64,
     claim_count: u64
 )
@@ -1900,7 +1841,7 @@ machine fill_transfer_fixture_20(
         && caller_entries.length >= 21u64
         && transfers.length >= 20u64
         && callee_entry_claims.length >= 20u64
-        && dirty_matched.length >= 20u64
+        && dirty_links.length >= 20u64
         && claim_cursor <= claim_count
     terminates by claim_count - claim_cursor {
     transition claim_cursor < claim_count {
@@ -1922,8 +1863,8 @@ machine fill_transfer_fixture_20(
                 path: suffix,
                 is_active: true
             };
-            dirty_matched[claim_cursor] = true;
-            fill_transfer_fixture_20(caller_entries, transfers, callee_entry_claims, dirty_matched, claim_cursor + 1u64, claim_count)
+            dirty_links[claim_cursor].matched = true;
+            fill_transfer_fixture_20(caller_entries, transfers, callee_entry_claims, dirty_links, claim_cursor + 1u64, claim_count)
         }
     }
 }
@@ -1931,13 +1872,14 @@ machine fill_transfer_fixture_20(
 public machine test_custody_transfer_claims_unbounded_slices()
     satisfies InterpreterMemoryCustodyTests::run
     crashes? Trap {
-    // 1. Transfer 20 linear claims (> legacy MAX_CLAIMS = 16) on owned arg 0 (place 50 -> param place 80),
+    // 1. Transfer 20 linear claims on owned arg 0 (place 50 -> param place 80),
     //    preserving 1 unrelated caller claim (place 77) and attaching 2 extra content claims (total 22 callee claims).
     mutable caller_entries: [|cu|::LiveClaimRow; 24];
     mutable transfers: [|cu|::ClaimTransferSpec; 20];
     mutable callee_entry_claims: [|cu|::EntryClaimSpec; 20];
-    mutable matched_flags: [bool8; 20];
-    fill_transfer_fixture_20(@mutable caller_entries[..], @mutable transfers[..], @mutable callee_entry_claims[..], @mutable matched_flags[..], 0u64, 20u64);
+    mutable queues: [|cu|::ClaimQueue; 1];
+    mutable links: [|cu|::ClaimLink; 20];
+    fill_transfer_fixture_20(@mutable caller_entries[..], @mutable transfers[..], @mutable callee_entry_claims[..], @mutable links[..], 0u64, 20u64);
     caller_entries[20u64] = |cu|::live_claim_at(9999u64, 77u64, |af|::empty_path(), |af|::MULT_LINEAR);
 
     let caller_args: [|cu|::StructuralArgSpec; 1] = [|cu|::StructuralArgSpec { place: 50u64, path: |af|::empty_path(), access: |af|::ACCESS_OWNED }];
@@ -1948,94 +1890,137 @@ public machine test_custody_transfer_claims_unbounded_slices()
     ];
     mutable callee_entries: [|cu|::LiveClaimRow; 24];
 
-    let transferred: |cu|::TransferClaimsSliceOutcome = |mce|::custody_transfer_claims_slice(
-        @mutable caller_entries[..],
-        21u64,
-        @caller_args[..],
-        1u64,
-        @transfers[..],
-        20u64,
-        @callee_params[..],
-        1u64,
-        @callee_entry_claims[..],
-        20u64,
-        @content_claims[..],
-        2u64,
+    let transferred: |cu|::TransferClaimsOutcome = |cu|::transfer_claims(
+        @mutable caller_entries[..21u64],
+        @caller_args[..1u64],
+        @transfers[..20u64],
+        @callee_params[..1u64],
+        @callee_entry_claims[..20u64],
+        @content_claims[..2u64],
         @mutable callee_entries[..],
-        @mutable matched_flags[..]
+        @mutable queues[..],
+        @mutable links[..]
     );
     assert_true(transferred.status == |cu|::CUSTODY_OK);
     assert_true(transferred.remaining_count == 1u64 && transferred.callee_count == 22u64);
-    assert_true(|mce|::custody_claim_slice_find(@caller_entries[..], transferred.remaining_count, 9999u64).found);
-    assert_true(!|mce|::custody_place_is_claimed_slice(@caller_entries[..], transferred.remaining_count, 50u64));
-    assert_true(|mce|::custody_place_is_claimed_slice(@callee_entries[..], transferred.callee_count, 80u64));
-    assert_true(|mce|::custody_claim_slice_find(@callee_entries[..], transferred.callee_count, 2019u64).found);
-    assert_true(|mce|::custody_claim_slice_find(@callee_entries[..], transferred.callee_count, 7002u64).found);
+    assert_true(|cu|::find_claim(@caller_entries[..], transferred.remaining_count, 9999u64).found);
+    assert_true(!|cu|::place_is_claimed(@caller_entries[..], transferred.remaining_count, 50u64));
+    assert_true(|cu|::place_is_claimed(@callee_entries[..], transferred.callee_count, 80u64));
+    assert_true(|cu|::find_claim(@callee_entries[..], transferred.callee_count, 2019u64).found);
+    assert_true(|cu|::find_claim(@callee_entries[..], transferred.callee_count, 7002u64).found);
 
-    // 2. Undersized matched_flags fails closed with CUSTODY_ERR_CLAIM_TRANSFER_MISMATCH.
-    fill_transfer_fixture_20(@mutable caller_entries[..], @mutable transfers[..], @mutable callee_entry_claims[..], @mutable matched_flags[..], 0u64, 20u64);
-    let short_flags: |cu|::TransferClaimsSliceOutcome = |mce|::custody_transfer_claims_slice(
-        @mutable caller_entries[..],
-        20u64,
-        @caller_args[..],
-        1u64,
-        @transfers[..],
-        20u64,
-        @callee_params[..],
-        1u64,
-        @callee_entry_claims[..],
-        20u64,
-        @content_claims[..],
-        2u64,
+    // Short scratch must fail before ownership changes.
+    fill_transfer_fixture_20(@mutable caller_entries[..], @mutable transfers[..], @mutable callee_entry_claims[..], @mutable links[..], 0u64, 20u64);
+    let short_links: |cu|::TransferClaimsOutcome = |cu|::transfer_claims(
+        @mutable caller_entries[..20u64],
+        @caller_args[..1u64],
+        @transfers[..20u64],
+        @callee_params[..1u64],
+        @callee_entry_claims[..20u64],
+        @content_claims[..2u64],
         @mutable callee_entries[..],
-        @mutable matched_flags[0u64..19u64]
+        @mutable queues[..],
+        @mutable links[0u64..19u64]
     );
-    assert_true(short_flags.status == |cu|::CUSTODY_ERR_CLAIM_TRANSFER_MISMATCH);
+    assert_true(short_links.status == |cu|::CUSTODY_ERR_CLAIM_TRANSFER_MISMATCH);
 
     // 3. Undersized callee_entries (20 slots for 20 transferred + 2 content claims) fails closed atomically with CUSTODY_ERR_CAPACITY.
-    let short_callee: |cu|::TransferClaimsSliceOutcome = |mce|::custody_transfer_claims_slice(
-        @mutable caller_entries[..],
-        20u64,
-        @caller_args[..],
-        1u64,
-        @transfers[..],
-        20u64,
-        @callee_params[..],
-        1u64,
-        @callee_entry_claims[..],
-        20u64,
-        @content_claims[..],
-        2u64,
+    callee_entries[0].claim_id = 4242;
+    callee_entries[19].claim_id = 4343;
+    let short_callee: |cu|::TransferClaimsOutcome = |cu|::transfer_claims(
+        @mutable caller_entries[..20u64],
+        @caller_args[..1u64],
+        @transfers[..20u64],
+        @callee_params[..1u64],
+        @callee_entry_claims[..20u64],
+        @content_claims[..2u64],
         @mutable callee_entries[0u64..20u64],
-        @mutable matched_flags[..]
+        @mutable queues[..],
+        @mutable links[..]
     );
+    assert_true(callee_entries[0].claim_id == 4242 && callee_entries[19].claim_id == 4343);
     assert_true(short_callee.status == |cu|::CUSTODY_ERR_CAPACITY);
     assert_true(short_callee.remaining_count == 20u64 && short_callee.callee_count == 0u64);
-    assert_true(|mce|::custody_claim_slice_find(@caller_entries[..], 20u64, 1000u64).found);
-    assert_true(|mce|::custody_claim_slice_find(@caller_entries[..], 20u64, 1019u64).found);
+    assert_true(|cu|::find_claim(@caller_entries[..], 20u64, 1000u64).found);
+    assert_true(|cu|::find_claim(@caller_entries[..], 20u64, 1019u64).found);
 
     // 4. Leftover overlapping claim on owned argument 0 fails closed atomically with CUSTODY_ERR_CLAIM_TRANSFER_MISMATCH.
     caller_entries[20u64] = |cu|::live_claim_at(8888u64, 50u64, |af|::PathKey { len: 1u64, seg0: 99u64, seg1: 0u64 }, |af|::MULT_LINEAR);
-    let leftover_overlap: |cu|::TransferClaimsSliceOutcome = |mce|::custody_transfer_claims_slice(
-        @mutable caller_entries[..],
-        21u64,
-        @caller_args[..],
-        1u64,
-        @transfers[..],
-        20u64,
-        @callee_params[..],
-        1u64,
-        @callee_entry_claims[..],
-        20u64,
-        @content_claims[..],
-        0u64,
+    let leftover_overlap: |cu|::TransferClaimsOutcome = |cu|::transfer_claims(
+        @mutable caller_entries[..21u64],
+        @caller_args[..1u64],
+        @transfers[..20u64],
+        @callee_params[..1u64],
+        @callee_entry_claims[..20u64],
+        @content_claims[..0u64],
         @mutable callee_entries[..],
-        @mutable matched_flags[..]
+        @mutable queues[..],
+        @mutable links[..]
     );
     assert_true(leftover_overlap.status == |cu|::CUSTODY_ERR_CLAIM_TRANSFER_MISMATCH);
     assert_true(leftover_overlap.remaining_count == 21u64 && leftover_overlap.callee_count == 0u64);
-    assert_true(|mce|::custody_claim_slice_find(@caller_entries[..], 21u64, 1000u64).found);
-    assert_true(|mce|::custody_claim_slice_find(@caller_entries[..], 21u64, 8888u64).found);
+    assert_true(|cu|::find_claim(@caller_entries[..], 21u64, 1000u64).found);
+    assert_true(|cu|::find_claim(@caller_entries[..], 21u64, 8888u64).found);
+    assert_true(callee_entries[0].claim_id == 4242 && callee_entries[19].claim_id == 4343);
+
+    // Fail at the last declaration even after every path has matched.
+    callee_entry_claims[19].claim_id = 2018;
+    let duplicate: |cu|::TransferClaimsOutcome = |cu|::transfer_claims(
+        @mutable caller_entries[..20],
+        @caller_args[..],
+        @transfers[..],
+        @callee_params[..],
+        @callee_entry_claims[..],
+        @content_claims[..],
+        @mutable callee_entries[..],
+        @mutable queues[..],
+        @mutable links[..]
+    );
+    assert_true(duplicate.status == |cu|::CUSTODY_ERR_CLAIM_TRANSFER_MISMATCH);
+    callee_entry_claims[19].claim_id = 2019;
+    callee_entry_claims[19].is_active = false;
+    let inactive: |cu|::TransferClaimsOutcome = |cu|::transfer_claims(
+        @mutable caller_entries[..20],
+        @caller_args[..],
+        @transfers[..],
+        @callee_params[..],
+        @callee_entry_claims[..],
+        @content_claims[..],
+        @mutable callee_entries[..],
+        @mutable queues[..],
+        @mutable links[..]
+    );
+    assert_true(inactive.status == |cu|::CUSTODY_ERR_CLAIM_TRANSFER_MISMATCH);
+    assert_true(caller_entries[0].claim_id == 1000 && caller_entries[19].claim_id == 1019);
+    assert_true(callee_entries[0].claim_id == 4242 && callee_entries[19].claim_id == 4343);
+
+    // Transfer order is independent of publication order. Exercise both ends
+    // of the content merge and a collision with an ordinary declaration.
+    callee_entry_claims[19].is_active = true;
+    let first: |cu|::ClaimTransferSpec = transfers[0];
+    transfers[0] = transfers[19];
+    transfers[19] = first;
+    let mixed: [|cu|::ContentEntryClaimSpec; 3] = [
+        |cu|::ContentEntryClaimSpec { claim_id: 99, input_root_place: 80 },
+        |cu|::ContentEntryClaimSpec { claim_id: 2011, input_root_place: 80 },
+        |cu|::ContentEntryClaimSpec { claim_id: 7999, input_root_place: 80 }
+    ];
+    let shuffled: |cu|::TransferClaimsOutcome = |cu|::transfer_claims(
+        @mutable caller_entries[..20],
+        @caller_args[..],
+        @transfers[..],
+        @callee_params[..],
+        @callee_entry_claims[..],
+        @mixed[..],
+        @mutable callee_entries[..22],
+        @mutable queues[..],
+        @mutable links[..]
+    );
+    assert_true(shuffled.status == |cu|::CUSTODY_OK && shuffled.remaining_count == 0 && shuffled.callee_count == 22);
+    assert_true(callee_entries[0].claim_id == 99 && !callee_entries[0].has_place);
+    assert_true(callee_entries[1].claim_id == 2000 && callee_entries[20].claim_id == 2019);
+    assert_true(callee_entries[12].claim_id == 2011 && callee_entries[12].has_place);
+    assert_true(callee_entries[21].claim_id == 7999 && !callee_entries[21].has_multiplicity);
 }
 
 public machine test_custody_slice_atomicity_and_field_store_capacity()
@@ -2069,14 +2054,14 @@ public machine test_custody_slice_atomicity_and_field_store_capacity()
     let ok_collapse: |fs|::RestoreStoreResult = |fs|::restore_store_frontier(@room_table, 99u64, false, true, path_f0, 1u64);
     assert_true(ok_collapse.outcome == |fs|::STORE_RESTORE_COLLAPSED && ok_collapse.resulting_count == 8u64);
 
-    // 2. bind_result_claim_slice must not overwrite an existing live claim on duplicate claim_id.
+    // 2. bind_result_claim must not overwrite an existing live claim on duplicate claim_id.
     mutable claims: [|cu|::LiveClaimRow; 4] = zero_value::<[|cu|::LiveClaimRow; 4]>();
     claims[0u64] = |cu|::live_claim_at(10u64, 100u64, path_f0, |af|::MULT_LINEAR);
-    let dup_bind: |cu|::ClaimSliceOutcome = |cu|::bind_result_claim_slice(@mutable claims[..], 1u64, 10u64, 999u64, path_f1, |af|::MULT_AFFINE);
+    let dup_bind: |cu|::ClaimOutcome = |cu|::bind_result_claim(@mutable claims[..], 1u64, 10u64, 999u64, path_f1, |af|::MULT_AFFINE);
     assert_true(dup_bind.status == |cu|::CUSTODY_ERR_MALFORMED && dup_bind.count == 1u64);
     assert_true(claims[0u64].claim_id == 10u64 && claims[0u64].place == 100u64 && |af|::path_eq(claims[0u64].path, path_f0));
 
-    // 3. bind_entry_claims_slice must not partially populate out_entries on failure.
+    // 3. bind_entry_claims must not partially populate out_entries on failure.
     let sentinel_row: |cu|::LiveClaimRow = |cu|::live_claim_at(777u64, 77u64, empty_path, |af|::MULT_LINEAR);
     mutable out_entries: [|cu|::LiveClaimRow; 2] = [sentinel_row, sentinel_row];
     let entry_params: [|cu|::StructuralParamSpec; 1] = [|cu|::StructuralParamSpec { place: 10u64, multiplicity: |af|::MULT_LINEAR, has_value: true }];
@@ -2098,32 +2083,16 @@ public machine test_custody_slice_atomicity_and_field_store_capacity()
         |cu|::ContentEntryClaimSpec { claim_id: 50u64, input_root_place: 10u64 },
         |cu|::ContentEntryClaimSpec { claim_id: 51u64, input_root_place: 10u64 }
     ];
-    let bad_entry_bind: |cu|::ClaimSliceOutcome = |cu|::bind_entry_claims_slice(
-        @dup_entry_specs[..],
-        2u64,
-        @empty_content[..],
-        0u64,
-        @entry_params[..],
-        1u64,
-        @mutable out_entries[..]
-    );
+    let bad_entry_bind: |cu|::ClaimOutcome = |cu|::bind_entry_claims(@dup_entry_specs[..], @empty_content[..0], @entry_params[..], @mutable out_entries[..]);
     assert_true(bad_entry_bind.status == |cu|::CUSTODY_ERR_MALFORMED && bad_entry_bind.count == 0u64);
     assert_true(out_entries[0u64].claim_id == 777u64 && out_entries[1u64].claim_id == 777u64);
 
     let ok_entry_specs: [|cu|::EntryClaimSpec; 1] = [|cu|::EntryClaimSpec { claim_id: 1u64, input_place: 10u64, path: path_f0, is_active: true }];
-    let cap_entry_bind: |cu|::ClaimSliceOutcome = |cu|::bind_entry_claims_slice(
-        @ok_entry_specs[..],
-        1u64,
-        @empty_content[..],
-        2u64,
-        @entry_params[..],
-        1u64,
-        @mutable out_entries[..]
-    );
+    let cap_entry_bind: |cu|::ClaimOutcome = |cu|::bind_entry_claims(@ok_entry_specs[..], @empty_content[..], @entry_params[..], @mutable out_entries[..]);
     assert_true(cap_entry_bind.status == |cu|::CUSTODY_ERR_CAPACITY && cap_entry_bind.count == 0u64);
     assert_true(out_entries[0u64].claim_id == 777u64 && out_entries[1u64].claim_id == 777u64);
 
-    // 4. rebind_structural_result_claims_slice is atomic when the second binding collides with an existing claim.
+    // 4. rebind_structural_result_claims is atomic when the second binding collides with an existing claim.
     mutable rebind_caller: [|cu|::LiveClaimRow; 4] = zero_value::<[|cu|::LiveClaimRow; 4]>();
     rebind_caller[0u64] = |cu|::live_claim_at(20u64, 500u64, path_f2, |af|::MULT_LINEAR);
     let rebind_callee: [|cu|::LiveClaimRow; 2] = [
@@ -2139,7 +2108,7 @@ public machine test_custody_slice_atomicity_and_field_store_capacity()
         |cu|::ResultClaimBindingSpec { claim_id: 20u64, path: path_f1 }
     ];
     mutable consumed_flags: [bool8; 2] = zero_value::<[bool8; 2]>();
-    let bad_rebind: |cu|::ClaimSliceOutcome = |cu|::rebind_structural_result_claims_slice(
+    let bad_rebind: |cu|::ClaimOutcome = |cu|::rebind_structural_result_claims(
         @mutable rebind_caller[..],
         1u64,
         @rebind_callee[..],
@@ -2155,20 +2124,20 @@ public machine test_custody_slice_atomicity_and_field_store_capacity()
     );
     assert_true(bad_rebind.status == |cu|::CUSTODY_ERR_CLAIM_TRANSFER_MISMATCH && bad_rebind.count == 1u64);
     assert_true(rebind_caller[0u64].claim_id == 20u64 && rebind_caller[0u64].place == 500u64 && |af|::path_eq(rebind_caller[0u64].path, path_f2));
-    assert_true(!|cu|::claim_slice_find(@rebind_caller[..], 1u64, 15u64).found);
+    assert_true(!|cu|::find_claim(@rebind_caller[..], 1u64, 15u64).found);
 
-    // 5. complete_claims_slice is atomic on path mismatch and on uncompleted overlapping claims.
+    // 5. complete_claims is atomic on path mismatch and on uncompleted overlapping claims.
     mutable comp_claims: [|cu|::LiveClaimRow; 4] = zero_value::<[|cu|::LiveClaimRow; 4]>();
     comp_claims[0u64] = |cu|::live_claim_at(10u64, 40u64, path_f0, |af|::MULT_LINEAR);
     comp_claims[1u64] = |cu|::live_claim_at(11u64, 40u64, path_f1, |af|::MULT_LINEAR);
     let comp_args: [|cu|::StructuralArgSpec; 1] = [|cu|::StructuralArgSpec { place: 40u64, path: empty_path, access: |af|::ACCESS_OWNED }];
     let bad_path_receipts: [|cu|::CompletionReceiptSpec; 1] = [|cu|::CompletionReceiptSpec { claim_id: 10u64, argument_index: 0u64, path: path_f2 }];
-    let comp_bad_path: |cu|::ClaimSliceOutcome = |cu|::complete_claims_slice(@mutable comp_claims[..], 2u64, @comp_args[..], 1u64, @bad_path_receipts[..], 1u64);
+    let comp_bad_path: |cu|::ClaimOutcome = |cu|::complete_claims(@mutable comp_claims[..], 2u64, @comp_args[..], 1u64, @bad_path_receipts[..], 1u64);
     assert_true(comp_bad_path.status == |cu|::CUSTODY_ERR_COMPLETION_RECEIPT_MISMATCH && comp_bad_path.count == 2u64);
     assert_true(comp_claims[0u64].claim_id == 10u64 && comp_claims[1u64].claim_id == 11u64);
 
     let partial_receipts: [|cu|::CompletionReceiptSpec; 1] = [|cu|::CompletionReceiptSpec { claim_id: 10u64, argument_index: 0u64, path: path_f0 }];
-    let comp_leftover: |cu|::ClaimSliceOutcome = |cu|::complete_claims_slice(@mutable comp_claims[..], 2u64, @comp_args[..], 1u64, @partial_receipts[..], 1u64);
+    let comp_leftover: |cu|::ClaimOutcome = |cu|::complete_claims(@mutable comp_claims[..], 2u64, @comp_args[..], 1u64, @partial_receipts[..], 1u64);
     assert_true(comp_leftover.status == |cu|::CUSTODY_ERR_COMPLETION_RECEIPT_MISMATCH && comp_leftover.count == 2u64);
     assert_true(comp_claims[0u64].claim_id == 10u64 && comp_claims[1u64].claim_id == 11u64);
 
@@ -2177,10 +2146,10 @@ public machine test_custody_slice_atomicity_and_field_store_capacity()
         |cu|::CompletionReceiptSpec { claim_id: 10u64, argument_index: 0u64, path: path_f0 },
         |cu|::CompletionReceiptSpec { claim_id: 11u64, argument_index: 0u64, path: path_f1 }
     ];
-    let comp_ok: |cu|::ClaimSliceOutcome = |cu|::complete_claims_slice(@mutable comp_claims[..], 2u64, @comp_args[..], 1u64, @full_receipts[..], 2u64);
+    let comp_ok: |cu|::ClaimOutcome = |cu|::complete_claims(@mutable comp_claims[..], 2u64, @comp_args[..], 1u64, @full_receipts[..], 2u64);
     assert_true(comp_ok.status == |cu|::CUSTODY_OK && comp_ok.count == 0u64);
 
-    // 6. stage_window_store_claims_slice is atomic on path depth overflow and destination overlap.
+    // 6. stage_window_store_claims is atomic on path depth overflow and destination overlap.
     mutable stage_claims: [|cu|::LiveClaimRow; 4] = zero_value::<[|cu|::LiveClaimRow; 4]>();
     stage_claims[0u64] = |cu|::live_claim_at(1u64, 10u64, path_f0, |af|::MULT_LINEAR);
     stage_claims[1u64] = |cu|::live_claim_at(2u64, 10u64, path_f0_f1, |af|::MULT_LINEAR);
@@ -2188,7 +2157,7 @@ public machine test_custody_slice_atomicity_and_field_store_capacity()
     let stage_snapshot: [|cu|::LiveClaimRow; 4] = stage_claims;
 
     // Claim 2 has len 2, so concatenating onto dest_path len 1 overflows PathKey max depth (2).
-    let stage_depth_overflow: |cu|::ClaimSliceOutcome = |cu|::stage_window_store_claims_slice(
+    let stage_depth_overflow: |cu|::ClaimOutcome = |cu|::stage_window_store_claims(
         @stage_snapshot[..],
         3u64,
         @mutable stage_claims[..],
@@ -2206,7 +2175,7 @@ public machine test_custody_slice_atomicity_and_field_store_capacity()
     // Destination overlap on second claim (dest_path = [2] overlaps existing claim 3 at (20, [2])).
     stage_claims[1u64] = |cu|::live_claim_at(2u64, 10u64, path_f1, |af|::MULT_LINEAR);
     let stage_snapshot_overlap: [|cu|::LiveClaimRow; 4] = stage_claims;
-    let stage_overlap: |cu|::ClaimSliceOutcome = |cu|::stage_window_store_claims_slice(
+    let stage_overlap: |cu|::ClaimOutcome = |cu|::stage_window_store_claims(
         @stage_snapshot_overlap[..],
         3u64,
         @mutable stage_claims[..],
@@ -2223,7 +2192,7 @@ public machine test_custody_slice_atomicity_and_field_store_capacity()
     assert_true(stage_claims[2u64].claim_id == 3u64 && stage_claims[2u64].place == 20u64);
 
     // Positive window store onto disjoint destination path [1] succeeds cleanly.
-    let stage_ok: |cu|::ClaimSliceOutcome = |cu|::stage_window_store_claims_slice(
+    let stage_ok: |cu|::ClaimOutcome = |cu|::stage_window_store_claims(
         @stage_snapshot_overlap[..],
         3u64,
         @mutable stage_claims[..],
