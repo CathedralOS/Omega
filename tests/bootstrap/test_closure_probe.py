@@ -60,12 +60,20 @@ class ClosureProbeTests(unittest.TestCase):
         self.assertEqual(len(paths), len(set(paths)))
         self.assertFalse(any(path.endswith(("/build.omg", "_test.omg")) for path in paths))
 
-    def test_source_to_psi_packet_supplies_the_implicit_core_import(self):
+    def test_source_to_psi_packet_calls_the_alpha_page_parser_with_core(self):
         case = next(case for case in probe.LADDER if case[0] == "compiler_source_to_psi")
         wire, _, locations = probe.packet(*case)
         arena = wire[-struct.unpack_from("<I", wire, 32)[0]:]
         start, end, _ = locations[0]
-        self.assertIn(b"|subject|::STAGE02_ROOT_SYMBOL == 1u32", arena[start:end])
+        driver = arena[start:end]
+        self.assertIn(b"use {subject}/source-syntax/source_syntax.omg as subject;", driver)
+        self.assertIn(b"main() -> u8 crashes? Trap", driver)
+        self.assertIn(b"machine answer() -> u8 { 42u8 }", driver)
+        self.assertIn(b"|subject|::parse_scalar_page(source, 0u32, 1u32, @mutable workspace)", driver)
+        self.assertIn(b"parsed in |subject|::ParseResult::Complete", driver)
+        parser = "source/subsystems/compiler/source-to-psi/source-syntax/source_syntax.omg"
+        [(a, b)] = [(a, b) for a, b, origin in locations if origin == parser]
+        self.assertEqual(arena[a:b], (probe.construct.ROOT / parser).read_bytes())
         paths = [path for _, _, path in locations]
         self.assertEqual(paths.count("source/library/core/collections/byte_observation.omg"), 1)
         self.assertFalse(any(path.endswith(("/build.omg", "_test.omg")) for path in paths))

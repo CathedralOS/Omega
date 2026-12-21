@@ -81,7 +81,11 @@ LADDER = (
         out[20] == 19u8 && out[21] == 1u8 && out[22] == 2u8 &&
         out[29] == 0u8 && out[30] == 0u8""",
      "encoding.omg"),
-    ("compiler_source_to_psi", "source_to_psi_envelope.omg", "match |subject|::STAGE02_ROOT_SYMBOL == 1u32"),
+    ("compiler_source_to_psi", "source-syntax/source_syntax.omg",
+     """mutable workspace: |subject|::ParsedText;
+    let source: @[u8] = "machine answer() -> u8 { 42u8 }";
+    let parsed: |subject|::ParseResult = |subject|::parse_scalar_page(source, 0u32, 1u32, @mutable workspace);
+    match parsed in |subject|::ParseResult::Complete"""),
     ("alpha_entry", "alpha_entry.omg", "match |subject|::ALPHA_EXIT_COMPLETE == 0i32"),
 )
 ROOTS = {name: (Path(root), role) for name, root, role in construct.CLI_PACKAGES}
@@ -91,8 +95,9 @@ def packet(subject, filename, check, second_unit=None):
     if callable(check):
         check = check()
     extra_import = f"use {{subject}}/{second_unit};\n" if second_unit else ""
+    effect = " crashes? Trap" if subject == "compiler_source_to_psi" else ""
     driver = f"""use {{subject}}/{filename} as subject;
-{extra_import}public machine main() -> u8 {{
+{extra_import}public machine main() -> u8{effect} {{
     {check} {{ true -> 42u8, _ -> 1u8 }}
 }}
 """
