@@ -1,0 +1,2 @@
+data Bad<T> { x: T; case A; }
+machine main() -> u8 { 42 }

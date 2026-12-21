@@ -1,0 +1,8 @@
+public data Optional<T> { # 0 case None; # 1 case Some(value: T); }
+public data DecodeResult<T> { case Invalid; case Sound(value: T); }
+public data Classification<Payload [copy]> [copy] { case Zero; case NaN(payload: Payload); }
+public data AccessOutcome<View, Returned, Reason> { case Ready(view: View); case Rejected(returned: Returned, reason: Reason); }
+public data Bounds<T> { minimum: T; maximum: T; }
+public data Relayed<'bytes, T> { value: T; bytes: @'bytes [u8]; }
+public data Pair<'a, T> [copy] { x: @'a u8; v: T; }
+machine main() -> u8 { 42 }

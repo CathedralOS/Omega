@@ -1,0 +1,2 @@
+data Wrap<T> { value: T; }
+machine main() -> u8 { let w: Wrap<u8> = Wrap { value: 42u8 }; w.value }

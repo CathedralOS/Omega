@@ -1,0 +1,3 @@
+data Priv { x: u8; }
+public data Pub<T> { a: T; b: Priv; }
+machine main() -> u8 { 42 }
