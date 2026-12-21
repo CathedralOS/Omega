@@ -1141,9 +1141,21 @@ impl Analysis<'_> {
         &self,
         state: &State,
         output: &mut TokenSummary,
+        caller: Snapshot,
+        target: Target,
+        actuals: &[PlacePath],
+    ) {
+        self.call_inner(state, output, caller, target, actuals, false);
+    }
+
+    fn call_inner(
+        &self,
+        state: &State,
+        output: &mut TokenSummary,
         mut caller: Snapshot,
         target: Target,
         actuals: &[PlacePath],
+        separate_activation: bool,
     ) {
         let selection = match target {
             Target::Machine(machine) => Some(TokenCall::Local(machine)),
@@ -1193,11 +1205,30 @@ impl Analysis<'_> {
                         ..caller.clone()
                     })
                 };
+                let is_internal_park = matches!(
+                    boundary.declaration.as_ref().map(|decl| decl.execution),
+                    Some(terminal_psi::CheckedBoundaryExecution::OwnedActivation(
+                        language_core::sealed_intrinsics::ActivationOperation::Park
+                            | language_core::sealed_intrinsics::ActivationOperation::ParkShared
+                            | language_core::sealed_intrinsics::ActivationOperation::ParkMutable
+                    ))
+                );
+                let is_step_worker = matches!(
+                    boundary.declaration.as_ref().map(|decl| decl.execution),
+                    Some(terminal_psi::CheckedBoundaryExecution::OwnedActivation(
+                        language_core::sealed_intrinsics::ActivationOperation::StepFixed
+                            | language_core::sealed_intrinsics::ActivationOperation::StepFixedProgress
+                            | language_core::sealed_intrinsics::ActivationOperation::StepSplit
+                            | language_core::sealed_intrinsics::ActivationOperation::StepSplitProgress
+                    ))
+                );
                 if let Some(declaration) = &boundary.declaration {
                     if declaration.source.published_may_block {
                         record(Action::Block);
                     }
-                    if declaration.source.published_may_suspend {
+                    if is_internal_park {
+                        record(Action::InternalPark);
+                    } else if declaration.source.published_may_suspend {
                         record(Action::Suspend);
                     }
                 }
@@ -1216,12 +1247,13 @@ impl Analysis<'_> {
                 };
                 if !bodies.is_empty() {
                     for body in bodies {
-                        self.call(
+                        self.call_inner(
                             state,
                             output,
                             caller.clone(),
                             Target::Machine(body),
                             actuals,
+                            is_step_worker,
                         );
                     }
                     return;
@@ -1280,9 +1312,16 @@ impl Analysis<'_> {
                 nested.machine = caller.machine;
                 nested.operation = caller.operation;
             }
-            for held in &caller.live {
-                if !nested.live.contains(held) {
-                    nested.live.push(held.clone());
+            // A stepped worker parks its own activation and returns `Parked`
+            // synchronously to the scheduler; the scheduler's held tokens stay
+            // on the scheduler's stack and do not cross the worker's park.
+            let merge_caller_tokens =
+                !(separate_activation && nested.action == Action::InternalPark);
+            if merge_caller_tokens {
+                for held in &caller.live {
+                    if !nested.live.contains(held) {
+                        nested.live.push(held.clone());
+                    }
                 }
             }
             nested.record_paired_channel_slots();

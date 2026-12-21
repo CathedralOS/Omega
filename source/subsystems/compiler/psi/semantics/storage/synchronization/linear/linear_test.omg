@@ -50,6 +50,7 @@ machine make_token(
         passed_foreign: false,
         may_block: false,
         may_suspend: false,
+        internal_suspend: false,
         internal_wait: internal_wait,
         target: make_path(target_root),
         target_role: |tw|::TARGET_ROLE_ANY,
@@ -105,9 +106,12 @@ public machine test_linear_summary_scope_and_rules()
     );
     require_true(cyc_verdict.failed && cyc_verdict.cause == |vd|::FAIL_LOCK_ORDER_CYCLE);
 
-    // 3. External blocks? I/O under Guard is permitted, while under InterruptMaskGuard is MaskedWait.
-    let ext_io_guard: [|tw|::LiveToken; 1] = [|tw|::LiveToken { point: 3u64, kind: |tw|::GUARD, held: make_path(10u64), recoverable_crash: false, unranked_back_edge: false, stored_shared: false, passed_foreign: false, may_block: true, may_suspend: false, internal_wait: false, target: make_path(0u64), target_role: |tw|::TARGET_ROLE_ANY, paired_channel_endpoint: false }];
-    let ext_io_masked: [|tw|::LiveToken; 1] = [|tw|::LiveToken { point: 3u64, kind: |tw|::INTERRUPT_MASK_GUARD, held: make_path(10u64), recoverable_crash: false, unranked_back_edge: false, stored_shared: false, passed_foreign: false, may_block: true, may_suspend: false, internal_wait: false, target: make_path(0u64), target_role: |tw|::TARGET_ROLE_ANY, paired_channel_endpoint: false }];
+    // 3. External blocks?/suspends? I/O under Guard is permitted, while internal park under Guard is TokenSuspend
+    //    and either under InterruptMaskGuard is MaskedWait.
+    let ext_io_guard: [|tw|::LiveToken; 1] = [|tw|::LiveToken { point: 3u64, kind: |tw|::GUARD, held: make_path(10u64), recoverable_crash: false, unranked_back_edge: false, stored_shared: false, passed_foreign: false, may_block: true, may_suspend: true, internal_suspend: false, internal_wait: false, target: make_path(0u64), target_role: |tw|::TARGET_ROLE_ANY, paired_channel_endpoint: false }];
+    let ext_io_masked: [|tw|::LiveToken; 1] = [|tw|::LiveToken { point: 3u64, kind: |tw|::INTERRUPT_MASK_GUARD, held: make_path(10u64), recoverable_crash: false, unranked_back_edge: false, stored_shared: false, passed_foreign: false, may_block: true, may_suspend: false, internal_suspend: false, internal_wait: false, target: make_path(0u64), target_role: |tw|::TARGET_ROLE_ANY, paired_channel_endpoint: false }];
+    let int_park_guard: [|tw|::LiveToken; 1] = [|tw|::LiveToken { point: 3u64, kind: |tw|::GUARD, held: make_path(10u64), recoverable_crash: false, unranked_back_edge: false, stored_shared: false, passed_foreign: false, may_block: false, may_suspend: false, internal_suspend: true, internal_wait: false, target: make_path(0u64), target_role: |tw|::TARGET_ROLE_ANY, paired_channel_endpoint: false }];
+    let int_park_masked: [|tw|::LiveToken; 1] = [|tw|::LiveToken { point: 3u64, kind: |tw|::INTERRUPT_MASK_GUARD, held: make_path(10u64), recoverable_crash: false, unranked_back_edge: false, stored_shared: false, passed_foreign: false, may_block: false, may_suspend: false, internal_suspend: true, internal_wait: false, target: make_path(0u64), target_role: |tw|::TARGET_ROLE_ANY, paired_channel_endpoint: false }];
     require_true(|lin|::invocation_scope(@ext_io_guard[..], @ordered_sites[..]) == |vd|::SCOPE_EXECUTABLE);
     require_true(!|lin|::verify_token_summary(@ext_io_guard[..], @ordered_sites[..], @projections[..], @no_handlers[..], @mutable edges[..]).failed);
     let masked_verdict: |vd|::PrivateWaitFailure = |lin|::verify_token_summary(
@@ -118,6 +122,22 @@ public machine test_linear_summary_scope_and_rules()
         @mutable edges[..]
     );
     require_true(masked_verdict.failed && masked_verdict.cause == |vd|::FAIL_MASKED_WAIT && |vd|::failure_is_violation(masked_verdict.cause));
+    let park_guard_verdict: |vd|::PrivateWaitFailure = |lin|::verify_token_summary(
+        @int_park_guard[..],
+        @ordered_sites[..],
+        @projections[..],
+        @no_handlers[..],
+        @mutable edges[..]
+    );
+    require_true(park_guard_verdict.failed && park_guard_verdict.cause == |vd|::FAIL_TOKEN_SUSPEND && |vd|::failure_is_violation(park_guard_verdict.cause));
+    let park_masked_verdict: |vd|::PrivateWaitFailure = |lin|::verify_token_summary(
+        @int_park_masked[..],
+        @ordered_sites[..],
+        @projections[..],
+        @no_handlers[..],
+        @mutable edges[..]
+    );
+    require_true(park_masked_verdict.failed && park_masked_verdict.cause == |vd|::FAIL_MASKED_WAIT && |vd|::failure_is_violation(park_masked_verdict.cause));
 
     // 4. Executable scope masks entry input roots (< input_count) to UNKNOWN_ROOT -> TokenAlias.
     mutable exec_tokens: [|tw|::LiveToken; 1] = [make_token(1u64, |tw|::GUARD, 0u64, true, 1u64)];

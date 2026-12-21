@@ -279,3 +279,468 @@ fn an_unverified_callback_cannot_run_with_a_live_guard() {
         Some("callback has no checked synchronization contract"),
     );
 }
+
+#[test]
+fn internal_activation_park_forbids_held_sync_tokens_while_external_suspend_allows_guard() {
+    // Positive twin 1: external `suspends?` I/O boundary call while holding a Guard is permitted.
+    let external_suspend = GUARD
+        .replace(
+            "machine write(value: u64) reaches none blocks?;",
+            "machine write(value: u64) reaches none suspends?;",
+        )
+        .replace("Device blocks? {", "Device suspends? {")
+        .replace(
+            "blocks? Device::write(remaining);",
+            "suspends? Device::write(remaining);",
+        );
+    inspect(&external_suspend, None);
+
+    // Positive & negative twins for internal cooperative activation parking via `psi inspect`.
+    // Note: standalone `suspends?` machines without a caller-owned root pass Stage 06 checking
+    // (including the Token-Wait DAG) and only stop at post-check Psi publication (`tag 121`),
+    // while invalid held-token parks fail closed inside Stage 06 with `TokenSuspend` or
+    // `MaskedWait`.
+    let work_base = r#"
+use {omega}/language/core/concurrency/activation.omg;
+use {omega}/language/core/concurrency/reply.omg;
+use {omega}/language/core/concurrency/synchronization.omg;
+use {omega}/language/core/concurrency/wait_wake.omg;
+
+machine helper_park<'storage>(
+    request: |reply|::Publication<'storage> in |reply|::Issued<|reply|::RequestRole, u32>
+) -> u32
+    reaches none
+    suspends? {
+    suspends? |activation|::park::<u32>(move request)
+}
+
+public machine work<'storage>(
+    slot: @'storage mutable |reply|::ReplySlot,
+    lock: @'storage |synchronization|::Lock<u64> in |synchronization|::Lock::Initialized<u64>
+) -> |reply|::Publication<'storage> in |reply|::Issued<|reply|::AnswerRole, u32>
+    reaches |wait_wake|::WaitWake
+    blocks?
+    suspends? {
+    let pair: |reply|::ReplyPair<'storage, u32> = |reply|::new_reply_pair::<u32>(slot);
+    let guard: |synchronization|::Guard<'storage, u64> in |synchronization|::Guard::Held<u64> =
+        blocks? |synchronization|::acquire::<u64>(lock);
+    |synchronization|::release::<u64>(move guard);
+    let _out: u32 = suspends? |activation|::park::<u32>(move pair.request);
+    move pair.permit
+}
+
+machine main() {}
+"#;
+    // Positive twin: releasing Guard before `activation::park` passes Stage 06 checking cleanly.
+    {
+        let (output, diagnostic) =
+            program::invoke(work_base, &["psi", "inspect", "--machine", "work"]);
+        assert!(
+            !diagnostic.contains("internal compiler error")
+                && !diagnostic.contains("cannot be held across an internal activation park")
+                && (output.status.success() || diagnostic.contains("tag 121")),
+            "expected release-before-park to pass Stage 06 checking:\n{diagnostic}"
+        );
+    }
+
+    // Negative twin 1: direct `activation::park` while holding Guard fails closed.
+    let direct_park = work_base.replace(
+        "    |synchronization|::release::<u64>(move guard);\n    let _out: u32 = suspends? |activation|::park::<u32>(move pair.request);",
+        "    let _out: u32 = suspends? |activation|::park::<u32>(move pair.request);\n    |synchronization|::release::<u64>(move guard);",
+    );
+    inspect(
+        &direct_park,
+        Some("cannot be held across an internal activation park"),
+    );
+
+    // Negative twin 2: transitive helper calling `activation::park` while holding Guard fails closed.
+    let transitive_park = work_base.replace(
+        "    |synchronization|::release::<u64>(move guard);\n    let _out: u32 = suspends? |activation|::park::<u32>(move pair.request);",
+        "    let _out: u32 = suspends? helper_park(move pair.request);\n    |synchronization|::release::<u64>(move guard);",
+    );
+    inspect(
+        &transitive_park,
+        Some("cannot be held across an internal activation park"),
+    );
+
+    // Negative twin 3: `activation::park` under `InterruptMaskGuard` reports `MaskedWait`
+    // (precedence over `TokenSuspend`).
+    let park_under_mask = r#"
+use {omega}/language/core/concurrency/activation.omg;
+use {omega}/language/core/concurrency/reply.omg;
+use {omega}/language/core/hardware/assembly.omg;
+use {omega}/language/core/hardware/interrupt.omg;
+
+public machine work<'storage>(
+    slot: @'storage mutable |reply|::ReplySlot
+) -> |reply|::Publication<'storage> in |reply|::Issued<|reply|::AnswerRole, u32>
+    reaches |assembly|::InterruptControl
+    suspends? {
+    let pair: |reply|::ReplyPair<'storage, u32> = |reply|::new_reply_pair::<u32>(slot);
+    let mask: |interrupt|::InterruptMaskGuard in |interrupt|::InterruptMaskGuard::Active =
+        |interrupt|::InterruptMaskControl::save_and_mask();
+    let _out: u32 = suspends? |activation|::park::<u32>(move pair.request);
+    |interrupt|::InterruptMaskRestore::restore(move mask);
+    move pair.permit
+}
+
+machine main() {}
+"#;
+    inspect(park_under_mask, Some("blocking or suspension is forbidden"));
+
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    {
+        // Positive twin 3: prepared worker releasing its Guard before `activation::park`
+        // passes Stage 06 checking; its negative twins where the worker holds its Guard
+        // across `park`, `park_shared`, or `park_mutable` are refused with `TokenSuspend`.
+        let scheduler_base = r#"
+use {omega}/language/core/concurrency/activation.omg;
+use {omega}/language/core/concurrency/reply.omg;
+use {omega}/language/core/concurrency/synchronization.omg;
+use {omega}/language/core/concurrency/task.omg;
+use {omega}/language/core/concurrency/wait_wake.omg;
+use {omega}/language/core/types/never.omg;
+
+data Job<'slot> {
+    request: |reply|::Publication<'slot> in |reply|::Issued<|reply|::RequestRole, u32>;
+}
+
+machine worker_body<'slot, 'storage>(
+    request: |reply|::Publication<'slot> in |reply|::Issued<|reply|::RequestRole, u32>,
+    lock: @'storage |synchronization|::Lock<u64> in |synchronization|::Lock::Initialized<u64>
+) -> u32
+    reaches |wait_wake|::WaitWake
+    blocks?
+    suspends? {
+    let guard: |synchronization|::Guard<'storage, u64> in |synchronization|::Guard::Held<u64> =
+        blocks? |synchronization|::acquire::<u64>(lock);
+    |synchronization|::release::<u64>(move guard);
+    suspends? |activation|::park::<u32>(move request)
+}
+
+machine worker<'slot>(job: Job<'slot>) -> u32
+    reaches |wait_wake|::WaitWake
+    blocks?
+    suspends? {
+    let lock: |synchronization|::Lock<u64> in |synchronization|::Lock::Initialized<u64> =
+        |synchronization|::new_lock::<u64>(2u64);
+    suspends? blocks? worker_body(move job.request, @lock)
+}
+
+data Ready<'back, 'slot> =
+    |activation|::ReadyActivation<'back, Job<'slot>, u32, worker, |task|::ActivationStorage::Fixed>;
+data Parked<'back, 'slot> =
+    |activation|::SuspendedActivation<'back, Job<'slot>, u32, worker, |task|::ActivationStorage::Fixed>;
+
+machine failed() -> |never|::Never reaches none crashes? Trap { crash Trap; }
+
+machine start_checked<'back, 'slot>(
+    job: Job<'slot>,
+    stack: @'back mutable [u8]
+) -> Ready<'back, 'slot>
+    crashes? Trap {
+    match |activation|::prepare::<Job<'slot>, u32, worker, |task|::ActivationStorage::Fixed>(move job, stack) {
+        |activation|::ActivationPreparation::Ready { owner } -> move owner,
+        |activation|::ActivationPreparation::Rejected { arguments, retained } -> failed()
+    }
+}
+
+machine step_park<'back, 'slot>(
+    ready: Ready<'back, 'slot>
+) -> Parked<'back, 'slot>
+    reaches |wait_wake|::WaitWake
+    blocks?
+    crashes? Trap
+    crashes? Abort {
+    match blocks? |activation|::step_fixed_progress::<Job<'slot>, u32, worker>(move ready) {
+        |activation|::ActivationStep::Parked { owner } -> move owner,
+        |activation|::ActivationStep::Returned { value, retained } -> failed()
+    }
+}
+
+machine resume_checked<'back, 'slot>(
+    parked: Parked<'back, 'slot>,
+    allowed: |reply|::Publication<'slot> in |reply|::Issued<|reply|::AnswerRole, u32>
+) -> Ready<'back, 'slot>
+    crashes? Trap {
+    match |activation|::resume::<Job<'slot>, u32, u32, worker, |task|::ActivationStorage::Fixed>(move parked, move allowed, 42u32) {
+        |activation|::ResumeAttempt::Ready { owner } -> move owner,
+        |activation|::ResumeAttempt::Mismatch { owner, permit, value } -> failed()
+    }
+}
+
+machine step_finish<'back, 'slot>(
+    ready: Ready<'back, 'slot>
+) -> u32
+    reaches |wait_wake|::WaitWake
+    blocks?
+    crashes? Trap
+    crashes? Abort {
+    match blocks? |activation|::step_fixed_progress::<Job<'slot>, u32, worker>(move ready) {
+        |activation|::ActivationStep::Returned { value, retained } -> value,
+        |activation|::ActivationStep::Parked { owner } -> failed()
+    }
+}
+
+machine drive<'back, 'slot, 'outer>(
+    slot: @'slot mutable |reply|::ReplySlot,
+    outer_lock: @'outer |synchronization|::Lock<u64> in |synchronization|::Lock::Initialized<u64>,
+    stack: @'back mutable [u8]
+) -> u32
+    reaches |wait_wake|::WaitWake
+    blocks?
+    crashes? Trap
+    crashes? Abort {
+    let pair: |reply|::ReplyPair<'slot, u32> = |reply|::new_reply_pair::<u32>(slot);
+    let ready: Ready<'back, 'slot> = start_checked(Job { request: move pair.request }, stack);
+    let outer: |synchronization|::Guard<'outer, u64> in |synchronization|::Guard::Held<u64> =
+        blocks? |synchronization|::acquire::<u64>(outer_lock);
+    |synchronization|::release::<u64>(move outer);
+    let parked: Parked<'back, 'slot> = blocks? step_park(move ready);
+    let resumed: Ready<'back, 'slot> = resume_checked(move parked, move pair.permit);
+    blocks? step_finish(move resumed)
+}
+
+public machine main()
+    reaches |wait_wake|::WaitWake
+    blocks?
+    crashes? Trap
+    crashes? Abort {
+    mutable slot: |reply|::ReplySlot = |reply|::ReplySlot { anchor: 0u8 };
+    let lock_a: |synchronization|::Lock<u64> in |synchronization|::Lock::Initialized<u64> =
+        |synchronization|::new_lock::<u64>(1u64);
+    mutable stack: [u8; 65536];
+    let _v: u32 = blocks? drive(@mutable slot, @lock_a, @mutable stack[..]);
+}
+
+public UncontendedWaitWake satisfies |synchronization|::AtomicParking {
+    machine wait(
+        word: @AtomicU64,
+        expected: u64
+    ) -> |wait_wake|::WaitOutcome
+        reaches |wait_wake|::WaitWake
+        blocks? {
+        |wait_wake|::WaitOutcome::Woken
+    }
+
+    machine wake_one(
+        word: @AtomicU64
+    ) -> |wait_wake|::WakeCount
+        reaches |wait_wake|::WaitWake {
+        |wait_wake|::WakeCount::Known { count: 0u64 }
+    }
+
+    machine acquisition_progress() -> |synchronization|::SynchronizationAcquisition
+        reaches none {
+        |synchronization|::SynchronizationAcquisition {}
+    }
+}
+"#;
+        let (ok, report) = program::project::check(
+            "scheduler-outer-guard-steps-parking-worker",
+            &[
+                ("main.omg", scheduler_base),
+                ("build.omg", super::atomic_guard::BUILD),
+            ],
+            &["build", "--no-opt", "--target", "linux_x86_64", "build.omg"],
+        );
+        assert!(
+            !report.contains("internal compiler error")
+                && !report.contains("cannot be held across an internal activation park")
+                && (ok || report.contains("tag 122")),
+            "expected outer-guard scheduler stepping cleanly-parking worker to pass Stage 06:\n{report}"
+        );
+
+        let worker_holds_lock = scheduler_base.replace(
+            "    |synchronization|::release::<u64>(move guard);\n    suspends? |activation|::park::<u32>(move request)",
+            "    let out: u32 = suspends? |activation|::park::<u32>(move request);\n    |synchronization|::release::<u64>(move guard);\n    out",
+        );
+        let (ok, report) = program::project::check(
+            "scheduler-steps-worker-holding-own-guard-across-park",
+            &[
+                ("main.omg", worker_holds_lock.as_str()),
+                ("build.omg", super::atomic_guard::BUILD),
+            ],
+            &["build", "--no-opt", "--target", "linux_x86_64", "build.omg"],
+        );
+        assert!(
+            !ok && !report.contains("internal compiler error")
+                && report.contains("cannot be held across an internal activation park"),
+            "expected worker holding its own guard across park to fail Stage 06, ok={ok}:\n{report}"
+        );
+
+        let lease_park_shared = r#"
+use {omega}/language/core/concurrency/activation.omg;
+use {omega}/language/core/concurrency/reply.omg;
+use {omega}/language/core/concurrency/synchronization.omg;
+use {omega}/language/core/concurrency/task.omg;
+use {omega}/language/core/concurrency/wait_wake.omg;
+use {omega}/language/core/types/never.omg;
+
+data Payload {
+    value: u64;
+}
+
+data LeaseJob<'slot> {
+    request: |reply|::Publication<'slot> in |reply|::Issued<|reply|::LeaseRequestRole<|reply|::SharedLease, Payload>, u32>;
+}
+
+machine lease_worker_body<'slot, 'storage>(
+    request: |reply|::Publication<'slot> in |reply|::Issued<|reply|::LeaseRequestRole<|reply|::SharedLease, Payload>, u32>,
+    lock: @'storage |synchronization|::Lock<u64> in |synchronization|::Lock::Initialized<u64>
+) -> u32
+    reaches |wait_wake|::WaitWake
+    blocks?
+    suspends? {
+    let guard: |synchronization|::Guard<'storage, u64> in |synchronization|::Guard::Held<u64> =
+        blocks? |synchronization|::acquire::<u64>(lock);
+    let payload: Payload = Payload { value: 7u64 };
+    let out: u32 = suspends? |activation|::park_shared::<Payload, u32>(move request, @payload);
+    |synchronization|::release::<u64>(move guard);
+    out
+}
+
+machine lease_worker<'slot>(job: LeaseJob<'slot>) -> u32
+    reaches |wait_wake|::WaitWake
+    blocks?
+    suspends? {
+    let lock: |synchronization|::Lock<u64> in |synchronization|::Lock::Initialized<u64> =
+        |synchronization|::new_lock::<u64>(2u64);
+    suspends? blocks? lease_worker_body(move job.request, @lock)
+}
+
+data Ready<'back, 'slot> =
+    |activation|::ReadyActivation<'back, LeaseJob<'slot>, u32, lease_worker, |task|::ActivationStorage::Fixed>;
+data Parked<'back, 'slot> =
+    |activation|::SuspendedActivation<'back, LeaseJob<'slot>, u32, lease_worker, |task|::ActivationStorage::Fixed>;
+data SharedLease<'back, 'slot> =
+    |activation|::SuspensionLease<'back, 'slot, LeaseJob<'slot>, u32, |reply|::SharedLease, Payload, u32, lease_worker, |task|::ActivationStorage::Fixed>;
+
+machine failed() -> |never|::Never reaches none crashes? Trap { crash Trap; }
+
+machine start_checked<'back, 'slot>(
+    job: LeaseJob<'slot>,
+    stack: @'back mutable [u8]
+) -> Ready<'back, 'slot>
+    crashes? Trap {
+    match |activation|::prepare::<LeaseJob<'slot>, u32, lease_worker, |task|::ActivationStorage::Fixed>(move job, stack) {
+        |activation|::ActivationPreparation::Ready { owner } -> move owner,
+        |activation|::ActivationPreparation::Rejected { arguments, retained } -> failed()
+    }
+}
+
+machine step_park<'back, 'slot>(
+    ready: Ready<'back, 'slot>
+) -> Parked<'back, 'slot>
+    reaches |wait_wake|::WaitWake
+    blocks?
+    crashes? Trap
+    crashes? Abort {
+    match blocks? |activation|::step_fixed_progress::<LeaseJob<'slot>, u32, lease_worker>(move ready) {
+        |activation|::ActivationStep::Parked { owner } -> move owner,
+        |activation|::ActivationStep::Returned { value, retained } -> failed()
+    }
+}
+
+machine open_checked<'back, 'slot>(
+    parked: Parked<'back, 'slot>,
+    allowed: |reply|::Publication<'slot> in |reply|::Issued<|reply|::LeaseAnswerRole<|reply|::SharedLease, Payload>, u32>
+) -> SharedLease<'back, 'slot>
+    crashes? Trap {
+    match |activation|::open_lease::<LeaseJob<'slot>, u32, |reply|::SharedLease, Payload, u32, lease_worker, |task|::ActivationStorage::Fixed>(move parked, move allowed) {
+        |activation|::LeaseAttempt::Leased { lease } -> move lease,
+        |activation|::LeaseAttempt::Mismatch { owner, permit } -> failed()
+    }
+}
+
+machine step_finish<'back, 'slot>(
+    ready: Ready<'back, 'slot>
+) -> u32
+    reaches |wait_wake|::WaitWake
+    blocks?
+    crashes? Trap
+    crashes? Abort {
+    match blocks? |activation|::step_fixed_progress::<LeaseJob<'slot>, u32, lease_worker>(move ready) {
+        |activation|::ActivationStep::Returned { value, retained } -> value,
+        |activation|::ActivationStep::Parked { owner } -> failed()
+    }
+}
+
+machine drive<'back, 'slot>(
+    slot: @'slot mutable |reply|::ReplySlot,
+    stack: @'back mutable [u8]
+) -> u32
+    reaches |wait_wake|::WaitWake
+    blocks?
+    crashes? Trap
+    crashes? Abort {
+    let pair: |reply|::LeasePair<'slot, |reply|::SharedLease, Payload, u32> =
+        |reply|::new_lease_pair::<|reply|::SharedLease, Payload, u32>(slot);
+    let ready: Ready<'back, 'slot> = start_checked(LeaseJob { request: move pair.request }, stack);
+    let parked: Parked<'back, 'slot> = blocks? step_park(move ready);
+    let lease: SharedLease<'back, 'slot> = open_checked(move parked, move pair.permit);
+    let resumed: Ready<'back, 'slot> =
+        |activation|::resume_lease::<LeaseJob<'slot>, u32, |reply|::SharedLease, Payload, u32, lease_worker, |task|::ActivationStorage::Fixed>(move lease, 42u32);
+    blocks? step_finish(move resumed)
+}
+
+public machine main()
+    reaches |wait_wake|::WaitWake
+    blocks?
+    crashes? Trap
+    crashes? Abort {
+    mutable slot: |reply|::ReplySlot = |reply|::ReplySlot { anchor: 0u8 };
+    mutable stack: [u8; 65536];
+    let _v: u32 = blocks? drive(@mutable slot, @mutable stack[..]);
+}
+
+public UncontendedWaitWake satisfies |synchronization|::AtomicParking {
+    machine wait(
+        word: @AtomicU64,
+        expected: u64
+    ) -> |wait_wake|::WaitOutcome
+        reaches |wait_wake|::WaitWake
+        blocks? {
+        |wait_wake|::WaitOutcome::Woken
+    }
+
+    machine wake_one(
+        word: @AtomicU64
+    ) -> |wait_wake|::WakeCount
+        reaches |wait_wake|::WaitWake {
+        |wait_wake|::WakeCount::Known { count: 0u64 }
+    }
+
+    machine acquisition_progress() -> |synchronization|::SynchronizationAcquisition
+        reaches none {
+        |synchronization|::SynchronizationAcquisition {}
+    }
+}
+"#;
+        let lease_park_mutable = lease_park_shared
+            .replace("SharedLease", "MutableLease")
+            .replace(
+                "let payload: Payload = Payload { value: 7u64 };",
+                "mutable payload: Payload = Payload { value: 7u64 };",
+            )
+            .replace(
+                "|activation|::park_shared::<Payload, u32>(move request, @payload)",
+                "|activation|::park_mutable::<Payload, u32>(move request, @mutable payload)",
+            );
+        for (name, src) in [
+            ("park-shared-under-guard", lease_park_shared),
+            ("park-mutable-under-guard", lease_park_mutable.as_str()),
+        ] {
+            let (ok, report) = program::project::check(
+                name,
+                &[("main.omg", src), ("build.omg", super::atomic_guard::BUILD)],
+                &["build", "--no-opt", "--target", "linux_x86_64", "build.omg"],
+            );
+            assert!(
+                !ok && !report.contains("internal compiler error")
+                    && report.contains("cannot be held across an internal activation park"),
+                "{name}: expected TokenSuspend refusal, ok={ok}:\n{report}"
+            );
+        }
+    }
+}

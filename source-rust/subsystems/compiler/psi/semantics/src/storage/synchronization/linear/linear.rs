@@ -52,6 +52,7 @@ enum Action {
     Foreign,
     Block,
     Suspend,
+    InternalPark,
     Wait(WaitTarget),
     Callback(WaitTarget),
     Unknown,
@@ -155,6 +156,7 @@ impl TokenSummary {
                     Action::Foreign => Effect::PassTokenToForeign,
                     Action::Block => Effect::ExternalBlock,
                     Action::Suspend => Effect::ExternalSuspend,
+                    Action::InternalPark => Effect::InternalSuspend,
                     Action::Callback(_) => Effect::Callback(callback.as_slice()),
                     Action::Wait(wait) => Effect::Wait(Wait {
                         role: wait.role,
@@ -172,6 +174,7 @@ impl TokenSummary {
             Failure::Crash => ProgressFailure::TokenCrash,
             Failure::BackEdge => ProgressFailure::TokenBackEdge,
             Failure::Escape => ProgressFailure::TokenEscape,
+            Failure::TokenSuspend => ProgressFailure::TokenSuspend,
             Failure::MaskedWait => ProgressFailure::MaskedWait,
             Failure::UnknownCallback if site.action == Action::MissingImport => {
                 ProgressFailure::UnprovedImport

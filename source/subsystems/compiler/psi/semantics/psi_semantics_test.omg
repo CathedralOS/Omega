@@ -193,7 +193,7 @@ public machine test_control_graph_module_analyses_and_linear_sync()
             removed: false
         }
     ];
-    let ok_tokens: [|tw|::LiveToken; 1] = [|tw|::LiveToken { point: 1u64, kind: |tw|::GUARD, held: p_a, recoverable_crash: false, unranked_back_edge: false, stored_shared: false, passed_foreign: false, may_block: false, may_suspend: false, internal_wait: true, target: p_b, target_role: |tw|::TARGET_ROLE_ANY, paired_channel_endpoint: false }];
+    let ok_tokens: [|tw|::LiveToken; 1] = [|tw|::LiveToken { point: 1u64, kind: |tw|::GUARD, held: p_a, recoverable_crash: false, unranked_back_edge: false, stored_shared: false, passed_foreign: false, may_block: false, may_suspend: false, internal_suspend: false, internal_wait: true, target: p_b, target_role: |tw|::TARGET_ROLE_ANY, paired_channel_endpoint: false }];
     let ok_sites: [|sync_linear|::TokenSiteMeta; 1] = [|sync_linear|::TokenSiteMeta { machine_id: 1u64, operation_id: 2u64, is_callback: false, is_unknown_callback: false, is_missing_import: false }];
     require_true(!|sync_linear|::verify_token_summary(@ok_tokens[..], @ok_sites[..], @projections[..], @no_handlers[..], @mutable edges[..]).failed);
 
@@ -209,6 +209,7 @@ public machine test_control_graph_module_analyses_and_linear_sync()
             passed_foreign: false,
             may_block: false,
             may_suspend: false,
+            internal_suspend: false,
             internal_wait: true,
             target: p_a,
             target_role: |tw|::TARGET_ROLE_ANY,
