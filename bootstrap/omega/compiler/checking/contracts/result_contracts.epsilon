@@ -1000,6 +1000,19 @@ machine OmegaScalarCompiler::record_result_exit_bounds(@mutable self, source: @[
         self.result_field_bounds[self.result_field_bound_total].strict = 0;
         self.result_field_bounds[self.result_field_bound_total].guard_value = delta;
         self.result_field_bound_total = self.result_field_bound_total + 1;
+        transition self.result_field_bound_total < 16384 {
+            true -> record_sum_eq_const_exact(param_off, delta)
+            _ -> apply_small_only(OmegaBinaryOperatorKind::GreaterEqual, delta, 0)
+        }
+    }
+    machine record_sum_eq_const_exact(param_off: i32, delta: i32) {
+        self.result_field_bounds[self.result_field_bound_total].outer_field = 0;
+        self.result_field_bounds[self.result_field_bound_total].field = -2;
+        self.result_field_bounds[self.result_field_bound_total].param_offset = param_off;
+        self.result_field_bounds[self.result_field_bound_total].is_slice_len = 40;
+        self.result_field_bounds[self.result_field_bound_total].strict = 0;
+        self.result_field_bounds[self.result_field_bound_total].guard_value = delta;
+        self.result_field_bound_total = self.result_field_bound_total + 1;
         transition true { true -> apply_small_only(OmegaBinaryOperatorKind::GreaterEqual, delta, 0) }
     }
     machine path_or_const(kind: i32, row: OmegaBinaryExpressionSyntax) {
@@ -9785,7 +9798,49 @@ machine OmegaScalarCompiler::prove_result_param_sum_eq(
         transition b_is_slice != 2 {
             true -> self.call_matches_result_sum_eq(source, state_index, before, callee,
                 crow.first_argument, crow.argument_count, a_slot, a_is_slice, b_slot, b_is_slice)
+            _ -> call_const_init(callee, crow)
+        }
+    }
+    machine call_const_init(callee: i32, crow: OmegaCallExpressionSyntax) {
+        transition (callee >= 0) && (callee < self.program_state_count()) && (b_slot >= 0) &&
+            (self.preserve_entry_place(state_index, before, a_slot, a_is_slice * 8) == 1) {
+            true -> call_const_scan(callee, crow, 0)
             _ -> 0
+        }
+    }
+    machine call_const_scan(callee: i32, crow: OmegaCallExpressionSyntax, offset: i32) {
+        transition offset < self.result_field_bound_count[callee] {
+            true -> call_const_row(callee, crow, offset,
+                self.result_field_bounds[self.result_field_bound_first[callee] + offset])
+            _ -> 0
+        }
+    }
+    machine call_const_row(callee: i32, crow: OmegaCallExpressionSyntax, offset: i32, b: OmegaResultFieldBound) {
+        transition (b.outer_field == 0) && (b.field == -2) && (b.is_slice_len == 40) &&
+            (b.guard_value >= 0) && (b.guard_value <= b_slot) &&
+            (b.param_offset >= 0) && (b.param_offset < crow.argument_count) {
+            true -> call_const_arg(callee, crow, offset, b.guard_value,
+                self.parser.call_arguments[crow.first_argument + b.param_offset])
+            _ -> call_const_scan(callee, crow, offset + 1)
+        }
+    }
+    machine call_const_arg(callee: i32, crow: OmegaCallExpressionSyntax, offset: i32, delta: i32, arg: i32) {
+        transition delta == b_slot {
+            true -> call_const_direct(callee, crow, offset, arg)
+            _ -> call_const_chain(callee, crow, offset, b_slot - delta, arg)
+        }
+    }
+    machine call_const_direct(callee: i32, crow: OmegaCallExpressionSyntax, offset: i32, arg: i32) {
+        transition self.sum_eq_arg_matches(arg, a_slot, a_is_slice, 0) {
+            1 -> 1
+            _ -> call_const_scan(callee, crow, offset + 1)
+        }
+    }
+    machine call_const_chain(callee: i32, crow: OmegaCallExpressionSyntax, offset: i32, rem: i32, arg: i32) {
+        transition self.prove_result_param_sum_eq(source, state_index, before, arg,
+            a_slot, a_is_slice, rem, 2, -1, 0, depth - 1) {
+            1 -> 1
+            _ -> call_const_scan(callee, crow, offset + 1)
         }
     }
     machine match_arms(node: OmegaExpressionSyntax) {

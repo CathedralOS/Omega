@@ -1,0 +1,32 @@
+machine write_four(
+    out: @mutable [u8],
+    pos: u64,
+    value: u8
+) -> u64
+    requires out.length >= 4u64 && pos <= out.length - 4u64
+    ensures result == pos + 4u64 {
+    out[pos] = value;
+    pos + 4u64
+}
+
+machine write_eight(
+    out: @mutable [u8],
+    pos: u64,
+    a: u8,
+    b: u8
+) -> u64
+    requires out.length >= 8u64 && pos <= out.length - 8u64
+    ensures result == pos + 8u64 {
+    let p1: u64 = write_four(out, pos, a);
+    write_four(out, p1, b)
+}
+
+public machine main(
+) -> u8 {
+    mutable buf: [u8; 16];
+    let end: u64 = write_eight(@mutable buf[..], 4u64, 20u8, 22u8);
+    match end == 12u64 && buf[4] == 20u8 && buf[8] == 22u8 {
+        true -> 42u8,
+        _ -> 1u8
+    }
+}
