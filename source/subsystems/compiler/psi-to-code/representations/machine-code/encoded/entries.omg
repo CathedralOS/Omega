@@ -1,3 +1,5 @@
+use {backend_target}/target_profile.omg as tp;
+use {physical_recipes}/fixed_activation.omg as control;
 // Issued entry encodings produced by stage 11 and resolved by stage 12.
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/representations/machine-code/encoded/src/entries.rs` 1:1.
 
@@ -40,7 +42,7 @@ public data NativeForeignBridgeSummary [copy] {
 // Issued fixed-activation routine carrying its stage-11 `EncodingOrigin` witness.
 public data IssuedFixedActivationCall [copy] {
     origin: |iss|::EncodingOrigin;
-    calling_policy: u8;
+    target: |tp|::NativeTarget;
     code_len: u64;
     control_bytes: u32;
     body_fixup_offset: u64;
@@ -81,16 +83,15 @@ public data EncodedPhysicalEntry [copy] {
 
 public machine issue_fixed_activation_call(
     issuer: |iss|::EncodingIssuer,
-    calling_policy: u8,
+    target: |tp|::NativeTarget,
     code_len: u64,
-    control_bytes: u32,
     body_fixup_offset: u64
 ) -> IssuedFixedActivationCall {
     IssuedFixedActivationCall {
         origin: |iss|::encoding_origin(issuer),
-        calling_policy: calling_policy,
+        target: target,
         code_len: code_len,
-        control_bytes: control_bytes,
+        control_bytes: |control|::fixed_control_layout_for_target(target).control_bytes,
         body_fixup_offset: body_fixup_offset
     }
 }

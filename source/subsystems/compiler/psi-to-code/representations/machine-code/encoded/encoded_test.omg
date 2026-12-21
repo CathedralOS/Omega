@@ -1,6 +1,7 @@
+use {backend_calling_conventions}/vocabulary.omg as cc;
+use {backend_target}/target_profile.omg as tp;
 use {function_identity}/function_identity.omg as fi;
 use {physical_recipes}/bridges_and_entry.omg as pr_be;
-use {physical_recipes}/fixed_activation.omg as pr_fa;
 use {physical_recipes}/frame_and_imports.omg as pr_fi;
 use issuer.omg as iss;
 use entries.omg as ent;
@@ -86,12 +87,12 @@ public machine test_issuer_and_encoded_function_body()
     require_true(!|iss|::issuer_is_valid(forged_issuer));
     require_true(!|iss|::origin_is_valid(|iss|::encoding_origin(forged_issuer)));
 
-    let fa0: |ent|::IssuedFixedActivationCall = |ent|::issue_fixed_activation_call(issuer, |pr_fa|::POLICY_SYSV_AMD64, 128u64, |pr_fa|::CONTROL_BYTES, 40u64);
-    let fa1: |ent|::IssuedFixedActivationCall = |ent|::issue_fixed_activation_call(issuer, |pr_fa|::POLICY_DARWIN_AAPCS64, 96u64, |pr_fa|::CONTROL_BYTES, 32u64);
+    let fa0: |ent|::IssuedFixedActivationCall = |ent|::issue_fixed_activation_call(issuer, |tp|::target_linux_x64(), 128u64, 40u64);
+    let fa1: |ent|::IssuedFixedActivationCall = |ent|::issue_fixed_activation_call(issuer, |tp|::target_linux_x64(), 96u64, 32u64);
     let fas: [|ent|::IssuedFixedActivationCall; 2] = [fa0, fa1];
 
     let prog: |enc|::EncodedMachineProgramSummary = |enc|::EncodedMachineProgramSummary {
-        arch: 0u8,
+        target: |tp|::target_linux_x64(),
         code_len: 512u64,
         rodata_len: 64u64,
         function_count: 3u32,
@@ -109,8 +110,24 @@ public machine test_issuer_and_encoded_function_body()
     require_true(body.fixed_activation_count == 2u64);
     require_true(|enc|::encoded_function_body_is_valid(body, @fas[..]));
 
+    let arm: |ent|::IssuedFixedActivationCall = |ent|::issue_fixed_activation_call(issuer, |tp|::target_macos_arm64(), 96, 32);
+    require_true(arm.control_bytes == 432 && fa0.control_bytes == 208);
+    mutable mixed: [|ent|::IssuedFixedActivationCall; 2] = [fa0, arm];
+    require_true(!|enc|::encoded_function_body_is_valid(body, @mixed[..]));
+    mixed[1] = fa1;
+    mixed[1].control_bytes = arm.control_bytes;
+    require_true(!|enc|::encoded_function_body_is_valid(body, @mixed[..]));
+    mixed[1] = arm;
+    mixed[0] = arm;
+    mutable arm_program: |enc|::EncodedMachineProgramSummary = prog;
+    arm_program.target = arm.target;
+    let arm_body: |enc|::EncodedFunctionBody = |enc|::encoded_function_body_from_encoding(issuer, arm_program, contracts, @mixed[..]);
+    require_true(|enc|::encoded_function_body_is_valid(arm_body, @mixed[..]));
+    mixed[0].control_bytes = fa0.control_bytes;
+    require_true(!|enc|::encoded_function_body_is_valid(arm_body, @mixed[..]));
+
     // Forged activation or mismatched count fails validation.
-    let bad_fa: [|ent|::IssuedFixedActivationCall; 1] = [|ent|::issue_fixed_activation_call(forged_issuer, |pr_fa|::POLICY_SYSV_AMD64, 64u64, |pr_fa|::CONTROL_BYTES, 16u64)];
+    let bad_fa: [|ent|::IssuedFixedActivationCall; 1] = [|ent|::issue_fixed_activation_call(forged_issuer, |tp|::target_linux_x64(), 64u64, 16u64)];
     let bad_body: |enc|::EncodedFunctionBody = |enc|::encoded_function_body_from_encoding(issuer, prog, contracts, @bad_fa[..]);
     require_true(!|enc|::encoded_function_body_is_valid(bad_body, @bad_fa[..]));
     require_true(!|enc|::encoded_function_body_is_valid(body, @bad_fa[..]));
@@ -121,7 +138,7 @@ public machine test_encoded_entries()
     crashes? Trap {
     let issuer: |iss|::EncodingIssuer = |iss|::encoder();
     let plan: |pr_be|::CallPlanSummary = |pr_be|::CallPlanSummary {
-        policy: |pr_fa|::POLICY_DARWIN_AAPCS64,
+        policy: |cc|::POLICY_DARWIN_AAPCS64,
         entry_control: 0u8,
         result_kind: 1u8,
         result_reg: 0u32,
@@ -214,7 +231,7 @@ public machine test_wired_encoded_entrypoints()
     require_true(|iss|::issuer_is_valid(issuer));
     require_true(!|iss|::issuer_is_valid(bad_issuer));
 
-    let fixed_call: |ent|::IssuedFixedActivationCall = |ent|::issue_fixed_activation_call(issuer, 0u8, 16u64, 4u32, 0u64);
+    let fixed_call: |ent|::IssuedFixedActivationCall = |ent|::issue_fixed_activation_call(issuer, |tp|::target_linux_x64(), 16u64, 0u64);
     let calls: [|ent|::IssuedFixedActivationCall; 1] = [fixed_call];
     mutable empty_body: |enc|::EncodedFunctionBody;
     require_true(!|enc|::encoded_function_body_is_valid(empty_body, @calls[..]));

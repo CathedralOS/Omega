@@ -1,3 +1,5 @@
+use {backend_target}/target_profile.omg as tp;
+use {physical_recipes}/fixed_activation.omg as control;
 // Encoded machine-code representation entry point (`machine_code_encoded`).
 //
 // Directory map:
@@ -13,7 +15,7 @@ use entries.omg as ent;
 
 // Summary of an `EncodedMachineProgram`.
 public data EncodedMachineProgramSummary [copy] {
-    arch: u8;
+    target: |tp|::NativeTarget;
     code_len: u64;
     rodata_len: u64;
     function_count: u32;
@@ -71,23 +73,38 @@ public machine encoded_function_body_is_valid(
 ) -> bool8 {
     transition !|iss|::origin_is_valid(body.origin) || body.fixed_activation_count != fixed_activations.length {
         true -> false,
-        _ -> check_activations(fixed_activations, 0u64)
+        false ->
+            match fixed_activations.length == 0 {
+                true -> true,
+                false ->
+                    |control|::supports_fixed_activation(body.current.target) && check_activations(
+                        fixed_activations,
+                        body.current.target,
+                        |control|::fixed_control_layout_for_target(body.current.target).control_bytes,
+                        0u64
+                    )
+            }
     }
 
     machine check_activations(
         items: @[|ent|::IssuedFixedActivationCall],
+        target: |tp|::NativeTarget,
+        control_bytes: u32,
         i: u64
     ) -> bool8
         requires i <= items.length
         terminates by items.length - i {
         transition i < items.length {
             true -> {
-                transition !|iss|::origin_is_valid(items[i].origin) || items[i].body_fixup_offset > items[i].code_len {
+                transition !|iss|::origin_is_valid(items[i].origin) || items[i].body_fixup_offset > items[i].code_len || !|tp|::native_target_eq(
+                        items[i].target,
+                        target
+                    ) || items[i].control_bytes != control_bytes {
                     true -> false,
-                    _ -> check_activations(items, i + 1u64)
+                    false -> check_activations(items, target, control_bytes, i + 1u64)
                 }
             },
-            _ -> true
+            false -> true
         }
     }
 }

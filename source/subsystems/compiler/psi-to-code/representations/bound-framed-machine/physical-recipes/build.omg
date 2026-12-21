@@ -7,5 +7,6 @@ machine build(
     builder.product = BuildProduct::Package { name: "physical_recipes" };
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../targets/target" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../post-allocation-machine" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../targets/calling-conventions" }));
     _ = builder.tests.group::<|prtest|::PhysicalRecipesTests::run, |prtest|::run_physical_recipes_test>();
 }

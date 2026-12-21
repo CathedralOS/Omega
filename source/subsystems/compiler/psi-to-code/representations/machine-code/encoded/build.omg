@@ -7,5 +7,7 @@ machine build(
     builder.product = BuildProduct::Package { name: "encoded_body" };
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../function-identity" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../bound-framed-machine/physical-recipes" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../targets/calling-conventions" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../targets/target" }));
     _ = builder.tests.group::<|test|::EncodedBodyTests::run, |test|::run_encoded_body_test>();
 }

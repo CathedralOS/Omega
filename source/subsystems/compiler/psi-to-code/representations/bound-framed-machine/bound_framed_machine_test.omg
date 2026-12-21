@@ -1,6 +1,7 @@
+use {backend_calling_conventions}/vocabulary.omg as cc;
+use {backend_target}/target_profile.omg as tp;
 use {function_identity}/function_identity.omg as fi;
 use {physical_recipes}/bridges_and_entry.omg as pr_be;
-use {physical_recipes}/fixed_activation.omg as pr_fa;
 use {physical_recipes}/frame_and_imports.omg as pr_fi;
 use issuer.omg as iss;
 use entries.omg as ent;
@@ -87,10 +88,8 @@ public machine test_issuer_and_bound_function_body()
     require_true(!|iss|::issuer_is_valid(forged));
     require_true(!|iss|::origin_is_valid(|iss|::binding_origin(forged)));
 
-    let layout: |pr_fa|::FixedControlLayout = |pr_fa|::fixed_control_layout_for_policy(|pr_fa|::POLICY_DARWIN_AAPCS64);
     let plan0: |ent|::FixedCallPlanSummary = |ent|::FixedCallPlanSummary {
-        calling_policy: |pr_fa|::POLICY_DARWIN_AAPCS64,
-        control_layout: layout,
+        target: |tp|::target_macos_arm64(),
         target_function_index: 0u32,
         origin_valid: true
     };
@@ -125,7 +124,7 @@ public machine test_bound_entries()
     crashes? Trap {
     let issuer: |iss|::BindingIssuer = |iss|::binder();
     let plan: |pr_be|::CallPlanSummary = |pr_be|::CallPlanSummary {
-        policy: |pr_fa|::POLICY_DARWIN_AAPCS64,
+        policy: |cc|::POLICY_DARWIN_AAPCS64,
         entry_control: 0u8,
         result_kind: 1u8,
         result_reg: 0u32,
@@ -214,12 +213,11 @@ public machine test_bound_entries()
     );
     require_true(|ent|::bound_physical_entry_is_valid(phys));
 
-    // Invalid calling policy fails fixed activation and private entry validation.
+    // Reject unsupported activation targets and unknown private entry policies.
     let bad_fa_policy: |ent|::BoundFixedActivationCall = |ent|::bound_fixed_activation_from_binding(
         issuer,
         |ent|::FixedCallPlanSummary {
-            calling_policy: |pr_fa|::POLICY_INVALID,
-            control_layout: |pr_fa|::fixed_control_layout_for_policy(|pr_fa|::POLICY_DARWIN_AAPCS64),
+            target: |tp|::target_wasm32_wasi(),
             target_function_index: 0u32,
             origin_valid: true
         }
@@ -227,7 +225,7 @@ public machine test_bound_entries()
     require_true(!|ent|::bound_fixed_activation_is_valid(bad_fa_policy));
 
     let bad_policy_plan: |pr_be|::CallPlanSummary = |pr_be|::CallPlanSummary {
-        policy: |pr_fa|::POLICY_INVALID,
+        policy: |cc|::POLICY_NONE,
         entry_control: 0u8,
         result_kind: 1u8,
         result_reg: 0u32,

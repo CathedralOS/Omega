@@ -1,3 +1,5 @@
+use {backend_calling_conventions}/vocabulary.omg as cc;
+use {backend_target}/target_profile.omg as tp;
 // Bound entry recipes carry the selected instructions and the context encoding must preserve.
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/representations/bound-framed-machine/entries.rs` 1:1.
 
@@ -58,8 +60,7 @@ public data PhysicalEntryPartsSummary [copy] {
 
 // Summary of `FixedCallPlan<Origin>`.
 public data FixedCallPlanSummary [copy] {
-    calling_policy: u8;
-    control_layout: |pr_fa|::FixedControlLayout;
+    target: |tp|::NativeTarget;
     target_function_index: u32;
     origin_valid: bool8;
 }
@@ -164,7 +165,7 @@ public machine bound_private_entry_is_valid(
         true -> entry.callable.bridge.origin_valid,
         _ -> true
     };
-    |iss|::origin_is_valid(entry.origin) && |iss|::origin_is_valid(entry.callable.origin) && |fi|::identity_is_valid(entry.identity) && entry.callable.context.plan.policy <= |pr_fa|::POLICY_WASM_CANONICAL_ABI
+    |iss|::origin_is_valid(entry.origin) && |iss|::origin_is_valid(entry.callable.origin) && |fi|::identity_is_valid(entry.identity) && |cc|::policy_architecture(entry.callable.context.plan.policy) != |cc|::ARCH_INVALID
         && bridge_ok
 }
 
@@ -178,5 +179,5 @@ public machine bound_physical_entry_is_valid(
 public machine bound_fixed_activation_is_valid(
     call: BoundFixedActivationCall
 ) -> bool8 {
-    |iss|::origin_is_valid(call.origin) && call.plan.origin_valid && call.plan.calling_policy <= |pr_fa|::POLICY_WASM_CANONICAL_ABI && call.plan.control_layout.control_bytes > 0u32
+    |iss|::origin_is_valid(call.origin) && call.plan.origin_valid && |pr_fa|::supports_fixed_activation(call.plan.target)
 }
