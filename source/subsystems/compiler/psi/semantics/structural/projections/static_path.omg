@@ -591,6 +591,51 @@ machine has_direct_fields(
     shape == SP_SHAPE_RECORD || shape == SP_SHAPE_MIXED || shape == SP_SHAPE_TARGET_SUM
 }
 
+// A zero case identity is never declared. Look up a unique variant
+// within its owner, including when the payload has no live fields.
+machine declared_case(
+    owner: StructuralTypeRow,
+    cases: @[StructuralCaseRow],
+    case_id: u64
+) -> StructuralCaseRow {
+    let missing: StructuralCaseRow = StructuralCaseRow { case_id: 0, .. };
+    transition {
+        !has_cases(owner.shape) || case_id == 0 || owner.cases_start > cases.length -> missing,
+        owner.cases_len > cases.length - owner.cases_start -> missing,
+        _ -> {
+            let variants: @[StructuralCaseRow] = @cases[owner.cases_start..owner.cases_start + owner.cases_len];
+            let selected: u64 = unique_case_handle(variants, case_id, 0, 0);
+            transition {
+                selected == 0 || selected > variants.length -> missing,
+                _ -> variants[selected - 1]
+            }
+        }
+    }
+}
+
+// A projected membership depends on the case held at each sum prefix.
+// The stored case must belong to the type selected at that exact prefix.
+public machine qualification_case_owner(
+    types: @[StructuralTypeRow],
+    fields: @[StructuralFieldRow],
+    cases: @[StructuralCaseRow],
+    root: u64,
+    prefix: @[PathSegment],
+    stored: u64
+) -> u64 {
+    let handle: u64 = projection_declaration(types, fields, cases, root, prefix, 0, true);
+    transition {
+        handle == 0 || handle > types.length -> 0,
+        _ -> {
+            let owner: StructuralTypeRow = types[handle - 1];
+            transition {
+                declared_case(owner, cases, stored).case_id == 0 -> 0,
+                _ -> owner.type_id
+            }
+        }
+    }
+}
+
 machine case_field_child(
     owner: StructuralTypeRow,
     case_id: u64,
@@ -599,20 +644,10 @@ machine case_field_child(
     fields: @[StructuralFieldRow],
     qualification: bool8
 ) -> u64 {
+    let variant: StructuralCaseRow = declared_case(owner, cases, case_id);
     transition {
-        case_id == 0u64 || owner.cases_start > cases.length -> 0u64,
-        owner.cases_len > cases.length - owner.cases_start -> 0u64,
-        _ -> {
-            let variants: @[StructuralCaseRow] = @cases[owner.cases_start..owner.cases_start + owner.cases_len];
-            let selected: u64 = unique_case_handle(variants, case_id, 0u64, 0u64);
-            transition selected > 0u64 && selected <= variants.length {
-                true -> {
-                    let variant: StructuralCaseRow = variants[selected - 1u64];
-                    field_child(fields, variant.fields_start, variant.fields_len, selector, qualification)
-                },
-                _ -> 0u64
-            }
-        }
+        variant.case_id == 0 -> 0,
+        _ -> field_child(fields, variant.fields_start, variant.fields_len, selector, qualification)
     }
 }
 
