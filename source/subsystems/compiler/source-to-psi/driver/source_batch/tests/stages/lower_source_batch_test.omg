@@ -2870,34 +2870,7 @@ public machine test_lower_imported_batch_sibling_and_omega_numeric_policy_and_sy
             ..
         }
     ];
-    mutable pub_pages: [|batch|::ParsedSource; 4];
-    check(|batch|::parse_selected(@pub_files[..], pub_bytes, @all, 31u32, @mutable pub_pages[..]) in |batch|::BatchResult::Complete);
-    let custody: |stage07|::CanonicalPublicationCustody = |stage07|::default_portable_publication_custody();
-    mutable checked: |verdict|::CheckedProgramVerdict;
-    mutable publication: |stage07|::CanonicalPsiPublishWorkspace;
-    mutable artifact: [u8; 32768];
-    match |lower|::publish_imported_batch(
-            pub_ok_src,
-            pub_files[0],
-            @pub_pages[0].parsed,
-            pub_bytes,
-            @pub_pages[1..],
-            |sources|::SourceRoots { deferred_bodies: |sources|::DeferredBodies::Imported, .. },
-            "main",
-            @custody,
-            @mutable ws.imports[..],
-            @mutable ws.entry_binding,
-            @mutable ws.bindings[..3],
-            @mutable ws.typed_pages[..4],
-            @mutable ws.facts[..4],
-            @mutable ws.symbols,
-            @mutable ws.typed,
-            @mutable ws.prepared,
-            @mutable ws.program,
-            @mutable checked,
-            @mutable publication,
-            @mutable artifact[..]
-        ) {
+    match publish_imported_files(pub_ok_src, @pub_files[..], pub_bytes, 31u32, @mutable ws) {
         |lower|::PublishedBatchResult::Complete { import_count, written, entry_machine_id } -> {
             check(import_count == 3 && written > 0 && entry_machine_id == 1);
         },
@@ -2918,29 +2891,7 @@ public machine test_lower_imported_batch_sibling_and_omega_numeric_policy_and_sy
         pub_files[2],
         pub_files[3]
     ];
-    check(|batch|::parse_selected(@bad_files[..], pub_bytes, @all, 41u32, @mutable pub_pages[..]) in |batch|::BatchResult::Complete);
-    match |lower|::publish_imported_batch(
-            pub_bad_src,
-            bad_files[0],
-            @pub_pages[0].parsed,
-            pub_bytes,
-            @pub_pages[1..],
-            |sources|::SourceRoots { deferred_bodies: |sources|::DeferredBodies::Imported, .. },
-            "main",
-            @custody,
-            @mutable ws.imports[..],
-            @mutable ws.entry_binding,
-            @mutable ws.bindings[..3],
-            @mutable ws.typed_pages[..4],
-            @mutable ws.facts[..4],
-            @mutable ws.symbols,
-            @mutable ws.typed,
-            @mutable ws.prepared,
-            @mutable ws.program,
-            @mutable checked,
-            @mutable publication,
-            @mutable artifact[..]
-        ) {
+    match publish_imported_files(pub_bad_src, @bad_files[..], pub_bytes, 41u32, @mutable ws) {
         |lower|::PublishedBatchResult::CheckFailed -> {},
         _ -> {
             crash Trap;
@@ -3345,7 +3296,7 @@ machine check_package_batch(
         _ -> {}
     };
     mutable work: MultiFileLowerWorkspace;
-    match publish(entry, @files[..], @pool[..], @mutable work) {
+    match publish_imported_files(entry, @files[..], @pool[..], 17u32, @mutable work) {
         |lower|::PublishedBatchResult::Complete { import_count, written, entry_machine_id } -> {
             match scenario {
                 BatchCase::Installed -> {
@@ -3378,44 +3329,47 @@ machine check_package_batch(
             crash Trap;
         }
     };
+}
 
-    machine publish(
-        entry: @[u8],
-        files: @[|custody|::SourceFile],
-        bytes: @[u8],
-        work: @mutable MultiFileLowerWorkspace
-    ) -> |lower|::PublishedBatchResult
-        crashes? Trap
-        requires files.length == 5 {
-        let all: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_ALL, .. };
-        check(|batch|::parse_selected(files, bytes, @all, 17u32, @mutable work.pages[..]) in |batch|::BatchResult::Complete);
-        let custody: |stage07|::CanonicalPublicationCustody = |stage07|::default_portable_publication_custody();
-        mutable checked: |verdict|::CheckedProgramVerdict;
-        mutable publication: |stage07|::CanonicalPsiPublishWorkspace;
-        mutable artifact: [u8; 32768];
-        |lower|::publish_imported_batch(
-            entry,
-            files[0],
-            @work.pages[0].parsed,
-            bytes,
-            @work.pages[1..],
-            |sources|::SourceRoots { deferred_bodies: |sources|::DeferredBodies::Imported, .. },
-            "main",
-            @custody,
-            @mutable work.imports[..],
-            @mutable work.entry_binding,
-            @mutable work.bindings[..],
-            @mutable work.typed_pages[..],
-            @mutable work.facts[..],
-            @mutable work.symbols,
-            @mutable work.typed,
-            @mutable work.prepared,
-            @mutable work.program,
-            @mutable checked,
-            @mutable publication,
-            @mutable artifact[..]
-        )
-    }
+// Keep the verdict and publication buffers in a separate frame from the
+// caller's lowering workspace. Only expose the pages in this source set.
+machine publish_imported_files(
+    entry: @[u8],
+    files: @[|custody|::SourceFile],
+    bytes: @[u8],
+    first_page: u32,
+    work: @mutable MultiFileLowerWorkspace
+) -> |lower|::PublishedBatchResult
+    crashes? Trap
+    requires files.length > 0 && files.length <= 5 {
+    let all: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_ALL, .. };
+    check(|batch|::parse_selected(files, bytes, @all, first_page, @mutable work.pages[..files.length]) in |batch|::BatchResult::Complete);
+    let custody: |stage07|::CanonicalPublicationCustody = |stage07|::default_portable_publication_custody();
+    mutable checked: |verdict|::CheckedProgramVerdict;
+    mutable publication: |stage07|::CanonicalPsiPublishWorkspace;
+    mutable artifact: [u8; 32768];
+    |lower|::publish_imported_batch(
+        entry,
+        files[0],
+        @work.pages[0].parsed,
+        bytes,
+        @work.pages[1..files.length],
+        |sources|::SourceRoots { deferred_bodies: |sources|::DeferredBodies::Imported, .. },
+        "main",
+        @custody,
+        @mutable work.imports[..],
+        @mutable work.entry_binding,
+        @mutable work.bindings[..files.length - 1],
+        @mutable work.typed_pages[..files.length],
+        @mutable work.facts[..files.length],
+        @mutable work.symbols,
+        @mutable work.typed,
+        @mutable work.prepared,
+        @mutable work.program,
+        @mutable checked,
+        @mutable publication,
+        @mutable artifact[..]
+    )
 }
 
 public machine test_policy_record_default_requires_the_exact_import_and_zero_domain()
