@@ -101,6 +101,29 @@ machine digests_eq(
     }
 }
 
+public machine test_unknown_supplier_refuses_entire_digest()
+    satisfies NativeBindingsTests::run
+    crashes? Trap {
+    mutable rows: [|bd|::RetainedBindingDigestRow; 1];
+    let suppliers: [|bd|::EntryTableSupplier; 3] = [
+        |bd|::EntryTableSupplier {
+            kind: |bd|::SUPPLIER_PHYSICAL_ENTRY,
+            machine_id: 11u64,
+            boundary_id: 7u64
+        },
+        |bd|::EntryTableSupplier { kind: 255u8, machine_id: 12u64, boundary_id: 0u64 },
+        |bd|::EntryTableSupplier {
+            kind: |bd|::SUPPLIER_FOREIGN_EXPORT,
+            machine_id: 13u64,
+            boundary_id: 0u64
+        }
+    ];
+    let result: |bd|::BindingsDigestResult = |bd|::identity_digest(@rows[0u64..0u64], @suppliers[..]);
+    let zero: [u8; 32] = d32(0u8);
+    require_true(!result.ok);
+    require_true(digests_eq(@result.digest, @zero));
+}
+
 public machine test_bindings_digest_and_admission()
     satisfies NativeBindingsTests::run
     crashes? Trap {

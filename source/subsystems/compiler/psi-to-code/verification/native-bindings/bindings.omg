@@ -104,36 +104,15 @@ public machine identity_digest(
     suppliers: @[EntryTableSupplier]
 ) -> BindingsDigestResult {
     mutable zero: [u8; 32];
-    match all_suppliers_valid(suppliers, 0u64) {
-        false -> BindingsDigestResult { ok: false, digest: zero },
-        true -> {
-            mutable enc: |de|::DomainDigestEncoder;
-            let domain: [u8; 31] = bindings_digest_domain();
-            |de|::dde_init(@mutable enc, @domain[..]);
-            |de|::dde_u64(@mutable enc, rows.length);
-            hash_rows(@mutable enc, rows, 0);
-            |de|::dde_u64(@mutable enc, suppliers.length);
-            hash_suppliers(@mutable enc, suppliers, 0);
-            BindingsDigestResult { ok: true, digest: |de|::dde_finish(@enc) }
-        }
-    }
-
-    machine all_suppliers_valid(
-        ss: @[EntryTableSupplier],
-        i: u64
-    ) -> bool
-        requires i <= ss.length
-        terminates by ss.length - i {
-        transition i < ss.length {
-            true -> {
-                let k: u8 = ss[i].kind;
-                match k == SUPPLIER_PHYSICAL_ENTRY || k == SUPPLIER_FOREIGN_EXPORT {
-                    true -> all_suppliers_valid(ss, i + 1u64),
-                    _ -> false
-                }
-            },
-            _ -> true
-        }
+    mutable enc: |de|::DomainDigestEncoder;
+    let domain: [u8; 31] = bindings_digest_domain();
+    |de|::dde_init(@mutable enc, @domain[..]);
+    |de|::dde_u64(@mutable enc, rows.length);
+    hash_rows(@mutable enc, rows, 0);
+    |de|::dde_u64(@mutable enc, suppliers.length);
+    match hash_suppliers(@mutable enc, suppliers, 0u64) {
+        true -> BindingsDigestResult { ok: true, digest: |de|::dde_finish(@enc) },
+        false -> BindingsDigestResult { ok: false, digest: zero }
     }
 
     machine hash_rows(
@@ -156,30 +135,31 @@ public machine identity_digest(
     }
 
     machine hash_suppliers(
-        e: @mutable |de|::DomainDigestEncoder,
-        ss: @[EntryTableSupplier],
-        i: u64
-    )
-        requires i <= ss.length
-        terminates by ss.length - i {
-        transition i < ss.length {
+        encoder: @mutable |de|::DomainDigestEncoder,
+        entries: @[EntryTableSupplier],
+        index: u64
+    ) -> bool
+        requires index <= entries.length
+        terminates by entries.length - index {
+        transition index < entries.length {
+            false -> true,
             true -> {
-                let s: EntryTableSupplier = ss[i];
-                match s.kind {
+                let supplier: EntryTableSupplier = entries[index];
+                transition supplier.kind {
                     1u8 -> {
-                        |de|::dde_byte(e, 1u8);
-                        |de|::dde_u64(e, s.machine_id);
-                        |de|::dde_u64(e, s.boundary_id);
+                        |de|::dde_byte(encoder, supplier.kind);
+                        |de|::dde_u64(encoder, supplier.machine_id);
+                        |de|::dde_u64(encoder, supplier.boundary_id);
+                        hash_suppliers(encoder, entries, index + 1u64)
                     },
                     2u8 -> {
-                        |de|::dde_byte(e, 2u8);
-                        |de|::dde_u64(e, s.machine_id);
+                        |de|::dde_byte(encoder, supplier.kind);
+                        |de|::dde_u64(encoder, supplier.machine_id);
+                        hash_suppliers(encoder, entries, index + 1u64)
                     },
-                    _ -> {}
-                };
-                hash_suppliers(e, ss, i + 1)
-            },
-            _ -> {}
+                    _ -> false
+                }
+            }
         }
     }
 }

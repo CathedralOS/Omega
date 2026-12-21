@@ -22,7 +22,8 @@ public data EntryMachineDesc [copy] {
     machine_id: u64;
     is_unit_result: bool;
     is_structural_result: bool;
-    is_uefi_physical_image: bool;
+    // The entry schema's arrival method declares a result.
+    declares_entry_result: bool;
     has_source_decl: bool;
     source_decl_id: u32;
 }
@@ -66,33 +67,6 @@ public data TerminalApplicationCustody [copy] {
     physical_adapter: EntryMachineDesc;
 }
 
-public machine is_uefi_physical_image_schema(
-    trait_name: @[u8]
-) -> bool {
-    let expected: [u8; 39] = "targets::uefi_x86_64::UefiPhysicalImage";
-    match trait_name.length == 39u64 {
-        true -> cmp_bytes(trait_name, @expected[..], 0u64),
-        _ -> false
-    }
-
-    machine cmp_bytes(
-        a: @[u8],
-        b: @[u8],
-        i: u64
-    ) -> bool
-        requires a.length == b.length && i <= a.length
-        terminates by a.length - i {
-        transition i < a.length {
-            true ->
-                match a[i] == b[i] {
-                    true -> cmp_bytes(a, b, i + 1u64),
-                    _ -> false
-                },
-            _ -> true
-        }
-    }
-}
-
 public machine prepare_program_entry_receipt(
     entry: EntryMachineDesc,
     source_machine_name: @[u8],
@@ -103,8 +77,8 @@ public machine prepare_program_entry_receipt(
     match entry.resolved_count != 1u64 {
         true -> ENTRY_ERR_MULTIPLICITY,
         _ -> {
-            let is_uefi: bool = entry.is_structural_result && entry.is_uefi_physical_image;
-            match !entry.is_unit_result && !is_uefi {
+            let declared_structural_result: bool = entry.is_structural_result && entry.declares_entry_result;
+            match !entry.is_unit_result && !declared_structural_result {
                 true -> ENTRY_ERR_NON_UNIT,
                 _ ->
                     match !entry.has_source_decl {
