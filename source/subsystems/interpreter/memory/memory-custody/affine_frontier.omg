@@ -50,6 +50,26 @@ public machine empty_claim_entry(
     }
 }
 
+public data PathStripResult [copy] {
+    matched: bool8;
+    suffix: |sp|::PathSpan;
+}
+
+public machine path_strip_prefix(
+    path_steps: @[|sp|::PathSegment],
+    full: |sp|::PathSpan,
+    prefix: |sp|::PathSpan
+) -> PathStripResult {
+    transition {
+        prefix.len > full.len || full.start > 18446744073709551615 - prefix.len -> PathStripResult { matched: false, suffix: empty_path() },
+        !|sp|::structural_path_starts_with(path_steps, full, prefix) -> PathStripResult { matched: false, suffix: empty_path() },
+        _ -> PathStripResult {
+                matched: true,
+                suffix: |sp|::PathSpan { start: full.start + prefix.len, len: full.len - prefix.len }
+            }
+    }
+}
+
 public machine path_eq(
     path_steps: @[|sp|::PathSegment],
     left: |sp|::PathSpan,
@@ -619,25 +639,55 @@ data ActiveCaseLookup [copy] {
     case_id: u64;
 }
 
-machine find_active_case_loop(
-    path_steps: @[|sp|::PathSegment],
-    active_cases: @[ActiveCaseBinding],
-    case_count: u64,
+// A projection normally reads cases from storage. During a window store the
+// incoming value supplies cases at and below the replacement path. Keep both
+// paths in the arena and compare their suffixes without copying either one.
+public data ProjectionRoot [copy] {
+    place: u64;
+    structural_type: u64;
+    replaced: bool8;
+    replacement_path: |sp|::PathSpan;
+    value: ClaimPathEntry;
+}
+
+public machine stored_root(
     place: u64,
-    path: |sp|::PathSpan,
-    index: u64
-) -> ActiveCaseLookup
-    requires case_count <= active_cases.length
-    requires index <= case_count
-    terminates by case_count - index
-    reaches none {
-    match index < case_count {
-        false -> ActiveCaseLookup { found: false, case_id: 0u64 },
-        true -> {
-            let ac: ActiveCaseBinding = active_cases[index];
-            match ac.place == place && path_eq(path_steps, ac.path, path) {
-                true -> ActiveCaseLookup { found: true, case_id: ac.case_id },
-                false -> find_active_case_loop(path_steps, active_cases, case_count, place, path, index + 1u64)
+    structural_type: u64
+) -> ProjectionRoot {
+    ProjectionRoot { place: place, structural_type: structural_type, .. }
+}
+
+machine active_case(
+    steps: @[|sp|::PathSegment],
+    cases: @[ActiveCaseBinding],
+    parent: FrontierEntry,
+    root: ProjectionRoot
+) -> ActiveCaseLookup {
+    let below: PathStripResult = path_strip_prefix(steps, parent.path, root.replacement_path);
+    transition {
+        root.replaced && parent.place == root.place && below.matched -> find_binding(steps, cases, root.value, below.suffix, 0),
+        _ -> find_binding(steps, cases, ClaimPathEntry { place: parent.place, path: empty_path() }, parent.path, 0)
+    }
+
+    machine find_binding(
+        steps: @[|sp|::PathSegment],
+        cases: @[ActiveCaseBinding],
+        base: ClaimPathEntry,
+        suffix: |sp|::PathSpan,
+        index: u64
+    ) -> ActiveCaseLookup
+        requires index <= cases.length
+        terminates by cases.length - index {
+        transition {
+            index == cases.length -> ActiveCaseLookup { found: false, case_id: 0 },
+            _ -> {
+                let row: ActiveCaseBinding = cases[index];
+                let relative: PathStripResult = path_strip_prefix(steps, row.path, base.path);
+                match {
+                    row.place == base.place && relative.matched && path_eq(steps, relative.suffix, suffix) ->
+                        ActiveCaseLookup { found: true, case_id: row.case_id },
+                    _ -> find_binding(steps, cases, base, suffix, index + 1)
+                }
             }
         }
     }
@@ -942,6 +992,7 @@ machine children(
     types: @[FrontierTypeDecl],
     fields: @[FrontierFieldDecl],
     cases: @[ActiveCaseBinding],
+    root: ProjectionRoot,
     parent: FrontierEntry
 ) -> Children
     reaches none {
@@ -984,7 +1035,7 @@ machine children(
                 _ -> {
                     let active: ActiveCaseLookup = match decl.shape_kind == SHAPE_RECORD {
                         true -> ActiveCaseLookup { found: true, case_id: 0 },
-                        false -> find_active_case_loop(path_steps, cases, cases.length, parent.place, parent.path, 0)
+                        false -> active_case(path_steps, cases, parent, root)
                     };
                     match !active.found || (decl.shape_kind == SHAPE_SUM_OR_MIXED && active.case_id == 0) {
                         true -> invalid,
@@ -1202,6 +1253,7 @@ machine plan_projection(
     types: @[FrontierTypeDecl],
     fields: @[FrontierFieldDecl],
     cases: @[ActiveCaseBinding],
+    root: ProjectionRoot,
     entries: @[FrontierEntry],
     projection: |sp|::PathSpan,
     plan: FrontierProjection,
@@ -1220,7 +1272,7 @@ machine plan_projection(
             next
         },
         _ -> {
-            let group: Children = children(path_steps, types, fields, cases, current);
+            let group: Children = children(path_steps, types, fields, cases, root, current);
             let segment: |sp|::PathSegment = path_steps[projection.start + current.path.len];
             match {
                 group.status != FRONTIER_OK -> {
@@ -1288,7 +1340,7 @@ machine plan_projection(
                                     next.removed = plan.removed + step.resident;
                                 }
                             };
-                            plan_projection(path_steps, types, fields, cases, entries, projection, next, restoring, capacity, remaining - 1)
+                            plan_projection(path_steps, types, fields, cases, root, entries, projection, next, restoring, capacity, remaining - 1)
                         }
                     }
                 }
@@ -1315,7 +1367,19 @@ public machine store_projection(
         required: 0,
         steps_required: 0
     };
-    plan_projection(path_steps, types, fields, cases, entries, projection, plan, true, 0, projection.len)
+    plan_projection(
+        path_steps,
+        types,
+        fields,
+        cases,
+        stored_root(plan.leaf.place, plan.leaf.structural_type),
+        entries,
+        projection,
+        plan,
+        true,
+        0,
+        projection.len
+    )
 }
 
 machine append_selector(
@@ -1421,6 +1485,7 @@ machine publish_projection(
     types: @[FrontierTypeDecl],
     fields: @[FrontierFieldDecl],
     cases: @[ActiveCaseBinding],
+    root: ProjectionRoot,
     entries: @mutable [FrontierEntry],
     count: u64,
     current: FrontierEntry,
@@ -1435,10 +1500,10 @@ machine publish_projection(
         path_eq(@path_steps[..], current.path, projection) -> FrontierOpOutcome { status: FRONTIER_OK, consumed: true, count: count },
         remaining == 0 -> FrontierOpOutcome { status: FRONTIER_ERR_MISMATCH, consumed: false, count: count },
         _ -> {
-            let group: Children = children(@path_steps[..], types, fields, cases, current);
+            let group: Children = children(@path_steps[..], types, fields, cases, root, current);
             let step: SplitStepOutcome = publish_siblings(path_steps, path_end, group, fields, entries, count, projection, 0, current);
             match step.status == FRONTIER_OK && step.has_selected && step.count <= entries.length {
-                true -> publish_projection(path_steps, path_end, types, fields, cases, entries, step.count, step.selected, projection, remaining - 1),
+                true -> publish_projection(path_steps, path_end, types, fields, cases, root, entries, step.count, step.selected, projection, remaining - 1),
                 false -> FrontierOpOutcome {
                         status: FRONTIER_ERR_MISMATCH,
                         consumed: false,
@@ -1455,6 +1520,7 @@ machine split_projection(
     types: @[FrontierTypeDecl],
     fields: @[FrontierFieldDecl],
     cases: @[ActiveCaseBinding],
+    root: ProjectionRoot,
     entries: @mutable [FrontierEntry],
     count: u64,
     current: FrontierEntry,
@@ -1481,6 +1547,7 @@ machine split_projection(
         types,
         fields,
         cases,
+        root,
         @entries[..count],
         projection,
         plan,
@@ -1501,7 +1568,7 @@ machine split_projection(
             };
             match ready && kept <= entries.length {
                 false -> FrontierOpOutcome { status: FRONTIER_ERR_MISMATCH, consumed: false, count: count },
-                true -> publish_projection(path_steps, path_end, types, fields, cases, entries, kept, current, projection, projection.len)
+                true -> publish_projection(path_steps, path_end, types, fields, cases, root, entries, kept, current, projection, projection.len)
             }
         }
     }
@@ -1533,6 +1600,7 @@ public machine split_affine_frontier_at_projection(
         @type_decls[..type_count],
         @fields[..field_count],
         @active_cases[..case_count],
+        stored_root(current.place, current.structural_type),
         entries,
         entry_count,
         current,
@@ -1683,6 +1751,7 @@ machine exclude_linear_regions_loop(
                                         @type_decls[..type_count],
                                         @fields[..field_count],
                                         @active_cases[..case_count],
+                                        stored_root(hit.entry.place, hit.entry.structural_type),
                                         entries,
                                         entry_count,
                                         hit.entry,
@@ -1837,50 +1906,32 @@ public machine consume_affine_projection_if_present(
     path_steps: @mutable [|sp|::PathSegment],
     path_end: @mutable u64,
     type_decls: @[FrontierTypeDecl],
-    type_count: u64,
     fields: @[FrontierFieldDecl],
-    field_count: u64,
     active_cases: @[ActiveCaseBinding],
-    case_count: u64,
     entries: @mutable [FrontierEntry],
     entry_count: u64,
-    place: u64,
-    root_structural_type: u64,
+    root: ProjectionRoot,
     arg_path: |sp|::PathSpan
 ) -> FrontierOpOutcome
-    requires type_count <= type_decls.length
-    requires field_count <= fields.length
-    requires case_count <= active_cases.length
     requires entry_count <= entries.length
     ensures result.count <= entries.length
     reaches none {
-    let place_range: PlaceRange = frontier_place_range(@entries[..], entry_count, place);
+    let place_range: PlaceRange = frontier_place_range(@entries[..], entry_count, root.place);
     match place_range.start > place_range.end || place_range.end > entry_count {
         true -> FrontierOpOutcome { status: FRONTIER_OK, consumed: false, count: entry_count },
         false -> {
-            let hit: ContainingEntryLookup = find_containing_entry_loop(@path_steps[..], @entries[..], place, arg_path, place_range.start, place_range.end);
+            let hit: ContainingEntryLookup = find_containing_entry_loop(@path_steps[..], @entries[..], root.place, arg_path, place_range.start, place_range.end);
             match !hit.found {
                 true -> FrontierOpOutcome { status: FRONTIER_OK, consumed: false, count: entry_count },
                 false ->
-                    match hit.entry.path.len == 0u64 && hit.entry.structural_type != root_structural_type {
+                    match hit.entry.path.len == 0u64 && hit.entry.structural_type != root.structural_type {
                         true -> FrontierOpOutcome {
                                 status: FRONTIER_ERR_MISMATCH,
                                 consumed: false,
                                 count: entry_count
                             },
                         false -> {
-                            split_projection(
-                                path_steps,
-                                path_end,
-                                @type_decls[..type_count],
-                                @fields[..field_count],
-                                @active_cases[..case_count],
-                                entries,
-                                entry_count,
-                                hit.entry,
-                                arg_path,
-                                true
-                            )
+                            split_projection(path_steps, path_end, type_decls, fields, active_cases, root, entries, entry_count, hit.entry, arg_path, true)
                         }
                     }
             }
@@ -1913,16 +1964,12 @@ public machine consume_affine_projection(
     let outcome: FrontierOpOutcome = consume_affine_projection_if_present(
         path_steps,
         path_end,
-        type_decls,
-        type_count,
-        fields,
-        field_count,
-        active_cases,
-        case_count,
+        @type_decls[..type_count],
+        @fields[..field_count],
+        @active_cases[..case_count],
         entries,
         entry_count,
-        place,
-        root_structural_type,
+        stored_root(place, root_structural_type),
         arg_path
     );
     match outcome.status != FRONTIER_OK {
@@ -2024,16 +2071,12 @@ public machine consume_projected_affine_complement(
             let containing_outcome: FrontierOpOutcome = consume_affine_projection_if_present(
                 path_steps,
                 path_end,
-                type_decls,
-                type_count,
-                fields,
-                field_count,
-                active_cases,
-                case_count,
+                @type_decls[..type_count],
+                @fields[..field_count],
+                @active_cases[..case_count],
                 entries,
                 entry_count,
-                place,
-                root_structural_type,
+                stored_root(place, root_structural_type),
                 arg_path
             );
             match containing_outcome.status != FRONTIER_OK || containing_outcome.consumed {

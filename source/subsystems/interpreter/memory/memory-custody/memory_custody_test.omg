@@ -1007,39 +1007,50 @@ public machine test_custody_boundary_requirements_home_retirement_and_windows()
     assert_true(|cu|::fixed_index_step(true, 11u64, 4u64, true, 3u64).ok);
     assert_true(!|cu|::fixed_index_step(true, 11u64, 4u64, true, 4u64).ok);
 
-    // 4. stage_window_store_claims: move claim 1 from (place 10, [1]) into owned destination (place 20, [2]) -> (place 20, [2, 1]).
+    // 4. stage_window_store_claims: move claim 1 from (place 10, [1]) into owned destination (place 42, [2]) -> (place 42, [2, 1]).
     let snapshot: [|cu|::LiveClaimRow; 1] = [|cu|::live_claim_at(1, 10, p_f1, |af|::MULT_LINEAR)];
     mutable working: [|cu|::LiveClaimRow; 1] = snapshot;
-    let moved: |cu|::ClaimOutcome = |cu|::stage_window_store_claims(
+    let window_types: [|af|::FrontierTypeDecl; 0] = [];
+    let window_fields: [|af|::FrontierFieldDecl; 0] = [];
+    let window_cases: [|af|::ActiveCaseBinding; 0] = [];
+    mutable window_frontier: [|af|::FrontierEntry; 0];
+    mutable window_scratch: [|af|::FrontierEntry; 0];
+    let moved: |cu|::WindowStoreOutcome = |cu|::stage_window_store_claims(
         @mutable path_steps[..],
         @mutable path_end,
+        @window_types[..],
+        @window_fields[..],
+        @window_cases[..],
         @mutable claim_scratch[..],
+        @mutable window_scratch[..],
         @snapshot[..],
-        1,
         @mutable working[..],
         1,
-        true,
-        20,
-        p_f2,
-        10,
-        p_empty
+        @mutable window_frontier[..],
+        0,
+        wp_ok,
+        0,
+        |af|::ClaimPathEntry { place: 10, path: p_empty }
     );
     let p_f2_f1: |sp|::PathSpan = span(25, 2);
-    assert_true(moved.status == |cu|::CUSTODY_OK && moved.count == 1 && working[0].place == 20 && |af|::path_eq(@path_steps[..], working[0].path, p_f2_f1));
+    assert_true(moved.status == |cu|::CUSTODY_OK && moved.count == 1 && working[0].place == 42 && |af|::path_eq(@path_steps[..], working[0].path, p_f2_f1));
     working = snapshot;
-    let dropped: |cu|::ClaimOutcome = |cu|::stage_window_store_claims(
+    let dropped: |cu|::WindowStoreOutcome = |cu|::stage_window_store_claims(
         @mutable path_steps[..],
         @mutable path_end,
+        @window_types[..],
+        @window_fields[..],
+        @window_cases[..],
         @mutable claim_scratch[..],
+        @mutable window_scratch[..],
         @snapshot[..],
-        1,
         @mutable working[..],
         1,
-        false,
+        @mutable window_frontier[..],
         0,
-        p_empty,
-        10,
-        p_empty
+        |cu|::WindowProjectionOutcome { kind: |cu|::WINDOW_PROJ_NONE, place: 0, path: p_empty },
+        0,
+        |af|::ClaimPathEntry { place: 10, path: p_empty }
     );
     assert_true(dropped.status == |cu|::CUSTODY_OK && dropped.count == 0);
 }
@@ -1890,15 +1901,11 @@ public machine test_affine_frontier_complete_values_and_field_stores_unbounded_s
         @mutable path_steps[..],
         @mutable path_end,
         @type_decls[..],
-        2u64,
         @empty_fields[..],
-        0u64,
         @empty_cases[..],
-        0u64,
         @mutable frontier_16[..],
         complement_ok.count,
-        77u64,
-        20u64,
+        |af|::stored_root(77u64, 20u64),
         span(8, 1)
     );
     assert_true(opt_hit.status == |af|::FRONTIER_OK && opt_hit.consumed && opt_hit.count == 7u64);
@@ -1906,15 +1913,11 @@ public machine test_affine_frontier_complete_values_and_field_stores_unbounded_s
         @mutable path_steps[..],
         @mutable path_end,
         @type_decls[..],
-        2u64,
         @empty_fields[..],
-        0u64,
         @empty_cases[..],
-        0u64,
         @mutable frontier_16[..],
         opt_hit.count,
-        77u64,
-        20u64,
+        |af|::stored_root(77u64, 20u64),
         span(8, 1)
     );
     assert_true(opt_miss.status == |af|::FRONTIER_OK && !opt_miss.consumed && opt_miss.count == 7u64);
@@ -2152,19 +2155,31 @@ public machine test_custody_claim_tables_and_lifecycle_unbounded_slices()
     // 3. Stage window store relocating all 20 claims (> 16) from place 99 to place 199.
     mutable snapshot_claims: [|cu|::LiveClaimRow; 24];
     copy_live_claim_rows_loop(@caller_claims[..], @mutable snapshot_claims[..], rebind_outcome.count, 0u64);
-    let staged_outcome: |cu|::ClaimOutcome = |cu|::stage_window_store_claims(
+    let window_types: [|af|::FrontierTypeDecl; 0] = [];
+    let window_fields: [|af|::FrontierFieldDecl; 0] = [];
+    let window_cases: [|af|::ActiveCaseBinding; 0] = [];
+    mutable window_frontier: [|af|::FrontierEntry; 0];
+    mutable window_scratch: [|af|::FrontierEntry; 0];
+    let staged_outcome: |cu|::WindowStoreOutcome = |cu|::stage_window_store_claims(
         @mutable path_steps[..],
         @mutable path_end,
+        @window_types[..],
+        @window_fields[..],
+        @window_cases[..],
         @mutable claim_scratch[..],
-        @snapshot_claims[..],
-        rebind_outcome.count,
+        @mutable window_scratch[..],
+        @snapshot_claims[..rebind_outcome.count],
         @mutable caller_claims[..],
         rebind_outcome.count,
-        true,
-        199u64,
-        |af|::empty_path(),
-        99u64,
-        |af|::empty_path()
+        @mutable window_frontier[..],
+        0,
+        |cu|::WindowProjectionOutcome {
+            kind: |cu|::WINDOW_PROJ_OWNED,
+            place: 199u64,
+            path: |af|::empty_path()
+        },
+        0,
+        |af|::ClaimPathEntry { place: 99u64, path: |af|::empty_path() }
     );
     assert_true(staged_outcome.status == |cu|::CUSTODY_OK && staged_outcome.count == 20u64);
     assert_true(!|cu|::place_is_claimed(@caller_claims[..], staged_outcome.count, 99u64));
@@ -2575,19 +2590,27 @@ public machine test_custody_atomicity_and_field_store_capacity()
     let stage_snapshot: [|cu|::LiveClaimRow; 4] = stage_claims;
 
     // Two spare steps hold only the first migrated path. Neither edit may be published.
-    let stage_short: |cu|::ClaimOutcome = |cu|::stage_window_store_claims(
+    let window_types: [|af|::FrontierTypeDecl; 0] = [];
+    let window_fields: [|af|::FrontierFieldDecl; 0] = [];
+    let window_cases: [|af|::ActiveCaseBinding; 0] = [];
+    mutable window_frontier: [|af|::FrontierEntry; 0];
+    mutable window_scratch: [|af|::FrontierEntry; 0];
+    let stage_short: |cu|::WindowStoreOutcome = |cu|::stage_window_store_claims(
         @mutable path_steps[..76],
         @mutable path_end,
+        @window_types[..],
+        @window_fields[..],
+        @window_cases[..],
         @mutable claim_scratch[..],
-        @stage_snapshot[..],
-        3u64,
+        @mutable window_scratch[..],
+        @stage_snapshot[..3u64],
         @mutable stage_claims[..],
         3u64,
-        true,
-        20u64,
-        path_f1,
-        10u64,
-        empty_path
+        @mutable window_frontier[..],
+        0,
+        |cu|::WindowProjectionOutcome { kind: |cu|::WINDOW_PROJ_OWNED, place: 20u64, path: path_f1 },
+        0,
+        |af|::ClaimPathEntry { place: 10u64, path: empty_path }
     );
     assert_true(path_end == 74);
     assert_true(stage_short.status == |cu|::CUSTODY_ERR_CAPACITY && stage_short.count == 3u64);
@@ -2597,19 +2620,22 @@ public machine test_custody_atomicity_and_field_store_capacity()
     // Destination overlap on second claim (dest_path = [2] overlaps existing claim 3 at (20, [2])).
     stage_claims[1u64] = |cu|::live_claim_at(2u64, 10u64, path_f1, |af|::MULT_LINEAR);
     let stage_snapshot_overlap: [|cu|::LiveClaimRow; 4] = stage_claims;
-    let stage_overlap: |cu|::ClaimOutcome = |cu|::stage_window_store_claims(
+    let stage_overlap: |cu|::WindowStoreOutcome = |cu|::stage_window_store_claims(
         @mutable path_steps[..],
         @mutable path_end,
+        @window_types[..],
+        @window_fields[..],
+        @window_cases[..],
         @mutable claim_scratch[..],
-        @stage_snapshot_overlap[..],
-        3u64,
+        @mutable window_scratch[..],
+        @stage_snapshot_overlap[..3u64],
         @mutable stage_claims[..],
         3u64,
-        true,
-        20u64,
-        path_f2,
-        10u64,
-        empty_path
+        @mutable window_frontier[..],
+        0,
+        |cu|::WindowProjectionOutcome { kind: |cu|::WINDOW_PROJ_OWNED, place: 20u64, path: path_f2 },
+        0,
+        |af|::ClaimPathEntry { place: 10u64, path: empty_path }
     );
     assert_true(path_end == 74);
     assert_true(stage_overlap.status == |cu|::CUSTODY_ERR_CLAIM_TRANSFER_MISMATCH && stage_overlap.count == 3u64);
@@ -2618,38 +2644,44 @@ public machine test_custody_atomicity_and_field_store_capacity()
     assert_true(stage_claims[2u64].claim_id == 3u64 && stage_claims[2u64].place == 20u64);
 
     // A nested destination preserves the entire relative suffix.
-    let deep: |cu|::ClaimOutcome = |cu|::stage_window_store_claims(
+    let deep: |cu|::WindowStoreOutcome = |cu|::stage_window_store_claims(
         @mutable path_steps[..],
         @mutable path_end,
+        @window_types[..],
+        @window_fields[..],
+        @window_cases[..],
         @mutable claim_scratch[..],
-        @stage_snapshot_overlap[..],
-        3,
+        @mutable window_scratch[..],
+        @stage_snapshot_overlap[..3],
         @mutable stage_claims[..],
         3,
-        true,
-        20,
-        span(21, 2),
-        10,
-        empty_path
+        @mutable window_frontier[..],
+        0,
+        |cu|::WindowProjectionOutcome { kind: |cu|::WINDOW_PROJ_OWNED, place: 20, path: span(21, 2) },
+        0,
+        |af|::ClaimPathEntry { place: 10, path: empty_path }
     );
     assert_true(deep.status == |cu|::CUSTODY_OK && deep.count == 3 && path_end == 80);
     assert_true(stage_claims[0].path.len == 3 && stage_claims[1].path.len == 3);
     assert_true(path_steps[74].a == 1 && path_steps[75].a == 0 && path_steps[76].a == 0 && path_steps[79].a == 1);
     stage_claims = stage_snapshot_overlap;
     // Positive window store onto disjoint destination path [1] succeeds cleanly.
-    let stage_ok: |cu|::ClaimOutcome = |cu|::stage_window_store_claims(
+    let stage_ok: |cu|::WindowStoreOutcome = |cu|::stage_window_store_claims(
         @mutable path_steps[..],
         @mutable path_end,
+        @window_types[..],
+        @window_fields[..],
+        @window_cases[..],
         @mutable claim_scratch[..],
-        @stage_snapshot_overlap[..],
-        3u64,
+        @mutable window_scratch[..],
+        @stage_snapshot_overlap[..3u64],
         @mutable stage_claims[..],
         3u64,
-        true,
-        20u64,
-        path_f1,
-        10u64,
-        empty_path
+        @mutable window_frontier[..],
+        0,
+        |cu|::WindowProjectionOutcome { kind: |cu|::WINDOW_PROJ_OWNED, place: 20u64, path: path_f1 },
+        0,
+        |af|::ClaimPathEntry { place: 10u64, path: empty_path }
     );
     assert_true(stage_ok.status == |cu|::CUSTODY_OK && stage_ok.count == 3u64);
     assert_true(stage_claims[0u64].place == 20u64 && stage_claims[1u64].place == 20u64 && stage_claims[2u64].place == 20u64);
@@ -2756,15 +2788,11 @@ public machine test_affine_frontier_and_argument_binding_hardening()
         @mutable path_steps[..],
         @mutable path_end,
         @type_decls[..],
-        1u64,
         @fields[..],
-        3u64,
         @no_cases[..],
-        0u64,
         @mutable tight_entries[..],
         1u64,
-        10u64,
-        10u64,
+        |af|::stored_root(10u64, 10u64),
         path_f0
     );
     assert_true(tight_fail.status == |af|::FRONTIER_ERR_CAPACITY && tight_fail.count == 1u64);
@@ -2913,15 +2941,11 @@ public machine test_deep_projection_uses_exact_step_and_entry_capacity()
         @mutable steps[..89],
         @mutable end,
         @types[..],
-        12,
         @fields[..],
-        0,
         @cases[..],
-        0,
         @mutable rows[..],
         1,
-        5,
-        1,
+        |af|::stored_root(5, 1),
         projection
     );
     assert_true(short.status == |af|::FRONTIER_ERR_CAPACITY && short.count == 1 && end == 12 && rows[0].path.len == 0);
@@ -2929,15 +2953,11 @@ public machine test_deep_projection_uses_exact_step_and_entry_capacity()
         @mutable steps[..],
         @mutable end,
         @types[..],
-        12,
         @fields[..],
-        0,
         @cases[..],
-        0,
         @mutable rows[..11],
         1,
-        5,
-        1,
+        |af|::stored_root(5, 1),
         projection
     );
     assert_true(tight.status == |af|::FRONTIER_ERR_CAPACITY && tight.count == 1 && end == 12 && rows[0].path.len == 0);
@@ -2945,15 +2965,11 @@ public machine test_deep_projection_uses_exact_step_and_entry_capacity()
         @mutable steps[..],
         @mutable end,
         @types[..],
-        12,
         @fields[..],
-        0,
         @cases[..],
-        0,
         @mutable rows[..],
         1,
-        5,
-        1,
+        |af|::stored_root(5, 1),
         projection
     );
     assert_true(taken.status == |af|::FRONTIER_OK && taken.consumed && taken.count == 12 && end == 90);
@@ -3137,5 +3153,193 @@ public machine test_active_case_membership_at_argument_home()
             false,
             bound
         )
+    }
+}
+
+// The outer case belongs to storage and the inner case belongs to the
+// selected source value. A stale destination case must never win.
+public machine test_window_claims_split_stored_and_incoming_cases_atomically()
+    satisfies InterpreterMemoryCustodyTests::run
+    crashes? Trap {
+    mutable steps: [|sp|::PathSegment; 32];
+    steps[0] = tag(5);
+    steps[1] = member(1);
+    steps[2] = |sp|::PathSegment { kind: |sp|::SP_SEG_FIXED_INDEX, a: 6, .. };
+    steps[3] = tag(7);
+    steps[4] = member(3);
+    steps[5] = steps[2];
+    steps[6] = tag(7);
+    steps[7] = member(4);
+    mutable end: u64 = 8;
+    let types: [|af|::FrontierTypeDecl; 2] = [sum_type(1, 0, 2), sum_type(2, 2, 4)];
+    let fields: [|af|::FrontierFieldDecl; 6] = [
+        field(5, 1, 2),
+        field(5, 2, 20),
+        field(7, 3, 30),
+        field(7, 4, 40),
+        field(7, 5, 50),
+        field(9, 6, 60)
+    ];
+    let cases: [|af|::ActiveCaseBinding; 3] = [
+        |af|::ActiveCaseBinding { place: 20, path: |af|::empty_path(), case_id: 5 },
+        |af|::ActiveCaseBinding { place: 20, path: span(0, 2), case_id: 9 },
+        |af|::ActiveCaseBinding { place: 10, path: span(2, 1), case_id: 7 }
+    ];
+    let destination: |cu|::WindowProjectionOutcome = |cu|::WindowProjectionOutcome { kind: |cu|::WINDOW_PROJ_OWNED, place: 20, path: span(0, 2) };
+    let value: |af|::ClaimPathEntry = |af|::ClaimPathEntry { place: 10, path: span(2, 1) };
+    let snapshot: [|cu|::LiveClaimRow; 2] = [
+        |cu|::live_claim_at(1, 10, span(2, 3), |af|::MULT_LINEAR),
+        |cu|::live_claim_at(2, 10, span(5, 3), |af|::MULT_LINEAR)
+    ];
+    mutable claims: [|cu|::LiveClaimRow; 2] = snapshot;
+    mutable scratch: [|cu|::LiveClaimRow; 2];
+    mutable frontier: [|af|::FrontierEntry; 3];
+    mutable staged: [|af|::FrontierEntry; 3];
+    frontier[0] = |af|::FrontierEntry { place: 20, path: |af|::empty_path(), structural_type: 1 };
+
+    // The first move uses four steps and publishes three siblings using ten.
+    // Leave only three of the four steps needed for the second move.
+    let short: |cu|::WindowStoreOutcome = |cu|::stage_window_store_claims(
+        @mutable steps[..25],
+        @mutable end,
+        @types[..],
+        @fields[..],
+        @cases[..],
+        @mutable scratch[..],
+        @mutable staged[..],
+        @snapshot[..],
+        @mutable claims[..],
+        2,
+        @mutable frontier[..],
+        1,
+        destination,
+        1,
+        value
+    );
+    assert_true(short.status == |cu|::CUSTODY_ERR_CAPACITY && short.count == 2 && short.frontier_count == 1);
+    assert_true(end == 8 && claims[0].place == 10 && claims[1].place == 10 && frontier[0].path.len == 0 && frontier[0].structural_type == 1);
+    assert_true(scratch[0].place == 20 && staged[0].path.len > 0);
+
+    // Neither an unpublished path nor a malformed owned projection may
+    // retire a claim or alter the stored cleanup region.
+    frontier[0].path = span(8, 1);
+    let stale: |cu|::WindowStoreOutcome = |cu|::stage_window_store_claims(
+        @mutable steps[..],
+        @mutable end,
+        @types[..],
+        @fields[..],
+        @cases[..],
+        @mutable scratch[..],
+        @mutable staged[..],
+        @snapshot[..],
+        @mutable claims[..],
+        2,
+        @mutable frontier[..],
+        1,
+        destination,
+        1,
+        value
+    );
+    assert_true(stale.status == |cu|::CUSTODY_ERR_MALFORMED && end == 8 && claims[0].place == 10);
+    frontier[0].path = |af|::empty_path();
+    let invalid: |cu|::WindowStoreOutcome = |cu|::stage_window_store_claims(
+        @mutable steps[..],
+        @mutable end,
+        @types[..],
+        @fields[..],
+        @cases[..],
+        @mutable scratch[..],
+        @mutable staged[..],
+        @snapshot[..],
+        @mutable claims[..],
+        2,
+        @mutable frontier[..],
+        1,
+        |cu|::WindowProjectionOutcome { kind: |cu|::WINDOW_PROJ_MALFORMED, .. },
+        1,
+        value
+    );
+    assert_true(invalid.status == |cu|::CUSTODY_ERR_MALFORMED && end == 8 && claims[0].place == 10);
+
+    let missing: |cu|::WindowStoreOutcome = |cu|::stage_window_store_claims(
+        @mutable steps[..],
+        @mutable end,
+        @types[..],
+        @fields[..],
+        @cases[..2],
+        @mutable scratch[..],
+        @mutable staged[..],
+        @snapshot[..],
+        @mutable claims[..],
+        2,
+        @mutable frontier[..],
+        1,
+        destination,
+        1,
+        value
+    );
+    assert_true(missing.status == |cu|::CUSTODY_ERR_MALFORMED && end == 8 && frontier[0].path.len == 0 && claims[0].place == 10);
+
+    let moved: |cu|::WindowStoreOutcome = |cu|::stage_window_store_claims(
+        @mutable steps[..26],
+        @mutable end,
+        @types[..],
+        @fields[..],
+        @cases[..],
+        @mutable scratch[..],
+        @mutable staged[..],
+        @snapshot[..],
+        @mutable claims[..],
+        2,
+        @mutable frontier[..],
+        1,
+        destination,
+        1,
+        value
+    );
+    assert_true(moved.status == |cu|::CUSTODY_OK && moved.count == 2 && moved.frontier_count == 2 && end == 26);
+    assert_true(claims[0].place == 20 && claims[0].path.len == 4 && claims[1].place == 20 && claims[1].path.len == 4);
+    assert_true(steps[8].a == 5 && steps[9].a == 1 && steps[10].a == 7 && steps[11].a == 3 && steps[25].a == 4);
+    assert_true(frontier[0].structural_type == 50 && frontier[0].path.len == 4 && frontier[1].structural_type == 20 && frontier[1].path.len == 2);
+
+    machine tag(
+        id: u64
+    ) -> |sp|::PathSegment {
+        |sp|::PathSegment { kind: |sp|::SP_SEG_CASE, a: id, .. }
+    }
+
+    machine member(
+        id: u64
+    ) -> |sp|::PathSegment {
+        |sp|::PathSegment { kind: |sp|::SP_SEG_FIELD, a: id, .. }
+    }
+
+    machine sum_type(
+        id: u64,
+        start: u64,
+        count: u64
+    ) -> |af|::FrontierTypeDecl {
+        |af|::FrontierTypeDecl {
+            type_id: id,
+            multiplicity: |af|::MULT_AFFINE,
+            shape_kind: |af|::SHAPE_SUM_OR_MIXED,
+            direct_field_start: start,
+            direct_field_count: count,
+            ..
+        }
+    }
+
+    machine field(
+        owner: u64,
+        id: u64,
+        child: u64
+    ) -> |af|::FrontierFieldDecl {
+        |af|::FrontierFieldDecl {
+            owner_case_id: owner,
+            segment_id: id,
+            field_kind: |af|::FIELD_KIND_STRUCTURAL,
+            structural_type: child,
+            ..
+        }
     }
 }

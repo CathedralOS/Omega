@@ -12,6 +12,7 @@
 
 use {psi_semantics_structural_projections}/static_path.omg as sp;
 use affine_frontier.omg as af;
+use {omega}/language/core/collections/slice.omg;
 
 public const CUSTODY_OK: u8 = 0u8;
 public const CUSTODY_ERR_MALFORMED: u8 = 1u8;
@@ -121,11 +122,6 @@ public data FixedIndexStepOutcome [copy] {
     length: u64;
 }
 
-public data PathStripResult [copy] {
-    matched: bool8;
-    suffix: |sp|::PathSpan;
-}
-
 public data PathConcatResult [copy] {
     ok: bool8;
     combined: |sp|::PathSpan;
@@ -139,21 +135,6 @@ public machine live_claim_path_multiplicity(
     match path.len == 0u64 {
         true -> declared,
         false -> |af|::MULT_LINEAR
-    }
-}
-
-machine path_strip_prefix(
-    path_steps: @[|sp|::PathSegment],
-    full: |sp|::PathSpan,
-    prefix: |sp|::PathSpan
-) -> PathStripResult {
-    transition {
-        prefix.len > full.len || full.start > 18446744073709551615 - prefix.len -> PathStripResult { matched: false, suffix: |af|::empty_path() },
-        !|sp|::structural_path_starts_with(path_steps, full, prefix) -> PathStripResult { matched: false, suffix: |af|::empty_path() },
-        _ -> PathStripResult {
-                matched: true,
-                suffix: |sp|::PathSpan { start: full.start + prefix.len, len: full.len - prefix.len }
-            }
     }
 }
 
@@ -615,7 +596,7 @@ public machine owned_window_projection(
                         path: |af|::empty_path()
                     },
                 false -> {
-                    let stripped: PathStripResult = path_strip_prefix(path_steps, hole_path, value_path);
+                    let stripped: |af|::PathStripResult = |af|::path_strip_prefix(path_steps, hole_path, value_path);
                     match !stripped.matched {
                         true -> WindowProjectionOutcome {
                                 kind: WINDOW_PROJ_MALFORMED,
@@ -1320,7 +1301,7 @@ machine apply_completion_receipts_loop(
                                 count: remaining_count
                             },
                         false -> {
-                            let stripped: PathStripResult = path_strip_prefix(path_steps, removed.removed.path, arg.path);
+                            let stripped: |af|::PathStripResult = |af|::path_strip_prefix(path_steps, removed.removed.path, arg.path);
                             match !stripped.matched || !|af|::path_eq(path_steps, stripped.suffix, receipt.path) {
                                 true -> ClaimOutcome {
                                         status: CUSTODY_ERR_COMPLETION_RECEIPT_MISMATCH,
@@ -1425,7 +1406,7 @@ machine preflight_completion_receipts_loop(
                             match !row.has_place || row.place != arg.place {
                                 true -> false,
                                 false -> {
-                                    let stripped: PathStripResult = path_strip_prefix(path_steps, row.path, arg.path);
+                                    let stripped: |af|::PathStripResult = |af|::path_strip_prefix(path_steps, row.path, arg.path);
                                     match !stripped.matched || !|af|::path_eq(path_steps, stripped.suffix, receipt.path) {
                                         true -> false,
                                         false ->
@@ -1545,81 +1526,108 @@ public machine complete_claims(
     }
 }
 
-// As in the interpreter, migrate a claim in the working table only if its
-// original binding lies under the incoming value. Compare the new path with
-// the remaining live claims after retiring that binding.
+public data WindowStoreOutcome [copy] {
+    status: u8;
+    count: u64;
+    frontier_count: u64;
+}
+
+// Keep the order of the original bindings while changing the working set.
+// Each claimed destination cuts its own hole in the remaining cleanup frontier.
 machine move_window(
-    path_steps: @mutable [|sp|::PathSegment],
-    path_end: @mutable u64,
+    steps: @mutable [|sp|::PathSegment],
+    end: @mutable u64,
+    types: @[|af|::FrontierTypeDecl],
+    fields: @[|af|::FrontierFieldDecl],
+    cases: @[|af|::ActiveCaseBinding],
     snapshot: @[LiveClaimRow],
     working: @mutable [LiveClaimRow],
-    count: u64,
-    dest_is_owned: bool8,
-    dest_place: u64,
-    dest_path: |sp|::PathSpan,
-    value_place: u64,
-    value_path: |sp|::PathSpan,
+    frontier: @mutable [|af|::FrontierEntry],
+    root: |af|::ProjectionRoot,
+    state: WindowStoreOutcome,
     index: u64
-) -> ClaimOutcome
-    requires index <= snapshot.length && count <= working.length
-    ensures result.count <= working.length
+) -> WindowStoreOutcome
+    requires index <= snapshot.length && state.count <= working.length && state.frontier_count <= frontier.length
+    ensures result.count <= working.length && result.frontier_count <= frontier.length
     terminates by snapshot.length - index {
     transition {
-        index == snapshot.length -> ClaimOutcome { status: CUSTODY_OK, count: count },
+        index == snapshot.length -> state,
         _ -> {
             let row: LiveClaimRow = snapshot[index];
-            let relative: PathStripResult = path_strip_prefix(@path_steps[..], row.path, value_path);
-            match {
-                !row.has_place || row.place != value_place || !relative.matched ->
-                    move_window(path_steps, path_end, snapshot, working, count, dest_is_owned, dest_place, dest_path, value_place, value_path, index + 1),
+            let relative: |af|::PathStripResult = |af|::path_strip_prefix(@steps[..], row.path, root.value.path);
+            let next: WindowStoreOutcome = match {
+                !row.has_place || row.place != root.value.place || !relative.matched -> state,
                 _ -> {
-                    let removed: ClaimRemoveOutcome = remove_claim(working, count, row.claim_id);
+                    let removed: ClaimRemoveOutcome = remove_claim(working, state.count, row.claim_id);
                     match {
-                        !dest_is_owned ->
-                            move_window(
-                                path_steps,
-                                path_end,
-                                snapshot,
-                                working,
-                                removed.count,
-                                dest_is_owned,
-                                dest_place,
-                                dest_path,
-                                value_place,
-                                value_path,
-                                index + 1
-                            ),
-                        _ -> {
-                            let joined: PathConcatResult = path_concat(path_steps, path_end, dest_path, relative.suffix);
-                            match {
-                                !joined.ok -> ClaimOutcome { status: CUSTODY_ERR_CAPACITY, count: count },
-                                remaining_overlaps_owned_arg_inner(@path_steps[..], @working[..], removed.count, dest_place, joined.combined, 0) ->
-                                    ClaimOutcome { status: CUSTODY_ERR_CLAIM_TRANSFER_MISMATCH, count: count },
-                                _ -> {
-                                    mutable restored: LiveClaimRow = row;
-                                    restored.place = dest_place;
-                                    restored.path = joined.combined;
-                                    let added: ClaimInsertOutcome = insert_claim(working, removed.count, restored);
-                                    match added.ok && added.count <= working.length {
-                                        false -> ClaimOutcome { status: CUSTODY_ERR_CAPACITY, count: count },
-                                        true ->
-                                            move_window(
-                                                path_steps,
-                                                path_end,
-                                                snapshot,
-                                                working,
-                                                added.count,
-                                                dest_is_owned,
-                                                dest_place,
-                                                dest_path,
-                                                value_place,
-                                                value_path,
-                                                index + 1
-                                            )
-                                    }
-                                }
+                        !root.replaced -> WindowStoreOutcome {
+                                status: CUSTODY_OK,
+                                count: removed.count,
+                                frontier_count: state.frontier_count
+                            },
+                        _ -> restore_claim(steps, end, types, fields, cases, working, removed.count, frontier, state.frontier_count, root, row, relative.suffix)
+                    }
+                }
+            };
+            transition {
+                next.count > working.length || next.frontier_count > frontier.length -> WindowStoreOutcome { status: CUSTODY_ERR_CAPACITY, .. },
+                next.status != CUSTODY_OK -> next,
+                _ -> move_window(steps, end, types, fields, cases, snapshot, working, frontier, root, next, index + 1)
+            }
+        }
+    }
+}
+
+machine restore_claim(
+    steps: @mutable [|sp|::PathSegment],
+    end: @mutable u64,
+    types: @[|af|::FrontierTypeDecl],
+    fields: @[|af|::FrontierFieldDecl],
+    cases: @[|af|::ActiveCaseBinding],
+    working: @mutable [LiveClaimRow],
+    count: u64,
+    frontier: @mutable [|af|::FrontierEntry],
+    frontier_count: u64,
+    root: |af|::ProjectionRoot,
+    row: LiveClaimRow,
+    suffix: |sp|::PathSpan
+) -> WindowStoreOutcome
+    requires count <= working.length && frontier_count <= frontier.length
+    ensures result.count <= working.length && result.frontier_count <= frontier.length {
+    let joined: PathConcatResult = path_concat(steps, end, root.replacement_path, suffix);
+    transition {
+        !joined.ok -> WindowStoreOutcome { status: CUSTODY_ERR_CAPACITY, .. },
+        remaining_overlaps_owned_arg_inner(@steps[..], @working[..], count, root.place, joined.combined, 0) ->
+            WindowStoreOutcome { status: CUSTODY_ERR_CLAIM_TRANSFER_MISMATCH, .. },
+        _ -> {
+            let split: |af|::FrontierOpOutcome = |af|::consume_affine_projection_if_present(
+                steps,
+                end,
+                types,
+                fields,
+                cases,
+                frontier,
+                frontier_count,
+                root,
+                joined.combined
+            );
+            match {
+                split.status == |af|::FRONTIER_ERR_CAPACITY -> WindowStoreOutcome { status: CUSTODY_ERR_CAPACITY, .. },
+                split.status == |af|::FRONTIER_ERR_MALFORMED || split.status == |af|::FRONTIER_ERR_NOT_REPRESENTABLE ->
+                    WindowStoreOutcome { status: CUSTODY_ERR_MALFORMED, .. },
+                split.status != |af|::FRONTIER_OK -> WindowStoreOutcome { status: CUSTODY_ERR_CLAIM_TRANSFER_MISMATCH, .. },
+                _ -> {
+                    mutable restored: LiveClaimRow = row;
+                    restored.place = root.place;
+                    restored.path = joined.combined;
+                    let added: ClaimInsertOutcome = insert_claim(working, count, restored);
+                    match added.ok && added.count <= working.length {
+                        false -> WindowStoreOutcome { status: CUSTODY_ERR_CAPACITY, .. },
+                        true -> WindowStoreOutcome {
+                                status: CUSTODY_OK,
+                                count: added.count,
+                                frontier_count: split.count
                             }
-                        }
                     }
                 }
             }
@@ -1641,71 +1649,119 @@ machine valid_claim_paths(
     }
 }
 
-machine copy_claims(
-    source: @[LiveClaimRow],
-    destination: @mutable [LiveClaimRow],
-    remaining: u64
-)
-    requires remaining <= source.length && remaining <= destination.length
-    terminates by remaining {
-    transition {
-        remaining == 0 -> {},
-        _ -> {
-            destination[remaining - 1] = source[remaining - 1];
-            copy_claims(source, destination, remaining - 1)
+// All selectors are relative to the published prefix. A store must never
+// turn the space reserved for new siblings into part of an existing path.
+machine valid_window(
+    steps: @[|sp|::PathSegment],
+    cases: @[|af|::ActiveCaseBinding],
+    snapshot: @[LiveClaimRow],
+    claims: @[LiveClaimRow],
+    frontier: @[|af|::FrontierEntry],
+    destination: WindowProjectionOutcome,
+    value: |af|::ClaimPathEntry
+) -> bool8 {
+    (destination.kind == WINDOW_PROJ_OWNED || destination.kind == WINDOW_PROJ_NONE) && |sp|::valid_runtime_path(steps, destination.path, true)
+        && |sp|::valid_runtime_path(steps, value.path, false) && valid_claim_paths(steps, snapshot, 0) && valid_claim_paths(steps, claims, 0)
+        && valid_cases(steps, cases, 0) && valid_frontier(steps, frontier, 0)
+
+    machine valid_cases(
+        steps: @[|sp|::PathSegment],
+        cases: @[|af|::ActiveCaseBinding],
+        index: u64
+    ) -> bool8
+        requires index <= cases.length
+        terminates by cases.length - index {
+        transition {
+            index == cases.length -> true,
+            !|sp|::valid_runtime_path(steps, cases[index].path, false) -> false,
+            _ -> valid_cases(steps, cases, index + 1)
+        }
+    }
+
+    machine valid_frontier(
+        steps: @[|sp|::PathSegment],
+        rows: @[|af|::FrontierEntry],
+        index: u64
+    ) -> bool8
+        requires index <= rows.length
+        terminates by rows.length - index {
+        transition {
+            index == rows.length -> true,
+            !|sp|::valid_runtime_path(steps, rows[index].path, true) -> false,
+            index > 0 && |af|::compare_frontier_entries(steps, rows[index - 1], rows[index]) != |af|::CMP_LT -> false,
+            _ -> valid_frontier(steps, rows, index + 1)
         }
     }
 }
 
-// Publish only after staging succeeds. Scratch rows and unpublished steps
-// can be reused immediately on any error.
+// Commit both tables and the path cursor together. An unowned destination
+// retires the source claims without creating cleanup work in borrowed storage.
 public machine stage_window_store_claims(
-    path_steps: @mutable [|sp|::PathSegment],
-    path_end: @mutable u64,
+    steps: @mutable [|sp|::PathSegment],
+    end: @mutable u64,
+    types: @[|af|::FrontierTypeDecl],
+    fields: @[|af|::FrontierFieldDecl],
+    cases: @[|af|::ActiveCaseBinding],
     scratch: @mutable [LiveClaimRow],
-    snapshot_entries: @[LiveClaimRow],
-    snapshot_count: u64,
-    claim_entries: @mutable [LiveClaimRow],
-    claim_count: u64,
-    dest_is_owned: bool8,
-    dest_place: u64,
-    dest_path: |sp|::PathSpan,
-    value_place: u64,
-    value_path: |sp|::PathSpan
-) -> ClaimOutcome
-    requires snapshot_count <= snapshot_entries.length && claim_count <= claim_entries.length
-    ensures result.count <= claim_entries.length {
-    let start: u64 = $path_end;
+    frontier_scratch: @mutable [|af|::FrontierEntry],
+    snapshot: @[LiveClaimRow],
+    claims: @mutable [LiveClaimRow],
+    count: u64,
+    frontier: @mutable [|af|::FrontierEntry],
+    frontier_count: u64,
+    destination: WindowProjectionOutcome,
+    destination_type: u64,
+    value: |af|::ClaimPathEntry
+) -> WindowStoreOutcome
+    requires count <= claims.length && frontier_count <= frontier.length
+    ensures result.count <= claims.length && result.frontier_count <= frontier.length {
+    let start: u64 = $end;
+    let capacity: WindowStoreOutcome = WindowStoreOutcome {
+        status: CUSTODY_ERR_CAPACITY,
+        count: count,
+        frontier_count: frontier_count
+    };
     transition {
-        start > path_steps.length || claim_count > scratch.length -> ClaimOutcome { status: CUSTODY_ERR_CAPACITY, count: claim_count },
-        !valid_claim_paths(@path_steps[..start], @snapshot_entries[..snapshot_count], 0) || !valid_claim_paths(@path_steps[..start], @claim_entries[..claim_count], 0) || !|sp|::valid_runtime_path(@path_steps[..start], dest_path, true) || !|sp|::valid_runtime_path(@path_steps[..start], value_path, false) ->
-            ClaimOutcome { status: CUSTODY_ERR_MALFORMED, count: claim_count },
+        start > steps.length || count > scratch.length || frontier_count > frontier_scratch.length -> capacity,
+        !valid_window(@steps[..start], cases, snapshot, @claims[..count], @frontier[..frontier_count], destination, value) ->
+            WindowStoreOutcome {
+                status: CUSTODY_ERR_MALFORMED,
+                count: count,
+                frontier_count: frontier_count
+            },
         _ -> {
-            copy_claims(@claim_entries[..], scratch, claim_count);
-            let result: ClaimOutcome = move_window(
-                path_steps,
-                path_end,
-                @snapshot_entries[..snapshot_count],
-                scratch,
-                claim_count,
-                dest_is_owned,
-                dest_place,
-                dest_path,
-                value_place,
-                value_path,
-                0
-            );
+            let root: |af|::ProjectionRoot = |af|::ProjectionRoot {
+                place: destination.place,
+                structural_type: destination_type,
+                replaced: destination.kind == WINDOW_PROJ_OWNED,
+                replacement_path: destination.path,
+                value: value
+            };
+            // Both extents are checked above before copying either table.
+            _ = |slice|::copy_range::<LiveClaimRow>(@claims[..], scratch, 0, 0, count);
+            _ = |slice|::copy_range::<|af|::FrontierEntry>(@frontier[..], frontier_scratch, 0, 0, frontier_count);
+            let initial: WindowStoreOutcome = WindowStoreOutcome {
+                status: CUSTODY_OK,
+                count: count,
+                frontier_count: frontier_count
+            };
+            let result: WindowStoreOutcome = move_window(steps, end, types, fields, cases, snapshot, scratch, frontier_scratch, root, initial, 0);
             match {
                 result.status != CUSTODY_OK -> {
-                    $path_end = start;
-                    ClaimOutcome { status: result.status, count: claim_count }
+                    $end = start;
+                    WindowStoreOutcome {
+                        status: result.status,
+                        count: count,
+                        frontier_count: frontier_count
+                    }
                 },
-                result.count > claim_entries.length || result.count > scratch.length -> {
-                    $path_end = start;
-                    ClaimOutcome { status: CUSTODY_ERR_CAPACITY, count: claim_count }
+                result.count > claims.length || result.frontier_count > frontier.length -> {
+                    $end = start;
+                    capacity
                 },
                 _ -> {
-                    copy_claims(@scratch[..], claim_entries, result.count);
+                    _ = |slice|::copy_range::<LiveClaimRow>(@scratch[..], claims, 0, 0, result.count);
+                    _ = |slice|::copy_range::<|af|::FrontierEntry>(@frontier_scratch[..], frontier, 0, 0, result.frontier_count);
                     result
                 }
             }
@@ -1893,7 +1949,7 @@ machine transfer_matches_caller(
         !held.found || held.index >= caller.length -> false,
         _ -> {
             let row: LiveClaimRow = caller[held.index];
-            let suffix: PathStripResult = path_strip_prefix(path_steps, row.path, argument.path);
+            let suffix: |af|::PathStripResult = |af|::path_strip_prefix(path_steps, row.path, argument.path);
             row.has_place && row.place == argument.place && suffix.matched && |af|::path_eq(path_steps, suffix.suffix, transfer.path)
         }
     }
