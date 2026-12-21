@@ -758,13 +758,14 @@ public machine test_serial_resolution_and_row_allowlist()
     require_true(|ser|::row_allowed(75u8, 9u8, false));
     require_true(!|ser|::row_allowed(71u8, 0u8, false));
     require_true(!|ser|::row_allowed(76u8, 9u8, true));
+    require_true(!|ser|::row_allowed(76u8, 15u8, true));
 
     // Catalog call (111, 10) is admitted; any other fact on 111 is refused.
     require_true(|ser|::row_allowed(111u8, 10u8, true));
     require_true(|ser|::row_allowed(111u8, 10u8, false));
     require_true(!|ser|::row_allowed(111u8, 0u8, false));
 
-    // Only an uninstalled import (38, 253) may appear in a dormant body, and never in a live body.
+    // An uninstalled import is valid only outside the live graph.
     // Verified component providers (38, 18) are admitted (`#24431`); unverified (38, 250) fail closed.
     require_true(|ser|::row_allowed(38u8, 18u8, true));
     require_true(|ser|::row_allowed(38u8, 18u8, false));
@@ -808,13 +809,56 @@ public machine test_serial_resolution_and_row_allowlist()
                 let expect_host_call: bool8 = fact == 4u8 || fact == 6u8 || fact == 8u8 || fact == 11u8 || fact == 12u8 || fact == 13u8 || fact == 18u8
                     || fact == 253u8;
                 require_true(|ser|::resolution_valid(false, fact, 0u64) == expect_host_call);
-                require_true(|ser|::resolution_valid(true, fact, 0u64) == (fact == 5u8));
+                require_true(|ser|::resolution_valid(true, fact, 0u64) == (fact == 5u8 || fact == 253u8));
                 require_true(|ser|::resolution_valid(false, fact, 18446744073709551615u64) == (fact == 2u8));
                 require_true(|ser|::resolution_valid(true, fact, 18446744073709551615u64) == (fact == 3u8));
+                require_true(|ser|::row_allowed(78u8, fact, true) == (fact == 16u8));
+                require_true(|ser|::row_allowed(78u8, fact, false) == (fact == 16u8));
+                require_true(!|ser|::row_allowed(77u8, fact, true));
+                require_true(|ser|::row_allowed(77u8, fact, false) == (fact == 17u8));
                 verify_resolution_sweep(fact_u64 + 1u64)
             }
         }
     }
+}
+
+public machine test_serial_projection_checks_borrows_against_the_installed_entry()
+    satisfies InterpreterHostImportsExtraTests::run
+    crashes? Trap {
+    let rows: [|ser|::SerialSyncRow; 2] = [
+        |ser|::SerialSyncRow { tag: 78u8, fact: 16u8 },
+        |ser|::SerialSyncRow { tag: 77u8, fact: 17u8 }
+    ];
+    let bodies: [|ser|::SerialBodySlice; 2] = [
+        |ser|::SerialBodySlice { id: 41u64, rows_start: 0u64, rows_len: 1u64, .. },
+        |ser|::SerialBodySlice { id: 93u64, rows_start: 1u64, rows_len: 1u64, .. }
+    ];
+    let empty: [u64; 0] = [];
+    mutable ids: [|ser|::IdSlot; 2];
+    mutable live: [bool8; 2];
+    mutable pending: [u64; 2];
+    let upgrade: |ser|::SerialProjectionOutcome = |ser|::admit_serial_projection(
+        41u64,
+        @bodies[..],
+        @empty[..],
+        @rows[..],
+        @empty[..],
+        @mutable ids[..],
+        @mutable live[..],
+        @mutable pending[..]
+    );
+    require_true(upgrade.status == |ser|::SYNC_OK && upgrade.live_body_count == 1u64);
+    let borrow: |ser|::SerialProjectionOutcome = |ser|::admit_serial_projection(
+        93u64,
+        @bodies[..],
+        @empty[..],
+        @rows[..],
+        @empty[..],
+        @mutable ids[..],
+        @mutable live[..],
+        @mutable pending[..]
+    );
+    require_true(borrow.status == |ser|::SYNC_ERR_UNSUPPORTED_SYNC && borrow.offending_machine == 93u64 && borrow.offending_tag == 77u8 && borrow.offending_fact == 17u8);
 }
 
 public machine test_serial_projection_sparse_cycles_and_live_catalog()
