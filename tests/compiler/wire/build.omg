@@ -1,0 +1,175 @@
+use {omega}/build/dependency.omg;
+use wire_subpackages_test.omg as checks;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "wire_subpackage_tests" };
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "../../../source/subsystems/compiler/psi/artifact/wire/codecs/machines/assembly_exit" })
+    );
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "../../../source/subsystems/compiler/psi/artifact/wire/codecs/storage/atomic_operations" })
+    );
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "../../../source/subsystems/compiler/psi/artifact/wire/codecs/calls/boundary_application_wire" })
+    );
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path {
+            location: "../../../source/subsystems/compiler/psi/artifact/wire/foundation_validation/values/byte_sequences"
+        })
+    );
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path {
+            location: "../../../source/subsystems/compiler/psi/artifact/wire/foundation_validation/calls/call_foundations"
+        })
+    );
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path {
+            location: "../../../source/subsystems/compiler/psi/artifact/wire/foundation_validation/calls/callable_contracts"
+        })
+    );
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path {
+            location: "../../../source/subsystems/compiler/psi/artifact/wire/foundation_validation/calls/calling_signatures"
+        })
+    );
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "../../../source/subsystems/compiler/psi/artifact/wire/semantic_module/canonical_order" })
+    );
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path {
+            location: "../../../source/subsystems/compiler/psi/artifact/wire/foundation_validation/values/case_path_foundations"
+        })
+    );
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "../../../source/subsystems/compiler/psi/artifact/wire/contract_forms/calls/contract_forms" })
+    );
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path {
+            location: "../../../source/subsystems/compiler/psi/artifact/wire/foundation_validation/storage/element_views"
+        })
+    );
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "../../../source/subsystems/compiler/psi/artifact/wire/verification/values/identity_formations" })
+    );
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path {
+            location: "../../../source/subsystems/compiler/psi/artifact/wire/foundation_validation/machines/machine_foundations"
+        })
+    );
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "../../../source/subsystems/compiler/psi/artifact/wire/codecs/values/module_wire" })
+    );
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path {
+            location: "../../../source/subsystems/compiler/psi/artifact/wire/foundation_validation/declarations/native_layouts"
+        })
+    );
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "../../../source/subsystems/compiler/psi/artifact/wire/verification/proofs/obligation_evidence" })
+    );
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path {
+            location: "../../../source/subsystems/compiler/psi/artifact/wire/foundation_validation/values/opaque_representations"
+        })
+    );
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path {
+            location: "../../../source/subsystems/compiler/psi/artifact/wire/foundation_validation/machines/operation_validation"
+        })
+    );
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "../../../source/subsystems/compiler/psi/artifact/wire/codecs/proofs/proof_params_and_borrows" })
+    );
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "../../../source/subsystems/compiler/psi/artifact/wire/codecs/proofs/proof_scope_wire" })
+    );
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path {
+            location: "../../../source/subsystems/compiler/psi/artifact/wire/semantic_module/providers/provider_candidate_wire"
+        })
+    );
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "../../../source/subsystems/compiler/psi/artifact/wire/foundation_validation/scalars/applications" })
+    );
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path {
+            location: "../../../source/subsystems/compiler/psi/artifact/wire/foundation_validation/calls/boundary_contracts"
+        })
+    );
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "../../../source/subsystems/compiler/psi/artifact/wire/codecs/scalars/condition_wire" })
+    );
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "../../../source/subsystems/compiler/psi/artifact/wire/foundation_validation/scalars/fields" })
+    );
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "../../../source/subsystems/compiler/psi/artifact/wire/codecs/scalars/predicate_wire" })
+    );
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path {
+            location: "../../../source/subsystems/compiler/psi/artifact/wire/foundation_validation/storage/storage_foundations"
+        })
+    );
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "../../../source/subsystems/compiler/psi/artifact/wire/foundation_validation/structural/fields" })
+    );
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "../../../source/subsystems/compiler/psi/artifact/wire/codecs/structural/signature_wire" })
+    );
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "../../../source/subsystems/compiler/psi/artifact/wire/foundation_validation/structural/transfers" })
+    );
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "../../../source/subsystems/compiler/psi/artifact/wire/codecs/machines/suspension_wire" })
+    );
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "../../../source/subsystems/compiler/psi/artifact/wire/verification/proofs/theorem_citations" })
+    );
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path {
+            location: "../../../source/subsystems/compiler/psi/artifact/wire/foundation_validation/declarations/unoptimized_behavior"
+        })
+    );
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path {
+            location: "../../../source/subsystems/compiler/psi/artifact/wire/foundation_validation/values/value_foundations"
+        })
+    );
+    _ = builder.tests.group::<|checks|::WireSubpackagesTests::run>();
+}

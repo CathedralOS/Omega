@@ -1,0 +1,132 @@
+use codecs/layout/target_layouts.omg as tlay;
+use codecs/machines/task_activation.omg as tact;
+use codecs/proofs/math_proof_slots.omg as mproof;
+use codecs/providers/installed_interrupts.omg as iint;
+use codecs/sections/contracts/provider_and_schema_catalog.omg as providers;
+use codecs/sections/structure/module_catalog.omg as catalog;
+use codecs/storage/element_view_reads.omg as evr;
+use codecs/storage/establish_reference.omg as estref;
+use codecs/values/semantic_prefix.omg as prefix;
+use foundation_validation/values/declaration_foundations/declaration_foundations.omg as dfound;
+use interface_summary.omg as sec6;
+use loading_and_sections.omg as loading;
+use observation_profile.omg as obs;
+use verification.omg as ver;
+use {psi_declaration_encoding}/wire.omg as dwire;
+use codecs/scalars/scalar_module_declarations.omg as smd;
+use foundation_validation/values/declaration_foundations/entry_contracts.omg as econtract;
+
+public trait WireCodecTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    cond: bool8
+)
+    crashes? Trap {
+    match cond {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_wire_codecs()
+    satisfies WireCodecTests::run
+    crashes? Trap {
+    // interface_summary: valid machine summary passes; zero decl_id fails closed.
+    mutable ms: |sec6|::MachineSummary = |sec6|::machine_summary_zero();
+    assert_true(!|sec6|::machine_summary_valid(ms));
+    ms.decl_id = 1u64;
+    assert_true(|sec6|::machine_summary_valid(ms));
+    assert_true(|sec6|::MACHINE_ENTRY_BYTES == |sec6|::MACHINE_RECORD_BYTES + 32u64);
+
+    // loading_and_sections: default limits admit input; exceeded cap fails closed.
+    mutable lim: |loading|::PsiLoadLimits = |loading|::psi_load_limits_default();
+    let ok_open: |loading|::LoadAccountOpenResult = |loading|::load_account_open(lim, 64u64);
+    assert_true(ok_open.status == |loading|::LOAD_OK);
+    let ok_charge: |loading|::LoadChargeResult = |loading|::load_account_charge(ok_open.account, 10u64);
+    assert_true(ok_charge.status == |loading|::LOAD_OK && ok_charge.account.used == 10u64);
+    lim.has_max_input_bytes = true;
+    lim.max_input_bytes = 32u64;
+    let bad_open: |loading|::LoadAccountOpenResult = |loading|::load_account_open(lim, 64u64);
+    assert_true(bad_open.status == |loading|::LOAD_ERR_INPUT_TOO_LARGE);
+
+    // observation_profile: bool schema passes; zero-bit unsigned fails closed.
+    assert_true(|obs|::obs_validate_scalar_schema(|obs|::OBS_SCALAR_BOOL, 1u16) == |obs|::OBS_OK);
+    assert_true(|obs|::obs_validate_scalar_schema(|obs|::OBS_SCALAR_FIXED_UNSIGNED, 0u16) == |obs|::OBS_ERR_INVALID_SCALAR_SCHEMA);
+    let empty_args: [|obs|::ObservationInputArg; 0] = [];
+    assert_true(!|obs|::obs_is_port_write_arguments(@empty_args[..]));
+
+    // verification: strictly increasing citation keys pass; unsorted fails closed.
+    let ok_keys: [|ver|::TheoremCitationKey; 2] = [
+        |ver|::TheoremCitationKey { machine_id: 1u64, site_op_id: 1u64, proof_position: 0u32 },
+        |ver|::TheoremCitationKey { machine_id: 1u64, site_op_id: 1u64, proof_position: 1u32 }
+    ];
+    let bad_keys: [|ver|::TheoremCitationKey; 2] = [
+        |ver|::TheoremCitationKey { machine_id: 1u64, site_op_id: 2u64, proof_position: 0u32 },
+        |ver|::TheoremCitationKey { machine_id: 1u64, site_op_id: 1u64, proof_position: 0u32 }
+    ];
+    assert_true(|ver|::validate_citation_order(@ok_keys[..]) == |ver|::VERIFY_OK);
+    assert_true(|ver|::validate_citation_order(@bad_keys[..]) != |ver|::VERIFY_OK);
+
+    // target_layouts: empty model validates cleanly.
+    let tl_mod: |tlay|::TargetLayoutsModel = zero_value::<|tlay|::TargetLayoutsModel>();
+    mutable tl_scratch: |tlay|::TargetLayoutsScratch = zero_value::<|tlay|::TargetLayoutsScratch>();
+    assert_true(|tlay|::tl_validate_module(@tl_mod, @mutable tl_scratch) == |tlay|::TL_OK);
+
+    // task_activation: empty module validates cleanly.
+    let ta_mod: |tact|::TaskActivationModule = zero_value::<|tact|::TaskActivationModule>();
+    mutable ta_scratch: |tact|::TaskActivationScratch = zero_value::<|tact|::TaskActivationScratch>();
+    assert_true(|tact|::ta_validate_module(@ta_mod, @mutable ta_scratch) == |tact|::TA_OK);
+
+    // math_proof_slots: sentinel-only table [0] passes; empty table fails closed.
+    mutable mp_scratch: |mproof|::MpSlotScratch = zero_value::<|mproof|::MpSlotScratch>();
+    let valid_ids: [u64; 1] = [0u64];
+    let empty_ids: [u64; 0] = [];
+    assert_true(|mproof|::mp_validate_identity_table(@valid_ids[..], @mutable mp_scratch) == 0u8);
+    assert_true(|mproof|::mp_validate_identity_table(@empty_ids[..], @mutable mp_scratch) != 0u8);
+
+    // installed_interrupts: empty install/reg/callback tables pass cleanly.
+    mutable ii_scratch: |iint|::InstalledInterruptsScratch = zero_value::<|iint|::InstalledInterruptsScratch>();
+    let empty_calls: [|iint|::InterruptInstallCall; 0] = [];
+    let empty_cb_ids: [u32; 0] = [];
+    let empty_regs: [|iint|::InterruptRegistrationSpec; 0] = [];
+    let empty_cbs: [|iint|::InterruptCallbackSpec; 0] = [];
+    assert_true(|iint|::ii_validate_installed_interrupts(@empty_calls[..], @empty_cb_ids[..], @empty_regs[..], @empty_cbs[..], @mutable ii_scratch) == |iint|::II_OK);
+
+    // scalar_module_declarations: zero count succeeds; truncated buffer fails closed.
+    let empty_bytes: [u8; 0] = [];
+    mutable widths: [u16; 1] = [0u16];
+    assert_true(|smd|::fixed_unsigned_widths(@empty_bytes[..], 0u64, @mutable widths[..]));
+    assert_true(!|smd|::fixed_unsigned_widths(@empty_bytes[..], 1u64, @mutable widths[..]));
+
+    // 12-13. element_view_reads & establish_reference: empty buffer decode fails closed.
+    mutable reader: |dwire|::WireReader = zero_value::<|dwire|::WireReader>();
+    mutable evr_op: |evr|::ElementViewRead = zero_value::<|evr|::ElementViewRead>();
+    mutable est_op: |estref|::EstablishReference = zero_value::<|estref|::EstablishReference>();
+    assert_true(|evr|::decode_element_view_read(@mutable reader, @empty_bytes[..], @mutable evr_op) != 0u8);
+    assert_true(|estref|::decode_establish_reference(@mutable reader, @empty_bytes[..], @mutable est_op) != 0u8);
+
+    // declaration_foundations: empty domains/routes/types validate cleanly.
+    let empty_doms: [|dfound|::DomainDecl; 0] = [];
+    let empty_routes: [|dfound|::IssuerRoute; 0] = [];
+    assert_true(|dfound|::validate_domains(@empty_doms[..], @empty_routes[..], @empty_ids[..]) == |dfound|::OK);
+
+    // entry_contracts: empty reference tables validate cleanly.
+    let empty_names: [|prefix|::IdentitySlot; 0] = [];
+    let empty_schemas: [|providers|::ServiceSchemaRow; 0] = [];
+    let empty_entries: [|providers|::ProgramEntryContractRow; 0] = [];
+    let empty_selections: [|providers|::ProviderSelectionRow; 0] = [];
+    let empty_machines: [|catalog|::MachineEntryRow; 0] = [];
+    assert_true(|econtract|::validate_references(
+        @empty_bytes[..],
+        @empty_names[..],
+        @empty_schemas[..],
+        @empty_entries[..],
+        @empty_selections[..],
+        @empty_machines[..]
+    ));
+}

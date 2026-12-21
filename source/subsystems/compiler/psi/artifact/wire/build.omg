@@ -37,7 +37,7 @@ use codecs/sections/calling/callable_and_contract_catalog_test.omg as callable_c
 use codecs/sections/contracts/prelude_and_proof_scope_catalog_test.omg as prelude_tests;
 use codecs/sections/structure/module_catalog_test.omg as module_catalog_tests;
 use codecs/structural/structural_operation_encode_test.omg as structural_op_encode_tests;
-use wire_subpackages_test.omg as wire_sub_tests;
+use wire_codecs_test.omg as codec_tests;
 use debug_map_test.omg as dbg_map_tests;
 
 machine build(
@@ -63,40 +63,7 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "foundation_validation/structural/type_foundations" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "codecs/structural/type_wire" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "codecs/machines/terminator_wire" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "codecs/calls/boundary_application_wire" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "codecs/machines/assembly_exit" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "codecs/machines/suspension_wire" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "codecs/proofs/proof_params_and_borrows" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "codecs/proofs/proof_scope_wire" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "codecs/scalars/condition_wire" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "codecs/scalars/predicate_wire" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "codecs/storage/atomic_operations" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "codecs/structural/signature_wire" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "codecs/values/module_wire" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "contract_forms/calls/contract_forms" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "foundation_validation/calls/boundary_contracts" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "foundation_validation/calls/call_foundations" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "foundation_validation/calls/callable_contracts" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "foundation_validation/calls/calling_signatures" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "foundation_validation/declarations/native_layouts" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "foundation_validation/declarations/unoptimized_behavior" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "foundation_validation/machines/machine_foundations" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "foundation_validation/machines/operation_validation" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "foundation_validation/scalars/applications" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "foundation_validation/scalars/fields" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "foundation_validation/storage/element_views" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "foundation_validation/storage/storage_foundations" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "foundation_validation/structural/fields" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "foundation_validation/structural/transfers" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "foundation_validation/values/byte_sequences" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "foundation_validation/values/case_path_foundations" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "foundation_validation/values/opaque_representations" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "foundation_validation/values/value_foundations" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "semantic_module/canonical_order" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "semantic_module/providers/provider_candidate_wire" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "verification/proofs/obligation_evidence" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "verification/proofs/theorem_citations" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "verification/values/identity_formations" }));
     _ = builder.tests.group::<|fvtest|::FoundationValidationTests::run>();
     _ = builder.tests.group::<|dftest|::DeclarationFoundationsTests::run>();
     _ = builder.tests.group::<|wtest|::PsiArtifactWireTests::run>();
@@ -135,6 +102,6 @@ machine build(
     _ = builder.tests.group::<|callable_catalog_tests|::CallableAndContractCatalogTests::run>();
     _ = builder.tests.group::<|module_catalog_tests|::ModuleCatalogTests::run>();
     _ = builder.tests.group::<|structural_op_encode_tests|::StructuralOperationEncodeTests::run>();
-    _ = builder.tests.group::<|wire_sub_tests|::WireSubpackagesTests::run>();
+    _ = builder.tests.group::<|codec_tests|::WireCodecTests::run>();
     _ = builder.tests.group::<|dbg_map_tests|::DebugMapTests::run>();
 }
