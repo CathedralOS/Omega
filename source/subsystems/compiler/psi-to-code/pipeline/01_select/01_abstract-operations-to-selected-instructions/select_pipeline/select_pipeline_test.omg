@@ -146,21 +146,27 @@ public machine test_fuses_shifted_alu_on_aarch64_and_preserves_pair_on_x86_64(
     satisfies SelectPipelineTests::run
     crashes? Trap {
     seed_shifted_add_abstract(@mutable bufs.abstract_program, |abstract_ir|::TARGET_ARCH_AARCH64);
-    require_ok(|stage01|::select_abstract_operations(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program) == |selected_ir|::SELECT_OK);
+    require_ok(|stage01|::select_range(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program, 0, bufs.abstract_program.function_count) == |selected_ir|::SELECT_OK);
     verify_fused_add(@bufs.selected_program, 3u8);
 
     // Bits 7:6 distinguish LSR and ASR from LSL with the same count.
     bufs.abstract_program.operations[0u64].shift_site.right = true;
-    require_ok(|stage01|::select_abstract_operations(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program) == |selected_ir|::SELECT_OK);
+    require_ok(|stage01|::select_range(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program, 0, bufs.abstract_program.function_count) == |selected_ir|::SELECT_OK);
     verify_fused_add(@bufs.selected_program, 67u8);
     bufs.abstract_program.operations[0u64].result_scalar_type = |abstract_ir|::SCALAR_TYPE_I64;
     bufs.abstract_program.operations[1u64].result_scalar_type = |abstract_ir|::SCALAR_TYPE_I64;
     bufs.abstract_program.functions[0u64].signature.result_scalar_type = |abstract_ir|::SCALAR_TYPE_I64;
-    require_ok(|stage01|::select_abstract_operations(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program) == |selected_ir|::SELECT_OK);
+    require_ok(|stage01|::select_range(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program, 0, bufs.abstract_program.function_count) == |selected_ir|::SELECT_OK);
     verify_fused_add(@bufs.selected_program, 131u8);
 
     seed_shifted_add_abstract(@mutable bufs.abstract_program, |abstract_ir|::TARGET_ARCH_X86_64);
-    let x64_status: u32 = |stage01|::select_abstract_operations(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program);
+    let x64_status: u32 = |stage01|::select_range(
+        @bufs.abstract_program,
+        all_opt_selections(),
+        @mutable bufs.selected_program,
+        0,
+        bufs.abstract_program.function_count
+    );
     require_ok(x64_status == |selected_ir|::SELECT_OK);
     require_ok(bufs.selected_program.admitted);
     require_ok(bufs.selected_program.shifted_alu_fusions == 0u64);
@@ -189,7 +195,7 @@ public machine test_fuses_shifted_alu_on_aarch64_and_preserves_pair_on_x86_64(
         ..
     };
     bufs.abstract_program.terminators[0u64].value_id = 4u64;
-    require_ok(|stage01|::select_abstract_operations(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program) == |selected_ir|::SELECT_OK);
+    require_ok(|stage01|::select_range(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program, 0, bufs.abstract_program.function_count) == |selected_ir|::SELECT_OK);
     require_ok(bufs.selected_program.instruction_count == 3u64);
     require_ok(bufs.selected_program.instructions[0u64].opcode == |selected_ir|::SEL_OP_SHL_RI);
     require_ok(bufs.selected_program.instructions[0u64].destination_vreg == 2u64);
@@ -197,7 +203,7 @@ public machine test_fuses_shifted_alu_on_aarch64_and_preserves_pair_on_x86_64(
 
     // With the second use removed, the add can fold the shift again.
     bufs.abstract_program.operations[2u64].right_value_id = 1u64;
-    require_ok(|stage01|::select_abstract_operations(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program) == |selected_ir|::SELECT_OK);
+    require_ok(|stage01|::select_range(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program, 0, bufs.abstract_program.function_count) == |selected_ir|::SELECT_OK);
     require_ok(bufs.selected_program.instruction_count == 2u64);
     require_ok(bufs.selected_program.instructions[0u64].opcode == |selected_ir|::SEL_OP_SHIFTED_ALU_RR);
     require_ok(bufs.selected_program.instructions[1u64].source_right_vreg == 1u64);
@@ -220,12 +226,12 @@ public machine test_fuses_shifted_alu_on_aarch64_and_preserves_pair_on_x86_64(
         ..
     };
     bufs.abstract_program.operations[2].right_value_id = 2;
-    require_ok(|stage01|::select_abstract_operations(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program) == |selected_ir|::SELECT_OK);
+    require_ok(|stage01|::select_range(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program, 0, bufs.abstract_program.function_count) == |selected_ir|::SELECT_OK);
     require_ok(bufs.selected_program.blocks[0].instructions_len == 2);
     require_ok(bufs.selected_program.instructions[0].opcode == |selected_ir|::SEL_OP_SHL_RI);
     require_ok(bufs.selected_program.instructions[2].source_right_vreg == 2);
     bufs.abstract_program.operations[2].right_value_id = 1;
-    require_ok(|stage01|::select_abstract_operations(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program) == |selected_ir|::SELECT_OK);
+    require_ok(|stage01|::select_range(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program, 0, bufs.abstract_program.function_count) == |selected_ir|::SELECT_OK);
     require_ok(bufs.selected_program.blocks[0].instructions_len == 1);
     require_ok(bufs.selected_program.instructions[0].opcode == |selected_ir|::SEL_OP_SHIFTED_ALU_RR);
 }
@@ -239,10 +245,10 @@ public machine test_selection_retains_the_last_abstract_register(
     let last: u64 = |abstract_ir|::MAX_ABSTRACT_VREGS - 1;
     bufs.abstract_program.operations[1].result_value_id = last;
     bufs.abstract_program.terminators[0].value_id = last;
-    require_ok(|stage01|::select_abstract_operations(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program) == |selected_ir|::SELECT_OK);
+    require_ok(|stage01|::select_range(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program, 0, bufs.abstract_program.function_count) == |selected_ir|::SELECT_OK);
     bufs.abstract_program.operations[1].result_value_id = |selected_ir|::MAX_SELECTED_VREGS;
     bufs.abstract_program.terminators[0].value_id = |selected_ir|::MAX_SELECTED_VREGS;
-    require_ok(|stage01|::select_abstract_operations(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program) == |selected_ir|::SELECT_REFUSAL_CAPACITY);
+    require_ok(|stage01|::select_range(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program, 0, bufs.abstract_program.function_count) == |selected_ir|::SELECT_REFUSAL_CAPACITY);
 }
 
 public machine test_refuses_unadmitted_and_invalid_operand_or_reg_class(
@@ -251,18 +257,48 @@ public machine test_refuses_unadmitted_and_invalid_operand_or_reg_class(
     satisfies SelectPipelineTests::run
     crashes? Trap {
     seed_shifted_add_abstract(@mutable bufs.abstract_program, |abstract_ir|::TARGET_ARCH_X86_64);
+    require_ok(|stage01|::select_range(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program, 0, 1) == |selected_ir|::SELECT_OK);
+    require_ok(bufs.selected_program.instruction_count > 0 && bufs.selected_program.vreg_count > 0);
+    bufs.selected_program.external_imports.count = 1;
+    bufs.selected_program.external_imports.name_len = 3;
+    bufs.selected_program.external_imports.has_process_exit = true;
+    bufs.selected_program.branch_fusions = 1;
+    let empty_range: u32 = |stage01|::select_range(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program, 1, 1);
+    require_ok(empty_range == |selected_ir|::SELECT_REFUSAL_EMPTY_PROGRAM && !bufs.selected_program.admitted);
+    require_ok(bufs.selected_program.function_count == 0 && bufs.selected_program.block_count == 0 && bufs.selected_program.instruction_count == 0);
+    require_ok(bufs.selected_program.vreg_count == 0 && bufs.selected_program.branch_fusions == 0 && bufs.selected_program.published_flag_units == 0);
+    require_ok(bufs.selected_program.external_imports.count == 0 && bufs.selected_program.external_imports.name_len == 0 && !bufs.selected_program.external_imports.has_process_exit);
+
     bufs.abstract_program.admitted = false;
-    let unadmitted: u32 = |stage01|::select_abstract_operations(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program);
+    let unadmitted: u32 = |stage01|::select_range(
+        @bufs.abstract_program,
+        all_opt_selections(),
+        @mutable bufs.selected_program,
+        0,
+        bufs.abstract_program.function_count
+    );
     require_ok(unadmitted == |selected_ir|::SELECT_REFUSAL_NOT_ADMITTED);
 
     seed_shifted_add_abstract(@mutable bufs.abstract_program, |abstract_ir|::TARGET_ARCH_X86_64);
     bufs.abstract_program.operations[0u64].left_value_id = 55u64;
-    let bad_op: u32 = |stage01|::select_abstract_operations(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program);
+    let bad_op: u32 = |stage01|::select_range(
+        @bufs.abstract_program,
+        all_opt_selections(),
+        @mutable bufs.selected_program,
+        0,
+        bufs.abstract_program.function_count
+    );
     require_ok(bad_op == |selected_ir|::SELECT_REFUSAL_INVALID_OPERAND);
 
     seed_shifted_add_abstract(@mutable bufs.abstract_program, |abstract_ir|::TARGET_ARCH_X86_64);
     bufs.abstract_program.operations[0u64].register_class = 9u8;
-    let bad_rc: u32 = |stage01|::select_abstract_operations(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program);
+    let bad_rc: u32 = |stage01|::select_range(
+        @bufs.abstract_program,
+        all_opt_selections(),
+        @mutable bufs.selected_program,
+        0,
+        bufs.abstract_program.function_count
+    );
     require_ok(bad_rc == |selected_ir|::SELECT_REFUSAL_INVALID_REG_CLASS);
 
     // Unencodable immediate falling back to ADD_RR must reject an undefined right_value_id.
@@ -270,7 +306,13 @@ public machine test_refuses_unadmitted_and_invalid_operand_or_reg_class(
     bufs.abstract_program.operations[1u64].has_immediate = true;
     bufs.abstract_program.operations[1u64].immediate_magnitude = 100000u64;
     bufs.abstract_program.operations[1u64].right_value_id = 42u64;
-    let bad_imm_fallback: u32 = |stage01|::select_abstract_operations(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program);
+    let bad_imm_fallback: u32 = |stage01|::select_range(
+        @bufs.abstract_program,
+        all_opt_selections(),
+        @mutable bufs.selected_program,
+        0,
+        bufs.abstract_program.function_count
+    );
     require_ok(bad_imm_fallback == |selected_ir|::SELECT_REFUSAL_INVALID_OPERAND);
 
     // Pure 64-bit immediate with no RHS vreg (`right_value_id == 0`, e.g. bitwise NOT via XOR ~0)
@@ -280,20 +322,38 @@ public machine test_refuses_unadmitted_and_invalid_operand_or_reg_class(
     bufs.abstract_program.operations[1u64].has_immediate = true;
     bufs.abstract_program.operations[1u64].immediate_magnitude = 18446744073709551615u64;
     bufs.abstract_program.operations[1u64].right_value_id = 0u64;
-    let pure_not_a64: u32 = |stage01|::select_abstract_operations(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program);
+    let pure_not_a64: u32 = |stage01|::select_range(
+        @bufs.abstract_program,
+        all_opt_selections(),
+        @mutable bufs.selected_program,
+        0,
+        bufs.abstract_program.function_count
+    );
     require_ok(pure_not_a64 == |selected_ir|::SELECT_OK && bufs.selected_program.admitted);
     require_ok(|selected_ir|::selected_program_has_opcode(@bufs.selected_program, |selected_ir|::SEL_OP_XOR_RI));
 
     // Return-value terminator referencing an undefined vreg must fail closed.
     seed_shifted_add_abstract(@mutable bufs.abstract_program, |abstract_ir|::TARGET_ARCH_X86_64);
     bufs.abstract_program.terminators[0u64].value_id = 55u64;
-    let bad_ret_val: u32 = |stage01|::select_abstract_operations(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program);
+    let bad_ret_val: u32 = |stage01|::select_range(
+        @bufs.abstract_program,
+        all_opt_selections(),
+        @mutable bufs.selected_program,
+        0,
+        bufs.abstract_program.function_count
+    );
     require_ok(bad_ret_val == |selected_ir|::SELECT_REFUSAL_INVALID_OPERAND);
 
     // Unknown terminator_kind must fail closed instead of falling through to conditional branch.
     seed_shifted_add_abstract(@mutable bufs.abstract_program, |abstract_ir|::TARGET_ARCH_X86_64);
     bufs.abstract_program.terminators[0u64].terminator_kind = 99u8;
-    let bad_term_kind: u32 = |stage01|::select_abstract_operations(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program);
+    let bad_term_kind: u32 = |stage01|::select_range(
+        @bufs.abstract_program,
+        all_opt_selections(),
+        @mutable bufs.selected_program,
+        0,
+        bufs.abstract_program.function_count
+    );
     require_ok(bad_term_kind == |selected_ir|::SELECT_REFUSAL_UNSUPPORTED_OP);
 }
 
@@ -333,7 +393,7 @@ public machine test_each_selected_function_range_owns_only_its_literal_bytes(
     require_ok(bufs.selected_program.literals.count == 2 && bufs.selected_program.literals.bytes[0] == 98 && bufs.selected_program.literals.bytes[1] == 99);
 
     bufs.abstract_program.operations[1].literal.length = 3;
-    require_ok(|stage01|::select_abstract_operations(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program) == |selected_ir|::SELECT_REFUSAL_INVALID_OPERAND);
+    require_ok(|stage01|::select_range(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program, 0, bufs.abstract_program.function_count) == |selected_ir|::SELECT_REFUSAL_INVALID_OPERAND);
     require_ok(!bufs.selected_program.admitted && bufs.selected_program.literals.count == 0);
 }
 
@@ -364,7 +424,7 @@ public machine test_field_selection_preserves_addresses_and_checks_both_store_op
         ..
     };
     bufs.abstract_program.terminators[0].value_id = 3;
-    require_ok(|stage01|::select_abstract_operations(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program) == |selected_ir|::SELECT_OK);
+    require_ok(|stage01|::select_range(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program, 0, bufs.abstract_program.function_count) == |selected_ir|::SELECT_OK);
     let store: |selected_ir|::SelectedInstructionEntry = bufs.selected_program.instructions[0];
     let load: |selected_ir|::SelectedInstructionEntry = bufs.selected_program.instructions[1];
     require_ok(store.opcode == |selected_ir|::SEL_OP_STORE_MEM && store.source_left_vreg == 1 && store.source_right_vreg == 2);
@@ -373,10 +433,10 @@ public machine test_field_selection_preserves_addresses_and_checks_both_store_op
     require_ok(load.memory_offset == 48 && load.memory_width_bytes == 8 && load.memory_offset_folded && load.memory_direct_offset_required);
     // The load defines register 3 only after the store.
     bufs.abstract_program.operations[0].right_value_id = 3;
-    require_ok(|stage01|::select_abstract_operations(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program) == |selected_ir|::SELECT_REFUSAL_INVALID_OPERAND);
+    require_ok(|stage01|::select_range(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program, 0, bufs.abstract_program.function_count) == |selected_ir|::SELECT_REFUSAL_INVALID_OPERAND);
     bufs.abstract_program.operations[0].right_value_id = 2;
     bufs.abstract_program.operations[0].left_value_id = 3;
-    require_ok(|stage01|::select_abstract_operations(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program) == |selected_ir|::SELECT_REFUSAL_INVALID_OPERAND);
+    require_ok(|stage01|::select_range(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program, 0, bufs.abstract_program.function_count) == |selected_ir|::SELECT_REFUSAL_INVALID_OPERAND);
 }
 
 public machine test_integer_conversion_selects_from_the_source_carrier(
@@ -397,21 +457,21 @@ public machine test_integer_conversion_selects_from_the_source_carrier(
     };
     bufs.abstract_program.facts.rows[0] = operation_fact(3, 13);
     bufs.abstract_program.facts.count = 1;
-    require_ok(|stage01|::select_abstract_operations(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program) == |selected_ir|::SELECT_REFUSAL_MISSING_OBLIGATION);
+    require_ok(|stage01|::select_range(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program, 0, bufs.abstract_program.function_count) == |selected_ir|::SELECT_REFUSAL_MISSING_OBLIGATION);
     bufs.abstract_program.facts.rows[0] = operation_fact(2, 13);
-    require_ok(|stage01|::select_abstract_operations(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program) == |selected_ir|::SELECT_OK);
+    require_ok(|stage01|::select_range(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program, 0, bufs.abstract_program.function_count) == |selected_ir|::SELECT_OK);
     require_ok(bufs.selected_program.instructions[1].opcode == |selected_ir|::SEL_OP_COPY_I64);
     bufs.abstract_program.operations[1].left_value_id = 1;
     bufs.abstract_program.operations[1].conversion.source_type = |abstract_ir|::SCALAR_TYPE_I16;
-    require_ok(|stage01|::select_abstract_operations(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program) == |selected_ir|::SELECT_OK);
+    require_ok(|stage01|::select_range(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program, 0, bufs.abstract_program.function_count) == |selected_ir|::SELECT_OK);
     require_ok(bufs.selected_program.instructions[1].opcode == |selected_ir|::SEL_OP_SEXT_I16);
     bufs.abstract_program.operations[1].operation_kind = |abstract_ir|::ADMIT_OP_INTEGER_WIDEN;
     bufs.abstract_program.operations[1].conversion.obligation = 0;
     bufs.abstract_program.facts.count = 0;
-    require_ok(|stage01|::select_abstract_operations(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program) != |selected_ir|::SELECT_OK);
+    require_ok(|stage01|::select_range(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program, 0, bufs.abstract_program.function_count) != |selected_ir|::SELECT_OK);
     bufs.abstract_program.operations[1].conversion.source_type = |abstract_ir|::SCALAR_TYPE_U8;
     bufs.abstract_program.operations[1].result_scalar_type = |abstract_ir|::SCALAR_TYPE_U64;
-    require_ok(|stage01|::select_abstract_operations(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program) == |selected_ir|::SELECT_OK);
+    require_ok(|stage01|::select_range(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program, 0, bufs.abstract_program.function_count) == |selected_ir|::SELECT_OK);
     require_ok(bufs.selected_program.instructions[1].opcode == |selected_ir|::SEL_OP_ZEXT_U8);
 }
 
@@ -475,7 +535,13 @@ public machine test_select_saturating_arithmetic_and_signed_div(
     bufs.abstract_program.facts.rows[1] = operation_fact(5, 39);
     bufs.abstract_program.facts.count = 2;
     bufs.abstract_program.terminators[0u64].value_id = 6u64;
-    let ok_status: u32 = |stage01|::select_abstract_operations(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program);
+    let ok_status: u32 = |stage01|::select_range(
+        @bufs.abstract_program,
+        all_opt_selections(),
+        @mutable bufs.selected_program,
+        0,
+        bufs.abstract_program.function_count
+    );
     require_ok(ok_status == |selected_ir|::SELECT_OK);
     require_ok(bufs.selected_program.shifted_alu_fusions == 0u64);
     require_ok(bufs.selected_program.instructions[1u64].opcode == |selected_ir|::SEL_OP_SATURATING_INTEGER && bufs.selected_program.instructions[1u64].writes_flags);
@@ -489,7 +555,7 @@ public machine test_select_saturating_arithmetic_and_signed_div(
 
     bufs.abstract_program.operations[3].arithmetic.policy = |integer|::OVERFLOW_WRAPPING;
     bufs.abstract_program.operations[4].arithmetic.policy = |integer|::OVERFLOW_WRAPPING;
-    require_ok(|stage01|::select_abstract_operations(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program) == |selected_ir|::SELECT_OK);
+    require_ok(|stage01|::select_range(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program, 0, bufs.abstract_program.function_count) == |selected_ir|::SELECT_OK);
     require_ok(bufs.selected_program.instructions[3].auxiliary_kind == |selected_ir|::SEL_DIV_WRAPPING_SIGNED);
     require_ok(bufs.selected_program.instructions[4].auxiliary_kind == |selected_ir|::SEL_DIV_UNSIGNED);
 
@@ -497,46 +563,52 @@ public machine test_select_saturating_arithmetic_and_signed_div(
     seed_shifted_add_abstract(@mutable bufs.abstract_program, |abstract_ir|::TARGET_ARCH_X86_64);
     bufs.abstract_program.operations[1u64].arithmetic.policy = |integer|::OVERFLOW_SATURATING;
     bufs.abstract_program.operations[1u64].result_scalar_type = |abstract_ir|::SCALAR_TYPE_U32;
-    let narrow_sat: u32 = |stage01|::select_abstract_operations(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program);
+    let narrow_sat: u32 = |stage01|::select_range(
+        @bufs.abstract_program,
+        all_opt_selections(),
+        @mutable bufs.selected_program,
+        0,
+        bufs.abstract_program.function_count
+    );
     require_ok(narrow_sat == |selected_ir|::SELECT_OK);
     require_ok(bufs.selected_program.instructions[1].opcode == |selected_ir|::SEL_OP_SATURATING_INTEGER);
     require_ok(bufs.selected_program.instructions[1].saturating.carrier == |arithmetic|::SAT_U32);
     // A nonstandard integer uses the word operation, followed by a
     // branchless clamp to the exact source interval.
     bufs.abstract_program.operations[1].result_scalar_type = |abstract_ir|::integer_type(24, false);
-    require_ok(|stage01|::select_abstract_operations(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program) == |selected_ir|::SELECT_OK);
+    require_ok(|stage01|::select_range(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program, 0, bufs.abstract_program.function_count) == |selected_ir|::SELECT_OK);
     require_ok(bufs.selected_program.instructions[3].opcode == |selected_ir|::SEL_OP_SATURATING_INTEGER && bufs.selected_program.instructions[3].saturating.carrier == |arithmetic|::SAT_U64);
     require_ok(bufs.selected_program.instructions[5].immediate_value == 16777215);
     require_ok(bufs.selected_program.instructions[11].opcode == |selected_ir|::SEL_OP_XOR_RR && bufs.selected_program.instructions[11].destination_vreg == 3);
     bufs.abstract_program.operations[1].result_scalar_type = |abstract_ir|::integer_type(7, true);
-    require_ok(|stage01|::select_abstract_operations(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program) == |selected_ir|::SELECT_OK);
+    require_ok(|stage01|::select_range(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program, 0, bufs.abstract_program.function_count) == |selected_ir|::SELECT_OK);
     require_ok(bufs.selected_program.instructions[3].saturating.carrier == |arithmetic|::SAT_I64);
     require_ok(bufs.selected_program.instructions[5].immediate_value == 18446744073709551552u64 && bufs.selected_program.instructions[12].immediate_value == 63);
     require_ok(bufs.selected_program.instructions[18].opcode == |selected_ir|::SEL_OP_XOR_RR && bufs.selected_program.instructions[18].destination_vreg == 3);
     bufs.abstract_program.operations[1].result_scalar_type = |abstract_ir|::SCALAR_TYPE_BOOL;
-    require_ok(|stage01|::select_abstract_operations(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program) == |selected_ir|::SELECT_REFUSAL_UNSUPPORTED_OP);
+    require_ok(|stage01|::select_range(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program, 0, bufs.abstract_program.function_count) == |selected_ir|::SELECT_REFUSAL_UNSUPPORTED_OP);
 
     seed_shifted_add_abstract(@mutable bufs.abstract_program, |abstract_ir|::TARGET_ARCH_ALPHA);
     bufs.abstract_program.operations[1].arithmetic.policy = |integer|::OVERFLOW_SATURATING;
     bufs.abstract_program.operations[1].arithmetic.operator = |integer|::OP_MULTIPLY;
     bufs.abstract_program.operations[1].result_scalar_type = |abstract_ir|::SCALAR_TYPE_U32;
-    require_ok(|stage01|::select_abstract_operations(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program) == |selected_ir|::SELECT_OK);
+    require_ok(|stage01|::select_range(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program, 0, bufs.abstract_program.function_count) == |selected_ir|::SELECT_OK);
     require_ok(bufs.selected_program.instructions[1].opcode == |selected_ir|::SEL_OP_SATURATING_INTEGER && !bufs.selected_program.instructions[1].writes_flags);
     require_ok(bufs.selected_program.instructions[1].saturating.operation == |arithmetic|::SAT_OP_MULTIPLY && bufs.selected_program.instructions[1].saturating.carrier == |arithmetic|::SAT_U32);
     bufs.abstract_program.operations[1].result_scalar_type = |abstract_ir|::SCALAR_TYPE_U64;
-    require_ok(|stage01|::select_abstract_operations(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program) == |selected_ir|::SELECT_OK);
+    require_ok(|stage01|::select_range(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program, 0, bufs.abstract_program.function_count) == |selected_ir|::SELECT_OK);
     require_ok(bufs.selected_program.instructions[1].opcode == |selected_ir|::SEL_OP_SATURATING_INTEGER && !bufs.selected_program.instructions[1].writes_flags);
     require_ok(bufs.selected_program.instructions[1].saturating.operation == |arithmetic|::SAT_OP_MULTIPLY && bufs.selected_program.instructions[1].saturating.carrier == |arithmetic|::SAT_U64);
     bufs.abstract_program.operations[1].arithmetic.operator = |integer|::OP_DIVIDE;
     bufs.abstract_program.operations[1].arithmetic.obligation = 7;
     bufs.abstract_program.facts.rows[0] = operation_fact(2, 7);
     bufs.abstract_program.facts.count = 1;
-    require_ok(|stage01|::select_abstract_operations(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program) == |selected_ir|::SELECT_OK);
+    require_ok(|stage01|::select_range(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program, 0, bufs.abstract_program.function_count) == |selected_ir|::SELECT_OK);
     require_ok(bufs.selected_program.instructions[1].opcode == |selected_ir|::SEL_OP_SATURATING_INTEGER && !bufs.selected_program.instructions[1].writes_flags);
     require_ok(bufs.selected_program.instructions[1].saturating.operation == |arithmetic|::SAT_OP_DIVIDE && bufs.selected_program.instructions[1].saturating.carrier == |arithmetic|::SAT_U64);
     bufs.abstract_program.operations[1].arithmetic.operator = |integer|::OP_REMAINDER;
     bufs.abstract_program.operations[1].result_scalar_type = |abstract_ir|::SCALAR_TYPE_I64;
-    require_ok(|stage01|::select_abstract_operations(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program) == |selected_ir|::SELECT_OK);
+    require_ok(|stage01|::select_range(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program, 0, bufs.abstract_program.function_count) == |selected_ir|::SELECT_OK);
     require_ok(bufs.selected_program.instructions[1].opcode == |selected_ir|::SEL_OP_SATURATING_INTEGER && !bufs.selected_program.instructions[1].writes_flags);
     require_ok(bufs.selected_program.instructions[1].saturating.operation == |arithmetic|::SAT_OP_REMAINDER && bufs.selected_program.instructions[1].saturating.carrier == |arithmetic|::SAT_I64);
 
@@ -545,7 +617,13 @@ public machine test_select_saturating_arithmetic_and_signed_div(
     bufs.abstract_program.operations[1u64].arithmetic.policy = |integer|::OVERFLOW_SATURATING;
     bufs.abstract_program.operations[1u64].has_immediate = true;
     bufs.abstract_program.operations[1u64].immediate_magnitude = 5u64;
-    let imm_sat: u32 = |stage01|::select_abstract_operations(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program);
+    let imm_sat: u32 = |stage01|::select_range(
+        @bufs.abstract_program,
+        all_opt_selections(),
+        @mutable bufs.selected_program,
+        0,
+        bufs.abstract_program.function_count
+    );
     require_ok(imm_sat == |selected_ir|::SELECT_REFUSAL_UNSUPPORTED_OP);
 
     // The zero-divisor obligation is required even when overflow saturates.
@@ -554,16 +632,22 @@ public machine test_select_saturating_arithmetic_and_signed_div(
     bufs.abstract_program.operations[1u64].arithmetic.obligation = 7;
     bufs.abstract_program.operations[1u64].arithmetic.policy = |integer|::OVERFLOW_SATURATING;
     bufs.abstract_program.facts.count = 0;
-    require_ok(|stage01|::select_abstract_operations(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program) != |selected_ir|::SELECT_OK);
+    require_ok(|stage01|::select_range(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program, 0, bufs.abstract_program.function_count) != |selected_ir|::SELECT_OK);
     bufs.abstract_program.facts.rows[0] = operation_fact(2, 7);
     bufs.abstract_program.facts.count = 1;
-    let sat_div: u32 = |stage01|::select_abstract_operations(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program);
+    let sat_div: u32 = |stage01|::select_range(
+        @bufs.abstract_program,
+        all_opt_selections(),
+        @mutable bufs.selected_program,
+        0,
+        bufs.abstract_program.function_count
+    );
     require_ok(sat_div == |selected_ir|::SELECT_OK);
     require_ok(bufs.selected_program.instructions[1].opcode == |selected_ir|::SEL_OP_SATURATING_INTEGER);
     require_ok(bufs.selected_program.instructions[1].saturating.operation == |arithmetic|::SAT_OP_DIVIDE);
     bufs.abstract_program.operations[1].arithmetic.operator = |integer|::OP_REMAINDER;
     bufs.abstract_program.operations[1].result_scalar_type = |abstract_ir|::SCALAR_TYPE_I64;
-    require_ok(|stage01|::select_abstract_operations(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program) == |selected_ir|::SELECT_OK);
+    require_ok(|stage01|::select_range(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program, 0, bufs.abstract_program.function_count) == |selected_ir|::SELECT_OK);
     require_ok(bufs.selected_program.instructions[1].saturating.operation == |arithmetic|::SAT_OP_REMAINDER);
     require_ok(bufs.selected_program.instructions[1].saturating.carrier == |arithmetic|::SAT_I64 && bufs.selected_program.instructions[1].auxiliary_kind == 0);
 }
@@ -582,10 +666,10 @@ public machine test_constant_normalization_preserves_narrow_integer_types(
         immediate_magnitude: 3,
         ..
     };
-    require_ok(|stage01|::select_abstract_operations(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program) == |selected_ir|::SELECT_OK);
+    require_ok(|stage01|::select_range(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program, 0, bufs.abstract_program.function_count) == |selected_ir|::SELECT_OK);
     require_ok(bufs.selected_program.instructions[0].auxiliary_kind as u64 == |arith_policy|::NORM_SEXT_I8);
     bufs.abstract_program.operations[0].result_scalar_type = |abstract_ir|::SCALAR_TYPE_U16;
-    require_ok(|stage01|::select_abstract_operations(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program) == |selected_ir|::SELECT_OK);
+    require_ok(|stage01|::select_range(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program, 0, bufs.abstract_program.function_count) == |selected_ir|::SELECT_OK);
     require_ok(bufs.selected_program.instructions[0].auxiliary_kind as u64 == |arith_policy|::NORM_ZEXT_U16);
 }
 
@@ -599,37 +683,37 @@ public machine test_immediate_count_uses_the_shifted_value_width(
     bufs.abstract_program.operations[1].result_scalar_type = |abstract_ir|::SCALAR_TYPE_U32;
     bufs.abstract_program.functions[0].signature.result_scalar_type = |abstract_ir|::SCALAR_TYPE_U32;
     bufs.abstract_program.operations[0].immediate_magnitude = 35;
-    require_ok(|stage01|::select_abstract_operations(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program) == |selected_ir|::SELECT_OK);
+    require_ok(|stage01|::select_range(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program, 0, bufs.abstract_program.function_count) == |selected_ir|::SELECT_OK);
     require_ok(bufs.selected_program.instructions[0].shift_amount == 3);
     bufs.abstract_program.operations[0].immediate_negative = true;
-    require_ok(|stage01|::select_abstract_operations(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program) == |selected_ir|::SELECT_OK);
+    require_ok(|stage01|::select_range(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program, 0, bufs.abstract_program.function_count) == |selected_ir|::SELECT_OK);
     require_ok(bufs.selected_program.instructions[0].shift_amount == 29);
     bufs.abstract_program.operations[0].immediate_negative = false;
     bufs.abstract_program.facts.rows[0] = operation_fact(1, 17);
     bufs.abstract_program.facts.count = 1;
     bufs.abstract_program.operations[0].shift = |integer|::shift_policy_exact(17);
     bufs.abstract_program.operations[0].immediate_magnitude = 32;
-    require_ok(|stage01|::select_abstract_operations(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program) == |selected_ir|::SELECT_REFUSAL_INVALID_SHIFT);
+    require_ok(|stage01|::select_range(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program, 0, bufs.abstract_program.function_count) == |selected_ir|::SELECT_REFUSAL_INVALID_SHIFT);
     bufs.abstract_program.operations[0].immediate_magnitude = 31;
-    require_ok(|stage01|::select_abstract_operations(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program) == |selected_ir|::SELECT_OK);
+    require_ok(|stage01|::select_range(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program, 0, bufs.abstract_program.function_count) == |selected_ir|::SELECT_OK);
     require_ok(bufs.selected_program.instructions[0].shift_amount == 31);
 
     // The register class stays the same as the logical width changes.
     bufs.abstract_program.operations[0].result_scalar_type = |abstract_ir|::SCALAR_TYPE_U8;
     bufs.abstract_program.operations[0].immediate_magnitude = 8;
-    require_ok(|stage01|::select_abstract_operations(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program) == |selected_ir|::SELECT_REFUSAL_INVALID_SHIFT);
+    require_ok(|stage01|::select_range(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program, 0, bufs.abstract_program.function_count) == |selected_ir|::SELECT_REFUSAL_INVALID_SHIFT);
     bufs.abstract_program.operations[0].shift = |integer|::shift_policy_wrapping();
     bufs.abstract_program.operations[0].immediate_magnitude = 11;
-    require_ok(|stage01|::select_abstract_operations(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program) == |selected_ir|::SELECT_OK);
+    require_ok(|stage01|::select_range(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program, 0, bufs.abstract_program.function_count) == |selected_ir|::SELECT_OK);
     require_ok(bufs.selected_program.instructions[0].shift_amount == 3);
     bufs.abstract_program.operations[0].immediate_negative = true;
     bufs.abstract_program.operations[0].shift_site.count_type = |abstract_ir|::SCALAR_TYPE_U16;
-    require_ok(|stage01|::select_abstract_operations(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program) == |selected_ir|::SELECT_REFUSAL_INVALID_SHIFT);
+    require_ok(|stage01|::select_range(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program, 0, bufs.abstract_program.function_count) == |selected_ir|::SELECT_REFUSAL_INVALID_SHIFT);
     bufs.abstract_program.operations[0].immediate_negative = false;
     bufs.abstract_program.operations[0].immediate_magnitude = 65536;
-    require_ok(|stage01|::select_abstract_operations(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program) == |selected_ir|::SELECT_REFUSAL_INVALID_SHIFT);
+    require_ok(|stage01|::select_range(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program, 0, bufs.abstract_program.function_count) == |selected_ir|::SELECT_REFUSAL_INVALID_SHIFT);
     bufs.abstract_program.operations[0].immediate_magnitude = 65535;
-    require_ok(|stage01|::select_abstract_operations(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program) == |selected_ir|::SELECT_OK);
+    require_ok(|stage01|::select_range(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program, 0, bufs.abstract_program.function_count) == |selected_ir|::SELECT_OK);
     require_ok(bufs.selected_program.instructions[0].shift_amount == 7);
 }
 
@@ -650,7 +734,7 @@ public machine test_select_normalizes_wrapping_shifts_at_declared_width(
     bufs.abstract_program.operations[0].immediate_magnitude = 0;
     bufs.abstract_program.operations[0].right_value_id = 1;
     bufs.abstract_program.operations[0].shift = |integer|::shift_policy_wrapping();
-    require_ok(|stage01|::select_abstract_operations(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program) == |selected_ir|::SELECT_OK);
+    require_ok(|stage01|::select_range(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program, 0, bufs.abstract_program.function_count) == |selected_ir|::SELECT_OK);
     require_ok(bufs.selected_program.instructions[0].opcode == |selected_ir|::SEL_OP_MOV_IMM64 && bufs.selected_program.instructions[0].immediate_value == 24);
     require_ok(bufs.selected_program.instructions[1].opcode == |selected_ir|::SEL_OP_REM_RR && bufs.selected_program.instructions[1].auxiliary_kind == |selected_ir|::SEL_DIV_SIGNED);
     require_ok(bufs.selected_program.instructions[5].opcode == |selected_ir|::SEL_OP_SHL_RR);
@@ -661,7 +745,7 @@ public machine test_select_normalizes_wrapping_shifts_at_declared_width(
     bufs.abstract_program.operations[0].immediate_negative = true;
     bufs.abstract_program.operations[0].immediate_magnitude = 5;
     bufs.abstract_program.operations[0].right_value_id = 0;
-    require_ok(|stage01|::select_abstract_operations(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program) == |selected_ir|::SELECT_OK);
+    require_ok(|stage01|::select_range(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program, 0, bufs.abstract_program.function_count) == |selected_ir|::SELECT_OK);
     require_ok(bufs.selected_program.instructions[0].shift_amount == 19);
 }
 
@@ -672,40 +756,40 @@ public machine test_select_refuses_malformed_obligation_policies(
     crashes? Trap {
     seed_shifted_add_abstract(@mutable bufs.abstract_program, |abstract_ir|::TARGET_ARCH_X86_64);
     bufs.abstract_program.operations[1].arithmetic.policy = |integer|::OVERFLOW_EXACT;
-    require_ok(|stage01|::select_abstract_operations(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program) == |selected_ir|::SELECT_REFUSAL_UNSUPPORTED_OP);
+    require_ok(|stage01|::select_range(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program, 0, bufs.abstract_program.function_count) == |selected_ir|::SELECT_REFUSAL_UNSUPPORTED_OP);
     bufs.abstract_program.operations[1].arithmetic.obligation = 99;
     bufs.abstract_program.operations[1].psi_operation = 0;
-    require_ok(|stage01|::select_abstract_operations(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program) == |selected_ir|::SELECT_REFUSAL_UNSUPPORTED_OP);
+    require_ok(|stage01|::select_range(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program, 0, bufs.abstract_program.function_count) == |selected_ir|::SELECT_REFUSAL_UNSUPPORTED_OP);
     bufs.abstract_program.operations[1].psi_operation = 4294967301u64;
     bufs.abstract_program.operations[0].shift = |integer|::shift_policy_exact(73);
     bufs.abstract_program.facts.rows[0] = operation_fact(1, 73);
     bufs.abstract_program.facts.rows[1] = operation_fact(4294967301, 99);
     bufs.abstract_program.facts.count = 0;
-    require_ok(|stage01|::select_abstract_operations(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program) == |selected_ir|::SELECT_REFUSAL_MISSING_OBLIGATION);
+    require_ok(|stage01|::select_range(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program, 0, bufs.abstract_program.function_count) == |selected_ir|::SELECT_REFUSAL_MISSING_OBLIGATION);
     require_ok(bufs.selected_program.refusal_site == 0);
     bufs.abstract_program.facts.count = 1;
-    require_ok(|stage01|::select_abstract_operations(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program) == |selected_ir|::SELECT_REFUSAL_MISSING_OBLIGATION);
+    require_ok(|stage01|::select_range(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program, 0, bufs.abstract_program.function_count) == |selected_ir|::SELECT_REFUSAL_MISSING_OBLIGATION);
     require_ok(bufs.selected_program.refusal_site == 1);
     bufs.abstract_program.facts.count = 2;
     bufs.abstract_program.facts.rows[1].
 
     machine = 2;
 
-    require_ok(|stage01|::select_abstract_operations(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program) == |selected_ir|::SELECT_REFUSAL_MISSING_OBLIGATION);
+    require_ok(|stage01|::select_range(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program, 0, bufs.abstract_program.function_count) == |selected_ir|::SELECT_REFUSAL_MISSING_OBLIGATION);
     bufs.abstract_program.facts.rows[1] = operation_fact(4294967301, 99);
     bufs.abstract_program.facts.rows[1].owner_kind = |proof|::OWNER_EDGE;
-    require_ok(|stage01|::select_abstract_operations(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program) == |selected_ir|::SELECT_REFUSAL_MISSING_OBLIGATION);
+    require_ok(|stage01|::select_range(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program, 0, bufs.abstract_program.function_count) == |selected_ir|::SELECT_REFUSAL_MISSING_OBLIGATION);
     bufs.abstract_program.facts.rows[1] = operation_fact(5, 99);
-    require_ok(|stage01|::select_abstract_operations(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program) == |selected_ir|::SELECT_REFUSAL_MISSING_OBLIGATION);
+    require_ok(|stage01|::select_range(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program, 0, bufs.abstract_program.function_count) == |selected_ir|::SELECT_REFUSAL_MISSING_OBLIGATION);
     bufs.abstract_program.facts.rows[1] = operation_fact(4294967301, 100);
-    require_ok(|stage01|::select_abstract_operations(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program) == |selected_ir|::SELECT_REFUSAL_MISSING_OBLIGATION);
+    require_ok(|stage01|::select_range(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program, 0, bufs.abstract_program.function_count) == |selected_ir|::SELECT_REFUSAL_MISSING_OBLIGATION);
     bufs.abstract_program.facts.rows[1] = operation_fact(4294967301, 99);
-    require_ok(|stage01|::select_abstract_operations(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program) == |selected_ir|::SELECT_OK);
+    require_ok(|stage01|::select_range(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program, 0, bufs.abstract_program.function_count) == |selected_ir|::SELECT_OK);
     bufs.abstract_program.operations[0].shift.obligation = 0;
-    require_ok(|stage01|::select_abstract_operations(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program) == |selected_ir|::SELECT_REFUSAL_UNSUPPORTED_OP);
+    require_ok(|stage01|::select_range(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program, 0, bufs.abstract_program.function_count) == |selected_ir|::SELECT_REFUSAL_UNSUPPORTED_OP);
     bufs.abstract_program.operations[0].shift = |integer|::shift_policy_wrapping();
     bufs.abstract_program.operations[1].arithmetic.policy = |integer|::OVERFLOW_WRAPPING;
-    require_ok(|stage01|::select_abstract_operations(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program) == |selected_ir|::SELECT_REFUSAL_UNSUPPORTED_OP);
+    require_ok(|stage01|::select_range(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program, 0, bufs.abstract_program.function_count) == |selected_ir|::SELECT_REFUSAL_UNSUPPORTED_OP);
 }
 
 public machine test_select_zext_and_sext_widths(
@@ -772,7 +856,7 @@ public machine test_select_zext_and_sext_widths(
         ..
     };
     bufs.abstract_program.terminators[0u64].value_id = 7u64;
-    let ok: u32 = |stage01|::select_abstract_operations(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program);
+    let ok: u32 = |stage01|::select_range(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program, 0, bufs.abstract_program.function_count);
     require_ok(ok == |selected_ir|::SELECT_OK);
     require_ok(bufs.selected_program.instructions[0u64].opcode == |selected_ir|::SEL_OP_ZEXT_U8);
     require_ok(bufs.selected_program.instructions[1u64].opcode == |selected_ir|::SEL_OP_ZEXT_U16);
@@ -782,12 +866,18 @@ public machine test_select_zext_and_sext_widths(
     require_ok(bufs.selected_program.instructions[5u64].opcode == |selected_ir|::SEL_OP_SEXT_I32);
 
     bufs.abstract_program.operations[3].immediate_magnitude = 7;
-    require_ok(|stage01|::select_abstract_operations(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program) == |selected_ir|::SELECT_OK);
+    require_ok(|stage01|::select_range(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program, 0, bufs.abstract_program.function_count) == |selected_ir|::SELECT_OK);
     let word: |selected_ir|::SelectedInstructionEntry = bufs.selected_program.instructions[3];
     require_ok(word.opcode == |selected_ir|::SEL_OP_EXTEND_INTEGER_WORD && word.word_extension.bits == 7 && word.word_extension.signed);
 
     bufs.abstract_program.operations[3].immediate_magnitude = 64;
-    let bad: u32 = |stage01|::select_abstract_operations(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program);
+    let bad: u32 = |stage01|::select_range(
+        @bufs.abstract_program,
+        all_opt_selections(),
+        @mutable bufs.selected_program,
+        0,
+        bufs.abstract_program.function_count
+    );
     require_ok(bad == |selected_ir|::SELECT_REFUSAL_UNSUPPORTED_OP);
 }
 
@@ -798,7 +888,7 @@ public machine test_select_crash_terminator(
     crashes? Trap {
     seed_shifted_add_abstract(@mutable bufs.abstract_program, |abstract_ir|::TARGET_ARCH_X86_64);
     bufs.abstract_program.terminators[0u64] = |abstract_ir|::AbstractTerminatorEntry { terminator_kind: |abstract_ir|::ADMIT_TERM_CRASH, .. };
-    let ok: u32 = |stage01|::select_abstract_operations(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program);
+    let ok: u32 = |stage01|::select_range(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program, 0, bufs.abstract_program.function_count);
     require_ok(ok == |selected_ir|::SELECT_OK && bufs.selected_program.admitted);
     require_ok(bufs.selected_program.terminators[0u64].terminator_kind == |selected_ir|::SEL_TERM_CRASH);
 }
@@ -848,7 +938,7 @@ public machine test_select_min_max_to_cmp_and_csel(
         right_value_id: 1u64,
         ..
     };
-    let ok: u32 = |stage01|::select_abstract_operations(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program);
+    let ok: u32 = |stage01|::select_range(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program, 0, bufs.abstract_program.function_count);
     require_ok(ok == |selected_ir|::SELECT_OK && bufs.selected_program.admitted);
     require_ok(bufs.selected_program.instruction_count == 8u64);
     require_ok(bufs.selected_program.instructions[0u64].opcode == |selected_ir|::SEL_OP_CMP_RR);
@@ -860,7 +950,7 @@ public machine test_select_min_max_to_cmp_and_csel(
     // Alpha compares the two sources directly and preserves both until
     // the choice is made. It has no flags for a separate CMP and CSEL.
     bufs.abstract_program.target_arch = |abstract_ir|::TARGET_ARCH_ALPHA;
-    require_ok(|stage01|::select_abstract_operations(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program) == |selected_ir|::SELECT_OK);
+    require_ok(|stage01|::select_range(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program, 0, bufs.abstract_program.function_count) == |selected_ir|::SELECT_OK);
     require_ok(bufs.selected_program.admitted && bufs.selected_program.instruction_count == 4);
     require_ok(bufs.selected_program.instructions[0].opcode == |selected_ir|::SEL_OP_ALPHA_MIN_MAX && bufs.selected_program.instructions[0].auxiliary_kind == 4);
     require_ok(bufs.selected_program.instructions[1].opcode == |selected_ir|::SEL_OP_ALPHA_MIN_MAX && bufs.selected_program.instructions[1].auxiliary_kind == 5);
@@ -901,17 +991,17 @@ public machine test_fused_inclusive_comparison_keeps_rewritten_operands(
         false_target_block: 3,
         ..
     };
-    require_ok(|stage01|::select_abstract_operations(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program) == |selected_ir|::SELECT_OK);
+    require_ok(|stage01|::select_range(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program, 0, bufs.abstract_program.function_count) == |selected_ir|::SELECT_OK);
     check_branch(@bufs.selected_program, 6, 1, 0);
     bufs.abstract_program.target_arch = |abstract_ir|::TARGET_ARCH_AARCH64;
     bufs.abstract_program.operations[0].comparison.left_type = |abstract_ir|::SCALAR_TYPE_I64;
     bufs.abstract_program.operations[0].comparison.right_type = |abstract_ir|::SCALAR_TYPE_I64;
-    require_ok(|stage01|::select_abstract_operations(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program) == |selected_ir|::SELECT_OK);
+    require_ok(|stage01|::select_range(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program, 0, bufs.abstract_program.function_count) == |selected_ir|::SELECT_OK);
     check_branch(@bufs.selected_program, 7, 1, 0);
 
     // The strict comparison already has the correct operand order.
     bufs.abstract_program.operations[0].comparison.predicate = |abstract_ir|::COMPARE_LESS_THAN;
-    require_ok(|stage01|::select_abstract_operations(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program) == |selected_ir|::SELECT_OK);
+    require_ok(|stage01|::select_range(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program, 0, bufs.abstract_program.function_count) == |selected_ir|::SELECT_OK);
     check_branch(@bufs.selected_program, 5, 0, 1);
 
     machine check_branch(
@@ -981,16 +1071,16 @@ public machine test_branch_keeps_cross_block_boolean(
         value_id: 3,
         ..
     };
-    require_ok(|stage01|::select_abstract_operations(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program) == |selected_ir|::SELECT_OK);
+    require_ok(|stage01|::select_range(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program, 0, bufs.abstract_program.function_count) == |selected_ir|::SELECT_OK);
     require_ok(bufs.selected_program.blocks[0].instructions_len == 2);
     require_ok(bufs.selected_program.instructions[1].opcode == |selected_ir|::SEL_OP_MAT_BOOL && bufs.selected_program.instructions[1].destination_vreg == 2);
     require_ok(bufs.selected_program.terminators[0].terminator_kind == |selected_ir|::SEL_TERM_FUSED_CMP_BRANCH);
     bufs.abstract_program.operations[1].right_value_id = 0;
     bufs.abstract_program.terminators[1].value_id = 2;
-    require_ok(|stage01|::select_abstract_operations(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program) == |selected_ir|::SELECT_OK);
+    require_ok(|stage01|::select_range(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program, 0, bufs.abstract_program.function_count) == |selected_ir|::SELECT_OK);
     require_ok(bufs.selected_program.blocks[0].instructions_len == 2);
     bufs.abstract_program.terminators[1].value_id = 1;
-    require_ok(|stage01|::select_abstract_operations(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program) == |selected_ir|::SELECT_OK);
+    require_ok(|stage01|::select_range(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program, 0, bufs.abstract_program.function_count) == |selected_ir|::SELECT_OK);
     require_ok(bufs.selected_program.branch_fusions == 1 && bufs.selected_program.blocks[0].instructions_len == 1);
 }
 
@@ -1061,7 +1151,7 @@ public machine test_branch_transfers_preserve_parallel_bindings(
     bufs.abstract_program.bindings.rows[3] = pair(6, 5);
     bufs.abstract_program.bindings.rows[4] = pair(5, 6);
     bufs.abstract_program.bindings.rows[5] = pair(1, 7);
-    require_ok(|stage01|::select_abstract_operations(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program) == |selected_ir|::SELECT_OK);
+    require_ok(|stage01|::select_range(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program, 0, bufs.abstract_program.function_count) == |selected_ir|::SELECT_OK);
     require_ok(bufs.selected_program.functions[0].parameter_carriers[2].bits == 8 && bufs.selected_program.functions[0].parameter_carriers[2].sign == |arithmetic|::SIGN_SIGNED);
     require_ok(bufs.selected_program.functions[0].parameter_carriers[3].bits == 16 && bufs.selected_program.functions[0].parameter_carriers[3].sign == |arithmetic|::SIGN_UNSIGNED);
     require_ok(bufs.selected_program.block_count == 5 && bufs.selected_program.functions[0].blocks_len == 5);
@@ -1075,11 +1165,11 @@ public machine test_branch_transfers_preserve_parallel_bindings(
     // A gap in the ID range is not a definition.
     bufs.abstract_program.bindings.rows[5] = pair(8, 9);
     bufs.abstract_program.terminators[2].value_id = 9;
-    require_ok(|stage01|::select_abstract_operations(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program) != |selected_ir|::SELECT_OK);
+    require_ok(|stage01|::select_range(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program, 0, bufs.abstract_program.function_count) != |selected_ir|::SELECT_OK);
     bufs.abstract_program.bindings.rows[5] = pair(1, 7);
     bufs.abstract_program.terminators[2].value_id = 7;
     bufs.abstract_program.bindings.count = 5;
-    require_ok(|stage01|::select_abstract_operations(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program) != |selected_ir|::SELECT_OK);
+    require_ok(|stage01|::select_range(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program, 0, bufs.abstract_program.function_count) != |selected_ir|::SELECT_OK);
 
     machine pair(
         src: u64,
@@ -1116,7 +1206,7 @@ public machine test_mixed_comparison_normalizes_and_checks_the_sign(
         ..
     };
     bufs.abstract_program.terminators[0].value_id = 3;
-    require_ok(|stage01|::select_abstract_operations(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program) == |selected_ir|::SELECT_OK);
+    require_ok(|stage01|::select_range(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program, 0, bufs.abstract_program.function_count) == |selected_ir|::SELECT_OK);
     require_ok(bufs.selected_program.instruction_count == 9);
     require_ok(bufs.selected_program.instructions[0].opcode == |selected_ir|::SEL_OP_SEXT_I8);
     require_ok(bufs.selected_program.instructions[1].opcode == |selected_ir|::SEL_OP_ZEXT_U16);
@@ -1125,10 +1215,10 @@ public machine test_mixed_comparison_normalizes_and_checks_the_sign(
     require_ok(bufs.selected_program.instructions[8].destination_vreg == 3);
     bufs.abstract_program.operations[0].comparison.predicate = |abstract_ir|::COMPARE_EQUAL;
     bufs.abstract_program.target_arch = |abstract_ir|::TARGET_ARCH_AARCH64;
-    require_ok(|stage01|::select_abstract_operations(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program) == |selected_ir|::SELECT_OK);
+    require_ok(|stage01|::select_range(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program, 0, bufs.abstract_program.function_count) == |selected_ir|::SELECT_OK);
     require_ok(bufs.selected_program.instructions[3].source_left_vreg == bufs.selected_program.instructions[0].destination_vreg);
     bufs.abstract_program.operations[0].comparison.left_type = |abstract_ir|::SCALAR_TYPE_BOOL;
-    require_ok(|stage01|::select_abstract_operations(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program) == |selected_ir|::SELECT_REFUSAL_INVALID_COMPARE);
+    require_ok(|stage01|::select_range(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program, 0, bufs.abstract_program.function_count) == |selected_ir|::SELECT_REFUSAL_INVALID_COMPARE);
 }
 
 public machine test_narrow_shift_and_add_use_selection_scratch(
@@ -1142,7 +1232,7 @@ public machine test_narrow_shift_and_add_use_selection_scratch(
     bufs.abstract_program.operations[0].has_immediate = false;
     bufs.abstract_program.operations[0].right_value_id = 1;
     bufs.abstract_program.operations[1].result_scalar_type = |abstract_ir|::SCALAR_TYPE_U8;
-    require_ok(|stage01|::select_abstract_operations(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program) == |selected_ir|::SELECT_OK);
+    require_ok(|stage01|::select_range(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program, 0, bufs.abstract_program.function_count) == |selected_ir|::SELECT_OK);
     require_ok(bufs.selected_program.instruction_count == 5);
     require_ok(bufs.selected_program.instructions[0].immediate_value == 7 && bufs.selected_program.instructions[0].destination_vreg >= 4);
     require_ok(bufs.selected_program.instructions[1].opcode == |selected_ir|::SEL_OP_SHL_RR);
@@ -1154,14 +1244,14 @@ public machine test_narrow_shift_and_add_use_selection_scratch(
     bufs.abstract_program.operations[0].result_scalar_type = |abstract_ir|::SCALAR_TYPE_I8;
     bufs.abstract_program.operations[0].shift_site.right = true;
     bufs.abstract_program.operations[1].result_scalar_type = |abstract_ir|::SCALAR_TYPE_I8;
-    require_ok(|stage01|::select_abstract_operations(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program) == |selected_ir|::SELECT_OK);
+    require_ok(|stage01|::select_range(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program, 0, bufs.abstract_program.function_count) == |selected_ir|::SELECT_OK);
     require_ok(bufs.selected_program.instructions[1].opcode == |selected_ir|::SEL_OP_SEXT_I8);
     require_ok(bufs.selected_program.instructions[2].opcode == |selected_ir|::SEL_OP_SHR_S_RR);
     require_ok(bufs.selected_program.instructions[2].source_left_vreg == bufs.selected_program.instructions[1].destination_vreg);
     bufs.abstract_program.facts.count = 1;
     bufs.abstract_program.facts.rows[0] = operation_fact(1, 17);
     bufs.abstract_program.operations[0].shift = |integer|::shift_policy_exact(17);
-    require_ok(|stage01|::select_abstract_operations(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program) == |selected_ir|::SELECT_OK);
+    require_ok(|stage01|::select_range(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program, 0, bufs.abstract_program.function_count) == |selected_ir|::SELECT_OK);
     require_ok(bufs.selected_program.instructions[0].opcode == |selected_ir|::SEL_OP_SEXT_I8);
     require_ok(bufs.selected_program.instructions[1].opcode == |selected_ir|::SEL_OP_SHR_S_RR && bufs.selected_program.instructions[1].source_right_vreg == 1);
 }
@@ -1192,7 +1282,7 @@ public machine test_alpha_selects_trapping_integer_forms_without_flags(
         },
         ..
     };
-    require_ok(|stage01|::select_abstract_operations(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program) == |selected_ir|::SELECT_OK);
+    require_ok(|stage01|::select_range(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program, 0, bufs.abstract_program.function_count) == |selected_ir|::SELECT_OK);
     require_ok(bufs.selected_program.instruction_count == 1);
     require_ok(bufs.selected_program.instructions[0].opcode == |selected_ir|::SEL_OP_TRAPPING_INTEGER && !bufs.selected_program.instructions[0].writes_flags);
     require_ok(bufs.selected_program.instructions[0].trapping.form.operation == |arithmetic|::TRAP_OP_ADD && bufs.selected_program.instructions[0].trapping.form.carrier == |arithmetic|::SAT_I64);
@@ -1204,7 +1294,7 @@ public machine test_alpha_selects_trapping_integer_forms_without_flags(
         primitive: |abstract_ir|::TRAPPING_SHIFT_LEFT,
         operand_type: |abstract_ir|::SCALAR_TYPE_U8
     };
-    require_ok(|stage01|::select_abstract_operations(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program) == |selected_ir|::SELECT_OK);
+    require_ok(|stage01|::select_range(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program, 0, bufs.abstract_program.function_count) == |selected_ir|::SELECT_OK);
     require_ok(bufs.selected_program.instructions[0].opcode == |selected_ir|::SEL_OP_TRAPPING_INTEGER && !bufs.selected_program.instructions[0].writes_flags);
     require_ok(bufs.selected_program.instructions[0].trapping.form.operation == |arithmetic|::TRAP_OP_SHIFT_LEFT && bufs.selected_program.instructions[0].trapping.form.carrier == |arithmetic|::SAT_I16);
     require_ok(bufs.selected_program.instructions[0].trapping.operand_carrier == |arithmetic|::SAT_U8);
@@ -1216,14 +1306,14 @@ public machine test_alpha_selects_trapping_integer_forms_without_flags(
         primitive: |abstract_ir|::TRAPPING_CONVERT,
         operand_type: |abstract_ir|::SCALAR_TYPE_I64
     };
-    require_ok(|stage01|::select_abstract_operations(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program) == |selected_ir|::SELECT_OK);
+    require_ok(|stage01|::select_range(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program, 0, bufs.abstract_program.function_count) == |selected_ir|::SELECT_OK);
     require_ok(bufs.selected_program.instructions[0].opcode == |selected_ir|::SEL_OP_TRAPPING_INTEGER && !bufs.selected_program.instructions[0].writes_flags);
     require_ok(bufs.selected_program.instructions[0].trapping.form.operation == |arithmetic|::TRAP_OP_CONVERT_SIGNED && bufs.selected_program.instructions[0].trapping.form.carrier == |arithmetic|::SAT_U8);
     require_ok(bufs.selected_program.instructions[0].trapping.operand_carrier == |arithmetic|::SAT_I64);
 
     // 4. Negative twin: zero psi_operation fails closed on Alpha too.
     bufs.abstract_program.operations[0].psi_operation = 0;
-    require_ok(|stage01|::select_abstract_operations(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program) == |selected_ir|::SELECT_REFUSAL_INVALID_OPERAND);
+    require_ok(|stage01|::select_range(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program, 0, bufs.abstract_program.function_count) == |selected_ir|::SELECT_REFUSAL_INVALID_OPERAND);
 }
 
 public machine test_select_full_parameter_carriers(
@@ -1241,7 +1331,7 @@ public machine test_select_full_parameter_carriers(
     bufs.abstract_program.functions[0].signature.scalar_params[63] = |abstract_ir|::SCALAR_TYPE_I16;
     bufs.abstract_program.functions[0].signature.result_scalar_type = |abstract_ir|::SCALAR_TYPE_I16;
     bufs.abstract_program.terminators[0].value_id = 64;
-    require_ok(|stage01|::select_abstract_operations(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program) == |selected_ir|::SELECT_OK);
+    require_ok(|stage01|::select_range(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program, 0, bufs.abstract_program.function_count) == |selected_ir|::SELECT_OK);
     require_ok(bufs.selected_program.functions[0].parameter_count == 64 && bufs.selected_program.terminators[0].condition_vreg == 64);
     require_ok(bufs.selected_program.functions[0].parameter_carriers[63].bits == 16 && bufs.selected_program.functions[0].parameter_carriers[63].sign == |arithmetic|::SIGN_SIGNED);
 
@@ -1296,7 +1386,7 @@ public machine test_select_scalar_bit_operations_across_targets_and_reject_inval
     };
     bufs.abstract_program.terminators[0].value_id = 5;
 
-    require_ok(|stage01|::select_abstract_operations(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program) == |selected_ir|::SELECT_OK);
+    require_ok(|stage01|::select_range(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program, 0, bufs.abstract_program.function_count) == |selected_ir|::SELECT_OK);
     require_ok(bufs.selected_program.instructions[0].opcode == |selected_ir|::SEL_OP_BIT_OP && bufs.selected_program.instructions[0].auxiliary_kind == |selected_ir|::SEL_BIT_OP_LEADING_ZEROS
         && bufs.selected_program.instructions[0].shift_amount == 8u8);
     require_ok(bufs.selected_program.instructions[1].opcode == |selected_ir|::SEL_OP_BIT_OP && bufs.selected_program.instructions[1].auxiliary_kind == |selected_ir|::SEL_BIT_OP_TRAILING_ZEROS
@@ -1306,13 +1396,13 @@ public machine test_select_scalar_bit_operations_across_targets_and_reject_inval
 
     // Same selection works for x86-64 and AArch64.
     bufs.abstract_program.target_arch = |abstract_ir|::TARGET_ARCH_X86_64;
-    require_ok(|stage01|::select_abstract_operations(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program) == |selected_ir|::SELECT_OK);
+    require_ok(|stage01|::select_range(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program, 0, bufs.abstract_program.function_count) == |selected_ir|::SELECT_OK);
     bufs.abstract_program.target_arch = |abstract_ir|::TARGET_ARCH_AARCH64;
-    require_ok(|stage01|::select_abstract_operations(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program) == |selected_ir|::SELECT_OK);
+    require_ok(|stage01|::select_range(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program, 0, bufs.abstract_program.function_count) == |selected_ir|::SELECT_OK);
 
     // Negative twin: signed carrier must refuse.
     bufs.abstract_program.operations[0].result_scalar_type = |abstract_ir|::SCALAR_TYPE_I8;
-    require_ok(|stage01|::select_abstract_operations(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program) == |selected_ir|::SELECT_REFUSAL_INVALID_OPERAND);
+    require_ok(|stage01|::select_range(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program, 0, bufs.abstract_program.function_count) == |selected_ir|::SELECT_REFUSAL_INVALID_OPERAND);
 }
 
 public machine test_indirect_result_selects_one_transfer_for_each_packed_field(
@@ -1403,7 +1493,13 @@ public machine test_select_pipeline_entrypoints(
     satisfies SelectPipelineTests::run
     crashes? Trap {
     // select_pipeline: zeroed abstract program fails closed with non-zero status
-    let sel_status: u32 = |stage01|::select_abstract_operations(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program);
+    let sel_status: u32 = |stage01|::select_range(
+        @bufs.abstract_program,
+        all_opt_selections(),
+        @mutable bufs.selected_program,
+        0,
+        bufs.abstract_program.function_count
+    );
     require_ok(sel_status != 0u32);
 
     // record_results + indirect_results
@@ -1435,7 +1531,13 @@ public machine test_select_empty_selections_skips_fusions_and_immediate_folds(
     crashes? Trap {
     // 1. Shifted ALU fusion is skipped under empty selection on AArch64.
     seed_shifted_add_abstract(@mutable bufs.abstract_program, |abstract_ir|::TARGET_ARCH_AARCH64);
-    require_ok(|stage01|::select_abstract_operations(@bufs.abstract_program, |selections|::opt_selections_empty(), @mutable bufs.selected_program) == |selected_ir|::SELECT_OK);
+    require_ok(|stage01|::select_range(
+        @bufs.abstract_program,
+        |selections|::opt_selections_empty(),
+        @mutable bufs.selected_program,
+        0,
+        bufs.abstract_program.function_count
+    ) == |selected_ir|::SELECT_OK);
     require_ok(bufs.selected_program.admitted && bufs.selected_program.shifted_alu_fusions == 0u64);
     require_ok(bufs.selected_program.instruction_count == 2u64);
 
@@ -1465,7 +1567,13 @@ public machine test_select_empty_selections_skips_fusions_and_immediate_folds(
         false_target_block: 3,
         ..
     };
-    require_ok(|stage01|::select_abstract_operations(@bufs.abstract_program, |selections|::opt_selections_empty(), @mutable bufs.selected_program) == |selected_ir|::SELECT_OK);
+    require_ok(|stage01|::select_range(
+        @bufs.abstract_program,
+        |selections|::opt_selections_empty(),
+        @mutable bufs.selected_program,
+        0,
+        bufs.abstract_program.function_count
+    ) == |selected_ir|::SELECT_OK);
     require_ok(bufs.selected_program.branch_fusions == 0u64);
     require_ok(bufs.selected_program.terminators[0].terminator_kind == |selected_ir|::SEL_TERM_COND_BRANCH);
 
@@ -1493,7 +1601,13 @@ public machine test_select_empty_selections_skips_fusions_and_immediate_folds(
         return_kind: 1u8,
         ..
     };
-    require_ok(|stage01|::select_abstract_operations(@bufs.abstract_program, |selections|::opt_selections_empty(), @mutable bufs.selected_program) == |selected_ir|::SELECT_OK);
+    require_ok(|stage01|::select_range(
+        @bufs.abstract_program,
+        |selections|::opt_selections_empty(),
+        @mutable bufs.selected_program,
+        0,
+        bufs.abstract_program.function_count
+    ) == |selected_ir|::SELECT_OK);
     require_ok(bufs.selected_program.immediate_folds == 0u64);
     require_ok(bufs.selected_program.instructions[0].opcode == |selected_ir|::SEL_OP_ADD_RR);
 }

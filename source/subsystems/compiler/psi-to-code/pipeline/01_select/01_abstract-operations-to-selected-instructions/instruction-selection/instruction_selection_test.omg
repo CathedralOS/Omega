@@ -1,3 +1,50 @@
+use {aggregate_array_and_zeroed_inputs}/aggregate_array_and_zeroed_inputs.omg as is_aaz;
+use {arithmetic_policies_and_shifts}/arithmetic_policies_and_shifts.omg as is_aps;
+use {auto_vectorize}/auto_vectorize.omg as is_av;
+use {boolean_branch_fusion}/boolean_branch_fusion.omg as is_bbf;
+use {boolean_value_and_conversion}/boolean_value_and_conversion.omg as is_bvc;
+use {byte_concat_and_owner_inputs}/byte_concat_and_owner_inputs.omg as is_bco;
+use {bytes_view_homes_and_extent}/bytes_view_homes_and_extent.omg as is_bvh;
+use {call_abi_input_site_and_owned}/call_abi_input_site_and_owned.omg as is_cai;
+use {call_marshaling_and_dispatch}/lowering/call_arguments.omg as is_cmd;
+use {control_flow_and_terminators}/branch_plan.omg as is_cft;
+use {edge_transfer_addresses_and_refs}/edge_transfer_addresses_and_refs.omg as is_etar;
+use {edge_transfer_construction}/edge_transfer_construction.omg as is_etc;
+use {edge_transfer_descriptors}/edge_transfer_descriptors.omg as is_etd;
+use {float_constant_hoist}/float_constant_hoist.omg as is_fch;
+use {forward_fixed_views}/forward_fixed_views.omg as is_ffv;
+use {ieee_float_arithmetic}/ieee_float_arithmetic.omg as is_ifa;
+use {interrupt_installation_guards}/interrupt_installation_guards.omg as is_iig;
+use {jump_contraction}/passes/boolean_branch_fusion.omg as is_jc;
+use {local_slot_forwarding}/dead_store_and_address_propagation.omg as is_lsf;
+use {memory_atomics_and_accessors}/memory_atomics_and_accessors.omg as is_maa;
+use {packed_simd_and_crypto_lowering}/packed_integer_and_float.omg as is_psc;
+use {place_aliasing}/local_vector_and_fragment_compatibility.omg as is_pa;
+use {primitive_local_and_case_edge_transfers}/primitive_local_and_case_edge_transfers.omg as is_plc;
+use {reference_and_record_inputs}/reference_and_record_inputs.omg as is_rri;
+use {scalar_array_and_value_transport}/scalar_array_and_value_transport.omg as is_sav;
+use {scoped_ranges}/scoped_ranges.omg as is_sr;
+use {scoped_ranges_relations_and_queries}/scoped_ranges_relations_and_queries.omg as is_srrq;
+use {selection_constraints_and_inputs}/constraints/constraints_model.omg as is_sci;
+use {shared_parameters}/shared_parameters.omg as is_sp;
+use {shifted_alu_fusion}/shifted_alu_fusion.omg as is_saf;
+use {slp_vectorize}/slp_vectorize.omg as is_slp;
+use {static_interrupts_and_foreign_abi}/static_interrupts_and_foreign_abi.omg as is_sif;
+use {storage_aliasing_and_leaf_copy}/storage_aliasing_and_leaf_copy.omg as is_salc;
+use {storage_and_arrival_inputs}/storage_and_arrival_inputs.omg as is_sai;
+use {structural_access_lifecycles}/model/lifecycle_model.omg as is_sal;
+use {structural_records_arrays_and_runs}/structural_records_arrays_and_runs.omg as is_srar;
+use {structural_references_and_descriptors}/structural_references_and_descriptors.omg as is_srd;
+use {structural_scalars_and_bitfields}/scalars_and_bitfields.omg as is_ssb;
+use {structural_storage_and_activation}/activation/structural_storage_and_activation.omg as is_ssa;
+use {structural_subslice_and_concat}/structural_subslice_and_concat.omg as is_ssc;
+use {structural_views_literals_and_writes}/structural_views_literals_and_writes.omg as is_svl;
+use {structural_zero_fill_and_tags}/structural_zero_fill_and_tags.omg as is_szf;
+use {transport_backings_and_params}/transport_backings_and_params.omg as is_tbp;
+use {transport_forwarding_and_contraction}/transport_forwarding_and_contraction.omg as is_tfc;
+use {view_descriptor_loads}/hoist/float_constant_hoist.omg as is_vdl;
+use {wide_integer_arithmetic_and_shifts}/wide_integer_arithmetic_and_shifts.omg as is_wia;
+use {wide_integer_storage_and_abi}/wide_integer_storage_and_abi.omg as is_wis;
 use {structural_storage_and_activation}/activation/activation_and_local_storage_lowering.omg as ssa_als;
 use {structural_storage_and_activation}/lowering/entry_block_views_and_dispatch.omg as ssa_ebv;
 use {structural_storage_and_activation}/lowering/primitive_locals_lowering.omg as ssa_pl;
@@ -5,7 +52,6 @@ use {structural_storage_and_activation}/lowering/run_partition_lowering.omg as s
 use passes/block_order_and_shared_params.omg as bosp;
 use passes/call_abi_and_storage_origin.omg as cas;
 use passes/float_hoist_and_tail_call.omg as fht;
-use instruction_selection.omg as insel;
 
 public data IsTestBufs {
     reg_order: [u64; 8];
@@ -149,8 +195,8 @@ public machine test_storage_origin_inventory_validation_and_collection(
     wide_widths[68u64] = 16u32;
     wide_is_src[69u64] = true;
     let wide_origin: [u64; 1] = [69u64];
-    require_ok(|insel|::validate_origin_inventory_with_scratch(70u64, @wide_origin[..], @wide_edges[..], @mutable wide_reached[..]));
-    let wide_res: |cas|::ScalarOriginsResult = |insel|::collect_scalar_storage_origins_with_scratch(
+    require_ok(|cas|::validate_origin_inventory_with_scratch(70u64, @wide_origin[..], @wide_edges[..], @mutable wide_reached[..]));
+    let wide_res: |cas|::ScalarOriginsResult = |cas|::collect_scalar_storage_origins_with_scratch(
         70u64,
         @wide_edges[..],
         @wide_has_w[..],
@@ -166,8 +212,8 @@ public machine test_storage_origin_inventory_validation_and_collection(
 
     // Undersized scratch slices fail closed.
     mutable short_bool: [bool8; 69];
-    require_ok(!|insel|::validate_origin_inventory_with_scratch(70u64, @wide_origin[..], @wide_edges[..], @mutable short_bool[..]));
-    let short_res: |cas|::ScalarOriginsResult = |insel|::collect_scalar_storage_origins_with_scratch(
+    require_ok(!|cas|::validate_origin_inventory_with_scratch(70u64, @wide_origin[..], @wide_edges[..], @mutable short_bool[..]));
+    let short_res: |cas|::ScalarOriginsResult = |cas|::collect_scalar_storage_origins_with_scratch(
         70u64,
         @wide_edges[..],
         @wide_has_w[..],
@@ -446,65 +492,167 @@ public machine test_shared_parameter_root_lattice_and_merge(
     require_ok(!|bosp|::can_merge_anchor_slot(1u8, 16u32, 8u16, 42u64, 2u8, 1u8, 8u32, 8u16, 42u64, 2u8, true));
 }
 
-public machine test_stage01_instruction_selection_envelope(
+machine check_aps_zero_scalar_no_widen(
+) -> bool8 {
+    let zero_scalar: |is_aps|::ScalarTypeDesc;
+    !|is_aps|::can_widen_int(zero_scalar, zero_scalar)
+}
+
+machine check_bco_empty_byte_owner(
+) -> bool8 {
+    let empty_byte_ops: [|is_bco|::ByteOwnerOpResult; 0] = [];
+    let empty_bools: [bool8; 0] = [];
+    !|is_bco|::find_owned_byte_seq_type(@empty_byte_ops[..], @empty_bools[..], 0u64).found
+}
+
+machine check_bvh_empty_extent_chunks(
+) -> bool8 {
+    mutable empty_chunks: [|is_bvh|::ExtentChunk; 0] = [];
+    |is_bvh|::plan_extent_chunks(0u64, 8u64, @mutable empty_chunks[..]) == 0u64
+}
+
+machine check_etar_empty_count(
+) -> bool8 {
+    let empty_u64: [u64; 0] = [];
+    |is_etar|::count_function_instructions(@empty_u64[..]) == 0u64
+}
+
+machine check_etc_empty_fallthrough(
+) -> bool8 {
+    let empty_bools: [bool8; 0] = [];
+    let empty_u32: [u32; 0] = [];
+    !|is_etc|::can_fall_through_directly(0u32, 0u32, 0u32, @empty_bools[..], @empty_u32[..])
+}
+
+machine check_sav_empty_immutable_prop(
+) -> bool8 {
+    let offsets: [u32; 1] = [0];
+    mutable worklist: [u32; 0] = [];
+    let empty_u32: [u32; 0] = [];
+    mutable empty_immut: [bool8; 0] = [];
+    |is_sav|::propagate_immutable_byte_sequences_csr(@offsets[..], @empty_u32[..], @empty_u32[..], @mutable empty_immut[..], @mutable worklist[..])
+}
+
+machine check_sr_zero_range_union(
+) -> bool8 {
+    let zero_interval: |is_sr|::ClosedInterval;
+    let joined: |is_sr|::ClosedInterval = |is_sr|::range_union(zero_interval, zero_interval);
+    joined.min_value == 0i64 && joined.max_value == 0i64
+}
+
+machine check_sif_syscall_family(
+) -> bool8 {
+    match |is_sif|::foreign_entry_family(|is_sif|::ForeignMechanismKind::SystemCall) {
+        |is_sif|::ConstraintFamilyKind::SystemCall -> true,
+        _ -> false
+    }
+}
+
+machine check_srar_empty_merge(
+) -> bool8 {
+    let empty_ranges: [|is_srar|::ByteRange; 0] = [];
+    mutable empty_ranges_out: [|is_srar|::ByteRange; 0] = [];
+    |is_srar|::merge_sorted_covered_ranges(@empty_ranges[..], 0u64, @mutable empty_ranges_out[..]) == 0u64
+}
+
+public machine test_installation_fragment_and_target_predicates(
     bufs: @mutable IsTestBufs
 )
     satisfies InstructionSelectionTests::run
     crashes? Trap {
-    let ok_res: |insel|::Stage01InstructionSelectionEnvelopeResult = |insel|::validate_stage01_instruction_selection_envelope(6u64, 0u32, 8u32, 0u64, 8u64);
-    require_ok(ok_res.status == |insel|::IS_OK);
-    require_ok(ok_res.bit_mask == 8u64 && ok_res.low_bit_mask == 255u64);
-    require_ok(ok_res.popcount == 4u64 && ok_res.pow2_val == 16u64 && ok_res.is_wide_128);
-    require_ok(|insel|::stage01_instruction_selection_ready());
-
-    // Negative twin: invalid installation roster length (3) must be refused.
-    let bad_roster: |insel|::Stage01InstructionSelectionEnvelopeResult = |insel|::validate_stage01_instruction_selection_envelope(3u64, 0u32, 8u32, 0u64, 8u64);
-    require_ok(bad_roster.status == |insel|::IS_ERR_ROSTER_LEN);
-    require_ok(bufs.reg_order.length == 8u64);
+    require_ok(|is_iig|::validate_installation_roster_len(6u64));
+    require_ok(!|is_iig|::validate_installation_roster_len(3u64));
+    require_ok(|is_pa|::direct_fragment_scalar_read_ok(0u32, 8u32));
+    require_ok(|is_maa|::atomic_form_supported_on_target(0u64, 8u64, true, true));
+    require_ok(|is_fch|::bit_mask_u64(3u64) == 8u64);
+    require_ok(|is_ssb|::ssb_low_bit_mask_u64(8u64) == 255u64);
+    require_ok(|is_vdl|::popcount_u64(0x0fu64) == 4u64);
+    require_ok(|is_wia|::pow2_u64(4u64) == 16u64);
+    require_ok(|is_wis|::is_wide_integer(true, 128u64));
+    require_ok(|is_szf|::vector_zero_max_width(true, false, true) > 0);
+    require_ok(|is_srar|::fragment_field_fits_single_bucket(8, 8, 16));
+    require_ok(!|is_srar|::fragment_field_fits_single_bucket(7, 2, 16));
 }
 
-public machine test_stage01_instruction_selection_closure_phases(
+public machine test_inputs_and_calls_contracts(
     bufs: @mutable IsTestBufs
 )
     satisfies InstructionSelectionTests::run
     crashes? Trap {
-    let base: |insel|::Stage01InstructionSelectionClosureSpec = |insel|::default_stage01_instruction_selection_closure_spec();
-    let ok_res: |insel|::Stage01InstructionSelectionClosureResult = |insel|::admit_stage01_instruction_selection_closure(base);
-    require_ok(ok_res.status == |insel|::IS_OK && ok_res.checked_subpackages == 38u64);
-
-    // Phase 1 negative twin: mismatched scalar storage fails inputs/calls phase.
-    mutable p1_spec: |insel|::Stage01InstructionSelectionClosureSpec = base;
-    p1_spec.scalar_storage_matches = false;
-    let p1_res: |insel|::Stage01InstructionSelectionClosureResult = |insel|::admit_stage01_instruction_selection_closure(p1_spec);
-    require_ok(p1_res.status == |insel|::IS_ERR_PHASE_INPUTS_AND_CALLS && p1_res.checked_subpackages == 0u64);
-
-    // Phase 2 negative twin: invalid float object format (99) fails control/floats phase.
-    mutable p2_spec: |insel|::Stage01InstructionSelectionClosureSpec = base;
-    p2_spec.float_object_format = 99u8;
-    let p2_res: |insel|::Stage01InstructionSelectionClosureResult = |insel|::admit_stage01_instruction_selection_closure(p2_spec);
-    require_ok(p2_res.status == |insel|::IS_ERR_PHASE_CONTROL_AND_FLOATS && p2_res.checked_subpackages == 8u64);
-
-    // Phase 3 negative twin: oversized field (32 bytes in 16-byte record) fails places/ranges phase.
-    mutable p3_spec: |insel|::Stage01InstructionSelectionClosureSpec = base;
-    p3_spec.field_storage_bytes = 32u64;
-    let p3_res: |insel|::Stage01InstructionSelectionClosureResult = |insel|::admit_stage01_instruction_selection_closure(p3_spec);
-    require_ok(p3_res.status == |insel|::IS_ERR_PHASE_PLACES_AND_RANGES && p3_res.checked_subpackages == 16u64);
-
-    // Phase 4 negative twin: non-commutative SLP op (0) fails vector/storage phase.
-    mutable p4_spec: |insel|::Stage01InstructionSelectionClosureSpec = base;
-    p4_spec.slp_op = 0u8;
-    let p4_res: |insel|::Stage01InstructionSelectionClosureResult = |insel|::admit_stage01_instruction_selection_closure(p4_spec);
-    require_ok(p4_res.status == |insel|::IS_ERR_PHASE_VECTOR_AND_STORAGE && p4_res.checked_subpackages == 24u64);
-
-    // Phase 5 negative twin: non-x86 target for ReadTaskRegister fails structural/transport phase.
-    mutable p5_spec: |insel|::Stage01InstructionSelectionClosureSpec = base;
-    p5_spec.has_x86_target = false;
-    let p5_res: |insel|::Stage01InstructionSelectionClosureResult = |insel|::admit_stage01_instruction_selection_closure(p5_spec);
-    require_ok(p5_res.status == |insel|::IS_ERR_PHASE_STRUCTURAL_AND_TRANSPORT && p5_res.checked_subpackages == 31u64);
-    require_ok(bufs.reg_order.length == 8u64);
+    require_ok(|is_aaz|::validate_scalar_array_storage(false, true, false, true));
+    require_ok(!(|is_aaz|::validate_scalar_array_storage(false, true, false, false)));
+    require_ok(check_aps_zero_scalar_no_widen());
+    require_ok(|is_av|::element_domain_info(0u8, 4u8).valid);
+    require_ok(!|is_bbf|::is_conditional_branch(0u64));
+    require_ok(|is_bvc|::comparison_signedness(|is_bvc|::SCALAR_BOOL, false, true, |is_bvc|::PRED_EQUAL).ok);
+    require_ok(check_bco_empty_byte_owner());
+    require_ok(check_bvh_empty_extent_chunks());
+    require_ok(!|is_cai|::installation_call_slot(0u64, 0u64).found);
 }
 
-public machine test_stage01_wired_isel_and_storage_activation_facade(
+public machine test_control_and_floats_contracts(
+    bufs: @mutable IsTestBufs
+)
+    satisfies InstructionSelectionTests::run
+    crashes? Trap {
+    require_ok(|is_cmd|::classify_invocation_provenance(0u64) == |is_cmd|::PROVENANCE_OPERATION);
+    require_ok(|is_cft|::empty_value_use_summary().instruction_block_id == 0u64);
+    require_ok(check_etar_empty_count());
+    require_ok(check_etc_empty_fallthrough());
+    require_ok(|is_etd|::empty_resolved_binding_entry().binding_index == 0u64);
+    require_ok(!|is_ffv|::is_pure_copy_kind(0u64));
+    require_ok(|is_ifa|::target_float_residency_caps(|is_ifa|::ARCH_X86_64, |is_ifa|::FMT_ELF).max_pure_vec_live > 0u64);
+    require_ok(!(|is_ifa|::target_float_residency_caps(|is_ifa|::ARCH_X86_64, 99u8).max_pure_vec_live > 0u64));
+    require_ok(|is_jc|::invert_branch_for_fallthrough(0u8, false) == 0u8);
+}
+
+public machine test_places_and_ranges_contracts(
+    bufs: @mutable IsTestBufs
+)
+    satisfies InstructionSelectionTests::run
+    crashes? Trap {
+    require_ok(!|is_lsf|::blank_local_addr().is_some);
+    require_ok(|is_psc|::blank_emitted_instruction().operand_count == 0u8);
+    require_ok(|is_plc|::byte_sequence_length_offset(|is_plc|::ByteSeqCarrierKind::BorrowedView).offset == 8u64);
+    require_ok(|is_rri|::place_record_field_offset(0u64, |is_rri|::FieldLayoutMode::NaturalAligned, 0u64, 8u64, 8u64, 16u64).valid);
+    require_ok(!(|is_rri|::place_record_field_offset(0u64, |is_rri|::FieldLayoutMode::NaturalAligned, 0u64, 32u64, 8u64, 16u64).valid));
+    require_ok(check_sav_empty_immutable_prop());
+    require_ok(check_sr_zero_range_union());
+    require_ok(|is_srrq|::value_order_less().bits == 1u8);
+    require_ok(|is_sci|::build_validation_receipt(3u64, 5u64).optimization_unit == 3u64);
+}
+
+public machine test_vector_and_storage_contracts(
+    bufs: @mutable IsTestBufs
+)
+    satisfies InstructionSelectionTests::run
+    crashes? Trap {
+    require_ok(|is_sp|::lattice_top().tag == |is_sp|::LATTICE_TOP);
+    require_ok(|is_saf|::classify_alu_kind(0u64).op == |is_saf|::ALU_NONE);
+    require_ok(|is_slp|::slp_op_is_commutative(|is_slp|::SLP_OP_ADD));
+    require_ok(!(|is_slp|::slp_op_is_commutative(0u8)));
+    require_ok(check_sif_syscall_family());
+    require_ok(|is_salc|::is_aliasing_multiplicity(|is_salc|::StorageMultiplicityKind::Unrestricted));
+    require_ok(|is_sai|::activation_claim_footprint(16u64, 8u64, 1u64).valid);
+    require_ok(|is_sal|::decide_placement_outcome(0u64, 16u64, 8u64, 8u64, 0u64, true).ready == 1u64);
+}
+
+public machine test_structural_and_transport_contracts(
+    bufs: @mutable IsTestBufs
+)
+    satisfies InstructionSelectionTests::run
+    crashes? Trap {
+    require_ok(check_srar_empty_merge());
+    require_ok(|is_srd|::plan_descriptor_table_op(|is_srd|::DescriptorTableOpKind::ReadTaskRegister, 1u64, true).valid);
+    require_ok(!(|is_srd|::plan_descriptor_table_op(|is_srd|::DescriptorTableOpKind::ReadTaskRegister, 1u64, false).valid));
+    require_ok(|is_ssa|::plan_byte_field_presentation(0u64).valid);
+    require_ok(|is_ssc|::plan_byte_concatenation_establish(true, 16u64, false, true, true).valid);
+    require_ok(|is_svl|::plan_byte_literal_establish(false, true, true, false, 8u64).valid);
+    require_ok(|is_tbp|::is_elidable_pure_scalar(false, true, 64u64, 0u64));
+    require_ok(|is_tfc|::zero_extended_width_for_constant(false, 255u64) > 0u64);
+}
+
+public machine test_selection_passes_and_storage_activation(
     bufs: @mutable IsTestBufs
 )
     satisfies InstructionSelectionTests::run
@@ -513,57 +661,37 @@ public machine test_stage01_wired_isel_and_storage_activation_facade(
     let l_top: |bosp|::RootLattice = |bosp|::lattice_top();
     let l_a: |bosp|::RootLattice = |bosp|::lattice_invariant(7u64);
     let l_b: |bosp|::RootLattice = |bosp|::lattice_invariant(9u64);
-    let meet_id: |bosp|::RootLattice = |insel|::stage01_isel_lattice_meet(l_top, l_a);
+    let meet_id: |bosp|::RootLattice = |bosp|::lattice_meet(l_top, l_a);
     require_ok(meet_id.tag == |bosp|::LATTICE_INVARIANT && meet_id.id == 7u64);
-    let meet_bot: |bosp|::RootLattice = |insel|::stage01_isel_lattice_meet(l_a, l_b);
+    let meet_bot: |bosp|::RootLattice = |bosp|::lattice_meet(l_a, l_b);
     require_ok(meet_bot.tag == |bosp|::LATTICE_BOTTOM);
-    require_ok(|insel|::stage01_isel_can_merge_anchor_slot(0u8, 8u32, 8u16, 1u64, 1u8, 0u8, 8u32, 8u16, 1u64, 1u8, true));
-    require_ok(!|insel|::stage01_isel_can_merge_anchor_slot(0u8, 8u32, 8u16, 1u64, 1u8, 0u8, 8u32, 8u16, 1u64, 1u8, false));
+    require_ok(|bosp|::can_merge_anchor_slot(0u8, 8u32, 8u16, 1u64, 1u8, 0u8, 8u32, 8u16, 1u64, 1u8, true));
+    require_ok(!|bosp|::can_merge_anchor_slot(0u8, 8u32, 8u16, 1u64, 1u8, 0u8, 8u32, 8u16, 1u64, 1u8, false));
 
     // 2. call_abi_and_storage_origin: stack placement, register arg ordering, and origin inventory
-    let sp_ok: |cas|::ScalarStackPlacement = |insel|::stage01_isel_validate_scalar_stack_placement(
-        |cas|::VALUE_CLASS_INT,
-        1u64,
-        true,
-        16u32,
-        0u16,
-        8u16,
-        8u16,
-        8u16,
-        8u16
-    );
+    let sp_ok: |cas|::ScalarStackPlacement = |cas|::validate_scalar_stack_placement(|cas|::VALUE_CLASS_INT, 1u64, true, 16u32, 0u16, 8u16, 8u16, 8u16, 8u16);
     require_ok(sp_ok.valid && sp_ok.stack_byte_offset == 16u32);
-    let sp_bad: |cas|::ScalarStackPlacement = |insel|::stage01_isel_validate_scalar_stack_placement(
-        |cas|::VALUE_CLASS_INT,
-        1u64,
-        false,
-        16u32,
-        0u16,
-        8u16,
-        8u16,
-        8u16,
-        8u16
-    );
+    let sp_bad: |cas|::ScalarStackPlacement = |cas|::validate_scalar_stack_placement(|cas|::VALUE_CLASS_INT, 1u64, false, 16u32, 0u16, 8u16, 8u16, 8u16, 8u16);
     require_ok(!sp_bad.valid);
 
     let arg_classes: [u8; 2] = [|cas|::VALUE_CLASS_INT, |cas|::VALUE_CLASS_FLOAT];
     let arg_counts: [u32; 2] = [1u32, 1u32];
-    let ord_len: u64 = |insel|::stage01_isel_compute_register_argument_order(@arg_classes[..], @arg_counts[..], @mutable bufs.reg_order[..]);
+    let ord_len: u64 = |cas|::compute_register_argument_order(@arg_classes[..], @arg_counts[..], @mutable bufs.reg_order[..]);
     require_ok(ord_len == 2u64);
 
     let origins: [u64; 1] = [0u64];
     let edges: [|cas|::OriginDepEdge; 1] = [|cas|::OriginDepEdge { parent: 1u64, child: 0u64, is_scalar_width_edge: true }];
-    require_ok(|insel|::stage01_isel_validate_origin_inventory(2u64, @origins[..], @edges[..], @mutable bufs.origin_ws));
-    require_ok(!|insel|::stage01_isel_validate_origin_inventory(3u64, @origins[..], @edges[..], @mutable bufs.origin_ws));
+    require_ok(|cas|::validate_origin_inventory(2u64, @origins[..], @edges[..], @mutable bufs.origin_ws));
+    require_ok(!|cas|::validate_origin_inventory(3u64, @origins[..], @edges[..], @mutable bufs.origin_ws));
 
     // 3. float_hoist_and_tail_call: hoist budget + tail-call eligibility positive & negative twins
-    require_ok(|insel|::stage01_isel_compute_float_hoist_budget(true, 8u64, 2u64, 2u64) > 0u64);
-    require_ok(|insel|::stage01_isel_can_promote_function_tail_calls(false, 0u64, false, 1u64, true, true));
-    require_ok(!|insel|::stage01_isel_can_promote_function_tail_calls(true, 0u64, false, 1u64, true, true));
+    require_ok(|fht|::compute_float_hoist_budget(true, 8u64, 2u64, 2u64) > 0u64);
+    require_ok(|fht|::can_promote_function_tail_calls(false, 0u64, false, 1u64, true, true));
+    require_ok(!|fht|::can_promote_function_tail_calls(true, 0u64, false, 1u64, true, true));
 
     // 4. structural_storage_and_activation/entry_block_views_and_dispatch: sorted view push, binary lookup, displacement
     mutable views: [|ssa_ebv|::SortedViewEntry; 4];
-    let len1: u64 = |insel|::stage01_isel_push_sorted_view(
+    let len1: u64 = |ssa_ebv|::push_sorted_view(
         @mutable views[..],
         0u64,
         |ssa_ebv|::SortedViewEntry {
@@ -573,7 +701,7 @@ public machine test_stage01_wired_isel_and_storage_activation_facade(
             root_length_vreg: 0u32
         }
     );
-    let len2: u64 = |insel|::stage01_isel_push_sorted_view(
+    let len2: u64 = |ssa_ebv|::push_sorted_view(
         @mutable views[..],
         len1,
         |ssa_ebv|::SortedViewEntry {
@@ -584,15 +712,15 @@ public machine test_stage01_wired_isel_and_storage_activation_facade(
         }
     );
     require_ok(len2 == 2u64);
-    let v_hit: |ssa_ebv|::ViewLookupResult = |insel|::stage01_isel_lookup_sorted_view(@views[..], len2, 10u64);
+    let v_hit: |ssa_ebv|::ViewLookupResult = |ssa_ebv|::lookup_sorted_view(@views[..], len2, 10u64);
     require_ok(v_hit.found && v_hit.entry.home_vreg == 1u32);
-    let v_miss: |ssa_ebv|::ViewLookupResult = |insel|::stage01_isel_lookup_sorted_view(@views[..], len2, 99u64);
+    let v_miss: |ssa_ebv|::ViewLookupResult = |ssa_ebv|::lookup_sorted_view(@views[..], len2, 99u64);
     require_ok(!v_miss.found);
     mutable disp_st: |ssa_ebv|::StructuralTransportState;
     disp_st.max_scalar_disp = 4095u32;
     disp_st.max_vector_disp = 255u32;
-    require_ok(|insel|::stage01_isel_admits_memory_displacement(@disp_st, 64u32, 8u32));
-    require_ok(!|insel|::stage01_isel_admits_memory_displacement(@disp_st, 512u32, 16u32));
+    require_ok(|ssa_ebv|::admits_memory_displacement(@disp_st, 64u32, 8u32));
+    require_ok(!|ssa_ebv|::admits_memory_displacement(@disp_st, 512u32, 16u32));
 
     // 5. structural_storage_and_activation/primitive_locals_lowering: load normalization predicate
     let s_i32: |ssa_pl|::PrimScalarDef = |ssa_pl|::PrimScalarDef {
@@ -609,8 +737,8 @@ public machine test_stage01_wired_isel_and_storage_activation_facade(
         is_signed: false,
         shape_bytes: 8u32
     };
-    require_ok(|insel|::stage01_isel_needs_storage_load_normalization(s_i32));
-    require_ok(!|insel|::stage01_isel_needs_storage_load_normalization(u_u64));
+    require_ok(|ssa_pl|::needs_storage_load_normalization(s_i32));
+    require_ok(!|ssa_pl|::needs_storage_load_normalization(u_u64));
 
     // 6. structural_storage_and_activation/run_partition_lowering: establish_run_slice fail-closed on missing source pointer
     mutable rp_st: |ssa_rp|::RunPartitionState = |ssa_rp|::RunPartitionState {
@@ -645,7 +773,7 @@ public machine test_stage01_wired_isel_and_storage_activation_facade(
         result_byte_size: 16u32,
         result_alignment: 8u32
     };
-    let est_err: u8 = |insel|::stage01_isel_emit_establish_run_slice(
+    let est_err: u8 = |ssa_rp|::emit_establish_run_slice(
         @mutable rp_st,
         @mutable rp_slots[..],
         @mutable rp_insts[..],
@@ -657,7 +785,7 @@ public machine test_stage01_wired_isel_and_storage_activation_facade(
     // Positive twin: register source place pointer, then establish_run_slice succeeds
     rp_ptrs[0u64] = |ssa_als|::StoragePointerEntry { place: 1u64, vreg: 10u32 };
     rp_st.ptr_len = 1u64;
-    let est_ok: u8 = |insel|::stage01_isel_emit_establish_run_slice(
+    let est_ok: u8 = |ssa_rp|::emit_establish_run_slice(
         @mutable rp_st,
         @mutable rp_slots[..],
         @mutable rp_insts[..],
@@ -668,18 +796,18 @@ public machine test_stage01_wired_isel_and_storage_activation_facade(
     require_ok(est_ok == |ssa_als|::ST_OK && rp_st.slot_len == 1u64 && rp_st.inst_len > 0u64);
 }
 
-public machine test_instruction_selection_entrypoints(
+public machine test_parameter_roots_stack_placement_and_tail_calls(
     _bufs: @mutable IsTestBufs
 )
     satisfies InstructionSelectionTests::run
     crashes? Trap {
     // block_order_and_shared_params
-    let top: |bosp|::RootLattice = |insel|::lattice_top();
-    let anc: |bosp|::RootLattice = |insel|::lattice_anchor(3u64);
+    let top: |bosp|::RootLattice = |bosp|::lattice_top();
+    let anc: |bosp|::RootLattice = |bosp|::lattice_anchor(3u64);
     require_ok(top.tag == |bosp|::LATTICE_TOP && anc.tag == |bosp|::LATTICE_ANCHOR && anc.id == 3u64);
 
     // call_abi_and_storage_origin
-    let good_place: |cas|::ScalarStackPlacement = |insel|::validate_scalar_stack_placement(
+    let good_place: |cas|::ScalarStackPlacement = |cas|::validate_scalar_stack_placement(
         |cas|::VALUE_CLASS_INT,
         1u64,
         true,
@@ -691,25 +819,12 @@ public machine test_instruction_selection_entrypoints(
         8u16
     );
     require_ok(good_place.valid && good_place.stack_byte_offset == 16u32);
-    let bad_place: |cas|::ScalarStackPlacement = |insel|::validate_scalar_stack_placement(
-        |cas|::VALUE_CLASS_INT,
-        2u64,
-        true,
-        16u32,
-        0u16,
-        8u16,
-        8u16,
-        8u16,
-        8u16
-    );
+    let bad_place: |cas|::ScalarStackPlacement = |cas|::validate_scalar_stack_placement(|cas|::VALUE_CLASS_INT, 2u64, true, 16u32, 0u16, 8u16, 8u16, 8u16, 8u16);
     require_ok(!bad_place.valid);
 
     // float_hoist_and_tail_call
-    require_ok(|insel|::can_promote_function_tail_calls(false, 0u64, false, 1u64, true, true));
-    require_ok(!|insel|::can_promote_function_tail_calls(true, 0u64, false, 1u64, true, true));
-
-    // instruction_selection
-    require_ok(|insel|::stage01_instruction_selection_ready());
+    require_ok(|fht|::can_promote_function_tail_calls(false, 0u64, false, 1u64, true, true));
+    require_ok(!|fht|::can_promote_function_tail_calls(true, 0u64, false, 1u64, true, true));
 }
 
 machine fill_reverse_chain_graph(
@@ -792,7 +907,7 @@ public machine test_unbounded_block_order_and_slot_roots_beyond_64(
     mutable selected: [u8; 72];
     mutable ready_heap: [u64; 72];
     mutable out_order: [u64; 72];
-    let ok_res: |bosp|::BlockOrderResult = |insel|::derive_block_order_with_scratch(
+    let ok_res: |bosp|::BlockOrderResult = |bosp|::derive_block_order_with_scratch(
         72u64,
         71u64,
         @edge_start[..],
@@ -808,7 +923,7 @@ public machine test_unbounded_block_order_and_slot_roots_beyond_64(
     require_ok(out_order[0u64] == 71u64 && out_order[35u64] == 36u64 && out_order[71u64] == 0u64);
 
     // Negative twin: out-of-bounds entry block fails closed.
-    let bad_entry: |bosp|::BlockOrderResult = |insel|::derive_block_order_with_scratch(
+    let bad_entry: |bosp|::BlockOrderResult = |bosp|::derive_block_order_with_scratch(
         72u64,
         72u64,
         @edge_start[..],
