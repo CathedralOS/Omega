@@ -350,7 +350,7 @@ fn each_profile_backs_off_at_the_first_vector_spill() {
     for (profile, budget, penalty) in [
         (&SimdProfile::X86_64_SKYLAKE, 14, 5),
         (&SimdProfile::X86_64_ALDER_LAKE_P, 14, 5),
-        (&SimdProfile::X86_64_ZEN4, 14, 9),
+        (&SimdProfile::X86_64_ZEN4, 14, 6),
         (&SimdProfile::APPLE_M4, 24, 7),
         (&SimdProfile::ARM64_NEOVERSE_N2, 28, 8),
         (&SimdProfile::ARM64_NEOVERSE_V2, 28, 8),

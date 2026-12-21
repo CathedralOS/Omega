@@ -98,8 +98,18 @@ Arm packs two halves with two narrowing instructions. The loop selector
 keeps exact transfer rates until it prices the whole group. The two
 Neoverse load/store pipelines and one load-only pipeline share three
 transfer slots. Section 4.1 gives eight dispatch slots for V2 and five
-for N2. The x86 estimate uses four front-end slots and assumes independent
-load and store capacity. These are bounds on issue, not measured loop times.
+for N2. Skylake and Alder Lake-P keep four loop dispatch slots, with
+frontend issue widths of four and six respectively. Skylake permits two
+loads, one store and three total transfers. Alder Lake-P permits three
+loads, two stores and five total transfers.
+
+The [AMD Family 19h Zen 4 Software Optimization Guide, publication 57647](https://www.amd.com/system/files/TechDocs/57647.zip),
+as quoted in [LLVM’s Zen 4 scheduling model](https://github.com/llvm/llvm-project/blob/main/llvm/lib/Target/X86/X86ScheduleZnver4.td),
+gives six macro-ops per cycle in §2.9.8, three address generation units
+in §2.10.2 and three shared memory pipelines in §2.12. The loop model
+counts one dispatch slot per instruction. Up to three loads, two loads
+plus a store, or two stores fit in one cycle. Loads and stores together
+consume at most three transfers per cycle. These are issue bounds.
 
 | Operation | M4 | Linux and Windows arm64 | Old x86-64 | Current x86-64 | Linux riscv64 (RVV 1.0) |
 | --- | ---: | ---: | ---: | ---: | ---: |
@@ -114,7 +124,7 @@ load and store capacity. These are bounds on issue, not measured loop times.
 | f64 multiply | 3/2 | 3/1 | 4/2 | 3/2 | 6/2 |
 | FP FMA | 3/2 | 4/1 | 4/2 | 4/2 | 6/2 |
 | GPR and vector budgets | 24, 24 | 24, 28 | 12, 14 | 12, 14 | 24, 28 |
-| GPR and vector spill cycles | 6, 7 | 5, 8 | 6, 7 | 6, 9 | 5, 8 |
+| GPR and vector spill cycles | 6, 7 | 5, 8 | 6, 7 | 6, 6 | 5, 8 |
 
 The old arm64 prices matched the M4 column except for f32, which shared
 the f64 estimates. The [M4 f32 measurements](simd_f32_m4.md#m4-instruction-costs)
@@ -134,6 +144,14 @@ VMOVUPD store. Subtract five from experiment 1 on
 [Skylake](https://uops.info/html-lat/SKL/VMOVDQU_YMM_M256-Measurements.html)
 (11.00), [Alder Lake-P](https://uops.info/html-lat/ADL-P/VMOVDQU_YMM_M256-Measurements.html)
 (10.99) and [Zen 4](https://uops.info/html-lat/ZEN4/VMOVDQU_YMM_M256-Measurements.html)
-(15.00). The resulting 6, 6 and 10 cycles add one cycle per spill to the
-128-bit estimates. Both widths use the same 14-register budget. The
-existing x86 GPR estimate stays at six.
+(15.00). The resulting 6, 6 and 10 cycles give a consistent one-cycle
+increase for YMM. Both widths use the same 14-register budget.
+
+[PR #25070](https://github.com/CathedralOS/Omega/pull/25070) replaced
+address materialization and a temporary GPR with direct `[rsp+disp]`
+moves for 256- and 512-bit spills. For a same-slot store and reload
+that forwards in L1, the Zen 4 model uses the six-cycle GPR estimate
+as its XMM baseline and preserves the observed one-cycle YMM increment
+(seven cycles total). The 9/10-cycle dependency chains above measure a
+different sequence. They do not isolate the cost of a LEA or establish
+a three-cycle saving. The loop model has no separate ZMM latency.
