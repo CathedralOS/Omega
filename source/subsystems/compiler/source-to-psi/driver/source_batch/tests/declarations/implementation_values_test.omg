@@ -209,6 +209,18 @@ public machine test_alias_implementation_bound_survives_projection()
     application("use policy.omg as p; public data View = |p|::Projection<|p|::Local, i8>;", supplied, true, ApplicationResult::Mismatch);
 }
 
+public machine test_each_alias_provider_follows_its_declared_subject()
+    satisfies ImplementationValueTests::run
+    crashes? Trap {
+    let policy: @[u8] = "public trait Layout<T> {} public data Pick<const L: Layout<A>, B, const R: Layout<B>, A> = A; public BytePolicy satisfies Layout<u8> {} public SignedPolicy satisfies Layout<i8> {}";
+    application("use policy.omg as p; public data View = |p|::Pick<|p|::BytePolicy, i8, |p|::SignedPolicy, u8>;", policy, true, ApplicationResult::Projected);
+    application("use policy.omg as p; public data View = |p|::Pick<|p|::SignedPolicy, i8, |p|::SignedPolicy, u8>;", policy, true, ApplicationResult::Mismatch);
+    application("use policy.omg as p; public data View = |p|::Pick<|p|::BytePolicy, i8, |p|::BytePolicy, u8>;", policy, true, ApplicationResult::Mismatch);
+    let shared: @[u8] = "public trait Layout<T> {} public data Pick<T, const L: Layout<T>, const R: Layout<T>> = T; public BytePolicy satisfies Layout<u8> {} public SignedPolicy satisfies Layout<i8> {}";
+    application("use policy.omg as p; public data View = |p|::Pick<u8, |p|::BytePolicy, |p|::BytePolicy>;", shared, true, ApplicationResult::Projected);
+    application("use policy.omg as p; public data View = |p|::Pick<u8, |p|::BytePolicy, |p|::SignedPolicy>;", shared, true, ApplicationResult::Mismatch);
+}
+
 data AliasResult [copy] {
     case Closed(view: u8);
     case Direct(view: u8);

@@ -1,5 +1,5 @@
 // Match a closed subject and a named implementation against Trait<T>.
-// Aliases can project T directly, in either declaration order.
+// Each alias provider can refer to any declared type parameter.
 use {syntax_trees_text}/syntax_trees.omg as trees;
 use {syntax_trees_text}/declarations.omg as decl;
 use {syntax_trees_text}/names/identifiers.omg as ids;
@@ -39,56 +39,44 @@ machine subject_declaration(
     }
 }
 
-// The formal's subject must be the other binder of this declaration.
-// The provider's argument resolves under its own owner.
+// The bound names a parameter on the owner's page. The provider names
+// a closed subject in its own scope. Join the two at the application.
+data Requirement [copy] {
+    position: u32;
+    subject: u32;
+    selected: u32;
+}
+
 machine requirement(
     table: @|symbols|::ResolvedSyntaxSideTable,
     owner: u32,
-    subject: u32,
-    provider: u32,
-    provider_first: bool8
-) -> u32 {
+    offset: u32,
+    provider: u32
+) -> Requirement {
     let id: u64 = owner as u64;
     let supplied: u64 = provider as u64;
+    let binder: u64 = |symbols|::formal_binder(table, owner, offset) as u64;
+    let empty: Requirement = Requirement { .. };
     transition {
-        id == 0 || id > |symbols|::MAX_SYMBOLS || supplied == 0 || supplied > |symbols|::MAX_SYMBOLS -> 0,
-        table.generic_binders[id - 1].lifetimes != 0 || table.type_parameters[id - 1].count != 2 -> 0,
-        table.generic_binders[supplied - 1].lifetimes != 0 || table.type_parameters[supplied - 1].count != 0 -> 0,
+        id == 0 || id > |symbols|::MAX_SYMBOLS || supplied == 0 || supplied > |symbols|::MAX_SYMBOLS -> empty,
+        binder == 0 || binder > table.implementation_heads.length || table.generic_binders[id - 1].lifetimes != 0 -> empty,
+        table.generic_binders[supplied - 1].lifetimes != 0 || table.type_parameters[supplied - 1].count != 0 -> empty,
         _ -> {
-            let first: u32 = table.type_parameters[id - 1].start.arena_index;
-            transition first == 0 {
-                true -> 0,
-                false -> {
-                    let left: u32 = |symbols|::find_child_by_decl_and_kind(table, owner, first - 1, |symbols|::KIND_GENERIC_PARAM);
-                    let right: u32 = |symbols|::find_child_by_decl_and_kind(table, owner, first, |symbols|::KIND_GENERIC_PARAM);
-                    let parameter: u32 = match provider_first {
-                        true -> right,
-                        false -> left
-                    };
-                    let binder: u32 = match provider_first {
-                        true -> left,
-                        false -> right
-                    };
-                    let at: u64 = binder as u64;
-                    transition {
-                        parameter == 0 || at == 0 || at > table.implementation_heads.length -> 0,
-                        _ -> {
-                            let bound: |symbols|::ImplementationHead = table.implementation_heads[at - 1];
-                            let actual: |symbols|::ImplementationHead = table.implementation_heads[supplied - 1];
-                            let selected: u64 = bound.selected_trait as u64;
-                            transition {
-                                selected == 0 || selected > |symbols|::MAX_SYMBOLS || bound.selected_trait != actual.selected_trait -> 0,
-                                !has_kind(table, bound.selected_trait, |symbols|::KIND_TRAIT) -> 0,
-                                table.type_parameters[selected - 1].count != 1 || table.generic_binders[selected - 1].lifetimes != 0 || !table.generic_binders[selected - 1].plain_types ->
-                                    0,
-                                bound.subject_name == 0 || actual.subject_name == 0 -> 0,
-                                |symbols|::lookup_lexical(table, binder, bound.subject_name, |symbols|::NS_TYPE) != parameter -> 0,
-                                subject_declaration(table, |symbols|::lookup_lexical(table, provider, actual.subject_name, |symbols|::NS_TYPE)) != subject -> 0,
-                                _ -> bound.selected_trait
-                            }
-                        }
+            let bound: |symbols|::ImplementationHead = table.implementation_heads[binder - 1];
+            let actual: |symbols|::ImplementationHead = table.implementation_heads[supplied - 1];
+            let selected: u64 = bound.selected_trait as u64;
+            transition {
+                selected == 0 || selected > |symbols|::MAX_SYMBOLS || bound.selected_trait != actual.selected_trait -> empty,
+                !has_kind(table, bound.selected_trait, |symbols|::KIND_TRAIT) -> empty,
+                table.type_parameters[selected - 1].count != 1 || table.generic_binders[selected - 1].lifetimes != 0 || !table.generic_binders[selected - 1].plain_types ->
+                    empty,
+                bound.subject_name == 0 || actual.subject_name == 0 -> empty,
+                _ ->
+                    Requirement {
+                        position: |symbols|::type_parameter_position(table, owner, bound.subject_name),
+                        subject: subject_declaration(table, |symbols|::lookup_lexical(table, provider, actual.subject_name, |symbols|::NS_TYPE)),
+                        selected: bound.selected_trait
                     }
-                }
             }
         }
     }
@@ -119,7 +107,7 @@ machine closed_declaration(
     has_kind(resolved, symbol, |symbols|::KIND_BUILTIN_TYPE) || closed_record(resolved, symbol, typed) != |types|::TYPE_NONE
 }
 
-// Validate the pair before the postorder walk expands its arguments.
+// Validate providers before the postorder walk expands the arguments.
 // The static value belongs only to this use. The provider keeps its
 // declared trait application for inherited member lookup.
 public machine prepare(
@@ -142,46 +130,59 @@ public machine prepare(
                 false -> {}
             }
         },
-        arguments.count != 2 || (!has_kind(resolved, owner, |symbols|::KIND_DATA) && !has_kind(resolved, owner, |symbols|::KIND_TYPE_ALIAS)) -> {},
-        first >= tables.type_references.argument_count || first >= tables.type_references.arguments.length -> {},
-        _ -> {
-            let left: |spans|::PageHandle = tables.type_references.arguments[first - 1];
-            let right: |spans|::PageHandle = tables.type_references.arguments[first];
-            let provider_first: bool8 = has_kind(resolved, owner, |symbols|::KIND_TYPE_ALIAS) && has_kind(
-                resolved,
-                named_symbol(tables, resolved, left),
-                |symbols|::KIND_CONFORMANCE
-            );
-            let handle: |spans|::PageHandle = match provider_first {
-                true -> left,
-                false -> right
-            };
-            let provider: u32 = named_symbol(tables, resolved, handle);
-            transition has_kind(resolved, provider, |symbols|::KIND_CONFORMANCE) {
-                false -> {},
-                true -> {
-                    let argument: |spans|::PageHandle = match provider_first {
-                        true -> right,
-                        false -> left
-                    };
-                    let subject: u32 = subject_declaration(resolved, named_symbol(tables, resolved, argument));
-                    let index: u64 = subject as u64;
-                    let at: u64 = handle.arena_index as u64;
-                    let required: u32 = requirement(resolved, owner, subject, provider, provider_first);
-                    transition {
-                        required == 0 || index == 0 || index > typed.sym_types.length ->
-                            |types|::record_refusal(typed, |types|::TYPE_REFUSAL_CONTRACT_MISMATCH, 0, 0, owner, provider),
-                        !closed_declaration(resolved, subject, typed) ->
-                            |types|::record_refusal(typed, |types|::TYPE_REFUSAL_CONTRACT_MISMATCH, 0, 0, owner, provider),
-                        at == 0 || at > typed.type_ref_types.length || typed.sym_types[index - 1] == |types|::TYPE_NONE ->
-                            |types|::record_refusal(typed, |types|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, owner, provider),
-                        _ -> {
-                            let subject_type: u32 = typed.sym_types[index - 1];
-                            let value: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_CONST_IMPLEMENTATION, provider, required, subject_type);
-                            retain(typed, at -| 1, value)
+        id == 0 || id > |symbols|::MAX_SYMBOLS || resolved.generic_binders[id - 1].plain_types -> {},
+        !has_kind(resolved, owner, |symbols|::KIND_TYPE_ALIAS) && (arguments.count != 2 || !has_kind(resolved, owner, |symbols|::KIND_DATA)) -> {},
+        arguments.count != resolved.type_parameters[id - 1].count -> {},
+        _ -> visit(tables, resolved, owner, arguments.start.arena_index -| 1, arguments.count, typed)
+    }
+
+    machine visit(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|symbols|::ResolvedSyntaxSideTable,
+        owner: u32,
+        start: u32,
+        remaining: u32,
+        typed: @mutable |types|::TypedSyntaxSideTable
+    )
+        terminates by remaining {
+        let slot: u64 = (start as u64) + ((remaining -| 1) as u64);
+        transition {
+            remaining == 0 || slot >= tables.type_references.argument_count || slot >= tables.type_references.arguments.length -> {},
+            _ -> {
+                let handle: |spans|::PageHandle = tables.type_references.arguments[slot];
+                let provider: u32 = named_symbol(tables, resolved, handle);
+                match has_kind(resolved, provider, |symbols|::KIND_CONFORMANCE) {
+                    true -> {
+                        let bound: Requirement = requirement(resolved, owner, remaining - 1, provider);
+                        let subject_slot: u64 = (start as u64) + ((bound.position -| 1) as u64);
+                        let subject: u32 = match {
+                            bound.position == 0 || subject_slot >= tables.type_references.argument_count || subject_slot >= tables.type_references.arguments.length ->
+                                0,
+                            _ -> subject_declaration(resolved, named_symbol(tables, resolved, tables.type_references.arguments[subject_slot]))
+                        };
+                        let index: u64 = subject as u64;
+                        let at: u64 = handle.arena_index as u64;
+                        match {
+                            index == 0 || index > typed.sym_types.length || subject != bound.subject || !closed_declaration(resolved, subject, typed) ->
+                                |types|::record_refusal(typed, |types|::TYPE_REFUSAL_CONTRACT_MISMATCH, 0, 0, owner, provider),
+                            at == 0 || at > typed.type_ref_types.length || typed.sym_types[index - 1] == |types|::TYPE_NONE ->
+                                |types|::record_refusal(typed, |types|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, owner, provider),
+                            _ -> {
+                                let subject_type: u32 = typed.sym_types[index - 1];
+                                let value: u32 = |types|::intern_type(
+                                    @mutable typed.pool,
+                                    |types|::TY_KIND_CONST_IMPLEMENTATION,
+                                    provider,
+                                    bound.selected,
+                                    subject_type
+                                );
+                                retain(typed, at -| 1, value)
+                            }
                         }
-                    }
-                }
+                    },
+                    false -> {}
+                };
+                visit(tables, resolved, owner, start, remaining - 1, typed)
             }
         }
     }
@@ -325,11 +326,13 @@ machine application_targets(
                 _ -> {
                     let parent: u64 = resolved.symbol_parent[id - 1] as u64;
                     let nominal: u32 = |types|::type_data_a(@typed.pool, subject);
+                    let bound: Requirement = requirement(resolved, owner, 1, provider);
                     transition {
                         !installed_module(resolved, parent) -> AliasTargets { .. },
                         provider != named_symbol(tables, resolved, tables.type_references.arguments[first]) || !has_kind(resolved, provider, |symbols|::KIND_CONFORMANCE) ->
                             AliasTargets { .. },
-                        required == 0 || required != requirement(resolved, owner, nominal, provider, false) -> AliasTargets { .. },
+                        resolved.type_parameters[id - 1].count != 2 || bound.position != 1 || bound.subject != nominal -> AliasTargets { .. },
+                        required == 0 || required != bound.selected -> AliasTargets { .. },
                         _ -> AliasTargets { direct: target, .. }
                     }
                 }
