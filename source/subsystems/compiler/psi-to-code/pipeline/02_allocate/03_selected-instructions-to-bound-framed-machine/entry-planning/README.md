@@ -4,8 +4,11 @@
 and retains unique locators in first-use order. Plan once for the program.
 [Frame binding](../allocate_bound_frame.omg) checks that the plan belongs to
 its target and carries the [recipe and resources](../../../../representations/bound-framed-machine/physical-recipes/frame_and_imports.omg)
-into the bound function. [Bridge values](bridge_values.omg) describes the
-value pieces and storage used by the activation helpers.
+into the bound function.
+
+[Bridge values](bridges/bridge_values.omg) expands locations into word transfers
+and allocates aligned homes. [Foreign call planning](bridges/native_foreign_bridge.omg)
+uses these transfers and homes to build the frame and adapter operations.
 
 Follow the kind of entry being planned to its contract and tests.
 

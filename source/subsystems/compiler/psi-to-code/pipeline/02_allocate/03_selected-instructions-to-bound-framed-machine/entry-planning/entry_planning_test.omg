@@ -1,25 +1,17 @@
 use {backend_target}/target_profile.omg as tp;
-use bridge_values.omg as bv;
 use imports.omg as imp;
 use {physical_recipes}/frame_and_imports.omg as physical;
 
-public data EntryTestBufs {
-    alloc: |bv|::FrameAllocator;
-}
-
-public data EntryTestFn = machine(bufs: @mutable EntryTestBufs) crashes? Trap;
-
-public machine with_entry_bufs<const Test: EntryTestFn>()
-    crashes? Trap {
-    mutable bufs: EntryTestBufs;
-    Test(@mutable bufs);
-}
-
 public trait EntryPlanningTests {
-    machine run(
-        bufs: @mutable EntryTestBufs
-    )
+    machine run()
         crashes? Trap;
+}
+
+public data EntryTestFn = machine() crashes? Trap;
+
+public machine run_entry_test<const Test: EntryTestFn>()
+    crashes? Trap {
+    Test();
 }
 
 machine require_ok(
@@ -32,85 +24,6 @@ machine require_ok(
             crash Trap;
         }
     }
-}
-
-machine init_rev_pieces_loop(
-    out: @mutable [|bv|::ValuePiece],
-    i: u64
-)
-    requires out.length <= 1024u64 && i <= out.length
-    terminates by out.length - i {
-    match i < out.length {
-        false -> {},
-        true -> {
-            let rev: u64 = (out.length - 1u64) - i;
-            let off: u32 = (rev * 4u64) as u32;
-            out[i] = |bv|::ValuePiece {
-                loc_kind: |bv|::LOC_STACK,
-                reg_id: 0u16,
-                stack_offset: off,
-                value_byte_offset: off,
-                byte_size: 4u8
-            };
-            init_rev_pieces_loop(out, i + 1u64)
-        }
-    }
-}
-
-public machine test_bridge_values(
-    bufs: @mutable EntryTestBufs
-)
-    satisfies EntryPlanningTests::run
-    crashes? Trap {
-    require_ok(|bv|::widest_word(15u32) == 8u32);
-    require_ok(|bv|::widest_word(7u32) == 4u32);
-    require_ok(|bv|::widest_word(3u32) == 2u32);
-    require_ok(|bv|::widest_word(1u32) == 1u32);
-
-    bufs.alloc.cursor = 0u32;
-    bufs.alloc.aligned_count = 0u64;
-    let w0: |bv|::AllocResult = |bv|::allocate_word(@mutable bufs.alloc);
-    require_ok(w0.status == |bv|::BRIDGE_OK && w0.offset == 0u32 && bufs.alloc.cursor == 8u32);
-    let h1: |bv|::AllocResult = |bv|::allocate_home(@mutable bufs.alloc, 32u32, 32u16);
-    require_ok(h1.status == |bv|::BRIDGE_OK && h1.offset == 16u32 && bufs.alloc.cursor == 64u32);
-    require_ok(bufs.alloc.aligned_count == 1u64 && bufs.alloc.aligned_homes[0u64].alignment == 32u16);
-    let bad_align: |bv|::AllocResult = |bv|::allocate_home(@mutable bufs.alloc, 8u32, 6u16);
-    require_ok(bad_align.status == |bv|::BRIDGE_ERR_UNSUPPORTED);
-
-    // Target memory validation: x86-64 signed-32 displacement, AArch64 16B vector natural align, Wasm refused.
-    require_ok(|bv|::validate_memory_access(|tp|::ARCH_X86_64, false, 64u32, 8u8));
-    require_ok(!|bv|::validate_memory_access(|tp|::ARCH_X86_64, false, 2147483648u32, 8u8));
-    require_ok(|bv|::validate_memory_access(|tp|::ARCH_AARCH64, true, 32u32, 16u8));
-    require_ok(!|bv|::validate_memory_access(|tp|::ARCH_AARCH64, true, 24u32, 16u8));
-    require_ok(!|bv|::validate_memory_access(|tp|::ARCH_WASM32, false, 0u32, 8u8));
-
-    // Unsorted contiguous pieces cover 12 bytes cleanly; gap is rejected.
-    let ok_pieces: [|bv|::ValuePiece; 2] = [
-        |bv|::ValuePiece {
-            loc_kind: |bv|::LOC_STACK,
-            reg_id: 0u16,
-            stack_offset: 8u32,
-            value_byte_offset: 8u32,
-            byte_size: 4u8
-        },
-        |bv|::ValuePiece {
-            loc_kind: |bv|::LOC_REGISTER,
-            reg_id: 1u16,
-            stack_offset: 0u32,
-            value_byte_offset: 0u32,
-            byte_size: 8u8
-        }
-    ];
-    require_ok(|bv|::validate_contiguous_pieces(@ok_pieces[..], 12u32) == |bv|::BRIDGE_OK);
-    require_ok(|bv|::validate_contiguous_pieces(@ok_pieces[..], 16u32) == |bv|::BRIDGE_ERR_UNSUPPORTED);
-
-    // Scratch-backed `validate_contiguous_pieces_with_scratch` lifts the 32-piece cap and fails closed on short scratch.
-    mutable many_pieces: [|bv|::ValuePiece; 36];
-    init_rev_pieces_loop(@mutable many_pieces[..], 0u64);
-    mutable many_sorted: [|bv|::ValuePiece; 36];
-    require_ok(|bv|::validate_contiguous_pieces_with_scratch(@many_pieces[..], 144u32, @mutable many_sorted[..]) == |bv|::BRIDGE_OK);
-    mutable short_sorted: [|bv|::ValuePiece; 35];
-    require_ok(|bv|::validate_contiguous_pieces_with_scratch(@many_pieces[..], 144u32, @mutable short_sorted[..]) == |bv|::BRIDGE_ERR_UNSUPPORTED);
 }
 
 machine sample_imports(
@@ -157,9 +70,7 @@ machine check_static(
     }
 }
 
-public machine test_import_target_and_resources(
-    _bufs: @mutable EntryTestBufs
-)
+public machine test_import_target_and_resources()
     satisfies EntryPlanningTests::run
     crashes? Trap {
     check_indirect(|tp|::target_windows_x64(), |physical|::IMPORT_RECIPE_X86_INDIRECT, 0u64);
@@ -206,9 +117,7 @@ public machine test_import_target_and_resources(
     }
 }
 
-public machine test_import_collisions_and_target_custody(
-    _bufs: @mutable EntryTestBufs
-)
+public machine test_import_collisions_and_target_custody()
     satisfies EntryPlanningTests::run
     crashes? Trap {
     let target: |tp|::NativeTarget = |tp|::target_linux_x64();
@@ -257,141 +166,4 @@ public machine test_import_collisions_and_target_custody(
         |imp|::ImportPlan::TargetMismatch -> {},
         _ -> require_ok(false)
     }
-}
-
-public machine test_entry_planning_fail_closed_guards(
-    bufs: @mutable EntryTestBufs
-)
-    satisfies EntryPlanningTests::run
-    crashes? Trap {
-    let _touch: u32 = bufs.alloc.cursor;
-
-    // 1. bridge_values: zero-byte piece, non-power-of-two width (3u8), and unknown loc_kind (99u8) refused.
-    let zero_piece: [|bv|::ValuePiece; 2] = [
-        |bv|::ValuePiece {
-            loc_kind: |bv|::LOC_REGISTER,
-            reg_id: 0u16,
-            stack_offset: 0u32,
-            value_byte_offset: 0u32,
-            byte_size: 0u8
-        },
-        |bv|::ValuePiece {
-            loc_kind: |bv|::LOC_REGISTER,
-            reg_id: 1u16,
-            stack_offset: 0u32,
-            value_byte_offset: 0u32,
-            byte_size: 8u8
-        }
-    ];
-    require_ok(|bv|::validate_contiguous_pieces(@zero_piece[..], 8u32) == |bv|::BRIDGE_ERR_UNSUPPORTED);
-
-    let bad_width_piece: [|bv|::ValuePiece; 1] = [|bv|::ValuePiece { loc_kind: |bv|::LOC_STACK, reg_id: 0u16, stack_offset: 0u32, value_byte_offset: 0u32, byte_size: 3u8 }];
-    require_ok(|bv|::validate_contiguous_pieces(@bad_width_piece[..], 3u32) == |bv|::BRIDGE_ERR_UNSUPPORTED);
-
-    let bad_loc_piece: [|bv|::ValuePiece; 1] = [|bv|::ValuePiece { loc_kind: 99u8, reg_id: 0u16, stack_offset: 0u32, value_byte_offset: 0u32, byte_size: 8u8 }];
-    require_ok(|bv|::validate_contiguous_pieces(@bad_loc_piece[..], 8u32) == |bv|::BRIDGE_ERR_UNSUPPORTED);
-}
-
-machine alloc_24_overaligned_homes(
-    cursor: @mutable u32,
-    homes: @mutable [|bv|::AlignedHome],
-    count: @mutable u64,
-    i: u64
-) -> bool8
-    requires i <= 24u64
-    terminates by 24u64 - i {
-    transition i < 24u64 {
-        false -> true,
-        true -> {
-            let res: |bv|::AllocResult = |bv|::allocate_home_slice(cursor, homes, count, 32u32, 32u16);
-            match res.status == |bv|::BRIDGE_OK {
-                false -> false,
-                true -> alloc_24_overaligned_homes(cursor, homes, count, i + 1u64)
-            }
-        }
-    }
-}
-
-machine init_48_pieces_rev(
-    pieces: @mutable [|bv|::ValuePiece],
-    i: u64
-)
-    requires pieces.length == 48u64 && i <= 48u64
-    terminates by 48u64 - i {
-    transition i < 48u64 {
-        false -> {},
-        true -> {
-            let rev_idx: u64 = 47u64 - i;
-            pieces[i] = |bv|::ValuePiece {
-                loc_kind: |bv|::LOC_STACK,
-                reg_id: 0u16,
-                stack_offset: (rev_idx * 8u64) as u32,
-                value_byte_offset: (rev_idx * 8u64) as u32,
-                byte_size: 8u8
-            };
-            init_48_pieces_rev(pieces, i + 1u64)
-        }
-    }
-}
-
-machine init_48_pieces_asc(
-    pieces: @mutable [|bv|::ValuePiece],
-    i: u64
-)
-    requires pieces.length == 48u64 && i <= 48u64
-    terminates by 48u64 - i {
-    transition i < 48u64 {
-        false -> {},
-        true -> {
-            pieces[i] = |bv|::ValuePiece {
-                loc_kind: |bv|::LOC_STACK,
-                reg_id: 0u16,
-                stack_offset: (i * 8u64) as u32,
-                value_byte_offset: (i * 8u64) as u32,
-                byte_size: 8u8
-            };
-            init_48_pieces_asc(pieces, i + 1u64)
-        }
-    }
-}
-
-public machine test_bridge_values_unbounded_homes_and_heapsort(
-    _bufs: @mutable EntryTestBufs
-)
-    satisfies EntryPlanningTests::run
-    crashes? Trap {
-    // Part 1: 24 over-aligned 32-byte homes (> MAX_ALIGNED_HOMES=16).
-    mutable cursor: u32 = 0u32;
-    mutable homes: [|bv|::AlignedHome; 24];
-    mutable home_count: u64 = 0u64;
-    require_ok(alloc_24_overaligned_homes(@mutable cursor, @mutable homes[..], @mutable home_count, 0u64));
-    require_ok(home_count == 24u64 && cursor == 24u32 * 48u32);
-    require_ok(homes[0u64].offset == 0u32 && homes[23u64].offset == 23u32 * 48u32 && homes[23u64].alignment == 32u16);
-
-    // Negative twin 1: 25th over-aligned home overflows capacity; ordinary 8-byte home still succeeds without touching aligned_homes.
-    let ovf: |bv|::AllocResult = |bv|::allocate_home_slice(@mutable cursor, @mutable homes[..], @mutable home_count, 32u32, 32u16);
-    require_ok(ovf.status == |bv|::BRIDGE_ERR_FRAME_OVERFLOW && home_count == 24u64);
-    let plain: |bv|::AllocResult = |bv|::allocate_home_slice(@mutable cursor, @mutable homes[..], @mutable home_count, 8u32, 8u16);
-    require_ok(plain.status == |bv|::BRIDGE_OK && home_count == 24u64);
-
-    // Negative twin 2: non-power-of-two alignment fails closed.
-    let bad_al: |bv|::AllocResult = |bv|::allocate_home_slice(@mutable cursor, @mutable homes[..], @mutable home_count, 16u32, 24u16);
-    require_ok(bad_al.status == |bv|::BRIDGE_ERR_UNSUPPORTED);
-
-    // Part 2: 48 reversed ValuePieces (> MAX_VALUE_PIECES=32) sorted via O(N log N) heapsort, plus O(N) sorted fast path.
-    mutable pieces_rev: [|bv|::ValuePiece; 48];
-    mutable pieces_asc: [|bv|::ValuePiece; 48];
-    mutable scratch: [|bv|::ValuePiece; 48];
-    init_48_pieces_rev(@mutable pieces_rev[..], 0u64);
-    init_48_pieces_asc(@mutable pieces_asc[..], 0u64);
-
-    require_ok(|bv|::validate_contiguous_pieces_with_scratch(@pieces_rev[..], 384u32, @mutable scratch[..]) == |bv|::BRIDGE_OK);
-    require_ok(|bv|::validate_contiguous_pieces_with_scratch(@pieces_asc[..], 384u32, @mutable scratch[..]) == |bv|::BRIDGE_OK);
-
-    // Negative twin 3: undersized scratch slice fails closed.
-    require_ok(|bv|::validate_contiguous_pieces_with_scratch(@pieces_rev[..], 384u32, @mutable scratch[0u64..47u64]) == |bv|::BRIDGE_ERR_UNSUPPORTED);
-
-    // Negative twin 4: gap/overlap in piece coverage (piece 20 offset shifted) fails closed.
-    pieces_rev[20u64].value_byte_offset = 999u32;
-    require_ok(|bv|::validate_contiguous_pieces_with_scratch(@pieces_rev[..], 384u32, @mutable scratch[..]) == |bv|::BRIDGE_ERR_UNSUPPORTED);
 }
