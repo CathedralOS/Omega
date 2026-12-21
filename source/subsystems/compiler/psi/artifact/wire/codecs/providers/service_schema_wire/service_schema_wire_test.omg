@@ -51,7 +51,7 @@ public machine test_carry_policy_and_sealed_intrinsics()
     let d_ret: |ssw|::DecodeSealedIntrinsic = |ssw|::decode_sealed_intrinsic(@buf[..], 8u64);
     assert_true(d_ret.code == |ssw|::ERR_INVALID_TAG);
 
-    // Valid hosted, fixed-image, and wasm intrinsics round-trip cleanly.
+    // Valid hosted, fixed-image, and linear memory intrinsics round-trip cleanly.
     let hosted_exit: |ssw|::SealedIntrinsic = |ssw|::SealedIntrinsic {
         family: |ssw|::TAG_SEALED_HOSTED,
         operation: |ssw|::TAG_HOSTED_PROCESS_EXIT
@@ -61,14 +61,14 @@ public machine test_carry_policy_and_sealed_intrinsics()
     let d_h: |ssw|::DecodeSealedIntrinsic = |ssw|::decode_sealed_intrinsic(@buf[..], 12u64);
     assert_true(d_h.code == |ssw|::OK && d_h.offset == 14u64 && d_h.value.family == |ssw|::TAG_SEALED_HOSTED && d_h.value.operation == |ssw|::TAG_HOSTED_PROCESS_EXIT);
 
-    let wasm_notify: |ssw|::SealedIntrinsic = |ssw|::SealedIntrinsic {
-        family: |ssw|::TAG_SEALED_WASM,
-        operation: |ssw|::TAG_WASM_ATOMIC_CELL_NOTIFY
+    let primitive_notify: |ssw|::SealedIntrinsic = |ssw|::SealedIntrinsic {
+        family: |ssw|::TAG_SEALED_LINEAR_MEMORY,
+        operation: |ssw|::TAG_LINEAR_MEMORY_ATOMIC_CELL_NOTIFY
     };
-    let w_w: |ssw|::WireCursor = |ssw|::encode_sealed_intrinsic(@mutable buf[..], 14u64, wasm_notify);
+    let w_w: |ssw|::WireCursor = |ssw|::encode_sealed_intrinsic(@mutable buf[..], 14u64, primitive_notify);
     assert_true(w_w.code == |ssw|::OK && w_w.offset == 16u64);
     let d_w: |ssw|::DecodeSealedIntrinsic = |ssw|::decode_sealed_intrinsic(@buf[..], 14u64);
-    assert_true(d_w.code == |ssw|::OK && d_w.offset == 16u64 && d_w.value.family == |ssw|::TAG_SEALED_WASM && d_w.value.operation == |ssw|::TAG_WASM_ATOMIC_CELL_NOTIFY);
+    assert_true(d_w.code == |ssw|::OK && d_w.offset == 16u64 && d_w.value.family == |ssw|::TAG_SEALED_LINEAR_MEMORY && d_w.value.operation == |ssw|::TAG_LINEAR_MEMORY_ATOMIC_CELL_NOTIFY);
 
     // ProgressRoute and MembershipSubject / MembershipStep round-trip cleanly.
     let route: |ssw|::ProgressRoute = |ssw|::ProgressRoute {
