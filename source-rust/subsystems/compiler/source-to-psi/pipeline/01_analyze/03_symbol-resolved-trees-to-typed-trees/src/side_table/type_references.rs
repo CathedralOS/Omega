@@ -403,7 +403,48 @@ impl<'input> SideTableTyper<'input> {
         param_name: Option<&str>,
         span: SourceSpan,
     ) -> bool {
-        match self.ast.type_references.type_reference(arg_ref) {
+        // A named implementation supplies its own arguments explicitly, even
+        // when its trait application or the enclosing alias erases them.
+        let argument = self.ast.type_references.type_reference(arg_ref);
+        let selection = match argument {
+            TypeReferenceNode::Named(name) => Some((name, 0)),
+            TypeReferenceNode::Generic {
+                base_name,
+                arguments,
+                ..
+            } => Some((base_name, arguments.len())),
+            TypeReferenceNode::Reference { .. }
+            | TypeReferenceNode::Constrained { .. }
+            | TypeReferenceNode::FixedArray { .. }
+            | TypeReferenceNode::Slice { .. }
+            | TypeReferenceNode::StaticSelection(_)
+            | TypeReferenceNode::ConstructorCarrier(_)
+            | TypeReferenceNode::Callable { .. }
+            | TypeReferenceNode::ConstExpression(_)
+            | TypeReferenceNode::SomeOpening(_)
+            | TypeReferenceNode::Unit => None,
+        };
+        if !is_value_param
+            && let Some((name, received)) = selection
+            && let Some(symbol) = self.resolved.type_symbol(self.dense_index, arg_ref)
+            && let Some(Item::Conformance(provider)) = self.root_declaration(symbol)
+            && received != provider.type_parameters.len()
+        {
+            let expected = provider.type_parameters.len();
+            let name_text = name.as_str(self.ast);
+            let suffix = if expected == 1 { "" } else { "s" };
+            self.record_diagnostic(
+                TypeRefusalKind::ArityMismatch,
+                name.source_span(),
+                None,
+                None,
+                format!(
+                    "implementation `{name_text}` expects {expected} static argument{suffix}, received {received}"
+                ),
+            );
+            return false;
+        }
+        match argument {
             TypeReferenceNode::ConstExpression(expression) => {
                 let expr = *expression;
                 if !expr.is_valid() {
