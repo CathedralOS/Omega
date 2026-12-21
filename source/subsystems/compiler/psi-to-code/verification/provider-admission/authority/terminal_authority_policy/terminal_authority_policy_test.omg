@@ -539,4 +539,21 @@ public machine test_dedup_merge_and_verified_classify_48()
     mutable rv_out: [|tap|::PolicyRow; 1];
     let rv_hdr: |tap|::TerminalAuthorityPolicyHeader = |tap|::terminal_authority_policy_with_rows_into(@rv_rows[..], 1u64, @mutable rv_out[..]);
     require_true(rv_hdr.status == |tap|::POLICY_OK && rv_hdr.row_count == 1u64);
+
+    // 6. Forged/invalid base rows fail closed in classify_mechanism_slice, with_reviewed_operations_into,
+    // and with_reviewed_operations_dedup_into even when reviewed adds zero new rows.
+    mutable forged_base: [|tap|::PolicyRow; 1] = rv_out;
+    forged_base[0].mechanism.kind = |tap|::MECH_COMPILER_INTRINSIC;
+    require_true(|tap|::classify_mechanism_slice(|tap|::POLICY_OK, @forged_base[..], 1u64, rv_out[0].mechanism).status == |tap|::ERR_INVALID_POLICY);
+    require_true(|tap|::with_reviewed_operations_into(|tap|::POLICY_OK, @forged_base[..], 1u64, rv_hdr.commitment_hash, @rv_rows[..], 0u64, @mutable rv_out[..]).status == |tap|::ERR_COMPILER_INTRINSIC_RESERVED);
+    require_true(|tap|::with_reviewed_operations_dedup_into(
+        |tap|::POLICY_OK,
+        @forged_base[..],
+        1u64,
+        rv_hdr.commitment_hash,
+        @rv_rows[..],
+        0u64,
+        @mutable order_scratch[..],
+        @mutable rv_out[..]
+    ).status == |tap|::ERR_COMPILER_INTRINSIC_RESERVED);
 }

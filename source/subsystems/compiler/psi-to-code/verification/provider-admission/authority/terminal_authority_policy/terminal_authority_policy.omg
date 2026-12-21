@@ -397,11 +397,7 @@ machine sort_rows_heapsort(
     match n <= 1u64 {
         true -> {},
         false -> {
-            let half: u64 = n / 2u64;
-            match half <= n {
-                true -> build_rows_heap(rows, n, half),
-                false -> {}
-            };
+            build_rows_heap(rows, n, n / 2u64);
             extract_rows_heap(rows, n)
         }
     }
@@ -643,7 +639,8 @@ public machine classify_mechanism_slice(
                                         disposition_mask: AUTH_NONE
                                     },
                                 _ ->
-                                    match row_count > 1 && (!is_sorted_by_key(policy_rows, row_count, 0) || has_duplicate_key(policy_rows, row_count, 0)) {
+                                    match (row_count > 1 && (!is_sorted_by_key(policy_rows, row_count, 0) || has_duplicate_key(policy_rows, row_count, 0)))
+                                            || validate_rows_loop(policy_rows, row_count, 0) != POLICY_OK {
                                         true -> ClassificationResult { status: ERR_INVALID_POLICY, disposition_mask: AUTH_NONE },
                                         _ -> classify_mechanism_verified_slice(policy_status, policy_rows, row_count, m)
                                     }
@@ -731,48 +728,48 @@ public machine with_reviewed_operations_into(
                                 row_count: 0
                             },
                         _ -> {
-                            let rev_rc: u64 = validate_rows_loop(reviewed, reviewed_count, 0);
-                            match rev_rc != POLICY_OK {
-                                true -> TerminalAuthorityPolicyHeader { status: rev_rc, version: 0, commitment_hash: 0, row_count: 0 },
+                            let rc_base: u64 = validate_rows_loop(base_rows, base_count, 0);
+                            match rc_base != POLICY_OK {
+                                true -> TerminalAuthorityPolicyHeader {
+                                        status: rc_base,
+                                        version: 0,
+                                        commitment_hash: 0,
+                                        row_count: 0
+                                    },
                                 _ -> {
-                                    copy_rows_loop(base_rows, out_rows, base_count, 0);
-                                    let merged: MergeReviewedResult = merge_reviewed_loop(
-                                        base_rows,
-                                        base_count,
-                                        reviewed,
-                                        reviewed_count,
-                                        0,
-                                        out_rows,
-                                        base_count
-                                    );
-                                    match !merged.ok {
-                                        true ->
-                                            TerminalAuthorityPolicyHeader {
-                                                status: ERR_ROW_CAPACITY_EXCEEDED,
-                                                version: 0,
-                                                commitment_hash: 0,
-                                                row_count: 0
-                                            },
-                                        _ ->
-                                            match merged.count == base_count {
+                                    let rev_rc: u64 = validate_rows_loop(reviewed, reviewed_count, 0);
+                                    match rev_rc != POLICY_OK {
+                                        true -> TerminalAuthorityPolicyHeader { status: rev_rc, version: 0, commitment_hash: 0, row_count: 0 },
+                                        _ -> {
+                                            copy_rows_loop(base_rows, out_rows, base_count, 0);
+                                            let merged: MergeReviewedResult = merge_reviewed_loop(
+                                                base_rows,
+                                                base_count,
+                                                reviewed,
+                                                reviewed_count,
+                                                0,
+                                                out_rows,
+                                                base_count
+                                            );
+                                            match !merged.ok {
                                                 true ->
                                                     TerminalAuthorityPolicyHeader {
-                                                        status: POLICY_OK,
-                                                        version: TERMINAL_AUTHORITY_POLICY_VERSION,
-                                                        commitment_hash: base_commitment,
-                                                        row_count: base_count
+                                                        status: ERR_ROW_CAPACITY_EXCEEDED,
+                                                        version: 0,
+                                                        commitment_hash: 0,
+                                                        row_count: 0
                                                     },
-                                                _ -> {
-                                                    let final_n: u64 = merged.count;
-                                                    let rc_base: u64 = validate_rows_loop(base_rows, base_count, 0);
-                                                    match rc_base != POLICY_OK {
-                                                        true -> TerminalAuthorityPolicyHeader {
-                                                                status: rc_base,
-                                                                version: 0,
-                                                                commitment_hash: 0,
-                                                                row_count: 0
+                                                _ ->
+                                                    match merged.count == base_count {
+                                                        true ->
+                                                            TerminalAuthorityPolicyHeader {
+                                                                status: POLICY_OK,
+                                                                version: TERMINAL_AUTHORITY_POLICY_VERSION,
+                                                                commitment_hash: base_commitment,
+                                                                row_count: base_count
                                                             },
                                                         _ -> {
+                                                            let final_n: u64 = merged.count;
                                                             match final_n > 1 {
                                                                 true ->
                                                                     match !is_sorted_by_key(@out_rows[..], final_n, 0) {
@@ -806,8 +803,8 @@ public machine with_reviewed_operations_into(
                                                             }
                                                         }
                                                     }
-                                                }
                                             }
+                                        }
                                     }
                                 }
                             }
@@ -1135,40 +1132,40 @@ public machine with_reviewed_operations_dedup_into(
                                 row_count: 0
                             },
                         _ -> {
-                            let rev_rc: u64 = validate_rows_loop(reviewed, reviewed_count, 0);
-                            match rev_rc != POLICY_OK {
-                                true -> TerminalAuthorityPolicyHeader { status: rev_rc, version: 0, commitment_hash: 0, row_count: 0 },
+                            let rc_base: u64 = validate_rows_loop(base_rows, base_count, 0);
+                            match rc_base != POLICY_OK {
+                                true -> TerminalAuthorityPolicyHeader {
+                                        status: rc_base,
+                                        version: 0,
+                                        commitment_hash: 0,
+                                        row_count: 0
+                                    },
                                 _ -> {
-                                    let cand_n: u64 = collect_non_base_reviewed(base_rows, base_count, reviewed, reviewed_count, 0, order_scratch, 0);
-                                    match cand_n == 0 {
-                                        true -> {
-                                            copy_rows_loop(base_rows, out_rows, base_count, 0);
-                                            TerminalAuthorityPolicyHeader {
-                                                status: POLICY_OK,
-                                                version: TERMINAL_AUTHORITY_POLICY_VERSION,
-                                                commitment_hash: base_commitment,
-                                                row_count: base_count
-                                            }
-                                        },
+                                    let rev_rc: u64 = validate_rows_loop(reviewed, reviewed_count, 0);
+                                    match rev_rc != POLICY_OK {
+                                        true -> TerminalAuthorityPolicyHeader { status: rev_rc, version: 0, commitment_hash: 0, row_count: 0 },
                                         _ -> {
-                                            match cand_n > 1 && !rev_order_is_sorted(@order_scratch[..], 0, cand_n) {
-                                                true -> sort_rev_order_heapsort(order_scratch, cand_n),
-                                                _ -> {}
-                                            };
-                                            let dedup_n: u64 = compact_first_seen_order(order_scratch, cand_n, 0, 0);
-                                            match base_count > out_rows.length || dedup_n > out_rows.length - base_count {
-                                                true ->
+                                            let cand_n: u64 = collect_non_base_reviewed(base_rows, base_count, reviewed, reviewed_count, 0, order_scratch, 0);
+                                            match cand_n == 0 {
+                                                true -> {
+                                                    copy_rows_loop(base_rows, out_rows, base_count, 0);
                                                     TerminalAuthorityPolicyHeader {
-                                                        status: ERR_ROW_CAPACITY_EXCEEDED,
-                                                        version: 0,
-                                                        commitment_hash: 0,
-                                                        row_count: 0
-                                                    },
+                                                        status: POLICY_OK,
+                                                        version: TERMINAL_AUTHORITY_POLICY_VERSION,
+                                                        commitment_hash: base_commitment,
+                                                        row_count: base_count
+                                                    }
+                                                },
                                                 _ -> {
-                                                    let rc_base: u64 = validate_rows_loop(base_rows, base_count, 0);
-                                                    match rc_base != POLICY_OK {
-                                                        true -> TerminalAuthorityPolicyHeader {
-                                                                status: rc_base,
+                                                    match cand_n > 1 && !rev_order_is_sorted(@order_scratch[..], 0, cand_n) {
+                                                        true -> sort_rev_order_heapsort(order_scratch, cand_n),
+                                                        _ -> {}
+                                                    };
+                                                    let dedup_n: u64 = compact_first_seen_order(order_scratch, cand_n, 0, 0);
+                                                    match base_count > out_rows.length || dedup_n > out_rows.length - base_count {
+                                                        true ->
+                                                            TerminalAuthorityPolicyHeader {
+                                                                status: ERR_ROW_CAPACITY_EXCEEDED,
                                                                 version: 0,
                                                                 commitment_hash: 0,
                                                                 row_count: 0
