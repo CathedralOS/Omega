@@ -420,6 +420,11 @@ pub(crate) fn check<'a>(
                 crate::ProofSearchActivity,
                 Vec<(ObligationId, crate::prove::OrderCounterexample)>,
             );
+            // Later arrivals in a chain carry the predicates of the earlier
+            // joins. Start those units first so a long suffix does not leave
+            // most workers idle. Keep each target in arrival order and apply
+            // the outcomes in the original order below.
+            work_units.reverse();
             let unit_results: Vec<JoinUnitOutcomes<ItemOutcome>> = work_units
                 .into_par_iter()
                 .with_max_len(1)
@@ -515,7 +520,7 @@ pub(crate) fn check<'a>(
                     &mut will_weaken,
                 )
             };
-            for unit in unit_results {
+            for unit in unit_results.into_iter().rev() {
                 match unit {
                     JoinUnitOutcomes::Single(outcome) => apply_outcome(outcome)?,
                     JoinUnitOutcomes::Group(outcomes) => {

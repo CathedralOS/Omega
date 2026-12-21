@@ -664,6 +664,47 @@ impl VerifiedArrivalEvidence {
     }
 }
 
+/// A small arrival often depends only on the edge guard and operation
+/// equations. Large predicates on earlier joins may share a single value
+/// with it, pulling whole disjunctions into the connected component.
+/// Try the same goal on a subsequence of the available assumptions first.
+/// Keep the full hypotheses untouched until there is a proof to check.
+fn compact_arrival_assumptions<'a>(
+    goal: &Proposition,
+    hypotheses: &Hypotheses<&'a Proposition>,
+) -> Option<(
+    Vec<terminal_check_tables::KnowledgeId>,
+    Vec<&'a Proposition>,
+)> {
+    // These thresholds control search order only. Count syntax nodes with
+    // a bounded walk so measuring a large premise cannot dominate the probe.
+    const SMALL_NODES: usize = 256;
+    const MIN_LARGE_PREMISES: usize = 3;
+    let small = |predicate: &Proposition| {
+        let mut remaining = SMALL_NODES;
+        predicate
+            .visit_value_ids_bounded(&mut remaining, |_| {})
+            .is_some()
+    };
+    if hypotheses.assumptions.len() < 12 || !small(goal) {
+        return None;
+    }
+    let first = hypotheses
+        .assumptions
+        .iter()
+        .position(|premise| !small(premise))?;
+    let mut rows = hypotheses.assumption_rows[..first].to_vec();
+    let mut assumptions = hypotheses.assumptions[..first].to_vec();
+    for (position, &premise) in hypotheses.assumptions.iter().enumerate().skip(first + 1) {
+        if small(premise) {
+            assumptions.push(premise);
+            rows.push(hypotheses.assumption_rows[position]);
+        }
+    }
+    (assumptions.len() + MIN_LARGE_PREMISES <= hypotheses.assumptions.len())
+        .then_some((rows, assumptions))
+}
+
 pub(crate) fn decide_indexed_with_arrivals(
     ctx: &mut DecisionContext<'_, '_>,
     target: ObligationTarget<'_>,
@@ -800,11 +841,44 @@ pub(crate) fn decide_indexed_with_arrivals(
         }
     };
     let concerns = Construct::Obligation(obligation);
-    match knowledge.narrowed_or_full(graph, tables, id, concerns, point, &goal)? {
+    let available = knowledge.narrowed_or_full(graph, tables, id, concerns, point, &goal)?;
+    let hypotheses = match &available {
+        NarrowedKnowledge::Narrowed(rows) | NarrowedKnowledge::All(rows) => rows,
+    };
+    if let Some(outcome) = lookup(&goal, hypotheses) {
+        return Ok(outcome);
+    }
+    if let Some((assumption_rows, assumptions)) = compact_arrival_assumptions(&goal, hypotheses) {
+        let mut probe = activity.continuation();
+        let result = search_proof_evidence(
+            context,
+            &tables.values,
+            id,
+            obligation,
+            &goal,
+            prove::PropositionSlice::Borrowed(&assumptions),
+            &hypotheses.axioms_for(&goal),
+            unreached,
+            &mut probe,
+            None,
+            false,
+        );
+        activity.record_continuation_work(&mut probe);
+        if let Ok(proof) = result {
+            let (NarrowedKnowledge::Narrowed(original) | NarrowedKnowledge::All(original)) =
+                available;
+            let selected = Hypotheses {
+                assumption_rows,
+                assumptions,
+                ..original
+            };
+            let (evidence, used_assumptions, used_axioms) =
+                verify_compacted(context, id, obligation, goal, selected, proof)?;
+            return Ok(finish(evidence, used_assumptions, used_axioms));
+        }
+    }
+    match available {
         NarrowedKnowledge::Narrowed(narrowed) => {
-            if let Some(outcome) = lookup(&goal, &narrowed) {
-                return Ok(outcome);
-            }
             let mut narrowed_activity = activity.continuation();
             let narrowed_result = search_proof_evidence(
                 context,
@@ -893,9 +967,6 @@ pub(crate) fn decide_indexed_with_arrivals(
             Ok(finish(evidence, used_assumptions, used_axioms))
         }
         NarrowedKnowledge::All(hypotheses) => {
-            if let Some(outcome) = lookup(&goal, &hypotheses) {
-                return Ok(outcome);
-            }
             let proof_evidence = search_proof_evidence(
                 context,
                 &tables.values,
@@ -1427,6 +1498,27 @@ mod arrival_resolution_tests {
 
     fn knowledge(raw: u64) -> KnowledgeId {
         KnowledgeId::new(raw).expect("nonzero knowledge id")
+    }
+
+    #[test]
+    fn compact_search_keeps_original_rows_and_skips_large_goals() {
+        let large = Proposition::Disjunction((1..400).map(atom).collect());
+        let first = atom(401);
+        let second = atom(402);
+        let mut assumptions = vec![&large; 12];
+        assumptions[3] = &first;
+        assumptions[10] = &second;
+        let hypotheses = super::Hypotheses {
+            assumptions,
+            assumption_rows: (1..=12).map(knowledge).collect(),
+            axioms: vec![],
+            axiom_rows: vec![],
+        };
+        assert_eq!(
+            super::compact_arrival_assumptions(&second, &hypotheses),
+            Some((vec![knowledge(4), knowledge(11)], vec![&first, &second]))
+        );
+        assert!(super::compact_arrival_assumptions(&large, &hypotheses).is_none());
     }
 
     #[test]
