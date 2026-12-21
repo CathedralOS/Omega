@@ -457,7 +457,7 @@ machine zero_dfs_step(
 
 // Mirrors `validate_zero_initializable_type(types, element)` with caller-owned scratch slices.
 // `marks` must have length >= `types_len` (cleared on entry for dirty buffer reuse).
-public machine validate_zero_initializable_type_with_scratch(
+public machine validate_zero_initializable_type(
     types: @[ZeroInitTypeRow],
     types_len: u64,
     fields: @[ZeroInitFieldRow],
@@ -511,17 +511,4 @@ public machine validate_zero_initializable_type_with_scratch(
             }
         }
     }
-}
-
-// Mirrors `validate_zero_initializable_type(types, element)` (legacy 64-type stack wrapper).
-public machine validate_zero_initializable_type(
-    types: @[ZeroInitTypeRow],
-    types_len: u64,
-    fields: @[ZeroInitFieldRow],
-    root_type_id: u32
-) -> u8
-    requires types_len <= types.length {
-    mutable marks: [u8; 64];
-    mutable frames: [ZeroFrame; 64];
-    validate_zero_initializable_type_with_scratch(types, types_len, fields, root_type_id, @mutable marks[..], @mutable frames[..])
 }

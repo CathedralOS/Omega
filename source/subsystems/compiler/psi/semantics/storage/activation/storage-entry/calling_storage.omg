@@ -6,6 +6,7 @@ public const CS_SHAPE_OPAQUE: u8 = 2u8;
 public const CS_SHAPE_FIXED_ARRAY: u8 = 3u8;
 public const CS_SHAPE_RECORD: u8 = 4u8;
 public const CS_SHAPE_SUM: u8 = 5u8;
+public const CS_SHAPE_SOLE_CASE_TAG: u8 = 6u8;
 
 public const CS_OK: u8 = 0u8;
 public const CS_ERR_CYCLE: u8 = 1u8;
@@ -20,7 +21,10 @@ public const CB_HAS_SLOTS: u8 = 1u8;
 public const CB_ERR_CYCLE: u8 = 2u8;
 public const CB_ERR_MISSING_DECL: u8 = 3u8;
 
-public const MAX_UNBOUNDED_CALLING_TYPES: u64 = 1048576u64;
+public const CB_ERR_CAPACITY: u8 = 4u8;
+
+// Each reachable row can be entered and completed once.
+const MAX_WALK_ROWS: u64 = 0x7fffffffffffffffu64;
 
 const CALLING_MARK_UNVISITED: u8 = 0u8;
 const CALLING_MARK_ENTERED: u8 = 1u8;
@@ -32,13 +36,13 @@ data StorageQuery [copy] {
 }
 
 public data CallingTypeRow [copy] {
-    type_id: u32;
+    type_id: u64;
     shape: u8;
     has_opaque_carrier: bool;
-    opaque_carrier_id: u32;
+    opaque_carrier_id: u64;
     has_extent_app: bool;
-    extent_app_id: u32;
-    element_type_id: u32;
+    extent_app_id: u64;
+    element_type_id: u64;
     fields_start: u64;
     fields_len: u64;
     has_private_cb_demands: bool;
@@ -48,7 +52,7 @@ public data CallingFieldRow [copy] {
     is_erased: bool;
     has_stored_scalar: bool;
     is_structural: bool;
-    child_type_id: u32;
+    child_type_id: u64;
 }
 
 public data ExtentDepsResult [copy] {
@@ -94,7 +98,7 @@ machine find_type_slot_unique(
     types: @[CallingTypeRow],
     position: u64,
     count: u64,
-    identity: u32,
+    identity: u64,
     found_count: u64,
     first_slot: u64
 ) -> u64
@@ -122,17 +126,70 @@ machine find_type_slot_unique(
     }
 }
 
+machine types_sorted_by_id_loop(
+    types: @[CallingTypeRow],
+    idx: u64
+) -> bool
+    requires idx <= types.length
+    terminates by types.length - idx {
+    transition (idx == types.length) {
+        true -> true,
+        false -> {
+            let ordered: bool = match idx == 0u64 {
+                true -> true,
+                false -> types[idx - 1u64].type_id < types[idx].type_id
+            };
+            transition (ordered) {
+                false -> false,
+                true -> types_sorted_by_id_loop(types, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine bsearch_type_row_loop(
+    types: @[CallingTypeRow],
+    type_id: u64,
+    lo: u64,
+    span: u64
+) -> u64
+    requires lo <= types.length && span <= types.length - lo
+    ensures result <= types.length
+    terminates by span {
+    match span == 0u64 {
+        true -> types.length,
+        false -> {
+            let span_m1: u64 = span - 1u64;
+            let half: u64 = span / 2u64;
+            match half <= span_m1 && half < types.length - lo {
+                false -> types.length,
+                true -> {
+                    let mid: u64 = lo + half;
+                    let mid_id: u64 = types[mid].type_id;
+                    match mid_id == type_id {
+                        true -> mid,
+                        false ->
+                            match mid_id < type_id {
+                                true -> bsearch_type_row_loop(types, type_id, mid + 1u64, span_m1 - half),
+                                false -> bsearch_type_row_loop(types, type_id, lo, half)
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
 machine find_type_slot(
     types: @[CallingTypeRow],
-    position: u64,
-    count: u64,
-    identity: u32
-) -> u64
-    requires position <= count
-    requires count <= types.length {
-    transition identity == 0u32 {
-        true -> count,
-        false -> find_type_slot_unique(types, position, count, identity, 0u64, count)
+    sorted: bool,
+    identity: u64
+) -> u64 {
+    transition {
+        identity == 0u64 -> types.length,
+        !sorted -> find_type_slot_unique(types, 0u64, types.length, identity, 0u64, types.length),
+        identity <= types.length && types[identity - 1u64].type_id == identity -> identity - 1u64,
+        _ -> bsearch_type_row_loop(types, identity, 0u64, types.length)
     }
 }
 
@@ -146,12 +203,13 @@ data StorageChild [copy] {
 
 machine storage_child(
     types: @[CallingTypeRow],
+    sorted: bool,
     marks: @[u8],
-    identity: u32,
+    identity: u64,
     next_field: u64
 ) -> StorageChild
     requires types.length <= marks.length {
-    let slot: u64 = find_type_slot(types, 0u64, types.length, identity);
+    let slot: u64 = find_type_slot(types, sorted, identity);
     transition {
         slot >= types.length -> StorageChild { status: CS_ERR_MISSING_DECL, .. },
         marks[slot] == CALLING_MARK_COMPLETE -> StorageChild { .. },
@@ -162,6 +220,7 @@ machine storage_child(
 
 machine next_record_child(
     types: @[CallingTypeRow],
+    sorted: bool,
     marks: @[u8],
     fields: @[CallingFieldRow],
     position: u64,
@@ -181,14 +240,14 @@ machine next_record_child(
             };
             let child: StorageChild = match field.is_erased || !field.is_structural || (!callbacks && field.has_stored_scalar) {
                 true -> StorageChild { .. },
-                false -> storage_child(types, marks, field.child_type_id, next)
+                false -> storage_child(types, sorted, marks, field.child_type_id, next)
             };
             transition {
                 child.status != CS_OK -> child,
-                child.next_field == 0u64 -> next_record_child(types, marks, fields, next, query),
+                child.next_field == 0u64 -> next_record_child(types, sorted, marks, fields, next, query),
                 child.slot >= types.length -> StorageChild { status: CS_ERR_MISSING_DECL, .. },
-                callbacks && types[child.slot].shape > CS_SHAPE_SUM -> StorageChild { status: CS_ERR_MISSING_DECL, .. },
-                callbacks && types[child.slot].shape != CS_SHAPE_RECORD -> next_record_child(types, marks, fields, next, query),
+                callbacks && types[child.slot].shape > CS_SHAPE_SOLE_CASE_TAG -> StorageChild { status: CS_ERR_MISSING_DECL, .. },
+                callbacks && types[child.slot].shape != CS_SHAPE_RECORD -> next_record_child(types, sorted, marks, fields, next, query),
                 _ -> child
             }
         }
@@ -197,6 +256,7 @@ machine next_record_child(
 
 machine record_child(
     types: @[CallingTypeRow],
+    sorted: bool,
     marks: @[u8],
     fields: @[CallingFieldRow],
     row: CallingTypeRow,
@@ -207,13 +267,14 @@ machine record_child(
     let start: u64 = row.fields_start;
     let length: u64 = row.fields_len;
     transition start <= fields.length && length <= fields.length - start && position <= length {
-        true -> next_record_child(types, marks, @fields[start..start + length], position, query),
+        true -> next_record_child(types, sorted, marks, @fields[start..start + length], position, query),
         false -> StorageChild { status: CS_ERR_CAPACITY, .. }
     }
 }
 
 machine next_extent_child(
     types: @[CallingTypeRow],
+    sorted: bool,
     marks: @[u8],
     fields: @[CallingFieldRow],
     row: CallingTypeRow,
@@ -222,17 +283,17 @@ machine next_extent_child(
     requires types.length <= marks.length {
     transition {
         row.has_opaque_carrier || row.shape == CS_SHAPE_FIXED_ARRAY -> {
-            let identity: u32 = match row.has_opaque_carrier {
+            let identity: u64 = match row.has_opaque_carrier {
                 true -> row.opaque_carrier_id,
                 false -> row.element_type_id
             };
             transition position == 0u64 {
-                true -> storage_child(types, marks, identity, 1u64),
+                true -> storage_child(types, sorted, marks, identity, 1u64),
                 false -> StorageChild { .. }
             }
         },
-        row.shape == CS_SHAPE_RECORD -> record_child(types, marks, fields, row, position, StorageQuery::Extents),
-        row.shape == CS_SHAPE_SCALAR_OR_REF -> StorageChild { .. },
+        row.shape == CS_SHAPE_RECORD -> record_child(types, sorted, marks, fields, row, position, StorageQuery::Extents),
+        row.shape == CS_SHAPE_SCALAR_OR_REF || row.shape == CS_SHAPE_SOLE_CASE_TAG -> StorageChild { .. },
         row.shape == CS_SHAPE_TYPE_PARAM -> StorageChild { status: CS_ERR_TYPE_PARAM, .. },
         row.shape == CS_SHAPE_OPAQUE -> StorageChild { status: CS_ERR_OPAQUE, .. },
         row.shape == CS_SHAPE_SUM -> StorageChild { status: CS_ERR_SUM, .. },
@@ -242,10 +303,10 @@ machine next_extent_child(
 
 // Each step either descends into a new catalog row or finishes one.
 machine record_extent_application(
-    applications: @mutable [u32],
+    applications: @mutable [u64],
     count: u64,
     emit: bool,
-    application_id: u32
+    application_id: u64
 ) -> u64
     requires count <= applications.length
     requires !emit || count < applications.length
@@ -262,11 +323,12 @@ machine record_extent_application(
 // Siblings share the parent's frame even when a field repeats a completed type.
 machine walk_extents(
     types: @[CallingTypeRow],
+    sorted: bool,
     fields: @[CallingFieldRow],
     marks: @mutable [u8],
     frames: @mutable [StorageCursor],
     depth: u64,
-    applications: @mutable [u32],
+    applications: @mutable [u64],
     count: u64,
     remaining: u64
 ) -> ExtentDepsResult
@@ -286,23 +348,24 @@ machine walk_extents(
                 false -> capacity,
                 true -> {
                     let row: CallingTypeRow = types[slot];
-                    let child: StorageChild = next_extent_child(types, @marks[..], fields, row, frame.next_field);
+                    let child: StorageChild = next_extent_child(types, sorted, @marks[..], fields, row, frame.next_field);
                     let emit: bool = frame.next_field == 0u64 && !row.has_opaque_carrier && row.shape == CS_SHAPE_FIXED_ARRAY && row.has_extent_app;
                     transition {
                         child.status != CS_OK -> ExtentDepsResult { status: child.status, count: count },
+                        emit && row.extent_app_id == 0u64 -> ExtentDepsResult { status: CS_ERR_MISSING_DECL, .. },
                         emit && count == applications.length -> capacity,
                         _ -> {
                             let next_count: u64 = record_extent_application(applications, count, emit, row.extent_app_id);
                             transition {
                                 child.next_field == 0u64 -> {
                                     marks[slot] = CALLING_MARK_COMPLETE;
-                                    walk_extents(types, fields, marks, frames, top, applications, next_count, remaining - 1u64)
+                                    walk_extents(types, sorted, fields, marks, frames, top, applications, next_count, remaining - 1u64)
                                 },
                                 depth == frames.length || child.slot >= types.length -> capacity,
                                 _ -> {
                                     frames[top].next_field = child.next_field;
                                     push_cursor(marks, frames, depth, child.slot);
-                                    walk_extents(types, fields, marks, frames, depth + 1u64, applications, next_count, remaining - 1u64)
+                                    walk_extents(types, sorted, fields, marks, frames, depth + 1u64, applications, next_count, remaining - 1u64)
                                 }
                             }
                         }
@@ -315,15 +378,16 @@ machine walk_extents(
 
 machine walk_roots(
     types: @[CallingTypeRow],
+    sorted: bool,
     fields: @[CallingFieldRow],
-    roots: @[u32],
+    roots: @[u64],
     position: u64,
     marks: @mutable [u8],
     frames: @mutable [StorageCursor],
-    applications: @mutable [u32],
+    applications: @mutable [u64],
     count: u64
 ) -> ExtentDepsResult
-    requires types.length <= MAX_UNBOUNDED_CALLING_TYPES
+    requires types.length <= MAX_WALK_ROWS
     requires types.length <= marks.length
     requires frames.length >= 1u64
     requires position <= roots.length
@@ -332,17 +396,17 @@ machine walk_roots(
     transition position == roots.length {
         true -> ExtentDepsResult { status: CS_OK, count: count },
         false -> {
-            let slot: u64 = find_type_slot(types, 0u64, types.length, roots[position]);
+            let slot: u64 = find_type_slot(types, sorted, roots[position]);
             transition {
                 slot >= types.length -> ExtentDepsResult { status: CS_ERR_MISSING_DECL, count: count },
-                marks[slot] == CALLING_MARK_COMPLETE -> walk_roots(types, fields, roots, position + 1u64, marks, frames, applications, count),
+                marks[slot] == CALLING_MARK_COMPLETE -> walk_roots(types, sorted, fields, roots, position + 1u64, marks, frames, applications, count),
                 _ -> {
                     push_cursor(marks, frames, 0u64, slot);
-                    let result: ExtentDepsResult = walk_extents(types, fields, marks, frames, 1u64, applications, count, 2u64 * types.length);
+                    let result: ExtentDepsResult = walk_extents(types, sorted, fields, marks, frames, 1u64, applications, count, 2u64 * types.length);
                     transition {
                         result.status != CS_OK -> result,
                         result.count > applications.length -> ExtentDepsResult { status: CS_ERR_CAPACITY, count: count },
-                        _ -> walk_roots(types, fields, roots, position + 1u64, marks, frames, applications, result.count)
+                        _ -> walk_roots(types, sorted, fields, roots, position + 1u64, marks, frames, applications, result.count)
                     }
                 }
             }
@@ -350,8 +414,8 @@ machine walk_roots(
     }
 }
 
-machine is_sorted_u32(
-    values: @[u32],
+machine is_sorted_u64(
+    values: @[u64],
     value_count: u64,
     value_index: u64
 ) -> bool
@@ -362,14 +426,14 @@ machine is_sorted_u32(
         false -> true,
         true ->
             match values[value_index - 1u64] <= values[value_index] {
-                true -> is_sorted_u32(values, value_count, value_index + 1u64),
+                true -> is_sorted_u64(values, value_count, value_index + 1u64),
                 false -> false
             }
     }
 }
 
-machine sift_down_u32(
-    values: @mutable [u32],
+machine sift_down_u64(
+    values: @mutable [u64],
     heap_count: u64,
     root_index: u64
 )
@@ -394,10 +458,10 @@ machine sift_down_u32(
             };
             match best_child > root_index && heap_count - best_child < heap_count - root_index && values[root_index] < values[best_child] {
                 true -> {
-                    let saved: u32 = values[root_index];
+                    let saved: u64 = values[root_index];
                     values[root_index] = values[best_child];
                     values[best_child] = saved;
-                    sift_down_u32(values, heap_count, best_child)
+                    sift_down_u64(values, heap_count, best_child)
                 },
                 false -> {}
             }
@@ -405,8 +469,8 @@ machine sift_down_u32(
     }
 }
 
-machine heapify_u32(
-    values: @mutable [u32],
+machine heapify_u64(
+    values: @mutable [u64],
     value_count: u64,
     next_cursor: u64
 )
@@ -417,14 +481,14 @@ machine heapify_u32(
         true -> {},
         false -> {
             let root_index: u64 = next_cursor - 1u64;
-            sift_down_u32(values, value_count, root_index);
-            heapify_u32(values, value_count, root_index)
+            sift_down_u64(values, value_count, root_index);
+            heapify_u64(values, value_count, root_index)
         }
     }
 }
 
-machine extract_u32(
-    values: @mutable [u32],
+machine extract_u64(
+    values: @mutable [u64],
     heap_count: u64
 )
     requires heap_count <= values.length
@@ -433,35 +497,35 @@ machine extract_u32(
         true -> {},
         false -> {
             let last_index: u64 = heap_count - 1u64;
-            let saved: u32 = values[0u64];
+            let saved: u64 = values[0u64];
             values[0u64] = values[last_index];
             values[last_index] = saved;
-            sift_down_u32(values, last_index, 0u64);
-            extract_u32(values, last_index)
+            sift_down_u64(values, last_index, 0u64);
+            extract_u64(values, last_index)
         }
     }
 }
 
-machine sort_u32_heapsort(
-    values: @mutable [u32],
+machine sort_u64_heapsort(
+    values: @mutable [u64],
     value_count: u64
 )
     requires value_count <= values.length {
     match value_count <= 1u64 {
         true -> {},
         false ->
-            match is_sorted_u32(@values[..], value_count, 1u64) {
+            match is_sorted_u64(@values[..], value_count, 1u64) {
                 true -> {},
                 false -> {
-                    heapify_u32(values, value_count, value_count / 2u64);
-                    extract_u32(values, value_count)
+                    heapify_u64(values, value_count, value_count / 2u64);
+                    extract_u64(values, value_count)
                 }
             }
     }
 }
 
-machine dedup_u32_step(
-    values: @mutable [u32],
+machine dedup_u64_step(
+    values: @mutable [u64],
     read_cursor: u64,
     write_cursor: u64,
     value_count: u64
@@ -474,16 +538,16 @@ machine dedup_u32_step(
     transition read_cursor == value_count {
         true -> write_cursor,
         false -> {
-            let current_value: u32 = values[read_cursor];
-            let previous_value: u32 = values[write_cursor - 1u64];
+            let current_value: u64 = values[read_cursor];
+            let previous_value: u64 = values[write_cursor - 1u64];
             transition current_value == previous_value {
-                true -> dedup_u32_step(values, read_cursor + 1u64, write_cursor, value_count),
+                true -> dedup_u64_step(values, read_cursor + 1u64, write_cursor, value_count),
                 false -> {
                     transition write_cursor < value_count {
                         false -> write_cursor,
                         true -> {
                             values[write_cursor] = current_value;
-                            dedup_u32_step(values, read_cursor + 1u64, write_cursor + 1u64, value_count)
+                            dedup_u64_step(values, read_cursor + 1u64, write_cursor + 1u64, value_count)
                         }
                     }
                 }
@@ -492,9 +556,9 @@ machine dedup_u32_step(
     }
 }
 
-machine copy_u32_loop(
-    source_values: @[u32],
-    destination_values: @mutable [u32],
+machine copy_u64_loop(
+    source_values: @[u64],
+    destination_values: @mutable [u64],
     value_cursor: u64,
     value_count: u64
 )
@@ -506,33 +570,30 @@ machine copy_u32_loop(
         true -> {},
         false -> {
             destination_values[value_cursor] = source_values[value_cursor];
-            copy_u32_loop(source_values, destination_values, value_cursor + 1u64, value_count)
+            copy_u64_loop(source_values, destination_values, value_cursor + 1u64, value_count)
         }
     }
 }
 
 // Mirrors `foreign_storage_extent_dependencies` with caller-owned scratch slices.
-// `marks` must have length >= `types_len` (cleared on entry for dirty buffer reuse).
-public machine collect_foreign_extent_dependencies_with_scratch(
+// `marks` must have length >= `types.length` (cleared on entry for dirty buffer reuse).
+public machine collect_foreign_extent_dependencies(
     types: @[CallingTypeRow],
-    types_len: u64,
     fields: @[CallingFieldRow],
-    roots: @[u32],
-    roots_len: u64,
+    roots: @[u64],
     marks: @mutable [u8],
     frames: @mutable [StorageCursor],
-    staged_apps: @mutable [u32],
-    out_apps: @mutable [u32]
-) -> ExtentDepsResult
-    requires types_len <= types.length
-    requires roots_len <= roots.length {
+    staged_apps: @mutable [u64],
+    out_apps: @mutable [u64]
+) -> ExtentDepsResult {
     transition {
-        roots_len == 0u64 -> ExtentDepsResult { .. },
-        types_len == 0u64 -> ExtentDepsResult { status: CS_ERR_MISSING_DECL, .. },
-        types_len > MAX_UNBOUNDED_CALLING_TYPES || marks.length < types_len || frames.length == 0u64 -> ExtentDepsResult { status: CS_ERR_CAPACITY, .. },
+        roots.length == 0u64 -> ExtentDepsResult { .. },
+        types.length == 0u64 -> ExtentDepsResult { status: CS_ERR_MISSING_DECL, .. },
+        types.length > MAX_WALK_ROWS || marks.length < types.length || frames.length == 0u64 -> ExtentDepsResult { status: CS_ERR_CAPACITY, .. },
         _ -> {
-            clear_calling_marks_step(marks, 0u64, types_len);
-            let result: ExtentDepsResult = walk_roots(@types[..types_len], fields, @roots[..roots_len], 0u64, marks, frames, staged_apps, 0u64);
+            clear_calling_marks_step(marks, 0u64, types.length);
+            let sorted: bool = types_sorted_by_id_loop(types, 0u64);
+            let result: ExtentDepsResult = walk_roots(types, sorted, fields, roots, 0u64, marks, frames, staged_apps, 0u64);
             let count: u64 = result.count;
             transition {
                 result.status != CS_OK -> ExtentDepsResult { status: result.status, count: 0u64 },
@@ -540,18 +601,18 @@ public machine collect_foreign_extent_dependencies_with_scratch(
                 count <= 1u64 -> {
                     transition count <= out_apps.length {
                         true -> {
-                            copy_u32_loop(@staged_apps[..], out_apps, 0u64, count);
+                            copy_u64_loop(@staged_apps[..], out_apps, 0u64, count);
                             ExtentDepsResult { status: CS_OK, count: count }
                         },
                         false -> ExtentDepsResult { status: CS_ERR_CAPACITY, count: 0u64 }
                     }
                 },
                 _ -> {
-                    sort_u32_heapsort(staged_apps, count);
-                    let unique_count: u64 = dedup_u32_step(staged_apps, 1u64, 1u64, count);
+                    sort_u64_heapsort(staged_apps, count);
+                    let unique_count: u64 = dedup_u64_step(staged_apps, 1u64, 1u64, count);
                     transition unique_count <= out_apps.length && unique_count <= staged_apps.length {
                         true -> {
-                            copy_u32_loop(@staged_apps[..], out_apps, 0u64, unique_count);
+                            copy_u64_loop(@staged_apps[..], out_apps, 0u64, unique_count);
                             ExtentDepsResult { status: CS_OK, count: unique_count }
                         },
                         false -> ExtentDepsResult { status: CS_ERR_CAPACITY, count: 0u64 }
@@ -562,37 +623,11 @@ public machine collect_foreign_extent_dependencies_with_scratch(
     }
 }
 
-// Mirrors `foreign_storage_extent_dependencies` (legacy 64-type / 64-app stack wrapper).
-public machine collect_foreign_extent_dependencies(
-    types: @[CallingTypeRow],
-    types_len: u64,
-    fields: @[CallingFieldRow],
-    roots: @[u32],
-    roots_len: u64,
-    out_apps: @mutable [u32]
-) -> ExtentDepsResult
-    requires types_len <= types.length
-    requires roots_len <= roots.length {
-    mutable marks: [u8; 64];
-    mutable frames: [StorageCursor; 64];
-    mutable staged_apps: [u32; 64];
-    collect_foreign_extent_dependencies_with_scratch(
-        types,
-        types_len,
-        fields,
-        roots,
-        roots_len,
-        @mutable marks[..],
-        @mutable frames[..],
-        @mutable staged_apps[..],
-        out_apps
-    )
-}
-
 // As with extents, a step enters a fresh row or finishes one. A shared
 // field range contributes work only when a reachable record scans it.
 machine walk_callbacks(
     types: @[CallingTypeRow],
+    sorted: bool,
     fields: @[CallingFieldRow],
     marks: @mutable [u8],
     frames: @mutable [StorageCursor],
@@ -604,7 +639,7 @@ machine walk_callbacks(
     terminates by remaining {
     transition {
         depth == 0u64 -> CB_NO_SLOTS,
-        remaining == 0u64 -> CB_ERR_CYCLE,
+        remaining == 0u64 -> CB_ERR_CAPACITY,
         _ -> {
             let top: u64 = depth - 1u64;
             let frame: StorageCursor = frames[top];
@@ -613,21 +648,21 @@ machine walk_callbacks(
                 false -> CB_ERR_MISSING_DECL,
                 true -> {
                     let row: CallingTypeRow = types[slot];
-                    let child: StorageChild = record_child(types, @marks[..], fields, row, frame.next_field, StorageQuery::Callbacks);
+                    let child: StorageChild = record_child(types, sorted, @marks[..], fields, row, frame.next_field, StorageQuery::Callbacks);
                     transition {
                         child.status == CS_ERR_CYCLE -> CB_ERR_CYCLE,
                         child.status != CS_OK -> CB_ERR_MISSING_DECL,
                         child.next_field == 0u64 -> {
                             marks[slot] = CALLING_MARK_COMPLETE;
-                            walk_callbacks(types, fields, marks, frames, top, remaining - 1u64)
+                            walk_callbacks(types, sorted, fields, marks, frames, top, remaining - 1u64)
                         },
                         child.slot >= types.length -> CB_ERR_MISSING_DECL,
                         types[child.slot].has_private_cb_demands -> CB_HAS_SLOTS,
-                        depth == frames.length -> CB_ERR_CYCLE,
+                        depth == frames.length -> CB_ERR_CAPACITY,
                         _ -> {
                             frames[top].next_field = child.next_field;
                             push_cursor(marks, frames, depth, child.slot);
-                            walk_callbacks(types, fields, marks, frames, depth + 1u64, remaining - 1u64)
+                            walk_callbacks(types, sorted, fields, marks, frames, depth + 1u64, remaining - 1u64)
                         }
                     }
                 }
@@ -637,44 +672,30 @@ machine walk_callbacks(
 }
 
 // Mirrors `callback_storage_has_slots` with caller-owned scratch slices.
-public machine callback_storage_has_slots_with_scratch(
+public machine callback_storage_has_slots(
     types: @[CallingTypeRow],
-    types_len: u64,
     fields: @[CallingFieldRow],
-    root_type_id: u32,
+    root_type_id: u64,
     marks: @mutable [u8],
     frames: @mutable [StorageCursor]
-) -> u8
-    requires types_len <= types.length {
-    transition types_len > MAX_UNBOUNDED_CALLING_TYPES || marks.length < types_len {
-        true -> CB_ERR_MISSING_DECL,
+) -> u8 {
+    transition types.length > MAX_WALK_ROWS || marks.length < types.length {
+        true -> CB_ERR_CAPACITY,
         false -> {
-            let slot: u64 = find_type_slot(types, 0u64, types_len, root_type_id);
+            let sorted: bool = types_sorted_by_id_loop(types, 0u64);
+            let slot: u64 = find_type_slot(types, sorted, root_type_id);
             transition {
-                slot >= types_len -> CB_ERR_MISSING_DECL,
-                types[slot].shape > CS_SHAPE_SUM -> CB_ERR_MISSING_DECL,
+                slot >= types.length -> CB_ERR_MISSING_DECL,
+                types[slot].shape > CS_SHAPE_SOLE_CASE_TAG -> CB_ERR_MISSING_DECL,
                 types[slot].shape != CS_SHAPE_RECORD -> CB_NO_SLOTS,
                 types[slot].has_private_cb_demands -> CB_HAS_SLOTS,
-                frames.length == 0u64 -> CB_ERR_CYCLE,
+                frames.length == 0u64 -> CB_ERR_CAPACITY,
                 _ -> {
-                    clear_calling_marks_step(marks, 0u64, types_len);
+                    clear_calling_marks_step(marks, 0u64, types.length);
                     push_cursor(marks, frames, 0u64, slot);
-                    walk_callbacks(@types[..types_len], fields, marks, frames, 1u64, 2u64 * types_len)
+                    walk_callbacks(types, sorted, fields, marks, frames, 1u64, 2u64 * types.length)
                 }
             }
         }
     }
-}
-
-// Mirrors `callback_storage_has_slots` (legacy 64-type stack wrapper).
-public machine callback_storage_has_slots(
-    types: @[CallingTypeRow],
-    types_len: u64,
-    fields: @[CallingFieldRow],
-    root_type_id: u32
-) -> u8
-    requires types_len <= types.length {
-    mutable marks: [u8; 64];
-    mutable frames: [StorageCursor; 64];
-    callback_storage_has_slots_with_scratch(types, types_len, fields, root_type_id, @mutable marks[..], @mutable frames[..])
 }

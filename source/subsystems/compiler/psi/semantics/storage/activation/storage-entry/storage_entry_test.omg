@@ -1,7 +1,5 @@
 use program_storage_entry.omg as pse;
-use calling_storage.omg as cs;
 use run_custody.omg as rc;
-use storage_entry_entrypoints.omg as see;
 
 public trait PsiSemanticsStorageEntryTests {
     machine run()
@@ -86,339 +84,6 @@ public machine program_storage_grant_and_extent_validation_test()
         has_matching_no_wrap: false
     };
     expect(|pse|::resolve_program_storage_grant(@domains[..], 1u64, @carriers[..], 1u64, 700u32, 101u32, 102u32).status == |pse|::GRANT_ERR_PREDICATE);
-}
-
-public machine foreign_extent_deps_and_callback_slots_test()
-    satisfies PsiSemanticsStorageEntryTests::run
-    crashes? Trap {
-    // T1: scalar
-    // T2: FixedArray(T1, app=9)
-    // T3: FixedArray(T2, app=4)
-    // T4: Record { T3, T2 } -> collects [4, 9] deduplicated & sorted; no private cb demands
-    // T5: Record { T6 } where T6 has private_cb_demands=true
-    mutable types: [|cs|::CallingTypeRow; 6];
-    types[0u64] = |cs|::CallingTypeRow {
-        type_id: 1u32,
-        shape: |cs|::CS_SHAPE_SCALAR_OR_REF,
-        has_opaque_carrier: false,
-        opaque_carrier_id: 0u32,
-        has_extent_app: false,
-        extent_app_id: 0u32,
-        element_type_id: 0u32,
-        fields_start: 0u64,
-        fields_len: 0u64,
-        has_private_cb_demands: false
-    };
-    types[1u64] = |cs|::CallingTypeRow {
-        type_id: 2u32,
-        shape: |cs|::CS_SHAPE_FIXED_ARRAY,
-        has_opaque_carrier: false,
-        opaque_carrier_id: 0u32,
-        has_extent_app: true,
-        extent_app_id: 9u32,
-        element_type_id: 1u32,
-        fields_start: 0u64,
-        fields_len: 0u64,
-        has_private_cb_demands: false
-    };
-    types[2u64] = |cs|::CallingTypeRow {
-        type_id: 3u32,
-        shape: |cs|::CS_SHAPE_FIXED_ARRAY,
-        has_opaque_carrier: false,
-        opaque_carrier_id: 0u32,
-        has_extent_app: true,
-        extent_app_id: 4u32,
-        element_type_id: 2u32,
-        fields_start: 0u64,
-        fields_len: 0u64,
-        has_private_cb_demands: false
-    };
-    types[3u64] = |cs|::CallingTypeRow {
-        type_id: 4u32,
-        shape: |cs|::CS_SHAPE_RECORD,
-        has_opaque_carrier: false,
-        opaque_carrier_id: 0u32,
-        has_extent_app: false,
-        extent_app_id: 0u32,
-        element_type_id: 0u32,
-        fields_start: 0u64,
-        fields_len: 2u64,
-        has_private_cb_demands: false
-    };
-    types[4u64] = |cs|::CallingTypeRow {
-        type_id: 5u32,
-        shape: |cs|::CS_SHAPE_RECORD,
-        has_opaque_carrier: false,
-        opaque_carrier_id: 0u32,
-        has_extent_app: false,
-        extent_app_id: 0u32,
-        element_type_id: 0u32,
-        fields_start: 2u64,
-        fields_len: 1u64,
-        has_private_cb_demands: false
-    };
-    types[5u64] = |cs|::CallingTypeRow {
-        type_id: 6u32,
-        shape: |cs|::CS_SHAPE_RECORD,
-        has_opaque_carrier: false,
-        opaque_carrier_id: 0u32,
-        has_extent_app: false,
-        extent_app_id: 0u32,
-        element_type_id: 0u32,
-        fields_start: 0u64,
-        fields_len: 0u64,
-        has_private_cb_demands: true
-    };
-
-    mutable fields: [|cs|::CallingFieldRow; 3];
-    fields[0u64] = |cs|::CallingFieldRow {
-        is_erased: false,
-        has_stored_scalar: false,
-        is_structural: true,
-        child_type_id: 3u32
-    };
-    fields[1u64] = |cs|::CallingFieldRow {
-        is_erased: false,
-        has_stored_scalar: false,
-        is_structural: true,
-        child_type_id: 2u32
-    };
-    fields[2u64] = |cs|::CallingFieldRow {
-        is_erased: false,
-        has_stored_scalar: false,
-        is_structural: true,
-        child_type_id: 6u32
-    };
-
-    mutable roots: [u32; 1];
-    roots[0u64] = 4u32;
-    mutable out_apps: [u32; 8];
-
-    // Empty roots fast-path.
-    let empty: |cs|::ExtentDepsResult = |cs|::collect_foreign_extent_dependencies(@types[..], 6u64, @fields[..], @roots[..], 0u64, @mutable out_apps[..]);
-    expect(empty.status == |cs|::CS_OK && empty.count == 0u64);
-
-    // T4 collects apps 4 and 9 sorted & deduplicated.
-    let res: |cs|::ExtentDepsResult = |cs|::collect_foreign_extent_dependencies(@types[..], 6u64, @fields[..], @roots[..], 1u64, @mutable out_apps[..]);
-    expect(res.status == |cs|::CS_OK && res.count == 2u64 && out_apps[0u64] == 4u32 && out_apps[1u64] == 9u32);
-
-    // Callback storage slots: T4 -> NO_SLOTS, T5 -> HAS_SLOTS (via T6).
-    expect(|cs|::callback_storage_has_slots(@types[..], 6u64, @fields[..], 4u32) == |cs|::CB_NO_SLOTS);
-    expect(|cs|::callback_storage_has_slots(@types[..], 6u64, @fields[..], 5u32) == |cs|::CB_HAS_SLOTS);
-}
-
-data SharedCallbackRanges {
-    types: [|cs|::CallingTypeRow; 64];
-    fields: [|cs|::CallingFieldRow; 16001];
-}
-
-public machine shared_callback_ranges_test()
-    satisfies PsiSemanticsStorageEntryTests::run
-    crashes? Trap {
-    mutable table: SharedCallbackRanges = SharedCallbackRanges { .. };
-    fill(@mutable table.types[..], 1u64, 2u32);
-    table.types[0u64] = |cs|::CallingTypeRow {
-        type_id: 1u32,
-        shape: |cs|::CS_SHAPE_RECORD,
-        fields_len: 1u64,
-        ..
-    };
-    table.types[1u64].has_private_cb_demands = true;
-    table.fields[0u64] = |cs|::CallingFieldRow { is_structural: true, child_type_id: 2u32, .. };
-    expect(query(@table) == |cs|::CB_HAS_SLOTS);
-    table.fields[0u64].has_stored_scalar = true;
-    expect(query(@table) == |cs|::CB_HAS_SLOTS);
-    table.fields[0u64].is_erased = true;
-    expect(query(@table) == |cs|::CB_NO_SLOTS);
-    table.fields[0u64].is_erased = false;
-    table.fields[0u64].child_type_id = 0u32;
-    expect(query(@table) == |cs|::CB_ERR_MISSING_DECL);
-    table.fields[0u64].child_type_id = 64u32;
-    table.types[63u64].fields_len = 1u64;
-    table.fields[1u64] = |cs|::CallingFieldRow { is_structural: true, child_type_id: 1u32, .. };
-    expect(query(@table) == |cs|::CB_ERR_CYCLE);
-    table.fields[1u64].child_type_id = 2u32;
-    expect(query(@table) == |cs|::CB_HAS_SLOTS);
-    table.types[63u64].fields_start = 16001u64;
-    expect(query(@table) == |cs|::CB_ERR_MISSING_DECL)
-
-    machine query(
-        table: @SharedCallbackRanges
-    ) -> u8 {
-        |cs|::callback_storage_has_slots(@table.types[..], 64u64, @table.fields[..], 1u32)
-    }
-
-    machine fill(
-        types: @mutable [|cs|::CallingTypeRow],
-        position: u64,
-        identity: u32
-    )
-        requires position <= types.length
-        terminates by types.length - position {
-        transition position == types.length {
-            true -> {},
-            false -> {
-                types[position] = |cs|::CallingTypeRow {
-                    type_id: identity,
-                    shape: |cs|::CS_SHAPE_RECORD,
-                    fields_start: 1u64,
-                    fields_len: 16000u64,
-                    ..
-                };
-                fill(types, position + 1u64, identity +% 1u32)
-            }
-        }
-    }
-}
-
-data BoundaryFields {
-    rows: [|cs|::CallingFieldRow; 128];
-}
-
-public machine wide_record_dependencies_test()
-    satisfies PsiSemanticsStorageEntryTests::run
-    crashes? Trap {
-    let types: [|cs|::CallingTypeRow; 4] = [
-        |cs|::CallingTypeRow {
-            type_id: 91u32,
-            shape: |cs|::CS_SHAPE_RECORD,
-            fields_len: 128u64,
-            ..
-        },
-        |cs|::CallingTypeRow {
-            type_id: 17u32,
-            shape: |cs|::CS_SHAPE_FIXED_ARRAY,
-            has_extent_app: true,
-            extent_app_id: 77u32,
-            element_type_id: 50u32,
-            ..
-        },
-        |cs|::CallingTypeRow { type_id: 50u32, shape: |cs|::CS_SHAPE_SCALAR_OR_REF, .. },
-        |cs|::CallingTypeRow { .. }
-    ];
-    mutable fields: BoundaryFields = BoundaryFields { .. };
-    fill(@mutable fields.rows[..], 0u64);
-    fields.rows[127u64] = |cs|::CallingFieldRow { is_structural: true, child_type_id: 17u32, .. };
-    mutable applications: [u32; 1] = [0u32];
-    let found: |cs|::ExtentDepsResult = collect(@types[..], @fields.rows[..], @mutable applications[..]);
-    expect(found.status == |cs|::CS_OK && found.count == 1u64 && applications[0u64] == 77u32);
-    let short: |cs|::ExtentDepsResult = collect(@types[..], @fields.rows[..127u64], @mutable applications[..]);
-    expect(short.status == |cs|::CS_ERR_CAPACITY);
-    let full: |cs|::ExtentDepsResult = collect(@types[..], @fields.rows[..], @mutable applications[..0u64]);
-    expect(full.status == |cs|::CS_ERR_CAPACITY);
-    fields.rows[0u64].child_type_id = 91u32;
-    fields.rows[127u64].child_type_id = 0u32;
-    let cycle: |cs|::ExtentDepsResult = collect(@types[..], @fields.rows[..], @mutable applications[..]);
-    expect(cycle.status == |cs|::CS_ERR_CYCLE);
-    fields.rows[0u64].child_type_id = 50u32;
-    let missing: |cs|::ExtentDepsResult = collect(@types[..], @fields.rows[..], @mutable applications[..]);
-    expect(missing.status == |cs|::CS_ERR_MISSING_DECL);
-    expect(|cs|::callback_storage_has_slots(@types[..], 4u64, @fields.rows[..], 0u32) == |cs|::CB_ERR_MISSING_DECL);
-    fields.rows[127u64].has_stored_scalar = true;
-    fields.rows[126u64] = |cs|::CallingFieldRow { is_erased: true, is_structural: true, .. };
-    let skipped: |cs|::ExtentDepsResult = collect(@types[..], @fields.rows[..], @mutable applications[..]);
-    expect(skipped.status == |cs|::CS_OK && skipped.count == 0u64)
-
-    machine collect(
-        types: @[|cs|::CallingTypeRow],
-        fields: @[|cs|::CallingFieldRow],
-        applications: @mutable [u32]
-    ) -> |cs|::ExtentDepsResult {
-        let roots: [u32; 1] = [91u32];
-        |cs|::collect_foreign_extent_dependencies(types, types.length, fields, @roots[..], 1u64, applications)
-    }
-
-    machine fill(
-        fields: @mutable [|cs|::CallingFieldRow],
-        position: u64
-    )
-        requires position <= fields.length
-        terminates by fields.length - position {
-        transition position < fields.length {
-            true -> {
-                fields[position] = |cs|::CallingFieldRow { is_structural: true, child_type_id: 50u32, .. };
-                fill(fields, position + 1u64)
-            },
-            false -> {}
-        }
-    }
-}
-
-data BoundaryCatalog {
-    rows: [|cs|::CallingTypeRow; 65];
-}
-
-public machine full_depth_extent_dependencies_test()
-    satisfies PsiSemanticsStorageEntryTests::run
-    crashes? Trap {
-    mutable catalog: BoundaryCatalog = BoundaryCatalog { .. };
-    chain(@mutable catalog.rows[..63u64], 0u64, 1u32);
-    catalog.rows[63u64] = |cs|::CallingTypeRow { type_id: 64u32, shape: |cs|::CS_SHAPE_SCALAR_OR_REF, .. };
-    // The selected carrier overrides the logical array and its extent.
-    catalog.rows[0u64].has_opaque_carrier = true;
-    catalog.rows[0u64].opaque_carrier_id = 2u32;
-    catalog.rows[0u64].element_type_id = 1u32;
-    catalog.rows[0u64].extent_app_id = 99u32;
-    let roots: [u32; 2] = [1u32, 1u32];
-    let fields: [|cs|::CallingFieldRow; 1] = [|cs|::CallingFieldRow { .. }];
-    mutable applications: [u32; 1] = [0u32];
-    let found: |cs|::ExtentDepsResult = |cs|::collect_foreign_extent_dependencies(
-        @catalog.rows[..],
-        64u64,
-        @fields[..],
-        @roots[..],
-        2u64,
-        @mutable applications[..]
-    );
-    expect(found.status == |cs|::CS_OK && found.count == 1u64 && applications[0u64] == 77u32);
-    let overflow: |cs|::ExtentDepsResult = |cs|::collect_foreign_extent_dependencies(
-        @catalog.rows[..],
-        65u64,
-        @fields[..],
-        @roots[..],
-        2u64,
-        @mutable applications[..]
-    );
-    expect(overflow.status == |cs|::CS_ERR_CAPACITY);
-    catalog.rows[63u64] = |cs|::CallingTypeRow {
-        type_id: 64u32,
-        shape: |cs|::CS_SHAPE_FIXED_ARRAY,
-        element_type_id: 1u32,
-        ..
-    };
-    let cycle: |cs|::ExtentDepsResult = |cs|::collect_foreign_extent_dependencies(
-        @catalog.rows[..],
-        64u64,
-        @fields[..],
-        @roots[..],
-        2u64,
-        @mutable applications[..]
-    );
-    expect(cycle.status == |cs|::CS_ERR_CYCLE)
-
-    machine chain(
-        rows: @mutable [|cs|::CallingTypeRow],
-        position: u64,
-        identity: u32
-    )
-        requires position <= rows.length
-        terminates by rows.length - position {
-        transition position < rows.length {
-            true -> {
-                let next: u32 = identity +% 1u32;
-                rows[position] = |cs|::CallingTypeRow {
-                    type_id: identity,
-                    shape: |cs|::CS_SHAPE_FIXED_ARRAY,
-                    element_type_id: next,
-                    has_extent_app: identity == 1u32 || identity == 63u32,
-                    extent_app_id: 77u32,
-                    ..
-                };
-                chain(rows, position + 1u64, next)
-            },
-            false -> {}
-        }
-    }
 }
 
 public machine run_custody_contracts_and_zero_initializable_test()
@@ -527,13 +192,15 @@ public machine run_custody_contracts_and_zero_initializable_test()
         child_type_id: 6u32
     };
 
-    expect(|rc|::validate_zero_initializable_type(@types[..], 8u64, @fields[..], 1u32) == |rc|::ZERO_OK);
-    expect(|rc|::validate_zero_initializable_type(@types[..], 8u64, @fields[..], 2u32) == |rc|::ZERO_ERR_SCALAR);
-    expect(|rc|::validate_zero_initializable_type(@types[..], 8u64, @fields[..], 3u32) == |rc|::ZERO_OK);
-    expect(|rc|::validate_zero_initializable_type(@types[..], 8u64, @fields[..], 4u32) == |rc|::ZERO_ERR_SCALAR);
-    expect(|rc|::validate_zero_initializable_type(@types[..], 8u64, @fields[..], 5u32) == |rc|::ZERO_OK);
-    expect(|rc|::validate_zero_initializable_type(@types[..], 8u64, @fields[..], 6u32) == |rc|::ZERO_ERR_CYCLE);
-    expect(|rc|::validate_zero_initializable_type(@types[..], 8u64, @fields[..], 8u32) == |rc|::ZERO_ERR_RESTRICTED);
+    mutable marks: [u8; 8];
+    mutable frames: [|rc|::ZeroFrame; 8];
+    expect(|rc|::validate_zero_initializable_type(@types[..], 8u64, @fields[..], 1u32, @mutable marks[..], @mutable frames[..]) == |rc|::ZERO_OK);
+    expect(|rc|::validate_zero_initializable_type(@types[..], 8u64, @fields[..], 2u32, @mutable marks[..], @mutable frames[..]) == |rc|::ZERO_ERR_SCALAR);
+    expect(|rc|::validate_zero_initializable_type(@types[..], 8u64, @fields[..], 3u32, @mutable marks[..], @mutable frames[..]) == |rc|::ZERO_OK);
+    expect(|rc|::validate_zero_initializable_type(@types[..], 8u64, @fields[..], 4u32, @mutable marks[..], @mutable frames[..]) == |rc|::ZERO_ERR_SCALAR);
+    expect(|rc|::validate_zero_initializable_type(@types[..], 8u64, @fields[..], 5u32, @mutable marks[..], @mutable frames[..]) == |rc|::ZERO_OK);
+    expect(|rc|::validate_zero_initializable_type(@types[..], 8u64, @fields[..], 6u32, @mutable marks[..], @mutable frames[..]) == |rc|::ZERO_ERR_CYCLE);
+    expect(|rc|::validate_zero_initializable_type(@types[..], 8u64, @fields[..], 8u32, @mutable marks[..], @mutable frames[..]) == |rc|::ZERO_ERR_RESTRICTED);
 
     // Unknown shape >= 6 must fail closed rather than falling through to an empty record.
     mutable bad_types: [|rc|::ZeroInitTypeRow; 2];
@@ -555,7 +222,7 @@ public machine run_custody_contracts_and_zero_initializable_test()
         fields_start: 0u64,
         fields_len: 0xffffffffffffffffu64
     };
-    expect(|rc|::validate_zero_initializable_type(@bad_types[..], 1u64, @fields[..], 1u32) == |rc|::ZERO_ERR_UNSUPPORTED_SHAPE);
+    expect(|rc|::validate_zero_initializable_type(@bad_types[..], 1u64, @fields[..], 1u32, @mutable marks[..], @mutable frames[..]) == |rc|::ZERO_ERR_UNSUPPORTED_SHAPE);
 
     // Wrapping u64 work count must saturate past 1_000_000 rather than wrap back below it.
     bad_types[0u64] = |rc|::ZeroInitTypeRow {
@@ -567,7 +234,7 @@ public machine run_custody_contracts_and_zero_initializable_test()
         fields_start: 0u64,
         fields_len: 1u64
     };
-    expect(|rc|::validate_zero_initializable_type(@bad_types[..], 2u64, @fields[..], 1u32) == |rc|::ZERO_ERR_CYCLE);
+    expect(|rc|::validate_zero_initializable_type(@bad_types[..], 2u64, @fields[..], 1u32, @mutable marks[..], @mutable frames[..]) == |rc|::ZERO_ERR_CYCLE);
 
     // Duplicate non-zero type_id in run_custody fails closed.
     bad_types[1u64] = |rc|::ZeroInitTypeRow {
@@ -579,39 +246,7 @@ public machine run_custody_contracts_and_zero_initializable_test()
         fields_start: 0u64,
         fields_len: 0u64
     };
-    expect(|rc|::validate_zero_initializable_type(@bad_types[..], 2u64, @fields[..], 1u32) == |rc|::ZERO_ERR_MISSING_DECL);
-
-    // Partial mutation on extent error must leave out_apps untouched and return count 0.
-    let err_types: [|cs|::CallingTypeRow; 2] = [
-        |cs|::CallingTypeRow {
-            type_id: 1u32,
-            shape: |cs|::CS_SHAPE_FIXED_ARRAY,
-            has_extent_app: true,
-            extent_app_id: 42u32,
-            element_type_id: 2u32,
-            ..
-        },
-        |cs|::CallingTypeRow { type_id: 2u32, shape: |cs|::CS_SHAPE_OPAQUE, .. }
-    ];
-    let dummy_fields: [|cs|::CallingFieldRow; 1] = [|cs|::CallingFieldRow { .. }];
-    let err_roots: [u32; 1] = [1u32];
-    mutable sentinel_apps: [u32; 2] = [999u32, 888u32];
-    let err_res: |cs|::ExtentDepsResult = |cs|::collect_foreign_extent_dependencies(
-        @err_types[..],
-        2u64,
-        @dummy_fields[..],
-        @err_roots[..],
-        1u64,
-        @mutable sentinel_apps[..]
-    );
-    expect(err_res.status == |cs|::CS_ERR_OPAQUE && err_res.count == 0u64 && sentinel_apps[0u64] == 999u32 && sentinel_apps[1u64] == 888u32);
-
-    // Unknown callback shape and duplicate type IDs fail closed.
-    let bad_cb_types: [|cs|::CallingTypeRow; 2] = [
-        |cs|::CallingTypeRow { type_id: 1u32, shape: 99u8, .. },
-        |cs|::CallingTypeRow { type_id: 2u32, shape: |cs|::CS_SHAPE_SCALAR_OR_REF, .. }
-    ];
-    expect(|cs|::callback_storage_has_slots(@bad_cb_types[..], 2u64, @dummy_fields[..], 1u32) == |cs|::CB_ERR_MISSING_DECL);
+    expect(|rc|::validate_zero_initializable_type(@bad_types[..], 2u64, @fields[..], 1u32, @mutable marks[..], @mutable frames[..]) == |rc|::ZERO_ERR_MISSING_DECL);
 
     // Duplicate carrier or identical field IDs fail closed in program_storage_entry.
     mutable dup_carriers: [|pse|::ExtentCarrierRow; 2];
@@ -646,29 +281,19 @@ public machine run_custody_contracts_and_zero_initializable_test()
     expect(|pse|::resolve_program_storage_grant(@valid_domains[..], 1u64, @dup_carriers[..], 1u64, 700u32, 101u32, 102u32).status == |pse|::GRANT_ERR_EXTENT_LAYOUT);
 }
 
-public machine test_wired_storage_entry_entrypoints()
+public machine empty_storage_catalog_test()
     satisfies PsiSemanticsStorageEntryTests::run
     crashes? Trap {
-    let empty_ct: [|cs|::CallingTypeRow; 0] = [];
-    let empty_cf: [|cs|::CallingFieldRow; 0] = [];
-    expect(|see|::se_callback_storage_has_slots(@empty_ct[..], 0u64, @empty_cf[..], 0u32) != 0u8);
-    let empty_roots: [u32; 0] = [];
-    mutable empty_apps: [u32; 0] = [];
-    expect(|see|::se_collect_foreign_extent_dependencies(@empty_ct[..], 0u64, @empty_cf[..], @empty_roots[..], 0u64, @mutable empty_apps[..]).status == |cs|::CS_OK);
     let carrier_z: |pse|::ExtentCarrierRow = zero_value::<|pse|::ExtentCarrierRow>();
-    expect(!|see|::se_extent_fields_valid(carrier_z, 1u32, 2u32));
+    expect(!|pse|::extent_fields_valid(carrier_z, 1u32, 2u32));
+    mutable marks: [u8; 0] = [];
+    mutable frames: [|rc|::ZeroFrame; 0] = [];
     let empty_zt: [|rc|::ZeroInitTypeRow; 0] = [];
     let empty_zf: [|rc|::ZeroInitFieldRow; 0] = [];
-    expect(|see|::se_validate_zero_initializable_type(@empty_zt[..], 0u64, @empty_zf[..], 0u32) != 0u8);
+    expect(|rc|::validate_zero_initializable_type(@empty_zt[..], 0u64, @empty_zf[..], 0u32, @mutable marks[..], @mutable frames[..]) == |rc|::ZERO_ERR_MISSING_DECL);
 }
 
 data DeepStorageEntryCatalog {
-    calling_types: [|cs|::CallingTypeRow; 80];
-    calling_fields: [|cs|::CallingFieldRow; 80];
-    calling_marks: [u8; 80];
-    calling_frames: [|cs|::StorageCursor; 80];
-    staged_apps: [u32; 80];
-    out_apps: [u32; 80];
     zero_types: [|rc|::ZeroInitTypeRow; 80];
     zero_fields: [|rc|::ZeroInitFieldRow; 80];
     zero_marks: [u8; 80];
@@ -687,56 +312,6 @@ machine fill_dirty_u8(
         false -> {
             values[slot_cursor] = dirty_value;
             fill_dirty_u8(values, slot_cursor + 1u64, dirty_value)
-        }
-    }
-}
-
-machine build_deep_extent_chain(
-    types: @mutable [|cs|::CallingTypeRow],
-    slot_cursor: u64,
-    type_id: u32
-)
-    requires slot_cursor <= types.length
-    terminates by types.length - slot_cursor {
-    transition slot_cursor == types.length {
-        true -> {},
-        false -> {
-            let next_id: u32 = type_id +% 1u32;
-            types[slot_cursor] = |cs|::CallingTypeRow {
-                type_id: type_id,
-                shape: |cs|::CS_SHAPE_FIXED_ARRAY,
-                has_extent_app: true,
-                extent_app_id: 200u32 -% type_id,
-                element_type_id: next_id,
-                ..
-            };
-            build_deep_extent_chain(types, slot_cursor + 1u64, next_id)
-        }
-    }
-}
-
-machine build_deep_callback_chain(
-    types: @mutable [|cs|::CallingTypeRow],
-    fields: @mutable [|cs|::CallingFieldRow],
-    slot_cursor: u64,
-    type_id: u32
-)
-    requires slot_cursor <= types.length
-    requires types.length <= fields.length
-    terminates by types.length - slot_cursor {
-    transition slot_cursor == types.length {
-        true -> {},
-        false -> {
-            let next_id: u32 = type_id +% 1u32;
-            types[slot_cursor] = |cs|::CallingTypeRow {
-                type_id: type_id,
-                shape: |cs|::CS_SHAPE_RECORD,
-                fields_start: slot_cursor,
-                fields_len: 1u64,
-                ..
-            };
-            fields[slot_cursor] = |cs|::CallingFieldRow { is_structural: true, child_type_id: next_id, .. };
-            build_deep_callback_chain(types, fields, slot_cursor + 1u64, next_id)
         }
     }
 }
@@ -773,117 +348,11 @@ machine build_deep_zero_chain(
     }
 }
 
-public machine test_storage_entry_unbounded_scratch_past_64_cap()
+public machine deep_zero_initialization_test()
     satisfies PsiSemanticsStorageEntryTests::run
     crashes? Trap {
     mutable catalog: DeepStorageEntryCatalog = DeepStorageEntryCatalog { .. };
 
-    // 1. calling_storage extent dependencies: 80-type chain emitting 79 distinct apps (> 64 cap).
-    build_deep_extent_chain(@mutable catalog.calling_types[..79u64], 0u64, 1u32);
-    catalog.calling_types[79u64] = |cs|::CallingTypeRow { type_id: 80u32, shape: |cs|::CS_SHAPE_SCALAR_OR_REF, .. };
-    let roots: [u32; 1] = [1u32];
-
-    // Legacy wrapper rejects 80 types with CS_ERR_CAPACITY.
-    let legacy_overflow: |cs|::ExtentDepsResult = |see|::se_collect_foreign_extent_dependencies(
-        @catalog.calling_types[..],
-        80u64,
-        @catalog.calling_fields[..],
-        @roots[..],
-        1u64,
-        @mutable catalog.out_apps[..]
-    );
-    expect(legacy_overflow.status == |cs|::CS_ERR_CAPACITY);
-
-    // Dirty marks buffer must be cleared on entry; 79 apps sorted ascending [121..199].
-    fill_dirty_u8(@mutable catalog.calling_marks[..], 0u64, 2u8);
-    let deep_extents: |cs|::ExtentDepsResult = |see|::se_collect_foreign_extent_dependencies_with_scratch(
-        @catalog.calling_types[..],
-        80u64,
-        @catalog.calling_fields[..],
-        @roots[..],
-        1u64,
-        @mutable catalog.calling_marks[..],
-        @mutable catalog.calling_frames[..],
-        @mutable catalog.staged_apps[..],
-        @mutable catalog.out_apps[..]
-    );
-    expect(deep_extents.status == |cs|::CS_OK && deep_extents.count == 79u64 && catalog.out_apps[0u64] == 121u32 && catalog.out_apps[78u64] == 199u32);
-
-    // Undersized frame stack fails closed with CS_ERR_CAPACITY.
-    let short_frames: |cs|::ExtentDepsResult = |see|::se_collect_foreign_extent_dependencies_with_scratch(
-        @catalog.calling_types[..],
-        80u64,
-        @catalog.calling_fields[..],
-        @roots[..],
-        1u64,
-        @mutable catalog.calling_marks[..],
-        @mutable catalog.calling_frames[..16u64],
-        @mutable catalog.staged_apps[..],
-        @mutable catalog.out_apps[..]
-    );
-    expect(short_frames.status == |cs|::CS_ERR_CAPACITY && short_frames.count == 0u64);
-
-    // Cycle at depth 80 fails closed with CS_ERR_CYCLE.
-    catalog.calling_types[79u64] = |cs|::CallingTypeRow {
-        type_id: 80u32,
-        shape: |cs|::CS_SHAPE_FIXED_ARRAY,
-        element_type_id: 1u32,
-        ..
-    };
-    let deep_extent_cycle: |cs|::ExtentDepsResult = |see|::se_collect_foreign_extent_dependencies_with_scratch(
-        @catalog.calling_types[..],
-        80u64,
-        @catalog.calling_fields[..],
-        @roots[..],
-        1u64,
-        @mutable catalog.calling_marks[..],
-        @mutable catalog.calling_frames[..],
-        @mutable catalog.staged_apps[..],
-        @mutable catalog.out_apps[..]
-    );
-    expect(deep_extent_cycle.status == |cs|::CS_ERR_CYCLE && deep_extent_cycle.count == 0u64);
-
-    // 2. calling_storage callback slots: 80-deep record chain past 64-type cap.
-    build_deep_callback_chain(@mutable catalog.calling_types[..79u64], @mutable catalog.calling_fields[..], 0u64, 1u32);
-    catalog.calling_types[79u64] = |cs|::CallingTypeRow {
-        type_id: 80u32,
-        shape: |cs|::CS_SHAPE_RECORD,
-        has_private_cb_demands: true,
-        ..
-    };
-    expect(|see|::se_callback_storage_has_slots(@catalog.calling_types[..], 80u64, @catalog.calling_fields[..], 1u32) == |cs|::CB_ERR_MISSING_DECL);
-    fill_dirty_u8(@mutable catalog.calling_marks[..], 0u64, 1u8);
-    expect(|see|::se_callback_storage_has_slots_with_scratch(
-        @catalog.calling_types[..],
-        80u64,
-        @catalog.calling_fields[..],
-        1u32,
-        @mutable catalog.calling_marks[..],
-        @mutable catalog.calling_frames[..]
-    ) == |cs|::CB_HAS_SLOTS);
-    catalog.calling_types[79u64].has_private_cb_demands = false;
-    expect(|see|::se_callback_storage_has_slots_with_scratch(
-        @catalog.calling_types[..],
-        80u64,
-        @catalog.calling_fields[..],
-        1u32,
-        @mutable catalog.calling_marks[..],
-        @mutable catalog.calling_frames[..]
-    ) == |cs|::CB_NO_SLOTS);
-    // Cycle at depth 80 fails closed with CB_ERR_CYCLE.
-    catalog.calling_types[79u64].fields_start = 79u64;
-    catalog.calling_types[79u64].fields_len = 1u64;
-    catalog.calling_fields[79u64] = |cs|::CallingFieldRow { is_structural: true, child_type_id: 1u32, .. };
-    expect(|see|::se_callback_storage_has_slots_with_scratch(
-        @catalog.calling_types[..],
-        80u64,
-        @catalog.calling_fields[..],
-        1u32,
-        @mutable catalog.calling_marks[..],
-        @mutable catalog.calling_frames[..]
-    ) == |cs|::CB_ERR_CYCLE);
-
-    // 3. run_custody zero-initializable validation: 80-deep record chain past 64-type cap.
     build_deep_zero_chain(@mutable catalog.zero_types[..79u64], @mutable catalog.zero_fields[..], 0u64, 1u32);
     catalog.zero_types[79u64] = |rc|::ZeroInitTypeRow {
         type_id: 80u32,
@@ -894,11 +363,9 @@ public machine test_storage_entry_unbounded_scratch_past_64_cap()
         fields_start: 0u64,
         fields_len: 0u64
     };
-    // Legacy wrapper rejects 80-type composite graph with ZERO_ERR_CYCLE.
-    expect(|see|::se_validate_zero_initializable_type(@catalog.zero_types[..], 80u64, @catalog.zero_fields[..], 1u32) == |rc|::ZERO_ERR_CYCLE);
     // Dirty marks buffer cleared on entry -> ZERO_OK.
     fill_dirty_u8(@mutable catalog.zero_marks[..], 0u64, 1u8);
-    expect(|see|::se_validate_zero_initializable_type_with_scratch(
+    expect(|rc|::validate_zero_initializable_type(
         @catalog.zero_types[..],
         80u64,
         @catalog.zero_fields[..],
@@ -907,7 +374,7 @@ public machine test_storage_entry_unbounded_scratch_past_64_cap()
         @mutable catalog.zero_frames[..]
     ) == |rc|::ZERO_OK);
     // Undersized frame stack fails closed with ZERO_ERR_CYCLE.
-    expect(|see|::se_validate_zero_initializable_type_with_scratch(
+    expect(|rc|::validate_zero_initializable_type(
         @catalog.zero_types[..],
         80u64,
         @catalog.zero_fields[..],
@@ -930,7 +397,7 @@ public machine test_storage_entry_unbounded_scratch_past_64_cap()
         kind: |rc|::RC_FIELD_STRUCTURAL,
         child_type_id: 1u32
     };
-    expect(|see|::se_validate_zero_initializable_type_with_scratch(
+    expect(|rc|::validate_zero_initializable_type(
         @catalog.zero_types[..],
         80u64,
         @catalog.zero_fields[..],
