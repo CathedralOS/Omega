@@ -9,6 +9,7 @@ use project_build/build_sources.omg as sources;
 use project_build/page_slabs.omg;
 use {omega}/language/core/memory/run.omg;
 use {compiler_source_to_psi}/driver/source_batch/parse_source_batch.omg as batch;
+use {compiler_source_to_psi}/driver/source_batch/packed_syntax.omg as packed;
 use {compiler_source_to_psi}/driver/source_batch/type_source_batch.omg as typing;
 use project_build/bundled_input.omg as bundle;
 use project_build/bundled_query.omg as query;
@@ -190,13 +191,15 @@ machine visit_loop(
             let row: |sites|::Selection = execution.dependencies.native.formations[cursor];
             let id: u64 = row.declaration.selecting_machine.source_id;
             let live: u64 = inputs.prepared.file_count;
+            let owner: |typing|::PageIdentity = |typing|::identity(typed_pages, id);
             transition {
-                id >= live || live > inputs.files.length || live > typed_pages.length || id >= inputs.selection.flags.length -> false,
+                id >= live || live > inputs.files.length || !owner.present || |batch|::block_count(live) > typed_pages.length || id >= inputs.selection.flags.length ->
+                    false,
                 inputs.selection.kind != |selected|::SEL_EXPLICIT || inputs.selection.flag_len != live || !inputs.selection.flags[id] -> false,
-                typed_pages[id].source_id != id || typed_pages[id].module_scope == |symbols|::SYMBOL_NONE -> false,
+                owner.source_id != id || owner.module_scope == |symbols|::SYMBOL_NONE -> false,
                 inputs.prepared.byte_count > inputs.pool.length || !author(build, row) || inputs.files[id].source_id.index != id -> false,
                 _ -> {
-                    let generation: u32 = typed_pages[id].generation;
+                    let generation: u32 = owner.generation;
                     let selected_page: |imports|::Selection = select_page(build, execution, inputs, additional, row, id, generation, @mutable scratch.selected);
                     transition selected_page {
                         |imports|::Selection::Local { ordinal } -> {
@@ -240,10 +243,11 @@ machine select_page(
     generation: u32,
     output: @mutable |authored|::EntryImports
 ) -> |imports|::Selection {
+    mutable restored: |batch|::ParsedSource;
     match {
         id == 0 -> from_page(@build.parsed.roots, row, @execution.dependencies.native.names, inputs, id, generation, output),
-        id - 1 >= additional.length -> |imports|::Selection::Refused,
-        _ -> from_page(@additional[id - 1].parsed.roots, row, @execution.dependencies.native.names, inputs, id, generation, output)
+        !|packed|::read(additional, id - 1, @mutable restored.parsed) -> |imports|::Selection::Refused,
+        _ -> from_page(@restored.parsed.roots, row, @execution.dependencies.native.names, inputs, id, generation, output)
     }
 }
 

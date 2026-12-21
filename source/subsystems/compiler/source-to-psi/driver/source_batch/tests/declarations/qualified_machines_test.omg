@@ -160,9 +160,10 @@ machine helper(
     check(selected != 0 && builtin != 0);
     // An ordinary machine binds the callee name. Free proof targets
     // belong to the application itself and do not create a value.
+    |resolve_batch|::load_binding(@bindings[0], @mutable symbols);
     match expected == |side|::NS_VALUE {
-        true -> check(bindings[0].expr_syms[0] == selected && bindings[0].expr_syms[2] != builtin),
-        false -> check(bindings[0].expr_syms[0] == 0 && bindings[0].expr_syms[2] == selected)
+        true -> check(symbols.expr_syms[0] == selected && symbols.expr_syms[2] != builtin),
+        false -> check(symbols.expr_syms[0] == 0 && symbols.expr_syms[2] == selected)
     };
     match expected == |side|::NS_BUILTIN_FUNCTION {
         false -> {},

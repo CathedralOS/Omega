@@ -6,6 +6,7 @@ use pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/declarations/contracts_and_types/data.omg as records;
 use source-syntax/source_syntax.omg as syntax;
 use driver/source_batch/parse_source_batch.omg as batch;
+use driver/source_batch/packed_syntax.omg as packed;
 
 public trait ParseSourceBatchTests {
     machine run()
@@ -134,4 +135,21 @@ public machine test_rejects_proposition_regardless_of_origin_even_at_source_zero
         _ -> check(false)
     };
     check(pages[0].parsed.roots.count == 0 && pages[0].parsed.roots.parameters.used == 0);
+}
+
+public machine test_packed_imports_preserve_page_local_handles()
+    satisfies ParseSourceBatchTests::run
+    crashes? Trap {
+    let bytes: @[u8] = "/*machine build(builder: @mutable BuildPlan) {}data BuildPlan = u64;";
+    let files: [|custody|::SourceFile; 3] = [file(0, 0, 2), file(1, 2, 45), file(2, 47, 21)];
+    mutable blocks: [|batch|::ParsedSource; 1];
+    mutable page: |syntax|::ParsedText;
+    check(|batch|::parse_range(@files[..2], bytes, 1, @mutable blocks[..]) in |batch|::BatchResult::Complete);
+    check(|batch|::parse_range(@files[..], bytes, 2, @mutable blocks[..]) in |batch|::BatchResult::Complete);
+    check(|packed|::length(@blocks[..]) == 2);
+    check(|packed|::read(@blocks[..], 1, @mutable page));
+    check(page.roots.count == 1 && page.roots.tables.text.sources[0].generation == 3 && page.roots.items[0] in |parser|::Root::Data);
+    check(|packed|::read(@blocks[..], 0, @mutable page));
+    check(page.roots.count == 1 && page.roots.tables.text.sources[0].generation == 2 && page.roots.items[0] in |parser|::Root::Machine);
+    check(!|packed|::read(@blocks[..], 2, @mutable page));
 }

@@ -6,6 +6,7 @@ use project_build/activation.omg;
 use project_build/build_sources.omg as sources;
 use project_build/page_slabs.omg;
 use {compiler_source_to_psi}/driver/source_batch/parse_source_batch.omg as batch;
+use {compiler_source_to_psi}/driver/source_batch/packed_syntax.omg as packed;
 use {compiler_source_to_psi}/driver/source_batch/type_source_batch.omg as typing;
 use {build_entry}/host/query_requests.omg as queries;
 use {build_entry}/host/query_imports.omg as lookup;
@@ -74,37 +75,28 @@ machine locate_in_slabs(
         |lookup|::Author::Refused -> Request::Refused,
         |lookup|::Author::Page { serial, source_id as id } -> {
             let count: u64 = inputs.prepared.file_count;
+            mutable restored: |batch|::ParsedSource;
+            let owner: |typing|::PageIdentity = |typing|::identity(typed_pages, id);
             transition {
-                id >= count || count > inputs.files.length || count > typed_pages.length -> Request::Refused,
+                id >= count || count > inputs.files.length || !owner.present || |batch|::block_count(count) > typed_pages.length -> Request::Refused,
                 inputs.selection.kind != |selected|::SEL_EXPLICIT || inputs.selection.flag_len != count -> Request::Refused,
                 id >= inputs.selection.flags.length || !inputs.selection.flags[id] -> Request::Refused,
-                typed_pages[id].source_id != id -> Request::Refused,
-                typed_pages[id].module_scope == |symbols|::SYMBOL_NONE -> Request::Refused,
+                owner.source_id != id -> Request::Refused,
+                owner.module_scope == |symbols|::SYMBOL_NONE -> Request::Refused,
                 id == 0 ->
-                    from_page(
-                        call,
-                        serial,
-                        id,
-                        publication,
-                        roots,
-                        @inputs.files[id],
-                        @inputs.pool[..],
-                        inputs.prepared.byte_count,
-                        typed_pages[id].generation,
-                        output
-                    ),
-                id > additional.length -> Request::Refused,
+                    from_page(call, serial, id, publication, roots, @inputs.files[id], @inputs.pool[..], inputs.prepared.byte_count, owner.generation, output),
+                !|packed|::read(additional, id - 1, @mutable restored.parsed) -> Request::Refused,
                 _ ->
                     from_page(
                         call,
                         serial,
                         id,
                         publication,
-                        @additional[id - 1].parsed.roots,
+                        @restored.parsed.roots,
                         @inputs.files[id],
                         @inputs.pool[..],
                         inputs.prepared.byte_count,
-                        typed_pages[id].generation,
+                        owner.generation,
                         output
                     )
             }

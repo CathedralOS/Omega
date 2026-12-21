@@ -1,0 +1,1633 @@
+// Product parsing uses one scratch ParsedText. The retained columns share
+// blocks but advance independently. Handles stay local to their syntax file.
+use {omega}/language/core/collections/slice.omg;
+use {omega_source_text}/source_text.omg;
+use {source_admission}/custody.omg;
+use source-syntax/source_syntax.omg as syntax;
+use pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
+use {stage01_data_and_domain_declarations}/imports.omg;
+use {syntax_trees_text}/names/identifiers.omg as ids;
+use {syntax_trees_text}/names/import_qualifiers.omg as qualifiers;
+use {syntax_trees_text}/names/machine_declarations.omg as machines;
+use {syntax_trees_text}/storage/owner.omg;
+use {syntax_trees_text}/storage/relocation.omg as rel;
+use {syntax_trees_text}/declarations.omg;
+use {syntax_trees_text}/expressions/values.omg;
+use {syntax_trees_text}/types/types.omg;
+use {syntax_trees_text}/statements/control_flow.omg as flow;
+use {syntax_trees_text}/statements/assembly.omg;
+use {syntax_trees_text}/mathematics.omg as math;
+
+public const FILES_PER_BLOCK: u64 = 40u64;
+
+public data Range [copy] {
+    start: u64;
+    len: u64;
+}
+
+public data DirectoryEntry [copy] {
+    file: |custody|::SourceFile;
+    source: |owner|::RetainedSourceEntry;
+    tokens_decoded_bytes: Range;
+    roots_items: Range;
+    roots_members: Range;
+    roots_imports: Range;
+    roots_signatures_items: Range;
+    roots_conformances_items: Range;
+    roots_clauses_realizations: Range;
+    roots_clauses_items: Range;
+    roots_clauses_facts: Range;
+    roots_clauses_fact_spans: Range;
+    roots_parameters_callbacks: Range;
+    roots_parameters_items: Range;
+    roots_qualifiers_rows: Range;
+    trees_retired_members_values: Range;
+    trees_retired_payload_fields_values: Range;
+    trees_generics_lifetimes: Range;
+    trees_generics_types: Range;
+    trees_mathematics_types: Range;
+    trees_mathematics_parameters: Range;
+    trees_data_members: Range;
+    trees_inline_data_defs: Range;
+    trees_inline_data_members: Range;
+    trees_payload_fields: Range;
+    trees_capability_members: Range;
+    trees_nested_machines_items: Range;
+    expr_subjects: Range;
+    expr_patterns: Range;
+    expr_match_fields: Range;
+    expr_arms: Range;
+    expr_qualifiers: Range;
+    expr_nodes: Range;
+    expr_spans: Range;
+    expr_expression_handles: Range;
+    expr_path_members: Range;
+    expr_path_text_owned_bytes: Range;
+    expr_fields: Range;
+    expr_evidence: Range;
+    expr_static_arguments: Range;
+    expr_static_argument_ends: Range;
+    expr_lifetimes: Range;
+    flow_assembly_graphs: Range;
+    flow_assembly_blocks: Range;
+    flow_assembly_instructions: Range;
+    flow_assembly_operands: Range;
+    flow_assembly_facts: Range;
+    flow_assembly_registers: Range;
+    flow_handles: Range;
+    flow_block_statements: Range;
+    flow_dispatches_items: Range;
+    flow_dispatches_subjects: Range;
+    flow_dispatches_arms: Range;
+    flow_dispatches_patterns: Range;
+    flow_dispatches_outcome_proof_selectors: Range;
+    flow_statements: Range;
+    flow_targets: Range;
+    flow_selectors: Range;
+    flow_generated_names_owned_bytes: Range;
+    refs_generated_names_owned_bytes: Range;
+    refs_nodes: Range;
+    refs_names: Range;
+    refs_constraints: Range;
+    refs_arguments: Range;
+    refs_lifetimes: Range;
+}
+
+public data Block {
+    // Standalone callers can still supply independent parser destinations.
+    file: |custody|::SourceFile;
+    parsed: |syntax|::ParsedText;
+    packed_count: u64;
+    entries: [DirectoryEntry; FILES_PER_BLOCK];
+}
+
+public machine blocks_for(
+    files: u64
+) -> u64 {
+    transition files == 0 {
+        true -> 0,
+        false -> 1 + (files - 1) / FILES_PER_BLOCK
+    }
+}
+
+public machine length(
+    blocks: @[Block]
+) -> u64 {
+    transition {
+        blocks.length == 0 -> 0,
+        blocks[0].packed_count == 0 -> blocks.length,
+        _ -> blocks[0].packed_count
+    }
+}
+
+public machine source_file(
+    blocks: @[Block],
+    index: u64
+) -> |custody|::SourceFile {
+    let block: u64 = index / FILES_PER_BLOCK;
+    let slot: u64 = index % FILES_PER_BLOCK;
+    transition {
+        blocks.length > 0 && blocks[0].packed_count == 0 && index < blocks.length -> blocks[index].file,
+        blocks.length > 0 && index < blocks[0].packed_count && block < blocks.length && slot < blocks[block].entries.length ->
+            directory_entry(@blocks[block], slot).file,
+        _ -> |custody|::SourceFile {
+                source_id: |source_text|::source_id_new(18446744073709551615u64),
+                ..
+            }
+    }
+}
+
+machine append_range(
+    prior: Range,
+    count: u64
+) -> Range {
+    Range { start: prior.start +| prior.len, len: count }
+}
+
+machine describe(
+    file: |custody|::SourceFile,
+    parsed: @|syntax|::ParsedText,
+    prior: @DirectoryEntry
+) -> DirectoryEntry {
+    DirectoryEntry {
+        file: file,
+        source: parsed.roots.tables.text.sources[0],
+        tokens_decoded_bytes: append_range(prior.tokens_decoded_bytes, parsed.tokens.decoded_byte_len as u64),
+        roots_items: append_range(prior.roots_items, parsed.roots.count as u64),
+        roots_members: append_range(prior.roots_members, parsed.roots.used as u64),
+        roots_imports: append_range(prior.roots_imports, parsed.roots.import_count as u64),
+        roots_signatures_items: append_range(prior.roots_signatures_items, parsed.roots.signatures.used as u64),
+        roots_conformances_items: append_range(prior.roots_conformances_items, parsed.roots.conformances.used as u64),
+        roots_clauses_realizations: append_range(prior.roots_clauses_realizations, parsed.roots.clauses.realization_count as u64),
+        roots_clauses_items: append_range(prior.roots_clauses_items, parsed.roots.clauses.used as u64),
+        roots_clauses_facts: append_range(prior.roots_clauses_facts, parsed.roots.clauses.fact_count as u64),
+        roots_clauses_fact_spans: append_range(prior.roots_clauses_fact_spans, parsed.roots.clauses.fact_count as u64),
+        roots_parameters_callbacks: append_range(prior.roots_parameters_callbacks, parsed.roots.parameters.callback_count as u64),
+        roots_parameters_items: append_range(prior.roots_parameters_items, parsed.roots.parameters.used as u64),
+        roots_qualifiers_rows: append_range(prior.roots_qualifiers_rows, parsed.roots.qualifiers.used as u64),
+        trees_retired_members_values: append_range(prior.trees_retired_members_values, parsed.roots.tables.retired_members.count as u64),
+        trees_retired_payload_fields_values: append_range(prior.trees_retired_payload_fields_values, parsed.roots.tables.retired_payload_fields.count as u64),
+        trees_generics_lifetimes: append_range(prior.trees_generics_lifetimes, parsed.roots.tables.generics.lifetime_count as u64),
+        trees_generics_types: append_range(prior.trees_generics_types, parsed.roots.tables.generics.type_count as u64),
+        trees_mathematics_types: append_range(prior.trees_mathematics_types, parsed.roots.tables.mathematics.used.types as u64),
+        trees_mathematics_parameters: append_range(prior.trees_mathematics_parameters, parsed.roots.tables.mathematics.used.parameters as u64),
+        trees_data_members: append_range(prior.trees_data_members, parsed.roots.tables.data_member_count as u64),
+        trees_inline_data_defs: append_range(prior.trees_inline_data_defs, parsed.roots.tables.inline_data_count as u64),
+        trees_inline_data_members: append_range(prior.trees_inline_data_members, parsed.roots.tables.inline_data_member_count as u64),
+        trees_payload_fields: append_range(prior.trees_payload_fields, parsed.roots.tables.payload_field_count as u64),
+        trees_capability_members: append_range(prior.trees_capability_members, parsed.roots.tables.capability_member_count as u64),
+        trees_nested_machines_items: append_range(prior.trees_nested_machines_items, parsed.roots.tables.nested_machines.used as u64),
+        expr_subjects: append_range(prior.expr_subjects, parsed.roots.tables.expressions.subject_count as u64),
+        expr_patterns: append_range(prior.expr_patterns, parsed.roots.tables.expressions.pattern_count as u64),
+        expr_match_fields: append_range(prior.expr_match_fields, parsed.roots.tables.expressions.match_field_count as u64),
+        expr_arms: append_range(prior.expr_arms, parsed.roots.tables.expressions.arm_count as u64),
+        expr_qualifiers: append_range(prior.expr_qualifiers, parsed.roots.tables.expressions.qualifier_count as u64),
+        expr_nodes: append_range(prior.expr_nodes, parsed.roots.tables.expressions.count as u64),
+        expr_spans: append_range(prior.expr_spans, parsed.roots.tables.expressions.count as u64),
+        expr_expression_handles: append_range(prior.expr_expression_handles, parsed.roots.tables.expressions.handle_count as u64),
+        expr_path_members: append_range(prior.expr_path_members, parsed.roots.tables.expressions.path_count as u64),
+        expr_path_text_owned_bytes: append_range(prior.expr_path_text_owned_bytes, parsed.roots.tables.expressions.path_text.owned_len as u64),
+        expr_fields: append_range(prior.expr_fields, parsed.roots.tables.expressions.field_count as u64),
+        expr_evidence: append_range(prior.expr_evidence, parsed.roots.tables.expressions.evidence_count as u64),
+        expr_static_arguments: append_range(prior.expr_static_arguments, parsed.roots.tables.expressions.static_count as u64),
+        expr_static_argument_ends: append_range(prior.expr_static_argument_ends, parsed.roots.tables.expressions.static_count as u64),
+        expr_lifetimes: append_range(prior.expr_lifetimes, parsed.roots.tables.expressions.lifetime_count as u64),
+        flow_assembly_graphs: append_range(prior.flow_assembly_graphs, parsed.roots.tables.statements.assembly.used.graphs as u64),
+        flow_assembly_blocks: append_range(prior.flow_assembly_blocks, parsed.roots.tables.statements.assembly.used.blocks as u64),
+        flow_assembly_instructions: append_range(prior.flow_assembly_instructions, parsed.roots.tables.statements.assembly.used.instructions as u64),
+        flow_assembly_operands: append_range(prior.flow_assembly_operands, parsed.roots.tables.statements.assembly.used.operands as u64),
+        flow_assembly_facts: append_range(prior.flow_assembly_facts, parsed.roots.tables.statements.assembly.used.facts as u64),
+        flow_assembly_registers: append_range(prior.flow_assembly_registers, parsed.roots.tables.statements.assembly.used.registers as u64),
+        flow_handles: append_range(prior.flow_handles, parsed.roots.tables.statements.handle_count as u64),
+        flow_block_statements: append_range(prior.flow_block_statements, parsed.roots.tables.statements.block_count as u64),
+        flow_dispatches_items: append_range(prior.flow_dispatches_items, parsed.roots.tables.statements.dispatches.used.count as u64),
+        flow_dispatches_subjects: append_range(prior.flow_dispatches_subjects, parsed.roots.tables.statements.dispatches.used.subjects as u64),
+        flow_dispatches_arms: append_range(prior.flow_dispatches_arms, parsed.roots.tables.statements.dispatches.used.arms as u64),
+        flow_dispatches_patterns: append_range(prior.flow_dispatches_patterns, parsed.roots.tables.statements.dispatches.used.patterns as u64),
+        flow_dispatches_outcome_proof_selectors: append_range(
+            prior.flow_dispatches_outcome_proof_selectors,
+            parsed.roots.tables.statements.dispatches.used.outcome_proof_selectors as u64
+        ),
+        flow_statements: append_range(prior.flow_statements, parsed.roots.tables.statements.count as u64),
+        flow_targets: append_range(prior.flow_targets, parsed.roots.tables.statements.target_count as u64),
+        flow_selectors: append_range(prior.flow_selectors, parsed.roots.tables.statements.selector_count as u64),
+        flow_generated_names_owned_bytes: append_range(prior.flow_generated_names_owned_bytes, parsed.roots.tables.statements.generated_names.owned_len as u64),
+        refs_generated_names_owned_bytes: append_range(
+            prior.refs_generated_names_owned_bytes,
+            parsed.roots.tables.type_references.generated_names.owned_len as u64
+        ),
+        refs_nodes: append_range(prior.refs_nodes, parsed.roots.tables.type_references.count as u64),
+        refs_names: append_range(prior.refs_names, parsed.roots.tables.type_references.used as u64),
+        refs_constraints: append_range(prior.refs_constraints, parsed.roots.tables.type_references.constraint_count as u64),
+        refs_arguments: append_range(prior.refs_arguments, parsed.roots.tables.type_references.argument_count as u64),
+        refs_lifetimes: append_range(prior.refs_lifetimes, parsed.roots.tables.type_references.lifetime_count as u64)
+    }
+}
+
+// A column has the same width as its parser destination. Each live
+// prefix therefore occupies at most two consecutive blocks.
+data Split [copy] {
+    block: u64;
+    slot: u64;
+    first: u64;
+    second: u64;
+    valid: bool;
+}
+
+machine split(
+    range: Range,
+    width: u64
+) -> Split {
+    transition {
+        width == 0 || range.len > width -> Split { .. },
+        range.len == 0 -> Split { valid: true, .. },
+        _ -> {
+            let slot: u64 = range.start % width;
+            transition slot < width {
+                false -> Split { .. },
+                true -> {
+                    let first: u64 = match range.len <= width - slot {
+                        true -> range.len,
+                        false -> width - slot
+                    };
+                    transition first <= range.len {
+                        false -> Split { .. },
+                        true -> Split {
+                                block: range.start / width,
+                                slot: slot,
+                                first: first,
+                                second: range.len - first,
+                                valid: true
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine store_tokens_decoded_bytes_through_roots_conformances_items(
+    blocks: @mutable [Block],
+    page: @|syntax|::ParsedText,
+    entry: @DirectoryEntry
+) -> bool {
+    let tokens_decoded_bytes: Split = split(entry.tokens_decoded_bytes, page.tokens.decoded_bytes.length);
+    let roots_items: Split = split(entry.roots_items, page.roots.items.length);
+    let roots_members: Split = split(entry.roots_members, page.roots.members.length);
+    let roots_imports: Split = split(entry.roots_imports, page.roots.imports.length);
+    let roots_signatures_items: Split = split(entry.roots_signatures_items, page.roots.signatures.items.length);
+    let roots_conformances_items: Split = split(entry.roots_conformances_items, page.roots.conformances.items.length);
+    transition {
+        !tokens_decoded_bytes.valid || tokens_decoded_bytes.block >= blocks.length -> false,
+        !|slice|::copy_range::<u8>(@page.tokens.decoded_bytes[..], @mutable blocks[tokens_decoded_bytes.block].parsed.tokens.decoded_bytes[..], 0, tokens_decoded_bytes.slot, tokens_decoded_bytes.first) ->
+            false,
+        tokens_decoded_bytes.second > 0 && (tokens_decoded_bytes.block + 1 >= blocks.length || !|slice|::copy_range::<u8>(@page.tokens.decoded_bytes[..], @mutable blocks[tokens_decoded_bytes.block + 1].parsed.tokens.decoded_bytes[..], tokens_decoded_bytes.first, 0, tokens_decoded_bytes.second)) ->
+            false,
+        !roots_items.valid || roots_items.block >= blocks.length -> false,
+        !|slice|::copy_range::<|parser|::Root>(@page.roots.items[..], @mutable blocks[roots_items.block].parsed.roots.items[..], 0, roots_items.slot, roots_items.first) ->
+            false,
+        roots_items.second > 0 && (roots_items.block + 1 >= blocks.length || !|slice|::copy_range::<|parser|::Root>(@page.roots.items[..], @mutable blocks[roots_items.block + 1].parsed.roots.items[..], roots_items.first, 0, roots_items.second)) ->
+            false,
+        !roots_members.valid || roots_members.block >= blocks.length -> false,
+        !|slice|::copy_range::<|ids|::Identifier>(@page.roots.members[..], @mutable blocks[roots_members.block].parsed.roots.members[..], 0, roots_members.slot, roots_members.first) ->
+            false,
+        roots_members.second > 0 && (roots_members.block + 1 >= blocks.length || !|slice|::copy_range::<|ids|::Identifier>(@page.roots.members[..], @mutable blocks[roots_members.block + 1].parsed.roots.members[..], roots_members.first, 0, roots_members.second)) ->
+            false,
+        !roots_imports.valid || roots_imports.block >= blocks.length -> false,
+        !|slice|::copy_range::<|imports|::UseItem>(@page.roots.imports[..], @mutable blocks[roots_imports.block].parsed.roots.imports[..], 0, roots_imports.slot, roots_imports.first) ->
+            false,
+        roots_imports.second > 0 && (roots_imports.block + 1 >= blocks.length || !|slice|::copy_range::<|imports|::UseItem>(@page.roots.imports[..], @mutable blocks[roots_imports.block + 1].parsed.roots.imports[..], roots_imports.first, 0, roots_imports.second)) ->
+            false,
+        !roots_signatures_items.valid || roots_signatures_items.block >= blocks.length -> false,
+        !|slice|::copy_range::<|machines|::Machine>(@page.roots.signatures.items[..], @mutable blocks[roots_signatures_items.block].parsed.roots.signatures.items[..], 0, roots_signatures_items.slot, roots_signatures_items.first) ->
+            false,
+        roots_signatures_items.second > 0 && (roots_signatures_items.block + 1 >= blocks.length || !|slice|::copy_range::<|machines|::Machine>(@page.roots.signatures.items[..], @mutable blocks[roots_signatures_items.block + 1].parsed.roots.signatures.items[..], roots_signatures_items.first, 0, roots_signatures_items.second)) ->
+            false,
+        !roots_conformances_items.valid || roots_conformances_items.block >= blocks.length -> false,
+        !|slice|::copy_range::<|machines|::ConformanceMember>(@page.roots.conformances.items[..], @mutable blocks[roots_conformances_items.block].parsed.roots.conformances.items[..], 0, roots_conformances_items.slot, roots_conformances_items.first) ->
+            false,
+        roots_conformances_items.second == 0 -> true,
+        roots_conformances_items.block + 1 >= blocks.length -> false,
+        _ ->
+            |slice|::copy_range::<|machines|::ConformanceMember>(
+                @page.roots.conformances.items[..],
+                @mutable blocks[roots_conformances_items.block + 1].parsed.roots.conformances.items[..],
+                roots_conformances_items.first,
+                0,
+                roots_conformances_items.second
+            )
+    }
+}
+
+machine store_roots_clauses_realizations_through_roots_parameters_items(
+    blocks: @mutable [Block],
+    page: @|syntax|::ParsedText,
+    entry: @DirectoryEntry
+) -> bool {
+    let roots_clauses_realizations: Split = split(entry.roots_clauses_realizations, page.roots.clauses.realizations.length);
+    let roots_clauses_items: Split = split(entry.roots_clauses_items, page.roots.clauses.items.length);
+    let roots_clauses_facts: Split = split(entry.roots_clauses_facts, page.roots.clauses.facts.length);
+    let roots_clauses_fact_spans: Split = split(entry.roots_clauses_fact_spans, page.roots.clauses.fact_spans.length);
+    let roots_parameters_callbacks: Split = split(entry.roots_parameters_callbacks, page.roots.parameters.callbacks.length);
+    let roots_parameters_items: Split = split(entry.roots_parameters_items, page.roots.parameters.items.length);
+    transition {
+        !roots_clauses_realizations.valid || roots_clauses_realizations.block >= blocks.length -> false,
+        !|slice|::copy_range::<|machines|::SatisfiesClause>(@page.roots.clauses.realizations[..], @mutable blocks[roots_clauses_realizations.block].parsed.roots.clauses.realizations[..], 0, roots_clauses_realizations.slot, roots_clauses_realizations.first) ->
+            false,
+        roots_clauses_realizations.second > 0 && (roots_clauses_realizations.block + 1 >= blocks.length || !|slice|::copy_range::<|machines|::SatisfiesClause>(@page.roots.clauses.realizations[..], @mutable blocks[roots_clauses_realizations.block + 1].parsed.roots.clauses.realizations[..], roots_clauses_realizations.first, 0, roots_clauses_realizations.second)) ->
+            false,
+        !roots_clauses_items.valid || roots_clauses_items.block >= blocks.length -> false,
+        !|slice|::copy_range::<|machines|::OperationalClause>(@page.roots.clauses.items[..], @mutable blocks[roots_clauses_items.block].parsed.roots.clauses.items[..], 0, roots_clauses_items.slot, roots_clauses_items.first) ->
+            false,
+        roots_clauses_items.second > 0 && (roots_clauses_items.block + 1 >= blocks.length || !|slice|::copy_range::<|machines|::OperationalClause>(@page.roots.clauses.items[..], @mutable blocks[roots_clauses_items.block + 1].parsed.roots.clauses.items[..], roots_clauses_items.first, 0, roots_clauses_items.second)) ->
+            false,
+        !roots_clauses_facts.valid || roots_clauses_facts.block >= blocks.length -> false,
+        !|slice|::copy_range::<|machines|::ProofFact>(@page.roots.clauses.facts[..], @mutable blocks[roots_clauses_facts.block].parsed.roots.clauses.facts[..], 0, roots_clauses_facts.slot, roots_clauses_facts.first) ->
+            false,
+        roots_clauses_facts.second > 0 && (roots_clauses_facts.block + 1 >= blocks.length || !|slice|::copy_range::<|machines|::ProofFact>(@page.roots.clauses.facts[..], @mutable blocks[roots_clauses_facts.block + 1].parsed.roots.clauses.facts[..], roots_clauses_facts.first, 0, roots_clauses_facts.second)) ->
+            false,
+        !roots_clauses_fact_spans.valid || roots_clauses_fact_spans.block >= blocks.length -> false,
+        !|slice|::copy_range::<|rel|::SyntaxSourceSpan>(@page.roots.clauses.fact_spans[..], @mutable blocks[roots_clauses_fact_spans.block].parsed.roots.clauses.fact_spans[..], 0, roots_clauses_fact_spans.slot, roots_clauses_fact_spans.first) ->
+            false,
+        roots_clauses_fact_spans.second > 0 && (roots_clauses_fact_spans.block + 1 >= blocks.length || !|slice|::copy_range::<|rel|::SyntaxSourceSpan>(@page.roots.clauses.fact_spans[..], @mutable blocks[roots_clauses_fact_spans.block + 1].parsed.roots.clauses.fact_spans[..], roots_clauses_fact_spans.first, 0, roots_clauses_fact_spans.second)) ->
+            false,
+        !roots_parameters_callbacks.valid || roots_parameters_callbacks.block >= blocks.length -> false,
+        !|slice|::copy_range::<|machines|::NativeCallbackParameterNode>(@page.roots.parameters.callbacks[..], @mutable blocks[roots_parameters_callbacks.block].parsed.roots.parameters.callbacks[..], 0, roots_parameters_callbacks.slot, roots_parameters_callbacks.first) ->
+            false,
+        roots_parameters_callbacks.second > 0 && (roots_parameters_callbacks.block + 1 >= blocks.length || !|slice|::copy_range::<|machines|::NativeCallbackParameterNode>(@page.roots.parameters.callbacks[..], @mutable blocks[roots_parameters_callbacks.block + 1].parsed.roots.parameters.callbacks[..], roots_parameters_callbacks.first, 0, roots_parameters_callbacks.second)) ->
+            false,
+        !roots_parameters_items.valid || roots_parameters_items.block >= blocks.length -> false,
+        !|slice|::copy_range::<|machines|::StateParameterNode>(@page.roots.parameters.items[..], @mutable blocks[roots_parameters_items.block].parsed.roots.parameters.items[..], 0, roots_parameters_items.slot, roots_parameters_items.first) ->
+            false,
+        roots_parameters_items.second == 0 -> true,
+        roots_parameters_items.block + 1 >= blocks.length -> false,
+        _ ->
+            |slice|::copy_range::<|machines|::StateParameterNode>(
+                @page.roots.parameters.items[..],
+                @mutable blocks[roots_parameters_items.block + 1].parsed.roots.parameters.items[..],
+                roots_parameters_items.first,
+                0,
+                roots_parameters_items.second
+            )
+    }
+}
+
+machine store_roots_qualifiers_rows_through_trees_mathematics_types(
+    blocks: @mutable [Block],
+    page: @|syntax|::ParsedText,
+    entry: @DirectoryEntry
+) -> bool {
+    let roots_qualifiers_rows: Split = split(entry.roots_qualifiers_rows, page.roots.qualifiers.rows.length);
+    let trees_retired_members_values: Split = split(entry.trees_retired_members_values, page.roots.tables.retired_members.values.length);
+    let trees_retired_payload_fields_values: Split = split(entry.trees_retired_payload_fields_values, page.roots.tables.retired_payload_fields.values.length);
+    let trees_generics_lifetimes: Split = split(entry.trees_generics_lifetimes, page.roots.tables.generics.lifetimes.length);
+    let trees_generics_types: Split = split(entry.trees_generics_types, page.roots.tables.generics.types.length);
+    let trees_mathematics_types: Split = split(entry.trees_mathematics_types, page.roots.tables.mathematics.types.length);
+    transition {
+        !roots_qualifiers_rows.valid || roots_qualifiers_rows.block >= blocks.length -> false,
+        !|slice|::copy_range::<|qualifiers|::FileQualifier>(@page.roots.qualifiers.rows[..], @mutable blocks[roots_qualifiers_rows.block].parsed.roots.qualifiers.rows[..], 0, roots_qualifiers_rows.slot, roots_qualifiers_rows.first) ->
+            false,
+        roots_qualifiers_rows.second > 0 && (roots_qualifiers_rows.block + 1 >= blocks.length || !|slice|::copy_range::<|qualifiers|::FileQualifier>(@page.roots.qualifiers.rows[..], @mutable blocks[roots_qualifiers_rows.block + 1].parsed.roots.qualifiers.rows[..], roots_qualifiers_rows.first, 0, roots_qualifiers_rows.second)) ->
+            false,
+        !trees_retired_members_values.valid || trees_retired_members_values.block >= blocks.length -> false,
+        !|slice|::copy_range::<u64>(@page.roots.tables.retired_members.values[..], @mutable blocks[trees_retired_members_values.block].parsed.roots.tables.retired_members.values[..], 0, trees_retired_members_values.slot, trees_retired_members_values.first) ->
+            false,
+        trees_retired_members_values.second > 0 && (trees_retired_members_values.block + 1 >= blocks.length || !|slice|::copy_range::<u64>(@page.roots.tables.retired_members.values[..], @mutable blocks[trees_retired_members_values.block + 1].parsed.roots.tables.retired_members.values[..], trees_retired_members_values.first, 0, trees_retired_members_values.second)) ->
+            false,
+        !trees_retired_payload_fields_values.valid || trees_retired_payload_fields_values.block >= blocks.length -> false,
+        !|slice|::copy_range::<u64>(@page.roots.tables.retired_payload_fields.values[..], @mutable blocks[trees_retired_payload_fields_values.block].parsed.roots.tables.retired_payload_fields.values[..], 0, trees_retired_payload_fields_values.slot, trees_retired_payload_fields_values.first) ->
+            false,
+        trees_retired_payload_fields_values.second > 0 && (trees_retired_payload_fields_values.block + 1 >= blocks.length || !|slice|::copy_range::<u64>(@page.roots.tables.retired_payload_fields.values[..], @mutable blocks[trees_retired_payload_fields_values.block + 1].parsed.roots.tables.retired_payload_fields.values[..], trees_retired_payload_fields_values.first, 0, trees_retired_payload_fields_values.second)) ->
+            false,
+        !trees_generics_lifetimes.valid || trees_generics_lifetimes.block >= blocks.length -> false,
+        !|slice|::copy_range::<|ids|::Identifier>(@page.roots.tables.generics.lifetimes[..], @mutable blocks[trees_generics_lifetimes.block].parsed.roots.tables.generics.lifetimes[..], 0, trees_generics_lifetimes.slot, trees_generics_lifetimes.first) ->
+            false,
+        trees_generics_lifetimes.second > 0 && (trees_generics_lifetimes.block + 1 >= blocks.length || !|slice|::copy_range::<|ids|::Identifier>(@page.roots.tables.generics.lifetimes[..], @mutable blocks[trees_generics_lifetimes.block + 1].parsed.roots.tables.generics.lifetimes[..], trees_generics_lifetimes.first, 0, trees_generics_lifetimes.second)) ->
+            false,
+        !trees_generics_types.valid || trees_generics_types.block >= blocks.length -> false,
+        !|slice|::copy_range::<|declarations|::TypeParameter>(@page.roots.tables.generics.types[..], @mutable blocks[trees_generics_types.block].parsed.roots.tables.generics.types[..], 0, trees_generics_types.slot, trees_generics_types.first) ->
+            false,
+        trees_generics_types.second > 0 && (trees_generics_types.block + 1 >= blocks.length || !|slice|::copy_range::<|declarations|::TypeParameter>(@page.roots.tables.generics.types[..], @mutable blocks[trees_generics_types.block + 1].parsed.roots.tables.generics.types[..], trees_generics_types.first, 0, trees_generics_types.second)) ->
+            false,
+        !trees_mathematics_types.valid || trees_mathematics_types.block >= blocks.length -> false,
+        !|slice|::copy_range::<|math|::TypeNode>(@page.roots.tables.mathematics.types[..], @mutable blocks[trees_mathematics_types.block].parsed.roots.tables.mathematics.types[..], 0, trees_mathematics_types.slot, trees_mathematics_types.first) ->
+            false,
+        trees_mathematics_types.second == 0 -> true,
+        trees_mathematics_types.block + 1 >= blocks.length -> false,
+        _ ->
+            |slice|::copy_range::<|math|::TypeNode>(
+                @page.roots.tables.mathematics.types[..],
+                @mutable blocks[trees_mathematics_types.block + 1].parsed.roots.tables.mathematics.types[..],
+                trees_mathematics_types.first,
+                0,
+                trees_mathematics_types.second
+            )
+    }
+}
+
+machine store_trees_mathematics_parameters_through_trees_capability_members(
+    blocks: @mutable [Block],
+    page: @|syntax|::ParsedText,
+    entry: @DirectoryEntry
+) -> bool {
+    let trees_mathematics_parameters: Split = split(entry.trees_mathematics_parameters, page.roots.tables.mathematics.parameters.length);
+    let trees_data_members: Split = split(entry.trees_data_members, page.roots.tables.data_members.length);
+    let trees_inline_data_defs: Split = split(entry.trees_inline_data_defs, page.roots.tables.inline_data_defs.length);
+    let trees_inline_data_members: Split = split(entry.trees_inline_data_members, page.roots.tables.inline_data_members.length);
+    let trees_payload_fields: Split = split(entry.trees_payload_fields, page.roots.tables.payload_fields.length);
+    let trees_capability_members: Split = split(entry.trees_capability_members, page.roots.tables.capability_members.length);
+    transition {
+        !trees_mathematics_parameters.valid || trees_mathematics_parameters.block >= blocks.length -> false,
+        !|slice|::copy_range::<|math|::Parameter>(@page.roots.tables.mathematics.parameters[..], @mutable blocks[trees_mathematics_parameters.block].parsed.roots.tables.mathematics.parameters[..], 0, trees_mathematics_parameters.slot, trees_mathematics_parameters.first) ->
+            false,
+        trees_mathematics_parameters.second > 0 && (trees_mathematics_parameters.block + 1 >= blocks.length || !|slice|::copy_range::<|math|::Parameter>(@page.roots.tables.mathematics.parameters[..], @mutable blocks[trees_mathematics_parameters.block + 1].parsed.roots.tables.mathematics.parameters[..], trees_mathematics_parameters.first, 0, trees_mathematics_parameters.second)) ->
+            false,
+        !trees_data_members.valid || trees_data_members.block >= blocks.length -> false,
+        !|slice|::copy_range::<|declarations|::DataMember>(@page.roots.tables.data_members[..], @mutable blocks[trees_data_members.block].parsed.roots.tables.data_members[..], 0, trees_data_members.slot, trees_data_members.first) ->
+            false,
+        trees_data_members.second > 0 && (trees_data_members.block + 1 >= blocks.length || !|slice|::copy_range::<|declarations|::DataMember>(@page.roots.tables.data_members[..], @mutable blocks[trees_data_members.block + 1].parsed.roots.tables.data_members[..], trees_data_members.first, 0, trees_data_members.second)) ->
+            false,
+        !trees_inline_data_defs.valid || trees_inline_data_defs.block >= blocks.length -> false,
+        !|slice|::copy_range::<|declarations|::DataDefinition>(@page.roots.tables.inline_data_defs[..], @mutable blocks[trees_inline_data_defs.block].parsed.roots.tables.inline_data_defs[..], 0, trees_inline_data_defs.slot, trees_inline_data_defs.first) ->
+            false,
+        trees_inline_data_defs.second > 0 && (trees_inline_data_defs.block + 1 >= blocks.length || !|slice|::copy_range::<|declarations|::DataDefinition>(@page.roots.tables.inline_data_defs[..], @mutable blocks[trees_inline_data_defs.block + 1].parsed.roots.tables.inline_data_defs[..], trees_inline_data_defs.first, 0, trees_inline_data_defs.second)) ->
+            false,
+        !trees_inline_data_members.valid || trees_inline_data_members.block >= blocks.length -> false,
+        !|slice|::copy_range::<|declarations|::DataMember>(@page.roots.tables.inline_data_members[..], @mutable blocks[trees_inline_data_members.block].parsed.roots.tables.inline_data_members[..], 0, trees_inline_data_members.slot, trees_inline_data_members.first) ->
+            false,
+        trees_inline_data_members.second > 0 && (trees_inline_data_members.block + 1 >= blocks.length || !|slice|::copy_range::<|declarations|::DataMember>(@page.roots.tables.inline_data_members[..], @mutable blocks[trees_inline_data_members.block + 1].parsed.roots.tables.inline_data_members[..], trees_inline_data_members.first, 0, trees_inline_data_members.second)) ->
+            false,
+        !trees_payload_fields.valid || trees_payload_fields.block >= blocks.length -> false,
+        !|slice|::copy_range::<|declarations|::DataField>(@page.roots.tables.payload_fields[..], @mutable blocks[trees_payload_fields.block].parsed.roots.tables.payload_fields[..], 0, trees_payload_fields.slot, trees_payload_fields.first) ->
+            false,
+        trees_payload_fields.second > 0 && (trees_payload_fields.block + 1 >= blocks.length || !|slice|::copy_range::<|declarations|::DataField>(@page.roots.tables.payload_fields[..], @mutable blocks[trees_payload_fields.block + 1].parsed.roots.tables.payload_fields[..], trees_payload_fields.first, 0, trees_payload_fields.second)) ->
+            false,
+        !trees_capability_members.valid || trees_capability_members.block >= blocks.length -> false,
+        !|slice|::copy_range::<|declarations|::CapabilityMember>(@page.roots.tables.capability_members[..], @mutable blocks[trees_capability_members.block].parsed.roots.tables.capability_members[..], 0, trees_capability_members.slot, trees_capability_members.first) ->
+            false,
+        trees_capability_members.second == 0 -> true,
+        trees_capability_members.block + 1 >= blocks.length -> false,
+        _ ->
+            |slice|::copy_range::<|declarations|::CapabilityMember>(
+                @page.roots.tables.capability_members[..],
+                @mutable blocks[trees_capability_members.block + 1].parsed.roots.tables.capability_members[..],
+                trees_capability_members.first,
+                0,
+                trees_capability_members.second
+            )
+    }
+}
+
+machine store_trees_nested_machines_items_through_expr_qualifiers(
+    blocks: @mutable [Block],
+    page: @|syntax|::ParsedText,
+    entry: @DirectoryEntry
+) -> bool {
+    let trees_nested_machines_items: Split = split(entry.trees_nested_machines_items, page.roots.tables.nested_machines.items.length);
+    let expr_subjects: Split = split(entry.expr_subjects, page.roots.tables.expressions.subjects.length);
+    let expr_patterns: Split = split(entry.expr_patterns, page.roots.tables.expressions.patterns.length);
+    let expr_match_fields: Split = split(entry.expr_match_fields, page.roots.tables.expressions.match_fields.length);
+    let expr_arms: Split = split(entry.expr_arms, page.roots.tables.expressions.arms.length);
+    let expr_qualifiers: Split = split(entry.expr_qualifiers, page.roots.tables.expressions.qualifiers.length);
+    transition {
+        !trees_nested_machines_items.valid || trees_nested_machines_items.block >= blocks.length -> false,
+        !|slice|::copy_range::<|machines|::Machine>(@page.roots.tables.nested_machines.items[..], @mutable blocks[trees_nested_machines_items.block].parsed.roots.tables.nested_machines.items[..], 0, trees_nested_machines_items.slot, trees_nested_machines_items.first) ->
+            false,
+        trees_nested_machines_items.second > 0 && (trees_nested_machines_items.block + 1 >= blocks.length || !|slice|::copy_range::<|machines|::Machine>(@page.roots.tables.nested_machines.items[..], @mutable blocks[trees_nested_machines_items.block + 1].parsed.roots.tables.nested_machines.items[..], trees_nested_machines_items.first, 0, trees_nested_machines_items.second)) ->
+            false,
+        !expr_subjects.valid || expr_subjects.block >= blocks.length -> false,
+        !|slice|::copy_range::<|values|::MatchSubjectCapture>(@page.roots.tables.expressions.subjects[..], @mutable blocks[expr_subjects.block].parsed.roots.tables.expressions.subjects[..], 0, expr_subjects.slot, expr_subjects.first) ->
+            false,
+        expr_subjects.second > 0 && (expr_subjects.block + 1 >= blocks.length || !|slice|::copy_range::<|values|::MatchSubjectCapture>(@page.roots.tables.expressions.subjects[..], @mutable blocks[expr_subjects.block + 1].parsed.roots.tables.expressions.subjects[..], expr_subjects.first, 0, expr_subjects.second)) ->
+            false,
+        !expr_patterns.valid || expr_patterns.block >= blocks.length -> false,
+        !|slice|::copy_range::<|values|::MatchPattern>(@page.roots.tables.expressions.patterns[..], @mutable blocks[expr_patterns.block].parsed.roots.tables.expressions.patterns[..], 0, expr_patterns.slot, expr_patterns.first) ->
+            false,
+        expr_patterns.second > 0 && (expr_patterns.block + 1 >= blocks.length || !|slice|::copy_range::<|values|::MatchPattern>(@page.roots.tables.expressions.patterns[..], @mutable blocks[expr_patterns.block + 1].parsed.roots.tables.expressions.patterns[..], expr_patterns.first, 0, expr_patterns.second)) ->
+            false,
+        !expr_match_fields.valid || expr_match_fields.block >= blocks.length -> false,
+        !|slice|::copy_range::<|values|::TableMatchField>(@page.roots.tables.expressions.match_fields[..], @mutable blocks[expr_match_fields.block].parsed.roots.tables.expressions.match_fields[..], 0, expr_match_fields.slot, expr_match_fields.first) ->
+            false,
+        expr_match_fields.second > 0 && (expr_match_fields.block + 1 >= blocks.length || !|slice|::copy_range::<|values|::TableMatchField>(@page.roots.tables.expressions.match_fields[..], @mutable blocks[expr_match_fields.block + 1].parsed.roots.tables.expressions.match_fields[..], expr_match_fields.first, 0, expr_match_fields.second)) ->
+            false,
+        !expr_arms.valid || expr_arms.block >= blocks.length -> false,
+        !|slice|::copy_range::<|values|::TableMatchArm>(@page.roots.tables.expressions.arms[..], @mutable blocks[expr_arms.block].parsed.roots.tables.expressions.arms[..], 0, expr_arms.slot, expr_arms.first) ->
+            false,
+        expr_arms.second > 0 && (expr_arms.block + 1 >= blocks.length || !|slice|::copy_range::<|values|::TableMatchArm>(@page.roots.tables.expressions.arms[..], @mutable blocks[expr_arms.block + 1].parsed.roots.tables.expressions.arms[..], expr_arms.first, 0, expr_arms.second)) ->
+            false,
+        !expr_qualifiers.valid || expr_qualifiers.block >= blocks.length -> false,
+        !|slice|::copy_range::<|values|::ExpressionQualifier>(@page.roots.tables.expressions.qualifiers[..], @mutable blocks[expr_qualifiers.block].parsed.roots.tables.expressions.qualifiers[..], 0, expr_qualifiers.slot, expr_qualifiers.first) ->
+            false,
+        expr_qualifiers.second == 0 -> true,
+        expr_qualifiers.block + 1 >= blocks.length -> false,
+        _ ->
+            |slice|::copy_range::<|values|::ExpressionQualifier>(
+                @page.roots.tables.expressions.qualifiers[..],
+                @mutable blocks[expr_qualifiers.block + 1].parsed.roots.tables.expressions.qualifiers[..],
+                expr_qualifiers.first,
+                0,
+                expr_qualifiers.second
+            )
+    }
+}
+
+machine store_expr_nodes_through_expr_fields(
+    blocks: @mutable [Block],
+    page: @|syntax|::ParsedText,
+    entry: @DirectoryEntry
+) -> bool {
+    let expr_nodes: Split = split(entry.expr_nodes, page.roots.tables.expressions.nodes.length);
+    let expr_spans: Split = split(entry.expr_spans, page.roots.tables.expressions.spans.length);
+    let expr_expression_handles: Split = split(entry.expr_expression_handles, page.roots.tables.expressions.expression_handles.length);
+    let expr_path_members: Split = split(entry.expr_path_members, page.roots.tables.expressions.path_members.length);
+    let expr_path_text_owned_bytes: Split = split(entry.expr_path_text_owned_bytes, page.roots.tables.expressions.path_text.owned_bytes.length);
+    let expr_fields: Split = split(entry.expr_fields, page.roots.tables.expressions.fields.length);
+    transition {
+        !expr_nodes.valid || expr_nodes.block >= blocks.length -> false,
+        !|slice|::copy_range::<|values|::ExpressionNode>(@page.roots.tables.expressions.nodes[..], @mutable blocks[expr_nodes.block].parsed.roots.tables.expressions.nodes[..], 0, expr_nodes.slot, expr_nodes.first) ->
+            false,
+        expr_nodes.second > 0 && (expr_nodes.block + 1 >= blocks.length || !|slice|::copy_range::<|values|::ExpressionNode>(@page.roots.tables.expressions.nodes[..], @mutable blocks[expr_nodes.block + 1].parsed.roots.tables.expressions.nodes[..], expr_nodes.first, 0, expr_nodes.second)) ->
+            false,
+        !expr_spans.valid || expr_spans.block >= blocks.length -> false,
+        !|slice|::copy_range::<|rel|::SyntaxSourceSpan>(@page.roots.tables.expressions.spans[..], @mutable blocks[expr_spans.block].parsed.roots.tables.expressions.spans[..], 0, expr_spans.slot, expr_spans.first) ->
+            false,
+        expr_spans.second > 0 && (expr_spans.block + 1 >= blocks.length || !|slice|::copy_range::<|rel|::SyntaxSourceSpan>(@page.roots.tables.expressions.spans[..], @mutable blocks[expr_spans.block + 1].parsed.roots.tables.expressions.spans[..], expr_spans.first, 0, expr_spans.second)) ->
+            false,
+        !expr_expression_handles.valid || expr_expression_handles.block >= blocks.length -> false,
+        !|slice|::copy_range::<|rel|::PageHandle>(@page.roots.tables.expressions.expression_handles[..], @mutable blocks[expr_expression_handles.block].parsed.roots.tables.expressions.expression_handles[..], 0, expr_expression_handles.slot, expr_expression_handles.first) ->
+            false,
+        expr_expression_handles.second > 0 && (expr_expression_handles.block + 1 >= blocks.length || !|slice|::copy_range::<|rel|::PageHandle>(@page.roots.tables.expressions.expression_handles[..], @mutable blocks[expr_expression_handles.block + 1].parsed.roots.tables.expressions.expression_handles[..], expr_expression_handles.first, 0, expr_expression_handles.second)) ->
+            false,
+        !expr_path_members.valid || expr_path_members.block >= blocks.length -> false,
+        !|slice|::copy_range::<|ids|::Identifier>(@page.roots.tables.expressions.path_members[..], @mutable blocks[expr_path_members.block].parsed.roots.tables.expressions.path_members[..], 0, expr_path_members.slot, expr_path_members.first) ->
+            false,
+        expr_path_members.second > 0 && (expr_path_members.block + 1 >= blocks.length || !|slice|::copy_range::<|ids|::Identifier>(@page.roots.tables.expressions.path_members[..], @mutable blocks[expr_path_members.block + 1].parsed.roots.tables.expressions.path_members[..], expr_path_members.first, 0, expr_path_members.second)) ->
+            false,
+        !expr_path_text_owned_bytes.valid || expr_path_text_owned_bytes.block >= blocks.length -> false,
+        !|slice|::copy_range::<u8>(@page.roots.tables.expressions.path_text.owned_bytes[..], @mutable blocks[expr_path_text_owned_bytes.block].parsed.roots.tables.expressions.path_text.owned_bytes[..], 0, expr_path_text_owned_bytes.slot, expr_path_text_owned_bytes.first) ->
+            false,
+        expr_path_text_owned_bytes.second > 0 && (expr_path_text_owned_bytes.block + 1 >= blocks.length || !|slice|::copy_range::<u8>(@page.roots.tables.expressions.path_text.owned_bytes[..], @mutable blocks[expr_path_text_owned_bytes.block + 1].parsed.roots.tables.expressions.path_text.owned_bytes[..], expr_path_text_owned_bytes.first, 0, expr_path_text_owned_bytes.second)) ->
+            false,
+        !expr_fields.valid || expr_fields.block >= blocks.length -> false,
+        !|slice|::copy_range::<|values|::TableStructLiteralField>(@page.roots.tables.expressions.fields[..], @mutable blocks[expr_fields.block].parsed.roots.tables.expressions.fields[..], 0, expr_fields.slot, expr_fields.first) ->
+            false,
+        expr_fields.second == 0 -> true,
+        expr_fields.block + 1 >= blocks.length -> false,
+        _ ->
+            |slice|::copy_range::<|values|::TableStructLiteralField>(
+                @page.roots.tables.expressions.fields[..],
+                @mutable blocks[expr_fields.block + 1].parsed.roots.tables.expressions.fields[..],
+                expr_fields.first,
+                0,
+                expr_fields.second
+            )
+    }
+}
+
+machine store_expr_evidence_through_flow_assembly_blocks(
+    blocks: @mutable [Block],
+    page: @|syntax|::ParsedText,
+    entry: @DirectoryEntry
+) -> bool {
+    let expr_evidence: Split = split(entry.expr_evidence, page.roots.tables.expressions.evidence.length);
+    let expr_static_arguments: Split = split(entry.expr_static_arguments, page.roots.tables.expressions.static_arguments.length);
+    let expr_static_argument_ends: Split = split(entry.expr_static_argument_ends, page.roots.tables.expressions.static_argument_ends.length);
+    let expr_lifetimes: Split = split(entry.expr_lifetimes, page.roots.tables.expressions.lifetimes.length);
+    let flow_assembly_graphs: Split = split(entry.flow_assembly_graphs, page.roots.tables.statements.assembly.graphs.length);
+    let flow_assembly_blocks: Split = split(entry.flow_assembly_blocks, page.roots.tables.statements.assembly.blocks.length);
+    transition {
+        !expr_evidence.valid || expr_evidence.block >= blocks.length -> false,
+        !|slice|::copy_range::<|ids|::Identifier>(@page.roots.tables.expressions.evidence[..], @mutable blocks[expr_evidence.block].parsed.roots.tables.expressions.evidence[..], 0, expr_evidence.slot, expr_evidence.first) ->
+            false,
+        expr_evidence.second > 0 && (expr_evidence.block + 1 >= blocks.length || !|slice|::copy_range::<|ids|::Identifier>(@page.roots.tables.expressions.evidence[..], @mutable blocks[expr_evidence.block + 1].parsed.roots.tables.expressions.evidence[..], expr_evidence.first, 0, expr_evidence.second)) ->
+            false,
+        !expr_static_arguments.valid || expr_static_arguments.block >= blocks.length -> false,
+        !|slice|::copy_range::<|values|::StaticMachineArgument>(@page.roots.tables.expressions.static_arguments[..], @mutable blocks[expr_static_arguments.block].parsed.roots.tables.expressions.static_arguments[..], 0, expr_static_arguments.slot, expr_static_arguments.first) ->
+            false,
+        expr_static_arguments.second > 0 && (expr_static_arguments.block + 1 >= blocks.length || !|slice|::copy_range::<|values|::StaticMachineArgument>(@page.roots.tables.expressions.static_arguments[..], @mutable blocks[expr_static_arguments.block + 1].parsed.roots.tables.expressions.static_arguments[..], expr_static_arguments.first, 0, expr_static_arguments.second)) ->
+            false,
+        !expr_static_argument_ends.valid || expr_static_argument_ends.block >= blocks.length -> false,
+        !|slice|::copy_range::<u32>(@page.roots.tables.expressions.static_argument_ends[..], @mutable blocks[expr_static_argument_ends.block].parsed.roots.tables.expressions.static_argument_ends[..], 0, expr_static_argument_ends.slot, expr_static_argument_ends.first) ->
+            false,
+        expr_static_argument_ends.second > 0 && (expr_static_argument_ends.block + 1 >= blocks.length || !|slice|::copy_range::<u32>(@page.roots.tables.expressions.static_argument_ends[..], @mutable blocks[expr_static_argument_ends.block + 1].parsed.roots.tables.expressions.static_argument_ends[..], expr_static_argument_ends.first, 0, expr_static_argument_ends.second)) ->
+            false,
+        !expr_lifetimes.valid || expr_lifetimes.block >= blocks.length -> false,
+        !|slice|::copy_range::<|ids|::Identifier>(@page.roots.tables.expressions.lifetimes[..], @mutable blocks[expr_lifetimes.block].parsed.roots.tables.expressions.lifetimes[..], 0, expr_lifetimes.slot, expr_lifetimes.first) ->
+            false,
+        expr_lifetimes.second > 0 && (expr_lifetimes.block + 1 >= blocks.length || !|slice|::copy_range::<|ids|::Identifier>(@page.roots.tables.expressions.lifetimes[..], @mutable blocks[expr_lifetimes.block + 1].parsed.roots.tables.expressions.lifetimes[..], expr_lifetimes.first, 0, expr_lifetimes.second)) ->
+            false,
+        !flow_assembly_graphs.valid || flow_assembly_graphs.block >= blocks.length -> false,
+        !|slice|::copy_range::<|assembly|::AuthoredAssembly>(@page.roots.tables.statements.assembly.graphs[..], @mutable blocks[flow_assembly_graphs.block].parsed.roots.tables.statements.assembly.graphs[..], 0, flow_assembly_graphs.slot, flow_assembly_graphs.first) ->
+            false,
+        flow_assembly_graphs.second > 0 && (flow_assembly_graphs.block + 1 >= blocks.length || !|slice|::copy_range::<|assembly|::AuthoredAssembly>(@page.roots.tables.statements.assembly.graphs[..], @mutable blocks[flow_assembly_graphs.block + 1].parsed.roots.tables.statements.assembly.graphs[..], flow_assembly_graphs.first, 0, flow_assembly_graphs.second)) ->
+            false,
+        !flow_assembly_blocks.valid || flow_assembly_blocks.block >= blocks.length -> false,
+        !|slice|::copy_range::<|assembly|::Block>(@page.roots.tables.statements.assembly.blocks[..], @mutable blocks[flow_assembly_blocks.block].parsed.roots.tables.statements.assembly.blocks[..], 0, flow_assembly_blocks.slot, flow_assembly_blocks.first) ->
+            false,
+        flow_assembly_blocks.second == 0 -> true,
+        flow_assembly_blocks.block + 1 >= blocks.length -> false,
+        _ ->
+            |slice|::copy_range::<|assembly|::Block>(
+                @page.roots.tables.statements.assembly.blocks[..],
+                @mutable blocks[flow_assembly_blocks.block + 1].parsed.roots.tables.statements.assembly.blocks[..],
+                flow_assembly_blocks.first,
+                0,
+                flow_assembly_blocks.second
+            )
+    }
+}
+
+machine store_flow_assembly_instructions_through_flow_block_statements(
+    blocks: @mutable [Block],
+    page: @|syntax|::ParsedText,
+    entry: @DirectoryEntry
+) -> bool {
+    let flow_assembly_instructions: Split = split(entry.flow_assembly_instructions, page.roots.tables.statements.assembly.instructions.length);
+    let flow_assembly_operands: Split = split(entry.flow_assembly_operands, page.roots.tables.statements.assembly.operands.length);
+    let flow_assembly_facts: Split = split(entry.flow_assembly_facts, page.roots.tables.statements.assembly.facts.length);
+    let flow_assembly_registers: Split = split(entry.flow_assembly_registers, page.roots.tables.statements.assembly.registers.length);
+    let flow_handles: Split = split(entry.flow_handles, page.roots.tables.statements.handles.length);
+    let flow_block_statements: Split = split(entry.flow_block_statements, page.roots.tables.statements.block_statements.length);
+    transition {
+        !flow_assembly_instructions.valid || flow_assembly_instructions.block >= blocks.length -> false,
+        !|slice|::copy_range::<|assembly|::Instruction>(@page.roots.tables.statements.assembly.instructions[..], @mutable blocks[flow_assembly_instructions.block].parsed.roots.tables.statements.assembly.instructions[..], 0, flow_assembly_instructions.slot, flow_assembly_instructions.first) ->
+            false,
+        flow_assembly_instructions.second > 0 && (flow_assembly_instructions.block + 1 >= blocks.length || !|slice|::copy_range::<|assembly|::Instruction>(@page.roots.tables.statements.assembly.instructions[..], @mutable blocks[flow_assembly_instructions.block + 1].parsed.roots.tables.statements.assembly.instructions[..], flow_assembly_instructions.first, 0, flow_assembly_instructions.second)) ->
+            false,
+        !flow_assembly_operands.valid || flow_assembly_operands.block >= blocks.length -> false,
+        !|slice|::copy_range::<|rel|::PageHandle>(@page.roots.tables.statements.assembly.operands[..], @mutable blocks[flow_assembly_operands.block].parsed.roots.tables.statements.assembly.operands[..], 0, flow_assembly_operands.slot, flow_assembly_operands.first) ->
+            false,
+        flow_assembly_operands.second > 0 && (flow_assembly_operands.block + 1 >= blocks.length || !|slice|::copy_range::<|rel|::PageHandle>(@page.roots.tables.statements.assembly.operands[..], @mutable blocks[flow_assembly_operands.block + 1].parsed.roots.tables.statements.assembly.operands[..], flow_assembly_operands.first, 0, flow_assembly_operands.second)) ->
+            false,
+        !flow_assembly_facts.valid || flow_assembly_facts.block >= blocks.length -> false,
+        !|slice|::copy_range::<|assembly|::Fact>(@page.roots.tables.statements.assembly.facts[..], @mutable blocks[flow_assembly_facts.block].parsed.roots.tables.statements.assembly.facts[..], 0, flow_assembly_facts.slot, flow_assembly_facts.first) ->
+            false,
+        flow_assembly_facts.second > 0 && (flow_assembly_facts.block + 1 >= blocks.length || !|slice|::copy_range::<|assembly|::Fact>(@page.roots.tables.statements.assembly.facts[..], @mutable blocks[flow_assembly_facts.block + 1].parsed.roots.tables.statements.assembly.facts[..], flow_assembly_facts.first, 0, flow_assembly_facts.second)) ->
+            false,
+        !flow_assembly_registers.valid || flow_assembly_registers.block >= blocks.length -> false,
+        !|slice|::copy_range::<|assembly|::RegisterBinding>(@page.roots.tables.statements.assembly.registers[..], @mutable blocks[flow_assembly_registers.block].parsed.roots.tables.statements.assembly.registers[..], 0, flow_assembly_registers.slot, flow_assembly_registers.first) ->
+            false,
+        flow_assembly_registers.second > 0 && (flow_assembly_registers.block + 1 >= blocks.length || !|slice|::copy_range::<|assembly|::RegisterBinding>(@page.roots.tables.statements.assembly.registers[..], @mutable blocks[flow_assembly_registers.block + 1].parsed.roots.tables.statements.assembly.registers[..], flow_assembly_registers.first, 0, flow_assembly_registers.second)) ->
+            false,
+        !flow_handles.valid || flow_handles.block >= blocks.length -> false,
+        !|slice|::copy_range::<|rel|::PageHandle>(@page.roots.tables.statements.handles[..], @mutable blocks[flow_handles.block].parsed.roots.tables.statements.handles[..], 0, flow_handles.slot, flow_handles.first) ->
+            false,
+        flow_handles.second > 0 && (flow_handles.block + 1 >= blocks.length || !|slice|::copy_range::<|rel|::PageHandle>(@page.roots.tables.statements.handles[..], @mutable blocks[flow_handles.block + 1].parsed.roots.tables.statements.handles[..], flow_handles.first, 0, flow_handles.second)) ->
+            false,
+        !flow_block_statements.valid || flow_block_statements.block >= blocks.length -> false,
+        !|slice|::copy_range::<|rel|::PageHandle>(@page.roots.tables.statements.block_statements[..], @mutable blocks[flow_block_statements.block].parsed.roots.tables.statements.block_statements[..], 0, flow_block_statements.slot, flow_block_statements.first) ->
+            false,
+        flow_block_statements.second == 0 -> true,
+        flow_block_statements.block + 1 >= blocks.length -> false,
+        _ ->
+            |slice|::copy_range::<|rel|::PageHandle>(
+                @page.roots.tables.statements.block_statements[..],
+                @mutable blocks[flow_block_statements.block + 1].parsed.roots.tables.statements.block_statements[..],
+                flow_block_statements.first,
+                0,
+                flow_block_statements.second
+            )
+    }
+}
+
+machine store_flow_dispatches_items_through_flow_statements(
+    blocks: @mutable [Block],
+    page: @|syntax|::ParsedText,
+    entry: @DirectoryEntry
+) -> bool {
+    let flow_dispatches_items: Split = split(entry.flow_dispatches_items, page.roots.tables.statements.dispatches.items.length);
+    let flow_dispatches_subjects: Split = split(entry.flow_dispatches_subjects, page.roots.tables.statements.dispatches.subjects.length);
+    let flow_dispatches_arms: Split = split(entry.flow_dispatches_arms, page.roots.tables.statements.dispatches.arms.length);
+    let flow_dispatches_patterns: Split = split(entry.flow_dispatches_patterns, page.roots.tables.statements.dispatches.patterns.length);
+    let flow_dispatches_outcome_proof_selectors: Split = split(
+        entry.flow_dispatches_outcome_proof_selectors,
+        page.roots.tables.statements.dispatches.outcome_proof_selectors.length
+    );
+    let flow_statements: Split = split(entry.flow_statements, page.roots.tables.statements.statements.length);
+    transition {
+        !flow_dispatches_items.valid || flow_dispatches_items.block >= blocks.length -> false,
+        !|slice|::copy_range::<|flow|::TableDispatch>(@page.roots.tables.statements.dispatches.items[..], @mutable blocks[flow_dispatches_items.block].parsed.roots.tables.statements.dispatches.items[..], 0, flow_dispatches_items.slot, flow_dispatches_items.first) ->
+            false,
+        flow_dispatches_items.second > 0 && (flow_dispatches_items.block + 1 >= blocks.length || !|slice|::copy_range::<|flow|::TableDispatch>(@page.roots.tables.statements.dispatches.items[..], @mutable blocks[flow_dispatches_items.block + 1].parsed.roots.tables.statements.dispatches.items[..], flow_dispatches_items.first, 0, flow_dispatches_items.second)) ->
+            false,
+        !flow_dispatches_subjects.valid || flow_dispatches_subjects.block >= blocks.length -> false,
+        !|slice|::copy_range::<|rel|::PageHandle>(@page.roots.tables.statements.dispatches.subjects[..], @mutable blocks[flow_dispatches_subjects.block].parsed.roots.tables.statements.dispatches.subjects[..], 0, flow_dispatches_subjects.slot, flow_dispatches_subjects.first) ->
+            false,
+        flow_dispatches_subjects.second > 0 && (flow_dispatches_subjects.block + 1 >= blocks.length || !|slice|::copy_range::<|rel|::PageHandle>(@page.roots.tables.statements.dispatches.subjects[..], @mutable blocks[flow_dispatches_subjects.block + 1].parsed.roots.tables.statements.dispatches.subjects[..], flow_dispatches_subjects.first, 0, flow_dispatches_subjects.second)) ->
+            false,
+        !flow_dispatches_arms.valid || flow_dispatches_arms.block >= blocks.length -> false,
+        !|slice|::copy_range::<|flow|::DispatchArm>(@page.roots.tables.statements.dispatches.arms[..], @mutable blocks[flow_dispatches_arms.block].parsed.roots.tables.statements.dispatches.arms[..], 0, flow_dispatches_arms.slot, flow_dispatches_arms.first) ->
+            false,
+        flow_dispatches_arms.second > 0 && (flow_dispatches_arms.block + 1 >= blocks.length || !|slice|::copy_range::<|flow|::DispatchArm>(@page.roots.tables.statements.dispatches.arms[..], @mutable blocks[flow_dispatches_arms.block + 1].parsed.roots.tables.statements.dispatches.arms[..], flow_dispatches_arms.first, 0, flow_dispatches_arms.second)) ->
+            false,
+        !flow_dispatches_patterns.valid || flow_dispatches_patterns.block >= blocks.length -> false,
+        !|slice|::copy_range::<|flow|::DispatchPattern>(@page.roots.tables.statements.dispatches.patterns[..], @mutable blocks[flow_dispatches_patterns.block].parsed.roots.tables.statements.dispatches.patterns[..], 0, flow_dispatches_patterns.slot, flow_dispatches_patterns.first) ->
+            false,
+        flow_dispatches_patterns.second > 0 && (flow_dispatches_patterns.block + 1 >= blocks.length || !|slice|::copy_range::<|flow|::DispatchPattern>(@page.roots.tables.statements.dispatches.patterns[..], @mutable blocks[flow_dispatches_patterns.block + 1].parsed.roots.tables.statements.dispatches.patterns[..], flow_dispatches_patterns.first, 0, flow_dispatches_patterns.second)) ->
+            false,
+        !flow_dispatches_outcome_proof_selectors.valid || flow_dispatches_outcome_proof_selectors.block >= blocks.length -> false,
+        !|slice|::copy_range::<|flow|::TableOutcomeProofSelector>(@page.roots.tables.statements.dispatches.outcome_proof_selectors[..], @mutable blocks[flow_dispatches_outcome_proof_selectors.block].parsed.roots.tables.statements.dispatches.outcome_proof_selectors[..], 0, flow_dispatches_outcome_proof_selectors.slot, flow_dispatches_outcome_proof_selectors.first) ->
+            false,
+        flow_dispatches_outcome_proof_selectors.second > 0 && (flow_dispatches_outcome_proof_selectors.block + 1 >= blocks.length || !|slice|::copy_range::<|flow|::TableOutcomeProofSelector>(@page.roots.tables.statements.dispatches.outcome_proof_selectors[..], @mutable blocks[flow_dispatches_outcome_proof_selectors.block + 1].parsed.roots.tables.statements.dispatches.outcome_proof_selectors[..], flow_dispatches_outcome_proof_selectors.first, 0, flow_dispatches_outcome_proof_selectors.second)) ->
+            false,
+        !flow_statements.valid || flow_statements.block >= blocks.length -> false,
+        !|slice|::copy_range::<|flow|::StatementNode>(@page.roots.tables.statements.statements[..], @mutable blocks[flow_statements.block].parsed.roots.tables.statements.statements[..], 0, flow_statements.slot, flow_statements.first) ->
+            false,
+        flow_statements.second == 0 -> true,
+        flow_statements.block + 1 >= blocks.length -> false,
+        _ ->
+            |slice|::copy_range::<|flow|::StatementNode>(
+                @page.roots.tables.statements.statements[..],
+                @mutable blocks[flow_statements.block + 1].parsed.roots.tables.statements.statements[..],
+                flow_statements.first,
+                0,
+                flow_statements.second
+            )
+    }
+}
+
+machine store_flow_targets_through_refs_names(
+    blocks: @mutable [Block],
+    page: @|syntax|::ParsedText,
+    entry: @DirectoryEntry
+) -> bool {
+    let flow_targets: Split = split(entry.flow_targets, page.roots.tables.statements.targets.length);
+    let flow_selectors: Split = split(entry.flow_selectors, page.roots.tables.statements.selectors.length);
+    let flow_generated_names_owned_bytes: Split = split(entry.flow_generated_names_owned_bytes, page.roots.tables.statements.generated_names.owned_bytes.length);
+    let refs_generated_names_owned_bytes: Split = split(
+        entry.refs_generated_names_owned_bytes,
+        page.roots.tables.type_references.generated_names.owned_bytes.length
+    );
+    let refs_nodes: Split = split(entry.refs_nodes, page.roots.tables.type_references.nodes.length);
+    let refs_names: Split = split(entry.refs_names, page.roots.tables.type_references.names.length);
+    transition {
+        !flow_targets.valid || flow_targets.block >= blocks.length -> false,
+        !|slice|::copy_range::<|flow|::TransitionTargetNode>(@page.roots.tables.statements.targets[..], @mutable blocks[flow_targets.block].parsed.roots.tables.statements.targets[..], 0, flow_targets.slot, flow_targets.first) ->
+            false,
+        flow_targets.second > 0 && (flow_targets.block + 1 >= blocks.length || !|slice|::copy_range::<|flow|::TransitionTargetNode>(@page.roots.tables.statements.targets[..], @mutable blocks[flow_targets.block + 1].parsed.roots.tables.statements.targets[..], flow_targets.first, 0, flow_targets.second)) ->
+            false,
+        !flow_selectors.valid || flow_selectors.block >= blocks.length -> false,
+        !|slice|::copy_range::<|flow|::TableProofOutputSelector>(@page.roots.tables.statements.selectors[..], @mutable blocks[flow_selectors.block].parsed.roots.tables.statements.selectors[..], 0, flow_selectors.slot, flow_selectors.first) ->
+            false,
+        flow_selectors.second > 0 && (flow_selectors.block + 1 >= blocks.length || !|slice|::copy_range::<|flow|::TableProofOutputSelector>(@page.roots.tables.statements.selectors[..], @mutable blocks[flow_selectors.block + 1].parsed.roots.tables.statements.selectors[..], flow_selectors.first, 0, flow_selectors.second)) ->
+            false,
+        !flow_generated_names_owned_bytes.valid || flow_generated_names_owned_bytes.block >= blocks.length -> false,
+        !|slice|::copy_range::<u8>(@page.roots.tables.statements.generated_names.owned_bytes[..], @mutable blocks[flow_generated_names_owned_bytes.block].parsed.roots.tables.statements.generated_names.owned_bytes[..], 0, flow_generated_names_owned_bytes.slot, flow_generated_names_owned_bytes.first) ->
+            false,
+        flow_generated_names_owned_bytes.second > 0 && (flow_generated_names_owned_bytes.block + 1 >= blocks.length || !|slice|::copy_range::<u8>(@page.roots.tables.statements.generated_names.owned_bytes[..], @mutable blocks[flow_generated_names_owned_bytes.block + 1].parsed.roots.tables.statements.generated_names.owned_bytes[..], flow_generated_names_owned_bytes.first, 0, flow_generated_names_owned_bytes.second)) ->
+            false,
+        !refs_generated_names_owned_bytes.valid || refs_generated_names_owned_bytes.block >= blocks.length -> false,
+        !|slice|::copy_range::<u8>(@page.roots.tables.type_references.generated_names.owned_bytes[..], @mutable blocks[refs_generated_names_owned_bytes.block].parsed.roots.tables.type_references.generated_names.owned_bytes[..], 0, refs_generated_names_owned_bytes.slot, refs_generated_names_owned_bytes.first) ->
+            false,
+        refs_generated_names_owned_bytes.second > 0 && (refs_generated_names_owned_bytes.block + 1 >= blocks.length || !|slice|::copy_range::<u8>(@page.roots.tables.type_references.generated_names.owned_bytes[..], @mutable blocks[refs_generated_names_owned_bytes.block + 1].parsed.roots.tables.type_references.generated_names.owned_bytes[..], refs_generated_names_owned_bytes.first, 0, refs_generated_names_owned_bytes.second)) ->
+            false,
+        !refs_nodes.valid || refs_nodes.block >= blocks.length -> false,
+        !|slice|::copy_range::<|types|::TypeReferenceNode>(@page.roots.tables.type_references.nodes[..], @mutable blocks[refs_nodes.block].parsed.roots.tables.type_references.nodes[..], 0, refs_nodes.slot, refs_nodes.first) ->
+            false,
+        refs_nodes.second > 0 && (refs_nodes.block + 1 >= blocks.length || !|slice|::copy_range::<|types|::TypeReferenceNode>(@page.roots.tables.type_references.nodes[..], @mutable blocks[refs_nodes.block + 1].parsed.roots.tables.type_references.nodes[..], refs_nodes.first, 0, refs_nodes.second)) ->
+            false,
+        !refs_names.valid || refs_names.block >= blocks.length -> false,
+        !|slice|::copy_range::<|ids|::Identifier>(@page.roots.tables.type_references.names[..], @mutable blocks[refs_names.block].parsed.roots.tables.type_references.names[..], 0, refs_names.slot, refs_names.first) ->
+            false,
+        refs_names.second == 0 -> true,
+        refs_names.block + 1 >= blocks.length -> false,
+        _ ->
+            |slice|::copy_range::<|ids|::Identifier>(
+                @page.roots.tables.type_references.names[..],
+                @mutable blocks[refs_names.block + 1].parsed.roots.tables.type_references.names[..],
+                refs_names.first,
+                0,
+                refs_names.second
+            )
+    }
+}
+
+machine store_refs_constraints_through_refs_lifetimes(
+    blocks: @mutable [Block],
+    page: @|syntax|::ParsedText,
+    entry: @DirectoryEntry
+) -> bool {
+    let refs_constraints: Split = split(entry.refs_constraints, page.roots.tables.type_references.constraints.length);
+    let refs_arguments: Split = split(entry.refs_arguments, page.roots.tables.type_references.arguments.length);
+    let refs_lifetimes: Split = split(entry.refs_lifetimes, page.roots.tables.type_references.lifetimes.length);
+    transition {
+        !refs_constraints.valid || refs_constraints.block >= blocks.length -> false,
+        !|slice|::copy_range::<|types|::DomainConstraint>(@page.roots.tables.type_references.constraints[..], @mutable blocks[refs_constraints.block].parsed.roots.tables.type_references.constraints[..], 0, refs_constraints.slot, refs_constraints.first) ->
+            false,
+        refs_constraints.second > 0 && (refs_constraints.block + 1 >= blocks.length || !|slice|::copy_range::<|types|::DomainConstraint>(@page.roots.tables.type_references.constraints[..], @mutable blocks[refs_constraints.block + 1].parsed.roots.tables.type_references.constraints[..], refs_constraints.first, 0, refs_constraints.second)) ->
+            false,
+        !refs_arguments.valid || refs_arguments.block >= blocks.length -> false,
+        !|slice|::copy_range::<|rel|::PageHandle>(@page.roots.tables.type_references.arguments[..], @mutable blocks[refs_arguments.block].parsed.roots.tables.type_references.arguments[..], 0, refs_arguments.slot, refs_arguments.first) ->
+            false,
+        refs_arguments.second > 0 && (refs_arguments.block + 1 >= blocks.length || !|slice|::copy_range::<|rel|::PageHandle>(@page.roots.tables.type_references.arguments[..], @mutable blocks[refs_arguments.block + 1].parsed.roots.tables.type_references.arguments[..], refs_arguments.first, 0, refs_arguments.second)) ->
+            false,
+        !refs_lifetimes.valid || refs_lifetimes.block >= blocks.length -> false,
+        !|slice|::copy_range::<|ids|::Identifier>(@page.roots.tables.type_references.lifetimes[..], @mutable blocks[refs_lifetimes.block].parsed.roots.tables.type_references.lifetimes[..], 0, refs_lifetimes.slot, refs_lifetimes.first) ->
+            false,
+        refs_lifetimes.second == 0 -> true,
+        refs_lifetimes.block + 1 >= blocks.length -> false,
+        _ ->
+            |slice|::copy_range::<|ids|::Identifier>(
+                @page.roots.tables.type_references.lifetimes[..],
+                @mutable blocks[refs_lifetimes.block + 1].parsed.roots.tables.type_references.lifetimes[..],
+                refs_lifetimes.first,
+                0,
+                refs_lifetimes.second
+            )
+    }
+}
+
+machine load_tokens_decoded_bytes_through_roots_conformances_items(
+    blocks: @[Block],
+    page: @mutable |syntax|::ParsedText,
+    entry: @DirectoryEntry
+) -> bool {
+    let tokens_decoded_bytes: Split = split(entry.tokens_decoded_bytes, page.tokens.decoded_bytes.length);
+    let roots_items: Split = split(entry.roots_items, page.roots.items.length);
+    let roots_members: Split = split(entry.roots_members, page.roots.members.length);
+    let roots_imports: Split = split(entry.roots_imports, page.roots.imports.length);
+    let roots_signatures_items: Split = split(entry.roots_signatures_items, page.roots.signatures.items.length);
+    let roots_conformances_items: Split = split(entry.roots_conformances_items, page.roots.conformances.items.length);
+    transition {
+        !tokens_decoded_bytes.valid || tokens_decoded_bytes.block >= blocks.length -> false,
+        !|slice|::copy_range::<u8>(@blocks[tokens_decoded_bytes.block].parsed.tokens.decoded_bytes[..], @mutable page.tokens.decoded_bytes[..], tokens_decoded_bytes.slot, 0, tokens_decoded_bytes.first) ->
+            false,
+        tokens_decoded_bytes.second > 0 && (tokens_decoded_bytes.block + 1 >= blocks.length || !|slice|::copy_range::<u8>(@blocks[tokens_decoded_bytes.block + 1].parsed.tokens.decoded_bytes[..], @mutable page.tokens.decoded_bytes[..], 0, tokens_decoded_bytes.first, tokens_decoded_bytes.second)) ->
+            false,
+        !roots_items.valid || roots_items.block >= blocks.length -> false,
+        !|slice|::copy_range::<|parser|::Root>(@blocks[roots_items.block].parsed.roots.items[..], @mutable page.roots.items[..], roots_items.slot, 0, roots_items.first) ->
+            false,
+        roots_items.second > 0 && (roots_items.block + 1 >= blocks.length || !|slice|::copy_range::<|parser|::Root>(@blocks[roots_items.block + 1].parsed.roots.items[..], @mutable page.roots.items[..], 0, roots_items.first, roots_items.second)) ->
+            false,
+        !roots_members.valid || roots_members.block >= blocks.length -> false,
+        !|slice|::copy_range::<|ids|::Identifier>(@blocks[roots_members.block].parsed.roots.members[..], @mutable page.roots.members[..], roots_members.slot, 0, roots_members.first) ->
+            false,
+        roots_members.second > 0 && (roots_members.block + 1 >= blocks.length || !|slice|::copy_range::<|ids|::Identifier>(@blocks[roots_members.block + 1].parsed.roots.members[..], @mutable page.roots.members[..], 0, roots_members.first, roots_members.second)) ->
+            false,
+        !roots_imports.valid || roots_imports.block >= blocks.length -> false,
+        !|slice|::copy_range::<|imports|::UseItem>(@blocks[roots_imports.block].parsed.roots.imports[..], @mutable page.roots.imports[..], roots_imports.slot, 0, roots_imports.first) ->
+            false,
+        roots_imports.second > 0 && (roots_imports.block + 1 >= blocks.length || !|slice|::copy_range::<|imports|::UseItem>(@blocks[roots_imports.block + 1].parsed.roots.imports[..], @mutable page.roots.imports[..], 0, roots_imports.first, roots_imports.second)) ->
+            false,
+        !roots_signatures_items.valid || roots_signatures_items.block >= blocks.length -> false,
+        !|slice|::copy_range::<|machines|::Machine>(@blocks[roots_signatures_items.block].parsed.roots.signatures.items[..], @mutable page.roots.signatures.items[..], roots_signatures_items.slot, 0, roots_signatures_items.first) ->
+            false,
+        roots_signatures_items.second > 0 && (roots_signatures_items.block + 1 >= blocks.length || !|slice|::copy_range::<|machines|::Machine>(@blocks[roots_signatures_items.block + 1].parsed.roots.signatures.items[..], @mutable page.roots.signatures.items[..], 0, roots_signatures_items.first, roots_signatures_items.second)) ->
+            false,
+        !roots_conformances_items.valid || roots_conformances_items.block >= blocks.length -> false,
+        !|slice|::copy_range::<|machines|::ConformanceMember>(@blocks[roots_conformances_items.block].parsed.roots.conformances.items[..], @mutable page.roots.conformances.items[..], roots_conformances_items.slot, 0, roots_conformances_items.first) ->
+            false,
+        roots_conformances_items.second == 0 -> true,
+        roots_conformances_items.block + 1 >= blocks.length -> false,
+        _ ->
+            |slice|::copy_range::<|machines|::ConformanceMember>(
+                @blocks[roots_conformances_items.block + 1].parsed.roots.conformances.items[..],
+                @mutable page.roots.conformances.items[..],
+                0,
+                roots_conformances_items.first,
+                roots_conformances_items.second
+            )
+    }
+}
+
+machine load_roots_clauses_realizations_through_roots_parameters_items(
+    blocks: @[Block],
+    page: @mutable |syntax|::ParsedText,
+    entry: @DirectoryEntry
+) -> bool {
+    let roots_clauses_realizations: Split = split(entry.roots_clauses_realizations, page.roots.clauses.realizations.length);
+    let roots_clauses_items: Split = split(entry.roots_clauses_items, page.roots.clauses.items.length);
+    let roots_clauses_facts: Split = split(entry.roots_clauses_facts, page.roots.clauses.facts.length);
+    let roots_clauses_fact_spans: Split = split(entry.roots_clauses_fact_spans, page.roots.clauses.fact_spans.length);
+    let roots_parameters_callbacks: Split = split(entry.roots_parameters_callbacks, page.roots.parameters.callbacks.length);
+    let roots_parameters_items: Split = split(entry.roots_parameters_items, page.roots.parameters.items.length);
+    transition {
+        !roots_clauses_realizations.valid || roots_clauses_realizations.block >= blocks.length -> false,
+        !|slice|::copy_range::<|machines|::SatisfiesClause>(@blocks[roots_clauses_realizations.block].parsed.roots.clauses.realizations[..], @mutable page.roots.clauses.realizations[..], roots_clauses_realizations.slot, 0, roots_clauses_realizations.first) ->
+            false,
+        roots_clauses_realizations.second > 0 && (roots_clauses_realizations.block + 1 >= blocks.length || !|slice|::copy_range::<|machines|::SatisfiesClause>(@blocks[roots_clauses_realizations.block + 1].parsed.roots.clauses.realizations[..], @mutable page.roots.clauses.realizations[..], 0, roots_clauses_realizations.first, roots_clauses_realizations.second)) ->
+            false,
+        !roots_clauses_items.valid || roots_clauses_items.block >= blocks.length -> false,
+        !|slice|::copy_range::<|machines|::OperationalClause>(@blocks[roots_clauses_items.block].parsed.roots.clauses.items[..], @mutable page.roots.clauses.items[..], roots_clauses_items.slot, 0, roots_clauses_items.first) ->
+            false,
+        roots_clauses_items.second > 0 && (roots_clauses_items.block + 1 >= blocks.length || !|slice|::copy_range::<|machines|::OperationalClause>(@blocks[roots_clauses_items.block + 1].parsed.roots.clauses.items[..], @mutable page.roots.clauses.items[..], 0, roots_clauses_items.first, roots_clauses_items.second)) ->
+            false,
+        !roots_clauses_facts.valid || roots_clauses_facts.block >= blocks.length -> false,
+        !|slice|::copy_range::<|machines|::ProofFact>(@blocks[roots_clauses_facts.block].parsed.roots.clauses.facts[..], @mutable page.roots.clauses.facts[..], roots_clauses_facts.slot, 0, roots_clauses_facts.first) ->
+            false,
+        roots_clauses_facts.second > 0 && (roots_clauses_facts.block + 1 >= blocks.length || !|slice|::copy_range::<|machines|::ProofFact>(@blocks[roots_clauses_facts.block + 1].parsed.roots.clauses.facts[..], @mutable page.roots.clauses.facts[..], 0, roots_clauses_facts.first, roots_clauses_facts.second)) ->
+            false,
+        !roots_clauses_fact_spans.valid || roots_clauses_fact_spans.block >= blocks.length -> false,
+        !|slice|::copy_range::<|rel|::SyntaxSourceSpan>(@blocks[roots_clauses_fact_spans.block].parsed.roots.clauses.fact_spans[..], @mutable page.roots.clauses.fact_spans[..], roots_clauses_fact_spans.slot, 0, roots_clauses_fact_spans.first) ->
+            false,
+        roots_clauses_fact_spans.second > 0 && (roots_clauses_fact_spans.block + 1 >= blocks.length || !|slice|::copy_range::<|rel|::SyntaxSourceSpan>(@blocks[roots_clauses_fact_spans.block + 1].parsed.roots.clauses.fact_spans[..], @mutable page.roots.clauses.fact_spans[..], 0, roots_clauses_fact_spans.first, roots_clauses_fact_spans.second)) ->
+            false,
+        !roots_parameters_callbacks.valid || roots_parameters_callbacks.block >= blocks.length -> false,
+        !|slice|::copy_range::<|machines|::NativeCallbackParameterNode>(@blocks[roots_parameters_callbacks.block].parsed.roots.parameters.callbacks[..], @mutable page.roots.parameters.callbacks[..], roots_parameters_callbacks.slot, 0, roots_parameters_callbacks.first) ->
+            false,
+        roots_parameters_callbacks.second > 0 && (roots_parameters_callbacks.block + 1 >= blocks.length || !|slice|::copy_range::<|machines|::NativeCallbackParameterNode>(@blocks[roots_parameters_callbacks.block + 1].parsed.roots.parameters.callbacks[..], @mutable page.roots.parameters.callbacks[..], 0, roots_parameters_callbacks.first, roots_parameters_callbacks.second)) ->
+            false,
+        !roots_parameters_items.valid || roots_parameters_items.block >= blocks.length -> false,
+        !|slice|::copy_range::<|machines|::StateParameterNode>(@blocks[roots_parameters_items.block].parsed.roots.parameters.items[..], @mutable page.roots.parameters.items[..], roots_parameters_items.slot, 0, roots_parameters_items.first) ->
+            false,
+        roots_parameters_items.second == 0 -> true,
+        roots_parameters_items.block + 1 >= blocks.length -> false,
+        _ ->
+            |slice|::copy_range::<|machines|::StateParameterNode>(
+                @blocks[roots_parameters_items.block + 1].parsed.roots.parameters.items[..],
+                @mutable page.roots.parameters.items[..],
+                0,
+                roots_parameters_items.first,
+                roots_parameters_items.second
+            )
+    }
+}
+
+machine load_roots_qualifiers_rows_through_trees_mathematics_types(
+    blocks: @[Block],
+    page: @mutable |syntax|::ParsedText,
+    entry: @DirectoryEntry
+) -> bool {
+    let roots_qualifiers_rows: Split = split(entry.roots_qualifiers_rows, page.roots.qualifiers.rows.length);
+    let trees_retired_members_values: Split = split(entry.trees_retired_members_values, page.roots.tables.retired_members.values.length);
+    let trees_retired_payload_fields_values: Split = split(entry.trees_retired_payload_fields_values, page.roots.tables.retired_payload_fields.values.length);
+    let trees_generics_lifetimes: Split = split(entry.trees_generics_lifetimes, page.roots.tables.generics.lifetimes.length);
+    let trees_generics_types: Split = split(entry.trees_generics_types, page.roots.tables.generics.types.length);
+    let trees_mathematics_types: Split = split(entry.trees_mathematics_types, page.roots.tables.mathematics.types.length);
+    transition {
+        !roots_qualifiers_rows.valid || roots_qualifiers_rows.block >= blocks.length -> false,
+        !|slice|::copy_range::<|qualifiers|::FileQualifier>(@blocks[roots_qualifiers_rows.block].parsed.roots.qualifiers.rows[..], @mutable page.roots.qualifiers.rows[..], roots_qualifiers_rows.slot, 0, roots_qualifiers_rows.first) ->
+            false,
+        roots_qualifiers_rows.second > 0 && (roots_qualifiers_rows.block + 1 >= blocks.length || !|slice|::copy_range::<|qualifiers|::FileQualifier>(@blocks[roots_qualifiers_rows.block + 1].parsed.roots.qualifiers.rows[..], @mutable page.roots.qualifiers.rows[..], 0, roots_qualifiers_rows.first, roots_qualifiers_rows.second)) ->
+            false,
+        !trees_retired_members_values.valid || trees_retired_members_values.block >= blocks.length -> false,
+        !|slice|::copy_range::<u64>(@blocks[trees_retired_members_values.block].parsed.roots.tables.retired_members.values[..], @mutable page.roots.tables.retired_members.values[..], trees_retired_members_values.slot, 0, trees_retired_members_values.first) ->
+            false,
+        trees_retired_members_values.second > 0 && (trees_retired_members_values.block + 1 >= blocks.length || !|slice|::copy_range::<u64>(@blocks[trees_retired_members_values.block + 1].parsed.roots.tables.retired_members.values[..], @mutable page.roots.tables.retired_members.values[..], 0, trees_retired_members_values.first, trees_retired_members_values.second)) ->
+            false,
+        !trees_retired_payload_fields_values.valid || trees_retired_payload_fields_values.block >= blocks.length -> false,
+        !|slice|::copy_range::<u64>(@blocks[trees_retired_payload_fields_values.block].parsed.roots.tables.retired_payload_fields.values[..], @mutable page.roots.tables.retired_payload_fields.values[..], trees_retired_payload_fields_values.slot, 0, trees_retired_payload_fields_values.first) ->
+            false,
+        trees_retired_payload_fields_values.second > 0 && (trees_retired_payload_fields_values.block + 1 >= blocks.length || !|slice|::copy_range::<u64>(@blocks[trees_retired_payload_fields_values.block + 1].parsed.roots.tables.retired_payload_fields.values[..], @mutable page.roots.tables.retired_payload_fields.values[..], 0, trees_retired_payload_fields_values.first, trees_retired_payload_fields_values.second)) ->
+            false,
+        !trees_generics_lifetimes.valid || trees_generics_lifetimes.block >= blocks.length -> false,
+        !|slice|::copy_range::<|ids|::Identifier>(@blocks[trees_generics_lifetimes.block].parsed.roots.tables.generics.lifetimes[..], @mutable page.roots.tables.generics.lifetimes[..], trees_generics_lifetimes.slot, 0, trees_generics_lifetimes.first) ->
+            false,
+        trees_generics_lifetimes.second > 0 && (trees_generics_lifetimes.block + 1 >= blocks.length || !|slice|::copy_range::<|ids|::Identifier>(@blocks[trees_generics_lifetimes.block + 1].parsed.roots.tables.generics.lifetimes[..], @mutable page.roots.tables.generics.lifetimes[..], 0, trees_generics_lifetimes.first, trees_generics_lifetimes.second)) ->
+            false,
+        !trees_generics_types.valid || trees_generics_types.block >= blocks.length -> false,
+        !|slice|::copy_range::<|declarations|::TypeParameter>(@blocks[trees_generics_types.block].parsed.roots.tables.generics.types[..], @mutable page.roots.tables.generics.types[..], trees_generics_types.slot, 0, trees_generics_types.first) ->
+            false,
+        trees_generics_types.second > 0 && (trees_generics_types.block + 1 >= blocks.length || !|slice|::copy_range::<|declarations|::TypeParameter>(@blocks[trees_generics_types.block + 1].parsed.roots.tables.generics.types[..], @mutable page.roots.tables.generics.types[..], 0, trees_generics_types.first, trees_generics_types.second)) ->
+            false,
+        !trees_mathematics_types.valid || trees_mathematics_types.block >= blocks.length -> false,
+        !|slice|::copy_range::<|math|::TypeNode>(@blocks[trees_mathematics_types.block].parsed.roots.tables.mathematics.types[..], @mutable page.roots.tables.mathematics.types[..], trees_mathematics_types.slot, 0, trees_mathematics_types.first) ->
+            false,
+        trees_mathematics_types.second == 0 -> true,
+        trees_mathematics_types.block + 1 >= blocks.length -> false,
+        _ ->
+            |slice|::copy_range::<|math|::TypeNode>(
+                @blocks[trees_mathematics_types.block + 1].parsed.roots.tables.mathematics.types[..],
+                @mutable page.roots.tables.mathematics.types[..],
+                0,
+                trees_mathematics_types.first,
+                trees_mathematics_types.second
+            )
+    }
+}
+
+machine load_trees_mathematics_parameters_through_trees_capability_members(
+    blocks: @[Block],
+    page: @mutable |syntax|::ParsedText,
+    entry: @DirectoryEntry
+) -> bool {
+    let trees_mathematics_parameters: Split = split(entry.trees_mathematics_parameters, page.roots.tables.mathematics.parameters.length);
+    let trees_data_members: Split = split(entry.trees_data_members, page.roots.tables.data_members.length);
+    let trees_inline_data_defs: Split = split(entry.trees_inline_data_defs, page.roots.tables.inline_data_defs.length);
+    let trees_inline_data_members: Split = split(entry.trees_inline_data_members, page.roots.tables.inline_data_members.length);
+    let trees_payload_fields: Split = split(entry.trees_payload_fields, page.roots.tables.payload_fields.length);
+    let trees_capability_members: Split = split(entry.trees_capability_members, page.roots.tables.capability_members.length);
+    transition {
+        !trees_mathematics_parameters.valid || trees_mathematics_parameters.block >= blocks.length -> false,
+        !|slice|::copy_range::<|math|::Parameter>(@blocks[trees_mathematics_parameters.block].parsed.roots.tables.mathematics.parameters[..], @mutable page.roots.tables.mathematics.parameters[..], trees_mathematics_parameters.slot, 0, trees_mathematics_parameters.first) ->
+            false,
+        trees_mathematics_parameters.second > 0 && (trees_mathematics_parameters.block + 1 >= blocks.length || !|slice|::copy_range::<|math|::Parameter>(@blocks[trees_mathematics_parameters.block + 1].parsed.roots.tables.mathematics.parameters[..], @mutable page.roots.tables.mathematics.parameters[..], 0, trees_mathematics_parameters.first, trees_mathematics_parameters.second)) ->
+            false,
+        !trees_data_members.valid || trees_data_members.block >= blocks.length -> false,
+        !|slice|::copy_range::<|declarations|::DataMember>(@blocks[trees_data_members.block].parsed.roots.tables.data_members[..], @mutable page.roots.tables.data_members[..], trees_data_members.slot, 0, trees_data_members.first) ->
+            false,
+        trees_data_members.second > 0 && (trees_data_members.block + 1 >= blocks.length || !|slice|::copy_range::<|declarations|::DataMember>(@blocks[trees_data_members.block + 1].parsed.roots.tables.data_members[..], @mutable page.roots.tables.data_members[..], 0, trees_data_members.first, trees_data_members.second)) ->
+            false,
+        !trees_inline_data_defs.valid || trees_inline_data_defs.block >= blocks.length -> false,
+        !|slice|::copy_range::<|declarations|::DataDefinition>(@blocks[trees_inline_data_defs.block].parsed.roots.tables.inline_data_defs[..], @mutable page.roots.tables.inline_data_defs[..], trees_inline_data_defs.slot, 0, trees_inline_data_defs.first) ->
+            false,
+        trees_inline_data_defs.second > 0 && (trees_inline_data_defs.block + 1 >= blocks.length || !|slice|::copy_range::<|declarations|::DataDefinition>(@blocks[trees_inline_data_defs.block + 1].parsed.roots.tables.inline_data_defs[..], @mutable page.roots.tables.inline_data_defs[..], 0, trees_inline_data_defs.first, trees_inline_data_defs.second)) ->
+            false,
+        !trees_inline_data_members.valid || trees_inline_data_members.block >= blocks.length -> false,
+        !|slice|::copy_range::<|declarations|::DataMember>(@blocks[trees_inline_data_members.block].parsed.roots.tables.inline_data_members[..], @mutable page.roots.tables.inline_data_members[..], trees_inline_data_members.slot, 0, trees_inline_data_members.first) ->
+            false,
+        trees_inline_data_members.second > 0 && (trees_inline_data_members.block + 1 >= blocks.length || !|slice|::copy_range::<|declarations|::DataMember>(@blocks[trees_inline_data_members.block + 1].parsed.roots.tables.inline_data_members[..], @mutable page.roots.tables.inline_data_members[..], 0, trees_inline_data_members.first, trees_inline_data_members.second)) ->
+            false,
+        !trees_payload_fields.valid || trees_payload_fields.block >= blocks.length -> false,
+        !|slice|::copy_range::<|declarations|::DataField>(@blocks[trees_payload_fields.block].parsed.roots.tables.payload_fields[..], @mutable page.roots.tables.payload_fields[..], trees_payload_fields.slot, 0, trees_payload_fields.first) ->
+            false,
+        trees_payload_fields.second > 0 && (trees_payload_fields.block + 1 >= blocks.length || !|slice|::copy_range::<|declarations|::DataField>(@blocks[trees_payload_fields.block + 1].parsed.roots.tables.payload_fields[..], @mutable page.roots.tables.payload_fields[..], 0, trees_payload_fields.first, trees_payload_fields.second)) ->
+            false,
+        !trees_capability_members.valid || trees_capability_members.block >= blocks.length -> false,
+        !|slice|::copy_range::<|declarations|::CapabilityMember>(@blocks[trees_capability_members.block].parsed.roots.tables.capability_members[..], @mutable page.roots.tables.capability_members[..], trees_capability_members.slot, 0, trees_capability_members.first) ->
+            false,
+        trees_capability_members.second == 0 -> true,
+        trees_capability_members.block + 1 >= blocks.length -> false,
+        _ ->
+            |slice|::copy_range::<|declarations|::CapabilityMember>(
+                @blocks[trees_capability_members.block + 1].parsed.roots.tables.capability_members[..],
+                @mutable page.roots.tables.capability_members[..],
+                0,
+                trees_capability_members.first,
+                trees_capability_members.second
+            )
+    }
+}
+
+machine load_trees_nested_machines_items_through_expr_qualifiers(
+    blocks: @[Block],
+    page: @mutable |syntax|::ParsedText,
+    entry: @DirectoryEntry
+) -> bool {
+    let trees_nested_machines_items: Split = split(entry.trees_nested_machines_items, page.roots.tables.nested_machines.items.length);
+    let expr_subjects: Split = split(entry.expr_subjects, page.roots.tables.expressions.subjects.length);
+    let expr_patterns: Split = split(entry.expr_patterns, page.roots.tables.expressions.patterns.length);
+    let expr_match_fields: Split = split(entry.expr_match_fields, page.roots.tables.expressions.match_fields.length);
+    let expr_arms: Split = split(entry.expr_arms, page.roots.tables.expressions.arms.length);
+    let expr_qualifiers: Split = split(entry.expr_qualifiers, page.roots.tables.expressions.qualifiers.length);
+    transition {
+        !trees_nested_machines_items.valid || trees_nested_machines_items.block >= blocks.length -> false,
+        !|slice|::copy_range::<|machines|::Machine>(@blocks[trees_nested_machines_items.block].parsed.roots.tables.nested_machines.items[..], @mutable page.roots.tables.nested_machines.items[..], trees_nested_machines_items.slot, 0, trees_nested_machines_items.first) ->
+            false,
+        trees_nested_machines_items.second > 0 && (trees_nested_machines_items.block + 1 >= blocks.length || !|slice|::copy_range::<|machines|::Machine>(@blocks[trees_nested_machines_items.block + 1].parsed.roots.tables.nested_machines.items[..], @mutable page.roots.tables.nested_machines.items[..], 0, trees_nested_machines_items.first, trees_nested_machines_items.second)) ->
+            false,
+        !expr_subjects.valid || expr_subjects.block >= blocks.length -> false,
+        !|slice|::copy_range::<|values|::MatchSubjectCapture>(@blocks[expr_subjects.block].parsed.roots.tables.expressions.subjects[..], @mutable page.roots.tables.expressions.subjects[..], expr_subjects.slot, 0, expr_subjects.first) ->
+            false,
+        expr_subjects.second > 0 && (expr_subjects.block + 1 >= blocks.length || !|slice|::copy_range::<|values|::MatchSubjectCapture>(@blocks[expr_subjects.block + 1].parsed.roots.tables.expressions.subjects[..], @mutable page.roots.tables.expressions.subjects[..], 0, expr_subjects.first, expr_subjects.second)) ->
+            false,
+        !expr_patterns.valid || expr_patterns.block >= blocks.length -> false,
+        !|slice|::copy_range::<|values|::MatchPattern>(@blocks[expr_patterns.block].parsed.roots.tables.expressions.patterns[..], @mutable page.roots.tables.expressions.patterns[..], expr_patterns.slot, 0, expr_patterns.first) ->
+            false,
+        expr_patterns.second > 0 && (expr_patterns.block + 1 >= blocks.length || !|slice|::copy_range::<|values|::MatchPattern>(@blocks[expr_patterns.block + 1].parsed.roots.tables.expressions.patterns[..], @mutable page.roots.tables.expressions.patterns[..], 0, expr_patterns.first, expr_patterns.second)) ->
+            false,
+        !expr_match_fields.valid || expr_match_fields.block >= blocks.length -> false,
+        !|slice|::copy_range::<|values|::TableMatchField>(@blocks[expr_match_fields.block].parsed.roots.tables.expressions.match_fields[..], @mutable page.roots.tables.expressions.match_fields[..], expr_match_fields.slot, 0, expr_match_fields.first) ->
+            false,
+        expr_match_fields.second > 0 && (expr_match_fields.block + 1 >= blocks.length || !|slice|::copy_range::<|values|::TableMatchField>(@blocks[expr_match_fields.block + 1].parsed.roots.tables.expressions.match_fields[..], @mutable page.roots.tables.expressions.match_fields[..], 0, expr_match_fields.first, expr_match_fields.second)) ->
+            false,
+        !expr_arms.valid || expr_arms.block >= blocks.length -> false,
+        !|slice|::copy_range::<|values|::TableMatchArm>(@blocks[expr_arms.block].parsed.roots.tables.expressions.arms[..], @mutable page.roots.tables.expressions.arms[..], expr_arms.slot, 0, expr_arms.first) ->
+            false,
+        expr_arms.second > 0 && (expr_arms.block + 1 >= blocks.length || !|slice|::copy_range::<|values|::TableMatchArm>(@blocks[expr_arms.block + 1].parsed.roots.tables.expressions.arms[..], @mutable page.roots.tables.expressions.arms[..], 0, expr_arms.first, expr_arms.second)) ->
+            false,
+        !expr_qualifiers.valid || expr_qualifiers.block >= blocks.length -> false,
+        !|slice|::copy_range::<|values|::ExpressionQualifier>(@blocks[expr_qualifiers.block].parsed.roots.tables.expressions.qualifiers[..], @mutable page.roots.tables.expressions.qualifiers[..], expr_qualifiers.slot, 0, expr_qualifiers.first) ->
+            false,
+        expr_qualifiers.second == 0 -> true,
+        expr_qualifiers.block + 1 >= blocks.length -> false,
+        _ ->
+            |slice|::copy_range::<|values|::ExpressionQualifier>(
+                @blocks[expr_qualifiers.block + 1].parsed.roots.tables.expressions.qualifiers[..],
+                @mutable page.roots.tables.expressions.qualifiers[..],
+                0,
+                expr_qualifiers.first,
+                expr_qualifiers.second
+            )
+    }
+}
+
+machine load_expr_nodes_through_expr_fields(
+    blocks: @[Block],
+    page: @mutable |syntax|::ParsedText,
+    entry: @DirectoryEntry
+) -> bool {
+    let expr_nodes: Split = split(entry.expr_nodes, page.roots.tables.expressions.nodes.length);
+    let expr_spans: Split = split(entry.expr_spans, page.roots.tables.expressions.spans.length);
+    let expr_expression_handles: Split = split(entry.expr_expression_handles, page.roots.tables.expressions.expression_handles.length);
+    let expr_path_members: Split = split(entry.expr_path_members, page.roots.tables.expressions.path_members.length);
+    let expr_path_text_owned_bytes: Split = split(entry.expr_path_text_owned_bytes, page.roots.tables.expressions.path_text.owned_bytes.length);
+    let expr_fields: Split = split(entry.expr_fields, page.roots.tables.expressions.fields.length);
+    transition {
+        !expr_nodes.valid || expr_nodes.block >= blocks.length -> false,
+        !|slice|::copy_range::<|values|::ExpressionNode>(@blocks[expr_nodes.block].parsed.roots.tables.expressions.nodes[..], @mutable page.roots.tables.expressions.nodes[..], expr_nodes.slot, 0, expr_nodes.first) ->
+            false,
+        expr_nodes.second > 0 && (expr_nodes.block + 1 >= blocks.length || !|slice|::copy_range::<|values|::ExpressionNode>(@blocks[expr_nodes.block + 1].parsed.roots.tables.expressions.nodes[..], @mutable page.roots.tables.expressions.nodes[..], 0, expr_nodes.first, expr_nodes.second)) ->
+            false,
+        !expr_spans.valid || expr_spans.block >= blocks.length -> false,
+        !|slice|::copy_range::<|rel|::SyntaxSourceSpan>(@blocks[expr_spans.block].parsed.roots.tables.expressions.spans[..], @mutable page.roots.tables.expressions.spans[..], expr_spans.slot, 0, expr_spans.first) ->
+            false,
+        expr_spans.second > 0 && (expr_spans.block + 1 >= blocks.length || !|slice|::copy_range::<|rel|::SyntaxSourceSpan>(@blocks[expr_spans.block + 1].parsed.roots.tables.expressions.spans[..], @mutable page.roots.tables.expressions.spans[..], 0, expr_spans.first, expr_spans.second)) ->
+            false,
+        !expr_expression_handles.valid || expr_expression_handles.block >= blocks.length -> false,
+        !|slice|::copy_range::<|rel|::PageHandle>(@blocks[expr_expression_handles.block].parsed.roots.tables.expressions.expression_handles[..], @mutable page.roots.tables.expressions.expression_handles[..], expr_expression_handles.slot, 0, expr_expression_handles.first) ->
+            false,
+        expr_expression_handles.second > 0 && (expr_expression_handles.block + 1 >= blocks.length || !|slice|::copy_range::<|rel|::PageHandle>(@blocks[expr_expression_handles.block + 1].parsed.roots.tables.expressions.expression_handles[..], @mutable page.roots.tables.expressions.expression_handles[..], 0, expr_expression_handles.first, expr_expression_handles.second)) ->
+            false,
+        !expr_path_members.valid || expr_path_members.block >= blocks.length -> false,
+        !|slice|::copy_range::<|ids|::Identifier>(@blocks[expr_path_members.block].parsed.roots.tables.expressions.path_members[..], @mutable page.roots.tables.expressions.path_members[..], expr_path_members.slot, 0, expr_path_members.first) ->
+            false,
+        expr_path_members.second > 0 && (expr_path_members.block + 1 >= blocks.length || !|slice|::copy_range::<|ids|::Identifier>(@blocks[expr_path_members.block + 1].parsed.roots.tables.expressions.path_members[..], @mutable page.roots.tables.expressions.path_members[..], 0, expr_path_members.first, expr_path_members.second)) ->
+            false,
+        !expr_path_text_owned_bytes.valid || expr_path_text_owned_bytes.block >= blocks.length -> false,
+        !|slice|::copy_range::<u8>(@blocks[expr_path_text_owned_bytes.block].parsed.roots.tables.expressions.path_text.owned_bytes[..], @mutable page.roots.tables.expressions.path_text.owned_bytes[..], expr_path_text_owned_bytes.slot, 0, expr_path_text_owned_bytes.first) ->
+            false,
+        expr_path_text_owned_bytes.second > 0 && (expr_path_text_owned_bytes.block + 1 >= blocks.length || !|slice|::copy_range::<u8>(@blocks[expr_path_text_owned_bytes.block + 1].parsed.roots.tables.expressions.path_text.owned_bytes[..], @mutable page.roots.tables.expressions.path_text.owned_bytes[..], 0, expr_path_text_owned_bytes.first, expr_path_text_owned_bytes.second)) ->
+            false,
+        !expr_fields.valid || expr_fields.block >= blocks.length -> false,
+        !|slice|::copy_range::<|values|::TableStructLiteralField>(@blocks[expr_fields.block].parsed.roots.tables.expressions.fields[..], @mutable page.roots.tables.expressions.fields[..], expr_fields.slot, 0, expr_fields.first) ->
+            false,
+        expr_fields.second == 0 -> true,
+        expr_fields.block + 1 >= blocks.length -> false,
+        _ ->
+            |slice|::copy_range::<|values|::TableStructLiteralField>(
+                @blocks[expr_fields.block + 1].parsed.roots.tables.expressions.fields[..],
+                @mutable page.roots.tables.expressions.fields[..],
+                0,
+                expr_fields.first,
+                expr_fields.second
+            )
+    }
+}
+
+machine load_expr_evidence_through_flow_assembly_blocks(
+    blocks: @[Block],
+    page: @mutable |syntax|::ParsedText,
+    entry: @DirectoryEntry
+) -> bool {
+    let expr_evidence: Split = split(entry.expr_evidence, page.roots.tables.expressions.evidence.length);
+    let expr_static_arguments: Split = split(entry.expr_static_arguments, page.roots.tables.expressions.static_arguments.length);
+    let expr_static_argument_ends: Split = split(entry.expr_static_argument_ends, page.roots.tables.expressions.static_argument_ends.length);
+    let expr_lifetimes: Split = split(entry.expr_lifetimes, page.roots.tables.expressions.lifetimes.length);
+    let flow_assembly_graphs: Split = split(entry.flow_assembly_graphs, page.roots.tables.statements.assembly.graphs.length);
+    let flow_assembly_blocks: Split = split(entry.flow_assembly_blocks, page.roots.tables.statements.assembly.blocks.length);
+    transition {
+        !expr_evidence.valid || expr_evidence.block >= blocks.length -> false,
+        !|slice|::copy_range::<|ids|::Identifier>(@blocks[expr_evidence.block].parsed.roots.tables.expressions.evidence[..], @mutable page.roots.tables.expressions.evidence[..], expr_evidence.slot, 0, expr_evidence.first) ->
+            false,
+        expr_evidence.second > 0 && (expr_evidence.block + 1 >= blocks.length || !|slice|::copy_range::<|ids|::Identifier>(@blocks[expr_evidence.block + 1].parsed.roots.tables.expressions.evidence[..], @mutable page.roots.tables.expressions.evidence[..], 0, expr_evidence.first, expr_evidence.second)) ->
+            false,
+        !expr_static_arguments.valid || expr_static_arguments.block >= blocks.length -> false,
+        !|slice|::copy_range::<|values|::StaticMachineArgument>(@blocks[expr_static_arguments.block].parsed.roots.tables.expressions.static_arguments[..], @mutable page.roots.tables.expressions.static_arguments[..], expr_static_arguments.slot, 0, expr_static_arguments.first) ->
+            false,
+        expr_static_arguments.second > 0 && (expr_static_arguments.block + 1 >= blocks.length || !|slice|::copy_range::<|values|::StaticMachineArgument>(@blocks[expr_static_arguments.block + 1].parsed.roots.tables.expressions.static_arguments[..], @mutable page.roots.tables.expressions.static_arguments[..], 0, expr_static_arguments.first, expr_static_arguments.second)) ->
+            false,
+        !expr_static_argument_ends.valid || expr_static_argument_ends.block >= blocks.length -> false,
+        !|slice|::copy_range::<u32>(@blocks[expr_static_argument_ends.block].parsed.roots.tables.expressions.static_argument_ends[..], @mutable page.roots.tables.expressions.static_argument_ends[..], expr_static_argument_ends.slot, 0, expr_static_argument_ends.first) ->
+            false,
+        expr_static_argument_ends.second > 0 && (expr_static_argument_ends.block + 1 >= blocks.length || !|slice|::copy_range::<u32>(@blocks[expr_static_argument_ends.block + 1].parsed.roots.tables.expressions.static_argument_ends[..], @mutable page.roots.tables.expressions.static_argument_ends[..], 0, expr_static_argument_ends.first, expr_static_argument_ends.second)) ->
+            false,
+        !expr_lifetimes.valid || expr_lifetimes.block >= blocks.length -> false,
+        !|slice|::copy_range::<|ids|::Identifier>(@blocks[expr_lifetimes.block].parsed.roots.tables.expressions.lifetimes[..], @mutable page.roots.tables.expressions.lifetimes[..], expr_lifetimes.slot, 0, expr_lifetimes.first) ->
+            false,
+        expr_lifetimes.second > 0 && (expr_lifetimes.block + 1 >= blocks.length || !|slice|::copy_range::<|ids|::Identifier>(@blocks[expr_lifetimes.block + 1].parsed.roots.tables.expressions.lifetimes[..], @mutable page.roots.tables.expressions.lifetimes[..], 0, expr_lifetimes.first, expr_lifetimes.second)) ->
+            false,
+        !flow_assembly_graphs.valid || flow_assembly_graphs.block >= blocks.length -> false,
+        !|slice|::copy_range::<|assembly|::AuthoredAssembly>(@blocks[flow_assembly_graphs.block].parsed.roots.tables.statements.assembly.graphs[..], @mutable page.roots.tables.statements.assembly.graphs[..], flow_assembly_graphs.slot, 0, flow_assembly_graphs.first) ->
+            false,
+        flow_assembly_graphs.second > 0 && (flow_assembly_graphs.block + 1 >= blocks.length || !|slice|::copy_range::<|assembly|::AuthoredAssembly>(@blocks[flow_assembly_graphs.block + 1].parsed.roots.tables.statements.assembly.graphs[..], @mutable page.roots.tables.statements.assembly.graphs[..], 0, flow_assembly_graphs.first, flow_assembly_graphs.second)) ->
+            false,
+        !flow_assembly_blocks.valid || flow_assembly_blocks.block >= blocks.length -> false,
+        !|slice|::copy_range::<|assembly|::Block>(@blocks[flow_assembly_blocks.block].parsed.roots.tables.statements.assembly.blocks[..], @mutable page.roots.tables.statements.assembly.blocks[..], flow_assembly_blocks.slot, 0, flow_assembly_blocks.first) ->
+            false,
+        flow_assembly_blocks.second == 0 -> true,
+        flow_assembly_blocks.block + 1 >= blocks.length -> false,
+        _ ->
+            |slice|::copy_range::<|assembly|::Block>(
+                @blocks[flow_assembly_blocks.block + 1].parsed.roots.tables.statements.assembly.blocks[..],
+                @mutable page.roots.tables.statements.assembly.blocks[..],
+                0,
+                flow_assembly_blocks.first,
+                flow_assembly_blocks.second
+            )
+    }
+}
+
+machine load_flow_assembly_instructions_through_flow_block_statements(
+    blocks: @[Block],
+    page: @mutable |syntax|::ParsedText,
+    entry: @DirectoryEntry
+) -> bool {
+    let flow_assembly_instructions: Split = split(entry.flow_assembly_instructions, page.roots.tables.statements.assembly.instructions.length);
+    let flow_assembly_operands: Split = split(entry.flow_assembly_operands, page.roots.tables.statements.assembly.operands.length);
+    let flow_assembly_facts: Split = split(entry.flow_assembly_facts, page.roots.tables.statements.assembly.facts.length);
+    let flow_assembly_registers: Split = split(entry.flow_assembly_registers, page.roots.tables.statements.assembly.registers.length);
+    let flow_handles: Split = split(entry.flow_handles, page.roots.tables.statements.handles.length);
+    let flow_block_statements: Split = split(entry.flow_block_statements, page.roots.tables.statements.block_statements.length);
+    transition {
+        !flow_assembly_instructions.valid || flow_assembly_instructions.block >= blocks.length -> false,
+        !|slice|::copy_range::<|assembly|::Instruction>(@blocks[flow_assembly_instructions.block].parsed.roots.tables.statements.assembly.instructions[..], @mutable page.roots.tables.statements.assembly.instructions[..], flow_assembly_instructions.slot, 0, flow_assembly_instructions.first) ->
+            false,
+        flow_assembly_instructions.second > 0 && (flow_assembly_instructions.block + 1 >= blocks.length || !|slice|::copy_range::<|assembly|::Instruction>(@blocks[flow_assembly_instructions.block + 1].parsed.roots.tables.statements.assembly.instructions[..], @mutable page.roots.tables.statements.assembly.instructions[..], 0, flow_assembly_instructions.first, flow_assembly_instructions.second)) ->
+            false,
+        !flow_assembly_operands.valid || flow_assembly_operands.block >= blocks.length -> false,
+        !|slice|::copy_range::<|rel|::PageHandle>(@blocks[flow_assembly_operands.block].parsed.roots.tables.statements.assembly.operands[..], @mutable page.roots.tables.statements.assembly.operands[..], flow_assembly_operands.slot, 0, flow_assembly_operands.first) ->
+            false,
+        flow_assembly_operands.second > 0 && (flow_assembly_operands.block + 1 >= blocks.length || !|slice|::copy_range::<|rel|::PageHandle>(@blocks[flow_assembly_operands.block + 1].parsed.roots.tables.statements.assembly.operands[..], @mutable page.roots.tables.statements.assembly.operands[..], 0, flow_assembly_operands.first, flow_assembly_operands.second)) ->
+            false,
+        !flow_assembly_facts.valid || flow_assembly_facts.block >= blocks.length -> false,
+        !|slice|::copy_range::<|assembly|::Fact>(@blocks[flow_assembly_facts.block].parsed.roots.tables.statements.assembly.facts[..], @mutable page.roots.tables.statements.assembly.facts[..], flow_assembly_facts.slot, 0, flow_assembly_facts.first) ->
+            false,
+        flow_assembly_facts.second > 0 && (flow_assembly_facts.block + 1 >= blocks.length || !|slice|::copy_range::<|assembly|::Fact>(@blocks[flow_assembly_facts.block + 1].parsed.roots.tables.statements.assembly.facts[..], @mutable page.roots.tables.statements.assembly.facts[..], 0, flow_assembly_facts.first, flow_assembly_facts.second)) ->
+            false,
+        !flow_assembly_registers.valid || flow_assembly_registers.block >= blocks.length -> false,
+        !|slice|::copy_range::<|assembly|::RegisterBinding>(@blocks[flow_assembly_registers.block].parsed.roots.tables.statements.assembly.registers[..], @mutable page.roots.tables.statements.assembly.registers[..], flow_assembly_registers.slot, 0, flow_assembly_registers.first) ->
+            false,
+        flow_assembly_registers.second > 0 && (flow_assembly_registers.block + 1 >= blocks.length || !|slice|::copy_range::<|assembly|::RegisterBinding>(@blocks[flow_assembly_registers.block + 1].parsed.roots.tables.statements.assembly.registers[..], @mutable page.roots.tables.statements.assembly.registers[..], 0, flow_assembly_registers.first, flow_assembly_registers.second)) ->
+            false,
+        !flow_handles.valid || flow_handles.block >= blocks.length -> false,
+        !|slice|::copy_range::<|rel|::PageHandle>(@blocks[flow_handles.block].parsed.roots.tables.statements.handles[..], @mutable page.roots.tables.statements.handles[..], flow_handles.slot, 0, flow_handles.first) ->
+            false,
+        flow_handles.second > 0 && (flow_handles.block + 1 >= blocks.length || !|slice|::copy_range::<|rel|::PageHandle>(@blocks[flow_handles.block + 1].parsed.roots.tables.statements.handles[..], @mutable page.roots.tables.statements.handles[..], 0, flow_handles.first, flow_handles.second)) ->
+            false,
+        !flow_block_statements.valid || flow_block_statements.block >= blocks.length -> false,
+        !|slice|::copy_range::<|rel|::PageHandle>(@blocks[flow_block_statements.block].parsed.roots.tables.statements.block_statements[..], @mutable page.roots.tables.statements.block_statements[..], flow_block_statements.slot, 0, flow_block_statements.first) ->
+            false,
+        flow_block_statements.second == 0 -> true,
+        flow_block_statements.block + 1 >= blocks.length -> false,
+        _ ->
+            |slice|::copy_range::<|rel|::PageHandle>(
+                @blocks[flow_block_statements.block + 1].parsed.roots.tables.statements.block_statements[..],
+                @mutable page.roots.tables.statements.block_statements[..],
+                0,
+                flow_block_statements.first,
+                flow_block_statements.second
+            )
+    }
+}
+
+machine load_flow_dispatches_items_through_flow_statements(
+    blocks: @[Block],
+    page: @mutable |syntax|::ParsedText,
+    entry: @DirectoryEntry
+) -> bool {
+    let flow_dispatches_items: Split = split(entry.flow_dispatches_items, page.roots.tables.statements.dispatches.items.length);
+    let flow_dispatches_subjects: Split = split(entry.flow_dispatches_subjects, page.roots.tables.statements.dispatches.subjects.length);
+    let flow_dispatches_arms: Split = split(entry.flow_dispatches_arms, page.roots.tables.statements.dispatches.arms.length);
+    let flow_dispatches_patterns: Split = split(entry.flow_dispatches_patterns, page.roots.tables.statements.dispatches.patterns.length);
+    let flow_dispatches_outcome_proof_selectors: Split = split(
+        entry.flow_dispatches_outcome_proof_selectors,
+        page.roots.tables.statements.dispatches.outcome_proof_selectors.length
+    );
+    let flow_statements: Split = split(entry.flow_statements, page.roots.tables.statements.statements.length);
+    transition {
+        !flow_dispatches_items.valid || flow_dispatches_items.block >= blocks.length -> false,
+        !|slice|::copy_range::<|flow|::TableDispatch>(@blocks[flow_dispatches_items.block].parsed.roots.tables.statements.dispatches.items[..], @mutable page.roots.tables.statements.dispatches.items[..], flow_dispatches_items.slot, 0, flow_dispatches_items.first) ->
+            false,
+        flow_dispatches_items.second > 0 && (flow_dispatches_items.block + 1 >= blocks.length || !|slice|::copy_range::<|flow|::TableDispatch>(@blocks[flow_dispatches_items.block + 1].parsed.roots.tables.statements.dispatches.items[..], @mutable page.roots.tables.statements.dispatches.items[..], 0, flow_dispatches_items.first, flow_dispatches_items.second)) ->
+            false,
+        !flow_dispatches_subjects.valid || flow_dispatches_subjects.block >= blocks.length -> false,
+        !|slice|::copy_range::<|rel|::PageHandle>(@blocks[flow_dispatches_subjects.block].parsed.roots.tables.statements.dispatches.subjects[..], @mutable page.roots.tables.statements.dispatches.subjects[..], flow_dispatches_subjects.slot, 0, flow_dispatches_subjects.first) ->
+            false,
+        flow_dispatches_subjects.second > 0 && (flow_dispatches_subjects.block + 1 >= blocks.length || !|slice|::copy_range::<|rel|::PageHandle>(@blocks[flow_dispatches_subjects.block + 1].parsed.roots.tables.statements.dispatches.subjects[..], @mutable page.roots.tables.statements.dispatches.subjects[..], 0, flow_dispatches_subjects.first, flow_dispatches_subjects.second)) ->
+            false,
+        !flow_dispatches_arms.valid || flow_dispatches_arms.block >= blocks.length -> false,
+        !|slice|::copy_range::<|flow|::DispatchArm>(@blocks[flow_dispatches_arms.block].parsed.roots.tables.statements.dispatches.arms[..], @mutable page.roots.tables.statements.dispatches.arms[..], flow_dispatches_arms.slot, 0, flow_dispatches_arms.first) ->
+            false,
+        flow_dispatches_arms.second > 0 && (flow_dispatches_arms.block + 1 >= blocks.length || !|slice|::copy_range::<|flow|::DispatchArm>(@blocks[flow_dispatches_arms.block + 1].parsed.roots.tables.statements.dispatches.arms[..], @mutable page.roots.tables.statements.dispatches.arms[..], 0, flow_dispatches_arms.first, flow_dispatches_arms.second)) ->
+            false,
+        !flow_dispatches_patterns.valid || flow_dispatches_patterns.block >= blocks.length -> false,
+        !|slice|::copy_range::<|flow|::DispatchPattern>(@blocks[flow_dispatches_patterns.block].parsed.roots.tables.statements.dispatches.patterns[..], @mutable page.roots.tables.statements.dispatches.patterns[..], flow_dispatches_patterns.slot, 0, flow_dispatches_patterns.first) ->
+            false,
+        flow_dispatches_patterns.second > 0 && (flow_dispatches_patterns.block + 1 >= blocks.length || !|slice|::copy_range::<|flow|::DispatchPattern>(@blocks[flow_dispatches_patterns.block + 1].parsed.roots.tables.statements.dispatches.patterns[..], @mutable page.roots.tables.statements.dispatches.patterns[..], 0, flow_dispatches_patterns.first, flow_dispatches_patterns.second)) ->
+            false,
+        !flow_dispatches_outcome_proof_selectors.valid || flow_dispatches_outcome_proof_selectors.block >= blocks.length -> false,
+        !|slice|::copy_range::<|flow|::TableOutcomeProofSelector>(@blocks[flow_dispatches_outcome_proof_selectors.block].parsed.roots.tables.statements.dispatches.outcome_proof_selectors[..], @mutable page.roots.tables.statements.dispatches.outcome_proof_selectors[..], flow_dispatches_outcome_proof_selectors.slot, 0, flow_dispatches_outcome_proof_selectors.first) ->
+            false,
+        flow_dispatches_outcome_proof_selectors.second > 0 && (flow_dispatches_outcome_proof_selectors.block + 1 >= blocks.length || !|slice|::copy_range::<|flow|::TableOutcomeProofSelector>(@blocks[flow_dispatches_outcome_proof_selectors.block + 1].parsed.roots.tables.statements.dispatches.outcome_proof_selectors[..], @mutable page.roots.tables.statements.dispatches.outcome_proof_selectors[..], 0, flow_dispatches_outcome_proof_selectors.first, flow_dispatches_outcome_proof_selectors.second)) ->
+            false,
+        !flow_statements.valid || flow_statements.block >= blocks.length -> false,
+        !|slice|::copy_range::<|flow|::StatementNode>(@blocks[flow_statements.block].parsed.roots.tables.statements.statements[..], @mutable page.roots.tables.statements.statements[..], flow_statements.slot, 0, flow_statements.first) ->
+            false,
+        flow_statements.second == 0 -> true,
+        flow_statements.block + 1 >= blocks.length -> false,
+        _ ->
+            |slice|::copy_range::<|flow|::StatementNode>(
+                @blocks[flow_statements.block + 1].parsed.roots.tables.statements.statements[..],
+                @mutable page.roots.tables.statements.statements[..],
+                0,
+                flow_statements.first,
+                flow_statements.second
+            )
+    }
+}
+
+machine load_flow_targets_through_refs_names(
+    blocks: @[Block],
+    page: @mutable |syntax|::ParsedText,
+    entry: @DirectoryEntry
+) -> bool {
+    let flow_targets: Split = split(entry.flow_targets, page.roots.tables.statements.targets.length);
+    let flow_selectors: Split = split(entry.flow_selectors, page.roots.tables.statements.selectors.length);
+    let flow_generated_names_owned_bytes: Split = split(entry.flow_generated_names_owned_bytes, page.roots.tables.statements.generated_names.owned_bytes.length);
+    let refs_generated_names_owned_bytes: Split = split(
+        entry.refs_generated_names_owned_bytes,
+        page.roots.tables.type_references.generated_names.owned_bytes.length
+    );
+    let refs_nodes: Split = split(entry.refs_nodes, page.roots.tables.type_references.nodes.length);
+    let refs_names: Split = split(entry.refs_names, page.roots.tables.type_references.names.length);
+    transition {
+        !flow_targets.valid || flow_targets.block >= blocks.length -> false,
+        !|slice|::copy_range::<|flow|::TransitionTargetNode>(@blocks[flow_targets.block].parsed.roots.tables.statements.targets[..], @mutable page.roots.tables.statements.targets[..], flow_targets.slot, 0, flow_targets.first) ->
+            false,
+        flow_targets.second > 0 && (flow_targets.block + 1 >= blocks.length || !|slice|::copy_range::<|flow|::TransitionTargetNode>(@blocks[flow_targets.block + 1].parsed.roots.tables.statements.targets[..], @mutable page.roots.tables.statements.targets[..], 0, flow_targets.first, flow_targets.second)) ->
+            false,
+        !flow_selectors.valid || flow_selectors.block >= blocks.length -> false,
+        !|slice|::copy_range::<|flow|::TableProofOutputSelector>(@blocks[flow_selectors.block].parsed.roots.tables.statements.selectors[..], @mutable page.roots.tables.statements.selectors[..], flow_selectors.slot, 0, flow_selectors.first) ->
+            false,
+        flow_selectors.second > 0 && (flow_selectors.block + 1 >= blocks.length || !|slice|::copy_range::<|flow|::TableProofOutputSelector>(@blocks[flow_selectors.block + 1].parsed.roots.tables.statements.selectors[..], @mutable page.roots.tables.statements.selectors[..], 0, flow_selectors.first, flow_selectors.second)) ->
+            false,
+        !flow_generated_names_owned_bytes.valid || flow_generated_names_owned_bytes.block >= blocks.length -> false,
+        !|slice|::copy_range::<u8>(@blocks[flow_generated_names_owned_bytes.block].parsed.roots.tables.statements.generated_names.owned_bytes[..], @mutable page.roots.tables.statements.generated_names.owned_bytes[..], flow_generated_names_owned_bytes.slot, 0, flow_generated_names_owned_bytes.first) ->
+            false,
+        flow_generated_names_owned_bytes.second > 0 && (flow_generated_names_owned_bytes.block + 1 >= blocks.length || !|slice|::copy_range::<u8>(@blocks[flow_generated_names_owned_bytes.block + 1].parsed.roots.tables.statements.generated_names.owned_bytes[..], @mutable page.roots.tables.statements.generated_names.owned_bytes[..], 0, flow_generated_names_owned_bytes.first, flow_generated_names_owned_bytes.second)) ->
+            false,
+        !refs_generated_names_owned_bytes.valid || refs_generated_names_owned_bytes.block >= blocks.length -> false,
+        !|slice|::copy_range::<u8>(@blocks[refs_generated_names_owned_bytes.block].parsed.roots.tables.type_references.generated_names.owned_bytes[..], @mutable page.roots.tables.type_references.generated_names.owned_bytes[..], refs_generated_names_owned_bytes.slot, 0, refs_generated_names_owned_bytes.first) ->
+            false,
+        refs_generated_names_owned_bytes.second > 0 && (refs_generated_names_owned_bytes.block + 1 >= blocks.length || !|slice|::copy_range::<u8>(@blocks[refs_generated_names_owned_bytes.block + 1].parsed.roots.tables.type_references.generated_names.owned_bytes[..], @mutable page.roots.tables.type_references.generated_names.owned_bytes[..], 0, refs_generated_names_owned_bytes.first, refs_generated_names_owned_bytes.second)) ->
+            false,
+        !refs_nodes.valid || refs_nodes.block >= blocks.length -> false,
+        !|slice|::copy_range::<|types|::TypeReferenceNode>(@blocks[refs_nodes.block].parsed.roots.tables.type_references.nodes[..], @mutable page.roots.tables.type_references.nodes[..], refs_nodes.slot, 0, refs_nodes.first) ->
+            false,
+        refs_nodes.second > 0 && (refs_nodes.block + 1 >= blocks.length || !|slice|::copy_range::<|types|::TypeReferenceNode>(@blocks[refs_nodes.block + 1].parsed.roots.tables.type_references.nodes[..], @mutable page.roots.tables.type_references.nodes[..], 0, refs_nodes.first, refs_nodes.second)) ->
+            false,
+        !refs_names.valid || refs_names.block >= blocks.length -> false,
+        !|slice|::copy_range::<|ids|::Identifier>(@blocks[refs_names.block].parsed.roots.tables.type_references.names[..], @mutable page.roots.tables.type_references.names[..], refs_names.slot, 0, refs_names.first) ->
+            false,
+        refs_names.second == 0 -> true,
+        refs_names.block + 1 >= blocks.length -> false,
+        _ ->
+            |slice|::copy_range::<|ids|::Identifier>(
+                @blocks[refs_names.block + 1].parsed.roots.tables.type_references.names[..],
+                @mutable page.roots.tables.type_references.names[..],
+                0,
+                refs_names.first,
+                refs_names.second
+            )
+    }
+}
+
+machine load_refs_constraints_through_refs_lifetimes(
+    blocks: @[Block],
+    page: @mutable |syntax|::ParsedText,
+    entry: @DirectoryEntry
+) -> bool {
+    let refs_constraints: Split = split(entry.refs_constraints, page.roots.tables.type_references.constraints.length);
+    let refs_arguments: Split = split(entry.refs_arguments, page.roots.tables.type_references.arguments.length);
+    let refs_lifetimes: Split = split(entry.refs_lifetimes, page.roots.tables.type_references.lifetimes.length);
+    transition {
+        !refs_constraints.valid || refs_constraints.block >= blocks.length -> false,
+        !|slice|::copy_range::<|types|::DomainConstraint>(@blocks[refs_constraints.block].parsed.roots.tables.type_references.constraints[..], @mutable page.roots.tables.type_references.constraints[..], refs_constraints.slot, 0, refs_constraints.first) ->
+            false,
+        refs_constraints.second > 0 && (refs_constraints.block + 1 >= blocks.length || !|slice|::copy_range::<|types|::DomainConstraint>(@blocks[refs_constraints.block + 1].parsed.roots.tables.type_references.constraints[..], @mutable page.roots.tables.type_references.constraints[..], 0, refs_constraints.first, refs_constraints.second)) ->
+            false,
+        !refs_arguments.valid || refs_arguments.block >= blocks.length -> false,
+        !|slice|::copy_range::<|rel|::PageHandle>(@blocks[refs_arguments.block].parsed.roots.tables.type_references.arguments[..], @mutable page.roots.tables.type_references.arguments[..], refs_arguments.slot, 0, refs_arguments.first) ->
+            false,
+        refs_arguments.second > 0 && (refs_arguments.block + 1 >= blocks.length || !|slice|::copy_range::<|rel|::PageHandle>(@blocks[refs_arguments.block + 1].parsed.roots.tables.type_references.arguments[..], @mutable page.roots.tables.type_references.arguments[..], 0, refs_arguments.first, refs_arguments.second)) ->
+            false,
+        !refs_lifetimes.valid || refs_lifetimes.block >= blocks.length -> false,
+        !|slice|::copy_range::<|ids|::Identifier>(@blocks[refs_lifetimes.block].parsed.roots.tables.type_references.lifetimes[..], @mutable page.roots.tables.type_references.lifetimes[..], refs_lifetimes.slot, 0, refs_lifetimes.first) ->
+            false,
+        refs_lifetimes.second == 0 -> true,
+        refs_lifetimes.block + 1 >= blocks.length -> false,
+        _ ->
+            |slice|::copy_range::<|ids|::Identifier>(
+                @blocks[refs_lifetimes.block + 1].parsed.roots.tables.type_references.lifetimes[..],
+                @mutable page.roots.tables.type_references.lifetimes[..],
+                0,
+                refs_lifetimes.first,
+                refs_lifetimes.second
+            )
+    }
+}
+
+public machine append(
+    blocks: @mutable [Block],
+    index: u64,
+    file: |custody|::SourceFile,
+    parsed: @|syntax|::ParsedText
+) -> bool {
+    let block: u64 = index / FILES_PER_BLOCK;
+    let slot: u64 = index % FILES_PER_BLOCK;
+    let prior: u64 = index -| 1;
+    let prior_block: u64 = prior / FILES_PER_BLOCK;
+    let prior_slot: u64 = prior % FILES_PER_BLOCK;
+    transition {
+        parsed.roots.tables.text.count != 1 || parsed.roots.tables.text.sources[0].generation == 0 -> false,
+        block >= blocks.length || slot >= blocks[block].entries.length || blocks.length == 0 -> false,
+        prior_block >= blocks.length || prior_slot >= blocks[prior_block].entries.length -> false,
+        index > 0 && blocks[0].packed_count != index -> false,
+        index == 18446744073709551615u64 -> false,
+        _ -> {
+            let previous: DirectoryEntry = match index == 0 {
+                true -> DirectoryEntry { .. },
+                false -> directory_entry(@blocks[prior_block], prior_slot)
+            };
+            let entry: DirectoryEntry = describe(file, parsed, @previous);
+            transition {
+                !store_tokens_decoded_bytes_through_roots_conformances_items(blocks, parsed, @entry) -> false,
+                !store_roots_clauses_realizations_through_roots_parameters_items(blocks, parsed, @entry) -> false,
+                !store_roots_qualifiers_rows_through_trees_mathematics_types(blocks, parsed, @entry) -> false,
+                !store_trees_mathematics_parameters_through_trees_capability_members(blocks, parsed, @entry) -> false,
+                !store_trees_nested_machines_items_through_expr_qualifiers(blocks, parsed, @entry) -> false,
+                !store_expr_nodes_through_expr_fields(blocks, parsed, @entry) -> false,
+                !store_expr_evidence_through_flow_assembly_blocks(blocks, parsed, @entry) -> false,
+                !store_flow_assembly_instructions_through_flow_block_statements(blocks, parsed, @entry) -> false,
+                !store_flow_dispatches_items_through_flow_statements(blocks, parsed, @entry) -> false,
+                !store_flow_targets_through_refs_names(blocks, parsed, @entry) -> false,
+                !store_refs_constraints_through_refs_lifetimes(blocks, parsed, @entry) -> false,
+                _ -> {
+                    publish_entry(@mutable blocks[block], slot, entry);
+                    blocks[0].packed_count = index + 1;
+                    true
+                }
+            }
+        }
+    }
+}
+
+public machine read(
+    blocks: @[Block],
+    index: u64,
+    page: @mutable |syntax|::ParsedText
+) -> bool {
+    let block: u64 = index / FILES_PER_BLOCK;
+    let slot: u64 = index % FILES_PER_BLOCK;
+    transition {
+        blocks.length == 0 -> false,
+        blocks[0].packed_count == 0 && index < blocks.length -> {
+            let empty: DirectoryEntry = DirectoryEntry { .. };
+            let entry: DirectoryEntry = describe(blocks[index].file, @blocks[index].parsed, @empty);
+            transition blocks[index].parsed.roots.tables.text.count == 1 {
+                true -> restore(@blocks[index..], page, @entry),
+                false -> false
+            }
+        },
+        index >= blocks[0].packed_count || block >= blocks.length || slot >= blocks[block].entries.length -> false,
+        _ -> {
+            let entry: DirectoryEntry = directory_entry(@blocks[block], slot);
+            restore(blocks, page, @entry)
+        }
+    }
+}
+
+machine restore(
+    blocks: @[Block],
+    page: @mutable |syntax|::ParsedText,
+    entry: @DirectoryEntry
+) -> bool {
+    transition {
+        entry.source.generation == 0 -> false,
+        entry.roots_members.len > 4294967295u64 -> false,
+        entry.roots_signatures_items.len > 4294967295u64 -> false,
+        entry.roots_conformances_items.len > 4294967295u64 -> false,
+        entry.roots_clauses_realizations.len > 4294967295u64 -> false,
+        entry.roots_clauses_items.len > 4294967295u64 -> false,
+        entry.roots_clauses_facts.len > 4294967295u64 -> false,
+        entry.roots_parameters_callbacks.len > 4294967295u64 -> false,
+        entry.roots_parameters_items.len > 4294967295u64 -> false,
+        entry.trees_generics_lifetimes.len > 4294967295u64 -> false,
+        entry.trees_generics_types.len > 4294967295u64 -> false,
+        entry.trees_mathematics_types.len > 4294967295u64 -> false,
+        entry.trees_mathematics_parameters.len > 4294967295u64 -> false,
+        entry.trees_nested_machines_items.len > 4294967295u64 -> false,
+        entry.expr_subjects.len > 4294967295u64 -> false,
+        entry.expr_patterns.len > 4294967295u64 -> false,
+        entry.expr_match_fields.len > 4294967295u64 -> false,
+        entry.expr_arms.len > 4294967295u64 -> false,
+        entry.expr_expression_handles.len > 4294967295u64 -> false,
+        entry.expr_path_members.len > 4294967295u64 -> false,
+        entry.expr_fields.len > 4294967295u64 -> false,
+        entry.expr_evidence.len > 4294967295u64 -> false,
+        entry.expr_static_arguments.len > 4294967295u64 -> false,
+        entry.expr_lifetimes.len > 4294967295u64 -> false,
+        entry.flow_assembly_graphs.len > 4294967295u64 -> false,
+        entry.flow_assembly_blocks.len > 4294967295u64 -> false,
+        entry.flow_assembly_instructions.len > 4294967295u64 -> false,
+        entry.flow_assembly_operands.len > 4294967295u64 -> false,
+        entry.flow_assembly_facts.len > 4294967295u64 -> false,
+        entry.flow_assembly_registers.len > 4294967295u64 -> false,
+        entry.flow_handles.len > 4294967295u64 -> false,
+        entry.flow_block_statements.len > 4294967295u64 -> false,
+        entry.flow_dispatches_items.len > 4294967295u64 -> false,
+        entry.flow_dispatches_subjects.len > 4294967295u64 -> false,
+        entry.flow_dispatches_arms.len > 4294967295u64 -> false,
+        entry.flow_dispatches_patterns.len > 4294967295u64 -> false,
+        entry.flow_dispatches_outcome_proof_selectors.len > 4294967295u64 -> false,
+        entry.flow_statements.len > 4294967295u64 -> false,
+        entry.flow_targets.len > 4294967295u64 -> false,
+        entry.flow_selectors.len > 4294967295u64 -> false,
+        !load_tokens_decoded_bytes_through_roots_conformances_items(blocks, page, entry) -> false,
+        !load_roots_clauses_realizations_through_roots_parameters_items(blocks, page, entry) -> false,
+        !load_roots_qualifiers_rows_through_trees_mathematics_types(blocks, page, entry) -> false,
+        !load_trees_mathematics_parameters_through_trees_capability_members(blocks, page, entry) -> false,
+        !load_trees_nested_machines_items_through_expr_qualifiers(blocks, page, entry) -> false,
+        !load_expr_nodes_through_expr_fields(blocks, page, entry) -> false,
+        !load_expr_evidence_through_flow_assembly_blocks(blocks, page, entry) -> false,
+        !load_flow_assembly_instructions_through_flow_block_statements(blocks, page, entry) -> false,
+        !load_flow_dispatches_items_through_flow_statements(blocks, page, entry) -> false,
+        !load_flow_targets_through_refs_names(blocks, page, entry) -> false,
+        !load_refs_constraints_through_refs_lifetimes(blocks, page, entry) -> false,
+        _ -> {
+            page.roots.tables.text.count = 1;
+            page.roots.tables.text.sources[0] = entry.source;
+            page.tokens.decoded_byte_len = entry.tokens_decoded_bytes.len;
+            page.roots.count = entry.roots_items.len;
+            page.roots.used = entry.roots_members.len as u32;
+            page.roots.import_count = entry.roots_imports.len;
+            page.roots.signatures.used = entry.roots_signatures_items.len as u32;
+            page.roots.conformances.used = entry.roots_conformances_items.len as u32;
+            page.roots.clauses.realization_count = entry.roots_clauses_realizations.len as u32;
+            page.roots.clauses.used = entry.roots_clauses_items.len as u32;
+            page.roots.clauses.fact_count = entry.roots_clauses_facts.len as u32;
+            page.roots.parameters.callback_count = entry.roots_parameters_callbacks.len as u32;
+            page.roots.parameters.used = entry.roots_parameters_items.len as u32;
+            page.roots.qualifiers.used = entry.roots_qualifiers_rows.len;
+            page.roots.tables.retired_members.count = entry.trees_retired_members_values.len;
+            page.roots.tables.retired_payload_fields.count = entry.trees_retired_payload_fields_values.len;
+            page.roots.tables.generics.lifetime_count = entry.trees_generics_lifetimes.len as u32;
+            page.roots.tables.generics.type_count = entry.trees_generics_types.len as u32;
+            page.roots.tables.mathematics.used.types = entry.trees_mathematics_types.len as u32;
+            page.roots.tables.mathematics.used.parameters = entry.trees_mathematics_parameters.len as u32;
+            page.roots.tables.data_member_count = entry.trees_data_members.len;
+            page.roots.tables.inline_data_count = entry.trees_inline_data_defs.len;
+            page.roots.tables.inline_data_member_count = entry.trees_inline_data_members.len;
+            page.roots.tables.payload_field_count = entry.trees_payload_fields.len;
+            page.roots.tables.capability_member_count = entry.trees_capability_members.len;
+            page.roots.tables.nested_machines.used = entry.trees_nested_machines_items.len as u32;
+            page.roots.tables.expressions.subject_count = entry.expr_subjects.len as u32;
+            page.roots.tables.expressions.pattern_count = entry.expr_patterns.len as u32;
+            page.roots.tables.expressions.match_field_count = entry.expr_match_fields.len as u32;
+            page.roots.tables.expressions.arm_count = entry.expr_arms.len as u32;
+            page.roots.tables.expressions.qualifier_count = entry.expr_qualifiers.len;
+            page.roots.tables.expressions.count = entry.expr_nodes.len;
+            page.roots.tables.expressions.handle_count = entry.expr_expression_handles.len as u32;
+            page.roots.tables.expressions.path_count = entry.expr_path_members.len as u32;
+            page.roots.tables.expressions.path_text.owned_len = entry.expr_path_text_owned_bytes.len;
+            page.roots.tables.expressions.field_count = entry.expr_fields.len as u32;
+            page.roots.tables.expressions.evidence_count = entry.expr_evidence.len as u32;
+            page.roots.tables.expressions.static_count = entry.expr_static_arguments.len as u32;
+            page.roots.tables.expressions.lifetime_count = entry.expr_lifetimes.len as u32;
+            page.roots.tables.statements.assembly.used.graphs = entry.flow_assembly_graphs.len as u32;
+            page.roots.tables.statements.assembly.used.blocks = entry.flow_assembly_blocks.len as u32;
+            page.roots.tables.statements.assembly.used.instructions = entry.flow_assembly_instructions.len as u32;
+            page.roots.tables.statements.assembly.used.operands = entry.flow_assembly_operands.len as u32;
+            page.roots.tables.statements.assembly.used.facts = entry.flow_assembly_facts.len as u32;
+            page.roots.tables.statements.assembly.used.registers = entry.flow_assembly_registers.len as u32;
+            page.roots.tables.statements.handle_count = entry.flow_handles.len as u32;
+            page.roots.tables.statements.block_count = entry.flow_block_statements.len as u32;
+            page.roots.tables.statements.dispatches.used.count = entry.flow_dispatches_items.len as u32;
+            page.roots.tables.statements.dispatches.used.subjects = entry.flow_dispatches_subjects.len as u32;
+            page.roots.tables.statements.dispatches.used.arms = entry.flow_dispatches_arms.len as u32;
+            page.roots.tables.statements.dispatches.used.patterns = entry.flow_dispatches_patterns.len as u32;
+            page.roots.tables.statements.dispatches.used.outcome_proof_selectors = entry.flow_dispatches_outcome_proof_selectors.len as u32;
+            page.roots.tables.statements.count = entry.flow_statements.len as u32;
+            page.roots.tables.statements.target_count = entry.flow_targets.len as u32;
+            page.roots.tables.statements.selector_count = entry.flow_selectors.len as u32;
+            page.roots.tables.statements.generated_names.owned_len = entry.flow_generated_names_owned_bytes.len;
+            page.roots.tables.type_references.generated_names.owned_len = entry.refs_generated_names_owned_bytes.len;
+            page.roots.tables.type_references.count = entry.refs_nodes.len;
+            page.roots.tables.type_references.used = entry.refs_names.len;
+            page.roots.tables.type_references.constraint_count = entry.refs_constraints.len;
+            page.roots.tables.type_references.argument_count = entry.refs_arguments.len;
+            page.roots.tables.type_references.lifetime_count = entry.refs_lifetimes.len;
+            true
+        }
+    }
+}
+
+// A reused slab can still hold a previous batch when there are no imports.
+public machine prefix(
+    blocks: @[Block],
+    files: u64
+) -> @[Block] {
+    transition {
+        files == 0 -> @blocks[..0],
+        blocks.length > 0 && blocks[0].packed_count == 0 && files <= blocks.length -> @blocks[..files],
+        _ -> blocks
+    }
+}
+
+machine directory_entry(
+    block: @Block,
+    slot: u64
+) -> DirectoryEntry
+    requires slot < FILES_PER_BLOCK {
+    block.entries[slot]
+}
+
+machine publish_entry(
+    block: @mutable Block,
+    slot: u64,
+    entry: DirectoryEntry
+)
+    requires slot < FILES_PER_BLOCK {
+    block.entries[slot] = entry;
+}

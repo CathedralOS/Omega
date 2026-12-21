@@ -112,7 +112,7 @@ machine compare(
                     first.headers_only = false;
                     output[0].headers_only = false;
                     bindings[0].headers_only = false;
-                    output[1].headers_only = false;
+                    output[1].ranges[0].headers_only = false;
                     mutable rejected: |prep|::PreparedSyntaxSideTable;
                     mutable invalid: [|prepare|::PreparedPage; 2];
                     check(|prepare|::prepare_with_entry(
@@ -198,8 +198,8 @@ machine compare(
                         @mutable typed,
                         @mutable output[..]
                     ) in |type_batch|::ModuleResult::Complete);
-                    check(output[0].headers_only && output[1].headers_only && output[0].source_id == 0 && output[1].source_id == 1);
-                    check(output[0].generation == 7 && output[1].generation == 8 && output[0].module_scope != output[1].module_scope);
+                    check(output[0].headers_only && output[1].ranges[0].headers_only && output[0].source_id == 0 && output[1].ranges[0].source_id == 1);
+                    check(output[0].generation == 7 && output[1].ranges[0].generation == 8 && output[0].module_scope != output[1].ranges[0].module_scope);
                     match expected in Outcome::ReferencedTerm {
                         true -> {
                             let used: u64 = bindings[0].root_syms[1] as u64;
@@ -268,7 +268,7 @@ machine compare(
                             match expected {
                                 Outcome::Complete -> {
                                     check(verdict in |type_batch|::ModuleResult::Complete);
-                                    check(!output[0].headers_only && !output[1].headers_only);
+                                    check(!output[0].headers_only && !output[1].ranges[0].headers_only);
                                     check(|prepare|::prepare_with_entry(
                                         @pages[0].parsed.roots,
                                         @first,

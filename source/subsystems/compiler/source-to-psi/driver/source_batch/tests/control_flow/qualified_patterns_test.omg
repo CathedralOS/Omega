@@ -93,10 +93,11 @@ machine fixture(
             let idle: u32 = |side|::find_child_by_name_and_kind(@symbols, mode, |side|::lookup_name_id(@symbols.names, "Idle"), |side|::KIND_VARIANT);
             check(mode != 0 && ready != 0 && idle != 0 && ready != idle);
             let count: u64 = pages[0].parsed.roots.tables.expressions.count;
-            match count <= first.expr_syms.length {
+            |resolve_batch|::load_binding(@first, @mutable symbols);
+            match count <= symbols.expr_syms.length {
                 true -> {
-                    check(contains (@first.expr_syms[..count], ready, 0));
-                    check(contains (@first.expr_syms[..count], idle, 0));
+                    check(contains (@symbols.expr_syms[..count], ready, 0));
+                    check(contains (@symbols.expr_syms[..count], idle, 0));
                 },
                 false -> {
                     crash Trap;

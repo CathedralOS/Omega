@@ -1,6 +1,7 @@
 // Shared Stage 03 declaration and body passes for one resolved module.
 // See lowerer/lowerer.rs in symbol-resolved-trees-to-typed-trees.
 use driver/source_batch/parse_source_batch.omg as batch;
+use driver/source_batch/packed_syntax.omg as packed;
 use driver/source_batch/byte_domains.omg;
 use driver/source_batch/semantics/trait_arguments.omg;
 use driver/source_batch/semantics/declared_boundary_types.omg as declared;
@@ -981,7 +982,23 @@ machine root_symbol(
 
 // The type pool and symbol-indexed information belong to the module.
 // These slots instead belong to the syntax tree of one source.
+public data TypedRange {
+    start: u64;
+    len: u64;
+    headers_only: bool;
+    member_owner: u32;
+    source_id: u64;
+    generation: u32;
+    module_scope: u32;
+    static_types: [u32; |values|::STATIC_ARGUMENT_CAPACITY];
+    type_ref_types: [u32; |tside|::MAX_TYPE_REF_TYPES];
+    fact_indices: [|rel|::PageHandleSpan; |machine_decl|::CONTRACT_ROW_CAPACITY];
+    fact_values: [|rel|::PageHandle; |machine_decl|::CONTRACT_ROW_CAPACITY];
+    fact_targets: [u32; |machine_decl|::CONTRACT_ROW_CAPACITY];
+}
+
 public data TypedPage {
+    ranges: [TypedRange; |batch|::RANGES_PER_BLOCK];
     headers_only: bool;
     member_owner: u32;
     source_id: u64;
@@ -1023,10 +1040,37 @@ data Pass [copy] {
 
 // Only the active page varies. Declaration identities, signatures and the
 // type pool stay in their original module throughout later passes.
+public data ActiveBinding {
+    module_scope: u32;
+    static_syms: [u32; |values|::STATIC_ARGUMENT_CAPACITY];
+    type_syms: [u32; |rside|::MAX_TYPE_SYMS];
+    local_syms: [u32; |rside|::MAX_LOCAL_SYMS];
+    result_owner: [u32; |rside|::MAX_EXPR_SYMS];
+    expr_syms: [u32; |rside|::MAX_EXPR_SYMS];
+    call_routes: [|rside|::CallRoute; |rside|::MAX_EXPR_SYMS];
+    scalar_guarantee_owner: [u32; |machine_decl|::CONTRACT_ROW_CAPACITY];
+    fact_syms: [u32; |machine_decl|::CONTRACT_ROW_CAPACITY];
+}
+
+public machine restore_binding(
+    saved: @ActiveBinding,
+    resolved: @mutable |rside|::ResolvedSyntaxSideTable
+) {
+    resolved.active_module = saved.module_scope;
+    resolved.static_syms = saved.static_syms;
+    resolved.type_syms = saved.type_syms;
+    resolved.local_syms = saved.local_syms;
+    resolved.result_owner = saved.result_owner;
+    resolved.expr_syms = saved.expr_syms;
+    resolved.call_routes = saved.call_routes;
+    resolved.scalar_guarantee_owner = saved.scalar_guarantee_owner;
+    resolved.fact_syms = saved.fact_syms;
+}
+
 public machine current_binding(
     resolved: @|rside|::ResolvedSyntaxSideTable
-) -> |resolve_batch|::ResolvedPage {
-    |resolve_batch|::ResolvedPage {
+) -> ActiveBinding {
+    ActiveBinding {
         module_scope: resolved.active_module,
         static_syms: resolved.static_syms,
         type_syms: resolved.type_syms,
@@ -1035,8 +1079,7 @@ public machine current_binding(
         expr_syms: resolved.expr_syms,
         call_routes: resolved.call_routes,
         scalar_guarantee_owner: resolved.scalar_guarantee_owner,
-        fact_syms: resolved.fact_syms,
-        ..
+        fact_syms: resolved.fact_syms
     }
 }
 
@@ -1244,10 +1287,10 @@ machine type_imports(
         entry_binding.headers_only != headers_only || (!headers_only && entry_binding.member_owner != 0) ->
             ModuleResult::InvalidPage { source_id: entry_binding.source_id },
         !|rside|::is_ok(resolved) -> ModuleResult::ResolutionFailed,
-        additional.length != bindings.length || output.length <= additional.length -> ModuleResult::Capacity,
+        |packed|::length(additional) != bindings.length || output.length == 0 || (bindings.length > 0 && output.length == 1) -> ModuleResult::Capacity,
         _ -> {
             |type_declarations|::init_typed_side_table(resolved, typed);
-            let saved: |resolve_batch|::ResolvedPage = current_binding(resolved);
+            let saved: ActiveBinding = current_binding(resolved);
             let phases: [Pass; 4] = [
                 Pass::Aliases,
                 Pass::Members,
@@ -1255,7 +1298,7 @@ machine type_imports(
                 Pass::Bodies { headers_only: headers_only }
             ];
             let result: ModuleResult = run(entry, roots, entry_binding, bytes, additional, bindings, resolved, typed, output, @phases[..], 0);
-            load_binding(@saved, resolved);
+            restore_binding(@saved, resolved);
             let empty: TypedPage = TypedPage { .. };
             load_page(@empty, typed);
             result
@@ -1275,7 +1318,7 @@ machine type_imports(
         phases: @[Pass],
         phase: u64
     ) -> ModuleResult
-        requires phase <= phases.length && additional.length == bindings.length && additional.length < output.length
+        requires phase <= phases.length && output.length > 0
         terminates by phases.length - phase {
         transition phase < phases.length {
             false -> {
@@ -1290,7 +1333,7 @@ machine type_imports(
                 transition first in ModuleResult::Complete {
                     false -> first,
                     true -> {
-                        let rest: ModuleResult = walk(bytes, additional, bindings, resolved, typed, output, phases[phase], 0);
+                        let rest: ModuleResult = walk(bytes, additional, bindings, resolved, typed, output, phases[phase], 0, 0);
                         transition rest in ModuleResult::Complete {
                             false -> rest,
                             true -> run(entry, roots, entry_binding, bytes, additional, bindings, resolved, typed, output, phases, phase + 1)
@@ -1309,18 +1352,24 @@ machine type_imports(
         typed: @mutable |tside|::TypedSyntaxSideTable,
         output: @mutable [TypedPage],
         phase: Pass,
-        index: u64
+        index: u64,
+        offset: u64
     ) -> ModuleResult
-        requires index <= additional.length && additional.length == bindings.length && additional.length < output.length
-        terminates by additional.length - index {
-        transition index < additional.length {
+        requires index <= bindings.length && output.length > 0
+        terminates by bindings.length - index {
+        transition index < bindings.length {
             false -> ModuleResult::Complete,
             true -> {
-                let id: u64 = additional[index].file.source_id.index;
-                let start: u64 = additional[index].file.source.start;
-                let len: u64 = additional[index].file.source.len;
-                transition bindings[index].member_owner == 0 && bindings[index].headers_only == output[0].headers_only && start <= bytes.length
-                        && id == bindings[index].source_id && id > output[index].source_id && bindings[index].generation > output[index].generation {
+                let id: u64 = |packed|::source_file(additional, index).source_id.index;
+                let prior: PageIdentity = identity(@output[..], index);
+                mutable restored: |batch|::ParsedSource;
+                let loaded: bool = |packed|::read(additional, index, @mutable restored.parsed);
+                let count: u64 = restored.parsed.roots.tables.expressions.count;
+                let start: u64 = |packed|::source_file(additional, index).source.start;
+                let len: u64 = |packed|::source_file(additional, index).source.len;
+                transition loaded && bindings[index].member_owner == 0 && bindings[index].headers_only == output[0].headers_only && start <= bytes.length
+                        && id == bindings[index].source_id && prior.present && id > prior.source_id && bindings[index].generation > prior.generation
+                        && offset <= 18446744073709551615u64 - count {
                     false -> ModuleResult::InvalidPage { source_id: id },
                     true -> {
                         let tail: @[u8] = @bytes[start..bytes.length];
@@ -1330,7 +1379,10 @@ machine type_imports(
                                 let scope: u64 = bindings[index].module_scope as u64;
                                 match phase in Pass::Aliases && scope != 0 && scope <= typed.numeric_policy_modules.length {
                                     true -> {
-                                        typed.numeric_policy_modules[scope - 1] = |installed|::is_numeric_policy(bytes, additional[index].file);
+                                        typed.numeric_policy_modules[scope - 1] = |installed|::is_numeric_policy(
+                                            bytes,
+                                            |packed|::source_file(additional, index)
+                                        );
                                     },
                                     false -> {}
                                 };
@@ -1338,7 +1390,7 @@ machine type_imports(
                                     true -> {
                                         let module: u32 = bindings[index].module_scope;
                                         match {
-                                            |installed|::is_content(bytes, additional[index].file) -> {
+                                            |installed|::is_content(bytes, |packed|::source_file(additional, index)) -> {
                                                 typed.projection.content = |rside|::find_child_by_name_and_kind(
                                                     resolved,
                                                     module,
@@ -1352,7 +1404,7 @@ machine type_imports(
                                                     |rside|::KIND_DATA
                                                 );
                                             },
-                                            |installed|::is_nat(bytes, additional[index].file) -> {
+                                            |installed|::is_nat(bytes, |packed|::source_file(additional, index)) -> {
                                                 typed.projection.natural = |rside|::find_child_by_name_and_kind(
                                                     resolved,
                                                     module,
@@ -1365,22 +1417,231 @@ machine type_imports(
                                     },
                                     false -> {}
                                 };
-                                let result: ModuleResult = visit(
+                                let result: ModuleResult = visit_packed(
                                     @tail[..len],
-                                    @additional[index].parsed.roots,
+                                    @restored.parsed.roots,
                                     @bindings[index],
                                     phase,
                                     resolved,
                                     typed,
-                                    @mutable output[index + 1]
+                                    @mutable output[1..],
+                                    index,
+                                    offset
                                 );
                                 transition result in ModuleResult::Complete {
-                                    true -> walk(bytes, additional, bindings, resolved, typed, output, phase, index + 1),
+                                    true -> walk(bytes, additional, bindings, resolved, typed, output, phase, index + 1, offset + count),
                                     false -> result
                                 }
                             }
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+public data PageIdentity [copy] {
+    present: bool;
+    source_id: u64;
+    generation: u32;
+    module_scope: u32;
+    headers_only: bool;
+    member_owner: u32;
+}
+
+// Index zero is the independently reloadable entry. Directory slots for
+// imports are separate from the expression rows they describe.
+public machine identity(
+    pages: @[TypedPage],
+    index: u64
+) -> PageIdentity {
+    transition {
+        pages.length == 0 -> PageIdentity { .. },
+        index == 0 ->
+            PageIdentity {
+                present: true,
+                source_id: pages[0].source_id,
+                generation: pages[0].generation,
+                module_scope: pages[0].module_scope,
+                headers_only: pages[0].headers_only,
+                member_owner: pages[0].member_owner
+            },
+        _ -> {
+            let block: u64 = 1 + (index - 1) / |batch|::RANGES_PER_BLOCK;
+            let slot: u64 = (index - 1) % |batch|::RANGES_PER_BLOCK;
+            transition block < pages.length && slot < pages[block].ranges.length {
+                false -> PageIdentity { .. },
+                true -> {
+                    let storage: @TypedPage = @pages[block];
+                    PageIdentity {
+                        present: true,
+                        source_id: storage.ranges[slot].source_id,
+                        generation: storage.ranges[slot].generation,
+                        module_scope: storage.ranges[slot].module_scope,
+                        headers_only: storage.ranges[slot].headers_only,
+                        member_owner: storage.ranges[slot].member_owner
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine unpack(
+    blocks: @[TypedPage],
+    index: u64,
+    start: u64,
+    count: u64,
+    page: @mutable TypedPage
+) -> bool {
+    let block: u64 = index / |batch|::RANGES_PER_BLOCK;
+    let slot: u64 = index % |batch|::RANGES_PER_BLOCK;
+    transition {
+        block >= blocks.length || slot >= blocks[block].ranges.length || count > page.expr_types.length -> false,
+        _ -> {
+            let storage: @TypedPage = @blocks[block];
+            transition {
+                storage.ranges[slot].start != start || storage.ranges[slot].len != count || start > 18446744073709551615u64 - count -> false,
+                _ -> {
+                    page.expr_types = zero_value::<[u32; |tside|::MAX_EXPR_TYPES]>();
+                    page.member_fields = zero_value::<[u32; |tside|::MAX_EXPR_TYPES]>();
+                    page.selection_ids = zero_value::<[u32; |tside|::MAX_EXPR_TYPES]>();
+                    page.call_targets = zero_value::<[u32; |tside|::MAX_EXPR_TYPES]>();
+                    page.inferred_calls = zero_value::<[u32; |tside|::MAX_EXPR_TYPES]>();
+                    page.default_trait_applications = zero_value::<[u32; |tside|::MAX_EXPR_TYPES]>();
+                    page.membership_domains = zero_value::<[u32; |tside|::MAX_EXPR_TYPES]>();
+                    page.expr_meaning_kinds = zero_value::<[u8; |tside|::MAX_EXPR_TYPES]>();
+                    page.expr_result_routes = zero_value::<[u8; |tside|::MAX_EXPR_TYPES]>();
+                    page.headers_only = storage.ranges[slot].headers_only;
+                    page.member_owner = storage.ranges[slot].member_owner;
+                    page.source_id = storage.ranges[slot].source_id;
+                    page.generation = storage.ranges[slot].generation;
+                    page.module_scope = storage.ranges[slot].module_scope;
+                    page.static_types = storage.ranges[slot].static_types;
+                    page.type_ref_types = storage.ranges[slot].type_ref_types;
+                    page.fact_indices = storage.ranges[slot].fact_indices;
+                    page.fact_values = storage.ranges[slot].fact_values;
+                    page.fact_targets = storage.ranges[slot].fact_targets;
+                    read_rows(blocks, page, start, count, 0)
+                }
+            }
+        }
+    }
+}
+
+machine read_rows(
+    blocks: @[TypedPage],
+    page: @mutable TypedPage,
+    start: u64,
+    count: u64,
+    index: u64
+) -> bool
+    requires index <= count
+    terminates by count - index {
+    transition {
+        index == count -> true,
+        index >= |tside|::MAX_EXPR_TYPES || start > 18446744073709551615u64 - index -> false,
+        _ -> {
+            let position: u64 = start + index;
+            let block: u64 = position / |tside|::MAX_EXPR_TYPES;
+            let slot: u64 = position % |tside|::MAX_EXPR_TYPES;
+            transition block < blocks.length && slot < |tside|::MAX_EXPR_TYPES {
+                false -> false,
+                true -> {
+                    let storage: @TypedPage = @blocks[block];
+                    page.expr_types[index] = storage.expr_types[slot];
+                    page.member_fields[index] = storage.member_fields[slot];
+                    page.selection_ids[index] = storage.selection_ids[slot];
+                    page.call_targets[index] = storage.call_targets[slot];
+                    page.inferred_calls[index] = storage.inferred_calls[slot];
+                    page.default_trait_applications[index] = storage.default_trait_applications[slot];
+                    page.membership_domains[index] = storage.membership_domains[slot];
+                    page.expr_meaning_kinds[index] = storage.expr_meaning_kinds[slot];
+                    page.expr_result_routes[index] = storage.expr_result_routes[slot];
+                    read_rows(blocks, page, start, count, index + 1)
+                }
+            }
+        }
+    }
+}
+
+machine write_rows(
+    blocks: @mutable [TypedPage],
+    page: @TypedPage,
+    start: u64,
+    count: u64,
+    index: u64
+) -> bool
+    requires index <= count
+    terminates by count - index {
+    transition {
+        index == count -> true,
+        index >= |tside|::MAX_EXPR_TYPES || start > 18446744073709551615u64 - index -> false,
+        _ -> {
+            let position: u64 = start + index;
+            let block: u64 = position / |tside|::MAX_EXPR_TYPES;
+            let slot: u64 = position % |tside|::MAX_EXPR_TYPES;
+            transition block < blocks.length && slot < |tside|::MAX_EXPR_TYPES {
+                false -> false,
+                true -> {
+                    let storage: @mutable TypedPage = @mutable blocks[block];
+                    storage.expr_types[slot] = page.expr_types[index];
+                    storage.member_fields[slot] = page.member_fields[index];
+                    storage.selection_ids[slot] = page.selection_ids[index];
+                    storage.call_targets[slot] = page.call_targets[index];
+                    storage.inferred_calls[slot] = page.inferred_calls[index];
+                    storage.default_trait_applications[slot] = page.default_trait_applications[index];
+                    storage.membership_domains[slot] = page.membership_domains[index];
+                    storage.expr_meaning_kinds[slot] = page.expr_meaning_kinds[index];
+                    storage.expr_result_routes[slot] = page.expr_result_routes[index];
+                    write_rows(blocks, page, start, count, index + 1)
+                }
+            }
+        }
+    }
+}
+
+machine visit_packed(
+    source: @[u8],
+    roots: @|parser|::ParsedRootItems,
+    binding: @|resolve_batch|::ResolvedPage,
+    phase: Pass,
+    resolved: @mutable |rside|::ResolvedSyntaxSideTable,
+    typed: @mutable |tside|::TypedSyntaxSideTable,
+    blocks: @mutable [TypedPage],
+    index: u64,
+    start: u64
+) -> ModuleResult {
+    let count: u64 = roots.tables.expressions.count;
+    let block: u64 = index / |batch|::RANGES_PER_BLOCK;
+    let slot: u64 = index % |batch|::RANGES_PER_BLOCK;
+    mutable page: TypedPage;
+    transition {
+        block >= blocks.length || slot >= blocks[block].ranges.length || count > page.expr_types.length || start > 18446744073709551615u64 - count ->
+            ModuleResult::Capacity,
+        !(phase in Pass::Aliases) && (!unpack(@blocks[..], index, start, count, @mutable page) || page.source_id != binding.source_id || page.generation != binding.generation || page.module_scope != binding.module_scope || page.headers_only != binding.headers_only || page.member_owner != binding.member_owner) ->
+            ModuleResult::InvalidPage { source_id: binding.source_id },
+        _ -> {
+            let result: ModuleResult = visit(source, roots, binding, phase, resolved, typed, @mutable page);
+            transition {
+                !(result in ModuleResult::Complete) -> result,
+                !write_rows(blocks, @page, start, count, 0) -> ModuleResult::Capacity,
+                _ -> {
+                    let storage: @mutable TypedPage = @mutable blocks[block];
+                    storage.ranges[slot].start = start;
+                    storage.ranges[slot].len = count;
+                    storage.ranges[slot].headers_only = page.headers_only;
+                    storage.ranges[slot].member_owner = page.member_owner;
+                    storage.ranges[slot].source_id = page.source_id;
+                    storage.ranges[slot].generation = page.generation;
+                    storage.ranges[slot].module_scope = page.module_scope;
+                    storage.ranges[slot].static_types = page.static_types;
+                    storage.ranges[slot].type_ref_types = page.type_ref_types;
+                    storage.ranges[slot].fact_indices = page.fact_indices;
+                    storage.ranges[slot].fact_values = page.fact_values;
+                    storage.ranges[slot].fact_targets = page.fact_targets;
+                    result
                 }
             }
         }

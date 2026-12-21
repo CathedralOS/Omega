@@ -11,6 +11,7 @@ use {build_entry}/host/successor_libraries.omg as libraries;
 use {compiler_build_manifest_planner}/manifest_planner.omg as planner;
 use {build_entry}/host/successor_batch.omg as pages;
 use {compiler_source_to_psi}/driver/source_batch/parse_source_batch.omg as batch;
+use {compiler_source_to_psi}/driver/source_batch/packed_syntax.omg as packed;
 use {compiler_source_to_psi}/source-syntax/source_syntax.omg as syntax;
 use {source_admission}/custody.omg;
 use {symbol_table}/source_selection.omg as scope;
@@ -129,14 +130,15 @@ public machine bind(
     ) -> bool
         requires index <= generations.length
         terminates by generations.length - index {
+        mutable restored: |batch|::ParsedSource;
         transition {
             index == generations.length -> true,
-            index >= inputs.files.length || index > additional.length -> false,
+            index >= inputs.files.length || (index > 0 && !|packed|::read(additional, index - 1, @mutable restored.parsed)) -> false,
             _ -> {
                 let length: u64 = inputs.files[index].source.len;
                 let generation: u32 = match index == 0 {
                     true -> identify(entry, length),
-                    false -> identify(@additional[index - 1].parsed, length)
+                    false -> identify(@restored.parsed, length)
                 };
                 transition {
                     (generation as u64) != index +| 1 -> false,

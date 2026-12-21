@@ -1,3 +1,4 @@
+use driver/source_batch/packed_syntax.omg as packed;
 use {omega}/language/core/memory/layout.omg;
 use {prepared_typed_trees_to_lowered_program}/lower/lower_syntax.omg as stage05;
 use {lowered_program_names}/lowered_program_ir.omg as ir;
@@ -90,7 +91,7 @@ public machine test_prepare_calls_across_pages()
     ) in |type_batch|::ModuleResult::Complete);
     mutable prepared: |prep|::PreparedSyntaxSideTable;
     mutable facts: [|prepare|::PreparedPage; 2];
-    output[1].generation = 5;
+    output[1].ranges[0].generation = 5;
     check(|prepare|::prepare_with_entry(
         @pages[0].parsed.roots,
         @bindings[0],
@@ -103,7 +104,7 @@ public machine test_prepare_calls_across_pages()
         @mutable facts[..]
     ) in |prepare|::ModuleResult::InvalidPage);
     check(symbols.expr_syms[0] == |side|::SYMBOL_NONE && typed.expr_types[0] == |types|::TYPE_NONE);
-    output[1].generation = 6;
+    output[1].ranges[0].generation = 6;
     check(|prepare|::prepare_with_entry(
         @pages[0].parsed.roots,
         @bindings[0],
@@ -170,7 +171,7 @@ public machine test_prepare_machine_preconditions_on_their_own_pages()
     mutable prepared: |prep|::PreparedSyntaxSideTable;
     mutable facts: [|prepare|::PreparedPage; 2];
     check(output[0].fact_indices[1].count == 1 && output[0].fact_indices[1].start.generation == 5);
-    check(output[1].fact_indices[1].count == 0 && typed.fact_indices[1].count == 0);
+    check(output[1].ranges[0].fact_indices[1].count == 0 && typed.fact_indices[1].count == 0);
     check(|prepare|::prepare_with_entry(
         @pages[0].parsed.roots,
         @bindings[0],
@@ -1001,9 +1002,9 @@ machine check_returned_layout(
 public machine test_prepared_range_crosses_block_boundary()
     satisfies PrepareSourceBatchTests::run
     crashes? Trap {
-    check(|prepare|::block_count(1) == 1);
-    check(|prepare|::block_count(33) == 2);
-    check(|prepare|::block_count(34) == 3);
+    check(|batch|::block_count(1) == 1);
+    check(|batch|::block_count(33) == 2);
+    check(|batch|::block_count(34) == 3);
     mutable blocks: [|prepare|::PreparedPage; 2];
     mutable page: |prepare|::PreparedPage;
     let last: u64 = |prep|::MAX_PREPARED_EXPRS - 1;
@@ -1024,4 +1025,23 @@ public machine test_prepared_range_crosses_block_boundary()
     check(page.source_id == 7 && page.generation == 11 && page.module_scope == 19);
     check(page.expr_const[0].u64_val == 47 && page.expr_const[1].u64_val == 53);
     check(page.expr_const[2].kind == |prep|::CONST_NONE);
+}
+
+public trait RetainedStorageTests {
+    machine run()
+        crashes? Trap;
+}
+
+// Include the resolution arena even though it lives with the shared
+// symbol table. The directory and unused rows of the last block count too.
+public machine test_retained_storage_budget()
+    satisfies RetainedStorageTests::run
+    crashes? Trap {
+    let files: u64 = 2432;
+    let syntax_bytes: u64 = |packed|::blocks_for(files) *| size_of::<|batch|::ParsedSource>();
+    let resolution_bytes: u64 = files *| size_of::<|resolve_batch|::ResolvedPage>() +| (|side|::RETAINED_EXPRESSIONS *| (8 +| size_of::<|side|::CallRoute>()));
+    let typing_bytes: u64 = |batch|::block_count(files) *| size_of::<|type_batch|::TypedPage>();
+    let preparation_bytes: u64 = |batch|::block_count(files) *| size_of::<|prepare|::PreparedPage>();
+    check(syntax_bytes > 0 && resolution_bytes > 0 && typing_bytes > 0 && preparation_bytes > 0);
+    check(syntax_bytes +| resolution_bytes +| typing_bytes +| preparation_bytes < 2000000000u64);
 }

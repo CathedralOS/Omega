@@ -3,6 +3,7 @@
 use project_build/build_sources.omg as sources;
 use project_build/page_slabs.omg;
 use {compiler_source_to_psi}/driver/source_batch/parse_source_batch.omg as batch;
+use {compiler_source_to_psi}/driver/source_batch/packed_syntax.omg as packed;
 use {build_entry}/host/package_closure.omg as packages;
 use {build_inputs}/dependency_graph.omg as graph;
 use {build_entry}/activation/returned_providers.omg as providers;
@@ -153,11 +154,12 @@ machine resolve_operand_path_with_additional(
     retained: @mutable Retained,
     output: @mutable Operand
 ) -> bool {
+    mutable restored: |batch|::ParsedSource;
     transition {
         source_id >= inputs.retained || source_id >= inputs.files.length -> false,
         source_id == 0u64 -> resolve_operand_in_roots(inputs, root_parsed, source_id, operand, names, is_requirement, retained, output),
-        source_id - 1u64 >= additional.length -> false,
-        _ -> resolve_operand_in_roots(inputs, @additional[source_id - 1u64].parsed.roots, source_id, operand, names, is_requirement, retained, output)
+        !|packed|::read(additional, source_id - 1u64, @mutable restored.parsed) -> false,
+        _ -> resolve_operand_in_roots(inputs, @restored.parsed.roots, source_id, operand, names, is_requirement, retained, output)
     }
 }
 

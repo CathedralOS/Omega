@@ -85,7 +85,7 @@ public machine test_type_shared_aliases_and_independent_roots()
     check(|types|::type_kind(@typed.pool, typed.sym_types[(g - 1) as u64]) == |types|::TY_KIND_MACHINE);
     check(symbols.machine_name_spans[(f - 1) as u64].source_id == 0 && symbols.machine_name_spans[(g - 1) as u64].source_id == 1);
     check(output[0].source_id == 0 && output[0].generation == 5 && output[0].expr_types[0] == |types|::TYPE_U64);
-    check(output[1].source_id == 1 && output[1].generation == 6 && output[1].expr_types[0] == |types|::TYPE_U32);
+    check(output[1].ranges[0].source_id == 1 && output[1].ranges[0].generation == 6 && output[1].expr_types[0] == |types|::TYPE_U32);
     check(symbols.type_syms[0] == |side|::SYMBOL_NONE && typed.expr_types[0] == |types|::TYPE_NONE);
 }
 
@@ -105,8 +105,11 @@ public machine test_postcondition_owners_follow_the_expression_and_fact_pages()
     check(|batch|::parse_selected(@files[..], bytes, @all, 1u32, @mutable pages[..]) in |batch|::BatchResult::Complete);
     check(|resolve_batch|::resolve_module_pages(bytes, @pages[..], @mutable bindings[..], @mutable symbols) in |resolve_batch|::ModuleResult::Complete);
     let owner: u32 = bindings[1].root_syms[0];
-    check(owner != |side|::SYMBOL_NONE && bindings[1].result_owner[0] == owner && bindings[1].scalar_guarantee_owner[0] == owner);
-    check(bindings[0].result_owner[0] == 0 && bindings[0].scalar_guarantee_owner[0] == 0);
+    check(symbols.result_owner[0] == 0 && symbols.scalar_guarantee_owner[0] == 0);
+    |resolve_batch|::load_binding(@bindings[1], @mutable symbols);
+    check(owner != |side|::SYMBOL_NONE && symbols.result_owner[0] == owner && bindings[1].scalar_guarantee_owner[0] == owner);
+    |resolve_batch|::load_binding(@bindings[0], @mutable symbols);
+    check(symbols.result_owner[0] == 0 && bindings[0].scalar_guarantee_owner[0] == 0);
     check(symbols.result_owner[0] == 0 && symbols.scalar_guarantee_owner[0] == 0);
     |type_batch|::load_binding(@bindings[1], @mutable symbols);
     check(|type_batch|::type_with_entry(
@@ -209,7 +212,7 @@ public machine test_type_applied_constructor_slots_per_file()
         @mutable output[..]
     ) in |type_batch|::ModuleResult::Complete);
     check(bindings[0].static_syms[0] != |side|::SYMBOL_NONE && bindings[0].static_syms[0] != bindings[1].static_syms[0]);
-    check(output[0].static_types[0] == |types|::TYPE_U32 && output[1].static_types[0] == |types|::TYPE_U64);
+    check(output[0].static_types[0] == |types|::TYPE_U32 && output[1].ranges[0].static_types[0] == |types|::TYPE_U64);
     check(symbols.static_syms[0] == |side|::SYMBOL_NONE && typed.static_types[0] == |types|::TYPE_NONE);
 }
 
