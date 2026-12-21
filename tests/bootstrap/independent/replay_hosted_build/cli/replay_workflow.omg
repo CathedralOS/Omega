@@ -5071,8 +5071,8 @@ public machine run_full_replay_workflow(
             transition spec_buffer.length <= spec_storage.length {
                 false -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: open_empty_buffer() },
                 true -> {
-                    let args: [@[u8]; 2] = ["rev-parse", @spec_storage[0..spec_buffer.length]];
-                    let git_out: |process_lib|::ProcessRunResult = blocks? |git_ops|::git_run_capture(root_slice, @args[..], "");
+                    let args: [@[u8]; 3] = ["git", "rev-parse", @spec_storage[0..spec_buffer.length]];
+                    let git_out: |process_lib|::ProcessRunResult = blocks? |git_ops|::git_run_capture(root_slice, @args[..]);
                     let {
                         ok as ran,
                         exited,

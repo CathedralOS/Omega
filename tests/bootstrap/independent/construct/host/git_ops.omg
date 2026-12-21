@@ -101,23 +101,58 @@ public machine write_host_file_exact(
     }
 }
 
+// The host resolves the snapshot to an absolute path before capture.
+// Windows Git needs a drive path without the verbatim path prefix.
+machine git_directory(
+    snapshot_dir: @[u8]
+) -> @[u8] {
+    match snapshot_dir.length >= 6u64 && snapshot_dir[0] == 92u8 && snapshot_dir[1] == 92u8 && snapshot_dir[2] == 63u8 && snapshot_dir[3] == 92u8
+            && snapshot_dir[5] == 58u8 {
+        true -> @snapshot_dir[4..snapshot_dir.length],
+        false -> snapshot_dir
+    }
+}
+
+// POSIX spawn uses execve. A bare name would run a file in the checkout.
+// Give env the full command vector and give Windows Git just its arguments.
+machine git_executable(
+    directory: @[u8]
+) -> @[u8] {
+    match directory.length > 0 && directory[0] == 47u8 {
+        true -> "/usr/bin/env",
+        false -> "git"
+    }
+}
+
+machine git_arguments(
+    executable: @[u8],
+    command: @[@[u8]]
+) -> @[@[u8]]
+    crashes? Trap
+    requires command.length > 0 {
+    transition {
+        !|buffer_lib|::bytes_equal(command[0], "git") -> {
+            crash Trap;
+        },
+        |buffer_lib|::bytes_equal(executable, "git") -> @command[1..],
+        _ -> command
+    }
+}
+
 public machine git_run_capture(
     snapshot_dir: @[u8],
-    git_args: @[@[u8]],
-    stdin_bytes: @[u8]
+    command: @[@[u8]]
 ) -> |process_lib|::ProcessRunResult
     blocks?
     terminates?
     reaches |virtual_memory|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+    requires command.length > 0 {
     let git_env: [@[u8]; 1] = ["GIT_NO_REPLACE_OBJECTS=1"];
-    let effective_dir: @[u8] = match snapshot_dir.length >= 6u64 && snapshot_dir[0] == 92u8 && snapshot_dir[1] == 92u8 && snapshot_dir[2] == 63u8
-            && snapshot_dir[3] == 92u8 && snapshot_dir[5] == 58u8 {
-        true -> @snapshot_dir[4..snapshot_dir.length],
-        false -> snapshot_dir
-    };
-    blocks? |process_lib|::execute_process("git", git_args, effective_dir, @git_env[..], stdin_bytes, 120u64)
+    let directory: @[u8] = git_directory(snapshot_dir);
+    let executable: @[u8] = git_executable(directory);
+    blocks? |process_lib|::execute_process(executable, git_arguments(executable, command), directory, @git_env[..], "", 120u64)
 }
 
 public machine is_lower_hex_git_oid(
@@ -187,8 +222,13 @@ public machine check_revision(
                                             false
                                         },
                                         true -> {
-                                            let args: [@[u8]; 3] = ["rev-parse", "--verify", @query_storage[0..query_length]];
-                                            let process_outcome: |process_lib|::ProcessRunResult = blocks? git_run_capture(snapshot_dir, @args[..], "");
+                                            let args: [@[u8]; 4] = [
+                                                "git",
+                                                "rev-parse",
+                                                "--verify",
+                                                @query_storage[0..query_length]
+                                            ];
+                                            let process_outcome: |process_lib|::ProcessRunResult = blocks? git_run_capture(snapshot_dir, @args[..]);
                                             |buffer_lib|::buffer_close(move query_buffer);
                                             let ok_flag: bool8 = process_outcome.ok && process_outcome.exited && process_outcome.exit_code == 0u32;
                                             let trimmed_match: bool8 = match ok_flag {
@@ -253,8 +293,8 @@ public machine resolve_revision(
     reaches |virtual_memory|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
     crashes? Trap
     crashes? Abort {
-    let args: [@[u8]; 3] = ["rev-parse", "--verify", spec];
-    let process_outcome: |process_lib|::ProcessRunResult = blocks? git_run_capture(snapshot_dir, @args[..], "");
+    let args: [@[u8]; 4] = ["git", "rev-parse", "--verify", spec];
+    let process_outcome: |process_lib|::ProcessRunResult = blocks? git_run_capture(snapshot_dir, @args[..]);
     let |process_lib|::ProcessRunResult {
         ok,
         exited,
@@ -427,8 +467,8 @@ public machine snapshot_file(
                                                 BytesOutcome::Failed
                                             },
                                             true -> {
-                                                let args: [@[u8]; 3] = ["cat-file", "blob", @slice_storage[0..slice_length]];
-                                                let process_outcome: |process_lib|::ProcessRunResult = blocks? git_run_capture(snapshot_dir, @args[..], "");
+                                                let args: [@[u8]; 4] = ["git", "cat-file", "blob", @slice_storage[0..slice_length]];
+                                                let process_outcome: |process_lib|::ProcessRunResult = blocks? git_run_capture(snapshot_dir, @args[..]);
                                                 |buffer_lib|::buffer_close(move spec_buffer);
                                                 let |process_lib|::ProcessRunResult {
                                                     ok,
@@ -523,7 +563,7 @@ public machine blob_reader_fetch_sized(
                             BlobBatchOutcome::Ok { blobs_arena: move empty_blobs, spans_rows: move empty_spans }
                     }
             },
-        false -> blocks? fetch_interactive_batch(snapshot_dir, oids_newline_bytes, min_read, min_blobs, min_spans)
+        false -> blocks? spawn_cat_file(git_directory(snapshot_dir), oids_newline_bytes, min_read, min_blobs, min_spans)
     }
 
     machine spawn_cat_file(
@@ -538,35 +578,23 @@ public machine blob_reader_fetch_sized(
         reaches |virtual_memory|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
         crashes? Trap
         crashes? Abort {
-        let args: [@[u8]; 2] = ["cat-file", "--batch"];
+        let args: [@[u8]; 3] = ["git", "cat-file", "--batch"];
         let git_env: [@[u8]; 1] = ["GIT_NO_REPLACE_OBJECTS=1"];
         let stdio_config: |console_process|::StdioConfig = |console_process|::StdioConfig {
             stdin: |console_process|::StreamMode::Pipe,
             stdout: |console_process|::StreamMode::Pipe,
             stderr: |console_process|::StreamMode::Pipe
         };
-        transition blocks? |console_process|::ConsoleProcessService::spawn("git", @args[..], working_dir, @git_env[..], stdio_config) {
+        let executable: @[u8] = git_executable(working_dir);
+        transition blocks? |console_process|::ConsoleProcessService::spawn(
+                executable,
+                git_arguments(executable, @args[..]),
+                working_dir,
+                @git_env[..],
+                stdio_config
+            ) {
             |console_process|::SpawnOutcome::Error { .. } -> BlobBatchOutcome::Failed,
             |console_process|::SpawnOutcome::Ok { child } -> blocks? open_buffers_and_stream(move child, oids_newline_bytes, read_cap, blobs_cap, spans_cap)
-        }
-    }
-
-    machine fetch_interactive_batch(
-        snapshot_dir: @[u8],
-        oids_newline_bytes: @[u8],
-        read_cap: u64,
-        blobs_cap: u64,
-        spans_cap: u64
-    ) -> BlobBatchOutcome
-        blocks?
-        terminates?
-        reaches |virtual_memory|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
-        crashes? Trap
-        crashes? Abort {
-        transition snapshot_dir.length >= 6u64 && snapshot_dir[0] == 92u8 && snapshot_dir[1] == 92u8 && snapshot_dir[2] == 63u8 && snapshot_dir[3] == 92u8
-                && snapshot_dir[5] == 58u8 {
-            true -> blocks? spawn_cat_file(@snapshot_dir[4..snapshot_dir.length], oids_newline_bytes, read_cap, blobs_cap, spans_cap),
-            false -> blocks? spawn_cat_file(snapshot_dir, oids_newline_bytes, read_cap, blobs_cap, spans_cap)
         }
     }
 
@@ -1616,8 +1644,8 @@ public machine extract_revision_archive(
             transition blocks? |source_lib|::host_ensure_dir_all(destination_dir) {
                 false -> false,
                 true -> {
-                    let ls_args: [@[u8]; 3] = ["ls-tree", "-rz", revision];
-                    let ls_res: |process_lib|::ProcessRunResult = blocks? git_run_capture(snapshot_dir, @ls_args[..], "");
+                    let ls_args: [@[u8]; 4] = ["git", "ls-tree", "-rz", revision];
+                    let ls_res: |process_lib|::ProcessRunResult = blocks? git_run_capture(snapshot_dir, @ls_args[..]);
                     transition ls_res.ok && ls_res.exited && ls_res.exit_code == 0u32 {
                         false -> {
                             |process_lib|::process_run_result_close(move ls_res);
