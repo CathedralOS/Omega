@@ -55,6 +55,9 @@ const CABI_HEAP_LIMIT: u32 = 0x7FFF_FFFF;
 // tables so untrusted Wasm guests cannot exhaust host memory or descriptors.
 pub(super) const MAXIMUM_WASI_TRANSFER_BYTES: usize = 16 << 20;
 pub(super) const MAXIMUM_WASI_READLINK_BYTES: usize = 4096;
+pub(super) const MAXIMUM_WASI_PATH_BYTES: usize = 65536;
+pub(super) const MAXIMUM_WASI_IOVECS: u32 = 1024;
+pub(super) const MAXIMUM_WASI_POLL_SUBSCRIPTIONS: u32 = 1024;
 const MAXIMUM_WASI_OPEN_FDS: usize = 1024;
 const MAXIMUM_WASI_DIR_STREAMS: usize = 1024;
 const MAXIMUM_WASI_POLLABLES: usize = 1024;
@@ -591,6 +594,9 @@ impl terminal_interpreter::TerminalEffectHandler for WasmImportAdapter<'_> {
 
 // Re-export helpers for filesystem access across Wasm adapters.
 pub(super) fn normalize_rel_path(raw: &str) -> Result<String, i32> {
+    if raw.contains('\0') {
+        return Err(wasi_p1::WASI_EINVAL);
+    }
     let trimmed = raw.trim_start_matches("./");
     let mut parts: Vec<&str> = Vec::new();
     for comp in Path::new(trimmed).components() {
@@ -796,6 +802,9 @@ pub(super) fn read_guest_utf8(
     ptr: u32,
     len: u32,
 ) -> Result<String, i32> {
+    if (len as usize) > MAXIMUM_WASI_PATH_BYTES {
+        return Err(wasi_p1::WASI_ENAMETOOLONG);
+    }
     let bytes = state
         .read_guest(guest_memory, u64::from(ptr), len as usize)
         .map_err(|_| wasi_p1::WASI_EFAULT)?;
@@ -822,6 +831,151 @@ mod tests {
         assert_eq!(normalize_rel_path("../escape"), Err(wasi_p1::WASI_EACCES));
         assert_eq!(normalize_rel_path("/abs"), Err(wasi_p1::WASI_EACCES));
         assert_eq!(normalize_rel_path("a:b"), Err(wasi_p1::WASI_EACCES));
+        assert_eq!(normalize_rel_path("a\0b"), Err(wasi_p1::WASI_EINVAL));
+    }
+
+    struct EmptyGuestMemory;
+
+    impl TerminalGuestMemory for EmptyGuestMemory {
+        fn read_bytes(
+            &mut self,
+            _address: u64,
+            _length: usize,
+        ) -> Result<Option<Vec<u8>>, TerminalEffectRejection> {
+            Ok(None)
+        }
+
+        fn write_bytes(
+            &mut self,
+            _address: u64,
+            _bytes: &[u8],
+        ) -> Result<bool, TerminalEffectRejection> {
+            Ok(false)
+        }
+    }
+
+    #[test]
+    fn wasi_bounds_reject_oversized_paths_iovecs_polls_and_flags() {
+        let mut state = private_wasm_state();
+        let mut memory = EmptyGuestMemory;
+        let u32_ty =
+            semantic_vocabulary::IntegerType::new(semantic_vocabulary::IntegerSign::Unsigned, 32)
+                .unwrap();
+        let i32_ty =
+            semantic_vocabulary::IntegerType::new(semantic_vocabulary::IntegerSign::Signed, 32)
+                .unwrap();
+        let u64_ty =
+            semantic_vocabulary::IntegerType::new(semantic_vocabulary::IntegerSign::Unsigned, 64)
+                .unwrap();
+        let u32_val = |v: u32| TerminalScalarValue::Integer {
+            scalar_type: u32_ty,
+            value: semantic_vocabulary::IntegerValue::Unsigned(u128::from(v)),
+        };
+        let i32_val = |v: i32| TerminalScalarValue::Integer {
+            scalar_type: i32_ty,
+            value: semantic_vocabulary::IntegerValue::Signed(i128::from(v)),
+        };
+        let u64_val = |v: u64| TerminalScalarValue::Integer {
+            scalar_type: u64_ty,
+            value: semantic_vocabulary::IntegerValue::Unsigned(u128::from(v)),
+        };
+
+        assert_eq!(
+            read_guest_utf8(&state, &mut memory, 0, (MAXIMUM_WASI_PATH_BYTES + 1) as u32),
+            Err(wasi_p1::WASI_ENAMETOOLONG)
+        );
+        assert_eq!(
+            wasi_p1::WasiP1Op::PollOneoff
+                .execute(
+                    &mut state,
+                    &mut memory,
+                    &[
+                        u32_val(0),
+                        u32_val(0),
+                        u32_val(MAXIMUM_WASI_POLL_SUBSCRIPTIONS + 1),
+                        u32_val(0),
+                    ],
+                )
+                .unwrap(),
+            i32_result(wasi_p1::WASI_EINVAL).unwrap()
+        );
+        assert_eq!(
+            wasi_p1::WasiP1Op::FdWrite
+                .execute(
+                    &mut state,
+                    &mut memory,
+                    &[
+                        i32_val(1),
+                        u32_val(0),
+                        u32_val(MAXIMUM_WASI_IOVECS + 1),
+                        u32_val(0),
+                    ],
+                )
+                .unwrap(),
+            i32_result(wasi_p1::WASI_EINVAL).unwrap()
+        );
+        assert_eq!(
+            wasi_p1::WasiP1Op::FdRead
+                .execute(
+                    &mut state,
+                    &mut memory,
+                    &[
+                        i32_val(0),
+                        u32_val(0),
+                        u32_val(MAXIMUM_WASI_IOVECS + 1),
+                        u32_val(0),
+                    ],
+                )
+                .unwrap(),
+            i32_result(wasi_p1::WASI_EINVAL).unwrap()
+        );
+        assert_eq!(
+            wasi_p1::WasiP1Op::PathOpen
+                .execute(
+                    &mut state,
+                    &mut memory,
+                    &[
+                        i32_val(3),
+                        i32_val(0),
+                        u32_val(0),
+                        u32_val(0),
+                        i32_val(0x100), // unknown oflags bit
+                        u64_val(0),
+                        u64_val(0),
+                        i32_val(0),
+                        u32_val(0),
+                    ],
+                )
+                .unwrap(),
+            i32_result(wasi_p1::WASI_EINVAL).unwrap()
+        );
+        assert!(
+            wasi_p2::WasiP2Op::CabiCopyBytes
+                .execute(
+                    &mut state,
+                    &mut memory,
+                    &[
+                        u32_val(0),
+                        u32_val(0),
+                        u32_val((MAXIMUM_WASI_TRANSFER_BYTES + 1) as u32),
+                    ],
+                )
+                .is_err()
+        );
+        assert!(
+            wasi_p2::WasiP2Op::StreamBlockingWriteAndFlush
+                .execute(
+                    &mut state,
+                    &mut memory,
+                    &[
+                        u32_val(1),
+                        u32_val(0),
+                        u32_val((MAXIMUM_WASI_TRANSFER_BYTES + 1) as u32),
+                        u32_val(0),
+                    ],
+                )
+                .is_err()
+        );
     }
 
     fn private_wasm_state() -> WasmHostState<'static> {

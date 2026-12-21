@@ -150,6 +150,11 @@ impl WasiP2Op {
                 let dst = scalar_u32(args, 0)?;
                 let src = scalar_u32(args, 1)?;
                 let len = scalar_u32(args, 2)? as usize;
+                if len > MAXIMUM_WASI_TRANSFER_BYTES {
+                    return Err(TerminalEffectRejection::new(
+                        "wasm cabi copy exceeds transfer limit",
+                    ));
+                }
                 if len > 0 {
                     let bytes = state.read_guest(guest_memory, u64::from(src), len)?;
                     state.write_guest(guest_memory, u64::from(dst), &bytes)?;
@@ -187,6 +192,11 @@ impl WasiP2Op {
                 let ptr = scalar_u32(args, 1)?;
                 let len = scalar_u32(args, 2)? as usize;
                 let retptr = scalar_u32(args, 3)?;
+                if len > MAXIMUM_WASI_TRANSFER_BYTES {
+                    return Err(TerminalEffectRejection::new(
+                        "wasm stream write exceeds transfer limit",
+                    ));
+                }
                 let bytes = if len > 0 {
                     state.read_guest(guest_memory, u64::from(ptr), len)?
                 } else {
@@ -295,9 +305,21 @@ impl WasiP2Op {
                 let path_flags = scalar_i32(args, 1)?;
                 let path_ptr = scalar_u32(args, 2)?;
                 let path_len = scalar_u32(args, 3)?;
-                let open_flags = scalar_i32(args, 4)? as u16;
+                let raw_open_flags = scalar_i32(args, 4)?;
                 let desc_flags = scalar_i32(args, 5)?;
                 let retptr = scalar_u32(args, 6)?;
+                let open_flags = match u16::try_from(raw_open_flags) {
+                    Ok(flags) if flags & !0x0F == 0 => flags,
+                    _ => {
+                        state.write_u32(guest_memory, u64::from(retptr), 1)?;
+                        state.write_u32(
+                            guest_memory,
+                            u64::from(retptr) + 4,
+                            wasi_to_p2_err(WASI_EINVAL),
+                        )?;
+                        return Ok(TerminalEffectResult::Unit);
+                    }
+                };
                 let read = (desc_flags & 1) != 0;
                 let write = (desc_flags & 2) != 0;
                 let follow_symlinks = (path_flags & 1) != 0;
@@ -356,7 +378,7 @@ impl WasiP2Op {
             Self::FsWrite => {
                 let desc = scalar_u32(args, 0)?;
                 let buf_ptr = scalar_u32(args, 1)?;
-                let buf_len = scalar_u32(args, 2)? as usize;
+                let buf_len = (scalar_u32(args, 2)? as usize).min(MAXIMUM_WASI_TRANSFER_BYTES);
                 let offset = scalar_u64(args, 3)?;
                 let retptr = scalar_u32(args, 4)?;
                 let data = state.read_guest(guest_memory, u64::from(buf_ptr), buf_len)?;
