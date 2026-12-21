@@ -738,6 +738,47 @@ impl<'a> Permissions<'_, 'a> {
         }
         Ok(())
     }
+    // A shared slice formed here from an opaque native address has no
+    // lending activation. Check reads against the typed formation. A
+    // parameter, captured backing or upgraded loan still needs its lender.
+    fn local_native_slice(&self, machine: MachineId, source: &DescriptorSourceOrigin) -> bool {
+        let DescriptorSourceOrigin::Backing(DescriptorCallOrigin::NativeAddress {
+            machine: owner,
+            opaque: true,
+            parameters,
+            place,
+            carrier,
+            projection,
+            ..
+        }) = source
+        else {
+            return false;
+        };
+        if *owner != machine
+            || !parameters.is_empty()
+            || projection.upgraded_mutability
+            || projection.is_native_enclosing_storage()
+            || !self
+                .descriptor(machine)
+                .is_ok_and(|body| body.place_types.get(place) == Some(carrier))
+        {
+            return false;
+        }
+        let types = self.analysis.type_index();
+        types.find(*carrier).is_some_and(|ty| {
+            ty.shape.native_slice_access() == Some(terminal_psi::StructuralAccess::SharedBorrow)
+                && match ty.shape {
+                    StructuralTypeShape::ElementView { element, .. } => {
+                        boundary_accesses::inline_data(types, element)
+                            && crate::shared_mutation_indexed(types, element, &[])
+                                == crate::SharedMutation::None
+                    }
+                    StructuralTypeShape::ByteSequence(_) => true,
+                    _ => false,
+                }
+        })
+    }
+
     fn query(
         &self,
         machine: MachineId,
@@ -749,6 +790,17 @@ impl<'a> Permissions<'_, 'a> {
                 return Ok(DescriptorContentsQuery::from_location(location));
             }
             DescriptorSourceOrigin::IncomingContents { query, projection } => (query, projection),
+            DescriptorSourceOrigin::Backing(DescriptorCallOrigin::NativeAddress {
+                place,
+                projection,
+                ..
+            }) if self.local_native_slice(machine, origin) => {
+                storage = DescriptorContentsQuery {
+                    root: *place,
+                    steps: Vec::new(),
+                };
+                (&storage, projection)
+            }
             DescriptorSourceOrigin::Backing(DescriptorCallOrigin::Argument {
                 source,
                 projection,
@@ -1656,6 +1708,14 @@ impl<'a> Permissions<'_, 'a> {
                 }
                 None => {}
             }
+            if operation.reads_and_writes().1
+                && self.local_native_slice(subject.machine, &subject.source)
+            {
+                return Err(failure(
+                    subject.machine,
+                    "shared native storage cannot be modified",
+                ));
+            }
             let retained = matches!(subject.source, DescriptorSourceOrigin::OwnerBacking(_));
             visited.insert(subject.clone(), !retained);
             if matches!(
@@ -1862,13 +1922,21 @@ impl<'a> Permissions<'_, 'a> {
                 return false;
             }
             if formal.access == terminal_psi::StructuralAccess::SharedBorrow
-                && types.find(formal.structural_type).is_some_and(|ty| {
-                    matches!(ty.shape, StructuralTypeShape::ByteSequence(carrier)
-                        if carrier.is_shared_readable_view())
-                })
+                && types
+                    .find(formal.structural_type)
+                    .is_some_and(|ty| match ty.shape {
+                        StructuralTypeShape::ByteSequence(carrier) => {
+                            carrier.is_shared_readable_view()
+                        }
+                        StructuralTypeShape::ElementView {
+                            element,
+                            access: None | Some(terminal_psi::StructuralAccess::SharedBorrow),
+                        } => boundary_accesses::inline_data(types, element),
+                        _ => false,
+                    })
             {
-                // The actual loan must pass the byte backing check in
-                // ungoverned_boundary_call, including any read policies.
+                // Only a checked provider can use this path. The caller must
+                // still prove reads of the view and its backing storage.
                 return !bodies.is_empty();
             }
             if formal.access == terminal_psi::StructuralAccess::MutableBorrow
@@ -2238,10 +2306,19 @@ impl<'a> Permissions<'_, 'a> {
                     element,
                     selector: None,
                 });
-                if !self.query_is_ungoverned(machine, position, outer_query, false)?
-                    || !self.query_is_ungoverned(machine, position, &element_query, false)?
-                {
-                    return Ok(false);
+                for read in [outer_query, &element_query] {
+                    if !self.query_is_ungoverned(machine, position, read, false)? {
+                        if !allow_boundary_authority {
+                            self.memory_query(
+                                machine,
+                                position,
+                                AccessOperation::Read,
+                                read.clone(),
+                                None,
+                            )?;
+                        }
+                        return Ok(false);
+                    }
                 }
                 continue;
             }
@@ -2484,9 +2561,9 @@ impl<'a> Permissions<'_, 'a> {
         self.query_is_ungoverned_outside(machine, position, query, may_write, &[])
     }
 
-    // Run slices and extent views both return a borrowed projection. Only
-    // accept the projection if every possible origin is a checked provider.
-    fn borrowed_provider_origins(
+    // Require every backing to be a checked provider projection or a
+    // shared native slice with its own local formation contract.
+    fn borrowed_view_origins(
         &mut self,
         machine: MachineId,
         position: DescriptorPosition,
@@ -2522,11 +2599,11 @@ impl<'a> Permissions<'_, 'a> {
                     .analysis
                     .symbolic_contents_origins(machine, position, &prefix)?;
                 (!origins.is_empty()
-                    && origins.iter().all(|origin| {
-                        let DescriptorSourceOrigin::Provider(provider) = origin else {
-                            return false;
-                        };
-                        self.borrowed_provider_access(provider.boundary).is_some()
+                    && origins.iter().all(|origin| match origin {
+                        DescriptorSourceOrigin::Provider(provider) => {
+                            self.borrowed_provider_access(provider.boundary).is_some()
+                        }
+                        _ => self.local_native_slice(machine, origin),
                     }))
                 .then_some(origins)
             })
@@ -2668,7 +2745,7 @@ impl<'a> Permissions<'_, 'a> {
                     }
                     return Ok(true);
                 }
-                let Some(origins) = self.borrowed_provider_origins(machine, position, query) else {
+                let Some(origins) = self.borrowed_view_origins(machine, position, query) else {
                     return Ok(false);
                 };
                 for source in origins {
@@ -2713,6 +2790,9 @@ impl<'a> Permissions<'_, 'a> {
                 Some(true) => continue,
                 Some(false) => return Ok(false),
                 None => {}
+            }
+            if may_write && self.local_native_slice(subject.machine, &subject.source) {
+                return Ok(false);
             }
             let retained = matches!(subject.source, DescriptorSourceOrigin::OwnerBacking(_));
             visited.insert(subject.clone(), !retained);
@@ -3017,7 +3097,7 @@ impl<'a> Permissions<'_, 'a> {
                     self.rules(&subject, &subject, operation, requirements)?;
                     return Ok(());
                 }
-                if let Some(origins) = self.borrowed_provider_origins(machine, position, &query) {
+                if let Some(origins) = self.borrowed_view_origins(machine, position, &query) {
                     for source in origins {
                         check_source(self, source)?;
                     }

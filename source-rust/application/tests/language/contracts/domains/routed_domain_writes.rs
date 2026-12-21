@@ -988,6 +988,88 @@ public machine main()
 }
 
 #[test]
+fn checked_provider_reads_a_shared_scalar_slice_and_respects_its_lender() {
+    let declarations = DECLARATIONS
+        .replace("WRITERS", "[]")
+        .replace("allow_writers", "allow_readers")
+        .replace("amount: u32", "amount: [u32; 2]");
+    let build = SELECT_CHANGE.replace(
+        "    Build::select_provider",
+        "    Build::enable_unsafe::<|unsafe|::RawMemoryRead>(builder);\n    Build::select_provider",
+    );
+    let source = r#"use {omega}/language/core/memory/unsafe.omg;
+DECLARATIONS
+public data Counter { value: u32; }
+data Input { base: u64; }
+public boundary trait Change {
+    machine update(counter: @mutable Counter, values: @[u32]) -> bool8
+        reaches |unsafe|::ForeignCodeExecution;
+}
+
+public Provider satisfies Change {
+    machine update(counter: @mutable Counter, values: @[u32]) -> bool8 {
+        transition values.length > 0 {
+            true -> { counter.value = values[0]; true },
+            false -> false
+        }
+    }
+}
+
+machine forward(counter: @mutable Counter, values: @[u32]) -> bool8 {
+    Change::update(counter, values)
+}
+
+machine read_native(counter: @mutable Counter, input: Input) -> bool8 {
+    let values: @[u32] = |unsafe|::borrow_slice_at::<u32>(input.base, 2);
+    Change::update(counter, values)
+}
+
+public machine main()
+    reaches |unsafe|::RawMemoryRead + |unsafe|::ForeignCodeExecution
+    crashes? Trap {
+    let fixed: Ticket in Stamped = stamp(Ticket { amount: [7, 9] });
+    let scratch: Ticket = Ticket { amount: [7, 9] };
+    mutable counter: Counter;
+    let changed: bool8 = CALL;
+    transition changed && counter.value == 7 {
+        true -> {},
+        false -> { crash Trap; }
+    }
+}
+"#;
+    for (case, call, allowed) in [
+        (
+            "ordinary",
+            "forward(@mutable counter, @scratch.amount[..])",
+            true,
+        ),
+        (
+            "restricted",
+            "forward(@mutable counter, @fixed.amount[..])",
+            false,
+        ),
+        (
+            "native",
+            "read_native(@mutable counter, Input { base: address_of(@scratch.amount[0]) as u64 })",
+            true,
+        ),
+    ] {
+        let main = source
+            .replace("DECLARATIONS", &declarations)
+            .replace("CALL", call);
+        let (ok, report) = project::check(
+            &format!("provider-scalar-slice-{case}"),
+            &[("main.omg", &main), ("build.omg", &build)],
+            &["--check", "--target", "windows_x86_64", "build.omg"],
+        );
+        assert_eq!(ok, allowed, "{case}: {report}");
+        if !allowed {
+            assert!(report.contains("not allowed to read"), "{case}: {report}");
+        }
+    }
+}
+
+#[test]
 fn blocking_provider_writes_follow_a_forwarded_scalar_slice() {
     let declarations = DECLARATIONS
         .replace("WRITERS", "[]")
