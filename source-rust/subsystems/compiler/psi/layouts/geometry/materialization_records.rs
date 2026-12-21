@@ -816,8 +816,8 @@ pub mod scalar_fragments {
     }
 
     pub const fn low_mask(width: u16) -> u64 {
-        // Guard `width == 64` explicitly because `1_u64 << 64` overflows.
-        if width == 64 {
+        // Guard `width >= 64` explicitly because `1_u64 << width` overflows.
+        if width >= 64 {
             u64::MAX
         } else {
             (1_u64 << width) - 1
@@ -998,6 +998,9 @@ mod tests {
         assert!(validate_fragment(16, "dst_oob", 8, 24, 20, 0, 8).is_err());
         assert!(validate_fragment(16, "buf_oob", 14, 32, 0, 0, 32).is_err());
         assert!(validate_fragment(16, "bad_width", 0, 12, 0, 0, 4).is_err());
+        assert_eq!(super::scalar_fragments::low_mask(0), 0);
+        assert_eq!(super::scalar_fragments::low_mask(64), u64::MAX);
+        assert_eq!(super::scalar_fragments::low_mask(128), u64::MAX);
     }
 
     #[test]

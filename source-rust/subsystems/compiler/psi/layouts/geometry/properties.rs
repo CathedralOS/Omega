@@ -21,10 +21,27 @@ pub const TYF_HAS_BORROWED_STORAGE: u32 = 1 << 2;
 const ALL_KNOWN_BITS: u32 = TYF_NO_PADDING | TYF_ALL_BITS_VALID | TYF_HAS_BORROWED_STORAGE;
 
 /// Precomputed bitmask of storage-level byte-view, recast, and borrowed-storage properties.
-#[derive(
-    Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash, record_storage::Record,
-)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct LayoutPropertyFlags(u32);
+
+impl record_storage::Record for LayoutPropertyFlags {
+    fn write(
+        &self,
+        output: &mut record_storage::RecordWriter,
+    ) -> Result<(), record_storage::RecordError> {
+        record_storage::Record::write(&self.0, output)
+    }
+
+    fn read<Context>(
+        input: &mut record_storage::RecordReader<'_, Context>,
+    ) -> Result<Self, record_storage::RecordError> {
+        let bits = u32::read(input)?;
+        if bits & !ALL_KNOWN_BITS != 0 {
+            return Err(input.error("layout property flags contain unknown bits"));
+        }
+        Ok(Self(bits))
+    }
+}
 
 impl LayoutPropertyFlags {
     pub const EMPTY: Self = Self(0);
@@ -419,5 +436,48 @@ mod tests {
         let empty_borrowed = LayoutSummary::fixed_array(borrowed_ptr, 0).expect("empty borrowed");
         assert!(!empty_borrowed.properties.has_borrowed_storage());
         assert!(empty_borrowed.properties.can_recast_from_bytes());
+    }
+
+    #[test]
+    fn layout_property_flags_record_rejects_unknown_bits_and_non_power_of_two_sum_align() {
+        use record_storage::{Record, RecordLimits, RecordReader, RecordWriter};
+
+        let valid = LayoutPropertyFlags::BYTE_VIEW_SAFE;
+        let mut writer = RecordWriter::new(RecordLimits::default());
+        valid.write(&mut writer).unwrap();
+        let bytes = writer.finish();
+        let mut reader = RecordReader::<()>::new(&bytes, RecordLimits::default()).unwrap();
+        assert_eq!(LayoutPropertyFlags::read(&mut reader).unwrap(), valid);
+        reader.finish().unwrap();
+
+        let mut bad_writer = RecordWriter::new(RecordLimits::default());
+        (1u32 << 16).write(&mut bad_writer).unwrap();
+        let bad_bytes = bad_writer.finish();
+        let mut bad_reader = RecordReader::<()>::new(&bad_bytes, RecordLimits::default()).unwrap();
+        assert!(LayoutPropertyFlags::read(&mut bad_reader).is_err());
+
+        let bad_field = LayoutSummary::primitive(
+            StorageGeometry {
+                byte_size: 4,
+                byte_alignment: 3,
+            },
+            true,
+        );
+        assert_eq!(
+            LayoutSummary::zero_sentinel_sum(bad_field),
+            Err(AggregateGeometryError::ZeroAlignment)
+        );
+        assert_eq!(
+            LayoutSummary::conventional_sum(
+                StorageGeometry {
+                    byte_size: 1,
+                    byte_alignment: 1,
+                },
+                false,
+                &[],
+                &[&[bad_field]],
+            ),
+            Err(AggregateGeometryError::ZeroAlignment)
+        );
     }
 }
