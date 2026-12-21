@@ -1046,9 +1046,13 @@ public machine validate_clock_effect_buffers(
                 || impl_kind == CLOCK_IMPL_WINDOWS_FREQUENCY || impl_kind == CLOCK_IMPL_WINDOWS_FILETIME;
             transition (needs_storage) {
                 true ->
-                    match storage_buffer_count > 0u64 {
-                        true -> CLOCK_EXEC_OK,
-                        false -> CLOCK_EXEC_ERR_STORAGE_REQUIRED
+                    match storage_buffer_count == 0u64 {
+                        true -> CLOCK_EXEC_ERR_STORAGE_REQUIRED,
+                        false ->
+                            match storage_buffer_count == 1u64 {
+                                true -> CLOCK_EXEC_OK,
+                                false -> CLOCK_EXEC_ERR_STORAGE_UNEXPECTED
+                            }
                     },
                 false ->
                     match storage_buffer_count == 0u64 {
@@ -1115,14 +1119,9 @@ public machine encode_clock_timespec_bytes(
         false -> {
             let seconds: u64 = reading_nanoseconds / NANOSECONDS_PER_SECOND;
             let nanos: u64 = reading_nanoseconds % NANOSECONDS_PER_SECOND;
-            transition (seconds > 9223372036854775807u64) {
-                true -> false,
-                false -> {
-                    write_le_u64_at(seconds, out_bytes, 0u64, 8u64);
-                    write_le_u64_at(nanos, out_bytes, 8u64, 8u64);
-                    true
-                }
-            }
+            write_le_u64_at(seconds, out_bytes, 0u64, 8u64);
+            write_le_u64_at(nanos, out_bytes, 8u64, 8u64);
+            true
         }
     }
 }
@@ -1176,13 +1175,8 @@ public machine encode_windows_clock_word_bytes(
                             transition (impl_kind == CLOCK_IMPL_WINDOWS_FILETIME) {
                                 true -> {
                                     let intervals: u64 = unix_nanoseconds / 100u64;
-                                    transition (intervals > 18446744073709551615u64 - FILETIME_UNIX_EPOCH_INTERVALS) {
-                                        true -> CLOCK_EXEC_ERR_OVERFLOW,
-                                        false -> {
-                                            write_le_u64_at(intervals + FILETIME_UNIX_EPOCH_INTERVALS, out_bytes, 0u64, 8u64);
-                                            CLOCK_EXEC_OK
-                                        }
-                                    }
+                                    write_le_u64_at(intervals + FILETIME_UNIX_EPOCH_INTERVALS, out_bytes, 0u64, 8u64);
+                                    CLOCK_EXEC_OK
                                 },
                                 false -> CLOCK_EXEC_ERR_INVALID_OPERANDS
                             }

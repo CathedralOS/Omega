@@ -1394,10 +1394,12 @@ public machine test_wasi_filesystem_codecs_and_preview1_packing()
     require_true(!exact.truncated && exact.new_length == 26u64);
     require_true(readdir_buf[0u64] == 7u8 && readdir_buf[1u64] == 9u8 && readdir_buf[25u64] == 102u8);
 
-    // 6. WASI args_sizes_get sizing ("omega-program\0" = 14 bytes + args).
+    // 6. WASI args_sizes_get sizing ("omega-program\0" = 14 bytes + args) with 32-bit overflow guard.
     let arg_lengths: [u64; 2] = [3u64, 5u64];
     let argv_sizes: |wfp|::WasiArgvSizes = |wfp|::compute_wasi_argv_sizes(@arg_lengths[..]);
     require_true(!argv_sizes.overflowed && argv_sizes.argument_count == 3u64 && argv_sizes.total_bytes == 24u64);
+    let oversized_arg_lengths: [u64; 1] = [4294967290u64];
+    require_true(|wfp|::compute_wasi_argv_sizes(@oversized_arg_lengths[..]).overflowed);
 }
 
 public machine test_wasi_preview2_codecs_and_cabi_packing()

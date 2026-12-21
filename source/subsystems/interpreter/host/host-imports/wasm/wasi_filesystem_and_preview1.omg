@@ -49,6 +49,7 @@ public const LINUX_UTIME_NOW: u64 = 1073741823u64; // (1 << 30) - 1
 public const LINUX_UTIME_OMIT: u64 = 1073741822u64; // (1 << 30) - 2
 
 const NANOSECONDS_PER_SECOND: u64 = 1000000000u64;
+const U32_MAXIMUM: u64 = 4294967295u64;
 const U64_MAXIMUM: u64 = 18446744073709551615u64;
 const WASI_PROGRAM_NAME_LENGTH: u64 = 13u64; // "omega-program"
 
@@ -527,11 +528,11 @@ public machine compute_wasi_argv_sizes(
         argument_index: u64,
         running_bytes: u64
     ) -> WasiArgvSizes
-        requires argument_index <= lengths.length
+        requires argument_index <= lengths.length && running_bytes <= U32_MAXIMUM
         terminates by lengths.length - argument_index {
         transition argument_index < lengths.length {
             false ->
-                match lengths.length == U64_MAXIMUM {
+                match lengths.length >= U32_MAXIMUM {
                     true -> WasiArgvSizes { argument_count: 0u64, total_bytes: 0u64, overflowed: true },
                     false -> WasiArgvSizes {
                             argument_count: lengths.length + 1u64,
@@ -541,11 +542,11 @@ public machine compute_wasi_argv_sizes(
                 },
             true -> {
                 let argument_length: u64 = lengths[argument_index];
-                match argument_length >= U64_MAXIMUM {
+                match argument_length >= U32_MAXIMUM {
                     true -> WasiArgvSizes { argument_count: 0u64, total_bytes: 0u64, overflowed: true },
                     false -> {
                         let entry_bytes: u64 = argument_length + 1u64;
-                        match entry_bytes > U64_MAXIMUM - running_bytes {
+                        match entry_bytes > U32_MAXIMUM - running_bytes {
                             true -> WasiArgvSizes { argument_count: 0u64, total_bytes: 0u64, overflowed: true },
                             false -> accumulate_argument_bytes(lengths, argument_index + 1u64, running_bytes + entry_bytes)
                         }
@@ -1273,36 +1274,58 @@ machine emit_normalized_segments_loop(
     }
 }
 
+machine path_contains_byte_loop(
+    raw: @[u8],
+    needle: u8,
+    cursor: u64
+) -> bool
+    requires cursor <= raw.length
+    terminates by raw.length - cursor {
+    transition (cursor >= raw.length) {
+        true -> false,
+        false ->
+            match raw[cursor] == needle {
+                true -> true,
+                false -> path_contains_byte_loop(raw, needle, cursor + 1u64)
+            }
+    }
+}
+
 // Mirrors `wasm/mod.rs::normalize_rel_path` with caller-supplied segment scratch:
-// collapses `.` / `..`, rejects leading `/`, `:` in segments, and escapes above
-// root with `WASI_P1_EACCES`, and fails closed with `WASI_P1_EINVAL` when active
-// depth exceeds `segments.length`.
+// rejects NUL bytes with `WASI_P1_EINVAL`, collapses `.` / `..`, rejects leading
+// `/`, backslashes, `:` in segments, and escapes above root with `WASI_P1_EACCES`,
+// and fails closed with `WASI_P1_EINVAL` when active depth exceeds `segments.length`.
 public machine normalize_wasi_rel_path_with_scratch(
     raw: @[u8],
     segments: @mutable [PathSegmentSpan],
     out_buf: @mutable [u8]
 ) -> WasiPathNormalizeResult {
-    transition (raw.length > 0u64 && raw[0u64] == 47u8) {
-        true -> WasiPathNormalizeResult { errno: WASI_P1_EACCES, length: 0u64 },
+    transition (path_contains_byte_loop(raw, 0u8, 0u64)) {
+        true -> WasiPathNormalizeResult { errno: WASI_P1_EINVAL, length: 0u64 },
         false -> {
-            let collected: CollectSegmentsResult = collect_rel_path_segments_loop(raw, 0u64, false, 0u64, false, segments, 0u64);
-            transition (collected.errno != WASI_P1_ESUCCESS) {
-                true -> WasiPathNormalizeResult { errno: collected.errno, length: 0u64 },
+            transition ((raw.length > 0u64 && raw[0u64] == 47u8) || path_contains_byte_loop(raw, 92u8, 0u64)) {
+                true -> WasiPathNormalizeResult { errno: WASI_P1_EACCES, length: 0u64 },
                 false -> {
-                    transition (collected.count == 0u64) {
-                        true ->
-                            match out_buf.length < 1u64 {
-                                true -> WasiPathNormalizeResult { errno: WASI_P1_EFAULT, length: 0u64 },
-                                false -> {
-                                    out_buf[0u64] = 47u8;
-                                    WasiPathNormalizeResult { errno: WASI_P1_ESUCCESS, length: 1u64 }
-                                }
-                            },
-                        false ->
-                            match collected.count > segments.length {
-                                true -> WasiPathNormalizeResult { errno: WASI_P1_EINVAL, length: 0u64 },
-                                false -> emit_normalized_segments_loop(raw, @segments[..], collected.count, 0u64, out_buf, 0u64)
+                    let collected: CollectSegmentsResult = collect_rel_path_segments_loop(raw, 0u64, false, 0u64, false, segments, 0u64);
+                    transition (collected.errno != WASI_P1_ESUCCESS) {
+                        true -> WasiPathNormalizeResult { errno: collected.errno, length: 0u64 },
+                        false -> {
+                            transition (collected.count == 0u64) {
+                                true ->
+                                    match out_buf.length < 1u64 {
+                                        true -> WasiPathNormalizeResult { errno: WASI_P1_EFAULT, length: 0u64 },
+                                        false -> {
+                                            out_buf[0u64] = 47u8;
+                                            WasiPathNormalizeResult { errno: WASI_P1_ESUCCESS, length: 1u64 }
+                                        }
+                                    },
+                                false ->
+                                    match collected.count > segments.length {
+                                        true -> WasiPathNormalizeResult { errno: WASI_P1_EINVAL, length: 0u64 },
+                                        false -> emit_normalized_segments_loop(raw, @segments[..], collected.count, 0u64, out_buf, 0u64)
+                                    }
                             }
+                        }
                     }
                 }
             }
