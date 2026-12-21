@@ -1,0 +1,19 @@
+machine advance(position: u64) -> u64
+requires position <= 100u64
+ensures result == position + 4u64 {
+    position + 4u64
+}
+
+machine read(first: u64, middle: u64, bytes: @[u8]) -> u8
+requires first <= middle, middle <= 100u64 {
+    let limit: u64 = advance(middle);
+    match limit <= bytes.length {
+        true -> bytes[first + 3u64],
+        _ -> 7u8
+    }
+}
+
+machine main() -> u8 {
+    let bytes: [u8; 4] = [0u8, 0u8, 0u8, 42u8];
+    read(0u64, 0u64, @bytes[..])
+}

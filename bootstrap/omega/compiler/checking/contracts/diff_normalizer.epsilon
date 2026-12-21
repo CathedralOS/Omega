@@ -541,7 +541,7 @@ machine OmegaScalarCompiler::difference_aliases(@mutable self, state: i32) -> i3
     machine source_value(atom: i32, expression: i32) {
         transition self.value_kinds[expression] {
             OmegaCheckedValueKind::Call -> summary(atom, expression, self.value_payloads[expression])
-            _ -> advance(atom, self.difference_binding(state, atom, expression, 1, 1, 0))
+            _ -> advance(atom, self.difference_binding(state, atom, expression, 1, 1, 0, 0))
         }
     }
     machine summary(atom: i32, expression: i32, callee: i32) {
@@ -563,6 +563,8 @@ machine OmegaScalarCompiler::difference_aliases(@mutable self, state: i32) -> i3
     machine arguments(atom: i32, callee: i32, row: OmegaCallExpressionSyntax) {
         transition self.pure_arguments(row.first_argument, row.argument_count) {
             1 -> advance(atom,
+                (self.difference_result_offsets(state, atom, row, self.result_field_bound_first[callee],
+                    self.result_field_bound_count[callee]) == 1) &&
                 (self.difference_argument(state, atom, row, self.result_param_upper[callee], 1, self.result_param_strict[callee]) == 1) &&
                 (self.difference_argument(state, atom, row, self.result_param_lower[callee], 0, self.result_param_lower_strict[callee]) == 1))
             _ -> next(atom + 1)
@@ -573,20 +575,43 @@ machine OmegaScalarCompiler::difference_aliases(@mutable self, state: i32) -> i3
     }
 }
 
+// The exact scalar summary records result == argument + delta. The
+// separate upper summary does not license the reverse edge.
+machine OmegaScalarCompiler::difference_result_offsets(
+    @mutable self, state: i32, atom: i32, row: OmegaCallExpressionSyntax, first: i32, count: i32
+) -> i32 {
+    transition true { true -> scan(0) }
+    machine scan(index: i32) {
+        transition index < count {
+            true -> inspect(index, self.result_field_bounds[first + index])
+            _ -> 1
+        }
+    }
+    machine inspect(index: i32, bound: OmegaResultFieldBound) {
+        transition (bound.outer_field == 0) && (bound.field == -2) && (bound.is_slice_len == 40) &&
+            (bound.param_offset >= 0) && (bound.param_offset < row.argument_count) &&
+            (bound.guard_value >= 0) && (omega_difference_fits(bound.guard_value) == 1) {
+            true -> self.difference_binding(state, atom, self.parser.call_arguments[row.first_argument + bound.param_offset],
+                1, 1, 0, bound.guard_value)
+            _ -> scan(index + 1)
+        }
+    }
+}
+
 machine OmegaScalarCompiler::difference_argument(
     @mutable self, state: i32, atom: i32, row: OmegaCallExpressionSyntax, index: i32, upper: i32, strict: i32
 ) -> i32 {
     transition (index >= 0) && (index < row.argument_count) {
         true -> self.difference_binding(state, atom, self.parser.call_arguments[row.first_argument + index],
-            upper, 1 - upper, strict)
+            upper, 1 - upper, strict, 0)
         _ -> 1
     }
 }
 
 machine OmegaScalarCompiler::difference_binding(
-    @mutable self, state: i32, atom: i32, expression: i32, upper: i32, lower: i32, strict: i32
+    @mutable self, state: i32, atom: i32, expression: i32, upper: i32, lower: i32, strict: i32, delta: i32
 ) -> i32 {
-    transition (self.normalize_difference(state, -1, expression, 0) == 1) && (self.difference.positive == 0) {
+    transition (self.normalize_difference(state, -1, expression, delta) == 1) && (self.difference.positive == 0) {
         true -> link(self.difference.negative, self.difference.cap)
         _ -> 1
     }

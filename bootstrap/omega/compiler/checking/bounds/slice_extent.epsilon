@@ -93,6 +93,42 @@ machine OmegaScalarCompiler::decode_slice_diff_equality(
     machine unsupported() { self.record_incomplete(4, coordinate); return 0; }
 }
 
+// Ask for argument - length <= -reserve before expanding a chain
+// of exact call results through the general equation search.
+machine OmegaScalarCompiler::difference_slice_capacity(
+    @mutable self, state: i32, before: i32, term: i32, descriptor: i32, extra: i32,
+    first: i32, count: i32, target: i32, guard: i32, truth: i32
+) -> i32 {
+    transition self.equation_terms[term] {
+        OmegaEquationTerm::Addition{left, right} -> addends(left, right)
+        _ -> 0
+    }
+    machine addends(left: i32, right: i32) {
+        transition self.equation_terms[left] {
+            OmegaEquationTerm::Parameter{parameter} -> reserve(parameter, self.equation_terms[right])
+            OmegaEquationTerm::Constant{value} -> reversed(value, self.equation_terms[right])
+            _ -> 0
+        }
+    }
+    machine reversed(value: i32, node: OmegaEquationTerm) {
+        transition node {
+            OmegaEquationTerm::Parameter{parameter} -> capacity(parameter, value)
+            _ -> 0
+        }
+    }
+    machine reserve(parameter: i32, node: OmegaEquationTerm) {
+        transition node {
+            OmegaEquationTerm::Constant{value} -> capacity(parameter, value)
+            _ -> 0
+        }
+    }
+    machine capacity(parameter: i32, value: i32) {
+        let argument: i32 = self.equation_argument(parameter, first, count, target);
+        return (argument >= 0) && (descriptor >= 0) && (value >= 0) && (omega_difference_fits(value) == 1) &&
+            (self.difference_query(state, before, argument, -1, descriptor, 0, 0 - value - extra, guard, truth) == 1);
+    }
+}
+
 machine OmegaScalarCompiler::prove_slice_term(@mutable self, source: @[u8], state: i32, before: i32, term: i32,
     slice: i32, endpoint_offset: i32, relation: OmegaSumRelation, width: i32, first: i32, count: i32, target: i32, guard: i32, truth: i32, stable_only: i32) -> i32 {
     transition (stable_only == 0) || (self.stable_equation_term(state, term, first, count, target, 0) == 1) {
@@ -229,7 +265,9 @@ machine OmegaScalarCompiler::prove_slice_term(@mutable self, source: @[u8], stat
     }
     machine forward(strict: i32, slot: i32, slot_offset: i32) {
         let bindings: OmegaEquationBindings = OmegaEquationBindings::Call(first, count, target);
-        transition self.extent_fact(state, before, slot, slot_offset, relation, term, width, bindings) {
+        transition ((width == 64) && (slot_offset == 8) &&
+            (self.difference_slice_capacity(state, before, term, slot, strict, first, count, target, guard, truth) == 1)) ||
+            (self.extent_fact(state, before, slot, slot_offset, relation, term, width, bindings) == 1) {
             1 -> 1
             _ -> forward_guard(strict, slot, slot_offset, bindings, self.arm_query_state, self.arm_query_before)
         }
