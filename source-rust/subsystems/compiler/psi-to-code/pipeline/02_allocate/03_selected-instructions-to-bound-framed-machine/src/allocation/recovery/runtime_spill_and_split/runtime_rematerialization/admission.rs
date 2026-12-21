@@ -273,7 +273,7 @@ fn admit_inner<'source>(
         .instruction_index_in_block(block_index, definition)
         .and_then(|idx| function.blocks[block_index].instructions.get(idx))
         .ok_or(RuntimeRematerializationError::UnsupportedValue)?;
-    let keys = environment.selected_keys();
+    let keys = environment.selected_keys_ref();
     let mut initializer = None;
     let mut source_register: Option<VirtualRegisterId> = None;
     let abi_stack_alignment_bytes = 16u16;

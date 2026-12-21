@@ -41,7 +41,6 @@ use selection::{
 };
 #[cfg(test)]
 use selection::{candidate_position, select_roster_candidate};
-use single_function::SingleFunctionNoCandidateRecovered;
 #[cfg(test)]
 pub(crate) use single_function::{
     SingleFunctionRecovered, SingleFunctionRecoveryInput, recover_single_function,

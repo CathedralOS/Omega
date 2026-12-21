@@ -243,7 +243,7 @@ fn copy_float64_row(
     environment: &ValidatedTargetRegisterEnvironment,
     class: register_model::RegisterClassId,
 ) -> Option<&RegisterInstructionConstraint> {
-    let key = environment.selected_keys().copy_float64?;
+    let key = environment.selected_keys_ref().copy_float64?;
     let row = environment.constraint(key)?;
     if crate::allocation::rewrites::declares_pair(
         row,

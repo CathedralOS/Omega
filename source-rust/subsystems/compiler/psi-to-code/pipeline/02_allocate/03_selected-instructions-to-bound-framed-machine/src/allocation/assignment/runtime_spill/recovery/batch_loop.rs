@@ -101,7 +101,7 @@ pub(super) fn recover_before_legality(
         .map_err(map_reanalysis_error)?;
         (rewrite, partial, recorded)
     };
-    let sites = partial.no_candidate_views().to_vec();
+    let sites = partial.no_candidate_views();
     if sites.is_empty() {
         let initial_facts = partial
             .into_unsealed(
@@ -125,47 +125,22 @@ pub(super) fn recover_before_legality(
     let base_plan = base_selected.selected_plan();
     let opt_unit = base_selected.optimization_unit_identity();
     let work_sched = base_selected.work_schedule_identity();
-    let recovered_sites: Vec<
-        Result<SingleFunctionNoCandidateRecovered, RuntimeSpillAllocationError>,
-    > = if worker_budget::current_workers() > 1 && sites.len() >= 2 {
+    let recover_site = |site: NoCandidateViewsSite| {
+        let program = single_function_program(base_plan, opt_unit, work_sched, site.function);
+        recover_single_function_no_candidate_views(
+            site.function,
+            program,
+            site,
+            environment,
+            availability,
+            budget,
+        )
+    };
+    let recovered_sites: Vec<_> = if worker_budget::current_workers() > 1 && sites.len() >= 2 {
         use worker_budget::prelude::*;
-        let jobs: Vec<_> = sites
-            .into_iter()
-            .map(|site| {
-                (
-                    site,
-                    single_function_program(base_plan, opt_unit, work_sched, site.function),
-                )
-            })
-            .collect();
-        jobs.into_par_iter()
-            .with_max_len(1)
-            .map(|(site, prog)| {
-                recover_single_function_no_candidate_views(
-                    site.function,
-                    prog,
-                    site,
-                    environment,
-                    availability,
-                    budget,
-                )
-            })
-            .collect()
+        sites.par_iter().copied().map(recover_site).collect()
     } else {
-        sites
-            .into_iter()
-            .map(|site| {
-                let prog = single_function_program(base_plan, opt_unit, work_sched, site.function);
-                recover_single_function_no_candidate_views(
-                    site.function,
-                    prog,
-                    site,
-                    environment,
-                    availability,
-                    budget,
-                )
-            })
-            .collect()
+        sites.iter().copied().map(recover_site).collect()
     };
     let mut merged_plan = base_plan.clone();
     let mut recorded = recorded;
@@ -193,6 +168,7 @@ pub(super) fn recover_before_legality(
         optimization_unit: opt_unit,
         work_schedule: work_sched,
     };
+
     recover_over_unsealed(
         source,
         RuntimeSpillStepRewrite::Merged(merged_program),
@@ -475,9 +451,10 @@ fn recover_over_unsealed(
                 let b_len = range_functions[b.0].virtual_registers.len();
                 (b_len, a.0).cmp(&(a_len, b.0))
             });
-            let jobs: Vec<_> = failing.into_iter().map(build_job).collect();
-            jobs.into_par_iter()
+            failing
+                .into_par_iter()
                 .with_max_len(1)
+                .map(build_job)
                 .map(|(func_idx, prog, facts, err, pending)| {
                     (
                         func_idx,

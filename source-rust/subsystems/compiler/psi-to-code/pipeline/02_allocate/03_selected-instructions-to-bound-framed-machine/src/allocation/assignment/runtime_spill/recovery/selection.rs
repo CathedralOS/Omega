@@ -401,160 +401,32 @@ impl<'ranges> FailedDomain<'ranges> {
         };
         if let Some(index) = self.index {
             let victim_unit_mask = index.component_unit_mask(victim);
-            if !components.has_multiple_members(component) {
-                let neighbors = index.register_neighbors(self.ranges, component);
-                if neighbors
-                    .iter()
-                    .all(|&other| components.leader(other) == other)
-                {
-                    pending.retain(|failure| match failure {
-                        crate::allocation::RegisterHomeError::NoCompatibleHome {
-                            function,
-                            register,
-                        } => {
-                            if *function != self.function {
-                                return false;
-                            }
-                            let reg = VirtualRegisterId(*register);
-                            if self.members.binary_search(&reg).is_ok() {
-                                return false;
-                            }
-                            let leader = components.leader(reg);
-                            leader != component
-                                && (!index.units_overlap_mask(reg, victim_unit_mask)
-                                    || neighbors.binary_search(&leader).is_err()
-                                    || interferes_with_failed(leader))
-                        }
-                        crate::allocation::RegisterHomeError::RootMismatch
-                        | crate::allocation::RegisterHomeError::FunctionMismatch { .. }
-                        | crate::allocation::RegisterHomeError::VirtualRegisterMismatch {
-                            ..
-                        }
-                        | crate::allocation::RegisterHomeError::UnresolvedEntryTransitions {
-                            ..
-                        }
-                        | crate::allocation::RegisterHomeError::NoLivePoints { .. }
-                        | crate::allocation::RegisterHomeError::IntervalOverflow { .. }
-                        | crate::allocation::RegisterHomeError::NoCommonCandidate { .. }
-                        | crate::allocation::RegisterHomeError::UnknownOrIncompatibleView {
-                            ..
-                        }
-                        | crate::allocation::RegisterHomeError::UnsupportedTiedTopology {
-                            ..
-                        }
-                        | crate::allocation::RegisterHomeError::UnsupportedEdgeTransfer {
-                            ..
-                        }
-                        | crate::allocation::RegisterHomeError::TiedRegistersInterfere { .. }
-                        | crate::allocation::RegisterHomeError::NoCommonTiedComponent { .. } => {
-                            false
-                        }
-                    });
-                    return;
-                }
-            }
-            let reg_count = index.live_points.len();
-            let component_members = components.members_slice(component);
-            let total_neighbors: usize = component_members
-                .iter()
-                .map(|&member| index.register_degree(member))
-                .sum();
-            if total_neighbors > 256 && reg_count <= 65_536 && (component.0 as usize) < reg_count {
-                let mut relieved_bits = vec![0u64; reg_count.div_ceil(64)];
-                let mut overflow = false;
-                let set_bit = |bits: &mut [u64], reg: VirtualRegisterId| -> bool {
-                    let idx = reg.0 as usize;
-                    if idx >= reg_count {
-                        return false;
+            // Interference is symmetric. The batch already indexed every pending
+            // failure and its tied/edge peers. Query those rows instead of scanning
+            // the entire graph to build a reverse row for each spill victim.
+            let victims = components.members_slice(component);
+            let interferes_with_victim = |leader| {
+                components.members_slice(leader).iter().any(|&member| {
+                    let neighbors = index.register_neighbors(self.ranges, member);
+                    if victims.len() == 1 {
+                        neighbors.binary_search(&component).is_ok()
+                    } else {
+                        neighbors
+                            .iter()
+                            .any(|&other| components.leader(other) == component)
                     }
-                    bits[idx >> 6] |= 1u64 << (idx & 63);
-                    true
-                };
-                set_bit(&mut relieved_bits, component);
-                for &member in &*component_members {
-                    for &other in index.register_neighbors(self.ranges, member).iter() {
-                        if !set_bit(&mut relieved_bits, components.leader(other)) {
-                            overflow = true;
-                            break;
-                        }
-                    }
-                    if overflow {
-                        break;
-                    }
-                }
-                if !overflow {
-                    pending.retain(|failure| match failure {
-                        crate::allocation::RegisterHomeError::NoCompatibleHome {
-                            function,
-                            register,
-                        } => {
-                            if *function != self.function {
-                                return false;
-                            }
-                            let reg = VirtualRegisterId(*register);
-                            if self.members.binary_search(&reg).is_ok() {
-                                return false;
-                            }
-                            let leader = components.leader(reg);
-                            let idx = leader.0 as usize;
-                            let is_relieved = idx < reg_count
-                                && (relieved_bits[idx >> 6] & (1u64 << (idx & 63))) != 0
-                                && index.units_overlap_mask(reg, victim_unit_mask);
-                            leader != component && (!is_relieved || interferes_with_failed(leader))
-                        }
-                        crate::allocation::RegisterHomeError::RootMismatch
-                        | crate::allocation::RegisterHomeError::FunctionMismatch { .. }
-                        | crate::allocation::RegisterHomeError::VirtualRegisterMismatch {
-                            ..
-                        }
-                        | crate::allocation::RegisterHomeError::UnresolvedEntryTransitions {
-                            ..
-                        }
-                        | crate::allocation::RegisterHomeError::NoLivePoints { .. }
-                        | crate::allocation::RegisterHomeError::IntervalOverflow { .. }
-                        | crate::allocation::RegisterHomeError::NoCommonCandidate { .. }
-                        | crate::allocation::RegisterHomeError::UnknownOrIncompatibleView {
-                            ..
-                        }
-                        | crate::allocation::RegisterHomeError::UnsupportedTiedTopology {
-                            ..
-                        }
-                        | crate::allocation::RegisterHomeError::UnsupportedEdgeTransfer {
-                            ..
-                        }
-                        | crate::allocation::RegisterHomeError::TiedRegistersInterfere { .. }
-                        | crate::allocation::RegisterHomeError::NoCommonTiedComponent { .. } => {
-                            false
-                        }
-                    });
-                    return;
-                }
-            }
-            let mut relieved = Vec::with_capacity(total_neighbors + 1);
-            relieved.push(component);
-            for &member in &*component_members {
-                for &other in index.register_neighbors(self.ranges, member).iter() {
-                    relieved.push(components.leader(other));
-                }
-            }
-            if !relieved.is_sorted() {
-                relieved.sort_unstable();
-            }
-            relieved.dedup();
+                })
+            };
             pending.retain(|failure| match failure {
                 crate::allocation::RegisterHomeError::NoCompatibleHome { function, register } => {
-                    if *function != self.function {
-                        return false;
-                    }
-                    let reg = VirtualRegisterId(*register);
-                    if self.members.binary_search(&reg).is_ok() {
-                        return false;
-                    }
-                    let leader = components.leader(reg);
-                    leader != component
-                        && (!index.units_overlap_mask(reg, victim_unit_mask)
-                            || relieved.binary_search(&leader).is_err()
-                            || interferes_with_failed(leader))
+                    let register = VirtualRegisterId(*register);
+                    let leader = components.leader(register);
+                    *function == self.function
+                        && self.members.binary_search(&register).is_err()
+                        && leader != component
+                        && (!index.units_overlap_mask(register, victim_unit_mask)
+                            || interferes_with_failed(leader)
+                            || !interferes_with_victim(leader))
                 }
                 crate::allocation::RegisterHomeError::RootMismatch
                 | crate::allocation::RegisterHomeError::FunctionMismatch { .. }
@@ -1543,7 +1415,7 @@ pub(super) fn admissible_split_indexed(
     let can_prefilter = roster.remaining_split_candidates.is_none()
         && plan.target == environment.target()
         && environment
-            .constraint(environment.selected_keys().copy_i64)
+            .constraint(environment.selected_keys_ref().copy_i64)
             .is_some();
     let function_body = if can_prefilter {
         plan.functions.get(domain.function())
@@ -1649,7 +1521,7 @@ pub(super) fn admissible_rematerialization_indexed(
     // members, but it can spill any interfering register. Include cheap GPR
     // neighbors in the same decision before committing to a memory spill.
     let x86_gpr = (roster.architecture == target::Architecture::X86_64)
-        .then(|| environment.constraint(environment.selected_keys().materialize_i64))
+        .then(|| environment.constraint(environment.selected_keys_ref().materialize_i64))
         .flatten()
         .and_then(|row| row.operands.first())
         .map(|operand| operand.class);
