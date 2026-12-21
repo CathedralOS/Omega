@@ -342,3 +342,92 @@ fn a_runtime_borrow_selects_the_array_elements_declared_scalar() {
         None
     );
 }
+
+#[test]
+fn inline_alignment_follows_all_forwarding_places_and_stops_on_cycles() {
+    use semantic_vocabulary::StructuralPlaceKind;
+    use terminal_psi::{
+        Block, MachineContract, OperationResult, RegisterTargetApplicability, StructuralArgument,
+        StructuralOperationResult, StructuralPlaceDeclaration, TerminalMachine, Terminator,
+    };
+
+    fn id<T: arena::NumericId>(raw: u64) -> T {
+        T::new(raw).unwrap()
+    }
+
+    let scalar = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
+    let ty = declaration(id(1), StructuralTypeShape::PrimitiveScalar(scalar));
+    let mut block = Block::plain(
+        id(1),
+        vec![],
+        Terminator::ReturnUnit {
+            edge: id(1),
+            cleanup_actions: vec![],
+        },
+    );
+    let forward = |source| OperationKind::MoveStructuralValue {
+        source: StructuralArgument {
+            place: id(source),
+            path: vec![],
+            access: StructuralAccess::Owned,
+        },
+    };
+    let mut structural_places = Vec::new();
+    for n in 1..=40 {
+        structural_places.push(StructuralPlaceDeclaration {
+            id: id(n),
+            kind: StructuralPlaceKind::OperationResult {
+                producer: id(n),
+                structural_type: ty.id,
+            },
+        });
+        block.operations.push(Operation::unsuspended(
+            id(n),
+            OperationResult::Structural(Box::new(StructuralOperationResult {
+                place: id(n),
+                structural_type: ty.id,
+                multiplicity: ty.multiplicity,
+                qualifications: vec![],
+                projected_qualifications: vec![],
+                additional_input_qualifications: vec![],
+                qualification_establishments: vec![],
+                claims: vec![],
+            })),
+            if n == 1 {
+                OperationKind::EstablishStructuralLocal {}
+            } else {
+                forward(n - 1)
+            },
+        ));
+    }
+    let mut machine = TerminalMachine {
+        assembly_target_requirement: RegisterTargetApplicability::Any,
+        id: id(1),
+        attachment: None,
+        ranked_scc: None,
+        structural_places,
+        call_formations: vec![],
+        block_entry_claims: vec![],
+        loan_completions: vec![],
+        content_identity_reshuffles: vec![],
+        content_partition_compositions: vec![],
+        entry: id(1),
+        blocks: vec![block],
+        contract: MachineContract::empty(id(1)),
+    };
+    let types = [ty];
+    assert_eq!(
+        known_storage_alignment(&types, &machine, id(40), &[]),
+        Some(8)
+    );
+    assert_eq!(
+        storage_alignment_bounds(&types, &machine, id(40), &[]),
+        (8, Some(8))
+    );
+    machine.blocks[0].operations[0].kind = forward(40);
+    assert_eq!(known_storage_alignment(&types, &machine, id(40), &[]), None);
+    assert_eq!(
+        storage_alignment_bounds(&types, &machine, id(40), &[]),
+        (1, Some(8))
+    );
+}
