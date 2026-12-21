@@ -18,6 +18,14 @@ pub struct PreparedInstalledInterruptHelpers {
 }
 
 impl PreparedInstalledInterruptHelpers {
+    pub fn empty(psi: TerminalPsiIdentity) -> Self {
+        Self {
+            psi,
+            cohort_psi: psi,
+            installers: Vec::new(),
+            answers: Vec::new(),
+        }
+    }
     pub fn new(
         psi: TerminalPsiIdentity,
         module: &TerminalModule,

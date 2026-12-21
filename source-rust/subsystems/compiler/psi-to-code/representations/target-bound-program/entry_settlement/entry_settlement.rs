@@ -272,27 +272,3 @@ fn entry_ram_facts(
         contents: recipe.contents().to_vec(),
     }
 }
-
-pub fn validate_receiver_abi(
-    receiver: &target_vocabulary::program_entry::AdmittedHostedReceiver,
-    target: target::NativeTarget,
-    admission: &target_vocabulary::publication::NativeEntryFacts,
-    function: &target_vocabulary::publication::EmissionFunctionFacts,
-    abi: &target_vocabulary::LegalizedFunctionAbi,
-) -> Result<(), &'static str> {
-    use program_entry_contracts::hosted_receiver::{
-        ReceiverArgumentInput, validate_entry_arguments,
-    };
-    validate_entry_arguments(
-        ReceiverArgumentInput {
-            target,
-            admission,
-            function,
-            abi,
-        },
-        receiver.source(),
-        receiver.checked_entry(),
-        receiver.private_entry_ram(),
-    )
-    .map_err(|_| "legalized entry arguments differ from the admitted receiver")
-}

@@ -65,6 +65,8 @@ pub struct VerifiedPsiOptimizationInput {
     plan: AbstractOperationPlan,
     context: VerifiedPsiOptimizationContext,
     admitted_native_callbacks: provider_admission::AdmittedNativeCallbackCohort,
+    interrupt_helpers:
+        provider_admission::installed_interrupt_helpers::PreparedInstalledInterruptHelpers,
     admitted_installed_interrupts: provider_admission::AdmittedInstalledInterruptCohort,
     target_context: Option<TerminalTargetContext>, // Required whenever `native_execution_scope` is set.
     x86_features: target::X86FeatureSet,
@@ -272,8 +274,8 @@ impl VerifiedPsiOptimizationInput {
             admitted_native_callbacks: provider_admission::AdmittedNativeCallbackCohort::empty(
                 plan.psi,
             ),
-            admitted_installed_interrupts:
-                provider_admission::AdmittedInstalledInterruptCohort::empty(plan.psi),
+            interrupt_helpers:provider_admission::installed_interrupt_helpers::PreparedInstalledInterruptHelpers::empty(plan.psi),
+            admitted_installed_interrupts:provider_admission::AdmittedInstalledInterruptCohort::empty(plan.psi),
             plan,
             context: VerifiedPsiOptimizationContext { artifact },
             target_context: None,
@@ -422,6 +424,12 @@ impl VerifiedPsiOptimizationInput {
         &mut self,
         entries: provider_admission::AdmittedInstalledInterruptCohort,
     ) {
+        self.interrupt_helpers =
+            provider_admission::installed_interrupt_helpers::PreparedInstalledInterruptHelpers::new(
+                self.plan.psi,
+                self.context.module(),
+                &entries,
+            );
         self.admitted_installed_interrupts = entries;
     }
 
@@ -501,14 +509,8 @@ impl VerifiedPsiOptimizationInput {
     /// Split the verified input into its abstract plan and the admitted facts
     /// that authorize lowering it.
     pub fn into_plan_and_lowering_facts(self) -> (AbstractOperationPlan, AdmittedLoweringFacts) {
-        let interrupt_helpers =
-            provider_admission::installed_interrupt_helpers::PreparedInstalledInterruptHelpers::new(
-                self.plan.psi,
-                self.context.artifact.artifact().semantic_module(),
-                &self.admitted_installed_interrupts,
-            );
         let facts = AdmittedLoweringFacts {
-            interrupt_helpers,
+            interrupt_helpers: self.interrupt_helpers,
             borrowed_storage: self.borrowed_storage,
             native_calls: self.native_calls,
             terminal: self.plan.psi,

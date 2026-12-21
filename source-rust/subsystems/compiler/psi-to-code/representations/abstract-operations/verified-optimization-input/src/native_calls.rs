@@ -176,14 +176,7 @@ impl VerifiedPsiOptimizationInput {
         {
             return Err("duplicate structural call occurrence".into());
         }
-        calls.reference_slots =
-            crate::reference_slots::catalog(self, &seed, |machine, operation, boundary| {
-                calls
-                    .bindings
-                    .binary_search_by_key(&(machine, operation, boundary), |row| row.key)
-                    .ok()
-                    .map(|index| calls.bindings[index].machine)
-            });
+        calls.reference_slots = crate::reference_slots::catalog(self, &seed, &calls);
         self.native_calls = calls;
         self.native_seed = Some(Box::new(seed));
         Ok(())
@@ -191,6 +184,20 @@ impl VerifiedPsiOptimizationInput {
 
     pub fn take_native_seed(&mut self) -> Option<optimization_unit::PsiOptimizationUnit> {
         self.native_seed.take().map(|unit| *unit)
+    }
+}
+
+impl NativeCalls {
+    pub(super) fn checked_body(
+        &self,
+        caller: MachineId,
+        operation: OperationId,
+        boundary: BoundaryMachineId,
+    ) -> Option<MachineId> {
+        self.bindings
+            .binary_search_by_key(&(caller, operation, boundary), |row| row.key)
+            .ok()
+            .map(|index| self.bindings[index].machine)
     }
 }
 
@@ -204,11 +211,7 @@ impl AdmittedLoweringFacts {
         operation: OperationId,
         boundary: BoundaryMachineId,
     ) -> Option<MachineId> {
-        let rows = &self.native_calls.bindings;
-        let index = rows
-            .binary_search_by_key(&(caller, operation, boundary), |row| row.key)
-            .ok()?;
-        Some(rows[index].machine)
+        self.native_calls.checked_body(caller, operation, boundary)
     }
 
     pub fn private_entry_roots(

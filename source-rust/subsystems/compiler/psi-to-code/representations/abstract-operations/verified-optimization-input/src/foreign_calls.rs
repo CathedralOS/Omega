@@ -98,11 +98,18 @@ impl super::VerifiedPsiOptimizationInput {
             .map(|reference| reference.terminal_operation())
             .collect::<Vec<_>>();
         demands.sort_unstable();
+        demands.dedup();
+        let mut found = vec![false; demands.len()];
         for machine in &module.machines {
             let mut ordinal = 0usize;
             for block in &machine.blocks {
                 for operation in &block.operations {
-                    if demands.binary_search(&operation.id).is_ok() {
+                    if let Ok(index) = demands.binary_search(&operation.id) {
+                        if std::mem::replace(&mut found[index], true) {
+                            return Err(
+                                "native artifact boundary application does not rejoin one Terminal operation",
+                            );
+                        }
                         let fact = if let Some(callee) = direct_call_callee(&operation.kind) {
                             OperatorFact::Direct(callee)
                         } else if matches!(operation.kind, OperationKind::IeeeFloatCompare { .. }) {
@@ -177,6 +184,11 @@ impl super::VerifiedPsiOptimizationInput {
                     .checked_add(1)
                     .ok_or("terminator ordinal overflow")?;
             }
+        }
+        if found.contains(&false) {
+            return Err(
+                "native artifact boundary application does not rejoin one Terminal operation",
+            );
         }
         self.boundary_calls = std::sync::Arc::new(BoundaryCalls::new(
             self.plan.structural_types.clone(),
@@ -382,47 +394,6 @@ fn validate_boundary_application_coverage(
     coverage.validate_for_terminal(terminal)?;
     if coverage.demands().rows() != demands {
         return Err("native boundary coverage does not match canonical executable demands");
-    }
-    let references = coverage.references();
-    match references.len() {
-        0 => {}
-        1 => {
-            let target = references[0].terminal_operation();
-            let matching_operations = module
-                .operations()
-                .filter(|operation| operation.id == target)
-                .take(2)
-                .count();
-            if matching_operations != 1 {
-                return Err(
-                    "native artifact boundary application does not rejoin one Terminal operation",
-                );
-            }
-        }
-        _ => {
-            let mut targets: Vec<_> = references
-                .iter()
-                .map(|reference| reference.terminal_operation())
-                .collect();
-            targets.sort_unstable();
-            targets.dedup();
-            let mut counts = vec![0u8; targets.len()];
-            for operation in module.operations() {
-                if let Ok(index) = targets.binary_search(&operation.id) {
-                    counts[index] = counts[index].saturating_add(1);
-                    if counts[index] > 1 {
-                        return Err(
-                            "native artifact boundary application does not rejoin one Terminal operation",
-                        );
-                    }
-                }
-            }
-            if counts.into_iter().any(|count| count != 1) {
-                return Err(
-                    "native artifact boundary application does not rejoin one Terminal operation",
-                );
-            }
-        }
     }
     Ok(())
 }

@@ -108,11 +108,17 @@ pub fn validate_receiver_abi(
         .iter()
         .find(|function| function.machine == facts.program.entry)
         .ok_or("receiver lost its admitted function")?;
-    target_bound_program::entry_settlement::validate_receiver_abi(
-        receiver,
-        target,
-        facts.admission.entry_facts(),
-        function,
-        abi.ok_or("receiver lost its legalized ABI")?,
+    use target_bound_program::hosted_receiver::{ReceiverArgumentInput, validate_entry_arguments};
+    validate_entry_arguments(
+        ReceiverArgumentInput {
+            target,
+            admission: facts.admission.entry_facts(),
+            function,
+            abi: abi.ok_or("receiver lost its legalized ABI")?,
+        },
+        receiver.source(),
+        receiver.checked_entry(),
+        receiver.private_entry_ram(),
     )
+    .map_err(|_| "legalized entry arguments differ from the admitted receiver")
 }

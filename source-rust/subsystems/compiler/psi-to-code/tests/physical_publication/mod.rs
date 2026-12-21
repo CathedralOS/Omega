@@ -320,8 +320,7 @@ fn reject_changed_entry_literal(
         optimized.plan(),
         optimized.unit(),
         target.boundary_origins(),
-        target.lowering_facts().installed_interrupts(),
-        target.lowering_facts().closed_module(),
+        target.lowering_facts(),
     )
     .expect_err("a retained target literal must agree with the compiled source");
     assert!(
@@ -382,8 +381,7 @@ fn reject_substituted_provider_record(
         optimized.plan(),
         optimized.unit(),
         target.boundary_origins(),
-        target.lowering_facts().installed_interrupts(),
-        target.lowering_facts().closed_module(),
+        target.lowering_facts(),
     )
     .expect_err("a substituted provider record in TargetOperationPlan must be rejected");
     assert!(

@@ -343,12 +343,7 @@ fn leaf_type(
 pub(super) fn catalog(
     input: &crate::VerifiedPsiOptimizationInput,
     unit: &optimization_unit::PsiOptimizationUnit,
-    selected: impl Fn(
-        MachineId,
-        semantic_vocabulary::OperationId,
-        BoundaryMachineId,
-    ) -> Option<MachineId>
-    + Sync,
+    calls: &crate::native_calls::NativeCalls,
 ) -> StoredEffectCatalog {
     let plan = &input.plan;
     let types = &Types {
@@ -484,27 +479,44 @@ pub(super) fn catalog(
             preserved_boundaries.insert(boundary.id, boundary);
         }
     }
-    let Some(graph) =
-    optimization_unit_semantics::descriptor_results::optimized_reference_catalog_graph_with_boundary_preservation(
+    use optimization_unit_semantics::descriptor_results::optimized_reference_catalog_graph_with_boundary_preservation;
+    let Some(graph) = optimized_reference_catalog_graph_with_boundary_preservation(
         unit.functions.iter(),
         boundaries,
         types.catalog,
         callables,
         |function, node| {
-            if let AbstractOperation::BoundaryCall { psi_operation, boundary, .. } = &node.operation
-                && let Some(callee) = selected(function.machine,*psi_operation,*boundary)
+            if let AbstractOperation::BoundaryCall {
+                psi_operation,
+                boundary,
+                ..
+            } = &node.operation
+                && let Some(callee) =
+                    calls.checked_body(function.machine, *psi_operation, *boundary)
             {
-                return crate::checked_call(&node.operation,functions.get(&callee)?).map(Cow::Owned);
+                return crate::checked_call(&node.operation, functions.get(&callee)?)
+                    .map(Cow::Owned);
             }
             Some(Cow::Borrowed(&node.operation))
         },
         |function, node| {
             let AbstractOperation::BoundaryCall {
-                psi_operation, boundary, arguments, structural_arguments,
-                completion_claim_sources, completion_receipts, ..
-            } = &node.operation else { return false; };
-            if selected(function.machine,*psi_operation,*boundary).is_some()
-                || !completion_claim_sources.is_empty() || !completion_receipts.is_empty()
+                psi_operation,
+                boundary,
+                arguments,
+                structural_arguments,
+                completion_claim_sources,
+                completion_receipts,
+                ..
+            } = &node.operation
+            else {
+                return false;
+            };
+            if calls
+                .checked_body(function.machine, *psi_operation, *boundary)
+                .is_some()
+                || !completion_claim_sources.is_empty()
+                || !completion_receipts.is_empty()
             {
                 return false;
             }
@@ -513,16 +525,17 @@ pub(super) fn catalog(
             };
             arguments.len() == declaration.scalar_parameters.len()
                 && structural_arguments.len() == declaration.structural_parameters.len()
-                && structural_arguments.iter().zip(&declaration.structural_parameters)
+                && structural_arguments
+                    .iter()
+                    .zip(&declaration.structural_parameters)
                     .all(|(actual, formal)| actual.access == formal.access)
         },
-    )
-else {
-    if trace_check_sites {
-        eprintln!("CHECKSITE stored-reference-catalog phase=graph result=unresolved");
-    }
-    return std::sync::Arc::new(effects);
-};
+    ) else {
+        if trace_check_sites {
+            eprintln!("CHECKSITE stored-reference-catalog phase=graph result=unresolved");
+        }
+        return std::sync::Arc::new(effects);
+    };
     let mut analysis = DescriptorAnalysis::with_reference_slots(types.catalog, &graph);
     for machine in &graph {
         if borrow_at_machines.contains(&machine.id)

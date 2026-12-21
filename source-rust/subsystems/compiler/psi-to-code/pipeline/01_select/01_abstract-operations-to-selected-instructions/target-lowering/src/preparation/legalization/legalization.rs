@@ -332,40 +332,16 @@ pub fn verify_target_operation_plan_with_closed_module(
     abstract_plan: &AbstractOperationPlan,
     unit: &optimization_unit::PsiOptimizationUnit,
     origins: crate::preparation::BoundaryOriginFacts<'_>,
-    installed_interrupts: &provider_admission::AdmittedInstalledInterruptCohort,
-    closed_module: &terminal_codec::ClosedTerminalModule,
+    lowering: &verified_optimization_input::AdmittedLoweringFacts,
 ) -> Result<(), LegalizationError> {
     let closed_types = crate::preparation::native_geometry::accepted_types(
-        closed_module,
+        lowering.closed_module(),
         target.psi,
         origins.module,
     )
     .ok_or_else(LegalizationError::custody)?;
-    verify_target_operation_plan_input(
-        target,
-        abstract_plan,
-        unit,
-        origins,
-        installed_interrupts,
-        &closed_types,
-    )
-}
-
-#[cfg(any(test, feature = "test-support"))]
-fn verify_target_operation_plan_input(
-    target: &TargetOperationPlan,
-    abstract_plan: &AbstractOperationPlan,
-    unit: &optimization_unit::PsiOptimizationUnit,
-    origins: crate::preparation::BoundaryOriginFacts<'_>,
-    installed_interrupts: &provider_admission::AdmittedInstalledInterruptCohort,
-    closed_types: &crate::preparation::native_geometry::ModuleTypes,
-) -> Result<(), LegalizationError> {
-    let helpers =
-        &provider_admission::installed_interrupt_helpers::PreparedInstalledInterruptHelpers::new(
-            target.psi,
-            origins.module,
-            installed_interrupts,
-        );
+    let helpers = lowering.interrupt_helpers();
+    let installed_interrupts = lowering.installed_interrupts();
     crate::preparation::installed_interrupts::validate_target(
         target,
         helpers,
@@ -377,7 +353,7 @@ fn verify_target_operation_plan_input(
         target,
         abstract_plan,
         unit,
-        closed_types,
+        &closed_types,
         Some(origins.module),
     )
 }

@@ -47,7 +47,7 @@ pub(crate) fn descriptor_input_guard_with_closed_scalars<
     let result = match declaration.result {
         BoundaryMachineResult::Unit => None,
         BoundaryMachineResult::Scalar(scalar) => Some(scalar.scalar_type),
-        _ => return Ok(None),
+        BoundaryMachineResult::Structural(_) => return Ok(None),
     };
     derive(
         binding,
