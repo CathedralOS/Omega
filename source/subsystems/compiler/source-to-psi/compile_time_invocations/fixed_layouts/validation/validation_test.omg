@@ -1,3 +1,6 @@
+use {omega}/language/core/memory/layout.omg;
+use {omega}/language/core/memory/record_layout.omg;
+use {omega}/language/core/types/option.omg;
 use {compiler_compile_time_fixed_layouts_reflection}/reflection.omg as rf;
 use record_plans.omg as retain;
 use {compiler_foundation}/semantic-records/storage/record_layouts.omg as records;
@@ -681,4 +684,112 @@ public machine test_retain_checked_record_plan()
     );
     |records|::reset(@mutable plans);
     require_true(plans.count == 0 && plans.field_count == 0 && plans.placement_count == 0 && plans.retired_count == 0);
+}
+
+public machine test_reflected_record_supplies_the_policy_schema()
+    satisfies CompileTimeFixedLayoutsValidationTests::run
+    crashes? Trap {
+    let target: |records|::Target = |records|::Target {
+        name: 4,
+        pointer_size: 4,
+        pointer_alignment: 4,
+        case_tag_size: 4,
+        case_tag_alignment: 4,
+        little_endian: true
+    };
+    mutable reflected: |retain|::ScalarRecordSchema;
+    mutable members: |retain|::ScalarMembers;
+    let address: |rf|::ReflectedTypeRow = |rf|::ReflectedTypeRow { kind: |rf|::TYPE_KIND_PRIMITIVE_ADDR, .. };
+    let byte: |rf|::ReflectedTypeRow = |rf|::ReflectedTypeRow { kind: |rf|::TYPE_KIND_PRIMITIVE_INT, value_bits: 8, .. };
+    let word: |rf|::ReflectedTypeRow = |rf|::ReflectedTypeRow { kind: |rf|::TYPE_KIND_PRIMITIVE_INT, value_bits: 16, .. };
+    require_true(|retain|::append_scalar(target, address, true, 9, @mutable members, @mutable reflected));
+    require_true(|retain|::append_scalar(target, byte, true, 2, @mutable members, @mutable reflected));
+    require_true(|retain|::append_scalar(target, word, true, 5, @mutable members, @mutable reflected));
+    let retired: [u64; 2] = [7, 3];
+    require_true(|retain|::finish_schema(8, target, @mutable members.rows[..3], @retired[..], @mutable reflected));
+
+    // Stale scratch outside the active ranges must not reach the policy.
+    reflected.fields[63] = reflected.fields[0];
+    reflected.retired[63] = 13;
+    match |retain|::policy_argument(@reflected) {
+        |option|::Optional::Some { value } -> {
+            require_true(value.field_count == 3 && value.case_count == 0);
+            require_true(value.fields[0].key == 2 && value.fields[1].key == 3 && value.fields[2].key == 1);
+            require_true(value.fields[2].size == 4 && value.fields[2].align == 4);
+            require_true(value.fields[0].kind in |layout|::FieldKind::Scalar);
+            require_true(value.fields[0].layout_source in |layout|::FieldLayoutSource::Scalar);
+            require_true(
+                match value.fields[0].identity {
+                    |option|::Optional::Some { value as number } -> number == 2,
+                    _ -> false
+                }
+            );
+            require_true(value.retired_field_identity_count == 2 && value.retired_field_identities[0] == 3 && value.retired_field_identities[1] == 7);
+            require_true(value.retired_field_identities[63] == 0 && value.retired_case_identity_count == 0);
+            require_true(value.fields[63].key == 0 && value.fields[63].align == 1 && value.fields[63].size == 0);
+            require_true(value.fields[63].identity in |option|::Optional::None);
+            require_true(value.fields[63].layout_source in |layout|::FieldLayoutSource::Default);
+            require_true(value.cases[31].payload_field_count == 0 && value.cases[31].payload_fields[31].align == 1);
+            require_true(value.cases[31].identity in |option|::Optional::None);
+            // A three-cycle distinguishes declaration order from its inverse.
+            require_true(value.field_declaration_order[0] == 2 && value.field_declaration_order[1] == 0 && value.field_declaration_order[2] == 1);
+            require_true(value.field_declaration_order[63] == 0);
+            let plan: |layout|::LayoutPlan = |record_layout|::plan(value, false);
+            require_true(plan.entry_count == 3 && plan.align == 4 && plan.size_fixed == 8);
+            require_true(plan.entries[0].key == 1 && plan.entries[1].key == 2 && plan.entries[2].key == 3);
+            require_true(
+                match plan.entries[2].representation {
+                    |layout|::FieldPlan::At { offset } -> offset == 6,
+                    _ -> false
+                }
+            );
+            require_true(
+                match plan.entries[1].representation {
+                    |layout|::FieldPlan::At { offset } -> offset == 4,
+                    _ -> false
+                }
+            );
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    reflected.positions[0] = 0;
+    require_true(|retain|::policy_argument(@reflected) in |option|::Optional::None);
+}
+
+public machine test_record_policy_argument_needs_finished_fields()
+    satisfies CompileTimeFixedLayoutsValidationTests::run
+    crashes? Trap {
+    let target: |records|::Target = |records|::Target { name: 7, pointer_size: 8, pointer_alignment: 8, .. };
+    mutable schema: |retain|::ScalarRecordSchema;
+    mutable members: |retain|::ScalarMembers;
+    require_true(|retain|::policy_argument(@schema) in |option|::Optional::None);
+    let byte: |rf|::ReflectedTypeRow = |rf|::ReflectedTypeRow { kind: |rf|::TYPE_KIND_PRIMITIVE_INT, value_bits: 8, .. };
+    require_true(|retain|::append_scalar(target, byte, false, 0, @mutable members, @mutable schema));
+    mutable retired: [u64; 1];
+    require_true(|retain|::finish_schema(2, target, @mutable members.rows[..1], @retired[..0], @mutable schema));
+    match |retain|::policy_argument(@schema) {
+        |option|::Optional::Some { value } -> {
+            require_true(value.field_count == 1 && value.fields[0].key == 1);
+            require_true(value.fields[0].identity in |option|::Optional::None);
+            require_true(value.fields[1].key == 0 && value.fields[1].align == 1);
+            let plan: |layout|::LayoutPlan = |record_layout|::plan(value, true);
+            require_true(plan.entry_count == 1 && plan.entries[0].key == 1 && plan.align == 1 && plan.size_fixed == 1);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    schema.count = 65;
+    require_true(|retain|::policy_argument(@schema) in |option|::Optional::None);
+    schema.count = 1;
+    schema.retired_count = 65;
+    require_true(|retain|::policy_argument(@schema) in |option|::Optional::None);
+    schema.retired_count = 0;
+    schema.fields[0].align = 0;
+    require_true(|retain|::policy_argument(@schema) in |option|::Optional::None);
+    schema.fields[0].align = 1;
+    schema.fields[0].size = 2;
+    require_true(|retain|::policy_argument(@schema) in |option|::Optional::None);
 }
