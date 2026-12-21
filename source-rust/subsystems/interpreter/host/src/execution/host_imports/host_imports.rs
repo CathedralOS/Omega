@@ -60,6 +60,7 @@ pub(super) mod clock;
 mod embedding;
 #[path = "filesystem/filesystem.rs"]
 mod filesystem;
+mod host_services;
 #[path = "io/io.rs"]
 mod io;
 mod linux_arguments;
@@ -1122,18 +1123,21 @@ pub(super) fn bind<'host>(
                 );
                 bind_admitted!(macos_gui::MacosGuiImport::admit(
                     program,
+                    context.native.services(),
                     declaration,
                     binding,
                     layouts,
                 ));
                 bind_admitted!(windows_gui::WindowsGuiImport::admit(
                     program,
+                    context.native.services(),
                     declaration,
                     binding,
                     layouts,
                 ));
                 bind_admitted!(windows_network::WindowsNetworkImport::admit(
                     program,
+                    context.native.services(),
                     declaration,
                     binding,
                     layouts,

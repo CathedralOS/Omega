@@ -1382,6 +1382,31 @@ mod tests {
         }
     }
 
+    #[test]
+    fn platform_admission_requires_consent_and_checks_the_full_ceiling() {
+        use super::super::host_services::{PlatformService, admit_platform_services};
+        use crate::execution::TerminalNativeServiceDelegation::{MatchingHost, Unprovided};
+        let module = TerminalModule::declarations();
+        let mut boundary = declaration(Vec::new(), BoundaryMachineResult::Unit);
+        let service = semantic_vocabulary::ServiceId::new(1).unwrap();
+        for platform in [PlatformService::Gui, PlatformService::Network] {
+            let admit = |boundary, delegation| {
+                admit_platform_services(&module, boundary, delegation, platform)
+            };
+            assert!(admit(&boundary, Unprovided).is_err());
+            assert!(admit(&boundary, MatchingHost).is_ok());
+            boundary.published_service_ceiling.push(service);
+            assert!(admit(&boundary, MatchingHost).is_err());
+            boundary.published_service_ceiling.clear();
+            boundary.fixed_service_reach.push(service);
+            assert!(admit(&boundary, MatchingHost).is_err());
+            boundary.fixed_service_reach.clear();
+            boundary.published_synchronous_entries.push(service);
+            assert!(admit(&boundary, MatchingHost).is_err());
+            boundary.published_synchronous_entries.clear();
+        }
+    }
+
     fn syscall_binding(
         target: TargetProfile,
         number: i64,

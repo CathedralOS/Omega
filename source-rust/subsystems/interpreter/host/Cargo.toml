@@ -8,6 +8,7 @@ version.workspace = true
 path = "host.rs"
 
 [dependencies]
+language-core = { path = "../../compiler/foundation/language-core" }
 component-description = { path = "../../compiler/psi-to-code/verification/component-description" }
 native-artifact = { path = "../../compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/native-artifact" }
 native-behavior-exclusions = { path = "../../compiler/psi-to-code/verification/behavior-exclusions" }
@@ -41,7 +42,6 @@ compiler = { path = "../../compiler" }
 service-surface = { path = "../../compiler/psi/interfaces/service-surface" }
 native-provider-sponsor = { path = "native-sponsor", features = ["test-support"] }
 application-identity = { path = "../../compiler/psi/identities/applications" }
-language-core = { path = "../../compiler/foundation/language-core" }
 
 [[test]]
 name = "retained_runtime"

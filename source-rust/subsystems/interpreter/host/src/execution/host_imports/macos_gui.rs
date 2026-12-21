@@ -169,6 +169,7 @@ fn is_shared_byte_view(
 impl MacosGuiImport {
     pub(super) fn admit(
         program: &TerminalProgram,
+        delegation: crate::execution::TerminalNativeServiceDelegation,
         declaration: &BoundaryMachineDeclaration,
         binding: &NormalizedForeignCallBinding,
         storage_layouts: &[NativeBorrowedStorageLayout],
@@ -185,15 +186,12 @@ impl MacosGuiImport {
                 "macOS GUI boundary import requires a matching macOS host",
             ));
         }
-        if declaration.completion != terminal_psi::BoundaryCompletion::NormalReturn
-            || !declaration.program_local_root_introductions.is_empty()
-            || !binding.has_valid_entry_mechanism()
-        {
-            return Err(TerminalRuntimeError::missing(
-                "runtime-macos-gui",
-                "macOS GUI import requires normal return without introduced roots",
-            ));
-        }
+        super::host_services::admit_platform_services(
+            program.module(),
+            declaration,
+            delegation,
+            super::host_services::PlatformService::Gui,
+        )?;
 
         let u32_scalar = integer_scalar(IntegerSign::Unsigned, 32)?;
         let u64_scalar = integer_scalar(IntegerSign::Unsigned, 64)?;
@@ -464,7 +462,7 @@ impl MacosGuiImport {
             }
         };
 
-        let signature = TerminalImportSignature::from(declaration);
+        let signature = super::host_services::admit_platform_call(program, declaration, binding)?;
         Ok(Some(Self {
             signature,
             operation,
