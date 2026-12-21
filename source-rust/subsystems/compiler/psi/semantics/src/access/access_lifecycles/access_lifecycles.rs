@@ -260,7 +260,12 @@ pub fn validate_access_lifecycle_plans(module: &TerminalModule) -> Result<(), &'
         }
         validate_storage_with(module, plan, boundary, &type_index)?;
         if plan.operation == TerminalAccessLifecycleOperation::View {
-            validate_access_view_content_with(&type_index, plan, &mut view_content_color)?;
+            validate_access_view_content_with(
+                &type_index,
+                &module.types.scalar_qualifications,
+                plan,
+                &mut view_content_color,
+            )?;
         }
         result_contract::access_result_contract_with(module, plan, boundary, &type_index)?;
         validate_image_fields_with(module, plan, &type_index)?;
@@ -323,19 +328,26 @@ pub fn validate_access_view_content(
 ) -> Result<(), &'static str> {
     let type_index = StructuralTypeIndex::new(&module.types.structural_types);
     let mut color = Vec::new();
-    validate_access_view_content_with(&type_index, plan, &mut color)
+    validate_access_view_content_with(
+        &type_index,
+        &module.types.scalar_qualifications,
+        plan,
+        &mut color,
+    )
 }
 
 fn validate_access_view_content_with(
     type_index: &StructuralTypeIndex<'_>,
+    qualifications: &terminal_psi::ScalarQualificationCatalog,
     plan: &terminal_psi::TerminalAccessLifecyclePlan,
     color: &mut Vec<u8>,
 ) -> Result<(), &'static str> {
-    validate_access_view_schema_with(type_index, plan.schema, color)
+    validate_access_view_schema_with(type_index, qualifications, plan.schema, color)
 }
 
 fn validate_access_view_schema_with(
     type_index: &StructuralTypeIndex<'_>,
+    qualifications: &terminal_psi::ScalarQualificationCatalog,
     schema: semantic_vocabulary::StructuralTypeId,
     color: &mut Vec<u8>,
 ) -> Result<(), &'static str> {
@@ -354,6 +366,7 @@ fn validate_access_view_schema_with(
 
     fn visit(
         type_index: &StructuralTypeIndex<'_>,
+        qualifications: &terminal_psi::ScalarQualificationCatalog,
         identity: semantic_vocabulary::StructuralTypeId,
         color: &mut [u8],
     ) -> Result<(), &'static str> {
@@ -370,24 +383,53 @@ fn validate_access_view_schema_with(
             || declaration.owns_linear_claim
             || declaration.quotient_carrier.is_some()
             || declaration.scalar_restriction.is_some()
+            || !declaration.requires.is_empty()
         {
             return Err("nonresident access View requires content validity or custody evidence");
         }
         if let StructuralTypeShape::PrimitiveScalar(value) = declaration.shape {
             scalar(value)?;
+            if qualifications.primitives.iter().any(|row| {
+                row.structural_type == declaration.id
+                    && row.value_type.qualifications
+                        != semantic_vocabulary::ScalarQualificationSetId::ZERO
+            }) {
+                return Err(
+                    "nonresident access View requires content validity or custody evidence",
+                );
+            }
             color[position] = BLACK;
             return Ok(());
         }
         color[position] = GRAY;
         match &declaration.shape {
             StructuralTypeShape::PrimitiveScalar(_) => unreachable!(),
-            StructuralTypeShape::FixedArray { element, .. } => visit(type_index, *element, color)?,
-            StructuralTypeShape::Record { fields, .. } => {
+            StructuralTypeShape::FixedArray { element, .. } => {
+                visit(type_index, qualifications, *element, color)?
+            }
+            StructuralTypeShape::Record { fields, storage }
+                if !matches!(
+                    storage,
+                    terminal_psi::StructuralRecordStorage::AccessView(_)
+                        | terminal_psi::StructuralRecordStorage::Accessor(_)
+                ) =>
+            {
                 for field in fields.iter().filter(|field| !field.relevance.is_erased()) {
+                    if qualifications.fields.iter().any(|row| {
+                        row.field == field.id
+                            && row.value_type.qualifications
+                                != semantic_vocabulary::ScalarQualificationSetId::ZERO
+                    }) {
+                        return Err(
+                            "nonresident access View requires total field decoding evidence",
+                        );
+                    }
                     match field.field_type {
                         StructuralFieldType::Scalar(value) => scalar(value)?,
                         StructuralFieldType::IeeeFloat(_) => {}
-                        StructuralFieldType::Structural(child) => visit(type_index, child, color)?,
+                        StructuralFieldType::Structural(child) => {
+                            visit(type_index, qualifications, child, color)?
+                        }
                         _ => {
                             return Err(
                                 "nonresident access View requires total field decoding evidence",
@@ -410,7 +452,7 @@ fn validate_access_view_schema_with(
         color.clear();
         color.resize(type_index.len(), WHITE);
     }
-    visit(type_index, schema, color)
+    visit(type_index, qualifications, schema, color)
 }
 
 struct LifecycleTargetStorage<'module> {
@@ -764,16 +806,18 @@ mod tests {
             ));
         }
         let root = StructuralTypeId::new(33).unwrap();
+        let qualifications = terminal_psi::ScalarQualificationCatalog::default();
         let type_index = StructuralTypeIndex::new(&types);
         let mut color = Vec::new();
         assert_eq!(
-            validate_access_view_schema_with(&type_index, root, &mut color),
+            validate_access_view_schema_with(&type_index, &qualifications, root, &mut color),
             Ok(())
         );
         // Reusing color across another plan in the same module returns immediately.
         assert_eq!(
             validate_access_view_schema_with(
                 &type_index,
+                &qualifications,
                 StructuralTypeId::new(16).unwrap(),
                 &mut color
             ),
@@ -784,7 +828,12 @@ mod tests {
         types[0].shape = StructuralTypeShape::PrimitiveScalar(ScalarType::Boolean);
         let non_total_index = StructuralTypeIndex::new(&types);
         assert_eq!(
-            validate_access_view_schema_with(&non_total_index, root, &mut Vec::new()),
+            validate_access_view_schema_with(
+                &non_total_index,
+                &qualifications,
+                root,
+                &mut Vec::new()
+            ),
             Err("nonresident access View requires total scalar decoding evidence")
         );
 
@@ -795,8 +844,156 @@ mod tests {
         };
         let cyclic_index = StructuralTypeIndex::new(&types);
         assert_eq!(
-            validate_access_view_schema_with(&cyclic_index, root, &mut Vec::new()),
+            validate_access_view_schema_with(&cyclic_index, &qualifications, root, &mut Vec::new()),
             Err("nonresident access View cannot decode cyclic inline content")
+        );
+    }
+
+    #[test]
+    fn validate_access_view_schema_rejects_requires_scalar_qualifications_and_access_records() {
+        use semantic_vocabulary::{
+            AuthoredRecordStorage, Proposition, QualifiedScalarType, ScalarQualificationSetId,
+        };
+        use terminal_psi::{
+            ScalarFieldQualification, ScalarPrimitiveQualification, ScalarQualificationCatalog,
+        };
+
+        let u32_scalar = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 32).unwrap());
+        let scalar_field = |id: u64| StructuralFieldDeclaration {
+            declaration_identity: TerminalIdentityIndex::ABSENT,
+            id: StructuralFieldId::new(id).unwrap(),
+            identity: TerminalIdentityIndex::ABSENT,
+            inline_carrier: None,
+            relevance: BindingRelevance::Relevant,
+            field_type: StructuralFieldType::Scalar(u32_scalar),
+            storage: None,
+        };
+        let authored = AuthoredRecordStorage {
+            byte_size: 4,
+            byte_alignment: 4,
+        };
+
+        let mut requires_record = test_type(
+            2,
+            StructuralTypeShape::Record {
+                fields: vec![scalar_field(1)],
+                storage: StructuralRecordStorage::Packed,
+            },
+        );
+        requires_record.requires.push(Proposition::Truth);
+
+        let types = vec![
+            test_type(1, StructuralTypeShape::PrimitiveScalar(u32_scalar)),
+            requires_record,
+            test_type(
+                3,
+                StructuralTypeShape::Record {
+                    fields: vec![scalar_field(2)],
+                    storage: StructuralRecordStorage::Packed,
+                },
+            ),
+            test_type(
+                4,
+                StructuralTypeShape::Record {
+                    fields: vec![scalar_field(3)],
+                    storage: StructuralRecordStorage::AccessView(authored),
+                },
+            ),
+            test_type(
+                5,
+                StructuralTypeShape::Record {
+                    fields: vec![scalar_field(4)],
+                    storage: StructuralRecordStorage::Accessor(authored),
+                },
+            ),
+        ];
+        let type_index = StructuralTypeIndex::new(&types);
+        let empty = ScalarQualificationCatalog::default();
+
+        // Positive baseline: unqualified primitive scalar and plain packed record.
+        assert_eq!(
+            validate_access_view_schema_with(
+                &type_index,
+                &empty,
+                StructuralTypeId::new(1).unwrap(),
+                &mut Vec::new()
+            ),
+            Ok(())
+        );
+        assert_eq!(
+            validate_access_view_schema_with(
+                &type_index,
+                &empty,
+                StructuralTypeId::new(3).unwrap(),
+                &mut Vec::new()
+            ),
+            Ok(())
+        );
+
+        // Negative: requires clause on schema record.
+        assert_eq!(
+            validate_access_view_schema_with(
+                &type_index,
+                &empty,
+                StructuralTypeId::new(2).unwrap(),
+                &mut Vec::new()
+            ),
+            Err("nonresident access View requires content validity or custody evidence")
+        );
+
+        // Negative: access-view and accessor records.
+        assert_eq!(
+            validate_access_view_schema_with(
+                &type_index,
+                &empty,
+                StructuralTypeId::new(4).unwrap(),
+                &mut Vec::new()
+            ),
+            Err("nonresident access View requires explicit content validity or custody evidence")
+        );
+        assert_eq!(
+            validate_access_view_schema_with(
+                &type_index,
+                &empty,
+                StructuralTypeId::new(5).unwrap(),
+                &mut Vec::new()
+            ),
+            Err("nonresident access View requires explicit content validity or custody evidence")
+        );
+
+        // Negative: non-zero scalar primitive qualification and scalar field qualification.
+        let mut qualified = ScalarQualificationCatalog::default();
+        qualified.primitives.push(ScalarPrimitiveQualification {
+            structural_type: StructuralTypeId::new(1).unwrap(),
+            value_type: QualifiedScalarType {
+                scalar_type: u32_scalar,
+                qualifications: ScalarQualificationSetId::new(1),
+            },
+        });
+        qualified.fields.push(ScalarFieldQualification {
+            field: StructuralFieldId::new(2).unwrap(),
+            value_type: QualifiedScalarType {
+                scalar_type: u32_scalar,
+                qualifications: ScalarQualificationSetId::new(1),
+            },
+        });
+        assert_eq!(
+            validate_access_view_schema_with(
+                &type_index,
+                &qualified,
+                StructuralTypeId::new(1).unwrap(),
+                &mut Vec::new()
+            ),
+            Err("nonresident access View requires content validity or custody evidence")
+        );
+        assert_eq!(
+            validate_access_view_schema_with(
+                &type_index,
+                &qualified,
+                StructuralTypeId::new(3).unwrap(),
+                &mut Vec::new()
+            ),
+            Err("nonresident access View requires total field decoding evidence")
         );
     }
 }
