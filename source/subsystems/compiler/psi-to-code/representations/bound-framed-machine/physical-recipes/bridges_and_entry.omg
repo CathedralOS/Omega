@@ -3,6 +3,10 @@
 // Mirrors `callable_entry.rs`, `native_entry_bridge.rs`, `native_foreign_bridge.rs`,
 // `physical_stack_switch.rs`, and `physical_entry.rs` 1:1.
 
+use {backend_calling_conventions}/plans/call_plan_evaluation.omg as cp;
+use {backend_calling_conventions}/plans/plan_identity.omg as pi;
+use {compiler_foundation}/language-core/machine/native_arch.omg as na;
+use {backend_calling_conventions}/vocabulary.omg as cc;
 use {backend_target}/target_profile.omg as tp;
 
 // EntryRequestError codes.
@@ -13,6 +17,7 @@ public const ENTRY_REQ_ERR_NOT_PERMUTATION: u8 = 3u8;
 public const ENTRY_REQ_ERR_MISSING_CONVERSION: u8 = 4u8;
 public const ENTRY_REQ_ERR_UNSUPPORTED_CODEC: u8 = 5u8;
 public const ENTRY_REQ_ERR_OVERFLOW: u8 = 6u8;
+public const ENTRY_REQ_ERR_PLAN: u8 = 7u8;
 
 // StackSwitch Fixup Destination tags.
 public const DEST_SAVED_STACK: u8 = 0u8;
@@ -43,21 +48,24 @@ public data EntryScalarCodecOpt [copy] {
     codec: u64;
 }
 
-public data ParameterTransport [copy] {
-    kind: u8;
-    reg_or_slot: u32;
-    width_bytes: u32;
+// The same entry decision travels through binding and encoding.
+public data CallableContext [copy] {
+    internal: |cp|::CallPlanSummary;
+    inbound: |cp|::CallPlanSummary;
+    is_identity_transport: bool8;
+    error: u8;
 }
 
-public data CallPlanSummary [copy] {
-    policy: u8;
-    entry_control: u8;
-    result_kind: u8;
-    result_reg: u32;
-    callback_materialization_hash: u64;
-    stack_alignment: u32;
-    shadow_bytes: u32;
-    ordinary_clobbers_mask: u64;
+machine valid_plan(
+    plan: |cp|::CallPlanSummary
+) -> bool8 {
+    plan.error == |cp|::PLAN_OK && |cc|::policy_architecture(plan.policy) != |cc|::ARCH_INVALID && plan.entry_control.kind <= |cc|::ENTRY_CTRL_INTERRUPT_RETURN
+}
+
+public machine valid_context(
+    context: CallableContext
+) -> bool8 {
+    context.error == ENTRY_REQ_OK && valid_plan(context.internal) && valid_plan(context.inbound) && context.internal.param_count == context.inbound.param_count
 }
 
 public data StateEffectsMask [copy] {
@@ -141,30 +149,6 @@ public machine state_effects_validate(
     used_ok && clob_ok
 }
 
-// Validates `inbound_ordinals` as a permutation of `0..param_count` and populates
-// `out_params`. Uses a fast `u64` bitmask for ordinals < 64 and falls back to an
-// earlier-ordinal check for ordinals >= 64 so signatures with > 64 parameters
-// succeed without a fixed cap. Mirrors `callable_entry::native_entry_request_from_abi`.
-public machine build_native_entry_parameters(
-    internal_param_count: u64,
-    inbound_param_count: u64,
-    scalar_param_count: u64,
-    structural_param_count: u64,
-    inbound_ordinals: @[u32],
-    entry_scalar_codecs: @[EntryScalarCodecOpt],
-    out_params: @mutable [NativeEntryParameter]
-) -> u8
-    requires out_params.length >= inbound_ordinals.length {
-    match inbound_ordinals.length != internal_param_count || inbound_param_count != internal_param_count {
-        true -> ENTRY_REQ_ERR_FORMAL_COUNT,
-        _ ->
-            match scalar_param_count > internal_param_count || structural_param_count != internal_param_count - scalar_param_count {
-                true -> ENTRY_REQ_ERR_BODY_PARAMS,
-                _ -> build_entry_params_loop(inbound_param_count, inbound_ordinals, entry_scalar_codecs, out_params, 0u64, 0u64)
-            }
-    }
-}
-
 machine clear_seen_flags(
     seen: @mutable [bool8],
     count: u64,
@@ -181,291 +165,262 @@ machine clear_seen_flags(
     }
 }
 
-// O(N) scratch-backed counterpart to `build_native_entry_parameters` for arbitrarily
-// many parameters (> 64) without quadratic duplicate checks. Fails closed with
-// `ENTRY_REQ_ERR_OVERFLOW` if `seen_scratch.length < inbound_param_count`.
-public machine build_native_entry_parameters_with_scratch(
-    internal_param_count: u64,
-    inbound_param_count: u64,
-    scalar_param_count: u64,
-    structural_param_count: u64,
-    inbound_ordinals: @[u32],
-    entry_scalar_codecs: @[EntryScalarCodecOpt],
-    seen_scratch: @mutable [bool8],
-    out_params: @mutable [NativeEntryParameter]
-) -> u8
-    requires out_params.length >= inbound_ordinals.length {
-    match inbound_ordinals.length != internal_param_count || inbound_param_count != internal_param_count {
-        true -> ENTRY_REQ_ERR_FORMAL_COUNT,
-        _ ->
-            match scalar_param_count > internal_param_count || structural_param_count != internal_param_count - scalar_param_count {
-                true -> ENTRY_REQ_ERR_BODY_PARAMS,
-                _ ->
-                    match seen_scratch.length < inbound_param_count {
-                        true -> ENTRY_REQ_ERR_OVERFLOW,
-                        _ -> {
-                            clear_seen_flags(seen_scratch, inbound_param_count, 0u64);
-                            build_entry_params_scratch_loop(inbound_param_count, inbound_ordinals, entry_scalar_codecs, seen_scratch, out_params, 0u64)
-                        }
-                    }
-            }
-    }
-
-    machine build_entry_params_scratch_loop(
-        inbound_param_count: u64,
-        inbound_ordinals: @[u32],
-        entry_scalar_codecs: @[EntryScalarCodecOpt],
-        seen_scratch: @mutable [bool8],
-        out_params: @mutable [NativeEntryParameter],
-        i: u64
-    ) -> u8
-        requires inbound_param_count <= seen_scratch.length && out_params.length >= inbound_ordinals.length && i <= inbound_ordinals.length
-        terminates by inbound_ordinals.length - i {
-        transition i < inbound_ordinals.length {
-            false -> ENTRY_REQ_OK,
-            true -> {
-                let ord: u32 = inbound_ordinals[i];
-                let ord_idx: u64 = ord as u64;
-                match ord_idx < inbound_param_count {
-                    false -> ENTRY_REQ_ERR_NOT_PERMUTATION,
-                    true ->
-                        match seen_scratch[ord_idx] {
-                            true -> ENTRY_REQ_ERR_NOT_PERMUTATION,
-                            false ->
-                                match i >= entry_scalar_codecs.length {
-                                    true -> ENTRY_REQ_ERR_MISSING_CONVERSION,
-                                    false -> {
-                                        let opt: EntryScalarCodecOpt = entry_scalar_codecs[i];
-                                        match !opt.present {
-                                            true -> ENTRY_REQ_ERR_UNSUPPORTED_CODEC,
-                                            false -> {
-                                                seen_scratch[ord_idx] = true;
-                                                out_params[i] = NativeEntryParameter { inbound_ordinal: ord, scalar_codec: opt.codec };
-                                                build_entry_params_scratch_loop(
-                                                    inbound_param_count,
-                                                    inbound_ordinals,
-                                                    entry_scalar_codecs,
-                                                    seen_scratch,
-                                                    out_params,
-                                                    i + 1u64
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
-                        }
-                }
-            }
-        }
-    }
-}
-
-machine bit64(
-    k: u8
-) -> u64 {
-    match k < 64u8 {
-        true -> 1u64 << (k as u64),
-        _ -> 0u64
-    }
-}
-
-machine has_earlier_ordinal_u32(
-    ordinals: @[u32],
-    target_ord: u32,
-    limit: u64,
-    scan: u64
-) -> bool8
-    requires limit <= ordinals.length && scan <= limit
-    terminates by limit - scan {
-    transition scan < limit {
-        false -> false,
-        true ->
-            match ordinals[scan] == target_ord {
-                true -> true,
-                false -> has_earlier_ordinal_u32(ordinals, target_ord, limit, scan + 1u64)
-            }
-    }
-}
-
-machine build_entry_params_loop(
-    inbound_param_count: u64,
-    inbound_ordinals: @[u32],
-    entry_scalar_codecs: @[EntryScalarCodecOpt],
-    out_params: @mutable [NativeEntryParameter],
-    used_mask: u64,
-    i: u64
-) -> u8
-    requires out_params.length >= inbound_ordinals.length && i <= inbound_ordinals.length
-    terminates by inbound_ordinals.length - i {
-    match i < inbound_ordinals.length {
-        false -> ENTRY_REQ_OK,
-        _ -> {
-            let ord: u32 = inbound_ordinals[i];
-            let ord_idx: u64 = ord as u64;
-            match ord_idx < inbound_param_count {
-                false -> ENTRY_REQ_ERR_NOT_PERMUTATION,
-                _ -> {
-                    let dup: bool8 = match ord < 64u32 {
-                        true -> (used_mask & bit64(ord as u8)) != 0u64,
-                        false -> has_earlier_ordinal_u32(inbound_ordinals, ord, i, 0u64)
-                    };
-                    match dup {
-                        true -> ENTRY_REQ_ERR_NOT_PERMUTATION,
-                        _ ->
-                            match i >= entry_scalar_codecs.length {
-                                true -> ENTRY_REQ_ERR_MISSING_CONVERSION,
-                                _ -> {
-                                    let opt: EntryScalarCodecOpt = entry_scalar_codecs[i];
-                                    match !opt.present {
-                                        true -> ENTRY_REQ_ERR_UNSUPPORTED_CODEC,
-                                        _ -> {
-                                            let next_mask: u64 = match ord < 64u32 {
-                                                true -> used_mask | bit64(ord as u8),
-                                                false -> used_mask
-                                            };
-                                            out_params[i] = NativeEntryParameter { inbound_ordinal: ord, scalar_codec: opt.codec };
-                                            build_entry_params_loop(inbound_param_count, inbound_ordinals, entry_scalar_codecs, out_params, next_mask, i + 1u64)
-                                        }
-                                    }
-                                }
-                            }
-                    }
-                }
-            }
-        }
-    }
-}
-
-// Mirrors `callable_entry::identity_transport`.
-public machine identity_transport(
-    internal: CallPlanSummary,
-    inbound: CallPlanSummary,
-    internal_params: @[ParameterTransport],
-    inbound_params: @[ParameterTransport],
-    entry_params: @[NativeEntryParameter]
+machine within(
+    range: |pi|::SliceRange,
+    length: u64
 ) -> bool8 {
-    let header_ok: bool8 = internal.policy == inbound.policy && internal.entry_control == inbound.entry_control && internal.result_kind == inbound.result_kind
-        && internal.result_reg == inbound.result_reg && internal.callback_materialization_hash == inbound.callback_materialization_hash && internal.stack_alignment == inbound.stack_alignment
-        && internal.shadow_bytes == inbound.shadow_bytes && internal.ordinary_clobbers_mask == inbound.ordinary_clobbers_mask;
-    match header_ok && internal_params.length == entry_params.length && inbound_params.length == entry_params.length {
-        false -> false,
-        _ -> identity_transport_loop(internal_params, inbound_params, entry_params, 0u64, 0u64)
-    }
+    range.start <= range.end && range.end <= length
 }
 
-// O(N) scratch-backed counterpart to `identity_transport` for arbitrarily many
-// parameters (> 64). Fails closed (`false`) if `seen_scratch.length < inbound_params.length`.
-public machine identity_transport_with_scratch(
-    internal: CallPlanSummary,
-    inbound: CallPlanSummary,
-    internal_params: @[ParameterTransport],
-    inbound_params: @[ParameterTransport],
-    entry_params: @[NativeEntryParameter],
-    seen_scratch: @mutable [bool8]
+machine valid_placement(
+    placement: |pi|::PlacementRef,
+    count: u64
 ) -> bool8 {
-    let header_ok: bool8 = internal.policy == inbound.policy && internal.entry_control == inbound.entry_control && internal.result_kind == inbound.result_kind
-        && internal.result_reg == inbound.result_reg && internal.callback_materialization_hash == inbound.callback_materialization_hash && internal.stack_alignment == inbound.stack_alignment
-        && internal.shadow_bytes == inbound.shadow_bytes && internal.ordinary_clobbers_mask == inbound.ordinary_clobbers_mask;
-    match header_ok && internal_params.length == entry_params.length && inbound_params.length == entry_params.length && inbound_params.length <= seen_scratch.length {
-        false -> false,
-        true -> {
-            clear_seen_flags(seen_scratch, inbound_params.length, 0u64);
-            loop_scratch(internal_params, inbound_params, entry_params, seen_scratch, 0u64)
-        }
-    }
+    placement.locations.start < placement.locations.end && placement.locations.end <= count
+}
 
-    machine loop_scratch(
-        internal_params: @[ParameterTransport],
-        inbound_params: @[ParameterTransport],
-        entry_params: @[NativeEntryParameter],
-        seen_scratch: @mutable [bool8],
+machine valid_rows(
+    plan: |cp|::CallPlanSummary,
+    params: @[|pi|::PlacementRef],
+    locs: @[|cc|::ValueLocation],
+    clobbers: @[|na|::MachineRegister],
+    callbacks: @[|pi|::CallbackMatRef],
+    fields: @[u64]
+) -> bool8 {
+    valid_plan(plan) && plan.param_count == params.length && plan.loc_count == locs.length && plan.clobber_count == clobbers.length && (!plan.has_result
+        || valid_placement(plan.result, locs.length)) && placements(params, locs.length, 0) && materializations(callbacks, fields.length, plan.param_count, 0)
+
+    machine placements(
+        rows: @[|pi|::PlacementRef],
+        count: u64,
         i: u64
     ) -> bool8
-        requires internal_params.length == entry_params.length
-            && inbound_params.length == entry_params.length
-            && inbound_params.length <= seen_scratch.length
-            && i <= internal_params.length
-        terminates by internal_params.length - i {
-        transition i < internal_params.length {
-            false -> true,
-            true -> {
-                let ord: u64 = entry_params[i].inbound_ordinal as u64;
-                match ord < inbound_params.length {
-                    false -> false,
-                    true ->
-                        match seen_scratch[ord] {
-                            true -> false,
-                            false -> {
-                                seen_scratch[ord] = true;
-                                let ip: ParameterTransport = internal_params[i];
-                                let np: ParameterTransport = inbound_params[ord];
-                                match ip.kind == np.kind && ip.reg_or_slot == np.reg_or_slot && ip.width_bytes == np.width_bytes {
-                                    true -> loop_scratch(internal_params, inbound_params, entry_params, seen_scratch, i + 1u64),
-                                    false -> false
-                                }
-                            }
-                        }
-                }
-            }
+        requires i <= rows.length
+        terminates by rows.length - i {
+        transition {
+            i == rows.length -> true,
+            !valid_placement(rows[i], count) -> false,
+            _ -> placements(rows, count, i + 1)
+        }
+    }
+
+    machine materializations(
+        rows: @[|pi|::CallbackMatRef],
+        length: u64,
+        count: u64,
+        i: u64
+    ) -> bool8
+        requires i <= rows.length
+        terminates by rows.length - i {
+        transition {
+            i == rows.length -> true,
+            rows[i].parameter >= count -> false,
+            rows[i].place_kind == |pi|::NATIVE_PLACE_PARAM -> materializations(rows, length, count, i + 1),
+            rows[i].place_kind != |pi|::NATIVE_PLACE_FIELD || !within(rows[i].field_path, length) -> false,
+            _ -> materializations(rows, length, count, i + 1)
         }
     }
 }
 
-machine has_earlier_inbound_ordinal(
-    entry_params: @[NativeEntryParameter],
-    target_ord: u32,
-    limit: u64,
-    scan: u64
+machine same_control(
+    a: |cc|::EntryControl,
+    b: |cc|::EntryControl
+) -> bool8 {
+    a.kind == b.kind && (a.kind != |cc|::ENTRY_CTRL_SUPERVISOR_CALL || (|cc|::reg_eq(a.number_register, b.number_register) && a.immediate == b.immediate))
+}
+
+machine same_clobbers(
+    a: @[|na|::MachineRegister],
+    b: @[|na|::MachineRegister],
+    i: u64
 ) -> bool8
-    requires limit <= entry_params.length && scan <= limit
-    terminates by limit - scan {
-    match scan < limit {
-        false -> false,
-        _ ->
-            match entry_params[scan].inbound_ordinal == target_ord {
-                true -> true,
-                _ -> has_earlier_inbound_ordinal(entry_params, target_ord, limit, scan + 1u64)
-            }
+    requires i <= a.length
+    terminates by a.length - i {
+    transition {
+        a.length != b.length -> false,
+        i == a.length -> true,
+        !|cc|::reg_eq(a[i], b[i]) -> false,
+        _ -> same_clobbers(a, b, i + 1)
     }
 }
 
-machine identity_transport_loop(
-    internal_params: @[ParameterTransport],
-    inbound_params: @[ParameterTransport],
-    entry_params: @[NativeEntryParameter],
-    used_mask: u64,
+machine same_callbacks(
+    a: @[|pi|::CallbackMatRef],
+    b: @[|pi|::CallbackMatRef],
+    fields: @[u64],
     i: u64
 ) -> bool8
-    requires internal_params.length == entry_params.length && inbound_params.length == entry_params.length && i <= internal_params.length
-    terminates by internal_params.length - i {
-    match i < internal_params.length {
-        false -> true,
+    requires i <= a.length
+    terminates by a.length - i {
+    transition {
+        a.length != b.length -> false,
+        i == a.length -> true,
+        a[i].binder != b[i].binder || a[i].place_kind != b[i].place_kind || a[i].parameter != b[i].parameter -> false,
+        a[i].place_kind == |pi|::NATIVE_PLACE_FIELD && (a[i].layout != b[i].layout || !same_path(a[i].field_path, b[i].field_path, fields)) -> false,
+        _ -> same_callbacks(a, b, fields, i + 1)
+    }
+
+    machine same_path(
+        a: |pi|::SliceRange,
+        b: |pi|::SliceRange,
+        fields: @[u64]
+    ) -> bool8 {
+        transition {
+            a.start > a.end || a.end > fields.length || b.start > b.end || b.end > fields.length -> false,
+            _ -> same_slots(@fields[a.start..a.end], @fields[b.start..b.end], 0)
+        }
+    }
+
+    machine same_slots(
+        a: @[u64],
+        b: @[u64],
+        i: u64
+    ) -> bool8
+        requires i <= a.length
+        terminates by a.length - i {
+        transition {
+            a.length != b.length -> false,
+            i == a.length -> true,
+            a[i] != b[i] -> false,
+            _ -> same_slots(a, b, i + 1)
+        }
+    }
+}
+
+machine same_transport(
+    a: |pi|::PlacementRef,
+    b: |pi|::PlacementRef,
+    left: @[|cc|::ValueLocation],
+    right: @[|cc|::ValueLocation]
+) -> bool8 {
+    transition {
+        a.locations.start > a.locations.end || a.locations.end > left.length -> false,
+        b.locations.start > b.locations.end || b.locations.end > right.length -> false,
+        _ ->
+            |cc|::placement_has_same_parameter_transport(
+                a.shape,
+                @left[a.locations.start..a.locations.end],
+                b.shape,
+                @right[b.locations.start..b.locations.end]
+            )
+    }
+}
+
+machine same_parameters(
+    a: @[|pi|::PlacementRef],
+    b: @[|pi|::PlacementRef],
+    left: @[|cc|::ValueLocation],
+    right: @[|cc|::ValueLocation],
+    ordinals: @[u32],
+    i: u64
+) -> bool8
+    requires i <= ordinals.length
+    terminates by ordinals.length - i {
+    transition {
+        i == ordinals.length -> true,
+        i >= a.length || (ordinals[i] as u64) >= b.length -> false,
+        !same_transport(a[i], b[ordinals[i] as u64], left, right) -> false,
+        _ -> same_parameters(a, b, left, right, ordinals, i + 1)
+    }
+}
+
+// Check the complete mapping before publishing any parameters. Only this
+// validated permutation may decide whether the entry needs a bridge.
+public machine plan_callable_entry(
+    internal: |cp|::CallPlanSummary,
+    internal_params: @[|pi|::PlacementRef],
+    left: @[|cc|::ValueLocation],
+    internal_clobbers: @[|na|::MachineRegister],
+    internal_callbacks: @[|pi|::CallbackMatRef],
+    inbound: |cp|::CallPlanSummary,
+    inbound_params: @[|pi|::PlacementRef],
+    right: @[|cc|::ValueLocation],
+    inbound_clobbers: @[|na|::MachineRegister],
+    inbound_callbacks: @[|pi|::CallbackMatRef],
+    fields: @[u64],
+    scalar_count: u64,
+    structural_count: u64,
+    ordinals: @[u32],
+    codecs: @[EntryScalarCodecOpt],
+    seen: @mutable [bool8],
+    output: @mutable [NativeEntryParameter]
+) -> CallableContext {
+    let count: u64 = ordinals.length;
+    let error: u8 = match {
+        count != internal.param_count || count != inbound.param_count -> ENTRY_REQ_ERR_FORMAL_COUNT,
+        scalar_count > count -> ENTRY_REQ_ERR_BODY_PARAMS,
+        structural_count != count - scalar_count -> ENTRY_REQ_ERR_BODY_PARAMS,
+        seen.length < count || output.length < count -> ENTRY_REQ_ERR_OVERFLOW,
+        !valid_rows(internal, internal_params, left, internal_clobbers, internal_callbacks, fields) || !valid_rows(inbound, inbound_params, right, inbound_clobbers, inbound_callbacks, fields) ->
+            ENTRY_REQ_ERR_PLAN,
         _ -> {
-            let ord_u32: u32 = entry_params[i].inbound_ordinal;
-            let ord: u64 = ord_u32 as u64;
-            match ord < inbound_params.length {
-                false -> false,
-                _ -> {
-                    let dup: bool8 = match ord_u32 < 64u32 {
-                        true -> (used_mask & bit64(ord_u32 as u8)) != 0u64,
-                        _ -> has_earlier_inbound_ordinal(entry_params, ord_u32, i, 0u64)
-                    };
-                    match dup {
-                        true -> false,
-                        _ -> {
-                            let next_mask: u64 = match ord_u32 < 64u32 {
-                                true -> used_mask | bit64(ord_u32 as u8),
-                                _ -> used_mask
-                            };
-                            let ip: ParameterTransport = internal_params[i];
-                            let np: ParameterTransport = inbound_params[ord];
-                            match ip.kind == np.kind && ip.reg_or_slot == np.reg_or_slot && ip.width_bytes == np.width_bytes {
-                                true -> identity_transport_loop(internal_params, inbound_params, entry_params, next_mask, i + 1u64),
-                                _ -> false
-                            }
-                        }
-                    }
-                }
+            clear_seen_flags(seen, count, 0);
+            validate(ordinals, codecs, seen, 0)
+        }
+    };
+    transition error == ENTRY_REQ_OK && ordinals.length <= codecs.length && ordinals.length <= output.length {
+        false -> CallableContext {
+                internal: internal,
+                inbound: inbound,
+                error: error,
+                is_identity_transport: false
+            },
+        true -> {
+            let same: bool8 = internal.policy == inbound.policy && same_control(internal.entry_control, inbound.entry_control) && internal.stack_alignment == inbound.stack_alignment
+                && internal.shadow_bytes == inbound.shadow_bytes && internal.has_result == inbound.has_result && (!internal.has_result || (|cc|::shape_eq(
+                internal.result.shape,
+                inbound.result.shape
+            ) && same_transport(internal.result, inbound.result, left, right))) && same_clobbers(internal_clobbers, inbound_clobbers, 0) && same_callbacks(
+                internal_callbacks,
+                inbound_callbacks,
+                fields,
+                0
+            ) && same_parameters(internal_params, inbound_params, left, right, ordinals, 0);
+            publish(ordinals, codecs, output, 0);
+            CallableContext {
+                internal: internal,
+                inbound: inbound,
+                error: ENTRY_REQ_OK,
+                is_identity_transport: same
+            }
+        }
+    }
+
+    machine validate(
+        ordinals: @[u32],
+        codecs: @[EntryScalarCodecOpt],
+        seen: @mutable [bool8],
+        i: u64
+    ) -> u8
+        requires i <= ordinals.length
+        terminates by ordinals.length - i {
+        transition {
+            i == ordinals.length -> ENTRY_REQ_OK,
+            (ordinals[i] as u64) >= ordinals.length -> ENTRY_REQ_ERR_NOT_PERMUTATION,
+            (ordinals[i] as u64) >= seen.length -> ENTRY_REQ_ERR_OVERFLOW,
+            seen[ordinals[i] as u64] -> ENTRY_REQ_ERR_NOT_PERMUTATION,
+            i >= codecs.length -> ENTRY_REQ_ERR_MISSING_CONVERSION,
+            !codecs[i].present -> ENTRY_REQ_ERR_UNSUPPORTED_CODEC,
+            _ -> {
+                seen[ordinals[i] as u64] = true;
+                validate(ordinals, codecs, seen, i + 1)
+            }
+        }
+    }
+
+    machine publish(
+        ordinals: @[u32],
+        codecs: @[EntryScalarCodecOpt],
+        output: @mutable [NativeEntryParameter],
+        i: u64
+    )
+        requires i <= ordinals.length && ordinals.length <= codecs.length && ordinals.length <= output.length
+        terminates by ordinals.length - i {
+        transition i < ordinals.length {
+            false -> {},
+            true -> {
+                output[i] = NativeEntryParameter { inbound_ordinal: ordinals[i], scalar_codec: codecs[i].codec };
+                publish(ordinals, codecs, output, i + 1)
             }
         }
     }

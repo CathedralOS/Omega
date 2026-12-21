@@ -1,3 +1,4 @@
+use {backend_calling_conventions}/plans/call_plan_evaluation.omg as cp;
 use {backend_calling_conventions}/vocabulary.omg as cc;
 use {backend_target}/target_profile.omg as tp;
 use {function_identity}/function_identity.omg as fi;
@@ -123,20 +124,16 @@ public machine test_bound_entries()
     satisfies BoundFramedMachineTests::run
     crashes? Trap {
     let issuer: |iss|::BindingIssuer = |iss|::binder();
-    let plan: |pr_be|::CallPlanSummary = |pr_be|::CallPlanSummary {
+    let plan: |cp|::CallPlanSummary = |cp|::CallPlanSummary {
         policy: |cc|::POLICY_DARWIN_AAPCS64,
-        entry_control: 0u8,
-        result_kind: 1u8,
-        result_reg: 0u32,
-        callback_materialization_hash: 0u64,
-        stack_alignment: 16u32,
-        shadow_bytes: 0u32,
-        ordinary_clobbers_mask: 0u64
+        param_count: 1,
+        stack_alignment: 16,
+        ..
     };
-    let ctx: |ent|::CallableContextSummary = |ent|::CallableContextSummary {
-        plan: plan,
-        formal_count: 1u32,
-        body_param_count: 1u32,
+    let ctx: |pr_be|::CallableContext = |pr_be|::CallableContext {
+        internal: plan,
+        inbound: plan,
+        error: |pr_be|::ENTRY_REQ_OK,
         is_identity_transport: true
     };
     let effects: |pr_be|::StateEffectsMask = |pr_be|::StateEffectsMask { used_mask: 1u8, clobbered_mask: 1u8 };
@@ -159,6 +156,9 @@ public machine test_bound_entries()
     };
     let priv_entry: |ent|::BoundPrivateEntry = |ent|::bound_private_entry_from_binding(issuer, fn_id, callable);
     require_true(|ent|::bound_private_entry_is_valid(priv_entry));
+    mutable malformed: |ent|::BoundPrivateEntry = priv_entry;
+    malformed.callable.context.inbound.error = |cp|::PLAN_ERR_PARAM_COUNT_MISMATCH;
+    require_true(!|ent|::bound_private_entry_is_valid(malformed));
 
     let absent_priv: |ent|::BoundPrivateEntry = |ent|::bound_private_entry_from_binding(issuer, |fi|::identity_absent(), callable);
     require_true(!|ent|::bound_private_entry_is_valid(absent_priv));
@@ -179,12 +179,7 @@ public machine test_bound_entries()
 
     let hosted: |ent|::BoundHostedEntry = |ent|::bound_hosted_entry_from_binding(
         issuer,
-        |ent|::HostedProgramPartsSummary {
-            context_tag: 5u32,
-            stack_backing: |pr_fi|::HOSTED_BACKING_LOADER,
-            imports: imports,
-            origin_valid: true
-        }
+        |ent|::HostedProgramPartsSummary { context_tag: 5u32, imports: imports, origin_valid: true }
     );
     require_true(|iss|::origin_is_valid(hosted.origin));
     require_true(hosted.parts.context_tag == 5u32);
@@ -224,22 +219,18 @@ public machine test_bound_entries()
     );
     require_true(!|ent|::bound_fixed_activation_is_valid(bad_fa_policy));
 
-    let bad_policy_plan: |pr_be|::CallPlanSummary = |pr_be|::CallPlanSummary {
+    let bad_policy_plan: |cp|::CallPlanSummary = |cp|::CallPlanSummary {
         policy: |cc|::POLICY_NONE,
-        entry_control: 0u8,
-        result_kind: 1u8,
-        result_reg: 0u32,
-        callback_materialization_hash: 0u64,
-        stack_alignment: 16u32,
-        shadow_bytes: 0u32,
-        ordinary_clobbers_mask: 0u64
+        param_count: 1,
+        stack_alignment: 16,
+        ..
     };
     let bad_policy_callable: |ent|::BoundCallableEntry = |ent|::bound_callable_entry_from_binding(
         issuer,
-        |ent|::CallableContextSummary {
-            plan: bad_policy_plan,
-            formal_count: 1u32,
-            body_param_count: 1u32,
+        |pr_be|::CallableContext {
+            internal: plan,
+            inbound: bad_policy_plan,
+            error: |pr_be|::ENTRY_REQ_OK,
             is_identity_transport: true
         },
         true,

@@ -1,4 +1,3 @@
-use {backend_calling_conventions}/vocabulary.omg as cc;
 use {backend_target}/target_profile.omg as tp;
 // Bound entry recipes carry the selected instructions and the context encoding must preserve.
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/representations/bound-framed-machine/entries.rs` 1:1.
@@ -33,18 +32,9 @@ public data NativeEntryBridgePlanSummary [copy] {
     origin_valid: bool8;
 }
 
-// Summary of a `CallableContext`.
-public data CallableContextSummary [copy] {
-    plan: |pr_be|::CallPlanSummary;
-    formal_count: u32;
-    body_param_count: u32;
-    is_identity_transport: bool8;
-}
-
 // Summary of `HostedProgramParts<Origin, Context>`.
 public data HostedProgramPartsSummary [copy] {
     context_tag: u32;
-    stack_backing: u8;
     imports: PhysicalImportProgramSummary;
     origin_valid: bool8;
 }
@@ -83,7 +73,7 @@ public data BoundPhysicalEntry [copy] {
 
 public data BoundCallableEntry [copy] {
     origin: |iss|::BindingOrigin;
-    context: CallableContextSummary;
+    context: |pr_be|::CallableContext;
     has_bridge: bool8;
     bridge: NativeEntryBridgePlanSummary;
 }
@@ -127,7 +117,7 @@ public machine bound_physical_entry_from_binding(
 
 public machine bound_callable_entry_from_binding(
     issuer: |iss|::BindingIssuer,
-    context: CallableContextSummary,
+    context: |pr_be|::CallableContext,
     has_bridge: bool8,
     bridge: NativeEntryBridgePlanSummary
 ) -> BoundCallableEntry {
@@ -165,7 +155,7 @@ public machine bound_private_entry_is_valid(
         true -> entry.callable.bridge.origin_valid,
         _ -> true
     };
-    |iss|::origin_is_valid(entry.origin) && |iss|::origin_is_valid(entry.callable.origin) && |fi|::identity_is_valid(entry.identity) && |cc|::policy_architecture(entry.callable.context.plan.policy) != |cc|::ARCH_INVALID
+    |iss|::origin_is_valid(entry.origin) && |iss|::origin_is_valid(entry.callable.origin) && |fi|::identity_is_valid(entry.identity) && |pr_be|::valid_context(entry.callable.context)
         && bridge_ok
 }
 

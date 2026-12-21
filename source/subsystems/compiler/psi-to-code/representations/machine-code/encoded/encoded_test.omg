@@ -1,3 +1,4 @@
+use {backend_calling_conventions}/plans/call_plan_evaluation.omg as cp;
 use {backend_calling_conventions}/vocabulary.omg as cc;
 use {backend_target}/target_profile.omg as tp;
 use {function_identity}/function_identity.omg as fi;
@@ -137,20 +138,16 @@ public machine test_encoded_entries()
     satisfies EncodedBodyTests::run
     crashes? Trap {
     let issuer: |iss|::EncodingIssuer = |iss|::encoder();
-    let plan: |pr_be|::CallPlanSummary = |pr_be|::CallPlanSummary {
+    let plan: |cp|::CallPlanSummary = |cp|::CallPlanSummary {
         policy: |cc|::POLICY_DARWIN_AAPCS64,
-        entry_control: 0u8,
-        result_kind: 1u8,
-        result_reg: 0u32,
-        callback_materialization_hash: 0u64,
-        stack_alignment: 16u32,
-        shadow_bytes: 0u32,
-        ordinary_clobbers_mask: 0u64
+        param_count: 2,
+        stack_alignment: 16,
+        ..
     };
-    let ctx: |ent|::CallableContextSummary = |ent|::CallableContextSummary {
-        plan: plan,
-        formal_count: 2u32,
-        body_param_count: 2u32,
+    let ctx: |pr_be|::CallableContext = |pr_be|::CallableContext {
+        internal: plan,
+        inbound: plan,
+        error: |pr_be|::ENTRY_REQ_OK,
         is_identity_transport: true
     };
     let effects: |pr_be|::StateEffectsMask = |pr_be|::StateEffectsMask { used_mask: 1u8, clobbered_mask: 1u8 };
@@ -165,7 +162,7 @@ public machine test_encoded_entries()
     };
     let transport: |ent|::CallableEntryTransport = |ent|::callable_entry_transport_from_encoding(issuer, ctx, true, bridge);
     require_true(transport.has_bridge);
-    require_true(transport.context.formal_count == 2u32);
+    require_true(transport.context.internal.param_count == 2);
 
     let fn_id: |fi|::MachineFunctionIdentity = |fi|::MachineFunctionIdentity {
         caller: |fi|::TerminalPsiIdentity {
@@ -176,6 +173,9 @@ public machine test_encoded_entries()
     };
     let priv_entry: |ent|::EncodedPrivateEntry = |ent|::encoded_private_entry_from_encoding(issuer, fn_id, transport);
     require_true(|ent|::private_entry_is_valid(priv_entry));
+    mutable malformed: |ent|::EncodedPrivateEntry = priv_entry;
+    malformed.transport.context.inbound.error = |cp|::PLAN_ERR_PARAM_COUNT_MISMATCH;
+    require_true(!|ent|::private_entry_is_valid(malformed));
 
     let absent_priv: |ent|::EncodedPrivateEntry = |ent|::encoded_private_entry_from_encoding(issuer, |fi|::identity_absent(), transport);
     require_true(!|ent|::private_entry_is_valid(absent_priv));
