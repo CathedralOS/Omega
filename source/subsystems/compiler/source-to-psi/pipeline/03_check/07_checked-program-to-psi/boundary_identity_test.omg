@@ -1,3 +1,9 @@
+use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
+use {symbol_table}/resolved_syntax_side_table.omg as symbols;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
+use {lowered_program_names}/lowered_program_ir.omg as ir;
+use {checked_program}/checked_program_verdict.omg as checked;
+use publish_canonical_psiart.omg as stage;
 use {psi_artifact_codec}/publication/canonical_publish.omg as codec;
 use {psi_artifact_codec}/publication/declaration_tags.omg as tags;
 use production/boundary_identity.omg as identities;
@@ -108,4 +114,47 @@ public machine test_reject_missing_or_borrowed_argument_identity()
     bufs.workspace.input.structural_types[0].id = 2;
     |fixtures|::require_ok(|identities|::append_application(@mutable bufs.workspace.input, owner, member, 0, 0) == invalid);
     |fixtures|::require_ok(bufs.workspace.input.name_len == before)
+}
+
+public machine test_shared_literal_requires_a_resolved_byte_domain_owner()
+    satisfies BoundaryIdentityTests::run
+    crashes? Trap {
+    mutable resolved: |symbols|::ResolvedSyntaxSideTable;
+    mutable typed: |types|::TypedSyntaxSideTable;
+    mutable program: |ir|::LoweredProgram;
+    mutable verdict: |checked|::CheckedProgramVerdict;
+    mutable buffers: |fixtures|::CanonicalPsiartTestBufs;
+    |fixtures|::build_constant_add_program(@mutable resolved, @mutable typed, @mutable program);
+    let scope: u32 = |symbols|::insert_symbol_raw(@mutable resolved, |symbols|::KIND_MODULE, |symbols|::SYMBOL_NONE, 0, false, 0, 0, 0);
+    let domain: u32 = |fixtures|::declare_symbol(@mutable resolved, |symbols|::KIND_DOMAIN, scope, "[u8]::Text");
+    |fixtures|::require_ok(domain > 0 && (domain as u64) <= typed.domain_predicates.length);
+    let slice: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_SLICE, |types|::TYPE_U8, 0, 0);
+    let bytes: u32 = |fixtures|::shared(@mutable typed, slice);
+    typed.sym_types[(domain - 1) as u64] = slice;
+    typed.domain_predicates[(domain - 1) as u64].byte_mask = 1;
+    program.literal_count = 1;
+    program.literal_bytes[0] = 65;
+    let literal: u32 = |ir|::append_inst(@mutable program, 1, |ir|::OP_CONST_BYTES, bytes, 0, 1, 0);
+    let cast: u32 = |ir|::append_inst(@mutable program, 1, |ir|::OP_CAST, bytes, literal, 0, domain as u64);
+    |fixtures|::require_ok(literal == 4 && cast == 5);
+    |checked|::init_checked_verdict(@mutable verdict);
+    verdict.admitted = true;
+    verdict.exact_arithmetic_proved[2] = true;
+    verdict.literal_domain[4] = domain;
+    let filename: u32 = |symbols|::intern_name(@mutable resolved.names, "text.omg");
+    mutable key: |provenance|::PackageKeyIdentity;
+    |fixtures|::require_ok(|symbols|::retain_file(
+        @mutable resolved,
+        |symbols|::ModuleFile {
+            scope: scope,
+            filename: filename,
+            owner: |symbols|::FileOwner::Package { key: key }
+        }
+    ));
+    |fixtures|::require_ok(!|stage|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable buffers.workspace, @mutable buffers.out_bytes[..]).ok);
+    key.digest[0] = 2;
+    resolved.imported_files[0].owner = |symbols|::FileOwner::Package { key: key };
+    |fixtures|::require_ok(|stage|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable buffers.workspace, @mutable buffers.out_bytes[..]).ok);
+    program.literal_bytes[0] = 255;
+    |fixtures|::require_ok(!|stage|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable buffers.workspace, @mutable buffers.out_bytes[..]).ok);
 }

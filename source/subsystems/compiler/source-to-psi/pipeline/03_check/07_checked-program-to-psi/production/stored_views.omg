@@ -1,6 +1,7 @@
 // A stored shared slice needs both its source lifetime and its typed
 // element. Carrier declarations are shared across fields. Check the binding
 // to the owner's lifetime on every field, even on a cache hit.
+use applied_storage.omg as applications;
 use {compiler_foundation}/semantic-records/scalars/byte_predicates.omg as predicates;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use {lowered_program_names}/lowered_program_ir.omg as ir;
@@ -35,7 +36,8 @@ public machine shared_byte_list(
     shared_bytes(pool, shared_element(pool, ty))
 }
 
-// Stored shared views borrow through the installed calling contract.
+// A shared literal can establish the same domain as a stored byte field
+// in an installed contract or a resolved package module.
 // Owned arrays can establish the same sealed observation in the declaring file.
 machine literal_owner(
     resolved: @|symbols|::ResolvedSyntaxSideTable,
@@ -45,7 +47,7 @@ machine literal_owner(
 ) -> bool {
     transition {
         owner == 0 || owner > resolved.symbol_count || (owner as u64) > resolved.symbol_kind.length -> false,
-        |types|::type_kind(pool, ty) != |types|::TY_KIND_ARRAY -> |symbols|::contract_module(resolved, owner),
+        |types|::type_kind(pool, ty) != |types|::TY_KIND_ARRAY -> |symbols|::contract_module(resolved, owner) || |applications|::package_module(resolved, owner),
         owner == |symbols|::ROOT_SYMBOL -> resolved.symbol_kind[0] == |symbols|::KIND_ROOT,
         _ -> resolved.symbol_kind[(owner - 1) as u64] == |symbols|::KIND_MODULE
     }
