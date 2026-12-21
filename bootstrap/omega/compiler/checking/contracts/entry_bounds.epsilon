@@ -11432,8 +11432,11 @@ machine OmegaScalarCompiler::prove_call_slice_term(
         transition relation {
             OmegaSumRelation::AtMost -> inspect_term(self.equation_terms[term])
             OmegaSumRelation::Strict -> inspect_strict_term(self.equation_terms[term])
-            OmegaSumRelation::Equal -> self.prove_slice_len_eq_minus_const(source, state_index, before,
-                term, slice, first_argument, count, target, guard, truth)
+            OmegaSumRelation::Equal ->
+                (self.prove_slice_len_eq_minus_const(source, state_index, before,
+                    term, slice, first_argument, count, target, guard, truth) == 1) ||
+                (self.prove_slice_extent_cancel_sum(state_index, before,
+                    term, slice, first_argument, count, target) == 1)
         }
     }
     machine inspect_strict_term(node: OmegaEquationTerm) {
@@ -15935,6 +15938,161 @@ machine OmegaScalarCompiler::literal_member(@mutable self, value: i32, first: i3
         transition self.entry_literal_values[cursor] == value {
             true -> 1
             _ -> scan(cursor + 1, remaining - 1)
+        }
+    }
+}
+
+// Prove `slice.length == (rem - delta) + (base + delta)` (or swapped) from an
+// entry `SliceExtent(rem + base, Equal, 64)` on `slice`, when both `rem - delta`
+// and `base + delta` are checked exact arithmetic over stable expressions.
+// Exact subtraction proves `delta <= rem`, exact addition proves no overflow,
+// so `(rem - delta) + (base + delta) == rem + base == slice.length` exactly.
+machine OmegaScalarCompiler::prove_slice_extent_cancel_sum(
+    @mutable self, state_index: i32, before: i32,
+    term: i32, slice: i32, first_argument: i32, count: i32, target: i32
+) -> i32 {
+    let rslot: i32 = self.slice_descriptor_slot(slice);
+    transition (rslot >= 0) && (term >= 0) &&
+        (self.preserve_entry_place(state_index, before, rslot, 8) == 1) {
+        true -> inspect(rslot, self.equation_terms[term])
+        _ -> 0
+    }
+    machine inspect(rslot: i32, node: OmegaEquationTerm) {
+        transition node {
+            OmegaEquationTerm::Addition{left, right} -> try_both(rslot, left, right)
+            _ -> 0
+        }
+    }
+    machine try_both(rslot: i32, lt: i32, rt: i32) {
+        transition self.try_slice_extent_cancel_pair(state_index, before, rslot, lt, rt, first_argument, count, target) {
+            1 -> 1
+            _ -> self.try_slice_extent_cancel_pair(state_index, before, rslot, rt, lt, first_argument, count, target)
+        }
+    }
+}
+
+machine OmegaScalarCompiler::try_slice_extent_cancel_pair(
+    @mutable self, state_index: i32, before: i32, rslot: i32,
+    sub_term: i32, add_term: i32, first_argument: i32, count: i32, target: i32
+) -> i32 {
+    transition (sub_term >= 0) && (add_term >= 0) {
+        true -> sub_param(self.equation_terms[sub_term], self.equation_terms[add_term])
+        _ -> 0
+    }
+    machine sub_param(snode: OmegaEquationTerm, anode: OmegaEquationTerm) {
+        transition snode {
+            OmegaEquationTerm::Parameter{s_slot} -> add_param(self.equation_argument(s_slot, first_argument, count, target), anode)
+            _ -> 0
+        }
+    }
+    machine add_param(sub_arg: i32, anode: OmegaEquationTerm) {
+        transition anode {
+            OmegaEquationTerm::Parameter{a_slot} -> check_args(sub_arg, self.equation_argument(a_slot, first_argument, count, target))
+            _ -> 0
+        }
+    }
+    machine check_args(sub_arg: i32, add_arg: i32) {
+        transition (sub_arg >= 0) && (add_arg >= 0) {
+            true -> sub_kind(sub_arg, self.immutable_value_source(sub_arg), add_arg, self.immutable_value_source(add_arg))
+            _ -> 0
+        }
+    }
+    machine sub_kind(sub_arg: i32, sub_src: i32, add_arg: i32, add_src: i32) {
+        transition self.value_kinds[sub_src] {
+            OmegaCheckedValueKind::ExactSubtraction -> check_sub(sub_arg, sub_src, self.parser.binary_expressions[self.value_payloads[sub_src]], add_arg, add_src)
+            OmegaCheckedValueKind::ExactWordArithmetic -> check_sub_word(sub_arg, sub_src, self.parser.binary_expressions[self.parser.expressions[sub_src].payload0], add_arg, add_src)
+            OmegaCheckedValueKind::WidthBoundArithmetic -> check_sub_word(sub_arg, sub_src, self.parser.binary_expressions[self.parser.expressions[sub_src].payload0], add_arg, add_src)
+            _ -> 0
+        }
+    }
+    machine check_sub_word(sub_arg: i32, sub_src: i32, srow: OmegaBinaryExpressionSyntax, add_arg: i32, add_src: i32) {
+        transition srow.operator {
+            OmegaBinaryOperatorKind::Subtract -> check_sub(sub_arg, sub_src, srow, add_arg, add_src)
+            _ -> 0
+        }
+    }
+    machine check_sub(sub_arg: i32, sub_src: i32, srow: OmegaBinaryExpressionSyntax, add_arg: i32, add_src: i32) {
+        transition ((sub_src == sub_arg) ||
+                ((self.stable_predicate(state_index, srow.left) == 1) && (self.stable_predicate(state_index, srow.right) == 1))) &&
+            (self.stable_predicate(state_index, srow.right) == 1) {
+            true -> add_kind(srow.left, srow.right, add_arg, add_src)
+            _ -> 0
+        }
+    }
+    machine add_kind(rem_expr: i32, delta_expr: i32, add_arg: i32, add_src: i32) {
+        transition self.value_kinds[add_src] {
+            OmegaCheckedValueKind::ExactAddition -> check_add(rem_expr, delta_expr, add_arg, add_src, self.parser.binary_expressions[self.value_payloads[add_src]])
+            OmegaCheckedValueKind::ExactWordArithmetic -> check_add_word(rem_expr, delta_expr, add_arg, add_src, self.parser.binary_expressions[self.parser.expressions[add_src].payload0])
+            OmegaCheckedValueKind::WidthBoundArithmetic -> check_add_word(rem_expr, delta_expr, add_arg, add_src, self.parser.binary_expressions[self.parser.expressions[add_src].payload0])
+            _ -> 0
+        }
+    }
+    machine check_add_word(rem_expr: i32, delta_expr: i32, add_arg: i32, add_src: i32, arow: OmegaBinaryExpressionSyntax) {
+        transition arow.operator {
+            OmegaBinaryOperatorKind::Add -> check_add(rem_expr, delta_expr, add_arg, add_src, arow)
+            _ -> 0
+        }
+    }
+    machine check_add(rem_expr: i32, delta_expr: i32, add_arg: i32, add_src: i32, arow: OmegaBinaryExpressionSyntax) {
+        transition (add_src == add_arg) ||
+                ((self.stable_predicate(state_index, arow.left) == 1) && (self.stable_predicate(state_index, arow.right) == 1)) {
+            true -> match_delta(rem_expr, delta_expr, arow.left, arow.right, arow, 1)
+            _ -> 0
+        }
+    }
+    machine match_delta(rem_expr: i32, delta_expr: i32, base_expr: i32, step_expr: i32, arow: OmegaBinaryExpressionSyntax, retry: i32) {
+        let dk: i32 = self.interval_literal(delta_expr);
+        let sk: i32 = self.interval_literal(step_expr);
+        transition (self.stable_predicate(state_index, step_expr) == 1) &&
+            ((self.same_scalar_expr(step_expr, delta_expr) == 1) || ((dk >= 1) && (dk == sk))) {
+            true -> scan(rem_expr, delta_expr, base_expr, arow, retry, 0)
+            _ -> retry_delta(rem_expr, delta_expr, arow, retry)
+        }
+    }
+    machine retry_delta(rem_expr: i32, delta_expr: i32, arow: OmegaBinaryExpressionSyntax, retry: i32) {
+        transition retry {
+            1 -> match_delta(rem_expr, delta_expr, arow.right, arow.left, arow, 0)
+            _ -> 0
+        }
+    }
+    machine scan(rem_expr: i32, delta_expr: i32, base_expr: i32, arow: OmegaBinaryExpressionSyntax, retry: i32, idx: i32) {
+        transition idx < self.bound_count[state_index] {
+            true -> row_kind(rem_expr, delta_expr, base_expr, arow, retry, idx, self.entry_bounds[self.bound_first[state_index] + idx])
+            _ -> retry_delta(rem_expr, delta_expr, arow, retry)
+        }
+    }
+    machine row_kind(rem_expr: i32, delta_expr: i32, base_expr: i32, arow: OmegaBinaryExpressionSyntax, retry: i32, idx: i32, row: OmegaEntryBound) {
+        transition row.kind {
+            OmegaEntryBoundKind::SliceExtent{prev_term, rel, width} -> check_ext(rem_expr, delta_expr, base_expr, arow, retry, idx, row, prev_term, rel, width)
+            _ -> scan(rem_expr, delta_expr, base_expr, arow, retry, idx + 1)
+        }
+    }
+    machine check_ext(rem_expr: i32, delta_expr: i32, base_expr: i32, arow: OmegaBinaryExpressionSyntax, retry: i32, idx: i32,
+        row: OmegaEntryBound, prev_term: i32, rel: OmegaSumRelation, width: i32) {
+        transition (row.root == rslot) && (row.offset == 8) && (width == 64) && (prev_term >= 0) {
+            true -> check_rel(rem_expr, delta_expr, base_expr, arow, retry, idx, prev_term, rel)
+            _ -> scan(rem_expr, delta_expr, base_expr, arow, retry, idx + 1)
+        }
+    }
+    machine check_rel(rem_expr: i32, delta_expr: i32, base_expr: i32, arow: OmegaBinaryExpressionSyntax, retry: i32, idx: i32, prev_term: i32, rel: OmegaSumRelation) {
+        transition rel {
+            OmegaSumRelation::Equal -> check_prev_sum(rem_expr, delta_expr, base_expr, arow, retry, idx, self.equation_terms[prev_term])
+            _ -> scan(rem_expr, delta_expr, base_expr, arow, retry, idx + 1)
+        }
+    }
+    machine check_prev_sum(rem_expr: i32, delta_expr: i32, base_expr: i32, arow: OmegaBinaryExpressionSyntax, retry: i32, idx: i32, pnode: OmegaEquationTerm) {
+        transition pnode {
+            OmegaEquationTerm::Addition{pl, pr} -> check_match(rem_expr, delta_expr, base_expr, arow, retry, idx, pl, pr)
+            _ -> scan(rem_expr, delta_expr, base_expr, arow, retry, idx + 1)
+        }
+    }
+    machine check_match(rem_expr: i32, delta_expr: i32, base_expr: i32, arow: OmegaBinaryExpressionSyntax, retry: i32, idx: i32, pl: i32, pr: i32) {
+        transition ((self.match_equation_term(state_index, pl, OmegaEquationValue::Checked(rem_expr), OmegaEquationBindings::Current) == 1) &&
+                (self.match_equation_term(state_index, pr, OmegaEquationValue::Checked(base_expr), OmegaEquationBindings::Current) == 1)) ||
+            ((self.match_equation_term(state_index, pr, OmegaEquationValue::Checked(rem_expr), OmegaEquationBindings::Current) == 1) &&
+                (self.match_equation_term(state_index, pl, OmegaEquationValue::Checked(base_expr), OmegaEquationBindings::Current) == 1)) {
+            true -> 1
+            _ -> scan(rem_expr, delta_expr, base_expr, arow, retry, idx + 1)
         }
     }
 }
