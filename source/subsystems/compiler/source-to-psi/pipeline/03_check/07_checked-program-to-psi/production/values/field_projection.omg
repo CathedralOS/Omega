@@ -153,7 +153,7 @@ machine field(
                     transition {
                         row.id != id || !fields.valid || ordinal >= fields.count -> Member { .. },
                         source >= program.field_count || source >= program.fields.length || op.type_id == |types|::TYPE_NONE -> Member { .. },
-                        |types|::applied_field_type(typed, ty, program.fields[source].symbol) != op.type_id -> Member { .. },
+                        !|storage|::matches_field_value(typed, ty, program.fields[source].symbol, op.type_id) -> Member { .. },
                         at >= input.structural_field_count || at >= input.structural_fields.length -> Member { .. },
                         _ -> Member { id: input.structural_fields[at].id, variant: fields.variant }
                     }

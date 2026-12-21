@@ -456,8 +456,12 @@ machine arguments_match(
                                 true -> {
                                     let field: |lpir|::SourceField = program.fields[at];
                                     let field_id: u64 = field.symbol as u64;
+                                    let declared: u32 = |tside|::applied_field_type(typed, receiver, field.symbol);
+                                    // Stage 05 emits the integer carrier after the source policy is checked.
+                                    // Keep explicit qualifications distinct and require an exact carrier match.
+                                    let carrier: u32 = |tside|::runtime_carrier(typed, declared);
                                     field_id > 0 && field_id <= typed.sym_types.length && field.type_id != |tside|::TYPE_NONE && typed.sym_types[field_id - 1] == field.type_id
-                                        && |tside|::types_compatible(@typed.pool, |tside|::applied_field_type(typed, receiver, field.symbol), actual)
+                                        && carrier != |tside|::TYPE_NONE && (|tside|::types_compatible(@typed.pool, declared, actual) || actual == carrier)
                                 }
                             }
                         }

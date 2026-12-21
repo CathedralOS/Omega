@@ -106,6 +106,14 @@ machine test_policy_integer_storage_and_cast()
     let wrapped_i32: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_POLICY_INTEGER, interned_i32, 8u32, 0u32);
     let wrapped_builtin: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_POLICY_INTEGER, |types|::TYPE_U64, 7u32, 0u32);
     let nested: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_POLICY_INTEGER, wrapped_u64, 9u32, 0u32);
+    let record: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_DATA, 1, 0, 0);
+    let other_policy: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_POLICY_INTEGER, |types|::TYPE_U64, 8, 0);
+    typed.sym_types[1] = wrapped_builtin;
+    |fixtures|::require_ok(|storage|::matches_field_value(@typed, record, 2, |types|::TYPE_U64));
+    |fixtures|::require_ok(!|storage|::matches_field_value(@typed, record, 2, |types|::TYPE_I64));
+    |fixtures|::require_ok(!|storage|::matches_field_value(@typed, record, 2, other_policy));
+    typed.sym_types[1] = nested;
+    |fixtures|::require_ok(!|storage|::matches_field_value(@typed, record, 2, wrapped_u64));
     |fixtures|::require_ok(|scalar|::same_type(|storage|::scalar_type_for_type_id(@typed, wrapped_u64), |scalar|::unsigned_type(64u16)));
     |fixtures|::require_ok(|scalar|::same_type(|storage|::scalar_type_for_type_id(@typed, wrapped_i32), |scalar|::signed_type(32u16)));
     |fixtures|::require_ok(|scalar|::same_type(|storage|::scalar_type_for_type_id(@typed, wrapped_builtin), |scalar|::unsigned_type(64u16)));
