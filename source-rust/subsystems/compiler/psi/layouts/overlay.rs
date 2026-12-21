@@ -49,26 +49,38 @@ impl OverlayFields {
             coordinates.clear();
             fields.clear();
             for member in group {
-                let field = record
-                    .shape
-                    .fields()
-                    .find(|f| f.id == member.field)
-                    .ok_or("missing overlay field")?;
+                let mut field_matches = record.shape.fields().filter(|f| f.id == member.field);
+                let field = field_matches.next().ok_or("missing overlay field")?;
+                if field_matches.next().is_some() {
+                    return Err("duplicate overlay field declaration");
+                }
                 let StructuralFieldType::Scalar(ScalarType::Integer(integer)) = field.field_type
                 else {
                     return Err("overlay access needs proof of the member's scalar validity");
                 };
                 let width = integer
                     .bits()
-                    .filter(|width| *width <= 128 && !integer.is_address())
+                    .filter(|width| *width > 0 && *width <= 128 && !integer.is_address())
                     .ok_or("unsupported overlay integer width")?;
-                let storage = find_placement_field(&layout.fields, field.id)
+                let storage = find_unique_placement_field(&layout.fields, field.id)
                     .and_then(|placement| {
                         placement
                             .storage
                             .for_target_byte_order(layout.little_endian)
                     })
                     .ok_or("missing overlay field placement")?;
+                if let AuthoredFieldStorage::Fragmented(recipe) = &storage {
+                    for fragment in recipe.fragments() {
+                        if fragment.width == 0
+                            || fragment
+                                .source_lsb
+                                .checked_add(fragment.width)
+                                .is_none_or(|end| end > u64::from(width))
+                        {
+                            return Err("overlay field fragment exceeds its logical scalar width");
+                        }
+                    }
+                }
                 let mut addresses = Vec::with_capacity(usize::from(width));
                 for bit in 0..u64::from(width) {
                     let (byte, shift) = match &storage {
@@ -82,13 +94,15 @@ impl OverlayFields {
                         }
                         AuthoredFieldStorage::Fragmented(recipe) => {
                             // Installation has translated big-endian fragments to physical bytes.
-                            let f = recipe
-                                .fragments()
-                                .iter()
-                                .find(|f| {
-                                    bit.checked_sub(f.source_lsb).is_some_and(|i| i < f.width)
-                                })
+                            let mut matches = recipe.fragments().iter().filter(|f| {
+                                bit.checked_sub(f.source_lsb).is_some_and(|i| i < f.width)
+                            });
+                            let f = matches
+                                .next()
                                 .ok_or("overlay field has an unmapped source bit")?;
+                            if matches.next().is_some() {
+                                return Err("overlay field has overlapping source bit fragments");
+                            }
                             let destination = f
                                 .destination_lsb
                                 .checked_add(bit - f.source_lsb)
@@ -105,6 +119,9 @@ impl OverlayFields {
                     };
                     let address = u128::from(byte.ok_or("overlay byte offset overflows")?) * 8
                         + u128::from(shift);
+                    if addresses.contains(&address) {
+                        return Err("overlay field maps multiple logical bits to one physical bit");
+                    }
                     coordinates.push(address);
                     addresses.push(address);
                 }
@@ -258,39 +275,294 @@ impl OverlayFields {
     }
 }
 
-fn find_placement_field(
+fn find_unique_placement_field(
     fields: &[crate::TargetLayoutFieldStorage],
     target: StructuralFieldId,
 ) -> Option<&crate::TargetLayoutFieldStorage> {
-    let first = fields.first()?;
-    if target < first.field {
-        return None;
+    if fields.len() <= 16 || !fields.is_sorted_by_key(|placement| placement.field) {
+        let mut matches = fields.iter().filter(|placement| placement.field == target);
+        let found = matches.next()?;
+        return matches.next().is_none().then_some(found);
     }
-    if target == first.field {
-        return Some(first);
-    }
-    let last_index = fields.len() - 1;
-    let last = &fields[last_index];
-    if target > last.field {
-        return None;
-    }
-    if target == last.field {
-        return Some(last);
-    }
-    if last_index <= 1 {
-        return None;
-    }
-    if let Some(offset) = target
-        .get()
-        .checked_sub(first.field.get())
-        .and_then(|slot| usize::try_from(slot).ok())
-        && let Some(row) = fields.get(offset)
-        && row.field == target
+    let start = fields.partition_point(|placement| placement.field < target);
+    let found = fields
+        .get(start)
+        .filter(|placement| placement.field == target)?;
+    if fields
+        .get(start + 1)
+        .is_some_and(|placement| placement.field == target)
     {
-        return Some(row);
+        return None;
     }
-    fields[1..last_index]
-        .binary_search_by_key(&target, |placement| placement.field)
-        .ok()
-        .map(|offset| &fields[1 + offset])
+    Some(found)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        BindingRelevance, StructuralFieldDeclaration, StructuralMultiplicity,
+        StructuralRecordStorage, StructuralTypeShape, TargetLayoutFieldStorage,
+        TargetLayoutSchemaArgument, TargetOverlayMember, TerminalIdentityIndex,
+    };
+    use semantic_vocabulary::{
+        AuthoredBitFragment, AuthoredBitFragments, AuthoredRecordStorage, IntegerSign, IntegerType,
+    };
+
+    fn scalar_field(id: u64, bits: u16) -> StructuralFieldDeclaration {
+        StructuralFieldDeclaration {
+            declaration_identity: TerminalIdentityIndex::ABSENT,
+            inline_carrier: None,
+            id: StructuralFieldId::new(id).unwrap(),
+            identity: TerminalIdentityIndex::ABSENT,
+            relevance: BindingRelevance::Relevant,
+            field_type: StructuralFieldType::Scalar(ScalarType::Integer(
+                IntegerType::new(IntegerSign::Unsigned, bits).unwrap(),
+            )),
+            storage: None,
+        }
+    }
+
+    fn record_decl(fields: Vec<StructuralFieldDeclaration>) -> StructuralTypeDeclaration {
+        StructuralTypeDeclaration {
+            declaration_identity: TerminalIdentityIndex::ABSENT,
+            requires: Vec::new(),
+            id: StructuralTypeId::new(1).unwrap(),
+            identity: TerminalIdentityIndex::ABSENT,
+            quotient_carrier: None,
+            owns_linear_claim: false,
+            no_code_affine_cleanup: true,
+            multiplicity: StructuralMultiplicity::Unrestricted,
+            descriptor_cleanup: false,
+            has_erased_lifetimes: false,
+            nominal_cleanup: None,
+            scalar_restriction: None,
+            shape: StructuralTypeShape::Record {
+                storage: StructuralRecordStorage::Packed,
+                fields,
+            },
+        }
+    }
+
+    fn layout_realization(
+        fields: Vec<TargetLayoutFieldStorage>,
+        overlay_members: Vec<TargetOverlayMember>,
+    ) -> TargetLayoutRealization {
+        TargetLayoutRealization {
+            schema_argument: TargetLayoutSchemaArgument {
+                abi_version: 1,
+                fields: Vec::new(),
+                retired_field_identities: Vec::new(),
+            },
+            target: "linux_x86_64".into(),
+            pointer_size: 8,
+            pointer_alignment: 8,
+            case_tag_size: 4,
+            case_tag_alignment: 4,
+            little_endian: true,
+            storage: AuthoredRecordStorage {
+                byte_size: 8,
+                byte_alignment: 8,
+            },
+            fields,
+            tagged: None,
+            overlay_members,
+        }
+    }
+
+    #[test]
+    fn overlay_rejects_overlapping_out_of_range_and_duplicate_bit_fragments() {
+        let f1 = StructuralFieldId::new(1).unwrap();
+        let f2 = StructuralFieldId::new(2).unwrap();
+        let record = record_decl(vec![scalar_field(1, 8), scalar_field(2, 8)]);
+        let members = vec![
+            TargetOverlayMember {
+                field: f1,
+                group: 1,
+            },
+            TargetOverlayMember {
+                field: f2,
+                group: 1,
+            },
+        ];
+
+        // Valid fragmented field covering bits 0..4 and 4..8, paired with unsorted layout.fields.
+        let valid_frag = AuthoredBitFragments::new(vec![
+            AuthoredBitFragment {
+                container_byte_offset: 0,
+                container_width_bits: 8,
+                source_lsb: 0,
+                width: 4,
+                destination_lsb: 0,
+            },
+            AuthoredBitFragment {
+                container_byte_offset: 0,
+                container_width_bits: 8,
+                source_lsb: 4,
+                width: 4,
+                destination_lsb: 4,
+            },
+        ]);
+        let valid_layout = layout_realization(
+            vec![
+                TargetLayoutFieldStorage {
+                    field: f2,
+                    storage: AuthoredFieldStorage::Direct { byte_offset: 0 },
+                },
+                TargetLayoutFieldStorage {
+                    field: f1,
+                    storage: AuthoredFieldStorage::Fragmented(valid_frag),
+                },
+            ],
+            members.clone(),
+        );
+        let mut overlays = OverlayFields::default();
+        overlays.add(&record, &valid_layout).unwrap();
+        overlays.finish().unwrap();
+        overlays.check_values(|_| Some(0x5a)).unwrap();
+        assert!(
+            overlays
+                .check_values(|id| if id == f1 { Some(0x5a) } else { Some(0x5b) })
+                .is_err()
+        );
+
+        // Overlapping source bit fragments must fail closed.
+        let overlapping = AuthoredBitFragments::new(vec![
+            AuthoredBitFragment {
+                container_byte_offset: 0,
+                container_width_bits: 8,
+                source_lsb: 0,
+                width: 6,
+                destination_lsb: 0,
+            },
+            AuthoredBitFragment {
+                container_byte_offset: 1,
+                container_width_bits: 8,
+                source_lsb: 4,
+                width: 4,
+                destination_lsb: 0,
+            },
+        ]);
+        let overlap_layout = layout_realization(
+            vec![
+                TargetLayoutFieldStorage {
+                    field: f1,
+                    storage: AuthoredFieldStorage::Fragmented(overlapping),
+                },
+                TargetLayoutFieldStorage {
+                    field: f2,
+                    storage: AuthoredFieldStorage::Direct { byte_offset: 0 },
+                },
+            ],
+            members.clone(),
+        );
+        assert_eq!(
+            OverlayFields::default().add(&record, &overlap_layout),
+            Err("overlay field has overlapping source bit fragments")
+        );
+
+        // Out-of-range fragment beyond the 8-bit logical scalar width must fail closed.
+        let out_of_range = AuthoredBitFragments::new(vec![
+            AuthoredBitFragment {
+                container_byte_offset: 0,
+                container_width_bits: 8,
+                source_lsb: 0,
+                width: 8,
+                destination_lsb: 0,
+            },
+            AuthoredBitFragment {
+                container_byte_offset: 1,
+                container_width_bits: 8,
+                source_lsb: 8,
+                width: 4,
+                destination_lsb: 0,
+            },
+        ]);
+        let oor_layout = layout_realization(
+            vec![
+                TargetLayoutFieldStorage {
+                    field: f1,
+                    storage: AuthoredFieldStorage::Fragmented(out_of_range),
+                },
+                TargetLayoutFieldStorage {
+                    field: f2,
+                    storage: AuthoredFieldStorage::Direct { byte_offset: 0 },
+                },
+            ],
+            members.clone(),
+        );
+        assert_eq!(
+            OverlayFields::default().add(&record, &oor_layout),
+            Err("overlay field fragment exceeds its logical scalar width")
+        );
+
+        // Two logical bits mapped to the same physical bit must fail closed.
+        let aliased_phys = AuthoredBitFragments::new(vec![
+            AuthoredBitFragment {
+                container_byte_offset: 0,
+                container_width_bits: 8,
+                source_lsb: 0,
+                width: 4,
+                destination_lsb: 0,
+            },
+            AuthoredBitFragment {
+                container_byte_offset: 0,
+                container_width_bits: 8,
+                source_lsb: 4,
+                width: 4,
+                destination_lsb: 0,
+            },
+        ]);
+        let aliased_layout = layout_realization(
+            vec![
+                TargetLayoutFieldStorage {
+                    field: f1,
+                    storage: AuthoredFieldStorage::Fragmented(aliased_phys),
+                },
+                TargetLayoutFieldStorage {
+                    field: f2,
+                    storage: AuthoredFieldStorage::Direct { byte_offset: 0 },
+                },
+            ],
+            members.clone(),
+        );
+        assert_eq!(
+            OverlayFields::default().add(&record, &aliased_layout),
+            Err("overlay field maps multiple logical bits to one physical bit")
+        );
+
+        // Duplicate placement row in layout.fields must fail closed.
+        let dup_placement_layout = layout_realization(
+            vec![
+                TargetLayoutFieldStorage {
+                    field: f1,
+                    storage: AuthoredFieldStorage::Direct { byte_offset: 0 },
+                },
+                TargetLayoutFieldStorage {
+                    field: f1,
+                    storage: AuthoredFieldStorage::Direct { byte_offset: 4 },
+                },
+                TargetLayoutFieldStorage {
+                    field: f2,
+                    storage: AuthoredFieldStorage::Direct { byte_offset: 0 },
+                },
+            ],
+            members.clone(),
+        );
+        assert_eq!(
+            OverlayFields::default().add(&record, &dup_placement_layout),
+            Err("missing overlay field placement")
+        );
+
+        // Duplicate field declaration in record.shape must fail closed.
+        let dup_record = record_decl(vec![
+            scalar_field(1, 8),
+            scalar_field(1, 8),
+            scalar_field(2, 8),
+        ]);
+        assert_eq!(
+            OverlayFields::default().add(&dup_record, &valid_layout),
+            Err("duplicate overlay field declaration")
+        );
+    }
 }

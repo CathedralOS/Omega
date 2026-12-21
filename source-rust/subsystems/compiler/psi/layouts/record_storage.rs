@@ -25,10 +25,15 @@ impl ForeignRecordStorage<'_> {
         let Some(fields) = self.fields else {
             return Ok(field.storage.as_ref());
         };
-        let selected = fields
+        let mut matches = fields
             .iter()
-            .find(|candidate| candidate.field == field.id)
+            .filter(|candidate| candidate.field == field.id);
+        let selected = matches
+            .next()
             .ok_or("target boundary layout omitted a live field")?;
+        if matches.next().is_some() {
+            return Err("target boundary layout repeats a live field".into());
+        }
         Ok(Some(&selected.storage))
     }
 }
@@ -52,17 +57,27 @@ pub fn foreign_record_storage<'module>(
             fields: None,
         }),
         StructuralRecordStorage::TargetLayout(application) => {
-            let application = module
+            let mut app_matches = module
                 .layouts
                 .target_layout_applications
                 .iter()
-                .find(|candidate| candidate.id == application && candidate.record == record)
+                .filter(|candidate| candidate.id == application && candidate.record == record);
+            let application = app_matches
+                .next()
                 .ok_or("boundary record has no exact target layout application")?;
-            let row = application
+            if app_matches.next().is_some() {
+                return Err("boundary record has duplicate target layout applications".into());
+            }
+            let mut row_matches = application
                 .realizations
                 .iter()
-                .find(|row| row.target == target)
+                .filter(|row| row.target == target);
+            let row = row_matches
+                .next()
                 .ok_or("boundary record has no layout for its selected target")?;
+            if row_matches.next().is_some() {
+                return Err("boundary record has duplicate layouts for its selected target".into());
+            }
             Ok(ForeignRecordStorage {
                 storage: Some(row.storage),
                 fields: Some(row.fields.as_slice()),
@@ -78,12 +93,16 @@ pub fn foreign_opaque_carrier<'module>(
     module: &'module TerminalModule,
     declaration: &crate::StructuralTypeDeclaration,
 ) -> Result<Option<(usize, &'module crate::TerminalOpaqueRepresentation)>, String> {
-    let selected = module
+    let mut matches = module
         .types
         .opaque_representations
         .iter()
         .enumerate()
-        .find(|(_, row)| row.opaque == declaration.id);
+        .filter(|(_, row)| row.opaque == declaration.id);
+    let selected = matches.next();
+    if matches.next().is_some() {
+        return Err("nominally opaque boundary value has duplicate selected-carrier rows".into());
+    }
     if selected.is_none() && declaration.quotient_carrier.is_some() {
         return Err(
             "nominally opaque boundary value requires retained selected-carrier custody".into(),
@@ -137,4 +156,166 @@ pub trait RecordStorageResolver {
         record: StructuralTypeId,
         application: LayoutApplicationId,
     ) -> Result<&TargetLayoutRealization, StorageGeometryError>;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        BindingRelevance, StructuralFieldDeclaration, StructuralMultiplicity,
+        StructuralRecordStorage, StructuralTypeDeclaration, StructuralTypeShape,
+        TargetLayoutApplication, TargetLayoutFieldStorage, TargetLayoutSchemaArgument,
+        TerminalIdentityIndex, TerminalOpaqueRepresentation,
+    };
+    use semantic_vocabulary::{
+        AuthoredFieldStorage, AuthoredRecordStorage, IntegerSign, IntegerType, StructuralFieldId,
+    };
+
+    #[test]
+    fn foreign_record_storage_and_opaque_carrier_reject_duplicate_rows() {
+        let record_id = StructuralTypeId::new(1).unwrap();
+        let field_id = StructuralFieldId::new(1).unwrap();
+        let field = StructuralFieldDeclaration {
+            declaration_identity: TerminalIdentityIndex::ABSENT,
+            inline_carrier: None,
+            id: field_id,
+            identity: TerminalIdentityIndex::ABSENT,
+            relevance: BindingRelevance::Relevant,
+            field_type: StructuralFieldType::Scalar(ScalarType::Integer(
+                IntegerType::new(IntegerSign::Unsigned, 32).unwrap(),
+            )),
+            storage: None,
+        };
+        let realization = TargetLayoutRealization {
+            schema_argument: TargetLayoutSchemaArgument {
+                abi_version: 1,
+                fields: Vec::new(),
+                retired_field_identities: Vec::new(),
+            },
+            target: "linux_x86_64".into(),
+            pointer_size: 8,
+            pointer_alignment: 8,
+            case_tag_size: 4,
+            case_tag_alignment: 4,
+            little_endian: true,
+            storage: AuthoredRecordStorage {
+                byte_size: 8,
+                byte_alignment: 4,
+            },
+            fields: vec![
+                TargetLayoutFieldStorage {
+                    field: field_id,
+                    storage: AuthoredFieldStorage::Direct { byte_offset: 0 },
+                },
+                TargetLayoutFieldStorage {
+                    field: field_id,
+                    storage: AuthoredFieldStorage::Direct { byte_offset: 4 },
+                },
+            ],
+            tagged: None,
+            overlay_members: Vec::new(),
+        };
+        let app = TargetLayoutApplication {
+            id: LayoutApplicationId(1),
+            record: record_id,
+            schema: record_id,
+            policy_identity: TerminalIdentityIndex::ABSENT,
+            plan_identity: TerminalIdentityIndex::ABSENT,
+            target_inputs: Vec::new(),
+            realizations: vec![realization.clone()],
+        };
+
+        // Duplicate field override inside realization is rejected by `field_ref`.
+        let mut module = TerminalModule::declarations();
+        module.layouts.target_layout_applications.push(app.clone());
+        let storage = foreign_record_storage(
+            &module,
+            record_id,
+            StructuralRecordStorage::TargetLayout(LayoutApplicationId(1)),
+            "linux_x86_64",
+        )
+        .unwrap();
+        assert!(storage.field_ref(&field).unwrap_err().contains("repeats"));
+
+        // Duplicate target realization is rejected.
+        module.layouts.target_layout_applications[0]
+            .realizations
+            .push(realization);
+        assert!(
+            foreign_record_storage(
+                &module,
+                record_id,
+                StructuralRecordStorage::TargetLayout(LayoutApplicationId(1)),
+                "linux_x86_64",
+            )
+            .err()
+            .unwrap()
+            .contains("duplicate layouts")
+        );
+
+        // Duplicate target layout application is rejected.
+        module.layouts.target_layout_applications[0]
+            .realizations
+            .pop();
+        module.layouts.target_layout_applications.push(app);
+        assert!(
+            foreign_record_storage(
+                &module,
+                record_id,
+                StructuralRecordStorage::TargetLayout(LayoutApplicationId(1)),
+                "linux_x86_64",
+            )
+            .err()
+            .unwrap()
+            .contains("duplicate target layout applications")
+        );
+
+        // Duplicate opaque representation is rejected.
+        let opaque_decl = StructuralTypeDeclaration {
+            declaration_identity: TerminalIdentityIndex::ABSENT,
+            requires: Vec::new(),
+            id: record_id,
+            identity: TerminalIdentityIndex::ABSENT,
+            quotient_carrier: None,
+            owns_linear_claim: false,
+            no_code_affine_cleanup: true,
+            multiplicity: StructuralMultiplicity::Unrestricted,
+            descriptor_cleanup: false,
+            has_erased_lifetimes: false,
+            nominal_cleanup: None,
+            scalar_restriction: None,
+            shape: StructuralTypeShape::Record {
+                storage: StructuralRecordStorage::Packed,
+                fields: Vec::new(),
+            },
+        };
+        let opaque_row = TerminalOpaqueRepresentation {
+            opaque: record_id,
+            carrier: record_id,
+            opaque_storage_identity: TerminalIdentityIndex::ABSENT,
+            carrier_storage_identity: TerminalIdentityIndex::ABSENT,
+            application: application_identity::opaque_representations::SelectedOpaqueApplication {
+                opaque_identity: "pkg::Opaque".into(),
+                carrier_identity: "pkg::Carrier".into(),
+                conformance_identity: "pkg::Conf".into(),
+                application_report_fingerprint: 1,
+                conformance_application_commitment: [1u8; 32],
+                identity_encoding: vec![1],
+                schema_version: 1,
+                origin: application_identity::opaque_representations::OpaqueRepresentationApplicationOrigin::NamedConformance,
+                lifecycle: application_identity::opaque_representations::OpaqueRepresentationLifecycleDisposition::Inert,
+                copy_disposition: application_identity::opaque_representations::OpaqueRepresentationCopyDisposition::PlacementOnly,
+                selected_application_commitment: [1u8; 32],
+            },
+        };
+        module
+            .types
+            .opaque_representations
+            .extend([opaque_row.clone(), opaque_row]);
+        assert!(
+            foreign_opaque_carrier(&module, &opaque_decl)
+                .unwrap_err()
+                .contains("duplicate selected-carrier")
+        );
+    }
 }

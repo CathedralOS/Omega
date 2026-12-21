@@ -218,25 +218,18 @@ impl OverlappingFields {
             let schema_sorted = schema_fields.len() > LINEAR_LOOKUP_LIMIT
                 && schema_fields.is_sorted_by_key(|input| input.record_field);
             for member in &layout.overlay_members {
-                let field = if fields_sorted {
-                    lookup_sorted_field_by_key(&layout.fields, member.field, |placed| placed.field)
-                } else {
-                    layout
-                        .fields
-                        .iter()
-                        .find(|placed| placed.field == member.field)
-                }
+                let field = find_unique_field_by_key(
+                    &layout.fields,
+                    fields_sorted,
+                    member.field,
+                    |placed| placed.field,
+                )
                 .ok_or("overlay member lost its placement")?;
-                let input = if schema_sorted {
-                    lookup_sorted_field_by_key(schema_fields, member.field, |input| {
+                let input =
+                    find_unique_field_by_key(schema_fields, schema_sorted, member.field, |input| {
                         input.record_field
                     })
-                } else {
-                    schema_fields
-                        .iter()
-                        .find(|input| input.record_field == member.field)
-                }
-                .ok_or("overlay member lost its schema field")?;
+                    .ok_or("overlay member lost its schema field")?;
                 for (start, end) in field
                     .storage
                     .occupied_bits(input.byte_size, layout.little_endian)?
@@ -316,54 +309,33 @@ impl OverlappingFields {
     }
 }
 
-fn lookup_sorted_field_by_key<T>(
+fn find_unique_field_by_key<T>(
     items: &[T],
+    is_sorted: bool,
     target: StructuralFieldId,
     key: impl Fn(&T) -> StructuralFieldId,
 ) -> Option<&T> {
-    let (first, rest) = items.split_first()?;
-    match key(first).cmp(&target) {
-        std::cmp::Ordering::Greater => return None,
-        std::cmp::Ordering::Equal => return Some(first),
-        std::cmp::Ordering::Less => {}
+    if !is_sorted {
+        let mut matches = items.iter().filter(|item| key(item) == target);
+        let found = matches.next()?;
+        return matches.next().is_none().then_some(found);
     }
-    let (last, middle) = rest.split_last()?;
-    match key(last).cmp(&target) {
-        std::cmp::Ordering::Less => return None,
-        std::cmp::Ordering::Equal => return Some(last),
-        std::cmp::Ordering::Greater => {}
+    let start = items.partition_point(|item| key(item) < target);
+    let found = items.get(start).filter(|item| key(item) == target)?;
+    if items.get(start + 1).is_some_and(|item| key(item) == target) {
+        return None;
     }
-    middle
-        .binary_search_by_key(&target, key)
-        .ok()
-        .map(|offset| &middle[offset])
+    Some(found)
 }
 
 impl TargetLayoutRealization {
-    // Assumes `overlay_members` is sorted by `field`.
     pub fn overlay_group(&self, field: StructuralFieldId) -> Option<u64> {
-        let first = self.overlay_members.first()?;
-        if field < first.field {
-            return None;
-        }
-        if field == first.field {
-            return Some(first.group);
-        }
-        let last_index = self.overlay_members.len() - 1;
-        let last = &self.overlay_members[last_index];
-        if field > last.field {
-            return None;
-        }
-        if field == last.field {
-            return Some(last.group);
-        }
-        if last_index <= 1 {
-            return None;
-        }
-        let offset = self.overlay_members[1..last_index]
-            .binary_search_by_key(&field, |member| member.field)
-            .ok()?;
-        Some(self.overlay_members[1 + offset].group)
+        let is_sorted = self.overlay_members.len() > 16
+            && self.overlay_members.is_sorted_by_key(|member| member.field);
+        find_unique_field_by_key(&self.overlay_members, is_sorted, field, |member| {
+            member.field
+        })
+        .map(|member| member.group)
     }
 
     /// Join source field coordinates and case membership with the placements
@@ -381,19 +353,23 @@ impl TargetLayoutRealization {
         let field_regions = |declared: &[crate::StructuralFieldDeclaration],
                              schema: &[TargetLayoutSchemaField]| {
             let mut regions = Vec::new();
+            let mut seen_fields = Vec::new();
             for member in declared
                 .iter()
                 .filter(|member| !member.relevance.is_erased())
             {
-                let field = schema
-                    .iter()
-                    .find(|field| field.record_field == member.id)
-                    .ok_or("sum field has no schema input")?;
-                let placement = self
-                    .fields
-                    .iter()
-                    .find(|placement| placement.field == member.id)
-                    .ok_or("sum field has no placement")?;
+                if seen_fields.contains(&member.id) {
+                    return Err("sum declares duplicate field");
+                }
+                seen_fields.push(member.id);
+                let field =
+                    find_unique_field_by_key(schema, false, member.id, |field| field.record_field)
+                        .ok_or("sum field has no unique schema input")?;
+                let placement =
+                    find_unique_field_by_key(&self.fields, false, member.id, |placement| {
+                        placement.field
+                    })
+                    .ok_or("sum field has no unique placement")?;
                 let AuthoredFieldStorage::Direct {
                     byte_offset: offset,
                 } = placement.storage
@@ -419,12 +395,17 @@ impl TargetLayoutRealization {
             return Err("tag table differs from semantic case roster");
         }
         let mut alternatives = Vec::with_capacity(cases.len());
+        let mut seen_cases = Vec::with_capacity(cases.len());
         for (ordinal, case) in cases.iter().enumerate() {
-            let input = tagged
-                .cases
-                .iter()
-                .find(|row| row.record_case == case.id)
-                .ok_or("sum case has no tag entry")?;
+            if seen_cases.contains(&case.id) {
+                return Err("sum declares duplicate case");
+            }
+            seen_cases.push(case.id);
+            let mut matching_cases = tagged.cases.iter().filter(|row| row.record_case == case.id);
+            let input = matching_cases.next().ok_or("sum case has no tag entry")?;
+            if matching_cases.next().is_some() {
+                return Err("sum case has duplicate tag entry");
+            }
             if usize::try_from(input.ordinal) != Ok(ordinal) {
                 return Err("sum case ordinal differs from its declaration");
             }
@@ -455,5 +436,199 @@ impl TargetLayoutRealization {
         };
         layout.validate().map_err(|error| error.message())?;
         Ok(layout.sum_geometry())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        BindingRelevance, StructuralCaseDeclaration, StructuralFieldDeclaration,
+        StructuralFieldType,
+    };
+    use semantic_vocabulary::{IntegerSign, IntegerType, ScalarType};
+
+    fn field_decl(id: u64) -> StructuralFieldDeclaration {
+        StructuralFieldDeclaration {
+            declaration_identity: TerminalIdentityIndex::ABSENT,
+            inline_carrier: None,
+            id: StructuralFieldId::new(id).unwrap(),
+            identity: TerminalIdentityIndex::ABSENT,
+            relevance: BindingRelevance::Relevant,
+            field_type: StructuralFieldType::Scalar(ScalarType::Integer(
+                IntegerType::new(IntegerSign::Unsigned, 32).unwrap(),
+            )),
+            storage: None,
+        }
+    }
+
+    fn schema_field(id: u64) -> TargetLayoutSchemaField {
+        let fid = StructuralFieldId::new(id).unwrap();
+        TargetLayoutSchemaField {
+            record_field: fid,
+            schema_field: fid,
+            key: id,
+            identity: None,
+            byte_size: 4,
+            byte_alignment: 4,
+            kind: TargetLayoutSchemaFieldKind::Scalar,
+            layout_source: TargetLayoutFieldLayoutSource::Default,
+        }
+    }
+
+    #[test]
+    fn overlay_group_handles_unsorted_members_and_rejects_duplicates() {
+        let f1 = StructuralFieldId::new(1).unwrap();
+        let f2 = StructuralFieldId::new(2).unwrap();
+        let realization = TargetLayoutRealization {
+            schema_argument: TargetLayoutSchemaArgument {
+                abi_version: 1,
+                fields: Vec::new(),
+                retired_field_identities: Vec::new(),
+            },
+            target: "linux_x86_64".into(),
+            pointer_size: 8,
+            pointer_alignment: 8,
+            case_tag_size: 4,
+            case_tag_alignment: 4,
+            little_endian: true,
+            storage: AuthoredRecordStorage {
+                byte_size: 8,
+                byte_alignment: 4,
+            },
+            fields: Vec::new(),
+            tagged: None,
+            overlay_members: vec![
+                TargetOverlayMember {
+                    field: f2,
+                    group: 7,
+                },
+                TargetOverlayMember {
+                    field: f1,
+                    group: 3,
+                },
+            ],
+        };
+        assert_eq!(realization.overlay_group(f1), Some(3));
+        assert_eq!(realization.overlay_group(f2), Some(7));
+
+        let mut dup = realization;
+        dup.overlay_members.push(TargetOverlayMember {
+            field: f1,
+            group: 9,
+        });
+        assert_eq!(dup.overlay_group(f1), None);
+    }
+
+    #[test]
+    fn overlapping_fields_and_sum_geometry_reject_duplicate_fields_and_cases() {
+        let f1 = StructuralFieldId::new(1).unwrap();
+        let f2 = StructuralFieldId::new(2).unwrap();
+        let c1 = StructuralCaseId::new(1).unwrap();
+        let c2 = StructuralCaseId::new(2).unwrap();
+
+        let base_realization = TargetLayoutRealization {
+            schema_argument: TargetLayoutSchemaArgument {
+                abi_version: 1,
+                fields: vec![schema_field(1), schema_field(2)],
+                retired_field_identities: Vec::new(),
+            },
+            target: "linux_x86_64".into(),
+            pointer_size: 8,
+            pointer_alignment: 8,
+            case_tag_size: 4,
+            case_tag_alignment: 4,
+            little_endian: true,
+            storage: AuthoredRecordStorage {
+                byte_size: 16,
+                byte_alignment: 4,
+            },
+            fields: vec![
+                TargetLayoutFieldStorage {
+                    field: f1,
+                    storage: AuthoredFieldStorage::Direct { byte_offset: 4 },
+                },
+                TargetLayoutFieldStorage {
+                    field: f2,
+                    storage: AuthoredFieldStorage::Direct { byte_offset: 8 },
+                },
+            ],
+            tagged: Some(TargetTaggedLayout {
+                tag_byte_offset: 0,
+                tag_byte_size: 4,
+                cases: vec![
+                    TargetSumCase {
+                        record_case: c1,
+                        schema_case: c1,
+                        key: 1,
+                        identity: None,
+                        ordinal: 0,
+                        tag: 0,
+                        fields: Vec::new(),
+                        retired_payload_identities: Vec::new(),
+                    },
+                    TargetSumCase {
+                        record_case: c2,
+                        schema_case: c2,
+                        key: 2,
+                        identity: None,
+                        ordinal: 1,
+                        tag: 1,
+                        fields: Vec::new(),
+                        retired_payload_identities: Vec::new(),
+                    },
+                ],
+            }),
+            overlay_members: vec![TargetOverlayMember {
+                field: f1,
+                group: 1,
+            }],
+        };
+
+        let cases = vec![
+            StructuralCaseDeclaration {
+                declaration_identity: TerminalIdentityIndex::ABSENT,
+                id: c1,
+                identity: TerminalIdentityIndex::ABSENT,
+                fields: Vec::new(),
+            },
+            StructuralCaseDeclaration {
+                declaration_identity: TerminalIdentityIndex::ABSENT,
+                id: c2,
+                identity: TerminalIdentityIndex::ABSENT,
+                fields: Vec::new(),
+            },
+        ];
+        assert!(
+            base_realization
+                .sum_geometry(&[field_decl(1), field_decl(2)], &cases)
+                .is_ok()
+        );
+
+        // Duplicate declared common field `[f1, f1]` must not spoof a 2-field schema `[f1, f2]`.
+        assert_eq!(
+            base_realization.sum_geometry(&[field_decl(1), field_decl(1)], &cases),
+            Err("sum declares duplicate field")
+        );
+
+        // Duplicate placement in `OverlappingFields::from_applications` must fail closed.
+        let mut dup_placement = base_realization;
+        dup_placement.fields.push(TargetLayoutFieldStorage {
+            field: f1,
+            storage: AuthoredFieldStorage::Direct { byte_offset: 12 },
+        });
+        let app = TargetLayoutApplication {
+            id: LayoutApplicationId(1),
+            record: StructuralTypeId::new(1).unwrap(),
+            schema: StructuralTypeId::new(1).unwrap(),
+            policy_identity: TerminalIdentityIndex::ABSENT,
+            plan_identity: TerminalIdentityIndex::ABSENT,
+            target_inputs: Vec::new(),
+            realizations: vec![dup_placement],
+        };
+        assert_eq!(
+            OverlappingFields::from_applications(&[app]).unwrap_err(),
+            "overlay member lost its placement"
+        );
     }
 }
