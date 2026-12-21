@@ -1223,7 +1223,9 @@ machine collect(
                             match target {
                                 Target::Machine { machine_index, postcondition } ->
                                     match postcondition {
-                                        true -> retain_embedding(tables, resolved, typed, machine_index, generation, a - 1, b - 1, program),
+                                        true ->
+                                            retain_embedding(tables, resolved, typed, machine_index, generation, a - 1, b - 1, program) || (expression.operator in |exprs|::BinaryOperator::Equal
+                                                && retain_embedded_arithmetic(tables, resolved, typed, machine_index, generation, a - 1, b - 1, program)),
                                         false ->
                                             expression.operator in |exprs|::BinaryOperator::LessOrEqual && binary_pair(tables, typed, id - 1).valid
                                                 && embedded_sum(
@@ -5639,5 +5641,61 @@ machine retain_ensures_field_bound_param(
             }
         },
         _ -> false
+    }
+}
+
+// A mathematical sum or difference describes only normal returns.
+// The result checker must prove the matching trapping operation with
+// these exact immutable inputs. A wrapping result cannot establish it.
+machine retain_embedded_arithmetic(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    owner: u64,
+    generation: u32,
+    result: u64,
+    expression: u64,
+    program: @mutable |ir|::LoweredProgram
+) -> bool8 {
+    let pair: Pair = binary_pair(tables, typed, expression);
+    let op: u8 = |binary|::opcode(pair.operator);
+    transition {
+        !pair.valid || (op != |ir|::OP_ADD && op != |ir|::OP_SUB) || owner >= program.machines.length || owner >= program.machine_count -> false,
+        program.result_binary[owner].left != 0 -> false,
+        _ -> {
+            let symbol: u32 = |rside|::find_direct_child_in_namespace(
+                resolved,
+                |rside|::ROOT_SYMBOL,
+                |rside|::lookup_name_id(@resolved.names, "embed"),
+                |rside|::NS_BUILTIN_FUNCTION
+            );
+            let output: u64 = embedded_name(tables, resolved, typed, generation, symbol, result);
+            let first: u64 = embedded_name(tables, resolved, typed, generation, symbol, pair.left);
+            let second: u64 = embedded_name(tables, resolved, typed, generation, symbol, pair.right);
+            let row: |ir|::LoweredMachine = program.machines[owner];
+            transition {
+                output == 0 || output > resolved.result_owner.length || row.sym_id == 0 || resolved.result_owner[output - 1] != row.sym_id -> false,
+                first == 0 || second == 0 || first > resolved.expr_syms.length || second > resolved.expr_syms.length -> false,
+                _ -> {
+                    let left: u32 = |ir|::find_local_by_sym(program, row.param_start, row.param_count, resolved.expr_syms[first - 1]);
+                    let right: u32 = |ir|::find_local_by_sym(program, row.param_start, row.param_count, resolved.expr_syms[second - 1]);
+                    transition left > 0 && right > 0 && (left as u64) <= program.locals.length && (right as u64) <= program.locals.length {
+                        false -> false,
+                        true -> {
+                            let lhs: |ir|::LoweredLocal = program.locals[(left as u64) - 1];
+                            let rhs: |ir|::LoweredLocal = program.locals[(right as u64) - 1];
+                            transition lhs.is_param && rhs.is_param && !lhs.is_mutable && !rhs.is_mutable && lhs.type_id == row.return_type && rhs.type_id == row.return_type {
+                                false -> false,
+                                true -> {
+                                    program.result_binary[owner] = |ir|::ResultBinary { left: left, right: right, op: op, suffix: 3 };
+                                    program.guarantees[owner] = |ir|::ScalarGuarantee::Other;
+                                    true
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }

@@ -1,3 +1,4 @@
+use result_fields.omg;
 // Entry conditions are matched against checked SSA, including the version
 // of each projected place. No algebraic reassociation across word operations.
 use proofs/bounds/branch_bounds.omg as bounds;
@@ -455,8 +456,8 @@ machine embedded_sum_holds(
                     true,
                 caller != call.arg_a -> false,
                 _ -> {
-                    let increase: |ir|::LoweredInst = instruction(program, weighted);
-                    let decrease: |ir|::LoweredInst = instruction(program, plain);
+                    let increase: |ir|::LoweredInst = |result_fields|::normal_binary(program, left, instruction(program, weighted));
+                    let decrease: |ir|::LoweredInst = |result_fields|::normal_binary(program, right, instruction(program, plain));
                     let amount: u64 = decrease.arg_b as u64;
                     let step: u64 = increase.arg_b as u64;
                     transition increase.op == |ir|::OP_ADD && decrease.op == |ir|::OP_SUB && (increase.imm_u64 == 0 || increase.imm_u64 == 3)

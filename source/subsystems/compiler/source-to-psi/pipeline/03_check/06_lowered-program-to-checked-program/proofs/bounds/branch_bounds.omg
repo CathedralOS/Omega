@@ -1,3 +1,4 @@
+use result_fields.omg;
 // A comparison constrains each of its operands on the chosen edge.
 // Derive the constraint from the checked SSA operands. Repeated reads can
 // reuse it only while the local denotes that same value.
@@ -512,7 +513,7 @@ machine comparison(
     transition condition > 0 && condition <= program.inst_count as u64 && condition <= program.insts.length {
         false -> Branch { .. },
         true -> {
-            let test: |ir|::LoweredInst = program.insts[condition - 1];
+            let test: |ir|::LoweredInst = |result_fields|::normal_binary(program, condition, program.insts[condition - 1]);
             let op: u8 = test.op;
             let inner: BooleanOperand = match {
                 op == |ir|::OP_LOG_NOT -> BooleanOperand { value: test.arg_a as u64, inverted: true },

@@ -1,3 +1,4 @@
+use result_fields.omg;
 // Termination over the lowered machine call graph using flat CSR adjacency
 // and iterative 2-state Tarjan SCC in O(V + E).
 //
@@ -486,7 +487,7 @@ machine compare(
             transition id > 0 && slot < program.insts.length && slot < program.inst_count as u64 {
                 false -> Comparison::Unknown,
                 true -> {
-                    let value: |ir|::LoweredInst = program.insts[slot];
+                    let value: |ir|::LoweredInst = |result_fields|::normal_binary(program, id, program.insts[slot]);
                     let left: u64 = value.arg_a as u64;
                     let right: u64 = value.arg_b as u64;
                     transition {

@@ -1472,3 +1472,29 @@ public machine test_result_field_unrelated_alias()
         @mutable workspace
     );
 }
+
+public machine test_result_equations_bind_call_arguments_in_order()
+    satisfies ParameterBoundsTests::run
+    crashes? Trap {
+    mutable workspace: |pipeline|::Stage06Workspace;
+    expect(
+        "machine within(value: u64, limit: u64) -> bool8 ensures result == (value <= limit) { value <= limit } machine small(value: u64) -> u64 requires value <= 99 { value } machine use_bound(value: u64) -> u64 { transition within(value, 99) { true -> small(value), false -> 0 } }",
+        |verdict|::CHECK_REFUSAL_NONE,
+        @mutable workspace
+    );
+    expect(
+        "machine within(value: u64, limit: u64) -> bool8 ensures result == (value <= limit) { value <= limit } machine small(value: u64) -> u64 requires value <= 99 { value } machine use_bound(value: u64) -> u64 { transition within(99, value) { true -> small(value), false -> 0 } }",
+        |verdict|::CHECK_REFUSAL_PRECONDITION,
+        @mutable workspace
+    );
+    expect(
+        "machine plus(left: u64, right: u64) -> u64 crashes? Trap ensures embed(result) == embed(left) + embed(right) { left +! right } machine small(value: u64) -> u64 requires value <= 9 { value } machine use_sum(value: u64) -> u64 crashes? Trap requires value <= 8 { small(plus(value, 1)) }",
+        |verdict|::CHECK_REFUSAL_NONE,
+        @mutable workspace
+    );
+    expect(
+        "machine plus(left: u64, right: u64) -> u64 crashes? Trap ensures embed(result) == embed(left) + embed(right) { left +% right } machine small(value: u64) -> u64 requires value <= 9 { value } machine use_sum(value: u64) -> u64 crashes? Trap requires value <= 8 { small(plus(value, 1)) }",
+        |verdict|::CHECK_REFUSAL_POSTCONDITION,
+        @mutable workspace
+    );
+}
