@@ -392,7 +392,8 @@ public machine verify_proof_evidence_bundle(
     body_type_slot: u32,
     proof_nodes: @[|proof_evidence|::ProofNode],
     proof_children: @[u64],
-    expected_root_node: u64
+    expected_root_node: u64,
+    links: @mutable [u64]
 ) -> |refusals|::AspectVerifyOutcome
     requires scalar_param_count <= 1000000u64
     requires type_params.length <= 1000000u64 {
@@ -415,12 +416,12 @@ public machine verify_proof_evidence_bundle(
                         reason: |refusals|::VerifyRefusal::ProofPredicateClauseInvalid
                     },
                 false -> {
-                    let nodes_match: bool = proof_envelope.root_node < proof_nodes.length && expected_root_node < proof_nodes.length && |proof_node_ops|::proof_nodes_equal(
+                    let nodes_match: bool = |proof_node_ops|::proof_nodes_equal(
                         proof_nodes,
-                        proof_nodes.length,
                         proof_children,
                         proof_envelope.root_node,
-                        expected_root_node
+                        expected_root_node,
+                        links
                     );
                     transition nodes_match {
                         true -> |refusals|::AspectVerifyOutcome::Admitted,

@@ -1578,6 +1578,7 @@ public machine test_machine_access_semantics_and_proof_twins(
     let proof_nodes: [|proof_evidence|::ProofNode; 4] = [leaf_node, root_node_a, root_node_b, root_node_diff];
     let empty_children: [u64; 1] = [0u64];
 
+    mutable proof_links: [u64; 4];
     // Positive proof twin.
     require_true(aspect_refusal_code(|aspects|::verify_proof_evidence_bundle(
         valid_envelope,
@@ -1589,8 +1590,45 @@ public machine test_machine_access_semantics_and_proof_twins(
         3u32,
         @proof_nodes[..],
         @empty_children[0u64..0u64],
-        2u64
+        2u64,
+        @mutable proof_links[..]
     )) == 0u8);
+
+    // Admission must use the supplied buffer even when the witness is
+    // high in the table. Unrelated rows are outside both proofs.
+    mutable sparse: [|proof_evidence|::ProofNode; 1026];
+    sparse[0] = leaf_node;
+    sparse[1] = root_node_a;
+    sparse[1025] = root_node_b;
+    mutable links: [u64; 1026];
+    mutable high: |proof_evidence|::ProofEvidenceEnvelope = valid_envelope;
+    high.root_node = 1025;
+    require_true(aspect_refusal_code(|aspects|::verify_proof_evidence_bundle(
+        high,
+        4,
+        1,
+        2,
+        @type_params[..],
+        |proof_declarations|::PRED_BODY_TYPE_PARAM,
+        3,
+        @sparse[..],
+        @empty_children[..0],
+        1,
+        @mutable links[..]
+    )) == 0);
+    require_true(aspect_refusal_code(|aspects|::verify_proof_evidence_bundle(
+        high,
+        4,
+        1,
+        2,
+        @type_params[..],
+        |proof_declarations|::PRED_BODY_TYPE_PARAM,
+        3,
+        @sparse[..],
+        @empty_children[..0],
+        1,
+        @mutable links[..1025]
+    )) == |refusals|::REFUSAL_PROOF_NODE);
 
     // Negative proof twin 1: unsupported proof system marker.
     require_true(aspect_refusal_code(|aspects|::verify_proof_evidence_bundle(
@@ -1603,7 +1641,8 @@ public machine test_machine_access_semantics_and_proof_twins(
         3u32,
         @proof_nodes[..],
         @empty_children[0u64..0u64],
-        2u64
+        2u64,
+        @mutable proof_links[..]
     )) == |refusals|::REFUSAL_PROOF_SYSTEM_MARKER);
 
     // Negative proof twin 2: invalid declaration slot (0 is absent).
@@ -1617,7 +1656,8 @@ public machine test_machine_access_semantics_and_proof_twins(
         3u32,
         @proof_nodes[..],
         @empty_children[0u64..0u64],
-        2u64
+        2u64,
+        @mutable proof_links[..]
     )) == |refusals|::REFUSAL_PROOF_CLAUSE);
 
     // Negative proof twin 3: mismatched proof witness DAG conclusion.
@@ -1631,7 +1671,8 @@ public machine test_machine_access_semantics_and_proof_twins(
         3u32,
         @proof_nodes[..],
         @empty_children[0u64..0u64],
-        3u64
+        3u64,
+        @mutable proof_links[..]
     )) == |refusals|::REFUSAL_PROOF_NODE);
 }
 
@@ -1860,6 +1901,7 @@ public machine test_minimal_graph_and_missing_verification_inputs(
     let empty_type_params: [u32; 0] = [];
     let empty_nodes: [|proof_evidence|::ProofNode; 0] = [];
     let empty_children: [u64; 0] = [];
+    mutable proof_links: [u64; 0];
     let aspect_res: |refusals|::AspectVerifyOutcome = |aspects|::verify_proof_evidence_bundle(
         bad_env,
         0u64,
@@ -1870,7 +1912,8 @@ public machine test_minimal_graph_and_missing_verification_inputs(
         0u32,
         @empty_nodes[..],
         @empty_children[..],
-        0u64
+        0u64,
+        @mutable proof_links[..]
     );
     require_true(aspect_refusal_code(aspect_res) != 0u8);
 }
