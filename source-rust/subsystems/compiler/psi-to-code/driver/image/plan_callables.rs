@@ -25,8 +25,6 @@ pub struct NativeProgramPlanningRequest<'request, 'contract> {
 }
 
 pub struct CallableTargetProduct {
-    pub code: terminal_codec::RetainedTerminalCode,
-    pub coverage: boundary_applications::TerminalBoundaryApplicationCoverage,
     pub target: target_lowering::TargetLoweringOutput,
     pub observation: crate::driver::observations::NativePipelineObservation,
 }
@@ -52,6 +50,22 @@ pub(super) fn plan_callable(
         crate::driver::observations::NativePipelineUnit::Callable,
     );
     observation.timings = clock.clone();
+    admission
+        .boundary_application_coverage
+        .ok_or_else(|| {
+            realization_error(
+                "callable physical evidence",
+                "callable has no semantic occurrence coverage",
+            )
+        })?
+        .validate_for_terminal(artifact.view().identity())
+        .map_err(|reason| realization_error("callable physical evidence", reason))?;
+    if admitted.input.plan().psi != artifact.view().identity() {
+        return Err(realization_error(
+            "callable physical evidence",
+            "callable belongs to another program",
+        ));
+    }
     let callable_entry = admitted.input.plan().entry;
     let host = crate::driver::runtime::plan_host_provisions(
         admitted
@@ -105,16 +119,6 @@ pub(super) fn plan_callable(
     })?;
     Ok((
         CallableTargetProduct {
-            code: artifact.retain_code(),
-            coverage: admission
-                .boundary_application_coverage
-                .ok_or_else(|| {
-                    realization_error(
-                        "callable physical evidence",
-                        "callable has no semantic occurrence coverage",
-                    )
-                })?
-                .clone(),
             target: optimized_target,
             observation,
         },

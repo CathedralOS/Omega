@@ -84,3 +84,35 @@ impl super::AdmittedLoweringFacts {
             && admission == &self.emission_admission()
     }
 }
+
+/// Check the newly legalized ABI against the receiver sealed at entry admission.
+pub fn validate_receiver_abi(
+    facts: &target_vocabulary::publication::SemanticEmissionFacts,
+    target: target::NativeTarget,
+    profile: Option<target::TargetProfile>,
+    abi: Option<&target_vocabulary::LegalizedFunctionAbi>,
+) -> Result<(), &'static str> {
+    let Some(receiver) = facts
+        .admission
+        .program_entry()
+        .and_then(|entry| entry.hosted_receiver.as_ref())
+    else {
+        return Ok(());
+    };
+    if profile != Some(receiver.source().target_slot().owner) {
+        return Err("receiver ABI belongs to another target profile");
+    }
+    let function = facts
+        .program
+        .functions
+        .iter()
+        .find(|function| function.machine == facts.program.entry)
+        .ok_or("receiver lost its admitted function")?;
+    target_bound_program::entry_settlement::validate_receiver_abi(
+        receiver,
+        target,
+        facts.admission.entry_facts(),
+        function,
+        abi.ok_or("receiver lost its legalized ABI")?,
+    )
+}

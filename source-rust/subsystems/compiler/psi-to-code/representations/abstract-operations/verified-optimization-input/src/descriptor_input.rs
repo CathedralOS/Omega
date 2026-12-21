@@ -60,7 +60,7 @@ pub(crate) fn descriptor_input_guard_with_closed_scalars<
     )
 }
 
-pub(crate) fn descriptor_input_guard_for_call_with_closed_scalars<
+pub fn descriptor_input_guard_for_call_with_closed_scalars<
     Layout: Borrow<NativeBorrowedStorageLayout>,
 >(
     binding: &NormalizedForeignCallBinding,

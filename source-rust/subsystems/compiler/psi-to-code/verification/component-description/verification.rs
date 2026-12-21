@@ -318,6 +318,23 @@ impl VerifiedComponent {
         &self.description.assumptions
     }
 
+    pub fn encode_native_realization(
+        &self,
+        locator: [u8; 32],
+        stack: InstallationObligation,
+    ) -> Result<Vec<u8>, String> {
+        if stack.kind != ObligationKind::StackProvision
+            || self.description.realization_identity.is_some()
+        {
+            return Err("expected a portable closure and measured stack provision".into());
+        }
+        let mut description = self.description.clone();
+        description.realization_identity = Some(locator);
+        description.obligations.push(stack);
+        description.obligations.sort_unstable();
+        crate::encode_component_description_checked(&description).map_err(|error| error.to_string())
+    }
+
     /// A native realization adds its image locator and measured stack provision to the reviewed closure.
     pub fn verify_native_realization(
         &self,

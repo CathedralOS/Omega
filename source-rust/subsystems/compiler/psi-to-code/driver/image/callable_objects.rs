@@ -1,8 +1,4 @@
-//! Lower a reachable private callable and retain its original Psi identity and evidence.
-// Support module for `driver::image`: advances a private callable through
-// physical preparation, handler binding, encoding, and object publication while
-// keeping its original Psi code, coverage, and pipeline observation attached.
-
+//! Advance private callables with their admitted object facts and pipeline observation.
 use super::plan_callables::CallableTargetProduct;
 use crate::driver::register::compile_body::{self, BodyEmissionError};
 use diagnostics::Diagnostic;
@@ -10,7 +6,6 @@ use provider_admission::realization_error;
 
 pub(super) struct CallableObjectProduct {
     pub stage_originals: Option<Box<published_object_verification::RetainedPhysicalInputs>>, // Present only when audit input retention was requested.
-    pub physical_original: native_artifact::PrivatePhysicalOriginal,
     pub projection: native_artifact::FragmentObjectProjection,
 }
 
@@ -20,8 +15,6 @@ pub(super) struct CallableProduct<Body> {
 }
 
 struct CallableCustody {
-    code: terminal_codec::RetainedTerminalCode, // Carried through to prove the published object's Psi origin.
-    coverage: boundary_applications::TerminalBoundaryApplicationCoverage,
     observation: crate::driver::observations::NativePipelineObservation, // Completed on `publish_object`; flushed on `Drop` if a stage fails.
     architecture: target::Architecture,
 }
@@ -51,8 +44,6 @@ pub(super) fn prepare_callable_physical(
     requirements: Vec<installation_conditions::InstalledInterruptStackRequirement>,
 ) -> Result<CallablePhysicalProduct, Vec<Diagnostic>> {
     let CallableTargetProduct {
-        code,
-        coverage,
         target: optimized_target,
         observation,
     } = prepared;
@@ -72,8 +63,6 @@ pub(super) fn prepare_callable_physical(
     Ok(CallableProduct {
         body,
         custody: CallableCustody {
-            code,
-            coverage,
             observation,
             architecture,
         },
@@ -105,8 +94,6 @@ impl BoundCallable {
 impl EncodedCallable {
     pub(super) fn publish_object(self) -> Result<CallableObjectProduct, Vec<Diagnostic>> {
         let CallableCustody {
-            code,
-            coverage,
             observation,
             architecture,
         } = self.custody;
@@ -115,16 +102,9 @@ impl EncodedCallable {
             originals,
         } = compile_body::publish_encoded_body(self.body, &observation)
             .map_err(|error| callable_error(architecture, error))?;
-        let physical_original = native_artifact::PrivatePhysicalOriginal::new(
-            projection.object().psi(),
-            code,
-            coverage,
-        )
-        .map_err(|reason| realization_error("callable physical evidence", reason))?;
         observation.complete();
         Ok(CallableObjectProduct {
             stage_originals: originals,
-            physical_original,
             projection,
         })
     }

@@ -22,7 +22,7 @@ use psi_scalar_applications::AdmittedScalarApplications;
 use psi_target_layouts::TerminalTargetContext;
 
 pub mod borrowed_storage;
-mod emission_admission;
+pub mod emission_admission;
 mod foreign_calls;
 pub use emission_admission::EmissionAdmission;
 pub mod publication;
@@ -30,8 +30,10 @@ pub mod publication;
 mod checked_call;
 mod private_entries;
 pub use checked_call::checked_call;
+pub mod descriptor_input;
 mod inline_views;
 mod native_calls;
+pub mod reference_slots;
 pub mod stack_abi;
 pub use target_bound_program::{
     NativeExecutionScope, ScopedProviderSelection, SelectedProgramEntryCall,
@@ -487,7 +489,9 @@ impl VerifiedPsiOptimizationInput {
         &mut self,
         entry: &target_bound_program::entry_settlement::ValidatedNativeProgramEntrySettlement,
     ) -> Result<(), &'static str> {
-        self.settled_entry = Some(std::sync::Arc::new(entry.emission_entry()?));
+        self.settled_entry = Some(std::sync::Arc::new(
+            entry.emission_entry(self.plan.psi, self.plan.entry)?,
+        ));
         Ok(())
     }
 

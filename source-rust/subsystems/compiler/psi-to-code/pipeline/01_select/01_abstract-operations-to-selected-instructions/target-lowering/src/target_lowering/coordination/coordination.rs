@@ -178,15 +178,9 @@ pub(crate) fn lower_to_target_operations_with_settlements_and_installation(
         &functions_by_machine,
         &structural_types,
     );
-    let stored_reference_effects = super::control_flow::references::stored_effect_catalog(
-        unit,
-        &functions_by_machine,
-        &plan.boundary_machines,
-        &structural_types,
-        &plan.callables,
-        &installed_by_call,
-        &settlements_by_boundary,
-    );
+    let stored_reference_effects = verified_input
+        .map(|facts| facts.reference_slots().clone())
+        .unwrap_or_default();
     let lower_one = |types: &StructuralTypeLookup<'_>,
                      (function, optimized): (
         &abstract_operations::AbstractFunction,

@@ -1,4 +1,6 @@
 use super::*;
+use semantic_vocabulary::MachineId;
+use verified_optimization_input::reference_slots::writable_candidates;
 use crate::test_support::{
     function_with_body, parameter_at, reference_type, scalar_field, sum_type, ty, u64_type,
 };

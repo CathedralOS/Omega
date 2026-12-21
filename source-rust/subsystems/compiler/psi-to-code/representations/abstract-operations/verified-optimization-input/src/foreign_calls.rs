@@ -12,6 +12,12 @@ impl super::VerifiedPsiOptimizationInput {
         coverage: Option<&boundary_applications::TerminalBoundaryApplicationCoverage>,
     ) -> Result<(), &'static str> {
         let module = self.context.module();
+        let scope = self
+            .native_execution_scope
+            .as_ref()
+            .map(|scope| scope.reach().emitted_reach().as_ref());
+        validate_boundary_application_coverage(module, self.plan.psi, coverage, scope)?;
+        validate_ieee_float_fma_occurrences(module, scope)?;
         let plans =
             target_vocabulary::provider_plans::NativeSelectedProviderPlan::project_selection(
                 selection,
@@ -346,5 +352,178 @@ fn direct_call_callee(kind: &OperationKind) -> Option<semantic_vocabulary::Machi
         | OperationKind::TrappingInteger { .. }
         | OperationKind::AtomicAccess { .. }
         | OperationKind::AtomicFence { .. } => None,
+    }
+}
+
+use boundary_applications::TerminalBoundaryApplicationCoverage;
+use terminal_psi::TerminalModule;
+fn validate_boundary_application_coverage(
+    module: &terminal_psi::TerminalModule,
+    terminal: terminal_psi::TerminalPsiIdentity,
+    coverage: Option<&TerminalBoundaryApplicationCoverage>,
+    execution_scope: Option<&target_vocabulary::publication::ExecutionReach>,
+) -> Result<(), &'static str> {
+    // A native execution scope limits which calls need selected rows.
+    // Without one, check the full module instead of treating it as empty.
+    let expected = execution_scope
+        .map(|scope| module.boundary_application_demands_for_machines(scope.machines()))
+        .transpose()?;
+    let demands = expected
+        .as_deref()
+        .unwrap_or(&module.interfaces.boundary_application_demands);
+    let Some(coverage) = coverage else {
+        if !demands.is_empty() {
+            return Err(
+                "native artifact claims an exact empty D29 scope without retained coverage",
+            );
+        }
+        return Ok(());
+    };
+    coverage.validate_for_terminal(terminal)?;
+    if coverage.demands().rows() != demands {
+        return Err("native boundary coverage does not match canonical executable demands");
+    }
+    let references = coverage.references();
+    match references.len() {
+        0 => {}
+        1 => {
+            let target = references[0].terminal_operation();
+            let matching_operations = module
+                .operations()
+                .filter(|operation| operation.id == target)
+                .take(2)
+                .count();
+            if matching_operations != 1 {
+                return Err(
+                    "native artifact boundary application does not rejoin one Terminal operation",
+                );
+            }
+        }
+        _ => {
+            let mut targets: Vec<_> = references
+                .iter()
+                .map(|reference| reference.terminal_operation())
+                .collect();
+            targets.sort_unstable();
+            targets.dedup();
+            let mut counts = vec![0u8; targets.len()];
+            for operation in module.operations() {
+                if let Ok(index) = targets.binary_search(&operation.id) {
+                    counts[index] = counts[index].saturating_add(1);
+                    if counts[index] > 1 {
+                        return Err(
+                            "native artifact boundary application does not rejoin one Terminal operation",
+                        );
+                    }
+                }
+            }
+            if counts.into_iter().any(|count| count != 1) {
+                return Err(
+                    "native artifact boundary application does not rejoin one Terminal operation",
+                );
+            }
+        }
+    }
+    Ok(())
+}
+
+fn validate_ieee_float_fma_occurrences(
+    module: &TerminalModule,
+    execution_scope: Option<&target_vocabulary::publication::ExecutionReach>,
+) -> Result<(), &'static str> {
+    if module
+        .machines
+        .iter()
+        .filter(|machine| execution_scope.is_none_or(|scope| scope.contains_machine(machine.id)))
+        .any(|machine| {
+            machine.operations().any(|operation| {
+                matches!(
+                    operation.kind,
+                    terminal_psi::OperationKind::NearestIeeeFloatFusedMultiplyAdd { .. }
+                )
+            })
+        })
+    {
+        return Err(
+            "native target lowering does not support nearest IEEE floating-point fused multiply-add",
+        );
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use semantic_vocabulary::OperationId;
+    #[test]
+    fn nearest_fma_is_unsupported_only_in_the_selected_execution_scope() {
+        use semantic_vocabulary::{
+            BlockId, ContractId, EdgeId, IeeeFloatFormat, MachineId, ScalarQualificationSetId,
+            ScalarType, ValueId,
+        };
+        use target_vocabulary::publication::ExecutionReach;
+        use terminal_psi::{
+            Block, BoundaryParameterKind, MachineContract, Operation, OperationKind,
+            OperationResult, RegisterTargetApplicability, TerminalMachine, TerminalModule,
+            Terminator, ValueDeclaration,
+        };
+
+        let entry = MachineId::new(1).unwrap();
+        let helper = MachineId::new(2).unwrap();
+        let block = BlockId::new(1).unwrap();
+        let value = |index| ValueDeclaration {
+            id: ValueId::new(index).unwrap(),
+            scalar_type: ScalarType::IeeeFloat(IeeeFloatFormat::Binary64),
+            qualifications: ScalarQualificationSetId::ZERO,
+        };
+        let fma = Operation::unsuspended(
+            OperationId::new(1).unwrap(),
+            OperationResult::Scalar(value(2)),
+            OperationKind::NearestIeeeFloatFusedMultiplyAdd {
+                left: value(1).id,
+                right: value(1).id,
+                addend: value(1).id,
+            },
+        );
+        let machine = |id, operations| {
+            let mut contract = MachineContract::empty(ContractId::new(1).unwrap());
+            contract.parameters.push(value(1));
+            contract.parameter_order.push(BoundaryParameterKind::Scalar);
+            let mut body = Block::plain(
+                block,
+                Vec::new(),
+                Terminator::ReturnUnit {
+                    edge: EdgeId::new(1).unwrap(),
+                    cleanup_actions: Vec::new(),
+                },
+            );
+            body.operations = operations;
+            TerminalMachine {
+                id,
+                entry: block,
+                contract,
+                blocks: vec![body],
+                assembly_target_requirement: RegisterTargetApplicability::Any,
+                attachment: None,
+                ranked_scc: None,
+                structural_places: Vec::new(),
+                call_formations: Vec::new(),
+                block_entry_claims: Vec::new(),
+                loan_completions: Vec::new(),
+                content_identity_reshuffles: Vec::new(),
+                content_partition_compositions: Vec::new(),
+            }
+        };
+        let mut module = TerminalModule::for_entry(entry);
+        module.machines = vec![machine(entry, Vec::new()), machine(helper, vec![fma])];
+        let reach = |id| ExecutionReach::new(vec![id], Vec::new(), Vec::new());
+        let validate = |scope| super::validate_ieee_float_fma_occurrences(&module, scope);
+        let entry_scope = reach(entry);
+        let helper_scope = reach(helper);
+        assert_eq!(validate(Some(&entry_scope)), Ok(()));
+        let unsupported = Err(
+            "native target lowering does not support nearest IEEE floating-point fused multiply-add",
+        );
+        assert_eq!(validate(Some(&helper_scope)), unsupported);
+        assert_eq!(validate(None), unsupported);
     }
 }

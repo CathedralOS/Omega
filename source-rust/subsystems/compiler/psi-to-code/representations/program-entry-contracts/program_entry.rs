@@ -23,8 +23,7 @@
 // doc-tests on `AdmittedPhysicalEntry` pin the issuer capability boundary.
 #![forbid(unsafe_code)]
 
-#[path = "issuer/src/lib.rs"]
-pub mod issuer;
+pub use target_vocabulary::program_entry::issuer;
 
 pub mod hosted_receiver;
 mod storage_binding;
@@ -37,15 +36,6 @@ pub use target_vocabulary::{
     ProgramEntryResultSignature, ProgramEntrySignatureIdentity,
     ProgramEntryVisibleParameterSignature, SelectedProgramEntrySignature,
 };
-
-/// The semantic entry and physical adapter selected from the checked program.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PhysicalEntrySelection {
-    pub psi: terminal_psi::TerminalPsiIdentity,
-    pub adapter: semantic_vocabulary::MachineId,
-    pub semantic_entry: semantic_vocabulary::MachineId,
-    pub inbound_ordinals: Vec<u32>,
-}
 
 /// The final body and the selected physical adapter must be the same terminal
 /// machine. Only `target-bound-program` holds the issuer token that seals it.
@@ -71,24 +61,4 @@ pub struct PhysicalEntrySelection {
 ///     );
 /// }
 /// ```
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct AdmittedPhysicalEntry(PhysicalEntrySelection);
-
-impl AdmittedPhysicalEntry {
-    pub fn issue(
-        _issuer: crate::issuer::ProgramEntryContractIssuer,
-        selection: PhysicalEntrySelection,
-    ) -> Self {
-        Self(selection)
-    }
-
-    pub const fn selection(&self) -> &PhysicalEntrySelection {
-        &self.0
-    }
-}
-
-impl AsRef<PhysicalEntrySelection> for AdmittedPhysicalEntry {
-    fn as_ref(&self) -> &PhysicalEntrySelection {
-        &self.0
-    }
-}
+pub use target_vocabulary::program_entry::{AdmittedPhysicalEntry, PhysicalEntrySelection};

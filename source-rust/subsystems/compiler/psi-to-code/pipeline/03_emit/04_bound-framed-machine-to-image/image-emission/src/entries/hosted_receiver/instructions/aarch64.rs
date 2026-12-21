@@ -12,7 +12,7 @@ pub(crate) fn validate(
     selected_entry: u64,
     bss: u64,
     partitions: HostedEntryPartitions,
-    recipes: &[psi_entry_memory::CheckedPrivateEntryRamRecipe],
+    recipes: &[target_vocabulary::program_entry::EntryRamFacts],
 ) -> Result<(), Diagnostic> {
     let fail = || invalid(target);
     // Receiver output writes are Darwin and Linux system calls. A
@@ -130,7 +130,7 @@ pub(in crate::entries::hosted_receiver) fn validate_windows_arm64(
     selected_entry: u64,
     output: &image::EmittedImageOutput,
     partitions: HostedEntryPartitions,
-    recipes: &[psi_entry_memory::CheckedPrivateEntryRamRecipe],
+    recipes: &[target_vocabulary::program_entry::EntryRamFacts],
 ) -> Result<(), Diagnostic> {
     let rows = recipes
         .iter()

@@ -1213,12 +1213,9 @@ fn check_canonical_publication(
             .unwrap();
     let unrelated = constant_artifact(!through_boundary);
     assert!(
-        native_artifact::PrivatePhysicalOriginal::new(
-            projection.object().psi(),
-            unrelated.retain_code(),
-            coverage.clone(),
-        )
-        .is_err(),
+        coverage
+            .validate_for_terminal(unrelated.view().identity())
+            .is_err(),
         "a physical proof cannot adopt another semantic owner"
     );
     let published = native_artifact::publish_fragment_object(
@@ -1227,7 +1224,6 @@ fn check_canonical_publication(
             runtime: None,
             physical_entry: None,
             hosted_entry: None,
-            physical_originals: Default::default(),
             private_functions: &[],
             retain_composition_source: retain_native_stage_inputs,
         },

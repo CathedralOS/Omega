@@ -22,7 +22,7 @@ pub use emission::{
     ScalarCallOrigin, ScalarCallResultFact,
 };
 
-use native_execution_reach::ExecutionReach;
+pub use native_execution_reach::ExecutionReach;
 
 use std::sync::Arc;
 

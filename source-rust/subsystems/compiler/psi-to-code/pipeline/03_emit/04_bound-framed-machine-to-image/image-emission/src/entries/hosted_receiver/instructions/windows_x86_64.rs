@@ -69,7 +69,7 @@ pub(in crate::entries::hosted_receiver) fn validate(
     selected_entry: u64,
     output: &image::EmittedImageOutput,
     partitions: HostedEntryPartitions,
-    recipes: &[psi_entry_memory::CheckedPrivateEntryRamRecipe],
+    recipes: &[target_vocabulary::program_entry::EntryRamFacts],
 ) -> Result<(), Diagnostic> {
     let invalid = || Reader::reject("invalid bridge partitions or import residency");
     let (saved, stack_top, receiver) =

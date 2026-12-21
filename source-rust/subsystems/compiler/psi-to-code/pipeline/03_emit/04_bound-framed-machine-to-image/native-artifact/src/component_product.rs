@@ -1,8 +1,6 @@
 // Retains a separately emitted component shared image alongside its canonical description, runtime provisions, and content-addressed locator receipt.
 
-use crate::component_description::{
-    ComponentDescriptionFacts, StackDemandFacts, publish_component_description,
-};
+use crate::component_description::StackDemandFacts;
 use provider_admission::AdmittedNativeCallableAuthority;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -58,13 +56,14 @@ impl NativeComponentProduct {
             hosted_foreign_frames: runtime_record.hosted_foreign_frames().len(),
         };
         let locator = *runtime_record.locator().identity_digest();
-        let (_, description) = publish_component_description(ComponentDescriptionFacts {
-            artifact: call.component().artifact(),
-            selected_provider_plans,
-            stack_demand: Some(stack),
-            realization_identity: Some(locator),
-        })
-        .map_err(|error| format!("native component description publication: {error}"))?;
+        if call.component().provider_closure_digest()
+            != selected_provider_plans.identity_digest().as_bytes()
+        {
+            return Err("component provider plans differ from the verified closure".into());
+        }
+        let description = call
+            .component()
+            .encode_native_realization(locator, stack.obligation())?;
         call.component()
             .verify_native_realization(&description, locator, &stack.obligation())?;
         Ok(Self {

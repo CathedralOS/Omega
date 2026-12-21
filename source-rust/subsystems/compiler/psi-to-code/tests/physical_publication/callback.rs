@@ -778,20 +778,6 @@ fn check_callback_publication(retain_body_source: bool) {
     );
     let callback_originals = body.originals;
     let body = body.projection;
-    let originals = if retain_body_source {
-        vec![(
-            fixture.occurrences[0].callback_thunk_identity(),
-            native_artifact::PrivatePhysicalOriginal::new(
-                body.object().psi(),
-                artifact.retain_code(),
-                coverage.clone(),
-            )
-            .unwrap(),
-        )]
-    } else {
-        Vec::new()
-    };
-    let physical_originals = native_artifact::NativePhysicalOriginals::new(originals).unwrap();
     let entry = placement::encoding::encode(entry_planning::plan(
         entry_planning::PrivateEntryBinding(planned_entry.expect("complete callback entry plan")),
     ))
@@ -805,7 +791,6 @@ fn check_callback_publication(retain_body_source: bool) {
             runtime: None,
             physical_entry: None,
             hosted_entry: None,
-            physical_originals,
             private_functions: &[private],
             retain_composition_source: true,
         },
@@ -863,19 +848,6 @@ fn check_callback_publication(retain_body_source: bool) {
     let derivation = native
         .physical_evidence()
         .expect("an audit derives physical evidence from the emitted bytes");
-    if !retain_body_source {
-        assert!(
-            matches!(
-                derivation,
-                native_artifact::NativePhysicalEvidenceDerivation::Blocked(_)
-            ),
-            "uncovered private body must remain explicit"
-        );
-        native
-            .validate()
-            .expect("receiver accepts the artifact despite the missing-body gap");
-        return;
-    }
     let native_artifact::NativePhysicalEvidenceDerivation::Complete(physical) = derivation else {
         panic!("complete composed physical evidence");
     };

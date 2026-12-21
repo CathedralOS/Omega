@@ -224,6 +224,13 @@ pub(crate) mod optimized {
             )
             .map_err(preparation_error)?,
         );
+        verified_optimization_input::emission_admission::validate_receiver_abi(
+            &facts,
+            target,
+            prepared.plan().profile,
+            prepared.plan().function_abi(prepared.plan().entry),
+        )
+        .map_err(LoweringError::ForeignLoweringFacts)?;
         let private_references = retained_private_references(&prepared, &lowering_facts);
         let selection = legalized_operations::PreparedInstructionSelection {
             plan: Arc::clone(&prepared),

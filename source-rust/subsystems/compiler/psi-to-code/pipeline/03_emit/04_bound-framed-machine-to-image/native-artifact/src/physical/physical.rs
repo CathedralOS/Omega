@@ -18,8 +18,6 @@
 
 pub(crate) mod derivation;
 mod fragment_publication;
-mod originals;
-pub use originals::{NativePhysicalOriginals, PrivatePhysicalOriginal};
 pub(crate) mod identity_bytes;
 #[path = "operator_applications/operator_applications.rs"]
 mod operator_applications;

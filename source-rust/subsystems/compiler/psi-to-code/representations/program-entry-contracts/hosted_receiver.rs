@@ -1,49 +1,8 @@
 // Support module validating hosted receiver entry arguments, physical ABI contracts, and private entry RAM custody.
 
-use crate::issuer::ProgramEntryContractIssuer;
 use crate::{ProgramEntryPhysicalContractPlan, SelectedProgramEntrySignature};
 use diagnostics::Diagnostic;
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct AdmittedHostedReceiver {
-    source: SelectedProgramEntrySignature,
-    checked_entry: psi_publication_records::CheckedProgramEntryTerminalReceipt,
-    physical: ProgramEntryPhysicalContractPlan,
-    private_entry_ram: Vec<psi_entry_memory::CheckedPrivateEntryRamRecipe>,
-}
-
-impl AdmittedHostedReceiver {
-    pub fn issue(
-        _issuer: ProgramEntryContractIssuer,
-        source: SelectedProgramEntrySignature,
-        checked_entry: psi_publication_records::CheckedProgramEntryTerminalReceipt,
-        physical: ProgramEntryPhysicalContractPlan,
-        private_entry_ram: Vec<psi_entry_memory::CheckedPrivateEntryRamRecipe>,
-    ) -> Self {
-        Self {
-            source,
-            checked_entry,
-            physical,
-            private_entry_ram,
-        }
-    }
-
-    pub fn source(&self) -> &SelectedProgramEntrySignature {
-        &self.source
-    }
-
-    pub fn checked_entry(&self) -> &psi_publication_records::CheckedProgramEntryTerminalReceipt {
-        &self.checked_entry
-    }
-
-    pub fn physical_contract(&self) -> &ProgramEntryPhysicalContractPlan {
-        &self.physical
-    }
-
-    pub fn private_entry_ram(&self) -> &[psi_entry_memory::CheckedPrivateEntryRamRecipe] {
-        &self.private_entry_ram
-    }
-}
+pub use target_vocabulary::program_entry::AdmittedHostedReceiver;
 
 struct PhysicalContractRow {
     profile: target::TargetProfile,
@@ -213,7 +172,7 @@ pub fn validate_entry_arguments(
     input: ReceiverArgumentInput<'_>,
     source: &SelectedProgramEntrySignature,
     checked_entry: &psi_publication_records::CheckedProgramEntryTerminalReceipt,
-    private_entry_ram: &[psi_entry_memory::CheckedPrivateEntryRamRecipe],
+    private_entry_ram: &[target_vocabulary::program_entry::EntryRamFacts],
 ) -> Result<(), Diagnostic> {
     let ReceiverArgumentInput {
         target,
@@ -409,7 +368,7 @@ pub fn invalid(target: target::NativeTarget) -> Diagnostic {
 }
 
 pub fn recipe_index_for_runtime_position(
-    recipes: &[psi_entry_memory::CheckedPrivateEntryRamRecipe],
+    recipes: &[target_vocabulary::program_entry::EntryRamFacts],
     ordinal: usize,
 ) -> Option<usize> {
     recipes

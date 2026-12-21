@@ -2,6 +2,8 @@
 
 This stage lowers abstract operations to target operations, places call values, and publishes the execution plan that instruction selection reads. Start at [lower_abstract_body.rs](../lower_abstract_body.rs). The target representation holds control flow, values, storage, calls, and boundary data without assigning registers or frame offsets.
 
+Stage 04 applies the reference-slot summaries and interrupt helper decisions in the admitted lowering facts. It checks the newly legalized entry ABI against the settled receiver before releasing the execution plan.
+
 For a primitive store, the selected storage path keeps every reference crossing: writing through a reference field uses that field's address and leaves the container's claims intact.
 
 Selected cleanups take their subject by value. Each cleanup call carries every claim the source checker assigned to that subject along with its argument index and field path, preserved on the call keyed by edge and action ordinal.

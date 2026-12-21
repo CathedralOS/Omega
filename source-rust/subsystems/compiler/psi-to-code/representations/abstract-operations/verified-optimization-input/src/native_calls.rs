@@ -15,6 +15,7 @@ use terminal_semantics::{
 
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub(super) struct NativeCalls {
+    reference_slots: crate::reference_slots::StoredEffectCatalog,
     private_entries: terminal_semantics::callable_values::CallableInvocationRoots,
     bindings: Vec<CheckedBinding>,
     bodies: Vec<CallableBoundaryImplementation>,
@@ -175,6 +176,14 @@ impl VerifiedPsiOptimizationInput {
         {
             return Err("duplicate structural call occurrence".into());
         }
+        calls.reference_slots =
+            crate::reference_slots::catalog(self, &seed, |machine, operation, boundary| {
+                calls
+                    .bindings
+                    .binary_search_by_key(&(machine, operation, boundary), |row| row.key)
+                    .ok()
+                    .map(|index| calls.bindings[index].machine)
+            });
         self.native_calls = calls;
         self.native_seed = Some(Box::new(seed));
         Ok(())
@@ -186,6 +195,9 @@ impl VerifiedPsiOptimizationInput {
 }
 
 impl AdmittedLoweringFacts {
+    pub fn reference_slots(&self) -> &crate::reference_slots::StoredEffectCatalog {
+        &self.native_calls.reference_slots
+    }
     pub fn checked_body(
         &self,
         caller: MachineId,
