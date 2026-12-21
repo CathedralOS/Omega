@@ -632,8 +632,51 @@ fn cold_dependency_open() {
             .unwrap()
             .run(|| measure_cold_dependency_open(&root, workers))
     };
-    let first = open(1);
-    let second = open(16);
+    assert_same_product(&open(1), &open(16));
+}
+
+#[test]
+fn compiler_foundation_open_preserves_product_across_worker_counts() {
+    configure_library();
+    let entry = fixture_repository::root().join("source/subsystems/compiler/foundation/build.omg");
+    let profile = TargetProfile::WindowsX64;
+    let open = |workers| {
+        let directory = platform_custody::temporary_directory::TemporaryDirectory::create(
+            "foundation-open",
+            false,
+        )
+        .unwrap();
+        worker_budget::ExecutionBudget::with_workers(workers)
+            .unwrap()
+            .run(|| {
+                let products = package_manager::project::open_products(
+                    package_manager::project::ProjectInput::File(&entry),
+                    &[profile],
+                    true,
+                    false,
+                    directory.path(),
+                    Default::default(),
+                )
+                .unwrap();
+                products.into_single().unwrap().0
+            })
+    };
+    let serial = open(1);
+    assert!(
+        serial
+            .package_inputs()
+            .unwrap()
+            .dependency_build_handoffs()
+            .next()
+            .is_some()
+    );
+    assert_same_product(&serial, &open(16));
+}
+
+fn assert_same_product(
+    first: &project_build::PlannedProduct,
+    second: &project_build::PlannedProduct,
+) {
     assert!(
         first
             .evaluated()

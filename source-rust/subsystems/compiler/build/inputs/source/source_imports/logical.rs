@@ -46,6 +46,7 @@ pub(crate) trait LogicalSourceDiscovery {
             None,
             catalogue,
         )
+        .map(Option::unwrap_or_default)
     }
 
     fn operator_family_sources_with_shared(
@@ -56,7 +57,7 @@ pub(crate) trait LogicalSourceDiscovery {
         excluded_paths: &[PathBuf],
         shared: Option<&crate::source_assembly::SharedLogicalInventories>,
         catalogue: &mut CompilationSources,
-    ) -> Result<Vec<PathBuf>, Vec<Diagnostic>>;
+    ) -> Result<Option<Vec<PathBuf>>, Vec<Diagnostic>>;
 }
 
 impl LogicalSourceDiscovery for Vec<RegisteredPackageRoot> {
@@ -68,7 +69,7 @@ impl LogicalSourceDiscovery for Vec<RegisteredPackageRoot> {
         excluded_paths: &[PathBuf],
         shared: Option<&crate::source_assembly::SharedLogicalInventories>,
         catalogue: &mut CompilationSources,
-    ) -> Result<Vec<PathBuf>, Vec<Diagnostic>> {
+    ) -> Result<Option<Vec<PathBuf>>, Vec<Diagnostic>> {
         // A Product may select one of its own Build files; include the same
         // operator homes as any other admitted Product unit.
         let selected_build = self
@@ -76,17 +77,20 @@ impl LogicalSourceDiscovery for Vec<RegisteredPackageRoot> {
             .any(|owner| owner.root == root && owner.contains_build_file(source));
         let inventory = owner_inventory(self, root, filesystem, excluded_paths, shared, catalogue)?;
         if !selected_build && !inventory.contains_path(source) {
-            return Ok(Vec::new());
+            // An excluded file cannot discharge the next unit's discovery.
+            return Ok(None);
         }
-        Ok(inventory
-            .units
-            .iter()
-            // Closed operator families span their owning package even when
-            // unimported. Queue those units without exposing namespaces;
-            // resolution handles home and duplicate checks.
-            .filter(|unit| unit.declares_operator_family)
-            .map(|unit| unit.path.clone())
-            .collect())
+        Ok(Some(
+            inventory
+                .units
+                .iter()
+                // Closed operator families span their owning package even when
+                // unimported. Queue those units without exposing namespaces;
+                // resolution handles home and duplicate checks.
+                .filter(|unit| unit.declares_operator_family)
+                .map(|unit| unit.path.clone())
+                .collect(),
+        ))
     }
 }
 
@@ -117,7 +121,9 @@ pub(super) fn owner_inventory<'a>(
         if !combined_excluded.is_sorted() {
             combined_excluded.sort();
         }
-        combined_excluded.dedup();
+        // Ancestors sort before their descendants. Keep the outermost
+        // boundary so a single predecessor lookup answers membership.
+        combined_excluded.dedup_by(|path, previous| path.starts_with(previous));
     }
     if owner.logical_inventory.as_ref().is_none_or(|inventory| {
         inventory.filesystem != *filesystem || inventory.excluded_paths != combined_excluded
@@ -214,6 +220,14 @@ pub(super) fn owner_inventory<'a>(
         .expect("owner inventory was retained"))
 }
 
+/// Sorted, disjoint subtrees occupy contiguous ranges in component order.
+fn excluded_by(roots: &[PathBuf], path: &Path) -> bool {
+    let end = roots.partition_point(|root| root.as_path() <= path);
+    roots[..end]
+        .last()
+        .is_some_and(|root| path.starts_with(root))
+}
+
 impl LogicalSourceInventory {
     pub(super) fn subject_paths(&self) -> impl Iterator<Item = PathBuf> + '_ {
         self.units.iter().map(|unit| unit.path.clone())
@@ -242,9 +256,7 @@ impl LogicalSourceInventory {
                 matches!(
                     path.extension().and_then(|extension| extension.to_str()),
                     Some("omg")
-                ) && !excluded_paths
-                    .iter()
-                    .any(|package| path.starts_with(package))
+                ) && !excluded_by(excluded_paths, path)
             })
             .collect::<Vec<_>>();
         let load_one = |path: &PathBuf| {
@@ -278,7 +290,7 @@ impl LogicalSourceInventory {
         let mut ordinary = Vec::new();
         let mut boundaries = Vec::<PathBuf>::new();
         for path in entries {
-            if boundaries.iter().any(|boundary| path.starts_with(boundary)) {
+            if excluded_by(&boundaries, path) {
                 continue;
             }
             let source = load_one(path).map_err(|error| vec![error])?;
@@ -292,17 +304,19 @@ impl LogicalSourceInventory {
                 )]);
             };
             if unit.free_machines("build").next().is_some() {
-                boundaries.push(
-                    path.parent()
-                        .filter(|parent| *parent != root)
-                        .unwrap_or(path)
-                        .to_owned(),
-                );
+                // Entries are visited shallowest first. A parent would have
+                // excluded this entry already, and no child can precede it.
+                let boundary = path
+                    .parent()
+                    .filter(|parent| *parent != root)
+                    .unwrap_or(path);
+                let slot = boundaries.partition_point(|root| root.as_path() < boundary);
+                boundaries.insert(slot, boundary.to_owned());
             } else {
                 ordinary.push(source);
             }
         }
-        paths.retain(|path| !boundaries.iter().any(|boundary| path.starts_with(boundary)));
+        paths.retain(|path| !excluded_by(&boundaries, path));
         ordinary.sort_unstable_by(|left, right| left.path.cmp(&right.path));
         let load_one = |path: &PathBuf| match ordinary.binary_search_by(|unit| unit.path.cmp(path))
         {
@@ -428,7 +442,7 @@ pub(crate) fn take_retained_unit(
 ) -> Option<Arc<RetainedSourceParse>> {
     owners
         .iter_mut()
-        .filter(|owner| path.starts_with(&owner.root))
+        .filter(|owner| owner.logical_inventory.is_some() && path.starts_with(&owner.root))
         .filter_map(|owner| owner.logical_inventory.as_mut())
         .find_map(|inventory| inventory.take_retained(path))
 }
@@ -642,6 +656,66 @@ mod tests {
             );
         }
         assert_eq!(owners.len(), 1, "reuse the actual owner's cached inventory");
+    }
+
+    #[test]
+    fn operator_homes_enter_the_queue_once_per_product_traversal() {
+        use crate::source_imports::SourceStorage;
+        use DependencyScope::{Build, Product};
+
+        let root = capture_root();
+        let mut storage = SourceStorage::for_compilation(root.clone(), root.join("core"));
+        storage.filesystem = captured(&[
+            ("unit.omg", "public domain u32::Distance;"),
+            ("other.omg", "machine other() {}"),
+            (
+                "operators.omg",
+                "public machine + Distance::add(left: u32, right: u32) -> u32 { left }",
+            ),
+        ]);
+        let mut catalogue = CompilationSources::default();
+        let mut visit = |name: &str, scope, expanded: &mut Vec<PathBuf>| {
+            storage
+                .operator_family_sources_for_frontier(
+                    &[(root.join(name), scope)],
+                    expanded,
+                    &mut catalogue,
+                )
+                .unwrap()
+        };
+        let mut expanded = Vec::new();
+        assert!(visit("unit.omg", Build, &mut expanded).is_empty());
+        assert!(visit("outside.omg", Product, &mut expanded).is_empty());
+        let homes = [(root.join("operators.omg"), Product)];
+        assert_eq!(visit("unit.omg", Product, &mut expanded), homes);
+        assert!(visit("other.omg", Product, &mut expanded).is_empty());
+        assert_eq!(visit("other.omg", Product, &mut Vec::new()), homes);
+    }
+
+    #[test]
+    fn exclusions_cover_descendants_but_preserve_similarly_named_siblings() {
+        let root = capture_root();
+        let filesystem = captured(&[
+            ("child/deeper/invalid.omg", "not valid"),
+            ("child/later.omg", "not valid"),
+            ("child_sibling/owned.omg", "public data Owned {}"),
+            ("second/invalid.omg", "not valid"),
+        ]);
+        let mut owners = Vec::new();
+        let excluded = ["second", "child/deeper", "child"].map(|name| root.join(name));
+        let inventory = owner_inventory(
+            &mut owners,
+            &root,
+            &filesystem,
+            &excluded,
+            None,
+            &mut CompilationSources::default(),
+        )
+        .unwrap();
+        assert_eq!(
+            inventory.subject_paths().collect::<Vec<_>>(),
+            [root.join("child_sibling/owned.omg")]
+        );
     }
 
     #[test]

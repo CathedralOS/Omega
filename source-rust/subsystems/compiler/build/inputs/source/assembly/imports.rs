@@ -116,6 +116,9 @@ pub(super) fn load_source_frontiers(
     catalogue: &mut source_compiler::CompilationSources,
 ) -> Result<Vec<PendingPackageImport>, Vec<Diagnostic>> {
     let mut retained_requests = Vec::new();
+    // All frontiers in this traversal share one Product view. Once a package's
+    // operator homes enter this queue, later imports cannot enqueue them again.
+    let mut expanded_owners = Vec::new();
     while let Some(frontier) = imports.take_frontier() {
         let frontier = match &routing {
             SourceRouting::Compilation {
@@ -125,8 +128,11 @@ pub(super) fn load_source_frontiers(
             SourceRouting::Query(inputs) => inputs.validate_frontier(frontier, source_storage)?,
             _ => frontier,
         };
-        imports
-            .enqueue(source_storage.operator_family_sources_for_frontier(&frontier, catalogue)?)?;
+        imports.enqueue(source_storage.operator_family_sources_for_frontier(
+            &frontier,
+            &mut expanded_owners,
+            catalogue,
+        )?)?;
         let loaded = crate::source::source_loading::load_source_files(
             frontier,
             &source_storage.filesystem,

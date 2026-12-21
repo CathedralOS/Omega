@@ -380,9 +380,9 @@ impl SourceStorage {
     pub(crate) fn operator_family_sources_for_frontier(
         &mut self,
         frontier: &[(PathBuf, source_provenance::DependencyScope)],
+        expanded_owners: &mut Vec<PathBuf>,
         catalogue: &mut source_compiler::CompilationSources,
     ) -> Result<Vec<(PathBuf, source_provenance::DependencyScope)>, Vec<Diagnostic>> {
-        let mut nested_by_root: Vec<(PathBuf, Vec<PathBuf>)> = Vec::new();
         let mut discovered = Vec::new();
         for (path, scope) in frontier {
             if *scope != source_provenance::DependencyScope::Product {
@@ -397,25 +397,22 @@ impl SourceStorage {
             {
                 continue;
             }
-            let root_index = match search_sorted_by(&nested_by_root, |(existing, _)| {
-                existing.as_path().cmp(root.as_path())
-            }) {
-                Ok(index) => index,
-                Err(index) => {
-                    let computed = self.nested_package_roots(&root);
-                    nested_by_root.insert(index, (root.clone(), computed));
-                    index
-                }
+            let Err(slot) = search_sorted_by(expanded_owners, |existing| existing.cmp(&root))
+            else {
+                continue;
             };
-            let paths = self.package_roots.operator_family_sources_with_shared(
+            let nested = self.nested_package_roots(&root);
+            if let Some(paths) = self.package_roots.operator_family_sources_with_shared(
                 &root,
                 path,
                 &self.filesystem,
-                &nested_by_root[root_index].1,
+                &nested,
                 Some(&self.logical_inventories),
                 catalogue,
-            )?;
-            discovered.extend(paths.into_iter().map(|found| (found, *scope)));
+            )? {
+                expanded_owners.insert(slot, root);
+                discovered.extend(paths.into_iter().map(|found| (found, *scope)));
+            }
         }
         Ok(discovered)
     }
@@ -427,7 +424,11 @@ impl SourceStorage {
         scope: source_provenance::DependencyScope,
         catalogue: &mut source_compiler::CompilationSources,
     ) -> Result<Vec<(PathBuf, source_provenance::DependencyScope)>, Vec<Diagnostic>> {
-        self.operator_family_sources_for_frontier(&[(path.to_path_buf(), scope)], catalogue)
+        self.operator_family_sources_for_frontier(
+            &[(path.to_path_buf(), scope)],
+            &mut Vec::new(),
+            catalogue,
+        )
     }
 
     pub fn prepare(
@@ -442,6 +443,8 @@ impl SourceStorage {
                 "source preparation cannot combine an unbound capture with a supplied package graph",
             ).with_refusal_kind(diagnostics::BuildRefusalKind::SourceImportInvalid)]);
         }
+        // admit_toolchain_capture checks the canonical captured root against
+        // this exact path. Do not resolve it again against the live filesystem.
         let core_root = super::bundled_core_root()?;
         let mut storage = match package_inputs {
             Some(package_inputs) => {
@@ -802,7 +805,7 @@ impl SourceStorage {
             // The acquisition already issued this canonical root. A later host rename
             // or symlink replacement must not change the captured package owner.
             default_package_root,
-            core_root: Some(normalize_directory(core_root)),
+            core_root: Some(core_root),
             ..Self::default()
         }
     }
@@ -819,7 +822,7 @@ impl SourceStorage {
                 .unwrap_or(default_package_root),
             filesystem,
             default_package_identity: Some(default_package_identity),
-            core_root: Some(normalize_directory(core_root)),
+            core_root: Some(core_root),
             ..Self::default()
         }
     }
@@ -1194,10 +1197,6 @@ fn core_source_origin(root: &Path, path: &Path) -> SourceOrigin {
     } else {
         SourceOrigin::Toolchain
     }
-}
-
-fn normalize_directory(path: PathBuf) -> PathBuf {
-    path.canonicalize().unwrap_or(path)
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, record_storage::Record)]
