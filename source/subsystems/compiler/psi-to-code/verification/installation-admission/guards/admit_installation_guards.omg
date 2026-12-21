@@ -714,7 +714,7 @@ public machine admit_bound_interrupt_helper_and_stack_requirement(
                     },
                 false -> {
                     let found: |wire_cb|::OptU64 = |bound_inst|::find_unique_stack_requirement(stack_keys, machine_id, operation_id, placement_index);
-                    match !found.some || found.value >= stack_requirements.length {
+                    match stack_keys.length != stack_requirements.length || !found.some || found.value >= stack_requirements.length {
                         true ->
                             BoundGuardAdmissionOutcome {
                                 status: GUARD_ERR_UNMATCHED_OR_INVALID_REQ,
@@ -724,8 +724,12 @@ public machine admit_bound_interrupt_helper_and_stack_requirement(
                                 review_profile_tag: review_tag
                             },
                         false -> {
+                            let matched_key: |bound_inst|::StackRequirementKey = stack_keys[found.value];
+                            let matched_req: |cond_stack|::InstalledInterruptStackRequirement = stack_requirements[found.value];
+                            let req_matches_key: bool8 = matched_req.installation_machine == machine_id && matched_req.operation == operation_id
+                                && matched_req.placement_index == placement_index;
                             let req_bytes: |tp|::OptU64 = |cond_stack|::requirement_required_bytes(@stack_requirements[found.value]);
-                            match !req_bytes.some {
+                            match !req_matches_key || !req_bytes.some || req_bytes.value != matched_key.required_bytes {
                                 true ->
                                     BoundGuardAdmissionOutcome {
                                         status: GUARD_ERR_UNMATCHED_OR_INVALID_REQ,
