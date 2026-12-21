@@ -2921,9 +2921,22 @@ impl<'input> SideTableTyper<'input> {
             .typed
             .type_pool
             .arguments_slice(instance.data_second, instance.data_third);
+        let bounds = self.implementation_bounds(owner_symbol_id, lowered_arguments);
+        if bounds.is_empty() {
+            return;
+        }
+        let bindings =
+            generic_bindings_for_owner(&self.generic_params, owner_symbol_id, lowered_arguments);
+        self.check_implementation_bounds(bounds, &bindings, span);
+    }
+
+    pub(super) fn implementation_bounds(
+        &self,
+        owner_symbol_id: u32,
+        lowered_arguments: &[u32],
+    ) -> Vec<(TypeId, TypeId)> {
         // Use public positions: a hidden witness does not consume an argument.
-        let applications: Vec<_> = self
-            .generic_params
+        self.generic_params
             .for_owner(owner_symbol_id)
             .filter(|parameter| parameter.is_const && !parameter.is_value_param)
             .filter_map(|parameter| {
@@ -2940,14 +2953,17 @@ impl<'input> SideTableTyper<'input> {
                 }
                 Some((parameter.const_type?, supplied))
             })
-            .collect();
-        if applications.is_empty() {
-            return;
-        }
-        let bindings =
-            generic_bindings_for_owner(&self.generic_params, owner_symbol_id, lowered_arguments);
-        for (bound, supplied) in applications {
-            let required = substitute_type(&mut self.typed.type_pool, bound, &bindings);
+            .collect()
+    }
+
+    pub(super) fn check_implementation_bounds(
+        &mut self,
+        bounds: Vec<(TypeId, TypeId)>,
+        bindings: &[(u32, TypeId)],
+        span: SourceSpan,
+    ) {
+        for (bound, supplied) in bounds {
+            let required = substitute_type(&mut self.typed.type_pool, bound, bindings);
             if let Some(pending) = &mut self.pending_data_implementations {
                 pending.push((required, supplied, span));
             } else {
@@ -2975,6 +2991,16 @@ impl<'input> SideTableTyper<'input> {
             && (conformance_types_compatible(&self.typed.type_pool, required, actual, 0)
                 || self.trait_application_satisfies(actual, required))
         {
+            return;
+        }
+        // A forwarding alias and its expansion can require the same bound
+        // at one use. Report that failure once, preserving distinct bounds.
+        if self.typed.refusals().contains(&TypeRefusal {
+            kind: TypeRefusalKind::ContractMismatch,
+            span,
+            expected_type: Some(required),
+            found_type: Some(supplied),
+        }) {
             return;
         }
         let message = match (

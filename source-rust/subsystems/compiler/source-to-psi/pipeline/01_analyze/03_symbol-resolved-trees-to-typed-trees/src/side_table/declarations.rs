@@ -858,6 +858,13 @@ impl<'input> SideTableTyper<'input> {
                 }
             }
         }
+        // The alias can erase or reorder an implementation argument. Its own
+        // bound still applies, including when a const forces fresh expansion.
+        let bindings =
+            generic_bindings_for_owner(&self.generic_params, owner_symbol_id, lowered_args);
+        let bounds = self.implementation_bounds(owner_symbol_id, lowered_args);
+        self.check_implementation_bounds(bounds, &bindings, span);
+
         let const_bindings: Vec<(SymbolId, u64)> = self
             .generic_params
             .iter()
@@ -874,13 +881,9 @@ impl<'input> SideTableTyper<'input> {
                 std::mem::replace(&mut self.active_const_param_values, const_bindings);
             let expanded = self.lower_alias_expansion_uncached(owner_symbol_id, span);
             self.active_const_param_values = saved_const_params;
-            let bindings =
-                generic_bindings_for_owner(&self.generic_params, owner_symbol_id, lowered_args);
             return expanded.map(|ty| self.substitute_alias_arguments(ty, &bindings, span));
         }
         let expanded = self.resolve_alias_type(owner_symbol_id, span)?;
-        let bindings =
-            generic_bindings_for_owner(&self.generic_params, owner_symbol_id, lowered_args);
         let has_symbolic_const_arg = self
             .generic_params
             .iter()
