@@ -87,10 +87,11 @@ data OmegaConstructionDirectory {
     max_nested_parameters: i32;
     parameter_rows: [i32; 262144];
     parameter_states: [i32; 262144];
-    // Persistent array shapes by owner: 32768 field and payload rows, then
-    // 16384 parameters, 8192 array constants and 16384 state results.
-    // The last 4096 rows intern plain scalar arrays used as elements.
+    // Persistent array shapes by owner: 32768 compact field and payload array
+    // shapes, then 16384 parameters, 8192 array constants and 16384 state
+    // results. The last 4096 rows intern plain scalar arrays used as elements.
     arrays: [OmegaConstructionArray; 77824];
+    field_shape_count: i32;
     element_shape_count: i32;
     result_shape_count: i32;
     parameter_shape_count: i32;
@@ -387,11 +388,10 @@ machine OmegaScalarCompiler::index_demanded_units(@mutable self, source: @[u8], 
                     self.parser.type_alias_count + self.parser.domain_count + self.parser.ordinary_trait_count))) &&
             (self.parser.type_alias_count <= 4096 - self.construction.total.alias_count) &&
             (self.parser.data_count <= 16384 - self.construction.total.data_count) &&
-            // Field layout and case lookup each own 16384 slots. Their
-            // combined member ordinals fit the 65536-row syntax pool.
-            (self.parser.data_field_count <= 16384 - self.construction.total.field_count) &&
+            // Record fields own 0..65536 and case payloads own 65536..131072.
+            (self.parser.data_field_count <= 65536 - self.construction.total.field_count) &&
             (self.parser.data_case_count <= 16384 - self.construction.total.case_count) &&
-            (self.parser.data_payload_field_count <= 16384 - self.construction.total.payload_count) &&
+            (self.parser.data_payload_field_count <= 65536 - self.construction.total.payload_count) &&
             (self.parser.machine_count <= 65536 - self.construction.total.machine_count) &&
             (self.parser.machine_state_count <= 65536 - self.construction.total.state_count) &&
             (self.parser.boundary_trait_count <= 4096 - self.construction.total.service_count) &&
@@ -1050,7 +1050,7 @@ machine OmegaScalarCompiler::retain_construction_data_fields(@mutable self, sour
         }
     }
     machine payload(case_idx: i32, case_limit: i32, index: i32, limit: i32) {
-        self.retain_construction_field(source, 16384 + index, self.parser.data_payload_fields[index].type_reference);
+        self.retain_construction_field(source, 65536 + index, self.parser.data_payload_fields[index].type_reference);
         transition true { true -> payloads(case_idx, case_limit, index + 1, limit) }
     }
 }
@@ -1074,7 +1074,7 @@ machine OmegaScalarCompiler::retain_construction_field_types(@mutable self, sour
         }
     }
     machine payload(index: i32, limit: i32) {
-        self.retain_construction_field(source, 16384 + index, self.parser.data_payload_fields[index].type_reference);
+        self.retain_construction_field(source, 65536 + index, self.parser.data_payload_fields[index].type_reference);
         transition true { true -> payloads(index + 1, limit) }
     }
 }
@@ -1120,13 +1120,23 @@ machine OmegaScalarCompiler::retain_array_shape(@mutable self, source: @[u8], sl
 machine OmegaScalarCompiler::retain_construction_field(@mutable self, source: @[u8], slot: i32, index: i32) {
     let array: i32 = self.construction_field_array(source, index);
     transition array >= 0 {
-        true -> retain(array)
+        true -> reserve_shape(array, self.construction.field_shape_count)
         _ -> ordinary()
     }
-    machine retain(array: i32) {
-        let retained: i32 = self.retain_array_shape(source, slot, array);
+    // Only array-typed fields consume a persistent shape row, keeping handles
+    // in 16384..49152 even across 65536 record and 65536 payload field slots.
+    machine reserve_shape(array: i32, shape_slot: i32) {
+        transition shape_slot < 32768 {
+            true -> retain(array, shape_slot)
+            _ -> overflow()
+        }
+    }
+    machine retain(array: i32, shape_slot: i32) {
+        self.construction.field_shape_count = shape_slot + 1;
+        let retained: i32 = self.retain_array_shape(source, shape_slot, array);
         self.field_types[slot] = omega_fixed_array_type(retained, index != array);
     }
+    machine overflow() { self.field_types[slot] = 0; }
     machine ordinary() { self.field_types[slot] = self.stored_field_type(source, index); }
 }
 
