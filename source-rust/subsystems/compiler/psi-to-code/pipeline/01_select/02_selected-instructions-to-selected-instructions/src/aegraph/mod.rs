@@ -13,7 +13,7 @@
 // rewrites (`rewrites.rs`), and pick between single- and multi-root schedules
 // using sharing- and register-pressure-aware extraction (`dp_extract/`). Native
 // SIMD placements rank dependency length, issue demand, and estimated spills
-// before encoded bytes; scalar regions keep encoded size first.
+// before encoded bytes; x86 scalar regions compare excess GPR demand before size.
 
 // Scope boundary: we do not rewrite across memory accesses, calls, branches,
 // traps, flag-defining or flag-reading instructions, multi-def or fixed/tied
