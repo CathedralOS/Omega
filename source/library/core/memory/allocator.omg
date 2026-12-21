@@ -116,14 +116,10 @@ public boundary trait Allocator<Backing, Rights, Reclamation> {
         align: u64
     ) -> AllocationOutcome<Allocation<'lifetime, Backing, Rights, Reclamation>>
         reaches Allocator<Backing, Rights, Reclamation>
-        requires align > 0
-        crashes? Trap
-        crashes? Abort;
+        requires align > 0;
 
     machine deallocate<'lifetime>(
         allocation: Allocation<'lifetime, Backing, Rights, Reclamation>
     )
-        reaches Allocator<Backing, Rights, Reclamation>
-        crashes? Trap
-        crashes? Abort;
+        reaches Allocator<Backing, Rights, Reclamation>;
 }

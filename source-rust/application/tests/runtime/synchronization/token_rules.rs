@@ -25,7 +25,7 @@ public boundary trait Device {
     machine write(value: u64) reaches none blocks?;
 }
 public machine work() -> |interrupt|::InterruptMaskGuard in |interrupt|::InterruptMaskGuard::Active
-    reaches |assembly|::InterruptControl + Device blocks? crashes? Trap crashes? Abort {
+    reaches |assembly|::InterruptControl + Device blocks? {
     blocks? Device::write(7u64);
     let mask: |interrupt|::InterruptMaskGuard in |interrupt|::InterruptMaskGuard::Active = |interrupt|::InterruptMaskControl::save_and_mask();
     move mask
@@ -59,14 +59,14 @@ public boundary trait Registrar {
 public machine work<'storage>(
     lock: @'storage |synchronization|::Lock<u64> in |synchronization|::Lock::Initialized<u64>
 )
-    reaches |wait_wake|::WaitWake + Registrar blocks? terminates? crashes? Trap crashes? Abort {
+    reaches |wait_wake|::WaitWake + Registrar blocks? terminates? {
     Registrar::install();
     blocks? enter(lock);
 }
 machine enter<'storage>(
     lock: @'storage |synchronization|::Lock<u64> in |synchronization|::Lock::Initialized<u64>
 )
-    reaches |wait_wake|::WaitWake blocks? terminates? crashes? Trap crashes? Abort {
+    reaches |wait_wake|::WaitWake blocks? terminates? {
     let guard: |synchronization|::Guard<'storage, u64> in |synchronization|::Guard::Held<u64> = blocks? |synchronization|::acquire::<u64>(lock);
     |synchronization|::release::<u64>(move guard);
 }
@@ -167,7 +167,7 @@ public boundary trait Device {
     machine write(value: u64) reaches none blocks?;
 }
 public machine work<'storage>(guard: |synchronization|::Guard<'storage, u64> in |synchronization|::Guard::Held<u64>, remaining: u64)
-    reaches |wait_wake|::WaitWake + Device blocks? crashes? Trap crashes? Abort {
+    reaches |wait_wake|::WaitWake + Device blocks? {
     blocks? Device::write(remaining);
     |synchronization|::release::<u64>(move guard);
 }
@@ -183,8 +183,8 @@ fn a_guard_permits_blocking_external_io() {
 fn an_unranked_back_edge_cannot_carry_a_guard() {
     let bounded = GUARD
         .replace(
-            "blocks? crashes? Trap",
-            "blocks? terminates by remaining crashes? Trap",
+            "Device blocks? {",
+            "Device blocks? terminates by remaining {",
         )
         .replace(
             "blocks? Device::write(remaining);",
@@ -205,7 +205,7 @@ fn an_unranked_back_edge_cannot_carry_a_guard() {
 fn a_recoverable_trap_requires_releasing_the_guard_first() {
     let release = "|synchronization|::release::<u64>(move guard);";
     let risky = "Device::maybe_fail(remaining);";
-    let source = GUARD.replace(
+    let source = GUARD.replace("Device blocks? {", "Device blocks? crashes? Trap {").replace(
         "machine write(value: u64)",
         "machine maybe_fail(value: u64) reaches none crashes? Trap;\n    machine write(value: u64)",
     );

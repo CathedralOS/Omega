@@ -56,10 +56,10 @@ public machine clamp_wake_count(
 
 public machine wake_result(
     raw: i64
-) -> u64 {
-    transition raw > 0i64 {
-        true -> raw as u64,
-        false -> 0u64
+) -> |core_wait|::WakeCount {
+    transition raw >= 0i64 {
+        true -> |core_wait|::WakeCount::Known { count: raw as u64 },
+        false -> |core_wait|::WakeCount::Unreported
     }
 }
 
@@ -88,7 +88,7 @@ machine wait_park<const Io: FutexIo>(
 
 public machine wake_one<const Io: FutexIo>(
     word: @u64
-) -> u64
+) -> |core_wait|::WakeCount
     reaches |core_wait|::WaitWake {
     let raw: i64 = Io::futex_wake(word, 129i32, 1i32, 0u64, 0u64, 0u32);
     wake_result(raw)
@@ -97,10 +97,10 @@ public machine wake_one<const Io: FutexIo>(
 public machine wake_many<const Io: FutexIo>(
     word: @u64,
     limit: u64
-) -> u64
+) -> |core_wait|::WakeCount
     reaches |core_wait|::WaitWake {
     transition limit == 0u64 {
-        true -> 0u64,
+        true -> |core_wait|::WakeCount::Known { count: 0u64 },
         false -> wake_nonzero::<Io>(word, limit)
     }
 }
@@ -108,7 +108,7 @@ public machine wake_many<const Io: FutexIo>(
 machine wake_nonzero<const Io: FutexIo>(
     word: @u64,
     limit: u64
-) -> u64
+) -> |core_wait|::WakeCount
     reaches |core_wait|::WaitWake {
     let count: i32 = clamp_wake_count(limit);
     let raw: i64 = Io::futex_wake(word, 129i32, count, 0u64, 0u64, 0u32);

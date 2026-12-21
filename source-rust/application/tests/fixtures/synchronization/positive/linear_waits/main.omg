@@ -38,8 +38,8 @@ public UncontendedWaitWake satisfies |synchronization|::AtomicParking {
 
     machine wake_one(
         word: @AtomicU64
-    ) -> u64
+    ) -> |wait_wake|::WakeCount
         reaches |wait_wake|::WaitWake {
-        0u64
+        |wait_wake|::WakeCount::Known { count: 0u64 }
     }
 }

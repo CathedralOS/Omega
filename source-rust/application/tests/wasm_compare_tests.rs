@@ -1085,7 +1085,7 @@ use {hardware}/simd/i16x8.omg;
 use {hardware}/simd/simd.omg;
 
 trait Checks {
-    machine suite() reaches |core_wait|::WaitWake blocks? crashes? Trap crashes? Abort terminates?;
+    machine suite() reaches |core_wait|::WaitWake blocks? crashes? Trap terminates?;
 }
 
 machine fail() reaches none crashes? Trap { crash Trap; }
@@ -1096,7 +1096,7 @@ machine expect(cond: bool) reaches none crashes? Trap {
 
 machine run_simd_and_atomics()
 satisfies Checks::suite
-reaches |core_wait|::WaitWake blocks? crashes? Trap crashes? Abort terminates?
+reaches |core_wait|::WaitWake blocks? crashes? Trap terminates?
 {
     let left: [i16; 8] = [32767i16, -32768i16, 1i16, 2i16, -3i16, 4i16, 5i16, -6i16];
     let right: [i16; 8] = [1i16, -1i16, 10i16, -10i16, 3i16, 0i16, -4i16, 2i16];
@@ -1115,11 +1115,11 @@ reaches |core_wait|::WaitWake blocks? crashes? Trap crashes? Abort terminates?
     let wait_word: u64 = 9u64;
     let outcome: |core_wait|::WaitOutcome = blocks? |core_wait|::WaitWake::wait(@wait_word, 7u64);
     expect(match outcome { |core_wait|::WaitOutcome::Mismatched -> true, |core_wait|::WaitOutcome::Woken -> false });
-    let woken: u64 = |core_wait|::WaitWake::wake_one(@wait_word);
-    expect(woken == 0u64);
+    let woken: |core_wait|::WakeCount = |core_wait|::WaitWake::wake_one(@wait_word);
+    expect(match woken { |core_wait|::WakeCount::Known { count } -> count == 0u64, |core_wait|::WakeCount::Unreported -> false });
 }
 
-public machine entry() reaches |core_wait|::WaitWake blocks? crashes? Trap crashes? Abort terminates? {
+public machine entry() reaches |core_wait|::WaitWake blocks? crashes? Trap terminates? {
     blocks? run_simd_and_atomics();
 }
 "#;
@@ -1133,7 +1133,8 @@ public machine entry() reaches |core_wait|::WaitWake blocks? crashes? Trap crash
     );
     let matching = main.replace("wait_word: u64 = 9u64", "wait_word: u64 = 7u64");
     assert_wasm_protocol_refused(build, &matching, "unreviewed builtin WasmAtomicWait64");
-    let mixed = main.replace("let woken: u64", "let another: u64 = 7u64;\n    _ = blocks? |core_wait|::WaitWake::wait(@another, 7u64);\n    let woken: u64");
+    let mixed = main.replace("let woken:", "let another: u64 = 7u64;\n    _ = blocks? |core_wait|::WaitWake::wait(@another, 7u64);\n    let woken:");
+    assert_ne!(mixed, main);
     assert_wasm_protocol_refused(build, &mixed, "unreviewed builtin WasmAtomicWait64");
 }
 

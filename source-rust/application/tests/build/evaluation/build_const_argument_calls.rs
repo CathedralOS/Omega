@@ -98,9 +98,10 @@ fn a_call_that_reaches_a_runtime_service_has_no_compile_time_value() {
         "service",
         r"use {omega}/language/core/concurrency/wait_wake.omg;
 data Buffer<const Capacity: u64> { slots: [u8; Capacity]; }
-machine observed() -> u64 reaches |wait_wake|::WaitWake crashes? Trap crashes? Abort {
+machine observed() -> u64 reaches |wait_wake|::WaitWake {
     let word: u64 = 0;
-    |wait_wake|::WaitWake::wake_one(@word)
+    let _woken: |wait_wake|::WakeCount = |wait_wake|::WaitWake::wake_one(@word);
+    word
 }",
         "Buffer<observed()>",
     );

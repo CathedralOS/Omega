@@ -71,60 +71,51 @@ public DarwinWaitWake satisfies |core_wait|::WaitWake {
 
     machine wake_one(
         word: @u64
-    ) -> u64
+    ) -> |core_wait|::WakeCount
         reaches |core_wait|::WaitWake {
-        let raw: i32 = DarwinUlockIo::ulock_wake(16777221u32, word, 0u64);
-        transition raw >= 0i32 {
-            true -> 1u64,
-            false -> 0u64
-        }
+        notify_word(word);
+        |core_wait|::WakeCount::Unreported
     }
 
     machine wake_many(
         word: @u64,
         limit: u64
-    ) -> u64
+    ) -> |core_wait|::WakeCount
         reaches |core_wait|::WaitWake {
-        transition limit == 0u64 {
-            true -> 0u64,
-            false -> wake_nonzero(word, limit)
+        // Only an unrestricted request permits a broadcast.
+        transition limit == 18446744073709551615u64 {
+            true -> {
+                let _status: i32 = DarwinUlockIo::ulock_wake(16777477u32, word, 0u64);
+                |core_wait|::WakeCount::Unreported
+            },
+            false -> limited(word, limit)
         }
 
-        machine wake_nonzero(
+        machine limited(
             word: @u64,
-            limit: u64
-        ) -> u64
-            reaches |core_wait|::WaitWake {
-            transition limit == 1u64 {
-                true -> wake_single(word),
-                false -> wake_all(word, limit)
-            }
-        }
-
-        machine wake_single(
-            word: @u64
-        ) -> u64
-            reaches |core_wait|::WaitWake {
-            let raw: i32 = DarwinUlockIo::ulock_wake(16777221u32, word, 0u64);
-            transition raw >= 0i32 {
-                true -> 1u64,
-                false -> 0u64
-            }
-        }
-
-        machine wake_all(
-            word: @u64,
-            limit: u64
-        ) -> u64
-            reaches |core_wait|::WaitWake {
-            // UL_COMPARE_AND_WAIT64 | ULF_WAKE_ALL | ULF_NO_ERRNO = 16777477
-            let raw: i32 = DarwinUlockIo::ulock_wake(16777477u32, word, 0u64);
-            transition raw >= 0i32 {
-                true -> limit,
-                false -> 0u64
+            remaining: u64
+        ) -> |core_wait|::WakeCount
+            reaches |core_wait|::WaitWake
+            terminates by remaining {
+            transition remaining > 0u64 {
+                true -> {
+                    notify_word(word);
+                    transition remaining == 1u64 {
+                        true -> |core_wait|::WakeCount::Unreported,
+                        false -> limited(word, remaining - 1u64)
+                    }
+                },
+                false -> |core_wait|::WakeCount::Known { count: 0u64 }
             }
         }
     }
+}
+
+machine notify_word(
+    word: @u64
+)
+    reaches |core_wait|::WaitWake {
+    let _status: i32 = DarwinUlockIo::ulock_wake(16777221u32, word, 0u64);
 }
 
 public DarwinAtomicWaitWake satisfies |sys_wait|::AtomicWaitWake {
@@ -153,57 +144,49 @@ public DarwinAtomicWaitWake satisfies |sys_wait|::AtomicWaitWake {
 
     machine wake_one(
         word: @AtomicU64
-    ) -> u64
+    ) -> |core_wait|::WakeCount
         reaches |core_wait|::WaitWake {
-        let raw: i32 = DarwinUlockIo::atomic_ulock_wake(16777221u32, word, 0u64);
-        transition raw >= 0i32 {
-            true -> 1u64,
-            false -> 0u64
-        }
+        notify_atomic_word(word);
+        |core_wait|::WakeCount::Unreported
     }
 
     machine wake_many(
         word: @AtomicU64,
         limit: u64
-    ) -> u64
+    ) -> |core_wait|::WakeCount
         reaches |core_wait|::WaitWake {
-        transition limit == 0u64 {
-            true -> 0u64,
-            false -> wake_nonzero(word, limit)
+        // Only an unrestricted request permits a broadcast.
+        transition limit == 18446744073709551615u64 {
+            true -> {
+                let _status: i32 = DarwinUlockIo::atomic_ulock_wake(16777477u32, word, 0u64);
+                |core_wait|::WakeCount::Unreported
+            },
+            false -> limited(word, limit)
         }
 
-        machine wake_nonzero(
+        machine limited(
             word: @AtomicU64,
-            limit: u64
-        ) -> u64
-            reaches |core_wait|::WaitWake {
-            transition limit == 1u64 {
-                true -> wake_single(word),
-                false -> wake_all(word, limit)
-            }
-        }
-
-        machine wake_single(
-            word: @AtomicU64
-        ) -> u64
-            reaches |core_wait|::WaitWake {
-            let raw: i32 = DarwinUlockIo::atomic_ulock_wake(16777221u32, word, 0u64);
-            transition raw >= 0i32 {
-                true -> 1u64,
-                false -> 0u64
-            }
-        }
-
-        machine wake_all(
-            word: @AtomicU64,
-            limit: u64
-        ) -> u64
-            reaches |core_wait|::WaitWake {
-            let raw: i32 = DarwinUlockIo::atomic_ulock_wake(16777477u32, word, 0u64);
-            transition raw >= 0i32 {
-                true -> limit,
-                false -> 0u64
+            remaining: u64
+        ) -> |core_wait|::WakeCount
+            reaches |core_wait|::WaitWake
+            terminates by remaining {
+            transition remaining > 0u64 {
+                true -> {
+                    notify_atomic_word(word);
+                    transition remaining == 1u64 {
+                        true -> |core_wait|::WakeCount::Unreported,
+                        false -> limited(word, remaining - 1u64)
+                    }
+                },
+                false -> |core_wait|::WakeCount::Known { count: 0u64 }
             }
         }
     }
+}
+
+machine notify_atomic_word(
+    word: @AtomicU64
+)
+    reaches |core_wait|::WaitWake {
+    let _status: i32 = DarwinUlockIo::atomic_ulock_wake(16777221u32, word, 0u64);
 }

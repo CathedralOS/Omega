@@ -29,6 +29,13 @@ public data WaitOutcome {
     case Mismatched;
 }
 
+// A notification is not evidence that a waiter was present. Only report
+// a count observed by the provider; an unmeasured wake is not a zero.
+public data WakeCount {
+    case Known(count: u64);
+    case Unreported;
+}
+
 // Shared wait/wake provider capability. Providers implement this trait under
 // `reaches WaitWake`; choosing which provider is available remains a per-target
 // build decision.
@@ -43,18 +50,16 @@ public boundary trait WaitWake {
         reaches WaitWake
         blocks?;
 
-    // Wake at most one caller waiting on `word`; returns how many waiters were
-    // actually woken (0 or 1).
+    // Notify at most one waiter.
     machine wake_one(
         word: @u64
-    ) -> u64
+    ) -> WakeCount
         reaches WaitWake;
 
-    // Wake up to `limit` callers waiting on `word`; returns how many waiters
-    // were actually woken. Passing `limit` 0 is valid and wakes no one.
+    // Notify at most limit waiters. Zero is a no-op with known count zero.
     machine wake_many(
         word: @u64,
         limit: u64
-    ) -> u64
+    ) -> WakeCount
         reaches WaitWake;
 }

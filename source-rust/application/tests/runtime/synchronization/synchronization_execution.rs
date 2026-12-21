@@ -148,3 +148,32 @@ public machine main() reaches |wait_wake|::WaitWake blocks? terminates? crashes?
     let directory = stage(source);
     verify_host(&directory.path().join("app"));
 }
+
+#[test]
+fn bounded_notifications_never_broadcast_or_invent_a_wake_count() {
+    const WINDOWS: &str = include_str!(
+        "../../../../../source/library/system/wait_wake/platforms/windows/x86_64/wait_wake.omg"
+    );
+    const SYSTEM: &str =
+        include_str!("../../../../../source/library/system/wait_wake/wait_wake.omg");
+    const IO: &str = include_str!(
+        "../../fixtures/synchronization/positive/bounded_notifications/counting_io.omg"
+    );
+    const MAIN: &str =
+        include_str!("../../fixtures/synchronization/positive/bounded_notifications/main.omg");
+    const PLAN: &str =
+        include_str!("../../fixtures/synchronization/positive/bounded_notifications/build.omg");
+
+    // Keep the real provider and select a counting implementation of its private OS boundary.
+    let provider = format!("{}\n{IO}", WINDOWS.replace("use wait_wake/", "use "));
+    let directory = project::stage(
+        "bounded-wakes",
+        &[
+            ("main.omg", MAIN),
+            ("build.omg", PLAN),
+            ("provider.omg", &provider),
+            ("wait_wake.omg", SYSTEM),
+        ],
+    );
+    verify_host(directory.path());
+}

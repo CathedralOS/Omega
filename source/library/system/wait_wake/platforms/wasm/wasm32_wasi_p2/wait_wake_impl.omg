@@ -19,28 +19,28 @@ public Wasm32WasiP2WaitWake satisfies |core_wait|::WaitWake {
 
     machine wake_one(
         word: @u64
-    ) -> u64
+    ) -> |core_wait|::WakeCount
         reaches |core_wait|::WaitWake {
         let woken: i32 = |wasm_prim|::WasmThreads::notify(word, 1u32);
-        transition woken > 0i32 {
-            true -> (woken as u64),
-            false -> 0u64
+        transition woken >= 0i32 {
+            true -> |core_wait|::WakeCount::Known { count: woken as u64 },
+            false -> |core_wait|::WakeCount::Unreported
         }
     }
 
     machine wake_many(
         word: @u64,
         limit: u64
-    ) -> u64
+    ) -> |core_wait|::WakeCount
         reaches |core_wait|::WaitWake {
         let count: u32 = match limit > 4294967295u64 {
             true -> 4294967295u32,
             false -> (limit as u32)
         };
         let woken: i32 = |wasm_prim|::WasmThreads::notify(word, count);
-        transition woken > 0i32 {
-            true -> (woken as u64),
-            false -> 0u64
+        transition woken >= 0i32 {
+            true -> |core_wait|::WakeCount::Known { count: woken as u64 },
+            false -> |core_wait|::WakeCount::Unreported
         }
     }
 }
@@ -61,28 +61,28 @@ public Wasm32WasiP2AtomicWaitWake satisfies |sys_wait|::AtomicWaitWake {
 
     machine wake_one(
         word: @AtomicU64
-    ) -> u64
+    ) -> |core_wait|::WakeCount
         reaches |core_wait|::WaitWake {
         let woken: i32 = |wasm_prim|::WasmThreads::atomic_notify(word, 1u32);
-        transition woken > 0i32 {
-            true -> (woken as u64),
-            false -> 0u64
+        transition woken >= 0i32 {
+            true -> |core_wait|::WakeCount::Known { count: woken as u64 },
+            false -> |core_wait|::WakeCount::Unreported
         }
     }
 
     machine wake_many(
         word: @AtomicU64,
         limit: u64
-    ) -> u64
+    ) -> |core_wait|::WakeCount
         reaches |core_wait|::WaitWake {
         let count: u32 = match limit > 4294967295u64 {
             true -> 4294967295u32,
             false -> (limit as u32)
         };
         let woken: i32 = |wasm_prim|::WasmThreads::atomic_notify(word, count);
-        transition woken > 0i32 {
-            true -> (woken as u64),
-            false -> 0u64
+        transition woken >= 0i32 {
+            true -> |core_wait|::WakeCount::Known { count: woken as u64 },
+            false -> |core_wait|::WakeCount::Unreported
         }
     }
 }

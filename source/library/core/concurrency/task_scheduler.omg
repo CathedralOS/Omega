@@ -236,9 +236,7 @@ public FixedTaskLifecycle satisfies |task|::TaskLifecycle {
     machine request_cancel<T>(
         task: @|task|::Task<T> in |task|::Task::Live<T>
     )
-        reaches none
-        crashes? Trap
-        crashes? Abort {
+        reaches none {
         let _activation: u64 = task.activation;
     }
 
@@ -247,9 +245,7 @@ public FixedTaskLifecycle satisfies |task|::TaskLifecycle {
     ) -> |task|::TaskOutcome<T>
         reaches none
         suspends?
-        blocks?
-        crashes? Trap
-        crashes? Abort {
+        blocks? {
         let raw: |task|::Task<T> = move task as - Live<T>;
         let |task|::Task { provider, activation, outcome } = move raw;
         match move outcome {

@@ -1,0 +1,27 @@
+use main.omg as app;
+use wait_wake.omg;
+use provider.omg;
+
+machine build(
+    plan: @mutable BuildPlan
+) {
+    plan.product = BuildProduct::Application { name: "wake_check" };
+    Build::bind(plan, windows_x86_64::ProgramEntry, |app|::main);
+    Build::select_provider::<|wait_wake|::AtomicWaitWake, |provider|::WindowsAtomicWaitWake>(plan, windows_x86_64);
+    Build::select_provider::<|provider|::WindowsWaitWakeIo, |provider|::CountingIo>(plan, windows_x86_64);
+    Build::bind(plan, linux_x86_64::ProgramEntry, |app|::main);
+    Build::select_provider::<|wait_wake|::AtomicWaitWake, |provider|::WindowsAtomicWaitWake>(plan, linux_x86_64);
+    Build::select_provider::<|provider|::WindowsWaitWakeIo, |provider|::CountingIo>(plan, linux_x86_64);
+    Build::bind(plan, linux_arm64::ProgramEntry, |app|::main);
+    Build::select_provider::<|wait_wake|::AtomicWaitWake, |provider|::WindowsAtomicWaitWake>(plan, linux_arm64);
+    Build::select_provider::<|provider|::WindowsWaitWakeIo, |provider|::CountingIo>(plan, linux_arm64);
+    Build::bind(plan, macos_arm64::ProgramEntry, |app|::main);
+    Build::select_provider::<|wait_wake|::AtomicWaitWake, |provider|::WindowsAtomicWaitWake>(plan, macos_arm64);
+    Build::select_provider::<|provider|::WindowsWaitWakeIo, |provider|::CountingIo>(plan, macos_arm64);
+    Build::bind(plan, macos_x86_64::ProgramEntry, |app|::main);
+    Build::select_provider::<|wait_wake|::AtomicWaitWake, |provider|::WindowsAtomicWaitWake>(plan, macos_x86_64);
+    Build::select_provider::<|provider|::WindowsWaitWakeIo, |provider|::CountingIo>(plan, macos_x86_64);
+    Build::bind(plan, windows_arm64::ProgramEntry, |app|::main);
+    Build::select_provider::<|wait_wake|::AtomicWaitWake, |provider|::WindowsAtomicWaitWake>(plan, windows_arm64);
+    Build::select_provider::<|provider|::WindowsWaitWakeIo, |provider|::CountingIo>(plan, windows_arm64);
+}
