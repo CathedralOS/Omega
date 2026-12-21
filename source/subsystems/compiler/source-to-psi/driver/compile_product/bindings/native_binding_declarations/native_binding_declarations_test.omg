@@ -1,3 +1,8 @@
+use {provider_choice_inputs}/provider_choice_inputs.omg as choices;
+use {compiler_foundation}/declaration-identity/symbol.omg as sym;
+use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
+use {source_admission}/custody.omg;
+use native_bindings.omg as supply;
 use native_binding_declarations.omg as bindings;
 
 public trait CompilerDriverNativeBindingDeclarationsTests {
@@ -18,100 +23,80 @@ machine require_true(
     }
 }
 
-public machine test_sorted_native_binding_admission_and_conflict_refusal()
+machine declaration(
+    key: |bindings|::BindingSpanKey,
+    signature: u64,
+    subject: u32,
+    requirement: u32
+) -> |bindings|::DeclaredNativeBindingRow {
+    mutable service: [u8; 32] = zero_value::<[u8; 32]>();
+    mutable occurrence: [u8; 32] = zero_value::<[u8; 32]>();
+    service[0] = 7u8;
+    occurrence[0] = 8u8;
+    |bindings|::DeclaredNativeBindingRow {
+        span_key: key,
+        request_signature_id: signature,
+        author_symbol_id: 50u64,
+        subject: |sym|::SymbolHandle { raw: subject },
+        requirement: |sym|::SymbolHandle { raw: requirement },
+        has_application: false,
+        application: |choices|::provider_application_id_default(),
+        requirement_identity: |custody|::TextSpan { start: 4u64, len: 5u64 },
+        service_declaration: service,
+        source_occurrence_digest: occurrence
+    }
+}
+
+machine executed(
+    row: |bindings|::DeclaredNativeBindingRow,
+    locator: u64
+) -> |bindings|::ExecutedNativeBindingEvent {
+    mutable supplier: |provenance|::PackageKeyIdentity = |provenance|::package_key_zero();
+    supplier.digest[0] = 17u8;
+    |bindings|::ExecutedNativeBindingEvent {
+        span_key: row.span_key,
+        request_signature_id: row.request_signature_id,
+        has_valid_author: true,
+        author_symbol_id: row.author_symbol_id,
+        supplier_package: supplier,
+        target: 1u8,
+        locator_kind: 2u8,
+        locator_ref: locator,
+        producer_callable_identity: |custody|::TextSpan { start: 9u64, len: 3u64 },
+        has_requirement_signature: true,
+        function_field_valid: true
+    }
+}
+
+public machine test_binding_conflicts_follow_applied_requirement_and_supplier()
     satisfies CompilerDriverNativeBindingDeclarationsTests::run
     crashes? Trap {
-    let declared_rows: [|bindings|::DeclaredNativeBindingRow; 2] = [
-        |bindings|::DeclaredNativeBindingRow {
-            span_key: |bindings|::BindingSpanKey { source_id: 0u64, span_start: 10u64, span_end: 25u64 },
-            request_signature_id: 101u64,
-            author_symbol_id: 50u64,
-            subject_symbol_id: 300u64,
-            requirement_symbol_id: 301u64,
-            has_application: false,
-            application_id: 0u64
-        },
-        |bindings|::DeclaredNativeBindingRow {
-            span_key: |bindings|::BindingSpanKey { source_id: 1u64, span_start: 40u64, span_end: 60u64 },
-            request_signature_id: 102u64,
-            author_symbol_id: 50u64,
-            subject_symbol_id: 400u64,
-            requirement_symbol_id: 401u64,
-            has_application: true,
-            application_id: 90u64
-        }
-    ];
-
-    // Identical repeated binding locator on same requirement/target/supplier is permitted
-    let valid_events: [|bindings|::ExecutedNativeBindingEvent; 3] = [
-        |bindings|::ExecutedNativeBindingEvent {
-            span_key: declared_rows[0u64].span_key,
-            request_signature_id: 101u64,
-            has_valid_author: true,
-            author_symbol_id: 50u64,
-            has_supplier_package: true,
-            supplier_package_id: 777u64,
-            target_id: 1u64,
-            locator_id: 5000u64,
-            has_requirement_signature: true,
-            function_field_valid: true
-        },
-        |bindings|::ExecutedNativeBindingEvent {
-            span_key: declared_rows[0u64].span_key,
-            request_signature_id: 101u64,
-            has_valid_author: true,
-            author_symbol_id: 50u64,
-            has_supplier_package: true,
-            supplier_package_id: 777u64,
-            target_id: 1u64,
-            locator_id: 5000u64,
-            has_requirement_signature: true,
-            function_field_valid: true
-        },
-        |bindings|::ExecutedNativeBindingEvent {
-            span_key: declared_rows[1u64].span_key,
-            request_signature_id: 102u64,
-            has_valid_author: true,
-            author_symbol_id: 50u64,
-            has_supplier_package: true,
-            supplier_package_id: 777u64,
-            target_id: 2u64,
-            locator_id: 6000u64,
-            has_requirement_signature: true,
-            function_field_valid: true
-        }
-    ];
-
-    mutable admitted: |bindings|::AdmittedNativeBindingSet;
-    let status: u8 = |bindings|::admit_native_bindings(true, declared_rows[0u64..2u64], valid_events[0u64..3u64], @mutable admitted);
-    require_true(status == |bindings|::NATIVE_OK && admitted.count == 3u64);
-    require_true(admitted.rows[2u64].has_application && admitted.rows[2u64].application_id == 90u64);
-
-    // Negative twin 1: conflicting locator on same requirement/target/supplier refuses
-    let conflicting_events: [|bindings|::ExecutedNativeBindingEvent; 2] = [
-        valid_events[0u64],
-        |bindings|::ExecutedNativeBindingEvent {
-            span_key: declared_rows[0u64].span_key,
-            request_signature_id: 101u64,
-            has_valid_author: true,
-            author_symbol_id: 50u64,
-            has_supplier_package: true,
-            supplier_package_id: 777u64,
-            target_id: 1u64,
-            locator_id: 5001u64,
-            has_requirement_signature: true,
-            function_field_valid: true
-        }
-    ];
-    mutable conflict_set: |bindings|::AdmittedNativeBindingSet;
-    let conflict_status: u8 = |bindings|::admit_native_bindings(true, declared_rows[0u64..2u64], conflicting_events[0u64..2u64], @mutable conflict_set);
-    require_true(conflict_status == |bindings|::NATIVE_BINDING_CONFLICT);
-
-    // Negative twin 2: executed event with no matching declared request refuses
-    let unauthored: [|bindings|::ExecutedNativeBindingEvent; 1] = [|bindings|::ExecutedNativeBindingEvent { span_key: declared_rows[0u64].span_key, request_signature_id: 999u64, has_valid_author: true, author_symbol_id: 50u64, has_supplier_package: true, supplier_package_id: 777u64, target_id: 1u64, locator_id: 5000u64, has_requirement_signature: true, function_field_valid: true }];
-    mutable missing_set: |bindings|::AdmittedNativeBindingSet;
-    let missing_status: u8 = |bindings|::admit_native_bindings(true, declared_rows[0u64..2u64], unauthored[0u64..1u64], @mutable missing_set);
-    require_true(missing_status == |bindings|::NATIVE_OCCURRENCE_MISSING);
+    mutable declared: [|bindings|::DeclaredNativeBindingRow; 2];
+    declared[0] = declaration(|bindings|::BindingSpanKey { source_id: 0u64, span_start: 10u64, span_end: 25u64 }, 101u64, 300u32, 301u32);
+    declared[1] = declaration(|bindings|::BindingSpanKey { source_id: 0u64, span_start: 30u64, span_end: 50u64 }, 102u64, 300u32, 301u32);
+    declared[0].has_application = true;
+    declared[0].application = |choices|::provider_application_id_from_parts(90u32, 1u32);
+    declared[1].has_application = true;
+    declared[1].application = |choices|::provider_application_id_from_parts(90u32, 2u32);
+    mutable events: [|bindings|::ExecutedNativeBindingEvent; 2] = [executed(declared[0], 5000u64), executed(declared[1], 5000u64)];
+    mutable rows: [|choices|::NativeBindingSelection; 2];
+    let distinct: |bindings|::NativeBindingAdmissionOutcome = |bindings|::admit_native_bindings_into(true, @declared[..], @events[..], @mutable rows[..]);
+    require_true(distinct.status == |bindings|::NATIVE_OK && distinct.count == 2u64);
+    require_true(rows[1].has_application && rows[1].application.generation == 2u32);
+    declared[1].application = declared[0].application;
+    require_true(|bindings|::admit_native_bindings_into(true, @declared[..], @events[..], @mutable rows[..]).status == |bindings|::NATIVE_BINDING_CONFLICT);
+    events[1].locator_ref = 5001u64;
+    require_true(|bindings|::admit_native_bindings_into(true, @declared[..], @events[..], @mutable rows[..]).status == |bindings|::NATIVE_BINDING_CONFLICT);
+    events[1].target = 2u8;
+    require_true(|bindings|::admit_native_bindings_into(true, @declared[..], @events[..], @mutable rows[..]).status == |bindings|::NATIVE_OK);
+    events[1].target = 1u8;
+    events[1].supplier_package.digest[31] = 1u8;
+    require_true(|bindings|::admit_native_bindings_into(true, @declared[..], @events[..], @mutable rows[..]).status == |bindings|::NATIVE_OK);
+    events[1].author_symbol_id = 51u64;
+    require_true(|bindings|::admit_native_bindings_into(true, @declared[..], @events[..], @mutable rows[..]).status == |bindings|::NATIVE_AUTHOR_INVALID);
+    events[1].author_symbol_id = 50u64;
+    events[1].request_signature_id = 999u64;
+    require_true(|bindings|::admit_native_bindings_into(true, @declared[..], @events[..], @mutable rows[..]).status == |bindings|::NATIVE_OCCURRENCE_MISSING);
 }
 
 public machine test_captured_native_declaration_scope_and_toolchain_rules()
@@ -189,20 +174,36 @@ public machine test_captured_native_declaration_scope_and_toolchain_rules()
     require_true(|bindings|::validate_captured_native_declaration(drifted_id) == |bindings|::NATIVE_CAPTURED_IDENTITY_MISMATCH);
 }
 
-public machine test_admit_native_bindings_into_exceed_legacy_cap()
+public machine test_attach_admitted_local_and_dependency_bindings()
     satisfies CompilerDriverNativeBindingDeclarationsTests::run
     crashes? Trap {
     mutable declared: [|bindings|::DeclaredNativeBindingRow; 24];
     mutable events: [|bindings|::ExecutedNativeBindingEvent; 24];
     fill_native_bindings(@mutable declared[..], @mutable events[..], 0u64);
-    mutable out_rows: [|bindings|::AdmittedNativeBindingRow; 24];
+    mutable out_rows: [|choices|::NativeBindingSelection; 24];
 
     let ok_outcome: |bindings|::NativeBindingAdmissionOutcome = |bindings|::admit_native_bindings_into(true, @declared[..], @events[..], @mutable out_rows[..]);
     require_true(ok_outcome.status == |bindings|::NATIVE_OK && ok_outcome.count == 24u64);
-    require_true(out_rows[0u64].requirement_symbol_id == 400u64 && out_rows[0u64].locator_id == 7000u64);
-    require_true(out_rows[23u64].requirement_symbol_id == 423u64 && out_rows[23u64].locator_id == 7023u64);
+    require_true(out_rows[0u64].requirement.raw == 400u32 && out_rows[0u64].locator_ref == 7000u64);
+    require_true(out_rows[23u64].requirement.raw == 423u32 && out_rows[23u64].locator_ref == 7023u64);
 
-    // Undersized 23-row slice and legacy fixed-16 wrapper both fail closed.
+    mutable supplies: [|choices|::NativeBuildSupply; 24];
+    let empty: |supply|::Attachment = |supply|::attach_native_bindings(@out_rows[0..0], false, 0u64, @mutable supplies[..], 0u64);
+    require_true(empty.status == |supply|::ATTACH_OK && empty.count == 0u64);
+    let local: |supply|::Attachment = |supply|::attach_native_bindings(@out_rows[0..12], true, 500u64, @mutable supplies[..], 0u64);
+    require_true(local.status == |supply|::ATTACH_OK && local.count == 12u64);
+    let missing: |supply|::Attachment = |supply|::attach_native_bindings(@out_rows[12..24], false, 0u64, @mutable supplies[..], local.count);
+    require_true(missing.status == |supply|::ATTACH_MISSING_EVALUATION && missing.count == 12u64);
+    let dependency: |supply|::Attachment = |supply|::attach_native_bindings(@out_rows[12..24], true, 600u64, @mutable supplies[..], local.count);
+    require_true(dependency.status == |supply|::ATTACH_OK && dependency.count == 24u64);
+    require_true(supplies[0].selection.subject.raw == 300u32 && supplies[0].evaluation_id == 500u64);
+    let view: |choices|::NativeBindingMaterializationView = |choices|::supply_materialization(supplies[23]);
+    require_true(view.evaluation_id == 600u64 && view.locator_ref == 7023u64 && view.producer_identity.start == 9u64);
+    require_true(view.source_occurrence_digest[0] == 8u8 && view.service_declaration[0] == 7u8 && view.supplier_package.digest[0] == 17u8);
+    require_true(supplies[23].selection.source_span.span.start == 23u64);
+    let short: |supply|::Attachment = |supply|::attach_native_bindings(@out_rows[12..24], true, 600u64, @mutable supplies[..23], 12u64);
+    require_true(short.status == |supply|::ATTACH_CAPACITY && short.count == 23u64);
+
     let short_outcome: |bindings|::NativeBindingAdmissionOutcome = |bindings|::admit_native_bindings_into(
         true,
         @declared[..],
@@ -210,14 +211,10 @@ public machine test_admit_native_bindings_into_exceed_legacy_cap()
         @mutable out_rows[0u64..23u64]
     );
     require_true(short_outcome.status == |bindings|::NATIVE_CAPACITY_EXCEEDED && short_outcome.count == 23u64);
-    mutable legacy_set: |bindings|::AdmittedNativeBindingSet;
-    require_true(|bindings|::admit_native_bindings(true, @declared[..], @events[..], @mutable legacy_set) == |bindings|::NATIVE_CAPACITY_EXCEEDED);
-    require_true(legacy_set.count == 16u64);
-
     // Conflict at index 23 (> 16 away from row 0) is detected across the full slice.
     events[23u64].span_key = declared[0u64].span_key;
     events[23u64].request_signature_id = declared[0u64].request_signature_id;
-    events[23u64].locator_id = 9999u64;
+    events[23u64].locator_ref = 9999u64;
     let conflict_outcome: |bindings|::NativeBindingAdmissionOutcome = |bindings|::admit_native_bindings_into(
         true,
         @declared[..],
@@ -239,27 +236,8 @@ public machine test_admit_native_bindings_into_exceed_legacy_cap()
             true -> {},
             false -> {
                 let key: |bindings|::BindingSpanKey = |bindings|::BindingSpanKey { source_id: 2u64, span_start: idx, span_end: idx + 1u64 };
-                declared[idx] = |bindings|::DeclaredNativeBindingRow {
-                    span_key: key,
-                    request_signature_id: 200u64 + idx,
-                    author_symbol_id: 50u64,
-                    subject_symbol_id: 300u64 + idx,
-                    requirement_symbol_id: 400u64 + idx,
-                    has_application: false,
-                    application_id: 0u64
-                };
-                events[idx] = |bindings|::ExecutedNativeBindingEvent {
-                    span_key: key,
-                    request_signature_id: 200u64 + idx,
-                    has_valid_author: true,
-                    author_symbol_id: 50u64,
-                    has_supplier_package: true,
-                    supplier_package_id: 888u64,
-                    target_id: 1u64,
-                    locator_id: 7000u64 + idx,
-                    has_requirement_signature: true,
-                    function_field_valid: true
-                };
+                declared[idx] = declaration(key, 200u64 + idx, (300u64 + idx) as u32, (400u64 + idx) as u32);
+                events[idx] = executed(declared[idx], 7000u64 + idx);
                 fill_native_bindings(declared, events, idx + 1u64)
             }
         }
