@@ -68,7 +68,8 @@ public machine test_retained_handler_catalog_and_guard_matching()
         mk_row(0u64, 0u64, 0u64, false, 0u64, 16u64),
         mk_row(0u64, 0u64, 0u64, false, 0u64, 16u64)
     ];
-    let built: |ib|::BuildCatalogResult = |ib|::build_retained_handler_measurements(@inputs[..], @mutable catalog[..]);
+    mutable scratch: [|ib|::HandlerRow; 3];
+    let built: |ib|::BuildCatalogResult = |ib|::build_retained_handler_measurements(@inputs[..], @mutable catalog[..], @mutable scratch[..]);
     assert_true(built.status == |ib|::BIND_OK);
     assert_true(built.count == 3u64);
     // Sorted order: (2,9,0), (5,2,0), (5,2,1).
@@ -117,16 +118,17 @@ public machine test_catalog_rejections_and_fixed_activation_dedup()
         mk_row(3u64, 4u64, 1u64, false, 128u64, 16u64),
         mk_row(3u64, 4u64, 1u64, false, 256u64, 16u64)
     ];
-    mutable scratch: [|ib|::HandlerRow; 2] = [
+    mutable scratch: [|ib|::HandlerRow; 2];
+    mutable catalog: [|ib|::HandlerRow; 2] = [
         mk_row(77u64, 0u64, 0u64, false, 0u64, 16u64),
         mk_row(88u64, 0u64, 0u64, false, 0u64, 16u64)
     ];
 
-    assert_true(|ib|::build_retained_handler_measurements(@with_arrival[..], @mutable scratch[..]).status == |ib|::ERR_INVALID_MEASUREMENT);
-    assert_true(scratch[0u64].installation_machine == 77u64 && scratch[1u64].installation_machine == 88u64);
-    assert_true(|ib|::build_retained_handler_measurements(@bad_align[..], @mutable scratch[..]).status == |ib|::ERR_INVALID_MEASUREMENT);
-    assert_true(|ib|::build_retained_handler_measurements(@dup_keys[..], @mutable scratch[..]).status == |ib|::ERR_DUPLICATE_HANDLER);
-    assert_true(scratch[0u64].installation_machine == 77u64 && scratch[1u64].installation_machine == 88u64);
+    assert_true(|ib|::build_retained_handler_measurements(@with_arrival[..], @mutable catalog[..], @mutable scratch[..]).status == |ib|::ERR_INVALID_MEASUREMENT);
+    assert_true(catalog[0u64].installation_machine == 77u64 && catalog[1u64].installation_machine == 88u64);
+    assert_true(|ib|::build_retained_handler_measurements(@bad_align[..], @mutable catalog[..], @mutable scratch[..]).status == |ib|::ERR_INVALID_MEASUREMENT);
+    assert_true(|ib|::build_retained_handler_measurements(@dup_keys[..], @mutable catalog[..], @mutable scratch[..]).status == |ib|::ERR_DUPLICATE_HANDLER);
+    assert_true(catalog[0u64].installation_machine == 77u64 && catalog[1u64].installation_machine == 88u64);
 
     let has_fixed: [bool8; 5] = [true, false, true, true, true];
     let binding_ids: [u64; 5] = [40u64, 99u64, 20u64, 40u64, 30u64];
@@ -378,21 +380,16 @@ public machine test_installation_binding_entrypoints_wiring()
     assert_true(bad_res.status == |ih|::ERR_MISMATCH);
 }
 
-public machine test_large_retained_handler_heapsort_and_scratch_builder()
+public machine test_large_retained_handler_catalog()
     satisfies Stage03InstallationBindingTests::run
     crashes? Trap {
     mutable rev_rows: [|ib|::HandlerRow; 48];
     mutable out_rows: [|ib|::HandlerRow; 48];
     mutable scratch_rows: [|ib|::HandlerRow; 48];
-    mutable small_scratch: [|ib|::HandlerRow; 16];
     fill_rev_rows(@mutable rev_rows[..], 0u64);
 
     // 1. O(n log n) scratch builder sorts 48 reverse-ordered rows.
-    let res_scratch: |ib|::BuildCatalogResult = |ib|::build_retained_handler_measurements_with_scratch(
-        @rev_rows[..],
-        @mutable out_rows[..],
-        @mutable scratch_rows[..]
-    );
+    let res_scratch: |ib|::BuildCatalogResult = |ib|::build_retained_handler_measurements(@rev_rows[..], @mutable out_rows[..], @mutable scratch_rows[..]);
     assert_true(res_scratch.status == |ib|::BIND_OK && res_scratch.count == 48u64);
     verify_sorted_rows(@out_rows[..], 0u64);
 
@@ -406,37 +403,25 @@ public machine test_large_retained_handler_heapsort_and_scratch_builder()
 
     // 3. Already-sorted input hits O(n) fast-path even with undersized scratch (zero scratch needed).
     mutable out_fast: [|ib|::HandlerRow; 48];
-    let res_fast: |ib|::BuildCatalogResult = |ib|::build_retained_handler_measurements_with_scratch(
-        @out_rows[..],
-        @mutable out_fast[..],
-        @mutable small_scratch[..]
-    );
+    let res_fast: |ib|::BuildCatalogResult = |ib|::build_retained_handler_measurements(@out_rows[..], @mutable out_fast[..], @mutable scratch_rows[..0]);
     assert_true(res_fast.status == |ib|::BIND_OK && res_fast.count == 48u64);
     verify_sorted_rows(@out_fast[..], 0u64);
 
     // 4. Unsorted input with undersized scratch fails closed without mutating out_fast.
-    let res_small: |ib|::BuildCatalogResult = |ib|::build_retained_handler_measurements_with_scratch(
-        @rev_rows[..],
-        @mutable out_fast[..],
-        @mutable small_scratch[..]
-    );
+    let res_small: |ib|::BuildCatalogResult = |ib|::build_retained_handler_measurements(@rev_rows[..], @mutable out_fast[..], @mutable scratch_rows[..47]);
     assert_true(res_small.status == |ib|::ERR_INVALID_MEASUREMENT && res_small.count == 0u64);
     assert_true(out_fast[0u64].installation_machine == 1u64);
 
-    // 5. Non-scratch builder also heapsorts 48 reverse-ordered rows cleanly.
-    let res_direct: |ib|::BuildCatalogResult = |ib|::build_retained_handler_measurements(@rev_rows[..], @mutable out_fast[..]);
-    assert_true(res_direct.status == |ib|::BIND_OK && res_direct.count == 48u64);
+    // 5. Short output fails before sorting or publishing a partial catalog.
+    let short_output: |ib|::BuildCatalogResult = |ib|::build_retained_handler_measurements(@rev_rows[..], @mutable out_fast[..47], @mutable scratch_rows[..]);
+    assert_true(short_output.status == |ib|::ERR_INVALID_MEASUREMENT && short_output.count == 0u64);
     verify_sorted_rows(@out_fast[..], 0u64);
 
-    // 6. Duplicate key rejected by scratch builder without mutating out_fast.
+    // 6. Nonadjacent duplicate keys are detected before publishing any rows.
     rev_rows[12u64] = rev_rows[35u64];
-    let res_dup: |ib|::BuildCatalogResult = |ib|::build_retained_handler_measurements_with_scratch(
-        @rev_rows[..],
-        @mutable out_fast[..],
-        @mutable scratch_rows[..]
-    );
+    let res_dup: |ib|::BuildCatalogResult = |ib|::build_retained_handler_measurements(@rev_rows[..], @mutable out_fast[..], @mutable scratch_rows[..]);
     assert_true(res_dup.status == |ib|::ERR_DUPLICATE_HANDLER && res_dup.count == 0u64);
-    assert_true(out_fast[0u64].installation_machine == 1u64 && out_fast[47u64].installation_machine == 48u64);
+    verify_sorted_rows(@out_fast[..], 0u64);
 
     machine fill_rev_rows(
         dst: @mutable [|ib|::HandlerRow],
