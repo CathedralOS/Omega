@@ -193,29 +193,58 @@ public machine test_import_packed_contracts()
     assert_true(!|imports|::is_packed_contract_import_path("", ""));
 }
 
+machine import_at(
+    start: u64,
+    end: u64
+) -> |imports|::UseItem {
+    mutable item: |imports|::UseItem;
+    item.alias.source_span.span.start = start;
+    item.alias.source_span.span.end = end;
+    item
+}
+
 public machine test_file_aliases_follow_spelling_then_source_order()
     satisfies Stage01DataAndDomainDeclarationsTests::run
     crashes? Trap {
     let source: @[u8] = "use z.omg; use other.omg as z;\nuse a.omg; use ab.omg; use last.omg as a; use a.omg;";
-    let starts: [u64; 6] = [4, 28, 35, 46, 70, 77];
-    let lengths: [u64; 6] = [1, 1, 1, 2, 1, 1];
-    let conflict: |imports|::DuplicateAlias = |imports|::check_file_aliases(source, @starts[..], @lengths[..]);
+    let items: [|imports|::UseItem; 6] = [
+        import_at(4, 5),
+        import_at(28, 29),
+        import_at(35, 36),
+        import_at(46, 48),
+        import_at(70, 71),
+        import_at(77, 78)
+    ];
+    let conflict: |imports|::DuplicateAlias = |imports|::check_file_aliases(source, @items[..]);
     assert_true(conflict.first == 35 && conflict.second == 70 && conflict.length == 1);
-    let first_pair: |imports|::DuplicateAlias = |imports|::check_file_aliases(source, @starts[..2], @lengths[..2]);
+    let first_pair: |imports|::DuplicateAlias = |imports|::check_file_aliases(source, @items[..2]);
     assert_true(first_pair.first == 4 && first_pair.second == 28 && first_pair.length == 1);
-    assert_true(|imports|::check_file_aliases(source, @starts[1..4], @lengths[1..4]).length == 0);
+    assert_true(|imports|::check_file_aliases(source, @items[1..4]).length == 0);
 }
 
 public machine test_file_aliases_use_the_entire_file_slice()
     satisfies Stage01DataAndDomainDeclarationsTests::run
     crashes? Trap {
     let source: @[u8] = "abcdefghijkla";
-    let starts: [u64; 13] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12];
-    let lengths: [u64; 13] = [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1];
-    assert_true(|imports|::check_file_aliases(source, @starts[..0], @lengths[..0]).length == 0);
-    assert_true(|imports|::check_file_aliases(source, @starts[..1], @lengths[..1]).length == 0);
-    assert_true(|imports|::check_file_aliases(source, @starts[..12], @lengths[..12]).length == 0);
-    let conflict: |imports|::DuplicateAlias = |imports|::check_file_aliases(source, @starts[..], @lengths[..]);
+    let items: [|imports|::UseItem; 13] = [
+        import_at(0, 1),
+        import_at(1, 2),
+        import_at(2, 3),
+        import_at(3, 4),
+        import_at(4, 5),
+        import_at(5, 6),
+        import_at(6, 7),
+        import_at(7, 8),
+        import_at(8, 9),
+        import_at(9, 10),
+        import_at(10, 11),
+        import_at(11, 12),
+        import_at(12, 13)
+    ];
+    assert_true(|imports|::check_file_aliases(source, @items[..0]).length == 0);
+    assert_true(|imports|::check_file_aliases(source, @items[..1]).length == 0);
+    assert_true(|imports|::check_file_aliases(source, @items[..12]).length == 0);
+    let conflict: |imports|::DuplicateAlias = |imports|::check_file_aliases(source, @items[..]);
     assert_true(conflict.length == 1 && conflict.first == 0 && conflict.second == 12);
 }
 
@@ -283,9 +312,8 @@ public machine test_wired_all_data_and_domain_declarations_entrypoints()
     assert_true(|ep|::is_packed_contract_import_path("omega", "language/core/hardware/assembly_packed_integer.omg"));
     assert_true(!|ep|::is_packed_contract_import_path("user", "app.omg"));
     let src: @[u8] = "alpha beta alpha";
-    let starts: [u64; 3] = [0u64, 6u64, 11u64];
-    let lengths: [u64; 3] = [5u64, 4u64, 5u64];
-    assert_true(|ep|::check_file_aliases(src, @starts[..2], @lengths[..2]).length == 0u64);
-    let dup: |imports|::DuplicateAlias = |ep|::check_file_aliases(src, @starts[..], @lengths[..]);
+    let items: [|imports|::UseItem; 3] = [import_at(0, 5), import_at(6, 10), import_at(11, 16)];
+    assert_true(|ep|::check_file_aliases(src, @items[..2]).length == 0u64);
+    let dup: |imports|::DuplicateAlias = |ep|::check_file_aliases(src, @items[..]);
     assert_true(dup.length == 5u64 && dup.first == 0u64 && dup.second == 11u64);
 }

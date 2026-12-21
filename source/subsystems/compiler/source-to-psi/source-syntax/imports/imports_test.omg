@@ -185,11 +185,7 @@ machine file_check(
         terminates by 4u64 - count
         crashes? Trap {
         transition {
-            cursor.pos == cursor.end -> {
-                mutable starts: [u64; 4];
-                mutable lengths: [u64; 4];
-                |imports|::check_parsed_imports(source, 12, generation, @items[..count], @members[..], @mutable starts[..count], @mutable lengths[..count])
-            },
+            cursor.pos == cursor.end -> |imports|::check_parsed_imports(source, 12, generation, @items[..count], @members[..]),
             count < 4 -> {
                 let after_use: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
                 let parsed: |imports|::ImportResult = |imports|::parse_use_item(source, stream, after_use, members, used, 42);
@@ -236,6 +232,18 @@ public machine test_parsed_alias_conflicts()
     check(file_check("use x.omg; use y.omg; use z.omg;", 42) in |imports|::FileImportCheck::Valid);
     check(file_check("use x.omg; use y.omg; use z.omg;", 43) in |imports|::FileImportCheck::InvalidPage);
     check(file_check("", 42) in |imports|::FileImportCheck::Valid);
+}
+
+public machine test_interleaved_imports_preserve_duplicate_sites()
+    satisfies ImportTests::run
+    crashes? Trap {
+    mutable file: |syntax|::ParsedText;
+    let source: @[u8] = "use z.omg; use z.omg; use a.omg; data Record {} use one.omg; use two.omg; use three.omg; use four.omg; use five.omg; use six.omg; use seven.omg; use eight.omg; use nine.omg; use ten.omg; use eleven.omg; use twelve.omg; use thirteen.omg; use last.omg as a;";
+    match |syntax|::parse_text(source, @mutable file) {
+        |syntax|::ParseResult::Parse { error } -> check(error.start == source.length - 2 && error.end == source.length - 1),
+        _ -> check(false)
+    };
+    check(file.roots.count == 0 && file.roots.import_count == 0);
 }
 
 machine packed(

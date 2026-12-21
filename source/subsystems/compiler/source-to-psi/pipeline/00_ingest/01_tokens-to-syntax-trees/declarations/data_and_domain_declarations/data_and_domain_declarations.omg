@@ -60,9 +60,7 @@ public machine is_packed_contract_import_path(
 
 public machine check_file_aliases(
     source: @[u8],
-    starts: @[u64],
-    lengths: @[u64]
-) -> |imp|::DuplicateAlias
-    requires starts.length == lengths.length {
-    |imp|::check_file_aliases(source, starts, lengths)
+    items: @[|imp|::UseItem]
+) -> |imp|::DuplicateAlias {
+    |imp|::check_file_aliases(source, items)
 }

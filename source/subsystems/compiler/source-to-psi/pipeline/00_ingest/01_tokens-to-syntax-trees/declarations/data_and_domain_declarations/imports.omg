@@ -104,45 +104,47 @@ machine compare(
     }
 }
 
-// Borrow the effective import columns directly. A new maximum cannot
+machine alias_range(
+    span: |page|::SyntaxSpan
+) -> Alias {
+    Alias { start: span.start, length: span.end -| span.start }
+}
+
+// Read aliases from the parsed import page. A new maximum cannot
 // repeat an earlier spelling, so strictly ordered files take one pass.
 // Keep the alphabetically first conflict, then its first two sites.
 public machine check_file_aliases(
     source: @[u8],
-    starts: @[u64],
-    lengths: @[u64]
-) -> DuplicateAlias
-    requires starts.length == lengths.length {
-    scan(source, starts, lengths, 0u64, Alias { .. }, DuplicateAlias { .. })
+    items: @[UseItem]
+) -> DuplicateAlias {
+    scan(source, items, 0u64, Alias { .. }, DuplicateAlias { .. })
 
     machine scan(
         source: @[u8],
-        starts: @[u64],
-        lengths: @[u64],
+        items: @[UseItem],
         index: u64,
         greatest: Alias,
         duplicate: DuplicateAlias
     ) -> DuplicateAlias
-        requires starts.length == lengths.length, index <= starts.length
-        terminates by starts.length - index {
-        transition index == starts.length {
+        requires index <= items.length
+        terminates by items.length - index {
+        transition index == items.length {
             true -> duplicate,
             false -> {
-                let current: Alias = Alias { start: starts[index], length: lengths[index] };
+                let current: Alias = alias_range(items[index].alias.source_span.span);
                 let best: Alias = Alias { start: duplicate.first, length: duplicate.length };
                 transition {
                     current.length == 0u64 || current.start > source.length || current.length > source.length - current.start ->
-                        scan(source, starts, lengths, index + 1u64, greatest, duplicate),
-                    compare(source, greatest, current, 0u64) in Order::Before -> scan(source, starts, lengths, index + 1u64, current, duplicate),
-                    best.length > 0u64 && !(compare(source, current, best, 0u64) in Order::Before) ->
-                        scan(source, starts, lengths, index + 1u64, greatest, duplicate),
+                        scan(source, items, index + 1u64, greatest, duplicate),
+                    compare(source, greatest, current, 0u64) in Order::Before -> scan(source, items, index + 1u64, current, duplicate),
+                    best.length > 0u64 && !(compare(source, current, best, 0u64) in Order::Before) -> scan(source, items, index + 1u64, greatest, duplicate),
                     _ -> {
-                        let found: DuplicateAlias = find_first(source, starts, lengths, current, 0u64, index);
+                        let found: DuplicateAlias = find_first(source, items, current, 0u64, index);
                         let next: DuplicateAlias = match found.length == 0u64 {
                             true -> duplicate,
                             false -> found
                         };
-                        scan(source, starts, lengths, index + 1u64, greatest, next)
+                        scan(source, items, index + 1u64, greatest, next)
                     }
                 }
             }
@@ -151,23 +153,26 @@ public machine check_file_aliases(
 
     machine find_first(
         source: @[u8],
-        starts: @[u64],
-        lengths: @[u64],
+        items: @[UseItem],
         current: Alias,
         index: u64,
         end: u64
     ) -> DuplicateAlias
-        requires starts.length == lengths.length, index <= end, end <= starts.length
+        requires index <= end, end <= items.length
         terminates by end - index {
-        transition {
-            index == end -> DuplicateAlias { .. },
-            lengths[index] == current.length && compare(source, Alias { start: starts[index], length: lengths[index] }, current, 0u64) in Order::Equal ->
-                DuplicateAlias {
-                    first: starts[index],
-                    second: current.start,
-                    length: current.length
-                },
-            _ -> find_first(source, starts, lengths, current, index + 1u64, end)
+        transition index == end {
+            true -> DuplicateAlias { .. },
+            false -> {
+                let earlier: Alias = alias_range(items[index].alias.source_span.span);
+                transition earlier.length == current.length && compare(source, earlier, current, 0u64) in Order::Equal {
+                    true -> DuplicateAlias {
+                            first: earlier.start,
+                            second: current.start,
+                            length: current.length
+                        },
+                    false -> find_first(source, items, current, index + 1u64, end)
+                }
+            }
         }
     }
 }
@@ -490,58 +495,52 @@ machine check_path(
     }
 }
 
-// Scratch columns have one row per import. Check the complete file before
-// looking for conflicts so an earlier duplicate cannot hide a forbidden path.
+// Check every path before reporting duplicate aliases. A forbidden path
+// takes precedence even if an earlier pair of imports shares an alias.
 public machine check_parsed_imports(
     source: @[u8],
     source_id: u64,
     generation: u32,
     items: @[UseItem],
-    members: @[|ids|::Identifier],
-    starts: @mutable [u64],
-    lengths: @mutable [u64]
-) -> FileImportCheck
-    requires starts.length == items.length, lengths.length == items.length {
-    collect(source, source_id, generation, items, members, starts, lengths, 0)
+    members: @[|ids|::Identifier]
+) -> FileImportCheck {
+    let paths: FileImportCheck = check_paths(source, source_id, generation, items, members, 0);
+    transition paths in FileImportCheck::Valid {
+        true -> {
+            let conflict: DuplicateAlias = check_file_aliases(source, items);
+            match conflict.length > 0 {
+                true -> FileImportCheck::Duplicate { conflict: conflict },
+                false -> FileImportCheck::Valid
+            }
+        },
+        false -> paths
+    }
+}
 
-    machine collect(
-        source: @[u8],
-        source_id: u64,
-        generation: u32,
-        items: @[UseItem],
-        members: @[|ids|::Identifier],
-        starts: @mutable [u64],
-        lengths: @mutable [u64],
-        index: u64
-    ) -> FileImportCheck
-        requires starts.length == items.length, lengths.length == items.length, index <= items.length
-        terminates by items.length - index {
-        transition index == items.length {
-            true -> {
-                let conflict: DuplicateAlias = check_file_aliases(source, starts, lengths);
-                match conflict.length > 0 {
-                    true -> FileImportCheck::Duplicate { conflict: conflict },
-                    false -> FileImportCheck::Valid
-                }
-            },
-            false -> {
-                let item: UseItem = items[index];
-                let start: u64 = item.alias.source_span.span.start;
-                let end: u64 = item.alias.source_span.span.end;
-                transition {
-                    item.span.source_id != source_id || item.span.span.end > source.length || item.span.span.start > start || end > item.span.span.end ->
-                        FileImportCheck::InvalidPage,
-                    !belongs_to_file(item.alias, source_id, generation, source.length) || start >= end -> FileImportCheck::InvalidPage,
-                    _ -> {
-                        let path: FileImportCheck = check_path(source, item, members, generation);
-                        transition path in FileImportCheck::Valid {
-                            false -> path,
-                            true -> {
-                                starts[index] = start;
-                                lengths[index] = end - start;
-                                collect(source, source_id, generation, items, members, starts, lengths, index + 1)
-                            }
-                        }
+machine check_paths(
+    source: @[u8],
+    source_id: u64,
+    generation: u32,
+    items: @[UseItem],
+    members: @[|ids|::Identifier],
+    index: u64
+) -> FileImportCheck
+    requires index <= items.length
+    terminates by items.length - index {
+    transition index == items.length {
+        true -> FileImportCheck::Valid,
+        false -> {
+            let item: UseItem = items[index];
+            let alias: |page|::SyntaxSpan = item.alias.source_span.span;
+            transition {
+                item.span.source_id != source_id || item.span.span.end > source.length || item.span.span.start > alias.start || alias.end > item.span.span.end ->
+                    FileImportCheck::InvalidPage,
+                !belongs_to_file(item.alias, source_id, generation, source.length) -> FileImportCheck::InvalidPage,
+                _ -> {
+                    let path: FileImportCheck = check_path(source, item, members, generation);
+                    transition path in FileImportCheck::Valid {
+                        true -> check_paths(source, source_id, generation, items, members, index + 1),
+                        false -> path
                     }
                 }
             }

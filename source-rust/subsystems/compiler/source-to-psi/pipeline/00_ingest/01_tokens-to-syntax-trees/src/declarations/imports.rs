@@ -194,12 +194,35 @@ pub(crate) fn check_file_aliases(
                 None
             }
         });
-    // Strict order proves uniqueness without allocating a sort buffer.
-    if aliases.clone().is_sorted_by(|left, right| left.0 < right.0) {
+    // The import range can include unrelated declarations. Count only aliases
+    // and keep the single-pass path for files in strict spelling order.
+    let mut previous = "";
+    let mut increasing = true;
+    let mut alias_count = 0;
+    for (name, _) in aliases.clone() {
+        increasing &= previous < name;
+        previous = name;
+        alias_count += 1;
+    }
+    if increasing {
         return Ok(());
     }
-    let mut ordered = Vec::with_capacity(roots.import_range.len());
-    ordered.extend(aliases);
+
+    // Sixteen entries cover nine in ten unordered files in the compiler
+    // and library sample. Only larger sets need a separate allocation.
+    let missing = Identifier::default();
+    let mut inline = [("", &missing); 16];
+    let mut overflow;
+    let ordered = if alias_count <= inline.len() {
+        for (slot, alias) in inline.iter_mut().zip(aliases) {
+            *slot = alias;
+        }
+        &mut inline[..alias_count]
+    } else {
+        overflow = Vec::with_capacity(alias_count);
+        overflow.extend(aliases);
+        overflow.as_mut_slice()
+    };
     ordered.sort_unstable_by_key(|&(name, alias)| (name, alias.source_span().span.start));
     for pair in ordered.windows(2) {
         let (first_name, first_alias) = pair[0];
