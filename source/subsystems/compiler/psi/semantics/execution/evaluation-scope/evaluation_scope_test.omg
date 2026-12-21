@@ -1,6 +1,5 @@
 use evaluation_scope.omg as es;
 use evaluation_crashes.omg as ec;
-use evaluation_scope_entrypoints.omg as entrypoints;
 
 public trait PsiSemanticsEvaluationScopeTests {
     machine run()
@@ -80,37 +79,33 @@ public machine hermetic_evaluation_and_recursive_cycle_test()
     let comp_full: [|es|::RecursiveComponentRow; 1] = [|es|::RecursiveComponentRow { members_start: 0u64, members_len: 2u64, calls_start: 0u64, calls_len: 2u64 }];
     let comp_partial: [|es|::RecursiveComponentRow; 1] = [|es|::RecursiveComponentRow { members_start: 0u64, members_len: 2u64, calls_start: 0u64, calls_len: 1u64 }];
 
+    let supplied: [bool; 2] = [false, false];
+    mutable reached: [u64; 2];
     // Fully covered mutual recursion is hermetic (0 violations)
     let ok_v: u32 = |es|::require_hermetic_evaluation(
         @machines[..],
-        2u64,
-        0u64,
+        @supplied[..],
         @headers[..],
-        3u64,
-        @cycle_edges[..],
-        2u64,
+        @cycle_edges[..2u64],
         @comp_full[..],
-        1u64,
         @members[..],
         @calls_all[..],
-        false
+        false,
+        @mutable reached[..]
     );
     expect(ok_v == 0u32);
 
     // Uncovered backedge triggers FLOOR_VIOL_UNCOVERED_CYCLE
     let bad_cycle: u32 = |es|::require_hermetic_evaluation(
         @machines[..],
-        2u64,
-        0u64,
+        @supplied[..],
         @headers[..],
-        3u64,
-        @cycle_edges[..],
-        2u64,
+        @cycle_edges[..2u64],
         @comp_partial[..],
-        1u64,
         @members[..],
         @calls_all[..],
-        false
+        false,
+        @mutable reached[..]
     );
     expect((bad_cycle & |es|::FLOOR_VIOL_UNCOVERED_CYCLE) != 0u32);
 
@@ -118,17 +113,14 @@ public machine hermetic_evaluation_and_recursive_cycle_test()
     let impure_m: [u32; 1] = [3u32];
     let impure_v: u32 = |es|::require_hermetic_evaluation(
         @impure_m[..],
-        1u64,
-        0u64,
+        @supplied[..1u64],
         @headers[..],
-        3u64,
-        @cycle_edges[..],
-        0u64,
-        @comp_full[..],
-        0u64,
+        @cycle_edges[..0u64],
+        @comp_full[..0u64],
         @members[..],
         @calls_all[..],
-        true
+        true,
+        @mutable reached[..]
     );
     expect(impure_v == (|es|::FLOOR_VIOL_SERVICES | |es|::FLOOR_VIOL_SUSPEND | |es|::FLOOR_VIOL_NON_TERMINATING | |es|::FLOOR_VIOL_SELECTION));
 }
@@ -219,19 +211,19 @@ public machine exclude_failure_routes_admission_test()
     expect(|ec|::exclude_failure_routes(@buckets_one[..], 1u64, @alts_unres[..]) == |ec|::CRASH_ERR_ROUTE_UNRESOLVED);
 }
 
-public machine test_wired_all_evaluation_scope_entrypoints()
+public machine empty_evaluation_tables_test()
     satisfies PsiSemanticsEvaluationScopeTests::run
     crashes? Trap {
     let empty_rows: [|ec|::CallableBodyRow; 0] = [];
-    let body_res: |ec|::UniqueBodyLookup = |entrypoints|::evaluation_scope_require_unique_emitted_body(@empty_rows[..], 0u64, 1u32);
+    let body_res: |ec|::UniqueBodyLookup = |ec|::require_unique_emitted_body(@empty_rows[..], 0u64, 1u32);
     expect(body_res.status == |ec|::BODY_ERR_MISSING_OR_NON_MACHINE);
 
     let empty_buckets: [|ec|::CrashRouteBucketRow; 0] = [];
     let empty_alts: [|ec|::CrashRouteGuardRow; 0] = [];
-    expect(|entrypoints|::evaluation_scope_exclude_failure_routes(@empty_buckets[..], 0u64, @empty_alts[..]) == |ec|::CRASH_OK);
+    expect(|ec|::exclude_failure_routes(@empty_buckets[..], 0u64, @empty_alts[..]) == |ec|::CRASH_OK);
 
     let empty_headers: [|es|::CompilerEvaluationFactRow; 0] = [];
-    let hdr_res: |es|::HeaderLookupResult = |entrypoints|::evaluation_scope_lookup_header(@empty_headers[..], 0u64, 1u32, true);
+    let hdr_res: |es|::HeaderLookupResult = |es|::lookup_evaluation_header(@empty_headers[..], 0u64, 1u32, true);
     expect(hdr_res.status == |es|::HEADER_ERR_MISSING);
 }
 
@@ -304,7 +296,7 @@ machine populate_invocation_chain_step(
     }
 }
 
-public machine evaluation_scope_unbounded_scratch_and_flags_past_caps_test()
+public machine evaluation_scope_recurrence_and_supplied_requirements_test()
     satisfies PsiSemanticsEvaluationScopeTests::run
     crashes? Trap {
     mutable machines: [u32; 80];
@@ -312,7 +304,7 @@ public machine evaluation_scope_unbounded_scratch_and_flags_past_caps_test()
     mutable supplied_flags: [bool; 80];
     populate_hermetic_machines_step(@mutable machines[..], @mutable headers[..], @mutable supplied_flags[..], 0u64, 0u32, 80u64);
 
-    // 48-edge acyclic chain (49 distinct apps) exceeds the legacy 32-entry scratch buffers.
+    // The transient target at each edge has a distinct application identity.
     mutable edges: [|es|::InvocationEdgeRow; 49];
     populate_invocation_chain_step(@mutable edges[..], 0u64, 0u32, 48u64);
 
@@ -320,59 +312,52 @@ public machine evaluation_scope_unbounded_scratch_and_flags_past_caps_test()
     let empty_members: [u32; 0] = [];
     let empty_calls: [|es|::RecursiveCallRow; 0] = [];
 
-    mutable pending: [u64; 64];
-    mutable visited: [u64; 64];
+    mutable reached: [u64; 48];
 
-    // 1. Acyclic 48-edge graph + 80 machines with index 75 supplied is hermetic (0 violations).
-    expect(!|entrypoints|::evaluation_scope_edge_is_recurrent_with_scratch(@edges[..], 48u64, edges[0u64], @mutable pending[..], @mutable visited[..]));
-    let hermetic_ok: u32 = |entrypoints|::evaluation_scope_require_hermetic_evaluation_with_scratch(
+    // Acyclic 48-edge graph + 80 machines with index 75 supplied is hermetic (0 violations).
+    let hermetic_ok: u32 = |es|::require_hermetic_evaluation(
         @machines[..],
-        80u64,
         @supplied_flags[..],
         @headers[..],
-        80u64,
-        @edges[..],
-        48u64,
+        @edges[..48u64],
         @empty_comps[..],
-        0u64,
         @empty_members[..],
         @empty_calls[..],
         false,
-        @mutable pending[..],
-        @mutable visited[..]
+        @mutable reached[..]
     );
     expect(hermetic_ok == 0u32);
 
-    // 2. Undersized scratch fails CLOSED (`true` / FLOOR_VIOL_UNCOVERED_CYCLE), never missing cycles.
-    mutable tiny_pending: [u64; 0];
-    mutable small_visited: [u64; 16];
-    expect(|entrypoints|::evaluation_scope_edge_is_recurrent_with_scratch(@edges[..], 48u64, edges[0u64], @mutable tiny_pending[..], @mutable visited[..]));
-    expect(|entrypoints|::evaluation_scope_edge_is_recurrent_with_scratch(@edges[..], 48u64, edges[0u64], @mutable pending[..], @mutable small_visited[..]));
-    // Legacy 32-entry helper also fails closed on the 48-edge chain.
-    expect(|entrypoints|::evaluation_scope_edge_is_recurrent(@edges[..], 48u64, edges[0u64]));
-
-    // 3. Clearing supplied_flags[75] (past the 64-bit supplied_mask limit) triggers FLOOR_VIOL_HEADER_ERR.
-    supplied_flags[75u64] = false;
-    let unsupplied_err: u32 = |entrypoints|::evaluation_scope_require_hermetic_evaluation_with_scratch(
+    // A short queue cannot establish recurrence in this acyclic graph.
+    let short: u32 = |es|::require_hermetic_evaluation(
         @machines[..],
-        80u64,
         @supplied_flags[..],
         @headers[..],
-        80u64,
-        @edges[..],
-        48u64,
+        @edges[..48u64],
         @empty_comps[..],
-        0u64,
         @empty_members[..],
         @empty_calls[..],
         false,
-        @mutable pending[..],
-        @mutable visited[..]
+        @mutable reached[..47u64]
+    );
+    expect(short == |es|::FLOOR_ERR_CAPACITY);
+
+    supplied_flags[75u64] = false;
+    let unsupplied_err: u32 = |es|::require_hermetic_evaluation(
+        @machines[..],
+        @supplied_flags[..],
+        @headers[..],
+        @edges[..48u64],
+        @empty_comps[..],
+        @empty_members[..],
+        @empty_calls[..],
+        false,
+        @mutable reached[..]
     );
     expect((unsupplied_err & |es|::FLOOR_VIOL_HEADER_ERR) != 0u32);
     supplied_flags[75u64] = true;
 
-    // 4. Adding the 49th backedge closing the 48-node cycle triggers FLOOR_VIOL_UNCOVERED_CYCLE.
+    // Close the path with a single uncovered edge.
     edges[48u64] = |es|::InvocationEdgeRow {
         source_app: 148u64,
         source_machine: 49u32,
@@ -382,22 +367,53 @@ public machine evaluation_scope_unbounded_scratch_and_flags_past_caps_test()
         has_call_ordinal: true,
         call_ordinal: 48u32
     };
-    expect(|entrypoints|::evaluation_scope_edge_is_recurrent_with_scratch(@edges[..], 49u64, edges[0u64], @mutable pending[..], @mutable visited[..]));
-    let cycle_err: u32 = |entrypoints|::evaluation_scope_require_hermetic_evaluation_with_scratch(
+    let cycle_err: u32 = |es|::require_hermetic_evaluation(
         @machines[..],
-        80u64,
         @supplied_flags[..],
         @headers[..],
-        80u64,
-        @edges[..],
-        49u64,
+        @edges[..49u64],
         @empty_comps[..],
-        0u64,
         @empty_members[..],
         @empty_calls[..],
         false,
-        @mutable pending[..],
-        @mutable visited[..]
+        @mutable reached[..]
     );
     expect((cycle_err & |es|::FLOOR_VIOL_UNCOVERED_CYCLE) != 0u32);
+}
+
+public machine repeated_applications_share_queue_entries_test()
+    satisfies PsiSemanticsEvaluationScopeTests::run
+    crashes? Trap {
+    let first: |es|::InvocationEdgeRow = |es|::InvocationEdgeRow { source_app: 1u64, target_app: 2u64, .. };
+    let second: |es|::InvocationEdgeRow = |es|::InvocationEdgeRow { source_app: 2u64, target_app: 3u64, .. };
+    mutable edges: [|es|::InvocationEdgeRow; 4] = [first, second, second, second];
+    let machines: [u32; 0] = [];
+    let supplied: [bool; 0] = [];
+    let headers: [|es|::CompilerEvaluationFactRow; 0] = [];
+    let components: [|es|::RecursiveComponentRow; 0] = [];
+    let calls: [|es|::RecursiveCallRow; 0] = [];
+    mutable reached: [u64; 2] = [1u64, 1u64];
+    expect(|es|::require_hermetic_evaluation(
+        @machines[..],
+        @supplied[..],
+        @headers[..],
+        @edges[..],
+        @components[..],
+        @machines[..],
+        @calls[..],
+        false,
+        @mutable reached[..]
+    ) == 0u32);
+    edges[3u64] = |es|::InvocationEdgeRow { source_app: 3u64, target_app: 1u64, provider: true, .. };
+    expect(|es|::require_hermetic_evaluation(
+        @machines[..],
+        @supplied[..],
+        @headers[..],
+        @edges[..],
+        @components[..],
+        @machines[..],
+        @calls[..],
+        false,
+        @mutable reached[..]
+    ) == |es|::FLOOR_VIOL_UNCOVERED_CYCLE);
 }
