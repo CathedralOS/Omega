@@ -27,22 +27,46 @@ fn installed_hardware_declarations_match_library_bytes_and_feature_order() {
             file.core_relative_path()
         );
 
-        // Each provider returns the complete source as one escaped literal.
-        let (_, body) = installed
-            .split_once(&format!("public machine {provider}("))
-            .unwrap();
-        let literal = body
-            .lines()
-            .map(str::trim)
-            .find(|line| line.starts_with('"'))
-            .unwrap();
-        assert_eq!(
-            literal,
-            format!("{library:?}"),
-            "{}",
-            file.core_relative_path()
-        );
+        check_provider(installed, provider, file);
     }
+}
+
+#[test]
+fn boundary_primitive_sources_match_the_authenticated_library() {
+    let declarations = include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../../../../../../source/subsystems/compiler/source-to-psi/representations/source-files/bundled-declarations/bundled_declarations.omg"
+    ));
+    for (file, provider) in [
+        (BundledFile::CoreProcessExit, "process_exit_bytes"),
+        (
+            BundledFile::CoreProcessExitNative,
+            "process_exit_native_bytes",
+        ),
+        (BundledFile::CoreProcessAuthority, "process_authority_bytes"),
+        (BundledFile::CoreAlphaPrimitives, "alpha_primitives_bytes"),
+    ] {
+        check_provider(declarations, provider, file);
+    }
+}
+
+// Each provider returns the complete source as one escaped literal.
+fn check_provider(declarations: &str, provider: &str, file: BundledFile) {
+    let library = std::str::from_utf8(bytes(file)).unwrap();
+    let (_, body) = declarations
+        .split_once(&format!("public machine {provider}("))
+        .unwrap();
+    let literal = body
+        .lines()
+        .map(str::trim)
+        .find(|line| line.starts_with('"'))
+        .unwrap();
+    assert_eq!(
+        literal,
+        format!("{library:?}"),
+        "{}",
+        file.core_relative_path()
+    );
 }
 
 #[test]

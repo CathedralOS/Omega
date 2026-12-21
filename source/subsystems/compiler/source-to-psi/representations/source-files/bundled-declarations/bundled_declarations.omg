@@ -75,13 +75,13 @@ public machine foundation_bytes(
 // The bundled ProcessExit bytes from source/library/core/process/process_exit.omg.
 public machine process_exit_bytes(
 ) -> @[u8] {
-    "use types/never.omg;\n\n// Process termination boundary (wiki/spec/language/process_exit.md).\n//\n// `ProcessExit::exit_process` terminates the current process with the given\n// `i32` exit code without crashing, returning, or running implicit cleanup.\n//\n// Kept separate from `Console` so console I/O never implies permission to\n// terminate the process. Permission to exit comes from the host runtime\n// environment rather than merely naming this trait.\npublic boundary trait ProcessExit {\n    machine exit_process(return_code: i32) -> |never|::Never\n    reaches\n        ProcessExit\n;\n}\n"
+    "use types/never.omg;\n\n// Process termination boundary (wiki/spec/language/process_exit.md).\n//\n// `ProcessExit::exit_process` terminates the current process with the given\n// `i32` exit code without crashing, returning, or running implicit cleanup.\n//\n// Kept separate from `Console` so console I/O never implies permission to\n// terminate the process. Permission to exit comes from the host runtime\n// environment rather than merely naming this trait.\npublic boundary trait ProcessExit {\n    machine exit_process(\n        return_code: i32\n    ) -> |never|::Never\n        reaches ProcessExit;\n}\n"
 }
 
 // The bundled ProcessExitPrimitive bytes from source/library/core/process/process_exit_native.omg.
 public machine process_exit_native_bytes(
 ) -> @[u8] {
-    "use types/never.omg;\nuse process/process_exit.omg;\n\n// Low-level compiler primitive called by `ProcessExit` providers to terminate\n// the process with an exit code.\npublic boundary machine ProcessExitPrimitive(return_code: i32) -> |never|::Never\n    satisfies |process_exit|::ProcessExit::exit_process\n    reaches |process_exit|::ProcessExit\n;\n"
+    "use types/never.omg;\nuse process/process_exit.omg;\n\n// Low-level compiler primitive called by `ProcessExit` providers to terminate\n// the process with an exit code.\npublic boundary machine ProcessExitPrimitive(\n    return_code: i32\n) -> |never|::Never satisfies |process_exit|::ProcessExit::exit_process\n    reaches |process_exit|::ProcessExit;\n"
 }
 
 // source/library/core/alpha_primitives.omg
