@@ -27,19 +27,84 @@ pub fn fixed_ceilings(
     bounds
 }
 
+/// A binder-only may-crash permission specializes to the union of the
+/// selected routes at the actual calls. Continuations already substitute
+/// formals and are checked independently against the callee. Only export
+/// predicates over entry scalars: temporaries and mutable storage observations
+/// need a separate proof relating the call state to the entry state.
+pub fn callback_crash_route(
+    machine: &TerminalMachine,
+    authored: &terminal_psi::CrashRouteBucket,
+) -> Option<terminal_psi::CrashRouteBucket> {
+    use terminal_psi::{CrashRouteBucket, CrashRouteGuard};
+    let application = machine.closed_reach_application.as_ref()?;
+    let axis = match authored.cause {
+        semantic_vocabulary::CrashCause::Trap => 0,
+        semantic_vocabulary::CrashCause::Abort => 1,
+    };
+    let dependency = &application.crash_dependencies[axis];
+    if dependency.concrete
+        || dependency.parameters.is_empty()
+        || machine.declared_must_crash
+        || authored.alternatives != [CrashRouteGuard::Truth]
+        || machine
+            .call_formations
+            .iter()
+            .any(|call| call.tail_callee.is_some())
+    {
+        return None;
+    }
+    let mut alternatives = Vec::new();
+    for call in machine.module_invocations() {
+        for bucket in call.inputs.crash_continuations {
+            if bucket.cause != authored.cause {
+                continue;
+            }
+            if bucket.alternatives.contains(&CrashRouteGuard::Truth) {
+                return None;
+            }
+            alternatives.extend_from_slice(&bucket.alternatives);
+        }
+    }
+    if alternatives.is_empty() {
+        return None;
+    }
+    let inputs = semantic_vocabulary::PropositionContext::from_value_types_and_places(
+        machine
+            .parameters
+            .iter()
+            .map(|parameter| (parameter.id, parameter.scalar_type)),
+        std::iter::empty(),
+    )
+    .ok()?;
+    alternatives.sort_unstable();
+    alternatives.dedup();
+    for guard in &alternatives {
+        if let CrashRouteGuard::Predicate(term) = guard {
+            inputs.validate(term.proposition()).ok()?;
+        }
+    }
+    Some(CrashRouteBucket {
+        cause: authored.cause,
+        alternatives,
+    })
+}
+
 /// Whether a machine's authored crash routes agree with its published routes.
 /// On a closed callback specialization, an authored cause that depends on a
 /// static callback binder may be omitted when the selected callbacks do not
-/// carry that cause; `closed_reach::validate_closed_reach_applications`
+/// carry that cause, or retain exactly their substituted guards; `closed_reach::validate_closed_reach_applications`
 /// independently verifies the published flags against `crash_dependencies`.
 pub fn declared_crash_routes_match(
     contract: &terminal_psi::MachineContract,
-    application: Option<&ClosedReachApplication>,
+    owner: Option<&TerminalMachine>,
 ) -> bool {
     let Some(declared) = contract.declared_crash_routes.as_ref() else {
         return true;
     };
-    let Some(application) = application else {
+    let Some((machine, application)) =
+        owner.and_then(|machine| Some((machine, machine.closed_reach_application.as_ref()?)))
+    else {
         return declared == &contract.crash_routes;
     };
     [
@@ -56,6 +121,9 @@ pub fn declared_crash_routes_match(
             .find(|bucket| bucket.cause == cause);
         match (authored, published) {
             (Some(_), None) => !application.crash_dependencies[axis].parameters.is_empty(),
+            (Some(bound), Some(actual)) if bound != actual => {
+                callback_crash_route(machine, bound).as_ref() == Some(actual)
+            }
             (authored, published) => authored == published,
         }
     })

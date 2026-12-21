@@ -404,12 +404,11 @@ fn coverage_of_bucket(bucket: &CrashRouteBucket) -> Proposition {
     }
 }
 
-/// Eliminate proved-impossible crash routes on compiler-synthesized evaluation
+/// Propagate selected static callback contracts through checked wrappers and
+/// eliminate proved-impossible crash routes on compiler-synthesized evaluation
 /// wrappers that carry no authored crash clause (`declared_crash_routes == None`).
 ///
-/// User-written machines (public or private) always publish an authored crash
-/// contract (`declares_no_crash_route` or explicit `crashes` / `crashes?`) and
-/// are never narrowed here (`wiki/spec/language/state_contracts.md#explicit-call-contracts`).
+/// Fixed authored routes are never narrowed from private bodies here (`wiki/spec/language/state_contracts.md#explicit-call-contracts`).
 /// Constant initializers, const arguments, array extents, and `@const-invocation`
 /// wrappers have no user-written `crashes` syntax; stage 05 publishes every
 /// syntactically reached cause on them as `Truth` so build-time admission can
@@ -419,13 +418,13 @@ fn coverage_of_bucket(bucket: &CrashRouteBucket) -> Proposition {
 /// unreachable `match false` arm), remove that cause (or narrow it to
 /// `Falsehood` while callers retain a `CrashCoverage` obligation) before final
 /// kernel-certified discharge.
-pub(crate) fn eliminate_impossible_undeclared_routes(
+pub(crate) fn specialize_crash_routes(
     scope: &mut crate::formation::ContractCheckingScope<'_>,
     unreached: &crate::discharge::Unreached,
     inhabitation: &terminal_semantics::inhabitation::Inhabitation,
     activity: &mut crate::ProofSearchActivity,
 ) -> Checked<()> {
-    let order = callees_first_undeclared(scope.source())?;
+    let order = callees_first(scope.source())?;
     if order.is_empty() {
         return Ok(());
     }
@@ -445,6 +444,27 @@ pub(crate) fn eliminate_impossible_undeclared_routes(
                     break;
                 }
             };
+            let module = &scope.source().module;
+            let machine = crate::terminal_machine(&module.machines, id, id)?;
+            if machine.declared_crash_routes.is_some() {
+                let mut proposed = machine.contract.clone();
+                for bucket in &mut proposed.crash_routes {
+                    if let Some(projected) =
+                        terminal_semantics::calls::operational_dependencies::callback_crash_route(
+                            machine, bucket,
+                        )
+                    {
+                        *bucket = projected;
+                    }
+                }
+                if proposed.crash_routes != machine.crash_routes
+                    && crate::formation::contract(module, id, &proposed, activity).is_ok()
+                {
+                    published = Some((id, proposed.crash_routes, incoming));
+                    break;
+                }
+                continue;
+            }
             match narrow_undeclared_machine(
                 scope,
                 &analyses,
@@ -470,7 +490,7 @@ pub(crate) fn eliminate_impossible_undeclared_routes(
             return Err(error);
         }
         if let Some((id, routes, incoming)) = published {
-            scope.publish_undeclared_crash_routes(id, routes, incoming, activity)?;
+            scope.publish_crash_routes(id, routes, incoming, activity)?;
         }
     }
     Ok(())
@@ -489,28 +509,37 @@ fn has_undeclared_unconditional_route(machine: &TerminalMachine) -> bool {
             .any(|bucket| bucket.alternatives.contains(&CrashRouteGuard::Truth))
 }
 
-/// Eligible undeclared wrappers in postorder (callees before callers) so a
+fn may_specialize(machine: &TerminalMachine) -> bool {
+    has_undeclared_unconditional_route(machine)
+        || machine
+            .closed_reach_application
+            .as_ref()
+            .is_some_and(|application| {
+                !machine.crash_routes.is_empty()
+                    && application
+                        .crash_dependencies
+                        .iter()
+                        .any(|dependency| !dependency.concrete && !dependency.parameters.is_empty())
+            })
+}
+
+/// Eligible wrappers in postorder (callees before callers) so a
 /// constant initializer's eliminated cause reaches its `@const-invocation`
 /// caller in the same pass.
-fn callees_first_undeclared(
+fn callees_first(
     elaboration: &terminal_check_tables::program::Elaboration,
 ) -> Checked<Vec<MachineId>> {
     use terminal_check_tables::edges::Callee;
     use terminal_psi::TargetMachineCallable;
 
-    if !elaboration
-        .module
-        .machines
-        .iter()
-        .any(has_undeclared_unconditional_route)
-    {
+    if !elaboration.module.machines.iter().any(may_specialize) {
         return Ok(Vec::new());
     }
     let tables = &elaboration.tables.machines;
     let mut eligible = tables.map(|_, _| false);
     let mut roots = Vec::new();
     for machine in &elaboration.module.machines {
-        if has_undeclared_unconditional_route(machine)
+        if may_specialize(machine)
             && let Some(slot) = eligible.get_mut(machine.id)
         {
             *slot = true;
@@ -600,8 +629,9 @@ impl IncomingCalls {
             }
             for (block, body) in caller.blocks.iter().enumerate() {
                 for (operation, op) in body.operations.iter().enumerate() {
-                    if let Some(callee) = op.kind.direct_callee()
-                        && let Some(calls) = incoming.get_mut(callee)
+                    if let Some(call) = op.module_invocation()
+                        && call.required_contract.is_none()
+                        && let Some(calls) = incoming.get_mut(call.callee)
                     {
                         calls.sites.push(CallerSite {
                             machine,
@@ -610,8 +640,9 @@ impl IncomingCalls {
                         });
                     }
                 }
-                if let Terminator::InvokeNoNormal { callee, .. } = body.terminator
-                    && let Some(calls) = incoming.get_mut(callee)
+                if let Some(call) = body.terminator.module_invocation()
+                    && call.required_contract.is_none()
+                    && let Some(calls) = incoming.get_mut(call.callee)
                 {
                     calls.sites.push(CallerSite {
                         machine,
@@ -791,7 +822,7 @@ fn narrow_undeclared_machine<'module>(
     Ok(narrowed)
 }
 
-pub(crate) fn publish_undeclared_routes(
+pub(crate) fn publish_routes(
     elaboration: &mut terminal_check_tables::program::Elaboration,
     id: MachineId,
     routes: Vec<CrashRouteBucket>,

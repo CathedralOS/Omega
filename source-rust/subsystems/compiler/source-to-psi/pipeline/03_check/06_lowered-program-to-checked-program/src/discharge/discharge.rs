@@ -1199,7 +1199,7 @@ pub(crate) fn prepare_discharge_collecting<'l>(
     let unreached = Unreached::new(elaboration);
     {
         let _sub = monitor.phase("prepare_discharge/crashes");
-        crate::effects::crashes::eliminate_impossible_undeclared_routes(
+        crate::effects::crashes::specialize_crash_routes(
             &mut scope,
             &unreached,
             &inhabitation,

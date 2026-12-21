@@ -540,7 +540,7 @@ pub(in crate::foundation_validation) fn validate_callable_contracts(
                 .is_some_and(|row| row != &contract.published_synchronous_entries)
             || !terminal_semantics::calls::operational_dependencies::declared_crash_routes_match(
                 contract,
-                application,
+                application.and_then(|_| module.machine(owner?)),
             )
             || suspension.is_some_and(|allowed| allowed != contract.published_may_suspend)
             || blocking.is_some_and(|allowed| allowed != contract.published_may_block)

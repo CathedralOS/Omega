@@ -460,7 +460,7 @@ impl ContractCheckingScope<'_> {
         self.elaboration
     }
 
-    pub(crate) fn publish_undeclared_crash_routes(
+    pub(crate) fn publish_crash_routes(
         &mut self,
         id: MachineId,
         routes: Vec<terminal_psi::CrashRouteBucket>,
@@ -475,13 +475,7 @@ impl ContractCheckingScope<'_> {
             }
             invalidated.dedup();
         }
-        crate::effects::crashes::publish_undeclared_routes(
-            self.elaboration,
-            id,
-            routes,
-            incoming,
-            activity,
-        )?;
+        crate::effects::crashes::publish_routes(self.elaboration, id, routes, incoming, activity)?;
         for machine in invalidated {
             self.discard_contract_facts_for_machine(machine);
         }
