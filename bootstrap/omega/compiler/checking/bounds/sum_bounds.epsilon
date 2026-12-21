@@ -1887,6 +1887,8 @@ machine OmegaScalarCompiler::fold_checked_const_word(
                 word_bin(width, self.parser.binary_expressions[self.parser.expressions[origin].payload0])
             OmegaCheckedValueKind::WidthBoundArithmetic ->
                 word_bin(width, self.parser.binary_expressions[self.parser.expressions[origin].payload0])
+            OmegaCheckedValueKind::WordOperation ->
+                word_bin(width, self.parser.binary_expressions[self.parser.expressions[origin].payload0])
             _ -> OmegaWordUpper::Unbounded()
         }
     }

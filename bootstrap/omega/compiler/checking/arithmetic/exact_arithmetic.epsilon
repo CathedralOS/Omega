@@ -1997,6 +1997,12 @@ machine OmegaScalarCompiler::compare_word_upper(
         transition self.value_kinds[origin] {
             OmegaCheckedValueKind::Literal -> bound(self.value_payloads[origin], 0, shift)
             OmegaCheckedValueKind::WideLiteral -> bound(self.value_payloads[origin], self.wide_literal_highs[origin], shift)
+            _ -> folded_const(self.fold_checked_const_word(origin, 8), shift)
+        }
+    }
+    machine folded_const(value: OmegaWordUpper, shift: i32) {
+        transition value {
+            OmegaWordUpper::AtMost{low, high} -> bound(low, high, shift)
             _ -> expr_bound(shift)
         }
     }
