@@ -15,6 +15,11 @@ After the last machine, `finish_lowered_program` checks the
 [call graph and service ceilings](service_ceilings.omg). Only
 `ModuleResult::Complete` hands the program to Stage 06.
 
+Whole modules include boundary traits declared at the root. An installed
+policy projects a callable from a larger module, so `finish_callable_projection`
+starts with its requirements, reach rows, entry rows and boundary calls.
+Both paths expand service parents before checking ceilings.
+
 A page refusal identifies its file. A program refusal carries the
 finalization error without attributing it to the last file visited.
 `Capacity` reports a storage limit. The driver discards any partially

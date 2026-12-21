@@ -1389,6 +1389,7 @@ machine checked_helper(
     let helper: u32 = storage.names.plan.helper;
     let source: u64 = storage.names.source_id;
     require_true(|plans|::check_policy(@mutable storage.shapes.policy, owner, helper, source, types) == true);
+    require_true(storage.shapes.policy.lowered.program.service_closure_count == 0);
     let entry: u64 = storage.shapes.policy.entry_id as u64;
     match entry > 0 && entry <= storage.shapes.policy.lowered.program.machines.length {
         true -> {},

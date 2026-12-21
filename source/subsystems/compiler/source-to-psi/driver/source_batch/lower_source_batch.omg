@@ -745,7 +745,7 @@ public machine lower_policy(
     transition result in ModuleResult::Complete {
         false -> false,
         true -> {
-            |stage05|::finish_lowered_program(resolved, typed, @mutable body.program);
+            |stage05|::finish_callable_projection(resolved, typed, @mutable body.program);
             |lpir|::is_ok(@body.program)
         }
     }
