@@ -59,6 +59,17 @@ pub(crate) fn fields(
         return None;
     };
     let expected = expected.iter().filter(|field| !field.relevance.is_erased());
+    if fields.is_empty() && shape.byte_size == 0 {
+        for field in expected {
+            let slot = declarations
+                .field_storage_shape(field, result.structural_type)
+                .ok()?;
+            if slot.byte_size != 0 {
+                return None;
+            }
+        }
+        return Some(Vec::new());
+    }
     if fields.len() != expected.clone().count() {
         return None;
     }

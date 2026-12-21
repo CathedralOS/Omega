@@ -77,6 +77,7 @@ fn helpers_match(module: &TerminalModule) -> bool {
                 | CheckedBoundaryExecution::ZeroedRun { .. }
                 | CheckedBoundaryExecution::CoreResident(_)
                 | CheckedBoundaryExecution::CoreResidentPinnedFieldMut { .. }
+                | CheckedBoundaryExecution::CoreEach(_)
                 | CheckedBoundaryExecution::StaticInterruptContext
                 | CheckedBoundaryExecution::StaticInterruptFinishCompletion
                 | CheckedBoundaryExecution::StaticInterruptArrivalFrame

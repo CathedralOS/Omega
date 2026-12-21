@@ -2268,6 +2268,16 @@ values reject.
 Tag 22 names CoreResidentPinnedFieldMut and carries an owner `StructuralTypeId`
 followed by a `StructuralFieldId` designating the checked in-place mutable field
 projection of a `PinnedMut` view.
+Tag 23 names CoreEach and carries a `u8` operation byte (0 for `empty_quantity`,
+1 for `retire_empty_quantity`, 2 for `from_one_quantity`, 3 for
+`into_one_quantity`, 4 for `split_quantity`, 5 for `merge_quantity`, 6 for
+`empty`, 7 for `retire_empty`, 8 for `from_one`, 9 for `into_one`, 10 for
+`split`, 11 for `merge`, 12 for `shift_left`, 13 for `shift_right`, 14 for
+`borrow_one`, 15 for `borrow_one_mut`, 16 for `sparse_empty`, 17 for
+`sparse_retire_empty`, 18 for `sparse_from_one`, 19 for `sparse_from_range`,
+20 for `sparse_into_range`, 21 for `sparse_merge`, 22 for `sparse_split_one`,
+23 for `sparse_borrow_one`, 24 for `sparse_borrow_one_mut`); other values
+reject.
 Other tags reject. Earlier formats reject at the header, before any table is
 decoded. Marker 275 retained the structural qualification rows and marker 273's
 machine-contract account of public result lifetimes. It refused formats 271,

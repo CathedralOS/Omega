@@ -32,6 +32,7 @@
 // architectural proof goals), and `semantic_facts` (checked boundary facts).
 
 mod assembly_obligations;
+mod each_custody;
 mod goals;
 mod knowledge_index;
 mod machine;

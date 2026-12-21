@@ -478,7 +478,8 @@ impl<'host, 'artifact> TerminalInstance<'host, 'artifact> {
             )) => terminal_semantics::run_merge_contract(types, boundary).is_ok(),
             Some(
                 CheckedBoundaryExecution::CoreResident(_)
-                | CheckedBoundaryExecution::CoreResidentPinnedFieldMut { .. },
+                | CheckedBoundaryExecution::CoreResidentPinnedFieldMut { .. }
+                | CheckedBoundaryExecution::CoreEach(_),
             ) => true,
             _ => false,
         }

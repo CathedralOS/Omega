@@ -690,6 +690,14 @@ fn bind_value_indices(
         }
     }
     let definition = context.records.get(record).ok_or_else(invalid)?;
+    if reference.is_valid()
+        && context
+            .type_reference_type(reference)
+            .and_then(|ty| context.typed.type_pool.row(ty))
+            .is_some_and(|row| row.kind == typed_trees::TypeKind::GenericParam)
+    {
+        return Ok(());
+    }
     for field in definition
         .erased
         .iter()

@@ -1406,6 +1406,7 @@ impl CoreVocabularyCatalog {
             | BundledFile::CoreProvider
             | BundledFile::CoreReflect
             | BundledFile::CoreRegion
+            | BundledFile::CoreEach
             | BundledFile::CoreReply
             | BundledFile::CoreRepresentation
             | BundledFile::CoreResident

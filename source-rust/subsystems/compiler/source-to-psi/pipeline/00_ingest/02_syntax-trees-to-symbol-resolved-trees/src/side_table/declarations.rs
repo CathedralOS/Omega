@@ -225,6 +225,8 @@ pub(super) fn index_scoped_aliases(
                 | BundledFile::CoreInteger
                 | BundledFile::CoreNumericPolicy
                 | BundledFile::CoreRun
+                | BundledFile::CoreResident
+                | BundledFile::CoreEach
                 | BundledFile::CoreExtent
                 | BundledFile::CoreUnsafe
                 | BundledFile::CoreRelation
@@ -1147,6 +1149,9 @@ fn sealed_boundary_intrinsic(
         }
         SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::CoreResidentPinnedFieldMut) => {
             SealedBoundaryIntrinsic::CoreResidentPinnedFieldMut
+        }
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::CoreEach(operation)) => {
+            SealedBoundaryIntrinsic::CoreEach(operation)
         }
         SealedIntrinsic::LayoutTargetFacts => SealedBoundaryIntrinsic::LayoutTargetFacts,
         SealedIntrinsic::FloatOperationRequirement => SealedBoundaryIntrinsic::NumericPrimitive,

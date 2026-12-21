@@ -34,6 +34,7 @@ use build_model::accounting::{EvaluationInvocationAccount, EvaluationStorageLeas
 use terminal_psi::TerminalAccessLifecyclePlan;
 
 pub(crate) mod backing;
+pub(crate) mod core_each;
 pub(crate) mod core_resident;
 #[path = "runs/empty_run.rs"]
 pub(crate) mod empty_run;

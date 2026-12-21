@@ -13,10 +13,10 @@ use semantic_vocabulary::{TerminalAuthorityClass, TerminalAuthorityDisposition};
 
 use super::UnclassifiedTerminalMechanism;
 
-// 84 fixed non-builtin intrinsics plus every runtime `BuiltinFunction`
+// 109 fixed non-builtin intrinsics plus every runtime `BuiltinFunction`
 // (excluding source special forms); asserted against `closed_policy_mechanisms().len()`.
 pub(super) const CLOSED_POLICY_ROW_COUNT: u32 = {
-    let mut count = 84;
+    let mut count = 109;
     let mut ordinal = 0;
     while ordinal < BuiltinFunction::COUNT {
         if !BuiltinFunction::ALL[ordinal].0.is_source_special_form() {
@@ -86,6 +86,10 @@ pub(super) fn closed_policy_mechanisms() -> Vec<CompilerIntrinsicExecutionIdenti
         .map(CompilerIntrinsicExecutionIdentity::CoreResident),
     );
     mechanisms.push(CompilerIntrinsicExecutionIdentity::CoreResidentPinnedFieldMut);
+    mechanisms.extend(
+        language_core::sealed_intrinsics::CoreEachOperation::ALL
+            .map(CompilerIntrinsicExecutionIdentity::CoreEach),
+    );
     use language_core::sealed_intrinsics::ActivationOperation as Op;
     mechanisms.extend(
         [
@@ -179,6 +183,7 @@ pub(super) fn classify_compiler_intrinsic(
         | CompilerIntrinsicExecutionIdentity::ZeroedRun
         | CompilerIntrinsicExecutionIdentity::CoreResident(_)
         | CompilerIntrinsicExecutionIdentity::CoreResidentPinnedFieldMut
+        | CompilerIntrinsicExecutionIdentity::CoreEach(_)
         | CompilerIntrinsicExecutionIdentity::AccessLifecycle(_)
         | CompilerIntrinsicExecutionIdentity::ProgramImageRetainedSuffixStart
         | CompilerIntrinsicExecutionIdentity::WasmMemoryGrow
@@ -236,6 +241,7 @@ pub(super) fn is_committed_policy_mechanism(mechanism: CompilerIntrinsicExecutio
         | CompilerIntrinsicExecutionIdentity::ZeroedRun
         | CompilerIntrinsicExecutionIdentity::CoreResident(_)
         | CompilerIntrinsicExecutionIdentity::CoreResidentPinnedFieldMut
+        | CompilerIntrinsicExecutionIdentity::CoreEach(_)
         | CompilerIntrinsicExecutionIdentity::FixedActivation(_)
         | CompilerIntrinsicExecutionIdentity::TaskRegisterActivate
         | CompilerIntrinsicExecutionIdentity::TaskRegisterRead

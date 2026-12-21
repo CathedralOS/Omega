@@ -154,6 +154,7 @@ pub(crate) fn boundary_call_write_effect_for_row(
                 | terminal_psi::CheckedBoundaryExecution::RunPartition(_)
                 | terminal_psi::CheckedBoundaryExecution::ByteRun(_)
                 | terminal_psi::CheckedBoundaryExecution::ZeroedRun { .. }
+                | terminal_psi::CheckedBoundaryExecution::CoreEach(_)
         )
     });
     if is_pure_run_custody
@@ -356,6 +357,12 @@ pub(crate) fn boundary_call_write_effect_for_row(
                     | language_core::sealed_intrinsics::CoreResidentOperation::BorrowPinnedMut
                     | language_core::sealed_intrinsics::CoreResidentOperation::PinnedAsRef
             ) | terminal_psi::CheckedBoundaryExecution::CoreResidentPinnedFieldMut { .. }
+                | terminal_psi::CheckedBoundaryExecution::CoreEach(
+                    language_core::sealed_intrinsics::CoreEachOperation::BorrowOne
+                        | language_core::sealed_intrinsics::CoreEachOperation::BorrowOneMut
+                        | language_core::sealed_intrinsics::CoreEachOperation::SparseBorrowOne
+                        | language_core::sealed_intrinsics::CoreEachOperation::SparseBorrowOneMut,
+                )
         )
     }) {
         return ProviderWriteEffect::None;

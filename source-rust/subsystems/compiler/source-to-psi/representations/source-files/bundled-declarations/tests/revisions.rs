@@ -78,6 +78,11 @@ fn saved_program_owners_match_the_producers_canonical_revisions() {
             core_revision::BACKING,
         ),
         (
+            BundledFile::CoreEach,
+            &["memory", "each.omg"][..],
+            core_revision::EACH,
+        ),
+        (
             BundledFile::CoreExtent,
             &["memory", "extent.omg"][..],
             core_revision::EXTENT,

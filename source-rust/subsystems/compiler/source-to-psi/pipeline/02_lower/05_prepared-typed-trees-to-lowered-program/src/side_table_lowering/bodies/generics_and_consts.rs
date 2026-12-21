@@ -601,12 +601,15 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             let handle = if let Some(index) = field.value_parameter {
                 let mut unwrapped_destination = destination;
                 while unwrapped_destination.is_valid() {
-                    let TypeReferenceNode::Constrained { base_type, .. } =
-                        syntax.type_references.type_reference(unwrapped_destination)
-                    else {
-                        break;
-                    };
-                    unwrapped_destination = *base_type;
+                    match syntax.type_references.type_reference(unwrapped_destination) {
+                        TypeReferenceNode::Constrained { base_type, .. } => {
+                            unwrapped_destination = *base_type;
+                        }
+                        TypeReferenceNode::Reference { referee, .. } => {
+                            unwrapped_destination = *referee;
+                        }
+                        _ => break,
+                    }
                 }
                 if !unwrapped_destination.is_valid() {
                     return Err(refuse(

@@ -936,6 +936,125 @@ fn core_resident_returns_memberships(
     })
 }
 
+fn core_each_returns_memberships(
+    module: &TerminalModule,
+    boundary: &terminal_psi::BoundaryMachineDeclaration,
+    result: &terminal_psi::BoundaryStructuralResultDeclaration,
+) -> bool {
+    let Some(callable) = &boundary.declaration else {
+        return false;
+    };
+    let terminal_psi::CheckedBoundaryExecution::CoreEach(each_op) = callable.execution else {
+        return false;
+    };
+    use language_core::sealed_intrinsics::CoreEachOperation as Op;
+    match each_op {
+        Op::IntoOneQuantity
+        | Op::IntoOne
+        | Op::BorrowOne
+        | Op::BorrowOneMut
+        | Op::SparseBorrowOne
+        | Op::SparseBorrowOneMut => {
+            // Extracting or borrowing an obligation from an established `Each* in Custody`
+            // transfers the qualifications already established before `from_one*`; Stage 05
+            // verifies that `ElementObligation` matches `BaseObligation` identically.
+            let [each_param] = boundary.structural_parameters.as_slice() else {
+                return false;
+            };
+            let referent = module
+                .structural_type(result.structural_type)
+                .and_then(|ty| match &ty.shape {
+                    terminal_psi::StructuralTypeShape::Reference { referent, .. } => {
+                        Some(*referent)
+                    }
+                    terminal_psi::StructuralTypeShape::Opaque
+                    | terminal_psi::StructuralTypeShape::BorrowingOpaque { .. }
+                    | terminal_psi::StructuralTypeShape::PrimitiveScalar(_)
+                    | terminal_psi::StructuralTypeShape::ByteSequence(_)
+                    | terminal_psi::StructuralTypeShape::ElementView { .. }
+                    | terminal_psi::StructuralTypeShape::Record { .. }
+                    | terminal_psi::StructuralTypeShape::FixedArray { .. }
+                    | terminal_psi::StructuralTypeShape::Sum { .. }
+                    | terminal_psi::StructuralTypeShape::Mixed { .. }
+                    | terminal_psi::StructuralTypeShape::TargetSum { .. }
+                    | terminal_psi::StructuralTypeShape::AtomicCell(_)
+                    | terminal_psi::StructuralTypeShape::TypeParameter => None,
+                });
+            !each_param.qualifications.is_empty()
+                && result.qualifications.iter().all(|id| {
+                    module.structural_domain(*id).is_some_and(|domain| {
+                        domain.carrier == result.structural_type || referent == Some(domain.carrier)
+                    })
+                })
+        }
+        Op::EmptyQuantity
+        | Op::FromOneQuantity
+        | Op::MergeQuantity
+        | Op::Empty
+        | Op::FromOne
+        | Op::Merge
+        | Op::ShiftLeft
+        | Op::ShiftRight
+        | Op::SparseEmpty
+        | Op::SparseFromOne
+        | Op::SparseFromRange
+        | Op::SparseIntoRange
+        | Op::SparseMerge => {
+            let declaration = &callable.source;
+            let (issuer, identity) = declaration.specialization.as_ref().map_or(
+                (declaration.semantic_declaration, declaration.callable),
+                |applied| {
+                    (
+                        applied.template_semantic_declaration,
+                        applied.template_callable,
+                    )
+                },
+            );
+            result.qualifications.iter().all(|id| {
+                let Some(domain) = module.structural_domain(*id) else {
+                    return false;
+                };
+                if domain.carrier != result.structural_type || domain.byte_predicate.is_some() {
+                    return false;
+                }
+                let prerequisites = domain.missing_membership_requirements(
+                    &module.types.structural_domains,
+                    &result.qualifications,
+                );
+                let authorized = domain.establishment_routes.as_ref().is_some_and(|routes| {
+                    routes.iter().any(|route| match route {
+                        terminal_psi::StructuralEstablishmentRoute::ExactMachine {
+                            declaration,
+                            machine_identity,
+                        } => {
+                            (declaration.identity() == issuer && *machine_identity == identity)
+                                || (declaration.identity() == issuer
+                                    && *machine_identity == boundary.identity)
+                        }
+                        terminal_psi::StructuralEstablishmentRoute::BoundaryRequirement {
+                            requirement_identity,
+                            ..
+                        } => {
+                            *requirement_identity == identity
+                                || *requirement_identity == boundary.identity
+                        }
+                        terminal_psi::StructuralEstablishmentRoute::CheckedRequirement {
+                            ..
+                        } => false,
+                    })
+                });
+                authorized && prerequisites.is_some_and(|missing| missing.is_empty())
+            })
+        }
+        Op::RetireEmptyQuantity
+        | Op::SplitQuantity
+        | Op::RetireEmpty
+        | Op::Split
+        | Op::SparseRetireEmpty
+        | Op::SparseSplitOne => false,
+    }
+}
+
 /// Releasing an empty run returns the stored extent. Memberships on that exact
 /// field travel with it. Any new membership must name this release as an issuer.
 fn run_partition_returns_memberships(
@@ -1174,6 +1293,7 @@ pub(crate) fn invocation_with_inputs<'a>(
                     && !run_partition_returns_memberships(module, boundary)
                     && !byte_run_returns_memberships(module, boundary)
                     && !core_resident_returns_memberships(module, boundary, result)
+                    && !core_each_returns_memberships(module, boundary, result)
                     && !provider_forwards_result_memberships(module, boundary, result))
             {
                 return Err(crate::refusal(

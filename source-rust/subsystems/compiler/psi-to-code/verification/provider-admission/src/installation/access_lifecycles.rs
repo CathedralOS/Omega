@@ -333,6 +333,10 @@ pub(crate) fn settle_empty_releases<'execution>(
                 CompilerIntrinsicExecutionIdentity::CoreResidentPinnedFieldMut,
                 target_vocabulary::BoundaryRealization::CoreResidentPinnedFieldMut { owner, field },
             ),
+            Some(CheckedBoundaryExecution::CoreEach(operation)) => (
+                CompilerIntrinsicExecutionIdentity::CoreEach(operation),
+                target_vocabulary::BoundaryRealization::CoreEach(operation),
+            ),
             Some(CheckedBoundaryExecution::AlphaConsoleReadByte) => {
                 if profile != target::TargetProfile::AlphaBootstrap {
                     return Err(vec![

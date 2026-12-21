@@ -105,6 +105,7 @@ impl SealedIntrinsic {
                         | CompilerPrimitive::ZeroedRun
                         | CompilerPrimitive::CoreResident(_)
                         | CompilerPrimitive::CoreResidentPinnedFieldMut
+                        | CompilerPrimitive::CoreEach(_)
                         | CompilerPrimitive::Collection(_)
                 )
         )
@@ -129,6 +130,7 @@ pub enum CompilerPrimitive {
     ZeroedRun,
     CoreResident(CoreResidentOperation),
     CoreResidentPinnedFieldMut,
+    CoreEach(CoreEachOperation),
     NativeBorrow(NativeBorrow),
     ScalarBit(ScalarBitPrimitive),
     ByteWordAccess(ByteWordAccessPrimitive),
@@ -272,6 +274,103 @@ pub enum CoreResidentOperation {
     PinnedAsRef,
     StackBackingOpen,
     StackBackingClose,
+}
+
+/// Indexed erased linear custody primitives in `core/memory/each.omg`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, record_storage::Record)]
+pub enum CoreEachOperation {
+    EmptyQuantity,
+    RetireEmptyQuantity,
+    FromOneQuantity,
+    IntoOneQuantity,
+    SplitQuantity,
+    MergeQuantity,
+    Empty,
+    RetireEmpty,
+    FromOne,
+    IntoOne,
+    Split,
+    Merge,
+    ShiftLeft,
+    ShiftRight,
+    BorrowOne,
+    BorrowOneMut,
+    SparseEmpty,
+    SparseRetireEmpty,
+    SparseFromOne,
+    SparseFromRange,
+    SparseIntoRange,
+    SparseMerge,
+    SparseSplitOne,
+    SparseBorrowOne,
+    SparseBorrowOneMut,
+}
+
+impl CoreEachOperation {
+    pub const ALL: [Self; 25] = [
+        Self::EmptyQuantity,
+        Self::RetireEmptyQuantity,
+        Self::FromOneQuantity,
+        Self::IntoOneQuantity,
+        Self::SplitQuantity,
+        Self::MergeQuantity,
+        Self::Empty,
+        Self::RetireEmpty,
+        Self::FromOne,
+        Self::IntoOne,
+        Self::Split,
+        Self::Merge,
+        Self::ShiftLeft,
+        Self::ShiftRight,
+        Self::BorrowOne,
+        Self::BorrowOneMut,
+        Self::SparseEmpty,
+        Self::SparseRetireEmpty,
+        Self::SparseFromOne,
+        Self::SparseFromRange,
+        Self::SparseIntoRange,
+        Self::SparseMerge,
+        Self::SparseSplitOne,
+        Self::SparseBorrowOne,
+        Self::SparseBorrowOneMut,
+    ];
+
+    pub const fn is_borrow(self) -> bool {
+        matches!(
+            self,
+            Self::BorrowOne | Self::BorrowOneMut | Self::SparseBorrowOne | Self::SparseBorrowOneMut
+        )
+    }
+
+    pub const fn is_mutable_borrow(self) -> bool {
+        matches!(self, Self::BorrowOneMut | Self::SparseBorrowOneMut)
+    }
+
+    pub const fn is_merge(self) -> bool {
+        matches!(self, Self::MergeQuantity | Self::Merge | Self::SparseMerge)
+    }
+
+    pub const fn is_unit_result(self) -> bool {
+        matches!(
+            self,
+            Self::RetireEmptyQuantity | Self::RetireEmpty | Self::SparseRetireEmpty
+        )
+    }
+
+    pub const fn is_sparse(self) -> bool {
+        matches!(
+            self,
+            Self::SparseEmpty
+                | Self::SparseRetireEmpty
+                | Self::SparseFromOne
+                | Self::SparseFromRange
+                | Self::SparseIntoRange
+                | Self::SparseMerge
+                | Self::SparseSplitOne
+                | Self::SparseBorrowOne
+                | Self::SparseBorrowOneMut
+        )
+    }
 }
 
 /// Free placed scalar primitives in `layout.omg`.
@@ -1188,6 +1287,338 @@ const ROWS: &[SealedIntrinsicRow] = &[
         BundledFile::CoreResident,
         SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::CoreResident(
             CoreResidentOperation::StackBackingClose,
+        )),
+    ),
+    row(
+        "memory/each.omg",
+        "empty_quantity",
+        BundledFile::CoreEach,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::CoreEach(
+            CoreEachOperation::EmptyQuantity,
+        )),
+    ),
+    row(
+        "memory/each.omg",
+        "retire_empty_quantity",
+        BundledFile::CoreEach,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::CoreEach(
+            CoreEachOperation::RetireEmptyQuantity,
+        )),
+    ),
+    row(
+        "memory/each.omg",
+        "from_one_quantity",
+        BundledFile::CoreEach,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::CoreEach(
+            CoreEachOperation::FromOneQuantity,
+        )),
+    ),
+    row(
+        "memory/each.omg",
+        "into_one_quantity",
+        BundledFile::CoreEach,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::CoreEach(
+            CoreEachOperation::IntoOneQuantity,
+        )),
+    ),
+    row(
+        "memory/each.omg",
+        "split_quantity",
+        BundledFile::CoreEach,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::CoreEach(
+            CoreEachOperation::SplitQuantity,
+        )),
+    ),
+    row(
+        "memory/each.omg",
+        "merge_quantity",
+        BundledFile::CoreEach,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::CoreEach(
+            CoreEachOperation::MergeQuantity,
+        )),
+    ),
+    row(
+        "memory/each.omg",
+        "empty",
+        BundledFile::CoreEach,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::CoreEach(CoreEachOperation::Empty)),
+    ),
+    row(
+        "memory/each.omg",
+        "retire_empty",
+        BundledFile::CoreEach,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::CoreEach(
+            CoreEachOperation::RetireEmpty,
+        )),
+    ),
+    row(
+        "memory/each.omg",
+        "from_one",
+        BundledFile::CoreEach,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::CoreEach(CoreEachOperation::FromOne)),
+    ),
+    row(
+        "memory/each.omg",
+        "into_one",
+        BundledFile::CoreEach,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::CoreEach(CoreEachOperation::IntoOne)),
+    ),
+    row(
+        "memory/each.omg",
+        "split",
+        BundledFile::CoreEach,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::CoreEach(CoreEachOperation::Split)),
+    ),
+    row(
+        "memory/each.omg",
+        "merge",
+        BundledFile::CoreEach,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::CoreEach(CoreEachOperation::Merge)),
+    ),
+    row(
+        "memory/each.omg",
+        "shift_left",
+        BundledFile::CoreEach,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::CoreEach(
+            CoreEachOperation::ShiftLeft,
+        )),
+    ),
+    row(
+        "memory/each.omg",
+        "shift_right",
+        BundledFile::CoreEach,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::CoreEach(
+            CoreEachOperation::ShiftRight,
+        )),
+    ),
+    row(
+        "memory/each.omg",
+        "borrow_one",
+        BundledFile::CoreEach,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::CoreEach(
+            CoreEachOperation::BorrowOne,
+        )),
+    ),
+    row(
+        "memory/each.omg",
+        "borrow_one_mut",
+        BundledFile::CoreEach,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::CoreEach(
+            CoreEachOperation::BorrowOneMut,
+        )),
+    ),
+    row(
+        "memory/each.omg",
+        "empty_at",
+        BundledFile::CoreEach,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::CoreEach(CoreEachOperation::Empty)),
+    ),
+    row(
+        "memory/each.omg",
+        "retire_empty_at",
+        BundledFile::CoreEach,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::CoreEach(
+            CoreEachOperation::RetireEmpty,
+        )),
+    ),
+    row(
+        "memory/each.omg",
+        "from_one_at",
+        BundledFile::CoreEach,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::CoreEach(CoreEachOperation::FromOne)),
+    ),
+    row(
+        "memory/each.omg",
+        "into_one_at",
+        BundledFile::CoreEach,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::CoreEach(CoreEachOperation::IntoOne)),
+    ),
+    row(
+        "memory/each.omg",
+        "split_at",
+        BundledFile::CoreEach,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::CoreEach(CoreEachOperation::Split)),
+    ),
+    row(
+        "memory/each.omg",
+        "merge_at",
+        BundledFile::CoreEach,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::CoreEach(CoreEachOperation::Merge)),
+    ),
+    row(
+        "memory/each.omg",
+        "shift_left_at",
+        BundledFile::CoreEach,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::CoreEach(
+            CoreEachOperation::ShiftLeft,
+        )),
+    ),
+    row(
+        "memory/each.omg",
+        "shift_right_at",
+        BundledFile::CoreEach,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::CoreEach(
+            CoreEachOperation::ShiftRight,
+        )),
+    ),
+    row(
+        "memory/each.omg",
+        "borrow_one_at",
+        BundledFile::CoreEach,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::CoreEach(
+            CoreEachOperation::BorrowOne,
+        )),
+    ),
+    row(
+        "memory/each.omg",
+        "borrow_one_mut_at",
+        BundledFile::CoreEach,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::CoreEach(
+            CoreEachOperation::BorrowOneMut,
+        )),
+    ),
+    row(
+        "memory/each.omg",
+        "sparse_empty",
+        BundledFile::CoreEach,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::CoreEach(
+            CoreEachOperation::SparseEmpty,
+        )),
+    ),
+    row(
+        "memory/each.omg",
+        "sparse_retire_empty",
+        BundledFile::CoreEach,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::CoreEach(
+            CoreEachOperation::SparseRetireEmpty,
+        )),
+    ),
+    row(
+        "memory/each.omg",
+        "sparse_from_one",
+        BundledFile::CoreEach,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::CoreEach(
+            CoreEachOperation::SparseFromOne,
+        )),
+    ),
+    row(
+        "memory/each.omg",
+        "sparse_from_range",
+        BundledFile::CoreEach,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::CoreEach(
+            CoreEachOperation::SparseFromRange,
+        )),
+    ),
+    row(
+        "memory/each.omg",
+        "sparse_into_range",
+        BundledFile::CoreEach,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::CoreEach(
+            CoreEachOperation::SparseIntoRange,
+        )),
+    ),
+    row(
+        "memory/each.omg",
+        "sparse_merge",
+        BundledFile::CoreEach,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::CoreEach(
+            CoreEachOperation::SparseMerge,
+        )),
+    ),
+    row(
+        "memory/each.omg",
+        "sparse_split_one",
+        BundledFile::CoreEach,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::CoreEach(
+            CoreEachOperation::SparseSplitOne,
+        )),
+    ),
+    row(
+        "memory/each.omg",
+        "sparse_borrow_one",
+        BundledFile::CoreEach,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::CoreEach(
+            CoreEachOperation::SparseBorrowOne,
+        )),
+    ),
+    row(
+        "memory/each.omg",
+        "sparse_borrow_one_mut",
+        BundledFile::CoreEach,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::CoreEach(
+            CoreEachOperation::SparseBorrowOneMut,
+        )),
+    ),
+    row(
+        "memory/each.omg",
+        "sparse_empty_at",
+        BundledFile::CoreEach,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::CoreEach(
+            CoreEachOperation::SparseEmpty,
+        )),
+    ),
+    row(
+        "memory/each.omg",
+        "sparse_retire_empty_at",
+        BundledFile::CoreEach,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::CoreEach(
+            CoreEachOperation::SparseRetireEmpty,
+        )),
+    ),
+    row(
+        "memory/each.omg",
+        "sparse_from_one_at",
+        BundledFile::CoreEach,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::CoreEach(
+            CoreEachOperation::SparseFromOne,
+        )),
+    ),
+    row(
+        "memory/each.omg",
+        "sparse_from_range_at",
+        BundledFile::CoreEach,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::CoreEach(
+            CoreEachOperation::SparseFromRange,
+        )),
+    ),
+    row(
+        "memory/each.omg",
+        "sparse_into_range_at",
+        BundledFile::CoreEach,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::CoreEach(
+            CoreEachOperation::SparseIntoRange,
+        )),
+    ),
+    row(
+        "memory/each.omg",
+        "sparse_merge_at",
+        BundledFile::CoreEach,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::CoreEach(
+            CoreEachOperation::SparseMerge,
+        )),
+    ),
+    row(
+        "memory/each.omg",
+        "sparse_split_one_at",
+        BundledFile::CoreEach,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::CoreEach(
+            CoreEachOperation::SparseSplitOne,
+        )),
+    ),
+    row(
+        "memory/each.omg",
+        "sparse_borrow_one_at",
+        BundledFile::CoreEach,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::CoreEach(
+            CoreEachOperation::SparseBorrowOne,
+        )),
+    ),
+    row(
+        "memory/each.omg",
+        "sparse_borrow_one_mut_at",
+        BundledFile::CoreEach,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::CoreEach(
+            CoreEachOperation::SparseBorrowOneMut,
         )),
     ),
     row(

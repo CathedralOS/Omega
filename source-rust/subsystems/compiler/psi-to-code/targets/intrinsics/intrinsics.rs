@@ -44,6 +44,7 @@ pub enum CompilerIntrinsicExecutionIdentity {
     ZeroedRun,
     CoreResident(language_core::sealed_intrinsics::CoreResidentOperation),
     CoreResidentPinnedFieldMut,
+    CoreEach(language_core::sealed_intrinsics::CoreEachOperation),
     AccessorScalarAccess {
         contract: [u8; 32], // Domain-separated BLAKE3 digest from `compiler_accessor_scalar_contract_identity`.
         placement_commitment: [u8; 32], // Hash binding the scalar's physical placement within its container.
@@ -266,6 +267,7 @@ enum IntrinsicTag {
     AlphaConsoleWriteByte = 29,
     CoreResident = 30,
     CoreResidentPinnedFieldMut = 31,
+    CoreEach = 32,
 }
 
 pub fn compiler_intrinsic_execution_identity_bytes(
@@ -301,6 +303,7 @@ pub fn compiler_intrinsic_execution_identity_bytes(
         | Execution::ZeroedRun
         | Execution::CoreResident(_)
         | Execution::CoreResidentPinnedFieldMut
+        | Execution::CoreEach(_)
         | Execution::BuiltinFunction(_)
         | Execution::PrimitiveFloatBinary { .. }
         | Execution::NamedFloatNegation(_) => 8,
@@ -440,6 +443,10 @@ pub fn compiler_intrinsic_execution_identity_bytes(
             IntrinsicTag::CoreResident
         }
         Execution::CoreResidentPinnedFieldMut => IntrinsicTag::CoreResidentPinnedFieldMut,
+        Execution::CoreEach(operation) => {
+            bytes[1] = operation as u8;
+            IntrinsicTag::CoreEach
+        }
     };
     bytes[0] = tag as u8;
     bytes

@@ -89,6 +89,7 @@ pub(crate) fn hosted_builtin_settlement(
         | CompilerBuiltinExecution::ZeroedRun
         | CompilerBuiltinExecution::CoreResident(_)
         | CompilerBuiltinExecution::CoreResidentPinnedFieldMut
+        | CompilerBuiltinExecution::CoreEach(_)
         | CompilerBuiltinExecution::StaticInterrupt { .. }
         | CompilerBuiltinExecution::AccessLifecycle { .. }
         | CompilerBuiltinExecution::AccessorScalarAccess { .. }

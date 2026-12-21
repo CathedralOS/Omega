@@ -1574,20 +1574,32 @@ impl<'a> SideTableContext<'a> {
         if type_reference.is_valid()
             && let syntax_trees::types::TypeReferenceNode::Reference { referee, .. } =
                 *self.syntax.type_references.type_reference(type_reference)
-            && let Some(row) = self.typed.type_pool.row(type_id)
-            && row.kind == TypeKind::Reference
-            && let Some(inner_type_id) = TypeId::new(row.data_first)
-            && !self
-                .typed
-                .type_pool
-                .row(inner_type_id)
-                .is_some_and(|inner| inner.kind == TypeKind::Slice)
         {
-            let lowered =
-                self.lower_type_for_reference(machine_id, referee, inner_type_id, spec_type_args)?;
-            // The outer loan is carried by the binding. Each inner loan
-            // occupies a descriptor in the borrowed storage.
-            return self.reference_storage(machine_id, inner_type_id, Some(referee), lowered);
+            if let Some(row) = self.typed.type_pool.row(type_id)
+                && row.kind == TypeKind::Reference
+                && let Some(inner_type_id) = TypeId::new(row.data_first)
+                && !self
+                    .typed
+                    .type_pool
+                    .row(inner_type_id)
+                    .is_some_and(|inner| inner.kind == TypeKind::Slice)
+            {
+                let lowered = self.lower_type_for_reference(
+                    machine_id,
+                    referee,
+                    inner_type_id,
+                    spec_type_args,
+                )?;
+                // The outer loan is carried by the binding. Each inner loan
+                // occupies a descriptor in the borrowed storage.
+                return self.reference_storage(machine_id, inner_type_id, Some(referee), lowered);
+            }
+            if self
+                .active_spec_arg_ref_for_type_reference(referee)
+                .is_some()
+            {
+                return self.lower_type_for_reference(machine_id, referee, type_id, spec_type_args);
+            }
         }
         if let Some((tp_index, arg_ref)) =
             self.active_spec_arg_ref_for_type_reference(type_reference)

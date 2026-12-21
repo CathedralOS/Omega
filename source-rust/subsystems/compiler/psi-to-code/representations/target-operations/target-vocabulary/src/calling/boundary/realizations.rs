@@ -948,6 +948,7 @@ pub enum BoundaryRealization {
         owner: semantic_vocabulary::StructuralTypeId,
         field: semantic_vocabulary::StructuralFieldId,
     },
+    CoreEach(language_core::sealed_intrinsics::CoreEachOperation),
     StaticInterrupt {
         boundary: semantic_vocabulary::BoundaryMachineId,
         operation: language_core::static_interrupts::StaticInterruptOperation,

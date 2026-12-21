@@ -75,6 +75,37 @@ fn collapse_storage_alternatives(
 }
 
 impl<'a> DescriptorDataflow<'a> {
+    fn access_view_provider_formation(
+        &self,
+        machine: &DescriptorMachine,
+        place: semantic_vocabulary::PlaceId,
+        reference_or_carrier: semantic_vocabulary::StructuralTypeId,
+        provider: &crate::descriptor_results::DescriptorProviderOrigin<Origin>,
+    ) -> Option<DescriptorCallOrigin> {
+        if !provider.is_access_view {
+            return None;
+        }
+        let operation = provider
+            .invocations
+            .first()
+            .and_then(|site| match site.owner {
+                terminal_psi::InvocationOwner::Operation(operation) => Some(operation),
+                terminal_psi::InvocationOwner::InvokeNoNormal(_)
+                | terminal_psi::InvocationOwner::Cleanup { .. } => None,
+            })?;
+        let carrier = match &self.type_index.find(reference_or_carrier)?.shape {
+            StructuralTypeShape::Reference { referent, .. } => *referent,
+            _ => reference_or_carrier,
+        };
+        Some(DescriptorCallOrigin::AccessFormation {
+            machine: machine.id,
+            operation,
+            place,
+            carrier,
+            projection: Projection::new(&[]),
+        })
+    }
+
     pub(crate) fn checked_storage_family(
         &self,
         machine: &DescriptorMachine,
@@ -771,7 +802,24 @@ impl<'a> DescriptorDataflow<'a> {
                     };
                     (source, prefix.then(projection))
                 }
-                Origin::Provider(_) => {
+                Origin::Provider(provider) => {
+                    if let Some(&root_type) = machine.place_types.get(&current.root)
+                        && let Some(origin) = self.access_view_provider_formation(
+                            machine,
+                            current.root,
+                            root_type,
+                            provider,
+                        )
+                    {
+                        return self.append_storage_capture(
+                            machine,
+                            state,
+                            &StorageResolution::Projected(origin),
+                            &suffix_path,
+                            depth,
+                            expansions,
+                        );
+                    }
                     return Some(StorageResolution::OpaqueLocation(
                         current.clone(),
                         "reference descriptor has no supported captured address account",
@@ -1057,7 +1105,7 @@ impl<'a> DescriptorDataflow<'a> {
                                     | DescriptorCallOrigin::Empty
                             )
                             | Origin::CapturedStorage(_)
-                    )
+                    ) && !matches!(origin, Origin::Provider(provider) if provider.is_access_view)
                 }) {
                     unavailable.get_or_insert(
                         "reference descriptor has no supported captured address account",
@@ -1070,6 +1118,37 @@ impl<'a> DescriptorDataflow<'a> {
                     let mut next_entry = None;
                     let mut target = match origin {
                         Origin::Backing(DescriptorCallOrigin::Empty) => continue,
+                        Origin::Provider(provider) if provider.is_access_view => {
+                            let Some(origin) = self.access_view_provider_formation(
+                                machine,
+                                prefix.root,
+                                reference,
+                                provider,
+                            ) else {
+                                unavailable.get_or_insert(
+                                    "reference descriptor has no supported captured address account",
+                                );
+                                continue;
+                            };
+                            let full =
+                                machine.location_path_indexed(&self.type_index, &current, None)?;
+                            let prefix_path =
+                                machine.location_path_indexed(&self.type_index, &prefix, None)?;
+                            let [StructuralPathSegment::Referent, suffix @ ..] =
+                                full.get(prefix_path.len()..)?
+                            else {
+                                return None;
+                            };
+                            projected.push(self.append_storage_capture(
+                                machine,
+                                state,
+                                &StorageResolution::Projected(origin),
+                                suffix,
+                                depth,
+                                branch.entries,
+                            )?);
+                            continue;
+                        }
                         Origin::Backing(
                             origin @ (DescriptorCallOrigin::NativeAddress { .. }
                             | DescriptorCallOrigin::AccessFormation { .. }),

@@ -1535,6 +1535,18 @@ pub(super) fn register_specialized_generic_boundary_machines(
                 context.active_spec_type_arg_refs = prev_arg_refs;
                 context.active_const_overrides.clear();
                 let mut signature = signature_result?;
+                if let Some(Intrinsic::CoreEach(each_op)) = intrinsic {
+                    validate_and_constrain_core_each(
+                        context,
+                        bootstrap_machine,
+                        call_source,
+                        &machine_decl,
+                        &type_args,
+                        &type_arg_refs,
+                        each_op,
+                        &mut signature,
+                    )?;
+                }
                 // Collection primitives use the instantiated signature for proof, but
                 // their implementation is a place operation, never an external provider.
                 if let Some(symbol_resolved_trees::side_table::CoreObservation::Collection(
@@ -2176,4 +2188,414 @@ pub(super) fn check_static_callback_reach_bounds(
             }
         }
     }
+}
+
+/// Validates every `CoreEach` obligation type argument as a linear `[erased]`
+/// structural record and synthesizes affine value-index equations connecting
+/// indexed elements (`ElementObligation`) to `(base, stride, index)` on `Each`,
+/// `EachAt`, `SparseEach`, and `SparseEachAt`.
+#[allow(clippy::too_many_arguments)]
+fn validate_and_constrain_core_each(
+    context: &mut SideTableContext<'_>,
+    bootstrap_machine: MachineId,
+    call_source: crate::SourceOrigin,
+    machine_decl: &Machine,
+    type_args: &[u32],
+    type_arg_refs: &[TypeReferenceHandle],
+    each_op: language_core::sealed_intrinsics::CoreEachOperation,
+    signature: &mut crate::body::Signature,
+) -> Checked<()> {
+    use language_core::sealed_intrinsics::CoreEachOperation as Op;
+    use semantic_vocabulary::{
+        CanonicalStructuralPathSegment, ContentPlaceVersion, IntegerMathTerm, IntegerSign, PlaceId,
+        Proposition, ScalarTerm, ScalarType, StructuralFieldId, StructuralTypeId, ValueId,
+    };
+
+    let type_params: Vec<_> = context
+        .syntax
+        .items
+        .type_parameters(machine_decl.type_parameters)
+        .to_vec();
+    let find_param_slot = |param_name: &str| -> Option<usize> {
+        type_params
+            .iter()
+            .position(|param| param.name.as_str(context.syntax) == param_name)
+    };
+    let lower_linear_erased_obligation =
+        |context: &mut SideTableContext<'_>,
+         param_name: &str|
+         -> Checked<(StructuralTypeId, crate::body::Qualification)> {
+            let slot = find_param_slot(param_name).ok_or_else(|| {
+            crate::reject(
+                bootstrap_machine,
+                call_source,
+                "internal compiler error: CoreEach declaration is missing its obligation parameter",
+            )
+        })?;
+            let type_id = type_args
+                .get(slot)
+                .copied()
+                .and_then(TypeId::new)
+                .ok_or_else(|| {
+                    crate::reject(
+                        bootstrap_machine,
+                        call_source,
+                        "CoreEach obligation type argument is missing",
+                    )
+                })?;
+            let type_ref = type_arg_refs
+                .get(slot)
+                .copied()
+                .unwrap_or_else(TypeReferenceHandle::invalid);
+            let lowered = if type_ref.is_valid() {
+                context.lower_type_for_reference(bootstrap_machine, type_ref, type_id, type_args)?
+            } else {
+                context.lower_type(bootstrap_machine, type_id, type_args)?
+            };
+            let Some(crate::body::ValueType::Record(record_id, qualification, _)) = lowered else {
+                return Err(crate::reject(
+                    bootstrap_machine,
+                    call_source,
+                    "Each custody requires a linear `[erased]` data type as its obligation",
+                ));
+            };
+            let Some(record) = context.records.get(record_id) else {
+                return Err(crate::reject(
+                    bootstrap_machine,
+                    call_source,
+                    "Each custody obligation record is absent",
+                ));
+            };
+            if record.multiplicity != terminal_psi::StructuralMultiplicity::Linear
+                || !context.is_erased_structural_record(record_id)
+            {
+                return Err(crate::reject(
+                    bootstrap_machine,
+                    call_source,
+                    "Each custody requires a linear `[erased]` data type as its obligation",
+                ));
+            }
+            Ok((record_id, qualification))
+        };
+
+    // Determine value-parameter ValueIds and ScalarTypes in declaration order.
+    // Every `CoreEach` boundary has only structural explicit formals, followed by
+    // its `TypeParameterKind::Value` binders as runtime scalar formals `ValueId(1)..`.
+    let value_param_binding = |param_name: &str| -> Option<(ValueId, ScalarType)> {
+        let mut scalar_ordinal = 0u64;
+        for type_param in &type_params {
+            if !matches!(
+                type_param.kind,
+                syntax_trees::item::TypeParameterKind::Value { .. }
+            ) {
+                continue;
+            }
+            scalar_ordinal += 1;
+            if type_param.name.as_str(context.syntax) == param_name {
+                let value_id = ValueId::new(scalar_ordinal)?;
+                let formal_slot = signature
+                    .parameters
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, value_type)| value_type.declared().is_some())
+                    .nth((scalar_ordinal - 1) as usize)
+                    .map(|(position, _)| position)?;
+                let crate::body::ValueType::Scalar(scalar_type, _) =
+                    signature.parameters.get(formal_slot).copied()?
+                else {
+                    return None;
+                };
+                return Some((value_id, scalar_type));
+            }
+        }
+        None
+    };
+
+    match each_op {
+        Op::EmptyQuantity
+        | Op::RetireEmptyQuantity
+        | Op::FromOneQuantity
+        | Op::IntoOneQuantity
+        | Op::SplitQuantity
+        | Op::MergeQuantity
+        | Op::Empty
+        | Op::RetireEmpty
+        | Op::Split
+        | Op::Merge
+        | Op::SparseEmpty
+        | Op::SparseRetireEmpty
+        | Op::SparseFromRange
+        | Op::SparseIntoRange
+        | Op::SparseMerge => {
+            let _ = lower_linear_erased_obligation(context, "Obligation")?;
+        }
+        Op::ShiftLeft | Op::ShiftRight => {
+            let (old_id, old_qual) = lower_linear_erased_obligation(context, "OldObligation")?;
+            let (new_id, new_qual) = lower_linear_erased_obligation(context, "NewObligation")?;
+            if old_id != new_id || old_qual != new_qual {
+                return Err(crate::reject(
+                    bootstrap_machine,
+                    call_source,
+                    "Each shift requires identical obligation carrier and domain qualifications",
+                ));
+            }
+        }
+        Op::FromOne
+        | Op::IntoOne
+        | Op::BorrowOne
+        | Op::BorrowOneMut
+        | Op::SparseFromOne
+        | Op::SparseSplitOne
+        | Op::SparseBorrowOne
+        | Op::SparseBorrowOneMut => {
+            let (base_id, base_qual) = lower_linear_erased_obligation(context, "BaseObligation")?;
+            let (elem_id, elem_qual) =
+                lower_linear_erased_obligation(context, "ElementObligation")?;
+            if base_id != elem_id || base_qual != elem_qual {
+                return Err(crate::reject(
+                    bootstrap_machine,
+                    call_source,
+                    "Each element obligation must match the base obligation carrier and domain qualifications",
+                ));
+            }
+            let Some(elem_record) = context.records.get(elem_id) else {
+                return Err(crate::reject(
+                    bootstrap_machine,
+                    call_source,
+                    "Each element obligation record is absent",
+                ));
+            };
+            let value_index_fields: Vec<(StructuralFieldId, ScalarType)> = elem_record
+                .erased
+                .iter()
+                .filter(|field| field.value_parameter.is_some())
+                .map(|field| match field.value_type {
+                    crate::body::ValueType::Scalar(scalar_type, ..) => Ok((field.id, scalar_type)),
+                    crate::body::ValueType::Record(..) | crate::body::ValueType::Rigid(_) => {
+                        Err(crate::reject(
+                            bootstrap_machine,
+                            call_source,
+                            "Each element obligation value index must be a scalar integer or address",
+                        ))
+                    }
+                })
+                .collect::<Checked<Vec<_>>>()?;
+            if value_index_fields.is_empty() {
+                return Ok(());
+            }
+            if value_index_fields.len() > 2 {
+                return Err(crate::reject(
+                    bootstrap_machine,
+                    call_source,
+                    "Each indexed custody supports element obligations with at most two value indices (position and stride)",
+                ));
+            }
+            let (
+                Some((base_vid, base_scalar)),
+                Some((stride_vid, stride_scalar)),
+                Some((index_vid, index_scalar)),
+            ) = (
+                value_param_binding("base"),
+                value_param_binding("stride"),
+                value_param_binding("index"),
+            )
+            else {
+                return Err(crate::reject(
+                    bootstrap_machine,
+                    call_source,
+                    "internal compiler error: CoreEach indexed operation is missing base, stride, or index value parameter",
+                ));
+            };
+            let (vi0_field, vi0_scalar) = value_index_fields[0];
+            let ScalarType::Integer(vi0_int) = vi0_scalar else {
+                return Err(crate::reject(
+                    bootstrap_machine,
+                    call_source,
+                    "Each element obligation first value index must be an integer or address",
+                ));
+            };
+            if vi0_scalar != base_scalar {
+                return Err(crate::reject(
+                    bootstrap_machine,
+                    call_source,
+                    "Each element obligation position index must match the custody base type (`u64` for Each, `address` for EachAt)",
+                ));
+            }
+            let (target_place, mut path_prefix, push_to_requires) = match each_op {
+                Op::FromOne | Op::SparseFromOne => (
+                    PlaceId::new(1).expect("first structural formal place is 1"),
+                    Vec::new(),
+                    true,
+                ),
+                Op::IntoOne => {
+                    let result_place = signature.structural_result_place().ok_or_else(|| {
+                        crate::reject(
+                            bootstrap_machine,
+                            call_source,
+                            "internal compiler error: into_one is missing its structural result place",
+                        )
+                    })?;
+                    (result_place, Vec::new(), false)
+                }
+                Op::BorrowOne | Op::BorrowOneMut | Op::SparseBorrowOne | Op::SparseBorrowOneMut => {
+                    let result_place = signature.structural_result_place().ok_or_else(|| {
+                        crate::reject(
+                            bootstrap_machine,
+                            call_source,
+                            "internal compiler error: borrow_one is missing its structural result place",
+                        )
+                    })?;
+                    (
+                        result_place,
+                        vec![CanonicalStructuralPathSegment::Referent],
+                        false,
+                    )
+                }
+                Op::SparseSplitOne => {
+                    let result_place = signature.structural_result_place().ok_or_else(|| {
+                        crate::reject(
+                            bootstrap_machine,
+                            call_source,
+                            "internal compiler error: sparse_split_one is missing its structural result place",
+                        )
+                    })?;
+                    let Some(crate::body::ValueType::Record(split_record_id, ..)) =
+                        signature.result
+                    else {
+                        return Err(crate::reject(
+                            bootstrap_machine,
+                            call_source,
+                            "internal compiler error: sparse_split_one result is not a record",
+                        ));
+                    };
+                    let element_field = context
+                        .records
+                        .get(split_record_id)
+                        .and_then(|record| match &record.shape {
+                            crate::body::StorageShape::Record(fields) => fields
+                                .iter()
+                                .find(|field| field.identity == "element")
+                                .map(|field| field.id),
+                            crate::body::StorageShape::Opaque
+                            | crate::body::StorageShape::BorrowingOpaque { .. }
+                            | crate::body::StorageShape::TypeParameter(_)
+                            | crate::body::StorageShape::Sum(_)
+                            | crate::body::StorageShape::ByteSequence(_)
+                            | crate::body::StorageShape::Reference { .. }
+                            | crate::body::StorageShape::ElementView { .. }
+                            | crate::body::StorageShape::FixedArray { .. }
+                            | crate::body::StorageShape::AtomicCell(..)
+                            | crate::body::StorageShape::PrimitiveScalar { .. } => None,
+                        })
+                        .ok_or_else(|| {
+                            crate::reject(
+                                bootstrap_machine,
+                                call_source,
+                                "internal compiler error: SparseEachSplit is missing its `element` field",
+                            )
+                        })?;
+                    (
+                        result_place,
+                        vec![CanonicalStructuralPathSegment::Field(element_field)],
+                        false,
+                    )
+                }
+                Op::EmptyQuantity
+                | Op::RetireEmptyQuantity
+                | Op::FromOneQuantity
+                | Op::IntoOneQuantity
+                | Op::SplitQuantity
+                | Op::MergeQuantity
+                | Op::Empty
+                | Op::RetireEmpty
+                | Op::Split
+                | Op::Merge
+                | Op::ShiftLeft
+                | Op::ShiftRight
+                | Op::SparseEmpty
+                | Op::SparseRetireEmpty
+                | Op::SparseFromRange
+                | Op::SparseIntoRange
+                | Op::SparseMerge => unreachable!(),
+            };
+
+            let mut vi0_path = path_prefix.clone();
+            vi0_path.push(CanonicalStructuralPathSegment::Field(vi0_field));
+            let vi0_field_term = ScalarTerm::IntegerField {
+                version: ContentPlaceVersion::Current,
+                root: target_place,
+                path: vi0_path,
+                scalar_type: vi0_int,
+            };
+            let embed_term = |term: ScalarTerm| -> Checked<IntegerMathTerm> {
+                IntegerMathTerm::embed(term).ok_or_else(|| {
+                    crate::reject(
+                        bootstrap_machine,
+                        call_source,
+                        "internal compiler error: CoreEach position term is not an integer scalar",
+                    )
+                })
+            };
+            let position_clause = Proposition::IntegerMathEqual(
+                embed_term(vi0_field_term.clone())?,
+                IntegerMathTerm::Add(
+                    Box::new(embed_term(ScalarTerm::value(base_vid, base_scalar))?),
+                    Box::new(IntegerMathTerm::Multiply(
+                        Box::new(embed_term(ScalarTerm::value(index_vid, index_scalar))?),
+                        Box::new(embed_term(ScalarTerm::value(stride_vid, stride_scalar))?),
+                    )),
+                ),
+            );
+            let target_clauses = if push_to_requires {
+                &mut signature.requires
+            } else {
+                &mut signature.ensures
+            };
+            if !push_to_requires
+                && let Some((element_base_vid, element_base_scalar)) =
+                    value_param_binding("element_base")
+                && element_base_scalar == vi0_scalar
+            {
+                target_clauses.push(crate::canonical::equal(
+                    vi0_field_term,
+                    ScalarTerm::value(element_base_vid, element_base_scalar),
+                    bootstrap_machine,
+                )?);
+            }
+            target_clauses.push(position_clause);
+
+            if let Some(&(vi1_field, vi1_scalar)) = value_index_fields.get(1) {
+                let ScalarType::Integer(vi1_int) = vi1_scalar else {
+                    return Err(crate::reject(
+                        bootstrap_machine,
+                        call_source,
+                        "Each element obligation second value index must be `u64` matching stride",
+                    ));
+                };
+                if vi1_int.is_address()
+                    || vi1_int.sign() != IntegerSign::Unsigned
+                    || vi1_int.bits() != Some(64)
+                {
+                    return Err(crate::reject(
+                        bootstrap_machine,
+                        call_source,
+                        "Each element obligation second value index must be `u64` matching stride",
+                    ));
+                }
+                path_prefix.push(CanonicalStructuralPathSegment::Field(vi1_field));
+                let stride_clause = crate::canonical::equal(
+                    ScalarTerm::IntegerField {
+                        version: ContentPlaceVersion::Current,
+                        root: target_place,
+                        path: path_prefix,
+                        scalar_type: vi1_int,
+                    },
+                    ScalarTerm::value(stride_vid, stride_scalar),
+                    bootstrap_machine,
+                )?;
+                target_clauses.push(stride_clause);
+            }
+        }
+    }
+    Ok(())
 }

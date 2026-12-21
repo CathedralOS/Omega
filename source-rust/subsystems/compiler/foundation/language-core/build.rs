@@ -19,6 +19,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         ("ACTIVATION", &["concurrency", "activation.omg"][..]),
         ("ALPHA_PRIMITIVES", &["alpha_primitives.omg"]),
         ("BACKING", &["memory", "backing.omg"]),
+        ("EACH", &["memory", "each.omg"]),
         ("EXTENT", &["memory", "extent.omg"]),
         (
             "FILESYSTEM_AUTHORITY",

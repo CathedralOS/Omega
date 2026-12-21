@@ -1033,6 +1033,13 @@ fn lower_nested_field_value_indices(
     if !unwrapped_ref.is_valid() {
         return Ok(());
     }
+    if context
+        .type_reference_type(unwrapped_ref)
+        .and_then(|ty| context.typed.type_pool.row(ty))
+        .is_some_and(|row| row.kind == typed_trees::TypeKind::GenericParam)
+    {
+        return Ok(());
+    }
     let invalid = || {
         refuse(
             scope.machine_id,

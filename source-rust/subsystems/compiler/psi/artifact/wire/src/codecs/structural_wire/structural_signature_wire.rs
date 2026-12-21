@@ -156,8 +156,8 @@ impl Field<language_core::sealed_intrinsics::HostedOperation> for HostedOperatio
 }
 
 use language_core::sealed_intrinsics::{
-    ActivationOperation, ByteRunOperation, CoreResidentOperation, RunPartitionOperation,
-    RunSliceOperation,
+    ActivationOperation, ByteRunOperation, CoreEachOperation, CoreResidentOperation,
+    RunPartitionOperation, RunSliceOperation,
 };
 wire_enum! {
     ActivationOp: ActivationOperation, "activation control operation" {
@@ -194,6 +194,33 @@ wire_enum! {
         8 => StackBackingOpen,
         9 => StackBackingClose,
     }
+    CoreEachOp: CoreEachOperation, "core each operation" {
+        0 => EmptyQuantity,
+        1 => RetireEmptyQuantity,
+        2 => FromOneQuantity,
+        3 => IntoOneQuantity,
+        4 => SplitQuantity,
+        5 => MergeQuantity,
+        6 => Empty,
+        7 => RetireEmpty,
+        8 => FromOne,
+        9 => IntoOne,
+        10 => Split,
+        11 => Merge,
+        12 => ShiftLeft,
+        13 => ShiftRight,
+        14 => BorrowOne,
+        15 => BorrowOneMut,
+        16 => SparseEmpty,
+        17 => SparseRetireEmpty,
+        18 => SparseFromOne,
+        19 => SparseFromRange,
+        20 => SparseIntoRange,
+        21 => SparseMerge,
+        22 => SparseSplitOne,
+        23 => SparseBorrowOne,
+        24 => SparseBorrowOneMut,
+    }
     Execution: CheckedBoundaryExecution, "checked boundary execution" {
         0 => Provider,
         1 => AccessInitialize,
@@ -221,6 +248,7 @@ wire_enum! {
             owner: Id,
             field: Id,
         },
+        23 => CoreEach(operation: CoreEachOp),
     }
     Role: BoundaryDeclarationRole, "BoundaryDeclarationRole" { 0 => Callable, 1 => ContractEvidence }
     RequirementKind: BoundaryRequirementKind, "BoundaryRequirementKind" {
@@ -437,6 +465,18 @@ mod execution_tag_tests {
         assert!(Execution::read(&mut Reader::new(&[21])).is_err());
         assert!(Execution::read(&mut Reader::new(&[21, 10])).is_err());
         assert!(Execution::read(&mut Reader::new(&[22])).is_err());
+        for (tag, op) in CoreEachOperation::ALL.into_iter().enumerate() {
+            let value = CheckedBoundaryExecution::CoreEach(op);
+            let mut writer = Writer::default();
+            Execution::write(&mut writer, &value).unwrap();
+            let bytes = writer.finish();
+            assert_eq!(bytes, [23_u8, tag as u8]);
+            let mut reader = Reader::new(&bytes);
+            assert_eq!(Execution::read(&mut reader).unwrap(), value);
+            assert_eq!(reader.remaining(), 0);
+        }
+        assert!(Execution::read(&mut Reader::new(&[23])).is_err());
+        assert!(Execution::read(&mut Reader::new(&[23, 25])).is_err());
         assert!(Execution::read(&mut Reader::new(&[255])).is_err());
     }
 }

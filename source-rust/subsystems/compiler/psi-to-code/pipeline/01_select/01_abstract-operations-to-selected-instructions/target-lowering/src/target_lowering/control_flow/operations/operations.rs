@@ -1087,6 +1087,9 @@ pub(crate) fn lower_operation(
                     *owner,
                     *field,
                 ),
+                BoundarySettlementRealization::Builtin(BoundaryRealization::CoreEach(each_op)) => {
+                    super::core_each::lower(operation, site, settlement, *each_op)
+                }
                 BoundarySettlementRealization::Builtin(
                     BoundaryRealization::StaticInterrupt {
                         operation:

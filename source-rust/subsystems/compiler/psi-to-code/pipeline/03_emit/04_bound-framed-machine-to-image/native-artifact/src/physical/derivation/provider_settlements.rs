@@ -157,6 +157,7 @@ pub(super) fn derive_admitted_provider_settlement_child(
         | BoundaryRealization::ZeroedRun { .. }
         | BoundaryRealization::CoreResident(_)
         | BoundaryRealization::CoreResidentPinnedFieldMut { .. }
+        | BoundaryRealization::CoreEach(_)
         | BoundaryRealization::StaticInterrupt { .. }
         | BoundaryRealization::AccessLifecycle { .. }
         | BoundaryRealization::ProgramImageRetainedSuffixStart

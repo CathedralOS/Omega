@@ -349,6 +349,12 @@ pub fn encode_boundary_execution_identity(
         ) => {
             bytes.push(20);
         }
+        BoundaryExecutionBinding::CompilerBuiltin(CompilerBuiltinExecution::CoreEach(
+            operation,
+        )) => {
+            bytes.push(21);
+            bytes.push(operation as u8);
+        }
         BoundaryExecutionBinding::CompilerBuiltin(CompilerBuiltinExecution::StaticInterrupt {
             boundary,
             operation,
@@ -479,6 +485,10 @@ pub fn encode_binding(bytes: &mut Vec<u8>, binding: &BoundarySettlementBinding) 
                 bytes.push(21);
                 bytes.extend_from_slice(&owner.get().to_le_bytes());
                 bytes.extend_from_slice(&field.get().to_le_bytes());
+            }
+            BoundaryRealization::CoreEach(operation) => {
+                bytes.push(22);
+                bytes.push(*operation as u8);
             }
             BoundaryRealization::StaticInterrupt {
                 boundary,

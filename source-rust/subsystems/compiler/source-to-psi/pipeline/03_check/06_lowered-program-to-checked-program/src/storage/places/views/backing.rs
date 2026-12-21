@@ -877,6 +877,24 @@ impl Backing {
             })
     }
 
+    pub(in crate::storage::places) fn single_exact_access_formation(
+        &self,
+    ) -> Option<(MachineId, OperationId, &Lineage)> {
+        let [region] = self.regions.as_slice() else {
+            return None;
+        };
+        if !region.native_storage || !region.place_is_exact {
+            return None;
+        }
+        let Some(DescriptorCallOrigin::AccessFormation {
+            machine, operation, ..
+        }) = &region.origin
+        else {
+            return None;
+        };
+        Some((*machine, *operation, &region.place))
+    }
+
     fn region_contains(
         parent: &CapturedRegion,
         child: &CapturedRegion,
@@ -1627,7 +1645,7 @@ impl<'a> Storage<'a> {
         concerns: Construct,
     ) -> Checked<Option<Backing>> {
         use terminal_semantics::descriptor_results::DescriptorSourceOrigin;
-        let Ok(Some((_, _, descriptor))) = self.reference_parent(subject, concerns) else {
+        let Ok(Some((_, referent, descriptor))) = self.reference_parent(subject, concerns) else {
             return Ok(None);
         };
         let Some(origins) = references.symbolic_source_origins(self.machine, at, &descriptor)
@@ -1641,6 +1659,9 @@ impl<'a> Storage<'a> {
                     DescriptorCallOrigin::NativeAddress { .. }
                         | DescriptorCallOrigin::AccessFormation { .. }
                 )
+            ) || matches!(
+                origin,
+                DescriptorSourceOrigin::Provider(provider) if provider.is_access_view
             )
         }) {
             return Ok(None);
@@ -1653,14 +1674,43 @@ impl<'a> Storage<'a> {
         let suffix = &subject.segments[crossing + 1..];
         let mut regions = Vec::with_capacity(origins.len());
         for source in origins {
-            if matches!(
-                source,
-                DescriptorSourceOrigin::Backing(DescriptorCallOrigin::Empty)
-            ) {
-                continue;
-            }
-            let DescriptorSourceOrigin::Backing(origin) = source else {
-                return Ok(None);
+            let origin = match source {
+                DescriptorSourceOrigin::Backing(DescriptorCallOrigin::Empty) => continue,
+                DescriptorSourceOrigin::Backing(origin) => origin,
+                DescriptorSourceOrigin::Provider(provider) if provider.is_access_view => {
+                    let Some((formation_machine, operation)) = provider
+                        .invocations
+                        .first()
+                        .and_then(|site| match site.owner {
+                            terminal_psi::InvocationOwner::Operation(operation) => {
+                                Some((site.machine, operation))
+                            }
+                            terminal_psi::InvocationOwner::InvokeNoNormal(_)
+                            | terminal_psi::InvocationOwner::Cleanup { .. } => None,
+                        })
+                    else {
+                        return Ok(None);
+                    };
+                    let formation_place = if formation_machine == self.machine {
+                        self.operation(operation, concerns)
+                            .ok()
+                            .and_then(|op| op.result.as_structural())
+                            .map_or(descriptor.root, |res| res.place)
+                    } else {
+                        descriptor.root
+                    };
+                    DescriptorCallOrigin::AccessFormation {
+                        machine: formation_machine,
+                        operation,
+                        place: formation_place,
+                        carrier: referent,
+                        projection: terminal_semantics::borrowed_storage::Projection::new(&[]),
+                    }
+                }
+                DescriptorSourceOrigin::Provider(_)
+                | DescriptorSourceOrigin::OwnerBacking(_)
+                | DescriptorSourceOrigin::IncomingSlot(_)
+                | DescriptorSourceOrigin::IncomingContents { .. } => return Ok(None),
             };
             if let DescriptorCallOrigin::Argument { projection, .. } = &origin {
                 // Offset or retyped addresses may touch the enclosing allocation.
@@ -1777,6 +1827,49 @@ impl<'a> Storage<'a> {
             .map_err(|detail| self.foreign(concerns, detail))
     }
 
+    /// Length of the leading segment prefix that maps to a runtime storage
+    /// descriptor coordinate in `terminal-semantics`. Runtime indices, extents,
+    /// and `[erased]` fields have no runtime descriptor path and remain in the
+    /// suffix appended after backing resolution.
+    fn descriptor_prefix_len(&self, place: &Lineage, concerns: Construct) -> Checked<usize> {
+        let mut prefix_len = 0usize;
+        let _ = self.shape_with(place.root, &place.segments, concerns, |shape, segment| {
+            let stops_descriptor = match segment {
+                Segment::RuntimeIndex { .. } | Segment::Extent => true,
+                Segment::Field(field_id) => {
+                    let fields = match shape {
+                        Shape::Typed(owner) => {
+                            self.declaration(*owner, concerns)?.shape.direct_fields()
+                        }
+                        Shape::Payload(case) => Some(case.fields.as_slice()),
+                        Shape::Scalar(_)
+                        | Shape::Atomic(_)
+                        | Shape::View
+                        | Shape::ArrayWindow { .. } => None,
+                    };
+                    fields.is_some_and(|fields| {
+                        fields
+                            .iter()
+                            .any(|field| field.id == *field_id && field.relevance.is_erased())
+                    })
+                }
+                Segment::Referent
+                | Segment::Case(_)
+                | Segment::FixedIndex(_)
+                | Segment::FixedRange { .. }
+                | Segment::AnyElement
+                | Segment::RepresentationView { .. }
+                | Segment::UnknownContents => false,
+            };
+            if stops_descriptor {
+                return Ok(false);
+            }
+            prefix_len += 1;
+            Ok(true)
+        })?;
+        Ok(prefix_len)
+    }
+
     /// Like `backing`, returning `Ok(None)` when a conservative call write
     /// names a reference slot that is inactive on every arrival.
     pub(in crate::storage::places) fn optional_backing(
@@ -1797,11 +1890,7 @@ impl<'a> Storage<'a> {
             before.min(self.block(block)?.operations.len()),
             self.machine,
         )?;
-        let split = place
-            .segments
-            .iter()
-            .position(|segment| matches!(segment, Segment::RuntimeIndex { .. } | Segment::Extent))
-            .unwrap_or(place.segments.len());
+        let split = self.descriptor_prefix_len(place, concerns)?;
         let (prefix, suffix) = place.segments.split_at(split);
         if suffix.contains(&Segment::Referent) {
             // `values[index].*` reads a reference the selector picks from a

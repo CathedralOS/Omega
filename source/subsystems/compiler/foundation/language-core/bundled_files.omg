@@ -1,7 +1,7 @@
 // 1:1 port of `source-rust/subsystems/compiler/foundation/language-core/src/catalogs/bundled_files.rs`.
 // Package-relative identities of the 56 bundled core library files and 5 Build companion files.
 
-public const BUNDLED_FILE_COUNT: u64 = 56u64;
+public const BUNDLED_FILE_COUNT: u64 = 57u64;
 
 public const BF_CORE_ACCESS: u8 = 0u8;
 public const BF_CORE_ACTIVATION: u8 = 1u8;
@@ -59,9 +59,10 @@ public const BF_CORE_TIME_AUTHORITY: u8 = 52u8;
 public const BF_CORE_REGION: u8 = 53u8;
 public const BF_CORE_BACKING: u8 = 54u8;
 public const BF_CORE_RESIDENT: u8 = 55u8;
+public const BF_CORE_EACH: u8 = 56u8;
 
 // Mask of bundled core files with pinned toolchain source revisions.
-const PINNED_REVISION_MASK: u64 = 0xe07823f484d002u64;
+const PINNED_REVISION_MASK: u64 = 0x1e07823f484d002u64;
 
 public data BundledFileResult [copy] {
     found: bool8;
@@ -166,6 +167,7 @@ public machine bundled_file_core_relative_path(
         53u8 -> "memory/region.omg",
         54u8 -> "memory/backing.omg",
         55u8 -> "memory/resident.omg",
+        56u8 -> "memory/each.omg",
         _ -> ""
     }
 }
@@ -250,6 +252,7 @@ public machine bundled_file_from_core_relative_path(
                 match path.length {
                     12u64 -> match_bundled(path, BF_CORE_NAT),
                     14u64 -> match_bundled(path, BF_CORE_RUN),
+                    15u64 -> match_bundled(path, BF_CORE_EACH),
                     17u64 -> {
                         transition {
                             bytes_eq(path, bundled_file_core_relative_path(BF_CORE_ACCESS)) -> BundledFileResult { found: true, file: BF_CORE_ACCESS },

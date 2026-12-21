@@ -452,7 +452,8 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         };
                         return Err(crate::reject(self.machine_id, init_expr.source, detail));
                     }
-                    if let ValueType::Record(record, ..) = value_type
+                    if !is_ref
+                        && let ValueType::Record(record, ..) = value_type
                         && local.type_reference.is_valid()
                         && self.context.records.get(record).is_some_and(|ty| {
                             ty.erased
