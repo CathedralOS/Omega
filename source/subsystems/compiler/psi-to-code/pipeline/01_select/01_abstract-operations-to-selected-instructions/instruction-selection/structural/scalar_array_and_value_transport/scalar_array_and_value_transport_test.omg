@@ -37,44 +37,46 @@ public machine test_byte_slice_array_alias_plan()
     // Immutable byte sequence 0 -> subslice 1 -> leaf copy 2; write to unrelated place 3 is safe.
     mutable is_imm: [bool8; 4];
     is_imm[0u64] = true;
-    mutable edges: [|svt|::PlaceDerivationEdge; 2];
-    edges[0u64] = |svt|::PlaceDerivationEdge { source_place_id: 1u32, destination_place_id: 2u32 };
-    edges[1u64] = |svt|::PlaceDerivationEdge { source_place_id: 0u32, destination_place_id: 1u32 };
+    let offsets: [u32; 5] = [0, 1, 2, 2, 2];
+    let edges: [u32; 2] = [1, 2];
+    mutable frontier: [u32; 4];
     mutable writes_ok: [u32; 1];
     writes_ok[0u64] = 3u32;
 
-    require_true(|svt|::propagate_immutable_byte_sequences(@edges[..], @writes_ok[..], @mutable is_imm[..]));
+    require_true(|svt|::propagate_immutable_byte_sequences_csr(@offsets[..], @edges[..], @writes_ok[..], @mutable is_imm[..], @mutable frontier[..]));
     require_true(is_imm[0u64] && is_imm[1u64] && is_imm[2u64] && !is_imm[3u64]);
 
     // Writing to derived place 2 must fail closed.
     mutable writes_bad: [u32; 1];
     writes_bad[0u64] = 2u32;
-    require_true(!|svt|::propagate_immutable_byte_sequences(@edges[..], @writes_bad[..], @mutable is_imm[..]));
+    require_true(!|svt|::propagate_immutable_byte_sequences_csr(@offsets[..], @edges[..], @writes_bad[..], @mutable is_imm[..], @mutable frontier[..]));
 
+    mutable order: |svt|::ReadOrder;
+    order.checked = 0;
     // Match 4 consecutive reads from sequence 2 at offsets 12, 13, 14, 15.
     mutable reads: [|svt|::BlockByteRead; 4];
     reads[0u64] = |svt|::BlockByteRead {
         value_id: 10u32,
         operation_id: 100u32,
-        sequence_place_id: 2u32,
+        sequence_place_id: 2u64,
         constant_offset: 12u64
     };
     reads[1u64] = |svt|::BlockByteRead {
         value_id: 11u32,
         operation_id: 101u32,
-        sequence_place_id: 2u32,
+        sequence_place_id: 2u64,
         constant_offset: 13u64
     };
     reads[2u64] = |svt|::BlockByteRead {
         value_id: 12u32,
         operation_id: 102u32,
-        sequence_place_id: 2u32,
+        sequence_place_id: 2u64,
         constant_offset: 14u64
     };
     reads[3u64] = |svt|::BlockByteRead {
         value_id: 13u32,
         operation_id: 103u32,
-        sequence_place_id: 2u32,
+        sequence_place_id: 2u64,
         constant_offset: 15u64
     };
 
@@ -84,9 +86,15 @@ public machine test_byte_slice_array_alias_plan()
     elements[2u64] = 12u32;
     elements[3u64] = 13u32;
     mutable matched_ops: [u32; 4];
-    let alias: |svt|::ByteSliceAliasMatch = |svt|::match_consecutive_byte_reads(@elements[..], @reads[..], @mutable matched_ops[..]);
-    require_true(alias.matched);
-    require_true(alias.sequence_place_id == 2u32 && alias.base_offset == 12u32);
+    // An appended duplicate must invalidate a previously checked prefix,
+    // even when the requested elements still lie entirely in that prefix.
+    require_true(|svt|::match_consecutive_byte_reads(@mutable order, @elements[0u64..3u64], @reads[0u64..3u64], @mutable matched_ops[..]).matched);
+    reads[3].value_id = 12;
+    require_true(!|svt|::match_consecutive_byte_reads(@mutable order, @elements[0u64..3u64], @reads[..], @mutable matched_ops[..]).matched);
+    reads[3].value_id = 13;
+    let alias: |svt|::ByteSliceAliasMatch = |svt|::match_consecutive_byte_reads(@mutable order, @elements[..], @reads[..], @mutable matched_ops[..]);
+    require_true(alias.matched && order.checked == 4);
+    require_true(alias.sequence_place_id == 2u64 && alias.base_offset == 12u32);
     require_true(matched_ops[0u64] == 100u32 && matched_ops[3u64] == 103u32);
 
     // Candidate shape gate rejects non-u8 / misaligned / mismatched-size arrays.
@@ -96,19 +104,11 @@ public machine test_byte_slice_array_alias_plan()
     require_true(!|svt|::is_byte_slice_array_candidate_shape(4u64, true, 8u64, 1u64));
     require_true(!|svt|::is_byte_slice_array_candidate_shape(4u64, true, 4u64, 4u64));
 
-    // Binary-search matcher agrees identically on sorted block reads.
-    mutable sorted_matched_ops: [u32; 4];
-    let sorted_alias: |svt|::ByteSliceAliasMatch = |svt|::match_consecutive_byte_reads_sorted(@elements[..], @reads[..], @mutable sorted_matched_ops[..]);
-    require_true(sorted_alias.matched);
-    require_true(sorted_alias.sequence_place_id == 2u32 && sorted_alias.base_offset == 12u32);
-    require_true(sorted_matched_ops[0u64] == 100u32 && sorted_matched_ops[3u64] == 103u32);
-
-    // Non-consecutive offset rejects alias in both linear and sorted matchers.
+    // Reuse the checked ordering, but verify current offsets on every query.
     reads[2u64].constant_offset = 19u64;
-    let mismatch: |svt|::ByteSliceAliasMatch = |svt|::match_consecutive_byte_reads(@elements[..], @reads[..], @mutable matched_ops[..]);
+    let mismatch: |svt|::ByteSliceAliasMatch = |svt|::match_consecutive_byte_reads(@mutable order, @elements[..], @reads[..], @mutable matched_ops[..]);
     require_true(!mismatch.matched);
-    let sorted_mismatch: |svt|::ByteSliceAliasMatch = |svt|::match_consecutive_byte_reads_sorted(@elements[..], @reads[..], @mutable sorted_matched_ops[..]);
-    require_true(!sorted_mismatch.matched);
+    require_true(matched_ops[0] == 100 && matched_ops[3] == 103);
 }
 
 public machine test_required_values_bitset_and_elidability()
@@ -118,23 +118,71 @@ public machine test_required_values_bitset_and_elidability()
     require_true(!|svt|::is_elidable_pure_scalar_policy(false, true, 128u16, |svt|::ScalarInstructionElideKind::PureSmallScalar));
     require_true(!|svt|::is_elidable_pure_scalar_policy(true, true, 64u16, |svt|::ScalarInstructionElideKind::PureSmallScalar));
 
-    // Root 70 -> 65 -> 3; unreachable node 99 stays unmarked.
-    mutable roots: [u32; 1];
-    roots[0u64] = 70u32;
-    mutable deps: [|svt|::ValueDependencyEdge; 3];
-    deps[0u64] = |svt|::ValueDependencyEdge { parameter_value_id: 70u32, argument_value_id: 65u32 };
-    deps[1u64] = |svt|::ValueDependencyEdge { parameter_value_id: 65u32, argument_value_id: 3u32 };
-    deps[2u64] = |svt|::ValueDependencyEdge { parameter_value_id: 99u32, argument_value_id: 5u32 };
-
+    // 70 -> 65 -> 3 and back to 70, with a duplicate edge and two roots.
+    // The unrelated 99 -> 5 remains unreachable.
+    let roots: [u32; 2] = [70, 70];
+    mutable offsets: [u32; 101];
+    fill_offsets(@mutable offsets[..], 0);
+    let args: [u32; 5] = [70, 3, 65, 65, 5];
     mutable words: [u64; 2];
-    mutable worklist: [u32; 4];
-    let count: u64 = |svt|::compute_required_values_bitset(@roots[..], @deps[..], @mutable words[..], @mutable worklist[..]);
-    require_true(count == 3u64);
+    mutable worklist: [u32; 3];
+    let reached: |svt|::RequiredValues = |svt|::compute_required_values(@roots[..], @offsets[..], @args[..], @mutable words[..], @mutable worklist[..]);
+    require_ok_count(reached, 3);
     require_true(|svt|::bitset_contains_value(@words[..], 70u32));
     require_true(|svt|::bitset_contains_value(@words[..], 65u32));
     require_true(|svt|::bitset_contains_value(@words[..], 3u32));
     require_true(!|svt|::bitset_contains_value(@words[..], 99u32));
     require_true(!|svt|::bitset_contains_value(@words[..], 5u32));
+    let refused: |svt|::RequiredValues = |svt|::compute_required_values(@roots[..], @offsets[..], @args[..], @mutable words[..], @mutable worklist[0u64..2u64]);
+    require_capacity(refused);
+    require_true(words[0] == 0 && words[1] == 0);
+    require_ok_count(|svt|::compute_required_values(@roots[0u64..0u64], @offsets[..], @args[..], @mutable words[..], @mutable worklist[..]), 0);
+
+    machine fill_offsets(
+        offsets: @mutable [u32],
+        idx: u64
+    )
+        requires idx <= offsets.length
+        terminates by offsets.length - idx {
+        transition idx < offsets.length {
+            false -> {},
+            true -> {
+                offsets[idx] = match {
+                    idx <= 3 -> 0,
+                    idx <= 65 -> 1,
+                    idx <= 70 -> 2,
+                    idx <= 99 -> 4,
+                    _ -> 5
+                };
+                fill_offsets(offsets, idx + 1)
+            }
+        }
+    }
+}
+
+machine require_ok_count(
+    reached: |svt|::RequiredValues,
+    expected: u64
+)
+    crashes? Trap {
+    match reached {
+        |svt|::RequiredValues::Marked { count } -> require_true(count == expected),
+        _ -> {
+            crash Trap;
+        }
+    };
+}
+
+machine require_capacity(
+    reached: |svt|::RequiredValues
+)
+    crashes? Trap {
+    match reached {
+        |svt|::RequiredValues::CapacityError -> {},
+        _ -> {
+            crash Trap;
+        }
+    };
 }
 
 public machine test_scalar_array_and_value_transport_fail_closed_soundness()
@@ -143,90 +191,100 @@ public machine test_scalar_array_and_value_transport_fail_closed_soundness()
     // 1. Out-of-bounds derivation edge or write place fails closed without mutating is_immutable_sequence.
     mutable is_imm: [bool8; 3];
     is_imm[0u64] = true;
-    let oob_edges: [|svt|::PlaceDerivationEdge; 2] = [
-        |svt|::PlaceDerivationEdge { source_place_id: 0u32, destination_place_id: 1u32 },
-        |svt|::PlaceDerivationEdge { source_place_id: 1u32, destination_place_id: 99u32 }
-    ];
+    let oob_edges: [u32; 2] = [1, 99];
+    let bad_offsets: [u32; 4] = [0, 1, 2, 2];
+    mutable frontier: [u32; 3];
     let ok_writes: [u32; 1] = [2u32];
-    require_true(!|svt|::propagate_immutable_byte_sequences(@oob_edges[..], @ok_writes[..], @mutable is_imm[..]));
+    require_true(!|svt|::propagate_immutable_byte_sequences_csr(@bad_offsets[..], @oob_edges[..], @ok_writes[..], @mutable is_imm[..], @mutable frontier[..]));
     require_true(!is_imm[1u64]);
 
-    let ok_edges: [|svt|::PlaceDerivationEdge; 1] = [|svt|::PlaceDerivationEdge { source_place_id: 0u32, destination_place_id: 1u32 }];
+    let ok_edges: [u32; 1] = [1];
+    let offsets: [u32; 4] = [0, 1, 1, 1];
     let oob_writes: [u32; 1] = [55u32];
-    require_true(!|svt|::propagate_immutable_byte_sequences(@ok_edges[..], @oob_writes[..], @mutable is_imm[..]));
+    require_true(!|svt|::propagate_immutable_byte_sequences_csr(@offsets[..], @ok_edges[..], @oob_writes[..], @mutable is_imm[..], @mutable frontier[..]));
     require_true(!is_imm[1u64]);
 
-    // 2. Duplicate value_id in linear block_reads fails closed and preserves matched_read_operations_out.
+    mutable order: |svt|::ReadOrder;
+    order.checked = 0;
+    // 2. Duplicate value_id in block_reads fails closed and preserves matched_read_operations_out.
     let dup_reads: [|svt|::BlockByteRead; 3] = [
         |svt|::BlockByteRead {
             value_id: 10u32,
             operation_id: 100u32,
-            sequence_place_id: 1u32,
+            sequence_place_id: 1u64,
             constant_offset: 0u64
         },
         |svt|::BlockByteRead {
             value_id: 11u32,
             operation_id: 101u32,
-            sequence_place_id: 1u32,
+            sequence_place_id: 1u64,
             constant_offset: 1u64
         },
         |svt|::BlockByteRead {
             value_id: 10u32,
             operation_id: 999u32,
-            sequence_place_id: 9u32,
+            sequence_place_id: 9u64,
             constant_offset: 77u64
         }
     ];
     let elems: [u32; 2] = [10u32, 11u32];
     mutable out_ops: [u32; 2] = [777u32, 888u32];
-    require_true(!|svt|::match_consecutive_byte_reads(@elems[..], @dup_reads[..], @mutable out_ops[..]).matched);
+    require_true(!|svt|::match_consecutive_byte_reads(@mutable order, @elems[..], @dup_reads[..], @mutable out_ops[..]).matched);
     require_true(out_ops[0u64] == 777u32 && out_ops[1u64] == 888u32);
 
     // 3. Unsorted block_reads fails closed in sorted matcher without mutating out_ops;
     //    partial mismatch in either matcher also leaves out_ops untouched.
+    order.checked = 0;
     let unsorted_reads: [|svt|::BlockByteRead; 2] = [
         |svt|::BlockByteRead {
             value_id: 11u32,
             operation_id: 101u32,
-            sequence_place_id: 1u32,
+            sequence_place_id: 1u64,
             constant_offset: 1u64
         },
         |svt|::BlockByteRead {
             value_id: 10u32,
             operation_id: 100u32,
-            sequence_place_id: 1u32,
+            sequence_place_id: 1u64,
             constant_offset: 0u64
         }
     ];
-    require_true(!|svt|::match_consecutive_byte_reads_sorted(@elems[..], @unsorted_reads[..], @mutable out_ops[..]).matched);
+    require_true(!|svt|::match_consecutive_byte_reads(@mutable order, @elems[..], @unsorted_reads[..], @mutable out_ops[..]).matched);
     require_true(out_ops[0u64] == 777u32 && out_ops[1u64] == 888u32);
 
+    order.checked = 0;
     let gap_reads: [|svt|::BlockByteRead; 2] = [
         |svt|::BlockByteRead {
             value_id: 10u32,
             operation_id: 100u32,
-            sequence_place_id: 1u32,
+            sequence_place_id: 1u64,
             constant_offset: 0u64
         },
         |svt|::BlockByteRead {
             value_id: 11u32,
             operation_id: 101u32,
-            sequence_place_id: 1u32,
+            sequence_place_id: 1u64,
             constant_offset: 5u64
         }
     ];
-    require_true(!|svt|::match_consecutive_byte_reads(@elems[..], @gap_reads[..], @mutable out_ops[..]).matched);
-    require_true(out_ops[0u64] == 777u32 && out_ops[1u64] == 888u32);
-    require_true(!|svt|::match_consecutive_byte_reads_sorted(@elems[..], @gap_reads[..], @mutable out_ops[..]).matched);
+    require_true(!|svt|::match_consecutive_byte_reads(@mutable order, @elems[..], @gap_reads[..], @mutable out_ops[..]).matched);
     require_true(out_ops[0u64] == 777u32 && out_ops[1u64] == 888u32);
 
-    // 4. Bitset capacity overflow on reachable value clears words and returns 0.
+    // 4. Bitset capacity overflow on reachable value clears words and reports the capacity failure.
     let roots: [u32; 1] = [5u32];
-    let ovf_deps: [|svt|::ValueDependencyEdge; 1] = [|svt|::ValueDependencyEdge { parameter_value_id: 5u32, argument_value_id: 128u32 }];
+    let dep_offsets: [u32; 7] = [0, 0, 0, 0, 0, 0, 1];
+    let ovf_deps: [u32; 1] = [128];
     mutable words: [u64; 2];
     mutable worklist: [u32; 4];
-    let ovf_count: u64 = |svt|::compute_required_values_bitset(@roots[..], @ovf_deps[..], @mutable words[..], @mutable worklist[..]);
-    require_true(ovf_count == 0u64 && words[0u64] == 0u64 && words[1u64] == 0u64);
+    let ovf_count: |svt|::RequiredValues = |svt|::compute_required_values(
+        @roots[..],
+        @dep_offsets[..],
+        @ovf_deps[..],
+        @mutable words[..],
+        @mutable worklist[..]
+    );
+    require_capacity(ovf_count);
+    require_true(words[0u64] == 0u64 && words[1u64] == 0u64);
 }
 
 machine insert_high_places_desc(
@@ -462,7 +520,7 @@ machine run_alias_analysis_case(
     mutable constants: [|sal|::ValueConstEntry; 12];
     mutable derived: [|sal|::PlaceEdge64; 12];
     mutable writes: [u64; 12];
-    mutable reads: [|sal|::BlockRead64; 12];
+    mutable reads: [|svt|::BlockByteRead; 12];
     mutable ops: [u32; 12];
     |sal|::analyze_byte_slice_array_aliases(
         true,
@@ -936,7 +994,7 @@ public machine test_byte_slice_array_alias_plan_reverse_order_heapsorts()
     mutable elidable: [u32; 4];
     // Exercises unsorted heapsort paths for all 4 tables:
     // - ValueConstEntry (descending result_value_id: 40, 30, 20, 10)
-    // - BlockRead64 (descending result_value_id: 41, 31, 21, 11)
+    // - BlockByteRead (descending result_value_id: 41, 31, 21, 11)
     // - ByteSliceArrayAlias (descending operation_id: 90, 50)
     // - u32 elidable_reads (descending + duplicate read operation_ids: 88, 77, 66, 55, 66, 55, ...)
     mutable params: [|sal|::SaStructuralParam; 1];
@@ -1054,7 +1112,7 @@ public machine test_byte_slice_array_alias_plan_reverse_order_heapsorts()
     mutable constants: [|sal|::ValueConstEntry; 16];
     mutable derived: [|sal|::PlaceEdge64; 16];
     mutable writes: [u64; 16];
-    mutable reads: [|sal|::BlockRead64; 16];
+    mutable reads: [|svt|::BlockByteRead; 16];
     mutable ops: [u32; 16];
     let plan: |sal|::ByteSliceArrayAliasPlan = |sal|::analyze_byte_slice_array_aliases(
         true,
@@ -1109,6 +1167,26 @@ public machine test_byte_slice_array_alias_plan_reverse_order_heapsorts()
     require_true(!|sal|::plan_is_aliased_array(partial, @aliases[..], 90u32));
     require_true(partial.elidable_read_len == 3u64);
     require_true(!|sal|::plan_is_elidable_read(partial, @elidable[..], 88u32));
+    // Duplicate value definitions must also be rejected after sorting the block.
+    rows[8].result_value_id = rows[6].result_value_id;
+    let duplicate: |sal|::ByteSliceArrayAliasPlan = |sal|::analyze_byte_slice_array_aliases(
+        true,
+        @params[..],
+        @func_param_vals[..],
+        @blocks[..],
+        @rows[..],
+        @elem_pool[..],
+        @mutable aliases[..],
+        @mutable elidable[..],
+        @mutable entries[..],
+        @mutable slots[..],
+        @mutable constants[..],
+        @mutable derived[..],
+        @mutable writes[..],
+        @mutable reads[..],
+        @mutable ops[..]
+    );
+    require_true(!duplicate.overflowed && duplicate.alias_len == 0 && duplicate.elidable_read_len == 0);
 }
 
 machine insert_high_place_range_loop(
@@ -1310,7 +1388,7 @@ public machine test_unbounded_scalar_array_slices_and_fail_closed_overflow()
     mutable constants: [|sal|::ValueConstEntry; 512];
     mutable edges: [|sal|::PlaceEdge64; 256];
     mutable written: [u64; 32];
-    mutable block_reads: [|sal|::BlockRead64; 512];
+    mutable block_reads: [|svt|::BlockByteRead; 512];
     mutable read_ops: [u32; 128];
 
     let plan_hdr: |sal|::ByteSliceArrayAliasPlan = |sal|::analyze_byte_slice_array_aliases(
@@ -1344,7 +1422,7 @@ public machine test_unbounded_scalar_array_slices_and_fail_closed_overflow()
     require_true(|sal|::plan_is_elidable_read(plan_hdr, @elidable_reads[..], 3279u32));
 
     // Negative twin 1: undersized block_reads_scratch fails closed instead of silently dropping reads.
-    mutable tiny_reads: [|sal|::BlockRead64; 64];
+    mutable tiny_reads: [|svt|::BlockByteRead; 64];
     let ovf_reads: |sal|::ByteSliceArrayAliasPlan = |sal|::analyze_byte_slice_array_aliases(
         true,
         @params[..],
@@ -1533,7 +1611,7 @@ machine init_1100_sorted_reads(
             sorted_reads[idx] = |svt|::BlockByteRead {
                 value_id: vid,
                 operation_id: (idx + 5000u64) as u32,
-                sequence_place_id: 77u32,
+                sequence_place_id: 4294967373u64,
                 constant_offset: idx + 100u64
             };
             init_1100_sorted_reads(element_values, sorted_reads, idx + 1u64)
@@ -1544,7 +1622,7 @@ machine init_1100_sorted_reads(
 public machine test_unbounded_transport_caps_and_csr_worklists()
     satisfies ScalarArrayAndValueTransportTests::run
     crashes? Trap {
-    // 1. O(P+E) propagate_immutable_byte_sequences_csr over 1100-place chain (> 1024 legacy cap).
+    // 1. O(P+E) propagate_immutable_byte_sequences_csr over 1100-place chain.
     mutable offsets: [u32; 1101];
     mutable targets: [u32; 1099];
     mutable immutable_flags: [bool8; 1100];
@@ -1583,26 +1661,28 @@ public machine test_unbounded_transport_caps_and_csr_worklists()
         @mutable worklist_places[..]
     ));
 
-    // 2. 1100-element consecutive byte-read array (> 1024 legacy cap) via sorted binary-search entrypoint.
+    mutable order: |svt|::ReadOrder;
+    order.checked = 0;
+    // 2. Consecutive reads from one 1100-element block.
     mutable elem_vals: [u32; 1100];
     mutable sorted_reads: [|svt|::BlockByteRead; 1100];
     mutable matched_ops: [u32; 1100];
     init_1100_sorted_reads(@mutable elem_vals[..], @mutable sorted_reads[..], 0u64);
-    let m_ok: |svt|::ByteSliceAliasMatch = |svt|::match_consecutive_byte_reads_sorted(@elem_vals[..], @sorted_reads[..], @mutable matched_ops[..]);
-    require_true(m_ok.matched && m_ok.sequence_place_id == 77u32 && m_ok.base_offset == 100u32);
+    let m_ok: |svt|::ByteSliceAliasMatch = |svt|::match_consecutive_byte_reads(@mutable order, @elem_vals[..], @sorted_reads[..], @mutable matched_ops[..]);
+    require_true(m_ok.matched && m_ok.sequence_place_id == 4294967373u64 && m_ok.base_offset == 100u32);
     require_true(matched_ops[0u64] == 5000u32 && matched_ops[1099u64] == 6099u32);
 
     // Negative twin: gap in constant_offset at index 1099 rejects match.
     sorted_reads[1099u64].constant_offset = 1200u64;
-    require_true(!|svt|::match_consecutive_byte_reads_sorted(@elem_vals[..], @sorted_reads[..], @mutable matched_ops[..]).matched);
+    require_true(!|svt|::match_consecutive_byte_reads(@mutable order, @elem_vals[..], @sorted_reads[..], @mutable matched_ops[..]).matched);
 
-    // 3. O(V+E) compute_required_values_bitset_csr over 1100-node chain (> 1024 legacy edge cap).
+    // 3. O(V+E) compute_required_values over 1100-node chain.
     init_1100_chain_csr(@mutable offsets[..], @mutable targets[..], @mutable immutable_flags[..], 0u64);
     let roots: [u32; 1] = [0u32];
     mutable words: [u64; 18];
     mutable req_worklist: [u32; 1100];
-    let marked: u64 = |svt|::compute_required_values_bitset_csr(@roots[..], @offsets[..], @targets[..], @mutable words[..], @mutable req_worklist[..]);
-    require_true(marked == 1100u64);
+    let marked: |svt|::RequiredValues = |svt|::compute_required_values(@roots[..], @offsets[..], @targets[..], @mutable words[..], @mutable req_worklist[..]);
+    require_ok_count(marked, 1100);
     require_true(|svt|::bitset_contains_value(@words[..], 0u32) && |svt|::bitset_contains_value(@words[..], 550u32) && |svt|::bitset_contains_value(
         @words[..],
         1099u32
@@ -1612,17 +1692,30 @@ public machine test_unbounded_transport_caps_and_csr_worklists()
     // Negative twin: undersized words bitset fails closed and clears words.
     mutable small_words: [u64; 10];
     small_words[0u64] = 0xffffffffffffffffu64;
-    let marked_fail: u64 = |svt|::compute_required_values_bitset_csr(
+    let marked_fail: |svt|::RequiredValues = |svt|::compute_required_values(
         @roots[..],
         @offsets[..],
         @targets[..],
         @mutable small_words[..],
         @mutable req_worklist[..]
     );
-    require_true(marked_fail == 0u64 && small_words[0u64] == 0u64);
+    require_capacity(marked_fail);
+    require_true(small_words[0u64] == 0u64);
 
     // Negative twin: malformed CSR offsets fail closed and clear words.
     offsets[500u64] = 999u32;
-    let marked_bad_csr: u64 = |svt|::compute_required_values_bitset_csr(@roots[..], @offsets[..], @targets[..], @mutable words[..], @mutable req_worklist[..]);
-    require_true(marked_bad_csr == 0u64 && words[0u64] == 0u64);
+    let marked_bad_csr: |svt|::RequiredValues = |svt|::compute_required_values(
+        @roots[..],
+        @offsets[..],
+        @targets[..],
+        @mutable words[..],
+        @mutable req_worklist[..]
+    );
+    match marked_bad_csr {
+        |svt|::RequiredValues::InvalidGraph -> {},
+        _ -> {
+            crash Trap;
+        }
+    };
+    require_true(words[0u64] == 0u64);
 }
