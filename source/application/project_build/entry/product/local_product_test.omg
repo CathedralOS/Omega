@@ -200,6 +200,20 @@ public machine test_local_application_admits_authenticated_native_bindings_and_r
     storage.session.host.roots.issued = 3;
     storage.session.host.roots.consumed = 3;
     |fixture|::check(|local|::admit(app_result, @storage.session, "demo", @storage.companion, |targets|::PROFILE_LINUX_X64, @mutable policy, @mutable selected) in |local|::Admission::UnaccountedTickets);
+
+    // Registering a test alongside the native binding accounts for the
+    // third ticket. The single Application entry is still the same one.
+    storage.companion.groups.count = 1;
+    storage.session.host.roots.group_sites = 1;
+    storage.session.host.roots.group_count = 1;
+    |fixture|::check(|local|::admit(app_result, @storage.session, "demo", @storage.companion, |targets|::PROFILE_LINUX_X64, @mutable policy, @mutable selected) in |local|::Admission::UnsupportedRequests);
+    storage.session.groups.count = 1;
+    storage.session.groups.owner = storage.session.host.roots.owner;
+    |fixture|::check(|local|::admit(app_result, @storage.session, "demo", @storage.companion, |targets|::PROFILE_LINUX_X64, @mutable policy, @mutable selected) in |local|::Admission::Accepted);
+    |fixture|::check(selected.count == 1 && policy.requests.count == 0);
+    storage.session.groups.owner.invocation = 999;
+    |fixture|::check(|local|::admit(app_result, @storage.session, "demo", @storage.companion, |targets|::PROFILE_LINUX_X64, @mutable policy, @mutable selected) in |local|::Admission::WrongOwner);
+    |fixture|::check(selected.count == 0);
 }
 
 machine register_path(
