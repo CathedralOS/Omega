@@ -129,7 +129,7 @@ impl BuildPrelude {
 
 impl BuildStageSource {
     pub fn prepare_in_project(
-        self,
+        mut self,
         frontends: &crate::SourceFrontends,
         providers: &crate::InterpretedProviderSelections,
         timings: &mut CompileTimings,
@@ -146,7 +146,7 @@ impl BuildStageSource {
     }
 
     fn append_in_project(
-        &self,
+        &mut self,
         frontends: &crate::SourceFrontends,
         providers: &crate::InterpretedProviderSelections,
         timings: &mut CompileTimings,
@@ -212,12 +212,11 @@ impl BuildStageSource {
         if !appended.deferred.iter().any(|unit| unit.id == source) {
             return None;
         }
-        let (imports, local): (Vec<_>, Vec<_>) = parsed
+        let imports = parsed
             .imports
             .iter()
-            .cloned()
-            .partition(|binding| installed(binding.reference_source()));
-        if imports.iter().any(|binding| {
+            .filter(|binding| installed(binding.reference_source()));
+        if imports.clone().any(|binding| {
             binding
                 .file_alias_target()
                 .or_else(|| binding.prelude_module_alias())
@@ -227,9 +226,11 @@ impl BuildStageSource {
         }
         let prefix = frontends
             .build
-            .get_or_init(|| BuildPrelude::compile(parsed, imports.clone(), timings))
+            .get_or_init(|| {
+                BuildPrelude::compile(parsed, imports.clone().cloned().collect(), timings)
+            })
             .as_ref()?;
-        if imports != prefix.imports
+        if !imports.eq(&prefix.imports)
             || !syntax
                 .deferred
                 .iter()
@@ -243,6 +244,12 @@ impl BuildStageSource {
         appended.set_primary_source(source);
         appended.materialize_all_deferred(timings).ok()?;
         let ast = Arc::unwrap_or_clone(appended.trees);
+        let local: Vec<_> = parsed
+            .imports
+            .iter()
+            .filter(|binding| !installed(binding.reference_source()))
+            .cloned()
+            .collect();
         let (bindings, types) = prefix.tables.checkout();
         let resolved = timings.record_scope_counted(
             source::RESOLVE,
@@ -312,14 +319,17 @@ impl BuildStageSource {
                     })
             },
         )?;
+        // Only now can we move the original bindings. Every fallback above
+        // needs the full capture for resolution and diagnostics.
+        let build_file_aliases = self.file_aliases();
         Some(SideTableBuildInterval {
             providers,
             program,
             files: Arc::clone(files),
-            build_sources: self.build_sources.clone(),
+            build_sources: std::mem::take(&mut self.build_sources),
             entry: self.entry,
-            imports: parsed.imports.clone(),
-            build_file_aliases: self.file_aliases(),
+            imports: std::mem::take(&mut self.parsed.imports),
+            build_file_aliases,
             appended: Some(prepared),
             frontend: Some(frontends.clone()),
         })
