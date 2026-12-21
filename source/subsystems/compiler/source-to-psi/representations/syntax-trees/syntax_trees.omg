@@ -7,6 +7,7 @@
 // syntax_trees.rs::SyntaxTreeTables. Declarations and their nested types
 // and expressions refer to the same file's pages by one-based handles.
 use storage/owner.omg;
+use storage/string_pool.omg;
 use storage/relocation.omg as rel;
 use names/identifiers.omg as ids;
 use declarations.omg;
@@ -33,6 +34,7 @@ public data SyntaxTreeTables {
     retired_members: RetiredIdentities;
     retired_payload_fields: RetiredIdentities;
     text: |owner|::SyntaxTextOwner;
+    spellings: |string_pool|::StringPool;
     generics: |declarations|::GenericParameterPage;
     mathematics: |math|::Page;
     data_members: [|declarations|::DataMember; DATA_MEMBER_CAPACITY];
@@ -130,6 +132,7 @@ public machine clear(
     tables: @mutable SyntaxTreeTables
 ) {
     |owner|::owner_init(@mutable tables.text);
+    |string_pool|::clear(@mutable tables.spellings);
     tables.mathematics.used = |math|::Counts { .. };
     tables.generics.type_count = 0;
     tables.generics.lifetime_count = 0;
