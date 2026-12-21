@@ -1,14 +1,5 @@
-/*
-source-to-psi/driver/compile_build/compile_build.omg:
-1:1 Omega port of Build stage subject-file selection, override-filtered Build
-provider conformance demand, sorted/deduplicated ProductDeclarationFrontier
-build-source canonicalization, Build invocation root assembly, and Build
-provider production admission from:
-- `source-rust/subsystems/compiler/source-to-psi/driver/compile_build/compile_build.rs`
-
-Zero `terminates?`: every traversal carries a proved `terminates by` bound.
-*/
-
+// Build file selection, provider choices and invocation roots use caller
+// storage. Deferred imports are resolved by declaration span in imports.omg.
 use {source_admission}/custody.omg;
 use {symbol_table}/source_selection.omg as sources;
 use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
@@ -35,8 +26,6 @@ public const REF_ACCESS_NONE: u8 = 0u8;
 public const REF_ACCESS_SHARED: u8 = 1u8;
 public const REF_ACCESS_MUTABLE: u8 = 2u8;
 
-public const MAX_BUILD_ITEMS: u64 = 16u64;
-
 public data BuildReceiverParameterFact [copy] {
     is_const: bool;
     is_erased: bool;
@@ -57,11 +46,6 @@ public data BuildReceiverValidationResult [copy] {
 public data BuildProviderChoice [copy] {
     subject_id: u64;
     provider_symbol_id: u64;
-}
-
-public data BuildIdList [copy] {
-    count: u64;
-    ids: [u64; MAX_BUILD_ITEMS];
 }
 
 public data BuildIdCollectionOutcome [copy] {
@@ -136,27 +120,6 @@ public machine collect_build_subject_files_into(
             }
         }
     }
-}
-
-public machine collect_build_subject_files(
-    files: @[|custody|::SourceFile],
-    bytes: @[u8],
-    selection: @|sources|::SourceSelection,
-    entry_source_id: u64,
-    check_entry_file: bool,
-    output: @mutable BuildIdList
-) -> u8
-    reaches none {
-    let outcome: BuildIdCollectionOutcome = collect_build_subject_files_into(
-        files,
-        bytes,
-        selection,
-        entry_source_id,
-        check_entry_file,
-        @mutable output.ids[..]
-    );
-    output.count = outcome.count;
-    outcome.status
 }
 
 // Mirrors `BuildStageSource::request` `provider_conformances`:
@@ -247,17 +210,6 @@ public machine collect_build_provider_conformances_into(
             }
         }
     }
-}
-
-public machine collect_build_provider_conformances(
-    overrides: @[BuildProviderChoice],
-    defaults: @[BuildProviderChoice],
-    output: @mutable BuildIdList
-) -> bool
-    reaches none {
-    let outcome: BuildIdCollectionOutcome = collect_build_provider_conformances_into(overrides, defaults, @mutable output.ids[..]);
-    output.count = outcome.count;
-    outcome.status == BUILD_INVOCATION_OK
 }
 
 // Mirrors `ProductDeclarationSource::frontier` sorted & deduplicated `build_sources`.
@@ -373,18 +325,7 @@ public machine canonicalize_frontier_build_sources_with_scratch(
     }
 }
 
-public machine canonicalize_frontier_build_sources(
-    raw_sources: @[u64],
-    output: @mutable BuildIdList
-)
-    reaches none
-    requires raw_sources.length <= MAX_BUILD_ITEMS {
-    mutable sorted_scratch: [u64; MAX_BUILD_ITEMS];
-    let outcome: BuildIdCollectionOutcome = canonicalize_frontier_build_sources_with_scratch(raw_sources, @mutable sorted_scratch[..], @mutable output.ids[..]);
-    output.count = outcome.count;
-}
-
-// Mirrors `CheckedBuildInvocation::judge_with_timings` entry span guard and root assembly.
+// Mirrors `SideTableBuildInvocation` entry span guard and root assembly.
 public machine collect_build_invocation_roots_into(
     entry_has_source_span: bool,
     entry_symbol_id: u64,
@@ -433,25 +374,6 @@ public machine collect_build_invocation_roots_into(
                 }
         }
     }
-}
-
-public machine collect_build_invocation_roots(
-    entry_has_source_span: bool,
-    entry_symbol_id: u64,
-    override_providers: @[u64],
-    default_providers: @[u64],
-    output: @mutable BuildIdList
-) -> u8
-    reaches none {
-    let outcome: BuildIdCollectionOutcome = collect_build_invocation_roots_into(
-        entry_has_source_span,
-        entry_symbol_id,
-        override_providers,
-        default_providers,
-        @mutable output.ids[..]
-    );
-    output.count = outcome.count;
-    outcome.status
 }
 
 // Mirrors `StageSource::produce_build_provider` pre-checks.
@@ -704,7 +626,7 @@ machine prepared_const_has_value(
 
 // Mirrors `compile_build.rs::collect_evaluated_constant_reads` (`#19873`):
 // emits evaluated non-toolchain `ConstantRead` rows directly from Stage 04
-// `PreparedSideTable` without legacy `TypedTrees`, skipping toolchain constants
+// `PreparedSideTable` skipping toolchain constants
 // and tracking whether every collected user constant resolved to a value.
 public machine collect_evaluated_constant_reads(
     files: @[|custody|::SourceFile],
