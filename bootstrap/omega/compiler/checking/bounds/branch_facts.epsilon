@@ -398,10 +398,30 @@ machine OmegaScalarCompiler::predicate_preserved_at(@mutable self, state: i32, b
             OmegaExpressionKind::Unary -> unary(self.parser.unary_expressions[row.payload0])
             OmegaExpressionKind::Cast -> self.predicate_preserved_at(state, before, self.parser.cast_expressions[row.payload0].value, depth - 1)
             OmegaExpressionKind::MatchPatternTest -> self.predicate_preserved_at(state, before, row.payload0, depth - 1)
+            OmegaExpressionKind::Membership -> membership(row.payload0)
             OmegaExpressionKind::Path -> mut_record_field()
             OmegaExpressionKind::Projection -> mut_record_field()
             _ -> 0
         }
+    }
+    // Membership observes just the tag. Do not require a multiword affine
+    // payload to fit the eight-byte scalar field check below.
+    machine membership(read: i32) {
+        transition self.value_kinds[expression] {
+            OmegaCheckedValueKind::CaseMembership -> tag(read)
+            _ -> 0
+        }
+    }
+    machine tag(read: i32) {
+        transition self.value_kinds[read] {
+            OmegaCheckedValueKind::Place -> tag_place(read)
+            _ -> 0
+        }
+    }
+    machine tag_place(read: i32) {
+        return (self.value_states[read] == state) && (self.place_fields[read] >= 0) &&
+            (self.affine_discardable_sum(self.place_types[read]) == 1) && (self.place_extent[read] >= 8) &&
+            (self.statement_preserves_place(state, before, self.place_roots[read], self.place_offsets[read], 8) == 1);
     }
     machine unary(row: OmegaUnaryExpressionSyntax) {
         transition row.operator {

@@ -1,0 +1,38 @@
+data Graph {
+    count: u8;
+}
+
+data State {
+    case Idle;
+    case Active(graph: Graph);
+}
+
+data Worker {
+    before: State;
+    current: State;
+}
+
+machine visit(graph: @Graph) -> u8 {
+    graph.count
+}
+
+machine finish(worker: @mutable Worker) -> u8 {
+    transition worker.current in State::Active {
+        true -> {
+            let result: u8 = visit(@worker.current.graph);
+            worker.current = State::Idle;
+            result
+        },
+        false -> 0u8
+    }
+}
+
+public machine main() -> u8 {
+    mutable worker: Worker;
+    worker.current = State::Active { graph: Graph { count: 42u8 } };
+    let first: u8 = finish(@mutable worker);
+    match first == 42u8 && finish(@mutable worker) == 0u8 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}
