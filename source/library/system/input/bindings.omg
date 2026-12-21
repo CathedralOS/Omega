@@ -13,6 +13,27 @@ machine configure(
             import: |native|::DllImport::PeByName { library: "user32.dll", export: "GetFocus" }
         }
     );
+    Build::bind_native::<|win|::UserInput::captured_window>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "user32.dll", export: "GetCapture" }
+        }
+    );
+    Build::bind_native::<|win|::UserInput::set_capture>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "user32.dll", export: "SetCapture" }
+        }
+    );
+    Build::bind_native::<|win|::UserInput::release_capture>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "user32.dll", export: "ReleaseCapture" }
+        }
+    );
     Build::bind_native::<|win|::UserInput::screen_to_client>(
         builder,
         windows_x86_64,
@@ -83,6 +104,27 @@ machine configure(
         windows_arm64,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::PeByName { library: "user32.dll", export: "GetFocus" }
+        }
+    );
+    Build::bind_native::<|win|::UserInput::captured_window>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "user32.dll", export: "GetCapture" }
+        }
+    );
+    Build::bind_native::<|win|::UserInput::set_capture>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "user32.dll", export: "SetCapture" }
+        }
+    );
+    Build::bind_native::<|win|::UserInput::release_capture>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "user32.dll", export: "ReleaseCapture" }
         }
     );
     Build::bind_native::<|win|::UserInput::screen_to_client>(

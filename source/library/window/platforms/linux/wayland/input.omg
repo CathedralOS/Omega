@@ -26,6 +26,14 @@ public machine pointer(
         },
         words[1] == 0x100001 -> {
             window.pointer_inside = false;
+            match window.input.drag_capture {
+                true -> {
+                    window.input.drag_capture = false;
+                    event.input.timestamp_ms = 0;
+                    event.kind = |input|::CAPTURE_LOST;
+                },
+                false -> {}
+            };
             window.input.buttons = |input|::PointerButtons { .. };
         },
         !window.pointer_inside -> {},

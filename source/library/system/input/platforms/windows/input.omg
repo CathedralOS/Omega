@@ -14,6 +14,19 @@ public boundary trait UserInput {
     ) -> u64
         reaches |presentation|::WindowEventObservation;
 
+    machine captured_window(
+    ) -> u64
+        reaches |presentation|::WindowEventObservation;
+
+    machine set_capture(
+        window: u64
+    ) -> u64
+        reaches |presentation|::WindowManagement + |presentation|::WindowEventDispatch;
+
+    machine release_capture(
+    ) -> i32
+        reaches |presentation|::WindowManagement + |presentation|::WindowEventDispatch;
+
     machine screen_to_client(
         window: u64,
         point: @mutable [i32; 2]
