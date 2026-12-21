@@ -2,6 +2,7 @@
 // instruction stream is the input to register allocation.
 
 use pack_selected_blocks.omg as packing;
+use instruction_uses.omg as operands;
 use {selected_analyses_dataflow}/dataflow/reachability.omg;
 use {selected_constant_condition_rewrites}/constant_boolean.omg as boolean;
 use {compiler_foundation}/optimization-selections/catalog.omg;
@@ -2695,14 +2696,14 @@ machine rewrite_block_instructions_loop(
             let raw_op: u8 = program.instructions[cursor].opcode;
             match constants.has_any_copy_alias {
                 true -> {
-                    match opcode_reads_left_operand(raw_op) {
+                    match |operands|::opcode_reads_left_operand(raw_op) {
                         true -> {
                             let left_v: u64 = program.instructions[cursor].source_left_vreg;
                             program.instructions[cursor].source_left_vreg = resolve_copy_alias(constants, left_v);
                         },
                         false -> {}
                     };
-                    match opcode_reads_right_operand(raw_op) {
+                    match |operands|::opcode_reads_right_operand(raw_op) {
                         true -> {
                             let right_v: u64 = program.instructions[cursor].source_right_vreg;
                             program.instructions[cursor].source_right_vreg = resolve_copy_alias(constants, right_v);
@@ -3931,7 +3932,7 @@ machine rewrite_block_instructions_loop(
                                                 true -> final_inst.source_left_vreg,
                                                 false -> final_inst.source_right_vreg
                                             };
-                                            let reads_right: bool8 = opcode_reads_right_operand(final_inst.opcode);
+                                            let reads_right: bool8 = |operands|::opcode_reads_right_operand(final_inst.opcode);
                                             let self_clobber: bool8 = final_inst.destination_vreg == rec_lhs || (reads_right && final_inst.destination_vreg == rec_rhs);
                                             match !self_clobber {
                                                 true -> {
@@ -4089,19 +4090,30 @@ machine rewrite_block_instructions_loop(
     }
 }
 
-machine compact_block_nops(
+machine discard_instruction(
+    inst: |selected_ir|::SelectedInstructionEntry,
+    live: @[bool8]
+) -> bool8 {
+    let dst: u64 = inst.destination_vreg;
+    inst.opcode == |selected_ir|::SEL_OP_NOP || (dst < live.length && !live[dst] && |operands|::removable(inst))
+}
+
+// Before tracing uses only explicit NOPs can go. Afterwards the same
+// stable compaction can also drop pure results known to be unused.
+machine compact_block(
     program: @mutable |selected_ir|::SelectedInstructionProgram,
     read_cursor: u64,
     write_cursor: u64,
-    block_end: u64
+    block_end: u64,
+    live: @[bool8]
 ) -> u64
     requires write_cursor <= read_cursor && read_cursor <= block_end && block_end <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS
     terminates by block_end - read_cursor {
     transition read_cursor < block_end {
         false -> write_cursor,
         true ->
-            match program.instructions[read_cursor].opcode == |selected_ir|::SEL_OP_NOP {
-                true -> compact_block_nops(program, read_cursor + 1u64, write_cursor, block_end),
+            match discard_instruction(program.instructions[read_cursor], live) {
+                true -> compact_block(program, read_cursor + 1u64, write_cursor, block_end, live),
                 false -> {
                     match write_cursor != read_cursor {
                         true -> {
@@ -4109,7 +4121,7 @@ machine compact_block_nops(
                         },
                         false -> {}
                     };
-                    compact_block_nops(program, read_cursor + 1u64, write_cursor + 1u64, block_end)
+                    compact_block(program, read_cursor + 1u64, write_cursor + 1u64, block_end, live)
                 }
             }
     }
@@ -4281,7 +4293,8 @@ machine rewrite_blocks_loop(
                     match block_status != |selected_ir|::REWRITE_OK {
                         true -> block_status,
                         false -> {
-                            let new_end: u64 = compact_block_nops(program, start_pos, start_pos, start_pos + inst_len);
+                            let unknown: [bool8; 0] = [];
+                            let new_end: u64 = compact_block(program, start_pos, start_pos, start_pos + inst_len, @unknown[..]);
                             match new_end >= start_pos {
                                 true -> {
                                     program.blocks[block_cursor].instructions_len = new_end - start_pos;
@@ -4433,268 +4446,47 @@ machine rewrite_blocks_loop(
     }
 }
 
-data VregUseTable {
-    used: [bool8; MAX_REWRITE_VREGS];
-    bail_out: bool8;
-}
-
-machine clear_vreg_uses(
-    table: @mutable VregUseTable
-) {
-    table.bail_out = false;
-    clear_loop(table, 0u64);
-
-    machine clear_loop(
-        target: @mutable VregUseTable,
-        slot_index: u64
-    )
-        requires slot_index <= MAX_REWRITE_VREGS
-        terminates by MAX_REWRITE_VREGS - slot_index {
-        transition slot_index < MAX_REWRITE_VREGS {
-            false -> {},
-            true -> {
-                target.used[slot_index] = false;
-                clear_loop(target, slot_index + 1u64)
-            }
-        }
-    }
-}
-
-machine opcode_is_pure_dce_candidate(
-    opcode: u8
-) -> bool8 {
-    opcode == |selected_ir|::SEL_OP_EXTEND_INTEGER_WORD || opcode == |selected_ir|::SEL_OP_MOV_IMM64 || opcode == |selected_ir|::SEL_OP_COPY_I64
-        || opcode == |selected_ir|::SEL_OP_ADD_RR || opcode == |selected_ir|::SEL_OP_ADD_RI || opcode == |selected_ir|::SEL_OP_SUB_RR || opcode == |selected_ir|::SEL_OP_SUB_RI
-        || opcode == |selected_ir|::SEL_OP_MUL_RR || opcode == |selected_ir|::SEL_OP_MNEG || opcode == |selected_ir|::SEL_OP_AND_RR || opcode == |selected_ir|::SEL_OP_AND_RI
-        || opcode == |selected_ir|::SEL_OP_AND_MASK || opcode == |selected_ir|::SEL_OP_OR_RR || opcode == |selected_ir|::SEL_OP_OR_RI || opcode == |selected_ir|::SEL_OP_XOR_RR
-        || opcode == |selected_ir|::SEL_OP_XOR_RI || opcode == |selected_ir|::SEL_OP_SHL_RR || opcode == |selected_ir|::SEL_OP_SHL_RI || opcode == |selected_ir|::SEL_OP_SHR_U_RR
-        || opcode == |selected_ir|::SEL_OP_SHR_U_RI || opcode == |selected_ir|::SEL_OP_SHR_S_RR || opcode == |selected_ir|::SEL_OP_SHR_S_RI || opcode == |selected_ir|::SEL_OP_SHIFTED_ALU_RR
-        || opcode == |selected_ir|::SEL_OP_MUL_ADD_SHIFTED || opcode == |selected_ir|::SEL_OP_ZEXT_U8 || opcode == |selected_ir|::SEL_OP_ZEXT_U16
-        || opcode == |selected_ir|::SEL_OP_ZEXT_U32 || opcode == |selected_ir|::SEL_OP_SEXT_I8 || opcode == |selected_ir|::SEL_OP_SEXT_I16 || opcode == |selected_ir|::SEL_OP_SEXT_I32
-        || opcode == |selected_ir|::SEL_OP_NEG || opcode == |selected_ir|::SEL_OP_MUL_RI || opcode == |selected_ir|::SEL_OP_ROR_RI || opcode == |selected_ir|::SEL_OP_UBFX
-        || opcode == |selected_ir|::SEL_OP_SBFX || opcode == |selected_ir|::SEL_OP_BIT_OP || opcode == |selected_ir|::SEL_OP_CSEL || opcode == |selected_ir|::SEL_OP_MAT_BOOL
-        || opcode == |selected_ir|::SEL_OP_ALPHA_COMPARE_RR || opcode == |selected_ir|::SEL_OP_ALPHA_COMPARE_RI || opcode == |selected_ir|::SEL_OP_ALPHA_BOOL_NOT
-        || opcode == |selected_ir|::SEL_OP_ALPHA_MIN_MAX
-}
-
-machine opcode_reads_left_operand(
-    opcode: u8
-) -> bool8 {
-    opcode != |selected_ir|::SEL_OP_NOP && opcode != |selected_ir|::SEL_OP_MOV_IMM64 && opcode != |selected_ir|::SEL_OP_MAT_BOOL
-}
-
-machine opcode_reads_right_operand(
-    opcode: u8
-) -> bool8 {
-    opcode == |selected_ir|::SEL_OP_TRAPPING_INTEGER || opcode == |selected_ir|::SEL_OP_SATURATING_INTEGER || opcode == |selected_ir|::SEL_OP_ADD_RR
-        || opcode == |selected_ir|::SEL_OP_SUB_RR || opcode == |selected_ir|::SEL_OP_MUL_RR || opcode == |selected_ir|::SEL_OP_MNEG || opcode == |selected_ir|::SEL_OP_DIV_RR
-        || opcode == |selected_ir|::SEL_OP_REM_RR || opcode == |selected_ir|::SEL_OP_AND_RR || opcode == |selected_ir|::SEL_OP_OR_RR || opcode == |selected_ir|::SEL_OP_XOR_RR
-        || opcode == |selected_ir|::SEL_OP_SHL_RR || opcode == |selected_ir|::SEL_OP_SHR_U_RR || opcode == |selected_ir|::SEL_OP_SHR_S_RR || opcode == |selected_ir|::SEL_OP_SHIFTED_ALU_RR
-        || opcode == |selected_ir|::SEL_OP_CMP_RR || opcode == |selected_ir|::SEL_OP_ALPHA_COMPARE_RR || opcode == |selected_ir|::SEL_OP_ALPHA_MIN_MAX
-        || opcode == |selected_ir|::SEL_OP_TEST_RR || opcode == |selected_ir|::SEL_OP_STORE_MEM || opcode == |selected_ir|::SEL_OP_MUL_ADD_SHIFTED
-        || opcode == |selected_ir|::SEL_OP_CALL_DIRECT || opcode == |selected_ir|::SEL_OP_CALL_EXTERNAL || opcode == |selected_ir|::SEL_OP_CSEL
-}
-
-machine mark_call_arguments(
-    uses: @mutable VregUseTable,
-    arguments: @[u64],
-    i: u64
-)
-    requires i <= arguments.length
-    terminates by arguments.length - i {
-    transition i < arguments.length {
-        true -> {
-            let argument: u64 = arguments[i];
-            match argument < MAX_REWRITE_VREGS {
-                true -> {
-                    uses.used[argument] = true;
-                },
-                false -> {
-                    uses.bail_out = true;
-                }
-            };
-            mark_call_arguments(uses, arguments, i + 1)
-        },
-        false -> {}
-    }
-}
-
-machine mark_block_instructions_uses(
-    program: @|selected_ir|::SelectedInstructionProgram,
-    cursor: u64,
-    block_end: u64,
-    uses: @mutable VregUseTable
-)
-    requires cursor <= block_end && block_end <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    terminates by block_end - cursor {
-    transition cursor < block_end {
-        false -> {},
-        true -> {
-            let op: u8 = program.instructions[cursor].opcode;
-            let is_call_op: bool8 = op == |selected_ir|::SEL_OP_CALL_DIRECT || op == |selected_ir|::SEL_OP_CALL_EXTERNAL;
-            match is_call_op {
-                true -> {
-                    let span: |selected_ir|::CallArgumentSpan = program.instructions[cursor].arguments;
-                    match |selected_ir|::contains_arguments(@program.arguments, span) {
-                        true -> mark_call_arguments(uses, @program.arguments.vregs[span.start..span.start + span.count], 0),
-                        false -> {
-                            uses.bail_out = true;
-                        }
-                    };
-                },
-                false -> {}
-            };
-            let left_v: u64 = program.instructions[cursor].source_left_vreg;
-            match opcode_reads_left_operand(op) && left_v < MAX_REWRITE_VREGS {
-                true -> {
-                    uses.used[left_v] = true;
-                },
-                false -> {}
-            };
-            let right_v: u64 = program.instructions[cursor].source_right_vreg;
-            match opcode_reads_right_operand(op) && right_v < MAX_REWRITE_VREGS {
-                true -> {
-                    uses.used[right_v] = true;
-                },
-                false -> {}
-            };
-            mark_block_instructions_uses(program, cursor + 1u64, block_end, uses)
-        }
-    }
-}
-
-machine mark_range_vreg_uses(
-    program: @|selected_ir|::SelectedInstructionProgram,
-    block_cursor: u64,
-    block_end: u64,
-    uses: @mutable VregUseTable
-)
-    requires block_cursor <= block_end && block_end <= |selected_ir|::MAX_SELECTED_BLOCKS
-    terminates by block_end - block_cursor {
-    transition block_cursor < block_end {
-        false -> {},
-        true -> {
-            let block_entry: |selected_ir|::SelectedBlockEntry = program.blocks[block_cursor];
-            let start_pos: u64 = block_entry.instructions_start;
-            let inst_len: u64 = block_entry.instructions_len;
-            transition start_pos <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS && inst_len <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS - start_pos {
-                false -> {
-                    uses.bail_out = true;
-                },
-                true -> {
-                    mark_block_instructions_uses(program, start_pos, start_pos + inst_len, uses);
-                    let term: |selected_ir|::SelectedTerminatorEntry = program.terminators[block_cursor];
-                    let term_reads_vreg: bool8 = term.terminator_kind == |selected_ir|::SEL_TERM_RETURN_VALUE || term.terminator_kind == |selected_ir|::SEL_TERM_COND_BRANCH
-                        || term.terminator_kind == |selected_ir|::SEL_TERM_FUSED_CMP_BRANCH || term.terminator_kind == |selected_ir|::SEL_TERM_TEST_BIT_BRANCH;
-                    match term.high_result_vreg > 0 && term.high_result_vreg < MAX_REWRITE_VREGS {
-                        true -> {
-                            uses.used[term.high_result_vreg] = true;
-                        },
-                        false -> {}
-                    };
-                    match term_reads_vreg && term.condition_vreg < MAX_REWRITE_VREGS {
-                        true -> {
-                            uses.used[term.condition_vreg] = true;
-                        },
-                        false -> {}
-                    };
-                    mark_range_vreg_uses(program, block_cursor + 1u64, block_end, uses)
-                }
-            }
-        }
-    }
-}
-
-machine sweep_block_dead_pure_ops(
-    program: @mutable |selected_ir|::SelectedInstructionProgram,
-    cursor: u64,
-    block_end: u64,
-    uses: @VregUseTable,
-    changed_so_far: bool8
-) -> bool8
-    requires cursor <= block_end && block_end <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    terminates by block_end - cursor {
-    transition cursor < block_end {
-        false -> changed_so_far,
-        true -> {
-            let op: u8 = program.instructions[cursor].opcode;
-            let dst_v: u64 = program.instructions[cursor].destination_vreg;
-            let is_dead_pure: bool8 = opcode_is_pure_dce_candidate(op) && !program.instructions[cursor].writes_flags && dst_v < MAX_REWRITE_VREGS
-                && !uses.used[dst_v];
-            match is_dead_pure {
-                true -> {
-                    program.instructions[cursor].opcode = |selected_ir|::SEL_OP_NOP;
-                },
-                false -> {}
-            };
-            sweep_block_dead_pure_ops(program, cursor + 1u64, block_end, uses, changed_so_far || is_dead_pure)
-        }
-    }
-}
-
 machine sweep_range_dead_pure_ops(
     program: @mutable |selected_ir|::SelectedInstructionProgram,
     block_cursor: u64,
     block_end: u64,
-    uses: @VregUseTable,
-    changed_so_far: bool8
-) -> bool8
+    uses: @|operands|::LiveValues
+)
     requires block_cursor <= block_end && block_end <= |selected_ir|::MAX_SELECTED_BLOCKS
     terminates by block_end - block_cursor {
     transition block_cursor < block_end {
-        false -> changed_so_far,
+        false -> {},
         true -> {
             let block_entry: |selected_ir|::SelectedBlockEntry = program.blocks[block_cursor];
             let start_pos: u64 = block_entry.instructions_start;
             let inst_len: u64 = block_entry.instructions_len;
             transition start_pos <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS && inst_len <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS - start_pos {
-                false -> changed_so_far,
+                false -> {},
                 true -> {
-                    let block_changed: bool8 = sweep_block_dead_pure_ops(program, start_pos, start_pos + inst_len, uses, false);
-                    match block_changed {
+                    let new_end: u64 = compact_block(program, start_pos, start_pos, start_pos + inst_len, @uses.used[..]);
+                    match new_end >= start_pos {
                         true -> {
-                            let new_end: u64 = compact_block_nops(program, start_pos, start_pos, start_pos + inst_len);
-                            match new_end >= start_pos {
-                                true -> {
-                                    program.blocks[block_cursor].instructions_len = new_end - start_pos;
-                                },
-                                false -> {}
-                            };
+                            program.blocks[block_cursor].instructions_len = new_end - start_pos;
                         },
                         false -> {}
                     };
-                    sweep_range_dead_pure_ops(program, block_cursor + 1u64, block_end, uses, changed_so_far || block_changed)
+                    sweep_range_dead_pure_ops(program, block_cursor + 1u64, block_end, uses)
                 }
             }
         }
     }
 }
 
-machine run_dce_passes_on_range(
+machine eliminate_in_range(
     program: @mutable |selected_ir|::SelectedInstructionProgram,
-    block_start: u64,
-    block_end: u64,
-    remaining_passes: u64,
-    uses: @mutable VregUseTable
+    first: u64,
+    limit: u64,
+    live: @mutable |operands|::LiveValues
 )
-    requires block_start <= block_end && block_end <= |selected_ir|::MAX_SELECTED_BLOCKS
-    terminates by remaining_passes {
-    transition remaining_passes > 0u64 {
+    requires first <= limit && limit <= |selected_ir|::MAX_SELECTED_BLOCKS {
+    match |operands|::trace_uses(program, first, limit, live) {
         false -> {},
-        true -> {
-            clear_vreg_uses(uses);
-            mark_range_vreg_uses(program, block_start, block_end, uses);
-            match uses.bail_out {
-                true -> {},
-                false -> {
-                    let removed_any: bool8 = sweep_range_dead_pure_ops(program, block_start, block_end, uses, false);
-                    match removed_any {
-                        true -> run_dce_passes_on_range(program, block_start, block_end, remaining_passes - 1u64, uses),
-                        false -> {}
-                    }
-                }
-            }
-        }
+        true -> sweep_range_dead_pure_ops(program, first, limit, live)
     }
 }
 
@@ -4731,8 +4523,8 @@ machine block_insts_read_vreg(
                 target_vreg,
                 0
             ));
-            let reads_left: bool8 = opcode_reads_left_operand(inst.opcode) && inst.source_left_vreg == target_vreg;
-            let reads_right: bool8 = opcode_reads_right_operand(inst.opcode) && inst.source_right_vreg == target_vreg;
+            let reads_left: bool8 = |operands|::opcode_reads_left_operand(inst.opcode) && inst.source_left_vreg == target_vreg;
+            let reads_right: bool8 = |operands|::opcode_reads_right_operand(inst.opcode) && inst.source_right_vreg == target_vreg;
             transition reads_call || reads_left || reads_right {
                 true -> true,
                 false -> block_insts_read_vreg(program, cursor + 1u64, block_end, target_vreg)
@@ -5005,7 +4797,7 @@ machine dce_functions_loop(
     func_cursor: u64,
     func_limit: u64,
     block_limit: u64,
-    uses: @mutable VregUseTable
+    uses: @mutable |operands|::LiveValues
 )
     requires func_cursor <= func_limit && func_limit <= |selected_ir|::MAX_SELECTED_FUNCTIONS && block_limit <= |selected_ir|::MAX_SELECTED_BLOCKS
     terminates by func_limit - func_cursor {
@@ -5017,7 +4809,7 @@ machine dce_functions_loop(
             let block_len: u64 = func_entry.blocks_len;
             transition block_start <= block_limit && block_len <= block_limit - block_start {
                 true -> {
-                    run_dce_passes_on_range(program, block_start, block_start + block_len, 4u64, uses);
+                    eliminate_in_range(program, block_start, block_start + block_len, uses);
                     fuse_trailing_and_branches_in_range(program, block_start, block_start, block_start + block_len);
                     dce_functions_loop(program, func_cursor + 1u64, func_limit, block_limit, uses)
                 },
@@ -5037,7 +4829,7 @@ public machine eliminate_dead_pure_instructions(
             transition block_limit <= |selected_ir|::MAX_SELECTED_BLOCKS {
                 false -> record_rewrite_refusal(program, |selected_ir|::REWRITE_REFUSAL_INVALID_SPAN, block_limit),
                 true -> {
-                    mutable uses: VregUseTable;
+                    mutable uses: |operands|::LiveValues;
                     let func_count: u64 = program.function_count;
                     let has_function_spans: bool8 = func_count > 0u64 && func_count <= |selected_ir|::MAX_SELECTED_FUNCTIONS && program.functions[0u64].blocks_len > 0u64;
                     transition has_function_spans && func_count <= |selected_ir|::MAX_SELECTED_FUNCTIONS {
@@ -5046,7 +4838,7 @@ public machine eliminate_dead_pure_instructions(
                             |selected_ir|::REWRITE_OK
                         },
                         false -> {
-                            run_dce_passes_on_range(program, 0u64, block_limit, 4u64, @mutable uses);
+                            eliminate_in_range(program, 0u64, block_limit, @mutable uses);
                             |selected_ir|::REWRITE_OK
                         }
                     }

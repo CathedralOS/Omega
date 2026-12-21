@@ -1,0 +1,305 @@
+// A result can have several definitions in a selected function. Index
+// every removable producer, then visit its inputs only when the result
+// reaches an effect or a terminator. A cycle alone supplies no root.
+use {native_selected_instructions}/selected_instruction_program.omg as selected_ir;
+
+const REGISTERS: u64 = |selected_ir|::MAX_SELECTED_VREGS;
+const INSTRUCTIONS: u64 = |selected_ir|::MAX_SELECTED_INSTRUCTIONS;
+
+public data LiveValues {
+    used: [bool8; REGISTERS];
+}
+
+data Definition [copy] {
+    instruction: u64;
+    previous: u64;
+}
+
+data Trace {
+    // One-based links. A new definition only links to an earlier row.
+    head: [u64; REGISTERS];
+    definitions: [Definition; INSTRUCTIONS];
+    count: u64;
+    pending: [u64; REGISTERS];
+    end: u64;
+    invalid: bool8;
+}
+
+machine opcode_is_pure_dce_candidate(
+    opcode: u8
+) -> bool8 {
+    opcode == |selected_ir|::SEL_OP_EXTEND_INTEGER_WORD || opcode == |selected_ir|::SEL_OP_MOV_IMM64 || opcode == |selected_ir|::SEL_OP_COPY_I64
+        || opcode == |selected_ir|::SEL_OP_ADD_RR || opcode == |selected_ir|::SEL_OP_ADD_RI || opcode == |selected_ir|::SEL_OP_SUB_RR || opcode == |selected_ir|::SEL_OP_SUB_RI
+        || opcode == |selected_ir|::SEL_OP_MUL_RR || opcode == |selected_ir|::SEL_OP_MNEG || opcode == |selected_ir|::SEL_OP_AND_RR || opcode == |selected_ir|::SEL_OP_AND_RI
+        || opcode == |selected_ir|::SEL_OP_AND_MASK || opcode == |selected_ir|::SEL_OP_OR_RR || opcode == |selected_ir|::SEL_OP_OR_RI || opcode == |selected_ir|::SEL_OP_XOR_RR
+        || opcode == |selected_ir|::SEL_OP_XOR_RI || opcode == |selected_ir|::SEL_OP_SHL_RR || opcode == |selected_ir|::SEL_OP_SHL_RI || opcode == |selected_ir|::SEL_OP_SHR_U_RR
+        || opcode == |selected_ir|::SEL_OP_SHR_U_RI || opcode == |selected_ir|::SEL_OP_SHR_S_RR || opcode == |selected_ir|::SEL_OP_SHR_S_RI || opcode == |selected_ir|::SEL_OP_SHIFTED_ALU_RR
+        || opcode == |selected_ir|::SEL_OP_MUL_ADD_SHIFTED || opcode == |selected_ir|::SEL_OP_ZEXT_U8 || opcode == |selected_ir|::SEL_OP_ZEXT_U16
+        || opcode == |selected_ir|::SEL_OP_ZEXT_U32 || opcode == |selected_ir|::SEL_OP_SEXT_I8 || opcode == |selected_ir|::SEL_OP_SEXT_I16 || opcode == |selected_ir|::SEL_OP_SEXT_I32
+        || opcode == |selected_ir|::SEL_OP_NEG || opcode == |selected_ir|::SEL_OP_MUL_RI || opcode == |selected_ir|::SEL_OP_ROR_RI || opcode == |selected_ir|::SEL_OP_UBFX
+        || opcode == |selected_ir|::SEL_OP_SBFX || opcode == |selected_ir|::SEL_OP_BIT_OP || opcode == |selected_ir|::SEL_OP_CSEL || opcode == |selected_ir|::SEL_OP_MAT_BOOL
+        || opcode == |selected_ir|::SEL_OP_ALPHA_COMPARE_RR || opcode == |selected_ir|::SEL_OP_ALPHA_COMPARE_RI || opcode == |selected_ir|::SEL_OP_ALPHA_BOOL_NOT
+        || opcode == |selected_ir|::SEL_OP_ALPHA_MIN_MAX
+}
+
+public machine opcode_reads_left_operand(
+    opcode: u8
+) -> bool8 {
+    opcode != |selected_ir|::SEL_OP_NOP && opcode != |selected_ir|::SEL_OP_MOV_IMM64 && opcode != |selected_ir|::SEL_OP_MAT_BOOL
+}
+
+public machine opcode_reads_right_operand(
+    opcode: u8
+) -> bool8 {
+    opcode == |selected_ir|::SEL_OP_TRAPPING_INTEGER || opcode == |selected_ir|::SEL_OP_SATURATING_INTEGER || opcode == |selected_ir|::SEL_OP_ADD_RR
+        || opcode == |selected_ir|::SEL_OP_SUB_RR || opcode == |selected_ir|::SEL_OP_MUL_RR || opcode == |selected_ir|::SEL_OP_MNEG || opcode == |selected_ir|::SEL_OP_DIV_RR
+        || opcode == |selected_ir|::SEL_OP_REM_RR || opcode == |selected_ir|::SEL_OP_AND_RR || opcode == |selected_ir|::SEL_OP_OR_RR || opcode == |selected_ir|::SEL_OP_XOR_RR
+        || opcode == |selected_ir|::SEL_OP_SHL_RR || opcode == |selected_ir|::SEL_OP_SHR_U_RR || opcode == |selected_ir|::SEL_OP_SHR_S_RR || opcode == |selected_ir|::SEL_OP_SHIFTED_ALU_RR
+        || opcode == |selected_ir|::SEL_OP_CMP_RR || opcode == |selected_ir|::SEL_OP_ALPHA_COMPARE_RR || opcode == |selected_ir|::SEL_OP_ALPHA_MIN_MAX
+        || opcode == |selected_ir|::SEL_OP_TEST_RR || opcode == |selected_ir|::SEL_OP_STORE_MEM || opcode == |selected_ir|::SEL_OP_MUL_ADD_SHIFTED
+        || opcode == |selected_ir|::SEL_OP_CALL_DIRECT || opcode == |selected_ir|::SEL_OP_CALL_EXTERNAL || opcode == |selected_ir|::SEL_OP_CSEL
+}
+
+public machine removable(
+    inst: |selected_ir|::SelectedInstructionEntry
+) -> bool8 {
+    opcode_is_pure_dce_candidate(inst.opcode) && !inst.writes_flags && inst.destination_vreg < REGISTERS
+}
+
+machine reset(
+    trace: @mutable Trace,
+    live: @mutable LiveValues,
+    i: u64
+)
+    requires i <= REGISTERS
+    terminates by REGISTERS - i {
+    transition i < REGISTERS {
+        false -> {},
+        true -> {
+            live.used[i] = false;
+            trace.head[i] = 0;
+            reset(trace, live, i + 1)
+        }
+    }
+}
+
+machine mark(
+    trace: @mutable Trace,
+    live: @mutable LiveValues,
+    reg: u64
+) {
+    transition reg < REGISTERS {
+        false -> {
+            trace.invalid = true;
+        },
+        true -> {
+            let end: u64 = trace.end;
+            transition {
+                live.used[reg] -> {},
+                end < REGISTERS -> {
+                    live.used[reg] = true;
+                    trace.pending[end] = reg;
+                    trace.end = end + 1;
+                },
+                _ -> {
+                    trace.invalid = true;
+                }
+            }
+        }
+    }
+}
+
+machine mark_inputs(
+    trace: @mutable Trace,
+    live: @mutable LiveValues,
+    inst: |selected_ir|::SelectedInstructionEntry
+) {
+    match opcode_reads_left_operand(inst.opcode) {
+        true -> mark(trace, live, inst.source_left_vreg),
+        false -> {}
+    };
+    match opcode_reads_right_operand(inst.opcode) {
+        true -> mark(trace, live, inst.source_right_vreg),
+        false -> {}
+    }
+}
+
+machine mark_call_arguments(
+    trace: @mutable Trace,
+    live: @mutable LiveValues,
+    arguments: @[u64],
+    i: u64
+)
+    requires i <= arguments.length
+    terminates by arguments.length - i {
+    transition i < arguments.length {
+        true -> {
+            mark(trace, live, arguments[i]);
+            mark_call_arguments(trace, live, arguments, i + 1)
+        },
+        false -> {}
+    }
+}
+
+machine index_instructions(
+    program: @|selected_ir|::SelectedInstructionProgram,
+    trace: @mutable Trace,
+    live: @mutable LiveValues,
+    cursor: u64,
+    end: u64
+)
+    requires cursor <= end && end <= INSTRUCTIONS
+    terminates by end - cursor {
+    transition cursor < end {
+        false -> {},
+        true -> {
+            let inst: |selected_ir|::SelectedInstructionEntry = program.instructions[cursor];
+            let dst: u64 = inst.destination_vreg;
+            let row: u64 = trace.count;
+            match {
+                !removable(inst) -> {
+                    mark_inputs(trace, live, inst);
+                    match inst.opcode == |selected_ir|::SEL_OP_CALL_DIRECT || inst.opcode == |selected_ir|::SEL_OP_CALL_EXTERNAL {
+                        false -> {},
+                        true -> {
+                            let span: |selected_ir|::CallArgumentSpan = inst.arguments;
+                            match |selected_ir|::contains_arguments(@program.arguments, span) {
+                                true -> mark_call_arguments(trace, live, @program.arguments.vregs[span.start..span.start + span.count], 0),
+                                false -> {
+                                    trace.invalid = true;
+                                }
+                            }
+                        }
+                    }
+                },
+                dst < REGISTERS && row < INSTRUCTIONS -> {
+                    let previous: u64 = trace.head[dst];
+                    trace.definitions[row] = Definition { instruction: cursor, previous: previous };
+                    trace.head[dst] = row + 1;
+                    trace.count = row + 1;
+                },
+                _ -> {
+                    trace.invalid = true;
+                }
+            };
+            index_instructions(program, trace, live, cursor + 1, end)
+        }
+    }
+}
+
+machine index_blocks(
+    program: @|selected_ir|::SelectedInstructionProgram,
+    block_cursor: u64,
+    block_end: u64,
+    trace: @mutable Trace,
+    live: @mutable LiveValues
+)
+    requires block_cursor <= block_end && block_end <= |selected_ir|::MAX_SELECTED_BLOCKS
+    terminates by block_end - block_cursor {
+    transition block_cursor < block_end {
+        false -> {},
+        true -> {
+            let block_entry: |selected_ir|::SelectedBlockEntry = program.blocks[block_cursor];
+            let start_pos: u64 = block_entry.instructions_start;
+            let inst_len: u64 = block_entry.instructions_len;
+            transition start_pos <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS && inst_len <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS - start_pos {
+                false -> {
+                    trace.invalid = true;
+                },
+                true -> {
+                    index_instructions(program, trace, live, start_pos, start_pos + inst_len);
+                    let term: |selected_ir|::SelectedTerminatorEntry = program.terminators[block_cursor];
+                    let term_reads_vreg: bool8 = term.terminator_kind == |selected_ir|::SEL_TERM_RETURN_VALUE || term.terminator_kind == |selected_ir|::SEL_TERM_COND_BRANCH
+                        || term.terminator_kind == |selected_ir|::SEL_TERM_FUSED_CMP_BRANCH || term.terminator_kind == |selected_ir|::SEL_TERM_TEST_BIT_BRANCH;
+                    match term.high_result_vreg > 0 {
+                        true -> {
+                            mark(trace, live, term.high_result_vreg);
+                        },
+                        false -> {}
+                    };
+                    match term_reads_vreg {
+                        true -> {
+                            mark(trace, live, term.condition_vreg);
+                        },
+                        false -> {}
+                    };
+                    index_blocks(program, block_cursor + 1u64, block_end, trace, live)
+                }
+            }
+        }
+    }
+}
+
+machine follow_definitions(
+    program: @|selected_ir|::SelectedInstructionProgram,
+    trace: @mutable Trace,
+    live: @mutable LiveValues,
+    link: u64
+)
+    terminates by link {
+    transition {
+        link == 0 -> {},
+        link <= INSTRUCTIONS -> {
+            let row: Definition = trace.definitions[link - 1];
+            let slot: u64 = row.instruction;
+            let previous: u64 = row.previous;
+            transition slot < INSTRUCTIONS && previous < link {
+                false -> {
+                    trace.invalid = true;
+                },
+                true -> {
+                    mark_inputs(trace, live, program.instructions[slot]);
+                    follow_definitions(program, trace, live, previous)
+                }
+            }
+        },
+        _ -> {
+            trace.invalid = true;
+        }
+    }
+}
+
+// Each register is queued at most once, including when several users
+// share a producer or a block feeds an earlier block.
+machine visit(
+    program: @|selected_ir|::SelectedInstructionProgram,
+    trace: @mutable Trace,
+    live: @mutable LiveValues,
+    i: u64
+)
+    requires i <= REGISTERS
+    terminates by REGISTERS - i {
+    transition i < REGISTERS && i < trace.end && !trace.invalid {
+        false -> {},
+        true -> {
+            let reg: u64 = trace.pending[i];
+            transition reg < REGISTERS {
+                false -> {
+                    trace.invalid = true;
+                },
+                true -> {
+                    let link: u64 = trace.head[reg];
+                    follow_definitions(program, trace, live, link);
+                    visit(program, trace, live, i + 1)
+                }
+            }
+        }
+    }
+}
+
+public machine trace_uses(
+    program: @|selected_ir|::SelectedInstructionProgram,
+    first: u64,
+    limit: u64,
+    live: @mutable LiveValues
+) -> bool8
+    requires first <= limit && limit <= |selected_ir|::MAX_SELECTED_BLOCKS {
+    mutable trace: Trace;
+    trace.count = 0;
+    trace.end = 0;
+    trace.invalid = false;
+    reset(@mutable trace, live, 0);
+    index_blocks(program, first, limit, @mutable trace, live);
+    visit(program, @mutable trace, live, 0);
+    !trace.invalid
+}
