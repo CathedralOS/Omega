@@ -1,19 +1,9 @@
-/*
-source-to-psi/driver/build_imports_and_source_activation/deferred_build_imports.omg:
-1:1 Omega port of deferred Build import indexing and declaration-span requirement
-checks from:
-- `source-rust/subsystems/compiler/source-to-psi/driver/compile_build/imports.rs`
-
-Zero `terminates?`: every binary search and traversal carries a proved
-`terminates by` bound.
-*/
-
+// Pending Build imports are indexed by declaration span. Resolve every
+// required declaration, reporting each missing import once in source order.
 public const IMPORT_STATUS_OK: u8 = 0u8;
 public const IMPORT_STATUS_EMPTY_DECLARATIONS: u8 = 1u8;
 public const IMPORT_STATUS_MISSING_IMPORT: u8 = 2u8;
 public const IMPORT_STATUS_CAPACITY_EXCEEDED: u8 = 3u8;
-
-public const MAX_MISSING_IMPORTS: u64 = 16u64;
 
 public data DeclarationSpanKey [copy] {
     source_id: u64;
@@ -24,12 +14,6 @@ public data DeclarationSpanKey [copy] {
 public data DeclarationImportLink [copy] {
     span_key: DeclarationSpanKey;
     import_index: u64;
-}
-
-public data MissingImportReport [copy] {
-    status: u8;
-    count: u64;
-    import_indices: [u64; 16];
 }
 
 public machine span_key_equal(
@@ -470,16 +454,4 @@ public machine require_deferred_build_imports_into(
             }
         }
     }
-}
-
-public machine require_deferred_build_imports(
-    sorted_links: @[DeclarationImportLink],
-    required_declarations: @[DeclarationSpanKey],
-    report: @mutable MissingImportReport
-) -> u8
-    reaches none {
-    let outcome: MissingImportOutcome = require_deferred_build_imports_into(sorted_links, required_declarations, @mutable report.import_indices[..]);
-    report.status = outcome.status;
-    report.count = outcome.count;
-    outcome.status
 }

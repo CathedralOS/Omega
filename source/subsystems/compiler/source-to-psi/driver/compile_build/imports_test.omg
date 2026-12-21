@@ -1,8 +1,6 @@
-use deferred_build_imports.omg as imports;
-use source_activation.omg as activation;
-use build_imports_and_source_activation_entrypoints.omg as ep;
+use imports.omg;
 
-public trait CompilerDriverBuildImportsAndSourceActivationTests {
+public trait DeferredBuildImportTests {
     machine run()
         crashes? Trap;
 }
@@ -21,7 +19,7 @@ machine require_true(
 }
 
 public machine test_deferred_build_imports_binary_search_and_dedup()
-    satisfies CompilerDriverBuildImportsAndSourceActivationTests::run
+    satisfies DeferredBuildImportTests::run
     crashes? Trap {
     let bad_counts: [u64; 2] = [2u64, 0u64];
     require_true(|imports|::check_pending_imports_have_declarations(bad_counts[0u64..2u64]) == |imports|::IMPORT_STATUS_EMPTY_DECLARATIONS);
@@ -43,9 +41,13 @@ public machine test_deferred_build_imports_binary_search_and_dedup()
 
     // Unrelated declaration passes
     let ok_decls: [|imports|::DeclarationSpanKey; 1] = [|imports|::DeclarationSpanKey { source_id: 0u64, span_start: 99u64, span_end: 105u64 }];
-    mutable ok_report: |imports|::MissingImportReport;
-    let ok_status: u8 = |imports|::require_deferred_build_imports(sorted_links[0u64..3u64], ok_decls[0u64..1u64], @mutable ok_report);
-    require_true(ok_status == |imports|::IMPORT_STATUS_OK && ok_report.count == 0u64);
+    mutable ok_indices: [u64; 2];
+    let ok_report: |imports|::MissingImportOutcome = |imports|::require_deferred_build_imports_into(
+        sorted_links[0u64..3u64],
+        ok_decls[0u64..1u64],
+        @mutable ok_indices[..]
+    );
+    require_true(ok_report.status == |imports|::IMPORT_STATUS_OK && ok_report.count == 0u64);
 
     // Multiple spans referencing import 0 plus one referencing import 1 produce sorted unique [0, 1]
     let missing_decls: [|imports|::DeclarationSpanKey; 3] = [
@@ -53,145 +55,33 @@ public machine test_deferred_build_imports_binary_search_and_dedup()
         |imports|::DeclarationSpanKey { source_id: 0u64, span_start: 30u64, span_end: 40u64 },
         |imports|::DeclarationSpanKey { source_id: 0u64, span_start: 10u64, span_end: 20u64 }
     ];
-    mutable miss_report: |imports|::MissingImportReport;
-    let miss_status: u8 = |imports|::require_deferred_build_imports(sorted_links[0u64..3u64], missing_decls[0u64..3u64], @mutable miss_report);
-    require_true(miss_status == |imports|::IMPORT_STATUS_MISSING_IMPORT && miss_report.count == 2u64);
-    require_true(miss_report.import_indices[0u64] == 0u64 && miss_report.import_indices[1u64] == 1u64);
-}
-
-public machine test_source_activation_compatibility_and_best_overlap_selection()
-    satisfies CompilerDriverBuildImportsAndSourceActivationTests::run
-    crashes? Trap {
-    let candidates: [|activation|::RetainedSnapshotCandidate; 4] = [
-        // Wrong purpose (Build vs Product) -> rejected at fast-path check
-        |activation|::RetainedSnapshotCandidate {
-            snapshot_id: 1u64,
-            purpose: |activation|::PURPOSE_BUILD,
-            build_helper_identity_id: 10u64,
-            retains_source_storage: true,
-            overlapping_non_root_count: 50u64,
-            added_file_shares_checked_instance: false,
-            bindings_identical: true,
-            per_file_bindings_match: true,
-            product_aliases_match: true,
-            declaration_authority_current: true,
-            prechecks_rejoin_ok: true,
-            has_deferred_body: false,
-            has_unselected_reference: false
-        },
-        // Compatible with 5 files
-        |activation|::RetainedSnapshotCandidate {
-            snapshot_id: 2u64,
-            purpose: |activation|::PURPOSE_PRODUCT,
-            build_helper_identity_id: 10u64,
-            retains_source_storage: true,
-            overlapping_non_root_count: 5u64,
-            added_file_shares_checked_instance: false,
-            bindings_identical: true,
-            per_file_bindings_match: false,
-            product_aliases_match: true,
-            declaration_authority_current: true,
-            prechecks_rejoin_ok: true,
-            has_deferred_body: false,
-            has_unselected_reference: false
-        },
-        // Compatible with 12 files -> should win
-        |activation|::RetainedSnapshotCandidate {
-            snapshot_id: 3u64,
-            purpose: |activation|::PURPOSE_PRODUCT,
-            build_helper_identity_id: 10u64,
-            retains_source_storage: true,
-            overlapping_non_root_count: 12u64,
-            added_file_shares_checked_instance: false,
-            bindings_identical: false,
-            per_file_bindings_match: true,
-            product_aliases_match: true,
-            declaration_authority_current: true,
-            prechecks_rejoin_ok: true,
-            has_deferred_body: false,
-            has_unselected_reference: false
-        },
-        // Larger overlap (20 files) but references unselected source -> skipped
-        |activation|::RetainedSnapshotCandidate {
-            snapshot_id: 4u64,
-            purpose: |activation|::PURPOSE_PRODUCT,
-            build_helper_identity_id: 10u64,
-            retains_source_storage: true,
-            overlapping_non_root_count: 20u64,
-            added_file_shares_checked_instance: false,
-            bindings_identical: true,
-            per_file_bindings_match: true,
-            product_aliases_match: true,
-            declaration_authority_current: true,
-            prechecks_rejoin_ok: true,
-            has_deferred_body: false,
-            has_unselected_reference: true
-        }
-    ];
-
-    require_true(|activation|::check_snapshot_compatibility(|activation|::PURPOSE_PRODUCT, 10u64, candidates[0u64]) == |activation|::COMPAT_BUILD_HELPER_SELECTION);
-    let selected: |activation|::SourceActivationSelection = |activation|::select_best_retained_snapshot(
-        |activation|::PURPOSE_PRODUCT,
-        10u64,
-        candidates[0u64..4u64]
+    mutable miss_indices: [u64; 2];
+    let miss_report: |imports|::MissingImportOutcome = |imports|::require_deferred_build_imports_into(
+        sorted_links[0u64..3u64],
+        missing_decls[0u64..3u64],
+        @mutable miss_indices[..]
     );
-    require_true(selected.found && selected.selected_snapshot_id == 3u64 && selected.selected_overlap_count == 12u64);
+    require_true(miss_report.status == |imports|::IMPORT_STATUS_MISSING_IMPORT && miss_report.count == 2u64);
+    require_true(miss_indices[0u64] == 0u64 && miss_indices[1u64] == 1u64);
 }
 
-public machine test_wired_all_build_imports_and_source_activation_entrypoints()
-    satisfies CompilerDriverBuildImportsAndSourceActivationTests::run
+public machine test_declaration_span_order_and_empty_imports()
+    satisfies DeferredBuildImportTests::run
     crashes? Trap {
-    // deferred_build_imports.omg through facade
     let k1: |imports|::DeclarationSpanKey = |imports|::DeclarationSpanKey { source_id: 1u64, span_start: 10u64, span_end: 20u64 };
     let k2: |imports|::DeclarationSpanKey = |imports|::DeclarationSpanKey { source_id: 1u64, span_start: 30u64, span_end: 40u64 };
-    require_true(|ep|::span_key_equal(k1, k1));
-    require_true(!|ep|::span_key_equal(k1, k2));
-    require_true(|ep|::span_key_less(k1, k2));
-    require_true(!|ep|::span_key_less(k2, k1));
+    require_true(|imports|::span_key_equal(k1, k1));
+    require_true(!|imports|::span_key_equal(k1, k2));
+    require_true(|imports|::span_key_less(k1, k2));
+    require_true(!|imports|::span_key_less(k2, k1));
     let good_counts: [u64; 2] = [1u64, 2u64];
     let bad_counts: [u64; 2] = [1u64, 0u64];
-    require_true(|ep|::check_pending_imports_have_declarations(@good_counts[..]) == |imports|::IMPORT_STATUS_OK);
-    require_true(|ep|::check_pending_imports_have_declarations(@bad_counts[..]) == |imports|::IMPORT_STATUS_EMPTY_DECLARATIONS);
-
-    // source_activation.omg through facade
-    let cand_ok: |activation|::RetainedSnapshotCandidate = |activation|::RetainedSnapshotCandidate {
-        snapshot_id: 7u64,
-        purpose: |activation|::PURPOSE_PRODUCT,
-        build_helper_identity_id: 10u64,
-        retains_source_storage: true,
-        overlapping_non_root_count: 5u64,
-        added_file_shares_checked_instance: false,
-        bindings_identical: true,
-        per_file_bindings_match: true,
-        product_aliases_match: true,
-        declaration_authority_current: true,
-        prechecks_rejoin_ok: true,
-        has_deferred_body: false,
-        has_unselected_reference: false
-    };
-    let cand_bad: |activation|::RetainedSnapshotCandidate = |activation|::RetainedSnapshotCandidate {
-        snapshot_id: 8u64,
-        purpose: |activation|::PURPOSE_PRODUCT,
-        build_helper_identity_id: 99u64,
-        retains_source_storage: true,
-        overlapping_non_root_count: 50u64,
-        added_file_shares_checked_instance: false,
-        bindings_identical: true,
-        per_file_bindings_match: true,
-        product_aliases_match: true,
-        declaration_authority_current: true,
-        prechecks_rejoin_ok: true,
-        has_deferred_body: false,
-        has_unselected_reference: false
-    };
-    let cands: [|activation|::RetainedSnapshotCandidate; 2] = [cand_bad, cand_ok];
-    require_true(|ep|::check_snapshot_compatibility(|activation|::PURPOSE_PRODUCT, 10u64, cand_bad) == |activation|::COMPAT_BUILD_HELPER_SELECTION);
-    let sel: |activation|::SourceActivationSelection = |ep|::select_best_retained_snapshot(|activation|::PURPOSE_PRODUCT, 10u64, @cands[..]);
-    require_true(sel.found && sel.selected_snapshot_id == 7u64);
+    require_true(|imports|::check_pending_imports_have_declarations(@good_counts[..]) == |imports|::IMPORT_STATUS_OK);
+    require_true(|imports|::check_pending_imports_have_declarations(@bad_counts[..]) == |imports|::IMPORT_STATUS_EMPTY_DECLARATIONS);
 }
 
-public machine test_require_deferred_build_imports_into_exceed_legacy_16_cap()
-    satisfies CompilerDriverBuildImportsAndSourceActivationTests::run
+public machine test_deferred_imports_with_wide_and_short_output_slices()
+    satisfies DeferredBuildImportTests::run
     crashes? Trap {
     mutable links: [|imports|::DeclarationImportLink; 24];
     mutable req_decls: [|imports|::DeclarationSpanKey; 26];
@@ -205,17 +95,13 @@ public machine test_require_deferred_build_imports_into_exceed_legacy_16_cap()
     require_true(ok_outcome.status == |imports|::IMPORT_STATUS_MISSING_IMPORT && ok_outcome.count == 24u64);
     require_true(out_indices[0u64] == 0u64 && out_indices[23u64] == 23u64);
 
-    // Undersized 23-slot slice and legacy fixed-16 wrapper both fail closed.
+    // The 23-slot slice cannot hold all 24 distinct indices.
     let short_outcome: |imports|::MissingImportOutcome = |imports|::require_deferred_build_imports_into(
         @links[..],
         @req_decls[..],
         @mutable out_indices[0u64..23u64]
     );
     require_true(short_outcome.status == |imports|::IMPORT_STATUS_CAPACITY_EXCEEDED && short_outcome.count == 23u64);
-
-    mutable legacy_report: |imports|::MissingImportReport;
-    require_true(|imports|::require_deferred_build_imports(@links[..], @req_decls[..], @mutable legacy_report) == |imports|::IMPORT_STATUS_CAPACITY_EXCEEDED);
-    require_true(legacy_report.count == 16u64);
 
     machine fill_links_and_decls(
         links: @mutable [|imports|::DeclarationImportLink],
@@ -239,7 +125,7 @@ public machine test_require_deferred_build_imports_into_exceed_legacy_16_cap()
 }
 
 public machine test_require_deferred_build_imports_heapsort_and_tight_buffer_compaction()
-    satisfies CompilerDriverBuildImportsAndSourceActivationTests::run
+    satisfies DeferredBuildImportTests::run
     crashes? Trap {
     // 128 sorted declaration-import links mapping 64 spans (each linked twice) to 64 unique imports
     // in reverse order, exercising full in-place heapsort + dedup and tight-buffer compaction.
@@ -252,25 +138,25 @@ public machine test_require_deferred_build_imports_heapsort_and_tight_buffer_com
 
     // 1. Generous 128-slot buffer collects unsorted stream and compacts via final heapsort + dedup.
     mutable wide_out: [u64; 128];
-    let wide_outcome: |imports|::MissingImportOutcome = |ep|::require_deferred_build_imports_into(@rev_links[..], @req_decls[..], @mutable wide_out[..]);
+    let wide_outcome: |imports|::MissingImportOutcome = |imports|::require_deferred_build_imports_into(@rev_links[..], @req_decls[..], @mutable wide_out[..]);
     require_true(wide_outcome.status == |imports|::IMPORT_STATUS_MISSING_IMPORT && wide_outcome.count == 64u64);
     verify_range_u64(@wide_out[..], 64u64, 0u64);
 
     // 2. Tight 64-slot buffer triggers on-demand compaction + binary-search dedup at 100% capacity.
     mutable tight_out: [u64; 64];
-    let tight_outcome: |imports|::MissingImportOutcome = |ep|::require_deferred_build_imports_into(@rev_links[..], @req_decls[..], @mutable tight_out[..]);
+    let tight_outcome: |imports|::MissingImportOutcome = |imports|::require_deferred_build_imports_into(@rev_links[..], @req_decls[..], @mutable tight_out[..]);
     require_true(tight_outcome.status == |imports|::IMPORT_STATUS_MISSING_IMPORT && tight_outcome.count == 64u64);
     verify_range_u64(@tight_out[..], 64u64, 0u64);
 
     // 3. Strictly-ascending input hits O(N) zero-sort fast path.
     mutable asc_out: [u64; 64];
-    let asc_outcome: |imports|::MissingImportOutcome = |ep|::require_deferred_build_imports_into(@asc_links[..], @asc_decls[..], @mutable asc_out[..]);
+    let asc_outcome: |imports|::MissingImportOutcome = |imports|::require_deferred_build_imports_into(@asc_links[..], @asc_decls[..], @mutable asc_out[..]);
     require_true(asc_outcome.status == |imports|::IMPORT_STATUS_MISSING_IMPORT && asc_outcome.count == 64u64);
     verify_range_u64(@asc_out[..], 64u64, 0u64);
 
     // 4. Negative twin: undersized 63-slot buffer fails closed after compacting duplicates.
     mutable short_out: [u64; 63];
-    let short_outcome: |imports|::MissingImportOutcome = |ep|::require_deferred_build_imports_into(@rev_links[..], @req_decls[..], @mutable short_out[..]);
+    let short_outcome: |imports|::MissingImportOutcome = |imports|::require_deferred_build_imports_into(@rev_links[..], @req_decls[..], @mutable short_out[..]);
     require_true(short_outcome.status == |imports|::IMPORT_STATUS_CAPACITY_EXCEEDED && short_outcome.count == 63u64);
 
     machine fill_reverse_inputs(
