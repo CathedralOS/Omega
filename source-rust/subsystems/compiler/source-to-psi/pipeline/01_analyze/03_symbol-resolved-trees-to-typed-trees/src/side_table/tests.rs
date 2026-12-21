@@ -1316,6 +1316,21 @@ fn const_implementation_arguments_preserve_identity_at_destinations() {
 }
 
 #[test]
+fn selected_machine_application_records_the_nested_builtin_operand() {
+    let source = "
+        data Callback = machine(value: u64) -> u64;
+        machine selected<T, const Salt: u64>(value: T) -> T { value }
+        machine invoke<const Target: Callback>() -> u64 { Target(1u64) }
+        machine main() -> u64 { invoke::<selected<u64, 7>>() }
+    ";
+    let program = parse_resolve_and_type(source);
+    assert!(program.is_ok(), "{:?}", program.typing_diagnostics());
+    let start = source.find("u64, 7").unwrap();
+    let operand = SourceSpan::new(SourceId(1), Span::new(start, start + 3));
+    assert_eq!(program.typed.builtin_operand(operand), Some(TypeId::U64));
+}
+
+#[test]
 fn layout_queries_follow_the_selected_declaration() {
     use language_core::data_layout_queries::DataLayoutQueryKind;
     use symbol_resolved_trees::side_table::CallRouteKind;
