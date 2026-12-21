@@ -6,5 +6,12 @@ machine build(
 ) {
     builder.product = BuildProduct::Package { name: "image_emission_hosted_unit_entry" };
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../hosted_entry_storage" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../hosted_program" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../../representations/machine-code/stack-demand" }));
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "../../../../../../representations/bound-framed-machine/physical-recipes" })
+    );
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../../targets/target" }));
     _ = builder.tests.group::<|huetest|::HostedUnitEntryTests::run, |huetest|::run_hosted_unit_entry_test>();
 }

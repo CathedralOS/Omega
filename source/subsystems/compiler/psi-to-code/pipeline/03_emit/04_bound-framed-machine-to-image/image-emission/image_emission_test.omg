@@ -18,7 +18,6 @@ use {image_emission_hosted_program}/hosted_program.omg as ie_hp;
 use {image_emission_hosted_receiver_custody}/hosted_receiver_custody.omg as ie_hrc;
 use {image_emission_hosted_receiver_instructions}/hosted_receiver_instructions.omg as ie_hri;
 use {image_emission_hosted_unit_entry}/hosted_unit_entry.omg as ie_hue;
-use {image_emission_hosted_unit_stacks}/hosted_unit_stacks.omg as ie_hus;
 use {image_emission_installed_stack}/installed_stack.omg as ie_is;
 use {image_emission_internal_calls}/internal_calls.omg as ie_ic;
 use {image_emission_layout_selections}/layout_selections.omg as ie_ls;
@@ -830,8 +829,7 @@ public machine test_stack_and_call_linkage(
     require_ok(|ie_sv|::validate_incoming_homes(@incoming_homes[..]) == |ie_sv|::STATUS_OK);
     require_ok(|ie_sc|::validate_shared_function_stack(stack_spec, @stack_calls[..], @stack_rows[..]) == |ie_sc|::STATUS_OK);
     require_ok(|ie_ffp|::call_linkage_bytes(|ie_ffp|::ARCH_X86_64) == 8);
-    require_ok(|ie_hue|::call_overhead(|ie_hue|::TARGET_LINUX_X64) == 8);
-    require_ok(|ie_hus|::call_overhead(|ie_hus|::TARGET_LINUX_X64) == 8);
+    require_ok(|ie_hue|::call_overhead(|target_profile|::PROFILE_LINUX_X64).value == 8);
 }
 
 machine fit_put_u32_le(

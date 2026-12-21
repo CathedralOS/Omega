@@ -1,3 +1,7 @@
+use {backend_target}/target_profile.omg as tp;
+use {image_emission_hosted_program}/hosted_program.omg as hp;
+use {native_stack_demand}/stack_demand.omg as demand;
+use {physical_recipes}/frame_and_imports.omg as recipe;
 use {image_emission_hosted_entry_storage}/hosted_entry_storage.omg as storage;
 use hosted_unit_entry.omg as hue;
 
@@ -92,27 +96,27 @@ machine put_u64_le(
 public machine test_surface_stack_and_region_checks()
     satisfies HostedUnitEntryTests::run
     crashes? Trap {
-    let s1: |hue|::U64Result = |hue|::unit_entry_surface(|hue|::TARGET_MACOS_ARM64);
-    assert_true(s1.ok && s1.value == |hue|::SURFACE_DARWIN_UNIT);
+    let s1: |hp|::U64Result = |hp|::unit_entry_surface(|tp|::PROFILE_MACOS_ARM64);
+    assert_true(s1.ok && s1.value == |hp|::SURFACE_DARWIN_UNIT);
 
-    let s2: |hue|::U64Result = |hue|::unit_entry_surface(|hue|::TARGET_UNSUPPORTED);
+    let s2: |hp|::U64Result = |hp|::unit_entry_surface(|tp|::PROFILE_NONE);
     assert_true(!s2.ok);
 
     // Owned stack sizing: max(ceiling, 16) + call_overhead, rounded up to 16.
     // Windows x64: max(4, 16) + 40 = 56 -> 64.
-    let win_stack: |hue|::U64Result = |hue|::compute_owned_stack_bytes(4u64, |hue|::TARGET_WINDOWS_X64);
+    let win_stack: |hue|::U64Result = |hue|::compute_owned_stack_bytes(4u64, |tp|::PROFILE_WINDOWS_X64);
     assert_true(win_stack.ok && win_stack.value == 64u64);
 
     // Linux x64: max(16, 16) + 8 = 24 -> 32.
-    let linux_stack: |hue|::U64Result = |hue|::compute_owned_stack_bytes(16u64, |hue|::TARGET_LINUX_X64);
+    let linux_stack: |hue|::U64Result = |hue|::compute_owned_stack_bytes(16u64, |tp|::PROFILE_LINUX_X64);
     assert_true(linux_stack.ok && linux_stack.value == 32u64);
 
     // macOS arm64: max(32, 16) + 0 = 32 -> 32.
-    let arm_stack: |hue|::U64Result = |hue|::compute_owned_stack_bytes(32u64, |hue|::TARGET_MACOS_ARM64);
+    let arm_stack: |hue|::U64Result = |hue|::compute_owned_stack_bytes(32u64, |tp|::PROFILE_MACOS_ARM64);
     assert_true(arm_stack.ok && arm_stack.value == 32u64);
 
     // Overflow detected cleanly.
-    let overflow_stack: |hue|::U64Result = |hue|::compute_owned_stack_bytes(0xfffffffffffffff8u64, |hue|::TARGET_LINUX_X64);
+    let overflow_stack: |hue|::U64Result = |hue|::compute_owned_stack_bytes(0xfffffffffffffff8u64, |tp|::PROFILE_LINUX_X64);
     assert_true(!overflow_stack.ok);
 
     // unique_region accepts exact single match and rejects duplicates.
@@ -183,8 +187,8 @@ public machine test_pe_elf_macho_and_x86_owned_entry_checks()
     pe[0xc5] = 0xc0u8;
     pe[0xc6] = 0xc3u8;
     let pe_shim: [u8; 3] = [0x31u8, 0xc0u8, 0xc3u8];
-    assert_true(|hue|::pe_entry_points_to(@pe[..], |hue|::TARGET_WINDOWS_X64, 4u64, @pe_shim[..]));
-    assert_true(!|hue|::pe_entry_points_to(@pe[..], |hue|::TARGET_WINDOWS_ARM64, 4u64, @pe_shim[..]));
+    assert_true(|hue|::pe_entry_points_to(@pe[..], |tp|::PROFILE_WINDOWS_X64, 4u64, @pe_shim[..]));
+    assert_true(!|hue|::pe_entry_points_to(@pe[..], |tp|::PROFILE_WINDOWS_ARM64, 4u64, @pe_shim[..]));
 
     // 2. ELF64 x86_64 minimal valid image.
     mutable elf: [u8; 192];
@@ -214,7 +218,7 @@ public machine test_pe_elf_macho_and_x86_owned_entry_checks()
     assert_true(!|hue|::elf_entry_points_to(@elf[..], 183u16, 0x401000u64, 8u64, @elf_shim[..]));
 
     // 3. Mach-O 64 ARM64 minimal valid header + LC_SEGMENT_64(__text) + LC_MAIN.
-    mutable macho: [u8; 208];
+    mutable macho: [u8; 240];
     put_u32_le(@mutable macho[..], 0u64, 0xfeedfacfu32);
     put_u32_le(@mutable macho[..], 4u64, 0x0100000cu32);
     put_u32_le(@mutable macho[..], 16u64, 2u32);
@@ -223,20 +227,28 @@ public machine test_pe_elf_macho_and_x86_owned_entry_checks()
     put_u32_le(@mutable macho[..], 32u64, 0x19u32);
     put_u32_le(@mutable macho[..], 36u64, 152u32);
     put_u32_le(@mutable macho[..], 96u64, 1u32);
-    // Section 0 at 32 + 72 = 104: "__text", offset at +48 = 0x4000
+    // Section 0 at 32 + 72 = 104: "__text", offset at +48 = 0xd0
     macho[104] = 95u8;
     macho[105] = 95u8;
     macho[106] = 116u8;
     macho[107] = 101u8;
     macho[108] = 120u8;
     macho[109] = 116u8;
-    put_u32_le(@mutable macho[..], 152u64, 0x4000u32);
-    // LC_MAIN at 184: cmd=0x80000028, cmdsize=24, entryoff=0x4010
+    put_u32_le(@mutable macho[..], 152u64, 0xd0u32);
+    // LC_MAIN at 184: cmd=0x80000028, cmdsize=24, entryoff=0xe0
     put_u32_le(@mutable macho[..], 184u64, 0x80000028u32);
     put_u32_le(@mutable macho[..], 188u64, 24u32);
-    put_u64_le(@mutable macho[..], 192u64, 0x4010u64);
-    assert_true(|hue|::macho_main_points_to(@macho[..], 0x10u64, |hue|::TARGET_MACOS_ARM64));
-    assert_true(!|hue|::macho_main_points_to(@macho[..], 0x14u64, |hue|::TARGET_MACOS_ARM64));
+    put_u64_le(@mutable macho[..], 192u64, 0xe0u64);
+    let macho_shim: [u8; 4] = [0xc0, 3, 0x5f, 0xd6];
+    macho[224] = 0xc0;
+    macho[225] = 3;
+    macho[226] = 0x5f;
+    macho[227] = 0xd6;
+    assert_true(|hue|::macho_main_points_to(@macho[..], 0x10u64, |tp|::PROFILE_MACOS_ARM64, @macho_shim[..]));
+    assert_true(!|hue|::macho_main_points_to(@macho[..], 0x14u64, |tp|::PROFILE_MACOS_ARM64, @macho_shim[..]));
+
+    macho[224] = 0;
+    assert_true(!|hue|::macho_main_points_to(@macho[..], 0x10u64, |tp|::PROFILE_MACOS_ARM64, @macho_shim[..]));
 
     // 4. x86-64 owned-stack entry byte verification (macOS x64, with negative call rel32).
     mutable shim: [u8; 29];
@@ -265,20 +277,20 @@ public machine test_pe_elf_macho_and_x86_owned_entry_checks()
         allocation_offset: 0x60u64,
         end_offset: 0x60u64
     };
-    assert_true(|hue|::validate_x86_64_owned_entry_bytes(|hue|::TARGET_MACOS_X64, @shim[..], 0x10000u64, 0x0ff00u64, 0x20000u64, parts));
+    assert_true(|hue|::validate_x86_64_owned_entry_bytes(|tp|::PROFILE_MACOS_X64, @shim[..], 0x10000u64, 0x0ff00u64, 0x20000u64, parts));
     // Tampering a single byte rejects.
     shim[28] = 0x90u8;
-    assert_true(!|hue|::validate_x86_64_owned_entry_bytes(|hue|::TARGET_MACOS_X64, @shim[..], 0x10000u64, 0x0ff00u64, 0x20000u64, parts));
+    assert_true(!|hue|::validate_x86_64_owned_entry_bytes(|tp|::PROFILE_MACOS_X64, @shim[..], 0x10000u64, 0x0ff00u64, 0x20000u64, parts));
 }
 
 public machine test_fail_closed_targets_and_binary_header_bounds()
     satisfies HostedUnitEntryTests::run
     crashes? Trap {
-    // Unsupported or unknown target rejected by call_overhead_checked and compute_owned_stack_bytes.
-    assert_true(!|hue|::call_overhead_checked(|hue|::TARGET_UNSUPPORTED).ok);
-    assert_true(!|hue|::call_overhead_checked(99u64).ok);
-    assert_true(!|hue|::compute_owned_stack_bytes(16u64, |hue|::TARGET_UNSUPPORTED).ok);
-    assert_true(!|hue|::compute_owned_stack_bytes(16u64, 99u64).ok);
+    // Unsupported or unknown target rejected by call_overhead and compute_owned_stack_bytes.
+    assert_true(!|hue|::call_overhead(|tp|::PROFILE_NONE).ok);
+    assert_true(!|hue|::call_overhead(99u8).ok);
+    assert_true(!|hue|::compute_owned_stack_bytes(16u64, |tp|::PROFILE_NONE).ok);
+    assert_true(!|hue|::compute_owned_stack_bytes(16u64, 99u8).ok);
 
     // PE optional_size < 20 rejected even if AddressOfEntryPoint bytes happen to match.
     mutable pe: [u8; 256];
@@ -293,7 +305,7 @@ public machine test_fail_closed_targets_and_binary_header_bounds()
     put_u16_le(@mutable pe[..], 0x58u64, 0x020bu16);
     put_u32_le(@mutable pe[..], 0x68u64, 0x1004u32);
     let pe_shim: [u8; 3] = [0x31u8, 0xc0u8, 0xc3u8];
-    assert_true(!|hue|::pe_entry_points_to(@pe[..], |hue|::TARGET_WINDOWS_X64, 4u64, @pe_shim[..]));
+    assert_true(!|hue|::pe_entry_points_to(@pe[..], |tp|::PROFILE_WINDOWS_X64, 4u64, @pe_shim[..]));
 
     // ELF phentsize < 56, overflowing text_address + shim_offset, and shim spilling past PT_LOAD p_filesz rejected.
     mutable elf: [u8; 192];
@@ -330,26 +342,359 @@ public machine test_fail_closed_targets_and_binary_header_bounds()
     assert_true(!|hue|::elf_entry_points_to(@elf[..], 62u16, |hue|::MAX_U64, 16u64, @elf_shim[..]));
 }
 
-public machine test_unique_compiler_region_soa()
+machine measured_stack(
+    profile: u8,
+    root: u64,
+    frames: u64,
+    imported: bool8
+) -> |demand|::StackDemandResult {
+    |demand|::StackDemandResult {
+        status: |demand|::ERR_OK,
+        error_machine: 0,
+        error_target: 0,
+        error_owner: 0,
+        target_id: profile as u32,
+        root: |demand|::StackEntry::Primary { primary: root },
+        known_stack_bytes: frames,
+        stack_alignment: 16,
+        has_hosted_bindings: false,
+        has_compiler_imports: imported,
+        has_hosted_instruction: false,
+        contributing_count: 1,
+        peak_path_len: 1
+    }
+}
+
+public machine test_loader_entry_matching_all_targets()
     satisfies HostedUnitEntryTests::run
     crashes? Trap {
-    let origins: [u8; 4] = [1u8, 0u8, 1u8, 1u8];
-    let offsets: [u64; 4] = [0u64, 16u64, 16u64, 64u64];
-    let byte_counts: [u64; 4] = [16u64, 20u64, 20u64, 8u64];
-    let hashes: [u64; 4] = [10u64, 20u64, 20u64, 30u64];
+    // Linux x86-64: start = 32, entry = 16 -> rel32 = 16 - (32 + 5) = -21 = 0xFFFFFFEB
+    // tail: 11-byte LINUX_X64_EXIT_ZERO (xor edi, edi; mov eax, 231; syscall; ud2)
+    let linux_x64_bytes: [u8; 16] = [
+        232u8,
+        235u8,
+        255u8,
+        255u8,
+        255u8,
+        49u8,
+        255u8,
+        184u8,
+        231u8,
+        0u8,
+        0u8,
+        0u8,
+        15u8,
+        5u8,
+        15u8,
+        11u8
+    ];
+    assert_true(|hp|::matches_hosted_loader_entry(|tp|::PROFILE_LINUX_X64, 32u64, 16u64, @linux_x64_bytes[..]));
+    assert_true(!|hp|::matches_hosted_loader_entry(|tp|::PROFILE_LINUX_X64, 32u64, 20u64, @linux_x64_bytes[..]));
 
-    assert_true(|hue|::regions_sorted_by_offset_soa(@offsets[..]));
-    assert_true(|hue|::has_unique_compiler_region_soa(@origins[..], @offsets[..], @byte_counts[..], @hashes[..], 16u64, 20u64, 20u64));
-    assert_true(!|hue|::has_unique_compiler_region_soa(@origins[..], @offsets[..], @byte_counts[..], @hashes[..], 16u64, 24u64, 20u64));
-    assert_true(!|hue|::has_unique_compiler_region_soa(@origins[..], @offsets[..], @byte_counts[..], @hashes[..], 32u64, 20u64, 20u64));
+    // Windows x86-64: start = 16, entry = 64 -> rel32 = 64 - (16 + 9) = 39 = 0x27
+    // suffix: xor ecx, ecx; call ExitProcess
+    let win_x64_bytes: [u8; 16] = [
+        72u8,
+        131u8,
+        236u8,
+        40u8,
+        232u8,
+        39u8,
+        0u8,
+        0u8,
+        0u8,
+        49u8,
+        201u8,
+        232u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8
+    ];
+    assert_true(|hp|::matches_hosted_loader_entry(|tp|::PROFILE_WINDOWS_X64, 16u64, 64u64, @win_x64_bytes[..]));
+    assert_true(!|hp|::matches_hosted_loader_entry(|tp|::PROFILE_MACOS_X64, 16u64, 64u64, @win_x64_bytes[..]));
 
-    let dup_origins: [u8; 2] = [1u8, 1u8];
-    let dup_offsets: [u64; 2] = [16u64, 16u64];
-    let dup_counts: [u64; 2] = [20u64, 20u64];
-    let dup_hashes: [u64; 2] = [20u64, 20u64];
-    assert_true(!|hue|::has_unique_compiler_region_soa(@dup_origins[..], @dup_offsets[..], @dup_counts[..], @dup_hashes[..], 16u64, 20u64, 20u64));
+    // macOS x86-64: start = 16, entry = 64 -> rel32 = 64 - (16 + 9) = 39 = 0x27
+    let macos_x64_bytes: [u8; 16] = [
+        72u8,
+        131u8,
+        236u8,
+        8u8,
+        232u8,
+        39u8,
+        0u8,
+        0u8,
+        0u8,
+        72u8,
+        131u8,
+        196u8,
+        8u8,
+        49u8,
+        192u8,
+        195u8
+    ];
+    assert_true(|hp|::matches_hosted_loader_entry(|tp|::PROFILE_MACOS_X64, 16u64, 64u64, @macos_x64_bytes[..]));
 
-    let unsorted_offsets: [u64; 2] = [64u64, 16u64];
-    assert_true(!|hue|::regions_sorted_by_offset_soa(@unsorted_offsets[..]));
-    assert_true(!|hue|::has_unique_compiler_region_soa(@dup_origins[..], @unsorted_offsets[..], @dup_counts[..], @dup_hashes[..], 16u64, 20u64, 20u64));
+    // Linux AArch64: start = 32, entry = 16 -> imm26 = -4 -> word = 0x97FFFFFC = [0xFC, 0xFF, 0xFF, 0x97]
+    // suffix: 0xd2800000, 0xd2800bc8, 0xd4000001, 0xd4200000
+    mutable linux_arm64_bytes: [u8; 20];
+    put_u32_le(@mutable linux_arm64_bytes[..], 0, 0x97fffffc);
+    put_u32_le(@mutable linux_arm64_bytes[..], 4, 0xd2800000);
+    put_u32_le(@mutable linux_arm64_bytes[..], 8, 0xd2800bc8);
+    put_u32_le(@mutable linux_arm64_bytes[..], 12, 0xd4000001);
+    put_u32_le(@mutable linux_arm64_bytes[..], 16, 0xd4200000);
+    assert_true(|hp|::matches_hosted_loader_entry(|tp|::PROFILE_LINUX_ARM64, 32u64, 16u64, @linux_arm64_bytes[..]));
+    assert_true(!|hp|::matches_hosted_loader_entry(|tp|::PROFILE_LINUX_ARM64, 30u64, 16u64, @linux_arm64_bytes[..]));
+
+    // macOS AArch64: start = 16, branch_pc = 24, entry = 40 -> imm26 = +4 -> word = 0x94000004 = [4, 0, 0, 148]
+    mutable macos_arm64_bytes: [u8; 24];
+    put_u32_le(@mutable macos_arm64_bytes[..], 0, 0xa9bf7bfd);
+    put_u32_le(@mutable macos_arm64_bytes[..], 4, 0x910003fd);
+    put_u32_le(@mutable macos_arm64_bytes[..], 8, 0x94000004);
+    put_u32_le(@mutable macos_arm64_bytes[..], 12, 0xa8c17bfd);
+    put_u32_le(@mutable macos_arm64_bytes[..], 16, 0x52800000);
+    put_u32_le(@mutable macos_arm64_bytes[..], 20, 0xd65f03c0);
+    assert_true(|hp|::matches_hosted_loader_entry(|tp|::PROFILE_MACOS_ARM64, 16u64, 40u64, @macos_arm64_bytes[..]));
+    assert_true(!|hp|::matches_hosted_loader_entry(|tp|::PROFILE_WINDOWS_ARM64, 16u64, 40u64, @macos_arm64_bytes[..]));
+
+    // Windows AArch64 calls the body and then the exit thunk.
+    mutable win_arm64_bytes: [u8; 20];
+    put_u32_le(@mutable win_arm64_bytes[..], 0, 0xa9bf7bfd);
+    put_u32_le(@mutable win_arm64_bytes[..], 4, 0x910003fd);
+    put_u32_le(@mutable win_arm64_bytes[..], 8, 0x94000004);
+    put_u32_le(@mutable win_arm64_bytes[..], 12, 0x52800000);
+    put_u32_le(@mutable win_arm64_bytes[..], 16, 0x94000000);
+    assert_true(|hp|::matches_hosted_loader_entry(|tp|::PROFILE_WINDOWS_ARM64, 16u64, 40u64, @win_arm64_bytes[..]));
+    assert_true(!|hp|::matches_hosted_loader_entry(|tp|::PROFILE_MACOS_ARM64, 16u64, 40u64, @win_arm64_bytes[..]));
+
+    mutable elf: [u8; 192];
+    elf[0] = 0x7fu8;
+    elf[1] = 69u8;
+    elf[2] = 76u8;
+    elf[3] = 70u8;
+    elf[4] = 2u8;
+    elf[5] = 1u8;
+    put_u16_le(@mutable elf[..], 16u64, 2u16);
+    put_u16_le(@mutable elf[..], 18u64, 62u16);
+    put_u64_le(@mutable elf[..], 24u64, 0x401020u64);
+    put_u64_le(@mutable elf[..], 32u64, 64u64);
+    put_u16_le(@mutable elf[..], 54u64, 56u16);
+    put_u16_le(@mutable elf[..], 56u64, 1u16);
+    // Program header at 64: PT_LOAD(1), PF_X(1), offset=0x80, vaddr=0x401000, filesz=0x30
+    put_u32_le(@mutable elf[..], 64u64, 1u32);
+    put_u32_le(@mutable elf[..], 68u64, 5u32);
+    put_u64_le(@mutable elf[..], 72u64, 0x80u64);
+    put_u64_le(@mutable elf[..], 80u64, 0x401000u64);
+    put_u64_le(@mutable elf[..], 96u64, 0x30u64);
+    // Shim at file offset 0x88
+    elf[160] = linux_x64_bytes[0];
+    elf[161] = linux_x64_bytes[1];
+    elf[162] = linux_x64_bytes[2];
+    elf[163] = linux_x64_bytes[3];
+    elf[164] = linux_x64_bytes[4];
+    elf[165] = linux_x64_bytes[5];
+    elf[166] = linux_x64_bytes[6];
+    elf[167] = linux_x64_bytes[7];
+    elf[168] = linux_x64_bytes[8];
+    elf[169] = linux_x64_bytes[9];
+    elf[170] = linux_x64_bytes[10];
+    elf[171] = linux_x64_bytes[11];
+    elf[172] = linux_x64_bytes[12];
+    elf[173] = linux_x64_bytes[13];
+    elf[174] = linux_x64_bytes[14];
+    elf[175] = linux_x64_bytes[15];
+
+    let input: |hue|::UnitEntry = |hue|::UnitEntry {
+        profile: |tp|::PROFILE_LINUX_X64,
+        machine_id: 7,
+        symbol_id: 3,
+        body_offset: 16,
+        text_address: 0x401000,
+        artifact_text_bytes: 32,
+        stack: |hue|::UnitStack::Loader
+    };
+    let regions: [|hue|::ExecutableRegion; 1] = [|hue|::ExecutableRegion { is_compiler_function: true, symbol_id: 3, section_offset: 32, byte_count: 16 }];
+    let extents: [|recipe|::PrivateRamExtent; 0] = [];
+    let finite: |demand|::StackDemandResult = measured_stack(input.profile, 7, 48, false);
+    assert_true(|hue|::validate_unit_shim(input, finite, @regions[..], @extents[..], @elf[128..176], @elf[..]));
+    assert_true(!|hue|::validate_unit_shim(input, measured_stack(input.profile, 7, 16777216, false), @regions[..], @extents[..], @elf[128..176], @elf[..]));
+    assert_true(!|hue|::validate_unit_shim(input, measured_stack(input.profile, 8, 48, false), @regions[..], @extents[..], @elf[128..176], @elf[..]));
+    assert_true(!|hue|::validate_unit_shim(input, finite, @regions[..0], @extents[..], @elf[128..176], @elf[..]));
+    elf[24] = 0;
+    assert_true(!|hue|::validate_unit_shim(input, finite, @regions[..], @extents[..], @elf[128..176], @elf[..]));
+}
+
+public machine test_owned_stack_partitions_and_x64_validation()
+    satisfies HostedUnitEntryTests::run
+    crashes? Trap {
+    // Check call overhead and 16-byte stack sizing across targets
+    let linux_stack: |hue|::U64Result = |hue|::compute_owned_stack_bytes(40u64, |tp|::PROFILE_LINUX_X64);
+    assert_true(linux_stack.ok && linux_stack.value == 48u64);
+
+    let win_stack: |hue|::U64Result = |hue|::compute_owned_stack_bytes(40u64, |tp|::PROFILE_WINDOWS_X64);
+    assert_true(win_stack.ok && win_stack.value == 80u64);
+
+    let arm_stack: |hue|::U64Result = |hue|::compute_owned_stack_bytes(8u64, |tp|::PROFILE_LINUX_ARM64);
+    assert_true(arm_stack.ok && arm_stack.value == 16u64);
+
+    // Place partitions with existing_bss = 8, stack = 48, 1 private RAM extent (align 32, 64 bytes + 16 header)
+    let extents: [|recipe|::PrivateRamExtent; 1] = [|recipe|::PrivateRamExtent { alignment: 32u64, contents_bytes: 64u64, observation_header_bytes: 16u64 }];
+    mutable unused: [|storage|::PrivateRamPlacement; 0] = [];
+    let placed: |storage|::PlaceResult = |storage|::place_hosted_entry_partitions(48, 8, @extents[..], |storage|::Placement::Measure, @mutable unused[..]);
+    assert_true(placed.status == |storage|::STATUS_OK);
+    assert_true(placed.partitions.saved_continuation_offset == 16u64);
+    assert_true(placed.partitions.stack_offset == 32u64);
+    assert_true(placed.partitions.allocation_offset == 80u64);
+    // aligned up to 32 from 80 -> 96; +64 = 160; +16 = 176
+    assert_true(placed.partitions.end_offset == 176u64);
+
+    // At 0x4040, save and restore RSP at 0x6010, switch to 0x6050 and call 0x4000.
+    mutable linux_owned_shim: [u8; 37] = [
+        72u8,
+        137u8,
+        37u8,
+        201u8,
+        31u8,
+        0u8,
+        0u8,
+        72u8,
+        141u8,
+        37u8,
+        2u8,
+        32u8,
+        0u8,
+        0u8,
+        232u8,
+        173u8,
+        255u8,
+        255u8,
+        255u8,
+        72u8,
+        139u8,
+        37u8,
+        182u8,
+        31u8,
+        0u8,
+        0u8,
+        49u8,
+        255u8,
+        184u8,
+        231u8,
+        0u8,
+        0u8,
+        0u8,
+        15u8,
+        5u8,
+        15u8,
+        11u8
+    ];
+
+    assert_true(|hue|::validate_x86_64_owned_entry_bytes(|tp|::PROFILE_LINUX_X64, @linux_owned_shim[..], 16448, 16384, 24576, placed.partitions));
+    linux_owned_shim[3] = 0;
+    assert_true(!|hue|::validate_x86_64_owned_entry_bytes(|tp|::PROFILE_LINUX_X64, @linux_owned_shim[..], 16448, 16384, 24576, placed.partitions));
+
+    linux_owned_shim[3] = 201;
+
+    // Non-power-of-two private RAM alignment must fail closed
+    let bad_extents: [|recipe|::PrivateRamExtent; 1] = [|recipe|::PrivateRamExtent { alignment: 24u64, contents_bytes: 64u64, observation_header_bytes: 16u64 }];
+    assert_true(|storage|::place_hosted_entry_partitions(48, 8, @bad_extents[..], |storage|::Placement::Measure, @mutable unused[..]).status == |storage|::ERR_INVALID_BACKING);
+
+    // Unsupported target profile must fail closed across stack sizing and entry verification.
+    let bad_target_stack: |hue|::U64Result = |hue|::compute_owned_stack_bytes(40u64, 99u8);
+    assert_true(!bad_target_stack.ok);
+    assert_true(!|hue|::validate_x86_64_owned_entry_bytes(99u8, @linux_owned_shim[..], 16448u64, 16384u64, 24576u64, placed.partitions));
+    assert_true(!|hue|::validate_x86_64_owned_entry_bytes(|tp|::PROFILE_LINUX_ARM64, @linux_owned_shim[..], 16448u64, 16384u64, 24576u64, placed.partitions));
+}
+
+public machine test_owned_windows_entry_binds_image_body_and_demand()
+    satisfies HostedUnitEntryTests::run
+    crashes? Trap {
+    mutable pe: [u8; 256];
+    pe[0] = 77u8;
+    pe[1] = 90u8;
+    // e_lfanew = 0x40
+    put_u32_le(@mutable pe[..], 0x3cu64, 0x40u32);
+    pe[0x40] = 80u8;
+    pe[0x41] = 69u8;
+    pe[0x42] = 0u8;
+    pe[0x43] = 0u8;
+    // COFF at 0x44: machine=0x8664, sections=1, optional_size=24
+    put_u16_le(@mutable pe[..], 0x44u64, 0x8664u16);
+    put_u16_le(@mutable pe[..], 0x46u64, 1u16);
+    put_u16_le(@mutable pe[..], 0x54u64, 24u16);
+    // Optional header at 0x58: magic=0x20b, AddressOfEntryPoint at +16 = 0x1010
+    put_u16_le(@mutable pe[..], 0x58u64, 0x020bu16);
+    put_u32_le(@mutable pe[..], 0x68u64, 0x1010u32);
+    // First section at 0x58 + 24 = 0x70: ".text\0\0\0", VA=0x1000, raw_size=49, raw_ptr=0xc0
+    pe[0x70] = 46u8;
+    pe[0x71] = 116u8;
+    pe[0x72] = 101u8;
+    pe[0x73] = 120u8;
+    pe[0x74] = 116u8;
+    put_u32_le(@mutable pe[..], 0x7cu64, 0x1000u32);
+    put_u32_le(@mutable pe[..], 0x80u64, 49u32);
+    put_u32_le(@mutable pe[..], 0x84u64, 0xc0u32);
+    // Save RSP at 0x6010, load 0x6070, reserve shadow space, call 0x4000 and restore.
+    pe[208] = 72;
+    pe[209] = 137;
+    pe[210] = 37;
+    pe[211] = 249;
+    pe[212] = 31;
+    pe[213] = 0;
+    pe[214] = 0;
+    pe[215] = 72;
+    pe[216] = 141;
+    pe[217] = 37;
+    pe[218] = 82;
+    pe[219] = 32;
+    pe[220] = 0;
+    pe[221] = 0;
+    pe[222] = 72;
+    pe[223] = 131;
+    pe[224] = 236;
+    pe[225] = 32;
+    pe[226] = 232;
+    pe[227] = 217;
+    pe[228] = 255;
+    pe[229] = 255;
+    pe[230] = 255;
+    pe[231] = 72;
+    pe[232] = 139;
+    pe[233] = 37;
+    pe[234] = 226;
+    pe[235] = 31;
+    pe[236] = 0;
+    pe[237] = 0;
+    pe[238] = 49;
+    pe[239] = 192;
+    pe[240] = 195;
+
+    let extents: [|recipe|::PrivateRamExtent; 0] = [];
+    let input: |hue|::UnitEntry = |hue|::UnitEntry {
+        profile: |tp|::PROFILE_WINDOWS_X64,
+        machine_id: 7,
+        symbol_id: 3,
+        body_offset: 0,
+        text_address: 0x4000,
+        artifact_text_bytes: 16,
+        stack: |hue|::UnitStack::Owned {
+            original_bss: 8,
+            output_bss: 112,
+            bss_address: 0x6000,
+            partitions: |storage|::HostedEntryPartitions {
+                saved_continuation_offset: 16,
+                stack_offset: 32,
+                stack_byte_count: 80,
+                allocation_offset: 112,
+                end_offset: 112
+            }
+        }
+    };
+    let regions: [|hue|::ExecutableRegion; 1] = [|hue|::ExecutableRegion { is_compiler_function: true, symbol_id: 3, section_offset: 16, byte_count: 33 }];
+    let finite: |demand|::StackDemandResult = measured_stack(input.profile, 7, 40, false);
+    assert_true(|hue|::validate_unit_shim(input, finite, @regions[..], @extents[..], @pe[192..241], @pe[..]));
+    assert_true(!|hue|::validate_unit_shim(input, measured_stack(input.profile, 7, 64, false), @regions[..], @extents[..], @pe[192..241], @pe[..]));
+    assert_true(!|hue|::validate_unit_shim(input, measured_stack(input.profile, 7, 40, true), @regions[..], @extents[..], @pe[192..241], @pe[..]));
+    pe[225] = 0;
+    assert_true(!|hue|::validate_unit_shim(input, finite, @regions[..], @extents[..], @pe[192..241], @pe[..]));
 }
