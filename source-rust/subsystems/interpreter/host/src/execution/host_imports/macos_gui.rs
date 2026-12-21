@@ -3,8 +3,10 @@
 // validated Darwin wrappers so `terminal-runtime` stays `#![forbid(unsafe_code)]`.
 
 use runtime_abi::NativeBorrowedStorageLayout;
-use semantic_vocabulary::{IeeeFloatFormat, IntegerSign, IntegerType, ScalarType};
-#[cfg(target_os = "macos")]
+use semantic_vocabulary::{
+    BoundaryMachineId, IeeeFloatFormat, IntegerSign, IntegerType, ScalarType,
+};
+#[cfg(any(target_os = "macos", test))]
 use semantic_vocabulary::{IeeeFloatValue, IntegerValue};
 use target::{ForeignLocatorCandidate, NormalizedForeignLocator, TargetProfile};
 use target_vocabulary::NormalizedForeignCallBinding;
@@ -126,6 +128,8 @@ const SINGLE_STORAGE_ARGUMENT: [usize; 1] = [0];
 
 pub(super) struct MacosGuiImport {
     signature: TerminalImportSignature,
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    boundary: BoundaryMachineId,
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     operation: MacosGuiOperation,
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
@@ -465,6 +469,7 @@ impl MacosGuiImport {
         let signature = super::host_services::admit_platform_call(program, declaration, binding)?;
         Ok(Some(Self {
             signature,
+            boundary: declaration.id,
             operation,
             layouts,
             aggregate_arguments,
@@ -503,16 +508,18 @@ fn find_storage_slot(
     Ok(slot)
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", test))]
 fn scalar_u32(
     arguments: &[TerminalScalarValue],
     index: usize,
 ) -> Result<u32, TerminalEffectRejection> {
+    let expected = IntegerType::new(IntegerSign::Unsigned, 32)
+        .map_err(|_| TerminalEffectRejection::new("u32 carrier unavailable"))?;
     match arguments.get(index) {
         Some(TerminalScalarValue::Integer {
-            value: IntegerValue::Unsigned(value),
-            ..
-        }) => u32::try_from(*value)
+            scalar_type,
+            value: int_value @ IntegerValue::Unsigned(value),
+        }) if *scalar_type == expected && scalar_type.admits(*int_value) => u32::try_from(*value)
             .map_err(|_| TerminalEffectRejection::new("macOS GUI u32 argument out of range")),
         _ => Err(TerminalEffectRejection::new(
             "macOS GUI expected u32 scalar argument",
@@ -520,16 +527,18 @@ fn scalar_u32(
     }
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", test))]
 fn scalar_u64(
     arguments: &[TerminalScalarValue],
     index: usize,
 ) -> Result<u64, TerminalEffectRejection> {
+    let expected = IntegerType::new(IntegerSign::Unsigned, 64)
+        .map_err(|_| TerminalEffectRejection::new("u64 carrier unavailable"))?;
     match arguments.get(index) {
         Some(TerminalScalarValue::Integer {
-            value: IntegerValue::Unsigned(value),
-            ..
-        }) => u64::try_from(*value)
+            scalar_type,
+            value: int_value @ IntegerValue::Unsigned(value),
+        }) if *scalar_type == expected && scalar_type.admits(*int_value) => u64::try_from(*value)
             .map_err(|_| TerminalEffectRejection::new("macOS GUI u64 argument out of range")),
         _ => Err(TerminalEffectRejection::new(
             "macOS GUI expected u64 scalar argument",
@@ -537,7 +546,7 @@ fn scalar_u64(
     }
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", test))]
 fn scalar_f64(
     arguments: &[TerminalScalarValue],
     index: usize,
@@ -552,7 +561,7 @@ fn scalar_f64(
     }
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", test))]
 fn scalar_bool(
     arguments: &[TerminalScalarValue],
     index: usize,
@@ -592,12 +601,12 @@ impl TerminalEffectHandler for MacosGuiImport {
     fn handle_effect_with_buffers(
         &mut self,
         effect: &TerminalEffect,
-        _byte_buffers: &mut [TerminalBoundaryByteBuffer],
+        byte_buffers: &mut [TerminalBoundaryByteBuffer],
         storage_buffers: &mut [TerminalBoundaryStorageBuffer],
     ) -> Result<TerminalEffectResult, TerminalEffectRejection> {
         #[cfg(not(target_os = "macos"))]
         {
-            let _ = (effect, storage_buffers);
+            let _ = (effect, byte_buffers, storage_buffers);
             Err(TerminalEffectRejection::new(
                 "macOS GUI boundary import requires a macOS host",
             ))
@@ -607,6 +616,21 @@ impl TerminalEffectHandler for MacosGuiImport {
             use native_provider_runtime::macos_gui;
             let invalid = super::refusal("macOS GUI operands differ from the installed contract");
             let call = super::call_operands(effect, invalid)?;
+            if *call.boundary != self.boundary
+                || *call.result != self.signature.result
+                || call.arguments.len() != self.signature.scalar_parameters.len()
+                || call.structural_arguments.len() != self.signature.structural_parameters.len()
+                || call.byte_sequence_arguments.len() != call.structural_arguments.len()
+                || call
+                    .structural_arguments
+                    .iter()
+                    .zip(&self.signature.structural_parameters)
+                    .any(|(actual, formal)| actual.structural_type != formal.structural_type)
+                || !byte_buffers.is_empty()
+                || storage_buffers.len() != self.aggregate_arguments.len()
+            {
+                return Err(invalid());
+            }
             let arguments = call.arguments;
             let map_error = |message: &'static str| TerminalEffectRejection::new(message);
             match self.operation {
@@ -766,13 +790,11 @@ impl TerminalEffectHandler for MacosGuiImport {
                     .map_err(map_error)?,
                 ),
                 MacosGuiOperation::CfDataCreate => {
-                    let presented = call
-                        .byte_sequence_arguments
-                        .first()
-                        .and_then(Option::as_deref)
-                        .ok_or_else(invalid)?;
+                    let [Some(presented)] = call.byte_sequence_arguments else {
+                        return Err(invalid());
+                    };
                     result_u64(
-                        macos_gui::cf_data_create(scalar_u64(arguments, 0)?, presented)
+                        macos_gui::cf_data_create(scalar_u64(arguments, 0)?, presented.as_slice())
                             .map_err(map_error)?,
                     )
                 }
@@ -883,5 +905,30 @@ mod tests {
             )),
             None
         );
+    }
+
+    #[test]
+    fn macos_gui_scalar_extractors_require_exact_carrier_and_bounds() {
+        let u32_t = IntegerType::new(IntegerSign::Unsigned, 32).unwrap();
+        let u64_t = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
+        let args = [
+            TerminalScalarValue::Integer {
+                scalar_type: u32_t,
+                value: IntegerValue::Unsigned(7),
+            },
+            TerminalScalarValue::Integer {
+                scalar_type: u64_t,
+                value: IntegerValue::Unsigned(7),
+            },
+            TerminalScalarValue::Integer {
+                scalar_type: u32_t,
+                value: IntegerValue::Unsigned(u128::from(u32::MAX) + 1),
+            },
+        ];
+        assert_eq!(scalar_u32(&args, 0).unwrap(), 7);
+        assert!(scalar_u32(&args, 1).is_err());
+        assert!(scalar_u32(&args, 2).is_err());
+        assert_eq!(scalar_u64(&args, 1).unwrap(), 7);
+        assert!(scalar_u64(&args, 0).is_err());
     }
 }

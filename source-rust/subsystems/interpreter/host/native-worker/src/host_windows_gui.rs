@@ -76,7 +76,9 @@ fn validate_stretch_dibits_inputs(
     }
     let header_size = u32::from_le_bytes(info[0..4].try_into().unwrap());
     let width = i32::from_le_bytes(info[4..8].try_into().unwrap());
-    let height = i32::from_le_bytes(info[8..12].try_into().unwrap()).unsigned_abs();
+    let height = i32::from_le_bytes(info[8..12].try_into().unwrap())
+        .checked_abs()
+        .ok_or("StretchDIBits BITMAPINFOHEADER biHeight overflows i32")? as u32;
     let planes = u16::from_le_bytes(info[12..14].try_into().unwrap());
     let bit_count = u16::from_le_bytes(info[14..16].try_into().unwrap());
     let compression = u32::from_le_bytes(info[16..20].try_into().unwrap());
@@ -425,5 +427,9 @@ mod tests {
         unaligned_header[..40].copy_from_slice(&info);
         unaligned_header[0..4].copy_from_slice(&42u32.to_le_bytes());
         assert!(validate_stretch_dibits_inputs(0, 0, 4, 3, &pixels, &unaligned_header, 0).is_err());
+
+        let mut min_height = info;
+        min_height[8..12].copy_from_slice(&i32::MIN.to_le_bytes());
+        assert!(validate_stretch_dibits_inputs(0, 0, 4, 3, &pixels, &min_height, 0).is_err());
     }
 }
