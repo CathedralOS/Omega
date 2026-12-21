@@ -1,0 +1,161 @@
+// Native provider entry indexes. Keep the first slot_count slots across calls.
+// A wider view exposes spare capacity. A short view falls back to dense rows.
+// Mirrors entry_index.rs. The domain tables own their rows and key equality.
+
+const INLINE_LOOKUP_LIMIT: u64 = 16u64;
+public const MAX_INDEXED_ROWS: u64 = 4294967295u64;
+const INITIAL_CAPACITY: u64 = 64u64;
+
+public data Header [copy] {
+    entry_count: u64;
+    slot_count: u64;
+}
+
+public machine mix_u64(
+    key: u64
+) -> u64
+    reaches none {
+    let first: u64 = (key ^ (key >> 30u64)) *% 0xbf58476d1ce4e5b9u64;
+    let second: u64 = (first ^ (first >> 27u64)) *% 0x94d049bb133111ebu64;
+    second ^ (second >> 31u64)
+}
+
+// An empty slot span selects a linear scan. Otherwise probe only the
+// published prefix, even when the caller has grown its backing buffer.
+public machine lookup_width(
+    active: u64,
+    available: u64
+) -> u64
+    ensures result <= available
+    reaches none {
+    match active <= available {
+        true -> active,
+        false -> 0u64
+    }
+}
+
+// A miss is the end of the dense span. Nonzero slots encode row + 1,
+// so the first row and value zero both remain usable.
+public machine candidate_row(
+    slots: @[u32],
+    cursor: u64,
+    row_count: u64
+) -> u64
+    reaches none {
+    match slots.length == 0u64 {
+        true -> cursor,
+        false -> {
+            let encoded: u64 = slots[cursor % slots.length] as u64;
+            match encoded > 0u64 {
+                true -> encoded - 1u64,
+                false -> row_count
+            }
+        }
+    }
+}
+
+// Use the smallest power of two that leaves at least half the slots empty.
+// If the caller cannot supply it, keep linear lookup until a later append.
+machine index_capacity(
+    count: u64,
+    available: u64,
+    candidate: u64
+) -> u64
+    requires candidate > 0u64 && candidate <= available
+    reaches none
+    terminates by available - candidate {
+    match count <= candidate / 2u64 {
+        true -> candidate,
+        false ->
+            match candidate <= available - candidate {
+                false -> 0u64,
+                true -> index_capacity(count, available, candidate + candidate)
+            }
+    }
+}
+
+public data AppendPlan [copy] {
+    slot_count: u64;
+    first_row: u64;
+}
+
+// Keep the existing index for a single append, clear a new prefix for
+// rebuilding, or publish zero to stay linear until a larger view arrives.
+public machine prepare_append(
+    count: u64,
+    active: u64,
+    slots: @mutable [u32]
+) -> AppendPlan
+    requires count > 0u64
+    ensures result.slot_count <= slots.length
+    ensures result.first_row < count
+    reaches none {
+    let linear: AppendPlan = AppendPlan { slot_count: 0u64, first_row: 0u64 };
+    transition {
+        count <= INLINE_LOOKUP_LIMIT || count > MAX_INDEXED_ROWS || slots.length < INITIAL_CAPACITY -> linear,
+        active <= slots.length && count <= active / 2u64 -> AppendPlan { slot_count: active, first_row: count - 1u64 },
+        _ -> {
+            let capacity: u64 = index_capacity(count, slots.length, INITIAL_CAPACITY);
+            match capacity > 0u64 && capacity <= slots.length {
+                false -> linear,
+                true -> {
+                    clear_slots(@mutable slots[0u64..capacity], 0u64);
+                    AppendPlan { slot_count: capacity, first_row: 0u64 }
+                }
+            }
+        }
+    }
+}
+
+machine clear_slots(
+    slots: @mutable [u32],
+    position: u64
+)
+    requires position <= slots.length
+    reaches none
+    terminates by slots.length - position {
+    transition position == slots.length {
+        true -> {},
+        false -> {
+            slots[position] = 0u32;
+            clear_slots(slots, position + 1u64)
+        }
+    }
+}
+
+public machine place_row(
+    slots: @mutable [u32],
+    row: u64,
+    hash: u64
+) -> bool8
+    requires row < MAX_INDEXED_ROWS
+    requires slots.length > 0u64
+    reaches none {
+    let capacity: u64 = slots.length;
+    place(slots, (row + 1u64) as u32, hash % capacity, capacity)
+}
+
+machine place(
+    slots: @mutable [u32],
+    encoded: u32,
+    position: u64,
+    remaining: u64
+) -> bool8
+    requires position < slots.length
+    reaches none
+    terminates by remaining {
+    match remaining == 0u64 {
+        true -> false,
+        false ->
+            match slots[position] == 0u32 {
+                true -> {
+                    slots[position] = encoded;
+                    true
+                },
+                false -> {
+                    let next: u64 = (position + 1u64) % slots.length;
+                    place(slots, encoded, next, remaining - 1u64)
+                }
+            }
+    }
+}

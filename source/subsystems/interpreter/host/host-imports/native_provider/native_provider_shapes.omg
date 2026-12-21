@@ -4,6 +4,7 @@
 //   - source-rust/subsystems/interpreter/host/src/execution/host_imports/native_provider/original_homes.rs
 //   - source-rust/subsystems/interpreter/host/src/execution/host_imports/native_provider/reference_outputs.rs
 //
+// Completed nodes live in completed_shape_table.omg.
 // Native provider record-shape validation, provider result lease custody,
 // original-home repetition offsets, and reference output anchor checks.
 
@@ -11,7 +12,7 @@ public const RECORD_INTERVAL_OK: u8 = 0u8;
 public const RECORD_INTERVAL_EXCEEDS_EXTENT: u8 = 1u8;
 public const RECORD_INTERVAL_OVERLAPS_OR_UNSORTED: u8 = 2u8;
 
-public const SCHEMA_NODE_NOT_FOUND: u64 = 18446744073709551615u64;
+const INDEX_ABSENT: u64 = 18446744073709551615u64;
 
 public const CONTRACT_KIND_SCALAR: u8 = 0u8;
 public const CONTRACT_KIND_FIXED_ARRAY: u8 = 1u8;
@@ -37,12 +38,6 @@ public const SCALAR_OFFSET_OVERFLOW_OR_BOUNDS: u8 = 2u8;
 public data PublicChildInterval [copy] {
     start_offset: u64;
     byte_size: u64;
-}
-
-public data CompletedSchemaEntry [copy] {
-    structural_type_id: u64;
-    public_shape_id: u16;
-    node_index: u64;
 }
 
 public data IntegerRecordContract [copy] {
@@ -148,97 +143,6 @@ public machine verify_public_record_child_intervals(
     }
 }
 
-machine find_completed_schema_loop(
-    entries: @[CompletedSchemaEntry],
-    count: u64,
-    low_index: u64,
-    span: u64,
-    structural_type_id: u64,
-    public_shape_id: u16
-) -> u64
-    requires count <= entries.length
-    requires low_index <= count
-    requires span <= count - low_index
-    terminates by span {
-    match span == 0u64 {
-        true -> SCHEMA_NODE_NOT_FOUND,
-        false -> {
-            let span_minus_one: u64 = span - 1u64;
-            let half: u64 = span / 2u64;
-            match half <= span_minus_one && half < count - low_index {
-                false -> SCHEMA_NODE_NOT_FOUND,
-                true -> {
-                    let mid_index: u64 = low_index + half;
-                    let entry: CompletedSchemaEntry = entries[mid_index];
-                    match entry.structural_type_id == structural_type_id && entry.public_shape_id == public_shape_id {
-                        true -> entry.node_index,
-                        false -> {
-                            let is_less: bool8 = (entry.structural_type_id < structural_type_id) || (entry.structural_type_id == structural_type_id
-                                && entry.public_shape_id < public_shape_id);
-                            match is_less {
-                                true -> find_completed_schema_loop(entries, count, mid_index + 1u64, span_minus_one - half, structural_type_id, public_shape_id),
-                                false -> find_completed_schema_loop(entries, count, low_index, half, structural_type_id, public_shape_id)
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-public machine find_completed_schema_node(
-    entries: @[CompletedSchemaEntry],
-    entry_count: u64,
-    structural_type_id: u64,
-    public_shape_id: u16
-) -> u64 {
-    match entry_count == 0u64 || entry_count > entries.length {
-        true -> SCHEMA_NODE_NOT_FOUND,
-        false -> {
-            let first: CompletedSchemaEntry = entries[0u64];
-            match first.structural_type_id == structural_type_id && first.public_shape_id == public_shape_id {
-                true -> first.node_index,
-                false -> {
-                    let target_before_first: bool8 = (structural_type_id < first.structural_type_id) || (structural_type_id == first.structural_type_id
-                        && public_shape_id < first.public_shape_id);
-                    match target_before_first {
-                        true -> SCHEMA_NODE_NOT_FOUND,
-                        false -> {
-                            let last_index: u64 = entry_count - 1u64;
-                            match last_index == 0u64 {
-                                true -> SCHEMA_NODE_NOT_FOUND,
-                                false -> {
-                                    let last: CompletedSchemaEntry = entries[last_index];
-                                    match last.structural_type_id == structural_type_id && last.public_shape_id == public_shape_id {
-                                        true -> last.node_index,
-                                        false -> {
-                                            let target_after_last: bool8 = (structural_type_id > last.structural_type_id) || (structural_type_id == last.structural_type_id
-                                                && public_shape_id > last.public_shape_id);
-                                            match target_after_last || last_index <= 1u64 {
-                                                true -> SCHEMA_NODE_NOT_FOUND,
-                                                false ->
-                                                    find_completed_schema_loop(
-                                                        entries,
-                                                        entry_count,
-                                                        1u64,
-                                                        last_index - 1u64,
-                                                        structural_type_id,
-                                                        public_shape_id
-                                                    )
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
 machine find_field_index_by_offset_loop(
     fields_by_offset: @[OffsetFieldEntry],
     count: u64,
@@ -251,12 +155,12 @@ machine find_field_index_by_offset_loop(
     requires span <= count - low_index
     terminates by span {
     match span == 0u64 {
-        true -> SCHEMA_NODE_NOT_FOUND,
+        true -> INDEX_ABSENT,
         false -> {
             let span_minus_one: u64 = span - 1u64;
             let half: u64 = span / 2u64;
             match half <= span_minus_one && half < count - low_index {
-                false -> SCHEMA_NODE_NOT_FOUND,
+                false -> INDEX_ABSENT,
                 true -> {
                     let mid_index: u64 = low_index + half;
                     let entry: OffsetFieldEntry = fields_by_offset[mid_index];
@@ -309,12 +213,12 @@ machine find_reference_index_by_offset_loop(
     requires span <= count - low_index
     terminates by span {
     match span == 0u64 {
-        true -> SCHEMA_NODE_NOT_FOUND,
+        true -> INDEX_ABSENT,
         false -> {
             let span_minus_one: u64 = span - 1u64;
             let half: u64 = span / 2u64;
             match half <= span_minus_one && half < count - low_index {
-                false -> SCHEMA_NODE_NOT_FOUND,
+                false -> INDEX_ABSENT,
                 true -> {
                     let mid_index: u64 = low_index + half;
                     let entry: OffsetReferenceEntry = references_by_offset[mid_index];
@@ -343,25 +247,25 @@ machine find_reference_index_by_offset(
         true -> hint,
         false ->
             match count == 0u64 {
-                true -> SCHEMA_NODE_NOT_FOUND,
+                true -> INDEX_ABSENT,
                 false -> {
                     let first_offset: u64 = references_by_offset[0u64].byte_offset;
                     match target_offset == first_offset {
                         true -> 0u64,
                         false ->
                             match target_offset < first_offset {
-                                true -> SCHEMA_NODE_NOT_FOUND,
+                                true -> INDEX_ABSENT,
                                 false -> {
                                     let last_index: u64 = count - 1u64;
                                     match last_index == 0u64 {
-                                        true -> SCHEMA_NODE_NOT_FOUND,
+                                        true -> INDEX_ABSENT,
                                         false -> {
                                             let last_offset: u64 = references_by_offset[last_index].byte_offset;
                                             match target_offset == last_offset {
                                                 true -> last_index,
                                                 false ->
                                                     match target_offset > last_offset || last_index <= 1u64 {
-                                                        true -> SCHEMA_NODE_NOT_FOUND,
+                                                        true -> INDEX_ABSENT,
                                                         false ->
                                                             find_reference_index_by_offset_loop(
                                                                 references_by_offset,
@@ -405,7 +309,7 @@ machine match_array_elements_loop(
                 true -> start_field_index,
                 false -> find_field_index_by_offset_loop(fields_by_offset, field_count, start_field_index, field_count - start_field_index, current_offset)
             };
-            match slot_index == SCHEMA_NODE_NOT_FOUND || slot_index >= field_count {
+            match slot_index == INDEX_ABSENT || slot_index >= field_count {
                 true -> false,
                 false -> {
                     let entry: OffsetFieldEntry = fields_by_offset[slot_index];
@@ -530,8 +434,8 @@ machine match_integer_record_loop(
             match contract.contract_kind == CONTRACT_KIND_REFERENCE {
                 true -> {
                     let ref_slot: u64 = find_reference_index_by_offset(references_by_offset, reference_count, matched_references, current_offset);
-                    let valid_ref: bool8 = (ref_slot != SCHEMA_NODE_NOT_FOUND) && ((current_offset % 8u64) == 0u64) && (codec_alignment >= 8u64)
-                        && (current_offset <= (18446744073709551615u64 - 8u64)) && (matched_references < 18446744073709551615u64);
+                    let valid_ref: bool8 = (ref_slot != INDEX_ABSENT) && ((current_offset % 8u64) == 0u64) && (codec_alignment >= 8u64) && (current_offset <= (18446744073709551615u64 - 8u64))
+                        && (matched_references < 18446744073709551615u64);
                     match valid_ref {
                         false -> INTEGER_RECORD_MATCH_MISSING_OR_MISMATCHED_SLOT,
                         true -> {
@@ -574,7 +478,7 @@ machine match_integer_record_loop(
                                 true -> INTEGER_RECORD_MATCH_MISSING_OR_MISMATCHED_SLOT,
                                 false -> {
                                     let first_slot: u64 = find_field_index_by_offset(fields_by_offset, field_count, matched_leaves, current_offset);
-                                    match first_slot == SCHEMA_NODE_NOT_FOUND || first_slot >= field_count {
+                                    match first_slot == INDEX_ABSENT || first_slot >= field_count {
                                         true -> INTEGER_RECORD_MATCH_MISSING_OR_MISMATCHED_SLOT,
                                         false -> {
                                             let first_entry: OffsetFieldEntry = fields_by_offset[first_slot];
@@ -721,7 +625,7 @@ machine find_dimension_for_position(
     requires dimension_index <= dimension_count
     terminates by dimension_count - dimension_index {
     match dimension_index == dimension_count {
-        true -> SCHEMA_NODE_NOT_FOUND,
+        true -> INDEX_ABSENT,
         false ->
             match dimensions[dimension_index].path_position == target_position {
                 true -> dimension_index,
@@ -803,7 +707,7 @@ machine resolve_scalar_repetition_loop(
             let expected_segment: u64 = expected_segments[segment_index];
             let actual_segment: u64 = actual_segments[segment_index];
             let dimension_index: u64 = find_dimension_for_position(dimensions, 0u64, dimension_count, segment_index);
-            match dimension_index == SCHEMA_NODE_NOT_FOUND || dimension_index >= dimension_count {
+            match dimension_index == INDEX_ABSENT || dimension_index >= dimension_count {
                 true ->
                     match expected_segment == actual_segment {
                         true ->
@@ -921,444 +825,5 @@ public machine capture_satisfies_reference_dependency(
                 false -> !has_referent_segment,
                 true -> has_referent_segment && (last_referent_position == dependency.anchor_prefix_length)
             }
-    }
-}
-
-// Inline-16-to-open-addressed completed shape / identity node table
-// (mirrors `native_provider/record_shape.rs::CompletedShapeTable` and
-// `native_provider/record_fields.rs::IdentityNodeTable`).
-public const COMPLETED_SHAPE_INLINE_LIMIT: u64 = 16u64;
-public const COMPLETED_SHAPE_MAX_ENTRIES: u64 = 64u64;
-public const COMPLETED_SHAPE_SLOT_COUNT: u64 = 128u64;
-
-public data CompletedShapeEntry [copy] {
-    semantic_type_id: u64;
-    public_shape_id: u16;
-    node_index: u64;
-}
-
-public data CompletedShapeTable [copy] {
-    entry_count: u64;
-    use_slots: bool8;
-    entries: [CompletedShapeEntry; 64];
-    slots: [u16; 128];
-}
-
-public data CompletedShapeLookup [copy] {
-    found: bool8;
-    node_index: u64;
-}
-
-public machine completed_shape_table_empty(
-) -> CompletedShapeTable {
-    zero_value::<CompletedShapeTable>()
-}
-
-machine completed_shape_hash_slot(
-    semantic_type_id: u64,
-    public_shape_id: u16
-) -> u64
-    ensures result < COMPLETED_SHAPE_SLOT_COUNT {
-    let low_half: u64 = semantic_type_id & 4294967295u64;
-    let high_half: u64 = (semantic_type_id >> 32u64) & 4294967295u64;
-    let shape_mix: u64 = (public_shape_id as u64) * 3266489917u64;
-    let combined: u64 = (low_half * 2654435761u64) ^ (high_half * 2246822519u64) ^ shape_mix;
-    let folded: u64 = combined ^ (combined >> 16u64);
-    folded & (COMPLETED_SHAPE_SLOT_COUNT - 1u64)
-}
-
-machine completed_shape_linear_find(
-    table: @CompletedShapeTable,
-    semantic_type_id: u64,
-    public_shape_id: u16,
-    entry_index: u64
-) -> u64
-    requires entry_index <= COMPLETED_SHAPE_MAX_ENTRIES
-    ensures result <= COMPLETED_SHAPE_MAX_ENTRIES
-    terminates by COMPLETED_SHAPE_MAX_ENTRIES - entry_index {
-    match entry_index < table.entry_count && entry_index < COMPLETED_SHAPE_MAX_ENTRIES {
-        false -> COMPLETED_SHAPE_MAX_ENTRIES,
-        true ->
-            match table.entries[entry_index].semantic_type_id == semantic_type_id && table.entries[entry_index].public_shape_id == public_shape_id {
-                true -> entry_index,
-                false -> completed_shape_linear_find(table, semantic_type_id, public_shape_id, entry_index + 1u64)
-            }
-    }
-}
-
-machine completed_shape_probe_find(
-    table: @CompletedShapeTable,
-    semantic_type_id: u64,
-    public_shape_id: u16,
-    slot_position: u64,
-    probe_step: u64
-) -> u64
-    requires slot_position < COMPLETED_SHAPE_SLOT_COUNT
-    requires probe_step <= COMPLETED_SHAPE_SLOT_COUNT
-    ensures result <= COMPLETED_SHAPE_MAX_ENTRIES
-    terminates by COMPLETED_SHAPE_SLOT_COUNT - probe_step {
-    match probe_step < COMPLETED_SHAPE_SLOT_COUNT {
-        false -> COMPLETED_SHAPE_MAX_ENTRIES,
-        true -> {
-            let encoded: u64 = table.slots[slot_position] as u64;
-            match encoded > 0u64 {
-                false -> COMPLETED_SHAPE_MAX_ENTRIES,
-                true -> {
-                    let entry_index: u64 = encoded - 1u64;
-                    match entry_index < COMPLETED_SHAPE_MAX_ENTRIES && table.entries[entry_index].semantic_type_id == semantic_type_id && table.entries[entry_index].public_shape_id == public_shape_id {
-                        true -> entry_index,
-                        false ->
-                            completed_shape_probe_find(
-                                table,
-                                semantic_type_id,
-                                public_shape_id,
-                                (slot_position + 1u64) & (COMPLETED_SHAPE_SLOT_COUNT - 1u64),
-                                probe_step + 1u64
-                            )
-                    }
-                }
-            }
-        }
-    }
-}
-
-machine completed_shape_place_slot(
-    table: @mutable CompletedShapeTable,
-    entry_index: u64,
-    slot_position: u64,
-    probe_step: u64
-)
-    requires entry_index < COMPLETED_SHAPE_MAX_ENTRIES
-    requires slot_position < COMPLETED_SHAPE_SLOT_COUNT
-    requires probe_step <= COMPLETED_SHAPE_SLOT_COUNT
-    terminates by COMPLETED_SHAPE_SLOT_COUNT - probe_step {
-    transition probe_step < COMPLETED_SHAPE_SLOT_COUNT {
-        false -> {},
-        true -> {
-            let encoded: u64 = table.slots[slot_position] as u64;
-            transition encoded > 0u64 {
-                false -> {
-                    table.slots[slot_position] = (entry_index + 1u64) as u16;
-                },
-                true -> completed_shape_place_slot(table, entry_index, (slot_position + 1u64) & (COMPLETED_SHAPE_SLOT_COUNT - 1u64), probe_step + 1u64)
-            }
-        }
-    }
-}
-
-machine completed_shape_rebuild_slots(
-    table: @mutable CompletedShapeTable,
-    entry_index: u64
-)
-    requires entry_index <= COMPLETED_SHAPE_MAX_ENTRIES
-    terminates by COMPLETED_SHAPE_MAX_ENTRIES - entry_index {
-    transition entry_index < table.entry_count && entry_index < COMPLETED_SHAPE_MAX_ENTRIES {
-        false -> {},
-        true -> {
-            let row: CompletedShapeEntry = table.entries[entry_index];
-            let slot_position: u64 = completed_shape_hash_slot(row.semantic_type_id, row.public_shape_id);
-            completed_shape_place_slot(table, entry_index, slot_position, 0u64);
-            completed_shape_rebuild_slots(table, entry_index + 1u64)
-        }
-    }
-}
-
-public machine completed_shape_table_get(
-    table: @CompletedShapeTable,
-    semantic_type_id: u64,
-    public_shape_id: u16
-) -> CompletedShapeLookup {
-    let entry_index: u64 = match table.use_slots {
-        false -> completed_shape_linear_find(table, semantic_type_id, public_shape_id, 0u64),
-        true -> completed_shape_probe_find(table, semantic_type_id, public_shape_id, completed_shape_hash_slot(semantic_type_id, public_shape_id), 0u64)
-    };
-    match entry_index < COMPLETED_SHAPE_MAX_ENTRIES {
-        false -> CompletedShapeLookup { found: false, node_index: 0u64 },
-        true -> CompletedShapeLookup {
-                found: true,
-                node_index: table.entries[entry_index].node_index
-            }
-    }
-}
-
-public machine completed_shape_table_insert(
-    table: @mutable CompletedShapeTable,
-    semantic_type_id: u64,
-    public_shape_id: u16,
-    node_index: u64
-) -> bool8 {
-    let existing: u64 = match table.use_slots {
-        false -> completed_shape_linear_find(table, semantic_type_id, public_shape_id, 0u64),
-        true -> completed_shape_probe_find(table, semantic_type_id, public_shape_id, completed_shape_hash_slot(semantic_type_id, public_shape_id), 0u64)
-    };
-    match existing < COMPLETED_SHAPE_MAX_ENTRIES {
-        true -> {
-            table.entries[existing].node_index = node_index;
-            true
-        },
-        false ->
-            match table.entry_count < COMPLETED_SHAPE_MAX_ENTRIES {
-                false -> false,
-                true -> {
-                    let entry_index: u64 = table.entry_count;
-                    table.entries[entry_index] = CompletedShapeEntry {
-                        semantic_type_id: semantic_type_id,
-                        public_shape_id: public_shape_id,
-                        node_index: node_index
-                    };
-                    table.entry_count = entry_index + 1u64;
-                    match table.use_slots {
-                        true -> {
-                            let slot_position: u64 = completed_shape_hash_slot(semantic_type_id, public_shape_id);
-                            completed_shape_place_slot(table, entry_index, slot_position, 0u64);
-                        },
-                        false -> {
-                            match table.entry_count > COMPLETED_SHAPE_INLINE_LIMIT {
-                                false -> {},
-                                true -> {
-                                    table.use_slots = true;
-                                    completed_shape_rebuild_slots(table, 0u64);
-                                }
-                            };
-                        }
-                    };
-                    true
-                }
-            }
-    }
-}
-
-public data CompletedShapeTableHeader [copy] {
-    entry_count: u64;
-    use_slots: bool8;
-}
-
-public machine completed_shape_table_header_empty(
-) -> CompletedShapeTableHeader {
-    CompletedShapeTableHeader { entry_count: 0u64, use_slots: false }
-}
-
-machine completed_shape_hash_raw(
-    semantic_type_id: u64,
-    public_shape_id: u16
-) -> u64 {
-    let low_half: u64 = semantic_type_id & 4294967295u64;
-    let high_half: u64 = (semantic_type_id >> 32u64) & 4294967295u64;
-    let shape_mix: u64 = (public_shape_id as u64) * 3266489917u64;
-    let combined: u64 = (low_half * 2654435761u64) ^ (high_half * 2246822519u64) ^ shape_mix;
-    combined ^ (combined >> 16u64) ^ (combined >> 32u64)
-}
-
-machine clear_shape_u32_slots_loop(
-    slots: @mutable [u32],
-    index: u64
-)
-    requires index <= slots.length
-    terminates by slots.length - index {
-    transition index == slots.length {
-        true -> {},
-        false -> {
-            slots[index] = 0u32;
-            clear_shape_u32_slots_loop(slots, index + 1u64)
-        }
-    }
-}
-
-machine completed_shape_linear_find_slice(
-    entries: @[CompletedShapeEntry],
-    limit: u64,
-    semantic_type_id: u64,
-    public_shape_id: u16,
-    entry_index: u64
-) -> u64
-    requires limit <= entries.length
-    requires entry_index <= limit
-    ensures result <= limit
-    terminates by limit - entry_index {
-    match entry_index < limit {
-        false -> limit,
-        true ->
-            match entries[entry_index].semantic_type_id == semantic_type_id && entries[entry_index].public_shape_id == public_shape_id {
-                true -> entry_index,
-                false -> completed_shape_linear_find_slice(entries, limit, semantic_type_id, public_shape_id, entry_index + 1u64)
-            }
-    }
-}
-
-machine completed_shape_probe_find_slice(
-    entries: @[CompletedShapeEntry],
-    limit: u64,
-    slots: @[u32],
-    semantic_type_id: u64,
-    public_shape_id: u16,
-    slot_position: u64,
-    probes_left: u64
-) -> u64
-    requires limit <= entries.length
-    requires slot_position < slots.length
-    ensures result <= limit
-    terminates by probes_left {
-    match probes_left == 0u64 {
-        true -> limit,
-        false -> {
-            let encoded: u64 = slots[slot_position] as u64;
-            match encoded > 0u64 {
-                false -> limit,
-                true -> {
-                    let entry_index: u64 = encoded - 1u64;
-                    match entry_index < limit && entries[entry_index].semantic_type_id == semantic_type_id && entries[entry_index].public_shape_id == public_shape_id {
-                        true -> entry_index,
-                        false -> {
-                            let next_slot: u64 = match slot_position + 1u64 == slots.length {
-                                true -> 0u64,
-                                false -> slot_position + 1u64
-                            };
-                            completed_shape_probe_find_slice(entries, limit, slots, semantic_type_id, public_shape_id, next_slot, probes_left - 1u64)
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-machine completed_shape_place_slot_slice(
-    slots: @mutable [u32],
-    entry_index: u64,
-    slot_position: u64,
-    probes_left: u64
-)
-    requires entry_index < 4294967295u64
-    requires slot_position < slots.length
-    terminates by probes_left {
-    transition probes_left == 0u64 {
-        true -> {},
-        false -> {
-            transition slots[slot_position] == 0u32 {
-                true -> {
-                    slots[slot_position] = (entry_index + 1u64) as u32;
-                },
-                false -> {
-                    let next_slot: u64 = match slot_position + 1u64 == slots.length {
-                        true -> 0u64,
-                        false -> slot_position + 1u64
-                    };
-                    completed_shape_place_slot_slice(slots, entry_index, next_slot, probes_left - 1u64)
-                }
-            }
-        }
-    }
-}
-
-machine completed_shape_rebuild_slots_slice(
-    entries: @[CompletedShapeEntry],
-    slots: @mutable [u32],
-    entry_index: u64,
-    limit: u64
-)
-    requires limit <= entries.length
-    requires limit <= 4294967295u64
-    requires slots.length > 0u64
-    requires entry_index <= limit
-    terminates by limit - entry_index {
-    transition entry_index == limit {
-        true -> {},
-        false -> {
-            let row: CompletedShapeEntry = entries[entry_index];
-            let slot_cap: u64 = slots.length;
-            let slot_position: u64 = completed_shape_hash_raw(row.semantic_type_id, row.public_shape_id) % slot_cap;
-            completed_shape_place_slot_slice(slots, entry_index, slot_position, slot_cap);
-            completed_shape_rebuild_slots_slice(entries, slots, entry_index + 1u64, limit)
-        }
-    }
-}
-
-// Unbounded slice-backed lookup for `CompletedShapeTable` (no 64-entry cap).
-public machine completed_shape_table_get_slice(
-    hdr: CompletedShapeTableHeader,
-    entries: @[CompletedShapeEntry],
-    slots: @[u32],
-    semantic_type_id: u64,
-    public_shape_id: u16
-) -> CompletedShapeLookup {
-    match hdr.entry_count <= entries.length {
-        false -> CompletedShapeLookup { found: false, node_index: 0u64 },
-        true -> {
-            let entry_index: u64 = match hdr.use_slots && slots.length > 0u64 {
-                false -> completed_shape_linear_find_slice(entries, hdr.entry_count, semantic_type_id, public_shape_id, 0u64),
-                true -> {
-                    let start_slot: u64 = completed_shape_hash_raw(semantic_type_id, public_shape_id) % slots.length;
-                    completed_shape_probe_find_slice(entries, hdr.entry_count, slots, semantic_type_id, public_shape_id, start_slot, slots.length)
-                }
-            };
-            match entry_index < hdr.entry_count {
-                false -> CompletedShapeLookup { found: false, node_index: 0u64 },
-                true -> CompletedShapeLookup { found: true, node_index: entries[entry_index].node_index }
-            }
-        }
-    }
-}
-
-// Unbounded slice-backed insert/update for `CompletedShapeTable` (no 64-entry cap).
-public machine completed_shape_table_insert_slice(
-    hdr: @mutable CompletedShapeTableHeader,
-    entries: @mutable [CompletedShapeEntry],
-    slots: @mutable [u32],
-    semantic_type_id: u64,
-    public_shape_id: u16,
-    node_index: u64
-) -> bool8 {
-    match hdr.entry_count <= entries.length {
-        false -> false,
-        true -> {
-            let existing: u64 = match hdr.use_slots && slots.length > 0u64 {
-                false -> completed_shape_linear_find_slice(@entries[..], hdr.entry_count, semantic_type_id, public_shape_id, 0u64),
-                true -> {
-                    let start_slot: u64 = completed_shape_hash_raw(semantic_type_id, public_shape_id) % slots.length;
-                    completed_shape_probe_find_slice(@entries[..], hdr.entry_count, @slots[..], semantic_type_id, public_shape_id, start_slot, slots.length)
-                }
-            };
-            match existing < hdr.entry_count {
-                true -> {
-                    entries[existing].node_index = node_index;
-                    true
-                },
-                false ->
-                    match hdr.entry_count < entries.length {
-                        false -> false,
-                        true -> {
-                            let entry_index: u64 = hdr.entry_count;
-                            let next_count: u64 = entry_index + 1u64;
-                            entries[entry_index] = CompletedShapeEntry {
-                                semantic_type_id: semantic_type_id,
-                                public_shape_id: public_shape_id,
-                                node_index: node_index
-                            };
-                            hdr.entry_count = next_count;
-                            match hdr.use_slots {
-                                true ->
-                                    match slots.length > 0u64 && entry_index < 4294967295u64 {
-                                        true -> {
-                                            let slot_cap: u64 = slots.length;
-                                            let start_slot: u64 = completed_shape_hash_raw(semantic_type_id, public_shape_id) % slot_cap;
-                                            completed_shape_place_slot_slice(slots, entry_index, start_slot, slot_cap);
-                                        },
-                                        false -> {}
-                                    },
-                                false ->
-                                    match next_count > COMPLETED_SHAPE_INLINE_LIMIT && slots.length >= entries.length && slots.length > 0u64 && next_count <= 4294967295u64 {
-                                        true -> {
-                                            clear_shape_u32_slots_loop(slots, 0u64);
-                                            hdr.use_slots = true;
-                                            completed_shape_rebuild_slots_slice(@entries[..], slots, 0u64, next_count);
-                                        },
-                                        false -> {}
-                                    }
-                            };
-                            true
-                        }
-                    }
-            }
-        }
     }
 }

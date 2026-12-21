@@ -4,6 +4,8 @@ use io/numerics_and_io.omg as nio;
 use native_provider/native_provider_codecs.omg as npc;
 use native_provider/native_provider_original_homes.omg as npoh;
 use native_provider/original_home_table.omg as home_table;
+use native_provider/entry_index.omg;
+use native_provider/completed_shape_table.omg as shape_table;
 use native_provider/native_provider_reference_outputs.omg as npro;
 use native_provider/native_provider_shapes.omg as nps;
 use wasm/clock_and_wasm_host.omg as cwh;
@@ -248,32 +250,37 @@ public machine test_native_provider_record_shapes_leases_and_repetition_offsets(
     ];
     require_true(|nps|::verify_public_record_child_intervals(@overlapping_children[..], 2u64, 16u64) == |nps|::RECORD_INTERVAL_OVERLAPS_OR_UNSORTED);
 
-    // Binary search over completed (structural_type_id, public_shape_id) schema entries.
-    let completed_entries: [|nps|::CompletedSchemaEntry; 3] = [
-        |nps|::CompletedSchemaEntry {
+    // Retaining a prefix must hide later nodes even for the same type.
+    let completed_entries: [|shape_table|::CompletedShapeEntry; 3] = [
+        |shape_table|::CompletedShapeEntry {
             structural_type_id: 1u64,
             public_shape_id: 0u16,
             node_index: 2u64
         },
-        |nps|::CompletedSchemaEntry {
+        |shape_table|::CompletedShapeEntry {
             structural_type_id: 1u64,
             public_shape_id: 3u16,
             node_index: 5u64
         },
-        |nps|::CompletedSchemaEntry {
+        |shape_table|::CompletedShapeEntry {
             structural_type_id: 4u64,
             public_shape_id: 1u16,
             node_index: 9u64
         }
     ];
-    require_true(|nps|::find_completed_schema_node(@completed_entries[..], 3u64, 1u64, 3u16) == 5u64);
-    require_true(|nps|::find_completed_schema_node(@completed_entries[..], 3u64, 1u64, 0u16) == 2u64);
-    require_true(|nps|::find_completed_schema_node(@completed_entries[..], 3u64, 4u64, 1u16) == 9u64);
-    require_true(|nps|::find_completed_schema_node(@completed_entries[..], 3u64, 2u64, 0u16) == |nps|::SCHEMA_NODE_NOT_FOUND);
-    require_true(|nps|::find_completed_schema_node(@completed_entries[..], 0u64, 1u64, 0u16) == |nps|::SCHEMA_NODE_NOT_FOUND);
-    require_true(|nps|::find_completed_schema_node(@completed_entries[..], 1u64, 1u64, 0u16) == 2u64);
-    require_true(|nps|::find_completed_schema_node(@completed_entries[..], 1u64, 1u64, 3u16) == |nps|::SCHEMA_NODE_NOT_FOUND);
-    require_true(|nps|::find_completed_schema_node(@completed_entries[..], 2u64, 1u64, 2u16) == |nps|::SCHEMA_NODE_NOT_FOUND);
+    let no_slots: [u32; 0] = [];
+    mutable completed: |entry_index|::Header;
+    require_true(!|shape_table|::lookup(completed, @completed_entries[..], @no_slots[..], 1u64, 0u16).found);
+    completed.entry_count = 1u64;
+    require_true(|shape_table|::lookup(completed, @completed_entries[..], @no_slots[..], 1u64, 0u16).node_index == 2u64);
+    require_true(!|shape_table|::lookup(completed, @completed_entries[..], @no_slots[..], 1u64, 3u16).found);
+    completed.entry_count = 2u64;
+    require_true(!|shape_table|::lookup(completed, @completed_entries[..], @no_slots[..], 1u64, 2u16).found);
+    completed.entry_count = 3u64;
+    require_true(|shape_table|::lookup(completed, @completed_entries[..], @no_slots[..], 1u64, 3u16).node_index == 5u64);
+    require_true(|shape_table|::lookup(completed, @completed_entries[..], @no_slots[..], 1u64, 0u16).node_index == 2u64);
+    require_true(|shape_table|::lookup(completed, @completed_entries[..], @no_slots[..], 4u64, 1u16).node_index == 9u64);
+    require_true(!|shape_table|::lookup(completed, @completed_entries[..], @no_slots[..], 2u64, 0u16).found);
 
     // Offset-indexed integer record matching: scalar i32 + array [i32; 2] + 4-byte pad? Here 0..4 (u32), 4..12 ([u32; 2]), + aligned ref at 16..24 -> total 24.
     // Wait: matches_integer_record advances tightly: u64 (0..8) + [u32; 2] (8..16) + ref (16..24) = 24 bytes, align 8.
@@ -1850,7 +1857,7 @@ public machine test_wired_all_host_imports_entrypoints()
 }
 
 machine insert_original_homes_loop(
-    header: @mutable |home_table|::OriginalHomeTableHeader,
+    header: @mutable |entry_index|::Header,
     entries: @mutable [|home_table|::OriginalHomeEntry],
     slots: @mutable [u32],
     count: u64,
@@ -1870,8 +1877,8 @@ machine insert_original_homes_loop(
 }
 
 machine insert_completed_shapes_loop(
-    hdr: @mutable |nps|::CompletedShapeTableHeader,
-    entries: @mutable [|nps|::CompletedShapeEntry],
+    header: @mutable |entry_index|::Header,
+    entries: @mutable [|shape_table|::CompletedShapeEntry],
     slots: @mutable [u32],
     count: u64,
     index: u64
@@ -1883,16 +1890,50 @@ machine insert_completed_shapes_loop(
     transition index < count {
         false -> {},
         true -> {
-            require_true(|hie|::hi_completed_shape_table_insert_slice(hdr, entries, slots, 2000u64 + index, (index % 8u64) as u16, 8000u64 + index));
-            insert_completed_shapes_loop(hdr, entries, slots, count, index + 1u64)
+            require_true(|hie|::hi_completed_shape_table_insert_slice(header, entries, slots, 2000u64 + index, (index % 8u64) as u16, 8000u64 + index));
+            insert_completed_shapes_loop(header, entries, slots, count, index + 1u64)
         }
     }
+}
+
+public machine test_completed_shape_lookup_survives_slot_buffer_growth()
+    satisfies InterpreterHostImportsTests::run
+    crashes? Trap {
+    mutable header: |entry_index|::Header;
+    mutable entries: [|shape_table|::CompletedShapeEntry; 48];
+    mutable slots: [u32; 128];
+    insert_completed_shapes_loop(@mutable header, @mutable entries[..], @mutable slots[0u64..64u64], 17u64, 0u64);
+    let before: |shape_table|::CompletedShapeLookup = |hie|::hi_completed_shape_table_get_slice(header, @entries[..], @slots[0u64..64u64], 2000u64, 0u16);
+    require_true(before.found && before.node_index == 8000u64);
+    let after: |shape_table|::CompletedShapeLookup = |hie|::hi_completed_shape_table_get_slice(header, @entries[..], @slots[..], 2000u64, 0u16);
+    require_true(after.found && after.node_index == 8000u64);
+    require_true(header.entry_count == 17u64 && header.slot_count == 64u64);
+    require_true(|shape_table|::insert(@mutable header, @mutable entries[..], @mutable slots[..], 2000u64, 0u16, 0u64));
+    require_true(header.entry_count == 17u64);
+    insert_completed_shapes_loop(@mutable header, @mutable entries[..], @mutable slots[..], 40u64, 17u64);
+    require_true(header.slot_count == 128u64);
+    let updated: |shape_table|::CompletedShapeLookup = |shape_table|::lookup(header, @entries[..], @slots[..], 2000u64, 0u16);
+    require_true(updated.found && updated.node_index == 0u64);
+
+    // Keep equal semantic types with different public shapes distinct.
+    require_true(|shape_table|::insert(@mutable header, @mutable entries[..], @mutable slots[0u64..32u64], 2000u64, 1u16, 42u64));
+    require_true(header.slot_count == 0u64 && header.entry_count == 41u64);
+    require_true(|shape_table|::lookup(header, @entries[..], @slots[..], 2000u64, 1u16).node_index == 42u64);
+    require_true(|shape_table|::insert(@mutable header, @mutable entries[..], @mutable slots[..], 2000u64, 2u16, 43u64));
+    require_true(header.slot_count == 128u64 && header.entry_count == 42u64);
+    let original: |shape_table|::CompletedShapeLookup = |shape_table|::lookup(header, @entries[..], @slots[..], 2000u64, 0u16);
+    require_true(original.found && original.node_index == 0u64);
+    require_true(|shape_table|::lookup(header, @entries[..], @slots[..], 2000u64, 1u16).node_index == 42u64);
+    require_true(|shape_table|::lookup(header, @entries[..], @slots[..], 2000u64, 2u16).node_index == 43u64);
+    require_true(!|shape_table|::lookup(header, @entries[..], @slots[..], 2000u64, 3u16).found);
+    require_true(!|shape_table|::insert(@mutable header, @mutable entries[..], @mutable slots[..], 0u64, 1u16, 99u64));
+    require_true(header.entry_count == 42u64);
 }
 
 public machine test_original_home_collision_wraps_on_promotion()
     satisfies InterpreterHostImportsTests::run
     crashes? Trap {
-    mutable header: |home_table|::OriginalHomeTableHeader;
+    mutable header: |entry_index|::Header;
     mutable entries: [|home_table|::OriginalHomeEntry; 17];
     mutable slots: [u32; 64];
     // Both roots hash to the last slot. The second must wrap to slot zero.
@@ -1909,7 +1950,7 @@ public machine test_original_home_collision_wraps_on_promotion()
 public machine test_original_home_lookup_survives_slot_buffer_growth()
     satisfies InterpreterHostImportsTests::run
     crashes? Trap {
-    mutable header: |home_table|::OriginalHomeTableHeader = zero_value::<|home_table|::OriginalHomeTableHeader>();
+    mutable header: |entry_index|::Header = zero_value::<|entry_index|::Header>();
     mutable entries: [|home_table|::OriginalHomeEntry; 48];
     mutable slots: [u32; 128];
     insert_original_homes_loop(@mutable header, @mutable entries[..], @mutable slots[0u64..64u64], 17u64, 0u64);
@@ -1938,8 +1979,8 @@ public machine test_original_home_lookup_survives_slot_buffer_growth()
 public machine test_native_provider_unbounded_tables_96()
     satisfies InterpreterHostImportsTests::run
     crashes? Trap {
-    // 1. OriginalHomeTableHeader over 96 entries (> legacy 64 cap) with 256 u32 hash slots.
-    mutable home_header: |home_table|::OriginalHomeTableHeader = zero_value::<|home_table|::OriginalHomeTableHeader>();
+    // Original homes across two increases in slot capacity.
+    mutable home_header: |entry_index|::Header = zero_value::<|entry_index|::Header>();
     mutable home_entries: [|home_table|::OriginalHomeEntry; 96] = zero_value::<[|home_table|::OriginalHomeEntry; 96]>();
     mutable home_slots: [u32; 256] = zero_value::<[u32; 256]>();
     insert_original_homes_loop(@mutable home_header, @mutable home_entries[..], @mutable home_slots[..], 96u64, 0u64);
@@ -1960,25 +2001,50 @@ public machine test_native_provider_unbounded_tables_96()
     // Negative twin: 97th distinct key fails closed when 96-entry slice is full.
     require_true(!|hie|::hi_original_home_table_insert_slice(@mutable home_header, @mutable home_entries[..], @mutable home_slots[..], 99u64, 9999u64, 1u64));
 
-    // 2. CompletedShapeTableHeader over 96 entries (> legacy 64 cap) with 256 u32 hash slots.
-    mutable shape_hdr: |nps|::CompletedShapeTableHeader = |nps|::completed_shape_table_header_empty();
-    mutable shape_entries: [|nps|::CompletedShapeEntry; 96] = zero_value::<[|nps|::CompletedShapeEntry; 96]>();
+    // Completed shapes across the same growth boundaries.
+    mutable shape_header: |entry_index|::Header = zero_value::<|entry_index|::Header>();
+    mutable shape_entries: [|shape_table|::CompletedShapeEntry; 96] = zero_value::<[|shape_table|::CompletedShapeEntry; 96]>();
     mutable shape_slots: [u32; 256] = zero_value::<[u32; 256]>();
-    insert_completed_shapes_loop(@mutable shape_hdr, @mutable shape_entries[..], @mutable shape_slots[..], 96u64, 0u64);
-    require_true(shape_hdr.entry_count == 96u64 && shape_hdr.use_slots);
+    insert_completed_shapes_loop(@mutable shape_header, @mutable shape_entries[..], @mutable shape_slots[..], 96u64, 0u64);
+    require_true(shape_header.entry_count == 96u64 && shape_header.slot_count == 256u64);
 
-    let first_shape: |nps|::CompletedShapeLookup = |hie|::hi_completed_shape_table_get_slice(shape_hdr, @shape_entries[..], @shape_slots[..], 2000u64, 0u16);
-    let last_shape: |nps|::CompletedShapeLookup = |hie|::hi_completed_shape_table_get_slice(shape_hdr, @shape_entries[..], @shape_slots[..], 2095u64, 7u16);
-    let miss_shape: |nps|::CompletedShapeLookup = |hie|::hi_completed_shape_table_get_slice(shape_hdr, @shape_entries[..], @shape_slots[..], 2095u64, 6u16);
+    let first_shape: |shape_table|::CompletedShapeLookup = |hie|::hi_completed_shape_table_get_slice(
+        shape_header,
+        @shape_entries[..],
+        @shape_slots[..],
+        2000u64,
+        0u16
+    );
+    let last_shape: |shape_table|::CompletedShapeLookup = |hie|::hi_completed_shape_table_get_slice(
+        shape_header,
+        @shape_entries[..],
+        @shape_slots[..],
+        2095u64,
+        7u16
+    );
+    let miss_shape: |shape_table|::CompletedShapeLookup = |hie|::hi_completed_shape_table_get_slice(
+        shape_header,
+        @shape_entries[..],
+        @shape_slots[..],
+        2095u64,
+        6u16
+    );
     require_true(first_shape.found && first_shape.node_index == 8000u64);
     require_true(last_shape.found && last_shape.node_index == 8095u64);
     require_true(!miss_shape.found);
 
     // Update existing key in-place without consuming extra capacity.
-    require_true(|hie|::hi_completed_shape_table_insert_slice(@mutable shape_hdr, @mutable shape_entries[..], @mutable shape_slots[..], 2095u64, 7u16, 9999u64));
-    require_true(shape_hdr.entry_count == 96u64);
-    require_true(|hie|::hi_completed_shape_table_get_slice(shape_hdr, @shape_entries[..], @shape_slots[..], 2095u64, 7u16).node_index == 9999u64);
+    require_true(|hie|::hi_completed_shape_table_insert_slice(
+        @mutable shape_header,
+        @mutable shape_entries[..],
+        @mutable shape_slots[..],
+        2095u64,
+        7u16,
+        9999u64
+    ));
+    require_true(shape_header.entry_count == 96u64);
+    require_true(|hie|::hi_completed_shape_table_get_slice(shape_header, @shape_entries[..], @shape_slots[..], 2095u64, 7u16).node_index == 9999u64);
 
     // Negative twin: 97th distinct key fails closed when 96-entry slice is full.
-    require_true(!|hie|::hi_completed_shape_table_insert_slice(@mutable shape_hdr, @mutable shape_entries[..], @mutable shape_slots[..], 9999u64, 1u16, 1u64));
+    require_true(!|hie|::hi_completed_shape_table_insert_slice(@mutable shape_header, @mutable shape_entries[..], @mutable shape_slots[..], 9999u64, 1u16, 1u64));
 }

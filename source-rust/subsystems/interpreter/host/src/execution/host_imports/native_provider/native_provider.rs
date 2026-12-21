@@ -17,6 +17,7 @@
 // standard descriptors before storage capture), and explicit native-service
 // delegation admits only package-local service reach.
 
+mod entry_index;
 mod original_homes;
 mod provider_results;
 mod record_fields;

@@ -1,10 +1,16 @@
-// Each original-storage table owns its dense, append-only rows. This index
+// Each native provider table owns its dense, append-only rows. This index
 // stores only one-based row numbers. Zero ends a probe. Replacing a value
 // keeps the row's key and position, so only appends touch the index.
 
 use std::num::NonZeroU32;
 
 const INLINE_LOOKUP_LIMIT: usize = 16;
+
+pub(super) fn mix_u64(mut value: u64) -> u64 {
+    value = (value ^ (value >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    value = (value ^ (value >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+    value ^ (value >> 31)
+}
 
 #[derive(Default)]
 pub(super) struct EntryIndex {
@@ -15,14 +21,14 @@ impl EntryIndex {
     pub(super) fn find<T>(
         &self,
         entries: &[T],
-        hash: u64,
+        hash: impl FnOnce() -> u64,
         matches: impl Fn(&T) -> bool,
     ) -> Option<usize> {
         if self.slots.is_empty() {
             return entries.iter().position(matches);
         }
         let mask = self.slots.len() - 1;
-        let mut position = hash as usize & mask;
+        let mut position = hash() as usize & mask;
         loop {
             let row = self.slots[position]?.get() as usize - 1;
             if matches(&entries[row]) {
@@ -97,11 +103,11 @@ mod tests {
             assert_eq!(index.slot_count(), expected);
             for (row, key) in active.iter().enumerate() {
                 assert_eq!(
-                    index.find(active, u64::MAX, |entry| entry == key),
+                    index.find(active, || u64::MAX, |entry| entry == key),
                     Some(row)
                 );
             }
-            assert_eq!(index.find(active, u64::MAX, |entry| *entry == 0), None);
+            assert_eq!(index.find(active, || u64::MAX, |entry| *entry == 0), None);
         }
     }
 }
