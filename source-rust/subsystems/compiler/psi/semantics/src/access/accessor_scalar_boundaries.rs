@@ -16,6 +16,10 @@ fn unique_structural_type(
     exactly_one(declarations.iter(), |declaration| declaration.id == id)
 }
 
+fn leaf_fits(offset: u64, width: u64, extent: u64) -> bool {
+    offset.checked_add(width).is_some_and(|end| end <= extent)
+}
+
 pub fn access_region_projection(
     declarations: &[StructuralTypeDeclaration],
     plan: &TerminalAccessViewPlan,
@@ -55,10 +59,7 @@ pub fn access_region_projection(
     );
     if projection.logical_scalar != projection.stored_scalar
         || width * 8 != u64::from(region.transfer_width_bits())
-        || projection
-            .byte_offset
-            .checked_add(width)
-            .is_none_or(|end| end > region.byte_length())
+        || !leaf_fits(projection.byte_offset, width, region.byte_length())
     {
         return Err(
             "placed region leaf exceeds its admitted parent or changes its codec".to_owned(),
@@ -69,10 +70,7 @@ pub fn access_region_projection(
         .checked_add(projection.byte_offset)
         .ok_or_else(|| "placed region leaf displacement overflows".to_owned())?;
     if let Some(extent) = plan.placement.layout().size
-        && projection
-            .byte_offset
-            .checked_add(width)
-            .is_none_or(|end| end > extent)
+        && !leaf_fits(projection.byte_offset, width, extent)
     {
         return Err("placed region leaf exceeds its placement extent".to_owned());
     }
@@ -181,6 +179,13 @@ pub fn accessor_scalar_boundary_demand(
 mod tests {
     use super::*;
     use terminal_psi::{StructuralMultiplicity, StructuralRecordStorage, TerminalIdentityIndex};
+
+    #[test]
+    fn leaf_must_fit_in_full_without_wrapping() {
+        assert!(leaf_fits(4, 4, 8));
+        assert!(!leaf_fits(5, 4, 8));
+        assert!(!leaf_fits(u64::MAX, 1, u64::MAX));
+    }
 
     fn record_decl(id: u64) -> StructuralTypeDeclaration {
         StructuralTypeDeclaration {

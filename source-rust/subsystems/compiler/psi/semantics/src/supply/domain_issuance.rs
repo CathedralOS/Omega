@@ -103,22 +103,18 @@ pub(crate) fn issuer_route_authorizes(
 ) -> bool {
     // Slot zero has an empty string in the identity table. Its presence
     // in storage does not make it a declaration or callable.
-    if route.identity().is_absent()
-        || route.declaration().identity().is_absent()
-        || declaration.callable.is_absent()
-        || module
-            .identities
-            .text(route.identity())
-            .is_none_or(str::is_empty)
-        || module
-            .identities
-            .text(route.declaration().identity())
-            .is_none_or(str::is_empty)
-        || module
-            .identities
-            .text(declaration.callable)
-            .is_none_or(str::is_empty)
-    {
+    let identities = [
+        route.identity(),
+        route.declaration().identity(),
+        declaration.callable,
+    ];
+    if !identities.into_iter().all(|id| {
+        !id.is_absent()
+            && module
+                .identities
+                .text(id)
+                .is_some_and(|text| !text.is_empty())
+    }) {
         return false;
     }
     match route {
