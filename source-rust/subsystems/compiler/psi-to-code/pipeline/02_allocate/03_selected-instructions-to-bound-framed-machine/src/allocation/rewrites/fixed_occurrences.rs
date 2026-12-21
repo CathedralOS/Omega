@@ -12,7 +12,7 @@
 //    before/after copies (`CopyI64`, `CopyFloat64`, `PackedCopy{128,256,512}Reg`)
 //    and remapping `boundary_settlements` through per-block `BlockSettlements`.
 
-// We intentionally leave `InstructionScratch` registers untouched and refuse
+// Keep instruction-local scratch operands on their owner and refuse
 // to copy `ActivationOwner` (a suspension crossing must read the worker pointer
 // directly in its incoming register). Registers already `instruction_local` are
 // skipped without cloning their block.
@@ -569,10 +569,14 @@ fn materialize(
         }
         let original_index = occurrence.source_index;
         let original = registers[original_index].clone();
-        if matches!(
-            original.origin,
-            VirtualRegisterOrigin::InstructionScratch { .. }
-        ) {
+        // Selection can reuse an intermediate value in several argument slots.
+        // Keep the defining instruction's scratch intact, but give each later
+        // fixed read its own transport, just as for a named result.
+        if let VirtualRegisterOrigin::InstructionScratch { instruction, .. } = original.origin
+            && (instruction == instruction_id
+                || operand.access != RegisterOperandAccess::Use
+                || operand.fixed_view.is_none())
+        {
             continue;
         }
         if operand.class != original.class {
@@ -629,7 +633,15 @@ fn materialize(
                 &original,
                 operations,
             ));
-            temporary.origin = origin_at(original.origin, id)?;
+            temporary.origin = match original.origin {
+                VirtualRegisterOrigin::InstructionScratch { .. } => {
+                    VirtualRegisterOrigin::InstructionScratch {
+                        instruction: id,
+                        operand: copy_row.operands[1].operand,
+                    }
+                }
+                _ => origin_at(original.origin, id)?,
+            };
         } else {
             temporary.origin = origin_at(original.origin, instruction_id)?;
         }
