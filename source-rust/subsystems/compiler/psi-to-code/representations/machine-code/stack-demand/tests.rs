@@ -42,6 +42,33 @@ fn program() -> PhysicalStackProgram {
 }
 
 #[test]
+fn cohort_demand_preserves_the_compiled_primary_through_entry_costs() {
+    let mut program = program();
+    let root = StackEntry::Cohort {
+        primary: machine(1),
+        member: machine(2),
+    };
+    let member = derive_physical_stack_demand(&program, root, vec![]).unwrap();
+    assert_eq!(member.root(), root);
+    assert_eq!(member.entry(), machine(2));
+    assert_eq!(member.ceiling_bytes(), Some(64));
+    assert_eq!(member.clone().with_entry_cost(16, 16).unwrap().root(), root);
+
+    // The member can also be compiled as a standalone program. Equal byte
+    // counts and traversal roots do not make the measurements interchangeable.
+    program.entry = machine(2);
+    let standalone =
+        derive_physical_stack_demand(&program, StackEntry::Primary(machine(2)), vec![]).unwrap();
+    assert_eq!(standalone.entry(), member.entry());
+    assert_eq!(standalone.ceiling_bytes(), member.ceiling_bytes());
+    assert_ne!(standalone, member);
+    assert!(matches!(
+        derive_physical_stack_demand(&program, root, vec![]),
+        Err(Error::DifferentEntry { .. })
+    ));
+}
+
+#[test]
 fn an_independent_worker_needs_a_call_graph_resolved_for_its_own_entry() {
     let program = program();
     // The worker has a perfectly good physical frame. That alone cannot

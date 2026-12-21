@@ -12,7 +12,7 @@ use crate::hosted_entry::ReceiverStorage;
 use diagnostics::Diagnostic;
 use frame_planning::PhysicalFrameProgram;
 use machine_code::hosted_entry::HostedEntryMode;
-use machine_code::physical_stack::StackDemand;
+use machine_code::physical_stack::{StackDemand, StackEntry};
 use physical_recipes::hosted_program::{
     HostedProgram, HostedProgramContext, HostedProgramParts, HostedStackBacking, HostedStackLayout,
     PrivateRamExtent,
@@ -23,6 +23,7 @@ use target_vocabulary::publication::EmissionProgramFacts;
 pub struct HostedProgramEntryRequest<'a> {
     pub frame: &'a PhysicalFrameProgram, // Closed physical frames whose entry machine we are wrapping.
     pub program: &'a EmissionProgramFacts, // Semantic signature facts used to detect free Unit entries.
+    pub cohort_member: Option<semantic_vocabulary::MachineId>, // A shared test image may start at a different free Unit machine.
     pub receiver: Option<AdmittedHostedReceiver>, // Checked receiver/CLI contract, if the entry takes hosted inputs.
     pub demand: StackDemand, // Measured call-graph stack bound; must match `frame`'s Psi, target, and entry.
 }
@@ -33,7 +34,12 @@ impl HostedProgramEntryRequest<'_> {
         program: &EmissionProgramFacts,
         selected: Option<target::TargetProfile>,
     ) -> bool {
-        needs_hosted_entry(frame, program, selected)
+        match selected {
+            Some(profile) => profile != target::TargetProfile::UefiX64,
+            None => {
+                has_free_unit_entry(frame.instructions.target, program, frame.instructions.entry)
+            }
+        }
     }
 }
 
@@ -51,19 +57,16 @@ pub(crate) fn supports_unit_entry(target: target::NativeTarget) -> bool {
     })
 }
 
-pub fn needs_hosted_entry(
-    frame: &PhysicalFrameProgram,
+fn has_free_unit_entry(
+    target: target::NativeTarget,
     program: &EmissionProgramFacts,
-    selected: Option<target::TargetProfile>,
+    entry: semantic_vocabulary::MachineId,
 ) -> bool {
-    if let Some(profile) = selected {
-        return profile != target::TargetProfile::UefiX64;
-    }
-    supports_unit_entry(frame.instructions.target)
+    supports_unit_entry(target)
         && program
             .functions
             .iter()
-            .find(|function| function.machine == frame.instructions.entry)
+            .find(|function| function.machine == entry)
             .is_some_and(|function| {
                 matches!(
                     function.result,
@@ -74,52 +77,37 @@ pub fn needs_hosted_entry(
             })
 }
 
-pub fn plan_hosted_program_entry(
+pub(super) fn plan_hosted_program_entry(
     input: HostedProgramEntryRequest<'_>,
-) -> Result<PlannedHostedProgramEntry, Diagnostic> {
-    plan_hosted_program_entry_for_machine(input, None)
-}
-
-pub fn plan_hosted_program_entry_for_machine(
-    input: HostedProgramEntryRequest<'_>,
-    entry_override: Option<semantic_vocabulary::MachineId>,
 ) -> Result<PlannedHostedProgramEntry, Diagnostic> {
     let program = &input.frame.instructions;
-    let selected_entry = entry_override.unwrap_or(program.entry);
     let target = program.target;
     let profile = input
         .receiver
         .as_ref()
         .map(|receipt| receipt.source().target_slot().owner);
-    let has_free_unit_entry = || {
-        supports_unit_entry(target)
-            && input
-                .program
-                .functions
-                .iter()
-                .find(|function| function.machine == selected_entry)
-                .is_some_and(|function| {
-                    matches!(
-                        function.result,
-                        operation_operands::values::AbstractFunctionResult::Unit
-                    ) && function.entry_claims.is_empty()
-                        && function.parameters.is_empty()
-                        && function.structural_parameters.is_empty()
-                })
-    };
-    let needed = if entry_override.is_some() {
-        program.contracts.profile() != Some(target::TargetProfile::UefiX64) && has_free_unit_entry()
-    } else {
-        needs_hosted_entry(input.frame, input.program, profile)
+    let (root, needed) = match input.cohort_member {
+        None => (
+            StackEntry::Primary(program.entry),
+            HostedProgramEntryRequest::is_needed(input.frame, input.program, profile),
+        ),
+        Some(member) => (
+            StackEntry::Cohort {
+                primary: program.entry,
+                member,
+            },
+            input.receiver.is_none()
+                && program.contracts.profile() != Some(target::TargetProfile::UefiX64)
+                && has_free_unit_entry(target, input.program, member),
+        ),
     };
     if !needed
         || input.demand.psi() != program.psi
         || input.demand.target() != target
-        || input.demand.entry() != selected_entry
-        || (entry_override.is_some() && input.receiver.is_some())
+        || input.demand.root() != root
         || input.receiver.as_ref().is_some_and(|receipt| {
             receipt.checked_entry().terminal_psi_identity() != program.psi
-                || receipt.checked_entry().terminal_entry() != selected_entry
+                || receipt.checked_entry().terminal_entry() != program.entry
                 || receipt.physical_contract().target_slot() != receipt.source().target_slot()
                 || program.contracts.profile() != profile
         })

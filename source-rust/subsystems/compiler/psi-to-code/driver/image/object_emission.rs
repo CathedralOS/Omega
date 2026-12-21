@@ -143,14 +143,13 @@ pub(crate) fn emit_realization_object(
             .transpose()
             .map_err(|error| vec![error])?;
         Some(
-            entry_planning::plan(entry_planning::HostedProgramEntryPlanning(
-                entry_planning::HostedProgramEntryRequest {
-                    frame: &physical.stage.program().frame,
-                    program: &physical.stage.facts().semantic.program,
-                    receiver,
-                    demand,
-                },
-            ))
+            entry_planning::plan(entry_planning::HostedProgramEntryRequest {
+                frame: &physical.stage.program().frame,
+                program: &physical.stage.facts().semantic.program,
+                cohort_member: None,
+                receiver,
+                demand,
+            })
             .map_err(|error| vec![error])?,
         )
     } else {
@@ -382,14 +381,12 @@ pub(crate) fn emit_cohort_realization_object(
     let mut planned_hosted_entries = Vec::with_capacity(cohort_entries.len());
     for &entry_id in cohort_entries {
         let demand = super::body_resources::plan(&physical, &private_bodies, Some(entry_id))?;
-        let planned = entry_planning::plan(entry_planning::HostedCohortEntryPlanning {
-            request: entry_planning::HostedProgramEntryRequest {
-                frame: &physical.stage.program().frame,
-                program: &physical.stage.facts().semantic.program,
-                receiver: None,
-                demand,
-            },
-            entry: entry_id,
+        let planned = entry_planning::plan(entry_planning::HostedProgramEntryRequest {
+            frame: &physical.stage.program().frame,
+            program: &physical.stage.facts().semantic.program,
+            cohort_member: Some(entry_id),
+            receiver: None,
+            demand,
         })
         .map_err(|error| vec![error])?;
         planned_hosted_entries.push((entry_id, planned));
