@@ -1,0 +1,8 @@
+use main.omg as app;
+
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::Application { name: "boundary_grant" };
+    Build::accept_boundary::<|app|::Writer>(builder);
+    Build::select_provider::<|app|::Output, |app|::Writer>(builder, linux_x86_64);
+    Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
+}

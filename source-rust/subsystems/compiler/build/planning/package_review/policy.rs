@@ -1276,7 +1276,6 @@ pub(super) fn project(
             has_unprojected_provider_candidates,
             "published provider candidates",
         ),
-        (!policy.grants.is_empty(), "grants"),
         (!exclusions_covered, "exclusions"),
 
         (!all_native_bindings_covered, "native bindings"),
@@ -1474,6 +1473,13 @@ pub(super) fn project(
             package,
             target,
             plans: selected_plans,
+            boundary_grants: super::providers::boundary_grants(
+                declarations,
+                files,
+                &policy.grants,
+                input.sources().exact_toolchain_sources(),
+                package,
+            )?,
             exports,
             families: Vec::new(),
         },

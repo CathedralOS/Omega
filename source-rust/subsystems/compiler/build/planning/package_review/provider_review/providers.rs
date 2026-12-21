@@ -35,6 +35,75 @@ use syntax_trees::{
 use target::TargetProfile;
 use terminal_psi::TerminalModule;
 
+/// Executed acceptances are inventory even when no public provider plan survives.
+pub(in crate::planning::package_review) fn boundary_grants(
+    declarations: &PackageDeclarations,
+    files: &SourceMap,
+    grants: &[source_compiler::compile_product::SideTableAuthoredRootGrant],
+    exact_toolchain_sources: &[(source_text::SourceId, [u8; 32])],
+    package: PackageKeyIdentity,
+) -> Result<Vec<PackagePolicyBoundaryGrant>, Vec<Diagnostic>> {
+    use source_compiler::compile_product::SideTableRootGrantSubject;
+    let syntax = &declarations.syntax;
+    let ast = &syntax.ast;
+    let mut inventory = Vec::with_capacity(grants.len());
+    for grant in grants {
+        let mut authors = ast.root_item_handles().iter().copied().filter(|&handle| {
+            syntax.resolved.item_symbol(&syntax.dense_index, handle)
+                == Some(grant.selecting_machine)
+        });
+        let (Some(author), None) = (authors.next(), authors.next()) else {
+            return Err(unavailable("one boundary grant issuer"));
+        };
+        let Item::Machine(machine) = ast.root_item(author) else {
+            return Err(unavailable("a boundary grant issued by a machine"));
+        };
+        let issuer_file = files
+            .file_at(machine.name.source_span())
+            .filter(|file| {
+                file.package_identity == Some(package)
+                    && file.dependency_scope == source_provenance::DependencyScope::Build
+            })
+            .ok_or_else(|| unavailable("a local Build grant issuer"))?;
+        let subject_file = files
+            .file_at(grant.declaration_span)
+            .filter(|file| {
+                files.source_is_selected(file.source_id)
+                    && file.dependency_scope == source_provenance::DependencyScope::Product
+            })
+            .ok_or_else(|| unavailable("a selected boundary grant subject"))?;
+        let issuer = format!(
+            "{}::{}",
+            issuer_file.logical_filename().map_err(unavailable)?,
+            machine.name.as_str(ast)
+        );
+        let subject = format!(
+            "{}::{}",
+            subject_file.logical_filename().map_err(unavailable)?,
+            grant.declaration_path
+        );
+        inventory.push(PackagePolicyBoundaryGrant {
+            issuer: nominal_identity_from_parts(issuer_file, &issuer, exact_toolchain_sources)?,
+            kind: match grant.subject {
+                SideTableRootGrantSubject::Provider { .. } => {
+                    PackagePolicyBoundaryGrantKind::Provider
+                }
+                SideTableRootGrantSubject::BoundaryRequirement { .. } => {
+                    PackagePolicyBoundaryGrantKind::BoundaryRequirement
+                }
+                SideTableRootGrantSubject::AcceptedMachine { .. } => {
+                    PackagePolicyBoundaryGrantKind::AcceptedMachine
+                }
+            },
+            subject: nominal_identity_from_parts(subject_file, &subject, exact_toolchain_sources)?,
+            application: grant.application.clone(),
+        });
+    }
+    inventory.sort_unstable();
+    inventory.dedup();
+    Ok(inventory)
+}
+
 /// Resolve the reviewed surface name of a published service directly from
 /// [`ReviewedService`] metadata without reading `TypedTrees`.
 pub(in crate::planning::package_review) fn surface_service_name_from_reviewed(

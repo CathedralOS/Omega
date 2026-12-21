@@ -22,10 +22,10 @@ pub use callable_policy::{
     PackagePolicyCallables, PackagePolicyReachMember, PackagePolicyServiceReachDependency,
 };
 pub use provider_policy::{
-    PackagePolicyProviderBinding, PackagePolicyProviderEvaluatedSyscall,
-    PackagePolicyProviderExport, PackagePolicyProviderPlan, PackagePolicyProviderRow,
-    PackagePolicySelectedProviders, PackagePolicyServiceAuthority, PackagePolicyServiceMethod,
-    PackagePolicyServiceSignature,
+    PackagePolicyBoundaryGrant, PackagePolicyBoundaryGrantKind, PackagePolicyProviderBinding,
+    PackagePolicyProviderEvaluatedSyscall, PackagePolicyProviderExport, PackagePolicyProviderPlan,
+    PackagePolicyProviderRow, PackagePolicySelectedProviders, PackagePolicyServiceAuthority,
+    PackagePolicyServiceMethod, PackagePolicyServiceSignature,
 };
 pub(crate) use provider_policy::{
     PackagePolicyProviderFamily, PackagePolicyServiceProgressRoute, validate_native_service_method,

@@ -22,17 +22,21 @@ pub enum SideTableRootGrantSubject {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SideTableAuthoredRootGrant {
     pub subject: SideTableRootGrantSubject,
+    pub declaration_span: source_text::SourceSpan,
+    pub declaration_path: String,
+    pub application: Option<String>,
     pub selecting_machine: SymbolId, // Authenticated Build-scope machine that issued the grant.
     pub source_span: source_text::SourceSpan, // Original Build grant call span.
 }
 
-fn resolve_root_grant_subject_in_syntax(
+fn resolve_root_grant_in_syntax(
     syntax: &SyntaxTrees,
     dense_index: &DenseSyntaxIndex,
     resolved: &ResolvedSideTable,
     sources: &crate::source_inputs::SourceMap,
-    request: &ProductDeclarationRequest,
-) -> Result<SideTableRootGrantSubject, Vec<Diagnostic>> {
+    row: &super::authored_requests::SideTableDeclaredRequest<'_>,
+) -> Result<SideTableAuthoredRootGrant, Vec<Diagnostic>> {
+    let request = row.request;
     request.validate_shape().map_err(|reason| {
         refusal(
             request,
@@ -77,7 +81,7 @@ fn resolve_root_grant_subject_in_syntax(
                             path: path.to_owned(),
                         }
                     };
-                    Some(subject)
+                    Some((handle, subject, machine.name.clone(), None))
                 }
                 Item::Trait(definition) if definition.is_boundary => {
                     let (owner_path, method_name) =
@@ -104,9 +108,16 @@ fn resolve_root_grant_subject_in_syntax(
                         .iter()
                         .map(|&sig_handle| syntax.tables.items.state_signature(sig_handle))
                         .any(|signature| signature.name.as_str(syntax) == method_name);
-                    has_method.then_some(SideTableRootGrantSubject::BoundaryRequirement {
-                        symbol,
-                        path: path.to_owned(),
+                    has_method.then(|| {
+                        (
+                            handle,
+                            SideTableRootGrantSubject::BoundaryRequirement {
+                                symbol,
+                                path: path.to_owned(),
+                            },
+                            definition.name.clone(),
+                            Some(method_name.to_owned()),
+                        )
                     })
                 }
                 Item::Conformance(conformance) => {
@@ -120,16 +131,41 @@ fn resolve_root_grant_subject_in_syntax(
                     {
                         return None;
                     }
-                    Some(SideTableRootGrantSubject::Provider {
-                        symbol,
-                        path: path.to_owned(),
-                    })
+                    Some((
+                        handle,
+                        SideTableRootGrantSubject::Provider {
+                            symbol,
+                            path: path.to_owned(),
+                        },
+                        alias.clone(),
+                        None,
+                    ))
                 }
                 _ => None,
             }
         });
     match (matches.next(), matches.next()) {
-        (Some(subject), None) => Ok(subject),
+        (Some((handle, subject, declaration, member)), None) => {
+            let application = operand.application.as_ref().map(|graph| {
+                crate::compile_product::package_selections::canonicalize_applied_provider_operand_with_graph(
+                    syntax, dense_index, resolved, sources,
+                    source_provenance::DependencyScope::Product, handle, declaration.as_str(syntax),
+                    path, operand.source_span.source_id, graph,
+                ).map(|(_, identity)| identity)
+            }).transpose()?;
+            let name = declaration.as_str(syntax);
+            Ok(SideTableAuthoredRootGrant {
+                subject,
+                declaration_span: declaration.source_span(),
+                declaration_path: match member {
+                    Some(member) => format!("{name}::{member}"),
+                    None => name.to_owned(),
+                },
+                application,
+                selecting_machine: row.author,
+                source_span: request.source_span,
+            })
+        }
         _ => Err(refusal(
             request,
             DriverRefusalKind::BuildRequestOperandInvalid,
@@ -166,9 +202,13 @@ pub fn collect_product_root_grants_from_side_tables(
     )?;
     // Validate every authored `BoundaryAcceptance` row up front so unexecuted
     // Build branches still fail closed on invisible or ambiguous grant subjects.
-    for row in authored.rows() {
-        resolve_root_grant_subject_in_syntax(syntax, dense_index, resolved, sources, row.request)?;
-    }
+    let mut admitted = authored
+        .rows()
+        .iter()
+        .map(|row| {
+            resolve_root_grant_in_syntax(syntax, dense_index, resolved, sources, row).map(Some)
+        })
+        .collect::<Result<Vec<_>, _>>()?;
     let mut grants = Vec::new();
     for event in executed
         .iter()
@@ -181,20 +221,7 @@ pub fn collect_product_root_grants_from_side_tables(
                 "root grant has no authoritative Build activation",
             ));
         }
-        let row = authored.lookup_executed(event)?;
-        let subject = resolve_root_grant_subject_in_syntax(
-            syntax,
-            dense_index,
-            resolved,
-            sources,
-            row.request,
-        )?;
-        let grant = SideTableAuthoredRootGrant {
-            subject,
-            selecting_machine: row.author,
-            source_span: row.request.source_span,
-        };
-        if !grants.contains(&grant) {
+        if let Some(grant) = admitted[authored.executed_index(event)?].take() {
             grants.push(grant);
         }
     }
@@ -308,6 +335,10 @@ boundary trait HiddenClock { machine now() -> u64 reaches HiddenClock; }",
         )
         .expect("visible root grants succeed");
         assert_eq!(grants.len(), 2);
+        assert_eq!(grants[0].declaration_path, "LocalClock::now");
+        assert_eq!(grants[0].declaration_span.source_id, prod_a);
+        assert_eq!(grants[1].declaration_path, "PublicClock::now");
+        assert_eq!(grants[1].declaration_span.source_id, prod_b);
 
         // Negative twin: private cross-package boundary requirement refused fail-closed.
         let req_hidden = make_req("HiddenClock::now", occ_local);

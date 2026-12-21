@@ -1,0 +1,11 @@
+boundary trait Output {
+    machine value() -> u8 reaches none;
+}
+
+Writer satisfies Output {
+    machine value() -> u8 reaches none {
+        1u8
+    }
+}
+
+machine main() {}

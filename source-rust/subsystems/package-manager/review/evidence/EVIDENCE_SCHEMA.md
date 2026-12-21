@@ -2,7 +2,7 @@
 
 This reference lists the record kinds, wire tags, and schema version of the
 package policy encoding. Package review uses a single current schema version
-(`81`) across the baseline (`OMEGA-PACKAGE-POLICY`), all standalone policy
+(`82`) across the baseline (`OMEGA-PACKAGE-POLICY`), all standalone policy
 components (`OMEGA-EXTERNAL-SUPPLY-POLICY`, `OMEGA-CALLING-POLICY`,
 `OMEGA-REPRESENTATION-POLICY`, `OMEGA-SELECTED-PROVIDER-POLICY`,
 `OMEGA-TERMINAL-PERMISSION-POLICY`, and `OMEGA-CALLABLE-POLICY`), and
@@ -15,6 +15,13 @@ installation. The lock stores pins, the graph, compact compiler-derived risk
 acceptances, and project decisions, trusting whoever lands it. Compiler proof
 and reach checks and native artifact validation stay independent of
 installation.
+
+Version 82 appends a strictly ordered set of executed boundary grants after
+exports. Each record contains the local Build issuer, subject kind (0 for a
+provider, 1 for a requirement, 2 for an accepted machine), exact nominal
+subject including any method, and optional canonical static application.
+These records grant no execution authority. Version 81 locks require fresh
+review because they lack the grant inventory.
 
 Version 81 appends an exports sequence after provider families. Each export
 records the closed service, the local provider declaration, and a nonempty
@@ -63,7 +70,7 @@ application, with the containing plan identifying provider, package, and target.
 Carried nominal types are recorded in semantic dependencies (tag 2) by supplier,
 declaration path, supplier source digest, and public/private exposure.
 
-The external-supply component uses `OMEGA-EXTERNAL-SUPPLY-POLICY` version 81 (max
+The external-supply component uses `OMEGA-EXTERNAL-SUPPLY-POLICY` version 82 (max
 4 MiB). It keeps callable and requirement coordinates, all seven binding
 alternatives (tags 0..=6), all five foreign-locator forms (tags 0..=4), target,
 and producer identities, omitting evaluator accounting, schema markers,
@@ -80,7 +87,7 @@ excluding allocator overhead); callers may tighten but not raise limits. The
 full baseline embeds this component while the lock stores only risk-bearing rows
 beside pins and decisions.
 
-`OMEGA-PACKAGE-POLICY` version 81 combines the full inert baseline under those
+`OMEGA-PACKAGE-POLICY` version 82 combines the full inert baseline under those
 same aggregate limits: package, target, public API (traits, conformances,
 domains, propositions, consts, operators, data, type aliases, mathematical
 definitions), callables, selected providers, terminal permissions,
@@ -104,7 +111,7 @@ validates scope and canonical re-encoding, not compiler derivations.
 All standalone components (`OMEGA-CALLING-POLICY`,
 `OMEGA-TERMINAL-PERMISSION-POLICY`, `OMEGA-REPRESENTATION-POLICY`,
 `OMEGA-SELECTED-PROVIDER-POLICY`, `OMEGA-EXTERNAL-SUPPLY-POLICY`, and
-`OMEGA-CALLABLE-POLICY`) use version 81. Calling applications and service
+`OMEGA-CALLABLE-POLICY`) use version 82. Calling applications and service
 signatures keep a supplying-application lifetime count and the root trait's
 explicit lifetime coordinates, ordered as root binders, supplying conformance
 binders, then requirement binders. Regions shared between a trait lifetime
@@ -147,7 +154,7 @@ elements, 128 semantic depth, and 64 MiB owned-storage caps (rebuilt binary
 capacity is charged up front; verification allocates no second text buffer). It
 adds no proof, acceptance, or replay fields.
 
-Normalized audit rows use version 81 (`PACKAGE_POLICY_ROW_VERSION`): binary
+Normalized audit rows use version 82 (`PACKAGE_POLICY_ROW_VERSION`): binary
 starts with `OMEGA-PACKAGE-POLICY-ROW` + NUL, text starts with
 `omega_package_policy_row_text 1` + LF. Each row binds row/baseline schemas,
 package, target, kind (tags 0..=28), initial/update decision classification,

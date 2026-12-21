@@ -54,7 +54,30 @@ pub(super) fn policy(
                 encode_nominal(encoder, callable)
             },
         )
-    })
+    })?;
+    encoder.sequence_field(
+        "boundary_grants",
+        &policy.boundary_grants,
+        |encoder, grant| {
+            use crate::record::PackagePolicyBoundaryGrantKind;
+            encode_nominal(encoder, &grant.issuer)?;
+            match grant.kind {
+                PackagePolicyBoundaryGrantKind::Provider => encoder.tag("provider", 0),
+                PackagePolicyBoundaryGrantKind::BoundaryRequirement => {
+                    encoder.tag("boundary_requirement", 1)
+                }
+                PackagePolicyBoundaryGrantKind::AcceptedMachine => {
+                    encoder.tag("accepted_machine", 2)
+                }
+            }
+            encode_nominal(encoder, &grant.subject)?;
+            encoder.option_field(
+                "application",
+                grant.application.as_ref(),
+                |encoder, value| encoder.string(value),
+            )
+        },
+    )
 }
 
 fn plan(

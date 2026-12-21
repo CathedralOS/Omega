@@ -43,6 +43,18 @@ impl PackagePolicyProviderPlan {
 impl PackagePolicySelectedProviders {
     pub(crate) fn validate_canonical_structure(&self) -> Result<(), &'static str> {
         ordered_by(&self.plans, PackagePolicyProviderPlan::compare_canonical)?;
+        ordered(&self.boundary_grants)?;
+        for grant in &self.boundary_grants {
+            grant.issuer.validate_resolved()?;
+            grant.subject.validate_resolved()?;
+            if grant.issuer.owner != crate::record::PackageReviewNominalOwner::Package(self.package)
+                || grant.application.as_ref().is_some_and(String::is_empty)
+            {
+                return Err(
+                    "boundary acceptance needs a local Build issuer and complete arguments",
+                );
+            }
+        }
         ordered_by(&self.exports, |left, right| {
             left.service.cmp(&right.service)
         })?;

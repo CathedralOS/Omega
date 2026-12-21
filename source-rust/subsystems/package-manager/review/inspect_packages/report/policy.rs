@@ -585,6 +585,16 @@ impl Names<'_> {
             providers.plans().len(),
             providers.families().len()
         )?;
+        for grant in providers.boundary_grants() {
+            writeln!(
+                output,
+                "    boundary-grant {:?} {}{} issued by {}",
+                grant.kind,
+                self.name(&grant.subject),
+                grant.application.as_deref().unwrap_or_default(),
+                self.name(&grant.issuer)
+            )?;
+        }
         for export in providers.exports() {
             writeln!(
                 output,

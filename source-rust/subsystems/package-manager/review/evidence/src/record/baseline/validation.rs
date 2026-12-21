@@ -521,6 +521,7 @@ mod tests {
                 callables,
             },
             selected_providers: PackagePolicySelectedProviders {
+                boundary_grants: Vec::new(),
                 exports: Vec::new(),
                 package: owner,
                 target,
@@ -559,6 +560,35 @@ mod tests {
             restricted_build_requests: vec![],
             component_assumptions: vec![],
         }
+    }
+
+    #[test]
+    fn boundary_grants_retain_exact_methods_without_a_published_plan() {
+        use crate::record::{PackagePolicyBoundaryGrant, PackagePolicyBoundaryGrantKind};
+        let owner = pkg(1);
+        let mut policy = baseline(owner, vec![]);
+        let grant = |path: &str| PackagePolicyBoundaryGrant {
+            issuer: nominal(owner, "build.omg::build"),
+            kind: PackagePolicyBoundaryGrantKind::BoundaryRequirement,
+            subject: nominal(owner, path),
+            application: None,
+        };
+        policy.selected_providers.boundary_grants = vec![
+            grant("main.omg::Bytes::allocate"),
+            grant("main.omg::Bytes::release"),
+        ];
+        let bytes = policy.canonical_bytes().unwrap();
+        let recovered =
+            PackagePolicyBaseline::recover_canonical(&bytes, Default::default()).unwrap();
+        assert_eq!(recovered, policy);
+        policy
+            .selected_providers
+            .boundary_grants
+            .push(grant("main.omg::Bytes::release"));
+        assert!(policy.validate_canonical_structure().is_err());
+        policy.selected_providers.boundary_grants.pop();
+        policy.selected_providers.boundary_grants[0].issuer = nominal(pkg(2), "build.omg::build");
+        assert!(policy.validate_canonical_structure().is_err());
     }
 
     #[test]
