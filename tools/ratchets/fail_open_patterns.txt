@@ -562,7 +562,6 @@
 1 source/subsystems/compiler/psi/semantics/references/completion/reference_completion.omg
 1 source/subsystems/compiler/psi/semantics/references/ends/reference_ends.omg
 6 source/subsystems/compiler/psi/semantics/references/returned-addresses/returned_addresses.omg
-1 source/subsystems/compiler/psi/semantics/scalars/observations/ordering/scalar_ordering.omg
 1 source/subsystems/compiler/psi/semantics/storage-bounds/storage_bounds.omg
 3 source/subsystems/compiler/psi/semantics/storage/plain_affine/regions-and-access/residence_and_decomposition.omg
 1 source/subsystems/compiler/psi/semantics/storage/plain_affine/regions-and-access/resident_contents.omg

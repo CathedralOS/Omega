@@ -7,7 +7,6 @@ machine build(
     builder.product = BuildProduct::Package { name: "psi_semantics_scalar_observations" };
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "arrays" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "evaluation-roots" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "ordering" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "origins" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "producers" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "qualifications" }));

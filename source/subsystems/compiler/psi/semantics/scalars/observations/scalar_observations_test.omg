@@ -3,7 +3,13 @@
 // inline alignment chain tracking.
 
 use scalar_observations.omg as so;
-use observation_entrypoints.omg as oe;
+use {psi_semantics_scalar_arrays}/scalar_array.omg as s_arr;
+use {scalar_evaluation_roots}/scalar_evaluation_roots.omg as s_roots;
+use {psi_semantics_scalar_origins}/scalar_conditions.omg as s_orig;
+use {psi_semantics_scalar_producers}/float_meaning_sources.omg as s_prod;
+use {psi_semantics_scalar_qualifications}/scalar_observations.omg as s_qual;
+use {psi_semantics_scalar_requirements}/scalar_field_requirements.omg as s_req;
+use {psi_semantics_scalar_target_ranges}/analysis/calls.omg as s_tr;
 
 public trait PsiSemanticsScalarObservationsTests {
     machine run()
@@ -405,45 +411,146 @@ public machine test_alignment_bounds_and_inline_chain()
     assert_true(obs_bound.has_fact && obs_bound.minimum == 1u64 && !obs_bound.has_maximum);
 }
 
-public machine test_wired_scalar_observations_subpackages()
+machine is_plain_packed_array_type(
+    is_copyable: bool8,
+    owns_linear_claim: bool8,
+    has_restriction: bool8,
+    has_requires: bool8,
+    has_quotient: bool8,
+    has_cleanup: bool8
+) -> bool8 {
+    |s_arr|::is_plain_packed_type(|s_arr|::ScalarArrayTypeRow {
+        type_id: 1u32,
+        shape: 0u8,
+        element_type: 2u32,
+        has_literal_len: true,
+        literal_len: 4u64,
+        scalar_kind: 0u8,
+        int_sign: 0u8,
+        int_bits: 8u16,
+        is_copyable: is_copyable,
+        owns_linear_claim: owns_linear_claim,
+        has_restriction: has_restriction,
+        has_requires: has_requires,
+        has_quotient: has_quotient,
+        has_cleanup: has_cleanup
+    })
+}
+
+machine lookup_single_boundary_machine(
+    bound_id: u64,
+    bound_machine_idx: u64,
+    query_boundary_id: u64
+) -> u64 {
+    let bindings: [|s_roots|::BoundaryBinding; 1] = [|s_roots|::BoundaryBinding { boundary_id: bound_id, machine_idx: bound_machine_idx }];
+    |s_roots|::lookup_boundary_machine(@bindings[..], query_boundary_id)
+}
+
+machine single_provider_edge_status(
+    boundary_id: u64,
+    machine_id: u64,
+    query_boundary_id: u64,
+    query_machine_id: u64
+) -> u8 {
+    let bindings: [|s_orig|::CallableDeclBinding; 2] = [
+        |s_orig|::CallableDeclBinding {
+            callable_kind: |s_orig|::CALLABLE_BOUNDARY,
+            callable_id: boundary_id,
+            declaration_id: 10u64
+        },
+        |s_orig|::CallableDeclBinding {
+            callable_kind: |s_orig|::CALLABLE_MACHINE,
+            callable_id: machine_id,
+            declaration_id: 20u64
+        }
+    ];
+    let providers: [|s_orig|::ProviderPair; 1] = [|s_orig|::ProviderPair { boundary_id: query_boundary_id, machine_id: query_machine_id }];
+    mutable out: [|s_orig|::ProofEdge; 1];
+    let res: |s_orig|::EdgeBuildResult = |s_orig|::proof_provider_edges(@bindings[..], @providers[..], @mutable out[..]);
+    res.error
+}
+
+machine float_source_matches_empty(
+    owner_id: u32
+) -> bool8 {
+    let empty: |s_prod|::FloatMeaningSourceRow = |s_prod|::empty_float_source();
+    mutable probe: |s_prod|::FloatMeaningSourceRow = empty;
+    probe.owner_id = owner_id;
+    |s_prod|::float_source_eq(empty, probe)
+}
+
+machine known_alignment_and_reading_borrow(
+    has_fresh_inline: bool8,
+    fresh_min: u64,
+    fresh_max: u64,
+    access: u8
+) -> u64 {
+    match |s_qual|::is_reading_borrow(access) {
+        true -> |s_qual|::known_storage_alignment(has_fresh_inline, fresh_min, fresh_max),
+        false -> 0u64
+    }
+}
+
+machine scalar_field_needs_init_evidence(
+    field_kind: u8
+) -> bool8 {
+    |s_req|::scalar_field_requires_initialization_evidence(|s_req|::ScalarFieldSpec {
+        kind: field_kind,
+        carrier_kind: |s_req|::CARRIER_INT,
+        carrier_tag: 0u32,
+        min_val: 0i64,
+        max_val: 100i64,
+        refined_admits_zero: false
+    })
+}
+
+machine prop_is_reflexive_tautology(
+    prop_kind: u8,
+    left_id: u64,
+    right_id: u64
+) -> bool8 {
+    |s_tr|::is_reflexive_tautology(|s_tr|::AtomicProp {
+        kind: prop_kind,
+        left: |s_tr|::ScalarTermRow { kind: |s_tr|::TERM_VALUE, id_or_val: left_id },
+        right: |s_tr|::ScalarTermRow { kind: |s_tr|::TERM_VALUE, id_or_val: right_id }
+    })
+}
+
+public machine test_scalar_observation_dependencies()
     satisfies PsiSemanticsScalarObservationsTests::run
     crashes? Trap {
-    // 1. arrays (`psi_semantics_scalar_arrays`)
-    assert_true(|oe|::obs_is_plain_packed_array_type(true, false, false, false, false, false));
-    assert_true(!|oe|::obs_is_plain_packed_array_type(true, false, true, false, false, false));
+    // arrays (`psi_semantics_scalar_arrays`)
+    assert_true(is_plain_packed_array_type(true, false, false, false, false, false));
+    assert_true(!is_plain_packed_array_type(true, false, true, false, false, false));
 
-    // 2. evaluation-roots (`scalar_evaluation_roots`)
-    assert_true(|oe|::obs_lookup_single_boundary_machine(10u64, 7u64, 10u64) == 7u64);
-    assert_true(|oe|::obs_lookup_single_boundary_machine(10u64, 7u64, 99u64) != 7u64);
+    // evaluation-roots (`scalar_evaluation_roots`)
+    assert_true(lookup_single_boundary_machine(10u64, 7u64, 10u64) == 7u64);
+    assert_true(lookup_single_boundary_machine(10u64, 7u64, 99u64) != 7u64);
 
-    // 3. ordering (`scalar_ordering`)
-    assert_true(|oe|::obs_relation_negated_involutive(3u64, 8u64, true));
-    assert_true(|oe|::obs_relation_negated_involutive(3u64, 8u64, false));
+    // origins (`psi_semantics_scalar_origins`)
+    assert_true(single_provider_edge_status(1u64, 2u64, 1u64, 2u64) == 0u8);
+    assert_true(single_provider_edge_status(1u64, 2u64, 1u64, 99u64) != 0u8);
 
-    // 4. origins (`psi_semantics_scalar_origins`)
-    assert_true(|oe|::obs_single_provider_edge_status(1u64, 2u64, 1u64, 2u64) == 0u8);
-    assert_true(|oe|::obs_single_provider_edge_status(1u64, 2u64, 1u64, 99u64) != 0u8);
+    // producers (`psi_semantics_scalar_producers`)
+    assert_true(float_source_matches_empty(0u32));
+    assert_true(!float_source_matches_empty(5u32));
 
-    // 5. producers (`psi_semantics_scalar_producers`)
-    assert_true(|oe|::obs_float_source_matches_empty(0u32));
-    assert_true(!|oe|::obs_float_source_matches_empty(5u32));
+    // qualifications (`psi_semantics_scalar_qualifications`)
+    assert_true(known_alignment_and_reading_borrow(true, 8u64, 8u64, 1u8) == 8u64);
+    assert_true(known_alignment_and_reading_borrow(true, 8u64, 8u64, 0u8) == 0u64);
+    assert_true(known_alignment_and_reading_borrow(true, 4u64, 8u64, 1u8) == 0u64);
 
-    // 6. qualifications (`psi_semantics_scalar_qualifications`)
-    assert_true(|oe|::obs_known_alignment_and_reading_borrow(true, 8u64, 8u64, 1u8) == 8u64);
-    assert_true(|oe|::obs_known_alignment_and_reading_borrow(true, 8u64, 8u64, 0u8) == 0u64);
-    assert_true(|oe|::obs_known_alignment_and_reading_borrow(true, 4u64, 8u64, 1u8) == 0u64);
+    // requirements (`psi_semantics_scalar_requirements`)
+    assert_true(scalar_field_needs_init_evidence(5u8));
+    assert_true(!scalar_field_needs_init_evidence(0u8));
 
-    // 7. requirements (`psi_semantics_scalar_requirements`)
-    assert_true(|oe|::obs_scalar_field_needs_init_evidence(5u8));
-    assert_true(!|oe|::obs_scalar_field_needs_init_evidence(0u8));
+    // target-ranges (`psi_semantics_scalar_target_ranges`)
+    assert_true(prop_is_reflexive_tautology(2u8, 4u64, 4u64));
+    assert_true(!prop_is_reflexive_tautology(2u8, 4u64, 5u64));
 
-    // 8. target-ranges (`psi_semantics_scalar_target_ranges`)
-    assert_true(|oe|::obs_prop_is_reflexive_tautology(2u8, 4u64, 4u64));
-    assert_true(!|oe|::obs_prop_is_reflexive_tautology(2u8, 4u64, 5u64));
-
-    // 9. direct module `scalar_observations`
-    assert_true(|oe|::obs_is_u64_count(|oe|::obs_u64_scalar()));
-    assert_true(!|oe|::obs_is_u64_count(|oe|::obs_u8_scalar()));
+    // direct module `scalar_observations`
+    assert_true(|so|::is_u64_count(|so|::u64_scalar()));
+    assert_true(!|so|::is_u64_count(|so|::u8_scalar()));
 }
 
 machine fill_apps_unbounded(
@@ -603,15 +710,15 @@ public machine test_scalar_observations_slice_unbounded()
     // 1. 16-entry application catalog (past legacy 8-entry cap)
     mutable apps: [|so|::ScalarApplicationEntry; 16];
     fill_apps_unbounded(@mutable apps[..], 0u64);
-    let eq_hi: |so|::ReadEquationResult = |oe|::obs_scalar_application_read_equation_slice(@apps[..], true, 114u64, 77u64, true, |so|::u64_scalar());
-    let eq_miss: |so|::ReadEquationResult = |oe|::obs_scalar_application_read_equation_slice(@apps[..], true, 999u64, 77u64, true, |so|::u64_scalar());
-    let eq_bad_carrier: |so|::ReadEquationResult = |oe|::obs_scalar_application_read_equation_slice(@apps[..], true, 114u64, 77u64, true, |so|::u8_scalar());
+    let eq_hi: |so|::ReadEquationResult = |so|::scalar_application_read_equation_slice(@apps[..], true, 114u64, 77u64, true, |so|::u64_scalar());
+    let eq_miss: |so|::ReadEquationResult = |so|::scalar_application_read_equation_slice(@apps[..], true, 999u64, 77u64, true, |so|::u64_scalar());
+    let eq_bad_carrier: |so|::ReadEquationResult = |so|::scalar_application_read_equation_slice(@apps[..], true, 114u64, 77u64, true, |so|::u8_scalar());
     assert_true(eq_hi.ok && eq_hi.has_equation && eq_hi.value_id == 77u64 && eq_hi.application_id == 114u64);
     assert_true(!eq_miss.ok && eq_miss.error_code == |so|::ERR_NO_CATALOG_DECL);
     assert_true(!eq_bad_carrier.ok && eq_bad_carrier.error_code == |so|::ERR_CARRIER_MISMATCH);
 
-    let b_hi: |so|::AlignmentBoundFact = |oe|::obs_layout_observation_bound_slice(@apps[..], 114u64, |so|::u64_scalar());
-    let b_size: |so|::AlignmentBoundFact = |oe|::obs_layout_observation_bound_slice(@apps[..], 113u64, |so|::u64_scalar());
+    let b_hi: |so|::AlignmentBoundFact = |so|::layout_observation_bound_slice(@apps[..], 114u64, |so|::u64_scalar());
+    let b_size: |so|::AlignmentBoundFact = |so|::layout_observation_bound_slice(@apps[..], 113u64, |so|::u64_scalar());
     assert_true(b_hi.has_fact && b_hi.minimum == 1u64 && !b_hi.has_maximum);
     assert_true(!b_size.has_fact);
 
@@ -624,8 +731,8 @@ public machine test_scalar_observations_slice_unbounded()
         has_const_u64: false,
         const_u64: 0u64
     };
-    let inline_deep: |so|::InlineAlignmentResult = |oe|::obs_fresh_inline_alignment_slice(@prods[..], 20u64, lead, 0u64, 24u64);
-    let inline_short_budget: |so|::InlineAlignmentResult = |oe|::obs_fresh_inline_alignment_slice(@prods[..], 20u64, lead, 0u64, 10u64);
+    let inline_deep: |so|::InlineAlignmentResult = |so|::fresh_inline_alignment_slice(@prods[..], 20u64, lead, 0u64, 24u64);
+    let inline_short_budget: |so|::InlineAlignmentResult = |so|::fresh_inline_alignment_slice(@prods[..], 20u64, lead, 0u64, 10u64);
     assert_true(inline_deep.found && inline_deep.min_align == 16u64 && inline_deep.max_align == 16u64);
     assert_true(!inline_short_budget.found);
 
@@ -642,7 +749,7 @@ public machine test_scalar_observations_slice_unbounded()
         region_alignment: 0u64,
         cap_alignment: 0u64
     };
-    let inline_cycle: |so|::InlineAlignmentResult = |oe|::obs_fresh_inline_alignment_slice(@prods[..], 20u64, lead, 0u64, 32u64);
+    let inline_cycle: |so|::InlineAlignmentResult = |so|::fresh_inline_alignment_slice(@prods[..], 20u64, lead, 0u64, 32u64);
     assert_true(!inline_cycle.found);
 
     // 3. 14-type / 13-field / 12-projection chain (past all 8-element caps)
@@ -650,7 +757,7 @@ public machine test_scalar_observations_slice_unbounded()
     mutable fields: [|so|::FieldDecl; 13];
     mutable path: [|so|::ReadProjection; 12];
     fill_deep_record_chain(@mutable types[..], @mutable fields[..], @mutable path[..], 0u64);
-    let ep_deep: |so|::ReadEndpointResult = |oe|::obs_scalar_read_endpoint_slice(@types[..], @fields[..], 1u64, @path[..]);
+    let ep_deep: |so|::ReadEndpointResult = |so|::scalar_read_endpoint_slice(@types[..], @fields[..], 1u64, @path[..]);
     assert_true(ep_deep.found && ep_deep.has_primitive_decl && ep_deep.primitive_decl_id == 13u64 && |so|::scalar_type_eq(ep_deep.scalar, |so|::u8_scalar()));
 
     // 12-step alignment observation path (past 8-step cap) + negative twin
@@ -661,9 +768,9 @@ public machine test_scalar_observations_slice_unbounded()
         index_is_valid_integer: false,
         index_is_address: false
     };
-    let ob_deep: |so|::AlignmentBoundFact = |oe|::obs_structural_observation_bound_slice(@align_path[..], |so|::u64_scalar());
-    let ob_non_align: |so|::AlignmentBoundFact = |oe|::obs_structural_observation_bound_slice(@path[..], |so|::u64_scalar());
-    let ob_empty: |so|::AlignmentBoundFact = |oe|::obs_structural_observation_bound_slice(@path[0u64..0u64], |so|::u64_scalar());
+    let ob_deep: |so|::AlignmentBoundFact = |so|::structural_observation_bound_slice(@align_path[..], |so|::u64_scalar());
+    let ob_non_align: |so|::AlignmentBoundFact = |so|::structural_observation_bound_slice(@path[..], |so|::u64_scalar());
+    let ob_empty: |so|::AlignmentBoundFact = |so|::structural_observation_bound_slice(@path[0u64..0u64], |so|::u64_scalar());
     assert_true(ob_deep.has_fact && ob_deep.minimum == 1u64 && !ob_deep.has_maximum);
     assert_true(!ob_non_align.has_fact);
     assert_true(!ob_empty.has_fact);
@@ -671,13 +778,13 @@ public machine test_scalar_observations_slice_unbounded()
     // Negative twin: duplicate/ambiguous TypeDecl ID fails closed
     mutable dup_types: [|so|::TypeDecl; 14] = types;
     dup_types[13u64].type_id = 12u64;
-    let ep_dup_type: |so|::ReadEndpointResult = |oe|::obs_scalar_read_endpoint_slice(@dup_types[..], @fields[..], 1u64, @path[..]);
+    let ep_dup_type: |so|::ReadEndpointResult = |so|::scalar_read_endpoint_slice(@dup_types[..], @fields[..], 1u64, @path[..]);
     assert_true(!ep_dup_type.found);
 
     // Negative twin: duplicate/ambiguous FieldDecl fails closed
     mutable dup_fields: [|so|::FieldDecl; 13] = fields;
     dup_fields[12u64] = fields[11u64];
-    let ep_dup_field: |so|::ReadEndpointResult = |oe|::obs_scalar_read_endpoint_slice(@types[..], @dup_fields[..], 1u64, @path[..]);
+    let ep_dup_field: |so|::ReadEndpointResult = |so|::scalar_read_endpoint_slice(@types[..], @dup_fields[..], 1u64, @path[..]);
     assert_true(!ep_dup_field.found);
 }
 
@@ -744,17 +851,17 @@ public machine test_target_sum_scalar_read_endpoints()
     ];
     let missing_field_path: [|so|::ReadProjection; 1] = [|so|::ReadProjection { kind: |so|::PROJ_STATIC_FIELD, target_id: 20u64, index_is_valid_integer: false, index_is_address: false }];
 
-    let ep_direct: |so|::ReadEndpointResult = |oe|::obs_scalar_read_endpoint_slice(@types[..], @fields[..], 1u64, @direct_path[..]);
+    let ep_direct: |so|::ReadEndpointResult = |so|::scalar_read_endpoint_slice(@types[..], @fields[..], 1u64, @direct_path[..]);
     assert_true(ep_direct.found && |so|::scalar_type_eq(ep_direct.scalar, |so|::u64_scalar()));
 
-    let ep_case: |so|::ReadEndpointResult = |oe|::obs_scalar_read_endpoint_slice(@types[..], @fields[..], 1u64, @case_path[..]);
+    let ep_case: |so|::ReadEndpointResult = |so|::scalar_read_endpoint_slice(@types[..], @fields[..], 1u64, @case_path[..]);
     assert_true(ep_case.found && |so|::scalar_type_eq(ep_case.scalar, |so|::u8_scalar()));
 
     // Negative: unknown case fails closed; case payload field accessed as direct field fails closed.
-    let ep_bad_case: |so|::ReadEndpointResult = |oe|::obs_scalar_read_endpoint_slice(@types[..], @fields[..], 1u64, @missing_case_path[..]);
+    let ep_bad_case: |so|::ReadEndpointResult = |so|::scalar_read_endpoint_slice(@types[..], @fields[..], 1u64, @missing_case_path[..]);
     assert_true(!ep_bad_case.found);
 
-    let ep_bad_field: |so|::ReadEndpointResult = |oe|::obs_scalar_read_endpoint_slice(@types[..], @fields[..], 1u64, @missing_field_path[..]);
+    let ep_bad_field: |so|::ReadEndpointResult = |so|::scalar_read_endpoint_slice(@types[..], @fields[..], 1u64, @missing_field_path[..]);
     assert_true(!ep_bad_field.found);
 }
 
@@ -834,12 +941,12 @@ public machine test_predicate_byte_sequence_and_atomic_bounded_integer_field_rea
     ];
     let atomic_bounded_path: [|so|::ReadProjection; 1] = [|so|::ReadProjection { kind: |so|::PROJ_STATIC_FIELD, target_id: 20u64, index_is_valid_integer: false, index_is_address: false }];
 
-    let endpoint_ok: |so|::ReadEndpointResult = |oe|::obs_scalar_read_endpoint_slice(@types[..], @fields[..], 1u64, @predicate_bytes_index_path[..]);
+    let endpoint_ok: |so|::ReadEndpointResult = |so|::scalar_read_endpoint_slice(@types[..], @fields[..], 1u64, @predicate_bytes_index_path[..]);
     assert_true(endpoint_ok.found && |so|::scalar_type_eq(endpoint_ok.scalar, |so|::u8_scalar()));
 
-    let endpoint_oob: |so|::ReadEndpointResult = |oe|::obs_scalar_read_endpoint_slice(@types[..], @fields[..], 1u64, @predicate_bytes_oob_path[..]);
+    let endpoint_oob: |so|::ReadEndpointResult = |so|::scalar_read_endpoint_slice(@types[..], @fields[..], 1u64, @predicate_bytes_oob_path[..]);
     assert_true(!endpoint_oob.found);
 
-    let endpoint_atomic_bounded: |so|::ReadEndpointResult = |oe|::obs_scalar_read_endpoint_slice(@types[..], @fields[..], 1u64, @atomic_bounded_path[..]);
+    let endpoint_atomic_bounded: |so|::ReadEndpointResult = |so|::scalar_read_endpoint_slice(@types[..], @fields[..], 1u64, @atomic_bounded_path[..]);
     assert_true(!endpoint_atomic_bounded.found);
 }

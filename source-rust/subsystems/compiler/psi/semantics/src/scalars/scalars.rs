@@ -3,7 +3,7 @@
 // IEEE-754 float domain facts and numeric primitive contracts (`float_facts`,
 // `float_meaning_sources`, `numeric_primitives`), packed SIMD array shapes
 // (`scalar_array`), storage/layout observations (`scalar_observations`),
-// acyclic `u64` ordering (`scalar_ordering`), atomic updates (`atomic_update`),
+// atomic updates (`atomic_update`),
 // byte sequences (`bytes`), and target-dependent range/qualification conditions
 // (`conditions/`).
 //
@@ -24,8 +24,6 @@ pub(crate) mod scalar_leaf_schema;
 pub(crate) mod scalar_leaf_semantics;
 #[path = "scalar_observations/scalar_observations.rs"]
 pub(crate) mod scalar_observations;
-#[path = "scalar_ordering/scalar_ordering.rs"]
-pub mod scalar_ordering;
 
 #[cfg(test)]
 mod symbolic_integer_widths;

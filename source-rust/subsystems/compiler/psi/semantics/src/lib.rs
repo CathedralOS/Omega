@@ -176,7 +176,6 @@ pub use references::{
     boundary_result_lifetimes, boundary_result_lifetimes_match, boundary_result_slots,
 };
 pub(crate) use references::{public_reference_result, requirement_reference_result_for_machine};
-pub use scalars::scalar_ordering;
 pub use structural::inline_carriers::{
     InlineCarrierError, inline_carrier_declaration, inline_field_presentation,
     validate_inline_carriers,
