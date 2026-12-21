@@ -166,6 +166,125 @@ fn whole_array_initialization_preserves_partial_vacancies_and_aliasing() {
     );
 }
 
+#[test]
+fn nested_array_field_move_requires_exact_restoration() {
+    check_partial_array_storage(
+        "data Cell [copy] { left: u64; right: u64; }
+         data Page [copy] { cells: [Cell; 256]; }
+         machine entry(pages: @mutable [Page; 1024], spare: @mutable [Page; 1024], index: u64) -> u64 requires index < 1024 {
+             pages[1].cells[255].left = 5;
+             pages[index].cells[255].right = 7;
+             pages[2].cells[255].left
+         }",
+    );
+}
+
+fn whole_available<'a>(
+    storage: &Storage<'a>,
+    references: &mut DescriptorAnalysis<'a>,
+    tables: &MachineTables,
+    array: &Lineage,
+    point: ProgramPoint,
+) -> bool {
+    let mut budget = storage.initialization_budget();
+    budget.initialization = Initialization::WholeArray;
+    budget.used = Some(point);
+    storage
+        .reaching(
+            references,
+            tables,
+            Asked::Contents(array),
+            storage.graph.locate(point).unwrap(),
+            &mut budget,
+            Construct::Machine,
+        )
+        .unwrap()
+        != Reached::Unestablished
+}
+
+#[test]
+fn incoming_view_call_preserves_only_initialized_elements() {
+    let input = storage_fixture(
+        "data Cell [copy] { left: u64; right: u64; }
+         data Page [copy] { cells: [Cell; 65536]; }
+         machine update(pages: @mutable [Page]) requires pages.length > 0 {
+             pages[0].cells[2].right = 7;
+         }
+         machine entry(pages: @mutable [Page]) requires pages.length > 0 {
+             update(pages);
+             update(pages);
+         }",
+    );
+    let module = &input.module;
+    let machine = module
+        .machines
+        .iter()
+        .find(|machine| {
+            machine
+                .operations()
+                .any(|operation| !operation.kind.structural_arguments().is_empty())
+        })
+        .expect("the caller");
+    let tables = input.tables.machines.get(machine.id).unwrap();
+    let graph = Graph::new(machine.id, machine, tables).unwrap();
+    let types = tables.values.map(|_, row| row.scalar_type);
+    let descriptors = reference_graph(module, machine.id).unwrap();
+    let mut references = DescriptorAnalysis::with_borrowed_storage_slots(
+        &module.types.structural_types,
+        &descriptors,
+    );
+    let type_index = terminal_semantics::descriptor_lifetimes::StructuralTypeIndex::new(
+        &module.types.structural_types,
+    );
+    let mut storage = Storage::new(
+        machine.id,
+        machine,
+        module,
+        &[],
+        &graph,
+        tables,
+        &types,
+        &type_index,
+        &mut references,
+    )
+    .unwrap();
+
+    let mut calls = storage
+        .log
+        .iter()
+        .enumerate()
+        .filter(|(_, row)| matches!(row.stored, Stored::ViewPayload));
+    let (first, _) = calls.next().expect("first view mutation");
+    let (_, call) = calls.next().expect("second view mutation");
+    let point = ProgramPoint::AfterOperation(call.operation);
+    let page = Lineage {
+        root: call.backing.place.root,
+        segments: vec![Segment::FixedIndex(0)],
+    };
+    assert!(whole_available(
+        &storage,
+        &mut references,
+        tables,
+        &page,
+        point
+    ));
+
+    // Model moving the selected page out in place of the first call.
+    // The second payload effect cannot supply the missing page.
+    let write = &mut storage.forming().log[first];
+    write.destination = page.clone();
+    write.backing = Backing::direct(page.clone());
+    write.stored = Stored::Vacated;
+    storage.index_reaching_writes();
+    assert!(!whole_available(
+        &storage,
+        &mut references,
+        tables,
+        &page,
+        point
+    ));
+}
+
 fn check_partial_array_storage(source: &str) {
     let input = storage_fixture(source);
     let module = &input.module;
@@ -302,29 +421,13 @@ fn check_partial_array_storage(source: &str) {
         &mut storage.forming().log[*second].stored,
         Stored::Moved(source_cell),
     );
-    fn whole<'a>(
-        storage: &Storage<'a>,
-        references: &mut DescriptorAnalysis<'a>,
-        tables: &MachineTables,
-        array: &Lineage,
-        point: ProgramPoint,
-    ) -> bool {
-        let mut budget = storage.initialization_budget();
-        budget.initialization = Initialization::WholeArray;
-        budget.used = Some(point);
-        storage
-            .reaching(
-                references,
-                tables,
-                Asked::Contents(array),
-                storage.graph.locate(point).unwrap(),
-                &mut budget,
-                Construct::Machine,
-            )
-            .unwrap()
-            != Reached::Unestablished
-    }
-    assert!(whole(&storage, &mut references, tables, &array, point));
+    assert!(whole_available(
+        &storage,
+        &mut references,
+        tables,
+        &array,
+        point
+    ));
 
     // Check the same write from the same scratch allocation on both sides
     // of a vacancy. Recycling a walk must discard its completed proofs.
@@ -354,7 +457,13 @@ fn check_partial_array_storage(source: &str) {
     storage.forming().log[*first].stored = Stored::Vacated;
     // The independent whole-array origin is insufficient after a vacancy,
     // even when a later transfer has an available source.
-    assert!(!whole(&storage, &mut references, tables, &array, point));
+    assert!(!whole_available(
+        &storage,
+        &mut references,
+        tables,
+        &array,
+        point
+    ));
     storage.forming().log[*second].stored = Stored::Moved(moved.clone());
     assert!(
         !storage
