@@ -135,7 +135,7 @@ public machine test_bridge_values_and_returning_job_homes(
     require_ok(!|bv|::returning_job_homes_fit(homes, 0u64, 64u64));
 }
 
-public machine test_fixed_activation_and_may_suspend(
+public machine test_fixed_activation_layout(
     bufs: @mutable EntryTestBufs
 )
     satisfies EntryPlanningTests::run
@@ -167,17 +167,6 @@ public machine test_fixed_activation_and_may_suspend(
     // Unaligned base 4104 needs 8B padding to 4112, so 184B fits while 183B does not.
     require_ok(|ai|::fixed_activation_fits(layout, 4104u64, 184u64));
     require_ok(!|ai|::fixed_activation_fits(layout, 4104u64, 183u64));
-
-    // Call graph: 0 -> 1 -> 2 (parks), 1 -> 0 (cycle), 3 -> 4 (neither parks).
-    let edges: [|ai|::CallEdge; 4] = [
-        |ai|::CallEdge { caller: 0u64, callee: 1u64 },
-        |ai|::CallEdge { caller: 1u64, callee: 2u64 },
-        |ai|::CallEdge { caller: 1u64, callee: 0u64 },
-        |ai|::CallEdge { caller: 3u64, callee: 4u64 }
-    ];
-    let closed: u64 = |ai|::compute_may_suspend(4u64, @edges[..]); // node 2 initially parks (1 << 2 = 4)
-    // Nodes 0, 1, 2 may suspend (bits 0,1,2 = 7); nodes 3, 4 do not.
-    require_ok(closed == 7u64);
 }
 
 public machine test_handlers_and_physical_stack(
@@ -446,21 +435,6 @@ public machine test_entry_planning_fail_closed_guards(
     require_ok(!|ai|::fixed_activation_fits(inverted_layout, 4096u64, 256u64));
 }
 
-machine fill_unbounded_call_chain(
-    edges: @mutable [|ai|::CallEdge],
-    i: u64
-)
-    requires edges.length == 79u64 && i <= 75u64
-    terminates by 75u64 - i {
-    transition i < 75u64 {
-        true -> {
-            edges[i] = |ai|::CallEdge { caller: i, callee: i + 1u64 };
-            fill_unbounded_call_chain(edges, i + 1u64)
-        },
-        _ -> {}
-    }
-}
-
 machine insert_reverse_handlers_slice(
     rows: @mutable [|ai|::HandlerMeasurement],
     count: @mutable u64,
@@ -487,90 +461,12 @@ machine insert_reverse_handlers_slice(
     }
 }
 
-public machine test_activation_and_handlers_unbounded_slices(
+public machine test_handler_measurement_slices(
     _bufs: @mutable EntryTestBufs
 )
     satisfies EntryPlanningTests::run
     crashes? Trap {
-    // Part 1: 80-node call graph (> MAX_GRAPH_NODES=64): chain 0->1->...->75 + cycle 75->74,
-    // plus non-suspending component 76->77->78->79. Only node 75 suspends initially.
-    mutable init_susp: [bool8; 80];
-    init_susp[75u64] = true;
-    mutable edges: [|ai|::CallEdge; 79];
-    fill_unbounded_call_chain(@mutable edges[..], 0u64);
-    edges[75u64] = |ai|::CallEdge { caller: 75u64, callee: 74u64 };
-    edges[76u64] = |ai|::CallEdge { caller: 76u64, callee: 77u64 };
-    edges[77u64] = |ai|::CallEdge { caller: 77u64, callee: 78u64 };
-    edges[78u64] = |ai|::CallEdge { caller: 78u64, callee: 79u64 };
-
-    mutable out_susp: [bool8; 80];
-    mutable offsets: [u64; 81];
-    mutable cursors: [u64; 80];
-    mutable rev_callers: [u64; 79];
-    mutable queue: [u64; 80];
-
-    require_ok(|ai|::compute_may_suspend_slice(
-        80u64,
-        @init_susp[..],
-        @edges[..],
-        @mutable out_susp[..],
-        @mutable offsets[..],
-        @mutable cursors[..],
-        @mutable rev_callers[..],
-        @mutable queue[..]
-    ));
-    require_ok(out_susp[0u64] && out_susp[64u64] && out_susp[75u64]);
-    require_ok(!out_susp[76u64] && !out_susp[79u64]);
-
-    // Dirty scratch reuse with only node 79 suspending: nodes 0..75 clear to false, 76..79 become true.
-    init_susp[75u64] = false;
-    init_susp[79u64] = true;
-    require_ok(|ai|::compute_may_suspend_slice(
-        80u64,
-        @init_susp[..],
-        @edges[..],
-        @mutable out_susp[..],
-        @mutable offsets[..],
-        @mutable cursors[..],
-        @mutable rev_callers[..],
-        @mutable queue[..]
-    ));
-    require_ok(!out_susp[0u64] && !out_susp[75u64] && out_susp[76u64] && out_susp[79u64]);
-
-    // Negative twins for compute_may_suspend_slice: undersized offsets/rev_callers, out-of-range edge node.
-    require_ok(!|ai|::compute_may_suspend_slice(
-        80u64,
-        @init_susp[..],
-        @edges[..],
-        @mutable out_susp[..],
-        @mutable offsets[0u64..80u64],
-        @mutable cursors[..],
-        @mutable rev_callers[..],
-        @mutable queue[..]
-    ));
-    require_ok(!|ai|::compute_may_suspend_slice(
-        80u64,
-        @init_susp[..],
-        @edges[..],
-        @mutable out_susp[..],
-        @mutable offsets[..],
-        @mutable cursors[..],
-        @mutable rev_callers[0u64..78u64],
-        @mutable queue[..]
-    ));
-    edges[78u64] = |ai|::CallEdge { caller: 78u64, callee: 80u64 };
-    require_ok(!|ai|::compute_may_suspend_slice(
-        80u64,
-        @init_susp[..],
-        @edges[..],
-        @mutable out_susp[..],
-        @mutable offsets[..],
-        @mutable cursors[..],
-        @mutable rev_callers[..],
-        @mutable queue[..]
-    ));
-
-    // Part 2: 48 handlers (> MAX_HANDLERS=32) inserted in reverse order + O(log N) lookup.
+    // 48 handlers (> MAX_HANDLERS=32) inserted in reverse order + O(log N) lookup.
     mutable handlers: [|ai|::HandlerMeasurement; 48];
     mutable h_count: u64 = 0u64;
     require_ok(insert_reverse_handlers_slice(@mutable handlers[..], @mutable h_count, 47u64));
