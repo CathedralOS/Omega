@@ -280,6 +280,9 @@ pub fn suspension_frontier_commitment(
 
 impl TerminalSuspensionCallPlan {
     pub fn visit_value_ids(&self, mut visit: impl FnMut(ValueId)) {
+        if let TerminalSuspensionCallTarget::Callable { callee, .. } = self.target {
+            visit(callee);
+        }
         for live in &self.live_values {
             live.place.visit_value_ids(&mut visit);
         }
@@ -524,5 +527,54 @@ fn hash_argument(
     hash.u64(argument.path.len() as u64);
     for segment in &argument.path {
         hash_loan_path_segment(identities, hash, segment);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use semantic_vocabulary::{CallableContractId, ObligationId, PlaceId};
+
+    #[test]
+    fn call_plan_visit_value_ids_includes_callable_target_callee() {
+        let callee = ValueId::new(10).unwrap();
+        let live_scalar = ValueId::new(20).unwrap();
+        let path_index = ValueId::new(30).unwrap();
+        let mut loans = TerminalSuspensionLoans::default();
+        loans.paths.insert(StructuralPathSegment::RuntimeIndex {
+            index: path_index,
+            obligation: ObligationId::new(1).unwrap(),
+        });
+        let plan = TerminalSuspensionCallPlan {
+            operation: OperationId::new(1).unwrap(),
+            crossing: SuspensionCrossingId::new(1).unwrap(),
+            target: TerminalSuspensionCallTarget::Callable {
+                callee,
+                contract: CallableContractId::new(1).unwrap(),
+            },
+            live_value_count: 1,
+            live_values: vec![TerminalSuspensionLiveValue {
+                place: TerminalSuspensionPlace::Scalar(live_scalar),
+                value_type: TerminalSuspensionValueType::Scalar(ScalarType::Boolean),
+                storage: TerminalSuspensionStorage::Local,
+                claim_count: 0,
+                claims: Vec::new(),
+                loans: TerminalSuspensionValueLoans::ViewFree,
+            }],
+            loans,
+        };
+        let mut visited = Vec::new();
+        plan.visit_value_ids(|id| visited.push(id));
+        assert_eq!(visited, vec![callee, live_scalar, path_index]);
+
+        // Also ensure non-callable targets don't emit bogus callee IDs.
+        let mut machine_plan = plan;
+        machine_plan.target = TerminalSuspensionCallTarget::Machine(MachineId::new(1).unwrap());
+        machine_plan.live_values[0].place = TerminalSuspensionPlace::Structural(
+            StructuralArgument::whole(PlaceId::new(1).unwrap(), StructuralAccess::SharedBorrow),
+        );
+        visited.clear();
+        machine_plan.visit_value_ids(|id| visited.push(id));
+        assert_eq!(visited, vec![path_index]);
     }
 }
