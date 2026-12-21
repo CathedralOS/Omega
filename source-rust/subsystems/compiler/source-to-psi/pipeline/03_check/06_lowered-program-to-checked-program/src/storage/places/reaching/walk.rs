@@ -936,6 +936,7 @@ impl<'a> Storage<'a> {
                 // the path: the latest position, and in one position the later
                 // log entry. Scanning in reverse hits it first and stops.
                 let mut last: Option<(usize, &Logged)> = None;
+                let mut payload_call = None;
                 for (index, row) in self.reaching_writes_rev(block, up_to, resolved) {
                     #[cfg(test)]
                     {
@@ -962,6 +963,29 @@ impl<'a> Storage<'a> {
                                     &budget.crossed_entries,
                                 )
                         );
+                    // All inline leaves below this index see the same incoming
+                    // view mutation. It invalidates values, but preserves an
+                    // existing initialization proof. Look past both the payload
+                    // effect and the call's matching descriptor establishment.
+                    // Neither can fill a vacancy. Keep checking other writes,
+                    // including any at this same operation.
+                    // Apply this to the leaf fallback too. An unknown value
+                    // from the call is not evidence of prior initialization.
+                    if ended && budget.initialization != Initialization::NotAsked {
+                        if matches!(row.stored, Stored::ViewPayload)
+                            && row.backing.covers_whole_storage(resolved)
+                            && let Some(view) = row.backing.single_place()
+                        {
+                            payload_call = Some((row.operation, view));
+                            continue;
+                        }
+                        if matches!(row.stored, Stored::Established)
+                            && let Some(view) = row.backing.single_place()
+                            && payload_call == Some((row.operation, view))
+                        {
+                            continue;
+                        }
+                    }
                     if !ended
                         || budget.initialization == Initialization::WholeArray
                             && !row.backing.covers_whole_storage(resolved)
